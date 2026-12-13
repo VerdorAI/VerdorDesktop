@@ -415,6 +415,8 @@ describe('500fps textDelta micro-batch stress test (<= 65 flushes/s, 0 lost char
       oldestMessageSeq: '1',
       externalSubagents: [],
       availableCommands: [],
+      continuationMarkers: [],
+      activeContinuation: null,
       messages: [
         {
           requestedModel: null,
@@ -424,6 +426,9 @@ describe('500fps textDelta micro-batch stress test (<= 65 flushes/s, 0 lost char
           turnId: 'turn-history',
           role: 'MESSAGE_ROLE_USER',
           createdUnixMs: '1700000001000',
+          segmentId: '0',
+          segmentProviderId: '',
+          segmentHarnessKind: 'HARNESS_KIND_UNSPECIFIED',
           blocks: [{ block: 'text', text: { text: '历史轮次消息' } }],
         },
         {
@@ -434,6 +439,9 @@ describe('500fps textDelta micro-batch stress test (<= 65 flushes/s, 0 lost char
           turnId: 'turn-history',
           role: 'MESSAGE_ROLE_ASSISTANT',
           createdUnixMs: '1700000002000',
+          segmentId: '0',
+          segmentProviderId: '',
+          segmentHarnessKind: 'HARNESS_KIND_UNSPECIFIED',
           blocks: [{ block: 'text', text: { text: '历史轮次完整回复' } }],
         },
       ],

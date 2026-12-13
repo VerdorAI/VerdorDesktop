@@ -61,8 +61,25 @@ export {
 
 export {
   ModelConfigPopover,
+  type ContinuationTargetSelection,
   type ModelConfigPopoverProps,
 } from './ModelConfigPopover';
+
+export {
+  ContinuationConfirmDock,
+  type ContinuationConfirmDockHandle,
+  type ContinuationConfirmDockProps,
+  type ContinuationDockAttachmentCandidate,
+  type ContinuationDockBudget,
+  type ContinuationDockExclusionSummary,
+  type ContinuationDockModeChoice,
+  type ContinuationDockPhase,
+  type ContinuationDockPreviewRecord,
+  type ContinuationDockReason,
+  type ContinuationDockRecipient,
+  type ContinuationDockSummaryProgress,
+  type ContinuationDockTechnicalDetail,
+} from './ContinuationConfirmDock';
 
 export {
   PermissionModePopover,

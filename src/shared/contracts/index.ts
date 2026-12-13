@@ -50,6 +50,7 @@ export type {
   QuitGuardPhase,
   QuitGuardPlatform,
   QuitGuardState,
+  SessionContinuationBridge,
   SessionDesktopApi,
   UsageDesktopApi,
   WorkspaceDesktopApi,

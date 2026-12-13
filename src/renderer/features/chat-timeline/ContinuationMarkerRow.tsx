@@ -1,0 +1,284 @@
+/**
+ * `[Renderer]` 对话时间线内永久渠道/模型切换分隔标记行与详情展开卡片（`design/0050`）。
+ *
+ * @remarks
+ * 严格遵循 `design/0050 §2.2`、`§2.3`（`spec/0007`）、`spec/0008` 与 `spec/0015`：
+ * - 居中低对比度分隔行，渲染于上一轮助手消息与 `marker.firstTurnId` 之间；
+ * - 摘要模式展示用户最终确认发送的摘要正文（`select-text`）；
+ * - 全文模式提供回看历史原文的跳转锚点按钮（不重复粘贴整份全文）。
+ */
+
+import * as React from 'react';
+import { ArrowUpLeft, ChevronDown, ChevronRight, Paperclip } from 'lucide-react';
+import type { TimelineContinuationMarker } from '@/entities/timeline/index';
+import { cn } from '@/lib/utils';
+
+// ==============================
+// 导出渠道显示名解析工具与组件属性契约
+// ==============================
+
+const KNOWN_CHANNEL_DISPLAY_NAMES: Readonly<Record<string, string>> = Object.freeze({
+  bamboo: 'Bamboo',
+  codex: 'Codex',
+  pi: 'Pi',
+  'claude-code': 'Claude Code',
+  claude_code: 'Claude Code',
+  antigravity: 'Antigravity',
+});
+
+/**
+ * 将 `providerId` 或 `HarnessKind` 归一化为面向界面的自然中文/品牌渠道名（绝不裸露协议前缀）。
+ */
+export function resolveContinuationChannelLabel(
+  providerId?: string,
+  harnessKind?: string,
+  providerDisplayNames?: ReadonlyMap<string, string>,
+): string {
+  const cleanId = (providerId ?? '').trim();
+  if (cleanId) {
+    const mapped =
+      providerDisplayNames?.get(cleanId) ??
+      providerDisplayNames?.get(cleanId.toLowerCase()) ??
+      KNOWN_CHANNEL_DISPLAY_NAMES[cleanId.toLowerCase()];
+    if (mapped) return mapped;
+    return cleanId
+      .replace(/^custom:/i, '')
+      .split(/[-_]+/)
+      .filter(Boolean)
+      .map((part) => part[0].toUpperCase() + part.slice(1))
+      .join(' ');
+  }
+  const cleanKind = (harnessKind ?? '').trim();
+  if (cleanKind && cleanKind !== 'HARNESS_KIND_UNSPECIFIED') {
+    const stripped = cleanKind.replace(/^HARNESS_KIND_/i, '').toLowerCase();
+    const mapped = KNOWN_CHANNEL_DISPLAY_NAMES[stripped];
+    if (mapped) return mapped;
+    return stripped
+      .split('_')
+      .filter(Boolean)
+      .map((part) => part[0].toUpperCase() + part.slice(1))
+      .join(' ');
+  }
+  return '原渠道';
+}
+
+function formatMarkerModelLabel(modelProvider?: string, modelId?: string): string {
+  const cleanModel = (modelId ?? '').trim();
+  if (cleanModel) return cleanModel;
+  const cleanProvider = (modelProvider ?? '').trim();
+  return cleanProvider || '默认模型';
+}
+
+function formatMarkerDateTime(rawUnixMs: string | number): string {
+  const num = typeof rawUnixMs === 'number' ? rawUnixMs : Number.parseInt(rawUnixMs || '0', 10);
+  if (!Number.isFinite(num) || num <= 0) return '';
+  const date = new Date(num);
+  const yyyy = date.getFullYear();
+  const mm = String(date.getMonth() + 1).padStart(2, '0');
+  const dd = String(date.getDate()).padStart(2, '0');
+  const hh = String(date.getHours()).padStart(2, '0');
+  const mi = String(date.getMinutes()).padStart(2, '0');
+  return `${yyyy}-${mm}-${dd} ${hh}:${mi}`;
+}
+
+/**
+ * {@link ContinuationMarkerRow} 组件属性。
+ */
+export interface ContinuationMarkerRowProps {
+  /** 永久切换标记领域对象。 */
+  readonly marker: TimelineContinuationMarker;
+  /** 可选外部渠道名称映射表（由节点目录推导）。 */
+  readonly providerDisplayNames?: ReadonlyMap<string, string>;
+  /** 可选显式覆盖源渠道展示名。 */
+  readonly sourceChannelLabel?: string;
+  /** 可选显式覆盖目标渠道展示名。 */
+  readonly targetChannelLabel?: string;
+  /** 全文模式点击回看历史原文锚点按钮时触发。 */
+  readonly onJumpToSource?: (marker: TimelineContinuationMarker) => void;
+  /** 默认展开详情（测试或深链聚焦用）。 */
+  readonly defaultExpanded?: boolean;
+  /** 附加自定义类名。 */
+  readonly className?: string;
+}
+
+// ==============================
+// 导出时间线永久切换标记行组件
+// ==============================
+
+export const ContinuationMarkerRow = React.memo(function ContinuationMarkerRow({
+  marker,
+  providerDisplayNames,
+  sourceChannelLabel,
+  targetChannelLabel,
+  onJumpToSource,
+  defaultExpanded = false,
+  className,
+}: ContinuationMarkerRowProps) {
+  const [expanded, setExpanded] = React.useState(defaultExpanded);
+
+  const isContextReset =
+    marker.reason === 'CONTINUATION_REASON_CONTEXT_RESET_REQUIRED' ||
+    marker.reason === 'context_reset_required';
+  const isSummary =
+    marker.mode === 'CONTINUATION_MODE_SUMMARY' || marker.mode === 'summary';
+
+  const resolvedSourceChannel =
+    sourceChannelLabel ||
+    resolveContinuationChannelLabel(
+      marker.sourceProviderId,
+      marker.sourceHarnessKind,
+      providerDisplayNames,
+    );
+  const resolvedTargetChannel =
+    targetChannelLabel ||
+    resolveContinuationChannelLabel(
+      marker.targetProviderId,
+      marker.targetHarnessKind,
+      providerDisplayNames,
+    );
+  const sourceModel = formatMarkerModelLabel(marker.sourceModelProvider, marker.sourceModelId);
+  const targetModel = formatMarkerModelLabel(marker.targetModelProvider, marker.targetModelId);
+  const turnCount = Math.max(0, marker.includedTurnCount);
+  const formattedTime = formatMarkerDateTime(marker.createdUnixMs);
+
+  const headline = isContextReset
+    ? isSummary
+      ? `已更换模型 · ${sourceModel} → ${targetModel} · 摘要接续 · 截至第 ${turnCount} 轮`
+      : `已更换模型 · ${sourceModel} → ${targetModel} · 全文接续 · ${turnCount} 轮`
+    : isSummary
+      ? `已切换渠道 · ${resolvedSourceChannel} → ${resolvedTargetChannel} · 摘要接续 · 截至第 ${turnCount} 轮`
+      : `已切换渠道 · ${resolvedSourceChannel} → ${resolvedTargetChannel} · 全文接续 · ${turnCount} 轮`;
+
+  const hasIncludedAttachments = marker.includedAttachmentNames.length > 0;
+  const hasOmittedAttachments = marker.omittedAttachmentNames.length > 0;
+
+  return (
+    <div
+      data-slot="continuation-marker"
+      data-operation-id={marker.operationId}
+      data-first-turn-id={marker.firstTurnId}
+      data-mode={isSummary ? 'summary' : 'full'}
+      data-reason={isContextReset ? 'context_reset' : 'channel_switch'}
+      className={cn('my-2 flex flex-col items-center select-none', className)}
+    >
+      {/* 居中低对比度分隔行（左右细线 + 中央摘要 + 查看详情按钮） */}
+      <div className="flex w-full items-center gap-3">
+        <span aria-hidden="true" className="h-px flex-1 bg-border/70" />
+        <button
+          type="button"
+          data-slot="continuation-marker-toggle"
+          aria-expanded={expanded}
+          onClick={() => setExpanded((prev) => !prev)}
+          className="inline-flex max-w-full flex-wrap items-center justify-center gap-1.5 rounded-full border border-border/75 bg-muted/40 px-3 py-1 text-[11.5px] leading-snug text-muted-foreground tx-fast cursor-pointer hover:border-border hover:bg-muted/70 hover:text-foreground"
+        >
+          <span data-slot="continuation-marker-headline" className="text-center">
+            {headline}
+          </span>
+          <span className="inline-flex shrink-0 items-center gap-0.5 font-medium text-primary">
+            <span>{expanded ? '收起详情' : '查看详情'}</span>
+            {expanded ? (
+              <ChevronDown className="size-3" strokeWidth={1.9} aria-hidden="true" />
+            ) : (
+              <ChevronRight className="size-3" strokeWidth={1.9} aria-hidden="true" />
+            )}
+          </span>
+        </button>
+        <span aria-hidden="true" className="h-px flex-1 bg-border/70" />
+      </div>
+
+      {/* 展开详情卡 */}
+      {expanded ? (
+        <div
+          data-slot="continuation-marker-details"
+          className="mt-2.5 w-full rounded-xl border border-border/80 bg-card/90 p-3.5 text-[12px] text-foreground shadow-2xs"
+        >
+          <dl className="grid grid-cols-1 gap-x-4 gap-y-1.5 text-[11.5px] sm:grid-cols-2">
+            <div className="flex items-baseline gap-2">
+              <dt className="shrink-0 text-muted-foreground">切换前后</dt>
+              <dd className="min-w-0 truncate text-foreground">
+                {resolvedSourceChannel} · {sourceModel} → {resolvedTargetChannel} · {targetModel}
+              </dd>
+            </div>
+            {marker.targetRecipientLabel ? (
+              <div className="flex items-baseline gap-2">
+                <dt className="shrink-0 text-muted-foreground">目标接收方</dt>
+                <dd data-slot="continuation-marker-recipient" className="min-w-0 truncate text-foreground">
+                  {marker.targetRecipientLabel}
+                </dd>
+              </div>
+            ) : null}
+            {formattedTime ? (
+              <div className="flex items-baseline gap-2">
+                <dt className="shrink-0 text-muted-foreground">切换时间</dt>
+                <dd data-slot="continuation-marker-time" className="font-mono text-muted-foreground tabular">
+                  {formattedTime}
+                </dd>
+              </div>
+            ) : null}
+            <div className="flex items-baseline gap-2">
+              <dt className="shrink-0 text-muted-foreground">历史范围</dt>
+              <dd className="text-foreground">
+                {isSummary ? `截至第 ${turnCount} 轮` : `共 ${turnCount} 轮对话`}
+              </dd>
+            </div>
+          </dl>
+
+          {/* 历史附件携带/未携带清单 */}
+          <div
+            data-slot="continuation-marker-attachments"
+            className="mt-2.5 space-y-1 rounded-lg bg-muted/40 px-2.5 py-2 text-[11.5px]"
+          >
+            <div className="flex items-center gap-1.5 font-medium text-foreground">
+              <Paperclip className="size-3 shrink-0 text-muted-foreground" strokeWidth={1.75} />
+              <span>历史附件</span>
+            </div>
+            {hasIncludedAttachments ? (
+              <div className="text-foreground/90">
+                已携带：{marker.includedAttachmentNames.join('、')}
+              </div>
+            ) : null}
+            {hasOmittedAttachments ? (
+              <div className="text-muted-foreground">
+                未携带：{marker.omittedAttachmentNames.join('、')}
+              </div>
+            ) : null}
+            {!hasIncludedAttachments && !hasOmittedAttachments ? (
+              <div className="text-muted-foreground">无历史附件</div>
+            ) : null}
+          </div>
+
+          {/* 摘要模式展示最终确认摘要；全文模式提供回看原文锚点按钮 */}
+          {isSummary ? (
+            <div
+              data-slot="continuation-marker-summary"
+              className="mt-2.5 space-y-1 rounded-lg border border-border/70 bg-background/60 p-2.5"
+            >
+              <div className="text-[11px] font-medium text-muted-foreground">已发送的确认摘要</div>
+              <p className="select-text whitespace-pre-wrap break-words text-[12px] leading-relaxed text-foreground">
+                {marker.confirmedSummaryText || '（无摘要正文）'}
+              </p>
+            </div>
+          ) : (
+            <div className="mt-2.5 flex items-center justify-between gap-2">
+              <span className="text-[11.5px] text-muted-foreground">
+                以上历史正文已在上方对话记录中保留，此处不重复粘贴。
+              </span>
+              {onJumpToSource ? (
+                <button
+                  type="button"
+                  data-slot="continuation-marker-jump-source-btn"
+                  onClick={() => onJumpToSource(marker)}
+                  className="inline-flex h-7 shrink-0 items-center gap-1 rounded-md bg-primary/10 px-2.5 text-[11.5px] font-medium text-primary tx-fast cursor-pointer hover:bg-primary/18"
+                >
+                  <ArrowUpLeft className="size-3.5" strokeWidth={1.8} aria-hidden="true" />
+                  <span>回看历史原文</span>
+                </button>
+              ) : null}
+            </div>
+          )}
+        </div>
+      ) : null}
+    </div>
+  );
+});
+ContinuationMarkerRow.displayName = 'ContinuationMarkerRow';

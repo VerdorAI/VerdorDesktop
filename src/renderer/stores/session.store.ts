@@ -252,6 +252,18 @@ function parseSeqNumber(seq?: string | number | null): number {
   return 0;
 }
 
+function resolveExpectedSegmentId(
+  sessionId: string,
+  state: Pick<SessionStoreState, 'sessions' | 'subSessionsByParentId' | 'view'>,
+): string | undefined {
+  const summary = findSessionSummaryInStore(sessionId, state);
+  const raw = summary?.activeSegmentId;
+  if (raw === undefined || raw === null) return undefined;
+  const trimmed = String(raw).trim();
+  if (!trimmed || trimmed === '0') return undefined;
+  return trimmed;
+}
+
 function resolveSessionKnownLatestSeq(
   sessionId: string,
   state: Pick<SessionStoreState, 'sessions' | 'subSessionsByParentId' | 'view'>,
@@ -875,7 +887,41 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
           parentId,
         );
         const nextPending = derivePendingCounts(nextIdsMap, prev.pendingApprovalBySession);
+        let nextSessions = prev.sessions;
+        if (hydrated.session) {
+          const target = hydrated.session;
+          const idx = prev.sessions.findIndex((item) => item.sessionId === target.sessionId);
+          if (idx >= 0) {
+            const cur = prev.sessions[idx];
+            if (
+              cur.activeSegmentId !== target.activeSegmentId ||
+              cur.segmentCount !== target.segmentCount ||
+              cur.pendingContinuationId !== target.pendingContinuationId ||
+              cur.continuationState !== target.continuationState ||
+              cur.providerId !== target.providerId ||
+              cur.harnessKind !== target.harnessKind ||
+              cur.modelProvider !== target.modelProvider ||
+              cur.modelId !== target.modelId
+            ) {
+              nextSessions = prev.sessions.slice();
+              nextSessions[idx] = {
+                ...cur,
+                providerId: target.providerId,
+                harnessKind: target.harnessKind,
+                harnessCapabilities: target.harnessCapabilities,
+                modelProvider: target.modelProvider,
+                modelId: target.modelId,
+                configOptions: target.configOptions,
+                activeSegmentId: target.activeSegmentId,
+                segmentCount: target.segmentCount,
+                pendingContinuationId: target.pendingContinuationId,
+                continuationState: target.continuationState,
+              };
+            }
+          }
+        }
         return {
+          sessions: nextSessions,
           firstMessageBySession: reconcileFirstMessage(prev, sessionId, hydrated),
           view: hydrated,
           committedTurns: hydrated.committedTurns,
@@ -1152,8 +1198,16 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
       sendingCommand: true,
       ...(pending && { firstMessageBySession: { ...state.firstMessageBySession, [sessionId]: pending } }),
     });
+    const resolvedExpectedSegmentId =
+      req.expectedSegmentId !== undefined
+        ? req.expectedSegmentId
+        : resolveExpectedSegmentId(sessionId, state);
+    const commandReq =
+      resolvedExpectedSegmentId !== undefined
+        ? { ...req, expectedSegmentId: resolvedExpectedSegmentId }
+        : req;
     try {
-      const response = await getVerdorClient().sendSessionCommand(req);
+      const response = await getVerdorClient().sendSessionCommand(commandReq);
       if (pending && response.status === 'COMMAND_ACK_STATUS_REJECTED') {
         throw new Error(response.message || '消息发送失败');
       }
@@ -1202,8 +1256,10 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
       throw new Error('消息状态已变化，请重新核对');
     }
     // 独立命令不可回退为清空全部；队列只由服务端事件更新。
+    const expectedSegmentId = resolveExpectedSegmentId(sessionId, get());
     const res = await getVerdorClient().sendSessionCommand({
       sessionId, clientCmdId: crypto.randomUUID(),
+      ...(expectedSegmentId !== undefined ? { expectedSegmentId } : {}),
       manageDelivery: action === 'acknowledge' ? { acknowledgeDeliveryId: id } : { withdrawDeliveryId: id },
     });
     if (res.status !== 'COMMAND_ACK_STATUS_ACCEPTED') throw new Error(res.message || '请重新核对消息状态');
@@ -1217,8 +1273,10 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
     const sessionId = targetSessionId ?? get().activeSessionId;
     if (!sessionId) return null;
     const before = get().view.remoteQueue;
+    const expectedSegmentId = resolveExpectedSegmentId(sessionId, get());
     const res = await getVerdorClient().sendSessionCommand({
       sessionId,
+      ...(expectedSegmentId !== undefined ? { expectedSegmentId } : {}),
       clearQueue: {},
     });
     if (res.status === 'COMMAND_ACK_STATUS_REJECTED') {
@@ -1411,15 +1469,40 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
         }
       }
 
-      // 仅当会话低频摘要字段（latestSeq / undoCount / redoCount）确实发生变化时才重建 sessions 引用，
-      // 避免流式文本/思考/工具增量期间触发 SidebarPanel / ProjectTree / TitleBar 等 12 处外围订阅者重渲染（BUG 0087）。
+      // 仅当会话低频摘要字段（latestSeq / undoCount / redoCount）或收到 continuationCommitted 换段确认时
+      // 才重建 sessions 引用，避免流式增量期间触发侧栏重渲染（BUG 0087），同时确保未提交前绝不篡改侧栏渠道与模型。
+      const hasContinuationCommitted = relevant.some(
+        (frame) => frame.event === 'continuationCommitted',
+      );
       let nextSessions = prev.sessions;
       if (nextView.session) {
         const target = nextView.session;
         const idx = prev.sessions.findIndex((item) => item.sessionId === target.sessionId);
         if (idx >= 0) {
           const cur = prev.sessions[idx];
-          if (
+          if (hasContinuationCommitted) {
+            nextSessions = prev.sessions.slice();
+            nextSessions[idx] = {
+              ...cur,
+              providerId: target.providerId,
+              harnessKind: target.harnessKind,
+              harnessCapabilities: target.harnessCapabilities,
+              modelProvider: target.modelProvider,
+              modelId: target.modelId,
+              configOptions: target.configOptions,
+              activeSegmentId: target.activeSegmentId,
+              segmentCount: target.segmentCount,
+              pendingContinuationId: target.pendingContinuationId,
+              continuationState: target.continuationState,
+              externalSessionId: target.externalSessionId || cur.externalSessionId,
+              activeTurnId: target.activeTurnId,
+              turnStatus: target.turnStatus,
+              latestSeq: target.latestSeq,
+              undoCount: target.undoCount,
+              redoCount: target.redoCount,
+              updatedUnixMs: target.updatedUnixMs || cur.updatedUnixMs,
+            };
+          } else if (
             cur.latestSeq !== target.latestSeq ||
             cur.undoCount !== target.undoCount ||
             cur.redoCount !== target.redoCount
@@ -1529,7 +1612,41 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
         hydrated.pendingApprovals,
         parentId,
       );
+      let nextSessions = prev.sessions;
+      if (hydrated.session) {
+        const target = hydrated.session;
+        const idx = prev.sessions.findIndex((item) => item.sessionId === target.sessionId);
+        if (idx >= 0) {
+          const cur = prev.sessions[idx];
+          if (
+            cur.activeSegmentId !== target.activeSegmentId ||
+            cur.segmentCount !== target.segmentCount ||
+            cur.pendingContinuationId !== target.pendingContinuationId ||
+            cur.continuationState !== target.continuationState ||
+            cur.providerId !== target.providerId ||
+            cur.harnessKind !== target.harnessKind ||
+            cur.modelProvider !== target.modelProvider ||
+            cur.modelId !== target.modelId
+          ) {
+            nextSessions = prev.sessions.slice();
+            nextSessions[idx] = {
+              ...cur,
+              providerId: target.providerId,
+              harnessKind: target.harnessKind,
+              harnessCapabilities: target.harnessCapabilities,
+              modelProvider: target.modelProvider,
+              modelId: target.modelId,
+              configOptions: target.configOptions,
+              activeSegmentId: target.activeSegmentId,
+              segmentCount: target.segmentCount,
+              pendingContinuationId: target.pendingContinuationId,
+              continuationState: target.continuationState,
+            };
+          }
+        }
+      }
       return {
+        sessions: nextSessions,
         firstMessageBySession: reconcileFirstMessage(prev, payload.sessionId, hydrated),
         view: hydrated,
         committedTurns: hydrated.committedTurns,

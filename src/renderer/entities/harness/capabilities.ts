@@ -147,6 +147,8 @@ function defaultCapabilitiesForKind(kind?: HarnessKind | string): HarnessCapabil
       supportsQueueControl: false,
       supportsStructuredUiPrompt: false,
       supportsConversationRollback: true,
+      supportsCrossProviderContinuation: true,
+      supportsNativeModelSwitch: true,
     };
   }
   return {
@@ -165,6 +167,8 @@ function defaultCapabilitiesForKind(kind?: HarnessKind | string): HarnessCapabil
     supportsQueueControl: false,
     supportsStructuredUiPrompt: false,
     supportsConversationRollback: false,
+    supportsCrossProviderContinuation: false,
+    supportsNativeModelSwitch: false,
   };
 }
 

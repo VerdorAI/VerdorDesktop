@@ -169,6 +169,8 @@ describe('entities/harness/capabilities honest degradation & matrix', () => {
         supportsQueueControl: false,
         supportsStructuredUiPrompt: false,
         supportsConversationRollback: false,
+        supportsCrossProviderContinuation: false,
+        supportsNativeModelSwitch: false,
       },
       'followUp',
     );

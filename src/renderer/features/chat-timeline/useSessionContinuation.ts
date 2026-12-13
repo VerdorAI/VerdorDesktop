@@ -1,0 +1,1536 @@
+/**
+ * `[Renderer]` 跨渠道对话接续状态编排与真实 RPC 闭环自定义 Hook（`design/0050`）。
+ *
+ * @remarks
+ * 统一串联 6 个 `SessionService` 接续 RPC（含 `GenerateContinuationSummary` 服务端流），
+ * 严格遵守：
+ * - `incidents/0008`：单调请求代次守卫与会话切换隔离，防止慢回包跨目标/跨会话串台；
+ * - `incidents/0004`：所有 React Hooks 置于顶层，所有协议数组均做空值兜底；
+ * - `design/0050 §2.2 / §2.3 / §4.3`：首次展开零预选、双击幂等 `operationId`、
+ *   提交成功精确清空已提交草稿版本、失败 100% 保留草稿、旧 Daemon 平滑降级与 `presentError` 脱敏。
+ */
+
+import * as React from 'react';
+import {
+  isSubSessionSummary,
+  resolveEffectiveSessionControlMode,
+  type ContinuationErrorCode__Output,
+  type ContinuationMode,
+  type ContinuationOperation__Output,
+  type ContinuationSummaryStreamEnvelope,
+  type PrepareContinuationResponse__Output,
+  type SessionSummary__Output,
+} from '@shared/types/index';
+import type {
+  TimelineContinuationMarker,
+  TimelineContinuationOperation,
+} from '@/entities/timeline/index';
+import {
+  extractMentionsFromMarkup,
+  markupToPlainPrompt,
+  type ComposerBarProps,
+  type ContinuationDockAttachmentCandidate,
+  type ContinuationDockBudget,
+  type ContinuationDockPhase,
+  type ContinuationDockPreviewRecord,
+  type ContinuationDockSummaryProgress,
+  type ContinuationDockTechnicalDetail,
+  type ContinuationTargetSelection,
+} from '@/features/composer/index';
+import { prepareExternalAttachmentsForSubmit } from '@/features/composer/attachmentTransfer';
+import {
+  consumeDraft,
+  readDraft,
+  type ComposerDraft,
+} from '@/features/composer/composerDraft';
+import { presentError } from '@/lib/presentError';
+import { getVerdorClient } from '@/platform/runtime';
+import { resolveContinuationChannelLabel } from './ContinuationMarkerRow';
+
+// ==============================
+// 导出入参与返回契约
+// ==============================
+
+export interface UseSessionContinuationOptions {
+  /** 当前活跃会话 ID。 */
+  readonly sessionId: string | null | undefined;
+  /** 当前活跃会话摘要。 */
+  readonly sessionSummary: SessionSummary__Output | null;
+  /** 时间线视图中来自快照或 `WatchSession` 的当前接续操作态。 */
+  readonly activeContinuation: TimelineContinuationOperation | null;
+  /** 时间线视图中已提交的永久切换标记列表（用于监听 `continuationCommitted` 收口）。 */
+  readonly continuationMarkers: readonly TimelineContinuationMarker[];
+  /** 当前已提交的历史轮次数（用于核对态缺省展示）。 */
+  readonly committedTurnCount: number;
+  /** 当前会话是否已归档。 */
+  readonly archived: boolean;
+  /** 当前连接节点在 `HandshakeResponse.capabilities` 中声明的能力列表。 */
+  readonly daemonCapabilities?: readonly string[] | null;
+  /** 当前连接节点标识（用于按节点缓存 `UNIMPLEMENTED` 降级态）。 */
+  readonly nodeKey: string;
+  /** 当前会话聚焦工作区根路径（供本轮新附件工作区零拷贝归一化）。 */
+  readonly workspaceRoot: string;
+  /** 当前是否连接本机守护进程（决定本轮新附件是否支持本地路径链接）。 */
+  readonly isLocalDaemon: boolean;
+  /** 当前会话草稿存储键。 */
+  readonly draftKey: string;
+  /** 当前输入框 `draftMarkup`。 */
+  readonly draftMarkup: string;
+  /** 外部是否以受控方式管理草稿。 */
+  readonly isControlledDraft: boolean;
+  /** 提交确认成功后精确清理被提交版本草稿的回调。 */
+  readonly onClearSubmittedDraft: (
+    submittedMarkup: string,
+    submittedSnapshot: ComposerDraft,
+  ) => void;
+  /** 释放 `reconcile_required` 后触发重新水合当前会话快照（可选）。 */
+  readonly onRefreshSession?: (sessionId: string) => Promise<unknown> | void;
+  /** 摘要未配置时点击「前往设置」的回调。 */
+  readonly onOpenSettings?: () => void;
+  /** 核对态点击「查看目标记录」的外部覆写回调（可选）。 */
+  readonly onViewReconcileTargetHistory?: (operationId: string) => void;
+  /** 全局轻提示推送回调（可选）。 */
+  readonly onPushToast?: (message: string, level?: 'info' | 'warning' | 'error') => void;
+  /** 外部显式覆写是否启用跨渠道对话接续入口（常用于单测或外层控制）。 */
+  readonly continuationEnabledOverride?: boolean;
+}
+
+export interface UseSessionContinuationResult {
+  /** 当前会话是否允许在模型选择器中点选其他渠道发起跨渠道对话接续。 */
+  readonly continuationEnabled: boolean;
+  /** 当前已点选但尚未确认提交的待切换目标（用于模型选择器「当前」/「待切换」标识）。 */
+  readonly pendingContinuationTarget: ComposerBarProps['pendingContinuationTarget'];
+  /** 透传给 `ComposerBar` / `ContinuationConfirmDock` 的完整贴附确认面板属性；无待切换或核对态时为 `null`。 */
+  readonly continuationDockProps: ComposerBarProps['continuationDockProps'];
+  /** 在对话态模型选择器中点选其他渠道具体模型时触发。 */
+  readonly selectTarget: (target: ContinuationTargetSelection) => void;
+  /** 取消未提交接续并清理临时态（始终保留草稿与新附件）。 */
+  readonly cancelContinuation: (info?: { readonly hadGeneratedSummary?: boolean }) => void;
+  /** 核对态用户显式点击「结束核对，保留原渠道」时触发。 */
+  readonly abandonReconcile: (operationId?: string) => Promise<void>;
+}
+
+// ==============================
+// 内部错误脱敏与字段映射辅助
+// ==============================
+
+interface ContinuationErrorPresentation {
+  readonly message: string;
+  readonly actionLabel?: string;
+  readonly actionKind?: 'reprepare' | 'open_settings';
+  readonly technicalDetail: ContinuationDockTechnicalDetail | null;
+}
+
+interface InFlightCommitState {
+  readonly sessionId: string;
+  readonly operationId: string;
+  readonly mode: 'full' | 'summary';
+  readonly submittedMarkup: string;
+  readonly submittedDraftSnapshot: ComposerDraft;
+  readonly submittedDraftVersion: number;
+}
+
+function createClientUuid(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `cont-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function isUnimplementedError(err: unknown, errorCode?: string): boolean {
+  if (errorCode && errorCode.toUpperCase() === 'UNIMPLEMENTED') {
+    return true;
+  }
+  const msg = err instanceof Error ? err.message : String(err ?? '');
+  if (/\bunimplemented\b|HTTP 404|HTTP 501/i.test(msg)) {
+    return true;
+  }
+  const detail = presentError(err).detail ?? '';
+  return detail.includes('UNIMPLEMENTED');
+}
+
+function parseNumericToken(raw: string | number | undefined): number {
+  const n = typeof raw === 'number' ? raw : Number.parseInt(String(raw ?? '0'), 10);
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
+
+function toDockBudget(
+  budget: PrepareContinuationResponse__Output['targetBudget'],
+): ContinuationDockBudget | null {
+  if (!budget) return null;
+  return {
+    known: Boolean(budget.known),
+    contextWindowTokens: parseNumericToken(budget.contextWindowTokens),
+    availableInputTokens: parseNumericToken(budget.availableInputTokens),
+    estimatedFullTokens: parseNumericToken(budget.estimatedFullTokens),
+    estimatedDraftTokens: parseNumericToken(budget.estimatedDraftTokens),
+    fitsFullTranscript: Boolean(budget.fitsFullTranscript),
+    overflowTokens: parseNumericToken(budget.overflowTokens),
+  };
+}
+
+function toDockAttachments(
+  list: PrepareContinuationResponse__Output['historyAttachments'],
+): ContinuationDockAttachmentCandidate[] {
+  return (list ?? []).map((item) => ({
+    attachmentKey: item.attachmentKey,
+    messageId: item.messageId,
+    turnNumber: item.turnNumber,
+    name: item.name,
+    mimeType: item.mimeType,
+    sizeBytes: parseNumericToken(item.sizeBytes),
+    availableLocally: Boolean(item.availableLocally),
+    supportedByTarget: Boolean(item.supportedByTarget),
+    unavailableReason: item.unavailableReason || undefined,
+  }));
+}
+
+function toDockPreviewRecord(
+  record: {
+    readonly turnNumber: number;
+    readonly messageId: string;
+    readonly role: string;
+    readonly authorLabel: string;
+    readonly purifiedText: string;
+    readonly interrupted: boolean;
+    readonly toolSummaries: readonly string[];
+    readonly omittedAttachments: readonly string[];
+  },
+): ContinuationDockPreviewRecord {
+  const roleStr = String(record.role || '');
+  const role =
+    roleStr === 'MESSAGE_ROLE_USER' || roleStr === 'user'
+      ? 'user'
+      : roleStr === 'MESSAGE_ROLE_ASSISTANT' || roleStr === 'assistant'
+        ? 'assistant'
+        : 'system';
+  return {
+    turnNumber: record.turnNumber,
+    messageId: record.messageId,
+    role,
+    authorLabel: record.authorLabel,
+    purifiedText: record.purifiedText,
+    interrupted: record.interrupted,
+    toolSummaries: record.toolSummaries,
+    omittedAttachments: record.omittedAttachments,
+  };
+}
+
+function mapOperationPhaseToDockPhase(phase: string): ContinuationDockPhase | null {
+  switch (phase) {
+    case 'CONTINUATION_PHASE_PREPARING':
+      return 'sending_preparing';
+    case 'CONTINUATION_PHASE_OPENING_TARGET':
+      return 'sending_opening';
+    case 'CONTINUATION_PHASE_DISPATCHING':
+      return 'sending_dispatching';
+    case 'CONTINUATION_PHASE_RECONCILE_REQUIRED':
+      return 'reconcile_required';
+    default:
+      return null;
+  }
+}
+
+function presentContinuationError(
+  errorCode: ContinuationErrorCode__Output | string | undefined,
+  rawError: unknown,
+  stage: string,
+  operationId?: string,
+  targetChannelLabel = '目标渠道',
+): ContinuationErrorPresentation {
+  const opPrefix = operationId?.trim() ? operationId.trim().slice(0, 8) : undefined;
+  const code = String(errorCode ?? 'CONTINUATION_ERROR_CODE_UNSPECIFIED').trim();
+
+  const buildDetail = (safeCode?: string): ContinuationDockTechnicalDetail | null => {
+    const resolvedCode =
+      safeCode || (code && code !== 'CONTINUATION_ERROR_CODE_UNSPECIFIED' ? code : undefined);
+    if (!resolvedCode && !opPrefix && !stage) return null;
+    return {
+      ...(resolvedCode ? { code: resolvedCode } : {}),
+      ...(opPrefix ? { operationPrefix: opPrefix } : {}),
+      ...(stage ? { stage } : {}),
+    };
+  };
+
+  switch (code) {
+    case 'CONTINUATION_ERROR_CODE_HISTORY_DRIFT':
+    case 'CONTINUATION_ERROR_CODE_PREVIEW_EXPIRED':
+      return {
+        message: '对话或关联项目已更新，请重新核对后再发送。',
+        actionLabel: '重新核对',
+        actionKind: 'reprepare',
+        technicalDetail: buildDetail(code),
+      };
+    case 'CONTINUATION_ERROR_CODE_SUMMARY_UNCONFIGURED':
+      return {
+        message: '尚未设置摘要模型',
+        actionLabel: '前往设置',
+        actionKind: 'open_settings',
+        technicalDetail: buildDetail(code),
+      };
+    case 'CONTINUATION_ERROR_CODE_SUMMARY_DRIFT':
+      return {
+        message: '摘要模型设置已变更，请重新确认',
+        actionLabel: '重新核对',
+        actionKind: 'reprepare',
+        technicalDetail: buildDetail(code),
+      };
+    case 'CONTINUATION_ERROR_CODE_SUMMARY_FAILED':
+      return {
+        message: '生成摘要失败，请重试或改用全文接续。',
+        technicalDetail: buildDetail(code),
+      };
+    case 'CONTINUATION_ERROR_CODE_BUDGET_EXCEEDED':
+      return {
+        message: `全部对话超出${targetChannelLabel}当前上下文上限，请改用摘要接续或新开对话。`,
+        technicalDetail: buildDetail(code),
+      };
+    case 'CONTINUATION_ERROR_CODE_SESSION_BUSY':
+      return {
+        message: '当前对话仍在处理中，请等待本轮完成后再切换。',
+        technicalDetail: buildDetail(code),
+      };
+    case 'CONTINUATION_ERROR_CODE_QUEUE_NON_EMPTY':
+      return {
+        message: '当前还有等待发送的消息，请先完成或清空队列后再切换。',
+        technicalDetail: buildDetail(code),
+      };
+    case 'CONTINUATION_ERROR_CODE_CONTROL_MODE_BLOCKED':
+      return {
+        message: '当前对话暂不支持直接切换渠道。',
+        technicalDetail: buildDetail(code),
+      };
+    case 'CONTINUATION_ERROR_CODE_UNSUPPORTED_DRIVER':
+      return {
+        message: `${targetChannelLabel}暂不支持对话内接续，可使用「换用其他智能体新建对话」。`,
+        technicalDetail: buildDetail(code),
+      };
+    case 'CONTINUATION_ERROR_CODE_AUTH_REQUIRED':
+      return {
+        message: `${targetChannelLabel}需要先完成登录后再切换。`,
+        technicalDetail: buildDetail(code),
+      };
+    case 'CONTINUATION_ERROR_CODE_MODEL_UNAVAILABLE':
+      return {
+        message: '所选模型当前不可用，请重新选择模型。',
+        technicalDetail: buildDetail(code),
+      };
+    case 'CONTINUATION_ERROR_CODE_RECONCILE_PENDING':
+      return {
+        message: '存在待核对的切换请求，请先完成核对。',
+        technicalDetail: buildDetail(code),
+      };
+    case 'CONTINUATION_ERROR_CODE_IDEMPOTENCY_CONFLICT':
+      return {
+        message: '发送内容已变更，请重新核对后再发送。',
+        actionLabel: '重新核对',
+        actionKind: 'reprepare',
+        technicalDetail: buildDetail(code),
+      };
+    default: {
+      const presented = presentError(rawError, '切换渠道失败');
+      const safeCode = presented.detail?.split(' · ')[0] || undefined;
+      return {
+        message: presented.message,
+        ...(safeCode?.includes('FAILED_PRECONDITION')
+          ? { actionLabel: '重新核对', actionKind: 'reprepare' as const }
+          : {}),
+        technicalDetail: buildDetail(safeCode),
+      };
+    }
+  }
+}
+
+// ==============================
+// 导出跨渠道对话接续编排 Hook
+// ==============================
+
+export function useSessionContinuation({
+  sessionId,
+  sessionSummary,
+  activeContinuation,
+  continuationMarkers,
+  committedTurnCount,
+  archived,
+  daemonCapabilities,
+  nodeKey,
+  workspaceRoot,
+  isLocalDaemon,
+  draftKey,
+  draftMarkup,
+  isControlledDraft,
+  onClearSubmittedDraft,
+  onRefreshSession,
+  onOpenSettings,
+  onViewReconcileTargetHistory,
+  onPushToast,
+  continuationEnabledOverride,
+}: UseSessionContinuationOptions): UseSessionContinuationResult {
+  const [unsupportedNodes, setUnsupportedNodes] = React.useState<Readonly<Record<string, true>>>(
+    {},
+  );
+  const [selectedTarget, setSelectedTarget] = React.useState<ContinuationTargetSelection | null>(
+    null,
+  );
+  const [instanceSeq, setInstanceSeq] = React.useState(0);
+  const [phase, setPhase] = React.useState<ContinuationDockPhase>('choose');
+  const [prepareResponse, setPrepareResponse] =
+    React.useState<PrepareContinuationResponse__Output | null>(null);
+  const [selectedAttachmentKeys, setSelectedAttachmentKeys] = React.useState<readonly string[]>(
+    [],
+  );
+  const [previewRecords, setPreviewRecords] = React.useState<
+    readonly ContinuationDockPreviewRecord[]
+  >([]);
+  const [previewCursor, setPreviewCursor] = React.useState('');
+  const [previewHasMore, setPreviewHasMore] = React.useState(false);
+  const [previewLoading, setPreviewLoading] = React.useState(false);
+  const [summaryProgress, setSummaryProgress] =
+    React.useState<ContinuationDockSummaryProgress | null>(null);
+  const [generatedSummaryText, setGeneratedSummaryText] = React.useState('');
+  const [summaryText, setSummaryText] = React.useState('');
+  const [estimatedSummaryTokens, setEstimatedSummaryTokens] = React.useState<number | undefined>(
+    undefined,
+  );
+  const [summaryFitsTargetBudget, setSummaryFitsTargetBudget] = React.useState(true);
+  const [errorState, setErrorState] = React.useState<ContinuationErrorPresentation | null>(null);
+  const [reconcileOpId, setReconcileOpId] = React.useState<string | null>(null);
+
+  const mountedRef = React.useRef(true);
+  const activeSessionIdRef = React.useRef<string | null | undefined>(sessionId);
+  activeSessionIdRef.current = sessionId;
+
+  const prepareGenRef = React.useRef(0);
+  const previewGenRef = React.useRef(0);
+  const summaryGenRef = React.useRef(0);
+  const draftVersionRef = React.useRef(1);
+  const preparedDraftSigRef = React.useRef('');
+  const activeSummaryStreamRef = React.useRef<{
+    readonly requestId: string;
+    readonly unsubscribe: () => void;
+  } | null>(null);
+  const committingRef = React.useRef(false);
+  const inFlightCommitRef = React.useRef<InFlightCommitState | null>(null);
+  const idempotencyKeyRef = React.useRef<{ readonly key: string; readonly operationId: string } | null>(
+    null,
+  );
+  const draftMarkupRef = React.useRef(draftMarkup);
+  draftMarkupRef.current = draftMarkup;
+
+  const sessionKey = (sessionId || '').trim();
+  const draftSnapshot = readDraft(draftKey);
+  const newAttachmentBytes = React.useMemo(
+    () =>
+      draftSnapshot.files.reduce(
+        (sum, item) => sum + (item.file?.size && Number.isFinite(item.file.size) ? item.file.size : 0),
+        0,
+      ),
+    [draftSnapshot.files],
+  );
+  const plainDraftText = React.useMemo(() => markupToPlainPrompt(draftMarkup), [draftMarkup]);
+  const draftSignature = `${plainDraftText.length}:${newAttachmentBytes}`;
+
+  const cleanupSummaryStream = React.useCallback((sendCancelRpc: boolean) => {
+    const active = activeSummaryStreamRef.current;
+    if (!active) return;
+    activeSummaryStreamRef.current = null;
+    active.unsubscribe();
+    if (sendCancelRpc) {
+      const client = getVerdorClient();
+      if (typeof client.generateContinuationSummaryCancel === 'function') {
+        void client.generateContinuationSummaryCancel(active.requestId).catch(() => {});
+      }
+    }
+  }, []);
+
+  const resetLocalContinuationState = React.useCallback(() => {
+    cleanupSummaryStream(true);
+    prepareGenRef.current += 1;
+    previewGenRef.current += 1;
+    summaryGenRef.current += 1;
+    committingRef.current = false;
+    inFlightCommitRef.current = null;
+    idempotencyKeyRef.current = null;
+    preparedDraftSigRef.current = '';
+    setSelectedTarget(null);
+    setPhase('choose');
+    setPrepareResponse(null);
+    setSelectedAttachmentKeys([]);
+    setPreviewRecords([]);
+    setPreviewCursor('');
+    setPreviewHasMore(false);
+    setPreviewLoading(false);
+    setSummaryProgress(null);
+    setGeneratedSummaryText('');
+    setSummaryText('');
+    setEstimatedSummaryTokens(undefined);
+    setSummaryFitsTargetBudget(true);
+    setErrorState(null);
+    setReconcileOpId(null);
+  }, [cleanupSummaryStream]);
+
+  React.useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      cleanupSummaryStream(true);
+      prepareGenRef.current += 1;
+      previewGenRef.current += 1;
+      summaryGenRef.current += 1;
+    };
+  }, [cleanupSummaryStream]);
+
+  // 切换会话时彻底清理本地临时接续状态并中止旧摘要流。
+  React.useEffect(() => {
+    resetLocalContinuationState();
+  }, [sessionKey, resetLocalContinuationState]);
+
+  const markNodeUnsupported = React.useCallback(() => {
+    setUnsupportedNodes((prev) => (prev[nodeKey] ? prev : { ...prev, [nodeKey]: true }));
+    resetLocalContinuationState();
+    onPushToast?.(
+      '当前服务版本暂不支持对话内切换渠道，可使用「换用其他智能体新建对话」。',
+      'warning',
+    );
+  }, [nodeKey, onPushToast, resetLocalContinuationState]);
+
+  const finalizeCommitted = React.useCallback(
+    (committedOpId: string) => {
+      const inFlight = inFlightCommitRef.current;
+      if (inFlight && inFlight.operationId === committedOpId) {
+        if (!isControlledDraft) {
+          consumeDraft(draftKey, inFlight.submittedDraftSnapshot);
+        }
+        onClearSubmittedDraft(inFlight.submittedMarkup, inFlight.submittedDraftSnapshot);
+      }
+      resetLocalContinuationState();
+    },
+    [draftKey, isControlledDraft, onClearSubmittedDraft, resetLocalContinuationState],
+  );
+
+  // 监听 WatchSession 推送的 continuationCommitted 标记与 continuationUpdated 阶段帧。
+  React.useEffect(() => {
+    const inFlight = inFlightCommitRef.current;
+    if (!inFlight || inFlight.sessionId !== sessionKey) return;
+
+    const committedMarker = continuationMarkers.find(
+      (marker) => marker.operationId === inFlight.operationId,
+    );
+    if (committedMarker) {
+      finalizeCommitted(inFlight.operationId);
+      return;
+    }
+
+    if (activeContinuation && activeContinuation.operationId === inFlight.operationId) {
+      if (activeContinuation.phase === 'CONTINUATION_PHASE_COMMITTED') {
+        finalizeCommitted(inFlight.operationId);
+        return;
+      }
+      if (activeContinuation.phase === 'CONTINUATION_PHASE_RECONCILE_REQUIRED') {
+        committingRef.current = false;
+        inFlightCommitRef.current = null;
+        setReconcileOpId(activeContinuation.operationId);
+        setPhase('reconcile_required');
+        setErrorState(
+          activeContinuation.errorMessage
+            ? presentContinuationError(
+                activeContinuation.errorCode,
+                activeContinuation.errorMessage,
+                'reconcile_required',
+                activeContinuation.operationId,
+                selectedTarget?.provider.displayName || '目标渠道',
+              )
+            : null,
+        );
+        return;
+      }
+      if (
+        activeContinuation.phase === 'CONTINUATION_PHASE_FAILED' ||
+        activeContinuation.phase === 'CONTINUATION_PHASE_CANCELLED'
+      ) {
+        committingRef.current = false;
+        const prevMode = inFlight.mode;
+        inFlightCommitRef.current = null;
+        setPhase(prevMode === 'summary' ? 'review_summary' : 'choose');
+        setErrorState(
+          presentContinuationError(
+            activeContinuation.errorCode,
+            activeContinuation.errorMessage || '切换渠道未完成，请重试。',
+            activeContinuation.phase,
+            activeContinuation.operationId,
+            selectedTarget?.provider.displayName || '目标渠道',
+          ),
+        );
+        return;
+      }
+      const mapped = mapOperationPhaseToDockPhase(activeContinuation.phase);
+      if (mapped) {
+        setPhase(mapped);
+      }
+    }
+  }, [
+    activeContinuation,
+    continuationMarkers,
+    finalizeCommitted,
+    selectedTarget?.provider.displayName,
+    sessionKey,
+  ]);
+
+  const runPrepare = React.useCallback(
+    async (
+      target: ContinuationTargetSelection,
+      attachmentKeys: readonly string[],
+      draftVersion: number,
+      options?: { readonly silent?: boolean },
+    ) => {
+      const targetSessionId = activeSessionIdRef.current?.trim();
+      if (!targetSessionId) return;
+      const myGen = ++prepareGenRef.current;
+      const currentPlainLen = markupToPlainPrompt(draftMarkupRef.current).length;
+      const currentFiles = readDraft(draftKey).files;
+      const currentAttBytes = currentFiles.reduce(
+        (sum, item) => sum + (item.file?.size && Number.isFinite(item.file.size) ? item.file.size : 0),
+        0,
+      );
+      const currentSig = `${currentPlainLen}:${currentAttBytes}`;
+
+      if (!options?.silent) {
+        setPhase('preparing_preview');
+        setErrorState(null);
+      }
+
+      try {
+        const res = await getVerdorClient().prepareContinuation({
+          sessionId: targetSessionId,
+          expectedSegmentId: sessionSummary?.activeSegmentId || '0',
+          target: {
+            providerId: target.provider.providerId,
+            harnessKind: target.provider.harnessKind,
+            modelProvider: target.modelProvider ?? '',
+            modelId: target.modelId,
+          },
+          selectedHistoryAttachmentKeys: attachmentKeys,
+          draftVersion,
+          draftCharCount: currentPlainLen,
+          newAttachmentsBytes: currentAttBytes,
+        });
+
+        if (
+          !mountedRef.current ||
+          activeSessionIdRef.current?.trim() !== targetSessionId ||
+          prepareGenRef.current !== myGen
+        ) {
+          return;
+        }
+
+        preparedDraftSigRef.current = currentSig;
+        idempotencyKeyRef.current = null;
+        setPrepareResponse(res);
+        setErrorState(null);
+        setPhase((prev) =>
+          prev === 'preparing_preview' || prev === 'error' ? 'choose' : prev,
+        );
+      } catch (err) {
+        if (
+          !mountedRef.current ||
+          activeSessionIdRef.current?.trim() !== targetSessionId ||
+          prepareGenRef.current !== myGen
+        ) {
+          return;
+        }
+        if (isUnimplementedError(err)) {
+          markNodeUnsupported();
+          return;
+        }
+        if (!options?.silent) {
+          setPhase('error');
+        }
+        setErrorState(
+          presentContinuationError(
+            undefined,
+            err,
+            'prepare',
+            undefined,
+            target.provider.displayName,
+          ),
+        );
+      }
+    },
+    [draftKey, markNodeUnsupported, sessionSummary?.activeSegmentId],
+  );
+
+  // 草稿长度或新附件体积变化时递增版本号，并在非发送/非摘要生成态防抖重算预算。
+  React.useEffect(() => {
+    draftVersionRef.current += 1;
+    if (!selectedTarget || !prepareResponse) return;
+    if (
+      phase === 'preparing_preview' ||
+      phase === 'generating_summary' ||
+      phase === 'sending_preparing' ||
+      phase === 'sending_opening' ||
+      phase === 'sending_dispatching' ||
+      phase === 'reconcile_required'
+    ) {
+      return;
+    }
+    if (draftSignature === preparedDraftSigRef.current) return;
+
+    const scheduledDraftVersion = draftVersionRef.current;
+    const timer = setTimeout(() => {
+      void runPrepare(selectedTarget, selectedAttachmentKeys, scheduledDraftVersion, {
+        silent: true,
+      });
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [
+    draftSignature,
+    phase,
+    prepareResponse,
+    runPrepare,
+    selectedAttachmentKeys,
+    selectedTarget,
+  ]);
+
+  const selectTarget = React.useCallback(
+    (target: ContinuationTargetSelection) => {
+      const targetSessionId = activeSessionIdRef.current?.trim();
+      if (!targetSessionId || committingRef.current) return;
+
+      cleanupSummaryStream(true);
+      const stalePreviewId = prepareResponse?.previewId;
+      if (stalePreviewId) {
+        void getVerdorClient()
+          .cancelContinuation({
+            sessionId: targetSessionId,
+            previewId: stalePreviewId,
+            abandonReconcile: false,
+          })
+          .catch(() => {});
+      }
+
+      previewGenRef.current += 1;
+      summaryGenRef.current += 1;
+      idempotencyKeyRef.current = null;
+      setSelectedTarget(target);
+      setInstanceSeq((seq) => seq + 1);
+      setPrepareResponse(null);
+      setSelectedAttachmentKeys([]);
+      setPreviewRecords([]);
+      setPreviewCursor('');
+      setPreviewHasMore(false);
+      setPreviewLoading(false);
+      setSummaryProgress(null);
+      setGeneratedSummaryText('');
+      setSummaryText('');
+      setEstimatedSummaryTokens(undefined);
+      setSummaryFitsTargetBudget(true);
+      setErrorState(null);
+      setReconcileOpId(null);
+
+      void runPrepare(target, [], draftVersionRef.current);
+    },
+    [cleanupSummaryStream, prepareResponse?.previewId, runPrepare],
+  );
+
+  const handleToggleHistoryAttachment = React.useCallback(
+    (attachmentKey: string, selected: boolean) => {
+      if (!selectedTarget || committingRef.current || phase === 'generating_summary') return;
+      const nextKeys = selected
+        ? Array.from(new Set([...selectedAttachmentKeys, attachmentKey]))
+        : selectedAttachmentKeys.filter((item) => item !== attachmentKey);
+      setSelectedAttachmentKeys(nextKeys);
+      setPreviewRecords([]);
+      setPreviewCursor('');
+      setPreviewHasMore(false);
+      void runPrepare(selectedTarget, nextKeys, draftVersionRef.current, { silent: true });
+    },
+    [phase, runPrepare, selectedAttachmentKeys, selectedTarget],
+  );
+
+  const handleLoadPreview = React.useCallback(async () => {
+    const previewId = prepareResponse?.previewId?.trim();
+    const targetSessionId = activeSessionIdRef.current?.trim();
+    if (!previewId || !targetSessionId || previewLoading) return;
+    const myGen = ++previewGenRef.current;
+    setPreviewLoading(true);
+    try {
+      const res = await getVerdorClient().readContinuationPreview({
+        previewId,
+        cursor: previewCursor,
+        pageSize: 20,
+      });
+      if (
+        !mountedRef.current ||
+        activeSessionIdRef.current?.trim() !== targetSessionId ||
+        previewGenRef.current !== myGen
+      ) {
+        return;
+      }
+      const incoming = (res.records ?? []).map(toDockPreviewRecord);
+      setPreviewRecords((prev) => {
+        const seen = new Set(prev.map((item) => item.messageId));
+        const merged = [...prev];
+        for (const item of incoming) {
+          if (item.messageId && seen.has(item.messageId)) continue;
+          if (item.messageId) seen.add(item.messageId);
+          merged.push(item);
+        }
+        return merged;
+      });
+      setPreviewCursor(res.nextCursor ?? '');
+      setPreviewHasMore(Boolean(res.hasMore));
+      if (res.exclusions) {
+        setPrepareResponse((prev) =>
+          prev && prev.previewId === previewId ? { ...prev, exclusions: res.exclusions } : prev,
+        );
+      }
+    } catch (err) {
+      if (
+        !mountedRef.current ||
+        activeSessionIdRef.current?.trim() !== targetSessionId ||
+        previewGenRef.current !== myGen
+      ) {
+        return;
+      }
+      if (isUnimplementedError(err)) {
+        markNodeUnsupported();
+        return;
+      }
+      setErrorState(
+        presentContinuationError(
+          undefined,
+          err,
+          'preview',
+          undefined,
+          selectedTarget?.provider.displayName,
+        ),
+      );
+    } finally {
+      if (mountedRef.current && previewGenRef.current === myGen) {
+        setPreviewLoading(false);
+      }
+    }
+  }, [
+    markNodeUnsupported,
+    prepareResponse?.previewId,
+    previewCursor,
+    previewLoading,
+    selectedTarget?.provider.displayName,
+  ]);
+
+  const handleGenerateSummary = React.useCallback(async () => {
+    const previewId = prepareResponse?.previewId?.trim();
+    const targetSessionId = activeSessionIdRef.current?.trim();
+    if (!previewId || !targetSessionId || committingRef.current) return;
+
+    cleanupSummaryStream(true);
+    const myGen = ++summaryGenRef.current;
+    const summaryRequestId = createClientUuid();
+    let streamedBuffer = '';
+    let settled = false;
+
+    setPhase('generating_summary');
+    setSummaryProgress(null);
+    setErrorState(null);
+
+    const client = getVerdorClient();
+    const finishStream = () => {
+      if (settled) return;
+      settled = true;
+      if (activeSummaryStreamRef.current?.requestId === summaryRequestId) {
+        activeSummaryStreamRef.current.unsubscribe();
+        activeSummaryStreamRef.current = null;
+      }
+    };
+
+    const unsubscribe = client.onContinuationSummaryFrame(
+      (envelope: ContinuationSummaryStreamEnvelope) => {
+        if (envelope.requestId !== summaryRequestId) return;
+        if (
+          !mountedRef.current ||
+          activeSessionIdRef.current?.trim() !== targetSessionId ||
+          summaryGenRef.current !== myGen
+        ) {
+          finishStream();
+          return;
+        }
+
+        if (envelope.frame) {
+          const frame = envelope.frame;
+          if (frame.totalChunks > 0 || frame.stageLabel) {
+            setSummaryProgress({
+              completedChunks: frame.completedChunks,
+              totalChunks: frame.totalChunks,
+              stageLabel: frame.stageLabel || undefined,
+            });
+          }
+          if (frame.textDelta) {
+            streamedBuffer += frame.textDelta;
+          }
+          if (
+            (frame.errorCode && frame.errorCode !== 'CONTINUATION_ERROR_CODE_UNSPECIFIED') ||
+            frame.errorMessage
+          ) {
+            finishStream();
+            setPhase('choose');
+            setErrorState(
+              presentContinuationError(
+                frame.errorCode,
+                frame.errorMessage || '生成摘要失败，请重试。',
+                'summary',
+                summaryRequestId,
+                selectedTarget?.provider.displayName,
+              ),
+            );
+            return;
+          }
+          if (frame.done) {
+            finishStream();
+            const finalText = (frame.finalSummaryText || streamedBuffer).trim();
+            if (!finalText) {
+              setPhase('choose');
+              setErrorState(
+                presentContinuationError(
+                  'CONTINUATION_ERROR_CODE_SUMMARY_FAILED',
+                  '摘要结果为空',
+                  'summary',
+                  summaryRequestId,
+                  selectedTarget?.provider.displayName,
+                ),
+              );
+              return;
+            }
+            const estTokens = parseNumericToken(frame.estimatedSummaryTokens);
+            setGeneratedSummaryText(finalText);
+            setSummaryText(finalText);
+            setEstimatedSummaryTokens(estTokens > 0 ? estTokens : undefined);
+            setSummaryFitsTargetBudget(frame.fitsTargetBudget !== false);
+            setPhase('review_summary');
+            setErrorState(null);
+            return;
+          }
+        }
+
+        if (envelope.done && !settled) {
+          finishStream();
+          if (isUnimplementedError(envelope.error, envelope.errorCode)) {
+            markNodeUnsupported();
+            return;
+          }
+          if (envelope.errorCode?.toUpperCase() === 'CANCELLED') {
+            return;
+          }
+          if (envelope.error) {
+            setPhase('choose');
+            setErrorState(
+              presentContinuationError(
+                undefined,
+                new Error(envelope.error),
+                'summary',
+                summaryRequestId,
+                selectedTarget?.provider.displayName,
+              ),
+            );
+            return;
+          }
+          const fallbackFinal = streamedBuffer.trim();
+          if (fallbackFinal) {
+            setGeneratedSummaryText(fallbackFinal);
+            setSummaryText(fallbackFinal);
+            setPhase('review_summary');
+            setErrorState(null);
+          } else {
+            setPhase('choose');
+            setErrorState(
+              presentContinuationError(
+                'CONTINUATION_ERROR_CODE_SUMMARY_FAILED',
+                '摘要结果为空',
+                'summary',
+                summaryRequestId,
+                selectedTarget?.provider.displayName,
+              ),
+            );
+          }
+        }
+      },
+    );
+
+    activeSummaryStreamRef.current = {
+      requestId: summaryRequestId,
+      unsubscribe,
+    };
+
+    try {
+      await client.generateContinuationSummaryStart(
+        {
+          previewId,
+          summaryRequestId,
+          confirmedSummaryRecipientFingerprint:
+            prepareResponse?.summaryRecipient?.recipientFingerprint ?? '',
+        },
+        summaryRequestId,
+      );
+    } catch (err) {
+      finishStream();
+      if (
+        !mountedRef.current ||
+        activeSessionIdRef.current?.trim() !== targetSessionId ||
+        summaryGenRef.current !== myGen
+      ) {
+        return;
+      }
+      if (isUnimplementedError(err)) {
+        markNodeUnsupported();
+        return;
+      }
+      setPhase('choose');
+      setErrorState(
+        presentContinuationError(
+          undefined,
+          err,
+          'summary',
+          summaryRequestId,
+          selectedTarget?.provider.displayName,
+        ),
+      );
+    }
+  }, [
+    cleanupSummaryStream,
+    markNodeUnsupported,
+    prepareResponse?.previewId,
+    prepareResponse?.summaryRecipient?.recipientFingerprint,
+    selectedTarget?.provider.displayName,
+  ]);
+
+  const executeCommit = React.useCallback(
+    async (
+      mode: 'full' | 'summary',
+      attachmentKeys: readonly string[],
+      confirmedSummaryText: string,
+    ) => {
+      if (committingRef.current) return;
+      const targetSessionId = activeSessionIdRef.current?.trim();
+      if (!targetSessionId || !selectedTarget || !prepareResponse?.previewId) return;
+
+      const submittedDraftSnapshot = readDraft(draftKey);
+      const submittedMarkup = draftMarkupRef.current;
+      const submittedDraftVersion = draftVersionRef.current;
+      const prompt = markupToPlainPrompt(submittedMarkup).trim();
+      const baseMentions = extractMentionsFromMarkup(submittedMarkup);
+
+      if (!prompt && submittedDraftSnapshot.files.length === 0) {
+        return;
+      }
+      if (mode === 'summary' && !confirmedSummaryText.trim()) {
+        return;
+      }
+
+      const preparedAtts =
+        submittedDraftSnapshot.files.length > 0
+          ? await prepareExternalAttachmentsForSubmit({
+              externalFiles: submittedDraftSnapshot.files,
+              workspaceRoot,
+              supportsMultimodalImage: selectedTarget.provider.capabilities.supportsMultimodalImage,
+              isLocalDaemon,
+            })
+          : { mentions: [], attachments: [], warnings: [], error: undefined };
+
+      if (preparedAtts.error) {
+        setErrorState({
+          message: preparedAtts.error,
+          technicalDetail: { stage: 'attachments' },
+        });
+        return;
+      }
+      for (const warn of preparedAtts.warnings) {
+        onPushToast?.(warn, 'warning');
+      }
+
+      const mergedMentions = Array.from(new Set([...baseMentions, ...preparedAtts.mentions]));
+      const protoMode: ContinuationMode =
+        mode === 'summary'
+          ? 'CONTINUATION_MODE_SUMMARY'
+          : 'CONTINUATION_MODE_FULL_TRANSCRIPT';
+
+      const reuseKey = JSON.stringify([
+        targetSessionId,
+        prepareResponse.previewId,
+        protoMode,
+        submittedDraftVersion,
+        prompt,
+        confirmedSummaryText.trim(),
+        [...attachmentKeys].sort(),
+      ]);
+      const operationId =
+        idempotencyKeyRef.current?.key === reuseKey
+          ? idempotencyKeyRef.current.operationId
+          : createClientUuid();
+      idempotencyKeyRef.current = { key: reuseKey, operationId };
+
+      committingRef.current = true;
+      inFlightCommitRef.current = {
+        sessionId: targetSessionId,
+        operationId,
+        mode,
+        submittedMarkup,
+        submittedDraftSnapshot,
+        submittedDraftVersion,
+      };
+      setPhase('sending_preparing');
+      setErrorState(null);
+
+      try {
+        const res = await getVerdorClient().commitContinuation({
+          sessionId: targetSessionId,
+          previewId: prepareResponse.previewId,
+          operationId,
+          mode: protoMode,
+          confirmedHistoryVersion: prepareResponse.historyVersion,
+          confirmedPurifiedContentSha256: prepareResponse.purifiedContentSha256,
+          confirmedTargetRecipientFingerprint:
+            prepareResponse.targetRecipient?.recipientFingerprint ?? '',
+          selectedHistoryAttachmentKeys: attachmentKeys,
+          confirmedSummaryText: mode === 'summary' ? confirmedSummaryText.trim() : '',
+          draftVersion: submittedDraftVersion,
+          prompt,
+          mentions: mergedMentions,
+          attachments: preparedAtts.attachments,
+        });
+
+        if (!mountedRef.current || activeSessionIdRef.current?.trim() !== targetSessionId) {
+          committingRef.current = false;
+          inFlightCommitRef.current = null;
+          return;
+        }
+
+        const op: ContinuationOperation__Output | null = res.operation ?? null;
+        if (!op || op.phase === 'CONTINUATION_PHASE_COMMITTED') {
+          finalizeCommitted(operationId);
+          return;
+        }
+
+        if (op.phase === 'CONTINUATION_PHASE_RECONCILE_REQUIRED') {
+          committingRef.current = false;
+          inFlightCommitRef.current = null;
+          setReconcileOpId(op.operationId || operationId);
+          setPhase('reconcile_required');
+          setErrorState(
+            op.errorMessage
+              ? presentContinuationError(
+                  op.errorCode,
+                  op.errorMessage,
+                  'reconcile_required',
+                  op.operationId || operationId,
+                  selectedTarget.provider.displayName,
+                )
+              : null,
+          );
+          return;
+        }
+
+        if (
+          op.phase === 'CONTINUATION_PHASE_FAILED' ||
+          op.phase === 'CONTINUATION_PHASE_CANCELLED'
+        ) {
+          committingRef.current = false;
+          inFlightCommitRef.current = null;
+          setPhase(mode === 'summary' ? 'review_summary' : 'choose');
+          setErrorState(
+            presentContinuationError(
+              op.errorCode,
+              op.errorMessage || '切换渠道未完成，请重试。',
+              op.phase,
+              op.operationId || operationId,
+              selectedTarget.provider.displayName,
+            ),
+          );
+          return;
+        }
+
+        const mapped = mapOperationPhaseToDockPhase(op.phase);
+        if (mapped) {
+          setPhase(mapped);
+        }
+      } catch (err) {
+        if (!mountedRef.current || activeSessionIdRef.current?.trim() !== targetSessionId) {
+          committingRef.current = false;
+          inFlightCommitRef.current = null;
+          return;
+        }
+        committingRef.current = false;
+        inFlightCommitRef.current = null;
+        if (isUnimplementedError(err)) {
+          markNodeUnsupported();
+          return;
+        }
+        setPhase(mode === 'summary' ? 'review_summary' : 'choose');
+        setErrorState(
+          presentContinuationError(
+            undefined,
+            err,
+            'commit',
+            operationId,
+            selectedTarget.provider.displayName,
+          ),
+        );
+      }
+    },
+    [
+      draftKey,
+      finalizeCommitted,
+      isLocalDaemon,
+      markNodeUnsupported,
+      onPushToast,
+      prepareResponse,
+      selectedTarget,
+      workspaceRoot,
+    ],
+  );
+
+  const handleCommitFull = React.useCallback(
+    async ({ selectedHistoryAttachmentKeys }: { readonly selectedHistoryAttachmentKeys: readonly string[] }) => {
+      await executeCommit('full', selectedHistoryAttachmentKeys, '');
+    },
+    [executeCommit],
+  );
+
+  const handleCommitSummary = React.useCallback(
+    async ({
+      summaryText: confirmedSummaryText,
+      selectedHistoryAttachmentKeys,
+    }: {
+      readonly summaryText: string;
+      readonly selectedHistoryAttachmentKeys: readonly string[];
+    }) => {
+      await executeCommit('summary', selectedHistoryAttachmentKeys, confirmedSummaryText);
+    },
+    [executeCommit],
+  );
+
+  const cancelContinuation = React.useCallback(
+    (info?: { readonly hadGeneratedSummary?: boolean }) => {
+      if (committingRef.current) return;
+      const targetSessionId = activeSessionIdRef.current?.trim();
+      const targetName = selectedTarget?.provider.displayName || '目标渠道';
+      const stalePreviewId = prepareResponse?.previewId;
+      const hadSummary =
+        info?.hadGeneratedSummary ?? Boolean(generatedSummaryText.trim() || summaryText.trim());
+
+      resetLocalContinuationState();
+
+      if (targetSessionId && stalePreviewId) {
+        void getVerdorClient()
+          .cancelContinuation({
+            sessionId: targetSessionId,
+            previewId: stalePreviewId,
+            abandonReconcile: false,
+          })
+          .catch(() => {});
+      }
+
+      if (hadSummary) {
+        onPushToast?.(`摘要已生成，未向 ${targetName} 发送。`, 'info');
+      }
+    },
+    [
+      generatedSummaryText,
+      onPushToast,
+      prepareResponse?.previewId,
+      resetLocalContinuationState,
+      selectedTarget?.provider.displayName,
+      summaryText,
+    ],
+  );
+
+  const abandonReconcile = React.useCallback(
+    async (explicitOperationId?: string) => {
+      const targetSessionId = activeSessionIdRef.current?.trim();
+      const opId =
+        explicitOperationId?.trim() ||
+        reconcileOpId?.trim() ||
+        activeContinuation?.operationId?.trim() ||
+        '';
+      if (!targetSessionId || !opId) return;
+
+      try {
+        await getVerdorClient().cancelContinuation({
+          sessionId: targetSessionId,
+          operationId: opId,
+          abandonReconcile: true,
+        });
+        if (!mountedRef.current || activeSessionIdRef.current?.trim() !== targetSessionId) {
+          return;
+        }
+        resetLocalContinuationState();
+        onPushToast?.('已结束核对，继续保留原渠道。', 'info');
+        await onRefreshSession?.(targetSessionId);
+      } catch (err) {
+        if (!mountedRef.current || activeSessionIdRef.current?.trim() !== targetSessionId) {
+          return;
+        }
+        const presented = presentError(err, '结束核对失败');
+        setErrorState({
+          message: presented.message,
+          technicalDetail: {
+            code: presented.detail?.split(' · ')[0],
+            operationPrefix: opId.slice(0, 8),
+            stage: 'abandon_reconcile',
+          },
+        });
+        onPushToast?.(presented.message, 'error');
+      }
+    },
+    [
+      activeContinuation?.operationId,
+      onPushToast,
+      onRefreshSession,
+      reconcileOpId,
+      resetLocalContinuationState,
+    ],
+  );
+
+  const isTopLevelStandard =
+    !archived &&
+    Boolean(sessionSummary) &&
+    !isSubSessionSummary(sessionSummary) &&
+    resolveEffectiveSessionControlMode(sessionSummary) === 'SESSION_CONTROL_MODE_USER_STANDARD';
+
+  const daemonSupportsContinuation =
+    Boolean(daemonCapabilities?.includes('session_continuation.v1')) &&
+    !unsupportedNodes[nodeKey];
+
+  const continuationEnabled =
+    continuationEnabledOverride ?? (isTopLevelStandard && daemonSupportsContinuation);
+
+  const pendingContinuationTarget = React.useMemo<ComposerBarProps['pendingContinuationTarget']>(
+    () =>
+      selectedTarget
+        ? {
+            providerId: selectedTarget.provider.providerId,
+            modelValue: selectedTarget.modelValue,
+            modelId: selectedTarget.modelId,
+          }
+        : null,
+    [selectedTarget],
+  );
+
+  const continuationDockProps = React.useMemo<ComposerBarProps['continuationDockProps']>(() => {
+    if (archived || !sessionKey) return null;
+
+    const sourceChannelLabel = resolveContinuationChannelLabel(
+      sessionSummary?.providerId,
+      sessionSummary?.harnessKind,
+    );
+    const sourceModelLabel = sessionSummary?.modelId || '当前模型';
+
+    // 1. 优先展示本机已触发的待切换确认面板（含核对态）
+    if (selectedTarget) {
+      const targetChannelLabel =
+        selectedTarget.provider.displayName ||
+        resolveContinuationChannelLabel(
+          selectedTarget.provider.providerId,
+          String(selectedTarget.provider.harnessKind),
+        );
+      const targetModelLabel = selectedTarget.modelLabel || selectedTarget.modelId;
+      const activeReconcileId = reconcileOpId || activeContinuation?.operationId || '';
+
+      const handleErrorAction = errorState?.actionKind
+        ? () => {
+            if (errorState.actionKind === 'open_settings') {
+              onOpenSettings?.();
+              return;
+            }
+            if (errorState.actionKind === 'reprepare') {
+              void runPrepare(selectedTarget, selectedAttachmentKeys, draftVersionRef.current);
+            }
+          }
+        : undefined;
+
+      return {
+        instanceKey: `${sessionKey}:${instanceSeq}`,
+        reason: prepareResponse?.reason ?? 'cross_provider',
+        sourceChannelLabel,
+        sourceModelLabel,
+        targetChannelLabel,
+        targetModelLabel,
+        targetRecipient: prepareResponse?.targetRecipient
+          ? {
+              displayLabel: prepareResponse.targetRecipient.displayLabel,
+              providerLabel: prepareResponse.targetRecipient.providerLabel || undefined,
+              accountAlias: prepareResponse.targetRecipient.accountAlias || undefined,
+              recipientFingerprint:
+                prepareResponse.targetRecipient.recipientFingerprint || undefined,
+            }
+          : null,
+        includedTurnCount: prepareResponse?.includedTurnCount ?? committedTurnCount,
+        targetBudget: toDockBudget(prepareResponse?.targetBudget ?? null),
+        fullTranscriptAvailable: prepareResponse
+          ? prepareResponse.fullTranscriptAvailable
+          : undefined,
+        fullTranscriptBlockedReason: prepareResponse?.fullTranscriptBlockedReason || undefined,
+        summaryAvailable: prepareResponse ? prepareResponse.summaryAvailable : true,
+        summaryBlockedReason: prepareResponse?.summaryBlockedReason || undefined,
+        summaryRecipient: prepareResponse?.summaryRecipient
+          ? {
+              displayLabel: prepareResponse.summaryRecipient.displayLabel,
+              providerLabel: prepareResponse.summaryRecipient.providerLabel || undefined,
+              accountAlias: prepareResponse.summaryRecipient.accountAlias || undefined,
+              recipientFingerprint:
+                prepareResponse.summaryRecipient.recipientFingerprint || undefined,
+            }
+          : null,
+        summarySameAsTarget: Boolean(prepareResponse?.summarySameAsTarget),
+        exclusions: prepareResponse?.exclusions
+          ? {
+              hiddenThinkingCount: prepareResponse.exclusions.hiddenThinkingCount,
+              rolledBackMessageCount: prepareResponse.exclusions.rolledBackMessageCount,
+              omittedAttachmentCount: prepareResponse.exclusions.omittedAttachmentCount,
+              redactedSecretCount: prepareResponse.exclusions.redactedSecretCount,
+              strippedSystemCount: prepareResponse.exclusions.strippedSystemCount,
+            }
+          : null,
+        historyAttachments: toDockAttachments(prepareResponse?.historyAttachments ?? []),
+        selectedHistoryAttachmentKeys: selectedAttachmentKeys,
+        onToggleHistoryAttachment: handleToggleHistoryAttachment,
+        previewRecords,
+        previewLoading,
+        previewHasMore,
+        onLoadPreview: handleLoadPreview,
+        phase,
+        summaryProgress,
+        generatedSummaryText,
+        summaryText,
+        onSummaryTextChange: setSummaryText,
+        summaryFitsTargetBudget,
+        estimatedSummaryTokens,
+        emptyDraftSuggestion: prepareResponse?.emptyDraftSuggestion || undefined,
+        errorText: errorState?.message ?? null,
+        errorActionLabel: errorState?.actionLabel,
+        onErrorAction: handleErrorAction,
+        technicalDetail: errorState?.technicalDetail ?? null,
+        onCancel: cancelContinuation,
+        onBackToChoose: () => {
+          setPhase('choose');
+          setErrorState(null);
+        },
+        onGenerateSummary: handleGenerateSummary,
+        onCommitFull: handleCommitFull,
+        onCommitSummary: handleCommitSummary,
+        onOpenSettings,
+        onViewTargetHistory:
+          activeReconcileId && onViewReconcileTargetHistory
+            ? () => onViewReconcileTargetHistory(activeReconcileId)
+            : activeReconcileId
+              ? () => {
+                  onPushToast?.(
+                    '请前往目标智能体客户端或控制台核对最近一条对话记录，确认后再决定是否重发。',
+                    'info',
+                  );
+                }
+              : undefined,
+        onAbandonReconcile: activeReconcileId
+          ? () => abandonReconcile(activeReconcileId)
+          : undefined,
+      };
+    }
+
+    // 2. 重启或切回会话后从服务端快照恢复的 reconcile_required 核对卡
+    if (
+      activeContinuation &&
+      activeContinuation.phase === 'CONTINUATION_PHASE_RECONCILE_REQUIRED'
+    ) {
+      const targetChannel = resolveContinuationChannelLabel(
+        activeContinuation.marker?.targetProviderId,
+        activeContinuation.marker?.targetHarnessKind,
+      );
+      const opId = activeContinuation.operationId;
+      return {
+        instanceKey: `reconcile-${opId}`,
+        phase: 'reconcile_required',
+        sourceChannelLabel,
+        sourceModelLabel,
+        targetChannelLabel: targetChannel !== '原渠道' ? targetChannel : '目标渠道',
+        targetModelLabel: activeContinuation.marker?.targetModelId || '目标模型',
+        targetRecipient: activeContinuation.marker?.targetRecipientLabel
+          ? { displayLabel: activeContinuation.marker.targetRecipientLabel }
+          : null,
+        includedTurnCount:
+          activeContinuation.marker?.includedTurnCount ?? committedTurnCount,
+        errorText:
+          errorState?.message ??
+          (activeContinuation.errorMessage
+            ? presentContinuationError(
+                activeContinuation.errorCode,
+                activeContinuation.errorMessage,
+                'reconcile_required',
+                opId,
+                targetChannel !== '原渠道' ? targetChannel : '目标渠道',
+              ).message
+            : null),
+        technicalDetail: errorState?.technicalDetail ?? {
+          ...(activeContinuation.errorCode &&
+          activeContinuation.errorCode !== 'CONTINUATION_ERROR_CODE_UNSPECIFIED'
+            ? { code: activeContinuation.errorCode }
+            : {}),
+          ...(opId ? { operationPrefix: opId.slice(0, 8) } : {}),
+          stage: 'reconcile_required',
+        },
+        onCancel: () => {},
+        onViewTargetHistory: onViewReconcileTargetHistory
+          ? () => onViewReconcileTargetHistory(opId)
+          : () => {
+              onPushToast?.(
+                '请前往目标智能体客户端或控制台核对最近一条对话记录，确认后再决定是否重发。',
+                'info',
+              );
+            },
+        onAbandonReconcile: () => abandonReconcile(opId),
+      };
+    }
+
+    return null;
+  }, [
+    abandonReconcile,
+    activeContinuation,
+    archived,
+    cancelContinuation,
+    committedTurnCount,
+    errorState,
+    estimatedSummaryTokens,
+    generatedSummaryText,
+    handleCommitFull,
+    handleCommitSummary,
+    handleGenerateSummary,
+    handleLoadPreview,
+    handleToggleHistoryAttachment,
+    instanceSeq,
+    onOpenSettings,
+    onPushToast,
+    onViewReconcileTargetHistory,
+    phase,
+    prepareResponse,
+    previewHasMore,
+    previewLoading,
+    previewRecords,
+    reconcileOpId,
+    runPrepare,
+    selectedAttachmentKeys,
+    selectedTarget,
+    sessionKey,
+    sessionSummary?.harnessKind,
+    sessionSummary?.modelId,
+    sessionSummary?.providerId,
+    summaryFitsTargetBudget,
+    summaryProgress,
+    summaryText,
+  ]);
+
+  return {
+    continuationEnabled,
+    pendingContinuationTarget,
+    continuationDockProps,
+    selectTarget,
+    cancelContinuation,
+    abandonReconcile,
+  };
+}

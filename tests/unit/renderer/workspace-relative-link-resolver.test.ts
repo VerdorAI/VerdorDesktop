@@ -102,6 +102,10 @@ function makeVirtualSession(
     controlMode: 'SESSION_CONTROL_MODE_UNSPECIFIED',
     spawnedBySessionId: '',
     controlUpdatedUnixMs: '0',
+    activeSegmentId: '0',
+    segmentCount: 0,
+    pendingContinuationId: '',
+    continuationState: 'CONTINUATION_PHASE_UNSPECIFIED',
     ...overrides,
   };
 }

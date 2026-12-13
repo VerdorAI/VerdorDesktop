@@ -55,6 +55,7 @@ import type {
 import type {
   BackgroundDesktopApi,
   SessionBootstrapBridge,
+  SessionContinuationBridge,
   SessionDesktopApi,
   SessionForkBridge,
 } from './apis/session-background';
@@ -117,6 +118,7 @@ export type {
   QuitGuardState,
   SelectLocalDaemonBinaryResult,
   SessionBootstrapBridge,
+  SessionContinuationBridge,
   SessionDesktopApi,
   SessionForkBridge,
   UpdateChannel,
@@ -147,6 +149,7 @@ export interface VerdorDesktopApi
   extends Partial<PluginPreviewBridge>,
     Partial<WorkspaceDirectBridge>,
     Partial<SessionBootstrapBridge>,
+    Partial<SessionContinuationBridge>,
     Partial<SessionForkBridge>,
     Partial<DesktopQuitGuardBridge>,
     ConnectionDesktopApi,
@@ -182,6 +185,7 @@ export type VerdorClient =
     WorkspaceDirectBridge &
     ConfigWriteBridge &
     SessionBootstrapBridge &
+    SessionContinuationBridge &
     SessionForkBridge &
     UsageDesktopApi & {
       /** VerdorHub 账号认证、MFA、中继令牌与零知识中继节点连接双栖接口。 */

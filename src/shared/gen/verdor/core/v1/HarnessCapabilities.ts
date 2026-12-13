@@ -17,6 +17,8 @@ export interface HarnessCapabilities {
   'supportsStructuredUiPrompt'?: (boolean);
   'supportsConversationRollback'?: (boolean);
   'daemonFollowUp'?: (boolean);
+  'supportsCrossProviderContinuation'?: (boolean);
+  'supportsNativeModelSwitch'?: (boolean);
 }
 
 export interface HarnessCapabilities__Output {
@@ -35,4 +37,6 @@ export interface HarnessCapabilities__Output {
   'supportsStructuredUiPrompt': (boolean);
   'supportsConversationRollback': (boolean);
   'daemonFollowUp': (boolean);
+  'supportsCrossProviderContinuation': (boolean);
+  'supportsNativeModelSwitch': (boolean);
 }

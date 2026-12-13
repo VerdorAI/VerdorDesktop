@@ -541,6 +541,12 @@ export type TimelineTurnStatus = 'running' | 'completed' | 'aborted' | 'failed';
 export interface TimelineTurn {
   /** 仅来自本轮提交或持久化快照，不回填当前会话的模型。 */
   readonly requestedModel?: { readonly modelProvider: string; readonly modelId: string };
+  /** 回合归属的运行段编号（`design/0050`，未切段历史会话为空）。 */
+  readonly segmentId?: number;
+  /** 回合归属的真实渠道 Provider 标识（避免切换渠道后历史轮次署名被覆盖）。 */
+  readonly segmentProviderId?: string;
+  /** 回合归属的真实 Harness 引擎类型（兼容无 `segmentProviderId` 的旧段数据）。 */
+  readonly segmentHarnessKind?: string;
   /** 回合唯一标识。 */
   readonly turnId: string;
   /** 当前回合生命周期状态。 */
@@ -551,6 +557,235 @@ export interface TimelineTurn {
   readonly startedUnixMs: number;
   /** 回合结算时间戳（Unix 毫秒，仅终态回合存在）。 */
   readonly settledUnixMs?: number;
+}
+
+// ==============================
+// 跨渠道对话接续标记与进行中操作模型（design/0050）
+// ==============================
+
+/**
+ * 跨渠道对话接续模式枚举（对齐 `ContinuationMode__Output`）。
+ */
+export type TimelineContinuationMode =
+  | 'CONTINUATION_MODE_UNSPECIFIED'
+  | 'CONTINUATION_MODE_FULL_TRANSCRIPT'
+  | 'CONTINUATION_MODE_SUMMARY'
+  | string;
+
+/**
+ * 触发对话接续确认的原因枚举（对齐 `ContinuationReason__Output`）。
+ */
+export type TimelineContinuationReason =
+  | 'CONTINUATION_REASON_UNSPECIFIED'
+  | 'CONTINUATION_REASON_CROSS_PROVIDER'
+  | 'CONTINUATION_REASON_RECIPIENT_CHANGED'
+  | 'CONTINUATION_REASON_CONTEXT_RESET_REQUIRED'
+  | string;
+
+/**
+ * 跨渠道接续操作生命周期阶段枚举（对齐 `ContinuationPhase__Output`）。
+ */
+export type TimelineContinuationPhase =
+  | 'CONTINUATION_PHASE_UNSPECIFIED'
+  | 'CONTINUATION_PHASE_PREPARING'
+  | 'CONTINUATION_PHASE_OPENING_TARGET'
+  | 'CONTINUATION_PHASE_DISPATCHING'
+  | 'CONTINUATION_PHASE_COMMITTED'
+  | 'CONTINUATION_PHASE_FAILED'
+  | 'CONTINUATION_PHASE_CANCELLED'
+  | 'CONTINUATION_PHASE_RECONCILE_REQUIRED'
+  | string;
+
+/**
+ * 对话时间线内永久切换标记领域模型（对齐 `ContinuationMarker__Output` 字段）。
+ */
+export interface TimelineContinuationMarker {
+  readonly operationId: string;
+  readonly firstTurnId: string;
+  readonly markerSeq: string;
+  readonly sourceSegmentId: string;
+  readonly targetSegmentId: string;
+  readonly reason: TimelineContinuationReason;
+  readonly mode: TimelineContinuationMode;
+  readonly sourceProviderId: string;
+  readonly sourceHarnessKind: string;
+  readonly sourceModelProvider: string;
+  readonly sourceModelId: string;
+  readonly targetProviderId: string;
+  readonly targetHarnessKind: string;
+  readonly targetModelProvider: string;
+  readonly targetModelId: string;
+  readonly targetRecipientLabel: string;
+  readonly includedTurnCount: number;
+  readonly throughTurnId: string;
+  readonly firstSourceMessageId: string;
+  readonly lastSourceMessageId: string;
+  readonly includedAttachmentNames: readonly string[];
+  readonly omittedAttachmentNames: readonly string[];
+  readonly confirmedSummaryText: string;
+  readonly createdUnixMs: string;
+}
+
+/**
+ * 当前进行中或待核对的跨渠道接续操作领域模型（对齐 `ContinuationOperation__Output` 字段）。
+ */
+export interface TimelineContinuationOperation {
+  readonly sessionId: string;
+  readonly operationId: string;
+  readonly sourceSegmentId: string;
+  readonly targetSegmentId: string;
+  readonly mode: TimelineContinuationMode;
+  readonly phase: TimelineContinuationPhase;
+  readonly targetTurnId: string;
+  readonly errorCode: string;
+  readonly errorMessage: string;
+  readonly marker: TimelineContinuationMarker | null;
+  readonly updatedUnixMs: string;
+}
+
+function compareNumericSeq(a: string, b: string): number {
+  let ba = 0n;
+  let bb = 0n;
+  try {
+    ba = BigInt(a || '0');
+  } catch {
+    ba = 0n;
+  }
+  try {
+    bb = BigInt(b || '0');
+  } catch {
+    bb = 0n;
+  }
+  if (ba < bb) return -1;
+  if (ba > bb) return 1;
+  return 0;
+}
+
+function readStringField(obj: Record<string, unknown>, camel: string, snake: string): string {
+  const raw = obj[camel] ?? obj[snake];
+  if (typeof raw === 'string') return raw;
+  if (typeof raw === 'number' && Number.isFinite(raw)) return String(raw);
+  return '';
+}
+
+function readNumberField(obj: Record<string, unknown>, camel: string, snake: string): number {
+  const raw = obj[camel] ?? obj[snake];
+  const n = typeof raw === 'number' ? raw : Number(raw ?? 0);
+  return Number.isFinite(n) && n >= 0 ? Math.floor(n) : 0;
+}
+
+function readStringArrayField(
+  obj: Record<string, unknown>,
+  camel: string,
+  snake: string,
+): readonly string[] {
+  const raw = obj[camel] ?? obj[snake];
+  if (!Array.isArray(raw)) return [];
+  return raw.filter((item): item is string => typeof item === 'string' && item.length > 0);
+}
+
+/**
+ * 将协议层或 JSON 形态的接续标记归一化为不可变 {@link TimelineContinuationMarker}。
+ */
+export function normalizeContinuationMarker(raw: unknown): TimelineContinuationMarker | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Record<string, unknown>;
+  const operationId = readStringField(obj, 'operationId', 'operation_id').trim();
+  const firstTurnId = readStringField(obj, 'firstTurnId', 'first_turn_id').trim();
+  if (!operationId && !firstTurnId) return null;
+  return {
+    operationId: operationId || `marker-${firstTurnId}`,
+    firstTurnId,
+    markerSeq: readStringField(obj, 'markerSeq', 'marker_seq') || '0',
+    sourceSegmentId: readStringField(obj, 'sourceSegmentId', 'source_segment_id') || '0',
+    targetSegmentId: readStringField(obj, 'targetSegmentId', 'target_segment_id') || '0',
+    reason: readStringField(obj, 'reason', 'reason') || 'CONTINUATION_REASON_UNSPECIFIED',
+    mode: readStringField(obj, 'mode', 'mode') || 'CONTINUATION_MODE_UNSPECIFIED',
+    sourceProviderId: readStringField(obj, 'sourceProviderId', 'source_provider_id'),
+    sourceHarnessKind: readStringField(obj, 'sourceHarnessKind', 'source_harness_kind'),
+    sourceModelProvider: readStringField(obj, 'sourceModelProvider', 'source_model_provider'),
+    sourceModelId: readStringField(obj, 'sourceModelId', 'source_model_id'),
+    targetProviderId: readStringField(obj, 'targetProviderId', 'target_provider_id'),
+    targetHarnessKind: readStringField(obj, 'targetHarnessKind', 'target_harness_kind'),
+    targetModelProvider: readStringField(obj, 'targetModelProvider', 'target_model_provider'),
+    targetModelId: readStringField(obj, 'targetModelId', 'target_model_id'),
+    targetRecipientLabel: readStringField(obj, 'targetRecipientLabel', 'target_recipient_label'),
+    includedTurnCount: readNumberField(obj, 'includedTurnCount', 'included_turn_count'),
+    throughTurnId: readStringField(obj, 'throughTurnId', 'through_turn_id'),
+    firstSourceMessageId: readStringField(obj, 'firstSourceMessageId', 'first_source_message_id'),
+    lastSourceMessageId: readStringField(obj, 'lastSourceMessageId', 'last_source_message_id'),
+    includedAttachmentNames: readStringArrayField(
+      obj,
+      'includedAttachmentNames',
+      'included_attachment_names',
+    ),
+    omittedAttachmentNames: readStringArrayField(
+      obj,
+      'omittedAttachmentNames',
+      'omitted_attachment_names',
+    ),
+    confirmedSummaryText: readStringField(obj, 'confirmedSummaryText', 'confirmed_summary_text'),
+    createdUnixMs: readStringField(obj, 'createdUnixMs', 'created_unix_ms') || '0',
+  };
+}
+
+/**
+ * 将协议层或 JSON 形态的接续操作归一化为不可变 {@link TimelineContinuationOperation}。
+ */
+export function normalizeContinuationOperation(raw: unknown): TimelineContinuationOperation | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Record<string, unknown>;
+  const operationId = readStringField(obj, 'operationId', 'operation_id').trim();
+  const phase = readStringField(obj, 'phase', 'phase').trim();
+  if (!operationId && !phase) return null;
+  return {
+    sessionId: readStringField(obj, 'sessionId', 'session_id'),
+    operationId,
+    sourceSegmentId: readStringField(obj, 'sourceSegmentId', 'source_segment_id') || '0',
+    targetSegmentId: readStringField(obj, 'targetSegmentId', 'target_segment_id') || '0',
+    mode: readStringField(obj, 'mode', 'mode') || 'CONTINUATION_MODE_UNSPECIFIED',
+    phase: phase || 'CONTINUATION_PHASE_UNSPECIFIED',
+    targetTurnId: readStringField(obj, 'targetTurnId', 'target_turn_id'),
+    errorCode: readStringField(obj, 'errorCode', 'error_code'),
+    errorMessage: readStringField(obj, 'errorMessage', 'error_message'),
+    marker: normalizeContinuationMarker(obj.marker),
+    updatedUnixMs: readStringField(obj, 'updatedUnixMs', 'updated_unix_ms') || '0',
+  };
+}
+
+/**
+ * 将新增跨渠道接续标记按 `operationId` 幂等去重并按 `markerSeq` 升序合并。
+ */
+export function mergeContinuationMarkers(
+  existing: readonly TimelineContinuationMarker[],
+  incoming?: readonly unknown[] | null,
+): readonly TimelineContinuationMarker[] {
+  if (!incoming || incoming.length === 0) {
+    return existing;
+  }
+  const byOpId = new Map<string, TimelineContinuationMarker>();
+  for (const item of existing) {
+    if (item.operationId) {
+      byOpId.set(item.operationId, item);
+    }
+  }
+  let addedOrUpdated = false;
+  for (const raw of incoming) {
+    const normalized = normalizeContinuationMarker(raw);
+    if (!normalized) continue;
+    byOpId.set(normalized.operationId, normalized);
+    addedOrUpdated = true;
+  }
+  if (!addedOrUpdated) {
+    return existing;
+  }
+  return Array.from(byOpId.values()).sort((a, b) => {
+    const seqCmp = compareNumericSeq(a.markerSeq, b.markerSeq);
+    if (seqCmp !== 0) return seqCmp;
+    const tsCmp = compareNumericSeq(a.createdUnixMs, b.createdUnixMs);
+    if (tsCmp !== 0) return tsCmp;
+    return a.operationId.localeCompare(b.operationId);
+  });
 }
 
 // ==============================
@@ -655,6 +890,10 @@ export interface SessionViewState {
   readonly externalSubagents: readonly ExternalSubagentState[];
   /** 按子会话 ID 留存完成通知，允许跨轮次或先于创建结果到达。 */
   readonly subSessionCompletions?: ReadonlyMap<string, string>;
+  /** 对话时间线内永久渠道/模型切换标记列表（按 `operationId` 去重、`markerSeq` 升序）。 */
+  readonly continuationMarkers: readonly TimelineContinuationMarker[];
+  /** 当前进行中或待核对的跨渠道接续操作状态；空闲时为 `null`。 */
+  readonly activeContinuation: TimelineContinuationOperation | null;
 }
 
 /**
@@ -684,5 +923,7 @@ export function createEmptySessionViewState(): SessionViewState {
     hasMoreMessages: false,
     oldestMessageSeq: '0',
     externalSubagents: [],
+    continuationMarkers: [],
+    activeContinuation: null,
   };
 }

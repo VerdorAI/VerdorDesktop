@@ -879,6 +879,10 @@ describe('SessionSkillsPopover (Wave 2A)', () => {
       controlMode: 'SESSION_CONTROL_MODE_USER_STANDARD' as const,
       spawnedBySessionId: '',
       controlUpdatedUnixMs: '0',
+      activeSegmentId: '0',
+      segmentCount: 0,
+      pendingContinuationId: '',
+      continuationState: 'CONTINUATION_PHASE_UNSPECIFIED' as const,
     };
 
     // 1. 虚拟项目会话：即便 ComposerBar 传入了当前聚焦挂载仓路径，也不得作为 workspacePath 传给 SessionSkillsPopover
@@ -1003,6 +1007,10 @@ describe('SessionSkillsPopover (Wave 2A)', () => {
           controlMode: 'SESSION_CONTROL_MODE_USER_STANDARD',
           spawnedBySessionId: '',
           controlUpdatedUnixMs: '0',
+          activeSegmentId: '0',
+          segmentCount: 0,
+          pendingContinuationId: '',
+          continuationState: 'CONTINUATION_PHASE_UNSPECIFIED',
         },
       },
     });

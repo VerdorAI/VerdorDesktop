@@ -8,12 +8,20 @@
 import type { IPC_INVOKE } from '../channels';
 import type {
   BackgroundTaskSummary__Output,
+  CancelContinuationInput,
+  CancelContinuationResponse__Output,
+  CommitContinuationInput,
+  CommitContinuationResponse__Output,
+  ContinuationSummaryStreamEnvelope,
   ControlBackgroundResponse__Output,
   CreateSessionInput,
   CreateSessionStreamEnvelope,
   DeleteSessionResponse__Output,
   ForkSessionInput,
   ForkSessionResponse__Output,
+  GenerateContinuationSummaryInput,
+  GetContinuationInput,
+  GetContinuationResponse__Output,
   GetSessionSnapshotResponse__Output,
   GetTurnCheckpointDiffInput,
   GetTurnCheckpointDiffResponse__Output,
@@ -24,6 +32,10 @@ import type {
   ArchiveResponse,
   ListTurnCheckpointsInput,
   ListTurnCheckpointsResponse__Output,
+  PrepareContinuationInput,
+  PrepareContinuationResponse__Output,
+  ReadContinuationPreviewInput,
+  ReadContinuationPreviewResponse__Output,
   RedoSessionInput,
   RedoSessionResponse__Output,
   RollbackSessionInput,
@@ -225,6 +237,44 @@ export interface SessionForkBridge {
   getTurnCheckpointDiff(
     req: GetTurnCheckpointDiffInput,
   ): Promise<GetTurnCheckpointDiffResponse__Output>;
+}
+
+/**
+ * `verdor.core.v1.SessionService` 增量扩展的跨渠道对话接续桥接契约（`design/0050`）。
+ *
+ * @remarks
+ * 在 {@link VerdorDesktopApi} 上以 `Partial` 形式向后兼容混入，由 Electron 与纯 Web 双适配器
+ * 完整实现，旧版 Preload / Daemon 缺省时由上层优雅降级。
+ */
+export interface SessionContinuationBridge {
+  /** 本机只读提取净化历史、披露接收方并计算目标上下文窗口预算（无外发副作用）。 */
+  prepareContinuation(req: PrepareContinuationInput): Promise<PrepareContinuationResponse__Output>;
+
+  /** 按游标分页读取指定 `previewId` 的净化后待外发历史正文。 */
+  readContinuationPreview(
+    req: ReadContinuationPreviewInput,
+  ): Promise<ReadContinuationPreviewResponse__Output>;
+
+  /** 启动服务端流式摘要生成并返回本次订阅 `requestId`；事件经 `onContinuationSummaryFrame` 推送。 */
+  generateContinuationSummaryStart(
+    req: GenerateContinuationSummaryInput,
+    requestId?: string,
+  ): Promise<{ requestId: string }>;
+
+  /** 主动中止指定 `requestId` 对应的接续摘要生成流。 */
+  generateContinuationSummaryCancel(requestId: string): Promise<void>;
+
+  /** 订阅接续摘要生成流的进度与最终草案事件信封，返回幂等注销函数。 */
+  onContinuationSummaryFrame(cb: (envelope: ContinuationSummaryStreamEnvelope) => void): () => void;
+
+  /** 最终显式确认后提交跨渠道对话接续（全文或已审阅摘要 + 本轮新指令）。 */
+  commitContinuation(req: CommitContinuationInput): Promise<CommitContinuationResponse__Output>;
+
+  /** 查询指定跨渠道接续操作的当前阶段与核对信息。 */
+  getContinuation(req: GetContinuationInput): Promise<GetContinuationResponse__Output>;
+
+  /** 取消未提交预览或由用户显式结束 `reconcile_required` 核对态释放发送权。 */
+  cancelContinuation(req: CancelContinuationInput): Promise<CancelContinuationResponse__Output>;
 }
 
 // ==============================

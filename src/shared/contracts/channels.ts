@@ -111,6 +111,20 @@ export const IPC_INVOKE = {
   sessionListTurnCheckpoints: 'verdor:session:list-turn-checkpoints',
   /** SessionService：查询指定轮次检查点相对当前实时工作区文件的 Unified Diff 对比。 */
   sessionGetTurnCheckpointDiff: 'verdor:session:get-turn-checkpoint-diff',
+  /** SessionService：准备跨渠道对话接续预览、接收方披露与双侧窗口预算评估（design/0050）。 */
+  sessionPrepareContinuation: 'verdor:session:prepare-continuation',
+  /** SessionService：分页读取跨渠道对话接续净化后历史预览正文。 */
+  sessionReadContinuationPreview: 'verdor:session:read-continuation-preview',
+  /** SessionService：启动平台摘要服务流式生成跨渠道接续摘要草案。 */
+  sessionGenerateContinuationSummaryStart: 'verdor:session:generate-continuation-summary-start',
+  /** SessionService：中止指定请求对应的接续摘要生成流。 */
+  sessionGenerateContinuationSummaryCancel: 'verdor:session:generate-continuation-summary-cancel',
+  /** SessionService：最终显式确认并提交跨渠道对话接续。 */
+  sessionCommitContinuation: 'verdor:session:commit-continuation',
+  /** SessionService：查询指定跨渠道接续操作实时状态。 */
+  sessionGetContinuation: 'verdor:session:get-continuation',
+  /** SessionService：取消未提交接续预览或释放核对隔离态。 */
+  sessionCancelContinuation: 'verdor:session:cancel-continuation',
 
   /** BackgroundService：在工作区创建用户交互式 PTY 终端任务。 */
   backgroundCreateTerminal: 'verdor:background:create-terminal',
@@ -383,6 +397,8 @@ export const IPC_EVENTS = {
   sessionFrame: 'verdor:event:session-frame',
   /** 流式建会冷启动事件帧（阶段进度、授权中断、就绪摘要与流结束/异常信封）。 */
   sessionBootstrapFrame: 'verdor:event:session-bootstrap-frame',
+  /** 跨渠道对话接续流式摘要进度与最终草案事件帧（design/0050）。 */
+  sessionContinuationSummaryFrame: 'verdor:event:session-continuation-summary-frame',
   /** 因断流缺口（`streamGap`）或重连触发的会话全量快照刷新事件。 */
   sessionSnapshotRefresh: 'verdor:event:session-snapshot-refresh',
   /** 后台任务或交互式 PTY 终端的状态变更与输出帧事件。 */

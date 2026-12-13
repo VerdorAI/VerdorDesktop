@@ -1,7 +1,31 @@
 import * as React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, expect, it, vi } from 'vitest';
-import { ModelConfigPopover } from '@/features/composer/ModelConfigPopover';
+
+// Node SSR 环境下直接读取最新 Zustand store 状态
+vi.mock('zustand', async () => {
+  const actual = await vi.importActual<typeof import('zustand')>('zustand');
+  const createLive: typeof actual.create = ((initializer?: unknown) => {
+    if (typeof initializer !== 'function') {
+      return (innerInitializer: unknown) => createLive(innerInitializer as never);
+    }
+    const store = actual.create(initializer as never);
+    const useLiveStore = (selector?: (state: unknown) => unknown) => {
+      const state = store.getState();
+      return selector ? selector(state) : state;
+    };
+    return Object.assign(useLiveStore, store);
+  }) as typeof actual.create;
+  return {
+    ...actual,
+    create: createLive,
+  };
+});
+
+import {
+  ModelConfigPopover,
+  type ContinuationTargetSelection,
+} from '@/features/composer/ModelConfigPopover';
 import { ProviderBrandBadge } from '@/features/composer/ProviderSelectorPopover';
 import {
   buildProviderCatalog,
@@ -9,8 +33,10 @@ import {
   rememberModelSelection,
   restoreDraftModel,
   saveCachedProviderConfigOptions,
+  type NamedProviderEntry,
   type SessionConfigOption,
 } from '@/features/composer/providerCatalog';
+import { useConnectionStore } from '@/stores/connection.store';
 
 const provider = { ...buildProviderCatalog([])[0]!, providerId: 'codex', displayName: 'Codex' };
 const model: SessionConfigOption = {
@@ -102,4 +128,259 @@ it('0057: restores the last explicit choice for the next draft and its create pa
   expect(restoreDraftModel('codex', [removed])[0]).toBe(removed);
   select('x::M1');
   expect(restoreDraftModel('codex', draft)[0]!.currentValue).toBe('x::M1');
+});
+
+it('0050: selects target model for cross-provider continuation without mutating session config or preferences', () => {
+  const onChangeOption = vi.fn();
+  const onSelectContinuationTarget = vi.fn<(target: ContinuationTargetSelection) => void>();
+  const storageSet = vi.fn();
+  vi.stubGlobal('localStorage', { getItem: () => null, setItem: storageSet });
+
+  const pi: NamedProviderEntry = {
+    ...provider,
+    providerId: 'pi',
+    displayName: 'Pi',
+    configOptions: [
+      {
+        ...model,
+        currentValue: 'anthropic::claude-sonnet-4',
+        choices: [
+          { label: 'Claude Sonnet 4', value: 'anthropic::claude-sonnet-4', providerId: 'anthropic' },
+          { label: 'Claude Opus 4', value: 'anthropic::claude-opus-4', providerId: 'anthropic' },
+        ],
+      },
+    ],
+  };
+
+  let step = 0;
+  function Probe() {
+    const tree = ModelConfigPopover({
+      mode: 'chat',
+      sessionId: 'sess-cont-1',
+      provider,
+      providers: [provider, pi],
+      configOptions: [model, effort],
+      defaultOpen: true,
+      continuationEnabled: true,
+      onChangeOption,
+      onSelectContinuationTarget,
+    });
+    const slots = new Map<string, Record<string, any>[]>();
+    visit(tree as React.ReactNode, (props) => {
+      const key = props['data-slot'];
+      if (key) slots.set(key, [...(slots.get(key) ?? []), props]);
+    });
+    if (step === 0) {
+      const rail = slots.get('provider-option')!;
+      rail.find((p) => p['data-provider-id'] === 'pi')!.onClick();
+    } else if (step === 1) {
+      expect(slots.has('provider-continuation-card')).toBe(true);
+      const rows = slots.get('model-choice-row')!;
+      expect(rows).toHaveLength(2);
+      expect(rows.every((r) => !r.disabled && r['data-continuation-selectable'] === 'true')).toBe(true);
+      rows[0]!.onClick();
+    }
+    step += 1;
+    return null;
+  }
+
+  renderToStaticMarkup(<Probe />);
+  expect(onSelectContinuationTarget).toHaveBeenCalledTimes(1);
+  expect(onSelectContinuationTarget).toHaveBeenCalledWith({
+    provider: pi,
+    modelValue: 'anthropic::claude-sonnet-4',
+    modelLabel: 'Claude Sonnet 4',
+    modelProvider: 'anthropic',
+    modelId: 'claude-sonnet-4',
+  });
+  expect(onChangeOption).not.toHaveBeenCalled();
+  expect(storageSet).not.toHaveBeenCalled();
+});
+
+it('0050: falls back to BUG 0053 read-only preview when target driver disables continuation', () => {
+  const onChangeOption = vi.fn();
+  const onSelectContinuationTarget = vi.fn();
+  const unsupportedTarget = {
+    ...provider,
+    providerId: 'custom-acp',
+    displayName: '自定义助手',
+    capabilities: {
+      ...provider.capabilities,
+      supportsCrossProviderContinuation: false,
+    },
+    configOptions: [
+      {
+        ...model,
+        currentValue: 'm-1',
+        choices: [{ label: 'M-1', value: 'm-1' }],
+      },
+    ],
+  } as NamedProviderEntry;
+
+  let step = 0;
+  function Probe() {
+    const tree = ModelConfigPopover({
+      mode: 'chat',
+      sessionId: 'sess-cont-2',
+      provider,
+      providers: [provider, unsupportedTarget],
+      configOptions: [model],
+      defaultOpen: true,
+      continuationEnabled: true,
+      onChangeOption,
+      onSelectContinuationTarget,
+    });
+    const slots = new Map<string, Record<string, any>[]>();
+    visit(tree as React.ReactNode, (props) => {
+      const key = props['data-slot'];
+      if (key) slots.set(key, [...(slots.get(key) ?? []), props]);
+    });
+    if (step === 0) {
+      slots.get('provider-option')!.find((p) => p['data-provider-id'] === 'custom-acp')!.onClick();
+    } else if (step === 1) {
+      expect(slots.has('provider-readonly-card')).toBe(true);
+      const rows = slots.get('model-choice-row')!;
+      expect(rows[0]!.disabled).toBe(true);
+      rows[0]!.onClick();
+    }
+    step += 1;
+    return null;
+  }
+
+  renderToStaticMarkup(<Probe />);
+  expect(onSelectContinuationTarget).not.toHaveBeenCalled();
+  expect(onChangeOption).not.toHaveBeenCalled();
+});
+
+it('0050: shows exact preview status copy for auth_required, loading, and retry states', () => {
+  const prevConn = useConnectionStore.getState();
+  useConnectionStore.setState({
+    connection: { ...prevConn.connection, status: 'connected' },
+  });
+  try {
+    const authPi: NamedProviderEntry = {
+      ...provider,
+      providerId: 'pi-auth',
+      displayName: 'Pi 需登录',
+      authStatus: 'auth_required',
+      configOptions: [],
+    };
+    const loadingPi: NamedProviderEntry = {
+      ...provider,
+      providerId: 'pi-loading',
+      displayName: 'Pi',
+      authStatus: 'ready',
+      configOptions: [],
+    };
+
+    const collectedTexts: string[] = [];
+    const extractText = (node: React.ReactNode): string => {
+      if (typeof node === 'string' || typeof node === 'number') return String(node);
+      if (Array.isArray(node)) return node.map(extractText).join('');
+      if (React.isValidElement<{ children?: React.ReactNode }>(node)) {
+        return extractText(node.props.children);
+      }
+      return '';
+    };
+
+    let step = 0;
+    function Probe() {
+      const tree = ModelConfigPopover({
+        mode: 'chat',
+        provider,
+        providers: [provider, authPi, loadingPi],
+        configOptions: [model],
+        defaultOpen: true,
+        continuationEnabled: true,
+      });
+      const slots = new Map<string, Record<string, any>[]>();
+      visit(tree as React.ReactNode, (props) => {
+        const key = props['data-slot'];
+        if (key) slots.set(key, [...(slots.get(key) ?? []), props]);
+      });
+      const statusEl = slots.get('preview-catalog-status')?.[0];
+      if (statusEl) {
+        collectedTexts.push(extractText(statusEl.children));
+      }
+      const rail = slots.get('provider-option')!;
+      if (step === 0) {
+        rail.find((p) => p['data-provider-id'] === 'pi-auth')!.onClick();
+      } else if (step === 1) {
+        rail.find((p) => p['data-provider-id'] === 'pi-loading')!.onClick();
+      }
+      step += 1;
+      return null;
+    }
+
+    renderToStaticMarkup(<Probe />);
+    expect(collectedTexts).toEqual(['登录后查看模型', '正在获取 Pi 的模型…']);
+
+    // 断连无目录时展示「暂时无法获取模型 · 重试」
+    useConnectionStore.setState({
+      connection: { ...prevConn.connection, status: 'disconnected' },
+    });
+    const retryTexts: string[] = [];
+    let retryStep = 0;
+    function RetryProbe() {
+      const tree = ModelConfigPopover({
+        mode: 'chat',
+        provider,
+        providers: [provider, loadingPi],
+        configOptions: [model],
+        defaultOpen: true,
+        continuationEnabled: true,
+      });
+      const slots = new Map<string, Record<string, any>[]>();
+      visit(tree as React.ReactNode, (props) => {
+        const key = props['data-slot'];
+        if (key) slots.set(key, [...(slots.get(key) ?? []), props]);
+      });
+      const statusEl = slots.get('preview-catalog-status')?.[0];
+      if (statusEl) retryTexts.push(extractText(statusEl.children));
+      if (retryStep === 0) {
+        slots.get('provider-option')!.find((p) => p['data-provider-id'] === 'pi-loading')!.onClick();
+      }
+      retryStep += 1;
+      return null;
+    }
+    renderToStaticMarkup(<RetryProbe />);
+    expect(retryTexts).toContain('暂时无法获取模型 · 重试');
+  } finally {
+    useConnectionStore.setState(prevConn);
+  }
+});
+
+it('0050: re-clicking current model clears pending continuation target without invoking onChangeOption', () => {
+  const onChangeOption = vi.fn();
+  const onCancelPendingContinuation = vi.fn();
+
+  let step = 0;
+  function Probe() {
+    const tree = ModelConfigPopover({
+      mode: 'chat',
+      provider,
+      providers: [provider],
+      configOptions: [model],
+      defaultOpen: true,
+      continuationEnabled: true,
+      pendingContinuationTarget: { providerId: 'pi', modelId: 'claude-sonnet' },
+      onCancelPendingContinuation,
+      onChangeOption,
+    });
+    const slots = new Map<string, Record<string, any>[]>();
+    visit(tree as React.ReactNode, (props) => {
+      const key = props['data-slot'];
+      if (key) slots.set(key, [...(slots.get(key) ?? []), props]);
+    });
+    if (step === 0) {
+      const rows = slots.get('model-choice-row')!;
+      rows[0]!.onClick();
+    }
+    step += 1;
+    return null;
+  }
+
+  renderToStaticMarkup(<Probe />);
+  expect(onCancelPendingContinuation).toHaveBeenCalledTimes(1);
+  expect(onChangeOption).not.toHaveBeenCalled();
 });

@@ -38,6 +38,9 @@ describe('双轨三模态对话与工作区文件回退归约（design/0040 & de
           blocks: [{ block: 'text', text: { text: '第一轮提问' } }],
           seq: '1',
           createdUnixMs: '1000',
+          segmentId: '0',
+          segmentProviderId: '',
+          segmentHarnessKind: 'HARNESS_KIND_UNSPECIFIED',
         },
         {
           requestedModel: null,
@@ -48,6 +51,9 @@ describe('双轨三模态对话与工作区文件回退归约（design/0040 & de
           blocks: [{ block: 'text', text: { text: '第一轮回答' } }],
           seq: '2',
           createdUnixMs: '1001',
+          segmentId: '0',
+          segmentProviderId: '',
+          segmentHarnessKind: 'HARNESS_KIND_UNSPECIFIED',
         },
         {
           requestedModel: null,
@@ -58,6 +64,9 @@ describe('双轨三模态对话与工作区文件回退归约（design/0040 & de
           blocks: [{ block: 'text', text: { text: '第二轮提问' } }],
           seq: '3',
           createdUnixMs: '2000',
+          segmentId: '0',
+          segmentProviderId: '',
+          segmentHarnessKind: 'HARNESS_KIND_UNSPECIFIED',
         },
         {
           requestedModel: null,
@@ -68,6 +77,9 @@ describe('双轨三模态对话与工作区文件回退归约（design/0040 & de
           blocks: [{ block: 'text', text: { text: '第二轮回答' } }],
           seq: '4',
           createdUnixMs: '2001',
+          segmentId: '0',
+          segmentProviderId: '',
+          segmentHarnessKind: 'HARNESS_KIND_UNSPECIFIED',
         },
       ],
       pendingApprovals: [],
@@ -77,6 +89,8 @@ describe('双轨三模态对话与工作区文件回退归约（design/0040 & de
       externalSubagents: [],
       availableCommands: [],
       deliveryQueue: null,
+      continuationMarkers: [],
+      activeContinuation: null,
     });
 
     expect(initial.committedTurns.map((t) => t.turnId)).toEqual(['turn-1', 'turn-2']);
@@ -124,6 +138,9 @@ describe('双轨三模态对话与工作区文件回退归约（design/0040 & de
             blocks: [{ block: 'text', text: { text: '第二轮提问' } }],
             seq: '3',
             createdUnixMs: '2000',
+            segmentId: '0',
+            segmentProviderId: '',
+            segmentHarnessKind: 'HARNESS_KIND_UNSPECIFIED',
           },
           {
             requestedModel: null,
@@ -134,6 +151,9 @@ describe('双轨三模态对话与工作区文件回退归约（design/0040 & de
             blocks: [{ block: 'text', text: { text: '第二轮回答' } }],
             seq: '4',
             createdUnixMs: '2001',
+            segmentId: '0',
+            segmentProviderId: '',
+            segmentHarnessKind: 'HARNESS_KIND_UNSPECIFIED',
           },
         ],
         undoCount: 2,
@@ -181,6 +201,9 @@ describe('双轨三模态对话与工作区文件回退归约（design/0040 & de
           blocks: [{ block: 'text', text: { text: '重构模块' } }],
           seq: '1',
           createdUnixMs: '1000',
+          segmentId: '0',
+          segmentProviderId: '',
+          segmentHarnessKind: 'HARNESS_KIND_UNSPECIFIED',
         },
         {
           requestedModel: null,
@@ -191,6 +214,9 @@ describe('双轨三模态对话与工作区文件回退归约（design/0040 & de
           blocks: [{ block: 'text', text: { text: '补充单测' } }],
           seq: '2',
           createdUnixMs: '2000',
+          segmentId: '0',
+          segmentProviderId: '',
+          segmentHarnessKind: 'HARNESS_KIND_UNSPECIFIED',
         },
       ],
       pendingApprovals: [],
@@ -200,6 +226,8 @@ describe('双轨三模态对话与工作区文件回退归约（design/0040 & de
       externalSubagents: [],
       availableCommands: [],
       deliveryQueue: null,
+      continuationMarkers: [],
+      activeContinuation: null,
     });
 
     const filesOnlyFrame: SessionServerFrame__Output = {
@@ -245,6 +273,8 @@ describe('双轨三模态对话与工作区文件回退归约（design/0040 & de
       supportsQueueControl: false,
       supportsStructuredUiPrompt: false,
       supportsConversationRollback: true,
+      supportsCrossProviderContinuation: false,
+      supportsNativeModelSwitch: false,
     });
     const undoCmd = convOnlyCmds.find((c) => c.name === 'undo');
     const redoCmd = convOnlyCmds.find((c) => c.name === 'redo');

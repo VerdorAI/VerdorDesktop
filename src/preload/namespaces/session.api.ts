@@ -13,12 +13,19 @@ import { ipcRenderer } from 'electron';
 import { IPC_EVENTS, IPC_INVOKE } from '../../shared/contracts/channels';
 import type { VerdorDesktopApi } from '../../shared/contracts/desktop-api';
 import type {
+  CancelContinuationInput,
+  CommitContinuationInput,
+  ContinuationSummaryStreamEnvelope,
   CreateSessionInput,
   CreateSessionStreamEnvelope,
   ForkSessionInput,
+  GenerateContinuationSummaryInput,
+  GetContinuationInput,
   GetTurnCheckpointDiffInput,
   ListSessionsInput,
   ListTurnCheckpointsInput,
+  PrepareContinuationInput,
+  ReadContinuationPreviewInput,
   RedoSessionInput,
   RollbackSessionInput,
   SendSessionCommandInput,
@@ -64,6 +71,14 @@ export type SessionPreloadApi = Pick<
   | 'redoSession'
   | 'listTurnCheckpoints'
   | 'getTurnCheckpointDiff'
+  | 'prepareContinuation'
+  | 'readContinuationPreview'
+  | 'generateContinuationSummaryStart'
+  | 'generateContinuationSummaryCancel'
+  | 'onContinuationSummaryFrame'
+  | 'commitContinuation'
+  | 'getContinuation'
+  | 'cancelContinuation'
   | 'onSessionFrame'
   | 'onSessionBootstrapFrame'
   | 'onSessionSnapshotRefresh'
@@ -125,11 +140,30 @@ export const sessionApi: SessionPreloadApi = {
     ipcRenderer.invoke(IPC_INVOKE.sessionListTurnCheckpoints, req),
   getTurnCheckpointDiff: (req: GetTurnCheckpointDiffInput) =>
     ipcRenderer.invoke(IPC_INVOKE.sessionGetTurnCheckpointDiff, req),
+  prepareContinuation: (req: PrepareContinuationInput) =>
+    ipcRenderer.invoke(IPC_INVOKE.sessionPrepareContinuation, req),
+  readContinuationPreview: (req: ReadContinuationPreviewInput) =>
+    ipcRenderer.invoke(IPC_INVOKE.sessionReadContinuationPreview, req),
+  generateContinuationSummaryStart: (req: GenerateContinuationSummaryInput, requestId?: string) =>
+    ipcRenderer.invoke(IPC_INVOKE.sessionGenerateContinuationSummaryStart, req, requestId),
+  generateContinuationSummaryCancel: (requestId: string) =>
+    ipcRenderer.invoke(IPC_INVOKE.sessionGenerateContinuationSummaryCancel, requestId),
+  commitContinuation: (req: CommitContinuationInput) =>
+    ipcRenderer.invoke(IPC_INVOKE.sessionCommitContinuation, req),
+  getContinuation: (req: GetContinuationInput) =>
+    ipcRenderer.invoke(IPC_INVOKE.sessionGetContinuation, req),
+  cancelContinuation: (req: CancelContinuationInput) =>
+    ipcRenderer.invoke(IPC_INVOKE.sessionCancelContinuation, req),
 
   onSessionFrame: (cb) =>
     subscribeIpcEvent<SessionServerFrame__Output>(IPC_EVENTS.sessionFrame, cb),
   onSessionBootstrapFrame: (cb) =>
     subscribeIpcEvent<CreateSessionStreamEnvelope>(IPC_EVENTS.sessionBootstrapFrame, cb),
+  onContinuationSummaryFrame: (cb) =>
+    subscribeIpcEvent<ContinuationSummaryStreamEnvelope>(
+      IPC_EVENTS.sessionContinuationSummaryFrame,
+      cb,
+    ),
   onSessionSnapshotRefresh: (cb) =>
     subscribeIpcEvent<SessionSnapshotRefreshEvent>(IPC_EVENTS.sessionSnapshotRefresh, cb),
 };

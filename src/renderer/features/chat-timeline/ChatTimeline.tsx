@@ -16,7 +16,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { evaluateHarnessFeature } from '@/entities/harness/capabilities';
-import type { TimelineTurn } from '@/entities/timeline/index';
+import type { TimelineContinuationMarker, TimelineTurn } from '@/entities/timeline/index';
 import type { RollbackMode, TurnCheckpointSummary__Output } from '@shared/types/index';
 import { cn } from '@/lib/utils';
 import { isAskUserQuestionToolName } from '@/features/approval/index';
@@ -29,6 +29,7 @@ import { useWorkspaceStore } from '@/stores/workspace.store';
 import { ActiveTurnTail } from './ActiveTurnTail';
 import { TimelineDisplayContext, useTimelineDisplayCache, VIRTUALIZATION_ITEM_THRESHOLD } from './timelineDisplay';
 import { BootstrapTimeline } from './BootstrapTimeline';
+import { ContinuationMarkerRow } from './ContinuationMarkerRow';
 import { FirstMessage } from './FirstMessage';
 import { MessageTurn } from './MessageTurn';
 import { buildProviderCatalog } from '../composer/providerCatalog';
@@ -117,6 +118,8 @@ export function ChatTimeline({
     ),
   );
   const hasActiveTurn = useSessionStore((s) => Boolean(s.activeTurn));
+  const activeTurnId = useSessionStore((s) => s.activeTurn?.turnId ?? '');
+  const continuationMarkers = useSessionStore((s) => s.view.continuationMarkers);
   const pendingApprovals = useSessionStore((s) => s.view.pendingApprovals);
   const bootstrapRecord = useSessionStore((s) =>
     s.activeSessionId ? s.bootstrapRecordBySessionId[s.activeSessionId] ?? null : null,
@@ -508,11 +511,77 @@ export function ChatTimeline({
     return ids;
   }, [pendingApprovals]);
 
+  const providerDisplayNames = React.useMemo(() => {
+    const map = new Map<string, string>();
+    const catalog = buildProviderCatalog(harnesses);
+    for (const entry of catalog) {
+      if (entry.providerId && entry.displayName) {
+        map.set(entry.providerId, entry.displayName);
+        map.set(entry.providerId.toLowerCase(), entry.displayName);
+      }
+    }
+    return map;
+  }, [harnesses]);
+
+  const markerByFirstTurnId = React.useMemo(() => {
+    const map = new Map<string, TimelineContinuationMarker>();
+    for (const marker of continuationMarkers ?? []) {
+      if (marker.firstTurnId) {
+        map.set(marker.firstTurnId, marker);
+      }
+    }
+    return map;
+  }, [continuationMarkers]);
+
+  const activeTurnMarker = React.useMemo(() => {
+    if (!activeTurnId) return null;
+    const marker = markerByFirstTurnId.get(activeTurnId) ?? null;
+    if (!marker) return null;
+    if (committedTurns.some((turn) => turn.turnId === activeTurnId)) {
+      return null;
+    }
+    return marker;
+  }, [activeTurnId, committedTurns, markerByFirstTurnId]);
+
+  const handleJumpToMarkerSource = React.useCallback(
+    (marker: TimelineContinuationMarker) => {
+      const root = getActiveScrollElement();
+      if (!root) return;
+      const candidateTurnIds: string[] = [];
+      if (marker.throughTurnId) {
+        candidateTurnIds.push(marker.throughTurnId);
+      }
+      const firstIdx = committedTurns.findIndex((t) => t.turnId === marker.firstTurnId);
+      if (firstIdx > 0 && committedTurns[firstIdx - 1]) {
+        candidateTurnIds.push(committedTurns[firstIdx - 1]!.turnId);
+      }
+      for (const targetId of candidateTurnIds) {
+        const el = Array.from(root.querySelectorAll<HTMLElement>('[data-turn-id]')).find(
+          (node) => node.dataset.turnId === targetId,
+        );
+        if (el) {
+          el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          return;
+        }
+      }
+    },
+    [committedTurns, getActiveScrollElement],
+  );
+
   const renderVirtualTurn = React.useCallback(
     (turn: TimelineTurn) => {
       const isLatestTurn = !hasActiveTurn && turn.turnId === lastCommittedTurnId;
+      const marker = markerByFirstTurnId.get(turn.turnId);
       return (
         <div className="pb-7">
+          {marker ? (
+            <ContinuationMarkerRow
+              marker={marker}
+              providerDisplayNames={providerDisplayNames}
+              onJumpToSource={handleJumpToMarkerSource}
+              className="mb-6"
+            />
+          ) : null}
           <MessageTurn
             turn={turn}
             isLatestTurn={isLatestTurn}
@@ -529,25 +598,29 @@ export function ChatTimeline({
             onRollbackToTurn={archived ? undefined : handleRollbackToTurn}
             onOpenDiff={onOpenDiff}
             onOpenCheckpoints={onOpenCheckpoints}
+            providerDisplayNames={providerDisplayNames}
           />
         </div>
       );
     },
     [
+      archived,
       blockedQuestionToolIds,
       canForkSession,
-      archived,
       canRollbackFilesSession,
       canRollbackSession,
       capabilities,
       chatStageStyle,
       checkpointByTurnId,
       handleForkFromTurn,
+      handleJumpToMarkerSource,
       handleRollbackToTurn,
       hasActiveTurn,
       lastCommittedTurnId,
+      markerByFirstTurnId,
       onOpenCheckpoints,
       onOpenDiff,
+      providerDisplayNames,
     ],
   );
 
@@ -666,12 +739,22 @@ export function ChatTimeline({
   ) : null;
 
   const tailElement = (
-    <ActiveTurnTail
-      animatedStepIds={animatedStepIdsRef.current}
-      onTailUpdate={handleTailUpdate}
-      onOpenDiff={onOpenDiff}
-      onOpenCheckpoints={onOpenCheckpoints}
-    />
+    <>
+      {activeTurnMarker ? (
+        <ContinuationMarkerRow
+          marker={activeTurnMarker}
+          providerDisplayNames={providerDisplayNames}
+          onJumpToSource={handleJumpToMarkerSource}
+          className="mb-5"
+        />
+      ) : null}
+      <ActiveTurnTail
+        animatedStepIds={animatedStepIdsRef.current}
+        onTailUpdate={handleTailUpdate}
+        onOpenDiff={onOpenDiff}
+        onOpenCheckpoints={onOpenCheckpoints}
+      />
+    </>
   );
 
   const scrollRightPaddingStyle = React.useMemo<React.CSSProperties | undefined>(
@@ -766,25 +849,35 @@ export function ChatTimeline({
             {bootstrapSummaryNode}
             {committedTurns.map((turn) => {
               const isLatestTurn = !hasActiveTurn && turn.turnId === lastCommittedTurnId;
+              const marker = markerByFirstTurnId.get(turn.turnId);
               return (
-                <MessageTurn
-                  key={turn.turnId}
-                  turn={turn}
-                  isLatestTurn={isLatestTurn}
-                  blockedQuestionToolIds={isLatestTurn ? blockedQuestionToolIds : undefined}
-                  chatStageStyle={chatStageStyle}
-                  isHydrated
-                  animatedStepIds={animatedStepIdsRef.current}
-                  capabilities={capabilities}
-                  canFork={canForkSession}
-                  onForkFromTurn={handleForkFromTurn}
-                  canRollback={canRollbackSession}
-                  canRollbackFiles={canRollbackFilesSession}
-                  checkpointSummary={checkpointByTurnId.get(turn.turnId) ?? null}
-                  onRollbackToTurn={archived ? undefined : handleRollbackToTurn}
-                  onOpenDiff={onOpenDiff}
-                  onOpenCheckpoints={onOpenCheckpoints}
-                />
+                <React.Fragment key={turn.turnId}>
+                  {marker ? (
+                    <ContinuationMarkerRow
+                      marker={marker}
+                      providerDisplayNames={providerDisplayNames}
+                      onJumpToSource={handleJumpToMarkerSource}
+                    />
+                  ) : null}
+                  <MessageTurn
+                    turn={turn}
+                    isLatestTurn={isLatestTurn}
+                    blockedQuestionToolIds={isLatestTurn ? blockedQuestionToolIds : undefined}
+                    chatStageStyle={chatStageStyle}
+                    isHydrated
+                    animatedStepIds={animatedStepIdsRef.current}
+                    capabilities={capabilities}
+                    canFork={canForkSession}
+                    onForkFromTurn={handleForkFromTurn}
+                    canRollback={canRollbackSession}
+                    canRollbackFiles={canRollbackFilesSession}
+                    checkpointSummary={checkpointByTurnId.get(turn.turnId) ?? null}
+                    onRollbackToTurn={archived ? undefined : handleRollbackToTurn}
+                    onOpenDiff={onOpenDiff}
+                    onOpenCheckpoints={onOpenCheckpoints}
+                    providerDisplayNames={providerDisplayNames}
+                  />
+                </React.Fragment>
               );
             })}
 

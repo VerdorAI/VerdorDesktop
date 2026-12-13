@@ -10,7 +10,12 @@
 import type { SessionServerFrame__Output } from '@shared/types/index';
 import { compareSeq, flattenTurns, parseTimestamp } from './reducer-helpers';
 import { dispatchSessionFrameEvent, mergePendingApprovals } from './reducer-turns';
-import type { SessionViewState } from './types';
+import {
+  mergeContinuationMarkers,
+  normalizeContinuationMarker,
+  normalizeContinuationOperation,
+  type SessionViewState,
+} from './types';
 
 // ==============================
 // 兼容重导出基础序号与回合工具
@@ -78,7 +83,80 @@ export function applySessionFrame(
   const ts = parseTimestamp(frame.timestampUnixMs);
   const turnId = frame.turnId || prev.activeTurnId || prev.activeTurn?.turnId || '';
 
-  const next = dispatchSessionFrameEvent(prev, frame, seq, nextLatestSeq, ts, turnId);
+  let next: SessionViewState;
+  if (frame.event === 'continuationUpdated') {
+    const op = normalizeContinuationOperation(frame.continuationUpdated?.operation);
+    const mergedMarkers =
+      op?.phase === 'CONTINUATION_PHASE_COMMITTED' && op.marker
+        ? mergeContinuationMarkers(prev.continuationMarkers, [op.marker])
+        : prev.continuationMarkers;
+    next = {
+      ...prev,
+      latestSeq: nextLatestSeq,
+      continuationMarkers: mergedMarkers,
+      activeContinuation:
+        op?.phase === 'CONTINUATION_PHASE_COMMITTED' ? null : op,
+    };
+  } else if (frame.event === 'continuationCommitted') {
+    const ev = frame.continuationCommitted;
+    const marker = normalizeContinuationMarker(ev?.marker);
+    const updatedSession = ev?.updatedSession ?? null;
+    const nextConfigOptions =
+      updatedSession?.configOptions && updatedSession.configOptions.length > 0
+        ? updatedSession.configOptions
+        : prev.configOptions;
+    next = {
+      ...prev,
+      latestSeq: nextLatestSeq,
+      session: updatedSession ?? prev.session,
+      capabilities: updatedSession?.harnessCapabilities ?? prev.capabilities,
+      configOptions: nextConfigOptions,
+      continuationMarkers: marker
+        ? mergeContinuationMarkers(prev.continuationMarkers, [marker])
+        : prev.continuationMarkers,
+      activeContinuation: null,
+    };
+  } else {
+    next = dispatchSessionFrameEvent(prev, frame, seq, nextLatestSeq, ts, turnId);
+    // 换段后首个用户回合若尚未携带段署名，从最新会话投影或匹配标记补齐，确保新段实时署名准确且不覆写历史旧轮。
+    if (frame.event === 'userTurnCommitted' && next.activeTurn) {
+      const matchedMarker = next.continuationMarkers.find(
+        (m) => m.firstTurnId && m.firstTurnId === next.activeTurn?.turnId,
+      );
+      const rawSegId = matchedMarker?.targetSegmentId ?? next.session?.activeSegmentId ?? '0';
+      const parsedSegId = Number.parseInt(String(rawSegId || '0'), 10);
+      const segId = Number.isFinite(parsedSegId) && parsedSegId > 0 ? parsedSegId : undefined;
+      const segProviderId =
+        matchedMarker?.targetProviderId ||
+        (segId ? next.session?.providerId || undefined : undefined);
+      const segHarnessKind =
+        matchedMarker?.targetHarnessKind ||
+        (segId &&
+        next.session?.harnessKind &&
+        next.session.harnessKind !== 'HARNESS_KIND_UNSPECIFIED'
+          ? next.session.harnessKind
+          : undefined);
+      if (
+        (segId !== undefined && next.activeTurn.segmentId === undefined) ||
+        (segProviderId && !next.activeTurn.segmentProviderId) ||
+        (segHarnessKind && !next.activeTurn.segmentHarnessKind)
+      ) {
+        next = {
+          ...next,
+          activeTurn: {
+            ...next.activeTurn,
+            ...(segId !== undefined ? { segmentId: next.activeTurn.segmentId ?? segId } : {}),
+            ...(segProviderId
+              ? { segmentProviderId: next.activeTurn.segmentProviderId ?? segProviderId }
+              : {}),
+            ...(segHarnessKind
+              ? { segmentHarnessKind: next.activeTurn.segmentHarnessKind ?? segHarnessKind }
+              : {}),
+          },
+        };
+      }
+    }
+  }
   if (allowReplay) {
     return next;
   }

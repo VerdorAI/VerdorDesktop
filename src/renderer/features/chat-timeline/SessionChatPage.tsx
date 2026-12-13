@@ -30,6 +30,7 @@ import {
   extractMentionsFromMarkup,
   markupToPlainPrompt,
   type ComposerBarProps,
+  type ContinuationTargetSelection,
   type LocalQueueEnqueuePayload,
 } from '@/features/composer/index';
 import { cn } from '@/lib/utils';
@@ -57,6 +58,7 @@ import {
   type FloatingPlanEntry,
 } from './FloatingPlanPill';
 import { TelemetryCapsule } from './TelemetryCapsule';
+import { useSessionContinuation } from './useSessionContinuation';
 
 // ==============================
 // 导出属性契约与会话页面容器
@@ -114,6 +116,14 @@ export interface SessionChatPageProps {
   authPrompt?: SessionAuthPromptState | null;
   /** 可选外部浏览器打开覆盖回调（用于单测或主进程桥接）。 */
   onOpenExternalUrl?: (url: string) => boolean | Promise<boolean> | void;
+  /** 可选显式开关跨渠道对话接续入口（省略时按顶层标准会话与节点能力自动推导）。 */
+  continuationEnabled?: boolean;
+  /** 对话态在模型选择器中点选目标渠道具体模型时触发（供 W3 接入 PrepareContinuation RPC）。 */
+  onSelectContinuationTarget?: (target: ContinuationTargetSelection) => void;
+  /** 投递未知核对态点击「结束核对，保留原渠道」时触发（供 W3 接入 CancelContinuation RPC）。 */
+  onAbandonReconcileContinuation?: (operationId: string) => Promise<void> | void;
+  /** 投递未知核对态点击「查看目标记录」时触发。 */
+  onViewReconcileTargetHistory?: (operationId: string) => void;
   /** 透传给底部 {@link ComposerBar} 的部分覆盖属性。 */
   composerProps?: Partial<ComposerBarProps>;
   /** 附加到 `<section>` 根容器的样式类名。 */
@@ -311,6 +321,10 @@ export function SessionChatPage({
   onRespondElicitation,
   authPrompt: propAuthPrompt,
   onOpenExternalUrl,
+  continuationEnabled: propContinuationEnabled,
+  onSelectContinuationTarget,
+  onAbandonReconcileContinuation,
+  onViewReconcileTargetHistory,
   composerProps,
   className,
 }: SessionChatPageProps) {
@@ -334,6 +348,10 @@ export function SessionChatPage({
   const lastError = useSessionStore((s) => s.view.lastError);
   const remoteQueue = useSessionStore((s) => s.view.remoteQueue);
   const deliveryDrafts = useSessionStore((s) => s.view.deliveryDrafts);
+  const activeContinuation = useSessionStore((s) => s.view.activeContinuation);
+  const continuationMarkers = useSessionStore((s) => s.view.continuationMarkers);
+  const daemonCapabilities = useConnectionStore((s) => s.connection.handshake?.capabilities);
+  const connectionMode = useConnectionStore((s) => s.connection.mode);
   const supportsDaemonFollowUp = useSessionStore((s) =>
     (s.view.capabilities ?? s.view.session?.harnessCapabilities)?.daemonFollowUp === true,
   );
@@ -828,6 +846,91 @@ export function SessionChatPage({
   const isUserTakenOverMode =
     !archived && effectiveControlMode === 'SESSION_CONTROL_MODE_USER_TAKEN_OVER';
 
+  const handleClearSubmittedContinuationDraft = React.useCallback(
+    (submittedMarkup: string) => {
+      if (latestLocalDraftRef.current !== submittedMarkup) return;
+      if (!isControlledDraft) {
+        latestLocalDraftRef.current = '';
+        setLocalDraftMarkup('');
+        setLocalSyncVersion((v) => v + 1);
+      }
+      onDraftMarkupChangeRef.current?.('');
+    },
+    [isControlledDraft, setLocalDraftMarkup],
+  );
+
+  const handleOpenContinuationSettings = React.useCallback(() => {
+    if (composerProps?.onOpenSettings) {
+      composerProps.onOpenSettings();
+      return;
+    }
+    useUiStore.getState().openSettingsModal('models');
+  }, [composerProps]);
+
+  const continuation = useSessionContinuation({
+    sessionId: effectiveSessionId,
+    sessionSummary,
+    activeContinuation,
+    continuationMarkers,
+    committedTurnCount: committedTurns.length,
+    archived: Boolean(archived),
+    daemonCapabilities,
+    nodeKey: draftNode,
+    workspaceRoot: effectiveWorkspaceRoot,
+    isLocalDaemon: connectionMode !== 'remote',
+    draftKey,
+    draftMarkup,
+    isControlledDraft,
+    onClearSubmittedDraft: handleClearSubmittedContinuationDraft,
+    onRefreshSession: (sid) => selectSession(sid),
+    onOpenSettings: handleOpenContinuationSettings,
+    onViewReconcileTargetHistory,
+    onPushToast: pushToast,
+    continuationEnabledOverride: propContinuationEnabled ?? composerProps?.continuationEnabled,
+  });
+
+  const resolvedContinuationEnabled = continuation.continuationEnabled;
+
+  const handleSelectContinuationTarget = React.useCallback(
+    (target: ContinuationTargetSelection) => {
+      onSelectContinuationTarget?.(target);
+      composerProps?.onSelectContinuationTarget?.(target);
+      if (!composerProps?.continuationDockProps) {
+        continuation.selectTarget(target);
+      }
+    },
+    [composerProps, continuation, onSelectContinuationTarget],
+  );
+
+  const effectiveContinuationDockProps = React.useMemo<
+    ComposerBarProps['continuationDockProps']
+  >(() => {
+    if (archived) return null;
+    if (composerProps?.continuationDockProps) {
+      return composerProps.continuationDockProps;
+    }
+    const dockProps = continuation.continuationDockProps;
+    if (!dockProps) return null;
+    if (
+      dockProps.phase === 'reconcile_required' &&
+      onAbandonReconcileContinuation &&
+      activeContinuation?.operationId
+    ) {
+      return {
+        ...dockProps,
+        onAbandonReconcile: () =>
+          onAbandonReconcileContinuation(activeContinuation.operationId),
+      };
+    }
+    return dockProps;
+  }, [
+    activeContinuation?.operationId,
+    archived,
+    composerProps?.continuationDockProps,
+    continuation.continuationDockProps,
+    onAbandonReconcileContinuation,
+  ]);
+
   // 顶层主对话下仍处于临时人工介入态的协作任务（供主对话顶部一键远端收回）。
   const takenOverChildTasks = React.useMemo(() => {
     if (isViewingSubSession || !subSessionsForCurrent?.length) return [];
@@ -1197,6 +1300,13 @@ export function SessionChatPage({
               hasLocalQueue={hasLocalQueue || (!daemonFollowUp && hasPendingRemote)}
               onLocalQueueEnqueue={handleLocalQueueEnqueue}
               onAuthRequired={handleAuthRequired}
+              continuationEnabled={resolvedContinuationEnabled}
+              onSelectContinuationTarget={handleSelectContinuationTarget}
+              pendingContinuationTarget={
+                composerProps?.pendingContinuationTarget ??
+                continuation.pendingContinuationTarget
+              }
+              continuationDockProps={effectiveContinuationDockProps}
               topDockSlot={archived ? null : combinedTopDockSlot}
               workRimSlot={
                 archived ? null : rimPendingApprovals.length > 0 ? (

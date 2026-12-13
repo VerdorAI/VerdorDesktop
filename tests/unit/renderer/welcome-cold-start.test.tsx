@@ -95,6 +95,10 @@ function makeSessionSummary(id = 'sess-cold-1'): SessionSummary__Output {
     controlMode: 'SESSION_CONTROL_MODE_USER_STANDARD',
     spawnedBySessionId: '',
     controlUpdatedUnixMs: '0',
+    activeSegmentId: '0',
+    segmentCount: 0,
+    pendingContinuationId: '',
+    continuationState: 'CONTINUATION_PHASE_UNSPECIFIED',
   };
 }
 

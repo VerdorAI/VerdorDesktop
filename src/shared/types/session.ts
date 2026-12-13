@@ -15,24 +15,51 @@ import type { BootstrapAuthRequiredEvent, BootstrapAuthRequiredEvent__Output } f
 import type { BootstrapReadyEvent, BootstrapReadyEvent__Output } from '../gen/verdor/core/v1/BootstrapReadyEvent';
 import type { BootstrapStepEvent, BootstrapStepEvent__Output } from '../gen/verdor/core/v1/BootstrapStepEvent';
 import type { BootstrapStepStatus, BootstrapStepStatus__Output } from '../gen/verdor/core/v1/BootstrapStepStatus';
+import type { CancelContinuationRequest, CancelContinuationRequest__Output } from '../gen/verdor/core/v1/CancelContinuationRequest';
+import type { CancelContinuationResponse, CancelContinuationResponse__Output } from '../gen/verdor/core/v1/CancelContinuationResponse';
 import type { ConfigOptionsUpdatedEvent, ConfigOptionsUpdatedEvent__Output } from '../gen/verdor/core/v1/ConfigOptionsUpdatedEvent';
 import type { CheckpointFileChange, CheckpointFileChange__Output } from '../gen/verdor/core/v1/CheckpointFileChange';
+import type { CommitContinuationRequest, CommitContinuationRequest__Output } from '../gen/verdor/core/v1/CommitContinuationRequest';
+import type { CommitContinuationResponse, CommitContinuationResponse__Output } from '../gen/verdor/core/v1/CommitContinuationResponse';
+import type { ContinuationAttachmentCandidate, ContinuationAttachmentCandidate__Output } from '../gen/verdor/core/v1/ContinuationAttachmentCandidate';
+import type { ContinuationBudget, ContinuationBudget__Output } from '../gen/verdor/core/v1/ContinuationBudget';
+import type { ContinuationCommittedEvent, ContinuationCommittedEvent__Output } from '../gen/verdor/core/v1/ContinuationCommittedEvent';
+import type { ContinuationErrorCode, ContinuationErrorCode__Output } from '../gen/verdor/core/v1/ContinuationErrorCode';
+import type { ContinuationExclusionSummary, ContinuationExclusionSummary__Output } from '../gen/verdor/core/v1/ContinuationExclusionSummary';
+import type { ContinuationMarker, ContinuationMarker__Output } from '../gen/verdor/core/v1/ContinuationMarker';
+import type { ContinuationMode, ContinuationMode__Output } from '../gen/verdor/core/v1/ContinuationMode';
+import type { ContinuationOperation, ContinuationOperation__Output } from '../gen/verdor/core/v1/ContinuationOperation';
+import type { ContinuationPhase, ContinuationPhase__Output } from '../gen/verdor/core/v1/ContinuationPhase';
+import type { ContinuationPreviewRecord, ContinuationPreviewRecord__Output } from '../gen/verdor/core/v1/ContinuationPreviewRecord';
+import type { ContinuationReason, ContinuationReason__Output } from '../gen/verdor/core/v1/ContinuationReason';
+import type { ContinuationRecipient, ContinuationRecipient__Output } from '../gen/verdor/core/v1/ContinuationRecipient';
+import type { ContinuationSummaryFrame, ContinuationSummaryFrame__Output } from '../gen/verdor/core/v1/ContinuationSummaryFrame';
+import type { ContinuationTargetRef, ContinuationTargetRef__Output } from '../gen/verdor/core/v1/ContinuationTargetRef';
+import type { ContinuationUpdatedEvent, ContinuationUpdatedEvent__Output } from '../gen/verdor/core/v1/ContinuationUpdatedEvent';
 import type { CreateSessionStreamFrame, CreateSessionStreamFrame__Output } from '../gen/verdor/core/v1/CreateSessionStreamFrame';
 import type { DeleteSessionResponse__Output } from '../gen/verdor/core/v1/DeleteSessionResponse';
 import type { ExternalSubagentSnapshot, ExternalSubagentSnapshot__Output } from '../gen/verdor/core/v1/ExternalSubagentSnapshot';
 import type { ForkSessionRequest } from '../gen/verdor/core/v1/ForkSessionRequest';
 import type { ForkSessionResponse, ForkSessionResponse__Output } from '../gen/verdor/core/v1/ForkSessionResponse';
+import type { GenerateContinuationSummaryRequest, GenerateContinuationSummaryRequest__Output } from '../gen/verdor/core/v1/GenerateContinuationSummaryRequest';
+import type { GetContinuationRequest, GetContinuationRequest__Output } from '../gen/verdor/core/v1/GetContinuationRequest';
+import type { GetContinuationResponse, GetContinuationResponse__Output } from '../gen/verdor/core/v1/GetContinuationResponse';
 import type { GetSessionSnapshotResponse__Output } from '../gen/verdor/core/v1/GetSessionSnapshotResponse';
 import type { GetTurnCheckpointDiffRequest } from '../gen/verdor/core/v1/GetTurnCheckpointDiffRequest';
 import type { GetTurnCheckpointDiffResponse, GetTurnCheckpointDiffResponse__Output } from '../gen/verdor/core/v1/GetTurnCheckpointDiffResponse';
 import type { HarnessCapabilities, HarnessCapabilities__Output } from '../gen/verdor/core/v1/HarnessCapabilities';
-import type { HarnessKind } from '../gen/verdor/core/v1/HarnessKind';
+import type { HarnessKind, HarnessKind__Output } from '../gen/verdor/core/v1/HarnessKind';
 import type { ListSessionForkPointsResponse, ListSessionForkPointsResponse__Output } from '../gen/verdor/core/v1/ListSessionForkPointsResponse';
 import type { ListSessionMessagesResponse__Output } from '../gen/verdor/core/v1/ListSessionMessagesResponse';
 import type { ListTurnCheckpointsRequest } from '../gen/verdor/core/v1/ListTurnCheckpointsRequest';
 import type { ListTurnCheckpointsResponse, ListTurnCheckpointsResponse__Output } from '../gen/verdor/core/v1/ListTurnCheckpointsResponse';
+import type { MessageRole__Output } from '../gen/verdor/core/v1/MessageRole';
 import type { PendingApproval, PendingApproval__Output } from '../gen/verdor/core/v1/PendingApproval';
+import type { PrepareContinuationRequest, PrepareContinuationRequest__Output } from '../gen/verdor/core/v1/PrepareContinuationRequest';
+import type { PrepareContinuationResponse, PrepareContinuationResponse__Output } from '../gen/verdor/core/v1/PrepareContinuationResponse';
 import type { QueueUpdatedEvent, QueueUpdatedEvent__Output } from '../gen/verdor/core/v1/QueueUpdatedEvent';
+import type { ReadContinuationPreviewRequest, ReadContinuationPreviewRequest__Output } from '../gen/verdor/core/v1/ReadContinuationPreviewRequest';
+import type { ReadContinuationPreviewResponse, ReadContinuationPreviewResponse__Output } from '../gen/verdor/core/v1/ReadContinuationPreviewResponse';
 import type { RedoSessionRequest } from '../gen/verdor/core/v1/RedoSessionRequest';
 import type { RedoSessionResponse, RedoSessionResponse__Output } from '../gen/verdor/core/v1/RedoSessionResponse';
 import type { RollbackMode } from '../gen/verdor/core/v1/RollbackMode';
@@ -51,7 +78,7 @@ import type { SessionTagBinding, SessionTagBinding__Output } from '../gen/verdor
 import type { SessionTagDefinition, SessionTagDefinition__Output } from '../gen/verdor/core/v1/SessionTagDefinition';
 import type { SetSessionConfigOptionCommand, SetSessionConfigOptionCommand__Output } from '../gen/verdor/core/v1/SetSessionConfigOptionCommand';
 import type { SlashCommandInfo__Output } from '../gen/verdor/core/v1/SlashCommandInfo';
-import type { StoredMessage__Output } from '../gen/verdor/core/v1/StoredMessage';
+import type { StoredMessage, StoredMessage__Output } from '../gen/verdor/core/v1/StoredMessage';
 import type { SubSessionChangedNotice, SubSessionChangedNotice__Output } from '../gen/verdor/core/v1/SubSessionChangedNotice';
 import type { TagOrigin, TagOrigin__Output } from '../gen/verdor/core/v1/TagOrigin';
 import type { TurnCheckpointSummary, TurnCheckpointSummary__Output } from '../gen/verdor/core/v1/TurnCheckpointSummary';
@@ -77,12 +104,56 @@ export type {
   BootstrapStepEvent__Output,
   BootstrapStepStatus,
   BootstrapStepStatus__Output,
+  CancelContinuationRequest,
+  CancelContinuationRequest__Output,
+  CancelContinuationResponse,
+  CancelContinuationResponse__Output,
   ConfigOptionsUpdatedEvent,
   ConfigOptionsUpdatedEvent__Output,
   CheckpointFileChange,
   CheckpointFileChange__Output,
+  CommitContinuationRequest,
+  CommitContinuationRequest__Output,
+  CommitContinuationResponse,
+  CommitContinuationResponse__Output,
+  ContinuationAttachmentCandidate,
+  ContinuationAttachmentCandidate__Output,
+  ContinuationBudget,
+  ContinuationBudget__Output,
+  ContinuationCommittedEvent,
+  ContinuationCommittedEvent__Output,
+  ContinuationErrorCode,
+  ContinuationErrorCode__Output,
+  ContinuationExclusionSummary,
+  ContinuationExclusionSummary__Output,
+  ContinuationMarker,
+  ContinuationMarker__Output,
+  ContinuationMode,
+  ContinuationMode__Output,
+  ContinuationOperation,
+  ContinuationOperation__Output,
+  ContinuationPhase,
+  ContinuationPhase__Output,
+  ContinuationPreviewRecord,
+  ContinuationPreviewRecord__Output,
+  ContinuationReason,
+  ContinuationReason__Output,
+  ContinuationRecipient,
+  ContinuationRecipient__Output,
+  ContinuationSummaryFrame,
+  ContinuationSummaryFrame__Output,
+  ContinuationTargetRef,
+  ContinuationTargetRef__Output,
+  ContinuationUpdatedEvent,
+  ContinuationUpdatedEvent__Output,
   CreateSessionStreamFrame,
   CreateSessionStreamFrame__Output,
+  GenerateContinuationSummaryRequest,
+  GenerateContinuationSummaryRequest__Output,
+  GetContinuationRequest,
+  GetContinuationRequest__Output,
+  GetContinuationResponse,
+  GetContinuationResponse__Output,
   GetTurnCheckpointDiffRequest,
   GetTurnCheckpointDiffResponse,
   GetTurnCheckpointDiffResponse__Output,
@@ -122,8 +193,16 @@ export type {
   ListSessionMessagesResponse__Output,
   PendingApproval,
   PendingApproval__Output,
+  PrepareContinuationRequest,
+  PrepareContinuationRequest__Output,
+  PrepareContinuationResponse,
+  PrepareContinuationResponse__Output,
   QueueUpdatedEvent,
   QueueUpdatedEvent__Output,
+  ReadContinuationPreviewRequest,
+  ReadContinuationPreviewRequest__Output,
+  ReadContinuationPreviewResponse,
+  ReadContinuationPreviewResponse__Output,
   SendSessionCommandRequest,
   SendSessionCommandResponse,
   SendSessionCommandResponse__Output,
@@ -136,6 +215,7 @@ export type {
   SessionTagBinding__Output,
   SessionTagDefinition,
   SessionTagDefinition__Output,
+  StoredMessage,
   StoredMessage__Output,
   SubSessionChangedNotice,
   SubSessionChangedNotice__Output,
@@ -263,6 +343,8 @@ export interface SendSessionCommandInput {
   sessionId: string;
   /** 客户端生成的命令幂等去重键；省略时由主进程自动填充随机 UUID。 */
   clientCmdId?: string;
+  /** 可选期望活跃运行段号（`design/0050` 防过期段写入保护）。 */
+  expectedSegmentId?: number | string;
   /** 提交新的一轮用户对话提示词。 */
   submitTurn?: {
     /** 用户输入的提示词正文（附带外部附件时可为空串）。 */
@@ -385,6 +467,101 @@ export interface CreateSessionStreamEnvelope {
   readonly errorCode?: string;
 }
 
+/**
+ * 跨渠道对话接续目标描述符（对应 `ContinuationTargetRef`，`design/0050`）。
+ */
+export interface ContinuationTargetInput {
+  readonly providerId?: string;
+  readonly harnessKind: HarnessKind;
+  readonly modelProvider?: string;
+  readonly modelId: string;
+  readonly harnessOptions?: Record<string, string>;
+}
+
+/**
+ * 准备跨渠道对话接续预览与预算评估的请求载荷（`SessionService.PrepareContinuation`）。
+ */
+export interface PrepareContinuationInput {
+  readonly sessionId: string;
+  readonly expectedSegmentId?: number | string;
+  readonly target: ContinuationTargetInput;
+  readonly selectedHistoryAttachmentKeys?: readonly string[];
+  readonly draftVersion?: number | string;
+  readonly draftCharCount?: number | string;
+  readonly newAttachmentsBytes?: number | string;
+}
+
+/**
+ * 按需分页读取净化后待外发历史正文的请求载荷（`SessionService.ReadContinuationPreview`）。
+ */
+export interface ReadContinuationPreviewInput {
+  readonly previewId: string;
+  readonly cursor?: string;
+  readonly pageSize?: number;
+}
+
+/**
+ * 触发平台摘要服务生成接续摘要流的请求载荷（`SessionService.GenerateContinuationSummary`）。
+ */
+export interface GenerateContinuationSummaryInput {
+  readonly previewId: string;
+  readonly summaryRequestId?: string;
+  readonly confirmedSummaryRecipientFingerprint?: string;
+}
+
+/**
+ * 流式摘要生成通道向渲染层投递的事件信封（兼顾进度/草案帧、流结束与结构化错误）。
+ */
+export interface ContinuationSummaryStreamEnvelope {
+  /** 本次摘要流的客户端请求标识。 */
+  readonly requestId: string;
+  /** 归一化后的服务端摘要进度或最终草案帧；流终结或报错帧时可为空。 */
+  readonly frame?: ContinuationSummaryFrame__Output;
+  /** 服务端流是否已正常或异常终结。 */
+  readonly done?: boolean;
+  /** 可选错误文案（`done: true` 且流异常终止时填充）。 */
+  readonly error?: string;
+  /** 可选结构化错误码（如 `'UNIMPLEMENTED'` / `'CANCELLED'`）。 */
+  readonly errorCode?: string;
+}
+
+/**
+ * 最终用户显式确认提交跨渠道对话接续的请求载荷（`SessionService.CommitContinuation`）。
+ */
+export interface CommitContinuationInput {
+  readonly sessionId: string;
+  readonly previewId: string;
+  readonly operationId: string;
+  readonly mode: ContinuationMode;
+  readonly confirmedHistoryVersion: string;
+  readonly confirmedPurifiedContentSha256: string;
+  readonly confirmedTargetRecipientFingerprint: string;
+  readonly selectedHistoryAttachmentKeys?: readonly string[];
+  readonly confirmedSummaryText?: string;
+  readonly draftVersion?: number | string;
+  readonly prompt: string;
+  readonly mentions?: readonly string[];
+  readonly attachments?: readonly TurnAttachmentInput[];
+}
+
+/**
+ * 查询指定跨渠道接续操作实时状态的请求载荷（`SessionService.GetContinuation`）。
+ */
+export interface GetContinuationInput {
+  readonly sessionId: string;
+  readonly operationId: string;
+}
+
+/**
+ * 取消未提交接续预览或用户显式结束 `reconcile_required` 核对态的请求载荷（`SessionService.CancelContinuation`）。
+ */
+export interface CancelContinuationInput {
+  readonly sessionId: string;
+  readonly previewId?: string;
+  readonly operationId?: string;
+  readonly abandonReconcile?: boolean;
+}
+
 // ==============================
 // 会话与审批协议归一化辅助（incidents/0004 防回归）
 // ==============================
@@ -418,6 +595,12 @@ export function normalizeHarnessCapabilities(
     supportsStructuredUiPrompt: Boolean(rec.supportsStructuredUiPrompt ?? rec.supports_structured_ui_prompt),
     supportsConversationRollback: Boolean(
       rec.supportsConversationRollback ?? rec.supports_conversation_rollback,
+    ),
+    supportsCrossProviderContinuation: Boolean(
+      rec.supportsCrossProviderContinuation ?? rec.supports_cross_provider_continuation,
+    ),
+    supportsNativeModelSwitch: Boolean(
+      rec.supportsNativeModelSwitch ?? rec.supports_native_model_switch,
     ),
   };
 }
@@ -621,6 +804,17 @@ export function normalizeSessionSummary(
       'SESSION_CONTROL_MODE_UNSPECIFIED') as SessionSummary__Output['controlMode'],
     spawnedBySessionId: String(rec.spawnedBySessionId ?? rec.spawned_by_session_id ?? ''),
     controlUpdatedUnixMs: String(rec.controlUpdatedUnixMs ?? rec.control_updated_unix_ms ?? '0'),
+    activeSegmentId: String(rec.activeSegmentId ?? rec.active_segment_id ?? '0'),
+    segmentCount:
+      typeof rec.segmentCount === 'number'
+        ? rec.segmentCount
+        : Number(rec.segment_count ?? 0) || 0,
+    pendingContinuationId: String(
+      rec.pendingContinuationId ?? rec.pending_continuation_id ?? '',
+    ),
+    continuationState: normalizeContinuationPhase(
+      rec.continuationState ?? rec.continuation_state,
+    ),
   };
 }
 
@@ -964,5 +1158,370 @@ export function normalizeCreateSessionStreamFrame(
     step: null,
     authRequired: null,
     ready: null,
+  };
+}
+
+// ==============================
+// 跨渠道对话接续协议归一化辅助（design/0050 + incidents/0004）
+// ==============================
+
+const CONTINUATION_MODE_MAP: Record<string, ContinuationMode__Output> = {
+  '0': 'CONTINUATION_MODE_UNSPECIFIED',
+  '1': 'CONTINUATION_MODE_FULL_TRANSCRIPT',
+  '2': 'CONTINUATION_MODE_SUMMARY',
+  CONTINUATION_MODE_UNSPECIFIED: 'CONTINUATION_MODE_UNSPECIFIED',
+  CONTINUATION_MODE_FULL_TRANSCRIPT: 'CONTINUATION_MODE_FULL_TRANSCRIPT',
+  CONTINUATION_MODE_SUMMARY: 'CONTINUATION_MODE_SUMMARY',
+};
+
+const CONTINUATION_REASON_MAP: Record<string, ContinuationReason__Output> = {
+  '0': 'CONTINUATION_REASON_UNSPECIFIED',
+  '1': 'CONTINUATION_REASON_CROSS_PROVIDER',
+  '2': 'CONTINUATION_REASON_RECIPIENT_CHANGED',
+  '3': 'CONTINUATION_REASON_CONTEXT_RESET_REQUIRED',
+  CONTINUATION_REASON_UNSPECIFIED: 'CONTINUATION_REASON_UNSPECIFIED',
+  CONTINUATION_REASON_CROSS_PROVIDER: 'CONTINUATION_REASON_CROSS_PROVIDER',
+  CONTINUATION_REASON_RECIPIENT_CHANGED: 'CONTINUATION_REASON_RECIPIENT_CHANGED',
+  CONTINUATION_REASON_CONTEXT_RESET_REQUIRED: 'CONTINUATION_REASON_CONTEXT_RESET_REQUIRED',
+};
+
+const CONTINUATION_PHASE_MAP: Record<string, ContinuationPhase__Output> = {
+  '0': 'CONTINUATION_PHASE_UNSPECIFIED',
+  '1': 'CONTINUATION_PHASE_PREPARING',
+  '2': 'CONTINUATION_PHASE_OPENING_TARGET',
+  '3': 'CONTINUATION_PHASE_DISPATCHING',
+  '4': 'CONTINUATION_PHASE_COMMITTED',
+  '5': 'CONTINUATION_PHASE_FAILED',
+  '6': 'CONTINUATION_PHASE_CANCELLED',
+  '7': 'CONTINUATION_PHASE_RECONCILE_REQUIRED',
+  CONTINUATION_PHASE_UNSPECIFIED: 'CONTINUATION_PHASE_UNSPECIFIED',
+  CONTINUATION_PHASE_PREPARING: 'CONTINUATION_PHASE_PREPARING',
+  CONTINUATION_PHASE_OPENING_TARGET: 'CONTINUATION_PHASE_OPENING_TARGET',
+  CONTINUATION_PHASE_DISPATCHING: 'CONTINUATION_PHASE_DISPATCHING',
+  CONTINUATION_PHASE_COMMITTED: 'CONTINUATION_PHASE_COMMITTED',
+  CONTINUATION_PHASE_FAILED: 'CONTINUATION_PHASE_FAILED',
+  CONTINUATION_PHASE_CANCELLED: 'CONTINUATION_PHASE_CANCELLED',
+  CONTINUATION_PHASE_RECONCILE_REQUIRED: 'CONTINUATION_PHASE_RECONCILE_REQUIRED',
+};
+
+const CONTINUATION_ERROR_CODE_MAP: Record<string, ContinuationErrorCode__Output> = {
+  '0': 'CONTINUATION_ERROR_CODE_UNSPECIFIED',
+  '1': 'CONTINUATION_ERROR_CODE_SESSION_BUSY',
+  '2': 'CONTINUATION_ERROR_CODE_QUEUE_NON_EMPTY',
+  '3': 'CONTINUATION_ERROR_CODE_CONTROL_MODE_BLOCKED',
+  '4': 'CONTINUATION_ERROR_CODE_UNSUPPORTED_DRIVER',
+  '5': 'CONTINUATION_ERROR_CODE_AUTH_REQUIRED',
+  '6': 'CONTINUATION_ERROR_CODE_MODEL_UNAVAILABLE',
+  '7': 'CONTINUATION_ERROR_CODE_BUDGET_EXCEEDED',
+  '8': 'CONTINUATION_ERROR_CODE_HISTORY_DRIFT',
+  '9': 'CONTINUATION_ERROR_CODE_PREVIEW_EXPIRED',
+  '10': 'CONTINUATION_ERROR_CODE_SUMMARY_UNCONFIGURED',
+  '11': 'CONTINUATION_ERROR_CODE_SUMMARY_DRIFT',
+  '12': 'CONTINUATION_ERROR_CODE_SUMMARY_FAILED',
+  '13': 'CONTINUATION_ERROR_CODE_RECONCILE_PENDING',
+  '14': 'CONTINUATION_ERROR_CODE_IDEMPOTENCY_CONFLICT',
+  CONTINUATION_ERROR_CODE_UNSPECIFIED: 'CONTINUATION_ERROR_CODE_UNSPECIFIED',
+  CONTINUATION_ERROR_CODE_SESSION_BUSY: 'CONTINUATION_ERROR_CODE_SESSION_BUSY',
+  CONTINUATION_ERROR_CODE_QUEUE_NON_EMPTY: 'CONTINUATION_ERROR_CODE_QUEUE_NON_EMPTY',
+  CONTINUATION_ERROR_CODE_CONTROL_MODE_BLOCKED: 'CONTINUATION_ERROR_CODE_CONTROL_MODE_BLOCKED',
+  CONTINUATION_ERROR_CODE_UNSUPPORTED_DRIVER: 'CONTINUATION_ERROR_CODE_UNSUPPORTED_DRIVER',
+  CONTINUATION_ERROR_CODE_AUTH_REQUIRED: 'CONTINUATION_ERROR_CODE_AUTH_REQUIRED',
+  CONTINUATION_ERROR_CODE_MODEL_UNAVAILABLE: 'CONTINUATION_ERROR_CODE_MODEL_UNAVAILABLE',
+  CONTINUATION_ERROR_CODE_BUDGET_EXCEEDED: 'CONTINUATION_ERROR_CODE_BUDGET_EXCEEDED',
+  CONTINUATION_ERROR_CODE_HISTORY_DRIFT: 'CONTINUATION_ERROR_CODE_HISTORY_DRIFT',
+  CONTINUATION_ERROR_CODE_PREVIEW_EXPIRED: 'CONTINUATION_ERROR_CODE_PREVIEW_EXPIRED',
+  CONTINUATION_ERROR_CODE_SUMMARY_UNCONFIGURED: 'CONTINUATION_ERROR_CODE_SUMMARY_UNCONFIGURED',
+  CONTINUATION_ERROR_CODE_SUMMARY_DRIFT: 'CONTINUATION_ERROR_CODE_SUMMARY_DRIFT',
+  CONTINUATION_ERROR_CODE_SUMMARY_FAILED: 'CONTINUATION_ERROR_CODE_SUMMARY_FAILED',
+  CONTINUATION_ERROR_CODE_RECONCILE_PENDING: 'CONTINUATION_ERROR_CODE_RECONCILE_PENDING',
+  CONTINUATION_ERROR_CODE_IDEMPOTENCY_CONFLICT: 'CONTINUATION_ERROR_CODE_IDEMPOTENCY_CONFLICT',
+};
+
+export function normalizeContinuationMode(raw: unknown): ContinuationMode__Output {
+  const key = String(raw ?? 'CONTINUATION_MODE_UNSPECIFIED').trim();
+  return CONTINUATION_MODE_MAP[key] ?? 'CONTINUATION_MODE_UNSPECIFIED';
+}
+
+export function normalizeContinuationReason(raw: unknown): ContinuationReason__Output {
+  const key = String(raw ?? 'CONTINUATION_REASON_UNSPECIFIED').trim();
+  return CONTINUATION_REASON_MAP[key] ?? 'CONTINUATION_REASON_UNSPECIFIED';
+}
+
+export function normalizeContinuationPhase(raw: unknown): ContinuationPhase__Output {
+  const key = String(raw ?? 'CONTINUATION_PHASE_UNSPECIFIED').trim();
+  return CONTINUATION_PHASE_MAP[key] ?? 'CONTINUATION_PHASE_UNSPECIFIED';
+}
+
+export function normalizeContinuationErrorCode(raw: unknown): ContinuationErrorCode__Output {
+  const key = String(raw ?? 'CONTINUATION_ERROR_CODE_UNSPECIFIED').trim();
+  return CONTINUATION_ERROR_CODE_MAP[key] ?? 'CONTINUATION_ERROR_CODE_UNSPECIFIED';
+}
+
+/** 归一化单条 `StoredMessage`（补齐 `blocks ?? []` 与段归属字段，防 Connect-Web 缺省值）。 */
+export function normalizeStoredMessage(
+  raw: Partial<StoredMessage> | Partial<StoredMessage__Output> | Record<string, unknown> | null | undefined,
+): StoredMessage__Output {
+  const rec = (raw ?? {}) as Record<string, unknown>;
+  return {
+    messageId: String(rec.messageId ?? rec.message_id ?? ''),
+    sessionId: String(rec.sessionId ?? rec.session_id ?? ''),
+    turnId: String(rec.turnId ?? rec.turn_id ?? ''),
+    role: (rec.role ?? 'MESSAGE_ROLE_UNSPECIFIED') as MessageRole__Output,
+    blocks: Array.isArray(rec.blocks) ? (rec.blocks as StoredMessage__Output['blocks']) : [],
+    seq: String(rec.seq ?? '0'),
+    createdUnixMs: String(rec.createdUnixMs ?? rec.created_unix_ms ?? '0'),
+    requestedModel: (rec.requestedModel ?? rec.requested_model ?? null) as StoredMessage__Output['requestedModel'],
+    segmentId: String(rec.segmentId ?? rec.segment_id ?? '0'),
+    segmentProviderId: String(rec.segmentProviderId ?? rec.segment_provider_id ?? ''),
+    segmentHarnessKind: (rec.segmentHarnessKind ??
+      rec.segment_harness_kind ??
+      'HARNESS_KIND_UNSPECIFIED') as HarnessKind__Output,
+  };
+}
+
+/** 归一化接续接收方脱敏披露对象。 */
+export function normalizeContinuationRecipient(raw: unknown): ContinuationRecipient__Output | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const rec = raw as Record<string, unknown>;
+  return {
+    displayLabel: String(rec.displayLabel ?? rec.display_label ?? ''),
+    providerLabel: String(rec.providerLabel ?? rec.provider_label ?? ''),
+    accountAlias: String(rec.accountAlias ?? rec.account_alias ?? ''),
+    recipientFingerprint: String(rec.recipientFingerprint ?? rec.recipient_fingerprint ?? ''),
+  };
+}
+
+/** 归一化目标模型上下文窗口预算评估对象。 */
+export function normalizeContinuationBudget(raw: unknown): ContinuationBudget__Output | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const rec = raw as Record<string, unknown>;
+  return {
+    known: Boolean(rec.known),
+    contextWindowTokens: String(rec.contextWindowTokens ?? rec.context_window_tokens ?? '0'),
+    availableInputTokens: String(rec.availableInputTokens ?? rec.available_input_tokens ?? '0'),
+    estimatedFullTokens: String(rec.estimatedFullTokens ?? rec.estimated_full_tokens ?? '0'),
+    estimatedDraftTokens: String(rec.estimatedDraftTokens ?? rec.estimated_draft_tokens ?? '0'),
+    fitsFullTranscript: Boolean(rec.fitsFullTranscript ?? rec.fits_full_transcript),
+    overflowTokens: String(rec.overflowTokens ?? rec.overflow_tokens ?? '0'),
+  };
+}
+
+/** 归一化净化脱敏排除统计。 */
+export function normalizeContinuationExclusionSummary(
+  raw: unknown,
+): ContinuationExclusionSummary__Output | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const rec = raw as Record<string, unknown>;
+  return {
+    hiddenThinkingCount: Number(rec.hiddenThinkingCount ?? rec.hidden_thinking_count ?? 0) || 0,
+    rolledBackMessageCount:
+      Number(rec.rolledBackMessageCount ?? rec.rolled_back_message_count ?? 0) || 0,
+    omittedAttachmentCount:
+      Number(rec.omittedAttachmentCount ?? rec.omitted_attachment_count ?? 0) || 0,
+    redactedSecretCount: Number(rec.redactedSecretCount ?? rec.redacted_secret_count ?? 0) || 0,
+    strippedSystemCount: Number(rec.strippedSystemCount ?? rec.stripped_system_count ?? 0) || 0,
+  };
+}
+
+/** 归一化单条可勾选历史附件候选项。 */
+export function normalizeContinuationAttachmentCandidate(
+  raw: unknown,
+): ContinuationAttachmentCandidate__Output {
+  const rec = (raw ?? {}) as Record<string, unknown>;
+  return {
+    attachmentKey: String(rec.attachmentKey ?? rec.attachment_key ?? ''),
+    messageId: String(rec.messageId ?? rec.message_id ?? ''),
+    turnNumber: Number(rec.turnNumber ?? rec.turn_number ?? 0) || 0,
+    name: String(rec.name ?? ''),
+    mimeType: String(rec.mimeType ?? rec.mime_type ?? ''),
+    kind: (rec.kind ?? 'ATTACHMENT_KIND_UNSPECIFIED') as AttachmentKind__Output,
+    sizeBytes: String(rec.sizeBytes ?? rec.size_bytes ?? '0'),
+    availableLocally: Boolean(rec.availableLocally ?? rec.available_locally),
+    supportedByTarget: Boolean(rec.supportedByTarget ?? rec.supported_by_target),
+    unavailableReason: String(rec.unavailableReason ?? rec.unavailable_reason ?? ''),
+  };
+}
+
+/** 归一化单条净化预览记录（补齐 `toolSummaries ?? []` 与 `omittedAttachments ?? []`）。 */
+export function normalizeContinuationPreviewRecord(
+  raw: unknown,
+): ContinuationPreviewRecord__Output {
+  const rec = (raw ?? {}) as Record<string, unknown>;
+  const rawTools = rec.toolSummaries ?? rec.tool_summaries;
+  const rawOmitted = rec.omittedAttachments ?? rec.omitted_attachments;
+  return {
+    turnNumber: Number(rec.turnNumber ?? rec.turn_number ?? 0) || 0,
+    messageId: String(rec.messageId ?? rec.message_id ?? ''),
+    role: (rec.role ?? 'MESSAGE_ROLE_UNSPECIFIED') as MessageRole__Output,
+    authorLabel: String(rec.authorLabel ?? rec.author_label ?? ''),
+    purifiedText: String(rec.purifiedText ?? rec.purified_text ?? ''),
+    interrupted: Boolean(rec.interrupted),
+    toolSummaries: Array.isArray(rawTools)
+      ? rawTools.filter((item): item is string => typeof item === 'string')
+      : [],
+    omittedAttachments: Array.isArray(rawOmitted)
+      ? rawOmitted.filter((item): item is string => typeof item === 'string')
+      : [],
+  };
+}
+
+/** 归一化单条协议级 `ContinuationMarker__Output`（兼容 camelCase 与 snake_case）。 */
+export function normalizeContinuationMarkerProto(raw: unknown): ContinuationMarker__Output {
+  const rec = (raw ?? {}) as Record<string, unknown>;
+  const rawIncluded = rec.includedAttachmentNames ?? rec.included_attachment_names;
+  const rawOmitted = rec.omittedAttachmentNames ?? rec.omitted_attachment_names;
+  return {
+    operationId: String(rec.operationId ?? rec.operation_id ?? ''),
+    firstTurnId: String(rec.firstTurnId ?? rec.first_turn_id ?? ''),
+    markerSeq: String(rec.markerSeq ?? rec.marker_seq ?? '0'),
+    sourceSegmentId: String(rec.sourceSegmentId ?? rec.source_segment_id ?? '0'),
+    targetSegmentId: String(rec.targetSegmentId ?? rec.target_segment_id ?? '0'),
+    reason: normalizeContinuationReason(rec.reason),
+    mode: normalizeContinuationMode(rec.mode),
+    sourceProviderId: String(rec.sourceProviderId ?? rec.source_provider_id ?? ''),
+    sourceHarnessKind: (rec.sourceHarnessKind ??
+      rec.source_harness_kind ??
+      'HARNESS_KIND_UNSPECIFIED') as HarnessKind__Output,
+    sourceModelProvider: String(rec.sourceModelProvider ?? rec.source_model_provider ?? ''),
+    sourceModelId: String(rec.sourceModelId ?? rec.source_model_id ?? ''),
+    targetProviderId: String(rec.targetProviderId ?? rec.target_provider_id ?? ''),
+    targetHarnessKind: (rec.targetHarnessKind ??
+      rec.target_harness_kind ??
+      'HARNESS_KIND_UNSPECIFIED') as HarnessKind__Output,
+    targetModelProvider: String(rec.targetModelProvider ?? rec.target_model_provider ?? ''),
+    targetModelId: String(rec.targetModelId ?? rec.target_model_id ?? ''),
+    targetRecipientLabel: String(rec.targetRecipientLabel ?? rec.target_recipient_label ?? ''),
+    includedTurnCount: Number(rec.includedTurnCount ?? rec.included_turn_count ?? 0) || 0,
+    throughTurnId: String(rec.throughTurnId ?? rec.through_turn_id ?? ''),
+    firstSourceMessageId: String(rec.firstSourceMessageId ?? rec.first_source_message_id ?? ''),
+    lastSourceMessageId: String(rec.lastSourceMessageId ?? rec.last_source_message_id ?? ''),
+    includedAttachmentNames: Array.isArray(rawIncluded)
+      ? rawIncluded.filter((item): item is string => typeof item === 'string')
+      : [],
+    omittedAttachmentNames: Array.isArray(rawOmitted)
+      ? rawOmitted.filter((item): item is string => typeof item === 'string')
+      : [],
+    confirmedSummaryText: String(rec.confirmedSummaryText ?? rec.confirmed_summary_text ?? ''),
+    createdUnixMs: String(rec.createdUnixMs ?? rec.created_unix_ms ?? '0'),
+  };
+}
+
+/** 归一化协议级 `ContinuationOperation__Output`。 */
+export function normalizeContinuationOperationProto(
+  raw: unknown,
+): ContinuationOperation__Output | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const rec = raw as Record<string, unknown>;
+  return {
+    sessionId: String(rec.sessionId ?? rec.session_id ?? ''),
+    operationId: String(rec.operationId ?? rec.operation_id ?? ''),
+    sourceSegmentId: String(rec.sourceSegmentId ?? rec.source_segment_id ?? '0'),
+    targetSegmentId: String(rec.targetSegmentId ?? rec.target_segment_id ?? '0'),
+    mode: normalizeContinuationMode(rec.mode),
+    phase: normalizeContinuationPhase(rec.phase),
+    targetTurnId: String(rec.targetTurnId ?? rec.target_turn_id ?? ''),
+    errorCode: normalizeContinuationErrorCode(rec.errorCode ?? rec.error_code),
+    errorMessage: String(rec.errorMessage ?? rec.error_message ?? ''),
+    marker:
+      rec.marker && typeof rec.marker === 'object'
+        ? normalizeContinuationMarkerProto(rec.marker)
+        : null,
+    updatedUnixMs: String(rec.updatedUnixMs ?? rec.updated_unix_ms ?? '0'),
+  };
+}
+
+/** 归一化 `PrepareContinuationResponse`（严守 Connect-Web 空数组与缺省布尔兜底）。 */
+export function normalizePrepareContinuationResponse(
+  raw: unknown,
+): PrepareContinuationResponse__Output {
+  const rec = (raw ?? {}) as Record<string, unknown>;
+  const rawAttachments = rec.historyAttachments ?? rec.history_attachments;
+  return {
+    previewId: String(rec.previewId ?? rec.preview_id ?? ''),
+    expiresUnixMs: String(rec.expiresUnixMs ?? rec.expires_unix_ms ?? '0'),
+    reason: normalizeContinuationReason(rec.reason),
+    sourceSegmentId: String(rec.sourceSegmentId ?? rec.source_segment_id ?? '0'),
+    historyVersion: String(rec.historyVersion ?? rec.history_version ?? ''),
+    purifiedContentSha256: String(rec.purifiedContentSha256 ?? rec.purified_content_sha256 ?? ''),
+    includedTurnCount: Number(rec.includedTurnCount ?? rec.included_turn_count ?? 0) || 0,
+    cutoffTurnId: String(rec.cutoffTurnId ?? rec.cutoff_turn_id ?? ''),
+    cutoffSeq: String(rec.cutoffSeq ?? rec.cutoff_seq ?? '0'),
+    targetRecipient: normalizeContinuationRecipient(rec.targetRecipient ?? rec.target_recipient),
+    targetBudget: normalizeContinuationBudget(rec.targetBudget ?? rec.target_budget),
+    fullTranscriptAvailable: Boolean(rec.fullTranscriptAvailable ?? rec.full_transcript_available),
+    fullTranscriptBlockedReason: String(
+      rec.fullTranscriptBlockedReason ?? rec.full_transcript_blocked_reason ?? '',
+    ),
+    summaryAvailable: Boolean(rec.summaryAvailable ?? rec.summary_available),
+    summaryBlockedReason: String(rec.summaryBlockedReason ?? rec.summary_blocked_reason ?? ''),
+    summaryRecipient: normalizeContinuationRecipient(rec.summaryRecipient ?? rec.summary_recipient),
+    summarySameAsTarget: Boolean(rec.summarySameAsTarget ?? rec.summary_same_as_target),
+    exclusions: normalizeContinuationExclusionSummary(rec.exclusions),
+    historyAttachments: Array.isArray(rawAttachments)
+      ? rawAttachments.map(normalizeContinuationAttachmentCandidate)
+      : [],
+    emptyDraftSuggestion: String(rec.emptyDraftSuggestion ?? rec.empty_draft_suggestion ?? ''),
+  };
+}
+
+/** 归一化 `ReadContinuationPreviewResponse`。 */
+export function normalizeReadContinuationPreviewResponse(
+  raw: unknown,
+): ReadContinuationPreviewResponse__Output {
+  const rec = (raw ?? {}) as Record<string, unknown>;
+  return {
+    records: Array.isArray(rec.records) ? rec.records.map(normalizeContinuationPreviewRecord) : [],
+    nextCursor: String(rec.nextCursor ?? rec.next_cursor ?? ''),
+    hasMore: Boolean(rec.hasMore ?? rec.has_more),
+    exclusions: normalizeContinuationExclusionSummary(rec.exclusions),
+  };
+}
+
+/** 归一化单帧 `ContinuationSummaryFrame`。 */
+export function normalizeContinuationSummaryFrame(raw: unknown): ContinuationSummaryFrame__Output {
+  const rec = (raw ?? {}) as Record<string, unknown>;
+  return {
+    summaryRequestId: String(rec.summaryRequestId ?? rec.summary_request_id ?? ''),
+    completedChunks: Number(rec.completedChunks ?? rec.completed_chunks ?? 0) || 0,
+    totalChunks: Number(rec.totalChunks ?? rec.total_chunks ?? 0) || 0,
+    stageLabel: String(rec.stageLabel ?? rec.stage_label ?? ''),
+    textDelta: String(rec.textDelta ?? rec.text_delta ?? ''),
+    done: Boolean(rec.done),
+    finalSummaryText: String(rec.finalSummaryText ?? rec.final_summary_text ?? ''),
+    estimatedSummaryTokens: String(
+      rec.estimatedSummaryTokens ?? rec.estimated_summary_tokens ?? '0',
+    ),
+    fitsTargetBudget: Boolean(rec.fitsTargetBudget ?? rec.fits_target_budget),
+    errorCode: normalizeContinuationErrorCode(rec.errorCode ?? rec.error_code),
+    errorMessage: String(rec.errorMessage ?? rec.error_message ?? ''),
+  };
+}
+
+/** 归一化 `CommitContinuationResponse`。 */
+export function normalizeCommitContinuationResponse(
+  raw: unknown,
+): CommitContinuationResponse__Output {
+  const rec = (raw ?? {}) as Record<string, unknown>;
+  return {
+    operation: normalizeContinuationOperationProto(rec.operation),
+  };
+}
+
+/** 归一化 `GetContinuationResponse`。 */
+export function normalizeGetContinuationResponse(raw: unknown): GetContinuationResponse__Output {
+  const rec = (raw ?? {}) as Record<string, unknown>;
+  return {
+    operation: normalizeContinuationOperationProto(rec.operation),
+  };
+}
+
+/** 归一化 `CancelContinuationResponse`。 */
+export function normalizeCancelContinuationResponse(
+  raw: unknown,
+): CancelContinuationResponse__Output {
+  const rec = (raw ?? {}) as Record<string, unknown>;
+  return {
+    phase: normalizeContinuationPhase(rec.phase),
+    released: Boolean(rec.released),
   };
 }

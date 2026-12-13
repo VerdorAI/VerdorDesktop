@@ -50,6 +50,7 @@ import { useWorkspaceStore } from '@/stores/workspace.store';
 import { VerdorMarkdown } from '@/components/markdown';
 import { ActivityTimeline, type ActivityTimelineNode } from './ActivityTimeline';
 import { AssistantProse } from './AssistantProse';
+import { resolveContinuationChannelLabel } from './ContinuationMarkerRow';
 import { projectActivities, useTimelinePosition, useTurnDisplay, VIRTUALIZATION_ITEM_THRESHOLD } from './timelineDisplay';
 import { useTimelineMotionBudget } from './useTimelineMotionBudget';
 
@@ -155,6 +156,8 @@ export interface MessageTurnProps {
   chatStageStyle?: ChatStageStyle;
   /** 活跃轮次当前推导出的实时工作阶段（仅精密手账左时间码列使用）。 */
   livePhase?: LiveActivityPhase;
+  /** 可选渠道显示名映射表（用于按轮次真实 `segmentProviderId` / `segmentHarnessKind` 渲染署名）。 */
+  providerDisplayNames?: ReadonlyMap<string, string>;
   /** 附加到 `<article>` 根节点的样式类名。 */
   className?: string;
 }
@@ -190,6 +193,7 @@ export const MessageTurn = React.memo(function MessageTurn({
   onRollbackToTurn,
   chatStageStyle = 'quiet-tactile',
   livePhase,
+  providerDisplayNames,
   className,
 }: MessageTurnProps) {
   const [copied, setCopied] = React.useState(false);
@@ -334,6 +338,24 @@ export const MessageTurn = React.memo(function MessageTurn({
   const isPrecision = chatStageStyle === 'precision-workbench';
   const turnClock = formatTurnShortClock(turn.startedUnixMs);
 
+  // 严格按该轮次自身记录的 segmentProviderId / segmentHarnessKind 推导署名，绝不借用会话当前新渠道覆写旧轮次。
+  const hasSegmentAttribution = Boolean(
+    (turn.segmentProviderId && turn.segmentProviderId.trim()) ||
+      (turn.segmentHarnessKind &&
+        turn.segmentHarnessKind.trim() &&
+        turn.segmentHarnessKind !== 'HARNESS_KIND_UNSPECIFIED'),
+  );
+  const segmentChannelLabel = hasSegmentAttribution
+    ? resolveContinuationChannelLabel(
+        turn.segmentProviderId,
+        turn.segmentHarnessKind,
+        providerDisplayNames,
+      )
+    : null;
+  const firstAssistantSegmentIndex = segmentChannelLabel
+    ? segments.findIndex((seg) => seg.kind === 'assistant' || seg.kind === 'activity')
+    : -1;
+
   const renderPrecisionRow = (
     key: string,
     tag: 'USER' | 'LIVE' | 'WAIT' | 'STALL' | 'DONE' | 'SYS',
@@ -382,6 +404,8 @@ export const MessageTurn = React.memo(function MessageTurn({
       data-turn-id={turn.turnId}
       data-turn-status={turn.status}
       data-chat-style={chatStageStyle}
+      data-segment-id={turn.segmentId !== undefined ? String(turn.segmentId) : undefined}
+      data-segment-provider-id={turn.segmentProviderId || undefined}
       className={cn('flex flex-col gap-4', className)}
     >
       {turn.requestedModel && (
@@ -390,6 +414,26 @@ export const MessageTurn = React.memo(function MessageTurn({
         </div>
       )}
       {segments.map((seg, idx) => {
+        const attributionNode =
+          segmentChannelLabel && idx === firstAssistantSegmentIndex ? (
+            <div
+              key={`attr-${turn.turnId}`}
+              data-slot="turn-channel-attribution"
+              data-provider-id={turn.segmentProviderId || undefined}
+              data-segment-id={turn.segmentId !== undefined ? String(turn.segmentId) : undefined}
+              className={cn(
+                'flex flex-wrap items-baseline gap-1.5 text-[12px] leading-snug select-none',
+                isPrecision && 'sm:pl-[90px]',
+              )}
+            >
+              <span className="font-semibold text-primary">{segmentChannelLabel}</span>
+              {turn.requestedModel?.modelId ? (
+                <span className="text-[11.5px] text-muted-foreground">
+                  {turn.requestedModel.modelId}
+                </span>
+              ) : null}
+            </div>
+          ) : null;
         if (seg.kind === 'user') {
           const deltaPrefix = parseContextDeltaPrefix(seg.item.text);
           const askReply =
@@ -660,7 +704,15 @@ export const MessageTurn = React.memo(function MessageTurn({
               isStreaming={isActiveTurn && idx === segments.length - 1}
             />
           );
-          return isPrecision ? renderPrecisionRow(seg.item.id, assistantTag, prose) : prose;
+          const rendered = isPrecision ? renderPrecisionRow(seg.item.id, assistantTag, prose) : prose;
+          return attributionNode ? (
+            <React.Fragment key={`wrap-${seg.item.id}`}>
+              {attributionNode}
+              {rendered}
+            </React.Fragment>
+          ) : (
+            rendered
+          );
         }
 
         if (seg.kind === 'activity') {
@@ -686,6 +738,7 @@ export const MessageTurn = React.memo(function MessageTurn({
             : expanded ? '收起过程步骤' : `过程步骤 · 共 ${activity.total} 条`;
           return (
             <React.Fragment key={seg.id}>
+              {attributionNode}
               {showToggle && (
                 <button
                   type="button"

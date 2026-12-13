@@ -34,16 +34,35 @@ export interface ProtoGrpcType {
         BootstrapReadyEvent: MessageTypeDefinition
         BootstrapStepEvent: MessageTypeDefinition
         BootstrapStepStatus: EnumTypeDefinition
+        CancelContinuationRequest: MessageTypeDefinition
+        CancelContinuationResponse: MessageTypeDefinition
         CancelSubagentCommand: MessageTypeDefinition
         CheckpointFileChange: MessageTypeDefinition
         ClearQueueCommand: MessageTypeDefinition
         ClearSessionRecapRequest: MessageTypeDefinition
         ClearSessionRecapResponse: MessageTypeDefinition
         CommandAckStatus: EnumTypeDefinition
+        CommitContinuationRequest: MessageTypeDefinition
+        CommitContinuationResponse: MessageTypeDefinition
         CompactionUpdatedEvent: MessageTypeDefinition
         ConfigOptionsUpdatedEvent: MessageTypeDefinition
         ContentBlock: MessageTypeDefinition
         ContextWindowMetrics: MessageTypeDefinition
+        ContinuationAttachmentCandidate: MessageTypeDefinition
+        ContinuationBudget: MessageTypeDefinition
+        ContinuationCommittedEvent: MessageTypeDefinition
+        ContinuationErrorCode: EnumTypeDefinition
+        ContinuationExclusionSummary: MessageTypeDefinition
+        ContinuationMarker: MessageTypeDefinition
+        ContinuationMode: EnumTypeDefinition
+        ContinuationOperation: MessageTypeDefinition
+        ContinuationPhase: EnumTypeDefinition
+        ContinuationPreviewRecord: MessageTypeDefinition
+        ContinuationReason: EnumTypeDefinition
+        ContinuationRecipient: MessageTypeDefinition
+        ContinuationSummaryFrame: MessageTypeDefinition
+        ContinuationTargetRef: MessageTypeDefinition
+        ContinuationUpdatedEvent: MessageTypeDefinition
         CreateProjectRequest: MessageTypeDefinition
         CreateProjectResponse: MessageTypeDefinition
         CreateSessionRequest: MessageTypeDefinition
@@ -66,6 +85,9 @@ export interface ProtoGrpcType {
         FollowUpCommittedEvent: MessageTypeDefinition
         ForkSessionRequest: MessageTypeDefinition
         ForkSessionResponse: MessageTypeDefinition
+        GenerateContinuationSummaryRequest: MessageTypeDefinition
+        GetContinuationRequest: MessageTypeDefinition
+        GetContinuationResponse: MessageTypeDefinition
         GetProjectRequest: MessageTypeDefinition
         GetProjectResponse: MessageTypeDefinition
         GetSessionArchiveSnapshotRequest: MessageTypeDefinition
@@ -108,10 +130,14 @@ export interface ProtoGrpcType {
         MessageRole: EnumTypeDefinition
         PathTranslateDirection: EnumTypeDefinition
         PendingApproval: MessageTypeDefinition
+        PrepareContinuationRequest: MessageTypeDefinition
+        PrepareContinuationResponse: MessageTypeDefinition
         ProjectMount: MessageTypeDefinition
         ProjectService: SubtypeConstructor<typeof grpc.Client, _verdor_core_v1_ProjectServiceClient> & { service: _verdor_core_v1_ProjectServiceDefinition }
         ProjectSummary: MessageTypeDefinition
         QueueUpdatedEvent: MessageTypeDefinition
+        ReadContinuationPreviewRequest: MessageTypeDefinition
+        ReadContinuationPreviewResponse: MessageTypeDefinition
         ReclaimArchivedWorktreeRequest: MessageTypeDefinition
         ReclaimArchivedWorktreeResponse: MessageTypeDefinition
         RedoSessionRequest: MessageTypeDefinition

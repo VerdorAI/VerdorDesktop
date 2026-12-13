@@ -67,6 +67,10 @@ export function makeSessionSummary(
     controlMode: overrides.controlMode ?? 'SESSION_CONTROL_MODE_UNSPECIFIED',
     spawnedBySessionId: overrides.spawnedBySessionId ?? '',
     controlUpdatedUnixMs: overrides.controlUpdatedUnixMs ?? '0',
+    activeSegmentId: overrides.activeSegmentId ?? '0',
+    segmentCount: overrides.segmentCount ?? 0,
+    pendingContinuationId: overrides.pendingContinuationId ?? '',
+    continuationState: overrides.continuationState ?? 'CONTINUATION_PHASE_UNSPECIFIED',
     ...overrides,
   };
 }

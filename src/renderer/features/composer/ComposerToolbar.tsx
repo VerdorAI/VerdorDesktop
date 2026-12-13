@@ -22,7 +22,10 @@ import type { HarnessCapabilitySummary } from '@/entities/harness/capabilities';
 import { cn } from '@/lib/utils';
 import { useUiStore, type ChatStageStyle } from '@/stores/ui.store';
 import type { PluginMentionItem, RunningSubmitMode } from './composerTriggers';
-import { ModelConfigPopover } from './ModelConfigPopover';
+import {
+  ModelConfigPopover,
+  type ContinuationTargetSelection,
+} from './ModelConfigPopover';
 import { PermissionModePopover } from './PermissionModePopover';
 import type {
   NamedProviderEntry,
@@ -72,6 +75,20 @@ export interface ComposerToolbarProps {
   canSwitchProvider: boolean;
   /** 欢迎态切换选中 Provider 回调。 */
   onSelectProvider: (provider: NamedProviderEntry) => void;
+  /** 是否在对话态模型选择器中开启跨渠道对话接续目标点选（`design/0050`）。 */
+  continuationEnabled?: boolean;
+  /** 对话态点选目标渠道具体模型回调。 */
+  onSelectContinuationTarget?: (target: ContinuationTargetSelection) => void;
+  /** 当前已点选但尚未确认的待切换目标标识。 */
+  pendingContinuationTarget?: {
+    readonly providerId: string;
+    readonly modelValue?: string;
+    readonly modelId?: string;
+  } | null;
+  /** 重新点选当前模型时清除待切换目标回调。 */
+  onCancelPendingContinuation?: () => void;
+  /** 当前是否存在未确认的跨渠道接续目标（拦截直接发送）。 */
+  hasPendingContinuation?: boolean;
   /** 对话态点击「携当前工作区与摘要，换用其他 Provider 新建对话 →」回调。 */
   onForkToWelcome?: () => void;
   /** 打开设置的轻量回调。 */
@@ -137,6 +154,11 @@ export function ComposerToolbar({
   providers,
   canSwitchProvider,
   onSelectProvider,
+  continuationEnabled = false,
+  onSelectContinuationTarget,
+  pendingContinuationTarget = null,
+  onCancelPendingContinuation,
+  hasPendingContinuation = false,
   onForkToWelcome,
   onOpenSettings,
   configOptions,
@@ -195,15 +217,21 @@ export function ComposerToolbar({
   const popSide = mode === 'welcome' ? 'bottom' : 'top';
   const supportsImage = activeProvider.capabilities.supportsMultimodalImage;
 
-  const sendTooltip = isTurnRunning
-    ? runningMode === 'steer'
-      ? '插入队列，本轮结束后优先发送 (Enter)'
-      : '加入待发队列，完成后继续 (Enter)'
-    : '发送消息 (Enter)';
+  const sendTooltip = hasPendingContinuation
+    ? '请先在上方接续面板确认后再发送'
+    : isTurnRunning
+      ? runningMode === 'steer'
+        ? '插入队列，本轮结束后优先发送 (Enter)'
+        : '加入待发队列，完成后继续 (Enter)'
+      : '发送消息 (Enter)';
 
   // 对话运行中且无法发送排队内容（如输入框为空）时，在原发送按钮槽位原地切换为停止按钮，避免并排出现两个按钮。
   const showInterruptInPlace =
-    mode === 'chat' && isTurnRunning && submitDisabled && !isSubmitting;
+    !hasPendingContinuation &&
+    mode === 'chat' &&
+    isTurnRunning &&
+    submitDisabled &&
+    !isSubmitting;
 
   return (
     <div
@@ -594,6 +622,10 @@ export function ComposerToolbar({
           providers={providers}
           readOnlyProvider={!canSwitchProvider}
           onSelectProvider={onSelectProvider}
+          continuationEnabled={continuationEnabled}
+          onSelectContinuationTarget={onSelectContinuationTarget}
+          pendingContinuationTarget={pendingContinuationTarget}
+          onCancelPendingContinuation={onCancelPendingContinuation}
           onForkToWelcome={onForkToWelcome}
           onOpenSettings={onOpenSettings}
           configOptions={configOptions}
@@ -621,9 +653,10 @@ export function ComposerToolbar({
             <button
               type="button"
               onClick={onSubmit}
-              disabled={submitDisabled}
-              aria-label="发送"
+              disabled={submitDisabled && !hasPendingContinuation}
+              aria-label={hasPendingContinuation ? '请在上方确认切换渠道后发送' : '发送'}
               data-slot="composer-send-btn"
+              data-continuation-intercept={hasPendingContinuation ? 'true' : undefined}
               className="flex size-7 shrink-0 items-center justify-center rounded-md bg-primary text-primary-foreground tx-fast cursor-pointer hover:opacity-90 active:scale-95 disabled:pointer-events-none disabled:opacity-40"
             >
               {isSubmitting ? (

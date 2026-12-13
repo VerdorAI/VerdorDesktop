@@ -19,6 +19,43 @@ import {
   type ToolCallTimelineItem,
 } from './types';
 
+interface TurnSegmentAttribution {
+  segmentId?: number;
+  segmentProviderId?: string;
+  segmentHarnessKind?: string;
+}
+
+function readMessageSegmentAttribution(msg: StoredMessage__Output): TurnSegmentAttribution | null {
+  const raw = msg as unknown as Record<string, unknown>;
+  const rawSegId = raw.segmentId ?? raw.segment_id;
+  const parsedSegId =
+    typeof rawSegId === 'number'
+      ? rawSegId
+      : typeof rawSegId === 'string' && rawSegId.trim()
+        ? Number.parseInt(rawSegId, 10)
+        : 0;
+  const segmentId =
+    Number.isFinite(parsedSegId) && parsedSegId > 0 ? Math.floor(parsedSegId) : undefined;
+
+  const rawProviderId = raw.segmentProviderId ?? raw.segment_provider_id;
+  const segmentProviderId =
+    typeof rawProviderId === 'string' && rawProviderId.trim()
+      ? rawProviderId.trim()
+      : undefined;
+
+  const rawHarnessKind = raw.segmentHarnessKind ?? raw.segment_harness_kind;
+  const harnessStr = typeof rawHarnessKind === 'string' ? rawHarnessKind.trim() : '';
+  const segmentHarnessKind =
+    harnessStr && harnessStr !== 'HARNESS_KIND_UNSPECIFIED' ? harnessStr : undefined;
+
+  if (!segmentId && !segmentProviderId && !segmentHarnessKind) return null;
+  return {
+    ...(segmentId !== undefined ? { segmentId } : {}),
+    ...(segmentProviderId ? { segmentProviderId } : {}),
+    ...(segmentHarnessKind ? { segmentHarnessKind } : {}),
+  };
+}
+
 export function storedMessagesToTurns(
   messages: readonly StoredMessage__Output[],
   initialRepoContext: RepoContext | null,
@@ -30,6 +67,7 @@ export function storedMessagesToTurns(
 } {
   const subSessionCompletions = new Map<string, string>();
   const requestedModels = new Map<string, TimelineTurn['requestedModel']>();
+  const segmentAttributions = new Map<string, TurnSegmentAttribution>();
   const flatItems: TimelineItem[] = [];
   const toolIndex = new Map<string, number>();
   let repoContext = initialRepoContext;
@@ -40,6 +78,15 @@ export function storedMessagesToTurns(
     const msgTurnId = msg.turnId || `snapshot-msg-${msg.messageId}`;
     const requestedModel = readRequestedModel(msg);
     if (requestedModel) requestedModels.set(msgTurnId, requestedModel);
+    const segAttr = readMessageSegmentAttribution(msg);
+    if (segAttr) {
+      const prevAttr = segmentAttributions.get(msgTurnId);
+      segmentAttributions.set(msgTurnId, {
+        segmentId: prevAttr?.segmentId ?? segAttr.segmentId,
+        segmentProviderId: prevAttr?.segmentProviderId ?? segAttr.segmentProviderId,
+        segmentHarnessKind: prevAttr?.segmentHarnessKind ?? segAttr.segmentHarnessKind,
+      });
+    }
 
     // 用户消息可能同时包含文本块与多个附件块（或纯附件无文本块），归并进同一条用户消息气泡中展示。
     if (role === 'MESSAGE_ROLE_USER') {
@@ -186,9 +233,13 @@ export function storedMessagesToTurns(
     const tItems = turnItemsMap.get(tId) ?? [];
     const startedUnixMs = tItems[0]?.timestampUnixMs ?? Date.now();
     const lastTs = tItems[tItems.length - 1]?.timestampUnixMs ?? startedUnixMs;
+    const segAttr = segmentAttributions.get(tId);
     return {
       turnId: tId,
       requestedModel: requestedModels.get(tId),
+      ...(segAttr?.segmentId !== undefined ? { segmentId: segAttr.segmentId } : {}),
+      ...(segAttr?.segmentProviderId ? { segmentProviderId: segAttr.segmentProviderId } : {}),
+      ...(segAttr?.segmentHarnessKind ? { segmentHarnessKind: segAttr.segmentHarnessKind } : {}),
       status: 'completed',
       items: tItems,
       startedUnixMs,

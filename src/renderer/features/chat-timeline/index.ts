@@ -41,6 +41,11 @@ export {
   type ChatTimelineProps,
 } from './ChatTimeline';
 export {
+  ContinuationMarkerRow,
+  resolveContinuationChannelLabel,
+  type ContinuationMarkerRowProps,
+} from './ContinuationMarkerRow';
+export {
   DiffFlipCounter,
   type DiffFlipCounterProps,
 } from './DiffFlipCounter';

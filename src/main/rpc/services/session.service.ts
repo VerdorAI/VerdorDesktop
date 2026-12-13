@@ -2,18 +2,35 @@ import crypto from 'node:crypto';
 import * as grpc from '@grpc/grpc-js';
 import type { SendSessionCommandRequest } from '../../../shared/proto-types';
 import {
+  normalizeCancelContinuationResponse,
+  normalizeCommitContinuationResponse,
+  normalizeContinuationMarkerProto,
+  normalizeContinuationOperationProto,
+  normalizeContinuationSummaryFrame,
   normalizeCreateSessionStreamFrame,
+  normalizeGetContinuationResponse,
   normalizePendingApproval,
+  normalizePrepareContinuationResponse,
+  normalizeReadContinuationPreviewResponse,
   normalizeSendSessionCommandResponse,
   normalizeSessionForkPoint,
   normalizeSessionSummary,
   normalizeSessionTagDefinition,
+  normalizeStoredMessage,
   normalizeTurnCheckpointSummary,
+  type CancelContinuationInput,
+  type CancelContinuationResponse__Output,
+  type CommitContinuationInput,
+  type CommitContinuationResponse__Output,
+  type ContinuationSummaryStreamEnvelope,
   type CreateSessionInput,
   type CreateSessionStreamEnvelope,
   type DeleteSessionResponse__Output,
   type ForkSessionInput,
   type ForkSessionResponse__Output,
+  type GenerateContinuationSummaryInput,
+  type GetContinuationInput,
+  type GetContinuationResponse__Output,
   type GetSessionSnapshotResponse__Output,
   type GetTurnCheckpointDiffInput,
   type GetTurnCheckpointDiffResponse__Output,
@@ -24,6 +41,10 @@ import {
   type ListSessionsInput,
   type ListTurnCheckpointsInput,
   type ListTurnCheckpointsResponse__Output,
+  type PrepareContinuationInput,
+  type PrepareContinuationResponse__Output,
+  type ReadContinuationPreviewInput,
+  type ReadContinuationPreviewResponse__Output,
   type RedoSessionInput,
   type RedoSessionResponse__Output,
   type RollbackSessionInput,
@@ -313,7 +334,7 @@ export class SessionRpcService {
           resolve({
             ...res,
             session: res.session ? normalizeSessionSummary(res.session) : null,
-            messages: res.messages ?? [],
+            messages: (res.messages ?? []).map((msg) => normalizeStoredMessage(msg)),
             recentEvents: res.recentEvents ?? [],
             pendingApprovals: (res.pendingApprovals ?? []).map((item) =>
               normalizePendingApproval(item),
@@ -323,6 +344,12 @@ export class SessionRpcService {
             externalSubagents: res.externalSubagents ?? [],
             availableCommands: res.availableCommands ?? [],
             recap: res.recap ?? null,
+            continuationMarkers: Array.isArray(res.continuationMarkers)
+              ? res.continuationMarkers.map((item) => normalizeContinuationMarkerProto(item))
+              : [],
+            activeContinuation: res.activeContinuation
+              ? normalizeContinuationOperationProto(res.activeContinuation)
+              : null,
           });
         },
       );
@@ -370,9 +397,12 @@ export class SessionRpcService {
             return;
           }
           resolve({
-            messages: res?.messages ?? [],
+            messages: (res?.messages ?? []).map((msg) => normalizeStoredMessage(msg)),
             hasMore: Boolean(res?.hasMore),
             oldestSeq: res?.oldestSeq || '0',
+            continuationMarkers: Array.isArray(res?.continuationMarkers)
+              ? res.continuationMarkers.map((item) => normalizeContinuationMarkerProto(item))
+              : [],
           });
         },
       );
@@ -450,6 +480,11 @@ export class SessionRpcService {
     const payload: SendSessionCommandRequest = {
       sessionId: req.sessionId,
       clientCmdId: req.clientCmdId || crypto.randomUUID(),
+      ...(req.expectedSegmentId !== undefined &&
+      String(req.expectedSegmentId).trim() !== '' &&
+      String(req.expectedSegmentId).trim() !== '0'
+        ? { expectedSegmentId: String(req.expectedSegmentId).trim() }
+        : {}),
     };
     if (req.submitTurn) {
       payload.submitTurn = {
@@ -871,6 +906,243 @@ export class SessionRpcService {
             oldContent: String(res?.oldContent ?? ''),
             newContent: String(res?.newContent ?? ''),
           });
+        },
+      );
+    });
+  }
+
+  /**
+   * 准备跨渠道对话接续预览、接收方披露与双侧上下文窗口预算评估（本机只读，无外发副作用）。
+   */
+  public prepareContinuation(
+    req: PrepareContinuationInput,
+    nodeId?: string,
+  ): Promise<PrepareContinuationResponse__Output> {
+    const conn = this.pool.require('SessionService', nodeId);
+    return new Promise((resolve, reject) => {
+      conn.session.prepareContinuation(
+        {
+          sessionId: req.sessionId,
+          expectedSegmentId: String(req.expectedSegmentId ?? 0),
+          target: {
+            providerId: req.target.providerId ?? '',
+            harnessKind: req.target.harnessKind,
+            modelProvider: req.target.modelProvider ?? '',
+            modelId: req.target.modelId,
+            harnessOptions: req.target.harnessOptions ? { ...req.target.harnessOptions } : {},
+          },
+          selectedHistoryAttachmentKeys: req.selectedHistoryAttachmentKeys
+            ? [...req.selectedHistoryAttachmentKeys]
+            : [],
+          draftVersion: String(req.draftVersion ?? 0),
+          draftCharCount: String(req.draftCharCount ?? 0),
+          newAttachmentsBytes: String(req.newAttachmentsBytes ?? 0),
+        },
+        conn.buildMetadata(),
+        conn.buildCallOptions(60_000),
+        (err, res) => {
+          if (err) {
+            reject(formatGrpcError(err));
+            return;
+          }
+          resolve(normalizePrepareContinuationResponse(res));
+        },
+      );
+    });
+  }
+
+  /**
+   * 分页读取跨渠道对话接续净化后待外发历史正文。
+   */
+  public readContinuationPreview(
+    req: ReadContinuationPreviewInput,
+    nodeId?: string,
+  ): Promise<ReadContinuationPreviewResponse__Output> {
+    const conn = this.pool.require('SessionService', nodeId);
+    return new Promise((resolve, reject) => {
+      conn.session.readContinuationPreview(
+        {
+          previewId: req.previewId,
+          cursor: req.cursor ?? '',
+          pageSize: req.pageSize ?? 20,
+        },
+        conn.buildMetadata(),
+        conn.buildCallOptions(),
+        (err, res) => {
+          if (err) {
+            reject(formatGrpcError(err));
+            return;
+          }
+          resolve(normalizeReadContinuationPreviewResponse(res));
+        },
+      );
+    });
+  }
+
+  /**
+   * 启动服务端流式摘要生成（`SessionService.GenerateContinuationSummary`），不设短超时并支持幂等取消。
+   */
+  public generateContinuationSummaryStream(
+    req: GenerateContinuationSummaryInput,
+    onEnvelope: (envelope: Omit<ContinuationSummaryStreamEnvelope, 'requestId'>) => void,
+    nodeId?: string,
+  ): { cancel: () => void } {
+    const conn = this.pool.require('SessionService', nodeId);
+    const stream = conn.session.generateContinuationSummary(
+      {
+        previewId: req.previewId,
+        summaryRequestId: req.summaryRequestId || crypto.randomUUID(),
+        confirmedSummaryRecipientFingerprint: req.confirmedSummaryRecipientFingerprint ?? '',
+      },
+      conn.buildMetadata(),
+    );
+
+    let finished = false;
+    const finish = (envelope: Omit<ContinuationSummaryStreamEnvelope, 'requestId'>) => {
+      if (finished) return;
+      finished = true;
+      onEnvelope(envelope);
+    };
+
+    stream.on('data', (rawFrame) => {
+      if (finished) return;
+      onEnvelope({ frame: normalizeContinuationSummaryFrame(rawFrame) });
+    });
+
+    stream.on('error', (err: grpc.ServiceError | Error) => {
+      const wrapped = formatGrpcError(err);
+      const grpcCode = (wrapped as Error & { grpcCode?: number }).grpcCode;
+      const codeName =
+        typeof grpcCode === 'number' ? String(grpc.status[grpcCode] ?? grpcCode) : undefined;
+      finish({
+        done: true,
+        error: wrapped.message,
+        errorCode: codeName,
+      });
+    });
+
+    stream.on('end', () => {
+      finish({ done: true });
+    });
+
+    return {
+      cancel: () => {
+        if (finished) return;
+        finish({
+          done: true,
+          error: 'cancelled by client',
+          errorCode: 'CANCELLED',
+        });
+        try {
+          stream.cancel();
+        } catch {
+          // 忽略主动取消流时可能出现的竞态异常
+        }
+      },
+    };
+  }
+
+  /**
+   * 最终显式确认后提交跨渠道对话接续（全文或已审阅摘要 + 本轮新指令与新附件）。
+   */
+  public commitContinuation(
+    req: CommitContinuationInput,
+    nodeId?: string,
+  ): Promise<CommitContinuationResponse__Output> {
+    const conn = this.pool.require('SessionService', nodeId);
+    return new Promise((resolve, reject) => {
+      conn.session.commitContinuation(
+        {
+          sessionId: req.sessionId,
+          previewId: req.previewId,
+          operationId: req.operationId || crypto.randomUUID(),
+          mode: req.mode,
+          confirmedHistoryVersion: req.confirmedHistoryVersion,
+          confirmedPurifiedContentSha256: req.confirmedPurifiedContentSha256,
+          confirmedTargetRecipientFingerprint: req.confirmedTargetRecipientFingerprint,
+          selectedHistoryAttachmentKeys: req.selectedHistoryAttachmentKeys
+            ? [...req.selectedHistoryAttachmentKeys]
+            : [],
+          confirmedSummaryText: req.confirmedSummaryText ?? '',
+          draftVersion: String(req.draftVersion ?? 0),
+          prompt: req.prompt,
+          mentions: req.mentions ? [...req.mentions] : [],
+          attachments: (req.attachments ?? []).map((att) => ({
+            name: att.name,
+            mimeType: att.mimeType ?? '',
+            kind: att.kind,
+            ...(att.data && att.data.byteLength > 0 ? { data: Buffer.from(att.data) } : {}),
+            localPath: att.localPath ?? '',
+            sizeBytes: att.sizeBytes ?? att.data?.byteLength ?? 0,
+            ...(att.thumbnailData && att.thumbnailData.byteLength > 0
+              ? { thumbnailData: Buffer.from(att.thumbnailData) }
+              : {}),
+          })),
+        },
+        conn.buildMetadata(),
+        conn.buildCallOptions(120_000),
+        (err, res) => {
+          if (err) {
+            reject(formatGrpcError(err));
+            return;
+          }
+          resolve(normalizeCommitContinuationResponse(res));
+        },
+      );
+    });
+  }
+
+  /**
+   * 查询指定跨渠道接续操作实时状态。
+   */
+  public getContinuation(
+    req: GetContinuationInput,
+    nodeId?: string,
+  ): Promise<GetContinuationResponse__Output> {
+    const conn = this.pool.require('SessionService', nodeId);
+    return new Promise((resolve, reject) => {
+      conn.session.getContinuation(
+        {
+          sessionId: req.sessionId,
+          operationId: req.operationId,
+        },
+        conn.buildMetadata(),
+        conn.buildCallOptions(),
+        (err, res) => {
+          if (err) {
+            reject(formatGrpcError(err));
+            return;
+          }
+          resolve(normalizeGetContinuationResponse(res));
+        },
+      );
+    });
+  }
+
+  /**
+   * 取消未提交接续预览或由用户显式结束 `reconcile_required` 核对态释放发送权。
+   */
+  public cancelContinuation(
+    req: CancelContinuationInput,
+    nodeId?: string,
+  ): Promise<CancelContinuationResponse__Output> {
+    const conn = this.pool.require('SessionService', nodeId);
+    return new Promise((resolve, reject) => {
+      conn.session.cancelContinuation(
+        {
+          sessionId: req.sessionId,
+          previewId: req.previewId ?? '',
+          operationId: req.operationId ?? '',
+          abandonReconcile: Boolean(req.abandonReconcile),
+        },
+        conn.buildMetadata(),
+        conn.buildCallOptions(),
+        (err, res) => {
+          if (err) {
+            reject(formatGrpcError(err));
+            return;
+          }
+          resolve(normalizeCancelContinuationResponse(res));
         },
       );
     });

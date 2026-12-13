@@ -15,7 +15,11 @@ import {
   type ArchiveRequest,
   type ArchiveResponse,
   type SessionArchiveSnapshot__Output,
+  normalizeCancelContinuationResponse,
+  normalizeCommitContinuationResponse,
   normalizeConfigSummaryResponse,
+  normalizeContinuationMarkerProto,
+  normalizeContinuationOperationProto,
   normalizeCustomAcpProviderSummary,
   normalizeDeleteCustomAcpProviderResponse,
   normalizeDeleteModelProviderResponse,
@@ -23,6 +27,7 @@ import {
   normalizeDeliveryQueue,
   normalizeExternalSubagentSnapshots,
   normalizeFetchProviderModelsResponse,
+  normalizeGetContinuationResponse,
   normalizeHarnessCapabilities,
   normalizeHarnessConfigSummary,
   normalizeHarnessInfo,
@@ -32,8 +37,10 @@ import {
   normalizeMcpServerSummary,
   normalizeModelProviderSummary,
   normalizePendingApproval,
+  normalizePrepareContinuationResponse,
   normalizeProviderPresetList,
   normalizeProviderUsageDetail,
+  normalizeReadContinuationPreviewResponse,
   normalizeReadSkillContentResponse,
   normalizeRefreshProviderQuota,
   normalizeResolveModelMetadataResponse,
@@ -46,6 +53,7 @@ import {
   normalizeSkillInfo,
   normalizeSkillList,
   normalizeSlashCommands,
+  normalizeStoredMessage,
   normalizeTestProviderConnectionResponse,
   normalizeTurnCheckpointSummary,
   normalizeUninstallHarnessResponse,
@@ -57,8 +65,12 @@ import {
   type AttachProjectMountResult,
   type AttachmentContentBlock__Output,
   type BackgroundTaskSummary__Output,
+  type CancelContinuationInput,
+  type CancelContinuationResponse__Output,
   type CheckHarnessCatalogUpdatesInput,
   type CheckHarnessCatalogUpdatesResponse__Output,
+  type CommitContinuationInput,
+  type CommitContinuationResponse__Output,
   type CommitWorkspaceChangesInput,
   type CommitWorkspaceChangesResponse__Output,
   type ControlBackgroundResponse__Output,
@@ -88,6 +100,8 @@ import {
   type RollbackSessionInput,
   type RollbackSessionResponse__Output,
   type GetConfigSummaryResponse__Output,
+  type GetContinuationInput,
+  type GetContinuationResponse__Output,
   type GetDiagnosticsResponse__Output,
   type GetFileDiffInput,
   type GetFileDiffResponse__Output,
@@ -122,10 +136,14 @@ import {
   type ModelProviderSummary__Output,
   type PendingApproval,
   type PendingApproval__Output,
+  type PrepareContinuationInput,
+  type PrepareContinuationResponse__Output,
   type ProjectMount__Output,
   type ProjectSummary__Output,
   type ProviderPreset__Output,
   type ProviderUsageDetailDto,
+  type ReadContinuationPreviewInput,
+  type ReadContinuationPreviewResponse__Output,
   type ReadExternalFileInput,
   type ReadExternalFileResult,
   type ReadSkillContentInput,
@@ -296,7 +314,10 @@ export function normalizeConnectSessionSnapshot(
   raw: Partial<GetSessionSnapshotResponse__Output> | null | undefined,
 ): GetSessionSnapshotResponse__Output {
   const res = raw ?? {};
+  const rec = res as Record<string, unknown>;
   const recap = res.recap;
+  const rawMarkers = res.continuationMarkers ?? rec.continuation_markers;
+  const rawActiveContinuation = res.activeContinuation ?? rec.active_continuation;
   return {
     recap: recap ? {
       throughTurnId: recap.throughTurnId ?? '',
@@ -308,9 +329,9 @@ export function normalizeConnectSessionSnapshot(
       blockers: recap.blockers ?? [],
     } : null,
     session: res.session ? normalizeConnectSessionSummary(res.session) : null,
-    messages: Array.isArray(res.messages) ? res.messages : [],
+    messages: Array.isArray(res.messages) ? res.messages.map((msg) => normalizeStoredMessage(msg)) : [],
     deliveryQueue: normalizeDeliveryQueue(
-      res.deliveryQueue ?? (res as Record<string, unknown>).delivery_queue,
+      res.deliveryQueue ?? rec.delivery_queue,
     ),
     recentEvents: Array.isArray(res.recentEvents)
       ? res.recentEvents.map((ev) => normalizeSessionServerFrame(ev))
@@ -322,13 +343,15 @@ export function normalizeConnectSessionSnapshot(
     hasMoreMessages: Boolean(res.hasMoreMessages),
     oldestMessageSeq: String(res.oldestMessageSeq ?? '0'),
     externalSubagents: normalizeExternalSubagentSnapshots(
-      (res as Record<string, unknown>).externalSubagents ??
-        (res as Record<string, unknown>).external_subagents,
+      rec.externalSubagents ?? rec.external_subagents,
     ),
     availableCommands: normalizeSlashCommands(
-      (res as Record<string, unknown>).availableCommands ??
-        (res as Record<string, unknown>).available_commands,
+      rec.availableCommands ?? rec.available_commands,
     ),
+    continuationMarkers: Array.isArray(rawMarkers)
+      ? rawMarkers.map((item) => normalizeContinuationMarkerProto(item))
+      : [],
+    activeContinuation: normalizeContinuationOperationProto(rawActiveContinuation),
   };
 }
 
@@ -623,10 +646,17 @@ export async function listSessionMessagesViaConnect(
     beforeSeq: String(beforeSeq || 0),
     limit,
   });
+  const rec = (res ?? {}) as Record<string, unknown>;
+  const rawMarkers = res.continuationMarkers ?? rec.continuation_markers;
   return {
-    messages: Array.isArray(res.messages) ? res.messages : [],
-    hasMore: Boolean(res.hasMore),
-    oldestSeq: String(res.oldestSeq ?? '0'),
+    messages: Array.isArray(res.messages)
+      ? res.messages.map((msg) => normalizeStoredMessage(msg))
+      : [],
+    hasMore: Boolean(res.hasMore ?? rec.has_more),
+    oldestSeq: String(res.oldestSeq ?? rec.oldest_seq ?? '0'),
+    continuationMarkers: Array.isArray(rawMarkers)
+      ? rawMarkers.map((item) => normalizeContinuationMarkerProto(item))
+      : [],
   };
 }
 
@@ -664,6 +694,15 @@ export async function sendSessionCommandViaConnect(
   req: SendSessionCommandInput,
 ): Promise<SendSessionCommandResponse__Output> {
   const payload: Record<string, unknown> = { ...req };
+  if (
+    req.expectedSegmentId !== undefined &&
+    String(req.expectedSegmentId).trim() !== '' &&
+    String(req.expectedSegmentId).trim() !== '0'
+  ) {
+    payload.expectedSegmentId = String(req.expectedSegmentId).trim();
+  } else {
+    delete payload.expectedSegmentId;
+  }
   if (req.submitTurn?.attachments && req.submitTurn.attachments.length > 0) {
     payload.submitTurn = {
       ...req.submitTurn,
@@ -955,6 +994,131 @@ export async function getTurnCheckpointDiffViaConnect(
     oldContent: String(res.oldContent ?? res.old_content ?? ''),
     newContent: String(res.newContent ?? res.new_content ?? ''),
   };
+}
+
+/** 本机只读准备跨渠道对话接续预览、接收方披露与双侧预算评估。 @internal */
+export async function prepareContinuationViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req: PrepareContinuationInput,
+): Promise<PrepareContinuationResponse__Output> {
+  const res = await invokeConnectUnary<Record<string, unknown>, Record<string, unknown>>(
+    endpoint,
+    'verdor.core.v1.SessionService',
+    'PrepareContinuation',
+    {
+      sessionId: req.sessionId,
+      expectedSegmentId: String(req.expectedSegmentId ?? 0),
+      target: {
+        providerId: req.target.providerId ?? '',
+        harnessKind: String(req.target.harnessKind),
+        modelProvider: req.target.modelProvider ?? '',
+        modelId: req.target.modelId,
+        harnessOptions: req.target.harnessOptions ? { ...req.target.harnessOptions } : {},
+      },
+      selectedHistoryAttachmentKeys: req.selectedHistoryAttachmentKeys
+        ? [...req.selectedHistoryAttachmentKeys]
+        : [],
+      draftVersion: String(req.draftVersion ?? 0),
+      draftCharCount: String(req.draftCharCount ?? 0),
+      newAttachmentsBytes: String(req.newAttachmentsBytes ?? 0),
+    },
+  );
+  return normalizePrepareContinuationResponse(res);
+}
+
+/** 按游标分页读取跨渠道对话接续净化后历史预览正文。 @internal */
+export async function readContinuationPreviewViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req: ReadContinuationPreviewInput,
+): Promise<ReadContinuationPreviewResponse__Output> {
+  const res = await invokeConnectUnary<Record<string, unknown>, Record<string, unknown>>(
+    endpoint,
+    'verdor.core.v1.SessionService',
+    'ReadContinuationPreview',
+    {
+      previewId: req.previewId,
+      cursor: req.cursor ?? '',
+      pageSize: req.pageSize ?? 20,
+    },
+  );
+  return normalizeReadContinuationPreviewResponse(res);
+}
+
+/** 最终显式确认后提交跨渠道对话接续（附件二进制载荷按 Proto3 JSON Base64 编码）。 @internal */
+export async function commitContinuationViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req: CommitContinuationInput,
+): Promise<CommitContinuationResponse__Output> {
+  const attachments = (req.attachments ?? []).map((att) => ({
+    name: att.name,
+    mimeType: att.mimeType ?? '',
+    kind: att.kind,
+    ...(att.data && att.data.byteLength > 0 ? { data: bytesToBase64(att.data) } : {}),
+    localPath: att.localPath ?? '',
+    sizeBytes: String(att.sizeBytes ?? att.data?.byteLength ?? 0),
+    ...(att.thumbnailData && att.thumbnailData.byteLength > 0
+      ? { thumbnailData: bytesToBase64(att.thumbnailData) }
+      : {}),
+  }));
+  const res = await invokeConnectUnary<Record<string, unknown>, Record<string, unknown>>(
+    endpoint,
+    'verdor.core.v1.SessionService',
+    'CommitContinuation',
+    {
+      sessionId: req.sessionId,
+      previewId: req.previewId,
+      operationId: req.operationId,
+      mode: String(req.mode),
+      confirmedHistoryVersion: req.confirmedHistoryVersion,
+      confirmedPurifiedContentSha256: req.confirmedPurifiedContentSha256,
+      confirmedTargetRecipientFingerprint: req.confirmedTargetRecipientFingerprint,
+      selectedHistoryAttachmentKeys: req.selectedHistoryAttachmentKeys
+        ? [...req.selectedHistoryAttachmentKeys]
+        : [],
+      confirmedSummaryText: req.confirmedSummaryText ?? '',
+      draftVersion: String(req.draftVersion ?? 0),
+      prompt: req.prompt,
+      mentions: req.mentions ? [...req.mentions] : [],
+      ...(attachments.length > 0 ? { attachments } : {}),
+    },
+  );
+  return normalizeCommitContinuationResponse(res);
+}
+
+/** 查询指定跨渠道接续操作实时状态。 @internal */
+export async function getContinuationViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req: GetContinuationInput,
+): Promise<GetContinuationResponse__Output> {
+  const res = await invokeConnectUnary<Record<string, unknown>, Record<string, unknown>>(
+    endpoint,
+    'verdor.core.v1.SessionService',
+    'GetContinuation',
+    {
+      sessionId: req.sessionId,
+      operationId: req.operationId,
+    },
+  );
+  return normalizeGetContinuationResponse(res);
+}
+
+/** 取消未提交接续预览或由用户显式结束核对态释放发送权。 @internal */
+export async function cancelContinuationViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req: CancelContinuationInput,
+): Promise<CancelContinuationResponse__Output> {
+  const res = await invokeConnectUnary<Record<string, unknown>, Record<string, unknown>>(
+    endpoint,
+    'verdor.core.v1.SessionService',
+    'CancelContinuation',
+    {
+      sessionId: req.sessionId,
+      previewId: req.previewId ?? '',
+      operationId: req.operationId ?? '',
+      abandonReconcile: Boolean(req.abandonReconcile),
+    },
+  );
+  return normalizeCancelContinuationResponse(res);
 }
 
 // ==============================

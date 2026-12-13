@@ -49,6 +49,22 @@ import {
 // ==============================
 
 /**
+ * 在对话态模型选择器中点选其他渠道具体模型触发跨渠道接续时回传的目标描述符（`design/0050`）。
+ */
+export interface ContinuationTargetSelection {
+  /** 目标具名智能体条目。 */
+  readonly provider: NamedProviderEntry;
+  /** 模型配置项原始选项值（可能为 `provider::modelId` 复合格式）。 */
+  readonly modelValue: string;
+  /** 面向界面的目标模型展示名。 */
+  readonly modelLabel: string;
+  /** 可选底层模型服务商标识。 */
+  readonly modelProvider?: string;
+  /** 规范化后的目标模型 ID。 */
+  readonly modelId: string;
+}
+
+/**
  * {@link ModelConfigPopover} 组件的输入属性。
  */
 export interface ModelConfigPopoverProps {
@@ -64,6 +80,18 @@ export interface ModelConfigPopoverProps {
   readOnlyProvider?: boolean;
   /** 欢迎态切换选中某个可用或待授权 Provider 时触发。 */
   onSelectProvider?: (provider: NamedProviderEntry) => void;
+  /** 是否允许在对话态预览其他智能体时点选具体模型发起跨渠道对话接续（`design/0050`）。 */
+  continuationEnabled?: boolean;
+  /** 对话态点选目标渠道具体模型时触发（不修改当前会话配置与偏好，仅进入确认面板）。 */
+  onSelectContinuationTarget?: (target: ContinuationTargetSelection) => void;
+  /** 当前已选但尚未确认提交的待切换目标（用于保持「当前」与「待切换」清晰标识）。 */
+  pendingContinuationTarget?: {
+    readonly providerId: string;
+    readonly modelValue?: string;
+    readonly modelId?: string;
+  } | null;
+  /** 重新点选当前已选模型时清除待切换目标回调。 */
+  onCancelPendingContinuation?: () => void;
   /** 对话态点击「换用其他智能体新建对话 →」时触发。 */
   onForkToWelcome?: () => void;
   /** 点击未就绪 Provider「设置」入口时触发。 */
@@ -175,6 +203,10 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
   providers,
   readOnlyProvider,
   onSelectProvider,
+  continuationEnabled = false,
+  onSelectContinuationTarget,
+  pendingContinuationTarget = null,
+  onCancelPendingContinuation,
   onForkToWelcome,
   onOpenSettings,
   configOptions: allConfigOptions,
@@ -266,46 +298,138 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
     };
   }, [open]);
 
-  // 预览不写入会话或草稿。仅在目标目录缺失时请求，切换目标后丢弃迟到的响应。
+  // 预览不写入会话或草稿。按 (nodeId, providerId, authStatus, catalogRev) 独立缓存目录，
+  // 切换目标时清空旧检索与焦点，迟到响应仅写回其自身缓存键（incidents/0008）。
   const connected = useConnectionStore((s) => s.connection.status === 'connected');
+  const activeNodeKey = useConnectionStore(
+    (s) => s.activeNodeId || s.connection.endpointAddress || 'default',
+  );
   const { providerId, harnessKind, authStatus } = inspectedProvider;
   const catalog = isPreviewingOtherInChat ? inspectedProvider.configOptions : configOptions;
   const catalogModel = catalog.find((o) => o.category === 'model');
-  const fetchPreview = open && isPreviewingOtherInChat && connected &&
-    authStatus === 'ready' && !catalogModel?.choices?.length;
-  const [preview, setPreview] = React.useState<{
-    providerId: string;
-    needsAuth: boolean;
-    model?: SessionConfigOption;
-  } | null>(null);
+  const catalogRev = `${inspectedProvider.version ?? ''}::${inspectedProvider.authState ?? ''}::${inspectedProvider.configOptions.length}`;
+  const [previewRetryByKey, setPreviewRetryByKey] = React.useState<Record<string, number>>({});
+  const basePreviewCacheKey = `${activeNodeKey}::${providerId}::${authStatus}::${catalogRev}`;
+  const previewRetrySeq = previewRetryByKey[basePreviewCacheKey] ?? 0;
+  const previewCacheKey = `${basePreviewCacheKey}::r${previewRetrySeq}`;
+  const fetchPreview =
+    open &&
+    isPreviewingOtherInChat &&
+    connected &&
+    authStatus === 'ready' &&
+    !catalogModel?.choices?.length;
+  const [previewCacheByKey, setPreviewCacheByKey] = React.useState<
+    Record<
+      string,
+      {
+        readonly status: 'loading' | 'ready' | 'auth_required' | 'error';
+        readonly model?: SessionConfigOption;
+      }
+    >
+  >({});
+  const previewInflightKeysRef = React.useRef<Set<string>>(new Set());
+  const cachedPreview = previewCacheByKey[previewCacheKey];
+
   React.useEffect(() => {
-    setPreview(null);
     if (!fetchPreview) return;
-    let cancelled = false;
+    if (cachedPreview && cachedPreview.status !== 'loading') return;
+    if (previewInflightKeysRef.current.has(previewCacheKey)) return;
+
+    const reqCacheKey = previewCacheKey;
+    const reqProviderId = providerId;
+    const reqHarnessKind = harnessKind;
+    const forceRefresh = previewRetrySeq > 0;
+    previewInflightKeysRef.current.add(reqCacheKey);
+    setPreviewCacheByKey((prev) =>
+      prev[reqCacheKey]?.status === 'loading'
+        ? prev
+        : { ...prev, [reqCacheKey]: { status: 'loading' } },
+    );
+
     void (async () => {
       try {
         const client = getVerdorClient();
-        const result = typeof harnessKind === 'string'
-          ? await client.warmupHarness?.({ providerId, harnessKind, forceRefresh: false })
-          : undefined;
-        if (!cancelled) {
-          setPreview({
-            providerId,
-            needsAuth: Boolean(result?.authRequired),
-            model: protoConfigOptionsToSessionConfigOptions(result?.configOptions ?? [])
-              .find((o) => o.category === 'model'),
-          });
+        const result =
+          typeof reqHarnessKind === 'string'
+            ? await client.warmupHarness?.({
+                providerId: reqProviderId,
+                harnessKind: reqHarnessKind,
+                forceRefresh,
+              })
+            : undefined;
+        if (!mountedRef.current) return;
+        if (!result) {
+          setPreviewCacheByKey((prev) => ({
+            ...prev,
+            [reqCacheKey]: { status: 'error' },
+          }));
+          return;
         }
+        if (result.authRequired) {
+          setPreviewCacheByKey((prev) => ({
+            ...prev,
+            [reqCacheKey]: { status: 'auth_required' },
+          }));
+          return;
+        }
+        const model = protoConfigOptionsToSessionConfigOptions(result.configOptions ?? []).find(
+          (o) => o.category === 'model',
+        );
+        setPreviewCacheByKey((prev) => ({
+          ...prev,
+          [reqCacheKey]: model?.choices?.length
+            ? { status: 'ready', model }
+            : { status: 'error' },
+        }));
       } catch {
-        if (!cancelled) setPreview({ providerId, needsAuth: false });
+        if (!mountedRef.current) return;
+        setPreviewCacheByKey((prev) => ({
+          ...prev,
+          [reqCacheKey]: { status: 'error' },
+        }));
+      } finally {
+        previewInflightKeysRef.current.delete(reqCacheKey);
       }
     })();
-    return () => { cancelled = true; };
-  }, [fetchPreview, providerId, harnessKind]);
-  const response = fetchPreview && preview?.providerId === providerId ? preview : null;
-  const previewNeedsAuth = authStatus === 'auth_required' || response?.needsAuth;
-  const modelOpt = isPreviewingOtherInChat && previewNeedsAuth ? null : response?.model ?? catalogModel;
+  }, [cachedPreview, fetchPreview, harnessKind, previewCacheKey, previewRetrySeq, providerId]);
+
+  const handleRetryPreviewCatalog = React.useCallback(() => {
+    setPreviewRetryByKey((prev) => ({
+      ...prev,
+      [basePreviewCacheKey]: (prev[basePreviewCacheKey] ?? 0) + 1,
+    }));
+  }, [basePreviewCacheKey]);
+
+  const previewNeedsAuth =
+    authStatus === 'auth_required' || cachedPreview?.status === 'auth_required';
+  const previewLoading =
+    fetchPreview && (!cachedPreview || cachedPreview.status === 'loading');
+  const previewFailed =
+    isPreviewingOtherInChat &&
+    !previewNeedsAuth &&
+    !catalogModel?.choices?.length &&
+    cachedPreview?.status === 'error';
+  const modelOpt =
+    isPreviewingOtherInChat && previewNeedsAuth
+      ? null
+      : cachedPreview?.status === 'ready' && cachedPreview.model
+        ? cachedPreview.model
+        : catalogModel;
+
+  const targetSupportsContinuation =
+    (inspectedProvider.capabilities as { readonly supportsCrossProviderContinuation?: boolean })
+      .supportsCrossProviderContinuation !== false;
+  const canSelectContinuationTarget =
+    isPreviewingOtherInChat &&
+    continuationEnabled &&
+    Boolean(onSelectContinuationTarget) &&
+    targetSupportsContinuation &&
+    inspectedProvider.available &&
+    !previewNeedsAuth;
+
   React.useEffect(() => {
+    setQuery('');
+    setCapFilters([]);
     setActiveChoiceValue(null);
   }, [providerId]);
   const effortOpt = React.useMemo(
@@ -466,8 +590,57 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
     [disabled, isPreviewingOtherInChat, onChangeOption, provider.providerId],
   );
 
+  const handleSelectContinuationModel = React.useCallback(
+    (choice: SessionConfigChoice) => {
+      if (!canSelectContinuationTarget || !onSelectContinuationTarget) return;
+      const modelParts = splitCompositeModelValue(choice.value);
+      const modelProvider = choice.providerId || modelParts.modelProvider;
+      const modelId = modelParts.modelId || choice.value;
+      onSelectContinuationTarget({
+        provider: inspectedProvider,
+        modelValue: choice.value,
+        modelLabel: choice.label,
+        ...(modelProvider ? { modelProvider } : {}),
+        modelId,
+      });
+      setOpen(false);
+      setPreviewProviderId(null);
+    },
+    [canSelectContinuationTarget, inspectedProvider, onSelectContinuationTarget],
+  );
+
+  const handleModelChoiceClick = React.useCallback(
+    (option: SessionConfigOption, choice: SessionConfigChoice) => {
+      if (isPreviewingOtherInChat) {
+        if (canSelectContinuationTarget) {
+          handleSelectContinuationModel(choice);
+        }
+        return;
+      }
+      if (
+        pendingContinuationTarget &&
+        option.currentValue === choice.value &&
+        onCancelPendingContinuation
+      ) {
+        onCancelPendingContinuation();
+        setOpen(false);
+        return;
+      }
+      void commitPartialPatch(option, choice.value);
+    },
+    [
+      canSelectContinuationTarget,
+      commitPartialPatch,
+      handleSelectContinuationModel,
+      isPreviewingOtherInChat,
+      onCancelPendingContinuation,
+      pendingContinuationTarget,
+    ],
+  );
+
   const handlePopupKeyDown = React.useCallback(
     (event: React.KeyboardEvent<HTMLDivElement>) => {
+      if (event.nativeEvent?.isComposing || event.keyCode === 229) return;
       if (!hasProviderRail && !modelOpt?.choices?.length) return;
 
       if (event.key === 'Escape' && (query.trim() || capFilters.length > 0)) {
@@ -486,7 +659,7 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
         (event.target as HTMLElement | null)?.tagName === 'INPUT'
       ) {
         event.preventDefault();
-        void commitPartialPatch(modelOpt, activeChoice.value);
+        handleModelChoiceClick(modelOpt, activeChoice);
         return;
       }
 
@@ -532,7 +705,7 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
       activeChoice,
       activePane,
       capFilters.length,
-      commitPartialPatch,
+      handleModelChoiceClick,
       hasProviderRail,
       inspectedProvider.providerId,
       isProviderReadOnly,
@@ -646,6 +819,10 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
                   {selectableProviders.map((item) => {
                     const isCurrent = item.providerId === provider.providerId;
                     const isInspected = item.providerId === inspectedProvider.providerId;
+                    const isPendingTarget =
+                      Boolean(pendingContinuationTarget) &&
+                      pendingContinuationTarget?.providerId === item.providerId &&
+                      !isCurrent;
                     const itemNeedsAuth = item.authStatus === 'auth_required';
                     return (
                       <button
@@ -655,8 +832,19 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
                         data-provider-id={item.providerId}
                         data-auth-status={itemNeedsAuth ? 'auth_required' : 'ready'}
                         data-selected={isInspected ? 'true' : 'false'}
-                        title={item.displayName}
-                        aria-label={item.displayName}
+                        data-pending-target={isPendingTarget ? 'true' : 'false'}
+                        title={
+                          isPendingTarget
+                            ? `${item.displayName}（待切换）`
+                            : isProviderReadOnly && isCurrent
+                              ? `${item.displayName}（当前）`
+                              : item.displayName
+                        }
+                        aria-label={
+                          isPendingTarget
+                            ? `${item.displayName}（待切换）`
+                            : item.displayName
+                        }
                         onClick={() => {
                           setActivePane('providers');
                           if (isProviderReadOnly) {
@@ -684,6 +872,15 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
                             {item.displayName}
                           </span>
                         ) : null}
+                        {isInspected && isProviderReadOnly && isCurrent && pendingContinuationTarget ? (
+                          <span className="rounded-sm bg-muted px-1 py-0.5 text-[9.5px] font-medium text-muted-foreground">
+                            当前
+                          </span>
+                        ) : isInspected && isPendingTarget ? (
+                          <span className="rounded-sm bg-primary/12 px-1 py-0.5 text-[9.5px] font-medium text-primary">
+                            待切换
+                          </span>
+                        ) : null}
                         {itemNeedsAuth ? (
                           <span
                             aria-label="需登录"
@@ -696,8 +893,14 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
                         ) : isProviderReadOnly && isCurrent && !isInspected ? (
                           <span
                             aria-hidden="true"
-                            title="当前会话"
+                            title="当前"
                             className="absolute right-1 bottom-1 size-1 rounded-full bg-primary"
+                          />
+                        ) : isPendingTarget && !isInspected ? (
+                          <span
+                            aria-hidden="true"
+                            title="待切换"
+                            className="absolute top-1 right-1 size-1.5 rounded-full bg-primary"
                           />
                         ) : null}
                       </button>
@@ -890,8 +1093,17 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
                             {group.items.map((choice) => {
                               const selected =
                                 !isPreviewingOtherInChat && modelOpt.currentValue === choice.value;
+                              const isPendingModel =
+                                isPreviewingOtherInChat &&
+                                pendingContinuationTarget?.providerId ===
+                                  inspectedProvider.providerId &&
+                                (pendingContinuationTarget.modelValue === choice.value ||
+                                  pendingContinuationTarget.modelId === choice.value);
                               const isBusy =
                                 !isPreviewingOtherInChat && busyOptionId === modelOpt.id;
+                              const rowDisabled = isPreviewingOtherInChat
+                                ? !canSelectContinuationTarget
+                                : isBusy;
                               const { contextBadge, subtitle } = splitModelChoiceMeta(choice.meta);
                               const caps = readModelCaps(choice);
                               return (
@@ -905,18 +1117,25 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
                                     }
                                   }}
                                   type="button"
-                                  disabled={isBusy || isPreviewingOtherInChat}
+                                  disabled={rowDisabled}
                                   data-slot="model-choice-row"
                                   data-selected={selected ? 'true' : 'false'}
+                                  data-continuation-selectable={
+                                    canSelectContinuationTarget ? 'true' : 'false'
+                                  }
+                                  data-pending-target={isPendingModel ? 'true' : 'false'}
                                   title={subtitle || choice.label}
                                   onMouseEnter={() => setActiveChoiceValue(choice.value)}
                                   onFocus={() => setActiveChoiceValue(choice.value)}
-                                  onClick={() => void commitPartialPatch(modelOpt, choice.value)}
+                                  onClick={() => handleModelChoiceClick(modelOpt, choice)}
                                   className={cn(
                                     'relative flex h-[34px] w-full items-center gap-2 rounded-md px-2 text-left tx-fast cursor-pointer disabled:opacity-60',
                                     isPreviewingOtherInChat &&
+                                      !canSelectContinuationTarget &&
                                       'disabled:cursor-default disabled:opacity-100',
-                                    selected ? 'bg-primary/10 text-foreground' : 'text-foreground/90',
+                                    selected || isPendingModel
+                                      ? 'bg-primary/10 text-foreground'
+                                      : 'text-foreground/90',
                                   )}
                                 >
                                   <ModelBrandIcon
@@ -988,13 +1207,34 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
                     )}
                   </div>
                 ) : isPreviewingOtherInChat ? (
-                  <p role="status" className="px-3 py-4 text-center text-[11.5px] text-muted-foreground">
-                    {previewNeedsAuth
-                      ? '登录后查看模型'
-                      : fetchPreview && !response
-                        ? '正在获取模型…'
-                        : '暂无可用模型'}
-                  </p>
+                  <div
+                    role="status"
+                    data-slot="preview-catalog-status"
+                    className="flex items-center justify-center gap-1.5 px-3 py-4 text-center text-[11.5px] text-muted-foreground"
+                  >
+                    {previewNeedsAuth ? (
+                      <span>登录后查看模型</span>
+                    ) : previewLoading ? (
+                      <>
+                        <Loader2
+                          className="size-3 shrink-0 spin-slow text-primary"
+                          aria-hidden="true"
+                        />
+                        <span>正在获取 {inspectedProvider.displayName} 的模型…</span>
+                      </>
+                    ) : previewFailed || connected ? (
+                      <button
+                        type="button"
+                        data-slot="preview-retry-btn"
+                        onClick={handleRetryPreviewCatalog}
+                        className="rounded-md px-2 py-1 text-[11.5px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+                      >
+                        暂时无法获取模型 · 重试
+                      </button>
+                    ) : (
+                      <span>暂时无法获取模型 · 重试</span>
+                    )}
+                  </div>
                 ) : needsAuth && configOptions.length === 0 ? (
                   <div
                     data-slot="model-config-pending-hydrate"
@@ -1050,15 +1290,20 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
                 ) : null}
               </div>
 
-              {/* 3. 对话中浏览其他智能体时的轻量只读引导与新建入口 */}
+              {/* 3. 对话中浏览其他智能体时的轻量引导与新建入口 */}
               {isPreviewingOtherInChat ? (
                 <div
-                  data-slot="provider-readonly-card"
+                  data-slot={
+                    canSelectContinuationTarget
+                      ? 'provider-continuation-card'
+                      : 'provider-readonly-card'
+                  }
                   className="mt-1.5 space-y-2 rounded-lg bg-muted/45 p-2.5"
                 >
                   <p className="text-[11px] leading-relaxed text-muted-foreground">
-                    当前对话已绑定「{provider.displayName}」，如需改用「
-                    {inspectedProvider.displayName}」可新建对话。
+                    {canSelectContinuationTarget
+                      ? `点选上方模型即可切换至「${inspectedProvider.displayName}」继续当前对话，确认前不会发送任何内容。`
+                      : `当前对话已绑定「${provider.displayName}」，如需改用「${inspectedProvider.displayName}」可新建对话。`}
                   </p>
                   <div data-slot="provider-capability-matrix" className="flex flex-wrap gap-1">
                     {CAPABILITY_BADGES.filter(({ key }) =>

@@ -91,6 +91,8 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
       oldestMessageSeq: '1',
       externalSubagents: [],
       availableCommands: [],
+      continuationMarkers: [],
+      activeContinuation: null,
       messages: [
         {
           messageId: 'm1',
@@ -100,6 +102,9 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
           role: 'MESSAGE_ROLE_USER',
           createdUnixMs: '1700000001000',
           requestedModel: { modelProvider: 'foo', modelId: 'foo/bar' },
+          segmentId: '0',
+          segmentProviderId: '',
+          segmentHarnessKind: 'HARNESS_KIND_UNSPECIFIED',
           blocks: [{ block: 'text', text: { text: '检查项目结构' } }],
         },
         {
@@ -110,6 +115,9 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
           role: 'MESSAGE_ROLE_ASSISTANT',
           createdUnixMs: '1700000002000',
           requestedModel: null,
+          segmentId: '0',
+          segmentProviderId: '',
+          segmentHarnessKind: 'HARNESS_KIND_UNSPECIFIED',
           blocks: [
             {
               block: 'toolUse',
@@ -139,6 +147,9 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
           role: 'MESSAGE_ROLE_USER',
           requestedModel: null,
           createdUnixMs: '1700000003000',
+          segmentId: '0',
+          segmentProviderId: '',
+          segmentHarnessKind: 'HARNESS_KIND_UNSPECIFIED',
           blocks: [{ block: 'text', text: { text: '继续重构' } }],
         },
       ],
@@ -174,6 +185,8 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
       oldestMessageSeq: '0',
       externalSubagents: [],
       availableCommands: [],
+      continuationMarkers: [],
+      activeContinuation: null,
       recentEvents: [
         makeFrame({
           seq: '10',
@@ -222,6 +235,8 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
       oldestMessageSeq: '1',
       externalSubagents: [],
       availableCommands: [],
+      continuationMarkers: [],
+      activeContinuation: null,
       messages: [
         {
           messageId: 'm1',
@@ -231,6 +246,9 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
           role: 'MESSAGE_ROLE_USER',
           createdUnixMs: '1700000001000',
           requestedModel: null,
+          segmentId: '0',
+          segmentProviderId: '',
+          segmentHarnessKind: 'HARNESS_KIND_UNSPECIFIED',
           blocks: [{ block: 'text', text: { text: '第一轮问题' } }],
         },
         {
@@ -241,6 +259,9 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
           turnId: 'turn-1',
           role: 'MESSAGE_ROLE_ASSISTANT',
           createdUnixMs: '1700000002000',
+          segmentId: '0',
+          segmentProviderId: '',
+          segmentHarnessKind: 'HARNESS_KIND_UNSPECIFIED',
           blocks: [{ block: 'text', text: { text: '第一轮回答' } }],
         },
       ],
@@ -662,6 +683,8 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
       oldestMessageSeq: '1',
       externalSubagents: [],
       availableCommands: [],
+      continuationMarkers: [],
+      activeContinuation: null,
       messages: [
         {
           messageId: 'm1',
@@ -671,6 +694,9 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
           role: 'MESSAGE_ROLE_USER',
           createdUnixMs: '1700000001000',
           requestedModel: null,
+          segmentId: '0',
+          segmentProviderId: '',
+          segmentHarnessKind: 'HARNESS_KIND_UNSPECIFIED',
           blocks: [{ block: 'text', text: { text: '第一轮问题' } }],
         },
         {
@@ -681,6 +707,9 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
           turnId: 'turn-1',
           role: 'MESSAGE_ROLE_ASSISTANT',
           createdUnixMs: '1700000002000',
+          segmentId: '0',
+          segmentProviderId: '',
+          segmentHarnessKind: 'HARNESS_KIND_UNSPECIFIED',
           blocks: [{ block: 'text', text: { text: '第一轮回答' } }],
         },
         {
@@ -691,6 +720,9 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
           turnId: 'turn-2',
           role: 'MESSAGE_ROLE_USER',
           createdUnixMs: '1700000010000',
+          segmentId: '0',
+          segmentProviderId: '',
+          segmentHarnessKind: 'HARNESS_KIND_UNSPECIFIED',
           blocks: [{ block: 'text', text: { text: '开始执行第二轮循环' } }],
         },
       ],
@@ -822,6 +854,8 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
       oldestMessageSeq: '6',
       externalSubagents: [],
       availableCommands: [],
+      continuationMarkers: [],
+      activeContinuation: null,
       messages: [
         {
           requestedModel: null,
@@ -831,6 +865,9 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
           turnId: 'turn-2',
           role: 'MESSAGE_ROLE_ASSISTANT',
           createdUnixMs: '1700000006000',
+          segmentId: '0',
+          segmentProviderId: '',
+          segmentHarnessKind: 'HARNESS_KIND_UNSPECIFIED',
           blocks: [{ block: 'text', text: { text: '第二轮回答' } }],
         },
         {
@@ -841,6 +878,9 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
           turnId: 'turn-3',
           role: 'MESSAGE_ROLE_USER',
           createdUnixMs: '1700000009000',
+          segmentId: '0',
+          segmentProviderId: '',
+          segmentHarnessKind: 'HARNESS_KIND_UNSPECIFIED',
           blocks: [{ block: 'text', text: { text: '第三轮问题' } }],
         },
       ],
@@ -855,6 +895,7 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
     const view2 = prependOlderSessionMessages(view1, {
       hasMore: false,
       oldestSeq: '1',
+      continuationMarkers: [],
       messages: [
         {
           requestedModel: null,
@@ -864,6 +905,9 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
           turnId: 'turn-1',
           role: 'MESSAGE_ROLE_USER',
           createdUnixMs: '1700000001000',
+          segmentId: '0',
+          segmentProviderId: '',
+          segmentHarnessKind: 'HARNESS_KIND_UNSPECIFIED',
           blocks: [{ block: 'text', text: { text: '第一轮问题' } }],
         },
         {
@@ -874,6 +918,9 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
           turnId: 'turn-1',
           role: 'MESSAGE_ROLE_ASSISTANT',
           createdUnixMs: '1700000002000',
+          segmentId: '0',
+          segmentProviderId: '',
+          segmentHarnessKind: 'HARNESS_KIND_UNSPECIFIED',
           blocks: [{ block: 'text', text: { text: '第一轮回答' } }],
         },
         {
@@ -884,6 +931,9 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
           turnId: 'turn-2',
           role: 'MESSAGE_ROLE_USER',
           createdUnixMs: '1700000005000',
+          segmentId: '0',
+          segmentProviderId: '',
+          segmentHarnessKind: 'HARNESS_KIND_UNSPECIFIED',
           blocks: [{ block: 'text', text: { text: '第二轮问题' } }],
         },
       ],

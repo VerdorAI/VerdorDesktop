@@ -8,6 +8,8 @@ import type { ExternalSubagentSnapshot as _verdor_core_v1_ExternalSubagentSnapsh
 import type { SlashCommandInfo as _verdor_core_v1_SlashCommandInfo, SlashCommandInfo__Output as _verdor_core_v1_SlashCommandInfo__Output } from '../../../verdor/core/v1/SlashCommandInfo';
 import type { SessionRecap as _verdor_core_v1_SessionRecap, SessionRecap__Output as _verdor_core_v1_SessionRecap__Output } from '../../../verdor/core/v1/SessionRecap';
 import type { QueueUpdatedEvent as _verdor_core_v1_QueueUpdatedEvent, QueueUpdatedEvent__Output as _verdor_core_v1_QueueUpdatedEvent__Output } from '../../../verdor/core/v1/QueueUpdatedEvent';
+import type { ContinuationMarker as _verdor_core_v1_ContinuationMarker, ContinuationMarker__Output as _verdor_core_v1_ContinuationMarker__Output } from '../../../verdor/core/v1/ContinuationMarker';
+import type { ContinuationOperation as _verdor_core_v1_ContinuationOperation, ContinuationOperation__Output as _verdor_core_v1_ContinuationOperation__Output } from '../../../verdor/core/v1/ContinuationOperation';
 import type { Long } from '@grpc/proto-loader';
 
 export interface GetSessionSnapshotResponse {
@@ -22,6 +24,8 @@ export interface GetSessionSnapshotResponse {
   'availableCommands'?: (_verdor_core_v1_SlashCommandInfo)[];
   'recap'?: (_verdor_core_v1_SessionRecap | null);
   'deliveryQueue'?: (_verdor_core_v1_QueueUpdatedEvent | null);
+  'continuationMarkers'?: (_verdor_core_v1_ContinuationMarker)[];
+  'activeContinuation'?: (_verdor_core_v1_ContinuationOperation | null);
 }
 
 export interface GetSessionSnapshotResponse__Output {
@@ -36,4 +40,6 @@ export interface GetSessionSnapshotResponse__Output {
   'availableCommands': (_verdor_core_v1_SlashCommandInfo__Output)[];
   'recap': (_verdor_core_v1_SessionRecap__Output | null);
   'deliveryQueue': (_verdor_core_v1_QueueUpdatedEvent__Output | null);
+  'continuationMarkers': (_verdor_core_v1_ContinuationMarker__Output)[];
+  'activeContinuation': (_verdor_core_v1_ContinuationOperation__Output | null);
 }

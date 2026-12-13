@@ -100,6 +100,10 @@ function makeParentSession(overrides: Partial<SessionSummary__Output> = {}): Ses
     controlMode: 'SESSION_CONTROL_MODE_UNSPECIFIED',
     spawnedBySessionId: '',
     controlUpdatedUnixMs: '0',
+    activeSegmentId: '0',
+    segmentCount: 0,
+    pendingContinuationId: '',
+    continuationState: 'CONTINUATION_PHASE_UNSPECIFIED',
     ...overrides,
   };
 }
@@ -303,6 +307,8 @@ describe('ACP SubAgent 分类、状态归约、时间线与实况看板协同', 
         },
       ],
       availableCommands: [],
+      continuationMarkers: [],
+      activeContinuation: null,
     };
     const hydrated = hydrateSessionSnapshot(snapRes);
     expect(hydrated.externalSubagents).toHaveLength(1);
@@ -1056,6 +1062,9 @@ describe('ACP SubAgent 分类、状态归约、时间线与实况看板协同', 
           role: 'MESSAGE_ROLE_USER',
           seq: '1',
           createdUnixMs: '1765000010000',
+          segmentId: '0',
+          segmentProviderId: '',
+          segmentHarnessKind: 'HARNESS_KIND_UNSPECIFIED',
           blocks: [{ block: 'text', text: { text: '请派发子代理检查存储层' } }],
         },
         {
@@ -1066,6 +1075,9 @@ describe('ACP SubAgent 分类、状态归约、时间线与实况看板协同', 
           role: 'MESSAGE_ROLE_ASSISTANT',
           seq: '20',
           createdUnixMs: '1765000020000',
+          segmentId: '0',
+          segmentProviderId: '',
+          segmentHarnessKind: 'HARNESS_KIND_UNSPECIFIED',
           blocks: [
             {
               block: 'toolUse',
@@ -1177,6 +1189,8 @@ describe('ACP SubAgent 分类、状态归约、时间线与实况看板协同', 
         },
       ],
       availableCommands: [],
+      continuationMarkers: [],
+      activeContinuation: null,
     };
 
     const hydrated = hydrateSessionSnapshot(snapRes);

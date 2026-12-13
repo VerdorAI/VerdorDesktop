@@ -23,11 +23,12 @@ import {
   mergeExternalSubagentSnapshots,
 } from './reducer-subagents';
 import { storedMessagesToTurns } from './stored-messages';
-import type {
-  RepoContext,
-  SessionViewState,
-  TimelineItem,
-  TimelineTurn,
+import {
+  mergeContinuationMarkers,
+  normalizeContinuationOperation,
+  type RepoContext,
+  type SessionViewState,
+  type TimelineTurn,
 } from './types';
 
 // ==============================
@@ -190,6 +191,15 @@ export function hydrateSessionSnapshot(
       ? snapshot.oldestMessageSeq
       : fallbackOldestSeq;
 
+  const rawSnapshot = snapshot as unknown as Record<string, unknown>;
+  const initialMarkers = mergeContinuationMarkers(
+    [],
+    (snapshot.continuationMarkers ?? rawSnapshot.continuation_markers) as readonly unknown[] | undefined,
+  );
+  const initialActiveContinuation = normalizeContinuationOperation(
+    snapshot.activeContinuation ?? rawSnapshot.active_continuation,
+  );
+
   let state: SessionViewState = {
     session: snapshot.session ?? null,
     latestSeq: snapshot.latestSeq || snapshot.session?.latestSeq || '0',
@@ -215,6 +225,8 @@ export function hydrateSessionSnapshot(
     hasMoreMessages: Boolean(snapshot.hasMoreMessages),
     oldestMessageSeq,
     externalSubagents: mergeExternalSubagentSnapshots([], snapshot.externalSubagents, Date.now()),
+    continuationMarkers: initialMarkers,
+    activeContinuation: initialActiveContinuation,
   };
 
   // 若存在 recentEvents，按 BigInt seq 升序排序后幂等重放，还原尚未固化到 assistant 消息中的活跃轮工具与流式进度。
@@ -251,6 +263,8 @@ export function hydrateSessionSnapshot(
                 (!frame.systemNotice?.code && completedSubSessionId(frame.systemNotice?.message ?? '')))) ||
             frame.event === 'usageUpdated' ||
             frame.event === 'configOptionsUpdated' ||
+            frame.event === 'continuationUpdated' ||
+            frame.event === 'continuationCommitted' ||
             isExternalSubagentFrame(frame)
           ) {
             state = applySessionFrame(state, frame, true);
@@ -384,10 +398,16 @@ export function prependOlderSessionMessages(
   const nextHasMore = Boolean(page.hasMore);
   const nextOldestSeq =
     page.oldestSeq && page.oldestSeq !== '0' ? page.oldestSeq : prevView.oldestMessageSeq;
+  const rawPage = page as unknown as Record<string, unknown>;
+  const mergedMarkers = mergeContinuationMarkers(
+    prevView.continuationMarkers,
+    (page.continuationMarkers ?? rawPage.continuation_markers) as readonly unknown[] | undefined,
+  );
 
   if (incoming.length === 0) {
     return {
       ...prevView,
+      continuationMarkers: mergedMarkers,
       hasMoreMessages: nextHasMore,
       oldestMessageSeq: nextOldestSeq,
     };
@@ -416,6 +436,9 @@ export function prependOlderSessionMessages(
       nextActiveTurn = {
         ...nextActiveTurn,
         requestedModel: nextActiveTurn.requestedModel ?? older.requestedModel,
+        segmentId: nextActiveTurn.segmentId ?? older.segmentId,
+        segmentProviderId: nextActiveTurn.segmentProviderId ?? older.segmentProviderId,
+        segmentHarnessKind: nextActiveTurn.segmentHarnessKind ?? older.segmentHarnessKind,
         items: mergedItems,
         startedUnixMs: Math.min(older.startedUnixMs, nextActiveTurn.startedUnixMs),
       };
@@ -434,6 +457,9 @@ export function prependOlderSessionMessages(
         nextCommitted[existingIdx] = {
           ...target,
           requestedModel: target.requestedModel ?? older.requestedModel,
+          segmentId: target.segmentId ?? older.segmentId,
+          segmentProviderId: target.segmentProviderId ?? older.segmentProviderId,
+          segmentHarnessKind: target.segmentHarnessKind ?? older.segmentHarnessKind,
           items: mergedItems,
           startedUnixMs: Math.min(older.startedUnixMs, target.startedUnixMs),
         };
@@ -451,6 +477,7 @@ export function prependOlderSessionMessages(
     committedTurns: finalCommitted,
     activeTurn: nextActiveTurn,
     items: flattenTurns(finalCommitted, nextActiveTurn),
+    continuationMarkers: mergedMarkers,
     hasMoreMessages: nextHasMore,
     oldestMessageSeq: nextOldestSeq,
   };

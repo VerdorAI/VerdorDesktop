@@ -2,13 +2,20 @@ import crypto from 'node:crypto';
 import { ipcMain } from 'electron';
 import { IPC_EVENTS, IPC_INVOKE } from '../../shared/contracts/channels';
 import type {
+  CancelContinuationInput,
+  CommitContinuationInput,
+  ContinuationSummaryStreamEnvelope,
   CreateSessionInput,
   CreateSessionStreamEnvelope,
   ForkSessionInput,
+  GenerateContinuationSummaryInput,
+  GetContinuationInput,
   GetTurnCheckpointDiffInput,
   ArchiveRequest,
   ListSessionsInput,
   ListTurnCheckpointsInput,
+  PrepareContinuationInput,
+  ReadContinuationPreviewInput,
   RedoSessionInput,
   RollbackSessionInput,
   SendSessionCommandInput,
@@ -36,6 +43,7 @@ import type { ConnectionManager } from '../connection-manager';
 export function registerSessionIpc(manager: ConnectionManager): string[] {
   const bridge = manager.getBridge();
   const activeBootstrapStreams = new Map<string, () => void>();
+  const activeContinuationSummaryStreams = new Map<string, () => void>();
 
   ipcMain.handle(IPC_INVOKE.sessionCreate, (_evt, req: CreateSessionInput) =>
     bridge.createSession(req),
@@ -165,6 +173,76 @@ export function registerSessionIpc(manager: ConnectionManager): string[] {
   ipcMain.handle(IPC_INVOKE.sessionGetTurnCheckpointDiff, (_evt, req: GetTurnCheckpointDiffInput) =>
     bridge.getTurnCheckpointDiff(req),
   );
+  ipcMain.handle(IPC_INVOKE.sessionPrepareContinuation, (_evt, req: PrepareContinuationInput) =>
+    bridge.prepareContinuation(req),
+  );
+  ipcMain.handle(
+    IPC_INVOKE.sessionReadContinuationPreview,
+    (_evt, req: ReadContinuationPreviewInput) => bridge.readContinuationPreview(req),
+  );
+  ipcMain.handle(
+    IPC_INVOKE.sessionGenerateContinuationSummaryStart,
+    (evt, req: GenerateContinuationSummaryInput, clientRequestId?: string) => {
+      const requestId = clientRequestId?.trim() || crypto.randomUUID();
+      const prevCancel = activeContinuationSummaryStreams.get(requestId);
+      if (prevCancel) {
+        activeContinuationSummaryStreams.delete(requestId);
+        prevCancel();
+      }
+
+      const sender = evt.sender;
+      let handle: { cancel: () => void } | null = null;
+      const cleanup = () => {
+        activeContinuationSummaryStreams.delete(requestId);
+        sender.off('destroyed', onSenderDestroyed);
+      };
+      const onSenderDestroyed = () => {
+        cleanup();
+        handle?.cancel();
+      };
+
+      handle = bridge.generateContinuationSummaryStream(req, (partial) => {
+        const envelope: ContinuationSummaryStreamEnvelope = {
+          requestId,
+          ...partial,
+        };
+        if (partial.done) {
+          cleanup();
+        }
+        if (!sender.isDestroyed()) {
+          sender.send(IPC_EVENTS.sessionContinuationSummaryFrame, envelope);
+        }
+      });
+
+      sender.once('destroyed', onSenderDestroyed);
+      activeContinuationSummaryStreams.set(requestId, () => {
+        cleanup();
+        handle?.cancel();
+      });
+      return { requestId };
+    },
+  );
+  ipcMain.handle(
+    IPC_INVOKE.sessionGenerateContinuationSummaryCancel,
+    (_evt, requestId: string) => {
+      const id = requestId?.trim();
+      if (!id) return;
+      const cancel = activeContinuationSummaryStreams.get(id);
+      if (cancel) {
+        activeContinuationSummaryStreams.delete(id);
+        cancel();
+      }
+    },
+  );
+  ipcMain.handle(IPC_INVOKE.sessionCommitContinuation, (_evt, req: CommitContinuationInput) =>
+    bridge.commitContinuation(req),
+  );
+  ipcMain.handle(IPC_INVOKE.sessionGetContinuation, (_evt, req: GetContinuationInput) =>
+    bridge.getContinuation(req),
+  );
+  ipcMain.handle(IPC_INVOKE.sessionCancelContinuation, (_evt, req: CancelContinuationInput) =>
+    bridge.cancelContinuation(req),
+  );
 
   return [
     IPC_INVOKE.sessionCreate,
@@ -178,6 +256,7 @@ export function registerSessionIpc(manager: ConnectionManager): string[] {
     IPC_INVOKE.sessionReclaimWorktree,
     IPC_INVOKE.sessionGetSnapshot,
     IPC_INVOKE.sessionClearRecap,
+    IPC_INVOKE.sessionListMessages,
     IPC_INVOKE.sessionDelete,
     IPC_INVOKE.sessionWatch,
     IPC_INVOKE.sessionUnwatch,
@@ -192,5 +271,12 @@ export function registerSessionIpc(manager: ConnectionManager): string[] {
     IPC_INVOKE.sessionRedo,
     IPC_INVOKE.sessionListTurnCheckpoints,
     IPC_INVOKE.sessionGetTurnCheckpointDiff,
+    IPC_INVOKE.sessionPrepareContinuation,
+    IPC_INVOKE.sessionReadContinuationPreview,
+    IPC_INVOKE.sessionGenerateContinuationSummaryStart,
+    IPC_INVOKE.sessionGenerateContinuationSummaryCancel,
+    IPC_INVOKE.sessionCommitContinuation,
+    IPC_INVOKE.sessionGetContinuation,
+    IPC_INVOKE.sessionCancelContinuation,
   ];
 }

@@ -39,6 +39,12 @@ import {
 import { consumeDraft, readDraft, sessionDraftKey, updateDraft, useComposerDraft, welcomeDraftKey } from './composerDraft';
 import { ComposerToolbar } from './ComposerToolbar';
 import {
+  ContinuationConfirmDock,
+  type ContinuationConfirmDockHandle,
+  type ContinuationConfirmDockProps,
+} from './ContinuationConfirmDock';
+import type { ContinuationTargetSelection } from './ModelConfigPopover';
+import {
   markupToPlainPrompt,
   queryPluginMentionItems,
   resolveInlineChipPresentation,
@@ -177,6 +183,28 @@ export interface ComposerBarProps {
   submitting?: boolean;
   /** 停靠于独立浮起输入卡片正上方的扩展槽位（供 Wave 2 挂载审批/问询/授权/本机队列浮卡）。 */
   topDockSlot?: React.ReactNode;
+  /** 是否在对话态模型选择器中开启跨渠道对话接续目标点选（`design/0050`）。 */
+  continuationEnabled?: boolean;
+  /** 对话态在模型选择器中点选其他渠道具体模型时触发。 */
+  onSelectContinuationTarget?: (target: ContinuationTargetSelection) => void;
+  /** 当前已点选但尚未确认的待切换目标标识（用于在选择器保留「当前」/「待切换」标注）。 */
+  pendingContinuationTarget?: {
+    readonly providerId: string;
+    readonly modelValue?: string;
+    readonly modelId?: string;
+  } | null;
+  /** 贴附于 `topDockSlot` 的跨渠道对话接续确认面板属性；非空时拦截所有直接发送入口。 */
+  continuationDockProps?:
+    | (Omit<
+        ContinuationConfirmDockProps,
+        'draftText' | 'hasNewAttachments' | 'onApplyEmptyDraftSuggestion' | 'onRestoreComposerFocus'
+      > & {
+        readonly draftText?: string;
+        readonly hasNewAttachments?: boolean;
+        readonly onApplyEmptyDraftSuggestion?: (suggestion: string) => void;
+        readonly onRestoreComposerFocus?: () => void;
+      })
+    | null;
   /** 紧贴输入卡片顶沿的实时脉搏条槽位（风格 A「静谧裱框」专用）。 */
   workRimSlot?: React.ReactNode;
   /** 可选自定义 `#` 插件实体候选项。 */
@@ -250,6 +278,10 @@ function DraftComposer({
   onAuthRequired,
   submitting: externalSubmitting = false,
   topDockSlot,
+  continuationEnabled = false,
+  onSelectContinuationTarget,
+  pendingContinuationTarget = null,
+  continuationDockProps = null,
   workRimSlot,
   extraPluginMentionItems,
   contextUsage,
@@ -435,6 +467,21 @@ function DraftComposer({
   const [quickPlugins, setQuickPlugins] = React.useState<readonly PluginMentionItem[]>([]);
 
   const editorRef = React.useRef<InlineRichEditorHandle | null>(null);
+  const continuationDockRef = React.useRef<ContinuationConfirmDockHandle | null>(null);
+  const [continuationInterceptHint, setContinuationInterceptHint] = React.useState<string | null>(
+    null,
+  );
+  const hasPendingContinuation = Boolean(continuationDockProps || pendingContinuationTarget);
+  const isContinuationSending =
+    continuationDockProps?.phase === 'sending_preparing' ||
+    continuationDockProps?.phase === 'sending_opening' ||
+    continuationDockProps?.phase === 'sending_dispatching';
+
+  React.useEffect(() => {
+    if (!hasPendingContinuation) {
+      setContinuationInterceptHint(null);
+    }
+  }, [hasPendingContinuation, continuationDockProps?.instanceKey]);
   // 切回后才收到原实例的成功回执时，也同步清除当前实例的 contentEditable。
   React.useLayoutEffect(() => {
     if (!draftMarkup && editorRef.current?.getMarkup()) editorRef.current.clear();
@@ -1265,12 +1312,17 @@ function DraftComposer({
   });
 
   const handleSubmitWithDraftReset = React.useCallback((intent?: 'alternate') => {
+    if (hasPendingContinuation) {
+      setContinuationInterceptHint('请先在上方接续面板确认后再发送。');
+      continuationDockRef.current?.focusPrimaryControl();
+      return;
+    }
     void handleSubmit(intent).then((outcome) => {
       if (outcome === 'sent' && !effectiveSessionId) {
         setDraftSkillNames([]);
       }
     });
-  }, [effectiveSessionId, handleSubmit]);
+  }, [effectiveSessionId, handleSubmit, hasPendingContinuation]);
 
   const handleSelectMention = React.useCallback(
     (candidate: MentionCandidate__Output) => {
@@ -1502,6 +1554,40 @@ function DraftComposer({
         )
       : 0;
 
+  const renderedContinuationDock = continuationDockProps ? (
+    <ContinuationConfirmDock
+      ref={continuationDockRef}
+      {...continuationDockProps}
+      draftText={continuationDockProps.draftText ?? markupToPlainPrompt(draftMarkup)}
+      hasNewAttachments={continuationDockProps.hasNewAttachments ?? externalFiles.length > 0}
+      submitInterceptHint={
+        continuationDockProps.submitInterceptHint ?? continuationInterceptHint
+      }
+      onApplyEmptyDraftSuggestion={(suggestion) => {
+        setContinuationInterceptHint(null);
+        if (continuationDockProps.onApplyEmptyDraftSuggestion) {
+          continuationDockProps.onApplyEmptyDraftSuggestion(suggestion);
+        } else {
+          setDraftWithSync(suggestion);
+          editorRef.current?.focus();
+        }
+      }}
+      onSelectionChange={(nextMode) => {
+        setContinuationInterceptHint(null);
+        continuationDockProps.onSelectionChange?.(nextMode);
+      }}
+      onCancel={(info) => {
+        setContinuationInterceptHint(null);
+        continuationDockProps.onCancel(info);
+        editorRef.current?.focus();
+      }}
+      onRestoreComposerFocus={() => {
+        continuationDockProps.onRestoreComposerFocus?.();
+        editorRef.current?.focus();
+      }}
+    />
+  ) : null;
+
   return (
     <div
       data-slot="composer-bar"
@@ -1520,9 +1606,10 @@ function DraftComposer({
         style={composerMaxWidthStyle}
         className="relative mx-auto w-full space-y-2.5"
       >
-        {topDockSlot ? (
-          <div data-slot="composer-top-dock-slot" className="w-full">
+        {topDockSlot || renderedContinuationDock ? (
+          <div data-slot="composer-top-dock-slot" className="w-full space-y-2">
             {topDockSlot}
+            {renderedContinuationDock}
           </div>
         ) : null}
 
@@ -1671,7 +1758,7 @@ function DraftComposer({
                 syncVersion={syncVersion}
                 mode={resolvedMode}
                 placeholder={computedPlaceholder}
-                disabled={isDisconnected}
+                disabled={isDisconnected || isContinuationSending}
                 autoFocus={autoFocus}
                 onDraftMarkupChange={(next) => {
                   setDraftMarkupOnly(next);
@@ -1726,6 +1813,24 @@ function DraftComposer({
               providers={providerCatalog}
               canSwitchProvider={canSwitchProvider}
               onSelectProvider={handleSelectProvider}
+              continuationEnabled={resolvedMode === 'chat' && continuationEnabled}
+              onSelectContinuationTarget={onSelectContinuationTarget}
+              pendingContinuationTarget={pendingContinuationTarget}
+              onCancelPendingContinuation={
+                continuationDockProps
+                  ? () => {
+                      setContinuationInterceptHint(null);
+                      continuationDockProps.onCancel({
+                        hadGeneratedSummary: Boolean(
+                          continuationDockProps.generatedSummaryText?.trim() ||
+                            continuationDockProps.summaryText?.trim(),
+                        ),
+                      });
+                      editorRef.current?.focus();
+                    }
+                  : undefined
+              }
+              hasPendingContinuation={hasPendingContinuation}
               onForkToWelcome={onForkToWelcome}
               onOpenSettings={onOpenSettings}
               configOptions={activeConfigOptions}

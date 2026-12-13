@@ -18,8 +18,13 @@ import type {
 } from '@shared/contracts/desktop-api';
 import type {
   BackgroundTaskSummary__Output,
+  CancelContinuationInput,
+  CancelContinuationResponse__Output,
   CheckMarketUpdatesInput,
   CheckMarketUpdatesResult,
+  CommitContinuationInput,
+  CommitContinuationResponse__Output,
+  ContinuationSummaryStreamEnvelope,
   DaemonBrowserCookieEntry,
   DaemonBrowserImportCookiesResult,
   CommitWorkspaceChangesInput,
@@ -44,6 +49,9 @@ import type {
   FetchProviderModelsResponse__Output,
   ForkSessionInput,
   ForkSessionResponse__Output,
+  GenerateContinuationSummaryInput,
+  GetContinuationInput,
+  GetContinuationResponse__Output,
   GetProviderUsageDetailInput,
   GetUsageOverviewInput,
   ProviderUsageDetailDto,
@@ -121,9 +129,13 @@ import type {
   NoticeFrame__Output,
   PluginBoardStatusItemDto,
   PluginInfoDto,
+  PrepareContinuationInput,
+  PrepareContinuationResponse__Output,
   PreviewLinkInput,
   PreviewLinkResult,
   ProviderPreset__Output,
+  ReadContinuationPreviewInput,
+  ReadContinuationPreviewResponse__Output,
   ReadPluginAssetInput,
   ReadPluginAssetResult,
   ReadExternalFileInput,
@@ -820,6 +832,56 @@ export class WebConnectAdapter implements VerdorClient {
     return serviceRpc.getTurnCheckpointDiffViaConnect(this.getEndpointConfig(), req);
   }
 
+  /** 准备跨渠道对话接续预览、接收方披露与双侧预算评估。 */
+  prepareContinuation(
+    req: PrepareContinuationInput,
+  ): Promise<PrepareContinuationResponse__Output> {
+    return serviceRpc.prepareContinuationViaConnect(this.getEndpointConfig(), req);
+  }
+
+  /** 分页读取跨渠道对话接续净化后历史预览正文。 */
+  readContinuationPreview(
+    req: ReadContinuationPreviewInput,
+  ): Promise<ReadContinuationPreviewResponse__Output> {
+    return serviceRpc.readContinuationPreviewViaConnect(this.getEndpointConfig(), req);
+  }
+
+  /** 发起远端跨渠道对话接续流式摘要生成请求。 */
+  async generateContinuationSummaryStart(
+    req: GenerateContinuationSummaryInput,
+    requestId?: string,
+  ): Promise<{ requestId: string }> {
+    return this.streamHub.startGenerateContinuationSummaryStream(
+      req,
+      this.getEndpointConfig(),
+      requestId,
+    );
+  }
+
+  /** 中止指定 `requestId` 对应的远端流式摘要生成请求。 */
+  async generateContinuationSummaryCancel(requestId: string): Promise<void> {
+    this.streamHub.cancelGenerateContinuationSummaryStream(requestId);
+  }
+
+  /** 最终显式确认后提交跨渠道对话接续。 */
+  commitContinuation(
+    req: CommitContinuationInput,
+  ): Promise<CommitContinuationResponse__Output> {
+    return serviceRpc.commitContinuationViaConnect(this.getEndpointConfig(), req);
+  }
+
+  /** 查询指定跨渠道接续操作实时状态。 */
+  getContinuation(req: GetContinuationInput): Promise<GetContinuationResponse__Output> {
+    return serviceRpc.getContinuationViaConnect(this.getEndpointConfig(), req);
+  }
+
+  /** 取消未提交接续预览或由用户显式结束核对态释放发送权。 */
+  cancelContinuation(
+    req: CancelContinuationInput,
+  ): Promise<CancelContinuationResponse__Output> {
+    return serviceRpc.cancelContinuationViaConnect(this.getEndpointConfig(), req);
+  }
+
   /** 在远端工作区创建交互式 PTY 终端后台任务。 */
   createUserTerminal(req: { workspaceRoot: string; shell?: string; cols: number; rows: number; title?: string }): Promise<BackgroundTaskSummary__Output> {
     return serviceRpc.createUserTerminalViaConnect(this.getEndpointConfig(), req);
@@ -1215,6 +1277,11 @@ export class WebConnectAdapter implements VerdorClient {
   /** 订阅流式冷启动建会事件帧，返回幂等注销函数。 */
   onSessionBootstrapFrame(cb: (envelope: CreateSessionStreamEnvelope) => void): () => void {
     return this.streamHub.onSessionBootstrapFrame(cb);
+  }
+
+  /** 订阅跨渠道对话接续流式摘要进度与最终草案帧，返回幂等注销函数。 */
+  onContinuationSummaryFrame(cb: (envelope: ContinuationSummaryStreamEnvelope) => void): () => void {
+    return this.streamHub.onContinuationSummaryFrame(cb);
   }
 
   /** 订阅会话断流补齐后的全量快照刷新通知，返回幂等注销函数。 */

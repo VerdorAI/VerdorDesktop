@@ -775,6 +775,10 @@ describe('Composer V2 (design/0019 · Wave 1C)', () => {
             controlMode: 'SESSION_CONTROL_MODE_USER_STANDARD',
             spawnedBySessionId: '',
             controlUpdatedUnixMs: '0',
+            activeSegmentId: '0',
+            segmentCount: 0,
+            pendingContinuationId: '',
+            continuationState: 'CONTINUATION_PHASE_UNSPECIFIED',
           },
           turnStatus: 'TURN_STATUS_RUNNING',
           contextWindow: {

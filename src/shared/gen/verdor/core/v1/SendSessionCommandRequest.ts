@@ -12,10 +12,12 @@ import type { CancelSubagentCommand as _verdor_core_v1_CancelSubagentCommand, Ca
 import type { ManageDeliveryCommand as _verdor_core_v1_ManageDeliveryCommand, ManageDeliveryCommand__Output as _verdor_core_v1_ManageDeliveryCommand__Output } from '../../../verdor/core/v1/ManageDeliveryCommand';
 import type { TakeoverSessionCommand as _verdor_core_v1_TakeoverSessionCommand, TakeoverSessionCommand__Output as _verdor_core_v1_TakeoverSessionCommand__Output } from '../../../verdor/core/v1/TakeoverSessionCommand';
 import type { ReleaseSessionControlCommand as _verdor_core_v1_ReleaseSessionControlCommand, ReleaseSessionControlCommand__Output as _verdor_core_v1_ReleaseSessionControlCommand__Output } from '../../../verdor/core/v1/ReleaseSessionControlCommand';
+import type { Long } from '@grpc/proto-loader';
 
 export interface SendSessionCommandRequest {
   'sessionId'?: (string);
   'clientCmdId'?: (string);
+  'expectedSegmentId'?: (number | string | Long);
   'submitTurn'?: (_verdor_core_v1_SubmitTurnCommand | null);
   'steer'?: (_verdor_core_v1_SteerCommand | null);
   'followUp'?: (_verdor_core_v1_FollowUpCommand | null);
@@ -34,6 +36,7 @@ export interface SendSessionCommandRequest {
 export interface SendSessionCommandRequest__Output {
   'sessionId': (string);
   'clientCmdId': (string);
+  'expectedSegmentId': (string);
   'submitTurn'?: (_verdor_core_v1_SubmitTurnCommand__Output | null);
   'steer'?: (_verdor_core_v1_SteerCommand__Output | null);
   'followUp'?: (_verdor_core_v1_FollowUpCommand__Output | null);

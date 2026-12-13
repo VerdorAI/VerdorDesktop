@@ -30,10 +30,15 @@ import {
   normalizeUsageOverview,
   normalizeWarmupHarnessResponse,
   type BackgroundTaskSummary__Output,
+  type CancelContinuationInput,
+  type CancelContinuationResponse__Output,
   type CheckHarnessCatalogUpdatesInput,
   type CheckHarnessCatalogUpdatesResponse__Output,
   type CheckMarketUpdatesInput,
   type CheckMarketUpdatesResult,
+  type CommitContinuationInput,
+  type CommitContinuationResponse__Output,
+  type ContinuationSummaryStreamEnvelope,
   type CustomAcpProviderSummary__Output,
   type DaemonBrowserCookieEntry,
   type DaemonBrowserImportCookiesResult,
@@ -72,10 +77,17 @@ import {
   FetchProviderModelsResponse__Output,
   ForkSessionInput,
   ForkSessionResponse__Output,
+  GenerateContinuationSummaryInput,
+  GetContinuationInput,
+  GetContinuationResponse__Output,
   GetTurnCheckpointDiffInput,
   GetTurnCheckpointDiffResponse__Output,
   ListTurnCheckpointsInput,
   ListTurnCheckpointsResponse__Output,
+  PrepareContinuationInput,
+  PrepareContinuationResponse__Output,
+  ReadContinuationPreviewInput,
+  ReadContinuationPreviewResponse__Output,
   RedoSessionInput,
   RedoSessionResponse__Output,
   RollbackSessionInput,
@@ -216,6 +228,9 @@ export class ElectronIpcAdapter implements VerdorClient {
   >();
   private readonly fallbackAuthListeners = new Set<
     (envelope: StartHarnessAuthStreamEnvelope) => void
+  >();
+  private readonly fallbackContinuationSummaryListeners = new Set<
+    (envelope: ContinuationSummaryStreamEnvelope) => void
   >();
   private readonly cancelledFallbackRequests = new Set<string>();
 
@@ -506,7 +521,12 @@ export class ElectronIpcAdapter implements VerdorClient {
     if (typeof this.bridge.listSessionMessages === 'function') {
       return this.bridge.listSessionMessages(sessionId, beforeSeq, limit);
     }
-    return Promise.resolve({ messages: [], hasMore: false, oldestSeq: '0' });
+    return Promise.resolve({
+      messages: [],
+      hasMore: false,
+      oldestSeq: '0',
+      continuationMarkers: [],
+    });
   }
 
   /** 删除指定会话并按需清理关联 Git Worktree 与后台任务。 */
@@ -617,6 +637,88 @@ export class ElectronIpcAdapter implements VerdorClient {
       return this.bridge.getTurnCheckpointDiff(req);
     }
     return Promise.reject(new Error('当前连接暂不支持查看检查点变更对比'));
+  }
+
+  /** 本机准备跨渠道对话接续预览、接收方披露与双侧预算评估。 */
+  prepareContinuation(
+    req: PrepareContinuationInput,
+  ): Promise<PrepareContinuationResponse__Output> {
+    if (typeof this.bridge.prepareContinuation === 'function') {
+      return this.bridge.prepareContinuation(req);
+    }
+    return Promise.reject(new Error('UNIMPLEMENTED: SessionService.PrepareContinuation'));
+  }
+
+  /** 按游标分页读取跨渠道对话接续净化后历史预览正文。 */
+  readContinuationPreview(
+    req: ReadContinuationPreviewInput,
+  ): Promise<ReadContinuationPreviewResponse__Output> {
+    if (typeof this.bridge.readContinuationPreview === 'function') {
+      return this.bridge.readContinuationPreview(req);
+    }
+    return Promise.reject(new Error('UNIMPLEMENTED: SessionService.ReadContinuationPreview'));
+  }
+
+  /** 发起跨渠道对话接续流式摘要生成；旧版 Preload 缺口时推送 `UNIMPLEMENTED` 降级信号。 */
+  async generateContinuationSummaryStart(
+    req: GenerateContinuationSummaryInput,
+    requestId?: string,
+  ): Promise<{ requestId: string }> {
+    if (typeof this.bridge.generateContinuationSummaryStart === 'function') {
+      return this.bridge.generateContinuationSummaryStart(req, requestId);
+    }
+    const id =
+      requestId?.trim() ||
+      `fallback-cont-summary-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    queueMicrotask(() => {
+      if (this.cancelledFallbackRequests.delete(id)) return;
+      for (const listener of this.fallbackContinuationSummaryListeners) {
+        listener({
+          requestId: id,
+          done: true,
+          errorCode: 'UNIMPLEMENTED',
+          error: 'UNIMPLEMENTED: SessionService.GenerateContinuationSummary',
+        });
+      }
+    });
+    return { requestId: id };
+  }
+
+  /** 主动中止指定 `requestId` 对应的接续摘要生成流。 */
+  async generateContinuationSummaryCancel(requestId: string): Promise<void> {
+    if (typeof this.bridge.generateContinuationSummaryCancel === 'function') {
+      await this.bridge.generateContinuationSummaryCancel(requestId);
+      return;
+    }
+    this.cancelledFallbackRequests.add(requestId);
+  }
+
+  /** 最终显式确认后提交跨渠道对话接续。 */
+  commitContinuation(
+    req: CommitContinuationInput,
+  ): Promise<CommitContinuationResponse__Output> {
+    if (typeof this.bridge.commitContinuation === 'function') {
+      return this.bridge.commitContinuation(req);
+    }
+    return Promise.reject(new Error('UNIMPLEMENTED: SessionService.CommitContinuation'));
+  }
+
+  /** 查询指定跨渠道接续操作实时状态。 */
+  getContinuation(req: GetContinuationInput): Promise<GetContinuationResponse__Output> {
+    if (typeof this.bridge.getContinuation === 'function') {
+      return this.bridge.getContinuation(req);
+    }
+    return Promise.reject(new Error('UNIMPLEMENTED: SessionService.GetContinuation'));
+  }
+
+  /** 取消未提交接续预览或由用户显式结束核对态释放发送权。 */
+  cancelContinuation(
+    req: CancelContinuationInput,
+  ): Promise<CancelContinuationResponse__Output> {
+    if (typeof this.bridge.cancelContinuation === 'function') {
+      return this.bridge.cancelContinuation(req);
+    }
+    return Promise.reject(new Error('UNIMPLEMENTED: SessionService.CancelContinuation'));
   }
 
   /** 在指定工作区下创建交互式 PTY 用户终端任务。 */
@@ -1260,6 +1362,17 @@ export class ElectronIpcAdapter implements VerdorClient {
     this.fallbackBootstrapListeners.add(cb);
     return () => {
       this.fallbackBootstrapListeners.delete(cb);
+    };
+  }
+
+  /** 订阅跨渠道对话接续流式摘要进度与最终草案帧，返回幂等注销函数。 */
+  onContinuationSummaryFrame(cb: (envelope: ContinuationSummaryStreamEnvelope) => void): () => void {
+    if (typeof this.bridge.onContinuationSummaryFrame === 'function') {
+      return this.bridge.onContinuationSummaryFrame(cb);
+    }
+    this.fallbackContinuationSummaryListeners.add(cb);
+    return () => {
+      this.fallbackContinuationSummaryListeners.delete(cb);
     };
   }
 

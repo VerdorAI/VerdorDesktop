@@ -3,11 +3,16 @@ import type {
   AttachProjectMountInput,
   AttachProjectMountResult,
   BackgroundTaskSummary__Output,
+  CancelContinuationInput,
+  CancelContinuationResponse__Output,
   CheckDaemonUpdateResponse__Output,
   CheckHarnessCatalogUpdatesInput,
   CheckHarnessCatalogUpdatesResponse__Output,
   CheckMarketUpdatesInput,
   CheckMarketUpdatesResult,
+  CommitContinuationInput,
+  CommitContinuationResponse__Output,
+  ContinuationSummaryStreamEnvelope,
   ControlBackgroundResponse__Output,
   CreateProjectInput,
   CreateSessionInput,
@@ -31,7 +36,10 @@ import type {
   FetchProviderModelsResponse__Output,
   ForkSessionInput,
   ForkSessionResponse__Output,
+  GenerateContinuationSummaryInput,
   GetConfigSummaryResponse__Output,
+  GetContinuationInput,
+  GetContinuationResponse__Output,
   GetDiagnosticsResponse__Output,
   GetGitStatusResponse__Output,
   GetIdentityResponse__Output,
@@ -88,11 +96,15 @@ import type {
   NoticeFrame__Output,
   PluginBoardStatusItemDto,
   PluginInfoDto,
+  PrepareContinuationInput,
+  PrepareContinuationResponse__Output,
   PreviewLinkInput,
   PreviewLinkResult,
   ProjectSummary__Output,
   ProviderPreset__Output,
   ProviderUsageDetailDto,
+  ReadContinuationPreviewInput,
+  ReadContinuationPreviewResponse__Output,
   ReadPluginAssetInput,
   ReadPluginAssetResult,
   ReadSkillContentInput,
@@ -722,6 +734,55 @@ export class VerdorRpcFacade extends EventEmitter {
     nodeId?: string,
   ): Promise<GetTurnCheckpointDiffResponse__Output> {
     return this.sessionService.getTurnCheckpointDiff(req, nodeId);
+  }
+
+  /** 准备跨渠道对话接续预览与预算评估，详见 {@link SessionRpcService.prepareContinuation}。 */
+  public prepareContinuation(
+    req: PrepareContinuationInput,
+    nodeId?: string,
+  ): Promise<PrepareContinuationResponse__Output> {
+    return this.sessionService.prepareContinuation(req, nodeId);
+  }
+
+  /** 分页读取跨渠道对话接续净化预览正文，详见 {@link SessionRpcService.readContinuationPreview}。 */
+  public readContinuationPreview(
+    req: ReadContinuationPreviewInput,
+    nodeId?: string,
+  ): Promise<ReadContinuationPreviewResponse__Output> {
+    return this.sessionService.readContinuationPreview(req, nodeId);
+  }
+
+  /** 发起跨渠道对话接续流式摘要生成，详见 {@link SessionRpcService.generateContinuationSummaryStream}。 */
+  public generateContinuationSummaryStream(
+    req: GenerateContinuationSummaryInput,
+    onEnvelope: (envelope: Omit<ContinuationSummaryStreamEnvelope, 'requestId'>) => void,
+    nodeId?: string,
+  ): { cancel: () => void } {
+    return this.sessionService.generateContinuationSummaryStream(req, onEnvelope, nodeId);
+  }
+
+  /** 最终确认提交跨渠道对话接续，详见 {@link SessionRpcService.commitContinuation}。 */
+  public commitContinuation(
+    req: CommitContinuationInput,
+    nodeId?: string,
+  ): Promise<CommitContinuationResponse__Output> {
+    return this.sessionService.commitContinuation(req, nodeId);
+  }
+
+  /** 查询指定跨渠道接续操作实时状态，详见 {@link SessionRpcService.getContinuation}。 */
+  public getContinuation(
+    req: GetContinuationInput,
+    nodeId?: string,
+  ): Promise<GetContinuationResponse__Output> {
+    return this.sessionService.getContinuation(req, nodeId);
+  }
+
+  /** 取消未提交接续预览或结束核对态，详见 {@link SessionRpcService.cancelContinuation}。 */
+  public cancelContinuation(
+    req: CancelContinuationInput,
+    nodeId?: string,
+  ): Promise<CancelContinuationResponse__Output> {
+    return this.sessionService.cancelContinuation(req, nodeId);
   }
 
   /** 创建用户交互式 PTY 终端任务，详见 {@link BackgroundRpcService.createUserTerminal}。 */

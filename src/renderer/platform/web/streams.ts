@@ -12,6 +12,9 @@
 import { encodeEnvelope, transformSplitEnvelope } from '@connectrpc/connect/protocol';
 import { endStreamFlag } from '@connectrpc/connect/protocol-connect';
 import {
+  normalizeContinuationMarkerProto,
+  normalizeContinuationOperationProto,
+  normalizeContinuationSummaryFrame,
   normalizeCreateSessionStreamFrame,
   normalizeExternalSubagentSnapshot,
   normalizeDeliveryQueue,
@@ -20,11 +23,14 @@ import {
   normalizeInstallHarnessResponse,
   normalizePendingApproval,
   normalizeSessionConfigOptions,
+  normalizeSessionSummary,
   normalizeSlashCommands,
   normalizeStartHarnessAuthResponse,
   type ConnectionState,
+  type ContinuationSummaryStreamEnvelope,
   type CreateSessionInput,
   type CreateSessionStreamEnvelope,
+  type GenerateContinuationSummaryInput,
   type InstallHarnessInput,
   type InstallHarnessStreamEnvelope,
   type NoticeFrame__Output,
@@ -68,6 +74,9 @@ export class WebStreamHub {
   private readonly harnessAuthFrameListeners = new Set<
     (envelope: StartHarnessAuthStreamEnvelope) => void
   >();
+  private readonly continuationSummaryFrameListeners = new Set<
+    (envelope: ContinuationSummaryStreamEnvelope) => void
+  >();
   private readonly snapshotRefreshListeners = new Set<
     (payload: SessionSnapshotRefreshEvent) => void
   >();
@@ -80,6 +89,7 @@ export class WebStreamHub {
   private readonly bootstrapStreams = new Map<string, AbortController>();
   private readonly harnessInstallStreams = new Map<string, AbortController>();
   private readonly harnessAuthStreams = new Map<string, AbortController>();
+  private readonly continuationSummaryStreams = new Map<string, AbortController>();
   private readonly backgroundStreams = new Map<string, AbortController>();
   private noticeStream: AbortController | null = null;
   private internalNoticeObserver: ((frame: NoticeFrame__Output) => void) | null = null;
@@ -422,6 +432,70 @@ export class WebStreamHub {
     }
   }
 
+  /** 注册跨渠道对话接续流式摘要监听器并返回幂等注销函数。 */
+  onContinuationSummaryFrame(cb: (envelope: ContinuationSummaryStreamEnvelope) => void): () => void {
+    this.continuationSummaryFrameListeners.add(cb);
+    return () => {
+      this.continuationSummaryFrameListeners.delete(cb);
+    };
+  }
+
+  /** 发起远端 Connect-Web `SessionService/GenerateContinuationSummary` 流式摘要生成。 */
+  startGenerateContinuationSummaryStream(
+    req: GenerateContinuationSummaryInput,
+    endpoint: ConnectEndpointConfig,
+    clientRequestId?: string,
+  ): { requestId: string } {
+    const requestId =
+      clientRequestId?.trim() ||
+      (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID()
+        : `web-cont-summary-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
+    this.cancelGenerateContinuationSummaryStream(requestId);
+
+    const controller = new AbortController();
+    this.continuationSummaryStreams.set(requestId, controller);
+    void this.consumeConnectJsonStream(
+      `${endpoint.baseUrl}/verdor.core.v1.SessionService/GenerateContinuationSummary`,
+      {
+        previewId: req.previewId,
+        summaryRequestId: req.summaryRequestId || requestId,
+        confirmedSummaryRecipientFingerprint: req.confirmedSummaryRecipientFingerprint ?? '',
+      },
+      endpoint,
+      controller.signal,
+      (parsed) => {
+        this.emitContinuationSummaryEnvelope({
+          requestId,
+          frame: normalizeContinuationSummaryFrame(parsed),
+        });
+      },
+      (doneInfo) => {
+        this.emitContinuationSummaryEnvelope({ requestId, ...doneInfo });
+      },
+    ).finally(() => {
+      if (this.continuationSummaryStreams.get(requestId) === controller) {
+        this.continuationSummaryStreams.delete(requestId);
+      }
+    });
+    return { requestId };
+  }
+
+  /** 中止指定 `requestId` 的跨渠道对话接续流式摘要生成请求。 */
+  cancelGenerateContinuationSummaryStream(requestId: string): void {
+    const ctrl = this.continuationSummaryStreams.get(requestId);
+    if (ctrl) {
+      this.continuationSummaryStreams.delete(requestId);
+      ctrl.abort();
+      this.emitContinuationSummaryEnvelope({
+        requestId,
+        done: true,
+        errorCode: 'CANCELLED',
+        error: 'cancelled by client',
+      });
+    }
+  }
+
   /** 注册快照刷新通知监听器并返回幂等注销函数。 */
   onSessionSnapshotRefresh(cb: (payload: SessionSnapshotRefreshEvent) => void): () => void {
     this.snapshotRefreshListeners.add(cb);
@@ -483,6 +557,16 @@ export class WebStreamHub {
       });
     }
     this.harnessAuthStreams.clear();
+    for (const [requestId, ctrl] of this.continuationSummaryStreams.entries()) {
+      ctrl.abort();
+      this.emitContinuationSummaryEnvelope({
+        requestId,
+        done: true,
+        errorCode: 'CANCELLED',
+        error: 'connection closed',
+      });
+    }
+    this.continuationSummaryStreams.clear();
     for (const ctrl of this.backgroundStreams.values()) {
       ctrl.abort();
     }
@@ -524,6 +608,15 @@ export class WebStreamHub {
         error: 'disposed',
       });
     }
+    for (const [requestId, ctrl] of this.continuationSummaryStreams.entries()) {
+      ctrl.abort();
+      this.emitContinuationSummaryEnvelope({
+        requestId,
+        done: true,
+        errorCode: 'CANCELLED',
+        error: 'disposed',
+      });
+    }
     for (const ctrl of this.backgroundStreams.values()) {
       ctrl.abort();
     }
@@ -531,6 +624,7 @@ export class WebStreamHub {
     this.bootstrapStreams.clear();
     this.harnessInstallStreams.clear();
     this.harnessAuthStreams.clear();
+    this.continuationSummaryStreams.clear();
     this.backgroundStreams.clear();
   }
 
@@ -548,6 +642,12 @@ export class WebStreamHub {
 
   private emitHarnessAuthEnvelope(envelope: StartHarnessAuthStreamEnvelope): void {
     for (const listener of this.harnessAuthFrameListeners) {
+      listener(envelope);
+    }
+  }
+
+  private emitContinuationSummaryEnvelope(envelope: ContinuationSummaryStreamEnvelope): void {
+    for (const listener of this.continuationSummaryFrameListeners) {
       listener(envelope);
     }
   }
@@ -1352,6 +1452,8 @@ const SESSION_EVENT_MAPPINGS: ReadonlyArray<
   ['sessionRolledBack', 'session_rolled_back'],
   ['sessionRedone', 'session_redone'],
   ['controlChanged', 'control_changed'],
+  ['continuationUpdated', 'continuation_updated'],
+  ['continuationCommitted', 'continuation_committed'],
 ];
 
 /**
@@ -1491,6 +1593,24 @@ export function normalizeSessionServerFrame(
           currentMode: cc.currentMode ?? cc.current_mode ?? 'SESSION_CONTROL_MODE_UNSPECIFIED',
           changedByClientId: String(cc.changedByClientId ?? cc.changed_by_client_id ?? ''),
           handbackSummary: String(cc.handbackSummary ?? cc.handback_summary ?? ''),
+        };
+      } else if (camelKey === 'continuationUpdated') {
+        const cu = val as Record<string, unknown>;
+        normalized.continuationUpdated = {
+          operation: normalizeContinuationOperationProto(cu.operation),
+        };
+      } else if (camelKey === 'continuationCommitted') {
+        const cc = val as Record<string, unknown>;
+        const rawUpdatedSession = cc.updatedSession ?? cc.updated_session;
+        normalized.continuationCommitted = {
+          marker:
+            cc.marker && typeof cc.marker === 'object'
+              ? normalizeContinuationMarkerProto(cc.marker)
+              : null,
+          updatedSession:
+            rawUpdatedSession && typeof rawUpdatedSession === 'object'
+              ? normalizeSessionSummary(rawUpdatedSession as Record<string, unknown>)
+              : null,
         };
       } else if (camelKey === 'configOptionsUpdated') {
         const updatedObj = val as Record<string, unknown>;
