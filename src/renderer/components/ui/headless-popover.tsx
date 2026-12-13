@@ -148,7 +148,8 @@ export const PopoverSearchRow: React.FC<PopoverSearchRowProps> = ({
   const searchCapsule = (
     <div
       className={cn(
-        'flex h-8 min-w-0 flex-1 items-center gap-1.5 rounded-md border border-transparent bg-muted/55 px-2.5 tx-fast focus-within:border-primary/40 focus-within:bg-background/80',
+        'flex h-8 min-w-0 items-center gap-1.5 rounded-md border border-transparent bg-muted/55 px-2.5 tx-fast focus-within:border-primary/40 focus-within:bg-background/80',
+        leadingSlot ? 'flex-1' : 'w-full shrink-0',
         !leadingSlot && className,
       )}
     >
@@ -186,7 +187,7 @@ export const PopoverSearchRow: React.FC<PopoverSearchRowProps> = ({
   }
 
   return (
-    <div className={cn('flex items-center gap-1.5', className)}>
+    <div className={cn('flex w-full shrink-0 items-center gap-1.5', className)}>
       {leadingSlot}
       {searchCapsule}
     </div>
