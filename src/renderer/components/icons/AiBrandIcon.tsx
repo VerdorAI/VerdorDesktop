@@ -3,7 +3,7 @@
  *
  * @remarks
  * 实现 `design/0026` 确立的双通道隔离渲染架构：
- * - **Tier 0 幽篁原生**：`bamboo` / `pi` 委托本地原生 React SVG 组件；
+ * - **Tier 0 幽篁原生**：`bamboo` 委托本地原生 React SVG 组件；
  * - **多色标（`*-color.svg`）**：使用 `<img>` 独立 SVG 文档上下文渲染，100% 免疫同屏多实例
  *   `<linearGradient>` / `<mask>` DOM ID 碰撞，且零脚本解析风险；
  * - **单色标（`*.svg`）**：使用 CSS `mask-image` + `background-color: currentColor` 渲染，
@@ -24,7 +24,7 @@ import {
   type ResolvedBrandRenderAsset,
 } from './aiBrandRegistry';
 import { resolveAiBrandId, resolveModelBrandId } from './aiBrandResolver';
-import { BambooHarnessIcon, GenericHarnessIcon, PiHarnessIcon } from './NativeHarnessIcons';
+import { BambooHarnessIcon, GenericHarnessIcon } from './NativeHarnessIcons';
 
 // ==============================
 // 导出组件属性契约
@@ -61,7 +61,7 @@ export interface AiBrandIconProps {
    */
   readonly size?: number;
   /**
-   * 是否套用统一光学方框容器，使无底标与自带圆角底板的原生图标（`Bamboo` / `Pi`）
+   * 是否套用统一光学方框容器，使无底标与自带圆角底板的原生图标（`Bamboo`）
    * 在列表或矩阵表头并排时保持视觉体量一致。
    *
    * @defaultValue false
@@ -305,9 +305,8 @@ const AiBrandIconCore: React.FC<AiBrandIconCoreProps> = ({
 
   const entry = getAiBrandAsset(brandId);
 
-  // Tier 0：幽篁原生组件（Bamboo / Pi）
+  // Tier 0：幽篁原生组件（Bamboo）
   if (entry.tier === 0) {
-    const NativeIcon = brandId === 'bamboo' ? BambooHarnessIcon : PiHarnessIcon;
     return (
       <span
         data-slot="ai-brand-icon"
@@ -315,7 +314,7 @@ const AiBrandIconCore: React.FC<AiBrandIconCoreProps> = ({
         data-render-mode="native"
         className={cn('inline-flex shrink-0 items-center justify-center', className)}
       >
-        <NativeIcon size={size} label={label} />
+        <BambooHarnessIcon size={size} label={label} />
       </span>
     );
   }

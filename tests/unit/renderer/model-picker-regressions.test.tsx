@@ -52,10 +52,11 @@ const effort: SessionConfigOption = {
 
 afterEach(() => vi.unstubAllGlobals());
 
-it('0051: uses the monochrome Pi asset only in the picker and keeps Bamboo native', () => {
+it('0051: uses the monochrome lobe Pi asset across picker and brand badges while keeping Bamboo native', () => {
   const badge = (id: string) => renderToStaticMarkup(<ProviderBrandBadge providerId={id} displayName={id} />);
   expect(decodeURIComponent(badge('pi'))).toMatch(/pi\.svg|<title>Pi<\/title>/);
-  expect(badge('pi')).toContain('bg-current');
+  expect(badge('pi')).toContain('data-render-mode="mask"');
+  expect(badge('pi')).toContain('background-color:currentColor');
   expect(badge('bamboo')).toContain('data-render-mode="native"');
 });
 

@@ -81,7 +81,7 @@ describe('AI 品牌图标解析器（design/0026）', () => {
 });
 
 describe('AiBrandIcon 双通道渲染与业务消费点', () => {
-  it('Tier 0 原生图标保留本地 SVG 渲染（Bamboo / Pi）', () => {
+  it('Tier 0 原生图标保留本地 SVG 渲染（Bamboo），Pi 统一接入 lobe 单色 mask 资产', () => {
     const bambooHtml = renderToStaticMarkup(<AiBrandIcon providerId="bamboo" size={18} />);
     expect(bambooHtml).toContain('data-brand-id="bamboo"');
     expect(bambooHtml).toContain('data-render-mode="native"');
@@ -89,7 +89,15 @@ describe('AiBrandIcon 双通道渲染与业务消费点', () => {
 
     const piHtml = renderToStaticMarkup(<AiBrandIcon providerId="pi" size={18} />);
     expect(piHtml).toContain('data-brand-id="pi"');
-    expect(piHtml).toContain('data-render-mode="native"');
+    expect(piHtml).toContain('data-render-mode="mask"');
+    expect(decodeURIComponent(piHtml)).toMatch(/pi\.svg|<title>Pi<\/title>/);
+
+    const sidebarPiHtml = renderToStaticMarkup(
+      <HarnessBrandIcon kind="HARNESS_KIND_PI" providerId="pi" size={14} variant="color" />,
+    );
+    expect(sidebarPiHtml).toContain('data-brand-id="pi"');
+    expect(sidebarPiHtml).toContain('data-render-mode="mask"');
+    expect(decodeURIComponent(sidebarPiHtml)).toMatch(/pi\.svg|<title>Pi<\/title>/);
   });
 
   it('多色标走 <img> 通道免疫 ID 碰撞，且 Codex 白底多色标附带浅色光学保护环', () => {

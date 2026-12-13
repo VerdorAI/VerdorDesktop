@@ -4,8 +4,8 @@
  * @remarks
  * 本文件是全仓**唯一允许导入 `@lobehub/icons-static-svg`** 的收口模块（受 `spec/0011` 与
  * `scripts/check-ui-sop.mjs` 规则 E 静态门禁强制守护）。严格实行三级资产分层：
- * - **Tier 0（幽篁原生）**：`bamboo`、`pi` 由本地原生 React SVG 组件渲染，不依赖外部资产；
- * - **Tier 1（高频核心集）**：显式白名单静态 `.svg?url` 导入，首帧 `0ms` 零闪烁；
+ * - **Tier 0（幽篁原生）**：`bamboo` 由本地原生 React SVG 组件渲染，不依赖外部资产；
+ * - **Tier 1（高频核心集）**：显式白名单静态 `.svg?url` 导入（含 `pi` 等），首帧 `0ms` 零闪烁；
  * - **Tier 2（长尾精选集）**：显式懒加载函数表 + 模块级结果缓存，零首屏包体开销，严禁全目录通配扫描。
  *
  * @packageDocumentation
@@ -15,7 +15,6 @@
 // Tier 1 高频核心静态 SVG 资源导入（?url）
 // ==============================
 
-export { default as piPickerIconUrl } from '@lobehub/icons-static-svg/icons/pi.svg?url';
 import anthropicMonoUrl from '@lobehub/icons-static-svg/icons/anthropic.svg?url';
 import antigravityColorUrl from '@lobehub/icons-static-svg/icons/antigravity-color.svg?url';
 import antigravityMonoUrl from '@lobehub/icons-static-svg/icons/antigravity.svg?url';
@@ -61,6 +60,7 @@ import openaiMonoUrl from '@lobehub/icons-static-svg/icons/openai.svg?url';
 import opencodeMonoUrl from '@lobehub/icons-static-svg/icons/opencode.svg?url';
 import openrouterColorUrl from '@lobehub/icons-static-svg/icons/openrouter-color.svg?url';
 import openrouterMonoUrl from '@lobehub/icons-static-svg/icons/openrouter.svg?url';
+import piMonoUrl from '@lobehub/icons-static-svg/icons/pi.svg?url';
 import qwenColorUrl from '@lobehub/icons-static-svg/icons/qwen-color.svg?url';
 import qwenMonoUrl from '@lobehub/icons-static-svg/icons/qwen.svg?url';
 import vertexaiColorUrl from '@lobehub/icons-static-svg/icons/vertexai-color.svg?url';
@@ -109,8 +109,8 @@ const FASTAGENT_MONO_URL = toInlineMonoSvgDataUrl(
 export type AiBrandId =
   // Tier 0：幽篁原生保留
   | 'bamboo'
-  | 'pi'
   // Tier 1：高频核心智能体 / 模型家族 / 服务商 / 协议（静态导入）
+  | 'pi'
   | 'claudecode'
   | 'claude'
   | 'anthropic'
@@ -234,9 +234,14 @@ export interface ResolvedBrandRenderAsset {
 export const AI_BRAND_REGISTRY: Readonly<Record<AiBrandId, AiBrandAssetEntry>> = Object.freeze({
   // Tier 0：幽篁原生保留
   bamboo: { id: 'bamboo', displayName: 'Bamboo', tier: 0 },
-  pi: { id: 'pi', displayName: 'Pi', tier: 0 },
 
   // Tier 1：高频核心智能体 / 模型家族 / 服务商 / 协议
+  pi: {
+    id: 'pi',
+    displayName: 'Pi',
+    tier: 1,
+    monoUrl: piMonoUrl,
+  },
   claudecode: {
     id: 'claudecode',
     displayName: 'Claude Code',
