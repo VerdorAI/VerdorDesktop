@@ -288,7 +288,9 @@ export interface SessionStoreState {
     decision: ApprovalDecisionKind,
     options?: { updatedInputJson?: string; reason?: string; selectedValue?: string },
   ) => Promise<SendSessionCommandResponse__Output | null>;
-  /** 清空执行引擎远端待投递排队，同步清理当前视图 `remoteQueue` 并返回被移除的文本条目。 */
+  /** 单项操作必须由当前会话的完整投影授权，不能降级为清空队列。 */
+  resolveDelivery: (sessionId: string, id: string, action: 'acknowledge' | 'withdraw') => Promise<string>;
+  /** 显式清空全部待发消息并返回被移除的文本。 */
   clearRemoteQueue: (
     sessionId?: string,
   ) => Promise<{ steering: string[]; followUp: string[] } | null>;

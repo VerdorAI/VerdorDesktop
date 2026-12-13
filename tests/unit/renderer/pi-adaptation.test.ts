@@ -517,6 +517,7 @@ describe('Pi 1.7.0 full adaptation (Wave 2A)', () => {
 
     let view = createEmptySessionViewState();
     const queueDefaults = {
+      issues: [], issuesComplete: false, steeringIds: [],
       paused: false,
       deliveryId: '',
       deliveryState: '',

@@ -490,6 +490,8 @@ export class SessionRpcService {
         reason: req.resolveApproval.reason ?? '',
         selectedValue: req.resolveApproval.selectedValue ?? '',
       };
+    } else if (req.manageDelivery) {
+      payload.manageDelivery = { ...req.manageDelivery };
     } else if (req.clearQueue) {
       payload.clearQueue = {};
     } else if (req.slashCommand) {

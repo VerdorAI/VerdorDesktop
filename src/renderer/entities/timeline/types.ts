@@ -632,6 +632,9 @@ export interface SessionViewState {
     readonly deliveryId?: string;
     readonly deliveryState?: string;
     readonly reason?: string;
+    readonly issuesComplete?: boolean;
+    readonly issues?: readonly { deliveryId: string; text: string; state: string }[];
+    readonly steeringIds?: readonly string[];
     readonly followUpIds?: readonly string[];
     readonly steering: readonly string[];
     readonly followUp: readonly string[];

@@ -12,14 +12,19 @@ type DeliveryView = Pick<SessionViewState, 'remoteQueue' | 'deliveryDrafts'>;
 
 export function applyDeliveryQueue(prev: DeliveryView, queue: QueueUpdatedEvent__Output): DeliveryView {
   const { deliveryId, deliveryState, reason, followUpIds = [] } = queue;
-  const drafts = new Map(prev.deliveryDrafts);
+  const drafts = new Map<string, DeliveryDraft>(queue.issuesComplete ? undefined : prev.deliveryDrafts);
   const followUp = queue.followUp ?? [];
+  const steering = queue.steering ?? [];
+  queue.steeringIds?.forEach((id, index) => {
+    if (id && steering[index] != null) drafts.set(id, { text: steering[index] });
+  });
   followUpIds.forEach((id, index) => {
     if (id && followUp[index] != null && !drafts.has(id)) drafts.set(id, { text: followUp[index] });
   });
-  if (deliveryId) {
+  if (!queue.issuesComplete && deliveryId) {
     const draft = drafts.get(deliveryId);
-    if (deliveryState === 'cleared' || deliveryState === 'accepted') {
+    if (deliveryState === 'cleared' || deliveryState === 'accepted' ||
+        deliveryState === 'acknowledged' || deliveryState === 'withdrawn') {
       drafts.delete(deliveryId);
     } else if (draft && (deliveryState === 'unknown' || deliveryState === 'rejected')) {
       drafts.set(deliveryId, { ...draft, state: deliveryState, reason });
@@ -27,8 +32,12 @@ export function applyDeliveryQueue(prev: DeliveryView, queue: QueueUpdatedEvent_
       drafts.set(deliveryId, { text: draft.text });
     }
   }
+  for (const { deliveryId: id, text, state } of queue.issues ?? []) {
+    if (!id || (state !== 'unknown' && state !== 'rejected')) continue;
+    drafts.set(id, { text, state, ...(id === deliveryId && reason ? { reason } : {}) });
+  }
   return {
-    remoteQueue: { ...queue, steering: queue.steering ?? [], followUp },
+    remoteQueue: { ...queue, steering, followUp },
     deliveryDrafts: drafts,
   };
 }
@@ -40,11 +49,15 @@ export function commitDeliveries(prev: DeliveryView, ids: readonly string[] = []
   const drafts = new Map(prev.deliveryDrafts);
   for (const id of ids) drafts.delete(id);
   const queue = prev.remoteQueue;
+  const steeringIds = queue.steeringIds ?? [];
   const followUpIds = queue.followUpIds ?? [];
   return {
     deliveryDrafts: drafts,
     remoteQueue: {
       ...queue,
+      issues: queue.issues?.filter((issue) => !committed.has(issue.deliveryId)),
+      steering: queue.steering.filter((_, i) => !committed.has(steeringIds[i])),
+      steeringIds: steeringIds.filter((id) => !committed.has(id)),
       followUp: queue.followUp.filter((_, i) => !committed.has(followUpIds[i])),
       followUpIds: followUpIds.filter((id) => !committed.has(id)),
       ...(queue.deliveryId && committed.has(queue.deliveryId)

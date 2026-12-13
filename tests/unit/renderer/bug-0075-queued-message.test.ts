@@ -26,7 +26,7 @@ it.each([false, true])('BUG 0075 · 插入和排队回执不生成用户行，�
 });
 
 it('已落库的历史回合仍可恢复最新队列快照，清空事件不会产生用户消息', () => {
-  const queueDefaults = { paused: false, deliveryId: '', deliveryState: '', reason: '', followUpIds: [] };
+  const queueDefaults = { issues: [], issuesComplete: false, steeringIds: [], paused: false, deliveryId: '', deliveryState: '', reason: '', followUpIds: [] };
   const hydrate = (clear: boolean) => hydrateSessionSnapshot({
     deliveryQueue: null,
     session: makeSessionSummary({ activeTurnId: '', turnStatus: 'TURN_STATUS_COMPLETED' }),

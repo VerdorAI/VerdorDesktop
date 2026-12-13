@@ -1086,6 +1086,28 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
     });
   },
 
+  resolveDelivery: async (sessionId, id, action) => {
+    const { activeSessionId, view } = get();
+    const queue = view.remoteQueue;
+    const pending = queue.steeringIds?.some((key, i) => key === id && i < queue.steering.length) ||
+      queue.followUpIds?.some((key, i) => key === id && i < queue.followUp.length);
+    const issue = queue.issues?.some((item) => item.deliveryId === id);
+    if (!sessionId || activeSessionId !== sessionId || !id.trim() || !queue.issuesComplete ||
+        !(action === 'acknowledge' ? issue : pending)) {
+      throw new Error('消息状态已变化，请重新核对');
+    }
+    // 独立命令不可回退为清空全部；队列只由服务端事件更新。
+    const res = await getVerdorClient().sendSessionCommand({
+      sessionId, clientCmdId: crypto.randomUUID(),
+      manageDelivery: action === 'acknowledge' ? { acknowledgeDeliveryId: id } : { withdrawDeliveryId: id },
+    });
+    if (res.status !== 'COMMAND_ACK_STATUS_ACCEPTED') throw new Error(res.message || '请重新核对消息状态');
+    if (action === 'acknowledge') return '';
+    const texts = [...res.clearedSteering, ...res.clearedFollowUp];
+    if (texts.length !== 1 || !texts[0]) throw new Error('未取回消息，请核对发送状态');
+    return texts[0];
+  },
+
   clearRemoteQueue: async (targetSessionId) => {
     const sessionId = targetSessionId ?? get().activeSessionId;
     if (!sessionId) return null;
@@ -1101,7 +1123,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
     const followUp = Array.isArray(res.clearedFollowUp) ? [...res.clearedFollowUp] : [];
     set((prev) => {
       if (prev.activeSessionId !== sessionId || prev.view.remoteQueue !== before ||
-          prev.view.capabilities?.daemonFollowUp) return prev;
+          before.issuesComplete || prev.view.capabilities?.daemonFollowUp) return prev;
       return {
         view: {
           ...prev.view,

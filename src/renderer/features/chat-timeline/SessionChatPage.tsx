@@ -33,7 +33,7 @@ import {
 import { cn } from '@/lib/utils';
 import { ChatStageResizeHandles, useChatStageWidth } from '@/app/layout/chatStageWidth';
 import { useWorkbenchCorridor } from '@/app/layout/corridorContext';
-import { sessionDraftKey, updateDraft, useComposerDraft } from '@/features/composer/composerDraft';
+import { readDraft, sessionDraftKey, updateDraft, useComposerDraft } from '@/features/composer/composerDraft';
 import { useConnectionStore } from '@/stores/connection.store';
 import {
   resolveSessionFocusWorkspaceRoot,
@@ -223,6 +223,7 @@ export function SessionChatPage({
     (s.view.capabilities ?? s.view.session?.harnessCapabilities)?.daemonFollowUp === true,
   );
   const daemonFollowUp = useUiStore((s) => s.realtimeDeliveryEnabled) && supportsDaemonFollowUp;
+  const resolveDelivery = useSessionStore((s) => s.resolveDelivery);
   const clearRemoteQueue = useSessionStore((s) => s.clearRemoteQueue);
   const consumeForkDraftPrompt = useSessionStore((s) => s.consumeForkDraftPrompt);
   const redoSessionAction = useSessionStore((s) => s.redoSession);
@@ -456,49 +457,57 @@ export function SessionChatPage({
     [localQueue, composerProps],
   );
 
-  const handleClearRemoteQueue = React.useCallback(async () => {
+  const appendRecovered = (text: string) => {
+    const existing = isControlledDraft ? latestLocalDraftRef.current : readDraft(draftKey).markup;
+    const next = existing ? `${existing}\n\n${text}` : text;
+    latestLocalDraftRef.current = next;
+    if (!isControlledDraft) {
+      setLocalDraftMarkup(next);
+      setLocalSyncVersion((v) => v + 1);
+    }
+    onDraftMarkupChangeRef.current?.(next);
+    pushToast('已追加到输入框，未发送');
+  };
+
+  const handleQueueAction = async (action: 'all' | 'withdraw' | 'acknowledge', id: string) => {
     const targetSessionId = activeSessionIdRef.current;
     if (!targetSessionId || clearingRemoteQueue) return;
     const myGen = ++remoteQueueClearGenRef.current;
     setClearingRemoteQueue(true);
     try {
-      const cleared = await clearRemoteQueue(targetSessionId);
-      if (
-        !mountedRef.current ||
-        activeSessionIdRef.current !== targetSessionId ||
-        remoteQueueClearGenRef.current !== myGen ||
-        !cleared
-      ) {
-        return;
+      let text = '';
+      if (action === 'all') {
+        const cleared = await clearRemoteQueue(targetSessionId);
+        if (!cleared) return;
+        text = [...cleared.steering, ...cleared.followUp].filter(Boolean).join('\n\n');
+      } else {
+        text = await resolveDelivery(targetSessionId, id, action);
       }
-      const combinedCleared = [...cleared.steering, ...cleared.followUp]
-        .filter(Boolean)
-        .join('\n\n');
-      if (combinedCleared) {
-        const existingDraft = latestLocalDraftRef.current;
-        const nextDraft = existingDraft ? `${existingDraft}\n\n${combinedCleared}` : combinedCleared;
-        if (!isControlledDraft) {
-          latestLocalDraftRef.current = nextDraft;
-          setLocalDraftMarkup(nextDraft);
-          setLocalSyncVersion((v) => v + 1);
-        }
-        onDraftMarkupChangeRef.current?.(nextDraft);
-      }
-      pushToast(combinedCleared ? '已将取回的消息追加到输入框' : '没有可取回的消息，请核对投递状态');
+      if (!mountedRef.current || activeSessionIdRef.current !== targetSessionId ||
+          remoteQueueClearGenRef.current !== myGen) return;
+      if (action === 'acknowledge') pushToast('已确认，不会重新发送');
+      else if (text) appendRecovered(text);
+      else pushToast('没有可取回的消息，请核对发送状态');
     } catch (err) {
       if (
         mountedRef.current &&
         activeSessionIdRef.current === targetSessionId &&
         remoteQueueClearGenRef.current === myGen
       ) {
-        pushToast(err instanceof Error ? err.message : '清空队列失败', 'error');
+        pushToast(err instanceof Error ? err.message : '消息操作失败', 'error');
       }
     } finally {
       if (mountedRef.current && remoteQueueClearGenRef.current === myGen) {
         setClearingRemoteQueue(false);
       }
     }
-  }, [clearingRemoteQueue, clearRemoteQueue, sessionKey, isControlledDraft, pushToast, setLocalDraftMarkup]);
+  };
+  const withdrawButton = (id?: string) => remoteQueue?.issuesComplete && id ? (
+    <button type="button" data-slot="withdraw-delivery" className="shrink-0 text-primary hover:underline"
+      disabled={clearingRemoteQueue} onClick={() => void handleQueueAction('withdraw', id)}>
+      撤回并编辑
+    </button>
+  ) : null;
 
   const handleAuthRequired = React.useCallback(
     (error: unknown) => {
@@ -655,7 +664,8 @@ export function SessionChatPage({
   const remoteSteering = remoteQueue?.steering ?? [];
   const remoteFollowUp = remoteQueue?.followUp ?? [];
   const recoverable = Array.from(deliveryDrafts ?? []).filter(([, draft]) => draft.state);
-  const canRetrieve = remoteSteering.length > 0 || remoteFollowUp.length > 0 || remoteQueue?.paused;
+  const hasPendingRemote = remoteSteering.length > 0 || remoteFollowUp.length > 0;
+  const canRetrieve = hasPendingRemote || (!remoteQueue?.issuesComplete && remoteQueue?.paused);
   const deliveryLabel: Record<string, string> = {
     pending: '已受理，等待发送', dispatching: '投递中', accepted: '已投递',
     rejected: '未发送', unknown: '投递结果未知，请核对后再发送', cleared: '已清空',
@@ -663,7 +673,7 @@ export function SessionChatPage({
   const statusLabel = deliveryLabel[remoteQueue?.deliveryState ?? ''];
   const hasRemoteQueue = canRetrieve || recoverable.length > 0 ||
     remoteQueue?.deliveryState === 'pending' || remoteQueue?.deliveryState === 'dispatching' ||
-    remoteQueue?.deliveryState === 'unknown' || remoteQueue?.deliveryState === 'rejected';
+    (!remoteQueue?.issuesComplete && (remoteQueue?.deliveryState === 'unknown' || remoteQueue?.deliveryState === 'rejected'));
   const lastAcceptedRef = React.useRef('');
   React.useEffect(() => {
     if (remoteQueue?.deliveryState !== 'accepted' || !remoteQueue.deliveryId) return;
@@ -758,7 +768,7 @@ export function SessionChatPage({
             <div className="flex items-center justify-between gap-2 text-[11.5px]">
               <div className="flex items-center gap-2 font-medium text-foreground">
                 <span role="status">
-                  {remoteQueue?.paused ? '已暂停 · ' : ''}{statusLabel || '等待发送'}
+                  {remoteQueue?.paused ? '已暂停 · ' : ''}{recoverable.length ? `${recoverable.length} 条待核对` : statusLabel || '等待发送'}
                   {remoteQueue?.reason ? `：${remoteQueue.reason}` : ''}
                 </span>
                 <span className="font-mono text-[11px] text-muted-foreground tabular">
@@ -769,17 +779,29 @@ export function SessionChatPage({
                 type="button"
                 data-slot="remote-queue-clear-btn"
                 disabled={clearingRemoteQueue || !canRetrieve}
-                onClick={() => void handleClearRemoteQueue()}
+                hidden={!canRetrieve}
+                onClick={() => void handleQueueAction('all', '')}
                 className="rounded-sm px-2 py-0.5 text-[11px] font-medium text-primary tx-fast select-none hover:bg-primary/10 disabled:opacity-55 cursor-pointer"
               >
-                {clearingRemoteQueue ? '取回中…' : remoteQueue?.paused ? '取回并编辑' : '清空并编辑'}
+                {clearingRemoteQueue ? '处理中…' : '全部撤回并编辑'}
               </button>
             </div>
-            <div className="space-y-1 text-[11.5px] text-muted-foreground">
+            <div className="max-h-48 space-y-1 overflow-y-auto text-[11.5px] text-muted-foreground">
               {recoverable.map(([id, draft]) => (
                 <div key={id} role="alert" className="whitespace-pre-wrap break-words select-text">
                   {draft.state === 'unknown' ? '结果未知，请勿重复发送' : '未发送'}
                   {draft.reason ? `（${draft.reason}）` : ''}：{draft.text}
+                  <div className="flex gap-3 text-primary select-none">
+                    <button type="button" disabled={clearingRemoteQueue} onClick={() => appendRecovered(draft.text)}>
+                      取回到草稿
+                    </button>
+                    {remoteQueue?.issuesComplete && (
+                      <button type="button" data-slot="acknowledge-delivery" disabled={clearingRemoteQueue}
+                        onClick={() => void handleQueueAction('acknowledge', id)}>
+                        已核对，不重发
+                      </button>
+                    )}
+                  </div>
                 </div>
               ))}
               {remoteSteering.map((text, idx) => (
@@ -788,6 +810,7 @@ export function SessionChatPage({
                     插入
                   </span>
                   <span className="truncate text-foreground/85 select-text">{text}</span>
+                  {withdrawButton(remoteQueue?.steeringIds?.[idx])}
                 </div>
               ))}
               {remoteFollowUp.map((text, idx) => (
@@ -796,6 +819,7 @@ export function SessionChatPage({
                     排队
                   </span>
                   <span className="truncate text-foreground/85 select-text">{text}</span>
+                  {withdrawButton(remoteQueue?.followUpIds?.[idx])}
                 </div>
               ))}
             </div>
@@ -874,7 +898,7 @@ export function SessionChatPage({
             draftMarkup={draftMarkup}
             syncVersion={syncVersion}
             onDraftMarkupChange={handleDraftMarkupChange}
-            hasLocalQueue={hasLocalQueue || (!daemonFollowUp && hasRemoteQueue)}
+            hasLocalQueue={hasLocalQueue || (!daemonFollowUp && hasPendingRemote)}
             onLocalQueueEnqueue={handleLocalQueueEnqueue}
             onAuthRequired={handleAuthRequired}
             topDockSlot={archived ? null : combinedTopDockSlot}

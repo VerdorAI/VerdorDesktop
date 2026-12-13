@@ -1392,8 +1392,8 @@ export function normalizeSessionServerFrame(
         const rawApprovals = wa.pendingApprovals ?? wa.pending_approvals;
         const rawCaps = wa.harnessCapabilities ?? wa.harness_capabilities;
         normalized.watchAttached = {
-          deliveryQueue: normalizeDeliveryQueue(wa.deliveryQueue ?? wa.delivery_queue),
           ...wa,
+          deliveryQueue: normalizeDeliveryQueue(wa.deliveryQueue ?? wa.delivery_queue),
           daemonEpoch: String(wa.daemonEpoch ?? wa.daemon_epoch ?? ''),
           latestSeq: String(wa.latestSeq ?? wa.latest_seq ?? '0'),
           replayFromSeq: String(wa.replayFromSeq ?? wa.replay_from_seq ?? '0'),
@@ -1492,6 +1492,7 @@ export function normalizeSessionServerFrame(
         const qObj = val as Record<string, unknown>;
         const queue = normalizeDeliveryQueue(qObj);
         normalized.queueUpdated = queue && (queue.paused || queue.deliveryId ||
+          queue.issuesComplete || queue.issues.length || queue.steeringIds.length ||
           queue.deliveryState || queue.reason || queue.followUpIds.length)
           ? queue : { steering: queue?.steering ?? [], followUp: queue?.followUp ?? [] };
       } else if (camelKey === 'userTurnCommitted') {

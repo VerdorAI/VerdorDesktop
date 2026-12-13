@@ -57,6 +57,7 @@ export interface ProtoGrpcType {
         DeleteTagDefinitionResponse: MessageTypeDefinition
         DeleteWorkspacePresetRequest: MessageTypeDefinition
         DeleteWorkspacePresetResponse: MessageTypeDefinition
+        DeliveryIssue: MessageTypeDefinition
         DetachProjectMountRequest: MessageTypeDefinition
         DetachProjectMountResponse: MessageTypeDefinition
         ExternalPurgeStatus: EnumTypeDefinition
@@ -103,6 +104,7 @@ export interface ProtoGrpcType {
         ListTurnCheckpointsResponse: MessageTypeDefinition
         ListWorkspacePresetsRequest: MessageTypeDefinition
         ListWorkspacePresetsResponse: MessageTypeDefinition
+        ManageDeliveryCommand: MessageTypeDefinition
         MessageRole: EnumTypeDefinition
         PathTranslateDirection: EnumTypeDefinition
         PendingApproval: MessageTypeDefinition

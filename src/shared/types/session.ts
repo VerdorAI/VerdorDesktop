@@ -310,6 +310,8 @@ export interface SendSessionCommandInput {
   };
   /** 清空执行引擎远端待投递排队（`steering` / `followUp`）。 */
   clearQueue?: Record<string, never>;
+  manageDelivery?: { acknowledgeDeliveryId: string; withdrawDeliveryId?: never }
+    | { withdrawDeliveryId: string; acknowledgeDeliveryId?: never };
   /** 执行内置或 Harness 注册的斜杠命令。 */
   slashCommand?: {
     /** 斜杠命令名称（不含前导 `/` 或遵循服务端约定）。 */
@@ -617,7 +619,18 @@ export function normalizeDeliveryQueue(raw: unknown): QueueUpdatedEvent__Output 
   const q = raw as Record<string, unknown>;
   const strings = (value: unknown) => Array.isArray(value)
     ? value.filter((v): v is string => typeof v === 'string') : [];
+  const issues = Array.isArray(q.issues) ? q.issues.flatMap((item: unknown) => {
+    if (!item || typeof item !== 'object') return [];
+    const issue = item as Record<string, unknown>;
+    const deliveryId = issue.deliveryId ?? issue.delivery_id;
+    const { state, text } = issue;
+    return typeof deliveryId === 'string' && deliveryId.trim() && typeof text === 'string' &&
+      (state === 'unknown' || state === 'rejected') ? [{ deliveryId, text, state }] : [];
+  }) : [];
   return {
+    issues,
+    issuesComplete: (q.issuesComplete ?? q.issues_complete) === true,
+    steeringIds: strings(q.steeringIds ?? q.steering_ids),
     steering: strings(q.steering),
     followUp: strings(q.followUp ?? q.follow_up),
     paused: q.paused === true,

@@ -9,6 +9,7 @@ import type { SlashCommand as _verdor_core_v1_SlashCommand, SlashCommand__Output
 import type { SetSessionConfigOptionCommand as _verdor_core_v1_SetSessionConfigOptionCommand, SetSessionConfigOptionCommand__Output as _verdor_core_v1_SetSessionConfigOptionCommand__Output } from '../../../verdor/core/v1/SetSessionConfigOptionCommand';
 import type { ClearQueueCommand as _verdor_core_v1_ClearQueueCommand, ClearQueueCommand__Output as _verdor_core_v1_ClearQueueCommand__Output } from '../../../verdor/core/v1/ClearQueueCommand';
 import type { CancelSubagentCommand as _verdor_core_v1_CancelSubagentCommand, CancelSubagentCommand__Output as _verdor_core_v1_CancelSubagentCommand__Output } from '../../../verdor/core/v1/CancelSubagentCommand';
+import type { ManageDeliveryCommand as _verdor_core_v1_ManageDeliveryCommand, ManageDeliveryCommand__Output as _verdor_core_v1_ManageDeliveryCommand__Output } from '../../../verdor/core/v1/ManageDeliveryCommand';
 
 export interface SendSessionCommandRequest {
   'sessionId'?: (string);
@@ -22,7 +23,8 @@ export interface SendSessionCommandRequest {
   'setConfigOption'?: (_verdor_core_v1_SetSessionConfigOptionCommand | null);
   'clearQueue'?: (_verdor_core_v1_ClearQueueCommand | null);
   'cancelSubagent'?: (_verdor_core_v1_CancelSubagentCommand | null);
-  'command'?: "submitTurn"|"steer"|"followUp"|"interrupt"|"resolveApproval"|"slashCommand"|"setConfigOption"|"clearQueue"|"cancelSubagent";
+  'manageDelivery'?: (_verdor_core_v1_ManageDeliveryCommand | null);
+  'command'?: "submitTurn"|"steer"|"followUp"|"interrupt"|"resolveApproval"|"slashCommand"|"setConfigOption"|"clearQueue"|"cancelSubagent"|"manageDelivery";
 }
 
 export interface SendSessionCommandRequest__Output {
@@ -37,5 +39,6 @@ export interface SendSessionCommandRequest__Output {
   'setConfigOption'?: (_verdor_core_v1_SetSessionConfigOptionCommand__Output | null);
   'clearQueue'?: (_verdor_core_v1_ClearQueueCommand__Output | null);
   'cancelSubagent'?: (_verdor_core_v1_CancelSubagentCommand__Output | null);
-  'command'?: "submitTurn"|"steer"|"followUp"|"interrupt"|"resolveApproval"|"slashCommand"|"setConfigOption"|"clearQueue"|"cancelSubagent";
+  'manageDelivery'?: (_verdor_core_v1_ManageDeliveryCommand__Output | null);
+  'command'?: "submitTurn"|"steer"|"followUp"|"interrupt"|"resolveApproval"|"slashCommand"|"setConfigOption"|"clearQueue"|"cancelSubagent"|"manageDelivery";
 }
