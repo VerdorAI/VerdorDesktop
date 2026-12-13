@@ -569,7 +569,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ className }) => {
               'verdor-modal-popup pointer-events-auto relative overflow-hidden bg-background text-foreground select-none focus:outline-none',
               isMobile
                 ? 'fixed inset-0 flex h-[100dvh] w-screen flex-col rounded-none border-0'
-                : 'settings-modal-surface flex h-[min(86vh,720px)] w-[min(92vw,1040px)] rounded-xl border border-border',
+                : 'settings-modal-surface flex h-[min(88vh,800px)] w-[min(94vw,1180px)] rounded-2xl border border-border/70',
               className,
             )}
           >
@@ -657,7 +657,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ className }) => {
                   )
                 ) : (
                   <>
-                    {/* 左侧导览栏（桌面固定 232px） */}
+                    {/* 左侧导览栏（桌面固定 240px，内置通用 vs 设置对象作用域分界） */}
                     <SettingsNav
                       activeSection={activeSection}
                       onSelectSection={handleSelectSection}
@@ -666,33 +666,30 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ className }) => {
                       searchInputRef={searchInputRef}
                     />
 
-                    {/* 右侧独立滚动内容区 */}
-                    <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
-                      <header className="shrink-0 border-b border-border/75 bg-background/95 px-8 py-5 backdrop-blur-xs">
-                        <div className="mx-auto flex w-full max-w-[680px] items-start justify-between gap-4">
+                    {/* 右侧独立滚动宽画布主工作区 */}
+                    <div className="relative flex min-h-0 min-w-0 flex-1 flex-col bg-background">
+                      <header className="shrink-0 px-10 pt-7 pb-3">
+                        <div className="mx-auto flex w-full max-w-[880px] items-start justify-between gap-4">
                           <div className="min-w-0 flex-1 space-y-1">
-                            <h1 className="truncate text-[21px] leading-[28px] font-semibold tracking-[-0.02em] text-foreground">
+                            <h1 className="truncate text-[22px] leading-[28px] font-semibold tracking-[-0.025em] text-foreground">
                               {isSearching
                                 ? `搜索结果 · “${trimmedSearch}”`
                                 : activeSectionMeta.title}
                             </h1>
-                            <p className="truncate text-[13px] leading-[19px] text-muted-foreground">
+                            <p className="truncate text-[13px] leading-[20px] text-muted-foreground/85">
                               {isSearching
                                 ? `跨全部可用设置域共找到 ${searchResults.length} 项匹配结果`
                                 : activeSectionMeta.subtitle}
                             </p>
                           </div>
 
-                          <div className="flex shrink-0 items-center gap-2 pt-0.5">
-                            {!isSearching && activeSectionMeta.scope === 'device' ? (
-                              <ContextualDeviceScopePill />
-                            ) : null}
+                          <div className="flex shrink-0 items-center gap-2">
                             <DialogPrimitive.Close
                               aria-label="关闭设置"
                               data-slot="settings-modal-close"
-                              className="inline-flex size-8 items-center justify-center rounded-lg text-muted-foreground tx-fast cursor-pointer hover:bg-secondary hover:text-foreground"
+                              className="inline-flex size-8 items-center justify-center rounded-lg text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
                             >
-                              <X className="size-[18px]" strokeWidth={1.75} aria-hidden="true" />
+                              <X className="size-[17px]" strokeWidth={1.75} aria-hidden="true" />
                             </DialogPrimitive.Close>
                           </div>
                         </div>
@@ -701,9 +698,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ className }) => {
                       <div
                         ref={contentScrollRef}
                         data-slot="settings-modal-body"
-                        className="contain-panel min-h-0 flex-1 overflow-y-auto px-8 py-6"
+                        className="contain-panel min-h-0 flex-1 overflow-y-auto px-10 pt-3 pb-10"
                       >
-                        <div className="mx-auto w-full max-w-[680px] pb-4">
+                        <div className="mx-auto w-full max-w-[880px] pb-4">
                           {isSearching ? (
                             renderSearchPanel()
                           ) : (

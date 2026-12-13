@@ -956,7 +956,7 @@ describe('DESIGN.md §8 workbench UI refinements', () => {
     expect(navHtml).toContain('data-slot="settings-nav-item-shortcuts"');
     expect(navHtml).toContain('data-slot="settings-nav-item-about"');
     expect(navHtml).toContain('关于与更新');
-    expect(navHtml).toContain('data-slot="status-spine"');
+    expect(navHtml).toContain('data-slot="settings-nav-scope-divider"');
 
     // 3. ShortcutsSection renders editable recorder, modified count, and conflict badge
     useUiStore.getState().setCustomKeybinding('open-settings', 'mod+shift+p');

@@ -132,78 +132,81 @@ const CatalogGroupBucket: React.FC<CatalogGroupBucketProps> = ({
   if (items.length === 0) return null;
 
   return (
-    <SettingsGroupCard
-      rowId={rowId}
-      focused={focused}
-      dataSlot={`settings-agents-group-${groupId}`}
+    <section
+      data-settings-row-id={rowId}
+      data-slot={`settings-agents-group-${groupId}`}
+      className={cn('space-y-3', focused && 'settings-row-focus-pulse rounded-xl')}
     >
-      <div className="space-y-3 p-4">
-        <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <div>
-            <h3 className="text-[14px] font-medium text-foreground">{title}</h3>
-            <p className="text-[12px] text-muted-foreground">{description}</p>
-          </div>
-          <span className="font-mono text-[11px] text-muted-foreground">
-            共 {items.length} 款
+      <div className="flex flex-wrap items-baseline justify-between gap-2 px-0.5">
+        <div className="flex items-baseline gap-2">
+          <h3 className="text-[13.5px] font-semibold tracking-[-0.01em] text-foreground">
+            {title}
+          </h3>
+          <span className="font-mono text-[11.5px] text-muted-foreground/80 tabular">
+            · {items.length}
           </span>
         </div>
-
-        {visibleItems.length > 0 ? (
-          <div className="space-y-2.5">
-            {visibleItems.map((harness) => (
-              <AcpProviderCard
-                key={harness.id}
-                harness={harness}
-                configEntry={configByProviderId.get(harness.id.toLowerCase()) ?? null}
-                catalogUpdate={updatesByProviderId.get(harness.id.toLowerCase()) ?? null}
-                onOpenAuth={onOpenAuth}
-                onMutated={onMutated}
-              />
-            ))}
-          </div>
-        ) : null}
-
-        {collapsedCurated.length > 0 ? (
-          <div className="pt-1">
-            <button
-              type="button"
-              data-slot={`settings-agents-curated-toggle-${groupId}`}
-              aria-expanded={expandedCurated}
-              onClick={() => setExpandedCurated((prev) => !prev)}
-              className="inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-[12px] font-medium text-muted-foreground tx-fast hover:bg-accent hover:text-foreground cursor-pointer"
-            >
-              <span>
-                {expandedCurated
-                  ? `收起更多${title} (${collapsedCurated.length})`
-                  : `展开更多${title} (${collapsedCurated.length})`}
-              </span>
-              <ChevronDown
-                className={cn(
-                  'size-3.5 transition-transform duration-150',
-                  expandedCurated && 'rotate-180',
-                )}
-                strokeWidth={1.75}
-              />
-            </button>
-
-            {expandedCurated ? (
-              <div className="mt-2.5 space-y-2.5">
-                {collapsedCurated.map((harness) => (
-                  <AcpProviderCard
-                    key={harness.id}
-                    harness={harness}
-                    configEntry={configByProviderId.get(harness.id.toLowerCase()) ?? null}
-                    catalogUpdate={updatesByProviderId.get(harness.id.toLowerCase()) ?? null}
-                    onOpenAuth={onOpenAuth}
-                    onMutated={onMutated}
-                  />
-                ))}
-              </div>
-            ) : null}
-          </div>
-        ) : null}
+        <p className="text-[12px] text-muted-foreground/80">{description}</p>
       </div>
-    </SettingsGroupCard>
+
+      {visibleItems.length > 0 ? (
+        <div
+          data-slot={`settings-agents-grid-${groupId}`}
+          className="grid grid-cols-1 gap-2.5 lg:grid-cols-2"
+        >
+          {visibleItems.map((harness) => (
+            <AcpProviderCard
+              key={harness.id}
+              harness={harness}
+              configEntry={configByProviderId.get(harness.id.toLowerCase()) ?? null}
+              catalogUpdate={updatesByProviderId.get(harness.id.toLowerCase()) ?? null}
+              onOpenAuth={onOpenAuth}
+              onMutated={onMutated}
+            />
+          ))}
+        </div>
+      ) : null}
+
+      {collapsedCurated.length > 0 ? (
+        <div className="pt-0.5">
+          <button
+            type="button"
+            data-slot={`settings-agents-curated-toggle-${groupId}`}
+            aria-expanded={expandedCurated}
+            onClick={() => setExpandedCurated((prev) => !prev)}
+            className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-[12px] font-medium text-muted-foreground tx-fast hover:bg-accent hover:text-foreground cursor-pointer"
+          >
+            <span>
+              {expandedCurated
+                ? `收起更多${title} (${collapsedCurated.length})`
+                : `展开更多${title} (${collapsedCurated.length})`}
+            </span>
+            <ChevronDown
+              className={cn(
+                'size-3.5 transition-transform duration-150',
+                expandedCurated && 'rotate-180',
+              )}
+              strokeWidth={1.75}
+            />
+          </button>
+
+          {expandedCurated ? (
+            <div className="mt-2.5 grid grid-cols-1 gap-2.5 lg:grid-cols-2">
+              {collapsedCurated.map((harness) => (
+                <AcpProviderCard
+                  key={harness.id}
+                  harness={harness}
+                  configEntry={configByProviderId.get(harness.id.toLowerCase()) ?? null}
+                  catalogUpdate={updatesByProviderId.get(harness.id.toLowerCase()) ?? null}
+                  onOpenAuth={onOpenAuth}
+                  onMutated={onMutated}
+                />
+              ))}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+    </section>
   );
 };
 
@@ -425,22 +428,40 @@ export const AgentsEnginesSection: React.FC<AgentsEnginesSectionProps> = ({ focu
     setCustomDialogOpen(true);
   }, []);
 
+  const installedSummaryCount = React.useMemo(
+    () => visibleHarnesses.filter((h) => h.available || isInstalledCatalogHarness(h)).length,
+    [visibleHarnesses],
+  );
+  const upgradableSummaryCount = React.useMemo(
+    () => catalogUpdates.filter((entry) => entry.hasUpdate).length,
+    [catalogUpdates],
+  );
+
   return (
     <div
       data-slot="settings-section-agents"
       aria-label="智能体与引擎"
-      className="flex flex-col gap-5"
+      className="flex flex-col gap-6"
     >
-      {/* 顶部全局目录操作栏 */}
+      {/* 顶部极简生态摘要与批量动作栏（无外层套娃卡片） */}
       <div
         data-slot="settings-agents-toolbar"
-        className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-card px-4 py-3"
+        className="flex flex-wrap items-center justify-between gap-3 border-b border-border/50 pb-3.5"
       >
-        <div>
-          <div className="text-[13.5px] font-medium text-foreground">AI 助手与编码引擎生态</div>
-          <p className="text-[12px] text-muted-foreground">
-            优先复用本机已安装的编码助手，也可一键托管安装、在线升级或统一完成账号登录。
-          </p>
+        <div className="flex flex-wrap items-center gap-2.5 text-[12.5px] text-muted-foreground">
+          <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
+            <span aria-hidden="true" className="size-1.5 rounded-full bg-primary" />
+            <span>已就绪 · {installedSummaryCount}</span>
+          </span>
+          {upgradableSummaryCount > 0 ? (
+            <span className="rounded-md border border-amber/35 bg-amber/10 px-2 py-0.5 text-[11.5px] font-medium text-amber">
+              {upgradableSummaryCount} 个可更新
+            </span>
+          ) : (
+            <span className="text-[12px] text-muted-foreground/80">
+              优先复用本机已安装助手，支持托管安装与统一登录
+            </span>
+          )}
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <AsyncActionButton
@@ -489,32 +510,40 @@ export const AgentsEnginesSection: React.FC<AgentsEnginesSectionProps> = ({ focu
       />
 
       {grouped.nativeExternal.length > 0 ? (
-        <SettingsGroupCard
-          rowId="settings-row-agents-native"
-          focused={focusRowId === 'settings-row-agents-native'}
-          dataSlot="settings-agents-group-native"
+        <section
+          data-settings-row-id="settings-row-agents-native"
+          data-slot="settings-agents-group-native"
+          className={cn(
+            'space-y-3',
+            focusRowId === 'settings-row-agents-native' && 'settings-row-focus-pulse rounded-xl',
+          )}
         >
-          <div className="space-y-3 p-4">
-            <div>
-              <h3 className="text-[14px] font-medium text-foreground">幽篁原生适配引擎</h3>
-              <p className="text-[12px] text-muted-foreground">
-                通过原生协议直连本机安装的编码引擎，提供完整工具审批与运行态协同体验。
-              </p>
+          <div className="flex flex-wrap items-baseline justify-between gap-2 px-0.5">
+            <div className="flex items-baseline gap-2">
+              <h3 className="text-[13.5px] font-semibold tracking-[-0.01em] text-foreground">
+                幽篁原生适配引擎
+              </h3>
+              <span className="font-mono text-[11.5px] text-muted-foreground/80 tabular">
+                · {grouped.nativeExternal.length}
+              </span>
             </div>
-            <div className="space-y-2.5">
-              {grouped.nativeExternal.map((harness) => (
-                <AcpProviderCard
-                  key={harness.id}
-                  harness={harness}
-                  configEntry={configByProviderId.get(harness.id.toLowerCase()) ?? null}
-                  catalogUpdate={updatesByProviderId.get(harness.id.toLowerCase()) ?? null}
-                  onOpenAuth={setAuthTarget}
-                  onMutated={handleAcpMutated}
-                />
-              ))}
-            </div>
+            <p className="text-[12px] text-muted-foreground/80">
+              直连本机编码引擎，提供完整工具审批与运行态协同体验
+            </p>
           </div>
-        </SettingsGroupCard>
+          <div className="grid grid-cols-1 gap-2.5 lg:grid-cols-2">
+            {grouped.nativeExternal.map((harness) => (
+              <AcpProviderCard
+                key={harness.id}
+                harness={harness}
+                configEntry={configByProviderId.get(harness.id.toLowerCase()) ?? null}
+                catalogUpdate={updatesByProviderId.get(harness.id.toLowerCase()) ?? null}
+                onOpenAuth={setAuthTarget}
+                onMutated={handleAcpMutated}
+              />
+            ))}
+          </div>
+        </section>
       ) : null}
 
       {/* 分区二：国际编码助手 */}
@@ -523,7 +552,7 @@ export const AgentsEnginesSection: React.FC<AgentsEnginesSectionProps> = ({ focu
         rowId="settings-row-agents-international"
         focused={focusRowId === 'settings-row-agents-international'}
         title="国际编码助手"
-        description="支持本机优先探测、一键托管安装与浏览器或终端统一登录认证"
+        description="支持本机优先探测、一键托管安装与统一登录认证"
         items={grouped.international}
         configByProviderId={configByProviderId}
         updatesByProviderId={updatesByProviderId}
@@ -537,7 +566,7 @@ export const AgentsEnginesSection: React.FC<AgentsEnginesSectionProps> = ({ focu
         rowId="settings-row-agents-domestic"
         focused={focusRowId === 'settings-row-agents-domestic'}
         title="国内编码助手"
-        description="精选主流国产编程助手，开箱即用并支持独立托管目录升级"
+        description="精选主流国产编程助手，开箱即用并支持独立托管升级"
         items={grouped.domestic}
         configByProviderId={configByProviderId}
         updatesByProviderId={updatesByProviderId}
@@ -560,55 +589,58 @@ export const AgentsEnginesSection: React.FC<AgentsEnginesSectionProps> = ({ focu
       />
 
       {/* 分区五：自定义外部助手 */}
-      <SettingsGroupCard
-        rowId="settings-row-agents-custom"
-        focused={focusRowId === 'settings-row-agents-custom'}
-        dataSlot="settings-agents-group-custom"
+      <section
+        data-settings-row-id="settings-row-agents-custom"
+        data-slot="settings-agents-group-custom"
+        className={cn(
+          'space-y-3',
+          focusRowId === 'settings-row-agents-custom' && 'settings-row-focus-pulse rounded-xl',
+        )}
       >
-        <div className="space-y-3 p-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h3 className="text-[14px] font-medium text-foreground">自定义外部助手</h3>
-              <p className="text-[12px] text-muted-foreground">
-                接入本地自建或团队专属外部编码助手，仅展示已保存的环境变量键名，不回显密文。
-              </p>
-            </div>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              data-slot="settings-agents-custom-add-btn"
-              onClick={handleOpenAddCustom}
-            >
-              <Plus className="size-3.5" strokeWidth={1.75} />
-              添加自定义助手
-            </Button>
+        <div className="flex flex-wrap items-center justify-between gap-2 px-0.5">
+          <div className="flex items-baseline gap-2">
+            <h3 className="text-[13.5px] font-semibold tracking-[-0.01em] text-foreground">
+              自定义外部助手
+            </h3>
+            <span className="font-mono text-[11.5px] text-muted-foreground/80 tabular">
+              · {grouped.customList.length}
+            </span>
           </div>
-
-          {grouped.customList.length === 0 ? (
-            <EmptyState
-              compact
-              bordered
-              title="尚未添加自定义外部助手"
-              description="点击右上角「添加自定义助手」，填写启动命令、参数与可选环境变量即可接入。"
-            />
-          ) : (
-            <div className="space-y-2.5">
-              {grouped.customList.map((harness) => (
-                <AcpProviderCard
-                  key={harness.id}
-                  harness={harness}
-                  configEntry={configByProviderId.get(harness.id.toLowerCase()) ?? null}
-                  customMeta={customMetaByProviderId.get(harness.id.toLowerCase()) ?? null}
-                  onOpenAuth={setAuthTarget}
-                  onEditCustom={handleOpenEditCustom}
-                  onMutated={handleAcpMutated}
-                />
-              ))}
-            </div>
-          )}
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            data-slot="settings-agents-custom-add-btn"
+            onClick={handleOpenAddCustom}
+          >
+            <Plus className="size-3.5" strokeWidth={1.75} />
+            添加自定义助手
+          </Button>
         </div>
-      </SettingsGroupCard>
+
+        {grouped.customList.length === 0 ? (
+          <EmptyState
+            compact
+            bordered
+            title="尚未添加自定义外部助手"
+            description="点击右上角「添加自定义助手」，填写启动命令、参数与可选环境变量即可接入。"
+          />
+        ) : (
+          <div className="grid grid-cols-1 gap-2.5 lg:grid-cols-2">
+            {grouped.customList.map((harness) => (
+              <AcpProviderCard
+                key={harness.id}
+                harness={harness}
+                configEntry={configByProviderId.get(harness.id.toLowerCase()) ?? null}
+                customMeta={customMetaByProviderId.get(harness.id.toLowerCase()) ?? null}
+                onOpenAuth={setAuthTarget}
+                onEditCustom={handleOpenEditCustom}
+                onMutated={handleAcpMutated}
+              />
+            ))}
+          </div>
+        )}
+      </section>
 
       {/* 外部智能体隔离模式对比卡片 + 实时配置面板 */}
       <SettingsGroupCard

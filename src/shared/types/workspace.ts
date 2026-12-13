@@ -144,6 +144,26 @@ export interface ReadWorkspaceFileInput {
   readonly allowBinaryImage?: boolean;
 }
 
+/** 工作区文件受控写回请求参数（支持可选 `expectedSha256` 乐观锁防覆盖）。 */
+export interface WriteWorkspaceFileInput {
+  /** 工作区根目录绝对路径。 */
+  readonly workspaceRoot: string;
+  /** 相对工作区根的文件路径。 */
+  readonly relativePath: string;
+  /** 待写回的完整 UTF-8 文本正文。 */
+  readonly textContent: string;
+  /** 可选乐观锁 SHA-256；非空时需与当前磁盘文件摘要一致。 */
+  readonly expectedSha256?: string;
+}
+
+/** 工作区文件写回响应。 */
+export interface WriteWorkspaceFileResult {
+  /** 写回后的文件总字节数。 */
+  readonly totalBytes: number;
+  /** 写回后的最新 SHA-256 十六进制摘要。 */
+  readonly sha256: string;
+}
+
 /**
  * 渲染层安全的读取工作区文件响应（兼容主进程 `Uint8Array` 结构化克隆与纯 Web base64 解码）。
  */

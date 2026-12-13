@@ -1,6 +1,17 @@
 import * as React from 'react';
+import type { LineAnnotation } from '@pierre/diffs';
 import { Popover } from '@base-ui/react/popover';
-import { AtSign, ChevronsRight, Copy, SlidersHorizontal } from 'lucide-react';
+import {
+  AtSign,
+  ChevronsRight,
+  Code2,
+  Copy,
+  MessageSquarePlus,
+  Pencil,
+  RotateCcw,
+  Save,
+  SlidersHorizontal,
+} from 'lucide-react';
 import { CodeBlock } from '@/components/common/CodeBlock';
 import { DiffViewer } from '@/components/common/DiffViewer';
 import { FileTypeColorIcon } from '@/components/icons';
@@ -14,12 +25,15 @@ import {
 } from '@/components/markdown';
 import { cn } from '@/lib/utils';
 import { useUiStore, type RightPaneState } from '@/stores/ui.store';
-import { fileDiffKey, useWorkspaceStore } from '@/stores/workspace.store';
+import { fileDiffKey, useWorkspaceStore, type PendingReviewComment } from '@/stores/workspace.store';
 import { dirnameExternalPath } from '@/stores/workspace/pathResolver';
 import { FileLoadError } from '../FileLoadError';
+import { PendingReview } from '../git/PendingReview';
 import { SheetContentLoading } from '../SheetContentLoading';
 import { useSheetExpandPhaseContext } from '../sheetExpandPhase';
 import { getFilePreviewKind, useWorkspaceFile } from './filePreview';
+import { SourceInlineCommentCard, SourceReviewDraftDialog } from './SourceReviewDraftDialog';
+import { WorkspaceSourceEditor } from './WorkspaceSourceEditor';
 
 const button = 'rounded px-1.5 py-1 hover:bg-accent disabled:opacity-40';
 
@@ -75,6 +89,152 @@ export function FilePreviewSheet({
   const [actualSize, setActualSize] = React.useState(false);
   const [dimensions, setDimensions] = React.useState('');
   const docKey = `${root}::${path}`;
+  const ui = useUiStore.getState;
+  const [sourceReadOnlyHighlight, setSourceReadOnlyHighlight] = React.useState(false);
+  const [draftState, setDraftState] = React.useState<{
+    readonly key: string;
+    readonly text: string;
+    readonly baseSha256: string;
+    readonly dirty: boolean;
+  } | null>(null);
+  const [savingSource, setSavingSource] = React.useState(false);
+  const [saveConflict, setSaveConflict] = React.useState(false);
+  const [openCommentSeq, setOpenCommentSeq] = React.useState(0);
+  const [reviewDockOpen, setReviewDockOpen] = React.useState(false);
+  const [sendingReview, setSendingReview] = React.useState(false);
+
+  const allPendingReviews = useWorkspaceStore((state) => state.pendingReviewComments);
+  const filePendingReviews = React.useMemo(
+    () =>
+      isExternal
+        ? []
+        : allPendingReviews.filter((c) => c.workspaceRoot === root && c.filePath === path),
+    [allPendingReviews, isExternal, root, path],
+  );
+  const rootPendingReviews = React.useMemo(
+    () => (isExternal ? [] : allPendingReviews.filter((c) => c.workspaceRoot === root)),
+    [allPendingReviews, isExternal, root],
+  );
+
+  // 工作区未截断文本文件支持在「源码」模式下直接编辑保存；外部临时文件与大文件截断保持只读保护。
+  const canEditSource = Boolean(
+    currentMode === 'source' && !isExternal && preview && !preview.isBinary && !preview.truncated,
+  );
+  const isEditingSource = canEditSource && !sourceReadOnlyHighlight;
+  const activeDraft = draftState && draftState.key === docKey ? draftState : null;
+  const isSourceDirty = Boolean(activeDraft?.dirty);
+  const sourceEditorText =
+    isSourceDirty && activeDraft ? activeDraft.text : (preview?.textContent ?? '');
+
+  // 当服务端文件内容变更且本地尚未脏写时，自动同步草稿基线；切文件时重置冲突提示。
+  React.useEffect(() => {
+    setSaveConflict(false);
+  }, [docKey]);
+
+  React.useEffect(() => {
+    if (!preview || preview.isBinary) return;
+    setDraftState((prev) => {
+      if (prev && prev.key === docKey) {
+        if (prev.dirty) return prev;
+        if (prev.baseSha256 === preview.sha256 && prev.text === preview.textContent) return prev;
+      }
+      return {
+        key: docKey,
+        text: preview.textContent,
+        baseSha256: preview.sha256,
+        dirty: false,
+      };
+    });
+  }, [docKey, preview]);
+
+  const handleSourceChange = React.useCallback(
+    (nextText: string) => {
+      const serverText = preview?.textContent ?? '';
+      const serverSha = preview?.sha256 ?? '';
+      setSaveConflict(false);
+      setDraftState({
+        key: docKey,
+        text: nextText,
+        baseSha256: serverSha,
+        dirty: nextText !== serverText,
+      });
+    },
+    [docKey, preview?.textContent, preview?.sha256],
+  );
+
+  const handleDiscardSourceDraft = React.useCallback(() => {
+    if (!preview) return;
+    setSaveConflict(false);
+    setDraftState({
+      key: docKey,
+      text: preview.textContent,
+      baseSha256: preview.sha256,
+      dirty: false,
+    });
+  }, [docKey, preview]);
+
+  const handleSaveSource = React.useCallback(
+    async (forceOverwrite = false) => {
+      if (!canEditSource || !preview || savingSource) return;
+      const textToSave = activeDraft ? activeDraft.text : preview.textContent;
+      const expectedSha = forceOverwrite ? '' : (activeDraft?.baseSha256 || preview.sha256);
+      setSavingSource(true);
+      setSaveConflict(false);
+      try {
+        const updated = await useWorkspaceStore
+          .getState()
+          .writeWorkspaceFile(root, path, textToSave, expectedSha);
+        setDraftState({
+          key: docKey,
+          text: updated.textContent,
+          baseSha256: updated.sha256,
+          dirty: false,
+        });
+        ui().pushToast('文件已保存');
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (/FAILED_PRECONDITION|modified externally|sha256 mismatch/i.test(msg)) {
+          setSaveConflict(true);
+          ui().pushToast('文件在外部已被更新，请确认是否覆盖保存', 'error');
+        } else {
+          ui().pushToast(msg || '保存文件失败', 'error');
+        }
+      } finally {
+        setSavingSource(false);
+      }
+    },
+    [activeDraft, canEditSource, docKey, path, preview, root, savingSource, ui],
+  );
+
+  const handleAddSourceComment = React.useCallback(
+    (range: { startLine: number; endLine: number }, comment: string) => {
+      const startLine = Math.min(range.startLine, range.endLine);
+      const endLine = Math.max(range.startLine, range.endLine);
+      useWorkspaceStore.getState().addPendingReviewComment({
+        workspaceRoot: root,
+        filePath: path,
+        staged: false,
+        startLine,
+        endLine,
+        comment,
+      });
+      ui().pushToast('已加入待发批注');
+    },
+    [path, root, ui],
+  );
+
+  const handleRemoveSourceComment = React.useCallback((id: string) => {
+    useWorkspaceStore.getState().removePendingReviewComment(id);
+  }, []);
+
+  const codeBlockCommentAnnotations = React.useMemo<LineAnnotation<unknown>[]>(
+    () =>
+      filePendingReviews.map((item) => ({
+        lineNumber: Math.max(1, item.endLine),
+        metadata: item,
+      })),
+    [filePendingReviews],
+  );
   const [docMetaState, setDocMetaState] = React.useState<{
     readonly key: string;
     readonly meta: MarkdownDocumentMeta;
@@ -92,7 +252,6 @@ export function FilePreviewSheet({
   }>({ key: docKey, id: null });
   const activeHeadingId = activeHeadingState.key === docKey ? activeHeadingState.id : null;
   const scrollContainerRef = React.useRef<HTMLDivElement | null>(null);
-  const ui = useUiStore.getState;
 
   const handleDocumentMetaChange = React.useCallback(
     (meta: MarkdownDocumentMeta) => {
@@ -220,6 +379,71 @@ export function FilePreviewSheet({
         <div title={pathTitle} className="min-w-20 flex-1 truncate font-mono text-[length:var(--code-font-size)]">
           {isExternal ? displayPath : path.split('/').join(' › ')}
         </div>
+        {canEditSource && isSourceDirty ? (
+          <span
+            data-slot="source-editor-dirty-badge"
+            className="inline-flex shrink-0 items-center gap-1 rounded bg-primary/12 px-1.5 py-0.5 text-[10.5px] font-medium text-primary"
+          >
+            <span aria-hidden="true" className="size-1.5 rounded-full bg-primary" />
+            未保存
+          </span>
+        ) : null}
+        {canEditSource && isEditingSource ? (
+          <>
+            <button
+              type="button"
+              data-slot="source-editor-save-btn"
+              disabled={!isSourceDirty || savingSource}
+              title="保存修改（⌘/Ctrl + S）"
+              className={cn(
+                'inline-flex items-center gap-1 rounded px-2 py-1 text-[11.5px] font-medium tx-fast',
+                isSourceDirty
+                  ? 'bg-primary text-primary-foreground cursor-pointer hover:opacity-90 disabled:opacity-50'
+                  : 'text-muted-foreground opacity-45',
+              )}
+              onClick={() => void handleSaveSource(false)}
+            >
+              <Save className="size-3" />
+              <span>{savingSource ? '保存中…' : '保存'}</span>
+            </button>
+            {isSourceDirty ? (
+              <button
+                type="button"
+                data-slot="source-editor-discard-btn"
+                disabled={savingSource}
+                title="撤销未保存修改"
+                aria-label="撤销未保存修改"
+                className={button}
+                onClick={handleDiscardSourceDraft}
+              >
+                <RotateCcw className="size-3.5" />
+              </button>
+            ) : null}
+            <button
+              type="button"
+              data-slot="source-editor-comment-btn"
+              title="对当前行添加评论"
+              aria-label="对当前行添加评论"
+              className={button}
+              onClick={() => setOpenCommentSeq((v) => v + 1)}
+            >
+              <MessageSquarePlus className="size-3.5" />
+            </button>
+          </>
+        ) : null}
+        {canEditSource ? (
+          <button
+            type="button"
+            data-slot="source-editor-toggle-readonly-btn"
+            title={isEditingSource ? '切换为只读语法高亮视图' : '切换为源码编辑模式'}
+            aria-label={isEditingSource ? '切换为只读语法高亮视图' : '切换为源码编辑模式'}
+            className={cn(button, 'inline-flex items-center gap-1')}
+            onClick={() => setSourceReadOnlyHighlight((v) => !v)}
+          >
+            {isEditingSource ? <Code2 className="size-3.5" /> : <Pencil className="size-3.5" />}
+            <span>{isEditingSource ? '高亮' : '编辑'}</span>
+          </button>
+        ) : null}
         {([['source', '源码', true], ['diff', 'Diff', effectiveHasDiff], ['render', '渲染', canRender]] as const)
           .map(([value, label, enabled]) => (
             <button key={value} type="button" data-slot="file-preview-mode-btn" data-mode={value} aria-pressed={currentMode === value} disabled={!enabled}
@@ -244,6 +468,33 @@ export function FilePreviewSheet({
             onClick={() => ui().collapsePaneSheet(paneIdx)}><ChevronsRight className="size-4" /></button>
         ) : null}
       </div>
+      {saveConflict ? (
+        <div
+          data-slot="source-editor-conflict-banner"
+          className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-amber/12 px-3 py-1.5 text-xs text-foreground"
+        >
+          <span>文件在磁盘上已被其他操作更新，避免覆盖未先同步的变更。</span>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              className="rounded border border-border bg-background px-2 py-0.5 text-[11px] tx-fast cursor-pointer hover:bg-accent"
+              onClick={() => {
+                setSaveConflict(false);
+                retry();
+              }}
+            >
+              重新加载
+            </button>
+            <button
+              type="button"
+              className="rounded bg-primary px-2 py-0.5 text-[11px] font-medium text-primary-foreground tx-fast cursor-pointer hover:opacity-90"
+              onClick={() => void handleSaveSource(true)}
+            >
+              覆盖保存
+            </button>
+          </div>
+        </div>
+      ) : null}
       <div ref={scrollContainerRef} className="min-h-0 flex-1 overflow-auto select-text">
         {!contentReady ? (
           <SheetContentLoading
@@ -300,10 +551,58 @@ export function FilePreviewSheet({
                 onQuoteCodeLines={handleQuoteMarkdownCodeLines}
                 className="p-5"
               />
+            ) : isEditingSource ? (
+              <WorkspaceSourceEditor
+                filePath={path}
+                value={sourceEditorText}
+                onChange={handleSourceChange}
+                onSave={() => void handleSaveSource(false)}
+                saving={savingSource}
+                comments={filePendingReviews}
+                onAddComment={handleAddSourceComment}
+                onQuoteLines={handleQuoteCodeLines}
+                onRemoveComment={handleRemoveSourceComment}
+                openCommentRequest={openCommentSeq}
+              />
             ) : (
-              <CodeBlock code={preview.textContent} filename={path} hideFilename defaultExpanded
+              <CodeBlock
+                code={preview.textContent}
+                filename={path}
+                hideFilename
+                defaultExpanded
                 className="rounded-none border-0"
-                onQuoteLines={handleQuoteCodeLines} />
+                onQuoteLines={handleQuoteCodeLines}
+                extraLineAnnotations={codeBlockCommentAnnotations}
+                renderExtraAnnotation={({ metadata }) => {
+                  const item = metadata as PendingReviewComment | undefined;
+                  if (!item) return null;
+                  return (
+                    <SourceInlineCommentCard
+                      comment={item}
+                      onRemove={handleRemoveSourceComment}
+                    />
+                  );
+                }}
+                renderSelectionAnnotation={({ startLine, endLine, snippet, clearSelection }) => (
+                  <div className="p-2">
+                    <SourceReviewDraftDialog
+                      filePath={path}
+                      startLine={startLine}
+                      endLine={endLine}
+                      canAddPendingReview={!isExternal}
+                      onSubmitComment={(commentText) => {
+                        handleAddSourceComment({ startLine, endLine }, commentText);
+                        clearSelection();
+                      }}
+                      onQuoteToChat={() => {
+                        handleQuoteCodeLines(startLine, endLine, snippet);
+                        clearSelection();
+                      }}
+                      onClose={clearSelection}
+                    />
+                  </div>
+                )}
+              />
             ))}
             {error?.append && <FileLoadError operation="append" message={error.message} onRetry={retry} />}
             {!error && preview?.truncated && !preview.isBinary && <button type="button" className="m-3 rounded border border-border px-3 py-1.5 text-xs hover:bg-accent"
@@ -313,6 +612,24 @@ export function FilePreviewSheet({
           </>
         )}
       </div>
+      {!isExternal && rootPendingReviews.length > 0 ? (
+        <div className="shrink-0 border-t border-border/70 bg-background/95 p-2">
+          <PendingReview
+            comments={rootPendingReviews}
+            onJump={(comment) => {
+              if (comment.filePath !== path) {
+                useWorkspaceStore.getState().openRightSideForFile(comment.filePath, paneIdx, {
+                  workspaceRoot: comment.workspaceRoot || root,
+                });
+              }
+            }}
+            open={reviewDockOpen}
+            setOpen={setReviewDockOpen}
+            sending={sendingReview}
+            setSending={setSendingReview}
+          />
+        </div>
+      ) : null}
     </div>
   );
 }

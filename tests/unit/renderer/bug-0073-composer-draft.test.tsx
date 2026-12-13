@@ -18,9 +18,9 @@ vi.mock('@/stores/session.store', async (load) => {
 
 const a = sessionDraftKey('node', 'a');
 const b = sessionDraftKey('node', 'b');
-const welcome = welcomeDraftKey('node', ['repo', 'second']);
-const keys = [a, b, welcome, welcomeDraftKey('node', []), welcomeDraftKey('node', ['repo']),
-  welcomeDraftKey('node', '/repo'), sessionDraftKey('remote', 'a')];
+const welcome = welcomeDraftKey('node');
+const remoteWelcome = welcomeDraftKey('remote');
+const keys = [a, b, welcome, remoteWelcome, sessionDraftKey('remote', 'a')];
 
 function image(byte: number) {
   const name = `${byte}.png`;
@@ -56,14 +56,17 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe('0073 · 窗口内未发送附件草稿', () => {
-  it('按节点、会话、项目组合和旧版目录隔离，首帧恢复原始文件与顺序', () => {
+describe('0073 / 0084 · 窗口内未发送草稿隔离与欢迎态整体保留', () => {
+  it('正式会话按节点与会话隔离，欢迎态按节点统一整体保留且首帧恢复原始文件与顺序', () => {
     const revoke = vi.spyOn(URL, 'revokeObjectURL');
     const files = [image(1), { ...image(2), kind: 'file' as const, name: 'notes.txt', previewUrl: undefined }];
     updateDraft(a, { markup: '正文', files });
     for (const key of keys.slice(1)) expect(composer(key, null).html).toBe('<span>:</span>');
-    updateDraft(welcome, { files: [image(3)] });
-    expect(readDraft(welcomeDraftKey('node', ['second', 'repo']))).toBe(readDraft(welcome));
+    updateDraft(welcome, { markup: '虚拟工作区已输入正文', files: [image(3)] });
+    // 同节点新建对话统一复用同一个整体草稿键，变更虚拟工作区选中项目不会切槽位导致文本消失。
+    expect(readDraft(welcomeDraftKey('node'))).toBe(readDraft(welcome));
+    expect(composer(welcome, null).html).toContain('虚拟工作区已输入正文:3.png');
+    expect(composer(remoteWelcome, null).html).toBe('<span>:</span>');
     expect(composer(a, 'a').html).toContain('正文:1.png,notes.txt');
     expect(readDraft(a).files[0].file).toBe(files[0].file);
     expect(revoke).not.toHaveBeenCalled();

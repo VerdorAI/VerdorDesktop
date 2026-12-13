@@ -372,6 +372,12 @@ export interface WorkspaceStoreState {
   toggleExpandedDir: (workspaceRoot: string, dir: string) => void;
   invalidateDirectories: (workspaceRoot: string, changedDirs: readonly string[], gitChanged?: boolean) => void;
   readWorkspaceFile: (workspaceRoot: string, relativePath: string, opts?: ReadFileOptions) => Promise<CachedFilePreview | null>;
+  writeWorkspaceFile: (
+    workspaceRoot: string,
+    relativePath: string,
+    textContent: string,
+    expectedSha256?: string,
+  ) => Promise<CachedFilePreview>;
   /** 按只读权限临时读取选中工作区之外的外部文件（不纳入目录监听与 Git 状态）。 */
   readExternalFile: (externalPath: string, opts?: ReadFileOptions) => Promise<CachedFilePreview | null>;
   /** 主动扫描并卸载已超过空闲 TTL 的非活跃文件预览缓存条目（同时释放 Blob ObjectURL），返回卸载条数。 */
@@ -1975,6 +1981,55 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
           }),
         retryFn: () => get().readWorkspaceFile(root, path, { allowImage }),
       });
+    },
+
+    writeWorkspaceFile: async (root, inputPath, textContent, expectedSha256) => {
+      const safeRoot = sanitizeWorkspaceRpcRoot(root);
+      if (!safeRoot) {
+        throw new Error('工作区路径无效，无法保存文件');
+      }
+      const path = tryNormalizeWorkspaceRelativePath(safeRoot, inputPath);
+      if (!path) {
+        throw new Error('该路径不在当前工作区或已挂载仓库范围内，无法保存');
+      }
+      const client = getVerdorClient();
+      if (typeof client.writeWorkspaceFile !== 'function') {
+        throw new Error('当前后台服务版本暂不支持直接保存文件，请升级并重启后台服务后重试');
+      }
+      const res = await client.writeWorkspaceFile({
+        workspaceRoot: safeRoot,
+        relativePath: path,
+        textContent,
+        ...(expectedSha256 ? { expectedSha256 } : {}),
+      });
+      const key = workspaceCacheKey(safeRoot, path);
+      const prev = get().filePreviewCache[key];
+      const nextPreview: CachedFilePreview = {
+        path,
+        textContent,
+        truncated: false,
+        isBinary: false,
+        detectedMime: prev?.detectedMime || 'text/plain; charset=utf-8',
+        totalBytes: res.totalBytes,
+        sha256: res.sha256,
+        fetchedUnixMs: Date.now(),
+      };
+      const unstagedDiffKey = fileDiffKey(safeRoot, path, false);
+      const stagedDiffKey = fileDiffKey(safeRoot, path, true);
+      set((state) => {
+        const nextDiffCache = { ...state.fileDiffCache };
+        delete nextDiffCache[unstagedDiffKey];
+        delete nextDiffCache[stagedDiffKey];
+        return {
+          filePreviewCache: {
+            ...state.filePreviewCache,
+            [key]: nextPreview,
+          },
+          fileDiffCache: nextDiffCache,
+        };
+      });
+      void get().loadWorkspaceGit(safeRoot).catch(() => {});
+      return nextPreview;
     },
 
     readExternalFile: async (externalPath, { allowImage = false, offsetBytes, append = false, force = false } = {}) => {

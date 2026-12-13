@@ -11,12 +11,10 @@ import {
   normalizePendingApproval,
   type GetSessionSnapshotResponse__Output,
   type ListSessionMessagesResponse__Output,
-  type StoredMessage__Output,
 } from '@shared/types/index';
-import { completedSubSessionId } from './subsession-notice';
-import { classifyActivityStep } from './classifier';
 import { applyDeliveryQueue } from './session-delivery';
-import { readRequestedModel } from './requested-model';
+import { classifyActivityStep } from './classifier';
+import { completedSubSessionId } from './subsession-notice';
 import { applySessionFrame, compareSeq, flattenTurns, parseTimestamp } from './reducer';
 import { buildContextWindow, buildUsage } from './reducer-helpers';
 import {
@@ -24,13 +22,12 @@ import {
   linkSubagentToParentTool,
   mergeExternalSubagentSnapshots,
 } from './reducer-subagents';
-import {
-  toTimelineAttachments,
-  type RepoContext,
-  type SessionViewState,
-  type TimelineItem,
-  type TimelineTurn,
-  type ToolCallTimelineItem,
+import { storedMessagesToTurns } from './stored-messages';
+import type {
+  RepoContext,
+  SessionViewState,
+  TimelineItem,
+  TimelineTurn,
 } from './types';
 
 // ==============================
@@ -84,186 +81,7 @@ function extractInitialRepoContext(
  * const viewState = hydrateSessionSnapshot(snapshotResponse);
  * ```
  */
-// 将有序持久化消息切片转换为按 turnId 归组的 TimelineTurn 列表（共享于首屏快照与历史懒加载分页）。
-function storedMessagesToTurns(
-  messages: readonly StoredMessage__Output[],
-  initialRepoContext: RepoContext | null,
-): {
-  turns: TimelineTurn[];
-  flatItems: TimelineItem[];
-  subSessionCompletions: Map<string, string>;
-  repoContext: RepoContext | null;
-} {
-  const subSessionCompletions = new Map<string, string>();
-  const requestedModels = new Map<string, TimelineTurn['requestedModel']>();
-  const flatItems: TimelineItem[] = [];
-  const toolIndex = new Map<string, number>();
-  let repoContext = initialRepoContext;
-
-  for (const msg of messages) {
-    const ts = parseTimestamp(msg.createdUnixMs);
-    const role = msg.role;
-    const msgTurnId = msg.turnId || `snapshot-msg-${msg.messageId}`;
-    const requestedModel = readRequestedModel(msg);
-    if (requestedModel) requestedModels.set(msgTurnId, requestedModel);
-
-    // 用户消息可能同时包含文本块与多个附件块（或纯附件无文本块），归并进同一条用户消息气泡中展示。
-    if (role === 'MESSAGE_ROLE_USER') {
-      const textParts: string[] = [];
-      const attachmentBlocks = [];
-      for (const block of msg.blocks ?? []) {
-        if (!block) continue;
-        if (block.block === 'text' && block.text) {
-          textParts.push(block.text.text);
-        } else if (block.block === 'attachment' && block.attachment) {
-          attachmentBlocks.push(block.attachment);
-        }
-      }
-      const attachments = toTimelineAttachments(attachmentBlocks);
-      if (textParts.length > 0 || attachments.length > 0) {
-        flatItems.push({
-          id: textParts.length > 0 ? `${msg.messageId}-text-0` : `${msg.messageId}-attachment-0`,
-          kind: 'user',
-          turnId: msgTurnId,
-          text: textParts.join('\n'),
-          ...(attachments.length > 0 ? { attachments } : {}),
-          timestampUnixMs: ts,
-        });
-      }
-      continue;
-    }
-
-    for (let idx = 0; idx < (msg.blocks ?? []).length; idx++) {
-      const block = msg.blocks[idx];
-      if (!block) continue;
-
-      if (block.block === 'text' && block.text) {
-        const childId = role === 'MESSAGE_ROLE_SYSTEM' && completedSubSessionId(block.text.text);
-        if (childId) {
-          subSessionCompletions.set(childId, block.text.text);
-          continue;
-        }
-        flatItems.push({
-          id: `${msg.messageId}-text-${idx}`,
-          kind: role === 'MESSAGE_ROLE_SYSTEM' ? 'system' : 'assistant',
-          turnId: msgTurnId,
-          text: block.text.text,
-          timestampUnixMs: ts,
-        });
-      } else if (block.block === 'thinking' && block.thinking) {
-        flatItems.push({
-          id: `${msg.messageId}-thinking-${idx}`,
-          kind: 'thinking',
-          turnId: msgTurnId,
-          text: block.thinking.thinking,
-          timestampUnixMs: ts,
-        });
-      } else if (block.block === 'toolUse' && block.toolUse) {
-        const activity = classifyActivityStep(
-          block.toolUse.toolName,
-          block.toolUse.inputJson,
-          '',
-          repoContext,
-        );
-        const toolItem: ToolCallTimelineItem = {
-          id: `tool-${block.toolUse.toolCallId}`,
-          kind: 'tool_call',
-          turnId: msgTurnId,
-          toolCallId: block.toolUse.toolCallId,
-          toolName: block.toolUse.toolName,
-          inputJson: block.toolUse.inputJson,
-          output: '',
-          isError: false,
-          status: 'running',
-          timestampUnixMs: ts,
-          activity,
-          ...(activity.diffStats ? { diffStats: activity.diffStats } : {}),
-          ...(activity.git ? { gitEvent: activity.git } : {}),
-        };
-        if (activity.git?.kind === 'git_switch_repo') {
-          repoContext = {
-            repo: activity.git.switchRepo.toRepo,
-            branch: activity.git.switchRepo.toBranch,
-            worktreePath: activity.git.switchRepo.worktreePath,
-          };
-        }
-        toolIndex.set(block.toolUse.toolCallId, flatItems.length);
-        flatItems.push(toolItem);
-      } else if (block.block === 'toolResult' && block.toolResult) {
-        const existingIdx = toolIndex.get(block.toolResult.toolCallId);
-        if (existingIdx !== undefined) {
-          const prev = flatItems[existingIdx] as ToolCallTimelineItem;
-          const activity = classifyActivityStep(
-            prev.toolName,
-            prev.inputJson,
-            block.toolResult.output,
-            repoContext,
-          );
-          flatItems[existingIdx] = {
-            ...prev,
-            output: block.toolResult.output,
-            isError: block.toolResult.isError,
-            status: 'completed',
-            activity,
-            ...(activity.diffStats ? { diffStats: activity.diffStats } : {}),
-            ...(activity.git ? { gitEvent: activity.git } : {}),
-          };
-        } else {
-          const activity = classifyActivityStep(
-            block.toolResult.toolName,
-            '',
-            block.toolResult.output,
-            repoContext,
-          );
-          flatItems.push({
-            id: `tool-res-${block.toolResult.toolCallId}-${idx}`,
-            kind: 'tool_call',
-            turnId: msgTurnId,
-            toolCallId: block.toolResult.toolCallId,
-            toolName: block.toolResult.toolName,
-            inputJson: '',
-            output: block.toolResult.output,
-            isError: block.toolResult.isError,
-            status: 'completed',
-            timestampUnixMs: ts,
-            activity,
-            ...(activity.diffStats ? { diffStats: activity.diffStats } : {}),
-            ...(activity.git ? { gitEvent: activity.git } : {}),
-          });
-        }
-      }
-    }
-  }
-
-  const turnOrder: string[] = [];
-  const turnItemsMap = new Map<string, TimelineItem[]>();
-  for (const item of flatItems) {
-    const key = item.turnId || '__snapshot__';
-    let list = turnItemsMap.get(key);
-    if (!list) {
-      list = [];
-      turnItemsMap.set(key, list);
-      turnOrder.push(key);
-    }
-    list.push(item);
-  }
-
-  const turns: TimelineTurn[] = turnOrder.map((tId) => {
-    const tItems = turnItemsMap.get(tId) ?? [];
-    const startedUnixMs = tItems[0]?.timestampUnixMs ?? Date.now();
-    const lastTs = tItems[tItems.length - 1]?.timestampUnixMs ?? startedUnixMs;
-    return {
-      turnId: tId,
-      requestedModel: requestedModels.get(tId),
-      status: 'completed',
-      items: tItems,
-      startedUnixMs,
-      settledUnixMs: lastTs,
-    };
-  });
-
-  return { turns, flatItems, repoContext, subSessionCompletions };
-}
+// 将有序持久化消息切片转换为按 turnId 归组的 TimelineTurn 列表已收口至 `./stored-messages.ts`。
 
 function enrichCommittedTurnToolLink(
   state: SessionViewState,

@@ -244,7 +244,7 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
   const defaultHarnessKind: HarnessKind = defaultProvider?.harnessKind ?? 'HARNESS_KIND_BAMBOO';
   const defaultProviderId: string = defaultProvider?.providerId ?? 'bamboo';
 
-  const draftKey = welcomeDraftKey(nodeKey, legacyDaemonMode ? effectiveWorkspaceRoot : draftRepoIds);
+  const draftKey = welcomeDraftKey(nodeKey);
   const { markup: draftMarkup } = useComposerDraft(draftKey);
   const setDraftMarkup = React.useCallback((markup: string) => {
     updateDraft(draftKey, { markup });

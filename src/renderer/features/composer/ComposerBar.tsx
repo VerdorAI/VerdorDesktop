@@ -225,11 +225,8 @@ const EMPTY_PROTO_CONFIG_OPTIONS: readonly ProtoSessionConfigOption__Output[] = 
 export function ComposerBar(props: ComposerBarProps) {
   const node = useConnectionStore((s) => s.activeNodeId || s.connection.endpointAddress || 'default');
   const activeId = useSessionStore((s) => s.activeSessionId);
-  const repos = useProjectStore((s) => s.draftRepoIds);
   const id = props.sessionId === undefined ? activeId : props.sessionId;
-  const draftKey = props.draftKey ?? (id
-    ? sessionDraftKey(node, id)
-    : welcomeDraftKey(node, repos.length ? repos : props.workspaceRoot ?? ''));
+  const draftKey = props.draftKey ?? (id ? sessionDraftKey(node, id) : welcomeDraftKey(node));
   return <DraftComposer key={draftKey} {...props} draftKey={draftKey} />;
 }
 

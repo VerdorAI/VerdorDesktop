@@ -121,6 +121,8 @@ import {
   type ReadSkillContentResponse__Output,
   type ReadWorkspaceFileInput,
   type ReadWorkspaceFileResult,
+  type WriteWorkspaceFileInput,
+  type WriteWorkspaceFileResult,
   type RegisteredRepo__Output,
   type ApplyRepoNameInput,
   type AddWorkspaceToSessionInput,
@@ -1287,6 +1289,26 @@ export async function readWorkspaceFileViaConnect(
     req,
   );
   return normalizeConnectReadFilePayload(res);
+}
+
+/** 在工作区边界内安全写回文本文件。 @internal */
+export async function writeWorkspaceFileViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req: WriteWorkspaceFileInput,
+): Promise<WriteWorkspaceFileResult> {
+  const res = await invokeConnectUnary<
+    WriteWorkspaceFileInput,
+    { totalBytes?: string | number; sha256?: string }
+  >(
+    endpoint,
+    'verdor.core.v1.WorkspaceService',
+    'WriteWorkspaceFile',
+    req,
+  );
+  return {
+    totalBytes: Number(res.totalBytes ?? 0) || 0,
+    sha256: res.sha256 ?? '',
+  };
 }
 
 /** 读取工作区之外受控常规外部文件的只读正文或白名单图像内容。 @internal */

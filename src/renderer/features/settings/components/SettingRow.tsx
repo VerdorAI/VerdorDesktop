@@ -51,17 +51,17 @@ export const SettingsGroupCard: React.FC<SettingsGroupCardProps> = ({
       data-slot={dataSlot}
       data-settings-row-id={rowId}
       className={cn(
-        'overflow-hidden rounded-lg border border-border/80 bg-card divide-y divide-border/70 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]',
+        'overflow-hidden rounded-xl border border-border/60 bg-card/85 divide-y divide-border/45 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]',
         focused && 'settings-row-focus-pulse',
         className,
       )}
     >
       {hasHeader ? (
-        <div className="flex flex-wrap items-center justify-between gap-3 bg-secondary/35 px-5 py-3">
+        <div className="flex flex-wrap items-center justify-between gap-3 px-5 pt-3.5 pb-3">
           <div className="min-w-0 flex-1">
-            {title ? <div className="text-[14px] font-medium text-foreground">{title}</div> : null}
+            {title ? <div className="text-[13.5px] font-medium text-foreground">{title}</div> : null}
             {description ? (
-              <div className="mt-0.5 text-[12px] leading-relaxed text-muted-foreground">
+              <div className="mt-0.5 text-[12px] leading-relaxed text-muted-foreground/85">
                 {description}
               </div>
             ) : null}
@@ -174,7 +174,7 @@ export function SettingsSegmentedControl<T extends string>({
     <div
       role="group"
       aria-label={ariaLabel}
-      className={cn('inline-flex flex-wrap rounded-lg bg-muted p-0.5', className)}
+      className={cn('inline-flex flex-wrap rounded-lg bg-muted/75 p-0.5', className)}
     >
       {options.map((opt) => {
         const active = value === opt.value;
@@ -188,7 +188,7 @@ export function SettingsSegmentedControl<T extends string>({
             className={cn(
               'rounded-md px-2.5 py-1 text-[12px] tx-fast cursor-pointer',
               active
-                ? 'bg-card font-medium text-foreground shadow-2xs ring-1 ring-border/70'
+                ? 'bg-background font-medium text-foreground shadow-2xs ring-1 ring-border/55'
                 : 'text-muted-foreground hover:text-foreground',
             )}
           >

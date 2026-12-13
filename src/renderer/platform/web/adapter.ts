@@ -119,6 +119,8 @@ import type {
   ReadExternalFileResult,
   ReadWorkspaceFileInput,
   ReadWorkspaceFileResult,
+  WriteWorkspaceFileInput,
+  WriteWorkspaceFileResult,
   RemoteNodeProfile,
   RemoveWorktreeInput,
   ResolveModelMetadataInput,
@@ -904,6 +906,11 @@ export class WebConnectAdapter implements VerdorClient {
   /** 安全读取远端工作区文件正文或白名单图片内容。 */
   readWorkspaceFile(req: ReadWorkspaceFileInput): Promise<ReadWorkspaceFileResult> {
     return serviceRpc.readWorkspaceFileViaConnect(this.getEndpointConfig(), req);
+  }
+
+  /** 在远端工作区边界内安全写回文本文件。 */
+  writeWorkspaceFile(req: WriteWorkspaceFileInput): Promise<WriteWorkspaceFileResult> {
+    return serviceRpc.writeWorkspaceFileViaConnect(this.getEndpointConfig(), req);
   }
 
   /** 在受控只读预览语义下读取远端工作区之外的常规外部文件。 */

@@ -25,13 +25,13 @@ import {
   Type,
   X,
 } from 'lucide-react';
-import { StatusSpine } from '@/components/ui/status-badge';
 import { formatKeybindingHint } from '@/lib/keybindings';
 import { cn } from '@/lib/utils';
 import { getPlatformCapabilities } from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
 import { useProjectStore } from '@/stores/project.store';
 import { useUiStore, type SettingsSectionId } from '@/stores/ui.store';
+import { ContextualDeviceScopePill } from './components/ContextualDeviceScopePill';
 import { SETTINGS_NAV_SECTIONS } from './searchIndex';
 import type { SettingsCategoryGroupId, SettingsNavSectionMeta } from './types';
 
@@ -124,18 +124,33 @@ export const SettingsNav: React.FC<SettingsNavProps> = ({
     [connection.harnesses],
   );
 
-  const groupedSections = React.useMemo(() => {
+  const { appGroups, deviceGroups, aboutSection } = React.useMemo(() => {
     const byGroup = new Map<SettingsCategoryGroupId, SettingsNavSectionMeta[]>();
     for (const group of NAV_GROUP_ORDER) {
       byGroup.set(group.id, []);
     }
+    let about: SettingsNavSectionMeta | null = null;
     for (const section of SETTINGS_NAV_SECTIONS) {
+      if (section.id === 'about') {
+        about = section;
+        continue;
+      }
       byGroup.get(section.group)?.push(section);
     }
-    return NAV_GROUP_ORDER.map((group) => ({
-      ...group,
-      items: byGroup.get(group.id) ?? [],
-    }));
+    const buildGroups = (ids: readonly SettingsCategoryGroupId[]) =>
+      ids
+        .map((id) => {
+          const meta = NAV_GROUP_ORDER.find((g) => g.id === id);
+          if (!meta) return null;
+          return { ...meta, items: byGroup.get(id) ?? [] };
+        })
+        .filter((g): g is { readonly id: SettingsCategoryGroupId; readonly label: string; items: SettingsNavSectionMeta[] } => Boolean(g && g.items.length > 0));
+
+    return {
+      appGroups: buildGroups(['preferences', 'system']),
+      deviceGroups: buildGroups(['models_agents', 'workspace_data']),
+      aboutSection: about,
+    };
   }, []);
 
   const hasSearchQuery = searchQuery.trim().length > 0;
@@ -149,21 +164,106 @@ export const SettingsNav: React.FC<SettingsNavProps> = ({
     onSelectSection(sectionId);
   };
 
+  const renderNavButton = (item: SettingsNavSectionMeta) => {
+    const isActive = !hasSearchQuery && activeSection === item.id;
+    return (
+      <button
+        key={item.id}
+        type="button"
+        data-slot={`settings-nav-item-${item.id}`}
+        data-settings-scope={item.scope}
+        aria-current={isActive ? 'page' : undefined}
+        onClick={() => handleSelectNavItem(item.id)}
+        className={cn(
+          'relative flex h-[32px] w-full items-center justify-between gap-2 rounded-lg px-2.5 text-left text-[13px] tx-fast cursor-pointer',
+          isActive
+            ? 'bg-accent font-medium text-foreground'
+            : 'font-normal text-muted-foreground/90 hover:bg-accent/50 hover:text-foreground',
+        )}
+      >
+        <span className="flex min-w-0 items-center gap-2.5">
+          <span
+            aria-hidden="true"
+            className={cn(
+              'inline-flex shrink-0 items-center justify-center tx-fast',
+              isActive ? 'text-foreground' : 'text-muted-foreground/80',
+            )}
+          >
+            {renderNavIcon(item.icon)}
+          </span>
+          <span className="truncate">{item.title}</span>
+        </span>
+
+        <span className="flex shrink-0 items-center gap-1.5">
+          {item.id === 'shortcuts' && customKeybindingsCount > 0 ? (
+            <span
+              data-slot="settings-nav-shortcuts-badge"
+              className="tabular inline-flex min-w-[18px] items-center justify-center rounded-full bg-background/70 px-1.5 py-0.5 text-[10.5px] font-medium leading-none text-muted-foreground"
+            >
+              {customKeybindingsCount}
+            </span>
+          ) : null}
+
+          {item.id === 'agents' && readyAgentsCount > 0 ? (
+            <span
+              data-slot="settings-nav-agents-badge"
+              className="tabular inline-flex min-w-[18px] items-center justify-center rounded-full bg-background/70 px-1.5 py-0.5 text-[10.5px] font-medium leading-none text-muted-foreground"
+            >
+              {readyAgentsCount}
+            </span>
+          ) : null}
+
+          {item.id === 'projects' ? (
+            <span
+              data-slot="settings-nav-projects-badge"
+              className="tabular inline-flex min-w-[18px] items-center justify-center rounded-full bg-background/70 px-1.5 py-0.5 text-[10.5px] font-medium leading-none text-muted-foreground"
+            >
+              {registeredRepoCount}
+            </span>
+          ) : null}
+
+          {item.id === 'devices' ? (
+            <span
+              data-slot="settings-nav-devices-badge"
+              className="tabular inline-flex min-w-[18px] items-center justify-center rounded-full bg-background/70 px-1.5 py-0.5 text-[10.5px] font-medium leading-none text-muted-foreground"
+            >
+              {deviceCount}
+            </span>
+          ) : null}
+
+          {isMobile ? (
+            <ChevronRight
+              aria-hidden="true"
+              className="size-3.5 text-muted-foreground/80"
+              strokeWidth={1.75}
+            />
+          ) : null}
+        </span>
+      </button>
+    );
+  };
+
   return (
     <aside
       aria-label="设置分类导览"
       data-slot="settings-nav"
       className={cn(
-        'flex min-h-0 flex-col gap-3 bg-[var(--sidebar)] p-3 select-none',
-        isMobile ? 'w-full flex-1' : 'w-[232px] shrink-0 border-r border-border/75',
+        'flex min-h-0 flex-col gap-3 bg-[var(--sidebar)] px-3.5 py-4 select-none',
+        isMobile ? 'w-full flex-1' : 'w-[240px] shrink-0 border-r border-border/55',
         className,
       )}
     >
-      {/* 置顶无框即时搜索框（不再放置误导作用域的顶部设备卡片） */}
+      {!isMobile ? (
+        <div className="px-2 text-[14px] font-semibold tracking-[-0.01em] text-foreground">
+          设置
+        </div>
+      ) : null}
+
+      {/* 置顶极简搜索框 */}
       <div className="relative flex items-center">
         <Search
           aria-hidden="true"
-          className="pointer-events-none absolute left-2.5 size-3.5 text-muted-foreground"
+          className="pointer-events-none absolute left-2.5 size-3.5 text-muted-foreground/75"
           strokeWidth={1.75}
         />
         <input
@@ -171,12 +271,12 @@ export const SettingsNav: React.FC<SettingsNavProps> = ({
           type="text"
           value={searchQuery}
           onChange={(event) => onSearchQueryChange(event.target.value)}
-          placeholder="搜索设置项…"
+          placeholder="搜索设置…"
           aria-label="搜索设置项"
           data-slot="settings-nav-search"
           className={cn(
-            'h-8 w-full rounded-lg border border-border/80 bg-card pr-11 pl-8 text-[13px] text-foreground placeholder:text-muted-foreground/75 select-text tx-fast',
-            'focus:border-primary/70 focus:outline-none',
+            'h-8 w-full rounded-lg border border-border/60 bg-background/65 pr-11 pl-8 text-[12.5px] text-foreground placeholder:text-muted-foreground/70 select-text tx-fast',
+            'focus:border-primary/60 focus:bg-background focus:outline-none',
           )}
         />
         {searchQuery.length > 0 ? (
@@ -195,14 +295,14 @@ export const SettingsNav: React.FC<SettingsNavProps> = ({
         ) : !isMobile ? (
           <kbd
             aria-hidden="true"
-            className="pointer-events-none absolute right-2 inline-flex h-[18px] items-center rounded-sm border border-border/80 bg-secondary px-1 font-mono text-[10px] font-medium text-muted-foreground"
+            className="pointer-events-none absolute right-2 inline-flex h-[18px] items-center rounded-sm px-1 font-mono text-[10px] font-medium text-muted-foreground/75"
           >
             {searchShortcutHint}
           </kbd>
         ) : null}
       </div>
 
-      {/* 4 组 10 项一级分类导览或窄屏搜索结果面板 */}
+      {/* 通用应用级 → 显性「设置对象」作用域分水岭 → 设备专属条目 */}
       {mobileSearchResultsNode ? (
         <div className="min-h-0 flex-1 overflow-y-auto rounded-lg bg-background p-2.5">
           {mobileSearchResultsNode}
@@ -210,112 +310,54 @@ export const SettingsNav: React.FC<SettingsNavProps> = ({
       ) : (
         <nav
           aria-label="设置分组列表"
-          className="no-scrollbar flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto pr-0.5 pt-0.5"
+          className="no-scrollbar flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto pr-0.5 pt-0.5"
         >
-          {groupedSections.map((group) => (
+          {appGroups.map((group) => (
             <div key={group.id} className="flex flex-col gap-0.5">
-              <div className="px-2.5 pb-1 text-[11.5px] font-medium tracking-[0.01em] text-muted-foreground/80">
+              <div className="px-2.5 pb-1 text-[11px] font-medium tracking-[0.01em] text-muted-foreground/70">
                 {group.label}
               </div>
-              {group.items.map((item) => {
-                const isActive = !hasSearchQuery && activeSection === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    data-slot={`settings-nav-item-${item.id}`}
-                    data-settings-scope={item.scope}
-                    aria-current={isActive ? 'page' : undefined}
-                    onClick={() => handleSelectNavItem(item.id)}
-                    className={cn(
-                      'relative flex h-[33px] w-full items-center justify-between gap-2 overflow-hidden rounded-lg pl-3 pr-2.5 text-left text-[13px] tx-fast cursor-pointer',
-                      isActive
-                        ? 'border border-border/70 bg-card font-medium text-primary shadow-2xs dark:text-foreground'
-                        : 'border border-transparent font-normal text-muted-foreground hover:bg-secondary/90 hover:text-foreground',
-                    )}
-                  >
-                    <StatusSpine
-                      tone={isActive ? 'primary' : 'none'}
-                      className="top-1.5 bottom-1.5"
-                    />
-                    <span className="flex min-w-0 items-center gap-2.5">
-                      <span
-                        aria-hidden="true"
-                        className={cn(
-                          'inline-flex shrink-0 items-center justify-center tx-fast',
-                          isActive ? 'text-primary' : 'text-muted-foreground',
-                        )}
-                      >
-                        {renderNavIcon(item.icon)}
-                      </span>
-                      <span className="truncate">{item.title}</span>
-                    </span>
+              {group.items.map(renderNavButton)}
+            </div>
+          ))}
 
-                    <span className="flex shrink-0 items-center gap-1.5">
-                      {item.id === 'shortcuts' && customKeybindingsCount > 0 ? (
-                        <span
-                          data-slot="settings-nav-shortcuts-badge"
-                          className="tabular inline-flex min-w-[20px] items-center justify-center rounded-full bg-secondary px-1.5 py-0.5 text-[11px] font-medium leading-none text-muted-foreground"
-                        >
-                          {customKeybindingsCount}
-                        </span>
-                      ) : null}
+          {/* 显性作用域分水岭：切换当前管理的设备对象 */}
+          <div
+            data-slot="settings-nav-scope-divider"
+            className="mt-1 flex flex-col gap-1.5 border-t border-border/50 pt-3"
+          >
+            <div className="px-2.5 text-[11px] font-medium tracking-[0.01em] text-muted-foreground/75">
+              设置对象
+            </div>
+            <ContextualDeviceScopePill className="h-8 w-full max-w-none justify-between rounded-lg border-border/65 bg-background/70 px-2.5 text-[12.5px] shadow-none" />
+          </div>
 
-                      {item.id === 'agents' && readyAgentsCount > 0 ? (
-                        <span
-                          data-slot="settings-nav-agents-badge"
-                          className="tabular inline-flex min-w-[20px] items-center justify-center rounded-full bg-secondary px-1.5 py-0.5 text-[11px] font-medium leading-none text-muted-foreground"
-                        >
-                          {readyAgentsCount}
-                        </span>
-                      ) : null}
-
-                      {item.id === 'projects' ? (
-                        <span
-                          data-slot="settings-nav-projects-badge"
-                          className="tabular inline-flex min-w-[20px] items-center justify-center rounded-full bg-secondary px-1.5 py-0.5 text-[11px] font-medium leading-none text-muted-foreground"
-                        >
-                          {registeredRepoCount}
-                        </span>
-                      ) : null}
-
-                      {item.id === 'devices' ? (
-                        <span
-                          data-slot="settings-nav-devices-badge"
-                          className="tabular inline-flex min-w-[20px] items-center justify-center rounded-full bg-secondary px-1.5 py-0.5 text-[11px] font-medium leading-none text-muted-foreground"
-                        >
-                          {deviceCount}
-                        </span>
-                      ) : null}
-
-                      {isMobile ? (
-                        <ChevronRight
-                          aria-hidden="true"
-                          className="size-3.5 text-muted-foreground/80"
-                          strokeWidth={1.75}
-                        />
-                      ) : null}
-                    </span>
-                  </button>
-                );
-              })}
+          {deviceGroups.map((group) => (
+            <div key={group.id} className="flex flex-col gap-0.5">
+              <div className="px-2.5 pb-1 text-[11px] font-medium tracking-[0.01em] text-muted-foreground/70">
+                {group.label}
+              </div>
+              {group.items.map(renderNavButton)}
             </div>
           ))}
         </nav>
       )}
 
-      {/* 脚栏：Esc 返回对话提示 + 轻量版本号 */}
-      <div className="flex items-center justify-between gap-2 border-t border-border px-1.5 pt-2.5 text-[11.5px] text-muted-foreground">
-        <span className="inline-flex items-center gap-1.5">
-          <span>按</span>
-          <kbd className="inline-flex h-[19px] min-w-[24px] items-center justify-center rounded-sm border border-border bg-secondary px-1.5 font-mono text-[10.5px] font-medium text-foreground">
-            {escHint}
-          </kbd>
-          <span>返回对话</span>
-        </span>
-        <span className="tabular font-mono text-[11px] text-muted-foreground/85">
-          {DESKTOP_VERSION_LABEL}
-        </span>
+      {/* 底部固定「关于与更新」入口与轻量快捷键脚栏 */}
+      <div className="flex flex-col gap-2 border-t border-border/55 pt-2.5">
+        {aboutSection ? renderNavButton(aboutSection) : null}
+        <div className="flex items-center justify-between gap-2 px-2 text-[11px] text-muted-foreground/80">
+          <span className="inline-flex items-center gap-1.5">
+            <span>按</span>
+            <kbd className="inline-flex h-[18px] min-w-[22px] items-center justify-center rounded-sm border border-border/65 bg-background/70 px-1.5 font-mono text-[10px] font-medium text-foreground/85">
+              {escHint}
+            </kbd>
+            <span>返回对话</span>
+          </span>
+          <span className="tabular font-mono text-[10.5px] text-muted-foreground/75">
+            {DESKTOP_VERSION_LABEL}
+          </span>
+        </div>
       </div>
     </aside>
   );

@@ -12,6 +12,7 @@ import { classifyActivityStep } from './classifier';
 import {
   deriveNextRepoContext,
   ensureActiveTurn,
+  isAllowedApprovalDecision,
   withUpdatedActiveTurn,
 } from './reducer-helpers';
 import { applySubagentToolCall, linkSubagentToParentTool } from './reducer-subagents';
@@ -93,6 +94,8 @@ export function applyToolCallStarted(
     ...(existing?.durationMs !== undefined ? { durationMs: existing.durationMs } : {}),
     timestampUnixMs: existing?.timestampUnixMs ?? ts,
     activity,
+    ...(existing?.approvalGranted ? { approvalGranted: true } : {}),
+    ...(existing?.approvalId ? { approvalId: existing.approvalId } : {}),
     ...(activity.diffStats ? { diffStats: activity.diffStats } : {}),
     ...(activity.git ? { gitEvent: activity.git } : {}),
     ...(linkedSubagentId ? { linkedSubagentId } : {}),
@@ -102,7 +105,27 @@ export function applyToolCallStarted(
   if (existingIdx >= 0) {
     nextItems[existingIdx] = nextTool;
   } else {
-    nextItems.push(nextTool);
+    // 兼容极罕见乱序：若允许审批先于 toolCallStarted 到达且同 ID 唯一，则原地吸收横幅。
+    const cleanTcId = ev.toolCallId.trim();
+    const bannerIdx = cleanTcId
+      ? nextItems.findIndex(
+          (item) =>
+            item.kind === 'approval_resolved' &&
+            item.toolCallId.trim() === cleanTcId &&
+            isAllowedApprovalDecision(item.decision),
+        )
+      : -1;
+    if (bannerIdx >= 0) {
+      const priorBanner = nextItems[bannerIdx];
+      nextItems.splice(bannerIdx, 1);
+      nextItems.push({
+        ...nextTool,
+        approvalGranted: true,
+        ...(priorBanner?.kind === 'approval_resolved' ? { approvalId: priorBanner.approvalId } : {}),
+      });
+    } else {
+      nextItems.push(nextTool);
+    }
   }
   const nextExternalSubagents =
     linkedSubagentId && !linkedSubagentId.startsWith('meta:') && ev.toolCallId

@@ -113,6 +113,17 @@ export interface CodeBlockProps {
   className?: string;
   onLineSelectionEnd?: (range: SelectedLineRange | null) => void;
   onQuoteLines?: (startLine: number, endLine: number, snippet: string) => void;
+  /** 可选自定义行选注解渲染器（例如在文件源码高亮态弹出与 Diff 同款的评论对话框）。 */
+  renderSelectionAnnotation?: (ctx: {
+    startLine: number;
+    endLine: number;
+    snippet: string;
+    clearSelection: () => void;
+  }) => React.ReactNode;
+  /** 可选行内审阅批注列表（例如展示该文件已加入待发队列的行级批注）。 */
+  extraLineAnnotations?: readonly LineAnnotation<unknown>[];
+  /** 渲染 {@link extraLineAnnotations} 对应的行内批注节点。 */
+  renderExtraAnnotation?: (annotation: LineAnnotation<unknown>) => React.ReactNode;
 }
 
 // ==============================
@@ -148,6 +159,9 @@ export function CodeBlock({
   className,
   onLineSelectionEnd,
   onQuoteLines,
+  renderSelectionAnnotation,
+  extraLineAnnotations,
+  renderExtraAnnotation,
 }: CodeBlockProps) {
   const globalCodeWrap = useUiStore((s) => s.codeWrap);
   const [localWrap, setLocalWrap] = React.useState<boolean | null>(null);
@@ -254,16 +268,28 @@ export function CodeBlock({
     () => ({
       ...options,
       overflow: (effectiveWrap ? "wrap" : "scroll") as "wrap" | "scroll",
-      enableLineSelection: Boolean(onLineSelectionEnd || onQuoteLines),
+      enableLineSelection: Boolean(
+        onLineSelectionEnd || onQuoteLines || renderSelectionAnnotation,
+      ),
       onLineSelectionEnd: onSelect,
     }),
-    [options, effectiveWrap, onLineSelectionEnd, onQuoteLines, onSelect],
+    [options, effectiveWrap, onLineSelectionEnd, onQuoteLines, renderSelectionAnnotation, onSelect],
   );
 
-  const annotations: LineAnnotation<unknown>[] =
-    range && onQuoteLines
-      ? [{ lineNumber: Math.max(range.start, range.end), metadata: undefined }]
-      : [];
+  const SELECTION_ANNOTATION_SENTINEL = "__verdor_code_selection__";
+  const annotations: LineAnnotation<unknown>[] = React.useMemo(() => {
+    const list: LineAnnotation<unknown>[] = [];
+    if (extraLineAnnotations?.length) {
+      list.push(...extraLineAnnotations);
+    }
+    if (range && (renderSelectionAnnotation || onQuoteLines)) {
+      list.push({
+        lineNumber: Math.max(range.start, range.end),
+        metadata: SELECTION_ANNOTATION_SENTINEL,
+      });
+    }
+    return list;
+  }, [extraLineAnnotations, range, renderSelectionAnnotation, onQuoteLines]);
 
   const usePierreRenderer =
     !isStreamingIncomplete &&
@@ -340,20 +366,29 @@ export function CodeBlock({
           file={file}
           options={fileOptions}
           lineAnnotations={annotations}
-          renderAnnotation={() => {
-            if (!range || !onQuoteLines) return null;
+          renderAnnotation={(annotation) => {
+            if (annotation.metadata !== SELECTION_ANNOTATION_SENTINEL) {
+              return renderExtraAnnotation ? renderExtraAnnotation(annotation) : null;
+            }
+            if (!range) return null;
             const start = Math.min(range.start, range.end);
             const end = Math.max(range.start, range.end);
+            const snippet = lines.slice(start - 1, end).join("\n");
+            if (renderSelectionAnnotation) {
+              return renderSelectionAnnotation({
+                startLine: start,
+                endLine: end,
+                snippet,
+                clearSelection: () => onSelect(null),
+              });
+            }
+            if (!onQuoteLines) return null;
             return (
               <button
                 type="button"
                 className="m-1 rounded bg-accent px-2 py-1 font-sans text-xs text-primary"
                 onClick={() => {
-                  onQuoteLines(
-                    start,
-                    end,
-                    lines.slice(start - 1, end).join("\n"),
-                  );
+                  onQuoteLines(start, end, snippet);
                   onSelect(null);
                 }}
               >

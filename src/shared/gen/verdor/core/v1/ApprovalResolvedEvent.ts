@@ -9,6 +9,7 @@ export interface ApprovalResolvedEvent {
   'updatedInputJson'?: (string);
   'reason'?: (string);
   'resolvedByClientId'?: (string);
+  'toolName'?: (string);
 }
 
 export interface ApprovalResolvedEvent__Output {
@@ -18,4 +19,5 @@ export interface ApprovalResolvedEvent__Output {
   'updatedInputJson': (string);
   'reason': (string);
   'resolvedByClientId': (string);
+  'toolName': (string);
 }

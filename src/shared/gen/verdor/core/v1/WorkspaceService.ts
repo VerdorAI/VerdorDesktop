@@ -36,6 +36,8 @@ import type { UpdateSessionSkillsRequest as _verdor_core_v1_UpdateSessionSkillsR
 import type { UpdateSessionSkillsResponse as _verdor_core_v1_UpdateSessionSkillsResponse, UpdateSessionSkillsResponse__Output as _verdor_core_v1_UpdateSessionSkillsResponse__Output } from '../../../verdor/core/v1/UpdateSessionSkillsResponse';
 import type { WatchWorkspaceDirsRequest as _verdor_core_v1_WatchWorkspaceDirsRequest, WatchWorkspaceDirsRequest__Output as _verdor_core_v1_WatchWorkspaceDirsRequest__Output } from '../../../verdor/core/v1/WatchWorkspaceDirsRequest';
 import type { WatchWorkspaceDirsResponse as _verdor_core_v1_WatchWorkspaceDirsResponse, WatchWorkspaceDirsResponse__Output as _verdor_core_v1_WatchWorkspaceDirsResponse__Output } from '../../../verdor/core/v1/WatchWorkspaceDirsResponse';
+import type { WriteWorkspaceFileRequest as _verdor_core_v1_WriteWorkspaceFileRequest, WriteWorkspaceFileRequest__Output as _verdor_core_v1_WriteWorkspaceFileRequest__Output } from '../../../verdor/core/v1/WriteWorkspaceFileRequest';
+import type { WriteWorkspaceFileResponse as _verdor_core_v1_WriteWorkspaceFileResponse, WriteWorkspaceFileResponse__Output as _verdor_core_v1_WriteWorkspaceFileResponse__Output } from '../../../verdor/core/v1/WriteWorkspaceFileResponse';
 
 export interface WorkspaceServiceClient extends grpc.Client {
   CommitWorkspaceChanges(argument: _verdor_core_v1_CommitWorkspaceChangesRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_CommitWorkspaceChangesResponse__Output>): grpc.ClientUnaryCall;
@@ -191,6 +193,15 @@ export interface WorkspaceServiceClient extends grpc.Client {
   watchWorkspaceDirs(argument: _verdor_core_v1_WatchWorkspaceDirsRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_WatchWorkspaceDirsResponse__Output>): grpc.ClientUnaryCall;
   watchWorkspaceDirs(argument: _verdor_core_v1_WatchWorkspaceDirsRequest, callback: grpc.requestCallback<_verdor_core_v1_WatchWorkspaceDirsResponse__Output>): grpc.ClientUnaryCall;
   
+  WriteWorkspaceFile(argument: _verdor_core_v1_WriteWorkspaceFileRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_WriteWorkspaceFileResponse__Output>): grpc.ClientUnaryCall;
+  WriteWorkspaceFile(argument: _verdor_core_v1_WriteWorkspaceFileRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_WriteWorkspaceFileResponse__Output>): grpc.ClientUnaryCall;
+  WriteWorkspaceFile(argument: _verdor_core_v1_WriteWorkspaceFileRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_WriteWorkspaceFileResponse__Output>): grpc.ClientUnaryCall;
+  WriteWorkspaceFile(argument: _verdor_core_v1_WriteWorkspaceFileRequest, callback: grpc.requestCallback<_verdor_core_v1_WriteWorkspaceFileResponse__Output>): grpc.ClientUnaryCall;
+  writeWorkspaceFile(argument: _verdor_core_v1_WriteWorkspaceFileRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_WriteWorkspaceFileResponse__Output>): grpc.ClientUnaryCall;
+  writeWorkspaceFile(argument: _verdor_core_v1_WriteWorkspaceFileRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_WriteWorkspaceFileResponse__Output>): grpc.ClientUnaryCall;
+  writeWorkspaceFile(argument: _verdor_core_v1_WriteWorkspaceFileRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_WriteWorkspaceFileResponse__Output>): grpc.ClientUnaryCall;
+  writeWorkspaceFile(argument: _verdor_core_v1_WriteWorkspaceFileRequest, callback: grpc.requestCallback<_verdor_core_v1_WriteWorkspaceFileResponse__Output>): grpc.ClientUnaryCall;
+  
 }
 
 export interface WorkspaceServiceHandlers extends grpc.UntypedServiceImplementation {
@@ -228,6 +239,8 @@ export interface WorkspaceServiceHandlers extends grpc.UntypedServiceImplementat
   
   WatchWorkspaceDirs: grpc.handleUnaryCall<_verdor_core_v1_WatchWorkspaceDirsRequest__Output, _verdor_core_v1_WatchWorkspaceDirsResponse>;
   
+  WriteWorkspaceFile: grpc.handleUnaryCall<_verdor_core_v1_WriteWorkspaceFileRequest__Output, _verdor_core_v1_WriteWorkspaceFileResponse>;
+  
 }
 
 export interface WorkspaceServiceDefinition extends grpc.ServiceDefinition {
@@ -248,4 +261,5 @@ export interface WorkspaceServiceDefinition extends grpc.ServiceDefinition {
   StageWorkspaceFiles: MethodDefinition<_verdor_core_v1_StageWorkspaceFilesRequest, _verdor_core_v1_StageWorkspaceFilesResponse, _verdor_core_v1_StageWorkspaceFilesRequest__Output, _verdor_core_v1_StageWorkspaceFilesResponse__Output>
   UpdateSessionSkills: MethodDefinition<_verdor_core_v1_UpdateSessionSkillsRequest, _verdor_core_v1_UpdateSessionSkillsResponse, _verdor_core_v1_UpdateSessionSkillsRequest__Output, _verdor_core_v1_UpdateSessionSkillsResponse__Output>
   WatchWorkspaceDirs: MethodDefinition<_verdor_core_v1_WatchWorkspaceDirsRequest, _verdor_core_v1_WatchWorkspaceDirsResponse, _verdor_core_v1_WatchWorkspaceDirsRequest__Output, _verdor_core_v1_WatchWorkspaceDirsResponse__Output>
+  WriteWorkspaceFile: MethodDefinition<_verdor_core_v1_WriteWorkspaceFileRequest, _verdor_core_v1_WriteWorkspaceFileResponse, _verdor_core_v1_WriteWorkspaceFileRequest__Output, _verdor_core_v1_WriteWorkspaceFileResponse__Output>
 }

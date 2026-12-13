@@ -111,7 +111,9 @@ describe('BUG 0058 · 文件和差异读取失败', () => {
     await flush();
     const recovered = pane.rerender();
     expect(read).toHaveBeenLastCalledWith(root, path, { allowImage: false, append: true });
-    expect(findElement(recovered, (el) => el.props?.code === 'firstlast')).not.toBeNull();
+    expect(
+      findElement(recovered, (el) => el.props?.code === 'firstlast' || el.props?.value === 'firstlast'),
+    ).not.toBeNull();
     expect(failure(recovered)).toBeNull();
     pane.unmount();
   });

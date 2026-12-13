@@ -630,6 +630,19 @@ export function classifyActivityStep(
       target = '中止子会话';
     } else if (baseName === 'list_subsessions') {
       target = '查看子会话列表';
+    } else if (
+      baseName === 'call_mcp_tool' ||
+      baseName === 'use_mcp_tool' ||
+      baseName === 'mcp_call'
+    ) {
+      const mcpTool = readStringField(input, ['ToolName', 'tool_name', 'toolName', 'name']);
+      const mcpServer = readStringField(input, ['ServerName', 'server_name', 'serverName', 'server']);
+      if (mcpTool) {
+        const cleanTool = mcpTool.replace(/^mcp__[^_]+__/, '');
+        target = mcpServer && mcpServer !== 'verdor-core' ? `${mcpServer} / ${cleanTool}` : cleanTool;
+      } else {
+        target = filePath || query || command || toolName;
+      }
     } else {
       target = filePath || query || command || toolName;
     }

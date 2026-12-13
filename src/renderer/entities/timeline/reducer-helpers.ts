@@ -306,21 +306,58 @@ export function withUpdatedActiveTurn(
  * @param approvalId - 目标审批请求 ID
  * @returns 已存在审批结果横幅时返回 `true`
  */
+export function isAllowedApprovalDecision(decision: string | number | undefined): boolean {
+  return (
+    decision === 'APPROVAL_DECISION_KIND_ALLOW' ||
+    decision === 'APPROVAL_DECISION_KIND_ALLOW_ALWAYS' ||
+    decision === 1 ||
+    decision === 2
+  );
+}
+
+/**
+ * 尝试将一条「允许」裁决直接原地合入回合中唯一匹配的 `tool_call` 条目。
+ *
+ * @remarks
+ * 仅当裁决属于允许分支、具备非空 `toolCallId` 且该回合中恰好存在 1 条匹配 `tool_call` 时返回新数组；
+ * 拒绝、无调用 ID 或存在多个同名调用 ID 均返回 `null`，交由调用方保留独立可读审计行。
+ */
+export function mergeAllowedApprovalIntoTurnItems(
+  items: readonly TimelineItem[],
+  banner: { readonly approvalId: string; readonly toolCallId: string; readonly decision: string | number },
+): TimelineItem[] | null {
+  const cleanTcId = banner.toolCallId.trim();
+  if (!cleanTcId || !isAllowedApprovalDecision(banner.decision)) return null;
+  let matchIdx = -1;
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i];
+    if (item && item.kind === 'tool_call' && item.toolCallId.trim() === cleanTcId) {
+      if (matchIdx >= 0) return null; // 多条同 ID 存在歧义，不误标
+      matchIdx = i;
+    }
+  }
+  if (matchIdx < 0) return null;
+  const target = items[matchIdx];
+  if (!target || target.kind !== 'tool_call') return null;
+  const next = [...items];
+  next[matchIdx] = {
+    ...target,
+    approvalGranted: true,
+    approvalId: banner.approvalId,
+  };
+  return next;
+}
+
 export function hasResolvedApproval(state: SessionViewState, approvalId: string): boolean {
-  if (
-    state.activeTurn?.items.some(
-      (item) => item.kind === 'approval_resolved' && item.approvalId === approvalId,
-    )
-  ) {
+  const matchesItem = (item: TimelineItem) =>
+    (item.kind === 'approval_resolved' && item.approvalId === approvalId) ||
+    (item.kind === 'tool_call' && item.approvalId === approvalId);
+  if (state.activeTurn?.items.some(matchesItem)) {
     return true;
   }
   for (let i = state.committedTurns.length - 1; i >= 0; i--) {
     const turn = state.committedTurns[i];
-    if (
-      turn.items.some(
-        (item) => item.kind === 'approval_resolved' && item.approvalId === approvalId,
-      )
-    ) {
+    if (turn.items.some(matchesItem)) {
       return true;
     }
   }

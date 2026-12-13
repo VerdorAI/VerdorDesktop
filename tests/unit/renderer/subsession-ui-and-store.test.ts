@@ -945,6 +945,7 @@ describe('Plan 0009 Neon Audit Fixes: P1-A / P1-B / P2-A / P2-B regressions', ()
       approvalResolved: {
         approvalId: 'appr-sub-1',
         toolCallId: 'tc-sub-1',
+        toolName: '',
         decision: 'APPROVAL_DECISION_KIND_ALLOW',
         resolvedByClientId: 'desktop-1',
         updatedInputJson: '',

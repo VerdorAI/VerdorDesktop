@@ -145,6 +145,55 @@ export function buildApprovalVerdictLabel(
  * 远端仲裁。`'timeline'` 变体使用 `role="listitem"` 融入时间轴序列，`'banner'` 变体则使用
  * `role="status"` 作为独立横幅展示。
  */
+const INTERNAL_APPROVAL_ID_PATTERN =
+  /^(?:tc_(?:mcp|plg|pm|spawn|ext)_[0-9a-f-]+|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|call_[A-Za-z0-9_-]{8,})$/i;
+
+/**
+ * 将审批工具名转换为面向用户的可读标签，严禁向 L0 界面暴露内部 ID（`spec/0007`）。
+ */
+export function formatReadableApprovalToolName(rawToolName?: string): string {
+  const trimmed = (rawToolName || '').trim();
+  if (!trimmed || INTERNAL_APPROVAL_ID_PATTERN.test(trimmed)) return '';
+  const lower = trimmed.toLowerCase();
+  if (lower === 'request_project_mount') return '工作区项目挂载';
+  if (lower === 'spawn_subsession') return '创建子会话';
+  if (lower.startsWith('mcp__')) {
+    const parts = trimmed.slice(5).split('__').filter(Boolean);
+    if (parts.length >= 2) {
+      const [server, ...rest] = parts;
+      return server === 'verdor-core' ? rest.join(' / ') : `${server} / ${rest.join(' / ')}`;
+    }
+  }
+  if (lower.startsWith('plugin__')) {
+    const parts = trimmed.slice(8).split('__').filter(Boolean);
+    if (parts.length >= 2) {
+      return `${parts[0]} / ${parts.slice(1).join(' / ')}`;
+    }
+  }
+  return trimmed;
+}
+
+/**
+ * 为必须保留的独立审批审计行解析可读摘要文本；绝不回退展示 `tc_mcp_*` / `tc_plg_*` / UUID 等内部 ID。
+ */
+export function resolveApprovalAuditDetailText(
+  item: ApprovalResolvedBannerItem,
+  targetLabel?: string,
+  remoteClientTag?: string | null,
+): string {
+  const candidates = [
+    targetLabel?.trim(),
+    item.reason?.trim(),
+    formatReadableApprovalToolName(item.toolName),
+  ];
+  for (const candidate of candidates) {
+    if (candidate && !INTERNAL_APPROVAL_ID_PATTERN.test(candidate)) {
+      return candidate;
+    }
+  }
+  return remoteClientTag ? `仲裁端 ${remoteClientTag}` : '';
+}
+
 export const ApprovalResolvedBanner = React.memo(function ApprovalResolvedBanner({
   item,
   targetLabel,
@@ -169,10 +218,7 @@ export const ApprovalResolvedBanner = React.memo(function ApprovalResolvedBanner
     <X className="size-3.5 text-destructive" strokeWidth={1.75} />
   );
 
-  const detailText =
-    targetLabel ||
-    item.reason ||
-    (verdict.clientTag ? `仲裁端 ${verdict.clientTag}` : item.toolCallId);
+  const detailText = resolveApprovalAuditDetailText(item, targetLabel, verdict.clientTag);
 
   if (variant === 'banner') {
     return (

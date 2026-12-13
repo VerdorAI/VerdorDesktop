@@ -10,7 +10,6 @@ import {
   normalizePendingApproval,
   type PendingApproval__Output,
   type SessionServerFrame__Output,
-  type StoredMessage__Output,
 } from '@shared/types/index';
 import {
   buildContextWindow,
@@ -19,13 +18,13 @@ import {
   ensureActiveTurn,
   hasResolvedApproval,
   mapProtoTurnStatus,
-  parseTimestamp,
+  mergeAllowedApprovalIntoTurnItems,
   withUpdatedActiveTurn,
 } from './reducer-helpers';
 import { completedSubSessionId } from './subsession-notice';
-import { classifyActivityStep } from './classifier';
 import { applyDeliveryQueue, commitDeliveries } from './session-delivery';
 import { readRequestedModel, sessionModelPatch } from './requested-model';
+import { storedMessagesToTurns } from './stored-messages';
 import {
   applyToolCallCompleted,
   applyToolCallDelta,
@@ -44,7 +43,6 @@ import {
   type SessionViewState,
   type TimelineItem,
   type TimelineTurn,
-  type ToolCallTimelineItem,
 } from './types';
 
 // ==============================
@@ -294,6 +292,7 @@ export function dispatchSessionFrameEvent(
         ? prev.pendingApprovals.find((item) => item.approvalId === ev.approvalId)
         : undefined;
       const toolCallId = ev.toolCallId?.trim() || pending?.toolCallId?.trim() || '';
+      const toolName = ev.toolName?.trim() || pending?.toolName?.trim() || '';
       // 部分历史裁决帧没有 turnId。只有唯一命中工具 ID 才能跨轮归属。
       const matches = !frame.turnId && toolCallId
         ? prev.items.filter((item) => item.kind === 'tool_call' && item.toolCallId === toolCallId)
@@ -306,6 +305,7 @@ export function dispatchSessionFrameEvent(
         turnId: targetTurnId,
         approvalId: ev.approvalId,
         toolCallId: matches.length > 1 ? '' : toolCallId,
+        ...(toolName ? { toolName } : {}),
         decision: ev.decision,
         resolvedByClientId: ev.resolvedByClientId,
         reason: ev.reason,
@@ -313,8 +313,11 @@ export function dispatchSessionFrameEvent(
       };
       const extra = { latestSeq: nextLatestSeq, pendingApprovals: remaining };
       if (historical) {
+        const mergedItems = mergeAllowedApprovalIntoTurnItems(historical.items, banner);
         const turns = prev.committedTurns.map((turn) =>
-          turn === historical ? { ...turn, items: [...turn.items, banner] } : turn,
+          turn === historical
+            ? { ...turn, items: mergedItems ?? [...turn.items, banner] }
+            : turn,
         );
         return withUpdatedActiveTurn(prev, turns, prev.activeTurn, extra);
       }
@@ -330,10 +333,14 @@ export function dispatchSessionFrameEvent(
         return withUpdatedActiveTurn(prev, [...prev.committedTurns, auditTurn], null, extra);
       }
       const { committedTurns, activeTurn } = ensureActiveTurn(prev, turnId, ts);
+      const mergedActive = mergeAllowedApprovalIntoTurnItems(activeTurn.items, banner);
       return withUpdatedActiveTurn(
         prev,
         committedTurns,
-        { ...activeTurn, items: [...activeTurn.items, { ...banner, turnId: activeTurn.turnId }] },
+        {
+          ...activeTurn,
+          items: mergedActive ?? [...activeTurn.items, { ...banner, turnId: activeTurn.turnId }],
+        },
         extra,
       );
     }
@@ -579,7 +586,7 @@ export function dispatchSessionFrameEvent(
     case 'sessionRedone': {
       const ev = frame.sessionRedone;
       const restoredMsgs = ev?.restoredMessages ?? [];
-      const restoredTurns = buildRestoredTimelineTurns(restoredMsgs);
+      const restoredTurns = storedMessagesToTurns(restoredMsgs, prev.currentRepoContext).turns;
       const existingIds = new Set(prev.committedTurns.map((t) => t.turnId));
       const mergedCommitted = [
         ...prev.committedTurns,
@@ -716,137 +723,4 @@ function appendStreamDeltaItem(
     { ...activeTurn, items: nextItems },
     { latestSeq: nextLatestSeq },
   );
-}
-
-// 将 SessionRedoneEvent 携带的结构化 StoredMessage 列表轻量还原为可渲染的 TimelineTurn 列表（零循环依赖）。
-function buildRestoredTimelineTurns(messages: readonly StoredMessage__Output[]): TimelineTurn[] {
-  if (!messages.length) return [];
-  const turnMap = new Map<string, {
-    turnId: string;
-    startedUnixMs: number;
-    items: TimelineItem[];
-    requestedModel?: TimelineTurn['requestedModel'];
-  }>();
-  const turnOrder: string[] = [];
-
-  for (const msg of messages) {
-    const tid = msg.turnId || `turn-restored-${msg.seq || msg.messageId}`;
-    const msgTs = parseTimestamp(msg.createdUnixMs);
-    let bucket = turnMap.get(tid);
-    if (!bucket) {
-      bucket = {
-        turnId: tid,
-        startedUnixMs: msgTs,
-        items: [],
-      };
-      turnMap.set(tid, bucket);
-      turnOrder.push(tid);
-    }
-
-    bucket.requestedModel ??= readRequestedModel(msg);
-    const blocks = msg.blocks ?? [];
-    if (msg.role === 'MESSAGE_ROLE_USER') {
-      const textParts: string[] = [];
-      const attachments: Array<{
-        name: string;
-        mimeType: string;
-        kind: 'image' | 'file_link' | 'inline_file';
-        localPath: string;
-        sizeBytes: number;
-      }> = [];
-      for (const b of blocks) {
-        if (b.block === 'text' && b.text?.text) {
-          textParts.push(b.text.text);
-        } else if (b.block === 'attachment' && b.attachment) {
-          const k = b.attachment.kind;
-          attachments.push({
-            name: b.attachment.name || '',
-            mimeType: b.attachment.mimeType || '',
-            kind:
-              k === 'ATTACHMENT_KIND_IMAGE'
-                ? 'image'
-                : k === 'ATTACHMENT_KIND_INLINE_FILE'
-                  ? 'inline_file'
-                  : 'file_link',
-            localPath: b.attachment.localPath || '',
-            sizeBytes: Number(b.attachment.sizeBytes ?? 0) || 0,
-          });
-        }
-      }
-      bucket.items.push({
-        id: msg.messageId || `user-${tid}-${msg.seq}`,
-        kind: 'user',
-        turnId: tid,
-        text: textParts.join('\n'),
-        ...(attachments.length > 0 ? { attachments } : {}),
-        timestampUnixMs: msgTs,
-      });
-    } else if (msg.role === 'MESSAGE_ROLE_ASSISTANT') {
-      const toolIdxMap = new Map<string, number>();
-      blocks.forEach((b, idx) => {
-        if (b.block === 'thinking' && b.thinking?.thinking) {
-          bucket!.items.push({
-            id: `thinking-${msg.messageId || tid}-${idx}`,
-            kind: 'thinking',
-            turnId: tid,
-            text: b.thinking.thinking,
-            timestampUnixMs: msgTs,
-          });
-        } else if (b.block === 'text' && b.text?.text) {
-          bucket!.items.push({
-            id: `assistant-${msg.messageId || tid}-${idx}`,
-            kind: 'assistant',
-            turnId: tid,
-            text: b.text.text,
-            timestampUnixMs: msgTs,
-          });
-        } else if (b.block === 'toolUse' && b.toolUse) {
-          const toolName = b.toolUse.toolName || 'tool';
-          const inputJson = b.toolUse.inputJson || '{}';
-          const callId = b.toolUse.toolCallId || `${tid}-${idx}`;
-          const item: ToolCallTimelineItem = {
-            id: `tool-${callId}`,
-            kind: 'tool_call',
-            turnId: tid,
-            toolCallId: callId,
-            toolName,
-            inputJson,
-            output: '',
-            isError: false,
-            status: 'completed',
-            activity: classifyActivityStep(toolName, inputJson),
-            timestampUnixMs: msgTs,
-          };
-          toolIdxMap.set(callId, bucket!.items.length);
-          bucket!.items.push(item);
-        } else if (b.block === 'toolResult' && b.toolResult) {
-          const pos = toolIdxMap.get(b.toolResult.toolCallId);
-          if (pos !== undefined) {
-            const existing = bucket!.items[pos];
-            if (existing && existing.kind === 'tool_call') {
-              const isError = Boolean(b.toolResult.isError);
-              bucket!.items[pos] = {
-                ...existing,
-                output: b.toolResult.output || '',
-                isError,
-                status: 'completed',
-                activity: classifyActivityStep(existing.toolName, existing.inputJson, b.toolResult.output),
-              };
-            }
-          }
-        }
-      });
-    }
-  }
-
-  return turnOrder.map((id) => {
-    const b = turnMap.get(id)!;
-    return {
-      turnId: b.turnId,
-      requestedModel: b.requestedModel,
-      status: 'completed',
-      startedUnixMs: b.startedUnixMs,
-      items: b.items,
-    };
-  });
 }

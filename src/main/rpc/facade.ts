@@ -164,6 +164,8 @@ import type {
   ReadExternalFileResult,
   ReadWorkspaceFileInput,
   ReadWorkspaceFileResult,
+  WriteWorkspaceFileInput,
+  WriteWorkspaceFileResult,
   RemoveWorktreeInput,
   StageWorkspaceFilesInput,
   StageWorkspaceFilesResponse__Output,
@@ -839,6 +841,11 @@ export class VerdorRpcFacade extends EventEmitter {
   /** 读取工作区文本或白名单图像，详见 {@link WorkspaceRpcService.readWorkspaceFile}。 */
   public readWorkspaceFile(req: ReadWorkspaceFileInput, nodeId?: string): Promise<ReadWorkspaceFileResult> {
     return this.workspaceService.readWorkspaceFile(req, nodeId);
+  }
+
+  /** 在工作区边界内安全写回文本文件，详见 {@link WorkspaceRpcService.writeWorkspaceFile}。 */
+  public writeWorkspaceFile(req: WriteWorkspaceFileInput, nodeId?: string): Promise<WriteWorkspaceFileResult> {
+    return this.workspaceService.writeWorkspaceFile(req, nodeId);
   }
 
   /** 读取工作区之外常规外部文件的受控只读预览，详见 {@link WorkspaceRpcService.readExternalFile}。 */

@@ -74,6 +74,8 @@ export interface ProtoGrpcType {
         WorkspaceService: SubtypeConstructor<typeof grpc.Client, _verdor_core_v1_WorkspaceServiceClient> & { service: _verdor_core_v1_WorkspaceServiceDefinition }
         WorktreeInfo: MessageTypeDefinition
         WorktreeMode: EnumTypeDefinition
+        WriteWorkspaceFileRequest: MessageTypeDefinition
+        WriteWorkspaceFileResponse: MessageTypeDefinition
       }
     }
   }

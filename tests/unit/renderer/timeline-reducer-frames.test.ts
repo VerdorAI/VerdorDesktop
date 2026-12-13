@@ -356,6 +356,7 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
         approvalResolved: {
           approvalId: 'apr-100',
           toolCallId: 'tc-exec',
+          toolName: '',
           decision: 'APPROVAL_DECISION_KIND_ALLOW',
           resolvedByClientId: 'VerdorCLI-01',
           updatedInputJson: '',
@@ -381,6 +382,7 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
         approvalResolved: {
           approvalId: 'apr-100',
           toolCallId: 'tc-exec',
+          toolName: '',
           decision: 'APPROVAL_DECISION_KIND_DENY',
           resolvedByClientId: 'VerdorDesktop-02',
           updatedInputJson: '',

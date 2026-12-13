@@ -5,6 +5,7 @@ import type { ReadExternalFileResponse__Output } from '../../../shared/gen/verdo
 import type { ReadSkillContentRequest } from '../../../shared/gen/verdor/core/v1/ReadSkillContentRequest';
 import type { ReadSkillContentResponse__Output } from '../../../shared/gen/verdor/core/v1/ReadSkillContentResponse';
 import type { ReadWorkspaceFileResponse__Output } from '../../../shared/gen/verdor/core/v1/ReadWorkspaceFileResponse';
+import type { WriteWorkspaceFileResponse__Output } from '../../../shared/gen/verdor/core/v1/WriteWorkspaceFileResponse';
 import type { StageWorkspaceFilesRequest } from '../../../shared/gen/verdor/core/v1/StageWorkspaceFilesRequest';
 import type { DiscardWorkspaceFilesRequest } from '../../../shared/gen/verdor/core/v1/DiscardWorkspaceFilesRequest';
 import type { WatchWorkspaceDirsRequest } from '../../../shared/gen/verdor/core/v1/WatchWorkspaceDirsRequest';
@@ -29,6 +30,8 @@ import {
   type ReadSkillContentInput,
   type ReadWorkspaceFileInput,
   type ReadWorkspaceFileResult,
+  type WriteWorkspaceFileInput,
+  type WriteWorkspaceFileResult,
   type RemoveWorktreeInput,
   type StageWorkspaceFilesInput,
   type StageWorkspaceFilesResponse__Output,
@@ -296,6 +299,17 @@ export class WorkspaceRpcService {
       (workspace) => workspace.readWorkspaceFile, req, nodeId,
     );
     return toReadWorkspaceFileResult(response);
+  }
+
+  /** 在工作区边界内写回常规文本文件。 */
+  public async writeWorkspaceFile(req: WriteWorkspaceFileInput, nodeId?: string): Promise<WriteWorkspaceFileResult> {
+    const response = await this.invoke<WriteWorkspaceFileInput, WriteWorkspaceFileResponse__Output>(
+      (workspace) => workspace.writeWorkspaceFile, req, nodeId,
+    );
+    return {
+      totalBytes: Number(response.totalBytes ?? 0) || 0,
+      sha256: response.sha256 ?? '',
+    };
   }
 
   /** 在受控只读预览语义下读取工作区之外的常规外部文件。 */

@@ -486,6 +486,7 @@ describe('VerdorDesktop v1 real VerdorDaemon 3-mode integration', () => {
       approvalResolved: {
         approvalId: 'appr-1',
         toolCallId: 'tc-1',
+        toolName: '',
         decision: 'APPROVAL_DECISION_KIND_ALLOW',
         updatedInputJson: '',
         reason: '',

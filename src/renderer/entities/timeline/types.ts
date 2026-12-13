@@ -381,8 +381,10 @@ export interface ToolCallTimelineItem {
   readonly timestampUnixMs: number;
   /** 活动动词、目标摘要与统计元信息。 */
   readonly activity: ActivityStepMeta;
-  /** 仅用于回合展示，原始审批记录仍保留在 items。 */
+  /** 经审批放行后直接合入操作行的「已授权」标记。 */
   readonly approvalGranted?: boolean;
+  /** 若该工具行已原地吸收审批允许结果，记录对应审批 ID 供 First-Decision-Wins 幂等查重。 */
+  readonly approvalId?: string;
   /** 从 `activity.diffStats` 提升的快捷行级 Diff 统计（可选）。 */
   readonly diffStats?: DiffStats;
   /** 从 `activity.git` 提升的快捷 Git 专项事件元数据（可选）。 */
@@ -497,6 +499,8 @@ export interface ApprovalResolvedBannerItem {
   readonly approvalId: string;
   /** 关联的挂起工具调用 ID。 */
   readonly toolCallId: string;
+  /** 关联的可读工具名称（用于无法原位合入时的独立审计展示，严禁裸露内部 ID）。 */
+  readonly toolName?: string;
   /** 最终胜出的审批决策枚举值或字符串标识。 */
   readonly decision: ApprovalDecisionKind | string;
   /** 率先提交该决策的客户端 ID（可能是 Desktop 或远端 CLI）。 */

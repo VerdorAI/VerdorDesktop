@@ -139,6 +139,8 @@ import {
   ReadExternalFileResult,
   ReadWorkspaceFileInput,
   ReadWorkspaceFileResult,
+  WriteWorkspaceFileInput,
+  WriteWorkspaceFileResult,
   RemoteNodeProfile,
   RemoveWorktreeInput,
   ResolveModelMetadataInput,
@@ -755,6 +757,14 @@ export class ElectronIpcAdapter implements VerdorClient {
       return Promise.reject(new Error('UNIMPLEMENTED: WorkspaceService.ReadWorkspaceFile'));
     }
     return this.bridge.readWorkspaceFile(req);
+  }
+
+  /** 在工作区边界内将 UTF-8 文本写回常规文件。 */
+  writeWorkspaceFile(req: WriteWorkspaceFileInput): Promise<WriteWorkspaceFileResult> {
+    if (typeof this.bridge.writeWorkspaceFile !== 'function') {
+      return Promise.reject(new Error('UNIMPLEMENTED: WorkspaceService.WriteWorkspaceFile'));
+    }
+    return this.bridge.writeWorkspaceFile(req);
   }
 
   /** 在受控只读预览语义下读取工作区之外的常规外部文件。 */

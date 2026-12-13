@@ -2,6 +2,8 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { GetSessionSnapshotResponse__Output } from '@shared/types/index';
 import { applySessionFrame, hydrateSessionSnapshot, type SessionViewState } from '@/entities/timeline/index';
+import { ApprovalResolvedBanner } from '@/features/approval/ApprovalResolvedBanner';
+import { ActivityTimeline, partitionActivityTimelineNodes } from '@/features/chat-timeline/ActivityTimeline';
 import { MessageTurn } from '@/features/chat-timeline/MessageTurn';
 import { useSessionStore } from '@/stores/session.store';
 import { makeFrame, makeSessionSummary } from './helpers/timeline-fixtures';
@@ -45,7 +47,7 @@ function snapshot(): GetSessionSnapshotResponse__Output {
 
 function approval(seq: string, key: string) {
   return makeFrame({ seq, event: 'approvalResolved', approvalResolved: {
-    approvalId: `approval-${key}`, toolCallId: key, decision: 'APPROVAL_DECISION_KIND_ALLOW',
+    approvalId: `approval-${key}`, toolCallId: key, toolName: '', decision: 'APPROVAL_DECISION_KIND_ALLOW',
     resolvedByClientId: 'client', reason: '', updatedInputJson: '',
   } });
 }
@@ -68,13 +70,106 @@ describe('时间线原位结果', () => {
   it('0066：历史审批按调用 ID 匹配同名操作，重复事件不重复展示或重启回合', () => {
     const view = hydrateSessionSnapshot({ ...snapshot(), recentEvents: [approval('3', 'b'), approval('4', 'b')] });
     expect(view.activeTurn).toBeNull();
-    expect(view.items.filter((item) => item.kind === 'approval_resolved')).toHaveLength(1);
+    // 唯一命中的允许裁决已原地合入对应 tool_call，不再残留独立 approval_resolved 审计行。
+    expect(view.items.filter((item) => item.kind === 'approval_resolved')).toHaveLength(0);
     const [a, b] = rows(view);
     expect(a).not.toContain('已授权');
     expect(b?.match(/已授权/g)).toHaveLength(1);
     const next = applySessionFrame(view, { ...approval('11', 'a'), turnId: '' });
     expect(next.activeTurn).toBeNull();
     expect(rows(next).map((row) => row.includes('已授权'))).toEqual([true, true]);
+  });
+
+  it('0086：连续已授权 MCP 调用合入操作行且保持连续折叠组，未匹配/拒绝审计行绝不裸露 tc_mcp_* 内部 ID', () => {
+    let view = hydrateSessionSnapshot({
+      ...snapshot(),
+      session: makeSessionSummary({ activeTurnId: 'turn-mcp', turnStatus: 'TURN_STATUS_RUNNING' }),
+      messages: [],
+    });
+    for (const [idx, callId, screen] of [
+      [1, 'call-mcp-1', 'screen-a'],
+      [2, 'call-mcp-2', 'screen-b'],
+    ] as const) {
+      view = applySessionFrame(view, makeFrame({
+        seq: String(10 + idx * 2),
+        turnId: 'turn-mcp',
+        event: 'toolCallStarted',
+        toolCallStarted: {
+          toolCallId: callId,
+          toolName: 'call_mcp_tool',
+          inputJson: JSON.stringify({ ServerName: 'stitch', ToolName: 'get_screen', Arguments: { id: screen } }),
+          subagentId: '',
+          parentToolCallId: '',
+          linkedSubagentId: '',
+          recognitionTier: '',
+        },
+      }));
+      view = applySessionFrame(view, makeFrame({
+        seq: String(10 + idx * 2 + 1),
+        turnId: 'turn-mcp',
+        event: 'approvalResolved',
+        approvalResolved: {
+          approvalId: `apr-mcp-${idx}`,
+          toolCallId: callId,
+          toolName: 'mcp__stitch__get_screen',
+          decision: 'APPROVAL_DECISION_KIND_ALLOW',
+          resolvedByClientId: 'desktop-1',
+          reason: '',
+          updatedInputJson: '',
+        },
+      }));
+    }
+
+    expect(view.items.filter((item) => item.kind === 'approval_resolved')).toHaveLength(0);
+    const tools = view.items.filter((item) => item.kind === 'tool_call');
+    expect(tools).toHaveLength(2);
+    expect(tools.every((t) => t.approvalGranted)).toBe(true);
+    expect(tools[0]!.activity.target).toBe('stitch / get_screen');
+
+    // 连续两条已授权 MCP 调用合并为单个 tool_group，不被审批横幅切碎
+    const segments = partitionActivityTimelineNodes(tools);
+    expect(segments).toHaveLength(1);
+    expect(segments[0]?.kind).toBe('tool_group');
+    const timelineHtml = renderToStaticMarkup(<ActivityTimeline nodes={tools} />);
+    expect(timelineHtml.match(/已授权/g)).toHaveLength(2);
+
+    // 无法关联或被拒绝的审计行严禁裸露 tc_mcp_* 内部 ID，应展示可读工具名
+    const orphanHtml = renderToStaticMarkup(
+      <ApprovalResolvedBanner
+        item={{
+          id: 'orphan-1',
+          kind: 'approval_resolved',
+          turnId: 'turn-mcp',
+          approvalId: 'apr-orphan',
+          toolCallId: 'tc_mcp_0c8852f4-ca20-4aea-87c2-25b8ed8c262d',
+          toolName: 'mcp__stitch__get_screen',
+          decision: 'APPROVAL_DECISION_KIND_ALLOW',
+          resolvedByClientId: '',
+          reason: '',
+          timestampUnixMs: 1700000000000,
+        }}
+      />,
+    );
+    expect(orphanHtml).not.toContain('tc_mcp_');
+    expect(orphanHtml).toContain('stitch / get_screen');
+
+    const bareOrphanHtml = renderToStaticMarkup(
+      <ApprovalResolvedBanner
+        item={{
+          id: 'orphan-2',
+          kind: 'approval_resolved',
+          turnId: 'turn-mcp',
+          approvalId: 'apr-orphan-2',
+          toolCallId: 'tc_plg_812ee4ba-0bb9-44fd-a200-849e9edf1153',
+          decision: 'APPROVAL_DECISION_KIND_DENY',
+          resolvedByClientId: '',
+          reason: '',
+          timestampUnixMs: 1700000000000,
+        }}
+      />,
+    );
+    expect(bareOrphanHtml).not.toContain('tc_plg_');
+    expect(bareOrphanHtml).toContain('已拒绝');
   });
 
   it.each(['', ' ', 'missing'])('0066：未匹配批准保留审计行，不标记同名工具：%j', (key) => {

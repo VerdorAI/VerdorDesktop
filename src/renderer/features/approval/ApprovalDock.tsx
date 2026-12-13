@@ -2,11 +2,10 @@ import * as React from 'react';
 import type { ApprovalDecisionKind, PendingApproval__Output } from '@shared/types/index';
 import { useChatStageWidth } from '@/app/layout/chatStageWidth';
 import { DockedRim } from '@/components/ui/docked-rim';
-import type { ApprovalResolvedBannerItem } from '@/entities/timeline/index';
 import { cn } from '@/lib/utils';
 import { useSessionStore } from '@/stores/session.store';
 import { useUiStore } from '@/stores/ui.store';
-import { ApprovalItem, type ConvergingApprovalState } from './ApprovalItem';
+import { ApprovalItem } from './ApprovalItem';
 import { isAskUserQuestionToolName } from './askQuestion';
 
 // ==============================
@@ -79,105 +78,9 @@ export function ApprovalDock({
   className,
 }: ApprovalDockProps) {
   const storeApprovals = useSessionStore((s) => s.view.pendingApprovals);
-  const storeItems = useSessionStore((s) => s.view.items);
   const storeResolveApproval = useSessionStore((s) => s.resolveApproval);
-  const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
-  const isWindowVisible = useUiStore((s) => s.isWindowVisible);
 
   const activeApprovals = propApprovals ?? storeApprovals;
-
-  // 跟踪正处于 150ms 原位收敛动画周期内的审批项映射。
-  const [convergingMap, setConvergingMap] = React.useState<
-    Record<string, ConvergingApprovalState>
-  >({});
-  const prevApprovalsRef = React.useRef<readonly PendingApproval__Output[]>(activeApprovals);
-  const timersRef = React.useRef<number[]>([]);
-
-  React.useEffect(() => {
-    return () => {
-      for (const timer of timersRef.current) {
-        window.clearTimeout(timer);
-      }
-      timersRef.current = [];
-    };
-  }, []);
-
-  const scheduleConvergence = React.useCallback(
-    (
-      approval: PendingApproval__Output,
-      decision: ApprovalDecisionKind | string,
-      resolvedByClientId: string,
-      reason?: string,
-    ) => {
-      const instant = resolvedMotionMode === 'off' || !isWindowVisible;
-      const collapseMs = instant ? 0 : 150;
-
-      setConvergingMap((prev) => ({
-        ...prev,
-        [approval.approvalId]: {
-          approval,
-          decision,
-          resolvedByClientId,
-          reason,
-          phase: instant ? 'converged' : 'collapsing',
-        },
-      }));
-
-      if (!instant) {
-        const t1 = window.setTimeout(() => {
-          setConvergingMap((prev) => {
-            const existing = prev[approval.approvalId];
-            if (!existing) return prev;
-            return {
-              ...prev,
-              [approval.approvalId]: { ...existing, phase: 'converged' },
-            };
-          });
-        }, collapseMs);
-        timersRef.current.push(t1);
-      }
-
-      // 延迟移除本地瞬态收敛外壳，等待时间轴 reducer 写入权威 ApprovalResolvedBannerItem 后平滑交接。
-      const t2 = window.setTimeout(() => {
-        setConvergingMap((prev) => {
-          if (!prev[approval.approvalId]) return prev;
-          const next = { ...prev };
-          delete next[approval.approvalId];
-          return next;
-        });
-      }, collapseMs + 420);
-      timersRef.current.push(t2);
-    },
-    [resolvedMotionMode, isWindowVisible],
-  );
-
-  // 监听跨端 First-Decision-Wins 仲裁导致条目从 pendingApprovals 消失的场景。
-  React.useEffect(() => {
-    const prevList = prevApprovalsRef.current;
-    prevApprovalsRef.current = activeApprovals;
-
-    const activeIdSet = new Set(activeApprovals.map((a) => a.approvalId));
-    for (const prevApproval of prevList) {
-      if (activeIdSet.has(prevApproval.approvalId)) continue;
-      if (convergingMap[prevApproval.approvalId]) continue;
-
-      const resolvedBanner = [...storeItems]
-        .reverse()
-        .find(
-          (item): item is ApprovalResolvedBannerItem =>
-            item.kind === 'approval_resolved' && item.approvalId === prevApproval.approvalId,
-        );
-
-      if (resolvedBanner) {
-        scheduleConvergence(
-          prevApproval,
-          resolvedBanner.decision,
-          resolvedBanner.resolvedByClientId,
-          resolvedBanner.reason,
-        );
-      }
-    }
-  }, [activeApprovals, convergingMap, scheduleConvergence, storeItems]);
 
   const handleDecide = React.useCallback(
     async (
@@ -190,16 +93,15 @@ export function ApprovalDock({
       } else {
         await storeResolveApproval(approval.approvalId, decision, options);
       }
-      scheduleConvergence(approval, decision, '', options?.reason);
     },
-    [onResolve, scheduleConvergence, storeResolveApproval],
+    [onResolve, storeResolveApproval],
   );
 
   // 为首条待审批请求注册全局键盘快捷键；焦点位于可编辑控件或交互问答卡内时不劫持输入按键。
   React.useEffect(() => {
     if (!enableShortcuts || activeApprovals.length === 0) return;
     const primary = activeApprovals[0];
-    if (!primary || convergingMap[primary.approvalId]) return;
+    if (!primary) return;
     if (isAskUserQuestionToolName(primary.toolName)) return;
 
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -240,42 +142,11 @@ export function ApprovalDock({
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [activeApprovals, convergingMap, enableShortcuts, handleDecide]);
-
-  // 合并当前活跃待审批项与处于过渡期的瞬态收敛项，避免交接期重复渲染。
-  const combinedList = React.useMemo(() => {
-    const entries: Array<{
-      approval: PendingApproval__Output;
-      converging?: ConvergingApprovalState;
-    }> = [];
-    const seen = new Set<string>();
-
-    for (const approval of activeApprovals) {
-      seen.add(approval.approvalId);
-      entries.push({
-        approval,
-        converging: convergingMap[approval.approvalId],
-      });
-    }
-
-    for (const [approvalId, conv] of Object.entries(convergingMap)) {
-      if (seen.has(approvalId)) continue;
-      // 当权威已裁决记录已进入时间轴且局部淡出已收敛时，立即释放顶沿托盘以便无缝切回计划条/脉搏条。
-      const alreadyInTimeline = storeItems.some(
-        (item) => item.kind === 'approval_resolved' && item.approvalId === approvalId,
-      );
-      if (variant === 'rim' && alreadyInTimeline && conv.phase === 'converged') {
-        continue;
-      }
-      entries.push({ approval: conv.approval, converging: conv });
-    }
-
-    return entries;
-  }, [activeApprovals, convergingMap, storeItems, variant]);
+  }, [activeApprovals, enableShortcuts, handleDecide]);
 
   const { maxWidthStyle } = useChatStageWidth();
 
-  if (combinedList.length === 0) return null;
+  if (activeApprovals.length === 0) return null;
 
   if (variant === 'dock') {
     return (
@@ -284,14 +155,13 @@ export function ApprovalDock({
         style={maxWidthStyle}
         className={cn('mx-auto w-full space-y-2.5 px-6 pb-2', className)}
       >
-        {combinedList.map((entry, idx) => (
+        {activeApprovals.map((approval, idx) => (
           <ApprovalItem
-            key={entry.approval.approvalId}
-            approval={entry.approval}
+            key={approval.approvalId}
+            approval={approval}
             variant="dock"
             showConnector={false}
-            isPrimaryShortcutTarget={enableShortcuts && idx === 0 && !entry.converging}
-            converging={entry.converging}
+            isPrimaryShortcutTarget={enableShortcuts && idx === 0}
             onDecide={handleDecide}
           />
         ))}
@@ -303,18 +173,17 @@ export function ApprovalDock({
     <DockedRim
       tone="amber"
       data-slot="approval-rim-dock"
-      data-approval-count={combinedList.length}
+      data-approval-count={activeApprovals.length}
       className={className}
     >
       <div className="max-h-[340px] divide-y divide-border/60 overflow-y-auto">
-        {combinedList.map((entry, idx) => (
+        {activeApprovals.map((approval, idx) => (
           <ApprovalItem
-            key={entry.approval.approvalId}
-            approval={entry.approval}
+            key={approval.approvalId}
+            approval={approval}
             variant="rim"
             showConnector={false}
-            isPrimaryShortcutTarget={enableShortcuts && idx === 0 && !entry.converging}
-            converging={entry.converging}
+            isPrimaryShortcutTarget={enableShortcuts && idx === 0}
             onDecide={handleDecide}
           />
         ))}

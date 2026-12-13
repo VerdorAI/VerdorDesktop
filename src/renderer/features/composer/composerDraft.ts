@@ -10,8 +10,9 @@ export function sessionDraftKey(node: string, sessionId: string) {
   return JSON.stringify([node, 'session', sessionId]);
 }
 
-export function welcomeDraftKey(node: string, projects: readonly string[] | string) {
-  return JSON.stringify([node, 'welcome', typeof projects === 'string' ? projects : [...projects].sort()]);
+/** 新建对话（欢迎态 / 虚拟工作区）统一按节点整体保留草稿，不随虚拟工作区选中或变更项目拆分槽位。 */
+export function welcomeDraftKey(node: string) {
+  return JSON.stringify([node, 'welcome']);
 }
 
 // 只在当前渲染窗口持有原始 File；路由卸载不等于删除草稿。

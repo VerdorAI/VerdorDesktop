@@ -47,6 +47,8 @@ import type {
   ReadSkillContentResponse__Output,
   ReadWorkspaceFileInput,
   ReadWorkspaceFileResult,
+  WriteWorkspaceFileInput,
+  WriteWorkspaceFileResult,
   RemoveWorktreeInput,
   ResolveModelMetadataInput,
   ResolveModelMetadataResponse__Output,
@@ -170,6 +172,9 @@ export interface WorkspaceDirectBridge {
 
   /** 安全读取工作区文本文件（硬上限 256 KiB）或白名单图像内容（上限 2 MiB）。 */
   readWorkspaceFile(req: ReadWorkspaceFileInput): Promise<ReadWorkspaceFileResult>;
+
+  /** 在工作区边界内将 UTF-8 文本安全写回已有常规文件（支持可选 SHA-256 乐观锁）。 */
+  writeWorkspaceFile?(req: WriteWorkspaceFileInput): Promise<WriteWorkspaceFileResult>;
 
   /** 读取工作区之外受控常规外部文件的只读正文或白名单图像内容。 */
   readExternalFile?(req: ReadExternalFileInput): Promise<ReadExternalFileResult>;

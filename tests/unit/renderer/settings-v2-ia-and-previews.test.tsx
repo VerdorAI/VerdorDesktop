@@ -65,6 +65,8 @@ describe('Settings V2 信息架构、作用域语义与可视化预览编排', (
 
     expect(html).not.toContain('data-slot="settings-nav-device-head"');
     expect(html).toContain('data-slot="settings-nav-search"');
+    expect(html).toContain('data-slot="settings-nav-scope-divider"');
+    expect(html).toContain('设置对象');
     expect(html).toContain('偏好与视觉');
     expect(html).toContain('模型与能力');
     expect(html).toContain('工作区与数据');
