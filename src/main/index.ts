@@ -44,9 +44,11 @@ import {
   QuitGuardController,
   registerAppLifecycle,
   resolveAppResourceIconPath,
+  resolveDesktopRuntimeContext,
   setupApplicationMenu,
   TrayManager,
   WindowManager,
+  type DesktopRuntimeContext,
 } from './app';
 import { ConnectionManager } from './connection-manager';
 import { resolveVerdorPaths } from './daemon/paths';
@@ -63,10 +65,32 @@ import { cleanupStaleRelaySockets } from './transport';
 import { DesktopUpdaterService } from './updater';
 
 // ==============================
-// 协议预注册与主进程引导启动逻辑
+// 冻结 7 步主进程引导启动序（design/0058 §二.2）
 // ==============================
 
-// 必须在 app.whenReady() 之前注册自定义协议特权配置（verdor-plugin:// 仅限进程内资产代理）
+// 1. 解析并校验运行时隔离上下文（非打包态默认落盘 <userData>/verdor-runtime，严禁触碰线上 ~/.verdor；失败零落盘退出码 2）
+let runtimeCtx: DesktopRuntimeContext;
+try {
+  runtimeCtx = resolveDesktopRuntimeContext({
+    isPackaged: app.isPackaged,
+    argv: process.argv,
+    env: process.env,
+    currentUserDataDir: app.getPath('userData'),
+    cwd: process.cwd(),
+  });
+} catch (err) {
+  const message = err instanceof Error ? err.message : String(err);
+  process.stderr.write(`[verdor-desktop] ${message}\n`);
+  app.exit(2);
+  throw err;
+}
+
+// 2. 在申请单实例锁前按需对齐 Electron userData，维持 project/custom 作用域下 1:1 单实例锁隔离
+if (runtimeCtx.electronUserDataOverride) {
+  app.setPath('userData', runtimeCtx.electronUserDataOverride);
+}
+
+// 3. 在 app.whenReady() 之前注册进程内特权协议（verdor-plugin://）与 Chromium 后台节流关闭开关
 registerPluginProtocolScheme();
 
 // 禁止 Chromium 在窗口失焦、被遮挡或切到后台时节流定时器与 rAF/帧绘制，确保离开界面仍保持流畅持续更新
@@ -74,34 +98,11 @@ app.commandLine.appendSwitch('disable-background-timer-throttling');
 app.commandLine.appendSwitch('disable-renderer-backgrounding');
 app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
 
-// 初始化主进程持久化文件日志（~/.verdor/desktop/logs/desktop.log，0700/0600 拒绝符号链接）
-initDesktopMainLogger(resolveVerdorPaths().desktopLogFile);
-logMainInfo('app', 'Starting VerdorDesktop main process', {
-  version: app.getVersion(),
-  platform: process.platform,
-  arch: process.arch,
-  packaged: app.isPackaged,
-});
-
 // 保留主窗口管理器引用，供单实例二次拉起（second-instance）与 macOS open-url 回调聚焦窗口
 let windowManager: WindowManager | null = null;
 const deepLinkController = new DeepLinkController();
 
-process.on('uncaughtException', (err) => {
-  logMainError('process', 'Uncaught exception in main process', {
-    message: err.message,
-    stack: err.stack,
-  });
-  console.error('[verdor-desktop] Uncaught exception in main process:', err);
-});
-
-process.on('unhandledRejection', (reason) => {
-  logMainError('process', 'Unhandled promise rejection in main process', {
-    reason: reason instanceof Error ? reason.stack || reason.message : String(reason),
-  });
-  console.error('[verdor-desktop] Unhandled promise rejection in main process:', reason);
-});
-
+// 4. 先抢占系统级单实例锁，失锁直接退出（零文件日志污染）
 const hasSingleInstanceLock = acquireSingleInstanceLock(
   () => windowManager,
   (argv) => {
@@ -110,8 +111,41 @@ const hasSingleInstanceLock = acquireSingleInstanceLock(
 );
 
 if (hasSingleInstanceLock) {
-  // 向宿主操作系统注册唯一公开自定义协议 verdor://（兼容打包态与开发态 process.defaultApp）
-  registerDeepLinkProtocolClient(app);
+  // 5. 获锁后再初始化主进程持久化文件日志与进程级异常兜底监听
+  const verdorPaths = resolveVerdorPaths({
+    verdorRootDir: runtimeCtx.verdorRootDir,
+    isolated: runtimeCtx.profile === 'isolated',
+  });
+  initDesktopMainLogger(verdorPaths.desktopLogFile);
+  logMainInfo('app', 'Starting VerdorDesktop main process', {
+    version: app.getVersion(),
+    platform: process.platform,
+    arch: process.arch,
+    packaged: app.isPackaged,
+    runtimeProfile: runtimeCtx.profile,
+    runtimeScope: runtimeCtx.scope,
+    verdorRootDir: runtimeCtx.verdorRootDir,
+  });
+
+  process.on('uncaughtException', (err) => {
+    logMainError('process', 'Uncaught exception in main process', {
+      message: err.message,
+      stack: err.stack,
+    });
+    console.error('[verdor-desktop] Uncaught exception in main process:', err);
+  });
+
+  process.on('unhandledRejection', (reason) => {
+    logMainError('process', 'Unhandled promise rejection in main process', {
+      reason: reason instanceof Error ? reason.stack || reason.message : String(reason),
+    });
+    console.error('[verdor-desktop] Unhandled promise rejection in main process:', reason);
+  });
+
+  // 6. 仅在允许注册系统 verdor:// 协议时调用 OS 注册（非打包隔离态默认跳过，避免劫持正式版深链）
+  if (runtimeCtx.allowDeepLinkProtocolRegistration) {
+    registerDeepLinkProtocolClient(app);
+  }
 
   // 必须在 app.whenReady() 之前挂载 macOS open-url 监听，防止冷启动阶段丢失操作系统下发的首条 verdor:// 事件
   app.on('open-url', (event, rawUrl) => {
@@ -122,6 +156,7 @@ if (hasSingleInstanceLock) {
   // 捕获 Windows / Linux 冷启动经命令行传入的 verdor:// 魔术地址参数
   deepLinkController.handleArgv(process.argv);
 
+  // 7. app.whenReady() 装配主进程服务
   void app.whenReady().then(() => {
     // 非打包开发运行态下为 macOS Dock 注入带 Apple 安全边距的原生风格图标
     if (process.platform === 'darwin' && !app.isPackaged && app.dock) {
@@ -139,10 +174,19 @@ if (hasSingleInstanceLock) {
     cleanupStaleRelaySockets();
 
     const connectionManager = new ConnectionManager({
+      verdorRootDir: runtimeCtx.verdorRootDir,
+      isolated: runtimeCtx.profile === 'isolated',
+      forbiddenLiveVerdorRoots: runtimeCtx.forbiddenLiveVerdorRoots,
       hubSafeStorage: safeStorage,
       hubOpenExternalUrl: (url) => shell.openExternal(url),
     });
     const updaterService = new DesktopUpdaterService(connectionManager);
+    // 阶段 A（启动前，仅打包态生效）：清扫陈旧更新残留并在缺失/损坏时从随包 verdor.gz 零网提取基线服务
+    void updaterService.runBundledDaemonPreStartSync().catch((err) => {
+      logMainError('updater', 'Pre-start bundled daemon sync failed', {
+        error: err instanceof Error ? err.message : String(err),
+      });
+    });
     const browserSurfaces = new BrowserSurfaceManager(
       () => windowManager?.getMainWindow() ?? null,
       (state) => broadcastToWindows(IPC_EVENTS.browserNavigationState, state),
@@ -190,6 +234,12 @@ if (hasSingleInstanceLock) {
     const unregisterPluginProtocol = registerPluginProtocolHandler(connectionManager);
 
     const trayManager = new TrayManager({
+      environmentLabel:
+        runtimeCtx.profile === 'isolated'
+          ? runtimeCtx.scope === 'project'
+            ? 'Dev Project'
+            : 'Dev Isolated'
+          : undefined,
       onActivateMainWindow: () => windowManager?.focusOrCreateMainWindow(),
       onQuitRequested: () => app.quit(),
     });

@@ -25,7 +25,23 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
+import path from 'node:path';
+import { VERDOR_ISOLATION_ENV_KEYS } from '../../../src/main/app/runtime-isolation';
 import { CdpPageClient, getFreePort, waitFor } from './cdp-protocol';
+
+/**
+ * 剥离宿主机继承的 6 个 Verdor 隔离环境变量后再合并测试显式 `overrides`，防止宿主环境污染测试隔离态。
+ */
+export function buildSanitizedChildEnv(overrides?: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const sanitized: NodeJS.ProcessEnv = { ...process.env };
+  for (const key of VERDOR_ISOLATION_ENV_KEYS) {
+    delete sanitized[key];
+  }
+  return {
+    ...sanitized,
+    ...(overrides ?? {}),
+  };
+}
 
 // ==============================
 // 重导出底层 CDP 原语与模拟服务端
@@ -88,6 +104,9 @@ export interface LaunchedElectronSession {
   /** 已连接目标页签的 CDP 页面客户端。 */
   page: CdpPageClient;
 
+  /** 本次非打包测试实例实际生效的隔离运行时根目录（默认 `<userDataDir>/verdor-runtime`）。 */
+  verdorRootDir: string;
+
   /** 读取启动至今收集的 stderr 输出文本快照。 */
   stderr: () => string;
 
@@ -149,13 +168,17 @@ export async function launchElectronWithCdp(options: {
     ...(options.extraArgs ?? []),
   ];
 
+  const childEnv = buildSanitizedChildEnv(options.env);
+  const verdorRootDir = childEnv.VERDOR_HOME?.trim()
+    ? path.resolve(childEnv.VERDOR_HOME.trim())
+    : childEnv.VERDOR_RUNTIME_SCOPE?.trim().toLowerCase() === 'project'
+      ? path.join(path.resolve(childEnv.VERDOR_PROJECT_ROOT?.trim() || process.cwd()), '.verdor-runtime')
+      : path.join(path.resolve(options.userDataDir), 'verdor-runtime');
+
   let stderrBuf = '';
   const proc = spawn(electronBin, args, {
     stdio: ['ignore', 'pipe', 'pipe'],
-    env: {
-      ...process.env,
-      ...(options.env ?? {}),
-    },
+    env: childEnv,
   });
   proc.stderr?.on('data', (chunk: Buffer) => {
     stderrBuf += chunk.toString('utf8');
@@ -192,6 +215,7 @@ export async function launchElectronWithCdp(options: {
     proc,
     cdpPort,
     page,
+    verdorRootDir,
     stderr: () => stderrBuf,
     close: async () => {
       page.close();

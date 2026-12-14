@@ -76,6 +76,7 @@ function createDefaultPreferences(): DesktopPreferences {
     markdownScale: 'md',
     markdownStreamingStyle: 'smooth',
     markdownAutoSave: true,
+    sourceAutoSave: false,
     ...DEFAULT_TIMELINE_PREFERENCES,
     chatStageStyle: 'quiet-tactile',
   };
@@ -201,6 +202,10 @@ export function readPreferencesFromStorage(): DesktopPreferences {
         typeof candidate.markdownAutoSave === 'boolean'
           ? candidate.markdownAutoSave
           : (fallback.markdownAutoSave ?? true),
+      sourceAutoSave:
+        typeof candidate.sourceAutoSave === 'boolean'
+          ? candidate.sourceAutoSave
+          : (fallback.sourceAutoSave ?? false),
       chatStageStyle:
         candidate.chatStageStyle === 'quiet-tactile' ||
         candidate.chatStageStyle === 'editorial-study' ||
@@ -378,6 +383,14 @@ export function patchPreferencesInStorage(
         : typeof current.markdownAutoSave === 'boolean'
           ? current.markdownAutoSave
           : true;
+  }
+  if ('sourceAutoSave' in patch) {
+    merged.sourceAutoSave =
+      typeof patch.sourceAutoSave === 'boolean'
+        ? patch.sourceAutoSave
+        : typeof current.sourceAutoSave === 'boolean'
+          ? current.sourceAutoSave
+          : false;
   }
   if ('runningSendMode' in patch) {
     if (patch.runningSendMode === 'steer' || patch.runningSendMode === 'follow_up') {

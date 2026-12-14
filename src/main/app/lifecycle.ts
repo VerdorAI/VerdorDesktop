@@ -4,8 +4,32 @@ import type { TrayManager } from './tray';
 import type { WindowManager } from './window-manager';
 
 // ==============================
-// 导出生命周期依赖类型与注册接口
+// 导出生命周期依赖类型、更新退出放行钩子与注册接口
 // ==============================
+
+let preparedForUpdateQuit = false;
+
+/**
+ * `[Main]` 标记主进程已完成更新退出前的边车停机与资源清理，让 `before-quit` 直接放行
+ * （不调用 `event.preventDefault()`），供轨道 A `electron-updater.quitAndInstall()` 与轨道 B 受控退出协作。
+ */
+export function markPreparedForUpdateQuit(): void {
+  preparedForUpdateQuit = true;
+}
+
+/**
+ * `[Main]` 查询是否已由更新器标记准备直接退出（供 `before-quit` 与单元测试核验）。
+ */
+export function isPreparedForUpdateQuit(): boolean {
+  return preparedForUpdateQuit;
+}
+
+/**
+ * `[Main]` 重置更新退出放行标记（仅用于单元测试隔离）。
+ */
+export function resetPreparedForUpdateQuitForTest(): void {
+  preparedForUpdateQuit = false;
+}
 
 /**
  * `[Main]` 应用级生命周期管理所需的主进程核心依赖集合。
@@ -95,6 +119,25 @@ export function registerAppLifecycle(deps: AppLifecycleDependencies): void {
 
   app.on('before-quit', (event) => {
     if (isShuttingDown) {
+      return;
+    }
+    if (preparedForUpdateQuit) {
+      isShuttingDown = true;
+      try {
+        deps.windowManager.disposeBrowserSurfaces();
+      } catch {
+        // 忽略清理异常，保持同步放行
+      }
+      try {
+        deps.unregisterIpc?.();
+      } catch {
+        // 忽略注销异常
+      }
+      try {
+        deps.trayManager?.dispose();
+      } catch {
+        // 忽略托盘释放异常
+      }
       return;
     }
     event.preventDefault();

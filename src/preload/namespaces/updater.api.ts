@@ -28,8 +28,16 @@ export const updaterApi: DesktopUpdaterBridge = {
     ipcRenderer.invoke(IPC_INVOKE.updaterSetChannel, channel) as Promise<DesktopUpdaterSnapshot>,
   downloadDesktopUpdate: () =>
     ipcRenderer.invoke(IPC_INVOKE.updaterDownloadDesktop) as Promise<DesktopUpdaterSnapshot>,
-  quitAndInstallUpdate: () =>
-    ipcRenderer.invoke(IPC_INVOKE.updaterQuitAndInstall) as Promise<boolean>,
+  quitAndInstallUpdate: (options?: { readonly forceWhenBusy?: boolean }) =>
+    ipcRenderer.invoke(
+      IPC_INVOKE.updaterQuitAndInstall,
+      options ?? {},
+    ) as Promise<boolean>,
+  applyBundledDaemonUpdate: (options?: { readonly forceWhenBusy?: boolean }) =>
+    ipcRenderer.invoke(
+      IPC_INVOKE.updaterApplyBundledDaemon,
+      options ?? {},
+    ) as Promise<DesktopUpdaterSnapshot>,
   updateLinkedService: (options?: { readonly forceWhenBusy?: boolean }) =>
     ipcRenderer.invoke(
       IPC_INVOKE.updaterUpdateService,

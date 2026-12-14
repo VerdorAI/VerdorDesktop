@@ -39,11 +39,14 @@ import type {
 } from './apis/quit-guard';
 import type {
   BootstrapLocalDaemonRequest,
+  BundledDaemonInfo,
+  BundledDaemonSyncStatus,
   DaemonBootstrapState,
   DaemonBootstrapStatus,
   DaemonInstallKind,
   DesktopPackageUpdateStatus,
   DesktopSelfUpdateInfo,
+  DesktopUpdateTrack,
   DesktopUpdaterBridge,
   DesktopUpdaterSnapshot,
   LinkedServiceUpdateInfo,
@@ -77,6 +80,8 @@ import type {
 export type {
   BackgroundDesktopApi,
   BootstrapLocalDaemonRequest,
+  BundledDaemonInfo,
+  BundledDaemonSyncStatus,
   ConfigDesktopApi,
   ConfigWriteBridge,
   ConnectionDesktopApi,
@@ -91,6 +96,7 @@ export type {
   DesktopProjectBridge,
   DesktopQuitGuardBridge,
   DesktopSelfUpdateInfo,
+  DesktopUpdateTrack,
   DesktopUpdaterBridge,
   DesktopUpdaterSnapshot,
   DesktopUsageBridge,

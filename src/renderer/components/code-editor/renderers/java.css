@@ -1,0 +1,26 @@
+/* Java / Kotlin / C# / Swift / Dart 家族 CSS 渲染器（[data-lang] 特化，零硬编码色值） */
+.verdor-code-editor[data-lang="java"] .tok-decorator,
+.verdor-code-editor[data-lang="kotlin"] .tok-decorator,
+.verdor-code-editor[data-lang="csharp"] .tok-decorator,
+.verdor-code-editor[data-lang="swift"] .tok-decorator,
+.verdor-code-editor[data-lang="dart"] .tok-decorator,
+.verdor-code-editor[data-lang="java"] .tok-lang-decorator,
+.verdor-code-editor[data-lang="kotlin"] .tok-lang-decorator,
+.verdor-code-editor[data-lang="swift"] .tok-lang-decorator,
+.verdor-code-editor[data-lang="dart"] .tok-lang-decorator {
+  color: var(--syn-decorator);
+}
+
+.verdor-code-editor[data-lang="java"] .tok-variable-special,
+.verdor-code-editor[data-lang="kotlin"] .tok-variable-special,
+.verdor-code-editor[data-lang="csharp"] .tok-variable-special,
+.verdor-code-editor[data-lang="swift"] .tok-variable-special,
+.verdor-code-editor[data-lang="dart"] .tok-variable-special {
+  color: var(--syn-variable-special);
+  font-style: italic;
+}
+
+.verdor-code-editor[data-lang="dart"] .tok-type {
+  color: var(--syn-type);
+  font-weight: 500;
+}

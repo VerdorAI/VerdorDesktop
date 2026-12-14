@@ -1,0 +1,431 @@
+/*
+ * 幽篁统一代码编辑器基底渲染器（design/0059 §二.3.1 · 零硬编码色值）
+ * 严格消费 --syn-* 动态算色真源、--font-code 排版令牌、--verdor-radius-* 圆角阶梯与 --z-* 层级令牌。
+ */
+
+.verdor-code-editor {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  background-color: var(--syn-bg, var(--background));
+  color: var(--syn-fg, var(--foreground));
+  font-family: var(--font-code);
+  font-size: var(--code-font-size, 13px);
+  line-height: var(--code-line-height, 1.65);
+  font-feature-settings: var(--code-font-features, normal);
+  font-variant-ligatures: var(--code-font-ligatures, contextual);
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.verdor-code-editor .cm-editor {
+  flex: 1 1 auto;
+  min-height: 0;
+  height: 100%;
+  background-color: transparent;
+  color: var(--syn-fg, var(--foreground));
+  outline: none;
+}
+
+.verdor-code-editor .cm-editor.cm-focused {
+  outline: none;
+}
+
+.verdor-code-editor .cm-scroller {
+  overflow: auto;
+  font-family: var(--font-code);
+  font-size: var(--code-font-size, 13px);
+  line-height: var(--code-line-height, 1.65);
+  font-feature-settings: var(--code-font-features, normal);
+  font-variant-ligatures: var(--code-font-ligatures, contextual);
+}
+
+.verdor-code-editor .cm-content {
+  padding: 10px 0 36px 0;
+  caret-color: var(--primary);
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.verdor-code-editor .cm-line {
+  padding: 0 16px 0 10px;
+}
+
+.verdor-code-editor .cm-cursor,
+.verdor-code-editor .cm-dropCursor {
+  border-left: 1.5px solid var(--primary);
+}
+
+.verdor-code-editor .cm-selectionBackground,
+.verdor-code-editor .cm-content ::selection {
+  background-color: var(--syn-selection) !important;
+}
+
+.verdor-code-editor .cm-activeLine {
+  background-color: var(--syn-active-line);
+}
+
+.verdor-code-editor .cm-activeLineGutter {
+  background-color: var(--syn-active-line);
+  color: var(--foreground);
+  font-weight: 500;
+}
+
+.verdor-code-editor .cm-gutters {
+  background-color: var(--syn-gutter-bg);
+  color: var(--syn-gutter-fg);
+  border-right: 1px solid color-mix(in oklch, var(--border) 68%, transparent);
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.verdor-code-editor .cm-lineNumbers .cm-gutterElement {
+  min-width: 34px;
+  padding: 0 6px 0 4px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  font-size: 0.88em;
+}
+
+.verdor-code-editor .cm-foldGutter .cm-gutterElement {
+  width: 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0.55;
+  cursor: pointer;
+  transition: opacity 140ms ease-out, color 140ms ease-out;
+}
+
+.verdor-code-editor .cm-foldGutter .cm-gutterElement:hover {
+  opacity: 1;
+  color: var(--foreground);
+}
+
+.verdor-code-editor .cm-foldPlaceholder {
+  background-color: color-mix(in oklch, var(--muted) 75%, transparent);
+  border: 1px solid color-mix(in oklch, var(--border) 80%, transparent);
+  color: var(--muted-foreground);
+  border-radius: var(--verdor-radius-xs, 4px);
+  padding: 0 5px;
+  margin: 0 3px;
+}
+
+/* 审阅 Gutter 轨道（评论圆点 + 悬停加号） */
+.verdor-code-editor .cm-reviewGutter {
+  width: 24px;
+}
+
+.verdor-code-editor .cm-reviewGutter .cm-gutterElement {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 2px;
+}
+
+.verdor-code-editor .verdor-cm-review-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: var(--verdor-radius-xs, 4px);
+  border: none;
+  background: transparent;
+  color: var(--muted-foreground);
+  font-size: 12px;
+  line-height: 1;
+  opacity: 0;
+  cursor: pointer;
+  transition: opacity 120ms ease-out, background-color 120ms ease-out, color 120ms ease-out;
+}
+
+.verdor-code-editor .cm-gutterElement:hover .verdor-cm-review-btn,
+.verdor-code-editor .verdor-cm-review-btn[data-has-comment="true"],
+.verdor-code-editor .verdor-cm-review-btn:focus-visible {
+  opacity: 1;
+}
+
+.verdor-code-editor .verdor-cm-review-btn:hover {
+  background-color: color-mix(in oklch, var(--review) 16%, transparent);
+  color: var(--review);
+}
+
+.verdor-code-editor .verdor-cm-review-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--verdor-radius-pill, 9999px);
+  background-color: var(--review);
+}
+
+/* 纯 DOM 原地审阅批注嵌卡（data-slot="source-inline-comment-card"） */
+.verdor-code-editor .verdor-cm-inline-comment-wrap {
+  margin: 4px 16px 6px 8px;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.verdor-code-editor .verdor-cm-inline-comment-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 10px;
+  border-radius: var(--verdor-radius-md, 8px);
+  border: 1px solid color-mix(in oklch, var(--review) 32%, var(--border));
+  background-color: color-mix(in oklch, var(--review) 7%, var(--card));
+  color: var(--foreground);
+  font-family: var(--font-ui);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.verdor-code-editor .verdor-cm-inline-comment-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--muted-foreground);
+  user-select: none;
+}
+
+.verdor-code-editor .verdor-cm-inline-comment-badge {
+  color: var(--review);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.verdor-code-editor .verdor-cm-inline-comment-del {
+  border: none;
+  background: transparent;
+  color: var(--muted-foreground);
+  border-radius: var(--verdor-radius-xs, 4px);
+  padding: 2px 6px;
+  font-size: 11px;
+  cursor: pointer;
+  transition: background-color 120ms ease-out, color 120ms ease-out;
+}
+
+.verdor-code-editor .verdor-cm-inline-comment-del:hover {
+  background-color: color-mix(in oklch, var(--destructive) 12%, transparent);
+  color: var(--destructive);
+}
+
+.verdor-code-editor .verdor-cm-inline-comment-body {
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: var(--foreground);
+}
+
+/* 缩进引导线与括号配对高亮 */
+.verdor-code-editor .cm-matchingBracket {
+  background-color: color-mix(in oklch, var(--syn-keyword) 16%, transparent);
+  outline: 1px solid color-mix(in oklch, var(--syn-keyword) 36%, transparent);
+  border-radius: var(--verdor-radius-2xs, 2px);
+  font-weight: 600;
+}
+
+.verdor-code-editor .cm-nonmatchingBracket {
+  background-color: color-mix(in oklch, var(--syn-invalid) 18%, transparent);
+  color: var(--syn-invalid);
+}
+
+.verdor-code-editor .cm-indent-guide {
+  display: inline-block;
+  box-shadow: inset 1px 0 0 color-mix(in oklch, var(--border) 62%, transparent);
+}
+
+/* 查找与替换面板（遵循幽篁语义 Token、圆角与输入域 select-text） */
+.verdor-code-editor .cm-panels {
+  background-color: var(--card);
+  color: var(--foreground);
+  border-color: var(--border);
+  z-index: var(--z-sticky, 20);
+}
+
+.verdor-code-editor .cm-panels.cm-panels-top {
+  border-bottom: 1px solid var(--border);
+}
+
+.verdor-code-editor .cm-search {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  font-family: var(--font-ui);
+  font-size: 12px;
+  user-select: none;
+}
+
+.verdor-code-editor .cm-search input,
+.verdor-code-editor .cm-search .cm-textfield {
+  height: 26px;
+  padding: 0 8px;
+  border-radius: var(--verdor-radius-sm, 6px);
+  border: 1px solid var(--input);
+  background-color: var(--background);
+  color: var(--foreground);
+  font-family: var(--font-code);
+  font-size: 12px;
+  outline: none;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.verdor-code-editor .cm-search input:focus {
+  border-color: var(--ring);
+}
+
+.verdor-code-editor .cm-search button,
+.verdor-code-editor .cm-search .cm-button {
+  height: 26px;
+  padding: 0 8px;
+  border-radius: var(--verdor-radius-sm, 6px);
+  border: 1px solid var(--border);
+  background: var(--secondary);
+  color: var(--secondary-foreground);
+  font-family: var(--font-ui);
+  font-size: 11.5px;
+  cursor: pointer;
+  transition: background-color 120ms ease-out, border-color 120ms ease-out;
+}
+
+.verdor-code-editor .cm-search button:hover {
+  background: var(--accent);
+}
+
+.verdor-code-editor .cm-search label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--muted-foreground);
+  font-size: 11.5px;
+}
+
+.verdor-code-editor .cm-searchMatch {
+  background-color: color-mix(in oklch, var(--verdor-amber, var(--primary)) 24%, transparent);
+  border-radius: var(--verdor-radius-2xs, 2px);
+}
+
+.verdor-code-editor .cm-searchMatch.cm-searchMatch-selected {
+  background-color: color-mix(in oklch, var(--verdor-amber, var(--primary)) 44%, transparent);
+  outline: 1px solid var(--verdor-amber, var(--primary));
+}
+
+/* 只读态隐藏替换行，保留查找交互 */
+.verdor-code-editor[data-readonly="true"] .cm-search input[name="replace"],
+.verdor-code-editor[data-readonly="true"] .cm-search button[name="replace"],
+.verdor-code-editor[data-readonly="true"] .cm-search button[name="replaceAll"],
+.verdor-code-editor[data-readonly="true"] .cm-search br {
+  display: none;
+}
+
+/* 基准词法语义类（由 verdorTagHighlighter 精确输出，全部消费 --syn-*） */
+.verdor-code-editor .tok-comment {
+  color: var(--syn-comment);
+  font-style: italic;
+}
+
+.verdor-code-editor .tok-punctuation {
+  color: var(--syn-punctuation);
+}
+
+.verdor-code-editor .tok-keyword {
+  color: var(--syn-keyword);
+}
+
+.verdor-code-editor .tok-control {
+  color: var(--syn-control);
+}
+
+.verdor-code-editor .tok-string {
+  color: var(--syn-string);
+}
+
+.verdor-code-editor .tok-string-special {
+  color: var(--syn-string-special);
+}
+
+.verdor-code-editor .tok-number,
+.verdor-code-editor .tok-bool,
+.verdor-code-editor .tok-atom {
+  color: var(--syn-number);
+}
+
+.verdor-code-editor .tok-function {
+  color: var(--syn-function);
+}
+
+.verdor-code-editor .tok-type {
+  color: var(--syn-type);
+}
+
+.verdor-code-editor .tok-property {
+  color: var(--syn-property);
+}
+
+.verdor-code-editor .tok-variable {
+  color: var(--syn-variable);
+}
+
+.verdor-code-editor .tok-variable-special {
+  color: var(--syn-variable-special);
+  font-style: italic;
+}
+
+.verdor-code-editor .tok-decorator,
+.verdor-code-editor .tok-meta {
+  color: var(--syn-decorator);
+}
+
+.verdor-code-editor .tok-tag {
+  color: var(--syn-tag);
+}
+
+.verdor-code-editor .tok-operator {
+  color: var(--syn-operator);
+}
+
+.verdor-code-editor .tok-heading {
+  color: var(--syn-keyword);
+  font-weight: 600;
+}
+
+.verdor-code-editor .tok-link {
+  color: var(--syn-function);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.verdor-code-editor .tok-strong {
+  font-weight: 600;
+}
+
+.verdor-code-editor .tok-emphasis {
+  font-style: italic;
+}
+
+.verdor-code-editor .tok-strikethrough {
+  text-decoration: line-through;
+  opacity: 0.75;
+}
+
+.verdor-code-editor .tok-invalid {
+  color: var(--syn-invalid);
+  text-decoration: underline wavy color-mix(in oklch, var(--syn-invalid) 75%, transparent);
+}
+
+.verdor-code-editor .tok-bracket-1 { color: var(--syn-bracket-1); }
+.verdor-code-editor .tok-bracket-2 { color: var(--syn-bracket-2); }
+.verdor-code-editor .tok-bracket-3 { color: var(--syn-bracket-3); }
+.verdor-code-editor .tok-bracket-4 { color: var(--syn-bracket-4); }
+
+/* 跳转定位瞬态高光行 */
+.verdor-code-editor .verdor-cm-reveal-line {
+  background-color: color-mix(in oklch, var(--review) 16%, transparent);
+  box-shadow: inset 3px 0 0 var(--review);
+}

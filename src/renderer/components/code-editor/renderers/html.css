@@ -1,0 +1,30 @@
+/* HTML / XML / Vue / Svelte 家族 CSS 渲染器（[data-lang] 特化，零硬编码色值） */
+.verdor-code-editor[data-lang="html"] .tok-punctuation,
+.verdor-code-editor[data-lang="xml"] .tok-punctuation,
+.verdor-code-editor[data-lang="vue"] .tok-punctuation,
+.verdor-code-editor[data-lang="svelte"] .tok-punctuation {
+  color: var(--syn-punctuation);
+}
+
+.verdor-code-editor[data-lang="html"] .tok-tag,
+.verdor-code-editor[data-lang="xml"] .tok-tag,
+.verdor-code-editor[data-lang="vue"] .tok-tag,
+.verdor-code-editor[data-lang="svelte"] .tok-tag {
+  color: var(--syn-tag);
+  font-weight: 500;
+}
+
+.verdor-code-editor[data-lang="html"] .tok-property,
+.verdor-code-editor[data-lang="xml"] .tok-property,
+.verdor-code-editor[data-lang="vue"] .tok-property,
+.verdor-code-editor[data-lang="svelte"] .tok-property {
+  color: var(--syn-property);
+  font-style: italic;
+}
+
+.verdor-code-editor[data-lang="vue"] .tok-lang-sfc-directive,
+.verdor-code-editor[data-lang="svelte"] .tok-lang-sfc-directive {
+  color: var(--syn-decorator);
+  font-style: normal;
+  font-weight: 500;
+}

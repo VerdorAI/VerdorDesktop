@@ -1,0 +1,17 @@
+/* 通用回退渲染器（PHP / Ruby / GraphQL / Plaintext 等，零硬编码色值） */
+.verdor-code-editor[data-lang="php"] .tok-variable {
+  color: var(--syn-variable-special);
+}
+
+.verdor-code-editor[data-lang="ruby"] .tok-atom {
+  color: var(--syn-decorator);
+}
+
+.verdor-code-editor[data-lang="graphql"] .tok-keyword {
+  color: var(--syn-keyword);
+  font-weight: 500;
+}
+
+.verdor-code-editor[data-lang="plaintext"] .cm-content {
+  color: var(--syn-fg, var(--foreground));
+}

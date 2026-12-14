@@ -17,6 +17,15 @@ on:
         description: "SemVer version without leading v (e.g. 0.2.0, 0.2.1-beta.1, 0.2.1-rc.1, 0.2.1-nightly.1)"
         required: true
         type: string
+      daemon_version:
+        description: "Optional VerdorDaemon version to bundle (defaults to package.json#verdor.daemonVersion)"
+        required: false
+        type: string
+      mandatory_daemon_sync:
+        description: "Force offline bundled daemon replacement for lower local versions"
+        required: false
+        default: false
+        type: boolean
 
 concurrency:
   group: release-verdor-desktop-${{ github.event_name }}-${{ github.ref_name }}-${{ inputs.version }}
@@ -32,9 +41,10 @@ jobs:
       is_prerelease: ${{ steps.meta.outputs.is_prerelease }}
       should_release: ${{ steps.meta.outputs.should_release }}
       is_nightly: ${{ steps.meta.outputs.is_nightly }}
+      daemon_version: ${{ steps.meta.outputs.daemon_version }}
+      mandatory_daemon_sync: ${{ steps.meta.outputs.mandatory_daemon_sync }}
     steps:
-      - name: Checkout tags for nightly version resolution
-        if: github.event_name == 'schedule'
+      - name: Checkout repository metadata
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
@@ -47,10 +57,13 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           GIT_REF_NAME: ${{ github.ref_name }}
           INPUT_VERSION: ${{ github.event.inputs.version }}
+          INPUT_DAEMON_VERSION: ${{ github.event.inputs.daemon_version }}
+          INPUT_MANDATORY_DAEMON_SYNC: ${{ github.event.inputs.mandatory_daemon_sync }}
           TAG_PREFIX_REGEX: "^(?:desktop-v|v)"
         run: |
           set -euo pipefail
           python3 - <<'PY'
+          import json
           import os
           import re
           import subprocess
@@ -59,9 +72,18 @@ jobs:
           event_name = os.environ["EVENT_NAME"]
           ref_name = os.environ.get("GIT_REF_NAME", "").strip()
           input_version = os.environ.get("INPUT_VERSION", "").strip()
+          input_daemon_version = os.environ.get("INPUT_DAEMON_VERSION", "").strip().lstrip("vV")
+          mandatory_sync = "true" if os.environ.get("INPUT_MANDATORY_DAEMON_SYNC", "").strip().lower() == "true" else "false"
           prefix_re = os.environ["TAG_PREFIX_REGEX"]
           github_output = os.environ["GITHUB_OUTPUT"]
           summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+
+          with open("package.json", "r", encoding="utf-8") as fh:
+              pkg_meta = json.load(fh).get("verdor", {})
+          frozen_daemon_version = input_daemon_version or str(pkg_meta.get("daemonVersion", "")).strip().lstrip("vV")
+          if not frozen_daemon_version:
+              print("::error::Missing bundled daemon_version (neither workflow_dispatch input nor package.json#verdor.daemonVersion is set).", file=sys.stderr)
+              sys.exit(1)
 
           ver_re = re.compile(r"^([0-9]+)\.([0-9]+)\.([0-9]+)(?:-(beta|rc|nightly)\.([0-9]+))?$")
           tag_re = re.compile(prefix_re + r"([0-9]+)\.([0-9]+)\.([0-9]+)(?:-(beta|rc|nightly)\.([0-9]+))?$")
@@ -88,6 +110,8 @@ jobs:
                       "is_prerelease": "true",
                       "should_release": "false",
                       "is_nightly": "true",
+                      "daemon_version": frozen_daemon_version,
+                      "mandatory_daemon_sync": mandatory_sync,
                   })
                   sys.exit(0)
 
@@ -123,6 +147,8 @@ jobs:
                   "is_prerelease": "true",
                   "should_release": "true",
                   "is_nightly": "true",
+                  "daemon_version": frozen_daemon_version,
+                  "mandatory_daemon_sync": mandatory_sync,
               })
               sys.exit(0)
 
@@ -159,6 +185,8 @@ jobs:
               "is_prerelease": is_prerelease,
               "should_release": "true",
               "is_nightly": is_nightly,
+              "daemon_version": frozen_daemon_version,
+              "mandatory_daemon_sync": mandatory_sync,
           })
           PY
 
@@ -219,6 +247,22 @@ jobs:
           pnpm run typecheck
           pnpm run build
 
+      - name: Prepare verified bundled VerdorDaemon baseline (${{ matrix.eb_platform }}/${{ matrix.eb_arch }})
+        working-directory: VerdorDesktop
+        shell: bash
+        env:
+          EB_PLATFORM: ${{ matrix.eb_platform }}
+          EB_ARCH: ${{ matrix.eb_arch }}
+          VERDOR_DAEMON_VERSION: ${{ needs.resolve-metadata.outputs.daemon_version }}
+          VERDOR_MANDATORY_DAEMON_SYNC: ${{ needs.resolve-metadata.outputs.mandatory_daemon_sync }}
+        run: |
+          set -euo pipefail
+          node scripts/prepare-daemon-sidecar.mjs \
+            --platform="${EB_PLATFORM}" \
+            --arch="${EB_ARCH}" \
+            --daemon-version="${VERDOR_DAEMON_VERSION}" \
+            --mandatory-sync="${VERDOR_MANDATORY_DAEMON_SYNC}"
+
       - name: Package Desktop installer (${{ matrix.eb_platform }}/${{ matrix.eb_arch }})
         working-directory: VerdorDesktop
         shell: bash
@@ -226,9 +270,46 @@ jobs:
           VER: ${{ needs.resolve-metadata.outputs.version }}
           EB_PLATFORM: ${{ matrix.eb_platform }}
           EB_ARCH: ${{ matrix.eb_arch }}
-          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+          MAC_CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
+          MAC_CSC_KEY_PASSWORD: ${{ secrets.MAC_CSC_KEY_PASSWORD }}
+          WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+          WIN_PUBLISHER_NAME: ${{ secrets.WIN_PUBLISHER_NAME }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
         run: |
-          pnpm exec electron-builder "--${EB_PLATFORM}" "--${EB_ARCH}" --publish never "-c.extraMetadata.version=${VER}"
+          set -euo pipefail
+          EXTRA_ARGS=()
+          APPLE_KEY_TMP=""
+          cleanup() {
+            if [ -n "${APPLE_KEY_TMP}" ] && [ -f "${APPLE_KEY_TMP}" ]; then
+              rm -f "${APPLE_KEY_TMP}"
+            fi
+          }
+          trap cleanup EXIT
+
+          if [ "${EB_PLATFORM}" = "mac" ] && [ -n "${MAC_CSC_LINK:-}" ]; then
+            export CSC_LINK="${MAC_CSC_LINK}"
+            export CSC_KEY_PASSWORD="${MAC_CSC_KEY_PASSWORD:-}"
+            EXTRA_ARGS+=("-c.mac.hardenedRuntime=true")
+            if [ -n "${APPLE_API_KEY:-}" ] && [ -n "${APPLE_API_KEY_ID:-}" ] && [ -n "${APPLE_API_ISSUER:-}" ]; then
+              APPLE_KEY_TMP="$(mktemp "${RUNNER_TEMP:-/tmp}/verdor-apple-key-XXXXXX.p8")"
+              chmod 600 "${APPLE_KEY_TMP}"
+              printf '%s\n' "${APPLE_API_KEY}" > "${APPLE_KEY_TMP}"
+              export APPLE_API_KEY="${APPLE_KEY_TMP}"
+            fi
+          elif [ "${EB_PLATFORM}" = "win" ] && [ -n "${WIN_CSC_LINK:-}" ]; then
+            export CSC_LINK="${WIN_CSC_LINK}"
+            export CSC_KEY_PASSWORD="${WIN_CSC_KEY_PASSWORD:-}"
+            if [ -n "${WIN_PUBLISHER_NAME:-}" ]; then
+              EXTRA_ARGS+=("-c.win.publisherName=${WIN_PUBLISHER_NAME}")
+            fi
+          else
+            export CSC_IDENTITY_AUTO_DISCOVERY="false"
+          fi
+
+          pnpm exec electron-builder "--${EB_PLATFORM}" "--${EB_ARCH}" --publish never "-c.extraMetadata.version=${VER}" "${EXTRA_ARGS[@]}"
 
       - name: Collect, hash, and Ed25519-sign distributable artifacts
         working-directory: VerdorDesktop
@@ -247,7 +328,7 @@ jobs:
           const path = require('node:path');
 
           fs.mkdirSync('dist-release', { recursive: true });
-          const exts = ['.dmg', '.exe', '.AppImage', '.blockmap'];
+          const exts = ['.dmg', '.zip', '.exe', '.AppImage', '.blockmap'];
           const rawKey = (process.env.PRIV_KEY || '').trim();
           if (!rawKey) {
             throw new Error('VERDOR_RELEASE_ED25519_PRIVATE_KEY secret is missing or empty.');
@@ -317,6 +398,15 @@ jobs:
           path: collected
           merge-multiple: true
 
+      - name: Synthesize 6-arch updater manifests (latest*.yml)
+        shell: bash
+        env:
+          VER: ${{ needs.resolve-metadata.outputs.version }}
+          VERDOR_RELEASE_ED25519_PRIVATE_KEY: ${{ secrets.VERDOR_RELEASE_ED25519_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          node scripts/generate-updater-manifests.mjs --dir collected --version "${VER}"
+
       - name: Generate checksums manifests and verify release integrity
         shell: bash
         run: |
@@ -357,10 +447,10 @@ jobs:
           for f in *; do
             [ -f "$f" ] || continue
             case "$f" in
-              *.blockmap|*.sha256|*.sha512|*.sig|checksums.txt|checksums-sha512.txt)
+              *.blockmap|*.sha256|*.sha512|*.sig|*.yml|checksums.txt|checksums-sha512.txt)
                 continue
                 ;;
-              *.dmg|*.exe|*.AppImage)
+              *.dmg|*.zip|*.exe|*.AppImage)
                 if [ ! -s "${f}.sha256" ]; then
                   echo "::error::Missing or empty .sha256 for distributable asset: ${f}"
                   exit 1
@@ -386,11 +476,18 @@ jobs:
             esac
           done
 
-          if [ "$checked" -eq 0 ]; then
-            echo "::error::No distributable Desktop assets found in collected/."
+          for manifest in latest-mac.yml latest.yml latest-linux.yml latest-linux-arm64.yml; do
+            if [ ! -s "${manifest}" ] || [ ! -s "${manifest}.sha256" ] || [ ! -s "${manifest}.sig" ]; then
+              echo "::error::Missing or unsigned updater manifest: ${manifest}"
+              exit 1
+            fi
+          done
+
+          if [ "$checked" -lt 8 ]; then
+            echo "::error::Expected at least 8 distributable Desktop assets (2 dmg + 2 zip + 2 exe + 2 AppImage), got ${checked}."
             exit 1
           fi
-          echo "Verified ${checked} distributable Desktop assets with .sha256, .sha512, .sig, checksums.txt, and checksums-sha512.txt."
+          echo "Verified ${checked} distributable Desktop assets and 4 multi-arch latest*.yml manifests."
 
       - name: Publish Release with Kataribe
         uses: bamboo-services/kataribe-action@v0.1.0-rc.2

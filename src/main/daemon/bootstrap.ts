@@ -13,6 +13,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { UpdateChannel } from '../../shared/contracts/apis/updater';
+import { isPathInForbiddenRoots } from '../app/runtime-isolation';
 import { ensurePrivateDir, writeJsonAtomically } from '../storage/store-sanitize';
 import { resolveSafeUpdateOrigin } from '../updater/batch-check';
 import { isRegularExecutableFile } from './locator';
@@ -82,7 +83,7 @@ export interface DaemonDownloadProgress {
   readonly sourceUrl?: string;
 }
 
-/** 托管内核落盘元数据（`~/.verdor/bin/daemon-manifest.json`，仅作辅助来源记录）。 */
+/** 托管内核落盘元数据（`~/.verdor/bin/daemon-manifest.json`，仅作辅助来源记录与冷启快路径缓存）。 */
 export interface ManagedDaemonManifest {
   readonly version: string;
   readonly channel: UpdateChannel;
@@ -92,6 +93,12 @@ export interface ManagedDaemonManifest {
   readonly sourceUrl: string;
   readonly installedAt: string;
   readonly verifiedEd25519: true;
+  /** 安装来源（在线拉取或桌面端随包基线离线提取）。 */
+  readonly source?: 'online' | 'desktop_bundled';
+  /** 落盘二进制字节长度（供冷启 `stat` 快路径比对）。 */
+  readonly binarySize?: number;
+  /** 落盘二进制修改时间戳（毫秒，供冷启 `stat` 快路径比对）。 */
+  readonly binaryMtimeMs?: number;
 }
 
 /** 已下载并完成双重验签、等待原子替换落盘的暂存结果。 */
@@ -105,6 +112,7 @@ export interface StagedManagedDaemonBinary {
   readonly sha256: string;
   readonly sourceUrl: string;
   readonly size: number;
+  readonly source?: 'online' | 'desktop_bundled';
 }
 
 /** 完成下载、验签并原子落盘至 `~/.verdor/bin/verdor(.exe)` 后的结果。 */
@@ -260,8 +268,11 @@ export function verifyPayloadIntegrity(
   }
 }
 
+/** 允许的官方 GitHub 发行仓库白名单。 */
+export type OfficialReleaseRepo = 'VerdorDaemon' | 'VerdorDesktop';
+
 /**
- * 校验下载 URL 符合 HTTPS 与官方分发域白名单。
+ * 参数化官方双仓分发 URL 白名单校验器（支持 `VerdorAI/VerdorDaemon` 与 `VerdorAI/VerdorDesktop`）。
  *
  * @remarks
  * 默认严格拒绝 loopback 与非 HTTPS（与生产公网基址同口径）；仅当调用方显式传入
@@ -270,36 +281,42 @@ export function verifyPayloadIntegrity(
  *
  * @throws `Error` 当协议、端口、路径或主机名不在允许白名单内时抛出
  */
-export function validateDaemonDownloadUrl(
+export function validateOfficialReleaseUrl(
   rawUrl: string,
-  options?: { readonly allowLoopback?: boolean },
+  options?: {
+    readonly allowLoopback?: boolean;
+    readonly allowedRepos?: readonly OfficialReleaseRepo[];
+    readonly disallowMetadataExtensions?: boolean;
+    readonly label?: string;
+  },
 ): URL {
+  const label = options?.label ?? 'release';
   const trimmed = (rawUrl ?? '').trim();
   if (!trimmed) {
-    throw new Error('Empty daemon download URL.');
+    throw new Error(`Empty ${label} download URL.`);
   }
   let parsed: URL;
   try {
     parsed = new URL(trimmed);
   } catch {
-    throw new Error(`Invalid daemon download URL: ${trimmed}`);
+    throw new Error(`Invalid ${label} download URL: ${trimmed}`);
   }
   if (parsed.username || parsed.password) {
-    throw new Error('Disallowed userinfo in daemon download URL.');
+    throw new Error(`Disallowed userinfo in ${label} download URL.`);
   }
   const host = parsed.hostname.toLowerCase();
   if (!host) {
-    throw new Error('Missing host in daemon download URL.');
+    throw new Error(`Missing host in ${label} download URL.`);
   }
   if (parsed.pathname.includes('..') || parsed.pathname.includes('\\')) {
-    throw new Error(`Disallowed path traversal in daemon download URL: ${parsed.pathname}`);
+    throw new Error(`Disallowed path traversal in ${label} download URL: ${parsed.pathname}`);
   }
 
   const allowLoopback = options?.allowLoopback === true;
   const loopback = isLoopbackHost(host);
   if (loopback) {
     if (!allowLoopback) {
-      throw new Error(`Disallowed loopback daemon download host: ${host}`);
+      throw new Error(`Disallowed loopback ${label} download host: ${host}`);
     }
     if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
       throw new Error(`Disallowed loopback URL scheme: ${parsed.protocol}`);
@@ -314,25 +331,30 @@ export function validateDaemonDownloadUrl(
     throw new Error(`Disallowed non-standard HTTPS port: ${parsed.port}`);
   }
 
+  const allowedRepos = options?.allowedRepos ?? ['VerdorDaemon', 'VerdorDesktop'];
+  const disallowMetadata = options?.disallowMetadataExtensions !== false;
+
   if (host === 'github.com') {
     const segs = parsed.pathname.replace(/^\/+/, '').split('/');
     if (
       segs.length !== 6 ||
       segs[0] !== 'VerdorAI' ||
-      segs[1] !== 'VerdorDaemon' ||
+      !allowedRepos.includes(segs[1] as OfficialReleaseRepo) ||
       segs[2] !== 'releases' ||
       segs[3] !== 'download' ||
       segs.some((seg) => !seg || seg === '.' || seg === '..')
     ) {
       throw new Error(`Disallowed GitHub release download path: ${parsed.pathname}`);
     }
-    const lowerAsset = segs[5]!.toLowerCase();
-    if (
-      lowerAsset.endsWith('.sig') ||
-      lowerAsset.endsWith('.sha256') ||
-      lowerAsset.endsWith('.txt')
-    ) {
-      throw new Error(`Disallowed metadata asset in daemon download URL: ${segs[5]}`);
+    if (disallowMetadata) {
+      const lowerAsset = segs[5]!.toLowerCase();
+      if (
+        lowerAsset.endsWith('.sig') ||
+        lowerAsset.endsWith('.sha256') ||
+        lowerAsset.endsWith('.txt')
+      ) {
+        throw new Error(`Disallowed metadata asset in ${label} download URL: ${segs[5]}`);
+      }
     }
     return parsed;
   }
@@ -345,13 +367,76 @@ export function validateDaemonDownloadUrl(
     return parsed;
   }
 
-  throw new Error(`Disallowed daemon download host: ${host}`);
+  throw new Error(`Disallowed ${label} download host: ${host}`);
 }
 
 /**
- * 校验用户手动选择的本地服务可执行文件是否安全可用（非符号链接、常规文件且具可执行权限）。
+ * 校验外部浏览器打开的官方发版/下载页 URL（仅放行 HTTPS 的 `verdor.dev`、`*.verdor.dev` 与 `github.com/VerdorAI/*`）。
  */
-export function validateLocalDaemonBinaryCandidate(candidatePath: string): {
+export function validateSafeExternalReleaseUrl(
+  rawUrl: string,
+  options?: { readonly allowLoopback?: boolean },
+): string {
+  const fallback = 'https://verdor.dev/update';
+  const trimmed = (rawUrl ?? '').trim();
+  if (!trimmed) {
+    return fallback;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.username || parsed.password) {
+      return fallback;
+    }
+    const host = parsed.hostname.toLowerCase();
+    if (isLoopbackHost(host)) {
+      if (options?.allowLoopback && (parsed.protocol === 'http:' || parsed.protocol === 'https:')) {
+        return parsed.toString();
+      }
+      return fallback;
+    }
+    if (parsed.protocol !== 'https:' || (parsed.port && parsed.port !== '443')) {
+      return fallback;
+    }
+    if (isAllowedVerdorHost(host)) {
+      return parsed.toString();
+    }
+    if (host === 'github.com') {
+      const segs = parsed.pathname.replace(/^\/+/, '').split('/');
+      if (segs[0] === 'VerdorAI' && (segs[1] === 'VerdorDesktop' || segs[1] === 'VerdorDaemon')) {
+        return parsed.toString();
+      }
+    }
+  } catch {
+    return fallback;
+  }
+  return fallback;
+}
+
+/**
+ * 校验 Daemon 下载 URL 符合 HTTPS 与官方分发域白名单（限定 `VerdorAI/VerdorDaemon`）。
+ */
+export function validateDaemonDownloadUrl(
+  rawUrl: string,
+  options?: { readonly allowLoopback?: boolean },
+): URL {
+  return validateOfficialReleaseUrl(rawUrl, {
+    allowLoopback: options?.allowLoopback,
+    allowedRepos: ['VerdorDaemon'],
+    disallowMetadataExtensions: true,
+    label: 'daemon',
+  });
+}
+
+/**
+ * 校验用户手动选择的本地服务可执行文件是否安全可用（非符号链接、常规文件、具可执行权限且未命中隔离禁止根）。
+ */
+export function validateLocalDaemonBinaryCandidate(
+  candidatePath: string,
+  options?: {
+    readonly forbiddenLiveVerdorRoots?: readonly string[];
+    readonly allowLiveRuntime?: boolean;
+  },
+): {
   readonly ok: boolean;
   readonly resolvedPath?: string;
   readonly error?: string;
@@ -375,6 +460,18 @@ export function validateLocalDaemonBinaryCandidate(candidatePath: string): {
   }
   if (!isRegularExecutableFile(resolved)) {
     return { ok: false, error: '所选文件缺少可执行权限，请检查文件权限后重试。' };
+  }
+  const forbidden = options?.forbiddenLiveVerdorRoots;
+  if (
+    forbidden &&
+    forbidden.length > 0 &&
+    !options?.allowLiveRuntime &&
+    isPathInForbiddenRoots(resolved, forbidden)
+  ) {
+    return {
+      ok: false,
+      error: '当前处于开发/测试隔离模式，禁止选择宿主机线上 ~/.verdor/bin/ 内的服务程序。',
+    };
   }
   return { ok: true, resolvedPath: resolved };
 }
@@ -608,6 +705,9 @@ export function commitStagedDaemonBinary(
       sourceUrl: staged.sourceUrl,
       installedAt: new Date().toISOString(),
       verifiedEd25519: true,
+      source: staged.source ?? 'online',
+      binarySize: stat.size,
+      binaryMtimeMs: Math.trunc(stat.mtimeMs),
     };
     writeJsonAtomically(paths.managedDaemonManifestFile, manifest);
 
@@ -692,20 +792,8 @@ function collectOrderedSources(asset: DaemonCheckAsset): DaemonDownloadSource[] 
 }
 
 function ensureSafeBinDirectory(paths: ResolvedVerdorPaths): void {
-  if (fs.existsSync(paths.verdorRootDir)) {
-    const rootStat = fs.lstatSync(paths.verdorRootDir);
-    if (rootStat.isSymbolicLink() || !rootStat.isDirectory()) {
-      throw new Error(`Verdor root directory must not be a symlink: ${paths.verdorRootDir}`);
-    }
-  }
-  ensurePrivateDir(paths.verdorRootDir);
-  if (fs.existsSync(paths.binDir)) {
-    const binStat = fs.lstatSync(paths.binDir);
-    if (binStat.isSymbolicLink() || !binStat.isDirectory()) {
-      throw new Error(`Managed daemon bin directory must not be a symlink: ${paths.binDir}`);
-    }
-  }
-  ensurePrivateDir(paths.binDir);
+  ensurePrivateDir(paths.verdorRootDir, paths.verdorRootDir);
+  ensurePrivateDir(paths.binDir, paths.verdorRootDir);
 }
 
 function assertTargetNotSymlink(targetFile: string): void {

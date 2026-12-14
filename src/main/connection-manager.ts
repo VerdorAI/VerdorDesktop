@@ -26,6 +26,7 @@
  */
 
 import { EventEmitter } from 'node:events';
+import os from 'node:os';
 import path from 'node:path';
 
 import type { GetHubRelayStatusResponse__Output } from '../shared/gen/verdor/core/v1/GetHubRelayStatusResponse';
@@ -63,6 +64,10 @@ import {
 } from './connection-dialers';
 import { logMainError, logMainInfo, logMainWarn } from './app/logger';
 import {
+  IsolatedRuntimeGuardError,
+  isPathInForbiddenRoots,
+} from './app/runtime-isolation';
+import {
   findVerdorDaemonBinary,
   isManagedDaemonBinaryPath,
   readEndpointRecord,
@@ -93,6 +98,21 @@ export interface ConnectionManagerOptions {
    * @defaultValue `os.homedir()`
    */
   homeDir?: string;
+
+  /**
+   * 显式指定 Verdor 运行时根目录（替代 `<homeDir>/.verdor`，保留真实宿主 `HOME`）。
+   */
+  verdorRootDir?: string;
+
+  /**
+   * 是否启用非打包开发/测试硬隔离态（屏蔽真实 `~/.verdor/bin/`、系统 `PATH` 与线上端点）。
+   */
+  isolated?: boolean;
+
+  /**
+   * 宿主机真实线上 `~/.verdor` 规范路径黑名单（仅 `isolated === true` 时生效）。
+   */
+  forbiddenLiveVerdorRoots?: readonly string[];
 
   /**
    * 覆盖主机机器标识（用于计算确定性 16 位 `hostHash`）。
@@ -172,6 +192,9 @@ export class ConnectionManager extends EventEmitter {
   private sidecar: EphemeralSidecar;
   private readonly explicitDaemonBinary?: string;
   private readonly protoRootDir?: string;
+  private readonly isolated: boolean;
+  private readonly forbiddenLiveVerdorRoots: readonly string[];
+  private readonly overrideHomeEnv: boolean;
 
   private state: ConnectionState;
   private activeRemoteTransport: string | null = null;
@@ -192,8 +215,19 @@ export class ConnectionManager extends EventEmitter {
     super();
     this.paths = resolveVerdorPaths({
       homeDir: options.homeDir,
+      verdorRootDir: options.verdorRootDir,
+      isolated: options.isolated,
       machineId: options.machineId,
     });
+    this.isolated = Boolean(options.isolated);
+    this.forbiddenLiveVerdorRoots = options.forbiddenLiveVerdorRoots
+      ? [...options.forbiddenLiveVerdorRoots]
+      : [];
+    this.overrideHomeEnv = Boolean(
+      options.homeDir &&
+        !options.verdorRootDir &&
+        path.resolve(options.homeDir) !== path.resolve(os.homedir()),
+    );
     this.store = new DesktopStore(this.paths);
     this.knownDaemons = new KnownDaemonsStore(
       path.join(this.paths.desktopDir, 'known_daemons.json'),
@@ -295,6 +329,20 @@ export class ConnectionManager extends EventEmitter {
   }
 
   /**
+   * 返回当前连接管理器是否运行在非打包开发/测试隔离态。
+   */
+  public isIsolatedRuntime(): boolean {
+    return this.isolated;
+  }
+
+  /**
+   * 返回当前隔离态屏蔽的宿主机真实线上 `~/.verdor` 路径黑名单。
+   */
+  public getForbiddenLiveVerdorRoots(): readonly string[] {
+    return this.forbiddenLiveVerdorRoots;
+  }
+
+  /**
    * 返回当前连接状态的防御性浅拷贝快照（同时克隆 `harnesses` 数组）。
    *
    * @returns 避免外部意外修改内部成员引用的 {@link ConnectionState} 快照
@@ -340,11 +388,14 @@ export class ConnectionManager extends EventEmitter {
       paths: this.paths,
       sidecar: this.sidecar,
       resolveDaemonBinary: () => this.resolveDaemonBinary(),
+      isolated: this.isolated,
+      forbiddenLiveVerdorRoots: this.forbiddenLiveVerdorRoots,
+      overrideHomeEnv: this.overrideHomeEnv,
     };
   }
 
   /**
-   * 按构造选项、用户偏好手选路径、`~/.verdor/bin/verdor(.exe)` 与系统环境定位本地 `verdor` 可执行文件。
+   * 按构造选项、用户偏好手选路径、`<verdorRootDir>/bin/verdor(.exe)` 与运行态策略定位本地 `verdor` 可执行文件。
    *
    * @returns 找到时返回可执行文件绝对路径，未找到时返回 `null`
    */
@@ -361,7 +412,12 @@ export class ConnectionManager extends EventEmitter {
     } catch {
       // 忽略偏好读取异常，继续默认发现链
     }
-    return findVerdorDaemonBinary(extras, { homeDir: this.paths.homeDir });
+    return findVerdorDaemonBinary(extras, {
+      homeDir: this.paths.homeDir,
+      verdorRootDir: this.paths.verdorRootDir,
+      isolated: this.isolated,
+      forbiddenLiveVerdorRoots: this.forbiddenLiveVerdorRoots,
+    });
   }
 
   /**
@@ -376,7 +432,17 @@ export class ConnectionManager extends EventEmitter {
    * @returns 包含主机哈希、端点记录、二进制路径与握手结果的 {@link LocalDaemonProbeResult}
    */
   public async probeLocalDaemon(): Promise<LocalDaemonProbeResult> {
-    const daemonBinaryPath = this.resolveDaemonBinary();
+    let daemonBinaryPath: string | null = null;
+    let guardError: string | null = null;
+    try {
+      daemonBinaryPath = this.resolveDaemonBinary();
+    } catch (err) {
+      if (err instanceof IsolatedRuntimeGuardError) {
+        guardError = err.message;
+      } else {
+        throw err;
+      }
+    }
     const daemonBinaryManaged = Boolean(
       daemonBinaryPath &&
         isManagedDaemonBinaryPath(daemonBinaryPath, this.paths.managedDaemonBinFile),
@@ -395,7 +461,7 @@ export class ConnectionManager extends EventEmitter {
       managedDaemonChannel: managedManifest?.channel || null,
       alive: false,
       handshake: null,
-      error: null,
+      error: guardError,
     };
 
     let endpoint;
@@ -414,6 +480,18 @@ export class ConnectionManager extends EventEmitter {
 
     base.endpointFound = true;
     base.endpoint = endpoint;
+
+    if (
+      this.isolated &&
+      this.forbiddenLiveVerdorRoots.length > 0 &&
+      isPathInForbiddenRoots(endpoint.address, this.forbiddenLiveVerdorRoots)
+    ) {
+      return {
+        ...base,
+        alive: false,
+        error: `开发/测试隔离态拒绝探测指向宿主机线上 ~/.verdor 的端点: ${endpoint.address}`,
+      };
+    }
 
     const probeRpc = new VerdorRpcFacade({
       clientId: `${this.state.clientId}-probe`,
@@ -1154,6 +1232,67 @@ export class ConnectionManager extends EventEmitter {
     req: import('../shared/types').LogoutHarnessInput,
   ): Promise<import('../shared/types').LogoutHarnessResponse__Output> {
     return this.rpc.logoutHarness(req);
+  }
+
+  /**
+   * 经由已连本地节点调用纯本地 `NodeService.Handshake` 实时探测活跃对话与后台任务负载
+   * （供应用内更新重启守卫与随包 Daemon 硬性同步守卫使用）。
+   *
+   * @remarks
+   * - 仅对本机连接（`ephemeral` / `persistent`）执行纯本地实时探测；未连接或 `remote` 节点直接返回空闲；
+   * - 探测失败时返回 `ok: false`，上层必须按保守原则阻断自动重启而非回退为 `0`。
+   */
+  public async probeLocalWorkload(): Promise<{
+    readonly ok: boolean;
+    readonly mode: ConnectionMode | null;
+    readonly activeTurnCount: number;
+    readonly runningTaskCount: number;
+    readonly error?: string;
+  }> {
+    if (this.state.status !== 'connected' || !this.state.mode) {
+      return {
+        ok: true,
+        mode: this.state.mode,
+        activeTurnCount: 0,
+        runningTaskCount: 0,
+      };
+    }
+    if (this.state.mode === 'remote') {
+      return {
+        ok: true,
+        mode: 'remote',
+        activeTurnCount: 0,
+        runningTaskCount: 0,
+      };
+    }
+    try {
+      const hs = await this.rpc.handshake();
+      const activeTurnCount = Number(hs?.activeTurnCount ?? 0);
+      const runningTaskCount = Number(hs?.runningTaskCount ?? 0);
+      if (!Number.isFinite(activeTurnCount) || !Number.isFinite(runningTaskCount)) {
+        return {
+          ok: false,
+          mode: this.state.mode,
+          activeTurnCount: 0,
+          runningTaskCount: 0,
+          error: 'Invalid workload counters returned by local daemon handshake.',
+        };
+      }
+      return {
+        ok: true,
+        mode: this.state.mode,
+        activeTurnCount,
+        runningTaskCount,
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        mode: this.state.mode,
+        activeTurnCount: 0,
+        runningTaskCount: 0,
+        error: err instanceof Error ? err.message : String(err),
+      };
+    }
   }
 
   /**

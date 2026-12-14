@@ -34,18 +34,120 @@ export const VALID_REMOTE_TRANSPORTS = new Set<RemoteTransportKind>([
 ]);
 
 /**
- * `[Main]` 递归确保目标目录存在，并在非 Windows 平台上收紧为 `0700` 仅当前用户可访问。
+ * `[Main]` 自受管根起逐级 `fs.lstatSync` 安全创建并加固私有目录（`0700`、属主校验、严禁符号链接）。
+ *
+ * @remarks
+ * 绝不先 `existsSync` 或先 `chmodSync` 再校验，避免任何祖先软链或悬空软链被静默跟随写入或篡改目标权限。
  *
  * @internal
- * @param dirPath - 待创建或收紧权限的目录路径
+ * @param dirPath - 待创建或加固的目录路径
+ * @param managedRoot - 可选受管根路径；传入时仅从该受管根起逐级强检（其父级缺失时先行创建）
  */
-export function ensurePrivateDir(dirPath: string): void {
-  if (!fs.existsSync(dirPath)) {
-    fs.mkdirSync(dirPath, { recursive: true, mode: 0o700 });
+export function ensurePrivateDir(dirPath: string, managedRoot?: string): void {
+  const target = path.resolve(dirPath);
+  const root = managedRoot?.trim() ? path.resolve(managedRoot.trim()) : null;
+
+  const isDarwinSystemSymlink = (segmentPath: string): boolean =>
+    process.platform === 'darwin' &&
+    (segmentPath === '/tmp' || segmentPath === '/var' || segmentPath === '/etc');
+
+  const checkExistingDir = (cur: string, allowSystemSymlink: boolean): 'exists' | 'missing' => {
+    let st: fs.Stats;
+    try {
+      st = fs.lstatSync(cur);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
+        return 'missing';
+      }
+      throw err;
+    }
+    if (st.isSymbolicLink()) {
+      if (allowSystemSymlink && isDarwinSystemSymlink(cur)) {
+        return 'exists';
+      }
+      throw new Error(`Refusing symlink in private directory path: ${cur}`);
+    }
+    if (!st.isDirectory()) {
+      throw new Error(`Private directory path component is not a directory: ${cur}`);
+    }
+    return 'exists';
+  };
+
+  let segmentsToWalk: string[];
+  if (root && (target === root || target.startsWith(`${root}${path.sep}`))) {
+    const parentOfRoot = path.dirname(root);
+    if (parentOfRoot && parentOfRoot !== root) {
+      // 确保受管根的直接父级存在，但先检查路径链中是否存在非系统软链
+      try {
+        const pst = fs.lstatSync(parentOfRoot);
+        if (pst.isSymbolicLink() && !isDarwinSystemSymlink(parentOfRoot)) {
+          throw new Error(`Refusing symlink parent for managed root: ${parentOfRoot}`);
+        }
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
+          fs.mkdirSync(parentOfRoot, { recursive: true, mode: 0o700 });
+        } else {
+          throw err;
+        }
+      }
+    }
+    const rel = path.relative(root, target);
+    const parts = rel ? rel.split(path.sep).filter(Boolean) : [];
+    segmentsToWalk = [root];
+    let acc = root;
+    for (const part of parts) {
+      acc = path.join(acc, part);
+      segmentsToWalk.push(acc);
+    }
+  } else {
+    const parsed = path.parse(target);
+    const rel = target.slice(parsed.root.length);
+    const parts = rel.split(path.sep).filter(Boolean);
+    segmentsToWalk = [];
+    let acc = parsed.root;
+    for (const part of parts) {
+      acc = path.join(acc, part);
+      segmentsToWalk.push(acc);
+    }
   }
-  // Windows NTFS 不使用 POSIX 八进制权限位，仅在类 Unix 系统上收紧为 0700
+
+  let firstMissingIdx = segmentsToWalk.length;
+  for (let i = 0; i < segmentsToWalk.length; i += 1) {
+    const seg = segmentsToWalk[i]!;
+    const state = checkExistingDir(seg, !root);
+    if (state === 'missing') {
+      firstMissingIdx = i;
+      break;
+    }
+  }
+
+  for (let i = firstMissingIdx; i < segmentsToWalk.length; i += 1) {
+    const seg = segmentsToWalk[i]!;
+    fs.mkdirSync(seg, { mode: 0o700 });
+    const st = fs.lstatSync(seg);
+    if (st.isSymbolicLink() || !st.isDirectory()) {
+      throw new Error(`Refusing non-directory or symlink created at: ${seg}`);
+    }
+    if (process.platform !== 'win32') {
+      fs.chmodSync(seg, 0o700);
+    }
+  }
+
+  // 最终校验目标目录为非软链真实目录、属主匹配并收紧为 0700（Windows NTFS 不适用 POSIX 八进制位）
+  const finalStat = fs.lstatSync(target);
+  if (finalStat.isSymbolicLink() || !finalStat.isDirectory()) {
+    throw new Error(`Refusing non-directory or symlink private dir: ${target}`);
+  }
   if (process.platform !== 'win32') {
-    fs.chmodSync(dirPath, 0o700);
+    if (typeof process.geteuid === 'function') {
+      const euid = process.geteuid();
+      if (euid !== 0 && finalStat.uid !== euid) {
+        throw new Error(
+          `Private directory ${target} is owned by uid ${finalStat.uid}, expected euid ${euid}`,
+        );
+      }
+    }
+    fs.chmodSync(target, 0o700);
   }
 }
 
@@ -59,6 +161,16 @@ export function ensurePrivateDir(dirPath: string): void {
 export function writeJsonAtomically(filePath: string, payload: unknown): void {
   const dir = path.dirname(filePath);
   ensurePrivateDir(dir);
+  try {
+    const targetStat = fs.lstatSync(filePath);
+    if (targetStat.isSymbolicLink() || !targetStat.isFile()) {
+      throw new Error(`Refusing to overwrite symlink or non-regular file: ${filePath}`);
+    }
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
+      throw err;
+    }
+  }
   const tmpPath = path.join(
     dir,
     `.verdor-tmp-${process.pid}-${crypto.randomBytes(6).toString('hex')}`,
@@ -129,6 +241,12 @@ export function sanitizePreferences(
         : typeof defaults.markdownAutoSave === 'boolean'
           ? defaults.markdownAutoSave
           : true,
+    sourceAutoSave:
+      typeof input.sourceAutoSave === 'boolean'
+        ? input.sourceAutoSave
+        : typeof defaults.sourceAutoSave === 'boolean'
+          ? defaults.sourceAutoSave
+          : false,
     clientId:
       typeof input.clientId === 'string' && input.clientId.trim().length > 0
         ? input.clientId.trim()

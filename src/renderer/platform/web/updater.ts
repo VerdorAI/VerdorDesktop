@@ -131,6 +131,10 @@ export class WebUpdaterBridge implements DesktopUpdaterBridge {
         progressPercent: 0,
         releaseNotes: '',
         releaseUrl: 'https://verdor.dev/update',
+        updateTrack: 'manual_download',
+        inAppSupported: false,
+        blockedReason: 'web_runtime',
+        bundledDaemon: null,
         error: '',
       },
       service: null,
@@ -292,8 +296,21 @@ export class WebUpdaterBridge implements DesktopUpdaterBridge {
   }
 
   /** 纯 Web 端不存在桌面安装包重启安装，恒返回 `false`。 */
-  async quitAndInstallUpdate(): Promise<boolean> {
+  async quitAndInstallUpdate(_options?: { readonly forceWhenBusy?: boolean }): Promise<boolean> {
     return false;
+  }
+
+  /** 纯 Web 端不存在桌面随包内嵌服务，直接返回不支持语义快照（不返回假成功）。 */
+  async applyBundledDaemonUpdate(_options?: {
+    readonly forceWhenBusy?: boolean;
+  }): Promise<DesktopUpdaterSnapshot> {
+    return {
+      ...this.snapshot,
+      desktop: {
+        ...this.snapshot.desktop,
+        bundledDaemon: null,
+      },
+    };
   }
 
   /**

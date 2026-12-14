@@ -13,6 +13,7 @@ import path from 'node:path';
 import {
   assertSocketPathWithinLimit,
   buildWindowsNamedPipePath,
+  fitsUnixSocketBudget,
   isSocketPathWithinLimit,
   isWindowsNamedPipePath,
   MAX_SOCKET_PATH_BYTES,
@@ -29,8 +30,14 @@ export interface EphemeralSidecarStartOptions {
   /** 本地 `verdor` 可执行文件绝对路径。 */
   binaryPath: string;
 
-  /** 传递给子进程 `--home` 及 `HOME` 环境变量的工作主目录路径。 */
+  /** 传递给子进程 `--home` 及（在非隔离模式覆写时）`HOME` 环境变量的工作主目录路径。 */
   homeDir: string;
+
+  /** 可选独立 Verdor 运行时根目录；非空时向子进程透传 `--verdor-home` 与 `VERDOR_HOME` 并保留真实 `HOME`。 */
+  verdorRootDir?: string;
+
+  /** 是否覆写子进程 `HOME` / `USERPROFILE`（透传 `verdorRootDir` 时默认 `false` 保留真实宿主用户目录）。 */
+  overrideHomeEnv?: boolean;
 
   /**
    * 可选显式 UDS 路径覆盖值（主要用于隔离测试）；未传或为空时自动分配短临时路径。
@@ -213,7 +220,10 @@ export class EphemeralSidecar {
     }
 
     try {
-      assertSocketPathWithinLimit(socketPath);
+      assertSocketPathWithinLimit(socketPath, isNamedPipe ? '' : TAKEOVER_SUFFIX_MARGIN);
+      if (!isNamedPipe && !fitsUnixSocketBudget(socketPath)) {
+        throw new Error(`Unix socket path exceeds <${MAX_SOCKET_PATH_BYTES}-byte budget`);
+      }
     } catch (err) {
       if (tmpDir) {
         fs.rmSync(tmpDir, { recursive: true, force: true });
@@ -223,19 +233,27 @@ export class EphemeralSidecar {
       );
     }
 
-    const child = spawn(
-      options.binaryPath,
-      ['daemon', '--ephemeral', '--socket', socketPath, '--home', options.homeDir],
-      {
-        stdio: ['pipe', 'ignore', 'pipe'],
-        windowsHide: true,
-        env: {
-          ...process.env,
-          HOME: options.homeDir,
-          USERPROFILE: options.homeDir,
-        },
-      },
-    );
+    const verdorRootDir = options.verdorRootDir?.trim();
+    const spawnArgs = verdorRootDir
+      ? ['daemon', '--ephemeral', '--socket', socketPath, '--verdor-home', verdorRootDir]
+      : ['daemon', '--ephemeral', '--socket', socketPath, '--home', options.homeDir];
+
+    const shouldOverrideHome =
+      options.overrideHomeEnv !== undefined ? options.overrideHomeEnv : !verdorRootDir;
+    const childEnv: NodeJS.ProcessEnv = { ...process.env };
+    if (verdorRootDir) {
+      childEnv.VERDOR_HOME = verdorRootDir;
+    }
+    if (shouldOverrideHome) {
+      childEnv.HOME = options.homeDir;
+      childEnv.USERPROFILE = options.homeDir;
+    }
+
+    const child = spawn(options.binaryPath, spawnArgs, {
+      stdio: ['pipe', 'ignore', 'pipe'],
+      windowsHide: true,
+      env: childEnv,
+    });
 
     this.proc = child;
     this.tmpDir = tmpDir;
@@ -259,8 +277,15 @@ export class EphemeralSidecar {
         clearTimeout(exitFallbackTimer);
         exitFallbackTimer = null;
       }
+      const tail = stderrTail.trim();
+      if (tail.includes('flag provided but not defined: -verdor-home')) {
+        earlyExitErr = new Error(
+          `当前 VerdorDaemon 二进制版本过旧，尚不支持 --verdor-home 隔离参数；请升级或重新编译 VerdorDaemon 后重试 (${tail})${diagnosticLabel}`,
+        );
+        return;
+      }
       earlyExitErr = new Error(
-        `临时边车提前退出 (code=${code ?? 'null'}, signal=${signal ?? 'null'}): ${stderrTail.trim()}${diagnosticLabel}`,
+        `临时边车提前退出 (code=${code ?? 'null'}, signal=${signal ?? 'null'}): ${tail}${diagnosticLabel}`,
       );
     };
 
@@ -409,19 +434,12 @@ export class EphemeralSidecar {
     const tmpDir = this.tmpDir;
     this.tmpDir = null;
 
+    // 仅清理自身创建的私有 tmpDir；严禁盲删外部 socketPathOverride（由 Daemon UnlinkOwnOnClose 按 dev+inode 安全清理）
     if (tmpDir) {
       try {
         fs.rmSync(tmpDir, { recursive: true, force: true });
       } catch {
         // 忽略临时目录清理错误
-      }
-    } else if (sockPath && !isWindowsNamedPipePath(sockPath)) {
-      try {
-        if (fs.existsSync(sockPath)) {
-          fs.rmSync(sockPath, { force: true });
-        }
-      } catch {
-        // 忽略套接字文件清理错误
       }
     }
   }

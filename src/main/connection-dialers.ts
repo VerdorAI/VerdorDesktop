@@ -12,11 +12,20 @@ import type {
 } from '../shared/types';
 import { logMainInfo, logMainWarn } from './app/logger';
 import {
+  IsolatedRuntimeGuardError,
+  isPathInForbiddenRoots,
+} from './app/runtime-isolation';
+import {
   isManagedDaemonBinaryPath,
   readEndpointRecord,
   readManagedDaemonManifest,
 } from './daemon/locator';
-import type { ResolvedVerdorPaths } from './daemon/paths';
+import {
+  buildWindowsNamedPipePath,
+  isWindowsNamedPipePath,
+  type ResolvedVerdorPaths,
+} from './daemon/paths';
+import { ensurePrivateDir } from './storage/store-sanitize';
 import type { EphemeralSidecar } from './daemon/sidecar';
 import type { VerdorRpcFacade } from './rpc';
 import type { TransportTarget } from './transport/types';
@@ -51,6 +60,45 @@ export interface ConnectionDialContext {
 
   /** 可选进程存活探测回调（供单元测试注入，默认使用 `process.kill(pid, 0)`）。 */
   readonly isProcessAlive?: (pid: number) => boolean;
+
+  /** 是否运行于非打包开发/测试隔离态。 */
+  readonly isolated?: boolean;
+
+  /** 宿主机真实线上 `~/.verdor` 规范路径黑名单（仅隔离态校验端点/覆写路径）。 */
+  readonly forbiddenLiveVerdorRoots?: readonly string[];
+
+  /** 拉起子进程时是否覆写 `HOME`/`USERPROFILE`（透传 `--verdor-home` 时默认 `false`）。 */
+  readonly overrideHomeEnv?: boolean;
+}
+
+function assertSocketAllowedInContext(
+  socketPath: string,
+  ctx: ConnectionDialContext,
+  sourceLabel: string,
+): void {
+  if (!ctx.isolated) {
+    return;
+  }
+  const forbidden = ctx.forbiddenLiveVerdorRoots ?? [];
+  const trimmed = socketPath.trim();
+  if (!trimmed) {
+    return;
+  }
+  if (isWindowsNamedPipePath(trimmed)) {
+    const liveDefaultPipe = buildWindowsNamedPipePath(`verdor-d-${ctx.paths.hostHash}`).toLowerCase();
+    const norm = trimmed.replace(/\//g, '\\').toLowerCase();
+    if (norm === liveDefaultPipe) {
+      throw new IsolatedRuntimeGuardError(
+        `开发/测试隔离态禁止直连宿主机线上默认命名管道（来源: ${sourceLabel}, 地址: ${trimmed}）。`,
+      );
+    }
+    return;
+  }
+  if (forbidden.length > 0 && isPathInForbiddenRoots(trimmed, forbidden)) {
+    throw new IsolatedRuntimeGuardError(
+      `开发/测试隔离态禁止直连宿主机线上 ~/.verdor 端点（来源: ${sourceLabel}, 地址: ${trimmed}）。`,
+    );
+  }
 }
 
 function invokeDialTarget(
@@ -101,9 +149,11 @@ export async function dialPersistentDaemon(
   config: PersistentConnectionConfig,
 ): Promise<HandshakeResponse__Output> {
   if (config.socketPathOverride?.trim()) {
+    const overrideAddr = config.socketPathOverride.trim();
+    assertSocketAllowedInContext(overrideAddr, ctx, 'socketPathOverride');
     return invokeDialTarget(ctx, {
       kind: 'uds',
-      socketPath: config.socketPathOverride.trim(),
+      socketPath: overrideAddr,
     });
   }
 
@@ -112,6 +162,7 @@ export async function dialPersistentDaemon(
   // 1. 优先探测并复用既有 endpoint.json 宣告的本机常驻 Daemon
   const existing = readEndpointRecord(ctx.paths.endpointFile);
   if (existing && existing.address) {
+    assertSocketAllowedInContext(existing.address, ctx, 'endpoint.json');
     try {
       const hs = await invokeDialTarget(ctx, {
         kind: 'uds',
@@ -120,6 +171,11 @@ export async function dialPersistentDaemon(
       if (hs.ephemeral) {
         throw new Error(
           'Discovered endpoint reports ephemeral=true; expected persistent daemon',
+        );
+      }
+      if (ctx.isolated && existing.daemon_id && hs.daemonId && hs.daemonId !== existing.daemon_id) {
+        throw new IsolatedRuntimeGuardError(
+          `隔离端点握手身份不匹配：预期 daemon_id=${existing.daemon_id}，实际返回 ${hs.daemonId}`,
         );
       }
       return hs;
@@ -156,28 +212,47 @@ export async function dialPersistentDaemon(
     );
   }
 
+  const useVerdorHome = Boolean(ctx.isolated || ctx.paths.isIsolatedRoot);
+  const spawnArgs = useVerdorHome
+    ? ['daemon', '--foreground', '--verdor-home', ctx.paths.verdorRootDir]
+    : ['daemon', '--foreground', '--home', ctx.paths.homeDir];
+  const shouldOverrideHome =
+    ctx.overrideHomeEnv !== undefined ? ctx.overrideHomeEnv : !useVerdorHome;
+
   logMainInfo('dialer', 'Spawning detached persistent verdor daemon', {
     binaryPath: bin,
     homeDir: ctx.paths.homeDir,
+    verdorRootDir: ctx.paths.verdorRootDir,
+    useVerdorHome,
   });
 
   let spawnError: Error | null = null;
   let earlyExitCode: number | null = null;
   let earlyExitSignal: NodeJS.Signals | null = null;
 
-  const bootStderrCapture = openPersistentBootStderrCapture(ctx.paths.desktopLogsDir);
+  const bootStderrCapture = openPersistentBootStderrCapture(
+    ctx.paths.desktopLogsDir,
+    ctx.paths.verdorRootDir,
+  );
+  const childEnv: NodeJS.ProcessEnv = {
+    ...process.env,
+    VERDOR_DETACHED_FILE_LOG_ONLY: '1',
+  };
+  if (useVerdorHome) {
+    childEnv.VERDOR_HOME = ctx.paths.verdorRootDir;
+  }
+  if (shouldOverrideHome) {
+    childEnv.HOME = ctx.paths.homeDir;
+    childEnv.USERPROFILE = ctx.paths.homeDir;
+  }
+
   let child: ReturnType<typeof spawn>;
   try {
-    child = spawn(bin, ['daemon', '--foreground', '--home', ctx.paths.homeDir], {
+    child = spawn(bin, spawnArgs, {
       detached: true,
       windowsHide: true,
       stdio: bootStderrCapture ? ['ignore', 'ignore', bootStderrCapture.fd] : 'ignore',
-      env: {
-        ...process.env,
-        HOME: ctx.paths.homeDir,
-        USERPROFILE: ctx.paths.homeDir,
-        VERDOR_DETACHED_FILE_LOG_ONLY: '1',
-      },
+      env: childEnv,
     });
   } finally {
     // 父进程立即释放句柄，由子进程自行持有 stderr 描述符，杜绝句柄泄漏与管道阻塞。
@@ -216,6 +291,7 @@ export async function dialPersistentDaemon(
           ep.daemon_epoch === existing?.daemon_epoch &&
           ep.pid === existing?.pid;
         if (ep && ep.address && !isStaleExistingRecord) {
+          assertSocketAllowedInContext(ep.address, ctx, 'endpoint.json');
           const hs = await invokeDialTarget(ctx, {
             kind: 'uds',
             socketPath: ep.address,
@@ -225,15 +301,28 @@ export async function dialPersistentDaemon(
               'Discovered endpoint reports ephemeral=true; expected persistent daemon',
             );
           }
+          if (ctx.isolated && ep.daemon_id && hs.daemonId && hs.daemonId !== ep.daemon_id) {
+            throw new IsolatedRuntimeGuardError(
+              `隔离端点握手身份不匹配：预期 daemon_id=${ep.daemon_id}，实际返回 ${hs.daemonId}`,
+            );
+          }
           return hs;
         }
       } catch (err) {
+        if (err instanceof IsolatedRuntimeGuardError) {
+          throw err;
+        }
         pollError = (err as Error).message;
       }
       if (earlyExitCode !== null || earlyExitSignal !== null) {
         const stderrTail = bootStderrCapture ? readBootStderrTail(bootStderrCapture.filePath) : '';
-        const detail = stderrTail || pollError || '未输出额外诊断信息';
         const binMeta = formatDaemonBinaryDiagnostic(bin, ctx.paths);
+        if (stderrTail.includes('flag provided but not defined: -verdor-home')) {
+          throw new Error(
+            `当前 VerdorDaemon 二进制版本过旧，尚不支持 --verdor-home 隔离参数；请升级或重新编译 VerdorDaemon 后重试 (${stderrTail})${binMeta}`,
+          );
+        }
+        const detail = stderrTail || pollError || '未输出额外诊断信息';
         throw new Error(
           `自动拉起常驻 Daemon 进程提前退出 (code=${earlyExitCode ?? 'null'}, signal=${earlyExitSignal ?? 'null'}): ${detail}${binMeta}`,
         );
@@ -272,6 +361,9 @@ export async function dialEphemeralSidecar(
   ctx: ConnectionDialContext,
   config: EphemeralConnectionConfig,
 ): Promise<HandshakeResponse__Output> {
+  if (config.socketPathOverride?.trim()) {
+    assertSocketAllowedInContext(config.socketPathOverride.trim(), ctx, 'socketPathOverride');
+  }
   const bin = ctx.resolveDaemonBinary();
   if (!bin) {
     throw new Error(
@@ -279,10 +371,13 @@ export async function dialEphemeralSidecar(
     );
   }
 
+  const useVerdorHome = Boolean(ctx.isolated || ctx.paths.isIsolatedRoot);
   return ctx.sidecar.start(
     {
       binaryPath: bin,
       homeDir: ctx.paths.homeDir,
+      verdorRootDir: useVerdorHome ? ctx.paths.verdorRootDir : undefined,
+      overrideHomeEnv: ctx.overrideHomeEnv,
       socketPathOverride: config.socketPathOverride,
       diagnosticLabel: formatDaemonBinaryDiagnostic(bin, ctx.paths),
     },
@@ -403,19 +498,13 @@ function sweepStaleBootStderrFiles(logsDir: string): void {
 
 function openPersistentBootStderrCapture(
   logsDir: string,
+  managedRoot?: string,
 ): { fd: number; filePath: string } | null {
   try {
     if (!logsDir?.trim()) {
       return null;
     }
-    fs.mkdirSync(logsDir, { recursive: true, mode: 0o700 });
-    if (process.platform !== 'win32') {
-      try {
-        fs.chmodSync(logsDir, 0o700);
-      } catch {
-        // 忽略权限调整失败
-      }
-    }
+    ensurePrivateDir(logsDir, managedRoot);
     const dirStat = fs.lstatSync(logsDir);
     if (dirStat.isSymbolicLink() || !dirStat.isDirectory()) {
       return null;

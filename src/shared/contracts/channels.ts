@@ -334,6 +334,8 @@ export const IPC_INVOKE = {
   updaterDownloadDesktop: 'verdor:updater:download-desktop',
   /** UpdaterService：安装包就绪后退出并执行升级替换。 */
   updaterQuitAndInstall: 'verdor:updater:quit-and-install',
+  /** UpdaterService：使用桌面安装包内嵌基线服务离线解压并覆盖更新本机托管服务。 */
+  updaterApplyBundledDaemon: 'verdor:updater:apply-bundled-daemon',
   /** UpdaterService：按当前连接拓扑触发已连设备服务的安全更新与重启。 */
   updaterUpdateService: 'verdor:updater:update-service',
   /** UpdaterService：首次启动缺少本地内核时按平台下载、验签并落盘至 `~/.verdor/bin/`。 */

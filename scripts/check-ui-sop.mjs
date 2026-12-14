@@ -81,7 +81,6 @@ const ALLOWED_EXEMPT_HEX_TAGS = new Set(['shoji-illustration']);
 const RULE_C_EXEMPT_FILES = new Set([
   'src/renderer/styles/globals.css',
   'src/renderer/features/terminal/xtermThemes.ts',
-  'src/renderer/components/common/pierreDiffConfig.tsx',
   'src/renderer/app/ErrorBoundary.tsx',
 ]);
 
@@ -916,6 +915,8 @@ function scanRuleC(allFiles) {
     }
 
     const isCss = path.extname(absPath) === '.css';
+    const isCodeEditorRendererCss =
+      isCss && relPath.startsWith('src/renderer/components/code-editor/renderers/');
     const raw = fs.readFileSync(absPath, 'utf8');
     let exemptLines = new Set();
     if (RULE_C_EXEMPT_REGION_FILES.has(relPath)) {
@@ -925,6 +926,7 @@ function scanRuleC(allFiles) {
     }
     const stripped = stripCommentsPreservingLines(raw, isCss);
     const lines = stripped.split('\n');
+    const staticColorFnRegex = /\b(?:rgba?|hsla?)\s*\(/gi;
 
     for (let idx = 0; idx < lines.length; idx += 1) {
       const lineNo = idx + 1;
@@ -946,6 +948,24 @@ function scanRuleC(allFiles) {
           detail: `业务硬编码 Hex [${hits.join(', ')}]，应迁移为语义 CSS 变量`,
           snippet: lineText.trim(),
         });
+      }
+
+      if (isCodeEditorRendererCss) {
+        staticColorFnRegex.lastIndex = 0;
+        const fnHits = [];
+        let fm;
+        while ((fm = staticColorFnRegex.exec(lineText)) !== null) {
+          fnHits.push(fm[0].trim());
+        }
+        if (fnHits.length > 0) {
+          violations.push({
+            rule: 'C',
+            file: relPath,
+            line: lineNo,
+            detail: `代码渲染器 CSS 严禁硬编码色值函数 [${fnHits.join(', ')}]，请消费 --syn-* 与 color-mix(in oklch, ...)`,
+            snippet: lineText.trim(),
+          });
+        }
       }
     }
   }
@@ -995,6 +1015,7 @@ function scanRuleD(allFiles) {
 
 const AI_BRAND_REGISTRY_FILE = 'src/renderer/components/icons/aiBrandRegistry.ts';
 const FILE_TYPE_ICON_REGISTRY_FILE = 'src/renderer/components/icons/fileTypeIconRegistry.ts';
+const CODE_EDITOR_DIR_PREFIX = 'src/renderer/components/code-editor/';
 
 function scanRuleE(allSrcTsFiles) {
   const violations = [];
@@ -1035,6 +1056,14 @@ function scanRuleE(allSrcTsFiles) {
           (specifier === '@react-symbols/icons' ||
             specifier.startsWith('@react-symbols/icons/')) &&
           relPath !== FILE_TYPE_ICON_REGISTRY_FILE;
+        const isForbiddenEditorPkg =
+          specifier === '@uiw/react-codemirror' ||
+          specifier.startsWith('@uiw/react-codemirror/') ||
+          specifier === 'monaco-editor' ||
+          specifier.startsWith('monaco-editor/');
+        const isCodeMirrorOutOfBounds =
+          (specifier.startsWith('@codemirror/') || specifier.startsWith('@lezer/')) &&
+          !relPath.startsWith(CODE_EDITOR_DIR_PREFIX);
 
         if (
           !isFramerMotion &&
@@ -1043,7 +1072,9 @@ function scanRuleE(allSrcTsFiles) {
           !isLobeUi &&
           !isLobeStaticSvgOutOfBounds &&
           !isReactSymbolsUtils &&
-          !isReactSymbolsOutOfBounds
+          !isReactSymbolsOutOfBounds &&
+          !isForbiddenEditorPkg &&
+          !isCodeMirrorOutOfBounds
         ) {
           continue;
         }
@@ -1117,6 +1148,28 @@ function scanRuleE(allSrcTsFiles) {
             file: relPath,
             line: lineNo,
             detail: `严禁在 ${FILE_TYPE_ICON_REGISTRY_FILE} 之外直接导入 [${specifier}]，请使用 @/components/icons 的 FileTypeColorIcon / FolderTypeColorIcon`,
+            snippet,
+          });
+          continue;
+        }
+
+        if (isForbiddenEditorPkg) {
+          violations.push({
+            rule: 'E',
+            file: relPath,
+            line: lineNo,
+            detail: `严禁导入 [${specifier}]（违反 spec/0011 编辑器锁定基线），请使用 @/components/code-editor 原生 CodeMirror 6 封装`,
+            snippet,
+          });
+          continue;
+        }
+
+        if (isCodeMirrorOutOfBounds) {
+          violations.push({
+            rule: 'E',
+            file: relPath,
+            line: lineNo,
+            detail: `严禁在 ${CODE_EDITOR_DIR_PREFIX} 之外直接导入 [${specifier}]，请经 React.lazy 异步入口消费`,
             snippet,
           });
         }

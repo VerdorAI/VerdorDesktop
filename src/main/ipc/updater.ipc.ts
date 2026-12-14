@@ -24,7 +24,24 @@ export function registerUpdaterIpc(updater: DesktopUpdaterService): string[] {
     updater.setUpdateChannel(channel),
   );
   ipcMain.handle(IPC_INVOKE.updaterDownloadDesktop, () => updater.downloadDesktopUpdate());
-  ipcMain.handle(IPC_INVOKE.updaterQuitAndInstall, () => updater.quitAndInstall());
+  ipcMain.handle(
+    IPC_INVOKE.updaterQuitAndInstall,
+    (_event, options?: { readonly forceWhenBusy?: boolean }) =>
+      updater.quitAndInstall(
+        options && typeof options === 'object'
+          ? { forceWhenBusy: Boolean(options.forceWhenBusy) }
+          : undefined,
+      ),
+  );
+  ipcMain.handle(
+    IPC_INVOKE.updaterApplyBundledDaemon,
+    (_event, options?: { readonly forceWhenBusy?: boolean }) =>
+      updater.applyBundledDaemonUpdate(
+        options && typeof options === 'object'
+          ? { forceWhenBusy: Boolean(options.forceWhenBusy) }
+          : undefined,
+      ),
+  );
   ipcMain.handle(
     IPC_INVOKE.updaterUpdateService,
     (_event, options?: { readonly forceWhenBusy?: boolean }) =>
@@ -45,6 +62,7 @@ export function registerUpdaterIpc(updater: DesktopUpdaterService): string[] {
     IPC_INVOKE.updaterSetChannel,
     IPC_INVOKE.updaterDownloadDesktop,
     IPC_INVOKE.updaterQuitAndInstall,
+    IPC_INVOKE.updaterApplyBundledDaemon,
     IPC_INVOKE.updaterUpdateService,
     IPC_INVOKE.updaterBootstrapDaemon,
     IPC_INVOKE.updaterSelectDaemonBinary,

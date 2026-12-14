@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -5,6 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { findVerdorDaemonBinary } from '../../src/main/daemon/locator';
 import {
+  buildSanitizedChildEnv,
   launchElectronWithCdp,
   waitFor,
   type LaunchedElectronSession,
@@ -39,28 +41,20 @@ describe('Onboarding & Startup Runtime E2E · Real Electron + Real VerdorDaemon'
     await firstElectron?.close();
     await secondElectron?.close();
 
-    // 清理测试期间可能启动的后台常驻 Daemon
-    const pidFile = path.join(isolatedHome, '.verdor', 'daemon');
-    if (fs.existsSync(pidFile)) {
+    // 通过经身份核验的 verdor ctl stop --verdor-home 安全回收测试期间启动的常驻 Daemon
+    const targetVerdorRoot =
+      secondElectron?.verdorRootDir ??
+      firstElectron?.verdorRootDir ??
+      (userDataDir ? path.join(userDataDir, 'verdor-runtime') : '');
+    if (daemonBin && targetVerdorRoot && fs.existsSync(targetVerdorRoot)) {
       try {
-        const hostsDir = path.join(pidFile, 'hosts');
-        if (fs.existsSync(hostsDir)) {
-          for (const entry of fs.readdirSync(hostsDir)) {
-            const epPath = path.join(hostsDir, entry, 'endpoint.json');
-            if (fs.existsSync(epPath)) {
-              const raw = JSON.parse(fs.readFileSync(epPath, 'utf8')) as { pid?: number };
-              if (raw.pid && raw.pid > 0) {
-                try {
-                  process.kill(raw.pid, 'SIGTERM');
-                } catch {
-                  // ignore
-                }
-              }
-            }
-          }
-        }
+        execFileSync(daemonBin, ['ctl', 'stop', '--verdor-home', targetVerdorRoot], {
+          stdio: 'ignore',
+          timeout: 5_000,
+          env: buildSanitizedChildEnv({ HOME: isolatedHome }),
+        });
       } catch {
-        // ignore
+        // 未运行或已退出时安全忽略
       }
     }
 

@@ -22,6 +22,7 @@
  */
 
 import { app, dialog, shell } from 'electron';
+import { execFile } from 'node:child_process';
 import { autoUpdater } from 'electron-updater';
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
@@ -37,7 +38,9 @@ import {
   resolveServiceUpdateStrategy,
   stripLeadingV,
   type BootstrapLocalDaemonRequest,
+  type BundledDaemonInfo,
   type DaemonBootstrapState,
+  type DesktopUpdateTrack,
   type DesktopUpdaterSnapshot,
   type LinkedServiceUpdateInfo,
   type SelectLocalDaemonBinaryResult,
@@ -49,6 +52,8 @@ import type {
   NoticeFrame__Output,
   UpdateDaemonResponse__Output,
 } from '../../shared/types';
+import { markPreparedForUpdateQuit } from '../app/lifecycle';
+import { IsolatedRuntimeGuardError } from '../app/runtime-isolation';
 import type { ConnectionManager } from '../connection-manager';
 import {
   bootstrapLocalDaemon,
@@ -56,15 +61,33 @@ import {
   discardStagedDaemonBinary,
   stageManagedDaemonBinary,
   validateLocalDaemonBinaryCandidate,
+  validateSafeExternalReleaseUrl,
   type BootstrapLocalDaemonOptions,
   type InstalledManagedDaemonResult,
   type StagedManagedDaemonBinary,
 } from '../daemon/bootstrap';
 import {
+  evaluateBundledDaemonPostHandshake,
+  extractBundledDaemonToManagedPath,
+  readBundledDaemonManifest,
+  syncBundledDaemonPreStart,
+  toBundledDaemonInfo,
+  type BundledSyncPreStartResult,
+} from '../daemon/bundled-sync';
+import {
   isManagedDaemonBinaryPath,
   readManagedDaemonManifest,
 } from '../daemon/locator';
 import { fetchBatchUpdateCheck } from './batch-check';
+import {
+  discardStagedDesktopUpdate,
+  downloadAndStageSelfVerifiedUpdate,
+  launchSelfReplaceHandoff,
+  probeDesktopUpdateCapability,
+  type DesktopUpdateAssetMeta,
+  type DesktopUpdateCapability,
+  type StagedDesktopSelfReplace,
+} from './self-replace';
 
 // ==============================
 // 导出常量、注入选项与主进程更新协调器
@@ -84,7 +107,7 @@ export interface ElectronAutoUpdaterLike {
   setFeedURL(options: { provider: 'generic'; url: string }): void;
   checkForUpdates(): Promise<{ updateInfo?: { version?: string } } | null>;
   downloadUpdate(): Promise<unknown>;
-  quitAndInstall(): void;
+  quitAndInstall(isSilent?: boolean, isForceRunAfter?: boolean): void;
   on(event: string, listener: (...args: unknown[]) => void): unknown;
 }
 
@@ -92,11 +115,22 @@ export interface ElectronAutoUpdaterLike {
 export interface DesktopUpdaterServiceOptions {
   readonly appVersion?: string;
   readonly isPackaged?: boolean;
+  readonly platform?: NodeJS.Platform;
+  readonly arch?: string;
+  readonly resourcesPath?: string;
   readonly autoUpdaterImpl?: ElectronAutoUpdaterLike;
   readonly openExternal?: (url: string) => Promise<void>;
+  readonly openPath?: (filePath: string) => Promise<string>;
   readonly showOpenDialog?: () => Promise<{ canceled: boolean; filePaths: string[] }>;
   readonly fetcher?: typeof fetch;
   readonly updateOrigin?: string;
+  readonly publicKeyBase64?: string;
+  readonly probeCapabilityFn?: () => DesktopUpdateCapability;
+  readonly downloadSelfVerifiedFn?: typeof downloadAndStageSelfVerifiedUpdate;
+  readonly launchSelfReplaceHandoffFn?: typeof launchSelfReplaceHandoff;
+  readonly markPreparedForUpdateQuitFn?: () => void;
+  readonly exitForSelfReplaceFn?: () => void;
+  readonly restartPersistentDaemonFn?: (binaryPath: string) => Promise<void>;
   readonly stageManagedDaemonFn?: (
     options?: BootstrapLocalDaemonOptions,
   ) => Promise<StagedManagedDaemonBinary>;
@@ -116,12 +150,23 @@ export class DesktopUpdaterService extends EventEmitter {
   private readonly manager: ConnectionManager;
   private readonly appVersion: string;
   private readonly isPackaged: boolean;
+  private readonly platform: NodeJS.Platform;
+  private readonly arch: string;
+  private readonly resourcesPath?: string;
   private readonly injectedAutoUpdater?: ElectronAutoUpdaterLike;
   private resolvedAutoUpdater: ElectronAutoUpdaterLike | null | undefined;
   private readonly openExternalFn: (url: string) => Promise<void>;
+  private readonly openPathFn: (filePath: string) => Promise<string>;
   private readonly showOpenDialogFn: () => Promise<{ canceled: boolean; filePaths: string[] }>;
   private readonly fetcher?: typeof fetch;
   private readonly updateOriginOverride?: string;
+  private readonly publicKeyBase64?: string;
+  private readonly probeCapabilityFn?: () => DesktopUpdateCapability;
+  private readonly downloadSelfVerifiedFn: typeof downloadAndStageSelfVerifiedUpdate;
+  private readonly launchSelfReplaceHandoffFn: typeof launchSelfReplaceHandoff;
+  private readonly markPreparedForUpdateQuitFn: () => void;
+  private readonly exitForSelfReplaceFn: () => void;
+  private readonly restartPersistentDaemonFn: (binaryPath: string) => Promise<void>;
   private readonly stageManagedDaemonFn: (
     options?: BootstrapLocalDaemonOptions,
   ) => Promise<StagedManagedDaemonBinary>;
@@ -137,6 +182,7 @@ export class DesktopUpdaterService extends EventEmitter {
   private initializedAutoUpdater = false;
   private bootstrapInFlight: Promise<DaemonBootstrapState> | null = null;
   private serviceUpdateInFlight = false;
+  private bundledSyncInFlight = false;
   private suppressDisconnectClear = false;
   private suppressSilentCheckOnStateChange = false;
   private checkToken = 0;
@@ -162,6 +208,11 @@ export class DesktopUpdaterService extends EventEmitter {
     readonly version: string;
     readonly seq: number;
   } | null = null;
+  private latestDesktopUpdateAsset: DesktopUpdateAssetMeta | null = null;
+  private selfReplaceAbortController: AbortController | null = null;
+  private stagedSelfReplace: StagedDesktopSelfReplace | null = null;
+  private activeDownloadedTrack: DesktopUpdateTrack | null = null;
+  private bundledDaemonInfo: BundledDaemonInfo | null = null;
   private readonly lastSilentCheckByNodeKey = new Map<string, number>();
 
   private readonly onConnectionStateChangedBound: (state: ConnectionState) => void;
@@ -172,8 +223,12 @@ export class DesktopUpdaterService extends EventEmitter {
     this.manager = manager;
     this.appVersion = options.appVersion ?? safeGetAppVersion();
     this.isPackaged = options.isPackaged ?? safeGetAppIsPackaged();
+    this.platform = options.platform ?? process.platform;
+    this.arch = options.arch ?? process.arch;
+    this.resourcesPath = options.resourcesPath;
     this.injectedAutoUpdater = options.autoUpdaterImpl;
     this.openExternalFn = options.openExternal ?? ((url) => shell.openExternal(url));
+    this.openPathFn = options.openPath ?? ((filePath) => shell.openPath(filePath));
     this.showOpenDialogFn =
       options.showOpenDialog ??
       (() =>
@@ -183,6 +238,21 @@ export class DesktopUpdaterService extends EventEmitter {
         }));
     this.fetcher = options.fetcher;
     this.updateOriginOverride = options.updateOrigin;
+    this.publicKeyBase64 = options.publicKeyBase64;
+    this.probeCapabilityFn = options.probeCapabilityFn;
+    this.downloadSelfVerifiedFn =
+      options.downloadSelfVerifiedFn ?? downloadAndStageSelfVerifiedUpdate;
+    this.launchSelfReplaceHandoffFn =
+      options.launchSelfReplaceHandoffFn ?? launchSelfReplaceHandoff;
+    this.markPreparedForUpdateQuitFn =
+      options.markPreparedForUpdateQuitFn ?? markPreparedForUpdateQuit;
+    this.exitForSelfReplaceFn =
+      options.exitForSelfReplaceFn ??
+      (() => {
+        app.quit();
+      });
+    this.restartPersistentDaemonFn =
+      options.restartPersistentDaemonFn ?? defaultRestartPersistentDaemon;
     this.stageManagedDaemonFn = options.stageManagedDaemonFn ?? stageManagedDaemonBinary;
     this.commitStagedDaemonFn = options.commitStagedDaemonFn ?? commitStagedDaemonBinary;
     this.bootstrapLocalDaemonFn = options.bootstrapLocalDaemonFn ?? bootstrapLocalDaemon;
@@ -191,6 +261,7 @@ export class DesktopUpdaterService extends EventEmitter {
     this.reconnectPollIntervalMs = options.reconnectPollIntervalMs ?? 500;
 
     const initialChannel = this.resolveEffectiveChannel();
+    const initialCapability = this.resolveCapability();
     const detectedBin = this.safeResolveLocalBinary();
     const detectedManifest =
       detectedBin &&
@@ -211,6 +282,10 @@ export class DesktopUpdaterService extends EventEmitter {
         progressPercent: 0,
         releaseNotes: '',
         releaseUrl: 'https://verdor.dev/update',
+        updateTrack: initialCapability.track,
+        inAppSupported: initialCapability.inAppSupported,
+        blockedReason: initialCapability.blockedReason,
+        bundledDaemon: null,
         error: '',
       },
       service: null,
@@ -236,10 +311,287 @@ export class DesktopUpdaterService extends EventEmitter {
     }
   }
 
-  /** 解绑事件监听器，便于主进程退出或单元测试清理。 */
+  /** 解绑事件监听器并清理在途下载暂存，便于主进程退出或单元测试清理。 */
   dispose(): void {
+    this.selfReplaceAbortController?.abort();
+    this.selfReplaceAbortController = null;
+    discardStagedDesktopUpdate(this.stagedSelfReplace);
+    this.stagedSelfReplace = null;
     this.manager.off('stateChanged', this.onConnectionStateChangedBound);
     this.manager.off('notice', this.onNoticeFrameBound);
+  }
+
+  /**
+   * 阶段 A（启动前）：在打包态执行陈旧残留清扫与随包内嵌基线 `verdor.gz` 缺失解压提取（S1）。
+   */
+  async runBundledDaemonPreStartSync(): Promise<BundledSyncPreStartResult> {
+    const capability = this.resolveCapability();
+    const result = await syncBundledDaemonPreStart({
+      isPackaged: this.isPackaged,
+      paths: this.manager.getPaths(),
+      resourcesPath: this.resourcesPath,
+      channel: this.resolveEffectiveChannel(),
+      platform: this.platform,
+      arch: capability.effectiveArch,
+      appBundlePath: capability.appBundlePath,
+      commitStagedDaemonFn: this.commitStagedDaemonFn,
+    });
+    this.bundledDaemonInfo = result.bundled;
+    if (result.extracted && result.installedResult) {
+      this.updateSnapshot({
+        ...this.snapshot,
+        desktop: {
+          ...this.snapshot.desktop,
+          bundledDaemon: result.bundled,
+        },
+        bootstrap: {
+          status: 'ready',
+          progressPercent: 100,
+          targetVersion: result.installedResult.version,
+          binaryPath: result.installedResult.binaryPath,
+          error: '',
+        },
+      });
+    } else if (result.bundled) {
+      this.updateSnapshot({
+        ...this.snapshot,
+        desktop: {
+          ...this.snapshot.desktop,
+          bundledDaemon: result.bundled,
+        },
+      });
+    }
+    return result;
+  }
+
+  /**
+   * 阶段 B（握手后或显式触发）：结合本机连接握手结果裁决 S2–S5 随包基线策略，
+   * 仅当 S4 硬性同步且确认托管本机归属时自动离线覆盖。
+   */
+  async evaluateAndApplyBundledDaemonSync(): Promise<DesktopUpdaterSnapshot> {
+    if (!this.isPackaged) {
+      return this.snapshot;
+    }
+    const conn = this.manager.getState();
+    const capability = this.resolveCapability();
+    const decision = evaluateBundledDaemonPostHandshake({
+      isPackaged: this.isPackaged,
+      paths: this.manager.getPaths(),
+      resourcesPath: this.resourcesPath,
+      platform: this.platform,
+      arch: capability.effectiveArch,
+      connectionMode: conn.status === 'connected' ? conn.mode : null,
+      handshakeDaemonVersion: conn.handshake?.daemonVersion,
+      handshakeProtocolVersion: conn.handshake?.protocolVersion,
+      handshakeInstallKind: conn.handshake ? mapProtoInstallKind(conn.handshake.installKind) : undefined,
+      handshakeUpdatable: conn.handshake ? Boolean(conn.handshake.updatable) : undefined,
+      isManagedLocalEphemeral: this.isManagedLocalEphemeralBinary(conn),
+    });
+
+    this.bundledDaemonInfo = decision.bundled;
+    this.updateSnapshot({
+      ...this.snapshot,
+      desktop: {
+        ...this.snapshot.desktop,
+        bundledDaemon: decision.bundled,
+      },
+    });
+
+    if (
+      decision.action === 'force_sync_ephemeral' ||
+      decision.action === 'force_sync_persistent' ||
+      decision.action === 'force_sync_offline'
+    ) {
+      return this.applyBundledDaemonUpdate({ forceWhenBusy: false });
+    }
+    return this.snapshot;
+  }
+
+  /**
+   * 用户手动点击设置页「离线一键更新」（S5）或硬性自动同步（S4）时，
+   * 离线解压随包 `resources/bin/verdor.gz` 校验 `sha256` 并原子替换托管本机服务。
+   */
+  async applyBundledDaemonUpdate(options?: {
+    readonly forceWhenBusy?: boolean;
+  }): Promise<DesktopUpdaterSnapshot> {
+    if (this.bundledSyncInFlight || !this.isPackaged) {
+      return this.snapshot;
+    }
+    const capability = this.resolveCapability();
+    const bundledEntry = readBundledDaemonManifest({
+      resourcesPath: this.resourcesPath,
+      platform: this.platform,
+      arch: capability.effectiveArch,
+    });
+    if (!bundledEntry) {
+      return this.snapshot;
+    }
+
+    const { manifest, archivePath } = bundledEntry;
+    const forceWhenBusy = Boolean(options?.forceWhenBusy);
+    const conn = this.manager.getState();
+    const channel = this.resolveEffectiveChannel();
+    const isLocalConnected =
+      conn.status === 'connected' && (conn.mode === 'ephemeral' || conn.mode === 'persistent');
+
+    if (isLocalConnected) {
+      const isManagedLocal =
+        (conn.mode === 'ephemeral' && this.isManagedLocalEphemeralBinary(conn)) ||
+        (conn.mode === 'persistent' &&
+          mapProtoInstallKind(conn.handshake?.installKind) === 'managed_local' &&
+          Boolean(conn.handshake?.updatable));
+
+      if (!isManagedLocal) {
+        const errBundled = toBundledDaemonInfo(
+          manifest,
+          'error',
+          '当前本机服务由外部环境托管，为避免误覆盖外部程序，请手动升级宿主机服务。',
+        );
+        this.bundledDaemonInfo = errBundled;
+        this.updateSnapshot({
+          ...this.snapshot,
+          desktop: {
+            ...this.snapshot.desktop,
+            bundledDaemon: errBundled,
+          },
+        });
+        return this.snapshot;
+      }
+    }
+
+    this.bundledSyncInFlight = true;
+    let sidecarStopped = false;
+    try {
+      if (isLocalConnected && !forceWhenBusy) {
+        const workload = await this.safeProbeLocalWorkload();
+        if (!workload.ok || workload.activeTurnCount + workload.runningTaskCount > 0) {
+          this.patchService({
+            status: 'blocked_busy',
+            activeTurnCount: workload.ok ? workload.activeTurnCount : 1,
+            runningTaskCount: workload.ok ? workload.runningTaskCount : 0,
+            error: '',
+          });
+          return this.snapshot;
+        }
+      }
+
+      if (conn.status === 'connected' && conn.mode === 'ephemeral') {
+        this.suppressDisconnectClear = true;
+        this.patchService({ status: 'staging', progressPercent: 50, error: '' });
+        await this.manager.stopEphemeralSidecarForUpgrade();
+        sidecarStopped = true;
+
+        const installed = await extractBundledDaemonToManagedPath({
+          paths: this.manager.getPaths(),
+          archivePath,
+          manifest,
+          channel,
+          commitStagedDaemonFn: this.commitStagedDaemonFn,
+        });
+
+        this.patchService({ status: 'restarting', progressPercent: 100, latestVersion: installed.version });
+        const reconnected = await this.manager.connect({ mode: 'ephemeral' });
+        this.suppressDisconnectClear = false;
+        sidecarStopped = false;
+
+        const syncedBundled = toBundledDaemonInfo(manifest, 'forced_synced');
+        this.bundledDaemonInfo = syncedBundled;
+        const refreshed =
+          reconnected.status === 'connected' ? this.buildBaselineServiceInfo(reconnected, channel) : null;
+        this.updateSnapshot({
+          ...this.snapshot,
+          desktop: { ...this.snapshot.desktop, bundledDaemon: syncedBundled },
+          service: refreshed
+            ? { ...refreshed, hasUpdate: false, latestVersion: refreshed.currentVersion, status: 'up-to-date', progressPercent: 100, error: '' }
+            : this.snapshot.service,
+          bootstrap: {
+            status: 'ready',
+            progressPercent: 100,
+            targetVersion: installed.version,
+            binaryPath: installed.binaryPath,
+            error: '',
+          },
+        });
+        return this.snapshot;
+      }
+
+      if (conn.status === 'connected' && conn.mode === 'persistent') {
+        const oldDaemonId = conn.handshake?.daemonId || '';
+        const oldDaemonEpoch = conn.handshake?.daemonEpoch || '';
+        this.patchService({ status: 'staging', progressPercent: 60, error: '' });
+        const installed = await extractBundledDaemonToManagedPath({
+          paths: this.manager.getPaths(),
+          archivePath,
+          manifest,
+          channel,
+          commitStagedDaemonFn: this.commitStagedDaemonFn,
+        });
+        await this.restartPersistentDaemonFn(installed.binaryPath);
+        await this.waitAndReconnectAfterRestart(channel, {
+          oldDaemonId,
+          oldDaemonEpoch,
+          targetVersion: installed.version,
+        });
+        const syncedBundled = toBundledDaemonInfo(manifest, 'forced_synced');
+        this.bundledDaemonInfo = syncedBundled;
+        this.updateSnapshot({
+          ...this.snapshot,
+          desktop: { ...this.snapshot.desktop, bundledDaemon: syncedBundled },
+          bootstrap: {
+            status: 'ready',
+            progressPercent: 100,
+            targetVersion: installed.version,
+            binaryPath: installed.binaryPath,
+            error: '',
+          },
+        });
+        return this.snapshot;
+      }
+
+      // 未连接或仅连远端节点时，直接离线更新本机托管文件
+      const installed = await extractBundledDaemonToManagedPath({
+        paths: this.manager.getPaths(),
+        archivePath,
+        manifest,
+        channel,
+        commitStagedDaemonFn: this.commitStagedDaemonFn,
+      });
+      const syncedBundled = toBundledDaemonInfo(manifest, 'forced_synced');
+      this.bundledDaemonInfo = syncedBundled;
+      this.updateSnapshot({
+        ...this.snapshot,
+        desktop: { ...this.snapshot.desktop, bundledDaemon: syncedBundled },
+        bootstrap: {
+          status: 'ready',
+          progressPercent: 100,
+          targetVersion: installed.version,
+          binaryPath: installed.binaryPath,
+          error: '',
+        },
+      });
+      return this.snapshot;
+    } catch (err) {
+      this.suppressDisconnectClear = false;
+      if (sidecarStopped) {
+        await this.manager.reconnectLastNode().catch(() => undefined);
+      }
+      const code = (err as NodeJS.ErrnoException)?.code;
+      const msg =
+        code === 'EBUSY' || code === 'EPERM'
+          ? '本机常驻服务文件正被系统占用，请先停止后台服务后再重试离线更新。'
+          : err instanceof Error
+            ? err.message
+            : String(err);
+      const errBundled = toBundledDaemonInfo(manifest, 'error', msg);
+      this.bundledDaemonInfo = errBundled;
+      this.updateSnapshot({
+        ...this.snapshot,
+        desktop: { ...this.snapshot.desktop, bundledDaemon: errBundled },
+      });
+      return this.snapshot;
+    } finally {
+      this.bundledSyncInFlight = false;
+    }
   }
 
   /** 返回当前缓存快照的只读副本。 */
@@ -292,6 +644,7 @@ export class DesktopUpdaterService extends EventEmitter {
 
     this.ensureAutoUpdaterListeners();
     this.applyAutoUpdaterChannelConfig(channel);
+    const capability = this.resolveCapability();
 
     const existingService = this.buildBaselineServiceInfo(conn, channel);
     this.updateSnapshot({
@@ -301,6 +654,10 @@ export class DesktopUpdaterService extends EventEmitter {
       desktop: {
         ...this.snapshot.desktop,
         status: 'checking',
+        updateTrack: capability.track,
+        inAppSupported: capability.inAppSupported,
+        blockedReason: capability.blockedReason,
+        bundledDaemon: this.bundledDaemonInfo,
         error: '',
       },
       service: existingService
@@ -325,6 +682,8 @@ export class DesktopUpdaterService extends EventEmitter {
       isExternalService,
       coreProtocolVersion: protoVersion,
       channel,
+      os: this.platform === 'win32' ? 'windows' : this.platform === 'darwin' ? 'darwin' : 'linux',
+      arch: capability.effectiveArch,
       serviceOs: hs?.daemonOs || undefined,
       serviceArch: hs?.daemonArch || undefined,
       serviceChannel,
@@ -350,7 +709,19 @@ export class DesktopUpdaterService extends EventEmitter {
       return this.snapshot;
     }
 
-    let nextDesktop = batchOutcome.desktop;
+    this.latestDesktopUpdateAsset = batchOutcome.desktopUpdateAsset;
+
+    let effectiveTrack: DesktopUpdateTrack = capability.track;
+    let effectiveInAppSupported = capability.inAppSupported;
+    let effectiveBlockedReason = capability.blockedReason;
+
+    let nextDesktop = {
+      ...batchOutcome.desktop,
+      updateTrack: effectiveTrack,
+      inAppSupported: effectiveInAppSupported,
+      blockedReason: effectiveBlockedReason,
+      bundledDaemon: this.bundledDaemonInfo,
+    };
     let nextService = batchOutcome.service;
 
     // 当直查 VerdorIndex 失败且当前已连接 Daemon 时，自动回落调用 NodeService.CheckDaemonUpdate
@@ -369,9 +740,9 @@ export class DesktopUpdaterService extends EventEmitter {
       }
     }
 
-    // 仅在打包态调用 electron-updater 检查增量清单（强制 autoDownload=false，绝不自动下载）
+    // 仅在打包态且轨道 A（native_signed）时调用 electron-updater 检查增量清单（强制 autoDownload=false）
     const updaterClient = this.getAutoUpdater();
-    if (this.isPackaged && updaterClient) {
+    if (this.isPackaged && capability.track === 'native_signed' && updaterClient) {
       const electronSeq = ++this.electronCheckSeq;
       this.lastAttemptedElectronCheckSeq = electronSeq;
       this.verifiedElectronUpdate = null;
@@ -395,8 +766,6 @@ export class DesktopUpdaterService extends EventEmitter {
             batchOutcome.ok && nextDesktop.status === 'available'
               ? stripLeadingV(nextDesktop.latestVersion)
               : '';
-          // 仅当 electron-updater 返回版本与当前频道目标版本匹配（或未从 VerdorIndex 获得冲突版本）时，
-          // 才标记可安全走原生 downloadUpdate，防止旧频道缓存串包下载。
           if (!batchDesktopVer || remoteVer === batchDesktopVer) {
             this.verifiedElectronUpdate = {
               channel,
@@ -411,13 +780,37 @@ export class DesktopUpdaterService extends EventEmitter {
           }
         }
       } catch {
-        // 已由 batchOutcome 提供明确状态，保持 verifiedElectronUpdate=null 防止误用陈旧缓存
+        // 轨道 A 清单异常且服务端提供 update_asset 时平滑回落轨道 B
+        if (batchOutcome.desktopUpdateAsset) {
+          effectiveTrack = 'self_verified';
+          effectiveInAppSupported = true;
+          effectiveBlockedReason = '';
+        }
       } finally {
         if (timer) {
           clearTimeout(timer);
         }
       }
     }
+
+    // 轨道 B 发现新版但服务端显式置空 update_asset 时平滑降级至 manual_download
+    if (
+      effectiveTrack === 'self_verified' &&
+      nextDesktop.status === 'available' &&
+      !this.latestDesktopUpdateAsset
+    ) {
+      effectiveTrack = 'manual_download';
+      effectiveInAppSupported = false;
+      effectiveBlockedReason = 'update_asset_unavailable';
+    }
+
+    nextDesktop = {
+      ...nextDesktop,
+      updateTrack: effectiveTrack,
+      inAppSupported: effectiveInAppSupported,
+      blockedReason: effectiveBlockedReason,
+      bundledDaemon: this.bundledDaemonInfo,
+    };
 
     if (isStale()) {
       return this.snapshot;
@@ -457,14 +850,21 @@ export class DesktopUpdaterService extends EventEmitter {
 
     this.manager.getStore().updatePreferences({ updateChannel: channel });
 
-    // 切换频道立即推进代次并作废旧频道 electron-updater 缓存与下载态
+    // 切换频道立即推进代次、中止在途轨道 B 下载并作废旧频道缓存与暂存产物
     this.electronCheckSeq += 1;
     this.lastAttemptedElectronCheckSeq = 0;
     this.verifiedElectronUpdate = null;
     this.activeElectronDownload = null;
+    this.selfReplaceAbortController?.abort();
+    this.selfReplaceAbortController = null;
+    discardStagedDesktopUpdate(this.stagedSelfReplace);
+    this.stagedSelfReplace = null;
+    this.activeDownloadedTrack = null;
+    this.latestDesktopUpdateAsset = null;
 
     this.ensureAutoUpdaterListeners();
     this.applyAutoUpdaterChannelConfig(channel);
+    const capability = this.resolveCapability();
 
     this.updateSnapshot({
       ...this.snapshot,
@@ -476,6 +876,10 @@ export class DesktopUpdaterService extends EventEmitter {
         progressPercent: 0,
         releaseNotes: '',
         releaseUrl: 'https://verdor.dev/update',
+        updateTrack: capability.track,
+        inAppSupported: capability.inAppSupported,
+        blockedReason: capability.blockedReason,
+        bundledDaemon: this.bundledDaemonInfo,
         error: '',
       },
     });
@@ -507,13 +911,38 @@ export class DesktopUpdaterService extends EventEmitter {
   }
 
   /**
-   * 下载可用桌面更新；若处于未打包开发态，或当前频道尚未通过 `electron-updater` 清单校验，
-   * 则绝不调用可能持有旧频道缓存的 `autoUpdater.downloadUpdate()`，改为打开该版本的官方发版页。
+   * 双轨自适应下载可用桌面更新：
+   * - `manual_download`（非打包态 / 只读卷 / Translocation / 非 AppImage / 服务端未提供更新资产）：
+   *   经官方域白名单校验后安全打开官方发版页；
+   * - 轨道 A（`native_signed`）：调用 `electron-updater` 执行原生签名差分下载；
+   * - 轨道 B（`self_verified`）：主进程流式下载至 `0700` 暂存目录，完成 SHA-256 + libuv 异步 Ed25519 双重验签与平台预处理。
    */
   async downloadDesktopUpdate(): Promise<DesktopUpdaterSnapshot> {
+    const capability = this.resolveCapability();
+    const effectiveTrack = this.snapshot.desktop.updateTrack ?? capability.track;
+    const allowLoopback = this.isLoopbackUpdateOrigin();
+    const safeManualUrl = validateSafeExternalReleaseUrl(
+      this.snapshot.desktop.releaseUrl || 'https://verdor.dev/update',
+      { allowLoopback },
+    );
+
+    if (!this.isPackaged || !capability.inAppSupported || effectiveTrack === 'manual_download') {
+      await this.openExternalFn(safeManualUrl);
+      return this.snapshot;
+    }
+
+    // 轨道 B：self_verified（无商业证书期 macOS/Win 及全部 Linux AppImage 默认轨道）
+    if (effectiveTrack === 'self_verified') {
+      return this.runTrackBSelfVerifiedDownload(capability, safeManualUrl, allowLoopback);
+    }
+
+    // 轨道 A：native_signed（商业代码签名就位态）
     const updaterClient = this.getAutoUpdater();
-    if (!this.isPackaged || !updaterClient) {
-      await this.openExternalFn(this.snapshot.desktop.releaseUrl || 'https://verdor.dev/update');
+    if (!updaterClient) {
+      if (this.latestDesktopUpdateAsset) {
+        return this.runTrackBSelfVerifiedDownload(capability, safeManualUrl, allowLoopback);
+      }
+      await this.openExternalFn(safeManualUrl);
       return this.snapshot;
     }
 
@@ -555,7 +984,7 @@ export class DesktopUpdaterService extends EventEmitter {
           this.verifiedElectronUpdate = { channel, version: remoteVer, seq };
         }
       } catch {
-        // 校验失败走下方外部官方发版页回退
+        // 校验失败走下方轨道 B 回落或官方发版页回退
       } finally {
         if (timer) {
           clearTimeout(timer);
@@ -564,7 +993,10 @@ export class DesktopUpdaterService extends EventEmitter {
     }
 
     if (!hasVerifiedMatch() || !this.verifiedElectronUpdate) {
-      await this.openExternalFn(this.snapshot.desktop.releaseUrl || 'https://verdor.dev/update');
+      if (this.latestDesktopUpdateAsset) {
+        return this.runTrackBSelfVerifiedDownload(capability, safeManualUrl, allowLoopback);
+      }
+      await this.openExternalFn(safeManualUrl);
       return this.snapshot;
     }
 
@@ -574,12 +1006,14 @@ export class DesktopUpdaterService extends EventEmitter {
       seq: this.electronCheckSeq,
     };
     this.activeElectronDownload = downloadGuard;
+    this.activeDownloadedTrack = 'native_signed';
 
     this.updateSnapshot({
       ...this.snapshot,
       desktop: {
         ...this.snapshot.desktop,
         status: 'downloading',
+        updateTrack: 'native_signed',
         progressPercent: 0,
         error: '',
       },
@@ -606,13 +1040,106 @@ export class DesktopUpdaterService extends EventEmitter {
     return this.snapshot;
   }
 
-  /** 安装已下载完成的安装包并重启应用。 */
-  quitAndInstall(): boolean {
-    const updaterClient = this.getAutoUpdater();
-    if (!this.isPackaged || !updaterClient || this.snapshot.desktop.status !== 'downloaded') {
+  /**
+   * 安装已下载完成的安装包并重启应用：
+   * 1. 重启前对本机 `ephemeral` 边车执行纯本地 `probeLocalWorkload()` 实时负载探测（失败保守阻断）；
+   * 2. 确认后先优雅停 `ephemeral` 边车（绝不中断 `persistent` 常驻或 `remote` 节点）并调 `markPreparedForUpdateQuit()` 放行 `before-quit`；
+   * 3. 轨道 A 交由 `electron-updater.quitAndInstall` 控制退出（Windows 传 `(true, true)`、严禁紧接 `app.exit(0)`）；
+   *    轨道 B 确认 detached 平台原子交接器成功派生后再受控退出旧进程。
+   */
+  async quitAndInstall(options?: { readonly forceWhenBusy?: boolean }): Promise<boolean> {
+    if (
+      !this.isPackaged ||
+      (this.snapshot.desktop.status !== 'downloaded' &&
+        this.snapshot.desktop.status !== 'blocked_busy')
+    ) {
       return false;
     }
-    updaterClient.quitAndInstall();
+
+    const forceWhenBusy = Boolean(options?.forceWhenBusy);
+    const conn = this.manager.getState();
+
+    // 活跃对话实时守卫（仅影响随应用退出的本机 ephemeral 边车；persistent 常驻与 remote 不受影响）
+    if (!forceWhenBusy && conn.status === 'connected' && conn.mode === 'ephemeral') {
+      const workload = await this.safeProbeLocalWorkload();
+      if (!workload.ok || workload.activeTurnCount + workload.runningTaskCount > 0) {
+        this.updateSnapshot({
+          ...this.snapshot,
+          desktop: {
+            ...this.snapshot.desktop,
+            status: 'blocked_busy',
+            activeTurnCount: workload.ok ? workload.activeTurnCount : 1,
+            runningTaskCount: workload.ok ? workload.runningTaskCount : 0,
+            error: '',
+          },
+        });
+        return false;
+      }
+    }
+
+    const track =
+      this.activeDownloadedTrack ??
+      (this.stagedSelfReplace ? 'self_verified' : 'native_signed');
+
+    if (track === 'self_verified') {
+      const staged = this.stagedSelfReplace;
+      if (!staged) {
+        return false;
+      }
+      this.updateSnapshot({
+        ...this.snapshot,
+        desktop: {
+          ...this.snapshot.desktop,
+          status: 'installing',
+          error: '',
+        },
+      });
+      if (conn.status === 'connected' && conn.mode === 'ephemeral') {
+        await this.manager.shutdown().catch(() => undefined);
+      }
+      try {
+        await this.launchSelfReplaceHandoffFn(staged, {
+          openInteractiveInstallerFn: (installerPath) => this.openPathFn(installerPath),
+        });
+      } catch (err) {
+        // 交接器启动失败或 UAC 拒绝：绝不退出旧版应用！
+        this.updateSnapshot({
+          ...this.snapshot,
+          desktop: {
+            ...this.snapshot.desktop,
+            status: 'error',
+            error: err instanceof Error ? err.message : String(err),
+          },
+        });
+        return false;
+      }
+      this.markPreparedForUpdateQuitFn();
+      this.exitForSelfReplaceFn();
+      return true;
+    }
+
+    // 轨道 A：native_signed
+    const updaterClient = this.getAutoUpdater();
+    if (!updaterClient) {
+      return false;
+    }
+    this.updateSnapshot({
+      ...this.snapshot,
+      desktop: {
+        ...this.snapshot.desktop,
+        status: 'installing',
+        error: '',
+      },
+    });
+    if (conn.status === 'connected' && conn.mode === 'ephemeral') {
+      await this.manager.shutdown().catch(() => undefined);
+    }
+    this.markPreparedForUpdateQuitFn();
+    if (this.platform === 'win32') {
+      updaterClient.quitAndInstall(true, true);
+    } else {
+      updaterClient.quitAndInstall();
+    }
     return true;
   }
 
@@ -797,7 +1324,19 @@ export class DesktopUpdaterService extends EventEmitter {
       return { selected: false };
     }
 
-    const validation = validateLocalDaemonBinaryCandidate(picked.filePaths[0]);
+    const mgrWithIsolation = this.manager as unknown as {
+      isIsolatedRuntime?: () => boolean;
+      getForbiddenLiveVerdorRoots?: () => readonly string[];
+    };
+    const forbiddenRoots =
+      typeof mgrWithIsolation.isIsolatedRuntime === 'function' &&
+      mgrWithIsolation.isIsolatedRuntime() &&
+      typeof mgrWithIsolation.getForbiddenLiveVerdorRoots === 'function'
+        ? mgrWithIsolation.getForbiddenLiveVerdorRoots()
+        : undefined;
+    const validation = validateLocalDaemonBinaryCandidate(picked.filePaths[0], {
+      forbiddenLiveVerdorRoots: forbiddenRoots,
+    });
     if (!validation.ok || !validation.resolvedPath) {
       return {
         selected: false,
@@ -842,7 +1381,10 @@ export class DesktopUpdaterService extends EventEmitter {
   private safeResolveLocalBinary(): string | null {
     try {
       return this.manager.resolveDaemonBinary();
-    } catch {
+    } catch (err) {
+      if (err instanceof IsolatedRuntimeGuardError) {
+        throw err;
+      }
       return null;
     }
   }
@@ -922,6 +1464,12 @@ export class DesktopUpdaterService extends EventEmitter {
       this.syncServiceFromConnection(state);
       if (this.suppressSilentCheckOnStateChange) {
         return;
+      }
+      // 打包态握手后执行阶段 B 随包基线 Daemon 协同裁决（S2–S5）
+      if (this.isPackaged && nodeChanged) {
+        void this.evaluateAndApplyBundledDaemonSync().catch(() => {
+          // 静默忽略后台随包同步检查异常
+        });
       }
       // 仅执行非阻塞静默版本检测告知（30 分钟同节点节流冷却；绝不自动下载或重启）
       void this.checkAll({ force: false }).catch(() => {
@@ -1591,6 +2139,173 @@ export class DesktopUpdaterService extends EventEmitter {
     }
   }
 
+  private resolveCapability(): DesktopUpdateCapability {
+    if (this.probeCapabilityFn) {
+      return this.probeCapabilityFn();
+    }
+    if (this.injectedAutoUpdater && this.isPackaged) {
+      return {
+        track: 'native_signed',
+        inAppSupported: true,
+        blockedReason: '',
+        effectiveArch: this.arch === 'arm64' || this.arch === 'aarch64' ? 'arm64' : 'amd64',
+      };
+    }
+    return probeDesktopUpdateCapability({
+      isPackaged: this.isPackaged,
+      platform: this.platform,
+      arch: this.arch,
+      exePath: safeGetAppExePath(),
+      runningUnderARM64Translation: safeIsRunningUnderARM64Translation(),
+    });
+  }
+
+  private isLoopbackUpdateOrigin(): boolean {
+    const origin = resolveSafeUpdateOrigin(
+      this.updateOriginOverride || process.env.VERDOR_UPDATE_BASE_URL,
+    );
+    try {
+      const host = new URL(origin).hostname.toLowerCase();
+      return host === '127.0.0.1' || host === 'localhost' || host === '::1' || host === '[::1]';
+    } catch {
+      return false;
+    }
+  }
+
+  private async safeProbeLocalWorkload(): Promise<{
+    readonly ok: boolean;
+    readonly mode: ConnectionState['mode'];
+    readonly activeTurnCount: number;
+    readonly runningTaskCount: number;
+  }> {
+    const mgr = this.manager as unknown as {
+      probeLocalWorkload?: () => Promise<{
+        readonly ok: boolean;
+        readonly mode: ConnectionState['mode'];
+        readonly activeTurnCount: number;
+        readonly runningTaskCount: number;
+      }>;
+    };
+    if (typeof mgr.probeLocalWorkload === 'function') {
+      return mgr.probeLocalWorkload();
+    }
+    const conn = this.manager.getState();
+    return {
+      ok: true,
+      mode: conn.mode,
+      activeTurnCount: conn.handshake?.activeTurnCount ?? 0,
+      runningTaskCount: conn.handshake?.runningTaskCount ?? 0,
+    };
+  }
+
+  private async runTrackBSelfVerifiedDownload(
+    capability: DesktopUpdateCapability,
+    safeManualUrl: string,
+    allowLoopback: boolean,
+  ): Promise<DesktopUpdaterSnapshot> {
+    const asset = this.latestDesktopUpdateAsset;
+    const targetVer = stripLeadingV(this.snapshot.desktop.latestVersion);
+    if (!asset || !targetVer || compareSemver(targetVer, this.appVersion) <= 0) {
+      await this.openExternalFn(safeManualUrl);
+      return this.snapshot;
+    }
+
+    this.selfReplaceAbortController?.abort();
+    const controller = new AbortController();
+    this.selfReplaceAbortController = controller;
+    discardStagedDesktopUpdate(this.stagedSelfReplace);
+    this.stagedSelfReplace = null;
+
+    const seq = this.electronCheckSeq;
+    const channel = this.resolveEffectiveChannel();
+    const isStale = () =>
+      controller.signal.aborted ||
+      seq !== this.electronCheckSeq ||
+      this.resolveEffectiveChannel() !== channel;
+
+    this.updateSnapshot({
+      ...this.snapshot,
+      desktop: {
+        ...this.snapshot.desktop,
+        status: 'downloading',
+        updateTrack: 'self_verified',
+        progressPercent: 0,
+        downloadedBytes: 0,
+        totalBytes: asset.size ?? 0,
+        bytesPerSecond: 0,
+        error: '',
+      },
+    });
+
+    try {
+      const staged = await this.downloadSelfVerifiedFn({
+        desktopDir: this.manager.getPaths().desktopDir,
+        currentVersion: this.appVersion,
+        targetVersion: targetVer,
+        asset,
+        capability,
+        isPackaged: this.isPackaged,
+        allowLoopback,
+        publicKeyBase64: this.publicKeyBase64,
+        platform: this.platform,
+        fetcher: this.fetcher,
+        signal: controller.signal,
+        onProgress: (ev) => {
+          if (isStale()) return;
+          this.updateSnapshot({
+            ...this.snapshot,
+            desktop: {
+              ...this.snapshot.desktop,
+              status: ev.stage === 'verifying' ? 'verifying' : 'downloading',
+              progressPercent: ev.progressPercent,
+              downloadedBytes: ev.downloadedBytes,
+              totalBytes: ev.totalBytes,
+              bytesPerSecond: ev.bytesPerSecond,
+              error: '',
+            },
+          });
+        },
+      });
+
+      if (isStale()) {
+        discardStagedDesktopUpdate(staged);
+        return this.snapshot;
+      }
+
+      this.stagedSelfReplace = staged;
+      this.activeDownloadedTrack = 'self_verified';
+      this.updateSnapshot({
+        ...this.snapshot,
+        desktop: {
+          ...this.snapshot.desktop,
+          status: 'downloaded',
+          updateTrack: 'self_verified',
+          latestVersion: staged.version,
+          progressPercent: 100,
+          error: '',
+        },
+      });
+      return this.snapshot;
+    } catch (err) {
+      if (isStale()) {
+        return this.snapshot;
+      }
+      this.updateSnapshot({
+        ...this.snapshot,
+        desktop: {
+          ...this.snapshot.desktop,
+          status: 'error',
+          error: err instanceof Error ? err.message : '下载或校验安装包失败',
+        },
+      });
+      return this.snapshot;
+    } finally {
+      if (this.selfReplaceAbortController === controller) {
+        this.selfReplaceAbortController = null;
+      }
+    }
+  }
+
   private getAutoUpdater(): ElectronAutoUpdaterLike | null {
     if (this.injectedAutoUpdater) {
       return this.injectedAutoUpdater;
@@ -1749,6 +2464,39 @@ function safeGetAppIsPackaged(): boolean {
   } catch {
     return false;
   }
+}
+
+function safeGetAppExePath(): string {
+  try {
+    return typeof app?.getPath === 'function' ? app.getPath('exe') : process.execPath;
+  } catch {
+    return process.execPath;
+  }
+}
+
+function safeIsRunningUnderARM64Translation(): boolean {
+  try {
+    return Boolean((app as { runningUnderARM64Translation?: boolean })?.runningUnderARM64Translation);
+  } catch {
+    return false;
+  }
+}
+
+function defaultRestartPersistentDaemon(binaryPath: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    execFile(
+      binaryPath,
+      ['ctl', 'restart'],
+      { timeout: 15_000, windowsHide: true },
+      (err) => {
+        if (err) {
+          reject(err);
+          return;
+        }
+        resolve();
+      },
+    );
+  });
 }
 
 function canonicalizeBinaryPath(rawPath: string): string {

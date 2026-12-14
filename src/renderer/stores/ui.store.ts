@@ -141,6 +141,7 @@ export {
 export {
   setFileTabLeaveGuard,
   type FileTabLeaveGuard,
+  type FileTabLeaveReason,
 } from './ui/right-panes.slice';
 
 export { useUiStore } from './ui/store';

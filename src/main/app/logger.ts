@@ -11,6 +11,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { ensurePrivateDir } from '../storage/store-sanitize';
 
 // ==============================
 // 导出日志等级与写入接口
@@ -110,37 +111,7 @@ export class DesktopMainLogger {
   }
 
   private ensureSafeDir(dirPath: string): void {
-    const parent = path.dirname(dirPath);
-    if (parent && parent !== dirPath) {
-      this.assertNotSymlinkIfExists(parent);
-    }
-    this.assertNotSymlinkIfExists(dirPath);
-    fs.mkdirSync(dirPath, { recursive: true, mode: 0o700 });
-    const stat = fs.lstatSync(dirPath);
-    if (stat.isSymbolicLink() || !stat.isDirectory()) {
-      throw new Error(`Refusing non-directory or symlink log dir: ${dirPath}`);
-    }
-    if (process.platform !== 'win32') {
-      try {
-        fs.chmodSync(dirPath, 0o700);
-      } catch {
-        // 忽略受限文件系统上的 chmod 失败
-      }
-    }
-  }
-
-  private assertNotSymlinkIfExists(targetPath: string): void {
-    try {
-      const stat = fs.lstatSync(targetPath);
-      if (stat.isSymbolicLink()) {
-        throw new Error(`Refusing symlink path for desktop logs: ${targetPath}`);
-      }
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
-        return;
-      }
-      throw err;
-    }
+    ensurePrivateDir(dirPath);
   }
 
   private assertSafeRegularOrAbsent(filePath: string): void {

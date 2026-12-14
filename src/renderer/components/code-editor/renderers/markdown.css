@@ -1,0 +1,24 @@
+/* Markdown / MDX 源码专属 CSS 渲染器（零硬编码色值） */
+.verdor-code-editor[data-lang="markdown"] .tok-heading {
+  color: var(--syn-keyword);
+  font-weight: 600;
+}
+
+.verdor-code-editor[data-lang="markdown"] .tok-punctuation {
+  color: color-mix(in oklch, var(--syn-punctuation) 76%, transparent);
+}
+
+.verdor-code-editor[data-lang="markdown"] .tok-string-special {
+  color: var(--syn-string-special);
+  background-color: color-mix(in oklch, var(--muted) 70%, transparent);
+  border-radius: var(--verdor-radius-2xs, 2px);
+  padding: 0 3px;
+}
+
+.verdor-code-editor[data-lang="markdown"] .tok-link {
+  color: var(--syn-function);
+}
+
+.verdor-code-editor[data-lang="markdown"] .tok-meta {
+  color: var(--syn-comment);
+}

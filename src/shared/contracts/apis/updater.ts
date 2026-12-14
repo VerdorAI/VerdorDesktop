@@ -24,15 +24,41 @@ export type LinkedServiceUpdateStrategy =
   | 'desktop_managed_ephemeral'
   | 'external_guide';
 
-/** 桌面端安装包下载与就绪状态。 */
+/** 桌面端应用内更新轨道（`native_signed` 原生商业签名 / `self_verified` 官方公钥验签自替换 / `manual_download` 手动下载）。 */
+export type DesktopUpdateTrack = 'native_signed' | 'self_verified' | 'manual_download';
+
+/** 桌面端安装包下载、验签与安装就绪状态。 */
 export type DesktopPackageUpdateStatus =
   | 'idle'
   | 'checking'
   | 'up-to-date'
   | 'available'
   | 'downloading'
+  | 'verifying'
   | 'downloaded'
+  | 'blocked_busy'
+  | 'installing'
   | 'error';
+
+/** 随包内嵌基线守护服务的两阶段五态协同结果。 */
+export type BundledDaemonSyncStatus =
+  | 'not_bundled'
+  | 'installed_initial'
+  | 'skipped_same_version'
+  | 'kept_newer_installed'
+  | 'forced_synced'
+  | 'optional_available'
+  | 'error';
+
+/** 随包内嵌基线守护服务元数据与同步裁决摘要（协议版本唯一真相源为运行态 `Handshake`）。 */
+export interface BundledDaemonInfo {
+  readonly version: string;
+  readonly minRequiredDaemonVersion: string;
+  readonly minCoreProtocol: number;
+  readonly mandatorySync: boolean;
+  readonly syncStatus: BundledDaemonSyncStatus;
+  readonly error?: string;
+}
 
 /** 已连设备服务（Daemon）检查与更新全生命周期状态。 */
 export type LinkedServiceUpdateStatus =
@@ -85,8 +111,17 @@ export interface DesktopSelfUpdateInfo {
   readonly latestVersion: string;
   readonly mandatory: boolean;
   readonly progressPercent: number;
+  readonly downloadedBytes?: number;
+  readonly totalBytes?: number;
+  readonly bytesPerSecond?: number;
   readonly releaseNotes: string;
   readonly releaseUrl: string;
+  readonly updateTrack?: DesktopUpdateTrack;
+  readonly inAppSupported?: boolean;
+  readonly blockedReason?: string;
+  readonly activeTurnCount?: number;
+  readonly runningTaskCount?: number;
+  readonly bundledDaemon?: BundledDaemonInfo | null;
   readonly error: string;
 }
 
@@ -135,8 +170,12 @@ export interface DesktopUpdaterBridge {
   setUpdateChannel(channel: UpdateChannel): Promise<DesktopUpdaterSnapshot>;
   /** 触发桌面端新安装包下载（`electron-updater` 或打开官方发版页）。 */
   downloadDesktopUpdate(): Promise<DesktopUpdaterSnapshot>;
-  /** 当新安装包已就绪时立即退出并安装更新。 */
-  quitAndInstallUpdate(): Promise<boolean>;
+  /** 当新安装包已就绪时立即退出并安装更新（支持在活跃对话确认后传入 `forceWhenBusy`）。 */
+  quitAndInstallUpdate(options?: { readonly forceWhenBusy?: boolean }): Promise<boolean>;
+  /** 使用应用内嵌基线服务离线解压并原子更新本机托管服务（S5 非硬性升级或 S4 忙碌确认）。 */
+  applyBundledDaemonUpdate(options?: {
+    readonly forceWhenBusy?: boolean;
+  }): Promise<DesktopUpdaterSnapshot>;
   /** 用户显式触发已连设备服务更新（本机随应用替换 / 本机常驻或已授权远端流式升级）。 */
   updateLinkedService(options?: {
     readonly forceWhenBusy?: boolean;

@@ -1,0 +1,21 @@
+/* JavaScript / JSX 专属 CSS 渲染器（零硬编码色值） */
+.verdor-code-editor[data-lang="javascript"] .tok-string-special,
+.verdor-code-editor[data-lang="jsx"] .tok-string-special {
+  color: var(--syn-string-special);
+  font-weight: 500;
+}
+
+.verdor-code-editor[data-lang="javascript"] .tok-variable-special,
+.verdor-code-editor[data-lang="jsx"] .tok-variable-special {
+  color: var(--syn-variable-special);
+  font-style: italic;
+}
+
+.verdor-code-editor[data-lang="jsx"] .tok-lang-jsx-component {
+  color: var(--syn-type);
+  font-weight: 500;
+}
+
+.verdor-code-editor[data-lang="jsx"] .tok-tag {
+  color: var(--syn-tag);
+}

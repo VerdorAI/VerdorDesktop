@@ -71,12 +71,13 @@ describe('Wave 4 E2E · Part A: Real Electron Production Bundle + Isolated $HOME
 
     electronUserDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'zd-e2e-ud-'));
 
-    // 使用独立 HOME 与 userDataDir 拉起真实 Electron 主进程产物（dist/main/index.cjs）
+    // 使用独立 HOME 与 VERDOR_HOME 拉起真实 Electron 主进程产物（dist/main/index.cjs）
     electronApp = await launchElectronWithCdp({
       entryPath: distMainEntry,
       userDataDir: electronUserDataDir,
       env: {
         HOME: isolatedHome,
+        VERDOR_HOME: daemon.verdorHome,
         VERDOR_DAEMON_BIN: daemonBin,
       },
       urlMatcher: (target) => target.url.includes('dist/renderer/index.html'),

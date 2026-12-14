@@ -1,0 +1,21 @@
+/* YAML 专属 CSS 渲染器（4 级缩进层级键名着色 + 锚点/别名强调，零硬编码色值） */
+.verdor-code-editor[data-lang="yaml"] .tok-depth-0 {
+  color: var(--syn-keyword);
+  font-weight: 500;
+}
+
+.verdor-code-editor[data-lang="yaml"] .tok-depth-1 {
+  color: var(--syn-property);
+}
+
+.verdor-code-editor[data-lang="yaml"] .tok-depth-2 {
+  color: var(--syn-type);
+}
+
+.verdor-code-editor[data-lang="yaml"] .tok-depth-3 {
+  color: var(--syn-decorator);
+}
+
+.verdor-code-editor[data-lang="yaml"] .tok-meta {
+  color: var(--syn-decorator);
+}

@@ -98,7 +98,6 @@ vi.mock('zustand', async () => {
   return { ...actual, create: createLive };
 });
 
-import { CodeBlock } from '@/components/common/CodeBlock';
 import { SafeMarkdownImage, type SafeMarkdownImageProps } from '@/components/markdown';
 import { FileTree } from '@/components/ui/file-tree';
 import { TimelineStep } from '@/features/chat-timeline/TimelineStep';
@@ -1054,7 +1053,7 @@ describe('RightFilesPane · 双通路预览路由、hasDiff 兜底与搜索扁�
     expect(revokeSpy).toHaveBeenCalledWith('blob:ext-img-1');
   });
 
-  it('BUG 0088：文件预览只读源码高亮视图隐藏 CodeBlock 内置顶栏与卡片底色，并将自动换行/复制收口至外层顶栏', () => {
+  it('BUG 0088（已升级 design/0059）：外部只读与可写源码共用统一编辑器画布，自动换行直连全局偏好且无切换割裂按钮', () => {
     const extPath = '/Users/xiaolfeng/demo/ModelConfigPopover.tsx';
     useWorkspaceStore.setState((prev) => ({
       ...prev,
@@ -1068,7 +1067,6 @@ describe('RightFilesPane · 双通路预览路由、hasDiff 兜底与搜索扁�
           truncated: false,
           isBinary: false,
           sha256: 'sha-bug-0088',
-          loadedBytes: 47,
           loadedFromStart: true,
           fetchedUnixMs: Date.now(),
         },
@@ -1087,27 +1085,25 @@ describe('RightFilesPane · 双通路预览路由、hasDiff 兜底与搜索扁�
     });
     const tree = harness.render();
 
-    const codeBlockEl = findElement(tree, (el) => el.type === CodeBlock);
-    expect(codeBlockEl).toBeTruthy();
-    expect(codeBlockEl?.props).toMatchObject({
-      hideHeader: true,
-      surface: 'background',
-      wrapLines: useUiStore.getState().codeWrap,
-    });
+    const editorHost = findElement(tree, (el) => el.props['data-slot'] === 'unified-code-editor-host');
+    expect(editorHost).toBeTruthy();
+    expect(editorHost?.props['data-readonly']).toBe('true');
+    expect(editorHost?.props['data-can-review']).toBe('false');
+    expect(
+      findElement(tree, (el) => el.props['data-slot'] === 'source-editor-toggle-readonly-btn'),
+    ).toBeNull();
 
-    const wrapBtn = findElement(tree, (el) => el.props['data-slot'] === 'source-readonly-wrap-btn');
-    const copyBtn = findElement(tree, (el) => el.props['data-slot'] === 'source-readonly-copy-btn');
+    const wrapBtn = findElement(tree, (el) => el.props['data-slot'] === 'source-wrap-btn');
+    const copyBtn = findElement(tree, (el) => el.props['data-slot'] === 'source-copy-btn');
     expect(wrapBtn).toBeTruthy();
     expect(copyBtn).toBeTruthy();
 
-    // 点击顶栏自动换行按钮应同步切换 CodeBlock 的受控 wrapLines
+    // 点击顶栏自动换行按钮应直接同步切换全局 useUiStore.codeWrap
     const initialWrap = useUiStore.getState().codeWrap;
     (wrapBtn!.props.onClick as () => void)();
-    const nextTree = harness.render();
-    const nextCodeBlockEl = findElement(nextTree, (el) => el.type === CodeBlock);
-    expect(nextCodeBlockEl?.props.wrapLines).toBe(!initialWrap);
+    expect(useUiStore.getState().codeWrap).toBe(!initialWrap);
 
-    // 静态渲染核验：不出现嵌套的 CodeBlock 内置头栏（「· 2 行」），且使用 bg-background 而非 bg-card
+    // 静态渲染核验：无嵌套 CodeBlock 卡片头栏、无割裂切换按钮、外层源码视口为 overflow-hidden
     const html = renderToStaticMarkup(
       React.createElement(FilePreviewSheet, {
         root: EXTERNAL_WORKSPACE_ROOT,
@@ -1121,7 +1117,9 @@ describe('RightFilesPane · 双通路预览路由、hasDiff 兜底与搜索扁�
       }),
     );
     expect(html).not.toContain('· 2 行');
-    expect(html).toContain('data-surface="background"');
-    expect(html).not.toContain('data-slot="code-block" data-code-wrap="false" data-surface="card"');
+    expect(html).not.toContain('source-editor-toggle-readonly-btn');
+    expect(html).not.toContain('workspace-source-textarea');
+    expect(html).toContain('data-slot="source-editor-viewport"');
+    expect(html).toContain('overflow-hidden');
   });
 });

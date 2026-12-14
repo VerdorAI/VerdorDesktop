@@ -1,0 +1,19 @@
+/* Rust 专属 CSS 渲染器（生命周期、宏、属性与 unsafe 轻强调，零硬编码色值） */
+.verdor-code-editor[data-lang="rust"] .tok-lang-rust-lifetime {
+  color: var(--syn-decorator);
+  font-style: italic;
+}
+
+.verdor-code-editor[data-lang="rust"] .tok-lang-rust-macro {
+  color: color-mix(in oklch, var(--syn-function) 55%, var(--syn-decorator));
+  font-weight: 500;
+}
+
+.verdor-code-editor[data-lang="rust"] .tok-meta {
+  color: color-mix(in oklch, var(--syn-decorator) 78%, var(--syn-comment));
+}
+
+.verdor-code-editor[data-lang="rust"] .tok-lang-rust-unsafe {
+  color: var(--syn-invalid);
+  font-weight: 600;
+}

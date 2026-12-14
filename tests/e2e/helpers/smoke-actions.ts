@@ -21,7 +21,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { readEndpointRecord } from '../../../src/main/daemon/locator';
 import { resolveVerdorPaths } from '../../../src/main/daemon/paths';
-import { getFreePort, waitFor, type CdpPageClient } from './cdp-electron';
+import { buildSanitizedChildEnv, getFreePort, waitFor, type CdpPageClient } from './cdp-electron';
 
 // ==============================
 // 导出隔离守护进程启停类型与工具
@@ -33,6 +33,9 @@ import { getFreePort, waitFor, type CdpPageClient } from './cdp-electron';
 export interface IsolatedPersistentDaemon {
   /** 隔离的临时 HOME 目录路径（位于 `/tmp` 下以保证 UDS 路径长度低于 100 字节）。 */
   isolatedHome: string;
+
+  /** 对应的 Verdor 运行时根目录（`<isolatedHome>/.verdor`），供 `VERDOR_HOME` 透传对齐。 */
+  verdorHome: string;
 
   /** Direct TLS 监听端口。 */
   directPort: number;
@@ -91,7 +94,7 @@ export async function startIsolatedPersistentDaemon(
     ['daemon', '--foreground', '--home', isolatedHome],
     {
       stdio: ['ignore', 'ignore', 'pipe'],
-      env: { ...process.env, HOME: isolatedHome },
+      env: buildSanitizedChildEnv({ HOME: isolatedHome }),
     },
   );
   proc.stderr?.on('data', (chunk: Buffer) => {
@@ -114,6 +117,7 @@ export async function startIsolatedPersistentDaemon(
 
   return {
     isolatedHome,
+    verdorHome: paths.verdorRootDir,
     directPort,
     proc,
     pid: endpoint.pid,

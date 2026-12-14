@@ -79,6 +79,7 @@ export class DesktopStore {
       terminalHeight: 240,
       terminalOpen: false,
       markdownAutoSave: true,
+      sourceAutoSave: false,
       clientId: `desktop-${crypto.randomUUID()}`,
     };
   }
@@ -147,6 +148,14 @@ export class DesktopStore {
           : typeof current.markdownAutoSave === 'boolean'
             ? current.markdownAutoSave
             : true;
+    }
+    if ('sourceAutoSave' in patch) {
+      merged.sourceAutoSave =
+        typeof patch.sourceAutoSave === 'boolean'
+          ? patch.sourceAutoSave
+          : typeof current.sourceAutoSave === 'boolean'
+            ? current.sourceAutoSave
+            : false;
     }
     if ('fonts' in patch) {
       if (patch.fonts === undefined) {

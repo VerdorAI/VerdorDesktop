@@ -1,0 +1,14 @@
+/* Dockerfile 专属 CSS 渲染器（指令头加权与阶段别名，零硬编码色值） */
+.verdor-code-editor[data-lang="dockerfile"] .tok-keyword {
+  color: var(--syn-keyword);
+  font-weight: 600;
+}
+
+.verdor-code-editor[data-lang="dockerfile"] .tok-type {
+  color: var(--syn-type);
+}
+
+.verdor-code-editor[data-lang="dockerfile"] .tok-variable-special {
+  color: var(--syn-decorator);
+  font-style: normal;
+}

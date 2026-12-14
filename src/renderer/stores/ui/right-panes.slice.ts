@@ -38,11 +38,18 @@ import type {
 // 文件标签离开前异步脏草稿保护守卫（W1B-TabGuard）
 // ==============================
 
+/** 文件标签离开守卫的触发原因：切换标签、关闭标签或未固定预览替换。 */
+export type FileTabLeaveReason = 'switch' | 'close' | 'replace-preview';
+
 /**
  * 文件标签关闭、切换或未固定预览替换前调用的守卫回调。
- * 无脏草稿时可同步返回 `true` 以实现零微任务延迟瞬切；有脏草稿时返回 `Promise<boolean>` 等待写盘完成后裁决。
+ * 无脏草稿时可同步返回 `true` 以实现零微任务延迟瞬切；有脏草稿时返回 `Promise<boolean>` 等待写盘或用户确认后裁决。
  */
-export type FileTabLeaveGuard = (root: string, path: string) => boolean | Promise<boolean>;
+export type FileTabLeaveGuard = (
+  root: string,
+  path: string,
+  reason?: FileTabLeaveReason,
+) => boolean | Promise<boolean>;
 
 let fileTabLeaveGuard: FileTabLeaveGuard | null = null;
 
@@ -53,7 +60,11 @@ export function setFileTabLeaveGuard(guard: FileTabLeaveGuard | null): void {
   fileTabLeaveGuard = guard;
 }
 
-function checkFileTabLeaveGuard(root: string, path: string): boolean | Promise<boolean> {
+function checkFileTabLeaveGuard(
+  root: string,
+  path: string,
+  reason: FileTabLeaveReason,
+): boolean | Promise<boolean> {
   const cleanRoot = root.trim();
   const cleanPath = path.trim();
   if (!cleanPath || !cleanRoot || cleanRoot === EXTERNAL_WORKSPACE_ROOT) {
@@ -63,7 +74,7 @@ function checkFileTabLeaveGuard(root: string, path: string): boolean | Promise<b
     return true;
   }
   try {
-    const result = fileTabLeaveGuard(cleanRoot, cleanPath);
+    const result = fileTabLeaveGuard(cleanRoot, cleanPath, reason);
     if (typeof result === 'boolean') return result;
     return result.catch(() => false);
   } catch {
@@ -1257,14 +1268,18 @@ export const createRightPanesSlice: StateCreator<
     const existingIdx = pane.openFileTabs.findIndex(
       (tab) => tab.root === cleanRoot && tab.path === cleanPath,
     );
-    const outgoingTargets: Array<{ root: string; path: string }> = [];
-    const enqueueTarget = (targetRoot: string, targetPath: string) => {
+    const outgoingTargets: Array<{ root: string; path: string; reason: FileTabLeaveReason }> = [];
+    const enqueueTarget = (
+      targetRoot: string,
+      targetPath: string,
+      reason: FileTabLeaveReason,
+    ) => {
       if (!targetRoot || targetRoot === EXTERNAL_WORKSPACE_ROOT || !targetPath) return;
       if (targetRoot === cleanRoot && targetPath === cleanPath) return;
       if (outgoingTargets.some((item) => item.root === targetRoot && item.path === targetPath)) {
         return;
       }
-      outgoingTargets.push({ root: targetRoot, path: targetPath });
+      outgoingTargets.push({ root: targetRoot, path: targetPath, reason });
     };
 
     if (existingIdx === -1) {
@@ -1272,18 +1287,18 @@ export const createRightPanesSlice: StateCreator<
         (tab) => tab.root === cleanRoot && !tab.pinned,
       );
       if (outgoingPreview && !outgoingPreview.isExternal) {
-        enqueueTarget(outgoingPreview.root, outgoingPreview.path);
+        enqueueTarget(outgoingPreview.root, outgoingPreview.path, 'replace-preview');
       }
     }
     const currentActive = resolveCurrentActiveFileTab(pane);
     if (currentActive) {
-      enqueueTarget(currentActive.root, currentActive.path);
+      enqueueTarget(currentActive.root, currentActive.path, 'switch');
     }
 
     const pendingChecks: Array<{ index: number; firstResult: boolean | Promise<boolean> }> = [];
     for (let i = 0; i < outgoingTargets.length; i += 1) {
       const target = outgoingTargets[i]!;
-      const res = checkFileTabLeaveGuard(target.root, target.path);
+      const res = checkFileTabLeaveGuard(target.root, target.path, target.reason);
       if (res === true) continue;
       pendingChecks.push({ index: i, firstResult: res });
       break;
@@ -1303,7 +1318,7 @@ export const createRightPanesSlice: StateCreator<
       }
       for (let i = start.index + 1; i < outgoingTargets.length; i += 1) {
         const target = outgoingTargets[i]!;
-        const allowed = await checkFileTabLeaveGuard(target.root, target.path);
+        const allowed = await checkFileTabLeaveGuard(target.root, target.path, target.reason);
         if (!allowed) {
           get().pushToast('当前文件尚有未保存更改或存在冲突，暂无法切换文件', 'warning');
           return false;
@@ -1322,7 +1337,7 @@ export const createRightPanesSlice: StateCreator<
     const pane = get().panes[paneIdx];
     const currentActive = resolveCurrentActiveFileTab(pane);
     if (currentActive && (currentActive.root !== cleanRoot || currentActive.path !== cleanPath)) {
-      const res = checkFileTabLeaveGuard(currentActive.root, currentActive.path);
+      const res = checkFileTabLeaveGuard(currentActive.root, currentActive.path, 'switch');
       if (res !== true) {
         return Promise.resolve(res).then((allowed) => {
           if (!allowed) {
@@ -1351,7 +1366,7 @@ export const createRightPanesSlice: StateCreator<
     if (!targetTab) return Promise.resolve(true);
 
     if (!targetTab.isExternal && targetTab.root !== EXTERNAL_WORKSPACE_ROOT) {
-      const res = checkFileTabLeaveGuard(targetTab.root, targetTab.path);
+      const res = checkFileTabLeaveGuard(targetTab.root, targetTab.path, 'close');
       if (res !== true) {
         return Promise.resolve(res).then((allowed) => {
           if (!allowed) {

@@ -1,0 +1,16 @@
+/* Python 专属 CSS 渲染器（装饰器、self/cls、魔法方法与 Docstring 降阶，零硬编码色值） */
+.verdor-code-editor[data-lang="python"] .tok-decorator,
+.verdor-code-editor[data-lang="python"] .tok-lang-decorator {
+  color: var(--syn-decorator);
+  font-weight: 500;
+}
+
+.verdor-code-editor[data-lang="python"] .tok-variable-special {
+  color: var(--syn-variable-special);
+  font-style: italic;
+}
+
+.verdor-code-editor[data-lang="python"] .tok-lang-docstring {
+  color: color-mix(in oklch, var(--syn-string) 42%, var(--syn-comment));
+  font-style: italic;
+}

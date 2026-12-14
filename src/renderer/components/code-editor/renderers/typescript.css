@@ -1,0 +1,41 @@
+/* TypeScript / TSX 专属 CSS 渲染器（零硬编码色值） */
+.verdor-code-editor[data-lang="typescript"] .tok-keyword,
+.verdor-code-editor[data-lang="tsx"] .tok-keyword {
+  color: var(--syn-keyword);
+  font-weight: 500;
+}
+
+.verdor-code-editor[data-lang="typescript"] .tok-control,
+.verdor-code-editor[data-lang="tsx"] .tok-control {
+  color: var(--syn-control);
+  font-weight: 500;
+}
+
+.verdor-code-editor[data-lang="typescript"] .tok-type,
+.verdor-code-editor[data-lang="tsx"] .tok-type {
+  color: var(--syn-type);
+}
+
+.verdor-code-editor[data-lang="typescript"] .tok-decorator,
+.verdor-code-editor[data-lang="tsx"] .tok-decorator,
+.verdor-code-editor[data-lang="typescript"] .tok-lang-decorator,
+.verdor-code-editor[data-lang="tsx"] .tok-lang-decorator {
+  color: var(--syn-decorator);
+  font-style: italic;
+}
+
+.verdor-code-editor[data-lang="tsx"] .tok-lang-jsx-component {
+  color: var(--syn-type);
+  font-weight: 500;
+}
+
+.verdor-code-editor[data-lang="tsx"] .tok-property {
+  font-style: italic;
+}
+
+@supports (color: oklch(from red l c h)) {
+  .verdor-code-editor[data-lang="typescript"] .tok-type,
+  .verdor-code-editor[data-lang="tsx"] .tok-type {
+    color: oklch(from var(--syn-type) l c h);
+  }
+}

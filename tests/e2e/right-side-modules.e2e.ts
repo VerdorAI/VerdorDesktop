@@ -20,6 +20,22 @@ describe('Wave 3 · 真实 Electron + 隔离 Daemon 的 Right Side', () => {
     const desktop = path.resolve(__dirname, '../..');
     const daemonBin = path.resolve(desktop, '../VerdorDaemon/bin/verdor');
     daemon = await startIsolatedPersistentDaemon(daemonBin, 'wave3-e2e-token');
+    const agentDir = path.join(daemon.isolatedHome, '.pi', 'agent');
+    fs.mkdirSync(agentDir, { recursive: true, mode: 0o700 });
+    fs.writeFileSync(
+      path.join(agentDir, 'models.json'),
+      JSON.stringify({
+        providers: {
+          'verdor-test': {
+            api: 'openai-completions',
+            baseUrl: 'http://127.0.0.1:1/v1',
+            apiKey: 'offline-test',
+            models: [{ id: 'test-a' }],
+          },
+        },
+      }),
+      { mode: 0o600 },
+    );
     root = path.join(daemon.isolatedHome, 'wave3-project');
     fs.mkdirSync(root);
     const git = (...args: string[]) => execFileSync('git', args, {
@@ -36,11 +52,19 @@ describe('Wave 3 · 真实 Electron + 隔离 Daemon 的 Right Side', () => {
       path.join(root, 'diagram.md'),
       '# 架构流\n\n```mermaid\nflowchart LR\n  A[幽篁文档] --> B[Pele 离线渲染]\n```\n',
     );
+    fs.writeFileSync(
+      path.join(root, 'sample.ts'),
+      'export const greeting: string = "hello";\nexport function add(a: number, b: number) {\n  return a + b;\n}\n',
+    );
 
     app = await launchElectronWithCdp({
       entryPath: path.join(desktop, 'dist/main/index.cjs'),
       userDataDir: path.join(daemon.isolatedHome, 'electron'),
-      env: { HOME: daemon.isolatedHome, VERDOR_DAEMON_BIN: daemonBin },
+      env: {
+        HOME: daemon.isolatedHome,
+        VERDOR_HOME: daemon.verdorHome,
+        VERDOR_DAEMON_BIN: daemonBin,
+      },
       urlMatcher: (target) => target.url.includes('dist/renderer/index.html'),
     });
     await waitInPage(app.page, 'window.verdor && document.querySelector(\'[data-slot="connection-page"]\')', '连接页');
@@ -151,6 +175,105 @@ describe('Wave 3 · 真实 Electron + 隔离 Daemon 的 Right Side', () => {
     await waitInPage(app.page, 'document.querySelector(' + JSON.stringify(gitRow) + ')', 'Git 变更行');
     await click(app.page, gitRow);
     await waitInPage(app.page, 'document.querySelector(\'[data-slot="right-git-sheet"] diffs-container\')', '真实 Diff 载入');
+  });
+
+  it('plan/0061 · 统一 CodeMirror 6 编辑器直编保存、语义语法高亮、双主题算色联动与截断只读查找', async () => {
+    const files = '[data-slot="right-files-list"]';
+    const fileSheet = '[data-slot="right-files-sheet"]';
+    await chooseCommand(app.page, '打开 文件');
+    await waitInPage(app.page, `document.querySelector('${files} [role="treeitem"][title="sample.ts"]')`, 'sample.ts 文件树条目');
+    await click(app.page, `${files} [role="treeitem"][title="sample.ts"]`);
+
+    // 1. 挂载真实 CodeMirror 6，零裸 textarea，零割裂切换按钮，并渲染 .tok-* 语法令牌
+    await waitInPage(
+      app.page,
+      `Boolean(document.querySelector('${fileSheet} .cm-editor .cm-content')) && ` +
+        `document.querySelectorAll('${fileSheet} .cm-editor .tok-keyword').length > 0 && ` +
+        `document.querySelectorAll('${fileSheet} .cm-editor .tok-string').length > 0`,
+      'CodeMirror 6 与 .tok-* 语义高亮令牌就绪',
+    );
+    const initialAudit = await app.page.evalJs<{
+      hasTextarea: boolean;
+      hasToggleBtn: boolean;
+      langAttr: string | null;
+      synKeywordDark: string;
+      contentEditable: string | null;
+    }>(`
+      const sheet = document.querySelector('${fileSheet}');
+      const host = sheet.querySelector('[data-slot="unified-code-editor"]');
+      const content = sheet.querySelector('.cm-editor .cm-content');
+      window.__plan0061Editor = sheet.querySelector('.cm-editor');
+      return {
+        hasTextarea: Boolean(sheet.querySelector('[data-slot="workspace-source-textarea"]')),
+        hasToggleBtn: Boolean(sheet.querySelector('[data-slot="source-editor-toggle-readonly-btn"]')),
+        langAttr: host?.getAttribute('data-lang') ?? null,
+        synKeywordDark: getComputedStyle(document.documentElement).getPropertyValue('--syn-keyword').trim(),
+        contentEditable: content?.getAttribute('contenteditable') ?? null,
+      };
+    `);
+    expect(initialAudit.hasTextarea).toBe(false);
+    expect(initialAudit.hasToggleBtn).toBe(false);
+    expect(initialAudit.langAttr).toBe('typescript');
+    expect(initialAudit.synKeywordDark).toMatch(/^#[0-9a-f]{6}$/i);
+    expect(initialAudit.contentEditable).toBe('true');
+
+    // 2. 切换自动换行与主题（dark -> light -> dark）：原地热重配不销毁 .cm-editor 实例，且 --syn-keyword 实时换算
+    await click(app.page, `${fileSheet} [data-slot="source-wrap-btn"]`);
+    await app.page.evalJs(`
+      document.documentElement.dataset.theme = 'light';
+      window.dispatchEvent(new Event('resize'));
+    `);
+    const sameEditorDom = await app.page.evalJs<boolean>(
+      `return document.querySelector('${fileSheet} .cm-editor') === window.__plan0061Editor;`,
+    );
+    expect(sameEditorDom).toBe(true);
+
+    // 3. 在真实 EditorView 内直编并保存落盘
+    await app.page.evalJs(`
+      const content = document.querySelector('${fileSheet} .cm-editor .cm-content');
+      content.focus();
+      document.execCommand('insertText', false, '// edited\\n');
+    `);
+    await waitInPage(
+      app.page,
+      `Boolean(document.querySelector('${fileSheet} [data-slot="source-editor-dirty-badge"]'))`,
+      '编辑后出现未保存标记',
+    );
+    await click(app.page, `${fileSheet} [data-slot="source-editor-save-btn"]`);
+    await waitInPage(
+      app.page,
+      `!document.querySelector('${fileSheet} [data-slot="source-editor-dirty-badge"]') && ` +
+        `document.querySelector('${fileSheet} [data-slot="source-editor-save-btn"]')?.textContent?.trim() === '保存' && ` +
+        `document.querySelector('${fileSheet} [data-slot="source-editor-save-btn"]')?.disabled === true`,
+      '保存落盘完成且按钮回到已保存禁用态',
+    );
+    expect(fs.readFileSync(path.join(root, 'sample.ts'), 'utf8')).toContain('// edited');
+
+    // 4. 打开截断大文件 large.txt：共用 CodeMirror 6 只读态，截断底栏固定在外，支持 Mod+F 查找不显示替换
+    await click(app.page, `${files} [role="treeitem"][title="large.txt"]`);
+    await waitInPage(
+      app.page,
+      `Boolean(document.querySelector('${fileSheet} [data-slot="source-truncated-footer"]')) && ` +
+        `document.querySelector('${fileSheet} .cm-editor .cm-content')?.getAttribute('contenteditable') === 'false'`,
+      '截断文件只读 CodeMirror 6 与固定底栏就绪',
+    );
+    await app.page.evalJs(`
+      const editor = document.querySelector('${fileSheet} .cm-editor .cm-content');
+      editor.focus();
+      editor.dispatchEvent(new KeyboardEvent('keydown', {
+        key: 'f',
+        code: 'KeyF',
+        metaKey: ${process.platform === 'darwin' ? 'true' : 'false'},
+        ctrlKey: ${process.platform === 'darwin' ? 'false' : 'true'},
+        bubbles: true,
+        cancelable: true,
+      }));
+    `);
+    await waitInPage(
+      app.page,
+      `Boolean(document.querySelector('${fileSheet} .cm-search'))`,
+      '只读大文件 Mod+F 查找栏展开',
+    );
   });
 
   it('看板宽屏占列和窄屏悬浮，终端 Shell 切换标签仍保持同一个 xterm DOM', async () => {

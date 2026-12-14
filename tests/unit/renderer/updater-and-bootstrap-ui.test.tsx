@@ -53,6 +53,7 @@ function makeMockUpdater(snapshot: DesktopUpdaterSnapshot): DesktopUpdaterBridge
     setUpdateChannel: vi.fn(async (channel) => ({ ...snapshot, channel })),
     downloadDesktopUpdate: vi.fn(async () => snapshot),
     quitAndInstallUpdate: vi.fn(async () => true),
+    applyBundledDaemonUpdate: vi.fn(async () => snapshot),
     updateLinkedService: vi.fn(async () => snapshot),
     bootstrapLocalDaemon: vi.fn(async () => snapshot.bootstrap),
     selectLocalDaemonBinary: vi.fn(async () => ({ selected: false })),
@@ -103,6 +104,7 @@ describe('Updater & Bootstrap UI (spec/0007 & spec/0008 compliant)', () => {
     expect(electronHtml).toContain('data-slot="settings-about-channel-nightly"');
     expect(electronHtml).toContain('稳定版');
     expect(electronHtml).toContain('预览版');
+    expect(electronHtml).not.toContain('v0.1.0');
 
     setSimulatedRuntimeOverride('web');
     const webHtml = renderToStaticMarkup(React.createElement(ShortcutsAboutSection));

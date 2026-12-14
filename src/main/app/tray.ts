@@ -21,6 +21,9 @@ export interface TrayManagerOptions {
    */
   iconPath?: string;
 
+  /** 可选运行环境徽标（如开发隔离态 `'Dev Isolated'`），在每次托盘状态刷新时持久渲染。 */
+  environmentLabel?: string;
+
   /** 用户点击托盘图标或「显示主窗口」菜单项时激活或新建主窗口的回调。 */
   onActivateMainWindow?: () => void;
 
@@ -154,14 +157,16 @@ export class TrayManager {
     }
 
     const statusLabel = TRAY_STATUS_LABELS[this.status];
-    this.tray.setToolTip(`幽篁 · Verdor（${statusLabel}）`);
+    const envLabel = this.options.environmentLabel?.trim();
+    const titlePrefix = envLabel ? `幽篁 · Verdor [${envLabel}]` : '幽篁 · Verdor';
+    this.tray.setToolTip(`${titlePrefix}（${statusLabel}）`);
 
     if (typeof Menu?.buildFromTemplate !== 'function') {
       return;
     }
 
     const menuTemplate: MenuItemConstructorOptions[] = [
-      { label: '幽篁 · Verdor', enabled: false },
+      { label: titlePrefix, enabled: false },
       { label: `节点状态：${statusLabel}`, enabled: false },
       { type: 'separator' },
       {

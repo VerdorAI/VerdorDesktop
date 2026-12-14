@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
+import { VERDOR_ISOLATION_ENV_KEYS } from '../../src/main/app/runtime-isolation';
 import { ConnectionManager } from '../../src/main/connection-manager';
 import {
   findVerdorDaemonBinary,
@@ -77,7 +78,11 @@ describe('VerdorDesktop v1 real VerdorDaemon 3-mode integration', () => {
     fs.chmodSync(paths.daemonDir, 0o700);
     seedDirectTlsConfig(paths.daemonDir, directPort, directBearerToken);
 
-    // 在隔离 HOME 下拉起真实常驻 VerdorDaemon
+    // 在隔离 HOME 下拉起真实常驻 VerdorDaemon（先剥离宿主机可能导出的 VERDOR_* 隔离变量）
+    const sanitizedEnv: NodeJS.ProcessEnv = { ...process.env };
+    for (const key of VERDOR_ISOLATION_ENV_KEYS) {
+      delete sanitizedEnv[key];
+    }
     let daemonStderr = '';
     persistentProc = spawn(
       daemonBin,
@@ -85,7 +90,7 @@ describe('VerdorDesktop v1 real VerdorDaemon 3-mode integration', () => {
       {
         stdio: ['ignore', 'ignore', 'pipe'],
         env: {
-          ...process.env,
+          ...sanitizedEnv,
           HOME: isolatedHome,
         },
       },

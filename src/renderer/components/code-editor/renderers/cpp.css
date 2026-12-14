@@ -1,0 +1,13 @@
+/* C / C++ 专属 CSS 渲染器（预处理指令独占 --syn-decorator，零硬编码色值） */
+.verdor-code-editor[data-lang="c"] .tok-meta,
+.verdor-code-editor[data-lang="cpp"] .tok-meta,
+.verdor-code-editor[data-lang="c"] .tok-lang-preprocessor,
+.verdor-code-editor[data-lang="cpp"] .tok-lang-preprocessor {
+  color: var(--syn-decorator);
+  font-weight: 500;
+}
+
+.verdor-code-editor[data-lang="c"] .tok-operator,
+.verdor-code-editor[data-lang="cpp"] .tok-operator {
+  color: var(--syn-operator);
+}

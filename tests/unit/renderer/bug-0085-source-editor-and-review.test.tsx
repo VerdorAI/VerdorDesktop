@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { FilePreviewSheet } from '@/features/right-side/files/FilePreviewSheet';
 import { SourceReviewDraftDialog } from '@/features/right-side/files/SourceReviewDraftDialog';
-import { computeLineRangeFromOffsets } from '@/features/right-side/files/WorkspaceSourceEditor';
+import { computeLineRangeFromOffsets } from '@/components/code-editor';
 import { EXTERNAL_WORKSPACE_ROOT, fileDiffKey, useWorkspaceStore, workspaceCacheKey } from '@/stores/workspace.store';
 
 const writeWorkspaceFileMock = vi.hoisted(() => vi.fn());
@@ -82,8 +82,11 @@ describe('BUG 0085 · 源码模式直接编辑与行选评论对话框', () => {
         onQuote={vi.fn()}
       />,
     );
-    expect(editableHtml).toContain('data-slot="workspace-source-editor"');
-    expect(editableHtml).toContain('data-slot="workspace-source-textarea"');
+    expect(editableHtml).toContain('data-slot="unified-code-editor-host"');
+    expect(editableHtml).toContain('data-readonly="false"');
+    expect(editableHtml).toContain('data-can-review="true"');
+    expect(editableHtml).not.toContain('data-slot="workspace-source-textarea"');
+    expect(editableHtml).not.toContain('data-slot="source-editor-toggle-readonly-btn"');
     expect(editableHtml).toContain('data-slot="source-editor-save-btn"');
     expect(editableHtml).toContain('data-slot="source-editor-comment-btn"');
 
@@ -100,7 +103,12 @@ describe('BUG 0085 · 源码模式直接编辑与行选评论对话框', () => {
       />,
     );
     expect(externalHtml).toContain('外部 · 只读');
+    expect(externalHtml).toContain('data-slot="unified-code-editor-host"');
+    expect(externalHtml).toContain('data-readonly="true"');
+    expect(externalHtml).toContain('data-can-review="false"');
     expect(externalHtml).not.toContain('data-slot="workspace-source-textarea"');
+    expect(externalHtml).not.toContain('data-slot="source-editor-save-btn"');
+    expect(externalHtml).not.toContain('data-slot="source-editor-comment-btn"');
   });
 
   it('行选评论对话框同时提供审阅批注输入与引用到对话动作', () => {

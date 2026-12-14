@@ -266,6 +266,13 @@ export const INITIAL_MARKDOWN_STREAMING_STYLE: MarkdownStreamingStyle = 'smooth'
 export const INITIAL_MARKDOWN_AUTO_SAVE = true;
 
 /**
+ * 右侧文件面板可写普通源码编辑态默认是否开启 1000ms 停顿自动保存（`design/0059`），默认关闭（手动 `⌘/Ctrl + S`）。
+ *
+ * @internal
+ */
+export const INITIAL_SOURCE_AUTO_SAVE = false;
+
+/**
  * 纯对话主区默认视觉风格预设（静谧裱框），仅供同目录 Store 初始化与水合回退使用。
  *
  * @internal

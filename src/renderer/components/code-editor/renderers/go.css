@@ -1,0 +1,21 @@
+/* Go 专属 CSS 渲染器（突出并发原语与 Struct Tag，零硬编码色值） */
+.verdor-code-editor[data-lang="go"] .tok-control {
+  color: var(--syn-control);
+  font-weight: 500;
+}
+
+.verdor-code-editor[data-lang="go"] .tok-type {
+  color: var(--syn-type);
+}
+
+.verdor-code-editor[data-lang="go"] .tok-lang-go-tag {
+  color: var(--syn-decorator);
+  background-color: color-mix(in oklch, var(--syn-decorator) 10%, transparent);
+  border-radius: var(--verdor-radius-2xs, 2px);
+  padding: 0 2px;
+}
+
+.verdor-code-editor[data-lang="go"] .tok-atom {
+  color: var(--syn-number);
+  font-weight: 500;
+}

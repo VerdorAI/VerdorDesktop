@@ -2,6 +2,7 @@
  * `[Renderer]` 浮动壳层几何走廊计算、遮挡判定、会话状态指示与主题 DOM 同步辅助函数。
  */
 
+import { syncSyntaxPalette } from '@/lib/syntax-palette';
 import {
   CHAT_CONTENT_HORIZONTAL_GUTTER_PX,
   CHAT_CONTENT_WIDTH_DEFAULT_BY_STYLE,
@@ -405,6 +406,7 @@ export function syncDocumentThemeAndMotion(state: {
   root.dataset.theme = state.resolvedTheme;
   root.dataset.motion = state.isWindowVisible ? state.resolvedMotionMode : 'off';
   root.dataset.windowVisible = state.isWindowVisible ? 'true' : 'false';
+  syncSyntaxPalette(state.resolvedTheme, root);
 }
 
 /**

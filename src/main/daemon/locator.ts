@@ -9,6 +9,11 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { EndpointRecord } from '../../shared/types';
+import {
+  IsolatedRuntimeGuardError,
+  isPathInForbiddenRoots,
+  resolveForbiddenLiveVerdorRoots,
+} from '../app/runtime-isolation';
 import { resolveVerdorPaths } from './paths';
 
 // ==============================
@@ -74,6 +79,14 @@ export function readEndpointRecord(endpointFile: string): EndpointRecord | null 
 export interface FindDaemonBinaryOptions {
   /** 覆盖用户主目录（用于定位 `~/.verdor/bin/verdor(.exe)`，缺省取 `os.homedir()`）。 */
   readonly homeDir?: string;
+  /** 显式指定 Verdor 运行时根目录（优先于 `homeDir/.verdor`）。 */
+  readonly verdorRootDir?: string;
+  /** 是否处于非打包开发/测试隔离态：隔离态下跳过系统 `PATH` 并屏蔽宿主机真实 `~/.verdor/bin/`。 */
+  readonly isolated?: boolean;
+  /** 宿主机真实线上 `~/.verdor` 规范路径黑名单（仅 `isolated === true` 时生效）。 */
+  readonly forbiddenLiveVerdorRoots?: readonly string[];
+  /** 隔离态下跳过探测同级开发源码仓 `../VerdorDaemon/bin/`（用于演练自动下载安装）。 */
+  readonly skipDevRepoBinary?: boolean;
   /** 显式覆盖是否为打包运行态（打包态下不探测开发期同级仓 `../VerdorDaemon/bin`）。 */
   readonly isPackaged?: boolean;
   /** 覆盖环境变量（便于单元测试隔离 `VERDOR_DAEMON_BIN` 与 `PATH`）。 */
@@ -90,6 +103,9 @@ export interface ManagedDaemonManifestSummary {
   readonly arch: string;
   readonly sha256: string;
   readonly installedAt: string;
+  readonly source?: 'online' | 'desktop_bundled';
+  readonly binarySize?: number;
+  readonly binaryMtimeMs?: number;
 }
 
 /**
@@ -122,6 +138,12 @@ export function readManagedDaemonManifest(
       arch: typeof parsed.arch === 'string' ? parsed.arch.trim() : '',
       sha256: typeof parsed.sha256 === 'string' ? parsed.sha256.trim() : '',
       installedAt: typeof parsed.installedAt === 'string' ? parsed.installedAt.trim() : '',
+      source:
+        parsed.source === 'desktop_bundled' || parsed.source === 'online'
+          ? parsed.source
+          : undefined,
+      binarySize: typeof parsed.binarySize === 'number' ? parsed.binarySize : undefined,
+      binaryMtimeMs: typeof parsed.binaryMtimeMs === 'number' ? parsed.binaryMtimeMs : undefined,
     };
   } catch {
     return null;
@@ -151,8 +173,14 @@ export function isManagedDaemonBinaryPath(
  * @param homeDir - 可选主目录覆写，默认取 `os.homedir()`
  * @returns 校验为可执行常规文件的绝对路径；不存在或不安全时返回 `null`
  */
-export function resolveManagedDaemonBinary(homeDir?: string): string | null {
-  const paths = resolveVerdorPaths({ homeDir: homeDir?.trim() || os.homedir() });
+export function resolveManagedDaemonBinary(
+  homeDir?: string,
+  verdorRootDir?: string,
+): string | null {
+  const paths = resolveVerdorPaths({
+    homeDir: homeDir?.trim() || os.homedir(),
+    verdorRootDir: verdorRootDir?.trim() || undefined,
+  });
   try {
     const rootStat = fs.lstatSync(paths.verdorRootDir);
     if (rootStat.isSymbolicLink() || !rootStat.isDirectory()) {
@@ -208,22 +236,45 @@ export function findVerdorDaemonBinary(
 ): string | null {
   const env = options.env ?? process.env;
   const binName = process.platform === 'win32' ? 'verdor.exe' : 'verdor';
+  const isolated = options.isolated === true;
+  const allowLiveRuntime = (env.VERDOR_ALLOW_LIVE_RUNTIME || '').trim() === '1';
+  const forbiddenRoots =
+    isolated && !allowLiveRuntime
+      ? options.forbiddenLiveVerdorRoots ?? resolveForbiddenLiveVerdorRoots()
+      : [];
+
+  const assertNotForbidden = (candidate: string, sourceLabel: string): void => {
+    if (forbiddenRoots.length === 0) {
+      return;
+    }
+    if (isPathInForbiddenRoots(candidate, forbiddenRoots)) {
+      throw new IsolatedRuntimeGuardError(
+        `开发/测试隔离态禁止复用宿主机线上 ~/.verdor 二进制（来源: ${sourceLabel}, 路径: ${candidate}）。请改为使用隔离目录或取消指向线上 ~/.verdor/bin。`,
+      );
+    }
+  };
+
   const strictCandidates: string[] = [];
   const relaxedCandidates: string[] = [];
 
   if (env.VERDOR_DAEMON_BIN?.trim()) {
-    relaxedCandidates.push(path.resolve(env.VERDOR_DAEMON_BIN.trim()));
+    const resolvedEnvBin = path.resolve(env.VERDOR_DAEMON_BIN.trim());
+    assertNotForbidden(resolvedEnvBin, 'VERDOR_DAEMON_BIN');
+    relaxedCandidates.push(resolvedEnvBin);
   }
 
   for (const extra of extraCandidates) {
     if (extra.trim()) {
-      strictCandidates.push(path.resolve(extra.trim()));
+      const resolvedExtra = path.resolve(extra.trim());
+      assertNotForbidden(resolvedExtra, 'customDaemonBinPath');
+      strictCandidates.push(resolvedExtra);
     }
   }
 
   // 1. 最高优先级：显式环境变量 VERDOR_DAEMON_BIN
   for (const candidate of relaxedCandidates) {
     if (isExecutableFile(candidate)) {
+      assertNotForbidden(candidate, 'VERDOR_DAEMON_BIN');
       return candidate;
     }
   }
@@ -234,28 +285,36 @@ export function findVerdorDaemonBinary(
     if (seen.has(candidate)) continue;
     seen.add(candidate);
     if (isRegularExecutableFile(candidate)) {
+      assertNotForbidden(candidate, 'customDaemonBinPath');
       return candidate;
     }
   }
 
-  // 3. 统一托管路径 ~/.verdor/bin/verdor(.exe)（严格拒绝符号链接与非常规文件）
-  const managed = resolveManagedDaemonBinary(options.homeDir);
+  // 3. 统一托管路径 <verdorRootDir>/bin/verdor(.exe)（严格拒绝符号链接与非常规文件）
+  const managed = resolveManagedDaemonBinary(options.homeDir, options.verdorRootDir);
   if (managed) {
-    return managed;
-  }
-
-  // 4. 系统 PATH 环境变量目录
-  const fallbackCandidates: string[] = [];
-  const pathEnv = env.PATH || '';
-  for (const segment of pathEnv.split(path.delimiter)) {
-    if (segment.trim()) {
-      fallbackCandidates.push(path.join(segment.trim(), binName));
+    if (forbiddenRoots.length === 0 || !isPathInForbiddenRoots(managed, forbiddenRoots)) {
+      return managed;
     }
   }
 
-  // 5. 仅在非打包开发态下探测同级源码仓库 VerdorDaemon/bin
+  // 4. 系统 PATH 环境变量目录（隔离态严格跳过系统 PATH，杜绝悄悄命中线上 ~/.verdor/bin 或全局旧版）
+  const fallbackCandidates: string[] = [];
+  if (!isolated) {
+    const pathEnv = env.PATH || '';
+    for (const segment of pathEnv.split(path.delimiter)) {
+      if (segment.trim()) {
+        fallbackCandidates.push(path.join(segment.trim(), binName));
+      }
+    }
+  }
+
+  // 5. 仅在非打包开发态下探测同级源码仓库 VerdorDaemon/bin（支持 VERDOR_ISOLATED_SKIP_DEV_REPO_BIN=1 跳过以演练下载）
   const packaged = options.isPackaged ?? detectElectronPackaged();
-  if (!packaged) {
+  const skipDevRepo =
+    options.skipDevRepoBinary === true ||
+    (isolated && (env.VERDOR_ISOLATED_SKIP_DEV_REPO_BIN || '').trim() === '1');
+  if (!packaged && !skipDevRepo) {
     const baseDirs = [
       process.cwd(),
       path.resolve(__dirname, '../..'),
@@ -273,6 +332,9 @@ export function findVerdorDaemonBinary(
       continue;
     }
     seen.add(candidate);
+    if (forbiddenRoots.length > 0 && isPathInForbiddenRoots(candidate, forbiddenRoots)) {
+      continue;
+    }
     if (isExecutableFile(candidate)) {
       return candidate;
     }

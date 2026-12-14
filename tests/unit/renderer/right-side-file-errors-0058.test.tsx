@@ -106,7 +106,9 @@ describe('BUG 0058 · 文件和差异读取失败', () => {
     (more!.props.onClick as () => void)();
     await flush();
     const failed = pane.rerender();
-    expect(findElement(failed, (el) => el.props?.code === 'first')).not.toBeNull();
+    expect(
+      findElement(failed, (el) => el.props?.code === 'first' || el.props?.value === 'first'),
+    ).not.toBeNull();
     clickRetry(failed, '无法继续读取文件');
     await flush();
     const recovered = pane.rerender();

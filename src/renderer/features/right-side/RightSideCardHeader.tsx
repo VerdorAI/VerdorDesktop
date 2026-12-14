@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { Dialog } from '@base-ui/react/dialog';
 import { ArrowLeft, ChevronsRight, PanelRightClose, X } from 'lucide-react';
 import { FileTypeColorIcon } from '@/components/icons';
 import { cn } from '@/lib/utils';
@@ -17,7 +18,12 @@ import {
   type RightSidePluginSlot,
   type RightSideTabId,
 } from '@/stores/ui.store';
-import { useWorkspaceStore } from '@/stores/workspace.store';
+import {
+  setUnsavedFileClosePromptHandler,
+  useWorkspaceStore,
+  workspaceCacheKey,
+  type UnsavedFileClosePromptChoice,
+} from '@/stores/workspace.store';
 import { EXTERNAL_WORKSPACE_ROOT } from '@/stores/workspace/helpers';
 import { RightModuleIcon, RightPluginIcon } from './RightModuleIcon';
 import { RightModulePickerPopover } from './RightModulePickerPopover';
@@ -104,6 +110,40 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
   const closeFileTabGuarded = useUiStore((s) => s.closeFileTabGuarded);
   const collapsePaneSheet = useUiStore((s) => s.collapsePaneSheet);
   const { activeDrag, dropTarget, startTabPointerDown } = useRightTabDragContext();
+  const fileDrafts = useWorkspaceStore((s) => s.fileDrafts);
+  const [unsavedClosePrompt, setUnsavedClosePrompt] = React.useState<{
+    readonly root: string;
+    readonly path: string;
+    readonly resolve: (choice: UnsavedFileClosePromptChoice) => void;
+  } | null>(null);
+  const unsavedPromptRef = React.useRef(unsavedClosePrompt);
+  unsavedPromptRef.current = unsavedClosePrompt;
+
+  React.useEffect(() => {
+    if (paneIdx !== 0) return;
+    const handler = (root: string, path: string): Promise<UnsavedFileClosePromptChoice> => {
+      if (unsavedPromptRef.current) {
+        unsavedPromptRef.current.resolve('cancel');
+      }
+      return new Promise<UnsavedFileClosePromptChoice>((resolve) => {
+        setUnsavedClosePrompt({ root, path, resolve });
+      });
+    };
+    setUnsavedFileClosePromptHandler(handler);
+    return () => {
+      if (unsavedPromptRef.current) {
+        unsavedPromptRef.current.resolve('cancel');
+      }
+      setUnsavedFileClosePromptHandler(null);
+    };
+  }, [paneIdx]);
+
+  const resolveUnsavedClosePrompt = React.useCallback((choice: UnsavedFileClosePromptChoice) => {
+    const cur = unsavedPromptRef.current;
+    if (!cur) return;
+    setUnsavedClosePrompt(null);
+    cur.resolve(choice);
+  }, []);
 
   const session = useSessionStore((s) => s.view.session);
   const projectsById = useProjectStore((s) => s.projectsById);
@@ -487,6 +527,20 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
               const isActive =
                 pane.selectedItemPath === fileTab.path &&
                 (!pane.selectedItemRoot || pane.selectedItemRoot === fileTab.root);
+              const tabDraft =
+                !fileTab.isExternal && fileTab.root !== EXTERNAL_WORKSPACE_ROOT
+                  ? fileDrafts[workspaceCacheKey(fileTab.root, fileTab.path)]
+                  : undefined;
+              const isTabDirty = Boolean(
+                tabDraft &&
+                  (tabDraft.saveState === 'dirty' ||
+                    tabDraft.saveState === 'conflict' ||
+                    tabDraft.saveState === 'deleted' ||
+                    tabDraft.saveState === 'error'),
+              );
+              const isTabConflict = Boolean(
+                tabDraft && (tabDraft.saveState === 'conflict' || tabDraft.saveState === 'deleted'),
+              );
               const hasDuplicateName = (duplicateFileBasenames.get(fileName) ?? 0) > 1;
               const matchedMount = sessionMounts.find(
                 (m) => (m.activeTargetPath || m.originRootPath) === fileTab.root,
@@ -544,6 +598,17 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
                     >
                       {fileName || fileTab.path}
                     </span>
+                    {isTabDirty ? (
+                      <span
+                        data-slot="files-open-tab-dirty-dot"
+                        aria-label={isTabConflict ? '存在冲突未解决' : '有未保存更改'}
+                        title={isTabConflict ? '存在冲突未解决' : '有未保存更改'}
+                        className={cn(
+                          'size-1.5 shrink-0 rounded-full',
+                          isTabConflict ? 'bg-amber' : 'bg-primary',
+                        )}
+                      />
+                    ) : null}
                     {fileTab.isExternal ? (
                       <span
                         data-slot="files-open-tab-external-badge"
@@ -598,6 +663,59 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
             </div>
           </div>
         ) : null}
+      {paneIdx === 0 && unsavedClosePrompt ? (
+        <Dialog.Root
+          open
+          onOpenChange={(nextOpen) => {
+            if (!nextOpen) {
+              resolveUnsavedClosePrompt('cancel');
+            }
+          }}
+        >
+          <Dialog.Portal>
+            <Dialog.Backdrop className="fixed inset-0 z-[var(--z-modal)] bg-background/60 backdrop-blur-[2px]" />
+            <Dialog.Popup
+              data-slot="unsaved-file-close-dialog"
+              className="fixed left-1/2 top-1/2 z-[var(--z-modal)] flex w-[min(420px,92vw)] -translate-x-1/2 -translate-y-1/2 flex-col gap-3 rounded-xl border border-border bg-card p-4 shadow-xl outline-none select-none"
+            >
+              <div className="space-y-1">
+                <Dialog.Title className="text-sm font-semibold text-foreground">
+                  是否保存对文件的更改？
+                </Dialog.Title>
+                <Dialog.Description className="break-all font-mono text-xs text-muted-foreground">
+                  {unsavedClosePrompt.path} 仍有未保存的修改。
+                </Dialog.Description>
+              </div>
+              <div className="flex items-center justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  data-slot="unsaved-close-cancel-btn"
+                  onClick={() => resolveUnsavedClosePrompt('cancel')}
+                  className="h-8 rounded-md px-3 text-xs text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+                >
+                  取消
+                </button>
+                <button
+                  type="button"
+                  data-slot="unsaved-close-discard-btn"
+                  onClick={() => resolveUnsavedClosePrompt('discard')}
+                  className="h-8 rounded-md border border-border bg-secondary px-3 text-xs font-medium text-foreground tx-fast cursor-pointer hover:bg-accent"
+                >
+                  放弃修改
+                </button>
+                <button
+                  type="button"
+                  data-slot="unsaved-close-save-btn"
+                  onClick={() => resolveUnsavedClosePrompt('save')}
+                  className="h-8 rounded-md bg-primary px-3 text-xs font-medium text-primary-foreground tx-fast cursor-pointer hover:opacity-90"
+                >
+                  保存
+                </button>
+              </div>
+            </Dialog.Popup>
+          </Dialog.Portal>
+        </Dialog.Root>
+      ) : null}
     </>
   );
 };

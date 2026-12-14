@@ -1,0 +1,14 @@
+/* SQL 专属 CSS 渲染器（DML/DDL 加权、占位符与聚合函数，零硬编码色值） */
+.verdor-code-editor[data-lang="sql"] .tok-keyword {
+  color: var(--syn-keyword);
+  font-weight: 600;
+}
+
+.verdor-code-editor[data-lang="sql"] .tok-function {
+  color: var(--syn-function);
+}
+
+.verdor-code-editor[data-lang="sql"] .tok-variable-special {
+  color: var(--syn-decorator);
+  font-style: normal;
+}

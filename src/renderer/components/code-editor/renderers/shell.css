@@ -1,0 +1,18 @@
+/* Shell (sh / bash / zsh) 专属 CSS 渲染器（零硬编码色值） */
+.verdor-code-editor[data-lang="shell"] .tok-meta {
+  color: var(--syn-comment);
+}
+
+.verdor-code-editor[data-lang="shell"] .tok-variable-special {
+  color: var(--syn-variable-special);
+  font-style: normal;
+}
+
+.verdor-code-editor[data-lang="shell"] .tok-operator {
+  color: var(--syn-control);
+  font-weight: 600;
+}
+
+.verdor-code-editor[data-lang="shell"] .tok-property {
+  color: var(--syn-property);
+}

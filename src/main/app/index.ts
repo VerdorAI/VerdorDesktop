@@ -33,7 +33,10 @@
 
 export {
   acquireSingleInstanceLock,
+  isPreparedForUpdateQuit,
+  markPreparedForUpdateQuit,
   registerAppLifecycle,
+  resetPreparedForUpdateQuitForTest,
   type AppLifecycleDependencies,
 } from './lifecycle';
 export {
@@ -73,6 +76,17 @@ export {
   type QuitGuardInputLike,
 } from './quit-guard';
 export { resolveAppResourceIconPath } from './resource-icons';
+export {
+  IsolatedRuntimeGuardError,
+  isPathInForbiddenRoots,
+  resolveDesktopRuntimeContext,
+  resolveForbiddenLiveVerdorRoots,
+  VERDOR_ISOLATION_ENV_KEYS,
+  type DesktopRuntimeContext,
+  type DesktopRuntimeProfile,
+  type IsolatedRuntimeScope,
+  type ResolveDesktopRuntimeContextOptions,
+} from './runtime-isolation';
 export { setupApplicationMenu, type ApplicationMenuOptions } from './menu';
 export {
   TrayManager,

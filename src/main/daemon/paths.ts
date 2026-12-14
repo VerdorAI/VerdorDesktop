@@ -48,16 +48,22 @@ export function buildWindowsNamedPipePath(pipeName: string): string {
 }
 
 /**
- * `[Main]` 解析后的 `~/.verdor/daemon` 与 `~/.verdor/desktop` 目录及核心文件路径集合。
+ * `[Main]` 解析后的 `~/.verdor/daemon`（或独立隔离根）与 `desktop` 目录及核心文件路径集合。
  */
 export interface ResolvedVerdorPaths {
   /** 解析后的用户主目录绝对路径。 */
   homeDir: string;
 
-  /** `~/.verdor` 根配置目录路径。 */
+  /** Verdor 根配置目录路径（生产态默认为 `~/.verdor`，隔离态为独立绝对路径）。 */
   verdorRootDir: string;
 
-  /** `~/.verdor/bin` 本机统一托管的可执行内核目录路径（`0700`）。 */
+  /** 是否运行于非默认独立隔离根目录。 */
+  readonly isIsolatedRoot: boolean;
+
+  /** Unix 下因隔离根超长而派生的确定性短 UDS 目录；未触发短目录派生时为 `null`。 */
+  readonly shortSocketDir: string | null;
+
+  /** `<verdorRootDir>/bin` 本机统一托管的可执行内核目录路径（`0700`）。 */
   binDir: string;
 
   /** `~/.verdor/bin/verdor`（Windows 为 `verdor.exe`）托管本地内核二进制路径。 */
@@ -167,6 +173,72 @@ export function computeHostHash(machineId?: string): string {
 }
 
 /**
+ * `[Main]` 按 `design/0058 §二.4.2` 冻结的四步规范归一化路径，与 Go 侧 `CanonicalPathForHash` 字节级对齐。
+ */
+export function canonicalPathForHash(
+  rawPath: string,
+  platform: NodeJS.Platform = process.platform,
+): string {
+  const trimmed = (rawPath ?? '').trim();
+  if (!trimmed) {
+    return '';
+  }
+  if (platform === 'win32') {
+    if (process.platform === 'win32') {
+      const resolved = resolveWithExistingAncestor(path.resolve(trimmed));
+      return trimTrailingWindowsSep(resolved.replace(/\//g, '\\')).toLowerCase();
+    }
+    return trimTrailingWindowsSep(cleanWindowsPathCrossOs(trimmed)).toLowerCase();
+  }
+  let cleaned = path.resolve(trimmed);
+  if (process.platform !== 'win32') {
+    cleaned = resolveWithExistingAncestor(cleaned);
+  }
+  while (cleaned.length > 1 && cleaned.endsWith('/')) {
+    cleaned = cleaned.slice(0, -1);
+  }
+  return cleaned;
+}
+
+/**
+ * `[Main]` 计算运行时根目录经 {@link canonicalPathForHash} 归一化后的 SHA-256 摘要，
+ * 返回 8 字符（Windows Named Pipe 防撞）、12 字符（Unix 短 UDS）与 64 字符完整 hex。
+ */
+export function computeRootHash(
+  rootDir: string,
+  platform: NodeJS.Platform = process.platform,
+): { readonly rootHash8: string; readonly rootHash12: string; readonly fullHex: string } {
+  const canonical = canonicalPathForHash(rootDir, platform);
+  const fullHex = crypto.createHash('sha256').update(canonical, 'utf8').digest('hex');
+  return {
+    rootHash8: fullHex.slice(0, 8),
+    rootHash12: fullHex.slice(0, 12),
+    fullHex,
+  };
+}
+
+/**
+ * `[Main]` 判断指定 Unix Domain Socket 路径是否同时满足原子接管与临时兄弟路径的 `< 100` UTF-8 字节预算：
+ * - `utf8ByteLen(p + ".tmp.9999999") < 100`（即 `p <= 87` UTF-8 字节）；
+ * - `utf8ByteLen(join(dirname(p), ".p01234567.s")) < 100`。
+ */
+export function fitsUnixSocketBudget(socketPath: string): boolean {
+  const trimmed = (socketPath ?? '').trim();
+  if (!trimmed) {
+    return false;
+  }
+  const cleaned = path.posix.normalize(trimmed);
+  if (Buffer.byteLength(cleaned, 'utf8') >= MAX_SOCKET_PATH_BYTES) {
+    return false;
+  }
+  if (Buffer.byteLength(`${cleaned}.tmp.9999999`, 'utf8') >= MAX_SOCKET_PATH_BYTES) {
+    return false;
+  }
+  const sibling = path.posix.join(path.posix.dirname(cleaned), '.p01234567.s');
+  return Buffer.byteLength(sibling, 'utf8') < MAX_SOCKET_PATH_BYTES;
+}
+
+/**
  * `[Main]` 检查指定 Unix Domain Socket 路径（连同可选接管后缀）是否严格小于 {@link MAX_SOCKET_PATH_BYTES}。
  *
  * @remarks
@@ -239,48 +311,217 @@ export function assertSocketPathWithinLimit(socketPath: string, reserveSuffix = 
  */
 export function resolveVerdorPaths(options?: {
   homeDir?: string;
+  verdorRootDir?: string;
+  isolated?: boolean;
   machineId?: string;
+  platform?: NodeJS.Platform;
+  env?: NodeJS.ProcessEnv;
+  uid?: number;
 }): ResolvedVerdorPaths {
-  const homeDir = path.resolve(options?.homeDir?.trim() || os.homedir());
+  const platform = options?.platform ?? process.platform;
+  const env = options?.env ?? process.env;
+  const pathMod = platform === 'win32' ? path.win32 : path.posix;
+  const rawHome = options?.homeDir?.trim() || os.homedir();
+  const homeDir =
+    platform === 'win32' && process.platform !== 'win32'
+      ? cleanWindowsPathCrossOs(rawHome)
+      : path.resolve(rawHome);
   const hostHash = computeHostHash(options?.machineId);
-  const verdorRootDir = path.join(homeDir, '.verdor');
-  const binDir = path.join(verdorRootDir, 'bin');
-  const managedDaemonBinFile = path.join(
+  const defaultRootDir = pathMod.join(homeDir, '.verdor');
+
+  const explicitRoot = options?.verdorRootDir?.trim();
+  const verdorRootDir = explicitRoot
+    ? platform === 'win32' && process.platform !== 'win32'
+      ? cleanWindowsPathCrossOs(explicitRoot)
+      : path.resolve(explicitRoot)
+    : defaultRootDir;
+
+  const isDefaultRoot =
+    canonicalPathForHash(verdorRootDir, platform) ===
+    canonicalPathForHash(defaultRootDir, platform);
+  const isIsolatedRoot = Boolean(options?.isolated) || !isDefaultRoot;
+  const { rootHash8, rootHash12 } = computeRootHash(verdorRootDir, platform);
+
+  const binDir = pathMod.join(verdorRootDir, 'bin');
+  const managedDaemonBinFile = pathMod.join(
     binDir,
-    process.platform === 'win32' ? 'verdor.exe' : 'verdor',
+    platform === 'win32' ? 'verdor.exe' : 'verdor',
   );
-  const managedDaemonManifestFile = path.join(binDir, 'daemon-manifest.json');
-  const daemonDir = path.join(verdorRootDir, 'daemon');
-  const hostDir = path.join(daemonDir, 'hosts', hostHash);
-  const desktopDir = path.join(verdorRootDir, 'desktop');
+  const managedDaemonManifestFile = pathMod.join(binDir, 'daemon-manifest.json');
+  const daemonDir = pathMod.join(verdorRootDir, 'daemon');
+  const hostDir = pathMod.join(daemonDir, 'hosts', hostHash);
+  const desktopDir = pathMod.join(verdorRootDir, 'desktop');
+
+  let defaultSocketPath: string;
+  let shortSocketDir: string | null = null;
+  if (platform === 'win32') {
+    defaultSocketPath = isDefaultRoot
+      ? buildWindowsNamedPipePath(`verdor-d-${hostHash}`)
+      : buildWindowsNamedPipePath(`verdor-d-${hostHash}-${rootHash8}`);
+  } else {
+    const candidate = pathMod.join(daemonDir, `d-${hostHash}.sock`);
+    if (!isIsolatedRoot || fitsUnixSocketBudget(candidate)) {
+      defaultSocketPath = candidate;
+    } else {
+      const sockName = `d-${rootHash12}.sock`;
+      shortSocketDir = resolveShortUnixRuntimeDir(platform, env, options?.uid, sockName);
+      defaultSocketPath = pathMod.join(shortSocketDir, sockName);
+    }
+  }
 
   return {
     homeDir,
     verdorRootDir,
+    isIsolatedRoot,
+    shortSocketDir,
     binDir,
     managedDaemonBinFile,
     managedDaemonManifestFile,
     daemonDir,
     hostHash,
     hostDir,
-    endpointFile: path.join(hostDir, 'endpoint.json'),
-    lockFile: path.join(hostDir, 'daemon.lock'),
-    defaultSocketPath:
-      process.platform === 'win32'
-        ? buildWindowsNamedPipePath(`verdor-d-${hostHash}`)
-        : path.join(daemonDir, `d-${hostHash}.sock`),
+    endpointFile: pathMod.join(hostDir, 'endpoint.json'),
+    lockFile: pathMod.join(hostDir, 'daemon.lock'),
+    defaultSocketPath,
     desktopDir,
-    desktopPreferencesFile: path.join(desktopDir, 'preferences.json'),
-    desktopProfilesFile: path.join(desktopDir, 'profiles.json'),
-    desktopWindowStateFile: path.join(desktopDir, 'window-state.json'),
-    desktopLogsDir: path.join(desktopDir, 'logs'),
-    desktopLogFile: path.join(desktopDir, 'logs', 'desktop.log'),
+    desktopPreferencesFile: pathMod.join(desktopDir, 'preferences.json'),
+    desktopProfilesFile: pathMod.join(desktopDir, 'profiles.json'),
+    desktopWindowStateFile: pathMod.join(desktopDir, 'window-state.json'),
+    desktopLogsDir: pathMod.join(desktopDir, 'logs'),
+    desktopLogFile: pathMod.join(desktopDir, 'logs', 'desktop.log'),
   };
 }
 
 // ==============================
-// 私有平台名与硬件 UUID 映射辅助
+// 私有平台名、路径规范化与短 UDS 派生辅助
 // ==============================
+
+function resolveShortUnixRuntimeDir(
+  platform: NodeJS.Platform,
+  env: NodeJS.ProcessEnv,
+  uidOverride: number | undefined,
+  sockName: string,
+): string {
+  const uid =
+    typeof uidOverride === 'number' && Number.isInteger(uidOverride) && uidOverride >= 0
+      ? uidOverride
+      : typeof process.geteuid === 'function'
+        ? process.geteuid()
+        : typeof process.getuid === 'function'
+          ? process.getuid()
+          : 0;
+
+  if (platform === 'linux') {
+    const xdg = env.XDG_RUNTIME_DIR?.trim();
+    if (xdg && xdg.startsWith('/')) {
+      const xdgClean = path.posix.normalize(xdg);
+      const vdDir = path.posix.join(xdgClean, 'vd');
+      if (
+        fitsUnixSocketBudget(path.posix.join(vdDir, sockName)) &&
+        isValidExistingPrivateDir(xdgClean, uid) &&
+        isMissingOrValidPrivateDir(vdDir, uid)
+      ) {
+        return vdDir;
+      }
+    }
+  }
+
+  const fallback = `/tmp/verdor-u${uid}`;
+  if (!fitsUnixSocketBudget(path.posix.join(fallback, sockName))) {
+    throw new Error(
+      `Derived short Unix runtime dir ${fallback} cannot fit ${sockName} within <${MAX_SOCKET_PATH_BYTES} bytes`,
+    );
+  }
+  return fallback;
+}
+
+function isValidExistingPrivateDir(dirPath: string, expectedUid: number): boolean {
+  try {
+    const st = fs.lstatSync(dirPath);
+    if (st.isSymbolicLink() || !st.isDirectory()) {
+      return false;
+    }
+    if (expectedUid !== 0 && st.uid !== expectedUid) {
+      return false;
+    }
+    return (st.mode & 0o077) === 0;
+  } catch {
+    return false;
+  }
+}
+
+function isMissingOrValidPrivateDir(dirPath: string, expectedUid: number): boolean {
+  try {
+    const st = fs.lstatSync(dirPath);
+    if (st.isSymbolicLink() || !st.isDirectory()) {
+      return false;
+    }
+    if (expectedUid !== 0 && st.uid !== expectedUid) {
+      return false;
+    }
+    return (st.mode & 0o077) === 0;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === 'ENOENT';
+  }
+}
+
+function resolveWithExistingAncestor(cleaned: string): string {
+  try {
+    return fs.realpathSync(cleaned);
+  } catch {
+    // 路径尚未创建，向上寻找最近已存在祖先再拼回尾部段
+  }
+  const tail: string[] = [];
+  let cur = cleaned;
+  while (true) {
+    const parent = path.dirname(cur);
+    if (parent === cur) {
+      return cleaned;
+    }
+    tail.push(path.basename(cur));
+    cur = parent;
+    try {
+      const resolvedAncestor = fs.realpathSync(cur);
+      return path.join(resolvedAncestor, ...tail.reverse());
+    } catch {
+      // 继续向上查找
+    }
+  }
+}
+
+function cleanWindowsPathCrossOs(raw: string): string {
+  const s = raw.trim().replace(/\//g, '\\');
+  let prefix = '';
+  let rest = s;
+  if (/^[A-Za-z]:/.test(s)) {
+    prefix = `${s.slice(0, 2)}\\`;
+    rest = s.slice(2).replace(/^\\+/, '');
+  } else if (s.startsWith('\\\\')) {
+    prefix = '\\\\';
+    rest = s.slice(2).replace(/^\\+/, '');
+  }
+  const stack: string[] = [];
+  for (const seg of rest.split('\\')) {
+    if (!seg || seg === '.') continue;
+    if (seg === '..') {
+      stack.pop();
+    } else {
+      stack.push(seg);
+    }
+  }
+  return prefix ? `${prefix}${stack.join('\\')}` : stack.join('\\') || '.';
+}
+
+function trimTrailingWindowsSep(p: string): string {
+  if (/^[A-Za-z]:\\?$/.test(p)) {
+    return p.length === 2 ? `${p}\\` : p;
+  }
+  let out = p;
+  while (out.length > 3 && out.endsWith('\\')) {
+    out = out.slice(0, -1);
+  }
+  return out;
+}
 
 const IO_PLATFORM_UUID_RE = /"IOPlatformUUID"\s*=\s*"([^"]+)"/;
 

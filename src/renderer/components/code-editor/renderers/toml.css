@@ -1,0 +1,13 @@
+/* TOML / INI / .env 专属 CSS 渲染器（零硬编码色值） */
+.verdor-code-editor[data-lang="toml"] .tok-keyword,
+.verdor-code-editor[data-lang="ini"] .tok-keyword,
+.verdor-code-editor[data-lang="toml"] .tok-heading,
+.verdor-code-editor[data-lang="ini"] .tok-heading {
+  color: var(--syn-keyword);
+  font-weight: 600;
+}
+
+.verdor-code-editor[data-lang="toml"] .tok-property,
+.verdor-code-editor[data-lang="ini"] .tok-property {
+  color: var(--syn-property);
+}

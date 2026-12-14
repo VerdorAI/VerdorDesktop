@@ -376,6 +376,8 @@ export interface UiStoreState {
   markdownStreamingStyle: MarkdownStreamingStyle;
   /** 右侧文件面板可写 Markdown 编辑态是否开启 800ms 停顿自动保存（对应 `design/0055`，默认 `true`）。 */
   markdownAutoSave: boolean;
+  /** 右侧文件面板可写普通源码编辑态是否开启 1000ms 停顿自动保存（对应 `design/0059`，默认 `false`）。 */
+  sourceAutoSave: boolean;
   /** 纯对话主区三套视觉风格预设（对应 `design/0019`）。 */
   chatStageStyle: ChatStageStyle;
   timelineDisplayMode: TimelineDisplayMode;
@@ -431,6 +433,8 @@ export interface UiStoreState {
   setMarkdownStreamingStyle: (style: MarkdownStreamingStyle) => void;
   /** 开启或关闭可写 Markdown 编辑态的 800ms 停顿自动保存并异步持久化。 */
   setMarkdownAutoSave: (enabled: boolean) => void;
+  /** 开启或关闭可写普通源码编辑态的 1000ms 停顿自动保存并异步持久化。 */
+  setSourceAutoSave: (enabled: boolean) => void;
   /** 切换纯对话主区视觉风格预设，同步更新 `html[data-chat-style]` 并异步持久化。 */
   setChatStageStyle: (style: ChatStageStyle) => void;
   setTimelineDisplayMode: (mode: TimelineDisplayMode) => void;

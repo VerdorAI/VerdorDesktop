@@ -18,6 +18,8 @@ import {
   type LinkedServiceUpdateStrategy,
   type UpdateChannel,
 } from '../../shared/contracts/apis/updater';
+import { validateSafeExternalReleaseUrl } from '../daemon/bootstrap';
+import type { DesktopUpdateAssetMeta } from './self-replace';
 
 // ==============================
 // 导出常量、类型与联合检查函数
@@ -69,7 +71,29 @@ export interface BatchCheckOutcome {
   readonly ok: boolean;
   readonly checkedAt: string;
   readonly desktop: DesktopSelfUpdateInfo;
+  /** 专供轨道 B 应用内下载验签的桌面更新包元数据（`null` 表示服务端未提供或已降级为手动下载）。 */
+  readonly desktopUpdateAsset: DesktopUpdateAssetMeta | null;
   readonly service: LinkedServiceUpdateInfo | null;
+}
+
+interface RemoteUpdateAssetSource {
+  readonly kind?: string;
+  readonly label?: string;
+  readonly priority?: number;
+  readonly url?: string;
+}
+
+interface RemoteUpdateAsset {
+  readonly filename?: string;
+  readonly os?: string;
+  readonly arch?: string;
+  readonly kind?: string;
+  readonly url?: string;
+  readonly sources?: readonly RemoteUpdateAssetSource[];
+  readonly size?: number;
+  readonly sha256?: string;
+  readonly signature_alg?: string;
+  readonly signature?: string;
 }
 
 interface RemoteCheckItem {
@@ -83,6 +107,7 @@ interface RemoteCheckItem {
   readonly release_notes?: string;
   readonly html_url?: string;
   readonly asset?: { readonly url?: string } | null;
+  readonly update_asset?: RemoteUpdateAsset | null;
 }
 
 interface RemoteBatchPayload {
@@ -153,6 +178,13 @@ export async function fetchBatchUpdateCheck(
     const deskItem = results.find((r) => r.app === 'desktop');
     const daemonItem = results.find((r) => r.app === 'daemon');
 
+    const allowLoopback = isLoopbackOriginUrl(origin);
+    const desktopReleaseUrl = validateSafeExternalReleaseUrl(
+      deskItem?.html_url || `${origin}/update`,
+      { allowLoopback },
+    );
+    const desktopUpdateAsset = normalizeRemoteUpdateAsset(deskItem?.update_asset);
+
     const desktopInfo: DesktopSelfUpdateInfo = deskItem?.has_update
       ? {
           status: 'available',
@@ -160,7 +192,7 @@ export async function fetchBatchUpdateCheck(
           mandatory: Boolean(deskItem.mandatory),
           progressPercent: 0,
           releaseNotes: deskItem.release_notes ?? '',
-          releaseUrl: deskItem.asset?.url || deskItem.html_url || `${origin}/update`,
+          releaseUrl: desktopReleaseUrl,
           error: '',
         }
       : {
@@ -169,7 +201,7 @@ export async function fetchBatchUpdateCheck(
           mandatory: false,
           progressPercent: 0,
           releaseNotes: deskItem?.release_notes ?? '',
-          releaseUrl: deskItem?.html_url || `${origin}/update`,
+          releaseUrl: desktopReleaseUrl,
           error: '',
         };
 
@@ -204,6 +236,7 @@ export async function fetchBatchUpdateCheck(
       ok: true,
       checkedAt: nowIso,
       desktop: desktopInfo,
+      desktopUpdateAsset,
       service: serviceInfo,
     };
   } catch (err) {
@@ -251,6 +284,51 @@ function normalizeArchParam(raw: string): string {
   return clean || 'amd64';
 }
 
+function isLoopbackOriginUrl(origin: string): boolean {
+  try {
+    const host = new URL(origin).hostname.toLowerCase();
+    return host === '127.0.0.1' || host === 'localhost' || host === '::1' || host === '[::1]';
+  } catch {
+    return false;
+  }
+}
+
+function normalizeRemoteUpdateAsset(
+  raw: RemoteUpdateAsset | null | undefined,
+): DesktopUpdateAssetMeta | null {
+  if (!raw || typeof raw !== 'object') {
+    return null;
+  }
+  const filename = typeof raw.filename === 'string' ? raw.filename.trim() : '';
+  const sha256 = typeof raw.sha256 === 'string' ? raw.sha256.trim().toLowerCase() : '';
+  const signature = typeof raw.signature === 'string' ? raw.signature.trim() : '';
+  if (!filename || !sha256 || !signature) {
+    return null;
+  }
+  const sources = Array.isArray(raw.sources)
+    ? raw.sources
+        .filter((s) => typeof s?.url === 'string' && s.url.trim().length > 0)
+        .map((s) => ({
+          kind: s.kind,
+          label: s.label,
+          priority: s.priority,
+          url: s.url!.trim(),
+        }))
+    : undefined;
+  return {
+    filename,
+    os: typeof raw.os === 'string' ? raw.os.trim() : '',
+    arch: typeof raw.arch === 'string' ? raw.arch.trim() : '',
+    kind: typeof raw.kind === 'string' ? raw.kind.trim() : undefined,
+    url: typeof raw.url === 'string' ? raw.url.trim() : undefined,
+    sources,
+    size: typeof raw.size === 'number' ? raw.size : undefined,
+    sha256,
+    signature_alg: typeof raw.signature_alg === 'string' ? raw.signature_alg.trim() : undefined,
+    signature,
+  };
+}
+
 function buildFallbackOutcome(
   checkedAt: string,
   desktopVer: string,
@@ -273,6 +351,7 @@ function buildFallbackOutcome(
       releaseUrl: 'https://verdor.dev/update',
       error: errMsg,
     },
+    desktopUpdateAsset: null,
     service: opts.serviceVersion
       ? {
           hasUpdate: false,

@@ -28,6 +28,7 @@ import {
   INITIAL_MARKDOWN_SCALE,
   INITIAL_MARKDOWN_STREAMING_STYLE,
   INITIAL_RUNNING_SEND_MODE,
+  INITIAL_SOURCE_AUTO_SAVE,
   INITIAL_WEB_PREVIEW_ENABLED,
   MARKET_DETAIL_WIDTH_DEFAULT,
   MARKET_DETAIL_WIDTH_MAX,
@@ -192,6 +193,7 @@ type PreferencesSidebarActions = Pick<
   | 'setMarkdownScale'
   | 'setMarkdownStreamingStyle'
   | 'setMarkdownAutoSave'
+  | 'setSourceAutoSave'
   | 'setChatStageStyle'
   | 'setTimelineDisplayMode'
   | 'setTimelineRecentCount'
@@ -302,6 +304,10 @@ export const createPreferencesSidebarSlice: StateCreator<
         typeof prefs.markdownAutoSave === 'boolean'
           ? prefs.markdownAutoSave
           : INITIAL_MARKDOWN_AUTO_SAVE;
+      const sourceAutoSave =
+        typeof prefs.sourceAutoSave === 'boolean'
+          ? prefs.sourceAutoSave
+          : INITIAL_SOURCE_AUTO_SAVE;
       const chatStageStyle =
         prefs.chatStageStyle === 'quiet-tactile' ||
         prefs.chatStageStyle === 'editorial-study' ||
@@ -326,6 +332,7 @@ export const createPreferencesSidebarSlice: StateCreator<
         markdownScale,
         markdownStreamingStyle,
         markdownAutoSave,
+        sourceAutoSave,
         chatStageStyle,
         ...resolveTimelinePreferences(prefs),
         runningSendMode,
@@ -502,6 +509,14 @@ export const createPreferencesSidebarSlice: StateCreator<
     set({ markdownAutoSave: enabled });
     void getVerdorClient()
       .updatePreferences({ markdownAutoSave: enabled })
+      .catch(() => {});
+  },
+
+  setSourceAutoSave: (enabled) => {
+    if (typeof enabled !== 'boolean') return;
+    set({ sourceAutoSave: enabled });
+    void getVerdorClient()
+      .updatePreferences({ sourceAutoSave: enabled })
       .catch(() => {});
   },
 

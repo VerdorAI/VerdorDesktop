@@ -4,6 +4,7 @@ dist/
 out/
 release/
 resources/bin/
+.verdor-runtime/
 
 # Local IDE, design scratch & OS files
 .stitch/

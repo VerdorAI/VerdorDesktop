@@ -1,0 +1,30 @@
+/* CSS / SCSS 专属 CSS 渲染器（含视口微色块预览，零硬编码色值） */
+.verdor-code-editor[data-lang="css"] .tok-tag,
+.verdor-code-editor[data-lang="scss"] .tok-tag {
+  color: var(--syn-tag);
+}
+
+.verdor-code-editor[data-lang="css"] .tok-property,
+.verdor-code-editor[data-lang="scss"] .tok-property {
+  color: var(--syn-property);
+}
+
+.verdor-code-editor[data-lang="css"] .tok-keyword,
+.verdor-code-editor[data-lang="scss"] .tok-keyword {
+  color: var(--syn-decorator);
+}
+
+.verdor-code-editor[data-lang="css"] .tok-variable,
+.verdor-code-editor[data-lang="scss"] .tok-variable {
+  color: var(--syn-function);
+}
+
+.verdor-code-editor .cm-css-swatch {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-right: 4px;
+  vertical-align: -1px;
+  border-radius: var(--verdor-radius-2xs, 2px);
+  border: 1px solid color-mix(in oklch, var(--foreground) 25%, transparent);
+}

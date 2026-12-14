@@ -1,0 +1,487 @@
+/**
+ * `[Renderer]` 统一一体化代码编辑器薄封装（CodeMirror 6 · `design/0059`）。
+ *
+ * @remarks
+ * 严格单点收口全部 `@codemirror/*` / `@lezer/*` 依赖并通过 `React.lazy()` 独立异步分包加载：
+ * - 5 个独立 `Compartment`（`language` / `readOnly` / `lineWrapping` / `tabSize` / `enhancer`）原地热重配；
+ * - 5 条 React 19 生命周期不变式：异步语言加载代次守卫、`ExternalSyncAnnotation` 不触发回显且不污撤销栈、
+ *   StrictMode 卸载 `view.destroy()`、降级明文 ErrorBoundary、全部 Hook 置于条件 return 之前；
+ * - 快捷键边界：`Mod+S` 消费并阻止默认行为，`Escape` 先关闭评论框/查找条再交全局。
+ */
+
+import * as React from 'react';
+import { closeBrackets, closeBracketsKeymap } from '@codemirror/autocomplete';
+import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
+import { bracketMatching, foldGutter, foldKeymap, indentOnInput } from '@codemirror/language';
+import { closeSearchPanel, searchPanelOpen } from '@codemirror/search';
+import { Compartment, EditorState, Prec, Transaction } from '@codemirror/state';
+import {
+  drawSelection,
+  dropCursor,
+  EditorView,
+  highlightActiveLine,
+  highlightActiveLineGutter,
+  keymap,
+  lineNumbers,
+  rectangularSelection,
+} from '@codemirror/view';
+import { AtSign, MessageSquarePlus } from 'lucide-react';
+import type { PendingReviewComment } from '@/stores/workspace.store';
+import { SourceReviewDraftDialog } from '@/features/right-side/files/SourceReviewDraftDialog';
+import './renderers/base.css';
+import {
+  ExternalSyncAnnotation,
+  verdorSyntaxHighlighting,
+  type SourceLineRange,
+} from './extensions/highlighter';
+import { createIndentGuidesAndBracketsExtension } from './extensions/indentGuides';
+import {
+  createReviewGutterExtension,
+  setRevealLineEffect,
+  setReviewCommentsEffect,
+  type ReviewGutterCallbacks,
+} from './extensions/reviewGutter';
+import { createVerdorSearchExtension } from './extensions/searchPanel';
+import {
+  computeSelectionBubbleSnapshot,
+  type SelectionBubbleSnapshot,
+} from './extensions/selectionBubble';
+import { loadLanguageBundle } from './languages/loadLanguage';
+import { resolveLanguageProfile } from './languages/registry';
+
+// ==============================
+// 导出统一代码编辑器属性契约与组件
+// ==============================
+
+export interface UnifiedCodeEditorProps {
+  readonly filePath: string;
+  readonly value: string;
+  readonly readOnly: boolean;
+  readonly wrapLines: boolean;
+  readonly tabSize?: number;
+  readonly saving?: boolean;
+  readonly canAddPendingReview?: boolean;
+  readonly comments: readonly PendingReviewComment[];
+  readonly onChange?: (nextValue: string) => void;
+  readonly onSave?: () => void;
+  readonly onAddComment?: (range: SourceLineRange, comment: string) => void;
+  readonly onQuoteLines?: (startLine: number, endLine: number, snippet: string) => void;
+  readonly onRemoveComment?: (id: string) => void;
+  readonly revealLineRequest?: { readonly line: number; readonly nonce: number } | null;
+  readonly openCommentRequest?: number;
+}
+
+class CodeEditorErrorBoundary extends React.Component<
+  { readonly fallbackValue: string; readonly children: React.ReactNode },
+  { readonly failed: boolean }
+> {
+  state = { failed: false };
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+  render() {
+    if (this.state.failed) {
+      return (
+        <pre
+          data-slot="unified-code-editor-fallback"
+          className="h-full w-full overflow-auto p-4 font-mono text-xs text-foreground select-text"
+        >
+          {this.props.fallbackValue}
+        </pre>
+      );
+    }
+    return this.props.children;
+  }
+}
+
+export function UnifiedCodeEditor(props: UnifiedCodeEditorProps) {
+  return (
+    <CodeEditorErrorBoundary fallbackValue={props.value}>
+      <UnifiedCodeEditorInner {...props} />
+    </CodeEditorErrorBoundary>
+  );
+}
+
+function UnifiedCodeEditorInner({
+  filePath,
+  value,
+  readOnly,
+  wrapLines,
+  tabSize = 2,
+  canAddPendingReview = true,
+  comments,
+  onChange,
+  onSave,
+  onAddComment,
+  onQuoteLines,
+  onRemoveComment,
+  revealLineRequest = null,
+  openCommentRequest = 0,
+}: UnifiedCodeEditorProps) {
+  const hostRef = React.useRef<HTMLDivElement | null>(null);
+  const editorMountRef = React.useRef<HTMLDivElement | null>(null);
+  const viewRef = React.useRef<EditorView | null>(null);
+
+  const compartmentsRef = React.useRef<{
+    language: Compartment;
+    readOnly: Compartment;
+    lineWrapping: Compartment;
+    tabSize: Compartment;
+    enhancer: Compartment;
+  } | null>(null);
+  if (!compartmentsRef.current) {
+    compartmentsRef.current = {
+      language: new Compartment(),
+      readOnly: new Compartment(),
+      lineWrapping: new Compartment(),
+      tabSize: new Compartment(),
+      enhancer: new Compartment(),
+    };
+  }
+
+  const callbacksRef = React.useRef({
+    onChange,
+    onSave,
+    onAddComment,
+    onQuoteLines,
+    onRemoveComment,
+    readOnly,
+  });
+  callbacksRef.current = {
+    onChange,
+    onSave,
+    onAddComment,
+    onQuoteLines,
+    onRemoveComment,
+    readOnly,
+  };
+
+  const [selectionBubble, setSelectionBubble] = React.useState<SelectionBubbleSnapshot | null>(
+    null,
+  );
+  const [reviewDraftRange, setReviewDraftRange] = React.useState<SourceLineRange | null>(null);
+
+  const reviewGutterCallbacksRef = React.useRef<ReviewGutterCallbacks>({
+    canAddPendingReview,
+    onOpenDraftForLine: (line) => {
+      setSelectionBubble(null);
+      setReviewDraftRange({ startLine: line, endLine: line });
+    },
+    onRemoveComment: (id) => {
+      callbacksRef.current.onRemoveComment?.(id);
+    },
+  });
+  reviewGutterCallbacksRef.current = {
+    canAddPendingReview,
+    onOpenDraftForLine: (line) => {
+      setSelectionBubble(null);
+      setReviewDraftRange({ startLine: line, endLine: line });
+    },
+    onRemoveComment: (id) => {
+      callbacksRef.current.onRemoveComment?.(id);
+    },
+  };
+
+  const firstLine = React.useMemo(() => {
+    const nl = value.indexOf('\n');
+    return nl >= 0 ? value.slice(0, nl) : value.slice(0, 160);
+  }, [value]);
+  const profile = React.useMemo(
+    () => resolveLanguageProfile(filePath, firstLine),
+    [filePath, firstLine],
+  );
+
+  // 1. 挂载唯一 EditorView 并在 StrictMode/卸载时严格 destroy
+  React.useEffect(() => {
+    const mount = editorMountRef.current;
+    if (!mount || !compartmentsRef.current) return;
+    const comps = compartmentsRef.current;
+
+    const state = EditorState.create({
+      doc: value,
+      extensions: [
+        lineNumbers(),
+        foldGutter(),
+        createReviewGutterExtension(reviewGutterCallbacksRef),
+        highlightActiveLine(),
+        highlightActiveLineGutter(),
+        drawSelection(),
+        dropCursor(),
+        rectangularSelection(),
+        history(),
+        indentOnInput(),
+        bracketMatching(),
+        closeBrackets(),
+        verdorSyntaxHighlighting,
+        createVerdorSearchExtension(),
+        Prec.high(
+          keymap.of([
+            {
+              key: 'Mod-s',
+              run: () => {
+                if (!callbacksRef.current.readOnly) {
+                  callbacksRef.current.onSave?.();
+                }
+                return true;
+              },
+            },
+            {
+              key: 'Escape',
+              run: (view) => {
+                if (searchPanelOpen(view.state)) {
+                  return closeSearchPanel(view);
+                }
+                return false;
+              },
+            },
+          ]),
+        ),
+        keymap.of([...closeBracketsKeymap, ...defaultKeymap, ...historyKeymap, ...foldKeymap, indentWithTab]),
+        EditorView.updateListener.of((update) => {
+          if (update.docChanged) {
+            const isExternal = update.transactions.every((tr) =>
+              Boolean(tr.annotation(ExternalSyncAnnotation)),
+            );
+            if (!isExternal) {
+              callbacksRef.current.onChange?.(update.state.doc.toString());
+            }
+          }
+          if (update.selectionSet || update.docChanged || update.viewportChanged) {
+            setSelectionBubble(computeSelectionBubbleSnapshot(update.view, hostRef.current));
+          }
+        }),
+        comps.language.of([]),
+        comps.readOnly.of([EditorState.readOnly.of(readOnly), EditorView.editable.of(!readOnly)]),
+        comps.lineWrapping.of(wrapLines ? EditorView.lineWrapping : []),
+        comps.tabSize.of([
+          EditorState.tabSize.of(tabSize),
+          createIndentGuidesAndBracketsExtension(tabSize),
+        ]),
+        comps.enhancer.of([]),
+      ],
+    });
+
+    const view = new EditorView({ state, parent: mount });
+    viewRef.current = view;
+    view.dispatch({ effects: setReviewCommentsEffect.of(comments) });
+
+    return () => {
+      view.destroy();
+      viewRef.current = null;
+    };
+    // 仅在切换文件（filePath）时重建实例；其余配置经 Compartment 原地热更新以保留光标与撤销栈
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [filePath]);
+
+  // 2. 外部 value 同步：附带 ExternalSyncAnnotation 且不进入撤销栈
+  React.useEffect(() => {
+    const view = viewRef.current;
+    if (!view) return;
+    const current = view.state.doc.toString();
+    if (current === value) return;
+    view.dispatch({
+      changes: { from: 0, to: current.length, insert: value },
+      annotations: [ExternalSyncAnnotation.of(true), Transaction.addToHistory.of(false)],
+    });
+  }, [value]);
+
+  // 3. Compartment 原地热更新 readOnly / lineWrapping / tabSize
+  React.useEffect(() => {
+    const view = viewRef.current;
+    const comps = compartmentsRef.current;
+    if (!view || !comps) return;
+    view.dispatch({
+      effects: [
+        comps.readOnly.reconfigure([
+          EditorState.readOnly.of(readOnly),
+          EditorView.editable.of(!readOnly),
+        ]),
+        comps.lineWrapping.reconfigure(wrapLines ? EditorView.lineWrapping : []),
+        comps.tabSize.reconfigure([
+          EditorState.tabSize.of(tabSize),
+          createIndentGuidesAndBracketsExtension(tabSize),
+        ]),
+      ],
+    });
+  }, [readOnly, wrapLines, tabSize]);
+
+  // 4. 异步语言与 CSS 渲染器加载（(filePath, languageId, generation) 代次守卫防串台）
+  const langGenRef = React.useRef(0);
+  React.useEffect(() => {
+    const gen = ++langGenRef.current;
+    const expectedPath = filePath;
+    const expectedLangId = profile.id;
+    let cancelled = false;
+
+    void loadLanguageBundle(profile).then((bundle) => {
+      if (cancelled || langGenRef.current !== gen) return;
+      const view = viewRef.current;
+      const comps = compartmentsRef.current;
+      if (!view || !comps) return;
+      if (expectedPath !== filePath || bundle.languageId !== expectedLangId) return;
+      view.dispatch({
+        effects: [
+          comps.language.reconfigure(bundle.support),
+          comps.enhancer.reconfigure(bundle.enhancer),
+        ],
+      });
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [filePath, profile]);
+
+  // 5. 同步行内审阅批注到 StateField
+  React.useEffect(() => {
+    const view = viewRef.current;
+    if (!view) return;
+    view.dispatch({ effects: setReviewCommentsEffect.of(comments) });
+  }, [comments]);
+
+  // 6. 响应跨面板跳行请求（revealLineRequest）
+  const lastRevealNonceRef = React.useRef<number | null>(null);
+  React.useEffect(() => {
+    if (!revealLineRequest || revealLineRequest.nonce === lastRevealNonceRef.current) return;
+    const view = viewRef.current;
+    if (!view) return;
+    lastRevealNonceRef.current = revealLineRequest.nonce;
+    const targetLine = Math.max(1, Math.min(revealLineRequest.line, view.state.doc.lines));
+    const lineObj = view.state.doc.line(targetLine);
+    view.dispatch({
+      selection: { anchor: lineObj.from },
+      effects: [
+        EditorView.scrollIntoView(lineObj.from, { y: 'center' }),
+        setRevealLineEffect.of(targetLine),
+      ],
+    });
+    const timer = window.setTimeout(() => {
+      viewRef.current?.dispatch({ effects: setRevealLineEffect.of(null) });
+    }, 1800);
+    return () => window.clearTimeout(timer);
+  }, [revealLineRequest]);
+
+  // 7. 响应外部顶栏「评论」按钮主动弹出评论框
+  const lastCommentReqRef = React.useRef(openCommentRequest);
+  React.useEffect(() => {
+    if (openCommentRequest === lastCommentReqRef.current) return;
+    lastCommentReqRef.current = openCommentRequest;
+    const view = viewRef.current;
+    if (view) {
+      const sel = view.state.selection.main;
+      const startLine = view.state.doc.lineAt(sel.from).number;
+      const endLine = view.state.doc.lineAt(sel.to).number;
+      setReviewDraftRange({ startLine, endLine });
+    } else {
+      setReviewDraftRange({ startLine: 1, endLine: 1 });
+    }
+  }, [openCommentRequest]);
+
+  const extractRangeSnippet = React.useCallback((range: SourceLineRange): string => {
+    const view = viewRef.current;
+    if (!view) return '';
+    const doc = view.state.doc;
+    const s = Math.max(1, Math.min(range.startLine, doc.lines));
+    const e = Math.max(s, Math.min(range.endLine, doc.lines));
+    return doc.sliceString(doc.line(s).from, doc.line(e).to);
+  }, []);
+
+  return (
+    <div
+      ref={hostRef}
+      data-slot="unified-code-editor"
+      data-lang={profile.id}
+      data-lang-family={profile.family}
+      data-readonly={readOnly ? 'true' : 'false'}
+      className="verdor-code-editor"
+      onKeyDownCapture={(ev) => {
+        if (ev.key === 'Escape' && (reviewDraftRange || selectionBubble)) {
+          ev.stopPropagation();
+          setReviewDraftRange(null);
+          setSelectionBubble(null);
+        }
+      }}
+    >
+      <div ref={editorMountRef} className="min-h-0 flex-1 overflow-hidden" />
+
+      {selectionBubble && !reviewDraftRange ? (
+        <div
+          data-slot="code-editor-selection-bubble"
+          style={{ top: selectionBubble.top, left: selectionBubble.left }}
+          className="absolute z-[var(--z-local-float)] flex items-center gap-1 rounded-xl border border-popover-border bg-popover p-1 text-xs text-popover-foreground shadow-md select-none"
+        >
+          {canAddPendingReview ? (
+            <button
+              type="button"
+              data-slot="code-editor-bubble-comment-btn"
+              className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11.5px] tx-fast cursor-pointer hover:bg-accent"
+              onMouseDown={(ev) => {
+                ev.preventDefault();
+                setReviewDraftRange({
+                  startLine: selectionBubble.startLine,
+                  endLine: selectionBubble.endLine,
+                });
+                setSelectionBubble(null);
+              }}
+            >
+              <MessageSquarePlus className="size-3.5 text-review" />
+              <span>
+                {selectionBubble.startLine === selectionBubble.endLine
+                  ? `评论 L${selectionBubble.startLine}`
+                  : `评论 L${selectionBubble.startLine}–L${selectionBubble.endLine}`}
+              </span>
+            </button>
+          ) : null}
+          {onQuoteLines ? (
+            <button
+              type="button"
+              data-slot="code-editor-bubble-quote-btn"
+              className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11.5px] tx-fast cursor-pointer hover:bg-accent"
+              onMouseDown={(ev) => {
+                ev.preventDefault();
+                onQuoteLines(
+                  selectionBubble.startLine,
+                  selectionBubble.endLine,
+                  selectionBubble.snippet,
+                );
+                setSelectionBubble(null);
+              }}
+            >
+              <AtSign className="size-3.5 text-primary" />
+              <span>引用到对话</span>
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+
+      {reviewDraftRange ? (
+        <div
+          data-slot="code-editor-review-dialog-wrap"
+          className="absolute right-3 top-3 z-[var(--z-local-float)] w-[min(420px,calc(100%-24px))] select-none"
+        >
+          <SourceReviewDraftDialog
+            filePath={filePath}
+            startLine={reviewDraftRange.startLine}
+            endLine={reviewDraftRange.endLine}
+            canAddPendingReview={canAddPendingReview}
+            onSubmitComment={(commentText) => {
+              onAddComment?.(reviewDraftRange, commentText);
+              setReviewDraftRange(null);
+            }}
+            onQuoteToChat={() => {
+              onQuoteLines?.(
+                reviewDraftRange.startLine,
+                reviewDraftRange.endLine,
+                extractRangeSnippet(reviewDraftRange),
+              );
+              setReviewDraftRange(null);
+            }}
+            onClose={() => setReviewDraftRange(null)}
+          />
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+export default UnifiedCodeEditor;

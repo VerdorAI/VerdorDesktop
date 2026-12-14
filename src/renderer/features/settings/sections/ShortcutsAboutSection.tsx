@@ -14,12 +14,16 @@
 import * as React from 'react';
 import {
   Activity,
+  AlertTriangle,
   Check,
   ChevronRight,
   Copy,
   Download,
+  ExternalLink,
   Keyboard,
+  Loader2,
   Monitor,
+  PackageCheck,
   RefreshCw,
   Server,
 } from 'lucide-react';
@@ -43,8 +47,6 @@ export interface ShortcutsAboutSectionProps {
   /** 可选：来自跨分组搜索或外部入口的定位聚焦行标识。 */
   readonly focusRowId?: string | null;
 }
-
-const DESKTOP_APP_VERSION = 'v0.1.0';
 
 const UPDATE_CHANNEL_OPTIONS: ReadonlyArray<{
   readonly value: UpdateChannel;
@@ -85,6 +87,8 @@ export const ShortcutsAboutSection: React.FC<ShortcutsAboutSectionProps> = ({ fo
 
   const [updateSnapshot, setUpdateSnapshot] = React.useState<DesktopUpdaterSnapshot | null>(null);
   const [switchingChannel, setSwitchingChannel] = React.useState(false);
+  const [applyingBundled, setApplyingBundled] = React.useState(false);
+  const [dismissedDesktopBusy, setDismissedDesktopBusy] = React.useState(false);
   const [copiedEnv, setCopiedEnv] = React.useState(false);
 
   const capabilities = getPlatformCapabilities();
@@ -125,12 +129,23 @@ export const ShortcutsAboutSection: React.FC<ShortcutsAboutSectionProps> = ({ fo
     };
   }, [updater]);
 
+  React.useEffect(() => {
+    if (updateSnapshot?.desktop.status === 'blocked_busy') {
+      setDismissedDesktopBusy(false);
+    }
+  }, [
+    updateSnapshot?.desktop.status,
+    updateSnapshot?.desktop.activeTurnCount,
+    updateSnapshot?.desktop.runningTaskCount,
+  ]);
+
   const displayDesktopVer = updateSnapshot?.desktopVersion
     ? `v${updateSnapshot.desktopVersion}`
-    : DESKTOP_APP_VERSION;
+    : '—';
   const checking = Boolean(updateSnapshot?.checking);
   const activeChannel: UpdateChannel = updateSnapshot?.channel ?? 'stable';
   const desktopUpdate = updateSnapshot?.desktop;
+  const bundledDaemon = desktopUpdate?.bundledDaemon ?? null;
   const serviceUpdate = updateSnapshot?.service ?? null;
   const activeChannelMeta =
     UPDATE_CHANNEL_OPTIONS.find((item) => item.value === activeChannel) ??
@@ -150,9 +165,38 @@ export const ShortcutsAboutSection: React.FC<ShortcutsAboutSectionProps> = ({ fo
     desktopUpdate &&
     (desktopUpdate.status === 'available' ||
       desktopUpdate.status === 'downloading' ||
-      desktopUpdate.status === 'downloaded');
+      desktopUpdate.status === 'verifying' ||
+      desktopUpdate.status === 'downloaded' ||
+      desktopUpdate.status === 'blocked_busy' ||
+      desktopUpdate.status === 'installing');
+
+  const isDesktopManualOnly =
+    Boolean(desktopUpdate) && desktopUpdate?.inAppSupported === false;
+  const desktopBusyCount = Math.max(
+    1,
+    (desktopUpdate?.activeTurnCount ?? 0) + (desktopUpdate?.runningTaskCount ?? 0),
+  );
+  const manualBlockedHint = resolveDesktopManualHint(desktopUpdate?.blockedReason);
 
   const hasServiceUpdate = Boolean(serviceUpdate?.hasUpdate);
+
+  const handleApplyBundledDaemon = async () => {
+    if (!updater || applyingBundled) {
+      return;
+    }
+    setApplyingBundled(true);
+    try {
+      const next = await updater.applyBundledDaemonUpdate();
+      setUpdateSnapshot(next);
+      if (next.desktop.bundledDaemon?.syncStatus === 'forced_synced') {
+        pushToast('已使用应用内置服务完成离线更新');
+      }
+    } catch {
+      pushToast('离线更新本地服务未完成，请稍后重试');
+    } finally {
+      setApplyingBundled(false);
+    }
+  };
 
   const handleSelectChannel = async (nextChannel: UpdateChannel) => {
     if (!updater || switchingChannel || nextChannel === activeChannel) {
@@ -312,10 +356,20 @@ export const ShortcutsAboutSection: React.FC<ShortcutsAboutSectionProps> = ({ fo
               <Monitor className="size-3.5 text-muted-foreground" strokeWidth={1.75} />
               <span>{isElectronRuntime ? '桌面端应用' : '网页端运行时'}</span>
             </span>
-            {desktopUpdate?.status === 'available' || desktopUpdate?.status === 'downloaded' ? (
+            {desktopUpdate?.status === 'available' ||
+            desktopUpdate?.status === 'downloaded' ||
+            desktopUpdate?.status === 'blocked_busy' ? (
               <StatusMicroBadge tone="primary">有新版本</StatusMicroBadge>
-            ) : desktopUpdate?.status === 'downloading' ? (
-              <StatusMicroBadge tone="lapis">下载中</StatusMicroBadge>
+            ) : desktopUpdate?.status === 'downloading' ||
+              desktopUpdate?.status === 'verifying' ||
+              desktopUpdate?.status === 'installing' ? (
+              <StatusMicroBadge tone="lapis">
+                {desktopUpdate.status === 'verifying'
+                  ? '校验中'
+                  : desktopUpdate.status === 'installing'
+                    ? '准备重启'
+                    : '下载中'}
+              </StatusMicroBadge>
             ) : desktopUpdate?.status === 'error' ? (
               <StatusMicroBadge tone="amber">检查异常</StatusMicroBadge>
             ) : (
@@ -341,7 +395,10 @@ export const ShortcutsAboutSection: React.FC<ShortcutsAboutSectionProps> = ({ fo
           desktopUpdate &&
           (desktopUpdate.status === 'available' ||
             desktopUpdate.status === 'downloading' ||
+            desktopUpdate.status === 'verifying' ||
             desktopUpdate.status === 'downloaded' ||
+            desktopUpdate.status === 'blocked_busy' ||
+            desktopUpdate.status === 'installing' ||
             desktopUpdate.status === 'up-to-date' ||
             desktopUpdate.status === 'error') ? (
             <div
@@ -352,20 +409,84 @@ export const ShortcutsAboutSection: React.FC<ShortcutsAboutSectionProps> = ({ fo
                 {desktopUpdate.status === 'up-to-date'
                   ? `当前桌面端已是最新版本（v${desktopUpdate.latestVersion}）`
                   : desktopUpdate.status === 'error'
-                    ? '暂未获取到更新信息，请检查网络连通性后重试'
+                    ? '更新检查或下载未完成，请重试或前往下载页面获取'
                     : desktopUpdate.status === 'downloading'
-                      ? `正在下载新版本 v${desktopUpdate.latestVersion}（${desktopUpdate.progressPercent}%）`
-                      : desktopUpdate.status === 'downloaded'
-                        ? `新版本 v${desktopUpdate.latestVersion} 已就绪，重启应用即可生效`
-                        : `发现新版本 v${desktopUpdate.latestVersion}${desktopUpdate.mandatory ? '（建议尽快升级）' : ''}`}
+                      ? `正在下载更新（${desktopUpdate.progressPercent}%）…`
+                      : desktopUpdate.status === 'verifying'
+                        ? '正在校验安装包安全性…'
+                        : desktopUpdate.status === 'installing'
+                          ? '正在准备重启并更新…'
+                          : desktopUpdate.status === 'downloaded' ||
+                              desktopUpdate.status === 'blocked_busy'
+                            ? `新版本 v${desktopUpdate.latestVersion} 已准备就绪`
+                            : `发现新版本 v${desktopUpdate.latestVersion}${desktopUpdate.mandatory ? '（建议尽快升级）' : ''}`}
               </div>
 
-              {desktopUpdate.status === 'downloading' ? (
-                <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
-                  <div
-                    className="h-full rounded-full bg-primary transition-[width] duration-200"
-                    style={{ width: `${Math.min(100, Math.max(4, desktopUpdate.progressPercent))}%` }}
-                  />
+              {desktopUpdate.status === 'available' && isDesktopManualOnly ? (
+                <p
+                  data-slot="settings-about-manual-guide"
+                  className="text-[11.5px] leading-relaxed text-muted-foreground"
+                >
+                  {manualBlockedHint}
+                </p>
+              ) : null}
+
+              {desktopUpdate.status === 'downloading' || desktopUpdate.status === 'verifying' ? (
+                <div className="space-y-1.5">
+                  {desktopUpdate.status === 'verifying' ? (
+                    <div className="flex items-center gap-1.5 text-[11.5px] text-foreground">
+                      <Loader2 className="size-3 animate-spin text-primary" strokeWidth={1.75} />
+                      <span>正在校验安装包安全性…</span>
+                    </div>
+                  ) : null}
+                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
+                    <div
+                      className="h-full rounded-full bg-primary transition-[width] duration-200 ease-out"
+                      style={{
+                        width: `${Math.min(100, Math.max(4, desktopUpdate.status === 'verifying' ? 100 : desktopUpdate.progressPercent))}%`,
+                      }}
+                    />
+                  </div>
+                </div>
+              ) : null}
+
+              {desktopUpdate.status === 'blocked_busy' && !dismissedDesktopBusy && updater ? (
+                <div
+                  role="alertdialog"
+                  aria-label="确认立即重启并更新"
+                  data-slot="settings-about-desktop-busy-confirm"
+                  className="space-y-2 rounded-lg border border-primary/35 bg-muted/40 px-3 py-2.5"
+                >
+                  <div className="flex items-start gap-2">
+                    <AlertTriangle
+                      className="mt-0.5 size-3.5 shrink-0 text-primary"
+                      strokeWidth={1.75}
+                    />
+                    <p className="text-[11.5px] leading-relaxed text-foreground">
+                      当前有 {desktopBusyCount} 个对话正在进行，立即重启将中断这些本地对话
+                    </p>
+                  </div>
+                  <div className="flex items-center justify-end gap-1.5">
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      data-slot="settings-about-desktop-busy-later-btn"
+                      onClick={() => setDismissedDesktopBusy(true)}
+                      className="h-7 px-2.5 text-[11.5px]"
+                    >
+                      稍后重启
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      data-slot="settings-about-desktop-busy-force-btn"
+                      onClick={() => void updater.quitAndInstallUpdate({ forceWhenBusy: true })}
+                      className="h-7 px-2.5 text-[11.5px]"
+                    >
+                      仍然立即重启
+                    </Button>
+                  </div>
                 </div>
               ) : null}
 
@@ -378,21 +499,45 @@ export const ShortcutsAboutSection: React.FC<ShortcutsAboutSectionProps> = ({ fo
                     onClick={() => void updater.downloadDesktopUpdate()}
                     className="h-7 gap-1.5 px-2.5 text-[11.5px]"
                   >
-                    <Download className="size-3" strokeWidth={1.75} />
-                    <span>获取更新</span>
+                    {isDesktopManualOnly ? (
+                      <>
+                        <ExternalLink className="size-3" strokeWidth={1.75} />
+                        <span>前往下载</span>
+                      </>
+                    ) : (
+                      <>
+                        <Download className="size-3" strokeWidth={1.75} />
+                        <span>下载更新</span>
+                      </>
+                    )}
                   </Button>
                 ) : desktopUpdate.status === 'error' && updater ? (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    data-slot="settings-about-retry-update-btn"
-                    onClick={() => void updater.checkForUpdates()}
-                    className="h-7 px-2.5 text-[11.5px]"
-                  >
-                    重试检查
-                  </Button>
-                ) : desktopUpdate.status === 'downloaded' && updater ? (
+                  <>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      data-slot="settings-about-retry-update-btn"
+                      onClick={() => void updater.checkForUpdates()}
+                      className="h-7 px-2.5 text-[11.5px]"
+                    >
+                      重试检查
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      data-slot="settings-about-fallback-download-btn"
+                      onClick={() => void updater.downloadDesktopUpdate()}
+                      className="h-7 gap-1 px-2 text-[11.5px]"
+                    >
+                      <ExternalLink className="size-3" strokeWidth={1.75} />
+                      <span>前往下载</span>
+                    </Button>
+                  </>
+                ) : (desktopUpdate.status === 'downloaded' ||
+                    (desktopUpdate.status === 'blocked_busy' && dismissedDesktopBusy)) &&
+                  updater ? (
                   <Button
                     type="button"
                     size="sm"
@@ -400,7 +545,7 @@ export const ShortcutsAboutSection: React.FC<ShortcutsAboutSectionProps> = ({ fo
                     onClick={() => void updater.quitAndInstallUpdate()}
                     className="h-7 px-2.5 text-[11.5px]"
                   >
-                    重启并安装
+                    立即重启并更新
                   </Button>
                 ) : null}
               </div>
@@ -468,6 +613,34 @@ export const ShortcutsAboutSection: React.FC<ShortcutsAboutSectionProps> = ({ fo
         </section>
       </div>
 
+      {/* 2.5 独立展示随包内置服务（非硬性 S5 一键离线更新入口，不依赖 service !== null） */}
+      {isElectronRuntime && bundledDaemon?.syncStatus === 'optional_available' && updater ? (
+        <section
+          data-slot="settings-about-bundled-daemon-card"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-primary/35 bg-card px-4 py-3 shadow-2xs"
+        >
+          <div className="flex min-w-0 items-center gap-2.5">
+            <PackageCheck className="size-4 shrink-0 text-primary" strokeWidth={1.75} />
+            <p className="text-[12px] leading-relaxed text-foreground">
+              应用内置了新版服务 v{bundledDaemon.version}，可一键离线更新，或继续手动联网检查新版
+            </p>
+          </div>
+          <Button
+            type="button"
+            size="sm"
+            disabled={applyingBundled}
+            data-slot="settings-about-apply-bundled-daemon-btn"
+            onClick={() => void handleApplyBundledDaemon()}
+            className="h-7 shrink-0 gap-1.5 px-2.5 text-[11.5px]"
+          >
+            {applyingBundled ? (
+              <Loader2 className="size-3 animate-spin" strokeWidth={1.75} />
+            ) : null}
+            <span>{applyingBundled ? '正在更新…' : '一键离线更新'}</span>
+          </Button>
+        </section>
+      ) : null}
+
       {/* 3. 底部三格静谧工具条 */}
       <div
         data-slot="settings-diagnostics-hint-card"
@@ -528,3 +701,20 @@ export const ShortcutsAboutSection: React.FC<ShortcutsAboutSectionProps> = ({ fo
   );
 };
 ShortcutsAboutSection.displayName = 'ShortcutsAboutSection';
+
+function resolveDesktopManualHint(blockedReason?: string): string {
+  switch (blockedReason) {
+    case 'mac_translocated':
+    case 'mac_volume_readonly':
+      return '请先将幽篁移入「应用程序」文件夹后再使用应用内更新';
+    case 'install_dir_not_writable':
+      return '当前安装目录暂不支持写入，请前往下载页面手动更新';
+    case 'linux_not_appimage':
+      return '当前安装方式不支持应用内替换，请前往下载页面手动更新';
+    case 'dev_unpackaged':
+    case 'disabled_by_env':
+      return '当前运行环境暂不支持应用内更新，请前往下载页面手动获取';
+    default:
+      return '当前版本暂未提供应用内安装包，请前往下载页面手动更新';
+  }
+}

@@ -277,7 +277,7 @@ export function jumpToPendingReviewComment(
     return;
   }
 
-  // 3. 无 Git 变更匹配的行级批注：回退至文件面板源码模式打开。
+  // 3. 无 Git 变更匹配的行级批注：回退至文件面板源码模式打开并滚至目标行。
   const targetPaneIdx = resolveTargetPaneIdx(ui, 'files', preferredPaneIdx);
   return openFileTabWithGuard(targetPaneIdx, workspaceRoot, filePath, 'source', () => {
     syncActiveMountForWorkspaceRoot(workspaceRoot);
@@ -286,6 +286,13 @@ export function jumpToPendingReviewComment(
     if (workspaceRoot) {
       latestWs.revealFileInTree(workspaceRoot, filePath);
       latestWs.ensureWorkspaceWatch(workspaceRoot, { force: true });
+    }
+    if (item.startLine > 0) {
+      latestWs.requestRevealSourceLine({
+        workspaceRoot,
+        filePath,
+        line: Math.max(1, item.startLine),
+      });
     }
   });
 }
