@@ -136,7 +136,7 @@ describe('WorkbenchAmbientCanvas — 全局统一环境画布与对话四态光�
 
     const startingPrimary = createAmbientOrbMotion('starting', 'full', 'primary');
     expect(startingPrimary.transition).toMatchObject({ type: 'spring' });
-    expect(startingPrimary.animate.y).toBe('28%');
+    expect(startingPrimary.animate.y).toBe('4%');
 
     const streamStep0 = createAmbientOrbMotion('streaming', 'full', 'primary', 0);
     const streamStep1 = createAmbientOrbMotion('streaming', 'full', 'primary', 1);
@@ -172,10 +172,26 @@ describe('WorkbenchAmbientCanvas — 全局统一环境画布与对话四态光�
 
     expect(html).toContain('data-slot="workbench-ambient-canvas"');
     expect(html).toContain('data-ambient-phase="streaming"');
+    expect(html).toContain('data-ambient-wave="true"');
+    expect(html).toContain('data-ambient-drifting="true"');
     expect(html).toContain('data-slot="workbench-ambient-orb-primary"');
     expect(html).toContain('data-slot="workbench-ambient-orb-secondary"');
-    expect(html).toContain('verdor-ambient-orb-primary');
-    expect(html).toContain('verdor-ambient-orb-secondary');
+    expect(html).toContain('verdor-ambient-orb-primary-ambient');
+    expect(html).toContain('verdor-ambient-orb-secondary-ambient');
+    expect(html).toContain('verdor-ambient-orb-primary-drifting');
+    expect(html).toContain('verdor-ambient-orb-secondary-drifting');
     expect(html).toContain('aria-hidden="true"');
+
+    // reduced / off / 节能帧率档自动停止全部波浪漂移
+    useUiStore.setState({ resolvedMotionMode: 'reduced' });
+    const reducedHtml = renderToStaticMarkup(
+      <LazyMotion features={domMax} strict>
+        <WorkbenchAmbientCanvas />
+      </LazyMotion>,
+    );
+    expect(reducedHtml).toContain('data-ambient-wave="false"');
+    expect(reducedHtml).toContain('data-ambient-drifting="false"');
+    expect(reducedHtml).not.toContain('verdor-ambient-orb-primary-ambient');
+    expect(reducedHtml).not.toContain('verdor-ambient-orb-primary-drifting');
   });
 });

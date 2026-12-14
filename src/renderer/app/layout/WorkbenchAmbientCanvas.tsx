@@ -68,19 +68,19 @@ export const AMBIENT_STREAM_STEP_MS = 3400;
 /** 对话结束弹性聚拢收尾态（`completed`）保持时长（毫秒），结束后优雅回落 `idle`。 */
 export const AMBIENT_COMPLETED_SETTLE_MS = 1400;
 
-/** 对话进行中主/副光斑的 4 组大跨度对角航点（仅驱 GPU `x` / `y` / `scale` / `opacity`）。 */
+/** 对话进行中主/副光斑的柔和流转航点（兼容纯函数契约，真实渲染由双周期纯 GPU 波纹漂移驱动）。 */
 const STREAMING_WAYPOINTS_PRIMARY = [
-  { x: '-22%', y: '-4%', scale: 1.1, opacity: 0.96 },
-  { x: '20%', y: '10%', scale: 1.16, opacity: 1 },
-  { x: '10%', y: '-18%', scale: 1.04, opacity: 0.9 },
-  { x: '-18%', y: '18%', scale: 1.12, opacity: 0.98 },
+  { x: '-10%', y: '-10%', scale: 1.08, opacity: 0.96 },
+  { x: '6%', y: '-4%', scale: 1.12, opacity: 0.98 },
+  { x: '-4%', y: '-14%', scale: 1.05, opacity: 0.92 },
+  { x: '-12%', y: '-6%', scale: 1.1, opacity: 0.96 },
 ] as const;
 
 const STREAMING_WAYPOINTS_SECONDARY = [
-  { x: '20%', y: '16%', scale: 1.04, opacity: 0.78 },
-  { x: '-24%', y: '-14%', scale: 1.12, opacity: 0.9 },
-  { x: '-14%', y: '24%', scale: 0.98, opacity: 0.72 },
-  { x: '22%', y: '-10%', scale: 1.08, opacity: 0.86 },
+  { x: '14%', y: '12%', scale: 1.02, opacity: 0.78 },
+  { x: '2%', y: '6%', scale: 1.06, opacity: 0.84 },
+  { x: '10%', y: '18%', scale: 0.98, opacity: 0.74 },
+  { x: '18%', y: '8%', scale: 1.04, opacity: 0.82 },
 ] as const;
 
 // 分阶段物理弹簧参数（均具备温润的阻尼与自然微弹性，绝不生硬硬切）
@@ -161,11 +161,11 @@ export function createAmbientOrbMotion(
     case 'starting':
       return isPrimary
         ? {
-            animate: { x: '-10%', y: '28%', scale: 1.16, opacity: 1 },
+            animate: { x: '-6%', y: '4%', scale: 1.06, opacity: 0.96 },
             transition: SPRING_STARTING,
           }
         : {
-            animate: { x: '18%', y: '-22%', scale: 1.08, opacity: 0.88 },
+            animate: { x: '12%', y: '4%', scale: 1.0, opacity: 0.72 },
             transition: SPRING_STARTING,
           };
 
@@ -182,11 +182,11 @@ export function createAmbientOrbMotion(
     case 'completed':
       return isPrimary
         ? {
-            animate: { x: '0%', y: '-16%', scale: 1.14, opacity: 1 },
+            animate: { x: '-2%', y: '-14%', scale: 1.06, opacity: 0.94 },
             transition: SPRING_COMPLETED,
           }
         : {
-            animate: { x: '-4%', y: '14%', scale: 0.96, opacity: 0.74 },
+            animate: { x: '4%', y: '14%', scale: 0.94, opacity: 0.64 },
             transition: SPRING_COMPLETED,
           };
 
@@ -195,14 +195,14 @@ export function createAmbientOrbMotion(
       return isPrimary
         ? {
             animate: hasActiveSession
-              ? { x: '-8%', y: '-14%', scale: 0.98, opacity: 0.84 }
-              : { x: '0%', y: '-8%', scale: 0.96, opacity: 0.82 },
+              ? { x: '-8%', y: '-12%', scale: 1, opacity: 0.86 }
+              : { x: '0%', y: '-8%', scale: 0.98, opacity: 0.84 },
             transition: SPRING_IDLE,
           }
         : {
             animate: hasActiveSession
-              ? { x: '18%', y: '18%', scale: 0.88, opacity: 0.48 }
-              : { x: '22%', y: '24%', scale: 0.86, opacity: 0.44 },
+              ? { x: '16%', y: '18%', scale: 0.9, opacity: 0.52 }
+              : { x: '20%', y: '22%', scale: 0.88, opacity: 0.48 },
             transition: SPRING_IDLE,
           };
   }
@@ -345,40 +345,20 @@ export const WorkbenchAmbientCanvas: React.FC<WorkbenchAmbientCanvasProps> = ({ 
   }, [activeSessionId, isBootstrapping, isSending, isTurnRunning, effectiveMotionMode]);
 
   const hasActiveSession = Boolean(activeSessionId);
-  const [driftStep, setDriftStep] = React.useState(0);
-
-  // 原生高刷 + 标准动效档位在活跃流式输出期间恢复液态航点动态呼应（每 3.4s 步进，纯 GPU transform/opacity）；
-  // 均衡节能 / 精简 / 关闭 / 后台不可见或离开 streaming 阶段时立即归零并释放定时器（BUG 0105）。
-  React.useEffect(() => {
-    if (!allowStreamingDrift || phase !== 'streaming') {
-      setDriftStep(0);
-      return undefined;
-    }
-    const timer = window.setInterval(() => {
-      setDriftStep((step) => (step + 1) % STREAMING_WAYPOINTS_PRIMARY.length);
-    }, AMBIENT_STREAM_STEP_MS);
-    return () => {
-      window.clearInterval(timer);
-    };
-  }, [allowStreamingDrift, phase]);
-
-  const activeDriftStep = allowStreamingDrift && phase === 'streaming' ? driftStep : 0;
+  // 标准动效 + 原生高刷 + 窗口可见时：
+  // - 中层常驻工作台轻澜（16s / 21s 互质波浪持续柔和流淌）；
+  // - 内层在对话启动/流式输出期无缝叠加 11s / 15s 大跨度交错涌浪（对齐 0061 原型）；
+  // - 均衡节能 / 减弱 / 关闭 / 窗口不可见时全部停帧零消耗。
+  const isAmbientWaveActive = allowStreamingDrift;
+  const isDrifting = allowStreamingDrift && (phase === 'starting' || phase === 'streaming');
 
   const primaryMotion = React.useMemo(
-    () =>
-      createAmbientOrbMotion(phase, effectiveMotionMode, 'primary', activeDriftStep, hasActiveSession),
-    [phase, effectiveMotionMode, activeDriftStep, hasActiveSession],
+    () => createAmbientOrbMotion(phase, effectiveMotionMode, 'primary', 0, hasActiveSession),
+    [phase, effectiveMotionMode, hasActiveSession],
   );
   const secondaryMotion = React.useMemo(
-    () =>
-      createAmbientOrbMotion(
-        phase,
-        effectiveMotionMode,
-        'secondary',
-        activeDriftStep,
-        hasActiveSession,
-      ),
-    [phase, effectiveMotionMode, activeDriftStep, hasActiveSession],
+    () => createAmbientOrbMotion(phase, effectiveMotionMode, 'secondary', 0, hasActiveSession),
+    [phase, effectiveMotionMode, hasActiveSession],
   );
 
   const primaryStyle = React.useMemo(
@@ -396,24 +376,54 @@ export const WorkbenchAmbientCanvas: React.FC<WorkbenchAmbientCanvasProps> = ({ 
       data-slot="workbench-ambient-canvas"
       data-ambient-phase={phase}
       data-ambient-motion={effectiveMotionMode}
+      data-ambient-wave={isAmbientWaveActive ? 'true' : 'false'}
+      data-ambient-drifting={isDrifting ? 'true' : 'false'}
       className={cn(
         'pointer-events-none fixed inset-0 z-0 overflow-hidden select-none',
         className,
       )}
     >
-      {/* 主光斑：纯 CSS compositor 过渡，仅在阶段切换时执行一次有限平滑位移，idle/稳态零帧零显存常驻 */}
+      {/* 主光斑：外层四态丝绒锚点 × 中层 16s 常驻轻澜 × 内层 11s 流式增益涌浪 */}
       <div
-        data-slot="workbench-ambient-orb-primary"
-        className="verdor-ambient-orb-primary pointer-events-none absolute -top-[22%] left-[6%] h-[78%] w-[88%]"
+        className="verdor-ambient-orb-anchor-primary pointer-events-none absolute -top-[22%] left-[6%] h-[78%] w-[88%]"
         style={primaryStyle}
-      />
+      >
+        <div
+          className={cn(
+            'pointer-events-none size-full',
+            isAmbientWaveActive && 'verdor-ambient-orb-primary-ambient',
+          )}
+        >
+          <div
+            data-slot="workbench-ambient-orb-primary"
+            className={cn(
+              'verdor-ambient-orb-primary pointer-events-none size-full',
+              isDrifting && 'verdor-ambient-orb-primary-drifting',
+            )}
+          />
+        </div>
+      </div>
 
-      {/* 副呼应光斑：与主光斑形成对角呼应，贯穿双侧悬浮面板四周 10px 边距 */}
+      {/* 副呼应光斑：外层对角锚点 × 中层 21s 常驻轻澜 × 内层 15s 流式增益涌浪 */}
       <div
-        data-slot="workbench-ambient-orb-secondary"
-        className="verdor-ambient-orb-secondary pointer-events-none absolute -right-[4%] -bottom-[24%] h-[68%] w-[72%]"
+        className="verdor-ambient-orb-anchor-secondary pointer-events-none absolute -right-[4%] -bottom-[24%] h-[68%] w-[72%]"
         style={secondaryStyle}
-      />
+      >
+        <div
+          className={cn(
+            'pointer-events-none size-full',
+            isAmbientWaveActive && 'verdor-ambient-orb-secondary-ambient',
+          )}
+        >
+          <div
+            data-slot="workbench-ambient-orb-secondary"
+            className={cn(
+              'verdor-ambient-orb-secondary pointer-events-none size-full',
+              isDrifting && 'verdor-ambient-orb-secondary-drifting',
+            )}
+          />
+        </div>
+      </div>
     </div>
   );
 };

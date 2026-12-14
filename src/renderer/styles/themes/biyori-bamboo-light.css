@@ -63,17 +63,17 @@ html[data-theme="light"],
   --label-plugin: var(--primary);
   --label-plugin-indigo: var(--verdor-lapis);
 
-  /* 全局统一环境画布与对话动态光晕（日和竹影 · 极轻清竹亮绿，对齐 DESIGN.md §16） */
+  /* 全局统一环境画布与对话动态光晕（日和竹影 · 极轻清竹亮绿，对齐 0061 原型与 DESIGN.md §16） */
   --verdor-ambient-orb-primary: radial-gradient(
     ellipse 68% 58% at 50% 42%,
-    rgba(72, 184, 138, 0.095) 0%,
-    rgba(98, 201, 158, 0.042) 45%,
+    rgba(72, 184, 138, 0.105) 0%,
+    rgba(98, 201, 158, 0.044) 45%,
     rgba(250, 249, 245, 0) 75%
   );
   --verdor-ambient-orb-secondary: radial-gradient(
     ellipse 60% 56% at 50% 50%,
-    rgba(98, 201, 158, 0.078) 0%,
-    rgba(72, 184, 138, 0.028) 48%,
+    rgba(98, 201, 158, 0.082) 0%,
+    rgba(72, 184, 138, 0.03) 48%,
     rgba(250, 249, 245, 0) 76%
   );
   --verdor-ambient-composer: radial-gradient(

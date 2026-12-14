@@ -63,17 +63,17 @@ html[data-theme="dark"],
   --label-plugin: #6dc09b;
   --label-plugin-indigo: #8fb5ee;
 
-  /* 全局统一环境画布与对话动态光晕（墨竹夜露 · 副色青金石冷蓝，严禁绿色底光，对齐 DESIGN.md §16） */
+  /* 全局统一环境画布与对话动态光晕（墨竹夜露 · 副色青金石冷蓝，严禁绿色底光，对齐 0061 原型与 DESIGN.md §16） */
   --verdor-ambient-orb-primary: radial-gradient(
     ellipse 68% 58% at 50% 42%,
-    rgba(91, 132, 196, 0.165) 0%,
-    rgba(53, 83, 138, 0.075) 45%,
+    rgba(91, 132, 196, 0.175) 0%,
+    rgba(53, 83, 138, 0.08) 45%,
     rgba(20, 21, 24, 0) 75%
   );
   --verdor-ambient-orb-secondary: radial-gradient(
     ellipse 60% 56% at 50% 50%,
-    rgba(53, 83, 138, 0.125) 0%,
-    rgba(91, 132, 196, 0.045) 48%,
+    rgba(53, 83, 138, 0.135) 0%,
+    rgba(91, 132, 196, 0.05) 48%,
     rgba(20, 21, 24, 0) 76%
   );
   --verdor-ambient-composer: radial-gradient(

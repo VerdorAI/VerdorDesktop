@@ -117,14 +117,14 @@ export const LaunchSplash: React.FC<LaunchSplashProps> = ({
             <>
               <m.span
                 aria-hidden="true"
-                className="pointer-events-none absolute -inset-2.5 rounded-2xl border border-primary/20"
+                className="pointer-events-none absolute -inset-2.5 rounded-2xl border border-primary/20 dark:border-lapis/28"
                 initial={{ scale: 0.94, opacity: 0.25 }}
                 animate={{ scale: [0.94, 1.08, 1.16], opacity: [0.25, 0.85, 0] }}
                 transition={{ duration: 2.4, repeat: Infinity, ease: 'easeInOut' }}
               />
               <m.span
                 aria-hidden="true"
-                className="pointer-events-none absolute -inset-5 rounded-2xl border border-primary/10"
+                className="pointer-events-none absolute -inset-5 rounded-2xl border border-primary/10 dark:border-lapis/14"
                 initial={{ scale: 0.95, opacity: 0.15 }}
                 animate={{ scale: [0.95, 1.09, 1.18], opacity: [0.15, 0.6, 0] }}
                 transition={{ duration: 2.4, delay: 0.38, repeat: Infinity, ease: 'easeInOut' }}
@@ -133,7 +133,7 @@ export const LaunchSplash: React.FC<LaunchSplashProps> = ({
           ) : (
             <span
               aria-hidden="true"
-              className="pointer-events-none absolute -inset-2.5 rounded-2xl border border-primary/15"
+              className="pointer-events-none absolute -inset-2.5 rounded-2xl border border-primary/15 dark:border-lapis/20"
             />
           )}
 
