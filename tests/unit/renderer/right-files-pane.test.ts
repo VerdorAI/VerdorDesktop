@@ -128,7 +128,7 @@ describe('Right Files workspace contracts', () => {
 
   it('Git 通知刷新状态并仅清除此仓库的差异缓存', async () => {
     const otherRoot = '/fixture/other';
-    const latest = { isGitRepo: true, branch: 'after-change', headCommit: 'def', dirty: true, ahead: 0, behind: 0, changes: [] };
+    const latest = { isGitRepo: true, branch: 'after-change', headCommit: 'def', dirty: true, ahead: 0, behind: 0, changes: [], unpushedCommits: [] };
     const getGitStatus = vi.fn(async () => latest);
     client({
       getGitStatus, listWorktrees: async () => [],
@@ -154,7 +154,7 @@ describe('Right Files workspace contracts', () => {
       watchedCount: 1, truncated: false, workspaceRoot,
     }));
     const getGitStatus = vi.fn(async () => ({
-      isGitRepo: true, branch: 'main', headCommit: 'abc', dirty: false, ahead: 0, behind: 0, changes: [],
+      isGitRepo: true, branch: 'main', headCommit: 'abc', dirty: false, ahead: 0, behind: 0, changes: [], unpushedCommits: [],
     }));
     client({ watchWorkspaceDirs, getGitStatus, listWorktrees: async () => [] });
 
@@ -178,8 +178,8 @@ describe('Right Files workspace contracts', () => {
 
   it('SWR 静默刷新保留旧快照不闪 loadingGit，合并高频 Git 失效事件，且绑定工作区自动注册监听', async () => {
     vi.useFakeTimers();
-    const initial = { isGitRepo: true, branch: 'main', headCommit: 'aaa', dirty: false, ahead: 0, behind: 0, changes: [] };
-    const updated = { isGitRepo: true, branch: 'main', headCommit: 'bbb', dirty: true, ahead: 1, behind: 0, changes: [] };
+    const initial = { isGitRepo: true, branch: 'main', headCommit: 'aaa', dirty: false, ahead: 0, behind: 0, changes: [], unpushedCommits: [] };
+    const updated = { isGitRepo: true, branch: 'main', headCommit: 'bbb', dirty: true, ahead: 1, behind: 0, changes: [], unpushedCommits: [] };
     let resolveSecond!: (v: typeof updated) => void;
     const getGitStatus = vi.fn()
       .mockResolvedValueOnce(initial)

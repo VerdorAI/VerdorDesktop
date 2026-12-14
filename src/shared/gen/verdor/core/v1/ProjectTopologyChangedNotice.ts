@@ -9,6 +9,7 @@ export interface ProjectTopologyChangedNotice {
   'activeTargetPath'?: (string);
   'activeWorktreeBranch'?: (string);
   'layoutMode'?: (string);
+  'isWorktree'?: (boolean);
 }
 
 export interface ProjectTopologyChangedNotice__Output {
@@ -19,4 +20,5 @@ export interface ProjectTopologyChangedNotice__Output {
   'activeTargetPath': (string);
   'activeWorktreeBranch': (string);
   'layoutMode': (string);
+  'isWorktree': (boolean);
 }

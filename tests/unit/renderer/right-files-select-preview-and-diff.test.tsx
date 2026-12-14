@@ -558,6 +558,7 @@ describe('RightFilesPane · 双通路预览路由、hasDiff 兜底与搜索扁�
           dirty: true,
           ahead: 0,
           behind: 0,
+          unpushedCommits: [],
           changes: [{
             path: 'staged-only.ts', oldPath: '', status: 'A.', staged: true,
             additions: 0, deletions: 0, hasStats: false, isBinary: false,
@@ -593,6 +594,7 @@ describe('RightFilesPane · 双通路预览路由、hasDiff 兜底与搜索扁�
           dirty: true,
           ahead: 0,
           behind: 0,
+          unpushedCommits: [],
           changes: [{
             path: 'docs/guide.md', oldPath: '', status: '.M', staged: false,
             additions: 0, deletions: 0, hasStats: false, isBinary: false,

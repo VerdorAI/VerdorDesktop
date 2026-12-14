@@ -43,17 +43,6 @@ const STATUS_BADGE_MAP: Record<string, { label: string; toneClass: string }> = {
   '??': { label: '未跟踪', toneClass: 'text-muted-foreground' }, // 未跟踪文件
 };
 
-// 启发式判断工具调用输出是否包含 Unified Diff 格式片段
-function looksLikeUnifiedDiff(text: string): boolean {
-  if (!text) return false;
-  return (
-    text.includes('@@ ') ||
-    text.includes('\n+++ ') ||
-    text.includes('\n--- ') ||
-    text.startsWith('diff --git ')
-  );
-}
-
 // ==============================
 // 导出组件实现
 // ==============================
@@ -80,70 +69,20 @@ export const GitChangesTab: React.FC<GitChangesTabProps> = ({ className }) => {
   const lastError = useWorkspaceStore((s) => s.lastError);
 
   const session = useSessionStore((s) => s.view.session);
-  const timelineItems = useSessionStore((s) => s.view.items);
 
   const targetRoot = session?.effectiveCwd || session?.workspaceRoot || workspaceRoot;
 
-  // 按相对路径或后缀映射汇聚会话编辑工具的增删行统计与 Unified Diff 补丁
-  const sessionEditMap = React.useMemo(() => {
-    const map = new Map<string, { added: number; removed: number; patch?: string }>();
-    for (const item of timelineItems) {
-      if (item.kind !== 'tool_call') continue;
-      const filePath = item.activity.filePath;
-      if (!filePath) continue;
-      const stats = item.diffStats ?? item.activity.diffStats;
-      const prev = map.get(filePath);
-      const nextPatch = looksLikeUnifiedDiff(item.output) ? item.output : prev?.patch;
-      map.set(filePath, {
-        added: (prev?.added ?? 0) + (stats?.added ?? 0),
-        removed: (prev?.removed ?? 0) + (stats?.removed ?? 0),
-        patch: nextPatch,
-      });
-    }
-    return map;
-  }, [timelineItems]);
-
+  // BUG 0114：变更文件列表 100% 采信 Daemon 权威 gitStatus.changes，绝不从聊天时间线伪造已还原或不存在的 status='M' 条目。
   const files = React.useMemo<EnrichedChangedFile[]>(() => {
-    const list: EnrichedChangedFile[] = [];
-    const seen = new Set<string>();
-
-    for (const change of gitStatus?.changes ?? []) {
-      const matchedEdit =
-        sessionEditMap.get(change.path) ??
-        Array.from(sessionEditMap.entries()).find(
-          ([k]) => k.endsWith(`/${change.path}`) || change.path.endsWith(`/${k}`),
-        )?.[1];
-      seen.add(change.path);
-      list.push({
-        path: change.path,
-        status: change.status || 'M',
-        staged: change.staged,
-        oldPath: change.oldPath || undefined,
-        added: matchedEdit?.added,
-        removed: matchedEdit?.removed,
-        diffPatch: matchedEdit?.patch,
-      });
-    }
-
-    // 在 gitStatus 尚未触发增量刷新前，补充呈现当前会话刚写入的文件变更
-    for (const [editPath, info] of sessionEditMap.entries()) {
-      const alreadyPresent = Array.from(seen).some(
-        (p) => p === editPath || p.endsWith(`/${editPath}`) || editPath.endsWith(`/${p}`),
-      );
-      if (!alreadyPresent) {
-        list.push({
-          path: editPath,
-          status: 'M',
-          staged: false,
-          added: info.added,
-          removed: info.removed,
-          diffPatch: info.patch,
-        });
-      }
-    }
-
-    return list;
-  }, [gitStatus?.changes, sessionEditMap]);
+    return (gitStatus?.changes ?? []).map((change) => ({
+      path: change.path,
+      status: change.status || 'M',
+      staged: change.staged,
+      oldPath: change.oldPath || undefined,
+      added: change.additions > 0 ? change.additions : undefined,
+      removed: change.deletions > 0 ? change.deletions : undefined,
+    }));
+  }, [gitStatus?.changes]);
 
   const activeFile = React.useMemo(() => {
     if (files.length === 0) return null;

@@ -243,6 +243,7 @@ describe('Markdown WYSIWYG editing, conflict diff, readonly gutter & cross-pane 
           dirty: true,
           ahead: 0,
           behind: 0,
+          unpushedCommits: [],
           changes: [
             {
               path: 'src/app.ts',

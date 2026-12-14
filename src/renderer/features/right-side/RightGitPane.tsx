@@ -183,69 +183,29 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
   const [message, setMessage] = React.useState('');
   const [amend, setAmend] = React.useState(false);
   const [feedback, setFeedback] = React.useState<{ text: string; undo?: () => void } | null>(null);
-  const [localCommits, setLocalCommits] = React.useState<
-    readonly {
-      readonly hash: string;
-      readonly summary: string;
-      readonly branch: string;
-      readonly filesChanged?: number;
-      readonly insertions?: number;
-      readonly deletions?: number;
-    }[]
-  >([]);
   const drag = useGitDrag(root);
   const isOverlaySheet = pane.sheetOpen && !inlineDetail;
   const sheetOpen = (isOverlaySheet || inlineDetail) && subView === 'changes';
 
   const deferredTimeline = React.useDeferredValue(timeline);
-  const unpushedCommits = React.useMemo(() => {
+  // BUG 0114：未推送提交 100% 消费 Daemon 权威 GetGitStatusResponse.unpushedCommits，不再扫聊天时间线伪造提交列表。
+  const unpushedCommits = React.useMemo<
+    readonly {
+      readonly hash: string;
+      readonly summary: string;
+      readonly filesChanged?: number;
+      readonly insertions?: number;
+      readonly deletions?: number;
+    }[]
+  >(() => {
     const aheadCount = gitStatus?.ahead ?? 0;
     if (!gitStatus?.isGitRepo || aheadCount <= 0) return [];
-    const currentBranch = (gitStatus.branch || '').trim();
-    const repoName = getFileBasename(root);
-    const seen = new Set<string>();
-    const list: {
-      hash: string;
-      summary: string;
-      filesChanged?: number;
-      insertions?: number;
-      deletions?: number;
-    }[] = [];
-
-    for (const item of localCommits) {
-      if (currentBranch && item.branch && item.branch !== currentBranch) continue;
-      const short = item.hash.slice(0, 7);
-      if (seen.has(short)) continue;
-      seen.add(short);
-      list.push({
-        hash: short,
-        summary: item.summary,
-        filesChanged: item.filesChanged,
-        insertions: item.insertions,
-        deletions: item.deletions,
-      });
-    }
-
-    for (let i = deferredTimeline.length - 1; i >= 0; i--) {
-      const node = deferredTimeline[i];
-      if (node.kind !== 'tool_call' || node.gitEvent?.kind !== 'git_commit') continue;
-      const commit = node.gitEvent.commit;
-      if (currentBranch && commit.branch && commit.branch !== currentBranch) continue;
-      if (repoName && commit.repo && commit.repo !== repoName) continue;
-      const short = (commit.shortHash || commit.hash).slice(0, 7);
-      if (!short || seen.has(short)) continue;
-      seen.add(short);
-      list.push({
-        hash: short,
-        summary: commit.summary,
-        filesChanged: commit.filesChanged,
-        insertions: commit.insertions,
-        deletions: commit.deletions,
-      });
-    }
-
-    return list.slice(0, aheadCount);
-  }, [deferredTimeline, gitStatus?.ahead, gitStatus?.branch, gitStatus?.isGitRepo, localCommits, root]);
+    const serverCommits = gitStatus.unpushedCommits ?? [];
+    return serverCommits.slice(0, aheadCount).map((item) => ({
+      hash: (item.shortHash || item.hash || '').slice(0, 7),
+      summary: item.summary || '',
+    }));
+  }, [gitStatus?.ahead, gitStatus?.isGitRepo, gitStatus?.unpushedCommits]);
   const rootComments = React.useMemo(
     () => reviewQueue.filter((item) => !item.workspaceRoot || item.workspaceRoot === root),
     [reviewQueue, root],
@@ -277,9 +237,8 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
 
   const visible = React.useMemo(() => orderedGitFiles(allFiles, filter), [allFiles, filter]);
   const currentPath = pane.selectedItemPath && workspaceRelativePath(root, pane.selectedItemPath);
-  const hasExact = allFiles.some((file) => file.path === currentPath);
-  const crossLinked = sheetOpen && currentPath && !hasExact && gitStatus?.isGitRepo;
-  const files = React.useMemo(() => crossLinked ? [...visible, { path: currentPath, status: 'M', staged: moveTo?.comment?.staged ?? false }] : visible, [crossLinked, currentPath, visible, moveTo?.comment?.staged]);
+  // BUG 0114：严禁为不在 gitStatus.changes 内的路径伪造 status='M' 幻觉条目，变更清单 100% 以 Daemon 权威为准。
+  const files = visible;
   const activeId = files.some((file) => gitFileId(file) === active) ? active : files[0] ? gitFileId(files[0]) : null;
   const stagedCount = allFiles.filter((file) => file.staged).length;
 
@@ -560,20 +519,8 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
 
   const submit = () => {
     if (!message.trim() || (!stagedCount && !amend)) return;
-    const summaryLine = message.trim().split('\n')[0] || message.trim();
-    const committedFiles = stagedCount;
-    const currentBranch = gitStatus?.branch || '';
     void run(async () => {
       const result = await ws().commitChanges(root, message, amend);
-      setLocalCommits((prev) => [
-        {
-          hash: result.commitHash,
-          summary: summaryLine,
-          branch: currentBranch,
-          filesChanged: committedFiles > 0 ? committedFiles : undefined,
-        },
-        ...prev.filter((item) => item.hash !== result.commitHash),
-      ]);
       setMessage(''); setAmend(false); setCommitOpen(false);
       ui().pushToast(`已提交 ${result.commitHash.slice(0, 8)}`);
     });

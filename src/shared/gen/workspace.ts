@@ -27,6 +27,7 @@ export interface ProtoGrpcType {
         GetGitStatusRequest: MessageTypeDefinition
         GetGitStatusResponse: MessageTypeDefinition
         GitFileChange: MessageTypeDefinition
+        GitUnpushedCommit: MessageTypeDefinition
         HarnessAuthMethod: MessageTypeDefinition
         HarnessAuthStage: EnumTypeDefinition
         HarnessAuthState: EnumTypeDefinition

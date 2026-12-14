@@ -826,16 +826,13 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
     return last === '.' || last === '..';
   };
 
+  // BUG 0114：移除硬编码 11 个无扩展名文件白名单猜测，凡无显式扩展名且不带行号的路径一律交由 Daemon 目录查询权威判定。
   const isAmbiguousExtensionlessFileCandidate = (rawPath: string, relativePath: string): boolean => {
     if (/(?::\d+|#L\d+)/i.test(rawPath)) return false;
     const baseName = relativePath.split('/').pop() ?? '';
     if (!baseName) return false;
     const hasExtension = /\.[A-Za-z0-9_-]{1,16}$/.test(baseName) && !baseName.startsWith('.');
-    if (hasExtension) return false;
-    return !new Set([
-      'makefile', 'dockerfile', 'readme', 'license', 'changelog',
-      'gemfile', 'procfile', 'rakefile', 'justfile', 'vagrantfile', 'brewfile',
-    ]).has(baseName.toLowerCase());
+    return !hasExtension;
   };
 
   const resolveRightSideTarget = (
@@ -2765,14 +2762,17 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
               }
             }
             if (!result) {
-              const session = useSessionStore.getState().view;
-              const sessionRoot = session.session?.effectiveCwd || session.session?.workspaceRoot;
-              const edits = !sessionRoot || sessionRoot === root ? buildSessionEditMap(session.items) : new Map();
-              const edit = edits.get(path) ?? edits.get(`${root}/${path}`);
-              const unifiedDiff: string = edit?.patch ?? '';
+              // BUG 0114：严禁从聊天时间线工具输出启发式伪造 Unified Diff；旧版 Daemon 不支持 GetFileDiff 时诚实返回空差异。
               result = {
-                filePath: path, oldPath, staged, unifiedDiff, additions: edit?.added ?? 0, deletions: edit?.removed ?? 0,
-                hunkCount: unifiedDiff.match(/^@@ /gm)?.length ?? 0, isBinary: false, truncated: false,
+                filePath: path,
+                oldPath,
+                staged,
+                unifiedDiff: '',
+                additions: 0,
+                deletions: 0,
+                hunkCount: 0,
+                isBinary: false,
+                truncated: false,
                 source: 'session_fallback',
               };
             }

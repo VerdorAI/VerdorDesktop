@@ -280,7 +280,7 @@ describe('project.store: 项目库 CRUD、拓扑同步、多挂载切换与降�
       mountAlias: 'VerdorDaemon',
       activeTargetPath: '/work/VerdorDaemon-wt-hot',
       activeWorktreeBranch: 'feat/hot-switch',
-      layoutMode: 'single',
+      layoutMode: 'single', isWorktree: false,
     });
 
     expect(getProject).toHaveBeenCalledWith('proj-1');
@@ -508,7 +508,7 @@ describe('project.store: 项目库 CRUD、拓扑同步、多挂载切换与降�
         mountAlias: 'WebRepo',
         activeTargetPath: '/srv/WebRepo',
         activeWorktreeBranch: 'main',
-        layoutMode: 'single',
+        layoutMode: 'single', isWorktree: false,
       },
     });
   });

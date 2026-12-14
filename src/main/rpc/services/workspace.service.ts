@@ -146,6 +146,7 @@ export class WorkspaceRpcService {
               ahead: 0,
               behind: 0,
               changes: [],
+              unpushedCommits: [],
             },
           );
         },

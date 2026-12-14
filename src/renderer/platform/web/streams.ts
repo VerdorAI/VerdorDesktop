@@ -1918,6 +1918,7 @@ export function normalizeNoticeFrame(
             topo.activeWorktreeBranch ?? topo.active_worktree_branch ?? '',
           ),
           layoutMode: String(topo.layoutMode ?? topo.layout_mode ?? ''),
+          isWorktree: Boolean(topo.isWorktree ?? topo.is_worktree),
         };
       } else if (camelKey === 'sessionChanged') {
         const changed = val as Record<string, unknown>;

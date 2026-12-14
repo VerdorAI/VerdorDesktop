@@ -44,7 +44,7 @@ const change = (path: string, status: string, staged = false) => ({
   stagedIsBinary: false,
 });
 const gitStatus = (changes: GetGitStatusResponse__Output['changes'] = []): GetGitStatusResponse__Output => ({
-  isGitRepo: true, branch: 'topic', ahead: 2, behind: 1, headCommit: 'abc456', dirty: changes.length > 0, changes,
+  isGitRepo: true, branch: 'topic', ahead: 2, behind: 1, headCommit: 'abc456', dirty: changes.length > 0, changes, unpushedCommits: [],
 });
 const ws = useWorkspaceStore.getState;
 const client = (methods: Partial<VerdorClient>) => setVerdorClientForTests(methods as VerdorClient);
@@ -88,7 +88,8 @@ describe('Right Git workspace contracts', () => {
     await expect(ws().loadFileDiff(root, path, false)).rejects.toThrow('CONNECTION_LOST');
     expect(ws().gitCapabilities.supportsFileDiffRpc).toBeNull();
     const diff = await ws().loadFileDiff(root, path, false);
-    expect(diff).toMatchObject({ unifiedDiff: patch, source: 'session_fallback', additions: 2, hunkCount: 1 });
+    // BUG 0114：旧版 Daemon 不支持 GetFileDiff 时诚实返回空 diff，严禁从时间线伪造补丁。
+    expect(diff).toMatchObject({ unifiedDiff: '', source: 'session_fallback', additions: 0, hunkCount: 0 });
     expect(ws().gitCapabilities.supportsFileDiffRpc).toBe(false);
     expect((await ws().loadFileDiff(root, 'different.ts', false)).unifiedDiff).toBe('');
     expect(getFileDiff).toHaveBeenCalledTimes(2);

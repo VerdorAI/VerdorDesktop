@@ -271,6 +271,20 @@ function requireProjectBridge(markUnsupported: () => void): DesktopProjectBridge
   return bridge;
 }
 
+function safeParseRevision(raw: string | number | undefined | null): bigint | null {
+  if (typeof raw === 'number') {
+    return Number.isSafeInteger(raw) && raw >= 0 ? BigInt(raw) : null;
+  }
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!/^\d+$/.test(trimmed)) return null;
+  try {
+    return BigInt(trimmed);
+  } catch {
+    return null;
+  }
+}
+
 // 将最新的虚拟项目挂载列表原位同步到 sessionStore 当前视图及摘要列表，保证 UI 零延迟响应。
 function syncProjectSummaryToSessionStore(project: ProjectSummary__Output): void {
   const activeMounts = (project.mounts ?? []).filter((m) => m.status !== 'detached');
@@ -517,8 +531,10 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
         markNodeSupported(nodeKey);
         set((prev) => {
           const existing = prev.registeredRepos.find((item) => item.repoId === repo.repoId);
-          // 生成通知可能早于登记响应，不用旧的空描述覆盖已刷新的项目。
-          if (existing?.revision && repo.revision && BigInt(existing.revision) > BigInt(repo.revision)) {
+          // 生成通知可能早于登记响应，不用旧的空描述覆盖已刷新的项目（BUG 0114：安全解析防非法 revision 抛 SyntaxError）。
+          const existingRev = safeParseRevision(existing?.revision);
+          const incomingRev = safeParseRevision(repo.revision);
+          if (existingRev !== null && incomingRev !== null && existingRev > incomingRev) {
             return prev;
           }
           return {
@@ -845,9 +861,11 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
         return;
       }
 
-      // 先做轻量乐观刷新，随后通过 GetProject 获取权威拓扑。
+      // BUG 0114：不再在拉取权威 GetProject 前跨 Store 乐观篡改 session.store 或以字符串不等猜测 isWorktree；
+      // 仅对本 Store 缓存应用来自 Daemon 通知的权威字段，并立即聚合拉取 GetProject 收敛完整拓扑。
       const cached = get().projectsById[projectId];
       if (cached && mountId) {
+        const noticeIsWorktree = (notice as { isWorktree?: boolean }).isWorktree;
         const patchedMounts = cached.mounts.map((mount) => {
           if (mount.mountId !== mountId) return mount;
           if (action === 'detach') {
@@ -861,11 +879,7 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
               ...mount,
               activeTargetPath: activeTargetPath || mount.activeTargetPath,
               activeWorktreeBranch: activeWorktreeBranch ?? mount.activeWorktreeBranch,
-              isWorktree: Boolean(
-                activeTargetPath &&
-                  mount.originRootPath &&
-                  activeTargetPath !== mount.originRootPath,
-              ),
+              isWorktree: typeof noticeIsWorktree === 'boolean' ? noticeIsWorktree : mount.isWorktree,
               status: 'active',
             };
           }
@@ -879,7 +893,6 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
         set((prev) => ({
           projectsById: { ...prev.projectsById, [projectId]: patchedProject },
         }));
-        syncProjectSummaryToSessionStore(patchedProject);
       }
 
       // 同批新增挂载共享一次权威刷新，不把刷新前取到的旧摘要再写回。
