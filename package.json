@@ -1,14 +1,14 @@
 {
   "name": "verdor-desktop",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "private": true,
   "main": "dist/main/index.cjs",
   "description": "Verdor (幽篁) Electron desktop shell communicating with VerdorDaemon over verdor.core.v1 gRPC",
   "author": "VerdorAI <release@verdor.dev>",
   "homepage": "https://verdor.dev",
   "verdor": {
-    "daemonVersion": "0.2.2-rc.8",
-    "minRequiredDaemonVersion": "0.2.2-rc.8",
+    "daemonVersion": "0.2.2",
+    "minRequiredDaemonVersion": "0.2.2",
     "minCoreProtocol": 1
   },
   "scripts": {
