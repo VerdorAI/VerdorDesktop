@@ -81,7 +81,7 @@ describe('spec/0020 幽篁丝绒弹簧体系与三幕入场编排', () => {
       delay?: number;
     };
     expect(fullWithDelay.type).toBe('spring');
-    expect(fullWithDelay.stiffness).toBe(175);
+    expect(fullWithDelay.stiffness).toBe(245);
     expect(fullWithDelay.delay).toBe(0.26);
 
     const reduced = resolveVelvetTransition('reduced', SPRING_VELVET_PANEL, { delaySec: 0.26 }) as {

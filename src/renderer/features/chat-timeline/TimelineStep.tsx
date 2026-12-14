@@ -35,6 +35,9 @@ import {
   clearInlineMotionFilter,
   clampTransientBlurPx,
   EASE_OUT_EXPO,
+  TIMELINE_ENTER_BLUR_PX,
+  TIMELINE_ENTER_DURATION_MS,
+  TIMELINE_ENTER_Y_PX,
   createTransientBlurPreset,
 } from '@/lib/motion';
 import { cn } from '@/lib/utils';
@@ -175,9 +178,9 @@ export function useTimelineEnterMotion(enterDelayMs: number | null): TimelineEnt
   const preset = React.useMemo(
     () =>
       createTransientBlurPreset(resolvedMotionMode, {
-        radiusPx: 2.5,
-        yPx: 6,
-        durationMs: 240,
+        radiusPx: TIMELINE_ENTER_BLUR_PX,
+        yPx: TIMELINE_ENTER_Y_PX,
+        durationMs: TIMELINE_ENTER_DURATION_MS,
         delayMs: clampedDelay,
         isWindowVisible,
       }),

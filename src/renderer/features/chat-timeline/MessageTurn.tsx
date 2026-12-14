@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { AnimatePresence, m } from 'motion/react';
 import {
   AlertCircle,
   Check,
@@ -43,8 +44,14 @@ import {
   type ParsedAskQuestionReply,
   type ParsedAskUserQuestion,
 } from '@/features/approval/index';
+import {
+  SPRING_VELVET_CARD,
+  clearInlineMotionFilter,
+  createTimelineSuctionCollapsePreset,
+  resolveEffectiveMotionMode,
+} from '@/lib/motion';
 import { cn } from '@/lib/utils';
-import type { ChatStageStyle } from '@/stores/ui.store';
+import { useUiStore, type ChatStageStyle } from '@/stores/ui.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 import { VerdorMarkdown } from '@/components/markdown';
 import { ActivityTimeline, type ActivityTimelineNode } from './ActivityTimeline';
@@ -219,7 +226,15 @@ export const MessageTurn = React.memo(function MessageTurn({
   );
   const position = useTimelinePosition();
   const articleRef = React.useRef<HTMLElement>(null);
-  useTimelineMotionBudget(articleRef, turn, isActiveTurn && !isHydrated, animatedStepIds);
+  const localAnimatedStepIdsRef = React.useRef<Set<string>>(new Set());
+  const effectiveAnimatedStepIds = animatedStepIds ?? localAnimatedStepIdsRef.current;
+  const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
+  const isWindowVisible = useUiStore((s) => s.isWindowVisible);
+  const segmentCollapsePreset = React.useMemo(
+    () => createTimelineSuctionCollapsePreset(resolvedMotionMode, isWindowVisible),
+    [resolvedMotionMode, isWindowVisible],
+  );
+  useTimelineMotionBudget(articleRef, turn, isActiveTurn && !isHydrated, effectiveAnimatedStepIds);
 
   const turnAskQuestions = React.useMemo<readonly ParsedAskUserQuestion[]>(() => {
     const list: ParsedAskUserQuestion[] = [];
@@ -669,6 +684,9 @@ export const MessageTurn = React.memo(function MessageTurn({
               offset={offset}
               windowed={activity.count > VIRTUALIZATION_ITEM_THRESHOLD}
               controlled={segSlice.hidden > 0}
+              isHydrated={isHydrated}
+              animatedStepIds={effectiveAnimatedStepIds}
+              suctionFold={mode === 'recent' || mode === 'collapsed'}
               details={state.details}
               collapsedGroups={state.collapsedGroups}
               isTurnActive={isActiveTurn && idx === segments.length - 1}
@@ -740,9 +758,7 @@ export const MessageTurn = React.memo(function MessageTurn({
                 >
                   <span className="flex min-w-0 flex-wrap items-center gap-1.5">
                     <span className="truncate font-medium text-foreground/85">{primaryTitle}</span>
-                    <span className="inline-flex h-[18px] shrink-0 items-center rounded-full border border-border/80 bg-muted/65 px-1.5 font-mono text-[10px] leading-none text-muted-foreground tabular">
-                      {countPill}
-                    </span>
+                    <TimelineFoldCountPill hiddenCount={segSlice.hidden} label={countPill} />
                     {segSlice.running ? (
                       <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-primary/10 px-1.5 py-0.5 text-[10.5px] font-medium text-primary">
                         <span aria-hidden="true" className="size-1.5 rounded-full bg-primary dot-running" />
@@ -780,9 +796,7 @@ export const MessageTurn = React.memo(function MessageTurn({
                     strokeWidth={1.75}
                   />
                   <span className="truncate font-medium text-foreground/85">{primaryTitle}</span>
-                  <span className="inline-flex h-[18px] shrink-0 items-center rounded-full border border-border/80 bg-muted/65 px-1.5 font-mono text-[10px] leading-none text-muted-foreground tabular">
-                    {countPill}
-                  </span>
+                  <TimelineFoldCountPill hiddenCount={segSlice.hidden} label={countPill} />
                   {segSlice.running ? (
                     <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-primary/10 px-1.5 py-0.5 text-[10.5px] font-medium text-primary">
                       <span aria-hidden="true" className="size-1.5 rounded-full bg-primary dot-running" />
@@ -802,6 +816,34 @@ export const MessageTurn = React.memo(function MessageTurn({
             )
           ) : null;
 
+          const animatedTimeline =
+            mode === 'collapsed' ? (
+              <AnimatePresence initial={false}>
+                {timeline ? (
+                  <m.div
+                    key={`seg-body-${seg.id}`}
+                    data-slot="timeline-suction-segment-body"
+                    initial={segmentCollapsePreset.initial}
+                    animate={segmentCollapsePreset.animate}
+                    exit={segmentCollapsePreset.exit}
+                    transition={segmentCollapsePreset.transition}
+                    style={segmentCollapsePreset.style}
+                    onAnimationComplete={(def) => {
+                      void def;
+                      const host = articleRef.current?.querySelector<HTMLElement>(
+                        `[data-segment-id="${seg.id}"] [data-slot="timeline-suction-segment-body"]`,
+                      );
+                      clearInlineMotionFilter(host ?? null);
+                    }}
+                  >
+                    {timeline}
+                  </m.div>
+                ) : null}
+              </AnimatePresence>
+            ) : (
+              timeline
+            );
+
           const body = (
             <div
               data-slot="activity-segment"
@@ -809,7 +851,7 @@ export const MessageTurn = React.memo(function MessageTurn({
               className={cn('flex flex-col', !isQuiet && showToggle && timeline && 'gap-1.5')}
             >
               {toggleNode}
-              {timeline}
+              {animatedTimeline}
             </div>
           );
 
@@ -1161,6 +1203,55 @@ const AskQuestionReplyReceipt = React.memo(function AskQuestionReplyReceipt({
         ) : null}
       </div>
     </TimelineRailItem>
+  );
+});
+
+/**
+ * 折叠栏计数胶囊：当部分折叠模式新增被向上吸入的步骤时，触发一次轻克制的 `SPRING_VELVET_CARD` 承接脉冲。
+ */
+const TimelineFoldCountPill = React.memo(function TimelineFoldCountPill({
+  hiddenCount,
+  label,
+}: {
+  readonly hiddenCount: number;
+  readonly label: string;
+}) {
+  const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
+  const isWindowVisible = useUiStore((s) => s.isWindowVisible);
+  const effectiveMode = resolveEffectiveMotionMode(resolvedMotionMode, isWindowVisible);
+  const prevHiddenRef = React.useRef<number>(hiddenCount);
+  const [pulseCount, setPulseCount] = React.useState(0);
+
+  React.useEffect(() => {
+    const prev = prevHiddenRef.current;
+    prevHiddenRef.current = hiddenCount;
+    if (hiddenCount > prev && effectiveMode === 'full') {
+      setPulseCount((v) => v + 1);
+    }
+  }, [hiddenCount, effectiveMode]);
+
+  const baseClass =
+    'inline-flex h-[18px] shrink-0 items-center rounded-full border border-border/80 bg-muted/65 px-1.5 font-mono text-[10px] leading-none text-muted-foreground tabular';
+
+  if (effectiveMode !== 'full' || pulseCount === 0) {
+    return (
+      <span data-slot="timeline-fold-count-pill" className={baseClass}>
+        {label}
+      </span>
+    );
+  }
+
+  return (
+    <m.span
+      key={pulseCount}
+      data-slot="timeline-fold-count-pill"
+      initial={{ scale: 1.09 }}
+      animate={{ scale: 1 }}
+      transition={SPRING_VELVET_CARD}
+      className={baseClass}
+    >
+      {label}
+    </m.span>
   );
 });
 

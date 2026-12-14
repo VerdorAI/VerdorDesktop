@@ -6,6 +6,7 @@
  */
 
 import * as React from 'react';
+import { AnimatePresence, m } from 'motion/react';
 import { ChevronRight } from 'lucide-react';
 import { TimelineCollapsibleGroup } from '@/components/ui/timeline-rail';
 import type {
@@ -14,8 +15,15 @@ import type {
   ToolCallTimelineItem,
 } from '@/entities/timeline/index';
 import { ApprovalResolvedBanner } from '@/features/approval/index';
+import {
+  CHOREO_STAGGER_MAX_SPAN_SEC,
+  clearInlineMotionFilter,
+  createTimelineNodeMotionPreset,
+  createTimelineSuctionCollapsePreset,
+  resolveEffectiveMotionMode,
+} from '@/lib/motion';
 import { cn } from '@/lib/utils';
-import type { ChatStageStyle } from '@/stores/ui.store';
+import { useUiStore, type ChatStageStyle, type ResolvedMotionMode } from '@/stores/ui.store';
 import { DiffFlipCounter } from './DiffFlipCounter';
 import { GitTimelineItem } from './GitTimelineItem';
 import { TimelineWindow } from './TimelineWindow';
@@ -228,6 +236,8 @@ export interface ActivityTimelineProps {
   offset?: number;
   /** 已有轮级展开控件时避免嵌套第二个日志开关。 */
   controlled?: boolean;
+  /** 是否启用部分折叠「向上吸入」退场动效（`recent` / `collapsed` 模式）。 */
+  suctionFold?: boolean;
   /** 随轮次保存的工具详情和分组开关。 */
   details?: Set<string>;
   collapsedGroups?: Set<string>;
@@ -256,18 +266,64 @@ export const ActivityTimeline = React.memo(function ActivityTimeline({
   windowed = nodes.length > VIRTUALIZATION_ITEM_THRESHOLD,
   offset = 0,
   controlled = false,
+  isHydrated = false,
+  animatedStepIds,
+  suctionFold = controlled,
   collapsedGroups,
   details,
   onOpenDiff,
   chatStageStyle = 'quiet-tactile',
   className,
 }: ActivityTimelineProps) {
+  const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
+  const isWindowVisible = useUiStore((s) => s.isWindowVisible);
+  const effectiveMotionMode = resolveEffectiveMotionMode(resolvedMotionMode, isWindowVisible);
   const localGroups = React.useRef(new Set<string>());
   const groups = collapsedGroups ?? localGroups.current;
   const [revision, refresh] = React.useReducer(value => value + 1, 0);
   const position = useTimelinePosition();
   const journalId = `journal:${nodes[0]?.id}`;
   const editorialExpanded = controlled || !groups.has(journalId);
+  const editorialBodyRef = React.useRef<HTMLDivElement | null>(null);
+  const editorialCollapsePreset = React.useMemo(
+    () => createTimelineSuctionCollapsePreset(resolvedMotionMode, isWindowVisible),
+    [resolvedMotionMode, isWindowVisible],
+  );
+
+  // 追踪本时间轴已展示过的节点 ID：历史/水合轮次首次挂载直接登记全部节点（零重播）；
+  // 实时活跃轮次仅对尚未动画过的新增节点赋予自下而上高斯模糊淡入（spec/0020 条款 6）。
+  const localSeenIdsRef = React.useRef<Set<string> | null>(null);
+  if (localSeenIdsRef.current === null) {
+    localSeenIdsRef.current = new Set<string>(
+      isHydrated || !isTurnActive ? nodes.map((n) => n.id) : [],
+    );
+  }
+  const seenIds = localSeenIdsRef.current;
+
+  const freshDelayById = React.useMemo(() => {
+    const delays = new Map<string, number>();
+    if (windowed || isHydrated || !isTurnActive || effectiveMotionMode === 'off') {
+      return delays;
+    }
+    const freshNodes = nodes.filter(
+      (node) => !seenIds.has(node.id) && !animatedStepIds?.has(node.id),
+    );
+    const capped = freshNodes.slice(-MAX_ANIMATED_STEPS_PER_BATCH);
+    const maxSpanMs = Math.round(CHOREO_STAGGER_MAX_SPAN_SEC * 1000);
+    capped.forEach((node, index) => {
+      delays.set(node.id, Math.min(index * TIMELINE_STAGGER_STEP_MS, maxSpanMs));
+    });
+    return delays;
+  }, [windowed, isHydrated, isTurnActive, effectiveMotionMode, nodes, seenIds, animatedStepIds]);
+
+  React.useEffect(() => {
+    for (const node of nodes) {
+      seenIds.add(node.id);
+      if (!windowed) {
+        animatedStepIds?.add(node.id);
+      }
+    }
+  }, [nodes, seenIds, animatedStepIds, windowed]);
   const isQuiet = chatStageStyle === 'quiet-tactile';
   // 当本轮已由轮级展示控制栏（collapsed / recent）接管范围时，quiet-tactile 不再套第二层「过程步骤」折叠头（bugs/0089）
   const shouldGroupRoutine = isQuiet && !controlled;
@@ -386,28 +442,50 @@ export const ActivityTimeline = React.memo(function ActivityTimeline({
     const inner = renderTimelineNode(node, showConnector);
     if (!inner) return null;
 
-    if (isPrecision) {
+    const wrappedContent = isPrecision ? (
+      <div
+        data-slot="precision-step-card"
+        className="flex items-start gap-2 rounded-lg border border-border/65 bg-card/55 px-2.5 py-1.5"
+      >
+        <span className="w-5 shrink-0 pt-0.5 font-mono text-[10.5px] text-muted-foreground/75 tabular">
+          {String(offset + idx + 1).padStart(2, '0')}
+        </span>
+        <div className="min-w-0 flex-1">{inner}</div>
+      </div>
+    ) : (
+      inner
+    );
+
+    if (windowed) {
       return (
-        <div key={node.id} data-timeline-node={node.id} className={windowed && idx > 0 ? 'pt-1.5' : undefined}>
-          <div
-            data-slot="precision-step-card"
-            className="flex items-start gap-2 rounded-lg border border-border/65 bg-card/55 px-2.5 py-1.5"
-          >
-            <span className="w-5 shrink-0 pt-0.5 font-mono text-[10.5px] text-muted-foreground/75 tabular">
-              {String(offset + idx + 1).padStart(2, '0')}
-            </span>
-            <div className="min-w-0 flex-1">{inner}</div>
-          </div>
+        <div key={node.id} data-timeline-node={node.id} className={isPrecision && idx > 0 ? 'pt-1.5' : undefined}>
+          {wrappedContent}
         </div>
       );
     }
 
-    return <div key={node.id} data-timeline-node={node.id}>{inner}</div>;
+    const enterDelay = freshDelayById.get(node.id);
+    return (
+      <TimelineAnimatedRow
+        key={node.id}
+        nodeId={node.id}
+        animateEnter={enterDelay !== undefined}
+        enterDelayMs={enterDelay ?? 0}
+        suctionExit={suctionFold}
+        motionMode={resolvedMotionMode}
+        isWindowVisible={isWindowVisible}
+      >
+        {wrappedContent}
+      </TimelineAnimatedRow>
+    );
   };
 
-  const renderRows = () => windowed ? (
-    <TimelineWindow rows={rows} getKey={rowKey} renderRow={renderRow} estimateSize={isPrecision ? 46 : 30} />
-  ) : rows.map(renderRow);
+  const renderRows = () =>
+    windowed ? (
+      <TimelineWindow rows={rows} getKey={rowKey} renderRow={renderRow} estimateSize={isPrecision ? 46 : 30} />
+    ) : (
+      <AnimatePresence initial={isTurnActive && !isHydrated}>{rows.map(renderRow)}</AnimatePresence>
+    );
 
   const renderGroup = (segment: ActivityTimelineToolGroupSegment, hasTrailingAfterSegment: boolean) => {
     const isCollapsed = groups.has(segment.id) && !segment.hasError;
@@ -482,11 +560,23 @@ export const ActivityTimeline = React.memo(function ActivityTimeline({
           ) : null}
         </button>}
 
-        {editorialExpanded ? (
-          <div className={cn('flex flex-col', !controlled && 'mt-2 border-t border-border/55 pt-2')}>
-            {renderRows()}
-          </div>
-        ) : null}
+        <AnimatePresence initial={false}>
+          {editorialExpanded ? (
+            <m.div
+              key="editorial-journal-body"
+              ref={editorialBodyRef}
+              initial={editorialCollapsePreset.initial}
+              animate={editorialCollapsePreset.animate}
+              exit={editorialCollapsePreset.exit}
+              transition={editorialCollapsePreset.transition}
+              style={editorialCollapsePreset.style}
+              onAnimationComplete={() => clearInlineMotionFilter(editorialBodyRef.current)}
+              className={cn('flex flex-col', !controlled && 'mt-2 border-t border-border/55 pt-2')}
+            >
+              {renderRows()}
+            </m.div>
+          ) : null}
+        </AnimatePresence>
       </div>
     );
   }
@@ -500,6 +590,67 @@ export const ActivityTimeline = React.memo(function ActivityTimeline({
     >
       {singleGroup ? renderGroup(singleGroup, false) : renderRows()}
     </div>
+  );
+});
+
+interface TimelineAnimatedRowProps {
+  readonly nodeId: string;
+  readonly animateEnter: boolean;
+  readonly enterDelayMs: number;
+  readonly suctionExit: boolean;
+  readonly motionMode: ResolvedMotionMode;
+  readonly isWindowVisible: boolean;
+  readonly children: React.ReactNode;
+}
+
+/**
+ * 单条非虚拟化时间轴节点的声明式动效外壳：
+ * - 实时新增时执行自下而上高斯模糊淡入（首帧即处于模糊态，零闪现）；
+ * - 处于部分折叠模式退场时向上收束吸入上方折叠栏（`spec/0020` 条款 6）。
+ */
+const TimelineAnimatedRow = React.memo(function TimelineAnimatedRow({
+  nodeId,
+  animateEnter,
+  enterDelayMs,
+  suctionExit,
+  motionMode,
+  isWindowVisible,
+  children,
+}: TimelineAnimatedRowProps) {
+  const rowRef = React.useRef<HTMLDivElement | null>(null);
+  const [shouldEnter] = React.useState<boolean>(() => animateEnter);
+  const [initialDelayMs] = React.useState<number>(() => enterDelayMs);
+
+  const preset = React.useMemo(
+    () =>
+      createTimelineNodeMotionPreset(motionMode, {
+        animateEnter: shouldEnter,
+        suctionExit,
+        delayMs: initialDelayMs,
+        isWindowVisible,
+      }),
+    [motionMode, shouldEnter, suctionExit, initialDelayMs, isWindowVisible],
+  );
+
+  const handleComplete = React.useCallback(() => {
+    clearInlineMotionFilter(rowRef.current);
+  }, []);
+
+  return (
+    <m.div
+      ref={rowRef}
+      data-timeline-node={nodeId}
+      data-timeline-declarative-motion="true"
+      data-timeline-suction={suctionExit ? 'true' : undefined}
+      initial={preset.initial}
+      animate={preset.animate}
+      exit={preset.exit}
+      transition={preset.transition}
+      style={preset.style}
+      onAnimationComplete={handleComplete}
+    >
+      {children}
+    </m.div>
   );
 });
 

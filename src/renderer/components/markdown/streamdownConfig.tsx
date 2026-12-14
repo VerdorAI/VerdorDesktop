@@ -43,6 +43,7 @@ import { AdaptiveMarkdownTable } from './blocks/AdaptiveMarkdownTable';
 import { AlertBlock } from './blocks/AlertBlock';
 import { FencedCodeRouter } from './blocks/FencedCodeRouter';
 import { SafeMarkdownImage } from './blocks/SafeMarkdownImage';
+import { MarkdownBlockReveal } from './MarkdownBlockReveal';
 import { slugifyHeading } from './preprocessor';
 import type { MarkdownAlertKind, MarkdownProfileConfig, TocHeading } from './types';
 
@@ -372,33 +373,39 @@ export function buildMarkdownComponents({
   const components: StreamdownComponents = {
     a: LinkRenderer,
     img: ({ src, alt, title }) => (
-      <SafeMarkdownImage
-        src={typeof src === 'string' ? src : undefined}
-        alt={typeof alt === 'string' ? alt : undefined}
-        title={typeof title === 'string' ? title : undefined}
-        imagePolicy={profile.imagePolicy}
-        baseDir={baseDir}
-        workspaceRoot={workspaceRoot}
-      />
+      <MarkdownBlockReveal blockKind="image" as="span">
+        <SafeMarkdownImage
+          src={typeof src === 'string' ? src : undefined}
+          alt={typeof alt === 'string' ? alt : undefined}
+          title={typeof title === 'string' ? title : undefined}
+          imagePolicy={profile.imagePolicy}
+          baseDir={baseDir}
+          workspaceRoot={workspaceRoot}
+        />
+      </MarkdownBlockReveal>
     ),
     table: ({ children, className }) => (
-      <AdaptiveMarkdownTable
-        showControls={profile.id === 'chat-prose' || profile.id === 'file-reader'}
-        className={className}
-      >
-        {children}
-      </AdaptiveMarkdownTable>
+      <MarkdownBlockReveal blockKind="table">
+        <AdaptiveMarkdownTable
+          showControls={profile.id === 'chat-prose' || profile.id === 'file-reader'}
+          className={className}
+        >
+          {children}
+        </AdaptiveMarkdownTable>
+      </MarkdownBlockReveal>
     ),
     pre: ({ children }) => (
-      <FencedCodeRouter
-        codeBlockMode={profile.codeBlockMode}
-        profileId={profile.id}
-        routeDiffFences={profile.routeDiffFences}
-        enableMermaid={profile.enableMermaid}
-        onQuoteCodeLines={onQuoteCodeLines}
-      >
-        {children}
-      </FencedCodeRouter>
+      <MarkdownBlockReveal blockKind="code">
+        <FencedCodeRouter
+          codeBlockMode={profile.codeBlockMode}
+          profileId={profile.id}
+          routeDiffFences={profile.routeDiffFences}
+          enableMermaid={profile.enableMermaid}
+          onQuoteCodeLines={onQuoteCodeLines}
+        >
+          {children}
+        </FencedCodeRouter>
+      </MarkdownBlockReveal>
     ),
     code: ({ className, children, node: _node, ...rest }) => {
       const isBlockCode = typeof className === 'string' && /language-/.test(className);
@@ -444,9 +451,11 @@ export function buildMarkdownComponents({
         : 'note';
       const title = readStringAttr(rawProps, 'data-title', 'dataTitle') || undefined;
       return (
-        <AlertBlock kind={kind} title={title}>
-          {rawProps.children as React.ReactNode}
-        </AlertBlock>
+        <MarkdownBlockReveal blockKind="alert">
+          <AlertBlock kind={kind} title={title}>
+            {rawProps.children as React.ReactNode}
+          </AlertBlock>
+        </MarkdownBlockReveal>
       );
     },
   };

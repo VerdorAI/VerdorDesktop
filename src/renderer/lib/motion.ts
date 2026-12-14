@@ -50,81 +50,81 @@ export const EASE_MICRO = [0.2, 0, 0, 1] as const;
 
 /**
  * 启卷冷启动完成后的品牌 Logo 共享元素单段归中与主视觉焦点弹簧（`spec/0020` 条款 3）。
- * 阻尼比 ζ = 0.950，自然收敛约 `590ms`，零过冲晃动。
+ * 阻尼比 ζ = 0.970，自然收敛约 `410ms`，零过冲晃动，顺滑灵动不拖沓。
  */
 export const SPRING_VELVET_HERO: Transition = {
   type: 'spring',
-  stiffness: 165,
-  damping: 25,
-  mass: 1.05,
-};
-
-/**
- * 左侧 Sidebar、右侧实况看板/RightSide、Sheet 悬浮展开、安全走廊 1:1 让位及详情卡展开唯一丝绒弹簧（`spec/0020` 条款 3）。
- * 阻尼比 ζ = 0.959，自然收敛约 `600ms`，徐徐推入、温润落定。
- */
-export const SPRING_VELVET_PANEL: Transition = {
-  type: 'spring',
-  stiffness: 175,
-  damping: 26,
-  mass: 1.05,
-};
-
-/**
- * 欢迎舞台居中浮空输入舱与居中大卡片柔顺浮起弹簧（`spec/0020` 条款 3）。
- * 阻尼比 ζ = 0.959，自然收敛约 `590ms`。
- */
-export const SPRING_VELVET_COMPOSER: Transition = {
-  type: 'spring',
-  stiffness: 170,
-  damping: 25,
-  mass: 1.0,
-};
-
-/**
- * 首条消息提交时输入舱 FLIP 沉底停靠与大跨度布局重排弹簧（`spec/0020` 条款 3）。
- * 阻尼比 ζ = 0.993，自然收敛约 `640ms`，零硬刹感。
- */
-export const SPRING_VELVET_DOCK: Transition = {
-  type: 'spring',
-  stiffness: 185,
-  damping: 27,
-  mass: 1.0,
-};
-
-/**
- * 侧栏分区、实况看板内部卡片、起手胶囊与时间轴步骤错拍浮现弹簧（`spec/0020` 条款 3）。
- * 阻尼比 ζ = 0.968，自然收敛约 `560ms`。
- */
-export const SPRING_VELVET_CARD: Transition = {
-  type: 'spring',
-  stiffness: 190,
-  damping: 26,
+  stiffness: 235,
+  damping: 29,
   mass: 0.95,
 };
 
 /**
+ * 左侧 Sidebar、右侧实况看板/RightSide、Sheet 悬浮展开、安全走廊 1:1 让位及详情卡展开唯一丝绒弹簧（`spec/0020` 条款 3）。
+ * 阻尼比 ζ = 0.983，自然收敛约 `400ms`，丝绒顺滑又跟手。
+ */
+export const SPRING_VELVET_PANEL: Transition = {
+  type: 'spring',
+  stiffness: 245,
+  damping: 30,
+  mass: 0.95,
+};
+
+/**
+ * 欢迎舞台居中浮空输入舱与居中大卡片柔顺浮起弹簧（`spec/0020` 条款 3）。
+ * 阻尼比 ζ = 0.993，自然收敛约 `410ms`。
+ */
+export const SPRING_VELVET_COMPOSER: Transition = {
+  type: 'spring',
+  stiffness: 240,
+  damping: 30,
+  mass: 0.95,
+};
+
+/**
+ * 首条消息提交时输入舱 FLIP 沉底停靠与大跨度布局重排弹簧（`spec/0020` 条款 3）。
+ * 阻尼比 ζ = 0.986，自然收敛约 `390ms`，零硬刹感。
+ */
+export const SPRING_VELVET_DOCK: Transition = {
+  type: 'spring',
+  stiffness: 260,
+  damping: 31,
+  mass: 0.95,
+};
+
+/**
+ * 侧栏分区、实况看板内部卡片、起手胶囊与时间轴步骤错拍浮现弹簧（`spec/0020` 条款 3）。
+ * 阻尼比 ζ = 0.985，自然收敛约 `360ms`。
+ */
+export const SPRING_VELVET_CARD: Transition = {
+  type: 'spring',
+  stiffness: 275,
+  damping: 31,
+  mass: 0.9,
+};
+
+/**
  * 面板、抽屉、Sheet 与详情卡收起/退场专用轻过阻尼弹簧（`spec/0020` 条款 3）。
- * 阻尼比 ζ = 1.045，自然收敛约 `340ms`，收起干脆利落、无拖尾。
+ * 阻尼比 ζ = 1.075，自然收敛约 `255ms`，收起干脆利落、无拖尾。
  */
 export const SPRING_VELVET_DISMISS: Transition = {
   type: 'spring',
-  stiffness: 260,
-  damping: 32,
-  mass: 0.9,
+  stiffness: 330,
+  damping: 36,
+  mass: 0.85,
 };
 
 /** 面板/抽屉专用丝绒弹簧兼容别名，指向唯一真源 {@link SPRING_VELVET_PANEL}。 */
 export const SPRING_PANEL: Transition = SPRING_VELVET_PANEL;
 
 /** 端到端三幕编排标准延迟与错拍上限常量（单位：秒，严格对齐 `spec/0020` 条款 6）。 */
-export const CHOREO_DELAY_WELCOME_HERO_SEC = 0.18;
-export const CHOREO_DELAY_SIDEBAR_SEC = 0.26;
-export const CHOREO_DELAY_COMPOSER_SEC = 0.4;
-export const CHOREO_DELAY_BOARD_AUTO_REVEAL_SEC = 0.24;
-export const CHOREO_STAGGER_ITEM_SEC = 0.055;
-export const CHOREO_STAGGER_BOARD_CARD_SEC = 0.07;
-export const CHOREO_STAGGER_MAX_SPAN_SEC = 0.32;
+export const CHOREO_DELAY_WELCOME_HERO_SEC = 0.09;
+export const CHOREO_DELAY_SIDEBAR_SEC = 0.13;
+export const CHOREO_DELAY_COMPOSER_SEC = 0.2;
+export const CHOREO_DELAY_BOARD_AUTO_REVEAL_SEC = 0.14;
+export const CHOREO_STAGGER_ITEM_SEC = 0.036;
+export const CHOREO_STAGGER_BOARD_CARD_SEC = 0.045;
+export const CHOREO_STAGGER_MAX_SPAN_SEC = 0.22;
 
 /** 数字翻页专用过渡参数（时长 `<= 240ms`，使用强减速 `EASE_OUT_EXPO`）。 */
 export const SPRING_FLIP: Transition = {
@@ -677,6 +677,276 @@ export function createOverlayMotionPreset(
         effectiveMode,
       };
   }
+}
+
+// ==============================
+// 时间轴高斯模糊入场、吸入折叠退场与富块揭示 Preset（spec/0020 条款 6）
+// ==============================
+
+/** 时间轴实时新节点自下而上高斯模糊入场半径（px，严守 <= 3.5px）。 */
+export const TIMELINE_ENTER_BLUR_PX = 3;
+
+/** 时间轴实时新节点自下而上入场位移（px）。 */
+export const TIMELINE_ENTER_Y_PX = 12;
+
+/** 时间轴实时新节点入场时长（ms，严守 <= 300ms）。 */
+export const TIMELINE_ENTER_DURATION_MS = 220;
+
+/** 时间轴部分折叠向上吸入退场模糊半径（px，严守 <= 3.5px）。 */
+export const TIMELINE_SUCTION_BLUR_PX = 2.8;
+
+/** 时间轴部分折叠向上吸入退场位移（px，负值代表向上收束进折叠栏）。 */
+export const TIMELINE_SUCTION_Y_PX = -16;
+
+/** 时间轴部分折叠吸入退场模糊与透明度收束时长（ms，严守 <= 300ms）。 */
+export const TIMELINE_SUCTION_FADE_MS = 190;
+
+/** Markdown 结构化富块（表格 / 代码块 / 提示块 / 图片）快速自下而上入场模糊半径（px）。 */
+export const MARKDOWN_BLOCK_REVEAL_BLUR_PX = 2;
+
+/** Markdown 结构化富块快速自下而上入场位移（px）。 */
+export const MARKDOWN_BLOCK_REVEAL_Y_PX = 12;
+
+/** Markdown 结构化富块快速自下而上入场时长（ms）。 */
+export const MARKDOWN_BLOCK_REVEAL_DURATION_MS = 190;
+
+/**
+ * {@link createTimelineNodeMotionPreset} 的可选配置。
+ */
+export interface TimelineNodeMotionOptions {
+  /** 是否触发新节点自下而上入场动画；历史快照、虚拟滚动回挂与展开历史时须为 `false`。 */
+  readonly animateEnter?: boolean;
+  /** 是否启用部分折叠「向上吸入」退场动画（`timelineDisplayMode === 'recent' | 'collapsed'`）。 */
+  readonly suctionExit?: boolean;
+  /** 新节点错拍入场延迟（ms），默认 `0`。 */
+  readonly delayMs?: number;
+  /** 当前宿主窗口是否可见，默认 `true`。 */
+  readonly isWindowVisible?: boolean;
+}
+
+/**
+ * 时间轴单行节点入场 + 吸入折叠退场 Preset。
+ */
+export interface TimelineNodeMotionPreset {
+  /** 入场初始关键帧；历史静默挂载或 `'off'` 档为 `false`。 */
+  readonly initial: TargetAndTransition | false;
+  /** 稳态关键帧（始终显式声明 `filter: 'none'`）。 */
+  readonly animate: TargetAndTransition;
+  /** 退场关键帧（启用吸入折叠时向上收束并归零高度）。 */
+  readonly exit?: TargetAndTransition;
+  /** 入场与稳态过渡参数。 */
+  readonly transition: Transition;
+  /** 吸入退场时需附着的几何原点样式。 */
+  readonly style?: React.CSSProperties;
+  /** 当前是否允许执行动效。 */
+  readonly enabled: boolean;
+  /** 解析后的有效动效档位。 */
+  readonly effectiveMode: ResolvedMotionMode;
+}
+
+/**
+ * 构造对话时间轴单节点的「自下而上高斯模糊淡入 + 向上吸入折叠退场」统一 Preset（`spec/0020` 条款 6）。
+ */
+export function createTimelineNodeMotionPreset(
+  mode: ResolvedMotionMode,
+  options?: TimelineNodeMotionOptions,
+): TimelineNodeMotionPreset {
+  const animateEnter = options?.animateEnter ?? false;
+  const suctionExit = options?.suctionExit ?? false;
+  const isWindowVisible = options?.isWindowVisible ?? true;
+  const effectiveMode = resolveEffectiveMotionMode(mode, isWindowVisible);
+
+  if (effectiveMode === 'off') {
+    return {
+      initial: false,
+      animate: { opacity: 1, y: 0, scaleX: 1, scaleY: 1, filter: 'none' },
+      transition: TRANSITION_INSTANT,
+      enabled: false,
+      effectiveMode,
+    };
+  }
+
+  if (effectiveMode === 'reduced') {
+    return {
+      initial: animateEnter ? { opacity: 0 } : false,
+      animate: { opacity: 1, filter: 'none' },
+      exit: suctionExit
+        ? {
+            opacity: 0,
+            height: 0,
+            overflow: 'hidden',
+            transition: TRANSITION_REDUCED_FADE,
+          }
+        : undefined,
+      transition: TRANSITION_REDUCED_FADE,
+      enabled: true,
+      effectiveMode,
+    };
+  }
+
+  const enterBlur = clampTransientBlurPx(TIMELINE_ENTER_BLUR_PX);
+  const enterDurationSec = clampTransientDurationMs(TIMELINE_ENTER_DURATION_MS) / 1000;
+  const suctionBlur = clampTransientBlurPx(TIMELINE_SUCTION_BLUR_PX);
+  const suctionFadeSec = clampTransientDurationMs(TIMELINE_SUCTION_FADE_MS) / 1000;
+  const delaySec = clampDelaySec(options?.delayMs);
+
+  return {
+    initial: animateEnter
+      ? {
+          opacity: 0,
+          y: TIMELINE_ENTER_Y_PX,
+          filter: `blur(${enterBlur}px)`,
+        }
+      : false,
+    animate: {
+      opacity: 1,
+      y: 0,
+      scaleX: 1,
+      scaleY: 1,
+      filter: 'none',
+    },
+    exit: suctionExit
+      ? {
+          opacity: 0,
+          y: TIMELINE_SUCTION_Y_PX,
+          scaleY: 0.62,
+          scaleX: 0.94,
+          height: 0,
+          marginTop: 0,
+          marginBottom: 0,
+          overflow: 'hidden',
+          filter: `blur(${suctionBlur}px)`,
+          transition: {
+            y: SPRING_VELVET_DISMISS,
+            scaleY: SPRING_VELVET_DISMISS,
+            scaleX: SPRING_VELVET_DISMISS,
+            height: SPRING_VELVET_DISMISS,
+            opacity: { duration: suctionFadeSec, ease: EASE_OUT_EXPO },
+            filter: { duration: suctionFadeSec, ease: EASE_OUT_EXPO },
+          },
+        }
+      : undefined,
+    transition: {
+      duration: enterDurationSec,
+      delay: delaySec,
+      ease: EASE_OUT_EXPO,
+    },
+    style: suctionExit ? { transformOrigin: 'top center' } : undefined,
+    enabled: true,
+    effectiveMode,
+  };
+}
+
+/**
+ * 构造可折叠过程组 / 过程段容器的「向上吸入折叠 + 自上展开」统一 Preset（`spec/0020` 条款 6）。
+ */
+export function createTimelineSuctionCollapsePreset(
+  mode: ResolvedMotionMode,
+  isWindowVisible = true,
+): MotionPresencePreset & { readonly style?: React.CSSProperties } {
+  const effectiveMode = resolveEffectiveMotionMode(mode, isWindowVisible);
+
+  if (effectiveMode === 'off') {
+    return {
+      initial: false,
+      animate: { opacity: 1, height: 'auto', y: 0, scaleY: 1, filter: 'none' },
+      exit: { opacity: 1, height: 'auto', y: 0, scaleY: 1, filter: 'none' },
+      transition: TRANSITION_INSTANT,
+      enabled: false,
+      effectiveMode,
+    };
+  }
+
+  if (effectiveMode === 'reduced') {
+    return {
+      initial: { opacity: 0, height: 0, overflow: 'hidden' },
+      animate: { opacity: 1, height: 'auto', filter: 'none', transitionEnd: { overflow: 'visible' } },
+      exit: { opacity: 0, height: 0, overflow: 'hidden', transition: TRANSITION_REDUCED_FADE },
+      transition: TRANSITION_REDUCED_FADE,
+      enabled: true,
+      effectiveMode,
+    };
+  }
+
+  const blurPx = clampTransientBlurPx(2.6);
+  const fadeSec = clampTransientDurationMs(TIMELINE_SUCTION_FADE_MS) / 1000;
+
+  return {
+    initial: {
+      opacity: 0,
+      height: 0,
+      y: -10,
+      scaleY: 0.9,
+      overflow: 'hidden',
+      filter: `blur(${blurPx}px)`,
+    },
+    animate: {
+      opacity: 1,
+      height: 'auto',
+      y: 0,
+      scaleY: 1,
+      filter: 'none',
+      transitionEnd: { overflow: 'visible' },
+    },
+    exit: {
+      opacity: 0,
+      height: 0,
+      y: -14,
+      scaleY: 0.78,
+      scaleX: 0.97,
+      overflow: 'hidden',
+      filter: `blur(${blurPx}px)`,
+      transition: {
+        height: SPRING_VELVET_DISMISS,
+        y: SPRING_VELVET_DISMISS,
+        scaleY: SPRING_VELVET_DISMISS,
+        scaleX: SPRING_VELVET_DISMISS,
+        opacity: { duration: fadeSec, ease: EASE_OUT_EXPO },
+        filter: { duration: fadeSec, ease: EASE_OUT_EXPO },
+      },
+    },
+    transition: {
+      height: SPRING_VELVET_CARD,
+      y: SPRING_VELVET_CARD,
+      scaleY: SPRING_VELVET_CARD,
+      opacity: { duration: fadeSec, ease: EASE_OUT_EXPO },
+      filter: { duration: fadeSec, ease: EASE_OUT_EXPO },
+    },
+    style: { transformOrigin: 'top center' },
+    enabled: true,
+    effectiveMode,
+  };
+}
+
+/**
+ * 构造 Markdown 结构化富块组件（表格、围栏代码块/Diff/Mermaid、语义提示块、图片）
+ * 流式挂载时的独立快速自下而上渐入 Preset（`spec/0020` 条款 6）。
+ *
+ * @remarks
+ * - 仅在流式挂载（`shouldAnimate === true`）时启用；历史静态消息传入 `shouldAnimate = false` 零开销直出；
+ * - 终态显式声明 `filter: 'none'`，调用方配合 {@link clearInlineMotionFilter} 即时释放合成层。
+ */
+export function createMarkdownBlockRevealPreset(
+  mode: ResolvedMotionMode,
+  shouldAnimate: boolean,
+  isWindowVisible = true,
+): TransientBlurPreset {
+  if (!shouldAnimate) {
+    return {
+      initial: false,
+      animate: { opacity: 1, y: 0, filter: 'none' },
+      transition: TRANSITION_INSTANT,
+      enabled: false,
+      effectiveMode: resolveEffectiveMotionMode(mode, isWindowVisible),
+    };
+  }
+
+  return createTransientBlurPreset(mode, {
+    radiusPx: MARKDOWN_BLOCK_REVEAL_BLUR_PX,
+    yPx: MARKDOWN_BLOCK_REVEAL_Y_PX,
+    durationMs: MARKDOWN_BLOCK_REVEAL_DURATION_MS,
+    isWindowVisible,
+  });
 }
 
 // ==============================

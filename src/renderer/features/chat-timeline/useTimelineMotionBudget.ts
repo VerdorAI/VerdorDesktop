@@ -1,6 +1,15 @@
 import * as React from 'react';
 import { animate } from 'motion/react';
 import type { TimelineTurn } from '@/entities/timeline';
+import {
+  EASE_OUT_EXPO,
+  REDUCED_FADE_MAX_MS,
+  TIMELINE_ENTER_BLUR_PX,
+  TIMELINE_ENTER_DURATION_MS,
+  TIMELINE_ENTER_Y_PX,
+  clampTransientBlurPx,
+  clampTransientDurationMs,
+} from '@/lib/motion';
 import { useUiStore } from '@/stores/ui.store';
 import { MAX_ANIMATED_STEPS_PER_BATCH, TIMELINE_STAGGER_STEP_MS } from './ActivityTimeline';
 import { TIMELINE_MAX_DELAY_MS } from './TimelineStep';
@@ -83,17 +92,23 @@ export function useTimelineMotionBudget(
         const box = row.getBoundingClientRect();
         return box.bottom > bounds.top && box.top < bounds.bottom && box.height > 0;
       });
-      const candidates = visible.filter(row => ids.has(row.dataset.timelineNode!));
+      const candidates = visible.filter(
+        (row) => row.dataset.timelineDeclarativeMotion !== 'true' && ids.has(row.dataset.timelineNode!),
+      );
       const slots = timelineMotionSlots(visible.length, candidates.length, running.current.size, mode);
       if (!slots) return;
+      const enterBlur = clampTransientBlurPx(TIMELINE_ENTER_BLUR_PX);
+      const enterDurationSec = clampTransientDurationMs(TIMELINE_ENTER_DURATION_MS) / 1000;
       candidates.slice(-slots).forEach((row, i) => {
         const reduced = mode === 'reduced';
         const controls = animate(row, reduced ? { opacity: [0, 1] } : {
-          opacity: [0, 1], y: [6, 0], filter: ['blur(2.5px)', 'blur(0px)'],
+          opacity: [0, 1],
+          y: [TIMELINE_ENTER_Y_PX, 0],
+          filter: [`blur(${enterBlur}px)`, 'blur(0px)'],
         }, {
-          duration: reduced ? 0.12 : 0.2,
+          duration: reduced ? REDUCED_FADE_MAX_MS / 1000 : enterDurationSec,
           delay: Math.min(i * TIMELINE_STAGGER_STEP_MS, TIMELINE_MAX_DELAY_MS) / 1000,
-          ease: [0.16, 1, 0.3, 1],
+          ease: EASE_OUT_EXPO,
         });
         const release = () => {
           row.style.removeProperty('filter');

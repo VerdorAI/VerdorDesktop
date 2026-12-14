@@ -13,14 +13,20 @@ import * as React from 'react';
 import {
   Block,
   Streamdown,
-  type AnimateOptions,
   type BlockProps,
 } from 'streamdown';
 import { cn } from '@/lib/utils';
 import { useUiStore, type ResolvedMotionMode } from '@/stores/ui.store';
 import { FrontmatterCard } from './blocks/FrontmatterCard';
+import { MarkdownStreamingMotionContext } from './MarkdownBlockReveal';
 import { preprocessMarkdown } from './preprocessor';
 import { getMarkdownProfileConfig } from './profiles';
+import {
+  createBlockStreamBlurPlugin,
+  createStreamBlurTimeline,
+  type StreamBlurConfig,
+  type StreamBlurTimeline,
+} from './streamBlurPlugin';
 import { createStreamPacer, type StreamPacer } from './streamPacer';
 import {
   HeadingIdAllocatorContext,
@@ -53,6 +59,15 @@ const DEFERRED_BLOCK_COUNT_THRESHOLD = 60;
 
 /** 控制超长回复历史块是否开启 `content-visibility: auto` 的只读上下文。 */
 const DeferCompletedBlocksContext = React.createContext<boolean>(false);
+
+interface StreamBlurRuntimeContextValue {
+  readonly enabled: boolean;
+  readonly configRef: React.MutableRefObject<StreamBlurConfig | null>;
+  readonly timeline: StreamBlurTimeline;
+}
+
+/** 向每个流式 `VerdorDeferredBlock` 传递在途保护高斯模糊插件配置与共享波纹时间线。 */
+const StreamBlurRuntimeContext = React.createContext<StreamBlurRuntimeContextValue | null>(null);
 
 /**
  * 幽篁全仓统一 Markdown 渲染组件。
@@ -215,9 +230,9 @@ export const VerdorMarkdown = React.memo(function VerdorMarkdown({
   const rehypePlugins = React.useMemo(() => getVerdorRehypePlugins(profile), [profile]);
   const literalTagContent = profile.parseInlineRefs ? VERDOR_LITERAL_TAG_CONTENT : undefined;
 
-  const animatedConfig = React.useMemo(
+  const streamBlurConfig = React.useMemo(
     () =>
-      resolveStreamdownAnimated(
+      resolveStreamBlurConfig(
         profile,
         effectiveStreaming,
         resolvedMotionMode,
@@ -225,6 +240,29 @@ export const VerdorMarkdown = React.memo(function VerdorMarkdown({
         renderFrameRateMode,
       ),
     [profile, effectiveStreaming, resolvedMotionMode, streamingStyle, renderFrameRateMode],
+  );
+
+  const streamBlurConfigRef = React.useRef<StreamBlurConfig | null>(streamBlurConfig);
+  streamBlurConfigRef.current = streamBlurConfig;
+
+  const streamBlurTimelineRef = React.useRef<StreamBlurTimeline | null>(null);
+  if (streamBlurTimelineRef.current === null) {
+    streamBlurTimelineRef.current = createStreamBlurTimeline();
+  }
+
+  React.useEffect(() => {
+    if (!effectiveStreaming) {
+      streamBlurTimelineRef.current?.reset();
+    }
+  }, [effectiveStreaming]);
+
+  const streamBlurRuntime = React.useMemo<StreamBlurRuntimeContextValue>(
+    () => ({
+      enabled: streamBlurConfig !== null,
+      configRef: streamBlurConfigRef,
+      timeline: streamBlurTimelineRef.current!,
+    }),
+    [streamBlurConfig !== null],
   );
 
   // 评估超长回复（总块数 > 60）以启用历史已完成块的视口外跳排优化：
@@ -297,28 +335,32 @@ export const VerdorMarkdown = React.memo(function VerdorMarkdown({
       ) : null}
 
       <div ref={bodyRef} data-verdor-md-body="">
-        <DeferCompletedBlocksContext.Provider value={deferCompletedBlocks}>
-          <HeadingIdAllocatorContext.Provider value={headingAllocator}>
-            <Streamdown
-              mode={effectiveStreaming ? 'streaming' : 'static'}
-              parseIncompleteMarkdown={effectiveStreaming}
-              isAnimating={effectiveStreaming}
-              animated={animatedConfig}
-              controls={controls}
-              plugins={plugins}
-              translations={VERDOR_STREAMDOWN_TRANSLATIONS}
-              icons={VERDOR_STREAMDOWN_ICONS}
-              rehypePlugins={rehypePlugins}
-              allowedTags={allowedTags}
-              literalTagContent={literalTagContent}
-              codeBlockRawLanguages={VERDOR_RAW_CODE_LANGUAGES}
-              components={components}
-              BlockComponent={VerdorDeferredBlock}
-            >
-              {preprocessed.markdown}
-            </Streamdown>
-          </HeadingIdAllocatorContext.Provider>
-        </DeferCompletedBlocksContext.Provider>
+        <MarkdownStreamingMotionContext.Provider value={effectiveStreaming}>
+          <StreamBlurRuntimeContext.Provider value={streamBlurRuntime}>
+            <DeferCompletedBlocksContext.Provider value={deferCompletedBlocks}>
+              <HeadingIdAllocatorContext.Provider value={headingAllocator}>
+                <Streamdown
+                  mode={effectiveStreaming ? 'streaming' : 'static'}
+                  parseIncompleteMarkdown={effectiveStreaming}
+                  isAnimating={effectiveStreaming}
+                  animated={false}
+                  controls={controls}
+                  plugins={plugins}
+                  translations={VERDOR_STREAMDOWN_TRANSLATIONS}
+                  icons={VERDOR_STREAMDOWN_ICONS}
+                  rehypePlugins={rehypePlugins}
+                  allowedTags={allowedTags}
+                  literalTagContent={literalTagContent}
+                  codeBlockRawLanguages={VERDOR_RAW_CODE_LANGUAGES}
+                  components={components}
+                  BlockComponent={VerdorDeferredBlock}
+                >
+                  {preprocessed.markdown}
+                </Streamdown>
+              </HeadingIdAllocatorContext.Provider>
+            </DeferCompletedBlocksContext.Provider>
+          </StreamBlurRuntimeContext.Provider>
+        </MarkdownStreamingMotionContext.Provider>
       </div>
     </div>
   );
@@ -329,41 +371,60 @@ export const VerdorMarkdown = React.memo(function VerdorMarkdown({
 // ==============================
 
 /**
- * 复用 `streamdown` 内置 `React.memo` 的 `Block`，当回复总块数超过 60 块时，
- * 对所有非末尾已完成历史块（`!props.isIncomplete`，含最早滚出视口的 0..59 块）启用
- * `verdor-md-block-deferred`（`content-visibility: auto`）跳过离屏重排。
+ * 复用 `streamdown` 内置 `React.memo` 的 `Block`：
+ * 1. 为流式块注入带「在途动画保护」的连续高斯模糊 Rehype 插件，避免高频更新打断正在播放的柔焦波纹；
+ * 2. 当回复总块数超过 60 块时，对所有非末尾已完成历史块（`!props.isIncomplete`）启用
+ *    `verdor-md-block-deferred`（`content-visibility: auto`）跳过离屏重排。
  */
 const VerdorDeferredBlock = React.memo(function VerdorDeferredBlock(props: BlockProps) {
   const deferCompleted = React.useContext(DeferCompletedBlocksContext);
+  const blurRuntime = React.useContext(StreamBlurRuntimeContext);
+
+  const blockBlurPluginRef = React.useRef<
+    NonNullable<BlockProps['rehypePlugins']>[number] | null
+  >(null);
+  if (blurRuntime?.enabled && blockBlurPluginRef.current === null) {
+    blockBlurPluginRef.current = createBlockStreamBlurPlugin(
+      () => blurRuntime.configRef.current,
+      blurRuntime.timeline,
+    ) as unknown as NonNullable<BlockProps['rehypePlugins']>[number];
+  }
+
+  const effectiveRehypePlugins = React.useMemo(() => {
+    if (!blurRuntime?.enabled || !blockBlurPluginRef.current) {
+      return props.rehypePlugins;
+    }
+    return [...(props.rehypePlugins ?? []), blockBlurPluginRef.current];
+  }, [props.rehypePlugins, blurRuntime?.enabled]);
+
   const shouldDefer = deferCompleted && !props.isIncomplete;
   if (!shouldDefer) {
-    return <Block {...props} />;
+    return <Block {...props} rehypePlugins={effectiveRehypePlugins} />;
   }
   return (
     <div className="verdor-md-block-deferred">
-      <Block {...props} />
+      <Block {...props} rehypePlugins={effectiveRehypePlugins} />
     </div>
   );
 });
 
-function resolveStreamdownAnimated(
+function resolveStreamBlurConfig(
   profile: MarkdownProfileConfig,
   isStreaming: boolean,
   motionMode: ResolvedMotionMode,
   streamingStyle: MarkdownStreamingStyle,
   renderFrameRateMode: 'native' | 'balanced' = 'native',
-): boolean | AnimateOptions {
+): StreamBlurConfig | null {
   if (!isStreaming || profile.animationMode === 'none' || motionMode === 'off') {
-    return false;
+    return null;
   }
 
   if (motionMode === 'reduced') {
     return {
       animation: 'fadeIn',
-      duration: 120,
+      durationMs: 120,
       easing: 'ease-out',
-      sep: 'word',
-      stagger: 0,
+      staggerMs: 0,
       maxBacklogMs: 100,
     };
   }
@@ -371,33 +432,30 @@ function resolveStreamdownAnimated(
   if (profile.animationMode === 'fade-only' || streamingStyle === 'instant') {
     return {
       animation: 'fadeIn',
-      duration: 140,
+      durationMs: 140,
       easing: 'ease-out',
-      sep: 'word',
-      stagger: 0,
+      staggerMs: 0,
       maxBacklogMs: 120,
     };
   }
 
-  // 均衡节能档位使用轻量化纯 opacity 淡入；原生高刷 + 标准动效档位恢复细腻柔焦逐词显现（BUG 0105）。
+  // 均衡节能档位使用轻量化纯 opacity 渐入波纹；原生高刷 + 标准动效档位启用细腻连续高斯模糊波纹（spec/0020 条款 6）。
   if (renderFrameRateMode === 'balanced') {
     return {
       animation: 'fadeIn',
-      duration: 160,
-      easing: 'cubic-bezier(0.2, 0, 0, 1)',
-      sep: 'word',
-      stagger: 10,
+      durationMs: 150,
+      easing: 'cubic-bezier(0.16, 1, 0.3, 1)',
+      staggerMs: 10,
       maxBacklogMs: 180,
     };
   }
 
   return {
     animation: 'blurIn',
-    duration: 180,
-    easing: 'cubic-bezier(0.2, 0, 0, 1)',
-    sep: 'word',
-    stagger: 14,
-    maxBacklogMs: 220,
+    durationMs: 200,
+    easing: 'cubic-bezier(0.16, 1, 0.3, 1)',
+    staggerMs: 12,
+    maxBacklogMs: 200,
   };
 }
 

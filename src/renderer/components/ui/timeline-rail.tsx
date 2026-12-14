@@ -1,6 +1,9 @@
 import * as React from 'react';
+import { AnimatePresence, m } from 'motion/react';
 import { ChevronRight } from 'lucide-react';
+import { clearInlineMotionFilter, createTimelineSuctionCollapsePreset } from '@/lib/motion';
 import { cn } from '@/lib/utils';
+import { useUiStore } from '@/stores/ui.store';
 
 // ==============================
 // 导出属性契约
@@ -176,6 +179,13 @@ export const TimelineCollapsibleGroup = React.forwardRef<
   ) => {
     const showHeaderConnector = !collapsed || showTrailingConnector;
     const toggleAriaLabel = collapsed ? `${expandLabel}过程步骤` : `${collapseLabel}过程步骤`;
+    const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
+    const isWindowVisible = useUiStore((s) => s.isWindowVisible);
+    const bodyRef = React.useRef<HTMLDivElement | null>(null);
+    const collapsePreset = React.useMemo(
+      () => createTimelineSuctionCollapsePreset(resolvedMotionMode, isWindowVisible),
+      [resolvedMotionMode, isWindowVisible],
+    );
 
     return (
       <div
@@ -245,11 +255,25 @@ export const TimelineCollapsibleGroup = React.forwardRef<
           </TimelineRailLayout>
         </div>
 
-        {!collapsed ? (
-          <div data-slot="timeline-tool-group-body" className="flex flex-col">
-            {children}
-          </div>
-        ) : null}
+        <AnimatePresence initial={false}>
+          {!collapsed ? (
+            <m.div
+              key="timeline-tool-group-body"
+              ref={bodyRef}
+              data-slot="timeline-tool-group-body"
+              data-suction-collapse="true"
+              initial={collapsePreset.initial}
+              animate={collapsePreset.animate}
+              exit={collapsePreset.exit}
+              transition={collapsePreset.transition}
+              style={collapsePreset.style}
+              onAnimationComplete={() => clearInlineMotionFilter(bodyRef.current)}
+              className="flex flex-col"
+            >
+              {children}
+            </m.div>
+          ) : null}
+        </AnimatePresence>
       </div>
     );
   },
