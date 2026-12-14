@@ -133,6 +133,19 @@ export function applySessionFrame(
     } else {
       next = { ...prev, latestSeq: nextLatestSeq };
     }
+  } else if (frame.event === 'runtimeStateChanged') {
+    const incoming = frame.runtimeStateChanged?.runtimeState ?? null;
+    if (incoming) {
+      const prevRev = BigInt(prev.runtimeState?.revision || '0');
+      const nextRev = BigInt(incoming.revision || '0');
+      next = {
+        ...prev,
+        latestSeq: nextLatestSeq,
+        runtimeState: !prev.runtimeState || nextRev >= prevRev ? incoming : prev.runtimeState,
+      };
+    } else {
+      next = { ...prev, latestSeq: nextLatestSeq };
+    }
   } else {
     next = dispatchSessionFrameEvent(prev, frame, seq, nextLatestSeq, ts, turnId);
     // 换段后首个用户回合若尚未携带段署名，从最新会话投影或匹配标记补齐，确保新段实时署名准确且不覆写历史旧轮。

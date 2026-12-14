@@ -116,6 +116,7 @@ export interface ProtoGrpcType {
         HarnessInstallState: EnumTypeDefinition
         HarnessIsolationMode: EnumTypeDefinition
         HarnessKind: EnumTypeDefinition
+        HarnessRuntimeState: EnumTypeDefinition
         InstructionSnapshotMeta: MessageTypeDefinition
         InstructionSource: EnumTypeDefinition
         InterruptCommand: MessageTypeDefinition
@@ -160,6 +161,7 @@ export interface ProtoGrpcType {
         RollbackMode: EnumTypeDefinition
         RollbackSessionRequest: MessageTypeDefinition
         RollbackSessionResponse: MessageTypeDefinition
+        RuntimeStateChangedEvent: MessageTypeDefinition
         SaveWorkspacePresetRequest: MessageTypeDefinition
         SaveWorkspacePresetResponse: MessageTypeDefinition
         SendSessionCommandRequest: MessageTypeDefinition
@@ -175,6 +177,7 @@ export interface ProtoGrpcType {
         SessionRecap: MessageTypeDefinition
         SessionRedoneEvent: MessageTypeDefinition
         SessionRolledBackEvent: MessageTypeDefinition
+        SessionRuntimeState: MessageTypeDefinition
         SessionServerFrame: MessageTypeDefinition
         SessionService: SubtypeConstructor<typeof grpc.Client, _verdor_core_v1_SessionServiceClient> & { service: _verdor_core_v1_SessionServiceDefinition }
         SessionSummary: MessageTypeDefinition

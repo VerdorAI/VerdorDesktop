@@ -128,6 +128,7 @@ function makeSnapshot(
     continuationMarkers: [],
     activeContinuation: null,
     approvalExecutions: [],
+    runtimeState: null,
   };
 }
 
@@ -953,7 +954,8 @@ describe('Plan 0009 Neon Audit Fixes: P1-A / P1-B / P2-A / P2-B regressions', ()
         controlMode: 'SESSION_CONTROL_MODE_USER_STANDARD',
         providerId: 'claude-code',
         recovery: null,
-        },
+        runtimeState: null,
+      },
     });
     expect(view.pendingApprovals.map((a) => a.approvalId)).toEqual(['appr-parent-1']);
 

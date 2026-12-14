@@ -1578,6 +1578,9 @@ const NOTICE_PAYLOAD_MAPPINGS: ReadonlyArray<
   ['daemonUpdate', 'daemon_update'],
   ['quotaThreshold', 'quota_threshold'],
   ['noticeGap', 'notice_gap'],
+  ['configChanged', 'config_changed'],
+  ['harnessCatalogChanged', 'harness_catalog_changed'],
+  ['repoLibraryChanged', 'repo_library_changed'],
 ];
 
 const SESSION_EVENT_MAPPINGS: ReadonlyArray<
@@ -1613,6 +1616,7 @@ const SESSION_EVENT_MAPPINGS: ReadonlyArray<
   ['continuationUpdated', 'continuation_updated'],
   ['continuationCommitted', 'continuation_committed'],
   ['approvalExecutionChanged', 'approval_execution_changed'],
+  ['runtimeStateChanged', 'runtime_state_changed'],
 ];
 
 /**
@@ -2008,6 +2012,24 @@ export function normalizeNoticeFrame(
                 snapshotRequired: Boolean(recov.snapshotRequired ?? recov.snapshot_required),
               }
             : null,
+        };
+      } else if (camelKey === 'configChanged') {
+        const cc = val as Record<string, unknown>;
+        normalized.configChanged = {
+          scope: String(cc.scope ?? 'all'),
+          revision: String(cc.revision ?? '0'),
+        };
+      } else if (camelKey === 'harnessCatalogChanged') {
+        const hc = val as Record<string, unknown>;
+        normalized.harnessCatalogChanged = {
+          providerId: String(hc.providerId ?? hc.provider_id ?? ''),
+          action: String(hc.action ?? ''),
+        };
+      } else if (camelKey === 'repoLibraryChanged') {
+        const rc = val as Record<string, unknown>;
+        normalized.repoLibraryChanged = {
+          repoId: String(rc.repoId ?? rc.repo_id ?? ''),
+          action: String(rc.action ?? ''),
         };
       } else {
         normalized[camelKey] = val;

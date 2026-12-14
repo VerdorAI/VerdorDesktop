@@ -11,6 +11,10 @@ import {
   type SessionServiceClient,
   type WorkspaceServiceClient,
 } from '../../shared/proto-types';
+import {
+  decodeGrpcStatusErrorInfo,
+  type ErrorWithStructuredInfo,
+} from '../../shared/types/error-info';
 import { resolveProtoRootDir } from '../daemon/locator';
 import { dialDirectTlsTransport } from '../transport/direct-tls';
 import { dialHubE2eeTransport, type HubE2eeDialDeps } from '../transport/hub-e2ee';
@@ -45,8 +49,18 @@ export const HANDSHAKE_TIMEOUT_MS = 5_000;
 export function formatGrpcError(err: grpc.ServiceError | Error): Error {
   if ('code' in err && typeof err.code === 'number') {
     const details = err.details || err.message;
-    const wrapped = new Error(`[gRPC ${grpc.status[err.code] ?? err.code}] ${details}`);
-    (wrapped as Error & { grpcCode?: number }).grpcCode = err.code;
+    const wrapped = new Error(`[gRPC ${grpc.status[err.code] ?? err.code}] ${details}`) as ErrorWithStructuredInfo;
+    wrapped.grpcCode = err.code;
+    const binValues = err.metadata?.get('grpc-status-details-bin');
+    const firstBin = Array.isArray(binValues) ? binValues[0] : undefined;
+    if (firstBin instanceof Uint8Array) {
+      const info = decodeGrpcStatusErrorInfo(firstBin);
+      if (info) {
+        wrapped.errorReason = info.reason;
+        wrapped.errorDomain = info.domain;
+        if (info.metadata) wrapped.errorMetadata = info.metadata;
+      }
+    }
     return wrapped;
   }
   return err;

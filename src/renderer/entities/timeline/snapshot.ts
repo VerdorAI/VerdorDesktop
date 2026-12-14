@@ -235,6 +235,7 @@ export function hydrateSessionSnapshot(
     continuationMarkers: initialMarkers,
     activeContinuation: initialActiveContinuation,
     approvalExecutions: initialApprovalExecutions,
+    runtimeState: snapshot.runtimeState ?? null,
   };
 
   // 若存在 recentEvents，按 BigInt seq 升序排序后幂等重放，还原尚未固化到 assistant 消息中的活跃轮工具与流式进度。

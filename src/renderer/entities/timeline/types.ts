@@ -9,6 +9,7 @@
 import type {
   ApprovalDecisionKind,
   ApprovalExecution__Output,
+  SessionRuntimeState__Output,
   AttachmentContentBlock__Output,
   AttachmentKind,
   HarnessCapabilities__Output,
@@ -955,6 +956,8 @@ export interface SessionViewState {
   readonly activeContinuation: TimelineContinuationOperation | null;
   /** 审批副作用异步执行的权威状态表（按 `approvalId` 索引，BUG 0107）。 */
   readonly approvalExecutions?: Readonly<Record<string, ApprovalExecution__Output>>;
+  /** Daemon 权威会话运行态投影（带单调 `revision`，BUG 0112）。 */
+  readonly runtimeState?: SessionRuntimeState__Output | null;
 }
 
 /**

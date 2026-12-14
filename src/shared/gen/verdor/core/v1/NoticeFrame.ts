@@ -17,6 +17,9 @@ import type { RepoDescriptionNotice as _verdor_core_v1_RepoDescriptionNotice, Re
 import type { RepoRenameProposalNotice as _verdor_core_v1_RepoRenameProposalNotice, RepoRenameProposalNotice__Output as _verdor_core_v1_RepoRenameProposalNotice__Output } from '../../../verdor/core/v1/RepoRenameProposalNotice';
 import type { QuotaThresholdNotice as _verdor_core_v1_QuotaThresholdNotice, QuotaThresholdNotice__Output as _verdor_core_v1_QuotaThresholdNotice__Output } from '../../../verdor/core/v1/QuotaThresholdNotice';
 import type { NoticeGapEvent as _verdor_core_v1_NoticeGapEvent, NoticeGapEvent__Output as _verdor_core_v1_NoticeGapEvent__Output } from '../../../verdor/core/v1/NoticeGapEvent';
+import type { ConfigChangedNotice as _verdor_core_v1_ConfigChangedNotice, ConfigChangedNotice__Output as _verdor_core_v1_ConfigChangedNotice__Output } from '../../../verdor/core/v1/ConfigChangedNotice';
+import type { HarnessCatalogChangedNotice as _verdor_core_v1_HarnessCatalogChangedNotice, HarnessCatalogChangedNotice__Output as _verdor_core_v1_HarnessCatalogChangedNotice__Output } from '../../../verdor/core/v1/HarnessCatalogChangedNotice';
+import type { RepoLibraryChangedNotice as _verdor_core_v1_RepoLibraryChangedNotice, RepoLibraryChangedNotice__Output as _verdor_core_v1_RepoLibraryChangedNotice__Output } from '../../../verdor/core/v1/RepoLibraryChangedNotice';
 import type { Long } from '@grpc/proto-loader';
 
 export interface NoticeFrame {
@@ -39,7 +42,10 @@ export interface NoticeFrame {
   'repoRenameProposal'?: (_verdor_core_v1_RepoRenameProposalNotice | null);
   'quotaThreshold'?: (_verdor_core_v1_QuotaThresholdNotice | null);
   'noticeGap'?: (_verdor_core_v1_NoticeGapEvent | null);
-  'payload'?: "heartbeat"|"sessionChanged"|"approvalPending"|"approvalResolved"|"backgroundTask"|"daemonStatus"|"pluginStateChanged"|"pluginUiEffect"|"pluginViewPatched"|"workspaceFsChanged"|"projectTopologyChanged"|"subSessionChanged"|"daemonUpdate"|"repoDescription"|"repoRenameProposal"|"quotaThreshold"|"noticeGap";
+  'configChanged'?: (_verdor_core_v1_ConfigChangedNotice | null);
+  'harnessCatalogChanged'?: (_verdor_core_v1_HarnessCatalogChangedNotice | null);
+  'repoLibraryChanged'?: (_verdor_core_v1_RepoLibraryChangedNotice | null);
+  'payload'?: "heartbeat"|"sessionChanged"|"approvalPending"|"approvalResolved"|"backgroundTask"|"daemonStatus"|"pluginStateChanged"|"pluginUiEffect"|"pluginViewPatched"|"workspaceFsChanged"|"projectTopologyChanged"|"subSessionChanged"|"daemonUpdate"|"repoDescription"|"repoRenameProposal"|"quotaThreshold"|"noticeGap"|"configChanged"|"harnessCatalogChanged"|"repoLibraryChanged";
 }
 
 export interface NoticeFrame__Output {
@@ -62,5 +68,8 @@ export interface NoticeFrame__Output {
   'repoRenameProposal'?: (_verdor_core_v1_RepoRenameProposalNotice__Output | null);
   'quotaThreshold'?: (_verdor_core_v1_QuotaThresholdNotice__Output | null);
   'noticeGap'?: (_verdor_core_v1_NoticeGapEvent__Output | null);
-  'payload'?: "heartbeat"|"sessionChanged"|"approvalPending"|"approvalResolved"|"backgroundTask"|"daemonStatus"|"pluginStateChanged"|"pluginUiEffect"|"pluginViewPatched"|"workspaceFsChanged"|"projectTopologyChanged"|"subSessionChanged"|"daemonUpdate"|"repoDescription"|"repoRenameProposal"|"quotaThreshold"|"noticeGap";
+  'configChanged'?: (_verdor_core_v1_ConfigChangedNotice__Output | null);
+  'harnessCatalogChanged'?: (_verdor_core_v1_HarnessCatalogChangedNotice__Output | null);
+  'repoLibraryChanged'?: (_verdor_core_v1_RepoLibraryChangedNotice__Output | null);
+  'payload'?: "heartbeat"|"sessionChanged"|"approvalPending"|"approvalResolved"|"backgroundTask"|"daemonStatus"|"pluginStateChanged"|"pluginUiEffect"|"pluginViewPatched"|"workspaceFsChanged"|"projectTopologyChanged"|"subSessionChanged"|"daemonUpdate"|"repoDescription"|"repoRenameProposal"|"quotaThreshold"|"noticeGap"|"configChanged"|"harnessCatalogChanged"|"repoLibraryChanged";
 }

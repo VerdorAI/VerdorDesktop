@@ -37,3 +37,4 @@ export * from './plugin';
 export * from './browser';
 export * from './project';
 export * from './usage';
+export * from './error-info';

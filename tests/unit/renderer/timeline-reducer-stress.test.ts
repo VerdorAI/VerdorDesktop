@@ -478,6 +478,7 @@ describe('500fps textDelta micro-batch stress test (<= 65 flushes/s, 0 lost char
       continuationMarkers: [],
       activeContinuation: null,
       approvalExecutions: [],
+      runtimeState: null,
       messages: [
         {
           requestedModel: null,

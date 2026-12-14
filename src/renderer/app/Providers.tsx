@@ -314,6 +314,13 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
       } else if (frame.payload === 'workspaceFsChanged' && frame.workspaceFsChanged) {
         const { workspaceRoot, changedDirs, gitChanged } = frame.workspaceFsChanged;
         void useWorkspaceStore.getState().invalidateDirectories(workspaceRoot, changedDirs, gitChanged);
+      } else if (frame.payload === 'configChanged') {
+        // BUG 0112：响应全局配置变更广播，多端/多窗实时同步脱敏配置摘要。
+        void useConnectionStore.getState().refreshConfigSummary().catch(() => {});
+      } else if (frame.payload === 'harnessCatalogChanged') {
+        void useConnectionStore.getState().refreshHarnesses(false).catch(() => {});
+      } else if (frame.payload === 'repoLibraryChanged') {
+        void useProjectStore.getState().loadRegisteredRepos().catch(() => {});
       }
     });
 

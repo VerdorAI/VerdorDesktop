@@ -9,7 +9,11 @@
 
 import type { Interceptor, Transport } from '@connectrpc/connect';
 import { createConnectTransport } from '@connectrpc/connect-web';
-import type { ConnectHttpsRemoteConfig } from '@shared/types/index';
+import {
+  parseConnectJsonErrorInfo,
+  type ConnectHttpsRemoteConfig,
+  type ErrorWithStructuredInfo,
+} from '@shared/types/index';
 import { HUB_RELAY_VIRTUAL_HOST } from './hub-relay-fetch';
 
 // ==============================
@@ -266,9 +270,16 @@ export async function invokeConnectUnary<TReq extends object, TRes>(
 
     if (!response.ok) {
       const detail = await response.text().catch(() => '');
-      throw new Error(
+      const err = new Error(
         `Connect RPC ${service}/${method} 失败 (HTTP ${response.status})${detail ? `: ${detail}` : ''}`,
-      );
+      ) as ErrorWithStructuredInfo;
+      const parsedInfo = parseConnectJsonErrorInfo(detail);
+      if (parsedInfo) {
+        err.errorReason = parsedInfo.reason;
+        err.errorDomain = parsedInfo.domain;
+        if (parsedInfo.metadata) err.errorMetadata = parsedInfo.metadata;
+      }
+      throw err;
     }
 
     return (await response.json()) as TRes;

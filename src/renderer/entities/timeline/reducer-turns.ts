@@ -132,6 +132,7 @@ export function dispatchSessionFrameEvent(
         pendingApprovals: mergePendingApprovals(prev.pendingApprovals, incomingApprovals, prev),
         configOptions: nextConfigOptions,
         externalSubagents: nextExternalSubagents,
+        ...(ev.runtimeState ? { runtimeState: ev.runtimeState } : {}),
       };
     }
 

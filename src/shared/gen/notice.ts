@@ -27,6 +27,7 @@ export interface ProtoGrpcType {
         CheckMarketUpdatesRequest: MessageTypeDefinition
         CheckMarketUpdatesResponse: MessageTypeDefinition
         CommandAckStatus: EnumTypeDefinition
+        ConfigChangedNotice: MessageTypeDefinition
         DaemonInstallKind: EnumTypeDefinition
         DaemonStatusNotice: MessageTypeDefinition
         DaemonUpdateNotice: MessageTypeDefinition
@@ -46,6 +47,7 @@ export interface ProtoGrpcType {
         HarnessAuthStage: EnumTypeDefinition
         HarnessAuthState: EnumTypeDefinition
         HarnessCapabilities: MessageTypeDefinition
+        HarnessCatalogChangedNotice: MessageTypeDefinition
         HarnessCatalogTier: EnumTypeDefinition
         HarnessCatalogVersionEntry: MessageTypeDefinition
         HarnessGroup: EnumTypeDefinition
@@ -131,6 +133,7 @@ export interface ProtoGrpcType {
         RenderPluginTuiRequest: MessageTypeDefinition
         RenderPluginTuiResponse: MessageTypeDefinition
         RepoDescriptionNotice: MessageTypeDefinition
+        RepoLibraryChangedNotice: MessageTypeDefinition
         RepoRenameProposalNotice: MessageTypeDefinition
         ScanLocalExternalPluginsRequest: MessageTypeDefinition
         ScanLocalExternalPluginsResponse: MessageTypeDefinition

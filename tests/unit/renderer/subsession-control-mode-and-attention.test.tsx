@@ -187,6 +187,7 @@ function makeSnapshot(
     continuationMarkers: [],
     activeContinuation: null,
     approvalExecutions: [],
+    runtimeState: null,
   };
 }
 

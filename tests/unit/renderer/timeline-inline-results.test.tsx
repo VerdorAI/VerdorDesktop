@@ -31,6 +31,7 @@ function snapshot(): GetSessionSnapshotResponse__Output {
     continuationMarkers: [],
     activeContinuation: null,
     approvalExecutions: [],
+    runtimeState: null,
     messages: ['a', 'b'].map((key, i) => ({
       requestedModel: null,
       messageId: key, sessionId: 'sess-1', seq: String(i + 1), turnId: 'turn-2',

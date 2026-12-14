@@ -136,7 +136,12 @@ export const usePluginStore = create<PluginStoreState>((set, get) => ({
       return null;
     }
     const updated = await client.setPluginTrust(params);
-    await get().refreshPlugins(params.workspaceRoot ?? '');
+    // BUG 0112：解耦写 ACK 与读模型刷新，写成功立即返回并解除操作锁，后台异步刷新列表。
+    void get()
+      .refreshPlugins(params.workspaceRoot ?? '')
+      .catch(() => {
+        set({ lastError: '插件列表同步失败，请稍后刷新' });
+      });
     return updated;
   },
 
@@ -354,7 +359,11 @@ export const usePluginStore = create<PluginStoreState>((set, get) => ({
       throw new Error('当前连接的设备服务暂不支持外部插件安装');
     }
     const res = await client.installExternalPlugin(req);
-    await get().refreshPlugins('');
+    void get()
+      .refreshPlugins('')
+      .catch(() => {
+        set({ lastError: '插件列表同步失败，请稍后刷新' });
+      });
     return res;
   },
 
@@ -365,7 +374,11 @@ export const usePluginStore = create<PluginStoreState>((set, get) => ({
     }
     const res = await client.updateImportedPlugin(req);
     if (res.updated) {
-      await get().refreshPlugins('');
+      void get()
+        .refreshPlugins('')
+        .catch(() => {
+          set({ lastError: '插件列表同步失败，请稍后刷新' });
+        });
     }
     return res;
   },
@@ -376,7 +389,11 @@ export const usePluginStore = create<PluginStoreState>((set, get) => ({
       throw new Error('当前连接的设备服务暂不支持插件卸载');
     }
     const res = await client.uninstallPlugin(req);
-    await get().refreshPlugins('');
+    void get()
+      .refreshPlugins('')
+      .catch(() => {
+        set({ lastError: '插件列表同步失败，请稍后刷新' });
+      });
     return res;
   },
 }));

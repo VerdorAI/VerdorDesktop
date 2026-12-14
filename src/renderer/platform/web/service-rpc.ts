@@ -362,6 +362,7 @@ export function normalizeConnectSessionSnapshot(
           .map((item) => normalizeApprovalExecution(item))
           .filter((item): item is NonNullable<typeof item> => item !== null)
       : [],
+    runtimeState: ((rec.runtimeState ?? rec.runtime_state) as GetSessionSnapshotResponse__Output['runtimeState']) ?? null,
   };
 }
 
