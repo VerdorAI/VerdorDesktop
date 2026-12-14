@@ -3,6 +3,7 @@ import { PreviewCard } from '@base-ui/react/preview-card';
 import { Folder, Globe, PanelRightOpen, ShieldOff } from 'lucide-react';
 import type { LinkCardData, PreviewLinkSourceKind } from '@shared/types/index';
 import { useIsInsideModal } from '@/components/ui/modal-layer-context';
+import { shouldSuppressLabelDragClick, useActiveLabelDrag } from '@/components/label-drag';
 import { cn } from '@/lib/utils';
 import { useBrowserStore } from '@/stores/browser.store';
 import { MountLabel } from '@/components/common/MountLabel';
@@ -81,6 +82,8 @@ export interface LinkHoverCardProps {
   readonly defaultAlign?: HoverCardAlign;
   /** 当子内容已是独立芯片（如 {@link InlineLabel}）时移除外层链接下划线。 @defaultValue `false` */
   readonly bareTrigger?: boolean;
+  /** 禁用浏览器原生 `<a>` HTML 拖拽（当内嵌物理 Label 拖拽时启用，防止拖出带 CSS 残影）。 @defaultValue `false` */
+  readonly disableNativeDrag?: boolean;
   /** 外部传入的锚点元素 Ref（用于视口预取观察器共享同一个 `<a>` 节点）。 */
   readonly triggerRef?: React.RefObject<HTMLAnchorElement | null>;
   /** 追加至 `<a>` 触发元素的自定义 CSS 类名。 */
@@ -221,6 +224,7 @@ export function LinkHoverCard({
   defaultSide = 'bottom',
   defaultAlign = 'start',
   bareTrigger = false,
+  disableNativeDrag = false,
   triggerRef: externalTriggerRef,
   className,
   title,
@@ -241,6 +245,8 @@ export function LinkHoverCard({
   const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
   const hoverDisabled = useHoverCardDisabled();
   const insideModal = useIsInsideModal();
+  const activeLabelDrag = useActiveLabelDrag();
+  const isLabelDragging = activeLabelDrag?.phase === 'dragging';
 
   const virtualAnchor = React.useMemo(
     () =>
@@ -258,13 +264,13 @@ export function LinkHoverCard({
     }
   }, []);
 
-  // 当视口缩小至手机端或切入粗指针环境时，主动复位已打开的悬浮态与遮挡计数
+  // 当视口缩小至手机端、切入粗指针环境或正在进行物理 Label 拖拽时，主动复位已打开的悬浮态与遮挡计数
   React.useEffect(() => {
-    if (hoverDisabled && (hoverOpen || hoverWasOpenRef.current)) {
+    if ((hoverDisabled || isLabelDragging) && (hoverOpen || hoverWasOpenRef.current)) {
       setHoverOpen(false);
       syncHoverOcclusion(false);
     }
-  }, [hoverDisabled, hoverOpen, syncHoverOcclusion]);
+  }, [hoverDisabled, hoverOpen, isLabelDragging, syncHoverOcclusion]);
 
   React.useEffect(() => {
     return () => {
@@ -277,7 +283,7 @@ export function LinkHoverCard({
 
   const handlePreviewOpenChange = React.useCallback(
     (nextOpen: boolean) => {
-      if (hoverDisabled || (contextMenuOpen && nextOpen)) {
+      if (hoverDisabled || isLabelDragging || (contextMenuOpen && nextOpen)) {
         setHoverOpen(false);
         syncHoverOcclusion(false);
         return;
@@ -285,7 +291,7 @@ export function LinkHoverCard({
       setHoverOpen(nextOpen);
       syncHoverOcclusion(nextOpen);
     },
-    [hoverDisabled, contextMenuOpen, syncHoverOcclusion],
+    [hoverDisabled, isLabelDragging, contextMenuOpen, syncHoverOcclusion],
   );
 
   const handleContextMenuOpenChange = React.useCallback(
@@ -336,6 +342,11 @@ export function LinkHoverCard({
 
   const handleEffectiveLinkClick = React.useCallback(
     (e: React.MouseEvent<HTMLAnchorElement>) => {
+      if (shouldSuppressLabelDragClick()) {
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
       onLinkClick?.(e);
       if (e.defaultPrevented) return;
       if (
@@ -353,6 +364,15 @@ export function LinkHoverCard({
     [handleOpenInRightSideResolved, isHttpLink, onLinkClick],
   );
 
+  const handleNativeDragStart = React.useCallback(
+    (e: React.DragEvent<HTMLAnchorElement>) => {
+      if (disableNativeDrag) {
+        e.preventDefault();
+      }
+    },
+    [disableNativeDrag],
+  );
+
   const linkClassName = cn(
     bareTrigger
       ? 'thread-link inline-flex max-w-full align-baseline no-underline cursor-pointer'
@@ -366,6 +386,8 @@ export function LinkHoverCard({
       <a
         ref={triggerRef}
         href={href}
+        draggable={disableNativeDrag ? false : undefined}
+        onDragStart={disableNativeDrag ? handleNativeDragStart : undefined}
         target={isHttpLink ? '_blank' : undefined}
         rel={isHttpLink ? 'noreferrer noopener' : undefined}
         title={title}
@@ -413,6 +435,8 @@ export function LinkHoverCard({
         <PreviewCard.Trigger
           ref={triggerRef}
           href={href}
+          draggable={disableNativeDrag ? false : undefined}
+          onDragStart={disableNativeDrag ? handleNativeDragStart : undefined}
           target={isHttpLink ? '_blank' : undefined}
           rel={isHttpLink ? 'noreferrer noopener' : undefined}
           delay={openDelay}

@@ -38,6 +38,7 @@
 export * from './IconBase';
 export * from './VerdorBrandIcon';
 export * from './FileTypeColorIcons';
+export * from './fileTypeIconHtml';
 export * from './fileTypeIconRegistry';
 export * from './HarnessBrandIcons';
 export * from './aiBrandRegistry';

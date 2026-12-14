@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { ArrowUpRight, ExternalLink } from 'lucide-react';
 import type { InlineLabelPresentation, PluginLinkPatternRule } from '@shared/types/index';
+import type { DraggableLabelChipPayload } from '@/components/label-drag';
 import { cn } from '@/lib/utils';
 import { useBrowserStore } from '@/stores/browser.store';
 import { useConnectionStore } from '@/stores/connection.store';
@@ -86,6 +87,59 @@ function extractPlainChildrenText(children: React.ReactNode): string {
     return extractPlainChildrenText(children.props.children);
   }
   return '';
+}
+
+function buildDraggableChipPayload(params: {
+  readonly route: Exclude<ReturnType<typeof classifyLinkTarget>, { kind: 'incomplete' }>;
+  readonly presentation: InlineLabelPresentation;
+  readonly rawFilePath?: string;
+}): DraggableLabelChipPayload {
+  const { route, presentation, rawFilePath } = params;
+
+  if (route.kind === 'folder') {
+    const folderPath = (rawFilePath || route.folder.folderPath).trim();
+    return {
+      targetKey: `folder:${folderPath}`,
+      displayName: presentation.displayName,
+    };
+  }
+
+  if (route.kind === 'file') {
+    const basePath = (rawFilePath || route.file.filePath).trim();
+    const withLine =
+      route.file.startLine !== undefined
+        ? route.file.endLine !== undefined && route.file.endLine !== route.file.startLine
+          ? `${basePath}:L${route.file.startLine}-${route.file.endLine}`
+          : `${basePath}:L${route.file.startLine}`
+        : basePath;
+    const prefix = presentation.kind === 'image' ? 'img:' : presentation.kind === 'diff' ? 'diff:' : 'file:';
+    return {
+      targetKey: `${prefix}${withLine}`,
+      displayName: presentation.displayName,
+    };
+  }
+
+  if (route.kind === 'builtin' && route.builtin.kind === 'session') {
+    const sid = route.normalizedUrl.replace(/^session:/i, '').trim() || route.builtin.refLabel;
+    return {
+      targetKey: `session:${sid}`,
+      displayName: presentation.displayName,
+    };
+  }
+
+  return {
+    targetKey: presentation.targetKey,
+    displayName: presentation.displayName,
+    pluginMeta:
+      presentation.kind === 'plugin'
+        ? {
+            tone: presentation.tone,
+            leadingIcon: presentation.leadingIcon,
+            badgeText:
+              presentation.trailing?.kind === 'badge' ? presentation.trailing.text : undefined,
+          }
+        : undefined,
+  };
 }
 
 // 排除流式未闭合分支后的已解析链接内部渲染属性
@@ -283,6 +337,17 @@ function ResolvedSmartThreadLink({
       }),
     [route, labelOverride, resolvedSource],
   );
+  const draggablePayload = React.useMemo(
+    () =>
+      useExternalUnderlineBaseline
+        ? null
+        : buildDraggableChipPayload({
+            route,
+            presentation: labelPresentation,
+            rawFilePath,
+          }),
+    [labelPresentation, rawFilePath, route, useExternalUnderlineBaseline],
+  );
   const isHttpHref = /^https?:\/\//i.test(route.href);
   const displayContent =
     children !== undefined && children !== null ? children : labelPresentation.displayName;
@@ -302,6 +367,7 @@ function ResolvedSmartThreadLink({
       defaultSide={defaultSide}
       defaultAlign={defaultAlign}
       bareTrigger
+      disableNativeDrag={!useExternalUnderlineBaseline}
       triggerRef={triggerRef}
       className={cn(useExternalUnderlineBaseline && 'inline', className)}
       title={title}
@@ -330,7 +396,11 @@ function ResolvedSmartThreadLink({
           </span>
         </span>
       ) : (
-        <InlineLabel presentation={labelPresentation} title={null}>
+        <InlineLabel
+          presentation={labelPresentation}
+          draggablePayload={draggablePayload}
+          title={null}
+        >
           {displayContent}
         </InlineLabel>
       )}

@@ -1,0 +1,151 @@
+/* =========================================================================
+ * 物理随风摇曳 Label 拖拽悬浮层与纸签质感样式
+ * 100% 语义 CSS Token 驱动，零硬编码 Hex、零 transition: all、零入场 ease-in。
+ * ========================================================================= */
+
+body[data-label-dragging="true"],
+body[data-label-dragging="true"] * {
+  cursor: grabbing !important;
+  user-select: none !important;
+  -webkit-user-select: none !important;
+}
+
+.verdor-drag-label-card {
+  --drag-fg: var(--primary);
+  --drag-bg: color-mix(in srgb, var(--primary) 13%, var(--card));
+  --drag-border: color-mix(in srgb, var(--primary) 34%, var(--border));
+
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 300px;
+  padding: 2px 8px 2px 6px;
+  border-radius: var(--verdor-radius-md);
+  border: 1px solid var(--drag-border);
+  background-color: var(--drag-bg);
+  color: var(--drag-fg);
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.35;
+  white-space: nowrap;
+  box-shadow: var(--shadow-popover);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  transition:
+    border-color var(--motion-fast, 140ms) var(--ease-standard, ease-out),
+    box-shadow var(--motion-fast, 140ms) var(--ease-standard, ease-out);
+}
+
+.verdor-drag-label-card--compact {
+  padding: 1.5px 7px 1.5px 5.5px;
+  font-size: 12px;
+  gap: 4px;
+}
+
+.verdor-drag-label-card[data-over-dropzone="true"] {
+  border-color: color-mix(in srgb, var(--primary) 68%, var(--border));
+  box-shadow:
+    var(--shadow-popover),
+    0 0 0 2px color-mix(in srgb, var(--primary) 22%, transparent);
+}
+
+/* 与三段式 InlineLabel 1:1 对齐的语义纸签色系（不透明纸墨基底，确保空中飞越任意背景时清晰锐利） */
+.verdor-drag-label-card--file {
+  --drag-fg: var(--label-file);
+  --drag-bg: color-mix(in srgb, var(--label-file) 15%, var(--card));
+  --drag-border: color-mix(in srgb, var(--label-file) 34%, var(--border));
+  font-family: var(--font-mono, 'JetBrains Mono', ui-monospace, monospace);
+  font-size: 12px;
+}
+
+.dark .verdor-drag-label-card--file,
+html[data-theme="dark"] .verdor-drag-label-card--file {
+  --drag-bg: color-mix(in srgb, var(--label-file) 22%, var(--card));
+  --drag-border: color-mix(in srgb, var(--label-file) 42%, var(--border));
+}
+
+.verdor-drag-label-card--folder {
+  --drag-fg: var(--label-folder, var(--verdor-lapis));
+  --drag-bg: color-mix(in srgb, var(--label-folder, var(--verdor-lapis)) 15%, var(--card));
+  --drag-border: color-mix(in srgb, var(--label-folder, var(--verdor-lapis)) 34%, var(--border));
+  font-family: var(--font-mono, 'JetBrains Mono', ui-monospace, monospace);
+  font-size: 12px;
+}
+
+.dark .verdor-drag-label-card--folder,
+html[data-theme="dark"] .verdor-drag-label-card--folder {
+  --drag-bg: color-mix(in srgb, var(--label-folder, var(--verdor-lapis)) 22%, var(--card));
+  --drag-border: color-mix(in srgb, var(--label-folder, var(--verdor-lapis)) 42%, var(--border));
+}
+
+.verdor-drag-label-card--image {
+  --drag-fg: var(--label-image);
+  --drag-bg: color-mix(in srgb, var(--label-image) 15%, var(--card));
+  --drag-border: color-mix(in srgb, var(--label-image) 34%, var(--border));
+  font-family: var(--font-mono, 'JetBrains Mono', ui-monospace, monospace);
+  font-size: 12px;
+}
+
+.dark .verdor-drag-label-card--image,
+html[data-theme="dark"] .verdor-drag-label-card--image {
+  --drag-bg: color-mix(in srgb, var(--label-image) 22%, var(--card));
+  --drag-border: color-mix(in srgb, var(--label-image) 42%, var(--border));
+}
+
+.verdor-drag-label-card--session {
+  --drag-fg: var(--label-session);
+  --drag-bg: color-mix(in srgb, var(--label-session) 16%, var(--card));
+  --drag-border: color-mix(in srgb, var(--label-session) 36%, var(--border));
+}
+
+.verdor-drag-label-card--link {
+  --drag-fg: var(--label-link);
+  --drag-bg: color-mix(in srgb, var(--label-link) 15%, var(--card));
+  --drag-border: color-mix(in srgb, var(--label-link) 36%, var(--border));
+}
+
+.verdor-drag-label-card--plugin {
+  --drag-fg: var(--label-plugin);
+  --drag-bg: color-mix(in srgb, var(--label-plugin) 15%, var(--card));
+  --drag-border: color-mix(in srgb, var(--label-plugin) 36%, var(--border));
+}
+
+.verdor-drag-label-card--plugin-indigo {
+  --drag-fg: var(--label-plugin-indigo);
+  --drag-bg: color-mix(in srgb, var(--label-plugin-indigo) 15%, var(--card));
+  --drag-border: color-mix(in srgb, var(--label-plugin-indigo) 36%, var(--border));
+}
+
+.verdor-drag-label-card__leading {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+  flex-shrink: 0;
+}
+
+.verdor-drag-label-card__leading svg {
+  display: block;
+}
+
+.verdor-drag-label-card__name {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  line-height: 1.35;
+}
+
+/* 对话输入舱可投放高亮呼吸环（严格仅 border-color / box-shadow 轻过渡） */
+[data-slot="composer-floating-card"][data-label-drop-ready="true"] {
+  border-color: color-mix(in srgb, var(--primary) 42%, var(--border));
+  transition:
+    border-color var(--motion-fast, 140ms) var(--ease-standard, ease-out),
+    box-shadow var(--motion-fast, 140ms) var(--ease-standard, ease-out);
+}
+
+[data-slot="composer-floating-card"][data-label-drop-hover="true"] {
+  border-color: var(--primary);
+}

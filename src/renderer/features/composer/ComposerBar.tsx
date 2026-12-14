@@ -14,6 +14,7 @@ import type {
   TurnAttachmentInput,
 } from '@shared/types/index';
 import { useChatStageWidth } from '@/app/layout/chatStageWidth';
+import { useLabelDropZone } from '@/components/label-drag';
 import { evaluateHarnessCapabilities } from '@/entities/harness/capabilities';
 import { cn } from '@/lib/utils';
 import { getVerdorClient } from '@/platform/runtime';
@@ -474,6 +475,8 @@ const DraftComposer = React.memo(function DraftComposer({
   const [quickPlugins, setQuickPlugins] = React.useState<readonly PluginMentionItem[]>([]);
 
   const editorRef = React.useRef<InlineRichEditorHandle | null>(null);
+  const floatingCardRef = React.useRef<HTMLDivElement | null>(null);
+  const dropZoneId = React.useId();
   const continuationDockRef = React.useRef<ContinuationConfirmDockHandle | null>(null);
   const [continuationInterceptHint, setContinuationInterceptHint] = React.useState<string | null>(
     null,
@@ -1509,6 +1512,19 @@ const DraftComposer = React.memo(function DraftComposer({
   );
 
   const isDisconnected = connectionStatus !== 'connected' && !onSubmitDraft;
+  const { isDraggingAny: isLabelDragReady, isHovered: isLabelDropHovered } = useLabelDropZone({
+    id: `composer-drop-zone-${dropZoneId}`,
+    elementRef: floatingCardRef,
+    disabled: isDisconnected || isContinuationSending,
+    onDrop: (payload, point) => {
+      if (!editorRef.current) return false;
+      if (payload.pluginMeta) {
+        chipLabelCacheRef.current.set(payload.targetKey, payload.pluginMeta);
+      }
+      editorRef.current.insertChipAtPoint(payload, point.x, point.y);
+      return true;
+    },
+  });
   const hasContent =
     Boolean(markupToPlainPrompt(draftMarkup).trim()) || externalFiles.length > 0;
   const isBusySubmitting = sendingCommand || externalSubmitting;
@@ -1655,14 +1671,24 @@ const DraftComposer = React.memo(function DraftComposer({
 
           {/* 1. 独立浮起的纯净圆角输入卡片（内部严禁任何 <hr> 或横向 border-t / border-b 分割线） */}
           <div
+            ref={floatingCardRef}
             data-slot="composer-floating-card"
             data-disabled={isDisconnected ? 'true' : undefined}
+            data-label-drop-ready={isLabelDragReady ? 'true' : undefined}
+            data-label-drop-hover={isLabelDropHovered ? 'true' : undefined}
             onClick={(e) => {
               if (e.target === e.currentTarget) {
                 editorRef.current?.focus();
               }
             }}
-            style={{ boxShadow: 'var(--shadow-float-composer)' }}
+            style={
+              isLabelDropHovered
+                ? {
+                    boxShadow:
+                      'var(--shadow-float-composer), 0 0 0 2px color-mix(in srgb, var(--primary) 24%, transparent)',
+                  }
+                : { boxShadow: 'var(--shadow-float-composer)' }
+            }
             className={cn(
               'relative z-[1] border border-border/90 bg-card',
               effectiveChatStyle === 'editorial-study'
@@ -1673,6 +1699,15 @@ const DraftComposer = React.memo(function DraftComposer({
               isDisconnected && 'opacity-70',
             )}
           >
+            {isLabelDropHovered ? (
+              <div
+                aria-hidden="true"
+                data-slot="composer-label-drop-hint"
+                className="pointer-events-none absolute -top-2.5 right-4 z-[2] inline-flex items-center rounded-md border border-primary/40 bg-card px-2 py-0.5 text-[11px] font-medium text-primary shadow-sm"
+              >
+                松手引用至对话
+              </div>
+            ) : null}
             {effectiveChatStyle === 'precision-workbench' ? (
               <div
                 aria-hidden="true"

@@ -1,5 +1,12 @@
 import * as React from 'react';
 import type { InlineLabelPresentation, InlineLabelTone } from '@shared/types/index';
+import {
+  extractSymbolLookupPath,
+  hydrateChipLeadingIconElement,
+  renderFileTypeSymbolSvgHtml,
+  renderFolderTypeSymbolSvgHtml,
+  resolveFileTypeSymbolKey,
+} from '@/components/icons';
 import { cn } from '@/lib/utils';
 import {
   bindPlainAtMentionsToMarkup,
@@ -58,6 +65,12 @@ export interface InlineRichEditorHandle {
   insertChipAtCaret: (
     payload: InlineChipInsertPayload,
     replaceTrigger?: InlineCaretTrigger | null,
+  ) => void;
+  /** 根据视口落点坐标定位光标并插入三段式原子芯片（供物理 Label 拖拽投放使用）。 */
+  insertChipAtPoint: (
+    payload: InlineChipInsertPayload,
+    clientX: number,
+    clientY: number,
   ) => void;
   /** 将纯文本精确插入当前光标处（常用于 `/` 指令补全或粘贴纯文本）。 */
   insertTextAtCaret: (
@@ -177,12 +190,34 @@ export function createInlineChipElement(
   chip.dataset.hoverKey = presentation.targetKey;
 
   const leadSpan = doc.createElement('span');
-  leadSpan.className = 'inline-flex items-center shrink-0';
-  leadSpan.innerHTML = CHIP_SVG_MAP[presentation.leadingIcon] ?? CHIP_SVG_MAP.file;
+  leadSpan.className = 'composer-chip-leading inline-flex items-center justify-center leading-none shrink-0';
+
+  const lookupPath = extractSymbolLookupPath(presentation.targetKey, presentation.displayName);
+  if (presentation.kind === 'folder') {
+    const rendered = renderFolderTypeSymbolSvgHtml(lookupPath, false, 13);
+    leadSpan.innerHTML = rendered.html;
+    if (rendered.isPendingTier2) {
+      hydrateChipLeadingIconElement(leadSpan, 'folder', lookupPath, 13);
+    }
+  } else if (
+    (presentation.kind === 'file' || presentation.kind === 'image' || presentation.kind === 'diff') &&
+    lookupPath &&
+    (resolveFileTypeSymbolKey(lookupPath) !== 'generic' ||
+      /\.[a-z0-9]{1,10}$/i.test(lookupPath) ||
+      lookupPath.includes('/'))
+  ) {
+    const rendered = renderFileTypeSymbolSvgHtml(lookupPath, 13);
+    leadSpan.innerHTML = rendered.html;
+    if (rendered.isPendingTier2) {
+      hydrateChipLeadingIconElement(leadSpan, 'file', lookupPath, 13);
+    }
+  } else {
+    leadSpan.innerHTML = CHIP_SVG_MAP[presentation.leadingIcon] ?? CHIP_SVG_MAP.file;
+  }
   chip.appendChild(leadSpan);
 
   const nameSpan = doc.createElement('span');
-  nameSpan.className = 'truncate max-w-[180px]';
+  nameSpan.className = 'composer-chip-name truncate max-w-[180px]';
   nameSpan.textContent = presentation.displayName;
   chip.appendChild(nameSpan);
 
@@ -553,13 +588,46 @@ export const InlineRichEditor = React.forwardRef<InlineRichEditorHandle, InlineR
       [],
     );
 
-    const insertChipAtCaret = React.useCallback(
-      (payload: InlineChipInsertPayload, replaceTrigger: InlineCaretTrigger | null = null) => {
-        const el = editorRef.current;
-        if (!el || disabled) return;
-        el.focus();
+    const resolveCaretRangeAtPoint = React.useCallback(
+      (el: HTMLDivElement, clientX: number, clientY: number): Range | null => {
+        const doc = el.ownerDocument as Document & {
+          caretPositionFromPoint?: (x: number, y: number) => { offsetNode: Node; offset: number } | null;
+          caretRangeFromPoint?: (x: number, y: number) => Range | null;
+        };
+        let pointRange: Range | null = null;
+        if (typeof doc.caretRangeFromPoint === 'function') {
+          pointRange = doc.caretRangeFromPoint(clientX, clientY);
+        } else if (typeof doc.caretPositionFromPoint === 'function') {
+          const pos = doc.caretPositionFromPoint(clientX, clientY);
+          if (pos && pos.offsetNode) {
+            pointRange = doc.createRange();
+            pointRange.setStart(pos.offsetNode, pos.offset);
+            pointRange.collapse(true);
+          }
+        }
+        if (!pointRange || !el.contains(pointRange.startContainer)) {
+          return null;
+        }
+        // 若命中已存在的不可编辑原子芯片内部，安全归位至该芯片之后，严禁嵌套写入芯片内部
+        const startEl =
+          pointRange.startContainer.nodeType === Node.ELEMENT_NODE
+            ? (pointRange.startContainer as HTMLElement)
+            : pointRange.startContainer.parentElement;
+        const enclosingChip = startEl?.closest?.('[data-ref-key]') as HTMLElement | null;
+        if (enclosingChip && el.contains(enclosingChip)) {
+          const safeRange = doc.createRange();
+          safeRange.setStartAfter(enclosingChip);
+          safeRange.collapse(true);
+          return safeRange;
+        }
+        return pointRange;
+      },
+      [],
+    );
+
+    const insertChipIntoRange = React.useCallback(
+      (el: HTMLDivElement, range: Range, payload: InlineChipInsertPayload) => {
         const sel = window.getSelection();
-        const range = resolveTargetRange(el, replaceTrigger);
 
         // 若光标前紧贴非空白字符，先补一个轻盈空格避免行内标签粘连。
         if (range.startContainer.nodeType === Node.TEXT_NODE && range.startOffset > 0) {
@@ -576,6 +644,7 @@ export const InlineRichEditor = React.forwardRef<InlineRichEditorHandle, InlineR
           ? resolveInlineChipPresentation(payload.targetKey, payload.displayName, payload.pluginMeta)
           : resolveMetaRef.current(payload.targetKey, payload.displayName);
         const chipEl = createInlineChipElement(el.ownerDocument, presentation);
+        chipEl.dataset.draftToken = buildInlineRefToken(payload.targetKey, payload.displayName);
         range.insertNode(chipEl);
 
         const afterSpace = document.createTextNode(' ');
@@ -595,7 +664,30 @@ export const InlineRichEditor = React.forwardRef<InlineRichEditorHandle, InlineR
         onTriggerChange?.(null);
         syncMarkupFromEditor();
       },
-      [disabled, onTriggerChange, resolveTargetRange, syncMarkupFromEditor],
+      [onTriggerChange, syncMarkupFromEditor],
+    );
+
+    const insertChipAtCaret = React.useCallback(
+      (payload: InlineChipInsertPayload, replaceTrigger: InlineCaretTrigger | null = null) => {
+        const el = editorRef.current;
+        if (!el || disabled) return;
+        el.focus();
+        const range = resolveTargetRange(el, replaceTrigger);
+        insertChipIntoRange(el, range, payload);
+      },
+      [disabled, insertChipIntoRange, resolveTargetRange],
+    );
+
+    const insertChipAtPoint = React.useCallback(
+      (payload: InlineChipInsertPayload, clientX: number, clientY: number) => {
+        const el = editorRef.current;
+        if (!el || disabled) return;
+        el.focus();
+        const range =
+          resolveCaretRangeAtPoint(el, clientX, clientY) ?? resolveTargetRange(el, null);
+        insertChipIntoRange(el, range, payload);
+      },
+      [disabled, insertChipIntoRange, resolveCaretRangeAtPoint, resolveTargetRange],
     );
 
     const insertTextAtCaret = React.useCallback(
@@ -651,6 +743,7 @@ export const InlineRichEditor = React.forwardRef<InlineRichEditorHandle, InlineR
           }
         },
         insertChipAtCaret,
+        insertChipAtPoint,
         insertTextAtCaret,
         clear,
         getMarkup: () => {
@@ -659,7 +752,7 @@ export const InlineRichEditor = React.forwardRef<InlineRichEditorHandle, InlineR
         },
         getElement: () => editorRef.current,
       }),
-      [clear, insertChipAtCaret, insertTextAtCaret],
+      [clear, insertChipAtCaret, insertChipAtPoint, insertTextAtCaret],
     );
 
     const tryConvertCompletedAtMentionAtCaret = React.useCallback((): boolean => {
@@ -785,6 +878,47 @@ export const InlineRichEditor = React.forwardRef<InlineRichEditorHandle, InlineR
       ],
     );
 
+    const insertSanitizedPlainTextIntoRange = React.useCallback(
+      (el: HTMLDivElement, range: Range, plain: string) => {
+        if (!plain) return;
+        const boundMarkup = plain.includes('@') ? bindPlainAtMentionsToMarkup(plain) : plain;
+        const sel = window.getSelection();
+        let lastNode: Node | null = null;
+        for (const segment of parseMarkupSegments(boundMarkup)) {
+          let insertedNode: Node;
+          if (segment.type === 'newline') {
+            const br = el.ownerDocument.createElement('br');
+            br.dataset.draftBreak = 'true';
+            insertedNode = br;
+          } else if (segment.type === 'chip') {
+            const presentation = resolveMetaRef.current(segment.targetKey, segment.displayName);
+            const chip = createInlineChipElement(el.ownerDocument, presentation);
+            chip.dataset.draftToken = buildInlineRefToken(segment.targetKey, segment.displayName);
+            insertedNode = chip;
+          } else {
+            insertedNode = el.ownerDocument.createTextNode(segment.text);
+          }
+          range.insertNode(insertedNode);
+          range.setStartAfter(insertedNode);
+          range.collapse(true);
+          lastNode = insertedNode;
+        }
+        if (lastNode) {
+          const finalRange = document.createRange();
+          finalRange.setStartAfter(lastNode);
+          finalRange.collapse(true);
+          if (sel) {
+            sel.removeAllRanges();
+            sel.addRange(finalRange);
+          }
+          savedRangeRef.current = finalRange.cloneRange();
+        }
+        syncMarkupFromEditor();
+        detectTriggerAtCaret();
+      },
+      [detectTriggerAtCaret, syncMarkupFromEditor],
+    );
+
     const handlePaste = React.useCallback(
       (event: React.ClipboardEvent<HTMLDivElement>) => {
         if (disabled) return;
@@ -809,40 +943,8 @@ export const InlineRichEditor = React.forwardRef<InlineRichEditorHandle, InlineR
           if (boundMarkup !== plain && editorRef.current) {
             const el = editorRef.current;
             el.focus();
-            const sel = window.getSelection();
             const range = resolveTargetRange(el, null);
-            let lastNode: Node | null = null;
-            for (const segment of parseMarkupSegments(boundMarkup)) {
-              let insertedNode: Node;
-              if (segment.type === 'newline') {
-                const br = el.ownerDocument.createElement('br');
-                br.dataset.draftBreak = 'true';
-                insertedNode = br;
-              } else if (segment.type === 'chip') {
-                const presentation = resolveMetaRef.current(segment.targetKey, segment.displayName);
-                const chip = createInlineChipElement(el.ownerDocument, presentation);
-                chip.dataset.draftToken = buildInlineRefToken(segment.targetKey, segment.displayName);
-                insertedNode = chip;
-              } else {
-                insertedNode = el.ownerDocument.createTextNode(segment.text);
-              }
-              range.insertNode(insertedNode);
-              range.setStartAfter(insertedNode);
-              range.collapse(true);
-              lastNode = insertedNode;
-            }
-            if (lastNode) {
-              const finalRange = document.createRange();
-              finalRange.setStartAfter(lastNode);
-              finalRange.collapse(true);
-              if (sel) {
-                sel.removeAllRanges();
-                sel.addRange(finalRange);
-              }
-              savedRangeRef.current = finalRange.cloneRange();
-            }
-            syncMarkupFromEditor();
-            detectTriggerAtCaret();
+            insertSanitizedPlainTextIntoRange(el, range, plain);
             return;
           }
           // 优先使用原生编辑事务，粘贴替换选区后仍可一步撤销。
@@ -853,19 +955,45 @@ export const InlineRichEditor = React.forwardRef<InlineRichEditorHandle, InlineR
           }
         }
       },
-      [detectTriggerAtCaret, disabled, insertTextAtCaret, onExternalFiles, resolveTargetRange, saveCurrentCaret, syncMarkupFromEditor],
+      [
+        disabled,
+        insertSanitizedPlainTextIntoRange,
+        insertTextAtCaret,
+        onExternalFiles,
+        resolveTargetRange,
+        saveCurrentCaret,
+      ],
     );
 
     const handleDrop = React.useCallback(
       (event: React.DragEvent<HTMLDivElement>) => {
-        if (disabled || !onExternalFiles) return;
+        // 严格阻断浏览器原生 contentEditable HTML 拖入，彻底杜绝携带 computed CSS / 脏样式节点注入
+        event.preventDefault();
+        if (disabled) return;
+
         const files = event.dataTransfer?.files ? Array.from(event.dataTransfer.files) : [];
         if (files.length > 0) {
-          event.preventDefault();
-          onExternalFiles(files);
+          onExternalFiles?.(files);
+          return;
         }
+
+        const plain = event.dataTransfer?.getData('text/plain') ?? '';
+        const el = editorRef.current;
+        if (!plain || !el) return;
+
+        el.focus();
+        const targetRange =
+          resolveCaretRangeAtPoint(el, event.clientX, event.clientY) ??
+          resolveTargetRange(el, null);
+        insertSanitizedPlainTextIntoRange(el, targetRange, plain);
       },
-      [disabled, onExternalFiles],
+      [
+        disabled,
+        insertSanitizedPlainTextIntoRange,
+        onExternalFiles,
+        resolveCaretRangeAtPoint,
+        resolveTargetRange,
+      ],
     );
 
     const handleClick = React.useCallback(
@@ -940,7 +1068,7 @@ export const InlineRichEditor = React.forwardRef<InlineRichEditorHandle, InlineR
         onPaste={handlePaste}
         onDrop={handleDrop}
         onDragOver={(e) => {
-          if (onExternalFiles && e.dataTransfer?.types?.includes('Files')) {
+          if (!disabled) {
             e.preventDefault();
           }
         }}

@@ -21,7 +21,17 @@ import {
   X,
 } from 'lucide-react';
 import type { InlineLabelPresentation, InlineLabelTone } from '@shared/types/index';
-import { FileTypeColorIcon, FolderTypeColorIcon } from '@/components/icons/FileTypeColorIcons';
+import {
+  FileTypeColorIcon,
+  FolderTypeColorIcon,
+  extractSymbolLookupPath,
+  resolveFileTypeSymbolKey,
+} from '@/components/icons';
+import {
+  startPendingLabelDrag,
+  useIsLabelDragSource,
+  type DraggableLabelChipPayload,
+} from '@/components/label-drag';
 import { cn } from '@/lib/utils';
 import { enforceInlineLabelTrailingPolicy } from './resolveLabelPresentation';
 import { getLinkCardToneStyle } from './UniversalLinkCard';
@@ -47,6 +57,10 @@ export interface InlineLabelProps {
   readonly className?: string;
   /** 原生提示。嵌入自定义预览触发器时传 null，避免路径重复弹出。 */
   readonly title?: string | null;
+  /** 可选物理随风摇曳拖拽载荷；传入时允许按住整个 Label 拖入对话输入舱并禁用原生 HTML 拖拽。 */
+  readonly draggablePayload?: DraggableLabelChipPayload | null;
+  /** 物理拖拽正式激活时的可选回调（常用于主动收起外层悬浮预览卡片）。 */
+  readonly onDragActivate?: () => void;
 }
 
 // ==============================
@@ -114,32 +128,32 @@ function renderIconByName(iconName: string, className: string): React.ReactNode 
   }
 }
 
-function extractInlineSymbolPath(presentation: InlineLabelPresentation): string {
-  const raw = (presentation.targetKey || presentation.displayName || '').trim();
-  // 剔除 file:/img:/image:/diff:/folder:/dir: 前缀与 :line / #anchor 后缀，便于准确匹配 Symbols 文件后缀图标
-  const withoutScheme = raw.replace(/^(?:file|img|image|diff|folder|dir):/i, '');
-  const withoutAnchor = withoutScheme.split('#')[0] ?? withoutScheme;
-  const withoutLine = withoutAnchor.replace(/:\d+(?::\d+)?(?:-\d+)?$/, '');
-  return withoutLine.trim() || presentation.displayName;
-}
-
 function renderLeadingIcon(presentation: InlineLabelPresentation): React.ReactNode {
+  const lookupPath = extractSymbolLookupPath(presentation.targetKey, presentation.displayName);
   if (presentation.kind === 'folder') {
     return (
       <FolderTypeColorIcon
-        folderPath={extractInlineSymbolPath(presentation)}
+        folderPath={lookupPath}
         size={13}
-        className="shrink-0"
+        className="block shrink-0"
       />
     );
   }
-  if (presentation.kind === 'file' || presentation.kind === 'image') {
-    const filePath = extractInlineSymbolPath(presentation);
-    if (filePath && (/\.[a-z0-9]{1,10}$/i.test(filePath) || filePath.includes('/'))) {
-      return <FileTypeColorIcon filePath={filePath} size={13} className="shrink-0" />;
+  if (
+    presentation.kind === 'file' ||
+    presentation.kind === 'image' ||
+    presentation.kind === 'diff'
+  ) {
+    if (
+      lookupPath &&
+      (resolveFileTypeSymbolKey(lookupPath) !== 'generic' ||
+        /\.[a-z0-9]{1,10}$/i.test(lookupPath) ||
+        lookupPath.includes('/'))
+    ) {
+      return <FileTypeColorIcon filePath={lookupPath} size={13} className="block shrink-0" />;
     }
   }
-  return renderIconByName(presentation.leadingIcon, 'size-3 shrink-0');
+  return renderIconByName(presentation.leadingIcon, 'block size-3 shrink-0');
 }
 
 // ==============================
@@ -163,7 +177,12 @@ export const InlineLabel = React.memo(function InlineLabel({
   onRemove,
   className,
   title,
+  draggablePayload = null,
+  onDragActivate,
 }: InlineLabelProps) {
+  const dragSourceId = React.useId();
+  const isDragEnabled = Boolean(draggablePayload);
+  const isLifted = useIsLabelDragSource(isDragEnabled ? dragSourceId : null);
   const safeTrailing = enforceInlineLabelTrailingPolicy(presentation.kind, presentation.trailing);
   const toneClass = TONE_CLASS_MAP[presentation.tone] ?? TONE_CLASS_MAP.link;
 
@@ -176,12 +195,35 @@ export const InlineLabel = React.memo(function InlineLabel({
     [onRemove, presentation.targetKey],
   );
 
+  const handlePointerDown = React.useCallback(
+    (e: React.PointerEvent<HTMLSpanElement>) => {
+      if (!draggablePayload) return;
+      startPendingLabelDrag(e, {
+        sourceId: dragSourceId,
+        presentation,
+        chipPayload: draggablePayload,
+        compact,
+        onActivate: onDragActivate,
+      });
+    },
+    [compact, dragSourceId, draggablePayload, onDragActivate, presentation],
+  );
+
+  const handleNativeDragStart = React.useCallback((e: React.DragEvent<HTMLSpanElement>) => {
+    e.preventDefault();
+  }, []);
+
   return (
     <span
       data-slot="inline-label"
       data-label-kind={presentation.kind}
       data-label-tone={presentation.tone}
       data-target-key={presentation.targetKey}
+      data-draggable-label={isDragEnabled ? 'true' : undefined}
+      data-label-lifted={isLifted ? 'true' : undefined}
+      draggable={isDragEnabled ? false : undefined}
+      onDragStart={isDragEnabled ? handleNativeDragStart : undefined}
+      onPointerDown={isDragEnabled ? handlePointerDown : undefined}
       title={title === null ? undefined : title ?? presentation.targetKey}
       className={cn(
         'verdor-inline-label',

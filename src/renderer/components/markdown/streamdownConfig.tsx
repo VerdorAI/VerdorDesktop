@@ -323,8 +323,18 @@ export function InlineRefChipLink({
     [handleOpenInRightSide, presentation.displayName, resolved.route],
   );
 
+  const draggablePayload = React.useMemo(
+    () => ({
+      targetKey: presentation.targetKey,
+      displayName: presentation.displayName,
+    }),
+    [presentation.displayName, presentation.targetKey],
+  );
+
   if (resolved.route.kind === 'incomplete') {
-    return <InlineLabel presentation={presentation} compact />;
+    return (
+      <InlineLabel presentation={presentation} draggablePayload={draggablePayload} compact />
+    );
   }
 
   return (
@@ -340,10 +350,16 @@ export function InlineRefChipLink({
         resolved.route.kind === 'folder'
       }
       bareTrigger
+      disableNativeDrag
       onLinkClick={handleClick}
       onOpenInRightSide={handleOpenInRightSide}
     >
-      <InlineLabel presentation={presentation} compact title={null} />
+      <InlineLabel
+        presentation={presentation}
+        draggablePayload={draggablePayload}
+        compact
+        title={null}
+      />
     </LinkHoverCard>
   );
 }

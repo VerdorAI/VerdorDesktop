@@ -1,0 +1,319 @@
+/**
+ * `[Renderer]` 物理随风摇曳 Label 拖拽全局顶层悬浮动画渲染器。
+ *
+ * @remarks
+ * - 基于 `motion/react`（`m.div` + `useMotionValue` + `useSpring` + `useVelocity` + `useAnimationFrame`）
+ *   驱动真实二阶弹簧跟随与「随风摇曳」摆角，弹簧参数全部消费中心模块 `@/lib/motion` 唯一真源；
+ * - 独立位于 `components/label-drag/`，不反向耦合任何业务 Feature，完整复刻三段式纸签胶囊视觉与多色文件图标；
+ * - 完整支持 `full / reduced / off` 三级动效降级与窗口离屏自动静默。
+ *
+ * @packageDocumentation
+ */
+
+import * as React from 'react';
+import {
+  m,
+  useAnimationFrame,
+  useMotionValue,
+  useSpring,
+  useVelocity,
+} from 'motion/react';
+import {
+  CircleDot,
+  FileCode2,
+  FileDiff,
+  FileText,
+  Folder,
+  GitMerge,
+  GitPullRequest,
+  Globe,
+  Hash,
+  Image as ImageIcon,
+  Layers,
+  Link2,
+  MessageSquare,
+  Puzzle,
+  Sparkles,
+} from 'lucide-react';
+import type { InlineLabelPresentation, InlineLabelTone } from '@shared/types/index';
+import {
+  FileTypeColorIcon,
+  FolderTypeColorIcon,
+  extractSymbolLookupPath,
+  resolveFileTypeSymbolKey,
+} from '@/components/icons';
+import {
+  SPRING_LABEL_DRAG_ABSORB,
+  SPRING_LABEL_DRAG_FOLLOW,
+  SPRING_LABEL_DRAG_RETURN,
+  SPRING_LABEL_DRAG_SCALE,
+  SPRING_LABEL_DRAG_SWAY,
+  TRANSITION_INSTANT,
+  TRANSITION_REDUCED_FADE,
+  resolveEffectiveMotionMode,
+} from '@/lib/motion';
+import { cn } from '@/lib/utils';
+import { useUiStore, type ResolvedMotionMode } from '@/stores/ui.store';
+import { useActiveLabelDrag } from './manager';
+import { computeSwayTransformOrigin, computeWindSwayState } from './physics';
+import type { ActiveLabelDragSession } from './types';
+import './label-drag.css';
+
+// ==============================
+// 私有图标与色系视觉映射辅助
+// ==============================
+
+const DRAG_TONE_CLASS_MAP: Readonly<Record<InlineLabelTone, string>> = Object.freeze({
+  file: 'verdor-drag-label-card--file',
+  folder: 'verdor-drag-label-card--folder',
+  image: 'verdor-drag-label-card--image',
+  session: 'verdor-drag-label-card--session',
+  link: 'verdor-drag-label-card--link',
+  plugin: 'verdor-drag-label-card--plugin',
+  'plugin-indigo': 'verdor-drag-label-card--plugin-indigo',
+});
+
+function renderFallbackLeadingIcon(iconName: string): React.ReactNode {
+  const cls = 'size-3 shrink-0';
+  switch (iconName.trim().toLowerCase()) {
+    case 'file-code':
+    case 'file-code-2':
+      return <FileCode2 className={cls} strokeWidth={1.8} />;
+    case 'folder':
+    case 'dir':
+    case 'directory':
+      return <Folder className={cls} strokeWidth={1.8} />;
+    case 'file-diff':
+    case 'diff':
+      return <FileDiff className={cls} strokeWidth={1.8} />;
+    case 'file':
+    case 'file-text':
+      return <FileText className={cls} strokeWidth={1.8} />;
+    case 'image':
+      return <ImageIcon className={cls} strokeWidth={1.8} />;
+    case 'message-square':
+    case 'session':
+      return <MessageSquare className={cls} strokeWidth={1.8} />;
+    case 'globe':
+      return <Globe className={cls} strokeWidth={1.8} />;
+    case 'puzzle':
+    case 'plugin':
+      return <Puzzle className={cls} strokeWidth={1.8} />;
+    case 'git-pull-request':
+      return <GitPullRequest className={cls} strokeWidth={1.8} />;
+    case 'git-merge':
+      return <GitMerge className={cls} strokeWidth={1.8} />;
+    case 'circle-dot':
+      return <CircleDot className={cls} strokeWidth={1.8} />;
+    case 'layers':
+    case 'artifact':
+      return <Layers className={cls} strokeWidth={1.8} />;
+    case 'hash':
+      return <Hash className={cls} strokeWidth={1.8} />;
+    case 'sparkles':
+      return <Sparkles className={cls} strokeWidth={1.8} />;
+    default:
+      return <Link2 className={cls} strokeWidth={1.8} />;
+  }
+}
+
+function renderDragCardLeadingIcon(presentation: InlineLabelPresentation): React.ReactNode {
+  const lookupPath = extractSymbolLookupPath(presentation.targetKey, presentation.displayName);
+  if (presentation.kind === 'folder') {
+    return <FolderTypeColorIcon folderPath={lookupPath} size={13} className="block shrink-0" />;
+  }
+  if (
+    presentation.kind === 'file' ||
+    presentation.kind === 'image' ||
+    presentation.kind === 'diff'
+  ) {
+    if (
+      lookupPath &&
+      (resolveFileTypeSymbolKey(lookupPath) !== 'generic' ||
+        /\.[a-z0-9]{1,10}$/i.test(lookupPath) ||
+        lookupPath.includes('/'))
+    ) {
+      return <FileTypeColorIcon filePath={lookupPath} size={13} className="block shrink-0" />;
+    }
+  }
+  return renderFallbackLeadingIcon(presentation.leadingIcon);
+}
+
+// ==============================
+// 私有物理随风摇曳幽灵标签渲染器
+// ==============================
+
+interface LabelDragGhostProps {
+  readonly session: ActiveLabelDragSession;
+  readonly effectiveMode: ResolvedMotionMode;
+}
+
+const LabelDragGhost: React.FC<LabelDragGhostProps> = ({ session, effectiveMode }) => {
+  const { source, pointer, phase, outcome, hoveredZoneId } = session;
+  const isFullMotion = effectiveMode === 'full';
+  const isOverDropZone = phase === 'dragging' && Boolean(hoveredZoneId);
+
+  const origin = React.useMemo(
+    () => computeSwayTransformOrigin(source.grabOffset, source.sourceRect),
+    [source.grabOffset, source.sourceRect],
+  );
+
+  // 目标左上角坐标：保持鼠标抓取偏移不变，起拖帧零跳变
+  const targetLeft =
+    phase === 'settling' && outcome === 'cancelled'
+      ? source.sourceRect.left
+      : pointer.x - source.grabOffset.x;
+  const targetTop =
+    phase === 'settling' && outcome === 'cancelled'
+      ? source.sourceRect.top
+      : pointer.y - source.grabOffset.y;
+
+  const rawX = useMotionValue(source.sourceRect.left);
+  const rawY = useMotionValue(source.sourceRect.top);
+  const springX = useSpring(rawX, SPRING_LABEL_DRAG_FOLLOW);
+  const springY = useSpring(rawY, SPRING_LABEL_DRAG_FOLLOW);
+
+  const velocityX = useVelocity(springX);
+  const velocityY = useVelocity(springY);
+
+  const rawRotate = useMotionValue(0);
+  const rawSkewX = useMotionValue(0);
+  const rawScale = useMotionValue(1);
+
+  const swayRotate = useSpring(rawRotate, SPRING_LABEL_DRAG_SWAY);
+  const swaySkewX = useSpring(rawSkewX, SPRING_LABEL_DRAG_SWAY);
+  const liftScale = useSpring(rawScale, SPRING_LABEL_DRAG_SCALE);
+
+  // 同步指针目标坐标至 MotionValue（不经 React state 逐帧重算）
+  React.useEffect(() => {
+    if (isFullMotion) {
+      rawX.set(targetLeft);
+      rawY.set(targetTop);
+    } else {
+      rawX.jump(targetLeft);
+      rawY.jump(targetTop);
+      springX.jump(targetLeft);
+      springY.jump(targetTop);
+    }
+  }, [isFullMotion, rawX, rawY, springX, springY, targetLeft, targetTop]);
+
+  // 释放结算阶段归零摇曳倾角并交由外层执行吸入或回弹
+  React.useEffect(() => {
+    if (phase === 'settling' || !isFullMotion) {
+      rawRotate.set(0);
+      rawSkewX.set(0);
+      rawScale.set(1);
+    }
+  }, [isFullMotion, phase, rawRotate, rawScale, rawSkewX]);
+
+  // 借助 motion/react 统一帧调度采样真实弹簧速度并合成空气阻力 + 微风摇曳目标姿态
+  useAnimationFrame((elapsedMs) => {
+    if (!isFullMotion || phase !== 'dragging') return;
+    const elapsedSec = Math.max(0, elapsedMs / 1000);
+    const sway = computeWindSwayState({
+      velocityX: velocityX.get(),
+      velocityY: velocityY.get(),
+      grabRatioX: origin.grabRatioX,
+      elapsedSec,
+      isOverDropZone,
+      effectiveMode,
+    });
+    rawRotate.set(sway.rotateDeg);
+    rawSkewX.set(sway.skewXDeg);
+    rawScale.set(sway.scale);
+  });
+
+  const toneClass = DRAG_TONE_CLASS_MAP[source.presentation.tone] ?? DRAG_TONE_CLASS_MAP.link;
+
+  const settleAnimate =
+    phase === 'settling'
+      ? outcome === 'dropped'
+        ? { opacity: 0, scale: isFullMotion ? 0.72 : 0.96 }
+        : { opacity: 0, scale: 1 }
+      : { opacity: 1, scale: 1 };
+
+  const settleTransition =
+    effectiveMode === 'off'
+      ? TRANSITION_INSTANT
+      : effectiveMode === 'reduced'
+        ? TRANSITION_REDUCED_FADE
+        : outcome === 'dropped'
+          ? SPRING_LABEL_DRAG_ABSORB
+          : SPRING_LABEL_DRAG_RETURN;
+
+  return (
+    <m.div
+      data-slot="label-drag-ghost"
+      data-drag-phase={phase}
+      data-drag-outcome={outcome}
+      data-motion-mode={effectiveMode}
+      style={{
+        position: 'fixed',
+        left: 0,
+        top: 0,
+        x: isFullMotion ? springX : rawX,
+        y: isFullMotion ? springY : rawY,
+        rotate: isFullMotion ? swayRotate : 0,
+        skewX: isFullMotion ? swaySkewX : 0,
+        scale: isFullMotion ? liftScale : 1,
+        transformOrigin: origin.transformOrigin,
+        willChange: 'transform',
+      }}
+      className="pointer-events-none select-none"
+    >
+      <m.div
+        initial={false}
+        animate={settleAnimate}
+        transition={settleTransition}
+        data-over-dropzone={isOverDropZone ? 'true' : 'false'}
+        className={cn(
+          'verdor-drag-label-card',
+          toneClass,
+          source.compact && 'verdor-drag-label-card--compact',
+        )}
+      >
+        <span className="verdor-drag-label-card__leading" aria-hidden="true">
+          {renderDragCardLeadingIcon(source.presentation)}
+        </span>
+        <span className="verdor-drag-label-card__name">
+          {source.presentation.displayName}
+        </span>
+      </m.div>
+    </m.div>
+  );
+};
+
+// ==============================
+// 导出全局物理拖拽顶层挂载组件
+// ==============================
+
+/**
+ * `[Renderer]` 挂载于全局 `<Providers>` 顶层的物理随风摇曳 Label 拖拽覆盖层。
+ *
+ * @remarks
+ * 无活跃拖拽时零 DOM 挂载开销；拖拽激活时以最高标准语义层级 `z-[var(--z-toast)]`
+ * 渲染完整纸签胶囊，支持任意跨区域拖入对话输入舱并严格阻断浏览器原生 HTML/CSS 注入。
+ */
+export const LabelDragOverlay: React.FC = () => {
+  const session = useActiveLabelDrag();
+  const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
+  const isWindowVisible = useUiStore((s) => s.isWindowVisible);
+
+  if (!session) return null;
+
+  const effectiveMode = resolveEffectiveMotionMode(resolvedMotionMode, isWindowVisible);
+
+  return (
+    <div
+      data-slot="label-drag-overlay"
+      aria-hidden="true"
+      className="pointer-events-none fixed inset-0 z-[var(--z-toast)] overflow-hidden"
+    >
+      <LabelDragGhost
+        key={session.sessionId}
+        session={session}
+        effectiveMode={effectiveMode}
+      />
+    </div>
+  );
+};

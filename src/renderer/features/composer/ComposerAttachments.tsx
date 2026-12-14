@@ -1,4 +1,4 @@
-import { AtSign, FileCode2, Image as ImageIcon, X } from 'lucide-react';
+import { Image as ImageIcon, X } from 'lucide-react';
 import { FileTypeColorIcon } from '@/components/icons';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { cn } from '@/lib/utils';
@@ -172,14 +172,10 @@ function QuoteTray({ quotes = [], onRemoveQuote }: Pick<ComposerAttachmentsProps
           key={quote.id}
           data-slot="composer-quote-chip"
           title={quote.filePath}
-          className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-border/80 bg-secondary/75 px-2 py-1 font-mono text-[11.5px] text-foreground"
+          className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-border/80 bg-secondary/75 px-2 py-1 font-mono text-[11.5px] leading-none text-foreground"
         >
-          {quote.kind === 'code' ? (
-            <FileCode2 className="size-3 shrink-0 text-primary" strokeWidth={1.75} />
-          ) : (
-            <AtSign className="size-3 shrink-0 text-primary" strokeWidth={1.75} />
-          )}
-          <span className="max-w-[220px] truncate">{quote.label}</span>
+          <FileTypeColorIcon filePath={quote.filePath} size={13} className="block shrink-0" />
+          <span className="max-w-[220px] truncate leading-[1.35]">{quote.label}</span>
           {onRemoveQuote ? (
             <button
               type="button"

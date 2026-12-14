@@ -16,6 +16,7 @@ import { useTerminalStore } from '@/stores/terminal.store';
 import { useUiStore } from '@/stores/ui.store';
 import { EXTERNAL_WORKSPACE_ROOT, useWorkspaceStore } from '@/stores/workspace.store';
 import { ErrorBoundary } from './ErrorBoundary';
+import { LabelDragOverlay } from '@/components/label-drag';
 
 // ==============================
 // 导出 Props 契约与全局协调器
@@ -467,7 +468,10 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
   return (
     <ErrorBoundary>
       <LazyMotion features={domMax} strict>
-        <MotionConfig reducedMotion={reducedMotion}>{children}</MotionConfig>
+        <MotionConfig reducedMotion={reducedMotion}>
+          {children}
+          <LabelDragOverlay />
+        </MotionConfig>
       </LazyMotion>
     </ErrorBoundary>
   );

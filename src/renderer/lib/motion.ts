@@ -117,6 +117,45 @@ export const SPRING_VELVET_DISMISS: Transition = {
 /** 面板/抽屉专用丝绒弹簧兼容别名，指向唯一真源 {@link SPRING_VELVET_PANEL}。 */
 export const SPRING_PANEL: Transition = SPRING_VELVET_PANEL;
 
+/**
+ * 物理标签拖拽跟手弹簧配置（`useSpring` 与 `m.*` 通用参数真源）。
+ *
+ * @remarks
+ * 高响应轻质量弹簧（`stiffness: 520, damping: 36, mass: 0.55`），保留极轻微的纸签惯性呼吸感而不拖尾掉队。
+ */
+export const SPRING_LABEL_DRAG_FOLLOW = {
+  stiffness: 520,
+  damping: 36,
+  mass: 0.55,
+} as const;
+
+/**
+ * 物理标签拖拽「随风摇曳」复摆阻尼弹簧配置（唯一参数真源）。
+ *
+ * @remarks
+ * 轻阻尼复摆参数（`stiffness: 170, damping: 14, mass: 0.85`），在横向拖动、转向或急停时产生自然风阻摆动并温柔回正。
+ */
+export const SPRING_LABEL_DRAG_SWAY = {
+  stiffness: 170,
+  damping: 14,
+  mass: 0.85,
+} as const;
+
+/**
+ * 物理标签拖拽抬升与悬停投放区缩放弹簧配置（唯一参数真源）。
+ */
+export const SPRING_LABEL_DRAG_SCALE = {
+  stiffness: 320,
+  damping: 28,
+  mass: 0.7,
+} as const;
+
+/** 物理标签取消拖拽时的原位回弹弹簧（复用 {@link SPRING_VELVET_PANEL}）。 */
+export const SPRING_LABEL_DRAG_RETURN: Transition = SPRING_VELVET_PANEL;
+
+/** 物理标签落入对话区时的吸入收敛弹簧（复用 {@link SPRING_VELVET_DISMISS}）。 */
+export const SPRING_LABEL_DRAG_ABSORB: Transition = SPRING_VELVET_DISMISS;
+
 /** 端到端三幕编排标准延迟与错拍上限常量（单位：秒，严格对齐 `spec/0020` 条款 6）。 */
 export const CHOREO_DELAY_WELCOME_HERO_SEC = 0.09;
 export const CHOREO_DELAY_SIDEBAR_SEC = 0.13;

@@ -35,15 +35,15 @@ html[data-motion="off"] .composer-baseui-popup {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 1px 6px 1px 5px;
+  padding: 1.5px 6px 1.5px 5px;
   margin: 0 2px;
   max-width: 100%;
   border-radius: 6px;
   border: 0;
   font-size: 12px;
   font-weight: 500;
-  line-height: 1.45;
-  vertical-align: baseline;
+  line-height: 1.35;
+  vertical-align: -0.18em;
   cursor: pointer;
   text-decoration: none;
   transition:
@@ -205,8 +205,25 @@ html[data-theme="dark"] .label-plugin-indigo {
   font-family: var(--font-code);
   user-select: all;
   -webkit-user-select: all;
-  vertical-align: -1px;
+  vertical-align: -0.18em;
   margin: 0 2px;
+}
+
+.composer-chip-leading {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+}
+
+.composer-chip-leading svg {
+  display: block;
+}
+
+.composer-chip-name {
+  display: inline-flex;
+  align-items: center;
+  line-height: 1.35;
 }
 
 /* 对话态底部底座带中复用 SessionSkillsPopover 时令其弹层向上展开防止底边裁切 */
