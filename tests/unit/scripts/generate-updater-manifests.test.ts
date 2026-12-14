@@ -57,7 +57,7 @@ describe('plan/0062 Wave 1 · generate-updater-manifests.mjs 6 架构集中合�
     fs.writeFileSync(path.join(dir, `Verdor-${ver}-mac-x64.zip`), 'mac-x64-zip');
     fs.writeFileSync(path.join(dir, `Verdor-Setup-${ver}-win-x64.exe`), 'win-x64-exe');
     fs.writeFileSync(path.join(dir, `Verdor-Setup-${ver}-win-arm64.exe`), 'win-arm64-exe');
-    const x64BmSize = writeFakeAppImage(path.join(dir, `Verdor-${ver}-linux-x64.AppImage`), 'linux-x64');
+    const x64BmSize = writeFakeAppImage(path.join(dir, `Verdor-${ver}-linux-x86_64.AppImage`), 'linux-x64');
     const arm64BmSize = writeFakeAppImage(path.join(dir, `Verdor-${ver}-linux-arm64.AppImage`), 'linux-arm64');
 
     const res = mod.generateUpdaterManifests({

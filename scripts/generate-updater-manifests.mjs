@@ -104,20 +104,34 @@ export function generateUpdaterManifests(options = {}) {
   ).trim();
   const privKey = privateKeyPem ? crypto.createPrivateKey(privateKeyPem) : null;
 
-  const requiredAssets = {
-    macArm64: `Verdor-${version}-mac-arm64.zip`,
-    macX64: `Verdor-${version}-mac-x64.zip`,
-    winX64: `Verdor-Setup-${version}-win-x64.exe`,
-    winArm64: `Verdor-Setup-${version}-win-arm64.exe`,
-    linuxX64: `Verdor-${version}-linux-x64.AppImage`,
-    linuxArm64: `Verdor-${version}-linux-arm64.AppImage`,
+  const resolveAsset = (candidates) => {
+    for (const filename of candidates) {
+      const full = path.join(inputDir, filename);
+      if (fs.existsSync(full) && fs.statSync(full).isFile()) {
+        return filename;
+      }
+    }
+    return null;
   };
 
+  // electron-builder 在 Linux AppImage 上将 x64 自动规范为 x86_64（兼容 x86_64 与 x64 两种命名）
+  const requiredAssetCandidates = {
+    macArm64: [`Verdor-${version}-mac-arm64.zip`],
+    macX64: [`Verdor-${version}-mac-x64.zip`],
+    winX64: [`Verdor-Setup-${version}-win-x64.exe`],
+    winArm64: [`Verdor-Setup-${version}-win-arm64.exe`],
+    linuxX64: [`Verdor-${version}-linux-x86_64.AppImage`, `Verdor-${version}-linux-x64.AppImage`],
+    linuxArm64: [`Verdor-${version}-linux-arm64.AppImage`],
+  };
+
+  const resolvedAssets = {};
   const missing = [];
-  for (const filename of Object.values(requiredAssets)) {
-    const full = path.join(inputDir, filename);
-    if (!fs.existsSync(full) || !fs.statSync(full).isFile()) {
-      missing.push(filename);
+  for (const [key, candidates] of Object.entries(requiredAssetCandidates)) {
+    const matched = resolveAsset(candidates);
+    if (!matched) {
+      missing.push(candidates[0]);
+    } else {
+      resolvedAssets[key] = matched;
     }
   }
   if (missing.length > 0) {
@@ -136,12 +150,12 @@ export function generateUpdaterManifests(options = {}) {
     };
   };
 
-  const macArm64 = statAsset(requiredAssets.macArm64);
-  const macX64 = statAsset(requiredAssets.macX64);
-  const winX64 = statAsset(requiredAssets.winX64);
-  const winArm64 = statAsset(requiredAssets.winArm64);
-  const linuxX64 = statAsset(requiredAssets.linuxX64, true);
-  const linuxArm64 = statAsset(requiredAssets.linuxArm64, true);
+  const macArm64 = statAsset(resolvedAssets.macArm64);
+  const macX64 = statAsset(resolvedAssets.macX64);
+  const winX64 = statAsset(resolvedAssets.winX64);
+  const winArm64 = statAsset(resolvedAssets.winArm64);
+  const linuxX64 = statAsset(resolvedAssets.linuxX64, true);
+  const linuxArm64 = statAsset(resolvedAssets.linuxArm64, true);
 
   const manifests = {
     'latest-mac.yml': renderElectronManifestYaml(version, releaseDate, [macArm64, macX64]),
