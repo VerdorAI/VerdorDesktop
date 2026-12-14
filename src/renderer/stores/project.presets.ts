@@ -91,7 +91,7 @@ export function createPresetSlice(
   function requireRevision(input: DeleteWorkspacePresetInput) {
     const preset = get().workspacePresets.find((item) => item.workspaceId === input.workspaceId);
     if (!preset || preset.revision !== input.expectedRevision || get().presetsUnsupported) {
-      throw new Error('ABORTED: 工作区已变更，请刷新后重试');
+      throw new Error('工作区已变更，请刷新后重试');
     }
     return preset;
   }
@@ -107,6 +107,8 @@ export function createPresetSlice(
     const epoch = generation();
     if (writing === epoch) throw new Error('工作区正在更新，请稍后重试');
     writing = epoch;
+    let caughtError: unknown = null;
+    let hasError = false;
     try {
       const result = await request();
       if (epoch !== generation()) throw new Error('设备已切换，请刷新工作区');
@@ -117,10 +119,15 @@ export function createPresetSlice(
       if (reload) void get().loadWorkspacePresets();
       return result;
     } catch (error) {
-      if (epoch === generation()) await refreshConflict(error);
+      caughtError = error;
+      hasError = true;
       throw error;
     } finally {
+      // BUG 0115：先释放写锁再异步刷新冲突清单，防止 refreshConflict 卡死 writing 锁。
       if (writing === epoch) writing = undefined;
+      if (hasError && epoch === generation()) {
+        void refreshConflict(caughtError).catch(() => {});
+      }
     }
   }
 
@@ -184,7 +191,7 @@ export function createPresetSlice(
       const registered = new Set(get().registeredRepos.map((repo) => repo.repoId));
       const missing = current.repoIds.filter((id) => !registered.has(id));
       if (missing.length || !current.repoIds.length) {
-        throw new Error(`FAILED_PRECONDITION: 项目不可用，本次未加入：${missing.join('、')}`);
+        throw new Error(`项目不可用，本次未加入：${missing.join('、')}`);
       }
       set((state) => ({ draftRepoIds: [...new Set([...state.draftRepoIds, ...current.repoIds])] }));
     },

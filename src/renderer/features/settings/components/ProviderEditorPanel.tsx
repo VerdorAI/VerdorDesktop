@@ -585,18 +585,9 @@ export const ProviderEditorPanel: React.FC<ProviderEditorPanelProps> = ({
     try {
       const client = getVerdorClient();
 
-      if (credentialToWrite) {
-        await client.setProviderAuth({
-          providerId,
-          apiKey: credentialToWrite,
-        });
-        // 凭据一经提交立即清空前端草稿态，永不驻留内存或 localStorage
-        clearSecretState();
-        setEnvVarDraft('');
-        if (isStale()) return;
-      }
-
-      await client.upsertModelProvider({
+      // BUG 0115：原子单次提交服务商定义与可选内联凭据（由 Daemon 先校验落盘配置再写凭据），
+      // 彻底避免配置校验失败遗留孤儿凭据或提前清空用户密钥；兼容旧版 Daemon 时仅在配置落盘成功后再补写凭据。
+      const savedProvider = await client.upsertModelProvider({
         providerId,
         displayName: trimmedName,
         presetId: selectedPresetId,
@@ -604,7 +595,20 @@ export const ProviderEditorPanel: React.FC<ProviderEditorPanelProps> = ({
         baseUrl: trimmedUrl,
         authOptional: authMode === 'none',
         models: selectedModels,
+        ...(credentialToWrite ? { inlineApiKey: { apiKey: credentialToWrite } } : {}),
       });
+      if (isStale()) return;
+
+      if (credentialToWrite && savedProvider && !savedProvider.authConfigured) {
+        await client.setProviderAuth({
+          providerId,
+          apiKey: credentialToWrite,
+        });
+        if (isStale()) return;
+      }
+
+      clearSecretState();
+      setEnvVarDraft('');
       if (isStale()) return;
 
       pushToast(

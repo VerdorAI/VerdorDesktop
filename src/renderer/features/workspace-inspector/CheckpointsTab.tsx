@@ -11,10 +11,11 @@ import {
   RotateCcw,
   Undo2,
 } from 'lucide-react';
-import type {
-  CheckpointFileChange__Output,
-  RollbackMode,
-  TurnCheckpointSummary__Output,
+import {
+  extractStructuredErrorReason,
+  type CheckpointFileChange__Output,
+  type RollbackMode,
+  type TurnCheckpointSummary__Output,
 } from '@shared/types/index';
 import { AsyncActionButton, DiffViewer, EmptyState } from '@/components/common';
 import { Button } from '@/components/ui/button';
@@ -223,13 +224,15 @@ export const CheckpointsTab: React.FC<CheckpointsTabProps> = ({ className }) => 
 
   const undoCount = session?.undoCount ?? checkpoints.length;
   const redoCount = session?.redoCount ?? 0;
+  const rollingBackRef = React.useRef(false);
 
   const executeRollbackAction = React.useCallback(
     async (
       params: { targetTurnId?: string; steps?: number; mode: RollbackMode },
       force = false,
     ) => {
-      if (!activeSessionId || !isIdle) return;
+      if (!activeSessionId || !isIdle || rollingBackRef.current) return;
+      rollingBackRef.current = true;
       setFeedback(null);
       try {
         const res = await rollbackSession({
@@ -249,11 +252,13 @@ export const CheckpointsTab: React.FC<CheckpointsTabProps> = ({ className }) => 
               : `已回退 ${turns} 轮对话`;
         setFeedback({ kind: 'ok', text });
       } catch (err) {
+        const reason = extractStructuredErrorReason(err);
         const msg = err instanceof Error ? err.message : String(err);
         if (
           !force &&
           params.mode !== 'ROLLBACK_MODE_CONVERSATION_ONLY' &&
-          (msg.includes('external edits') || msg.includes('外部手动修改'))
+          (reason === 'WORKSPACE_EXTERNAL_DRIFT' ||
+            (!reason && (msg.includes('external edits') || msg.includes('外部手动修改'))))
         ) {
           setPendingDriftAction(params);
           return;
@@ -262,6 +267,8 @@ export const CheckpointsTab: React.FC<CheckpointsTabProps> = ({ className }) => 
           kind: 'error',
           text: err instanceof Error ? err.message : '回退失败',
         });
+      } finally {
+        rollingBackRef.current = false;
       }
     },
     [activeSessionId, isIdle, rollbackSession],

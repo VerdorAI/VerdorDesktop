@@ -98,10 +98,10 @@ export const WorkspacePresetsCard: React.FC<WorkspacePresetsCardProps> = ({ focu
       open(null);
       setQuery('');
     } catch {
-      // 不重放写请求，也不把新版本号自动套到旧表单上。
+      // 不重放写请求，也不把新版本号自动套到旧表单上；先释放提交锁再后台刷新，避免锁死界面（BUG 0115）。
       if (!mounted.current) return;
       setError(deleting ? '未能确认删除结果，请核对后重试。' : '未能确认保存结果，请核对工作区名称和项目后重试。');
-      await Promise.all([load(), reloadRepos()]);
+      void Promise.allSettled([load(), reloadRepos()]);
     } finally {
       setBusy(false);
     }

@@ -372,6 +372,8 @@ export interface UpsertModelProviderInput {
   readonly displayName?: string;
   readonly presetId?: string;
   readonly authOptional?: boolean;
+  /** 可选内联 API 密钥，由 Daemon 在配置校验落盘成功后原子写入（BUG 0115）。 */
+  readonly inlineApiKey?: { readonly apiKey: string };
 }
 
 /**

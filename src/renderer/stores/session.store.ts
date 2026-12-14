@@ -965,8 +965,15 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
       applyLocalMode('SESSION_CONTROL_MODE_USER_TAKEN_OVER');
       return resp;
     } catch (err) {
+      const grpcCode = (err as { grpcCode?: unknown; code?: unknown } | null)?.grpcCode ??
+        (err as { code?: unknown } | null)?.code;
       const msg = err instanceof Error ? err.message : String(err ?? '');
-      if (/UNIMPLEMENTED|unknown|command payload is required/i.test(msg)) {
+      // BUG 0115：严格收窄至明确的 UNIMPLEMENTED / 旧版无此命令才回退，绝不在宽泛 unknown 错误下伪造接管成功。
+      const isLegacyUnsupported =
+        grpcCode === 12 ||
+        grpcCode === 'UNIMPLEMENTED' ||
+        /\bUNIMPLEMENTED\b|command payload is required|unknown (service|method)/i.test(msg);
+      if (isLegacyUnsupported) {
         applyLocalMode('SESSION_CONTROL_MODE_USER_TAKEN_OVER');
         return null;
       }
@@ -1016,8 +1023,14 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
       applyLocalMode('SESSION_CONTROL_MODE_AI_MANAGED');
       return resp;
     } catch (err) {
+      const grpcCode = (err as { grpcCode?: unknown; code?: unknown } | null)?.grpcCode ??
+        (err as { code?: unknown } | null)?.code;
       const msg = err instanceof Error ? err.message : String(err ?? '');
-      if (/UNIMPLEMENTED|unknown|command payload is required/i.test(msg)) {
+      const isLegacyUnsupported =
+        grpcCode === 12 ||
+        grpcCode === 'UNIMPLEMENTED' ||
+        /\bUNIMPLEMENTED\b|command payload is required|unknown (service|method)/i.test(msg);
+      if (isLegacyUnsupported) {
         applyLocalMode('SESSION_CONTROL_MODE_AI_MANAGED');
         return null;
       }

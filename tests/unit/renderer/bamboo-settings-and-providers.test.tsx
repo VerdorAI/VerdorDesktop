@@ -156,7 +156,7 @@ afterEach(() => {
 });
 
 describe('ProviderEditorPanel Write-Only 安全边界与表单行为', () => {
-  it('新建服务商提交时先调用 setProviderAuth 再调用 upsertModelProvider，立即清空密钥状态且零 localStorage 落盘', async () => {
+  it('BUG 0115：新建服务商通过单次原子 upsertModelProvider(inlineApiKey) 提交，零前置孤儿凭据写入，成功后清空密钥状态且零 localStorage 落盘', async () => {
     const callOrder: string[] = [];
     const setItemSpy = vi.fn();
     vi.stubGlobal('localStorage', {
@@ -217,12 +217,15 @@ describe('ProviderEditorPanel Write-Only 安全边界与表单行为', () => {
     await (saveBtn!.props.onClick as () => Promise<void>)();
     harness.rerender();
 
-    expect(callOrder).toEqual(['setProviderAuth:openai', 'upsertModelProvider:openai']);
-    expect(setProviderAuth).toHaveBeenCalledWith({
-      providerId: 'openai',
-      apiKey: 'sk-secret-value-9999',
-    });
+    expect(callOrder).toEqual(['upsertModelProvider:openai']);
+    expect(setProviderAuth).not.toHaveBeenCalled();
     expect(upsertModelProvider).toHaveBeenCalledTimes(1);
+    expect(upsertModelProvider).toHaveBeenCalledWith(
+      expect.objectContaining({
+        providerId: 'openai',
+        inlineApiKey: { apiKey: 'sk-secret-value-9999' },
+      }),
+    );
     expect(onSaved).toHaveBeenCalledWith('openai');
 
     // 提交后输入框密钥状态立即清零，且绝不落盘 localStorage

@@ -1796,6 +1796,7 @@ export async function upsertModelProviderViaConnect(
     displayName: req.displayName ?? '',
     presetId: req.presetId ?? '',
     authOptional: Boolean(req.authOptional),
+    ...(req.inlineApiKey?.apiKey ? { inlineApiKey: { apiKey: req.inlineApiKey.apiKey } } : {}),
   };
   const res = await invokeConnectUnary<
     Record<string, unknown>,

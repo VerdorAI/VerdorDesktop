@@ -102,7 +102,7 @@ describe('工作区清单与草稿', () => {
     state().setDraftRepoIds(['X']);
     useProjectStore.setState({ registeredRepos: repos.filter((repo) => repo.repoId !== 'B') });
     expect(() => state().addWorkspaceToDraft(second)).toThrow('B');
-    expect(() => state().addWorkspaceToDraft({ ...first, revision: '1' })).toThrow('ABORTED');
+    expect(() => state().addWorkspaceToDraft({ ...first, revision: '1' })).toThrow('工作区已变更，请刷新后重试');
     expect(state().draftRepoIds).toEqual(['X']);
     expect(attachProjectMount).not.toHaveBeenCalled();
   });

@@ -217,6 +217,7 @@ let mcpGen = 0;
 let skillsGen = 0;
 let skillContentGen = 0;
 let localSkillsGen = 0;
+let marketResetGen = 0;
 
 function resolveNodeKey(): string {
   const conn = useConnectionStore.getState();
@@ -501,9 +502,14 @@ export const useMarketStore = create<MarketStoreState>((set, get) => ({
     if (typeof client.installMarketItem !== 'function') {
       throw new Error('当前连接的设备服务暂不支持从市场安装扩展');
     }
+    const expectedNode = resolveNodeKey();
+    const resetAtStart = marketResetGen;
+    const isSameContext = () =>
+      marketResetGen === resetAtStart && resolveNodeKey() === expectedNode;
     set({ installing: true });
     try {
       const result = await client.installMarketItem(input);
+      if (!isSameContext()) return result;
       set({ installing: false, inspection: null, inspectError: null });
       await Promise.allSettled([
         usePluginStore.getState().refreshPlugins(workspaceRoot),
@@ -514,16 +520,25 @@ export const useMarketStore = create<MarketStoreState>((set, get) => ({
       ]);
       return result;
     } catch (err) {
-      set({ installing: false });
+      if (isSameContext()) {
+        set({ installing: false });
+      }
       throw err;
     }
   },
 
   quickInstallItem: async (sourceId, listingId, workspaceRoot = '') => {
     const key = buildMarketItemKey(sourceId, listingId);
+    const expectedNode = resolveNodeKey();
+    const resetAtStart = marketResetGen;
+    const isSameContext = () =>
+      marketResetGen === resetAtStart && resolveNodeKey() === expectedNode;
     set({ quickInstallingKey: key });
     try {
       const inspection = await get().inspectItem(sourceId, listingId);
+      if (!isSameContext()) {
+        return { ok: false, error: '已切换节点，安装已取消' };
+      }
       if (!inspection) {
         return {
           ok: false,
@@ -578,7 +593,7 @@ export const useMarketStore = create<MarketStoreState>((set, get) => ({
         error: err instanceof Error ? err.message : String(err),
       };
     } finally {
-      if (get().quickInstallingKey === key) {
+      if (isSameContext() && get().quickInstallingKey === key) {
         set({ quickInstallingKey: null });
       }
     }
@@ -615,12 +630,17 @@ export const useMarketStore = create<MarketStoreState>((set, get) => ({
     if (targets.length === 0) {
       return { succeeded: 0, failed: 0, needsConfig: 0 };
     }
+    const expectedNode = resolveNodeKey();
+    const resetAtStart = marketResetGen;
+    const isSameContext = () =>
+      marketResetGen === resetAtStart && resolveNodeKey() === expectedNode;
     set({ batchUpdating: true });
     let succeeded = 0;
     let failed = 0;
     let needsConfig = 0;
     try {
       for (const entry of targets) {
+        if (!isSameContext()) break;
         if (entry.yanked) {
           needsConfig += 1;
           continue;
@@ -631,6 +651,7 @@ export const useMarketStore = create<MarketStoreState>((set, get) => ({
             listingId: entry.listingId,
             version: entry.latestVersion,
           });
+          if (!isSameContext()) break;
           const hasMissingRequiredEnv = inspection.envRequirements.some(
             (env) => env.required && !env.isSet,
           );
@@ -660,16 +681,20 @@ export const useMarketStore = create<MarketStoreState>((set, get) => ({
           failed += 1;
         }
       }
-      await Promise.allSettled([
-        usePluginStore.getState().refreshPlugins(workspaceRoot),
-        get().loadMcpServers(),
-        get().loadSkills(workspaceRoot),
-        get().searchCatalog(),
-        get().checkUpdates(),
-      ]);
+      if (isSameContext()) {
+        await Promise.allSettled([
+          usePluginStore.getState().refreshPlugins(workspaceRoot),
+          get().loadMcpServers(),
+          get().loadSkills(workspaceRoot),
+          get().searchCatalog(),
+          get().checkUpdates(),
+        ]);
+      }
       return { succeeded, failed, needsConfig };
     } finally {
-      set({ batchUpdating: false });
+      if (isSameContext()) {
+        set({ batchUpdating: false });
+      }
     }
   },
 
@@ -704,9 +729,13 @@ export const useMarketStore = create<MarketStoreState>((set, get) => ({
     if (typeof client.upsertMcpServer !== 'function') {
       throw new Error('当前连接的设备服务暂不支持编辑 MCP 服务');
     }
+    const expectedNode = resolveNodeKey();
+    const resetAtStart = marketResetGen;
     const saved = await client.upsertMcpServer(input);
-    await get().loadMcpServers();
-    void useConnectionStore.getState().refreshConfigSummary().catch(() => {});
+    if (marketResetGen === resetAtStart && resolveNodeKey() === expectedNode) {
+      await get().loadMcpServers();
+      void useConnectionStore.getState().refreshConfigSummary().catch(() => {});
+    }
     return saved;
   },
 
@@ -715,9 +744,13 @@ export const useMarketStore = create<MarketStoreState>((set, get) => ({
     if (typeof client.deleteMcpServer !== 'function') {
       throw new Error('当前连接的设备服务暂不支持删除 MCP 服务');
     }
+    const expectedNode = resolveNodeKey();
+    const resetAtStart = marketResetGen;
     const res = await client.deleteMcpServer({ name });
-    await get().loadMcpServers();
-    void useConnectionStore.getState().refreshConfigSummary().catch(() => {});
+    if (marketResetGen === resetAtStart && resolveNodeKey() === expectedNode) {
+      await get().loadMcpServers();
+      void useConnectionStore.getState().refreshConfigSummary().catch(() => {});
+    }
     return res.deleted;
   },
 
@@ -726,9 +759,13 @@ export const useMarketStore = create<MarketStoreState>((set, get) => ({
     if (typeof client.setMcpServerEnabled !== 'function') {
       throw new Error('当前连接的设备服务暂不支持启停 MCP 服务');
     }
+    const expectedNode = resolveNodeKey();
+    const resetAtStart = marketResetGen;
     const updated = await client.setMcpServerEnabled({ name, enabled });
-    await get().loadMcpServers();
-    void useConnectionStore.getState().refreshConfigSummary().catch(() => {});
+    if (marketResetGen === resetAtStart && resolveNodeKey() === expectedNode) {
+      await get().loadMcpServers();
+      void useConnectionStore.getState().refreshConfigSummary().catch(() => {});
+    }
     return updated;
   },
 
@@ -737,13 +774,19 @@ export const useMarketStore = create<MarketStoreState>((set, get) => ({
     if (typeof client.reconnectMcpServer !== 'function') {
       throw new Error('当前连接的设备服务暂不支持重连 MCP 服务');
     }
+    const expectedNode = resolveNodeKey();
+    const resetAtStart = marketResetGen;
+    const isSameContext = () =>
+      marketResetGen === resetAtStart && resolveNodeKey() === expectedNode;
     set({ reconnectingMcpName: name, mcpError: null });
     try {
       const updated = await client.reconnectMcpServer(name);
-      await get().loadMcpServers();
+      if (isSameContext()) {
+        await get().loadMcpServers();
+      }
       return updated;
     } finally {
-      if (get().reconnectingMcpName === name) {
+      if (isSameContext() && get().reconnectingMcpName === name) {
         set({ reconnectingMcpName: null });
       }
     }
@@ -868,6 +911,7 @@ export const useMarketStore = create<MarketStoreState>((set, get) => ({
   },
 
   reset: () => {
+    marketResetGen += 1;
     sourcesGen += 1;
     searchGen += 1;
     detailGen += 1;

@@ -302,7 +302,21 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
     (event: React.MouseEvent, sessionId: string) => {
       event.stopPropagation();
       const wasPinned = pinnedSessionIds.includes(sessionId);
+      const nextPinned = !wasPinned;
       togglePinSession(sessionId);
+      // BUG 0115：侧栏快捷置顶同步持久化至 Daemon，消除本机 ui.store 与 Daemon 闲置归档依据的双轨撕裂；非兼容错误回滚。
+      void useSessionStore
+        .getState()
+        .updateSessionMetadata({
+          sessionId,
+          pinned: nextPinned,
+        })
+        .catch((err) => {
+          const msg = err instanceof Error ? err.message : String(err ?? '');
+          if (/\bUNIMPLEMENTED\b|HTTP\s*(404|501)/i.test(msg)) return;
+          togglePinSession(sessionId);
+          pushToast('同步置顶状态失败，已恢复原状态', 'error');
+        });
       pushToast(wasPinned ? '已取消置顶对话' : '已置顶对话');
     },
     [pinnedSessionIds, pushToast, togglePinSession],
@@ -311,7 +325,15 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
   const handleQuickMarkRead = React.useCallback(
     (event: React.MouseEvent, session: SessionSummary__Output) => {
       event.stopPropagation();
-      markSessionRead(session.sessionId, Math.max(parseLatestSeq(session), 1));
+      const targetSeq = Math.max(parseLatestSeq(session), 1);
+      markSessionRead(session.sessionId, targetSeq);
+      void useSessionStore
+        .getState()
+        .updateSessionMetadata({
+          sessionId: session.sessionId,
+          lastReadSeq: targetSeq,
+        })
+        .catch(() => {});
       pushToast('已标记为已读');
     },
     [markSessionRead, pushToast],
@@ -328,6 +350,13 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
         .filter((it) => it.sessionId);
       if (batch.length > 0) {
         markSessionsReadBatch(batch);
+        const updateMeta = useSessionStore.getState().updateSessionMetadata;
+        for (const item of batch) {
+          void updateMeta({
+            sessionId: item.sessionId,
+            lastReadSeq: item.seq,
+          }).catch(() => {});
+        }
         pushToast('已全部标记为已读');
       }
     },

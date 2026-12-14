@@ -156,7 +156,7 @@ describe('W3 归档交互', () => {
     expect(useArchiveStore.getState().archivingSessionIds.other).toBeUndefined();
   });
 
-  it('BUG 0090：不同会话归档可并发推进不互相吞点击，且前置确认后立即回调退出当前会话', async () => {
+  it('BUG 0090 & 0115：不同会话归档可并发推进不互相吞点击，且仅在归档 RPC 成功后才退出当前会话', async () => {
     const ask = vi.fn<Parameters<typeof createArchiveActions>[1]>();
     const resolvers: Record<string, () => void> = {};
     const archive = vi.fn((sessionId: string) => new Promise<void>((resolve) => {
@@ -172,13 +172,14 @@ describe('W3 归档交互', () => {
 
     const p1 = actions.archive([s1]);
     await Promise.resolve();
-    expect(onExitActiveSession).toHaveBeenCalledWith('s1');
+    // BUG 0115：归档 RPC 尚未确认前绝不提前踢出当前会话
+    expect(onExitActiveSession).not.toHaveBeenCalled();
     expect(archive).toHaveBeenCalledWith('s1', false);
 
     // s1 尚未返回时，点击归档 s2 不被阻塞
     const p2 = actions.archive([s2]);
     await Promise.resolve();
-    expect(onExitActiveSession).toHaveBeenCalledWith('s2');
+    expect(onExitActiveSession).not.toHaveBeenCalled();
     expect(archive).toHaveBeenCalledWith('s2', false);
 
     // s1 重复点击仍防重入
@@ -188,5 +189,7 @@ describe('W3 归档交互', () => {
     resolvers.s1();
     resolvers.s2();
     await Promise.all([p1, p2]);
+    expect(onExitActiveSession).toHaveBeenCalledWith('s1');
+    expect(onExitActiveSession).toHaveBeenCalledWith('s2');
   });
 });

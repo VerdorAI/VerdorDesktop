@@ -172,11 +172,11 @@ function isUnimplementedError(error: unknown): boolean {
 }
 
 function resolveNoticeAlertLevel(notice: QuotaThresholdNoticeDto): QuotaAlertLevel | null {
-  const fromPct = deriveQuotaAlertLevel(notice.usedPercent);
-  if (fromPct === 'critical' || notice.level === 'critical') return 'critical';
-  if (fromPct === 'warning' || notice.level === 'warning') return 'warning';
-  if (fromPct === 'elevated') return 'elevated';
-  return null;
+  // BUG 0115：忠实采信 Daemon 权威下发的配额告警级别，仅在旧版服务端缺省 level 时才按百分比回落。
+  if (notice.level === 'critical' || notice.level === 'warning' || notice.level === 'elevated') {
+    return notice.level;
+  }
+  return deriveQuotaAlertLevel(notice.usedPercent);
 }
 
 function mergeProviderSnapshots(

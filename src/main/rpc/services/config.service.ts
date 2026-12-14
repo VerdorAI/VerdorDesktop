@@ -260,6 +260,7 @@ export class ConfigRpcService {
       displayName: req.displayName ?? '',
       presetId: req.presetId ?? '',
       authOptional: Boolean(req.authOptional),
+      ...(req.inlineApiKey?.apiKey ? { inlineApiKey: { apiKey: req.inlineApiKey.apiKey } } : {}),
     };
 
     return new Promise((resolve, reject) => {

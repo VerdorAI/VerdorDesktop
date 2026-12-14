@@ -671,10 +671,27 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
       if (!isImportedPlugin) return;
       setPluginActionBusy(true);
       try {
+        // BUG 0115：与 ExtensionsSection 统一安全策略——先 checkOnly 预审，严禁硬编码 approveExecution: true 绕过本机执行审批！
+        const checkRes = await updateImportedPlugin({
+          pluginId: plugin.pluginId,
+          checkOnly: true,
+          approveExecution: false,
+        });
+        if (!checkRes.updateAvailable) {
+          pushToast(`「${plugin.displayName || plugin.pluginId}」已是最新版本`);
+          return;
+        }
+        if (checkRes.inspection?.requiresExecutionApproval) {
+          pushToast(
+            `「${plugin.displayName || plugin.pluginId}」更新包含新的本机执行权限，请前往「设置 → 扩展」审阅后确认更新`,
+            'warning',
+          );
+          return;
+        }
         const res = await updateImportedPlugin({
           pluginId: plugin.pluginId,
           checkOnly: false,
-          approveExecution: true,
+          approveExecution: false,
         });
         if (res.updated) {
           pushToast(`已更新「${plugin.displayName || plugin.pluginId}」`);

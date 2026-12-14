@@ -1,6 +1,10 @@
 import * as React from 'react';
 import { useNavigate } from '@tanstack/react-router';
-import { isSubSessionActive, type SessionSummary__Output as Session } from '@shared/types/index';
+import {
+  extractStructuredErrorReason,
+  isSubSessionActive,
+  type SessionSummary__Output as Session,
+} from '@shared/types/index';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { sessionQueue } from '@/features/approval/sessionQueue';
@@ -193,13 +197,15 @@ export function createArchiveActions(
         const force = guard === 'confirm';
         if (force && (!(await confirm()) || !current())) return 'aborted';
 
-        // 通过前置确认后立即退出当前正在查看的对话（同步不等待归档 RPC 返回）
-        onExitActiveSession?.(id);
+        // BUG 0115：严禁在归档 RPC 成功前乐观踢出当前活跃会话；等待 Daemon 确认后再退出，避免失败或取消确认后丢失原视图。
         try {
           await useArchiveStore.getState().archive(id, force);
         } catch (error) {
-          // 远端可能在本机检查后启动新轮次，不能对任意前置条件错误强制重试。
-          if (!/running|pending approval|正在运行|待审批/i.test(String(error)) || force) {
+          const reason = extractStructuredErrorReason(error);
+          const needsBusyConfirm =
+            reason === 'SESSION_BUSY_CONFIRM_REQUIRED' ||
+            (!reason && /running|pending approval|正在运行|待审批/i.test(String(error)));
+          if (!needsBusyConfirm || force) {
             if (!batch) {
               if (current()) fail(error);
               return 'failed';
@@ -208,7 +214,6 @@ export function createArchiveActions(
           }
           if (batch) return 'skipped';
           if (!current() || !(await confirm()) || !current()) return 'aborted';
-          onExitActiveSession?.(id);
           try {
             await useArchiveStore.getState().archive(id, true);
           } catch (retryError) {
@@ -216,6 +221,7 @@ export function createArchiveActions(
             return 'failed';
           }
         }
+        onExitActiveSession?.(id);
         if (!batch && current()) setUndo(session);
         return 'ok';
       } finally {
@@ -260,7 +266,11 @@ export function createArchiveActions(
         if (!missing) {
           try { await store.unarchive(id, 'ARCHIVE_RECOVERY_MODE_KEEP_EXISTING'); }
           catch (error) {
-            if (!/worktree|工作树|工作目录/i.test(String(error))) throw error;
+            const reason = extractStructuredErrorReason(error);
+            const isMissingWorktree =
+              reason === 'WORKTREE_MISSING' ||
+              (!reason && /worktree|工作树|工作目录/i.test(String(error)));
+            if (!isMissingWorktree) throw error;
             missing = true;
           }
         }
