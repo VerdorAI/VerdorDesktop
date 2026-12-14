@@ -30,25 +30,25 @@ html[data-motion="off"] .composer-baseui-popup {
   transition: none !important;
 }
 
-/* 三段式可插拔 Inline Label（前导图标 + 名称 + 可选尾标；本地文件与图片无外跳箭头） */
+/* 三段式可插拔 Inline Label（与 inline-label.css compact 态完全对齐：前导图标 + 名称 + 可选尾标） */
 .verdor-label {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  padding: 1px 7px 1px 6px;
+  gap: 4px;
+  padding: 1px 6px 1px 5px;
   margin: 0 2px;
   max-width: 100%;
-  border-radius: 7px;
-  border: 1px solid transparent;
-  font-size: 12.5px;
-  line-height: 1.48;
+  border-radius: 6px;
+  border: 0;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.45;
   vertical-align: baseline;
   cursor: pointer;
   text-decoration: none;
   transition:
-    background-color 140ms ease,
-    border-color 140ms ease,
-    color 140ms ease;
+    background-color var(--motion-fast, 140ms) var(--ease-standard, ease),
+    color var(--motion-fast, 140ms) var(--ease-standard, ease);
 }
 
 /* 本地文件 / Diff Label：青金石藏蓝无框柔底 */
@@ -215,38 +215,54 @@ html[data-theme="dark"] .label-plugin-indigo {
   bottom: calc(100% + 6px);
 }
 
-/* 只改变绘制，不改变字宽、折行或插入点；::highlight 不支持 font-weight。 */
+/* 仅对 Markdown 语法结构做只读语义着色（遵循 styles/markdown.css 与 inline-label.css 语义 Token），
+   不改变原文、字宽、折行或光标；::highlight 不支持 font-weight。 */
 .composer-editable::highlight(composer-md-heading) {
-  color: var(--primary);
-  background-color: color-mix(in srgb, var(--primary) 8%, transparent);
-  text-shadow: 0.45px 0 currentColor, -0.25px 0 currentColor;
+  color: var(--foreground);
+  text-shadow: 0.4px 0 currentColor, -0.2px 0 currentColor;
 }
 
 .composer-editable::highlight(composer-md-marker) {
-  color: var(--primary);
-  text-shadow: 0.5px 0 currentColor;
+  color: color-mix(in srgb, var(--primary) 78%, var(--muted-foreground));
 }
 
 .composer-editable::highlight(composer-md-strong) {
   color: var(--foreground);
-  text-shadow: 0.5px 0 currentColor, -0.25px 0 currentColor;
+  text-shadow: 0.45px 0 currentColor, -0.2px 0 currentColor;
 }
 
 .composer-editable::highlight(composer-md-emphasis) {
-  text-decoration: underline var(--primary);
+  color: color-mix(in srgb, var(--foreground) 72%, var(--primary));
 }
 
 .composer-editable::highlight(composer-md-strike) {
-  text-decoration: line-through;
+  color: var(--muted-foreground);
+  text-decoration: line-through color-mix(in srgb, var(--muted-foreground) 65%, transparent);
 }
 
 .composer-editable::highlight(composer-md-quote) {
-  color: var(--muted-foreground);
+  color: color-mix(in srgb, var(--foreground) 88%, var(--muted-foreground));
+  background-color: color-mix(in srgb, var(--muted) 48%, transparent);
 }
 
-.composer-editable::highlight(composer-md-code),
-.composer-editable::highlight(composer-md-block) {
-  color: var(--label-file);
-  background-color: color-mix(in srgb, var(--label-file) 12%, transparent);
+.composer-editable::highlight(composer-md-code) {
+  color: var(--primary);
+  background-color: color-mix(in srgb, var(--muted) 92%, transparent);
   text-shadow: none;
+}
+
+.composer-editable::highlight(composer-md-block) {
+  color: color-mix(in srgb, var(--primary) 82%, var(--foreground));
+  background-color: color-mix(in srgb, var(--muted) 68%, transparent);
+  text-shadow: none;
+}
+
+.composer-editable::highlight(composer-md-link) {
+  color: var(--label-link);
+  text-decoration: underline color-mix(in srgb, var(--label-link) 55%, transparent);
+}
+
+.composer-editable::highlight(composer-md-link-meta),
+.composer-editable::highlight(composer-md-hr) {
+  color: var(--muted-foreground);
 }

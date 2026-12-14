@@ -562,7 +562,7 @@ export const MessageTurn = React.memo(function MessageTurn({
                   data-slot="user-message"
                   className="rounded-lg border border-border/75 bg-secondary/75 px-3.5 py-2.5 text-[14px] leading-[1.6] text-foreground break-words"
                 >
-                  <UserMessageContent text={seg.item.text} attachments={seg.item.attachments} />
+                  <UserMessageContent text={seg.item.text} attachments={seg.item.attachments} mentions={seg.item.mentions} />
                 </div>
                 {renderForkButton('justify-start')}
               </div>,
@@ -575,7 +575,7 @@ export const MessageTurn = React.memo(function MessageTurn({
                   data-slot="user-message"
                   className="w-full rounded-r-lg border-l-2 border-primary/55 bg-secondary/55 px-4 py-2.5 text-[14.5px] leading-[1.68] text-foreground break-words"
                 >
-                  <UserMessageContent text={seg.item.text} attachments={seg.item.attachments} />
+                  <UserMessageContent text={seg.item.text} attachments={seg.item.attachments} mentions={seg.item.mentions} />
                 </div>
                 {renderForkButton('justify-end')}
               </div>
@@ -587,7 +587,7 @@ export const MessageTurn = React.memo(function MessageTurn({
                 data-slot="user-message"
                 className="max-w-[82%] rounded-lg border border-border/60 bg-secondary px-4 py-2.5 text-[14.5px] leading-[1.6] text-foreground break-words"
               >
-                <UserMessageContent text={seg.item.text} attachments={seg.item.attachments} />
+                <UserMessageContent text={seg.item.text} attachments={seg.item.attachments} mentions={seg.item.mentions} />
               </div>
               {renderForkButton('justify-end')}
             </div>
@@ -617,7 +617,7 @@ export const MessageTurn = React.memo(function MessageTurn({
                 )}
               </div>
               <div className="break-words">
-                <UserMessageContent text={seg.item.text} />
+                <UserMessageContent text={seg.item.text} mentions={seg.item.mentions} />
               </div>
             </div>
           );
@@ -1014,7 +1014,8 @@ const UserMessageAttachments: React.FC<{ readonly attachments: readonly Timeline
 const UserMessageContent: React.FC<{
   readonly text: string;
   readonly attachments?: readonly TimelineAttachment[];
-}> = ({ text, attachments }) => {
+  readonly mentions?: readonly string[];
+}> = ({ text, attachments, mentions }) => {
   const [expanded, setExpanded] = React.useState(false);
   const parsed = React.useMemo(() => parseContextDeltaPrefix(text), [text]);
   const hasAttachments = Boolean(attachments && attachments.length > 0);
@@ -1023,7 +1024,7 @@ const UserMessageContent: React.FC<{
     return (
       <div className={hasAttachments && text.trim() ? 'space-y-2' : undefined}>
         {hasAttachments && attachments ? <UserMessageAttachments attachments={attachments} /> : null}
-        {text.trim() ? <VerdorMarkdown profile="chat-user" content={text} /> : null}
+        {text.trim() ? <VerdorMarkdown profile="chat-user" content={text} mentions={mentions} /> : null}
       </div>
     );
   }
@@ -1061,7 +1062,7 @@ const UserMessageContent: React.FC<{
         ) : null}
       </div>
 
-      {parsed.body ? <VerdorMarkdown profile="chat-user" content={parsed.body} /> : null}
+      {parsed.body ? <VerdorMarkdown profile="chat-user" content={parsed.body} mentions={mentions} /> : null}
     </div>
   );
 };

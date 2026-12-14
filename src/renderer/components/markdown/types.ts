@@ -118,6 +118,8 @@ export interface VerdorMarkdownProps {
   readonly profile: MarkdownProfileId;
   /** 是否处于实时流式输出阶段（仅对允许流式的 profile 生效）。 */
   readonly isStreaming?: boolean;
+  /** 可选该条用户消息显式关联的 `@mention` 引用路径列表（仅 `chat-user` 精准还原行内 Label）。 */
+  readonly mentions?: readonly string[];
   /** 文件阅读或带上下文对话时的文档基准目录（用于解析相对路径图片与链接）。 */
   readonly baseDir?: string;
   /** 工作区根目录（用于校验本地相对图片不越界）。 */

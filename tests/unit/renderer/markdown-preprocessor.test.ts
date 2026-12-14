@@ -92,6 +92,25 @@ describe('Markdown 预处理器（preprocessor）', () => {
     expect(blockRes.hasBlockSyntax).toBe(true);
   });
 
+  it('chat-user 自动将发送后的 @ 文件/目录/图片/会话与权威 mentions 转译为 <verdor-ref> Label，并保护代码与非文件提及', () => {
+    const prompt =
+      '请检查 @src/App.tsx、@docs/、@assets/hero.png 与 @scripts/deploy；保留 @base-ui/react、user@example.com 与 `@src/code.ts`';
+    const userRes = preprocessMarkdown(prompt, chatUser, {
+      mentions: ['src/App.tsx', 'scripts/deploy'],
+    });
+    expect(userRes.markdown).toContain('<verdor-ref data-key="file:src/App.tsx" data-label="App.tsx"></verdor-ref>');
+    expect(userRes.markdown).toContain('<verdor-ref data-key="folder:docs/" data-label="docs"></verdor-ref>');
+    expect(userRes.markdown).toContain('<verdor-ref data-key="img:assets/hero.png" data-label="hero.png"></verdor-ref>');
+    expect(userRes.markdown).toContain('<verdor-ref data-key="file:scripts/deploy" data-label="deploy"></verdor-ref>');
+    expect(userRes.markdown).toContain('@base-ui/react');
+    expect(userRes.markdown).toContain('user@example.com');
+    expect(userRes.markdown).toContain('`@src/code.ts`');
+
+    // chat-prose 不启用 parseInlineRefs，绝不误转助手正文中的 @ 文本
+    const proseRes = preprocessMarkdown('请参考 @src/App.tsx', chatProse);
+    expect(proseRes.markdown).not.toContain('<verdor-ref');
+  });
+
   it('保护单 $ 货币金额与环境变量不被 KaTeX 误判，同时完整保留合法公式与代码块', () => {
     const md = [
       '本月预算在 $100 到 $250 之间，使用 $HOME 目录配置。',

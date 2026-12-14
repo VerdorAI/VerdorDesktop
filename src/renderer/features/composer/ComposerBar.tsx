@@ -15,8 +15,6 @@ import type {
 } from '@shared/types/index';
 import { useChatStageWidth } from '@/app/layout/chatStageWidth';
 import { evaluateHarnessCapabilities } from '@/entities/harness/capabilities';
-import { Eye } from 'lucide-react';
-import { VerdorMarkdown } from '@/components/markdown';
 import { cn } from '@/lib/utils';
 import { getVerdorClient } from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
@@ -1341,20 +1339,26 @@ const DraftComposer = React.memo(function DraftComposer({
         !normalizedPath.startsWith(`${activeSessionMount.mountAlias}/`)
           ? `${activeSessionMount.mountAlias}/${normalizedPath}`
           : candidate.path;
-      const isImage = IMAGE_MIME_OR_EXT.test(mentionPath);
+      const isDir =
+        candidate.kind === 'dir' ||
+        candidate.kind === 'directory' ||
+        /[\\/]$/.test(mentionPath);
+      const isImage = !isDir && IMAGE_MIME_OR_EXT.test(mentionPath);
       const targetKey =
         candidate.kind === 'session'
           ? mentionPath.startsWith('session:')
             ? mentionPath
             : `session:${mentionPath}`
-          : isImage
-            ? `img:${mentionPath}`
-            : `file:${mentionPath}`;
+          : isDir
+            ? `folder:${mentionPath}`
+            : isImage
+              ? `img:${mentionPath}`
+              : `file:${mentionPath}`;
 
       editorRef.current?.insertChipAtCaret(
         {
           targetKey,
-          displayName: candidate.label || mentionPath.split('/').pop() || mentionPath,
+          displayName: candidate.label || mentionPath.replace(/[\\/]+$/, '').split('/').pop() || mentionPath,
         },
         caretTrigger?.kind === 'mention' ? caretTrigger : null,
       );
@@ -1507,11 +1511,6 @@ const DraftComposer = React.memo(function DraftComposer({
   const isDisconnected = connectionStatus !== 'connected' && !onSubmitDraft;
   const hasContent =
     Boolean(markupToPlainPrompt(draftMarkup).trim()) || externalFiles.length > 0;
-  const [previewOpen, setPreviewOpen] = React.useState(false);
-  const hasDraftText = Boolean(draftMarkup.trim());
-  React.useEffect(() => {
-    setPreviewOpen(false);
-  }, [effectiveSessionId, hasDraftText]);
   const isBusySubmitting = sendingCommand || externalSubmitting;
   const selectionWarning = useProjectStore((s) => effectiveSessionId ? null : s.draftSelectionWarning);
   const submitDisabled =
@@ -1745,16 +1744,6 @@ const DraftComposer = React.memo(function DraftComposer({
               }}
             />
 
-            {previewOpen && hasDraftText ? (
-              <div
-                data-slot="composer-markdown-preview"
-                role="region"
-                aria-label="消息预览"
-                className="mx-4 mt-3 max-h-[min(26vh,220px)] overflow-y-auto rounded-lg bg-muted/40 px-3 py-2 select-text"
-              >
-                <VerdorMarkdown profile="chat-user" content={draftMarkup} />
-              </div>
-            ) : null}
             {/* 代码摘录保留在正文上方，外部文件不占用独立行。 */}
             <ComposerAttachments quotes={composerQuotes} onRemoveQuote={removeComposerQuote} />
 
@@ -1795,18 +1784,6 @@ const DraftComposer = React.memo(function DraftComposer({
 
             {/* 卡片底部极简操作行（零 border-t / 零 hr）：左 +，右 Provider → 模型/Effort/速度 → 发送 */}
             <ComposerToolbar
-              previewSlot={hasDraftText ? (
-                <button
-                  type="button"
-                  aria-label="预览消息"
-                  title="预览消息"
-                  aria-pressed={previewOpen}
-                  onClick={() => setPreviewOpen((open) => !open)}
-                  className="flex size-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground aria-pressed:bg-primary/10 aria-pressed:text-primary"
-                >
-                  <Eye className="size-3.5" aria-hidden="true" />
-                </button>
-              ) : null}
               mode={resolvedMode}
               chatStageStyle={effectiveChatStyle}
               sessionId={effectiveSessionId}

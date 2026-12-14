@@ -146,6 +146,7 @@ export {
 
 export {
   INLINE_REF_TOKEN_REGEX,
+  bindPlainAtMentionsToMarkup,
   buildInlineRefToken,
   buildPromptWithQuotes,
   clearPluginMentionProvidersForTests,
@@ -153,11 +154,13 @@ export {
   extractMentionsFromMarkup,
   extractMentionsFromPrompt,
   getRegisteredPluginMentionProviders,
+  isLikelyFileMentionPath,
   markupToPlainPrompt,
   parseMarkupSegments,
   parseSlashCommandInput,
   queryPluginMentionItems,
   registerPluginMentionProvider,
+  resolveAtMentionTarget,
   resolveInlineChipPresentation,
   toHarnessIconKind,
   type ActiveTrigger,

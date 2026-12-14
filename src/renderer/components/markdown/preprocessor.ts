@@ -11,7 +11,10 @@
  * 6. **单 `$` 金额防公式误判 & H1–H4 TOC 抽取**：保护 `$100`、`$50-$80`、`$HOME` 不被 KaTeX 误判，并生成去重标题锚点树。
  */
 
-import { parseMarkupSegments } from '@/features/composer/composerTriggers';
+import {
+  bindPlainAtMentionsToMarkup,
+  parseMarkupSegments,
+} from '@/features/composer/composerTriggers';
 import type {
   FrontmatterEntry,
   MarkdownAlertKind,
@@ -44,7 +47,7 @@ export const VERDOR_FENCE_META_DELIMITER = '__vmeta_';
 export function preprocessMarkdown(
   rawInput: string,
   profile: MarkdownProfileConfig,
-  options: { readonly isStreaming?: boolean } = {},
+  options: { readonly isStreaming?: boolean; readonly mentions?: readonly string[] } = {},
 ): PreprocessMarkdownResult {
   if (!rawInput) {
     return {
@@ -72,6 +75,11 @@ export function preprocessMarkdown(
   const slugCounts = new Map<string, number>();
   let hasBlockSyntax = false;
 
+  const knownMentions =
+    options.mentions && options.mentions.length > 0
+      ? new Set(options.mentions.map((item) => item.trim()).filter(Boolean))
+      : undefined;
+
   const processedChunks = chunks.map((chunk) => {
     if (chunk.kind === 'fence') {
       hasBlockSyntax = true;
@@ -94,9 +102,9 @@ export function preprocessMarkdown(
       segment = transformGfmAlerts(segment);
     }
 
-    // 5. chat-user {{ref:...}} 行内芯片转译为白名单 <verdor-ref>
-    if (profile.parseInlineRefs && segment.includes('{{ref:')) {
-      segment = transformInlineRefsOutsideCodeSpans(segment);
+    // 5. chat-user `{{ref:...}}` 与 `@文件/@目录/@图片/@session:` 行内引用转译为白名单 <verdor-ref>
+    if (profile.parseInlineRefs && (segment.includes('{{ref:') || segment.includes('@'))) {
+      segment = transformInlineRefsOutsideCodeSpans(segment, knownMentions);
     }
 
     // 6. 单 `$` 货币金额与环境变量防 KaTeX 误判保护（保留真实行内/块级公式）
@@ -405,10 +413,16 @@ function transformGfmAlerts(segment: string): string {
   return out.join('\n');
 }
 
-function transformInlineRefsOutsideCodeSpans(segment: string): string {
+function transformInlineRefsOutsideCodeSpans(
+  segment: string,
+  knownMentions?: ReadonlySet<string>,
+): string {
   return mapOutsideInlineCodeSpans(segment, (plain) => {
-    if (!plain.includes('{{ref:')) return plain;
-    const parts = parseMarkupSegments(plain);
+    const bound = plain.includes('@')
+      ? bindPlainAtMentionsToMarkup(plain, { knownMentions })
+      : plain;
+    if (!bound.includes('{{ref:')) return bound;
+    const parts = parseMarkupSegments(bound);
     return parts
       .map((part) => {
         if (part.type === 'newline') return '\n';

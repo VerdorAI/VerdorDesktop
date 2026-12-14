@@ -67,6 +67,7 @@ export const VerdorMarkdown = React.memo(function VerdorMarkdown({
   content,
   profile: profileId,
   isStreaming = false,
+  mentions,
   baseDir,
   workspaceRoot,
   presetOverride,
@@ -164,8 +165,8 @@ export const VerdorMarkdown = React.memo(function VerdorMarkdown({
   const visibleSource = shouldUsePacer ? pacedText : content;
 
   const preprocessed = React.useMemo(
-    () => preprocessMarkdown(visibleSource, profile, { isStreaming: effectiveStreaming }),
-    [visibleSource, profile, effectiveStreaming],
+    () => preprocessMarkdown(visibleSource, profile, { isStreaming: effectiveStreaming, mentions }),
+    [visibleSource, profile, effectiveStreaming, mentions],
   );
 
   // 仅当元信息结构实际变化时才通知外层（防止重复 setState）

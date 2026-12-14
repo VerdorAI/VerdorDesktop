@@ -1,4 +1,15 @@
-type DraftStyle = 'heading' | 'marker' | 'strong' | 'emphasis' | 'strike' | 'code' | 'block' | 'quote';
+type DraftStyle =
+  | 'heading'
+  | 'marker'
+  | 'strong'
+  | 'emphasis'
+  | 'strike'
+  | 'code'
+  | 'block'
+  | 'quote'
+  | 'link'
+  | 'link-meta'
+  | 'hr';
 interface DraftSpan {
   style: DraftStyle;
   start: number;
@@ -28,6 +39,11 @@ export function draftMarkdownSpans(source: string): DraftSpan[] {
       continue;
     }
 
+    if (/^ {0,3}(?:(?:-\s*){3,}|(?:\*\s*){3,}|(?:_\s*){3,})$/.test(line)) {
+      mark('hr');
+      continue;
+    }
+
     const prefix = /^\s*(#{1,6}(?=\s)|>|(?:[-*+]|\d{1,9}[.)])(?=\s)(?:\s+\[[ xX]\])?)/.exec(line);
     if (prefix) {
       if (prefix[1].startsWith('#')) mark('heading');
@@ -35,7 +51,7 @@ export function draftMarkdownSpans(source: string): DraftSpan[] {
       mark('marker', 0, prefix[0].length);
     }
 
-    // 先配对等长反引号，代码中的强调符不参与匹配；未闭合的标记保持原样。
+    // 先配对等长反引号，代码中的强调符与链接不参与匹配；未闭合的标记保持原样。
     const tokens = Array.from(line.matchAll(/\\.|`+|\*+|_+|~~/g));
     const nextTick = new Map<string, number>();
     const pairs = new Map<number, number>();
@@ -46,6 +62,7 @@ export function draftMarkdownSpans(source: string): DraftSpan[] {
       if (next !== undefined) pairs.set(i, next);
       nextTick.set(key, i);
     }
+    const codeRanges: Array<readonly [number, number]> = [];
     const open = new Map<string, number>();
     for (let i = 0; i < tokens.length; i++) {
       const token = tokens[i];
@@ -55,7 +72,9 @@ export function draftMarkdownSpans(source: string): DraftSpan[] {
       if (key.startsWith('`')) {
         const next = pairs.get(i);
         if (next !== undefined) {
-          mark('code', start, tokens[next].index! + key.length);
+          const end = tokens[next].index! + key.length;
+          mark('code', start, end);
+          codeRanges.push([start, end]);
           i = next;
         }
         continue;
@@ -73,6 +92,26 @@ export function draftMarkdownSpans(source: string): DraftSpan[] {
       } else if (/\S/.test(after)) {
         open.set(key, start);
       }
+    }
+
+    // 标注代码区间之外的 Markdown 链接 / 图片 `[label](url)` / `![alt](url)`，严格遵循渲染器链接语义色。
+    const inCodeRange = (start: number, end: number) =>
+      codeRanges.some(([cs, ce]) => start < ce && end > cs);
+    const linkStart = prefix?.[0].length ?? 0;
+    const linkRe = /(!?\[[^\]\n]+\])(\([^)\s\n]+(?:\s+"[^"\n]*")?\))/g;
+    linkRe.lastIndex = linkStart;
+    let linkMatch: RegExpExecArray | null = linkRe.exec(line);
+    while (linkMatch) {
+      const fullStart = linkMatch.index;
+      const labelPart = linkMatch[1];
+      const metaPart = linkMatch[2];
+      const labelEnd = fullStart + labelPart.length;
+      const fullEnd = labelEnd + metaPart.length;
+      if (!inCodeRange(fullStart, fullEnd)) {
+        mark('link', fullStart, labelEnd);
+        mark('link-meta', labelEnd, fullEnd);
+      }
+      linkMatch = linkRe.exec(line);
     }
   }
   return spans;
@@ -136,7 +175,13 @@ export function highlightDraftMarkdown(editor: HTMLElement): () => void {
     let highlight = registry.get(name);
     if (!highlight) {
       highlight = new view.Highlight();
-      highlight.priority = name.endsWith('-code') ? 2 : name.endsWith('-marker') ? 1 : 0;
+      highlight.priority = name.endsWith('-code')
+        ? 3
+        : name.endsWith('-link') || name.endsWith('-link-meta')
+          ? 2
+          : name.endsWith('-marker')
+            ? 1
+            : 0;
       registry.set(name, highlight);
     }
     for (const range of ranges) highlight.add(range);

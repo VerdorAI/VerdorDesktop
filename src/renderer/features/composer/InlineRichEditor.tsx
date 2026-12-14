@@ -2,9 +2,11 @@ import * as React from 'react';
 import type { InlineLabelPresentation, InlineLabelTone } from '@shared/types/index';
 import { cn } from '@/lib/utils';
 import {
+  bindPlainAtMentionsToMarkup,
   buildInlineRefToken,
   detectTrigger,
   parseMarkupSegments,
+  resolveAtMentionTarget,
   resolveInlineChipPresentation,
   type ActiveTrigger,
   type PluginMentionItem,
@@ -221,7 +223,9 @@ export function renderMarkupIntoEditor(
   editorEl.innerHTML = '';
   if (!markup) return;
 
-  for (const segment of parseMarkupSegments(markup)) {
+  const normalizedMarkup = markup.includes('@') ? bindPlainAtMentionsToMarkup(markup) : markup;
+
+  for (const segment of parseMarkupSegments(normalizedMarkup)) {
     if (segment.type === 'newline') {
       const br = doc.createElement('br');
       br.dataset.draftBreak = 'true';
@@ -658,12 +662,63 @@ export const InlineRichEditor = React.forwardRef<InlineRichEditorHandle, InlineR
       [clear, insertChipAtCaret, insertTextAtCaret],
     );
 
+    const tryConvertCompletedAtMentionAtCaret = React.useCallback((): boolean => {
+      const el = editorRef.current;
+      if (!el || disabled || typeof window === 'undefined') return false;
+      const sel = window.getSelection();
+      if (!sel || sel.rangeCount === 0 || !sel.isCollapsed) return false;
+      const range = sel.getRangeAt(0);
+      if (!el.contains(range.startContainer) || range.startContainer.nodeType !== Node.TEXT_NODE) {
+        return false;
+      }
+      const textNode = range.startContainer as Text;
+      const offset = range.startOffset;
+      const before = (textNode.textContent || '').slice(0, offset);
+      // 仅在刚键入空白符结束明确 `@文件路径` 时原地转为原子 Label，不打断正在检索补全的输入过程。
+      const match = /(?<![A-Za-z0-9_.-])@([^\s@，。；：！？、（）【】《》「」『』“”‘’]+)([ \u00A0])$/.exec(before);
+      if (!match) return false;
+
+      const rawToken = match[1];
+      const trailingSpace = match[2];
+      const stripped = rawToken.replace(/[.,;:!?，。；：！？、)）\]】》>'"`]+$/, '');
+      const trailingPunct = rawToken.slice(stripped.length);
+      const resolved = resolveAtMentionTarget(stripped);
+      if (!resolved) return false;
+
+      const tokenStart = offset - rawToken.length - trailingSpace.length - 1;
+      const tokenEnd = offset;
+      const replaceRange = document.createRange();
+      replaceRange.setStart(textNode, Math.max(0, tokenStart));
+      replaceRange.setEnd(textNode, tokenEnd);
+      replaceRange.deleteContents();
+
+      const presentation = resolveMetaRef.current(resolved.targetKey, resolved.displayName);
+      const chipEl = createInlineChipElement(el.ownerDocument, presentation);
+      chipEl.dataset.draftToken = buildInlineRefToken(resolved.targetKey, resolved.displayName);
+      replaceRange.insertNode(chipEl);
+
+      const afterNode = document.createTextNode(`${trailingPunct}${trailingSpace}`);
+      const afterRange = document.createRange();
+      afterRange.setStartAfter(chipEl);
+      afterRange.collapse(true);
+      afterRange.insertNode(afterNode);
+
+      const finalRange = document.createRange();
+      finalRange.setStart(afterNode, afterNode.textContent?.length ?? 0);
+      finalRange.collapse(true);
+      sel.removeAllRanges();
+      sel.addRange(finalRange);
+      savedRangeRef.current = finalRange.cloneRange();
+      return true;
+    }, [disabled]);
+
     const handleInput = React.useCallback((event?: React.FormEvent<HTMLDivElement>) => {
       if (isComposingRef.current || (event?.nativeEvent as InputEvent | undefined)?.isComposing) return;
+      tryConvertCompletedAtMentionAtCaret();
       saveCurrentCaret();
       syncMarkupFromEditor();
       detectTriggerAtCaret();
-    }, [detectTriggerAtCaret, saveCurrentCaret, syncMarkupFromEditor]);
+    }, [detectTriggerAtCaret, saveCurrentCaret, syncMarkupFromEditor, tryConvertCompletedAtMentionAtCaret]);
 
     const handleKeyDown = React.useCallback(
       (event: React.KeyboardEvent<HTMLDivElement>) => {
@@ -750,6 +805,46 @@ export const InlineRichEditor = React.forwardRef<InlineRichEditorHandle, InlineR
         event.preventDefault();
         const plain = event.clipboardData?.getData('text/plain') ?? '';
         if (plain) {
+          const boundMarkup = plain.includes('@') ? bindPlainAtMentionsToMarkup(plain) : plain;
+          if (boundMarkup !== plain && editorRef.current) {
+            const el = editorRef.current;
+            el.focus();
+            const sel = window.getSelection();
+            const range = resolveTargetRange(el, null);
+            let lastNode: Node | null = null;
+            for (const segment of parseMarkupSegments(boundMarkup)) {
+              let insertedNode: Node;
+              if (segment.type === 'newline') {
+                const br = el.ownerDocument.createElement('br');
+                br.dataset.draftBreak = 'true';
+                insertedNode = br;
+              } else if (segment.type === 'chip') {
+                const presentation = resolveMetaRef.current(segment.targetKey, segment.displayName);
+                const chip = createInlineChipElement(el.ownerDocument, presentation);
+                chip.dataset.draftToken = buildInlineRefToken(segment.targetKey, segment.displayName);
+                insertedNode = chip;
+              } else {
+                insertedNode = el.ownerDocument.createTextNode(segment.text);
+              }
+              range.insertNode(insertedNode);
+              range.setStartAfter(insertedNode);
+              range.collapse(true);
+              lastNode = insertedNode;
+            }
+            if (lastNode) {
+              const finalRange = document.createRange();
+              finalRange.setStartAfter(lastNode);
+              finalRange.collapse(true);
+              if (sel) {
+                sel.removeAllRanges();
+                sel.addRange(finalRange);
+              }
+              savedRangeRef.current = finalRange.cloneRange();
+            }
+            syncMarkupFromEditor();
+            detectTriggerAtCaret();
+            return;
+          }
           // 优先使用原生编辑事务，粘贴替换选区后仍可一步撤销。
           const doc = event.currentTarget.ownerDocument;
           if (!doc.execCommand?.('insertText', false, plain)) {
@@ -758,7 +853,7 @@ export const InlineRichEditor = React.forwardRef<InlineRichEditorHandle, InlineR
           }
         }
       },
-      [disabled, insertTextAtCaret, onExternalFiles, saveCurrentCaret],
+      [detectTriggerAtCaret, disabled, insertTextAtCaret, onExternalFiles, resolveTargetRange, saveCurrentCaret, syncMarkupFromEditor],
     );
 
     const handleDrop = React.useCallback(

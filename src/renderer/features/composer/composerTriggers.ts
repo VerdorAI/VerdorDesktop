@@ -265,6 +265,144 @@ export type ParsedMarkupSegment =
 
 const IMAGE_EXTENSION_REGEX = /\.(?:png|jpe?g|gif|webp|svg|bmp|ico|avif)$/i;
 
+const KNOWN_FILE_EXTENSION_REGEX =
+  /\.(?:tsx?|jsx?|mjs|cjs|mts|cts|go|rs|py|pyi|java|kt|kts|swift|c|cc|cpp|cxx|h|hh|hpp|cs|rb|php|dart|vue|svelte|astro|html?|css|scss|sass|less|styl|json|jsonc|json5|ya?ml|toml|xml|svg|mdx?|txt|csv|tsv|sql|sh|zsh|bash|fish|ps1|bat|cmd|proto|graphql|gql|prisma|env|ini|conf|cfg|properties|lock|sum|mod|gradle|cmake|mk|png|jpe?g|gif|webp|bmp|ico|avif|pdf|wasm|log)$/i;
+
+const KNOWN_EXTENSIONLESS_FILENAMES = new Set([
+  'dockerfile',
+  'makefile',
+  'justfile',
+  'procfile',
+  'jenkinsfile',
+  'license',
+  'changelog',
+  'readme',
+  'codeowners',
+  'authors',
+  'notice',
+  'gemfile',
+  'rakefile',
+  'podfile',
+  'brewfile',
+]);
+
+const TRAILING_MENTION_PUNCTUATION_REGEX = /[.,;:!?，。；：！？、)）\]】》>'"`]+$/;
+
+/**
+ * 判断不含前导 `@` 的候选路径是否明确指向工作区文件、目录、图片或历史会话，
+ * 避免误伤邮箱、`@base-ui/react` 等 npm scope、装饰器或普通 `@用户` 提及。
+ */
+export function isLikelyFileMentionPath(rawPath: string): boolean {
+  const trimmed = rawPath.trim();
+  if (!trimmed || trimmed.length > 320) return false;
+  if (/[\s\u0000-\u001F]/.test(trimmed)) return false;
+  if (trimmed.includes('://')) return false;
+  if (trimmed.startsWith('session:')) {
+    return trimmed.slice(8).trim().length > 0;
+  }
+
+  const normalized = trimmed.replace(/\\/g, '/');
+  if (normalized === '/' || normalized === './' || normalized === '../') return false;
+  if (/(?:^|\/)\.\.(?:\/|$)/.test(normalized)) return false;
+
+  // 显式目录路径（以 `/` 结尾，例如 `src/renderer/`、`VerdorDocument/bugs/`）
+  if (normalized.endsWith('/')) {
+    const body = normalized.replace(/\/+$/, '');
+    return body.length > 0 && /[A-Za-z0-9_\u4e00-\u9fff-]/.test(body);
+  }
+
+  // 剥离可选行号后缀（如 `:42`、`:L10-L25`、`:12:4`）
+  const basePath = normalized.replace(/:(?:L?\d+(?:-(?:L?\d+))?|(?:\d+:\d+))$/i, '');
+  if (!basePath || basePath.endsWith('/')) return false;
+
+  const lastSlash = basePath.lastIndexOf('/');
+  const fileName = lastSlash >= 0 ? basePath.slice(lastSlash + 1) : basePath;
+  if (!fileName || fileName === '.' || fileName === '..') return false;
+
+  if (KNOWN_FILE_EXTENSION_REGEX.test(fileName)) {
+    return true;
+  }
+  if (KNOWN_EXTENSIONLESS_FILENAMES.has(fileName.toLowerCase())) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * 将不含前导 `@` 的引用目标解析为规范三段式芯片键与默认展示名；无法确认为文件/目录/图片/会话时返回 `null`。
+ */
+export function resolveAtMentionTarget(
+  rawPath: string,
+  knownMentions?: ReadonlySet<string>,
+): { readonly targetKey: string; readonly displayName: string } | null {
+  const candidate = rawPath.trim();
+  if (!candidate) return null;
+
+  const isKnown = Boolean(knownMentions && knownMentions.has(candidate));
+  if (!isKnown && !isLikelyFileMentionPath(candidate)) {
+    return null;
+  }
+
+  if (candidate.startsWith('session:')) {
+    const sid = candidate.slice(8).trim();
+    if (!sid) return null;
+    return {
+      targetKey: `session:${sid}`,
+      displayName: `对话 · ${sid.slice(0, 12)}`,
+    };
+  }
+
+  if (/[\\/]$/.test(candidate)) {
+    const cleaned = candidate.replace(/[\\/]+$/, '');
+    return {
+      targetKey: `folder:${candidate}`,
+      displayName: extractShortFileName(cleaned) || candidate,
+    };
+  }
+
+  const baseWithoutLine = candidate.replace(/:(?:L?\d+(?:-(?:L?\d+))?|(?:\d+:\d+))$/i, '');
+  const isImage = IMAGE_EXTENSION_REGEX.test(baseWithoutLine);
+  return {
+    targetKey: isImage ? `img:${candidate}` : `file:${candidate}`,
+    displayName: extractShortFileName(candidate) || candidate,
+  };
+}
+
+/**
+ * 将正文中的明确 `@文件 / @目录 / @图片 / @session:` 引用原地绑定为 `{{ref:...}}` 行内芯片标记。
+ *
+ * @remarks
+ * 自动跳过围栏代码块、行内反引号代码、已有 `{{ref:...}}` 标记以及 Markdown 链接/图片内部，
+ * 且剥离紧贴末尾的中英文句读标点，保证输入态与已发送消息气泡共用同一套解析规则。
+ */
+export function bindPlainAtMentionsToMarkup(
+  text: string,
+  options: { readonly knownMentions?: ReadonlySet<string> } = {},
+): string {
+  if (!text || !text.includes('@')) return text;
+
+  const knownMentions = options.knownMentions;
+  const protectedRe =
+    /(```[\s\S]*?```|~~~[\s\S]*?~~~|`[^`\n]+`|\{\{ref:[^}]+\}\}|!?\[[^\]\n]*\]\([^)\n]*\))/g;
+
+  const parts = text.split(protectedRe);
+  return parts
+    .map((part, idx) => {
+      if (!part || idx % 2 === 1 || !part.includes('@')) return part;
+      return part.replace(
+        /(?<![A-Za-z0-9_.-])@([^\s@，。；：！？、（）【】《》「」『』“”‘’]+)/g,
+        (fullMatch, rawToken: string) => {
+          const stripped = rawToken.replace(TRAILING_MENTION_PUNCTUATION_REGEX, '');
+          const trailingPunct = rawToken.slice(stripped.length);
+          const resolved = resolveAtMentionTarget(stripped, knownMentions);
+          if (!resolved) return fullMatch;
+          return `${buildInlineRefToken(resolved.targetKey, resolved.displayName)}${trailingPunct}`;
+        },
+      );
+    })
+    .join('');
+}
+
 /**
  * 构造序列化行内芯片令牌字符串（供 `InlineRichEditor`、`LocalQueueBar` 与用户消息共享）。
  */
