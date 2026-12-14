@@ -283,9 +283,11 @@ jobs:
           EXTRA_ARGS=()
           APPLE_KEY_TMP=""
           cleanup() {
+            local rc=$?
             if [ -n "${APPLE_KEY_TMP}" ] && [ -f "${APPLE_KEY_TMP}" ]; then
               rm -f "${APPLE_KEY_TMP}"
             fi
+            return "${rc}"
           }
           trap cleanup EXIT
 
@@ -309,7 +311,7 @@ jobs:
             export CSC_IDENTITY_AUTO_DISCOVERY="false"
           fi
 
-          pnpm exec electron-builder "--${EB_PLATFORM}" "--${EB_ARCH}" --publish never "-c.extraMetadata.version=${VER}" "${EXTRA_ARGS[@]}"
+          pnpm exec electron-builder "--${EB_PLATFORM}" "--${EB_ARCH}" --publish never "-c.extraMetadata.version=${VER}" ${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"}
 
       - name: Collect, hash, and Ed25519-sign distributable artifacts
         working-directory: VerdorDesktop
