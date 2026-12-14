@@ -13,6 +13,7 @@ import {
   type JsonRecord,
 } from './diff-parser';
 import type {
+  GitCommitBatchEntry,
   GitCommitFileEntry,
   GitCommitMetadata,
   GitEventMetadata,
@@ -20,6 +21,8 @@ import type {
   GitProgressStage,
   GitPushCommitEntry,
   GitPushMetadata,
+  GitPushRefKind,
+  GitPushTargetEntry,
   GitSwitchRepoMetadata,
   RepoContext,
 } from './types';
@@ -147,6 +150,9 @@ export function sanitizeGitCommandOutput(
   const normalized = output.replace(/\r\n/g, '\n');
   const rawLines = normalized.split('\n');
   const hasCommitMeta = gitEvent?.kind === 'git_commit';
+  const hasMultiRepoCommits = Boolean(
+    gitEvent?.kind === 'git_commit' && gitEvent.commit.entries && gitEvent.commit.entries.length > 1,
+  );
   const hasPushMeta =
     gitEvent?.kind === 'git_push' ||
     (gitEvent?.kind === 'git_commit' && Boolean(gitEvent.commit.inlinePush));
@@ -175,10 +181,11 @@ export function sanitizeGitCommandOutput(
 
     if (hasCommitMeta && COMMIT_HEADER_RE.test(line)) {
       commitIndex++;
-      if (commitIndex === 1) continue;
+      statsShown = false;
+      if (commitIndex === 1 || hasMultiRepoCommits) continue;
     }
-    // 未被主卡片展示的后续提交、统计与发布日志仍可从详情中查看。
-    if (hasCommitMeta && commitIndex === (hasHeader ? 1 : 0)) {
+    // 单仓提交仅清洗首个提交块，保持 BUG 0074 后续同仓提交可查；多仓批量提交则全部已结构化展示。
+    if (hasCommitMeta && (hasMultiRepoCommits || commitIndex === (hasHeader ? 1 : 0))) {
       if (!statsShown && COMMIT_STATS_RE.test(line)) {
         statsShown = true;
         continue;
@@ -234,22 +241,116 @@ function extractRepoNameFromRemoteUrl(remoteUrl: string): string {
   return candidate;
 }
 
+interface CommandGitStep {
+  readonly kind: 'commit' | 'push';
+  readonly repo?: string;
+  readonly remote?: string;
+  readonly branch?: string;
+  readonly message?: string;
+}
+
+/** 按复合命令分隔符拆解每条 `git commit` / `git push` 子命令并精准绑定各自的 `-C` 或前序 `cd` 仓库。 */
+function extractCommandGitSteps(command: string): CommandGitStep[] {
+  if (!command) return [];
+  const steps: CommandGitStep[] = [];
+  let currentCdRepo = '';
+  // 按 && / || / ; / 换行分段，保留引号内的内容不拆分
+  const segments = splitShellCommandSegments(command);
+  for (const rawSeg of segments) {
+    const seg = rawSeg.trim();
+    if (!seg) continue;
+
+    const cdMatch = seg.match(/^(?:cd|pushd)\s+(?:"([^"]+)"|'([^']+)'|([^\s;&|]+))/);
+    if (cdMatch) {
+      const dir = cdMatch[1] || cdMatch[2] || cdMatch[3] || '';
+      if (dir && !dir.startsWith('-') && !isVirtualProjectHashOrRoot(dir)) {
+        const repoName = extractRealRepoNameFromPath(dir);
+        if (repoName) currentCdRepo = repoName;
+      }
+      continue;
+    }
+
+    const gitMatch = seg.match(
+      /\bgit\s+(?:-C\s+(?:"([^"]+)"|'([^']+)'|([^\s;&|]+))\s+)?(commit|push)\b([\s\S]*)/,
+    );
+    if (!gitMatch) continue;
+    const explicitDir = gitMatch[1] || gitMatch[2] || gitMatch[3] || '';
+    const stepRepo = explicitDir
+      ? extractRealRepoNameFromPath(explicitDir) || currentCdRepo
+      : currentCdRepo;
+    const kind = gitMatch[4] as 'commit' | 'push';
+    const tail = (gitMatch[5] ?? '').trim();
+
+    if (kind === 'commit') {
+      const msgMatch = tail.match(/-m\s+(?:"([^"]+)"|'([^']+)'|(\S+))/);
+      const message = msgMatch?.[1] || msgMatch?.[2] || msgMatch?.[3];
+      steps.push({
+        kind: 'commit',
+        ...(stepRepo ? { repo: stepRepo } : {}),
+        ...(message ? { message } : {}),
+      });
+    } else {
+      const positionalTokens = tail
+        .split(/\s+/)
+        .filter((tok) => tok.length > 0 && !tok.startsWith('-'));
+      steps.push({
+        kind: 'push',
+        ...(stepRepo ? { repo: stepRepo } : {}),
+        ...(positionalTokens[0] ? { remote: positionalTokens[0] } : {}),
+        ...(positionalTokens[1] ? { branch: positionalTokens[1] } : {}),
+      });
+    }
+  }
+  return steps;
+}
+
+function splitShellCommandSegments(command: string): string[] {
+  const parts: string[] = [];
+  let buf = '';
+  let quote: '"' | "'" | null = null;
+  for (let i = 0; i < command.length; i += 1) {
+    const ch = command[i]!;
+    if (quote) {
+      buf += ch;
+      if (ch === quote && command[i - 1] !== '\\') quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      buf += ch;
+      continue;
+    }
+    if (ch === '\n' || ch === ';') {
+      parts.push(buf);
+      buf = '';
+      continue;
+    }
+    if ((ch === '&' && command[i + 1] === '&') || (ch === '|' && command[i + 1] === '|')) {
+      parts.push(buf);
+      buf = '';
+      i += 1;
+      continue;
+    }
+    buf += ch;
+  }
+  if (buf) parts.push(buf);
+  return parts;
+}
+
 function extractCommandTargetDir(command: string, subCmdPattern: string): string {
   if (!command) return '';
 
-  // 1. 优先匹配 `git -C <dir> <commit|push|...>` 中的 `-C` 目录
+  // 1. 优先匹配首个命中目标子命令的 `git -C <dir>`（避免多仓命令用末仓覆盖首仓）
   const gitCRe = new RegExp(
     `\\bgit\\s+-C\\s+(?:"([^"]+)"|'([^']+)'|([^\\s;&|]+))\\s+${subCmdPattern}`,
     'g',
   );
-  let lastGitCDir = '';
   for (const match of command.matchAll(gitCRe)) {
     const dir = match[1] || match[2] || match[3] || '';
     if (dir && !isVirtualProjectHashOrRoot(dir)) {
-      lastGitCDir = dir;
+      return dir;
     }
   }
-  if (lastGitCDir) return lastGitCDir;
 
   // 2. 回退匹配命中子命令之前的最近一次 `cd <dir>` 或 `pushd <dir>`
   const subCmdRe = new RegExp(`\\bgit\\s+(?:-C\\s+(?:"[^"]+"|'[^']+'|\\S+)\\s+)?${subCmdPattern}`);
@@ -322,14 +423,14 @@ const STAGE_LABEL_MAP: Record<GitProgressStage['key'], string> = {
 
 function normalizeProgressStageKey(rawName: string): GitProgressStage['key'] | null {
   const lower = rawName.trim().toLowerCase();
-  if (lower.startsWith('enumerating')) return 'enumerating';
-  if (lower.startsWith('counting')) return 'counting';
-  if (lower.startsWith('compressing')) return 'compressing';
-  if (lower.startsWith('writing')) return 'writing';
-  if (lower.startsWith('resolving')) return 'resolving';
-  if (lower.startsWith('receiving')) return 'receiving';
-  if (lower.startsWith('updating')) return 'updating';
-  if (lower.startsWith('finding')) return 'finding';
+  if (lower.startsWith('enumerating') || lower.includes('枚举对象')) return 'enumerating';
+  if (lower.startsWith('counting') || lower.includes('对象计数')) return 'counting';
+  if (lower.startsWith('compressing') || lower.includes('压缩对象')) return 'compressing';
+  if (lower.startsWith('writing') || lower.includes('写入对象')) return 'writing';
+  if (lower.startsWith('resolving') || lower.includes('处理 delta')) return 'resolving';
+  if (lower.startsWith('receiving') || lower.includes('接收对象')) return 'receiving';
+  if (lower.startsWith('updating') || lower.includes('更新文件')) return 'updating';
+  if (lower.startsWith('finding') || lower.includes('查找来源')) return 'finding';
   return null;
 }
 
@@ -353,8 +454,8 @@ function parseGitProgressStages(output: string): {
     stageMap.set(stage.key, stage);
   };
 
-  // 先扫描仅数量无百分比的枚举阶段（如 `Enumerating objects: 10, done.`）
-  const enumRe = /(?:remote:\s*)?(Enumerating objects):\s*(\d+)(?:,\s*(done))?/gi;
+  // 先扫描仅数量无百分比的枚举阶段（兼容英文 `Enumerating objects: 10, done.` 与简体中文 `枚举对象中: 1, 完成.`）
+  const enumRe = /(?:remote:\s*)?(Enumerating objects|枚举对象中)\s*[:：]\s*(\d+)(?:[,，]\s*(done|完成\.?))?/gi;
   for (const match of flat.matchAll(enumRe)) {
     const total = Number.parseInt(match[2] ?? '0', 10);
     const done = Boolean(match[3]);
@@ -369,9 +470,9 @@ function parseGitProgressStages(output: string): {
     });
   }
 
-  // 再扫描带百分比与分数的进度阶段（同阶段按出现顺序覆盖为最新一帧）
+  // 再扫描带百分比与分数的进度阶段（同时兼容英文与简体中文 Git 输出）
   const fractionRe =
-    /(?:remote:\s*)?(Counting objects|Compressing objects|Writing objects|Resolving deltas|Receiving objects|Updating files|Finding sources):\s*(\d{1,3})%\s*\((\d+)\/(\d+)\)(?:,\s*(?!done\b|completed\b)([^,\n]+?)(?=(?:,\s*(?:done|completed)|\s*(?:remote:|Counting objects|Compressing objects|Writing objects|Resolving deltas|Receiving objects|Updating files|Finding sources|Enumerating objects|Total\b|Delta\b|To\s)|\n|$)))?(?:,\s*(done|completed[^.\n]*))?/gi;
+    /(?:remote:\s*)?(Counting objects|Compressing objects|Writing objects|Resolving deltas|Receiving objects|Updating files|Finding sources|对象计数中|压缩对象中|写入对象中|处理\s*delta\s*中|接收对象中|正在更新文件|更新文件中|查找来源中)\s*[:：]\s*(\d{1,3})%\s*\((\d+)\/(\d+)\)(?:[,，]\s*(?!done\b|completed\b|完成)([^,，\n]+?)(?=(?:[,，]\s*(?:done|completed|完成)|\s*(?:remote:|Counting objects|Compressing objects|Writing objects|Resolving deltas|Receiving objects|Updating files|Finding sources|Enumerating objects|对象计数中|压缩对象中|写入对象中|处理\s*delta\s*中|接收对象中|枚举对象中|Total\b|Delta\b|总共\s*\d+|To\s)|\n|$)))?(?:[,，]\s*(done|completed[^.\n]*|完成\.?))?/gi;
 
   for (const match of flat.matchAll(fractionRe)) {
     const key = normalizeProgressStageKey(match[1] ?? '');
@@ -382,7 +483,7 @@ function parseGitProgressStages(output: string): {
     const rawDetail = (match[5] ?? '').trim();
     const done = Boolean(match[6]) || (percent === 100 && current === total && total > 0);
     const cleanDetail =
-      rawDetail && !/^(?:done|completed)/i.test(rawDetail)
+      rawDetail && !/^(?:done|completed|完成)/i.test(rawDetail)
         ? rawDetail.replace(/\s*\|\s*/g, ' · ')
         : undefined;
 
@@ -405,20 +506,25 @@ function parseGitProgressStages(output: string): {
     return { stages: [], overallPercent: 0 };
   }
 
-  // 提取传输体积/速率摘要（优先 Writing / Receiving 的速率详情，其次 Total 对象总数）
+  // 提取传输体积/速率摘要（优先 Writing / Receiving 的速率详情，其次中英文 Total 对象总数）
   let transferSummary =
     stageMap.get('writing')?.detail || stageMap.get('receiving')?.detail || undefined;
   if (!transferSummary) {
-    const totalMatch = flat.match(/Total\s+(\d+)\s+\(delta\s+(\d+)\)/i);
+    const totalMatch =
+      flat.match(/Total\s+(\d+)\s+\(delta\s+(\d+)\)/i) ??
+      flat.match(/总共\s*(\d+)\s*[（(]差异\s*(\d+)[）)]/);
     if (totalMatch?.[1]) {
       transferSummary = `${totalMatch[1]} 个对象`;
     }
   }
 
-  // 计算单调综合进度（若已看到 `To ...` 或 `a..b branch -> branch` 视为推送完成 100%）
+  // 计算单调综合进度（识别 To / range / [new tag] / [new branch] / [deleted] / up-to-date 视为 100%）
   const hasPushDoneMarker =
     /^\s*To\s+\S+/m.test(flat) ||
-    /[0-9a-f]{6,40}\.{2,3}[0-9a-f]{6,40}\s+\S+\s+->\s+\S+/i.test(flat);
+    /[0-9a-f]{6,40}\.{2,3}[0-9a-f]{6,40}\s+\S+\s+->\s+\S+/i.test(flat) ||
+    /^\s*\*\s*\[new\s+(?:tag|branch)\]\s+\S+\s+->\s+\S+/im.test(flat) ||
+    /^\s*-\s*\[deleted\]\s+\S+/im.test(flat) ||
+    /^\s*(?:Everything up-to-date|一切都是最新的)\s*$/im.test(flat);
 
   let overallPercent = 0;
   if (hasPushDoneMarker) {
@@ -457,12 +563,21 @@ function isGitProgressOrPushBoilerplateLine(line: string): boolean {
   if (/^(?:remote:\s*)?(?:Enumerating|Counting|Compressing|Writing|Receiving|Updating|Finding)\s+(?:objects|files|sources):/i.test(line)) {
     return true;
   }
+  if (/^(?:remote:\s*)?(?:枚举对象中|对象计数中|压缩对象中|写入对象中|接收对象中|正在更新文件|更新文件中|查找来源中|处理\s*delta\s*中)\s*[:：]/i.test(line)) {
+    return true;
+  }
   if (/^(?:remote:\s*)?Resolving deltas:/i.test(line)) return true;
   if (/^Delta compression using up to \d+ threads?/i.test(line)) return true;
+  if (/^使用\s*\d+\s*个线程进行压缩/.test(line)) return true;
   if (/^Total\s+\d+\s+\(delta\s+\d+\)/i.test(line)) return true;
+  if (/^总共\s*\d+\s*[（(]差异\s*\d+[）)]/.test(line)) return true;
   if (/^remote:\s*$/i.test(line)) return true;
-  if (/^[0-9a-f]{6,40}\.{2,3}[0-9a-f]{6,40}\s+\S+\s+->\s+\S+$/i.test(line)) return true;
-  if (/^\*\s*\[new branch\]\s+\S+\s+->\s+\S+$/i.test(line)) return true;
+  if (/^(?:\+\s*)?[0-9a-f]{6,40}\.{2,3}[0-9a-f]{6,40}\s+\S+\s+->\s+\S+(?:\s+\(forced update\))?$/i.test(line)) {
+    return true;
+  }
+  if (/^\*\s*\[new\s+(?:branch|tag)\]\s+\S+\s+->\s+\S+$/i.test(line)) return true;
+  if (/^-\s*\[deleted\]\s+\S+$/i.test(line)) return true;
+  if (/^(?:Everything up-to-date|一切都是最新的)$/i.test(line)) return true;
   if (/^To\s+\S+$/i.test(line)) return true;
   return false;
 }
@@ -527,24 +642,203 @@ function extractPushRemoteAndBranchFromCommand(command: string): {
   };
 }
 
+interface ParsedPushRefUpdate {
+  readonly refKind: GitPushRefKind;
+  readonly branch: string;
+  readonly refRange?: string;
+}
+
+interface ParsedPushOutputBlock {
+  readonly raw: string;
+  readonly remoteUrl?: string;
+  readonly repoFromRemote?: string;
+  readonly refs: readonly ParsedPushRefUpdate[];
+  readonly progress: ReturnType<typeof parseGitProgressStages>;
+}
+
+function parsePushRefUpdatesFromBlock(blockText: string): ParsedPushRefUpdate[] {
+  const updates: ParsedPushRefUpdate[] = [];
+  const lines = blockText.replace(/\r\n/g, '\n').split('\n');
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line) continue;
+
+    const newTag = line.match(/^\*\s*\[new tag\]\s+\S+\s+->\s+(\S+)$/i);
+    if (newTag?.[1]) {
+      updates.push({ refKind: 'tag', branch: newTag[1] });
+      continue;
+    }
+    const newBranch = line.match(/^\*\s*\[new branch\]\s+\S+\s+->\s+(\S+)$/i);
+    if (newBranch?.[1]) {
+      updates.push({ refKind: 'new_branch', branch: newBranch[1] });
+      continue;
+    }
+    const deleted = line.match(/^-\s*\[deleted\]\s+(\S+)$/i);
+    if (deleted?.[1]) {
+      updates.push({ refKind: 'deleted', branch: deleted[1] });
+      continue;
+    }
+    const forceRange = line.match(/^\+\s*([0-9a-f]{6,40}\.{3}[0-9a-f]{6,40})\s+\S+\s+->\s+(\S+)/i);
+    if (forceRange?.[1] && forceRange?.[2]) {
+      updates.push({ refKind: 'force_update', branch: forceRange[2], refRange: forceRange[1] });
+      continue;
+    }
+    const normalRange = line.match(/^([0-9a-f]{6,40}\.{2,3}[0-9a-f]{6,40})\s+\S+\s+->\s+(\S+)$/i);
+    if (normalRange?.[1] && normalRange?.[2]) {
+      updates.push({
+        refKind: normalRange[1].includes('...') ? 'force_update' : 'commit',
+        branch: normalRange[2],
+        refRange: normalRange[1],
+      });
+      continue;
+    }
+    if (/^(?:Everything up-to-date|一切都是最新的)$/i.test(line)) {
+      updates.push({ refKind: 'up_to_date', branch: '' });
+    }
+  }
+  return updates;
+}
+
+/** 将包含多段推送进度/结果的原始输出按每次推送切分为独立分段，隔离各段进度与目标引用。 */
+function splitPushOutputBlocks(output: string): ParsedPushOutputBlock[] {
+  if (!output.trim()) return [];
+  const lines = output.replace(/\r\n/g, '\n').split('\n');
+  const rawBlocks: string[][] = [];
+  let current: string[] = [];
+  let currentHasRefOrDone = false;
+
+  const isStartOfNewPush = (trimmed: string): boolean =>
+    /^(?:remote:\s*)?(?:Enumerating objects|枚举对象中)\s*[:：]/i.test(trimmed);
+
+  const isRefResultLine = (trimmed: string): boolean =>
+    /^\*\s*\[new\s+(?:tag|branch)\]\s+/i.test(trimmed) ||
+    /^-\s*\[deleted\]\s+/i.test(trimmed) ||
+    /^(?:\+\s*)?[0-9a-f]{6,40}\.{2,3}[0-9a-f]{6,40}\s+\S+\s+->\s+\S+/i.test(trimmed) ||
+    /^(?:Everything up-to-date|一切都是最新的)$/i.test(trimmed);
+
+  for (const rawLine of lines) {
+    const trimmed = rawLine.trim();
+    if (!trimmed) {
+      if (current.length > 0) current.push(rawLine);
+      continue;
+    }
+    if (
+      currentHasRefOrDone &&
+      (isStartOfNewPush(trimmed) || (/^To\s+\S+$/i.test(trimmed) && current.some((l) => /^\s*To\s+\S+/i.test(l))))
+    ) {
+      rawBlocks.push(current);
+      current = [rawLine];
+      currentHasRefOrDone = false;
+      continue;
+    }
+    current.push(rawLine);
+    if (isRefResultLine(trimmed)) {
+      currentHasRefOrDone = true;
+    }
+  }
+  if (current.length > 0) rawBlocks.push(current);
+
+  const parsed: ParsedPushOutputBlock[] = [];
+  for (const blockLines of rawBlocks) {
+    const raw = blockLines.join('\n');
+    const remoteMatch = raw.match(/^\s*To\s+([^\s]+)\s*$/m);
+    const remoteUrl = remoteMatch?.[1]?.trim();
+    const repoFromRemote = remoteUrl ? extractRepoNameFromRemoteUrl(remoteUrl) : '';
+    const refs = parsePushRefUpdatesFromBlock(raw);
+    const progress = parseGitProgressStages(raw);
+    if (remoteUrl || refs.length > 0 || progress.stages.length > 0) {
+      parsed.push({
+        raw,
+        ...(remoteUrl ? { remoteUrl } : {}),
+        ...(repoFromRemote ? { repoFromRemote } : {}),
+        refs,
+        progress,
+      });
+    }
+  }
+  return parsed;
+}
+
 function extractPushOutcomeFromOutput(output: string): {
   remoteUrl?: string;
   branch?: string;
   refRange?: string;
+  refKind?: GitPushRefKind;
 } {
   if (!output) return {};
-  const remoteMatch = output.match(/^\s*To\s+([^\s]+)\s*$/m);
-  const rangeMatch = output.match(
-    /([0-9a-f]{6,40}\.{2,3}[0-9a-f]{6,40})\s+\S+\s+->\s+(\S+)/i,
-  );
-  const newBranchMatch = output.match(/\* \[new branch\]\s+\S+\s+->\s+(\S+)/i);
+  const blocks = splitPushOutputBlocks(output);
+  const first = blocks[0];
+  if (!first) return {};
+  const firstRef = first.refs[0];
   return {
-    ...(remoteMatch?.[1] ? { remoteUrl: remoteMatch[1].trim() } : {}),
-    ...(rangeMatch?.[1] ? { refRange: rangeMatch[1] } : {}),
-    ...(rangeMatch?.[2] || newBranchMatch?.[1]
-      ? { branch: rangeMatch?.[2] || newBranchMatch?.[1] }
-      : {}),
+    ...(first.remoteUrl ? { remoteUrl: first.remoteUrl } : {}),
+    ...(firstRef?.refRange ? { refRange: firstRef.refRange } : {}),
+    ...(firstRef?.branch ? { branch: firstRef.branch } : {}),
+    ...(firstRef?.refKind ? { refKind: firstRef.refKind } : {}),
   };
+}
+
+function buildMultiPushEntries(
+  pushSteps: readonly CommandGitStep[],
+  blocks: readonly ParsedPushOutputBlock[],
+  fallbackRepo: string | undefined,
+  fallbackRemote: string,
+  fallbackBranch: string,
+  commitCountHint: number | undefined,
+): GitPushTargetEntry[] {
+  const entries: GitPushTargetEntry[] = [];
+  const count = Math.max(blocks.length, pushSteps.length);
+  for (let i = 0; i < count; i += 1) {
+    const step = pushSteps[i];
+    const block = blocks[i];
+    const repo = block?.repoFromRemote || step?.repo || (count === 1 ? fallbackRepo : undefined);
+    const remote = step?.remote || fallbackRemote;
+    const refs = block?.refs ?? [];
+    const progress = block?.progress;
+
+    if (refs.length > 0) {
+      for (const ref of refs) {
+        const branch = ref.branch || step?.branch || fallbackBranch;
+        const entryCommitCount =
+          ref.refKind === 'tag' || ref.refKind === 'deleted' || ref.refKind === 'up_to_date'
+            ? 0
+            : commitCountHint ?? 1;
+        entries.push({
+          ...(repo ? { repo } : {}),
+          remote,
+          branch,
+          refKind: ref.refKind,
+          ...(ref.refRange ? { refRange: ref.refRange } : {}),
+          ...(block?.remoteUrl ? { remoteUrl: block.remoteUrl } : {}),
+          commitCount: entryCommitCount,
+          ...(progress && progress.stages.length > 0
+            ? {
+                progressStages: progress.stages,
+                overallPercent: progress.overallPercent,
+              }
+            : {}),
+          ...(progress?.transferSummary ? { transferSummary: progress.transferSummary } : {}),
+        });
+      }
+    } else if (step || block) {
+      entries.push({
+        ...(repo ? { repo } : {}),
+        remote,
+        branch: step?.branch || fallbackBranch,
+        refKind: 'commit',
+        ...(block?.remoteUrl ? { remoteUrl: block.remoteUrl } : {}),
+        commitCount: commitCountHint ?? 1,
+        ...(progress && progress.stages.length > 0
+          ? {
+              progressStages: progress.stages,
+              overallPercent: progress.overallPercent,
+            }
+          : {}),
+        ...(progress?.transferSummary ? { transferSummary: progress.transferSummary } : {}),
+      });
+    }
+  }
+  return entries;
 }
 
 // ==============================
@@ -557,8 +851,14 @@ function parseGitCommit(
   output: string,
   prevRepoContext?: RepoContext | null,
 ): GitCommitMetadata {
-  // 匹配标准 git commit 输出行：`[main a1b2c3d] feat: add diff counter`
-  const headerMatch = COMMIT_HEADER_RE.exec(output);
+  const allSteps = extractCommandGitSteps(command);
+  const commitSteps = allSteps.filter((s) => s.kind === 'commit');
+  const pushSteps = allSteps.filter((s) => s.kind === 'push');
+
+  // 扫描全部标准 git commit 输出头：`[main a1b2c3d] feat: ...`
+  const globalCommitRe = new RegExp(COMMIT_HEADER_RE.source, 'gim');
+  const headerMatches = [...output.matchAll(globalCommitRe)];
+  const headerMatch = (headerMatches[0] as RegExpExecArray | undefined) ?? COMMIT_HEADER_RE.exec(output);
   const section = commitSection(output, headerMatch);
   const statsMatch = section.match(COMMIT_STATS_RE);
 
@@ -568,6 +868,7 @@ function parseGitCommit(
   const rawSummary =
     headerMatch?.[3]?.trim() ||
     inputMessage ||
+    commitSteps[0]?.message ||
     cmdMessageMatch?.[1] ||
     cmdMessageMatch?.[2] ||
     cmdMessageMatch?.[3] ||
@@ -579,7 +880,8 @@ function parseGitCommit(
     headerMatch?.[1] ||
     readStringField(input, ['branch']) ||
     prevRepoContext?.branch;
-  const repo = resolveRepoName(input, command, output, 'commit\\b', prevRepoContext);
+  const repo =
+    commitSteps[0]?.repo || resolveRepoName(input, command, output, 'commit\\b', prevRepoContext);
 
   const filesChanged =
     (statsMatch?.[1] ? Number.parseInt(statsMatch[1], 10) : undefined) ??
@@ -592,25 +894,95 @@ function parseGitCommit(
     readNumberField(input, ['deletions', 'removed']);
 
   const changedFiles = parseChangedFilesFromCommitOutput(section);
+  const pushBlocks = splitPushOutputBlocks(output);
   const progress = parseGitProgressStages(output);
   const pushOutcome = extractPushOutcomeFromOutput(output);
   const pushCmdMeta = extractPushRemoteAndBranchFromCommand(command);
+
+  const distinctCommitRepos = new Set(commitSteps.map((s) => s.repo).filter(Boolean));
+  const distinctPushRepos = new Set(pushBlocks.map((b) => b.repoFromRemote).filter(Boolean));
+  const isMultiRepoBatch = distinctCommitRepos.size > 1 || distinctPushRepos.size > 1;
+
+  let batchEntries: GitCommitBatchEntry[] | undefined;
+  if (isMultiRepoBatch && headerMatches.length > 1) {
+    batchEntries = headerMatches.map((hm, idx) => {
+      const start = (hm.index ?? 0) + hm[0].length;
+      const nextStart = headerMatches[idx + 1]?.index ?? output.length;
+      const chunk = output.slice(start, nextStart);
+      const st = chunk.match(COMMIT_STATS_RE);
+      const entryHash = hm[2] ?? '';
+      const entryBranch = hm[1] || branch;
+      const entryPushBlocks = splitPushOutputBlocks(chunk);
+      const entryPushBlock = entryPushBlocks[0];
+      const entryPushStep = pushSteps[idx];
+      const entryRepo =
+        commitSteps[idx]?.repo ||
+        entryPushBlock?.repoFromRemote ||
+        entryPushStep?.repo ||
+        undefined;
+      const entryChangedFiles = parseChangedFilesFromCommitOutput(chunk);
+      const entryRef = entryPushBlock?.refs[0];
+      const entryInlinePush: GitInlinePushSummary | undefined = entryPushBlock
+        ? {
+            remote: entryPushStep?.remote || 'origin',
+            branch: entryRef?.branch || entryPushStep?.branch || entryBranch,
+            ...(entryRef?.refKind ? { refKind: entryRef.refKind } : {}),
+            ...(entryPushBlock.remoteUrl ? { remoteUrl: entryPushBlock.remoteUrl } : {}),
+            ...(entryRef?.refRange ? { refRange: entryRef.refRange } : {}),
+            progressStages: entryPushBlock.progress.stages,
+            overallPercent: entryPushBlock.progress.overallPercent,
+            ...(entryPushBlock.progress.transferSummary
+              ? { transferSummary: entryPushBlock.progress.transferSummary }
+              : {}),
+          }
+        : undefined;
+      return {
+        hash: entryHash,
+        shortHash: entryHash.slice(0, 7),
+        summary: hm[3]?.trim() || commitSteps[idx]?.message || '提交变更',
+        ...(entryRepo ? { repo: entryRepo } : {}),
+        ...(entryBranch ? { branch: entryBranch } : {}),
+        ...(st?.[1] ? { filesChanged: Number.parseInt(st[1], 10) } : {}),
+        ...(st?.[2] ? { insertions: Number.parseInt(st[2], 10) } : {}),
+        ...(st?.[3] ? { deletions: Number.parseInt(st[3], 10) } : {}),
+        ...(entryChangedFiles.length > 0 ? { changedFiles: entryChangedFiles } : {}),
+        ...(entryInlinePush ? { inlinePush: entryInlinePush } : {}),
+      };
+    });
+  }
 
   const hasInlinePush =
     progress.stages.length > 0 ||
     Boolean(pushOutcome.remoteUrl) ||
     Boolean(pushOutcome.refRange) ||
+    Boolean(pushOutcome.refKind) ||
     GIT_PUSH_CMD_RE.test(command);
+
+  const inlinePushEntries =
+    hasInlinePush && (pushBlocks.length > 1 || pushSteps.length > 1)
+      ? buildMultiPushEntries(
+          pushSteps,
+          pushBlocks,
+          repo,
+          pushCmdMeta.remote || 'origin',
+          pushOutcome.branch || pushCmdMeta.branch || branch || 'main',
+          1,
+        )
+      : undefined;
 
   const inlinePush: GitInlinePushSummary | undefined = hasInlinePush
     ? {
         remote: pushCmdMeta.remote || (pushOutcome.remoteUrl ? 'origin' : undefined),
         branch: pushOutcome.branch || pushCmdMeta.branch || branch,
+        ...(pushOutcome.refKind ? { refKind: pushOutcome.refKind } : {}),
         ...(pushOutcome.remoteUrl ? { remoteUrl: pushOutcome.remoteUrl } : {}),
         ...(pushOutcome.refRange ? { refRange: pushOutcome.refRange } : {}),
         progressStages: progress.stages,
         overallPercent: progress.overallPercent,
         ...(progress.transferSummary ? { transferSummary: progress.transferSummary } : {}),
+        ...(inlinePushEntries && inlinePushEntries.length > 1
+          ? { entries: inlinePushEntries }
+          : {}),
       }
     : undefined;
 
@@ -625,6 +997,7 @@ function parseGitCommit(
     ...(deletions !== undefined ? { deletions } : {}),
     ...(changedFiles.length > 0 ? { changedFiles } : {}),
     ...(inlinePush ? { inlinePush } : {}),
+    ...(batchEntries && batchEntries.length > 1 ? { entries: batchEntries } : {}),
   };
 }
 
@@ -634,17 +1007,23 @@ function parseGitPush(
   output: string,
   prevRepoContext?: RepoContext | null,
 ): GitPushMetadata {
+  const pushSteps = extractCommandGitSteps(command).filter((s) => s.kind === 'push');
+  const pushBlocks = splitPushOutputBlocks(output);
   const pushCmdMeta = extractPushRemoteAndBranchFromCommand(command);
   const pushOutcome = extractPushOutcomeFromOutput(output);
 
-  const remote = readStringField(input, ['remote']) || pushCmdMeta.remote || 'origin';
+  const remote = readStringField(input, ['remote']) || pushSteps[0]?.remote || pushCmdMeta.remote || 'origin';
   const branch =
     pushOutcome.branch ||
     readStringField(input, ['branch', 'ref']) ||
+    pushSteps[0]?.branch ||
     pushCmdMeta.branch ||
     prevRepoContext?.branch ||
     'main';
-  const repo = resolveRepoName(input, command, output, 'push\\b', prevRepoContext);
+  const repo =
+    pushBlocks[0]?.repoFromRemote ||
+    pushSteps[0]?.repo ||
+    resolveRepoName(input, command, output, 'push\\b', prevRepoContext);
 
   const commits: GitPushCommitEntry[] = [];
 
@@ -689,24 +1068,43 @@ function parseGitPush(
     ? Number.parseInt(countFromText[1] || countFromText[2], 10)
     : undefined;
 
-  const commitCount = explicitCount ?? parsedCount ?? (commits.length > 0 ? commits.length : 1);
-  const progress = parseGitProgressStages(output);
+  const refKind: GitPushRefKind = pushOutcome.refKind ?? 'commit';
+  const defaultCommitCount =
+    refKind === 'tag' || refKind === 'deleted' || refKind === 'up_to_date'
+      ? 0
+      : commits.length > 0
+        ? commits.length
+        : 1;
+  const commitCount = explicitCount ?? parsedCount ?? defaultCommitCount;
+
+  const entries = buildMultiPushEntries(
+    pushSteps,
+    pushBlocks,
+    repo,
+    remote,
+    branch,
+    explicitCount ?? parsedCount ?? (commits.length > 0 ? commits.length : undefined),
+  );
+  const isMultiPush = entries.length > 1;
+  const firstProgress = pushBlocks[0]?.progress ?? parseGitProgressStages(output);
 
   return {
     remote,
     branch,
     commitCount,
     commits,
+    refKind,
     ...(repo ? { repo } : {}),
     ...(pushOutcome.remoteUrl ? { remoteUrl: pushOutcome.remoteUrl } : {}),
     ...(pushOutcome.refRange ? { refRange: pushOutcome.refRange } : {}),
-    ...(progress.stages.length > 0
+    ...(firstProgress.stages.length > 0
       ? {
-          progressStages: progress.stages,
-          overallPercent: progress.overallPercent,
+          progressStages: firstProgress.stages,
+          overallPercent: firstProgress.overallPercent,
         }
       : {}),
-    ...(progress.transferSummary ? { transferSummary: progress.transferSummary } : {}),
+    ...(firstProgress.transferSummary ? { transferSummary: firstProgress.transferSummary } : {}),
+    ...(isMultiPush ? { entries } : {}),
   };
 }
 

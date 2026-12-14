@@ -915,6 +915,13 @@ export type MarkdownTypographyPreset = 'crisp' | 'editorial' | 'compact';
 export type MarkdownReadingScale = 'sm' | 'md' | 'lg';
 
 /**
+ * 渲染帧率与动效品质档位（BUG 0105）：
+ * - `'native'`（默认，「原生高刷」）：跟随显示器原生刷新率推进流式正文并保留完整流式显现与环境动态光影；
+ * - `'balanced'`（「均衡节能」）：将流式文本提交节流在约 60Hz 并收拢流式过渡与环境航点漫游以降低功耗。
+ */
+export type RenderFrameRateMode = 'native' | 'balanced';
+
+/**
  * Markdown 实时流式呈现策略（`design/0023`）：`'smooth'`（柔和流式，默认）或 `'instant'`（即时直出）。
  */
 export type MarkdownStreamingStyle = 'smooth' | 'instant';
@@ -1028,6 +1035,8 @@ export interface DesktopPreferences {
   markdownAutoSave?: boolean;
   /** 右侧文件面板可写普通源码编辑态是否开启 1000ms 停顿自动保存（`design/0059`，默认 `false`）。 */
   sourceAutoSave?: boolean;
+  /** 渲染帧率与动效品质档位（BUG 0105）：`'native'`（原生高刷，默认）或 `'balanced'`（均衡节能）。 */
+  renderFrameRateMode?: RenderFrameRateMode;
   /** 纯对话主区视觉风格预设（`design/0019`，默认 `'quiet-tactile'`）。 */
   chatStageStyle?: ChatStageStyle;
   timelineDisplayMode?: TimelineDisplayMode;

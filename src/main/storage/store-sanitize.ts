@@ -247,6 +247,10 @@ export function sanitizePreferences(
         : typeof defaults.sourceAutoSave === 'boolean'
           ? defaults.sourceAutoSave
           : false,
+    renderFrameRateMode:
+      input.renderFrameRateMode === 'native' || input.renderFrameRateMode === 'balanced'
+        ? input.renderFrameRateMode
+        : defaults.renderFrameRateMode ?? 'native',
     clientId:
       typeof input.clientId === 'string' && input.clientId.trim().length > 0
         ? input.clientId.trim()

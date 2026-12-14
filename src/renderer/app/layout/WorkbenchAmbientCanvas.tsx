@@ -232,9 +232,12 @@ export const WorkbenchAmbientCanvas: React.FC<WorkbenchAmbientCanvasProps> = ({ 
   const activeTurnStatus = useSessionStore((s) => s.activeTurn?.status ?? null);
   const turnStatus = useSessionStore((s) => s.view.turnStatus);
   const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
+  const renderFrameRateMode = useUiStore((s) => s.renderFrameRateMode);
   const isWindowVisible = useUiStore((s) => s.isWindowVisible);
   // 窗口明确不可见（最小化/隐藏）时强制收敛为 off，彻底停止全视口环境层过渡与定时器（BUG 0087）。
   const effectiveMotionMode: ResolvedMotionMode = isWindowVisible ? resolvedMotionMode : 'off';
+  const allowStreamingDrift =
+    effectiveMotionMode === 'full' && renderFrameRateMode === 'native' && isWindowVisible;
 
   const isTurnRunning =
     Boolean(activeSessionId) &&
@@ -342,16 +345,40 @@ export const WorkbenchAmbientCanvas: React.FC<WorkbenchAmbientCanvasProps> = ({ 
   }, [activeSessionId, isBootstrapping, isSending, isTurnRunning, effectiveMotionMode]);
 
   const hasActiveSession = Boolean(activeSessionId);
+  const [driftStep, setDriftStep] = React.useState(0);
 
-  // 全视口环境层改用纯 CSS compositor 有限运动（进入各阶段单次平滑落位后进入真实静止期，
-  // 移除 3.4s 无限航点定时器与常驻 will-change，将持续呼吸反馈收口至小面积输入舱光晕，BUG 0087）。
+  // 原生高刷 + 标准动效档位在活跃流式输出期间恢复液态航点动态呼应（每 3.4s 步进，纯 GPU transform/opacity）；
+  // 均衡节能 / 精简 / 关闭 / 后台不可见或离开 streaming 阶段时立即归零并释放定时器（BUG 0105）。
+  React.useEffect(() => {
+    if (!allowStreamingDrift || phase !== 'streaming') {
+      setDriftStep(0);
+      return undefined;
+    }
+    const timer = window.setInterval(() => {
+      setDriftStep((step) => (step + 1) % STREAMING_WAYPOINTS_PRIMARY.length);
+    }, AMBIENT_STREAM_STEP_MS);
+    return () => {
+      window.clearInterval(timer);
+    };
+  }, [allowStreamingDrift, phase]);
+
+  const activeDriftStep = allowStreamingDrift && phase === 'streaming' ? driftStep : 0;
+
   const primaryMotion = React.useMemo(
-    () => createAmbientOrbMotion(phase, effectiveMotionMode, 'primary', 0, hasActiveSession),
-    [phase, effectiveMotionMode, hasActiveSession],
+    () =>
+      createAmbientOrbMotion(phase, effectiveMotionMode, 'primary', activeDriftStep, hasActiveSession),
+    [phase, effectiveMotionMode, activeDriftStep, hasActiveSession],
   );
   const secondaryMotion = React.useMemo(
-    () => createAmbientOrbMotion(phase, effectiveMotionMode, 'secondary', 0, hasActiveSession),
-    [phase, effectiveMotionMode, hasActiveSession],
+    () =>
+      createAmbientOrbMotion(
+        phase,
+        effectiveMotionMode,
+        'secondary',
+        activeDriftStep,
+        hasActiveSession,
+      ),
+    [phase, effectiveMotionMode, activeDriftStep, hasActiveSession],
   );
 
   const primaryStyle = React.useMemo(

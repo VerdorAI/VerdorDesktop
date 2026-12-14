@@ -1081,8 +1081,16 @@ html:not([data-prose-font-custom="true"]) .verdor-markdown[data-md-preset="edito
 }
 
 /* --------------------------------------------------------------------------
- * 14. 右侧文件面板 Markdown 所见即所得编辑画布与原地批注（严格限定 .verdor-markdown-editor）
+ * 14. 右侧文件面板 Markdown 块级所见即所得编辑画布与浮层批注（严格限定 .verdor-markdown-editor）
  * -------------------------------------------------------------------------- */
+
+.verdor-markdown-editor .verdor-md-block-shell .verdor-md-block-render > :first-child {
+  margin-top: 0;
+}
+
+.verdor-markdown-editor .verdor-md-block-shell .verdor-md-block-render > :last-child {
+  margin-bottom: 0;
+}
 
 .verdor-markdown-editor .ProseMirror {
   outline: none;

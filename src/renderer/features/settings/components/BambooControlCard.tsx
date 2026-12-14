@@ -20,6 +20,7 @@ import type {
 } from '@shared/types/index';
 import { AiBrandIcon } from '@/components/icons';
 import { Badge, Button } from '@/components/ui';
+import { rememberDraftModelPreference } from '@/features/composer/providerCatalog';
 import { getVerdorClient } from '@/platform/runtime';
 import { useUiStore } from '@/stores/ui.store';
 import {
@@ -218,6 +219,9 @@ export const BambooControlCard: React.FC<BambooControlCardProps> = ({
           defaultModel,
         });
         if (requestGenRef.current !== gen || activeNodeKeyRef.current !== expectedNode) return;
+        rememberDraftModelPreference('bamboo', `${defaultProvider}::${defaultModel}`, expectedNode, {
+          rememberProvider: false,
+        });
         onConfigMutated(updated);
       } catch (err) {
         if (requestGenRef.current !== gen || activeNodeKeyRef.current !== expectedNode) return;

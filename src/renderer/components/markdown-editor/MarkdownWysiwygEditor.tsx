@@ -1,43 +1,46 @@
 /**
- * `[Renderer]` Markdown 混合块级所见即所得（WYSIWYG）编辑器主组件（`design/0055`）。
+ * `[Renderer]` Markdown WordPress Gutenberg 块级编排 + Typora 块级源码/渲染即时切换编辑器（`design/0055` / BUG 0103）。
  *
  * @remarks
- * - 经 `React.lazy()` 独立分包懒加载，严格单点收口 `@tiptap/*`，严禁进入聊天流首屏；
- * - 复用 `.verdor-markdown` 纸墨轩排版体系，额外样式严格限定于 `.verdor-markdown-editor` 命名空间；
- * - 左侧常驻 `ParagraphGutter` 顶级内容块段落号轨道，支持点击 / `Shift+点击` 连续多段与划选文本添加待发批注；
+ * - 阅读态 100% 复用全仓统一 `<VerdorMarkdown profile="file-reader" />` 逐块渲染，彻底保留自适应表格切换、
+ *   智能链接标签、GFM Alerts、KaTeX 公式、Mermaid 图表与工作区图片；
+ * - 点击任意块的非交互区域即刻切换为该块的原始 Markdown 源码编辑区，失焦 / `Esc` / 切块自动恢复富渲染，
+ *   未修改块 100% 逐字节保真，零多余 Diff；
+ * - 评论草稿框与块级待发批注卡片全部采用相对当前块锚定的独立浮层（`z-[var(--z-popover)]`），绝不挤压正文流；
  * - 严守无正文修改零 `onChange` 契约：挂载、选区变化、增删批注、点击定位绝不触发草稿脏写或磁盘写回。
  */
 
 import * as React from 'react';
-import { EditorContent, useEditor } from '@tiptap/react';
-import type {
-  MarkdownDocumentMeta,
-  MarkdownReadingScale,
-  MarkdownTypographyPreset,
+import {
+  Check,
+  MessageSquarePlus,
+  MessageSquareQuote,
+  PencilLine,
+  Plus,
+  X,
+} from 'lucide-react';
+import {
+  VerdorMarkdown,
+  type MarkdownDocumentMeta,
+  type MarkdownReadingScale,
+  type MarkdownTypographyPreset,
 } from '@/components/markdown';
+import { StatusMicroBadge } from '@/components/ui/status-badge';
 import { cn } from '@/lib/utils';
 import type { PendingReviewComment, RevealMarkdownBlockRequest } from '@/stores/workspace.store';
 import {
-  INLINE_REVIEW_PLUGIN_KEY,
-  buildMarkdownEditorExtensions,
-} from './nodes/editorExtensions';
+  BLOCK_KIND_LABELS,
+  assembleMarkdownFromBlocks,
+  extractDocumentMetaFromBlocks,
+  insertBlockAfterInDoc,
+  parseMarkdownToBlocks,
+  replaceBlockRawInDoc,
+  type MarkdownBlockSlice,
+} from './blockModel';
 import { FrontmatterEditorCard } from './nodes/FrontmatterEditorCard';
 import { ParagraphGutter, type GutterRowPosition } from './ParagraphGutter';
 import { ReviewDraftPopover, type ParagraphReviewDraftTarget } from './ReviewDraftPopover';
-import {
-  SelectionBubbleToolbar,
-  type SelectionToolbarCoords,
-} from './SelectionBubbleToolbar';
-import {
-  extractHeadingsFromDoc,
-  extractTopLevelBlocksFromDoc,
-  matchCommentsToBlocks,
-  parseMarkdownToEditorDoc,
-  serializeEditorDocToMarkdown,
-  toReadonlyFrontmatter,
-  type ParsedEditorFrontmatter,
-  type TopLevelBlockMeta,
-} from './serializer';
+import { matchCommentsToBlocks, type ParsedEditorFrontmatter } from './serializer';
 
 export interface MarkdownWysiwygEditorProps {
   /** 当前文档的 Markdown 草稿文本。 */
@@ -70,6 +73,41 @@ export interface MarkdownWysiwygEditorProps {
   readonly className?: string;
 }
 
+interface SelectionCommentBadge {
+  readonly top: number;
+  readonly left: number;
+  readonly startBlock: number;
+  readonly endBlock: number;
+  readonly selectedText: string;
+}
+
+const INTERACTIVE_CLICK_SELECTOR = [
+  'a',
+  'button',
+  'input',
+  'select',
+  'textarea',
+  'summary',
+  '[role="button"]',
+  '[data-slot="markdown-table-mode-toggle"]',
+  '[data-slot="markdown-block-toolbar"]',
+  '[data-slot="markdown-block-comment-pill"]',
+  '[data-slot="markdown-block-comments-popover"]',
+  '[data-slot="markdown-review-floating-anchor"]',
+].join(', ');
+
+function computeBaseDir(filePath: string): string {
+  const normalized = filePath.replace(/\\/g, '/');
+  const idx = normalized.lastIndexOf('/');
+  return idx <= 0 ? '' : normalized.slice(0, idx);
+}
+
+function resizeTextarea(el: HTMLTextAreaElement | null) {
+  if (!el) return;
+  el.style.height = 'auto';
+  el.style.height = `${Math.max(40, el.scrollHeight)}px`;
+}
+
 export function MarkdownWysiwygEditor({
   value,
   filePath,
@@ -86,55 +124,87 @@ export function MarkdownWysiwygEditor({
   onRevealHandled,
   className,
 }: MarkdownWysiwygEditorProps) {
-  const initialParsed = React.useMemo(() => parseMarkdownToEditorDoc(value), []);
-  const [frontmatter, setFrontmatter] = React.useState<ParsedEditorFrontmatter | null>(
-    initialParsed.frontmatter,
-  );
-  const [topBlocks, setTopBlocks] = React.useState<readonly TopLevelBlockMeta[]>(
-    initialParsed.topBlocks,
-  );
+  const blockDoc = React.useMemo(() => parseMarkdownToBlocks(value), [value]);
+  const baseDir = React.useMemo(() => computeBaseDir(filePath), [filePath]);
+
   const [gutterPositions, setGutterPositions] = React.useState<GutterRowPosition[]>([]);
   const [hoveredBlock, setHoveredBlock] = React.useState<number | null>(null);
   const [anchorBlock, setAnchorBlock] = React.useState<number | null>(null);
+  const [editingBlockIndex, setEditingBlockIndex] = React.useState<number | null>(null);
+  const [editingRaw, setEditingRaw] = React.useState<string>('');
   const [draftTarget, setDraftTarget] = React.useState<ParagraphReviewDraftTarget | null>(null);
-  const [selectionCoords, setSelectionCoords] = React.useState<SelectionToolbarCoords | null>(null);
+  const [openCommentsBlock, setOpenCommentsBlock] = React.useState<number | null>(null);
+  const [selectionBadge, setSelectionBadge] = React.useState<SelectionCommentBadge | null>(null);
   const [highlightedBlock, setHighlightedBlock] = React.useState<number | null>(null);
 
   const stageRef = React.useRef<HTMLDivElement | null>(null);
-  const lastSyncedMarkdownRef = React.useRef<string>(value);
-  const frontmatterRef = React.useRef<ParsedEditorFrontmatter | null>(initialParsed.frontmatter);
-  const trailingNewlineRef = React.useRef<boolean>(initialParsed.trailingNewline);
-  const lineEndingRef = React.useRef<'\n' | '\r\n'>(initialParsed.lineEnding);
-  const applyingExternalRef = React.useRef<boolean>(false);
+  const textareaRef = React.useRef<HTMLTextAreaElement | null>(null);
+  const valueRef = React.useRef<string>(value);
+  const blockDocRef = React.useRef(blockDoc);
+  const editingBlockRef = React.useRef<number | null>(editingBlockIndex);
+  const editingRawRef = React.useRef<string>(editingRaw);
   const onChangeRef = React.useRef(onChange);
   const onSaveRef = React.useRef(onSave);
-  const onRemoveCommentRef = React.useRef(onRemoveComment);
   const onMetaChangeRef = React.useRef(onMetaChange);
+  const lastMetaSigRef = React.useRef<string>('');
 
+  valueRef.current = value;
+  blockDocRef.current = blockDoc;
+  editingBlockRef.current = editingBlockIndex;
+  editingRawRef.current = editingRaw;
   onChangeRef.current = onChange;
   onSaveRef.current = onSave;
-  onRemoveCommentRef.current = onRemoveComment;
   onMetaChangeRef.current = onMetaChange;
-  frontmatterRef.current = frontmatter;
 
-  const extensions = React.useMemo(
-    () =>
-      buildMarkdownEditorExtensions({
-        workspaceRoot,
-        sourceFilePath: filePath,
-        onRemoveComment: (id) => onRemoveCommentRef.current(id),
-      }),
-    [filePath, workspaceRoot],
+  // 同步文档大纲与 Frontmatter 元数据给顶栏 DocumentTocPopover（按签名去重避免抖动）
+  React.useEffect(() => {
+    const meta = extractDocumentMetaFromBlocks(blockDoc);
+    const sig = JSON.stringify({
+      fm: meta.frontmatter?.raw ?? null,
+      headings: meta.headings.map((h) => `${h.level}:${h.id}:${h.text}`),
+    });
+    if (sig === lastMetaSigRef.current) return;
+    lastMetaSigRef.current = sig;
+    onMetaChangeRef.current?.(meta);
+  }, [blockDoc]);
+
+  // 外部文档切换或块数量收缩时校正编辑焦点
+  React.useEffect(() => {
+    if (editingBlockIndex !== null && editingBlockIndex > blockDoc.blocks.length) {
+      setEditingBlockIndex(null);
+      setEditingRaw('');
+    }
+  }, [blockDoc.blocks.length, editingBlockIndex]);
+
+  // 同步待发段落批注与顶级块防漂移重匹配（零源码变更）
+  const matchedComments = React.useMemo(
+    () => matchCommentsToBlocks(comments, blockDoc.topBlocks),
+    [comments, blockDoc.topBlocks],
   );
 
-  const measureGutterRows = React.useCallback((blocks: readonly TopLevelBlockMeta[]) => {
+  const commentCountByBlock = React.useMemo(() => {
+    const map = new Map<number, number>();
+    matchedComments.byBlockIndex.forEach((list, idx) => map.set(idx, list.length));
+    return map;
+  }, [matchedComments.byBlockIndex]);
+
+  // 当前打开的评论浮层若已无批注则自动收起
+  React.useEffect(() => {
+    if (openCommentsBlock !== null && !matchedComments.byBlockIndex.get(openCommentsBlock)?.length) {
+      setOpenCommentsBlock(null);
+    }
+  }, [matchedComments.byBlockIndex, openCommentsBlock]);
+
+  // 测量左侧段落号轨道与各顶级内容块的垂直基线对齐
+  const measureGutterRows = React.useCallback(() => {
     const stage = stageRef.current;
     if (!stage) return;
     const stageRect = stage.getBoundingClientRect();
+    const blocks = blockDocRef.current.blocks;
     const next: GutterRowPosition[] = blocks.map((block, idx) => {
-      const el = stage.querySelector(
-        `.ProseMirror > [data-block-index="${block.blockIndex}"]`,
-      ) as HTMLElement | null;
+      const el = stage.querySelector<HTMLElement>(
+        `[data-slot="markdown-block-item"][data-block-index="${block.blockIndex}"]`,
+      );
       if (!el) {
         return { blockIndex: block.blockIndex, top: idx * 28, height: 24 };
       }
@@ -148,149 +218,30 @@ export function MarkdownWysiwygEditor({
     setGutterPositions(next);
   }, []);
 
-  const editor = useEditor(
-    {
-      extensions,
-      content: initialParsed.doc,
-      immediatelyRender: true,
-      editorProps: {
-        attributes: {
-          'data-slot': 'markdown-wysiwyg-prosemirror',
-          'aria-label': `编辑文档 ${filePath}`,
-          class: 'verdor-markdown-editor-canvas outline-none min-h-[280px]',
-        },
-        handleKeyDown(_view, event) {
-          if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 's') {
-            event.preventDefault();
-            onSaveRef.current();
-            return true;
-          }
-          if (event.key === 'Escape') {
-            setSelectionCoords(null);
-            setDraftTarget(null);
-          }
-          return false;
-        },
-      },
-      onUpdate({ editor: ed, transaction }) {
-        if (applyingExternalRef.current || !transaction.docChanged) return;
-        const json = ed.getJSON();
-        const blocks = extractTopLevelBlocksFromDoc(json);
-        setTopBlocks(blocks);
-        const headings = extractHeadingsFromDoc(json);
-        onMetaChangeRef.current?.({
-          frontmatter: toReadonlyFrontmatter(frontmatterRef.current),
-          headings,
-        });
-
-        const nextMarkdown = serializeEditorDocToMarkdown(json, frontmatterRef.current, {
-          trailingNewline: trailingNewlineRef.current,
-          lineEnding: lineEndingRef.current,
-        });
-        if (nextMarkdown !== lastSyncedMarkdownRef.current) {
-          lastSyncedMarkdownRef.current = nextMarkdown;
-          onChangeRef.current(nextMarkdown);
-        }
-        window.requestAnimationFrame(() => measureGutterRows(blocks));
-      },
-      onSelectionUpdate({ editor: ed }) {
-        const { from, to, empty } = ed.state.selection;
-        if (empty || ed.isActive('codeBlock') || !stageRef.current) {
-          setSelectionCoords(null);
-          return;
-        }
-        const selectedText = ed.state.doc.textBetween(from, to, ' ').trim();
-        if (!selectedText) {
-          setSelectionCoords(null);
-          return;
-        }
-        try {
-          const startCoords = ed.view.coordsAtPos(from);
-          const stageRect = stageRef.current.getBoundingClientRect();
-          setSelectionCoords({
-            top: startCoords.top - stageRect.top,
-            left: Math.max(48, startCoords.left - stageRect.left),
-            selectedText,
-          });
-        } catch {
-          setSelectionCoords(null);
-        }
-      },
-    },
-    [extensions],
-  );
-
-  // 初始化完成后推送首份 TOC 与 Frontmatter 元数据给顶栏大纲
-  React.useEffect(() => {
-    onMetaChangeRef.current?.({
-      frontmatter: toReadonlyFrontmatter(initialParsed.frontmatter),
-      headings: initialParsed.headings,
-    });
-  }, [initialParsed]);
-
-  // 当外部草稿文本因切换文件 / 从源码切回 / 加载远程版本发生实质变更时，同步重建 ProseMirror 文档（绝不触发 onChange）
-  React.useEffect(() => {
-    if (!editor || value === lastSyncedMarkdownRef.current) return;
-    const parsed = parseMarkdownToEditorDoc(value);
-    lastSyncedMarkdownRef.current = value;
-    frontmatterRef.current = parsed.frontmatter;
-    trailingNewlineRef.current = parsed.trailingNewline;
-    lineEndingRef.current = parsed.lineEnding;
-    setFrontmatter(parsed.frontmatter);
-    setTopBlocks(parsed.topBlocks);
-    onMetaChangeRef.current?.({
-      frontmatter: toReadonlyFrontmatter(parsed.frontmatter),
-      headings: parsed.headings,
-    });
-
-    applyingExternalRef.current = true;
-    try {
-      editor.commands.setContent(parsed.doc, { emitUpdate: false });
-    } finally {
-      applyingExternalRef.current = false;
-    }
-    window.requestAnimationFrame(() => measureGutterRows(parsed.topBlocks));
-  }, [editor, measureGutterRows, value]);
-
-  // 同步待发段落批注与高亮状态至 ProseMirror Decoration（零源码变更）
-  const matchedComments = React.useMemo(
-    () => matchCommentsToBlocks(comments, topBlocks),
-    [comments, topBlocks],
-  );
-
-  const commentCountByBlock = React.useMemo(() => {
-    const map = new Map<number, number>();
-    matchedComments.byBlockIndex.forEach((list, idx) => map.set(idx, list.length));
-    return map;
-  }, [matchedComments.byBlockIndex]);
-
-  React.useEffect(() => {
-    if (!editor || editor.isDestroyed) return;
-    const tr = editor.state.tr.setMeta(INLINE_REVIEW_PLUGIN_KEY, {
-      byBlockIndex: matchedComments.byBlockIndex,
-      highlightedBlock,
-      onRemoveComment: (id: string) => onRemoveCommentRef.current(id),
-    });
-    editor.view.dispatch(tr);
-    window.requestAnimationFrame(() => measureGutterRows(topBlocks));
-  }, [editor, highlightedBlock, matchedComments.byBlockIndex, measureGutterRows, topBlocks]);
-
-  // 监听容器尺寸变化以保持段落号轨道基线严丝合缝
   React.useLayoutEffect(() => {
-    const frame = window.requestAnimationFrame(() => measureGutterRows(topBlocks));
+    const frame = window.requestAnimationFrame(measureGutterRows);
     const stage = stageRef.current;
     if (!stage || typeof ResizeObserver === 'undefined') {
       return () => window.cancelAnimationFrame(frame);
     }
-    const ro = new ResizeObserver(() => measureGutterRows(topBlocks));
+    const ro = new ResizeObserver(() => measureGutterRows());
     ro.observe(stage);
     return () => {
       window.cancelAnimationFrame(frame);
       ro.disconnect();
     };
-  }, [measureGutterRows, topBlocks]);
+  }, [blockDoc.blocks, editingBlockIndex, measureGutterRows]);
 
-  // 响应审阅坞/跨面板跳转定位至指定段落并短暂高亮
+  // 聚焦编辑框并自适应高度
+  React.useLayoutEffect(() => {
+    if (editingBlockIndex === null) return;
+    const el = textareaRef.current;
+    if (!el) return;
+    resizeTextarea(el);
+    el.focus();
+  }, [editingBlockIndex]);
+
+  // 响应审阅坞/跨面板跳转定位至指定段落并短暂高亮（如有批注则同时弹出浮层查看）
   React.useEffect(() => {
     if (!revealRequest) return;
     if (revealRequest.filePath !== filePath) return;
@@ -298,19 +249,23 @@ export function MarkdownWysiwygEditor({
       return;
     }
 
+    const blocks = blockDoc.topBlocks;
     let targetBlock = revealRequest.startBlock;
     if (revealRequest.blockTextHash) {
-      const byHash = topBlocks.find((b) => b.textHash === revealRequest.blockTextHash);
+      const byHash = blocks.find((b) => b.textHash === revealRequest.blockTextHash);
       if (byHash) targetBlock = byHash.blockIndex;
     }
-    if (targetBlock < 1 || targetBlock > topBlocks.length) {
-      targetBlock = Math.max(1, Math.min(topBlocks.length, targetBlock));
+    if (blocks.length > 0) {
+      targetBlock = Math.max(1, Math.min(blocks.length, targetBlock));
     }
 
     setHighlightedBlock(targetBlock);
-    const el = stageRef.current?.querySelector(
-      `.ProseMirror > [data-block-index="${targetBlock}"]`,
-    ) as HTMLElement | null;
+    if (matchedComments.byBlockIndex.get(targetBlock)?.length) {
+      setOpenCommentsBlock(targetBlock);
+    }
+    const el = stageRef.current?.querySelector<HTMLElement>(
+      `[data-slot="markdown-block-item"][data-block-index="${targetBlock}"]`,
+    );
     el?.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
     onRevealHandled?.(revealRequest.nonce);
 
@@ -318,37 +273,77 @@ export function MarkdownWysiwygEditor({
       setHighlightedBlock((prev) => (prev === targetBlock ? null : prev));
     }, 1800);
     return () => window.clearTimeout(timer);
-  }, [filePath, onRevealHandled, revealRequest, topBlocks, workspaceRoot]);
+  }, [blockDoc.topBlocks, filePath, matchedComments.byBlockIndex, onRevealHandled, revealRequest, workspaceRoot]);
 
-  const handleFrontmatterChange = React.useCallback(
-    (nextFm: ParsedEditorFrontmatter) => {
-      setFrontmatter(nextFm);
-      frontmatterRef.current = nextFm;
-      if (!editor) return;
-      const json = editor.getJSON();
-      onMetaChangeRef.current?.({
-        frontmatter: toReadonlyFrontmatter(nextFm),
-        headings: extractHeadingsFromDoc(json),
-      });
-      const nextMarkdown = serializeEditorDocToMarkdown(json, nextFm, {
-        trailingNewline: trailingNewlineRef.current,
-        lineEnding: lineEndingRef.current,
-      });
-      if (nextMarkdown !== lastSyncedMarkdownRef.current) {
-        lastSyncedMarkdownRef.current = nextMarkdown;
-        onChangeRef.current(nextMarkdown);
+  // 提交当前正在编辑的块改动（严守：内容未变化绝不调用 onChange）
+  const commitEditingBlock = React.useCallback((exitEdit: boolean) => {
+    const idx = editingBlockRef.current;
+    if (idx === null) return;
+    const currentDoc = blockDocRef.current;
+    const nextMarkdown = replaceBlockRawInDoc(currentDoc, idx, editingRawRef.current);
+    if (nextMarkdown !== valueRef.current) {
+      valueRef.current = nextMarkdown;
+      onChangeRef.current(nextMarkdown);
+    }
+    if (exitEdit) {
+      setEditingBlockIndex(null);
+      setEditingRaw('');
+    }
+  }, []);
+
+  const enterBlockEdit = React.useCallback(
+    (block: MarkdownBlockSlice) => {
+      if (editingBlockRef.current !== null && editingBlockRef.current !== block.blockIndex) {
+        commitEditingBlock(false);
       }
+      setSelectionBadge(null);
+      setOpenCommentsBlock(null);
+      setEditingBlockIndex(block.blockIndex);
+      setEditingRaw(block.raw);
     },
-    [editor],
+    [commitEditingBlock],
   );
+
+  const handleInsertBlockAfter = React.useCallback(
+    (afterBlockIndex: number) => {
+      let baseDoc = blockDocRef.current;
+      if (editingBlockRef.current !== null) {
+        const committed = replaceBlockRawInDoc(baseDoc, editingBlockRef.current, editingRawRef.current);
+        if (committed !== valueRef.current) {
+          valueRef.current = committed;
+          onChangeRef.current(committed);
+          baseDoc = parseMarkdownToBlocks(committed);
+        }
+      }
+      const { markdown, insertedBlockIndex } = insertBlockAfterInDoc(baseDoc, afterBlockIndex, '新段落');
+      valueRef.current = markdown;
+      onChangeRef.current(markdown);
+      setEditingBlockIndex(insertedBlockIndex);
+      setEditingRaw('新段落');
+    },
+    [],
+  );
+
+  const handleFrontmatterChange = React.useCallback((nextFm: ParsedEditorFrontmatter) => {
+    const nextMarkdown = assembleMarkdownFromBlocks({
+      ...blockDocRef.current,
+      frontmatter: nextFm,
+    });
+    if (nextMarkdown !== valueRef.current) {
+      valueRef.current = nextMarkdown;
+      onChangeRef.current(nextMarkdown);
+    }
+  }, []);
 
   const handleRequestGutterComment = React.useCallback(
     (blockIndex: number, shiftKey: boolean) => {
       const startIdx = shiftKey && anchorBlock !== null ? Math.min(anchorBlock, blockIndex) : blockIndex;
       const endIdx = shiftKey && anchorBlock !== null ? Math.max(anchorBlock, blockIndex) : blockIndex;
       setAnchorBlock(blockIndex);
-      const startMeta = topBlocks[startIdx - 1];
-      const endMeta = topBlocks[endIdx - 1] ?? startMeta;
+      setSelectionBadge(null);
+      setOpenCommentsBlock(null);
+      const startMeta = blockDocRef.current.topBlocks[startIdx - 1];
+      const endMeta = blockDocRef.current.topBlocks[endIdx - 1] ?? startMeta;
       setDraftTarget({
         startBlock: startIdx,
         endBlock: endIdx,
@@ -357,60 +352,97 @@ export function MarkdownWysiwygEditor({
         blockTextHash: endMeta?.textHash ?? '',
       });
     },
-    [anchorBlock, topBlocks],
-  );
-
-  const handleRequestSelectionComment = React.useCallback(
-    (selectedText: string) => {
-      if (!editor) return;
-      const { from, to } = editor.state.selection;
-      const resolveTopBlockIndex = (pos: number): number => {
-        let idx = 0;
-        let found = 1;
-        editor.state.doc.forEach((child, offset) => {
-          idx += 1;
-          if (pos >= offset && pos <= offset + child.nodeSize) {
-            found = idx;
-          }
-        });
-        return found;
-      };
-      const startIdx = resolveTopBlockIndex(from);
-      const endIdx = Math.max(startIdx, resolveTopBlockIndex(to));
-      const startMeta = topBlocks[startIdx - 1];
-      const endMeta = topBlocks[endIdx - 1] ?? startMeta;
-      setDraftTarget({
-        startBlock: startIdx,
-        endBlock: endIdx,
-        approxStartLine: startMeta?.approxStartLine ?? 0,
-        approxEndLine: endMeta?.approxEndLine ?? startMeta?.approxEndLine ?? 0,
-        blockTextHash: endMeta?.textHash ?? '',
-        quoteText: selectedText.slice(0, 240),
-      });
-    },
-    [editor, topBlocks],
+    [anchorBlock],
   );
 
   const handleFocusBlockComment = React.useCallback((blockIndex: number) => {
+    setDraftTarget(null);
+    setSelectionBadge(null);
     setHighlightedBlock(blockIndex);
-    const slot = stageRef.current?.querySelector(
-      `[data-slot="markdown-inline-comment-slot"][data-block-index="${blockIndex}"]`,
-    ) as HTMLElement | null;
-    slot?.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+    setOpenCommentsBlock((prev) => (prev === blockIndex ? null : blockIndex));
+    const el = stageRef.current?.querySelector<HTMLElement>(
+      `[data-slot="markdown-block-item"][data-block-index="${blockIndex}"]`,
+    );
+    el?.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
     window.setTimeout(() => {
       setHighlightedBlock((prev) => (prev === blockIndex ? null : prev));
     }, 1500);
   }, []);
 
-  const handleCanvasMouseMove = React.useCallback((event: React.MouseEvent<HTMLDivElement>) => {
-    const target = event.target as HTMLElement | null;
-    const blockEl = target?.closest?.('.ProseMirror > [data-block-index]') as HTMLElement | null;
-    if (!blockEl) return;
-    const idx = Number(blockEl.dataset.blockIndex);
-    if (Number.isFinite(idx) && idx > 0) {
-      setHoveredBlock((prev) => (prev === idx ? prev : idx));
+  const handleStageMouseUp = React.useCallback(() => {
+    if (editingBlockRef.current !== null || typeof window === 'undefined') return;
+    const sel = window.getSelection();
+    if (!sel || sel.isCollapsed) {
+      setSelectionBadge(null);
+      return;
     }
+    const text = sel.toString().trim();
+    if (!text) {
+      setSelectionBadge(null);
+      return;
+    }
+    const stage = stageRef.current;
+    if (!stage || sel.rangeCount === 0) return;
+
+    const range = sel.getRangeAt(0);
+    if (!stage.contains(range.commonAncestorContainer)) {
+      setSelectionBadge(null);
+      return;
+    }
+
+    const resolveBlockIndex = (node: Node | null): number | null => {
+      const el = node instanceof HTMLElement ? node : node?.parentElement ?? null;
+      const blockEl = el?.closest<HTMLElement>('[data-slot="markdown-block-item"]');
+      if (!blockEl) return null;
+      const idx = Number(blockEl.dataset.blockIndex);
+      return Number.isFinite(idx) && idx > 0 ? idx : null;
+    };
+
+    const startBlock = resolveBlockIndex(range.startContainer);
+    const endBlock = resolveBlockIndex(range.endContainer) ?? startBlock;
+    if (startBlock === null || endBlock === null) {
+      setSelectionBadge(null);
+      return;
+    }
+
+    const rect = range.getBoundingClientRect();
+    const stageRect = stage.getBoundingClientRect();
+    setSelectionBadge({
+      top: Math.max(4, rect.top - stageRect.top - 34),
+      left: Math.max(48, Math.min(stageRect.width - 96, rect.left - stageRect.left)),
+      startBlock: Math.min(startBlock, endBlock),
+      endBlock: Math.max(startBlock, endBlock),
+      selectedText: text.slice(0, 240),
+    });
   }, []);
+
+  const handleRequestSelectionComment = React.useCallback(() => {
+    if (!selectionBadge) return;
+    const startMeta = blockDocRef.current.topBlocks[selectionBadge.startBlock - 1];
+    const endMeta = blockDocRef.current.topBlocks[selectionBadge.endBlock - 1] ?? startMeta;
+    setOpenCommentsBlock(null);
+    setDraftTarget({
+      startBlock: selectionBadge.startBlock,
+      endBlock: selectionBadge.endBlock,
+      approxStartLine: startMeta?.approxStartLine ?? 0,
+      approxEndLine: endMeta?.approxEndLine ?? startMeta?.approxEndLine ?? 0,
+      blockTextHash: endMeta?.textHash ?? '',
+      quoteText: selectionBadge.selectedText,
+    });
+    setSelectionBadge(null);
+    window.getSelection()?.removeAllRanges();
+  }, [selectionBadge]);
+
+  const resolveBlockAnchorTop = React.useCallback(
+    (blockIndex: number): number => {
+      const pos = gutterPositions.find((p) => p.blockIndex === blockIndex);
+      return pos ? Math.max(4, pos.top) : 8;
+    },
+    [gutterPositions],
+  );
+
+  const openBlockComments =
+    openCommentsBlock !== null ? matchedComments.byBlockIndex.get(openCommentsBlock) ?? [] : [];
 
   return (
     <div
@@ -418,45 +450,141 @@ export function MarkdownWysiwygEditor({
       className={cn('verdor-markdown-editor relative flex flex-col', className)}
     >
       {/* 顶部 YAML Frontmatter 独立卡片（不计入正文顶级块序号 1, 2, 3…） */}
-      {frontmatter ? (
+      {blockDoc.frontmatter ? (
         <div className="pl-[44px]">
-          <FrontmatterEditorCard frontmatter={frontmatter} onChange={handleFrontmatterChange} />
-        </div>
-      ) : null}
-
-      {/* 段落/划选批注草稿浮层 */}
-      {draftTarget ? (
-        <div className="sticky top-2 z-[var(--z-popover)] mb-2 flex justify-end">
-          <ReviewDraftPopover
-            filePath={filePath}
-            target={draftTarget}
-            onSubmit={(commentText) => {
-              onAddComment(draftTarget, commentText);
-              setDraftTarget(null);
-            }}
-            onClose={() => setDraftTarget(null)}
+          <FrontmatterEditorCard
+            frontmatter={blockDoc.frontmatter}
+            onChange={handleFrontmatterChange}
           />
         </div>
       ) : null}
 
-      {/* 主编辑舞台：左侧段落号轨道 + 右侧纸墨轩 WYSIWYG 画布 */}
+      {/* 主编辑舞台：左侧段落号轨道 + 右侧 Gutenberg/Typora 块画布 + 锚定浮层 */}
       <div
         ref={stageRef}
-        onMouseMove={handleCanvasMouseMove}
+        onMouseUp={handleStageMouseUp}
         onMouseLeave={() => setHoveredBlock(null)}
         className="relative flex items-start"
       >
-        {editor ? (
-          <SelectionBubbleToolbar
-            editor={editor}
-            coords={selectionCoords}
-            onComment={handleRequestSelectionComment}
-            onDismiss={() => setSelectionCoords(null)}
-          />
+        {/* 划选文本浮层评论触发胶囊（独立浮层，零挤压正文流） */}
+        {selectionBadge ? (
+          <div
+            data-slot="markdown-selection-comment-pill"
+            style={{ top: `${selectionBadge.top}px`, left: `${selectionBadge.left}px` }}
+            className="popover-glass pointer-events-auto absolute z-[var(--z-popover)] rounded-lg border border-[var(--verdor-lapis)]/45 bg-popover px-1 py-0.5 shadow-[var(--shadow-popover)] select-none"
+          >
+            <button
+              type="button"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={handleRequestSelectionComment}
+              className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11.5px] font-medium text-[var(--verdor-lapis)] tx-fast cursor-pointer hover:bg-accent"
+            >
+              <MessageSquarePlus className="size-3.5" strokeWidth={1.75} />
+              <span>评论</span>
+            </button>
+          </div>
+        ) : null}
+
+        {/* 锚定浮层：段落/划选批注草稿框（绝对定位，绝不挤压正文） */}
+        {draftTarget ? (
+          <div
+            data-slot="markdown-review-floating-anchor"
+            style={{ top: `${resolveBlockAnchorTop(draftTarget.startBlock)}px` }}
+            className="pointer-events-auto absolute right-2 z-[var(--z-popover)] w-full max-w-[380px]"
+          >
+            <ReviewDraftPopover
+              filePath={filePath}
+              target={draftTarget}
+              onSubmit={(commentText) => {
+                onAddComment(draftTarget, commentText);
+                setDraftTarget(null);
+              }}
+              onClose={() => setDraftTarget(null)}
+            />
+          </div>
+        ) : null}
+
+        {/* 锚定浮层：块级已有待发批注查看卡片（绝对定位，绝不挤压正文） */}
+        {openCommentsBlock !== null && openBlockComments.length > 0 ? (
+          <div
+            data-slot="markdown-block-comments-popover"
+            data-block-index={openCommentsBlock}
+            style={{ top: `${resolveBlockAnchorTop(openCommentsBlock)}px` }}
+            onClick={(e) => e.stopPropagation()}
+            className="popover-glass pointer-events-auto absolute right-2 z-[var(--z-popover)] w-full max-w-[360px] rounded-xl border border-[var(--verdor-lapis)]/40 bg-popover p-2.5 text-xs text-foreground shadow-[var(--shadow-popover)] select-none"
+          >
+            <div className="mb-2 flex items-center justify-between gap-2 border-b border-border/60 pb-1.5">
+              <div className="flex items-center gap-1.5">
+                <MessageSquareQuote className="size-3.5 text-[var(--verdor-lapis)]" strokeWidth={1.75} />
+                <span className="font-semibold text-foreground">审阅批注</span>
+                <StatusMicroBadge tone="lapis" className="font-mono tabular">
+                  §{openCommentsBlock}
+                </StatusMicroBadge>
+              </div>
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => handleRequestGutterComment(openCommentsBlock, false)}
+                  className="inline-flex h-5 items-center gap-0.5 rounded px-1.5 text-[11px] text-[var(--verdor-lapis)] tx-fast cursor-pointer hover:bg-accent"
+                >
+                  <Plus className="size-3" strokeWidth={1.75} />
+                  <span>补充</span>
+                </button>
+                <button
+                  type="button"
+                  aria-label="收起批注"
+                  onClick={() => setOpenCommentsBlock(null)}
+                  className="inline-flex size-5 items-center justify-center rounded text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+                >
+                  <X className="size-3.5" />
+                </button>
+              </div>
+            </div>
+
+            <div className="max-h-[260px] space-y-2 overflow-y-auto">
+              {openBlockComments.map((item) => {
+                const start = item.startBlock ?? openCommentsBlock;
+                const end = item.endBlock ?? start;
+                const rangeLabel = start === end ? `§${start}` : `§${start}–§${end}`;
+                return (
+                  <div
+                    key={item.id}
+                    data-slot="markdown-inline-comment-card"
+                    className="rounded-lg border border-border/75 bg-card/85 px-2.5 py-2"
+                  >
+                    <div className="mb-1 flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5">
+                        <StatusMicroBadge tone="lapis" className="font-mono tabular">
+                          {rangeLabel}
+                        </StatusMicroBadge>
+                        <StatusMicroBadge tone="primary">待发送</StatusMicroBadge>
+                      </div>
+                      <button
+                        type="button"
+                        aria-label="删除批注"
+                        onClick={() => onRemoveComment(item.id)}
+                        className="rounded px-1.5 py-0.5 text-[11px] text-muted-foreground tx-fast cursor-pointer hover:bg-destructive/10 hover:text-destructive"
+                      >
+                        移除
+                      </button>
+                    </div>
+                    {item.quoteText?.trim() ? (
+                      <div className="mb-1 truncate text-[11px] text-muted-foreground">
+                        「{item.quoteText.trim().replace(/\s+/g, ' ')}」
+                      </div>
+                    ) : null}
+                    <p className="select-text whitespace-pre-wrap break-words text-[12px] leading-relaxed text-foreground/90">
+                      {item.comment}
+                    </p>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
         ) : null}
 
         <ParagraphGutter
-          blocks={topBlocks}
+          blocks={blockDoc.topBlocks}
           positions={gutterPositions}
           commentCountByBlock={commentCountByBlock}
           hoveredBlock={hoveredBlock}
@@ -471,12 +599,227 @@ export function MarkdownWysiwygEditor({
         />
 
         <div
-          className="verdor-markdown min-w-0 flex-1"
-          data-md-profile="file-reader"
+          data-slot="markdown-block-canvas"
+          className="min-w-0 flex-1 space-y-1.5"
           data-md-preset={preset}
           data-md-scale={scale}
         >
-          <EditorContent editor={editor} />
+          {blockDoc.blocks.length === 0 ? (
+            <div
+              data-slot="markdown-empty-canvas"
+              className="flex min-h-[160px] flex-col items-center justify-center gap-2 rounded-lg border border-dashed border-border/80 bg-muted/20 p-6 text-center select-none"
+            >
+              <p className="text-xs text-muted-foreground">当前文档为空</p>
+              <button
+                type="button"
+                onClick={() => handleInsertBlockAfter(0)}
+                className="inline-flex h-7 items-center gap-1 rounded-md border border-border bg-background px-2.5 text-xs font-medium text-foreground tx-fast cursor-pointer hover:bg-accent"
+              >
+                <Plus className="size-3.5" strokeWidth={1.75} />
+                <span>开始写作</span>
+              </button>
+            </div>
+          ) : (
+            blockDoc.blocks.map((block) => {
+              const isEditing = editingBlockIndex === block.blockIndex;
+              const isHovered = hoveredBlock === block.blockIndex;
+              const isHighlighted = highlightedBlock === block.blockIndex;
+              const blockCommentCount = commentCountByBlock.get(block.blockIndex) ?? 0;
+              // 仅重名标题（带 -2/-3 后缀）把去重 id 挂在块外层，避免与内部 h1~h4 默认 id 冲突
+              const duplicateHeadingId =
+                block.headingId && /-\d+$/.test(block.headingId) ? block.headingId : undefined;
+
+              return (
+                <div
+                  key={`${block.blockIndex}-${block.kind}`}
+                  id={duplicateHeadingId}
+                  data-slot="markdown-block-item"
+                  data-block-index={block.blockIndex}
+                  data-block-kind={block.kind}
+                  data-editing={isEditing ? 'true' : 'false'}
+                  onMouseEnter={() => setHoveredBlock(block.blockIndex)}
+                  onClick={(event) => {
+                    if (isEditing) return;
+                    const target = event.target as HTMLElement | null;
+                    if (target?.closest(INTERACTIVE_CLICK_SELECTOR)) return;
+                    const selected = typeof window !== 'undefined' ? window.getSelection()?.toString().trim() : '';
+                    if (selected) return;
+                    enterBlockEdit(block);
+                  }}
+                  className={cn(
+                    'verdor-md-block-shell group relative rounded-lg px-2 py-0.5 transition-colors duration-150 ease-out',
+                    isHighlighted && 'verdor-md-block-highlight',
+                    isEditing
+                      ? 'bg-card/85 ring-1 ring-primary/45'
+                      : isHovered
+                        ? 'bg-muted/35'
+                        : 'bg-transparent',
+                  )}
+                >
+                  {isEditing ? (
+                    <div
+                      className="relative"
+                      onBlur={(event) => {
+                        const nextFocus = event.relatedTarget as Node | null;
+                        if (nextFocus && event.currentTarget.contains(nextFocus)) return;
+                        commitEditingBlock(true);
+                      }}
+                    >
+                      {/* Gutenberg 风格块级锚定悬浮工具栏（零挤压正文） */}
+                      <div
+                        data-slot="markdown-block-toolbar"
+                        className="popover-glass absolute -top-9 right-0 z-[var(--z-popover)] flex items-center gap-1 rounded-lg border border-border bg-popover px-1.5 py-1 text-[11px] text-foreground shadow-[var(--shadow-popover)] select-none"
+                      >
+                        <span className="rounded bg-muted px-1.5 py-0.5 font-medium text-muted-foreground">
+                          {BLOCK_KIND_LABELS[block.kind]}
+                        </span>
+                        <span className="font-mono text-[10.5px] text-muted-foreground tabular">
+                          §{block.blockIndex}
+                        </span>
+                        <span className="mx-0.5 h-3 w-px bg-border" aria-hidden="true" />
+                        <button
+                          type="button"
+                          title="为当前段落添加批注"
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={() => handleRequestGutterComment(block.blockIndex, false)}
+                          className="inline-flex h-5 items-center gap-1 rounded px-1.5 text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+                        >
+                          <MessageSquarePlus className="size-3" strokeWidth={1.75} />
+                          <span>评论</span>
+                        </button>
+                        <button
+                          type="button"
+                          title="在当前块下方插入新段落"
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={() => handleInsertBlockAfter(block.blockIndex)}
+                          className="inline-flex h-5 items-center gap-1 rounded px-1.5 text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+                        >
+                          <Plus className="size-3" strokeWidth={1.75} />
+                          <span>插入</span>
+                        </button>
+                        <button
+                          type="button"
+                          title="完成并恢复排版预览（Esc）"
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={() => commitEditingBlock(true)}
+                          className="inline-flex h-5 items-center gap-1 rounded bg-primary/12 px-1.5 font-medium text-primary tx-fast cursor-pointer hover:bg-primary/20"
+                        >
+                          <Check className="size-3" strokeWidth={2} />
+                          <span>完成</span>
+                        </button>
+                      </div>
+
+                      <textarea
+                        ref={textareaRef}
+                        data-slot="markdown-block-source-editor"
+                        aria-label={`编辑第 ${block.blockIndex} 段（${BLOCK_KIND_LABELS[block.kind]}）`}
+                        value={editingRaw}
+                        spellCheck={false}
+                        rows={Math.max(1, editingRaw.split('\n').length)}
+                        onChange={(e) => {
+                          setEditingRaw(e.target.value);
+                          resizeTextarea(e.currentTarget);
+                        }}
+                        onKeyDown={(e) => {
+                          if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
+                            e.preventDefault();
+                            commitEditingBlock(false);
+                            onSaveRef.current();
+                            return;
+                          }
+                          if (e.key === 'Escape') {
+                            e.preventDefault();
+                            commitEditingBlock(true);
+                            return;
+                          }
+                          if (
+                            e.key === 'ArrowUp' &&
+                            !e.shiftKey &&
+                            !e.altKey &&
+                            !e.metaKey &&
+                            !e.ctrlKey &&
+                            e.currentTarget.selectionStart === 0 &&
+                            e.currentTarget.selectionEnd === 0 &&
+                            block.blockIndex > 1
+                          ) {
+                            e.preventDefault();
+                            const prevBlock = blockDocRef.current.blocks[block.blockIndex - 2];
+                            if (prevBlock) enterBlockEdit(prevBlock);
+                            return;
+                          }
+                          if (
+                            e.key === 'ArrowDown' &&
+                            !e.shiftKey &&
+                            !e.altKey &&
+                            !e.metaKey &&
+                            !e.ctrlKey &&
+                            e.currentTarget.selectionStart === e.currentTarget.value.length &&
+                            e.currentTarget.selectionEnd === e.currentTarget.value.length &&
+                            block.blockIndex < blockDocRef.current.blocks.length
+                          ) {
+                            e.preventDefault();
+                            const nextBlock = blockDocRef.current.blocks[block.blockIndex];
+                            if (nextBlock) enterBlockEdit(nextBlock);
+                          }
+                        }}
+                        className="w-full resize-none bg-transparent py-1.5 font-mono text-[length:var(--code-font-size)] leading-[var(--code-line-height)] text-foreground outline-none select-text"
+                      />
+                    </div>
+                  ) : (
+                    <div className="relative">
+                      {/* 块右上角轻量悬浮操作胶囊（独立绝对定位，零挤压正文高度） */}
+                      <div className="pointer-events-none absolute top-0.5 right-0.5 z-[var(--z-sticky)] flex items-center gap-1 select-none">
+                        {blockCommentCount > 0 ? (
+                          <button
+                            type="button"
+                            data-slot="markdown-block-comment-pill"
+                            title={`查看第 ${block.blockIndex} 段的 ${blockCommentCount} 条待发批注`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleFocusBlockComment(block.blockIndex);
+                            }}
+                            className="pointer-events-auto inline-flex h-5 items-center gap-1 rounded-full border border-[var(--verdor-lapis)]/35 bg-popover/95 px-1.5 font-mono text-[10.5px] font-medium text-[var(--verdor-lapis)] shadow-[var(--shadow-subtle)] tx-fast cursor-pointer hover:bg-accent"
+                          >
+                            <MessageSquareQuote className="size-3" strokeWidth={1.75} />
+                            <span className="tabular">{blockCommentCount}</span>
+                          </button>
+                        ) : null}
+
+                        <button
+                          type="button"
+                          data-slot="markdown-block-edit-trigger"
+                          aria-label={`编辑第 ${block.blockIndex} 段`}
+                          title={`点击编辑第 ${block.blockIndex} 段（${BLOCK_KIND_LABELS[block.kind]}）`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            enterBlockEdit(block);
+                          }}
+                          className={cn(
+                            'pointer-events-auto inline-flex h-5 items-center gap-0.5 rounded-md border border-border/80 bg-popover/95 px-1.5 text-[10.5px] text-muted-foreground shadow-[var(--shadow-subtle)] transition-opacity duration-120 ease-out cursor-pointer hover:bg-accent hover:text-foreground',
+                            isHovered ? 'opacity-100' : 'opacity-0 pointer-events-none',
+                          )}
+                        >
+                          <PencilLine className="size-3" strokeWidth={1.75} />
+                          <span>{BLOCK_KIND_LABELS[block.kind]}</span>
+                        </button>
+                      </div>
+
+                      {/* 100% 复用统一渲染引擎 <VerdorMarkdown profile="file-reader" /> */}
+                      <VerdorMarkdown
+                        content={block.raw}
+                        profile="file-reader"
+                        workspaceRoot={workspaceRoot}
+                        baseDir={baseDir}
+                        presetOverride={preset}
+                        scaleOverride={scale}
+                        className="verdor-md-block-render"
+                      />
+                    </div>
+                  )}
+                </div>
+              );
+            })
+          )}
         </div>
       </div>
     </div>

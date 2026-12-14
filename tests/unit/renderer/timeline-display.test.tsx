@@ -28,14 +28,14 @@ function steps(length: number): ToolCallTimelineItem[] {
 }
 
 function splitTurn(): TimelineTurn {
-  const nodes = steps(8);
+  const nodes = steps(12);
   return {
     turnId: 'turn', startedUnixMs: 1, status: 'completed',
     items: [
       { ...nodes[0], isError: true }, { ...nodes[1], status: 'running' }, ...nodes.slice(2, 4),
       { kind: 'assistant', turnId: 'turn', id: 'body', text: '中段正文', timestampUnixMs: 5 },
       ...nodes.slice(4),
-      { kind: 'system', turnId: 'turn', id: 'notice', text: '系统提示', timestampUnixMs: 10 },
+      { kind: 'system', turnId: 'turn', id: 'notice', text: '系统提示', timestampUnixMs: 20 },
     ],
   };
 }
@@ -60,27 +60,68 @@ it('流式更新不移动窗口，临时展开后按最新总数恢复', () => {
   }
 });
 
+it('0104：按被对话正文隔开的各过程段独立投影，单段展开不影响其他段', () => {
+  const seg1 = Object.freeze(steps(4));
+  const seg2 = Object.freeze(steps(8).map((s, i) => ({ ...s, id: `step-${i + 5}` })));
+  const input = [
+    { kind: 'activity' as const, id: 'seg-1', nodes: seg1 },
+    { kind: 'assistant' as const },
+    { kind: 'activity' as const, id: 'seg-2', nodes: seg2 },
+  ];
+
+  // 完全折叠：两段各自原位保留折叠摘要，单段展开 seg-2 不影响 seg-1
+  const collapsed = projectActivities(input, 'collapsed', 5, new Set(['seg-2']));
+  expect(collapsed.slices.get(seg1)?.nodes).toHaveLength(0);
+  expect(collapsed.slices.get(seg1)?.hidden).toBe(4);
+  expect(collapsed.slices.get(seg2)?.nodes).toBe(seg2);
+  expect(collapsed.slices.get(seg2)?.expanded).toBe(true);
+
+  // 最近 5 条：段 1 共 4 条直接完整展示（hidden=0），段 2 共 8 条独立裁出最近 5 条（hidden=3）
+  const recent = projectActivities(input, 'recent', 5, new Set());
+  expect(recent.slices.get(seg1)?.hidden).toBe(0);
+  expect(recent.slices.get(seg1)?.nodes).toBe(seg1);
+  expect(recent.slices.get(seg2)?.hidden).toBe(3);
+  expect(recent.slices.get(seg2)?.nodes.map((n) => n.id)).toEqual(['step-8', 'step-9', 'step-10', 'step-11', 'step-12']);
+});
+
 describe.each(['quiet-tactile', 'editorial-study', 'precision-workbench'] as const)('%s', style => {
-  it.each(['all', 'collapsed', 'recent'] as const)('%s 仅隐藏过程，全轮只有一个入口', mode => {
+  it.each(['all', 'collapsed', 'recent'] as const)('%s 按过程正文自然隔离各过程段（BUG 0104）', mode => {
     useUiStore.setState({ timelineDisplayMode: mode, timelineRecentCount: 5 });
     const html = renderToStaticMarkup(<MessageTurn turn={splitTurn()} chatStageStyle={style} isHydrated />);
     const ids = [...html.matchAll(/data-timeline-node="step-(\d+)"/g)].map(([, id]) => Number(id));
-    expect(ids).toEqual(mode === 'collapsed' ? [] : mode === 'recent' ? [4, 5, 6, 7, 8] : [1, 2, 3, 4, 5, 6, 7, 8]);
-    expect(html.match(/data-slot="timeline-display-toggle"/g) ?? []).toHaveLength(mode === 'all' ? 0 : 1);
+    // 段 1（1–4 条）<= 5 条在 recent 模式完整显示；段 2（5–12 条）共 8 条在 recent 模式保留最近 5 条（8–12）
+    expect(ids).toEqual(
+      mode === 'collapsed'
+        ? []
+        : mode === 'recent'
+          ? [1, 2, 3, 4, 8, 9, 10, 11, 12]
+          : [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12],
+    );
+    // collapsed：两段各有原位摘要入口（2 个）；recent：仅超限的段 2 有控制栏（1 个且位于中段正文之后）；all：0 个
+    expect(html.match(/data-slot="timeline-display-toggle"/g) ?? []).toHaveLength(
+      mode === 'collapsed' ? 2 : mode === 'recent' ? 1 : 0,
+    );
     expect(html).toContain('中段正文');
     expect(html).toContain('系统提示');
-    if (mode !== 'all') {
+    if (mode === 'collapsed') {
+      expect(html).toContain('共 4 条');
+      expect(html).toContain('共 8 条');
       expect(html).toContain('有 1 条失败');
       expect(html).toContain('执行中');
+      expect(html.indexOf('共 4 条')).toBeLessThan(html.indexOf('中段正文'));
+      expect(html.indexOf('中段正文')).toBeLessThan(html.indexOf('共 8 条'));
     }
     if (mode === 'recent') {
       expect(html).toContain('展开更早的 3 条');
       expect(html.indexOf('data-timeline-node="step-4"')).toBeLessThan(html.indexOf('中段正文'));
-      expect(html.indexOf('中段正文')).toBeLessThan(html.indexOf('data-timeline-node="step-5"'));
+      expect(html.indexOf('中段正文')).toBeLessThan(html.indexOf('展开更早的 3 条'));
+      expect(html.indexOf('展开更早的 3 条')).toBeLessThan(html.indexOf('data-timeline-node="step-8"'));
     }
     if (style === 'quiet-tactile') {
-      // BUG 0089：recent / collapsed 有轮级控制栏时不再叠加第二层「过程步骤」组头；all 模式照常保留手动分组
-      expect(html.match(/data-slot="timeline-tool-group"/g) ?? []).toHaveLength(mode === 'all' ? 2 : 0);
+      // BUG 0089 + 0104：被控制栏接管的段不再叠加双层「过程步骤」组头；未被裁剪的段照常保留分组
+      expect(html.match(/data-slot="timeline-tool-group"/g) ?? []).toHaveLength(
+        mode === 'all' ? 2 : mode === 'recent' ? 1 : 0,
+      );
     }
   });
 

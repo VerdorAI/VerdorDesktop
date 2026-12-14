@@ -1369,38 +1369,173 @@ export function stripDuplicateModelProviderPrefix(
 
 const PROVIDER_CONFIG_CACHE_KEY = 'verdor.composer.providerConfigSnapshot.v1';
 const MODEL_PREFERENCE_KEY = 'verdor.composer.lastModel.v1.';
+const PROVIDER_PREFERENCE_KEY = 'verdor.composer.lastProvider.v1';
 
-/** 只记住明确选择，避免会话水合和目录刷新覆盖新对话的偏好。 */
-export function rememberModelSelection(patch: PartialSessionConfigPatch): void {
-  if (patch.category !== 'model' || typeof patch.value !== 'string' || !patch.value) return;
+function normalizePreferenceProviderId(providerId: string): string {
+  return (providerId || '').trim().toLowerCase();
+}
+
+function normalizePreferenceNodeKey(nodeKey?: string): string {
+  return (nodeKey || '').trim();
+}
+
+function buildProviderPrefStorageKey(nodeKey?: string): string {
+  const cleanNode = normalizePreferenceNodeKey(nodeKey);
+  return cleanNode ? `${PROVIDER_PREFERENCE_KEY}.${cleanNode}` : PROVIDER_PREFERENCE_KEY;
+}
+
+function buildModelPrefStorageKey(providerId: string, nodeKey?: string): string {
+  const normProvider = normalizePreferenceProviderId(providerId);
+  const cleanNode = normalizePreferenceNodeKey(nodeKey);
+  return cleanNode
+    ? `${MODEL_PREFERENCE_KEY}${cleanNode}.${normProvider}`
+    : `${MODEL_PREFERENCE_KEY}${normProvider}`;
+}
+
+/** 记住用户最近明确选用的智能体（支持按连接节点 `nodeKey` 隔离，同时回写无节点兜底键）。 */
+export function rememberProviderSelection(providerId: string, nodeKey?: string): void {
+  const normProvider = normalizePreferenceProviderId(providerId);
+  if (!normProvider) return;
   try {
-    globalThis.localStorage?.setItem(MODEL_PREFERENCE_KEY + patch.providerId, patch.value);
+    globalThis.localStorage?.setItem(buildProviderPrefStorageKey(nodeKey), normProvider);
+    if (normalizePreferenceNodeKey(nodeKey)) {
+      globalThis.localStorage?.setItem(PROVIDER_PREFERENCE_KEY, normProvider);
+    }
   } catch {
     // 存储受限时仍允许本次切换。
   }
 }
 
-/** 只在新对话中恢复仍在当前目录内的精确选项（含复合服务商前缀）。 */
+/** 读取上次为新对话选用的智能体，仅当仍在当前目录中可用或待授权时返回。 */
+export function restoreDraftProvider(
+  catalog: readonly NamedProviderEntry[],
+  fallback: NamedProviderEntry | undefined,
+  nodeKey?: string,
+): NamedProviderEntry | undefined {
+  if (catalog.length === 0) return fallback;
+  let stored: string | null = null;
+  try {
+    stored =
+      (normalizePreferenceNodeKey(nodeKey)
+        ? globalThis.localStorage?.getItem(buildProviderPrefStorageKey(nodeKey))
+        : null) ??
+      globalThis.localStorage?.getItem(PROVIDER_PREFERENCE_KEY) ??
+      null;
+  } catch {
+    return fallback;
+  }
+  const normStored = normalizePreferenceProviderId(stored ?? '');
+  if (!normStored) return fallback;
+  const matched = catalog.find(
+    (entry) =>
+      normalizePreferenceProviderId(entry.providerId) === normStored &&
+      (entry.available || entry.authStatus === 'auth_required'),
+  );
+  return matched ?? fallback;
+}
+
+/** 直接按 `(providerId, modelValue)` 持久化新对话偏好（用于建会成功、接续确认与设置页切换主力模型）。 */
+export function rememberDraftModelPreference(
+  providerId: string,
+  modelValue: string,
+  nodeKey?: string,
+  options?: { readonly rememberProvider?: boolean },
+): void {
+  const normProvider = normalizePreferenceProviderId(providerId);
+  const cleanVal = (modelValue || '').trim();
+  if (!normProvider || !cleanVal) return;
+  try {
+    globalThis.localStorage?.setItem(buildModelPrefStorageKey(normProvider, nodeKey), cleanVal);
+    if (normalizePreferenceNodeKey(nodeKey)) {
+      globalThis.localStorage?.setItem(buildModelPrefStorageKey(normProvider), cleanVal);
+    }
+  } catch {
+    // 存储受限时仍允许本次切换。
+  }
+  if (options?.rememberProvider !== false) {
+    rememberProviderSelection(normProvider, nodeKey);
+  }
+}
+
+/** 清除指定智能体的局部模型缓存（用于模型失效或显式重置场景）。 */
+export function clearModelSelection(providerId: string, nodeKey?: string): void {
+  const normProvider = normalizePreferenceProviderId(providerId);
+  if (!normProvider) return;
+  try {
+    globalThis.localStorage?.removeItem?.(buildModelPrefStorageKey(normProvider, nodeKey));
+    globalThis.localStorage?.removeItem?.(buildModelPrefStorageKey(normProvider));
+  } catch {
+    // 忽略存储清理异常。
+  }
+}
+
+/** 只记住明确选择，避免会话水合和目录刷新覆盖新对话的偏好（同时记住所属智能体）。 */
+export function rememberModelSelection(patch: PartialSessionConfigPatch, nodeKey?: string): void {
+  if (patch.category !== 'model' || typeof patch.value !== 'string' || !patch.value) return;
+  rememberDraftModelPreference(patch.providerId, patch.value, nodeKey, { rememberProvider: true });
+}
+
+function findMatchingModelChoice(
+  choices: readonly SessionConfigChoice[] | undefined,
+  savedValue: string,
+): SessionConfigChoice | undefined {
+  if (!choices || choices.length === 0) return undefined;
+  const exact = choices.find((choice) => choice.value === savedValue);
+  if (exact) return exact;
+
+  const savedParts = splitCompositeModelValue(savedValue);
+  const savedModel = stripDuplicateModelProviderPrefix(
+    savedParts.modelId,
+    savedParts.modelProvider,
+  )?.toLowerCase();
+  const savedProvider = savedParts.modelProvider?.trim().toLowerCase();
+  if (!savedModel) return undefined;
+
+  // 兼容外部智能体在对话态（裸 modelId）与欢迎态（provider::modelId）之间的格式差异
+  return choices.find((choice) => {
+    const choiceParts = splitCompositeModelValue(choice.value);
+    const choiceProvider = (choice.providerId || choiceParts.modelProvider || '')
+      .trim()
+      .toLowerCase();
+    const choiceModel = stripDuplicateModelProviderPrefix(
+      choiceParts.modelId,
+      choiceProvider || undefined,
+    )?.toLowerCase();
+    if (choiceModel !== savedModel) return false;
+    if (savedProvider && choiceProvider && savedProvider !== choiceProvider) return false;
+    return true;
+  });
+}
+
+/** 只在新对话中恢复仍在当前目录内的可用选项（支持节点隔离与 `provider::modelId` / 裸 ID 兼容匹配）。 */
 export function restoreDraftModel(
   providerId: string,
   options: readonly SessionConfigOption[],
+  nodeKey?: string,
 ): readonly SessionConfigOption[] {
-  let value: string | null;
+  const normProvider = normalizePreferenceProviderId(providerId);
+  if (!normProvider) return options;
+  let value: string | null = null;
   try {
-    value = globalThis.localStorage?.getItem(MODEL_PREFERENCE_KEY + providerId);
+    const scopedKey = normalizePreferenceNodeKey(nodeKey)
+      ? buildModelPrefStorageKey(normProvider, nodeKey)
+      : null;
+    value =
+      (scopedKey ? globalThis.localStorage?.getItem(scopedKey) : null) ??
+      globalThis.localStorage?.getItem(buildModelPrefStorageKey(normProvider)) ??
+      null;
   } catch {
     return options;
   }
   const model = options.find((option) => option.category === 'model');
-  if (!value || value === model?.currentValue) return options;
-  if (!model?.choices?.some((choice) => choice.value === value)) {
-    if (providerId !== 'bamboo') return options;
-    const pair = splitCompositeModelValue(value);
-    if (!pair.modelProvider || !pair.modelId) return options;
-    // 已明确选择过的模型失效时保留原值，不改发默认模型。
-    return mergeBambooChatConfigOptions(options, options, pair.modelProvider, pair.modelId);
+  if (!value || !model) return options;
+  const matchedChoice = findMatchingModelChoice(model.choices, value);
+  if (!matchedChoice) {
+    // 若当前目录已有完整候选项但未命中，说明旧缓存模型已失效或被移除，直接回退目录默认项而不锁死旧值
+    return options;
   }
-  return applyPartialConfigOptionChange(options, model.id, value);
+  if (matchedChoice.value === model.currentValue) return options;
+  return applyPartialConfigOptionChange(options, model.id, matchedChoice.value);
 }
 
 /**

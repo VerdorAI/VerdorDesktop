@@ -20,6 +20,7 @@ import {
   type GitCommitFileEntry,
   type GitEventMetadata,
   type GitProgressStage,
+  type GitPushRefKind,
   type ToolCallTimelineItem,
 } from '@/entities/timeline/index';
 import { cn } from '@/lib/utils';
@@ -81,16 +82,18 @@ export const GitTimelineItem = React.memo(function GitTimelineItem({
   if (gitEvent.kind === 'git_commit') {
     const { commit } = gitEvent;
     const verbText = item.isError ? '提交失败' : isRunning ? '提交中' : '已提交';
+    const batchEntries = commit.entries && commit.entries.length > 1 ? commit.entries : null;
     const hasMetaRow = Boolean(
-      commit.repo ||
-        commit.branch ||
-        commit.filesChanged !== undefined ||
-        commit.insertions !== undefined ||
-        commit.deletions !== undefined,
+      !batchEntries &&
+        (commit.repo ||
+          commit.branch ||
+          commit.filesChanged !== undefined ||
+          commit.insertions !== undefined ||
+          commit.deletions !== undefined),
     );
-    const hasChangedFiles = Boolean(commit.changedFiles && commit.changedFiles.length > 0);
-    const hasInlinePush = Boolean(commit.inlinePush);
-    const hasBody = hasMetaRow || hasChangedFiles || hasInlinePush || Boolean(cleanedOutput);
+    const hasChangedFiles = Boolean(!batchEntries && commit.changedFiles && commit.changedFiles.length > 0);
+    const hasInlinePush = Boolean(!batchEntries && commit.inlinePush);
+    const hasBody = Boolean(batchEntries) || hasMetaRow || hasChangedFiles || hasInlinePush || Boolean(cleanedOutput);
 
     return (
       <m.div
@@ -127,17 +130,25 @@ export const GitTimelineItem = React.memo(function GitTimelineItem({
               >
                 {verbText}
               </span>
-              <span
-                title={commit.summary}
-                className="min-w-0 truncate text-foreground/90"
-              >
-                {commit.summary}
-              </span>
-              {commit.shortHash ? (
-                <span className="shrink-0 rounded-sm bg-secondary/75 px-1.5 py-0.5 font-mono text-[11px] leading-none text-muted-foreground">
-                  {commit.shortHash}
+              {batchEntries ? (
+                <span className="min-w-0 truncate text-foreground/90 tabular">
+                  {batchEntries.length} 个项目提交
                 </span>
-              ) : null}
+              ) : (
+                <>
+                  <span
+                    title={commit.summary}
+                    className="min-w-0 truncate text-foreground/90"
+                  >
+                    {commit.summary}
+                  </span>
+                  {commit.shortHash ? (
+                    <span className="shrink-0 rounded-sm bg-secondary/75 px-1.5 py-0.5 font-mono text-[11px] leading-none text-muted-foreground">
+                      {commit.shortHash}
+                    </span>
+                  ) : null}
+                </>
+              )}
               {item.approvalGranted ? <ApprovalGrantedTag /> : null}
             </div>
             <OpenGitButton />
@@ -145,6 +156,63 @@ export const GitTimelineItem = React.memo(function GitTimelineItem({
 
           {hasBody ? (
             <div className="mt-1.5 space-y-2 pl-0.5 text-[12px] text-muted-foreground">
+              {batchEntries ? (
+                <div data-slot="git-multi-repo-commits" className="space-y-1.5">
+                  {batchEntries.map((entry, idx) => (
+                    <div
+                      key={`${entry.repo ?? 'repo'}-${entry.shortHash || idx}`}
+                      data-slot="git-multi-repo-commit-row"
+                      className="space-y-1 rounded-md border border-border/70 bg-card/55 px-2.5 py-2"
+                    >
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                        {entry.repo ? (
+                          <span className="inline-flex items-center gap-1 rounded-sm bg-secondary/75 px-1.5 py-0.5 font-mono text-[11px] font-medium text-foreground">
+                            <FolderGit2 className="size-3 shrink-0 text-muted-foreground/80" strokeWidth={1.75} />
+                            <span>{entry.repo}</span>
+                          </span>
+                        ) : null}
+                        {entry.shortHash ? (
+                          <span className="rounded-sm bg-muted px-1.5 py-0.5 font-mono text-[11px] leading-none text-muted-foreground">
+                            {entry.shortHash}
+                          </span>
+                        ) : null}
+                        <span className="min-w-0 flex-1 truncate text-[12.5px] text-foreground/90" title={entry.summary}>
+                          {entry.summary}
+                        </span>
+                        {entry.insertions !== undefined || entry.deletions !== undefined ? (
+                          <DiffFlipCounter
+                            added={entry.insertions ?? 0}
+                            removed={entry.deletions ?? 0}
+                            className="text-[11px]"
+                          />
+                        ) : null}
+                      </div>
+                      {entry.inlinePush ? (
+                        <div className="flex flex-wrap items-center gap-2 text-[11.5px] text-muted-foreground">
+                          <span className="font-mono">
+                            {formatPushTargetPhrase(
+                              entry.inlinePush.refKind ?? 'commit',
+                              entry.inlinePush.remote || 'origin',
+                              entry.inlinePush.branch || entry.branch || 'main',
+                              1,
+                            )}
+                          </span>
+                          {entry.inlinePush.refRange ? (
+                            <span className="font-mono text-[11px]">{entry.inlinePush.refRange}</span>
+                          ) : null}
+                          {entry.inlinePush.transferSummary ? (
+                            <span>{entry.inlinePush.transferSummary}</span>
+                          ) : null}
+                        </div>
+                      ) : null}
+                    </div>
+                  ))}
+                  {cleanedOutput ? (
+                    <GitCommitDetails {...disclosure} output={cleanedOutput} isError={item.isError} />
+                  ) : null}
+                </div>
+              ) : null}
+
               {hasMetaRow ? (
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                   {commit.repo ? (
@@ -217,6 +285,11 @@ export const GitTimelineItem = React.memo(function GitTimelineItem({
     const { push } = gitEvent;
     const verbText = item.isError ? '推送失败' : isRunning ? '推送中' : '已推送';
     const hasCommits = push.commits.length > 0;
+    const pushEntries = push.entries && push.entries.length > 1 ? push.entries : null;
+    const distinctRepos = pushEntries
+      ? Array.from(new Set(pushEntries.map((e) => e.repo).filter((r): r is string => Boolean(r))))
+      : [];
+    const singleRefKind = push.refKind ?? 'commit';
 
     return (
       <m.div
@@ -244,7 +317,7 @@ export const GitTimelineItem = React.memo(function GitTimelineItem({
           }
         >
           <div className="flex items-center justify-between gap-2">
-            <div className="flex min-w-0 flex-1 items-center gap-2 text-[13.5px]">
+            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2 text-[13.5px]">
               <span
                 className={cn(
                   'shrink-0 font-medium',
@@ -253,36 +326,95 @@ export const GitTimelineItem = React.memo(function GitTimelineItem({
               >
                 {verbText}
               </span>
-              <span className="shrink-0 text-foreground/90 tabular">
-                {push.commitCount} 个提交至
-              </span>
-              <span className="truncate font-mono text-[12.5px] text-muted-foreground">
-                {push.remote}/{push.branch}
-              </span>
-              {push.repo ? (
-                <span className="shrink-0 rounded-sm bg-secondary/75 px-1.5 py-0.5 font-mono text-[11px] leading-none text-muted-foreground">
-                  {push.repo}
-                </span>
-              ) : null}
+              {pushEntries ? (
+                <>
+                  <span className="shrink-0 text-foreground/90 tabular">
+                    {pushEntries.every((e) => e.refKind === 'tag')
+                      ? `${pushEntries.length} 个标签`
+                      : distinctRepos.length > 1
+                        ? `${distinctRepos.length} 个项目`
+                        : `${pushEntries.length} 项更新`}
+                  </span>
+                  {distinctRepos.map((repoName) => (
+                    <span
+                      key={repoName}
+                      className="shrink-0 rounded-sm bg-secondary/75 px-1.5 py-0.5 font-mono text-[11px] leading-none text-muted-foreground"
+                    >
+                      {repoName}
+                    </span>
+                  ))}
+                </>
+              ) : (
+                <>
+                  <span className="shrink-0 text-foreground/90 tabular">
+                    {formatPushLeadLabel(singleRefKind, push.commitCount)}
+                  </span>
+                  <span className="truncate font-mono text-[12.5px] text-muted-foreground">
+                    {singleRefKind === 'tag'
+                      ? `${push.branch} → ${push.remote}`
+                      : `${push.remote}/${push.branch}`}
+                  </span>
+                  {push.repo ? (
+                    <span className="shrink-0 rounded-sm bg-secondary/75 px-1.5 py-0.5 font-mono text-[11px] leading-none text-muted-foreground">
+                      {push.repo}
+                    </span>
+                  ) : null}
+                </>
+              )}
               {item.approvalGranted ? <ApprovalGrantedTag /> : null}
             </div>
             <OpenGitButton />
           </div>
 
-          <div className="mt-2">
-            <GitTransferProgressCard
-              {...disclosure}
-              isRunning={isRunning}
-              isError={item.isError}
-              remote={push.remote}
-              branch={push.branch}
-              refRange={push.refRange}
-              stages={push.progressStages ?? []}
-              overallPercent={push.overallPercent ?? 0}
-              transferSummary={push.transferSummary}
-              output={cleanedOutput}
-            />
-          </div>
+          {pushEntries ? (
+            <div data-slot="git-multi-repo-pushes" className="mt-2 space-y-1.5">
+              {pushEntries.map((entry, idx) => (
+                <div
+                  key={`${entry.repo ?? 'repo'}-${entry.branch}-${idx}`}
+                  data-slot="git-multi-repo-push-row"
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border/70 bg-card/55 px-2.5 py-1.5 text-[12px]"
+                >
+                  <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                    {entry.repo ? (
+                      <span className="inline-flex shrink-0 items-center gap-1 rounded-sm bg-secondary/75 px-1.5 py-0.5 font-mono text-[11px] font-medium text-foreground">
+                        <FolderGit2 className="size-3 shrink-0 text-muted-foreground/80" strokeWidth={1.75} />
+                        <span>{entry.repo}</span>
+                      </span>
+                    ) : null}
+                    <span className="text-foreground/90">
+                      {formatPushTargetPhrase(entry.refKind, entry.remote, entry.branch, entry.commitCount)}
+                    </span>
+                    {entry.refRange ? (
+                      <span className="font-mono text-[11px] text-muted-foreground">{entry.refRange}</span>
+                    ) : null}
+                  </div>
+                  {entry.transferSummary ? (
+                    <span className="shrink-0 font-mono text-[11px] text-muted-foreground tabular">
+                      {entry.transferSummary}
+                    </span>
+                  ) : null}
+                </div>
+              ))}
+              {cleanedOutput ? (
+                <GitCommitDetails {...disclosure} output={cleanedOutput} isError={item.isError} />
+              ) : null}
+            </div>
+          ) : (
+            <div className="mt-2">
+              <GitTransferProgressCard
+                {...disclosure}
+                isRunning={isRunning}
+                isError={item.isError}
+                remote={push.remote}
+                branch={push.branch}
+                refRange={push.refRange}
+                stages={push.progressStages ?? []}
+                overallPercent={push.overallPercent ?? 0}
+                transferSummary={push.transferSummary}
+                output={cleanedOutput}
+              />
+            </div>
+          )}
 
           {hasCommits ? (
             <div className="mt-2 space-y-1.5 border-l border-border pl-3 text-[12.5px]">
@@ -629,6 +761,45 @@ function GitExtraOutputBlock({ output, isError, inline = false }: {
       {output}
     </div>
   );
+}
+
+function formatPushLeadLabel(refKind: GitPushRefKind, commitCount: number): string {
+  switch (refKind) {
+    case 'tag':
+      return '标签';
+    case 'new_branch':
+      return '新分支至';
+    case 'deleted':
+      return '删除远端引用';
+    case 'force_update':
+      return `强制更新 ${Math.max(1, commitCount)} 个提交至`;
+    case 'up_to_date':
+      return '已是最新';
+    default:
+      return `${commitCount} 个提交至`;
+  }
+}
+
+function formatPushTargetPhrase(
+  refKind: GitPushRefKind,
+  remote: string,
+  branch: string,
+  commitCount: number,
+): string {
+  switch (refKind) {
+    case 'tag':
+      return `标签 ${branch} → ${remote}`;
+    case 'new_branch':
+      return `新分支 ${remote}/${branch}`;
+    case 'deleted':
+      return `删除 ${remote}/${branch}`;
+    case 'force_update':
+      return `强制更新 ${remote}/${branch}`;
+    case 'up_to_date':
+      return `${remote}/${branch} 已是最新`;
+    default:
+      return `${Math.max(1, commitCount)} 个提交 → ${remote}/${branch}`;
+  }
 }
 
 function OpenGitButton() {

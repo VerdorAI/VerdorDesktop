@@ -175,6 +175,66 @@ describe('entities/timeline activity verb, specialized Git events & diffStats', 
     }
   });
 
+  it('0101 · parses multi-repo Chinese git push with tags without misattribution and cleans boilerplate', () => {
+    const raw = [
+      '枚举对象中: 1, 完成.',
+      '对象计数中: 100% (1/1), 完成.',
+      '写入对象中: 100% (1/1), 1.03 KiB | 1.03 MiB/s, 完成.',
+      '总共 1（差异 0），复用 0（差异 0），包复用 0（来自 0 个包）',
+      '* [new tag]         v0.2.2-rc.6 -> v0.2.2-rc.6',
+      '枚举对象中: 1, 完成.',
+      '对象计数中: 100% (1/1), 完成.',
+      '写入对象中: 100% (1/1), 1.04 KiB | 1.04 MiB/s, 完成.',
+      '总共 1（差异 0），复用 0（差异 0），包复用 0（来自 0 个包）',
+      '* [new tag]         v0.2.2-rc.5 -> v0.2.2-rc.5',
+    ].join('\n');
+    const cmd = 'git -C /ws/VerdorDaemon push origin v0.2.2-rc.6 && git -C /ws/VerdorDesktop push origin v0.2.2-rc.5';
+    const meta = classifyActivityStep('bash', JSON.stringify({ command: cmd }), raw);
+    expect(meta.verb).toBe('git_push');
+    expect(meta.target).toBe('2 个标签（2 个项目）');
+    expect(meta.git?.kind).toBe('git_push');
+    if (meta.git?.kind === 'git_push') {
+      expect(meta.git.push.repo).toBe('VerdorDaemon');
+      expect(meta.git.push.refKind).toBe('tag');
+      expect(meta.git.push.commitCount).toBe(0);
+      expect(meta.git.push.entries).toHaveLength(2);
+      expect(meta.git.push.entries?.[0]).toMatchObject({
+        repo: 'VerdorDaemon',
+        remote: 'origin',
+        branch: 'v0.2.2-rc.6',
+        refKind: 'tag',
+        commitCount: 0,
+        transferSummary: '1.03 KiB · 1.03 MiB/s',
+      });
+      expect(meta.git.push.entries?.[1]).toMatchObject({
+        repo: 'VerdorDesktop',
+        remote: 'origin',
+        branch: 'v0.2.2-rc.5',
+        refKind: 'tag',
+        commitCount: 0,
+        transferSummary: '1.04 KiB · 1.04 MiB/s',
+      });
+    }
+    expect(sanitizeGitCommandOutput(raw, meta.git)).toBe('');
+
+    // 多仓库批量提交：独立拆分两个仓库的提交条目
+    const commitRaw = [
+      '[master 1d23943] feat(daemon): isolated runtime',
+      ' 15 files changed, 1098 insertions(+), 103 deletions(-)',
+      '[master dfeee08] feat(desktop): unified editor',
+      ' 20 files changed, 800 insertions(+), 50 deletions(-)',
+    ].join('\n');
+    const commitCmd = 'git -C /ws/VerdorDaemon commit -m "feat(daemon)" && git -C /ws/VerdorDesktop commit -m "feat(desktop)"';
+    const commitMeta = classifyActivityStep('bash', JSON.stringify({ command: commitCmd }), commitRaw);
+    expect(commitMeta.git?.kind).toBe('git_commit');
+    if (commitMeta.git?.kind === 'git_commit') {
+      expect(commitMeta.git.commit.entries).toHaveLength(2);
+      expect(commitMeta.git.commit.entries?.[0]).toMatchObject({ repo: 'VerdorDaemon', shortHash: '1d23943' });
+      expect(commitMeta.git.commit.entries?.[1]).toMatchObject({ repo: 'VerdorDesktop', shortHash: 'dfeee08' });
+    }
+    expect(sanitizeGitCommandOutput(commitRaw, commitMeta.git)).toBe('');
+  });
+
   it('classifies git_switch_repo and tracks currentRepoContext across turns', () => {
     let state: SessionViewState = {
       ...createEmptySessionViewState(),

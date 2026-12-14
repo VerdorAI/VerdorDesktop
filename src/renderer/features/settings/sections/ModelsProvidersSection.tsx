@@ -18,6 +18,7 @@ import type {
   ModelProviderSummary__Output,
 } from '@shared/types/index';
 import { Button } from '@/components/ui';
+import { rememberDraftModelPreference } from '@/features/composer/providerCatalog';
 import { getVerdorClient } from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
 import { useUiStore } from '@/stores/ui.store';
@@ -136,6 +137,9 @@ export const ModelsProvidersSection: React.FC<ModelsProvidersSectionProps> = ({ 
           defaultModel,
         });
         if (summaryGenRef.current !== gen || activeNodeKeyRef.current !== expectedNodeKey) return;
+        rememberDraftModelPreference('bamboo', `${defaultProvider}::${defaultModel}`, expectedNodeKey, {
+          rememberProvider: false,
+        });
         handleConfigMutated(updated);
         pushToast(`已将默认主力模型切换为 ${defaultModel}`);
       } catch (err) {

@@ -25,6 +25,17 @@ export {
   type ReviewDraftPopoverProps,
 } from './ReviewDraftPopover';
 export {
+  BLOCK_KIND_LABELS,
+  assembleMarkdownFromBlocks,
+  extractDocumentMetaFromBlocks,
+  insertBlockAfterInDoc,
+  parseMarkdownToBlocks,
+  replaceBlockRawInDoc,
+  type MarkdownBlockKind,
+  type MarkdownBlockSlice,
+  type ParsedMarkdownBlockDoc,
+} from './blockModel';
+export {
   computeBlockTextHash,
   extractHeadingsFromDoc,
   extractNodePlainText,

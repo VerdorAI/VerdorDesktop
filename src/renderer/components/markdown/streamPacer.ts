@@ -24,6 +24,8 @@ export interface StreamPacerOptions {
   readonly cancelFrame?: (handle: number) => void;
   /** 是否开启减半滞后模式（适配 `reduced` 动效档位，加快收敛速度）。 */
   readonly reducedLag?: boolean;
+  /** 是否开启原生高刷新率推送（`true` 跟随显示器原生 `rAF`，`false` 节流至约 60Hz，默认 `true`，见 BUG 0105）。 */
+  readonly nativeFrameRate?: boolean;
   /** 可选初始已展示文本（从即时直出切回柔和流式时续接防倒放）。 */
   readonly initialDisplayed?: string;
 }
@@ -34,6 +36,8 @@ export interface StreamPacer {
   setTarget: (target: string) => void;
   /** 设置暂停状态（通常绑定 `useUiStore.isWindowVisible === false`）。 */
   setPaused: (paused: boolean) => void;
+  /** 动态切换是否允许原生高刷新率提交（`true` 原生高刷 / `false` 60Hz 均衡节流）。 */
+  setNativeFrameRate?: (enabled: boolean) => void;
   /** 立即将可视文本同步追平至最新目标并取消挂起帧。 */
   flush: () => void;
   /** 读取当前已对外展示的可视文本。 */
@@ -68,6 +72,7 @@ export function createStreamPacer(options: StreamPacerOptions): StreamPacer {
     });
 
   const reducedLag = Boolean(options.reducedLag);
+  let nativeFrameRate = options.nativeFrameRate !== false;
   let target = options.initialDisplayed ?? '';
   let displayed = options.initialDisplayed ?? '';
   let paused = false;
@@ -98,22 +103,25 @@ export function createStreamPacer(options: StreamPacerOptions): StreamPacer {
       return;
     }
 
-    // 在 120Hz ProMotion 等高刷屏下按时间预算将文本 React 提交频率封顶在 ~60Hz（保留交互 120Hz 流畅度），
-    // 同时根据实际 elapsedMs 缩放步长，保证不同刷新率下均满足 <= 320ms 追平约束（BUG 0087）。
+    // 按档位分级控制提交节拍（BUG 0105）：
+    // - `nativeFrameRate === true`：原生高刷（如 120Hz ProMotion）每帧平滑推进，按真实 elapsedMs 缩放步长，不硬锁 60Hz；
+    // - `nativeFrameRate === false`：均衡节能/精简档位封顶在 ~60Hz（跳过 < 15ms 帧）。
     let frameScale = 1;
     if (lastCommitTs !== null && Number.isFinite(ts)) {
       const elapsedMs = ts - lastCommitTs;
-      if (elapsedMs >= 0 && elapsedMs < MIN_COMMIT_INTERVAL_MS) {
+      if (!nativeFrameRate && elapsedMs >= 0 && elapsedMs < MIN_COMMIT_INTERVAL_MS) {
         rafHandle = schedule(tick);
         return;
       }
-      if (elapsedMs > TARGET_FRAME_BUDGET_MS) {
+      if (nativeFrameRate && elapsedMs > 0 && elapsedMs < TARGET_FRAME_BUDGET_MS) {
+        frameScale = Math.max(0.45, elapsedMs / TARGET_FRAME_BUDGET_MS);
+      } else if (elapsedMs > TARGET_FRAME_BUDGET_MS) {
         frameScale = Math.min(4, Math.max(1, Math.round(elapsedMs / TARGET_FRAME_BUDGET_MS)));
       }
     }
 
     const backlog = safeTargetLen - displayed.length;
-    const rawStep = computeStepSize(backlog, reducedLag) * frameScale;
+    const rawStep = Math.max(1, Math.round(computeStepSize(backlog, reducedLag) * frameScale));
     const nextEnd = advanceByGraphemes(target, displayed.length, rawStep, safeTargetLen);
     lastCommitTs = Number.isFinite(ts) ? ts : null;
     emitIfChanged(target.slice(0, nextEnd));
@@ -165,6 +173,10 @@ export function createStreamPacer(options: StreamPacerOptions): StreamPacer {
       } else {
         ensureScheduled();
       }
+    },
+
+    setNativeFrameRate(enabled: boolean) {
+      nativeFrameRate = Boolean(enabled);
     },
 
     flush() {

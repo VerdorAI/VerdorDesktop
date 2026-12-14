@@ -14,6 +14,7 @@ import type {
   MarkdownReadingScale,
   MarkdownStreamingStyle,
   MarkdownTypographyPreset,
+  RenderFrameRateMode,
   RightSideModuleId,
   RunningSendModePreference,
 } from '@shared/types/index';
@@ -271,6 +272,9 @@ export const INITIAL_MARKDOWN_AUTO_SAVE = true;
  * @internal
  */
 export const INITIAL_SOURCE_AUTO_SAVE = false;
+
+/** 渲染帧率与动效品质默认档位（`'native'` 原生高刷，见 BUG 0105）。 */
+export const INITIAL_RENDER_FRAME_RATE_MODE: RenderFrameRateMode = 'native';
 
 /**
  * 纯对话主区默认视觉风格预设（静谧裱框），仅供同目录 Store 初始化与水合回退使用。

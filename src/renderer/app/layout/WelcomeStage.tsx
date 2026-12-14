@@ -25,6 +25,11 @@ import {
   type ComposerSubmitOutcome,
   type NamedProviderEntry,
 } from '@/features/composer/index';
+import {
+  rememberDraftModelPreference,
+  rememberProviderSelection,
+  restoreDraftProvider,
+} from '@/features/composer/providerCatalog';
 import { AcpAuthDialog } from '@/features/settings/index';
 import { extractProjectName } from '@/lib/format';
 import {
@@ -232,17 +237,25 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
     ? sanitizeWorkspaceRpcRoot(draftWorkspaceRoot || sessions[0]?.workspaceRoot)
     : draftSelectedRoot;
 
-  const defaultProvider = React.useMemo(() => {
-    const catalog = buildProviderCatalog(harnesses);
-    return (
-      catalog.find((p) => p.available && p.authStatus === 'ready') ??
-      catalog.find((p) => p.authStatus === 'auth_required') ??
-      catalog[0]
-    );
-  }, [harnesses]);
+  const providerCatalog = React.useMemo(() => buildProviderCatalog(harnesses), [harnesses]);
 
-  const defaultHarnessKind: HarnessKind = defaultProvider?.harnessKind ?? 'HARNESS_KIND_BAMBOO';
-  const defaultProviderId: string = defaultProvider?.providerId ?? 'bamboo';
+  const defaultProvider = React.useMemo(() => {
+    return (
+      providerCatalog.find((p) => p.available && p.authStatus === 'ready') ??
+      providerCatalog.find((p) => p.authStatus === 'auth_required') ??
+      providerCatalog[0]
+    );
+  }, [providerCatalog]);
+
+  const restoredProvider = React.useMemo(
+    () => restoreDraftProvider(providerCatalog, defaultProvider, nodeKey),
+    [defaultProvider, nodeKey, providerCatalog],
+  );
+
+  const defaultHarnessKind: HarnessKind =
+    restoredProvider?.harnessKind ?? defaultProvider?.harnessKind ?? 'HARNESS_KIND_BAMBOO';
+  const defaultProviderId: string =
+    restoredProvider?.providerId ?? defaultProvider?.providerId ?? 'bamboo';
 
   const draftKey = welcomeDraftKey(nodeKey);
   const { markup: draftMarkup } = useComposerDraft(draftKey);
@@ -259,6 +272,8 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
   }, [prefill, setDraftMarkup, setWelcomeDraftMarkup]);
   const [selectedHarness, setSelectedHarness] = React.useState<HarnessKind>(defaultHarnessKind);
   const [selectedProviderId, setSelectedProviderId] = React.useState<string>(defaultProviderId);
+  const userPickedProviderRef = React.useRef(false);
+  const prevNodeKeyRef = React.useRef(nodeKey);
   const [authDialogOpen, setAuthDialogOpen] = React.useState(false);
   const [bootstrapPhase, setBootstrapPhase] = React.useState<BootstrapUiPhase>('idle');
   const [bootstrapSteps, setBootstrapSteps] = React.useState<readonly BootstrapStepItem[]>([]);
@@ -371,17 +386,35 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
   }, [draftKey, setActiveBootstrapHeader, settleSubmitOutcome]);
 
   React.useEffect(() => {
-    const catalog = buildProviderCatalog(harnesses);
-    const hasSelected = catalog.some(
+    const nodeChanged = prevNodeKeyRef.current !== nodeKey;
+    if (nodeChanged) {
+      prevNodeKeyRef.current = nodeKey;
+      userPickedProviderRef.current = false;
+    }
+    const hasSelected = providerCatalog.some(
       (p) =>
         p.providerId.toLowerCase() === selectedProviderId.toLowerCase() &&
         (p.available || p.authStatus === 'auth_required'),
     );
-    if (catalog.length > 0 && !hasSelected) {
-      setSelectedProviderId(defaultProviderId);
-      setSelectedHarness(defaultHarnessKind);
+    if (providerCatalog.length > 0 && (nodeChanged || !hasSelected || !userPickedProviderRef.current)) {
+      const target = restoredProvider ?? defaultProvider;
+      if (
+        target &&
+        (target.providerId.toLowerCase() !== selectedProviderId.toLowerCase() ||
+          target.harnessKind !== selectedHarness)
+      ) {
+        setSelectedProviderId(target.providerId);
+        setSelectedHarness(target.harnessKind);
+      }
     }
-  }, [defaultHarnessKind, defaultProviderId, harnesses, selectedProviderId]);
+  }, [
+    defaultProvider,
+    nodeKey,
+    providerCatalog,
+    restoredProvider,
+    selectedHarness,
+    selectedProviderId,
+  ]);
 
   const projectName = effectiveWorkspaceRoot
     ? extractProjectName(effectiveWorkspaceRoot)
@@ -630,6 +663,19 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
                 consumeDraft(draftKey, frozen.draft);
                 if (activeTokenRef.current !== token) return;
 
+                // 建会并发送首条消息成功后固化本次实际使用的智能体与模型偏好，防止下次新开回退旧选择（BUG 0102）。
+                const committedProviderId = frozen.payload.providerId || selectedProviderId;
+                const committedModelValue =
+                  frozen.model.modelProvider && frozen.model.modelId
+                    ? `${frozen.model.modelProvider}::${frozen.model.modelId}`
+                    : frozen.model.modelId || created.modelId || '';
+                rememberProviderSelection(committedProviderId, nodeKey);
+                if (committedModelValue) {
+                  rememberDraftModelPreference(committedProviderId, committedModelValue, nodeKey, {
+                    rememberProvider: true,
+                  });
+                }
+
                 if (!legacyDaemonMode) {
                   setDraftRepoIds([]);
                 }
@@ -840,10 +886,15 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
     frozenTurn?.providerName ||
     resolveHarnessDisplayName(selectedHarness, harnesses, selectedProviderId);
 
-  const handleSelectProvider = React.useCallback((provider: NamedProviderEntry) => {
-    setSelectedProviderId(provider.providerId);
-    setSelectedHarness(provider.harnessKind);
-  }, []);
+  const handleSelectProvider = React.useCallback(
+    (provider: NamedProviderEntry) => {
+      userPickedProviderRef.current = true;
+      setSelectedProviderId(provider.providerId);
+      setSelectedHarness(provider.harnessKind);
+      rememberProviderSelection(provider.providerId, nodeKey);
+    },
+    [nodeKey],
+  );
 
   const welcomePlaceholder = isBootstrappingLayout
     ? '会话环境激活中，可点击上方「取消并退回编辑」调整首条消息…'

@@ -120,6 +120,53 @@ export interface GitCommitFileEntry {
   readonly path: string;
 }
 
+/** 推送引用变更语义分类（提交更新 / 新建分支 / 标签 / 删除引用 / 强制更新 / 已是最新）。 */
+export type GitPushRefKind =
+  | 'commit'
+  | 'new_branch'
+  | 'tag'
+  | 'deleted'
+  | 'force_update'
+  | 'up_to_date';
+
+/** 单条按项目/引用拆分的推送结果（供多项目批量推送或单仓多引用推送使用，见 BUG 0101）。 */
+export interface GitPushTargetEntry {
+  /** 所属仓库目录名称（可选）。 */
+  readonly repo?: string;
+  /** 推送远端名称（如 `'origin'`）。 */
+  readonly remote: string;
+  /** 推送目标分支或标签名。 */
+  readonly branch: string;
+  /** 推送引用变更类型。 */
+  readonly refKind: GitPushRefKind;
+  /** 提交范围区间（如 `'9955ef9..a48117f'`）。 */
+  readonly refRange?: string;
+  /** 远端地址（可选）。 */
+  readonly remoteUrl?: string;
+  /** 本条推送涉及的提交数量（纯标签/删除/最新为 `0`）。 */
+  readonly commitCount: number;
+  /** 该段独立的 Git 传输进度阶段（可选）。 */
+  readonly progressStages?: readonly GitProgressStage[];
+  /** 该段综合完成百分比（`0`–`100`，可选）。 */
+  readonly overallPercent?: number;
+  /** 该段传输体积与速率摘要（可选）。 */
+  readonly transferSummary?: string;
+}
+
+/** 多项目批量提交时的单个仓库提交条目（见 BUG 0101）。 */
+export interface GitCommitBatchEntry {
+  readonly hash: string;
+  readonly shortHash: string;
+  readonly summary: string;
+  readonly repo?: string;
+  readonly branch?: string;
+  readonly filesChanged?: number;
+  readonly insertions?: number;
+  readonly deletions?: number;
+  readonly changedFiles?: readonly GitCommitFileEntry[];
+  readonly inlinePush?: GitInlinePushSummary;
+}
+
 /**
  * 同一命令串联 `git commit && git push` 时提取的内联推送摘要与进度。
  */
@@ -128,6 +175,8 @@ export interface GitInlinePushSummary {
   readonly remote?: string;
   /** 推送目标分支（如 `'master'`）。 */
   readonly branch?: string;
+  /** 推送引用类型（可选）。 */
+  readonly refKind?: GitPushRefKind;
   /** 远端地址（可选，已清洗前缀）。 */
   readonly remoteUrl?: string;
   /** 提交范围区间（如 `'9955ef9..a48117f'`）。 */
@@ -138,6 +187,8 @@ export interface GitInlinePushSummary {
   readonly overallPercent: number;
   /** 传输体积与速率或对象总数摘要（如 `'5.56 KiB · 2.78 MiB/s'`）。 */
   readonly transferSummary?: string;
+  /** 多项目串联提交并推送时的各仓推送明细（可选）。 */
+  readonly entries?: readonly GitPushTargetEntry[];
 }
 
 /**
@@ -164,6 +215,8 @@ export interface GitCommitMetadata {
   readonly changedFiles?: readonly GitCommitFileEntry[];
   /** 同命令串联 `git push` 时附带的进度与远端推送结果（可选）。 */
   readonly inlinePush?: GitInlinePushSummary;
+  /** 多项目批量提交时按仓库拆分的结构化提交条目（单仓库提交缺省）。 */
+  readonly entries?: readonly GitCommitBatchEntry[];
 }
 
 /**
@@ -202,6 +255,10 @@ export interface GitPushMetadata {
   readonly overallPercent?: number;
   /** 传输体积与速率或对象总数摘要（可选）。 */
   readonly transferSummary?: string;
+  /** 本次推送引用类型（默认 `'commit'`；识别 `[new tag]`、`[new branch]`、`[deleted]`、`force_update`、`up_to_date`）。 */
+  readonly refKind?: GitPushRefKind;
+  /** 多项目或多引用批量推送时的结构化条目集合（单项目单引用缺省）。 */
+  readonly entries?: readonly GitPushTargetEntry[];
 }
 
 /**

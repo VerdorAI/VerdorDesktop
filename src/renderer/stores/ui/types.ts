@@ -378,6 +378,8 @@ export interface UiStoreState {
   markdownAutoSave: boolean;
   /** 右侧文件面板可写普通源码编辑态是否开启 1000ms 停顿自动保存（对应 `design/0059`，默认 `false`）。 */
   sourceAutoSave: boolean;
+  /** 渲染帧率与动效品质档位（`'native'` 原生高刷 / `'balanced'` 均衡节能，见 BUG 0105）。 */
+  renderFrameRateMode: import('@shared/types/index').RenderFrameRateMode;
   /** 纯对话主区三套视觉风格预设（对应 `design/0019`）。 */
   chatStageStyle: ChatStageStyle;
   timelineDisplayMode: TimelineDisplayMode;
@@ -417,6 +419,8 @@ export interface UiStoreState {
   setTheme: (theme: ThemeMode) => void;
   /** 切换动效模式，同步更新 `document.documentElement` 属性并异步持久化。 */
   setMotionMode: (motionMode: MotionMode) => void;
+  /** 切换渲染帧率与动效品质档位（原生高刷 / 均衡节能）并异步持久化。 */
+  setRenderFrameRateMode: (mode: import('@shared/types/index').RenderFrameRateMode) => void;
   /** 设置代码与 Diff 预览自动换行开关并异步持久化。 */
   setCodeWrap: (wrap: boolean) => void;
   /** 反转代码与 Diff 预览自动换行开关并异步持久化。 */

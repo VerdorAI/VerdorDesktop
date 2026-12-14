@@ -56,6 +56,12 @@ const MOTION_OPTIONS: readonly SettingsSegmentOption<MotionMode>[] = Object.free
   { value: 'system', label: '跟随系统', dataSlot: 'settings-motion-system' },
 ]);
 
+const RENDER_FRAMERATE_OPTIONS: readonly SettingsSegmentOption<'native' | 'balanced'>[] =
+  Object.freeze([
+    { value: 'native', label: '原生高刷', dataSlot: 'settings-render-framerate-native' },
+    { value: 'balanced', label: '均衡节能', dataSlot: 'settings-render-framerate-balanced' },
+  ]);
+
 /**
  * `[Renderer]` 设置大卡片「外观与布局」独立分区。
  */
@@ -64,6 +70,8 @@ export const AppearanceSection: React.FC<AppearanceSectionProps> = ({ focusRowId
   const setTheme = useUiStore((s) => s.setTheme);
   const motionMode = useUiStore((s) => s.motionMode);
   const setMotionMode = useUiStore((s) => s.setMotionMode);
+  const renderFrameRateMode = useUiStore((s) => s.renderFrameRateMode);
+  const setRenderFrameRateMode = useUiStore((s) => s.setRenderFrameRateMode);
   const chatStageStyle = useUiStore((s) => s.chatStageStyle);
   const setChatStageStyle = useUiStore((s) => s.setChatStageStyle);
   const chatContentMaxWidthPx = useUiStore((s) => s.chatContentMaxWidthPx);
@@ -320,6 +328,21 @@ export const AppearanceSection: React.FC<AppearanceSectionProps> = ({ focusRowId
               options={MOTION_OPTIONS}
               onChange={setMotionMode}
               ariaLabel="动效档位"
+            />
+          </SettingsRow>
+
+          <SettingsRow
+            rowId="settings-row-render-framerate"
+            focused={focusRowId === 'settings-row-render-framerate'}
+            dataSlot="settings-render-framerate"
+            title="渲染流畅度"
+            description="原生高刷跟随屏幕刷新率并开启完整流式与环境光影，均衡节能则收拢帧率与动态效果以降低功耗"
+          >
+            <SettingsSegmentedControl
+              value={renderFrameRateMode}
+              options={RENDER_FRAMERATE_OPTIONS}
+              onChange={setRenderFrameRateMode}
+              ariaLabel="渲染流畅度"
             />
           </SettingsRow>
 

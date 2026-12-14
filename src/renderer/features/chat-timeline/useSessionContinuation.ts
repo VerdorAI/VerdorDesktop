@@ -39,6 +39,10 @@ import {
 } from '@/features/composer/index';
 import { prepareExternalAttachmentsForSubmit } from '@/features/composer/attachmentTransfer';
 import {
+  rememberDraftModelPreference,
+  rememberProviderSelection,
+} from '@/features/composer/providerCatalog';
+import {
   consumeDraft,
   readDraft,
   type ComposerDraft,
@@ -128,6 +132,8 @@ interface InFlightCommitState {
   readonly submittedMarkup: string;
   readonly submittedDraftSnapshot: ComposerDraft;
   readonly submittedDraftVersion: number;
+  readonly targetProviderId?: string;
+  readonly targetModelValue?: string;
 }
 
 function createClientUuid(): string {
@@ -502,10 +508,19 @@ export function useSessionContinuation({
           consumeDraft(draftKey, inFlight.submittedDraftSnapshot);
         }
         onClearSubmittedDraft(inFlight.submittedMarkup, inFlight.submittedDraftSnapshot);
+        // 跨渠道接续确认建会成功后同步更新最近使用的智能体与模型偏好（预览未确认阶段绝不写）。
+        if (inFlight.targetProviderId) {
+          rememberProviderSelection(inFlight.targetProviderId, nodeKey);
+          if (inFlight.targetModelValue) {
+            rememberDraftModelPreference(inFlight.targetProviderId, inFlight.targetModelValue, nodeKey, {
+              rememberProvider: true,
+            });
+          }
+        }
       }
       resetLocalContinuationState();
     },
-    [draftKey, isControlledDraft, onClearSubmittedDraft, resetLocalContinuationState],
+    [draftKey, isControlledDraft, nodeKey, onClearSubmittedDraft, resetLocalContinuationState],
   );
 
   // 监听 WatchSession 推送的 continuationCommitted 标记与 continuationUpdated 阶段帧。
@@ -1075,6 +1090,8 @@ export function useSessionContinuation({
         submittedMarkup,
         submittedDraftSnapshot,
         submittedDraftVersion,
+        targetProviderId: selectedTarget?.provider.providerId,
+        targetModelValue: selectedTarget?.modelValue || selectedTarget?.modelId,
       };
       setPhase('sending_preparing');
       setErrorState(null);

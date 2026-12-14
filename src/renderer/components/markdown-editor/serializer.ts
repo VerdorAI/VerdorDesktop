@@ -375,7 +375,7 @@ export function toReadonlyFrontmatter(fm: ParsedEditorFrontmatter | null): Parse
 // 私有实现：Frontmatter 剥离与顶级块切分
 // ==============================
 
-function extractEditorFrontmatter(input: string): {
+export function extractEditorFrontmatter(input: string): {
   readonly frontmatter: ParsedEditorFrontmatter;
   readonly body: string;
   readonly bodyStartLineOffset: number;

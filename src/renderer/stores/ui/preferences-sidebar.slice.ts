@@ -27,6 +27,7 @@ import {
   INITIAL_MARKDOWN_PRESET,
   INITIAL_MARKDOWN_SCALE,
   INITIAL_MARKDOWN_STREAMING_STYLE,
+  INITIAL_RENDER_FRAME_RATE_MODE,
   INITIAL_RUNNING_SEND_MODE,
   INITIAL_SOURCE_AUTO_SAVE,
   INITIAL_WEB_PREVIEW_ENABLED,
@@ -194,6 +195,7 @@ type PreferencesSidebarActions = Pick<
   | 'setMarkdownStreamingStyle'
   | 'setMarkdownAutoSave'
   | 'setSourceAutoSave'
+  | 'setRenderFrameRateMode'
   | 'setChatStageStyle'
   | 'setTimelineDisplayMode'
   | 'setTimelineRecentCount'
@@ -308,6 +310,10 @@ export const createPreferencesSidebarSlice: StateCreator<
         typeof prefs.sourceAutoSave === 'boolean'
           ? prefs.sourceAutoSave
           : INITIAL_SOURCE_AUTO_SAVE;
+      const renderFrameRateMode =
+        prefs.renderFrameRateMode === 'native' || prefs.renderFrameRateMode === 'balanced'
+          ? prefs.renderFrameRateMode
+          : INITIAL_RENDER_FRAME_RATE_MODE;
       const chatStageStyle =
         prefs.chatStageStyle === 'quiet-tactile' ||
         prefs.chatStageStyle === 'editorial-study' ||
@@ -333,6 +339,7 @@ export const createPreferencesSidebarSlice: StateCreator<
         markdownStreamingStyle,
         markdownAutoSave,
         sourceAutoSave,
+        renderFrameRateMode,
         chatStageStyle,
         ...resolveTimelinePreferences(prefs),
         runningSendMode,
@@ -517,6 +524,14 @@ export const createPreferencesSidebarSlice: StateCreator<
     set({ sourceAutoSave: enabled });
     void getVerdorClient()
       .updatePreferences({ sourceAutoSave: enabled })
+      .catch(() => {});
+  },
+
+  setRenderFrameRateMode: (renderFrameRateMode) => {
+    if (renderFrameRateMode !== 'native' && renderFrameRateMode !== 'balanced') return;
+    set({ renderFrameRateMode });
+    void getVerdorClient()
+      .updatePreferences({ renderFrameRateMode })
       .catch(() => {});
   },
 

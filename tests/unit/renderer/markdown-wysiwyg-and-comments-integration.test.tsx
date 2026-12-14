@@ -20,10 +20,19 @@ vi.mock('zustand', async () => {
 });
 
 import type { VerdorClient } from '@shared/contracts/desktop-api';
-import { ParagraphGutter } from '@/components/markdown-editor/ParagraphGutter';
-import { ReadonlyParagraphGutter } from '@/components/markdown-editor/ReadonlyParagraphGutter';
-import { ReviewDraftPopover } from '@/components/markdown-editor/ReviewDraftPopover';
-import { parseMarkdownToEditorDoc } from '@/components/markdown-editor/serializer';
+import {
+  BLOCK_KIND_LABELS,
+  MarkdownWysiwygEditor,
+  ParagraphGutter,
+  ReadonlyParagraphGutter,
+  ReviewDraftPopover,
+  assembleMarkdownFromBlocks,
+  extractDocumentMetaFromBlocks,
+  insertBlockAfterInDoc,
+  parseMarkdownToBlocks,
+  parseMarkdownToEditorDoc,
+  replaceBlockRawInDoc,
+} from '@/components/markdown-editor';
 import { buildUnifiedTextDiff } from '@/features/right-side/files/MarkdownConflictDiffDialog';
 import { FilePreviewSheet } from '@/features/right-side/files/FilePreviewSheet';
 import { jumpToPendingReviewComment, PendingReview } from '@/features/right-side/git/PendingReview';
@@ -356,5 +365,127 @@ describe('Markdown WYSIWYG editing, conflict diff, readonly gutter & cross-pane 
     expect(roHtml).toContain('只读态也可记批注');
     expect(roHtml).toContain('§2');
     expect(writeMock).not.toHaveBeenCalled();
+  });
+
+  it('BUG 0103: blockModel 逐字节保真拆块/局部替换/插块与大纲去重提取', () => {
+    const complexDoc = [
+      '---',
+      'title: 块模型测试',
+      'status: draft',
+      '---',
+      '',
+      '# 概览',
+      '',
+      '> [!NOTE]',
+      '> 这是提示块。',
+      '',
+      '| 模块 | 状态 | 说明 |',
+      '| --- | --- | --- |',
+      '| 桌面 | 就绪 | 支持切换视图 |',
+      '',
+      '```ts',
+      'const x = 1;',
+      '```',
+      '',
+      '## 概览',
+      '',
+      '- 任务项一',
+      '- 任务项二',
+      '',
+    ].join('\n');
+
+    const parsed = parseMarkdownToBlocks(complexDoc);
+    expect(parsed.frontmatter?.entries).toHaveLength(2);
+    expect(parsed.blocks.map((b) => b.kind)).toEqual([
+      'heading',
+      'alert',
+      'table',
+      'code',
+      'heading',
+      'list',
+    ]);
+    // 100% 字节级往返无损
+    expect(assembleMarkdownFromBlocks(parsed)).toBe(complexDoc);
+
+    // 替换第 3 块（表格）不会改动其它任何块
+    const edited = replaceBlockRawInDoc(
+      parsed,
+      3,
+      '| 模块 | 状态 |\n| --- | --- |\n| 桌面 | 已更新 |',
+    );
+    expect(edited).toContain('| 桌面 | 已更新 |');
+    expect(edited).toContain('> [!NOTE]\n> 这是提示块。');
+    expect(edited).toContain('```ts\nconst x = 1;\n```');
+
+    // 在块内输入空行可自动拆分为多个块
+    const splitDoc = replaceBlockRawInDoc(parsed, 1, '# 概览\n\n新增引导段落。');
+    const reparsed = parseMarkdownToBlocks(splitDoc);
+    expect(reparsed.blocks).toHaveLength(7);
+    expect(reparsed.blocks[1]?.kind).toBe('paragraph');
+    expect(reparsed.blocks[1]?.raw).toBe('新增引导段落。');
+
+    // 在第 2 块之后插入新块
+    const inserted = insertBlockAfterInDoc(parsed, 2, '补充说明段落');
+    expect(inserted.insertedBlockIndex).toBe(3);
+    expect(parseMarkdownToBlocks(inserted.markdown).blocks[2]?.raw).toBe('补充说明段落');
+
+    // 大纲去重（两个「概览」标题生成唯一 id）
+    const meta = extractDocumentMetaFromBlocks(parsed);
+    expect(meta.headings).toHaveLength(2);
+    expect(meta.headings[0]?.id).not.toBe(meta.headings[1]?.id);
+    expect(BLOCK_KIND_LABELS.table).toBe('表格');
+  });
+
+  it('BUG 0103: MarkdownWysiwygEditor 复用 VerdorMarkdown 完整富块渲染，零 TipTap 失真且评论不挤压正文流', () => {
+    const richDoc = [
+      '# 架构说明',
+      '',
+      '| 列一 | 列二 | 列三 | 列四 | 列五 | 列六 |',
+      '| --- | --- | --- | --- | --- | --- |',
+      '| A | B | C | D | E | F |',
+      '',
+      '查看 [主文档](./README.md) 了解更多。',
+      '',
+    ].join('\n');
+
+    const onChangeSpy = vi.fn();
+    const html = renderToStaticMarkup(
+      <MarkdownWysiwygEditor
+        value={richDoc}
+        filePath={PATH}
+        workspaceRoot={ROOT}
+        preset="crisp"
+        scale="md"
+        comments={[
+          {
+            id: 'c-block-2',
+            workspaceRoot: ROOT,
+            filePath: PATH,
+            startLine: 3,
+            endLine: 5,
+            comment: '检查表格列宽',
+            anchorKind: 'paragraph',
+            startBlock: 2,
+            endBlock: 2,
+          },
+        ]}
+        onChange={onChangeSpy}
+        onSave={() => {}}
+        onAddComment={() => {}}
+        onRemoveComment={() => {}}
+      />,
+    );
+
+    // 复用 VerdorMarkdown：保留自适应表格视图、工作区链接渲染、块级结构与评论悬浮胶囊
+    expect(html).toContain('data-slot="markdown-block-canvas"');
+    expect(html).toContain('data-slot="markdown-block-item"');
+    expect(html).toContain('data-block-kind="table"');
+    expect(html).toContain('verdor-markdown');
+    expect(html).toContain('data-slot="markdown-block-comment-pill"');
+    // 彻底移除旧 TipTap / ProseMirror 渲染失真与 sticky 挤压流
+    expect(html).not.toContain('ProseMirror');
+    expect(html).not.toContain('sticky top-2');
+    // 挂载阶段绝不触发任何 onChange
+    expect(onChangeSpy).not.toHaveBeenCalled();
   });
 });

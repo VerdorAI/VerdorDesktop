@@ -30,8 +30,11 @@ import { ProviderBrandBadge } from '@/features/composer/ProviderSelectorPopover'
 import {
   buildProviderCatalog,
   extractDraftCreateOptions,
+  rememberDraftModelPreference,
   rememberModelSelection,
+  rememberProviderSelection,
   restoreDraftModel,
+  restoreDraftProvider,
   saveCachedProviderConfigOptions,
   type NamedProviderEntry,
   type SessionConfigOption,
@@ -384,4 +387,39 @@ it('0050: re-clicking current model clears pending continuation target without i
   renderToStaticMarkup(<Probe />);
   expect(onCancelPendingContinuation).toHaveBeenCalledTimes(1);
   expect(onChangeOption).not.toHaveBeenCalled();
+});
+
+it('0102: persists last provider & model per node, bridges bare vs composite ids, and unblocks settings default updates', () => {
+  const data = new Map<string, string>();
+  vi.stubGlobal('localStorage', {
+    getItem: (key: string) => data.get(key) ?? null,
+    setItem: (key: string, val: string) => { data.set(key, val); },
+    removeItem: (key: string) => { data.delete(key); },
+  });
+
+  const bamboo: NamedProviderEntry = { ...provider, providerId: 'bamboo', displayName: 'Bamboo', available: true, authStatus: 'ready' };
+  const codex: NamedProviderEntry = { ...provider, providerId: 'codex', displayName: 'Codex', available: true, authStatus: 'ready' };
+  const catalog = [bamboo, codex];
+
+  // 1. 节点 A 选择 codex 的裸模型名 M2 -> 重挂欢迎页应恢复 codex 并匹配 composite 选项 x::M2
+  rememberModelSelection({ providerId: 'Codex', category: 'model', optionId: 'model', value: 'M2' }, 'node-a');
+  expect(restoreDraftProvider(catalog, bamboo, 'node-a')?.providerId).toBe('codex');
+  const restoredCodex = restoreDraftModel('codex', [model], 'node-a');
+  expect(extractDraftCreateOptions(restoredCodex)).toMatchObject({ modelProvider: 'x', modelId: 'M2' });
+
+  // 2. 节点 B 切回 bamboo 的 M1 -> 节点隔离不覆盖节点 A 的模型偏好
+  rememberDraftModelPreference('bamboo', 'x::M1', 'node-b');
+  expect(restoreDraftProvider(catalog, codex, 'node-b')?.providerId).toBe('bamboo');
+  expect(restoreDraftProvider(catalog, bamboo, 'node-a')?.providerId).toBe('codex');
+
+  // 3. Bamboo 原先选择的模型失效/被设置页移除后，不强行锁死在旧值，而是回退当前目录默认模型
+  rememberDraftModelPreference('bamboo', 'stale::removed-model', 'node-b', { rememberProvider: false });
+  const bambooDraft = restoreDraftModel('bamboo', [model], 'node-b');
+  expect(bambooDraft[0]!.currentValue).toBe('x::M1');
+
+  // 4. 设置页更新 Bamboo 主力模型后立即同步新对话偏好
+  rememberDraftModelPreference('bamboo', 'x::M2', 'node-b', { rememberProvider: false });
+  expect(restoreDraftModel('bamboo', [model], 'node-b')[0]!.currentValue).toBe('x::M2');
+  rememberProviderSelection('codex', 'node-b');
+  expect(restoreDraftProvider(catalog, bamboo, 'node-b')?.providerId).toBe('codex');
 });

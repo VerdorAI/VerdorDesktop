@@ -80,6 +80,7 @@ export class DesktopStore {
       terminalOpen: false,
       markdownAutoSave: true,
       sourceAutoSave: false,
+      renderFrameRateMode: 'native',
       clientId: `desktop-${crypto.randomUUID()}`,
     };
   }
@@ -156,6 +157,12 @@ export class DesktopStore {
           : typeof current.sourceAutoSave === 'boolean'
             ? current.sourceAutoSave
             : false;
+    }
+    if ('renderFrameRateMode' in patch) {
+      merged.renderFrameRateMode =
+        patch.renderFrameRateMode === 'native' || patch.renderFrameRateMode === 'balanced'
+          ? patch.renderFrameRateMode
+          : (current.renderFrameRateMode ?? 'native');
     }
     if ('fonts' in patch) {
       if (patch.fonts === undefined) {

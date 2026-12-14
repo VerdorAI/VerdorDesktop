@@ -205,6 +205,14 @@ export const SETTINGS_SEARCH_INDEX: readonly SettingsSearchItem[] = Object.freez
     description: '标准 / 精简 / 关闭 / 跟随系统（含行内动效试演）',
     keywords: ['动效', '动画', '过渡', '减弱', '关闭', 'motion', 'reduced', 'animation'],
   },
+  {
+    id: 'appearance-render-framerate',
+    sectionId: 'appearance',
+    rowId: 'settings-row-render-framerate',
+    title: '渲染流畅度',
+    description: '原生高刷 / 均衡节能（按需切换高刷新率与完整流式光影）',
+    keywords: ['帧率', '高刷', '刷新率', '流畅度', '节能', '省电', '原生高刷', '均衡节能', 'fps', 'framerate'],
+  },
 
   // 02. 字体与排版
   {

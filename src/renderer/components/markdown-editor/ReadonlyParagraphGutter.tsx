@@ -122,6 +122,12 @@ export function ReadonlyParagraphGutter({
     [anchorBlock, parsed.topBlocks],
   );
 
+  const draftAnchorTop = React.useMemo(() => {
+    if (!draftTarget) return 0;
+    const pos = positions.find((p) => p.blockIndex === draftTarget.startBlock);
+    return pos ? Math.max(4, pos.top) : 8;
+  }, [draftTarget, positions]);
+
   const handleFocusComment = React.useCallback((blockIndex: number) => {
     const el = containerRef.current?.querySelector(
       `[data-slot="readonly-inline-comment-card"][data-block-index="${blockIndex}"]`,
@@ -147,21 +153,25 @@ export function ReadonlyParagraphGutter({
 
   return (
     <div data-slot="readonly-markdown-with-gutter" className="relative flex flex-col">
-      {draftTarget ? (
-        <div className="sticky top-2 z-[var(--z-popover)] mb-2 flex justify-end">
-          <ReviewDraftPopover
-            filePath={filePath}
-            target={draftTarget}
-            onSubmit={(comment) => {
-              onAddComment(draftTarget, comment);
-              setDraftTarget(null);
-            }}
-            onClose={() => setDraftTarget(null)}
-          />
-        </div>
-      ) : null}
-
       <div ref={containerRef} className="relative flex items-start">
+        {draftTarget ? (
+          <div
+            data-slot="markdown-review-floating-anchor"
+            style={{ top: `${draftAnchorTop}px` }}
+            className="pointer-events-auto absolute right-2 z-[var(--z-popover)] w-full max-w-[380px]"
+          >
+            <ReviewDraftPopover
+              filePath={filePath}
+              target={draftTarget}
+              onSubmit={(comment) => {
+                onAddComment(draftTarget, comment);
+                setDraftTarget(null);
+              }}
+              onClose={() => setDraftTarget(null)}
+            />
+          </div>
+        ) : null}
+
         <ParagraphGutter
           blocks={parsed.topBlocks}
           positions={positions}

@@ -127,4 +127,37 @@ describe('自适应视觉流速缓冲器（StreamPacer）', () => {
     pacer.setTarget('销毁后不应再调度');
     expect(driver.pendingCount()).toBe(0);
   });
+
+  it('0105 · 原生高刷模式在 120Hz（8.3ms/帧）逐帧平滑推进，均衡节能模式隔帧节流在 ~60Hz', () => {
+    const burst = '幽篁清影'.repeat(25); // 100 字
+
+    // 1. 原生高刷（nativeFrameRate: true）：8.3ms 每帧均推进
+    const nativeDriver = createFakeRafDriver();
+    const nativeUpdates: string[] = [];
+    const nativePacer = createStreamPacer({
+      nativeFrameRate: true,
+      onUpdate: (text) => nativeUpdates.push(text),
+      scheduleFrame: nativeDriver.scheduleFrame,
+      cancelFrame: nativeDriver.cancelFrame,
+    });
+    nativePacer.setTarget(burst);
+    for (let i = 0; i < 6; i += 1) nativeDriver.stepFrame(8.3);
+    expect(nativeUpdates.length).toBe(6);
+    nativePacer.dispose();
+
+    // 2. 均衡节能（nativeFrameRate: false）：8.3ms 帧合并为 ~60Hz（6 帧中仅提交约 3 次）
+    const balancedDriver = createFakeRafDriver();
+    const balancedUpdates: string[] = [];
+    const balancedPacer = createStreamPacer({
+      nativeFrameRate: false,
+      onUpdate: (text) => balancedUpdates.push(text),
+      scheduleFrame: balancedDriver.scheduleFrame,
+      cancelFrame: balancedDriver.cancelFrame,
+    });
+    balancedPacer.setTarget(burst);
+    for (let i = 0; i < 6; i += 1) balancedDriver.stepFrame(8.3);
+    expect(balancedUpdates.length).toBeLessThanOrEqual(3);
+    expect(balancedUpdates.length).toBeGreaterThanOrEqual(2);
+    balancedPacer.dispose();
+  });
 });

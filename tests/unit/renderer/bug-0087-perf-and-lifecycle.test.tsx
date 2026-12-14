@@ -147,30 +147,50 @@ describe('BUG 0087 — 高 CPU/GPU 占用治理回归测试', () => {
     expect(listDirectory).not.toHaveBeenCalled();
   });
 
-  it('主线 B：120Hz 高刷屏下 StreamPacer 将 React 提交频率封顶至 ~60Hz 且仍在 <= 320ms 追平归零', () => {
-    const driver = createFakeRafDriver();
-    const updates: string[] = [];
-    const pacer = createStreamPacer({
-      onUpdate: (text) => updates.push(text),
-      scheduleFrame: driver.scheduleFrame,
-      cancelFrame: driver.cancelFrame,
+  it('主线 B：均衡节能档（nativeFrameRate=false）将 120Hz 封顶至 ~60Hz，默认原生高刷档释放原生 rAF 且均 <= 320ms 追平', () => {
+    const balancedDriver = createFakeRafDriver();
+    const balancedUpdates: string[] = [];
+    const balancedPacer = createStreamPacer({
+      onUpdate: (text) => balancedUpdates.push(text),
+      scheduleFrame: balancedDriver.scheduleFrame,
+      cancelFrame: balancedDriver.cancelFrame,
+      nativeFrameRate: false,
     });
 
     const burst = '幽篁墨影'.repeat(150); // 600 字突发块
-    pacer.setTarget(burst);
+    balancedPacer.setTarget(burst);
 
-    let rafTicks = 0;
-    while (driver.pendingCount() > 0 && rafTicks < 60) {
-      driver.stepFrame(8.33); // 120Hz ProMotion 帧间隔
-      rafTicks += 1;
+    let balancedTicks = 0;
+    while (balancedDriver.pendingCount() > 0 && balancedTicks < 60) {
+      balancedDriver.stepFrame(8.33); // 120Hz ProMotion 帧间隔
+      balancedTicks += 1;
     }
 
-    expect(pacer.getDisplayed()).toBe(burst);
-    expect(pacer.getBacklogLength()).toBe(0);
-    expect(driver.now()).toBeLessThanOrEqual(330);
-    // 120Hz 下应跳过约一半中间帧，React 提交次数显著少于 rAF 帧数
-    expect(updates.length).toBeLessThanOrEqual(Math.ceil(rafTicks / 2) + 1);
-    pacer.dispose();
+    expect(balancedPacer.getDisplayed()).toBe(burst);
+    expect(balancedPacer.getBacklogLength()).toBe(0);
+    expect(balancedDriver.now()).toBeLessThanOrEqual(330);
+    // 均衡节能档下 120Hz 应跳过约一半中间帧，React 提交次数显著少于 rAF 帧数
+    expect(balancedUpdates.length).toBeLessThanOrEqual(Math.ceil(balancedTicks / 2) + 1);
+    balancedPacer.dispose();
+
+    // 默认原生高刷档（BUG 0105）：120Hz 下每帧顺滑推进
+    const nativeDriver = createFakeRafDriver();
+    const nativeUpdates: string[] = [];
+    const nativePacer = createStreamPacer({
+      onUpdate: (text) => nativeUpdates.push(text),
+      scheduleFrame: nativeDriver.scheduleFrame,
+      cancelFrame: nativeDriver.cancelFrame,
+    });
+    nativePacer.setTarget(burst);
+    let nativeTicks = 0;
+    while (nativeDriver.pendingCount() > 0 && nativeTicks < 60) {
+      nativeDriver.stepFrame(8.33);
+      nativeTicks += 1;
+    }
+    expect(nativePacer.getDisplayed()).toBe(burst);
+    expect(nativeDriver.now()).toBeLessThanOrEqual(330);
+    expect(nativeUpdates.length).toBeGreaterThan(balancedUpdates.length);
+    nativePacer.dispose();
   });
 
   it('主线 C：WorkbenchAmbientCanvas 响应 isWindowVisible=false 降级为 off 且零定时器残留', () => {

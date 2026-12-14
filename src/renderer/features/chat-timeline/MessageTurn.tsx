@@ -212,11 +212,10 @@ export const MessageTurn = React.memo(function MessageTurn({
       }),
     [turn.items, turn.status, isLatestTurn, hasSubsequentAskReply],
   );
-  const { mode, count, state, toggle } = useTurnDisplay(turn.turnId);
-  const { expanded } = state;
+  const { mode, count, state, version, toggle } = useTurnDisplay(turn.turnId);
   const activity = React.useMemo(
-    () => projectActivities(segments, mode, count, expanded),
-    [segments, mode, count, expanded],
+    () => projectActivities(segments, mode, count, state.expandedSegments),
+    [segments, mode, count, state.expandedSegments, version],
   );
   const position = useTimelinePosition();
   const articleRef = React.useRef<HTMLElement>(null);
@@ -659,8 +658,9 @@ export const MessageTurn = React.memo(function MessageTurn({
         }
 
         if (seg.kind === 'activity') {
-          const { nodes, offset } = activity.slices.get(seg.nodes)!;
-          const showToggle = activity.hidden > 0 && seg.nodes === activity.first;
+          const segSlice = activity.slices.get(seg.nodes)!;
+          const { nodes, offset, expanded: segExpanded } = segSlice;
+          const showToggle = segSlice.hidden > 0;
           if (!showToggle && !nodes.length) return null;
           const timeline = nodes.length ? (
             <ActivityTimeline
@@ -668,7 +668,7 @@ export const MessageTurn = React.memo(function MessageTurn({
               nodes={nodes}
               offset={offset}
               windowed={activity.count > VIRTUALIZATION_ITEM_THRESHOLD}
-              controlled={activity.hidden > 0}
+              controlled={segSlice.hidden > 0}
               details={state.details}
               collapsedGroups={state.collapsedGroups}
               isTurnActive={isActiveTurn && idx === segments.length - 1}
@@ -678,41 +678,46 @@ export const MessageTurn = React.memo(function MessageTurn({
           ) : null;
           const isQuiet = !isPrecision && !isEditorial;
           const primaryTitle = mode === 'recent'
-            ? expanded ? '过程步骤' : `展开更早的 ${activity.hidden} 条`
+            ? segExpanded ? '过程步骤' : `展开更早的 ${segSlice.hidden} 条`
             : '过程步骤';
           const countPill = mode === 'recent'
-            ? `共 ${activity.total} 项`
-            : `共 ${activity.total} 条`;
+            ? `共 ${segSlice.total} 项`
+            : `共 ${segSlice.total} 条`;
           const actionHint = mode === 'recent'
-            ? expanded ? `只显示最近 ${count} 条` : '查看全部'
-            : expanded ? '收起过程步骤' : '展开';
+            ? segExpanded ? `只显示最近 ${count} 条` : '查看全部'
+            : segExpanded ? '收起过程步骤' : '展开';
           const handleToggleDisplay: React.MouseEventHandler<HTMLButtonElement> = ({ currentTarget }) => {
-            const article = articleRef.current!;
+            const scope =
+              currentTarget.closest<HTMLElement>('[data-slot="activity-segment"]') ??
+              articleRef.current!;
             position(
               currentTarget,
-              article,
-              !expanded,
-              mode === 'recent' && activity.boundary ? { id: activity.boundary, edge: 'boundary' } : undefined,
+              scope,
+              !segExpanded,
+              mode === 'recent' && segSlice.boundary
+                ? { id: segSlice.boundary, edge: 'boundary' }
+                : undefined,
             );
-            toggle();
+            toggle(seg.id);
           };
           const toggleNode = showToggle ? (
             isQuiet ? (
               <button
                 type="button"
                 data-slot="timeline-display-toggle"
+                data-segment-id={seg.id}
                 data-display-mode={mode}
-                aria-expanded={expanded}
+                aria-expanded={segExpanded}
                 className={cn(
                   'group flex w-full cursor-pointer items-stretch gap-3 text-left text-[12px] text-muted-foreground tx-fast select-none hover:text-foreground',
-                  expanded && 'sticky top-0 z-10 bg-background',
+                  segExpanded && 'sticky top-0 z-10 bg-background',
                 )}
                 onClick={handleToggleDisplay}
               >
                 <span className="flex w-5 shrink-0 flex-col items-center" aria-hidden="true">
                   <span className="mt-[3px] flex size-5 items-center justify-center rounded text-muted-foreground tx-fast group-hover:bg-accent/70 group-hover:text-foreground">
                     <ChevronRight
-                      className={cn('size-3.5 transition-transform duration-150', expanded && 'rotate-90')}
+                      className={cn('size-3.5 transition-transform duration-150', segExpanded && 'rotate-90')}
                       strokeWidth={1.75}
                     />
                   </span>
@@ -720,7 +725,7 @@ export const MessageTurn = React.memo(function MessageTurn({
                     <span
                       className={cn(
                         'my-1 w-px flex-1',
-                        mode === 'recent' && !expanded
+                        mode === 'recent' && !segExpanded
                           ? 'border-l border-dashed border-border'
                           : 'bg-border',
                       )}
@@ -738,15 +743,15 @@ export const MessageTurn = React.memo(function MessageTurn({
                     <span className="inline-flex h-[18px] shrink-0 items-center rounded-full border border-border/80 bg-muted/65 px-1.5 font-mono text-[10px] leading-none text-muted-foreground tabular">
                       {countPill}
                     </span>
-                    {activity.running ? (
+                    {segSlice.running ? (
                       <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-primary/10 px-1.5 py-0.5 text-[10.5px] font-medium text-primary">
                         <span aria-hidden="true" className="size-1.5 rounded-full bg-primary dot-running" />
                         执行中
                       </span>
                     ) : null}
-                    {activity.failures > 0 ? (
+                    {segSlice.failures > 0 ? (
                       <span className="inline-flex shrink-0 items-center rounded-full bg-destructive/10 px-1.5 py-0.5 text-[10.5px] font-medium text-destructive">
-                        有 {activity.failures} 条失败
+                        有 {segSlice.failures} 条失败
                       </span>
                     ) : null}
                   </span>
@@ -759,33 +764,34 @@ export const MessageTurn = React.memo(function MessageTurn({
               <button
                 type="button"
                 data-slot="timeline-display-toggle"
+                data-segment-id={seg.id}
                 data-display-mode={mode}
-                aria-expanded={expanded}
+                aria-expanded={segExpanded}
                 className={cn(
                   'group flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg border border-border/65 bg-card/55 px-2.5 py-1.5 text-left text-[12px] text-muted-foreground tx-fast select-none hover:border-border hover:text-foreground',
-                  expanded && 'sticky top-0 z-10 bg-background',
+                  segExpanded && 'sticky top-0 z-10 bg-background',
                 )}
                 onClick={handleToggleDisplay}
               >
                 <span className="flex min-w-0 flex-wrap items-center gap-1.5">
                   <ChevronRight
                     aria-hidden="true"
-                    className={cn('size-3.5 shrink-0 transition-transform duration-150', expanded && 'rotate-90')}
+                    className={cn('size-3.5 shrink-0 transition-transform duration-150', segExpanded && 'rotate-90')}
                     strokeWidth={1.75}
                   />
                   <span className="truncate font-medium text-foreground/85">{primaryTitle}</span>
                   <span className="inline-flex h-[18px] shrink-0 items-center rounded-full border border-border/80 bg-muted/65 px-1.5 font-mono text-[10px] leading-none text-muted-foreground tabular">
                     {countPill}
                   </span>
-                  {activity.running ? (
+                  {segSlice.running ? (
                     <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-primary/10 px-1.5 py-0.5 text-[10.5px] font-medium text-primary">
                       <span aria-hidden="true" className="size-1.5 rounded-full bg-primary dot-running" />
                       执行中
                     </span>
                   ) : null}
-                  {activity.failures > 0 ? (
+                  {segSlice.failures > 0 ? (
                     <span className="inline-flex shrink-0 items-center rounded-full bg-destructive/10 px-1.5 py-0.5 text-[10.5px] font-medium text-destructive">
-                      有 {activity.failures} 条失败
+                      有 {segSlice.failures} 条失败
                     </span>
                   ) : null}
                 </span>
@@ -797,7 +803,11 @@ export const MessageTurn = React.memo(function MessageTurn({
           ) : null;
 
           const body = (
-            <div data-slot="activity-segment" className={cn('flex flex-col', !isQuiet && showToggle && timeline && 'gap-1.5')}>
+            <div
+              data-slot="activity-segment"
+              data-segment-id={seg.id}
+              className={cn('flex flex-col', !isQuiet && showToggle && timeline && 'gap-1.5')}
+            >
               {toggleNode}
               {timeline}
             </div>

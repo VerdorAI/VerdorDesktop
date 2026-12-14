@@ -80,7 +80,9 @@ export const VerdorMarkdown = React.memo(function VerdorMarkdown({
   const storeScale = useUiStore((s) => s.markdownScale);
   const streamingStyle = useUiStore((s) => s.markdownStreamingStyle);
   const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
+  const renderFrameRateMode = useUiStore((s) => s.renderFrameRateMode);
   const isWindowVisible = useUiStore((s) => s.isWindowVisible);
+  const useNativeFrameRate = resolvedMotionMode === 'full' && renderFrameRateMode === 'native';
 
   const effectiveStreaming = profile.allowStreaming && isStreaming;
   const shouldUsePacer =
@@ -122,16 +124,18 @@ export const VerdorMarkdown = React.memo(function VerdorMarkdown({
         initialDisplayed,
         onUpdate: (next) => setPacedText(next),
         reducedLag: resolvedMotionMode === 'reduced',
+        nativeFrameRate: useNativeFrameRate,
       });
       pacerRef.current = pacer;
     }
+    pacer.setNativeFrameRate?.(useNativeFrameRate);
     pacer.setPaused(!isWindowVisible);
     pacer.setTarget(content);
     // 窗口由明确不可见（最小化/隐藏）恢复可见时，直接同步最新正文，不回放积压逐词动画（BUG 0087 主线 D）。
     if (!wasVisible && isWindowVisible) {
       pacer.flush();
     }
-  }, [shouldUsePacer, content, isWindowVisible, resolvedMotionMode]);
+  }, [shouldUsePacer, content, isWindowVisible, resolvedMotionMode, useNativeFrameRate]);
 
   // 回合从流式转为结束时立即同步 flush，避免尾字滞留
   React.useEffect(() => {
@@ -211,8 +215,15 @@ export const VerdorMarkdown = React.memo(function VerdorMarkdown({
   const literalTagContent = profile.parseInlineRefs ? VERDOR_LITERAL_TAG_CONTENT : undefined;
 
   const animatedConfig = React.useMemo(
-    () => resolveStreamdownAnimated(profile, effectiveStreaming, resolvedMotionMode, streamingStyle),
-    [profile, effectiveStreaming, resolvedMotionMode, streamingStyle],
+    () =>
+      resolveStreamdownAnimated(
+        profile,
+        effectiveStreaming,
+        resolvedMotionMode,
+        streamingStyle,
+        renderFrameRateMode,
+      ),
+    [profile, effectiveStreaming, resolvedMotionMode, streamingStyle, renderFrameRateMode],
   );
 
   // 评估超长回复（总块数 > 60）以启用历史已完成块的视口外跳排优化：
@@ -339,6 +350,7 @@ function resolveStreamdownAnimated(
   isStreaming: boolean,
   motionMode: ResolvedMotionMode,
   streamingStyle: MarkdownStreamingStyle,
+  renderFrameRateMode: 'native' | 'balanced' = 'native',
 ): boolean | AnimateOptions {
   if (!isStreaming || profile.animationMode === 'none' || motionMode === 'off') {
     return false;
@@ -366,9 +378,20 @@ function resolveStreamdownAnimated(
     };
   }
 
-  // 默认平滑流式使用纯合成层 opacity 渐入（零逐词 filter: blur() 图层爆炸），兼顾柔和吐字观感与 GPU 预算（BUG 0087）。
+  // 均衡节能档位使用轻量化纯 opacity 淡入；原生高刷 + 标准动效档位恢复细腻柔焦逐词显现（BUG 0105）。
+  if (renderFrameRateMode === 'balanced') {
+    return {
+      animation: 'fadeIn',
+      duration: 160,
+      easing: 'cubic-bezier(0.2, 0, 0, 1)',
+      sep: 'word',
+      stagger: 10,
+      maxBacklogMs: 180,
+    };
+  }
+
   return {
-    animation: 'fadeIn',
+    animation: 'blurIn',
     duration: 180,
     easing: 'cubic-bezier(0.2, 0, 0, 1)',
     sep: 'word',

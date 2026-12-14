@@ -8,35 +8,96 @@ import { timelineRowBounds } from './TimelineWindow';
 /** 外层轮次列表与轮内步骤窗口使用同一阈值。 */
 export const VIRTUALIZATION_ITEM_THRESHOLD = 40;
 
-/** 一轮可能被正文切成多段，整个轮次只消耗一次最近条数（设计 0052）。 */
+/** 单个 `activity` 过程段的独立投影结果（按对话正文自然隔离，见 BUG 0104 / design/0052）。 */
+export interface ActivitySegmentProjection {
+  readonly nodes: readonly ActivityTimelineNode[];
+  readonly offset: number;
+  readonly total: number;
+  readonly hidden: number;
+  readonly failures: number;
+  readonly running: boolean;
+  readonly boundary?: string;
+  readonly expanded: boolean;
+}
+
+/**
+ * 按被对话内容（助手正文、`steer`、`follow_up`、`slash` 等）自然隔开的 `activity` 段各自独立计算可见范围：
+ * - `collapsed`：每段在原位折叠为各自的「过程步骤 · 共 K 条」摘要；
+ * - `recent`：每段独立应用最近 `recentCount` 条裁剪，不跨正文合并或悬空；
+ * - `expanded` 支持整轮布尔值或按 `seg.id` 索引的独立展开集合。
+ */
 export function projectActivities(
-  segments: readonly ({ kind: string } | { kind: 'activity'; nodes: readonly ActivityTimelineNode[] })[],
+  segments: readonly ({ kind: string } | { kind: 'activity'; id?: string; nodes: readonly ActivityTimelineNode[] })[],
   mode: TimelineDisplayMode,
   recentCount: number,
-  expanded: boolean,
+  expanded: boolean | ReadonlySet<string>,
 ) {
-  const activities = segments.filter((segment) => 'nodes' in segment);
-  const total = activities.reduce((sum, segment) => sum + segment.nodes.length, 0);
-  const hidden = mode === 'collapsed' ? total : mode === 'recent' ? Math.max(0, total - recentCount) : 0;
-  const skipped = expanded ? 0 : hidden;
-  let remaining = skipped;
-  let boundary: string | undefined;
+  const activities = segments.filter(
+    (segment): segment is { kind: 'activity'; id?: string; nodes: readonly ActivityTimelineNode[] } =>
+      'nodes' in segment,
+  );
+  let total = 0;
+  let hidden = 0;
+  let visibleCount = 0;
   let failures = 0;
   let running = false;
-  const slices = new Map<readonly ActivityTimelineNode[], { nodes: readonly ActivityTimelineNode[]; offset: number }>();
-  for (const { nodes } of activities) {
-    const offset = Math.min(remaining, nodes.length);
-    for (let i = 0; i < offset; i++) {
+  let boundary: string | undefined;
+  const slices = new Map<readonly ActivityTimelineNode[], ActivitySegmentProjection>();
+
+  activities.forEach((segment, index) => {
+    const { nodes } = segment;
+    const segId = segment.id ?? `activity-${index}`;
+    const segTotal = nodes.length;
+    const segHidden =
+      mode === 'collapsed'
+        ? segTotal
+        : mode === 'recent'
+          ? Math.max(0, segTotal - recentCount)
+          : 0;
+    const segExpanded = typeof expanded === 'boolean' ? expanded : expanded.has(segId);
+    const segOffset = segExpanded ? 0 : segHidden;
+
+    let segFailures = 0;
+    let segRunning = false;
+    for (let i = 0; i < segOffset; i++) {
       const node = nodes[i];
       if (node.kind !== 'tool_call') continue;
-      if (node.isError) failures++;
-      if (node.status === 'running') running = true;
+      if (node.isError) segFailures++;
+      if (node.status === 'running') segRunning = true;
     }
-    if (!boundary && offset < nodes.length) boundary = nodes[offset].id;
-    slices.set(nodes, { nodes: offset ? nodes.slice(offset) : nodes, offset });
-    remaining -= offset;
-  }
-  return { slices, total, hidden, failures, running, count: total - skipped, first: activities[0]?.nodes, boundary };
+
+    const segBoundary = segOffset < nodes.length ? nodes[segOffset].id : undefined;
+    const segVisible = segOffset ? nodes.slice(segOffset) : nodes;
+
+    slices.set(nodes, {
+      nodes: segVisible,
+      offset: segOffset,
+      total: segTotal,
+      hidden: segHidden,
+      failures: segFailures,
+      running: segRunning,
+      boundary: segBoundary,
+      expanded: segExpanded,
+    });
+
+    total += segTotal;
+    hidden += segHidden;
+    visibleCount += segVisible.length;
+    failures += segFailures;
+    if (segRunning) running = true;
+    if (!boundary && segBoundary) boundary = segBoundary;
+  });
+
+  return {
+    slices,
+    total,
+    hidden,
+    failures,
+    running,
+    count: visibleCount,
+    first: activities[0]?.nodes,
+    boundary,
+  };
 }
 
 /** 同一 Git 节点可同时展开文件清单和输出；每个开关独立保存在轮级缓存中。 */
@@ -51,9 +112,9 @@ export function useDetailToggle(cache: Set<string> | undefined, nodeId: string, 
   return [open, toggle] as const;
 }
 
-/** 只在对话视图内留存；外层虚拟列表回收 MessageTurn 时不丢失。 */
+/** 只在对话视图内留存；外层虚拟列表回收 MessageTurn 时不丢失（支持按活动段独立展开）。 */
 interface TurnDisplay {
-  expanded: boolean;
+  expandedSegments: Set<string>;
   details: Set<string>;
   collapsedGroups: Set<string>;
 }
@@ -82,16 +143,20 @@ export function useTurnDisplay(turnId: string) {
   const mode = useUiStore(s => s.timelineDisplayMode);
   const count = useUiStore(s => s.timelineRecentCount);
   const state = React.useMemo<TurnDisplay>(() => cache?.get(turnId) ?? {
-    expanded: false, details: new Set(), collapsedGroups: new Set(),
+    expandedSegments: new Set(), details: new Set(), collapsedGroups: new Set(),
   }, [turnId, mode, count, cache]);
   React.useLayoutEffect(() => { cache?.set(turnId, state); }, [cache, turnId, state]);
-  const [, refresh] = React.useReducer(value => value + 1, 0);
-  function toggle() {
-    state.expanded = !state.expanded;
+  const [version, refresh] = React.useReducer(value => value + 1, 0);
+  function toggle(segmentId: string) {
+    if (state.expandedSegments.has(segmentId)) {
+      state.expandedSegments.delete(segmentId);
+    } else {
+      state.expandedSegments.add(segmentId);
+    }
     state.collapsedGroups.clear();
     refresh();
   }
-  return { mode, count, state, toggle };
+  return { mode, count, state, version, toggle };
 }
 
 /** 展开后先按占位高度定位，再在外层虚拟列表完成测量后校正。用户输入始终优先。 */

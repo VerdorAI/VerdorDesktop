@@ -531,9 +531,13 @@ export function classifyActivityStep(
   if (gitEvent) {
     if (gitEvent.kind === 'git_commit') {
       const { commit } = gitEvent;
-      const target = commit.shortHash
-        ? `${commit.summary} (${commit.shortHash})`
-        : commit.summary;
+      const batchCount = commit.entries?.length ?? 0;
+      const target =
+        batchCount > 1
+          ? `${batchCount} 个项目提交`
+          : commit.shortHash
+            ? `${commit.summary} (${commit.shortHash})`
+            : commit.summary;
       const diffStats =
         commit.insertions !== undefined || commit.deletions !== undefined
           ? { added: commit.insertions ?? 0, removed: commit.deletions ?? 0 }
@@ -550,11 +554,32 @@ export function classifyActivityStep(
 
     if (gitEvent.kind === 'git_push') {
       const { push } = gitEvent;
+      const entries = push.entries ?? [];
+      let target: string;
+      if (entries.length > 1) {
+        const distinctRepos = new Set(entries.map((e) => e.repo).filter(Boolean));
+        const allTags = entries.every((e) => e.refKind === 'tag');
+        target = allTags
+          ? `${entries.length} 个标签${distinctRepos.size > 1 ? `（${distinctRepos.size} 个项目）` : ''}`
+          : distinctRepos.size > 1
+            ? `${distinctRepos.size} 个项目（${entries.length} 项更新）`
+            : `${entries.length} 项引用至 ${push.remote}`;
+      } else if (push.refKind === 'tag') {
+        target = `标签 ${push.branch} 至 ${push.remote}`;
+      } else if (push.refKind === 'new_branch') {
+        target = `新分支 ${push.remote}/${push.branch}`;
+      } else if (push.refKind === 'deleted') {
+        target = `删除远端引用 ${push.remote}/${push.branch}`;
+      } else if (push.refKind === 'up_to_date') {
+        target = `${push.remote}/${push.branch} 已是最新`;
+      } else {
+        target = `${push.commitCount} 个提交至 ${push.remote}/${push.branch}`;
+      }
       return {
         verb: 'git_push',
         ...location,
         verbLabel: ACTIVITY_VERB_LABELS.git_push,
-        target: `${push.commitCount} 个提交至 ${push.remote}/${push.branch}`,
+        target,
         git: gitEvent,
       };
     }

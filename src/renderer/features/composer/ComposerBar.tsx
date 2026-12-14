@@ -838,15 +838,12 @@ const DraftComposer = React.memo(function DraftComposer({
     if (isBamboo) setExplicitModelBySession(null);
   }, [isBamboo, sessionSummary?.modelId, sessionSummary?.modelProvider]);
 
-  // 会话水合态下同步回写缓存快照并清除已由 Daemon 确认的乐观配置覆盖。
+  // 会话水合态下仅在缺省时为非目录型智能体缓存可选列表，绝不覆盖欢迎态的 configOverridesByProvider
+  // 也不把历史旧会话的选中模型污染到新对话偏好中（BUG 0102）。
   React.useEffect(() => {
     setOptimisticChatConfig(null);
     if (resolvedMode === 'chat' && !piNeedsCatalog && sessionConfigOptions.length > 0) {
       saveCachedProviderConfigOptions(activeProvider.providerId, sessionConfigOptions);
-      setConfigOverridesByProvider((prev) => ({
-        ...prev,
-        [activeProvider.providerId]: sessionConfigOptions,
-      }));
     }
   }, [activeProvider.providerId, effectiveSessionId, piNeedsCatalog, resolvedMode, sessionConfigOptions]);
 
@@ -854,7 +851,7 @@ const DraftComposer = React.memo(function DraftComposer({
   const baseActiveConfigOptions = React.useMemo<readonly SessionConfigOption[]>(() => {
     if (hydratedConfigOptions && hydratedConfigOptions.length > 0) {
       return resolvedMode === 'welcome'
-        ? restoreDraftModel(activeProvider.providerId, hydratedConfigOptions)
+        ? restoreDraftModel(activeProvider.providerId, hydratedConfigOptions, currentConfigNodeKey)
         : hydratedConfigOptions;
     }
     if (resolvedMode === 'chat') {
@@ -916,10 +913,11 @@ const DraftComposer = React.memo(function DraftComposer({
     const draftOptions = !activeProvider.usesCoreModelCatalog && localOverride?.length
       ? localOverride
       : activeProvider.configOptions;
-    return restoreDraftModel(activeProvider.providerId, draftOptions);
+    return restoreDraftModel(activeProvider.providerId, draftOptions, currentConfigNodeKey);
   }, [
     activeProvider,
     configOverridesByProvider,
+    currentConfigNodeKey,
     effectiveSessionId,
     explicitModelBySession,
     hydratedConfigOptions,
@@ -1061,7 +1059,7 @@ const DraftComposer = React.memo(function DraftComposer({
           const pair = await confirmation;
           if (activeSessionIdRef.current !== effectiveSessionId) return;
           setExplicitModelBySession({ sessionId: effectiveSessionId, ...pair });
-          rememberModelSelection(patch);
+          rememberModelSelection(patch, currentConfigNodeKey);
         } finally {
           setModelSwitch((prev) => prev?.confirmation === confirmation ? null : prev);
         }
@@ -1124,7 +1122,7 @@ const DraftComposer = React.memo(function DraftComposer({
           if (ack?.status === 'COMMAND_ACK_STATUS_REJECTED') {
             throw new Error(ack.message || '切换会话配置失败');
           }
-          rememberModelSelection(patch);
+          rememberModelSelection(patch, currentConfigNodeKey);
           saveCachedProviderConfigOptions(patch.providerId, nextOptions);
         } catch (err) {
           setOptimisticChatConfig(null);
@@ -1140,14 +1138,14 @@ const DraftComposer = React.memo(function DraftComposer({
             : activeConfigOptions;
         const nextOptions = applyPartialConfigOptionChange(base, patch.optionId, patch.value);
         setOptimisticChatConfig({ sessionId: effectiveSessionId, options: nextOptions });
-        rememberModelSelection(patch);
+        rememberModelSelection(patch, currentConfigNodeKey);
         return;
       }
 
       if (onConfigOptionChange) {
         await onConfigOptionChange(patch);
       }
-      rememberModelSelection(patch);
+      rememberModelSelection(patch, currentConfigNodeKey);
       setConfigOverridesByProvider((prev) => {
         const base = activeProvider.usesCoreModelCatalog
           ? activeProvider.configOptions

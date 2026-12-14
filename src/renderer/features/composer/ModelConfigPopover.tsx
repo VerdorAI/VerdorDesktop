@@ -538,7 +538,8 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
   const commitPartialPatch = React.useCallback(
     async (option: SessionConfigOption, nextValue: string | boolean) => {
       if (disabled || isPreviewingOtherInChat || !onChangeOption) return;
-      if (option.kind === 'select' && option.currentValue === nextValue) {
+      // 对话态点选同值短路避免多余 RPC；欢迎态允许显式确认当前项并刷新持久化偏好
+      if (mode === 'chat' && option.kind === 'select' && option.currentValue === nextValue) {
         return;
       }
 
