@@ -75,21 +75,34 @@ export const BambooControlCard: React.FC<BambooControlCardProps> = ({
 
   const [savingChatToggle, setSavingChatToggle] = React.useState(false);
   const [savingChatDefaults, setSavingChatDefaults] = React.useState(false);
+  const [savingThinkingLevel, setSavingThinkingLevel] = React.useState(false);
   const [savingCapabilities, setSavingCapabilities] = React.useState(false);
   const [unsupportedNotice, setUnsupportedNotice] = React.useState(false);
   const [actionError, setActionError] = React.useState<string | null>(null);
 
-  const requestGenRef = React.useRef(0);
+  // BUG 0111：严格分离节点失效代次与四个独立写槽位 token，并发切换开关/模型/思考深度/高阶能力互不踩踏。
+  const mountedRef = React.useRef(true);
+  const nodeEpochRef = React.useRef(0);
+  const chatToggleGenRef = React.useRef(0);
+  const chatDefaultsGenRef = React.useRef(0);
+  const thinkingLevelGenRef = React.useRef(0);
+  const capabilitiesGenRef = React.useRef(0);
   const activeNodeKeyRef = React.useRef(nodeKey);
 
   React.useEffect(() => {
+    mountedRef.current = true;
     activeNodeKeyRef.current = nodeKey;
-    requestGenRef.current += 1;
+    nodeEpochRef.current += 1;
     setSavingChatToggle(false);
     setSavingChatDefaults(false);
+    setSavingThinkingLevel(false);
     setSavingCapabilities(false);
     setUnsupportedNotice(false);
     setActionError(null);
+    return () => {
+      mountedRef.current = false;
+      nodeEpochRef.current += 1;
+    };
   }, [nodeKey]);
 
   const readyProviders = React.useMemo<ModelProviderSummary__Output[]>(() => {
@@ -171,8 +184,14 @@ export const BambooControlCard: React.FC<BambooControlCardProps> = ({
 
   const handleToggleChatEnabled = React.useCallback(
     async (nextEnabled: boolean) => {
-      const gen = ++requestGenRef.current;
+      const epoch = nodeEpochRef.current;
+      const token = ++chatToggleGenRef.current;
       const expectedNode = activeNodeKeyRef.current;
+      const isStale = () =>
+        !mountedRef.current ||
+        nodeEpochRef.current !== epoch ||
+        chatToggleGenRef.current !== token ||
+        activeNodeKeyRef.current !== expectedNode;
       setSavingChatToggle(true);
       setActionError(null);
       try {
@@ -180,21 +199,21 @@ export const BambooControlCard: React.FC<BambooControlCardProps> = ({
           kind: 'HARNESS_KIND_BAMBOO',
           enabled: nextEnabled,
         });
-        if (requestGenRef.current !== gen || activeNodeKeyRef.current !== expectedNode) return;
+        if (isStale()) return;
         pushToast(
           nextEnabled ? '已启用 Bamboo 对话智能体' : '已停用 Bamboo 对话智能体',
           'info',
         );
         onConfigMutated();
       } catch (err) {
-        if (requestGenRef.current !== gen || activeNodeKeyRef.current !== expectedNode) return;
+        if (isStale()) return;
         if (isConfigRpcUnimplemented(err)) {
           setUnsupportedNotice(true);
         } else {
           setActionError(err instanceof Error ? err.message : String(err));
         }
       } finally {
-        if (requestGenRef.current === gen && activeNodeKeyRef.current === expectedNode) {
+        if (!isStale()) {
           setSavingChatToggle(false);
         }
       }
@@ -209,8 +228,14 @@ export const BambooControlCard: React.FC<BambooControlCardProps> = ({
       const defaultProvider = composite.slice(0, sepIndex);
       const defaultModel = composite.slice(sepIndex + 2);
 
-      const gen = ++requestGenRef.current;
+      const epoch = nodeEpochRef.current;
+      const token = ++chatDefaultsGenRef.current;
       const expectedNode = activeNodeKeyRef.current;
+      const isStale = () =>
+        !mountedRef.current ||
+        nodeEpochRef.current !== epoch ||
+        chatDefaultsGenRef.current !== token ||
+        activeNodeKeyRef.current !== expectedNode;
       setSavingChatDefaults(true);
       setActionError(null);
       try {
@@ -218,20 +243,20 @@ export const BambooControlCard: React.FC<BambooControlCardProps> = ({
           defaultProvider,
           defaultModel,
         });
-        if (requestGenRef.current !== gen || activeNodeKeyRef.current !== expectedNode) return;
+        if (isStale()) return;
         rememberDraftModelPreference('bamboo', `${defaultProvider}::${defaultModel}`, expectedNode, {
           rememberProvider: false,
         });
         onConfigMutated(updated);
       } catch (err) {
-        if (requestGenRef.current !== gen || activeNodeKeyRef.current !== expectedNode) return;
+        if (isStale()) return;
         if (isConfigRpcUnimplemented(err)) {
           setUnsupportedNotice(true);
         } else {
           setActionError(err instanceof Error ? err.message : String(err));
         }
       } finally {
-        if (requestGenRef.current === gen && activeNodeKeyRef.current === expectedNode) {
+        if (!isStale()) {
           setSavingChatDefaults(false);
         }
       }
@@ -241,26 +266,32 @@ export const BambooControlCard: React.FC<BambooControlCardProps> = ({
 
   const handleSelectThinkingLevel = React.useCallback(
     async (nextLevel: BambooThinkingLevel) => {
-      const gen = ++requestGenRef.current;
+      const epoch = nodeEpochRef.current;
+      const token = ++thinkingLevelGenRef.current;
       const expectedNode = activeNodeKeyRef.current;
-      setSavingChatDefaults(true);
+      const isStale = () =>
+        !mountedRef.current ||
+        nodeEpochRef.current !== epoch ||
+        thinkingLevelGenRef.current !== token ||
+        activeNodeKeyRef.current !== expectedNode;
+      setSavingThinkingLevel(true);
       setActionError(null);
       try {
         const updated = await getVerdorClient().updateSettings({
           defaultThinkingLevel: nextLevel,
         });
-        if (requestGenRef.current !== gen || activeNodeKeyRef.current !== expectedNode) return;
+        if (isStale()) return;
         onConfigMutated(updated);
       } catch (err) {
-        if (requestGenRef.current !== gen || activeNodeKeyRef.current !== expectedNode) return;
+        if (isStale()) return;
         if (isConfigRpcUnimplemented(err)) {
           setUnsupportedNotice(true);
         } else {
           setActionError(err instanceof Error ? err.message : String(err));
         }
       } finally {
-        if (requestGenRef.current === gen && activeNodeKeyRef.current === expectedNode) {
-          setSavingChatDefaults(false);
+        if (!isStale()) {
+          setSavingThinkingLevel(false);
         }
       }
     },
@@ -269,28 +300,34 @@ export const BambooControlCard: React.FC<BambooControlCardProps> = ({
 
   const commitCapabilitiesPatch = React.useCallback(
     async (patch: Partial<BambooCapabilitiesInput>, successToast?: string) => {
-      const gen = ++requestGenRef.current;
+      const epoch = nodeEpochRef.current;
+      const token = ++capabilitiesGenRef.current;
       const expectedNode = activeNodeKeyRef.current;
+      const isStale = () =>
+        !mountedRef.current ||
+        nodeEpochRef.current !== epoch ||
+        capabilitiesGenRef.current !== token ||
+        activeNodeKeyRef.current !== expectedNode;
       setSavingCapabilities(true);
       setActionError(null);
       try {
         const updated = await getVerdorClient().updateSettings({
           bambooCapabilities: buildCurrentCapabilitiesPatch(patch),
         });
-        if (requestGenRef.current !== gen || activeNodeKeyRef.current !== expectedNode) return;
+        if (isStale()) return;
         if (successToast) {
           pushToast(successToast, 'info');
         }
         onConfigMutated(updated);
       } catch (err) {
-        if (requestGenRef.current !== gen || activeNodeKeyRef.current !== expectedNode) return;
+        if (isStale()) return;
         if (isConfigRpcUnimplemented(err)) {
           setUnsupportedNotice(true);
         } else {
           setActionError(err instanceof Error ? err.message : String(err));
         }
       } finally {
-        if (requestGenRef.current === gen && activeNodeKeyRef.current === expectedNode) {
+        if (!isStale()) {
           setSavingCapabilities(false);
         }
       }
@@ -486,6 +523,7 @@ export const BambooControlCard: React.FC<BambooControlCardProps> = ({
                   <SettingsSegmentedControl
                     value={thinkingLevel}
                     options={BAMBOO_THINKING_OPTIONS}
+                    disabled={savingThinkingLevel}
                     onChange={(next) => void handleSelectThinkingLevel(next)}
                     ariaLabel="默认思考深度"
                   />

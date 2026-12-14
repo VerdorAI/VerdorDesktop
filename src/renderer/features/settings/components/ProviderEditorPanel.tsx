@@ -187,7 +187,14 @@ export const ProviderEditorPanel: React.FC<ProviderEditorPanelProps> = ({
   const [submitError, setSubmitError] = React.useState<string | null>(null);
 
   const manualInputRef = React.useRef<HTMLInputElement | null>(null);
-  const opGenRef = React.useRef(0);
+  // BUG 0111：严格分离「节点/生命周期失效代次」与各独立异步动作槽位 token，严禁并发动作互相踩踏 finally 解锁。
+  const mountedRef = React.useRef(true);
+  const nodeEpochRef = React.useRef(0);
+  const presetsGenRef = React.useRef(0);
+  const fetchModelsGenRef = React.useRef(0);
+  const probeGenRef = React.useRef(0);
+  const clearAuthGenRef = React.useRef(0);
+  const saveGenRef = React.useRef(0);
   const activeNodeKeyRef = React.useRef(nodeKey);
 
   const clearSecretState = React.useCallback(() => {
@@ -196,7 +203,7 @@ export const ProviderEditorPanel: React.FC<ProviderEditorPanelProps> = ({
   }, []);
 
   const handleCancel = React.useCallback(() => {
-    opGenRef.current += 1;
+    nodeEpochRef.current += 1;
     clearSecretState();
     setEnvVarDraft('');
     onCancel();
@@ -205,13 +212,21 @@ export const ProviderEditorPanel: React.FC<ProviderEditorPanelProps> = ({
   // 单层 Escape 优先收起编辑器，不误关设置大卡片（design/0025）
   useSettingsInnerEscape(true, handleCancel);
 
-  // 切节点或卸载时立即清空内存密钥并作废所有在途异步回包（incidents/0008）
+  // 切节点或卸载时立即清空内存密钥、作废所有在途异步回包并复位全部动作锁（incidents/0008, BUG 0111）
   React.useEffect(() => {
+    mountedRef.current = true;
     activeNodeKeyRef.current = nodeKey;
-    opGenRef.current += 1;
+    nodeEpochRef.current += 1;
     clearSecretState();
+    setFetchingModels(false);
+    setClearingAuth(false);
+    setSaving(false);
+    setProbeResult({ status: 'idle' });
+    setFetchFeedback(null);
+    setSubmitError(null);
     return () => {
-      opGenRef.current += 1;
+      mountedRef.current = false;
+      nodeEpochRef.current += 1;
       setApiKeyDraft('');
       setShowSecret(false);
     };
@@ -220,12 +235,20 @@ export const ProviderEditorPanel: React.FC<ProviderEditorPanelProps> = ({
   // 新建模式拉取 Daemon 权威预置模板清单（旧版 Daemon 回退内置默认列表）
   React.useEffect(() => {
     if (isEditMode) return;
-    const gen = ++opGenRef.current;
+    const epoch = nodeEpochRef.current;
+    const token = ++presetsGenRef.current;
     const expectedNode = activeNodeKeyRef.current;
     void getVerdorClient()
       .listProviderPresets()
       .then((list) => {
-        if (opGenRef.current !== gen || activeNodeKeyRef.current !== expectedNode) return;
+        if (
+          !mountedRef.current ||
+          nodeEpochRef.current !== epoch ||
+          presetsGenRef.current !== token ||
+          activeNodeKeyRef.current !== expectedNode
+        ) {
+          return;
+        }
         if (Array.isArray(list) && list.length > 0) {
           setPresets(list);
         }
@@ -335,8 +358,14 @@ export const ProviderEditorPanel: React.FC<ProviderEditorPanelProps> = ({
       setFetchFeedback({ tone: 'warning', text: '请先填写接口地址后再获取模型列表。' });
       return;
     }
-    const gen = ++opGenRef.current;
+    const epoch = nodeEpochRef.current;
+    const token = ++fetchModelsGenRef.current;
     const expectedNode = activeNodeKeyRef.current;
+    const isStale = () =>
+      !mountedRef.current ||
+      nodeEpochRef.current !== epoch ||
+      fetchModelsGenRef.current !== token ||
+      activeNodeKeyRef.current !== expectedNode;
     setFetchingModels(true);
     setFetchFeedback(null);
     try {
@@ -348,7 +377,7 @@ export const ProviderEditorPanel: React.FC<ProviderEditorPanelProps> = ({
         ...(ephemeral ? { ephemeralApiKey: ephemeral } : {}),
         authOptional: authMode === 'none',
       });
-      if (opGenRef.current !== gen || activeNodeKeyRef.current !== expectedNode) return;
+      if (isStale()) return;
 
       if (!res.supportsModelListing) {
         setFetchFeedback({
@@ -382,7 +411,7 @@ export const ProviderEditorPanel: React.FC<ProviderEditorPanelProps> = ({
         });
       }
     } catch (err) {
-      if (opGenRef.current !== gen || activeNodeKeyRef.current !== expectedNode) return;
+      if (isStale()) return;
       if (isConfigRpcUnimplemented(err)) {
         onUnimplemented();
         return;
@@ -392,7 +421,7 @@ export const ProviderEditorPanel: React.FC<ProviderEditorPanelProps> = ({
         text: err instanceof Error ? err.message : String(err),
       });
     } finally {
-      if (opGenRef.current === gen && activeNodeKeyRef.current === expectedNode) {
+      if (!isStale()) {
         setFetchingModels(false);
       }
     }
@@ -403,9 +432,16 @@ export const ProviderEditorPanel: React.FC<ProviderEditorPanelProps> = ({
       setProbeResult({ status: 'error', message: '请先填写接口地址后再测试连接' });
       return;
     }
-    const gen = ++opGenRef.current;
+    const epoch = nodeEpochRef.current;
+    const token = ++probeGenRef.current;
     const expectedNode = activeNodeKeyRef.current;
+    const isStale = () =>
+      !mountedRef.current ||
+      nodeEpochRef.current !== epoch ||
+      probeGenRef.current !== token ||
+      activeNodeKeyRef.current !== expectedNode;
     const startedAt = Date.now();
+    let settled = false;
     setProbeResult({ status: 'testing' });
     try {
       const ephemeral = resolveDraftEphemeralKey();
@@ -416,13 +452,14 @@ export const ProviderEditorPanel: React.FC<ProviderEditorPanelProps> = ({
         ...(ephemeral ? { ephemeralApiKey: ephemeral } : {}),
         authOptional: authMode === 'none',
       });
-      if (opGenRef.current !== gen || activeNodeKeyRef.current !== expectedNode) return;
+      if (isStale()) return;
       const parsedLatency = Number(res.latencyMs);
       const latencyMs =
         Number.isFinite(parsedLatency) && parsedLatency > 0
           ? Math.round(parsedLatency)
           : Math.max(1, Date.now() - startedAt);
       if (!res.ok) {
+        settled = true;
         setProbeResult({
           status: 'error',
           latencyMs,
@@ -430,33 +467,47 @@ export const ProviderEditorPanel: React.FC<ProviderEditorPanelProps> = ({
         });
         return;
       }
+      settled = true;
       setProbeResult({
         status: 'ok',
         latencyMs,
         message: res.message,
       });
     } catch (err) {
-      if (opGenRef.current !== gen || activeNodeKeyRef.current !== expectedNode) return;
+      if (isStale()) return;
       if (isConfigRpcUnimplemented(err)) {
+        settled = true;
+        setProbeResult({ status: 'idle' });
         onUnimplemented();
         return;
       }
+      settled = true;
       setProbeResult({
         status: 'error',
         message: err instanceof Error ? err.message : String(err),
       });
+    } finally {
+      if (!settled && !isStale()) {
+        setProbeResult((prev) => (prev.status === 'testing' ? { status: 'idle' } : prev));
+      }
     }
   }, [api, authMode, baseUrl, editingProvider?.providerId, onUnimplemented, resolveDraftEphemeralKey]);
 
   const handleClearSavedAuth = React.useCallback(async () => {
     if (!editingProvider) return;
-    const gen = ++opGenRef.current;
+    const epoch = nodeEpochRef.current;
+    const token = ++clearAuthGenRef.current;
     const expectedNode = activeNodeKeyRef.current;
+    const isStale = () =>
+      !mountedRef.current ||
+      nodeEpochRef.current !== epoch ||
+      clearAuthGenRef.current !== token ||
+      activeNodeKeyRef.current !== expectedNode;
     setClearingAuth(true);
     setSubmitError(null);
     try {
       await getVerdorClient().deleteProviderAuth({ providerId: editingProvider.providerId });
-      if (opGenRef.current !== gen || activeNodeKeyRef.current !== expectedNode) return;
+      if (isStale()) return;
       clearSecretState();
       setEnvVarDraft('');
       setHasSavedAuth(false);
@@ -464,14 +515,14 @@ export const ProviderEditorPanel: React.FC<ProviderEditorPanelProps> = ({
       pushToast('已清除该服务商保存的密钥', 'info');
       onAuthCleared?.();
     } catch (err) {
-      if (opGenRef.current !== gen || activeNodeKeyRef.current !== expectedNode) return;
+      if (isStale()) return;
       if (isConfigRpcUnimplemented(err)) {
         onUnimplemented();
         return;
       }
       setSubmitError(err instanceof Error ? err.message : String(err));
     } finally {
-      if (opGenRef.current === gen && activeNodeKeyRef.current === expectedNode) {
+      if (!isStale()) {
         setClearingAuth(false);
       }
     }
@@ -520,22 +571,29 @@ export const ProviderEditorPanel: React.FC<ProviderEditorPanelProps> = ({
       ? editingProvider.providerId
       : deriveProviderIdSlug(trimmedName, selectedPresetId, existingProviderIds);
 
-    const gen = ++opGenRef.current;
+    const epoch = nodeEpochRef.current;
+    const token = ++saveGenRef.current;
     const expectedNode = activeNodeKeyRef.current;
+    const isStale = () =>
+      !mountedRef.current ||
+      nodeEpochRef.current !== epoch ||
+      saveGenRef.current !== token ||
+      activeNodeKeyRef.current !== expectedNode;
     setSaving(true);
     setSubmitError(null);
 
     try {
       const client = getVerdorClient();
 
-      // 严格顺序：先写入新凭据并立即清空前端密钥内存态，再写入服务商定义
       if (credentialToWrite) {
         await client.setProviderAuth({
           providerId,
           apiKey: credentialToWrite,
         });
+        // 凭据一经提交立即清空前端草稿态，永不驻留内存或 localStorage
         clearSecretState();
-        if (opGenRef.current !== gen || activeNodeKeyRef.current !== expectedNode) return;
+        setEnvVarDraft('');
+        if (isStale()) return;
       }
 
       await client.upsertModelProvider({
@@ -547,10 +605,7 @@ export const ProviderEditorPanel: React.FC<ProviderEditorPanelProps> = ({
         authOptional: authMode === 'none',
         models: selectedModels,
       });
-
-      clearSecretState();
-      setEnvVarDraft('');
-      if (opGenRef.current !== gen || activeNodeKeyRef.current !== expectedNode) return;
+      if (isStale()) return;
 
       pushToast(
         isEditMode ? `已更新服务商「${trimmedName}」` : `已添加服务商「${trimmedName}」`,
@@ -558,7 +613,7 @@ export const ProviderEditorPanel: React.FC<ProviderEditorPanelProps> = ({
       );
       onSaved(providerId);
     } catch (err) {
-      if (opGenRef.current !== gen || activeNodeKeyRef.current !== expectedNode) return;
+      if (isStale()) return;
       if (isConfigRpcUnimplemented(err)) {
         clearSecretState();
         onUnimplemented();
@@ -566,7 +621,7 @@ export const ProviderEditorPanel: React.FC<ProviderEditorPanelProps> = ({
       }
       setSubmitError(err instanceof Error ? err.message : String(err));
     } finally {
-      if (opGenRef.current === gen && activeNodeKeyRef.current === expectedNode) {
+      if (!isStale()) {
         setSaving(false);
       }
     }

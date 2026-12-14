@@ -156,6 +156,8 @@ export interface SettingsSegmentedControlProps<T extends string> {
   readonly onChange: (nextValue: T) => void;
   /** 无障碍组标签。 */
   readonly ariaLabel: string;
+  /** 是否禁用整个分段选择器。 */
+  readonly disabled?: boolean;
   /** 可选外容器额外类名。 */
   readonly className?: string;
 }
@@ -168,6 +170,7 @@ export function SettingsSegmentedControl<T extends string>({
   options,
   onChange,
   ariaLabel,
+  disabled = false,
   className,
 }: SettingsSegmentedControlProps<T>) {
   return (
@@ -182,11 +185,12 @@ export function SettingsSegmentedControl<T extends string>({
           <button
             key={opt.value}
             type="button"
+            disabled={disabled}
             data-slot={opt.dataSlot}
             aria-pressed={active}
             onClick={() => onChange(opt.value)}
             className={cn(
-              'rounded-md px-2.5 py-1 text-[12px] tx-fast cursor-pointer',
+              'rounded-md px-2.5 py-1 text-[12px] tx-fast cursor-pointer disabled:pointer-events-none disabled:opacity-50',
               active
                 ? 'bg-background font-medium text-foreground shadow-2xs ring-1 ring-border/55'
                 : 'text-muted-foreground hover:text-foreground',

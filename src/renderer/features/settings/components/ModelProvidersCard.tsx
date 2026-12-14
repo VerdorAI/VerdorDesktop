@@ -110,23 +110,43 @@ export const ModelProvidersCard: React.FC<ModelProvidersCardProps> = ({
   const [probeStates, setProbeStates] = React.useState<Record<string, ProviderProbeState>>({});
   const [deleteTarget, setDeleteTarget] = React.useState<ModelProviderSummary__Output | null>(null);
   const [deleting, setDeleting] = React.useState(false);
+  const [allowDismissWhileDeleting, setAllowDismissWhileDeleting] = React.useState(false);
   const [deleteError, setDeleteError] = React.useState<string | null>(null);
   const [legacyReadOnly, setLegacyReadOnly] = React.useState(false);
 
-  const requestGenRef = React.useRef(0);
+  // BUG 0111：严格分离节点失效代次、按 providerId 隔离的测速 token 与独立删除 token。
+  const mountedRef = React.useRef(true);
+  const nodeEpochRef = React.useRef(0);
+  const probeGenByIdRef = React.useRef<Map<string, number>>(new Map());
+  const deleteGenRef = React.useRef(0);
   const activeNodeKeyRef = React.useRef(nodeKey);
   const lastCreateSignalRef = React.useRef(openCreateSignal);
 
-  // 切节点时立即关闭编辑器（清空草稿密钥）、重置测速与删除弹窗并作废在途请求（incidents/0008）
   React.useEffect(() => {
+    if (!deleting) {
+      setAllowDismissWhileDeleting(false);
+      return;
+    }
+    const timer = setTimeout(() => setAllowDismissWhileDeleting(true), 5_000);
+    return () => clearTimeout(timer);
+  }, [deleting]);
+
+  // 切节点或卸载时立即关闭编辑器（清空草稿密钥）、重置测速与删除弹窗并作废在途请求（incidents/0008, BUG 0111）
+  React.useEffect(() => {
+    mountedRef.current = true;
     activeNodeKeyRef.current = nodeKey;
-    requestGenRef.current += 1;
+    nodeEpochRef.current += 1;
+    probeGenByIdRef.current.clear();
     setEditorState({ open: false });
     setProbeStates({});
     setDeleteTarget(null);
     setDeleting(false);
     setDeleteError(null);
     setLegacyReadOnly(false);
+    return () => {
+      mountedRef.current = false;
+      nodeEpochRef.current += 1;
+    };
   }, [nodeKey]);
 
   // 响应卡片一「添加服务商」快捷引导信号
@@ -158,9 +178,17 @@ export const ModelProvidersCard: React.FC<ModelProvidersCardProps> = ({
   }, []);
 
   const handleTestProvider = React.useCallback(async (providerId: string) => {
-    const gen = ++requestGenRef.current;
+    const epoch = nodeEpochRef.current;
+    const token = (probeGenByIdRef.current.get(providerId) ?? 0) + 1;
+    probeGenByIdRef.current.set(providerId, token);
     const expectedNode = activeNodeKeyRef.current;
+    const isStale = () =>
+      !mountedRef.current ||
+      nodeEpochRef.current !== epoch ||
+      probeGenByIdRef.current.get(providerId) !== token ||
+      activeNodeKeyRef.current !== expectedNode;
     const startedAt = Date.now();
+    let settled = false;
 
     setProbeStates((prev) => ({
       ...prev,
@@ -169,7 +197,7 @@ export const ModelProvidersCard: React.FC<ModelProvidersCardProps> = ({
 
     try {
       const res = await getVerdorClient().testProviderConnection({ providerId });
-      if (requestGenRef.current !== gen || activeNodeKeyRef.current !== expectedNode) return;
+      if (isStale()) return;
 
       const parsedLatency = Number(res.latencyMs);
       const elapsedMs =
@@ -178,6 +206,7 @@ export const ModelProvidersCard: React.FC<ModelProvidersCardProps> = ({
           : Math.max(1, Date.now() - startedAt);
 
       if (!res.ok) {
+        settled = true;
         setProbeStates((prev) => ({
           ...prev,
           [providerId]: {
@@ -189,6 +218,7 @@ export const ModelProvidersCard: React.FC<ModelProvidersCardProps> = ({
         return;
       }
 
+      settled = true;
       setProbeStates((prev) => ({
         ...prev,
         [providerId]: {
@@ -198,12 +228,14 @@ export const ModelProvidersCard: React.FC<ModelProvidersCardProps> = ({
         },
       }));
     } catch (err) {
-      if (requestGenRef.current !== gen || activeNodeKeyRef.current !== expectedNode) return;
+      if (isStale()) return;
       if (isConfigRpcUnimplemented(err)) {
+        settled = true;
         setLegacyReadOnly(true);
         setProbeStates({});
         return;
       }
+      settled = true;
       setProbeStates((prev) => ({
         ...prev,
         [providerId]: {
@@ -211,14 +243,29 @@ export const ModelProvidersCard: React.FC<ModelProvidersCardProps> = ({
           message: err instanceof Error ? err.message : String(err),
         },
       }));
+    } finally {
+      if (!settled && !isStale()) {
+        setProbeStates((prev) => {
+          if (prev[providerId]?.status !== 'testing') return prev;
+          const next = { ...prev };
+          delete next[providerId];
+          return next;
+        });
+      }
     }
   }, []);
 
   const handleConfirmDelete = React.useCallback(async () => {
     if (!deleteTarget) return;
     const target = deleteTarget;
-    const gen = ++requestGenRef.current;
+    const epoch = nodeEpochRef.current;
+    const token = ++deleteGenRef.current;
     const expectedNode = activeNodeKeyRef.current;
+    const isStale = () =>
+      !mountedRef.current ||
+      nodeEpochRef.current !== epoch ||
+      deleteGenRef.current !== token ||
+      activeNodeKeyRef.current !== expectedNode;
     setDeleting(true);
     setDeleteError(null);
 
@@ -227,7 +274,7 @@ export const ModelProvidersCard: React.FC<ModelProvidersCardProps> = ({
         providerId: target.providerId,
         deleteAuth: true,
       });
-      if (requestGenRef.current !== gen || activeNodeKeyRef.current !== expectedNode) return;
+      if (isStale()) return;
 
       setDeleteTarget(null);
       setEditorState((prev) =>
@@ -246,7 +293,7 @@ export const ModelProvidersCard: React.FC<ModelProvidersCardProps> = ({
       );
       onConfigMutated();
     } catch (err) {
-      if (requestGenRef.current !== gen || activeNodeKeyRef.current !== expectedNode) return;
+      if (isStale()) return;
       if (isConfigRpcUnimplemented(err)) {
         setDeleteTarget(null);
         setLegacyReadOnly(true);
@@ -254,7 +301,7 @@ export const ModelProvidersCard: React.FC<ModelProvidersCardProps> = ({
       }
       setDeleteError(err instanceof Error ? err.message : String(err));
     } finally {
-      if (requestGenRef.current === gen && activeNodeKeyRef.current === expectedNode) {
+      if (!isStale()) {
         setDeleting(false);
       }
     }
@@ -541,7 +588,7 @@ export const ModelProvidersCard: React.FC<ModelProvidersCardProps> = ({
       <Dialog
         open={deleteTarget !== null}
         onOpenChange={(open) => {
-          if (!open && !deleting) {
+          if (!open && (!deleting || allowDismissWhileDeleting)) {
             setDeleteTarget(null);
             setDeleteError(null);
           }
@@ -576,7 +623,9 @@ export const ModelProvidersCard: React.FC<ModelProvidersCardProps> = ({
           ) : null}
 
           <DialogFooter>
-            <DialogClose render={<Button variant="ghost" disabled={deleting} />}>取消</DialogClose>
+            <DialogClose render={<Button variant="ghost" disabled={deleting && !allowDismissWhileDeleting} />}>
+              {deleting && allowDismissWhileDeleting ? '后台删除并关闭' : '取消'}
+            </DialogClose>
             <AsyncActionButton
               variant="destructive"
               loading={deleting}
