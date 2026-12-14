@@ -1,14 +1,14 @@
 /**
- * `[Renderer]` 只读 Markdown 渲染回退态的轻量段落号轨道包装组件（`design/0055` / `plan/0056 W1C.2`）。
+ * `[Renderer]` 只读 Markdown 渲染回退态的审阅批注包装组件（`design/0055` / `plan/0056 W1C.2`）。
  *
  * @remarks
  * 当文件处于外部只读（`isExternal`）、超大截断（`truncated`）或连接旧版 Daemon（`UNIMPLEMENTED`）时，
- * 正文由既有只读 `<VerdorMarkdown profile="file-reader" />` 承接，本组件在左侧叠加顶级块段落号轨道与
- * 本地待发段落批注卡片，确保只读场景下依然可以顺手按段创建批注并发送给 AI 处理（零服务端写盘依赖）。
+ * 正文全宽交由既有只读 `<VerdorMarkdown profile="file-reader" />` 渲染（不占左侧段落号数字列），
+ * 同时保留划选正文添加审阅批注与底部待发批注卡片（零服务端写盘依赖）。
  */
 
 import * as React from 'react';
-import { MessageSquareQuote } from 'lucide-react';
+import { MessageSquarePlus, MessageSquareQuote } from 'lucide-react';
 import {
   VerdorMarkdown,
   type MarkdownDocumentMeta,
@@ -17,12 +17,8 @@ import {
 } from '@/components/markdown';
 import { StatusMicroBadge } from '@/components/ui/status-badge';
 import type { PendingReviewComment } from '@/stores/workspace.store';
-import { ParagraphGutter, type GutterRowPosition } from './ParagraphGutter';
 import { ReviewDraftPopover, type ParagraphReviewDraftTarget } from './ReviewDraftPopover';
-import {
-  matchCommentsToBlocks,
-  parseMarkdownToEditorDoc,
-} from './serializer';
+import { parseMarkdownToEditorDoc } from './serializer';
 
 export interface ReadonlyParagraphGutterProps {
   readonly content: string;
@@ -35,6 +31,14 @@ export interface ReadonlyParagraphGutterProps {
   readonly onRemoveComment: (id: string) => void;
   readonly onMetaChange?: (meta: MarkdownDocumentMeta) => void;
   readonly highlightBlock?: number | null;
+}
+
+interface ReadonlySelectionBadge {
+  readonly top: number;
+  readonly left: number;
+  readonly startBlock: number;
+  readonly endBlock: number;
+  readonly selectedText: string;
 }
 
 export function ReadonlyParagraphGutter({
@@ -50,83 +54,11 @@ export function ReadonlyParagraphGutter({
   highlightBlock = null,
 }: ReadonlyParagraphGutterProps) {
   const containerRef = React.useRef<HTMLDivElement | null>(null);
-  const [positions, setPositions] = React.useState<GutterRowPosition[]>([]);
-  const [hoveredBlock, setHoveredBlock] = React.useState<number | null>(null);
-  const [anchorBlock, setAnchorBlock] = React.useState<number | null>(null);
   const [draftTarget, setDraftTarget] = React.useState<ParagraphReviewDraftTarget | null>(null);
+  const [draftAnchorTop, setDraftAnchorTop] = React.useState<number>(8);
+  const [selectionBadge, setSelectionBadge] = React.useState<ReadonlySelectionBadge | null>(null);
 
   const parsed = React.useMemo(() => parseMarkdownToEditorDoc(content), [content]);
-  const matched = React.useMemo(
-    () => matchCommentsToBlocks(comments, parsed.topBlocks),
-    [comments, parsed.topBlocks],
-  );
-
-  const commentCountByBlock = React.useMemo(() => {
-    const map = new Map<number, number>();
-    matched.byBlockIndex.forEach((list, idx) => map.set(idx, list.length));
-    return map;
-  }, [matched.byBlockIndex]);
-
-  const measureRows = React.useCallback(() => {
-    const host = containerRef.current;
-    if (!host) return;
-    const mdRoot = host.querySelector('.verdor-markdown');
-    if (!mdRoot) return;
-    const hostRect = host.getBoundingClientRect();
-    const blockEls = Array.from(mdRoot.children).filter(
-      (el) => (el as HTMLElement).dataset.slot !== 'markdown-frontmatter',
-    ) as HTMLElement[];
-
-    const next: GutterRowPosition[] = parsed.topBlocks.map((block, idx) => {
-      const el = blockEls[idx];
-      if (!el) return { blockIndex: block.blockIndex, top: idx * 28, height: 24 };
-      const rect = el.getBoundingClientRect();
-      return {
-        blockIndex: block.blockIndex,
-        top: Math.max(0, rect.top - hostRect.top),
-        height: Math.max(24, rect.height),
-      };
-    });
-    setPositions(next);
-  }, [parsed.topBlocks]);
-
-  React.useLayoutEffect(() => {
-    const frame = window.requestAnimationFrame(measureRows);
-    const host = containerRef.current;
-    if (!host || typeof ResizeObserver === 'undefined') {
-      return () => window.cancelAnimationFrame(frame);
-    }
-    const ro = new ResizeObserver(() => measureRows());
-    ro.observe(host);
-    return () => {
-      window.cancelAnimationFrame(frame);
-      ro.disconnect();
-    };
-  }, [content, measureRows]);
-
-  const handleRequestComment = React.useCallback(
-    (blockIndex: number, shiftKey: boolean) => {
-      const startIdx = shiftKey && anchorBlock !== null ? Math.min(anchorBlock, blockIndex) : blockIndex;
-      const endIdx = shiftKey && anchorBlock !== null ? Math.max(anchorBlock, blockIndex) : blockIndex;
-      setAnchorBlock(blockIndex);
-      const startMeta = parsed.topBlocks[startIdx - 1];
-      const endMeta = parsed.topBlocks[endIdx - 1] ?? startMeta;
-      setDraftTarget({
-        startBlock: startIdx,
-        endBlock: endIdx,
-        approxStartLine: startMeta?.approxStartLine ?? 0,
-        approxEndLine: endMeta?.approxEndLine ?? startMeta?.approxEndLine ?? 0,
-        blockTextHash: endMeta?.textHash ?? '',
-      });
-    },
-    [anchorBlock, parsed.topBlocks],
-  );
-
-  const draftAnchorTop = React.useMemo(() => {
-    if (!draftTarget) return 0;
-    const pos = positions.find((p) => p.blockIndex === draftTarget.startBlock);
-    return pos ? Math.max(4, pos.top) : 8;
-  }, [draftTarget, positions]);
 
   const handleFocusComment = React.useCallback((blockIndex: number) => {
     const el = containerRef.current?.querySelector(
@@ -139,6 +71,52 @@ export function ReadonlyParagraphGutter({
     if (!highlightBlock) return;
     handleFocusComment(highlightBlock);
   }, [highlightBlock, handleFocusComment]);
+
+  const handleMouseUp = React.useCallback(() => {
+    if (typeof window === 'undefined') return;
+    const sel = window.getSelection();
+    if (!sel || sel.isCollapsed) {
+      setSelectionBadge(null);
+      return;
+    }
+    const text = sel.toString().trim();
+    const host = containerRef.current;
+    if (!text || !host || sel.rangeCount === 0) {
+      setSelectionBadge(null);
+      return;
+    }
+    const range = sel.getRangeAt(0);
+    if (!host.contains(range.commonAncestorContainer)) {
+      setSelectionBadge(null);
+      return;
+    }
+    const rect = range.getBoundingClientRect();
+    const hostRect = host.getBoundingClientRect();
+    setSelectionBadge({
+      top: Math.max(4, rect.top - hostRect.top - 34),
+      left: Math.max(8, Math.min(hostRect.width - 96, rect.left - hostRect.left)),
+      startBlock: 1,
+      endBlock: 1,
+      selectedText: text.slice(0, 240),
+    });
+  }, []);
+
+  const handleRequestSelectionComment = React.useCallback(() => {
+    if (!selectionBadge) return;
+    const startMeta = parsed.topBlocks[selectionBadge.startBlock - 1];
+    const endMeta = parsed.topBlocks[selectionBadge.endBlock - 1] ?? startMeta;
+    setDraftAnchorTop(Math.max(4, selectionBadge.top + 34));
+    setDraftTarget({
+      startBlock: selectionBadge.startBlock,
+      endBlock: selectionBadge.endBlock,
+      approxStartLine: startMeta?.approxStartLine ?? 0,
+      approxEndLine: endMeta?.approxEndLine ?? startMeta?.approxEndLine ?? 0,
+      blockTextHash: endMeta?.textHash ?? '',
+      quoteText: selectionBadge.selectedText,
+    });
+    setSelectionBadge(null);
+    window.getSelection()?.removeAllRanges();
+  }, [parsed.topBlocks, selectionBadge]);
 
   const paragraphComments = React.useMemo(
     () => comments.filter((c) => c.anchorKind === 'paragraph'),
@@ -153,7 +131,25 @@ export function ReadonlyParagraphGutter({
 
   return (
     <div data-slot="readonly-markdown-with-gutter" className="relative flex flex-col">
-      <div ref={containerRef} className="relative flex items-start">
+      <div ref={containerRef} onMouseUp={handleMouseUp} className="relative">
+        {selectionBadge ? (
+          <div
+            data-slot="markdown-selection-comment-pill"
+            style={{ top: `${selectionBadge.top}px`, left: `${selectionBadge.left}px` }}
+            className="popover-glass pointer-events-auto absolute z-[var(--z-popover)] rounded-lg border border-[var(--verdor-lapis)]/45 bg-popover px-1 py-0.5 shadow-[var(--shadow-popover)] select-none"
+          >
+            <button
+              type="button"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={handleRequestSelectionComment}
+              className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11.5px] font-medium text-[var(--verdor-lapis)] tx-fast cursor-pointer hover:bg-accent"
+            >
+              <MessageSquarePlus className="size-3.5" strokeWidth={1.75} />
+              <span>评论</span>
+            </button>
+          </div>
+        ) : null}
+
         {draftTarget ? (
           <div
             data-slot="markdown-review-floating-anchor"
@@ -172,18 +168,8 @@ export function ReadonlyParagraphGutter({
           </div>
         ) : null}
 
-        <ParagraphGutter
-          blocks={parsed.topBlocks}
-          positions={positions}
-          commentCountByBlock={commentCountByBlock}
-          hoveredBlock={hoveredBlock}
-          selectedRange={draftTarget ? { startBlock: draftTarget.startBlock, endBlock: draftTarget.endBlock } : null}
-          onHoverBlock={setHoveredBlock}
-          onRequestComment={handleRequestComment}
-          onFocusComment={handleFocusComment}
-        />
         <div
-          className="min-w-0 flex-1"
+          className="min-w-0"
           data-md-preset-hint={preset}
           data-md-scale-hint={scale}
         >
@@ -192,6 +178,8 @@ export function ReadonlyParagraphGutter({
             profile="file-reader"
             workspaceRoot={workspaceRoot}
             baseDir={baseDir}
+            presetOverride={preset}
+            scaleOverride={scale}
             onDocumentMetaChange={onMetaChange}
           />
         </div>

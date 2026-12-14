@@ -14,6 +14,7 @@ import {
   type MarkdownDocumentMeta,
   type TocHeading,
 } from '@/components/markdown';
+import { draftMarkdownSpans } from '@/features/composer/draftMarkdown';
 import {
   computeBlockTextHash,
   extractEditorFrontmatter,
@@ -59,6 +60,20 @@ export interface MarkdownBlockSlice {
   readonly textHash: string;
   /** 标题块的去重目录锚点 ID（非标题块为 `undefined`）。 */
   readonly headingId?: string;
+  /** 标题级别（`1..6`，非标题块为 `undefined`），供编辑态原位保真复用标题字号与字重。 */
+  readonly headingLevel?: 1 | 2 | 3 | 4 | 5 | 6;
+}
+
+/** 块级编辑态实时推导出的排版样式元信息（确保编辑态与阅读态字阶/块型一致，不随意缩放）。 */
+export interface EditingBlockVisualMeta {
+  readonly kind: MarkdownBlockKind;
+  readonly headingLevel?: 1 | 2 | 3 | 4 | 5 | 6;
+}
+
+/** 块级编辑态语义着色镜面片段（仅承载纯绘制样式类名，不改变字宽）。 */
+export interface HighlightedEditorToken {
+  readonly text: string;
+  readonly styles: readonly string[];
 }
 
 /** 文档完整块级结构模型。 */
@@ -292,18 +307,22 @@ export function parseMarkdownToBlocks(markdown: string): ParsedMarkdownBlockDoc 
     const textHash = computeBlockTextHash(plain);
 
     let headingId: string | undefined;
+    let headingLevel: 1 | 2 | 3 | 4 | 5 | 6 | undefined;
     if (seg.kind === 'heading') {
       const parsedHeading = parseHeadingLine(raw);
-      if (parsedHeading && parsedHeading.level <= 4 && parsedHeading.text) {
-        const base = slugifyHeading(parsedHeading.text);
-        const seen = slugCounts.get(base) ?? 0;
-        slugCounts.set(base, seen + 1);
-        headingId = seen === 0 ? base : `${base}-${seen + 1}`;
-        headings.push({
-          id: headingId,
-          level: parsedHeading.level as 1 | 2 | 3 | 4,
-          text: parsedHeading.text,
-        });
+      if (parsedHeading) {
+        headingLevel = Math.min(6, Math.max(1, parsedHeading.level)) as 1 | 2 | 3 | 4 | 5 | 6;
+        if (parsedHeading.level <= 4 && parsedHeading.text) {
+          const base = slugifyHeading(parsedHeading.text);
+          const seen = slugCounts.get(base) ?? 0;
+          slugCounts.set(base, seen + 1);
+          headingId = seen === 0 ? base : `${base}-${seen + 1}`;
+          headings.push({
+            id: headingId,
+            level: parsedHeading.level as 1 | 2 | 3 | 4,
+            text: parsedHeading.text,
+          });
+        }
       }
     }
 
@@ -317,6 +336,7 @@ export function parseMarkdownToBlocks(markdown: string): ParsedMarkdownBlockDoc 
       approxEndLine,
       textHash,
       headingId,
+      headingLevel,
     };
   });
 
@@ -426,6 +446,76 @@ export function extractDocumentMetaFromBlocks(doc: ParsedMarkdownBlockDoc): Mark
     frontmatter: toReadonlyFrontmatter(doc.frontmatter),
     headings: doc.headings,
   };
+}
+
+/**
+ * 根据正在编辑的块源码实时推导当前视觉块类别与标题级别，确保标题与各类块在编辑态保持原有大小与排版语义。
+ */
+export function detectEditingBlockVisualMeta(
+  raw: string,
+  fallbackKind: MarkdownBlockKind,
+): EditingBlockVisualMeta {
+  const normalized = raw.replace(/\r\n/g, '\n');
+  const lines = normalized.split('\n');
+  const firstLine = (lines[0] ?? '').trim();
+  if (!firstLine) {
+    return { kind: fallbackKind };
+  }
+
+  const parsedHeading = parseHeadingLine(normalized);
+  if (parsedHeading) {
+    return {
+      kind: 'heading',
+      headingLevel: Math.min(6, Math.max(1, parsedHeading.level)) as 1 | 2 | 3 | 4 | 5 | 6,
+    };
+  }
+  if (FENCE_OPEN_RE.test(lines[0] ?? '')) return { kind: 'code' };
+  if (firstLine.startsWith('$$')) return { kind: 'math' };
+  if (HR_LINE_RE.test(lines[0] ?? '') && lines.length === 1) return { kind: 'hr' };
+  if (ALERT_FIRST_RE.test(lines[0] ?? '')) return { kind: 'alert' };
+  if (/^\s*>/.test(lines[0] ?? '')) return { kind: 'blockquote' };
+  if ((lines[0] ?? '').includes('|') && lines.length >= 2 && TABLE_SEP_RE.test(lines[1] ?? '')) {
+    return { kind: 'table' };
+  }
+  if (LIST_ITEM_RE.test(lines[0] ?? '')) return { kind: 'list' };
+  return { kind: 'paragraph' };
+}
+
+/**
+ * 将编辑态原始 Markdown 源码切片为无重叠的语义着色片段（严格只做纯绘制着色，绝不改变字符宽度）。
+ */
+export function buildHighlightedEditorTokens(raw: string): HighlightedEditorToken[] {
+  if (!raw) return [];
+  const spans = draftMarkdownSpans(raw);
+  if (spans.length === 0) {
+    return [{ text: raw, styles: [] }];
+  }
+
+  const boundarySet = new Set<number>([0, raw.length]);
+  for (const span of spans) {
+    const start = Math.max(0, Math.min(span.start, raw.length));
+    const end = Math.max(start, Math.min(span.end, raw.length));
+    if (end > start) {
+      boundarySet.add(start);
+      boundarySet.add(end);
+    }
+  }
+  const boundaries = Array.from(boundarySet).sort((a, b) => a - b);
+  const tokens: HighlightedEditorToken[] = [];
+
+  for (let i = 0; i < boundaries.length - 1; i += 1) {
+    const start = boundaries[i]!;
+    const end = boundaries[i + 1]!;
+    if (end <= start) continue;
+    const styles: string[] = [];
+    for (const span of spans) {
+      if (span.start <= start && span.end >= end && !styles.includes(span.style)) {
+        styles.push(span.style);
+      }
+    }
+    tokens.push({ text: raw.slice(start, end), styles });
+  }
+  return tokens;
 }
 
 function parseHeadingLine(raw: string): { level: number; text: string } | null {

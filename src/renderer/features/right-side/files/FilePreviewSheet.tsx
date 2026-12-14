@@ -854,11 +854,11 @@ export function FilePreviewSheet({
                       onRevealHandled={(nonce) =>
                         useWorkspaceStore.getState().clearRevealMarkdownBlockRequest(nonce)
                       }
-                      className="p-5 pl-2"
+                      className="p-5"
                     />
                   </React.Suspense>
                 ) : (
-                  <div className="p-5 pl-2">
+                  <div className="p-5">
                     <ReadonlyParagraphGutter
                       key={docKey}
                       content={preview.textContent}

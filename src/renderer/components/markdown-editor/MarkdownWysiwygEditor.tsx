@@ -31,6 +31,8 @@ import type { PendingReviewComment, RevealMarkdownBlockRequest } from '@/stores/
 import {
   BLOCK_KIND_LABELS,
   assembleMarkdownFromBlocks,
+  buildHighlightedEditorTokens,
+  detectEditingBlockVisualMeta,
   extractDocumentMetaFromBlocks,
   insertBlockAfterInDoc,
   parseMarkdownToBlocks,
@@ -38,7 +40,6 @@ import {
   type MarkdownBlockSlice,
 } from './blockModel';
 import { FrontmatterEditorCard } from './nodes/FrontmatterEditorCard';
-import { ParagraphGutter, type GutterRowPosition } from './ParagraphGutter';
 import { ReviewDraftPopover, type ParagraphReviewDraftTarget } from './ReviewDraftPopover';
 import { matchCommentsToBlocks, type ParsedEditorFrontmatter } from './serializer';
 
@@ -92,6 +93,7 @@ const INTERACTIVE_CLICK_SELECTOR = [
   '[data-slot="markdown-table-mode-toggle"]',
   '[data-slot="markdown-block-toolbar"]',
   '[data-slot="markdown-block-comment-pill"]',
+  '[data-slot="markdown-block-add-comment"]',
   '[data-slot="markdown-block-comments-popover"]',
   '[data-slot="markdown-review-floating-anchor"]',
 ].join(', ');
@@ -100,12 +102,6 @@ function computeBaseDir(filePath: string): string {
   const normalized = filePath.replace(/\\/g, '/');
   const idx = normalized.lastIndexOf('/');
   return idx <= 0 ? '' : normalized.slice(0, idx);
-}
-
-function resizeTextarea(el: HTMLTextAreaElement | null) {
-  if (!el) return;
-  el.style.height = 'auto';
-  el.style.height = `${Math.max(40, el.scrollHeight)}px`;
 }
 
 export function MarkdownWysiwygEditor({
@@ -127,7 +123,6 @@ export function MarkdownWysiwygEditor({
   const blockDoc = React.useMemo(() => parseMarkdownToBlocks(value), [value]);
   const baseDir = React.useMemo(() => computeBaseDir(filePath), [filePath]);
 
-  const [gutterPositions, setGutterPositions] = React.useState<GutterRowPosition[]>([]);
   const [hoveredBlock, setHoveredBlock] = React.useState<number | null>(null);
   const [anchorBlock, setAnchorBlock] = React.useState<number | null>(null);
   const [editingBlockIndex, setEditingBlockIndex] = React.useState<number | null>(null);
@@ -195,50 +190,10 @@ export function MarkdownWysiwygEditor({
     }
   }, [matchedComments.byBlockIndex, openCommentsBlock]);
 
-  // 测量左侧段落号轨道与各顶级内容块的垂直基线对齐
-  const measureGutterRows = React.useCallback(() => {
-    const stage = stageRef.current;
-    if (!stage) return;
-    const stageRect = stage.getBoundingClientRect();
-    const blocks = blockDocRef.current.blocks;
-    const next: GutterRowPosition[] = blocks.map((block, idx) => {
-      const el = stage.querySelector<HTMLElement>(
-        `[data-slot="markdown-block-item"][data-block-index="${block.blockIndex}"]`,
-      );
-      if (!el) {
-        return { blockIndex: block.blockIndex, top: idx * 28, height: 24 };
-      }
-      const rect = el.getBoundingClientRect();
-      return {
-        blockIndex: block.blockIndex,
-        top: Math.max(0, rect.top - stageRect.top),
-        height: Math.max(24, rect.height),
-      };
-    });
-    setGutterPositions(next);
-  }, []);
-
-  React.useLayoutEffect(() => {
-    const frame = window.requestAnimationFrame(measureGutterRows);
-    const stage = stageRef.current;
-    if (!stage || typeof ResizeObserver === 'undefined') {
-      return () => window.cancelAnimationFrame(frame);
-    }
-    const ro = new ResizeObserver(() => measureGutterRows());
-    ro.observe(stage);
-    return () => {
-      window.cancelAnimationFrame(frame);
-      ro.disconnect();
-    };
-  }, [blockDoc.blocks, editingBlockIndex, measureGutterRows]);
-
-  // 聚焦编辑框并自适应高度
+  // 聚焦编辑框（高度由双层同尺 Grid 镜面自动同步撑开，零高度闪烁）
   React.useLayoutEffect(() => {
     if (editingBlockIndex === null) return;
-    const el = textareaRef.current;
-    if (!el) return;
-    resizeTextarea(el);
-    el.focus();
+    textareaRef.current?.focus();
   }, [editingBlockIndex]);
 
   // 响应审阅坞/跨面板跳转定位至指定段落并短暂高亮（如有批注则同时弹出浮层查看）
@@ -409,7 +364,7 @@ export function MarkdownWysiwygEditor({
     const stageRect = stage.getBoundingClientRect();
     setSelectionBadge({
       top: Math.max(4, rect.top - stageRect.top - 34),
-      left: Math.max(48, Math.min(stageRect.width - 96, rect.left - stageRect.left)),
+      left: Math.max(8, Math.min(stageRect.width - 96, rect.left - stageRect.left)),
       startBlock: Math.min(startBlock, endBlock),
       endBlock: Math.max(startBlock, endBlock),
       selectedText: text.slice(0, 240),
@@ -433,38 +388,45 @@ export function MarkdownWysiwygEditor({
     window.getSelection()?.removeAllRanges();
   }, [selectionBadge]);
 
-  const resolveBlockAnchorTop = React.useCallback(
-    (blockIndex: number): number => {
-      const pos = gutterPositions.find((p) => p.blockIndex === blockIndex);
-      return pos ? Math.max(4, pos.top) : 8;
-    },
-    [gutterPositions],
-  );
+  const resolveBlockAnchorTop = React.useCallback((blockIndex: number): number => {
+    const stage = stageRef.current;
+    if (!stage) return 8;
+    const blockEl = stage.querySelector<HTMLElement>(
+      `[data-slot="markdown-block-item"][data-block-index="${blockIndex}"]`,
+    );
+    if (!blockEl) return 8;
+    const stageRect = stage.getBoundingClientRect();
+    const blockRect = blockEl.getBoundingClientRect();
+    return Math.max(4, blockRect.top - stageRect.top);
+  }, []);
 
   const openBlockComments =
     openCommentsBlock !== null ? matchedComments.byBlockIndex.get(openCommentsBlock) ?? [] : [];
+
+  const highlightedEditTokens = React.useMemo(
+    () => (editingBlockIndex !== null ? buildHighlightedEditorTokens(editingRaw) : []),
+    [editingBlockIndex, editingRaw],
+  );
 
   return (
     <div
       data-slot="markdown-wysiwyg-editor"
       className={cn('verdor-markdown-editor relative flex flex-col', className)}
     >
-      {/* 顶部 YAML Frontmatter 独立卡片（不计入正文顶级块序号 1, 2, 3…） */}
+      {/* 顶部 YAML Frontmatter 独立卡片（全宽对齐正文画布，无左侧数字轨道缩进） */}
       {blockDoc.frontmatter ? (
-        <div className="pl-[44px]">
-          <FrontmatterEditorCard
-            frontmatter={blockDoc.frontmatter}
-            onChange={handleFrontmatterChange}
-          />
-        </div>
+        <FrontmatterEditorCard
+          frontmatter={blockDoc.frontmatter}
+          onChange={handleFrontmatterChange}
+        />
       ) : null}
 
-      {/* 主编辑舞台：左侧段落号轨道 + 右侧 Gutenberg/Typora 块画布 + 锚定浮层 */}
+      {/* 主编辑舞台：全宽 Gutenberg/Typora 块画布 + 锚定浮层（遵循 .verdor-markdown 原始渲染 CSS） */}
       <div
         ref={stageRef}
         onMouseUp={handleStageMouseUp}
         onMouseLeave={() => setHoveredBlock(null)}
-        className="relative flex items-start"
+        className="relative"
       >
         {/* 划选文本浮层评论触发胶囊（独立浮层，零挤压正文流） */}
         {selectionBadge ? (
@@ -583,24 +545,10 @@ export function MarkdownWysiwygEditor({
           </div>
         ) : null}
 
-        <ParagraphGutter
-          blocks={blockDoc.topBlocks}
-          positions={gutterPositions}
-          commentCountByBlock={commentCountByBlock}
-          hoveredBlock={hoveredBlock}
-          selectedRange={
-            draftTarget
-              ? { startBlock: draftTarget.startBlock, endBlock: draftTarget.endBlock }
-              : null
-          }
-          onHoverBlock={setHoveredBlock}
-          onRequestComment={handleRequestGutterComment}
-          onFocusComment={handleFocusBlockComment}
-        />
-
         <div
           data-slot="markdown-block-canvas"
-          className="min-w-0 flex-1 space-y-1.5"
+          className="verdor-markdown min-w-0"
+          data-md-profile="file-reader"
           data-md-preset={preset}
           data-md-scale={scale}
         >
@@ -625,6 +573,9 @@ export function MarkdownWysiwygEditor({
               const isHovered = hoveredBlock === block.blockIndex;
               const isHighlighted = highlightedBlock === block.blockIndex;
               const blockCommentCount = commentCountByBlock.get(block.blockIndex) ?? 0;
+              const liveVisual = isEditing
+                ? detectEditingBlockVisualMeta(editingRaw, block.kind)
+                : { kind: block.kind, headingLevel: block.headingLevel };
               // 仅重名标题（带 -2/-3 后缀）把去重 id 挂在块外层，避免与内部 h1~h4 默认 id 冲突
               const duplicateHeadingId =
                 block.headingId && /-\d+$/.test(block.headingId) ? block.headingId : undefined;
@@ -635,7 +586,8 @@ export function MarkdownWysiwygEditor({
                   id={duplicateHeadingId}
                   data-slot="markdown-block-item"
                   data-block-index={block.blockIndex}
-                  data-block-kind={block.kind}
+                  data-block-kind={liveVisual.kind}
+                  data-heading-level={liveVisual.headingLevel ? String(liveVisual.headingLevel) : undefined}
                   data-editing={isEditing ? 'true' : 'false'}
                   onMouseEnter={() => setHoveredBlock(block.blockIndex)}
                   onClick={(event) => {
@@ -647,12 +599,12 @@ export function MarkdownWysiwygEditor({
                     enterBlockEdit(block);
                   }}
                   className={cn(
-                    'verdor-md-block-shell group relative rounded-lg px-2 py-0.5 transition-colors duration-150 ease-out',
+                    'verdor-md-block-shell group relative rounded-lg transition-colors duration-150 ease-out',
                     isHighlighted && 'verdor-md-block-highlight',
                     isEditing
-                      ? 'bg-card/85 ring-1 ring-primary/45'
+                      ? 'bg-card/75 ring-1 ring-primary/35'
                       : isHovered
-                        ? 'bg-muted/35'
+                        ? 'bg-muted/30'
                         : 'bg-transparent',
                   )}
                 >
@@ -668,13 +620,10 @@ export function MarkdownWysiwygEditor({
                       {/* Gutenberg 风格块级锚定悬浮工具栏（零挤压正文） */}
                       <div
                         data-slot="markdown-block-toolbar"
-                        className="popover-glass absolute -top-9 right-0 z-[var(--z-popover)] flex items-center gap-1 rounded-lg border border-border bg-popover px-1.5 py-1 text-[11px] text-foreground shadow-[var(--shadow-popover)] select-none"
+                        className="popover-glass absolute -top-9 right-0 z-[var(--z-popover)] flex items-center gap-1 rounded-lg border border-border bg-popover px-1.5 py-1 font-sans text-[11px] font-normal leading-normal tracking-normal text-foreground shadow-[var(--shadow-popover)] select-none"
                       >
                         <span className="rounded bg-muted px-1.5 py-0.5 font-medium text-muted-foreground">
-                          {BLOCK_KIND_LABELS[block.kind]}
-                        </span>
-                        <span className="font-mono text-[10.5px] text-muted-foreground tabular">
-                          §{block.blockIndex}
+                          {BLOCK_KIND_LABELS[liveVisual.kind]}
                         </span>
                         <span className="mx-0.5 h-3 w-px bg-border" aria-hidden="true" />
                         <button
@@ -709,61 +658,88 @@ export function MarkdownWysiwygEditor({
                         </button>
                       </div>
 
-                      <textarea
-                        ref={textareaRef}
-                        data-slot="markdown-block-source-editor"
-                        aria-label={`编辑第 ${block.blockIndex} 段（${BLOCK_KIND_LABELS[block.kind]}）`}
-                        value={editingRaw}
-                        spellCheck={false}
-                        rows={Math.max(1, editingRaw.split('\n').length)}
-                        onChange={(e) => {
-                          setEditingRaw(e.target.value);
-                          resizeTextarea(e.currentTarget);
-                        }}
-                        onKeyDown={(e) => {
-                          if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
-                            e.preventDefault();
-                            commitEditingBlock(false);
-                            onSaveRef.current();
-                            return;
-                          }
-                          if (e.key === 'Escape') {
-                            e.preventDefault();
-                            commitEditingBlock(true);
-                            return;
-                          }
-                          if (
-                            e.key === 'ArrowUp' &&
-                            !e.shiftKey &&
-                            !e.altKey &&
-                            !e.metaKey &&
-                            !e.ctrlKey &&
-                            e.currentTarget.selectionStart === 0 &&
-                            e.currentTarget.selectionEnd === 0 &&
-                            block.blockIndex > 1
-                          ) {
-                            e.preventDefault();
-                            const prevBlock = blockDocRef.current.blocks[block.blockIndex - 2];
-                            if (prevBlock) enterBlockEdit(prevBlock);
-                            return;
-                          }
-                          if (
-                            e.key === 'ArrowDown' &&
-                            !e.shiftKey &&
-                            !e.altKey &&
-                            !e.metaKey &&
-                            !e.ctrlKey &&
-                            e.currentTarget.selectionStart === e.currentTarget.value.length &&
-                            e.currentTarget.selectionEnd === e.currentTarget.value.length &&
-                            block.blockIndex < blockDocRef.current.blocks.length
-                          ) {
-                            e.preventDefault();
-                            const nextBlock = blockDocRef.current.blocks[block.blockIndex];
-                            if (nextBlock) enterBlockEdit(nextBlock);
-                          }
-                        }}
-                        className="w-full resize-none bg-transparent py-1.5 font-mono text-[length:var(--code-font-size)] leading-[var(--code-line-height)] text-foreground outline-none select-text"
-                      />
+                      {/* 双层同尺编辑面：完整继承渲染器 CSS 标题/正文尺度与语义着色，零缩放与零光标偏移 */}
+                      <div
+                        data-slot="markdown-block-edit-surface"
+                        data-edit-kind={liveVisual.kind}
+                        data-heading-level={liveVisual.headingLevel ? String(liveVisual.headingLevel) : undefined}
+                        className="verdor-md-edit-surface"
+                      >
+                        <div
+                          aria-hidden="true"
+                          data-slot="markdown-block-edit-backdrop"
+                          className="verdor-md-edit-layer verdor-md-edit-backdrop"
+                        >
+                          {highlightedEditTokens.map((tok, tokenIdx) =>
+                            tok.styles.length > 0 ? (
+                              <span
+                                key={tokenIdx}
+                                className={tok.styles.map((s) => `verdor-md-edit-tok-${s}`).join(' ')}
+                              >
+                                {tok.text}
+                              </span>
+                            ) : (
+                              <React.Fragment key={tokenIdx}>{tok.text}</React.Fragment>
+                            ),
+                          )}
+                          {'\u200B'}
+                        </div>
+
+                        <textarea
+                          ref={textareaRef}
+                          data-slot="markdown-block-source-editor"
+                          aria-label={`编辑第 ${block.blockIndex} 段（${BLOCK_KIND_LABELS[liveVisual.kind]}）`}
+                          value={editingRaw}
+                          spellCheck={false}
+                          rows={1}
+                          onChange={(e) => {
+                            setEditingRaw(e.target.value);
+                          }}
+                          onKeyDown={(e) => {
+                            if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
+                              e.preventDefault();
+                              commitEditingBlock(false);
+                              onSaveRef.current();
+                              return;
+                            }
+                            if (e.key === 'Escape') {
+                              e.preventDefault();
+                              commitEditingBlock(true);
+                              return;
+                            }
+                            if (
+                              e.key === 'ArrowUp' &&
+                              !e.shiftKey &&
+                              !e.altKey &&
+                              !e.metaKey &&
+                              !e.ctrlKey &&
+                              e.currentTarget.selectionStart === 0 &&
+                              e.currentTarget.selectionEnd === 0 &&
+                              block.blockIndex > 1
+                            ) {
+                              e.preventDefault();
+                              const prevBlock = blockDocRef.current.blocks[block.blockIndex - 2];
+                              if (prevBlock) enterBlockEdit(prevBlock);
+                              return;
+                            }
+                            if (
+                              e.key === 'ArrowDown' &&
+                              !e.shiftKey &&
+                              !e.altKey &&
+                              !e.metaKey &&
+                              !e.ctrlKey &&
+                              e.currentTarget.selectionStart === e.currentTarget.value.length &&
+                              e.currentTarget.selectionEnd === e.currentTarget.value.length &&
+                              block.blockIndex < blockDocRef.current.blocks.length
+                            ) {
+                              e.preventDefault();
+                              const nextBlock = blockDocRef.current.blocks[block.blockIndex];
+                              if (nextBlock) enterBlockEdit(nextBlock);
+                            }
+                          }}
+                          className="verdor-md-edit-layer verdor-md-edit-input"
+                        />
+                      </div>
                     </div>
                   ) : (
                     <div className="relative">
@@ -784,6 +760,23 @@ export function MarkdownWysiwygEditor({
                             <span className="tabular">{blockCommentCount}</span>
                           </button>
                         ) : null}
+
+                        <button
+                          type="button"
+                          data-slot="markdown-block-add-comment"
+                          aria-label={`为第 ${block.blockIndex} 段添加评论`}
+                          title="为此段添加评论（Shift + 点击可连续选段）"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleRequestGutterComment(block.blockIndex, e.shiftKey);
+                          }}
+                          className={cn(
+                            'pointer-events-auto inline-flex size-5 items-center justify-center rounded-md border border-border/80 bg-popover/95 text-[var(--verdor-lapis)] shadow-[var(--shadow-subtle)] transition-opacity duration-120 ease-out cursor-pointer hover:bg-accent',
+                            isHovered ? 'opacity-100' : 'opacity-0 pointer-events-none',
+                          )}
+                        >
+                          <MessageSquarePlus className="size-3" strokeWidth={1.75} />
+                        </button>
 
                         <button
                           type="button"

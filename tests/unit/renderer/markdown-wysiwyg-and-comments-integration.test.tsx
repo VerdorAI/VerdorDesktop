@@ -27,6 +27,8 @@ import {
   ReadonlyParagraphGutter,
   ReviewDraftPopover,
   assembleMarkdownFromBlocks,
+  buildHighlightedEditorTokens,
+  detectEditingBlockVisualMeta,
   extractDocumentMetaFromBlocks,
   insertBlockAfterInDoc,
   parseMarkdownToBlocks,
@@ -285,7 +287,7 @@ describe('Markdown WYSIWYG editing, conflict diff, readonly gutter & cross-pane 
     expect(jumpedToGit).toBe(true);
   });
 
-  it('T19 & T23: 外部只读与旧版 Daemon 降级渲染 ReadonlyParagraphGutter，隐藏保存按钮且保留段落轨道与批注', () => {
+  it('T19 & T23: 外部只读与旧版 Daemon 降级渲染 ReadonlyParagraphGutter，隐藏保存按钮与左侧数字轨道且保留批注', () => {
     const extPath = '/tmp/external-notes.md';
     seedPreview(EXTERNAL_WORKSPACE_ROOT, extPath, SAMPLE_MD);
     const parsed = parseMarkdownToEditorDoc(SAMPLE_MD);
@@ -303,7 +305,7 @@ describe('Markdown WYSIWYG editing, conflict diff, readonly gutter & cross-pane 
       />,
     );
     expect(extHtml).toContain('外部 · 只读');
-    expect(extHtml).toContain('markdown-paragraph-gutter');
+    expect(extHtml).not.toContain('markdown-paragraph-gutter');
     expect(extHtml).not.toContain('markdown-editor-save-btn');
     expect(extHtml).not.toContain('source-editor-save-btn');
 
@@ -477,16 +479,34 @@ describe('Markdown WYSIWYG editing, conflict diff, readonly gutter & cross-pane 
       />,
     );
 
-    // 复用 VerdorMarkdown：保留自适应表格视图、工作区链接渲染、块级结构与评论悬浮胶囊
+    // 复用 VerdorMarkdown：保留自适应表格视图、工作区链接渲染、块级结构与评论悬浮胶囊，且不再展示左侧段落号数字列
     expect(html).toContain('data-slot="markdown-block-canvas"');
+    expect(html).toContain('data-md-profile="file-reader"');
     expect(html).toContain('data-slot="markdown-block-item"');
+    expect(html).toContain('data-block-kind="heading"');
+    expect(html).toContain('data-heading-level="1"');
     expect(html).toContain('data-block-kind="table"');
     expect(html).toContain('verdor-markdown');
     expect(html).toContain('data-slot="markdown-block-comment-pill"');
+    expect(html).toContain('data-slot="markdown-block-add-comment"');
+    expect(html).not.toContain('markdown-paragraph-gutter');
     // 彻底移除旧 TipTap / ProseMirror 渲染失真与 sticky 挤压流
     expect(html).not.toContain('ProseMirror');
     expect(html).not.toContain('sticky top-2');
     // 挂载阶段绝不触发任何 onChange
     expect(onChangeSpy).not.toHaveBeenCalled();
+
+    // 验证编辑态同尺元信息与语义着色切片保持原文无损
+    expect(detectEditingBlockVisualMeta('## 二级标题', 'paragraph')).toEqual({
+      kind: 'heading',
+      headingLevel: 2,
+    });
+    expect(detectEditingBlockVisualMeta('> 引用一段文字', 'paragraph')).toEqual({
+      kind: 'blockquote',
+    });
+    const tokens = buildHighlightedEditorTokens('## 标题 **加粗** `code`');
+    expect(tokens.map((t) => t.text).join('')).toBe('## 标题 **加粗** `code`');
+    expect(tokens.some((t) => t.styles.includes('marker') && t.text === '##')).toBe(true);
+    expect(tokens.some((t) => t.styles.includes('code') && t.text === '`code`')).toBe(true);
   });
 });
