@@ -157,7 +157,7 @@ if (hasSingleInstanceLock) {
   deepLinkController.handleArgv(process.argv);
 
   // 7. app.whenReady() 装配主进程服务
-  void app.whenReady().then(() => {
+  void app.whenReady().then(async () => {
     // 非打包开发运行态下为 macOS Dock 注入带 Apple 安全边距的原生风格图标
     if (process.platform === 'darwin' && !app.isPackaged && app.dock) {
       const dockIconPath =
@@ -181,12 +181,14 @@ if (hasSingleInstanceLock) {
       hubOpenExternalUrl: (url) => shell.openExternal(url),
     });
     const updaterService = new DesktopUpdaterService(connectionManager);
-    // 阶段 A（启动前，仅打包态生效）：清扫陈旧更新残留并在缺失/损坏时从随包 verdor.gz 零网提取基线服务
-    void updaterService.runBundledDaemonPreStartSync().catch((err) => {
+    // 阶段 A（启动前，仅打包态生效）：清扫陈旧更新残留并在缺失/损坏时从随包 verdor.gz 零网提取基线服务（await 防首连竞态）
+    try {
+      await updaterService.runBundledDaemonPreStartSync();
+    } catch (err) {
       logMainError('updater', 'Pre-start bundled daemon sync failed', {
         error: err instanceof Error ? err.message : String(err),
       });
-    });
+    }
     const browserSurfaces = new BrowserSurfaceManager(
       () => windowManager?.getMainWindow() ?? null,
       (state) => broadcastToWindows(IPC_EVENTS.browserNavigationState, state),
