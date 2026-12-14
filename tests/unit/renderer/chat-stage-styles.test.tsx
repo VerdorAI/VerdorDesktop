@@ -293,7 +293,8 @@ describe('0019 Chat Stage Styles, LiveActivitySvg & Magnetic Rail Provider Popov
     expect(styleCHtml).toContain('按需');
     expect(styleCHtml).toContain('自动编辑');
     expect(styleCHtml).toContain('仅规划');
-    expect(styleCHtml).toContain('YOLO');
+    expect(styleCHtml).toContain('完全权限');
+    expect(styleCHtml).not.toContain('YOLO');
   });
 
   it('exposes chatStageStyle segmented control in AppearanceSection and updates store state', () => {

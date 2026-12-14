@@ -1467,7 +1467,8 @@ describe('Composer V2 (design/0019 · Wave 1C)', () => {
       expect(permTriggerHtml).toContain('data-slot="composer-permission-trigger"');
       expect(permTriggerHtml).toContain('data-permission-mode="yolo"');
       expect(permTriggerHtml).toContain('data-permission-tone="yolo"');
-      expect(permTriggerHtml).toContain('全自动 (YOLO)');
+      expect(permTriggerHtml).toContain('完全权限');
+      expect(permTriggerHtml).not.toContain('(YOLO)');
 
       const providerEntry: NamedProviderEntry = {
         providerId: 'claude-code',

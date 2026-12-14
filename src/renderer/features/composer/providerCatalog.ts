@@ -1000,6 +1000,8 @@ export function isYoloPermissionModeValue(value?: string | null): boolean {
   return (
     normalized === 'yolo' ||
     normalized === 'bypass' ||
+    normalized === 'bypass-permissions' ||
+    normalized === 'bypass_permissions' ||
     normalized === 'bypasspermissions' ||
     normalized === 'dangerously-skip-permissions' ||
     normalized === 'dangerously_skip_permissions' ||
@@ -1034,7 +1036,7 @@ export function applyPartialConfigOptionChange(
         currentValue: nextStr,
         choices: [
           ...opt.choices,
-          { value: nextStr, label: '全自动 (YOLO)', meta: '跳过常规工具确认' },
+          { value: nextStr, label: '完全权限', meta: '跳过常规工具确认' },
         ],
       };
     }
@@ -1051,7 +1053,7 @@ export function applyPartialConfigOptionChange(
         currentValue: nextValue,
         choices: [
           { value: 'default', label: '按需确认' },
-          { value: 'yolo', label: '全自动 (YOLO)', meta: '跳过常规工具确认' },
+          { value: 'yolo', label: '完全权限', meta: '跳过常规工具确认' },
         ],
       },
     ];
@@ -1282,7 +1284,7 @@ export function describePermissionMode(value?: string, label?: string): string |
 }
 
 /**
- * 从当前配置项中提取执行权限选项，始终确保包含「全自动 (YOLO)」可选项；
+ * 从当前配置项中提取执行权限选项，始终确保包含「完全权限」可选项；
  * 当底层尚未下发 `mode` 项时提供标准默认二元切换项。
  */
 export function resolvePermissionModeOption(
@@ -1294,22 +1296,13 @@ export function resolvePermissionModeOption(
     ) ?? null;
   if (existing) {
     const choices = existing.choices ?? [];
-    const hasYoloChoice = choices.some((c) => {
-      const v = c.value.trim().toLowerCase();
-      return (
-        v === 'yolo' ||
-        v === 'bypass' ||
-        v === 'bypasspermissions' ||
-        v === 'dangerously-skip-permissions' ||
-        v === 'full'
-      );
-    });
+    const hasYoloChoice = choices.some((c) => isYoloPermissionModeValue(c.value));
     if (hasYoloChoice) return existing;
     return {
       ...existing,
       choices: [
         ...choices,
-        { value: 'yolo', label: '全自动 (YOLO)', meta: '跳过常规工具确认' },
+        { value: 'yolo', label: '完全权限', meta: '跳过常规工具确认' },
       ],
     };
   }
@@ -1321,7 +1314,7 @@ export function resolvePermissionModeOption(
     currentValue: 'default',
     choices: [
       { value: 'default', label: '按需确认' },
-      { value: 'yolo', label: '全自动 (YOLO)', meta: '跳过常规工具确认' },
+      { value: 'yolo', label: '完全权限', meta: '跳过常规工具确认' },
     ],
   };
 }

@@ -1459,19 +1459,40 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
     const isUserMessageCommand = Boolean(
       req.submitTurn || req.deliverTurn || req.steer || req.followUp,
     );
-    set((prev) => {
-      const nextCount = (prev.inFlightCommandsBySession[sessionId] ?? 0) + 1;
-      const nextInFlight = { ...prev.inFlightCommandsBySession, [sessionId]: nextCount };
-      return {
-        inFlightCommandsBySession: nextInFlight,
-        sendingCommand: Boolean(prev.activeSessionId && (nextInFlight[prev.activeSessionId] ?? 0) > 0),
-        ...(isUserMessageCommand && prev.activeSessionId === sessionId
-          ? { userSendScrollNonce: prev.userSendScrollNonce + 1 }
-          : {}),
-        ...(pending && { firstMessageBySession: { ...prev.firstMessageBySession, [sessionId]: pending } }),
-      };
-    });
-    const releaseInFlight = (prev: SessionStoreState): Pick<SessionStoreState, 'inFlightCommandsBySession' | 'sendingCommand'> => {
+    // setConfigOption 属于异步后台配置变更（权限切换可能触发引擎重启），不得锁死发送按钮与输入框。
+    const tracksSendingState = !req.setConfigOption;
+    if (tracksSendingState || pending) {
+      set((prev) => {
+        const nextCount = tracksSendingState
+          ? (prev.inFlightCommandsBySession[sessionId] ?? 0) + 1
+          : (prev.inFlightCommandsBySession[sessionId] ?? 0);
+        const nextInFlight = tracksSendingState
+          ? { ...prev.inFlightCommandsBySession, [sessionId]: nextCount }
+          : prev.inFlightCommandsBySession;
+        return {
+          ...(tracksSendingState
+            ? {
+                inFlightCommandsBySession: nextInFlight,
+                sendingCommand: Boolean(
+                  prev.activeSessionId && (nextInFlight[prev.activeSessionId] ?? 0) > 0,
+                ),
+              }
+            : {}),
+          ...(isUserMessageCommand && prev.activeSessionId === sessionId
+            ? { userSendScrollNonce: prev.userSendScrollNonce + 1 }
+            : {}),
+          ...(pending && {
+            firstMessageBySession: { ...prev.firstMessageBySession, [sessionId]: pending },
+          }),
+        };
+      });
+    }
+    const releaseInFlight = (
+      prev: SessionStoreState,
+    ): Partial<Pick<SessionStoreState, 'inFlightCommandsBySession' | 'sendingCommand'>> => {
+      if (!tracksSendingState) {
+        return {};
+      }
       const curCount = prev.inFlightCommandsBySession[sessionId] ?? 0;
       let nextInFlight = prev.inFlightCommandsBySession;
       if (curCount > 1) {
@@ -1498,22 +1519,26 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
       if (pending && response.status === 'COMMAND_ACK_STATUS_REJECTED') {
         throw new Error(response.message || '消息发送失败');
       }
-      set((prev) => releaseInFlight(prev));
+      if (tracksSendingState) {
+        set((prev) => releaseInFlight(prev));
+      }
       return response;
     } catch (err) {
-      set((prev) => {
-        const flightPatch = releaseInFlight(prev);
-        if (!pending || prev.firstMessageBySession[sessionId] !== pending) {
-          return flightPatch;
-        }
-        return {
-          ...flightPatch,
-          firstMessageBySession: {
-            ...prev.firstMessageBySession,
-            [sessionId]: { ...pending, failed: true },
-          },
-        };
-      });
+      if (tracksSendingState || pending) {
+        set((prev) => {
+          const flightPatch = releaseInFlight(prev);
+          if (!pending || prev.firstMessageBySession[sessionId] !== pending) {
+            return flightPatch;
+          }
+          return {
+            ...flightPatch,
+            firstMessageBySession: {
+              ...prev.firstMessageBySession,
+              [sessionId]: { ...pending, failed: true },
+            },
+          };
+        });
+      }
       throw err;
     }
   },

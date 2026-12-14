@@ -308,6 +308,11 @@ const DraftComposer = React.memo(function DraftComposer({
   const viewConfigOptions = useSessionStore(
     (s) => s.view?.configOptions ?? EMPTY_PROTO_CONFIG_OPTIONS,
   );
+  const isHarnessModeReopening = useSessionStore(
+    (s) =>
+      s.view?.runtimeState?.harnessState === 'HARNESS_RUNTIME_STATE_REOPENING' ||
+      Boolean(s.view?.runtimeState?.modeSwitchPending),
+  );
   const turnStatus = useSessionStore((s) => s.view.turnStatus);
   const activeTurnStatus = useSessionStore((s) => s.activeTurn?.status ?? null);
   // BUG 0110：按当前会话 ID 读取在途命令态，其他会话发送不阻塞当前输入框。
@@ -458,6 +463,7 @@ const DraftComposer = React.memo(function DraftComposer({
     readonly sessionId: string;
     readonly options: readonly SessionConfigOption[];
   } | null>(null);
+  const configPatchGenRef = React.useRef(0);
   // H04：记录用户在当前活跃会话中显式切换过的模型覆盖；切换会话时清空，绝不用节点默认覆盖已有会话。
   const [modelSwitch, setModelSwitch] = React.useState<{
     sessionId: string;
@@ -1106,19 +1112,23 @@ const DraftComposer = React.memo(function DraftComposer({
         effectiveSessionId &&
         !onConfigOptionChange
       ) {
-        const base =
-          optimisticChatConfig?.sessionId === effectiveSessionId
-            ? optimisticChatConfig.options
-            : activeProvider.usesCoreModelCatalog || activeProvider.harnessKind === 'HARNESS_KIND_PI'
-              ? baseActiveConfigOptions
-              : sessionConfigOptions.length > 0
-                ? sessionConfigOptions
-                : activeConfigOptions;
-        const nextOptions = applyPartialConfigOptionChange(base, patch.optionId, patch.value);
-        setOptimisticChatConfig({ sessionId: effectiveSessionId, options: nextOptions });
+        const targetSessionId = effectiveSessionId;
+        const patchGen = ++configPatchGenRef.current;
+        const fallbackBase =
+          activeProvider.usesCoreModelCatalog || activeProvider.harnessKind === 'HARNESS_KIND_PI'
+            ? baseActiveConfigOptions
+            : sessionConfigOptions.length > 0
+              ? sessionConfigOptions
+              : activeConfigOptions;
+        let nextOptions = applyPartialConfigOptionChange(fallbackBase, patch.optionId, patch.value);
+        setOptimisticChatConfig((prev) => {
+          const base = prev?.sessionId === targetSessionId ? prev.options : fallbackBase;
+          nextOptions = applyPartialConfigOptionChange(base, patch.optionId, patch.value);
+          return { sessionId: targetSessionId, options: nextOptions };
+        });
         try {
           const ack = await sendCommand({
-            sessionId: effectiveSessionId,
+            sessionId: targetSessionId,
             setConfigOption: {
               optionId: patch.optionId,
               isBool: typeof patch.value === 'boolean',
@@ -1129,10 +1139,24 @@ const DraftComposer = React.memo(function DraftComposer({
           if (ack?.status === 'COMMAND_ACK_STATUS_REJECTED') {
             throw new Error(ack.message || '切换会话配置失败');
           }
-          rememberModelSelection(patch, currentConfigNodeKey);
-          saveCachedProviderConfigOptions(patch.providerId, nextOptions);
+          if (
+            mountedRef.current &&
+            activeSessionIdRef.current === targetSessionId &&
+            configPatchGenRef.current === patchGen
+          ) {
+            rememberModelSelection(patch, currentConfigNodeKey);
+            saveCachedProviderConfigOptions(patch.providerId, nextOptions);
+          }
         } catch (err) {
-          setOptimisticChatConfig(null);
+          if (
+            mountedRef.current &&
+            activeSessionIdRef.current === targetSessionId &&
+            configPatchGenRef.current === patchGen
+          ) {
+            setOptimisticChatConfig((prev) =>
+              prev?.sessionId === targetSessionId ? null : prev,
+            );
+          }
           throw err;
         }
         return;
@@ -1854,6 +1878,7 @@ const DraftComposer = React.memo(function DraftComposer({
               onForkToWelcome={onForkToWelcome}
               onOpenSettings={onOpenSettings}
               configOptions={activeConfigOptions}
+              permissionSwitching={resolvedMode === 'chat' && isHarnessModeReopening}
               warmingUp={resolvedMode === 'welcome' && warmingProviderId === activeProvider.providerId}
               fallbackModelLabel={sessionSummary?.modelId || undefined}
               onChangeConfigOption={handleChangeConfigOption}

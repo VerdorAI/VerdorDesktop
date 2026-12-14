@@ -15,6 +15,7 @@ import { useUiStore } from '@/stores/ui.store';
 import {
   classifyPermissionTone,
   describePermissionMode,
+  isYoloPermissionModeValue,
   resolvePermissionModeOption,
   type PartialSessionConfigPatch,
   type PermissionModeTone,
@@ -41,6 +42,8 @@ export interface PermissionModePopoverProps {
   onChangeOption?: (patch: PartialSessionConfigPatch) => Promise<void> | void;
   /** 是否禁用交互。 */
   disabled?: boolean;
+  /** 后台是否正在异步重启引擎以应用权限切换（非阻塞展示轻微加载态）。 */
+  reopening?: boolean;
   /** 渲染形态：默认弹出胶囊（`'popover'`）或精密手账内联分段速切（`'segmented'`）。 */
   variant?: 'popover' | 'segmented';
   /** 追加至触发胶囊的类名。 */
@@ -50,7 +53,7 @@ export interface PermissionModePopoverProps {
 function formatCompactPermissionLabel(value?: string, label?: string): string {
   switch (classifyPermissionTone(value, label)) {
     case 'yolo':
-      return 'YOLO';
+      return '完全权限';
     case 'auto':
       return '自动编辑';
     case 'plan':
@@ -61,11 +64,15 @@ function formatCompactPermissionLabel(value?: string, label?: string): string {
 }
 
 const ASCII_ONLY_TEXT_RE = /^[\x20-\x7e]+$/;
+const YOLO_LABEL_TOKEN_RE = /\(yolo\)|（yolo）|\byolo\b/i;
 
 function localizePermissionLabel(value?: string, label?: string): string {
   const raw = (label ?? '').trim();
   const normalized = (value ?? '').trim().toLowerCase();
   const rawLower = raw.toLowerCase();
+  if (isYoloPermissionModeValue(value) || YOLO_LABEL_TOKEN_RE.test(raw)) {
+    return '完全权限';
+  }
   if (raw && !ASCII_ONLY_TEXT_RE.test(raw)) {
     return raw;
   }
@@ -80,7 +87,7 @@ function localizePermissionLabel(value?: string, label?: string): string {
   }
   if (normalized === 'auto' || rawLower === 'auto') return '安全自动执行';
   if (normalized === 'plan' || rawLower === 'plan') return '仅规划不修改';
-  if (classifyPermissionTone(value, label) === 'yolo') return '全自动 (YOLO)';
+  if (classifyPermissionTone(value, label) === 'yolo') return '完全权限';
   return raw || value || '按需确认';
 }
 
@@ -148,11 +155,13 @@ export const PermissionModePopover: React.FC<PermissionModePopoverProps> = ({
   configOptions,
   onChangeOption,
   disabled = false,
+  reopening = false,
   variant = 'popover',
   className,
 }) => {
   const [open, setOpen] = React.useState(false);
-  const [busy, setBusy] = React.useState(false);
+  const [switching, setSwitching] = React.useState(false);
+  const [pendingValue, setPendingValue] = React.useState<string | null>(null);
   const [errorText, setErrorText] = React.useState<string | null>(null);
 
   const sessionKey = `${sessionId ?? '__draft__'}::${providerId}`;
@@ -175,7 +184,8 @@ export const PermissionModePopover: React.FC<PermissionModePopoverProps> = ({
   React.useEffect(() => {
     activeSessionKeyRef.current = sessionKey;
     requestGenRef.current += 1;
-    setBusy(false);
+    setSwitching(false);
+    setPendingValue(null);
     setErrorText(null);
   }, [sessionKey]);
 
@@ -192,69 +202,74 @@ export const PermissionModePopover: React.FC<PermissionModePopoverProps> = ({
     [configOptions],
   );
   const choices = modeOpt.choices ?? [];
-  const activeChoice = choices.find((c) => c.value === modeOpt.currentValue);
+  const effectiveValue = pendingValue ?? modeOpt.currentValue;
+  const activeChoice = choices.find((c) => c.value === effectiveValue);
   const activeLabel = localizePermissionLabel(
-    activeChoice?.value ?? modeOpt.currentValue,
+    activeChoice?.value ?? effectiveValue,
     activeChoice?.label,
   );
   const activeTone = classifyPermissionTone(
-    activeChoice?.value ?? modeOpt.currentValue,
+    activeChoice?.value ?? effectiveValue,
     activeChoice?.label,
   );
   const activeHint = localizePermissionHint(
-    activeChoice?.value ?? modeOpt.currentValue,
+    activeChoice?.value ?? effectiveValue,
     activeChoice?.label,
     activeChoice?.meta,
   );
+  const showSpinner = switching || reopening;
   const popSide = mode === 'welcome' ? 'bottom' : 'top';
 
   const handleSelectMode = React.useCallback(
-    async (nextValue: string) => {
+    (nextValue: string) => {
       if (disabled || !onChangeOption) return;
-      if (modeOpt.currentValue === nextValue) {
+      if (effectiveValue === nextValue && !switching) {
         setOpen(false);
         return;
       }
 
       const targetSessionKey = activeSessionKeyRef.current;
       const gen = ++requestGenRef.current;
-      setBusy(true);
+
+      // 异步非阻塞切换：立即收起弹窗并展示目标权限乐观态，避免底层引擎重启阻塞前端交互。
+      setOpen(false);
+      setPendingValue(nextValue);
+      setSwitching(true);
       setErrorText(null);
 
-      try {
-        await onChangeOption({
-          providerId,
-          optionId: modeOpt.id,
-          category: 'mode',
-          value: nextValue,
+      void Promise.resolve()
+        .then(() =>
+          onChangeOption({
+            providerId,
+            optionId: modeOpt.id,
+            category: 'mode',
+            value: nextValue,
+          }),
+        )
+        .catch((err) => {
+          if (
+            !mountedRef.current ||
+            activeSessionKeyRef.current !== targetSessionKey ||
+            requestGenRef.current !== gen
+          ) {
+            return;
+          }
+          const msg = err instanceof Error ? err.message : '切换执行权限失败';
+          setErrorText(msg);
+          useUiStore.getState().pushToast(msg, 'error');
+        })
+        .finally(() => {
+          if (
+            mountedRef.current &&
+            activeSessionKeyRef.current === targetSessionKey &&
+            requestGenRef.current === gen
+          ) {
+            setSwitching(false);
+            setPendingValue(null);
+          }
         });
-        if (
-          mountedRef.current &&
-          activeSessionKeyRef.current === targetSessionKey &&
-          requestGenRef.current === gen
-        ) {
-          setOpen(false);
-        }
-      } catch (err) {
-        if (
-          !mountedRef.current ||
-          activeSessionKeyRef.current !== targetSessionKey ||
-          requestGenRef.current !== gen
-        ) {
-          return;
-        }
-        setErrorText(err instanceof Error ? err.message : '切换执行权限失败');
-      } finally {
-        if (
-          mountedRef.current &&
-          activeSessionKeyRef.current === targetSessionKey &&
-          requestGenRef.current === gen
-        ) {
-          setBusy(false);
-        }
-      }
     },
-    [disabled, modeOpt.currentValue, modeOpt.id, onChangeOption, providerId],
+    [disabled, effectiveValue, modeOpt.id, onChangeOption, providerId, switching],
   );
 
   if (choices.length === 0) {
@@ -267,15 +282,16 @@ export const PermissionModePopover: React.FC<PermissionModePopoverProps> = ({
         role="radiogroup"
         aria-label="执行权限模式"
         data-slot="composer-permission-segmented"
-        data-permission-mode={modeOpt.currentValue || 'default'}
+        data-permission-mode={effectiveValue || 'default'}
         data-permission-tone={activeTone}
+        data-switching={showSpinner ? 'true' : 'false'}
         className={cn(
           'inline-flex h-7 items-center gap-0.5 rounded-md border border-border/80 bg-muted/45 p-0.5 text-[11px]',
           className,
         )}
       >
         {choices.map((choice) => {
-          const selected = modeOpt.currentValue === choice.value;
+          const selected = effectiveValue === choice.value;
           const choiceTone = classifyPermissionTone(choice.value, choice.label);
           const hint = choice.meta || describePermissionMode(choice.value, choice.label);
           const shortLabel = formatCompactPermissionLabel(choice.value, choice.label);
@@ -285,11 +301,15 @@ export const PermissionModePopover: React.FC<PermissionModePopoverProps> = ({
               type="button"
               role="radio"
               aria-checked={selected}
-              disabled={disabled || busy}
-              title={hint ?? choice.label}
+              disabled={disabled}
+              title={
+                showSpinner && selected
+                  ? `正在后台切换为「${shortLabel}」…`
+                  : hint ?? localizePermissionLabel(choice.value, choice.label)
+              }
               data-slot="permission-mode-btn"
               data-mode-value={choice.value}
-              onClick={() => void handleSelectMode(choice.value)}
+              onClick={() => handleSelectMode(choice.value)}
               className={cn(
                 'inline-flex h-full items-center gap-1 rounded-md px-2 whitespace-nowrap tx-fast cursor-pointer disabled:pointer-events-none disabled:opacity-45',
                 selected
@@ -299,7 +319,7 @@ export const PermissionModePopover: React.FC<PermissionModePopoverProps> = ({
                   : 'text-muted-foreground hover:text-foreground',
               )}
             >
-              {busy && selected ? (
+              {showSpinner && selected ? (
                 <Loader2 className="size-3 shrink-0 spin-slow text-primary" strokeWidth={1.85} />
               ) : null}
               <span>{shortLabel}</span>
@@ -314,12 +334,17 @@ export const PermissionModePopover: React.FC<PermissionModePopoverProps> = ({
     <Popover.Root open={open} onOpenChange={setOpen}>
       <Popover.Trigger
         type="button"
-        disabled={disabled || busy}
+        disabled={disabled}
         data-slot="composer-permission-trigger"
-        data-permission-mode={modeOpt.currentValue || 'default'}
+        data-permission-mode={effectiveValue || 'default'}
         data-permission-tone={activeTone}
+        data-switching={showSpinner ? 'true' : 'false'}
         aria-label={`执行权限：${activeLabel}`}
-        title={activeHint ?? `执行权限：${activeLabel}`}
+        title={
+          showSpinner
+            ? `正在后台切换为「${activeLabel}」…`
+            : activeHint ?? `执行权限：${activeLabel}`
+        }
         className={cn(
           'inline-flex h-7 max-w-[148px] items-center gap-1.5 whitespace-nowrap rounded-md border px-2 text-[11.5px] tx-fast cursor-pointer disabled:pointer-events-none disabled:opacity-45',
           activeTone === 'yolo'
@@ -329,8 +354,14 @@ export const PermissionModePopover: React.FC<PermissionModePopoverProps> = ({
           className,
         )}
       >
-        {busy ? (
-          <Loader2 className="size-3.5 shrink-0 spin-slow text-primary" strokeWidth={1.85} />
+        {showSpinner ? (
+          <Loader2
+            className={cn(
+              'size-3.5 shrink-0 spin-slow',
+              activeTone === 'yolo' ? 'text-amber' : 'text-primary',
+            )}
+            strokeWidth={1.85}
+          />
         ) : (
           <PermissionToneIcon tone={activeTone} />
         )}
@@ -365,7 +396,7 @@ export const PermissionModePopover: React.FC<PermissionModePopoverProps> = ({
 
             <div role="radiogroup" aria-label="执行权限模式" className="space-y-0.5">
               {choices.map((choice) => {
-                const selected = modeOpt.currentValue === choice.value;
+                const selected = effectiveValue === choice.value;
                 const choiceTone = classifyPermissionTone(choice.value, choice.label);
                 const displayLabel = localizePermissionLabel(choice.value, choice.label);
                 const hint = localizePermissionHint(choice.value, choice.label, choice.meta);
@@ -375,10 +406,10 @@ export const PermissionModePopover: React.FC<PermissionModePopoverProps> = ({
                     type="button"
                     role="radio"
                     aria-checked={selected}
-                    disabled={busy}
+                    disabled={disabled}
                     data-slot="permission-mode-btn"
                     data-mode-value={choice.value}
-                    onClick={() => void handleSelectMode(choice.value)}
+                    onClick={() => handleSelectMode(choice.value)}
                     className={cn(
                       'flex w-full items-start justify-between gap-2 rounded-md px-2.5 py-1.5 text-left tx-fast cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary/45 disabled:opacity-60',
                       selected
