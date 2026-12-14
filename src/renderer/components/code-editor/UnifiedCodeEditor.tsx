@@ -25,7 +25,7 @@ import {
   lineNumbers,
   rectangularSelection,
 } from '@codemirror/view';
-import { AtSign, MessageSquarePlus } from 'lucide-react';
+import { AtSign, Check, Copy, Link2, MessageSquarePlus } from 'lucide-react';
 import type { PendingReviewComment } from '@/stores/workspace.store';
 import { SourceReviewDraftDialog } from '@/features/right-side/files/SourceReviewDraftDialog';
 import './renderers/base.css';
@@ -160,6 +160,87 @@ function UnifiedCodeEditorInner({
     null,
   );
   const [reviewDraftRange, setReviewDraftRange] = React.useState<SourceLineRange | null>(null);
+  const [copiedAction, setCopiedAction] = React.useState<'code' | 'ref' | null>(null);
+  const copyTimerRef = React.useRef<number | null>(null);
+
+  React.useEffect(
+    () => () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    },
+    [],
+  );
+
+  const clearEditorSelectionAndPopups = React.useCallback(() => {
+    setReviewDraftRange(null);
+    setSelectionBubble(null);
+    const view = viewRef.current;
+    if (view && !view.state.selection.main.empty) {
+      view.dispatch({
+        selection: { anchor: view.state.selection.main.head },
+      });
+    }
+  }, []);
+
+  // 点击空白处或编辑器外部时释放选中区域与弹出框（支持评论框与选区快捷浮条）
+  React.useEffect(() => {
+    if (!selectionBubble && !reviewDraftRange) return;
+    const handlePointerDown = (event: PointerEvent) => {
+      const path = typeof event.composedPath === 'function' ? event.composedPath() : [event.target];
+      const isInsidePopup = path.some((node) => {
+        if (!(node instanceof HTMLElement)) return false;
+        const slot = node.dataset?.slot;
+        return (
+          slot === 'code-editor-selection-bubble' ||
+          slot === 'code-editor-review-dialog-wrap' ||
+          slot === 'source-review-draft-dialog'
+        );
+      });
+      if (isInsidePopup) return;
+
+      const host = hostRef.current;
+      const isInsideHost = Boolean(host && path.includes(host));
+      if (!isInsideHost) {
+        clearEditorSelectionAndPopups();
+        return;
+      }
+
+      // 点击编辑器内部：先收起已打开的评论草稿框；若点击在空白滚动区或非代码行空白处，同步释放选区
+      if (reviewDraftRange) {
+        setReviewDraftRange(null);
+      }
+      const view = viewRef.current;
+      const targetEl = event.target instanceof HTMLElement ? event.target : null;
+      const isOnLineOrGutter = Boolean(
+        targetEl?.closest?.('.cm-line, .cm-lineNumbers, .cm-foldGutter, .cm-panels'),
+      );
+      if (!isOnLineOrGutter) {
+        setSelectionBubble(null);
+        if (view && !view.state.selection.main.empty) {
+          view.dispatch({ selection: { anchor: view.state.selection.main.head } });
+        }
+      }
+    };
+
+    document.addEventListener('pointerdown', handlePointerDown, true);
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDown, true);
+    };
+  }, [clearEditorSelectionAndPopups, reviewDraftRange, selectionBubble]);
+
+  const handleCopyText = React.useCallback((kind: 'code' | 'ref', text: string) => {
+    if (!text) return;
+    void navigator.clipboard?.writeText(text).catch(() => {});
+    setCopiedAction(kind);
+    if (copyTimerRef.current !== null) {
+      window.clearTimeout(copyTimerRef.current);
+    }
+    copyTimerRef.current = window.setTimeout(() => {
+      setCopiedAction(null);
+      copyTimerRef.current = null;
+    }, 1200);
+  }, []);
 
   const reviewGutterCallbacksRef = React.useRef<ReviewGutterCallbacks>({
     canAddPendingReview,
@@ -397,8 +478,7 @@ function UnifiedCodeEditorInner({
       onKeyDownCapture={(ev) => {
         if (ev.key === 'Escape' && (reviewDraftRange || selectionBubble)) {
           ev.stopPropagation();
-          setReviewDraftRange(null);
-          setSelectionBubble(null);
+          clearEditorSelectionAndPopups();
         }
       }}
     >
@@ -408,13 +488,28 @@ function UnifiedCodeEditorInner({
         <div
           data-slot="code-editor-selection-bubble"
           style={{ top: selectionBubble.top, left: selectionBubble.left }}
-          className="absolute z-[var(--z-local-float)] flex items-center gap-1 rounded-xl border border-popover-border bg-popover p-1 text-xs text-popover-foreground shadow-md select-none"
+          className="absolute z-[var(--z-local-float)] flex items-center gap-0.5 rounded-xl border border-popover-border bg-popover p-1 text-xs text-popover-foreground shadow-md select-none"
         >
+          <span
+            data-slot="code-editor-bubble-range"
+            className="px-1.5 font-mono text-[10.5px] text-muted-foreground tabular"
+          >
+            {selectionBubble.startLine === selectionBubble.endLine
+              ? `L${selectionBubble.startLine}`
+              : `L${selectionBubble.startLine}–L${selectionBubble.endLine}`}
+          </span>
+
           {canAddPendingReview ? (
             <button
               type="button"
               data-slot="code-editor-bubble-comment-btn"
-              className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11.5px] tx-fast cursor-pointer hover:bg-accent"
+              title={
+                selectionBubble.startLine === selectionBubble.endLine
+                  ? `评论 L${selectionBubble.startLine}`
+                  : `评论 L${selectionBubble.startLine}–L${selectionBubble.endLine}`
+              }
+              aria-label="添加审阅批注"
+              className="inline-flex size-7 items-center justify-center rounded-md text-review tx-fast cursor-pointer hover:bg-accent"
               onMouseDown={(ev) => {
                 ev.preventDefault();
                 setReviewDraftRange({
@@ -424,19 +519,57 @@ function UnifiedCodeEditorInner({
                 setSelectionBubble(null);
               }}
             >
-              <MessageSquarePlus className="size-3.5 text-review" />
-              <span>
-                {selectionBubble.startLine === selectionBubble.endLine
-                  ? `评论 L${selectionBubble.startLine}`
-                  : `评论 L${selectionBubble.startLine}–L${selectionBubble.endLine}`}
-              </span>
+              <MessageSquarePlus className="size-3.5" strokeWidth={1.75} />
             </button>
           ) : null}
+
+          <button
+            type="button"
+            data-slot="code-editor-bubble-copy-btn"
+            title={copiedAction === 'code' ? '已复制代码' : '复制选中代码'}
+            aria-label="复制选中代码"
+            className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+            onMouseDown={(ev) => {
+              ev.preventDefault();
+              handleCopyText('code', selectionBubble.selectedText || selectionBubble.snippet);
+            }}
+          >
+            {copiedAction === 'code' ? (
+              <Check className="size-3.5 text-primary" strokeWidth={2} />
+            ) : (
+              <Copy className="size-3.5" strokeWidth={1.75} />
+            )}
+          </button>
+
+          <button
+            type="button"
+            data-slot="code-editor-bubble-copy-ref-btn"
+            title={copiedAction === 'ref' ? '已复制路径与行号' : '复制路径与行号'}
+            aria-label="复制路径与行号"
+            className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+            onMouseDown={(ev) => {
+              ev.preventDefault();
+              const refText =
+                selectionBubble.startLine === selectionBubble.endLine
+                  ? `${filePath}:L${selectionBubble.startLine}`
+                  : `${filePath}:L${selectionBubble.startLine}-L${selectionBubble.endLine}`;
+              handleCopyText('ref', refText);
+            }}
+          >
+            {copiedAction === 'ref' ? (
+              <Check className="size-3.5 text-primary" strokeWidth={2} />
+            ) : (
+              <Link2 className="size-3.5" strokeWidth={1.75} />
+            )}
+          </button>
+
           {onQuoteLines ? (
             <button
               type="button"
               data-slot="code-editor-bubble-quote-btn"
-              className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11.5px] tx-fast cursor-pointer hover:bg-accent"
+              title="引用到对话"
+              aria-label="引用到对话"
+              className="inline-flex size-7 items-center justify-center rounded-md text-primary tx-fast cursor-pointer hover:bg-accent"
               onMouseDown={(ev) => {
                 ev.preventDefault();
                 onQuoteLines(
@@ -444,11 +577,10 @@ function UnifiedCodeEditorInner({
                   selectionBubble.endLine,
                   selectionBubble.snippet,
                 );
-                setSelectionBubble(null);
+                clearEditorSelectionAndPopups();
               }}
             >
-              <AtSign className="size-3.5 text-primary" />
-              <span>引用到对话</span>
+              <AtSign className="size-3.5" strokeWidth={1.75} />
             </button>
           ) : null}
         </div>

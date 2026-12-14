@@ -1,17 +1,17 @@
 /**
- * `[Renderer]` 审阅批注左侧 Gutter、纯 DOM 轻量原地批注嵌卡与跳转高光行扩展（`design/0059 §二.4.3`）。
+ * `[Renderer]` 代码编辑器行号拖拽选行、纯 DOM 轻量原地批注嵌卡与跳转高光行扩展（`design/0059 §二.4.3`）。
  *
  * @remarks
- * 采用纯 DOM `WidgetType` 原地渲染 `data-slot="source-inline-comment-card"`，
- * 零 React `createRoot` 卸载泄漏风险，并将 `endLine` 严格钳位至 `[1, doc.lines]`。
+ * - 不再渲染独立的左侧 `+` 审阅 Gutter 列，保持行号区极简克制；
+ * - 支持在 `.cm-lineNumbers` 行号列直接点击或拖拽多行（含 `Shift + 点击` 扩选）整行选中代码；
+ * - 采用纯 DOM `WidgetType` 原地渲染 `data-slot="source-inline-comment-card"`，
+ *   零 React `createRoot` 卸载泄漏风险，并将 `endLine` 严格钳位至 `[1, doc.lines]`。
  */
 
 import { RangeSetBuilder, StateEffect, StateField, type Extension } from '@codemirror/state';
 import {
   Decoration,
   EditorView,
-  gutter,
-  GutterMarker,
   WidgetType,
   type DecorationSet,
 } from '@codemirror/view';
@@ -28,57 +28,6 @@ export interface ReviewGutterCallbacks {
   readonly canAddPendingReview: boolean;
   readonly onOpenDraftForLine: (line: number) => void;
   readonly onRemoveComment: (id: string) => void;
-}
-
-class ReviewLineGutterMarker extends GutterMarker {
-  constructor(
-    private readonly lineNumber: number,
-    private readonly hasComment: boolean,
-    private readonly canAdd: boolean,
-    private readonly onOpenDraftForLine: (line: number) => void,
-  ) {
-    super();
-  }
-
-  eq(other: ReviewLineGutterMarker): boolean {
-    return (
-      this.lineNumber === other.lineNumber &&
-      this.hasComment === other.hasComment &&
-      this.canAdd === other.canAdd
-    );
-  }
-
-  toDOM(): HTMLElement {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'verdor-cm-review-btn';
-    btn.dataset.slot = 'code-editor-gutter-review-btn';
-    btn.dataset.line = String(this.lineNumber);
-    btn.dataset.hasComment = this.hasComment ? 'true' : 'false';
-    btn.title = this.hasComment
-      ? `第 ${this.lineNumber} 行已有审阅批注，点击继续添加`
-      : `对第 ${this.lineNumber} 行添加审阅批注`;
-    btn.setAttribute('aria-label', btn.title);
-
-    if (this.hasComment) {
-      const dot = document.createElement('span');
-      dot.className = 'verdor-cm-review-dot';
-      btn.appendChild(dot);
-    } else if (this.canAdd) {
-      btn.textContent = '+';
-    } else {
-      btn.style.pointerEvents = 'none';
-    }
-
-    if (this.canAdd) {
-      btn.addEventListener('mousedown', (ev) => {
-        ev.preventDefault();
-        ev.stopPropagation();
-        this.onOpenDraftForLine(this.lineNumber);
-      });
-    }
-    return btn;
-  }
 }
 
 class InlineCommentCardWidget extends WidgetType {
@@ -147,8 +96,79 @@ class InlineCommentCardWidget extends WidgetType {
 }
 
 const REVEAL_LINE_DEC = Decoration.line({ class: 'verdor-cm-reveal-line' });
+const COMMENTED_LINE_DEC = Decoration.line({ class: 'verdor-cm-commented-line' });
 
-/** 构造审阅批注 Gutter + 纯 DOM 行内嵌卡 + 跳转高光行组合扩展。 */
+/**
+ * 解析鼠标垂直坐标在 `EditorView` 中对应的行号（1-based）；若超出文档末尾则钳位至末行。
+ */
+function resolveLineNumberAtClientY(view: EditorView, clientY: number): number {
+  const scrollerRect = view.scrollDOM.getBoundingClientRect();
+  const yInDoc = clientY - scrollerRect.top + view.scrollDOM.scrollTop;
+  const clampedY = Math.max(0, yInDoc);
+  const block = view.lineBlockAtHeight(clampedY);
+  return view.state.doc.lineAt(block.from).number;
+}
+
+/**
+ * 选中从 `anchorLine` 到 `headLine` 的完整代码行（支持正向与反向拖拽）。
+ */
+function selectFullLineRange(view: EditorView, anchorLine: number, headLine: number): void {
+  const doc = view.state.doc;
+  const totalLines = Math.max(1, doc.lines);
+  const clampedAnchor = Math.max(1, Math.min(anchorLine, totalLines));
+  const clampedHead = Math.max(1, Math.min(headLine, totalLines));
+  const startLine = Math.min(clampedAnchor, clampedHead);
+  const endLine = Math.max(clampedAnchor, clampedHead);
+  const from = doc.line(startLine).from;
+  const to = doc.line(endLine).to;
+  // 空行时至少覆盖至换行符以保证 sel.empty === false，从而触发选区浮条
+  const effectiveTo = to === from && to < doc.length ? to + 1 : to;
+  view.dispatch({
+    selection: clampedHead >= clampedAnchor
+      ? { anchor: from, head: effectiveTo }
+      : { anchor: effectiveTo, head: from },
+  });
+}
+
+/**
+ * 构造行号列直接点击/拖拽整行选择扩展（含 `Shift + 点击` 连续扩选）。
+ */
+export function createLineNumberDragSelectionExtension(): Extension {
+  return EditorView.domEventHandlers({
+    mousedown(event, view) {
+      if (event.button !== 0) return false;
+      const target = event.target as HTMLElement | null;
+      const lineNumEl = target?.closest?.('.cm-lineNumbers .cm-gutterElement');
+      if (!lineNumEl) return false;
+
+      event.preventDefault();
+      view.focus();
+
+      const clickedLine = resolveLineNumberAtClientY(view, event.clientY);
+      const anchorLine = event.shiftKey
+        ? view.state.doc.lineAt(view.state.selection.main.anchor).number
+        : clickedLine;
+
+      selectFullLineRange(view, anchorLine, clickedLine);
+
+      const handleMouseMove = (moveEv: MouseEvent) => {
+        const hoverLine = resolveLineNumberAtClientY(view, moveEv.clientY);
+        selectFullLineRange(view, anchorLine, hoverLine);
+      };
+
+      const handleMouseUp = () => {
+        window.removeEventListener('mousemove', handleMouseMove);
+        window.removeEventListener('mouseup', handleMouseUp);
+      };
+
+      window.addEventListener('mousemove', handleMouseMove);
+      window.addEventListener('mouseup', handleMouseUp);
+      return true;
+    },
+  });
+}
+
+/** 构造纯 DOM 原地审阅批注嵌卡 + 跳转高光行 + 行号拖拽选行组合扩展（无冗余 `+` Gutter 列）。 */
 export function createReviewGutterExtension(callbacksRef: {
   current: ReviewGutterCallbacks;
 }): Extension {
@@ -196,19 +216,28 @@ export function createReviewGutterExtension(callbacksRef: {
         entries.push({ pos: lineObj.from, order: 0, dec: REVEAL_LINE_DEC });
       }
 
+      const commentedLines = new Set<number>();
       for (const item of comments) {
         if (item.anchorKind === 'paragraph') continue;
-        const clampedEnd = Math.max(1, Math.min(item.endLine || item.startLine || 1, totalLines));
+        const clampedStart = Math.max(1, Math.min(item.startLine || 1, totalLines));
+        const clampedEnd = Math.max(clampedStart, Math.min(item.endLine || clampedStart, totalLines));
+        for (let ln = clampedStart; ln <= Math.min(clampedEnd, clampedStart + 500); ln += 1) {
+          commentedLines.add(ln);
+        }
         const lineObj = doc.line(clampedEnd);
         entries.push({
           pos: lineObj.to,
-          order: 1,
+          order: 2,
           dec: Decoration.widget({
             widget: new InlineCommentCardWidget(item, (id) => callbacksRef.current.onRemoveComment(id)),
             block: true,
             side: 1,
           }),
         });
+      }
+
+      for (const ln of commentedLines) {
+        entries.push({ pos: doc.line(ln).from, order: 1, dec: COMMENTED_LINE_DEC });
       }
 
       entries.sort((a, b) => a.pos - b.pos || a.order - b.order);
@@ -221,29 +250,10 @@ export function createReviewGutterExtension(callbacksRef: {
     provide: (field) => EditorView.decorations.from(field),
   });
 
-  const reviewGutterExt = gutter({
-    class: 'cm-reviewGutter',
-    lineMarker(view, line) {
-      const lineNo = view.state.doc.lineAt(line.from).number;
-      const comments = view.state.field(commentsState);
-      const hasComment = comments.some(
-        (c) =>
-          c.anchorKind !== 'paragraph' &&
-          lineNo >= Math.min(c.startLine, c.endLine) &&
-          lineNo <= Math.max(c.startLine, c.endLine),
-      );
-      const cb = callbacksRef.current;
-      if (!hasComment && !cb.canAddPendingReview) {
-        return null;
-      }
-      return new ReviewLineGutterMarker(lineNo, hasComment, cb.canAddPendingReview, cb.onOpenDraftForLine);
-    },
-    lineMarkerChange(update) {
-      return update.transactions.some((tr) =>
-        tr.effects.some((e) => e.is(setReviewCommentsEffect)),
-      );
-    },
-  });
-
-  return [commentsState, revealLineState, inlineWidgetsField, reviewGutterExt];
+  return [
+    commentsState,
+    revealLineState,
+    inlineWidgetsField,
+    createLineNumberDragSelectionExtension(),
+  ];
 }

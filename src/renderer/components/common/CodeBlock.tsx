@@ -215,6 +215,32 @@ export function CodeBlock({
 
   React.useEffect(() => setRange(null), [filename, code]);
 
+  // 点击空白处或代码块外部时释放已选中的代码行高亮与内联弹出框（穿透 Shadow DOM 检查）。
+  React.useEffect(() => {
+    if (!range) return;
+    const handlePointerDown = (event: PointerEvent) => {
+      const path = typeof event.composedPath === 'function' ? event.composedPath() : [event.target];
+      const keepOpen = path.some((node) => {
+        if (!(node instanceof Element)) return false;
+        const slot = node.getAttribute('data-slot');
+        if (
+          slot === 'code-block-selection-popover' ||
+          slot === 'source-review-draft-dialog'
+        ) {
+          return true;
+        }
+        return node.hasAttribute('data-column-number') || node.hasAttribute('data-line-number');
+      });
+      if (!keepOpen) {
+        onSelect(null);
+      }
+    };
+    document.addEventListener('pointerdown', handlePointerDown, true);
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDown, true);
+    };
+  }, [onSelect, range]);
+
   React.useEffect(() => {
     return () => {
       if (copiedTimerRef.current) {
@@ -389,6 +415,7 @@ export function CodeBlock({
         <PierreFile
           file={file}
           options={fileOptions}
+          selectedLines={range}
           lineAnnotations={annotations}
           renderAnnotation={(annotation) => {
             if (annotation.metadata !== SELECTION_ANNOTATION_SENTINEL) {
@@ -410,6 +437,7 @@ export function CodeBlock({
             return (
               <button
                 type="button"
+                data-slot="code-block-selection-popover"
                 className="m-1 rounded bg-accent px-2 py-1 font-sans text-xs text-primary"
                 onClick={() => {
                   onQuoteLines(start, end, snippet);

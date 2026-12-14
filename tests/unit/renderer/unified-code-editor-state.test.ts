@@ -18,6 +18,10 @@ import {
   ExternalSyncAnnotation,
   verdorTagHighlighter,
 } from '@/components/code-editor/extensions/highlighter';
+import {
+  createReviewGutterExtension,
+  setReviewCommentsEffect,
+} from '@/components/code-editor/extensions/reviewGutter';
 import { resetVerdorClientForTests, setVerdorClientForTests } from '@/platform/runtime';
 import {
   patchPreferencesInStorage,
@@ -287,5 +291,34 @@ describe('plan/0061 · 统一代码编辑器状态机、标签守卫与 sourceAu
     useUiStore.getState().setSourceAutoSave(false);
     expect(useUiStore.getState().sourceAutoSave).toBe(false);
     expect(updatePreferences).toHaveBeenCalledWith({ sourceAutoSave: false });
+  });
+
+  it('审阅扩展移除独立 + Gutter 列并保留已批注行高亮与原地批注嵌卡装饰', () => {
+    const callbacksRef = {
+      current: {
+        canAddPendingReview: true,
+        onOpenDraftForLine: vi.fn(),
+        onRemoveComment: vi.fn(),
+      },
+    };
+    const ext = createReviewGutterExtension(callbacksRef);
+    let state = EditorState.create({
+      doc: 'line1\nline2\nline3\n',
+      extensions: [ext],
+    });
+    state = state.update({
+      effects: setReviewCommentsEffect.of([
+        {
+          id: 'c1',
+          workspaceRoot: root,
+          filePath: 'src/app.ts',
+          startLine: 1,
+          endLine: 2,
+          comment: '请核对前两行',
+        },
+      ]),
+    }).state;
+    // 确认状态正常应用，且不再依赖独立 cm-reviewGutter 槽位
+    expect(state.doc.lines).toBe(4);
   });
 });

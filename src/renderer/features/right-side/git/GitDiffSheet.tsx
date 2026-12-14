@@ -238,6 +238,30 @@ export function GitDiffSheet(props: GitDiffSheetProps) {
     return next;
   });
 
+  // 点击 Diff 空白处或外部区域时释放受控行选高亮与评论弹出框（穿透 Shadow DOM 检查事件路径）。
+  React.useEffect(() => {
+    if (!selection) return;
+    const handlePointerDown = (event: PointerEvent) => {
+      const path = typeof event.composedPath === 'function' ? event.composedPath() : [event.target];
+      const keepOpen = path.some((node) => {
+        if (!(node instanceof Element)) return false;
+        const slot = node.getAttribute('data-slot');
+        if (slot === 'git-review-draft' || slot === 'git-diff-comment-trigger') {
+          return true;
+        }
+        // 正在点击行号列重新拖选代码行时交由 @pierre/diffs 接管，不提前打断拖拽。
+        return node.hasAttribute('data-column-number') || node.hasAttribute('data-line-number');
+      });
+      if (!keepOpen) {
+        setSelection(null);
+      }
+    };
+    document.addEventListener('pointerdown', handlePointerDown, true);
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDown, true);
+    };
+  }, [selection]);
+
   return (
     <div ref={sheet} data-slot="right-git-sheet" className="relative flex min-w-0 flex-1 flex-col overflow-hidden bg-background">
       <div className="flex h-10 shrink-0 items-center justify-end gap-1.5 border-b border-border px-2 text-xs">
@@ -255,7 +279,7 @@ export function GitDiffSheet(props: GitDiffSheetProps) {
           onClick={() => setCollapsed(allFolded ? new Set() : new Set(files.map(gitFileId)))}>
           {allFolded ? '全部展开' : '全部折叠'}
         </button>
-        <button type="button" className={iconButton} disabled={!activeFile} onClick={() => {
+        <button type="button" data-slot="git-diff-comment-trigger" className={iconButton} disabled={!activeFile} onClick={() => {
           if (!activeFile) return;
           toggleIfCollapsed(activeFile);
           const fallback = sections.current.get(gitFileId(activeFile));
@@ -287,7 +311,7 @@ export function GitDiffSheet(props: GitDiffSheetProps) {
                 toggle={() => toggle(id)} onStage={() => onStage(file)} writable={writable}
                 comments={comments.filter((item) => item.filePath === file.path && (item.staged === undefined || item.staged === file.staged))}
                 onComment={onComment} onSelect={setSelection}
-                selectedLines={selection && gitFileId(selection.file) === id ? selection.range : undefined} />;
+                selectedLines={selection && gitFileId(selection.file) === id ? selection.range : null} />;
             })}
           </>
         )}
@@ -333,7 +357,7 @@ function GitDiffSection({ id, root, file, mode, collapsed, mountedInWindow, isAn
   comments: readonly PendingReviewComment[];
   onComment: (comment: PendingReviewComment) => void;
   onSelect: (value: ReviewSelection | null) => void;
-  selectedLines?: SelectedLineRange;
+  selectedLines?: SelectedLineRange | null;
 }) {
   const section = React.useRef<HTMLElement>(null);
   const bodyRef = React.useRef<HTMLDivElement>(null);
@@ -422,7 +446,7 @@ function GitDiffSection({ id, root, file, mode, collapsed, mountedInWindow, isAn
         {comments.length > 0 && <button type="button" className="rounded bg-review/15 px-1.5 text-review" title="跳到文件批注"
           onClick={() => onComment(comments[0])}>{comments.length}</button>}
         {conflict && writable ? <button type="button" className={iconButton} onClick={onStage}>标记已解决</button>
-          : <button type="button" className={iconButton} title="评论" aria-label="评论"
+          : <button type="button" data-slot="git-diff-comment-trigger" className={iconButton} title="评论" aria-label="评论"
             onClick={() => { if (collapsed) toggle(); onSelect({ file, range: { start: 1, end: 1 } }); }}>
             <MessageSquarePlus className="size-3.5" />
           </button>}

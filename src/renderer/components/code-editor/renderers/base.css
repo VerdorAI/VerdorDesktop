@@ -88,6 +88,7 @@
   text-align: right;
   font-variant-numeric: tabular-nums;
   font-size: 0.88em;
+  cursor: pointer;
 }
 
 .verdor-code-editor .cm-foldGutter .cm-gutterElement {
@@ -114,51 +115,10 @@
   margin: 0 3px;
 }
 
-/* 审阅 Gutter 轨道（评论圆点 + 悬停加号） */
-.verdor-code-editor .cm-reviewGutter {
-  width: 24px;
-}
-
-.verdor-code-editor .cm-reviewGutter .cm-gutterElement {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 0 2px;
-}
-
-.verdor-code-editor .verdor-cm-review-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 16px;
-  height: 16px;
-  border-radius: var(--verdor-radius-xs, 4px);
-  border: none;
-  background: transparent;
-  color: var(--muted-foreground);
-  font-size: 12px;
-  line-height: 1;
-  opacity: 0;
-  cursor: pointer;
-  transition: opacity 120ms ease-out, background-color 120ms ease-out, color 120ms ease-out;
-}
-
-.verdor-code-editor .cm-gutterElement:hover .verdor-cm-review-btn,
-.verdor-code-editor .verdor-cm-review-btn[data-has-comment="true"],
-.verdor-code-editor .verdor-cm-review-btn:focus-visible {
-  opacity: 1;
-}
-
-.verdor-code-editor .verdor-cm-review-btn:hover {
-  background-color: color-mix(in oklch, var(--review) 16%, transparent);
-  color: var(--review);
-}
-
-.verdor-code-editor .verdor-cm-review-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: var(--verdor-radius-pill, 9999px);
-  background-color: var(--review);
+/* 已有审阅批注的代码行柔和标记（无独立 `+` 轨道列） */
+.verdor-code-editor .verdor-cm-commented-line {
+  background-color: color-mix(in oklch, var(--review) 8%, transparent);
+  box-shadow: inset 2px 0 0 color-mix(in oklch, var(--review) 72%, transparent);
 }
 
 /* 纯 DOM 原地审阅批注嵌卡（data-slot="source-inline-comment-card"） */
