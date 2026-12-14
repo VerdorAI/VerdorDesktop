@@ -1,5 +1,11 @@
 import * as React from 'react';
 import { useVirtualizer, type ScrollToOptions } from '@tanstack/react-virtual';
+import {
+  CHAT_TIMELINE_BOTTOM_THRESHOLD_PX,
+  evaluateAtBottomTransition,
+  readScrollViewportMetrics,
+  type ScrollViewportMetrics,
+} from '@/lib/autoScroll';
 import { cn } from '@/lib/utils';
 
 // ==============================
@@ -157,7 +163,7 @@ export function VirtualList<T>({
   estimateSize = () => 72,
   overscan = 8,
   measureDynamic = true,
-  bottomThresholdPx = 48,
+  bottomThresholdPx = CHAT_TIMELINE_BOTTOM_THRESHOLD_PX,
   onAtBottomChange,
   timelineScroll,
   onScroll,
@@ -174,6 +180,9 @@ export function VirtualList<T>({
 }: VirtualListProps<T>) {
   const scrollRef = React.useRef<HTMLDivElement | null>(null);
   const atBottomRef = React.useRef(true);
+  const prevMetricsRef = React.useRef<ScrollViewportMetrics | null>(null);
+  const userScrollUpUntilRef = React.useRef(0);
+  const lastTouchYRef = React.useRef<number | null>(null);
 
   const virtualizer = useVirtualizer({
     count: items.length,
@@ -195,17 +204,53 @@ export function VirtualList<T>({
     return distance <= bottomThresholdPx;
   }, [bottomThresholdPx]);
 
+  const handleWheel = React.useCallback((event: React.WheelEvent<HTMLDivElement>) => {
+    if (event.deltaY < 0) {
+      userScrollUpUntilRef.current = performance.now() + 260;
+    } else if (event.deltaY > 0) {
+      userScrollUpUntilRef.current = 0;
+    }
+  }, []);
+
+  const handleTouchStart = React.useCallback((event: React.TouchEvent<HTMLDivElement>) => {
+    lastTouchYRef.current = event.touches[0]?.clientY ?? null;
+  }, []);
+
+  const handleTouchMove = React.useCallback((event: React.TouchEvent<HTMLDivElement>) => {
+    const nextY = event.touches[0]?.clientY;
+    if (nextY === undefined) return;
+    if (lastTouchYRef.current !== null && nextY > lastTouchYRef.current + 2) {
+      userScrollUpUntilRef.current = performance.now() + 260;
+    }
+    lastTouchYRef.current = nextY;
+  }, []);
+
   const handleScroll = React.useCallback(() => {
-    const nextAtBottom = checkIsAtBottom();
-    if (nextAtBottom !== atBottomRef.current) {
-      atBottomRef.current = nextAtBottom;
-      onAtBottomChange?.(nextAtBottom);
-    }
     const el = scrollRef.current;
-    if (el) {
-      onScroll?.(el);
+    if (!el) return;
+    const nextMetrics = readScrollViewportMetrics(el);
+    const userScrollUpIntent = performance.now() <= userScrollUpUntilRef.current;
+    const transition = evaluateAtBottomTransition({
+      prevAtBottom: atBottomRef.current,
+      prevMetrics: prevMetricsRef.current,
+      nextMetrics,
+      thresholdPx: bottomThresholdPx,
+      userScrollUpIntent,
+    });
+
+    if (transition.shouldReassertBottom && !el.dataset.timelinePositioning) {
+      el.scrollTop = el.scrollHeight;
+      prevMetricsRef.current = readScrollViewportMetrics(el);
+    } else {
+      prevMetricsRef.current = nextMetrics;
     }
-  }, [checkIsAtBottom, onAtBottomChange, onScroll]);
+
+    if (transition.atBottom !== atBottomRef.current) {
+      atBottomRef.current = transition.atBottom;
+      onAtBottomChange?.(transition.atBottom);
+    }
+    onScroll?.(el);
+  }, [bottomThresholdPx, onAtBottomChange, onScroll]);
 
   React.useImperativeHandle(
     listRef,
@@ -213,7 +258,13 @@ export function VirtualList<T>({
       scrollToBottom: (behavior: ScrollBehavior = 'auto') => {
         const el = scrollRef.current;
         if (!el) return;
-        el.scrollTo({ top: el.scrollHeight, behavior });
+        userScrollUpUntilRef.current = 0;
+        if (behavior === 'smooth') {
+          el.scrollTo({ top: el.scrollHeight, behavior });
+        } else {
+          el.scrollTop = el.scrollHeight;
+        }
+        prevMetricsRef.current = readScrollViewportMetrics(el);
         if (!atBottomRef.current) {
           atBottomRef.current = true;
           onAtBottomChange?.(true);
@@ -238,10 +289,13 @@ export function VirtualList<T>({
       data-slot="virtual-list"
       data-timeline-scroll={timelineScroll || undefined}
       onScroll={handleScroll}
+      onWheel={handleWheel}
+      onTouchStart={handleTouchStart}
+      onTouchMove={handleTouchMove}
       style={style}
       className={cn('contain-panel overflow-y-auto', className)}
     >
-      <div className={cn('w-full', innerClassName)} style={innerStyle}>
+      <div data-slot="virtual-list-content" className={cn('w-full', innerClassName)} style={innerStyle}>
         {header}
         <div
           role={role}

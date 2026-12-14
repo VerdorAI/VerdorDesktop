@@ -18,8 +18,8 @@ import { useLiveTurnClock } from './useLiveTurnClock';
 export interface ActiveTurnTailProps {
   /** 会话级共享已动画步骤 ID 集合，确保新追加的流式活动步骤仅播放一次入场动效。 */
   animatedStepIds: Set<string>;
-  /** 当流式输出或待审批项变化时触发的稳定回调，供外层滚动容器保持吸底。 */
-  onTailUpdate?: () => void;
+  /** 当流式输出、新轮次启动或用户新发言追加时触发的稳定回调，供外层滚动容器保持吸底；`force: true` 表示强制恢复吸底并置底。 */
+  onTailUpdate?: (options?: { force?: boolean }) => void;
   /** 点击 Diff 计数时的自定义跳转回调。 */
   onOpenDiff?: (filePath?: string) => void;
   /** 点击轮次检查点操作时的自定义回调。 */
@@ -78,10 +78,28 @@ export const ActiveTurnTail = React.memo(function ActiveTurnTail({
     [activeTurn, lastFrameReceivedUnixMs, nowMs, pendingApprovals],
   );
 
-  // 流式内容变化时通知滚动容器维持吸底状态。
+  // 追踪最近一次观测到的活跃轮次 ID 与轮次内用户消息数：新轮次落盘或轮次内 steer 注入用户话语时强制置底。
+  const prevTurnIdRef = React.useRef<string | null>(null);
+  const prevUserItemCountRef = React.useRef(0);
+
+  // 流式内容变化时通知滚动容器维持吸底状态；新轮次启动或新增用户条目时无条件强制置底。
   React.useEffect(() => {
-    if (!activeTurn) return;
-    onTailUpdate?.();
+    if (!activeTurn) {
+      prevTurnIdRef.current = null;
+      prevUserItemCountRef.current = 0;
+      return;
+    }
+    let userItemCount = 0;
+    for (const item of activeTurn.items) {
+      if (item.kind === 'user') {
+        userItemCount += 1;
+      }
+    }
+    const isNewTurn = prevTurnIdRef.current !== activeTurn.turnId;
+    const hasNewUserEntry = !isNewTurn && userItemCount > prevUserItemCountRef.current;
+    prevTurnIdRef.current = activeTurn.turnId;
+    prevUserItemCountRef.current = userItemCount;
+    onTailUpdate?.(isNewTurn || hasNewUserEntry ? { force: true } : undefined);
   }, [activeTurn, onTailUpdate]);
 
   if (!activeTurn) {

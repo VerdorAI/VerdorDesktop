@@ -163,6 +163,8 @@ export interface SessionStoreState {
   inFlightCommandsBySession: Record<string, number>;
   /** 仅保存首条正文，不把本地消息写入服务端回合或快照。 */
   firstMessageBySession: Record<string, { text: string; failed: boolean }>;
+  /** 当前激活会话每发起一次用户发言指令（`submitTurn` / `deliverTurn` / `steer` / `followUp`）即单调递增，供时间轴无条件恢复吸底并强制置底（BUG 0118）。 */
+  userSendScrollNonce: number;
   /** 断流或重连快照同步通知横幅状态；无提示或已关闭时为 `null`。 */
   streamGapNotice: StreamGapNotice | null;
   /** 各会话 ID 对应的待处理权限审批计数映射表（与 `pendingApprovalIdsBySession` 保持严格一致）。 */

@@ -19,6 +19,12 @@ import { evaluateHarnessFeature } from '@/entities/harness/capabilities';
 import type { TimelineContinuationMarker, TimelineTurn } from '@/entities/timeline/index';
 import type { RollbackMode, TurnCheckpointSummary__Output } from '@shared/types/index';
 import { cn } from '@/lib/utils';
+import {
+  CHAT_TIMELINE_BOTTOM_THRESHOLD_PX,
+  evaluateAtBottomTransition,
+  readScrollViewportMetrics,
+  type ScrollViewportMetrics,
+} from '@/lib/autoScroll';
 import { isAskUserQuestionToolName, turnStartsWithAskQuestionReply } from '@/features/approval/index';
 import { getVerdorClient } from '@/platform';
 import { useConnectionStore } from '@/stores/connection.store';
@@ -39,7 +45,7 @@ import { buildProviderCatalog } from '../composer/providerCatalog';
 // ==============================
 
 /** 自动切换为虚拟滚动渲染的轮次或条目总数阈值（超过该阈值即启用 `VirtualList`）。 */
-export { VIRTUALIZATION_ITEM_THRESHOLD };
+export { CHAT_TIMELINE_BOTTOM_THRESHOLD_PX, VIRTUALIZATION_ITEM_THRESHOLD };
 
 /**
  * {@link ChatTimeline} 组件的输入属性。
@@ -86,6 +92,7 @@ export const ChatTimeline = React.memo(function ChatTimeline({
   const firstMessage = useSessionStore((s) =>
     s.activeSessionId ? s.firstMessageBySession[s.activeSessionId] : undefined,
   );
+  const userSendScrollNonce = useSessionStore((s) => s.userSendScrollNonce);
   const committedTurns = useSessionStore((s) => s.committedTurns);
   const timelineCache = useTimelineDisplayCache(activeSessionId, committedTurns);
   const loadingSnapshot = useSessionStore((s) => s.loadingSnapshot);
@@ -344,6 +351,19 @@ export const ChatTimeline = React.memo(function ChatTimeline({
   const plainScrollRef = React.useRef<HTMLDivElement | null>(null);
   const virtualListRef = React.useRef<VirtualListHandle | null>(null);
   const pendingScrollAnchorRef = React.useRef<{ prevHeight: number; prevTop: number } | null>(null);
+  const prevPlainMetricsRef = React.useRef<ScrollViewportMetrics | null>(null);
+  const userScrollUpUntilRef = React.useRef(0);
+  const lastTouchYRef = React.useRef<number | null>(null);
+  const settleRafRef = React.useRef<number | null>(null);
+
+  const cancelScheduledSettle = React.useCallback(() => {
+    if (settleRafRef.current !== null) {
+      window.cancelAnimationFrame(settleRafRef.current);
+      settleRafRef.current = null;
+    }
+  }, []);
+
+  React.useEffect(() => () => cancelScheduledSettle(), [cancelScheduledSettle]);
 
   const totalCommittedItemCount = React.useMemo(() => {
     let count = 0;
@@ -361,12 +381,18 @@ export const ChatTimeline = React.memo(function ChatTimeline({
 
   const scrollToBottom = React.useCallback(
     (behavior: ScrollBehavior = 'auto') => {
+      userScrollUpUntilRef.current = 0;
       if (useVirtual) {
         virtualListRef.current?.scrollToBottom(behavior);
       } else {
         const el = plainScrollRef.current;
         if (el) {
-          el.scrollTo({ top: el.scrollHeight, behavior });
+          if (behavior === 'smooth') {
+            el.scrollTo({ top: el.scrollHeight, behavior });
+          } else {
+            el.scrollTop = el.scrollHeight;
+          }
+          prevPlainMetricsRef.current = readScrollViewportMetrics(el);
         }
       }
       if (!atBottomRef.current) {
@@ -377,41 +403,122 @@ export const ChatTimeline = React.memo(function ChatTimeline({
     [useVirtual],
   );
 
-  // 切换会话或完成初始快照同步后重置滚动位置至底部，卸载或重新调度时取消未执行动画帧。
+  // 多帧沉降置底调度器：用户发送消息或切换会话时用 force=true 强制恢复吸底并覆盖后续布局帧；
+  // 若沉降期间用户主动向上滚动或触发锚点定位，立即中止以免抢占用户视角。
+  const scheduleSettleBottom = React.useCallback(
+    (options?: { force?: boolean; passes?: number }) => {
+      const force = Boolean(options?.force);
+      const passes = Math.max(1, options?.passes ?? 1);
+      if (!force && !atBottomRef.current) return;
+
+      cancelScheduledSettle();
+
+      const applyBottom = () => {
+        const viewport = virtualListRef.current?.getScrollElement() ?? plainScrollRef.current;
+        if (!viewport || viewport.dataset.timelinePositioning) return false;
+        if (virtualListRef.current) {
+          virtualListRef.current.scrollToBottom('auto');
+        } else if (plainScrollRef.current) {
+          plainScrollRef.current.scrollTop = plainScrollRef.current.scrollHeight;
+          prevPlainMetricsRef.current = readScrollViewportMetrics(plainScrollRef.current);
+        }
+        if (!atBottomRef.current) {
+          atBottomRef.current = true;
+          setAtBottom(true);
+        }
+        return true;
+      };
+
+      if (force) {
+        userScrollUpUntilRef.current = 0;
+        if (!atBottomRef.current) {
+          atBottomRef.current = true;
+          setAtBottom(true);
+        }
+        applyBottom();
+      }
+
+      let remaining = passes;
+      const step = () => {
+        settleRafRef.current = null;
+        if (performance.now() <= userScrollUpUntilRef.current) return;
+        if (!atBottomRef.current) return;
+        applyBottom();
+        remaining -= 1;
+        if (remaining > 0) {
+          settleRafRef.current = window.requestAnimationFrame(step);
+        }
+      };
+      settleRafRef.current = window.requestAnimationFrame(step);
+    },
+    [cancelScheduledSettle],
+  );
+
+  // 切换会话或完成初始快照同步后重置滚动位置与度量基线至底部。
   React.useEffect(() => {
+    prevPlainMetricsRef.current = null;
     if (!activeSessionId || loadingSnapshot) return;
-    const raf = window.requestAnimationFrame(() => {
-      scrollToBottom('auto');
-    });
-    return () => window.cancelAnimationFrame(raf);
-  }, [activeSessionId, loadingSnapshot, scrollToBottom]);
+    scheduleSettleBottom({ force: true, passes: 3 });
+    return () => cancelScheduledSettle();
+  }, [activeSessionId, loadingSnapshot, scheduleSettleBottom, cancelScheduledSettle]);
+
+  // BUG 0118：用户发送新消息（submitTurn / deliverTurn / steer / followUp）时无条件恢复吸底并多帧沉降置底。
+  React.useEffect(() => {
+    if (userSendScrollNonce <= 0) return;
+    scheduleSettleBottom({ force: true, passes: 4 });
+  }, [userSendScrollNonce, scheduleSettleBottom]);
+
+  // 新会话首条乐观消息插入时同样无条件置底。
+  React.useEffect(() => {
+    if (!firstMessage) return;
+    scheduleSettleBottom({ force: true, passes: 3 });
+  }, [firstMessage, scheduleSettleBottom]);
 
   // 当视图仍停留在底部阈值内时，跟随新提交轮次自动下滚。
   React.useEffect(() => {
     if (!atBottomRef.current) return;
-    const raf = window.requestAnimationFrame(() => {
-      scrollToBottom('auto');
-    });
-    return () => window.cancelAnimationFrame(raf);
-  }, [committedTurns.length, scrollToBottom]);
+    scheduleSettleBottom({ passes: 2 });
+  }, [committedTurns.length, scheduleSettleBottom]);
 
-  // 传递引用稳定的尾流通知回调：流式输出增长时仅驱动滚动定位而不触发 ChatTimeline 重渲染。
-  const handleTailUpdate = React.useCallback(() => {
-    if (!atBottomRef.current) return;
-    window.requestAnimationFrame(() => {
-      const viewport = virtualListRef.current?.getScrollElement() ?? plainScrollRef.current;
-      if (!atBottomRef.current || viewport?.dataset.timelinePositioning) return;
-      if (virtualListRef.current) {
-        virtualListRef.current.scrollToBottom('auto');
-      } else if (plainScrollRef.current) {
-        plainScrollRef.current.scrollTop = plainScrollRef.current.scrollHeight;
+  // 传递引用稳定的尾流通知回调：流式输出增长时仅驱动滚动定位而不触发 ChatTimeline 重渲染；
+  // 新轮次启动或轮次内新增用户发言时携带 force=true 强制恢复吸底并沉降置底。
+  const handleTailUpdate = React.useCallback(
+    (options?: { force?: boolean }) => {
+      if (options?.force) {
+        scheduleSettleBottom({ force: true, passes: 4 });
+        return;
       }
-    });
-  }, []);
+      if (!atBottomRef.current) return;
+      scheduleSettleBottom({ passes: 1 });
+    },
+    [scheduleSettleBottom],
+  );
 
   const getActiveScrollElement = React.useCallback((): HTMLDivElement | null => {
     return useVirtual ? virtualListRef.current?.getScrollElement() ?? null : plainScrollRef.current;
   }, [useVirtual]);
+
+  // BUG 0118：使用轻量 ResizeObserver 监听滚动视口与内容层高度变化（如代码块高亮展开、图片加载、
+  // 流式换行、输入框伸缩），仅在吸底态且无用户上滑意图时自动压底，避免异步布局增长导致提前脱底。
+  React.useEffect(() => {
+    if (typeof ResizeObserver === 'undefined') return;
+    const viewport = getActiveScrollElement();
+    if (!viewport) return;
+    const contentEl =
+      viewport.querySelector<HTMLElement>('[data-slot="chat-timeline-column"]') ??
+      viewport.querySelector<HTMLElement>('[data-slot="virtual-list-content"]');
+
+    const observer = new ResizeObserver(() => {
+      if (!atBottomRef.current || viewport.dataset.timelinePositioning) return;
+      if (performance.now() <= userScrollUpUntilRef.current) return;
+      scheduleSettleBottom({ passes: 1 });
+    });
+    observer.observe(viewport);
+    if (contentEl) {
+      observer.observe(contentEl);
+    }
+    return () => observer.disconnect();
+  }, [activeSessionId, loadingSnapshot, useVirtual, getActiveScrollElement, scheduleSettleBottom]);
 
   // 切换展示偏好时以变更前的正文或轮次为锚点，不因较早步骤变高而跳到下一轮。
   React.useLayoutEffect(() => {
@@ -468,24 +575,74 @@ export const ChatTimeline = React.memo(function ChatTimeline({
     }
   }, [committedTurns, getActiveScrollElement, loadingOlderMessages]);
 
+  const handlePlainWheel = React.useCallback(
+    (event: React.WheelEvent<HTMLDivElement>) => {
+      if (event.deltaY < 0) {
+        userScrollUpUntilRef.current = performance.now() + 260;
+        cancelScheduledSettle();
+      } else if (event.deltaY > 0) {
+        userScrollUpUntilRef.current = 0;
+      }
+    },
+    [cancelScheduledSettle],
+  );
+
+  const handlePlainTouchStart = React.useCallback((event: React.TouchEvent<HTMLDivElement>) => {
+    lastTouchYRef.current = event.touches[0]?.clientY ?? null;
+  }, []);
+
+  const handlePlainTouchMove = React.useCallback(
+    (event: React.TouchEvent<HTMLDivElement>) => {
+      const nextY = event.touches[0]?.clientY;
+      if (nextY === undefined) return;
+      if (lastTouchYRef.current !== null && nextY > lastTouchYRef.current + 2) {
+        userScrollUpUntilRef.current = performance.now() + 260;
+        cancelScheduledSettle();
+      }
+      lastTouchYRef.current = nextY;
+    },
+    [cancelScheduledSettle],
+  );
+
   const handlePlainScroll = React.useCallback(() => {
     const el = plainScrollRef.current;
     if (!el) return;
-    const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
-    const nextAtBottom = distance <= BOTTOM_THRESHOLD_PX;
-    if (nextAtBottom !== atBottomRef.current) {
-      atBottomRef.current = nextAtBottom;
-      setAtBottom(nextAtBottom);
+    const nextMetrics = readScrollViewportMetrics(el);
+    const userScrollUpIntent = performance.now() <= userScrollUpUntilRef.current;
+    const transition = evaluateAtBottomTransition({
+      prevAtBottom: atBottomRef.current,
+      prevMetrics: prevPlainMetricsRef.current,
+      nextMetrics,
+      thresholdPx: CHAT_TIMELINE_BOTTOM_THRESHOLD_PX,
+      userScrollUpIntent,
+    });
+
+    if (transition.shouldReassertBottom && !el.dataset.timelinePositioning) {
+      el.scrollTop = el.scrollHeight;
+      prevPlainMetricsRef.current = readScrollViewportMetrics(el);
+    } else {
+      prevPlainMetricsRef.current = nextMetrics;
     }
-    if (!nextAtBottom && el.scrollTop <= TOP_LAZY_LOAD_THRESHOLD_PX) {
+
+    if (transition.atBottom !== atBottomRef.current) {
+      atBottomRef.current = transition.atBottom;
+      setAtBottom(transition.atBottom);
+    }
+    if (!transition.atBottom && el.scrollTop <= TOP_LAZY_LOAD_THRESHOLD_PX) {
       triggerLoadOlderMessages();
     }
   }, [triggerLoadOlderMessages]);
 
-  const handleVirtualAtBottomChange = React.useCallback((nextAtBottom: boolean) => {
-    atBottomRef.current = nextAtBottom;
-    setAtBottom(nextAtBottom);
-  }, []);
+  const handleVirtualAtBottomChange = React.useCallback(
+    (nextAtBottom: boolean) => {
+      if (!nextAtBottom) {
+        cancelScheduledSettle();
+      }
+      atBottomRef.current = nextAtBottom;
+      setAtBottom(nextAtBottom);
+    },
+    [cancelScheduledSettle],
+  );
 
   const handleVirtualScroll = React.useCallback(
     (el: HTMLDivElement) => {
@@ -816,7 +973,7 @@ export const ChatTimeline = React.memo(function ChatTimeline({
           getItemKey={getTurnKey}
           estimateSize={estimateTurnSize}
           overscan={6}
-          bottomThresholdPx={BOTTOM_THRESHOLD_PX}
+          bottomThresholdPx={CHAT_TIMELINE_BOTTOM_THRESHOLD_PX}
           onAtBottomChange={handleVirtualAtBottomChange}
           onScroll={handleVirtualScroll}
           aria-label="对话时间轴"
@@ -845,6 +1002,9 @@ export const ChatTimeline = React.memo(function ChatTimeline({
           ref={plainScrollRef}
           data-timeline-scroll
           onScroll={handlePlainScroll}
+          onWheel={handlePlainWheel}
+          onTouchStart={handlePlainTouchStart}
+          onTouchMove={handlePlainTouchMove}
           data-plan-padded={hasFloatingPlan ? 'true' : undefined}
           style={scrollRightPaddingStyle}
           className={cn(
@@ -989,7 +1149,6 @@ export const ChatTimeline = React.memo(function ChatTimeline({
 // 私有阈值常量与空状态占位符
 // ==============================
 
-const BOTTOM_THRESHOLD_PX = 48; // 认定滚动条已处于底部的像素容差阈值
 const TOP_LAZY_LOAD_THRESHOLD_PX = 120; // 向上滚动接近顶部时自动触发历史懒加载的像素阈值
 
 // 当会话既无已提交轮次又无进行中轮次与待审批请求时展示的居中空状态提示。

@@ -519,6 +519,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
   subSessionsByParentId: {},
   loadingSubSessionsByParentId: {},
   firstMessageBySession: {},
+  userSendScrollNonce: 0,
   bootstrapRecordBySessionId: {},
   activeBootstrapHeader: null,
   welcomeDraftMarkup: '',
@@ -1455,12 +1456,18 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
           failed: false,
         }
       : null;
+    const isUserMessageCommand = Boolean(
+      req.submitTurn || req.deliverTurn || req.steer || req.followUp,
+    );
     set((prev) => {
       const nextCount = (prev.inFlightCommandsBySession[sessionId] ?? 0) + 1;
       const nextInFlight = { ...prev.inFlightCommandsBySession, [sessionId]: nextCount };
       return {
         inFlightCommandsBySession: nextInFlight,
         sendingCommand: Boolean(prev.activeSessionId && (nextInFlight[prev.activeSessionId] ?? 0) > 0),
+        ...(isUserMessageCommand && prev.activeSessionId === sessionId
+          ? { userSendScrollNonce: prev.userSendScrollNonce + 1 }
+          : {}),
         ...(pending && { firstMessageBySession: { ...prev.firstMessageBySession, [sessionId]: pending } }),
       };
     });
@@ -2556,6 +2563,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
       subSessionsByParentId: {},
       loadingSubSessionsByParentId: {},
       firstMessageBySession: {},
+      userSendScrollNonce: 0,
       bootstrapRecordBySessionId: {},
       activeBootstrapHeader: null,
       welcomeDraftMarkup: '',
