@@ -234,6 +234,7 @@ let startupAutoConnectAttempted = false;
  */
 let connectionOpGen = 0;
 let configSummaryGen = 0;
+let harnessProbeGen = 0;
 
 function resolveConfigSummaryNodeKey(
   state: Pick<ConnectionStoreState, 'activeNodeId' | 'connection'>,
@@ -437,9 +438,15 @@ export const useConnectionStore = create<ConnectionStoreState>((set, get) => ({
   },
 
   refreshHarnesses: async (forceProbe = true) => {
+    const gen = ++harnessProbeGen;
+    const expectedNodeKey = resolveConfigSummaryNodeKey(get());
     set({ harnessesProbing: true });
     try {
       const harnesses = await getVerdorClient().listHarnesses(forceProbe);
+      // BUG 0113：与 refreshConfigSummary 对齐，切节点后旧探测回包绝不覆写新节点能力矩阵。
+      if (gen !== harnessProbeGen || resolveConfigSummaryNodeKey(get()) !== expectedNodeKey) {
+        return get().connection.harnesses;
+      }
       set((prev) => ({
         harnessesProbing: false,
         connection: {
@@ -449,8 +456,10 @@ export const useConnectionStore = create<ConnectionStoreState>((set, get) => ({
       }));
       return harnesses;
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      set({ harnessesProbing: false, lastError: message });
+      if (gen === harnessProbeGen && resolveConfigSummaryNodeKey(get()) === expectedNodeKey) {
+        const message = err instanceof Error ? err.message : String(err);
+        set({ harnessesProbing: false, lastError: message });
+      }
       throw err;
     }
   },
@@ -515,6 +524,7 @@ export const useConnectionStore = create<ConnectionStoreState>((set, get) => ({
   reset: () => {
     startupAutoConnectAttempted = false;
     configSummaryGen += 1;
+    harnessProbeGen += 1;
     set({
       nodes: [],
       activeNodeId: null,

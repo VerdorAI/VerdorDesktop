@@ -1816,23 +1816,43 @@ export class HubRpcService {
       throw new HubRpcError('internal', '当前运行时缺少 fetch 实现，无法访问 VerdorHub');
     }
     const safeHubUrl = assertSafeHubControlUrl(hubUrl);
-    const controller =
-      typeof timeoutMs === 'number' && timeoutMs > 0 && typeof AbortController === 'function'
-        ? new AbortController()
-        : null;
-    const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+    // BUG 0113：默认赋予 15s 有限超时，且定时器覆盖至响应体读取完成，避免半开响应体永久挂起。
+    const effectiveTimeoutMs =
+      typeof timeoutMs === 'number' && timeoutMs > 0 ? timeoutMs : 15_000;
+    const controller = typeof AbortController === 'function' ? new AbortController() : null;
+    let timedOut = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const timeoutPromise = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        timedOut = true;
+        controller?.abort();
+        reject(new HubRpcError('deadline_exceeded', `VerdorHub 请求超时（${effectiveTimeoutMs}ms）`));
+      }, effectiveTimeoutMs);
+    });
 
     let response: Response;
+    let rawText = '';
     try {
-      response = await this.fetchImpl(`${safeHubUrl}${path}`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/x-www-form-urlencoded',
-        },
-        body: new URLSearchParams(params).toString(),
-        ...(controller ? { signal: controller.signal } : {}),
-      });
+      response = await Promise.race([
+        this.fetchImpl(`${safeHubUrl}${path}`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/x-www-form-urlencoded',
+          },
+          body: new URLSearchParams(params).toString(),
+          ...(controller ? { signal: controller.signal } : {}),
+        }),
+        timeoutPromise,
+      ]);
+      rawText = await Promise.race([
+        response.text().catch(() => ''),
+        timeoutPromise,
+      ]);
     } catch (err) {
+      if (err instanceof HubRpcError) throw err;
+      if (timedOut) {
+        throw new HubRpcError('deadline_exceeded', `VerdorHub 请求超时（${effectiveTimeoutMs}ms）`);
+      }
       throw new HubRpcError(
         'unavailable',
         `无法连接到 VerdorHub（${safeHubUrl}）：${err instanceof Error ? err.message : String(err)}`,
@@ -1843,7 +1863,6 @@ export class HubRpcService {
       }
     }
 
-    const rawText = await response.text().catch(() => '');
     if (!response.ok) {
       let errCode = mapHttpStatusToConnectCode(response.status);
       let errMsg = `VerdorHub OAuth2 请求失败（HTTP ${response.status}）`;
@@ -1897,21 +1916,40 @@ export class HubRpcService {
       headers.Authorization = `Bearer ${bearerToken}`;
     }
 
-    const controller =
-      typeof timeoutMs === 'number' && timeoutMs > 0 && typeof AbortController === 'function'
-        ? new AbortController()
-        : null;
-    const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+    const effectiveTimeoutMs =
+      typeof timeoutMs === 'number' && timeoutMs > 0 ? timeoutMs : 15_000;
+    const controller = typeof AbortController === 'function' ? new AbortController() : null;
+    let timedOut = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const timeoutPromise = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        timedOut = true;
+        controller?.abort();
+        reject(new HubRpcError('deadline_exceeded', `VerdorHub 请求超时（${effectiveTimeoutMs}ms）`));
+      }, effectiveTimeoutMs);
+    });
 
     let response: Response;
+    let bodyText = '';
     try {
-      response = await this.fetchImpl(`${safeHubUrl}/${service}/${method}`, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify(payload),
-        ...(controller ? { signal: controller.signal } : {}),
-      });
+      response = await Promise.race([
+        this.fetchImpl(`${safeHubUrl}/${service}/${method}`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify(payload),
+          ...(controller ? { signal: controller.signal } : {}),
+        }),
+        timeoutPromise,
+      ]);
+      bodyText = await Promise.race([
+        response.ok ? response.text() : response.text().catch(() => ''),
+        timeoutPromise,
+      ]);
     } catch (err) {
+      if (err instanceof HubRpcError) throw err;
+      if (timedOut) {
+        throw new HubRpcError('deadline_exceeded', `VerdorHub 请求超时（${effectiveTimeoutMs}ms）`);
+      }
       throw new HubRpcError(
         'unavailable',
         `无法连接到 VerdorHub（${safeHubUrl}）：${err instanceof Error ? err.message : String(err)}`,
@@ -1925,7 +1963,7 @@ export class HubRpcService {
     if (!response.ok) {
       let code = mapHttpStatusToConnectCode(response.status);
       let message = `VerdorHub 请求失败（HTTP ${response.status}）`;
-      const rawText = await response.text().catch(() => '');
+      const rawText = bodyText;
       if (rawText) {
         try {
           const errJson = JSON.parse(rawText) as { code?: unknown; message?: unknown };
@@ -1942,7 +1980,7 @@ export class HubRpcService {
       throw new HubRpcError(code, message, response.status);
     }
 
-    const text = await response.text();
+    const text = bodyText;
     if (!text.trim()) {
       return {} as TRes;
     }

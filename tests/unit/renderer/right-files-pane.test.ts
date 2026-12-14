@@ -118,9 +118,9 @@ describe('Right Files workspace contracts', () => {
     ws().setExpandedDirs(root, ['src']);
     ws().toggleExpandedDir(root, 'src/nested');
     await vi.advanceTimersByTimeAsync(220);
-    expect(watchWorkspaceDirs).toHaveBeenCalledExactlyOnceWith({
+    expect(watchWorkspaceDirs).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
       workspaceRoot: root, relativeDirs: ['', 'src', 'src/nested'], includeGitDir: true,
-    });
+    }));
     ws().invalidateDirectories(canonicalRoot, ['src']);
     expect(Object.keys(ws().directoryCache)).toEqual([workspaceCacheKey(root, 'docs')]);
     expect(Object.keys(ws().filePreviewCache)).toEqual([workspaceCacheKey(root, 'docs/file.txt')]);
@@ -161,15 +161,15 @@ describe('Right Files workspace contracts', () => {
     ws().setWorkspaceRoot(root);
     ws().setExpandedDirs(root, ['src']);
     await vi.advanceTimersByTimeAsync(220);
-    expect(watchWorkspaceDirs).toHaveBeenCalledWith({
+    expect(watchWorkspaceDirs).toHaveBeenCalledWith(expect.objectContaining({
       workspaceRoot: root, relativeDirs: ['', 'src'], includeGitDir: true,
-    });
+    }));
 
     // 切换到另一项目，应主动退订旧工作区监听
     ws().setWorkspaceRoot(otherRoot);
-    expect(watchWorkspaceDirs).toHaveBeenCalledWith({
+    expect(watchWorkspaceDirs).toHaveBeenCalledWith(expect.objectContaining({
       workspaceRoot: root, relativeDirs: [], includeGitDir: false,
-    });
+    }));
 
     // 非活跃工作区收到 gitChanged 通知时，仅清理缓存而不在后台触发 getGitStatus
     ws().invalidateDirectories(root, [], true);
@@ -192,9 +192,9 @@ describe('Right Files workspace contracts', () => {
     // 设置活跃工作区即自动后台注册监听（不依赖右侧栏展开）
     ws().setWorkspaceRoot(root);
     await vi.advanceTimersByTimeAsync(200);
-    expect(watchWorkspaceDirs).toHaveBeenCalledExactlyOnceWith({
+    expect(watchWorkspaceDirs).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
       workspaceRoot: root, relativeDirs: [''], includeGitDir: true,
-    });
+    }));
 
     // 首次拉取填充缓存
     await ws().loadWorkspaceGit(root);
@@ -234,17 +234,17 @@ describe('Right Files workspace contracts', () => {
     useUiStore.getState().openFileTabInPane(0, root, 'deep/sub/note.md');
     ws().ensureWorkspaceWatch(root, { force: true });
     await vi.advanceTimersByTimeAsync(100);
-    expect(watchWorkspaceDirs).toHaveBeenCalledWith({
+    expect(watchWorkspaceDirs).toHaveBeenCalledWith(expect.objectContaining({
       workspaceRoot: root, relativeDirs: ['', 'deep/sub'], includeGitDir: true,
-    });
+    }));
 
     // 重连时调用 rearmWorkspaceWatches 即使工作区曾登记过也必须重新订阅
     watchWorkspaceDirs.mockClear();
     ws().rearmWorkspaceWatches();
     await vi.advanceTimersByTimeAsync(100);
-    expect(watchWorkspaceDirs).toHaveBeenCalledWith({
+    expect(watchWorkspaceDirs).toHaveBeenCalledWith(expect.objectContaining({
       workspaceRoot: root, relativeDirs: ['', 'deep/sub'], includeGitDir: true,
-    });
+    }));
 
     // 先加载目录与文件，sha256 未变时 SWR 校对保持缓存引用不变；外部变更后原子更新
     await ws().loadDirectory(root, '');

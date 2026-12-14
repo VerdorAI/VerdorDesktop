@@ -606,6 +606,11 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
   const gitReads = new Map<string, number>();
   const readVersions = new Map<string, number>();
   const watches = new Map<string, ReturnType<typeof setTimeout>>();
+  const WORKSPACE_WATCH_SUBSCRIPTION_ID =
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? `ws-sub-${crypto.randomUUID()}`
+      : `ws-sub-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  let watchSubscriptionRev = 0;
   const gitRefreshTimers = new Map<string, ReturnType<typeof setTimeout>>();
   const filesRefreshTimers = new Map<string, ReturnType<typeof setTimeout>>();
   const gitInflight = new Map<string, Promise<void>>();
@@ -784,12 +789,20 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
         ...collectAutoSubdirWatchDirs(safeRoot),
       ].filter(Boolean)),
     ];
+    const nextWatchRevision = () => {
+      watchSubscriptionRev += 1;
+      return String(watchSubscriptionRev);
+    };
     watches.set(safeRoot, setTimeout(() => {
       watches.delete(safeRoot);
       const client = getVerdorClient();
       if (typeof client.watchWorkspaceDirs !== 'function') return;
       void client.watchWorkspaceDirs({
-        workspaceRoot: safeRoot, relativeDirs: ['', ...relativeDirs], includeGitDir: true,
+        workspaceRoot: safeRoot,
+        relativeDirs: ['', ...relativeDirs],
+        includeGitDir: true,
+        subscriptionId: WORKSPACE_WATCH_SUBSCRIPTION_ID,
+        subscriptionRevision: nextWatchRevision(),
       }).then(({ workspaceRoot }) => {
         if (generation === epoch) {
           activeWatchedRoots.add(safeRoot);
@@ -878,8 +891,13 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
       if (isKept(root)) continue;
       activeWatchedRoots.delete(root);
       if (unsupportedWatchRoots.has(root)) continue;
+      watchSubscriptionRev += 1;
       void getVerdorClient().watchWorkspaceDirs({
-        workspaceRoot: root, relativeDirs: [], includeGitDir: false,
+        workspaceRoot: root,
+        relativeDirs: [],
+        includeGitDir: false,
+        subscriptionId: WORKSPACE_WATCH_SUBSCRIPTION_ID,
+        subscriptionRevision: String(watchSubscriptionRev),
       }).catch(() => {});
     }
   };

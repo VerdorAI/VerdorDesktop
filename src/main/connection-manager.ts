@@ -656,6 +656,14 @@ export class ConnectionManager extends EventEmitter {
       await activeStaged.commit();
       staged = null;
 
+      // BUG 0113：commit() 让渡点后再次校验连接代次，防止期间断开或切节点被旧连接覆写。
+      if (dialGen !== this.sessionGeneration) {
+        if (candidateSidecar) {
+          await candidateSidecar.stop().catch(() => {});
+        }
+        return this.getState();
+      }
+
       if (candidateSidecar) {
         const previousSidecar = this.sidecar;
         this.sidecar = candidateSidecar;
@@ -679,6 +687,11 @@ export class ConnectionManager extends EventEmitter {
         await previousSidecar.stop().catch(() => {});
       } else {
         await this.sidecar.stop().catch(() => {});
+      }
+
+      // BUG 0113：边车停止让渡点后再次核验连接代次，避免过期连接写入 activeRemoteTransport/connected 态。
+      if (dialGen !== this.sessionGeneration) {
+        return this.getState();
       }
 
       this.activeRemoteTransport = nextRemoteTransport;
@@ -1179,7 +1192,12 @@ export class ConnectionManager extends EventEmitter {
    * @throws `Error` 当尚未建立有效连接时由底层 RPC 客户端池抛出
    */
   public async refreshHarnesses(forceProbe = true): Promise<HarnessInfo__Output[]> {
+    const gen = this.sessionGeneration;
     const harnesses = await this.rpc.listHarnesses(forceProbe);
+    // BUG 0113：切节点或断开后旧探测回包绝不污染当前连接态的 harnesses 能力矩阵。
+    if (gen !== this.sessionGeneration) {
+      return this.state.harnesses;
+    }
     this.updateState({ harnesses });
     return harnesses;
   }

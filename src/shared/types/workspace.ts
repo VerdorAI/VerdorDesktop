@@ -231,6 +231,12 @@ export interface WatchWorkspaceDirsInput {
   readonly relativeDirs: readonly string[];
   /** 是否同步监听 `.git` 元数据变更以驱动 Git 状态刷新。 */
   readonly includeGitDir?: boolean;
+  /** 多端监听隔离订阅 ID（BUG 0113）。 */
+  readonly subscriptionId?: string;
+  /** 调用方客户端实例 ID（可选，缺省由 Daemon 从请求头提取）。 */
+  readonly clientInstanceId?: string;
+  /** 同订阅内单调递增的修订号，防止乱序旧包覆盖最新订阅。 */
+  readonly subscriptionRevision?: string | number;
 }
 
 /**
