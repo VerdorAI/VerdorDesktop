@@ -82,9 +82,12 @@ describe('plan/0062 Wave 1 · generate-updater-manifests.mjs 6 架构集中合�
     expect(res.manifests['latest.yml']).toContain(`Verdor-Setup-${ver}-win-arm64.exe`);
     expect(res.manifests['latest.yml']).not.toContain('blockMapSize');
 
-    // Linux 精确写入内嵌 blockMapSize
+    // Linux 精确写入内嵌 blockMapSize 且两架构清单严格互斥，禁止混排
     expect(res.manifests['latest-linux.yml']).toContain(`blockMapSize: ${x64BmSize}`);
+    expect(res.manifests['latest-linux.yml']).not.toContain('arm64');
     expect(res.manifests['latest-linux-arm64.yml']).toContain(`blockMapSize: ${arm64BmSize}`);
+    expect(res.manifests['latest-linux-arm64.yml']).not.toContain('x86_64');
+    expect(res.manifests['latest-linux-arm64.yml']).not.toContain('-x64.');
 
     // 验证每份 YAML 均有对应 .sha256 与可验签的 .sig
     for (const name of res.writtenFiles) {
