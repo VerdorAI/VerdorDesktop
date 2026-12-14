@@ -25,6 +25,11 @@ import { ContextualDeviceScopePill } from '@/components/common/ContextualDeviceS
 import { Button } from '@/components/ui/button';
 import { floatingShellVariants } from '@/components/ui/floating-panel';
 import { ResizeHandle } from '@/components/ui/resize-handle';
+import {
+  SPRING_VELVET_DISMISS,
+  SPRING_VELVET_PANEL,
+  resolveVelvetTransition,
+} from '@/lib/motion';
 import { cn } from '@/lib/utils';
 import { getPlatformCapabilities } from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
@@ -52,10 +57,7 @@ import {
 // 私有几何、动效与范围分段常量
 // ==============================
 
-const SPRING_DETAIL_ENTER: Transition = { type: 'spring', stiffness: 380, damping: 32, mass: 0.9 };
-const SPRING_DETAIL_EXIT: Transition = { type: 'spring', stiffness: 460, damping: 38, mass: 0.85 };
-const REDUCED_TRANSITION: Transition = { duration: 0.12, ease: 'easeOut' };
-const INSTANT_TRANSITION: Transition = { duration: 0 };
+// 详情卡弹簧唯一真源统一来自 `@/lib/motion`（spec/0020 条款 2–3）
 
 const NARROW_SIDEBAR_BREAKPOINT = 1024;
 const DETAIL_MARGIN_GAP = 10;
@@ -354,18 +356,14 @@ export const UsageCanvas: React.FC = () => {
     Math.min(dynamicMaxDetailWidth, draftDetailWidth ?? rsideWidthPx),
   );
 
-  const detailEnterTransition: Transition =
-    resolvedMotionMode === 'off'
-      ? INSTANT_TRANSITION
-      : resolvedMotionMode === 'reduced'
-        ? REDUCED_TRANSITION
-        : SPRING_DETAIL_ENTER;
-  const detailExitTransition: Transition =
-    resolvedMotionMode === 'off'
-      ? INSTANT_TRANSITION
-      : resolvedMotionMode === 'reduced'
-        ? REDUCED_TRANSITION
-        : SPRING_DETAIL_EXIT;
+  const detailEnterTransition: Transition = resolveVelvetTransition(
+    resolvedMotionMode,
+    SPRING_VELVET_PANEL,
+  );
+  const detailExitTransition: Transition = resolveVelvetTransition(
+    resolvedMotionMode,
+    SPRING_VELVET_DISMISS,
+  );
 
   const providers = overview?.providers ?? [];
   const { livePlan, localOrPayg } = React.useMemo(

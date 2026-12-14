@@ -104,7 +104,8 @@
   --ease-standard: cubic-bezier(0.2, 0, 0, 1);
   --ease-panel: cubic-bezier(0.16, 1, 0.3, 1);
   --ease-flip: cubic-bezier(0.22, 1, 0.36, 1);
-  --ease-sheet-spring: cubic-bezier(0.22, 1.24, 0.36, 1);
+  /* 对齐 spec/0020 准临界阻尼丝绒基调：废止 >1 过冲假弹簧 */
+  --ease-sheet-spring: cubic-bezier(0.22, 1, 0.36, 1);
 
   /* 面向主题系统与开放插件（spec/0005）的语义动效变量 */
   --verdor-ease: var(--ease-standard);
@@ -305,13 +306,13 @@ html[data-motion="reduced"] {
     box-shadow var(--motion-ms) ease;
 }
 
-/* Right Side Sheet 水平与垂直（一分二全高）双维弹性过渡 */
+/* Right Side Sheet 水平与垂直（一分二全高）双维临界阻尼过渡（spec/0020） */
 .tx-sheet {
   transition:
-    width 320ms var(--ease-sheet-spring),
-    top 320ms var(--ease-sheet-spring),
-    height 320ms var(--ease-sheet-spring),
-    box-shadow 260ms ease;
+    width 420ms var(--ease-sheet-spring),
+    top 420ms var(--ease-sheet-spring),
+    height 420ms var(--ease-sheet-spring),
+    box-shadow 320ms ease;
 }
 
 html[data-motion="reduced"] .tx-sheet {

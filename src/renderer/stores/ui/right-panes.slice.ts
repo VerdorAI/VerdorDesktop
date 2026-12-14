@@ -639,6 +639,7 @@ export const createRightPanesSlice: StateCreator<
 
   applySessionStartBoard: () => {
     const prev = get();
+    set((state) => ({ sessionBoardRevealSeq: state.sessionBoardRevealSeq + 1 }));
     if (prev.boardPlacement === 'floating') {
       // 悬浮看板由 FloatingBoardOverlay 独立呈现，收起右侧面板避免旧的「文件系统/Git」在会话启动后自动弹出。
       if (prev.rightOpen) {

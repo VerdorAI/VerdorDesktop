@@ -77,6 +77,8 @@ export const useUiStore = create<UiStoreState>((set, get, api) => ({
   floatingOverlayHeightPct: 30,
   floatingBoardWidthPx: 356,
   subagentRevealSeq: 0,
+  sessionBoardRevealSeq: 0,
+  startupIntroPending: false,
   panes: createInitialRightPanes(),
   lastTabTransfer: null,
 
@@ -127,6 +129,18 @@ export const useUiStore = create<UiStoreState>((set, get, api) => ({
   ...createPreferencesSidebarSlice(set, get, api),
   ...createRightPanesSlice(set, get, api),
 
+  markStartupIntroPending: () => {
+    if (!get().startupIntroPending) {
+      set({ startupIntroPending: true });
+    }
+  },
+
+  clearStartupIntroPending: () => {
+    if (get().startupIntroPending) {
+      set({ startupIntroPending: false });
+    }
+  },
+
   reset: () => {
     const resolvedTheme = resolveTheme(INITIAL_THEME_MODE);
     const resolvedMotionMode = resolveMotionMode(INITIAL_MOTION_MODE);
@@ -154,6 +168,8 @@ export const useUiStore = create<UiStoreState>((set, get, api) => ({
       floatingOverlayHeightPct: 30,
       floatingBoardWidthPx: 356,
       subagentRevealSeq: 0,
+      sessionBoardRevealSeq: 0,
+      startupIntroPending: false,
       panes: createInitialRightPanes(),
       lastTabTransfer: null,
       rightSidePluginSlots: {},

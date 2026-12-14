@@ -28,6 +28,7 @@
  */
 
 export { ConnectionPage, type ConnectionPageProps } from './ConnectionPage';
+export { LaunchSplash, type LaunchSplashProps } from './LaunchSplash';
 export {
   WelcomeOnboardingSplit,
   type WelcomeOnboardingSplitProps,

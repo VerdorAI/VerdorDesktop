@@ -8,7 +8,7 @@
 import * as React from 'react';
 import { connectionDiagnostic, presentError } from '@/lib/presentError';
 import { useNavigate } from '@tanstack/react-router';
-import { ArrowLeft, Check, Copy, Info, Loader2, Unplug } from 'lucide-react';
+import { ArrowLeft, Check, Copy, Info, Unplug } from 'lucide-react';
 import type { DaemonBootstrapState } from '@shared/contracts/desktop-api';
 import type { LocalRuntimeLaunchMode } from '@shared/types/index';
 import { AsyncActionButton, StatusIndicator } from '@/components/common';
@@ -20,6 +20,7 @@ import { getPlatformCapabilities } from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
 import { useUiStore } from '@/stores/ui.store';
 import { HubAccountCard } from './HubAccountCard';
+import { LaunchSplash } from './LaunchSplash';
 import { LocalDaemonCard } from './LocalDaemonCard';
 import { RemoteNodeCard } from './RemoteNodeCard';
 import { WelcomeOnboardingSplit } from './WelcomeOnboardingSplit';
@@ -403,12 +404,37 @@ export const ConnectionPage: React.FC<ConnectionPageProps> = ({ onConnected, cla
   const showWelcomeGuide = !onboardingCompleted && !isConnected && canUseLocalRuntime;
   const showAutoConnectSplash = startupAutoConnecting && !manualSelectOpen && !isConnected;
 
+  // 当冷启动自动连接进行时标记一次性入场编排，确保就绪切入工作台时播放 Act II 丝绒三段入场（spec/0020 条款 6）。
+  React.useEffect(() => {
+    if (startupAutoConnecting && !manualSelectOpen && !isConnected) {
+      useUiStore.getState().markStartupIntroPending();
+    }
+  }, [isConnected, manualSelectOpen, startupAutoConnecting]);
+
   const dragBarStyle: React.CSSProperties | undefined = isElectron
     ? ({ WebkitAppRegion: 'drag' } as React.CSSProperties)
     : undefined;
   const noDragStyle: React.CSSProperties | undefined = isElectron
     ? ({ WebkitAppRegion: 'no-drag' } as React.CSSProperties)
     : undefined;
+
+  if (showAutoConnectSplash) {
+    return (
+      <div
+        data-slot="connection-page"
+        className={cn(
+          'contain-panel flex h-full w-full flex-col overflow-hidden bg-background text-foreground',
+          className,
+        )}
+      >
+        <LaunchSplash
+          launchMode={storedLaunchMode}
+          isElectron={isElectron}
+          onSwitchOtherDevice={() => setManualSelectOpen(true)}
+        />
+      </div>
+    );
+  }
 
   return (
     <div
@@ -459,29 +485,7 @@ export const ConnectionPage: React.FC<ConnectionPageProps> = ({ onConnected, cla
         ) : null}
       </header>
 
-      {showAutoConnectSplash ? (
-        <div
-          data-slot="startup-autoconnect-card"
-          className="flex flex-1 flex-col items-center justify-center px-6 py-12"
-        >
-          <div className="flex w-full max-w-[440px] flex-col items-center rounded-2xl border border-border bg-card p-7 text-center shadow-sm">
-            <div className="mb-4 flex size-12 items-center justify-center rounded-lg bg-primary/10 text-primary">
-              <Loader2 className="size-6 animate-spin" strokeWidth={1.75} />
-            </div>
-            <h1 className="text-[17px] font-medium text-foreground">正在准备 Verdor 服务…</h1>
-            <p className="mt-1.5 text-[13px] leading-relaxed text-muted-foreground">
-              {storedLaunchMode === 'persistent'
-                ? '正在连接本机后台服务，随后直接进入工作台。'
-                : '正在启动本机服务，随后直接进入工作台。'}
-            </p>
-            <div className="mt-5">
-              <Button variant="outline" size="sm" onClick={() => setManualSelectOpen(true)}>
-                切换其他设备
-              </Button>
-            </div>
-          </div>
-        </div>
-      ) : showWelcomeGuide ? (
+      {showWelcomeGuide ? (
         <div className="flex-1 overflow-y-auto scroll-smooth">
           <WelcomeOnboardingSplit
             selectedLaunchMode={selectedLaunchMode}

@@ -320,6 +320,10 @@ export interface UiStoreState {
   floatingBoardWidthPx: number;
   /** 新 SubAgent 出现触发看板被动打开与智能体卡片展开的单调递增信号序号。 */
   subagentRevealSeq: number;
+  /** 新对话开启触发右侧实况看板自动弹出编排的单调递增信号序号（仅运行时，不持久化）。 */
+  sessionBoardRevealSeq: number;
+  /** 冷启动自动连接完成进入工作台时的一次性 Act II 三段入场编排标志（仅运行时，不持久化）。 */
+  startupIntroPending: boolean;
   /** 右侧双分栏状态数组 `[pane0, pane1]`。 */
   panes: [RightPaneState, RightPaneState];
   /** 最近一次跨分栏页签迁移信号（供 `useBrowserStore` 等订阅者区分关闭与跨栏转移）。 */
@@ -671,6 +675,10 @@ export interface UiStoreState {
   ) => string;
   /** 按 ID 关闭并移除指定 Toast 通知。 */
   dismissToast: (id: string) => void;
+  /** 标记即将从冷启动开屏进入工作台，开启一次性的 Act II 三段入场编排（`spec/0020` 条款 6）。 */
+  markStartupIntroPending: () => void;
+  /** 清除冷启动一次性入场编排标志，避免日常切换会话重复播放。 */
+  clearStartupIntroPending: () => void;
   /** 将全部 UI 布局、主题、插件槽位与浮层状态还原为默认值并同步 DOM 属性。 */
   reset: () => void;
 }

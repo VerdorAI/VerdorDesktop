@@ -2,10 +2,11 @@
  * `[Renderer]` 渲染进程统一动效基础设施与预算守卫模块。
  *
  * @remarks
- * 本模块基于 `motion/react`（`LazyMotion` + `domMax` 树摇底座）提供全应用一致的动效常量、
- * 模式解析函数、瞬态高斯模糊预算钳制与组件级 Preset 构造器，严格对齐 `spec/0008` 条款三：
- * - **物理曲线与时长预算**：浮层入场使用 `EASE_OUT_EXPO`（`<= 220ms`），面板抽屉使用
- *   克制阻尼 `SPRING_PANEL` 或 `EASE_PANEL`（`220ms–300ms`），微交互与减动效档严格收紧；
+ * 本模块基于 `motion/react`（`LazyMotion` + `domMax` 树摇底座）提供全应用唯一权威的动效弹簧常量、
+ * 模式解析函数、瞬态高斯模糊预算钳制与组件级 Preset 构造器，严格对齐 `spec/0008` 条款三与 `spec/0020`：
+ * - **唯一丝绒临界阻尼弹簧阶梯（`spec/0020` 条款 3）**：全应用共享六档准临界阻尼弹簧
+ *   （`SPRING_VELVET_HERO / PANEL / COMPOSER / DOCK / CARD / DISMISS`，入场 $\zeta \in [0.95, 1.00]$、
+ *   收起 $\zeta \in [1.00, 1.08]$），杜绝硬弹过冲与业务层多头手写 `stiffness/damping`；
  * - **瞬态高斯模糊白名单**：高斯模糊半径严格钳制在 `[0, 3.5px]`、时长钳制在 `[0, 300ms]`，
  *   且终态强制声明 `filter: 'none'`，并在动画结束后通过 {@link clearInlineMotionFilter}
  *   即时回收内联 `filter` 与 `willChange`；
@@ -44,13 +45,86 @@ export const EASE_OUT_EXPO = [0.16, 1, 0.3, 1] as const;
 /** 面板与抽屉展开使用的克制减速曲线（`cubic-bezier(0.22, 1, 0.36, 1)`）。 */
 export const EASE_PANEL = [0.22, 1, 0.36, 1] as const;
 
-/** 面板/抽屉专用克制弹簧参数（高阻尼、无浮夸回弹，约 `220ms–300ms` 收敛）。 */
-export const SPRING_PANEL: Transition = {
+/** 微交互反馈使用的轻快减速曲线（`cubic-bezier(0.2, 0, 0, 1)`）。 */
+export const EASE_MICRO = [0.2, 0, 0, 1] as const;
+
+/**
+ * 启卷冷启动完成后的品牌 Logo 共享元素单段归中与主视觉焦点弹簧（`spec/0020` 条款 3）。
+ * 阻尼比 ζ = 0.950，自然收敛约 `590ms`，零过冲晃动。
+ */
+export const SPRING_VELVET_HERO: Transition = {
   type: 'spring',
-  stiffness: 360,
-  damping: 34,
+  stiffness: 165,
+  damping: 25,
+  mass: 1.05,
+};
+
+/**
+ * 左侧 Sidebar、右侧实况看板/RightSide、Sheet 悬浮展开、安全走廊 1:1 让位及详情卡展开唯一丝绒弹簧（`spec/0020` 条款 3）。
+ * 阻尼比 ζ = 0.959，自然收敛约 `600ms`，徐徐推入、温润落定。
+ */
+export const SPRING_VELVET_PANEL: Transition = {
+  type: 'spring',
+  stiffness: 175,
+  damping: 26,
+  mass: 1.05,
+};
+
+/**
+ * 欢迎舞台居中浮空输入舱与居中大卡片柔顺浮起弹簧（`spec/0020` 条款 3）。
+ * 阻尼比 ζ = 0.959，自然收敛约 `590ms`。
+ */
+export const SPRING_VELVET_COMPOSER: Transition = {
+  type: 'spring',
+  stiffness: 170,
+  damping: 25,
+  mass: 1.0,
+};
+
+/**
+ * 首条消息提交时输入舱 FLIP 沉底停靠与大跨度布局重排弹簧（`spec/0020` 条款 3）。
+ * 阻尼比 ζ = 0.993，自然收敛约 `640ms`，零硬刹感。
+ */
+export const SPRING_VELVET_DOCK: Transition = {
+  type: 'spring',
+  stiffness: 185,
+  damping: 27,
+  mass: 1.0,
+};
+
+/**
+ * 侧栏分区、实况看板内部卡片、起手胶囊与时间轴步骤错拍浮现弹簧（`spec/0020` 条款 3）。
+ * 阻尼比 ζ = 0.968，自然收敛约 `560ms`。
+ */
+export const SPRING_VELVET_CARD: Transition = {
+  type: 'spring',
+  stiffness: 190,
+  damping: 26,
+  mass: 0.95,
+};
+
+/**
+ * 面板、抽屉、Sheet 与详情卡收起/退场专用轻过阻尼弹簧（`spec/0020` 条款 3）。
+ * 阻尼比 ζ = 1.045，自然收敛约 `340ms`，收起干脆利落、无拖尾。
+ */
+export const SPRING_VELVET_DISMISS: Transition = {
+  type: 'spring',
+  stiffness: 260,
+  damping: 32,
   mass: 0.9,
 };
+
+/** 面板/抽屉专用丝绒弹簧兼容别名，指向唯一真源 {@link SPRING_VELVET_PANEL}。 */
+export const SPRING_PANEL: Transition = SPRING_VELVET_PANEL;
+
+/** 端到端三幕编排标准延迟与错拍上限常量（单位：秒，严格对齐 `spec/0020` 条款 6）。 */
+export const CHOREO_DELAY_WELCOME_HERO_SEC = 0.18;
+export const CHOREO_DELAY_SIDEBAR_SEC = 0.26;
+export const CHOREO_DELAY_COMPOSER_SEC = 0.4;
+export const CHOREO_DELAY_BOARD_AUTO_REVEAL_SEC = 0.24;
+export const CHOREO_STAGGER_ITEM_SEC = 0.055;
+export const CHOREO_STAGGER_BOARD_CARD_SEC = 0.07;
+export const CHOREO_STAGGER_MAX_SPAN_SEC = 0.32;
 
 /** 数字翻页专用过渡参数（时长 `<= 240ms`，使用强减速 `EASE_OUT_EXPO`）。 */
 export const SPRING_FLIP: Transition = {
@@ -64,10 +138,78 @@ export const TRANSITION_FLOAT_ENTER: Transition = {
   ease: EASE_OUT_EXPO,
 };
 
+/** `'reduced'` 减弱动效档统一的 `<= 120ms` 纯淡入淡出过渡参数。 */
+export const TRANSITION_REDUCED_FADE: Transition = {
+  duration: REDUCED_FADE_MAX_MS / 1000,
+  ease: 'easeOut',
+};
+
 /** `'off'` 档或拖拽期间使用的零耗时瞬时切换参数。 */
 export const TRANSITION_INSTANT: Transition = {
   duration: 0,
 };
+
+/**
+ * {@link resolveVelvetTransition} 的可选解析参数。
+ */
+export interface VelvetTransitionOptions {
+  /** 是否处于直接拖拽调宽/调高期间；为 `true` 时强制返回 `0ms` 瞬时过渡。 */
+  readonly dragging?: boolean;
+  /** 可选编排延迟（单位：秒），仅在 `'full'` 档位生效，`'reduced'` / `'off'` 自动归零。 */
+  readonly delaySec?: number;
+  /** 当前窗口是否可见，默认 `true`。 */
+  readonly isWindowVisible?: boolean;
+}
+
+/**
+ * 根据动效档位、拖拽态与窗口可见性解析最终 `motion/react` `Transition` 对象（`spec/0020` 条款 8）。
+ *
+ * @param mode - Store 中解析后的动效档位（`'full' | 'reduced' | 'off'`）
+ * @param spring - `'full'` 档使用的唯一丝绒弹簧常量
+ * @param options - 拖拽态、延迟秒数与窗口可见性选项
+ * @returns 可直接传入 `m.*` 的 `Transition` 配置
+ */
+export function resolveVelvetTransition(
+  mode: ResolvedMotionMode,
+  spring: Transition,
+  options?: VelvetTransitionOptions,
+): Transition {
+  if (options?.dragging) {
+    return TRANSITION_INSTANT;
+  }
+  const effectiveMode = resolveEffectiveMotionMode(mode, options?.isWindowVisible ?? true);
+  if (effectiveMode === 'off') {
+    return TRANSITION_INSTANT;
+  }
+  if (effectiveMode === 'reduced') {
+    return TRANSITION_REDUCED_FADE;
+  }
+  const delay =
+    options?.delaySec && Number.isFinite(options.delaySec) && options.delaySec > 0
+      ? options.delaySec
+      : undefined;
+  return delay !== undefined ? { ...spring, delay } : spring;
+}
+
+/**
+ * 计算受 `spec/0020` 条款 6 上限保护的错拍延迟秒数，避免长列表尾部过度延迟。
+ *
+ * @param index - 条目在当前组中的 0-based 序号
+ * @param stepSec - 单项错拍间隔（秒），默认 {@link CHOREO_STAGGER_ITEM_SEC}
+ * @param maxSpanSec - 整组错拍延迟总跨度上限（秒），默认 {@link CHOREO_STAGGER_MAX_SPAN_SEC}
+ * @returns 钳制后的非负延迟秒数
+ */
+export function computeStaggerDelaySec(
+  index: number,
+  stepSec = CHOREO_STAGGER_ITEM_SEC,
+  maxSpanSec = CHOREO_STAGGER_MAX_SPAN_SEC,
+): number {
+  if (!Number.isFinite(index) || index <= 0 || !Number.isFinite(stepSec) || stepSec <= 0) {
+    return 0;
+  }
+  const ceiling = Number.isFinite(maxSpanSec) && maxSpanSec > 0 ? maxSpanSec : CHOREO_STAGGER_MAX_SPAN_SEC;
+  return Math.min(index * stepSec, ceiling);
+}
 
 // ==============================
 // 动效模式解析与预算钳制

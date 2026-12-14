@@ -50,6 +50,9 @@
  * - **规则 H（无头悬浮卡片防回退守护，对齐 `spec/0008` 条款 2 & `design/0057`）**：
  *   扫描 `src/renderer/**\/*.{ts,tsx,css}`，全仓零容忍拦截已废止的 `--popover-footer`、`--popover-rail`、
  *   `--popover-hairline` 与 `--popover-subsurface` 历史三段式浮层结构令牌。
+ * - **规则 I（唯一弹簧真源守护，对齐 `spec/0020` 条款 2–3）**：
+ *   扫描 `src/renderer/**\/*.{ts,tsx}`，仅白名单放行中心动效模块 `src/renderer/lib/motion.ts` 与底层环境画布
+ *   `src/renderer/app/layout/WorkbenchAmbientCanvas.tsx`，全仓零容忍拦截业务组件私自硬编码 `stiffness:` / `damping:`。
  */
 
 import fs from 'node:fs';
@@ -1367,6 +1370,47 @@ function scanRuleH(allFiles) {
 }
 
 // ==============================
+// 规则 I：唯一弹簧真源守护（spec/0020 条款 2–3）
+// ==============================
+
+/** 规则 I 白名单：仅允许唯一中心动效真源与底层环境画布声明物理弹簧参数 */
+const RULE_I_SPRING_SOURCE_WHITELIST = new Set([
+  'src/renderer/lib/motion.ts',
+  'src/renderer/app/layout/WorkbenchAmbientCanvas.tsx',
+]);
+
+function scanRuleI(tsFiles) {
+  const violations = [];
+  const springParamRegex = /\b(?:stiffness|damping)\s*:/;
+
+  for (const absPath of tsFiles) {
+    const relPath = toPosixRelative(absPath);
+    if (RULE_I_SPRING_SOURCE_WHITELIST.has(relPath)) continue;
+
+    const raw = fs.readFileSync(absPath, 'utf8');
+    const stripped = stripCommentsPreservingLines(raw, false);
+    const lines = stripped.split('\n');
+
+    for (let idx = 0; idx < lines.length; idx += 1) {
+      const lineNo = idx + 1;
+      const lineText = lines[idx];
+      const match = lineText.match(springParamRegex);
+      if (match) {
+        violations.push({
+          rule: 'I',
+          file: relPath,
+          line: lineNo,
+          detail: `禁止在业务组件内硬编码物理弹簧参数 [${match[0].trim()}]（spec/0020 条款 2：请统一从 @/lib/motion 导入 SPRING_VELVET_* 与 resolveVelvetTransition）`,
+          snippet: lineText.trim(),
+        });
+      }
+    }
+  }
+
+  return violations;
+}
+
+// ==============================
 // 主巡检执行与分组报告输出
 // ==============================
 
@@ -1419,6 +1463,11 @@ const ruleGroups = [
     title: '规则 H · 无头悬浮卡片防回退守护（全仓零容忍禁止 --popover-footer/rail/hairline/subsurface）',
     items: scanRuleH(allRendererFiles),
   },
+  {
+    id: 'I',
+    title: '规则 I · 唯一弹簧真源守护（spec/0020：禁止业务组件硬编码 stiffness / damping）',
+    items: scanRuleI(tsFiles),
+  },
 ];
 
 let totalViolations = 0;
@@ -1441,7 +1490,7 @@ for (const group of ruleGroups) {
 
 console.log('\n============================================================');
 console.log(
-  `汇总: A=${ruleGroups[0].items.length}, B=${ruleGroups[1].items.length}, C=${ruleGroups[2].items.length}, D=${ruleGroups[3].items.length}, E=${ruleGroups[4].items.length}, F=${ruleGroups[5].items.length}, G=${ruleGroups[6].items.length}, H=${ruleGroups[7].items.length}, 总计=${totalViolations}`,
+  `汇总: A=${ruleGroups[0].items.length}, B=${ruleGroups[1].items.length}, C=${ruleGroups[2].items.length}, D=${ruleGroups[3].items.length}, E=${ruleGroups[4].items.length}, F=${ruleGroups[5].items.length}, G=${ruleGroups[6].items.length}, H=${ruleGroups[7].items.length}, I=${ruleGroups[8].items.length}, 总计=${totalViolations}`,
 );
 
 if (totalViolations > 0) {

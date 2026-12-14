@@ -17,6 +17,13 @@ import { resolveFloatingBoardMetrics } from '@/features/right-side/board/boardPl
 import { SettingsModal } from '@/features/settings';
 import { EditSessionModal, SidebarHoverPeek, SidebarPanel } from '@/features/sidebar';
 import { dismissTopmostEscapeLayer, registerKeybindings } from '@/lib/keybindings';
+import {
+  CHOREO_DELAY_BOARD_AUTO_REVEAL_SEC,
+  CHOREO_DELAY_SIDEBAR_SEC,
+  SPRING_VELVET_DISMISS,
+  SPRING_VELVET_PANEL,
+  resolveVelvetTransition,
+} from '@/lib/motion';
 import { cn } from '@/lib/utils';
 import { useConnectionStore } from '@/stores/connection.store';
 import { useProjectStore } from '@/stores/project.store';
@@ -32,11 +39,8 @@ import { TitleBar } from './TitleBar';
 import { WorkbenchAmbientCanvas } from './WorkbenchAmbientCanvas';
 import { WorkbenchCorridorContext } from './corridorContext';
 
-// 双侧悬浮面板真实二阶物理弹簧配置（design/0007 · 1:1 刚体推拉滑移、零穿模、可随时打断）
-const SPRING_PANEL_OPEN: Transition = { type: 'spring', stiffness: 360, damping: 28, mass: 0.9 };
-const SPRING_PANEL_CLOSE: Transition = { type: 'spring', stiffness: 460, damping: 38, mass: 0.85 };
-const REDUCED_PANEL_TRANSITION: Transition = { duration: 0.12, ease: 'easeOut' };
-const INSTANT_TRANSITION: Transition = { duration: 0 };
+// 面板与安全走廊弹簧唯一真源统一来自 `@/lib/motion`（spec/0020 条款 2–4）
+const STARTUP_INTRO_SETTLE_MS = 1050;
 
 // ==============================
 // 导出 Props 契约与工作台布局壳层
@@ -91,8 +95,30 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
   const rightBaseWidth = useUiStore((s) => s.rightBaseWidth);
   const rightDragging = useUiStore((s) => s.rightDragging);
   const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
+  const isWindowVisible = useUiStore((s) => s.isWindowVisible);
   const boardPlacement = useUiStore((s) => s.boardPlacement);
   const floatingBoardWidthPx = useUiStore((s) => s.floatingBoardWidthPx);
+  const sessionBoardRevealSeq = useUiStore((s) => s.sessionBoardRevealSeq);
+  // 捕获一次性的冷启动 Act II 入场标志；编排结束后自动清空，日常切换路由不重播（spec/0020 条款 6）。
+  const [playStartupIntro] = React.useState(() => useUiStore.getState().startupIntroPending);
+  const lastBoardRevealSeqRef = React.useRef(sessionBoardRevealSeq);
+  const isSessionAutoReveal =
+    sessionBoardRevealSeq > 0 && sessionBoardRevealSeq !== lastBoardRevealSeqRef.current;
+
+  React.useEffect(() => {
+    lastBoardRevealSeqRef.current = sessionBoardRevealSeq;
+  }, [sessionBoardRevealSeq]);
+
+  React.useEffect(() => {
+    if (!playStartupIntro) return undefined;
+    const timer = window.setTimeout(() => {
+      useUiStore.getState().clearStartupIntroPending();
+    }, STARTUP_INTRO_SETTLE_MS);
+    return () => {
+      window.clearTimeout(timer);
+      useUiStore.getState().clearStartupIntroPending();
+    };
+  }, [playStartupIntro]);
   const [floatingBoardDraftWidthPx, setFloatingBoardDraftWidthPx] = React.useState<number | null>(
     null,
   );
@@ -385,42 +411,41 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
     }
   }, [isNarrowViewport, setSidebarOpen]);
 
-  const leftCorridorTransition: Transition =
-    sidebarDragging || resolvedMotionMode === 'off'
-      ? INSTANT_TRANSITION
-      : resolvedMotionMode === 'reduced'
-        ? REDUCED_PANEL_TRANSITION
-        : sidebarOpen
-          ? SPRING_PANEL_OPEN
-          : SPRING_PANEL_CLOSE;
+  const leftCorridorTransition: Transition = resolveVelvetTransition(
+    resolvedMotionMode,
+    sidebarOpen ? SPRING_VELVET_PANEL : SPRING_VELVET_DISMISS,
+    { dragging: sidebarDragging, isWindowVisible },
+  );
 
-  const rightCorridorTransition: Transition =
-    rightDragging || resolvedMotionMode === 'off'
-      ? INSTANT_TRANSITION
-      : resolvedMotionMode === 'reduced'
-        ? REDUCED_PANEL_TRANSITION
-        : showRightSide
-          ? SPRING_PANEL_OPEN
-          : SPRING_PANEL_CLOSE;
+  const rightCorridorTransition: Transition = resolveVelvetTransition(
+    resolvedMotionMode,
+    showRightSide ? SPRING_VELVET_PANEL : SPRING_VELVET_DISMISS,
+    {
+      dragging: rightDragging,
+      delaySec: showRightSide && isSessionAutoReveal ? CHOREO_DELAY_BOARD_AUTO_REVEAL_SEC : 0,
+      isWindowVisible,
+    },
+  );
 
   const corridorTransition: Transition = {
     paddingLeft: leftCorridorTransition,
     paddingRight: rightCorridorTransition,
   };
 
-  const sidebarEnterTransition: Transition =
-    resolvedMotionMode === 'off'
-      ? INSTANT_TRANSITION
-      : resolvedMotionMode === 'reduced'
-        ? REDUCED_PANEL_TRANSITION
-        : SPRING_PANEL_OPEN;
+  const sidebarEnterTransition: Transition = resolveVelvetTransition(
+    resolvedMotionMode,
+    SPRING_VELVET_PANEL,
+    {
+      delaySec: playStartupIntro ? CHOREO_DELAY_SIDEBAR_SEC : 0,
+      isWindowVisible,
+    },
+  );
 
-  const sidebarExitTransition: Transition =
-    resolvedMotionMode === 'off'
-      ? INSTANT_TRANSITION
-      : resolvedMotionMode === 'reduced'
-        ? REDUCED_PANEL_TRANSITION
-        : SPRING_PANEL_CLOSE;
+  const sidebarExitTransition: Transition = resolveVelvetTransition(
+    resolvedMotionMode,
+    SPRING_VELVET_DISMISS,
+    { isWindowVisible },
+  );
 
   const sidebarSlideOffset = -(sidebarWidth + FLOATING_EDGE_GAP + 14);
 
@@ -472,8 +497,8 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
         {showStatusBar ? <StatusBar /> : null}
       </m.main>
 
-      {/* 2. 左侧全高浮动导航栏（桌面端真实弹簧实体推拉滑移；窄屏切换滑出 Drawer） */}
-      <AnimatePresence initial={false}>
+      {/* 2. 左侧全高浮动导航栏（桌面端真实弹簧实体推拉滑移；冷启动首进自动执行 Act II +260ms 丝绒推入） */}
+      <AnimatePresence initial={playStartupIntro}>
         {!isNarrowViewport && sidebarOpen ? (
           <m.div
             key="floating-sidebar-spring"

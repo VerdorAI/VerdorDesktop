@@ -4,6 +4,13 @@ import { Rows2 } from 'lucide-react';
 import { renderAnchoredPortal } from '@/components/ui/anchored-portal';
 import { floatingShellVariants } from '@/components/ui/floating-panel';
 import { ResizeHandle } from '@/components/ui/resize-handle';
+import {
+  CHOREO_DELAY_BOARD_AUTO_REVEAL_SEC,
+  SPRING_VELVET_DISMISS,
+  SPRING_VELVET_PANEL,
+  resolveEffectiveMotionMode,
+  resolveVelvetTransition,
+} from '@/lib/motion';
 import { cn } from '@/lib/utils';
 import {
   SPLIT_RATIO_MAX,
@@ -32,11 +39,7 @@ import {
 } from './rightSideHelpers';
 
 export { computeKeepAliveKeys };
-
-const SPRING_RIGHT_OPEN: Transition = { type: 'spring', stiffness: 360, damping: 28, mass: 0.9 };
-const SPRING_RIGHT_CLOSE: Transition = { type: 'spring', stiffness: 460, damping: 38, mass: 0.85 };
-const REDUCED_RIGHT_TRANSITION: Transition = { duration: 0.12, ease: 'easeOut' };
-const INSTANT_RIGHT_TRANSITION: Transition = { duration: 0 };
+// 面板开关弹簧唯一真源统一来自 `@/lib/motion`（spec/0020 条款 2–4）
 
 // ==============================
 // 导出常量、事件载荷与组件 Props
@@ -154,6 +157,8 @@ export const RightSideStack: React.FC<RightSideStackProps> = ({
   const settingsModalOpen = useUiStore((s) => s.settingsModalOpen);
   const editSessionModalId = useUiStore((s) => s.editSessionModalId);
   const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
+  const isWindowVisible = useUiStore((s) => s.isWindowVisible);
+  const sessionBoardRevealSeq = useUiStore((s) => s.sessionBoardRevealSeq);
   const popoverOpenCount = useUiStore((s) => s.popoverOpenCount);
   const modalOpenCount = useUiStore((s) => s.modalOpenCount);
   const rightDragging = useUiStore((s) => s.rightDragging);
@@ -454,6 +459,19 @@ export const RightSideStack: React.FC<RightSideStackProps> = ({
     };
   }, [activeTabDrag, rightSidePluginSlots]);
 
+  // 记录从不可见路由（欢迎空态页）首次进入活跃会话时触发的自动弹出序号，实现 Act III 右侧看板丝绒自动弹入（spec/0020 条款 6）。
+  const prevVisibleRef = React.useRef(visible);
+  const mountRevealSeqRef = React.useRef<number>(
+    visible && rightOpen && sessionBoardRevealSeq > 0 ? sessionBoardRevealSeq : 0,
+  );
+  if (visible && !prevVisibleRef.current) {
+    mountRevealSeqRef.current =
+      rightOpen && sessionBoardRevealSeq > 0 ? sessionBoardRevealSeq : 0;
+  }
+  prevVisibleRef.current = visible;
+  const shouldPlayAutoReveal =
+    visible && rightOpen && mountRevealSeqRef.current > 0 && mountRevealSeqRef.current === sessionBoardRevealSeq;
+
   if (!visible) {
     return null;
   }
@@ -502,15 +520,23 @@ export const RightSideStack: React.FC<RightSideStackProps> = ({
     sidebarOpen: isNarrowViewport ? false : sidebarOpen,
     sidebarWidth,
   });
-  const rightTransition: Transition =
-    rightDragging || resolvedMotionMode === 'off'
-      ? INSTANT_RIGHT_TRANSITION
-      : resolvedMotionMode === 'reduced'
-        ? REDUCED_RIGHT_TRANSITION
-        : rightOpen
-          ? SPRING_RIGHT_OPEN
-          : SPRING_RIGHT_CLOSE;
+  const effectiveMotionMode = resolveEffectiveMotionMode(resolvedMotionMode, isWindowVisible);
+  const rightTransition: Transition = resolveVelvetTransition(
+    resolvedMotionMode,
+    rightOpen ? SPRING_VELVET_PANEL : SPRING_VELVET_DISMISS,
+    {
+      dragging: rightDragging,
+      delaySec: shouldPlayAutoReveal ? CHOREO_DELAY_BOARD_AUTO_REVEAL_SEC : 0,
+      isWindowVisible,
+    },
+  );
   const closedOffsetX = isMobileViewport ? viewportWidth + 24 : effectiveRightWidth + 24;
+  const initialMountState =
+    shouldPlayAutoReveal && effectiveMotionMode !== 'off'
+      ? effectiveMotionMode === 'full'
+        ? { x: closedOffsetX, opacity: 0 }
+        : { x: 0, opacity: 0 }
+      : false;
 
   return (
     <m.div
@@ -522,9 +548,9 @@ export const RightSideStack: React.FC<RightSideStackProps> = ({
       data-pane0-browser-occluded={String(pane0Occluded)}
       data-pane1-browser-occluded={String(pane1Occluded)}
       aria-hidden={!rightOpen}
-      initial={false}
+      initial={initialMountState}
       animate={
-        resolvedMotionMode === 'full'
+        effectiveMotionMode === 'full'
           ? {
               x: rightOpen ? 0 : closedOffsetX,
               opacity: rightOpen ? 1 : 0,

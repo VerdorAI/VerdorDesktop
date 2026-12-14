@@ -18,6 +18,12 @@ import { ContextualDeviceScopePill } from '@/components/common/ContextualDeviceS
 import { Button } from '@/components/ui/button';
 import { floatingShellVariants } from '@/components/ui/floating-panel';
 import { ResizeHandle } from '@/components/ui/resize-handle';
+import {
+  SPRING_VELVET_DISMISS,
+  SPRING_VELVET_PANEL,
+  TRANSITION_REDUCED_FADE,
+  resolveVelvetTransition,
+} from '@/lib/motion';
 import { cn } from '@/lib/utils';
 import { getPlatformCapabilities } from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
@@ -46,10 +52,7 @@ import { isUntrustedPlugin } from './marketHelpers';
 // 私有动画与断点常量
 // ==============================
 
-const SPRING_DETAIL_ENTER: Transition = { type: 'spring', stiffness: 380, damping: 32, mass: 0.9 };
-const SPRING_DETAIL_EXIT: Transition = { type: 'spring', stiffness: 460, damping: 38, mass: 0.85 };
-const REDUCED_TRANSITION: Transition = { duration: 0.12, ease: 'easeOut' };
-const INSTANT_TRANSITION: Transition = { duration: 0 };
+// 详情卡弹簧唯一真源统一来自 `@/lib/motion`（spec/0020 条款 2–3）
 const NARROW_SIDEBAR_BREAKPOINT = 1024;
 const DETAIL_MARGIN_GAP = 10;
 const WIDE_DRAWER_DEFAULT_PX = 504;
@@ -373,18 +376,14 @@ export const MarketCanvas: React.FC = () => {
     Math.min(dynamicMaxDetailWidth, preferredWidth),
   );
 
-  const detailEnterTransition: Transition =
-    resolvedMotionMode === 'off'
-      ? INSTANT_TRANSITION
-      : resolvedMotionMode === 'reduced'
-        ? REDUCED_TRANSITION
-        : SPRING_DETAIL_ENTER;
-  const detailExitTransition: Transition =
-    resolvedMotionMode === 'off'
-      ? INSTANT_TRANSITION
-      : resolvedMotionMode === 'reduced'
-        ? REDUCED_TRANSITION
-        : SPRING_DETAIL_EXIT;
+  const detailEnterTransition: Transition = resolveVelvetTransition(
+    resolvedMotionMode,
+    SPRING_VELVET_PANEL,
+  );
+  const detailExitTransition: Transition = resolveVelvetTransition(
+    resolvedMotionMode,
+    SPRING_VELVET_DISMISS,
+  );
 
   const primaryTabs: ReadonlyArray<{
     readonly id: Exclude<MarketPrimaryView, 'sources'>;
@@ -562,7 +561,7 @@ export const MarketCanvas: React.FC = () => {
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            transition={REDUCED_TRANSITION}
+            transition={TRANSITION_REDUCED_FADE}
             onClick={() => setWideRead(false)}
             className="fixed inset-0 z-[calc(var(--z-sheet)-1)] bg-black/20 dark:bg-black/40"
           />

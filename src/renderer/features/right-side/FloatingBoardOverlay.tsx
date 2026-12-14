@@ -1,5 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { m } from 'motion/react';
 import { ResizeHandle } from '@/components/ui/resize-handle';
+import {
+  CHOREO_DELAY_BOARD_AUTO_REVEAL_SEC,
+  SPRING_VELVET_PANEL,
+  resolveEffectiveMotionMode,
+  resolveVelvetTransition,
+} from '@/lib/motion';
 import { useUiStore } from '@/stores/ui.store';
 import { BoardCardsStack } from './board/BoardCardsStack';
 import {
@@ -32,6 +39,9 @@ export function FloatingBoardOverlay({
   const placement = placementOverride ?? storePlacement;
   const heightPct = useUiStore((state) => state.floatingOverlayHeightPct);
   const widthPx = useUiStore((state) => state.floatingBoardWidthPx);
+  const resolvedMotionMode = useUiStore((state) => state.resolvedMotionMode);
+  const isWindowVisible = useUiStore((state) => state.isWindowVisible);
+  const [playAutoReveal] = useState(() => useUiStore.getState().sessionBoardRevealSeq > 0);
   const detectedDesktop = useDesktopBoardLayout();
   const desktop = desktopOverride ?? detectedDesktop;
   const layout = resolveBoardLayout(placement, chatAvailWidth, desktop);
@@ -116,17 +126,34 @@ export function FloatingBoardOverlay({
 
   if (layout === 'embedded') return null;
 
+  const effectiveMotionMode = resolveEffectiveMotionMode(resolvedMotionMode, isWindowVisible);
+  const isDragging = draftWidthPx !== null || draftPct !== null;
+  const boardEnterTransition = resolveVelvetTransition(resolvedMotionMode, SPRING_VELVET_PANEL, {
+    dragging: isDragging,
+    delaySec: playAutoReveal ? CHOREO_DELAY_BOARD_AUTO_REVEAL_SEC : 0,
+    isWindowVisible,
+  });
+
   const dragHeight = (clientY: number) => {
     const start = heightDragRef.current;
     return start ? clampHeight(start.pct + ((clientY - start.startY) * 100) / start.height) : activePct;
   };
 
   return (
-    <aside
+    <m.aside
       ref={overlayRef}
       data-slot="floating-board-overlay"
       data-board-layout={layout}
       aria-label="悬浮看板"
+      initial={
+        playAutoReveal && effectiveMotionMode !== 'off'
+          ? effectiveMotionMode === 'full'
+            ? { x: activeWidthPx + 24, opacity: 0 }
+            : { x: 0, opacity: 0 }
+          : false
+      }
+      animate={{ x: 0, opacity: 1 }}
+      transition={boardEnterTransition}
       className={`z-[var(--z-side-float)] flex min-h-0 max-w-[calc(100%_-_2rem)] select-none flex-col ${
         covered ? 'absolute right-6 top-1' : 'absolute top-0 right-6 bottom-0 pl-2 pt-3 pb-4'
       }`}
@@ -200,6 +227,6 @@ export function FloatingBoardOverlay({
           }}
         />
       ) : null}
-    </aside>
+    </m.aside>
   );
 }

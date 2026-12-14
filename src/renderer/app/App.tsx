@@ -3,6 +3,7 @@
  */
 
 import React from 'react';
+import { LayoutGroup } from 'motion/react';
 import { RouterProvider } from '@tanstack/react-router';
 import { QuitGuardHud } from '@/components/common/QuitGuardHud';
 import { TooltipProvider } from '@/components/ui/tooltip';
@@ -34,7 +35,9 @@ export const App: React.FC = () => (
   <ErrorBoundary>
     <TooltipProvider>
       <Providers>
-        <AppRouterHost />
+        <LayoutGroup id="verdor-app-launch">
+          <AppRouterHost />
+        </LayoutGroup>
         <DeepLinkCoordinator router={appRouter} />
         <QuitGuardHud />
       </Providers>
@@ -121,6 +124,14 @@ const AppRouterHost: React.FC = () => {
     typeof window !== 'undefined' ? window.location.hash : '',
   );
   const startupSyncDoneRef = React.useRef(false);
+
+  // 若冷启动阶段发生过自动连接，则在首跳进入工作台时保留一次性 Act II 三段入场编排标志。
+  const startupAutoConnecting = useConnectionStore((s) => s.startupAutoConnecting);
+  React.useEffect(() => {
+    if (startupAutoConnecting) {
+      useUiStore.getState().markStartupIntroPending();
+    }
+  }, [startupAutoConnecting]);
 
   React.useEffect(() => {
     if (startupSyncDoneRef.current) return;

@@ -1,10 +1,19 @@
 import type * as React from 'react';
-import { useCallback, useEffect, useMemo, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from '@tanstack/react-router';
+import { m } from 'motion/react';
 import { useShallow } from 'zustand/react/shallow';
 import type { SessionViewState } from '@/entities/timeline';
 import { selectLiveOverviewSnapshot } from '@/entities/live-overview';
 import { useTerminalTasks } from '@/features/terminal/useTerminalTasks';
+import {
+  CHOREO_DELAY_BOARD_AUTO_REVEAL_SEC,
+  CHOREO_STAGGER_BOARD_CARD_SEC,
+  SPRING_VELVET_CARD,
+  computeStaggerDelaySec,
+  resolveEffectiveMotionMode,
+  resolveVelvetTransition,
+} from '@/lib/motion';
 import { useConnectionStore } from '@/stores/connection.store';
 import { usePluginStore } from '@/stores/plugin.store';
 import {
@@ -14,6 +23,7 @@ import {
 } from '@/stores/project.store';
 import { useSessionStore } from '@/stores/session.store';
 import { useTerminalStore } from '@/stores/terminal.store';
+import { useUiStore } from '@/stores/ui.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 import { AgentsCard } from './AgentsCard';
 import { DeliverablesCard } from './DeliverablesCard';
@@ -85,6 +95,9 @@ export function BoardCardsStack({
   const boardStatusItems = usePluginStore((state) => state.boardStatusItems);
   const connection = useConnectionStore((state) => state.connection);
   const activeNodeId = useConnectionStore((state) => state.activeNodeId);
+  const resolvedMotionMode = useUiStore((state) => state.resolvedMotionMode);
+  const isWindowVisible = useUiStore((state) => state.isWindowVisible);
+  const [playCardStagger] = useState(() => useUiStore.getState().sessionBoardRevealSeq > 0);
   const gitStatus = cachedGitStatus;
 
   const activeSessionId = overviewView.session?.sessionId || sessionId || '';
@@ -255,6 +268,30 @@ export function BoardCardsStack({
     />
   );
 
+  const effectiveMotionMode = resolveEffectiveMotionMode(resolvedMotionMode, isWindowVisible);
+  const wrapCard = (index: number, node: React.ReactNode) => {
+    if (!playCardStagger || effectiveMotionMode === 'off') {
+      return node;
+    }
+    const cardTransition = resolveVelvetTransition(resolvedMotionMode, SPRING_VELVET_CARD, {
+      delaySec:
+        CHOREO_DELAY_BOARD_AUTO_REVEAL_SEC +
+        0.08 +
+        computeStaggerDelaySec(index, CHOREO_STAGGER_BOARD_CARD_SEC),
+      isWindowVisible,
+    });
+    return (
+      <m.div
+        initial={effectiveMotionMode === 'reduced' ? { opacity: 0 } : { opacity: 0, y: 14 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={cardTransition}
+        className="min-w-0"
+      >
+        {node}
+      </m.div>
+    );
+  };
+
   if (embedded) {
     return (
       <div
@@ -263,14 +300,14 @@ export function BoardCardsStack({
         className="grid min-w-0 grid-cols-1 @min-[600px]:grid-cols-2"
       >
         <div className="relative flex min-w-0 flex-col @min-[600px]:after:pointer-events-none @min-[600px]:after:absolute @min-[600px]:after:top-3 @min-[600px]:after:right-0 @min-[600px]:after:bottom-3 @min-[600px]:after:w-px @min-[600px]:after:bg-border/60 @min-[600px]:after:content-[''] @min-[600px]:[&>section:last-child]:after:hidden">
-          {projectNode}
-          {gitNode}
-          {terminalsNode}
+          {wrapCard(0, projectNode)}
+          {wrapCard(1, gitNode)}
+          {wrapCard(2, terminalsNode)}
         </div>
         <div className="flex min-w-0 flex-col [&>section:last-child]:after:hidden">
-          {agentsNode}
-          {deliverablesNode}
-          {statusNode}
+          {wrapCard(3, agentsNode)}
+          {wrapCard(4, deliverablesNode)}
+          {wrapCard(5, statusNode)}
         </div>
       </div>
     );
@@ -278,12 +315,12 @@ export function BoardCardsStack({
 
   return (
     <div data-slot="board-cards-stack" data-board-embedded="false" className="flex min-w-0 flex-col gap-2.5">
-      {projectNode}
-      {gitNode}
-      {agentsNode}
-      {terminalsNode}
-      {deliverablesNode}
-      {statusNode}
+      {wrapCard(0, projectNode)}
+      {wrapCard(1, gitNode)}
+      {wrapCard(2, agentsNode)}
+      {wrapCard(3, terminalsNode)}
+      {wrapCard(4, deliverablesNode)}
+      {wrapCard(5, statusNode)}
     </div>
   );
 }
