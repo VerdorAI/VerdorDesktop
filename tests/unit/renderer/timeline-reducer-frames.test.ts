@@ -492,6 +492,7 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
           availableCommands: [],
           controlMode: 'SESSION_CONTROL_MODE_USER_STANDARD',
           providerId: '',
+          recovery: null,
             },
       }),
     );

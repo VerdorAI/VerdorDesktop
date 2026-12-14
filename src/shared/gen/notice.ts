@@ -100,6 +100,7 @@ export interface ProtoGrpcType {
         MarketVersionSpec: MessageTypeDefinition
         NodeService: SubtypeConstructor<typeof grpc.Client, _verdor_core_v1_NodeServiceClient> & { service: _verdor_core_v1_NodeServiceDefinition }
         NoticeFrame: MessageTypeDefinition
+        NoticeGapEvent: MessageTypeDefinition
         NoticeHeartbeat: MessageTypeDefinition
         NoticeService: SubtypeConstructor<typeof grpc.Client, _verdor_core_v1_NoticeServiceClient> & { service: _verdor_core_v1_NoticeServiceDefinition }
         PluginBoardStatusItem: MessageTypeDefinition
@@ -145,6 +146,7 @@ export interface ProtoGrpcType {
         StartHarnessAuthRequest: MessageTypeDefinition
         StartHarnessAuthResponse: MessageTypeDefinition
         SteerCapability: EnumTypeDefinition
+        StreamRecoveryInfo: MessageTypeDefinition
         SubSessionChangedNotice: MessageTypeDefinition
         TaskScope: EnumTypeDefinition
         TaskStatus: EnumTypeDefinition

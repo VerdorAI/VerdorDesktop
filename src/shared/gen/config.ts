@@ -79,6 +79,7 @@ export interface ProtoGrpcType {
         SetProviderAuthResponse: MessageTypeDefinition
         SlashCommandInfo: MessageTypeDefinition
         SteerCapability: EnumTypeDefinition
+        StreamRecoveryInfo: MessageTypeDefinition
         TaskScope: EnumTypeDefinition
         TaskStatus: EnumTypeDefinition
         TestProviderConnectionRequest: MessageTypeDefinition

@@ -195,12 +195,16 @@ export function createAuthTransport(
   });
 }
 
+/** Web SPA Connect 一元 RPC 默认超时预算（毫秒，与 Electron `DEFAULT_RPC_TIMEOUT_MS` 15s 基线对齐，BUG 0109）。 */
+export const DEFAULT_CONNECT_UNARY_TIMEOUT_MS = 15_000;
+
 /**
  * 发起单次 Connect Protocol v1 JSON 一元（Unary）RPC 请求。
  *
  * @remarks
  * 当 `endpoint.baseUrl` 为空（尚未连接）、虚拟中继端点缺少加密 `fetchImpl`、
- * 运行环境缺失 `fetch` 函数或服务端返回非 2xx HTTP 状态码时，抛出带上下文说明的 `Error`。
+ * 运行环境缺失 `fetch` 函数、超过 `timeoutMs` 超时预算或服务端返回非 2xx HTTP 状态码时，
+ * 抛出带上下文说明的 `Error`。超时控制器覆盖完整请求发送与响应体解析阶段。
  *
  * @internal
  * @typeParam TReq - 请求体对象类型
@@ -209,6 +213,7 @@ export function createAuthTransport(
  * @param service - 完整 Protobuf 服务名（如 `'verdor.core.v1.SessionService'`）
  * @param method - RPC 方法名（如 `'CreateSession'`）
  * @param payload - 请求载荷对象
+ * @param options - 可选超时预算与外部取消信号
  * @returns 解析后的 JSON 响应对象
  */
 export async function invokeConnectUnary<TReq extends object, TRes>(
@@ -216,6 +221,7 @@ export async function invokeConnectUnary<TReq extends object, TRes>(
   service: string,
   method: string,
   payload: TReq,
+  options?: { timeoutMs?: number; signal?: AbortSignal },
 ): Promise<TRes> {
   if (!endpoint.baseUrl) {
     throw new Error('当前 Web 客户端尚未连接至远端 Connect HTTPS Daemon 节点');
@@ -229,18 +235,52 @@ export async function invokeConnectUnary<TReq extends object, TRes>(
     'Content-Type': 'application/json',
   };
 
-  const response = await fetcher(targetUrl, {
-    method: 'POST',
-    headers,
-    body: JSON.stringify(payload),
-  });
+  const timeoutMs =
+    typeof options?.timeoutMs === 'number' && options.timeoutMs > 0
+      ? options.timeoutMs
+      : DEFAULT_CONNECT_UNARY_TIMEOUT_MS;
+  const controller = new AbortController();
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, timeoutMs);
 
-  if (!response.ok) {
-    const detail = await response.text().catch(() => '');
-    throw new Error(
-      `Connect RPC ${service}/${method} 失败 (HTTP ${response.status})${detail ? `: ${detail}` : ''}`,
-    );
+  const externalSignal = options?.signal;
+  const onExternalAbort = () => controller.abort();
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      clearTimeout(timer);
+      throw new Error(`Connect RPC ${service}/${method} 已取消`);
+    }
+    externalSignal.addEventListener('abort', onExternalAbort, { once: true });
   }
 
-  return (await response.json()) as TRes;
+  try {
+    const response = await fetcher(targetUrl, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(payload),
+      signal: controller.signal,
+    });
+
+    if (!response.ok) {
+      const detail = await response.text().catch(() => '');
+      throw new Error(
+        `Connect RPC ${service}/${method} 失败 (HTTP ${response.status})${detail ? `: ${detail}` : ''}`,
+      );
+    }
+
+    return (await response.json()) as TRes;
+  } catch (err) {
+    if (timedOut) {
+      throw new Error(`Connect RPC ${service}/${method} 超时 (${timeoutMs}ms)`);
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
+    if (externalSignal) {
+      externalSignal.removeEventListener('abort', onExternalAbort);
+    }
+  }
 }

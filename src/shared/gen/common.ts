@@ -30,6 +30,7 @@ export interface ProtoGrpcType {
         SessionControlMode: EnumTypeDefinition
         SlashCommandInfo: MessageTypeDefinition
         SteerCapability: EnumTypeDefinition
+        StreamRecoveryInfo: MessageTypeDefinition
         TaskScope: EnumTypeDefinition
         TaskStatus: EnumTypeDefinition
         TurnStatus: EnumTypeDefinition

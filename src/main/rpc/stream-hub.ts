@@ -148,6 +148,10 @@ export class RpcStreamHub extends EventEmitter {
   private gapRecoverySeq = 0;
 
   private noticesStream: grpc.ClientReadableStream<NoticeFrame__Output> | null = null;
+  private noticesRetryTimer: ReturnType<typeof setTimeout> | null = null;
+  private noticesGen = 0;
+  private lastNoticeId = '0';
+  private lastNoticeDaemonEpoch = '';
   private readonly sessionStreams = new Map<string, SessionStreamEntry>();
   private readonly backgroundStreams = new Map<
     string,
@@ -188,31 +192,82 @@ export class RpcStreamHub extends EventEmitter {
    * @param nodeId - 目标节点标识，省略时使用连接池当前活跃节点
    * @throws Error 当指定节点未连接时由 `pool.require` 同步抛出
    */
-  public startWatchNotices(afterNoticeId: string | number = 0, nodeId?: string): void {
+  public startWatchNotices(
+    afterNoticeId: string | number = 0,
+    nodeId?: string,
+    attempt = 0,
+  ): void {
     const conn = this.pool.require('NoticeService', nodeId);
     this.stopWatchNotices();
+    const gen = ++this.noticesGen;
+    const effectiveAfter =
+      String(afterNoticeId || '0') !== '0' ? String(afterNoticeId) : this.lastNoticeId || '0';
 
-    const stream = conn.notice.watchNotices({ afterNoticeId }, conn.buildMetadata());
+    const stream = conn.notice.watchNotices(
+      {
+        afterNoticeId: effectiveAfter,
+        ...(this.lastNoticeDaemonEpoch ? { expectedDaemonEpoch: this.lastNoticeDaemonEpoch } : {}),
+      },
+      conn.buildMetadata(),
+    );
     this.noticesStream = stream;
 
+    const scheduleNoticeReconnect = () => {
+      if (this.noticesGen !== gen || !this.pool.has(conn.nodeId)) return;
+      if (this.noticesRetryTimer !== null) return;
+      const delayMs =
+        STREAM_GAP_RETRY_DELAYS_MS[Math.min(attempt, STREAM_GAP_RETRY_DELAYS_MS.length - 1)];
+      this.noticesRetryTimer = setTimeout(() => {
+        this.noticesRetryTimer = null;
+        if (this.noticesGen !== gen || !this.pool.has(conn.nodeId)) return;
+        try {
+          this.startWatchNotices(this.lastNoticeId || '0', conn.nodeId, attempt + 1);
+        } catch {
+          // 节点已断开时停止自动重连
+        }
+      }, delayMs);
+    };
+
     stream.on('data', (frame: NoticeFrame__Output) => {
+      if (frame.noticeId && frame.noticeId !== '0') {
+        try {
+          if (BigInt(frame.noticeId) > BigInt(this.lastNoticeId || '0')) {
+            this.lastNoticeId = frame.noticeId;
+          }
+        } catch {
+          this.lastNoticeId = frame.noticeId;
+        }
+      }
+      if (frame.payload === 'heartbeat' && frame.heartbeat?.daemonEpoch) {
+        this.lastNoticeDaemonEpoch = frame.heartbeat.daemonEpoch;
+      }
       this.emit('notice', frame);
     });
     stream.on('error', (err: grpc.ServiceError) => {
       if (err.code === grpc.status.CANCELLED) {
         return;
       }
+      if (this.noticesStream === stream) {
+        this.noticesStream = null;
+      }
       this.emit('streamError', { stream: 'notices', error: formatGrpcError(err).message });
+      scheduleNoticeReconnect();
     });
     stream.on('end', () => {
       if (this.noticesStream === stream) {
         this.noticesStream = null;
+        scheduleNoticeReconnect();
       }
     });
   }
 
   /** 幂等取消当前活跃的全局通知流订阅。 */
   public stopWatchNotices(): void {
+    this.noticesGen += 1;
+    if (this.noticesRetryTimer !== null) {
+      clearTimeout(this.noticesRetryTimer);
+      this.noticesRetryTimer = null;
+    }
     if (this.noticesStream) {
       const current = this.noticesStream;
       this.noticesStream = null;
@@ -287,6 +342,15 @@ export class RpcStreamHub extends EventEmitter {
         key: sessionId,
         error: formatGrpcError(err).message,
       });
+      // BUG 0109: 非 CANCELLED 的普通断流（UNAVAILABLE / INTERNAL 等）自动走快照重同步与指数退避重连，
+      // 严禁仅删流后永久失聪。
+      const active = this.sessionStreams.get(sessionId);
+      if (active?.stream === stream) {
+        this.sessionStreams.delete(sessionId);
+        if (!this.gapRecoveryBySession.has(sessionId) && this.pool.has(entry.nodeId)) {
+          this.beginStreamGapRecovery(sessionId, entry.nodeId, 'reconnect');
+        }
+      }
     });
 
     stream.on('end', () => {
@@ -294,6 +358,9 @@ export class RpcStreamHub extends EventEmitter {
       const active = this.sessionStreams.get(sessionId);
       if (active?.stream === stream) {
         this.sessionStreams.delete(sessionId);
+        if (!this.gapRecoveryBySession.has(sessionId) && this.pool.has(entry.nodeId)) {
+          this.beginStreamGapRecovery(sessionId, entry.nodeId, 'reconnect');
+        }
       }
     });
   }
@@ -417,20 +484,25 @@ export class RpcStreamHub extends EventEmitter {
     this.gapRecoveryBySession.delete(sessionId);
   }
 
-  private beginStreamGapRecovery(sessionId: string, nodeId: string): void {
+  private beginStreamGapRecovery(
+    sessionId: string,
+    nodeId: string,
+    reason: 'stream_gap' | 'reconnect' = 'stream_gap',
+  ): void {
     this.cancelGapRecovery(sessionId);
     const generation = ++this.gapRecoverySeq;
     this.gapRecoveryBySession.set(sessionId, { generation, retryTimer: null });
-    void this.recoverSessionFromStreamGap(sessionId, nodeId, generation, 0);
+    void this.recoverSessionFromStreamGap(sessionId, nodeId, generation, 0, reason);
   }
 
-  // BUG 0099: 收到 streamGap 后带取消守卫与指数退避重试拉取快照并重建 watchSession，
-  // 杜绝高负载快照超时导致实时事件流永久死亡。
+  // BUG 0099 / BUG 0109: 收到 streamGap 或普通断流后带取消守卫与指数退避重试拉取快照并重建 watchSession，
+  // 杜绝高负载或网络抖动导致实时事件流永久死亡。
   private async recoverSessionFromStreamGap(
     sessionId: string,
     nodeId: string,
     generation: number,
     attempt: number,
+    reason: 'stream_gap' | 'reconnect' = 'stream_gap',
   ): Promise<void> {
     const current = this.gapRecoveryBySession.get(sessionId);
     if (!current || current.generation !== generation || !this.pool.has(nodeId)) {
@@ -446,7 +518,7 @@ export class RpcStreamHub extends EventEmitter {
       const payload: SessionSnapshotRefreshEvent = {
         sessionId,
         snapshot,
-        reason: 'stream_gap',
+        reason,
       };
       this.emit('sessionSnapshotRefresh', payload);
       if (this.pool.has(nodeId)) {
@@ -463,7 +535,7 @@ export class RpcStreamHub extends EventEmitter {
           const state = this.gapRecoveryBySession.get(sessionId);
           if (!state || state.generation !== generation) return;
           state.retryTimer = null;
-          void this.recoverSessionFromStreamGap(sessionId, nodeId, generation, attempt + 1);
+          void this.recoverSessionFromStreamGap(sessionId, nodeId, generation, attempt + 1, reason);
         }, delayMs);
         return;
       }
@@ -471,7 +543,7 @@ export class RpcStreamHub extends EventEmitter {
       this.emit('streamError', {
         stream: 'session',
         key: sessionId,
-        error: `StreamGap snapshot recovery failed after ${attempt + 1} attempts: ${(err as Error).message}`,
+        error: `Stream recovery (${reason}) failed after ${attempt + 1} attempts: ${(err as Error).message}`,
       });
     }
   }

@@ -2271,6 +2271,13 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
           void get().loadSubSessions(normalizedParentId);
         }
       }
+    } else if (frame.payload === 'noticeGap') {
+      // BUG 0109: 守护进程全局通知历史截断或 epoch 变更时，主动触发会话列表与当前会话快照全量重同步。
+      void get().refreshSessions();
+      const currentActive = get().activeSessionId;
+      if (currentActive) {
+        void get().selectSession(currentActive).catch(() => {});
+      }
     } else if (frame.payload === 'approvalPending' && frame.approvalPending) {
       const {
         sessionId,

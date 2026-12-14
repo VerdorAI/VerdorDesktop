@@ -300,6 +300,7 @@ export class WebConnectAdapter implements VerdorClient {
     this.memoryPreferences = readPreferencesFromStorage();
     this.memoryProfiles = readProfilesFromStorage([]);
     this.streamHub = new WebStreamHub(options.streamBatchWindowMs ?? 20);
+    this.streamHub.setSessionSnapshotFetcher((sid) => this.getSessionSnapshot(sid, 200));
     this.connectionState = {
       status: 'disconnected',
       mode: null,

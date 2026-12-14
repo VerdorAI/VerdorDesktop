@@ -213,6 +213,7 @@ describe('main/rpc/stream-hub SessionStreamCoalescer', () => {
         earliestAvailableSeq: '10',
         latestSeq: '12',
         reason: 'slow_consumer',
+        recovery: null,
       },
     };
     coalescer.push(gapFrame);

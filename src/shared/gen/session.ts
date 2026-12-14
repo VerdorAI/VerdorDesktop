@@ -189,6 +189,7 @@ export interface ProtoGrpcType {
         SteerCommittedEvent: MessageTypeDefinition
         StoredMessage: MessageTypeDefinition
         StreamGapEvent: MessageTypeDefinition
+        StreamRecoveryInfo: MessageTypeDefinition
         SubagentMessageEvent: MessageTypeDefinition
         SubagentUpdatedEvent: MessageTypeDefinition
         SubmitTurnCommand: MessageTypeDefinition

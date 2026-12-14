@@ -12,6 +12,7 @@
 import { encodeEnvelope, transformSplitEnvelope } from '@connectrpc/connect/protocol';
 import { endStreamFlag } from '@connectrpc/connect/protocol-connect';
 import {
+  normalizeApprovalExecution,
   normalizeContinuationMarkerProto,
   normalizeContinuationOperationProto,
   normalizeContinuationSummaryFrame,
@@ -23,7 +24,6 @@ import {
   normalizeInstallHarnessResponse,
   normalizePendingApproval,
   normalizeSessionConfigOptions,
-  normalizeApprovalExecution,
   normalizeSessionSummary,
   normalizeSlashCommands,
   normalizeStartHarnessAuthResponse,
@@ -32,6 +32,7 @@ import {
   type CreateSessionInput,
   type CreateSessionStreamEnvelope,
   type GenerateContinuationSummaryInput,
+  type GetSessionSnapshotResponse__Output,
   type InstallHarnessInput,
   type InstallHarnessStreamEnvelope,
   type NoticeFrame__Output,
@@ -92,7 +93,19 @@ export class WebStreamHub {
   private readonly harnessAuthStreams = new Map<string, AbortController>();
   private readonly continuationSummaryStreams = new Map<string, AbortController>();
   private readonly backgroundStreams = new Map<string, AbortController>();
+  private readonly sessionRecoveryBySession = new Map<
+    string,
+    { generation: number; retryTimer: ReturnType<typeof setTimeout> | null }
+  >();
+  private sessionRecoverySeq = 0;
+  private sessionSnapshotFetcher:
+    | ((sessionId: string) => Promise<GetSessionSnapshotResponse__Output>)
+    | null = null;
   private noticeStream: AbortController | null = null;
+  private noticeReconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private noticeReconnectGen = 0;
+  private lastNoticeId = '0';
+  private lastNoticeDaemonEpoch = '';
   private internalNoticeObserver: ((frame: NoticeFrame__Output) => void) | null = null;
   private readonly frameBatcher: RendererStreamBatcher;
 
@@ -126,9 +139,28 @@ export class WebStreamHub {
     this.internalNoticeObserver = observer;
   }
 
+  /** 设置会话快照拉取器（供 Web `streamGap`/断流/解析异常自愈闭环复用，BUG 0109）。 */
+  setSessionSnapshotFetcher(
+    fetcher: ((sessionId: string) => Promise<GetSessionSnapshotResponse__Output>) | null,
+  ): void {
+    this.sessionSnapshotFetcher = fetcher;
+  }
+
   /** 将守护进程通知帧归一化后分发给全部通知监听器（兼容 camelCase 与 snake_case 载荷）。 */
   ingestNoticeFrame(raw: NoticeFrame__Output | Record<string, unknown>): void {
     const normalized = normalizeNoticeFrame(raw);
+    if (normalized.noticeId && normalized.noticeId !== '0') {
+      try {
+        if (BigInt(normalized.noticeId) > BigInt(this.lastNoticeId || '0')) {
+          this.lastNoticeId = normalized.noticeId;
+        }
+      } catch {
+        this.lastNoticeId = normalized.noticeId;
+      }
+    }
+    if (normalized.payload === 'heartbeat' && normalized.heartbeat?.daemonEpoch) {
+      this.lastNoticeDaemonEpoch = normalized.heartbeat.daemonEpoch;
+    }
     this.internalNoticeObserver?.(normalized);
     for (const listener of this.noticeListeners) {
       listener(normalized);
@@ -136,20 +168,52 @@ export class WebStreamHub {
   }
 
   /** 启动或重启全局通知流订阅（`NoticeService/WatchNotices`）。 */
-  startWatchNotices(endpoint: ConnectEndpointConfig, afterNoticeId: string | number = 0): void {
+  startWatchNotices(
+    endpoint: ConnectEndpointConfig,
+    afterNoticeId: string | number = 0,
+    attempt = 0,
+  ): void {
     this.stopWatchNotices();
     if (!endpoint.baseUrl) return;
+    const gen = ++this.noticeReconnectGen;
     const controller = new AbortController();
     this.noticeStream = controller;
-    void this.consumeNoticeStream(String(afterNoticeId), endpoint, controller.signal).finally(() => {
+    const effectiveAfter =
+      String(afterNoticeId || '0') !== '0' ? String(afterNoticeId) : this.lastNoticeId || '0';
+    void this.consumeNoticeStream(
+      effectiveAfter,
+      this.lastNoticeDaemonEpoch,
+      endpoint,
+      controller.signal,
+    ).then((shouldReconnect) => {
       if (this.noticeStream === controller) {
         this.noticeStream = null;
+      }
+      if (
+        shouldReconnect &&
+        !controller.signal.aborted &&
+        this.noticeReconnectGen === gen &&
+        this.noticeListeners.size > 0 &&
+        endpoint.baseUrl
+      ) {
+        const delays = [500, 1_000, 2_000, 4_000, 8_000];
+        const delayMs = delays[Math.min(attempt, delays.length - 1)];
+        this.noticeReconnectTimer = setTimeout(() => {
+          this.noticeReconnectTimer = null;
+          if (this.noticeReconnectGen !== gen || this.noticeListeners.size === 0) return;
+          this.startWatchNotices(endpoint, this.lastNoticeId || '0', attempt + 1);
+        }, delayMs);
       }
     });
   }
 
   /** 幂等停止当前全局通知流订阅。 */
   stopWatchNotices(): void {
+    this.noticeReconnectGen += 1;
+    if (this.noticeReconnectTimer !== null) {
+      clearTimeout(this.noticeReconnectTimer);
+      this.noticeReconnectTimer = null;
+    }
     if (this.noticeStream) {
       this.noticeStream.abort();
       this.noticeStream = null;
@@ -188,8 +252,9 @@ export class WebStreamHub {
     return { watching: true };
   }
 
-  /** 停止并移除指定会话的流订阅控制器。 */
+  /** 停止并移除指定会话的流订阅控制器与挂起恢复定时器。 */
   unwatchSession(sessionId: string): void {
+    this.cancelSessionRecovery(sessionId);
     const ctrl = this.sessionStreams.get(sessionId);
     if (ctrl) {
       ctrl.abort();
@@ -524,6 +589,9 @@ export class WebStreamHub {
   /** 断开连接时中止全部活动流并冲刷微批队列中剩余帧。 */
   abortAllStreamsAndFlush(): void {
     this.stopWatchNotices();
+    for (const sid of Array.from(this.sessionRecoveryBySession.keys())) {
+      this.cancelSessionRecovery(sid);
+    }
     for (const ctrl of this.sessionStreams.values()) {
       ctrl.abort();
     }
@@ -1077,19 +1145,22 @@ export class WebStreamHub {
 
   private async consumeNoticeStream(
     afterNoticeId: string,
+    expectedDaemonEpoch: string,
     endpoint: ConnectEndpointConfig,
     signal: AbortSignal,
-  ): Promise<void> {
-    if (!endpoint.baseUrl) return;
+  ): Promise<boolean> {
+    if (!endpoint.baseUrl) return false;
 
     const url = `${endpoint.baseUrl}/verdor.core.v1.NoticeService/WatchNotices`;
-    const bodyJson = JSON.stringify({ afterNoticeId });
+    const bodyJson = JSON.stringify({
+      afterNoticeId,
+      ...(expectedDaemonEpoch ? { expectedDaemonEpoch } : {}),
+    });
 
     try {
       const fetcher = resolveEndpointFetcher(endpoint, url);
       const baseHeaders = buildConnectBaseHeaders(endpoint);
 
-      // 优先使用标准 Connect 5 字节 Envelope（application/connect+json），确保首帧后的 EndStream.error 可被精准感知
       const reqEnvelope = encodeEnvelope(0, new TextEncoder().encode(bodyJson));
       let response = await fetcher(url, {
         method: 'POST',
@@ -1098,7 +1169,6 @@ export class WebStreamHub {
         signal,
       });
 
-      // 兼容仅接受裸 JSON 请求体的旧版/模拟服务端（HTTP 415/400 自动回退）
       if ((response.status === 415 || response.status === 400) && !signal.aborted) {
         await response.body?.cancel().catch(() => undefined);
         response = await fetcher(url, {
@@ -1115,8 +1185,9 @@ export class WebStreamHub {
             stream: 'notices',
             error: `WatchNotices HTTP ${response.status}`,
           });
+          return true;
         }
-        return;
+        return false;
       }
 
       const reader = response.body.getReader();
@@ -1162,12 +1233,8 @@ export class WebStreamHub {
               if (env.flags !== 0) continue;
               const jsonLine = decoder.decode(env.data).trim();
               if (!jsonLine) continue;
-              try {
-                const parsed = JSON.parse(jsonLine) as Record<string, unknown>;
-                this.ingestNoticeFrame(parsed);
-              } catch {
-                // 跳过不可解析分帧
-              }
+              const parsed = JSON.parse(jsonLine) as Record<string, unknown>;
+              this.ingestNoticeFrame(parsed);
             }
           } else {
             let buffer = decoder.decode(firstChunk, { stream: true });
@@ -1177,12 +1244,8 @@ export class WebStreamHub {
               for (const rawLine of lines) {
                 const trimmed = rawLine.trim();
                 if (!trimmed) continue;
-                try {
-                  const parsed = JSON.parse(trimmed) as Record<string, unknown>;
-                  this.ingestNoticeFrame(parsed);
-                } catch {
-                  // 跳过半包或 Connect 结尾封装帧
-                }
+                const parsed = JSON.parse(trimmed) as Record<string, unknown>;
+                this.ingestNoticeFrame(parsed);
               }
             };
             flushLines();
@@ -1194,25 +1257,95 @@ export class WebStreamHub {
             }
             buffer += decoder.decode();
             if (buffer.trim() && !signal.aborted) {
-              try {
-                const parsed = JSON.parse(buffer.trim()) as Record<string, unknown>;
-                this.ingestNoticeFrame(parsed);
-              } catch {
-                // 忽略末尾不完整切片
-              }
+              const parsed = JSON.parse(buffer.trim()) as Record<string, unknown>;
+              this.ingestNoticeFrame(parsed);
             }
           }
         }
       } finally {
         signal.removeEventListener('abort', cancelReader);
       }
+      return !signal.aborted;
     } catch (err) {
       if (!signal.aborted) {
         this.emitStreamError({
           stream: 'notices',
           error: err instanceof Error ? err.message : String(err),
         });
+        return true;
       }
+      return false;
+    }
+  }
+
+  private cancelSessionRecovery(sessionId: string): void {
+    const state = this.sessionRecoveryBySession.get(sessionId);
+    if (state?.retryTimer !== null && state?.retryTimer !== undefined) {
+      clearTimeout(state.retryTimer);
+    }
+    this.sessionRecoveryBySession.delete(sessionId);
+  }
+
+  private beginSessionRecovery(
+    sessionId: string,
+    endpoint: ConnectEndpointConfig,
+    reason: 'stream_gap' | 'reconnect',
+  ): void {
+    if (!this.sessionSnapshotFetcher || !endpoint.baseUrl) return;
+    if (this.sessionRecoveryBySession.has(sessionId)) return;
+    const existing = this.sessionStreams.get(sessionId);
+    if (existing) {
+      existing.abort();
+      this.sessionStreams.delete(sessionId);
+    }
+    const generation = ++this.sessionRecoverySeq;
+    this.sessionRecoveryBySession.set(sessionId, { generation, retryTimer: null });
+    void this.runSessionRecovery(sessionId, endpoint, reason, generation, 0);
+  }
+
+  private async runSessionRecovery(
+    sessionId: string,
+    endpoint: ConnectEndpointConfig,
+    reason: 'stream_gap' | 'reconnect',
+    generation: number,
+    attempt: number,
+  ): Promise<void> {
+    const state = this.sessionRecoveryBySession.get(sessionId);
+    if (!state || state.generation !== generation || !this.sessionSnapshotFetcher) return;
+    const delays = [500, 1_000, 2_000, 4_000, 8_000];
+    try {
+      const snapshot = await this.sessionSnapshotFetcher(sessionId);
+      const latest = this.sessionRecoveryBySession.get(sessionId);
+      if (!latest || latest.generation !== generation) return;
+      this.cancelSessionRecovery(sessionId);
+      const payload: SessionSnapshotRefreshEvent = {
+        sessionId,
+        snapshot,
+        reason,
+      };
+      for (const listener of this.snapshotRefreshListeners) {
+        listener(payload);
+      }
+      this.watchSession(sessionId, snapshot.latestSeq || '0', endpoint);
+    } catch (err) {
+      const latest = this.sessionRecoveryBySession.get(sessionId);
+      if (!latest || latest.generation !== generation) return;
+      if (attempt < delays.length) {
+        const delayMs = delays[attempt];
+        latest.retryTimer = setTimeout(() => {
+          const cur = this.sessionRecoveryBySession.get(sessionId);
+          if (!cur || cur.generation !== generation) return;
+          cur.retryTimer = null;
+          void this.runSessionRecovery(sessionId, endpoint, reason, generation, attempt + 1);
+        }, delayMs);
+        return;
+      }
+      this.cancelSessionRecovery(sessionId);
+      this.emitStreamError({
+        stream: 'session',
+        key: sessionId,
+        error: `会话流恢复失败（已重试 ${attempt + 1} 次）：${err instanceof Error ? err.message : String(err)}`,
+      });
     }
   }
 
@@ -1226,12 +1359,12 @@ export class WebStreamHub {
 
     const url = `${endpoint.baseUrl}/verdor.core.v1.SessionService/WatchSession`;
     const bodyJson = JSON.stringify({ sessionId, afterSeq });
+    let sawStreamGap = false;
 
     try {
       const fetcher = resolveEndpointFetcher(endpoint, url);
       const baseHeaders = buildConnectBaseHeaders(endpoint);
 
-      // 优先使用标准 Connect 5 字节 Envelope（application/connect+json），确保首帧后的 EndStream.error 可被精准感知
       const reqEnvelope = encodeEnvelope(0, new TextEncoder().encode(bodyJson));
       let response = await fetcher(url, {
         method: 'POST',
@@ -1240,7 +1373,6 @@ export class WebStreamHub {
         signal,
       });
 
-      // 兼容仅接受裸 JSON 请求体的旧版/模拟服务端（HTTP 415/400 自动回退）
       if ((response.status === 415 || response.status === 400) && !signal.aborted) {
         await response.body?.cancel().catch(() => undefined);
         response = await fetcher(url, {
@@ -1258,6 +1390,9 @@ export class WebStreamHub {
             key: sessionId,
             error: `WatchSession HTTP ${response.status}`,
           });
+          if (this.sessionSnapshotFetcher) {
+            this.beginSessionRecovery(sessionId, endpoint, 'reconnect');
+          }
         }
         return;
       }
@@ -1270,6 +1405,16 @@ export class WebStreamHub {
 
       const decoder = new TextDecoder();
       const contentType = response.headers.get('Content-Type');
+      const handleParsedFrame = (rawFrame: SessionServerFrame__Output) => {
+        const normalized = normalizeSessionServerFrame(rawFrame);
+        this.frameBatcher.push(normalized);
+        if (normalized.event === 'streamGap' && normalized.streamGap) {
+          sawStreamGap = true;
+          this.frameBatcher.flush();
+          this.beginSessionRecovery(sessionId, endpoint, 'stream_gap');
+        }
+      };
+
       try {
         let first = await reader.read();
         while (!first.done && first.value.length === 0) {
@@ -1305,12 +1450,14 @@ export class WebStreamHub {
               if (env.flags !== 0) continue;
               const jsonLine = decoder.decode(env.data).trim();
               if (!jsonLine) continue;
+              let frame: SessionServerFrame__Output;
               try {
-                const frame = JSON.parse(jsonLine) as SessionServerFrame__Output;
-                this.ingestSessionFrame(frame);
+                frame = JSON.parse(jsonLine) as SessionServerFrame__Output;
               } catch {
-                // 跳过不可解析分帧
+                throw new Error('会话流帧解析失败，需通过快照校验状态连续性');
               }
+              handleParsedFrame(frame);
+              if (sawStreamGap) break;
             }
           } else {
             let buffer = decoder.decode(firstChunk, { stream: true });
@@ -1320,29 +1467,32 @@ export class WebStreamHub {
               for (const rawLine of lines) {
                 const trimmed = rawLine.trim();
                 if (!trimmed) continue;
+                let frame: SessionServerFrame__Output;
                 try {
-                  const frame = JSON.parse(trimmed) as SessionServerFrame__Output;
-                  this.ingestSessionFrame(frame);
+                  frame = JSON.parse(trimmed) as SessionServerFrame__Output;
                 } catch {
-                  // 跳过半包或保活心跳封包
+                  throw new Error('会话流帧解析失败，需通过快照校验状态连续性');
                 }
+                handleParsedFrame(frame);
+                if (sawStreamGap) return;
               }
             };
             flushLines();
-            while (!signal.aborted) {
+            while (!signal.aborted && !sawStreamGap) {
               const { done, value } = await reader.read();
               if (done) break;
               buffer += decoder.decode(value, { stream: true });
               flushLines();
             }
             buffer += decoder.decode();
-            if (buffer.trim() && !signal.aborted) {
+            if (buffer.trim() && !signal.aborted && !sawStreamGap) {
+              let frame: SessionServerFrame__Output;
               try {
-                const frame = JSON.parse(buffer.trim()) as SessionServerFrame__Output;
-                this.ingestSessionFrame(frame);
+                frame = JSON.parse(buffer.trim()) as SessionServerFrame__Output;
               } catch {
-                // 忽略末尾不完整切片
+                throw new Error('会话流尾帧解析失败，需通过快照校验状态连续性');
               }
+              handleParsedFrame(frame);
             }
           }
         }
@@ -1350,13 +1500,19 @@ export class WebStreamHub {
         signal.removeEventListener('abort', cancelReader);
         this.frameBatcher.flush();
       }
+      if (!signal.aborted && !sawStreamGap && this.sessionSnapshotFetcher) {
+        this.beginSessionRecovery(sessionId, endpoint, 'reconnect');
+      }
     } catch (err) {
-      if (!signal.aborted) {
+      if (!signal.aborted && !sawStreamGap) {
         this.emitStreamError({
           stream: 'session',
           key: sessionId,
           error: err instanceof Error ? err.message : String(err),
         });
+        if (this.sessionSnapshotFetcher) {
+          this.beginSessionRecovery(sessionId, endpoint, 'reconnect');
+        }
       }
     }
   }
@@ -1421,6 +1577,7 @@ const NOTICE_PAYLOAD_MAPPINGS: ReadonlyArray<
   ['subSessionChanged', 'sub_session_changed'],
   ['daemonUpdate', 'daemon_update'],
   ['quotaThreshold', 'quota_threshold'],
+  ['noticeGap', 'notice_gap'],
 ];
 
 const SESSION_EVENT_MAPPINGS: ReadonlyArray<
@@ -1823,6 +1980,34 @@ export function normalizeNoticeFrame(
           usedPercent: Number.isFinite(rawUsed) ? rawUsed : 0,
           resetsAtUnixMs: String(qt.resetsAtUnixMs ?? qt.resets_at_unix_ms ?? '0'),
           level: String(qt.level ?? ''),
+        };
+      } else if (camelKey === 'noticeGap') {
+        const ng = val as Record<string, unknown>;
+        const rawDomains = ng.requiredResyncDomains ?? ng.required_resync_domains;
+        const recov = ng.recovery as Record<string, unknown> | undefined;
+        normalized.noticeGap = {
+          requestedAfterNoticeId: String(
+            ng.requestedAfterNoticeId ?? ng.requested_after_notice_id ?? '0',
+          ),
+          earliestAvailableNoticeId: String(
+            ng.earliestAvailableNoticeId ?? ng.earliest_available_notice_id ?? '0',
+          ),
+          latestNoticeId: String(ng.latestNoticeId ?? ng.latest_notice_id ?? '0'),
+          reason: String(ng.reason ?? ''),
+          requiredResyncDomains: Array.isArray(rawDomains)
+            ? rawDomains.filter((item): item is string => typeof item === 'string')
+            : [],
+          recovery: recov
+            ? {
+                daemonEpoch: String(recov.daemonEpoch ?? recov.daemon_epoch ?? ''),
+                earliestAvailableSeq: String(
+                  recov.earliestAvailableSeq ?? recov.earliest_available_seq ?? '0',
+                ),
+                latestSeq: String(recov.latestSeq ?? recov.latest_seq ?? '0'),
+                replayComplete: Boolean(recov.replayComplete ?? recov.replay_complete),
+                snapshotRequired: Boolean(recov.snapshotRequired ?? recov.snapshot_required),
+              }
+            : null,
         };
       } else {
         normalized[camelKey] = val;

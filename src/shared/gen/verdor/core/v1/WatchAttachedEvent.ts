@@ -9,6 +9,7 @@ import type { ExternalSubagentSnapshot as _verdor_core_v1_ExternalSubagentSnapsh
 import type { SlashCommandInfo as _verdor_core_v1_SlashCommandInfo, SlashCommandInfo__Output as _verdor_core_v1_SlashCommandInfo__Output } from '../../../verdor/core/v1/SlashCommandInfo';
 import type { SessionControlMode as _verdor_core_v1_SessionControlMode, SessionControlMode__Output as _verdor_core_v1_SessionControlMode__Output } from '../../../verdor/core/v1/SessionControlMode';
 import type { QueueUpdatedEvent as _verdor_core_v1_QueueUpdatedEvent, QueueUpdatedEvent__Output as _verdor_core_v1_QueueUpdatedEvent__Output } from '../../../verdor/core/v1/QueueUpdatedEvent';
+import type { StreamRecoveryInfo as _verdor_core_v1_StreamRecoveryInfo, StreamRecoveryInfo__Output as _verdor_core_v1_StreamRecoveryInfo__Output } from '../../../verdor/core/v1/StreamRecoveryInfo';
 import type { Long } from '@grpc/proto-loader';
 
 export interface WatchAttachedEvent {
@@ -26,6 +27,7 @@ export interface WatchAttachedEvent {
   'controlMode'?: (_verdor_core_v1_SessionControlMode);
   'providerId'?: (string);
   'deliveryQueue'?: (_verdor_core_v1_QueueUpdatedEvent | null);
+  'recovery'?: (_verdor_core_v1_StreamRecoveryInfo | null);
 }
 
 export interface WatchAttachedEvent__Output {
@@ -43,4 +45,5 @@ export interface WatchAttachedEvent__Output {
   'controlMode': (_verdor_core_v1_SessionControlMode__Output);
   'providerId': (string);
   'deliveryQueue': (_verdor_core_v1_QueueUpdatedEvent__Output | null);
+  'recovery': (_verdor_core_v1_StreamRecoveryInfo__Output | null);
 }
