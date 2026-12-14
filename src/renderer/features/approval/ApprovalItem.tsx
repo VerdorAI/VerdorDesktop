@@ -16,6 +16,7 @@ import {
   isSubSessionSummary,
   type ApprovalDecisionKind,
   type PendingApproval__Output,
+  type SendSessionCommandResponse__Output,
 } from '@shared/types/index';
 import { AsyncActionButton } from '@/components/common/AsyncActionButton';
 import { ShortcutBadge } from '@/components/common/ShortcutBadge';
@@ -78,7 +79,7 @@ export interface ApprovalItemProps {
     approval: PendingApproval__Output,
     decision: ApprovalDecisionKind,
     options?: { updatedInputJson?: string; reason?: string; selectedValue?: string },
-  ) => Promise<void>;
+  ) => Promise<SendSessionCommandResponse__Output | null | void>;
 }
 
 /**
@@ -263,10 +264,24 @@ export function ApprovalItem({
   const isStructuredEditor = !mountApproval && !askQuestionMeta && interactionKind === 'editor';
   const isStructuredConfirm = !mountApproval && !askQuestionMeta && interactionKind === 'confirm';
 
+  const submitUnlockTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const clearSubmitUnlockTimer = React.useCallback(() => {
+    if (submitUnlockTimerRef.current !== null) {
+      clearTimeout(submitUnlockTimerRef.current);
+      submitUnlockTimerRef.current = null;
+    }
+  }, []);
+
   React.useEffect(() => {
     setCmdExpanded(false);
     setStructuredValue(promptPrefill);
-  }, [approval.approvalId, promptPrefill]);
+    setSubmittingDecision(null);
+    setErrorMsg(null);
+    clearSubmitUnlockTimer();
+    return () => {
+      clearSubmitUnlockTimer();
+    };
+  }, [approval.approvalId, promptPrefill, clearSubmitUnlockTimer]);
 
   const handleAction = React.useCallback(
     async (
@@ -274,16 +289,37 @@ export function ApprovalItem({
       options?: { updatedInputJson?: string; reason?: string; selectedValue?: string },
     ) => {
       if (submittingDecision) return;
+      clearSubmitUnlockTimer();
       setErrorMsg(null);
       setSubmittingDecision(decision);
       try {
-        await onDecide(approval, decision, options);
+        const ack = await onDecide(approval, decision, options);
+        // BUG 0107：直接消费确定态响应，避免断流时按钮永久灰死。
+        if (ack?.status === 'COMMAND_ACK_STATUS_REJECTED') {
+          setErrorMsg(ack.message || '审批请求被拒绝，请重新核对');
+          setSubmittingDecision(null);
+          return;
+        }
+        if (ack?.status === 'COMMAND_ACK_STATUS_ALREADY_RESOLVED') {
+          setSubmittingDecision(null);
+          return;
+        }
+        // 已受理但若会话流与全局通知双路失联，在 8s 后自动解锁并触发快照对账，严禁永久置灰。
+        submitUnlockTimerRef.current = setTimeout(() => {
+          submitUnlockTimerRef.current = null;
+          setSubmittingDecision(null);
+          const sid = useSessionStore.getState().activeSessionId;
+          if (sid) {
+            void useSessionStore.getState().selectSession(sid).catch(() => {});
+          }
+        }, 8000);
       } catch (err) {
+        clearSubmitUnlockTimer();
         setErrorMsg(err instanceof Error ? err.message : String(err));
         setSubmittingDecision(null);
       }
     },
-    [approval, onDecide, submittingDecision],
+    [approval, clearSubmitUnlockTimer, onDecide, submittingDecision],
   );
 
   const handleSubmitQuestion = React.useCallback(

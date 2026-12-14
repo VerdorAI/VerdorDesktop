@@ -23,6 +23,7 @@ import {
   normalizeInstallHarnessResponse,
   normalizePendingApproval,
   normalizeSessionConfigOptions,
+  normalizeApprovalExecution,
   normalizeSessionSummary,
   normalizeSlashCommands,
   normalizeStartHarnessAuthResponse,
@@ -1454,6 +1455,7 @@ const SESSION_EVENT_MAPPINGS: ReadonlyArray<
   ['controlChanged', 'control_changed'],
   ['continuationUpdated', 'continuation_updated'],
   ['continuationCommitted', 'continuation_committed'],
+  ['approvalExecutionChanged', 'approval_execution_changed'],
 ];
 
 /**
@@ -1611,6 +1613,11 @@ export function normalizeSessionServerFrame(
             rawUpdatedSession && typeof rawUpdatedSession === 'object'
               ? normalizeSessionSummary(rawUpdatedSession as Record<string, unknown>)
               : null,
+        };
+      } else if (camelKey === 'approvalExecutionChanged') {
+        const aec = val as Record<string, unknown>;
+        normalized.approvalExecutionChanged = {
+          execution: normalizeApprovalExecution(aec.execution),
         };
       } else if (camelKey === 'configOptionsUpdated') {
         const updatedObj = val as Record<string, unknown>;

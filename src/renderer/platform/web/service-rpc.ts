@@ -16,6 +16,7 @@ import {
   type ArchiveResponse,
   type SessionArchiveSnapshot__Output,
   type TurnAttachmentInput,
+  normalizeApprovalExecution,
   normalizeCancelContinuationResponse,
   normalizeCommitContinuationResponse,
   normalizeConfigSummaryResponse,
@@ -356,6 +357,11 @@ export function normalizeConnectSessionSnapshot(
       ? rawMarkers.map((item) => normalizeContinuationMarkerProto(item))
       : [],
     activeContinuation: normalizeContinuationOperationProto(rawActiveContinuation),
+    approvalExecutions: Array.isArray(rec.approvalExecutions ?? rec.approval_executions)
+      ? ((rec.approvalExecutions ?? rec.approval_executions) as unknown[])
+          .map((item) => normalizeApprovalExecution(item))
+          .filter((item): item is NonNullable<typeof item> => item !== null)
+      : [],
   };
 }
 

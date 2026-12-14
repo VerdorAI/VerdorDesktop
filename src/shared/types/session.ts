@@ -101,12 +101,14 @@ import type { WorktreeMode } from '../gen/verdor/core/v1/WorktreeMode';
 export type {
   ApprovalDecisionKind,
   ApprovalExecution,
+  ApprovalExecution__Output,
   HarnessRuntimeState,
   HarnessRuntimeState__Output,
   SessionRuntimeState,
   SessionRuntimeState__Output,
   ApprovalExecutionChangedEvent,
   ApprovalExecutionChangedEvent__Output,
+  ApprovalExecutionState,
   ApprovalExecutionState__Output,
   ApprovalPendingNotice,
   ApprovalPendingNotice__Output,
@@ -960,6 +962,23 @@ export function normalizeDeliveryQueue(raw: unknown): QueueUpdatedEvent__Output 
 }
 
 /** 归一化单条审批副作用执行状态记录（BUG 0107）。 */
+export function normalizeApprovalExecution(raw: unknown): ApprovalExecution__Output | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const rec = raw as Record<string, unknown>;
+  const approvalId = String(rec.approvalId ?? rec.approval_id ?? '');
+  if (!approvalId) return null;
+  return {
+    approvalId,
+    operationId: String(rec.operationId ?? rec.operation_id ?? ''),
+    state: (rec.state ?? 'APPROVAL_EXECUTION_STATE_UNSPECIFIED') as ApprovalExecutionState__Output,
+    failureReason: String(rec.failureReason ?? rec.failure_reason ?? ''),
+    revision: String(rec.revision ?? '0'),
+    updatedUnixMs: String(rec.updatedUnixMs ?? rec.updated_unix_ms ?? '0'),
+    toolCallId: String(rec.toolCallId ?? rec.tool_call_id ?? ''),
+    toolName: String(rec.toolName ?? rec.tool_name ?? ''),
+  };
+}
+
 /** 归一化 `SendSessionCommandResponse`（确保 `clearedSteering` 与 `clearedFollowUp` 始终为字符串数组）。 */
 export function normalizeSendSessionCommandResponse(
   raw: Partial<SendSessionCommandResponse> | Partial<SendSessionCommandResponse__Output> | Record<string, unknown> | null | undefined,
@@ -981,6 +1000,7 @@ export function normalizeSendSessionCommandResponse(
     operationState: (rec.operationState ?? rec.operation_state ?? 'COMMAND_OPERATION_STATE_UNSPECIFIED') as CommandOperationState__Output,
     stateRevision: String(rec.stateRevision ?? rec.state_revision ?? '0'),
     clientCmdId: String(rec.clientCmdId ?? rec.client_cmd_id ?? ''),
+    approvalExecution: normalizeApprovalExecution(rec.approvalExecution ?? rec.approval_execution),
   };
 }
 
@@ -1001,6 +1021,7 @@ export function normalizeGetSessionCommandResultResponse(
     operationState: (rec.operationState ?? rec.operation_state ?? 'COMMAND_OPERATION_STATE_UNSPECIFIED') as CommandOperationState__Output,
     stateRevision: String(rec.stateRevision ?? rec.state_revision ?? '0'),
     clientCmdId: String(rec.clientCmdId ?? rec.client_cmd_id ?? ''),
+    approvalExecution: normalizeApprovalExecution(rec.approvalExecution ?? rec.approval_execution),
   };
 }
 

@@ -116,6 +116,23 @@ export function applySessionFrame(
         : prev.continuationMarkers,
       activeContinuation: null,
     };
+  } else if (frame.event === 'approvalExecutionChanged') {
+    const exec = frame.approvalExecutionChanged?.execution;
+    if (exec?.approvalId) {
+      const prevExec = prev.approvalExecutions?.[exec.approvalId];
+      const prevRev = BigInt(prevExec?.revision || '0');
+      const nextRev = BigInt(exec.revision || '0');
+      next = {
+        ...prev,
+        latestSeq: nextLatestSeq,
+        approvalExecutions:
+          !prevExec || nextRev >= prevRev
+            ? { ...(prev.approvalExecutions ?? {}), [exec.approvalId]: exec }
+            : prev.approvalExecutions,
+      };
+    } else {
+      next = { ...prev, latestSeq: nextLatestSeq };
+    }
   } else {
     next = dispatchSessionFrameEvent(prev, frame, seq, nextLatestSeq, ts, turnId);
     // 换段后首个用户回合若尚未携带段署名，从最新会话投影或匹配标记补齐，确保新段实时署名准确且不覆写历史旧轮。

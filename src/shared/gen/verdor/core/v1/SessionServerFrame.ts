@@ -29,6 +29,7 @@ import type { SessionRedoneEvent as _verdor_core_v1_SessionRedoneEvent, SessionR
 import type { SessionControlChangedEvent as _verdor_core_v1_SessionControlChangedEvent, SessionControlChangedEvent__Output as _verdor_core_v1_SessionControlChangedEvent__Output } from '../../../verdor/core/v1/SessionControlChangedEvent';
 import type { ContinuationUpdatedEvent as _verdor_core_v1_ContinuationUpdatedEvent, ContinuationUpdatedEvent__Output as _verdor_core_v1_ContinuationUpdatedEvent__Output } from '../../../verdor/core/v1/ContinuationUpdatedEvent';
 import type { ContinuationCommittedEvent as _verdor_core_v1_ContinuationCommittedEvent, ContinuationCommittedEvent__Output as _verdor_core_v1_ContinuationCommittedEvent__Output } from '../../../verdor/core/v1/ContinuationCommittedEvent';
+import type { ApprovalExecutionChangedEvent as _verdor_core_v1_ApprovalExecutionChangedEvent, ApprovalExecutionChangedEvent__Output as _verdor_core_v1_ApprovalExecutionChangedEvent__Output } from '../../../verdor/core/v1/ApprovalExecutionChangedEvent';
 import type { Long } from '@grpc/proto-loader';
 
 export interface SessionServerFrame {
@@ -65,7 +66,8 @@ export interface SessionServerFrame {
   'controlChanged'?: (_verdor_core_v1_SessionControlChangedEvent | null);
   'continuationUpdated'?: (_verdor_core_v1_ContinuationUpdatedEvent | null);
   'continuationCommitted'?: (_verdor_core_v1_ContinuationCommittedEvent | null);
-  'event'?: "watchAttached"|"heartbeat"|"streamGap"|"userTurnCommitted"|"steerCommitted"|"followUpCommitted"|"turnAborted"|"textDelta"|"thinkingDelta"|"toolCallStarted"|"toolCallDelta"|"toolCallCompleted"|"approvalRequested"|"approvalResolved"|"usageUpdated"|"turnSettled"|"slashCommandOutput"|"systemNotice"|"configOptionsUpdated"|"queueUpdated"|"subagentUpdated"|"subagentMessage"|"compactionUpdated"|"availableCommandsUpdated"|"sessionRolledBack"|"sessionRedone"|"controlChanged"|"continuationUpdated"|"continuationCommitted";
+  'approvalExecutionChanged'?: (_verdor_core_v1_ApprovalExecutionChangedEvent | null);
+  'event'?: "watchAttached"|"heartbeat"|"streamGap"|"userTurnCommitted"|"steerCommitted"|"followUpCommitted"|"turnAborted"|"textDelta"|"thinkingDelta"|"toolCallStarted"|"toolCallDelta"|"toolCallCompleted"|"approvalRequested"|"approvalResolved"|"usageUpdated"|"turnSettled"|"slashCommandOutput"|"systemNotice"|"configOptionsUpdated"|"queueUpdated"|"subagentUpdated"|"subagentMessage"|"compactionUpdated"|"availableCommandsUpdated"|"sessionRolledBack"|"sessionRedone"|"controlChanged"|"continuationUpdated"|"continuationCommitted"|"approvalExecutionChanged";
 }
 
 export interface SessionServerFrame__Output {
@@ -102,5 +104,6 @@ export interface SessionServerFrame__Output {
   'controlChanged'?: (_verdor_core_v1_SessionControlChangedEvent__Output | null);
   'continuationUpdated'?: (_verdor_core_v1_ContinuationUpdatedEvent__Output | null);
   'continuationCommitted'?: (_verdor_core_v1_ContinuationCommittedEvent__Output | null);
-  'event'?: "watchAttached"|"heartbeat"|"streamGap"|"userTurnCommitted"|"steerCommitted"|"followUpCommitted"|"turnAborted"|"textDelta"|"thinkingDelta"|"toolCallStarted"|"toolCallDelta"|"toolCallCompleted"|"approvalRequested"|"approvalResolved"|"usageUpdated"|"turnSettled"|"slashCommandOutput"|"systemNotice"|"configOptionsUpdated"|"queueUpdated"|"subagentUpdated"|"subagentMessage"|"compactionUpdated"|"availableCommandsUpdated"|"sessionRolledBack"|"sessionRedone"|"controlChanged"|"continuationUpdated"|"continuationCommitted";
+  'approvalExecutionChanged'?: (_verdor_core_v1_ApprovalExecutionChangedEvent__Output | null);
+  'event'?: "watchAttached"|"heartbeat"|"streamGap"|"userTurnCommitted"|"steerCommitted"|"followUpCommitted"|"turnAborted"|"textDelta"|"thinkingDelta"|"toolCallStarted"|"toolCallDelta"|"toolCallCompleted"|"approvalRequested"|"approvalResolved"|"usageUpdated"|"turnSettled"|"slashCommandOutput"|"systemNotice"|"configOptionsUpdated"|"queueUpdated"|"subagentUpdated"|"subagentMessage"|"compactionUpdated"|"availableCommandsUpdated"|"sessionRolledBack"|"sessionRedone"|"controlChanged"|"continuationUpdated"|"continuationCommitted"|"approvalExecutionChanged";
 }

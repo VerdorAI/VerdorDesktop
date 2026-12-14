@@ -200,6 +200,13 @@ export function hydrateSessionSnapshot(
     snapshot.activeContinuation ?? rawSnapshot.active_continuation,
   );
 
+  const initialApprovalExecutions: Record<string, NonNullable<GetSessionSnapshotResponse__Output['approvalExecutions']>[number]> = {};
+  for (const exec of snapshot.approvalExecutions ?? []) {
+    if (exec?.approvalId) {
+      initialApprovalExecutions[exec.approvalId] = exec;
+    }
+  }
+
   let state: SessionViewState = {
     session: snapshot.session ?? null,
     latestSeq: snapshot.latestSeq || snapshot.session?.latestSeq || '0',
@@ -227,6 +234,7 @@ export function hydrateSessionSnapshot(
     externalSubagents: mergeExternalSubagentSnapshots([], snapshot.externalSubagents, Date.now()),
     continuationMarkers: initialMarkers,
     activeContinuation: initialActiveContinuation,
+    approvalExecutions: initialApprovalExecutions,
   };
 
   // 若存在 recentEvents，按 BigInt seq 升序排序后幂等重放，还原尚未固化到 assistant 消息中的活跃轮工具与流式进度。

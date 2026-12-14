@@ -93,6 +93,7 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
       availableCommands: [],
       continuationMarkers: [],
       activeContinuation: null,
+      approvalExecutions: [],
       messages: [
         {
           messageId: 'm1',
@@ -187,6 +188,7 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
       availableCommands: [],
       continuationMarkers: [],
       activeContinuation: null,
+      approvalExecutions: [],
       recentEvents: [
         makeFrame({
           seq: '10',
@@ -237,6 +239,7 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
       availableCommands: [],
       continuationMarkers: [],
       activeContinuation: null,
+      approvalExecutions: [],
       messages: [
         {
           messageId: 'm1',
@@ -489,7 +492,7 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
           availableCommands: [],
           controlMode: 'SESSION_CONTROL_MODE_USER_STANDARD',
           providerId: '',
-        },
+            },
       }),
     );
     expect(state.configOptions).toHaveLength(2);
@@ -685,6 +688,7 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
       availableCommands: [],
       continuationMarkers: [],
       activeContinuation: null,
+      approvalExecutions: [],
       messages: [
         {
           messageId: 'm1',
@@ -856,6 +860,7 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
       availableCommands: [],
       continuationMarkers: [],
       activeContinuation: null,
+      approvalExecutions: [],
       messages: [
         {
           requestedModel: null,

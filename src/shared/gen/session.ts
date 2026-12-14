@@ -17,6 +17,9 @@ export interface ProtoGrpcType {
         ApplyRepoNameRequest: MessageTypeDefinition
         ApplyRepoNameResponse: MessageTypeDefinition
         ApprovalDecisionKind: EnumTypeDefinition
+        ApprovalExecution: MessageTypeDefinition
+        ApprovalExecutionChangedEvent: MessageTypeDefinition
+        ApprovalExecutionState: EnumTypeDefinition
         ApprovalRequestedEvent: MessageTypeDefinition
         ApprovalResolvedEvent: MessageTypeDefinition
         ArchiveGitFileStat: MessageTypeDefinition

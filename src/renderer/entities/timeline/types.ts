@@ -8,6 +8,7 @@
 
 import type {
   ApprovalDecisionKind,
+  ApprovalExecution__Output,
   AttachmentContentBlock__Output,
   AttachmentKind,
   HarnessCapabilities__Output,
@@ -952,6 +953,8 @@ export interface SessionViewState {
   readonly continuationMarkers: readonly TimelineContinuationMarker[];
   /** 当前进行中或待核对的跨渠道接续操作状态；空闲时为 `null`。 */
   readonly activeContinuation: TimelineContinuationOperation | null;
+  /** 审批副作用异步执行的权威状态表（按 `approvalId` 索引，BUG 0107）。 */
+  readonly approvalExecutions?: Readonly<Record<string, ApprovalExecution__Output>>;
 }
 
 /**

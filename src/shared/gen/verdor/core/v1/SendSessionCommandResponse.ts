@@ -3,6 +3,7 @@
 import type { CommandAckStatus as _verdor_core_v1_CommandAckStatus, CommandAckStatus__Output as _verdor_core_v1_CommandAckStatus__Output } from '../../../verdor/core/v1/CommandAckStatus';
 import type { DeliveryDisposition as _verdor_core_v1_DeliveryDisposition, DeliveryDisposition__Output as _verdor_core_v1_DeliveryDisposition__Output } from '../../../verdor/core/v1/DeliveryDisposition';
 import type { CommandOperationState as _verdor_core_v1_CommandOperationState, CommandOperationState__Output as _verdor_core_v1_CommandOperationState__Output } from '../../../verdor/core/v1/CommandOperationState';
+import type { ApprovalExecution as _verdor_core_v1_ApprovalExecution, ApprovalExecution__Output as _verdor_core_v1_ApprovalExecution__Output } from '../../../verdor/core/v1/ApprovalExecution';
 import type { Long } from '@grpc/proto-loader';
 
 export interface SendSessionCommandResponse {
@@ -19,6 +20,7 @@ export interface SendSessionCommandResponse {
   'operationState'?: (_verdor_core_v1_CommandOperationState);
   'stateRevision'?: (number | string | Long);
   'clientCmdId'?: (string);
+  'approvalExecution'?: (_verdor_core_v1_ApprovalExecution | null);
 }
 
 export interface SendSessionCommandResponse__Output {
@@ -35,4 +37,5 @@ export interface SendSessionCommandResponse__Output {
   'operationState': (_verdor_core_v1_CommandOperationState__Output);
   'stateRevision': (string);
   'clientCmdId': (string);
+  'approvalExecution': (_verdor_core_v1_ApprovalExecution__Output | null);
 }

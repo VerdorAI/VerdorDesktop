@@ -186,6 +186,7 @@ function makeSnapshot(
     availableCommands: [],
     continuationMarkers: [],
     activeContinuation: null,
+    approvalExecutions: [],
   };
 }
 
@@ -240,6 +241,7 @@ function makeCommandAck(seq = '11', turnId = 'turn-1'): SendSessionCommandRespon
     operationState: 'COMMAND_OPERATION_STATE_UNSPECIFIED',
     stateRevision: '0',
     clientCmdId: '',
+    approvalExecution: null,
   };
 }
 

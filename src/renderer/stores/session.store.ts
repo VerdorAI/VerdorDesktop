@@ -1489,6 +1489,52 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
         ...(options?.selectedValue !== undefined ? { selectedValue: options.selectedValue } : {}),
       },
     });
+    // BUG 0107：直接消费确定态响应，不再单靠会话流/Notice 事件收敛或静默吞掉 REJECTED。
+    if (response.status === 'COMMAND_ACK_STATUS_REJECTED') {
+      throw new Error(response.message || '审批操作被拒绝，请刷新后重试');
+    }
+    if (
+      response.status === 'COMMAND_ACK_STATUS_ALREADY_RESOLVED' ||
+      response.approvalExecution
+    ) {
+      set((prev) => {
+        if (prev.activeSessionId !== sessionId) return prev;
+        let nextView = prev.view;
+        let nextIdsMap = prev.pendingApprovalIdsBySession;
+        let nextPendingMap = prev.pendingApprovalBySession;
+        if (response.status === 'COMMAND_ACK_STATUS_ALREADY_RESOLVED') {
+          const remaining = prev.view.pendingApprovals.filter(
+            (item) => item.approvalId !== approvalId,
+          );
+          if (remaining.length !== prev.view.pendingApprovals.length) {
+            nextView = { ...nextView, pendingApprovals: remaining };
+            const parentId = nextView.session?.parentSessionId?.trim() ?? '';
+            nextIdsMap = syncSessionApprovalsInMap(
+              prev.pendingApprovalIdsBySession,
+              sessionId,
+              remaining,
+              parentId,
+            );
+            nextPendingMap = derivePendingCounts(nextIdsMap, prev.pendingApprovalBySession);
+          }
+        }
+        if (response.approvalExecution?.approvalId) {
+          nextView = {
+            ...nextView,
+            approvalExecutions: {
+              ...(nextView.approvalExecutions ?? {}),
+              [response.approvalExecution.approvalId]: response.approvalExecution,
+            },
+          };
+        }
+        if (nextView === prev.view) return prev;
+        return {
+          view: nextView,
+          pendingApprovalIdsBySession: nextIdsMap,
+          pendingApprovalBySession: nextPendingMap,
+        };
+      });
+    }
     return response;
   },
 
@@ -1928,6 +1974,21 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
     if (settledReadTarget !== null) {
       const target: { sessionId: string; seq: number } = settledReadTarget;
       markSessionReadIfNeeded(target.sessionId, target.seq);
+    }
+    const failedApprovalExecs = frames
+      .map((f) =>
+        f.event === 'approvalExecutionChanged' ? f.approvalExecutionChanged?.execution : null,
+      )
+      .filter(
+        (exec): exec is NonNullable<typeof exec> =>
+          Boolean(exec && exec.state === 'APPROVAL_EXECUTION_STATE_FAILED'),
+      );
+    for (const exec of failedApprovalExecs) {
+      const detail = exec.failureReason?.trim();
+      pendingToasts.push({
+        message: detail ? `审批后续执行失败：${detail}` : '审批已通过，但后续执行失败',
+        level: 'error',
+      });
     }
     if (pendingToasts.length > 0) {
       const ui = useUiStore.getState();

@@ -1,5 +1,9 @@
 import * as React from 'react';
-import type { ApprovalDecisionKind, PendingApproval__Output } from '@shared/types/index';
+import type {
+  ApprovalDecisionKind,
+  PendingApproval__Output,
+  SendSessionCommandResponse__Output,
+} from '@shared/types/index';
 import { useChatStageWidth } from '@/app/layout/chatStageWidth';
 import { DockedRim } from '@/components/ui/docked-rim';
 import { cn } from '@/lib/utils';
@@ -87,12 +91,12 @@ export function ApprovalDock({
       approval: PendingApproval__Output,
       decision: ApprovalDecisionKind,
       options?: { updatedInputJson?: string; reason?: string; selectedValue?: string },
-    ) => {
+    ): Promise<SendSessionCommandResponse__Output | null | void> => {
       if (onResolve) {
-        await onResolve(approval.approvalId, decision, options);
-      } else {
-        await storeResolveApproval(approval.approvalId, decision, options);
+        const res = await onResolve(approval.approvalId, decision, options);
+        return (res ?? undefined) as SendSessionCommandResponse__Output | null | void;
       }
+      return storeResolveApproval(approval.approvalId, decision, options);
     },
     [onResolve, storeResolveApproval],
   );
