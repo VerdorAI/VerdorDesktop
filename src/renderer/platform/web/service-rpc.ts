@@ -15,6 +15,7 @@ import {
   type ArchiveRequest,
   type ArchiveResponse,
   type SessionArchiveSnapshot__Output,
+  type TurnAttachmentInput,
   normalizeCancelContinuationResponse,
   normalizeCommitContinuationResponse,
   normalizeConfigSummaryResponse,
@@ -693,7 +694,16 @@ export async function sendSessionCommandViaConnect(
   endpoint: ConnectEndpointConfig,
   req: SendSessionCommandInput,
 ): Promise<SendSessionCommandResponse__Output> {
-  const payload: Record<string, unknown> = { ...req };
+  const payload: Record<string, unknown> = {
+    ...req,
+    // 与 Electron 主进程对齐：若调用方未显式传入 clientCmdId，自动兜底 UUID，杜绝 Web SPA 端被 Daemon 报 InvalidArgument 硬拒（BUG 0097）。
+    clientCmdId:
+      req.clientCmdId && req.clientCmdId.trim() !== ''
+        ? req.clientCmdId
+        : typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+          ? crypto.randomUUID()
+          : `cmd-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`,
+  };
   if (
     req.expectedSegmentId !== undefined &&
     String(req.expectedSegmentId).trim() !== '' &&
@@ -703,20 +713,37 @@ export async function sendSessionCommandViaConnect(
   } else {
     delete payload.expectedSegmentId;
   }
+  const encodeAttachments = (attachments?: readonly TurnAttachmentInput[]) =>
+    attachments && attachments.length > 0
+      ? attachments.map((att) => ({
+          name: att.name,
+          mimeType: att.mimeType ?? '',
+          kind: att.kind,
+          ...(att.data && att.data.byteLength > 0 ? { data: bytesToBase64(att.data) } : {}),
+          localPath: att.localPath ?? '',
+          sizeBytes: String(att.sizeBytes ?? att.data?.byteLength ?? 0),
+          ...(att.thumbnailData && att.thumbnailData.byteLength > 0
+            ? { thumbnailData: bytesToBase64(att.thumbnailData) }
+            : {}),
+        }))
+      : undefined;
+
   if (req.submitTurn?.attachments && req.submitTurn.attachments.length > 0) {
     payload.submitTurn = {
       ...req.submitTurn,
-      attachments: req.submitTurn.attachments.map((att) => ({
-        name: att.name,
-        mimeType: att.mimeType ?? '',
-        kind: att.kind,
-        ...(att.data && att.data.byteLength > 0 ? { data: bytesToBase64(att.data) } : {}),
-        localPath: att.localPath ?? '',
-        sizeBytes: String(att.sizeBytes ?? att.data?.byteLength ?? 0),
-        ...(att.thumbnailData && att.thumbnailData.byteLength > 0
-          ? { thumbnailData: bytesToBase64(att.thumbnailData) }
-          : {}),
-      })),
+      attachments: encodeAttachments(req.submitTurn.attachments),
+    };
+  }
+  if (req.steer?.attachments && req.steer.attachments.length > 0) {
+    payload.steer = {
+      ...req.steer,
+      attachments: encodeAttachments(req.steer.attachments),
+    };
+  }
+  if (req.followUp?.attachments && req.followUp.attachments.length > 0) {
+    payload.followUp = {
+      ...req.followUp,
+      attachments: encodeAttachments(req.followUp.attachments),
     };
   }
   if (req.cancelSubagent) {

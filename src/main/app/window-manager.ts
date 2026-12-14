@@ -5,12 +5,13 @@
  * 对应设计与规范见 `spec/0004`、`design/0001`、`design/0007` 与 `design/0013`。
  */
 
-import { BrowserWindow, screen, shell, type BrowserWindowConstructorOptions } from 'electron';
+import { BrowserWindow, dialog, screen, shell, type BrowserWindowConstructorOptions } from 'electron';
 import path from 'node:path';
 import { IPC_EVENTS } from '../../shared/contracts/channels';
 import type { WindowVisibilityEvent } from '../../shared/contracts/desktop-api';
 import type { BrowserSurfaceManager } from '../browser';
 import type { DesktopStore, WindowBoundsState } from '../storage/desktop-store';
+import { logMainError, logMainInfo, logMainWarn } from './logger';
 import { resolveAppResourceIconPath } from './resource-icons';
 
 // ==============================
@@ -272,7 +273,46 @@ export class WindowManager {
       win.webContents.on('did-finish-load', () => {
         emitWindowVisibility(resolveWindowVisible(), 'ready');
       });
+      // BUG 0099: 监听渲染进程崩溃与无响应，落盘结构化诊断日志并提供带冷却保护的受控恢复。
+      let lastCrashReloadMs = 0;
+      win.webContents.on('render-process-gone', (_event, details) => {
+        logMainError('window', 'Renderer process gone', {
+          reason: details.reason,
+          exitCode: details.exitCode,
+        });
+        this.onMainWindowDetached?.();
+        if (details.reason === 'clean-exit' || win.isDestroyed()) {
+          return;
+        }
+        const now = Date.now();
+        if (now - lastCrashReloadMs > 30_000) {
+          lastCrashReloadMs = now;
+          logMainWarn('window', 'Reloading main window after renderer crash', {
+            reason: details.reason,
+          });
+          this.loadRouteIntoWindow(win);
+        } else if (typeof dialog?.showMessageBox === 'function') {
+          void dialog.showMessageBox(win, {
+            type: 'error',
+            title: '界面进程异常退出',
+            message: '主界面渲染进程多次异常退出，已记录诊断日志。',
+            detail: `退出原因：${details.reason}（code=${details.exitCode}）`,
+            buttons: ['重新加载', '关闭'],
+          }).then((res) => {
+            if (res.response === 0 && !win.isDestroyed()) {
+              this.loadRouteIntoWindow(win);
+            }
+          });
+        }
+      });
     }
+
+    win.on('unresponsive', () => {
+      logMainWarn('window', 'Main window became unresponsive');
+    });
+    win.on('responsive', () => {
+      logMainInfo('window', 'Main window recovered responsiveness');
+    });
 
     // 仅在窗口被明确最小化/隐藏/恢复/展示时通知渲染层，绝不将 blur 视作不可见（严格防回归 BUG 0025，BUG 0087 主线 D）。
     win.on('minimize', () => emitWindowVisibility(false, 'minimize'));

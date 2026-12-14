@@ -237,6 +237,12 @@ export function applyToolCallDelta(
           ts,
         )
       : prev.externalSubagents;
+  const isSubagentTool =
+    updatedTool.activity.verb === 'subagent' ||
+    updatedTool.activity.verb === 'subsession' ||
+    Boolean(updatedTool.linkedSubagentId);
+  const isInPlaceToolDelta =
+    existingIdx >= 0 && !isSubagentTool && nextExternalSubagents === prev.externalSubagents;
   return withUpdatedActiveTurn(
     prev,
     committedTurns,
@@ -248,6 +254,7 @@ export function applyToolCallDelta(
         ? { externalSubagents: nextExternalSubagents }
         : {}),
     },
+    isInPlaceToolDelta ? { preserveItems: true } : undefined,
   );
 }
 

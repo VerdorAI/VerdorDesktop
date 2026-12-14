@@ -116,12 +116,29 @@ export function allocateSidecarEndpoint(
  * {@link EphemeralSidecar.stop} 主动关闭 `stdin` 或主进程异常退出时，VerdorDaemon 内部的
  * `watchEphemeralParent()` 会感知 EOF 并自动优雅退出。
  */
+export interface EphemeralSidecarExitInfo {
+  readonly code: number | null;
+  readonly signal: NodeJS.Signals | null;
+  readonly pid: number | null;
+  readonly stderrTail: string;
+}
+
 export class EphemeralSidecar {
   private proc: ChildProcess | null = null;
   private tmpDir: string | null = null;
   private socketPath: string | null = null;
   private binaryPath: string | null = null;
   private pid: number | null = null;
+  private stopping = false;
+  private ready = false;
+  private onUnexpectedExit: ((info: EphemeralSidecarExitInfo) => void) | null = null;
+
+  /**
+   * 注册临时边车在运行期间意外退出的回调通知（BUG 0099），供连接管理器同步状态并提供恢复入口。
+   */
+  public setOnUnexpectedExit(cb: ((info: EphemeralSidecarExitInfo) => void) | null): void {
+    this.onUnexpectedExit = cb;
+  }
 
   /**
    * 获取当前运行中临时边车子进程的 PID。
@@ -178,6 +195,8 @@ export class EphemeralSidecar {
     onSocketReady: (socketPath: string) => Promise<T>,
   ): Promise<T> {
     await this.stop();
+    this.stopping = false;
+    this.ready = false;
 
     let socketPath: string;
     let tmpDir: string | null = null;
@@ -245,6 +264,21 @@ export class EphemeralSidecar {
       );
     };
 
+    let unexpectedExitNotified = false;
+    const notifyUnexpectedExit = (code: number | null, signal: NodeJS.Signals | null) => {
+      if (unexpectedExitNotified || this.stopping || !this.ready) {
+        return;
+      }
+      unexpectedExitNotified = true;
+      const exitedPid = child.pid ?? null;
+      this.onUnexpectedExit?.({
+        code,
+        signal,
+        pid: exitedPid,
+        stderrTail: stderrTail.trim(),
+      });
+    };
+
     child.once('error', (err) => {
       earlyExitErr = new Error(`临时边车启动失败: ${err.message}`);
     });
@@ -256,6 +290,7 @@ export class EphemeralSidecar {
       // 等待 stderr 流 'close' 事件自然排空全部错误文本；100ms 内若因继承句柄未 close 则兜底落定报错
       exitFallbackTimer = setTimeout(() => {
         setEarlyExitErr(code, signal);
+        notifyUnexpectedExit(code, signal);
       }, 100);
     });
     child.once('close', (code, signal) => {
@@ -264,6 +299,7 @@ export class EphemeralSidecar {
         this.pid = null;
       }
       setEarlyExitErr(code, signal);
+      notifyUnexpectedExit(code, signal);
     });
 
     const timeoutMs = options.readyTimeoutMs ?? 10_000;
@@ -278,7 +314,9 @@ export class EphemeralSidecar {
         // Windows Named Pipe 不在普通文件系统可见，跳过 fs.existsSync 直接探测握手；Unix UDS 先等文件落盘。
         if (isNamedPipe || fs.existsSync(socketPath)) {
           try {
-            return await onSocketReady(socketPath);
+            const result = await onSocketReady(socketPath);
+            this.ready = true;
+            return result;
           } catch (err) {
             lastError = (err as Error).message;
           }
@@ -311,6 +349,9 @@ export class EphemeralSidecar {
    * 随后删除自动分配的私有临时目录（或显式覆写的套接字文件）。
    */
   public async stop(): Promise<void> {
+    this.stopping = true;
+    this.ready = false;
+    this.onUnexpectedExit = null;
     const proc = this.proc;
     this.proc = null;
 

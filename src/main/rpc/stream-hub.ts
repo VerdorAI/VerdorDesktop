@@ -133,10 +133,19 @@ interface SessionStreamEntry {
  *
  * 断开连接或退出应用时应调用 {@link stopAll}，幂等取消全部底层 gRPC 流并清理合并器定时器。
  */
+const STREAM_GAP_RETRY_DELAYS_MS = [500, 1_000, 2_000, 4_000, 8_000] as const;
+
+interface GapRecoveryState {
+  generation: number;
+  retryTimer: ReturnType<typeof setTimeout> | null;
+}
+
 export class RpcStreamHub extends EventEmitter {
   private readonly pool: GrpcClientPool;
   private readonly fetchSessionSnapshot: RpcStreamHubOptions['fetchSessionSnapshot'];
   private readonly coalescer: SessionStreamCoalescer;
+  private readonly gapRecoveryBySession = new Map<string, GapRecoveryState>();
+  private gapRecoverySeq = 0;
 
   private noticesStream: grpc.ClientReadableStream<NoticeFrame__Output> | null = null;
   private readonly sessionStreams = new Map<string, SessionStreamEntry>();
@@ -256,7 +265,7 @@ export class RpcStreamHub extends EventEmitter {
 
       // 服务端触发 STREAM_GAP 时拉取全量快照并基于最新序号重建流订阅。
       if (frame.event === 'streamGap' && frame.streamGap) {
-        void this.recoverSessionFromStreamGap(sessionId, entry.nodeId);
+        this.beginStreamGapRecovery(sessionId, entry.nodeId);
       }
     });
 
@@ -265,6 +274,14 @@ export class RpcStreamHub extends EventEmitter {
         return;
       }
       this.coalescer.flush(sessionId);
+      // BUG 0099: 若当前会话已进入 StreamGap 恢复流程，吞掉伴随的 ResourceExhausted 断流错误，
+      // 绝不误发 streamError 污染 view.lastError 或意外暂停用户待发队列。
+      if (
+        err.code === grpc.status.RESOURCE_EXHAUSTED &&
+        this.gapRecoveryBySession.has(sessionId)
+      ) {
+        return;
+      }
       this.emit('streamError', {
         stream: 'session',
         key: sessionId,
@@ -287,6 +304,7 @@ export class RpcStreamHub extends EventEmitter {
    * @param sessionId - 目标会话 ID
    */
   public unwatchSession(sessionId: string): void {
+    this.cancelGapRecovery(sessionId);
     this.coalescer.clear(sessionId);
     const existing = this.sessionStreams.get(sessionId);
     if (existing) {
@@ -376,6 +394,9 @@ export class RpcStreamHub extends EventEmitter {
         // 忽略批量清理时的取消异常
       }
     }
+    for (const [sid] of this.gapRecoveryBySession) {
+      this.cancelGapRecovery(sid);
+    }
     this.sessionStreams.clear();
 
     for (const [, stream] of this.backgroundStreams) {
@@ -388,13 +409,40 @@ export class RpcStreamHub extends EventEmitter {
     this.backgroundStreams.clear();
   }
 
-  // 在收到 streamGap 后拉取会话最新快照并基于 latestSeq 重建订阅；若拉取失败则转为 streamError 上报。
-  private async recoverSessionFromStreamGap(sessionId: string, nodeId: string): Promise<void> {
-    if (!this.pool.has(nodeId)) {
+  private cancelGapRecovery(sessionId: string): void {
+    const state = this.gapRecoveryBySession.get(sessionId);
+    if (state?.retryTimer) {
+      clearTimeout(state.retryTimer);
+    }
+    this.gapRecoveryBySession.delete(sessionId);
+  }
+
+  private beginStreamGapRecovery(sessionId: string, nodeId: string): void {
+    this.cancelGapRecovery(sessionId);
+    const generation = ++this.gapRecoverySeq;
+    this.gapRecoveryBySession.set(sessionId, { generation, retryTimer: null });
+    void this.recoverSessionFromStreamGap(sessionId, nodeId, generation, 0);
+  }
+
+  // BUG 0099: 收到 streamGap 后带取消守卫与指数退避重试拉取快照并重建 watchSession，
+  // 杜绝高负载快照超时导致实时事件流永久死亡。
+  private async recoverSessionFromStreamGap(
+    sessionId: string,
+    nodeId: string,
+    generation: number,
+    attempt: number,
+  ): Promise<void> {
+    const current = this.gapRecoveryBySession.get(sessionId);
+    if (!current || current.generation !== generation || !this.pool.has(nodeId)) {
       return;
     }
     try {
       const snapshot = await this.fetchSessionSnapshot(sessionId, 200, nodeId);
+      const latest = this.gapRecoveryBySession.get(sessionId);
+      if (!latest || latest.generation !== generation || !this.pool.has(nodeId)) {
+        return;
+      }
+      this.cancelGapRecovery(sessionId);
       const payload: SessionSnapshotRefreshEvent = {
         sessionId,
         snapshot,
@@ -405,10 +453,25 @@ export class RpcStreamHub extends EventEmitter {
         this.watchSession(sessionId, snapshot.latestSeq || '0', nodeId);
       }
     } catch (err) {
+      const latest = this.gapRecoveryBySession.get(sessionId);
+      if (!latest || latest.generation !== generation || !this.pool.has(nodeId)) {
+        return;
+      }
+      if (attempt < STREAM_GAP_RETRY_DELAYS_MS.length) {
+        const delayMs = STREAM_GAP_RETRY_DELAYS_MS[attempt];
+        latest.retryTimer = setTimeout(() => {
+          const state = this.gapRecoveryBySession.get(sessionId);
+          if (!state || state.generation !== generation) return;
+          state.retryTimer = null;
+          void this.recoverSessionFromStreamGap(sessionId, nodeId, generation, attempt + 1);
+        }, delayMs);
+        return;
+      }
+      this.cancelGapRecovery(sessionId);
       this.emit('streamError', {
         stream: 'session',
         key: sessionId,
-        error: `StreamGap snapshot recovery failed: ${(err as Error).message}`,
+        error: `StreamGap snapshot recovery failed after ${attempt + 1} attempts: ${(err as Error).message}`,
       });
     }
   }

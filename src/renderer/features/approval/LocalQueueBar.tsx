@@ -25,6 +25,8 @@ export type LocalQueueTurnTerminalStatus = 'completed' | 'aborted' | 'failed' | 
 export interface LocalQueueBarProps {
   /** 当前会话按序排列的本机待发队列条目（空数组时不渲染）。 */
   readonly items: readonly LocalQueueItem[];
+  /** 当前会话是否处于流式运行态（运行中明确标注「停止当前任务并发送」，BUG 0098）。 */
+  readonly isTurnRunning?: boolean;
   /** 点击「恢复发送」清除暂停态并尝试立即续发的回调。 */
   readonly onResume?: () => void;
   /** 点击某条「编辑」将内容回填到下方真实输入框并原地锁定该条时的回调。 */
@@ -190,13 +192,14 @@ export function useSessionLocalQueue({
   onInterruptTurn,
   storage,
 }: UseSessionLocalQueueOptions): UseSessionLocalQueueResult {
-  const hasBlockingGate = blocked || daemonFollowUp;
+  const hasBlockingGate = blocked;
   const normalizedSessionId = (sessionId || '').trim();
   const queue = React.useMemo(() => sessionQueue(normalizedSessionId, storage), [normalizedSessionId, storage]);
   const items = React.useSyncExternalStore(queue.subscribe, queue.snapshot, queue.snapshot);
   const commitItems = queue.update;
   const prevRunningRef = React.useRef(isTurnRunning);
   const prevHasErrorRef = React.useRef(hasError);
+  const prevBlockingGateRef = React.useRef(hasBlockingGate);
   const errorAcknowledgedRef = React.useRef(false);
   const manualResumeHandledRef = React.useRef(0);
   const sendNowTargetIdRef = React.useRef<string | null>(null);
@@ -205,12 +208,17 @@ export function useSessionLocalQueue({
   React.useEffect(() => {
     prevRunningRef.current = isTurnRunning;
     prevHasErrorRef.current = hasError;
+    prevBlockingGateRef.current = hasBlockingGate;
     errorAcknowledgedRef.current = false;
     manualResumeHandledRef.current = manualResumeSeq;
     sendNowTargetIdRef.current = null;
-    commitItems((prev) => prev.length ? prev.map((item) => ({
-      ...item, editing: false, pausedReason: 'restored_after_reload',
-    })) : prev);
+    // BUG 0096: 仅退出编辑态；刷新重载的 restored_after_reload 已由 loadPersistedLocalQueue 标记，
+    // 切换同进程活跃会话时不再把在途 sending 或带图暂存项强置暂停。
+    commitItems((prev) =>
+      prev.some((item) => item.editing)
+        ? prev.map((item) => (item.editing ? { ...item, editing: false } : item))
+        : prev,
+    );
   }, [queue]);
 
   const enqueue = React.useCallback(
@@ -227,9 +235,9 @@ export function useSessionLocalQueue({
       };
       commitItems((prev) => {
         if (!entry.insertNext) return [...prev, entry];
-        // 同级插入保持提交顺序；不能挤掉正在投递、编辑或等待恢复的队首。
+        // BUG 0096: 同级插入保持提交顺序，不挤掉正在投递或编辑的队首，但不再因首条是普通暂停项而反转插到队尾。
         const index = prev.findIndex((item) =>
-          !item.sending && !item.editing && !item.pausedReason && !item.insertNext,
+          !item.sending && !item.editing && !item.insertNext,
         );
         return index < 0 ? [...prev, entry] : [...prev.slice(0, index), entry, ...prev.slice(index)];
       });
@@ -240,6 +248,8 @@ export function useSessionLocalQueue({
 
   const moveUp = React.useCallback(
     (itemId: string) => {
+      // BUG 0096: 上移重排时立即清除残留 sendNowTargetIdRef，防止暂停/报错态下误发。
+      sendNowTargetIdRef.current = null;
       commitItems((prev) => {
         const idx = prev.findIndex((item) => item.id === itemId);
         if (idx <= 0 || prev[idx - 1].sending) return prev;
@@ -265,11 +275,13 @@ export function useSessionLocalQueue({
 
   const pauseAll = React.useCallback(
     (reason: LocalQueuePausedReason) => {
+      // BUG 0096: 进入暂停态立即清除残留 sendNowTargetIdRef，杜绝绕过暂停检查误发。
+      sendNowTargetIdRef.current = null;
       commitItems((prev) => {
         if (prev.length === 0) return prev;
         const alreadyPaused = prev.every((item) => item.pausedReason === reason);
         if (alreadyPaused) return prev;
-        return prev.map((item) => ({ ...item, pausedReason: reason }));
+        return prev.map((item) => (item.sending ? item : { ...item, pausedReason: reason }));
       });
     },
     [commitItems],
@@ -290,26 +302,39 @@ export function useSessionLocalQueue({
     [queue],
   );
 
-  // 遇到阻塞审批/问询或新出现的错误边沿时自动暂停本机队列；用户显式点击恢复后放行历史错误直至出现新错误
+  // BUG 0096 & 0097: 阻塞门控或新错误边沿自动暂停；当阻塞审批/问答解除（hasBlockingGate true -> false）时，
+  // 自动清除 pausedReason === 'approval'（仅人工重载恢复或失败错误保持人工确认），杜绝答完/批完后队列永久卡死。
   React.useEffect(() => {
     const errorBecameTrue = !prevHasErrorRef.current && hasError;
+    const blockingGateCleared = prevBlockingGateRef.current && !hasBlockingGate;
     prevHasErrorRef.current = hasError;
+    prevBlockingGateRef.current = hasBlockingGate;
 
     if (!hasError) {
       errorAcknowledgedRef.current = false;
     } else if (errorBecameTrue) {
       errorAcknowledgedRef.current = false;
+      sendNowTargetIdRef.current = null;
+    }
+    if (hasBlockingGate) {
+      sendNowTargetIdRef.current = null;
     }
 
     if (items.length === 0) return;
-    if (daemonFollowUp) {
-      pauseAll('restored_after_reload');
-    } else if (hasBlockingGate) {
+    if (hasBlockingGate) {
       pauseAll('approval');
     } else if (hasError && !errorAcknowledgedRef.current) {
       pauseAll('error');
+    } else if (blockingGateCleared) {
+      commitItems((prev) =>
+        prev.some((item) => item.pausedReason === 'approval')
+          ? prev.map((item) =>
+              item.pausedReason === 'approval' ? { ...item, pausedReason: null } : item,
+            )
+          : prev,
+      );
     }
-  }, [daemonFollowUp, hasBlockingGate, hasError, items.length, pauseAll]);
+  }, [daemonFollowUp, hasBlockingGate, hasError, items.length, pauseAll, commitItems]);
 
   const dispatchHeadIfReady = React.useCallback(
     (
@@ -332,7 +357,13 @@ export function useSessionLocalQueue({
     if (isTurnRunning || !items.length) return;
 
     const pendingSendNowId = sendNowTargetIdRef.current;
-    if (pendingSendNowId && items[0].id === pendingSendNowId && !items[0].sending && !items[0].editing) {
+    if (
+      pendingSendNowId &&
+      items[0].id === pendingSendNowId &&
+      !items[0].sending &&
+      !items[0].editing &&
+      !items[0].pausedReason
+    ) {
       sendNowTargetIdRef.current = null;
       prevRunningRef.current = false;
       errorAcknowledgedRef.current = true;
@@ -353,7 +384,9 @@ export function useSessionLocalQueue({
     }
 
     if (lastTurnTerminalStatus === 'completed' && !hasBlockingGate && !hasError) {
-      dispatchHeadIfReady(items);
+      if (!items[0].pausedReason) {
+        dispatchHeadIfReady(items);
+      }
     }
   }, [
     isTurnRunning,
@@ -362,6 +395,32 @@ export function useSessionLocalQueue({
     hasBlockingGate,
     hasError,
     pauseAll,
+    dispatchHeadIfReady,
+  ]);
+
+  // BUG 0096 & 0097: 空闲态若队首已完全就绪（如删除旧暂停首条后露出未暂停项，或审批阻塞解除后本轮已正常结束），
+  // 自动安全续发，消除边沿丢失与队列永久卡死。
+  React.useEffect(() => {
+    if (
+      isTurnRunning ||
+      hasBlockingGate ||
+      hasError ||
+      daemonFollowUp ||
+      items.length === 0
+    ) {
+      return;
+    }
+    const head = items[0];
+    if (head.sending || head.editing || head.pausedReason) return;
+    if (lastTurnTerminalStatus === 'aborted' || lastTurnTerminalStatus === 'failed') return;
+    dispatchHeadIfReady(items);
+  }, [
+    isTurnRunning,
+    hasBlockingGate,
+    hasError,
+    daemonFollowUp,
+    items,
+    lastTurnTerminalStatus,
     dispatchHeadIfReady,
   ]);
 
@@ -458,6 +517,7 @@ export function useSessionLocalQueue({
  */
 export const LocalQueueBar = React.memo(function LocalQueueBar({
   items,
+  isTurnRunning = false,
   onResume,
   onSendNowItem,
   sendNowDisabled = false,
@@ -541,8 +601,8 @@ export const LocalQueueBar = React.memo(function LocalQueueBar({
               type="button"
               disabled={sendNowDisabled}
               data-slot="local-queue-send-now"
-              aria-label={`立刻发送第 ${idx + 1} 条`}
-              title="立刻发送"
+              aria-label={isTurnRunning ? `停止当前任务并发送第 ${idx + 1} 条` : `立即发送第 ${idx + 1} 条`}
+              title={isTurnRunning ? '停止当前任务并发送' : '立即发送'}
               onClick={() => onSendNowItem(item.id)}
               className="flex size-6 items-center justify-center rounded-md tx-fast cursor-pointer hover:bg-primary/14 hover:text-primary disabled:pointer-events-none disabled:opacity-40"
             >

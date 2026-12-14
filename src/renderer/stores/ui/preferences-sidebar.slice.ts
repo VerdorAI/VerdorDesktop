@@ -329,7 +329,7 @@ export const createPreferencesSidebarSlice: StateCreator<
         chatStageStyle,
         ...resolveTimelinePreferences(prefs),
         runningSendMode,
-        realtimeDeliveryEnabled: prefs.realtimeDeliveryEnabled === true,
+        realtimeDeliveryEnabled: prefs.realtimeDeliveryEnabled !== false,
         chatContentMaxWidthPx:
           typeof prefs.chatContentMaxWidthPx === 'number' &&
           Number.isFinite(prefs.chatContentMaxWidthPx)

@@ -82,7 +82,35 @@ export {
 let selectSessionGen = 0;
 let refreshSessionsGen = 0;
 const subSessionLoadGenByParent = new Map<string, number>();
+const inFlightSubSessionLoadByParent = new Map<string, Promise<SessionSummary__Output[]>>();
 const resolvedApprovalNoticeIds = new Set<string>();
+
+/**
+ * 列表刷新单飞协调器：按 `(workspaceRoot, projectId)` 作用域合并并发与高频事件触发的 `refreshSessions`，
+ * 避免生命周期通知风暴重复触发昂贵的 `ListSessions` RPC。
+ */
+const DEFAULT_LIST_SESSIONS_LIMIT = 200;
+const REFRESH_COALESCE_MS = 120;
+const REFRESH_FAILURE_BACKOFF_MS = [300, 800, 1500] as const;
+
+interface ScopedRefreshFlight {
+  promise: Promise<SessionSummary__Output[]>;
+  dirty: boolean;
+}
+
+const inFlightRefreshByScope = new Map<string, ScopedRefreshFlight>();
+const scheduledRefreshTimerByScope = new Map<string, ReturnType<typeof setTimeout>>();
+const consecutiveRefreshFailuresByScope = new Map<string, number>();
+
+function clearRefreshCoordinators(): void {
+  inFlightRefreshByScope.clear();
+  for (const timer of scheduledRefreshTimerByScope.values()) {
+    clearTimeout(timer);
+  }
+  scheduledRefreshTimerByScope.clear();
+  consecutiveRefreshFailuresByScope.clear();
+  inFlightSubSessionLoadByParent.clear();
+}
 
 function addApprovalIdToMap(
   prevIds: Readonly<Record<string, string[]>>,
@@ -496,60 +524,86 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
   pendingForkDraftBySession: {},
 
   refreshSessions: async (workspaceRoot = '', projectId = '') => {
-    const gen = ++refreshSessionsGen;
-    const loadGenSnapshot = new Map(subSessionLoadGenByParent);
-    set({ loadingSessions: true });
-    try {
-      const client = getVerdorClient();
-      const baseQuery = {
-        workspaceRoot,
-        ...(projectId ? { projectId } : {}),
-      };
-      const [topList, allWithSubs] = await Promise.all([
-        client.listSessions({
+    const scopeKey = `${workspaceRoot}\0${projectId}`;
+    const existingFlight = inFlightRefreshByScope.get(scopeKey);
+    if (existingFlight) {
+      // 同作用域在途请求直接单飞合并，并标 dirty，待本轮结束后最多补刷 1 次最新状态。
+      existingFlight.dirty = true;
+      return existingFlight.promise;
+    }
+
+    const pendingTimer = scheduledRefreshTimerByScope.get(scopeKey);
+    if (pendingTimer) {
+      clearTimeout(pendingTimer);
+      scheduledRefreshTimerByScope.delete(scopeKey);
+    }
+
+    const runRefresh = async (): Promise<SessionSummary__Output[]> => {
+      const gen = ++refreshSessionsGen;
+      const loadGenSnapshot = new Map(subSessionLoadGenByParent);
+      set({ loadingSessions: true });
+      try {
+        const client = getVerdorClient();
+        const baseQuery = {
+          workspaceRoot,
+          ...(projectId ? { projectId } : {}),
+        };
+        // 单次请求优先使用 includeSubsessions: true 同时取回顶层与子会话，避免双发重复探测；
+        // 仅当结果触及默认分页上限且包含子会话时，才按需补拉一次 includeSubsessions: false 保障顶层分页完整。
+        const allWithSubs = await client.listSessions({
           ...baseQuery,
-          includeSubsessions: false,
-        }),
-        client
-          .listSessions({
-            ...baseQuery,
-            includeSubsessions: true,
-          })
-          .catch(() => null),
-      ]);
-      // 防御性过滤：确保主列表严守安静侧栏约定，绝不平铺 SubSession。
-      const topLevel = (topList ?? [])
-        .map((item) => normalizeSessionSummary(item))
-        .filter((item) => !isSubSessionSummary(item));
+          includeSubsessions: true,
+        });
 
-      if (refreshSessionsGen !== gen) {
-        return get().sessions;
-      }
-
-      const mergeTopLevelWithPrev = (
-        prevSessions: readonly SessionSummary__Output[],
-      ): SessionSummary__Output[] => {
-        const prevById = new Map<string, SessionSummary__Output>();
-        for (const item of prevSessions) {
-          prevById.set(item.sessionId, item);
-        }
-        return topLevel.map((item) =>
-          mergeSessionSummaryMonotonic(prevById.get(item.sessionId), item),
-        );
-      };
-
-      if (allWithSubs !== null) {
+        const normalizedAll = (allWithSubs ?? []).map((item) => normalizeSessionSummary(item));
         const grouped: Record<string, SessionSummary__Output[]> = {};
-        for (const raw of allWithSubs ?? []) {
-          const item = normalizeSessionSummary(raw);
-          if (!isSubSessionSummary(item)) continue;
-          const parentId = item.parentSessionId.trim();
-          if (!parentId) continue;
-          if (!grouped[parentId]) {
-            grouped[parentId] = [];
+        let hasAnySubSession = false;
+        let topLevel = normalizedAll.filter((item) => {
+          if (isSubSessionSummary(item)) {
+            hasAnySubSession = true;
+            const parentId = item.parentSessionId.trim();
+            if (parentId) {
+              if (!grouped[parentId]) {
+                grouped[parentId] = [];
+              }
+              grouped[parentId].push(item);
+            }
+            return false;
           }
-          grouped[parentId].push(item);
+          return true;
+        });
+
+        if (hasAnySubSession && normalizedAll.length >= DEFAULT_LIST_SESSIONS_LIMIT) {
+          const topList = await client
+            .listSessions({
+              ...baseQuery,
+              includeSubsessions: false,
+            })
+            .catch(() => null);
+          if (topList !== null) {
+            topLevel = topList
+              .map((item) => normalizeSessionSummary(item))
+              .filter((item) => !isSubSessionSummary(item));
+          }
         }
+
+        if (refreshSessionsGen !== gen) {
+          return get().sessions;
+        }
+
+        consecutiveRefreshFailuresByScope.delete(scopeKey);
+
+        const mergeTopLevelWithPrev = (
+          prevSessions: readonly SessionSummary__Output[],
+        ): SessionSummary__Output[] => {
+          const prevById = new Map<string, SessionSummary__Output>();
+          for (const item of prevSessions) {
+            prevById.set(item.sessionId, item);
+          }
+          return topLevel.map((item) =>
+            mergeSessionSummaryMonotonic(prevById.get(item.sessionId), item),
+          );
+        };
 
         const isUnfiltered = !workspaceRoot && !projectId;
         set((prev) => {
@@ -583,25 +637,51 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
             loadingSessions: false,
           };
         });
-      } else {
-        set((prev) => ({
-          sessions: mergeTopLevelWithPrev(prev.sessions),
-          loadingSessions: false,
-        }));
-      }
-      // 当前一直打开的活跃对话随列表刷新自动推进已读位点，避免切换对话后误入「已完成待查看」。
-      const activeId = get().activeSessionId;
-      if (activeId) {
-        const activeSummary = topLevel.find((item) => item.sessionId === activeId);
-        if (activeSummary) {
-          markSessionReadIfNeeded(activeId, parseSeqNumber(activeSummary.latestSeq));
+        // 当前一直打开的活跃对话随列表刷新自动推进已读位点，避免切换对话后误入「已完成待查看」。
+        const activeId = get().activeSessionId;
+        if (activeId) {
+          const activeSummary = topLevel.find((item) => item.sessionId === activeId);
+          if (activeSummary) {
+            markSessionReadIfNeeded(activeId, parseSeqNumber(activeSummary.latestSeq));
+          }
         }
+        return topLevel;
+      } catch {
+        const failCount = (consecutiveRefreshFailuresByScope.get(scopeKey) ?? 0) + 1;
+        consecutiveRefreshFailuresByScope.set(scopeKey, failCount);
+        set({ loadingSessions: false });
+        return get().sessions;
       }
-      return topLevel;
-    } catch {
-      set({ loadingSessions: false });
-      return get().sessions;
-    }
+    };
+
+    const flight: ScopedRefreshFlight = {
+      promise: Promise.resolve([]),
+      dirty: false,
+    };
+    const promise = runRefresh().finally(() => {
+      if (inFlightRefreshByScope.get(scopeKey) === flight) {
+        inFlightRefreshByScope.delete(scopeKey);
+      }
+      if (!flight.dirty) {
+        return;
+      }
+      // 在途期间收到了新通知：按短合并窗口或失败退避延迟后最多补发 1 次。
+      const failCount = consecutiveRefreshFailuresByScope.get(scopeKey) ?? 0;
+      const delayMs =
+        failCount > 0
+          ? REFRESH_FAILURE_BACKOFF_MS[Math.min(failCount - 1, REFRESH_FAILURE_BACKOFF_MS.length - 1)]
+          : REFRESH_COALESCE_MS;
+      if (!scheduledRefreshTimerByScope.has(scopeKey)) {
+        const timer = setTimeout(() => {
+          scheduledRefreshTimerByScope.delete(scopeKey);
+          void get().refreshSessions(workspaceRoot, projectId);
+        }, delayMs);
+        scheduledRefreshTimerByScope.set(scopeKey, timer);
+      }
+    });
+    flight.promise = promise;
+    inFlightRefreshByScope.set(scopeKey, flight);
+    return promise;
   },
 
   loadTagDefinitions: async () => {
@@ -678,9 +758,15 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
     return updated;
   },
 
-  loadSubSessions: async (parentSessionId) => {
+  loadSubSessions: async (parentSessionId, options) => {
     const normalizedParentId = parentSessionId.trim();
     if (!normalizedParentId) return [];
+    if (options?.dedupe) {
+      const existing = inFlightSubSessionLoadByParent.get(normalizedParentId);
+      if (existing) {
+        return existing;
+      }
+    }
     const gen = (subSessionLoadGenByParent.get(normalizedParentId) ?? 0) + 1;
     subSessionLoadGenByParent.set(normalizedParentId, gen);
 
@@ -691,45 +777,55 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
       },
     }));
 
-    try {
-      const list = await getVerdorClient().listSessions({
-        parentSessionId: normalizedParentId,
-        includeSubsessions: true,
-      });
-      if (subSessionLoadGenByParent.get(normalizedParentId) !== gen) {
-        return get().subSessionsByParentId[normalizedParentId] ?? [];
-      }
-      const normalized = sortSubSessionsDesc(
-        (list ?? [])
-          .map((item) => normalizeSessionSummary(item))
-          .filter(
-            (item) =>
-              item.parentSessionId === normalizedParentId ||
-              (isSubSessionSummary(item) && !item.parentSessionId),
-          ),
-      );
-      set((prev) => {
-        const nextLoading = { ...prev.loadingSubSessionsByParentId };
-        delete nextLoading[normalizedParentId];
-        return {
-          subSessionsByParentId: {
-            ...prev.subSessionsByParentId,
-            [normalizedParentId]: normalized,
-          },
-          loadingSubSessionsByParentId: nextLoading,
-        };
-      });
-      return normalized;
-    } catch {
-      if (subSessionLoadGenByParent.get(normalizedParentId) === gen) {
+    let task!: Promise<SessionSummary__Output[]>;
+    task = (async (): Promise<SessionSummary__Output[]> => {
+      try {
+        const list = await getVerdorClient().listSessions({
+          parentSessionId: normalizedParentId,
+          includeSubsessions: true,
+        });
+        if (subSessionLoadGenByParent.get(normalizedParentId) !== gen) {
+          return get().subSessionsByParentId[normalizedParentId] ?? [];
+        }
+        const normalized = sortSubSessionsDesc(
+          (list ?? [])
+            .map((item) => normalizeSessionSummary(item))
+            .filter(
+              (item) =>
+                item.parentSessionId === normalizedParentId ||
+                (isSubSessionSummary(item) && !item.parentSessionId),
+            ),
+        );
         set((prev) => {
           const nextLoading = { ...prev.loadingSubSessionsByParentId };
           delete nextLoading[normalizedParentId];
-          return { loadingSubSessionsByParentId: nextLoading };
+          return {
+            subSessionsByParentId: {
+              ...prev.subSessionsByParentId,
+              [normalizedParentId]: normalized,
+            },
+            loadingSubSessionsByParentId: nextLoading,
+          };
         });
+        return normalized;
+      } catch {
+        if (subSessionLoadGenByParent.get(normalizedParentId) === gen) {
+          set((prev) => {
+            const nextLoading = { ...prev.loadingSubSessionsByParentId };
+            delete nextLoading[normalizedParentId];
+            return { loadingSubSessionsByParentId: nextLoading };
+          });
+        }
+        return get().subSessionsByParentId[normalizedParentId] ?? [];
+      } finally {
+        if (inFlightSubSessionLoadByParent.get(normalizedParentId) === task) {
+          inFlightSubSessionLoadByParent.delete(normalizedParentId);
+        }
       }
-      return get().subSessionsByParentId[normalizedParentId] ?? [];
-    }
+    })();
+
+    inFlightSubSessionLoadByParent.set(normalizedParentId, task);
+    return task;
   },
 
   upsertSubSession: (rawSubSession) => {
@@ -1413,6 +1509,24 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
     return texts[0];
   },
 
+  resumeRemoteQueue: async (targetSessionId) => {
+    const sessionId = targetSessionId ?? get().activeSessionId;
+    if (!sessionId) return;
+    const expectedSegmentId = resolveExpectedSegmentId(sessionId, get());
+    const res = await getVerdorClient().sendSessionCommand({
+      sessionId,
+      clientCmdId: crypto.randomUUID(),
+      ...(expectedSegmentId !== undefined ? { expectedSegmentId } : {}),
+      manageDelivery: { resumeQueue: true },
+    });
+    if (
+      res.status !== 'COMMAND_ACK_STATUS_ACCEPTED' &&
+      res.status !== 'COMMAND_ACK_STATUS_DUPLICATE'
+    ) {
+      throw new Error(res.message || '恢复队列失败，请检查是否有待处理的审批或问答');
+    }
+  },
+
   clearRemoteQueue: async (targetSessionId) => {
     const sessionId = targetSessionId ?? get().activeSessionId;
     if (!sessionId) return null;
@@ -1837,6 +1951,10 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
         refreshVisibleRecap(changed.sessionId);
         return;
       }
+      if (changed?.action === 'read_seq_updated') {
+        // 仅推进已读位点的轻量通知，绝不触发全量 refreshSessions() 回声风暴。
+        return;
+      }
       if (changed?.action === 'deleted' && changed.sessionId) {
         refreshVisibleRecap(changed.sessionId, 'deleted');
         const deletedId = changed.sessionId;
@@ -2234,6 +2352,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
     selectSessionGen += 1;
     refreshSessionsGen += 1;
     subSessionLoadGenByParent.clear();
+    clearRefreshCoordinators();
     resolvedApprovalNoticeIds.clear();
     clearAllRecentlyDeletedSessions();
     resetSessionBatcherForTests();

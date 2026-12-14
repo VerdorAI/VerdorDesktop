@@ -69,6 +69,7 @@ export interface ProtoGrpcType {
         SlashCommandInfo: MessageTypeDefinition
         StageWorkspaceFilesRequest: MessageTypeDefinition
         StageWorkspaceFilesResponse: MessageTypeDefinition
+        SteerCapability: EnumTypeDefinition
         TaskScope: EnumTypeDefinition
         TaskStatus: EnumTypeDefinition
         TurnStatus: EnumTypeDefinition

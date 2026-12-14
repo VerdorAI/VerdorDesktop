@@ -177,6 +177,8 @@ export interface ComposerBarProps {
   /** 无服务端队列的 ACP Provider 在流式运行中提交时触发（供 Wave 2 `LocalQueueBar` 接入）。 */
   onLocalQueueEnqueue?: (payload: LocalQueueEnqueuePayload) => boolean | void;
   hasLocalQueue?: boolean;
+  /** 当前会话是否处于待用户决策的非阻塞问答态（BUG 0097）。 */
+  hasPendingAskQuestion?: boolean;
   /** 遇到 `AUTH_REQUIRED` 时的可选回调（用于 Wave 2 拉起 `AuthGuideCard`，草稿 100% 保留）。 */
   onAuthRequired?: (error: unknown) => void;
   /** 外部提交加载态（例如欢迎页建会中）。 */
@@ -249,15 +251,15 @@ const IMAGE_MIME_OR_EXT = /^image\/|\.(?:png|jpe?g|gif|webp|svg|bmp|ico|avif)$/i
  */
 const EMPTY_PROTO_CONFIG_OPTIONS: readonly ProtoSessionConfigOption__Output[] = [];
 
-export function ComposerBar(props: ComposerBarProps) {
+export const ComposerBar = React.memo(function ComposerBar(props: ComposerBarProps) {
   const node = useConnectionStore((s) => s.activeNodeId || s.connection.endpointAddress || 'default');
   const activeId = useSessionStore((s) => s.activeSessionId);
   const id = props.sessionId === undefined ? activeId : props.sessionId;
   const draftKey = props.draftKey ?? (id ? sessionDraftKey(node, id) : welcomeDraftKey(node));
   return <DraftComposer key={draftKey} {...props} draftKey={draftKey} />;
-}
+});
 
-function DraftComposer({
+const DraftComposer = React.memo(function DraftComposer({
   draftKey,
   mode: propMode,
   sessionId: propSessionId,
@@ -275,6 +277,7 @@ function DraftComposer({
   onSubmitDraft,
   onLocalQueueEnqueue,
   hasLocalQueue,
+  hasPendingAskQuestion,
   onAuthRequired,
   submitting: externalSubmitting = false,
   topDockSlot,
@@ -1308,6 +1311,7 @@ function DraftComposer({
     onSubmitDraft,
     onLocalQueueEnqueue,
     hasLocalQueue,
+  hasPendingAskQuestion,
     onAuthRequired,
   });
 
@@ -1887,4 +1891,4 @@ function DraftComposer({
       </div>
     </div>
   );
-}
+});

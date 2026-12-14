@@ -33,6 +33,7 @@ import {
   type GetContinuationResponse__Output,
   type GetSessionSnapshotResponse__Output,
   type GetTurnCheckpointDiffInput,
+  type TurnAttachmentInput,
   type GetTurnCheckpointDiffResponse__Output,
   type ListSessionForkPointsResponse__Output,
   type ListSessionMessagesResponse__Output,
@@ -486,32 +487,52 @@ export class SessionRpcService {
         ? { expectedSegmentId: String(req.expectedSegmentId).trim() }
         : {}),
     };
+    const mapAttachments = (attachments?: readonly TurnAttachmentInput[]) =>
+      attachments && attachments.length > 0
+        ? attachments.map((att) => ({
+            name: att.name,
+            mimeType: att.mimeType ?? '',
+            kind: att.kind,
+            ...(att.data && att.data.byteLength > 0 ? { data: Buffer.from(att.data) } : {}),
+            localPath: att.localPath ?? '',
+            sizeBytes: att.sizeBytes ?? att.data?.byteLength ?? 0,
+            ...(att.thumbnailData && att.thumbnailData.byteLength > 0
+              ? { thumbnailData: Buffer.from(att.thumbnailData) }
+              : {}),
+          }))
+        : undefined;
+
     if (req.submitTurn) {
+      const mapped = mapAttachments(req.submitTurn.attachments);
       payload.submitTurn = {
         prompt: req.submitTurn.prompt,
         mentions: req.submitTurn.mentions ?? [],
         modelProvider: req.submitTurn.modelProvider ?? '',
         modelId: req.submitTurn.modelId ?? '',
-        ...(req.submitTurn.attachments && req.submitTurn.attachments.length > 0
-          ? {
-              attachments: req.submitTurn.attachments.map((att) => ({
-                name: att.name,
-                mimeType: att.mimeType ?? '',
-                kind: att.kind,
-                ...(att.data && att.data.byteLength > 0 ? { data: Buffer.from(att.data) } : {}),
-                localPath: att.localPath ?? '',
-                sizeBytes: att.sizeBytes ?? att.data?.byteLength ?? 0,
-                ...(att.thumbnailData && att.thumbnailData.byteLength > 0
-                  ? { thumbnailData: Buffer.from(att.thumbnailData) }
-                  : {}),
-              })),
-            }
-          : {}),
+        ...(mapped ? { attachments: mapped } : {}),
+        ...(req.submitTurn.isDecisionReply ? { isDecisionReply: true } : {}),
       };
     } else if (req.steer) {
-      payload.steer = { ...req.steer };
+      const mapped = mapAttachments(req.steer.attachments);
+      payload.steer = {
+        text: req.steer.text,
+        ...(req.steer.expectedTurnId ? { expectedTurnId: req.steer.expectedTurnId } : {}),
+        ...(req.steer.mentions?.length ? { mentions: req.steer.mentions } : {}),
+        ...(req.steer.modelProvider ? { modelProvider: req.steer.modelProvider } : {}),
+        ...(req.steer.modelId ? { modelId: req.steer.modelId } : {}),
+        ...(mapped ? { attachments: mapped } : {}),
+      };
     } else if (req.followUp) {
-      payload.followUp = { ...req.followUp };
+      const mapped = mapAttachments(req.followUp.attachments);
+      payload.followUp = {
+        text: req.followUp.text,
+        ...(req.followUp.expectedTurnId ? { expectedTurnId: req.followUp.expectedTurnId } : {}),
+        ...(req.followUp.mentions?.length ? { mentions: req.followUp.mentions } : {}),
+        ...(req.followUp.modelProvider ? { modelProvider: req.followUp.modelProvider } : {}),
+        ...(req.followUp.modelId ? { modelId: req.followUp.modelId } : {}),
+        ...(mapped ? { attachments: mapped } : {}),
+        ...(req.followUp.isDecisionReply ? { isDecisionReply: true } : {}),
+      };
     } else if (req.interrupt) {
       payload.interrupt = {
         turnId: req.interrupt.turnId ?? '',

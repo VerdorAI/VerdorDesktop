@@ -275,6 +275,7 @@ describe('双轨三模态对话与工作区文件回退归约（design/0040 & de
       supportsConversationRollback: true,
       supportsCrossProviderContinuation: false,
       supportsNativeModelSwitch: false,
+      steerCapability: 'STEER_CAPABILITY_FOLLOW_UP_ONLY',
     });
     const undoCmd = convOnlyCmds.find((c) => c.name === 'undo');
     const redoCmd = convOnlyCmds.find((c) => c.name === 'redo');

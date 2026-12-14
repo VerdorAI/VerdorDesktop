@@ -186,7 +186,42 @@ export function dispatchSessionFrameEvent(
       });
     }
 
-    case 'steerCommitted':
+    case 'steerCommitted': {
+      const ev = frame.steerCommitted;
+      // 仅当服务端已确认落库并下发稳定 messageId 时才在时间线中渲染小轮插入消息；
+      // 旧引擎无 messageId 的纯命令回执继续保持 no-op，兼容 BUG 0075 约定。
+      const messageId = (ev?.messageId || '').trim();
+      if (!ev || !messageId) {
+        return { ...prev, latestSeq: nextLatestSeq };
+      }
+      const targetTurnId = frame.turnId || prev.activeTurnId || `turn-${seq}`;
+      const { committedTurns, activeTurn } = ensureActiveTurn(prev, targetTurnId, ts);
+      if (activeTurn.items.some((item) => item.id === messageId)) {
+        return { ...prev, latestSeq: nextLatestSeq };
+      }
+      const attachments = toTimelineAttachments(ev.attachments);
+      const nextActive: TimelineTurn = {
+        ...activeTurn,
+        items: [
+          ...activeTurn.items,
+          {
+            id: messageId,
+            kind: 'user',
+            turnId: targetTurnId,
+            text: ev.text,
+            clientId: ev.clientId,
+            mentions: ev.mentions,
+            ...(attachments.length > 0 ? { attachments } : {}),
+            timestampUnixMs: ts,
+          },
+        ],
+      };
+      return withUpdatedActiveTurn(prev, committedTurns, nextActive, {
+        latestSeq: nextLatestSeq,
+        ...(ev.clientCmdId ? commitDeliveries(prev, [ev.clientCmdId]) : {}),
+      });
+    }
+
     case 'followUpCommitted':
       // 旧引擎在实际投递前也会广播命令回执。不能据此创建用户消息或开启回合。
       // 等待区只消费 queueUpdated，正文由 userTurnCommitted / 持久化用户消息接管。
@@ -724,7 +759,8 @@ function appendStreamDeltaItem(
   const nextItems = [...activeTurn.items];
   const itemId = `${idPrefix}-${activeTurn.turnId}-${rawItemId}`;
   const last = nextItems[nextItems.length - 1];
-  if (last && last.kind === kind && (last.streamItemId ?? last.id) === itemId) {
+  const inPlaceAppend = Boolean(last && last.kind === kind && (last.streamItemId ?? last.id) === itemId);
+  if (inPlaceAppend && last && last.kind === kind) {
     nextItems[nextItems.length - 1] = { ...last, text: last.text + delta };
   } else {
     // 部分引擎对每段思考都返回 default。保留首段 ID，后续段以首帧序号区分。
@@ -743,5 +779,6 @@ function appendStreamDeltaItem(
     committedTurns,
     { ...activeTurn, items: nextItems },
     { latestSeq: nextLatestSeq },
+    inPlaceAppend ? { preserveItems: true } : undefined,
   );
 }

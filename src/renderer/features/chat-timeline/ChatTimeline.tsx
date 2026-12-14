@@ -75,7 +75,7 @@ export interface ChatTimelineProps {
  * @param props - 组件属性，参见 {@link ChatTimelineProps}
  * @returns 对话时间轴画布节点
  */
-export function ChatTimeline({
+export const ChatTimeline = React.memo(function ChatTimeline({
   onOpenDiff,
   onOpenCheckpoints,
   hasFloatingPlan = false,
@@ -983,7 +983,7 @@ export function ChatTimeline({
     </div>
     </TimelineDisplayContext.Provider>
   );
-}
+});
 
 // ==============================
 // 私有阈值常量与空状态占位符

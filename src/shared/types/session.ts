@@ -357,18 +357,38 @@ export interface SendSessionCommandInput {
     modelId?: string;
     /** 随本轮附带的外部多模态图片、本地文件链接或轻量暂存文件列表。 */
     attachments?: TurnAttachmentInput[];
+    /** 标记为 AskQuestion / 决策回复，用于解除任务决策等待态（BUG 0097）。 */
+    isDecisionReply?: boolean;
   };
   /** 在当前轮次运行中注入纠偏引导文本（需 Harness 支持 `supportsSteer`）。 */
   steer?: {
     expectedTurnId?: string;
     /** 注入的引导指令文本。 */
     text: string;
+    /** `@` 引用的工作区相对路径或实体标识列表。 */
+    mentions?: string[];
+    /** 覆盖续跑使用的模型提供方 ID。 */
+    modelProvider?: string;
+    /** 覆盖续跑使用的模型 ID。 */
+    modelId?: string;
+    /** 随插队附带的外部多模态图片或文件列表。 */
+    attachments?: TurnAttachmentInput[];
   };
   /** 在当前轮次结束后追加跟进输入（需 Harness 支持 `supportsFollowUp`）。 */
   followUp?: {
     expectedTurnId?: string;
     /** 追加的后续输入文本。 */
     text: string;
+    /** `@` 引用的工作区相对路径或实体标识列表。 */
+    mentions?: string[];
+    /** 覆盖后续轮次使用的模型提供方 ID。 */
+    modelProvider?: string;
+    /** 覆盖后续轮次使用的模型 ID。 */
+    modelId?: string;
+    /** 随追问附带的外部多模态图片或文件列表。 */
+    attachments?: TurnAttachmentInput[];
+    /** 标记为 AskQuestion / 决策回复，优先插入队首恢复原任务且禁止与普通消息合并（BUG 0097）。 */
+    isDecisionReply?: boolean;
   };
   /** 请求中断当前正在执行的 Agent 轮次。 */
   interrupt?: {
@@ -392,8 +412,10 @@ export interface SendSessionCommandInput {
   };
   /** 清空执行引擎远端待投递排队（`steering` / `followUp`）。 */
   clearQueue?: Record<string, never>;
-  manageDelivery?: { acknowledgeDeliveryId: string; withdrawDeliveryId?: never }
-    | { withdrawDeliveryId: string; acknowledgeDeliveryId?: never };
+  manageDelivery?:
+    | { acknowledgeDeliveryId: string; withdrawDeliveryId?: never; resumeQueue?: never }
+    | { withdrawDeliveryId: string; acknowledgeDeliveryId?: never; resumeQueue?: never }
+    | { resumeQueue: true; acknowledgeDeliveryId?: never; withdrawDeliveryId?: never };
   /** 执行内置或 Harness 注册的斜杠命令。 */
   slashCommand?: {
     /** 斜杠命令名称（不含前导 `/` 或遵循服务端约定）。 */
@@ -602,6 +624,9 @@ export function normalizeHarnessCapabilities(
     supportsNativeModelSwitch: Boolean(
       rec.supportsNativeModelSwitch ?? rec.supports_native_model_switch,
     ),
+    steerCapability: (rec.steerCapability ??
+      rec.steer_capability ??
+      'STEER_CAPABILITY_UNSPECIFIED') as HarnessCapabilities__Output['steerCapability'],
   };
 }
 

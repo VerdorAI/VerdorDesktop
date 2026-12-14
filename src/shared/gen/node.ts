@@ -48,6 +48,7 @@ export interface ProtoGrpcType {
         SlashCommandInfo: MessageTypeDefinition
         StartHarnessAuthRequest: MessageTypeDefinition
         StartHarnessAuthResponse: MessageTypeDefinition
+        SteerCapability: EnumTypeDefinition
         TaskScope: EnumTypeDefinition
         TaskStatus: EnumTypeDefinition
         TurnStatus: EnumTypeDefinition

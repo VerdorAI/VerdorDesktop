@@ -742,6 +742,37 @@ export function turnStartsWithAskQuestionReply(turn: TimelineTurn | null | undef
  * - 若最新提问已被审批通道接管（`blockedQuestionToolIds`）、本地已提交（`submittedQuestionIds`），
  *   或同一轮中在该提问之后已出现问答回执消息，均返回 `null`。
  */
+/**
+ * 判断一条已进入 `completed` 状态的 `ask_question` 工具调用是否实际仍属于“非阻塞等待用户答复”态（BUG 0097）。
+ *
+ * @remarks
+ * Antigravity / ACP 等非阻塞式提问工具在发出提问后会立刻返回 `ToolCallCompleted` 并结算本段，
+ * 随后等待用户通过下一轮输入作答；相反，若工具调用失败、输出已明确包含用户答复、或其后已出现新的非提问工具，
+ * 则表明该提问已经解决，不得再重复弹窗或阻塞队列。
+ */
+function isCompletedNonBlockingQuestionStillPending(
+  item: Extract<TimelineTurn['items'][number], { kind: 'tool_call' }>,
+  sawSubsequentToolCall: boolean,
+  turnHasAskReply: boolean,
+): boolean {
+  if (item.isError || sawSubsequentToolCall || turnHasAskReply) return false;
+  const output = (item.output ?? '').trim();
+  if (!output) return true;
+  if (parseAskUserQuestionReplyMessage(output)) return false;
+  if (/\b(user\s+answered|selected_value|selectedValue|answer[s]?\s*[:=]|用户已回答|已选择)\b/i.test(output)) {
+    return false;
+  }
+  return true;
+}
+
+function turnContainsAskQuestionReply(turn: TimelineTurn): boolean {
+  return turn.items.some((item) => {
+    if (item.kind !== 'user' && item.kind !== 'steer' && item.kind !== 'follow_up') return false;
+    const body = item.kind === 'user' ? stripContextDeltaPrefix(item.text) : item.text;
+    return Boolean(parseAskUserQuestionReplyMessage(body));
+  });
+}
+
 export function findPendingTurnAskQuestion(
   committedTurns: readonly TimelineTurn[],
   activeTurn: TimelineTurn | null,
@@ -756,7 +787,9 @@ export function findPendingTurnAskQuestion(
   const blocked = options?.blockedQuestionToolIds;
   if (blocked?.has('__ask_question_pending__')) return null;
   const submitted = options?.submittedQuestionIds ?? [];
+  const turnHasReply = turnContainsAskQuestionReply(latestTurn);
 
+  let sawSubsequentToolCall = false;
   for (let i = latestTurn.items.length - 1; i >= 0; i -= 1) {
     const item = latestTurn.items[i];
     if (!item) continue;
@@ -769,7 +802,18 @@ export function findPendingTurnAskQuestion(
       continue;
     }
     if (item.kind !== 'tool_call') continue;
-    if (item.status === 'completed') continue;
+    const isQuestionTool =
+      isAskUserQuestionToolName(item.toolName) || Boolean(parseAskUserQuestionInput(item.toolName, item.inputJson));
+    if (!isQuestionTool) {
+      sawSubsequentToolCall = true;
+      continue;
+    }
+    if (
+      item.status === 'completed' &&
+      !isCompletedNonBlockingQuestionStillPending(item, sawSubsequentToolCall, turnHasReply)
+    ) {
+      continue;
+    }
     if (submitted.includes(item.toolCallId)) continue;
     if (blocked?.has(item.toolCallId)) continue;
     const parsed = parseAskUserQuestionInput(item.toolName, item.inputJson);
@@ -785,7 +829,7 @@ export function findPendingTurnAskQuestion(
  *
  * @remarks
  * 专用于本机待发队列门控（`hasBlockingGate`）：比 {@link findPendingTurnAskQuestion} 更保守——
- * 只要最新一轮中出现尚未完成且尚未作答的问答工具调用（即便 `inputJson` 仍在流式拼接中），
+ * 只要最新一轮中出现尚未完成（或非阻塞式已完成但尚待用户答复）的问答工具调用（即便 `inputJson` 仍在流式拼接中），
  * 即刻返回 `true`，杜绝回合收敛瞬间待发队列抢先自动发出而冲掉用户决策。
  */
 export function hasPendingAskQuestionDecision(
@@ -802,7 +846,9 @@ export function hasPendingAskQuestionDecision(
   const blocked = options?.blockedQuestionToolIds;
   if (blocked?.has('__ask_question_pending__')) return true;
   const submitted = options?.submittedQuestionIds ?? [];
+  const turnHasReply = turnContainsAskQuestionReply(latestTurn);
 
+  let sawSubsequentToolCall = false;
   for (let i = latestTurn.items.length - 1; i >= 0; i -= 1) {
     const item = latestTurn.items[i];
     if (!item) continue;
@@ -814,12 +860,21 @@ export function hasPendingAskQuestionDecision(
       continue;
     }
     if (item.kind !== 'tool_call') continue;
-    if (item.status === 'completed') continue;
+    const isQuestionTool =
+      isAskUserQuestionToolName(item.toolName) || Boolean(parseAskUserQuestionInput(item.toolName, item.inputJson));
+    if (!isQuestionTool) {
+      sawSubsequentToolCall = true;
+      continue;
+    }
+    if (
+      item.status === 'completed' &&
+      !isCompletedNonBlockingQuestionStillPending(item, sawSubsequentToolCall, turnHasReply)
+    ) {
+      continue;
+    }
     if (submitted.includes(item.toolCallId)) continue;
     if (blocked?.has(item.toolCallId)) return true;
-    if (isAskUserQuestionToolName(item.toolName) || parseAskUserQuestionInput(item.toolName, item.inputJson)) {
-      return true;
-    }
+    return true;
   }
   return false;
 }

@@ -1,5 +1,6 @@
 // Original file: proto/verdor/core/v1/common.proto
 
+import type { SteerCapability as _verdor_core_v1_SteerCapability, SteerCapability__Output as _verdor_core_v1_SteerCapability__Output } from '../../../verdor/core/v1/SteerCapability';
 
 export interface HarnessCapabilities {
   'supportsSteer'?: (boolean);
@@ -19,6 +20,7 @@ export interface HarnessCapabilities {
   'daemonFollowUp'?: (boolean);
   'supportsCrossProviderContinuation'?: (boolean);
   'supportsNativeModelSwitch'?: (boolean);
+  'steerCapability'?: (_verdor_core_v1_SteerCapability);
 }
 
 export interface HarnessCapabilities__Output {
@@ -39,4 +41,5 @@ export interface HarnessCapabilities__Output {
   'daemonFollowUp': (boolean);
   'supportsCrossProviderContinuation': (boolean);
   'supportsNativeModelSwitch': (boolean);
+  'steerCapability': (_verdor_core_v1_SteerCapability__Output);
 }

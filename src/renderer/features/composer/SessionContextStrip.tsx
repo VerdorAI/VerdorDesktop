@@ -257,6 +257,8 @@ export function deriveEffectiveContextWindowUsage(params: {
  *   点击弹出明细进度与一键触发 `/compact`）；
  * - 严格遵守 `incidents/0004`（所有 Hook 位于顶层）与原生 `WebContentsView` 遮挡广播协议。
  */
+const EMPTY_CONFIG_OPTIONS: readonly never[] = [];
+
 export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
   mode,
   sessionId = null,
@@ -282,7 +284,7 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
   const sessionUsage = useSessionStore((s) => s.view?.sessionUsage ?? null);
   const latestTurnUsage = useSessionStore((s) => s.view?.latestTurnUsage ?? null);
   const contextWindow = useSessionStore((s) => s.view?.contextWindow ?? null);
-  const viewConfigOptions = useSessionStore((s) => s.view?.configOptions ?? []);
+  const viewConfigOptions = useSessionStore((s) => s.view?.configOptions ?? EMPTY_CONFIG_OPTIONS);
 
   const registeredRepos = useProjectStore((s) => s.registeredRepos);
   const projectsById = useProjectStore((s) => s.projectsById);

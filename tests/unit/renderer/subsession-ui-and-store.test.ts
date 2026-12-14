@@ -430,7 +430,7 @@ describe('Plan 0009 Wave 2A: SessionStore subsession lineage & parent-child appr
 
     const topLevel = await useSessionStore.getState().refreshSessions();
     expect(listSessions).toHaveBeenCalledWith(
-      expect.objectContaining({ includeSubsessions: false }),
+      expect.objectContaining({ includeSubsessions: true }),
     );
     expect(topLevel.map((s) => s.sessionId)).toEqual(['parent-1']);
 

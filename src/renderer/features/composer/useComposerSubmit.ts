@@ -125,6 +125,8 @@ export interface UseComposerSubmitOptions {
   /** 保留可编辑的本机队列；入队未成功时必须保留原草稿。 */
   onLocalQueueEnqueue?: (payload: LocalQueueEnqueuePayload) => boolean | void;
   hasLocalQueue?: boolean;
+  /** 当前会话是否处于待用户作答的 `ask_question` / `AskUserQuestion` 决策等待态（BUG 0097）。 */
+  hasPendingAskQuestion?: boolean;
   /** 检测到 `AUTH_REQUIRED` 错误时的可选回调（用于拉起 `AuthGuideCard`，严禁清稿）。 */
   onAuthRequired?: (error: unknown) => void;
 }
@@ -223,6 +225,7 @@ export function useComposerSubmit({
   onSubmitDraft,
   onLocalQueueEnqueue,
   hasLocalQueue = false,
+  hasPendingAskQuestion = false,
   onAuthRequired,
 }: UseComposerSubmitOptions): UseComposerSubmitResult {
   const { restore } = useArchiveActions();
@@ -254,7 +257,11 @@ export function useComposerSubmit({
   // 新端由服务端持有队列；旧端才由本机队列实现下一轮优先。
   const latestDraft = React.useRef({ draftMarkup, externalFiles });
   latestDraft.current = { draftMarkup, externalFiles };
-  const isLocalQueueMode = !daemonFollowUp && Boolean(onLocalQueueEnqueue) && (isTurnRunning || hasLocalQueue);
+  // BUG 0097: 当会话空闲且存在待用户决策的非阻塞 ask_question 时，用户输入视为直接回答当前提问，
+  // 严禁因 hasLocalQueue === true 被塞到旧队列尾部并卡死。
+  const isAnsweringIdleQuestion = !isTurnRunning && hasPendingAskQuestion;
+  const isLocalQueueMode =
+    !daemonFollowUp && Boolean(onLocalQueueEnqueue) && !isAnsweringIdleQuestion && (isTurnRunning || hasLocalQueue);
   const runningMode: RunningSubmitMode = daemonFollowUp || isLocalQueueMode ? preferredRunningMode : 'follow_up';
 
   const setRunningMode = React.useCallback(
@@ -352,15 +359,11 @@ export function useComposerSubmit({
       let preparedAttachments: TurnAttachmentInput[] = [];
       let extraWorkspaceMentions: string[] = [];
       if (hasExternalFiles) {
-        if (effectiveSessionId && isTurnRunning && !isLocalQueueMode) {
-          pushToast('当前无法排队发送附件，请等待本轮结束后再发送', 'warning');
-          return 'skipped';
-        }
         if (parsedSlash) {
           pushToast('斜杠命令暂不支持同时附带外部图片或文件，请移除附件或直接发送消息', 'warning');
           return 'skipped';
         }
-        if (isLocalQueueMode || hasLocalQueue) {
+        if (isLocalQueueMode || hasLocalQueue || daemonFollowUp) {
           const images = externalFiles.filter((file) => file.kind === 'image');
           if (images.length && !supportsMultimodalImage) {
             pushToast('当前模型不支持图片，请切换模型或移除图片后再发送', 'warning');
@@ -537,8 +540,8 @@ export function useComposerSubmit({
         ...(includeModelOverrideInTurn && selectedModelProvider ? { modelProvider: selectedModelProvider } : {}),
         ...(includeModelOverrideInTurn && selectedModelId ? { modelId: selectedModelId } : {}),
       };
-      // 3. 附件不可走纯文字指令；后续排队消息也不可越过本机队首。
-      if (isTurnRunning || (!daemonFollowUp && hasLocalQueue)) {
+      // 3. 附件不可走纯文字指令；后续排队消息也不可越过本机队首（回答空闲态非阻塞提问除外，BUG 0097）。
+      if (isTurnRunning || (!daemonFollowUp && hasLocalQueue && !isAnsweringIdleQuestion)) {
         if (!daemonFollowUp && (isLocalQueueMode || hasLocalQueue)) {
           if (onLocalQueueEnqueue) {
             if (activeSessionIdRef.current !== submitSessionId ||
@@ -563,10 +566,6 @@ export function useComposerSubmit({
           return 'skipped';
         }
 
-        if (mentions.length || composerQuotes.length || rawMarkup.includes('{{ref:')) {
-          pushToast('运行中仅支持纯文本，引用已保留，请等待本轮结束后发送', 'warning');
-          return 'skipped';
-        }
         const steer = daemonFollowUp && priority;
         if (steer ? !steerSupported : !followUpSupported) {
           pushToast(steer ? '当前不支持同轮纠偏，草稿已保留，可手动选择追问' : '当前不支持追问', 'warning');
@@ -576,9 +575,17 @@ export function useComposerSubmit({
           pushToast('当前轮次尚未同步，草稿已保留', 'warning');
           return 'skipped';
         }
+        // BUG 0096: 服务端队列完整保留正文、@引用、附件与模型覆盖，绝不静默丢弃字段。
+        const effectiveModelOverride = confirmedModel ?? modelOverride;
         const command = {
           text: finalPrompt,
           ...(daemonFollowUp ? { expectedTurnId: activeTurnId } : {}),
+          ...(mentions.length > 0 ? { mentions } : {}),
+          ...(preparedAttachments.length > 0 ? { attachments: preparedAttachments } : {}),
+          ...(effectiveModelOverride.modelProvider
+            ? { modelProvider: effectiveModelOverride.modelProvider }
+            : {}),
+          ...(effectiveModelOverride.modelId ? { modelId: effectiveModelOverride.modelId } : {}),
         };
         try {
           const ack = await sendCommand({
@@ -595,7 +602,11 @@ export function useComposerSubmit({
             pushToast('投递结果未知，草稿已保留，请核对队列后再操作', 'warning');
             return 'failed';
           }
-          if (matchesDraft()) setDraftWithSync('', submitSessionId);
+          if (matchesDraft()) {
+            setDraftWithSync('', submitSessionId);
+            removeSentQuotes();
+            clearSentExternalFiles();
+          }
           if (!daemonFollowUp) return 'queued';
           pushToast('请求已受理，投递结果以会话事件为准');
           return 'queued';
@@ -618,6 +629,7 @@ export function useComposerSubmit({
             mentions,
             ...(preparedAttachments.length > 0 ? { attachments: preparedAttachments } : {}),
             ...(confirmedModel ?? modelOverride),
+            ...(isAnsweringIdleQuestion ? { isDecisionReply: true } : {}),
           },
         });
         if (ack?.status === 'COMMAND_ACK_STATUS_REJECTED') {

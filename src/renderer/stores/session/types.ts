@@ -201,8 +201,12 @@ export interface SessionStoreState {
   updateSessionMetadata: (req: UpdateSessionMetadataInput) => Promise<SessionSummary__Output>;
   /**
    * 按指定父会话 ID 拉取其派生的全部 `SubSession`（带代次防脏写守卫，避免切会话乱序覆盖）。
+   * 传入 `{ dedupe: true }` 时，若同父会话已有在途请求则直接复用，防止重复并发补拉。
    */
-  loadSubSessions: (parentSessionId: string) => Promise<SessionSummary__Output[]>;
+  loadSubSessions: (
+    parentSessionId: string,
+    options?: { dedupe?: boolean },
+  ) => Promise<SessionSummary__Output[]>;
   /**
    * 将单条子会话摘要写入或原地更新至 `subSessionsByParentId[parentSessionId]`。
    */
@@ -300,6 +304,8 @@ export interface SessionStoreState {
   ) => Promise<SendSessionCommandResponse__Output | null>;
   /** 单项操作必须由当前会话的完整投影授权，不能降级为清空队列。 */
   resolveDelivery: (sessionId: string, id: string, action: 'acknowledge' | 'withdraw') => Promise<string>;
+  /** 恢复已暂停的远端服务端待发队列（BUG 0096）。 */
+  resumeRemoteQueue: (sessionId?: string) => Promise<void>;
   /** 显式清空全部待发消息并返回被移除的文本。 */
   clearRemoteQueue: (
     sessionId?: string,

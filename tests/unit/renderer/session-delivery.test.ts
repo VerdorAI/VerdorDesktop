@@ -116,12 +116,21 @@ it('旧端无远端能力保留本机待发路径', async () => {
   expect(send).not.toHaveBeenCalled();
 });
 
-it('引用不能静默降级成文本', async () => {
+it('引用随同轮纠偏完整透传 mentions，不再静默降级或拦截', async () => {
   const { hook, send, setDraft, enqueue } = composer(true, true, '检查 {{ref:file:src/main.ts}}');
-  expect(await hook.handleSubmit()).toBe('skipped');
-  expect(send).not.toHaveBeenCalled();
+  expect(await hook.handleSubmit()).toBe('queued');
+  expect(send).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({
+      sessionId: 's',
+      clientCmdId: expect.any(String),
+      steer: expect.objectContaining({
+        expectedTurnId: 'target',
+        mentions: ['src/main.ts'],
+      }),
+    }),
+  );
   expect(enqueue).not.toHaveBeenCalled();
-  expect(setDraft).not.toHaveBeenCalled();
+  expect(setDraft).toHaveBeenCalledWith('', 's');
 });
 
 it('未开启实时投递时，即使节点支持也只在下一轮优先发送', async () => {

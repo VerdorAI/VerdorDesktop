@@ -8,6 +8,7 @@ export interface SubmitTurnCommand {
   'modelProvider'?: (string);
   'modelId'?: (string);
   'attachments'?: (_verdor_core_v1_TurnAttachment)[];
+  'isDecisionReply'?: (boolean);
 }
 
 export interface SubmitTurnCommand__Output {
@@ -16,4 +17,5 @@ export interface SubmitTurnCommand__Output {
   'modelProvider': (string);
   'modelId': (string);
   'attachments': (_verdor_core_v1_TurnAttachment__Output)[];
+  'isDecisionReply': (boolean);
 }

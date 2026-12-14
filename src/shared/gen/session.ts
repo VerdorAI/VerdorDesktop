@@ -175,6 +175,7 @@ export interface ProtoGrpcType {
         SlashCommand: MessageTypeDefinition
         SlashCommandInfo: MessageTypeDefinition
         SlashCommandOutputEvent: MessageTypeDefinition
+        SteerCapability: EnumTypeDefinition
         SteerCommand: MessageTypeDefinition
         SteerCommittedEvent: MessageTypeDefinition
         StoredMessage: MessageTypeDefinition

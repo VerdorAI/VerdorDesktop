@@ -1,6 +1,8 @@
 import type * as React from 'react';
-import { useCallback, useEffect, useMemo } from 'react';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { useNavigate } from '@tanstack/react-router';
+import { useShallow } from 'zustand/react/shallow';
+import type { SessionViewState } from '@/entities/timeline';
 import { selectLiveOverviewSnapshot } from '@/entities/live-overview';
 import { useTerminalTasks } from '@/features/terminal/useTerminalTasks';
 import { useConnectionStore } from '@/stores/connection.store';
@@ -50,15 +52,27 @@ export function BoardCardsStack({
 }: BoardCardsStackProps) {
   const navigate = useNavigate();
   const { workspaceRoot, canonicalRoot, sessionId } = useTerminalTasks();
-  const view = useSessionStore((state) => state.view);
+  // BUG 0100: 严禁直接订阅整块 state.view，仅通过 useShallow 订阅看板真实消费的低频切片，
+  // 彻底阻断流式输出期间 50fps 全量重渲染。
+  const overviewView = useSessionStore(
+    useShallow((state) => ({
+      session: state.view.session,
+      currentRepoContext: state.view.currentRepoContext,
+      pendingApprovals: state.view.pendingApprovals,
+      externalSubagents: state.view.externalSubagents,
+      turnStatus: state.view.turnStatus,
+      sessionUsage: state.view.sessionUsage,
+      items: state.view.items,
+    })),
+  );
   const activeSubagentId = useSessionStore((state) => state.activeSubagentId);
   const sessions = useSessionStore((state) => state.sessions);
   const subSessionsByParentId = useSessionStore((state) => state.subSessionsByParentId);
   const pendingApprovalBySession = useSessionStore((state) => state.pendingApprovalBySession);
   const projectsById = useProjectStore((state) => state.projectsById);
   const activeMountIdBySession = useProjectStore((state) => state.activeMountIdBySession);
-  const focusWorkspaceRoot = view.session
-    ? resolveSessionFocusWorkspaceRoot(view.session, projectsById, activeMountIdBySession)
+  const focusWorkspaceRoot = overviewView.session
+    ? resolveSessionFocusWorkspaceRoot(overviewView.session, projectsById, activeMountIdBySession)
     : sanitizeWorkspaceRpcRoot(workspaceRoot);
   const cachedGitStatus = useWorkspaceStore((state) =>
     focusWorkspaceRoot
@@ -73,11 +87,11 @@ export function BoardCardsStack({
   const activeNodeId = useConnectionStore((state) => state.activeNodeId);
   const gitStatus = cachedGitStatus;
 
-  const activeSessionId = view.session?.sessionId || sessionId || '';
+  const activeSessionId = overviewView.session?.sessionId || sessionId || '';
   const isTopLevelSession =
     Boolean(activeSessionId) &&
-    !(view.session?.parentSessionId || '').trim() &&
-    (view.session?.subsessionDepth ?? 0) === 0;
+    !(overviewView.session?.parentSessionId || '').trim() &&
+    (overviewView.session?.subsessionDepth ?? 0) === 0;
   const activeSubSessions = useMemo(
     () => (isTopLevelSession && activeSessionId ? subSessionsByParentId[activeSessionId] ?? [] : []),
     [activeSessionId, isTopLevelSession, subSessionsByParentId],
@@ -87,17 +101,33 @@ export function BoardCardsStack({
     if (connection.status === 'connected') void usePluginStore.getState().refreshBoardStatus(workspaceRoot);
   }, [connection.status, connection.handshake?.daemonEpoch, workspaceRoot]);
 
+  const hasLoadedSubSessions = useSessionStore((state) =>
+    Boolean(activeSessionId && activeSessionId in state.subSessionsByParentId),
+  );
+  const attemptedSubLoadRef = useRef<string>('');
+
   useEffect(() => {
     if (
       connection.status !== 'connected' ||
       !isTopLevelSession ||
       !activeSessionId ||
-      activeSessionId in subSessionsByParentId
+      hasLoadedSubSessions
+    ) {
+      if (hasLoadedSubSessions && attemptedSubLoadRef.current === activeSessionId) {
+        attemptedSubLoadRef.current = '';
+      }
+      return;
+    }
+    const store = useSessionStore.getState();
+    if (
+      store.loadingSubSessionsByParentId[activeSessionId] ||
+      attemptedSubLoadRef.current === activeSessionId
     ) {
       return;
     }
-    void useSessionStore.getState().loadSubSessions(activeSessionId);
-  }, [activeSessionId, connection.status, isTopLevelSession, subSessionsByParentId]);
+    attemptedSubLoadRef.current = activeSessionId;
+    void store.loadSubSessions(activeSessionId, { dedupe: true });
+  }, [activeSessionId, connection.status, isTopLevelSession, hasLoadedSubSessions]);
 
   useEffect(() => {
     if (connection.status !== 'connected' || !focusWorkspaceRoot) return;
@@ -135,7 +165,7 @@ export function BoardCardsStack({
   const snapshot = useMemo(
     () =>
       selectLiveOverviewSnapshot({
-        view,
+        view: overviewView as unknown as SessionViewState,
         workspaceRoot,
         taskWorkspaceRoot: canonicalRoot,
         gitStatus,
@@ -151,7 +181,7 @@ export function BoardCardsStack({
           (connection.status === 'connected' ? connection.transportLabel || '已连接节点' : undefined),
       }),
     [
-      view,
+      overviewView,
       workspaceRoot,
       canonicalRoot,
       gitStatus,

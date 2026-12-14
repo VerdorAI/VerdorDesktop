@@ -65,7 +65,8 @@ describe('归档箱与设备隔离', () => {
       sessionId: 's', recoveryMode: 'ARCHIVE_RECOVERY_MODE_KEEP_EXISTING',
     });
     expect(client.listSessionsPage).toHaveBeenCalledTimes(5);
-    expect(client.listSessions).toHaveBeenCalledTimes(6);
+    // BUG 0095 取消 refreshSessions 无意义双发后，3 次活跃列表刷新共发出 3 次 listSessions。
+    expect(client.listSessions).toHaveBeenCalledTimes(3);
   });
 
   it('切换设备清空两侧列表，丢弃旧列表和旧快照', async () => {

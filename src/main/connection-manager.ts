@@ -581,6 +581,23 @@ export class ConnectionManager extends EventEmitter {
       if (candidateSidecar) {
         const previousSidecar = this.sidecar;
         this.sidecar = candidateSidecar;
+        // BUG 0099: 监听临时边车运行中意外退出，记录诊断日志并同步连接态，绝不静默失联。
+        candidateSidecar.setOnUnexpectedExit((info) => {
+          if (this.sidecar !== candidateSidecar || this.state.mode !== 'ephemeral') {
+            return;
+          }
+          logMainError('sidecar', 'Ephemeral daemon sidecar exited unexpectedly', {
+            pid: info.pid,
+            code: info.code,
+            signal: info.signal,
+            stderrTail: info.stderrTail.slice(-512),
+          });
+          this.rpc.disconnect();
+          this.updateState({
+            status: 'error',
+            error: `本机临时服务意外退出（code=${info.code ?? 'null'}, signal=${info.signal ?? 'null'}），请点击重新连接`,
+          });
+        });
         await previousSidecar.stop().catch(() => {});
       } else {
         await this.sidecar.stop().catch(() => {});

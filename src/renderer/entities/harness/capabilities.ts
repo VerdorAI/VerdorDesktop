@@ -149,6 +149,7 @@ function defaultCapabilitiesForKind(kind?: HarnessKind | string): HarnessCapabil
       supportsConversationRollback: true,
       supportsCrossProviderContinuation: true,
       supportsNativeModelSwitch: true,
+      steerCapability: 'STEER_CAPABILITY_COOPERATIVE_BOUNDARY',
     };
   }
   return {
@@ -169,6 +170,7 @@ function defaultCapabilitiesForKind(kind?: HarnessKind | string): HarnessCapabil
     supportsConversationRollback: false,
     supportsCrossProviderContinuation: false,
     supportsNativeModelSwitch: false,
+    steerCapability: 'STEER_CAPABILITY_FOLLOW_UP_ONLY',
   };
 }
 

@@ -207,7 +207,7 @@ export function readPreferencesFromStorage(): DesktopPreferences {
         candidate.chatStageStyle === 'precision-workbench'
           ? candidate.chatStageStyle
           : fallback.chatStageStyle,
-      realtimeDeliveryEnabled: candidate.realtimeDeliveryEnabled === true,
+      realtimeDeliveryEnabled: candidate.realtimeDeliveryEnabled !== false,
       runningSendMode:
         candidate.runningSendMode === 'steer' || candidate.runningSendMode === 'follow_up'
           ? candidate.runningSendMode

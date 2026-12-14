@@ -233,9 +233,15 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
 
     // 2. 桥接 VerdorClient 下行推送流（同时兼容 Electron IPC 与纯 Web Connect 模式）。
     const unsubConnection = client.onConnectionState((state) => {
-      const previousStatus = useConnectionStore.getState().connection.status;
+      const prevConnection = useConnectionStore.getState().connection;
+      const previousStatus = prevConnection.status;
+      const previousEpoch = prevConnection.handshake?.daemonEpoch ?? '';
+      const nextEpoch = state.handshake?.daemonEpoch ?? '';
+      const isNewConnection =
+        state.status === 'connected' &&
+        (previousStatus !== 'connected' || (nextEpoch !== '' && nextEpoch !== previousEpoch));
       useConnectionStore.getState().applyConnectionState(state);
-      if (state.status === 'connected') {
+      if (isNewConnection) {
         const workspace = useWorkspaceStore.getState();
         const { draftWorkspaceRoot } = useSessionStore.getState();
         const safeDraftRoot = sanitizeWorkspaceRpcRoot(draftWorkspaceRoot);

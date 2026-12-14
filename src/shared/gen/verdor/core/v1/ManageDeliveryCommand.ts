@@ -4,9 +4,11 @@
 export interface ManageDeliveryCommand {
   'acknowledgeDeliveryId'?: (string);
   'withdrawDeliveryId'?: (string);
+  'resumeQueue'?: (boolean);
 }
 
 export interface ManageDeliveryCommand__Output {
   'acknowledgeDeliveryId': (string);
   'withdrawDeliveryId': (string);
+  'resumeQueue': (boolean);
 }

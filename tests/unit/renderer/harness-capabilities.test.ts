@@ -171,6 +171,7 @@ describe('entities/harness/capabilities honest degradation & matrix', () => {
         supportsConversationRollback: false,
         supportsCrossProviderContinuation: false,
         supportsNativeModelSwitch: false,
+        steerCapability: 'STEER_CAPABILITY_FOLLOW_UP_ONLY',
       },
       'followUp',
     );

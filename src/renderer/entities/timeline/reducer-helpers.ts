@@ -284,13 +284,20 @@ export function withUpdatedActiveTurn(
   committedTurns: readonly TimelineTurn[],
   activeTurn: TimelineTurn | null,
   extra: Partial<SessionViewState>,
+  options?: { readonly preserveItems?: boolean },
 ): SessionViewState {
+  // BUG 0100: 高频流式字符增量（textDelta / thinkingDelta / toolCallDelta 原位追加）期间，
+  // 复用既有 prev.items 引用，避免每 20ms 全量 flattenTurns 分配整段历史数组并击穿顶层隔离。
+  const items =
+    options?.preserveItems && prev.committedTurns === committedTurns
+      ? prev.items
+      : flattenTurns(committedTurns, activeTurn);
   return {
     ...prev,
     ...extra,
     committedTurns,
     activeTurn,
-    items: flattenTurns(committedTurns, activeTurn),
+    items,
   };
 }
 

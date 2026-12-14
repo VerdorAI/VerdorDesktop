@@ -259,11 +259,21 @@ describe('BUG 0064 · 图片排队', () => {
       expect(sendCommand).toHaveBeenLastCalledWith(expect.objectContaining({
         steer: { text: '纠偏', expectedTurnId: 'turn-1' },
       }));
-      expect(await submit({ draftMarkup: '图文', externalFiles: [image(1)] })).toBe('skipped');
-      expect(sendCommand).toHaveBeenCalledTimes(2);
+      expect(await submit({ draftMarkup: '图文', externalFiles: [image(1)] })).toBe('queued');
+      expect(sendCommand).toHaveBeenCalledTimes(3);
+      expect(sendCommand).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          sessionId: 'daemon',
+          followUp: expect.objectContaining({
+            text: '图文',
+            expectedTurnId: 'turn-1',
+            attachments: [expect.objectContaining({ data: Uint8Array.of(1) })],
+          }),
+        }),
+      );
       expect(current().snapshot()).toHaveLength(0);
-      expect(setDraft).not.toHaveBeenCalled();
-      expect(clear).not.toHaveBeenCalled();
+      expect(setDraft).toHaveBeenCalledWith('', 'daemon');
+      expect(clear).toHaveBeenCalled();
     } finally {
       useUiStore.setState({ realtimeDeliveryEnabled: false });
       useSessionStore.setState({ view });
