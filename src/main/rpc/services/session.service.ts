@@ -9,6 +9,7 @@ import {
   normalizeContinuationSummaryFrame,
   normalizeCreateSessionStreamFrame,
   normalizeGetContinuationResponse,
+  normalizeGetSessionCommandResultResponse,
   normalizePendingApproval,
   normalizePrepareContinuationResponse,
   normalizeReadContinuationPreviewResponse,
@@ -31,6 +32,8 @@ import {
   type GenerateContinuationSummaryInput,
   type GetContinuationInput,
   type GetContinuationResponse__Output,
+  type GetSessionCommandResultInput,
+  type GetSessionCommandResultResponse__Output,
   type GetSessionSnapshotResponse__Output,
   type GetTurnCheckpointDiffInput,
   type TurnAttachmentInput,
@@ -502,7 +505,24 @@ export class SessionRpcService {
           }))
         : undefined;
 
-    if (req.submitTurn) {
+    if (req.deliverTurn) {
+      const mapped = mapAttachments(req.deliverTurn.content.attachments);
+      payload.deliverTurn = {
+        content: {
+          prompt: req.deliverTurn.content.prompt,
+          mentions: req.deliverTurn.content.mentions ?? [],
+          modelProvider: req.deliverTurn.content.modelProvider ?? '',
+          modelId: req.deliverTurn.content.modelId ?? '',
+          ...(mapped ? { attachments: mapped } : {}),
+          ...(req.deliverTurn.content.isDecisionReply ? { isDecisionReply: true } : {}),
+        },
+        intent: req.deliverTurn.intent,
+        replyToQuestionId: req.deliverTurn.replyToQuestionId ?? '',
+        ...(req.deliverTurn.expectedTurnId !== undefined
+          ? { expectedTurnId: req.deliverTurn.expectedTurnId }
+          : {}),
+      };
+    } else if (req.submitTurn) {
       const mapped = mapAttachments(req.submitTurn.attachments);
       payload.submitTurn = {
         prompt: req.submitTurn.prompt,
@@ -547,7 +567,13 @@ export class SessionRpcService {
         selectedValue: req.resolveApproval.selectedValue ?? '',
       };
     } else if (req.manageDelivery) {
-      payload.manageDelivery = { ...req.manageDelivery };
+      const md = req.manageDelivery as Record<string, unknown>;
+      payload.manageDelivery = {
+        ...md,
+        ...(md.expectedQueueRevision !== undefined
+          ? { expectedQueueRevision: String(md.expectedQueueRevision) }
+          : {}),
+      };
     } else if (req.clearQueue) {
       payload.clearQueue = {};
     } else if (req.slashCommand) {
@@ -594,6 +620,31 @@ export class SessionRpcService {
             return;
           }
           resolve(normalizeSendSessionCommandResponse(res));
+        },
+      );
+    });
+  }
+
+  /** 按 clientCmdId 查询权威命令受理与执行状态（BUG 0106）。 */
+  public getSessionCommandResult(
+    req: GetSessionCommandResultInput,
+    nodeId?: string,
+  ): Promise<GetSessionCommandResultResponse__Output> {
+    const conn = this.pool.require('SessionService', nodeId);
+    return new Promise((resolve, reject) => {
+      conn.session.getSessionCommandResult(
+        {
+          sessionId: req.sessionId,
+          clientCmdId: req.clientCmdId,
+        },
+        conn.buildMetadata(),
+        conn.buildCallOptions(),
+        (err, res) => {
+          if (err) {
+            reject(formatGrpcError(err));
+            return;
+          }
+          resolve(normalizeGetSessionCommandResultResponse(res));
         },
       );
     });

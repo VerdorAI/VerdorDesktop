@@ -10,6 +10,7 @@ import type {
   ForkSessionInput,
   GenerateContinuationSummaryInput,
   GetContinuationInput,
+  GetSessionCommandResultInput,
   GetTurnCheckpointDiffInput,
   ArchiveRequest,
   ListSessionsInput,
@@ -145,6 +146,9 @@ export function registerSessionIpc(manager: ConnectionManager): string[] {
   ipcMain.handle(IPC_INVOKE.sessionSendCommand, (_evt, req: SendSessionCommandInput) =>
     bridge.sendSessionCommand(req),
   );
+  ipcMain.handle(IPC_INVOKE.sessionGetCommandResult, (_evt, req: GetSessionCommandResultInput) =>
+    bridge.getSessionCommandResult(req),
+  );
   ipcMain.handle(IPC_INVOKE.sessionUpdateMetadata, (_evt, req: UpdateSessionMetadataInput) =>
     bridge.updateSessionMetadata(req),
   );
@@ -261,6 +265,7 @@ export function registerSessionIpc(manager: ConnectionManager): string[] {
     IPC_INVOKE.sessionWatch,
     IPC_INVOKE.sessionUnwatch,
     IPC_INVOKE.sessionSendCommand,
+    IPC_INVOKE.sessionGetCommandResult,
     IPC_INVOKE.sessionUpdateMetadata,
     IPC_INVOKE.sessionListTagDefinitions,
     IPC_INVOKE.sessionUpsertTagDefinition,

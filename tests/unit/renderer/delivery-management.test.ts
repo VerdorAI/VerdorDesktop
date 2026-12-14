@@ -56,14 +56,17 @@ it.each([
   expect(next.remoteQueue).toMatchObject({ deliveryId, deliveryState });
 });
 
-it('只向当前完整投影发送单项命令，取回只读回执，不重发、不清空、不抢先修改队列', async () => {
+it('单项命令直接交由 Daemon 权威校验与裁决，取回只读回执，不重发、不清空、不抢先修改队列', async () => {
   const view = cold();
   const send = vi.spyOn(getVerdorClient(), 'sendSessionCommand').mockImplementation(async (req) =>
     sendSessionCommandViaConnect({ baseUrl: 'https://test.invalid', bearerToken: null,
       fetchImpl: async (_, init) => {
         const body = JSON.parse(String(init?.body));
-        expect(body).toEqual({ sessionId: 's', clientCmdId: expect.any(String), manageDelivery: req.manageDelivery });
+        expect(body).toEqual({ sessionId: req.sessionId, clientCmdId: expect.any(String), manageDelivery: req.manageDelivery });
         const id = req.manageDelivery?.withdrawDeliveryId;
+        if (id === 'u') {
+          return Response.json({ status: 'COMMAND_ACK_STATUS_REJECTED', message: '该消息已非待发态' });
+        }
         return Response.json({ status: 'COMMAND_ACK_STATUS_ACCEPTED',
           cleared_steering: id === 'b' ? ['回执原文'] : [],
           clearedFollowUp: id === 'c' ? ['跟进原文'] : [],
@@ -79,11 +82,12 @@ it('只向当前完整投影发送单项命令，取回只读回执，不重发�
     { acknowledgeDeliveryId: 'u' }, { withdrawDeliveryId: 'b' }, { withdrawDeliveryId: 'c' },
   ]);
   expect(useSessionStore.getState().view).toBe(view);
+  // 空 ID 仍由参数守卫拒绝，不发无效 RPC。
   await expect(resolve('s', '', 'withdraw')).rejects.toThrow();
-  await expect(resolve('s', 'u', 'withdraw')).rejects.toThrow();
-  await expect(resolve('other', 'c', 'withdraw')).rejects.toThrow();
+  // 非法状态由 Daemon 权威拒绝，而不是前端凭陈旧本地快照提前拦截（BUG 0106）。
+  await expect(resolve('s', 'u', 'withdraw')).rejects.toThrow('该消息已非待发态');
   useSessionStore.setState({ view: { ...view, remoteQueue: { ...view.remoteQueue, issuesComplete: false } } });
-  await expect(resolve('s', 'c', 'withdraw')).rejects.toThrow();
-  await expect(resolve('s', 'u', 'acknowledge')).rejects.toThrow();
-  expect(send).toHaveBeenCalledTimes(3);
+  await expect(resolve('s', 'c', 'withdraw')).resolves.toBe('跟进原文');
+  await expect(resolve('s', 'u', 'acknowledge')).resolves.toBe('');
+  expect(send).toHaveBeenCalledTimes(6);
 });

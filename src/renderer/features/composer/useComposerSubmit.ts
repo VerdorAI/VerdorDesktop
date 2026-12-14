@@ -1,5 +1,11 @@
 import * as React from 'react';
-import type { HarnessKind, TurnAttachmentInput } from '@shared/types/index';
+import type {
+  DeliveryIntent,
+  HarnessKind,
+  SendSessionCommandInput,
+  SendSessionCommandResponse__Output,
+  TurnAttachmentInput,
+} from '@shared/types/index';
 import type { HarnessCapabilitySummary } from '@/entities/harness/capabilities';
 import { getVerdorClient } from '@/platform/runtime';
 import { useProjectStore } from '@/stores/project.store';
@@ -162,12 +168,40 @@ export interface UseComposerSubmitResult {
 const AUTH_REQUIRED_ERR_PATTERN =
   /\bauth[_\s-]?required\b|未授权|需授权|需要授权|登录过期|unauthorized|unauthenticated/i;
 
+const DELIVER_TURN_UNSUPPORTED_PATTERN =
+  /\bunimplemented\b|command payload is required|unknown field.*deliver_?turn/i;
+
 /**
  * 判断异常是否属于需要纯 GUI 授权引导的 `AUTH_REQUIRED` 错误。
  */
 export function isAuthRequiredError(err: unknown): boolean {
   const msg = err instanceof Error ? err.message : String(err ?? '');
   return AUTH_REQUIRED_ERR_PATTERN.test(msg);
+}
+
+function isDeliverTurnUnsupportedError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err ?? '');
+  return DELIVER_TURN_UNSUPPORTED_PATTERN.test(msg);
+}
+
+function generateClientCmdId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `cmd-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function buildSubmissionSignature(params: {
+  sessionId: string;
+  prompt: string;
+  mentions: readonly string[];
+  attachments: readonly TurnAttachmentInput[];
+  intent: DeliveryIntent;
+}): string {
+  const attachKey = params.attachments
+    .map((item) => `${item.name}:${item.mimeType ?? ''}:${item.data?.byteLength ?? 0}:${item.localPath ?? ''}`)
+    .join(',');
+  return `${params.sessionId}\0${params.intent}\0${params.prompt}\0${params.mentions.join(',')}\0${attachKey}`;
 }
 
 /**
@@ -249,6 +283,24 @@ export function useComposerSubmit({
   const activeSessionIdRef = React.useRef<string | null>(effectiveSessionId ?? null);
   activeSessionIdRef.current = effectiveSessionId ?? null;
   const submittingLockRef = React.useRef(false);
+  // BUG 0106：同一用户投递意图在 ACK 丢失/超时重试时严格复用同一个稳定 clientCmdId。
+  const stableIntentRef = React.useRef<{ signature: string; clientCmdId: string } | null>(null);
+
+  const getOrCreateStableClientCmdId = React.useCallback((signature: string): string => {
+    const existing = stableIntentRef.current;
+    if (existing && existing.signature === signature) {
+      return existing.clientCmdId;
+    }
+    const nextId = generateClientCmdId();
+    stableIntentRef.current = { signature, clientCmdId: nextId };
+    return nextId;
+  }, []);
+
+  const clearStableClientCmdId = React.useCallback((signature?: string) => {
+    if (!signature || stableIntentRef.current?.signature === signature) {
+      stableIntentRef.current = null;
+    }
+  }, []);
 
   const realtimeDeliveryEnabled = useUiStore((s) => s.realtimeDeliveryEnabled);
   const daemonFollowUp = realtimeDeliveryEnabled && sessionCaps?.daemonFollowUp === true;
@@ -540,7 +592,9 @@ export function useComposerSubmit({
         ...(includeModelOverrideInTurn && selectedModelProvider ? { modelProvider: selectedModelProvider } : {}),
         ...(includeModelOverrideInTurn && selectedModelId ? { modelId: selectedModelId } : {}),
       };
-      // 3. 附件不可走纯文字指令；后续排队消息也不可越过本机队首（回答空闲态非阻塞提问除外，BUG 0097）。
+      const effectiveModelOverride = confirmedModel ?? modelOverride;
+
+      // 3. 旧版无服务端队列时的本机待发降级路径（BUG 0106：仅保留给未启用 daemonFollowUp 的旧版 Daemon）。
       if (isTurnRunning || (!daemonFollowUp && hasLocalQueue && !isAnsweringIdleQuestion)) {
         if (!daemonFollowUp && (isLocalQueueMode || hasLocalQueue)) {
           if (onLocalQueueEnqueue) {
@@ -565,86 +619,171 @@ export function useComposerSubmit({
           pushToast('当前引擎无服务端队列，请等待本轮完成后发送', 'warning');
           return 'skipped';
         }
-
         const steer = daemonFollowUp && priority;
         if (steer ? !steerSupported : !followUpSupported) {
           pushToast(steer ? '当前不支持同轮纠偏，草稿已保留，可手动选择追问' : '当前不支持追问', 'warning');
           return 'skipped';
         }
-        if (daemonFollowUp && !activeTurnId) {
-          pushToast('当前轮次尚未同步，草稿已保留', 'warning');
-          return 'skipped';
-        }
-        // BUG 0096: 服务端队列完整保留正文、@引用、附件与模型覆盖，绝不静默丢弃字段。
-        const effectiveModelOverride = confirmedModel ?? modelOverride;
-        const command = {
-          text: finalPrompt,
-          ...(daemonFollowUp ? { expectedTurnId: activeTurnId } : {}),
-          ...(mentions.length > 0 ? { mentions } : {}),
-          ...(preparedAttachments.length > 0 ? { attachments: preparedAttachments } : {}),
-          ...(effectiveModelOverride.modelProvider
-            ? { modelProvider: effectiveModelOverride.modelProvider }
-            : {}),
-          ...(effectiveModelOverride.modelId ? { modelId: effectiveModelOverride.modelId } : {}),
-        };
-        try {
-          const ack = await sendCommand({
-            sessionId: effectiveSessionId,
-            ...(daemonFollowUp ? { clientCmdId: crypto.randomUUID() } : {}),
-            ...(steer ? { steer: command } : { followUp: command }),
-          });
-          if (ack?.status === 'COMMAND_ACK_STATUS_REJECTED') {
-            pushToast(`未发送，草稿已保留：${ack.message || '请求被拒绝'}`, 'warning');
-            return 'failed';
-          }
-          if (daemonFollowUp && ack?.status !== 'COMMAND_ACK_STATUS_ACCEPTED' &&
-              ack?.status !== 'COMMAND_ACK_STATUS_DUPLICATE') {
-            pushToast('投递结果未知，草稿已保留，请核对队列后再操作', 'warning');
-            return 'failed';
-          }
-          if (matchesDraft()) {
-            setDraftWithSync('', submitSessionId);
-            removeSentQuotes();
-            clearSentExternalFiles();
-          }
-          if (!daemonFollowUp) return 'queued';
-          pushToast('请求已受理，投递结果以会话事件为准');
-          return 'queued';
-        } catch (err) {
-          if (isAuthRequiredError(err)) onAuthRequired?.(err);
-          const detail = err instanceof Error ? err.message : String(err);
-          pushToast(`投递结果未知，草稿已保留，请先核对会话：${detail}`, 'warning');
-          return 'failed';
-        }
       }
 
-      // 4. 空闲态标准轮次提交分支（H04：仅当用户显式切换过模型时才附带模型覆盖字段）。
-      try {
-        // 带附件时保留完整快照直到回执，避免切走后失败丢正文或回滚覆盖新输入。
-        if (!hasExternalFiles) setDraftWithSync('', submitSessionId);
-        const ack = await sendCommand({
-          sessionId: effectiveSessionId,
-          submitTurn: {
-            prompt: finalPrompt,
-            mentions,
-            ...(preparedAttachments.length > 0 ? { attachments: preparedAttachments } : {}),
-            ...(confirmedModel ?? modelOverride),
-            ...(isAnsweringIdleQuestion ? { isDecisionReply: true } : {}),
-          },
-        });
-        if (ack?.status === 'COMMAND_ACK_STATUS_REJECTED') {
-          throw new Error(ack.message || '发送消息失败');
+      // 4. BUG 0106：统一权威投递意图契约（DeliverTurnCommand）。
+      // 不再因本地 activeTurnId 未同步而拦截，也不再由前端凭陈旧快照硬猜 submitTurn / steer / followUp；
+      // 稳定 clientCmdId 贯穿重试，ACK 未知或断线时先向 Daemon GetSessionCommandResult 对账。
+      const deliveryIntent: DeliveryIntent = isAnsweringIdleQuestion
+        ? 'DELIVERY_INTENT_REPLY'
+        : isTurnRunning
+          ? (daemonFollowUp && priority ? 'DELIVERY_INTENT_INSERT' : 'DELIVERY_INTENT_ENQUEUE')
+          : 'DELIVERY_INTENT_AUTO';
+      const submissionSignature = buildSubmissionSignature({
+        sessionId: effectiveSessionId,
+        prompt: finalPrompt,
+        mentions,
+        attachments: preparedAttachments,
+        intent: deliveryIntent,
+      });
+      const clientCmdId = getOrCreateStableClientCmdId(submissionSignature);
+
+      const contentPayload = {
+        prompt: finalPrompt,
+        mentions,
+        ...(preparedAttachments.length > 0 ? { attachments: preparedAttachments } : {}),
+        ...(effectiveModelOverride.modelProvider
+          ? { modelProvider: effectiveModelOverride.modelProvider }
+          : {}),
+        ...(effectiveModelOverride.modelId ? { modelId: effectiveModelOverride.modelId } : {}),
+        ...(isAnsweringIdleQuestion ? { isDecisionReply: true } : {}),
+      };
+
+      const deliverReq: SendSessionCommandInput = {
+        sessionId: effectiveSessionId,
+        clientCmdId,
+        deliverTurn: {
+          content: contentPayload,
+          intent: deliveryIntent,
+          ...(isTurnRunning && daemonFollowUp && activeTurnId ? { expectedTurnId: activeTurnId } : {}),
+        },
+      };
+
+      const sendWithLegacyFallback = async (): Promise<SendSessionCommandResponse__Output | undefined> => {
+        try {
+          return await sendCommand(deliverReq);
+        } catch (err) {
+          if (!isDeliverTurnUnsupportedError(err)) {
+            throw err;
+          }
+          // 兼容旧版未实现 deliverTurn 的 Daemon：复用同一个 clientCmdId 透明回退旧指令。
+          if (isTurnRunning && daemonFollowUp) {
+            const steer = priority;
+            const legacyCmd = {
+              text: finalPrompt,
+              ...(activeTurnId ? { expectedTurnId: activeTurnId } : {}),
+              ...(mentions.length > 0 ? { mentions } : {}),
+              ...(preparedAttachments.length > 0 ? { attachments: preparedAttachments } : {}),
+              ...(effectiveModelOverride.modelProvider
+                ? { modelProvider: effectiveModelOverride.modelProvider }
+                : {}),
+              ...(effectiveModelOverride.modelId ? { modelId: effectiveModelOverride.modelId } : {}),
+            };
+            return sendCommand({
+              sessionId: effectiveSessionId,
+              clientCmdId,
+              ...(steer ? { steer: legacyCmd } : { followUp: legacyCmd }),
+            });
+          }
+          return sendCommand({
+            sessionId: effectiveSessionId,
+            clientCmdId,
+            submitTurn: contentPayload,
+          });
         }
-        if (hasExternalFiles && matchesDraft()) setDraftWithSync('', submitSessionId);
+      };
+
+      const isQueuedIntent =
+        deliveryIntent === 'DELIVERY_INTENT_INSERT' || deliveryIntent === 'DELIVERY_INTENT_ENQUEUE';
+
+      try {
+        if (!isQueuedIntent && !hasExternalFiles) {
+          setDraftWithSync('', submitSessionId);
+        }
+        const ack = await sendWithLegacyFallback();
+        if (ack?.status === 'COMMAND_ACK_STATUS_REJECTED') {
+          clearStableClientCmdId(submissionSignature);
+          if (!isQueuedIntent && !hasExternalFiles) restoreDraftIfSameSession();
+          const msg = ack.message || (isQueuedIntent ? '请求被拒绝' : '发送消息失败');
+          pushToast(isQueuedIntent ? `未发送，草稿已保留：${msg}` : msg, isQueuedIntent ? 'warning' : 'error');
+          return 'failed';
+        }
+        if (
+          isQueuedIntent &&
+          ack?.status !== 'COMMAND_ACK_STATUS_ACCEPTED' &&
+          ack?.status !== 'COMMAND_ACK_STATUS_DUPLICATE'
+        ) {
+          // 结果未知：保留草稿与稳定 clientCmdId，确保重试走同一幂等键。
+          pushToast('投递结果未知，草稿已保留，请核对队列后再操作', 'warning');
+          return 'failed';
+        }
+        clearStableClientCmdId(submissionSignature);
+        if ((isQueuedIntent || hasExternalFiles) && matchesDraft()) {
+          setDraftWithSync('', submitSessionId);
+        }
         removeSentQuotes();
         clearSentExternalFiles();
+        const queuedDisposition =
+          isQueuedIntent ||
+          ack?.disposition === 'DELIVERY_DISPOSITION_QUEUED' ||
+          ack?.disposition === 'DELIVERY_DISPOSITION_STEERING' ||
+          ack?.disposition === 'DELIVERY_DISPOSITION_WAITING_BOUNDARY' ||
+          ack?.disposition === 'DELIVERY_DISPOSITION_WAITING_APPROVAL' ||
+          ack?.disposition === 'DELIVERY_DISPOSITION_INTERRUPTING';
+        if (queuedDisposition) {
+          if (daemonFollowUp) {
+            pushToast('请求已受理，投递结果以会话事件为准');
+          }
+          return 'queued';
+        }
         return 'sent';
       } catch (err) {
-        if (!hasExternalFiles) restoreDraftIfSameSession();
+        // ACK 丢失或网络超时时，先按同一个 clientCmdId 查询 Daemon 权威受理结果对账，防止重复提交。
+        const reconciled = await useSessionStore
+          .getState()
+          .getCommandResult(effectiveSessionId, clientCmdId);
+        if (
+          reconciled?.found &&
+          reconciled.operationState !== 'COMMAND_OPERATION_STATE_REJECTED' &&
+          reconciled.operationState !== 'COMMAND_OPERATION_STATE_FAILED'
+        ) {
+          clearStableClientCmdId(submissionSignature);
+          if (matchesDraft()) {
+            setDraftWithSync('', submitSessionId);
+          }
+          removeSentQuotes();
+          clearSentExternalFiles();
+          const isReconciledQueued =
+            isQueuedIntent ||
+            reconciled.disposition === 'DELIVERY_DISPOSITION_QUEUED' ||
+            reconciled.disposition === 'DELIVERY_DISPOSITION_STEERING' ||
+            reconciled.disposition === 'DELIVERY_DISPOSITION_WAITING_BOUNDARY' ||
+            reconciled.disposition === 'DELIVERY_DISPOSITION_WAITING_APPROVAL' ||
+            reconciled.disposition === 'DELIVERY_DISPOSITION_INTERRUPTING';
+          pushToast('服务端已确认受理该消息');
+          return isReconciledQueued ? 'queued' : 'sent';
+        }
+        if (
+          reconciled?.found &&
+          reconciled.operationState === 'COMMAND_OPERATION_STATE_REJECTED'
+        ) {
+          clearStableClientCmdId(submissionSignature);
+        }
+        // 未确认被拒绝时保留草稿与 stableIntentRef，方便用户使用同一 clientCmdId 幂等重试。
+        if (!isQueuedIntent && !hasExternalFiles) restoreDraftIfSameSession();
         if (isAuthRequiredError(err) && (!hasExternalFiles || matchesDraft())) {
           onAuthRequired?.(err);
         }
-        pushToast(err instanceof Error ? err.message : '发送消息失败', 'error');
+        const detail = err instanceof Error ? err.message : String(err);
+        pushToast(
+          isQueuedIntent ? `投递结果未知，草稿已保留，请先核对会话：${detail}` : detail || '发送消息失败',
+          isQueuedIntent ? 'warning' : 'error',
+        );
         return 'failed';
       }
     } finally {
@@ -690,8 +829,11 @@ export function useComposerSubmit({
     isTurnRunning,
     isLocalQueueMode,
     hasLocalQueue,
+    isAnsweringIdleQuestion,
     onLocalQueueEnqueue,
     followUpSupported,
+    getOrCreateStableClientCmdId,
+    clearStableClientCmdId,
   ]);
 
   const plainTrimmed = markupToPlainPrompt(draftMarkup).trim();

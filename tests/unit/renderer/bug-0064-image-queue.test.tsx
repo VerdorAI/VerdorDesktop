@@ -115,7 +115,13 @@ describe('运行中仅本次反转发送方式', () => {
   it('快捷键不把附件降级为纯文字，空闲会话仍正常发送', async () => {
     const { submit, sendCommand, current } = setup('alternate-image');
     await submit({ draftMarkup: '正常', isTurnRunning: false }, 'alternate');
-    expect(sendCommand).toHaveBeenCalledWith(expect.objectContaining({ submitTurn: expect.objectContaining({ prompt: '正常' }) }));
+    expect(sendCommand).toHaveBeenCalledWith(expect.objectContaining({
+      clientCmdId: expect.any(String),
+      deliverTurn: expect.objectContaining({
+        intent: 'DELIVERY_INTENT_AUTO',
+        content: expect.objectContaining({ prompt: '正常' }),
+      }),
+    }));
     expect(await submit({ externalFiles: [image(1)] }, 'alternate')).toBe('queued');
     expect(current().snapshot()[0].attachments).toHaveLength(1);
     expect(sendCommand).toHaveBeenCalledTimes(1);
@@ -250,24 +256,35 @@ describe('BUG 0064 · 图片排队', () => {
       expect(await submit({ draftMarkup: '追问' })).toBe('queued');
       expect(sendCommand).toHaveBeenCalledWith({
         sessionId: 'daemon', clientCmdId: expect.any(String),
-        followUp: { text: '追问', expectedTurnId: 'turn-1' },
+        deliverTurn: {
+          content: { prompt: '追问', mentions: [] },
+          intent: 'DELIVERY_INTENT_ENQUEUE',
+          expectedTurnId: 'turn-1',
+        },
       });
       expect(setDraft).toHaveBeenCalledWith('', 'daemon');
       setDraft.mockClear();
       sendCommand.mockResolvedValueOnce({ status: 'COMMAND_ACK_STATUS_REJECTED' });
       expect(await submit({ draftMarkup: '纠偏' }, 'alternate')).toBe('failed');
       expect(sendCommand).toHaveBeenLastCalledWith(expect.objectContaining({
-        steer: { text: '纠偏', expectedTurnId: 'turn-1' },
+        deliverTurn: {
+          content: { prompt: '纠偏', mentions: [] },
+          intent: 'DELIVERY_INTENT_INSERT',
+          expectedTurnId: 'turn-1',
+        },
       }));
       expect(await submit({ draftMarkup: '图文', externalFiles: [image(1)] })).toBe('queued');
       expect(sendCommand).toHaveBeenCalledTimes(3);
       expect(sendCommand).toHaveBeenLastCalledWith(
         expect.objectContaining({
           sessionId: 'daemon',
-          followUp: expect.objectContaining({
-            text: '图文',
+          deliverTurn: expect.objectContaining({
+            intent: 'DELIVERY_INTENT_ENQUEUE',
             expectedTurnId: 'turn-1',
-            attachments: [expect.objectContaining({ data: Uint8Array.of(1) })],
+            content: expect.objectContaining({
+              prompt: '图文',
+              attachments: [expect.objectContaining({ data: Uint8Array.of(1) })],
+            }),
           }),
         }),
       );
@@ -283,10 +300,20 @@ describe('BUG 0064 · 图片排队', () => {
   it('无本机队列入口保留服务端文本排队，空闲图片直接提交', async () => {
     const { submit, sendCommand } = setup('normal');
     expect(await submit({ draftMarkup: '继续', onLocalQueueEnqueue: undefined }, 'alternate')).toBe('queued');
-    expect(sendCommand).toHaveBeenCalledWith({ sessionId: 'normal', followUp: { text: '继续' } });
+    expect(sendCommand).toHaveBeenCalledWith({
+      sessionId: 'normal',
+      clientCmdId: expect.any(String),
+      deliverTurn: {
+        content: { prompt: '继续', mentions: [] },
+        intent: 'DELIVERY_INTENT_ENQUEUE',
+      },
+    });
     expect(await submit({ isTurnRunning: false, externalFiles: [image(7)] })).toBe('sent');
     expect(sendCommand).toHaveBeenLastCalledWith(expect.objectContaining({
-      submitTurn: expect.objectContaining({ attachments: [expect.objectContaining({ data: Uint8Array.of(7) })] }),
+      deliverTurn: expect.objectContaining({
+        intent: 'DELIVERY_INTENT_AUTO',
+        content: expect.objectContaining({ attachments: [expect.objectContaining({ data: Uint8Array.of(7) })] }),
+      }),
     }));
   });
 });

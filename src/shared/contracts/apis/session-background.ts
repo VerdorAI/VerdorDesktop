@@ -22,6 +22,8 @@ import type {
   GenerateContinuationSummaryInput,
   GetContinuationInput,
   GetContinuationResponse__Output,
+  GetSessionCommandResultInput,
+  GetSessionCommandResultResponse__Output,
   GetSessionSnapshotResponse__Output,
   GetTurnCheckpointDiffInput,
   GetTurnCheckpointDiffResponse__Output,
@@ -174,6 +176,11 @@ export interface SessionDesktopApi {
    * @returns 守护进程受理确认状态及关联轮次序号
    */
   sendSessionCommand(req: SendSessionCommandInput): Promise<SendSessionCommandResponse__Output>;
+
+  /** 按 `clientCmdId` 查询权威命令受理与执行状态（BUG 0106：弱网/超时对账）。 */
+  getSessionCommandResult?(
+    req: GetSessionCommandResultInput,
+  ): Promise<GetSessionCommandResultResponse__Output>;
 
   /**
    * 统一更新指定会话的标题、多选关联项目、标签绑定、置顶状态或已读位点。

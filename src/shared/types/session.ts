@@ -8,6 +8,9 @@
  */
 
 import type { ApprovalDecisionKind } from '../gen/verdor/core/v1/ApprovalDecisionKind';
+import type { ApprovalExecution, ApprovalExecution__Output } from '../gen/verdor/core/v1/ApprovalExecution';
+import type { ApprovalExecutionChangedEvent, ApprovalExecutionChangedEvent__Output } from '../gen/verdor/core/v1/ApprovalExecutionChangedEvent';
+import type { ApprovalExecutionState, ApprovalExecutionState__Output } from '../gen/verdor/core/v1/ApprovalExecutionState';
 import type { ApprovalPendingNotice, ApprovalPendingNotice__Output } from '../gen/verdor/core/v1/ApprovalPendingNotice';
 import type { AttachmentContentBlock, AttachmentContentBlock__Output } from '../gen/verdor/core/v1/AttachmentContentBlock';
 import type { AttachmentKind, AttachmentKind__Output } from '../gen/verdor/core/v1/AttachmentKind';
@@ -17,6 +20,7 @@ import type { BootstrapStepEvent, BootstrapStepEvent__Output } from '../gen/verd
 import type { BootstrapStepStatus, BootstrapStepStatus__Output } from '../gen/verdor/core/v1/BootstrapStepStatus';
 import type { CancelContinuationRequest, CancelContinuationRequest__Output } from '../gen/verdor/core/v1/CancelContinuationRequest';
 import type { CancelContinuationResponse, CancelContinuationResponse__Output } from '../gen/verdor/core/v1/CancelContinuationResponse';
+import type { CommandOperationState, CommandOperationState__Output } from '../gen/verdor/core/v1/CommandOperationState';
 import type { ConfigOptionsUpdatedEvent, ConfigOptionsUpdatedEvent__Output } from '../gen/verdor/core/v1/ConfigOptionsUpdatedEvent';
 import type { CheckpointFileChange, CheckpointFileChange__Output } from '../gen/verdor/core/v1/CheckpointFileChange';
 import type { CommitContinuationRequest, CommitContinuationRequest__Output } from '../gen/verdor/core/v1/CommitContinuationRequest';
@@ -38,17 +42,22 @@ import type { ContinuationTargetRef, ContinuationTargetRef__Output } from '../ge
 import type { ContinuationUpdatedEvent, ContinuationUpdatedEvent__Output } from '../gen/verdor/core/v1/ContinuationUpdatedEvent';
 import type { CreateSessionStreamFrame, CreateSessionStreamFrame__Output } from '../gen/verdor/core/v1/CreateSessionStreamFrame';
 import type { DeleteSessionResponse__Output } from '../gen/verdor/core/v1/DeleteSessionResponse';
+import type { DeliveryDisposition, DeliveryDisposition__Output } from '../gen/verdor/core/v1/DeliveryDisposition';
+import type { DeliveryIntent, DeliveryIntent__Output } from '../gen/verdor/core/v1/DeliveryIntent';
 import type { ExternalSubagentSnapshot, ExternalSubagentSnapshot__Output } from '../gen/verdor/core/v1/ExternalSubagentSnapshot';
 import type { ForkSessionRequest } from '../gen/verdor/core/v1/ForkSessionRequest';
 import type { ForkSessionResponse, ForkSessionResponse__Output } from '../gen/verdor/core/v1/ForkSessionResponse';
 import type { GenerateContinuationSummaryRequest, GenerateContinuationSummaryRequest__Output } from '../gen/verdor/core/v1/GenerateContinuationSummaryRequest';
 import type { GetContinuationRequest, GetContinuationRequest__Output } from '../gen/verdor/core/v1/GetContinuationRequest';
 import type { GetContinuationResponse, GetContinuationResponse__Output } from '../gen/verdor/core/v1/GetContinuationResponse';
+import type { GetSessionCommandResultRequest, GetSessionCommandResultRequest__Output } from '../gen/verdor/core/v1/GetSessionCommandResultRequest';
+import type { GetSessionCommandResultResponse, GetSessionCommandResultResponse__Output } from '../gen/verdor/core/v1/GetSessionCommandResultResponse';
 import type { GetSessionSnapshotResponse__Output } from '../gen/verdor/core/v1/GetSessionSnapshotResponse';
 import type { GetTurnCheckpointDiffRequest } from '../gen/verdor/core/v1/GetTurnCheckpointDiffRequest';
 import type { GetTurnCheckpointDiffResponse, GetTurnCheckpointDiffResponse__Output } from '../gen/verdor/core/v1/GetTurnCheckpointDiffResponse';
 import type { HarnessCapabilities, HarnessCapabilities__Output } from '../gen/verdor/core/v1/HarnessCapabilities';
 import type { HarnessKind, HarnessKind__Output } from '../gen/verdor/core/v1/HarnessKind';
+import type { HarnessRuntimeState, HarnessRuntimeState__Output } from '../gen/verdor/core/v1/HarnessRuntimeState';
 import type { ListSessionForkPointsResponse, ListSessionForkPointsResponse__Output } from '../gen/verdor/core/v1/ListSessionForkPointsResponse';
 import type { ListSessionMessagesResponse__Output } from '../gen/verdor/core/v1/ListSessionMessagesResponse';
 import type { ListTurnCheckpointsRequest } from '../gen/verdor/core/v1/ListTurnCheckpointsRequest';
@@ -72,6 +81,7 @@ import type { SessionConfigOption, SessionConfigOption__Output } from '../gen/ve
 import type { SessionForkPoint, SessionForkPoint__Output } from '../gen/verdor/core/v1/SessionForkPoint';
 import type { SessionRedoneEvent, SessionRedoneEvent__Output } from '../gen/verdor/core/v1/SessionRedoneEvent';
 import type { SessionRolledBackEvent, SessionRolledBackEvent__Output } from '../gen/verdor/core/v1/SessionRolledBackEvent';
+import type { SessionRuntimeState, SessionRuntimeState__Output } from '../gen/verdor/core/v1/SessionRuntimeState';
 import type { SessionServerFrame__Output } from '../gen/verdor/core/v1/SessionServerFrame';
 import type { SessionSummary, SessionSummary__Output } from '../gen/verdor/core/v1/SessionSummary';
 import type { SessionTagBinding, SessionTagBinding__Output } from '../gen/verdor/core/v1/SessionTagBinding';
@@ -90,6 +100,14 @@ import type { WorktreeMode } from '../gen/verdor/core/v1/WorktreeMode';
 
 export type {
   ApprovalDecisionKind,
+  ApprovalExecution,
+  HarnessRuntimeState,
+  HarnessRuntimeState__Output,
+  SessionRuntimeState,
+  SessionRuntimeState__Output,
+  ApprovalExecutionChangedEvent,
+  ApprovalExecutionChangedEvent__Output,
+  ApprovalExecutionState__Output,
   ApprovalPendingNotice,
   ApprovalPendingNotice__Output,
   AttachmentContentBlock,
@@ -338,6 +356,62 @@ export interface TurnAttachmentInput {
  * 调用方应在以下互斥动作分支中选择其一传入：`submitTurn`、`steer`、`followUp`、
  * `interrupt`、`resolveApproval` 或 `slashCommand`。
  */
+export type {
+  CommandOperationState,
+  CommandOperationState__Output,
+  DeliveryDisposition,
+  DeliveryDisposition__Output,
+  DeliveryIntent,
+  DeliveryIntent__Output,
+  GetSessionCommandResultRequest,
+  GetSessionCommandResultRequest__Output,
+  GetSessionCommandResultResponse,
+  GetSessionCommandResultResponse__Output,
+};
+
+/**
+ * 统一用户输入投递意图载荷（BUG 0106）：由 Daemon 依据执行时真实状态权威决策路由。
+ */
+export interface DeliverTurnInput {
+  /** 投递内容载荷（正文、@引用、附件与可选模型覆盖）。 */
+  content: {
+    prompt: string;
+    mentions?: string[];
+    modelProvider?: string;
+    modelId?: string;
+    attachments?: TurnAttachmentInput[];
+    isDecisionReply?: boolean;
+  };
+  /** 用户投递意图（AUTO / ENQUEUE / INSERT / SEND_NOW / REPLY）。 */
+  intent: DeliveryIntent;
+  /** 回复特定决策问题时可附带的提问 ID。 */
+  replyToQuestionId?: string;
+  /** 可选 CAS 活跃回合守卫；普通插入/排队无需客户端感知 activeTurnId。 */
+  expectedTurnId?: string;
+}
+
+/**
+ * 按 `clientCmdId` 查询权威命令受理与执行结果的请求入参（BUG 0106）。
+ */
+export interface GetSessionCommandResultInput {
+  sessionId: string;
+  clientCmdId: string;
+}
+
+/**
+ * 服务端队列管理指令载荷（BUG 0106：扩展 promote / dispatchNow / pause / reorder 与可选 CAS 版本）。
+ */
+export interface ManageDeliveryInput {
+  acknowledgeDeliveryId?: string;
+  withdrawDeliveryId?: string;
+  resumeQueue?: boolean;
+  pauseQueue?: boolean;
+  promoteDeliveryId?: string;
+  dispatchNowDeliveryId?: string;
+  reorderDeliveryIds?: string[];
+  expectedQueueRevision?: number | string;
+}
+
 export interface SendSessionCommandInput {
   /** 目标会话唯一标识。 */
   sessionId: string;
@@ -410,12 +484,11 @@ export interface SendSessionCommandInput {
     /** 结构化交互 UI 精确回传值（如 `select` 选中项或 `input`/`editor` 输入文本）。 */
     selectedValue?: string;
   };
+  /** 统一用户输入投递意图（BUG 0106：替代前端双轨分流）。 */
+  deliverTurn?: DeliverTurnInput;
   /** 清空执行引擎远端待投递排队（`steering` / `followUp`）。 */
   clearQueue?: Record<string, never>;
-  manageDelivery?:
-    | { acknowledgeDeliveryId: string; withdrawDeliveryId?: never; resumeQueue?: never }
-    | { withdrawDeliveryId: string; acknowledgeDeliveryId?: never; resumeQueue?: never }
-    | { resumeQueue: true; acknowledgeDeliveryId?: never; withdrawDeliveryId?: never };
+  manageDelivery?: ManageDeliveryInput;
   /** 执行内置或 Harness 注册的斜杠命令。 */
   slashCommand?: {
     /** 斜杠命令名称（不含前导 `/` 或遵循服务端约定）。 */
@@ -882,9 +955,11 @@ export function normalizeDeliveryQueue(raw: unknown): QueueUpdatedEvent__Output 
     deliveryState: String(q.deliveryState ?? q.delivery_state ?? ''),
     reason: String(q.reason ?? ''),
     followUpIds: strings(q.followUpIds ?? q.follow_up_ids),
+    queueRevision: String(q.queueRevision ?? q.queue_revision ?? '0'),
   };
 }
 
+/** 归一化单条审批副作用执行状态记录（BUG 0107）。 */
 /** 归一化 `SendSessionCommandResponse`（确保 `clearedSteering` 与 `clearedFollowUp` 始终为字符串数组）。 */
 export function normalizeSendSessionCommandResponse(
   raw: Partial<SendSessionCommandResponse> | Partial<SendSessionCommandResponse__Output> | Record<string, unknown> | null | undefined,
@@ -900,6 +975,32 @@ export function normalizeSendSessionCommandResponse(
     resolvedByClientId: String(rec.resolvedByClientId ?? rec.resolved_by_client_id ?? ''),
     clearedSteering: Array.isArray(rawSteer) ? rawSteer.filter((v): v is string => typeof v === 'string') : [],
     clearedFollowUp: Array.isArray(rawFollow) ? rawFollow.filter((v): v is string => typeof v === 'string') : [],
+    operationId: String(rec.operationId ?? rec.operation_id ?? ''),
+    deliveryId: String(rec.deliveryId ?? rec.delivery_id ?? ''),
+    disposition: (rec.disposition ?? 'DELIVERY_DISPOSITION_UNSPECIFIED') as DeliveryDisposition__Output,
+    operationState: (rec.operationState ?? rec.operation_state ?? 'COMMAND_OPERATION_STATE_UNSPECIFIED') as CommandOperationState__Output,
+    stateRevision: String(rec.stateRevision ?? rec.state_revision ?? '0'),
+    clientCmdId: String(rec.clientCmdId ?? rec.client_cmd_id ?? ''),
+  };
+}
+
+/** 归一化 `GetSessionCommandResultResponse`（BUG 0106 / BUG 0107）。 */
+export function normalizeGetSessionCommandResultResponse(
+  raw: Partial<GetSessionCommandResultResponse> | Partial<GetSessionCommandResultResponse__Output> | Record<string, unknown> | null | undefined,
+): GetSessionCommandResultResponse__Output {
+  const rec = (raw ?? {}) as Record<string, unknown>;
+  return {
+    found: rec.found === true,
+    status: (rec.status ?? 'COMMAND_ACK_STATUS_UNSPECIFIED') as GetSessionCommandResultResponse__Output['status'],
+    seq: String(rec.seq ?? '0'),
+    turnId: String(rec.turnId ?? rec.turn_id ?? ''),
+    message: String(rec.message ?? ''),
+    operationId: String(rec.operationId ?? rec.operation_id ?? ''),
+    deliveryId: String(rec.deliveryId ?? rec.delivery_id ?? ''),
+    disposition: (rec.disposition ?? 'DELIVERY_DISPOSITION_UNSPECIFIED') as DeliveryDisposition__Output,
+    operationState: (rec.operationState ?? rec.operation_state ?? 'COMMAND_OPERATION_STATE_UNSPECIFIED') as CommandOperationState__Output,
+    stateRevision: String(rec.stateRevision ?? rec.state_revision ?? '0'),
+    clientCmdId: String(rec.clientCmdId ?? rec.client_cmd_id ?? ''),
   };
 }
 

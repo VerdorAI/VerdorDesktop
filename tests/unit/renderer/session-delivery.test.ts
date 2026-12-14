@@ -96,7 +96,13 @@ it('目标轮受理仅为 queued，并发提交和本机队列不双发', async 
   const { hook, send, enqueue } = composer(true, true);
   expect(await Promise.all([hook.handleSubmit(), hook.handleSubmit()])).toEqual(['queued', 'skipped']);
   expect(send).toHaveBeenCalledExactlyOnceWith({
-    clientCmdId: expect.any(String), sessionId: 's', steer: { expectedTurnId: 'target', text: '原文' },
+    clientCmdId: expect.any(String),
+    sessionId: 's',
+    deliverTurn: {
+      content: { prompt: '原文', mentions: [] },
+      intent: 'DELIVERY_INTENT_INSERT',
+      expectedTurnId: 'target',
+    },
   });
   expect(enqueue).not.toHaveBeenCalled();
 });
@@ -123,9 +129,12 @@ it('引用随同轮纠偏完整透传 mentions，不再静默降级或拦截', a
     expect.objectContaining({
       sessionId: 's',
       clientCmdId: expect.any(String),
-      steer: expect.objectContaining({
+      deliverTurn: expect.objectContaining({
+        intent: 'DELIVERY_INTENT_INSERT',
         expectedTurnId: 'target',
-        mentions: ['src/main.ts'],
+        content: expect.objectContaining({
+          mentions: ['src/main.ts'],
+        }),
       }),
     }),
   );

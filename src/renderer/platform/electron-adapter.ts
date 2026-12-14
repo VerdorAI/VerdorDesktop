@@ -80,6 +80,8 @@ import {
   GenerateContinuationSummaryInput,
   GetContinuationInput,
   GetContinuationResponse__Output,
+  GetSessionCommandResultInput,
+  GetSessionCommandResultResponse__Output,
   GetTurnCheckpointDiffInput,
   GetTurnCheckpointDiffResponse__Output,
   ListTurnCheckpointsInput,
@@ -551,6 +553,16 @@ export class ElectronIpcAdapter implements VerdorClient {
   /** 向指定会话发送对话、插话、审批决策或斜杠命令。 */
   sendSessionCommand(req: SendSessionCommandInput): Promise<SendSessionCommandResponse__Output> {
     return this.bridge.sendSessionCommand(req);
+  }
+
+  /** 按 clientCmdId 查询权威命令受理与执行状态（BUG 0106）。 */
+  getSessionCommandResult(
+    req: GetSessionCommandResultInput,
+  ): Promise<GetSessionCommandResultResponse__Output> {
+    if (typeof this.bridge.getSessionCommandResult === 'function') {
+      return this.bridge.getSessionCommandResult(req);
+    }
+    return Promise.reject(new Error('UNIMPLEMENTED: SessionService.GetSessionCommandResult'));
   }
 
   /** 更新指定会话的标题、多选关联项目、标签、置顶态或已读位点。 */

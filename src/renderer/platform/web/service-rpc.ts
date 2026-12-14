@@ -29,6 +29,7 @@ import {
   normalizeExternalSubagentSnapshots,
   normalizeFetchProviderModelsResponse,
   normalizeGetContinuationResponse,
+  normalizeGetSessionCommandResultResponse,
   normalizeHarnessCapabilities,
   normalizeHarnessConfigSummary,
   normalizeHarnessInfo,
@@ -109,6 +110,8 @@ import {
   type GetGitStatusResponse__Output,
   type GetIdentityResponse__Output,
   type GetProviderUsageDetailInput,
+  type GetSessionCommandResultInput,
+  type GetSessionCommandResultResponse__Output,
   type GetSessionSnapshotResponse__Output,
   type GetTurnCheckpointDiffInput,
   type GetTurnCheckpointDiffResponse__Output,
@@ -728,6 +731,26 @@ export async function sendSessionCommandViaConnect(
         }))
       : undefined;
 
+  if (req.deliverTurn) {
+    payload.deliverTurn = {
+      ...req.deliverTurn,
+      content: {
+        ...req.deliverTurn.content,
+        ...(req.deliverTurn.content.attachments && req.deliverTurn.content.attachments.length > 0
+          ? { attachments: encodeAttachments(req.deliverTurn.content.attachments) }
+          : {}),
+      },
+    };
+  }
+  if (req.manageDelivery) {
+    const md = req.manageDelivery as Record<string, unknown>;
+    payload.manageDelivery = {
+      ...md,
+      ...(md.expectedQueueRevision !== undefined
+        ? { expectedQueueRevision: String(md.expectedQueueRevision) }
+        : {}),
+    };
+  }
   if (req.submitTurn?.attachments && req.submitTurn.attachments.length > 0) {
     payload.submitTurn = {
       ...req.submitTurn,
@@ -770,6 +793,26 @@ export async function sendSessionCommandViaConnect(
     payload,
   );
   return normalizeSendSessionCommandResponse(res);
+}
+
+/** 按 clientCmdId 查询权威命令受理与执行状态（BUG 0106）。 @internal */
+export async function getSessionCommandResultViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req: GetSessionCommandResultInput,
+): Promise<GetSessionCommandResultResponse__Output> {
+  const res = await invokeConnectUnary<
+    GetSessionCommandResultInput,
+    Partial<GetSessionCommandResultResponse__Output>
+  >(
+    endpoint,
+    'verdor.core.v1.SessionService',
+    'GetSessionCommandResult',
+    {
+      sessionId: req.sessionId,
+      clientCmdId: req.clientCmdId,
+    },
+  );
+  return normalizeGetSessionCommandResultResponse(res);
 }
 
 /** 更新远端会话元数据（标题、多选关联项目、标签、置顶态与已读位点）。 @internal */

@@ -52,6 +52,8 @@ import type {
   GenerateContinuationSummaryInput,
   GetContinuationInput,
   GetContinuationResponse__Output,
+  GetSessionCommandResultInput,
+  GetSessionCommandResultResponse__Output,
   GetProviderUsageDetailInput,
   GetUsageOverviewInput,
   ProviderUsageDetailDto,
@@ -880,6 +882,13 @@ export class WebConnectAdapter implements VerdorClient {
     req: CancelContinuationInput,
   ): Promise<CancelContinuationResponse__Output> {
     return serviceRpc.cancelContinuationViaConnect(this.getEndpointConfig(), req);
+  }
+
+  /** 按 clientCmdId 查询权威命令受理与执行状态（BUG 0106）。 */
+  getSessionCommandResult(
+    req: GetSessionCommandResultInput,
+  ): Promise<GetSessionCommandResultResponse__Output> {
+    return serviceRpc.getSessionCommandResultViaConnect(this.getEndpointConfig(), req);
   }
 
   /** 在远端工作区创建交互式 PTY 终端后台任务。 */

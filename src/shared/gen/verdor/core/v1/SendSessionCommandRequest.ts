@@ -12,6 +12,7 @@ import type { CancelSubagentCommand as _verdor_core_v1_CancelSubagentCommand, Ca
 import type { ManageDeliveryCommand as _verdor_core_v1_ManageDeliveryCommand, ManageDeliveryCommand__Output as _verdor_core_v1_ManageDeliveryCommand__Output } from '../../../verdor/core/v1/ManageDeliveryCommand';
 import type { TakeoverSessionCommand as _verdor_core_v1_TakeoverSessionCommand, TakeoverSessionCommand__Output as _verdor_core_v1_TakeoverSessionCommand__Output } from '../../../verdor/core/v1/TakeoverSessionCommand';
 import type { ReleaseSessionControlCommand as _verdor_core_v1_ReleaseSessionControlCommand, ReleaseSessionControlCommand__Output as _verdor_core_v1_ReleaseSessionControlCommand__Output } from '../../../verdor/core/v1/ReleaseSessionControlCommand';
+import type { DeliverTurnCommand as _verdor_core_v1_DeliverTurnCommand, DeliverTurnCommand__Output as _verdor_core_v1_DeliverTurnCommand__Output } from '../../../verdor/core/v1/DeliverTurnCommand';
 import type { Long } from '@grpc/proto-loader';
 
 export interface SendSessionCommandRequest {
@@ -30,7 +31,8 @@ export interface SendSessionCommandRequest {
   'manageDelivery'?: (_verdor_core_v1_ManageDeliveryCommand | null);
   'takeoverSession'?: (_verdor_core_v1_TakeoverSessionCommand | null);
   'releaseSessionControl'?: (_verdor_core_v1_ReleaseSessionControlCommand | null);
-  'command'?: "submitTurn"|"steer"|"followUp"|"interrupt"|"resolveApproval"|"slashCommand"|"setConfigOption"|"clearQueue"|"cancelSubagent"|"manageDelivery"|"takeoverSession"|"releaseSessionControl";
+  'deliverTurn'?: (_verdor_core_v1_DeliverTurnCommand | null);
+  'command'?: "submitTurn"|"steer"|"followUp"|"interrupt"|"resolveApproval"|"slashCommand"|"setConfigOption"|"clearQueue"|"cancelSubagent"|"manageDelivery"|"takeoverSession"|"releaseSessionControl"|"deliverTurn";
 }
 
 export interface SendSessionCommandRequest__Output {
@@ -49,5 +51,6 @@ export interface SendSessionCommandRequest__Output {
   'manageDelivery'?: (_verdor_core_v1_ManageDeliveryCommand__Output | null);
   'takeoverSession'?: (_verdor_core_v1_TakeoverSessionCommand__Output | null);
   'releaseSessionControl'?: (_verdor_core_v1_ReleaseSessionControlCommand__Output | null);
-  'command'?: "submitTurn"|"steer"|"followUp"|"interrupt"|"resolveApproval"|"slashCommand"|"setConfigOption"|"clearQueue"|"cancelSubagent"|"manageDelivery"|"takeoverSession"|"releaseSessionControl";
+  'deliverTurn'?: (_verdor_core_v1_DeliverTurnCommand__Output | null);
+  'command'?: "submitTurn"|"steer"|"followUp"|"interrupt"|"resolveApproval"|"slashCommand"|"setConfigOption"|"clearQueue"|"cancelSubagent"|"manageDelivery"|"takeoverSession"|"releaseSessionControl"|"deliverTurn";
 }

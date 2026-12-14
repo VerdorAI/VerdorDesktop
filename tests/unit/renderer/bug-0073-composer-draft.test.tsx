@@ -78,9 +78,17 @@ describe('0073 / 0084 · 窗口内未发送草稿隔离与欢迎态整体保留'
     updateDraft(a, { markup: 'hello', files: [image(1)] });
     updateDraft(welcome, { files: [image(2)] });
     expect(await composer(a, 'a').submit()).toBe('sent');
-    expect(send.mock.calls[0][0]).toMatchObject({ sessionId: 'a', submitTurn: {
-      prompt: 'hello', attachments: [{ name: '1.png', data: Uint8Array.of(1) }],
-    } });
+    expect(send.mock.calls[0][0]).toMatchObject({
+      sessionId: 'a',
+      clientCmdId: expect.any(String),
+      deliverTurn: {
+        intent: 'DELIVERY_INTENT_AUTO',
+        content: {
+          prompt: 'hello',
+          attachments: [{ name: '1.png', data: Uint8Array.of(1) }],
+        },
+      },
+    });
     expect(readDraft(a)).toEqual({ markup: '', files: [] });
     const next = composer(welcome, null);
     expect(await next.submit()).toBe('sent');

@@ -47,6 +47,8 @@ import type {
   GetPluginViewInput,
   GetPluginViewResult,
   GetProviderUsageDetailInput,
+  GetSessionCommandResultInput,
+  GetSessionCommandResultResponse__Output,
   GetSessionSnapshotResponse__Output,
   GetTurnCheckpointDiffInput,
   GetTurnCheckpointDiffResponse__Output,
@@ -660,6 +662,14 @@ export class VerdorRpcFacade extends EventEmitter {
     nodeId?: string,
   ): Promise<SendSessionCommandResponse__Output> {
     return this.sessionService.sendSessionCommand(req, nodeId);
+  }
+
+  /** 查询指定 clientCmdId 的权威命令结果，详见 {@link SessionRpcService.getSessionCommandResult}。 */
+  public getSessionCommandResult(
+    req: GetSessionCommandResultInput,
+    nodeId?: string,
+  ): Promise<GetSessionCommandResultResponse__Output> {
+    return this.sessionService.getSessionCommandResult(req, nodeId);
   }
 
   /** 更新会话元数据，详见 {@link SessionRpcService.updateSessionMetadata}。 */

@@ -527,6 +527,7 @@ describe('Pi 1.7.0 full adaptation (Wave 2A)', () => {
       deliveryState: '',
       reason: '',
       followUpIds: [],
+      queueRevision: '0',
     };
     view = applySessionFrame(
       view,

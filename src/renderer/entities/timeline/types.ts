@@ -936,6 +936,7 @@ export interface SessionViewState {
     readonly followUpIds?: readonly string[];
     readonly steering: readonly string[];
     readonly followUp: readonly string[];
+    readonly queueRevision?: string;
   };
   /** 当前活跃回合最近一次收到实时事件或心跳帧的客户端接收时间（Unix 毫秒，用于 >30s 无帧停滞检测）。 */
   readonly lastFrameReceivedUnixMs?: number;

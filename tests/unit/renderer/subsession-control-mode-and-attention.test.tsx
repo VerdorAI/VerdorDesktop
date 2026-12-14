@@ -234,6 +234,12 @@ function makeCommandAck(seq = '11', turnId = 'turn-1'): SendSessionCommandRespon
     resolvedByClientId: '',
     clearedSteering: [],
     clearedFollowUp: [],
+    operationId: '',
+    deliveryId: '',
+    disposition: 'DELIVERY_DISPOSITION_UNSPECIFIED',
+    operationState: 'COMMAND_OPERATION_STATE_UNSPECIFIED',
+    stateRevision: '0',
+    clientCmdId: '',
   };
 }
 

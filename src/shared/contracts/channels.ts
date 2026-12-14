@@ -91,6 +91,8 @@ export const IPC_INVOKE = {
   sessionUnwatch: 'verdor:session:unwatch',
   /** SessionService：向运行中或空闲会话发送指令（提问、插话、中断、审批等）。 */
   sessionSendCommand: 'verdor:session:send-command',
+  /** SessionService：按 clientCmdId 查询权威命令受理与执行状态（BUG 0106）。 */
+  sessionGetCommandResult: 'verdor:session:get-command-result',
   /** SessionService：更新会话元数据（标题、多选关联项目、标签、置顶与已读位点）。 */
   sessionUpdateMetadata: 'verdor:session:update-metadata',
   /** SessionService：列举全局可复用的会话标签定义。 */

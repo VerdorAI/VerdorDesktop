@@ -42,6 +42,7 @@ export interface ProtoGrpcType {
         ClearSessionRecapRequest: MessageTypeDefinition
         ClearSessionRecapResponse: MessageTypeDefinition
         CommandAckStatus: EnumTypeDefinition
+        CommandOperationState: EnumTypeDefinition
         CommitContinuationRequest: MessageTypeDefinition
         CommitContinuationResponse: MessageTypeDefinition
         CompactionUpdatedEvent: MessageTypeDefinition
@@ -76,6 +77,9 @@ export interface ProtoGrpcType {
         DeleteTagDefinitionResponse: MessageTypeDefinition
         DeleteWorkspacePresetRequest: MessageTypeDefinition
         DeleteWorkspacePresetResponse: MessageTypeDefinition
+        DeliverTurnCommand: MessageTypeDefinition
+        DeliveryDisposition: EnumTypeDefinition
+        DeliveryIntent: EnumTypeDefinition
         DeliveryIssue: MessageTypeDefinition
         DetachProjectMountRequest: MessageTypeDefinition
         DetachProjectMountResponse: MessageTypeDefinition
@@ -92,6 +96,8 @@ export interface ProtoGrpcType {
         GetProjectResponse: MessageTypeDefinition
         GetSessionArchiveSnapshotRequest: MessageTypeDefinition
         GetSessionArchiveSnapshotResponse: MessageTypeDefinition
+        GetSessionCommandResultRequest: MessageTypeDefinition
+        GetSessionCommandResultResponse: MessageTypeDefinition
         GetSessionSnapshotRequest: MessageTypeDefinition
         GetSessionSnapshotResponse: MessageTypeDefinition
         GetTurnCheckpointDiffRequest: MessageTypeDefinition

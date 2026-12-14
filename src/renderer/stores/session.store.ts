@@ -965,8 +965,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
       return resp;
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err ?? '');
-      // 兼容尚未升级控制权命令的旧版 Daemon：遇到 Unimplemented / unknown command 时优雅回退本地解锁。
-      if (/unimplemented|command payload is required|unknown/i.test(msg)) {
+      if (/UNIMPLEMENTED|unknown|command payload is required/i.test(msg)) {
         applyLocalMode('SESSION_CONTROL_MODE_USER_TAKEN_OVER');
         return null;
       }
@@ -1017,7 +1016,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
       return resp;
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err ?? '');
-      if (/unimplemented|command payload is required|unknown/i.test(msg)) {
+      if (/UNIMPLEMENTED|unknown|command payload is required/i.test(msg)) {
         applyLocalMode('SESSION_CONTROL_MODE_AI_MANAGED');
         return null;
       }
@@ -1292,6 +1291,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
       committedTurns: empty.committedTurns,
       activeTurn: empty.activeTurn,
       loadingOlderMessages: false,
+      sendingCommand: false,
       streamGapNotice: null,
     }));
   },
@@ -1396,6 +1396,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
         activeTurn: empty.activeTurn,
         loadingSnapshot: false,
         loadingOlderMessages: false,
+        sendingCommand: false,
         streamGapNotice: null,
       });
       resetWorkspaceIfOwnedByDeletedSession(deletedSummary);
@@ -1417,27 +1418,32 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
   sendCommand: async (req) => {
     // 先于 RPC 登记原文：queueUpdated 可能先于 ACK 到达，不能被迟到的 ACK 覆盖。
     const command = req.steer ?? req.followUp;
+    const deliverText = req.deliverTurn?.content?.prompt;
     const id = req.clientCmdId;
-    if (id && command?.expectedTurnId && get().activeSessionId === req.sessionId) {
-      const view = get().view;
-      const deliveryDrafts = new Map(view.deliveryDrafts);
-      deliveryDrafts.set(id, { text: command.text });
-      set({ view: { ...view, deliveryDrafts } });
+    if (id && get().activeSessionId === req.sessionId) {
+      const draftText = command?.expectedTurnId ? command.text : deliverText;
+      if (draftText !== undefined) {
+        const view = get().view;
+        const deliveryDrafts = new Map(view.deliveryDrafts);
+        deliveryDrafts.set(id, { text: draftText });
+        set({ view: { ...view, deliveryDrafts } });
+      }
     }
-    const { sessionId, submitTurn } = req;
+    const { sessionId, submitTurn, deliverTurn } = req;
     const state = get();
     const isEmpty =
       state.activeSessionId === sessionId && !state.activeTurn && !state.committedTurns.length;
-    const pending = submitTurn && (isEmpty || state.firstMessageBySession[sessionId])
+    const contentSource = submitTurn ?? deliverTurn?.content;
+    const pending = contentSource && (isEmpty || state.firstMessageBySession[sessionId])
       ? {
-          text: submitTurn.prompt || submitTurn.attachments?.map((file) => file.name).join('\n') || '',
+          text: contentSource.prompt || contentSource.attachments?.map((file) => file.name).join('\n') || '',
           failed: false,
         }
       : null;
-    set({
+    set((prev) => ({
       sendingCommand: true,
-      ...(pending && { firstMessageBySession: { ...state.firstMessageBySession, [sessionId]: pending } }),
-    });
+      ...(pending && { firstMessageBySession: { ...prev.firstMessageBySession, [sessionId]: pending } }),
+    }));
     const resolvedExpectedSegmentId =
       req.expectedSegmentId !== undefined
         ? req.expectedSegmentId
@@ -1473,7 +1479,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
   resolveApproval: async (approvalId, decision, options) => {
     const sessionId = get().activeSessionId;
     if (!sessionId) return null;
-    return get().sendCommand({
+    const response = await get().sendCommand({
       sessionId,
       resolveApproval: {
         approvalId,
@@ -1483,26 +1489,29 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
         ...(options?.selectedValue !== undefined ? { selectedValue: options.selectedValue } : {}),
       },
     });
+    return response;
   },
 
   resolveDelivery: async (sessionId, id, action) => {
-    const { activeSessionId, view } = get();
-    const queue = view.remoteQueue;
-    const pending = queue.steeringIds?.some((key, i) => key === id && i < queue.steering.length) ||
-      queue.followUpIds?.some((key, i) => key === id && i < queue.followUp.length);
-    const issue = queue.issues?.some((item) => item.deliveryId === id);
-    if (!sessionId || activeSessionId !== sessionId || !id.trim() || !queue.issuesComplete ||
-        !(action === 'acknowledge' ? issue : pending)) {
-      throw new Error('消息状态已变化，请重新核对');
+    // BUG 0106: 不再在前端依据可能陈旧的本地 remoteQueue 预校验拒绝，
+    // 直接将带 deliveryId 的指令交给 Daemon 权威裁决并同步队列事件。
+    if (!sessionId || !id.trim()) {
+      throw new Error('缺少会话或消息标识');
     }
     // 独立命令不可回退为清空全部；队列只由服务端事件更新。
     const expectedSegmentId = resolveExpectedSegmentId(sessionId, get());
     const res = await getVerdorClient().sendSessionCommand({
-      sessionId, clientCmdId: crypto.randomUUID(),
+      sessionId,
+      clientCmdId: crypto.randomUUID(),
       ...(expectedSegmentId !== undefined ? { expectedSegmentId } : {}),
       manageDelivery: action === 'acknowledge' ? { acknowledgeDeliveryId: id } : { withdrawDeliveryId: id },
     });
-    if (res.status !== 'COMMAND_ACK_STATUS_ACCEPTED') throw new Error(res.message || '请重新核对消息状态');
+    if (
+      res.status !== 'COMMAND_ACK_STATUS_ACCEPTED' &&
+      res.status !== 'COMMAND_ACK_STATUS_DUPLICATE'
+    ) {
+      throw new Error(res.message || '请重新核对消息状态');
+    }
     if (action === 'acknowledge') return '';
     const texts = [...res.clearedSteering, ...res.clearedFollowUp];
     if (texts.length !== 1 || !texts[0]) throw new Error('未取回消息，请核对发送状态');
@@ -1524,6 +1533,73 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
       res.status !== 'COMMAND_ACK_STATUS_DUPLICATE'
     ) {
       throw new Error(res.message || '恢复队列失败，请检查是否有待处理的审批或问答');
+    }
+  },
+
+  pauseRemoteQueue: async (targetSessionId) => {
+    const sessionId = targetSessionId ?? get().activeSessionId;
+    if (!sessionId) return;
+    const expectedSegmentId = resolveExpectedSegmentId(sessionId, get());
+    const res = await getVerdorClient().sendSessionCommand({
+      sessionId,
+      clientCmdId: crypto.randomUUID(),
+      ...(expectedSegmentId !== undefined ? { expectedSegmentId } : {}),
+      manageDelivery: { pauseQueue: true },
+    });
+    if (
+      res.status !== 'COMMAND_ACK_STATUS_ACCEPTED' &&
+      res.status !== 'COMMAND_ACK_STATUS_DUPLICATE'
+    ) {
+      throw new Error(res.message || '暂停队列失败');
+    }
+  },
+
+  promoteRemoteDelivery: async (sessionId, id) => {
+    if (!sessionId || !id.trim()) {
+      throw new Error('缺少会话或消息标识');
+    }
+    const expectedSegmentId = resolveExpectedSegmentId(sessionId, get());
+    const res = await getVerdorClient().sendSessionCommand({
+      sessionId,
+      clientCmdId: crypto.randomUUID(),
+      ...(expectedSegmentId !== undefined ? { expectedSegmentId } : {}),
+      manageDelivery: { promoteDeliveryId: id },
+    });
+    if (
+      res.status !== 'COMMAND_ACK_STATUS_ACCEPTED' &&
+      res.status !== 'COMMAND_ACK_STATUS_DUPLICATE'
+    ) {
+      throw new Error(res.message || '置顶消息失败');
+    }
+  },
+
+  dispatchRemoteDeliveryNow: async (sessionId, id) => {
+    if (!sessionId || !id.trim()) {
+      throw new Error('缺少会话或消息标识');
+    }
+    const expectedSegmentId = resolveExpectedSegmentId(sessionId, get());
+    const res = await getVerdorClient().sendSessionCommand({
+      sessionId,
+      clientCmdId: crypto.randomUUID(),
+      ...(expectedSegmentId !== undefined ? { expectedSegmentId } : {}),
+      manageDelivery: { dispatchNowDeliveryId: id },
+    });
+    if (
+      res.status !== 'COMMAND_ACK_STATUS_ACCEPTED' &&
+      res.status !== 'COMMAND_ACK_STATUS_DUPLICATE'
+    ) {
+      throw new Error(res.message || '立即发送失败');
+    }
+  },
+
+  getCommandResult: async (sessionId, clientCmdId) => {
+    if (!sessionId || !clientCmdId.trim()) return null;
+    const client = getVerdorClient();
+    if (typeof client.getSessionCommandResult !== 'function') return null;
+    try {
+      return await client.getSessionCommandResult({ sessionId, clientCmdId });
+    } catch {
+      return null;
     }
   },
 
@@ -2370,7 +2446,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
       loadingSnapshot: false,
       loadingOlderMessages: false,
       sendingCommand: false,
-      streamGapNotice: null,
+          streamGapNotice: null,
       pendingApprovalBySession: {},
       pendingApprovalIdsBySession: {},
       subSessionsByParentId: {},

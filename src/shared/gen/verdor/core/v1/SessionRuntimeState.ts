@@ -1,0 +1,35 @@
+// Original file: proto/verdor/core/v1/session.proto
+
+import type { TurnStatus as _verdor_core_v1_TurnStatus, TurnStatus__Output as _verdor_core_v1_TurnStatus__Output } from '../../../verdor/core/v1/TurnStatus';
+import type { HarnessRuntimeState as _verdor_core_v1_HarnessRuntimeState, HarnessRuntimeState__Output as _verdor_core_v1_HarnessRuntimeState__Output } from '../../../verdor/core/v1/HarnessRuntimeState';
+import type { QueueUpdatedEvent as _verdor_core_v1_QueueUpdatedEvent, QueueUpdatedEvent__Output as _verdor_core_v1_QueueUpdatedEvent__Output } from '../../../verdor/core/v1/QueueUpdatedEvent';
+import type { ApprovalExecution as _verdor_core_v1_ApprovalExecution, ApprovalExecution__Output as _verdor_core_v1_ApprovalExecution__Output } from '../../../verdor/core/v1/ApprovalExecution';
+import type { Long } from '@grpc/proto-loader';
+
+export interface SessionRuntimeState {
+  'revision'?: (number | string | Long);
+  'activeTurnId'?: (string);
+  'turnStatus'?: (_verdor_core_v1_TurnStatus);
+  'waitingForDecision'?: (boolean);
+  'waitingDecisionTurnId'?: (string);
+  'harnessState'?: (_verdor_core_v1_HarnessRuntimeState);
+  'modeSwitchPending'?: (boolean);
+  'workspaceSyncPending'?: (boolean);
+  'interruptPending'?: (boolean);
+  'queue'?: (_verdor_core_v1_QueueUpdatedEvent | null);
+  'approvalExecutions'?: (_verdor_core_v1_ApprovalExecution)[];
+}
+
+export interface SessionRuntimeState__Output {
+  'revision': (string);
+  'activeTurnId': (string);
+  'turnStatus': (_verdor_core_v1_TurnStatus__Output);
+  'waitingForDecision': (boolean);
+  'waitingDecisionTurnId': (string);
+  'harnessState': (_verdor_core_v1_HarnessRuntimeState__Output);
+  'modeSwitchPending': (boolean);
+  'workspaceSyncPending': (boolean);
+  'interruptPending': (boolean);
+  'queue': (_verdor_core_v1_QueueUpdatedEvent__Output | null);
+  'approvalExecutions': (_verdor_core_v1_ApprovalExecution__Output)[];
+}

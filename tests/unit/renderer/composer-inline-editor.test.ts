@@ -1232,9 +1232,13 @@ describe('Composer V2 (design/0019 · Wave 1C)', () => {
       expect(outcomeNoOverride).toBe('sent');
       expect(sendCommandMock).toHaveBeenLastCalledWith({
         sessionId: 'sess-bamboo-1',
-        submitTurn: {
-          prompt: '继续分析',
-          mentions: [],
+        clientCmdId: expect.any(String),
+        deliverTurn: {
+          intent: 'DELIVERY_INTENT_AUTO',
+          content: {
+            prompt: '继续分析',
+            mentions: [],
+          },
         },
       });
 
@@ -1252,11 +1256,15 @@ describe('Composer V2 (design/0019 · Wave 1C)', () => {
       expect(outcomeWithOverride).toBe('sent');
       expect(sendCommandMock).toHaveBeenLastCalledWith({
         sessionId: 'sess-bamboo-1',
-        submitTurn: {
-          prompt: '切换模型再分析',
-          mentions: [],
-          modelProvider: 'openai',
-          modelId: 'gpt-5-1',
+        clientCmdId: expect.any(String),
+        deliverTurn: {
+          intent: 'DELIVERY_INTENT_AUTO',
+          content: {
+            prompt: '切换模型再分析',
+            mentions: [],
+            modelProvider: 'openai',
+            modelId: 'gpt-5-1',
+          },
         },
       });
 
@@ -1278,7 +1286,9 @@ describe('Composer V2 (design/0019 · Wave 1C)', () => {
       confirm({ modelProvider: 'foo', modelId: 'foo/bar' });
       expect(await pending).toBe('sent');
       expect(sendCommandMock).toHaveBeenCalledWith(expect.objectContaining({
-        submitTurn: expect.objectContaining({ modelProvider: 'foo', modelId: 'foo/bar' }),
+        deliverTurn: expect.objectContaining({
+          content: expect.objectContaining({ modelProvider: 'foo', modelId: 'foo/bar' }),
+        }),
       }));
       setDraftWithSync.mockClear();
       sendCommandMock.mockClear();

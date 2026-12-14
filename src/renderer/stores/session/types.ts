@@ -7,6 +7,7 @@ import type {
   CreateSessionInput,
   ForkSessionInput,
   ForkSessionResponse__Output,
+  GetSessionCommandResultResponse__Output,
   NoticeFrame__Output,
   RedoSessionInput,
   RedoSessionResponse__Output,
@@ -156,8 +157,9 @@ export interface SessionStoreState {
   loadingSnapshot: boolean;
   /** 是否正在向上分页懒加载更早期的历史消息。 */
   loadingOlderMessages: boolean;
-  /** 是否正在发送会话控制或对话输入指令。 */
+  /** 当前激活会话是否正在发送会话控制或对话输入指令（按 `activeSessionId` 从 `inFlightCommandsBySession` 派生）。 */
   sendingCommand: boolean;
+  /** 按会话 ID 隔离的在途指令计数表（BUG 0110：消除跨会话互锁与同会话并发提前解锁）。 */
   /** 仅保存首条正文，不把本地消息写入服务端回合或快照。 */
   firstMessageBySession: Record<string, { text: string; failed: boolean }>;
   /** 断流或重连快照同步通知横幅状态；无提示或已关闭时为 `null`。 */
@@ -302,10 +304,21 @@ export interface SessionStoreState {
     decision: ApprovalDecisionKind,
     options?: { updatedInputJson?: string; reason?: string; selectedValue?: string },
   ) => Promise<SendSessionCommandResponse__Output | null>;
-  /** 单项操作必须由当前会话的完整投影授权，不能降级为清空队列。 */
+  /** 单项消息管理动作（撤回 / 确认已知晓），权威校验由 Daemon 裁决。 */
   resolveDelivery: (sessionId: string, id: string, action: 'acknowledge' | 'withdraw') => Promise<string>;
   /** 恢复已暂停的远端服务端待发队列（BUG 0096）。 */
   resumeRemoteQueue: (sessionId?: string) => Promise<void>;
+  /** 暂停远端服务端待发队列（BUG 0106）。 */
+  pauseRemoteQueue: (sessionId?: string) => Promise<void>;
+  /** 将指定远端待发消息置顶至队首（BUG 0106）。 */
+  promoteRemoteDelivery: (sessionId: string, id: string) => Promise<void>;
+  /** 由 Daemon 权威编排立即派发指定远端待发消息（必要时由 Daemon 自动中断当前轮次，BUG 0106）。 */
+  dispatchRemoteDeliveryNow: (sessionId: string, id: string) => Promise<void>;
+  /** 按 `clientCmdId` 查询指定幂等指令在 Daemon 侧的权威受理与执行结果（BUG 0106）。 */
+  getCommandResult: (
+    sessionId: string,
+    clientCmdId: string,
+  ) => Promise<GetSessionCommandResultResponse__Output | null>;
   /** 显式清空全部待发消息并返回被移除的文本。 */
   clearRemoteQueue: (
     sessionId?: string,

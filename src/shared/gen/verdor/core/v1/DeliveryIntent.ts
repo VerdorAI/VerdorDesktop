@@ -1,0 +1,26 @@
+// Original file: proto/verdor/core/v1/session.proto
+
+export const DeliveryIntent = {
+  DELIVERY_INTENT_UNSPECIFIED: 'DELIVERY_INTENT_UNSPECIFIED',
+  DELIVERY_INTENT_AUTO: 'DELIVERY_INTENT_AUTO',
+  DELIVERY_INTENT_ENQUEUE: 'DELIVERY_INTENT_ENQUEUE',
+  DELIVERY_INTENT_INSERT: 'DELIVERY_INTENT_INSERT',
+  DELIVERY_INTENT_SEND_NOW: 'DELIVERY_INTENT_SEND_NOW',
+  DELIVERY_INTENT_REPLY: 'DELIVERY_INTENT_REPLY',
+} as const;
+
+export type DeliveryIntent =
+  | 'DELIVERY_INTENT_UNSPECIFIED'
+  | 0
+  | 'DELIVERY_INTENT_AUTO'
+  | 1
+  | 'DELIVERY_INTENT_ENQUEUE'
+  | 2
+  | 'DELIVERY_INTENT_INSERT'
+  | 3
+  | 'DELIVERY_INTENT_SEND_NOW'
+  | 4
+  | 'DELIVERY_INTENT_REPLY'
+  | 5
+
+export type DeliveryIntent__Output = typeof DeliveryIntent[keyof typeof DeliveryIntent]

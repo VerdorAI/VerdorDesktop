@@ -21,6 +21,7 @@ import type {
   ForkSessionInput,
   GenerateContinuationSummaryInput,
   GetContinuationInput,
+  GetSessionCommandResultInput,
   GetTurnCheckpointDiffInput,
   ListSessionsInput,
   ListTurnCheckpointsInput,
@@ -61,6 +62,7 @@ export type SessionPreloadApi = Pick<
   | 'watchSession'
   | 'unwatchSession'
   | 'sendSessionCommand'
+  | 'getSessionCommandResult'
   | 'updateSessionMetadata'
   | 'listTagDefinitions'
   | 'upsertTagDefinition'
@@ -121,6 +123,8 @@ export const sessionApi: SessionPreloadApi = {
   unwatchSession: (sessionId: string) => ipcRenderer.invoke(IPC_INVOKE.sessionUnwatch, sessionId),
   sendSessionCommand: (req: SendSessionCommandInput) =>
     ipcRenderer.invoke(IPC_INVOKE.sessionSendCommand, req),
+  getSessionCommandResult: (req: GetSessionCommandResultInput) =>
+    ipcRenderer.invoke(IPC_INVOKE.sessionGetCommandResult, req),
   updateSessionMetadata: (req: UpdateSessionMetadataInput) =>
     ipcRenderer.invoke(IPC_INVOKE.sessionUpdateMetadata, req),
   listTagDefinitions: () => ipcRenderer.invoke(IPC_INVOKE.sessionListTagDefinitions),

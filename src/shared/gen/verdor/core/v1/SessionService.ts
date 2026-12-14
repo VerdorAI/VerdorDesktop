@@ -25,6 +25,8 @@ import type { GetContinuationRequest as _verdor_core_v1_GetContinuationRequest, 
 import type { GetContinuationResponse as _verdor_core_v1_GetContinuationResponse, GetContinuationResponse__Output as _verdor_core_v1_GetContinuationResponse__Output } from '../../../verdor/core/v1/GetContinuationResponse';
 import type { GetSessionArchiveSnapshotRequest as _verdor_core_v1_GetSessionArchiveSnapshotRequest, GetSessionArchiveSnapshotRequest__Output as _verdor_core_v1_GetSessionArchiveSnapshotRequest__Output } from '../../../verdor/core/v1/GetSessionArchiveSnapshotRequest';
 import type { GetSessionArchiveSnapshotResponse as _verdor_core_v1_GetSessionArchiveSnapshotResponse, GetSessionArchiveSnapshotResponse__Output as _verdor_core_v1_GetSessionArchiveSnapshotResponse__Output } from '../../../verdor/core/v1/GetSessionArchiveSnapshotResponse';
+import type { GetSessionCommandResultRequest as _verdor_core_v1_GetSessionCommandResultRequest, GetSessionCommandResultRequest__Output as _verdor_core_v1_GetSessionCommandResultRequest__Output } from '../../../verdor/core/v1/GetSessionCommandResultRequest';
+import type { GetSessionCommandResultResponse as _verdor_core_v1_GetSessionCommandResultResponse, GetSessionCommandResultResponse__Output as _verdor_core_v1_GetSessionCommandResultResponse__Output } from '../../../verdor/core/v1/GetSessionCommandResultResponse';
 import type { GetSessionSnapshotRequest as _verdor_core_v1_GetSessionSnapshotRequest, GetSessionSnapshotRequest__Output as _verdor_core_v1_GetSessionSnapshotRequest__Output } from '../../../verdor/core/v1/GetSessionSnapshotRequest';
 import type { GetSessionSnapshotResponse as _verdor_core_v1_GetSessionSnapshotResponse, GetSessionSnapshotResponse__Output as _verdor_core_v1_GetSessionSnapshotResponse__Output } from '../../../verdor/core/v1/GetSessionSnapshotResponse';
 import type { GetTurnCheckpointDiffRequest as _verdor_core_v1_GetTurnCheckpointDiffRequest, GetTurnCheckpointDiffRequest__Output as _verdor_core_v1_GetTurnCheckpointDiffRequest__Output } from '../../../verdor/core/v1/GetTurnCheckpointDiffRequest';
@@ -160,6 +162,15 @@ export interface SessionServiceClient extends grpc.Client {
   getSessionArchiveSnapshot(argument: _verdor_core_v1_GetSessionArchiveSnapshotRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_GetSessionArchiveSnapshotResponse__Output>): grpc.ClientUnaryCall;
   getSessionArchiveSnapshot(argument: _verdor_core_v1_GetSessionArchiveSnapshotRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_GetSessionArchiveSnapshotResponse__Output>): grpc.ClientUnaryCall;
   getSessionArchiveSnapshot(argument: _verdor_core_v1_GetSessionArchiveSnapshotRequest, callback: grpc.requestCallback<_verdor_core_v1_GetSessionArchiveSnapshotResponse__Output>): grpc.ClientUnaryCall;
+  
+  GetSessionCommandResult(argument: _verdor_core_v1_GetSessionCommandResultRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_GetSessionCommandResultResponse__Output>): grpc.ClientUnaryCall;
+  GetSessionCommandResult(argument: _verdor_core_v1_GetSessionCommandResultRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_GetSessionCommandResultResponse__Output>): grpc.ClientUnaryCall;
+  GetSessionCommandResult(argument: _verdor_core_v1_GetSessionCommandResultRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_GetSessionCommandResultResponse__Output>): grpc.ClientUnaryCall;
+  GetSessionCommandResult(argument: _verdor_core_v1_GetSessionCommandResultRequest, callback: grpc.requestCallback<_verdor_core_v1_GetSessionCommandResultResponse__Output>): grpc.ClientUnaryCall;
+  getSessionCommandResult(argument: _verdor_core_v1_GetSessionCommandResultRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_GetSessionCommandResultResponse__Output>): grpc.ClientUnaryCall;
+  getSessionCommandResult(argument: _verdor_core_v1_GetSessionCommandResultRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_GetSessionCommandResultResponse__Output>): grpc.ClientUnaryCall;
+  getSessionCommandResult(argument: _verdor_core_v1_GetSessionCommandResultRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_GetSessionCommandResultResponse__Output>): grpc.ClientUnaryCall;
+  getSessionCommandResult(argument: _verdor_core_v1_GetSessionCommandResultRequest, callback: grpc.requestCallback<_verdor_core_v1_GetSessionCommandResultResponse__Output>): grpc.ClientUnaryCall;
   
   GetSessionSnapshot(argument: _verdor_core_v1_GetSessionSnapshotRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_GetSessionSnapshotResponse__Output>): grpc.ClientUnaryCall;
   GetSessionSnapshot(argument: _verdor_core_v1_GetSessionSnapshotRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_GetSessionSnapshotResponse__Output>): grpc.ClientUnaryCall;
@@ -337,6 +348,8 @@ export interface SessionServiceHandlers extends grpc.UntypedServiceImplementatio
   
   GetSessionArchiveSnapshot: grpc.handleUnaryCall<_verdor_core_v1_GetSessionArchiveSnapshotRequest__Output, _verdor_core_v1_GetSessionArchiveSnapshotResponse>;
   
+  GetSessionCommandResult: grpc.handleUnaryCall<_verdor_core_v1_GetSessionCommandResultRequest__Output, _verdor_core_v1_GetSessionCommandResultResponse>;
+  
   GetSessionSnapshot: grpc.handleUnaryCall<_verdor_core_v1_GetSessionSnapshotRequest__Output, _verdor_core_v1_GetSessionSnapshotResponse>;
   
   GetTurnCheckpointDiff: grpc.handleUnaryCall<_verdor_core_v1_GetTurnCheckpointDiffRequest__Output, _verdor_core_v1_GetTurnCheckpointDiffResponse>;
@@ -386,6 +399,7 @@ export interface SessionServiceDefinition extends grpc.ServiceDefinition {
   GenerateContinuationSummary: MethodDefinition<_verdor_core_v1_GenerateContinuationSummaryRequest, _verdor_core_v1_ContinuationSummaryFrame, _verdor_core_v1_GenerateContinuationSummaryRequest__Output, _verdor_core_v1_ContinuationSummaryFrame__Output>
   GetContinuation: MethodDefinition<_verdor_core_v1_GetContinuationRequest, _verdor_core_v1_GetContinuationResponse, _verdor_core_v1_GetContinuationRequest__Output, _verdor_core_v1_GetContinuationResponse__Output>
   GetSessionArchiveSnapshot: MethodDefinition<_verdor_core_v1_GetSessionArchiveSnapshotRequest, _verdor_core_v1_GetSessionArchiveSnapshotResponse, _verdor_core_v1_GetSessionArchiveSnapshotRequest__Output, _verdor_core_v1_GetSessionArchiveSnapshotResponse__Output>
+  GetSessionCommandResult: MethodDefinition<_verdor_core_v1_GetSessionCommandResultRequest, _verdor_core_v1_GetSessionCommandResultResponse, _verdor_core_v1_GetSessionCommandResultRequest__Output, _verdor_core_v1_GetSessionCommandResultResponse__Output>
   GetSessionSnapshot: MethodDefinition<_verdor_core_v1_GetSessionSnapshotRequest, _verdor_core_v1_GetSessionSnapshotResponse, _verdor_core_v1_GetSessionSnapshotRequest__Output, _verdor_core_v1_GetSessionSnapshotResponse__Output>
   GetTurnCheckpointDiff: MethodDefinition<_verdor_core_v1_GetTurnCheckpointDiffRequest, _verdor_core_v1_GetTurnCheckpointDiffResponse, _verdor_core_v1_GetTurnCheckpointDiffRequest__Output, _verdor_core_v1_GetTurnCheckpointDiffResponse__Output>
   ListSessionForkPoints: MethodDefinition<_verdor_core_v1_ListSessionForkPointsRequest, _verdor_core_v1_ListSessionForkPointsResponse, _verdor_core_v1_ListSessionForkPointsRequest__Output, _verdor_core_v1_ListSessionForkPointsResponse__Output>
