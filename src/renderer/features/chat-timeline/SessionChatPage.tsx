@@ -371,6 +371,9 @@ export function SessionChatPage({
   const daemonFollowUp = useUiStore((s) => s.realtimeDeliveryEnabled) && supportsDaemonFollowUp;
   const resolveDelivery = useSessionStore((s) => s.resolveDelivery);
   const resumeRemoteQueue = useSessionStore((s) => s.resumeRemoteQueue);
+  const pauseRemoteQueue = useSessionStore((s) => s.pauseRemoteQueue);
+  const promoteRemoteDelivery = useSessionStore((s) => s.promoteRemoteDelivery);
+  const dispatchRemoteDeliveryNow = useSessionStore((s) => s.dispatchRemoteDeliveryNow);
   const clearRemoteQueue = useSessionStore((s) => s.clearRemoteQueue);
   const consumeForkDraftPrompt = useSessionStore((s) => s.consumeForkDraftPrompt);
   const redoSessionAction = useSessionStore((s) => s.redoSession);
@@ -853,7 +856,10 @@ export function SessionChatPage({
     pushToast('已追加到输入框，未发送');
   };
 
-  const handleQueueAction = async (action: 'all' | 'withdraw' | 'acknowledge' | 'resume', id: string) => {
+  const handleQueueAction = async (
+    action: 'all' | 'withdraw' | 'acknowledge' | 'resume' | 'pause' | 'promote' | 'dispatch_now',
+    id: string,
+  ) => {
     const targetSessionId = activeSessionIdRef.current;
     if (!targetSessionId || clearingRemoteQueue) return;
     const myGen = ++remoteQueueClearGenRef.current;
@@ -865,6 +871,27 @@ export function SessionChatPage({
         if (!mountedRef.current || activeSessionIdRef.current !== targetSessionId ||
             remoteQueueClearGenRef.current !== myGen) return;
         pushToast('已恢复等待队列');
+        return;
+      }
+      if (action === 'pause') {
+        await pauseRemoteQueue(targetSessionId);
+        if (!mountedRef.current || activeSessionIdRef.current !== targetSessionId ||
+            remoteQueueClearGenRef.current !== myGen) return;
+        pushToast('已暂停等待队列');
+        return;
+      }
+      if (action === 'promote') {
+        await promoteRemoteDelivery(targetSessionId, id);
+        if (!mountedRef.current || activeSessionIdRef.current !== targetSessionId ||
+            remoteQueueClearGenRef.current !== myGen) return;
+        pushToast('已置顶至队首');
+        return;
+      }
+      if (action === 'dispatch_now') {
+        await dispatchRemoteDeliveryNow(targetSessionId, id);
+        if (!mountedRef.current || activeSessionIdRef.current !== targetSessionId ||
+            remoteQueueClearGenRef.current !== myGen) return;
+        pushToast('已请求立刻发送');
         return;
       }
       if (action === 'all') {
@@ -893,12 +920,44 @@ export function SessionChatPage({
       }
     }
   };
-  const withdrawButton = (id?: string) => remoteQueue?.issuesComplete && id ? (
-    <button type="button" data-slot="withdraw-delivery" className="shrink-0 text-primary hover:underline"
-      disabled={clearingRemoteQueue} onClick={() => void handleQueueAction('withdraw', id)}>
-      撤回并编辑
-    </button>
-  ) : null;
+  const remoteItemActions = (id?: string, showPromote = false) =>
+    id ? (
+      <div className="ml-auto flex shrink-0 items-center gap-2 select-none">
+        {remoteQueue?.issuesComplete ? (
+          <>
+            <button
+              type="button"
+              data-slot="dispatch-now-delivery"
+              className="shrink-0 text-primary tx-fast hover:underline disabled:opacity-55 cursor-pointer"
+              disabled={clearingRemoteQueue || hasBlockingGate}
+              onClick={() => void handleQueueAction('dispatch_now', id)}
+            >
+              立刻发送
+            </button>
+            {showPromote ? (
+              <button
+                type="button"
+                data-slot="promote-delivery"
+                className="shrink-0 text-muted-foreground tx-fast hover:text-foreground disabled:opacity-55 cursor-pointer"
+                disabled={clearingRemoteQueue}
+                onClick={() => void handleQueueAction('promote', id)}
+              >
+                置顶
+              </button>
+            ) : null}
+            <button
+              type="button"
+              data-slot="withdraw-delivery"
+              className="shrink-0 text-primary tx-fast hover:underline disabled:opacity-55 cursor-pointer"
+              disabled={clearingRemoteQueue}
+              onClick={() => void handleQueueAction('withdraw', id)}
+            >
+              撤回并编辑
+            </button>
+          </>
+        ) : null}
+      </div>
+    ) : null;
 
   const handleAuthRequired = React.useCallback(
     (error: unknown) => {
@@ -1244,6 +1303,7 @@ export function SessionChatPage({
   const subSessionRedirectApprovalCount = isViewingSubSession ? pendingApprovals.length : 0;
 
   const effectiveSessionCaps = viewCapabilities ?? sessionSummary?.harnessCapabilities ?? null;
+  const questionReplyCmdIdRef = React.useRef<{ key: string; clientCmdId: string } | null>(null);
   const handleSubmitPendingTurnQuestion = React.useCallback(
     async (submission: AskUserQuestionSubmission) => {
       if (!pendingTurnQuestion) return;
@@ -1251,49 +1311,91 @@ export function SessionChatPage({
       if (!targetSessionId) {
         throw new Error('当前未选中会话，无法提交回答');
       }
-      const liveView = useSessionStore.getState().view;
-      const isSessionRunning = liveView.turnStatus === 'TURN_STATUS_RUNNING';
-      const clientCmdId =
-        typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-          ? crypto.randomUUID()
-          : `qreply-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+      const toolCallId = pendingTurnQuestion.tool.toolCallId;
+      const replyKey = `${targetSessionId}\0${toolCallId}\0${submission.replyPrompt}`;
+      let clientCmdId =
+        questionReplyCmdIdRef.current?.key === replyKey
+          ? questionReplyCmdIdRef.current.clientCmdId
+          : '';
+      if (!clientCmdId) {
+        clientCmdId =
+          typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+            ? crypto.randomUUID()
+            : `qreply-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+        questionReplyCmdIdRef.current = { key: replyKey, clientCmdId };
+      }
       let ack;
-      if (!isSessionRunning) {
+      try {
+        // BUG 0106：决策问答回复统一以 DELIVERY_INTENT_REPLY 交给 Daemon 权威路由，
+        // 不再由前端根据本地 turnStatus 和能力位四路猜测。
         ack = await sendCommand({
           sessionId: targetSessionId,
           clientCmdId,
-          submitTurn: { prompt: submission.replyPrompt, mentions: [], isDecisionReply: true },
-        });
-      } else if (effectiveSessionCaps?.supportsFollowUp) {
-        ack = await sendCommand({
-          sessionId: targetSessionId,
-          clientCmdId,
-          followUp: {
-            text: submission.replyPrompt,
-            ...(liveView.activeTurnId ? { expectedTurnId: liveView.activeTurnId } : {}),
-            isDecisionReply: true,
+          deliverTurn: {
+            content: { prompt: submission.replyPrompt, mentions: [], isDecisionReply: true },
+            intent: 'DELIVERY_INTENT_REPLY',
+            replyToQuestionId: toolCallId,
           },
         });
-      } else if (effectiveSessionCaps?.supportsSteer) {
-        ack = await sendCommand({
-          sessionId: targetSessionId,
-          clientCmdId,
-          steer: {
-            text: submission.replyPrompt,
-            ...(liveView.activeTurnId ? { expectedTurnId: liveView.activeTurnId } : {}),
-          },
-        });
-      } else {
-        ack = await sendCommand({
-          sessionId: targetSessionId,
-          clientCmdId,
-          submitTurn: { prompt: submission.replyPrompt, mentions: [], isDecisionReply: true },
-        });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err ?? '');
+        if (!/\bunimplemented\b|command payload is required|unknown field.*deliver_?turn/i.test(msg)) {
+          // 弱网/ACK 丢失时先对账权威结果
+          const reconciled = await useSessionStore
+            .getState()
+            .getCommandResult(targetSessionId, clientCmdId);
+          if (
+            reconciled?.found &&
+            reconciled.operationState !== 'COMMAND_OPERATION_STATE_REJECTED' &&
+            reconciled.operationState !== 'COMMAND_OPERATION_STATE_FAILED'
+          ) {
+            questionReplyCmdIdRef.current = null;
+            setSubmittedQuestionIds((prev) => (prev.includes(toolCallId) ? prev : [...prev, toolCallId]));
+            return;
+          }
+          throw err;
+        }
+        // 兼容旧版 Daemon 回退
+        const liveView = useSessionStore.getState().view;
+        const isSessionRunning = liveView.turnStatus === 'TURN_STATUS_RUNNING';
+        if (!isSessionRunning) {
+          ack = await sendCommand({
+            sessionId: targetSessionId,
+            clientCmdId,
+            submitTurn: { prompt: submission.replyPrompt, mentions: [], isDecisionReply: true },
+          });
+        } else if (effectiveSessionCaps?.supportsFollowUp) {
+          ack = await sendCommand({
+            sessionId: targetSessionId,
+            clientCmdId,
+            followUp: {
+              text: submission.replyPrompt,
+              ...(liveView.activeTurnId ? { expectedTurnId: liveView.activeTurnId } : {}),
+              isDecisionReply: true,
+            },
+          });
+        } else if (effectiveSessionCaps?.supportsSteer) {
+          ack = await sendCommand({
+            sessionId: targetSessionId,
+            clientCmdId,
+            steer: {
+              text: submission.replyPrompt,
+              ...(liveView.activeTurnId ? { expectedTurnId: liveView.activeTurnId } : {}),
+            },
+          });
+        } else {
+          ack = await sendCommand({
+            sessionId: targetSessionId,
+            clientCmdId,
+            submitTurn: { prompt: submission.replyPrompt, mentions: [], isDecisionReply: true },
+          });
+        }
       }
       if (ack?.status === 'COMMAND_ACK_STATUS_REJECTED') {
+        questionReplyCmdIdRef.current = null;
         throw new Error(ack.message || '提交问答回复被拒绝，请重试');
       }
-      const toolCallId = pendingTurnQuestion.tool.toolCallId;
+      questionReplyCmdIdRef.current = null;
       setSubmittedQuestionIds((prev) => (prev.includes(toolCallId) ? prev : [...prev, toolCallId]));
     },
     [effectiveSessionCaps?.supportsFollowUp, effectiveSessionCaps?.supportsSteer, effectiveSessionId, pendingTurnQuestion, sendCommand],
@@ -1462,6 +1564,16 @@ export function SessionChatPage({
                   >
                     恢复发送
                   </button>
+                ) : !remoteQueue?.paused && hasPendingRemote && remoteQueue?.issuesComplete ? (
+                  <button
+                    type="button"
+                    data-slot="remote-queue-pause-btn"
+                    disabled={clearingRemoteQueue}
+                    onClick={() => void handleQueueAction('pause', '')}
+                    className="rounded-sm px-2 py-0.5 text-[11px] font-medium text-muted-foreground tx-fast select-none hover:bg-muted/60 hover:text-foreground disabled:opacity-55 cursor-pointer"
+                  >
+                    暂停
+                  </button>
                 ) : null}
                 <button
                   type="button"
@@ -1499,7 +1611,7 @@ export function SessionChatPage({
                     插入
                   </span>
                   <span className="truncate text-foreground/85 select-text">{text}</span>
-                  {withdrawButton(remoteQueue?.steeringIds?.[idx])}
+                  {remoteItemActions(remoteQueue?.steeringIds?.[idx], idx > 0)}
                 </div>
               ))}
               {remoteFollowUp.map((text, idx) => (
@@ -1508,7 +1620,7 @@ export function SessionChatPage({
                     排队
                   </span>
                   <span className="truncate text-foreground/85 select-text">{text}</span>
-                  {withdrawButton(remoteQueue?.followUpIds?.[idx])}
+                  {remoteItemActions(remoteQueue?.followUpIds?.[idx], idx > 0 || remoteSteering.length > 0)}
                 </div>
               ))}
             </div>

@@ -500,6 +500,8 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
             if (activeTokenRef.current !== token) return;
             activeStreamRef.current = null;
             submittingRef.current = false;
+            // BUG 0110：鉴权中断时立即结算提交通道，释放 useComposerSubmit.submittingLockRef。
+            settleSubmitOutcome('failed');
             setBootstrapPhase('auth_required');
             setBootstrapSteps((prev) =>
               prev.map((step) =>
@@ -529,6 +531,8 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
             if (activeTokenRef.current !== token) return;
             activeStreamRef.current = null;
             submittingRef.current = false;
+            // BUG 0110：无论是 AUTH_REQUIRED 还是普通建会失败，均立即结算提交通道防止锁死输入栏。
+            settleSubmitOutcome('failed');
             if (isAuthRequiredError(err)) {
               setBootstrapPhase('auth_required');
               setBootstrapSteps((prev) =>

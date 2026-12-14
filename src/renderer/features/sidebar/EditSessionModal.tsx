@@ -101,6 +101,15 @@ export function EditSessionModal(): React.JSX.Element | null {
   const [selectedRepoIds, setSelectedRepoIds] = React.useState<string[]>([]);
   const [selectedTagIds, setSelectedTagIds] = React.useState<string[]>([]);
   const [saving, setSaving] = React.useState(false);
+  const [allowDismissWhileSaving, setAllowDismissWhileSaving] = React.useState(false);
+  React.useEffect(() => {
+    if (!saving) {
+      setAllowDismissWhileSaving(false);
+      return;
+    }
+    const timer = setTimeout(() => setAllowDismissWhileSaving(true), 5_000);
+    return () => clearTimeout(timer);
+  }, [saving]);
   const [saveError, setSaveError] = React.useState<string | null>(null);
 
   // 内联「+ 新建标签」表单状态
@@ -220,7 +229,7 @@ export function EditSessionModal(): React.JSX.Element | null {
   const handleOpenChange = React.useCallback(
     (nextOpen: boolean, eventDetails: DialogPrimitive.Root.ChangeEventDetails) => {
       if (nextOpen) return;
-      if (saving) {
+      if (saving && !allowDismissWhileSaving) {
         if (eventDetails.reason === 'escape-key') {
           eventDetails.event.stopPropagation();
           eventDetails.event.preventDefault();
@@ -242,7 +251,7 @@ export function EditSessionModal(): React.JSX.Element | null {
       }
       closeEditSessionModal();
     },
-    [closeEditSessionModal, createTagOpen, saving],
+    [allowDismissWhileSaving, closeEditSessionModal, createTagOpen, saving],
   );
 
   const handleCreateTag = React.useCallback(async () => {
@@ -754,10 +763,10 @@ export function EditSessionModal(): React.JSX.Element | null {
                     type="button"
                     variant="outline"
                     size="sm"
-                    disabled={saving}
+                    disabled={saving && !allowDismissWhileSaving}
                     onClick={closeEditSessionModal}
                   >
-                    取消
+                    {saving && allowDismissWhileSaving ? '后台保存并关闭' : '取消'}
                   </Button>
                   <Button
                     type="submit"

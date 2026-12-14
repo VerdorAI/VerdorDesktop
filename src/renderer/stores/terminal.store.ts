@@ -305,16 +305,33 @@ export const useTerminalStore = create<TerminalStoreState>((set, get) => ({
   ensureWatchTask: async (taskId) => {
     if (!taskId || watches.has(taskId)) return;
     const afterOffset = outputOffsets.get(taskId)?.toString() ?? get().latestOffsets[taskId] ?? '0';
-    const watch: BackgroundWatch = { lastActivity: Date.now() };
+    // BUG 0110：区分 subscribing 与 connected 阶段，建流前先挂接超时预算防止 watchBackground 挂起永久锁死。
+    const watch: BackgroundWatch = { phase: 'subscribing', lastActivity: Date.now() };
     watches.set(taskId, watch);
+    watch.attachTimer = setTimeout(() => {
+      if (watches.get(taskId) !== watch || watch.phase !== 'subscribing') return;
+      clearWatch(taskId);
+      set((prev) => {
+        if (!prev.watchedTaskIds[taskId]) return prev;
+        const next = { ...prev.watchedTaskIds };
+        delete next[taskId];
+        return { watchedTaskIds: next };
+      });
+    }, WATCH_ATTACH_TIMEOUT_MS);
     set((prev) => ({
       latestOffsets: { ...prev.latestOffsets, [taskId]: afterOffset },
-      watchedTaskIds: { ...prev.watchedTaskIds, [taskId]: true },
     }));
     try {
       const result = await getVerdorClient().watchBackground(taskId, afterOffset);
       if (result?.watching === false) throw new Error('未能附着终端');
       if (watches.get(taskId) !== watch) return;
+      clearTimeout(watch.attachTimer);
+      watch.attachTimer = undefined;
+      watch.phase = 'connected';
+      watch.lastActivity = Date.now();
+      set((prev) => ({
+        watchedTaskIds: { ...prev.watchedTaskIds, [taskId]: true },
+      }));
       // Daemon 每 25 秒发送心跳。适配器未暴露流结束事件时以静默超时触发断点续传。
       watch.timer = setInterval(() => {
         if (Date.now() - watch.lastActivity < 60_000) return;
@@ -416,9 +433,13 @@ export const useTerminalStore = create<TerminalStoreState>((set, get) => ({
 // ==============================
 
 interface BackgroundWatch {
+  phase: 'subscribing' | 'connected';
   lastActivity: number;
+  attachTimer?: ReturnType<typeof setTimeout>;
   timer?: ReturnType<typeof setInterval>;
 }
+
+const WATCH_ATTACH_TIMEOUT_MS = 15_000;
 
 interface BufferedOutput {
   bytes: number;
@@ -435,7 +456,11 @@ let taskListRevision = 0;
 let terminalGeneration = 0;
 
 function clearWatch(taskId: string): void {
-  clearInterval(watches.get(taskId)?.timer);
+  const existing = watches.get(taskId);
+  if (existing) {
+    clearTimeout(existing.attachTimer);
+    clearInterval(existing.timer);
+  }
   watches.delete(taskId);
 }
 

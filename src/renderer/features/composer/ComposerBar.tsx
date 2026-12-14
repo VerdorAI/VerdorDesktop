@@ -311,7 +311,13 @@ const DraftComposer = React.memo(function DraftComposer({
   );
   const turnStatus = useSessionStore((s) => s.view.turnStatus);
   const activeTurnStatus = useSessionStore((s) => s.activeTurn?.status ?? null);
-  const storeSendingCommand = useSessionStore((s) => s.sendingCommand);
+  // BUG 0110：按当前会话 ID 读取在途命令态，其他会话发送不阻塞当前输入框。
+  const targetSessionIdForSend = propSessionId !== undefined ? propSessionId : storeActiveSessionId;
+  const storeSendingCommand = useSessionStore((s) =>
+    targetSessionIdForSend
+      ? (s.inFlightCommandsBySession?.[targetSessionIdForSend] ?? 0) > 0
+      : s.sendingCommand,
+  );
   const isBootstrapping = useSessionStore(
     (s) => s.activeBootstrapHeader?.status === 'bootstrapping',
   );

@@ -97,9 +97,18 @@ export const AcpAuthDialog: React.FC<AcpAuthDialogProps> = ({
 
   const requestIdRef = React.useRef<string | null>(null);
   const unsubRef = React.useRef<(() => void) | null>(null);
+  const startSilenceTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const mountedRef = React.useRef(true);
   const completedNotifiedRef = React.useRef(false);
+  const failedNotifiedRef = React.useRef(false);
   const activePtyTaskIdRef = React.useRef<string>('');
+
+  const clearStartSilenceTimer = React.useCallback(() => {
+    if (startSilenceTimerRef.current !== null) {
+      clearTimeout(startSilenceTimerRef.current);
+      startSilenceTimerRef.current = null;
+    }
+  }, []);
 
   // 以 Ref 保存易变回调与展示态，避免父组件因列表刷新重渲染时取消或重启进行中的认证流
   const onAuthCompletedRef = React.useRef(onAuthCompleted);
@@ -150,6 +159,7 @@ export const AcpAuthDialog: React.FC<AcpAuthDialogProps> = ({
   }, []);
 
   const stopActiveStream = React.useCallback(() => {
+    clearStartSilenceTimer();
     const activeId = requestIdRef.current;
     requestIdRef.current = null;
     if (unsubRef.current) {
@@ -162,13 +172,14 @@ export const AcpAuthDialog: React.FC<AcpAuthDialogProps> = ({
         .catch(() => {});
     }
     setStreamRunning(false);
-  }, []);
+  }, [clearStartSilenceTimer]);
 
   const startAuthFlow = React.useCallback(
     async (methodId?: string) => {
       if (!providerId) return;
       stopActiveStream();
       completedNotifiedRef.current = false;
+      failedNotifiedRef.current = false;
       activePtyTaskIdRef.current = '';
       setStage('HARNESS_AUTH_STAGE_STARTING');
       setStatusMessage(`正在连接 ${displayNameRef.current} 并准备登录流程…`);
@@ -185,10 +196,27 @@ export const AcpAuthDialog: React.FC<AcpAuthDialogProps> = ({
       const clientReqId = `auth-${providerId}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
       requestIdRef.current = clientReqId;
 
+      // BUG 0110：启动阶段静默超时看门狗（45 秒内既未推进阶段也未下发登录链接/终端即终止并开放重试）。
+      startSilenceTimerRef.current = setTimeout(() => {
+        startSilenceTimerRef.current = null;
+        if (!mountedRef.current || requestIdRef.current !== clientReqId) return;
+        failedNotifiedRef.current = true;
+        stopActiveStream();
+        setStage('HARNESS_AUTH_STAGE_FAILED');
+        setErrorText('登录流程启动超时，请检查本地或远端服务状态后重试');
+      }, 45_000);
+
       const unsub = client.onHarnessAuthFrame((envelope) => {
         if (!mountedRef.current || envelope.requestId !== requestIdRef.current) return;
         const frame = envelope.frame;
         if (frame) {
+          if (
+            frame.stage !== 'HARNESS_AUTH_STAGE_STARTING' ||
+            Boolean(frame.authUrl) ||
+            Boolean(frame.ptyTaskId)
+          ) {
+            clearStartSilenceTimer();
+          }
           setStage(frame.stage);
           if (frame.message) {
             setStatusMessage(frame.message);
@@ -206,6 +234,7 @@ export const AcpAuthDialog: React.FC<AcpAuthDialogProps> = ({
             }
           }
           if (frame.stage === 'HARNESS_AUTH_STAGE_COMPLETED' || frame.completed) {
+            clearStartSilenceTimer();
             setStreamRunning(false);
             if (!completedNotifiedRef.current) {
               completedNotifiedRef.current = true;
@@ -217,16 +246,29 @@ export const AcpAuthDialog: React.FC<AcpAuthDialogProps> = ({
               onAuthCompletedRef.current?.();
             }
           } else if (frame.stage === 'HARNESS_AUTH_STAGE_FAILED') {
+            clearStartSilenceTimer();
+            failedNotifiedRef.current = true;
             setStreamRunning(false);
             setErrorText(frame.message || '登录认证未能完成，请重试');
           }
         }
 
         if (envelope.done) {
+          clearStartSilenceTimer();
           setStreamRunning(false);
           if (envelope.error && envelope.errorCode !== 'CANCELLED') {
+            failedNotifiedRef.current = true;
             setStage('HARNESS_AUTH_STAGE_FAILED');
             setErrorText(presentError(envelope.error, '登录失败', envelope.errorCode).message);
+          } else if (
+            envelope.errorCode !== 'CANCELLED' &&
+            !completedNotifiedRef.current &&
+            !failedNotifiedRef.current
+          ) {
+            // BUG 0110：无业务终态也无显式错误的静默 EOF 视为异常中断，避免界面停留在加载态无法重试。
+            failedNotifiedRef.current = true;
+            setStage('HARNESS_AUTH_STAGE_FAILED');
+            setErrorText('登录流程意外中断，请点击重新发起登录');
           }
           if (unsubRef.current) {
             unsubRef.current();
@@ -248,12 +290,13 @@ export const AcpAuthDialog: React.FC<AcpAuthDialogProps> = ({
         );
       } catch (err) {
         if (!mountedRef.current) return;
+        failedNotifiedRef.current = true;
         stopActiveStream();
         setStage('HARNESS_AUTH_STAGE_FAILED');
         setErrorText(err instanceof Error ? err.message : String(err));
       }
     },
-    [claimAuthViewport, providerId, stopActiveStream],
+    [claimAuthViewport, clearStartSilenceTimer, providerId, stopActiveStream],
   );
 
   // 打开弹窗时：单种或默认认证方式直接启动；多种认证方式先让用户选择或一键启动首选

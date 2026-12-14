@@ -113,6 +113,15 @@ export const ProjectLibrarySettings: React.FC<ProjectLibrarySettingsProps> = ({ 
   const [editDesc, setEditDesc] = React.useState('');
   const [editTagsText, setEditTagsText] = React.useState('');
   const [editSaving, setEditSaving] = React.useState(false);
+  const [allowDismissWhileEditSaving, setAllowDismissWhileEditSaving] = React.useState(false);
+  React.useEffect(() => {
+    if (!editSaving) {
+      setAllowDismissWhileEditSaving(false);
+      return;
+    }
+    const timer = setTimeout(() => setAllowDismissWhileEditSaving(true), 5_000);
+    return () => clearTimeout(timer);
+  }, [editSaving]);
   const [editError, setEditError] = React.useState<string | null>(null);
   const [suggesting, setSuggesting] = React.useState(false);
   const [candidate, setCandidate] = React.useState<string | null>(null);
@@ -126,6 +135,15 @@ export const ProjectLibrarySettings: React.FC<ProjectLibrarySettingsProps> = ({ 
   // 移出确认弹窗状态
   const [removingRepo, setRemovingRepo] = React.useState<RegisteredRepo__Output | null>(null);
   const [removing, setRemoving] = React.useState(false);
+  const [allowDismissWhileRemoving, setAllowDismissWhileRemoving] = React.useState(false);
+  React.useEffect(() => {
+    if (!removing) {
+      setAllowDismissWhileRemoving(false);
+      return;
+    }
+    const timer = setTimeout(() => setAllowDismissWhileRemoving(true), 5_000);
+    return () => clearTimeout(timer);
+  }, [removing]);
 
   React.useEffect(() => {
     void loadRegisteredRepos();
@@ -612,7 +630,7 @@ export const ProjectLibrarySettings: React.FC<ProjectLibrarySettingsProps> = ({ 
       <Dialog
         open={Boolean(editingRepo)}
         onOpenChange={(open) => {
-          if (!open && !editSaving) {
+          if (!open && (!editSaving || allowDismissWhileEditSaving)) {
             suggestionRequest.current += 1;
             setEditingRepo(null);
           }
@@ -768,11 +786,11 @@ export const ProjectLibrarySettings: React.FC<ProjectLibrarySettingsProps> = ({ 
                 type="button"
                 variant="outline"
                 size="sm"
-                disabled={editSaving}
+                disabled={editSaving && !allowDismissWhileEditSaving}
                 onClick={() => { suggestionRequest.current += 1; setEditingRepo(null); }}
               >
                 <X className="size-3.5" strokeWidth={1.75} />
-                <span>取消</span>
+                <span>{editSaving && allowDismissWhileEditSaving ? '后台保存并关闭' : '取消'}</span>
               </Button>
               <Button type="submit" size="sm" disabled={editSaving || suggesting || !editPath.trim()}>
                 {editSaving ? (
@@ -792,7 +810,7 @@ export const ProjectLibrarySettings: React.FC<ProjectLibrarySettingsProps> = ({ 
       <Dialog
         open={Boolean(removingRepo)}
         onOpenChange={(open) => {
-          if (!open && !removing) setRemovingRepo(null);
+          if (!open && (!removing || allowDismissWhileRemoving)) setRemovingRepo(null);
         }}
       >
         <DialogContent className="z-[var(--z-modal)] max-w-md">
@@ -807,10 +825,10 @@ export const ProjectLibrarySettings: React.FC<ProjectLibrarySettingsProps> = ({ 
               type="button"
               variant="outline"
               size="sm"
-              disabled={removing}
+              disabled={removing && !allowDismissWhileRemoving}
               onClick={() => setRemovingRepo(null)}
             >
-              取消
+              {removing && allowDismissWhileRemoving ? '后台移出并关闭' : '取消'}
             </Button>
             <Button
               type="button"

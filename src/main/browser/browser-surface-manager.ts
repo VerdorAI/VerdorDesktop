@@ -77,7 +77,24 @@ export class BrowserSurfaceManager {
     this.installCookieChangeWatcher();
   }
 
-  /** 校验 URL 后创建或复用表面，并等待页面加载。 */
+  private static readonly NAVIGATE_TIMEOUT_MS = 30_000;
+  private static readonly CAPTURE_TIMEOUT_MS = 5_000;
+  private static readonly COOKIE_EXPORT_TIMEOUT_MS = 5_000;
+
+  private static withTimeout<T>(promise: Promise<T>, timeoutMs: number, message: string): Promise<T> {
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error(message)), timeoutMs);
+    });
+    return Promise.race([promise, timeout]).finally(() => {
+      if (timer !== null) {
+        clearTimeout(timer);
+        timer = null;
+      }
+    });
+  }
+
+  /** 校验 URL 后创建或复用表面，并等待页面加载（带超时预算，防止挂起阻断 IPC）。 */
   public async navigate(
     paneKey: BrowserSurfaceKey,
     rawUrl: string,
@@ -89,7 +106,11 @@ export class BrowserSurfaceManager {
     const surface = this.surfaces.get(paneKey) ?? this.createSurface(paneKey);
     this.touchSurface(paneKey, surface);
     this.syncBounds(paneKey, bounds);
-    await surface.view.webContents.loadURL(url);
+    await BrowserSurfaceManager.withTimeout(
+      surface.view.webContents.loadURL(url),
+      BrowserSurfaceManager.NAVIGATE_TIMEOUT_MS,
+      '页面加载等待超时',
+    );
   }
 
   /** 存在上一条记录时沿 Chromium 历史栈后退。 */
@@ -147,7 +168,11 @@ export class BrowserSurfaceManager {
     this.occludedPanes.add(paneKey);
     if (!surface) return {};
     if (!surface.snapshot) {
-      surface.snapshot = surface.view.webContents.capturePage(undefined, { stayHidden: true }).then(
+      surface.snapshot = BrowserSurfaceManager.withTimeout(
+        surface.view.webContents.capturePage(undefined, { stayHidden: true }),
+        BrowserSurfaceManager.CAPTURE_TIMEOUT_MS,
+        '页面截图超时',
+      ).then(
         (image) => image.isEmpty() ? {} : { snapshotDataUrl: image.toDataURL() },
         () => ({}),
       );
@@ -213,7 +238,11 @@ export class BrowserSurfaceManager {
    */
   public async exportLegacyCookies(): Promise<DaemonBrowserCookieEntry[]> {
     const previewSession = session.fromPartition('persist:verdor-preview');
-    const rawCookies = await previewSession.cookies.get({});
+    const rawCookies = await BrowserSurfaceManager.withTimeout(
+      previewSession.cookies.get({}),
+      BrowserSurfaceManager.COOKIE_EXPORT_TIMEOUT_MS,
+      '导出旧版浏览器 Cookie 超时',
+    );
     const out: DaemonBrowserCookieEntry[] = [];
     for (const c of rawCookies) {
       if (!c.name || !c.domain) continue;

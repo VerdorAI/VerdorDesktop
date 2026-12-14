@@ -160,6 +160,7 @@ export interface SessionStoreState {
   /** 当前激活会话是否正在发送会话控制或对话输入指令（按 `activeSessionId` 从 `inFlightCommandsBySession` 派生）。 */
   sendingCommand: boolean;
   /** 按会话 ID 隔离的在途指令计数表（BUG 0110：消除跨会话互锁与同会话并发提前解锁）。 */
+  inFlightCommandsBySession: Record<string, number>;
   /** 仅保存首条正文，不把本地消息写入服务端回合或快照。 */
   firstMessageBySession: Record<string, { text: string; failed: boolean }>;
   /** 断流或重连快照同步通知横幅状态；无提示或已关闭时为 `null`。 */

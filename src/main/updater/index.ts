@@ -99,6 +99,23 @@ export const SILENT_CHECK_COOLDOWN_MS = 30 * 60 * 1000;
 /** Daemon 发出 `RESTARTING` 后自动重连等待上限（20 秒）。 */
 export const DAEMON_RECONNECT_TIMEOUT_MS = 20_000;
 
+function withUpdaterStepTimeout<T>(
+  promise: Promise<T>,
+  timeoutMs: number,
+  message: string,
+): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(message)), timeoutMs);
+  });
+  return Promise.race([promise, timeout]).finally(() => {
+    if (timer !== null) {
+      clearTimeout(timer);
+      timer = null;
+    }
+  });
+}
+
 /** `electron-updater` 最小可替换抽象，便于单元测试注入。 */
 export interface ElectronAutoUpdaterLike {
   autoDownload: boolean;
@@ -478,19 +495,31 @@ export class DesktopUpdaterService extends EventEmitter {
       if (conn.status === 'connected' && conn.mode === 'ephemeral') {
         this.suppressDisconnectClear = true;
         this.patchService({ status: 'staging', progressPercent: 50, error: '' });
-        await this.manager.stopEphemeralSidecarForUpgrade();
+        await withUpdaterStepTimeout(
+          this.manager.stopEphemeralSidecarForUpgrade(),
+          15_000,
+          '停止临时本机服务超时',
+        );
         sidecarStopped = true;
 
-        const installed = await extractBundledDaemonToManagedPath({
-          paths: this.manager.getPaths(),
-          archivePath,
-          manifest,
-          channel,
-          commitStagedDaemonFn: this.commitStagedDaemonFn,
-        });
+        const installed = await withUpdaterStepTimeout(
+          extractBundledDaemonToManagedPath({
+            paths: this.manager.getPaths(),
+            archivePath,
+            manifest,
+            channel,
+            commitStagedDaemonFn: this.commitStagedDaemonFn,
+          }),
+          30_000,
+          '解压部署内嵌服务超时',
+        );
 
         this.patchService({ status: 'restarting', progressPercent: 100, latestVersion: installed.version });
-        const reconnected = await this.manager.connect({ mode: 'ephemeral' });
+        const reconnected = await withUpdaterStepTimeout(
+          this.manager.connect({ mode: 'ephemeral' }),
+          30_000,
+          '重连升级后的本机服务超时',
+        );
         this.suppressDisconnectClear = false;
         sidecarStopped = false;
 
@@ -519,14 +548,22 @@ export class DesktopUpdaterService extends EventEmitter {
         const oldDaemonId = conn.handshake?.daemonId || '';
         const oldDaemonEpoch = conn.handshake?.daemonEpoch || '';
         this.patchService({ status: 'staging', progressPercent: 60, error: '' });
-        const installed = await extractBundledDaemonToManagedPath({
-          paths: this.manager.getPaths(),
-          archivePath,
-          manifest,
-          channel,
-          commitStagedDaemonFn: this.commitStagedDaemonFn,
-        });
-        await this.restartPersistentDaemonFn(installed.binaryPath);
+        const installed = await withUpdaterStepTimeout(
+          extractBundledDaemonToManagedPath({
+            paths: this.manager.getPaths(),
+            archivePath,
+            manifest,
+            channel,
+            commitStagedDaemonFn: this.commitStagedDaemonFn,
+          }),
+          30_000,
+          '解压部署内嵌服务超时',
+        );
+        await withUpdaterStepTimeout(
+          this.restartPersistentDaemonFn(installed.binaryPath),
+          30_000,
+          '重启常驻本机服务超时',
+        );
         await this.waitAndReconnectAfterRestart(channel, {
           oldDaemonId,
           oldDaemonEpoch,
@@ -1020,7 +1057,11 @@ export class DesktopUpdaterService extends EventEmitter {
     });
 
     try {
-      await updaterClient.downloadUpdate();
+      await withUpdaterStepTimeout(
+        updaterClient.downloadUpdate(),
+        600_000,
+        '安装包下载超时，请检查网络后重试',
+      );
     } catch (err) {
       if (
         this.activeElectronDownload === downloadGuard &&

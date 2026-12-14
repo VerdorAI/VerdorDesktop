@@ -267,7 +267,11 @@ export function useComposerSubmit({
   const sessionCaps = useSessionStore(
     (s) => s.view.capabilities ?? s.view.session?.harnessCapabilities ?? null,
   );
-  const sendingCommand = useSessionStore((s) => s.sendingCommand) && !pendingModelSwitch;
+  // BUG 0110：按当前会话 ID 读取在途命令状态，彻底消除跨会话互锁。
+  const sendingCommand =
+    useSessionStore((s) =>
+      effectiveSessionId ? (s.inFlightCommandsBySession?.[effectiveSessionId] ?? 0) > 0 : s.sendingCommand,
+    ) && !pendingModelSwitch;
   const sendCommand = useSessionStore((s) => s.sendCommand);
   const createSession = useSessionStore((s) => s.createSession);
 

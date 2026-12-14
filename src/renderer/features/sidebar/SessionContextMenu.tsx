@@ -158,6 +158,15 @@ export const SessionContextMenu: React.FC<SessionContextMenuProps> = ({
   const [deleteTarget, setDeleteTarget] = React.useState<SessionSummary__Output | null>(null);
   const [cleanupWorktree, setCleanupWorktree] = React.useState(true);
   const [deleting, setDeleting] = React.useState(false);
+  const [allowDismissWhileDeleting, setAllowDismissWhileDeleting] = React.useState(false);
+  React.useEffect(() => {
+    if (!deleting) {
+      setAllowDismissWhileDeleting(false);
+      return;
+    }
+    const timer = setTimeout(() => setAllowDismissWhileDeleting(true), 5_000);
+    return () => clearTimeout(timer);
+  }, [deleting]);
 
   const overlayLocked = Boolean(anchor || deleteTarget);
 
@@ -498,7 +507,7 @@ export const SessionContextMenu: React.FC<SessionContextMenuProps> = ({
       <Dialog
         open={Boolean(deleteTarget)}
         onOpenChange={(open) => {
-          if (!open && !deleting) setDeleteTarget(null);
+          if (!open && (!deleting || allowDismissWhileDeleting)) setDeleteTarget(null);
         }}
       >
         <DialogContent className="z-[var(--z-modal)] max-w-md">
@@ -536,10 +545,10 @@ export const SessionContextMenu: React.FC<SessionContextMenuProps> = ({
               type="button"
               variant="outline"
               size="sm"
-              disabled={deleting}
+              disabled={deleting && !allowDismissWhileDeleting}
               onClick={() => setDeleteTarget(null)}
             >
-              取消
+              {deleting && allowDismissWhileDeleting ? '后台删除并关闭' : '取消'}
             </Button>
             <Button
               type="button"

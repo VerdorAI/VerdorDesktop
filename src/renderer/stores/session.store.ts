@@ -512,6 +512,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
   loadingSnapshot: false,
   loadingOlderMessages: false,
   sendingCommand: false,
+  inFlightCommandsBySession: {},
   streamGapNotice: null,
   pendingApprovalBySession: {},
   pendingApprovalIdsBySession: {},
@@ -1076,6 +1077,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
         activeSubagentId: null,
         loadingSnapshot: true,
         loadingOlderMessages: false,
+        sendingCommand: (prev.inFlightCommandsBySession[sessionId] ?? 0) > 0,
         streamGapNotice: null,
       };
     });
@@ -1440,10 +1442,29 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
           failed: false,
         }
       : null;
-    set((prev) => ({
-      sendingCommand: true,
-      ...(pending && { firstMessageBySession: { ...prev.firstMessageBySession, [sessionId]: pending } }),
-    }));
+    set((prev) => {
+      const nextCount = (prev.inFlightCommandsBySession[sessionId] ?? 0) + 1;
+      const nextInFlight = { ...prev.inFlightCommandsBySession, [sessionId]: nextCount };
+      return {
+        inFlightCommandsBySession: nextInFlight,
+        sendingCommand: Boolean(prev.activeSessionId && (nextInFlight[prev.activeSessionId] ?? 0) > 0),
+        ...(pending && { firstMessageBySession: { ...prev.firstMessageBySession, [sessionId]: pending } }),
+      };
+    });
+    const releaseInFlight = (prev: SessionStoreState): Pick<SessionStoreState, 'inFlightCommandsBySession' | 'sendingCommand'> => {
+      const curCount = prev.inFlightCommandsBySession[sessionId] ?? 0;
+      let nextInFlight = prev.inFlightCommandsBySession;
+      if (curCount > 1) {
+        nextInFlight = { ...prev.inFlightCommandsBySession, [sessionId]: curCount - 1 };
+      } else if (curCount === 1) {
+        nextInFlight = { ...prev.inFlightCommandsBySession };
+        delete nextInFlight[sessionId];
+      }
+      return {
+        inFlightCommandsBySession: nextInFlight,
+        sendingCommand: Boolean(prev.activeSessionId && (nextInFlight[prev.activeSessionId] ?? 0) > 0),
+      };
+    };
     const resolvedExpectedSegmentId =
       req.expectedSegmentId !== undefined
         ? req.expectedSegmentId
@@ -1457,15 +1478,16 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
       if (pending && response.status === 'COMMAND_ACK_STATUS_REJECTED') {
         throw new Error(response.message || '消息发送失败');
       }
-      set({ sendingCommand: false });
+      set((prev) => releaseInFlight(prev));
       return response;
     } catch (err) {
       set((prev) => {
+        const flightPatch = releaseInFlight(prev);
         if (!pending || prev.firstMessageBySession[sessionId] !== pending) {
-          return { sendingCommand: false };
+          return flightPatch;
         }
         return {
-          sendingCommand: false,
+          ...flightPatch,
           firstMessageBySession: {
             ...prev.firstMessageBySession,
             [sessionId]: { ...pending, failed: true },
@@ -2514,7 +2536,8 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
       loadingSnapshot: false,
       loadingOlderMessages: false,
       sendingCommand: false,
-          streamGapNotice: null,
+      inFlightCommandsBySession: {},
+      streamGapNotice: null,
       pendingApprovalBySession: {},
       pendingApprovalIdsBySession: {},
       subSessionsByParentId: {},

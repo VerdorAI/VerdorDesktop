@@ -119,8 +119,8 @@ type GuardedRightPaneUiStore = ReturnType<typeof useUiStore.getState> & {
 };
 
 const PENDING_GIT_JUMP_TTL_MS = 10_000;
+const PENDING_REVIEW_SUBMIT_TIMEOUT_MS = 25_000;
 
-let activePendingReviewSubmission = false;
 let pendingGitCommentJumpSeq = 0;
 let pendingGitCommentJump: PendingGitCommentJumpTarget | null = null;
 const pendingGitJumpListeners = new Set<() => void>();
@@ -317,13 +317,21 @@ export function PendingReview({
     (state) => (state as PendingReviewWorkspaceStore).pendingReviewSending ?? false,
   );
   const [localSending, setLocalSending] = React.useState(false);
+  const mountedRef = React.useRef(true);
+  React.useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
   const effectiveSending = Boolean(sending) || localSending || globalSending;
 
   if (!comments.length) return null;
 
   const submit = async (direct: boolean) => {
     const ws = useWorkspaceStore.getState() as PendingReviewWorkspaceStore;
-    if (effectiveSending || ws.pendingReviewSending || activePendingReviewSubmission) return;
+    // BUG 0110：废除脱离节点生命周期的模块级全局布尔锁，仅使用受 workspace.store.reset() 管理的 pendingReviewSending。
+    if (effectiveSending || ws.pendingReviewSending) return;
     if (direct && !sessionId) return;
 
     // 在异步发送前固化本次批次及 ID，避免发送期间新增的批注被连带误删。
@@ -338,17 +346,24 @@ export function PendingReview({
       })),
     );
 
-    activePendingReviewSubmission = true;
     ws.setPendingReviewSending?.(true);
     setLocalSending(true);
     setSending?.(true);
+    let timeoutHandle: ReturnType<typeof setTimeout> | null = null;
     try {
       if (direct) {
         if (!sessionId) return;
-        const response = await useSessionStore.getState().sendCommand({
-          sessionId,
-          submitTurn: { prompt, mentions: [] },
-        });
+        const response = await Promise.race([
+          useSessionStore.getState().sendCommand({
+            sessionId,
+            submitTurn: { prompt, mentions: [] },
+          }),
+          new Promise<never>((_, reject) => {
+            timeoutHandle = setTimeout(() => {
+              reject(new Error('审阅意见发送等待响应超时，请稍后刷新会话确认状态'));
+            }, PENDING_REVIEW_SUBMIT_TIMEOUT_MS);
+          }),
+        ]);
         if (response.status === 'COMMAND_ACK_STATUS_REJECTED') {
           throw new Error(response.message || '会话拒绝了审阅指令');
         }
@@ -367,14 +382,14 @@ export function PendingReview({
       } else {
         batchIds.forEach((id) => latestWs.removePendingReviewComment(id));
       }
-      setOpen(false);
+      if (mountedRef.current) setOpen(false);
       useUiStore.getState().pushToast(direct ? '审阅意见已发送' : '审阅意见已加入对话框');
     } catch (err) {
-      useUiStore.getState().pushToast(String(err), 'error');
+      useUiStore.getState().pushToast(err instanceof Error ? err.message : String(err), 'error');
     } finally {
-      activePendingReviewSubmission = false;
+      if (timeoutHandle !== null) clearTimeout(timeoutHandle);
       (useWorkspaceStore.getState() as PendingReviewWorkspaceStore).setPendingReviewSending?.(false);
-      setLocalSending(false);
+      if (mountedRef.current) setLocalSending(false);
       setSending?.(false);
     }
   };

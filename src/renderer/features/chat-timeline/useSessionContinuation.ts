@@ -125,6 +125,9 @@ interface ContinuationErrorPresentation {
   readonly technicalDetail: ContinuationDockTechnicalDetail | null;
 }
 
+const CONTINUATION_COMMIT_STALL_TIMEOUT_MS = 15_000;
+const CONTINUATION_FORCE_CANCEL_AFTER_MS = 5_000;
+
 interface InFlightCommitState {
   readonly sessionId: string;
   readonly operationId: string;
@@ -134,6 +137,7 @@ interface InFlightCommitState {
   readonly submittedDraftVersion: number;
   readonly targetProviderId?: string;
   readonly targetModelValue?: string;
+  readonly startedAtMs: number;
 }
 
 function createClientUuid(): string {
@@ -417,6 +421,13 @@ export function useSessionContinuation({
   } | null>(null);
   const committingRef = React.useRef(false);
   const inFlightCommitRef = React.useRef<InFlightCommitState | null>(null);
+  const commitStallTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const clearCommitStallTimer = React.useCallback(() => {
+    if (commitStallTimerRef.current !== null) {
+      clearTimeout(commitStallTimerRef.current);
+      commitStallTimerRef.current = null;
+    }
+  }, []);
   const idempotencyKeyRef = React.useRef<{ readonly key: string; readonly operationId: string } | null>(
     null,
   );
@@ -451,6 +462,7 @@ export function useSessionContinuation({
 
   const resetLocalContinuationState = React.useCallback(() => {
     cleanupSummaryStream(true);
+    clearCommitStallTimer();
     prepareGenRef.current += 1;
     previewGenRef.current += 1;
     summaryGenRef.current += 1;
@@ -473,18 +485,19 @@ export function useSessionContinuation({
     setSummaryFitsTargetBudget(true);
     setErrorState(null);
     setReconcileOpId(null);
-  }, [cleanupSummaryStream]);
+  }, [cleanupSummaryStream, clearCommitStallTimer]);
 
   React.useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
       cleanupSummaryStream(true);
+      clearCommitStallTimer();
       prepareGenRef.current += 1;
       previewGenRef.current += 1;
       summaryGenRef.current += 1;
     };
-  }, [cleanupSummaryStream]);
+  }, [cleanupSummaryStream, clearCommitStallTimer]);
 
   // 切换会话时彻底清理本地临时接续状态并中止旧摘要流。
   React.useEffect(() => {
@@ -542,6 +555,7 @@ export function useSessionContinuation({
         return;
       }
       if (activeContinuation.phase === 'CONTINUATION_PHASE_RECONCILE_REQUIRED') {
+        clearCommitStallTimer();
         committingRef.current = false;
         inFlightCommitRef.current = null;
         setReconcileOpId(activeContinuation.operationId);
@@ -563,6 +577,7 @@ export function useSessionContinuation({
         activeContinuation.phase === 'CONTINUATION_PHASE_FAILED' ||
         activeContinuation.phase === 'CONTINUATION_PHASE_CANCELLED'
       ) {
+        clearCommitStallTimer();
         committingRef.current = false;
         const prevMode = inFlight.mode;
         inFlightCommitRef.current = null;
@@ -1083,6 +1098,7 @@ export function useSessionContinuation({
       idempotencyKeyRef.current = { key: reuseKey, operationId };
 
       committingRef.current = true;
+      clearCommitStallTimer();
       inFlightCommitRef.current = {
         sessionId: targetSessionId,
         operationId,
@@ -1092,6 +1108,7 @@ export function useSessionContinuation({
         submittedDraftVersion,
         targetProviderId: selectedTarget?.provider.providerId,
         targetModelValue: selectedTarget?.modelValue || selectedTarget?.modelId,
+        startedAtMs: Date.now(),
       };
       setPhase('sending_preparing');
       setErrorState(null);
@@ -1168,6 +1185,28 @@ export function useSessionContinuation({
         if (mapped) {
           setPhase(mapped);
         }
+        // BUG 0110：非终态返回后挂接超时对账守卫，防止 WatchSession 丢帧导致 committingRef 永久锁死。
+        clearCommitStallTimer();
+        const opIdForWatch = op.operationId || operationId;
+        commitStallTimerRef.current = setTimeout(() => {
+          commitStallTimerRef.current = null;
+          const activeCommit = inFlightCommitRef.current;
+          if (!mountedRef.current || !activeCommit || activeCommit.operationId !== operationId) {
+            return;
+          }
+          committingRef.current = false;
+          inFlightCommitRef.current = null;
+          setReconcileOpId(opIdForWatch);
+          setPhase('reconcile_required');
+          setErrorState({
+            message: '渠道切换进度同步超时，请刷新确认远端结果或结束核对后重试。',
+            technicalDetail: {
+              operationPrefix: opIdForWatch.slice(0, 8),
+              stage: 'commit_sync_timeout',
+            },
+          });
+          void onRefreshSession?.(targetSessionId);
+        }, CONTINUATION_COMMIT_STALL_TIMEOUT_MS);
       } catch (err) {
         if (!mountedRef.current || activeSessionIdRef.current?.trim() !== targetSessionId) {
           committingRef.current = false;
@@ -1193,11 +1232,13 @@ export function useSessionContinuation({
       }
     },
     [
+      clearCommitStallTimer,
       draftKey,
       finalizeCommitted,
       isLocalDaemon,
       markNodeUnsupported,
       onPushToast,
+      onRefreshSession,
       prepareResponse,
       selectedTarget,
       workspaceRoot,
@@ -1225,8 +1266,29 @@ export function useSessionContinuation({
   );
 
   const cancelContinuation = React.useCallback(
-    (info?: { readonly hadGeneratedSummary?: boolean }) => {
-      if (committingRef.current) return;
+    (info?: { readonly hadGeneratedSummary?: boolean; readonly force?: boolean }) => {
+      if (committingRef.current) {
+        const inFlight = inFlightCommitRef.current;
+        const canForceEscape =
+          Boolean(info?.force) ||
+          !inFlight ||
+          Date.now() - inFlight.startedAtMs >= CONTINUATION_FORCE_CANCEL_AFTER_MS;
+        if (!canForceEscape) return;
+        const targetSessionId = activeSessionIdRef.current?.trim();
+        const opId = inFlight?.operationId ?? '';
+        resetLocalContinuationState();
+        if (targetSessionId && opId) {
+          void getVerdorClient()
+            .cancelContinuation({
+              sessionId: targetSessionId,
+              operationId: opId,
+              abandonReconcile: true,
+            })
+            .catch(() => {});
+        }
+        onPushToast?.('已退出渠道切换等待，可刷新对话确认最新状态。', 'info');
+        return;
+      }
       const targetSessionId = activeSessionIdRef.current?.trim();
       const targetName = selectedTarget?.provider.displayName || '目标渠道';
       const stalePreviewId = prepareResponse?.previewId;

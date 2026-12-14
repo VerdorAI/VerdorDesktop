@@ -903,6 +903,27 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
     set({ fileDiffCache: cache });
   };
 
+  const GIT_WRITE_TIMEOUT_MS = 25_000;
+  const DRAFT_SAVE_TIMEOUT_MS = 15_000;
+  const LEAVE_GUARD_FLUSH_TIMEOUT_MS = 6_000;
+
+  const withBudgetTimeout = <T>(
+    promise: Promise<T>,
+    timeoutMs: number,
+    message: string,
+  ): Promise<T> => {
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const timeoutPromise = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error(message)), timeoutMs);
+    });
+    return Promise.race([promise, timeoutPromise]).finally(() => {
+      if (timer !== null) {
+        clearTimeout(timer);
+        timer = null;
+      }
+    });
+  };
+
   const applyGitMutation = async <T extends { status: GetGitStatusResponse__Output | null }>(
     root: string, run: () => Promise<T>, paths?: readonly string[],
   ): Promise<T> => {
@@ -911,7 +932,11 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
     }
     const epoch = generation;
     try {
-      const response = await run();
+      const response = await withBudgetTimeout(
+        run(),
+        GIT_WRITE_TIMEOUT_MS,
+        'Git 操作等待响应超时，请稍后刷新核对最新状态',
+      );
       if (generation !== epoch) return response;
       bump(gitVersions, root);
       const relatedPaths = paths?.length ? new Set(paths) : undefined;
@@ -2320,14 +2345,18 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
       let runPromise: Promise<SaveFileDraftResult> | null = null;
       runPromise = (async () => {
         try {
-          const res = await client.writeWorkspaceFile!({
-            workspaceRoot: safeRoot,
-            relativePath: normPath,
-            textContent: writtenContent,
-            ...(expectedSha256 ? { expectedSha256 } : {}),
-            ...(opts?.createIfMissing ? { createIfMissing: true } : {}),
-            ...(opts?.forceOverwrite ? { forceOverwrite: true } : {}),
-          });
+          const res = await withBudgetTimeout(
+            client.writeWorkspaceFile!({
+              workspaceRoot: safeRoot,
+              relativePath: normPath,
+              textContent: writtenContent,
+              ...(expectedSha256 ? { expectedSha256 } : {}),
+              ...(opts?.createIfMissing ? { createIfMissing: true } : {}),
+              ...(opts?.forceOverwrite ? { forceOverwrite: true } : {}),
+            }),
+            DRAFT_SAVE_TIMEOUT_MS,
+            '保存文件等待响应超时，请检查连接后重试',
+          );
           if (generation !== epoch) {
             return { ok: false, error: '工作区已重置' };
           }
@@ -2640,7 +2669,43 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
       if (entry.saveState === 'conflict' || entry.saveState === 'deleted') {
         return false;
       }
-      const res = await get().saveFileDraft(safeRoot, normPath);
+      // BUG 0110：标签离开守卫限时等待自动保存，超时立即释放锁并放行关闭，绝不因写盘挂起锁死标签页。
+      let timedOut = false;
+      let timer: ReturnType<typeof setTimeout> | null = null;
+      const res = await Promise.race([
+        get().saveFileDraft(safeRoot, normPath),
+        new Promise<SaveFileDraftResult>((resolve) => {
+          timer = setTimeout(() => {
+            timedOut = true;
+            resolve({ ok: false, error: '保存响应超时' });
+          }, LEAVE_GUARD_FLUSH_TIMEOUT_MS);
+        }),
+      ]).finally(() => {
+        if (timer !== null) {
+          clearTimeout(timer);
+          timer = null;
+        }
+      });
+      if (timedOut) {
+        draftSaveInFlight.delete(key);
+        set((prev) => {
+          const cur = prev.fileDrafts[key];
+          if (!cur) return prev;
+          return withDrafts({
+            ...prev.fileDrafts,
+            [key]: {
+              ...cur,
+              inFlight: false,
+              savingRevision: null,
+              requestGen: cur.requestGen + 1,
+              saveState: 'error',
+              errorMessage: '保存响应超时，草稿仍保留在本地',
+            },
+          });
+        });
+        useUiStore.getState().pushToast('文件保存响应较慢，已解除关闭锁定，未保存内容仍保留在草稿中', 'warning');
+        return true;
+      }
       return res.ok;
     },
 
