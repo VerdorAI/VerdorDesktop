@@ -36,6 +36,8 @@ export interface BrowserViewportBounds {
   readonly width: number;
   /** 视口高度（像素）。 */
   readonly height: number;
+  /** 可选内缩像素；省略时沿用默认 8px，由外层景深框架自行测量内槽时传 `0`。 */
+  readonly insetPx?: number;
 }
 
 /**
@@ -102,4 +104,69 @@ export interface DaemonBrowserCookieEntry {
 export interface DaemonBrowserImportCookiesResult {
   readonly importedCount: number;
   readonly skippedCount: number;
+}
+
+// ==============================
+// Browser Use 控制态、物化协议与元素圈选标注类型（design/0061）
+// ==============================
+
+/** 内置浏览器标签页的人机共驾控制状态。 */
+export type BrowserControlState =
+  | 'idle'
+  | 'agent_controlled'
+  | 'paused_by_human'
+  | 'paused_by_devtools';
+
+/** 用户针对浏览器标签页发起的控制权转换动作。 */
+export type BrowserTabControlAction = 'handoff' | 'pause' | 'resume' | 'reclaim';
+
+/** 主进程向渲染层推送的浏览器受控状态变更快照。 */
+export interface BrowserControlStateEvent {
+  readonly surfaceKey: BrowserSurfaceKey;
+  readonly tabId: string;
+  readonly ownerSessionId: string;
+  readonly handedOffFromUser: boolean;
+  readonly controlState: BrowserControlState;
+  readonly controlEpoch: number;
+  readonly stateRevision: number;
+  readonly displayHost: string;
+  readonly title?: string;
+  readonly pauseReason?: string;
+  readonly devtoolsOpened?: boolean;
+  readonly surfaceDestroyed?: boolean;
+}
+
+/** 主进程请求渲染层原子创建或聚焦会话专属受控标签页的物化载荷。 */
+export interface BrowserTabMaterializeEvent {
+  readonly requestId: string;
+  readonly sessionId: string;
+  readonly tabId: string;
+  readonly surfaceKey: BrowserSurfaceKey;
+  readonly url: string;
+  readonly viewport?: BrowserViewportPreset;
+}
+
+/** 页面元素可视化圈选标注采集的结构化上下文（回填左侧输入舱 `BrowserAnnotationQuote`）。 */
+export interface BrowserElementAnnotation {
+  readonly annotationId: string;
+  readonly surfaceKey: BrowserSurfaceKey;
+  readonly tabId: string;
+  readonly url: string;
+  readonly title: string;
+  readonly selector: string;
+  readonly role?: string;
+  readonly accessibleName?: string;
+  readonly textPreview?: string;
+  readonly outerHtmlPreview?: string;
+  readonly computedStyles?: Readonly<Record<string, string>>;
+  readonly boundingBox: {
+    readonly x: number;
+    readonly y: number;
+    readonly width: number;
+    readonly height: number;
+  };
+  readonly note: string;
+  readonly elementSnapshotDataUrl?: string;
+  /** 为 `true` 表示标注模式因按 Esc、页面导航或外部关闭而结束（渲染层据此复位高亮态）。 */
+  readonly cancelled?: boolean;
 }

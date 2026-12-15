@@ -127,6 +127,7 @@ function makeConfigSummary(instructionPath: string): GetConfigSummaryResponse__O
     archivedWorktreeTtlDays: 0,
     maxRollbackCheckpoints: 20,
     allowBrowserInternalCookies: false,
+    browserUseAllowedDomains: null,
     customAcpProviders: [],
   };
 }

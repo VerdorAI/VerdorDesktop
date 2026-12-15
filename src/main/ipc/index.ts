@@ -43,7 +43,7 @@
 import { BrowserWindow, ipcMain } from 'electron';
 import { IPC_EVENTS } from '../../shared/contracts/channels';
 import type { WindowManager } from '../app';
-import type { BrowserSurfaceManager } from '../browser';
+import type { BrowserAutomationController, BrowserSurfaceManager } from '../browser';
 import { registerBrowserIpc } from './browser.ipc';
 import type { ConnectionManager } from '../connection-manager';
 import { registerBackgroundIpc } from './background.ipc';
@@ -100,6 +100,7 @@ export function registerVerdorIpc(
   windows: WindowManager,
   updater?: DesktopUpdaterService,
   deepLinks?: DeepLinkController,
+  browserAutomation?: BrowserAutomationController,
 ): () => void {
   const onStateChanged = (state: unknown) => broadcastToWindows(IPC_EVENTS.connectionState, state);
   const onNotice = (frame: unknown) => broadcastToWindows(IPC_EVENTS.noticeFrame, frame);
@@ -126,7 +127,7 @@ export function registerVerdorIpc(
     ...registerConnectionIpc(manager),
     ...registerSessionIpc(manager),
     ...registerBackgroundIpc(manager),
-    ...registerBrowserIpc(browserSurfaces, windows),
+    ...registerBrowserIpc(browserSurfaces, windows, browserAutomation, manager),
     ...registerWorkspaceIpc(manager),
     ...registerConfigIpc(manager),
     ...registerHubIpc(manager),

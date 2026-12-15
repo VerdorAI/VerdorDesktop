@@ -1,6 +1,7 @@
 // Original file: proto/verdor/core/v1/config.proto
 
 import type { BambooCapabilitiesConfig as _verdor_core_v1_BambooCapabilitiesConfig, BambooCapabilitiesConfig__Output as _verdor_core_v1_BambooCapabilitiesConfig__Output } from '../../../verdor/core/v1/BambooCapabilitiesConfig';
+import type { BrowserAllowedDomains as _verdor_core_v1_BrowserAllowedDomains, BrowserAllowedDomains__Output as _verdor_core_v1_BrowserAllowedDomains__Output } from '../../../verdor/core/v1/BrowserAllowedDomains';
 
 export interface UpdateSettingsRequest {
   'defaultProvider'?: (string);
@@ -19,6 +20,9 @@ export interface UpdateSettingsRequest {
   'archivedWorktreeTtlDays'?: (number);
   'mergeSteering'?: (boolean);
   'mergeFollowUp'?: (boolean);
+  'browserUseEnabled'?: (boolean);
+  'enableFullCdpAccess'?: (boolean);
+  'browserUseAllowedDomains'?: (_verdor_core_v1_BrowserAllowedDomains | null);
   '_defaultProvider'?: "defaultProvider";
   '_defaultModel'?: "defaultModel";
   '_defaultThinkingLevel'?: "defaultThinkingLevel";
@@ -34,6 +38,8 @@ export interface UpdateSettingsRequest {
   '_archivedWorktreeTtlDays'?: "archivedWorktreeTtlDays";
   '_mergeSteering'?: "mergeSteering";
   '_mergeFollowUp'?: "mergeFollowUp";
+  '_browserUseEnabled'?: "browserUseEnabled";
+  '_enableFullCdpAccess'?: "enableFullCdpAccess";
 }
 
 export interface UpdateSettingsRequest__Output {
@@ -53,6 +59,9 @@ export interface UpdateSettingsRequest__Output {
   'archivedWorktreeTtlDays'?: (number);
   'mergeSteering'?: (boolean);
   'mergeFollowUp'?: (boolean);
+  'browserUseEnabled'?: (boolean);
+  'enableFullCdpAccess'?: (boolean);
+  'browserUseAllowedDomains': (_verdor_core_v1_BrowserAllowedDomains__Output | null);
   '_defaultProvider'?: "defaultProvider";
   '_defaultModel'?: "defaultModel";
   '_defaultThinkingLevel'?: "defaultThinkingLevel";
@@ -68,4 +77,6 @@ export interface UpdateSettingsRequest__Output {
   '_archivedWorktreeTtlDays'?: "archivedWorktreeTtlDays";
   '_mergeSteering'?: "mergeSteering";
   '_mergeFollowUp'?: "mergeFollowUp";
+  '_browserUseEnabled'?: "browserUseEnabled";
+  '_enableFullCdpAccess'?: "enableFullCdpAccess";
 }

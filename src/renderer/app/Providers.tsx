@@ -157,6 +157,45 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
     };
   }, [activeNodeKey, connectionStatus]);
 
+  // Electron 桌面端全局挂载 Browser Use 人机共驾桥接订阅：
+  // 即使右侧浏览器面板尚未打开，智能体发起 open_tab 物化请求、控制态变化或元素标注仍可立即响应。
+  useEffect(() => {
+    if (!getPlatformCapabilities().canEmbedNativeBrowser) return undefined;
+    const nativeBrowser = getVerdorClient().browser;
+    if (!nativeBrowser) return undefined;
+
+    const unsubControl = nativeBrowser.onControlStateChanged?.((event) => {
+      useBrowserStore.getState().applyControlStateEvent(event);
+    });
+    const unsubMaterialize = nativeBrowser.onTabMaterializeRequest?.((event) => {
+      useBrowserStore.getState().materializeControlledTab(event);
+    });
+    const unsubAnnotated = nativeBrowser.onElementAnnotated?.((annotation) => {
+      const browserStore = useBrowserStore.getState();
+      browserStore.setAnnotatingSurface(null);
+      if (!annotation.cancelled) {
+        browserStore.setPendingAnnotation(annotation);
+      }
+    });
+
+    const reportCurrentSession = (sessionId: string | null) => {
+      void nativeBrowser.reportActiveSession?.(sessionId ?? '').catch(() => {});
+    };
+    reportCurrentSession(useSessionStore.getState().activeSessionId);
+    const unsubSession = useSessionStore.subscribe((state, prev) => {
+      if (state.activeSessionId !== prev.activeSessionId) {
+        reportCurrentSession(state.activeSessionId);
+      }
+    });
+
+    return () => {
+      unsubControl?.();
+      unsubMaterialize?.();
+      unsubAnnotated?.();
+      unsubSession();
+    };
+  }, [activeNodeKey, connectionStatus]);
+
   // 在路由器首跳重定向（`/` -> `/connect`）前同步捕获入口 Hash，区分显式深链与正常默认启动。
   const initialHashRef = React.useRef<string>(
     typeof window !== 'undefined' ? window.location.hash : '',
@@ -299,6 +338,42 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
 
     const unsubNotice = client.onNotice((frame) => {
       useSessionStore.getState().handleNotice(frame);
+      const browserNotice = (frame as { browserControlState?: {
+        sessionId?: string;
+        tabId?: string;
+        controlState?: string;
+        controlEpoch?: string | number;
+        stateRevision?: string | number;
+        displayHost?: string;
+        pauseReason?: string;
+      } }).browserControlState;
+      if (frame.payload === 'browserControlState' && browserNotice?.tabId) {
+        const mappedState =
+          browserNotice.controlState === 'BROWSER_CONTROL_STATE_AGENT_CONTROLLED'
+            ? 'agent_controlled'
+            : browserNotice.controlState === 'BROWSER_CONTROL_STATE_PAUSED_BY_HUMAN'
+              ? 'paused_by_human'
+              : browserNotice.controlState === 'BROWSER_CONTROL_STATE_PAUSED_BY_DEVTOOLS'
+                ? 'paused_by_devtools'
+                : 'idle';
+        const byPane = useBrowserStore.getState().byPane;
+        for (const paneKey of ['pane-0', 'pane-1'] as const) {
+          const tab = byPane[paneKey].tabs.find((t) => t.id === browserNotice.tabId);
+          if (tab) {
+            useBrowserStore.getState().applyControlStateEvent({
+              surfaceKey: tab.surfaceKey,
+              tabId: tab.id,
+              ownerSessionId: browserNotice.sessionId ?? '',
+              handedOffFromUser: Boolean(tab.handedOffFromUser),
+              controlState: mappedState,
+              controlEpoch: Number(browserNotice.controlEpoch ?? 0),
+              stateRevision: Number(browserNotice.stateRevision ?? 0),
+              displayHost: browserNotice.displayHost ?? '',
+              pauseReason: browserNotice.pauseReason || undefined,
+            });
+          }
+        }
+      }
       if (frame.payload === 'sessionChanged' && frame.sessionChanged) {
         const { action, sessionId } = frame.sessionChanged;
         const archive = useArchiveStore.getState();

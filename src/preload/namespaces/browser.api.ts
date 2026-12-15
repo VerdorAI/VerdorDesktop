@@ -7,7 +7,7 @@ import { subscribeIpcEvent } from './connection.api';
 // 导出原生浏览器 Preload 桥接
 // ==============================
 
-/** [Preload] 挂载至 `window.verdor.browser` 的白名单请求与导航状态订阅。 */
+/** [Preload] 挂载至 `window.verdor.browser` 的白名单请求与导航/控制态订阅。 */
 export const browserApi: DesktopBrowserBridge = {
   navigate: (paneKey, url, bounds) => ipcRenderer.invoke(IPC_INVOKE.browserNavigate, paneKey, url, bounds),
   goBack: (paneKey) => ipcRenderer.invoke(IPC_INVOKE.browserGoBack, paneKey),
@@ -21,4 +21,15 @@ export const browserApi: DesktopBrowserBridge = {
   exportLegacyCookies: () => ipcRenderer.invoke(IPC_INVOKE.browserExportLegacyCookies),
   clearLegacyCookies: () => ipcRenderer.invoke(IPC_INVOKE.browserClearLegacyCookies),
   onCookiesChanged: (cb) => subscribeIpcEvent(IPC_EVENTS.browserCookiesChanged, () => cb()),
+  setTabControlState: (surfaceKey, action, sessionId) =>
+    ipcRenderer.invoke(IPC_INVOKE.browserSetTabControlState, surfaceKey, action, sessionId),
+  setAnnotationMode: (surfaceKey, enabled) =>
+    ipcRenderer.invoke(IPC_INVOKE.browserSetAnnotationMode, surfaceKey, enabled),
+  ackTabMaterialized: (requestId, surfaceKey, bounds) =>
+    ipcRenderer.invoke(IPC_INVOKE.browserAckTabMaterialized, requestId, surfaceKey, bounds),
+  reportActiveSession: (sessionId) =>
+    ipcRenderer.invoke(IPC_INVOKE.browserReportActiveSession, sessionId),
+  onControlStateChanged: (cb) => subscribeIpcEvent(IPC_EVENTS.browserControlStateChanged, cb),
+  onTabMaterializeRequest: (cb) => subscribeIpcEvent(IPC_EVENTS.browserTabMaterialize, cb),
+  onElementAnnotated: (cb) => subscribeIpcEvent(IPC_EVENTS.browserElementAnnotated, cb),
 };

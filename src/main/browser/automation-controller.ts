@@ -1,0 +1,1607 @@
+/**
+ * `[Main]` 内置浏览器 Browser Use 自动化控制器与人机共驾仲裁器（`design/0061`）。
+ *
+ * @remarks
+ * 负责在主进程中维护受控标签页的 `webContents.debugger` 精准附着生命周期、
+ * 单表面串行指令队列、受控外域导航守卫、实时人类接管（`before-mouse-event` + `before-input-event` + `controlEpoch`）、
+ * DevTools 互斥降级、CDP AXTree 快照、独立实时截图、脱敏诊断缓冲与可视化圈选标注。
+ */
+
+import type { WebContents } from 'electron';
+import { randomUUID } from 'node:crypto';
+import type {
+  BrowserControlState,
+  BrowserControlStateEvent,
+  BrowserElementAnnotation,
+  BrowserSurfaceKey,
+  BrowserTabControlAction,
+  BrowserTabMaterializeEvent,
+  BrowserViewportBounds,
+  BrowserViewportPreset,
+} from '../../shared/types/browser';
+import {
+  cancelElementAnnotationPicker,
+  runElementAnnotationPicker,
+} from './annotation-injector';
+import {
+  compileAXTreeNodes,
+  parseRefEpoch,
+  type AXRefTarget,
+  type CdpAXNode,
+} from './ax-snapshot';
+import {
+  validateAllowedBrowserUrl,
+  type BrowserSurfaceManager,
+} from './browser-surface-manager';
+
+// ==============================
+// 导出常量、命令契约与自动化控制器
+// ==============================
+
+/** L3 开发者模式「高级浏览器调试能力」桌面端二次复核正向方法白名单（与 Daemon 对齐）。 */
+export const ALLOWED_ADVANCED_CDP_METHODS = new Set<string>([
+  'DOM.getDocument',
+  'DOM.querySelector',
+  'DOM.querySelectorAll',
+  'DOM.getOuterHTML',
+  'CSS.getComputedStyleForNode',
+  'CSS.getMatchedStylesForNode',
+  'Accessibility.getFullAXTree',
+  'Runtime.getProperties',
+  'Page.getLayoutMetrics',
+  'Performance.getMetrics',
+  'Emulation.setDeviceMetricsOverride',
+]);
+
+/** 单次来自 Daemon 的浏览器原子指令载荷。 */
+export interface IncomingBrowserCommand {
+  readonly requestId: string;
+  readonly sessionId: string;
+  readonly tabId: string;
+  readonly action: string;
+  readonly payloadJson: string;
+  readonly timeoutMs: number;
+  readonly expectedControlEpoch: number;
+}
+
+/** 回传给 Daemon 的单次浏览器原子指令结果。 */
+export interface OutgoingBrowserCommandResult {
+  readonly requestId: string;
+  readonly ok: boolean;
+  readonly errorCode?: string;
+  readonly errorMessage?: string;
+  readonly resultJson?: string;
+  readonly imagePng?: Uint8Array;
+}
+
+/** `BrowserAutomationController` 与外层 IPC / gRPC 桥接的回调集合。 */
+export interface BrowserAutomationControllerDeps {
+  readonly surfaces: BrowserSurfaceManager;
+  readonly onControlStateChanged: (event: BrowserControlStateEvent) => void;
+  readonly onTabMaterializeRequest: (event: BrowserTabMaterializeEvent) => void;
+  readonly onElementAnnotated: (annotation: BrowserElementAnnotation) => void;
+}
+
+interface SyntheticMouseExpectation {
+  readonly type: string;
+  readonly button: string;
+  readonly expiresAt: number;
+}
+
+interface SanitizedConsoleEntry {
+  readonly level: string;
+  readonly text: string;
+  readonly timestamp: number;
+}
+
+interface SanitizedNetworkEntry {
+  readonly requestId: string;
+  readonly method: string;
+  readonly origin: string;
+  readonly path: string;
+  readonly resourceType: string;
+  status?: number;
+  failed?: boolean;
+  errorText?: string;
+  readonly startedAt: number;
+  durationMs?: number;
+}
+
+interface ControlledSurfaceState {
+  readonly surfaceKey: BrowserSurfaceKey;
+  readonly tabId: string;
+  ownerSessionId: string;
+  handedOffFromUser: boolean;
+  controlState: BrowserControlState;
+  controlEpoch: number;
+  displayHost: string;
+  title: string;
+  pauseReason: string;
+  devtoolsOpened: boolean;
+  debuggerAttached: boolean;
+  expectedLocalDetach: boolean;
+  documentEpoch: number;
+  snapshotEpoch: number;
+  refs: ReadonlyMap<string, AXRefTarget>;
+  approvedHosts: Set<string>;
+  syntheticMouseQueue: SyntheticMouseExpectation[];
+  consoleRing: SanitizedConsoleEntry[];
+  networkRing: SanitizedNetworkEntry[];
+  networkById: Map<string, SanitizedNetworkEntry>;
+  inflightNetworkIds: Set<string>;
+  cleanupListeners?: () => void;
+}
+
+interface PendingMaterialization {
+  readonly tabId: string;
+  readonly resolve: (ack: { surfaceKey: BrowserSurfaceKey; bounds: BrowserViewportBounds }) => void;
+  readonly reject: (err: Error) => void;
+  readonly timer: ReturnType<typeof setTimeout>;
+}
+
+const MAX_DIAGNOSTIC_RING = 50;
+const MAX_CONTROLLED_TABS_PER_SESSION = 4;
+const SCREENSHOT_TIMEOUT_MS = 2_500;
+const MAX_SCREENSHOT_PNG_BYTES = 2 * 1024 * 1024;
+const MATERIALIZE_TIMEOUT_MS = 8_000;
+const DEFAULT_ALLOWED_DOMAINS = ['localhost', '127.0.0.1', '::1'];
+
+/**
+ * `[Main]` 管理全部受控内嵌浏览器表面的 CDP 执行、单表面串行队列、外域导航守卫、实时接管、DevTools 互斥与可视化标注。
+ */
+export class BrowserAutomationController {
+  private readonly entriesBySurface = new Map<BrowserSurfaceKey, ControlledSurfaceState>();
+  private readonly surfaceByTabId = new Map<string, BrowserSurfaceKey>();
+  private readonly pendingMaterializations = new Map<string, PendingMaterialization>();
+  private readonly surfaceQueues = new Map<BrowserSurfaceKey, Promise<void>>();
+  private readonly inflightCommands = new Map<
+    string,
+    { surfaceKey?: BrowserSurfaceKey; abort: (code: string, message: string) => void }
+  >();
+  private readonly annotatingSurfaces = new Set<BrowserSurfaceKey>();
+  private allowedDomains = new Set<string>(DEFAULT_ALLOWED_DOMAINS);
+  private stateRevision = 0;
+
+  constructor(private readonly deps: BrowserAutomationControllerDeps) {
+    this.deps.surfaces.setHooks({
+      isSurfaceBusy: (paneKey) => this.isSurfaceBusy(paneKey),
+      isSurfaceControlled: (paneKey) => this.isSurfaceControlled(paneKey),
+      isControlledNavigationAllowed: (paneKey, targetUrl) =>
+        this.isControlledNavigationAllowed(paneKey, targetUrl),
+      onSurfaceDisposed: (paneKey) => this.handleSurfaceDisposed(paneKey),
+    });
+  }
+
+  /** 判断指定表面是否处于受控态或存在在途指令（供 LRU 驱逐保护）。 */
+  public isSurfaceBusy(surfaceKey: BrowserSurfaceKey): boolean {
+    const entry = this.entriesBySurface.get(surfaceKey);
+    if (entry && entry.controlState !== 'idle') return true;
+    for (const req of this.inflightCommands.values()) {
+      if (req.surfaceKey === surfaceKey) return true;
+    }
+    return this.annotatingSurfaces.has(surfaceKey);
+  }
+
+  /** 判断指定表面当前是否归属智能体活跃受控态。 */
+  public isSurfaceControlled(surfaceKey: BrowserSurfaceKey): boolean {
+    return this.entriesBySurface.get(surfaceKey)?.controlState === 'agent_controlled';
+  }
+
+  /** 校验受控表面顶层导航或 302 重定向的目标主机是否已获授权（信任主机列表或本标签已审批外域）。 */
+  public isControlledNavigationAllowed(surfaceKey: BrowserSurfaceKey, targetUrl: string): boolean {
+    const entry = this.entriesBySurface.get(surfaceKey);
+    if (!entry || entry.controlState !== 'agent_controlled') return true;
+    const host = normalizeHostname(targetUrl);
+    if (!host) return false;
+    return this.allowedDomains.has(host) || entry.approvedHosts.has(host);
+  }
+
+  /** 返回当前所有受控/暂停态的标签页状态快照（用于 gRPC 心跳对账）。 */
+  public listBoundStates(): BrowserControlStateEvent[] {
+    const out: BrowserControlStateEvent[] = [];
+    for (const entry of this.entriesBySurface.values()) {
+      if (entry.controlState === 'idle') continue;
+      out.push(this.buildStateEvent(entry));
+    }
+    return out;
+  }
+
+  /** 渲染层完成受控标签页物化与边界测量后的回执入口（支持 pane-0 或 pane-1 动态归属）。 */
+  public ackTabMaterialized(
+    requestId: string,
+    surfaceKey: BrowserSurfaceKey,
+    bounds: BrowserViewportBounds,
+  ): void {
+    const pending = this.pendingMaterializations.get(requestId);
+    if (!pending) return;
+    if (extractTabIdFromSurfaceKey(surfaceKey) !== pending.tabId) return;
+    this.pendingMaterializations.delete(requestId);
+    clearTimeout(pending.timer);
+    pending.resolve({ surfaceKey, bounds });
+  }
+
+  /** 处理本机用户在桌面端点击「交给智能体 / 暂停接管 / 继续 / 收回标签」触发的控制权变更。 */
+  public async setTabControlState(
+    surfaceKey: BrowserSurfaceKey,
+    action: BrowserTabControlAction,
+    sessionId?: string,
+  ): Promise<BrowserControlStateEvent> {
+    const tabId = extractTabIdFromSurfaceKey(surfaceKey);
+    let entry = this.entriesBySurface.get(surfaceKey);
+
+    if (action === 'handoff') {
+      const sid = (sessionId ?? '').trim();
+      if (!sid) throw new Error('移交标签页给智能体需要提供当前会话 ID');
+      const contents = this.deps.surfaces.getWebContents(surfaceKey);
+      if (!contents) throw new Error('当前标签页尚未加载可控制的网页内容');
+
+      if (!entry) {
+        this.assertSessionTabCapacity(sid);
+        entry = this.createEntry(surfaceKey, tabId, sid, true);
+      } else {
+        entry.ownerSessionId = sid;
+        entry.handedOffFromUser = true;
+      }
+      const currentUrl = contents.getURL();
+      const host = normalizeHostname(currentUrl);
+      if (host) entry.approvedHosts.add(host);
+      entry.controlEpoch += 1;
+      entry.pauseReason = '';
+      entry.displayHost = extractDisplayHost(currentUrl);
+      entry.title = contents.getTitle();
+      this.bindWebContentsListeners(entry, contents);
+
+      if (contents.isDevToolsOpened()) {
+        entry.devtoolsOpened = true;
+        entry.controlState = 'paused_by_devtools';
+        entry.pauseReason = 'devtools_attached';
+      } else {
+        await this.ensureDebuggerAttached(entry, contents);
+        entry.controlState = 'agent_controlled';
+      }
+      return this.emitState(entry);
+    }
+
+    if (!entry) {
+      return {
+        surfaceKey,
+        tabId,
+        ownerSessionId: sessionId ?? '',
+        handedOffFromUser: false,
+        controlState: 'idle',
+        controlEpoch: 0,
+        stateRevision: ++this.stateRevision,
+        displayHost: '',
+      };
+    }
+
+    if (action === 'pause') {
+      this.pauseEntry(entry, 'paused_by_human', 'paused_by_user');
+      return this.buildStateEvent(entry);
+    }
+
+    if (action === 'resume') {
+      const contents = this.deps.surfaces.getWebContents(surfaceKey);
+      if (!contents) {
+        this.reclaimEntry(entry, 'surface_destroyed', true);
+        throw new Error('目标标签页已关闭，无法恢复控制');
+      }
+      if (contents.isDevToolsOpened()) {
+        entry.devtoolsOpened = true;
+        entry.controlState = 'paused_by_devtools';
+        entry.pauseReason = 'devtools_attached';
+        this.emitState(entry);
+        throw new Error('请先关闭开发者工具窗口，再恢复智能体控制');
+      }
+      await this.ensureDebuggerAttached(entry, contents);
+      const currentUrl = contents.getURL();
+      const host = normalizeHostname(currentUrl);
+      if (host) entry.approvedHosts.add(host);
+      entry.controlEpoch += 1;
+      entry.controlState = 'agent_controlled';
+      entry.pauseReason = '';
+      entry.devtoolsOpened = false;
+      entry.displayHost = extractDisplayHost(currentUrl);
+      entry.title = contents.getTitle();
+      return this.emitState(entry);
+    }
+
+    // reclaim
+    this.reclaimEntry(entry, 'reclaimed_by_user', false);
+    return this.buildStateEvent(entry);
+  }
+
+  /** 处理来自 Daemon 双向控制流的远端控制指令（pause / resume / reclaim，绝不接受远端 handoff）。 */
+  public async handleDaemonDirective(
+    sessionId: string,
+    tabId: string,
+    action: string,
+  ): Promise<void> {
+    const normalized = action.trim().toLowerCase();
+    if (normalized === 'handoff') return;
+    const surfaceKey = this.surfaceByTabId.get(tabId);
+    if (!surfaceKey) return;
+    const entry = this.entriesBySurface.get(surfaceKey);
+    if (!entry) return;
+    if (sessionId && entry.ownerSessionId !== sessionId) return;
+
+    if (normalized === 'pause') {
+      this.pauseEntry(entry, 'paused_by_human', 'paused_by_daemon');
+    } else if (normalized === 'resume') {
+      await this.setTabControlState(surfaceKey, 'resume', entry.ownerSessionId).catch(() => {});
+    } else if (normalized === 'reclaim') {
+      this.reclaimEntry(entry, 'reclaimed_by_daemon', false);
+    }
+  }
+
+  /** 取消在途的指定指令（供 Daemon `CancelBrowserCommand` 调用）。 */
+  public cancelCommand(requestId: string, reason: string): void {
+    const inflight = this.inflightCommands.get(requestId);
+    if (!inflight) return;
+    this.inflightCommands.delete(requestId);
+    inflight.abort('COMMAND_CANCELLED', `指令已中止：${reason || 'cancelled'}`);
+  }
+
+  /** 开启或关闭指定页面的独立可视化元素圈选标注（`AnnotationOnly`）。 */
+  public async setAnnotationMode(surfaceKey: BrowserSurfaceKey, enabled: boolean): Promise<void> {
+    const contents = this.deps.surfaces.getWebContents(surfaceKey);
+    const tabId = extractTabIdFromSurfaceKey(surfaceKey);
+    if (!contents) {
+      this.annotatingSurfaces.delete(surfaceKey);
+      if (enabled) throw new Error('请先在内置浏览器中打开网页，再开启元素圈选');
+      this.emitAnnotationCancelled(surfaceKey, tabId);
+      return;
+    }
+
+    if (!enabled) {
+      this.annotatingSurfaces.delete(surfaceKey);
+      await cancelElementAnnotationPicker(contents);
+      this.emitAnnotationCancelled(surfaceKey, tabId);
+      return;
+    }
+
+    // 若当前页面处于智能体受控态，先暂停智能体输入，避免标注过程与自动点击冲突。
+    const entry = this.entriesBySurface.get(surfaceKey);
+    if (entry && entry.controlState === 'agent_controlled') {
+      this.pauseEntry(entry, 'paused_by_human', 'annotation_picker');
+    }
+
+    this.annotatingSurfaces.add(surfaceKey);
+
+    void runElementAnnotationPicker(contents, surfaceKey, tabId)
+      .then((annotation) => {
+        this.annotatingSurfaces.delete(surfaceKey);
+        if (annotation) {
+          this.deps.onElementAnnotated(annotation);
+        } else {
+          this.emitAnnotationCancelled(surfaceKey, tabId);
+        }
+      })
+      .catch(() => {
+        this.annotatingSurfaces.delete(surfaceKey);
+        this.emitAnnotationCancelled(surfaceKey, tabId);
+      });
+  }
+
+  /** 执行来自 Daemon 双向控制流的单次原子浏览器指令（同表面严格串行排队）。 */
+  public async executeCommand(
+    cmd: IncomingBrowserCommand,
+  ): Promise<OutgoingBrowserCommandResult> {
+    let args: Record<string, unknown> = {};
+    if (cmd.payloadJson && cmd.payloadJson.trim() !== '') {
+      try {
+        const parsed = JSON.parse(cmd.payloadJson);
+        if (parsed && typeof parsed === 'object') args = parsed as Record<string, unknown>;
+      } catch {
+        return failResult(cmd.requestId, 'INVALID_ARGUMENT', '指令载荷不是合法的 JSON 对象');
+      }
+    }
+
+    // 同步来自 Daemon 侧的最新信任主机配置（用于受控页内部导航守卫）。
+    this.syncAllowedDomainsFromPayload(args);
+
+    const surfaceKeyHint = this.resolveSurfaceKeyHint(cmd.sessionId, cmd.tabId);
+    const run = () => this.executeCommandCore(cmd, args, surfaceKeyHint);
+
+    if (!surfaceKeyHint) {
+      return run();
+    }
+
+    // 单表面串行队列：避免并发指令交错篡改合成鼠标队列与快照代次。
+    const previous = this.surfaceQueues.get(surfaceKeyHint) ?? Promise.resolve();
+    let releaseQueue!: () => void;
+    const currentTail = new Promise<void>((resolve) => {
+      releaseQueue = resolve;
+    });
+    const nextChain = previous.then(() => currentTail);
+    this.surfaceQueues.set(surfaceKeyHint, nextChain);
+
+    await previous;
+    try {
+      return await run();
+    } finally {
+      releaseQueue();
+      if (this.surfaceQueues.get(surfaceKeyHint) === nextChain) {
+        this.surfaceQueues.delete(surfaceKeyHint);
+      }
+    }
+  }
+
+  /** 在节点断开、切换节点或应用退出时，彻底解绑全部调试会话并清理状态。 */
+  public revokeAll(reason = 'disconnected'): void {
+    for (const [reqId, pending] of this.pendingMaterializations.entries()) {
+      clearTimeout(pending.timer);
+      pending.reject(new BrowserActionError('CLIENT_DISCONNECTED', `物化中止：${reason}`));
+      this.pendingMaterializations.delete(reqId);
+    }
+    for (const entry of [...this.entriesBySurface.values()]) {
+      this.reclaimEntry(entry, reason, false);
+    }
+    for (const surfaceKey of [...this.annotatingSurfaces]) {
+      this.emitAnnotationCancelled(surfaceKey, extractTabIdFromSurfaceKey(surfaceKey));
+    }
+    this.annotatingSurfaces.clear();
+  }
+
+  // ==============================
+  // 私有动作分发与 CDP 执行管线（与 Daemon 15 项工具 Schema 精确对齐）
+  // ==============================
+
+  private async executeCommandCore(
+    cmd: IncomingBrowserCommand,
+    args: Record<string, unknown>,
+    surfaceKeyHint?: BrowserSurfaceKey,
+  ): Promise<OutgoingBrowserCommandResult> {
+    let aborted: { code: string; message: string } | null = null as {
+      code: string;
+      message: string;
+    } | null;
+    let rejectAbort: ((err: BrowserActionError) => void) | null = null;
+    const abortPromise = new Promise<never>((_, reject) => {
+      rejectAbort = reject;
+    });
+
+    this.inflightCommands.set(cmd.requestId, {
+      surfaceKey: surfaceKeyHint,
+      abort: (code, message) => {
+        aborted = { code, message };
+        rejectAbort?.(new BrowserActionError(code, message));
+      },
+    });
+
+    const timeoutMs = cmd.timeoutMs > 0 ? Math.min(cmd.timeoutMs, 60_000) : 30_000;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const timeoutPromise = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        reject(new BrowserActionError('TIMEOUT', `浏览器指令 ${cmd.action} 执行超时`));
+      }, timeoutMs);
+    });
+
+    const work = this.dispatchAction(cmd, args);
+    // 挂接静默错误吸收：若 abort/timeout 率先赢下竞态，防止底层迟到 reject 触发 unhandledRejection。
+    work.catch(() => {});
+
+    try {
+      const outcome = await Promise.race([work, abortPromise, timeoutPromise]);
+      if (aborted) {
+        return failResult(cmd.requestId, aborted.code, aborted.message);
+      }
+      return {
+        requestId: cmd.requestId,
+        ok: true,
+        resultJson: outcome.resultJson,
+        imagePng: outcome.imagePng,
+      };
+    } catch (err) {
+      if (err instanceof BrowserActionError) {
+        return failResult(cmd.requestId, err.code, err.message);
+      }
+      const message = err instanceof Error ? err.message : String(err);
+      return failResult(cmd.requestId, 'EXECUTION_FAILED', message);
+    } finally {
+      if (timer !== null) clearTimeout(timer);
+      this.inflightCommands.delete(cmd.requestId);
+    }
+  }
+
+  private async dispatchAction(
+    cmd: IncomingBrowserCommand,
+    args: Record<string, unknown>,
+  ): Promise<{ resultJson: string; imagePng?: Uint8Array }> {
+    const action = cmd.action.trim();
+    if (action === 'open' || action === 'open_tab') {
+      return this.actionOpenTab(cmd, args);
+    }
+
+    const entry = this.requireControlledEntry(cmd.sessionId, cmd.tabId, cmd.expectedControlEpoch);
+    const contents = this.deps.surfaces.getWebContents(entry.surfaceKey);
+    if (!contents) {
+      this.reclaimEntry(entry, 'surface_destroyed', true);
+      throw new BrowserActionError('TAB_NOT_FOUND', '目标受控标签页已关闭');
+    }
+
+    // 登记来自 Daemon 已审批的本次外域主机租约。
+    this.recordApprovedHostFromPayload(entry, args);
+
+    if (action === 'close_tab') {
+      const tabId = entry.tabId;
+      // P0-2 红线：用户手工移交的标签页仅解除受控绑定，绝不关闭用户的页面会话；同时排除当前 close_tab 请求自身以免自中断。
+      if (entry.handedOffFromUser) {
+        this.reclaimEntry(entry, 'closed_by_agent', false, cmd.requestId);
+        return { resultJson: JSON.stringify({ closed: false, released: true, tab_id: tabId }) };
+      }
+      this.reclaimEntry(entry, 'closed_by_agent', true, cmd.requestId);
+      this.deps.surfaces.disposeView(entry.surfaceKey);
+      return { resultJson: JSON.stringify({ closed: true, tab_id: tabId }) };
+    }
+
+    if (action === 'navigate') {
+      const navAction = typeof args.action === 'string' ? args.action.trim().toLowerCase() : '';
+      if (navAction === 'back') {
+        if (contents.navigationHistory.canGoBack()) contents.navigationHistory.goBack();
+        return { resultJson: JSON.stringify({ ok: true, action: 'back', url: contents.getURL() }) };
+      }
+      if (navAction === 'forward') {
+        if (contents.navigationHistory.canGoForward()) contents.navigationHistory.goForward();
+        return { resultJson: JSON.stringify({ ok: true, action: 'forward', url: contents.getURL() }) };
+      }
+      if (navAction === 'reload') {
+        contents.reload();
+        return { resultJson: JSON.stringify({ ok: true, action: 'reload', url: contents.getURL() }) };
+      }
+      const rawUrl = String(args.url ?? '').trim();
+      const safeUrl = validateAllowedBrowserUrl(rawUrl);
+      const targetHost = normalizeHostname(safeUrl);
+      if (targetHost) entry.approvedHosts.add(targetHost);
+      await contents.loadURL(safeUrl);
+      entry.documentEpoch += 1;
+      entry.displayHost = extractDisplayHost(contents.getURL());
+      entry.title = contents.getTitle();
+      this.emitState(entry);
+      return {
+        resultJson: JSON.stringify({
+          tab_id: entry.tabId,
+          url: contents.getURL(),
+          title: contents.getTitle(),
+          control_epoch: entry.controlEpoch,
+        }),
+      };
+    }
+
+    if (action === 'console') {
+      const limit = clampInt(args.limit, 20, 1, MAX_DIAGNOSTIC_RING);
+      const rawLevel = typeof args.level === 'string' ? args.level.trim().toLowerCase() : 'all';
+      const levelFilter = rawLevel === 'all' ? '' : rawLevel;
+      const filtered = entry.consoleRing
+        .filter((item) => !levelFilter || item.level === levelFilter)
+        .slice(-limit);
+      return { resultJson: JSON.stringify({ entries: filtered }) };
+    }
+
+    if (action === 'network') {
+      const limit = clampInt(args.limit, 20, 1, MAX_DIAGNOSTIC_RING);
+      const failedOnly = Boolean(args.failed_only);
+      const filtered = entry.networkRing
+        .filter((item) => !failedOnly || item.failed || (item.status !== undefined && item.status >= 400))
+        .slice(-limit);
+      return { resultJson: JSON.stringify({ entries: filtered }) };
+    }
+
+    // 下列动作均要求有效 CDP 调试会话。
+    await this.ensureDebuggerAttached(entry, contents);
+    this.assertStillActive(entry, cmd.expectedControlEpoch);
+
+    if (action === 'snapshot') {
+      const interactiveOnly = args.interactive_only !== false;
+      const maxChars = clampInt(args.max_chars, 12_000, 1000, 24_000);
+      const axRes = (await contents.debugger.sendCommand('Accessibility.getFullAXTree')) as {
+        nodes?: CdpAXNode[];
+      };
+      entry.snapshotEpoch += 1;
+      const compiled = compileAXTreeNodes(axRes.nodes ?? [], {
+        snapshotEpoch: entry.snapshotEpoch,
+        interactiveOnly,
+        maxChars,
+      });
+      entry.refs = compiled.refs;
+      return {
+        resultJson: JSON.stringify({
+          tab_id: entry.tabId,
+          url: contents.getURL(),
+          title: contents.getTitle(),
+          snapshot_epoch: compiled.snapshotEpoch,
+          control_epoch: entry.controlEpoch,
+          node_count: compiled.nodeCount,
+          truncated: compiled.truncated,
+          tree: compiled.text,
+        }),
+      };
+    }
+
+    if (action === 'screenshot') {
+      const fullPage = Boolean(args.full_page);
+      const ref = typeof args.ref === 'string' ? args.ref.trim() : '';
+      let clip: { x: number; y: number; width: number; height: number; scale: number } | undefined;
+      if (ref) {
+        const target = this.resolveRef(entry, ref);
+        clip = await this.resolveElementClip(contents, target.backendDOMNodeId);
+      }
+      const shot = await withLocalTimeout(
+        contents.debugger.sendCommand('Page.captureScreenshot', {
+          format: 'png',
+          fromSurface: true,
+          ...(clip ? { clip } : fullPage ? { captureBeyondViewport: true } : {}),
+        }) as Promise<{ data?: string }>,
+        SCREENSHOT_TIMEOUT_MS,
+        new BrowserActionError(
+          'SURFACE_NOT_RENDERABLE',
+          '当前标签页视口暂不可渲染截图（请确认浏览器面板已展开或稍后重试）',
+        ),
+      );
+      const rawBase64 = shot?.data ?? '';
+      if (!rawBase64) {
+        throw new BrowserActionError('SURFACE_NOT_RENDERABLE', '页面未返回有效 PNG 帧');
+      }
+      const pngBytes = Buffer.from(rawBase64, 'base64');
+      if (pngBytes.byteLength > MAX_SCREENSHOT_PNG_BYTES) {
+        throw new BrowserActionError('SCREENSHOT_TOO_LARGE', '截图体积超过 2 MiB 安全上限');
+      }
+      return {
+        resultJson: JSON.stringify({
+          tab_id: entry.tabId,
+          url: contents.getURL(),
+          title: contents.getTitle(),
+          bytes: pngBytes.byteLength,
+        }),
+        imagePng: new Uint8Array(pngBytes),
+      };
+    }
+
+    if (action === 'click') {
+      const ref = String(args.ref ?? '').trim();
+      const target = this.resolveRef(entry, ref);
+      const center = await this.resolveElementCenter(contents, target.backendDOMNodeId);
+      const button = normalizeMouseButton(args.button);
+      const clickCount = args.double_click ? 2 : 1;
+      await this.dispatchSyntheticClick(
+        entry,
+        contents,
+        center.x,
+        center.y,
+        button,
+        clickCount,
+        cmd.expectedControlEpoch,
+      );
+      return {
+        resultJson: JSON.stringify({ clicked: ref, x: Math.round(center.x), y: Math.round(center.y) }),
+      };
+    }
+
+    if (action === 'fill') {
+      const ref = String(args.ref ?? '').trim();
+      const value = args.value !== undefined ? String(args.value) : String(args.text ?? '');
+      const clearFirst =
+        args.clear_first !== undefined ? Boolean(args.clear_first) : args.clear !== false;
+      const submit = Boolean(args.submit);
+      const target = this.resolveRef(entry, ref);
+      await contents.debugger.sendCommand('DOM.focus', { backendNodeId: target.backendDOMNodeId });
+      if (clearFirst) {
+        const resolved = (await contents.debugger.sendCommand('DOM.resolveNode', {
+          backendNodeId: target.backendDOMNodeId,
+        })) as { object?: { objectId?: string } };
+        if (resolved.object?.objectId) {
+          await contents.debugger.sendCommand('Runtime.callFunctionOn', {
+            objectId: resolved.object.objectId,
+            functionDeclaration:
+              'function(){ if ("value" in this) { this.value = ""; this.dispatchEvent(new Event("input", {bubbles:true})); } else if (this.isContentEditable) { this.textContent = ""; } }',
+          });
+        }
+      }
+      if (value.length > 0) {
+        await contents.debugger.sendCommand('Input.insertText', { text: value });
+      }
+      if (submit) {
+        this.assertStillActive(entry, cmd.expectedControlEpoch);
+        await contents.debugger.sendCommand('Input.dispatchKeyEvent', {
+          type: 'keyDown',
+          key: 'Enter',
+          code: 'Enter',
+          windowsVirtualKeyCode: 13,
+        });
+        await contents.debugger.sendCommand('Input.dispatchKeyEvent', {
+          type: 'keyUp',
+          key: 'Enter',
+          code: 'Enter',
+          windowsVirtualKeyCode: 13,
+        });
+      }
+      return { resultJson: JSON.stringify({ filled: ref, length: value.length, submitted: submit }) };
+    }
+
+    if (action === 'press' || action === 'press_key') {
+      const key = String(args.key ?? '').trim();
+      if (!key) throw new BrowserActionError('INVALID_ARGUMENT', 'key 参数不能为空');
+      const ref = typeof args.ref === 'string' ? args.ref.trim() : '';
+      if (ref) {
+        const target = this.resolveRef(entry, ref);
+        await contents.debugger.sendCommand('DOM.focus', { backendNodeId: target.backendDOMNodeId });
+      }
+      const modifiers = Array.isArray(args.modifiers) ? args.modifiers.map(String) : [];
+      const mask = computeModifierMask(modifiers);
+      await contents.debugger.sendCommand('Input.dispatchKeyEvent', {
+        type: 'keyDown',
+        key,
+        modifiers: mask,
+      });
+      await contents.debugger.sendCommand('Input.dispatchKeyEvent', {
+        type: 'keyUp',
+        key,
+        modifiers: mask,
+      });
+      return { resultJson: JSON.stringify({ pressed: key }) };
+    }
+
+    if (action === 'scroll') {
+      const { deltaX, deltaY } = resolveScrollDeltas(args);
+      let x: number;
+      let y: number;
+      const ref = typeof args.ref === 'string' ? args.ref.trim() : '';
+      if (ref) {
+        const target = this.resolveRef(entry, ref);
+        const center = await this.resolveElementCenter(contents, target.backendDOMNodeId);
+        x = center.x;
+        y = center.y;
+      } else {
+        const bounds = this.deps.surfaces.getSurfaceBounds(entry.surfaceKey);
+        x = Math.max(10, Math.round((bounds?.width ?? 600) / 2));
+        y = Math.max(10, Math.round((bounds?.height ?? 600) / 2));
+      }
+      this.expectSyntheticMouse(entry, 'mouseWheel', 'none');
+      await contents.debugger.sendCommand('Input.dispatchMouseEvent', {
+        type: 'mouseWheel',
+        x,
+        y,
+        deltaX,
+        deltaY,
+      });
+      return { resultJson: JSON.stringify({ scrolled: true, delta_x: deltaX, delta_y: deltaY }) };
+    }
+
+    if (action === 'wait') {
+      const ms = clampInt(args.ms ?? args.timeout_ms, 1000, 50, 15_000);
+      const selector = typeof args.selector === 'string' ? args.selector.trim() : '';
+      const text = typeof args.text === 'string' ? args.text.trim() : '';
+      const networkIdle = Boolean(args.network_idle);
+      if (!selector && !text && !networkIdle) {
+        await delay(ms);
+        return { resultJson: JSON.stringify({ waited_ms: ms }) };
+      }
+      const deadline = Date.now() + ms;
+      let idleSince: number | null = null;
+      while (Date.now() < deadline) {
+        this.assertStillActive(entry, cmd.expectedControlEpoch);
+        let ready = true;
+        if (selector) {
+          const selRes = (await contents.debugger.sendCommand('Runtime.evaluate', {
+            expression: `Boolean(document.querySelector(${JSON.stringify(selector)}))`,
+            returnByValue: true,
+          })) as { result?: { value?: boolean } };
+          ready = ready && selRes.result?.value === true;
+        }
+        if (ready && text) {
+          const txtRes = (await contents.debugger.sendCommand('Runtime.evaluate', {
+            expression: `Boolean(document.body && document.body.innerText && document.body.innerText.includes(${JSON.stringify(text)}))`,
+            returnByValue: true,
+          })) as { result?: { value?: boolean } };
+          ready = ready && txtRes.result?.value === true;
+        }
+        if (ready && networkIdle) {
+          if (entry.inflightNetworkIds.size === 0) {
+            if (idleSince === null) idleSince = Date.now();
+            ready = Date.now() - idleSince >= 300;
+          } else {
+            idleSince = null;
+            ready = false;
+          }
+        }
+        if (ready) {
+          return { resultJson: JSON.stringify({ matched: true, selector, text, network_idle: networkIdle }) };
+        }
+        await delay(150);
+      }
+      throw new BrowserActionError('TIMEOUT', '等待页面条件就绪超时');
+    }
+
+    if (action === 'evaluate') {
+      const expression = String(args.expression ?? '').trim();
+      if (!expression) throw new BrowserActionError('INVALID_ARGUMENT', 'expression 不能为空');
+      const res = (await contents.debugger.sendCommand('Runtime.evaluate', {
+        expression,
+        returnByValue: true,
+        awaitPromise: true,
+        timeout: 5_000,
+      })) as {
+        result?: { type?: string; value?: unknown; description?: string };
+        exceptionDetails?: { text?: string };
+      };
+      if (res.exceptionDetails) {
+        throw new BrowserActionError(
+          'EVALUATE_ERROR',
+          res.exceptionDetails.text ?? '页面脚本执行抛出异常',
+        );
+      }
+      return {
+        resultJson: JSON.stringify({
+          type: res.result?.type ?? 'undefined',
+          value: res.result?.value ?? res.result?.description ?? null,
+        }),
+      };
+    }
+
+    if (action === 'cdp_command') {
+      const method = String(args.method ?? '').trim();
+      if (!ALLOWED_ADVANCED_CDP_METHODS.has(method)) {
+        throw new BrowserActionError(
+          'PERMISSION_DENIED',
+          `桌面端白名单拒绝执行非受控 CDP 方法：${method}`,
+        );
+      }
+      let params: Record<string, unknown> | undefined;
+      if (typeof args.params_json === 'string' && args.params_json.trim() !== '') {
+        try {
+          const parsed = JSON.parse(args.params_json);
+          if (parsed && typeof parsed === 'object') params = parsed as Record<string, unknown>;
+        } catch {
+          throw new BrowserActionError('INVALID_ARGUMENT', 'params_json 不是合法的 JSON 对象');
+        }
+      } else if (args.params && typeof args.params === 'object') {
+        params = args.params as Record<string, unknown>;
+      }
+      const res = await contents.debugger.sendCommand(method, params);
+      return { resultJson: JSON.stringify(res ?? {}) };
+    }
+
+    throw new BrowserActionError('UNSUPPORTED_ACTION', `不支持的浏览器指令：${action}`);
+  }
+
+  private async actionOpenTab(
+    cmd: IncomingBrowserCommand,
+    args: Record<string, unknown>,
+  ): Promise<{ resultJson: string }> {
+    this.assertSessionTabCapacity(cmd.sessionId);
+    const rawUrl = typeof args.url === 'string' && args.url.trim() ? args.url.trim() : 'http://localhost:3000';
+    const safeUrl = validateAllowedBrowserUrl(rawUrl);
+    const viewport: BrowserViewportPreset = args.viewport === 'mobile_390' ? 'mobile_390' : 'fill';
+    const tabId = `ai-${randomUUID().slice(0, 8)}`;
+    const defaultSurfaceKey: BrowserSurfaceKey = `pane-0::${tabId}`;
+    const materializeRequestId = `mat_${randomUUID().slice(0, 10)}`;
+
+    // 1. 先请求渲染层物化标签页壳体并回传实际分栏 surfaceKey 与有效视口矩形。
+    const ack = await new Promise<{ surfaceKey: BrowserSurfaceKey; bounds: BrowserViewportBounds }>(
+      (resolve, reject) => {
+        const timer = setTimeout(() => {
+          this.pendingMaterializations.delete(materializeRequestId);
+          reject(new BrowserActionError('MATERIALIZE_TIMEOUT', '等待桌面端创建受控浏览器标签超时'));
+        }, MATERIALIZE_TIMEOUT_MS);
+        this.pendingMaterializations.set(materializeRequestId, {
+          tabId,
+          resolve,
+          reject,
+          timer,
+        });
+        this.deps.onTabMaterializeRequest({
+          requestId: materializeRequestId,
+          sessionId: cmd.sessionId,
+          tabId,
+          surfaceKey: defaultSurfaceKey,
+          url: safeUrl,
+          viewport,
+        });
+      },
+    );
+
+    const surfaceKey = ack.surfaceKey;
+    const contents = this.deps.surfaces.ensureIsolatedSurface(surfaceKey, cmd.sessionId, ack.bounds);
+    const entry = this.createEntry(surfaceKey, tabId, cmd.sessionId, false);
+    const initialHost = normalizeHostname(safeUrl);
+    if (initialHost) entry.approvedHosts.add(initialHost);
+    this.recordApprovedHostFromPayload(entry, args);
+
+    entry.controlEpoch = 1;
+    entry.controlState = 'agent_controlled';
+    entry.displayHost = extractDisplayHost(safeUrl);
+    this.bindWebContentsListeners(entry, contents);
+    await this.ensureDebuggerAttached(entry, contents);
+    this.emitState(entry);
+
+    await contents.loadURL(safeUrl);
+    entry.documentEpoch += 1;
+    entry.displayHost = extractDisplayHost(contents.getURL());
+    entry.title = contents.getTitle();
+    this.emitState(entry);
+
+    return {
+      resultJson: JSON.stringify({
+        tab_id: tabId,
+        surface_key: surfaceKey,
+        url: contents.getURL(),
+        title: contents.getTitle(),
+        control_epoch: entry.controlEpoch,
+      }),
+    };
+  }
+
+  // ==============================
+  // 私有状态机、调试器生命周期与实时接管
+  // ==============================
+
+  private assertSessionTabCapacity(sessionId: string): void {
+    let count = 0;
+    for (const entry of this.entriesBySurface.values()) {
+      if (entry.ownerSessionId === sessionId && entry.controlState !== 'idle') {
+        count += 1;
+      }
+    }
+    if (count >= MAX_CONTROLLED_TABS_PER_SESSION) {
+      throw new BrowserActionError(
+        'SESSION_TAB_LIMIT_EXCEEDED',
+        `单个会话最多同时绑定 ${MAX_CONTROLLED_TABS_PER_SESSION} 个受控标签页，请先关闭或收回旧标签`,
+      );
+    }
+  }
+
+  private resolveSurfaceKeyHint(sessionId: string, tabId: string): BrowserSurfaceKey | undefined {
+    const trimmed = tabId.trim();
+    if (trimmed) return this.surfaceByTabId.get(trimmed);
+    const matches: BrowserSurfaceKey[] = [];
+    for (const entry of this.entriesBySurface.values()) {
+      if (entry.ownerSessionId === sessionId && entry.controlState !== 'idle') {
+        matches.push(entry.surfaceKey);
+      }
+    }
+    return matches.length === 1 ? matches[0] : undefined;
+  }
+
+  private createEntry(
+    surfaceKey: BrowserSurfaceKey,
+    tabId: string,
+    ownerSessionId: string,
+    handedOffFromUser: boolean,
+  ): ControlledSurfaceState {
+    const entry: ControlledSurfaceState = {
+      surfaceKey,
+      tabId,
+      ownerSessionId,
+      handedOffFromUser,
+      controlState: 'idle',
+      controlEpoch: 0,
+      displayHost: '',
+      title: '',
+      pauseReason: '',
+      devtoolsOpened: false,
+      debuggerAttached: false,
+      expectedLocalDetach: false,
+      documentEpoch: 1,
+      snapshotEpoch: 0,
+      refs: new Map(),
+      approvedHosts: new Set(),
+      syntheticMouseQueue: [],
+      consoleRing: [],
+      networkRing: [],
+      networkById: new Map(),
+      inflightNetworkIds: new Set(),
+    };
+    this.entriesBySurface.set(surfaceKey, entry);
+    this.surfaceByTabId.set(tabId, surfaceKey);
+    return entry;
+  }
+
+  private requireControlledEntry(
+    sessionId: string,
+    tabId: string,
+    expectedEpoch: number,
+  ): ControlledSurfaceState {
+    const trimmed = tabId.trim();
+    let surfaceKey = trimmed ? this.surfaceByTabId.get(trimmed) : undefined;
+    if (!trimmed) {
+      const owned: ControlledSurfaceState[] = [];
+      for (const candidate of this.entriesBySurface.values()) {
+        if (candidate.ownerSessionId === sessionId && candidate.controlState !== 'idle') {
+          owned.push(candidate);
+        }
+      }
+      if (owned.length === 1) {
+        surfaceKey = owned[0].surfaceKey;
+      } else if (owned.length > 1) {
+        throw new BrowserActionError(
+          'INVALID_ARGUMENT',
+          '当前会话存在多个受控标签页，请显式指定 tab_id',
+        );
+      }
+    }
+    if (!surfaceKey) {
+      throw new BrowserActionError('TAB_NOT_FOUND', `未找到受控标签页 ${tabId}`);
+    }
+    const entry = this.entriesBySurface.get(surfaceKey);
+    if (!entry || entry.ownerSessionId !== sessionId) {
+      throw new BrowserActionError('TAB_NOT_FOUND', `标签页 ${tabId} 未绑定至当前会话`);
+    }
+    this.assertStillActive(entry, expectedEpoch);
+    return entry;
+  }
+
+  private assertStillActive(entry: ControlledSurfaceState, expectedEpoch: number): void {
+    if (entry.controlState === 'paused_by_human') {
+      throw new BrowserActionError('PAUSED_BY_HUMAN', '用户已接管该浏览器标签页，请等待用户恢复控制');
+    }
+    if (entry.controlState === 'paused_by_devtools') {
+      throw new BrowserActionError('DEVTOOLS_ATTACHED', '开发者工具已打开，智能体操作已暂停');
+    }
+    if (entry.controlState !== 'agent_controlled') {
+      throw new BrowserActionError('TAB_NOT_FOUND', '该浏览器标签页当前未处于受控状态');
+    }
+    if (expectedEpoch > 0 && entry.controlEpoch !== expectedEpoch) {
+      throw new BrowserActionError('PAUSED_BY_HUMAN', '标签页控制代次已变更，当前操作已取消');
+    }
+  }
+
+  private bindWebContentsListeners(entry: ControlledSurfaceState, contents: WebContents): void {
+    if (entry.cleanupListeners) return;
+
+    const onBeforeMouse = (_event: Electron.Event, mouse: Electron.MouseInputEvent) => {
+      if (entry.controlState !== 'agent_controlled') return;
+      const type = String(mouse.type ?? '');
+      if (type !== 'mouseDown' && type !== 'mouseWheel' && type !== 'contextMenu') return;
+      const button = String((mouse as { button?: string }).button ?? 'none');
+      if (this.consumeExpectedSyntheticMouse(entry, type, button)) return;
+      // 绝不 preventDefault()：人类输入零吞没，立即无缝接管。
+      this.pauseEntry(entry, 'paused_by_human', 'human_mouse_input');
+    };
+
+    const onBeforeInput = (_event: Electron.Event, input: Electron.Input) => {
+      if (entry.controlState !== 'agent_controlled') return;
+      if (input.type !== 'keyDown') return;
+      this.pauseEntry(entry, 'paused_by_human', 'human_keyboard_input');
+    };
+
+    const onDevToolsOpened = () => {
+      entry.devtoolsOpened = true;
+      if (entry.controlState === 'agent_controlled' || entry.controlState === 'paused_by_human') {
+        this.pauseEntry(entry, 'paused_by_devtools', 'devtools_attached');
+      }
+    };
+
+    const onDevToolsClosed = () => {
+      entry.devtoolsOpened = false;
+      if (entry.controlState === 'paused_by_devtools') {
+        this.emitState(entry);
+      }
+    };
+
+    const onDidNavigate = () => {
+      entry.documentEpoch += 1;
+      entry.refs = new Map();
+      entry.displayHost = extractDisplayHost(contents.getURL());
+      entry.title = contents.getTitle();
+      if (entry.controlState !== 'idle') this.emitState(entry);
+    };
+
+    const onTitleUpdated = () => {
+      entry.title = contents.getTitle();
+      if (entry.controlState !== 'idle') this.emitState(entry);
+    };
+
+    const onDebuggerDetach = (_event: Electron.Event, reason: string) => {
+      entry.debuggerAttached = false;
+      if (entry.expectedLocalDetach) {
+        entry.expectedLocalDetach = false;
+        return;
+      }
+      if (reason === 'replaced_with_devtools' || contents.isDevToolsOpened()) {
+        entry.devtoolsOpened = true;
+        this.pauseEntry(entry, 'paused_by_devtools', 'devtools_attached');
+      } else if (entry.controlState === 'agent_controlled') {
+        this.pauseEntry(entry, 'paused_by_human', `debugger_detached:${reason}`);
+      }
+    };
+
+    const onDebuggerMessage = (
+      _event: Electron.Event,
+      method: string,
+      params: Record<string, unknown>,
+    ) => {
+      if (method === 'Runtime.consoleAPICalled') {
+        const level = String(params.type ?? 'log').toLowerCase();
+        const rawArgs = Array.isArray(params.args) ? params.args : [];
+        const text = rawArgs
+          .map((a) => {
+            const obj = a as { value?: unknown; description?: string };
+            return obj.value !== undefined ? String(obj.value) : String(obj.description ?? '');
+          })
+          .join(' ')
+          .slice(0, 400);
+        entry.consoleRing.push({ level, text, timestamp: Date.now() });
+        if (entry.consoleRing.length > MAX_DIAGNOSTIC_RING) entry.consoleRing.shift();
+      } else if (method === 'Runtime.exceptionThrown') {
+        const details = (params.exceptionDetails ?? {}) as {
+          text?: string;
+          exception?: { description?: string };
+        };
+        const text = String(details.exception?.description ?? details.text ?? 'Uncaught exception').slice(0, 400);
+        entry.consoleRing.push({ level: 'error', text, timestamp: Date.now() });
+        if (entry.consoleRing.length > MAX_DIAGNOSTIC_RING) entry.consoleRing.shift();
+      } else if (method === 'Network.requestWillBeSent') {
+        const reqId = String(params.requestId ?? '');
+        const req = (params.request ?? {}) as { url?: string; method?: string };
+        const parsed = sanitizeUrlOriginPath(String(req.url ?? ''));
+        if (!reqId || !parsed) return;
+        entry.inflightNetworkIds.add(reqId);
+        const item: SanitizedNetworkEntry = {
+          requestId: reqId,
+          method: String(req.method ?? 'GET'),
+          origin: parsed.origin,
+          path: parsed.path,
+          resourceType: String(params.type ?? 'Other'),
+          startedAt: Date.now(),
+        };
+        entry.networkRing.push(item);
+        entry.networkById.set(reqId, item);
+        if (entry.networkRing.length > MAX_DIAGNOSTIC_RING) {
+          const evicted = entry.networkRing.shift();
+          if (evicted) entry.networkById.delete(evicted.requestId);
+        }
+      } else if (method === 'Network.responseReceived') {
+        const reqId = String(params.requestId ?? '');
+        const item = entry.networkById.get(reqId);
+        const resp = (params.response ?? {}) as { status?: number };
+        if (item && typeof resp.status === 'number') {
+          item.status = resp.status;
+          item.durationMs = Date.now() - item.startedAt;
+        }
+      } else if (method === 'Network.loadingFinished') {
+        entry.inflightNetworkIds.delete(String(params.requestId ?? ''));
+      } else if (method === 'Network.loadingFailed') {
+        const reqId = String(params.requestId ?? '');
+        entry.inflightNetworkIds.delete(reqId);
+        const item = entry.networkById.get(reqId);
+        if (item) {
+          item.failed = true;
+          item.errorText = String(params.errorText ?? 'failed').slice(0, 120);
+          item.durationMs = Date.now() - item.startedAt;
+        }
+      }
+    };
+
+    const contentsAny = contents as unknown as {
+      on(ev: string, fn: (...args: unknown[]) => void): void;
+      removeListener(ev: string, fn: (...args: unknown[]) => void): void;
+    };
+    contentsAny.on('before-mouse-event', onBeforeMouse as (...args: unknown[]) => void);
+    contents.on('before-input-event', onBeforeInput);
+    contents.on('devtools-opened', onDevToolsOpened);
+    contents.on('devtools-closed', onDevToolsClosed);
+    contents.on('did-navigate', onDidNavigate);
+    contents.on('page-title-updated', onTitleUpdated);
+    contents.debugger.on('detach', onDebuggerDetach);
+    contents.debugger.on('message', onDebuggerMessage);
+
+    entry.cleanupListeners = () => {
+      if (!contents.isDestroyed()) {
+        contentsAny.removeListener(
+          'before-mouse-event',
+          onBeforeMouse as (...args: unknown[]) => void,
+        );
+        contents.removeListener('before-input-event', onBeforeInput);
+        contents.removeListener('devtools-opened', onDevToolsOpened);
+        contents.removeListener('devtools-closed', onDevToolsClosed);
+        contents.removeListener('did-navigate', onDidNavigate);
+        contents.removeListener('page-title-updated', onTitleUpdated);
+        contents.debugger.removeListener('detach', onDebuggerDetach);
+        contents.debugger.removeListener('message', onDebuggerMessage);
+      }
+    };
+  }
+
+  private async ensureDebuggerAttached(
+    entry: ControlledSurfaceState,
+    contents: WebContents,
+  ): Promise<void> {
+    if (contents.isDestroyed()) {
+      throw new BrowserActionError('TAB_NOT_FOUND', '页面实例已销毁');
+    }
+    if (contents.isDevToolsOpened()) {
+      entry.devtoolsOpened = true;
+      this.pauseEntry(entry, 'paused_by_devtools', 'devtools_attached');
+      throw new BrowserActionError('DEVTOOLS_ATTACHED', '开发者工具已打开，智能体操作已暂停');
+    }
+    if (entry.debuggerAttached && contents.debugger.isAttached()) return;
+
+    try {
+      if (!contents.debugger.isAttached()) {
+        contents.debugger.attach('1.3');
+      }
+      entry.debuggerAttached = true;
+      await contents.debugger.sendCommand('Accessibility.enable').catch(() => {});
+      await contents.debugger.sendCommand('DOM.enable').catch(() => {});
+      await contents.debugger.sendCommand('Runtime.enable').catch(() => {});
+      await contents.debugger.sendCommand('Network.enable').catch(() => {});
+    } catch (err) {
+      entry.debuggerAttached = false;
+      throw new BrowserActionError(
+        'DEVTOOLS_ATTACHED',
+        `无法附着调试通道：${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+  }
+
+  private detachDebuggerIfNeeded(entry: ControlledSurfaceState): void {
+    const contents = this.deps.surfaces.getWebContents(entry.surfaceKey);
+    if (!contents || !contents.debugger.isAttached()) {
+      entry.debuggerAttached = false;
+      return;
+    }
+    entry.expectedLocalDetach = true;
+    try {
+      contents.debugger.detach();
+    } catch {
+      // ignore
+    }
+    entry.debuggerAttached = false;
+  }
+
+  private pauseEntry(
+    entry: ControlledSurfaceState,
+    nextState: 'paused_by_human' | 'paused_by_devtools',
+    reason: string,
+  ): void {
+    entry.controlState = nextState;
+    entry.controlEpoch += 1;
+    entry.pauseReason = reason;
+    const code = nextState === 'paused_by_devtools' ? 'DEVTOOLS_ATTACHED' : 'PAUSED_BY_HUMAN';
+    const msg =
+      nextState === 'paused_by_devtools'
+        ? '开发者工具已打开，智能体操作已暂停'
+        : '用户已接管该浏览器标签页，智能体操作已暂停';
+    this.abortInflightForSurface(entry.surfaceKey, code, msg);
+    this.emitState(entry);
+  }
+
+  private reclaimEntry(
+    entry: ControlledSurfaceState,
+    reason: string,
+    surfaceDestroyed: boolean,
+    excludeRequestId?: string,
+  ): void {
+    this.abortInflightForSurface(
+      entry.surfaceKey,
+      'TAB_RECLAIMED',
+      `受控租约已收回：${reason}`,
+      excludeRequestId,
+    );
+    this.detachDebuggerIfNeeded(entry);
+    entry.cleanupListeners?.();
+    entry.cleanupListeners = undefined;
+    entry.controlState = 'idle';
+    entry.controlEpoch += 1;
+    entry.pauseReason = reason;
+    entry.refs = new Map();
+    const ev = this.buildStateEvent(entry, surfaceDestroyed);
+    this.entriesBySurface.delete(entry.surfaceKey);
+    this.surfaceByTabId.delete(entry.tabId);
+    this.deps.onControlStateChanged(ev);
+  }
+
+  private handleSurfaceDisposed(surfaceKey: BrowserSurfaceKey): void {
+    if (this.annotatingSurfaces.delete(surfaceKey)) {
+      this.emitAnnotationCancelled(surfaceKey, extractTabIdFromSurfaceKey(surfaceKey));
+    }
+    const entry = this.entriesBySurface.get(surfaceKey);
+    if (!entry) return;
+    this.reclaimEntry(entry, 'surface_destroyed', true);
+  }
+
+  private emitAnnotationCancelled(surfaceKey: BrowserSurfaceKey, tabId: string): void {
+    this.deps.onElementAnnotated({
+      annotationId: '',
+      surfaceKey,
+      tabId,
+      url: '',
+      title: '',
+      selector: '',
+      boundingBox: { x: 0, y: 0, width: 0, height: 0 },
+      note: '',
+      cancelled: true,
+    });
+  }
+
+  private syncAllowedDomainsFromPayload(args: Record<string, unknown>): void {
+    if (!Array.isArray(args._allowed_domains)) return;
+    const next = new Set<string>();
+    for (const raw of args._allowed_domains) {
+      const normalized = normalizeHostEntry(String(raw ?? ''));
+      if (normalized) next.add(normalized);
+    }
+    this.allowedDomains = next;
+  }
+
+  private recordApprovedHostFromPayload(
+    entry: ControlledSurfaceState,
+    args: Record<string, unknown>,
+  ): void {
+    if (typeof args._approved_host !== 'string') return;
+    const host = normalizeHostEntry(args._approved_host);
+    if (host) entry.approvedHosts.add(host);
+  }
+
+  private abortInflightForSurface(
+    surfaceKey: BrowserSurfaceKey,
+    code: string,
+    message: string,
+    excludeRequestId?: string,
+  ): void {
+    for (const [reqId, req] of this.inflightCommands.entries()) {
+      if (reqId === excludeRequestId) continue;
+      if (req.surfaceKey === surfaceKey) {
+        this.inflightCommands.delete(reqId);
+        req.abort(code, message);
+      }
+    }
+  }
+
+  private expectSyntheticMouse(entry: ControlledSurfaceState, type: string, button: string): void {
+    const now = Date.now();
+    entry.syntheticMouseQueue = entry.syntheticMouseQueue.filter((item) => item.expiresAt > now);
+    entry.syntheticMouseQueue.push({ type, button, expiresAt: now + 1_500 });
+  }
+
+  private consumeExpectedSyntheticMouse(
+    entry: ControlledSurfaceState,
+    type: string,
+    button: string,
+  ): boolean {
+    const now = Date.now();
+    entry.syntheticMouseQueue = entry.syntheticMouseQueue.filter((item) => item.expiresAt > now);
+    const idx = entry.syntheticMouseQueue.findIndex(
+      (item) => item.type === type && (item.button === button || item.button === 'none'),
+    );
+    if (idx < 0) return false;
+    entry.syntheticMouseQueue.splice(idx, 1);
+    return true;
+  }
+
+  private async dispatchSyntheticClick(
+    entry: ControlledSurfaceState,
+    contents: WebContents,
+    x: number,
+    y: number,
+    button: 'left' | 'right' | 'middle',
+    clickCount: number,
+    expectedEpoch: number,
+  ): Promise<void> {
+    this.assertStillActive(entry, expectedEpoch);
+    await contents.debugger.sendCommand('Input.dispatchMouseEvent', {
+      type: 'mouseMoved',
+      x,
+      y,
+      button: 'none',
+    });
+    for (let i = 1; i <= clickCount; i++) {
+      this.assertStillActive(entry, expectedEpoch);
+      this.expectSyntheticMouse(entry, 'mouseDown', button);
+      await contents.debugger.sendCommand('Input.dispatchMouseEvent', {
+        type: 'mousePressed',
+        x,
+        y,
+        button,
+        clickCount: i,
+      });
+      this.assertStillActive(entry, expectedEpoch);
+      await contents.debugger.sendCommand('Input.dispatchMouseEvent', {
+        type: 'mouseReleased',
+        x,
+        y,
+        button,
+        clickCount: i,
+      });
+    }
+  }
+
+  private resolveRef(entry: ControlledSurfaceState, ref: string): AXRefTarget {
+    const parsedEpoch = parseRefEpoch(ref);
+    if (parsedEpoch === null) {
+      throw new BrowserActionError('INVALID_ARGUMENT', `无效的元素句柄格式：${ref}`);
+    }
+    if (parsedEpoch !== entry.snapshotEpoch) {
+      throw new BrowserActionError(
+        'STALE_REF',
+        `元素句柄 ${ref} 所属快照已过期，请先重新调用 verdor_browser_snapshot`,
+      );
+    }
+    const target = entry.refs.get(ref);
+    if (!target) {
+      throw new BrowserActionError('STALE_REF', `当前快照中不存在元素句柄 ${ref}`);
+    }
+    return target;
+  }
+
+  private async resolveElementCenter(
+    contents: WebContents,
+    backendDOMNodeId: number,
+  ): Promise<{ x: number; y: number }> {
+    await contents.debugger
+      .sendCommand('DOM.scrollIntoViewIfNeeded', { backendNodeId: backendDOMNodeId })
+      .catch(() => {});
+    const boxRes = (await contents.debugger.sendCommand('DOM.getBoxModel', {
+      backendNodeId: backendDOMNodeId,
+    })) as { model?: { content?: number[] } };
+    const quad = boxRes.model?.content;
+    if (!quad || quad.length < 8) {
+      throw new BrowserActionError('STALE_REF', '目标元素当前不可见或已从 DOM 移除');
+    }
+    const x = (quad[0] + quad[2] + quad[4] + quad[6]) / 4;
+    const y = (quad[1] + quad[3] + quad[5] + quad[7]) / 4;
+    return { x, y };
+  }
+
+  private async resolveElementClip(
+    contents: WebContents,
+    backendDOMNodeId: number,
+  ): Promise<{ x: number; y: number; width: number; height: number; scale: number }> {
+    await contents.debugger
+      .sendCommand('DOM.scrollIntoViewIfNeeded', { backendNodeId: backendDOMNodeId })
+      .catch(() => {});
+    const boxRes = (await contents.debugger.sendCommand('DOM.getBoxModel', {
+      backendNodeId: backendDOMNodeId,
+    })) as { model?: { border?: number[]; content?: number[] } };
+    const quad = boxRes.model?.border ?? boxRes.model?.content;
+    if (!quad || quad.length < 8) {
+      throw new BrowserActionError('STALE_REF', '目标元素当前不可见或已从 DOM 移除');
+    }
+    const xs = [quad[0], quad[2], quad[4], quad[6]];
+    const ys = [quad[1], quad[3], quad[5], quad[7]];
+    const minX = Math.max(0, Math.min(...xs));
+    const minY = Math.max(0, Math.min(...ys));
+    const maxX = Math.max(...xs);
+    const maxY = Math.max(...ys);
+    return {
+      x: minX,
+      y: minY,
+      width: Math.max(1, maxX - minX),
+      height: Math.max(1, maxY - minY),
+      scale: 1,
+    };
+  }
+
+  private buildStateEvent(
+    entry: ControlledSurfaceState,
+    surfaceDestroyed = false,
+  ): BrowserControlStateEvent {
+    return {
+      surfaceKey: entry.surfaceKey,
+      tabId: entry.tabId,
+      ownerSessionId: entry.ownerSessionId,
+      handedOffFromUser: entry.handedOffFromUser,
+      controlState: entry.controlState,
+      controlEpoch: entry.controlEpoch,
+      stateRevision: ++this.stateRevision,
+      displayHost: entry.displayHost,
+      title: entry.title || undefined,
+      pauseReason: entry.pauseReason || undefined,
+      devtoolsOpened: entry.devtoolsOpened,
+      surfaceDestroyed: surfaceDestroyed || undefined,
+    };
+  }
+
+  private emitState(entry: ControlledSurfaceState): BrowserControlStateEvent {
+    const ev = this.buildStateEvent(entry);
+    this.deps.onControlStateChanged(ev);
+    return ev;
+  }
+}
+
+// ==============================
+// 私有工具函数与错误类型
+// ==============================
+
+class BrowserActionError extends Error {
+  constructor(
+    public readonly code: string,
+    message: string,
+  ) {
+    super(message);
+    this.name = 'BrowserActionError';
+  }
+}
+
+function failResult(
+  requestId: string,
+  errorCode: string,
+  errorMessage: string,
+): OutgoingBrowserCommandResult {
+  return { requestId, ok: false, errorCode, errorMessage };
+}
+
+function extractTabIdFromSurfaceKey(surfaceKey: BrowserSurfaceKey): string {
+  const sep = surfaceKey.indexOf('::');
+  return sep >= 0 ? surfaceKey.slice(sep + 2) : surfaceKey;
+}
+
+function extractDisplayHost(rawUrl: string): string {
+  try {
+    return new URL(rawUrl).host;
+  } catch {
+    return '';
+  }
+}
+
+function normalizeHostEntry(rawHost: string): string {
+  return rawHost.trim().replace(/^\[/, '').replace(/\]$/, '').replace(/\.$/, '').toLowerCase();
+}
+
+function normalizeHostname(rawUrl: string): string {
+  try {
+    return normalizeHostEntry(new URL(rawUrl).hostname);
+  } catch {
+    return '';
+  }
+}
+
+function sanitizeUrlOriginPath(rawUrl: string): { origin: string; path: string } | null {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+    // 严格剔除查询参数与凭据，避免泄露 OAuth / Token。
+    return { origin: parsed.origin, path: parsed.pathname };
+  } catch {
+    return null;
+  }
+}
+
+function resolveScrollDeltas(args: Record<string, unknown>): { deltaX: number; deltaY: number } {
+  const direction = typeof args.direction === 'string' ? args.direction.trim().toLowerCase() : '';
+  const amount = clampInt(args.amount_px, 360, 10, 4000);
+  if (direction === 'up') return { deltaX: 0, deltaY: -amount };
+  if (direction === 'down') return { deltaX: 0, deltaY: amount };
+  if (direction === 'left') return { deltaX: -amount, deltaY: 0 };
+  if (direction === 'right') return { deltaX: amount, deltaY: 0 };
+  return {
+    deltaX: clampInt(args.delta_x, 0, -4000, 4000),
+    deltaY: clampInt(args.delta_y, 360, -4000, 4000),
+  };
+}
+
+function clampInt(raw: unknown, fallback: number, min: number, max: number): number {
+  const n = typeof raw === 'number' && Number.isFinite(raw) ? Math.round(raw) : fallback;
+  return Math.max(min, Math.min(max, n));
+}
+
+function normalizeMouseButton(raw: unknown): 'left' | 'right' | 'middle' {
+  if (raw === 'right' || raw === 'middle') return raw;
+  return 'left';
+}
+
+function computeModifierMask(modifiers: readonly string[]): number {
+  let mask = 0;
+  for (const mod of modifiers) {
+    const lower = mod.toLowerCase();
+    if (lower === 'alt' || lower === 'option') mask |= 1;
+    else if (lower === 'control' || lower === 'ctrl') mask |= 2;
+    else if (lower === 'meta' || lower === 'cmd' || lower === 'command') mask |= 4;
+    else if (lower === 'shift') mask |= 8;
+  }
+  return mask;
+}
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function withLocalTimeout<T>(promise: Promise<T>, timeoutMs: number, timeoutErr: Error): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(timeoutErr), timeoutMs);
+  });
+  return Promise.race([promise, timeout]).finally(() => {
+    if (timer !== null) clearTimeout(timer);
+  });
+}

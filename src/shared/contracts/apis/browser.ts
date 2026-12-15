@@ -7,9 +7,13 @@
  */
 
 import type {
+  BrowserControlStateEvent,
+  BrowserElementAnnotation,
   BrowserNavigationState,
   BrowserOccludedResult,
   BrowserSurfaceKey,
+  BrowserTabControlAction,
+  BrowserTabMaterializeEvent,
   BrowserViewportBounds,
   DaemonBrowserCookieEntry,
 } from '../../types/browser';
@@ -63,4 +67,33 @@ export interface DesktopBrowserBridge {
 
   /** 订阅 Electron 原生浏览器 `persist:verdor-preview` 分区 Cookie 变更通知，返回幂等注销函数。 */
   onCookiesChanged?(cb: () => void): () => void;
+
+  /** 对指定浏览器标签页执行移交、暂停、恢复或收回控制权动作（design/0061）。 */
+  setTabControlState?(
+    surfaceKey: BrowserSurfaceKey,
+    action: BrowserTabControlAction,
+    sessionId?: string,
+  ): Promise<BrowserControlStateEvent>;
+
+  /** 开启或关闭指定页面的独立用户授权元素圈选标注模式（`AnnotationOnly`）。 */
+  setAnnotationMode?(surfaceKey: BrowserSurfaceKey, enabled: boolean): Promise<void>;
+
+  /** 渲染层完成受控标签页物化与边界测量后向主进程回执可用视口矩形。 */
+  ackTabMaterialized?(
+    requestId: string,
+    surfaceKey: BrowserSurfaceKey,
+    bounds: BrowserViewportBounds,
+  ): Promise<void>;
+
+  /** 向主进程上报当前渲染层活跃会话 ID，供 Browser Use 多端仲裁参考。 */
+  reportActiveSession?(sessionId: string): Promise<void>;
+
+  /** 订阅主进程推送的受控状态变更（浏览中/人工接管/DevTools 占用/销毁）。 */
+  onControlStateChanged?(cb: (event: BrowserControlStateEvent) => void): () => void;
+
+  /** 订阅主进程发出的会话专属受控标签页物化请求。 */
+  onTabMaterializeRequest?(cb: (event: BrowserTabMaterializeEvent) => void): () => void;
+
+  /** 订阅用户在内置浏览器页完成圈选并采集的元素标注事件。 */
+  onElementAnnotated?(cb: (annotation: BrowserElementAnnotation) => void): () => void;
 }

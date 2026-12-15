@@ -52,7 +52,7 @@ import {
 } from './app';
 import { ConnectionManager } from './connection-manager';
 import { resolveVerdorPaths } from './daemon/paths';
-import { BrowserSurfaceManager } from './browser';
+import { BrowserAutomationController, BrowserSurfaceManager } from './browser';
 import { broadcastToWindows, registerVerdorIpc } from './ipc';
 import { IPC_EVENTS } from '../shared/contracts/channels';
 import {
@@ -195,6 +195,20 @@ if (hasSingleInstanceLock) {
       undefined,
       () => broadcastToWindows(IPC_EVENTS.browserCookiesChanged, undefined),
     );
+    const browserAutomation = new BrowserAutomationController({
+      surfaces: browserSurfaces,
+      onControlStateChanged: (event) => {
+        connectionManager.publishBrowserTabState(event);
+        broadcastToWindows(IPC_EVENTS.browserControlStateChanged, event);
+      },
+      onTabMaterializeRequest: (event) => {
+        broadcastToWindows(IPC_EVENTS.browserTabMaterialize, event);
+      },
+      onElementAnnotated: (annotation) => {
+        broadcastToWindows(IPC_EVENTS.browserElementAnnotated, annotation);
+      },
+    });
+    connectionManager.attachBrowserAutomation(browserAutomation);
     windowManager = new WindowManager({
       store: connectionManager.getStore(),
       browserSurfaces,
@@ -232,6 +246,7 @@ if (hasSingleInstanceLock) {
       windowManager,
       updaterService,
       deepLinkController,
+      browserAutomation,
     );
     const unregisterPluginProtocol = registerPluginProtocolHandler(connectionManager);
 
@@ -274,6 +289,7 @@ if (hasSingleInstanceLock) {
       windowManager,
       trayManager,
       unregisterIpc: () => {
+        browserAutomation.revokeAll('app_shutdown');
         deepLinkController.dispose();
         uninstallQuitGuard();
         uninstallSessionPermissions();

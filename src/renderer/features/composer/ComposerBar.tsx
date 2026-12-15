@@ -1569,8 +1569,20 @@ const DraftComposer = React.memo(function DraftComposer({
       return true;
     },
   });
+  const visibleComposerQuotes = React.useMemo(
+    () =>
+      composerQuotes.filter(
+        (q) =>
+          q.kind !== 'browser_annotation' ||
+          !q.sourceSessionId ||
+          q.sourceSessionId === effectiveSessionId,
+      ),
+    [composerQuotes, effectiveSessionId],
+  );
   const hasContent =
-    Boolean(markupToPlainPrompt(draftMarkup).trim()) || externalFiles.length > 0;
+    Boolean(markupToPlainPrompt(draftMarkup).trim()) ||
+    externalFiles.length > 0 ||
+    visibleComposerQuotes.some((q) => q.kind === 'browser_annotation');
   const isBusySubmitting = sendingCommand || externalSubmitting;
   const selectionWarning = useProjectStore((s) => effectiveSessionId ? null : s.draftSelectionWarning);
   const submitDisabled =
@@ -1834,7 +1846,7 @@ const DraftComposer = React.memo(function DraftComposer({
             />
 
             {/* 代码摘录保留在正文上方，外部文件不占用独立行。 */}
-            <ComposerAttachments quotes={composerQuotes} onRemoveQuote={removeComposerQuote} />
+            <ComposerAttachments quotes={visibleComposerQuotes} onRemoveQuote={removeComposerQuote} />
 
             <div data-slot="composer-writing-area" className="flex items-start gap-3 px-4 pt-3.5 pb-1.5 sm:px-4.5">
               <InlineRichEditor

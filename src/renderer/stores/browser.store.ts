@@ -10,13 +10,20 @@
 import { create } from 'zustand';
 import type {
   BrowserConsoleIssue,
+  BrowserControlState,
+  BrowserControlStateEvent,
+  BrowserElementAnnotation,
   BrowserNavigationState,
   BrowserPaneKey,
   BrowserSurfaceKey,
+  BrowserTabMaterializeEvent,
   BrowserViewportPreset,
 } from '@shared/types/browser';
 import { useUiStore } from './ui.store';
-import { useWorkspaceStore, type ComposerQuote } from './workspace.store';
+import {
+  useWorkspaceStore,
+  type EnqueueComposerQuoteInput,
+} from './workspace.store';
 
 // ==============================
 // 导出浏览器标签页、槽位记录与 Store 契约
@@ -46,6 +53,22 @@ export interface BrowserTabRecord {
   readonly navigationRequest?: { readonly url: string; readonly token: number };
   /** 显式刷新计数，仅在用户主动点击刷新时递增，避免折叠/切换导致 Web `iframe` 重建。 */
   readonly reloadToken: number;
+  /** 若该标签页由智能体受控或用户移交，记录归属的会话 ID。 */
+  readonly ownerSessionId?: string;
+  /** 是否由用户手工打开后显式移交给智能体（用于收回时保留手动浏览分组提示）。 */
+  readonly handedOffFromUser?: boolean;
+  /** 当前 Browser Use 控制状态（默认 `'idle'`）。 */
+  readonly controlState?: BrowserControlState;
+  /** 单调递增控制代次号。 */
+  readonly controlEpoch?: number;
+  /** 单调状态修订号，防止乱序覆盖。 */
+  readonly stateRevision?: number;
+  /** 暂停或收回原因说明。 */
+  readonly pauseReason?: string;
+  /** 关联的 DevTools 窗口当前是否仍处于打开状态。 */
+  readonly devtoolsOpened?: boolean;
+  /** 是否由主进程自动化控制器直接创建并驱动导航（避免渲染层重复发起 `loadURL`）。 */
+  readonly managedByAgent?: boolean;
 }
 
 /**
@@ -88,6 +111,12 @@ export interface BrowserStoreState {
   byPane: Record<BrowserPaneKey, BrowserPaneRecord>;
   /** 从终端 `@xterm/addon-web-links` 或后台任务探测到的本地回环开发 URL 列表（去重，最新在前）。 */
   detectedLocalUrls: string[];
+  /** 当前正处于独立元素圈选标注模式的表面键（为空表示未开启）。 */
+  annotatingSurfaceKey: BrowserSurfaceKey | null;
+  /** 最近一次圈选完成等待用户补充说明并回填输入舱的元素标注载荷。 */
+  pendingAnnotation: BrowserElementAnnotation | null;
+  /** 待渲染层测量边界并回执 `ackTabMaterialized` 的物化请求队列（支持并发新建标签页）。 */
+  pendingMaterializations: BrowserTabMaterializeEvent[];
 
   /** 新建一个浏览器标签页（可带初始 URL），并按需展开网页 Sheet。 */
   createTab: (
@@ -131,6 +160,16 @@ export interface BrowserStoreState {
   transferPane: (fromPaneKey: BrowserPaneKey, toPaneKey: BrowserPaneKey) => void;
   /** 清空指定分栏的全部标签页与导航静帧状态（关闭浏览器模块或切换工作区时调用）。 */
   clearPane: (paneKey: BrowserPaneKey) => void;
+  /** 应用主进程推送的受控状态变更（含 `stateRevision` 乱序防覆盖）。 */
+  applyControlStateEvent: (event: BrowserControlStateEvent) => void;
+  /** 响应主进程物化请求：原子创建并聚焦会话专属受控标签页，展开网页视口等待边界回执。 */
+  materializeControlledTab: (event: BrowserTabMaterializeEvent) => void;
+  /** 完成指定物化请求回执后清除挂起标记。 */
+  clearPendingMaterialize: (requestId: string) => void;
+  /** 更新当前正在执行元素圈选标注的表面键。 */
+  setAnnotatingSurface: (surfaceKey: BrowserSurfaceKey | null) => void;
+  /** 设置或清空待确认回填的元素标注载荷。 */
+  setPendingAnnotation: (annotation: BrowserElementAnnotation | null) => void;
   /** 重置全部浏览器槽位与探测地址记录。 */
   reset: () => void;
 }
@@ -269,7 +308,7 @@ export function formatBrowserIssuesForQuote(
   url: string,
   issues: readonly BrowserConsoleIssue[],
   lastError?: string,
-): Omit<ComposerQuote, 'id'> {
+): EnqueueComposerQuoteInput {
   const pageUrl = normalizeAllowedBrowserUrl(url);
   const page = pageUrl ? new URL(pageUrl) : null;
   const lines = [`页面：${page?.href ?? url}`];
@@ -364,6 +403,9 @@ export const useBrowserStore = create<BrowserStoreState>((set, get) => ({
     'pane-1': createEmptyPaneRecord(),
   },
   detectedLocalUrls: [],
+  annotatingSurfaceKey: null,
+  pendingAnnotation: null,
+  pendingMaterializations: [],
 
   createTab: (paneKey, initialUrl = '', options) => {
     const normalized = initialUrl ? normalizeAllowedBrowserUrl(initialUrl) ?? '' : '';
@@ -766,6 +808,125 @@ export const useBrowserStore = create<BrowserStoreState>((set, get) => ({
     }));
   },
 
+  applyControlStateEvent: (event) => {
+    const parsed = parseBrowserSurfaceKey(event.surfaceKey);
+    set((prev) => {
+      const pane = prev.byPane[parsed.paneKey];
+      const targetIdx = pane.tabs.findIndex(
+        (t) => t.surfaceKey === event.surfaceKey || t.id === event.tabId,
+      );
+      if (targetIdx < 0) return prev;
+      const current = pane.tabs[targetIdx];
+      if (
+        typeof current.stateRevision === 'number' &&
+        event.stateRevision > 0 &&
+        event.stateRevision < current.stateRevision
+      ) {
+        return prev;
+      }
+      const nextTab: BrowserTabRecord = {
+        ...current,
+        ownerSessionId: event.controlState === 'idle' ? undefined : event.ownerSessionId,
+        handedOffFromUser: event.handedOffFromUser,
+        controlState: event.controlState,
+        controlEpoch: event.controlEpoch,
+        stateRevision: event.stateRevision,
+        pauseReason: event.pauseReason,
+        devtoolsOpened: event.devtoolsOpened,
+        ...(event.controlState === 'idle' ? { managedByAgent: false } : {}),
+      };
+      const nextTabs = pane.tabs.map((tab, idx) => (idx === targetIdx ? nextTab : tab));
+      return {
+        byPane: {
+          ...prev.byPane,
+          [parsed.paneKey]: buildPaneRecord(nextTabs, pane.activeTabId, pane.preset),
+        },
+      };
+    });
+  },
+
+  materializeControlledTab: (event) => {
+    const uiState = useUiStore.getState();
+    // 动态适配用户当前已打开浏览器模块的分栏（例如拖入 pane-1 时优先复用 pane-1）。
+    let paneKey: BrowserPaneKey = parseBrowserSurfaceKey(event.surfaceKey).paneKey;
+    if (
+      uiState.rightSplit &&
+      uiState.panes[1].openTabs.includes('browser') &&
+      !uiState.panes[0].openTabs.includes('browser')
+    ) {
+      paneKey = 'pane-1';
+    }
+    const paneIdx: 0 | 1 = paneKey === 'pane-1' ? 1 : 0;
+    const tabId = event.tabId;
+    const effectiveSurfaceKey = makeBrowserTabSurfaceKey(paneKey, tabId);
+    const resolvedEvent: BrowserTabMaterializeEvent = {
+      ...event,
+      surfaceKey: effectiveSurfaceKey,
+    };
+    set((prev) => {
+      const pane = prev.byPane[paneKey];
+      const existing = pane.tabs.find((t) => t.id === tabId || t.surfaceKey === effectiveSurfaceKey);
+      const nextTab: BrowserTabRecord = existing
+        ? {
+            ...existing,
+            url: event.url,
+            inputValue: event.url,
+            ownerSessionId: event.sessionId,
+            controlState: 'agent_controlled',
+            managedByAgent: true,
+          }
+        : {
+            id: tabId,
+            surfaceKey: effectiveSurfaceKey,
+            url: event.url,
+            inputValue: event.url,
+            title: deriveBrowserTabTitle(event.url),
+            preset: event.viewport ?? 'fill',
+            snapshotDataUrl: null,
+            navState: null,
+            reloadToken: 0,
+            ownerSessionId: event.sessionId,
+            handedOffFromUser: false,
+            controlState: 'agent_controlled',
+            controlEpoch: 1,
+            managedByAgent: true,
+          };
+      const nextTabs = existing
+        ? pane.tabs.map((t) => (t.id === existing.id ? nextTab : t))
+        : [...pane.tabs, nextTab];
+      return {
+        byPane: {
+          ...prev.byPane,
+          [paneKey]: buildPaneRecord(nextTabs, nextTab.id, nextTab.preset),
+        },
+        pendingMaterializations: [
+          ...prev.pendingMaterializations.filter((item) => item.requestId !== event.requestId),
+          resolvedEvent,
+        ],
+      };
+    });
+
+    const ui = useUiStore.getState();
+    ui.openModuleInPane(paneIdx, 'browser');
+    ui.selectItemForSheet(paneIdx, tabId);
+  },
+
+  clearPendingMaterialize: (requestId) => {
+    set((prev) => ({
+      pendingMaterializations: prev.pendingMaterializations.filter(
+        (item) => item.requestId !== requestId,
+      ),
+    }));
+  },
+
+  setAnnotatingSurface: (surfaceKey) => {
+    set({ annotatingSurfaceKey: surfaceKey });
+  },
+
+  setPendingAnnotation: (annotation) => {
+    set({ pendingAnnotation: annotation });
+  },
+
   reset: () => {
     clearedNavigationIssues.clear();
     latestNavigationIssues.clear();
@@ -775,6 +936,9 @@ export const useBrowserStore = create<BrowserStoreState>((set, get) => ({
         'pane-1': createEmptyPaneRecord(),
       },
       detectedLocalUrls: [],
+      annotatingSurfaceKey: null,
+      pendingAnnotation: null,
+      pendingMaterializations: [],
     });
   },
 }));

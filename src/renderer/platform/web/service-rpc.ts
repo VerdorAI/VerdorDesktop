@@ -1760,6 +1760,15 @@ export async function updateSettingsViaConnect(
     ...(req.allowBrowserInternalCookies !== undefined
       ? { allowBrowserInternalCookies: req.allowBrowserInternalCookies }
       : {}),
+    ...(req.browserUseEnabled !== undefined
+      ? { browserUseEnabled: req.browserUseEnabled }
+      : {}),
+    ...(req.enableFullCdpAccess !== undefined
+      ? { enableFullCdpAccess: req.enableFullCdpAccess }
+      : {}),
+    ...(req.browserUseAllowedDomains !== undefined
+      ? { browserUseAllowedDomains: { hosts: [...req.browserUseAllowedDomains] } }
+      : {}),
     ...(req.bambooCapabilities !== undefined && req.bambooCapabilities !== null
       ? {
           bambooCapabilities: {

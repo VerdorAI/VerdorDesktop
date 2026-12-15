@@ -206,6 +206,14 @@ export const IPC_INVOKE = {
   browserExportLegacyCookies: 'verdor:browser:export-legacy-cookies',
   /** BrowserSurfaceManager：迁移确认后清空旧版 persist:verdor-preview 分区 Cookie。 */
   browserClearLegacyCookies: 'verdor:browser:clear-legacy-cookies',
+  /** BrowserUse：执行标签页移交、暂停、恢复或收回控制权。 */
+  browserSetTabControlState: 'verdor:browser:set-tab-control-state',
+  /** BrowserUse：开启或关闭独立元素圈选标注模式。 */
+  browserSetAnnotationMode: 'verdor:browser:set-annotation-mode',
+  /** BrowserUse：渲染层回执受控标签页物化后的有效视口边界。 */
+  browserAckTabMaterialized: 'verdor:browser:ack-tab-materialized',
+  /** BrowserUse：向主进程上报当前活跃会话标识。 */
+  browserReportActiveSession: 'verdor:browser:report-active-session',
 
   /** ConfigService：读取脱敏后的全局配置摘要（不含任何明文凭证）。 */
   configGetSummary: 'verdor:config:get-summary',
@@ -415,6 +423,12 @@ export const IPC_EVENTS = {
   browserNavigationState: 'verdor:event:browser-navigation-state',
   /** 内嵌原生浏览器 `persist:verdor-preview` 分区 Cookie 变更通知（主进程防抖推送）。 */
   browserCookiesChanged: 'verdor:event:browser-cookies-changed',
+  /** 内嵌原生浏览器受控态变更（浏览中/人工接管/DevTools 占用/销毁）推送事件。 */
+  browserControlStateChanged: 'verdor:event:browser-control-state',
+  /** 主进程请求渲染层物化会话专属受控标签页的事件。 */
+  browserTabMaterialize: 'verdor:event:browser-tab-materialize',
+  /** 用户完成页面元素圈选标注后由主进程推送的结构化标注事件。 */
+  browserElementAnnotated: 'verdor:event:browser-element-annotated',
   /** 桌面与外部服务联合更新状态变化推送事件。 */
   updaterStateChanged: 'verdor:event:updater-state-changed',
   /** 快捷键退出防误触（双击或长按确认）状态变化推送事件。 */

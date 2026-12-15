@@ -15,7 +15,11 @@ import { useSessionStore } from '@/stores/session.store';
 import { useUiStore } from '@/stores/ui.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 import type { ExternalAttachmentItem } from './ComposerAttachments';
-import { prepareExternalAttachmentsForSubmit } from './attachmentTransfer';
+import {
+  buildBrowserAnnotationAttachments,
+  MAX_TOTAL_INLINE_ATTACHMENT_BYTES,
+  prepareExternalAttachmentsForSubmit,
+} from './attachmentTransfer';
 import {
   buildPromptWithQuotes,
   extractMentionsFromMarkup,
@@ -355,8 +359,15 @@ export function useComposerSubmit({
     const rawMarkup = draftMarkup.trim();
     const plainText = markupToPlainPrompt(rawMarkup).trim();
     const hasExternalFiles = externalFiles.length > 0;
-    // H08：文字与外部附件均为空，或命中提交并发锁时立即返回 'skipped'，严禁清空草稿！
-    if ((!plainText && !hasExternalFiles) || sendingCommand || submittingLockRef.current) {
+    const sessionScopedQuotes = composerQuotes.filter(
+      (q) =>
+        q.kind !== 'browser_annotation' ||
+        !q.sourceSessionId ||
+        q.sourceSessionId === effectiveSessionId,
+    );
+    const hasBrowserAnnotations = sessionScopedQuotes.some((q) => q.kind === 'browser_annotation');
+    // H08：文字、外部附件与当前会话的浏览器圈选标注均为空，或命中提交并发锁时立即返回 'skipped'，严禁清空草稿！
+    if ((!plainText && !hasExternalFiles && !hasBrowserAnnotations) || sendingCommand || submittingLockRef.current) {
       return 'skipped';
     }
 
@@ -452,11 +463,42 @@ export function useComposerSubmit({
         extraWorkspaceMentions = prepared.mentions;
       }
 
-      const { finalPrompt, mergeMentions } = buildPromptWithQuotes(plainText, composerQuotes);
+      const { finalPrompt, mergeMentions } = buildPromptWithQuotes(plainText, sessionScopedQuotes);
+      const hasAnnotationImages = sessionScopedQuotes.some(
+        (q) => q.kind === 'browser_annotation' && Boolean(q.elementSnapshotDataUrl),
+      );
+      if (hasAnnotationImages && !supportsMultimodalImage) {
+        pushToast('当前模型不支持图片，已自动仅发送元素结构与样式说明', 'info');
+      }
+      const annotationAttachments = buildBrowserAnnotationAttachments(
+        sessionScopedQuotes,
+        supportsMultimodalImage,
+      );
+      if (annotationAttachments.length > 0) {
+        let totalInlineBytes = preparedAttachments.reduce(
+          (sum, att) => sum + (att.data?.byteLength ?? 0),
+          0,
+        );
+        const acceptedAnnotationAttachments: TurnAttachmentInput[] = [];
+        let skippedForBudget = false;
+        for (const att of annotationAttachments) {
+          const bytes = att.data?.byteLength ?? 0;
+          if (totalInlineBytes + bytes > MAX_TOTAL_INLINE_ATTACHMENT_BYTES) {
+            skippedForBudget = true;
+            continue;
+          }
+          totalInlineBytes += bytes;
+          acceptedAnnotationAttachments.push(att);
+        }
+        if (skippedForBudget) {
+          pushToast('部分元素标注截图因超出单轮附件体积上限已自动降级为纯文本说明', 'warning');
+        }
+        preparedAttachments = [...preparedAttachments, ...acceptedAnnotationAttachments];
+      }
       const mentions = Array.from(
         new Set([...mergeMentions(extractMentionsFromMarkup(rawMarkup)), ...extraWorkspaceMentions]),
       );
-      const removeSentQuotes = () => composerQuotes.forEach(({ id }) => removeComposerQuote(id));
+      const removeSentQuotes = () => sessionScopedQuotes.forEach(({ id }) => removeComposerQuote(id));
       const clearSentExternalFiles = () => {
         if (hasExternalFiles) {
           onClearExternalFiles?.();

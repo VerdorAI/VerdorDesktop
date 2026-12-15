@@ -330,6 +330,12 @@ export interface UpdateSettingsInput {
   readonly maxRollbackCheckpoints?: number;
   /** 是否允许网页预览按精确域名复用内置浏览器 Cookie（默认 `false`）。 */
   readonly allowBrowserInternalCookies?: boolean;
+  /** 是否允许智能体控制在线桌面端内置浏览器（默认 `true`）。 */
+  readonly browserUseEnabled?: boolean;
+  /** 开发者模式：是否开启高级浏览器调试能力（默认 `false`）。 */
+  readonly enableFullCdpAccess?: boolean;
+  /** 免域级审批的信任主机列表（省略不改；空数组清空）。 */
+  readonly browserUseAllowedDomains?: readonly string[];
 }
 
 /**
@@ -574,6 +580,31 @@ export function normalizeConfigSummaryResponse(
     allowBrowserInternalCookies: Boolean(
       raw?.allowBrowserInternalCookies ?? rawRecord?.allow_browser_internal_cookies,
     ),
+    ...(raw?.browserUseEnabled !== undefined || rawRecord?.browser_use_enabled !== undefined
+      ? {
+          browserUseEnabled: Boolean(
+            raw?.browserUseEnabled ?? rawRecord?.browser_use_enabled,
+          ),
+        }
+      : {}),
+    ...(raw?.enableFullCdpAccess !== undefined || rawRecord?.enable_full_cdp_access !== undefined
+      ? {
+          enableFullCdpAccess: Boolean(
+            raw?.enableFullCdpAccess ?? rawRecord?.enable_full_cdp_access,
+          ),
+        }
+      : {}),
+    browserUseAllowedDomains: (() => {
+      const domainObj =
+        (raw?.browserUseAllowedDomains as { hosts?: unknown } | null | undefined) ??
+        (rawRecord?.browser_use_allowed_domains as { hosts?: unknown } | null | undefined);
+      if (domainObj === null || domainObj === undefined || typeof domainObj !== 'object') {
+        return null;
+      }
+      return {
+        hosts: Array.isArray(domainObj.hosts) ? domainObj.hosts.map((h) => String(h)) : [],
+      };
+    })(),
     customAcpProviders: Array.isArray(rawCustomProviders)
       ? rawCustomProviders.map((item) =>
           normalizeCustomAcpProviderSummary(item as Record<string, unknown>),

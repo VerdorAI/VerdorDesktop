@@ -29,6 +29,8 @@ import { EventEmitter } from 'node:events';
 import os from 'node:os';
 import path from 'node:path';
 
+import type { BrowserAutomationController } from './browser';
+import type { BrowserControlStateEvent } from '../shared/types/browser';
 import type { GetHubRelayStatusResponse__Output } from '../shared/gen/verdor/core/v1/GetHubRelayStatusResponse';
 import type {
   HubConnectNodeOptions,
@@ -201,6 +203,7 @@ export class ConnectionManager extends EventEmitter {
   private activeHubRelayUrl: string | null = null;
   private pendingHubRelayUrl: string | null = null;
   private resolvedDaemonBinPath: string | null = null;
+  private browserAutomation: BrowserAutomationController | null = null;
   private lastConnectConfig: ConnectionConfig | null = null;
   private lastHubNodeTarget: { readonly daemonId: string; readonly hubUrl?: string } | null = null;
   private sessionGeneration = 0;
@@ -699,12 +702,17 @@ export class ConnectionManager extends EventEmitter {
       this.activeHubRelayUrl = nextHubRelayUrl;
       this.resolvedDaemonBinPath = nextResolvedDaemonBinPath;
 
-      // 打开守护进程级全局公告流与可选瞬时回调补充流（回调流启动失败绝不阻断主连接）
+      // 打开守护进程级全局公告流、可选瞬时回调流与内置浏览器双向控制流（辅助通道异常绝不阻断主连接）
       this.rpc.startWatchNotices(0);
       try {
         this.rpc.startSubscribeCallbacks();
       } catch {
         // 可选瞬时回调通道启动异常时静默降级
+      }
+      try {
+        this.rpc.startBrowserBridge();
+      } catch {
+        // 旧版守护进程或通道不可用时静默降级
       }
 
       const normalizedHandshake = normalizeMainHandshakeResponse(handshake);
@@ -1000,6 +1008,8 @@ export class ConnectionManager extends EventEmitter {
     this.activeRemoteTransport = null;
     this.activeHubRelayUrl = null;
     this.resolvedDaemonBinPath = null;
+    this.rpc.stopBrowserBridge();
+    this.browserAutomation?.revokeAll('node_disconnected');
     await this.rpc.disconnect();
     await this.sidecar.stop();
   }
@@ -1352,6 +1362,22 @@ export class ConnectionManager extends EventEmitter {
       });
     }
     return effective;
+  }
+
+  /** 绑定主进程内置浏览器自动化控制器至底层 `BrowserBridgeService`。 */
+  public attachBrowserAutomation(controller: BrowserAutomationController | null): void {
+    this.browserAutomation = controller;
+    this.rpc.setBrowserAutomationController(controller);
+  }
+
+  /** 上报当前渲染层激活会话 ID 给 Daemon Browser Use 路由仲裁器。 */
+  public reportActiveBrowserSession(sessionId: string): void {
+    this.rpc.reportActiveBrowserSession(sessionId);
+  }
+
+  /** 将内置浏览器控制态变更推送至 Daemon。 */
+  public publishBrowserTabState(event: BrowserControlStateEvent): void {
+    this.rpc.publishBrowserTabState(event);
   }
 
   /**

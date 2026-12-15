@@ -59,6 +59,18 @@ export function computeInsetBrowserBounds(
   };
 }
 
+/** [Main] 供 Browser Use 自动化控制器挂载的只读生命周期与租约守卫钩子。 */
+export interface BrowserSurfaceManagerHooks {
+  /** 返回该表面当前是否受智能体托管或持有在途指令（LRU 驱逐时跳过受保护表面）。 */
+  isSurfaceBusy?: (paneKey: BrowserSurfaceKey) => boolean;
+  /** 返回该表面是否处于智能体受控态（用于阻止受控页弹窗静默唤起系统外链）。 */
+  isSurfaceControlled?: (paneKey: BrowserSurfaceKey) => boolean;
+  /** 受控态顶层导航/重定向域名白名单守卫（返回 `false` 时阻断未授权外域跳转）。 */
+  isControlledNavigationAllowed?: (paneKey: BrowserSurfaceKey, targetUrl: string) => boolean;
+  /** 当表面被销毁或驱逐时通知自动化控制器撤销绑定并解绑调试通道。 */
+  onSurfaceDisposed?: (paneKey: BrowserSurfaceKey) => void;
+}
+
 const MAX_BROWSER_SURFACES = 16;
 
 /** [Main] 托管主窗口内嵌浏览器多标签预览表面及其 Chromium 导航、折叠保活、遮挡与资源生命周期。 */
@@ -67,14 +79,66 @@ export class BrowserSurfaceManager {
   private readonly occludedPanes = new Set<BrowserSurfaceKey>();
   private cookieChangeTimer: ReturnType<typeof setTimeout> | null = null;
   private disposeCookieWatcher: (() => void) | null = null;
+  private hooks: BrowserSurfaceManagerHooks = {};
 
   constructor(
     private readonly getWindow: () => BrowserWindow | null,
     private readonly onNavigationState: (state: BrowserNavigationState) => void,
     private readonly host: BrowserSurfaceHost = electronHost,
     private readonly onCookiesChanged?: () => void,
+    hooks?: BrowserSurfaceManagerHooks,
   ) {
+    if (hooks) this.hooks = hooks;
     this.installCookieChangeWatcher();
+  }
+
+  /** 动态挂载自动化控制器的生命周期与租约钩子。 */
+  public setHooks(hooks: BrowserSurfaceManagerHooks): void {
+    this.hooks = hooks;
+  }
+
+  /** 返回指定表面关联的原生 WebContents（不存在或已销毁时返回 `null`）。 */
+  public getWebContents(paneKey: BrowserSurfaceKey): Electron.WebContents | null {
+    const surface = this.surfaces.get(paneKey);
+    if (!surface || surface.view.webContents.isDestroyed()) return null;
+    return surface.view.webContents;
+  }
+
+  /** 返回指定表面最近同步的边界矩形。 */
+  public getSurfaceBounds(paneKey: BrowserSurfaceKey): BrowserViewportBounds | undefined {
+    return this.surfaces.get(paneKey)?.bounds;
+  }
+
+  /** 判断指定表面是否已实例化且未销毁。 */
+  public hasSurface(paneKey: BrowserSurfaceKey): boolean {
+    const surface = this.surfaces.get(paneKey);
+    return Boolean(surface && !surface.view.webContents.isDestroyed());
+  }
+
+  /** 判断指定表面当前是否处于遮挡/隐藏态。 */
+  public isSurfaceOccluded(paneKey: BrowserSurfaceKey): boolean {
+    return this.occludedPanes.has(paneKey);
+  }
+
+  /**
+   * 为智能体新建会话专属的隔离非持久化表面（`verdor-ai:<sessionId>`，不与用户手工登录分区混用）。
+   */
+  public ensureIsolatedSurface(
+    paneKey: BrowserSurfaceKey,
+    sessionId: string,
+    bounds?: BrowserViewportBounds,
+  ): Electron.WebContents {
+    validatePaneKey(paneKey);
+    const existing = this.surfaces.get(paneKey);
+    if (existing && !existing.view.webContents.isDestroyed()) {
+      this.touchSurface(paneKey, existing);
+      if (bounds) this.syncBounds(paneKey, bounds);
+      return existing.view.webContents;
+    }
+    const safeSession = sessionId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 48) || 'session';
+    const surface = this.createSurface(paneKey, `verdor-ai:${safeSession}`);
+    if (bounds) this.syncBounds(paneKey, bounds);
+    return surface.view.webContents;
   }
 
   private static readonly NAVIGATE_TIMEOUT_MS = 30_000;
@@ -141,7 +205,8 @@ export class BrowserSurfaceManager {
     validateBounds(bounds);
     if (!surface) return;
 
-    surface.bounds = computeInsetBrowserBounds(bounds);
+    const insetPx = bounds.insetPx ?? 8;
+    surface.bounds = computeInsetBrowserBounds(bounds, insetPx);
     if (!this.occludedPanes.has(paneKey)) surface.view.setBounds(surface.bounds);
   }
 
@@ -191,6 +256,7 @@ export class BrowserSurfaceManager {
     if (!surface) return;
 
     this.surfaces.delete(paneKey);
+    this.hooks.onSurfaceDisposed?.(paneKey);
     if (!surface.window.isDestroyed()) surface.window.contentView.removeChildView(surface.view);
     surface.disposeMenu();
     const contents = surface.view.webContents;
@@ -290,23 +356,33 @@ export class BrowserSurfaceManager {
   private evictOldestHiddenIfNeeded(): void {
     if (this.surfaces.size < MAX_BROWSER_SURFACES) return;
     for (const candidateKey of this.surfaces.keys()) {
+      if (this.hooks.isSurfaceBusy?.(candidateKey)) continue;
       if (this.occludedPanes.has(candidateKey)) {
         this.disposeView(candidateKey);
         if (this.surfaces.size < MAX_BROWSER_SURFACES) return;
       }
     }
-    const oldest = this.surfaces.keys().next().value;
-    if (oldest) this.disposeView(oldest);
+    for (const candidateKey of this.surfaces.keys()) {
+      if (this.hooks.isSurfaceBusy?.(candidateKey)) continue;
+      this.disposeView(candidateKey);
+      if (this.surfaces.size < MAX_BROWSER_SURFACES) return;
+    }
+    if (this.surfaces.size >= MAX_BROWSER_SURFACES) {
+      throw new Error('SURFACE_CAPACITY_EXCEEDED: 浏览器标签页数量已达 16 个上限，请先关闭部分标签页');
+    }
   }
 
-  private createSurface(paneKey: BrowserSurfaceKey): BrowserSurface {
+  private createSurface(
+    paneKey: BrowserSurfaceKey,
+    partition = 'persist:verdor-preview',
+  ): BrowserSurface {
     const window = this.getWindow();
     if (!window || window.isDestroyed()) throw new Error('浏览器预览需要可用的主窗口');
     this.evictOldestHiddenIfNeeded();
 
     const view = this.host.createView({
       webPreferences: {
-        partition: 'persist:verdor-preview',
+        partition,
         sandbox: true,
         contextIsolation: true,
         nodeIntegration: false,
@@ -354,7 +430,17 @@ export class BrowserSurfaceManager {
     };
     const guardNavigation = (event: { url: string; isMainFrame: boolean; preventDefault(): void }) => {
       try {
-        validateAllowedBrowserUrl(event.url);
+        const safeUrl = validateAllowedBrowserUrl(event.url);
+        if (
+          event.isMainFrame &&
+          this.hooks.isSurfaceControlled?.(paneKey) &&
+          this.hooks.isControlledNavigationAllowed &&
+          !this.hooks.isControlledNavigationAllowed(paneKey, safeUrl)
+        ) {
+          event.preventDefault();
+          surface.lastError = `EXTERNAL_NAVIGATION_BLOCKED: 已拦截受控页跳转到未授权外部地址 ${new URL(safeUrl).host}`;
+          emit();
+        }
       } catch (error) {
         event.preventDefault();
         if (event.isMainFrame && error instanceof Error) {
@@ -367,6 +453,10 @@ export class BrowserSurfaceManager {
     contents.on('will-frame-navigate', guardNavigation);
     contents.on('will-redirect', guardNavigation);
     contents.setWindowOpenHandler(({ url }) => {
+      // 智能体受控标签页禁止弹窗静默唤起外部系统应用，防止钓鱼页面逃逸。
+      if (this.hooks.isSurfaceControlled?.(paneKey)) {
+        return { action: 'deny' };
+      }
       const safeUrl = allowedUrl(url);
       if (safeUrl) {
         void this.host.openExternal(safeUrl).catch((error: unknown) => {
@@ -435,6 +525,12 @@ function validatePaneKey(paneKey: BrowserSurfaceKey): void {
 function validateBounds(bounds: BrowserViewportBounds): void {
   if (!bounds || ![bounds.x, bounds.y, bounds.width, bounds.height].every(Number.isSafeInteger)) {
     throw new Error('浏览器视图边界必须为像素整数');
+  }
+  if (
+    bounds.insetPx !== undefined &&
+    (!Number.isSafeInteger(bounds.insetPx) || bounds.insetPx < 0 || bounds.insetPx > 32)
+  ) {
+    throw new Error('浏览器视口内缩像素必须在 0 到 32 之间');
   }
 }
 

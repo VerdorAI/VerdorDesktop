@@ -677,6 +677,22 @@ export const SETTINGS_SEARCH_INDEX: readonly SettingsSearchItem[] = Object.freez
     description: '链接摘要预览访问同域受保护页面时复用内置浏览器登录态（默认关闭）',
     keywords: ['cookie', 'cookies', '登录态', '浏览器', '预览', '凭据', '隐私', 'browser', 'auth'],
   },
+  {
+    id: 'conversations-browser-use',
+    sectionId: 'conversations',
+    rowId: 'settings-row-browser-use',
+    title: '允许智能体控制内置浏览器',
+    description: '管理智能体在内置浏览器中打开隔离标签页、点击交互与人机共驾接管的权限开关',
+    keywords: ['browser', 'use', '浏览器', '智能体', '自动化', '共驾', '接管', '调试'],
+  },
+  {
+    id: 'conversations-browser-use-domains',
+    sectionId: 'conversations',
+    rowId: 'settings-row-browser-use-domains',
+    title: '免域级审批的信任主机',
+    description: '配置智能体在内置浏览器中无需弹窗确认即可直接访问的本地服务或受信域名',
+    keywords: ['域名', '白名单', 'localhost', '主机', '信任', '浏览器', 'browser', 'domain'],
+  },
 
   // 09. 设备与连接
   {

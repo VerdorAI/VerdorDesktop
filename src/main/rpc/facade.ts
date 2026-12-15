@@ -205,6 +205,7 @@ import {
 } from './client-pool';
 import {
   BackgroundRpcService,
+  BrowserBridgeService,
   ConfigRpcService,
   HubRpcService,
   NodeRpcService,
@@ -214,6 +215,8 @@ import {
   UsageRpcService,
   WorkspaceRpcService,
 } from './services';
+import type { BrowserAutomationController } from '../browser';
+import type { BrowserControlStateEvent } from '../../shared/types/browser';
 import { RpcStreamHub } from './stream-hub';
 
 // ==============================
@@ -308,6 +311,7 @@ export class VerdorRpcFacade extends EventEmitter {
 
   /** `UsageService` 领域服务实例。 */
   public readonly usageService: UsageRpcService;
+  public readonly browserBridgeService: BrowserBridgeService;
 
   private connected = false;
   private endpointAddress = '';
@@ -330,6 +334,7 @@ export class VerdorRpcFacade extends EventEmitter {
     this.pluginService = new PluginRpcService(this.pool);
     this.projectService = new ProjectRpcService(this.pool);
     this.usageService = new UsageRpcService(this.pool);
+    this.browserBridgeService = new BrowserBridgeService(this.pool);
 
     // 注入快照拉取函数，供 StreamHub 在遇到 StreamGapEvent 时自动执行断点快照恢复。
     this.streams = new RpcStreamHub({
@@ -452,6 +457,7 @@ export class VerdorRpcFacade extends EventEmitter {
           }
           settled = true;
           this.streams.stopAll();
+          this.browserBridgeService.stop('node_switched');
           await this.pool.promoteNode(stagingNodeId, targetNodeId);
           this.endpointAddress = stagedEndpoint;
           this.transportLabel = stagedLabel;
@@ -477,9 +483,35 @@ export class VerdorRpcFacade extends EventEmitter {
   public async disconnect(): Promise<void> {
     this.connected = false;
     this.streams.stopAll();
+    this.browserBridgeService.stop();
     await this.pool.disconnectAll();
     this.endpointAddress = '';
     this.transportLabel = '';
+  }
+
+  /** 注入主进程内置浏览器自动化控制器，用于响应 Daemon Browser Use 双向控制流。 */
+  public setBrowserAutomationController(controller: BrowserAutomationController | null): void {
+    this.browserBridgeService.setController(controller);
+  }
+
+  /** 启动 `BrowserService.AttachBrowserClient` 双向控制流。 */
+  public startBrowserBridge(nodeId = DEFAULT_NODE_ID): void {
+    this.browserBridgeService.start(nodeId);
+  }
+
+  /** 停止 `BrowserService.AttachBrowserClient` 双向控制流。 */
+  public stopBrowserBridge(): void {
+    this.browserBridgeService.stop();
+  }
+
+  /** 上报桌面端当前激活会话 ID 给 Daemon Browser Use 路由仲裁器。 */
+  public reportActiveBrowserSession(sessionId: string): void {
+    this.browserBridgeService.reportActiveSession(sessionId);
+  }
+
+  /** 向 Daemon 推送单标签受控状态变更。 */
+  public publishBrowserTabState(event: BrowserControlStateEvent): void {
+    this.browserBridgeService.publishTabState(event);
   }
 
   /** 在目标节点执行协议握手，详见 {@link NodeRpcService.handshake}。 */

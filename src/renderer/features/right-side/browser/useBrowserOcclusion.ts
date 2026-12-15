@@ -83,9 +83,26 @@ export function useBrowserOcclusion(
       getBounds: () => toNativeBounds(readRect()),
     });
 
+    const flushPendingMaterializations = () => {
+      if (!bridge?.ackTabMaterialized) return;
+      const list = useBrowserStore.getState().pendingMaterializations;
+      const matched = list.filter((item) => item.surfaceKey.startsWith(`${paneKey}::`));
+      if (matched.length === 0) return;
+      const rect = readRect();
+      const bounds = toNativeBounds(rect);
+      if (!bounds) return;
+      for (const pending of matched) {
+        useBrowserStore.getState().clearPendingMaterialize(pending.requestId);
+        void bridge.ackTabMaterialized(pending.requestId, pending.surfaceKey, bounds).catch(() => {});
+      }
+    };
+
     const sync = () => {
+      // 即使处于 Sheet 展开动画或弹窗遮挡态，只要宿主槽位矩形已就绪就立刻回执物化，避免 8s 超时卡死。
+      flushPendingMaterializations();
       if (isExpandingRef.current) return;
-      const { width, height } = readRect();
+      const rect = readRect();
+      const { width, height } = rect;
       setViewport((current) => current?.width === width && current.height === height
         ? current
         : { width, height });
@@ -106,6 +123,7 @@ export function useBrowserOcclusion(
       const occluded = readOcclusion();
       surface?.setOccluded(occluded);
       setIsOccluded(occluded);
+      flushPendingMaterializations();
       if (!occluded) scheduleSync();
     };
     syncOcclusionRef.current = syncOcclusion;
@@ -119,6 +137,9 @@ export function useBrowserOcclusion(
     observer.observe(host);
     const unsubscribeUi = useUiStore.subscribe(syncOcclusion);
     const unsubscribeBrowser = useBrowserStore.subscribe((state, previous) => {
+      if (state.pendingMaterializations !== previous.pendingMaterializations) {
+        flushPendingMaterializations();
+      }
       if (
         state.byPane[paneKey].preset !== previous.byPane[paneKey].preset ||
         state.byPane[paneKey].activeTabId !== previous.byPane[paneKey].activeTabId
@@ -171,12 +192,12 @@ function toNativeBounds(rect: BrowserViewportBounds): BrowserViewportBounds | nu
   if (right <= x || bottom <= y || x < 0 || y < 0
     || right > window.innerWidth || bottom > window.innerHeight) return null;
 
-  // 主进程会对 IPC 边界四边各缩 8px。DOM 槽已预留安全内衬，在此恢复该偏移。
-  const inset = 8;
+  // 渲染层外框（BrowserDepthFrame）已精确测量内槽边界，直接传 insetPx: 0 消除双重缩进耦合。
   return {
-    x: x - inset,
-    y: y - inset,
-    width: right - x + inset * 2,
-    height: bottom - y + inset * 2,
+    x,
+    y,
+    width: right - x,
+    height: bottom - y,
+    insetPx: 0,
   };
 }

@@ -12,7 +12,7 @@
     "minCoreProtocol": 1
   },
   "scripts": {
-    "proto:gen": "proto-loader-gen-types --longs=String --enums=String --defaults --oneofs --grpcLib=@grpc/grpc-js --outDir=src/shared/gen --includeDirs=proto -- verdor/core/v1/common.proto verdor/core/v1/node.proto verdor/core/v1/notice.proto verdor/core/v1/callback.proto verdor/core/v1/session.proto verdor/core/v1/background.proto verdor/core/v1/workspace.proto verdor/core/v1/config.proto verdor/core/v1/plugin.proto verdor/core/v1/project.proto verdor/core/v1/usage.proto",
+    "proto:gen": "proto-loader-gen-types --longs=String --enums=String --defaults --oneofs --grpcLib=@grpc/grpc-js --outDir=src/shared/gen --includeDirs=proto -- verdor/core/v1/common.proto verdor/core/v1/node.proto verdor/core/v1/notice.proto verdor/core/v1/callback.proto verdor/core/v1/session.proto verdor/core/v1/background.proto verdor/core/v1/workspace.proto verdor/core/v1/config.proto verdor/core/v1/plugin.proto verdor/core/v1/project.proto verdor/core/v1/usage.proto verdor/core/v1/browser.proto",
     "typecheck": "tsc --noEmit",
     "build:electron": "node scripts/build-electron.mjs",
     "build:renderer": "vite build",

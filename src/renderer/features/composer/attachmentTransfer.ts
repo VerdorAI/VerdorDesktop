@@ -1,6 +1,38 @@
 import type { TurnAttachmentInput } from '@shared/types/index';
-import { tryNormalizeWorkspaceRelativePath } from '@/stores/workspace.store';
+import { tryNormalizeWorkspaceRelativePath, type ComposerQuote } from '@/stores/workspace.store';
 import type { ExternalAttachmentItem } from './ComposerAttachments';
+
+/** 将浏览器圈选标注自带的局部元素裁切图（Data URL）转为标准多模态图像附件载荷（仅当模型支持图像输入时附加）。 */
+export function buildBrowserAnnotationAttachments(
+  quotes: readonly ComposerQuote[],
+  supportsMultimodalImage: boolean,
+): TurnAttachmentInput[] {
+  if (!supportsMultimodalImage) return [];
+  const out: TurnAttachmentInput[] = [];
+  for (const quote of quotes) {
+    if (quote.kind !== 'browser_annotation' || !quote.elementSnapshotDataUrl) continue;
+    const prefix = 'data:image/png;base64,';
+    if (!quote.elementSnapshotDataUrl.startsWith(prefix)) continue;
+    const b64 = quote.elementSnapshotDataUrl.slice(prefix.length);
+    try {
+      const binary = atob(b64);
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+      if (bytes.byteLength === 0 || bytes.byteLength > 256 * 1024) continue;
+      out.push({
+        name: `browser-element-${quote.annotationId}.png`,
+        mimeType: 'image/png',
+        kind: 'ATTACHMENT_KIND_IMAGE',
+        data: bytes,
+        sizeBytes: bytes.byteLength,
+        thumbnailData: bytes,
+      });
+    } catch {
+      // Data URL 解码失败时静默降级为纯文本元素标注。
+    }
+  }
+  return out;
+}
 
 // ==============================
 // 导出附件分流限额与判定辅助

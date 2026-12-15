@@ -121,6 +121,7 @@ function makeConfigSummary(
     archivedWorktreeTtlDays: 0,
     maxRollbackCheckpoints: 20,
     allowBrowserInternalCookies: false,
+    browserUseAllowedDomains: null,
     harnesses: [],
     customAcpProviders: [],
     providers: [],

@@ -1,6 +1,7 @@
 import type * as grpc from '@grpc/grpc-js';
 import type { EnumTypeDefinition, MessageTypeDefinition } from '@grpc/proto-loader';
 
+import type { BrowserServiceClient as _verdor_core_v1_BrowserServiceClient, BrowserServiceDefinition as _verdor_core_v1_BrowserServiceDefinition } from './verdor/core/v1/BrowserService';
 import type { NodeServiceClient as _verdor_core_v1_NodeServiceClient, NodeServiceDefinition as _verdor_core_v1_NodeServiceDefinition } from './verdor/core/v1/NodeService';
 import type { NoticeServiceClient as _verdor_core_v1_NoticeServiceClient, NoticeServiceDefinition as _verdor_core_v1_NoticeServiceDefinition } from './verdor/core/v1/NoticeService';
 import type { PluginServiceClient as _verdor_core_v1_PluginServiceClient, PluginServiceDefinition as _verdor_core_v1_PluginServiceDefinition } from './verdor/core/v1/PluginService';
@@ -17,9 +18,20 @@ export interface ProtoGrpcType {
         ApprovalPendingNotice: MessageTypeDefinition
         ApprovalResolvedNotice: MessageTypeDefinition
         BackgroundTaskNotice: MessageTypeDefinition
+        BrowserClientFrame: MessageTypeDefinition
+        BrowserClientHeartbeat: MessageTypeDefinition
+        BrowserClientHello: MessageTypeDefinition
+        BrowserCommandRequest: MessageTypeDefinition
+        BrowserCommandResponse: MessageTypeDefinition
+        BrowserControlState: EnumTypeDefinition
+        BrowserControlStateNotice: MessageTypeDefinition
         BrowserCookieEntry: MessageTypeDefinition
+        BrowserDaemonFrame: MessageTypeDefinition
         BrowserImportCookiesRequest: MessageTypeDefinition
         BrowserImportCookiesResponse: MessageTypeDefinition
+        BrowserService: SubtypeConstructor<typeof grpc.Client, _verdor_core_v1_BrowserServiceClient> & { service: _verdor_core_v1_BrowserServiceDefinition }
+        BrowserTabBinding: MessageTypeDefinition
+        CancelBrowserCommand: MessageTypeDefinition
         CheckDaemonUpdateRequest: MessageTypeDefinition
         CheckDaemonUpdateResponse: MessageTypeDefinition
         CheckHarnessCatalogUpdatesRequest: MessageTypeDefinition
@@ -37,6 +49,8 @@ export interface ProtoGrpcType {
         ExternalPluginEcosystem: EnumTypeDefinition
         ExternalPluginInspection: MessageTypeDefinition
         ExternalPluginSourceKind: EnumTypeDefinition
+        GetBrowserControlStatusRequest: MessageTypeDefinition
+        GetBrowserControlStatusResponse: MessageTypeDefinition
         GetMarketItemRequest: MessageTypeDefinition
         GetMarketItemResponse: MessageTypeDefinition
         GetPluginViewRequest: MessageTypeDefinition
@@ -158,6 +172,8 @@ export interface ProtoGrpcType {
         UninstallHarnessResponse: MessageTypeDefinition
         UninstallPluginRequest: MessageTypeDefinition
         UninstallPluginResponse: MessageTypeDefinition
+        UpdateBrowserTabControlRequest: MessageTypeDefinition
+        UpdateBrowserTabControlResponse: MessageTypeDefinition
         UpdateDaemonRequest: MessageTypeDefinition
         UpdateDaemonResponse: MessageTypeDefinition
         UpdateImportedPluginRequest: MessageTypeDefinition

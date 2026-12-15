@@ -1,8 +1,13 @@
 import { ipcMain, type IpcMainInvokeEvent } from 'electron';
 import { IPC_INVOKE } from '../../shared/contracts/channels';
-import type { BrowserSurfaceKey, BrowserViewportBounds } from '../../shared/types/browser';
+import type {
+  BrowserSurfaceKey,
+  BrowserTabControlAction,
+  BrowserViewportBounds,
+} from '../../shared/types/browser';
 import type { WindowManager } from '../app';
-import type { BrowserSurfaceManager } from '../browser';
+import type { BrowserAutomationController, BrowserSurfaceManager } from '../browser';
+import type { ConnectionManager } from '../connection-manager';
 
 // ==============================
 // 导出浏览器 IPC 注册函数
@@ -16,25 +21,66 @@ import type { BrowserSurfaceManager } from '../browser';
 export function registerBrowserIpc(
   manager: BrowserSurfaceManager,
   windows: WindowManager,
+  automation?: BrowserAutomationController,
+  connections?: ConnectionManager,
 ): string[] {
-  const handlers = {
-    [IPC_INVOKE.browserNavigate]: (paneKey: BrowserSurfaceKey, url: string, bounds: BrowserViewportBounds) =>
-      manager.navigate(paneKey, url, bounds),
-    [IPC_INVOKE.browserGoBack]: (paneKey: BrowserSurfaceKey) => manager.goBack(paneKey),
-    [IPC_INVOKE.browserGoForward]: (paneKey: BrowserSurfaceKey) => manager.goForward(paneKey),
-    [IPC_INVOKE.browserReload]: (paneKey: BrowserSurfaceKey) => manager.reload(paneKey),
-    [IPC_INVOKE.browserOpenDevTools]: (paneKey: BrowserSurfaceKey) => manager.openDevTools(paneKey),
-    [IPC_INVOKE.browserSyncBounds]: (paneKey: BrowserSurfaceKey, bounds: BrowserViewportBounds) =>
-      manager.syncBounds(paneKey, bounds),
-    [IPC_INVOKE.browserSetOccluded]: (paneKey: BrowserSurfaceKey, occluded: boolean) =>
-      manager.setOccluded(paneKey, occluded),
-    [IPC_INVOKE.browserDisposeView]: (paneKey: BrowserSurfaceKey) => manager.disposeView(paneKey),
-    [IPC_INVOKE.browserExportLegacyCookies]: () => manager.exportLegacyCookies(),
-    [IPC_INVOKE.browserClearLegacyCookies]: () => manager.clearLegacyCookies(),
+  const handlers: Record<string, (...args: never[]) => unknown> = {
+    [IPC_INVOKE.browserNavigate]: ((
+      paneKey: BrowserSurfaceKey,
+      url: string,
+      bounds: BrowserViewportBounds,
+    ) => manager.navigate(paneKey, url, bounds)) as (...args: never[]) => unknown,
+    [IPC_INVOKE.browserGoBack]: ((paneKey: BrowserSurfaceKey) =>
+      manager.goBack(paneKey)) as (...args: never[]) => unknown,
+    [IPC_INVOKE.browserGoForward]: ((paneKey: BrowserSurfaceKey) =>
+      manager.goForward(paneKey)) as (...args: never[]) => unknown,
+    [IPC_INVOKE.browserReload]: ((paneKey: BrowserSurfaceKey) =>
+      manager.reload(paneKey)) as (...args: never[]) => unknown,
+    [IPC_INVOKE.browserOpenDevTools]: ((paneKey: BrowserSurfaceKey) =>
+      manager.openDevTools(paneKey)) as (...args: never[]) => unknown,
+    [IPC_INVOKE.browserSyncBounds]: ((
+      paneKey: BrowserSurfaceKey,
+      bounds: BrowserViewportBounds,
+    ) => manager.syncBounds(paneKey, bounds)) as (...args: never[]) => unknown,
+    [IPC_INVOKE.browserSetOccluded]: ((paneKey: BrowserSurfaceKey, occluded: boolean) =>
+      manager.setOccluded(paneKey, occluded)) as (...args: never[]) => unknown,
+    [IPC_INVOKE.browserDisposeView]: ((paneKey: BrowserSurfaceKey) =>
+      manager.disposeView(paneKey)) as (...args: never[]) => unknown,
+    [IPC_INVOKE.browserExportLegacyCookies]: (() => manager.exportLegacyCookies()) as (
+      ...args: never[]
+    ) => unknown,
+    [IPC_INVOKE.browserClearLegacyCookies]: (() => manager.clearLegacyCookies()) as (
+      ...args: never[]
+    ) => unknown,
+    [IPC_INVOKE.browserSetTabControlState]: ((
+      surfaceKey: BrowserSurfaceKey,
+      action: BrowserTabControlAction,
+      sessionId?: string,
+    ) => {
+      if (!automation) throw new Error('浏览器控制模块未就绪');
+      return automation.setTabControlState(surfaceKey, action, sessionId);
+    }) as (...args: never[]) => unknown,
+    [IPC_INVOKE.browserSetAnnotationMode]: ((
+      surfaceKey: BrowserSurfaceKey,
+      enabled: boolean,
+    ) => {
+      if (!automation) throw new Error('浏览器元素标注模块未就绪');
+      return automation.setAnnotationMode(surfaceKey, enabled);
+    }) as (...args: never[]) => unknown,
+    [IPC_INVOKE.browserAckTabMaterialized]: ((
+      requestId: string,
+      surfaceKey: BrowserSurfaceKey,
+      bounds: BrowserViewportBounds,
+    ) => {
+      automation?.ackTabMaterialized(requestId, surfaceKey, bounds);
+    }) as (...args: never[]) => unknown,
+    [IPC_INVOKE.browserReportActiveSession]: ((sessionId: string) => {
+      connections?.reportActiveBrowserSession(typeof sessionId === 'string' ? sessionId : '');
+    }) as (...args: never[]) => unknown,
   };
 
   for (const [channel, handler] of Object.entries(handlers)) {
-    ipcMain.handle(channel, (event: IpcMainInvokeEvent, ...args: Parameters<typeof handler>) => {
+    ipcMain.handle(channel, (event: IpcMainInvokeEvent, ...args: unknown[]) => {
       const contents = windows.getMainWindow()?.webContents;
       if (!contents || event.sender !== contents || event.senderFrame !== contents.mainFrame) {
         throw new Error('仅主窗口主帧可调用浏览器预览');

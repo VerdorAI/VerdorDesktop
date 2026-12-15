@@ -250,7 +250,7 @@ export interface CachedFilePreview {
 /**
  * 从右侧文件/代码视图回注到左侧对话输入框的代码或文件引用片段。
  */
-export interface ComposerQuote {
+export interface FileOrCodeComposerQuote {
   /** 引用条目的本地唯一标识。 */
   readonly id: string;
   /** 被引用文件相对或绝对路径。 */
@@ -268,6 +268,52 @@ export interface ComposerQuote {
   /** 批量审阅引用以原始批注集合去重，避免覆盖同一文件的代码摘录。 */
   readonly reviewIds?: readonly string[];
 }
+
+/**
+ * 从右侧内置浏览器可视化圈选标注回注到左侧输入舱的元素上下文引用（`design/0061`）。
+ */
+export interface BrowserAnnotationQuote {
+  /** 引用条目的本地唯一标识。 */
+  readonly id: string;
+  /** 引用类别标识。 */
+  readonly kind: 'browser_annotation';
+  /** 单次圈选标注唯一 ID（用于幂等去重）。 */
+  readonly annotationId: string;
+  /** 所属会话 ID（切会话后不串发）。 */
+  readonly sourceSessionId?: string;
+  /** 在输入区展示的紧凑标签文案。 */
+  readonly label: string;
+  /** 目标页面 URL。 */
+  readonly url: string;
+  /** 目标页面标题。 */
+  readonly title: string;
+  /** CSS 选择器。 */
+  readonly selector: string;
+  /** 可选无障碍角色与名称。 */
+  readonly role?: string;
+  readonly accessibleName?: string;
+  /** 可选文本预览与精简外层 HTML。 */
+  readonly textPreview?: string;
+  readonly outerHtmlPreview?: string;
+  /** 可选关键计算样式。 */
+  readonly computedStyles?: Readonly<Record<string, string>>;
+  /** 可选用户批注说明。 */
+  readonly note: string;
+  /** 可选元素局部裁切图 Data URL（发送时若模型支持图像则转入多模态附件，绝不内联进提示词正文）。 */
+  readonly elementSnapshotDataUrl?: string;
+  /** 兼容展示字段（存储页面 URL，绝不写入工作区 mentions）。 */
+  readonly filePath: string;
+}
+
+/**
+ * 左侧输入舱统一支持的可区分引用片段联合类型。
+ */
+export type ComposerQuote = FileOrCodeComposerQuote | BrowserAnnotationQuote;
+
+/** 入队引用片段载荷（自动分配 `id`）。 */
+export type EnqueueComposerQuoteInput =
+  | Omit<FileOrCodeComposerQuote, 'id'>
+  | Omit<BrowserAnnotationQuote, 'id'>;
 
 // ==============================
 // 导出 Store 契约与实例
@@ -401,7 +447,7 @@ export interface WorkspaceStoreState {
   /**
    * 向输入区引用队列追加条目前先按 `(filePath, startLine, endLine, kind)` 去重，返回生成 ID。
    */
-  enqueueComposerQuote: (quote: Omit<ComposerQuote, 'id'>) => string;
+  enqueueComposerQuote: (quote: EnqueueComposerQuoteInput) => string;
   /** 按引用 ID 从队列移除对应条目。 */
   removeComposerQuote: (id: string) => void;
   /** 清空全部待发送的代码/文件引用条目。 */
@@ -1761,6 +1807,13 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
       const id = `quote-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
       set((prev) => {
         const exists = prev.composerQuotes.some((item) => {
+          if (quote.kind === 'browser_annotation' || item.kind === 'browser_annotation') {
+            return (
+              quote.kind === 'browser_annotation' &&
+              item.kind === 'browser_annotation' &&
+              item.annotationId === quote.annotationId
+            );
+          }
           if (quote.reviewIds || item.reviewIds) {
             return quote.reviewIds?.length === item.reviewIds?.length &&
               quote.reviewIds?.every((reviewId, index) => reviewId === item.reviewIds?.[index]);
@@ -1772,7 +1825,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
         });
         if (exists) return prev;
         return {
-          composerQuotes: [...prev.composerQuotes, { ...quote, id }],
+          composerQuotes: [...prev.composerQuotes, { ...quote, id } as ComposerQuote],
         };
       });
       return id;

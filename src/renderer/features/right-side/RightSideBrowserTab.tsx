@@ -9,19 +9,23 @@ import * as React from 'react';
 import {
   ArrowLeft,
   ArrowRight,
+  Bot,
   ChevronsRight,
   ExternalLink,
   Globe,
   Loader2,
   MessageSquareQuote,
   Monitor,
+  MousePointerClick,
   Plus,
   RotateCw,
+  Send,
   ShieldAlert,
   Smartphone,
   Wrench,
   X,
 } from 'lucide-react';
+import type { BrowserTabControlAction } from '@shared/types/browser';
 import { cn } from '@/lib/utils';
 import {
   BROWSER_LOCAL_URL_PRESETS,
@@ -29,8 +33,11 @@ import {
   useBrowserStore,
   type BrowserTabRecord,
 } from '@/stores/browser.store';
+import { useSessionStore } from '@/stores/session.store';
 import { useUiStore } from '@/stores/ui.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
+import { BrowserControlPill } from './browser/BrowserControlPill';
+import { BrowserDepthFrame, resolveBrowserDepthMode } from './browser/BrowserDepthFrame';
 import { validateBrowserInputUrl } from './browser/browserHelpers';
 import { getNativeBrowserBridge } from './browser/browserSurface';
 import { useBrowserOcclusion } from './browser/useBrowserOcclusion';
@@ -75,10 +82,17 @@ export const RightSideBrowserTab: React.FC<{
   const paneKey = paneIdx === 0 ? 'pane-0' : 'pane-1';
   const paneRecord = useBrowserStore((s) => s.byPane[paneKey]);
   const detectedLocalUrls = useBrowserStore((s) => s.detectedLocalUrls);
+  const annotatingSurfaceKey = useBrowserStore((s) => s.annotatingSurfaceKey);
+  const pendingAnnotation = useBrowserStore((s) => s.pendingAnnotation);
+  const activeSessionId = useSessionStore((s) => s.activeSessionId);
   const sheetOpen = useUiStore((s) => s.panes[paneIdx].sheetOpen);
   const isOverlaySheet = sheetOpen && !inlineDetail;
   const showBrowserView = isOverlaySheet || inlineDetail;
   const urlInputRef = React.useRef<HTMLInputElement>(null);
+  const [annotationNote, setAnnotationNote] = React.useState('');
+  const [pendingHandoffSurfaceKey, setPendingHandoffSurfaceKey] = React.useState<
+    BrowserTabRecord['surfaceKey'] | null
+  >(null);
 
   const activeTab: BrowserTabRecord | null = React.useMemo(() => {
     if (!paneRecord.activeTabId) return paneRecord.tabs[0] ?? null;
@@ -91,6 +105,33 @@ export const RightSideBrowserTab: React.FC<{
   const navState = activeTab?.navState ?? paneRecord.navState;
   const snapshotDataUrl = activeTab?.snapshotDataUrl ?? paneRecord.snapshotDataUrl;
   const activeSurfaceKey = activeTab?.surfaceKey ?? paneKey;
+  const isAnnotatingCurrent = annotatingSurfaceKey === activeSurfaceKey;
+  const depthMode = resolveBrowserDepthMode(activeTab?.controlState, isAnnotatingCurrent);
+  const activePendingAnnotation =
+    pendingAnnotation && pendingAnnotation.surfaceKey.startsWith(`${paneKey}::`)
+      ? pendingAnnotation
+      : null;
+
+  const controlledTabs = React.useMemo(
+    () =>
+      paneRecord.tabs.filter(
+        (t) =>
+          t.controlState &&
+          t.controlState !== 'idle' &&
+          (!activeSessionId || t.ownerSessionId === activeSessionId),
+      ),
+    [paneRecord.tabs, activeSessionId],
+  );
+  const manualTabs = React.useMemo(
+    () =>
+      paneRecord.tabs.filter(
+        (t) =>
+          !t.controlState ||
+          t.controlState === 'idle' ||
+          (Boolean(activeSessionId) && t.ownerSessionId !== activeSessionId),
+      ),
+    [paneRecord.tabs, activeSessionId],
+  );
 
   const bridge = getNativeBrowserBridge();
   const { contentReady, isExpanding } = useSheetExpandPhaseContext();
@@ -215,6 +256,97 @@ export const RightSideBrowserTab: React.FC<{
     useUiStore.getState().pushToast('已将页面问题引用至输入舱', 'info');
   }
 
+  function requestTabControlAction(
+    surfaceKey: BrowserTabRecord['surfaceKey'],
+    action: BrowserTabControlAction,
+  ) {
+    if (action === 'handoff') {
+      if (!bridge?.setTabControlState) {
+        useUiStore.getState().pushToast('当前运行环境暂不支持智能体控制内置浏览器', 'warning');
+        return;
+      }
+      if (!activeSessionId) {
+        useUiStore.getState().pushToast('请先进入一个对话会话，再将标签页交给智能体', 'warning');
+        return;
+      }
+      setPendingHandoffSurfaceKey(surfaceKey);
+      return;
+    }
+    setPendingHandoffSurfaceKey(null);
+    handleTabControlAction(surfaceKey, action);
+  }
+
+  function handleTabControlAction(
+    surfaceKey: BrowserTabRecord['surfaceKey'],
+    action: BrowserTabControlAction,
+  ) {
+    if (!bridge?.setTabControlState) {
+      useUiStore.getState().pushToast('当前运行环境暂不支持智能体控制内置浏览器', 'warning');
+      return;
+    }
+    if (action === 'handoff' && !activeSessionId) {
+      useUiStore.getState().pushToast('请先进入一个对话会话，再将标签页交给智能体', 'warning');
+      return;
+    }
+    void bridge
+      .setTabControlState(surfaceKey, action, activeSessionId ?? undefined)
+      .then((event) => {
+        useBrowserStore.getState().applyControlStateEvent(event);
+        if (action === 'handoff') {
+          useUiStore
+            .getState()
+            .pushToast('已将当前标签页交给智能体，包含当前登录态；随时点击页面可立即接管', 'info');
+        }
+      })
+      .catch((error: unknown) => {
+        const message = error instanceof Error ? error.message : String(error);
+        useUiStore.getState().pushToast(`切换控制状态失败：${message}`, 'error');
+      });
+  }
+
+  function handleToggleAnnotation() {
+    if (!bridge?.setAnnotationMode) {
+      useUiStore.getState().pushToast('元素圈选标注仅支持桌面端内置浏览器', 'warning');
+      return;
+    }
+    const nextEnabled = !isAnnotatingCurrent;
+    useBrowserStore.getState().setAnnotatingSurface(nextEnabled ? activeSurfaceKey : null);
+    void bridge.setAnnotationMode(activeSurfaceKey, nextEnabled).catch((error: unknown) => {
+      useBrowserStore.getState().setAnnotatingSurface(null);
+      const message = error instanceof Error ? error.message : String(error);
+      useUiStore.getState().pushToast(`元素圈选失败：${message}`, 'error');
+    });
+  }
+
+  function handleConfirmAnnotation(event: React.FormEvent) {
+    event.preventDefault();
+    if (!activePendingAnnotation) return;
+    const note = annotationNote.trim();
+    const shortLabel = activePendingAnnotation.accessibleName
+      ? `${activePendingAnnotation.role ?? '元素'} · ${activePendingAnnotation.accessibleName}`
+      : activePendingAnnotation.selector;
+    useWorkspaceStore.getState().enqueueComposerQuote({
+      kind: 'browser_annotation',
+      annotationId: activePendingAnnotation.annotationId,
+      sourceSessionId: activeSessionId ?? undefined,
+      label: note ? `${shortLabel}（${note.slice(0, 18)}）` : shortLabel,
+      url: activePendingAnnotation.url,
+      title: activePendingAnnotation.title,
+      selector: activePendingAnnotation.selector,
+      role: activePendingAnnotation.role,
+      accessibleName: activePendingAnnotation.accessibleName,
+      textPreview: activePendingAnnotation.textPreview,
+      outerHtmlPreview: activePendingAnnotation.outerHtmlPreview,
+      computedStyles: activePendingAnnotation.computedStyles,
+      note,
+      elementSnapshotDataUrl: activePendingAnnotation.elementSnapshotDataUrl,
+      filePath: activePendingAnnotation.url,
+    });
+    setAnnotationNote('');
+    useBrowserStore.getState().setPendingAnnotation(null);
+    useUiStore.getState().pushToast('已将页面元素标注加入输入舱', 'info');
+  }
+
   return (
     <div
       data-slot="right-side-browser-tab"
@@ -314,17 +446,66 @@ export const RightSideBrowserTab: React.FC<{
           </button>
 
           {bridge ? (
-            <button
-              type="button"
-              aria-label="打开开发者工具"
-              title="打开开发者工具"
-              disabled={!url}
-              data-slot="right-browser-devtools"
-              onClick={() => runNative(() => bridge.openDevTools(activeSurfaceKey))}
-              className={toolbarIconButton}
-            >
-              <Wrench className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-            </button>
+            <>
+              <button
+                type="button"
+                aria-label={isAnnotatingCurrent ? '退出元素圈选标注' : '圈选页面元素添加标注'}
+                title={isAnnotatingCurrent ? '退出元素圈选标注' : '圈选页面元素添加标注'}
+                disabled={!url}
+                data-slot="right-browser-annotate-toggle"
+                onClick={handleToggleAnnotation}
+                className={cn(
+                  toolbarIconButton,
+                  isAnnotatingCurrent && 'bg-primary/15 text-primary',
+                )}
+              >
+                <MousePointerClick className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+              </button>
+
+              <button
+                type="button"
+                aria-label={
+                  activeTab?.controlState && activeTab.controlState !== 'idle'
+                    ? '收回智能体控制权'
+                    : '将当前标签页交给智能体'
+                }
+                title={
+                  activeTab?.controlState && activeTab.controlState !== 'idle'
+                    ? '收回智能体控制权'
+                    : '将当前标签页交给智能体（包含当前登录态）'
+                }
+                disabled={!url}
+                data-slot="right-browser-handoff-toggle"
+                onClick={() =>
+                  requestTabControlAction(
+                    activeSurfaceKey,
+                    activeTab?.controlState && activeTab.controlState !== 'idle'
+                      ? 'reclaim'
+                      : 'handoff',
+                  )
+                }
+                className={cn(
+                  toolbarIconButton,
+                  activeTab?.controlState &&
+                    activeTab.controlState !== 'idle' &&
+                    'bg-primary/15 text-primary',
+                )}
+              >
+                <Bot className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+              </button>
+
+              <button
+                type="button"
+                aria-label="打开开发者工具"
+                title="打开开发者工具"
+                disabled={!url}
+                data-slot="right-browser-devtools"
+                onClick={() => runNative(() => bridge.openDevTools(activeSurfaceKey))}
+                className={toolbarIconButton}
+              >
+                <Wrench className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+              </button>
+            </>
           ) : null}
 
           <button
@@ -367,8 +548,8 @@ export const RightSideBrowserTab: React.FC<{
           ) : null}
         </form>
 
-        {/* 网页视口宿主区（预留圆角安全内衬） */}
-        <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden p-1.5">
+        {/* 网页视口宿主区（受控/标注态展示四层光学景深边框，底部为独立零遮挡状态胶囊槽） */}
+        <BrowserDepthFrame mode={depthMode}>
           <div
             ref={hostRef}
             data-slot="right-browser-viewport-host"
@@ -523,7 +704,96 @@ export const RightSideBrowserTab: React.FC<{
                 })
               : null}
           </div>
-        </div>
+        </BrowserDepthFrame>
+
+        {/* 圈选元素后的零遮挡快捷批注确认条 */}
+        {activePendingAnnotation ? (
+          <form
+            data-slot="right-browser-annotation-composer"
+            onSubmit={handleConfirmAnnotation}
+            className="flex shrink-0 items-center gap-2 border-t border-border/80 bg-card/90 px-3 py-2"
+          >
+            <MousePointerClick className="size-3.5 shrink-0 text-primary" strokeWidth={1.8} aria-hidden="true" />
+            <span
+              title={activePendingAnnotation.selector}
+              className="max-w-[160px] shrink-0 truncate rounded bg-primary/10 px-1.5 py-0.5 font-mono text-[10.5px] text-primary"
+            >
+              {activePendingAnnotation.accessibleName || activePendingAnnotation.selector}
+            </span>
+            <input
+              type="text"
+              value={annotationNote}
+              onChange={(event) => setAnnotationNote(event.target.value)}
+              placeholder="补充修改说明（可选），回车引用到输入舱…"
+              aria-label="元素修改说明"
+              className="h-7 min-w-0 flex-1 rounded-md border border-border bg-background/85 px-2 text-[11.5px] text-foreground placeholder:text-muted-foreground/75 focus:border-ring focus:outline-none select-text"
+            />
+            <button
+              type="submit"
+              data-slot="right-browser-annotation-confirm"
+              className="inline-flex h-7 shrink-0 items-center gap-1 rounded-md bg-primary px-2.5 text-[11px] font-medium text-primary-foreground tx-fast cursor-pointer hover:opacity-90"
+            >
+              <Send className="size-3" strokeWidth={1.8} aria-hidden="true" />
+              <span>引用</span>
+            </button>
+            <button
+              type="button"
+              aria-label="取消元素标注"
+              onClick={() => {
+                setAnnotationNote('');
+                useBrowserStore.getState().setPendingAnnotation(null);
+              }}
+              className={toolbarIconButton}
+            >
+              <X className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+            </button>
+          </form>
+        ) : null}
+
+        {/* 移交手工标签页前的登录态确认提示条（事前确认，零原生视图遮挡） */}
+        {pendingHandoffSurfaceKey ? (
+          <div
+            role="alertdialog"
+            aria-label="确认将标签页交给智能体"
+            data-slot="right-browser-handoff-confirm"
+            className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-amber/35 bg-amber-soft px-3 py-2 text-[11.5px] text-foreground"
+          >
+            <span className="min-w-0 flex-1 leading-snug">
+              该页面可能包含当前登录状态。移交给智能体后，随时点击或输入页面即可无缝接管。
+            </span>
+            <div className="flex shrink-0 items-center gap-1.5">
+              <button
+                type="button"
+                data-slot="right-browser-handoff-confirm-cancel"
+                onClick={() => setPendingHandoffSurfaceKey(null)}
+                className={recoveryButton}
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                data-slot="right-browser-handoff-confirm-ok"
+                onClick={() => {
+                  const target = pendingHandoffSurfaceKey;
+                  setPendingHandoffSurfaceKey(null);
+                  handleTabControlAction(target, 'handoff');
+                }}
+                className="inline-flex h-6 items-center rounded-md bg-primary px-2.5 text-[11px] font-medium text-primary-foreground tx-fast cursor-pointer hover:opacity-90"
+              >
+                确认移交
+              </button>
+            </div>
+          </div>
+        ) : null}
+
+        {/* 底部零遮挡人机共驾状态胶囊 */}
+        <BrowserControlPill
+          mode={depthMode}
+          devtoolsOpened={Boolean(activeTab?.devtoolsOpened)}
+          handedOffFromUser={Boolean(activeTab?.handedOffFromUser)}
+          onAction={(action) => handleTabControlAction(activeSurfaceKey, action)}
+          onCancelAnnotation={handleToggleAnnotation}
+        />
       </section>
 
       {/* 右侧锚定列：浏览器标签页列表（窄态占满全宽；展开或宽屏内嵌态缩为右侧 260px 列表便于秒切） */}
@@ -582,80 +852,122 @@ export const RightSideBrowserTab: React.FC<{
               </button>
             </div>
           ) : (
-            <div className="space-y-1" role="list">
-              {paneRecord.tabs.map((tab) => {
-                const isSelected = tab.id === activeTab?.id;
-                const tabIssues =
-                  (tab.navState?.recentConsoleErrors.length ?? 0) +
-                  Number(Boolean(tab.navState?.lastError));
-                const tabLoading = Boolean(tab.navState?.isLoading);
-                const displayTitle = tab.navState?.title || tab.title || '新标签页';
-                const displaySub = formatCompactHost(tab.url);
+            <div className="space-y-3">
+              {[
+                { key: 'controlled', heading: '本会话受控', items: controlledTabs },
+                { key: 'manual', heading: controlledTabs.length > 0 ? '手动浏览' : '', items: manualTabs },
+              ]
+                .filter((group) => group.items.length > 0)
+                .map((group) => (
+                  <div key={group.key} className="space-y-1">
+                    {group.heading ? (
+                      <div className="px-1 text-[10.5px] font-medium text-muted-foreground">
+                        {group.heading}
+                      </div>
+                    ) : null}
+                    <div className="space-y-1" role="list">
+                      {group.items.map((tab) => {
+                        const isSelected = tab.id === activeTab?.id;
+                        const tabIssues =
+                          (tab.navState?.recentConsoleErrors.length ?? 0) +
+                          Number(Boolean(tab.navState?.lastError));
+                        const tabLoading = Boolean(tab.navState?.isLoading);
+                        const displayTitle = tab.navState?.title || tab.title || '新标签页';
+                        const displaySub = formatCompactHost(tab.url);
+                        const tabControlled = Boolean(tab.controlState && tab.controlState !== 'idle');
 
-                return (
-                  <div
-                    key={tab.id}
-                    role="listitem"
-                    data-slot="right-browser-tab-item"
-                    data-tab-id={tab.id}
-                    data-active={isSelected && showBrowserView ? 'true' : 'false'}
-                    onClick={() => handleSelectTab(tab.id)}
-                    onKeyDown={(event) => {
-                      if (event.key === 'Enter' || event.key === ' ') {
-                        event.preventDefault();
-                        handleSelectTab(tab.id);
-                      }
-                    }}
-                    tabIndex={0}
-                    className={cn(
-                      'group flex items-start gap-2 rounded-md border px-2.5 py-2 text-left tx-fast cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-                      isSelected && showBrowserView
-                        ? 'border-primary/40 bg-primary/8 text-foreground'
-                        : isSelected
-                          ? 'border-border bg-accent/50 text-foreground hover:bg-accent/70'
-                          : 'border-transparent bg-background/50 text-foreground hover:border-border/70 hover:bg-accent/45',
-                    )}
-                  >
-                    <div className="mt-0.5 flex size-4 shrink-0 items-center justify-center text-muted-foreground">
-                      {tabLoading ? (
-                        <Loader2 className="size-3.5 animate-spin text-primary" strokeWidth={1.8} aria-hidden="true" />
-                      ) : (
-                        <Globe className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-                      )}
-                    </div>
-
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-1.5">
-                        <span className="truncate text-[12px] font-medium leading-tight">
-                          {displayTitle}
-                        </span>
-                        {tabIssues > 0 ? (
-                          <span
-                            title={`页面有 ${tabIssues} 条告警或错误`}
-                            className="shrink-0 rounded-full bg-destructive/15 px-1.5 text-[10px] font-medium text-destructive"
+                        return (
+                          <div
+                            key={tab.id}
+                            role="listitem"
+                            data-slot="right-browser-tab-item"
+                            data-tab-id={tab.id}
+                            data-control-state={tab.controlState ?? 'idle'}
+                            data-active={isSelected && showBrowserView ? 'true' : 'false'}
+                            onClick={() => handleSelectTab(tab.id)}
+                            onKeyDown={(event) => {
+                              if (event.key === 'Enter' || event.key === ' ') {
+                                event.preventDefault();
+                                handleSelectTab(tab.id);
+                              }
+                            }}
+                            tabIndex={0}
+                            className={cn(
+                              'group flex items-start gap-2 rounded-md border px-2.5 py-2 text-left tx-fast cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                              isSelected && showBrowserView
+                                ? 'border-primary/40 bg-primary/8 text-foreground'
+                                : isSelected
+                                  ? 'border-border bg-accent/50 text-foreground hover:bg-accent/70'
+                                  : 'border-transparent bg-background/50 text-foreground hover:border-border/70 hover:bg-accent/45',
+                            )}
                           >
-                            {tabIssues}
-                          </span>
-                        ) : null}
-                      </div>
-                      <div className="mt-0.5 truncate font-mono text-[10.5px] text-muted-foreground">
-                        {displaySub}
-                      </div>
-                    </div>
+                            <div className="mt-0.5 flex size-4 shrink-0 items-center justify-center text-muted-foreground">
+                              {tabLoading ? (
+                                <Loader2 className="size-3.5 animate-spin text-primary" strokeWidth={1.8} aria-hidden="true" />
+                              ) : tabControlled ? (
+                                <span
+                                  aria-hidden="true"
+                                  className={cn(
+                                    'size-2 rounded-full',
+                                    tab.controlState === 'agent_controlled' && 'bg-primary animate-pulse',
+                                    tab.controlState === 'paused_by_human' && 'bg-amber',
+                                    tab.controlState === 'paused_by_devtools' && 'bg-destructive',
+                                  )}
+                                />
+                              ) : (
+                                <Globe className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+                              )}
+                            </div>
 
-                    <button
-                      type="button"
-                      aria-label={`关闭标签页 ${displayTitle}`}
-                      title="关闭标签页"
-                      data-slot="right-browser-close-tab"
-                      onClick={(event) => handleCloseTab(event, tab.id)}
-                      className="flex size-5 shrink-0 items-center justify-center rounded-sm text-muted-foreground opacity-65 tx-fast cursor-pointer hover:bg-accent hover:text-foreground group-hover:opacity-100"
-                    >
-                      <X className="size-3" strokeWidth={1.8} aria-hidden="true" />
-                    </button>
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center gap-1.5">
+                                <span className="truncate text-[12px] font-medium leading-tight">
+                                  {displayTitle}
+                                </span>
+                                {tabIssues > 0 ? (
+                                  <span
+                                    title={`页面有 ${tabIssues} 条告警或错误`}
+                                    className="shrink-0 rounded-full bg-destructive/15 px-1.5 text-[10px] font-medium text-destructive"
+                                  >
+                                    {tabIssues}
+                                  </span>
+                                ) : null}
+                              </div>
+                              <div className="mt-0.5 truncate font-mono text-[10.5px] text-muted-foreground">
+                                {displaySub}
+                              </div>
+                              {bridge && tab.url && !tabControlled ? (
+                                <button
+                                  type="button"
+                                  data-slot="right-browser-tab-handoff"
+                                  onClick={(event) => {
+                                    event.stopPropagation();
+                                    requestTabControlAction(tab.surfaceKey, 'handoff');
+                                  }}
+                                  className="mt-1 inline-flex items-center gap-1 rounded border border-border/80 bg-background/80 px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground tx-fast cursor-pointer hover:border-primary/40 hover:text-primary"
+                                >
+                                  <Bot className="size-2.5" strokeWidth={1.8} aria-hidden="true" />
+                                  <span>交给智能体</span>
+                                </button>
+                              ) : null}
+                            </div>
+
+                            <button
+                              type="button"
+                              aria-label={`关闭标签页 ${displayTitle}`}
+                              title="关闭标签页"
+                              data-slot="right-browser-close-tab"
+                              onClick={(event) => handleCloseTab(event, tab.id)}
+                              className="flex size-5 shrink-0 items-center justify-center rounded-sm text-muted-foreground opacity-65 tx-fast cursor-pointer hover:bg-accent hover:text-foreground group-hover:opacity-100"
+                            >
+                              <X className="size-3" strokeWidth={1.8} aria-hidden="true" />
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
                   </div>
-                );
-              })}
+                ))}
             </div>
           )}
 

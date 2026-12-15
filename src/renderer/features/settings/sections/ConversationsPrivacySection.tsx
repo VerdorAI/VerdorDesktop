@@ -13,7 +13,7 @@ import * as React from 'react';
 import { Archive, ArrowRight } from 'lucide-react';
 import type { GetConfigSummaryResponse__Output } from '@shared/types/index';
 import { notifyBrowserInternalCookiesChanged } from '@/app/Providers';
-import { getVerdorClient } from '@/platform';
+import { getPlatformCapabilities, getVerdorClient } from '@/platform';
 import { useArchiveStore } from '@/stores/archive.store';
 import { useConnectionStore } from '@/stores/connection.store';
 import { useUiStore } from '@/stores/ui.store';
@@ -69,9 +69,14 @@ export const ConversationsPrivacySection: React.FC<ConversationsPrivacySectionPr
   const [summaryLoading, setSummaryLoading] = React.useState(false);
   const [allowInternalCookies, setAllowInternalCookies] = React.useState(false);
   const [browserSupported, setBrowserSupported] = React.useState(false);
+  const [browserUseEnabled, setBrowserUseEnabled] = React.useState(true);
+  const [enableFullCdpAccess, setEnableFullCdpAccess] = React.useState(false);
+  const [allowedDomainsText, setAllowedDomainsText] = React.useState('localhost, 127.0.0.1, ::1');
+  const [showDeveloperBrowserOptions, setShowDeveloperBrowserOptions] = React.useState(false);
   const [archiveSaving, setArchiveSaving] = React.useState(false);
   const archiveSupported = useArchiveStore((s) => s.supported);
   const [browserSaving, setBrowserSaving] = React.useState(false);
+  const canEmbedNativeBrowser = getPlatformCapabilities().canEmbedNativeBrowser;
 
   const [pendingQueue, setPendingQueue] = React.useState<{
     field: QueueField;
@@ -95,6 +100,16 @@ export const ConversationsPrivacySection: React.FC<ConversationsPrivacySectionPr
       setSummary(data);
       setBrowserSupported(typeof data.allowBrowserInternalCookies === 'boolean');
       setAllowInternalCookies(Boolean(data.allowBrowserInternalCookies));
+      setBrowserUseEnabled(
+        typeof data.browserUseEnabled === 'boolean' ? data.browserUseEnabled : true,
+      );
+      setEnableFullCdpAccess(Boolean(data.enableFullCdpAccess));
+      const domains = data.browserUseAllowedDomains?.hosts;
+      if (Array.isArray(domains)) {
+        setAllowedDomainsText(domains.join(', '));
+      } else {
+        setAllowedDomainsText('localhost, 127.0.0.1, ::1');
+      }
     } catch {
       if (requestGenRef.current !== gen || activeNodeKeyRef.current !== expectedNode) return;
       setBrowserSupported(false);
@@ -165,6 +180,76 @@ export const ConversationsPrivacySection: React.FC<ConversationsPrivacySectionPr
     }
   };
 
+  const handleToggleBrowserUse = async (next: boolean) => {
+    if (!isConnected || browserSaving || archiveSaving) return;
+    const generation = requestGenRef.current;
+    const prev = browserUseEnabled;
+    setBrowserUseEnabled(next);
+    setBrowserSaving(true);
+    try {
+      const updated = await getVerdorClient().updateSettings({ browserUseEnabled: next });
+      if (generation !== requestGenRef.current) return;
+      setSummary(updated);
+      setBrowserUseEnabled(
+        typeof updated.browserUseEnabled === 'boolean' ? updated.browserUseEnabled : next,
+      );
+    } catch (error) {
+      if (generation !== requestGenRef.current) return;
+      setBrowserUseEnabled(prev);
+      pushToast(`更新内置浏览器控制开关失败：${error instanceof Error ? error.message : String(error)}`, 'error');
+    } finally {
+      if (generation === requestGenRef.current) setBrowserSaving(false);
+    }
+  };
+
+  const handleToggleFullCdpAccess = async (next: boolean) => {
+    if (!isConnected || browserSaving || archiveSaving) return;
+    const generation = requestGenRef.current;
+    const prev = enableFullCdpAccess;
+    setEnableFullCdpAccess(next);
+    setBrowserSaving(true);
+    try {
+      const updated = await getVerdorClient().updateSettings({ enableFullCdpAccess: next });
+      if (generation !== requestGenRef.current) return;
+      setSummary(updated);
+      setEnableFullCdpAccess(Boolean(updated.enableFullCdpAccess));
+    } catch (error) {
+      if (generation !== requestGenRef.current) return;
+      setEnableFullCdpAccess(prev);
+      pushToast(`更新高级调试开关失败：${error instanceof Error ? error.message : String(error)}`, 'error');
+    } finally {
+      if (generation === requestGenRef.current) setBrowserSaving(false);
+    }
+  };
+
+  const handleSaveAllowedDomains = async () => {
+    if (!isConnected || browserSaving || archiveSaving) return;
+    const generation = requestGenRef.current;
+    const domains = allowedDomainsText
+      .split(/[\n,]+/)
+      .map((item) => item.trim())
+      .filter(Boolean);
+    setBrowserSaving(true);
+    try {
+      const updated = await getVerdorClient().updateSettings({
+        browserUseAllowedDomains: domains,
+      });
+      if (generation !== requestGenRef.current) return;
+      setSummary(updated);
+      setAllowedDomainsText((updated.browserUseAllowedDomains?.hosts ?? domains).join(', '));
+      pushToast('已保存免审批信任域名列表', 'info');
+    } catch (error) {
+      if (generation !== requestGenRef.current) return;
+      const confirmed = summary?.browserUseAllowedDomains?.hosts;
+      setAllowedDomainsText(
+        Array.isArray(confirmed) ? confirmed.join(', ') : 'localhost, 127.0.0.1, ::1',
+      );
+      pushToast(`保存信任域名失败：${error instanceof Error ? error.message : String(error)}`, 'error');
+    } finally {
+      if (generation === requestGenRef.current) setBrowserSaving(false);
+    }
+  };
+
   const canConfigureArchive = isConnected && summary?.archiveSupported && activeNodeKeyRef.current === nodeKey;
   const handleAutoArchive = async (days: number) => {
     if (!canConfigureArchive || archiveSaving || browserSaving) return;
@@ -188,6 +273,12 @@ export const ConversationsPrivacySection: React.FC<ConversationsPrivacySectionPr
     closeSettingsModal();
     void useArchiveStore.getState().load().catch((error) => pushToast(`刷新归档失败：${String(error)}`, 'error'));
   };
+
+  const canConfigureBrowserUse =
+    isConnected &&
+    !summaryLoading &&
+    summary !== null &&
+    typeof summary.browserUseEnabled === 'boolean';
 
   // 搜索直接命中 Cookie 子行时强制展开以便用户一眼看到原因与引导
   const showCookieSubRow =
@@ -411,6 +502,109 @@ export const ConversationsPrivacySection: React.FC<ConversationsPrivacySectionPr
           allowInternalCookies={allowInternalCookies && browserSupported && isConnected}
         />
       </SettingsGroupCard>
+
+      {/* 卡片四：内置浏览器智能体控制（独立于公网链接预览，桌面端实时共驾生效） */}
+      {canEmbedNativeBrowser ? (
+        <SettingsGroupCard
+          title="内置浏览器协作"
+          description="管理智能体操控右侧内置浏览器标签页的权限边界、信任域名与高阶调试选项"
+          rowId="settings-row-browser-use"
+          focused={focusRowId === 'settings-row-browser-use'}
+          dataSlot="settings-conversations-browser-use-card"
+        >
+          <SettingsRow
+            title="允许智能体控制内置浏览器"
+            description={
+              !isConnected
+                ? '请先连接设备后再修改此设置'
+                : summaryLoading
+                  ? '正在读取设备设置…'
+                  : !canConfigureBrowserUse
+                    ? '当前设备服务暂不支持内置浏览器协作控制，请升级服务后使用'
+                    : '允许当前会话的智能体在右侧内置浏览器中打开隔离标签页、点击交互与截图验收；随时点击页面即可无缝接管'
+            }
+            dataSlot="settings-browser-use-enabled-row"
+          >
+            <SettingsSwitch
+              checked={browserUseEnabled}
+              disabled={!canConfigureBrowserUse || browserSaving || archiveSaving}
+              onCheckedChange={(checked) => void handleToggleBrowserUse(checked)}
+              ariaLabel="允许智能体控制内置浏览器"
+              dataSlot="settings-browser-use-enabled-switch"
+            />
+          </SettingsRow>
+
+          <SettingsConditionalSubRow
+            open={canConfigureBrowserUse && browserUseEnabled}
+            rowId="settings-row-browser-use-domains"
+            focused={focusRowId === 'settings-row-browser-use-domains'}
+            dataSlot="settings-browser-use-domains"
+          >
+            <div className="space-y-3">
+              <div className="space-y-1.5">
+                <div className="text-[13px] font-medium text-foreground">
+                  免域级审批的信任主机
+                </div>
+                <div className="text-[12px] leading-relaxed text-muted-foreground">
+                  智能体访问此列表中的本地服务或受信域名时无需重复确认，访问列表外站点将弹窗征询你的授权（多个主机用逗号分隔）。
+                </div>
+                <div className="flex items-center gap-2 pt-1">
+                  <input
+                    type="text"
+                    value={allowedDomainsText}
+                    disabled={!canConfigureBrowserUse || browserSaving || archiveSaving}
+                    onChange={(event) => setAllowedDomainsText(event.target.value)}
+                    placeholder="localhost, 127.0.0.1, ::1"
+                    aria-label="免域级审批的信任主机"
+                    data-slot="settings-browser-use-domains-input"
+                    className="h-8 min-w-0 flex-1 rounded-md border border-border bg-background px-2.5 font-mono text-[12px] text-foreground placeholder:text-muted-foreground/70 focus:border-ring focus:outline-none select-text disabled:opacity-50"
+                  />
+                  <button
+                    type="button"
+                    disabled={!canConfigureBrowserUse || browserSaving || archiveSaving}
+                    data-slot="settings-browser-use-domains-save"
+                    onClick={() => void handleSaveAllowedDomains()}
+                    className="inline-flex h-8 shrink-0 items-center rounded-md border border-border bg-background px-3 text-[12px] font-medium text-foreground tx-fast cursor-pointer hover:bg-accent disabled:opacity-50"
+                  >
+                    保存
+                  </button>
+                </div>
+              </div>
+
+              <div className="border-t border-border/60 pt-2.5">
+                <button
+                  type="button"
+                  data-slot="settings-browser-use-dev-disclosure"
+                  onClick={() => setShowDeveloperBrowserOptions((prev) => !prev)}
+                  className="text-[12px] font-medium text-muted-foreground tx-fast cursor-pointer hover:text-foreground"
+                >
+                  {showDeveloperBrowserOptions ? '收起高级调试选项' : '展开高级调试选项（开发者模式）'}
+                </button>
+
+                {showDeveloperBrowserOptions ? (
+                  <div className="mt-2.5 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border/70 bg-background/60 p-3">
+                    <div className="min-w-0 flex-1">
+                      <div className="text-[12.5px] font-medium text-foreground">
+                        开发者模式 · 高级浏览器调试能力
+                      </div>
+                      <div className="mt-0.5 text-[11.5px] leading-relaxed text-muted-foreground">
+                        默认关闭。开启后允许智能体在每次人工审批确认的前提下，执行白名单内的只读布局与样式诊断指令（不开放读取全局 Cookie 或写盘下载）。
+                      </div>
+                    </div>
+                    <SettingsSwitch
+                      checked={enableFullCdpAccess}
+                      disabled={!canConfigureBrowserUse || browserSaving || archiveSaving}
+                      onCheckedChange={(checked) => void handleToggleFullCdpAccess(checked)}
+                      ariaLabel="高级浏览器调试能力"
+                      dataSlot="settings-browser-use-full-cdp-switch"
+                    />
+                  </div>
+                ) : null}
+              </div>
+            </div>
+          </SettingsConditionalSubRow>
+        </SettingsGroupCard>
+      ) : null}
     </div>
   );
 };

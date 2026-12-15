@@ -5,6 +5,7 @@ import type { HarnessConfigSummary as _verdor_core_v1_HarnessConfigSummary, Harn
 import type { InstructionSnapshotMeta as _verdor_core_v1_InstructionSnapshotMeta, InstructionSnapshotMeta__Output as _verdor_core_v1_InstructionSnapshotMeta__Output } from '../../../verdor/core/v1/InstructionSnapshotMeta';
 import type { BambooCapabilitiesConfig as _verdor_core_v1_BambooCapabilitiesConfig, BambooCapabilitiesConfig__Output as _verdor_core_v1_BambooCapabilitiesConfig__Output } from '../../../verdor/core/v1/BambooCapabilitiesConfig';
 import type { CustomAcpProviderSummary as _verdor_core_v1_CustomAcpProviderSummary, CustomAcpProviderSummary__Output as _verdor_core_v1_CustomAcpProviderSummary__Output } from '../../../verdor/core/v1/CustomAcpProviderSummary';
+import type { BrowserAllowedDomains as _verdor_core_v1_BrowserAllowedDomains, BrowserAllowedDomains__Output as _verdor_core_v1_BrowserAllowedDomains__Output } from '../../../verdor/core/v1/BrowserAllowedDomains';
 
 export interface GetConfigSummaryResponse {
   'defaultProvider'?: (string);
@@ -33,6 +34,11 @@ export interface GetConfigSummaryResponse {
   'archiveSupported'?: (boolean);
   'mergeSteering'?: (boolean);
   'mergeFollowUp'?: (boolean);
+  'browserUseEnabled'?: (boolean);
+  'enableFullCdpAccess'?: (boolean);
+  'browserUseAllowedDomains'?: (_verdor_core_v1_BrowserAllowedDomains | null);
+  '_browserUseEnabled'?: "browserUseEnabled";
+  '_enableFullCdpAccess'?: "enableFullCdpAccess";
 }
 
 export interface GetConfigSummaryResponse__Output {
@@ -62,4 +68,9 @@ export interface GetConfigSummaryResponse__Output {
   'archiveSupported': (boolean);
   'mergeSteering': (boolean);
   'mergeFollowUp': (boolean);
+  'browserUseEnabled'?: (boolean);
+  'enableFullCdpAccess'?: (boolean);
+  'browserUseAllowedDomains': (_verdor_core_v1_BrowserAllowedDomains__Output | null);
+  '_browserUseEnabled'?: "browserUseEnabled";
+  '_enableFullCdpAccess'?: "enableFullCdpAccess";
 }

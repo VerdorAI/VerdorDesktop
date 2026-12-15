@@ -1,4 +1,4 @@
-import { Image as ImageIcon, X } from 'lucide-react';
+import { Image as ImageIcon, MousePointerClick, X } from 'lucide-react';
 import { FileTypeColorIcon } from '@/components/icons';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { cn } from '@/lib/utils';
@@ -167,28 +167,40 @@ function AttachmentRow({ att, imageUnsupported, onRemoveExternalFile }: {
 function QuoteTray({ quotes = [], onRemoveQuote }: Pick<ComposerAttachmentsProps, 'quotes' | 'onRemoveQuote'>) {
   return (
     <div data-slot="composer-attachments-tray" className="flex flex-wrap items-center gap-2 px-3.5 pt-3.5 sm:px-4">
-      {quotes.map((quote) => (
-        <span
-          key={quote.id}
-          data-slot="composer-quote-chip"
-          title={quote.filePath}
-          className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-border/80 bg-secondary/75 px-2 py-1 font-mono text-[11.5px] leading-none text-foreground"
-        >
-          <FileTypeColorIcon filePath={quote.filePath} size={13} className="block shrink-0" />
-          <span className="max-w-[220px] truncate leading-[1.35]">{quote.label}</span>
-          {onRemoveQuote ? (
-            <button
-              type="button"
-              onClick={() => onRemoveQuote(quote.id)}
-              aria-label={`移除引用 ${quote.label}`}
-              title="移除引用"
-              className="flex size-4 shrink-0 items-center justify-center rounded text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
-            >
-              <X className="size-3" strokeWidth={1.75} />
-            </button>
-          ) : null}
-        </span>
-      ))}
+      {quotes.map((quote) => {
+        const isBrowserAnnotation = quote.kind === 'browser_annotation';
+        return (
+          <span
+            key={quote.id}
+            data-slot={isBrowserAnnotation ? 'composer-browser-annotation-chip' : 'composer-quote-chip'}
+            title={isBrowserAnnotation ? `${quote.selector} (${quote.url})` : quote.filePath}
+            className={cn(
+              'inline-flex max-w-full items-center gap-1.5 rounded-lg border px-2 py-1 text-[11.5px] leading-none text-foreground',
+              isBrowserAnnotation
+                ? 'border-primary/35 bg-primary/10'
+                : 'border-border/80 bg-secondary/75 font-mono',
+            )}
+          >
+            {isBrowserAnnotation ? (
+              <MousePointerClick className="size-3.5 shrink-0 text-primary" strokeWidth={1.8} aria-hidden="true" />
+            ) : (
+              <FileTypeColorIcon filePath={quote.filePath} size={13} className="block shrink-0" />
+            )}
+            <span className="max-w-[240px] truncate leading-[1.35]">{quote.label}</span>
+            {onRemoveQuote ? (
+              <button
+                type="button"
+                onClick={() => onRemoveQuote(quote.id)}
+                aria-label={`移除引用 ${quote.label}`}
+                title="移除引用"
+                className="flex size-4 shrink-0 items-center justify-center rounded text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+              >
+                <X className="size-3" strokeWidth={1.75} />
+              </button>
+            ) : null}
+          </span>
+        );
+      })}
     </div>
   );
 }

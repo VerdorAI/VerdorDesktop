@@ -20,6 +20,7 @@ import type { NoticeGapEvent as _verdor_core_v1_NoticeGapEvent, NoticeGapEvent__
 import type { ConfigChangedNotice as _verdor_core_v1_ConfigChangedNotice, ConfigChangedNotice__Output as _verdor_core_v1_ConfigChangedNotice__Output } from '../../../verdor/core/v1/ConfigChangedNotice';
 import type { HarnessCatalogChangedNotice as _verdor_core_v1_HarnessCatalogChangedNotice, HarnessCatalogChangedNotice__Output as _verdor_core_v1_HarnessCatalogChangedNotice__Output } from '../../../verdor/core/v1/HarnessCatalogChangedNotice';
 import type { RepoLibraryChangedNotice as _verdor_core_v1_RepoLibraryChangedNotice, RepoLibraryChangedNotice__Output as _verdor_core_v1_RepoLibraryChangedNotice__Output } from '../../../verdor/core/v1/RepoLibraryChangedNotice';
+import type { BrowserControlStateNotice as _verdor_core_v1_BrowserControlStateNotice, BrowserControlStateNotice__Output as _verdor_core_v1_BrowserControlStateNotice__Output } from '../../../verdor/core/v1/BrowserControlStateNotice';
 import type { Long } from '@grpc/proto-loader';
 
 export interface NoticeFrame {
@@ -45,7 +46,8 @@ export interface NoticeFrame {
   'configChanged'?: (_verdor_core_v1_ConfigChangedNotice | null);
   'harnessCatalogChanged'?: (_verdor_core_v1_HarnessCatalogChangedNotice | null);
   'repoLibraryChanged'?: (_verdor_core_v1_RepoLibraryChangedNotice | null);
-  'payload'?: "heartbeat"|"sessionChanged"|"approvalPending"|"approvalResolved"|"backgroundTask"|"daemonStatus"|"pluginStateChanged"|"pluginUiEffect"|"pluginViewPatched"|"workspaceFsChanged"|"projectTopologyChanged"|"subSessionChanged"|"daemonUpdate"|"repoDescription"|"repoRenameProposal"|"quotaThreshold"|"noticeGap"|"configChanged"|"harnessCatalogChanged"|"repoLibraryChanged";
+  'browserControlState'?: (_verdor_core_v1_BrowserControlStateNotice | null);
+  'payload'?: "heartbeat"|"sessionChanged"|"approvalPending"|"approvalResolved"|"backgroundTask"|"daemonStatus"|"pluginStateChanged"|"pluginUiEffect"|"pluginViewPatched"|"workspaceFsChanged"|"projectTopologyChanged"|"subSessionChanged"|"daemonUpdate"|"repoDescription"|"repoRenameProposal"|"quotaThreshold"|"noticeGap"|"configChanged"|"harnessCatalogChanged"|"repoLibraryChanged"|"browserControlState";
 }
 
 export interface NoticeFrame__Output {
@@ -71,5 +73,6 @@ export interface NoticeFrame__Output {
   'configChanged'?: (_verdor_core_v1_ConfigChangedNotice__Output | null);
   'harnessCatalogChanged'?: (_verdor_core_v1_HarnessCatalogChangedNotice__Output | null);
   'repoLibraryChanged'?: (_verdor_core_v1_RepoLibraryChangedNotice__Output | null);
-  'payload'?: "heartbeat"|"sessionChanged"|"approvalPending"|"approvalResolved"|"backgroundTask"|"daemonStatus"|"pluginStateChanged"|"pluginUiEffect"|"pluginViewPatched"|"workspaceFsChanged"|"projectTopologyChanged"|"subSessionChanged"|"daemonUpdate"|"repoDescription"|"repoRenameProposal"|"quotaThreshold"|"noticeGap"|"configChanged"|"harnessCatalogChanged"|"repoLibraryChanged";
+  'browserControlState'?: (_verdor_core_v1_BrowserControlStateNotice__Output | null);
+  'payload'?: "heartbeat"|"sessionChanged"|"approvalPending"|"approvalResolved"|"backgroundTask"|"daemonStatus"|"pluginStateChanged"|"pluginUiEffect"|"pluginViewPatched"|"workspaceFsChanged"|"projectTopologyChanged"|"subSessionChanged"|"daemonUpdate"|"repoDescription"|"repoRenameProposal"|"quotaThreshold"|"noticeGap"|"configChanged"|"harnessCatalogChanged"|"repoLibraryChanged"|"browserControlState";
 }

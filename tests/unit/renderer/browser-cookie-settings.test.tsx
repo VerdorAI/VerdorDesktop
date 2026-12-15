@@ -83,6 +83,7 @@ function makeSummary(
     archivedWorktreeTtlDays: 0,
     maxRollbackCheckpoints: 20,
     allowBrowserInternalCookies: overrides.allowBrowserInternalCookies ?? false,
+    browserUseAllowedDomains: overrides.browserUseAllowedDomains ?? null,
     customAcpProviders: overrides.customAcpProviders ?? [],
   };
 }
