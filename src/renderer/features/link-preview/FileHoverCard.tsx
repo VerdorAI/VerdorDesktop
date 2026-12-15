@@ -2,7 +2,11 @@ import * as React from 'react';
 import type { SupportedLanguages } from '@pierre/diffs';
 import {
   Check,
+  ChevronDown,
+  ChevronUp,
+  Code2,
   Copy,
+  Eye,
   FileCode2,
   FileDiff,
   FileText,
@@ -46,6 +50,12 @@ import {
   type FileSnippetUnavailable,
   type SliceFilePreviewOptions,
 } from './fileSnippetCache';
+import {
+  buildFocusedDiffHunks,
+  computeMarkdownDiffBlocks,
+  type FocusedDiffHunk,
+  type ToolEditChangeSet,
+} from './editDiffModel';
 import type { FileLinkTarget } from './linkRouter';
 
 // ==============================
@@ -91,8 +101,10 @@ export {
 export interface FileHoverCardProps {
   /** 解析后的目标文件路径与可选行号范围。 */
   readonly target: FileLinkTarget;
-  /** 可选统一补丁（Unified Diff）文本；传入非空字符串时切换为 `@pierre/diffs` `<PatchDiff>` 渲染。 */
+  /** 可选统一补丁（Unified Diff）文本；传入非空字符串时切换为 Diff 渲染模式。 */
   readonly patch?: string;
+  /** 可选结构化编辑变更集（适配 `edit_file` / `Edits` / `write_file` 等工具调用），自动定位 Diff 与 Markdown 变更块。 */
+  readonly editChangeSet?: ToolEditChangeSet;
   /** 可选覆盖当前工作区根目录；省略时从 {@link useWorkspaceStore} 读取。 */
   readonly workspaceRoot?: string;
   /** 可选当前文档所在基准目录（用于消解相对外部或工作区文件路径）。 */
@@ -248,6 +260,7 @@ function getUnavailableCopy(
 export function FileHoverCard({
   target,
   patch,
+  editChangeSet,
   workspaceRoot,
   baseDir,
   snippetSource,
@@ -264,14 +277,25 @@ export function FileHoverCard({
   const currentSession = useSessionStore((s) => s.view.session);
   const projectsById = useProjectStore((s) => s.projectsById);
   const resolvedTheme = useUiStore((s) => s.resolvedTheme);
+  const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
   const storeCodeWrap = useUiStore((s) => s.codeWrap);
   const toggleGlobalCodeWrap = useUiStore((s) => s.toggleCodeWrap);
 
   const resolvedRoot =
     sanitizeWorkspaceRpcRoot(workspaceRoot) || sanitizeWorkspaceRpcRoot(storeWorkspaceRoot);
   const source = snippetSource ?? getFileSnippetSource();
-  const hasPatch = Boolean(patch && patch.trim().length > 0);
-  const isMarkdownRender = !hasPatch && getFilePreviewKind(target.filePath) === 'markdown';
+  const hasRawPatch = Boolean(patch && patch.trim().length > 0);
+  const hasEditChangeSet = Boolean(
+    editChangeSet && (editChangeSet.rawPatch || editChangeSet.replacements.length > 0),
+  );
+  const hasEditDiff = hasRawPatch || hasEditChangeSet;
+  const isMarkdownFile = getFilePreviewKind(target.filePath) === 'markdown';
+  const [mdDiffViewMode, setMdDiffViewMode] = React.useState<'rendered' | 'source'>('rendered');
+  const [activeChangeIndex, setActiveChangeIndex] = React.useState(0);
+  const isMarkdownDiffPreferred = hasEditDiff && isMarkdownFile && mdDiffViewMode === 'rendered';
+  const isMarkdownRender = !hasEditDiff && isMarkdownFile;
+  const needsFileSnippet =
+    !hasEditDiff || isMarkdownFile || editChangeSet?.kind === 'replacements';
   const resolvedSnippetTarget = React.useMemo(
     () => resolveSnippetReadTarget(resolvedRoot, target.filePath, baseDir),
     [resolvedRoot, target.filePath, baseDir],
@@ -290,12 +314,12 @@ export function FileHoverCard({
   }, [resolvedRoot, resolvedSnippetTarget, target.filePath]);
 
   const [snippet, setSnippet] = React.useState<FileSnippetResult | null>(() => {
-    if (hasPatch) return null;
+    if (!needsFileSnippet) return null;
     return cache.get(cacheKey) ?? null;
   });
   const [failure, setFailure] = React.useState<FileSnippetUnavailable | null>(null);
   const [loading, setLoading] = React.useState(() => {
-    if (hasPatch) return false;
+    if (!needsFileSnippet) return false;
     return cache.get(cacheKey) === undefined;
   });
   const [retryNonce, setRetryNonce] = React.useState(0);
@@ -304,7 +328,17 @@ export function FileHoverCard({
 
   const scrollContainerRef = React.useRef<HTMLDivElement | null>(null);
   const targetRowRef = React.useRef<HTMLTableRowElement | null>(null);
+  const diffScrollContainerRef = React.useRef<HTMLDivElement | null>(null);
+  const diffStopNodesRef = React.useRef<Map<number, HTMLDivElement>>(new Map());
+  const hasUserNavigatedRef = React.useRef(false);
   const copiedTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // 切换预览文件时重置 Markdown Diff 视图模式与当前聚焦变更序号
+  React.useEffect(() => {
+    setMdDiffViewMode('rendered');
+    setActiveChangeIndex(0);
+    hasUserNavigatedRef.current = false;
+  }, [target.filePath]);
 
   React.useEffect(() => {
     return () => {
@@ -342,7 +376,7 @@ export function FileHoverCard({
   });
 
   React.useEffect(() => {
-    if (hasPatch) {
+    if (!needsFileSnippet) {
       setLoading(false);
       setFailure(null);
       return;
@@ -390,7 +424,7 @@ export function FileHoverCard({
       cancelled = true;
     };
   }, [
-    hasPatch,
+    needsFileSnippet,
     cacheKey,
     resolvedRoot,
     target.filePath,
@@ -402,15 +436,103 @@ export function FileHoverCard({
     retryNonce,
   ]);
 
+  const focusedHunks = React.useMemo<FocusedDiffHunk[]>(
+    () =>
+      hasEditDiff
+        ? buildFocusedDiffHunks({
+            filePath: target.filePath,
+            patch,
+            editChangeSet,
+            currentFileContent: snippet?.content,
+          })
+        : [],
+    [hasEditDiff, target.filePath, patch, editChangeSet, snippet?.content],
+  );
+
+  const markdownDiffPlan = React.useMemo(() => {
+    if (!isMarkdownDiffPreferred || !snippet?.content) return null;
+    return computeMarkdownDiffBlocks({
+      markdownContent: snippet.content,
+      hunks: focusedHunks,
+      editChangeSet,
+    });
+  }, [isMarkdownDiffPreferred, snippet?.content, focusedHunks, editChangeSet]);
+
+  const useRenderedMarkdownDiff =
+    isMarkdownDiffPreferred && Boolean(markdownDiffPlan && markdownDiffPlan.items.length > 0);
+  // 若已有可即时渲染的 focusedHunks，绝不因后台补全 Markdown 全文而遮挡为 loading 态；
+  // 仅当既无 hunk 也无全文时才显示加载提示。
+  const isWaitingMarkdownDiff =
+    isMarkdownDiffPreferred &&
+    !useRenderedMarkdownDiff &&
+    focusedHunks.length === 0 &&
+    loading &&
+    !snippet;
+
+  const activeStops = React.useMemo(() => {
+    if (useRenderedMarkdownDiff && markdownDiffPlan && markdownDiffPlan.stops.length > 0) {
+      return markdownDiffPlan.stops.map((stop) => ({
+        index: stop.index,
+        label: stop.label,
+      }));
+    }
+    return focusedHunks.map((hunk) => ({
+      index: hunk.index,
+      label: hunk.label,
+    }));
+  }, [useRenderedMarkdownDiff, markdownDiffPlan, focusedHunks]);
+
+  const activeStopsCount = activeStops.length;
+  const clampedChangeIndex =
+    activeStopsCount > 0 ? Math.min(activeChangeIndex, activeStopsCount - 1) : 0;
+
+  React.useEffect(() => {
+    if (activeChangeIndex !== clampedChangeIndex) {
+      setActiveChangeIndex(clampedChangeIndex);
+    }
+  }, [activeChangeIndex, clampedChangeIndex]);
+
+  // 变更视图打开或切换上/下一处时，精准滚动卡片内部容器定位至目标变更块/Hunk
+  React.useEffect(() => {
+    if (!hasEditDiff || activeStopsCount === 0) return;
+    const container = diffScrollContainerRef.current;
+    const node = diffStopNodesRef.current.get(clampedChangeIndex);
+    if (!container || !node) return;
+    const smooth = hasUserNavigatedRef.current && resolvedMotionMode === 'full';
+    const containerRect = container.getBoundingClientRect?.();
+    const nodeRect = node.getBoundingClientRect?.();
+    if (containerRect && nodeRect && containerRect.height > 0) {
+      const targetTop = Math.max(0, container.scrollTop + (nodeRect.top - containerRect.top) - 8);
+      if (typeof container.scrollTo === 'function') {
+        container.scrollTo({ top: targetTop, behavior: smooth ? 'smooth' : 'instant' });
+      } else {
+        container.scrollTop = targetTop;
+      }
+      return;
+    }
+    if (typeof node.scrollIntoView === 'function') {
+      node.scrollIntoView({
+        block: 'nearest',
+        behavior: (smooth ? 'smooth' : 'instant') as ScrollBehavior,
+      });
+    }
+  }, [
+    hasEditDiff,
+    activeStopsCount,
+    clampedChangeIndex,
+    useRenderedMarkdownDiff,
+    resolvedMotionMode,
+  ]);
+
   const previewWindow = React.useMemo(() => {
-    if (hasPatch || !snippet) return null;
+    if (hasEditDiff || !snippet) return null;
     return sliceFilePreviewWindow(
       snippet.content,
       target.startLine,
       target.endLine,
       isMarkdownRender ? { preserveFromStartWithinMaxLines: true } : undefined,
     );
-  }, [hasPatch, snippet, target.startLine, target.endLine, isMarkdownRender]);
+  }, [hasEditDiff, snippet, target.startLine, target.endLine, isMarkdownRender]);
 
   const renderedMarkdown = React.useMemo(() => {
     if (!isMarkdownRender || !previewWindow || previewWindow.lines.length === 0) return '';
@@ -418,7 +540,7 @@ export function FileHoverCard({
   }, [isMarkdownRender, previewWindow]);
 
   const markdownPathContext = React.useMemo(() => {
-    if (!isMarkdownRender) return null;
+    if (!isMarkdownFile) return null;
     const resolved = resolveSnippetReadTarget(
       resolvedRoot,
       snippet?.resolvedPath || snippet?.filePath || target.filePath,
@@ -436,7 +558,7 @@ export function FileHoverCard({
       workspaceRoot: resolved.workspaceRoot,
       baseDir: slashIdx >= 0 ? resolved.relativePath.slice(0, slashIdx) : '',
     };
-  }, [isMarkdownRender, resolvedRoot, snippet?.resolvedPath, snippet?.filePath, target.filePath, baseDir]);
+  }, [isMarkdownFile, resolvedRoot, snippet?.resolvedPath, snippet?.filePath, target.filePath, baseDir]);
 
   // 挂载及窗口更新后，自动将高亮目标行滚动居中（降级表格视图场景）
   React.useEffect(() => {
@@ -509,14 +631,49 @@ export function FileHoverCard({
   );
 
   const normalizedPatch = React.useMemo(() => {
-    if (!hasPatch || !patch) return '';
-    const diffStart = patch.indexOf('diff --git ');
-    return diffStart >= 0 ? patch.slice(diffStart) : patch;
-  }, [hasPatch, patch]);
+    const raw = hasRawPatch ? patch : editChangeSet?.rawPatch;
+    if (!raw) return '';
+    const diffStart = raw.indexOf('diff --git ');
+    return diffStart >= 0 ? raw.slice(diffStart) : raw;
+  }, [hasRawPatch, patch, editChangeSet?.rawPatch]);
 
   const patchLines = React.useMemo(
-    () => (hasPatch && normalizedPatch ? extractPatchLines(normalizedPatch) : []),
-    [hasPatch, normalizedPatch],
+    () => (hasEditDiff && normalizedPatch ? extractPatchLines(normalizedPatch) : []),
+    [hasEditDiff, normalizedPatch],
+  );
+
+  const handlePrevChange = React.useCallback(() => {
+    if (activeStopsCount <= 1) return;
+    hasUserNavigatedRef.current = true;
+    setActiveChangeIndex((prev) => (prev - 1 + activeStopsCount) % activeStopsCount);
+  }, [activeStopsCount]);
+
+  const handleNextChange = React.useCallback(() => {
+    if (activeStopsCount <= 1) return;
+    hasUserNavigatedRef.current = true;
+    setActiveChangeIndex((prev) => (prev + 1) % activeStopsCount);
+  }, [activeStopsCount]);
+
+  const handleSelectChange = React.useCallback((index: number) => {
+    hasUserNavigatedRef.current = true;
+    setActiveChangeIndex(index);
+  }, []);
+
+  const handleToggleMdDiffMode = React.useCallback(() => {
+    hasUserNavigatedRef.current = false;
+    setMdDiffViewMode((prev) => (prev === 'rendered' ? 'source' : 'rendered'));
+    setActiveChangeIndex(0);
+  }, []);
+
+  const setDiffStopRef = React.useCallback(
+    (stopIndex: number, node: HTMLDivElement | null) => {
+      if (node) {
+        diffStopNodesRef.current.set(stopIndex, node);
+      } else {
+        diffStopNodesRef.current.delete(stopIndex);
+      }
+    },
+    [],
   );
 
   const handleToggleWrap = React.useCallback(() => {
@@ -537,11 +694,18 @@ export function FileHoverCard({
       onOpenInRightSide(target.filePath);
       return;
     }
+    if (hasEditDiff) {
+      useWorkspaceStore.getState().openRightSideForDiff(target.filePath, 0, {
+        baseDir,
+        workspaceRoot: resolvedRoot,
+      });
+      return;
+    }
     useWorkspaceStore.getState().openRightSideForFile(target.filePath, 0, {
       baseDir,
       workspaceRoot: resolvedRoot,
     });
-  }, [onOpenInRightSide, target.filePath, baseDir, resolvedRoot]);
+  }, [onOpenInRightSide, hasEditDiff, target.filePath, baseDir, resolvedRoot]);
 
   const handleRetry = React.useCallback(() => {
     cache.delete(cacheKey);
@@ -611,6 +775,41 @@ export function FileHoverCard({
     </div>
   ) : null;
 
+  const renderPatchLinesBlock = (rawText: string) => {
+    const lines = extractPatchLines(rawText);
+    return (
+      <div
+        data-slot="file-hover-patch-lines"
+        data-overflow-mode={overflowMode}
+        className={cn(
+          'py-1 font-mono text-[11.5px] leading-[1.6]',
+          !inert && 'select-text',
+        )}
+      >
+        {lines.map((line, idx) => {
+          const isAdd = line.startsWith('+') && !line.startsWith('+++');
+          const isDel = line.startsWith('-') && !line.startsWith('---');
+          const isHunk = line.startsWith('@@');
+          return (
+            <div
+              key={`${idx}-${line.slice(0, 12)}`}
+              className={cn(
+                'px-3',
+                wrapCellClass,
+                isAdd && 'bg-[var(--diff-add-bg)] text-[var(--diff-add-fg)]',
+                isDel && 'bg-[var(--diff-del-bg)] text-[var(--diff-del-fg)]',
+                isHunk && 'bg-muted/50 text-muted-foreground',
+                !isAdd && !isDel && !isHunk && 'text-foreground/90',
+              )}
+            >
+              {line.length > 0 ? line : ' '}
+            </div>
+          );
+        })}
+      </div>
+    );
+  };
+
   const patchFallbackView = (
     <div
       data-slot="file-hover-patch-scroll"
@@ -644,12 +843,81 @@ export function FileHoverCard({
   );
 
   const wrapModeLabel = effectiveWrap ? '自动换行' : '横向滚动';
+  const showWrapToggle = !isMarkdownRender && !useRenderedMarkdownDiff && !isWaitingMarkdownDiff;
+  const activeStopLabel = activeStops[clampedChangeIndex]?.label ?? '';
+  const cardDataMode = hasEditDiff
+    ? useRenderedMarkdownDiff
+      ? 'markdown-diff'
+      : 'diff'
+    : isMarkdownRender
+      ? 'markdown'
+      : 'file';
+
+  const diffNavigationFooter = (
+    <div className="flex items-center justify-between gap-2 px-3 py-1.5 text-[11px] text-muted-foreground tabular">
+      <div className="flex min-w-0 items-center gap-2">
+        <span className="truncate">
+          {activeStopLabel
+            ? useRenderedMarkdownDiff
+              ? `Markdown 变更 · ${activeStopLabel}`
+              : `代码变更 · ${activeStopLabel}`
+            : useRenderedMarkdownDiff
+              ? 'Markdown 变更'
+              : '代码变更'}
+        </span>
+      </div>
+      <div className="flex shrink-0 items-center gap-1.5">
+        {activeStopsCount > 1 ? (
+          !inert ? (
+            <div
+              data-slot="file-hover-diff-nav"
+              className="inline-flex items-center gap-0.5 rounded-md border border-border/70 bg-muted/45 px-1 py-0.5"
+            >
+              <button
+                type="button"
+                data-slot="file-hover-diff-prev"
+                aria-label="上一处变更"
+                title="上一处变更"
+                onClick={handlePrevChange}
+                className="inline-flex size-4 items-center justify-center rounded text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+              >
+                <ChevronUp className="size-3" strokeWidth={1.75} />
+              </button>
+              <span
+                data-slot="file-hover-diff-counter"
+                className="px-1 font-mono text-[10.5px] font-medium text-foreground tabular"
+              >
+                {clampedChangeIndex + 1} / {activeStopsCount}
+              </span>
+              <button
+                type="button"
+                data-slot="file-hover-diff-next"
+                aria-label="下一处变更"
+                title="下一处变更"
+                onClick={handleNextChange}
+                className="inline-flex size-4 items-center justify-center rounded text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+              >
+                <ChevronDown className="size-3" strokeWidth={1.75} />
+              </button>
+            </div>
+          ) : (
+            <span data-slot="file-hover-diff-counter" className="font-mono text-[10.5px]">
+              共 {activeStopsCount} 处变更
+            </span>
+          )
+        ) : null}
+        <span className="shrink-0">
+          {useRenderedMarkdownDiff ? '渲染变更' : wrapModeLabel}
+        </span>
+      </div>
+    </div>
+  );
 
   return (
     <div
       data-slot="file-hover-card"
-      data-mode={hasPatch ? 'diff' : isMarkdownRender ? 'markdown' : 'file'}
-      data-code-wrap={isMarkdownRender ? undefined : overflowMode}
+      data-mode={cardDataMode}
+      data-code-wrap={showWrapToggle ? overflowMode : undefined}
       data-inert={inert ? 'true' : undefined}
       inert={inert || undefined}
       className={cn(
@@ -664,10 +932,10 @@ export function FileHoverCard({
             aria-hidden="true"
             className={cn(
               'inline-flex shrink-0 items-center justify-center',
-              hasPatch ? 'text-primary' : 'text-lapis',
+              hasEditDiff ? 'text-primary' : 'text-lapis',
             )}
           >
-            {hasPatch ? (
+            {hasEditDiff ? (
               <FileDiff className="size-3.5" strokeWidth={1.75} />
             ) : isMarkdownRender ? (
               <FileText className="size-3.5" strokeWidth={1.75} />
@@ -703,7 +971,38 @@ export function FileHoverCard({
         <div className="flex shrink-0 items-center gap-1">
           {!inert ? (
             <>
-              {!isMarkdownRender ? (
+              {hasEditDiff && isMarkdownFile ? (
+                <button
+                  type="button"
+                  data-slot="file-hover-md-diff-mode"
+                  aria-pressed={mdDiffViewMode === 'source'}
+                  onClick={handleToggleMdDiffMode}
+                  className={cn(
+                    'inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-[11px] font-medium tx-fast cursor-pointer',
+                    mdDiffViewMode === 'source'
+                      ? 'bg-primary/14 text-primary'
+                      : 'text-muted-foreground hover:bg-accent hover:text-foreground',
+                  )}
+                  title={
+                    mdDiffViewMode === 'rendered'
+                      ? '切换为源码变更对照'
+                      : '切换为 Markdown 渲染变更'
+                  }
+                >
+                  {mdDiffViewMode === 'rendered' ? (
+                    <>
+                      <Code2 className="size-3" strokeWidth={1.75} />
+                      <span>源码</span>
+                    </>
+                  ) : (
+                    <>
+                      <Eye className="size-3" strokeWidth={1.75} />
+                      <span>渲染</span>
+                    </>
+                  )}
+                </button>
+              ) : null}
+              {showWrapToggle ? (
                 <button
                   type="button"
                   data-slot="file-hover-wrap-toggle"
@@ -712,7 +1011,7 @@ export function FileHoverCard({
                   className={cn(
                     'inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-[11px] font-medium tx-fast cursor-pointer',
                     effectiveWrap
-                      ? hasPatch
+                      ? hasEditDiff
                         ? 'bg-primary/14 text-primary'
                         : 'bg-lapis/14 text-lapis'
                       : 'text-muted-foreground hover:bg-accent hover:text-foreground',
@@ -750,46 +1049,254 @@ export function FileHoverCard({
                 onClick={handleOpenRightSide}
                 data-open-diff="true"
                 className="inline-flex h-6 items-center gap-1 rounded-md bg-muted/75 px-2 text-[11px] font-medium text-foreground tx-fast cursor-pointer hover:bg-accent"
-                title={hasPatch ? '在侧栏审阅变更' : '在侧栏打开'}
+                title={hasEditDiff ? '在侧栏审阅变更' : '在侧栏打开'}
               >
                 <PanelRightOpen className="size-3" strokeWidth={1.75} />
-                <span>{hasPatch ? '审阅变更' : '在侧栏打开'}</span>
+                <span>{hasEditDiff ? '审阅变更' : '在侧栏打开'}</span>
               </button>
             </>
           ) : (
             <span className="text-[10.5px] text-muted-foreground">
-              {hasPatch ? '代码变更' : isMarkdownRender ? 'Markdown' : wrapModeLabel}
+              {hasEditDiff
+                ? useRenderedMarkdownDiff
+                  ? 'Markdown 变更'
+                  : '代码变更'
+                : isMarkdownRender
+                  ? 'Markdown'
+                  : wrapModeLabel}
             </span>
           )}
         </div>
       </div>
 
-      {hasPatch ? (
-        <>
-          {pierreSupported ? (
-            <div
-              data-slot="file-hover-pierre-host"
-              data-overflow-mode={overflowMode}
-              className="mx-2 min-h-0 flex-1 overflow-auto rounded-lg bg-background/80"
-            >
-              <PierreBoundary key={`patch-${target.filePath}-${overflowMode}`} fallback={patchFallbackView}>
-                <React.Suspense fallback={patchFallbackView}>
-                  <PierrePatch
-                    key={`pierre-patch-${resolvedTheme}-${overflowMode}`}
-                    patch={normalizedPatch}
-                    options={pierreDiffOptions}
-                  />
-                </React.Suspense>
-              </PierreBoundary>
-            </div>
-          ) : (
-            patchFallbackView
-          )}
-          <div className="flex items-center justify-between gap-2 px-3 py-1.5 text-[11px] text-muted-foreground tabular">
-            <span className="truncate">代码变更</span>
-            <span className="shrink-0">{wrapModeLabel}</span>
+      {hasEditDiff ? (
+        isWaitingMarkdownDiff ? (
+          <div
+            data-slot="file-hover-loading"
+            className="flex items-center gap-2 px-3 py-4 text-[12px] text-muted-foreground"
+          >
+            <Loader2
+              className="size-3.5 shrink-0 spin-slow text-muted-foreground"
+              strokeWidth={1.75}
+              aria-hidden="true"
+            />
+            <span>正在定位文档变更块…</span>
           </div>
-        </>
+        ) : useRenderedMarkdownDiff && markdownDiffPlan ? (
+          <>
+            <div
+              ref={diffScrollContainerRef}
+              data-slot="file-hover-md-diff-scroll"
+              className={cn(
+                'mx-2 min-h-0 flex-1 space-y-2 overflow-auto rounded-lg bg-background/80 px-3 py-2.5',
+                !inert && 'select-text',
+              )}
+            >
+              {markdownDiffPlan.items.map((item) => {
+                if (item.kind === 'omitted') {
+                  return (
+                    <div
+                      key={item.key}
+                      data-slot="file-hover-md-diff-omitted"
+                      className="flex items-center gap-2 py-0.5 text-[10.5px] text-muted-foreground/75 select-none"
+                    >
+                      <span className="h-px flex-1 bg-border/60" aria-hidden="true" />
+                      <span>省略 {item.omittedCount} 个未变更段落</span>
+                      <span className="h-px flex-1 bg-border/60" aria-hidden="true" />
+                    </div>
+                  );
+                }
+
+                if (item.kind === 'deleted') {
+                  const isActiveStop = item.stopIndex === clampedChangeIndex;
+                  return (
+                    <div
+                      key={item.key}
+                      ref={(node) => setDiffStopRef(item.stopIndex, node)}
+                      data-slot="file-hover-md-diff-block"
+                      data-diff-status="deleted"
+                      data-stop-index={item.stopIndex}
+                      data-active={isActiveStop ? 'true' : undefined}
+                      onClick={!inert ? () => handleSelectChange(item.stopIndex) : undefined}
+                      className={cn(
+                        'rounded-md border-l-2 border-destructive bg-[var(--diff-del-bg)] px-2.5 py-2 text-[11.5px]',
+                        isActiveStop && 'ring-1 ring-destructive/40',
+                        !inert && 'cursor-pointer',
+                      )}
+                    >
+                      <div className="mb-1 flex items-center justify-between gap-2 text-[10.5px] font-medium text-[var(--diff-del-fg)] select-none">
+                        <span>已删除段落</span>
+                        <span className="font-mono tabular">-{item.removed}</span>
+                      </div>
+                      <pre className="whitespace-pre-wrap break-words font-mono text-[11px] leading-[1.55] text-[var(--diff-del-fg)]/90 line-through">
+                        {item.markdown}
+                      </pre>
+                    </div>
+                  );
+                }
+
+                const isChanged = item.status !== 'unchanged';
+                const isActiveStop =
+                  item.stopIndex !== undefined && item.stopIndex === clampedChangeIndex;
+                return (
+                  <div
+                    key={item.key}
+                    ref={
+                      item.stopIndex !== undefined
+                        ? (node) => setDiffStopRef(item.stopIndex!, node)
+                        : undefined
+                    }
+                    data-slot="file-hover-md-diff-block"
+                    data-diff-status={item.status}
+                    data-stop-index={item.stopIndex}
+                    data-active={isActiveStop ? 'true' : undefined}
+                    onClick={
+                      !inert && item.stopIndex !== undefined
+                        ? () => handleSelectChange(item.stopIndex!)
+                        : undefined
+                    }
+                    className={cn(
+                      'rounded-md px-2.5 py-1.5',
+                      item.status === 'unchanged' && 'opacity-70',
+                      item.status === 'added' &&
+                        'border-l-2 border-primary bg-[var(--diff-add-bg)]',
+                      item.status === 'modified' &&
+                        'border-l-2 border-amber bg-amber/10',
+                      isActiveStop &&
+                        (item.status === 'added'
+                          ? 'ring-1 ring-primary/40'
+                          : 'ring-1 ring-amber/45'),
+                      !inert && isChanged && 'cursor-pointer',
+                    )}
+                  >
+                    {isChanged ? (
+                      <div className="mb-1 flex items-center justify-between gap-2 text-[10.5px] font-medium select-none">
+                        <span
+                          className={cn(
+                            item.status === 'added' ? 'text-primary' : 'text-amber',
+                          )}
+                        >
+                          {item.status === 'added' ? '新增区块' : '已修改区块'}
+                        </span>
+                        <span className="font-mono text-[10px] text-muted-foreground tabular">
+                          {item.endLine > item.startLine
+                            ? `L${item.startLine}–L${item.endLine}`
+                            : `L${item.startLine}`}
+                        </span>
+                      </div>
+                    ) : null}
+                    <VerdorMarkdown
+                      profile="file-hover"
+                      content={closeDanglingMarkdownFences(item.block.raw)}
+                      workspaceRoot={markdownPathContext?.workspaceRoot}
+                      baseDir={markdownPathContext?.baseDir}
+                    />
+                  </div>
+                );
+              })}
+            </div>
+            {diffNavigationFooter}
+          </>
+        ) : focusedHunks.length > 0 ? (
+          <>
+            <div
+              ref={diffScrollContainerRef}
+              data-slot="file-hover-diff-scroll"
+              data-overflow-mode={overflowMode}
+              className="mx-2 min-h-0 flex-1 space-y-2 overflow-auto rounded-lg bg-background/80 p-1.5"
+            >
+              {focusedHunks.map((hunk) => {
+                const isActiveHunk = hunk.index === clampedChangeIndex;
+                const hunkFallback = renderPatchLinesBlock(hunk.patchText);
+                return (
+                  <div
+                    key={`hunk-${hunk.index}-${hunk.newStart}-${hunk.added}-${hunk.removed}`}
+                    ref={(node) => setDiffStopRef(hunk.index, node)}
+                    data-slot="file-hover-diff-hunk"
+                    data-hunk-index={hunk.index}
+                    data-active={isActiveHunk ? 'true' : undefined}
+                    onClick={!inert ? () => handleSelectChange(hunk.index) : undefined}
+                    className={cn(
+                      'overflow-hidden rounded-md border',
+                      focusedHunks.length > 1 && isActiveHunk
+                        ? 'border-primary/45 bg-background'
+                        : 'border-border/50 bg-background/70',
+                    )}
+                  >
+                    {focusedHunks.length > 1 ? (
+                      <div
+                        className={cn(
+                          'flex items-center justify-between gap-2 border-b border-border/50 px-2.5 py-1 text-[10.5px] select-none',
+                          isActiveHunk
+                            ? 'bg-primary/10 text-foreground'
+                            : 'bg-muted/35 text-muted-foreground',
+                          !inert && 'cursor-pointer',
+                        )}
+                      >
+                        <span className="font-mono font-medium tabular">
+                          变更 {hunk.index + 1} · {hunk.label}
+                        </span>
+                        <span className="flex items-center gap-1.5 font-mono tabular">
+                          {hunk.added > 0 ? (
+                            <span className="text-[var(--diff-add-fg)]">+{hunk.added}</span>
+                          ) : null}
+                          {hunk.removed > 0 ? (
+                            <span className="text-[var(--diff-del-fg)]">-{hunk.removed}</span>
+                          ) : null}
+                        </span>
+                      </div>
+                    ) : null}
+                    {pierreSupported ? (
+                      <div data-slot="file-hover-pierre-host" data-overflow-mode={overflowMode}>
+                        <PierreBoundary
+                          key={`patch-${target.filePath}-${hunk.index}-${overflowMode}`}
+                          fallback={hunkFallback}
+                        >
+                          <React.Suspense fallback={hunkFallback}>
+                            <PierrePatch
+                              key={`pierre-patch-${resolvedTheme}-${overflowMode}-${hunk.index}`}
+                              patch={hunk.patchText}
+                              options={pierreDiffOptions}
+                            />
+                          </React.Suspense>
+                        </PierreBoundary>
+                      </div>
+                    ) : (
+                      hunkFallback
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+            {diffNavigationFooter}
+          </>
+        ) : (
+          <>
+            {pierreSupported && normalizedPatch ? (
+              <div
+                data-slot="file-hover-pierre-host"
+                data-overflow-mode={overflowMode}
+                className="mx-2 min-h-0 flex-1 overflow-auto rounded-lg bg-background/80"
+              >
+                <PierreBoundary
+                  key={`patch-${target.filePath}-${overflowMode}`}
+                  fallback={patchFallbackView}
+                >
+                  <React.Suspense fallback={patchFallbackView}>
+                    <PierrePatch
+                      key={`pierre-patch-${resolvedTheme}-${overflowMode}`}
+                      patch={normalizedPatch}
+                      options={pierreDiffOptions}
+                    />
+                  </React.Suspense>
+                </PierreBoundary>
+              </div>
+            ) : (
+              patchFallbackView
+            )}
+            {diffNavigationFooter}
+          </>
+        )
       ) : loading ? (
         <div
           data-slot="file-hover-loading"

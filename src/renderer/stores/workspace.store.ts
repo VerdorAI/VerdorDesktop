@@ -412,7 +412,11 @@ export interface WorkspaceStoreState {
    * @param filePath - 可选待审阅的文件路径
    * @param paneIdx - 目标右侧栏分栏索引（`0` 主卡片 / `1` 下半卡片）；默认 `0`
    */
-  openRightSideForDiff: (filePath?: string | null, paneIdx?: 0 | 1) => void;
+  openRightSideForDiff: (
+    filePath?: string | null,
+    paneIdx?: 0 | 1,
+    options?: Pick<OpenRightSideFileOptions, 'workspaceRoot' | 'baseDir'>,
+  ) => void;
   /**
    * 跨侧联动：在右侧栏目标分栏打开 Git 模块「检查点」标签页，并聚焦预览指定回合检查点变更（`design/0043`）。
    */
@@ -1784,15 +1788,93 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
       set({ composerQuotes: [] });
     },
 
-    openRightSideForDiff: (filePath, paneIdx = 0) => {
+    openRightSideForDiff: (filePath, paneIdx = 0, options) => {
       const ui = useUiStore.getState();
-      ui.openModuleInPane(paneIdx, 'git');
-      if (filePath) {
-        set({ gitSubView: 'changes', diffFilter: 'all', selectedDiffStaged: false, selectedFilePath: filePath, inspectorTab: 'diff' });
-        ui.selectItemForSheet(paneIdx, filePath);
-      } else {
+      if (!filePath || !filePath.trim()) {
+        ui.openModuleInPane(paneIdx, 'git');
         set({ inspectorTab: 'diff' });
+        return;
       }
+
+      const { resolution, session, effectiveRoot } = resolveRightSideTarget(filePath, options, false);
+
+      if (resolution.kind === 'resolved' && resolution.relativePath) {
+        if (resolution.switchedMount && resolution.mountId && session?.sessionId) {
+          switchSessionActiveMount(session.sessionId, resolution.mountId);
+        } else if (session?.sessionId && resolution.workspaceRoot) {
+          const projectCtx = getProjectPathContextSnapshot(session, get().workspaceRoot);
+          const matchedMount = projectCtx.mounts.find((m) => {
+            if (m.status === 'detached') return false;
+            const activeRoot = sanitizeWorkspaceRpcRoot(m.activeTargetPath || m.originRootPath || '');
+            const originRoot = sanitizeWorkspaceRpcRoot(m.originRootPath || '');
+            return activeRoot === resolution.workspaceRoot || originRoot === resolution.workspaceRoot;
+          });
+          if (matchedMount && matchedMount.mountId !== projectCtx.activeMount?.mountId) {
+            switchSessionActiveMount(session.sessionId, matchedMount.mountId);
+          }
+        }
+        const currentGitTarget = sanitizeWorkspaceRpcRoot(get().gitTargetRoot || '');
+        const nextGitTarget =
+          currentGitTarget && currentGitTarget !== resolution.workspaceRoot
+            ? null
+            : get().gitTargetRoot;
+        ui.openModuleInPane(paneIdx, 'git');
+        set({
+          gitSubView: 'changes',
+          diffFilter: 'all',
+          selectedDiffStaged: false,
+          selectedFilePath: resolution.relativePath,
+          gitTargetRoot: nextGitTarget,
+          inspectorTab: 'diff',
+        });
+        ui.selectItemForSheet(paneIdx, resolution.relativePath);
+        if (
+          resolution.workspaceRoot &&
+          useConnectionStore.getState().connection.status === 'connected'
+        ) {
+          void get()
+            .loadWorkspaceGit(resolution.workspaceRoot, { silent: true })
+            .catch(() => {});
+        }
+        return;
+      }
+
+      if (resolution.kind === 'outside_workspace') {
+        // 外部文件不属于当前 Git 仓库：直接转由右侧文件预览打开，避免把绝对路径塞进 Git Diff 导致无法定位。
+        if (resolution.externalPath) {
+          get().openRightSideForFile(filePath, paneIdx, options);
+          return;
+        }
+        const trimmedRel = filePath.trim().replace(/\\/g, '/').replace(/^\.\//, '');
+        if (
+          resolution.reason === 'no_workspace' &&
+          !session?.projectId &&
+          !effectiveRoot &&
+          isValidWorkspaceRelativePath(trimmedRel)
+        ) {
+          ui.openModuleInPane(paneIdx, 'git');
+          set({
+            gitSubView: 'changes',
+            diffFilter: 'all',
+            selectedDiffStaged: false,
+            selectedFilePath: trimmedRel,
+            inspectorTab: 'diff',
+          });
+          ui.selectItemForSheet(paneIdx, trimmedRel);
+          return;
+        }
+      }
+
+      const fallbackRel = workspaceRelativePath(effectiveRoot, filePath.trim());
+      ui.openModuleInPane(paneIdx, 'git');
+      set({
+        gitSubView: 'changes',
+        diffFilter: 'all',
+        selectedDiffStaged: false,
+        selectedFilePath: fallbackRel,
+        inspectorTab: 'diff',
+      });
+      ui.selectItemForSheet(paneIdx, fallbackRel);
     },
 
     openRightSideForCheckpoint: (turnId, paneIdx = 0) => {

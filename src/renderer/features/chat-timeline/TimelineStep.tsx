@@ -27,7 +27,11 @@ import {
   type MessageTimelineItem,
   type ToolCallTimelineItem,
 } from '@/entities/timeline/index';
-import { LinkHoverCard, classifyLinkTarget } from '@/features/link-preview';
+import {
+  LinkHoverCard,
+  classifyLinkTarget,
+  extractEditChangeSetFromToolCall,
+} from '@/features/link-preview';
 import { useTerminalTasks } from '@/features/terminal/useTerminalTasks';
 import { formatDurationMs, truncatePath } from '@/lib/format';
 import {
@@ -349,6 +353,11 @@ export const TimelineStep = React.memo(function TimelineStep({
     return extractPatchFromToolCall(toolItem);
   }, [toolItem, toolVerb]);
 
+  const extractedEditChangeSet = React.useMemo(() => {
+    if (!toolItem || toolVerb !== 'edit') return undefined;
+    return extractEditChangeSetFromToolCall(toolItem);
+  }, [toolItem, toolVerb]);
+
   const openRightSideForEditedOrExternal = React.useCallback(
     (targetPath?: string) => {
       const cleanTarget = targetPath ?? rawFilePath;
@@ -364,11 +373,18 @@ export const TimelineStep = React.memo(function TimelineStep({
         registeredRepos: projectCtx.registeredRepos,
         allowRoot: false,
       });
-      if (resolved.kind === 'resolved') {
+      if (resolved.kind === 'resolved' && resolved.relativePath) {
+        if (resolved.switchedMount && resolved.mountId && currentSession?.sessionId) {
+          useProjectStore
+            .getState()
+            .setActiveMountForSession(currentSession.sessionId, resolved.mountId);
+        }
         if (onOpenDiff) {
-          onOpenDiff(cleanTarget);
+          onOpenDiff(resolved.relativePath);
         } else {
-          wsState.openRightSideForDiff(cleanTarget, 0);
+          wsState.openRightSideForDiff(resolved.relativePath, 0, {
+            workspaceRoot: resolved.workspaceRoot,
+          });
         }
         return;
       }
@@ -688,6 +704,7 @@ export const TimelineStep = React.memo(function TimelineStep({
                     route={fileRoute}
                     linkText={targetText}
                     patch={extractedPatch}
+                    editChangeSet={extractedEditChangeSet}
                     workspaceRoot={workspaceRoot}
                     defaultSide="right"
                     defaultAlign="start"
@@ -732,6 +749,7 @@ export const TimelineStep = React.memo(function TimelineStep({
                         route={fileRoute}
                         linkText={targetText || rawFilePath}
                         patch={extractedPatch}
+                        editChangeSet={extractedEditChangeSet}
                         workspaceRoot={workspaceRoot}
                         defaultSide="right"
                         defaultAlign="start"

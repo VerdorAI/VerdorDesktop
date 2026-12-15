@@ -93,6 +93,20 @@ export {
 } from './UniversalLinkCard';
 
 export {
+  buildFocusedDiffHunks,
+  computeMarkdownDiffBlocks,
+  extractEditChangeSetFromToolCall,
+  splitUnifiedDiffIntoHunks,
+  type EditTextReplacement,
+  type FocusedDiffHunk,
+  type MarkdownDiffBlockPlan,
+  type MarkdownDiffBlockStatus,
+  type MarkdownDiffRenderItem,
+  type MarkdownDiffStop,
+  type ToolEditChangeSet,
+} from './editDiffModel';
+
+export {
   FILE_PREVIEW_CACHE_MAX_BYTES,
   FILE_PREVIEW_CACHE_MAX_ENTRIES,
   FILE_PREVIEW_CACHE_TTL_MS,

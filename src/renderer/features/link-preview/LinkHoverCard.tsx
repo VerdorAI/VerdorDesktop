@@ -15,6 +15,7 @@ import { formatProjectPathDisplay, useProjectStore } from '@/stores/project.stor
 import { useSessionStore } from '@/stores/session.store';
 import { useUiStore } from '@/stores/ui.store';
 import { FileHoverCard, type FileSnippetSource } from './FileHoverCard';
+import type { ToolEditChangeSet } from './editDiffModel';
 import { ImageHoverCard, type ImageHoverCardProps } from './ImageHoverCard';
 import { createInlineVirtualAnchor, type PointerCoords } from './inlineAnchor';
 import { LinkContextMenu } from './LinkContextMenu';
@@ -68,8 +69,10 @@ export interface LinkHoverCardProps {
   readonly isExternalFolder?: boolean;
   /** 可选覆盖文件片段数据源，透传给 {@link FileHoverCard}。 */
   readonly fileSnippetSource?: FileSnippetSource;
-  /** 可选 Unified Diff 补丁内容；传入时 {@link FileHoverCard} 切换至 `<PatchDiff>` 模式。 */
+  /** 可选 Unified Diff 补丁内容；传入时 {@link FileHoverCard} 切换至 Diff 预览模式。 */
   readonly patch?: string;
+  /** 可选结构化编辑变更集（适配 `edit_file` / `Edits` / `write_file` 等非原生 Patch 工具调用）。 */
+  readonly editChangeSet?: ToolEditChangeSet;
   /** 可选本地图片预览载荷；传入时直接渲染单层无嵌套 {@link ImageHoverCard}。 */
   readonly imagePreview?: Omit<ImageHoverCardProps, 'inert' | 'onOpenInRightSide' | 'className'> | null;
   /**
@@ -228,6 +231,7 @@ export function LinkHoverCard({
   isExternalFolder = false,
   fileSnippetSource,
   patch,
+  editChangeSet,
   imagePreview,
   defaultSide = 'bottom',
   defaultAlign = 'start',
@@ -502,6 +506,7 @@ export function LinkHoverCard({
                 <FileHoverCard
                   target={route.file}
                   patch={patch}
+                  editChangeSet={editChangeSet}
                   workspaceRoot={workspaceRoot}
                   baseDir={baseDir}
                   snippetSource={fileSnippetSource}
