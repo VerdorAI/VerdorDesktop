@@ -289,16 +289,83 @@ export const UserMessageContent: React.FC<{
   );
 };
 
-/** 问答确认提交后的单一时间轴留痕节点（对齐 `bugs/0092` 与 `design/0052` 全中性图标）。 */
+/** 问答确认提交后的单一时间轴留痕节点（对齐 `bugs/0092` 与 `design/0052` 青金石蓝语义左轨里程碑，与 Git 提交同色系）。 */
 export const AskQuestionReplyReceipt = React.memo(function AskQuestionReplyReceipt({
   reply,
   contextDelta,
+  railMode = 'legacy',
 }: {
   readonly reply: ParsedAskQuestionReply;
   readonly contextDelta?: ParsedContextDeltaPrefix | null;
+  readonly railMode?: 'legacy' | 'semantic';
 }) {
   const [collapsed, setCollapsed] = React.useState(false);
   const canToggle = reply.items.length > 2;
+  const isSemanticRail = railMode === 'semantic';
+
+  const body = (
+    <div data-slot={isSemanticRail ? 'ask-question-reply-card' : undefined} className="min-w-0">
+      <div className="flex min-h-[22px] flex-wrap items-center gap-1.5 text-[13px] leading-snug select-none">
+        {isSemanticRail ? (
+          <MessageCircleQuestion
+            className="size-3.5 shrink-0 text-muted-foreground"
+            strokeWidth={1.75}
+            aria-hidden="true"
+          />
+        ) : null}
+        <span className="font-medium text-foreground/90">已确认问答</span>
+        <span className="inline-flex h-[18px] shrink-0 items-center rounded-full border border-border/80 bg-muted/65 px-1.5 font-mono text-[10px] leading-none text-muted-foreground tabular">
+          共 {reply.items.length} 项
+        </span>
+        {contextDelta ? (
+          <span
+            className="truncate text-[11px] text-muted-foreground/80"
+            title={contextDelta.summary}
+          >
+            · 上下文变更 {contextDelta.count} 项
+          </span>
+        ) : null}
+        {canToggle ? (
+          <button
+            type="button"
+            aria-expanded={!collapsed}
+            onClick={() => setCollapsed((prev) => !prev)}
+            className="ml-auto inline-flex items-center gap-0.5 rounded px-1 py-0.5 text-[11px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+          >
+            <span>{collapsed ? '展开回答' : '收起'}</span>
+          </button>
+        ) : null}
+      </div>
+
+      <VelvetCollapse open={!collapsed} dataSlot="ask-question-reply-body">
+        <dl className="space-y-1.5 border-l border-border/80 pt-1 pl-3">
+          {reply.items.map((entry, idx) => (
+            <div
+              key={`${idx}-${entry.question}`}
+              data-slot="ask-question-reply-item"
+              className="space-y-0.5 text-[12.5px] leading-snug"
+            >
+              <dt className="text-[11.5px] text-muted-foreground">
+                {reply.items.length > 1 ? (
+                  <span className="mr-1 font-mono text-[10.5px] text-muted-foreground/75 tabular">
+                    {idx + 1}.
+                  </span>
+                ) : null}
+                {entry.question}
+              </dt>
+              <dd className="select-text font-medium text-foreground whitespace-pre-wrap break-words">
+                {entry.answer}
+              </dd>
+            </div>
+          ))}
+        </dl>
+      </VelvetCollapse>
+    </div>
+  );
+
+  if (isSemanticRail) {
+    return body;
+  }
 
   return (
     <TimelineRailItem
@@ -313,56 +380,7 @@ export const AskQuestionReplyReceipt = React.memo(function AskQuestionReplyRecei
         />
       }
     >
-      <div className="min-w-0">
-        <div className="flex flex-wrap items-center gap-1.5 py-0.5 text-[12.5px] leading-snug select-none">
-          <span className="font-medium text-foreground/90">已确认问答</span>
-          <span className="inline-flex h-[18px] shrink-0 items-center rounded-full border border-border/80 bg-muted/65 px-1.5 font-mono text-[10px] leading-none text-muted-foreground tabular">
-            共 {reply.items.length} 项
-          </span>
-          {contextDelta ? (
-            <span
-              className="truncate text-[11px] text-muted-foreground/80"
-              title={contextDelta.summary}
-            >
-              · 上下文变更 {contextDelta.count} 项
-            </span>
-          ) : null}
-          {canToggle ? (
-            <button
-              type="button"
-              aria-expanded={!collapsed}
-              onClick={() => setCollapsed((prev) => !prev)}
-              className="ml-auto inline-flex items-center gap-0.5 rounded px-1 py-0.5 text-[11px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
-            >
-              <span>{collapsed ? '展开回答' : '收起'}</span>
-            </button>
-          ) : null}
-        </div>
-
-        <VelvetCollapse open={!collapsed} dataSlot="ask-question-reply-body">
-          <dl className="space-y-1.5 border-l border-border/80 pt-1 pl-3">
-            {reply.items.map((entry, idx) => (
-              <div
-                key={`${idx}-${entry.question}`}
-                data-slot="ask-question-reply-item"
-                className="space-y-0.5 text-[12.5px] leading-snug"
-              >
-                <dt className="text-[11.5px] text-muted-foreground">
-                  {reply.items.length > 1 ? (
-                    <span className="mr-1 font-mono text-[10.5px] text-muted-foreground/75 tabular">
-                      {idx + 1}.
-                    </span>
-                  ) : null}
-                  {entry.question}
-                </dt>
-                <dd className="select-text font-medium text-foreground whitespace-pre-wrap break-words">
-                  {entry.answer}
-                </dd>
-              </div>
-            ))}
-          </dl>
-        </VelvetCollapse>
-      </div>
+      {body}
     </TimelineRailItem>
   );
 });

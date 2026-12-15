@@ -40,8 +40,10 @@ import { ContinuationMarkerRow } from './ContinuationMarkerRow';
 import { DiffFlipCounter } from './DiffFlipCounter';
 import { GitTimelineItem } from './GitTimelineItem';
 import {
+  AskQuestionReplyReceipt,
   formatTurnShortClock,
   LiveCollapsedTicker,
+  parseContextDeltaPrefix,
   renderPrecisionRow,
   resolvePrecisionAssistantTag,
   SteerOrFollowUpBlock,
@@ -319,6 +321,32 @@ export const FlowTimelineBlockView: React.FC<FlowTimelineBlockViewProps> = React
         </div>,
         'pt-3 pb-4',
       );
+    }
+
+    if (block.kind === 'ask_reply') {
+      const deltaPrefix = parseContextDeltaPrefix(block.item.text);
+      const receipt = (
+        <AskQuestionReplyReceipt
+          reply={block.reply}
+          contextDelta={deltaPrefix}
+          railMode={isQuiet ? 'semantic' : 'legacy'}
+        />
+      );
+      const rendered = isQuiet ? (
+        <SemanticRailItem
+          rail={block.rail}
+          isChainEnd={block.rail.toTone === null}
+          animateCausal={animateLive}
+          dataSlot="ask-reply-rail"
+        >
+          {receipt}
+        </SemanticRailItem>
+      ) : isPrecision ? (
+        renderPrecisionRow(block.item.id, 'DONE', turnClock, receipt)
+      ) : (
+        <div className="py-1.5">{receipt}</div>
+      );
+      return wrapTurnAnchor(rendered);
     }
 
     if (block.kind === 'steer_or_followup') {

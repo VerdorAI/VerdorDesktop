@@ -1,5 +1,6 @@
 import * as React from 'react';
 import { BlurSwapText } from '@/components/ui/blur-swap-text';
+import type { SemanticRailTone } from '@/components/ui/semantic-timeline-rail';
 import {
   deriveLiveActivitySnapshot,
   formatCompactTurnTokens,
@@ -30,6 +31,8 @@ export interface ActiveTurnTailProps {
   onOpenDiff?: (filePath?: string) => void;
   /** 点击轮次检查点操作时的自定义回调。 */
   onOpenCheckpoints?: () => void;
+  /** 上一已提交轮次末尾链内节点向下接力给当前活跃轮次首节点（如跨轮 `ask_reply`）的语义轨色。 */
+  leadingChainTone?: SemanticRailTone | null;
 }
 
 // ==============================
@@ -50,6 +53,7 @@ export const ActiveTurnTail = React.memo(function ActiveTurnTail({
   onTailUpdate,
   onOpenDiff,
   onOpenCheckpoints,
+  leadingChainTone = null,
 }: ActiveTurnTailProps) {
   const activeTurn = useSessionStore((s) => s.activeTurn);
   const pendingApprovals = useSessionStore((s) => s.view.pendingApprovals);
@@ -129,6 +133,7 @@ export const ActiveTurnTail = React.memo(function ActiveTurnTail({
         isHydrated={false}
         chatStageStyle={chatStageStyle}
         livePhase={liveSnapshot.phase}
+        leadingChainTone={leadingChainTone}
         animatedStepIds={animatedStepIds}
         blockedQuestionToolIds={blockedQuestionToolIds}
         capabilities={capabilities}

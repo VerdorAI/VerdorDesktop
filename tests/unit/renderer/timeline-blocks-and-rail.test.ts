@@ -3,9 +3,11 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import * as React from 'react';
 import { BlurSwapText } from '@/components/ui/blur-swap-text';
 import type { TimelineTurn, ToolCallTimelineItem } from '@/entities/timeline';
+import { FlowTimelineBlockView } from '@/features/chat-timeline/FlowTimelineBlockView';
 import {
   FLAT_TOOL_GROUP_STEP_THRESHOLD,
   flattenTurnToBlocks,
+  resolveTurnTrailingRailTone,
 } from '@/features/chat-timeline/timelineBlocks';
 
 function makeTool(
@@ -328,5 +330,87 @@ describe('design/0052：扁平块拍平与语义轨道纯函数契约', () => {
     expect(expandedSteps.map((s) => s.key)).toEqual(collapsedSteps.map((s) => s.key));
     // 展开态下，toggle 向下方首条保留步骤（step-3）交接时使用末条隐藏步骤（step-2，bamboo）的尾桥色
     expect(expandedSteps[0]?.rail.prevTone).toBe('bamboo');
+  });
+
+  it('⑨ 已确认问答纳入语义左轨链（蓝色 lapis-ring + lapis 竖线），且与上一轮思考/工具无缝跨轮接力', () => {
+    const turn1: TimelineTurn = {
+      turnId: 'turn-ask-1',
+      status: 'completed',
+      startedUnixMs: 1000,
+      items: [
+        {
+          id: 'think-1',
+          kind: 'thinking',
+          turnId: 'turn-ask-1',
+          text: '整理问题',
+          timestampUnixMs: 1001,
+        },
+      ],
+    };
+    const turn2: TimelineTurn = {
+      turnId: 'turn-ask-2',
+      status: 'completed',
+      startedUnixMs: 2000,
+      items: [
+        {
+          id: 'user-reply-1',
+          kind: 'user',
+          turnId: 'turn-ask-2',
+          text: '以下是我的选择：\n1. 认证方式：OAuth 2.0\n2. 范围：全仓',
+          timestampUnixMs: 2001,
+        },
+        makeTool('after-ask', { turnId: 'turn-ask-2' }),
+      ],
+    };
+
+    const blocks1 = flattenTurnToBlocks(turn1, {
+      mode: 'all',
+      recentCount: 5,
+      hasSubsequentAskReply: true,
+      trailingChainTone: 'lapis',
+    });
+    expect(blocks1).toHaveLength(1);
+    const thinkBlock = blocks1[0]!;
+    expect(thinkBlock.kind).toBe('activity_step');
+    if (thinkBlock.kind === 'activity_step') {
+      expect(thinkBlock.rail.chained).toBe(true);
+      expect(thinkBlock.rail.fromTone).toBe('bamboo');
+      expect(thinkBlock.rail.toTone).toBe('lapis');
+    }
+
+    const trailingTone = resolveTurnTrailingRailTone(blocks1);
+    expect(trailingTone).toBe('bamboo');
+
+    const blocks2 = flattenTurnToBlocks(turn2, {
+      mode: 'all',
+      recentCount: 5,
+      leadingChainTone: trailingTone,
+    });
+    const askBlock = blocks2[0]!;
+    const toolBlock = blocks2[1]!;
+    expect(askBlock.kind).toBe('ask_reply');
+    if (askBlock.kind === 'ask_reply') {
+      expect(askBlock.rail.chained).toBe(true);
+      expect(askBlock.rail.dotKind).toBe('lapis-ring');
+      expect(askBlock.rail.fromTone).toBe('lapis');
+      expect(askBlock.rail.prevTone).toBe('bamboo');
+      expect(askBlock.rail.toTone).toBe('bamboo');
+    }
+    expect(toolBlock.kind).toBe('activity_step');
+    if (toolBlock.kind === 'activity_step') {
+      expect(toolBlock.rail.prevTone).toBe('lapis');
+    }
+
+    const renderedHtml = renderToStaticMarkup(
+      React.createElement(FlowTimelineBlockView, {
+        block: askBlock,
+        chatStageStyle: 'quiet-tactile',
+      }),
+    );
+    expect(renderedHtml).toContain('data-slot="ask-reply-rail"');
+    expect(renderedHtml).toContain('data-kind="lapis-ring"');
+    expect(renderedHtml).toContain('data-slot="ask-question-reply-card"');
+    expect(renderedHtml).not.toContain('text-lapis');
+    expect(renderedHtml).not.toContain('bg-lapis-soft');
   });
 });

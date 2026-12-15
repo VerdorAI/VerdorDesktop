@@ -29,6 +29,7 @@ import {
   parseAskUserQuestionInput,
   parseAskUserQuestionReplyMessage,
   stripRedundantAskQuestionFallbackText,
+  type ParsedAskQuestionReply,
 } from '@/features/approval/index';
 import {
   partitionActivityTimelineNodes,
@@ -80,6 +81,15 @@ export type TimelineRenderBlock =
       readonly turn: TimelineTurn;
       readonly item: MessageTimelineItem;
       readonly isTurnHead: boolean;
+    }
+  | {
+      readonly kind: 'ask_reply';
+      readonly key: string;
+      readonly turnId: string;
+      readonly turn: TimelineTurn;
+      readonly item: MessageTimelineItem;
+      readonly reply: ParsedAskQuestionReply;
+      readonly rail: SemanticRailMeta;
     }
   | {
       readonly kind: 'steer_or_followup';
@@ -207,6 +217,10 @@ export interface FlattenTurnOptions {
   readonly isLatestTurn?: boolean;
   /** 下一轮是否直接以交互式问答回执开场（`BUG 0092`）。 */
   readonly hasSubsequentAskReply?: boolean;
+  /** 上一轮末尾链内节点向下接力给本轮首节点（如跨轮 `ask_reply`）的语义轨色。 */
+  readonly leadingChainTone?: SemanticRailTone | null;
+  /** 本轮末尾链内节点向下接力给下一轮首节点（如 `hasSubsequentAskReply` 时的 `'lapis'`）的语义轨色。 */
+  readonly trailingChainTone?: SemanticRailTone | null;
   /** 当前等待用户在输入舱 `DockedRim` 审批的 `toolCallId` 集合（用于呈现 `amber-spin`）。 */
   readonly pendingApprovalToolIds?: ReadonlySet<string>;
   /** 本轮前置的跨渠道接续标记（可选）。 */
@@ -337,6 +351,7 @@ function isChainableBlock(
   block: TimelineRenderBlock,
 ): block is Extract<
   TimelineRenderBlock,
+  | { kind: 'ask_reply' }
   | { kind: 'interim_prose' }
   | { kind: 'activity_segment_toggle' }
   | { kind: 'tool_group_inline' }
@@ -348,6 +363,7 @@ function isChainableBlock(
     return block.rail !== undefined;
   }
   return (
+    block.kind === 'ask_reply' ||
     block.kind === 'interim_prose' ||
     block.kind === 'activity_segment_toggle' ||
     block.kind === 'tool_group_inline' ||
@@ -531,16 +547,40 @@ export function attachSemanticRailMeta(
   options?: {
     readonly forceChainedForLiveTail?: boolean;
     readonly liveTailTone?: SemanticRailTone | null;
+    readonly leadingChainTone?: SemanticRailTone | null;
+    readonly trailingChainTone?: SemanticRailTone | null;
   },
 ): readonly TimelineRenderBlock[] {
   const chainIndices: number[] = [];
+  let firstContentIdx = -1;
+  let lastContentIdx = -1;
   for (let i = 0; i < blocks.length; i += 1) {
-    if (isChainableBlock(blocks[i]!)) {
+    const block = blocks[i]!;
+    if (block.kind !== 'continuation_marker' && block.kind !== 'turn_footer_actions') {
+      if (firstContentIdx === -1) firstContentIdx = i;
+      lastContentIdx = i;
+    }
+    if (isChainableBlock(block)) {
       chainIndices.push(i);
     }
   }
 
-  // 仅当可见链内行总数 > 1（>= 2 个链内块，或单个已展开的多步过程组）时才展示左侧语义轨道与圆点；
+  if (chainIndices.length === 0) {
+    return blocks;
+  }
+
+  // 仅当链首/链尾恰好是本轮首个/末个内容块时才承接跨轮接力色，严防竖线跨越普通用户气泡或结项正文
+  const effectiveLeadingTone =
+    options?.leadingChainTone && chainIndices[0] === firstContentIdx
+      ? options.leadingChainTone
+      : null;
+  const effectiveTrailingTone =
+    options?.liveTailTone ??
+    (options?.trailingChainTone && chainIndices[chainIndices.length - 1] === lastContentIdx
+      ? options.trailingChainTone
+      : null);
+
+  // 仅当可见链内行总数 > 1（>= 2 个链内块，或单个已展开的多步过程组，或存在跨轮/尾徽章接力）时才展示左侧语义轨道与圆点；
   // 折叠后仅剩单行且无其他链内节点时回归孤立态（chained: false，贴左 x=0 无点无线）。
   const hasExpandedMultiStepGroup = chainIndices.some((idx) =>
     isExpandedMultiStepGroupBlock(blocks[idx]!),
@@ -548,11 +588,8 @@ export function attachSemanticRailMeta(
   const shouldChain =
     chainIndices.length >= 2 ||
     hasExpandedMultiStepGroup ||
-    (chainIndices.length === 1 && Boolean(options?.forceChainedForLiveTail));
-
-  if (chainIndices.length === 0) {
-    return blocks;
-  }
+    (chainIndices.length === 1 &&
+      Boolean(options?.forceChainedForLiveTail || effectiveLeadingTone || effectiveTrailingTone));
 
   const next = blocks.slice();
   for (let pos = 0; pos < chainIndices.length; pos += 1) {
@@ -576,12 +613,12 @@ export function attachSemanticRailMeta(
     const prevBlock = pos > 0 ? next[chainIndices[pos - 1]!]! : null;
     const nextBlock = pos + 1 < chainIndices.length ? next[chainIndices[pos + 1]!]! : null;
 
-    const prevTone = prevBlock ? resolveBlockOutgoingTone(prevBlock) : null;
+    const prevTone = prevBlock ? resolveBlockOutgoingTone(prevBlock) : effectiveLeadingTone;
     const toTone = nextBlock
       ? isChainableBlock(nextBlock)
         ? nextBlock.rail.fromTone
         : null
-      : (options?.liveTailTone ?? null);
+      : effectiveTrailingTone;
 
     next[idx] = {
       ...current,
@@ -595,6 +632,23 @@ export function attachSemanticRailMeta(
   }
 
   return next;
+}
+
+/**
+ * 若某轮最后一个可见内容块处于语义左轨链中，返回其向下交接色（供跨轮 `ask_reply` 接力）。
+ */
+export function resolveTurnTrailingRailTone(
+  blocks: readonly TimelineRenderBlock[],
+): SemanticRailTone | null {
+  for (let i = blocks.length - 1; i >= 0; i -= 1) {
+    const block = blocks[i]!;
+    if (block.kind === 'turn_footer_actions') continue;
+    if (isChainableBlock(block) && block.rail.chained) {
+      return resolveBlockOutgoingTone(block);
+    }
+    return null;
+  }
+  return null;
 }
 
 // ==============================
@@ -618,6 +672,8 @@ function buildFlattenCacheKey(options: FlattenTurnOptions): string {
     options.isActiveTurn ? '1' : '0',
     options.isLatestTurn ? '1' : '0',
     options.hasSubsequentAskReply ? '1' : '0',
+    options.leadingChainTone ?? '',
+    options.trailingChainTone ?? '',
     options.forceChainedForLiveTail ? '1' : '0',
     options.liveTailTone ?? '',
     options.continuationMarker?.operationId ?? '',
@@ -743,6 +799,21 @@ export function flattenTurnToBlocks(
     const seg = segments[segIdx]!;
 
     if (seg.kind === 'user') {
+      const askReply = !seg.item.attachments?.length
+        ? parseAskUserQuestionReplyMessage(stripContextDeltaForAskCheck(seg.item.text))
+        : null;
+      if (askReply) {
+        rawBlocks.push({
+          kind: 'ask_reply',
+          key: `ask-reply:${turn.turnId}:${seg.item.id}`,
+          turnId: turn.turnId,
+          turn,
+          item: seg.item,
+          reply: askReply,
+          rail: defaultRailMeta('lapis-ring', 'lapis', 11, 'text'),
+        });
+        continue;
+      }
       const isTurnHead = !seenUserHead;
       seenUserHead = true;
       rawBlocks.push({
@@ -757,6 +828,19 @@ export function flattenTurnToBlocks(
     }
 
     if (seg.kind === 'steer' || seg.kind === 'follow_up') {
+      const askReply = parseAskUserQuestionReplyMessage(seg.item.text);
+      if (askReply) {
+        rawBlocks.push({
+          kind: 'ask_reply',
+          key: `ask-reply:${turn.turnId}:${seg.item.id}`,
+          turnId: turn.turnId,
+          turn,
+          item: seg.item,
+          reply: askReply,
+          rail: defaultRailMeta('lapis-ring', 'lapis', 11, 'text'),
+        });
+        continue;
+      }
       rawBlocks.push({
         kind: 'steer_or_followup',
         key: `${seg.kind}:${turn.turnId}:${seg.item.id}`,
@@ -1071,6 +1155,8 @@ export function flattenTurnToBlocks(
   const attached = attachSemanticRailMeta(rawBlocks, {
     forceChainedForLiveTail: options.forceChainedForLiveTail,
     liveTailTone: options.liveTailTone,
+    leadingChainTone: options.leadingChainTone,
+    trailingChainTone: options.trailingChainTone,
   });
 
   if (!perTurn) {
@@ -1094,6 +1180,8 @@ export function estimateTimelineBlockHeight(block: TimelineRenderBlock): number 
       return 48;
     case 'user_message':
       return 74;
+    case 'ask_reply':
+      return 76;
     case 'steer_or_followup':
       return 64;
     case 'interim_prose':

@@ -39,10 +39,12 @@ import {
   VIRTUALIZATION_ITEM_THRESHOLD,
   type TurnDisplay,
 } from './timelineDisplay';
+import type { SemanticRailTone } from '@/components/ui/semantic-timeline-rail';
 import {
   estimateTimelineBlockHeight,
   flattenTurnToBlocks,
   FLOW_VIRTUAL_THRESHOLD,
+  resolveTurnTrailingRailTone,
   type TimelineRenderBlock,
 } from './timelineBlocks';
 import { FlowTimelineBlockView } from './FlowTimelineBlockView';
@@ -773,13 +775,19 @@ export const ChatTimeline = React.memo(function ChatTimeline({
   }, [expandAnchor]);
 
   // 将所有已提交历史轮次通过 WeakMap 记忆化的纯函数拍平为唯一单层有序渲染块序列（design/0052 §2.4B）
-  const { committedBlocks, firstBlockKeyByTurnId } = React.useMemo(() => {
+  const { committedBlocks, firstBlockKeyByTurnId, activeTurnLeadingChainTone } = React.useMemo(() => {
     void displayRevision;
     const flat: TimelineRenderBlock[] = [];
     const firstKeyMap = new Map<string, string>();
+    let pendingLeadingTone: SemanticRailTone | null = null;
     for (const turn of committedTurns) {
       const isLatestTurn = !hasActiveTurn && turn.turnId === lastCommittedTurnId;
       const entry = timelineCache.get(turn.turnId);
+      const followedByAsk = turnIdsFollowedByAskReply.has(turn.turnId);
+      const leadingChainTone =
+        chatStageStyle === 'quiet-tactile' && turnStartsWithAskQuestionReply(turn)
+          ? pendingLeadingTone
+          : null;
       const turnBlocks = flattenTurnToBlocks(turn, {
         mode: timelineDisplayMode,
         recentCount: timelineRecentCount,
@@ -787,10 +795,14 @@ export const ChatTimeline = React.memo(function ChatTimeline({
         collapsedGroups: entry?.collapsedGroups,
         isActiveTurn: false,
         isLatestTurn,
-        hasSubsequentAskReply: turnIdsFollowedByAskReply.has(turn.turnId),
+        hasSubsequentAskReply: followedByAsk,
+        leadingChainTone,
+        trailingChainTone:
+          chatStageStyle === 'quiet-tactile' && followedByAsk ? 'lapis' : null,
         pendingApprovalToolIds: isLatestTurn ? blockedQuestionToolIds : undefined,
         continuationMarker: markerByFirstTurnId.get(turn.turnId) ?? null,
       });
+      pendingLeadingTone = followedByAsk ? resolveTurnTrailingRailTone(turnBlocks) : null;
       const firstContentBlock = turnBlocks.find((b) => b.kind !== 'continuation_marker');
       if (firstContentBlock && !firstKeyMap.has(turn.turnId)) {
         firstKeyMap.set(turn.turnId, firstContentBlock.key);
@@ -799,9 +811,18 @@ export const ChatTimeline = React.memo(function ChatTimeline({
         flat.push(block);
       }
     }
-    return { committedBlocks: flat, firstBlockKeyByTurnId: firstKeyMap };
+    return {
+      committedBlocks: flat,
+      firstBlockKeyByTurnId: firstKeyMap,
+      activeTurnLeadingChainTone:
+        chatStageStyle === 'quiet-tactile' && activeTurnStartsWithAskReply
+          ? pendingLeadingTone
+          : null,
+    };
   }, [
+    activeTurnStartsWithAskReply,
     blockedQuestionToolIds,
+    chatStageStyle,
     committedTurns,
     displayRevision,
     hasActiveTurn,
@@ -1009,6 +1030,7 @@ export const ChatTimeline = React.memo(function ChatTimeline({
       ) : null}
       <ActiveTurnTail
         animatedStepIds={animatedStepIdsRef.current}
+        leadingChainTone={activeTurnLeadingChainTone}
         onTailUpdate={handleTailUpdate}
         onOpenDiff={onOpenDiff}
         onOpenCheckpoints={onOpenCheckpoints}
