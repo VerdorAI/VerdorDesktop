@@ -5,6 +5,18 @@ vi.mock('electron', () => ({
   session: { fromPartition: vi.fn() },
   shell: { openExternal: vi.fn() },
   WebContentsView: class {},
+  nativeImage: {
+    createFromBuffer: (buf: Buffer) => {
+      const wrap = (w: number, h: number) => ({
+        isEmpty: () => buf.byteLength === 0,
+        getSize: () => ({ width: w, height: h }),
+        resize: ({ width, height }: { width: number; height: number }) => wrap(width, height),
+        toJPEG: () => Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00]),
+        toPNG: () => Buffer.alloc(64),
+      });
+      return wrap(1600, 1200);
+    },
+  },
 }));
 vi.mock('electron-context-menu', () => ({
   default: vi.fn(() => vi.fn()),
@@ -360,7 +372,7 @@ describe('BrowserAutomationController', () => {
     const clickStart = Date.now();
     expect((await run('v-click', 'click', { ref: 'e1@1' })).ok).toBe(true);
     expect(Date.now() - clickStart).toBeGreaterThanOrEqual(70);
-    expect(events.slice(0, 2)).toEqual(['move:20,20', 'ripple:20,20']);
+    expect(events.slice(0, 3)).toEqual(['wave', 'move:20,20', 'ripple:20,20']);
 
     wc.debugger.sendCommand.mockClear();
     expect((await run('v-fill', 'fill', { ref: 'e1@1', value: 'Hi!', clear_first: true })).ok).toBe(true);
@@ -369,7 +381,26 @@ describe('BrowserAutomationController', () => {
       .map(([, params]) => (params as { text?: string })?.text);
     expect(insertedChunks).toEqual(['H', 'i', '!']);
 
-    expect((await run('v-shot', 'screenshot')).ok).toBe(true);
+    const shotRes = await run('v-shot', 'screenshot', { max_dimension: 800 });
+    expect(shotRes.ok).toBe(true);
+    const shotMeta = JSON.parse(shotRes.resultJson!);
+    expect(shotMeta).toMatchObject({
+      mime_type: 'image/jpeg',
+      image_width: 800,
+      image_height: 600,
+      viewport_width: 800,
+      viewport_height: 600,
+      coord_scale_x: 1,
+      coord_scale_y: 1,
+    });
     expect(events).toContain('wave');
+
+    // 验证比例指向点击（ratio_x/ratio_y 与压缩截图 image_x/image_y 坐标回映）。
+    const ratioClick = await run('v-ratio-click', 'click', { ratio_x: 0.5, ratio_y: 0.25 });
+    expect(ratioClick.ok).toBe(true);
+    expect(JSON.parse(ratioClick.resultJson!)).toMatchObject({ clicked: 'proportional_point', x: 400, y: 150 });
+    const imgClick = await run('v-img-click', 'click', { image_x: 200, image_y: 300 });
+    expect(imgClick.ok).toBe(true);
+    expect(JSON.parse(imgClick.resultJson!)).toMatchObject({ clicked: 'proportional_point', x: 200, y: 300 });
   });
 });

@@ -592,7 +592,7 @@ const OVERLAY_SHELL_HTML = `<!doctype html>
     pointer-events: none;
   }
 
-  /* 截图液态海浪扫屏层 */
+  /* 截图斜向炫彩液态海浪扫屏层（Canvas 120fps 实时波峰演算，零 SVG url(#) 依赖） */
   #scan-stage {
     position: fixed;
     inset: 0;
@@ -601,25 +601,13 @@ const OVERLAY_SHELL_HTML = `<!doctype html>
     pointer-events: none;
     z-index: 6;
   }
-  #scan-wave-wrap {
-    position: absolute;
-    left: -12%;
-    width: 124%;
-    height: 240px;
-    top: 0;
-    opacity: 0;
-    transform: translate3d(0, -260px, 0);
-    will-change: transform, opacity;
-  }
-  .wave-svg {
-    position: absolute;
+  #scan-wave-canvas {
+    position: fixed;
     inset: 0;
     width: 100%;
     height: 100%;
-    overflow: visible;
-  }
-  #wave-back {
-    opacity: 0.72;
+    pointer-events: none;
+    display: block;
   }
 
   /* 虚拟 AI 指针与水波涟漪层 */
@@ -706,38 +694,7 @@ const OVERLAY_SHELL_HTML = `<!doctype html>
   <div id="spec-bottom"></div>
 
   <div id="scan-stage">
-    <div id="scan-wave-wrap">
-      <svg id="wave-back" class="wave-svg" viewBox="0 0 1200 240" preserveAspectRatio="none">
-        <defs>
-          <linearGradient id="waveGradBack" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stop-color="rgba(52,196,142,0)" />
-            <stop offset="52%" id="wb-tail" stop-color="rgba(28,146,104,0.10)" />
-            <stop offset="86%" id="wb-body" stop-color="rgba(52,196,142,0.28)" />
-            <stop offset="100%" id="wb-peak" stop-color="rgba(196,255,232,0.72)" />
-          </linearGradient>
-        </defs>
-        <path d="M0,0 L1200,0 L1200,192 C1040,162 920,224 760,196 C600,168 460,226 300,194 C160,166 80,214 0,190 Z" fill="url(#waveGradBack)" />
-      </svg>
-      <svg id="wave-front" class="wave-svg" viewBox="0 0 1200 240" preserveAspectRatio="none">
-        <defs>
-          <linearGradient id="waveGradFront" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stop-color="rgba(52,196,142,0)" />
-            <stop offset="38%" id="wf-tail" stop-color="rgba(28,146,104,0.08)" />
-            <stop offset="82%" id="wf-body" stop-color="rgba(52,196,142,0.34)" />
-            <stop offset="100%" id="wf-peak" stop-color="rgba(204,255,234,0.92)" />
-          </linearGradient>
-          <filter id="crestGlow" x="-5%" y="-30%" width="110%" height="180%">
-            <feGaussianBlur stdDeviation="3.2" result="blur" />
-            <feMerge>
-              <feMergeNode in="blur" />
-              <feMergeNode in="SourceGraphic" />
-            </feMerge>
-          </filter>
-        </defs>
-        <path d="M0,0 L1200,0 L1200,198 C1050,228 910,166 740,200 C570,234 430,168 260,202 C140,226 60,182 0,198 Z" fill="url(#waveGradFront)" />
-        <path id="wf-crest-line" d="M0,198 C60,182 140,226 260,202 C430,168 570,234 740,200 C910,166 1050,228 1200,198" fill="none" stroke="rgba(210,255,236,0.95)" stroke-width="2.6" filter="url(#crestGlow)" />
-      </svg>
-    </div>
+    <canvas id="scan-wave-canvas"></canvas>
   </div>
 
   <div id="cursor-stage">
@@ -745,17 +702,11 @@ const OVERLAY_SHELL_HTML = `<!doctype html>
       <div id="ai-cursor-sway">
         <div id="ai-cursor-inner">
           <svg width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-            <defs>
-              <linearGradient id="cursorGlassGrad" x1="3" y1="3" x2="19" y2="20" gradientUnits="userSpaceOnUse">
-                <stop offset="0%" id="cursor-grad-top" stop-color="#2eb886" stop-opacity="0.76" />
-                <stop offset="100%" id="cursor-grad-bot" stop-color="#19875e" stop-opacity="0.56" />
-              </linearGradient>
-            </defs>
             <path
               id="cursor-shape"
               d="M4.2 5.4 C3.7 3.7 5.4 2.4 7.0 3.2 L19.4 9.5 C21.1 10.4 20.9 12.9 19.0 13.5 L14.4 14.9 C13.8 15.1 13.3 15.5 13.0 16.1 L10.9 19.9 C9.9 21.6 7.4 21.2 6.9 19.3 L4.2 5.4 Z"
-              fill="url(#cursorGlassGrad)"
-              stroke="rgba(255,255,255,0.86)"
+              fill="rgba(36, 166, 118, 0.72)"
+              stroke="rgba(255,255,255,0.88)"
               stroke-width="1.35"
               stroke-linecap="round"
               stroke-linejoin="round"
@@ -769,27 +720,17 @@ const OVERLAY_SHELL_HTML = `<!doctype html>
   <script>
     let currentBreathAnim = null;
     let cursorRafId = null;
+    let waveRafId = null;
     let currentPalette = null;
     let cursorX = -100;
     let cursorY = -100;
 
-    function applyPaletteToWave(p) {
-      const setStop = (id, color) => {
-        const el = document.getElementById(id);
-        if (el) el.setAttribute('stop-color', color);
-      };
-      setStop('wb-tail', p.waveTail);
-      setStop('wb-body', p.waveBody);
-      setStop('wb-peak', p.wavePeak);
-      setStop('wf-tail', p.waveTail);
-      setStop('wf-body', p.waveBody);
-      setStop('wf-peak', p.wavePeak);
-      const crest = document.getElementById('wf-crest-line');
-      if (crest) crest.setAttribute('stroke', p.wavePeak);
-      const gradTop = document.getElementById('cursor-grad-top');
-      const gradBot = document.getElementById('cursor-grad-bot');
-      if (gradTop) gradTop.setAttribute('stop-color', p.cursorFill);
-      if (gradBot) gradBot.setAttribute('stop-color', p.cursorFill);
+    function applyPaletteToCursor(p) {
+      const shape = document.getElementById('cursor-shape');
+      if (shape) {
+        shape.setAttribute('fill', p.cursorFill);
+        shape.setAttribute('fill-opacity', '0.72');
+      }
     }
 
     window.__verdorSetDof = (p) => {
@@ -802,7 +743,7 @@ const OVERLAY_SHELL_HTML = `<!doctype html>
       const specBottom = document.getElementById('spec-bottom');
       if (!recess || !glow || !rim || !specTop || !specBottom) return;
 
-      applyPaletteToWave(p);
+      applyPaletteToCursor(p);
 
       recess.style.background =
         'radial-gradient(ellipse 84% 82% at 50% 50%, transparent 62%, ' +
@@ -1005,59 +946,183 @@ const OVERLAY_SHELL_HTML = `<!doctype html>
     };
 
     window.__verdorScanWave = () => {
-      const wrap = document.getElementById('scan-wave-wrap');
-      const front = document.getElementById('wave-front');
-      const back = document.getElementById('wave-back');
+      const canvas = document.getElementById('scan-wave-canvas');
       const surge = document.getElementById('border-surge');
-      if (!wrap) return;
+      if (!canvas) return;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
 
-      const h = Math.max(240, window.innerHeight || 600);
-      wrap.getAnimations().forEach((a) => a.cancel());
-      wrap.animate(
-        [
-          { transform: 'translate3d(0, -240px, 0)', opacity: 0 },
-          { transform: 'translate3d(0, ' + Math.round(h * 0.14) + 'px, 0)', opacity: 1, offset: 0.16 },
-          { transform: 'translate3d(0, ' + Math.round(h * 0.78) + 'px, 0)', opacity: 0.95, offset: 0.76 },
-          { transform: 'translate3d(0, ' + Math.round(h + 240) + 'px, 0)', opacity: 0 },
-        ],
-        { duration: 920, easing: 'cubic-bezier(0.22, 0.61, 0.36, 1)', fill: 'forwards' },
-      );
+      if (waveRafId !== null) {
+        cancelAnimationFrame(waveRafId);
+        waveRafId = null;
+      }
 
-      // 前后两层波浪在纵向下流的同时反向横移，营造真实液态海浪翻涌感。
-      if (front) {
-        front.getAnimations().forEach((a) => a.cancel());
-        front.animate(
-          [
-            { transform: 'translate3d(-3%, 0, 0) scaleY(0.94)' },
-            { transform: 'translate3d(3%, 0, 0) scaleY(1.08)', offset: 0.5 },
-            { transform: 'translate3d(-2%, 0, 0) scaleY(0.96)' },
-          ],
-          { duration: 920, easing: 'ease-in-out' },
-        );
-      }
-      if (back) {
-        back.getAnimations().forEach((a) => a.cancel());
-        back.animate(
-          [
-            { transform: 'translate3d(4%, -10px, 0) scaleY(1.06)' },
-            { transform: 'translate3d(-4%, 6px, 0) scaleY(0.92)', offset: 0.52 },
-            { transform: 'translate3d(3%, -4px, 0) scaleY(1.02)' },
-          ],
-          { duration: 920, easing: 'ease-in-out' },
-        );
-      }
+      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      const w = Math.max(120, window.innerWidth || 800);
+      const h = Math.max(120, window.innerHeight || 600);
+      canvas.width = Math.round(w * dpr);
+      canvas.height = Math.round(h * dpr);
+
       if (surge) {
+        surge.style.boxShadow = [
+          'inset 0 0 0 2.5px rgba(154, 246, 255, 0.92)',
+          'inset 0 0 26px 5px rgba(72, 212, 186, 0.54)',
+          'inset 0 0 56px 10px rgba(128, 146, 255, 0.34)',
+        ].join(',');
         surge.getAnimations().forEach((a) => a.cancel());
         surge.animate(
           [
             { opacity: 0 },
-            { opacity: 0.95, offset: 0.24 },
-            { opacity: 0.78, offset: 0.68 },
+            { opacity: 1, offset: 0.22 },
+            { opacity: 0.85, offset: 0.68 },
             { opacity: 0 },
           ],
-          { duration: 920, easing: 'cubic-bezier(0.22, 1, 0.36, 1)', fill: 'forwards' },
+          { duration: 1120, easing: 'cubic-bezier(0.22, 1, 0.36, 1)', fill: 'forwards' },
         );
       }
+
+      // 斜向炫彩液态海浪参数：沿 -32° 对角线从左上向右下流畅扫过整个视口。
+      const durationMs = 1280;
+      const angle = (-32 * Math.PI) / 180;
+      const diag = Math.hypot(w, h);
+      const spanX = diag * 0.82;
+      const waveDepth = Math.max(240, diag * 0.32);
+      const startY = -diag * 0.55;
+      const endY = diag * 0.58 + waveDepth;
+      const t0 = performance.now();
+
+      // 复用离屏缓冲以 destination-in 柔和羽化尾缘，彻底消除任何硬直边切线。
+      const buf = document.createElement('canvas');
+      buf.width = canvas.width;
+      buf.height = canvas.height;
+      const bctx = buf.getContext('2d');
+      if (!bctx) return;
+
+      const drawWaveRibbon = (frontY, phase, amp1, amp2, alpha, isFront) => {
+        const steps = 96;
+        const pts = [];
+        for (let i = 0; i <= steps; i++) {
+          const u = -spanX + (2 * spanX * i) / steps;
+          const ripple =
+            Math.sin(u * 0.0105 + phase) * amp1 +
+            Math.sin(u * 0.0225 - phase * 1.45) * amp2 +
+            Math.cos(u * 0.0055 + phase * 0.65) * (amp2 * 0.7);
+          pts.push([u, frontY + ripple]);
+        }
+
+        bctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        bctx.clearRect(0, 0, w, h);
+        bctx.save();
+        bctx.translate(w * 0.5, h * 0.5);
+        bctx.rotate(angle);
+
+        // 1. 构建丝滑液态波浪封闭路径并填入横向极光炫彩渐变
+        bctx.beginPath();
+        bctx.moveTo(pts[0][0], frontY - waveDepth);
+        for (let i = 0; i < pts.length; i++) {
+          bctx.lineTo(pts[i][0], pts[i][1]);
+        }
+        bctx.lineTo(pts[pts.length - 1][0], frontY - waveDepth);
+        bctx.closePath();
+
+        const prismGrad = bctx.createLinearGradient(-spanX * 0.62, frontY - waveDepth * 0.3, spanX * 0.62, frontY);
+        if (isFront) {
+          prismGrad.addColorStop(0.0, 'rgba(38, 232, 168, 0.84)');
+          prismGrad.addColorStop(0.24, 'rgba(42, 224, 255, 0.88)');
+          prismGrad.addColorStop(0.48, 'rgba(98, 146, 255, 0.84)');
+          prismGrad.addColorStop(0.72, 'rgba(182, 122, 255, 0.80)');
+          prismGrad.addColorStop(0.88, 'rgba(248, 146, 224, 0.76)');
+          prismGrad.addColorStop(1.0, 'rgba(52, 236, 176, 0.84)');
+        } else {
+          prismGrad.addColorStop(0.0, 'rgba(56, 212, 248, 0.58)');
+          prismGrad.addColorStop(0.38, 'rgba(134, 128, 255, 0.56)');
+          prismGrad.addColorStop(0.72, 'rgba(48, 224, 186, 0.58)');
+          prismGrad.addColorStop(1.0, 'rgba(188, 134, 255, 0.54)');
+        }
+        bctx.fillStyle = prismGrad;
+        bctx.fill();
+
+        // 2. 用 destination-in 纵向羽化遮罩让浪尾 100% 丝滑消融于透明，浪峰自然凝亮
+        bctx.globalCompositeOperation = 'destination-in';
+        const fadeGrad = bctx.createLinearGradient(0, frontY - waveDepth, 0, frontY + amp1 + amp2 + 12);
+        fadeGrad.addColorStop(0.0, 'rgba(0, 0, 0, 0)');
+        fadeGrad.addColorStop(0.28, 'rgba(0, 0, 0, 0.08)');
+        fadeGrad.addColorStop(0.62, 'rgba(0, 0, 0, 0.34)');
+        fadeGrad.addColorStop(0.86, 'rgba(0, 0, 0, 0.66)');
+        fadeGrad.addColorStop(1.0, 'rgba(0, 0, 0, 0.82)');
+        bctx.fillStyle = fadeGrad;
+        bctx.fillRect(-spanX - 20, frontY - waveDepth - 10, spanX * 2 + 40, waveDepth + amp1 + amp2 + 40);
+        bctx.restore();
+
+        // 合成到主画布
+        ctx.save();
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.globalAlpha = alpha * (isFront ? 0.84 : 0.56);
+        ctx.drawImage(buf, 0, 0);
+        ctx.restore();
+
+        // 3. 前锋炫彩波峰高光丝线（带柔和珠光外发光）
+        if (isFront) {
+          ctx.save();
+          ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+          ctx.translate(w * 0.5, h * 0.5);
+          ctx.rotate(angle);
+          ctx.beginPath();
+          for (let i = 0; i < pts.length; i++) {
+            if (i === 0) ctx.moveTo(pts[i][0], pts[i][1]);
+            else ctx.lineTo(pts[i][0], pts[i][1]);
+          }
+          const crestGrad = ctx.createLinearGradient(-spanX * 0.58, frontY, spanX * 0.58, frontY);
+          crestGrad.addColorStop(0.0, 'rgba(148, 255, 220, 0.96)');
+          crestGrad.addColorStop(0.28, 'rgba(154, 246, 255, 0.98)');
+          crestGrad.addColorStop(0.55, 'rgba(198, 196, 255, 0.96)');
+          crestGrad.addColorStop(0.80, 'rgba(255, 194, 242, 0.95)');
+          crestGrad.addColorStop(1.0, 'rgba(164, 255, 226, 0.96)');
+          ctx.globalAlpha = alpha;
+          ctx.strokeStyle = crestGrad;
+          ctx.lineWidth = 2.8;
+          ctx.lineCap = 'round';
+          ctx.lineJoin = 'round';
+          ctx.shadowColor = 'rgba(126, 242, 255, 0.92)';
+          ctx.shadowBlur = 14;
+          ctx.stroke();
+          ctx.restore();
+        }
+      };
+
+      const render = (now) => {
+        const raw = Math.min(1, (now - t0) / durationMs);
+        const quad = raw < 0.5
+          ? 2 * raw * raw
+          : 1 - Math.pow(-2 * raw + 2, 2) / 2;
+        const eased = raw * 0.55 + quad * 0.45;
+        const env = raw < 0.12
+          ? raw / 0.12
+          : raw > 0.82
+            ? (1 - raw) / 0.18
+            : 1;
+
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.clearRect(0, 0, w, h);
+
+        const frontY = startY + (endY - startY) * eased;
+        const phase = raw * 7.8;
+
+        // 后层副浪（相位交错、反向翻涌）
+        drawWaveRibbon(frontY - 34, -phase * 0.85 + 1.5, 20, 10, env * 0.82, false);
+        // 主层斜向炫彩海浪 + 发光波峰
+        drawWaveRibbon(frontY, phase, 24, 11, env, true);
+
+        if (raw < 1) {
+          waveRafId = requestAnimationFrame(render);
+        } else {
+          ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+          ctx.clearRect(0, 0, w, h);
+          waveRafId = null;
+        }
+      };
+
+      waveRafId = requestAnimationFrame(render);
     };
   </script>
 </body>

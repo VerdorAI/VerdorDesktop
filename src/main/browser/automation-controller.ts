@@ -7,7 +7,7 @@
  * DevTools 互斥降级、CDP AXTree 快照、独立实时截图、脱敏诊断缓冲与可视化圈选标注。
  */
 
-import type { WebContents } from 'electron';
+import { nativeImage, type WebContents } from 'electron';
 import { randomUUID } from 'node:crypto';
 import type {
   BrowserControlState,
@@ -113,6 +113,17 @@ interface SanitizedNetworkEntry {
   durationMs?: number;
 }
 
+interface ScreenshotScaleMeta {
+  readonly imageWidth: number;
+  readonly imageHeight: number;
+  readonly viewportWidth: number;
+  readonly viewportHeight: number;
+  readonly originX: number;
+  readonly originY: number;
+  readonly coordScaleX: number;
+  readonly coordScaleY: number;
+}
+
 interface ControlledSurfaceState {
   readonly surfaceKey: BrowserSurfaceKey;
   readonly tabId: string;
@@ -132,6 +143,7 @@ interface ControlledSurfaceState {
   approvedHosts: Set<string>;
   syntheticMouseQueue: SyntheticMouseExpectation[];
   syntheticKeyQueue: SyntheticKeyExpectation[];
+  lastScreenshotMeta?: ScreenshotScaleMeta;
   consoleRing: SanitizedConsoleEntry[];
   networkRing: SanitizedNetworkEntry[];
   networkById: Map<string, SanitizedNetworkEntry>;
@@ -150,6 +162,8 @@ const MAX_DIAGNOSTIC_RING = 50;
 const MAX_CONTROLLED_TABS_PER_SESSION = 4;
 const SCREENSHOT_TIMEOUT_MS = 2_500;
 const MAX_SCREENSHOT_PNG_BYTES = 2 * 1024 * 1024;
+const SCREENSHOT_DEFAULT_MAX_LONG_EDGE = 1280;
+const SCREENSHOT_TARGET_COMPRESSED_BYTES = 450 * 1024;
 const MATERIALIZE_TIMEOUT_MS = 8_000;
 const DEFAULT_ALLOWED_DOMAINS = ['localhost', '127.0.0.1', '::1'];
 
@@ -606,6 +620,8 @@ export class BrowserAutomationController {
     if (action === 'snapshot') {
       const interactiveOnly = args.interactive_only !== false;
       const maxChars = clampInt(args.max_chars, 12_000, 1000, 24_000);
+      // 智能体读取页面结构快照时同样触发斜向炫彩海浪扫屏，让用户直观感知 AI 正在检视当前页面。
+      this.deps.surfaces.triggerScreenshotWave?.(entry.surfaceKey);
       const axRes = (await contents.debugger.sendCommand('Accessibility.getFullAXTree')) as {
         nodes?: CdpAXNode[];
       };
@@ -633,6 +649,8 @@ export class BrowserAutomationController {
     if (action === 'screenshot') {
       const fullPage = Boolean(args.full_page);
       const ref = typeof args.ref === 'string' ? args.ref.trim() : '';
+      const maxDimension = clampInt(args.max_dimension, SCREENSHOT_DEFAULT_MAX_LONG_EDGE, 320, 2048);
+      const quality = clampInt(args.quality, 78, 40, 95);
       let clip: { x: number; y: number; width: number; height: number; scale: number } | undefined;
       if (ref) {
         const target = this.resolveRef(entry, ref);
@@ -656,25 +674,66 @@ export class BrowserAutomationController {
       if (!rawBase64) {
         throw new BrowserActionError('SURFACE_NOT_RENDERABLE', '页面未返回有效 PNG 帧');
       }
-      const pngBytes = Buffer.from(rawBase64, 'base64');
-      if (pngBytes.byteLength > MAX_SCREENSHOT_PNG_BYTES) {
+      const rawPngBytes = Buffer.from(rawBase64, 'base64');
+      const logicalRegion = await this.resolveScreenshotLogicalRegion(
+        entry.surfaceKey,
+        contents,
+        clip,
+        fullPage,
+      );
+      const compressed = compressScreenshotProportionally(
+        rawPngBytes,
+        logicalRegion,
+        maxDimension,
+        quality,
+      );
+      if (compressed.bytes.byteLength > MAX_SCREENSHOT_PNG_BYTES) {
         throw new BrowserActionError('SCREENSHOT_TOO_LARGE', '截图体积超过 2 MiB 安全上限');
+      }
+      if (compressed.meta) {
+        entry.lastScreenshotMeta = compressed.meta;
       }
       return {
         resultJson: JSON.stringify({
           tab_id: entry.tabId,
           url: contents.getURL(),
           title: contents.getTitle(),
-          bytes: pngBytes.byteLength,
+          mime_type: compressed.mimeType,
+          bytes: compressed.bytes.byteLength,
+          original_bytes: rawPngBytes.byteLength,
+          compression_ratio: Number(
+            (compressed.bytes.byteLength / Math.max(1, rawPngBytes.byteLength)).toFixed(3),
+          ),
+          ...(compressed.meta
+            ? {
+                image_width: compressed.meta.imageWidth,
+                image_height: compressed.meta.imageHeight,
+                viewport_width: compressed.meta.viewportWidth,
+                viewport_height: compressed.meta.viewportHeight,
+                origin_x: compressed.meta.originX,
+                origin_y: compressed.meta.originY,
+                coord_scale_x: compressed.meta.coordScaleX,
+                coord_scale_y: compressed.meta.coordScaleY,
+                coordinate_mapping:
+                  'css_x = origin_x + image_x * coord_scale_x, css_y = origin_y + image_y * coord_scale_y (or pass ratio_x/ratio_y in [0,1] directly to click)',
+              }
+            : {}),
         }),
-        imagePng: new Uint8Array(pngBytes),
+        imagePng: new Uint8Array(compressed.bytes),
       };
     }
 
     if (action === 'click') {
-      const ref = String(args.ref ?? '').trim();
-      const target = this.resolveRef(entry, ref);
-      const center = await this.resolveElementCenter(contents, target.backendDOMNodeId);
+      const ref = typeof args.ref === 'string' ? args.ref.trim() : '';
+      let center: { x: number; y: number };
+      let targetLabel = ref;
+      if (ref) {
+        const target = this.resolveRef(entry, ref);
+        center = await this.resolveElementCenter(contents, target.backendDOMNodeId);
+      } else {
+        center = this.resolveProportionalClickTarget(entry, args);
+        targetLabel = 'proportional_point';
+      }
       const button = normalizeMouseButton(args.button);
       const clickCount = args.double_click ? 2 : 1;
       await this.dispatchSyntheticClick(
@@ -687,7 +746,11 @@ export class BrowserAutomationController {
         cmd.expectedControlEpoch,
       );
       return {
-        resultJson: JSON.stringify({ clicked: ref, x: Math.round(center.x), y: Math.round(center.y) }),
+        resultJson: JSON.stringify({
+          clicked: targetLabel,
+          x: Math.round(center.x),
+          y: Math.round(center.y),
+        }),
       };
     }
 
@@ -1568,6 +1631,90 @@ export class BrowserAutomationController {
     }
   }
 
+  private async resolveScreenshotLogicalRegion(
+    surfaceKey: BrowserSurfaceKey,
+    contents: WebContents,
+    clip: { x: number; y: number; width: number; height: number } | undefined,
+    fullPage: boolean,
+  ): Promise<{ originX: number; originY: number; width: number; height: number }> {
+    if (clip) {
+      return {
+        originX: clip.x,
+        originY: clip.y,
+        width: Math.max(1, clip.width),
+        height: Math.max(1, clip.height),
+      };
+    }
+    const bounds = this.deps.surfaces.getSurfaceBounds(surfaceKey);
+    if (fullPage) {
+      try {
+        const metrics = (await contents.debugger.sendCommand('Page.getLayoutMetrics')) as {
+          cssContentSize?: { width?: number; height?: number };
+          contentSize?: { width?: number; height?: number };
+        };
+        const size = metrics.cssContentSize ?? metrics.contentSize;
+        if (size && typeof size.width === 'number' && typeof size.height === 'number' && size.width > 0 && size.height > 0) {
+          return { originX: 0, originY: 0, width: size.width, height: size.height };
+        }
+      } catch {
+        // 回退至视口边界
+      }
+    }
+    return {
+      originX: 0,
+      originY: 0,
+      width: Math.max(1, bounds?.width ?? 800),
+      height: Math.max(1, bounds?.height ?? 600),
+    };
+  }
+
+  private resolveProportionalClickTarget(
+    entry: ControlledSurfaceState,
+    args: Record<string, unknown>,
+  ): { x: number; y: number } {
+    const bounds = this.deps.surfaces.getSurfaceBounds(entry.surfaceKey);
+    const maxW = Math.max(2, bounds?.width ?? entry.lastScreenshotMeta?.viewportWidth ?? 800);
+    const maxH = Math.max(2, bounds?.height ?? entry.lastScreenshotMeta?.viewportHeight ?? 600);
+
+    const ratioX = typeof args.ratio_x === 'number' && Number.isFinite(args.ratio_x) ? args.ratio_x : null;
+    const ratioY = typeof args.ratio_y === 'number' && Number.isFinite(args.ratio_y) ? args.ratio_y : null;
+    if (ratioX !== null && ratioY !== null) {
+      if (ratioX < 0 || ratioX > 1 || ratioY < 0 || ratioY > 1) {
+        throw new BrowserActionError('INVALID_ARGUMENT', 'ratio_x 与 ratio_y 必须在 0 到 1 之间');
+      }
+      const meta = entry.lastScreenshotMeta;
+      const originX = meta?.originX ?? 0;
+      const originY = meta?.originY ?? 0;
+      const spanW = meta?.viewportWidth ?? maxW;
+      const spanH = meta?.viewportHeight ?? maxH;
+      return {
+        x: Math.max(1, Math.min(maxW - 1, originX + ratioX * spanW)),
+        y: Math.max(1, Math.min(maxH - 1, originY + ratioY * spanH)),
+      };
+    }
+
+    const imageX = typeof args.image_x === 'number' && Number.isFinite(args.image_x) ? args.image_x : null;
+    const imageY = typeof args.image_y === 'number' && Number.isFinite(args.image_y) ? args.image_y : null;
+    if (imageX !== null && imageY !== null) {
+      const meta = entry.lastScreenshotMeta;
+      if (!meta) {
+        throw new BrowserActionError(
+          'INVALID_ARGUMENT',
+          '使用 image_x/image_y 比例坐标前请先调用 verdor_browser_screenshot，或改用 ratio_x/ratio_y',
+        );
+      }
+      return {
+        x: Math.max(1, Math.min(maxW - 1, meta.originX + imageX * meta.coordScaleX)),
+        y: Math.max(1, Math.min(maxH - 1, meta.originY + imageY * meta.coordScaleY)),
+      };
+    }
+
+    throw new BrowserActionError(
+      'INVALID_ARGUMENT',
+      'click 必须提供 ref，或提供比例坐标 ratio_x/ratio_y（0~1）或 image_x/image_y',
+    );
+  }
+
   private resolveRef(entry: ControlledSurfaceState, ref: string): AXRefTarget {
     const parsedEpoch = parseRefEpoch(ref);
     if (parsedEpoch === null) {
@@ -1748,6 +1895,69 @@ function resolveScrollDeltas(args: Record<string, unknown>): { deltaX: number; d
     deltaX: clampInt(args.delta_x, 0, -4000, 4000),
     deltaY: clampInt(args.delta_y, 360, -4000, 4000),
   };
+}
+
+function compressScreenshotProportionally(
+  rawPng: Buffer,
+  logicalRegion: { originX: number; originY: number; width: number; height: number },
+  maxLongEdge: number,
+  initialQuality: number,
+): { bytes: Buffer; mimeType: 'image/jpeg' | 'image/png'; meta?: ScreenshotScaleMeta } {
+  if (typeof nativeImage?.createFromBuffer !== 'function') {
+    return { bytes: rawPng, mimeType: 'image/png' };
+  }
+  try {
+    let img = nativeImage.createFromBuffer(rawPng);
+    if (img.isEmpty()) {
+      return { bytes: rawPng, mimeType: 'image/png' };
+    }
+    const origSize = img.getSize();
+    const origW = Math.max(1, origSize.width);
+    const origH = Math.max(1, origSize.height);
+    const scale = Math.min(1, maxLongEdge / Math.max(origW, origH));
+    const targetW = Math.max(1, Math.round(origW * scale));
+    const targetH = Math.max(1, Math.round(origH * scale));
+    if (targetW < origW || targetH < origH) {
+      img = img.resize({ width: targetW, height: targetH, quality: 'good' });
+    }
+    const finalSize = img.getSize();
+    const outW = Math.max(1, finalSize.width || targetW);
+    const outH = Math.max(1, finalSize.height || targetH);
+
+    // 优先采用高质量 JPEG 显著压缩体积；若仍大于软目标则阶梯降质，并兜底与缩比 PNG 择小。
+    let bestBytes: Buffer = img.toJPEG(initialQuality);
+    let bestMime: 'image/jpeg' | 'image/png' = 'image/jpeg';
+    if (bestBytes.byteLength > SCREENSHOT_TARGET_COMPRESSED_BYTES && initialQuality > 66) {
+      bestBytes = img.toJPEG(66);
+    }
+    if (bestBytes.byteLength > SCREENSHOT_TARGET_COMPRESSED_BYTES && initialQuality > 54) {
+      bestBytes = img.toJPEG(54);
+    }
+    const resizedPng = targetW < origW || targetH < origH ? img.toPNG() : rawPng;
+    if (bestBytes.byteLength === 0 || resizedPng.byteLength < bestBytes.byteLength) {
+      bestBytes = resizedPng;
+      bestMime = 'image/png';
+    }
+
+    const viewportWidth = Math.max(1, Math.round(logicalRegion.width));
+    const viewportHeight = Math.max(1, Math.round(logicalRegion.height));
+    return {
+      bytes: bestBytes,
+      mimeType: bestMime,
+      meta: {
+        imageWidth: outW,
+        imageHeight: outH,
+        viewportWidth,
+        viewportHeight,
+        originX: Math.round(logicalRegion.originX),
+        originY: Math.round(logicalRegion.originY),
+        coordScaleX: Number((viewportWidth / outW).toFixed(4)),
+        coordScaleY: Number((viewportHeight / outH).toFixed(4)),
+      },
+    };
+  } catch {
+    return { bytes: rawPng, mimeType: 'image/png' };
+  }
 }
 
 function clampInt(raw: unknown, fallback: number, min: number, max: number): number {
