@@ -315,4 +315,61 @@ describe('BrowserAutomationController', () => {
     expect(JSON.parse(closedHandedOff.resultJson!)).toMatchObject({ closed: false, released: true });
     expect(wcMap.has(key)).toBe(true);
   });
+
+  it('glides virtual cursor before clicking, streams fill typing char-by-char, and triggers screenshot wave', async () => {
+    const wcMap = new Map<BrowserSurfaceKey, ReturnType<typeof createMockWebContents>>();
+    const events: string[] = [];
+    const key: BrowserSurfaceKey = 'pane-0::visual-1';
+    const wc = createMockWebContents('http://localhost:5173');
+    wcMap.set(key, wc);
+    const surfaces = {
+      setHooks: vi.fn(),
+      setSurfaceDofMode: vi.fn(),
+      getWebContents: (k: BrowserSurfaceKey) => wcMap.get(k) ?? null,
+      getSurfaceBounds: () => ({ x: 0, y: 0, width: 800, height: 600 }),
+      isSurfaceVisualPacingEnabled: () => true,
+      moveVirtualCursor: vi.fn((_k: BrowserSurfaceKey, x: number, y: number) => {
+        events.push(`move:${x},${y}`);
+        return { fromX: 0, fromY: 0, durationMs: 80 };
+      }),
+      pulseVirtualCursorClick: vi.fn((_k: BrowserSurfaceKey, x: number, y: number) => {
+        events.push(`ripple:${x},${y}`);
+      }),
+      triggerScreenshotWave: vi.fn(() => events.push('wave')),
+      disposeView: vi.fn(),
+    } as unknown as BrowserSurfaceManager;
+    const controller = new BrowserAutomationController({
+      surfaces,
+      onControlStateChanged: vi.fn(),
+      onTabMaterializeRequest: vi.fn(),
+      onElementAnnotated: vi.fn(),
+    });
+    const handed = await controller.setTabControlState(key, 'handoff', 'sess-v');
+    const run = (requestId: string, action: string, payload: Record<string, unknown> = {}) =>
+      controller.executeCommand({
+        requestId,
+        sessionId: 'sess-v',
+        tabId: 'visual-1',
+        action,
+        payloadJson: JSON.stringify(payload),
+        timeoutMs: 5000,
+        expectedControlEpoch: handed.controlEpoch,
+      });
+
+    await run('v-snap', 'snapshot');
+    const clickStart = Date.now();
+    expect((await run('v-click', 'click', { ref: 'e1@1' })).ok).toBe(true);
+    expect(Date.now() - clickStart).toBeGreaterThanOrEqual(70);
+    expect(events.slice(0, 2)).toEqual(['move:20,20', 'ripple:20,20']);
+
+    wc.debugger.sendCommand.mockClear();
+    expect((await run('v-fill', 'fill', { ref: 'e1@1', value: 'Hi!', clear_first: true })).ok).toBe(true);
+    const insertedChunks = wc.debugger.sendCommand.mock.calls
+      .filter(([method]) => method === 'Input.insertText')
+      .map(([, params]) => (params as { text?: string })?.text);
+    expect(insertedChunks).toEqual(['H', 'i', '!']);
+
+    expect((await run('v-shot', 'screenshot')).ok).toBe(true);
+    expect(events).toContain('wave');
+  });
 });

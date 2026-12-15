@@ -68,19 +68,14 @@ export const BrowserControlPill: React.FC<BrowserControlPillProps> = ({
     <div
       data-slot="browser-control-pill-slot"
       data-control-mode={mode}
-      className="flex h-11 shrink-0 items-center justify-center px-3 pb-1.5"
+      className="flex h-12 shrink-0 items-center justify-center px-3 pb-2"
     >
       <div
         role="status"
         aria-live="polite"
         data-slot="browser-control-pill"
-        className={cn(
-          'flex max-w-full items-center gap-2 rounded-full border px-3 py-1.5 backdrop-blur-md shadow-xs',
-          isAgent && 'border-primary/35 bg-card/90 text-foreground',
-          isHuman && 'border-amber/40 bg-card/92 text-foreground',
-          isDevTools && 'border-destructive/35 bg-card/92 text-foreground',
-          isAnnotating && 'border-border bg-card/92 text-foreground',
-        )}
+        data-pill-tone={mode}
+        className="verdor-browser-dof-pill flex max-w-full items-center gap-2.5 rounded-full py-1.5 pr-2 pl-3.5 text-foreground backdrop-blur-md"
       >
         <span
           aria-hidden="true"

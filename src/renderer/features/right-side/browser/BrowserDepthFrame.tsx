@@ -62,16 +62,17 @@ export const BrowserDepthFrame: React.FC<BrowserDepthFrameProps> = ({
       data-slot="browser-depth-frame"
       data-dof-mode={mode}
       className={cn(
-        'relative flex min-h-0 flex-1 flex-col overflow-hidden',
-        active ? 'm-1.5 p-3 verdor-browser-dof-stage' : 'p-1.5',
+        'relative flex min-h-0 flex-1 flex-col overflow-hidden p-1.5',
+        active && 'verdor-browser-dof-stage',
         className,
       )}
     >
-      {active ? <div aria-hidden="true" className="verdor-browser-dof-aura" /> : null}
       <div
         className={cn(
-          'relative flex min-h-0 flex-1 flex-col overflow-hidden',
-          active ? 'verdor-browser-dof-viewport' : 'rounded-lg',
+          'relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border',
+          active
+            ? 'verdor-browser-dof-viewport'
+            : 'border-border/70',
         )}
       >
         {children}

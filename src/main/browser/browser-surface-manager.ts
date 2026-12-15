@@ -15,6 +15,10 @@ import type {
   BrowserViewportBounds,
   DaemonBrowserCookieEntry,
 } from '../../shared/types/browser';
+import {
+  NativeDofOverlayManager,
+  type InwardDofOverlayMode,
+} from './dof-overlay-injector';
 
 // ==============================
 // 导出宿主依赖与浏览器管理器
@@ -77,6 +81,7 @@ const MAX_BROWSER_SURFACES = 16;
 export class BrowserSurfaceManager {
   private readonly surfaces = new Map<BrowserSurfaceKey, BrowserSurface>();
   private readonly occludedPanes = new Set<BrowserSurfaceKey>();
+  private readonly dofOverlays = new NativeDofOverlayManager();
   private cookieChangeTimer: ReturnType<typeof setTimeout> | null = null;
   private disposeCookieWatcher: (() => void) | null = null;
   private hooks: BrowserSurfaceManagerHooks = {};
@@ -120,6 +125,51 @@ export class BrowserSurfaceManager {
     return this.occludedPanes.has(paneKey);
   }
 
+  /** 同步指定表面的穿透式向内光学景深光幕模式（覆盖包含原生滚动条在内的完整视图区域）。 */
+  public setSurfaceDofMode(paneKey: BrowserSurfaceKey, mode: InwardDofOverlayMode): void {
+    const surface = this.surfaces.get(paneKey);
+    if (!surface || surface.view.webContents.isDestroyed()) {
+      this.dofOverlays.dispose(paneKey);
+      return;
+    }
+    this.dofOverlays.setMode(
+      paneKey,
+      surface.window,
+      mode,
+      surface.bounds,
+      this.occludedPanes.has(paneKey),
+    );
+  }
+
+  /** 判断指定表面是否处于实机可视化节律模式（虚拟鼠标滑行、流式打字与截图海浪动效）。 */
+  public isSurfaceVisualPacingEnabled(paneKey: BrowserSurfaceKey): boolean {
+    return this.dofOverlays.isVisualPacingActive(paneKey);
+  }
+
+  /** 驱动虚拟 AI 鼠标沿自然弧线飞向指定坐标，并返回飞行时长（毫秒）供控制器等待到位后点击。 */
+  public moveVirtualCursor(
+    paneKey: BrowserSurfaceKey,
+    x: number,
+    y: number,
+  ): { fromX: number; fromY: number; durationMs: number } {
+    return this.dofOverlays.moveVirtualCursor(paneKey, x, y);
+  }
+
+  /** 在虚拟 AI 鼠标落点播放按下弹起与水波涟漪反馈。 */
+  public pulseVirtualCursorClick(paneKey: BrowserSurfaceKey, x: number, y: number): void {
+    this.dofOverlays.pulseVirtualCursorClick(paneKey, x, y);
+  }
+
+  /** 隐藏虚拟 AI 鼠标。 */
+  public hideVirtualCursor(paneKey: BrowserSurfaceKey): void {
+    this.dofOverlays.hideVirtualCursor(paneKey);
+  }
+
+  /** 触发截图液态海浪光波扫屏与四边边框高光浪涌。 */
+  public triggerScreenshotWave(paneKey: BrowserSurfaceKey): void {
+    this.dofOverlays.triggerScanWave(paneKey);
+  }
+
   /**
    * 为智能体新建会话专属的隔离非持久化表面（`verdor-ai:<sessionId>`，不与用户手工登录分区混用）。
    */
@@ -136,7 +186,7 @@ export class BrowserSurfaceManager {
       return existing.view.webContents;
     }
     const safeSession = sessionId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 48) || 'session';
-    const surface = this.createSurface(paneKey, `verdor-ai:${safeSession}`);
+    const surface = this.createSurface(paneKey, `verdor-ai-${safeSession}`);
     if (bounds) this.syncBounds(paneKey, bounds);
     return surface.view.webContents;
   }
@@ -208,6 +258,7 @@ export class BrowserSurfaceManager {
     const insetPx = bounds.insetPx ?? 8;
     surface.bounds = computeInsetBrowserBounds(bounds, insetPx);
     if (!this.occludedPanes.has(paneKey)) surface.view.setBounds(surface.bounds);
+    this.dofOverlays.syncBounds(paneKey, surface.bounds);
   }
 
   /**
@@ -226,11 +277,13 @@ export class BrowserSurfaceManager {
         surface.snapshot = undefined;
         if (surface.bounds) surface.view.setBounds(surface.bounds);
         surface.view.setVisible(true);
+        this.dofOverlays.setOccluded(paneKey, false);
       }
       return {};
     }
 
     this.occludedPanes.add(paneKey);
+    this.dofOverlays.setOccluded(paneKey, true);
     if (!surface) return {};
     if (!surface.snapshot) {
       surface.snapshot = BrowserSurfaceManager.withTimeout(
@@ -253,6 +306,7 @@ export class BrowserSurfaceManager {
   public disposeView(paneKey: BrowserSurfaceKey): void {
     const surface = this.getSurface(paneKey);
     this.occludedPanes.delete(paneKey);
+    this.dofOverlays.dispose(paneKey);
     if (!surface) return;
 
     this.surfaces.delete(paneKey);
@@ -266,6 +320,7 @@ export class BrowserSurfaceManager {
   /** 回收全部表面并注销 Cookie 变更监听器，供主窗口关闭和应用退出时调用。 */
   public disposeAll(): void {
     for (const paneKey of [...this.surfaces.keys()]) this.disposeView(paneKey);
+    this.dofOverlays.disposeAll();
     this.occludedPanes.clear();
     if (this.cookieChangeTimer !== null) {
       clearTimeout(this.cookieChangeTimer);
@@ -389,6 +444,11 @@ export class BrowserSurfaceManager {
         webSecurity: true,
       },
     });
+    // 与渲染层 rounded-lg（8px）圆角容器精确对齐，避免原生视图直角刺破边框与内向景深光幕。
+    const viewWithRadius = view as WebContentsView & { setBorderRadius?: (radius: number) => void };
+    if (typeof viewWithRadius.setBorderRadius === 'function') {
+      viewWithRadius.setBorderRadius(8);
+    }
     const contents = view.webContents;
     const surface: BrowserSurface = {
       window,

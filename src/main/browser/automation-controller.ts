@@ -23,6 +23,7 @@ import {
   cancelElementAnnotationPicker,
   runElementAnnotationPicker,
 } from './annotation-injector';
+import type { InwardDofOverlayMode } from './dof-overlay-injector';
 import {
   compileAXTreeNodes,
   parseRefEpoch,
@@ -88,6 +89,11 @@ interface SyntheticMouseExpectation {
   readonly expiresAt: number;
 }
 
+interface SyntheticKeyExpectation {
+  readonly key: string;
+  readonly expiresAt: number;
+}
+
 interface SanitizedConsoleEntry {
   readonly level: string;
   readonly text: string;
@@ -125,6 +131,7 @@ interface ControlledSurfaceState {
   refs: ReadonlyMap<string, AXRefTarget>;
   approvedHosts: Set<string>;
   syntheticMouseQueue: SyntheticMouseExpectation[];
+  syntheticKeyQueue: SyntheticKeyExpectation[];
   consoleRing: SanitizedConsoleEntry[];
   networkRing: SanitizedNetworkEntry[];
   networkById: Map<string, SanitizedNetworkEntry>;
@@ -356,6 +363,7 @@ export class BrowserAutomationController {
     if (!enabled) {
       this.annotatingSurfaces.delete(surfaceKey);
       await cancelElementAnnotationPicker(contents);
+      this.syncOverlayForSurface(surfaceKey);
       this.emitAnnotationCancelled(surfaceKey, tabId);
       return;
     }
@@ -367,10 +375,12 @@ export class BrowserAutomationController {
     }
 
     this.annotatingSurfaces.add(surfaceKey);
+    this.syncOverlayForSurface(surfaceKey);
 
     void runElementAnnotationPicker(contents, surfaceKey, tabId)
       .then((annotation) => {
         this.annotatingSurfaces.delete(surfaceKey);
+        this.syncOverlayForSurface(surfaceKey);
         if (annotation) {
           this.deps.onElementAnnotated(annotation);
         } else {
@@ -379,6 +389,7 @@ export class BrowserAutomationController {
       })
       .catch(() => {
         this.annotatingSurfaces.delete(surfaceKey);
+        this.syncOverlayForSurface(surfaceKey);
         this.emitAnnotationCancelled(surfaceKey, tabId);
       });
   }
@@ -438,6 +449,7 @@ export class BrowserAutomationController {
       this.reclaimEntry(entry, reason, false);
     }
     for (const surfaceKey of [...this.annotatingSurfaces]) {
+      this.deps.surfaces.setSurfaceDofMode?.(surfaceKey, 'idle');
       this.emitAnnotationCancelled(surfaceKey, extractTabIdFromSurfaceKey(surfaceKey));
     }
     this.annotatingSurfaces.clear();
@@ -626,6 +638,8 @@ export class BrowserAutomationController {
         const target = this.resolveRef(entry, ref);
         clip = await this.resolveElementClip(contents, target.backendDOMNodeId);
       }
+      // 触发透明覆盖层的液态海浪光波扫屏与边框高亮浪涌（独立窗口层，绝不污染底层截图帧）。
+      this.deps.surfaces.triggerScreenshotWave?.(entry.surfaceKey);
       const shot = await withLocalTimeout(
         contents.debugger.sendCommand('Page.captureScreenshot', {
           format: 'png',
@@ -684,7 +698,28 @@ export class BrowserAutomationController {
         args.clear_first !== undefined ? Boolean(args.clear_first) : args.clear !== false;
       const submit = Boolean(args.submit);
       const target = this.resolveRef(entry, ref);
+      const visualPacing = Boolean(this.deps.surfaces.isSurfaceVisualPacingEnabled?.(entry.surfaceKey));
+
+      // 先让虚拟鼠标滑行到位并轻点聚焦输入框，再以 DOM.focus 兜底，模拟真实点选输入流程。
+      if (visualPacing) {
+        try {
+          const center = await this.resolveElementCenter(contents, target.backendDOMNodeId);
+          await this.dispatchSyntheticClick(
+            entry,
+            contents,
+            center.x,
+            center.y,
+            'left',
+            1,
+            cmd.expectedControlEpoch,
+          );
+        } catch {
+          // 某些虚拟/不可测量盒模型元素回退到直接 DOM.focus。
+        }
+      }
+      this.assertStillActive(entry, cmd.expectedControlEpoch);
       await contents.debugger.sendCommand('DOM.focus', { backendNodeId: target.backendDOMNodeId });
+
       if (clearFirst) {
         const resolved = (await contents.debugger.sendCommand('DOM.resolveNode', {
           backendNodeId: target.backendDOMNodeId,
@@ -693,15 +728,21 @@ export class BrowserAutomationController {
           await contents.debugger.sendCommand('Runtime.callFunctionOn', {
             objectId: resolved.object.objectId,
             functionDeclaration:
-              'function(){ if ("value" in this) { this.value = ""; this.dispatchEvent(new Event("input", {bubbles:true})); } else if (this.isContentEditable) { this.textContent = ""; } }',
+              'function(){ if ("value" in this) { const proto = this.tagName === "TEXTAREA" ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype; const setter = Object.getOwnPropertyDescriptor(proto, "value")?.set; if (setter) setter.call(this, ""); else this.value = ""; this.dispatchEvent(new Event("input", {bubbles:true})); } else if (this.isContentEditable) { this.textContent = ""; this.dispatchEvent(new Event("input", {bubbles:true})); } }',
           });
         }
       }
+
       if (value.length > 0) {
-        await contents.debugger.sendCommand('Input.insertText', { text: value });
+        await this.streamTypeText(entry, contents, value, cmd.expectedControlEpoch, visualPacing);
       }
+
       if (submit) {
+        if (visualPacing) {
+          await this.waitCancellable(entry, cmd.expectedControlEpoch, 140);
+        }
         this.assertStillActive(entry, cmd.expectedControlEpoch);
+        this.expectSyntheticKey(entry, 'Enter');
         await contents.debugger.sendCommand('Input.dispatchKeyEvent', {
           type: 'keyDown',
           key: 'Enter',
@@ -728,6 +769,7 @@ export class BrowserAutomationController {
       }
       const modifiers = Array.isArray(args.modifiers) ? args.modifiers.map(String) : [];
       const mask = computeModifierMask(modifiers);
+      this.expectSyntheticKey(entry, key);
       await contents.debugger.sendCommand('Input.dispatchKeyEvent', {
         type: 'keyDown',
         key,
@@ -756,6 +798,7 @@ export class BrowserAutomationController {
         x = Math.max(10, Math.round((bounds?.width ?? 600) / 2));
         y = Math.max(10, Math.round((bounds?.height ?? 600) / 2));
       }
+      await this.glideCursorTo(entry, contents, x, y, cmd.expectedControlEpoch);
       this.expectSyntheticMouse(entry, 'mouseWheel', 'none');
       await contents.debugger.sendCommand('Input.dispatchMouseEvent', {
         type: 'mouseWheel',
@@ -911,13 +954,15 @@ export class BrowserAutomationController {
     entry.controlState = 'agent_controlled';
     entry.displayHost = extractDisplayHost(safeUrl);
     this.bindWebContentsListeners(entry, contents);
-    await this.ensureDebuggerAttached(entry, contents);
     this.emitState(entry);
 
+    // Electron 45 实测：空白 WebContents 在首次 loadURL 提交文档前调用 Accessibility.enable 会永久挂起；
+    // 因此先完成首次导航，再附着并启用 CDP 调试域（带超时保护，绝不死锁）。
     await contents.loadURL(safeUrl);
     entry.documentEpoch += 1;
     entry.displayHost = extractDisplayHost(contents.getURL());
     entry.title = contents.getTitle();
+    await this.ensureDebuggerAttached(entry, contents);
     this.emitState(entry);
 
     return {
@@ -986,6 +1031,7 @@ export class BrowserAutomationController {
       refs: new Map(),
       approvedHosts: new Set(),
       syntheticMouseQueue: [],
+      syntheticKeyQueue: [],
       consoleRing: [],
       networkRing: [],
       networkById: new Map(),
@@ -1061,6 +1107,7 @@ export class BrowserAutomationController {
     const onBeforeInput = (_event: Electron.Event, input: Electron.Input) => {
       if (entry.controlState !== 'agent_controlled') return;
       if (input.type !== 'keyDown') return;
+      if (this.consumeExpectedSyntheticKey(entry, String(input.key ?? ''))) return;
       this.pauseEntry(entry, 'paused_by_human', 'human_keyboard_input');
     };
 
@@ -1221,10 +1268,18 @@ export class BrowserAutomationController {
         contents.debugger.attach('1.3');
       }
       entry.debuggerAttached = true;
-      await contents.debugger.sendCommand('Accessibility.enable').catch(() => {});
-      await contents.debugger.sendCommand('DOM.enable').catch(() => {});
-      await contents.debugger.sendCommand('Runtime.enable').catch(() => {});
-      await contents.debugger.sendCommand('Network.enable').catch(() => {});
+      const enableDomain = (method: string) =>
+        withLocalTimeout(
+          contents.debugger.sendCommand(method),
+          2_500,
+          new Error(`${method} timeout`),
+        ).catch(() => {});
+      await Promise.all([
+        enableDomain('Accessibility.enable'),
+        enableDomain('DOM.enable'),
+        enableDomain('Runtime.enable'),
+        enableDomain('Network.enable'),
+      ]);
     } catch (err) {
       entry.debuggerAttached = false;
       throw new BrowserActionError(
@@ -1288,6 +1343,9 @@ export class BrowserAutomationController {
     const ev = this.buildStateEvent(entry, surfaceDestroyed);
     this.entriesBySurface.delete(entry.surfaceKey);
     this.surfaceByTabId.delete(entry.tabId);
+    if (!surfaceDestroyed) {
+      this.deps.surfaces.setSurfaceDofMode?.(entry.surfaceKey, 'idle');
+    }
     this.deps.onControlStateChanged(ev);
   }
 
@@ -1369,6 +1427,109 @@ export class BrowserAutomationController {
     return true;
   }
 
+  private expectSyntheticKey(entry: ControlledSurfaceState, key: string): void {
+    const now = Date.now();
+    entry.syntheticKeyQueue = entry.syntheticKeyQueue.filter((item) => item.expiresAt > now);
+    entry.syntheticKeyQueue.push({ key: key.toLowerCase(), expiresAt: now + 1_500 });
+  }
+
+  private consumeExpectedSyntheticKey(entry: ControlledSurfaceState, key: string): boolean {
+    const now = Date.now();
+    entry.syntheticKeyQueue = entry.syntheticKeyQueue.filter((item) => item.expiresAt > now);
+    const normalized = key.toLowerCase();
+    const idx = entry.syntheticKeyQueue.findIndex(
+      (item) => item.key === normalized || item.key === '' || normalized === '',
+    );
+    if (idx < 0) return false;
+    entry.syntheticKeyQueue.splice(idx, 1);
+    return true;
+  }
+
+  private async waitCancellable(
+    entry: ControlledSurfaceState,
+    expectedEpoch: number,
+    totalMs: number,
+  ): Promise<void> {
+    if (totalMs <= 0) return;
+    const deadline = Date.now() + totalMs;
+    while (true) {
+      this.assertStillActive(entry, expectedEpoch);
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) return;
+      await delay(Math.min(36, remaining));
+    }
+  }
+
+  private async glideCursorTo(
+    entry: ControlledSurfaceState,
+    contents: WebContents,
+    x: number,
+    y: number,
+    expectedEpoch: number,
+  ): Promise<void> {
+    this.assertStillActive(entry, expectedEpoch);
+    const flight = this.deps.surfaces.moveVirtualCursor?.(entry.surfaceKey, x, y);
+    if (!flight || flight.durationMs <= 0) {
+      await contents.debugger.sendCommand('Input.dispatchMouseEvent', {
+        type: 'mouseMoved',
+        x,
+        y,
+        button: 'none',
+      });
+      return;
+    }
+
+    const steps = Math.max(4, Math.min(14, Math.round(flight.durationMs / 40)));
+    const stepMs = Math.max(18, Math.round(flight.durationMs / steps));
+    for (let i = 1; i <= steps; i++) {
+      await delay(stepMs);
+      this.assertStillActive(entry, expectedEpoch);
+      const raw = i / steps;
+      const t = raw < 0.5 ? 4 * raw * raw * raw : 1 - Math.pow(-2 * raw + 2, 3) / 2;
+      const curX = flight.fromX + (x - flight.fromX) * t;
+      const curY = flight.fromY + (y - flight.fromY) * t;
+      await contents.debugger
+        .sendCommand('Input.dispatchMouseEvent', {
+          type: 'mouseMoved',
+          x: curX,
+          y: curY,
+          button: 'none',
+        })
+        .catch(() => {});
+    }
+    this.assertStillActive(entry, expectedEpoch);
+  }
+
+  private async streamTypeText(
+    entry: ControlledSurfaceState,
+    contents: WebContents,
+    value: string,
+    expectedEpoch: number,
+    visualPacing: boolean,
+  ): Promise<void> {
+    if (!visualPacing) {
+      await contents.debugger.sendCommand('Input.insertText', { text: value });
+      return;
+    }
+    const chars = Array.from(value);
+    // 短中文本逐字敲入；超长文本自适应 2~4 字分块，确保流畅打字感同时绝不触碰超时预算。
+    const chunkSize = chars.length <= 120 ? 1 : chars.length <= 360 ? 2 : 4;
+    const baseDelayMs = chars.length <= 48 ? 38 : chars.length <= 120 ? 26 : 18;
+
+    for (let i = 0; i < chars.length; i += chunkSize) {
+      this.assertStillActive(entry, expectedEpoch);
+      const slice = chars.slice(i, i + chunkSize).join('');
+      await contents.debugger.sendCommand('Input.insertText', { text: slice });
+      if (i + chunkSize < chars.length) {
+        const lastChar = slice[slice.length - 1] ?? '';
+        const cadenceJitter = ((i * 17) % 15) - 5;
+        const punctuationPause = /[\s,.;:!?，。！？；：、\n]/.test(lastChar) ? 20 : 0;
+        const pauseMs = Math.max(14, baseDelayMs + cadenceJitter + punctuationPause);
+        await this.waitCancellable(entry, expectedEpoch, pauseMs);
+      }
+    }
+  }
+
   private async dispatchSyntheticClick(
     entry: ControlledSurfaceState,
     contents: WebContents,
@@ -1378,15 +1539,13 @@ export class BrowserAutomationController {
     clickCount: number,
     expectedEpoch: number,
   ): Promise<void> {
-    this.assertStillActive(entry, expectedEpoch);
-    await contents.debugger.sendCommand('Input.dispatchMouseEvent', {
-      type: 'mouseMoved',
-      x,
-      y,
-      button: 'none',
-    });
+    // 严格遵守“鼠标滑行到位后才触发点击”的物理时序。
+    await this.glideCursorTo(entry, contents, x, y, expectedEpoch);
+    const visualPacing = Boolean(this.deps.surfaces.isSurfaceVisualPacingEnabled?.(entry.surfaceKey));
+
     for (let i = 1; i <= clickCount; i++) {
       this.assertStillActive(entry, expectedEpoch);
+      this.deps.surfaces.pulseVirtualCursorClick?.(entry.surfaceKey, x, y);
       this.expectSyntheticMouse(entry, 'mouseDown', button);
       await contents.debugger.sendCommand('Input.dispatchMouseEvent', {
         type: 'mousePressed',
@@ -1395,6 +1554,9 @@ export class BrowserAutomationController {
         button,
         clickCount: i,
       });
+      if (visualPacing) {
+        await this.waitCancellable(entry, expectedEpoch, 45);
+      }
       this.assertStillActive(entry, expectedEpoch);
       await contents.debugger.sendCommand('Input.dispatchMouseEvent', {
         type: 'mouseReleased',
@@ -1492,8 +1654,26 @@ export class BrowserAutomationController {
     };
   }
 
+  private syncOverlayForSurface(surfaceKey: BrowserSurfaceKey): void {
+    let mode: InwardDofOverlayMode = 'idle';
+    if (this.annotatingSurfaces.has(surfaceKey)) {
+      mode = 'annotating';
+    } else {
+      const state = this.entriesBySurface.get(surfaceKey)?.controlState;
+      if (
+        state === 'agent_controlled' ||
+        state === 'paused_by_human' ||
+        state === 'paused_by_devtools'
+      ) {
+        mode = state;
+      }
+    }
+    this.deps.surfaces.setSurfaceDofMode?.(surfaceKey, mode);
+  }
+
   private emitState(entry: ControlledSurfaceState): BrowserControlStateEvent {
     const ev = this.buildStateEvent(entry);
+    this.syncOverlayForSurface(entry.surfaceKey);
     this.deps.onControlStateChanged(ev);
     return ev;
   }

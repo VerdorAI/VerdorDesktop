@@ -554,7 +554,7 @@ export const RightSideBrowserTab: React.FC<{
             ref={hostRef}
             data-slot="right-browser-viewport-host"
             data-preset={preset}
-            className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden rounded-lg border border-border/70 bg-muted/20"
+            className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden rounded-lg bg-muted/20"
           >
             {/* 无 URL 时的空标签页快捷入口 */}
             {!url ? (
