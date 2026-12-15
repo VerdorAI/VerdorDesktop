@@ -245,9 +245,15 @@ describe('BUG 0125: 编辑文件 Diff 相对路径定位、悬浮聚焦 Diff、M
 
     expect(codeHtml).toContain('data-mode="diff"');
     expect(codeHtml).toContain('data-slot="file-hover-diff-hunk"');
+    expect(codeHtml).toContain('data-slot="file-hover-diff-hunk-stats"');
     expect(codeHtml).toContain('data-slot="file-hover-diff-prev"');
     expect(codeHtml).toContain('data-slot="file-hover-diff-next"');
     expect(codeHtml).toContain('1 / 2');
+    // 单页直出当前变更块，不再套绿框外盒与重复子顶栏
+    expect(codeHtml.match(/data-slot="file-hover-diff-hunk"/g)?.length).toBe(1);
+    expect(codeHtml).not.toContain('border-primary/45');
+    expect(codeHtml).not.toContain('bg-primary/10');
+    expect(codeHtml).not.toContain('变更 1 ·');
 
     // Markdown 编辑态缓存全文，默认进入 markdown-diff 渲染变更模式
     const mdContent = [
@@ -290,5 +296,11 @@ describe('BUG 0125: 编辑文件 Diff 相对路径定位、悬浮聚焦 Diff、M
     expect(mdHtml).toContain('data-slot="file-hover-diff-prev"');
     expect(mdHtml).toContain('data-slot="file-hover-diff-next"');
     expect(mdHtml).toContain('1 / 2');
+    // 贴边通栏零圆角、模拟真实代码 Diff 行带样式，无独立圆角黄/绿外包框
+    expect(mdHtml).toContain('border-l-[3px] border-[var(--diff-add-fg)] bg-[var(--diff-add-bg)]');
+    expect(mdHtml).not.toContain('ring-amber');
+    expect(mdHtml).not.toContain('ring-primary');
+    expect(mdHtml).not.toContain('bg-amber/10');
+    expect(mdHtml).not.toMatch(/data-slot="file-hover-md-diff-block"[^>]*rounded-md/);
   });
 });

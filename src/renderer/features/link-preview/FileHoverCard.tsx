@@ -492,12 +492,23 @@ export function FileHoverCard({
     }
   }, [activeChangeIndex, clampedChangeIndex]);
 
-  // 变更视图打开或切换上/下一处时，精准滚动卡片内部容器定位至目标变更块/Hunk
+  // 变更视图打开或切换上/下一处时：
+  // - 代码 Diff 单页翻页直出当前变更块，切页后立即归顶；
+  // - Markdown 渲染态变更保留段落上下文，精准滚动定位至目标变更块。
   React.useEffect(() => {
     if (!hasEditDiff || activeStopsCount === 0) return;
     const container = diffScrollContainerRef.current;
+    if (!container) return;
+    if (!useRenderedMarkdownDiff) {
+      if (typeof container.scrollTo === 'function') {
+        container.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+      } else {
+        container.scrollTop = 0;
+      }
+      return;
+    }
     const node = diffStopNodesRef.current.get(clampedChangeIndex);
-    if (!container || !node) return;
+    if (!node) return;
     const smooth = hasUserNavigatedRef.current && resolvedMotionMode === 'full';
     const containerRect = container.getBoundingClientRect?.();
     const nodeRect = node.getBoundingClientRect?.();
@@ -845,6 +856,10 @@ export function FileHoverCard({
   const wrapModeLabel = effectiveWrap ? '自动换行' : '横向滚动';
   const showWrapToggle = !isMarkdownRender && !useRenderedMarkdownDiff && !isWaitingMarkdownDiff;
   const activeStopLabel = activeStops[clampedChangeIndex]?.label ?? '';
+  const activeFocusedHunk =
+    !useRenderedMarkdownDiff && focusedHunks.length > 0
+      ? (focusedHunks[clampedChangeIndex] ?? focusedHunks[0] ?? null)
+      : null;
   const cardDataMode = hasEditDiff
     ? useRenderedMarkdownDiff
       ? 'markdown-diff'
@@ -865,6 +880,19 @@ export function FileHoverCard({
               ? 'Markdown 变更'
               : '代码变更'}
         </span>
+        {activeFocusedHunk && (activeFocusedHunk.added > 0 || activeFocusedHunk.removed > 0) ? (
+          <span
+            data-slot="file-hover-diff-hunk-stats"
+            className="inline-flex shrink-0 items-center gap-1 font-mono text-[10.5px] tabular"
+          >
+            {activeFocusedHunk.added > 0 ? (
+              <span className="text-[var(--diff-add-fg)]">+{activeFocusedHunk.added}</span>
+            ) : null}
+            {activeFocusedHunk.removed > 0 ? (
+              <span className="text-[var(--diff-del-fg)]">-{activeFocusedHunk.removed}</span>
+            ) : null}
+          </span>
+        ) : null}
       </div>
       <div className="flex shrink-0 items-center gap-1.5">
         {activeStopsCount > 1 ? (
@@ -1088,7 +1116,7 @@ export function FileHoverCard({
               ref={diffScrollContainerRef}
               data-slot="file-hover-md-diff-scroll"
               className={cn(
-                'mx-2 min-h-0 flex-1 space-y-2 overflow-auto rounded-lg bg-background/80 px-3 py-2.5',
+                'mx-2 min-h-0 flex-1 overflow-auto rounded-lg bg-background/80 py-1.5',
                 !inert && 'select-text',
               )}
             >
@@ -1098,11 +1126,9 @@ export function FileHoverCard({
                     <div
                       key={item.key}
                       data-slot="file-hover-md-diff-omitted"
-                      className="flex items-center gap-2 py-0.5 text-[10.5px] text-muted-foreground/75 select-none"
+                      className="my-1 bg-muted/35 px-3.5 py-1 text-[10.5px] text-muted-foreground/80 select-none"
                     >
-                      <span className="h-px flex-1 bg-border/60" aria-hidden="true" />
-                      <span>省略 {item.omittedCount} 个未变更段落</span>
-                      <span className="h-px flex-1 bg-border/60" aria-hidden="true" />
+                      省略 {item.omittedCount} 个未变更段落
                     </div>
                   );
                 }
@@ -1119,15 +1145,10 @@ export function FileHoverCard({
                       data-active={isActiveStop ? 'true' : undefined}
                       onClick={!inert ? () => handleSelectChange(item.stopIndex) : undefined}
                       className={cn(
-                        'rounded-md border-l-2 border-destructive bg-[var(--diff-del-bg)] px-2.5 py-2 text-[11.5px]',
-                        isActiveStop && 'ring-1 ring-destructive/40',
+                        'w-full border-l-[3px] border-[var(--diff-del-fg)] bg-[var(--diff-del-bg)] pl-[calc(0.875rem-3px)] pr-3.5 py-2 text-[11.5px]',
                         !inert && 'cursor-pointer',
                       )}
                     >
-                      <div className="mb-1 flex items-center justify-between gap-2 text-[10.5px] font-medium text-[var(--diff-del-fg)] select-none">
-                        <span>已删除段落</span>
-                        <span className="font-mono tabular">-{item.removed}</span>
-                      </div>
                       <pre className="whitespace-pre-wrap break-words font-mono text-[11px] leading-[1.55] text-[var(--diff-del-fg)]/90 line-through">
                         {item.markdown}
                       </pre>
@@ -1156,35 +1177,13 @@ export function FileHoverCard({
                         : undefined
                     }
                     className={cn(
-                      'rounded-md px-2.5 py-1.5',
-                      item.status === 'unchanged' && 'opacity-70',
-                      item.status === 'added' &&
-                        'border-l-2 border-primary bg-[var(--diff-add-bg)]',
-                      item.status === 'modified' &&
-                        'border-l-2 border-amber bg-amber/10',
-                      isActiveStop &&
-                        (item.status === 'added'
-                          ? 'ring-1 ring-primary/40'
-                          : 'ring-1 ring-amber/45'),
+                      'w-full',
+                      item.status === 'unchanged' && 'px-3.5 py-1.5 opacity-75',
+                      isChanged &&
+                        'border-l-[3px] border-[var(--diff-add-fg)] bg-[var(--diff-add-bg)] pl-[calc(0.875rem-3px)] pr-3.5 py-2',
                       !inert && isChanged && 'cursor-pointer',
                     )}
                   >
-                    {isChanged ? (
-                      <div className="mb-1 flex items-center justify-between gap-2 text-[10.5px] font-medium select-none">
-                        <span
-                          className={cn(
-                            item.status === 'added' ? 'text-primary' : 'text-amber',
-                          )}
-                        >
-                          {item.status === 'added' ? '新增区块' : '已修改区块'}
-                        </span>
-                        <span className="font-mono text-[10px] text-muted-foreground tabular">
-                          {item.endLine > item.startLine
-                            ? `L${item.startLine}–L${item.endLine}`
-                            : `L${item.startLine}`}
-                        </span>
-                      </div>
-                    ) : null}
                     <VerdorMarkdown
                       profile="file-hover"
                       content={closeDanglingMarkdownFences(item.block.raw)}
@@ -1197,16 +1196,16 @@ export function FileHoverCard({
             </div>
             {diffNavigationFooter}
           </>
-        ) : focusedHunks.length > 0 ? (
+        ) : activeFocusedHunk ? (
           <>
             <div
               ref={diffScrollContainerRef}
               data-slot="file-hover-diff-scroll"
               data-overflow-mode={overflowMode}
-              className="mx-2 min-h-0 flex-1 space-y-2 overflow-auto rounded-lg bg-background/80 p-1.5"
+              className="mx-2 min-h-0 flex-1 overflow-auto rounded-lg bg-background/80"
             >
-              {focusedHunks.map((hunk) => {
-                const isActiveHunk = hunk.index === clampedChangeIndex;
+              {(() => {
+                const hunk = activeFocusedHunk;
                 const hunkFallback = renderPatchLinesBlock(hunk.patchText);
                 return (
                   <div
@@ -1214,38 +1213,8 @@ export function FileHoverCard({
                     ref={(node) => setDiffStopRef(hunk.index, node)}
                     data-slot="file-hover-diff-hunk"
                     data-hunk-index={hunk.index}
-                    data-active={isActiveHunk ? 'true' : undefined}
-                    onClick={!inert ? () => handleSelectChange(hunk.index) : undefined}
-                    className={cn(
-                      'overflow-hidden rounded-md border',
-                      focusedHunks.length > 1 && isActiveHunk
-                        ? 'border-primary/45 bg-background'
-                        : 'border-border/50 bg-background/70',
-                    )}
+                    data-active="true"
                   >
-                    {focusedHunks.length > 1 ? (
-                      <div
-                        className={cn(
-                          'flex items-center justify-between gap-2 border-b border-border/50 px-2.5 py-1 text-[10.5px] select-none',
-                          isActiveHunk
-                            ? 'bg-primary/10 text-foreground'
-                            : 'bg-muted/35 text-muted-foreground',
-                          !inert && 'cursor-pointer',
-                        )}
-                      >
-                        <span className="font-mono font-medium tabular">
-                          变更 {hunk.index + 1} · {hunk.label}
-                        </span>
-                        <span className="flex items-center gap-1.5 font-mono tabular">
-                          {hunk.added > 0 ? (
-                            <span className="text-[var(--diff-add-fg)]">+{hunk.added}</span>
-                          ) : null}
-                          {hunk.removed > 0 ? (
-                            <span className="text-[var(--diff-del-fg)]">-{hunk.removed}</span>
-                          ) : null}
-                        </span>
-                      </div>
-                    ) : null}
                     {pierreSupported ? (
                       <div data-slot="file-hover-pierre-host" data-overflow-mode={overflowMode}>
                         <PierreBoundary
@@ -1266,7 +1235,7 @@ export function FileHoverCard({
                     )}
                   </div>
                 );
-              })}
+              })()}
             </div>
             {diffNavigationFooter}
           </>
