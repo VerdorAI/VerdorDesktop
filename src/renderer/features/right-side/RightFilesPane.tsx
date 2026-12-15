@@ -253,6 +253,23 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
     typeof getVerdorClient().selectFile === 'function';
   const [isExternalDragOver, setIsExternalDragOver] = React.useState(false);
 
+  // 记录本次 revealFileRequest 触发前，多挂载模式下目标仓库根节点是否原本处于折叠态，
+  // 供 FileTree 执行「先滑向折叠项目根 -> 展开 -> 逐级滑向子目录与目标文件」的平滑寻路。
+  const [revealCollapsedMount, setRevealCollapsedMount] = React.useState<{
+    readonly nonce: number;
+    readonly mountId: string | null;
+  }>({ nonce: -1, mountId: null });
+
+  const currentRevealNonce = revealFileRequest?.nonce ?? -1;
+  if (isMultiMount && revealFileRequest && revealCollapsedMount.nonce !== currentRevealNonce) {
+    const matched = mountByRoot.get(revealFileRequest.root);
+    const wasCollapsed = Boolean(matched && !expandedMountIds.includes(matched.mountId));
+    setRevealCollapsedMount({
+      nonce: currentRevealNonce,
+      mountId: wasCollapsed && matched ? matched.mountId : null,
+    });
+  }
+
   // BUG 0049：当 revealFileRequest 指向多挂载中的某个仓库时，自动展开该仓库根节点。
   React.useEffect(() => {
     if (!isMultiMount || !revealFileRequest?.root) return;
@@ -755,17 +772,48 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
   }, [isMultiMount, mountByRoot, root, selected, selectedWorkspaceRoot]);
 
   const treeReveal = React.useMemo(() => {
-    if (!revealFileRequest) return { path: null as string | null, nonce: undefined as number | undefined };
+    if (!revealFileRequest) {
+      return {
+        path: null as string | null,
+        nonce: undefined as number | undefined,
+        collapsedAncestors: EMPTY_DIRS as readonly string[],
+      };
+    }
+    const rawCollapsed = revealFileRequest.collapsedAncestors ?? EMPTY_DIRS;
     if (!isMultiMount) {
       return revealFileRequest.root === root
-        ? { path: revealFileRequest.path, nonce: revealFileRequest.nonce }
-        : { path: null, nonce: undefined };
+        ? {
+            path: revealFileRequest.path,
+            nonce: revealFileRequest.nonce,
+            collapsedAncestors: rawCollapsed,
+          }
+        : {
+            path: null,
+            nonce: undefined,
+            collapsedAncestors: EMPTY_DIRS as readonly string[],
+          };
     }
     const matched = mountByRoot.get(revealFileRequest.root);
-    return matched
-      ? { path: encodeMountNodeId(matched.mountId, revealFileRequest.path), nonce: revealFileRequest.nonce }
-      : { path: null, nonce: undefined };
-  }, [isMultiMount, mountByRoot, revealFileRequest, root]);
+    if (!matched) {
+      return {
+        path: null,
+        nonce: undefined,
+        collapsedAncestors: EMPTY_DIRS as readonly string[],
+      };
+    }
+    const mountWasCollapsed =
+      revealCollapsedMount.nonce === revealFileRequest.nonce &&
+      revealCollapsedMount.mountId === matched.mountId;
+    const collapsedAncestors = [
+      ...(mountWasCollapsed ? [encodeMountNodeId(matched.mountId, '')] : []),
+      ...rawCollapsed.map((dir) => encodeMountNodeId(matched.mountId, dir)),
+    ];
+    return {
+      path: encodeMountNodeId(matched.mountId, revealFileRequest.path),
+      nonce: revealFileRequest.nonce,
+      collapsedAncestors,
+    };
+  }, [isMultiMount, mountByRoot, revealCollapsedMount, revealFileRequest, root]);
 
   const hasAnyExpanded = isMultiMount
     ? expandedMountIds.length > 0 ||
@@ -1047,6 +1095,7 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
                   selectedPath={treeSelectedPath}
                   revealPath={treeReveal.path}
                   revealNonce={treeReveal.nonce}
+                  revealCollapsedAncestors={treeReveal.collapsedAncestors}
                   gitStatusByPath={isMultiMount ? multiGitStatusByPath : singleGitStatusByPath}
                   preserveRootOrder={isMultiMount}
                   getEntryTitle={(entry) => {

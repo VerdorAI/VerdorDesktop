@@ -92,6 +92,8 @@ export interface RevealFileTreeRequest {
   readonly path: string;
   /** 单调递增请求序号，保证重复点击同一文件夹时仍可重新触发滚动定位。 */
   readonly nonce: number;
+  /** 触发定位前原本处于折叠状态的祖先相对目录（按由浅入深排列），供目录树逐级滑动展开寻路。 */
+  readonly collapsedAncestors?: readonly string[];
 }
 
 // ==============================
@@ -867,11 +869,20 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
     if (!safeRoot || !relativePath) return;
     const parts = relativePath.split('/').filter(Boolean);
     const ancestors = parts.slice(0, -1).map((_, index) => parts.slice(0, index + 1).join('/'));
+    const existingExpanded = new Set(get().expandedDirs[safeRoot] ?? []);
+    const collapsedAncestors = ancestors.filter((dir) => !existingExpanded.has(dir));
     if (ancestors.length > 0) {
-      get().setExpandedDirs(safeRoot, [...(get().expandedDirs[safeRoot] ?? []), ...ancestors]);
+      get().setExpandedDirs(safeRoot, [...existingExpanded, ...ancestors]);
     }
     revealNonce += 1;
-    set({ revealFileRequest: { root: safeRoot, path: relativePath, nonce: revealNonce } });
+    set({
+      revealFileRequest: {
+        root: safeRoot,
+        path: relativePath,
+        nonce: revealNonce,
+        collapsedAncestors,
+      },
+    });
   };
 
   // 切换工作区时回收旧工作区监听句柄，避免非活跃项目残留 kqueue/inotify 监听与后台通知。
