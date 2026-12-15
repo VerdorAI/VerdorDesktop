@@ -77,6 +77,123 @@ export function mergeUserExpandedUpdate(
   return [...result];
 }
 
+/** 扁平可见文件树节点（与 `@headless-tree/core` 同源 DFS 顺序）。 */
+export interface FileTreeFlatNode {
+  readonly id: string;
+  readonly level: number;
+}
+
+/** 单个文件夹展开/收起抽屉推拉动画的精确几何与身份契约（`BUG 0132`）。 */
+export interface FolderDrawerAnimPlan {
+  readonly direction: 'open' | 'close';
+  readonly folderId: string;
+  readonly folderIdx: number;
+  readonly lastDescIdx: number;
+  readonly descendantIds: ReadonlySet<string>;
+  readonly expectedTotalCount: number;
+  readonly fullSpanPx: number;
+  readonly visualSpanPx: number;
+  readonly extraSiblingIndices: readonly number[];
+}
+
+/**
+ * 纯函数推导受控 `expandedIds` 对应的最新扁平可见树快照，
+ * 彻底避免依赖滞后一拍或残留已卸载内层子项的过期 `itemsSnapshotRef`（`BUG 0132`）。
+ */
+export function computeVisibleTreeSnapshot(
+  childrenMap: ReadonlyMap<string, readonly string[]>,
+  rootId: string,
+  expandedIds: readonly string[],
+): FileTreeFlatNode[] {
+  const expandedSet = new Set(expandedIds);
+  const result: FileTreeFlatNode[] = [];
+  const visit = (parentId: string, level: number) => {
+    const kids = childrenMap.get(parentId);
+    if (!kids) return;
+    for (const childId of kids) {
+      result.push({ id: childId, level });
+      if (expandedSet.has(childId)) {
+        visit(childId, level + 1);
+      }
+    }
+  };
+  visit(rootId, 0);
+  return result;
+}
+
+/**
+ * 基于精确扁平可见树快照计算文件夹抽屉动画的真实后代集合与推拉跨度；
+ * 以稳定 `descendantIds` 集合锁定参与卷帘裁切的后代行，杜绝越界波及外层兄弟行（`BUG 0132`）。
+ */
+export function buildFolderDrawerAnimPlan(params: {
+  readonly direction: 'open' | 'close';
+  readonly folderId: string;
+  readonly snapshot: readonly FileTreeFlatNode[];
+  readonly rowHeight: number;
+  readonly viewportHeight: number;
+}): FolderDrawerAnimPlan | null {
+  const { direction, folderId, snapshot, rowHeight, viewportHeight } = params;
+  const folderIdx = snapshot.findIndex((it) => it.id === folderId);
+  if (folderIdx < 0) return null;
+  const folderLevel = snapshot[folderIdx]!.level;
+  const descendantIds = new Set<string>();
+  let lastDescIdx = folderIdx;
+  for (let i = folderIdx + 1; i < snapshot.length; i += 1) {
+    const node = snapshot[i]!;
+    if (node.level <= folderLevel) break;
+    descendantIds.add(node.id);
+    lastDescIdx = i;
+  }
+  const descCount = descendantIds.size;
+  if (descCount <= 0) return null;
+
+  const safeViewportH = Math.max(viewportHeight || 420, rowHeight * 8);
+  const fullSpanPx = descCount * rowHeight;
+  const visualSpanPx = Math.min(fullSpanPx, safeViewportH);
+  const visibleRows = Math.ceil(safeViewportH / Math.max(1, rowHeight)) + 4;
+  const extraSiblingIndices: number[] = [];
+  for (
+    let idx = lastDescIdx + 1;
+    idx < snapshot.length && extraSiblingIndices.length < visibleRows;
+    idx += 1
+  ) {
+    extraSiblingIndices.push(idx);
+  }
+
+  return {
+    direction,
+    folderId,
+    folderIdx,
+    lastDescIdx,
+    descendantIds,
+    expectedTotalCount: snapshot.length,
+    fullSpanPx,
+    visualSpanPx,
+    extraSiblingIndices,
+  };
+}
+
+/**
+ * 依据节点稳定 `id` 与当前索引判定某行在抽屉推拉动画中的角色（`BUG 0132`）：
+ * 仅命中 `anim.descendantIds` 的真实后代会被卷帘裁切，外层兄弟行永不会被误裁切。
+ */
+export function classifyRowForDrawerAnim(
+  id: string,
+  index: number,
+  anim: Pick<FolderDrawerAnimPlan, 'folderId' | 'folderIdx' | 'lastDescIdx' | 'descendantIds'>,
+): 'above' | 'descendant' | 'sibling' {
+  if (id === anim.folderId || index <= anim.folderIdx) {
+    return 'above';
+  }
+  if (anim.descendantIds.has(id)) {
+    return 'descendant';
+  }
+  if (index > anim.lastDescIdx) {
+    return 'sibling';
+  }
+  return 'above';
+}
+
 // ==============================
 // 导出组件属性与节点前导图标
 // ==============================
@@ -189,15 +306,8 @@ export function FileTree({
   const [steppingFolderPath, setSteppingFolderPath] = React.useState<string | null>(null);
   const [arrivedPath, setArrivedPath] = React.useState<string | null>(null);
   // 统一文件夹展开/收起抽屉推拉动画状态（打开时真实推开下方兄弟行，关闭时真实拉回下方兄弟行，大小目录 100% 一致）。
-  interface FolderDrawerAnim {
+  interface FolderDrawerAnim extends FolderDrawerAnimPlan {
     readonly seq: number;
-    readonly direction: 'open' | 'close';
-    readonly folderId: string;
-    readonly folderIdx: number;
-    readonly lastDescIdx: number;
-    readonly fullSpanPx: number;
-    readonly visualSpanPx: number;
-    readonly extraSiblingIndices: readonly number[];
   }
   const [drawerAnim, setDrawerAnim] = React.useState<FolderDrawerAnim | null>(null);
   const drawerAnimRef = React.useRef<FolderDrawerAnim | null>(null);
@@ -205,16 +315,14 @@ export function FileTree({
   const drawerSeqRef = React.useRef(0);
   const drawerControlsRef = React.useRef<ReturnType<typeof animate> | null>(null);
   const treeContentRef = React.useRef<HTMLDivElement | null>(null);
-  const rowElementsRef = React.useRef<Map<number, HTMLDivElement>>(new Map());
+  const rowElementsRef = React.useRef<Map<string, { el: HTMLDivElement; index: number }>>(new Map());
   const prevExpandedForDrawerRef = React.useRef<Set<string> | null>(null);
+  const pendingUserCloseFolderRef = React.useRef<string | null>(null);
   const pendingColdExpandRef = React.useRef<{ readonly folderId: string; readonly ts: number } | null>(null);
-  const itemsSnapshotRef = React.useRef<
-    readonly { readonly id: string; readonly level: number }[]
-  >([]);
 
   const resetRowInlineDrawerStyles = React.useCallback((curRowHeight: number, totalHeightPx?: number) => {
-    for (const [idx, el] of rowElementsRef.current.entries()) {
-      el.style.transform = `translateY(${idx * curRowHeight}px)`;
+    for (const { el, index } of rowElementsRef.current.values()) {
+      el.style.transform = `translateY(${index * curRowHeight}px)`;
       el.style.opacity = '';
       el.style.clipPath = '';
       el.style.pointerEvents = '';
@@ -317,42 +425,19 @@ export function FileTree({
     (
       direction: 'open' | 'close',
       folderId: string,
-      snapshot: readonly { readonly id: string; readonly level: number }[],
+      snapshot: readonly FileTreeFlatNode[],
     ): FolderDrawerAnim | null => {
-      const folderIdx = snapshot.findIndex((it) => it.id === folderId);
-      if (folderIdx < 0) return null;
-      const folderLevel = snapshot[folderIdx]!.level;
-      let lastDescIdx = folderIdx;
-      for (let i = folderIdx + 1; i < snapshot.length; i += 1) {
-        if (snapshot[i]!.level <= folderLevel) break;
-        lastDescIdx = i;
-      }
-      const descCount = lastDescIdx - folderIdx;
-      if (descCount <= 0) return null;
-
-      const viewportH = Math.max(scrollRef.current?.clientHeight || 420, rowHeight * 8);
-      const fullSpanPx = descCount * rowHeight;
-      const visualSpanPx = Math.min(fullSpanPx, viewportH);
-      // 大文件夹展开/收起时，临时保活下方紧邻兄弟行，确保它们能被真实平滑推出视口底部或从视口底部平滑拉回。
-      const visibleRows = Math.ceil(viewportH / Math.max(1, rowHeight)) + 4;
-      const extraSiblingIndices: number[] = [];
-      for (
-        let idx = lastDescIdx + 1;
-        idx < snapshot.length && extraSiblingIndices.length < visibleRows;
-        idx += 1
-      ) {
-        extraSiblingIndices.push(idx);
-      }
-
-      return {
-        seq: ++drawerSeqRef.current,
+      const plan = buildFolderDrawerAnimPlan({
         direction,
         folderId,
-        folderIdx,
-        lastDescIdx,
-        fullSpanPx,
-        visualSpanPx,
-        extraSiblingIndices,
+        snapshot,
+        rowHeight,
+        viewportHeight: scrollRef.current?.clientHeight || 420,
+      });
+      if (!plan) return null;
+      return {
+        seq: ++drawerSeqRef.current,
+        ...plan,
       };
     },
     [rowHeight],
@@ -369,12 +454,20 @@ export function FileTree({
         ? nextEffective.filter((id) => id !== closingId)
         : nextEffective;
 
-      // 在同一次交互批处理中提前启动收起抽屉状态，确保子项一帧都不提前卸载，下方兄弟行从原位零跳变平滑拉回。
+      // 在同一次交互批处理中基于最新有效树（排除已关闭/被打断的内层目录、仅保活目标目录）提前启动收起抽屉状态，
+      // 彻底消除过期快照越界吞并外层兄弟行与双入口二次重放（BUG 0132）。
       if (effectiveMotionMode !== 'off' && stagedReveal.pendingCollapsed.length === 0) {
         const nextSet = new Set(sanitizedNext);
         const collapsedIds = expanded.filter((id) => !nextSet.has(id));
         if (collapsedIds.length === 1) {
-          const anim = buildDrawerAnimForFolder('close', collapsedIds[0]!, itemsSnapshotRef.current);
+          const targetFolderId = collapsedIds[0]!;
+          const freshCloseSnapshot = computeVisibleTreeSnapshot(
+            data.children,
+            ROOT,
+            [...sanitizedNext, targetFolderId],
+          );
+          const anim = buildDrawerAnimForFolder('close', targetFolderId, freshCloseSnapshot);
+          pendingUserCloseFolderRef.current = targetFolderId;
           if (anim) {
             const prevCtrl = drawerControlsRef.current;
             drawerControlsRef.current = null;
@@ -384,6 +477,8 @@ export function FileTree({
             }
             drawerAnimRef.current = anim;
             setDrawerAnim(anim);
+          } else {
+            stopDrawerAnim(rowHeight);
           }
         }
       }
@@ -437,15 +532,9 @@ export function FileTree({
     virtualizer.measure();
   }, [rowHeight, virtualizer]);
 
-  // 监测目录展开（含首次点击冷目录异步返回子项），在 tree.rebuildTree() 之后同步读取最新树节点并启动抽屉推开动画。
+  // 监测目录展开（含首次点击冷目录异步返回子项）与外部受控收起；
+  // 全部通过纯函数 computeVisibleTreeSnapshot 从最新 data.children 推导快照，杜绝过期快照与重复重放（BUG 0132）。
   React.useLayoutEffect(() => {
-    const currentSnapshot = tree.getItems().map((it) => ({
-      id: it.getId(),
-      level: it.getItemMeta().level,
-    }));
-    const prevSnapshot = itemsSnapshotRef.current;
-    itemsSnapshotRef.current = currentSnapshot;
-
     const prevSet = prevExpandedForDrawerRef.current;
     const nextSet = new Set(expanded);
     prevExpandedForDrawerRef.current = nextSet;
@@ -457,6 +546,7 @@ export function FileTree({
     if (effectiveMotionMode === 'off') {
       hoverPlate.hide();
       pendingColdExpandRef.current = null;
+      pendingUserCloseFolderRef.current = null;
       stopDrawerAnim(rowHeight);
       return;
     }
@@ -471,13 +561,30 @@ export function FileTree({
       if (!nextSet.has(id)) newlyClosed.push(id);
     }
 
-    // 外部直接触发收起（例如未走 setExpandedItems 的受控变更）：回退用上一帧快照保活并播收起动画
+    // 若本次收起已由 setExpandedItems 抢先启动过（含同一轮交互已结束或正在播放），直接消费标记严禁对外层二次重放
+    if (pendingUserCloseFolderRef.current && newlyClosed.includes(pendingUserCloseFolderRef.current)) {
+      const handledId = pendingUserCloseFolderRef.current;
+      pendingUserCloseFolderRef.current = null;
+      if (newlyClosed.length === 1 && newlyOpened.length === 0 && newlyClosed[0] === handledId) {
+        return;
+      }
+    } else if (newlyOpened.length > 0 || newlyClosed.length > 0) {
+      pendingUserCloseFolderRef.current = null;
+    }
+
+    // 外部直接触发收起（例如未走 setExpandedItems 的受控变更）：基于最新树（仅保活目标目录）精确构建收起动画
     if (
       newlyClosed.length === 1 &&
       newlyOpened.length === 0 &&
       !(drawerAnimRef.current?.direction === 'close' && drawerAnimRef.current.folderId === newlyClosed[0])
     ) {
-      const anim = buildDrawerAnimForFolder('close', newlyClosed[0]!, prevSnapshot);
+      const targetFolderId = newlyClosed[0]!;
+      const freshCloseSnapshot = computeVisibleTreeSnapshot(
+        data.children,
+        ROOT,
+        [...expanded, targetFolderId],
+      );
+      const anim = buildDrawerAnimForFolder('close', targetFolderId, freshCloseSnapshot);
       if (anim) {
         const prevCtrl = drawerControlsRef.current;
         drawerControlsRef.current = null;
@@ -493,6 +600,7 @@ export function FileTree({
 
     if (newlyOpened.length === 1) {
       const targetFolder = newlyOpened[0]!;
+      const currentSnapshot = computeVisibleTreeSnapshot(data.children, ROOT, effectiveExpanded);
       const anim = buildDrawerAnimForFolder('open', targetFolder, currentSnapshot);
       if (anim) {
         pendingColdExpandRef.current = null;
@@ -517,6 +625,7 @@ export function FileTree({
       if (!nextSet.has(pendingCold.folderId) || Date.now() - pendingCold.ts > 1600) {
         pendingColdExpandRef.current = null;
       } else {
+        const currentSnapshot = computeVisibleTreeSnapshot(data.children, ROOT, effectiveExpanded);
         const anim = buildDrawerAnimForFolder('open', pendingCold.folderId, currentSnapshot);
         if (anim) {
           pendingColdExpandRef.current = null;
@@ -531,24 +640,33 @@ export function FileTree({
         }
       }
     }
-  }, [expanded, data, effectiveMotionMode, rowHeight, tree, buildDrawerAnimForFolder, stopDrawerAnim]);
+  }, [expanded, effectiveExpanded, data, effectiveMotionMode, rowHeight, buildDrawerAnimForFolder, stopDrawerAnim]);
 
-  // 120fps 零 React 重渲染驱动：卷帘裁切揭开/收拢子项 + 同步推开/拉回下方兄弟行 + 同步平滑归位容器高度与 scrollTop。
+  // 当无在途抽屉动画时（含关闭动画卸载子项重排完毕后），同步归位每行 transform 与容器高度，杜绝终态回闪。
+  React.useLayoutEffect(() => {
+    if (drawerAnim) return;
+    resetRowInlineDrawerStyles(rowHeight, items.length * rowHeight);
+  }, [drawerAnim, items.length, rowHeight, resetRowInlineDrawerStyles]);
+
+  // 120fps 零 React 重渲染驱动：按稳定节点 ID（descendantIds）精确卷帘裁切后代 + 同步推开/拉回下方兄弟行。
   React.useLayoutEffect(() => {
     if (!drawerAnim) {
-      // 等关闭动画卸载完子项、React 重排完真实 row.index 之后再统一清空残留内联样式，彻底消除终态回闪 1 帧！
-      resetRowInlineDrawerStyles(rowHeight, items.length * rowHeight);
+      return;
+    }
+    const anim = drawerAnim;
+    // 若树尚未完成本拍 rebuildTree（例如打断内层关闭立即关闭外层时，前一次内层子项尚未卸载），
+    // 等待紧随其后的 rebuildTree 同步提交再起帧，杜绝对过期行错误施加动画（BUG 0132）。
+    if (items.length !== anim.expectedTotalCount) {
       return;
     }
     hoverPlate.hide();
-    const anim = drawerAnim;
     const folderBottomY = (anim.folderIdx + 1) * rowHeight;
     const isReduced = effectiveMotionMode === 'reduced';
     const isOpen = anim.direction === 'open';
     const scrollEl = scrollRef.current;
     const contentEl = treeContentRef.current;
     const viewportH = scrollEl?.clientHeight || 0;
-    const expandedTotalHeight = items.length * rowHeight;
+    const expandedTotalHeight = anim.expectedTotalCount * rowHeight;
     const closedTotalHeight = Math.max(0, expandedTotalHeight - anim.fullSpanPx);
     const startScrollTop = scrollEl?.scrollTop ?? 0;
     const maxClosedScrollTop = Math.max(0, closedTotalHeight - viewportH);
@@ -577,14 +695,15 @@ export function FileTree({
         }
       }
 
-      for (const [idx, el] of rowElementsRef.current.entries()) {
+      for (const [entryId, { el, index: idx }] of rowElementsRef.current.entries()) {
         const rowStart = idx * rowHeight;
-        if (idx <= anim.folderIdx) {
+        const role = classifyRowForDrawerAnim(entryId, idx, anim);
+        if (role === 'above') {
           el.style.transform = `translateY(${rowStart}px)`;
           el.style.opacity = '';
           el.style.clipPath = '';
           el.style.pointerEvents = '';
-        } else if (idx <= anim.lastDescIdx) {
+        } else if (role === 'descendant') {
           el.style.pointerEvents = isOpen ? '' : 'none';
           if (isReduced) {
             el.style.transform = `translateY(${rowStart}px)`;
@@ -634,7 +753,7 @@ export function FileTree({
       if (finished) return;
       finished = true;
       drawerControlsRef.current = null;
-      // 打开态立即归位；关闭态保持 p=0 终态样式直到下方 !drawerAnim 的 useLayoutEffect 在子项卸载后同步清理，杜绝回闪 1 帧！
+      // 打开态立即归位；关闭态保持 p=0 终态样式直到上方 !drawerAnim 的 useLayoutEffect 在子项卸载后同步清理，杜绝回闪 1 帧！
       if (isOpen) {
         resetRowInlineDrawerStyles(rowHeight, expandedTotalHeight);
       } else {
@@ -673,7 +792,7 @@ export function FileTree({
         resetRowInlineDrawerStyles(rowHeight, expandedTotalHeight);
       }
     };
-  }, [drawerAnim, effectiveMotionMode, rowHeight, resetRowInlineDrawerStyles]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [drawerAnim, effectiveMotionMode, items.length, rowHeight, resetRowInlineDrawerStyles]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // 落位到达柔光提示自动淡出清理。
   React.useEffect(() => {
@@ -885,9 +1004,9 @@ export function FileTree({
                   (rawRef as React.MutableRefObject<HTMLDivElement | null>).current = node;
                 }
                 if (node) {
-                  rowElementsRef.current.set(row.index, node);
+                  rowElementsRef.current.set(entry.path, { el: node, index: row.index });
                 } else {
-                  rowElementsRef.current.delete(row.index);
+                  rowElementsRef.current.delete(entry.path);
                 }
               }}
               data-slot="file-tree-row"
@@ -927,6 +1046,7 @@ export function FileTree({
                 }
                 // 若用户反手再次点击正在收拢过渡中的目录，立刻取消收起并重新展开
                 if (isFolder && isClosingFolder) {
+                  pendingUserCloseFolderRef.current = null;
                   stopDrawerAnim(rowHeight);
                   if (!expanded.includes(entry.path)) {
                     onExpandedChange([...expanded, entry.path]);
