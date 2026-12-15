@@ -112,10 +112,12 @@ export function applySessionFrame(
       updatedSession?.configOptions && updatedSession.configOptions.length > 0
         ? updatedSession.configOptions
         : prev.configOptions;
+    const baseSession = updatedSession ?? prev.session;
+    const nextSession = baseSession ? { ...baseSession, redoCount: 0 } : null;
     next = {
       ...prev,
       latestSeq: nextLatestSeq,
-      session: updatedSession ?? prev.session,
+      session: nextSession,
       capabilities: updatedSession?.harnessCapabilities ?? prev.capabilities,
       configOptions: nextConfigOptions,
       continuationMarkers: marker

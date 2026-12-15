@@ -338,6 +338,8 @@ export function mergeSessionSummaryMonotonic(
       ...incoming,
       turnStatus: existing.turnStatus,
       activeTurnId: existing.activeTurnId,
+      undoCount: existing.undoCount,
+      redoCount: existing.redoCount,
       latestSeq: bestLatestSeq,
       lastReadSeq: bestLastReadSeq,
       updatedUnixMs: bestUpdatedUnixMs,

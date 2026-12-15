@@ -178,11 +178,22 @@ export function dispatchSessionFrameEvent(
           },
         ],
       };
+      // 新用户回合一旦落盘即形成全新时间线分支，立即作废此前挂起的 Redo 状态（BUG 0124）。
+      const nextSession = prev.session
+        ? {
+            ...prev.session,
+            latestSeq: nextLatestSeq,
+            activeTurnId: targetTurnId,
+            turnStatus: 'TURN_STATUS_RUNNING' as const,
+            redoCount: 0,
+          }
+        : prev.session;
       return withUpdatedActiveTurn(prev, committedTurns, nextActive, {
         latestSeq: nextLatestSeq,
         ...commitDeliveries(prev, ev.sourceDeliveryIds),
         activeTurnId: targetTurnId,
         turnStatus: 'TURN_STATUS_RUNNING',
+        ...(nextSession !== prev.session ? { session: nextSession } : {}),
         lastError: null,
       });
     }
