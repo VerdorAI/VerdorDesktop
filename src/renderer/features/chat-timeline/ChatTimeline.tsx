@@ -3,7 +3,6 @@ import { useShallow } from 'zustand/react/shallow';
 import { ErrorMessage } from '@/components/common/ErrorMessage';
 import { AlertTriangle, ArrowDown, Loader2, RefreshCw, X } from 'lucide-react';
 import { useChatStageWidth } from '@/app/layout/chatStageWidth';
-import { VirtualList, type VirtualListHandle } from '@/components/common/VirtualList';
 import { VerdorBrandIcon } from '@/components/icons/index';
 import { Button } from '@/components/ui/button';
 import {
@@ -33,11 +32,27 @@ import { useSessionStore } from '@/stores/session.store';
 import { useUiStore } from '@/stores/ui.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 import { ActiveTurnTail } from './ActiveTurnTail';
-import { TimelineDisplayContext, useTimelineDisplayCache, VIRTUALIZATION_ITEM_THRESHOLD } from './timelineDisplay';
+import {
+  TimelineDisplayContext,
+  useTimelineDisplayCache,
+  useTimelineExpandAnchor,
+  VIRTUALIZATION_ITEM_THRESHOLD,
+  type TurnDisplay,
+} from './timelineDisplay';
+import {
+  estimateTimelineBlockHeight,
+  flattenTurnToBlocks,
+  FLOW_VIRTUAL_THRESHOLD,
+  type TimelineRenderBlock,
+} from './timelineBlocks';
+import { FlowTimelineBlockView } from './FlowTimelineBlockView';
+import {
+  FlowTimelineViewport,
+  type FlowTimelineViewportHandle,
+} from './FlowTimelineViewport';
 import { BootstrapTimeline } from './BootstrapTimeline';
 import { ContinuationMarkerRow } from './ContinuationMarkerRow';
 import { FirstMessage } from './FirstMessage';
-import { MessageTurn } from './MessageTurn';
 import { buildProviderCatalog } from '../composer/providerCatalog';
 
 // ==============================
@@ -136,7 +151,10 @@ export const ChatTimeline = React.memo(function ChatTimeline({
   );
   const harnesses = useConnectionStore((s) => s.connection.harnesses);
   const chatStageStyle = useUiStore((s) => s.chatStageStyle);
+  const timelineDisplayMode = useUiStore((s) => s.timelineDisplayMode);
+  const timelineRecentCount = useUiStore((s) => s.timelineRecentCount);
   const pushToast = useUiStore((s) => s.pushToast);
+  const [displayRevision, bumpDisplayRevision] = React.useReducer((v: number) => v + 1, 0);
   const checkpointRevision = useWorkspaceStore((s) => s.checkpointRevision);
 
   const [checkpointByTurnId, setCheckpointByTurnId] = React.useState<
@@ -351,10 +369,9 @@ export const ChatTimeline = React.memo(function ChatTimeline({
 
   const [atBottom, setAtBottom] = React.useState(true);
   const atBottomRef = React.useRef(true);
-  const plainScrollRef = React.useRef<HTMLDivElement | null>(null);
-  const virtualListRef = React.useRef<VirtualListHandle | null>(null);
+  const viewportRef = React.useRef<FlowTimelineViewportHandle | null>(null);
   const pendingScrollAnchorRef = React.useRef<{ prevHeight: number; prevTop: number } | null>(null);
-  const prevPlainMetricsRef = React.useRef<ScrollViewportMetrics | null>(null);
+  const prevViewportMetricsRef = React.useRef<ScrollViewportMetrics | null>(null);
   const userScrollUpUntilRef = React.useRef(0);
   const lastTouchYRef = React.useRef<number | null>(null);
   const settleRafRef = React.useRef<number | null>(null);
@@ -368,43 +385,23 @@ export const ChatTimeline = React.memo(function ChatTimeline({
 
   React.useEffect(() => () => cancelScheduledSettle(), [cancelScheduledSettle]);
 
-  const totalCommittedItemCount = React.useMemo(() => {
-    let count = 0;
-    for (const turn of committedTurns) {
-      count += turn.items.length;
+  // 样式切换（quiet-tactile / editorial-study / precision-workbench）时清空高度缓存并在文档流内重测（design/0052 §4）
+  React.useEffect(() => {
+    viewportRef.current?.invalidateHeights();
+  }, [chatStageStyle]);
+
+  const scrollToBottom = React.useCallback((behavior: ScrollBehavior = 'auto') => {
+    userScrollUpUntilRef.current = 0;
+    viewportRef.current?.scrollToBottom(behavior);
+    const el = viewportRef.current?.getScrollElement();
+    if (el) {
+      prevViewportMetricsRef.current = readScrollViewportMetrics(el);
     }
-    return count;
-  }, [committedTurns]);
-
-  const useVirtual =
-    committedTurns.length > VIRTUALIZATION_ITEM_THRESHOLD ||
-    totalCommittedItemCount > VIRTUALIZATION_ITEM_THRESHOLD;
-
-  // 已提交轮次无论是否虚拟化都按历史静态呈现。
-
-  const scrollToBottom = React.useCallback(
-    (behavior: ScrollBehavior = 'auto') => {
-      userScrollUpUntilRef.current = 0;
-      if (useVirtual) {
-        virtualListRef.current?.scrollToBottom(behavior);
-      } else {
-        const el = plainScrollRef.current;
-        if (el) {
-          if (behavior === 'smooth') {
-            el.scrollTo({ top: el.scrollHeight, behavior });
-          } else {
-            el.scrollTop = el.scrollHeight;
-          }
-          prevPlainMetricsRef.current = readScrollViewportMetrics(el);
-        }
-      }
-      if (!atBottomRef.current) {
-        atBottomRef.current = true;
-        setAtBottom(true);
-      }
-    },
-    [useVirtual],
-  );
+    if (!atBottomRef.current) {
+      atBottomRef.current = true;
+      setAtBottom(true);
+    }
+  }, []);
 
   // 多帧沉降置底调度器：用户发送消息或切换会话时用 force=true 强制恢复吸底并覆盖后续布局帧；
   // 若沉降期间用户主动向上滚动或触发锚点定位，立即中止以免抢占用户视角。
@@ -417,14 +414,10 @@ export const ChatTimeline = React.memo(function ChatTimeline({
       cancelScheduledSettle();
 
       const applyBottom = () => {
-        const viewport = virtualListRef.current?.getScrollElement() ?? plainScrollRef.current;
+        const viewport = viewportRef.current?.getScrollElement();
         if (!viewport || viewport.dataset.timelinePositioning) return false;
-        if (virtualListRef.current) {
-          virtualListRef.current.scrollToBottom('auto');
-        } else if (plainScrollRef.current) {
-          plainScrollRef.current.scrollTop = plainScrollRef.current.scrollHeight;
-          prevPlainMetricsRef.current = readScrollViewportMetrics(plainScrollRef.current);
-        }
+        viewportRef.current?.scrollToBottom('auto');
+        prevViewportMetricsRef.current = readScrollViewportMetrics(viewport);
         if (!atBottomRef.current) {
           atBottomRef.current = true;
           setAtBottom(true);
@@ -459,7 +452,7 @@ export const ChatTimeline = React.memo(function ChatTimeline({
 
   // 切换会话或完成初始快照同步后重置滚动位置与度量基线至底部。
   React.useEffect(() => {
-    prevPlainMetricsRef.current = null;
+    prevViewportMetricsRef.current = null;
     if (!activeSessionId || loadingSnapshot) return;
     scheduleSettleBottom({ force: true, passes: 3 });
     return () => cancelScheduledSettle();
@@ -498,18 +491,15 @@ export const ChatTimeline = React.memo(function ChatTimeline({
   );
 
   const getActiveScrollElement = React.useCallback((): HTMLDivElement | null => {
-    return useVirtual ? virtualListRef.current?.getScrollElement() ?? null : plainScrollRef.current;
-  }, [useVirtual]);
+    return viewportRef.current?.getScrollElement() ?? null;
+  }, []);
 
-  // BUG 0118：使用轻量 ResizeObserver 监听滚动视口与内容层高度变化（如代码块高亮展开、图片加载、
-  // 流式换行、输入框伸缩），仅在吸底态且无用户上滑意图时自动压底，避免异步布局增长导致提前脱底。
+  // BUG 0118：轻量监听唯一滚动容器与内容列高度变化，在吸底态且无用户上滑意图时自动压底。
   React.useEffect(() => {
     if (typeof ResizeObserver === 'undefined') return;
     const viewport = getActiveScrollElement();
     if (!viewport) return;
-    const contentEl =
-      viewport.querySelector<HTMLElement>('[data-slot="chat-timeline-column"]') ??
-      viewport.querySelector<HTMLElement>('[data-slot="virtual-list-content"]');
+    const contentEl = viewport.querySelector<HTMLElement>('[data-slot="chat-timeline-column"]');
 
     const observer = new ResizeObserver(() => {
       if (!atBottomRef.current || viewport.dataset.timelinePositioning) return;
@@ -521,7 +511,7 @@ export const ChatTimeline = React.memo(function ChatTimeline({
       observer.observe(contentEl);
     }
     return () => observer.disconnect();
-  }, [activeSessionId, loadingSnapshot, useVirtual, getActiveScrollElement, scheduleSettleBottom]);
+  }, [activeSessionId, loadingSnapshot, getActiveScrollElement, scheduleSettleBottom]);
 
   // 切换展示偏好时以变更前的正文或轮次为锚点，不因较早步骤变高而跳到下一轮。
   React.useLayoutEffect(() => {
@@ -578,23 +568,7 @@ export const ChatTimeline = React.memo(function ChatTimeline({
     }
   }, [committedTurns, getActiveScrollElement, loadingOlderMessages]);
 
-  // 锁定态下对非虚拟滚动容器挂接非 passive 滚轮/触摸拦截，确保 Ask 浮层弹出期间底层时间轴纹丝不动。
-  React.useEffect(() => {
-    if (!scrollLocked || useVirtual) return;
-    const el = plainScrollRef.current;
-    if (!el) return;
-    const preventScroll = (event: Event) => {
-      event.preventDefault();
-    };
-    el.addEventListener('wheel', preventScroll, { passive: false });
-    el.addEventListener('touchmove', preventScroll, { passive: false });
-    return () => {
-      el.removeEventListener('wheel', preventScroll);
-      el.removeEventListener('touchmove', preventScroll);
-    };
-  }, [scrollLocked, useVirtual, loadingSnapshot]);
-
-  const handlePlainWheel = React.useCallback(
+  const handleViewportWheel = React.useCallback(
     (event: React.WheelEvent<HTMLDivElement>) => {
       if (scrollLocked) return;
       if (event.deltaY < 0) {
@@ -607,12 +581,12 @@ export const ChatTimeline = React.memo(function ChatTimeline({
     [cancelScheduledSettle, scrollLocked],
   );
 
-  const handlePlainTouchStart = React.useCallback((event: React.TouchEvent<HTMLDivElement>) => {
+  const handleViewportTouchStart = React.useCallback((event: React.TouchEvent<HTMLDivElement>) => {
     if (scrollLocked) return;
     lastTouchYRef.current = event.touches[0]?.clientY ?? null;
   }, [scrollLocked]);
 
-  const handlePlainTouchMove = React.useCallback(
+  const handleViewportTouchMove = React.useCallback(
     (event: React.TouchEvent<HTMLDivElement>) => {
       if (scrollLocked) return;
       const nextY = event.touches[0]?.clientY;
@@ -626,49 +600,30 @@ export const ChatTimeline = React.memo(function ChatTimeline({
     [cancelScheduledSettle, scrollLocked],
   );
 
-  const handlePlainScroll = React.useCallback(() => {
-    const el = plainScrollRef.current;
-    if (!el) return;
-    const nextMetrics = readScrollViewportMetrics(el);
-    const userScrollUpIntent = performance.now() <= userScrollUpUntilRef.current;
-    const transition = evaluateAtBottomTransition({
-      prevAtBottom: atBottomRef.current,
-      prevMetrics: prevPlainMetricsRef.current,
-      nextMetrics,
-      thresholdPx: CHAT_TIMELINE_BOTTOM_THRESHOLD_PX,
-      userScrollUpIntent,
-    });
-
-    if (transition.shouldReassertBottom && !el.dataset.timelinePositioning) {
-      el.scrollTop = el.scrollHeight;
-      prevPlainMetricsRef.current = readScrollViewportMetrics(el);
-    } else {
-      prevPlainMetricsRef.current = nextMetrics;
-    }
-
-    if (transition.atBottom !== atBottomRef.current) {
-      atBottomRef.current = transition.atBottom;
-      setAtBottom(transition.atBottom);
-    }
-    if (!transition.atBottom && el.scrollTop <= TOP_LAZY_LOAD_THRESHOLD_PX) {
-      triggerLoadOlderMessages();
-    }
-  }, [triggerLoadOlderMessages]);
-
-  const handleVirtualAtBottomChange = React.useCallback(
-    (nextAtBottom: boolean) => {
-      if (!nextAtBottom) {
-        cancelScheduledSettle();
-      }
-      atBottomRef.current = nextAtBottom;
-      setAtBottom(nextAtBottom);
-    },
-    [cancelScheduledSettle],
-  );
-
-  const handleVirtualScroll = React.useCallback(
+  const handleViewportScroll = React.useCallback(
     (el: HTMLDivElement) => {
-      if (!atBottomRef.current && el.scrollTop <= TOP_LAZY_LOAD_THRESHOLD_PX) {
+      const nextMetrics = readScrollViewportMetrics(el);
+      const userScrollUpIntent = performance.now() <= userScrollUpUntilRef.current;
+      const transition = evaluateAtBottomTransition({
+        prevAtBottom: atBottomRef.current,
+        prevMetrics: prevViewportMetricsRef.current,
+        nextMetrics,
+        thresholdPx: CHAT_TIMELINE_BOTTOM_THRESHOLD_PX,
+        userScrollUpIntent,
+      });
+
+      if (transition.shouldReassertBottom && !el.dataset.timelinePositioning) {
+        el.scrollTop = el.scrollHeight;
+        prevViewportMetricsRef.current = readScrollViewportMetrics(el);
+      } else {
+        prevViewportMetricsRef.current = nextMetrics;
+      }
+
+      if (transition.atBottom !== atBottomRef.current) {
+        atBottomRef.current = transition.atBottom;
+        setAtBottom(transition.atBottom);
+      }
+      if (!transition.atBottom && el.scrollTop <= TOP_LAZY_LOAD_THRESHOLD_PX) {
         triggerLoadOlderMessages();
       }
     },
@@ -747,53 +702,170 @@ export const ChatTimeline = React.memo(function ChatTimeline({
     [committedTurns, getActiveScrollElement],
   );
 
-  const activeTurn = useSessionStore((s) => s.activeTurn);
+  // 仅订阅布尔值而非整个 activeTurn 对象，彻底守住 BUG 0100 高频流式 0 历史重渲染契约
+  const activeTurnStartsWithAskReply = useSessionStore((s) =>
+    Boolean(s.activeTurn && turnStartsWithAskQuestionReply(s.activeTurn)),
+  );
   const turnIdsFollowedByAskReply = React.useMemo(() => {
     const set = new Set<string>();
     for (let i = 0; i < committedTurns.length; i += 1) {
-      const nextTurn =
-        i + 1 < committedTurns.length ? committedTurns[i + 1] : activeTurn;
-      if (turnStartsWithAskQuestionReply(nextTurn)) {
+      if (i + 1 < committedTurns.length) {
+        if (turnStartsWithAskQuestionReply(committedTurns[i + 1]!)) {
+          set.add(committedTurns[i]!.turnId);
+        }
+      } else if (activeTurnStartsWithAskReply) {
         set.add(committedTurns[i]!.turnId);
       }
     }
     return set;
-  }, [activeTurn, committedTurns]);
+  }, [activeTurnStartsWithAskReply, committedTurns]);
 
-  const renderVirtualTurn = React.useCallback(
-    (turn: TimelineTurn) => {
+  const ensureTurnDisplay = React.useCallback(
+    (turnId: string): TurnDisplay => {
+      let entry = timelineCache.get(turnId);
+      if (!entry) {
+        entry = {
+          expandedSegments: new Set(),
+          details: new Set(),
+          collapsedGroups: new Set(),
+        };
+        timelineCache.set(turnId, entry);
+      }
+      return entry;
+    },
+    [timelineCache],
+  );
+
+  const expandAnchor = useTimelineExpandAnchor();
+
+  const handleToggleBlockSegment = React.useCallback(
+    (turnId: string, segmentId: string, buttonEl?: HTMLElement) => {
+      expandAnchor.lock(buttonEl);
+      const entry = ensureTurnDisplay(turnId);
+      if (entry.expandedSegments.has(segmentId)) {
+        entry.expandedSegments.delete(segmentId);
+      } else {
+        entry.expandedSegments.add(segmentId);
+      }
+      entry.collapsedGroups.clear();
+      bumpDisplayRevision();
+    },
+    [ensureTurnDisplay, expandAnchor],
+  );
+
+  const handleToggleBlockToolGroup = React.useCallback(
+    (turnId: string, groupId: string, buttonEl?: HTMLElement) => {
+      expandAnchor.lock(buttonEl);
+      const entry = ensureTurnDisplay(turnId);
+      if (entry.collapsedGroups.has(groupId)) {
+        entry.collapsedGroups.delete(groupId);
+      } else {
+        entry.collapsedGroups.add(groupId);
+      }
+      bumpDisplayRevision();
+    },
+    [ensureTurnDisplay, expandAnchor],
+  );
+
+  const handleBlockSettled = React.useCallback(() => {
+    expandAnchor.settle();
+    viewportRef.current?.notifyBlockSettled();
+  }, [expandAnchor]);
+
+  // 将所有已提交历史轮次通过 WeakMap 记忆化的纯函数拍平为唯一单层有序渲染块序列（design/0052 §2.4B）
+  const { committedBlocks, firstBlockKeyByTurnId } = React.useMemo(() => {
+    void displayRevision;
+    const flat: TimelineRenderBlock[] = [];
+    const firstKeyMap = new Map<string, string>();
+    for (const turn of committedTurns) {
       const isLatestTurn = !hasActiveTurn && turn.turnId === lastCommittedTurnId;
-      const marker = markerByFirstTurnId.get(turn.turnId);
+      const entry = timelineCache.get(turn.turnId);
+      const turnBlocks = flattenTurnToBlocks(turn, {
+        mode: timelineDisplayMode,
+        recentCount: timelineRecentCount,
+        expandedSegments: entry?.expandedSegments,
+        collapsedGroups: entry?.collapsedGroups,
+        isActiveTurn: false,
+        isLatestTurn,
+        hasSubsequentAskReply: turnIdsFollowedByAskReply.has(turn.turnId),
+        pendingApprovalToolIds: isLatestTurn ? blockedQuestionToolIds : undefined,
+        continuationMarker: markerByFirstTurnId.get(turn.turnId) ?? null,
+      });
+      const firstContentBlock = turnBlocks.find((b) => b.kind !== 'continuation_marker');
+      if (firstContentBlock && !firstKeyMap.has(turn.turnId)) {
+        firstKeyMap.set(turn.turnId, firstContentBlock.key);
+      }
+      for (const block of turnBlocks) {
+        flat.push(block);
+      }
+    }
+    return { committedBlocks: flat, firstBlockKeyByTurnId: firstKeyMap };
+  }, [
+    blockedQuestionToolIds,
+    committedTurns,
+    displayRevision,
+    hasActiveTurn,
+    lastCommittedTurnId,
+    markerByFirstTurnId,
+    timelineCache,
+    timelineDisplayMode,
+    timelineRecentCount,
+    turnIdsFollowedByAskReply,
+  ]);
+
+  const handleJumpToMarkerSourceResolved = React.useCallback(
+    (marker: TimelineContinuationMarker) => {
+      const candidateTurnIds: string[] = [];
+      if (marker.throughTurnId) {
+        candidateTurnIds.push(marker.throughTurnId);
+      }
+      const firstIdx = committedTurns.findIndex((t) => t.turnId === marker.firstTurnId);
+      if (firstIdx > 0 && committedTurns[firstIdx - 1]) {
+        candidateTurnIds.push(committedTurns[firstIdx - 1]!.turnId);
+      }
+      for (const targetId of candidateTurnIds) {
+        const blockKey = firstBlockKeyByTurnId.get(targetId);
+        if (blockKey && viewportRef.current?.scrollToKey(blockKey, 'smooth')) {
+          return;
+        }
+      }
+      handleJumpToMarkerSource(marker);
+    },
+    [committedTurns, firstBlockKeyByTurnId, handleJumpToMarkerSource],
+  );
+
+  const getBlockKey = React.useCallback((block: TimelineRenderBlock) => block.key, []);
+
+  const renderFlowBlock = React.useCallback(
+    (block: TimelineRenderBlock) => {
+      const entry = ensureTurnDisplay(block.turnId);
+      const isLatestTurn = !hasActiveTurn && block.turnId === lastCommittedTurnId;
       return (
-        <div className="pb-7">
-          {marker ? (
-            <ContinuationMarkerRow
-              marker={marker}
-              providerDisplayNames={providerDisplayNames}
-              onJumpToSource={handleJumpToMarkerSource}
-              className="mb-6"
-            />
-          ) : null}
-          <MessageTurn
-            turn={turn}
-            isLatestTurn={isLatestTurn}
-            blockedQuestionToolIds={isLatestTurn ? blockedQuestionToolIds : undefined}
-            hasSubsequentAskReply={turnIdsFollowedByAskReply.has(turn.turnId)}
-            isHydrated
-            chatStageStyle={chatStageStyle}
-            animatedStepIds={animatedStepIdsRef.current}
-            capabilities={capabilities}
-            canFork={canForkSession}
-            onForkFromTurn={handleForkFromTurn}
-            canRollback={canRollbackSession}
-            canRollbackFiles={canRollbackFilesSession}
-            checkpointSummary={checkpointByTurnId.get(turn.turnId) ?? null}
-            onRollbackToTurn={archived ? undefined : handleRollbackToTurn}
-            onOpenDiff={onOpenDiff}
-            onOpenCheckpoints={onOpenCheckpoints}
-            providerDisplayNames={providerDisplayNames}
-          />
-        </div>
+        <FlowTimelineBlockView
+          block={block}
+          isActiveTurn={false}
+          isStreamingTail={false}
+          isHydrated
+          chatStageStyle={chatStageStyle}
+          pendingApprovalToolIds={isLatestTurn ? blockedQuestionToolIds : undefined}
+          expandedDetails={entry.details}
+          onToggleSegment={handleToggleBlockSegment}
+          onToggleToolGroup={handleToggleBlockToolGroup}
+          onBlockSettled={handleBlockSettled}
+          onJumpToMarkerSource={handleJumpToMarkerSourceResolved}
+          providerDisplayNames={providerDisplayNames}
+          capabilities={capabilities}
+          canFork={canForkSession}
+          onForkFromTurn={handleForkFromTurn}
+          canRollback={canRollbackSession}
+          canRollbackFiles={canRollbackFilesSession}
+          checkpointSummary={checkpointByTurnId.get(block.turnId) ?? null}
+          onRollbackToTurn={archived ? undefined : handleRollbackToTurn}
+          onOpenDiff={onOpenDiff}
+          onOpenCheckpoints={onOpenCheckpoints}
+          insideRecentConveyor={timelineDisplayMode === 'recent' && block.kind === 'activity_step'}
+          markTurnAnchor={firstBlockKeyByTurnId.get(block.turnId) === block.key}
+        />
       );
     },
     [
@@ -805,28 +877,21 @@ export const ChatTimeline = React.memo(function ChatTimeline({
       capabilities,
       chatStageStyle,
       checkpointByTurnId,
+      ensureTurnDisplay,
+      firstBlockKeyByTurnId,
+      handleBlockSettled,
       handleForkFromTurn,
-      handleJumpToMarkerSource,
+      handleJumpToMarkerSourceResolved,
       handleRollbackToTurn,
+      handleToggleBlockSegment,
+      handleToggleBlockToolGroup,
       hasActiveTurn,
       lastCommittedTurnId,
-      markerByFirstTurnId,
-      turnIdsFollowedByAskReply,
       onOpenCheckpoints,
       onOpenDiff,
       providerDisplayNames,
+      timelineDisplayMode,
     ],
-  );
-
-  const getTurnKey = React.useCallback((turn: TimelineTurn) => turn.turnId, []);
-
-  const estimateTurnSize = React.useCallback(
-    (index: number) => {
-      const turn = committedTurns[index];
-      if (!turn) return 160;
-      return Math.min(960, Math.max(110, turn.items.length * 64 + 60));
-    },
-    [committedTurns],
   );
 
   const gapBanner = streamGapNotice ? (
@@ -992,30 +1057,27 @@ export const ChatTimeline = React.memo(function ChatTimeline({
             <span>正在从节点同步会话快照…</span>
           </div>
         </div>
-      ) : useVirtual ? (
-        <VirtualList
-          timelineScroll
+      ) : (
+        <FlowTimelineViewport
+          viewportRef={viewportRef}
+          blocks={committedBlocks}
+          getKey={getBlockKey}
+          estimateHeight={estimateTimelineBlockHeight}
+          renderBlock={renderFlowBlock}
+          virtualThreshold={FLOW_VIRTUAL_THRESHOLD}
+          isAtBottomRef={atBottomRef}
           scrollLocked={scrollLocked}
-          listRef={virtualListRef}
-          items={committedTurns}
-          renderItem={renderVirtualTurn}
-          getItemKey={getTurnKey}
-          estimateSize={estimateTurnSize}
-          overscan={6}
-          bottomThresholdPx={CHAT_TIMELINE_BOTTOM_THRESHOLD_PX}
-          onAtBottomChange={handleVirtualAtBottomChange}
-          onScroll={handleVirtualScroll}
-          aria-label="对话时间轴"
+          dataPlanPadded={hasFloatingPlan}
+          onScroll={handleViewportScroll}
+          onWheel={handleViewportWheel}
+          onTouchStart={handleViewportTouchStart}
+          onTouchMove={handleViewportTouchMove}
           style={scrollRightPaddingStyle}
-          className={cn(
-            'verdor-floating-scrollbar flex-1 pl-6 pr-4 pb-8',
-            hasFloatingPlan ? 'pt-14' : 'pt-4',
-          )}
-          innerClassName="mx-auto w-full"
-          innerStyle={stageMaxWidthStyle}
+          columnStyle={stageMaxWidthStyle}
+          className={cn(hasFloatingPlan ? 'pt-14' : 'pt-4')}
           header={
             gapBanner || errorBanner || olderHistoryBanner || editorialHeaderNode || bootstrapSummaryNode ? (
-              <div className="space-y-3 pb-3">
+              <div style={stageMaxWidthStyle} className="mx-auto w-full space-y-3 pb-3">
                 {gapBanner}
                 {errorBanner}
                 {olderHistoryBanner}
@@ -1024,78 +1086,14 @@ export const ChatTimeline = React.memo(function ChatTimeline({
               </div>
             ) : null
           }
-          footer={<div className="pt-1 pb-2">{tailElement}</div>}
+          footer={
+            <div className="flex flex-col pt-1 pb-2">
+              {firstMessage ? <FirstMessage {...firstMessage} /> : null}
+              {tailElement}
+              {!firstMessage && committedTurns.length === 0 ? <EmptySessionPlaceholder /> : null}
+            </div>
+          }
         />
-      ) : (
-        <div
-          ref={plainScrollRef}
-          data-timeline-scroll
-          data-scroll-locked={scrollLocked ? 'true' : undefined}
-          onScroll={handlePlainScroll}
-          onWheel={handlePlainWheel}
-          onTouchStart={handlePlainTouchStart}
-          onTouchMove={handlePlainTouchMove}
-          data-plan-padded={hasFloatingPlan ? 'true' : undefined}
-          style={scrollRightPaddingStyle}
-          className={cn(
-            'verdor-floating-scrollbar flex-1 pl-6 pr-4 pb-8',
-            scrollLocked ? 'overflow-y-hidden overscroll-none' : 'overflow-y-auto',
-            hasFloatingPlan ? 'pt-14' : 'pt-4',
-          )}
-        >
-          {gapBanner}
-          {errorBanner}
-          {olderHistoryBanner}
-          <div
-            data-slot="chat-timeline-column"
-            style={stageMaxWidthStyle}
-            className="mx-auto flex w-full flex-col gap-7"
-          >
-            {editorialHeaderNode}
-            {bootstrapSummaryNode}
-            {committedTurns.map((turn) => {
-              const isLatestTurn = !hasActiveTurn && turn.turnId === lastCommittedTurnId;
-              const marker = markerByFirstTurnId.get(turn.turnId);
-              return (
-                <React.Fragment key={turn.turnId}>
-                  {marker ? (
-                    <ContinuationMarkerRow
-                      marker={marker}
-                      providerDisplayNames={providerDisplayNames}
-                      onJumpToSource={handleJumpToMarkerSource}
-                    />
-                  ) : null}
-                  <MessageTurn
-                    turn={turn}
-                    isLatestTurn={isLatestTurn}
-                    blockedQuestionToolIds={isLatestTurn ? blockedQuestionToolIds : undefined}
-                    hasSubsequentAskReply={turnIdsFollowedByAskReply.has(turn.turnId)}
-                    chatStageStyle={chatStageStyle}
-                    isHydrated
-                    animatedStepIds={animatedStepIdsRef.current}
-                    capabilities={capabilities}
-                    canFork={canForkSession}
-                    onForkFromTurn={handleForkFromTurn}
-                    canRollback={canRollbackSession}
-                    canRollbackFiles={canRollbackFilesSession}
-                    checkpointSummary={checkpointByTurnId.get(turn.turnId) ?? null}
-                    onRollbackToTurn={archived ? undefined : handleRollbackToTurn}
-                    onOpenDiff={onOpenDiff}
-                    onOpenCheckpoints={onOpenCheckpoints}
-                    providerDisplayNames={providerDisplayNames}
-                  />
-                </React.Fragment>
-              );
-            })}
-
-            {firstMessage ? <FirstMessage {...firstMessage} /> : null}
-            {tailElement}
-
-            {!firstMessage && committedTurns.length === 0 ? (
-              <EmptySessionPlaceholder />
-            ) : null}
-          </div>
-        </div>
       )}
 
       {/* 仅使用透明度与位移的合成层吸底按钮，避免触发重排或绘制闪烁；锁定底层滚动期间隐藏防干扰。 */}

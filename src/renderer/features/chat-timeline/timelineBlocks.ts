@@ -1,0 +1,1120 @@
+/**
+ * `[Renderer]` 对话时间线四段单向纯函数派生管线：分段归并、展示模式投影、扁平块拍平与语义轨道着色（`design/0052`）。
+ *
+ * @remarks
+ * 严格遵循 `design/0052`（ADR）§3.2 架构：
+ * `TimelineTurn[] → groupTurnSegments → projectActivities → flattenTurnToBlocks → attachSemanticRailMeta`。
+ * - 按 `TimelineTurn` 对象引用做 `WeakMap` 记忆化缓存，高频流式更新 `activeTurn` 时历史轮次块数组引用 100% 稳定（守住 `BUG 0100`）；
+ * - 按助手正文 / `steer` / `follow_up` / `slash` 自然隔离各 `activity` 过程段（守住 `BUG 0104`）；
+ * - 展开过程组 `<= 30` 步保持 `tool_group_inline` 享受 `VelvetCollapse` 动画，`> 30` 步自动拍平为 `tool_group_header` + 连续 `activity_step` 直接纳入单层虚拟化；
+ * - 孤立单块与最终正常回复恒为 `chained: false`（贴左 `x = 0`），中间回复按整块单点化（`neutral-ring`）。
+ */
+
+import type { TimelineDisplayMode } from '@shared/types/preferences';
+import type {
+  SemanticRailDotKind,
+  SemanticRailMeta,
+  SemanticRailTone,
+} from '@/components/ui/semantic-timeline-rail';
+import type {
+  MessageTimelineItem,
+  TimelineContinuationMarker,
+  TimelineItem,
+  TimelineTurn,
+  ToolCallTimelineItem,
+} from '@/entities/timeline/index';
+import {
+  isApprovalAllowed,
+  isAskUserQuestionToolName,
+  parseAskUserQuestionInput,
+  parseAskUserQuestionReplyMessage,
+  stripRedundantAskQuestionFallbackText,
+} from '@/features/approval/index';
+import {
+  partitionActivityTimelineNodes,
+  type ActivityTimelineNode,
+  type ActivityTimelineToolGroupSegment,
+} from './ActivityTimeline';
+import { isCompactToolCall } from './TimelineStep';
+import { projectActivities, type ActivitySegmentProjection } from './timelineDisplay';
+
+// ==============================
+// 导出常量、分段类型与扁平渲染块契约
+// ==============================
+
+/** 单层文档流虚拟化启用阈值：总扁平块数 `<= 60` 走全量文档流快路径（`design/0052` §2.4B）。 */
+export const FLOW_VIRTUAL_THRESHOLD = 60;
+
+/** 展开过程组拍平阈值：`<= 30` 步走 `tool_group_inline`（丝绒折叠动画），`> 30` 步拍平进入单层虚拟索引。 */
+export const FLAT_TOOL_GROUP_STEP_THRESHOLD = 30;
+
+/** 轮内分段归并结果联合类型。 */
+export type TurnSegment =
+  | { readonly kind: 'user'; readonly item: MessageTimelineItem }
+  | { readonly kind: 'steer'; readonly item: MessageTimelineItem }
+  | { readonly kind: 'follow_up'; readonly item: MessageTimelineItem }
+  | { readonly kind: 'assistant'; readonly item: MessageTimelineItem }
+  | { readonly kind: 'slash'; readonly item: MessageTimelineItem }
+  | { readonly kind: 'system'; readonly item: MessageTimelineItem }
+  | { readonly kind: 'activity'; readonly id: string; readonly nodes: readonly ActivityTimelineNode[] };
+
+/** {@link groupTurnSegments} 的可选判定上下文。 */
+export interface GroupTurnSegmentsOptions {
+  readonly turnStatus?: TimelineTurn['status'];
+  readonly isLatestTurn?: boolean;
+  readonly hasSubsequentAskReply?: boolean;
+}
+
+/** 单层文档流扁平块联合类型（每个块均有跨重渲染稳定的确定性 `key`，对齐 `design/0052` §3.2）。 */
+export type TimelineRenderBlock =
+  | {
+      readonly kind: 'continuation_marker';
+      readonly key: string;
+      readonly turnId: string;
+      readonly marker: TimelineContinuationMarker;
+    }
+  | {
+      readonly kind: 'user_message';
+      readonly key: string;
+      readonly turnId: string;
+      readonly turn: TimelineTurn;
+      readonly item: MessageTimelineItem;
+      readonly isTurnHead: boolean;
+    }
+  | {
+      readonly kind: 'steer_or_followup';
+      readonly key: string;
+      readonly turnId: string;
+      readonly turn: TimelineTurn;
+      readonly item: MessageTimelineItem;
+      readonly subKind: 'steer' | 'follow_up';
+    }
+  | {
+      readonly kind: 'interim_prose';
+      readonly key: string;
+      readonly turnId: string;
+      readonly turn: TimelineTurn;
+      readonly item: MessageTimelineItem;
+      readonly cleanedText: string;
+      readonly showAttribution: boolean;
+      readonly rail: SemanticRailMeta;
+    }
+  | {
+      readonly kind: 'final_prose';
+      readonly key: string;
+      readonly turnId: string;
+      readonly turn: TimelineTurn;
+      readonly item: MessageTimelineItem;
+      readonly cleanedText: string;
+      readonly showAttribution: boolean;
+    }
+  | {
+      readonly kind: 'activity_segment_toggle';
+      readonly key: string;
+      readonly turnId: string;
+      readonly turn: TimelineTurn;
+      readonly segmentId: string;
+      readonly mode: TimelineDisplayMode;
+      readonly recentCount: number;
+      readonly projection: ActivitySegmentProjection;
+      readonly allNodes: readonly ActivityTimelineNode[];
+      readonly showAttribution: boolean;
+      readonly rail: SemanticRailMeta;
+      readonly neckToTone?: SemanticRailTone;
+      readonly tailBridgeFromTone?: SemanticRailTone;
+      /** 当隐藏步骤数 <= 30 时由折叠头内嵌 VelvetCollapse 零弹跳展开，保持下方可见步骤锚点与左轨连贯。 */
+      readonly inlineHiddenNodes?: readonly ActivityTimelineNode[];
+      readonly isLastActiveSegment?: boolean;
+    }
+  | {
+      readonly kind: 'tool_group_inline';
+      readonly key: string;
+      readonly turnId: string;
+      readonly turn: TimelineTurn;
+      readonly segmentId: string;
+      readonly group: ActivityTimelineToolGroupSegment;
+      readonly collapsed: boolean;
+      readonly stepOffset: number;
+      readonly isLastActiveSegment: boolean;
+      readonly showAttribution: boolean;
+      readonly rail: SemanticRailMeta;
+      readonly neckToTone: SemanticRailTone;
+      readonly tailBridgeFromTone: SemanticRailTone;
+    }
+  | {
+      readonly kind: 'tool_group_header';
+      readonly key: string;
+      readonly turnId: string;
+      readonly turn: TimelineTurn;
+      readonly segmentId: string;
+      readonly group: ActivityTimelineToolGroupSegment;
+      readonly collapsed: boolean;
+      readonly sticky: boolean;
+      readonly showAttribution: boolean;
+      readonly rail: SemanticRailMeta;
+      readonly neckToTone: SemanticRailTone;
+    }
+  | {
+      readonly kind: 'activity_step';
+      readonly key: string;
+      readonly turnId: string;
+      readonly turn: TimelineTurn;
+      readonly segmentId: string;
+      readonly node: ActivityTimelineNode;
+      readonly stepIndex: number;
+      readonly isThinkingActive: boolean;
+      readonly isWaitingApproval: boolean;
+      readonly showAttribution: boolean;
+      readonly rail: SemanticRailMeta;
+      readonly insideGroupId?: string;
+    }
+  | {
+      readonly kind: 'slash_output';
+      readonly key: string;
+      readonly turnId: string;
+      readonly turn: TimelineTurn;
+      readonly item: MessageTimelineItem;
+    }
+  | {
+      readonly kind: 'system_notice';
+      readonly key: string;
+      readonly turnId: string;
+      readonly turn: TimelineTurn;
+      readonly item: MessageTimelineItem;
+      readonly rail?: SemanticRailMeta;
+    }
+  | {
+      readonly kind: 'turn_footer_actions';
+      readonly key: string;
+      readonly turnId: string;
+      readonly turn: TimelineTurn;
+      readonly assistantPlainText: string;
+    };
+
+/** {@link flattenTurnToBlocks} 的派生参数。 */
+export interface FlattenTurnOptions {
+  /** 当前展示模式（`all` / `collapsed` / `recent`）。 */
+  readonly mode: TimelineDisplayMode;
+  /** `recent` 模式下每段保留的最近步骤数（`5..50`）。 */
+  readonly recentCount: number;
+  /** 本轮已手动展开的 `activity` 段 ID 集合（仅 `collapsed` / `recent` 生效）。 */
+  readonly expandedSegments?: ReadonlySet<string>;
+  /** 本轮已手动折叠的 `tool_group` ID 集合（`all` 模式下生效）。 */
+  readonly collapsedGroups?: ReadonlySet<string>;
+  /** 本轮是否为实时运行中的活跃轮次。 */
+  readonly isActiveTurn?: boolean;
+  /** 本轮是否为对话最末一轮。 */
+  readonly isLatestTurn?: boolean;
+  /** 下一轮是否直接以交互式问答回执开场（`BUG 0092`）。 */
+  readonly hasSubsequentAskReply?: boolean;
+  /** 当前等待用户在输入舱 `DockedRim` 审批的 `toolCallId` 集合（用于呈现 `amber-spin`）。 */
+  readonly pendingApprovalToolIds?: ReadonlySet<string>;
+  /** 本轮前置的跨渠道接续标记（可选）。 */
+  readonly continuationMarker?: TimelineContinuationMarker | null;
+  /** 若活跃轮次底部挂接 `SemanticTailOrb`，传入尾徽章语义色以保持末尾下出线连贯。 */
+  readonly liveTailTone?: SemanticRailTone | null;
+  /** 是否强制开启语义左轨入链（例如活跃轮次底部挂着 `SemanticTailOrb` 时，即使仅 1 步也已与尾徽章成链）。 */
+  readonly forceChainedForLiveTail?: boolean;
+}
+
+// ==============================
+// 私有辅助：前置上下文解析、节点语义分类与缓存键
+// ==============================
+
+const CONTEXT_DELTA_PREFIX_RE =
+  /^[ \t]*【本轮上下文变更[：:]\s*([^】]+)】(?:[ \t]*\r?\n+([\s\S]*)|[ \t]*)$/;
+
+function stripContextDeltaForAskCheck(text: string): string {
+  const match = CONTEXT_DELTA_PREFIX_RE.exec(text);
+  return match ? (match[2] ?? '') : text;
+}
+
+function isActivityItem(item: TimelineItem): item is ActivityTimelineNode {
+  return item.kind === 'thinking' || item.kind === 'tool_call' || item.kind === 'approval_resolved';
+}
+
+function isQuestionToolItem(item: TimelineItem): item is ToolCallTimelineItem {
+  return (
+    item.kind === 'tool_call' &&
+    (item.activity.verb === 'question' || isAskUserQuestionToolName(item.toolName))
+  );
+}
+
+/**
+ * 将单个 {@link ActivityTimelineNode} 分类为五态语义圆点与对应轨道线色（`design/0052` §2.1C）。
+ */
+export function classifyActivityNodeRail(
+  node: ActivityTimelineNode,
+  options?: {
+    readonly isThinkingActive?: boolean;
+    readonly pendingApprovalToolIds?: ReadonlySet<string>;
+  },
+): { readonly dotKind: SemanticRailDotKind; readonly tone: SemanticRailTone } {
+  if (node.kind === 'thinking') {
+    if (options?.isThinkingActive) {
+      return { dotKind: 'running-spin', tone: 'neutral' };
+    }
+    return { dotKind: 'bamboo-solid', tone: 'bamboo' };
+  }
+
+  if (node.kind === 'approval_resolved') {
+    if (isApprovalAllowed(node.decision)) {
+      return { dotKind: 'bamboo-solid', tone: 'bamboo' };
+    }
+    return { dotKind: 'cinnabar-solid', tone: 'cinnabar' };
+  }
+
+  // tool_call 分支
+  if (options?.pendingApprovalToolIds?.has(node.toolCallId)) {
+    return { dotKind: 'amber-spin', tone: 'amber' };
+  }
+  if (node.status === 'running') {
+    return { dotKind: 'running-spin', tone: 'neutral' };
+  }
+  if (node.status === 'aborted') {
+    return { dotKind: 'neutral-solid', tone: 'neutral' };
+  }
+  if (node.isError) {
+    return { dotKind: 'cinnabar-solid', tone: 'cinnabar' };
+  }
+  if (
+    node.gitEvent ||
+    isCompactToolCall(node) ||
+    node.activity.verb === 'git_commit' ||
+    node.activity.verb === 'git_push' ||
+    node.activity.verb === 'git_switch_repo'
+  ) {
+    return { dotKind: 'lapis-ring', tone: 'lapis' };
+  }
+  if (
+    node.activity.verb === 'subagent' ||
+    node.activity.verb === 'subsession' ||
+    Boolean(node.linkedSubagentId)
+  ) {
+    return { dotKind: 'neutral-solid', tone: 'neutral' };
+  }
+  return { dotKind: 'bamboo-solid', tone: 'bamboo' };
+}
+
+/**
+ * 根据过程组或过程段摘要状态计算组头圆点形态与线色。
+ */
+export function classifyGroupHeadRail(options: {
+  readonly hasRunning: boolean;
+  readonly hasError: boolean;
+  readonly hasPendingApproval?: boolean;
+}): { readonly dotKind: SemanticRailDotKind; readonly tone: SemanticRailTone } {
+  if (options.hasPendingApproval) {
+    return { dotKind: 'amber-spin', tone: 'amber' };
+  }
+  if (options.hasRunning) {
+    return { dotKind: 'running-spin', tone: 'neutral' };
+  }
+  if (options.hasError) {
+    return { dotKind: 'cinnabar-solid', tone: 'cinnabar' };
+  }
+  return { dotKind: 'bamboo-solid', tone: 'bamboo' };
+}
+
+function defaultRailMeta(
+  dotKind: SemanticRailDotKind,
+  fromTone: SemanticRailTone,
+  dotTopPx = 11,
+  indentKind: 'text' | 'card' = 'text',
+): SemanticRailMeta {
+  return {
+    chained: false,
+    indentKind,
+    dotTopPx,
+    dotKind,
+    prevTone: null,
+    fromTone,
+    toTone: null,
+  };
+}
+
+function isChainableBlock(
+  block: TimelineRenderBlock,
+): block is Extract<
+  TimelineRenderBlock,
+  | { kind: 'interim_prose' }
+  | { kind: 'activity_segment_toggle' }
+  | { kind: 'tool_group_inline' }
+  | { kind: 'tool_group_header' }
+  | { kind: 'activity_step' }
+  | { kind: 'system_notice'; rail: SemanticRailMeta }
+> {
+  if (block.kind === 'system_notice') {
+    return block.rail !== undefined;
+  }
+  return (
+    block.kind === 'interim_prose' ||
+    block.kind === 'activity_segment_toggle' ||
+    block.kind === 'tool_group_inline' ||
+    block.kind === 'tool_group_header' ||
+    block.kind === 'activity_step'
+  );
+}
+
+/** 判断单个过程组块当前是否展开呈现多条可见步骤（折叠成单行时视作孤立单行，不单独显示前置轨道圆点）。 */
+function isExpandedMultiStepGroupBlock(block: TimelineRenderBlock): boolean {
+  if (block.kind === 'tool_group_inline' || block.kind === 'tool_group_header') {
+    return !block.collapsed && block.group.nodes.length >= 2;
+  }
+  if (block.kind === 'activity_segment_toggle') {
+    return block.projection.expanded && Boolean(block.inlineHiddenNodes && block.inlineHiddenNodes.length >= 1);
+  }
+  return false;
+}
+
+/** 返回某个链内块向下一个外部块交接时使用的真实尾部语义色（展开过程组取末子步色，其余取本块 `fromTone`）。 */
+function resolveBlockOutgoingTone(block: TimelineRenderBlock): SemanticRailTone {
+  if (block.kind === 'tool_group_inline' && !block.collapsed) {
+    return block.tailBridgeFromTone;
+  }
+  if (block.kind === 'activity_segment_toggle' && block.projection.expanded && block.tailBridgeFromTone) {
+    return block.tailBridgeFromTone;
+  }
+  if ('rail' in block && block.rail) {
+    return block.rail.fromTone;
+  }
+  return 'neutral';
+}
+
+// ==============================
+// 导出阶段一：分段归并（唯一源）
+// ==============================
+
+/**
+ * 将单轮原始 {@link TimelineItem} 序列按语义边界归并为有序 {@link TurnSegment} 列表。
+ *
+ * @remarks
+ * - 连续的思考、工具调用与已裁决审批归入同一 `activity` 段；
+ * - 助手正文、用户发言、`steer` / `follow_up`、`slash` 与系统提示自然切开前后 `activity` 段（守住 `BUG 0104`）；
+ * - 自动执行已允许审批原位合入操作行（`BUG 0066` / `BUG 0086`）与冗余 `AskUserQuestion` 步骤收敛（`BUG 0092`）。
+ */
+export function groupTurnSegments(
+  items: readonly TimelineItem[],
+  options?: GroupTurnSegmentsOptions,
+): TurnSegment[] {
+  const segments: TurnSegment[] = [];
+  let currentActivity: ActivityTimelineNode[] | null = null;
+
+  const flushActivity = () => {
+    if (currentActivity && currentActivity.length > 0) {
+      segments.push({
+        kind: 'activity',
+        id: `act-${currentActivity[0]!.id}`,
+        nodes: currentActivity,
+      });
+      currentActivity = null;
+    }
+  };
+
+  const hasInlineAskReply = items.some((item) => {
+    if (item.kind === 'user') {
+      if (item.attachments?.length) return false;
+      return Boolean(parseAskUserQuestionReplyMessage(stripContextDeltaForAskCheck(item.text)));
+    }
+    if (item.kind === 'steer' || item.kind === 'follow_up') {
+      return Boolean(parseAskUserQuestionReplyMessage(item.text));
+    }
+    return false;
+  });
+  const suppressQuestionTools = hasInlineAskReply || Boolean(options?.hasSubsequentAskReply);
+
+  const callCounts = new Map<string, number>();
+  const granted = new Set<string>();
+  const suppressedQuestionToolIds = new Set<string>();
+  const lastQuestionIdxByCallId = new Map<string, number>();
+
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i]!;
+    if (isQuestionToolItem(item)) {
+      if (item.toolCallId.trim()) {
+        lastQuestionIdxByCallId.set(item.toolCallId, i);
+      }
+      const isPendingLatest = Boolean(options?.isLatestTurn && item.status === 'running');
+      if (suppressQuestionTools || isPendingLatest) {
+        if (item.toolCallId.trim()) {
+          suppressedQuestionToolIds.add(item.toolCallId);
+        }
+        continue;
+      }
+    }
+    if (item.kind === 'tool_call' && item.toolCallId.trim()) {
+      callCounts.set(item.toolCallId, (callCounts.get(item.toolCallId) ?? 0) + 1);
+    }
+    if (item.kind === 'approval_resolved' && isApprovalAllowed(item.decision) && item.toolCallId) {
+      granted.add(item.toolCallId);
+    }
+  }
+
+  for (const id of granted) {
+    if (callCounts.get(id) !== 1) granted.delete(id);
+  }
+
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i]!;
+    if (item.kind === 'approval_resolved') {
+      if (item.toolCallId && suppressedQuestionToolIds.has(item.toolCallId)) continue;
+      if (granted.has(item.toolCallId) && isApprovalAllowed(item.decision)) continue;
+    }
+    if (isQuestionToolItem(item)) {
+      if (suppressQuestionTools) continue;
+      if (options?.isLatestTurn && item.status === 'running') continue;
+      if (item.toolCallId.trim() && lastQuestionIdxByCallId.get(item.toolCallId) !== i) continue;
+    }
+
+    if (isActivityItem(item)) {
+      if (!currentActivity) {
+        currentActivity = [];
+      }
+      let normalized: ActivityTimelineNode =
+        item.kind === 'tool_call' && granted.has(item.toolCallId)
+          ? { ...item, approvalGranted: true }
+          : item;
+      if (
+        normalized.kind === 'tool_call' &&
+        isQuestionToolItem(normalized) &&
+        normalized.status === 'running' &&
+        options?.turnStatus !== 'running'
+      ) {
+        normalized = { ...normalized, status: 'completed' };
+      }
+      currentActivity.push(normalized);
+      continue;
+    }
+
+    flushActivity();
+
+    switch (item.kind) {
+      case 'user':
+        segments.push({ kind: 'user', item });
+        break;
+      case 'steer':
+        segments.push({ kind: 'steer', item });
+        break;
+      case 'follow_up':
+        segments.push({ kind: 'follow_up', item });
+        break;
+      case 'assistant':
+        segments.push({ kind: 'assistant', item });
+        break;
+      case 'slash':
+        segments.push({ kind: 'slash', item });
+        break;
+      case 'system':
+        segments.push({ kind: 'system', item });
+        break;
+    }
+  }
+
+  flushActivity();
+  return segments;
+}
+
+// ==============================
+// 导出阶段四：语义轨道拓扑着色纯函数
+// ==============================
+
+/**
+ * 为同一轮内的扁平块列表计算链内拓扑（孤立态判定 + `prevTone` / `fromTone` / `toTone` 接力色）。
+ *
+ * @remarks
+ * - 链内节点总数 `<= 1` 且未要求挂接活态尾徽章时，全部保持 `chained: false`（贴左 `x = 0`、无点无线）；
+ * - 链内节点总数 `>= 2`（或活跃轮底部挂接 `SemanticTailOrb`）时，依次贯通两段零负溢出竖线；
+ * - 若前驱为展开态过程组，后继块的 `prevTone` 自动取该过程组末子步的语义色，实现零色差接力。
+ */
+export function attachSemanticRailMeta(
+  blocks: readonly TimelineRenderBlock[],
+  options?: {
+    readonly forceChainedForLiveTail?: boolean;
+    readonly liveTailTone?: SemanticRailTone | null;
+  },
+): readonly TimelineRenderBlock[] {
+  const chainIndices: number[] = [];
+  for (let i = 0; i < blocks.length; i += 1) {
+    if (isChainableBlock(blocks[i]!)) {
+      chainIndices.push(i);
+    }
+  }
+
+  // 仅当可见链内行总数 > 1（>= 2 个链内块，或单个已展开的多步过程组）时才展示左侧语义轨道与圆点；
+  // 折叠后仅剩单行且无其他链内节点时回归孤立态（chained: false，贴左 x=0 无点无线）。
+  const hasExpandedMultiStepGroup = chainIndices.some((idx) =>
+    isExpandedMultiStepGroupBlock(blocks[idx]!),
+  );
+  const shouldChain =
+    chainIndices.length >= 2 ||
+    hasExpandedMultiStepGroup ||
+    (chainIndices.length === 1 && Boolean(options?.forceChainedForLiveTail));
+
+  if (chainIndices.length === 0) {
+    return blocks;
+  }
+
+  const next = blocks.slice();
+  for (let pos = 0; pos < chainIndices.length; pos += 1) {
+    const idx = chainIndices[pos]!;
+    const current = next[idx]!;
+    if (!isChainableBlock(current)) continue;
+
+    if (!shouldChain) {
+      next[idx] = {
+        ...current,
+        rail: {
+          ...current.rail,
+          chained: false,
+          prevTone: null,
+          toTone: null,
+        },
+      };
+      continue;
+    }
+
+    const prevBlock = pos > 0 ? next[chainIndices[pos - 1]!]! : null;
+    const nextBlock = pos + 1 < chainIndices.length ? next[chainIndices[pos + 1]!]! : null;
+
+    const prevTone = prevBlock ? resolveBlockOutgoingTone(prevBlock) : null;
+    const toTone = nextBlock
+      ? isChainableBlock(nextBlock)
+        ? nextBlock.rail.fromTone
+        : null
+      : (options?.liveTailTone ?? null);
+
+    next[idx] = {
+      ...current,
+      rail: {
+        ...current.rail,
+        chained: true,
+        prevTone,
+        toTone,
+      },
+    };
+  }
+
+  return next;
+}
+
+// ==============================
+// 导出阶段三：轮次拍平与 WeakMap 记忆化缓存
+// ==============================
+
+const turnBlockCache = new WeakMap<TimelineTurn, Map<string, readonly TimelineRenderBlock[]>>();
+
+function serializeSet(set: ReadonlySet<string> | undefined): string {
+  if (!set || set.size === 0) return '';
+  if (set.size === 1) {
+    for (const v of set) return v;
+  }
+  return Array.from(set).sort().join('\u0001');
+}
+
+function buildFlattenCacheKey(options: FlattenTurnOptions): string {
+  return [
+    options.mode,
+    options.recentCount,
+    options.isActiveTurn ? '1' : '0',
+    options.isLatestTurn ? '1' : '0',
+    options.hasSubsequentAskReply ? '1' : '0',
+    options.forceChainedForLiveTail ? '1' : '0',
+    options.liveTailTone ?? '',
+    options.continuationMarker?.operationId ?? '',
+    serializeSet(options.expandedSegments),
+    serializeSet(options.collapsedGroups),
+    serializeSet(options.pendingApprovalToolIds),
+  ].join('|');
+}
+
+/**
+ * 将单个 {@link TimelineTurn} 完整派生并拍平为带语义轨道元信息的有序 {@link TimelineRenderBlock} 序列。
+ *
+ * @remarks
+ * - 对历史冻结轮次按 `TimelineTurn` 引用做 `WeakMap` 记忆化，确保流式输出期间历史轮次块数组引用 100% 不变；
+ * - 严守按助手正文自然隔离 `activity` 段（`BUG 0104`）、`recent` 模式不叠加二层「过程步骤」折叠头（`BUG 0089`）、
+ *   最终正常回复永不入链、中间回复整块单点（`neutral-ring`）与超长组（`> 30` 步）自动拍平进入单层虚拟化。
+ */
+export function flattenTurnToBlocks(
+  turn: TimelineTurn,
+  options: FlattenTurnOptions,
+): readonly TimelineRenderBlock[] {
+  const cacheKey = buildFlattenCacheKey(options);
+  let perTurn = turnBlockCache.get(turn);
+  const cached = perTurn?.get(cacheKey);
+  if (cached) {
+    return cached;
+  }
+
+  const segments = groupTurnSegments(turn.items, {
+    turnStatus: turn.status,
+    isLatestTurn: options.isLatestTurn,
+    hasSubsequentAskReply: options.hasSubsequentAskReply,
+  });
+
+  if (segments.length === 0) {
+    const empty: readonly TimelineRenderBlock[] = options.continuationMarker
+      ? [
+          {
+            kind: 'continuation_marker',
+            key: `marker:${turn.turnId}:${options.continuationMarker.operationId}`,
+            turnId: turn.turnId,
+            marker: options.continuationMarker,
+          },
+        ]
+      : [];
+    if (!perTurn) {
+      perTurn = new Map();
+      turnBlockCache.set(turn, perTurn);
+    }
+    perTurn.set(cacheKey, empty);
+    return empty;
+  }
+
+  const expandedSegments = options.expandedSegments ?? new Set<string>();
+  const collapsedGroups = options.collapsedGroups ?? new Set<string>();
+  const pendingApprovalToolIds = options.pendingApprovalToolIds;
+  const activity = projectActivities(segments, options.mode, options.recentCount, expandedSegments);
+
+  const turnAskQuestions = [];
+  for (const item of turn.items) {
+    if (item.kind !== 'tool_call') continue;
+    const parsed = parseAskUserQuestionInput(item.toolName, item.inputJson);
+    if (parsed) turnAskQuestions.push(parsed);
+  }
+
+  // 判断哪一段助手正文是当前「结项文本（final_prose）」：
+  // 1) 乐观结项：只要最后一条非空助手正文之后尚未出现 activity/system，即使回合仍在运行中也先按结项文本贴左（x=0、无圆点无竖线）流式输出；
+  // 2) 因果升级：若后续真有工具/思考/系统节点接续，同一 key（assistant:<turnId>:<itemId>）原位升级为 interim_prose，整块文本平滑右移 30px 并弹出空心灰点与连线接上后续工具。
+  let lastNonEmptyAssistantIdx = -1;
+  let hasActivityOrSystemAfterLastAssistant = false;
+  const cleanedAssistantByIdx = new Map<number, string>();
+  const assistantTexts: string[] = [];
+
+  for (let i = 0; i < segments.length; i += 1) {
+    const seg = segments[i]!;
+    if (seg.kind === 'assistant') {
+      const cleaned =
+        turnAskQuestions.length > 0
+          ? stripRedundantAskQuestionFallbackText(seg.item.text, turnAskQuestions)
+          : seg.item.text;
+      cleanedAssistantByIdx.set(i, cleaned);
+      if (cleaned.trim().length > 0) {
+        lastNonEmptyAssistantIdx = i;
+        hasActivityOrSystemAfterLastAssistant = false;
+        assistantTexts.push(cleaned);
+      }
+    } else if (lastNonEmptyAssistantIdx !== -1 && (seg.kind === 'activity' || seg.kind === 'system')) {
+      hasActivityOrSystemAfterLastAssistant = true;
+    }
+  }
+
+  const finalAssistantIdx =
+    lastNonEmptyAssistantIdx !== -1 && !hasActivityOrSystemAfterLastAssistant
+      ? lastNonEmptyAssistantIdx
+      : -1;
+
+  const firstAssistantOrActivityIdx = segments.findIndex(
+    (seg) => seg.kind === 'assistant' || seg.kind === 'activity',
+  );
+  let attributionConsumed = false;
+  let seenUserHead = false;
+  const rawBlocks: TimelineRenderBlock[] = [];
+
+  if (options.continuationMarker) {
+    rawBlocks.push({
+      kind: 'continuation_marker',
+      key: `marker:${turn.turnId}:${options.continuationMarker.operationId}`,
+      turnId: turn.turnId,
+      marker: options.continuationMarker,
+    });
+  }
+
+  const consumeAttribution = (segIdx: number): boolean => {
+    if (attributionConsumed || firstAssistantOrActivityIdx === -1) return false;
+    if (segIdx >= firstAssistantOrActivityIdx) {
+      attributionConsumed = true;
+      return true;
+    }
+    return false;
+  };
+
+  for (let segIdx = 0; segIdx < segments.length; segIdx += 1) {
+    const seg = segments[segIdx]!;
+
+    if (seg.kind === 'user') {
+      const isTurnHead = !seenUserHead;
+      seenUserHead = true;
+      rawBlocks.push({
+        kind: 'user_message',
+        key: `user:${turn.turnId}:${seg.item.id}`,
+        turnId: turn.turnId,
+        turn,
+        item: seg.item,
+        isTurnHead,
+      });
+      continue;
+    }
+
+    if (seg.kind === 'steer' || seg.kind === 'follow_up') {
+      rawBlocks.push({
+        kind: 'steer_or_followup',
+        key: `${seg.kind}:${turn.turnId}:${seg.item.id}`,
+        turnId: turn.turnId,
+        turn,
+        item: seg.item,
+        subKind: seg.kind,
+      });
+      continue;
+    }
+
+    if (seg.kind === 'assistant') {
+      const cleanedText = cleanedAssistantByIdx.get(segIdx) ?? seg.item.text;
+      if (!cleanedText.trim()) continue;
+      const showAttribution = consumeAttribution(segIdx);
+
+      // 统一使用 `assistant:<turnId>:<itemId>` 作为确定性 key：
+      // 当流式结项文本后面突然接续工具时，React 复用同一 DOM 与 AssistantProse 实例，触发平滑右移 + 弹点 + 绘线而零闪烁。
+      const stableAssistantKey = `assistant:${turn.turnId}:${seg.item.id}`;
+      if (segIdx === finalAssistantIdx) {
+        rawBlocks.push({
+          kind: 'final_prose',
+          key: stableAssistantKey,
+          turnId: turn.turnId,
+          turn,
+          item: seg.item,
+          cleanedText,
+          showAttribution,
+        });
+      } else {
+        rawBlocks.push({
+          kind: 'interim_prose',
+          key: stableAssistantKey,
+          turnId: turn.turnId,
+          turn,
+          item: seg.item,
+          cleanedText,
+          showAttribution,
+          rail: defaultRailMeta('neutral-ring', 'neutral', 11, 'text'),
+        });
+      }
+      continue;
+    }
+
+    if (seg.kind === 'activity') {
+      const projection = activity.slices.get(seg.nodes)!;
+      const visibleNodes = projection.nodes;
+      const showToggle = projection.hidden > 0;
+      if (!showToggle && visibleNodes.length === 0) continue;
+
+      const isLastSegActive = Boolean(options.isActiveTurn && segIdx === segments.length - 1);
+      const lastVisibleNode = visibleNodes[visibleNodes.length - 1];
+
+      const hasPendingInSeg = seg.nodes.some(
+        (n) => n.kind === 'tool_call' && Boolean(pendingApprovalToolIds?.has(n.toolCallId)),
+      );
+      const hasAnyRunningInSeg = seg.nodes.some(
+        (n) =>
+          (n.kind === 'tool_call' && n.status === 'running') ||
+          (n.kind === 'thinking' && isLastSegActive && n === lastVisibleNode),
+      );
+      const hasAnyErrorInSeg = seg.nodes.some(
+        (n) =>
+          (n.kind === 'tool_call' && n.isError) ||
+          (n.kind === 'approval_resolved' && !isApprovalAllowed(n.decision)),
+      );
+
+      if (showToggle) {
+        const hiddenNodes = seg.nodes.slice(0, projection.hidden);
+        const useInlineVelvetHidden =
+          hiddenNodes.length > 0 && hiddenNodes.length <= FLAT_TOOL_GROUP_STEP_THRESHOLD;
+        // 采用内联 VelvetCollapse 时，下方保留的最近步骤（trailingNodes）始终以稳定 key 原位留在文档流中，
+        // 展开/收起只在折叠头内部平滑伸缩，避免硬切突变并支持精确锁定下方可视化范围向上排布。
+        const flatVisibleNodes = useInlineVelvetHidden
+          ? seg.nodes.slice(projection.hidden)
+          : visibleNodes;
+        const flatOffset = useInlineVelvetHidden ? projection.hidden : projection.offset;
+
+        const headRailInfo = classifyGroupHeadRail({
+          hasPendingApproval: hasPendingInSeg,
+          hasRunning: projection.running || (!projection.expanded && hasAnyRunningInSeg),
+          hasError: projection.failures > 0 || (!projection.expanded && hasAnyErrorInSeg),
+        });
+        const firstInnerNode = useInlineVelvetHidden ? hiddenNodes[0] : visibleNodes[0];
+        const lastInnerNode = useInlineVelvetHidden
+          ? hiddenNodes[hiddenNodes.length - 1]
+          : lastVisibleNode;
+        const firstInnerRail = firstInnerNode
+          ? classifyActivityNodeRail(firstInnerNode, {
+              isThinkingActive: isLastSegActive && firstInnerNode === lastVisibleNode,
+              pendingApprovalToolIds,
+            })
+          : null;
+        const lastInnerRail = lastInnerNode
+          ? classifyActivityNodeRail(lastInnerNode, {
+              isThinkingActive: isLastSegActive && lastInnerNode === lastVisibleNode,
+              pendingApprovalToolIds,
+            })
+          : null;
+
+        rawBlocks.push({
+          kind: 'activity_segment_toggle',
+          key: `toggle:${turn.turnId}:${seg.id}`,
+          turnId: turn.turnId,
+          turn,
+          segmentId: seg.id,
+          mode: options.mode,
+          recentCount: options.recentCount,
+          projection,
+          allNodes: seg.nodes,
+          showAttribution: consumeAttribution(segIdx),
+          rail: defaultRailMeta(headRailInfo.dotKind, headRailInfo.tone, 12, 'text'),
+          neckToTone: firstInnerRail?.tone,
+          tailBridgeFromTone: lastInnerRail?.tone,
+          ...(useInlineVelvetHidden
+            ? {
+                inlineHiddenNodes: hiddenNodes,
+                isLastActiveSegment: isLastSegActive,
+              }
+            : {}),
+        });
+
+        // 在段级控制头已接管的模式（collapsed 展开后 / recent）下，剩余单层步骤块直接平铺，不叠加二层「过程步骤」折叠头（BUG 0089）
+        for (let i = 0; i < flatVisibleNodes.length; i += 1) {
+          const node = flatVisibleNodes[i]!;
+          const isThinkingActive = isLastSegActive && node === lastVisibleNode && node.kind === 'thinking';
+          const isWaitingApproval =
+            node.kind === 'tool_call' && Boolean(pendingApprovalToolIds?.has(node.toolCallId));
+          const nodeRail = classifyActivityNodeRail(node, {
+            isThinkingActive,
+            pendingApprovalToolIds,
+          });
+          rawBlocks.push({
+            kind: 'activity_step',
+            key: `step:${turn.turnId}:${seg.id}:${node.id}`,
+            turnId: turn.turnId,
+            turn,
+            segmentId: seg.id,
+            node,
+            stepIndex: flatOffset + i,
+            isThinkingActive,
+            isWaitingApproval,
+            showAttribution: false,
+            rail: defaultRailMeta(nodeRail.dotKind, nodeRail.tone, 11, 'text'),
+          });
+        }
+        continue;
+      }
+
+      // `all` 展示模式：按连续常规节点分组，里程碑独立成块
+      const partitioned = partitionActivityTimelineNodes(visibleNodes);
+      let runningStepCursor = projection.offset;
+
+      for (const part of partitioned) {
+        if (part.kind !== 'tool_group') {
+          const node = part.node;
+          const isThinkingActive = isLastSegActive && node === lastVisibleNode && node.kind === 'thinking';
+          const isWaitingApproval =
+            node.kind === 'tool_call' && Boolean(pendingApprovalToolIds?.has(node.toolCallId));
+          const nodeRail = classifyActivityNodeRail(node, {
+            isThinkingActive,
+            pendingApprovalToolIds,
+          });
+          rawBlocks.push({
+            kind: 'activity_step',
+            key: `step:${turn.turnId}:${seg.id}:${node.id}`,
+            turnId: turn.turnId,
+            turn,
+            segmentId: seg.id,
+            node,
+            stepIndex: runningStepCursor,
+            isThinkingActive,
+            isWaitingApproval,
+            showAttribution: consumeAttribution(segIdx),
+            rail: defaultRailMeta(nodeRail.dotKind, nodeRail.tone, 11, 'text'),
+          });
+          runningStepCursor += 1;
+          continue;
+        }
+
+        const groupPendingApproval = part.nodes.some(
+          (n) => n.kind === 'tool_call' && Boolean(pendingApprovalToolIds?.has(n.toolCallId)),
+        );
+        const isLastPartitionInActiveSeg =
+          isLastSegActive && part === partitioned[partitioned.length - 1];
+        const groupHasActiveThinking =
+          isLastPartitionInActiveSeg &&
+          part.nodes[part.nodes.length - 1] === lastVisibleNode &&
+          lastVisibleNode?.kind === 'thinking';
+        const isGroupCollapsed = collapsedGroups.has(part.id);
+        const headRailInfo = classifyGroupHeadRail({
+          hasPendingApproval: groupPendingApproval,
+          hasRunning: part.hasRunning || groupHasActiveThinking,
+          hasError: part.hasError,
+        });
+        const firstChild = part.nodes[0]!;
+        const lastChild = part.nodes[part.nodes.length - 1]!;
+        const firstChildRail = classifyActivityNodeRail(firstChild, {
+          isThinkingActive: isLastSegActive && firstChild === lastVisibleNode,
+          pendingApprovalToolIds,
+        });
+        const lastChildRail = classifyActivityNodeRail(lastChild, {
+          isThinkingActive: isLastSegActive && lastChild === lastVisibleNode,
+          pendingApprovalToolIds,
+        });
+
+        // 子步骤 > 30 且处于展开态时：拍平为 group_header + 连续 activity_step 块进入单层虚拟化，零双层嵌套！
+        if (!isGroupCollapsed && part.nodes.length > FLAT_TOOL_GROUP_STEP_THRESHOLD) {
+          rawBlocks.push({
+            kind: 'tool_group_header',
+            key: `group-head:${turn.turnId}:${part.id}`,
+            turnId: turn.turnId,
+            turn,
+            segmentId: seg.id,
+            group: part,
+            collapsed: false,
+            sticky: !showToggle,
+            showAttribution: consumeAttribution(segIdx),
+            rail: defaultRailMeta(headRailInfo.dotKind, headRailInfo.tone, 12, 'text'),
+            neckToTone: firstChildRail.tone,
+          });
+          for (let j = 0; j < part.nodes.length; j += 1) {
+            const child = part.nodes[j]!;
+            const isThinkingActive = isLastSegActive && child === lastVisibleNode && child.kind === 'thinking';
+            const isWaitingApproval =
+              child.kind === 'tool_call' && Boolean(pendingApprovalToolIds?.has(child.toolCallId));
+            const childRail = classifyActivityNodeRail(child, {
+              isThinkingActive,
+              pendingApprovalToolIds,
+            });
+            rawBlocks.push({
+              kind: 'activity_step',
+              key: `step:${turn.turnId}:${seg.id}:${child.id}`,
+              turnId: turn.turnId,
+              turn,
+              segmentId: seg.id,
+              node: child,
+              stepIndex: runningStepCursor + j,
+              isThinkingActive,
+              isWaitingApproval,
+              showAttribution: false,
+              rail: defaultRailMeta(childRail.dotKind, childRail.tone, 11, 'text'),
+              insideGroupId: part.id,
+            });
+          }
+        } else {
+          rawBlocks.push({
+            kind: 'tool_group_inline',
+            key: `group:${turn.turnId}:${part.id}`,
+            turnId: turn.turnId,
+            turn,
+            segmentId: seg.id,
+            group: part,
+            collapsed: isGroupCollapsed,
+            stepOffset: runningStepCursor,
+            isLastActiveSegment: isLastPartitionInActiveSeg,
+            showAttribution: consumeAttribution(segIdx),
+            rail: defaultRailMeta(headRailInfo.dotKind, headRailInfo.tone, 12, 'text'),
+            neckToTone: firstChildRail.tone,
+            tailBridgeFromTone: lastChildRail.tone,
+          });
+        }
+        runningStepCursor += part.nodes.length;
+      }
+      continue;
+    }
+
+    if (seg.kind === 'slash') {
+      rawBlocks.push({
+        kind: 'slash_output',
+        key: `slash:${turn.turnId}:${seg.item.id}`,
+        turnId: turn.turnId,
+        turn,
+        item: seg.item,
+      });
+      continue;
+    }
+
+    // system_notice：若本轮已有过程/中间回复且属于中断或错误收尾，挂入左轨以无色/朱砂实心点干净收尾
+    const isAbortedOrTerminalInChain =
+      turn.status === 'aborted' || seg.item.isError || seg.item.text.includes('轮次已中断');
+    rawBlocks.push({
+      kind: 'system_notice',
+      key: `sys:${turn.turnId}:${seg.item.id}`,
+      turnId: turn.turnId,
+      turn,
+      item: seg.item,
+      ...(isAbortedOrTerminalInChain
+        ? {
+            rail: defaultRailMeta(
+              seg.item.isError ? 'cinnabar-solid' : 'neutral-solid',
+              seg.item.isError ? 'cinnabar' : 'neutral',
+              11,
+              'text',
+            ),
+          }
+        : {}),
+    });
+  }
+
+  const assistantPlainText = assistantTexts.join('\n\n').trim();
+  if (!options.isActiveTurn && assistantPlainText.length > 0) {
+    rawBlocks.push({
+      kind: 'turn_footer_actions',
+      key: `footer:${turn.turnId}`,
+      turnId: turn.turnId,
+      turn,
+      assistantPlainText,
+    });
+  }
+
+  const attached = attachSemanticRailMeta(rawBlocks, {
+    forceChainedForLiveTail: options.forceChainedForLiveTail,
+    liveTailTone: options.liveTailTone,
+  });
+
+  if (!perTurn) {
+    perTurn = new Map();
+    turnBlockCache.set(turn, perTurn);
+  }
+  // 单轮缓存槽上限保护，防止极端场景下用户高频切换展开状态造成 Map 增长
+  if (perTurn.size >= 8) {
+    perTurn.clear();
+  }
+  perTurn.set(cacheKey, attached);
+  return attached;
+}
+
+/**
+ * 为 {@link TimelineHeightIndex} 提供贴合块类型的初始估高（px），降低长会话首次定位偏移。
+ */
+export function estimateTimelineBlockHeight(block: TimelineRenderBlock): number {
+  switch (block.kind) {
+    case 'continuation_marker':
+      return 48;
+    case 'user_message':
+      return 74;
+    case 'steer_or_followup':
+      return 64;
+    case 'interim_prose':
+      return Math.min(360, Math.max(44, Math.ceil(block.cleanedText.length / 42) * 24 + 20));
+    case 'final_prose':
+      return Math.min(480, Math.max(48, Math.ceil(block.cleanedText.length / 42) * 24 + 24));
+    case 'activity_segment_toggle':
+      return block.projection.expanded && block.inlineHiddenNodes?.length
+        ? 34 + block.inlineHiddenNodes.length * 32
+        : 34;
+    case 'tool_group_header':
+      return 34;
+    case 'tool_group_inline':
+      return block.collapsed ? 34 : 34 + block.group.nodes.length * 32;
+    case 'activity_step':
+      return 32;
+    case 'slash_output':
+      return 84;
+    case 'system_notice':
+      return 30;
+    case 'turn_footer_actions':
+      return 36;
+  }
+}

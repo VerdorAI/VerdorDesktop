@@ -452,8 +452,8 @@ export interface ToolCallTimelineItem {
   readonly output: string;
   /** 工具执行是否以错误结束。 */
   readonly isError: boolean;
-  /** 工具运行生命周期状态。 */
-  readonly status: 'running' | 'completed';
+  /** 工具运行生命周期状态（`aborted` 表示轮次中断时由前端强制收敛的非运行终态，见 `design/0052`）。 */
+  readonly status: 'running' | 'completed' | 'aborted';
   /** 工具执行耗时（毫秒，仅在完成态且服务端返回时存在）。 */
   readonly durationMs?: number;
   /** 条目创建的 Unix 毫秒时间戳。 */

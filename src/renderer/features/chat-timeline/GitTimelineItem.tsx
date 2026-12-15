@@ -14,6 +14,7 @@ import {
   GitCommitHorizontal,
   Loader2,
 } from 'lucide-react';
+import { BlurSwapText } from '@/components/ui/blur-swap-text';
 import { TimelineRailLayout } from '@/components/ui/timeline-rail';
 import {
   sanitizeGitCommandOutput,
@@ -43,8 +44,10 @@ export interface GitTimelineItemProps {
   expandedDetails?: Set<string>;
   /** 从工具调用中识别出的结构化 Git 事件元数据（提交、推送或切换仓库）。 */
   gitEvent: GitEventMetadata;
-  /** 是否在左侧图标下方继续绘制垂直 1px 时间轴连接线。 */
+  /** 是否在左侧图标下方继续绘制垂直 1px 时间轴连接线（`railMode === 'legacy'` 时生效）。 */
   showConnector: boolean;
+  /** 轨道布局模式：`'semantic'` 下外层由语义轨道承载左轴，行内仅保留中性 Lucide 图标。 */
+  railMode?: 'legacy' | 'semantic';
   /** 渐进模糊入场动画交错延迟（毫秒）；传入 `null` 表示跳过入场动画。 */
   enterDelayMs: number | null;
   /** 附加到最外层 `role="listitem"` 节点的样式类名。 */
@@ -67,10 +70,12 @@ export const GitTimelineItem = React.memo(function GitTimelineItem({
   item,
   gitEvent,
   showConnector,
+  railMode = 'legacy',
   enterDelayMs,
   expandedDetails,
   className,
 }: GitTimelineItemProps) {
+  const isSemanticRail = railMode === 'semantic';
   const disclosure = { nodeId: item.id, expandedDetails };
   const isRunning = item.status === 'running';
   const enterMotion = useTimelineEnterMotion(enterDelayMs);
@@ -95,41 +100,36 @@ export const GitTimelineItem = React.memo(function GitTimelineItem({
     const hasInlinePush = Boolean(!batchEntries && commit.inlinePush);
     const hasBody = Boolean(batchEntries) || hasMetaRow || hasChangedFiles || hasInlinePush || Boolean(cleanedOutput);
 
-    return (
-      <m.div
-        ref={enterMotion.ref}
-        role="listitem"
-        data-slot="git-timeline-item"
-        data-git-kind="git_commit"
-        data-collapsible="false"
-        initial={enterMotion.initial}
-        animate={enterMotion.animate}
-        transition={enterMotion.transition}
-        onAnimationComplete={enterMotion.onAnimationComplete}
-        className={cn('flex gap-3', className)}
-      >
-        <TimelineRailLayout
-          showConnector={showConnector}
-          icon={
-            item.isError ? (
-              <AlertCircle className="size-3.5 text-destructive" strokeWidth={1.75} />
-            ) : isRunning ? (
-              <Loader2 className="size-3.5 spin-slow text-primary" strokeWidth={1.75} />
-            ) : (
-              <GitCommitHorizontal className="size-3.5 text-primary" strokeWidth={1.75} />
-            )
-          }
+    const commitIcon = item.isError ? (
+      <AlertCircle className="size-3.5 text-muted-foreground" strokeWidth={1.75} />
+    ) : isRunning && !isSemanticRail ? (
+      <Loader2 className="size-3.5 spin-slow text-muted-foreground" strokeWidth={1.75} />
+    ) : (
+      <GitCommitHorizontal className="size-3.5 text-muted-foreground" strokeWidth={1.75} />
+    );
+
+    const commitContent = (
+      <>
+        <div
+          data-step-running={isRunning ? 'true' : undefined}
+          className={cn(
+            'flex min-h-[22px] items-center justify-between gap-2 px-1 -ml-1',
+            isRunning && 'verdor-step-row-shimmer',
+          )}
         >
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex min-w-0 flex-1 items-center gap-2 text-[13.5px]">
-              <span
-                className={cn(
-                  'shrink-0 font-medium',
-                  item.isError ? 'text-destructive' : isRunning ? 'text-primary' : 'text-foreground',
-                )}
-              >
-                {verbText}
+          <div className="flex min-w-0 flex-1 items-center gap-1.5 text-[13px]">
+            {isSemanticRail ? (
+              <span className="inline-flex shrink-0 items-center text-muted-foreground" aria-hidden="true">
+                {commitIcon}
               </span>
+            ) : null}
+            <BlurSwapText
+              text={verbText}
+              className={cn(
+                'shrink-0 font-medium',
+                item.isError ? 'text-destructive' : isRunning ? 'text-foreground' : 'text-foreground/90',
+              )}
+            />
               {batchEntries ? (
                 <span className="min-w-0 truncate text-foreground/90 tabular">
                   {batchEntries.length} 个项目提交
@@ -276,7 +276,29 @@ export const GitTimelineItem = React.memo(function GitTimelineItem({
               ) : null}
             </div>
           ) : null}
-        </TimelineRailLayout>
+      </>
+    );
+
+    return (
+      <m.div
+        ref={enterMotion.ref}
+        role="listitem"
+        data-slot="git-timeline-item"
+        data-git-kind="git_commit"
+        data-collapsible="false"
+        initial={enterMotion.initial}
+        animate={enterMotion.animate}
+        transition={enterMotion.transition}
+        onAnimationComplete={enterMotion.onAnimationComplete}
+        className={cn('flex', isSemanticRail ? 'flex-col' : 'gap-3', className)}
+      >
+        {isSemanticRail ? (
+          <div className="min-w-0 flex-1">{commitContent}</div>
+        ) : (
+          <TimelineRailLayout showConnector={showConnector} icon={commitIcon}>
+            {commitContent}
+          </TimelineRailLayout>
+        )}
       </m.div>
     );
   }
@@ -290,42 +312,36 @@ export const GitTimelineItem = React.memo(function GitTimelineItem({
       ? Array.from(new Set(pushEntries.map((e) => e.repo).filter((r): r is string => Boolean(r))))
       : [];
     const singleRefKind = push.refKind ?? 'commit';
+    const pushIcon = item.isError ? (
+      <AlertCircle className="size-3.5 text-muted-foreground" strokeWidth={1.75} />
+    ) : isRunning && !isSemanticRail ? (
+      <Loader2 className="size-3.5 spin-slow text-muted-foreground" strokeWidth={1.75} />
+    ) : (
+      <ArrowUp className="size-3.5 text-muted-foreground" strokeWidth={1.75} />
+    );
 
-    return (
-      <m.div
-        ref={enterMotion.ref}
-        role="listitem"
-        data-slot="git-timeline-item"
-        data-git-kind="git_push"
-        data-collapsible="false"
-        initial={enterMotion.initial}
-        animate={enterMotion.animate}
-        transition={enterMotion.transition}
-        onAnimationComplete={enterMotion.onAnimationComplete}
-        className={cn('flex gap-3', className)}
-      >
-        <TimelineRailLayout
-          showConnector={showConnector}
-          icon={
-            item.isError ? (
-              <AlertCircle className="size-3.5 text-destructive" strokeWidth={1.75} />
-            ) : isRunning ? (
-              <Loader2 className="size-3.5 spin-slow text-primary" strokeWidth={1.75} />
-            ) : (
-              <ArrowUp className="size-3.5 text-primary" strokeWidth={1.75} />
-            )
-          }
+    const pushContent = (
+      <>
+        <div
+          data-step-running={isRunning ? 'true' : undefined}
+          className={cn(
+            'flex min-h-[22px] items-center justify-between gap-2 px-1 -ml-1',
+            isRunning && 'verdor-step-row-shimmer',
+          )}
         >
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2 text-[13.5px]">
-              <span
-                className={cn(
-                  'shrink-0 font-medium',
-                  item.isError ? 'text-destructive' : isRunning ? 'text-primary' : 'text-foreground',
-                )}
-              >
-                {verbText}
+          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5 text-[13px]">
+            {isSemanticRail ? (
+              <span className="inline-flex shrink-0 items-center text-muted-foreground" aria-hidden="true">
+                {pushIcon}
               </span>
+            ) : null}
+            <BlurSwapText
+              text={verbText}
+              className={cn(
+                'shrink-0 font-medium',
+                item.isError ? 'text-destructive' : isRunning ? 'text-foreground' : 'text-foreground/90',
+              )}
+            />
               {pushEntries ? (
                 <>
                   <span className="shrink-0 text-foreground/90 tabular">
@@ -438,7 +454,29 @@ export const GitTimelineItem = React.memo(function GitTimelineItem({
               ))}
             </div>
           ) : null}
-        </TimelineRailLayout>
+      </>
+    );
+
+    return (
+      <m.div
+        ref={enterMotion.ref}
+        role="listitem"
+        data-slot="git-timeline-item"
+        data-git-kind="git_push"
+        data-collapsible="false"
+        initial={enterMotion.initial}
+        animate={enterMotion.animate}
+        transition={enterMotion.transition}
+        onAnimationComplete={enterMotion.onAnimationComplete}
+        className={cn('flex', isSemanticRail ? 'flex-col' : 'gap-3', className)}
+      >
+        {isSemanticRail ? (
+          <div className="min-w-0 flex-1">{pushContent}</div>
+        ) : (
+          <TimelineRailLayout showConnector={showConnector} icon={pushIcon}>
+            {pushContent}
+          </TimelineRailLayout>
+        )}
       </m.div>
     );
   }
@@ -447,6 +485,49 @@ export const GitTimelineItem = React.memo(function GitTimelineItem({
   const { switchRepo } = gitEvent;
   const verbText = isRunning ? '切换仓库中' : '已切换仓库';
   const showArrow = Boolean(switchRepo.fromRepo && switchRepo.fromRepo !== switchRepo.toRepo);
+  const switchIcon =
+    isRunning && !isSemanticRail ? (
+      <Loader2 className="size-3.5 spin-slow text-muted-foreground" strokeWidth={1.75} />
+    ) : (
+      <ArrowLeftRight className="size-3.5 text-muted-foreground" strokeWidth={1.75} />
+    );
+
+  const switchContent = (
+    <div
+      data-step-running={isRunning ? 'true' : undefined}
+      className={cn(
+        'flex min-h-[22px] flex-wrap items-center gap-x-1.5 gap-y-0.5 px-1 -ml-1 text-[13px]',
+        isRunning && 'verdor-step-row-shimmer',
+      )}
+    >
+      {isSemanticRail ? (
+        <span className="inline-flex shrink-0 items-center text-muted-foreground" aria-hidden="true">
+          {switchIcon}
+        </span>
+      ) : null}
+      <BlurSwapText
+        text={verbText}
+        className={cn('font-medium', isRunning ? 'text-foreground' : 'text-foreground/85')}
+      />
+      {showArrow ? (
+        <>
+          <span className="font-mono text-[12px] text-muted-foreground">
+            {switchRepo.fromRepo}
+          </span>
+          <span className="text-muted-foreground/70" aria-hidden="true">
+            →
+          </span>
+        </>
+      ) : null}
+      <span className="font-mono text-[12px] text-foreground">{switchRepo.toRepo}</span>
+      {switchRepo.toBranch ? (
+        <span className="font-mono text-[11.5px] text-muted-foreground">
+          ({switchRepo.toBranch})
+        </span>
+      ) : null}
+      {item.approvalGranted ? <ApprovalGrantedTag /> : null}
+    </div>
+  );
 
   return (
     <m.div
@@ -459,39 +540,15 @@ export const GitTimelineItem = React.memo(function GitTimelineItem({
       animate={enterMotion.animate}
       transition={enterMotion.transition}
       onAnimationComplete={enterMotion.onAnimationComplete}
-      className={cn('flex gap-3', className)}
+      className={cn('flex', isSemanticRail ? 'flex-col' : 'gap-3', className)}
     >
-      <TimelineRailLayout
-        showConnector={showConnector}
-        icon={
-          isRunning ? (
-            <Loader2 className="size-3.5 spin-slow text-primary" strokeWidth={1.75} />
-          ) : (
-            <ArrowLeftRight className="size-3.5 text-muted-foreground" strokeWidth={1.75} />
-          )
-        }
-      >
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[13.5px]">
-          <span className="font-medium text-foreground/85">{verbText}</span>
-          {showArrow ? (
-            <>
-              <span className="font-mono text-[12.5px] text-muted-foreground">
-                {switchRepo.fromRepo}
-              </span>
-              <span className="text-muted-foreground/70" aria-hidden="true">
-                →
-              </span>
-            </>
-          ) : null}
-          <span className="font-mono text-[12.5px] text-foreground">{switchRepo.toRepo}</span>
-          {switchRepo.toBranch ? (
-            <span className="font-mono text-[12px] text-muted-foreground">
-              ({switchRepo.toBranch})
-            </span>
-          ) : null}
-          {item.approvalGranted ? <ApprovalGrantedTag /> : null}
-        </div>
-      </TimelineRailLayout>
+      {isSemanticRail ? (
+        <div className="min-w-0 flex-1">{switchContent}</div>
+      ) : (
+        <TimelineRailLayout showConnector={showConnector} icon={switchIcon}>
+          {switchContent}
+        </TimelineRailLayout>
+      )}
     </m.div>
   );
 });

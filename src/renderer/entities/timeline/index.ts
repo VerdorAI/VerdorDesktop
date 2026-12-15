@@ -127,6 +127,7 @@ export { buildSubagentTimelineTurn } from './reducer-subagents';
 export { hydrateSessionSnapshot, prependOlderSessionMessages } from './snapshot';
 export {
   deriveLiveActivitySnapshot,
+  formatCompactTurnTokens,
   formatElapsedClock,
   LIVE_STALL_THRESHOLD_MS,
   type DeriveLiveActivityInput,

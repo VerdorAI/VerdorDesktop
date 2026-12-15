@@ -1,6 +1,12 @@
 import * as React from 'react';
-import { deriveLiveActivitySnapshot } from '@/entities/timeline/index';
+import { BlurSwapText } from '@/components/ui/blur-swap-text';
+import {
+  deriveLiveActivitySnapshot,
+  formatCompactTurnTokens,
+  formatElapsedClock,
+} from '@/entities/timeline/index';
 import { isAskUserQuestionToolName } from '@/features/approval/index';
+import { cn } from '@/lib/utils';
 import { useSessionStore } from '@/stores/session.store';
 import { useUiStore } from '@/stores/ui.store';
 import { LiveActivitySvg } from './LiveActivitySvg';
@@ -26,15 +32,18 @@ export interface ActiveTurnTailProps {
   onOpenCheckpoints?: () => void;
 }
 
+// ==============================
+// 导出活跃轮次流式尾部容器
+// ==============================
+
 /**
- * `[Renderer]` 隔离高频流式增量订阅的活跃轮次尾部容器。
+ * `[Renderer]` 隔离高频流式增量订阅的活跃轮次尾部容器（`design/0052` ADR）。
  *
  * @remarks
- * 独占订阅 `useSessionStore` 中的 `activeTurn`、`view.pendingApprovals` 与 `view.capabilities`，
- * 从而将高频率的文本、思考过程与工具增量渲染隔离在尾部局部节点内，保证历史已提交的
- * {@link MessageTurn} 与外层 `ChatTimeline` 在流式输出期间保持 **0 次重渲染**。
- * 全部阻塞式权限审批统一收口至 `ComposerBar` 顶沿融合式 `DockedRim` 托盘（`workRimSlot`），
- * 本组件仅维持活跃轮次正文流与实时心跳指示，绝不在对话时间轴内联插入审批交互卡。
+ * - 独占订阅 `useSessionStore` 中的 `activeTurn`、`view.pendingApprovals`、`view.capabilities` 与 `view.latestTurnUsage`，
+ *   将高频流式更新物理隔离在尾部，保证历史已提交块与外层 `ChatTimeline` 保持 **0 次重渲染**（守住 `BUG 0100`）；
+ * - 底部实时状态行保持轻量无圆框独立展示，**不与上方语义时间线竖线强行相连**，上方时间线在最后一个活动节点处干净收口；
+ * - 全部阻塞式权限审批严格收口至输入舱顶沿 `DockedRim` 托盘，绝不在时间线内联插入审批按钮卡。
  */
 export const ActiveTurnTail = React.memo(function ActiveTurnTail({
   animatedStepIds,
@@ -46,9 +55,9 @@ export const ActiveTurnTail = React.memo(function ActiveTurnTail({
   const pendingApprovals = useSessionStore((s) => s.view.pendingApprovals);
   const capabilities = useSessionStore((s) => s.view.capabilities);
   const lastFrameReceivedUnixMs = useSessionStore((s) => s.view.lastFrameReceivedUnixMs);
+  const latestTurnUsage = useSessionStore((s) => s.view.latestTurnUsage);
   const chatStageStyle = useUiStore((s) => s.chatStageStyle);
 
-  // 防止与顶沿 DockedRim 审批托盘中的 AskUserQuestion 阻塞审批重复渲染非阻塞问答卡。
   const blockedQuestionToolIds = React.useMemo(() => {
     const ids = new Set<string>();
     for (const approval of pendingApprovals) {
@@ -73,16 +82,16 @@ export const ActiveTurnTail = React.memo(function ActiveTurnTail({
         activeTurn,
         pendingApprovals,
         lastFrameReceivedUnixMs,
+        latestTurnUsage,
         nowMs,
       }),
-    [activeTurn, lastFrameReceivedUnixMs, nowMs, pendingApprovals],
+    [activeTurn, lastFrameReceivedUnixMs, latestTurnUsage, nowMs, pendingApprovals],
   );
 
   // 追踪最近一次观测到的活跃轮次 ID 与轮次内用户消息数：新轮次落盘或轮次内 steer 注入用户话语时强制置底。
   const prevTurnIdRef = React.useRef<string | null>(null);
   const prevUserItemCountRef = React.useRef(0);
 
-  // 流式内容变化时通知滚动容器维持吸底状态；新轮次启动或新增用户条目时无条件强制置底。
   React.useEffect(() => {
     if (!activeTurn) {
       prevTurnIdRef.current = null;
@@ -106,8 +115,13 @@ export const ActiveTurnTail = React.memo(function ActiveTurnTail({
     return null;
   }
 
+  const tokenText =
+    liveSnapshot.turnTotalTokens !== undefined
+      ? formatCompactTurnTokens(liveSnapshot.turnTotalTokens)
+      : undefined;
+
   return (
-    <div data-slot="active-turn-tail" className="flex flex-col gap-5">
+    <div data-slot="active-turn-tail" className="flex flex-col">
       <MessageTurn
         turn={activeTurn}
         isActiveTurn
@@ -123,24 +137,55 @@ export const ActiveTurnTail = React.memo(function ActiveTurnTail({
       />
 
       {isRunning && chatStageStyle === 'editorial-study' ? (
-        <LivingHeartbeatCard />
+        <div className="pt-4">
+          <LivingHeartbeatCard />
+        </div>
       ) : isRunning ? (
         <div
           role="status"
           aria-live="polite"
           data-slot="active-turn-live-indicator"
+          data-detached="true"
           data-phase={liveSnapshot.phase}
-          className={
-            chatStageStyle === 'precision-workbench'
-              ? 'flex items-center gap-2 text-[12px] text-muted-foreground sm:pl-[90px]'
-              : 'flex items-center gap-2 text-[12.5px] text-muted-foreground'
-          }
+          className={cn(
+            'pt-2.5',
+            chatStageStyle === 'precision-workbench' && 'sm:pl-[90px]',
+          )}
         >
-          <LiveActivitySvg phase={liveSnapshot.phase} size={15} />
-          <span className="font-medium text-foreground/85">{liveSnapshot.stageLabel}</span>
-          {liveSnapshot.phase === 'stalled' ? (
-            <span className="text-destructive">{liveSnapshot.detail}</span>
-          ) : null}
+          <div
+            className={cn(
+              'inline-flex items-center gap-2 text-muted-foreground',
+              chatStageStyle === 'precision-workbench' ? 'text-[12px]' : 'text-[12.5px]',
+            )}
+          >
+            <LiveActivitySvg phase={liveSnapshot.phase} size={15} />
+            <BlurSwapText
+              text={liveSnapshot.stageLabel}
+              className="font-medium text-foreground/85"
+            />
+            <span aria-hidden="true" className="text-[11px] text-muted-foreground/55">
+              ·
+            </span>
+            <span className="font-mono text-[11.5px] tabular-nums text-muted-foreground/85">
+              {formatElapsedClock(liveSnapshot.elapsedSec)}
+            </span>
+            {tokenText ? (
+              <>
+                <span aria-hidden="true" className="text-[11px] text-muted-foreground/55">
+                  ·
+                </span>
+                <span
+                  data-slot="active-turn-live-tokens"
+                  className="font-mono text-[11.5px] tabular-nums text-muted-foreground/85"
+                >
+                  {tokenText}
+                </span>
+              </>
+            ) : null}
+            {liveSnapshot.phase === 'stalled' ? (
+              <span className="text-destructive">{liveSnapshot.detail}</span>
+            ) : null}
+          </div>
         </div>
       ) : null}
     </div>

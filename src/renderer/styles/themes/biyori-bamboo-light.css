@@ -82,4 +82,34 @@ html[data-theme="light"],
     rgba(98, 201, 158, 0.036) 52%,
     transparent 78%
   );
+
+  /* 对话时间线语义左轨令牌（日和竹影 · 对齐 design/0052 §2.1B 与 .stitch/designs/0052/） */
+  --rail-bamboo: #1e4d3b;
+  --rail-bamboo-line: rgba(30, 77, 59, 0.44);
+  --rail-bamboo-glow: rgba(30, 77, 59, 0.16);
+  --rail-cinnabar: #b84444;
+  --rail-cinnabar-line: rgba(184, 68, 68, 0.56);
+  --rail-lapis: #1d3c6e;
+  --rail-lapis-line: rgba(29, 60, 110, 0.44);
+  --rail-amber: #a96e1a;
+  --rail-amber-line: rgba(169, 110, 26, 0.50);
+  --rail-neutral: #949085;
+  --rail-neutral-line: rgba(148, 144, 133, 0.42);
+  --rail-halo: #faf9f5;
+  --sheen-gradient: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(30, 77, 59, 0.09) 48%,
+    transparent 100%
+  );
+  --beam-color: rgba(30, 77, 59, 0.85);
+  --step-row-shimmer: linear-gradient(
+    105deg,
+    transparent 0%,
+    rgba(30, 77, 59, 0.04) 28%,
+    rgba(255, 255, 255, 0.62) 48%,
+    rgba(30, 77, 59, 0.085) 56%,
+    rgba(30, 77, 59, 0.03) 72%,
+    transparent 100%
+  );
 }

@@ -2,14 +2,20 @@
  * `[Renderer]` 活跃回合实况工作态、心跳活跃度与 30 秒停滞检测纯函数推导模块。
  *
  * @remarks
- * 严格遵循 `design/0019` 实时运行反馈语义：
- * - 状态优先级固定为：`approval` > `stalled`（`>= 30s` 无新帧） > `tool`（含工具执行） > `thinking`（含推理/生成中） > `idle`；
+ * 严格遵循 `design/0019` 与 `design/0052`（ADR）实时运行反馈语义：
+ * - 状态优先级固定为：`approval` > `stalled`（`>= 30s` 无新帧） > 运行中工具细化态（`reading` / `editing` / `running`） > 正文流式输出（`writing`） > 思考规划（`thinking`） > `idle`；
  * - **人工审批豁免误报**：当存在挂起审批（`pendingApprovals.length > 0`）时，恒返回 `'approval'`，绝不误判为停滞；
+ * - **本轮累计 Token 真实透传**：仅消费 `latestTurnUsage`（来自 `usageUpdated.turnUsage`）并做正值合计，缺失时省略不伪造估算值；
  * - 纯函数零副作用，由局部 1 秒时钟 Hook 驱动，不向全局 Store 写入高频心跳状态。
  */
 
 import type { PendingApproval__Output } from '@shared/types/index';
-import type { TimelineTurn, ToolCallTimelineItem } from './types';
+import type {
+  ActivityVerbKind,
+  SessionUsageSummary,
+  TimelineTurn,
+  ToolCallTimelineItem,
+} from './types';
 
 // ==============================
 // 导出心跳阈值与实况状态模型
@@ -21,9 +27,22 @@ import type { TimelineTurn, ToolCallTimelineItem } from './types';
 export const LIVE_STALL_THRESHOLD_MS = 30_000;
 
 /**
- * 活跃回合的五种核心实时工作阶段枚举（同时驱动 {@link LiveActivitySvg} 动画形态）。
+ * 活跃回合的核心实时工作阶段枚举（同时驱动 {@link LiveActivitySvg} 与 `SemanticTailOrb` 动画形态）。
+ *
+ * @remarks
+ * - `design/0052` 细化为 `thinking` / `reading` / `editing` / `running` / `writing` / `approval` / `stalled` / `idle`；
+ * - 保留 `'tool'` 作为向后兼容别名，渲染层自动按 `'running'` 形态呈现。
  */
-export type LiveActivityPhase = 'thinking' | 'tool' | 'approval' | 'stalled' | 'idle';
+export type LiveActivityPhase =
+  | 'thinking'
+  | 'reading'
+  | 'editing'
+  | 'running'
+  | 'writing'
+  | 'tool'
+  | 'approval'
+  | 'stalled'
+  | 'idle';
 
 /**
  * 推导 {@link LiveActivitySnapshot} 所需的只读输入上下文。
@@ -35,17 +54,19 @@ export interface DeriveLiveActivityInput {
   readonly pendingApprovals: readonly PendingApproval__Output[];
   /** 最近一次收到实时帧或心跳的本地接收时间戳（Unix 毫秒）。 */
   readonly lastFrameReceivedUnixMs?: number;
+  /** 当前回合最近上报的真实 Token 用量（消费 `view.latestTurnUsage`，无数据时省略）。 */
+  readonly latestTurnUsage?: SessionUsageSummary | null;
   /** 当前时钟时间戳（Unix 毫秒），默认取 `Date.now()`。 */
   readonly nowMs?: number;
 }
 
 /**
- * 供静谧裱框脉搏条、书斋宣纸 12 格心跳卡、精密手账遥测仪共享的实时工作态快照。
+ * 供语义尾徽章、书斋宣纸 12 格心跳卡、精密手账遥测仪共享的实时工作态快照。
  */
 export interface LiveActivitySnapshot {
   /** 当前主工作阶段（驱动矢量状态动画与语义色调）。 */
   readonly phase: LiveActivityPhase;
-  /** 面向人类阅读的简洁阶段标签（如「思考中」「工作中」「等待确认」「响应偏慢」「已就绪」）。 */
+  /** 面向人类阅读的简洁阶段标签（如「正在思考」「正在读取」「正在编辑」「正在执行」「正在生成回复」「等待确认」「响应偏慢」「已就绪」）。 */
   readonly stageLabel: string;
   /** 当前正在推进的动作摘要（如正在执行的工具目标、审批提示或停滞提醒）。 */
   readonly detail: string;
@@ -57,6 +78,8 @@ export interface LiveActivitySnapshot {
   readonly completedSteps: number;
   /** 本轮已出现的工具步骤总数。 */
   readonly totalSteps: number;
+  /** 本轮次真实累计 Token 数（无真实上报时为 `undefined`，绝不伪造估算值）。 */
+  readonly turnTotalTokens?: number;
   /** 当前回合是否仍处于运行中。 */
   readonly isRunning: boolean;
   /** 是否已达到或超过 30 秒无新帧的停滞阈值。 */
@@ -64,11 +87,55 @@ export interface LiveActivitySnapshot {
 }
 
 // ==============================
+// 私有阶段映射与 Token 统计辅助
+// ==============================
+
+function deriveToolPhaseAndStage(verb: ActivityVerbKind): {
+  readonly phase: LiveActivityPhase;
+  readonly stageLabel: string;
+} {
+  switch (verb) {
+    case 'read':
+      return { phase: 'reading', stageLabel: '正在读取' };
+    case 'search':
+      return { phase: 'reading', stageLabel: '正在检索' };
+    case 'edit':
+      return { phase: 'editing', stageLabel: '正在编辑' };
+    case 'approval':
+    case 'question':
+      return { phase: 'approval', stageLabel: '等待确认' };
+    case 'thinking':
+      return { phase: 'thinking', stageLabel: '正在思考' };
+    case 'exec':
+    case 'git_commit':
+    case 'git_push':
+    case 'git_switch_repo':
+    case 'subagent':
+    case 'subsession':
+    case 'tool':
+    default:
+      return { phase: 'running', stageLabel: '正在执行' };
+  }
+}
+
+function resolveTurnTotalTokens(usage: SessionUsageSummary | null | undefined): number | undefined {
+  if (!usage) return undefined;
+  const direct =
+    Math.max(0, usage.inputTokens || 0) +
+    Math.max(0, usage.outputTokens || 0) +
+    Math.max(0, usage.thoughtTokens || 0);
+  if (direct > 0) return direct;
+  const withCache =
+    Math.max(0, usage.cacheReadTokens || 0) + Math.max(0, usage.cacheWriteTokens || 0);
+  return withCache > 0 ? withCache : undefined;
+}
+
+// ==============================
 // 导出纯推导函数与时钟格式化工具
 // ==============================
 
 /**
- * 根据活跃回合、待审批队列与最近帧接收时间戳推导统一的 {@link LiveActivitySnapshot}。
+ * 根据活跃回合、待审批队列、本轮 Token 用量与最近帧接收时间戳推导统一的 {@link LiveActivitySnapshot}。
  *
  * @param input - 活跃回合与心跳时间输入快照
  * @returns 面向 UI 直接消费的不可变实况工作态快照
@@ -77,7 +144,8 @@ export function deriveLiveActivitySnapshot(
   input: DeriveLiveActivityInput,
 ): LiveActivitySnapshot {
   const nowMs = input.nowMs ?? Date.now();
-  const { activeTurn, pendingApprovals, lastFrameReceivedUnixMs } = input;
+  const { activeTurn, pendingApprovals, lastFrameReceivedUnixMs, latestTurnUsage } = input;
+  const turnTotalTokens = resolveTurnTotalTokens(latestTurnUsage);
 
   if (!activeTurn || activeTurn.status !== 'running') {
     if (pendingApprovals.length > 0) {
@@ -90,6 +158,7 @@ export function deriveLiveActivitySnapshot(
         lastFrameAgeSec: 0,
         completedSteps: 0,
         totalSteps: 0,
+        ...(turnTotalTokens !== undefined ? { turnTotalTokens } : {}),
         isRunning: false,
         isStalled: false,
       };
@@ -143,6 +212,7 @@ export function deriveLiveActivitySnapshot(
 
   const totalSteps = toolItems.length;
   const completedSteps = toolItems.filter((item) => item.status === 'completed').length;
+  const usageField = turnTotalTokens !== undefined ? { turnTotalTokens } : {};
 
   // 1. 人工审批永远具有最高优先级，且绝不误报为停滞
   if (pendingApprovals.length > 0) {
@@ -159,6 +229,7 @@ export function deriveLiveActivitySnapshot(
       lastFrameAgeSec,
       completedSteps,
       totalSteps,
+      ...usageField,
       isRunning: true,
       isStalled: false,
     };
@@ -174,46 +245,67 @@ export function deriveLiveActivitySnapshot(
       lastFrameAgeSec,
       completedSteps,
       totalSteps,
+      ...usageField,
       isRunning: true,
       isStalled: true,
     };
   }
 
-  // 3. 正在执行具体工具调用
+  // 3. 正在执行具体工具调用（按动词细化 reading / editing / running）
   if (runningTool) {
-    const verb = runningTool.activity.verbLabel.active || '执行中';
+    const mapped = deriveToolPhaseAndStage(runningTool.activity.verb);
+    const verb = runningTool.activity.verbLabel.active || mapped.stageLabel;
     const target = runningTool.activity.target || runningTool.toolName;
     return {
-      phase: 'tool',
-      stageLabel: '工作中',
+      phase: mapped.phase,
+      stageLabel: mapped.stageLabel,
       detail: target ? `${verb} · ${target}` : verb,
       elapsedSec,
       lastFrameAgeSec,
       completedSteps,
       totalSteps,
+      ...usageField,
       isRunning: true,
       isStalled: false,
     };
   }
 
-  // 4. 正在思考或流式撰写正文
+  // 4. 正在流式输出正文或推理思考
+  const latestItem = activeTurn.items[activeTurn.items.length - 1];
+  const isActivelyWriting =
+    hasAssistantText && (!latestItem || latestItem.kind === 'assistant');
+
+  if (isActivelyWriting) {
+    return {
+      phase: 'writing',
+      stageLabel: '正在生成回复',
+      detail: '正在整理并输出回复内容',
+      elapsedSec,
+      lastFrameAgeSec,
+      completedSteps,
+      totalSteps,
+      ...usageField,
+      isRunning: true,
+      isStalled: false,
+    };
+  }
+
   const latestCompletedTool = toolItems.length > 0 ? toolItems[toolItems.length - 1] : null;
-  const detail = hasAssistantText
-    ? '正在整理并输出回复内容'
-    : hasThinkingItem
-      ? '正在推理与规划下一步方案'
-      : latestCompletedTool
-        ? `已完成 ${latestCompletedTool.activity.verbLabel.done}，正在汇总结果`
-        : '正在理解上下文并构思方案';
+  const detail = hasThinkingItem
+    ? '正在推理与规划下一步方案'
+    : latestCompletedTool
+      ? `已完成 ${latestCompletedTool.activity.verbLabel.done}，正在汇总结果`
+      : '正在理解上下文并构思方案';
 
   return {
     phase: 'thinking',
-    stageLabel: hasAssistantText ? '回复中' : '思考中',
+    stageLabel: '正在思考',
     detail,
     elapsedSec,
     lastFrameAgeSec,
     completedSteps,
     totalSteps,
+    ...usageField,
     isRunning: true,
     isStalled: false,
   };
@@ -236,4 +328,21 @@ export function formatElapsedClock(elapsedSec: number): string {
     return `${String(hours).padStart(2, '0')}:${mm}:${ss}`;
   }
   return `${mm}:${ss}`;
+}
+
+/**
+ * 将本轮累计 Token 数格式化为紧凑人类可读字符串（如 `640 tokens`、`6.8k tokens`）。
+ *
+ * @param totalTokens - 正整数 Token 数
+ * @returns 紧凑 Token 摘要文本
+ */
+export function formatCompactTurnTokens(totalTokens: number): string {
+  const safe = Number.isFinite(totalTokens) && totalTokens > 0 ? Math.round(totalTokens) : 0;
+  if (safe >= 1_000_000) {
+    return `${(safe / 1_000_000).toFixed(2)}M tokens`;
+  }
+  if (safe >= 1_000) {
+    return `${(safe / 1_000).toFixed(1)}k tokens`;
+  }
+  return `${safe} tokens`;
 }

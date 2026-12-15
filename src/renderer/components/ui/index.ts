@@ -33,14 +33,17 @@
 
 // 基础展示与表单触发
 export * from './badge';
+export * from './blur-swap-text';
 export * from './button';
 export * from './card';
 export * from './diff-flip-counter';
 export * from './docked-rim';
 export * from './floating-panel';
 export * from './separator';
+export * from './semantic-timeline-rail';
 export * from './status-badge';
 export * from './timeline-rail';
+export * from './velvet-collapse';
 
 // 弹层与交互导航
 export * from './collapsible';

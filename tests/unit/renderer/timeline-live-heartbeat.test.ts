@@ -71,7 +71,7 @@ describe('deriveLiveActivitySnapshot & applySessionFrame heartbeat tracking', ()
       nowMs: 1_014_500,
     });
     expect(snap.phase).toBe('thinking');
-    expect(snap.stageLabel).toBe('思考中');
+    expect(snap.stageLabel).toBe('正在思考');
     expect(snap.elapsedSec).toBe(14);
     expect(snap.lastFrameAgeSec).toBe(2);
     expect(snap.isRunning).toBe(true);
@@ -126,12 +126,82 @@ describe('deriveLiveActivitySnapshot & applySessionFrame heartbeat tracking', ()
       lastFrameReceivedUnixMs: 1_008_000,
       nowMs: 1_010_000,
     });
-    expect(snap.phase).toBe('tool');
-    expect(snap.stageLabel).toBe('工作中');
+    expect(snap.phase).toBe('running');
+    expect(snap.stageLabel).toBe('正在执行');
     expect(snap.detail).toContain('pnpm test');
     expect(snap.completedSteps).toBe(1);
     expect(snap.totalSteps).toBe(2);
     expect(snap.isStalled).toBe(false);
+  });
+
+  it('distinguishes reading, editing, writing phases and surfaces real latestTurnUsage tokens only when present', () => {
+    const readTurn = makeTurn({
+      items: [
+        {
+          id: 'tool-r1',
+          kind: 'tool_call',
+          turnId: 'turn-1',
+          toolCallId: 'tc-r1',
+          toolName: 'read_file',
+          inputJson: '{}',
+          output: '',
+          isError: false,
+          status: 'running',
+          timestampUnixMs: 1_001_000,
+          activity: { verb: 'read', verbLabel: { active: '读取中', done: '已读取' }, target: 'a.ts' },
+        },
+      ],
+    });
+    const readSnap = deriveLiveActivitySnapshot({
+      activeTurn: readTurn,
+      pendingApprovals: [],
+      latestTurnUsage: { inputTokens: 4200, outputTokens: 2600, cacheReadTokens: 0, cacheWriteTokens: 0, costUsd: 0 },
+      nowMs: 1_002_000,
+    });
+    expect(readSnap.phase).toBe('reading');
+    expect(readSnap.turnTotalTokens).toBe(6800);
+
+    const editTurn = makeTurn({
+      items: [
+        {
+          id: 'tool-e1',
+          kind: 'tool_call',
+          turnId: 'turn-1',
+          toolCallId: 'tc-e1',
+          toolName: 'edit_file',
+          inputJson: '{}',
+          output: '',
+          isError: false,
+          status: 'running',
+          timestampUnixMs: 1_001_000,
+          activity: { verb: 'edit', verbLabel: { active: '编辑中', done: '已编辑' }, target: 'a.ts' },
+        },
+      ],
+    });
+    expect(
+      deriveLiveActivitySnapshot({ activeTurn: editTurn, pendingApprovals: [], nowMs: 1_002_000 }).phase,
+    ).toBe('editing');
+
+    const writeTurn = makeTurn({
+      items: [
+        {
+          id: 'msg-a1',
+          kind: 'assistant',
+          turnId: 'turn-1',
+          text: '正在输出最终总结',
+          timestampUnixMs: 1_001_500,
+        },
+      ],
+    });
+    const writeSnap = deriveLiveActivitySnapshot({
+      activeTurn: writeTurn,
+      pendingApprovals: [],
+      latestTurnUsage: null,
+      nowMs: 1_002_000,
+    });
+    expect(writeSnap.phase).toBe('writing');
+    expect(writeSnap.stageLabel).toBe('正在生成回复');
+    expect(writeSnap.turnTotalTokens).toBeUndefined();
   });
 
   it('detects stall when frame age reaches 30s, but never misclassifies pending approval as stalled', () => {

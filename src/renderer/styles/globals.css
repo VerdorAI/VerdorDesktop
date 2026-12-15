@@ -1260,3 +1260,834 @@ input[type="range"].verdor-slider::-moz-range-thumb {
 [data-motion='reduced'] .verdor-browser-dof-stage[data-dof-mode='agent_controlled'] .verdor-browser-dof-viewport::after {
   animation: none;
 }
+
+/* ============================================================================
+ * 0052 对话时间线语义左轨、零弹跳丝绒折叠（0fr ↔ 1fr）与三态动效基座
+ * 溯源：design/0052（ADR）、spec/0020、.stitch/designs/0052/
+ * ========================================================================== */
+
+:root {
+  --verdor-timeline-speed: 1;
+  --ease-velvet-open: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-velvet-close: cubic-bezier(0.25, 0.85, 0.35, 1);
+  --ease-velvet-micro: cubic-bezier(0.2, 0, 0, 1);
+  --spring-velvet-card-css: linear(
+    0, 0.0112, 0.0404, 0.0821, 0.1323, 0.1875, 0.2452, 0.3036,
+    0.3612, 0.4171, 0.4704, 0.5207, 0.5678, 0.6116, 0.6519, 0.6889,
+    0.7226, 0.7532, 0.7809, 0.8059, 0.8283, 0.8484, 0.8664, 0.8824,
+    0.8966, 0.9093, 0.9205, 0.9304, 0.9391, 0.9468, 0.9536, 0.9596,
+    0.9648, 0.9694, 0.9734, 0.9769, 0.98, 0.9826, 0.985, 0.987, 1
+  );
+}
+
+html[data-motion='off'] {
+  --verdor-timeline-speed: 0;
+}
+
+/* 零弹跳一次成型折叠器：纯 CSS Grid 0fr ↔ 1fr + display: flow-root，零 margin-collapse、零末帧回弹 */
+.verdor-velvet-collapse {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition:
+    grid-template-rows calc(250ms * var(--verdor-timeline-speed)) var(--ease-velvet-close),
+    opacity calc(190ms * var(--verdor-timeline-speed)) var(--ease-velvet-micro);
+}
+
+.verdor-velvet-collapse[data-open='true'] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+  transition:
+    grid-template-rows calc(340ms * var(--verdor-timeline-speed)) var(--ease-velvet-open),
+    opacity calc(240ms * var(--verdor-timeline-speed)) cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.verdor-velvet-collapse-inner {
+  min-height: 0;
+  overflow: hidden;
+  display: flow-root;
+}
+
+.verdor-velvet-collapse[data-rail-aware='true'] {
+  margin-left: -30px;
+}
+
+.verdor-velvet-collapse[data-rail-aware='true'] > .verdor-velvet-collapse-inner {
+  padding-left: 30px;
+}
+
+.verdor-velvet-collapse[data-tail-clip='true'] {
+  margin-left: -4px;
+}
+
+.verdor-velvet-collapse[data-tail-clip='true'] > .verdor-velvet-collapse-inner {
+  padding-left: 4px;
+}
+
+html[data-motion='reduced'] .verdor-velvet-collapse,
+html[data-motion='reduced'] .verdor-velvet-collapse[data-open='true'] {
+  transition: opacity 110ms ease-out;
+}
+
+html[data-motion='off'] .verdor-velvet-collapse,
+html[data-motion='off'] .verdor-velvet-collapse[data-open='true'] {
+  transition: none;
+}
+
+/* 一半展开（recent）传送带单步吸纳/浮现包装器（纯 Grid 0fr ↔ 1fr，零 scaleY 压扁） */
+.verdor-conveyor-slot {
+  display: grid;
+  grid-template-rows: 1fr;
+  opacity: 1;
+  transition:
+    grid-template-rows calc(320ms * var(--verdor-timeline-speed)) var(--ease-velvet-open),
+    opacity calc(240ms * var(--verdor-timeline-speed)) cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.verdor-conveyor-slot[data-slot-state='entering'] {
+  grid-template-rows: 0fr;
+  opacity: 0;
+}
+
+.verdor-conveyor-slot[data-slot-state='absorbed'] {
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition:
+    grid-template-rows calc(300ms * var(--verdor-timeline-speed)) var(--ease-velvet-close),
+    opacity calc(210ms * var(--verdor-timeline-speed)) cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.verdor-conveyor-slot-inner {
+  min-height: 0;
+  overflow: hidden;
+  display: flow-root;
+  padding-left: 30px;
+  margin-left: -30px;
+}
+
+.verdor-conveyor-slot[data-slot-state='entering'] .verdor-conveyor-body {
+  transform: translate3d(0, 10px, 0);
+  filter: blur(2.6px);
+}
+
+.verdor-conveyor-slot[data-slot-state='absorbed'] .verdor-conveyor-body {
+  transform: translate3d(0, -10px, 0);
+  filter: blur(2.2px);
+  transition:
+    transform calc(260ms * var(--verdor-timeline-speed)) cubic-bezier(0.16, 1, 0.3, 1),
+    filter calc(200ms * var(--verdor-timeline-speed)) cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.verdor-conveyor-body {
+  transition:
+    transform calc(300ms * var(--verdor-timeline-speed)) var(--spring-velvet-card-css),
+    filter calc(240ms * var(--verdor-timeline-speed)) cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+html[data-motion='reduced'] .verdor-conveyor-slot .verdor-conveyor-body,
+html[data-motion='off'] .verdor-conveyor-slot .verdor-conveyor-body {
+  transform: none;
+  filter: none;
+  transition: none;
+}
+
+/* 幽篁语义时间线左轨（固定整数主轴 x = 12px · 8px 五态圆点 · 2px 零负溢出两段接力竖线） */
+.st-item {
+  position: relative;
+  --rail-x: 12px;
+  --indent: 0px;
+  --prev-tone: var(--rail-neutral-line);
+  --seg-from: var(--rail-bamboo-line);
+  --seg-to: var(--rail-bamboo-line);
+  --dot-top: 11px;
+  --item-gap: 12px;
+  padding-bottom: var(--item-gap);
+}
+
+.st-item[data-chain-end='true'] {
+  padding-bottom: 0;
+}
+
+.st-item[data-chained='true'][data-indent='text'] {
+  --indent: 30px;
+}
+
+.st-item[data-chained='true'][data-indent='card'] {
+  --indent: 26px;
+}
+
+.st-content {
+  padding-left: var(--indent);
+  transition: padding-left calc(260ms * var(--verdor-timeline-speed)) var(--spring-velvet-card-css);
+  min-width: 0;
+}
+
+.st-item[data-reveal='hidden'] {
+  opacity: 0;
+  transform: translate3d(0, 9px, 0);
+  filter: blur(2.8px);
+  pointer-events: none;
+}
+
+.st-item[data-reveal='visible'] {
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
+  filter: none;
+  transition:
+    opacity calc(240ms * var(--verdor-timeline-speed)) cubic-bezier(0.16, 1, 0.3, 1),
+    transform calc(290ms * var(--verdor-timeline-speed)) var(--spring-velvet-card-css),
+    filter calc(240ms * var(--verdor-timeline-speed)) cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+html[data-motion='reduced'] .st-item[data-reveal='hidden'] {
+  transform: none;
+  filter: none;
+}
+
+html[data-motion='reduced'] .st-item[data-reveal='visible'] {
+  transition: opacity 110ms ease-out;
+}
+
+html[data-motion='off'] .st-content,
+html[data-motion='off'] .st-item[data-reveal='visible'] {
+  transition: none;
+}
+
+/* 两段式零负溢出竖线：上接线 .st-line-in（0 → dotTop）与下出线 .st-line（dotTop → 100%） */
+.st-line-in {
+  position: absolute;
+  left: calc(var(--rail-x) - 1px);
+  top: 0;
+  height: var(--dot-top);
+  width: 2px;
+  border-radius: 0;
+  background: linear-gradient(
+    to bottom,
+    color-mix(in srgb, var(--prev-tone, var(--seg-from)) 45%, var(--seg-from) 55%) 0%,
+    var(--seg-from) 85%,
+    var(--seg-from) 100%
+  );
+  pointer-events: none;
+  z-index: 1;
+  opacity: 0;
+  transition:
+    opacity calc(150ms * var(--verdor-timeline-speed)) var(--ease-velvet-micro),
+    background 200ms var(--ease-velvet-micro);
+}
+
+.st-item[data-chained='true'][data-dot='shown'] > .st-line-in,
+.st-item[data-chained='true'][data-dot='shown'] > .st-head-wrap > .st-line-in {
+  opacity: 1;
+}
+
+.st-item[data-in='none'] > .st-line-in,
+.st-item[data-in='none'] > .st-head-wrap > .st-line-in {
+  opacity: 0;
+}
+
+.st-line {
+  position: absolute;
+  left: calc(var(--rail-x) - 1px);
+  top: var(--dot-top);
+  bottom: 0;
+  width: 2px;
+  border-radius: 0;
+  overflow: hidden;
+  background: linear-gradient(
+    to bottom,
+    var(--seg-from) 0%,
+    var(--seg-from) max(0px, calc(100% - 14px)),
+    color-mix(in srgb, var(--seg-from) 45%, var(--seg-to) 55%) 100%
+  );
+  transform-origin: top center;
+  transform: scaleY(0);
+  opacity: 0;
+  pointer-events: none;
+  z-index: 1;
+  transition:
+    transform calc(210ms * var(--verdor-timeline-speed)) cubic-bezier(0.16, 1, 0.3, 1),
+    opacity calc(120ms * var(--verdor-timeline-speed)) var(--ease-velvet-micro),
+    background 200ms var(--ease-velvet-micro);
+}
+
+.st-line::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: -18px;
+  height: 18px;
+  background: linear-gradient(to bottom, transparent, var(--beam-color), transparent);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.st-item[data-line='drawn'] > .st-line,
+.st-sub-step[data-line='drawn'] > .st-line {
+  transform: scaleY(1);
+  opacity: 1;
+}
+
+.st-item[data-beam='true'] > .st-line::after,
+.st-sub-step[data-beam='true'] > .st-line::after {
+  animation: verdor-rail-beam-drop calc(380ms * var(--verdor-timeline-speed)) cubic-bezier(0.16, 1, 0.3, 1) 1;
+}
+
+@keyframes verdor-rail-beam-drop {
+  0% {
+    opacity: 0.9;
+    top: -18px;
+  }
+  85% {
+    opacity: 0.45;
+    top: 100%;
+  }
+  100% {
+    opacity: 0;
+    top: 100%;
+  }
+}
+
+html[data-motion='reduced'] .st-line,
+html[data-motion='off'] .st-line {
+  transform: scaleY(1);
+  transition: opacity 110ms ease-out;
+}
+
+html[data-motion='off'] .st-line,
+html[data-motion='off'] .st-line-in {
+  transition: none;
+}
+
+html[data-motion='reduced'] .st-line::after,
+html[data-motion='off'] .st-line::after {
+  display: none;
+}
+
+/* 五态 8px 圆点 + 2.5px 防透光环 + 进行中灰点转圈 / 待审批琥珀转圈（零多余完成波动圈） */
+.st-dot {
+  position: absolute;
+  left: var(--rail-x);
+  top: var(--dot-top);
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  transform: translate(-50%, -50%) scale(0);
+  opacity: 0;
+  box-shadow: 0 0 0 2.5px var(--rail-halo);
+  pointer-events: none;
+  z-index: 3;
+  transition:
+    transform calc(230ms * var(--verdor-timeline-speed)) var(--spring-velvet-card-css),
+    opacity calc(140ms * var(--verdor-timeline-speed)) var(--ease-velvet-micro),
+    background-color 220ms cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 220ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.st-item[data-dot='shown'] > .st-dot,
+.st-item[data-dot='shown'] > .st-head-wrap > .st-dot,
+.st-sub-step[data-dot='shown'] > .st-dot {
+  transform: translate(-50%, -50%) scale(1);
+  opacity: 1;
+}
+
+html[data-motion='reduced'] .st-dot {
+  transform: translate(-50%, -50%) scale(1);
+  transition:
+    opacity 110ms ease-out,
+    background-color 140ms ease-out,
+    border-color 140ms ease-out;
+}
+
+html[data-motion='off'] .st-dot {
+  transform: translate(-50%, -50%) scale(1);
+  transition: none;
+}
+
+.st-dot[data-kind='bamboo-solid'] {
+  background: var(--rail-bamboo);
+  color: var(--rail-bamboo);
+}
+
+.st-dot[data-kind='cinnabar-solid'] {
+  background: var(--rail-cinnabar);
+  color: var(--rail-cinnabar);
+}
+
+.st-dot[data-kind='lapis-ring'] {
+  background: var(--rail-halo);
+  border: 2px solid var(--rail-lapis);
+  color: var(--rail-lapis);
+}
+
+.st-dot[data-kind='neutral-ring'] {
+  background: var(--rail-halo);
+  border: 1.8px solid var(--rail-neutral);
+  color: var(--rail-neutral);
+}
+
+.st-dot[data-kind='neutral-solid'] {
+  background: var(--rail-neutral);
+  color: var(--rail-neutral);
+}
+
+.st-dot[data-kind='running-spin'] {
+  background: var(--rail-neutral);
+  color: var(--rail-neutral);
+}
+
+.st-dot[data-kind='amber-spin'] {
+  background: var(--rail-amber);
+  color: var(--rail-amber);
+}
+
+.st-dot[data-kind='running-spin']::after,
+.st-dot[data-kind='amber-spin']::after {
+  content: '';
+  position: absolute;
+  inset: -3.75px;
+  border-radius: 50%;
+  border: 1.5px solid color-mix(in srgb, currentColor 18%, transparent);
+  border-top-color: currentColor;
+  border-right-color: color-mix(in srgb, currentColor 65%, transparent);
+  box-sizing: border-box;
+  animation: verdor-st-orbit-spin 0.9s linear infinite;
+}
+
+.st-dot[data-kind='amber-spin']::after {
+  animation-duration: 1.45s;
+}
+
+@keyframes verdor-st-orbit-spin {
+  0% {
+    transform: rotate(0deg);
+  }
+  100% {
+    transform: rotate(360deg);
+  }
+}
+
+html[data-motion='reduced'] .st-dot[data-kind='running-spin']::after,
+html[data-motion='reduced'] .st-dot[data-kind='amber-spin']::after {
+  animation: none;
+  border: 1.3px dashed color-mix(in srgb, currentColor 65%, transparent);
+}
+
+html[data-motion='off'] .st-dot[data-kind='running-spin']::after,
+html[data-motion='off'] .st-dot[data-kind='amber-spin']::after {
+  animation: none;
+  display: none;
+}
+
+/* 过程组展开态专属轨道零重叠两段桥接（头行自底颈线 + 12px 尾桥） */
+.st-head-wrap {
+  position: relative;
+}
+
+.st-group-body-wrap {
+  position: relative;
+}
+
+.st-group-body-inner {
+  padding-left: 30px;
+}
+
+.st-item[data-group-open='true'] > .st-line {
+  opacity: 0;
+  transform: scaleY(0);
+}
+
+.st-group-neck {
+  position: absolute;
+  left: calc(var(--rail-x) - 1px);
+  top: var(--dot-top);
+  bottom: 0;
+  width: 2px;
+  border-radius: 0;
+  background: linear-gradient(
+    to bottom,
+    var(--neck-color, var(--seg-from)) 0%,
+    color-mix(in srgb, var(--neck-color, var(--seg-from)) 45%, var(--neck-to, var(--neck-color, var(--seg-from))) 55%) 100%
+  );
+  transform-origin: top center;
+  transform: scaleY(0);
+  opacity: 0;
+  pointer-events: none;
+  z-index: 1;
+  transition:
+    transform calc(200ms * var(--verdor-timeline-speed)) cubic-bezier(0.16, 1, 0.3, 1),
+    opacity calc(140ms * var(--verdor-timeline-speed)) var(--ease-velvet-micro),
+    background 200ms var(--ease-velvet-micro);
+}
+
+.st-group-neck[data-dashed='true'] {
+  background: none;
+  border-left: 2px dashed var(--neck-color, var(--rail-bamboo-line));
+}
+
+.st-item[data-group-open='true'] > .st-group-neck,
+.st-item[data-group-open='true'] > .st-head-wrap > .st-group-neck {
+  transform: scaleY(1);
+  opacity: 1;
+}
+
+.st-tail-bridge {
+  position: absolute;
+  left: calc(var(--rail-x) - 1px);
+  bottom: 0;
+  height: var(--item-gap);
+  width: 2px;
+  border-radius: 0;
+  background: linear-gradient(
+    to bottom,
+    var(--tail-from, var(--seg-from)) 0%,
+    color-mix(in srgb, var(--tail-from, var(--seg-from)) 45%, var(--seg-to) 55%) 100%
+  );
+  transform-origin: top center;
+  transform: scaleY(0);
+  opacity: 0;
+  pointer-events: none;
+  z-index: 1;
+  transition:
+    transform calc(210ms * var(--verdor-timeline-speed)) cubic-bezier(0.16, 1, 0.3, 1),
+    opacity calc(140ms * var(--verdor-timeline-speed)) var(--ease-velvet-micro),
+    background 200ms var(--ease-velvet-micro);
+}
+
+.st-item[data-group-open='true'][data-line='drawn'] > .st-tail-bridge {
+  transform: scaleY(1);
+  opacity: 1;
+}
+
+html[data-motion='reduced'] .st-group-neck,
+html[data-motion='reduced'] .st-tail-bridge {
+  transition: opacity 110ms ease-out;
+}
+
+html[data-motion='off'] .st-group-neck,
+html[data-motion='off'] .st-tail-bridge {
+  transition: none;
+}
+
+/* 组内子步骤共轴定位（容器固定 30px 左内边距，圆点 left: -18px、竖线 left: -19px 在展开/收起全帧恒定共中轴 12.00px） */
+.st-sub-step {
+  position: relative;
+  --sub-prev: var(--rail-bamboo-line);
+  --sub-from: var(--rail-bamboo-line);
+  --sub-next: var(--rail-bamboo-line);
+  --dot-top: 11px;
+  padding-bottom: 10px;
+}
+
+.st-sub-step[data-first-step='true'] {
+  padding-top: 6px;
+}
+
+.st-sub-step[data-last-step='true'] {
+  padding-bottom: 0;
+}
+
+.st-sub-step > .st-dot {
+  left: -18px;
+}
+
+.st-sub-step > .st-line-in {
+  position: absolute;
+  left: -19px;
+  top: 0;
+  height: var(--dot-top);
+  width: 2px;
+  border-radius: 0;
+  background: linear-gradient(
+    to bottom,
+    color-mix(in srgb, var(--sub-prev, var(--sub-from)) 45%, var(--sub-from) 55%) 0%,
+    var(--sub-from) 85%,
+    var(--sub-from) 100%
+  );
+  pointer-events: none;
+  z-index: 2;
+  opacity: 0;
+  transition:
+    opacity calc(160ms * var(--verdor-timeline-speed)) var(--ease-velvet-micro),
+    background 200ms var(--ease-velvet-micro);
+}
+
+.st-sub-step[data-dot='shown'] > .st-line-in {
+  opacity: 1;
+}
+
+.st-sub-step > .st-line {
+  left: -19px;
+  top: var(--dot-top);
+  bottom: 0;
+  width: 2px;
+  border-radius: 0;
+  z-index: 2;
+  background: linear-gradient(
+    to bottom,
+    var(--sub-from) 0%,
+    var(--sub-from) max(0px, calc(100% - 14px)),
+    color-mix(in srgb, var(--sub-from) 45%, var(--sub-next, var(--sub-from)) 55%) 100%
+  );
+}
+
+.st-sub-step[data-last-step='true'] > .st-line {
+  bottom: 0;
+  background: var(--sub-from);
+}
+
+/* 22px 大圆动态 SVG 尾徽章（居中于 x = 12px 主轴） */
+.st-tail-orb {
+  position: absolute;
+  left: var(--rail-x);
+  top: 15px;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+  background: var(--card);
+  border: 1.4px solid color-mix(in srgb, var(--rail-neutral) 38%, var(--border));
+  box-shadow:
+    0 0 0 2.5px var(--rail-halo),
+    0 1px 3px rgba(0, 0, 0, 0.06);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted-foreground);
+  z-index: 4;
+  pointer-events: none;
+  transition:
+    border-color 220ms cubic-bezier(0.16, 1, 0.3, 1),
+    color 220ms cubic-bezier(0.16, 1, 0.3, 1),
+    background-color 220ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.st-tail-orb[data-phase='approval'] {
+  border-color: color-mix(in srgb, var(--rail-amber) 55%, transparent);
+  color: var(--verdor-amber);
+}
+
+.st-tail-orb[data-phase='stalled'] {
+  border-color: color-mix(in srgb, var(--rail-cinnabar) 55%, transparent);
+  color: var(--destructive);
+}
+
+.st-tail-orb::after {
+  content: '';
+  position: absolute;
+  inset: -1.5px;
+  border-radius: 50%;
+  border: 1.5px solid transparent;
+  border-top-color: var(--rail-neutral);
+  border-right-color: color-mix(in srgb, var(--rail-neutral) 45%, transparent);
+  animation: verdor-st-orbit-spin 1.15s linear infinite;
+  pointer-events: none;
+}
+
+.st-tail-orb[data-phase='approval']::after {
+  border-top-color: var(--verdor-amber);
+  border-right-color: color-mix(in srgb, var(--verdor-amber) 45%, transparent);
+  animation-duration: 1.6s;
+}
+
+.st-tail-orb[data-phase='stalled']::after {
+  border-top-color: var(--destructive);
+  border-right-color: color-mix(in srgb, var(--destructive) 45%, transparent);
+  animation-duration: 1.9s;
+}
+
+html[data-motion='reduced'] .st-tail-orb::after,
+html[data-motion='off'] .st-tail-orb::after {
+  animation: none;
+  display: none;
+}
+
+/* 6 态动态 SVG 变形与内部微动效 */
+@keyframes verdor-tail-svg-in {
+  0% {
+    opacity: 0;
+    transform: scale(0.68) rotate(-14deg);
+    filter: blur(1.8px);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) rotate(0deg);
+    filter: none;
+  }
+}
+
+.verdor-tail-svg-morph {
+  animation: verdor-tail-svg-in calc(240ms * var(--verdor-timeline-speed)) var(--spring-velvet-card-css) both;
+}
+
+@keyframes verdor-svg-scan-y {
+  0%,
+  100% {
+    transform: translateY(-2.5px);
+    opacity: 0.4;
+  }
+  50% {
+    transform: translateY(2.5px);
+    opacity: 1;
+  }
+}
+
+@keyframes verdor-svg-pen-write {
+  0%,
+  100% {
+    transform: translate(0, 0) rotate(0deg);
+  }
+  35% {
+    transform: translate(1.2px, -0.8px) rotate(-6deg);
+  }
+  70% {
+    transform: translate(-0.6px, 0.5px) rotate(4deg);
+  }
+}
+
+@keyframes verdor-svg-wave-bar {
+  0%,
+  100% {
+    transform: scaleY(0.45);
+    opacity: 0.5;
+  }
+  50% {
+    transform: scaleY(1);
+    opacity: 1;
+  }
+}
+
+.verdor-svg-scan {
+  animation: verdor-svg-scan-y 1.35s ease-in-out infinite;
+}
+
+.verdor-svg-pen {
+  transform-origin: 10px 10px;
+  animation: verdor-svg-pen-write 1.1s ease-in-out infinite;
+}
+
+.verdor-svg-bar-1 {
+  transform-origin: 5.5px 10px;
+  animation: verdor-svg-wave-bar 0.95s ease-in-out 0s infinite;
+}
+
+.verdor-svg-bar-2 {
+  transform-origin: 10px 10px;
+  animation: verdor-svg-wave-bar 0.95s ease-in-out 0.18s infinite;
+}
+
+.verdor-svg-bar-3 {
+  transform-origin: 14.5px 10px;
+  animation: verdor-svg-wave-bar 0.95s ease-in-out 0.36s infinite;
+}
+
+html[data-motion='reduced'] .verdor-tail-svg-morph,
+html[data-motion='reduced'] .verdor-svg-scan,
+html[data-motion='reduced'] .verdor-svg-pen,
+html[data-motion='reduced'] .verdor-svg-bar-1,
+html[data-motion='reduced'] .verdor-svg-bar-2,
+html[data-motion='reduced'] .verdor-svg-bar-3,
+html[data-motion='off'] .verdor-tail-svg-morph,
+html[data-motion='off'] .verdor-svg-scan,
+html[data-motion='off'] .verdor-svg-pen,
+html[data-motion='off'] .verdor-svg-bar-1,
+html[data-motion='off'] .verdor-svg-bar-2,
+html[data-motion='off'] .verdor-svg-bar-3 {
+  animation: none;
+}
+
+/* 活态微型仪表折叠头（流光扫过 + Live Ticker 轮播 + 吸纳微闪） */
+.verdor-group-head-live {
+  background: color-mix(in srgb, var(--primary) 4.5%, transparent);
+}
+
+.verdor-group-head-live::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: var(--sheen-gradient);
+  transform: translateX(-110%);
+  animation: verdor-head-sheen 2.1s ease-in-out infinite;
+  pointer-events: none;
+}
+
+@keyframes verdor-head-sheen {
+  0% {
+    transform: translateX(-110%);
+  }
+  100% {
+    transform: translateX(130%);
+  }
+}
+
+.verdor-group-head-absorb {
+  animation: verdor-head-absorb-glow calc(480ms * var(--verdor-timeline-speed)) cubic-bezier(0.16, 1, 0.3, 1) 1;
+}
+
+@keyframes verdor-head-absorb-glow {
+  0% {
+    background: color-mix(in srgb, var(--primary) 12%, transparent);
+  }
+  100% {
+    background: transparent;
+  }
+}
+
+@keyframes verdor-ticker-enter {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0);
+    filter: blur(2.4px);
+  }
+  100% {
+    opacity: 0.92;
+    transform: translate3d(0, 0, 0);
+    filter: none;
+  }
+}
+
+.verdor-live-ticker-in {
+  animation: verdor-ticker-enter calc(280ms * var(--verdor-timeline-speed)) cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+/* 进行中整行 div 柔和亮色流光波动（替代局部文字渐变，双主题语义变量驱动） */
+.verdor-step-row-shimmer {
+  position: relative;
+  overflow: hidden;
+  border-radius: var(--verdor-radius-md);
+}
+
+.verdor-step-row-shimmer::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 58%;
+  background: var(--step-row-shimmer);
+  transform: translate3d(-120%, 0, 0);
+  animation: verdor-row-shimmer-sweep 1.85s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  pointer-events: none;
+  z-index: 1;
+}
+
+@keyframes verdor-row-shimmer-sweep {
+  0% {
+    transform: translate3d(-120%, 0, 0);
+  }
+  100% {
+    transform: translate3d(290%, 0, 0);
+  }
+}
+
+html[data-motion='reduced'] .verdor-group-head-live::after,
+html[data-motion='off'] .verdor-group-head-live::after,
+html[data-motion='reduced'] .verdor-step-row-shimmer::after,
+html[data-motion='off'] .verdor-step-row-shimmer::after {
+  display: none;
+}
+
+html[data-motion='reduced'] .verdor-group-head-absorb,
+html[data-motion='off'] .verdor-group-head-absorb,
+html[data-motion='reduced'] .verdor-live-ticker-in,
+html[data-motion='off'] .verdor-live-ticker-in {
+  animation: none;
+}

@@ -2,7 +2,9 @@ import * as React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { TimelineTurn, ToolCallTimelineItem } from '@/entities/timeline';
+import { FlowTimelineViewport } from '@/features/chat-timeline/FlowTimelineViewport';
 import { MessageTurn } from '@/features/chat-timeline/MessageTurn';
+import { estimateTimelineBlockHeight, flattenTurnToBlocks } from '@/features/chat-timeline/timelineBlocks';
 import { projectActivities } from '@/features/chat-timeline/timelineDisplay';
 import { timelineMotionSlots } from '@/features/chat-timeline/useTimelineMotionBudget';
 import { useUiStore } from '@/stores/ui.store';
@@ -125,10 +127,24 @@ describe.each(['quiet-tactile', 'editorial-study', 'precision-workbench'] as con
     }
   });
 
-  it('大轮次首次渲染不预建完整步骤组件', () => {
-    const html = renderToStaticMarkup(<MessageTurn turn={{ ...splitTurn(), items: steps(1000) }} chatStageStyle={style} />);
-    expect(html).not.toContain('data-slot="timeline-step"');
-    expect(html).toContain('data-timeline-window');
+  it('大轮次在单层 FlowTimelineViewport 中按视口裁剪，不预建 1000 个步骤组件', () => {
+    const blocks = flattenTurnToBlocks(
+      { ...splitTurn(), items: steps(1000) },
+      { mode: 'all', recentCount: 10 },
+    );
+    const html = renderToStaticMarkup(
+      <FlowTimelineViewport
+        blocks={blocks}
+        getKey={(b) => b.key}
+        estimateHeight={estimateTimelineBlockHeight}
+        renderBlock={(b) => <div data-slot="timeline-step" data-key={b.key} />}
+      />,
+    );
+    const mountedCount = (html.match(/data-slot="timeline-step"/g) ?? []).length;
+    expect(mountedCount).toBeGreaterThan(0);
+    expect(mountedCount).toBeLessThan(60);
+    expect(html).toContain('data-virtualized="true"');
+    expect(html).toContain('data-slot="flow-timeline-spacer"');
   });
 });
 

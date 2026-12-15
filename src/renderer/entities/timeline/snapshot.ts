@@ -16,7 +16,7 @@ import { applyDeliveryQueue } from './session-delivery';
 import { classifyActivityStep } from './classifier';
 import { completedSubSessionId } from './subsession-notice';
 import { applySessionFrame, compareSeq, flattenTurns, parseTimestamp } from './reducer';
-import { buildContextWindow, buildUsage } from './reducer-helpers';
+import { buildContextWindow, buildUsage, settleRunningItemsForTerminalTurn } from './reducer-helpers';
 import {
   isExternalSubagentFrame,
   linkSubagentToParentTool,
@@ -181,7 +181,18 @@ export function hydrateSessionSnapshot(
         settledUnixMs: undefined,
       };
     } else {
-      committedTurns.push(turn);
+      const terminalStatus =
+        turn.status === 'aborted' || turn.status === 'failed' ? turn.status : 'completed';
+      const settledItems = settleRunningItemsForTerminalTurn(turn.items, terminalStatus);
+      committedTurns.push(
+        settledItems === turn.items && turn.status !== 'running'
+          ? turn
+          : {
+              ...turn,
+              status: turn.status === 'running' ? 'completed' : turn.status,
+              items: settledItems,
+            },
+      );
     }
   }
 

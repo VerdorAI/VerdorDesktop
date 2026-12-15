@@ -25,6 +25,7 @@ import {
   type Transition,
 } from 'motion/react';
 import type { ResolvedMotionMode } from '@/stores/ui.store';
+export type { ResolvedMotionMode };
 
 // ==============================
 // 动效物理常量与时长预算
@@ -784,7 +785,104 @@ export interface TimelineNodeMotionPreset {
 }
 
 /**
- * 构造对话时间轴单节点的「自下而上高斯模糊淡入 + 向上吸入折叠退场」统一 Preset（`spec/0020` 条款 6）。
+ * 语义轨道 4 步因果入链与零弹跳丝绒折叠的权威时序常量（`design/0052` · `spec/0020`）。
+ *
+ * @remarks
+ * - 孤立前驱块首次迎来后继节点时，严格按 `slideMs → dotMs → lineMs → revealMs` 顺序执行；
+ * - 链内连续追加跳过前两步，直接执行 `chainAppendLineMs` 与 `chainAppendRevealMs`；
+ * - 组内子步骤展开仅对前 `subStepStaggerCap` 项施加 `subStepStaggerMs` 微错拍。
+ */
+export const CAUSAL_RAIL_TIMING = {
+  /** Step 1：孤立前驱块平滑右滑让出 `x = 12px` 主轴的起始偏移（ms）。 */
+  slideStartMs: 0,
+  /** Step 2：前驱块弹出语义圆点延迟（ms）。 */
+  dotDelayMs: 180,
+  /** Step 3：前驱块向下绘出 `2px` 语义竖线延迟（ms）。 */
+  lineDelayMs: 300,
+  /** Step 3 竖线绘制时长（ms）。 */
+  lineDurationMs: 210,
+  /** Step 4：连线抵达后后继节点弹出圆点并柔焦浮现的延迟（ms）。 */
+  revealDelayMs: 460,
+  /** Step 4 后继节点柔焦浮现时长（ms）。 */
+  revealDurationMs: 240,
+  /** 链内连续追加时的下出线绘制时长（ms）。 */
+  chainAppendLineMs: 195,
+  /** 链内连续追加时的后继显形时长（ms）。 */
+  chainAppendRevealMs: 220,
+  /** 过程组展开时子步骤单片错拍间隔（ms）。 */
+  subStepStaggerMs: 32,
+  /** 过程组展开时参与错拍的最大前导子步数量。 */
+  subStepStaggerCap: 6,
+  /** `22px` 大圆动态 SVG 尾徽章阶段切换交叉变形时长（ms）。 */
+  tailOrbMorphMs: 240,
+} as const;
+
+/**
+ * 零弹跳 CSS Grid `0fr ↔ 1fr` 丝绒折叠器（{@link VelvetCollapse}）的物理时序与降级配置。
+ */
+export interface VelvetCollapsePreset {
+  /** 展开耗时（ms），对应 `grid-template-rows: 0fr → 1fr`。 */
+  readonly openDurationMs: number;
+  /** 收起耗时（ms），对应 `grid-template-rows: 1fr → 0fr`。 */
+  readonly closeDurationMs: number;
+  /** 展开单调临界阻尼缓动曲线（零过冲）。 */
+  readonly openEase: string;
+  /** 收起单调缓动曲线（零过冲）。 */
+  readonly closeEase: string;
+  /** 当前是否启用过渡动画。 */
+  readonly enabled: boolean;
+  /** 解析后的有效动效档位。 */
+  readonly effectiveMode: ResolvedMotionMode;
+}
+
+/**
+ * 构造零弹跳一次成型丝绒折叠器（CSS Grid `0fr ↔ 1fr` + `display: flow-root`）的权威 Preset（`design/0052` · `spec/0020`）。
+ *
+ * @param mode - 当前全局解析后的动效档位
+ * @param isWindowVisible - 当前宿主窗口是否可见，默认 `true`
+ * @returns 零过冲单调折叠时序配置
+ */
+export function createVelvetCollapsePreset(
+  mode: ResolvedMotionMode,
+  isWindowVisible = true,
+): VelvetCollapsePreset {
+  const effectiveMode = resolveEffectiveMotionMode(mode, isWindowVisible);
+  if (effectiveMode === 'off') {
+    return {
+      openDurationMs: 0,
+      closeDurationMs: 0,
+      openEase: 'linear',
+      closeEase: 'linear',
+      enabled: false,
+      effectiveMode,
+    };
+  }
+  if (effectiveMode === 'reduced') {
+    return {
+      openDurationMs: 110,
+      closeDurationMs: 110,
+      openEase: 'ease-out',
+      closeEase: 'ease-out',
+      enabled: true,
+      effectiveMode,
+    };
+  }
+  return {
+    openDurationMs: 340,
+    closeDurationMs: 250,
+    openEase: 'cubic-bezier(0.22, 1, 0.36, 1)',
+    closeEase: 'cubic-bezier(0.25, 0.85, 0.35, 1)',
+    enabled: true,
+    effectiveMode,
+  };
+}
+
+/**
+ * 构造对话时间轴单节点的「自下而上高斯模糊淡入 + 真实高度丝绒退场」统一 Preset（`design/0052` · `spec/0020`）。
+ *
+ * @remarks
+ * 已依据 `design/0052`（ADR）彻底移除旧版 `scaleY: 0.62` / `scaleX: 0.94` 压扁变形参数，
+ * 退场仅驱动真实物理高度与轻位移柔焦淡出，杜绝字形扁塌与左轨错位。
  */
 export function createTimelineNodeMotionPreset(
   mode: ResolvedMotionMode,
@@ -798,7 +896,7 @@ export function createTimelineNodeMotionPreset(
   if (effectiveMode === 'off') {
     return {
       initial: false,
-      animate: { opacity: 1, y: 0, scaleX: 1, scaleY: 1, filter: 'none' },
+      animate: { opacity: 1, y: 0, filter: 'none' },
       transition: TRANSITION_INSTANT,
       enabled: false,
       effectiveMode,
@@ -840,16 +938,12 @@ export function createTimelineNodeMotionPreset(
     animate: {
       opacity: 1,
       y: 0,
-      scaleX: 1,
-      scaleY: 1,
       filter: 'none',
     },
     exit: suctionExit
       ? {
           opacity: 0,
           y: TIMELINE_SUCTION_Y_PX,
-          scaleY: 0.62,
-          scaleX: 0.94,
           height: 0,
           marginTop: 0,
           marginBottom: 0,
@@ -857,8 +951,6 @@ export function createTimelineNodeMotionPreset(
           filter: `blur(${suctionBlur}px)`,
           transition: {
             y: SPRING_VELVET_DISMISS,
-            scaleY: SPRING_VELVET_DISMISS,
-            scaleX: SPRING_VELVET_DISMISS,
             height: SPRING_VELVET_DISMISS,
             opacity: { duration: suctionFadeSec, ease: EASE_OUT_EXPO },
             filter: { duration: suctionFadeSec, ease: EASE_OUT_EXPO },
@@ -877,7 +969,11 @@ export function createTimelineNodeMotionPreset(
 }
 
 /**
- * 构造可折叠过程组 / 过程段容器的「向上吸入折叠 + 自上展开」统一 Preset（`spec/0020` 条款 6）。
+ * 构造可折叠过程组 / 过程段容器的真实物理高度丝绒折叠 Preset（`design/0052` · `spec/0020`）。
+ *
+ * @remarks
+ * 已废除旧版 `scaleY: 0.9 / 0.78` 与 `scaleX: 0.97` 压扁缩放参数；
+ * 新组件应优先使用基于 CSS Grid `0fr ↔ 1fr` 的 `VelvetCollapse` 与 {@link createVelvetCollapsePreset}。
  */
 export function createTimelineSuctionCollapsePreset(
   mode: ResolvedMotionMode,
@@ -888,8 +984,8 @@ export function createTimelineSuctionCollapsePreset(
   if (effectiveMode === 'off') {
     return {
       initial: false,
-      animate: { opacity: 1, height: 'auto', y: 0, scaleY: 1, filter: 'none' },
-      exit: { opacity: 1, height: 'auto', y: 0, scaleY: 1, filter: 'none' },
+      animate: { opacity: 1, height: 'auto', y: 0, filter: 'none' },
+      exit: { opacity: 1, height: 'auto', y: 0, filter: 'none' },
       transition: TRANSITION_INSTANT,
       enabled: false,
       effectiveMode,
@@ -907,15 +1003,14 @@ export function createTimelineSuctionCollapsePreset(
     };
   }
 
-  const blurPx = clampTransientBlurPx(2.6);
+  const blurPx = clampTransientBlurPx(2.4);
   const fadeSec = clampTransientDurationMs(TIMELINE_SUCTION_FADE_MS) / 1000;
 
   return {
     initial: {
       opacity: 0,
       height: 0,
-      y: -10,
-      scaleY: 0.9,
+      y: -6,
       overflow: 'hidden',
       filter: `blur(${blurPx}px)`,
     },
@@ -923,23 +1018,18 @@ export function createTimelineSuctionCollapsePreset(
       opacity: 1,
       height: 'auto',
       y: 0,
-      scaleY: 1,
       filter: 'none',
       transitionEnd: { overflow: 'visible' },
     },
     exit: {
       opacity: 0,
       height: 0,
-      y: -14,
-      scaleY: 0.78,
-      scaleX: 0.97,
+      y: -8,
       overflow: 'hidden',
       filter: `blur(${blurPx}px)`,
       transition: {
         height: SPRING_VELVET_DISMISS,
         y: SPRING_VELVET_DISMISS,
-        scaleY: SPRING_VELVET_DISMISS,
-        scaleX: SPRING_VELVET_DISMISS,
         opacity: { duration: fadeSec, ease: EASE_OUT_EXPO },
         filter: { duration: fadeSec, ease: EASE_OUT_EXPO },
       },
@@ -947,7 +1037,6 @@ export function createTimelineSuctionCollapsePreset(
     transition: {
       height: SPRING_VELVET_CARD,
       y: SPRING_VELVET_CARD,
-      scaleY: SPRING_VELVET_CARD,
       opacity: { duration: fadeSec, ease: EASE_OUT_EXPO },
       filter: { duration: fadeSec, ease: EASE_OUT_EXPO },
     },

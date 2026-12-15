@@ -31,6 +31,10 @@ export interface ApprovalResolvedBannerProps {
    * @defaultValue false
    */
   showConnector?: boolean;
+  /**
+   * 轨道布局模式（`design/0052`）：`'semantic'` 下外层由 `SemanticRailItem` 承载左轨，行内仅保留中性图标。
+   */
+  railMode?: 'legacy' | 'semantic';
   /** 附加到最外层节点的样式类名。 */
   className?: string;
 }
@@ -199,6 +203,7 @@ export const ApprovalResolvedBanner = React.memo(function ApprovalResolvedBanner
   targetLabel,
   variant = 'timeline',
   showConnector = false,
+  railMode = 'legacy',
   className,
 }: ApprovalResolvedBannerProps) {
   const localClientId = useConnectionStore((s) => s.connection.clientId);
@@ -208,14 +213,15 @@ export const ApprovalResolvedBanner = React.memo(function ApprovalResolvedBanner
     localClientId,
   );
 
+  // 全量 Lucide 图标统一回归中性配色（design/0052 ADR：色彩语义唯一归口至左侧语义轨道）
   const iconNode = verdict.allowed ? (
     verdict.isRemote ? (
-      <ShieldCheck className="size-3.5 text-primary" strokeWidth={1.75} />
+      <ShieldCheck className="size-3.5 text-muted-foreground" strokeWidth={1.75} />
     ) : (
-      <Check className="size-3.5 text-primary" strokeWidth={1.75} />
+      <Check className="size-3.5 text-muted-foreground" strokeWidth={1.75} />
     )
   ) : (
-    <X className="size-3.5 text-destructive" strokeWidth={1.75} />
+    <X className="size-3.5 text-muted-foreground" strokeWidth={1.75} />
   );
 
   const detailText = resolveApprovalAuditDetailText(item, targetLabel, verdict.clientTag);
@@ -242,6 +248,34 @@ export const ApprovalResolvedBanner = React.memo(function ApprovalResolvedBanner
         ) : null}
         {verdict.isRemote && verdict.clientTag && detailText !== `仲裁端 ${verdict.clientTag}` ? (
           <span className="ml-auto shrink-0 font-mono text-[11.5px] text-muted-foreground/80">
+            ({verdict.clientTag})
+          </span>
+        ) : null}
+      </div>
+    );
+  }
+
+  if (railMode === 'semantic') {
+    return (
+      <div
+        role="listitem"
+        data-slot="approval-resolved-node"
+        data-approval-id={item.approvalId}
+        className={cn('flex min-h-[22px] flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[13px]', className)}
+      >
+        <span className="inline-flex shrink-0 items-center text-muted-foreground" aria-hidden="true">
+          {iconNode}
+        </span>
+        <span className={cn('font-medium', verdict.allowed ? 'text-foreground/90' : 'text-destructive')}>
+          {verdict.verb}
+        </span>
+        {detailText ? (
+          <span className="truncate font-mono text-[12px] text-muted-foreground">
+            {detailText}
+          </span>
+        ) : null}
+        {verdict.isRemote && verdict.clientTag && detailText !== `仲裁端 ${verdict.clientTag}` ? (
+          <span className="font-mono text-[11.5px] text-muted-foreground/75">
             ({verdict.clientTag})
           </span>
         ) : null}

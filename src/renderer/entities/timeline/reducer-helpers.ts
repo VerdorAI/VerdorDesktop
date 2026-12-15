@@ -243,18 +243,22 @@ export function ensureActiveTurn(
     };
   }
 
-  // 若先前活跃回合属于更早的 turnId，先将其冻结落盘为已提交历史回合
+  // 若先前活跃回合属于更早的 turnId，先将其冻结落盘为已提交历史回合，并收敛残留运行中工具调用
   const nextCommitted = prev.activeTurn
     ? [
         ...prev.committedTurns,
-        {
-          ...prev.activeTurn,
-          status:
+        (() => {
+          const settledStatus =
             prev.activeTurn.status === 'running'
               ? ('completed' as const)
-              : prev.activeTurn.status,
-          settledUnixMs: prev.activeTurn.settledUnixMs ?? ts,
-        },
+              : prev.activeTurn.status;
+          return {
+            ...prev.activeTurn,
+            status: settledStatus,
+            items: settleRunningItemsForTerminalTurn(prev.activeTurn.items, settledStatus),
+            settledUnixMs: prev.activeTurn.settledUnixMs ?? ts,
+          };
+        })(),
       ]
     : prev.committedTurns;
 
@@ -267,6 +271,45 @@ export function ensureActiveTurn(
       startedUnixMs: ts,
     },
   };
+}
+
+/**
+ * 收敛已终结回合中仍停留在 `status === 'running'` 的在途工具调用条目（`design/0052` · 关闭 `BUG 0128` 伴随线索）。
+ *
+ * @remarks
+ * 当收到 `turnAborted`、`turnSettled` 或历史快照水合发现已终结回合存在未闭环 `running` 工具时，
+ * 自动将其收敛为非运行终态（中断态标为 `'aborted'`，完成/失败态标为 `'completed'` 并清除实时流式编辑进度），
+ * 杜绝时间线残留永动旋转行；若回合内无在途工具则零拷贝返回原引用。
+ *
+ * @internal
+ * @param items - 目标回合的原始条目序列
+ * @param terminalStatus - 目标回合终态（`'aborted' | 'completed' | 'failed'`）
+ * @returns 收敛后的不可变条目序列
+ */
+export function settleRunningItemsForTerminalTurn(
+  items: readonly TimelineItem[],
+  terminalStatus: 'aborted' | 'completed' | 'failed',
+): readonly TimelineItem[] {
+  let changed = false;
+  const next = items.map((item) => {
+    if (item.kind !== 'tool_call' || item.status !== 'running') {
+      return item;
+    }
+    changed = true;
+    const { liveEditProgress: _dropped, ...rest } = item;
+    if (terminalStatus === 'aborted') {
+      return {
+        ...rest,
+        status: 'aborted' as const,
+      };
+    }
+    return {
+      ...rest,
+      status: 'completed' as const,
+      isError: terminalStatus === 'failed' ? true : item.isError,
+    };
+  });
+  return changed ? next : items;
 }
 
 /**

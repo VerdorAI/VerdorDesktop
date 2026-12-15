@@ -20,6 +20,8 @@ import {
 import { CodeBlock } from '@/components/common/CodeBlock';
 import { MountLabel } from '@/components/common/MountLabel';
 import { VerdorMarkdown } from '@/components/markdown';
+import { BlurSwapText } from '@/components/ui/blur-swap-text';
+import { VelvetCollapse } from '@/components/ui/velvet-collapse';
 import {
   ACTIVITY_VERB_LABELS,
   type ActivityVerbKind,
@@ -255,8 +257,18 @@ export interface TimelineStepProps {
   step: TimelineStepItem;
   /** 步骤离开虚拟窗口后仍能恢复详情。 */
   expandedDetails?: Set<string>;
-  /** 是否在左侧图标下方继续绘制垂直 1px 时间轴连接线。 */
+  /** 是否在左侧图标下方继续绘制垂直 1px 时间轴连接线（`railMode === 'legacy'` 时生效）。 */
   showConnector: boolean;
+  /**
+   * 轨道布局模式（`design/0052`）：
+   * - `'legacy'`（默认）：保留独立左 `w-5` 引线列，供 `editorial-study` / `precision-workbench` 与单测直调；
+   * - `'semantic'`：左侧语义主轴由外层 `SemanticRailItem` / `SemanticSubStepItem` 承载，行内仅保留中性 Lucide 图标与内容。
+   */
+  railMode?: 'legacy' | 'semantic';
+  /** 当前工具是否正等待用户在输入舱 `DockedRim` 审批（行尾展示柔和「等待确认」微标，不放操作按钮）。 */
+  isWaitingApproval?: boolean;
+  /** 详情折叠动画落定后的回调（通知单层虚拟化索引做一次权威高度回写）。 */
+  onDetailSettled?: () => void;
   /** 渐进模糊入场交错延迟（毫秒）；传入 `null` 时跳过入场动画（如历史快照与虚拟滚动复用）。 */
   enterDelayMs: number | null;
   /** 点击 Diff 计数或编辑步骤跳转图标时的自定义回调。 */
@@ -282,11 +294,15 @@ export interface TimelineStepProps {
 export const TimelineStep = React.memo(function TimelineStep({
   step,
   showConnector,
+  railMode = 'legacy',
+  isWaitingApproval = false,
+  onDetailSettled,
   enterDelayMs,
   onOpenDiff,
   expandedDetails,
   className,
 }: TimelineStepProps) {
+  const isSemanticRail = railMode === 'semantic';
   const [expanded, toggleDetails] = useDetailToggle(expandedDetails, step.item.id, 'details');
   const StepRoot = enterDelayMs === null ? 'div' : AnimatedStepRoot;
   const motionProps = enterDelayMs === null ? {} : { enterDelayMs };
@@ -424,30 +440,43 @@ export const TimelineStep = React.memo(function TimelineStep({
         role="listitem"
         data-slot="timeline-step"
         data-step-verb="thinking"
-        className={cn('group flex gap-3', className)}
+        className={cn('group flex', isSemanticRail ? 'flex-col' : 'gap-3', className)}
       >
-        <div className="flex w-5 shrink-0 flex-col items-center">
-          <div className="mt-[3px] flex size-5 items-center justify-center" aria-hidden="true">
-            {renderVerbIcon('thinking', isActive, false)}
+        {!isSemanticRail ? (
+          <div className="flex w-5 shrink-0 flex-col items-center">
+            <div className="mt-[3px] flex size-5 items-center justify-center" aria-hidden="true">
+              {renderVerbIcon('thinking', isActive, false)}
+            </div>
+            {showConnector ? <div className="my-1 w-px flex-1 bg-border" /> : null}
           </div>
-          {showConnector ? <div className="my-1 w-px flex-1 bg-border" /> : null}
-        </div>
+        ) : null}
 
-        <div className={cn('min-w-0 flex-1', showConnector ? 'pb-3.5' : 'pb-0.5')}>
+        <div className={cn('min-w-0 flex-1', !isSemanticRail && (showConnector ? 'pb-3.5' : 'pb-0.5'))}>
           <button
             type="button"
             disabled={!hasDetails}
             onClick={toggleDetails}
             aria-expanded={hasDetails ? expanded : undefined}
+            data-step-running={isActive ? 'true' : undefined}
             className={cn(
-              'flex items-center gap-1.5 text-[13.5px] text-muted-foreground tx-fast',
+              'flex min-h-[22px] items-center gap-1.5 px-1 -ml-1 text-[13px] text-muted-foreground tx-fast',
+              isActive && 'verdor-step-row-shimmer',
               hasDetails && 'cursor-pointer hover:text-foreground',
             )}
           >
-            <span className={cn('font-medium', isActive ? 'text-primary' : 'text-foreground/85')}>
-              {verbText}
-            </span>
-            {durationHint ? <span className="text-[12.5px] tabular">{durationHint}</span> : null}
+            {isSemanticRail ? (
+              <span className="inline-flex shrink-0 items-center text-muted-foreground" aria-hidden="true">
+                {renderVerbIcon('thinking', false, false)}
+              </span>
+            ) : null}
+            <BlurSwapText
+              text={verbText}
+              className={cn(
+                'font-medium',
+                isActive ? 'text-foreground' : 'text-foreground/90',
+              )}
+            />
+            {durationHint ? <span className="text-[12px] tabular">{durationHint}</span> : null}
             {hasDetails ? (
               <ChevronDown
                 className={cn(
@@ -459,14 +488,21 @@ export const TimelineStep = React.memo(function TimelineStep({
             ) : null}
           </button>
 
-          {expanded && hasDetails ? (
-            <div className="mt-2 pl-0.5">
-              <VerdorMarkdown
-                profile="chat-thinking"
-                content={item.text}
-                isStreaming={isActive}
-              />
-            </div>
+          {hasDetails ? (
+            <VelvetCollapse
+              open={expanded}
+              lazyMount
+              onSettled={() => onDetailSettled?.()}
+              dataSlot="thinking-detail-collapse"
+            >
+              <div className="pt-[7px] pl-0.5">
+                <VerdorMarkdown
+                  profile="chat-thinking"
+                  content={item.text}
+                  isStreaming={isActive}
+                />
+              </div>
+            </VelvetCollapse>
           ) : null}
         </div>
       </StepRoot>
@@ -475,7 +511,9 @@ export const TimelineStep = React.memo(function TimelineStep({
 
   const tool = step.item;
   const approvalTag = tool.approvalGranted ? <ApprovalGrantedTag /> : null;
+  const waitingApprovalTag = isWaitingApproval ? <ApprovalWaitingTag /> : null;
   const isRunning = tool.status === 'running';
+  const isAborted = tool.status === 'aborted';
   const verb = tool.activity.verb;
 
   // 分支 2：上下文压缩节点（固化为静态不可展开单行刻度）
@@ -488,24 +526,36 @@ export const TimelineStep = React.memo(function TimelineStep({
         data-slot="timeline-step"
         data-step-verb="compact"
         data-step-expandable="false"
-        className={cn('group flex gap-3', className)}
+        className={cn('group flex', isSemanticRail ? 'flex-col' : 'gap-3', className)}
       >
-        <div className="flex w-5 shrink-0 flex-col items-center">
-          <div className="mt-[3px] flex size-5 items-center justify-center" aria-hidden="true">
-            {isRunning ? (
-              <Loader2 className="size-3.5 spin-slow text-primary" strokeWidth={1.75} />
-            ) : (
-              <ChevronsUpDown className="size-3.5 text-muted-foreground" strokeWidth={1.75} />
-            )}
+        {!isSemanticRail ? (
+          <div className="flex w-5 shrink-0 flex-col items-center">
+            <div className="mt-[3px] flex size-5 items-center justify-center" aria-hidden="true">
+              {isRunning ? (
+                <Loader2 className="size-3.5 spin-slow text-muted-foreground" strokeWidth={1.75} />
+              ) : (
+                <ChevronsUpDown className="size-3.5 text-muted-foreground" strokeWidth={1.75} />
+              )}
+            </div>
+            {showConnector ? <div className="my-1 w-px flex-1 bg-border" /> : null}
           </div>
-          {showConnector ? <div className="my-1 w-px flex-1 bg-border" /> : null}
-        </div>
+        ) : null}
 
-        <div className={cn('min-w-0 flex-1', showConnector ? 'pb-3.5' : 'pb-0.5')}>
-          <div className="flex min-w-0 items-center gap-2 text-[13px] text-muted-foreground">
-            <span className={cn('shrink-0 font-medium', isRunning ? 'text-primary' : 'text-foreground/80')}>
-              {isRunning ? '压缩上下文中' : '已压缩上下文'}
-            </span>
+        <div className={cn('min-w-0 flex-1', !isSemanticRail && (showConnector ? 'pb-3.5' : 'pb-0.5'))}>
+          <div
+            data-step-running={isRunning ? 'true' : undefined}
+            className={cn(
+              'flex min-h-[22px] min-w-0 items-center gap-1.5 px-1 -ml-1 text-[13px] text-muted-foreground',
+              isRunning && 'verdor-step-row-shimmer',
+            )}
+          >
+            {isSemanticRail ? (
+              <ChevronsUpDown className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
+            ) : null}
+            <BlurSwapText
+              text={isRunning ? '压缩上下文中' : '已压缩上下文'}
+              className={cn('shrink-0 font-medium', isRunning ? 'text-foreground' : 'text-foreground/85')}
+            />
             {compactSummary ? (
               <span
                 data-slot="compact-summary"
@@ -515,6 +565,7 @@ export const TimelineStep = React.memo(function TimelineStep({
                 · {compactSummary}
               </span>
             ) : null}
+            {waitingApprovalTag}
             {approvalTag}
           </div>
         </div>
@@ -560,37 +611,53 @@ export const TimelineStep = React.memo(function TimelineStep({
         data-step-expandable="false"
         data-subagent-id={!isSubSession ? childEntityId : undefined}
         data-subsession-id={isSubSession ? childEntityId : undefined}
-        className={cn('group flex gap-3', className)}
+        className={cn('group flex', isSemanticRail ? 'flex-col' : 'gap-3', className)}
       >
-        <div className="flex w-5 shrink-0 flex-col items-center">
-          <div className="mt-[3px] flex size-5 items-center justify-center" aria-hidden="true">
-            {tool.isError ? (
-              <AlertCircle className="size-3.5 text-destructive" strokeWidth={1.75} />
-            ) : isRunning ? (
-              <Loader2 className="size-3.5 spin-slow text-primary" strokeWidth={1.75} />
-            ) : isSubSession ? (
-              <GitBranch className="size-3.5 text-primary" strokeWidth={1.75} />
-            ) : (
-              <Bot className="size-3.5 text-primary" strokeWidth={1.75} />
-            )}
+        {!isSemanticRail ? (
+          <div className="flex w-5 shrink-0 flex-col items-center">
+            <div className="mt-[3px] flex size-5 items-center justify-center" aria-hidden="true">
+              {tool.isError ? (
+                <AlertCircle className="size-3.5 text-muted-foreground" strokeWidth={1.75} />
+              ) : isRunning ? (
+                <Loader2 className="size-3.5 spin-slow text-muted-foreground" strokeWidth={1.75} />
+              ) : isSubSession ? (
+                <GitBranch className="size-3.5 text-muted-foreground" strokeWidth={1.75} />
+              ) : (
+                <Bot className="size-3.5 text-muted-foreground" strokeWidth={1.75} />
+              )}
+            </div>
+            {showConnector ? <div className="my-1 w-px flex-1 bg-border" /> : null}
           </div>
-          {showConnector ? <div className="my-1 w-px flex-1 bg-border" /> : null}
-        </div>
+        ) : null}
 
-        <div className={cn('min-w-0 flex-1', showConnector ? 'pb-3.5' : 'pb-0.5')}>
-          <div className="flex min-w-0 items-center gap-2 text-[13.5px]">
-            <span
+        <div className={cn('min-w-0 flex-1', !isSemanticRail && (showConnector ? 'pb-3.5' : 'pb-0.5'))}>
+          <div
+            data-step-running={isRunning ? 'true' : undefined}
+            className={cn(
+              'flex min-h-[22px] min-w-0 items-center gap-1.5 px-1 -ml-1 text-[13px]',
+              isRunning && 'verdor-step-row-shimmer',
+            )}
+          >
+            {isSemanticRail ? (
+              <span className="inline-flex shrink-0 items-center text-muted-foreground" aria-hidden="true">
+                {isSubSession ? (
+                  <GitBranch className="size-3.5" strokeWidth={1.75} />
+                ) : (
+                  <Bot className="size-3.5" strokeWidth={1.75} />
+                )}
+              </span>
+            ) : null}
+            <BlurSwapText
+              text={subVerbText}
               className={cn(
                 'shrink-0 font-medium',
                 tool.isError
                   ? 'text-destructive'
                   : isRunning
-                    ? 'text-primary'
-                    : 'text-foreground/85',
+                    ? 'text-foreground'
+                    : 'text-foreground/90',
               )}
-            >
-              {subVerbText}
-            </span>
+            />
 
             <span
               data-slot={isSubSession ? 'subsession-step-title' : 'subagent-step-role'}
@@ -619,11 +686,16 @@ export const TimelineStep = React.memo(function TimelineStep({
 
             {tool.isError ? (
               <span className="shrink-0 text-[12px] text-destructive">失败</span>
+            ) : isAborted ? (
+              <span data-slot="step-aborted-tag" className="shrink-0 rounded bg-muted px-1.5 text-[11px] text-muted-foreground">
+                已中断
+              </span>
             ) : childCompleted && !isRunning ? (
               <span data-slot="subsession-completed" className="shrink-0 text-xs text-primary">
                 已完成
               </span>
             ) : null}
+            {waitingApprovalTag}
             {approvalTag}
 
             {durationText ? (
@@ -668,32 +740,44 @@ export const TimelineStep = React.memo(function TimelineStep({
         data-slot="timeline-step"
         data-step-verb={verb}
         data-step-expandable={hasLivePreview ? 'true' : 'false'}
-        className={cn('group flex gap-3', className)}
+        className={cn('group flex', isSemanticRail ? 'flex-col' : 'gap-3', className)}
       >
-        <div className="flex w-5 shrink-0 flex-col items-center">
-          <div className="mt-[3px] flex size-5 items-center justify-center" aria-hidden="true">
-            {renderVerbIcon(verb, isRunning, tool.isError)}
+        {!isSemanticRail ? (
+          <div className="flex w-5 shrink-0 flex-col items-center">
+            <div className="mt-[3px] flex size-5 items-center justify-center" aria-hidden="true">
+              {renderVerbIcon(verb, isRunning, tool.isError)}
+            </div>
+            {showConnector ? <div className="my-1 w-px flex-1 bg-border" /> : null}
           </div>
-          {showConnector ? <div className="my-1 w-px flex-1 bg-border" /> : null}
-        </div>
+        ) : null}
 
-        <div className={cn('min-w-0 flex-1', showConnector ? 'pb-3.5' : 'pb-0.5')}>
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden text-[13.5px]">
-              <span
+        <div className={cn('min-w-0 flex-1', !isSemanticRail && (showConnector ? 'pb-3.5' : 'pb-0.5'))}>
+          <div
+            data-step-running={isRunning ? 'true' : undefined}
+            className={cn(
+              'flex min-h-[22px] items-center justify-between gap-2 px-1 -ml-1',
+              isRunning && 'verdor-step-row-shimmer',
+            )}
+          >
+            <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden text-[13px]">
+              {isSemanticRail ? (
+                <span className="inline-flex shrink-0 items-center text-muted-foreground" aria-hidden="true">
+                  {renderVerbIcon(verb, false, tool.isError)}
+                </span>
+              ) : null}
+              <BlurSwapText
+                text={verbText}
                 className={cn(
                   'shrink-0 font-medium',
                   tool.isError
                     ? 'text-destructive'
                     : isRunning
-                      ? 'text-primary'
+                      ? 'text-foreground'
                       : verb === 'read'
                         ? 'text-foreground/85'
-                        : 'text-foreground',
+                        : 'text-foreground/90',
                 )}
-              >
-                {verbText}
-              </span>
+              />
 
               <LiveFileTarget path={formattedTarget?.fullPath ?? ''}>
                 <MountLabel alias={formattedTarget?.mountAlias} labelSlot="timeline-step-project" />
@@ -730,7 +814,12 @@ export const TimelineStep = React.memo(function TimelineStep({
 
               {tool.isError ? (
                 <span className="shrink-0 text-[12px] text-destructive">失败</span>
+              ) : isAborted ? (
+                <span data-slot="step-aborted-tag" className="shrink-0 rounded bg-muted px-1.5 text-[11px] text-muted-foreground">
+                  已中断
+                </span>
               ) : null}
+              {waitingApprovalTag}
             </div>
 
             {diffStats || rawFilePath || durationText || approvalTag || hasLivePreview ? (
@@ -858,52 +947,68 @@ export const TimelineStep = React.memo(function TimelineStep({
       role="listitem"
       data-slot="timeline-step"
       data-step-verb={verb}
-      className={cn('group flex gap-3', className)}
+      className={cn('group flex', isSemanticRail ? 'flex-col' : 'gap-3', className)}
     >
-      <div className="flex w-5 shrink-0 flex-col items-center">
-        <div className="mt-[3px] flex size-5 items-center justify-center" aria-hidden="true">
-          {renderVerbIcon(verb, isRunning, tool.isError)}
+      {!isSemanticRail ? (
+        <div className="flex w-5 shrink-0 flex-col items-center">
+          <div className="mt-[3px] flex size-5 items-center justify-center" aria-hidden="true">
+            {renderVerbIcon(verb, isRunning, tool.isError)}
+          </div>
+          {showConnector ? <div className="my-1 w-px flex-1 bg-border" /> : null}
         </div>
-        {showConnector ? <div className="my-1 w-px flex-1 bg-border" /> : null}
-      </div>
+      ) : null}
 
-      <div className={cn('min-w-0 flex-1', showConnector ? 'pb-3.5' : 'pb-0.5')}>
-        <div className="flex items-center justify-between gap-2">
+      <div className={cn('min-w-0 flex-1', !isSemanticRail && (showConnector ? 'pb-3.5' : 'pb-0.5'))}>
+        <div
+          data-step-running={isRunning ? 'true' : undefined}
+          className={cn(
+            'flex min-h-[22px] items-center justify-between gap-2 px-1 -ml-1',
+            isRunning && 'verdor-step-row-shimmer',
+          )}
+        >
           <button
             type="button"
             disabled={!hasDetails}
             onClick={toggleDetails}
             aria-expanded={hasDetails ? expanded : undefined}
             className={cn(
-              'flex min-w-0 flex-1 items-center gap-2 overflow-hidden text-left text-[13.5px] tx-fast',
+              'flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden text-left text-[13px] tx-fast',
               hasDetails && 'cursor-pointer hover:text-foreground',
             )}
           >
-            <span
+            {isSemanticRail ? (
+              <span className="inline-flex shrink-0 items-center text-muted-foreground" aria-hidden="true">
+                {renderVerbIcon(verb, false, tool.isError)}
+              </span>
+            ) : null}
+            <BlurSwapText
+              text={verbText}
               className={cn(
                 'shrink-0 font-medium',
                 tool.isError
                   ? 'text-destructive'
                   : isRunning
-                    ? 'text-primary'
+                    ? 'text-foreground'
                     : verb === 'search'
                       ? 'text-foreground/85'
-                      : 'text-foreground',
+                      : 'text-foreground/90',
               )}
-            >
-              {verbText}
-            </span>
+            />
             <MountLabel alias={command?.project ?? formattedTarget?.mountAlias} labelSlot="timeline-step-project" />
             {targetText ? (
               <span
                 title={targetTitle}
-                className="min-w-0 truncate font-mono text-[12.5px] text-muted-foreground"
+                className="min-w-0 truncate font-mono text-[12px] text-muted-foreground"
               >
                 {command?.summary ?? targetText}
               </span>
             ) : null}
             {tool.isError ? (
               <span className="shrink-0 text-[12px] text-destructive">失败</span>
+            ) : isAborted ? (
+              <span data-slot="step-aborted-tag" className="shrink-0 rounded bg-muted px-1.5 text-[11px] text-muted-foreground">
+                已中断
+              </span>
             ) : null}
             {hasDetails ? (
               <ChevronDown
@@ -937,42 +1042,50 @@ export const TimelineStep = React.memo(function TimelineStep({
             {durationText ? (
               <span
                 data-slot="timeline-step-duration"
-                className="shrink-0 text-[12px] text-muted-foreground/80 tabular"
+                className="shrink-0 text-[11.5px] text-muted-foreground/80 tabular"
               >
                 {durationText}
               </span>
             ) : null}
+            {waitingApprovalTag}
             {approvalTag}
           </div>
         </div>
 
-        {expanded && hasDetails ? (
-          <div className="mt-2 space-y-2">
-            {inputText && (command || !outputText) ? (
-              <pre className="overflow-x-auto rounded-lg bg-muted/60 px-3 py-2 font-mono text-[12px] leading-[1.6] text-muted-foreground whitespace-pre-wrap select-text">
-                {inputText}
-              </pre>
-            ) : null}
-            {outputText ? (
-              outputLineCount > 12 ? (
-                <CodeBlock
-                  code={outputText}
-                  filename={filePath || tool.toolName}
-                  showLineNumbers={false}
-                  collapseThreshold={80}
-                />
-              ) : (
-                <pre
-                  className={cn(
-                    'overflow-x-auto rounded-lg bg-muted/60 px-3 py-2 font-mono text-[12px] leading-[1.6] whitespace-pre-wrap',
-                    tool.isError ? 'text-destructive' : 'text-muted-foreground',
-                  )}
-                >
-                  {outputText}
+        {hasDetails ? (
+          <VelvetCollapse
+            open={expanded}
+            lazyMount
+            onSettled={() => onDetailSettled?.()}
+            dataSlot="tool-detail-collapse"
+          >
+            <div className="space-y-2 pt-[7px]">
+              {inputText && (command || !outputText) ? (
+                <pre className="overflow-x-auto rounded-lg bg-muted/60 px-3 py-2 font-mono text-[12px] leading-[1.6] text-muted-foreground whitespace-pre-wrap select-text">
+                  {inputText}
                 </pre>
-              )
-            ) : null}
-          </div>
+              ) : null}
+              {outputText ? (
+                outputLineCount > 12 ? (
+                  <CodeBlock
+                    code={outputText}
+                    filename={filePath || tool.toolName}
+                    showLineNumbers={false}
+                    collapseThreshold={80}
+                  />
+                ) : (
+                  <pre
+                    className={cn(
+                      'overflow-x-auto rounded-lg bg-muted/60 px-3 py-2 font-mono text-[12px] leading-[1.6] whitespace-pre-wrap select-text',
+                      tool.isError ? 'text-destructive' : 'text-muted-foreground',
+                    )}
+                  >
+                    {outputText}
+                  </pre>
+                )
+              ) : null}
+            </div>
+          </VelvetCollapse>
         ) : null}
       </div>
     </StepRoot>
@@ -1017,40 +1130,38 @@ function deriveCompactSingleLineSummary(tool: ToolCallTimelineItem): string {
   return firstLine || '';
 }
 
+/**
+ * 渲染全部中性配色（`text-muted-foreground`）的 Lucide `1.75px` 活动图标（`design/0052` ADR：色彩语义唯一归口至左侧语义轨道）。
+ */
 function renderVerbIcon(
   verb: ActivityVerbKind,
   isRunning: boolean,
   isError: boolean,
 ): React.ReactNode {
   if (isError) {
-    return <AlertCircle className="size-3.5 text-destructive" strokeWidth={1.75} />;
+    return <AlertCircle className="size-3.5 text-muted-foreground" strokeWidth={1.75} />;
   }
   if (verb === 'question') {
-    return (
-      <MessageCircleQuestion
-        className={cn('size-3.5', isRunning ? 'text-amber' : 'text-primary')}
-        strokeWidth={1.75}
-      />
-    );
+    return <MessageCircleQuestion className="size-3.5 text-muted-foreground" strokeWidth={1.75} />;
   }
   if (isRunning) {
-    return <Loader2 className="size-3.5 spin-slow text-primary" strokeWidth={1.75} />;
+    return <Loader2 className="size-3.5 spin-slow text-muted-foreground" strokeWidth={1.75} />;
   }
   switch (verb) {
     case 'thinking':
       return <Lightbulb className="size-3.5 text-muted-foreground" strokeWidth={1.75} />;
     case 'read':
-      return <FileText className="size-3.5 text-lapis" strokeWidth={1.75} />;
+      return <FileText className="size-3.5 text-muted-foreground" strokeWidth={1.75} />;
     case 'search':
       return <Search className="size-3.5 text-muted-foreground" strokeWidth={1.75} />;
     case 'edit':
-      return <Pencil className="size-3.5 text-primary" strokeWidth={1.75} />;
+      return <Pencil className="size-3.5 text-muted-foreground" strokeWidth={1.75} />;
     case 'exec':
-      return <Terminal className="size-3.5 text-primary" strokeWidth={1.75} />;
+      return <Terminal className="size-3.5 text-muted-foreground" strokeWidth={1.75} />;
     case 'subagent':
-      return <Bot className="size-3.5 text-primary" strokeWidth={1.75} />;
+      return <Bot className="size-3.5 text-muted-foreground" strokeWidth={1.75} />;
     case 'subsession':
-      return <GitBranch className="size-3.5 text-primary" strokeWidth={1.75} />;
+      return <GitBranch className="size-3.5 text-muted-foreground" strokeWidth={1.75} />;
     default:
       return <Wrench className="size-3.5 text-muted-foreground" strokeWidth={1.75} />;
   }
@@ -1077,6 +1188,18 @@ export function ApprovalGrantedTag() {
   return (
     <span data-slot="approval-granted" className="shrink-0 rounded bg-primary/10 px-1.5 text-[11px] text-primary">
       已授权
+    </span>
+  );
+}
+
+/** 待输入舱顶沿 `DockedRim` 审批的对应工具行只读状态微标（`design/0052`：Timeline 不放交互按钮）。 */
+export function ApprovalWaitingTag() {
+  return (
+    <span
+      data-slot="approval-waiting"
+      className="shrink-0 rounded bg-amber/10 px-1.5 py-0.5 text-[11px] font-medium text-amber"
+    >
+      等待确认
     </span>
   );
 }

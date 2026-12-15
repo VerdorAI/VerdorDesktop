@@ -19,6 +19,7 @@ import {
   hasResolvedApproval,
   mapProtoTurnStatus,
   mergeAllowedApprovalIntoTurnItems,
+  settleRunningItemsForTerminalTurn,
   withUpdatedActiveTurn,
 } from './reducer-helpers';
 import { completedSubSessionId } from './subsession-notice';
@@ -243,12 +244,13 @@ export function dispatchSessionFrameEvent(
       const ev = frame.turnAborted;
       if (!ev) return prev;
       const { committedTurns, activeTurn } = ensureActiveTurn(prev, turnId, ts);
+      const settledItems = settleRunningItemsForTerminalTurn(activeTurn.items, 'aborted');
       const abortedTurn: TimelineTurn = {
         ...activeTurn,
         status: 'aborted',
         settledUnixMs: ts,
         items: [
-          ...activeTurn.items,
+          ...settledItems,
           {
             id: `aborted-${seq}`,
             kind: 'system',
@@ -443,9 +445,13 @@ export function dispatchSessionFrameEvent(
 
       let committedTurns = prev.committedTurns;
       if (prev.activeTurn) {
+        const mappedStatus = mapProtoTurnStatus(ev.status);
+        const terminalStatus =
+          mappedStatus === 'aborted' || mappedStatus === 'failed' ? mappedStatus : 'completed';
         const settledTurn: TimelineTurn = {
           ...prev.activeTurn,
-          status: mapProtoTurnStatus(ev.status),
+          status: mappedStatus,
+          items: settleRunningItemsForTerminalTurn(prev.activeTurn.items, terminalStatus),
           settledUnixMs: ts,
         };
         committedTurns = [...prev.committedTurns, settledTurn];

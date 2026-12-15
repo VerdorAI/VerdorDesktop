@@ -3,7 +3,15 @@ import type { TimelineDisplayMode } from '@shared/types/preferences';
 import type { TimelineTurn } from '@/entities/timeline';
 import { useUiStore } from '@/stores/ui.store';
 import type { ActivityTimelineNode } from './ActivityTimeline';
-import { timelineRowBounds } from './TimelineWindow';
+
+/** 在单层文档流视口内按节点 ID 或扁平块键查找已挂载元素的包围盒（替代原 `TimelineWindow.timelineRowBounds`）。 */
+export function timelineRowBounds(scope: HTMLElement, key: string) {
+  const escaped = typeof CSS !== 'undefined' && typeof CSS.escape === 'function' ? CSS.escape(key) : key;
+  const mounted =
+    scope.querySelector<HTMLElement>(`[data-timeline-node="${escaped}"]`) ??
+    scope.querySelector<HTMLElement>(`[data-flow-block-key$=":${escaped}"]`);
+  return mounted ? mounted.getBoundingClientRect() : undefined;
+}
 
 /** 外层轮次列表与轮内步骤窗口使用同一阈值。 */
 export const VIRTUALIZATION_ITEM_THRESHOLD = 40;
@@ -112,8 +120,8 @@ export function useDetailToggle(cache: Set<string> | undefined, nodeId: string, 
   return [open, toggle] as const;
 }
 
-/** 只在对话视图内留存；外层虚拟列表回收 MessageTurn 时不丢失（支持按活动段独立展开）。 */
-interface TurnDisplay {
+/** 只在对话视图内留存；单层文档流视口回收块时保留段/组/详情展开态。 */
+export interface TurnDisplay {
   expandedSegments: Set<string>;
   details: Set<string>;
   collapsedGroups: Set<string>;
@@ -216,4 +224,110 @@ export function useTimelinePosition() {
     pending.current = { root, scope, control, expanding, target };
     control.focus({ preventScroll: true });
   };
+}
+
+/**
+ * 锁定半折叠/折叠展开时当前可视化范围的下方参照节点，并在整段 `VelvetCollapse` 动画周期内
+ * 逐帧补偿 `scrollTop`，使当前可见内容纹丝不动、新展开的更早步骤丝滑向上排布。
+ *
+ * @remarks
+ * - 用户发起任何滚轮/触摸/指针/键盘滚动输入时立即让权释放；
+ * - 锚点锁定期间在滚动容器上置 `data-timeline-positioning="true"`，防止虚拟视口测高重复补偿引发抖动。
+ */
+export function useTimelineExpandAnchor() {
+  const activeCleanupRef = React.useRef<(() => void) | null>(null);
+  const activeAlignRef = React.useRef<(() => void) | null>(null);
+
+  const release = React.useCallback(() => {
+    activeCleanupRef.current?.();
+    activeCleanupRef.current = null;
+    activeAlignRef.current = null;
+  }, []);
+
+  React.useEffect(() => () => release(), [release]);
+
+  const lock = React.useCallback(
+    (control: HTMLElement | null | undefined) => {
+      release();
+      if (!control || !control.isConnected) return;
+      const root = control.closest<HTMLElement>('[data-timeline-scroll]');
+      if (!root) return;
+
+      const blockEl =
+        control.closest<HTMLElement>('[data-flow-block-key]') ??
+        control.closest<HTMLElement>('[data-slot="activity-segment-toggle-rail"]') ??
+        control.closest<HTMLElement>('[data-slot="timeline-tool-group"]') ??
+        control;
+
+      // 优先锁定紧跟在折叠头下方的下一个兄弟节点（即半折叠模式下用户正在注视的首条保留步骤），
+      // 这样上方新展开的更早步骤会向上排布撑开，当前可视化范围纹丝不动。
+      const nextSibling =
+        blockEl.nextElementSibling instanceof HTMLElement ? blockEl.nextElementSibling : null;
+      const anchorEl = nextSibling ?? blockEl;
+      const initialAnchorTop =
+        anchorEl.getBoundingClientRect().top - root.getBoundingClientRect().top;
+
+      const controller = new AbortController();
+      let rafId = 0;
+      let resizeObserver: ResizeObserver | null = null;
+      const startedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      const maxDurationMs = 460;
+
+      root.dataset.timelinePositioning = 'true';
+
+      const cleanup = () => {
+        if (rafId) {
+          cancelAnimationFrame(rafId);
+          rafId = 0;
+        }
+        resizeObserver?.disconnect();
+        resizeObserver = null;
+        controller.abort();
+        delete root.dataset.timelinePositioning;
+      };
+
+      const alignOnce = () => {
+        if (!root.isConnected || !anchorEl.isConnected) {
+          release();
+          return;
+        }
+        const currentAnchorTop =
+          anchorEl.getBoundingClientRect().top - root.getBoundingClientRect().top;
+        const delta = currentAnchorTop - initialAnchorTop;
+        if (Math.abs(delta) >= 0.5) {
+          root.scrollTop += delta;
+        }
+      };
+
+      const tick = () => {
+        alignOnce();
+        const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+        if (now - startedAt < maxDurationMs) {
+          rafId = requestAnimationFrame(tick);
+        } else {
+          release();
+        }
+      };
+
+      for (const event of ['wheel', 'touchstart', 'pointerdown', 'keydown'] as const) {
+        root.addEventListener(event, release, { signal: controller.signal, passive: true });
+      }
+      if (typeof ResizeObserver !== 'undefined') {
+        resizeObserver = new ResizeObserver(alignOnce);
+        resizeObserver.observe(blockEl);
+      }
+
+      activeCleanupRef.current = cleanup;
+      activeAlignRef.current = alignOnce;
+      rafId = requestAnimationFrame(tick);
+    },
+    [release],
+  );
+
+  const settle = React.useCallback(() => {
+    activeAlignRef.current?.();
+    release();
+  }, [release]);
+
+  return React.useMemo(() => ({ lock, settle, release }), [lock, settle, release]);
 }

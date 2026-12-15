@@ -9,6 +9,7 @@ import * as React from 'react';
 import { AnimatePresence, m } from 'motion/react';
 import { ChevronRight } from 'lucide-react';
 import { TimelineCollapsibleGroup } from '@/components/ui/timeline-rail';
+import { VelvetCollapse } from '@/components/ui/velvet-collapse';
 import type {
   ApprovalResolvedBannerItem,
   MessageTimelineItem,
@@ -19,14 +20,12 @@ import {
   CHOREO_STAGGER_MAX_SPAN_SEC,
   clearInlineMotionFilter,
   createTimelineNodeMotionPreset,
-  createTimelineSuctionCollapsePreset,
   resolveEffectiveMotionMode,
 } from '@/lib/motion';
 import { cn } from '@/lib/utils';
 import { useUiStore, type ChatStageStyle, type ResolvedMotionMode } from '@/stores/ui.store';
 import { DiffFlipCounter } from './DiffFlipCounter';
 import { GitTimelineItem } from './GitTimelineItem';
-import { TimelineWindow } from './TimelineWindow';
 import { useTimelinePosition, VIRTUALIZATION_ITEM_THRESHOLD } from './timelineDisplay';
 import { TimelineStep, isCompactToolCall } from './TimelineStep';
 
@@ -284,11 +283,6 @@ export const ActivityTimeline = React.memo(function ActivityTimeline({
   const position = useTimelinePosition();
   const journalId = `journal:${nodes[0]?.id}`;
   const editorialExpanded = controlled || !groups.has(journalId);
-  const editorialBodyRef = React.useRef<HTMLDivElement | null>(null);
-  const editorialCollapsePreset = React.useMemo(
-    () => createTimelineSuctionCollapsePreset(resolvedMotionMode, isWindowVisible),
-    [resolvedMotionMode, isWindowVisible],
-  );
 
   // 追踪本时间轴已展示过的节点 ID：历史/水合轮次首次挂载直接登记全部节点（零重播）；
   // 实时活跃轮次仅对尚未动画过的新增节点赋予自下而上高斯模糊淡入（spec/0020 条款 6）。
@@ -364,7 +358,7 @@ export const ActivityTimeline = React.memo(function ActivityTimeline({
       if (segment.kind !== 'tool_group') result.push(segment.node);
       else {
         result.push(segment);
-        if (segment.hasError || !groups.has(segment.id)) {
+        if (!groups.has(segment.id)) {
           for (const child of segment.nodes) result.push(child);
         }
       }
@@ -480,15 +474,16 @@ export const ActivityTimeline = React.memo(function ActivityTimeline({
     );
   };
 
+  // 彻底退役内层 TimelineWindow（design/0052 · 关闭 BUG 0128）：长会话裁剪统一由外层单层 FlowTimelineViewport 承接。
   const renderRows = () =>
     windowed ? (
-      <TimelineWindow rows={rows} getKey={rowKey} renderRow={renderRow} estimateSize={isPrecision ? 46 : 30} />
+      <div className={cn('flex flex-col', isPrecision && 'gap-1.5')}>{rows.map(renderRow)}</div>
     ) : (
       <AnimatePresence initial={isTurnActive && !isHydrated}>{rows.map(renderRow)}</AnimatePresence>
     );
 
   const renderGroup = (segment: ActivityTimelineToolGroupSegment, hasTrailingAfterSegment: boolean) => {
-    const isCollapsed = groups.has(segment.id) && !segment.hasError;
+    const isCollapsed = groups.has(segment.id);
     const hasGroupDiff = segment.diffStats.added > 0 || segment.diffStats.removed > 0;
 
     return (
@@ -498,7 +493,6 @@ export const ActivityTimeline = React.memo(function ActivityTimeline({
         collapsed={isCollapsed}
         sticky={windowed && !!singleGroup && !controlled}
         onToggle={({ currentTarget }) => {
-          if (segment.hasError) return;
           const owner = singleGroup ? '[data-group-id]' : '[data-slot="activity-timeline"]';
           toggle(currentTarget, currentTarget.closest<HTMLElement>(owner)!, segment.id,
             singleGroup ? undefined : segment.nodes.at(-1)?.id);
@@ -540,7 +534,7 @@ export const ActivityTimeline = React.memo(function ActivityTimeline({
           aria-expanded={editorialExpanded}
           data-slot="editorial-journal-toggle"
           onClick={({ currentTarget }) => toggle(currentTarget, currentTarget.parentElement!, journalId)}
-          className="sticky top-0 z-10 flex w-full items-center justify-between gap-2 bg-card py-0.5 text-left text-[12px] text-muted-foreground tx-fast cursor-pointer hover:text-foreground"
+          className="sticky top-0 z-[var(--z-local-float)] flex w-full items-center justify-between gap-2 bg-card py-0.5 text-left text-[12px] text-muted-foreground tx-fast cursor-pointer hover:text-foreground"
         >
           <span className="flex min-w-0 items-center gap-1.5">
             <ChevronRight
@@ -560,23 +554,16 @@ export const ActivityTimeline = React.memo(function ActivityTimeline({
           ) : null}
         </button>}
 
-        <AnimatePresence initial={false}>
-          {editorialExpanded ? (
-            <m.div
-              key="editorial-journal-body"
-              ref={editorialBodyRef}
-              initial={editorialCollapsePreset.initial}
-              animate={editorialCollapsePreset.animate}
-              exit={editorialCollapsePreset.exit}
-              transition={editorialCollapsePreset.transition}
-              style={editorialCollapsePreset.style}
-              onAnimationComplete={() => clearInlineMotionFilter(editorialBodyRef.current)}
-              className={cn('flex flex-col', !controlled && 'mt-2 border-t border-border/55 pt-2')}
-            >
-              {renderRows()}
-            </m.div>
-          ) : null}
-        </AnimatePresence>
+        <VelvetCollapse
+          open={editorialExpanded}
+          lazyMount
+          dataSlot="editorial-journal-body"
+          innerClassName={cn('flex flex-col', !controlled && 'pt-2')}
+        >
+          <div className={cn('flex flex-col', !controlled && 'border-t border-border/55 pt-2')}>
+            {renderRows()}
+          </div>
+        </VelvetCollapse>
       </div>
     );
   }
@@ -653,7 +640,3 @@ const TimelineAnimatedRow = React.memo(function TimelineAnimatedRow({
     </m.div>
   );
 });
-
-function rowKey(row: ActivityTimelineNode | ActivityTimelineToolGroupSegment) {
-  return row.id;
-}

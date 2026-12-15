@@ -41,6 +41,28 @@ export {
   type ChatTimelineProps,
 } from './ChatTimeline';
 export {
+  FlowTimelineViewport,
+  type FlowTimelineViewportHandle,
+  type FlowTimelineViewportProps,
+} from './FlowTimelineViewport';
+export {
+  FlowTimelineBlockView,
+  type FlowTimelineBlockViewProps,
+} from './FlowTimelineBlockView';
+export {
+  FLOW_VIRTUAL_THRESHOLD,
+  FLAT_TOOL_GROUP_STEP_THRESHOLD,
+  attachSemanticRailMeta,
+  classifyActivityNodeRail,
+  classifyGroupHeadRail,
+  estimateTimelineBlockHeight,
+  flattenTurnToBlocks,
+  groupTurnSegments,
+  type FlattenTurnOptions,
+  type TimelineRenderBlock,
+  type TurnSegment,
+} from './timelineBlocks';
+export {
   ContinuationMarkerRow,
   resolveContinuationChannelLabel,
   type ContinuationMarkerRowProps,
