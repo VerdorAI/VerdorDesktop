@@ -12,6 +12,7 @@ import type {
   ToolEditProgressCallback__Output,
 } from '@shared/types/index';
 import { classifyActivityStep } from './classifier';
+import { safeParseJson } from './diff-parser';
 import {
   deriveNextRepoContext,
   ensureActiveTurn,
@@ -24,6 +25,52 @@ import type { SessionViewState, ToolCallTimelineItem } from './types';
 // ==============================
 // 内部工具调用生命周期归约辅助（@internal）
 // ==============================
+
+const TOOL_PATH_ONLY_KEYS = new Set([
+  'path',
+  'file_path',
+  'filepath',
+  'target_file',
+  'targetfile',
+  'absolute_path',
+  'absolutepath',
+  'target_path',
+  'targetpath',
+  'file',
+  'filename',
+  'uri',
+]);
+
+function isStubToolInputJson(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed === '{}' || trimmed === 'null') {
+    return true;
+  }
+  const obj = safeParseJson(trimmed);
+  if (!obj) return true;
+  const keys = Object.keys(obj);
+  if (keys.length === 0) return true;
+  return keys.every((k) => TOOL_PATH_ONLY_KEYS.has(k.trim().toLowerCase()));
+}
+
+/**
+ * 合并先后到达的工具入参 JSON：严禁空对象或仅含路径的占位（如 `{"path":"..."}`）
+ * 反向覆写已落位的完整编辑载荷（`BUG 0130`）。
+ */
+function mergeToolInputJson(previous: string, incoming: string): string {
+  const incTrim = incoming.trim();
+  if (!incTrim || incTrim === '{}' || incTrim === 'null') {
+    return previous || incoming;
+  }
+  const prevTrim = previous.trim();
+  if (!prevTrim || prevTrim === '{}' || prevTrim === 'null') {
+    return incoming;
+  }
+  if (!isStubToolInputJson(prevTrim) && isStubToolInputJson(incTrim)) {
+    return previous;
+  }
+  return incoming;
+}
 
 /**
  * 处理 `toolCallStarted` 事件帧：在活跃回合创建或覆写对应 `toolCallId` 的运行中工具条目。
@@ -64,11 +111,7 @@ export function applyToolCallStarted(
   const existing = existingIdx >= 0 ? (nextItems[existingIdx] as ToolCallTimelineItem) : null;
   const effectiveToolName = ev.toolName || existing?.toolName || '';
   const incomingInput = ev.inputJson || '';
-  const hasMeaningfulIncomingInput =
-    incomingInput.trim().length > 0 && incomingInput.trim() !== '{}';
-  const effectiveInputJson = hasMeaningfulIncomingInput
-    ? incomingInput
-    : existing?.inputJson || incomingInput;
+  const effectiveInputJson = mergeToolInputJson(existing?.inputJson || '', incomingInput);
   const effectiveOutput = existing?.output ?? '';
   const linkedSubagentId = ev.linkedSubagentId || existing?.linkedSubagentId || '';
   const parentToolCallId = ev.parentToolCallId || existing?.parentToolCallId || '';

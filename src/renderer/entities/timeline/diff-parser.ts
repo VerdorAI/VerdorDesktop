@@ -85,8 +85,101 @@ function readOptionalStringField(
       return val;
     }
   }
+  const lowerKeyMap = new Map<string, string>();
+  for (const [entryKey, entryVal] of Object.entries(obj)) {
+    if (typeof entryVal !== 'string') continue;
+    const lowered = entryKey.toLowerCase();
+    if (!lowerKeyMap.has(lowered)) {
+      lowerKeyMap.set(lowered, entryVal);
+    }
+  }
+  for (const key of keys) {
+    const matched = lowerKeyMap.get(key.toLowerCase());
+    if (matched !== undefined) return matched;
+  }
   return undefined;
 }
+
+function readArrayField(obj: JsonRecord | null, keys: readonly string[]): unknown[] | null {
+  if (!obj) return null;
+  for (const key of keys) {
+    const val = obj[key];
+    if (Array.isArray(val)) {
+      return val;
+    }
+  }
+  const lowerKeyMap = new Map<string, unknown[]>();
+  for (const [entryKey, entryVal] of Object.entries(obj)) {
+    if (!Array.isArray(entryVal)) continue;
+    const lowered = entryKey.toLowerCase();
+    if (!lowerKeyMap.has(lowered)) {
+      lowerKeyMap.set(lowered, entryVal);
+    }
+  }
+  for (const key of keys) {
+    const matched = lowerKeyMap.get(key.toLowerCase());
+    if (matched) return matched;
+  }
+  return null;
+}
+
+const OLD_TEXT_FIELD_KEYS = [
+  'old_string',
+  'oldString',
+  'old_str',
+  'oldStr',
+  'oldText',
+  'old_text',
+  'old_content',
+  'oldContent',
+  'OldContent',
+  'target',
+  'Target',
+  'TargetContent',
+  'target_content',
+  'targetContent',
+  'search',
+  'OldString',
+] as const;
+
+const NEW_TEXT_FIELD_KEYS = [
+  'new_string',
+  'newString',
+  'new_str',
+  'newStr',
+  'newText',
+  'new_text',
+  'new_content',
+  'newContent',
+  'NewContent',
+  'replacement',
+  'Replacement',
+  'ReplacementContent',
+  'replacement_content',
+  'replacementContent',
+  'replace',
+  'NewString',
+  'new_source',
+  'newSource',
+] as const;
+
+const MULTI_EDIT_ARRAY_KEYS = [
+  'edits',
+  'Edits',
+  'ReplacementChunks',
+  'replacement_chunks',
+  'changes',
+] as const;
+
+const WHOLE_CONTENT_FIELD_KEYS = [
+  'content',
+  'Content',
+  'CodeContent',
+  'code_content',
+  'file_content',
+  'fileContent',
+  'text',
+] as const;
 
 /**
  * 按候选键名优先顺序从对象中读取首个有限整数数值（兼容数字字符串）。
@@ -204,7 +297,10 @@ function parseUnifiedDiff(diffText: string): DiffStats | null {
     if (
       line.startsWith('@@ ') ||
       line.startsWith('diff --git ') ||
-      line.startsWith('*** Update File:')
+      line.startsWith('*** Begin Patch') ||
+      line.startsWith('*** Update File:') ||
+      line.startsWith('*** Add File:') ||
+      line.startsWith('*** Delete File:')
     ) {
       sawDiffMarker = true;
       continue;
@@ -273,60 +369,39 @@ export function parseDiffStats(inputJson: string, output: string): DiffStats | u
   }
 
   // 2. 输入 JSON 中包含的 Unified Patch / Diff 文本
-  const patchField = readStringField(input, ['patch', 'diff', 'unifiedDiff', 'unified_diff']);
+  const patchField = readStringField(input, [
+    'patch',
+    'patchText',
+    'patch_text',
+    'diff',
+    'unifiedDiff',
+    'unified_diff',
+    'input',
+  ]);
   if (patchField) {
     const parsed = parseUnifiedDiff(patchField);
     if (parsed) return parsed;
   }
 
-  // 3. 单段或多段新旧文本替换载荷（兼容 snake_case / camelCase / Antigravity PascalCase）
+  // 3. 单段或多段新旧文本替换载荷（兼容 snake_case / camelCase / Antigravity PascalCase，全键大小写回退）
   if (input) {
-    const oldStr = readOptionalStringField(input, [
-      'old_string',
-      'oldText',
-      'old_text',
-      'target',
-      'Target',
-      'TargetContent',
-      'OldString',
-    ]);
-    const newStr = readOptionalStringField(input, [
-      'new_string',
-      'newText',
-      'new_text',
-      'replacement',
-      'Replacement',
-      'ReplacementContent',
-      'NewString',
-    ]);
+    const oldStr = readOptionalStringField(input, OLD_TEXT_FIELD_KEYS);
+    const newStr = readOptionalStringField(input, NEW_TEXT_FIELD_KEYS);
 
     if (oldStr !== undefined || newStr !== undefined) {
       return computeLineDiffStats(oldStr ?? '', newStr ?? '');
     }
 
-    // 多段编辑数组（`edits` / `ReplacementChunks`）
-    const chunks = Array.isArray(input.edits)
-      ? input.edits
-      : Array.isArray(input.ReplacementChunks)
-        ? input.ReplacementChunks
-        : null;
+    // 多段编辑数组（`edits` / `Edits` / `ReplacementChunks` / `replacement_chunks` / `changes`）
+    const chunks = readArrayField(input, MULTI_EDIT_ARRAY_KEYS);
     if (chunks && chunks.length > 0) {
       let totalAdded = 0;
       let totalRemoved = 0;
       for (const rawChunk of chunks) {
         if (!rawChunk || typeof rawChunk !== 'object') continue;
         const c = rawChunk as JsonRecord;
-        const chunkOld =
-          readOptionalStringField(c, ['old_string', 'oldText', 'target', 'Target', 'TargetContent']) ??
-          '';
-        const chunkNew =
-          readOptionalStringField(c, [
-            'new_string',
-            'newText',
-            'replacement',
-            'Replacement',
-            'ReplacementContent',
-          ]) ?? '';
+        const chunkOld = readOptionalStringField(c, OLD_TEXT_FIELD_KEYS) ?? '';
+        const chunkNew = readOptionalStringField(c, NEW_TEXT_FIELD_KEYS) ?? '';
         const stats = computeLineDiffStats(chunkOld, chunkNew);
         totalAdded += stats.added;
         totalRemoved += stats.removed;
@@ -334,14 +409,8 @@ export function parseDiffStats(inputJson: string, output: string): DiffStats | u
       return { added: totalAdded, removed: totalRemoved };
     }
 
-    // 整文件新建或覆写（`content` / `Content` / `CodeContent`）
-    const content = readOptionalStringField(input, [
-      'content',
-      'Content',
-      'CodeContent',
-      'file_content',
-      'fileContent',
-    ]);
+    // 整文件新建或覆写（`content` / `Content` / `CodeContent` / `file_content` / `text`）
+    const content = readOptionalStringField(input, WHOLE_CONTENT_FIELD_KEYS);
     if (content !== undefined) {
       return { added: countLines(content), removed: 0 };
     }
