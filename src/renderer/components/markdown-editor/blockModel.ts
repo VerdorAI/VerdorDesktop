@@ -64,10 +64,28 @@ export interface MarkdownBlockSlice {
   readonly headingLevel?: 1 | 2 | 3 | 4 | 5 | 6;
 }
 
+/** 列表块的视觉子类型（用于编辑态 1:1 映射阅读态左侧缩进基线）。 */
+export type MarkdownListStyle = 'ordered' | 'unordered' | 'task';
+
 /** 块级编辑态实时推导出的排版样式元信息（确保编辑态与阅读态字阶/块型一致，不随意缩放）。 */
 export interface EditingBlockVisualMeta {
   readonly kind: MarkdownBlockKind;
   readonly headingLevel?: 1 | 2 | 3 | 4 | 5 | 6;
+  readonly listStyle?: MarkdownListStyle;
+}
+
+/** 单个列表块内的顶级列表项无损切片（供所见即所得编辑器实现 Typora 级单项原位展开）。 */
+export interface MarkdownListItemSlice {
+  /** `0-based` 顶级列表项下标。 */
+  readonly itemIndex: number;
+  /** 该顶级项（含其缩进续行与嵌套子列表）的原始 Markdown 源码切片，不含项间分隔换行。 */
+  readonly raw: string;
+  /** 紧随该项之后的原始换行分隔符（如 `'\n'` 或 `'\n\n'`），末项为空字符串。 */
+  readonly separatorAfter: string;
+  /** 列表风格分类（有序 / 无序 / 任务）。 */
+  readonly listStyle: MarkdownListStyle;
+  /** 有序列表该项在渲染态应展示的连续序号（非有序项为 `undefined`）。 */
+  readonly displayNumber?: number;
 }
 
 /** 块级编辑态语义着色镜面片段（仅承载纯绘制样式类名，不改变字宽）。 */
@@ -108,6 +126,9 @@ const SETEXT_UNDERLINE_RE = /^\s*(?:={2,}|-{2,})\s*$/;
 const HR_LINE_RE = /^\s*(?:(?:\*\s*){3,}|(?:-\s*){3,}|(?:_\s*){3,})\s*$/;
 const FENCE_OPEN_RE = /^\s*(`{3,}|~{3,})/;
 const LIST_ITEM_RE = /^\s*(?:[-+*]|\d+[.)])\s+/;
+const ORDERED_LIST_LINE_RE = /^(\s*)(\d+)([.)])(\s+)/;
+const UNORDERED_LIST_LINE_RE = /^(\s*)([-+*])(\s+)/;
+const TASK_LIST_LINE_RE = /^\s*[-+*]\s+\[[ xX]\]\s+/;
 const TABLE_SEP_RE = /^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)+\|?\s*$/;
 const ALERT_FIRST_RE = /^\s*>\s*\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\](?:\s+.*)?$/i;
 
@@ -449,6 +470,196 @@ export function extractDocumentMetaFromBlocks(doc: ParsedMarkdownBlockDoc): Mark
 }
 
 /**
+ * 检测一段列表源码的视觉子类型（有序 / 无序 / 任务列表），供编辑态复刻阅读态左侧缩进基线。
+ */
+export function detectListStyle(raw: string): MarkdownListStyle {
+  const firstLine = raw.replace(/\r\n/g, '\n').split('\n')[0] ?? '';
+  if (TASK_LIST_LINE_RE.test(firstLine)) return 'task';
+  if (ORDERED_LIST_LINE_RE.test(firstLine)) return 'ordered';
+  return 'unordered';
+}
+
+/**
+ * 将单个列表块源码无损拆分为顶级列表项切片序列（保留嵌套子列表、续行与空行分隔符，重组逐字节保真）。
+ */
+export function splitListBlockIntoTopItems(raw: string): readonly MarkdownListItemSlice[] {
+  const normalized = raw.replace(/\r\n/g, '\n');
+  if (!normalized.trim()) return [];
+  const lines = normalized.split('\n');
+  const firstLine = lines[0] ?? '';
+  if (!LIST_ITEM_RE.test(firstLine)) return [];
+
+  const baseIndent = firstLine.length - firstLine.trimStart().length;
+  const segments: Array<{
+    startIdx: number;
+    endIdx: number;
+    separatorLines: number;
+    listStyle: MarkdownListStyle;
+    parsedNumber?: number;
+  }> = [];
+
+  let i = 0;
+  const n = lines.length;
+  let activeFenceChar = '';
+  let activeFenceLen = 0;
+
+  while (i < n) {
+    const startIdx = i;
+    const startLine = lines[i]!;
+    const listStyle = detectListStyle(startLine);
+    const orderedMatch = startLine.match(ORDERED_LIST_LINE_RE);
+    const parsedNumber = orderedMatch ? Number.parseInt(orderedMatch[2]!, 10) : undefined;
+    i += 1;
+
+    while (i < n) {
+      const cur = lines[i]!;
+      const curTrimmed = cur.trim();
+
+      if (activeFenceChar) {
+        if (
+          curTrimmed.startsWith(activeFenceChar.repeat(activeFenceLen)) &&
+          curTrimmed.replace(new RegExp(`\\${activeFenceChar}`, 'g'), '').trim() === ''
+        ) {
+          activeFenceChar = '';
+          activeFenceLen = 0;
+        }
+        i += 1;
+        continue;
+      }
+
+      const fenceMatch = cur.match(FENCE_OPEN_RE);
+      if (fenceMatch) {
+        const marker = fenceMatch[1]!;
+        activeFenceChar = marker[0]!;
+        activeFenceLen = marker.length;
+        i += 1;
+        continue;
+      }
+
+      if (curTrimmed === '') {
+        let lookahead = i;
+        while (lookahead < n && lines[lookahead]!.trim() === '') {
+          lookahead += 1;
+        }
+        if (lookahead < n) {
+          const nextLine = lines[lookahead]!;
+          const nextIndent = nextLine.length - nextLine.trimStart().length;
+          if (nextIndent <= baseIndent && LIST_ITEM_RE.test(nextLine)) {
+            break;
+          }
+        }
+        i += 1;
+        continue;
+      }
+
+      const curIndent = cur.length - cur.trimStart().length;
+      if (curIndent <= baseIndent && LIST_ITEM_RE.test(cur)) {
+        break;
+      }
+      i += 1;
+    }
+
+    let endIdx = i - 1;
+    while (endIdx > startIdx && lines[endIdx]!.trim() === '') {
+      endIdx -= 1;
+    }
+    while (i < n && lines[i]!.trim() === '') {
+      i += 1;
+    }
+    // endIdx 与下一项起始行 i 之间的精确空行数（0 表示紧凑列表 '\n'，1 表示单空行松散列表 '\n\n'）
+    const blankLinesBetween = i < n ? Math.max(0, i - endIdx - 1) : 0;
+    segments.push({
+      startIdx,
+      endIdx,
+      separatorLines: blankLinesBetween,
+      listStyle,
+      parsedNumber,
+    });
+  }
+
+  let runningOrderedNumber: number | undefined;
+  return segments.map((seg, idx) => {
+    const itemRaw = lines.slice(seg.startIdx, seg.endIdx + 1).join('\n');
+    const separatorAfter =
+      idx === segments.length - 1 ? '' : '\n'.repeat(Math.max(1, seg.separatorLines + 1));
+    let displayNumber: number | undefined;
+    if (seg.listStyle === 'ordered') {
+      if (runningOrderedNumber === undefined) {
+        runningOrderedNumber = seg.parsedNumber ?? 1;
+      } else {
+        runningOrderedNumber += 1;
+      }
+      displayNumber = runningOrderedNumber;
+    } else {
+      runningOrderedNumber = undefined;
+    }
+    return {
+      itemIndex: idx,
+      raw: itemRaw,
+      separatorAfter,
+      listStyle: seg.listStyle,
+      displayNumber,
+    };
+  });
+}
+
+/**
+ * 将顶级列表项切片序列重新组装为完整列表块源码（未改动项 100% 逐字节保真）。
+ */
+export function assembleListItemsToRaw(items: readonly MarkdownListItemSlice[]): string {
+  return items
+    .map((item, idx) => {
+      const sep = idx < items.length - 1 ? item.separatorAfter || '\n' : '';
+      return `${item.raw}${sep}`;
+    })
+    .join('');
+}
+
+/**
+ * 替换列表块内指定顶级项的源码并重组回完整列表块源码；若该项被清空则自动移除。
+ */
+export function replaceListItemInRaw(
+  listRaw: string,
+  itemIndex: number,
+  nextItemRaw: string,
+): string {
+  const items = splitListBlockIntoTopItems(listRaw);
+  if (itemIndex < 0 || itemIndex >= items.length) {
+    return nextItemRaw.replace(/\r\n/g, '\n').replace(/^\n+|\n+$/g, '');
+  }
+  const cleaned = nextItemRaw.replace(/\r\n/g, '\n').replace(/^\n+|\n+$/g, '');
+  const nextItems = items
+    .map((item) => (item.itemIndex === itemIndex ? { ...item, raw: cleaned } : item))
+    .filter((item) => item.raw.trim().length > 0);
+  return assembleListItemsToRaw(nextItems);
+}
+
+/**
+ * 为只读展示用的连续列表项片段构建渲染源码：若片段首项为有序项且渲染序号与源码首字不同（例如 `1. ` 实为第 3 项），
+ * 仅在预览字符串中调整首行序号以保证 `<ol start>` 渲染准确，绝不改动真实文档源码。
+ */
+export function buildListSlicePreviewMarkdown(items: readonly MarkdownListItemSlice[]): string {
+  if (items.length === 0) return '';
+  const adjusted = items.map((item, idx) => {
+    if (idx === 0 && item.listStyle === 'ordered' && item.displayNumber !== undefined) {
+      const firstLineEnd = item.raw.indexOf('\n');
+      const firstLine = firstLineEnd === -1 ? item.raw : item.raw.slice(0, firstLineEnd);
+      const rest = firstLineEnd === -1 ? '' : item.raw.slice(firstLineEnd);
+      const replaced = firstLine.replace(
+        ORDERED_LIST_LINE_RE,
+        (_, indent: string, _num: string, punct: string, space: string) =>
+          `${indent}${item.displayNumber}${punct}${space}`,
+      );
+      if (replaced !== firstLine) {
+        return { ...item, raw: `${replaced}${rest}` };
+      }
+    }
+    return item;
+  });
+  return assembleListItemsToRaw(adjusted);
+}
+
+/**
  * 根据正在编辑的块源码实时推导当前视觉块类别与标题级别，确保标题与各类块在编辑态保持原有大小与排版语义。
  */
 export function detectEditingBlockVisualMeta(
@@ -459,7 +670,10 @@ export function detectEditingBlockVisualMeta(
   const lines = normalized.split('\n');
   const firstLine = (lines[0] ?? '').trim();
   if (!firstLine) {
-    return { kind: fallbackKind };
+    return {
+      kind: fallbackKind,
+      listStyle: fallbackKind === 'list' ? 'unordered' : undefined,
+    };
   }
 
   const parsedHeading = parseHeadingLine(normalized);
@@ -477,7 +691,12 @@ export function detectEditingBlockVisualMeta(
   if ((lines[0] ?? '').includes('|') && lines.length >= 2 && TABLE_SEP_RE.test(lines[1] ?? '')) {
     return { kind: 'table' };
   }
-  if (LIST_ITEM_RE.test(lines[0] ?? '')) return { kind: 'list' };
+  if (LIST_ITEM_RE.test(lines[0] ?? '')) {
+    return { kind: 'list', listStyle: detectListStyle(normalized) };
+  }
+  if (UNORDERED_LIST_LINE_RE.test(lines[0] ?? '')) {
+    return { kind: 'list', listStyle: 'unordered' };
+  }
   return { kind: 'paragraph' };
 }
 

@@ -26,17 +26,24 @@ export {
 } from './ReviewDraftPopover';
 export {
   BLOCK_KIND_LABELS,
+  assembleListItemsToRaw,
   assembleMarkdownFromBlocks,
   buildHighlightedEditorTokens,
+  buildListSlicePreviewMarkdown,
   detectEditingBlockVisualMeta,
+  detectListStyle,
   extractDocumentMetaFromBlocks,
   insertBlockAfterInDoc,
   parseMarkdownToBlocks,
   replaceBlockRawInDoc,
+  replaceListItemInRaw,
+  splitListBlockIntoTopItems,
   type EditingBlockVisualMeta,
   type HighlightedEditorToken,
   type MarkdownBlockKind,
   type MarkdownBlockSlice,
+  type MarkdownListItemSlice,
+  type MarkdownListStyle,
   type ParsedMarkdownBlockDoc,
 } from './blockModel';
 export {

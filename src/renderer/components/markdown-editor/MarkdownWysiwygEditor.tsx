@@ -32,12 +32,16 @@ import {
   BLOCK_KIND_LABELS,
   assembleMarkdownFromBlocks,
   buildHighlightedEditorTokens,
+  buildListSlicePreviewMarkdown,
   detectEditingBlockVisualMeta,
   extractDocumentMetaFromBlocks,
   insertBlockAfterInDoc,
   parseMarkdownToBlocks,
   replaceBlockRawInDoc,
+  replaceListItemInRaw,
+  splitListBlockIntoTopItems,
   type MarkdownBlockSlice,
+  type MarkdownListItemSlice,
 } from './blockModel';
 import { FrontmatterEditorCard } from './nodes/FrontmatterEditorCard';
 import { ReviewDraftPopover, type ParagraphReviewDraftTarget } from './ReviewDraftPopover';
@@ -104,6 +108,34 @@ function computeBaseDir(filePath: string): string {
   return idx <= 0 ? '' : normalized.slice(0, idx);
 }
 
+/**
+ * 解析点击事件命中的最外层顶级 `<li>` 下标（位于指定渲染容器 `container` 内），
+ * 使多级嵌套列表被点击时可精准仅展开该顶级列表项，保持兄弟列表项继续富文本渲染（BUG 0120）。
+ */
+function resolveClickedTopListItemIndex(
+  target: HTMLElement | null,
+  container: HTMLElement | null,
+): number | null {
+  if (!target || !container) return null;
+  let currentLi = target.closest('li');
+  if (!currentLi || !container.contains(currentLi)) return null;
+
+  let topLi: HTMLElement = currentLi;
+  while (true) {
+    const ancestorLi = topLi.parentElement?.closest('li');
+    if (!ancestorLi || !container.contains(ancestorLi)) break;
+    topLi = ancestorLi;
+  }
+
+  const parentList = topLi.parentElement;
+  if (!parentList) return null;
+  const directItems = Array.from(parentList.children).filter(
+    (child): child is HTMLElement => child.tagName === 'LI',
+  );
+  const idx = directItems.indexOf(topLi);
+  return idx >= 0 ? idx : null;
+}
+
 export function MarkdownWysiwygEditor({
   value,
   filePath,
@@ -126,6 +158,7 @@ export function MarkdownWysiwygEditor({
   const [hoveredBlock, setHoveredBlock] = React.useState<number | null>(null);
   const [anchorBlock, setAnchorBlock] = React.useState<number | null>(null);
   const [editingBlockIndex, setEditingBlockIndex] = React.useState<number | null>(null);
+  const [editingListItemIndex, setEditingListItemIndex] = React.useState<number | null>(null);
   const [editingRaw, setEditingRaw] = React.useState<string>('');
   const [draftTarget, setDraftTarget] = React.useState<ParagraphReviewDraftTarget | null>(null);
   const [openCommentsBlock, setOpenCommentsBlock] = React.useState<number | null>(null);
@@ -137,6 +170,7 @@ export function MarkdownWysiwygEditor({
   const valueRef = React.useRef<string>(value);
   const blockDocRef = React.useRef(blockDoc);
   const editingBlockRef = React.useRef<number | null>(editingBlockIndex);
+  const editingListItemRef = React.useRef<number | null>(editingListItemIndex);
   const editingRawRef = React.useRef<string>(editingRaw);
   const onChangeRef = React.useRef(onChange);
   const onSaveRef = React.useRef(onSave);
@@ -146,6 +180,7 @@ export function MarkdownWysiwygEditor({
   valueRef.current = value;
   blockDocRef.current = blockDoc;
   editingBlockRef.current = editingBlockIndex;
+  editingListItemRef.current = editingListItemIndex;
   editingRawRef.current = editingRaw;
   onChangeRef.current = onChange;
   onSaveRef.current = onSave;
@@ -167,6 +202,7 @@ export function MarkdownWysiwygEditor({
   React.useEffect(() => {
     if (editingBlockIndex !== null && editingBlockIndex > blockDoc.blocks.length) {
       setEditingBlockIndex(null);
+      setEditingListItemIndex(null);
       setEditingRaw('');
     }
   }, [blockDoc.blocks.length, editingBlockIndex]);
@@ -194,7 +230,7 @@ export function MarkdownWysiwygEditor({
   React.useLayoutEffect(() => {
     if (editingBlockIndex === null) return;
     textareaRef.current?.focus();
-  }, [editingBlockIndex]);
+  }, [editingBlockIndex, editingListItemIndex]);
 
   // 响应审阅坞/跨面板跳转定位至指定段落并短暂高亮（如有批注则同时弹出浮层查看）
   React.useEffect(() => {
@@ -230,41 +266,93 @@ export function MarkdownWysiwygEditor({
     return () => window.clearTimeout(timer);
   }, [blockDoc.topBlocks, filePath, matchedComments.byBlockIndex, onRevealHandled, revealRequest, workspaceRoot]);
 
-  // 提交当前正在编辑的块改动（严守：内容未变化绝不调用 onChange）
-  const commitEditingBlock = React.useCallback((exitEdit: boolean) => {
+  // 计算当前正在编辑块（或列表单项）提交后的最新整篇文档文本
+  const buildCommittedMarkdown = React.useCallback((): string | null => {
     const idx = editingBlockRef.current;
-    if (idx === null) return;
+    if (idx === null) return null;
     const currentDoc = blockDocRef.current;
-    const nextMarkdown = replaceBlockRawInDoc(currentDoc, idx, editingRawRef.current);
-    if (nextMarkdown !== valueRef.current) {
-      valueRef.current = nextMarkdown;
-      onChangeRef.current(nextMarkdown);
-    }
-    if (exitEdit) {
-      setEditingBlockIndex(null);
-      setEditingRaw('');
-    }
+    const currentBlock = currentDoc.blocks[idx - 1];
+    const itemIdx = editingListItemRef.current;
+    const nextBlockRaw =
+      currentBlock?.kind === 'list' && itemIdx !== null
+        ? replaceListItemInRaw(currentBlock.raw, itemIdx, editingRawRef.current)
+        : editingRawRef.current;
+    return replaceBlockRawInDoc(currentDoc, idx, nextBlockRaw);
   }, []);
 
-  const enterBlockEdit = React.useCallback(
-    (block: MarkdownBlockSlice) => {
-      if (editingBlockRef.current !== null && editingBlockRef.current !== block.blockIndex) {
-        commitEditingBlock(false);
+  // 提交当前正在编辑的块改动（严守：内容未变化绝不调用 onChange）
+  const commitEditingBlock = React.useCallback(
+    (exitEdit: boolean) => {
+      const nextMarkdown = buildCommittedMarkdown();
+      if (nextMarkdown !== null && nextMarkdown !== valueRef.current) {
+        valueRef.current = nextMarkdown;
+        onChangeRef.current(nextMarkdown);
       }
+      if (exitEdit) {
+        setEditingBlockIndex(null);
+        setEditingListItemIndex(null);
+        setEditingRaw('');
+      }
+    },
+    [buildCommittedMarkdown],
+  );
+
+  const enterBlockEdit = React.useCallback(
+    (block: MarkdownBlockSlice, listItemIndex: number | null = null) => {
+      const isSameBlock = editingBlockRef.current === block.blockIndex;
+      const isSameTarget = isSameBlock && editingListItemRef.current === listItemIndex;
+      if (isSameTarget) return;
+
+      let latestBlock = block;
+      let targetItemIndex = listItemIndex;
+      if (editingBlockRef.current !== null) {
+        const prevBlockIdx = editingBlockRef.current;
+        const prevItemIdx = editingListItemRef.current;
+        const prevWasCleared = editingRawRef.current.trim().length === 0;
+        const committed = buildCommittedMarkdown();
+        if (committed !== null && committed !== valueRef.current) {
+          valueRef.current = committed;
+          onChangeRef.current(committed);
+          const reparsed = parseMarkdownToBlocks(committed);
+          blockDocRef.current = reparsed;
+          latestBlock = reparsed.blocks[block.blockIndex - 1] ?? block;
+          if (
+            prevBlockIdx === block.blockIndex &&
+            prevWasCleared &&
+            prevItemIdx !== null &&
+            targetItemIndex !== null &&
+            prevItemIdx < targetItemIndex
+          ) {
+            targetItemIndex = Math.max(0, targetItemIndex - 1);
+          }
+        }
+      }
+
       setSelectionBadge(null);
       setOpenCommentsBlock(null);
-      setEditingBlockIndex(block.blockIndex);
-      setEditingRaw(block.raw);
+      setEditingBlockIndex(latestBlock.blockIndex);
+
+      if (latestBlock.kind === 'list' && targetItemIndex !== null) {
+        const items = splitListBlockIntoTopItems(latestBlock.raw);
+        if (items.length >= 2 && targetItemIndex >= 0 && targetItemIndex < items.length) {
+          setEditingListItemIndex(targetItemIndex);
+          setEditingRaw(items[targetItemIndex]!.raw);
+          return;
+        }
+      }
+
+      setEditingListItemIndex(null);
+      setEditingRaw(latestBlock.raw);
     },
-    [commitEditingBlock],
+    [buildCommittedMarkdown],
   );
 
   const handleInsertBlockAfter = React.useCallback(
     (afterBlockIndex: number) => {
       let baseDoc = blockDocRef.current;
       if (editingBlockRef.current !== null) {
-        const committed = replaceBlockRawInDoc(baseDoc, editingBlockRef.current, editingRawRef.current);
-        if (committed !== valueRef.current) {
+        const committed = buildCommittedMarkdown();
+        if (committed !== null && committed !== valueRef.current) {
           valueRef.current = committed;
           onChangeRef.current(committed);
           baseDoc = parseMarkdownToBlocks(committed);
@@ -274,9 +362,10 @@ export function MarkdownWysiwygEditor({
       valueRef.current = markdown;
       onChangeRef.current(markdown);
       setEditingBlockIndex(insertedBlockIndex);
+      setEditingListItemIndex(null);
       setEditingRaw('新段落');
     },
-    [],
+    [buildCommittedMarkdown],
   );
 
   const handleFrontmatterChange = React.useCallback((nextFm: ParsedEditorFrontmatter) => {
@@ -575,10 +664,190 @@ export function MarkdownWysiwygEditor({
               const blockCommentCount = commentCountByBlock.get(block.blockIndex) ?? 0;
               const liveVisual = isEditing
                 ? detectEditingBlockVisualMeta(editingRaw, block.kind)
-                : { kind: block.kind, headingLevel: block.headingLevel };
+                : { kind: block.kind, headingLevel: block.headingLevel, listStyle: undefined };
+              const activeListItems: readonly MarkdownListItemSlice[] =
+                isEditing && block.kind === 'list' && editingListItemIndex !== null
+                  ? splitListBlockIntoTopItems(block.raw)
+                  : [];
+              const isEditingSingleListItem =
+                isEditing &&
+                block.kind === 'list' &&
+                editingListItemIndex !== null &&
+                activeListItems.length >= 2 &&
+                editingListItemIndex >= 0 &&
+                editingListItemIndex < activeListItems.length;
+              const beforeListItems = isEditingSingleListItem
+                ? activeListItems.slice(0, editingListItemIndex!)
+                : [];
+              const afterListItems = isEditingSingleListItem
+                ? activeListItems.slice(editingListItemIndex! + 1)
+                : [];
               // 仅重名标题（带 -2/-3 后缀）把去重 id 挂在块外层，避免与内部 h1~h4 默认 id 冲突
               const duplicateHeadingId =
                 block.headingId && /-\d+$/.test(block.headingId) ? block.headingId : undefined;
+
+              const renderEditSurfaceBlock = () => (
+                <div
+                  className={cn('relative', isEditingSingleListItem && 'verdor-md-list-item-editing')}
+                  data-slot={isEditingSingleListItem ? 'markdown-list-item-editor' : undefined}
+                  data-list-item-index={isEditingSingleListItem ? String(editingListItemIndex) : undefined}
+                >
+                  {/* Gutenberg 风格块级锚定悬浮工具栏（零挤压正文） */}
+                  <div
+                    data-slot="markdown-block-toolbar"
+                    className="popover-glass absolute -top-9 right-0 z-[var(--z-popover)] flex items-center gap-1 rounded-lg border border-border bg-popover px-1.5 py-1 font-sans text-[11px] font-normal leading-normal tracking-normal text-foreground shadow-[var(--shadow-popover)] select-none"
+                  >
+                    <span className="rounded bg-muted px-1.5 py-0.5 font-medium text-muted-foreground">
+                      {BLOCK_KIND_LABELS[liveVisual.kind]}
+                    </span>
+                    <span className="mx-0.5 h-3 w-px bg-border" aria-hidden="true" />
+                    <button
+                      type="button"
+                      title="为当前段落添加批注"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => handleRequestGutterComment(block.blockIndex, false)}
+                      className="inline-flex h-5 items-center gap-1 rounded px-1.5 text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+                    >
+                      <MessageSquarePlus className="size-3" strokeWidth={1.75} />
+                      <span>评论</span>
+                    </button>
+                    <button
+                      type="button"
+                      title="在当前块下方插入新段落"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => handleInsertBlockAfter(block.blockIndex)}
+                      className="inline-flex h-5 items-center gap-1 rounded px-1.5 text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+                    >
+                      <Plus className="size-3" strokeWidth={1.75} />
+                      <span>插入</span>
+                    </button>
+                    <button
+                      type="button"
+                      title="完成并恢复排版预览（Esc）"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => commitEditingBlock(true)}
+                      className="inline-flex h-5 items-center gap-1 rounded bg-primary/12 px-1.5 font-medium text-primary tx-fast cursor-pointer hover:bg-primary/20"
+                    >
+                      <Check className="size-3" strokeWidth={2} />
+                      <span>完成</span>
+                    </button>
+                  </div>
+
+                  {/* 双层同尺编辑面：完整继承渲染器 CSS 标题/正文/列表/引用尺度与语义着色，零缩放与零光标偏移 */}
+                  <div
+                    data-slot="markdown-block-edit-surface"
+                    data-edit-kind={liveVisual.kind}
+                    data-heading-level={liveVisual.headingLevel ? String(liveVisual.headingLevel) : undefined}
+                    data-list-style={liveVisual.listStyle}
+                    className="verdor-md-edit-surface"
+                  >
+                    <div
+                      aria-hidden="true"
+                      data-slot="markdown-block-edit-backdrop"
+                      className="verdor-md-edit-layer verdor-md-edit-backdrop"
+                    >
+                      {highlightedEditTokens.map((tok, tokenIdx) =>
+                        tok.styles.length > 0 ? (
+                          <span
+                            key={tokenIdx}
+                            className={tok.styles.map((s) => `verdor-md-edit-tok-${s}`).join(' ')}
+                          >
+                            {tok.text}
+                          </span>
+                        ) : (
+                          <React.Fragment key={tokenIdx}>{tok.text}</React.Fragment>
+                        ),
+                      )}
+                      {'\u200B'}
+                    </div>
+
+                    <textarea
+                      ref={textareaRef}
+                      data-slot="markdown-block-source-editor"
+                      aria-label={`编辑第 ${block.blockIndex} 段（${BLOCK_KIND_LABELS[liveVisual.kind]}）`}
+                      value={editingRaw}
+                      spellCheck={false}
+                      rows={1}
+                      onChange={(e) => {
+                        setEditingRaw(e.target.value);
+                      }}
+                      onKeyDown={(e) => {
+                        if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
+                          e.preventDefault();
+                          commitEditingBlock(false);
+                          onSaveRef.current();
+                          return;
+                        }
+                        if (e.key === 'Escape') {
+                          e.preventDefault();
+                          commitEditingBlock(true);
+                          return;
+                        }
+                        if (
+                          e.key === 'ArrowUp' &&
+                          !e.shiftKey &&
+                          !e.altKey &&
+                          !e.metaKey &&
+                          !e.ctrlKey &&
+                          e.currentTarget.selectionStart === 0 &&
+                          e.currentTarget.selectionEnd === 0
+                        ) {
+                          if (isEditingSingleListItem && editingListItemIndex! > 0) {
+                            e.preventDefault();
+                            enterBlockEdit(block, editingListItemIndex! - 1);
+                            return;
+                          }
+                          if (block.blockIndex > 1) {
+                            e.preventDefault();
+                            const prevBlock = blockDocRef.current.blocks[block.blockIndex - 2];
+                            if (prevBlock) {
+                              const prevListCount =
+                                prevBlock.kind === 'list'
+                                  ? splitListBlockIntoTopItems(prevBlock.raw).length
+                                  : 0;
+                              enterBlockEdit(
+                                prevBlock,
+                                prevListCount >= 2 ? prevListCount - 1 : null,
+                              );
+                            }
+                            return;
+                          }
+                        }
+                        if (
+                          e.key === 'ArrowDown' &&
+                          !e.shiftKey &&
+                          !e.altKey &&
+                          !e.metaKey &&
+                          !e.ctrlKey &&
+                          e.currentTarget.selectionStart === e.currentTarget.value.length &&
+                          e.currentTarget.selectionEnd === e.currentTarget.value.length
+                        ) {
+                          if (
+                            isEditingSingleListItem &&
+                            editingListItemIndex! < activeListItems.length - 1
+                          ) {
+                            e.preventDefault();
+                            enterBlockEdit(block, editingListItemIndex! + 1);
+                            return;
+                          }
+                          if (block.blockIndex < blockDocRef.current.blocks.length) {
+                            e.preventDefault();
+                            const nextBlock = blockDocRef.current.blocks[block.blockIndex];
+                            if (nextBlock) {
+                              const nextListCount =
+                                nextBlock.kind === 'list'
+                                  ? splitListBlockIntoTopItems(nextBlock.raw).length
+                                  : 0;
+                              enterBlockEdit(nextBlock, nextListCount >= 2 ? 0 : null);
+                            }
+                          }
+                        }
+                      }}
+                      className="verdor-md-edit-layer verdor-md-edit-input"
+                    />
+                  </div>
+                </div>
+              );
 
               return (
                 <div
@@ -589,6 +858,7 @@ export function MarkdownWysiwygEditor({
                   data-block-kind={liveVisual.kind}
                   data-heading-level={liveVisual.headingLevel ? String(liveVisual.headingLevel) : undefined}
                   data-editing={isEditing ? 'true' : 'false'}
+                  data-editing-list-item={isEditingSingleListItem ? 'true' : undefined}
                   onMouseEnter={() => setHoveredBlock(block.blockIndex)}
                   onClick={(event) => {
                     if (isEditing) return;
@@ -596,16 +866,22 @@ export function MarkdownWysiwygEditor({
                     if (target?.closest(INTERACTIVE_CLICK_SELECTOR)) return;
                     const selected = typeof window !== 'undefined' ? window.getSelection()?.toString().trim() : '';
                     if (selected) return;
-                    enterBlockEdit(block);
+                    const clickedItemIdx =
+                      block.kind === 'list'
+                        ? resolveClickedTopListItemIndex(target, event.currentTarget)
+                        : null;
+                    enterBlockEdit(block, clickedItemIdx);
                   }}
                   className={cn(
                     'verdor-md-block-shell group relative rounded-lg transition-colors duration-150 ease-out',
                     isHighlighted && 'verdor-md-block-highlight',
-                    isEditing
-                      ? 'bg-card/75 ring-1 ring-primary/35'
-                      : isHovered
-                        ? 'bg-muted/30'
-                        : 'bg-transparent',
+                    isEditingSingleListItem
+                      ? 'bg-transparent'
+                      : isEditing
+                        ? 'bg-muted/28 ring-1 ring-primary/22'
+                        : isHovered
+                          ? 'bg-muted/22'
+                          : 'bg-transparent',
                   )}
                 >
                   {isEditing ? (
@@ -617,129 +893,75 @@ export function MarkdownWysiwygEditor({
                         commitEditingBlock(true);
                       }}
                     >
-                      {/* Gutenberg 风格块级锚定悬浮工具栏（零挤压正文） */}
-                      <div
-                        data-slot="markdown-block-toolbar"
-                        className="popover-glass absolute -top-9 right-0 z-[var(--z-popover)] flex items-center gap-1 rounded-lg border border-border bg-popover px-1.5 py-1 font-sans text-[11px] font-normal leading-normal tracking-normal text-foreground shadow-[var(--shadow-popover)] select-none"
-                      >
-                        <span className="rounded bg-muted px-1.5 py-0.5 font-medium text-muted-foreground">
-                          {BLOCK_KIND_LABELS[liveVisual.kind]}
-                        </span>
-                        <span className="mx-0.5 h-3 w-px bg-border" aria-hidden="true" />
-                        <button
-                          type="button"
-                          title="为当前段落添加批注"
-                          onMouseDown={(e) => e.preventDefault()}
-                          onClick={() => handleRequestGutterComment(block.blockIndex, false)}
-                          className="inline-flex h-5 items-center gap-1 rounded px-1.5 text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
-                        >
-                          <MessageSquarePlus className="size-3" strokeWidth={1.75} />
-                          <span>评论</span>
-                        </button>
-                        <button
-                          type="button"
-                          title="在当前块下方插入新段落"
-                          onMouseDown={(e) => e.preventDefault()}
-                          onClick={() => handleInsertBlockAfter(block.blockIndex)}
-                          className="inline-flex h-5 items-center gap-1 rounded px-1.5 text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
-                        >
-                          <Plus className="size-3" strokeWidth={1.75} />
-                          <span>插入</span>
-                        </button>
-                        <button
-                          type="button"
-                          title="完成并恢复排版预览（Esc）"
-                          onMouseDown={(e) => e.preventDefault()}
-                          onClick={() => commitEditingBlock(true)}
-                          className="inline-flex h-5 items-center gap-1 rounded bg-primary/12 px-1.5 font-medium text-primary tx-fast cursor-pointer hover:bg-primary/20"
-                        >
-                          <Check className="size-3" strokeWidth={2} />
-                          <span>完成</span>
-                        </button>
-                      </div>
+                      {isEditingSingleListItem ? (
+                        <div data-slot="markdown-list-partial-edit" className="relative">
+                          {beforeListItems.length > 0 ? (
+                            <div
+                              data-slot="markdown-list-sibling-before"
+                              className="verdor-md-list-sibling-chunk"
+                              onMouseDown={(e) => {
+                                const target = e.target as HTMLElement | null;
+                                if (!target?.closest(INTERACTIVE_CLICK_SELECTOR)) {
+                                  e.preventDefault();
+                                }
+                              }}
+                              onClick={(e) => {
+                                const target = e.target as HTMLElement | null;
+                                if (target?.closest(INTERACTIVE_CLICK_SELECTOR)) return;
+                                const relIdx = resolveClickedTopListItemIndex(target, e.currentTarget);
+                                if (relIdx !== null) {
+                                  enterBlockEdit(block, relIdx);
+                                }
+                              }}
+                            >
+                              <VerdorMarkdown
+                                content={buildListSlicePreviewMarkdown(beforeListItems)}
+                                profile="file-reader"
+                                workspaceRoot={workspaceRoot}
+                                baseDir={baseDir}
+                                presetOverride={preset}
+                                scaleOverride={scale}
+                                className="verdor-md-block-render"
+                              />
+                            </div>
+                          ) : null}
 
-                      {/* 双层同尺编辑面：完整继承渲染器 CSS 标题/正文尺度与语义着色，零缩放与零光标偏移 */}
-                      <div
-                        data-slot="markdown-block-edit-surface"
-                        data-edit-kind={liveVisual.kind}
-                        data-heading-level={liveVisual.headingLevel ? String(liveVisual.headingLevel) : undefined}
-                        className="verdor-md-edit-surface"
-                      >
-                        <div
-                          aria-hidden="true"
-                          data-slot="markdown-block-edit-backdrop"
-                          className="verdor-md-edit-layer verdor-md-edit-backdrop"
-                        >
-                          {highlightedEditTokens.map((tok, tokenIdx) =>
-                            tok.styles.length > 0 ? (
-                              <span
-                                key={tokenIdx}
-                                className={tok.styles.map((s) => `verdor-md-edit-tok-${s}`).join(' ')}
-                              >
-                                {tok.text}
-                              </span>
-                            ) : (
-                              <React.Fragment key={tokenIdx}>{tok.text}</React.Fragment>
-                            ),
-                          )}
-                          {'\u200B'}
+                          {renderEditSurfaceBlock()}
+
+                          {afterListItems.length > 0 ? (
+                            <div
+                              data-slot="markdown-list-sibling-after"
+                              className="verdor-md-list-sibling-chunk"
+                              onMouseDown={(e) => {
+                                const target = e.target as HTMLElement | null;
+                                if (!target?.closest(INTERACTIVE_CLICK_SELECTOR)) {
+                                  e.preventDefault();
+                                }
+                              }}
+                              onClick={(e) => {
+                                const target = e.target as HTMLElement | null;
+                                if (target?.closest(INTERACTIVE_CLICK_SELECTOR)) return;
+                                const relIdx = resolveClickedTopListItemIndex(target, e.currentTarget);
+                                if (relIdx !== null) {
+                                  enterBlockEdit(block, editingListItemIndex! + 1 + relIdx);
+                                }
+                              }}
+                            >
+                              <VerdorMarkdown
+                                content={buildListSlicePreviewMarkdown(afterListItems)}
+                                profile="file-reader"
+                                workspaceRoot={workspaceRoot}
+                                baseDir={baseDir}
+                                presetOverride={preset}
+                                scaleOverride={scale}
+                                className="verdor-md-block-render"
+                              />
+                            </div>
+                          ) : null}
                         </div>
-
-                        <textarea
-                          ref={textareaRef}
-                          data-slot="markdown-block-source-editor"
-                          aria-label={`编辑第 ${block.blockIndex} 段（${BLOCK_KIND_LABELS[liveVisual.kind]}）`}
-                          value={editingRaw}
-                          spellCheck={false}
-                          rows={1}
-                          onChange={(e) => {
-                            setEditingRaw(e.target.value);
-                          }}
-                          onKeyDown={(e) => {
-                            if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
-                              e.preventDefault();
-                              commitEditingBlock(false);
-                              onSaveRef.current();
-                              return;
-                            }
-                            if (e.key === 'Escape') {
-                              e.preventDefault();
-                              commitEditingBlock(true);
-                              return;
-                            }
-                            if (
-                              e.key === 'ArrowUp' &&
-                              !e.shiftKey &&
-                              !e.altKey &&
-                              !e.metaKey &&
-                              !e.ctrlKey &&
-                              e.currentTarget.selectionStart === 0 &&
-                              e.currentTarget.selectionEnd === 0 &&
-                              block.blockIndex > 1
-                            ) {
-                              e.preventDefault();
-                              const prevBlock = blockDocRef.current.blocks[block.blockIndex - 2];
-                              if (prevBlock) enterBlockEdit(prevBlock);
-                              return;
-                            }
-                            if (
-                              e.key === 'ArrowDown' &&
-                              !e.shiftKey &&
-                              !e.altKey &&
-                              !e.metaKey &&
-                              !e.ctrlKey &&
-                              e.currentTarget.selectionStart === e.currentTarget.value.length &&
-                              e.currentTarget.selectionEnd === e.currentTarget.value.length &&
-                              block.blockIndex < blockDocRef.current.blocks.length
-                            ) {
-                              e.preventDefault();
-                              const nextBlock = blockDocRef.current.blocks[block.blockIndex];
-                              if (nextBlock) enterBlockEdit(nextBlock);
-                            }
-                          }}
-                          className="verdor-md-edit-layer verdor-md-edit-input"
-                        />
-                      </div>
+                      ) : (
+                        renderEditSurfaceBlock()
+                      )}
                     </div>
                   ) : (
                     <div className="relative">
