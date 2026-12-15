@@ -634,7 +634,7 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
                         >
                           <div
                             data-slot="sidebar-session-row"
-                            className="group/s relative z-[1]"
+                            className="session-row group/s relative z-[1]"
                             onMouseEnter={(event) => {
                               if (!isArchiving) {
                                 hoverPlate.moveTo(event.currentTarget);
@@ -680,15 +680,7 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
                               />
 
                               {/* 第 1 行：左上 Agent 品牌标 + 对话标题 | 右上 归档中 Loading 或 置顶 Pin + 静默相对时间 */}
-                              <div
-                                className={cn(
-                                  'flex h-[19px] w-full items-center justify-between gap-1.5',
-                                  !isArchiving &&
-                                    (indicator === 'unread'
-                                      ? 'group-hover/s:pr-16'
-                                      : 'group-hover/s:pr-11'),
-                                )}
-                              >
+                              <div className="flex h-[19px] w-full items-center justify-between gap-1.5">
                                 <div className="flex min-w-0 flex-1 items-center gap-1.5">
                                   <span
                                     data-slot="session-agent-badge"
@@ -726,20 +718,28 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
                                     <span>归档中…</span>
                                   </span>
                                 ) : (
-                                  <span className="flex shrink-0 items-center gap-1 group-hover/s:hidden">
-                                    {isPinned ? (
-                                      <span
-                                        data-slot="session-pin-indicator"
-                                        className="inline-flex shrink-0 items-center text-primary/85"
-                                        title={hoverCardDisabled ? '已置顶对话' : undefined}
-                                        aria-label="已置顶对话"
-                                      >
-                                        <Pin className="size-3" strokeWidth={1.75} />
-                                      </span>
-                                    ) : null}
+                                  <span
+                                    data-slot="session-meta-time"
+                                    className={cn(
+                                      'flex min-w-[42px] shrink-0 items-center justify-end gap-1',
+                                      indicator === 'unread' && 'session-row-meta-unread',
+                                    )}
+                                  >
+                                    <span className="session-row-time flex items-center gap-1">
+                                      {isPinned ? (
+                                        <span
+                                          data-slot="session-pin-indicator"
+                                          className="inline-flex shrink-0 items-center text-primary/85"
+                                          title={hoverCardDisabled ? '已置顶对话' : undefined}
+                                          aria-label="已置顶对话"
+                                        >
+                                          <Pin className="size-3" strokeWidth={1.75} />
+                                        </span>
+                                      ) : null}
 
-                                    <span className="font-mono text-[10.5px] text-muted-foreground/75 tabular">
-                                      {relativeTimeLabel}
+                                      <span className="font-mono text-[10.5px] text-muted-foreground/75 tabular">
+                                        {relativeTimeLabel}
+                                      </span>
                                     </span>
                                   </span>
                                 )}
@@ -839,9 +839,12 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
                               </div>
                             </button>
 
-                            {/* Hover 态右上角快捷已读（未读态）、置顶与更多按钮（归档进行中隐藏防误触） */}
+                            {/* Hover / Focus-Visible 态右上角快捷已读（未读态）、置顶与更多按钮（与相对时间原地高斯模糊柔焦切换，归档进行中隐藏防误触） */}
                             {!isArchiving ? (
-                            <div className="absolute right-2 top-[7px] hidden items-center gap-0.5 group-hover/s:flex">
+                            <div
+                              data-slot="session-hover-actions"
+                              className="session-row-actions absolute right-2 top-[7px] flex items-center gap-0.5"
+                            >
                               {indicator === 'unread' ? (
                                 <button
                                   type="button"

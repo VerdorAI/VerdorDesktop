@@ -2091,3 +2091,56 @@ html[data-motion='reduced'] .verdor-live-ticker-in,
 html[data-motion='off'] .verdor-live-ticker-in {
   animation: none;
 }
+
+/* 侧栏会话行右上角：相对时间 ↔ 快捷操作按钮原地高斯模糊交叉溶解 */
+.session-row-time {
+  opacity: 1;
+  filter: blur(0px);
+  transform: scale(1);
+  transition:
+    opacity 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    filter 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.session-row-actions {
+  opacity: 0;
+  filter: blur(4px);
+  transform: scale(0.95);
+  pointer-events: none;
+  transition:
+    opacity 200ms cubic-bezier(0.22, 1, 0.36, 1),
+    filter 200ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.session-row:hover .session-row-time,
+.session-row:has(:focus-visible) .session-row-time {
+  opacity: 0;
+  filter: blur(4px);
+  transform: scale(0.95);
+}
+
+.session-row:hover .session-row-actions,
+.session-row:has(:focus-visible) .session-row-actions {
+  opacity: 1;
+  filter: blur(0px);
+  transform: scale(1);
+  pointer-events: auto;
+}
+
+.session-row-meta-unread {
+  min-width: 42px;
+  transition: min-width 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.session-row:hover .session-row-meta-unread,
+.session-row:has(:focus-visible) .session-row-meta-unread {
+  min-width: 64px;
+}
+
+html[data-motion='off'] .session-row-time,
+html[data-motion='off'] .session-row-actions,
+html[data-motion='off'] .session-row-meta-unread {
+  transition: none;
+}
