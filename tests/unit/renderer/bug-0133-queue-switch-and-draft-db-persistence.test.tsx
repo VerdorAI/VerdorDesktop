@@ -62,6 +62,7 @@ import {
   readDraft,
   resetComposerDraftStoreForTests,
   sessionDraftKey,
+  setActiveDraftNodeKey,
   updateDraft,
   welcomeDraftKey,
 } from '@/features/composer/composerDraft';
@@ -449,5 +450,132 @@ describe('BUG 0133: 切换对话排队零误暂停与草稿数据库持久化', 
     expect(getComposerDraft).toHaveBeenCalledWith('welcome');
     expect(readDraft(wKey).markup).toBe('欢迎页恢复草稿');
     expect((readDraft(wKey).hydratedVersion ?? 0) > 0).toBe(true);
+  });
+
+  it('切回仍残留静态历史 hasError 的会话时，绝不误暂停已有未暂停队列；仅在新错误边沿时暂停', () => {
+    const storage = createMemoryStorage();
+    const onDispatchItem = vi.fn().mockResolvedValue(true);
+
+    const hook = createHookRunner<UseSessionLocalQueueOptions, ReturnType<typeof useSessionLocalQueue>>(
+      (props) => useSessionLocalQueue(props),
+      {
+        sessionId: 'sess-a',
+        isTurnRunning: true,
+        lastTurnTerminalStatus: null,
+        hasBlockingGate: false,
+        hasError: true,
+        viewReady: true,
+        onDispatchItem,
+        storage,
+      },
+    );
+
+    try {
+      hook.current.enqueue({
+        markup: '历史报错后重新恢复的排队消息',
+        plainText: '历史报错后重新恢复的排队消息',
+        mentions: [],
+      });
+      // 用户显式恢复发送（清除历史错误暂停）
+      hook.current.resume();
+      expect(hook.current.items[0].pausedReason).toBeNull();
+
+      // 切换至会话 B，再切回会话 A（会话 A 仍运行中且仍保留历史 lastError，无新错误边沿）
+      hook.rerender({
+        sessionId: 'sess-b',
+        isTurnRunning: false,
+        lastTurnTerminalStatus: 'completed',
+        hasBlockingGate: false,
+        hasError: false,
+        viewReady: true,
+        onDispatchItem,
+        storage,
+      });
+      hook.rerender({
+        sessionId: 'sess-a',
+        isTurnRunning: true,
+        lastTurnTerminalStatus: null,
+        hasBlockingGate: false,
+        hasError: true,
+        viewReady: true,
+        onDispatchItem,
+        storage,
+      });
+      expect(hook.current.items).toHaveLength(1);
+      expect(hook.current.items[0].pausedReason).toBeNull();
+
+      // 若在同一会话内从无错转为新报错（false -> true 边沿），才应自动暂停
+      hook.rerender({
+        sessionId: 'sess-a',
+        isTurnRunning: true,
+        lastTurnTerminalStatus: null,
+        hasBlockingGate: false,
+        hasError: false,
+        viewReady: true,
+        onDispatchItem,
+        storage,
+      });
+      hook.rerender({
+        sessionId: 'sess-a',
+        isTurnRunning: true,
+        lastTurnTerminalStatus: null,
+        hasBlockingGate: false,
+        hasError: true,
+        viewReady: true,
+        onDispatchItem,
+        storage,
+      });
+      expect(hook.current.items[0].pausedReason).toBe('error');
+    } finally {
+      hook.cleanup();
+    }
+  });
+
+  it('多节点切换前冲刷旧节点草稿，切换后取消旧防抖并阻断旧节点键跨节点串写到新节点数据库', async () => {
+    vi.useFakeTimers();
+    const upsertComposerDraft = vi.fn().mockResolvedValue(null);
+    const deleteComposerDraft = vi.fn().mockResolvedValue(undefined);
+    const getComposerDraft = vi.fn().mockResolvedValue(null);
+
+    setVerdorClientForTests({
+      upsertComposerDraft,
+      deleteComposerDraft,
+      getComposerDraft,
+    } as never);
+
+    setActiveDraftNodeKey('node-a');
+    const keyA = sessionDraftKey('node-a', 'sess-1');
+    updateDraft(keyA, { markup: '来自节点 A 的草稿' });
+    expect(upsertComposerDraft).not.toHaveBeenCalled();
+
+    // 1. 切换节点前（仍在 node-a 连接上）冲刷旧节点草稿成功落盘
+    await flushPendingDraftPersistence();
+    expect(upsertComposerDraft).toHaveBeenCalledTimes(1);
+    expect(upsertComposerDraft).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        draftKey: 'session:sess-1',
+        markup: '来自节点 A 的草稿',
+      }),
+    );
+
+    // 2. 若在 node-a 上还有未触发的防抖草稿，一旦切换到 node-b 立即取消旧计时器，绝不串写到 node-b
+    upsertComposerDraft.mockClear();
+    updateDraft(keyA, { markup: '未及时冲刷的旧节点编辑' });
+    setActiveDraftNodeKey('node-b');
+    await vi.advanceTimersByTimeAsync(500);
+    await flushPendingDraftPersistence(keyA);
+    expect(upsertComposerDraft).not.toHaveBeenCalled();
+
+    // 3. 切换后对新节点 node-b 的草稿读写正常工作
+    const keyB = sessionDraftKey('node-b', 'sess-2');
+    updateDraft(keyB, { markup: '节点 B 的草稿' });
+    await vi.advanceTimersByTimeAsync(400);
+    expect(upsertComposerDraft).toHaveBeenCalledTimes(1);
+    expect(upsertComposerDraft).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        draftKey: 'session:sess-2',
+        markup: '节点 B 的草稿',
+      }),
+    );
   });
 });

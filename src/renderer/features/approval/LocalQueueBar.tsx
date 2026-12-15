@@ -351,7 +351,8 @@ export function useSessionLocalQueue({
     if (items.length === 0) return;
     if (hasBlockingGate) {
       pauseAll('approval');
-    } else if (hasError && !errorAcknowledgedRef.current) {
+    } else if (errorBecameTrue) {
+      // BUG 0133：仅在当前会话新产生错误边沿时自动暂停；静态残留的历史错误在切换会话回来后绝不误暂停已有队列。
       pauseAll('error');
     } else if (blockingGateCleared) {
       commitItems((prev) =>

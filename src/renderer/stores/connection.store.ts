@@ -20,6 +20,10 @@ import type {
   RemoteNodeProfile,
 } from '@shared/types/index';
 import { getVerdorClient } from '@/platform/runtime';
+import {
+  flushPendingDraftPersistence,
+  setActiveDraftNodeKey,
+} from '@/features/composer/composerDraft';
 
 // ==============================
 // 导出类型与初始常量
@@ -341,6 +345,9 @@ export const useConnectionStore = create<ConnectionStoreState>((set, get) => ({
 
   connect: async (config) => {
     const gen = ++connectionOpGen;
+    if (get().connection.status === 'connected') {
+      await flushPendingDraftPersistence().catch(() => {});
+    }
     set({ connecting: true, lastError: null });
     try {
       const next = await getVerdorClient().connect(config);
@@ -410,6 +417,9 @@ export const useConnectionStore = create<ConnectionStoreState>((set, get) => ({
   },
 
   disconnect: async () => {
+    if (get().connection.status === 'connected') {
+      await flushPendingDraftPersistence().catch(() => {});
+    }
     const next = await getVerdorClient().disconnect();
     get().applyConnectionState(next);
     return next;
@@ -543,6 +553,11 @@ export const useConnectionStore = create<ConnectionStoreState>((set, get) => ({
     });
   },
 }));
+
+// 同步当前活跃节点标识到输入舱草稿持久化守卫，杜绝多节点切换窗口期草稿跨节点串写（BUG 0133）。
+useConnectionStore.subscribe((state) => {
+  setActiveDraftNodeKey(resolveConfigSummaryNodeKey(state));
+});
 
 // ==============================
 // 私有节点列表推导辅助

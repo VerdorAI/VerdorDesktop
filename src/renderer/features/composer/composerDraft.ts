@@ -20,6 +20,7 @@ export function welcomeDraftKey(node: string) {
 }
 
 interface ParsedServerDraftTarget {
+  readonly nodeKey: string;
   readonly daemonDraftKey: string;
   readonly sessionId: string;
 }
@@ -29,12 +30,13 @@ export function parseDraftKeyToServerTarget(key: string): ParsedServerDraftTarge
   try {
     const parsed = JSON.parse(key) as unknown;
     if (!Array.isArray(parsed) || parsed.length < 2) return null;
+    const nodeKey = typeof parsed[0] === 'string' ? parsed[0].trim() : '';
     if (parsed[1] === 'welcome') {
-      return { daemonDraftKey: 'welcome', sessionId: '' };
+      return { nodeKey, daemonDraftKey: 'welcome', sessionId: '' };
     }
     if (parsed[1] === 'session' && typeof parsed[2] === 'string' && parsed[2].trim()) {
       const sid = parsed[2].trim();
-      return { daemonDraftKey: `session:${sid}`, sessionId: sid };
+      return { nodeKey, daemonDraftKey: `session:${sid}`, sessionId: sid };
     }
   } catch {
     return null;
@@ -54,6 +56,61 @@ const pendingServerSyncKeys = new Set<string>();
 const empty: ComposerDraft = { markup: '', files: [] };
 const listeners = new Set<() => void>();
 let globalHydrationCounter = 0;
+let activeDraftNodeKey: string | null = null;
+let lifecycleFlushBound = false;
+
+/**
+ * 同步当前活跃连接节点标识，用于防止防抖草稿在切节点窗口期内跨节点串写到另一台 Daemon SQLite（BUG 0133）。
+ * 传入 `null` 表示未绑定（保持单测与早期启动态透明兼容）。
+ */
+export function setActiveDraftNodeKey(nodeKey: string | null): void {
+  const normalized = nodeKey?.trim() || null;
+  if (activeDraftNodeKey && activeDraftNodeKey !== normalized) {
+    // 节点已切换时立即取消尚未触发的旧节点防抖计时器，严禁将其落盘到新节点的 Daemon SQLite。
+    // 旧节点草稿的主动冲刷由 connection.store 在真正切换底层连接前调用 flushPendingDraftPersistence 完成。
+    const prevNodeKey = activeDraftNodeKey;
+    for (const [k, timer] of persistTimers.entries()) {
+      if (parseDraftKeyToServerTarget(k)?.nodeKey === prevNodeKey) {
+        clearTimeout(timer);
+        persistTimers.delete(k);
+        pendingServerSyncKeys.delete(k);
+      }
+    }
+    for (const k of [...pendingServerSyncKeys]) {
+      if (parseDraftKeyToServerTarget(k)?.nodeKey === prevNodeKey) {
+        pendingServerSyncKeys.delete(k);
+      }
+    }
+  }
+  activeDraftNodeKey = normalized;
+}
+
+function matchesActiveNode(target: ParsedServerDraftTarget): boolean {
+  if (!activeDraftNodeKey) return true;
+  if (!target.nodeKey) return true;
+  return target.nodeKey === activeDraftNodeKey;
+}
+
+function ensureLifecycleFlushListeners(): void {
+  if (lifecycleFlushBound || typeof globalThis === 'undefined') return;
+  const win = (globalThis as { window?: Window }).window;
+  const doc = (globalThis as { document?: Document }).document;
+  if (!win || typeof win.addEventListener !== 'function') return;
+  lifecycleFlushBound = true;
+  const handleFlush = () => {
+    if (persistTimers.size === 0 && pendingServerSyncKeys.size === 0) return;
+    void flushPendingDraftPersistence();
+  };
+  win.addEventListener('pagehide', handleFlush);
+  win.addEventListener('beforeunload', handleFlush);
+  if (doc && typeof doc.addEventListener === 'function') {
+    doc.addEventListener('visibilitychange', () => {
+      if (doc.visibilityState === 'hidden') {
+        handleFlush();
+      }
+    });
+  }
+}
 
 function subscribe(notify: () => void) {
   listeners.add(notify);
@@ -161,6 +218,10 @@ function deserializeDraftAttachments(
 async function persistDraftNow(key: string): Promise<void> {
   const target = parseDraftKeyToServerTarget(key);
   if (!target) return;
+  if (!matchesActiveNode(target)) {
+    pendingServerSyncKeys.delete(key);
+    return;
+  }
   let client: ReturnType<typeof getVerdorClient> | null = null;
   try {
     client = getVerdorClient();
@@ -181,8 +242,10 @@ async function persistDraftNow(key: string): Promise<void> {
     }
     if (typeof client.upsertComposerDraft !== 'function') return;
     const attachments = await serializeExternalFilesForDraft(current.files);
-    // 异步读取 File 期间若用户继续编辑，放弃陈旧版本，由下一轮防抖写入最新态。
-    if ((localMutationVersion.get(key) ?? 0) !== expectedVersion) return;
+    // 异步读取 File 期间若用户继续编辑或已切换至其他节点，放弃陈旧版本。
+    if ((localMutationVersion.get(key) ?? 0) !== expectedVersion || !matchesActiveNode(target)) {
+      return;
+    }
     await client.upsertComposerDraft({
       draftKey: target.daemonDraftKey,
       sessionId: target.sessionId,
@@ -200,12 +263,14 @@ async function persistDraftNow(key: string): Promise<void> {
 }
 
 function schedulePersistDraft(key: string, immediate = false) {
+  ensureLifecycleFlushListeners();
   const existingTimer = persistTimers.get(key);
   if (existingTimer) {
     clearTimeout(existingTimer);
     persistTimers.delete(key);
   }
-  if (!parseDraftKeyToServerTarget(key)) return;
+  const target = parseDraftKeyToServerTarget(key);
+  if (!target || !matchesActiveNode(target)) return;
   pendingServerSyncKeys.add(key);
   if (immediate) {
     void persistDraftNow(key);
@@ -290,7 +355,7 @@ export function hydrateDraftFromServer(
 export async function loadDraftFromServer(key: string): Promise<boolean> {
   if ((localMutationVersion.get(key) ?? 0) > 0) return false;
   const target = parseDraftKeyToServerTarget(key);
-  if (!target) return false;
+  if (!target || !matchesActiveNode(target)) return false;
   let client: ReturnType<typeof getVerdorClient> | null = null;
   try {
     client = getVerdorClient();
@@ -300,6 +365,7 @@ export async function loadDraftFromServer(key: string): Promise<boolean> {
   if (!client || typeof client.getComposerDraft !== 'function') return false;
   try {
     const draft = await client.getComposerDraft(target.daemonDraftKey);
+    if (!matchesActiveNode(target)) return false;
     return hydrateDraftFromServer(key, draft);
   } catch {
     return false;
@@ -334,5 +400,6 @@ export function resetComposerDraftStoreForTests(): void {
   drafts.clear();
   localMutationVersion.clear();
   globalHydrationCounter = 0;
+  activeDraftNodeKey = null;
   notifyAll();
 }
