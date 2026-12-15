@@ -18,6 +18,8 @@ import {
   FolderGit2,
   LocateFixed,
   RefreshCw,
+  RotateCw,
+  X,
 } from 'lucide-react';
 import type { DirectoryEntry__Output, MentionCandidate__Output } from '@shared/types/index';
 import { SearchFilterInput } from '@/components/common/SearchFilterInput';
@@ -41,6 +43,7 @@ import {
 import { useUiStore, type RightPaneState } from '@/stores/ui.store';
 import {
   EXTERNAL_WORKSPACE_ROOT,
+  isNotFoundError,
   tryNormalizeWorkspaceRelativePath,
   useWorkspaceStore,
   workspaceRelativePath,
@@ -94,6 +97,86 @@ function decodeMountNodeId(nodeId: string): { mountId: string; relPath: string }
   return {
     mountId: nodeId.slice(0, sepIdx),
     relPath: nodeId.slice(sepIdx + MOUNT_NODE_SEP.length),
+  };
+}
+
+/** 局部子目录非 NOT_FOUND 错误条目（用于紧凑行内提示，避免顶出整栏错误块）。 */
+export interface ScopedTreeDirError {
+  readonly key: string;
+  readonly root: string;
+  readonly dir: string;
+  readonly mountLabel?: string;
+  readonly message: string;
+}
+
+/** 文件树错误分层归类结果（`BUG 0131`）。 */
+export interface FileTreeErrorResolution {
+  /** 仅当全部有效根目录都无法加载且文件树无内容可展示时非空，用于渲染整栏空态错误块。 */
+  readonly blockingRootError: string | null;
+  /** 多挂载场景下仅个别挂载根目录失败时的按根隔离错误映射。 */
+  readonly mountRootErrors: Readonly<Record<string, string>>;
+  /** 非空子目录的非 NOT_FOUND 错误（如单目录无权限）列表。 */
+  readonly scopedDirErrors: readonly ScopedTreeDirError[];
+}
+
+function summarizeTreeErrorReason(message: string): string {
+  if (/permission[_ ]?denied|EACCES|EPERM|access denied|无权限|没有.*权限|权限不足|拒绝访问/i.test(message)) {
+    return '当前没有读取权限';
+  }
+  if (isNotFoundError(message)) {
+    return '未找到文件夹';
+  }
+  return '暂时无法读取';
+}
+
+/**
+ * 将 `treeErrors` 按「整栏阻断根错误 / 多挂载单根局部错误 / 非空子目录局部错误」严格分层（`BUG 0131`）：
+ * - 非空子目录的 `NOT_FOUND` 错误视作已删除陈旧目录（由 store 自动剪枝），绝不向用户报错；
+ * - 仅当全部有效根目录均失败且无可展示目录内容时，才触发整栏阻断型错误卡片。
+ */
+export function classifyFileTreeErrors(options: {
+  readonly treeErrors: Readonly<Record<string, string>>;
+  readonly isMultiMount: boolean;
+  readonly activeRoots: readonly string[];
+  readonly mountLabelsByRoot?: ReadonlyMap<string, string>;
+  readonly hasAnyLoadedDirectory: boolean;
+}): FileTreeErrorResolution {
+  const mountRootErrors: Record<string, string> = {};
+  const scopedDirErrors: ScopedTreeDirError[] = [];
+
+  for (const [key, message] of Object.entries(options.treeErrors)) {
+    const sep = key.indexOf(MOUNT_NODE_SEP);
+    if (sep <= 0) continue;
+    const targetRoot = key.slice(0, sep);
+    const dir = key.slice(sep + MOUNT_NODE_SEP.length);
+    if (dir === '') {
+      mountRootErrors[targetRoot] = message;
+    } else if (!isNotFoundError(message)) {
+      scopedDirErrors.push({
+        key,
+        root: targetRoot,
+        dir,
+        mountLabel: options.mountLabelsByRoot?.get(targetRoot),
+        message,
+      });
+    }
+  }
+
+  const rootErrorValues = Object.values(mountRootErrors);
+  const allActiveRootsFailed =
+    options.activeRoots.length > 0 &&
+    options.activeRoots.every((r) => mountRootErrors[r] !== undefined);
+  const blockingRootError =
+    !options.hasAnyLoadedDirectory &&
+    rootErrorValues.length > 0 &&
+    (!options.isMultiMount || allActiveRootsFailed)
+      ? rootErrorValues[0]!
+      : null;
+
+  return {
+    blockingRootError,
+    mountRootErrors: blockingRootError ? {} : mountRootErrors,
+    scopedDirErrors: blockingRootError ? [] : scopedDirErrors,
   };
 }
 
@@ -190,7 +273,6 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
   const [searchError, setSearchError] = React.useState<string | null>(null);
   const [searchAttempt, setSearchAttempt] = React.useState(0);
   const [treeErrors, setTreeErrors] = React.useState<Record<string, string>>({});
-  const treeError = Object.values(treeErrors)[0];
   const lastClickedTreeTargetRef = React.useRef<string | null>(null);
   const lastAutoRevealedTargetRef = React.useRef<string | null>(null);
 
@@ -365,7 +447,7 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
     const targets: Array<{ targetRoot: string; dir: string }> = [];
     if (isMultiMount) {
       for (const m of mountItems) {
-        if (!expandedMountIds.includes(m.mountId)) continue;
+        if (m.isMissing || !expandedMountIds.includes(m.mountId)) continue;
         const mExpanded = expandedDirsMap[m.root] ?? EMPTY_DIRS;
         for (const dir of ['', ...mExpanded]) {
           targets.push({ targetRoot: m.root, dir });
@@ -384,7 +466,13 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
       missing.add(key);
       if (treeErrors[key] !== undefined) continue;
       void ws().loadDirectory(targetRoot, dir).catch((error: unknown) => {
-        if (active) setTreeErrors((prev) => ({ ...prev, [key]: String(error) }));
+        if (!active) return;
+        // BUG 0131：非空子目录已不存在时自动剪枝 expandedDirs，绝不写入全局 treeErrors。
+        if (dir !== '' && isNotFoundError(error)) {
+          ws().pruneExpandedDir(targetRoot, dir);
+          return;
+        }
+        setTreeErrors((prev) => ({ ...prev, [key]: String(error) }));
       });
     }
     if (Object.keys(treeErrors).some((key) => !missing.has(key))) {
@@ -1120,22 +1208,91 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
                 })}
               </div>
             ) : (() => {
-              const activeDirs = isMultiMount ? multiDirectories : singleDirectories;
-              const hasAnyTreeItems = Object.values(activeDirs).some((entries) => entries.length > 0);
+              const mountLabelsByRoot = new Map<string, string>();
+              for (const m of mountItems) mountLabelsByRoot.set(m.root, m.label);
+              const healthyActiveRoots = isMultiMount
+                ? mountItems.filter((m) => !m.isMissing).map((m) => m.root)
+                : activeRoots;
+              const hasAnyLoadedDirectory = healthyActiveRoots.some((targetRoot) =>
+                Boolean(directoryCache[`${targetRoot}::`]),
+              );
+              const errorResolution = classifyFileTreeErrors({
+                treeErrors,
+                isMultiMount,
+                activeRoots: healthyActiveRoots,
+                mountLabelsByRoot,
+                hasAnyLoadedDirectory,
+              });
+              const hasBlockingTreeError = errorResolution.blockingRootError !== null;
+              const retryTreeKey = (targetRoot: string, dir: string) => {
+                const key = `${targetRoot}::${dir}`;
+                setTreeErrors((prev) => {
+                  const next = { ...prev };
+                  delete next[key];
+                  return next;
+                });
+              };
+              const dismissTreeErrorKey = (key: string) => {
+                setTreeErrors((prev) => {
+                  const next = { ...prev };
+                  delete next[key];
+                  return next;
+                });
+              };
+
               return (
                 <>
-                  {treeError !== undefined && (
+                  {hasBlockingTreeError && (
                     <FileLoadError
-                      centered={!hasAnyTreeItems}
+                      centered
                       operation="tree"
-                      message={treeError}
+                      message={errorResolution.blockingRootError!}
                       onRetry={() => setTreeErrors({})}
                     />
                   )}
-                  {treeError === undefined && !isMultiMount && singleDirectories['']?.length === 0 && (
+                  {!hasBlockingTreeError && errorResolution.scopedDirErrors.length > 0 && (
+                    <div
+                      data-slot="scoped-dir-load-error"
+                      role="status"
+                      className="mx-2 mt-1.5 mb-1 flex flex-col gap-1 rounded-md border border-amber/30 bg-amber/8 px-2.5 py-1.5 text-[11px] text-foreground select-none"
+                    >
+                      {errorResolution.scopedDirErrors.map((item) => {
+                        const displayDir = item.mountLabel ? `${item.mountLabel}/${item.dir}` : item.dir;
+                        return (
+                          <div key={item.key} className="flex items-center justify-between gap-2">
+                            <span className="flex min-w-0 items-center gap-1.5 truncate">
+                              <AlertTriangle className="size-3 shrink-0 text-amber" strokeWidth={1.75} aria-hidden="true" />
+                              <span className="truncate" title={displayDir}>
+                                无法读取「{displayDir}」：{summarizeTreeErrorReason(item.message)}
+                              </span>
+                            </span>
+                            <span className="flex shrink-0 items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => retryTreeKey(item.root, item.dir)}
+                                className="inline-flex cursor-pointer items-center gap-0.5 rounded px-1 py-0.5 text-[10.5px] font-medium text-foreground/85 tx-fast hover:bg-accent"
+                              >
+                                <RotateCw className="size-2.5" aria-hidden="true" />
+                                重试
+                              </button>
+                              <button
+                                type="button"
+                                aria-label="忽略此目录提示"
+                                onClick={() => dismissTreeErrorKey(item.key)}
+                                className="inline-flex cursor-pointer items-center rounded p-0.5 text-muted-foreground tx-fast hover:bg-accent hover:text-foreground"
+                              >
+                                <X className="size-2.5" aria-hidden="true" />
+                              </button>
+                            </span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                  {!hasBlockingTreeError && !isMultiMount && singleDirectories['']?.length === 0 && (
                     <p className="p-3 text-xs text-muted-foreground">工作区没有文件</p>
                   )}
-                  {treeError === undefined || hasAnyTreeItems ? (
+                  {!hasBlockingTreeError ? (
                     <FileTree
                   key={isMultiMount ? `multi::${activeRootsKey}` : root}
                   directories={isMultiMount ? multiDirectories : singleDirectories}
@@ -1160,6 +1317,7 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
                     if (!decoded) return undefined;
                     if (decoded.relPath === '') {
                       const m = mountById.get(decoded.mountId);
+                      const hasRootError = Boolean(m && errorResolution.mountRootErrors[m.root]);
                       return (
                         <>
                           <ChevronRight
@@ -1168,7 +1326,7 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
                               isExpanded && 'rotate-90',
                             )}
                           />
-                          {m?.isMissing ? (
+                          {m?.isMissing || hasRootError ? (
                             <AlertTriangle className="size-3.5 shrink-0 text-amber" strokeWidth={1.75} />
                           ) : (
                             <FolderGit2 className="size-3.5 shrink-0 text-primary" strokeWidth={1.75} />
@@ -1225,6 +1383,24 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
                       const decoded = decodeMountNodeId(entry.path);
                       if (decoded && decoded.relPath === '') {
                         const m = mountById.get(decoded.mountId);
+                        const mountRootErr = m ? errorResolution.mountRootErrors[m.root] : undefined;
+                        if (m && mountRootErr) {
+                          return (
+                            <button
+                              type="button"
+                              data-slot="mount-root-load-error-retry"
+                              title={`${m.label}：${summarizeTreeErrorReason(mountRootErr)}，点击重试`}
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                retryTreeKey(m.root, '');
+                              }}
+                              className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded bg-amber/12 px-1.5 py-0.5 text-[10px] font-medium text-amber tx-fast hover:bg-amber/20"
+                            >
+                              <RotateCw className="size-2.5" aria-hidden="true" />
+                              <span>{summarizeTreeErrorReason(mountRootErr)}</span>
+                            </button>
+                          );
+                        }
                         if (m?.branch) {
                           return (
                             <span className="max-w-[78px] shrink-0 truncate rounded bg-muted/70 px-1 py-0.2 font-mono text-[10px] text-muted-foreground">

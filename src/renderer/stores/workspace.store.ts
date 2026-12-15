@@ -71,6 +71,7 @@ export {
   externalFileCacheKey,
   fileDiffKey,
   formatPendingReviewForComposer,
+  isNotFoundError,
   tryNormalizeWorkspaceRelativePath,
   workspaceCacheKey,
   workspaceRelativePath,
@@ -660,6 +661,8 @@ export interface WorkspaceStoreState {
   loadDirectory: (workspaceRoot: string, relativeDir?: string, includeIgnored?: boolean, options?: { force?: boolean }) => Promise<DirectoryEntry__Output[]>;
   setExpandedDirs: (workspaceRoot: string, dirs: readonly string[]) => void;
   toggleExpandedDir: (workspaceRoot: string, dir: string) => void;
+  /** 将已删除或移动失效的展开子目录及其子前缀静默剪枝，同时清理残留缓存（BUG 0131）。 */
+  pruneExpandedDir: (workspaceRoot: string, staleDir: string) => void;
   invalidateDirectories: (workspaceRoot: string, changedDirs: readonly string[], gitChanged?: boolean) => void;
   readWorkspaceFile: (workspaceRoot: string, relativePath: string, opts?: ReadFileOptions) => Promise<CachedFilePreview | null>;
   writeWorkspaceFile: (
@@ -3392,6 +3395,14 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
             ({ entries } = await getVerdorClient().listDirectory({ workspaceRoot: safeRoot, relativeDir: dir, includeIgnored }));
             if (current() && get().supportsFsRpc !== true) set({ supportsFsRpc: true });
           } catch (error) {
+            // BUG 0131：非工作区根目录在磁盘上已被删除/移动/切分支消失时，静默自愈剪枝陈旧 expandedDirs，
+            // 严禁向上冒泡为整栏「无法加载文件列表」误报并导致重试死循环。
+            if (dir !== '' && isNotFoundError(error)) {
+              if (current()) {
+                get().pruneExpandedDir(safeRoot, dir);
+              }
+              return [];
+            }
             if (!isUnimplemented(error)) throw error;
             if (current() && get().supportsFsRpc !== false) set({ supportsFsRpc: false });
           }
@@ -3405,8 +3416,56 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
           else filteredDirectories.add(key);
           // 结果与旧缓存条目完全一致时跳过 setState，保持 directoryCache 引用稳定，零多余重渲染。
           const resolvedEntries = entries;
-          if (!prevEntries || !isSameDirectoryEntries(prevEntries, resolvedEntries) || (includeIgnored && wasFiltered)) {
-            set((prev) => ({ directoryCache: { ...prev.directoryCache, [key]: resolvedEntries } }));
+          const childDirPaths = new Set(
+            resolvedEntries.filter((entry) => entry.isDir).map((entry) => entry.path),
+          );
+          const dirPrefix = dir ? `${dir}/` : '';
+          const existingExpanded = get().expandedDirs[safeRoot] ?? [];
+          const prunedExpanded = existingExpanded.filter((expandedPath) => {
+            if (dirPrefix && !expandedPath.startsWith(dirPrefix)) return true;
+            const remainder = dirPrefix ? expandedPath.slice(dirPrefix.length) : expandedPath;
+            const directChildSegment = remainder.split('/')[0];
+            if (!directChildSegment) return true;
+            const directChildPath = dirPrefix ? `${dirPrefix}${directChildSegment}` : directChildSegment;
+            return childDirPaths.has(directChildPath);
+          });
+          const didPruneExpanded = prunedExpanded.length !== existingExpanded.length;
+          const cacheChanged =
+            !prevEntries || !isSameDirectoryEntries(prevEntries, resolvedEntries) || (includeIgnored && wasFiltered);
+          if (cacheChanged || didPruneExpanded) {
+            set((prev) => {
+              let nextDirCache = cacheChanged
+                ? { ...prev.directoryCache, [key]: resolvedEntries }
+                : prev.directoryCache;
+              if (didPruneExpanded) {
+                const keptSet = new Set(prunedExpanded);
+                const removedPaths = existingExpanded.filter((p) => !keptSet.has(p));
+                const filteredEntries = Object.entries(nextDirCache).filter(([cacheKey]) => {
+                  if (!cacheKey.startsWith(`${safeRoot}::`)) return true;
+                  const rel = cacheKey.slice(safeRoot.length + 2);
+                  return !removedPaths.some((stale) => rel === stale || rel.startsWith(`${stale}/`));
+                });
+                if (filteredEntries.length !== Object.keys(nextDirCache).length) {
+                  nextDirCache = Object.fromEntries(filteredEntries);
+                }
+                for (const stale of removedPaths) {
+                  for (const fKey of filteredDirectories) {
+                    if (fKey === workspaceCacheKey(safeRoot, stale) || fKey.startsWith(`${workspaceCacheKey(safeRoot, stale)}/`)) {
+                      filteredDirectories.delete(fKey);
+                    }
+                  }
+                }
+              }
+              return {
+                ...(nextDirCache !== prev.directoryCache ? { directoryCache: nextDirCache } : {}),
+                ...(didPruneExpanded
+                  ? { expandedDirs: { ...prev.expandedDirs, [safeRoot]: prunedExpanded } }
+                  : {}),
+              };
+            });
+            if (didPruneExpanded) {
+              scheduleWatchRegistration(safeRoot, prunedExpanded);
+            }
           } else {
             entries = prevEntries;
           }
@@ -3435,6 +3494,66 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
     toggleExpandedDir: (root, dir) => {
       const dirs = get().expandedDirs[root] ?? [];
       get().setExpandedDirs(root, dirs.includes(dir) ? dirs.filter((item) => item !== dir) : [...dirs, dir]);
+    },
+
+    pruneExpandedDir: (root, staleDir) => {
+      const safeRoot = sanitizeWorkspaceRpcRoot(root);
+      const cleanStale = staleDir.trim().replace(/^\/+|\/+$/g, '');
+      if (!safeRoot || !cleanStale) return;
+      const matchesStale = (candidate: string) =>
+        candidate === cleanStale || candidate.startsWith(`${cleanStale}/`);
+      const parentDir = parentDirectory(cleanStale);
+      const parentCacheKey = workspaceCacheKey(safeRoot, parentDir);
+
+      let nextExpandedForWatch: string[] | null = null;
+      set((prev) => {
+        const currentExpanded = prev.expandedDirs[safeRoot] ?? [];
+        const nextExpanded = currentExpanded.filter((item) => !matchesStale(item));
+        const expandedChanged = nextExpanded.length !== currentExpanded.length;
+        if (expandedChanged) {
+          nextExpandedForWatch = nextExpanded;
+        }
+
+        let dirCacheChanged = false;
+        const nextDirCache: Record<string, DirectoryEntry__Output[]> = {};
+        for (const [cacheKey, list] of Object.entries(prev.directoryCache)) {
+          if (cacheKey.startsWith(`${safeRoot}::`)) {
+            const rel = cacheKey.slice(safeRoot.length + 2);
+            if (matchesStale(rel)) {
+              dirCacheChanged = true;
+              continue;
+            }
+          }
+          if (cacheKey === parentCacheKey) {
+            const filteredParent = list.filter((entry) => entry.path !== cleanStale);
+            if (filteredParent.length !== list.length) {
+              dirCacheChanged = true;
+              nextDirCache[cacheKey] = filteredParent;
+              continue;
+            }
+          }
+          nextDirCache[cacheKey] = list;
+        }
+
+        for (const fKey of filteredDirectories) {
+          if (fKey.startsWith(`${safeRoot}::`) && matchesStale(fKey.slice(safeRoot.length + 2))) {
+            filteredDirectories.delete(fKey);
+          }
+        }
+
+        if (!expandedChanged && !dirCacheChanged) {
+          return prev;
+        }
+        return {
+          ...(expandedChanged
+            ? { expandedDirs: { ...prev.expandedDirs, [safeRoot]: nextExpanded } }
+            : {}),
+          ...(dirCacheChanged ? { directoryCache: nextDirCache } : {}),
+        };
+      });
+      if (nextExpandedForWatch) {
+        scheduleWatchRegistration(safeRoot, nextExpandedForWatch);
+      }
     },
 
     invalidateDirectories: (changedRoot, changedDirs, gitChanged = false) => {

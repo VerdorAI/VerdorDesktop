@@ -54,13 +54,19 @@ export function isUnimplemented(error: unknown): boolean {
 
 export function isNotFoundError(error: unknown): boolean {
   if (isUnimplemented(error)) return false;
-  const errObj = error as { code?: unknown; grpcCode?: unknown } | null;
+  const errObj = error as { code?: unknown; grpcCode?: unknown; errorReason?: unknown } | null;
   const code = errObj?.code ?? errObj?.grpcCode;
-  if (code === 5 || code === 'NOT_FOUND' || code === 'not_found' || code === 'ENOENT') {
+  if (
+    code === 5 ||
+    code === 'NOT_FOUND' ||
+    code === 'not_found' ||
+    code === 'ENOENT' ||
+    errObj?.errorReason === 'NOT_FOUND'
+  ) {
     return true;
   }
   const text = error instanceof Error ? error.message : String(error ?? '');
-  return /\bnot_found\b|\[gRPC NOT_FOUND\]|\bENOENT\b|no such file or directory|file does not exist|^(?:Error: )?5(?:\b|:)/i.test(text);
+  return /\bnot[_ ]?found\b|\[gRPC NOT_FOUND\]|\bENOENT\b|no such file(?: or directory)?|file does not exist|未找到|不存在|^(?:Error: )?5(?:\b|:)/i.test(text);
 }
 
 export function workspaceCacheKey(root: string, path: string): string {
