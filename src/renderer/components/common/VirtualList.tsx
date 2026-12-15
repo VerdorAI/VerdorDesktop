@@ -89,6 +89,9 @@ export interface VirtualListProps<T> {
   /** 将本列表指定为内部时间线步骤窗口的共享视口。 */
   timelineScroll?: boolean;
 
+  /** 是否临时锁定底层列表滚动（例如顶沿 Ask 提问浮层展开期间防止误滑与滚动穿透）。 */
+  scrollLocked?: boolean;
+
   /** 可选渲染于同一滚动容器顶部、虚拟列表之前的前置节点。 */
   header?: React.ReactNode;
 
@@ -166,6 +169,7 @@ export function VirtualList<T>({
   bottomThresholdPx = CHAT_TIMELINE_BOTTOM_THRESHOLD_PX,
   onAtBottomChange,
   timelineScroll,
+  scrollLocked = false,
   onScroll,
   header,
   footer,
@@ -204,26 +208,45 @@ export function VirtualList<T>({
     return distance <= bottomThresholdPx;
   }, [bottomThresholdPx]);
 
+  // 锁定态下通过非 passive 监听阻断滚轮与触摸手势滚动，避免触控板惯性或边缘滑动穿透。
+  React.useEffect(() => {
+    if (!scrollLocked) return;
+    const el = scrollRef.current;
+    if (!el) return;
+    const preventScroll = (event: Event) => {
+      event.preventDefault();
+    };
+    el.addEventListener('wheel', preventScroll, { passive: false });
+    el.addEventListener('touchmove', preventScroll, { passive: false });
+    return () => {
+      el.removeEventListener('wheel', preventScroll);
+      el.removeEventListener('touchmove', preventScroll);
+    };
+  }, [scrollLocked]);
+
   const handleWheel = React.useCallback((event: React.WheelEvent<HTMLDivElement>) => {
+    if (scrollLocked) return;
     if (event.deltaY < 0) {
       userScrollUpUntilRef.current = performance.now() + 260;
     } else if (event.deltaY > 0) {
       userScrollUpUntilRef.current = 0;
     }
-  }, []);
+  }, [scrollLocked]);
 
   const handleTouchStart = React.useCallback((event: React.TouchEvent<HTMLDivElement>) => {
+    if (scrollLocked) return;
     lastTouchYRef.current = event.touches[0]?.clientY ?? null;
-  }, []);
+  }, [scrollLocked]);
 
   const handleTouchMove = React.useCallback((event: React.TouchEvent<HTMLDivElement>) => {
+    if (scrollLocked) return;
     const nextY = event.touches[0]?.clientY;
     if (nextY === undefined) return;
     if (lastTouchYRef.current !== null && nextY > lastTouchYRef.current + 2) {
       userScrollUpUntilRef.current = performance.now() + 260;
     }
     lastTouchYRef.current = nextY;
-  }, []);
+  }, [scrollLocked]);
 
   const handleScroll = React.useCallback(() => {
     const el = scrollRef.current;
@@ -288,12 +311,17 @@ export function VirtualList<T>({
       ref={scrollRef}
       data-slot="virtual-list"
       data-timeline-scroll={timelineScroll || undefined}
+      data-scroll-locked={scrollLocked ? 'true' : undefined}
       onScroll={handleScroll}
       onWheel={handleWheel}
       onTouchStart={handleTouchStart}
       onTouchMove={handleTouchMove}
       style={style}
-      className={cn('contain-panel overflow-y-auto', className)}
+      className={cn(
+        'contain-panel',
+        scrollLocked ? 'overflow-y-hidden overscroll-none' : 'overflow-y-auto',
+        className,
+      )}
     >
       <div data-slot="virtual-list-content" className={cn('w-full', innerClassName)} style={innerStyle}>
         {header}

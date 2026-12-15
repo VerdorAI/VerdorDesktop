@@ -6,12 +6,13 @@
  */
 
 import * as React from 'react';
+import { m } from 'motion/react';
 import {
   queuedTurn,
   turnAttachmentsToExternalFiles,
   type LocalQueueItem,
 } from '../approval/sessionQueue';
-import { ArrowUpRight, RotateCw, ShieldAlert } from 'lucide-react';
+import { ArrowUpRight, ChevronUp, MessageCircleQuestion, RotateCw, ShieldAlert } from 'lucide-react';
 import {
   isSubSessionSummary,
   resolveEffectiveSessionControlMode,
@@ -28,6 +29,7 @@ import {
   findPendingTurnAskQuestion,
   hasPendingAskQuestionDecision,
   isAskUserQuestionToolName,
+  parseAskUserQuestionApproval,
   useSessionLocalQueue,
   type AskUserQuestionSubmission,
   type ElicitationRequest,
@@ -43,6 +45,7 @@ import {
   type ContinuationTargetSelection,
   type LocalQueueEnqueuePayload,
 } from '@/features/composer/index';
+import { EASE_OUT_EXPO, resolveEffectiveMotionMode } from '@/lib/motion';
 import { cn } from '@/lib/utils';
 import { ChatStageResizeHandles, useChatStageWidth } from '@/app/layout/chatStageWidth';
 import { useWorkbenchCorridor } from '@/app/layout/corridorContext';
@@ -470,6 +473,10 @@ export function SessionChatPage({
   const onDraftMarkupChangeRef = React.useRef(composerProps?.onDraftMarkupChange);
   onDraftMarkupChangeRef.current = composerProps?.onDraftMarkupChange;
   const [clearingRemoteQueue, setClearingRemoteQueue] = React.useState(false);
+  const [collapsedAskKey, setCollapsedAskKey] = React.useState('');
+  const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
+  const isWindowVisible = useUiStore((s) => s.isWindowVisible);
+  const effectiveMotionMode = resolveEffectiveMotionMode(resolvedMotionMode, isWindowVisible);
 
   const isControlledDraft = composerProps?.draftMarkup !== undefined;
   const draftMarkup = isControlledDraft ? (composerProps?.draftMarkup ?? '') : localDraftMarkup;
@@ -506,6 +513,7 @@ export function SessionChatPage({
     resumeGenRef.current += 1;
     remoteQueueClearGenRef.current += 1;
     setClearingRemoteQueue(false);
+    setCollapsedAskKey('');
     setLocalAuthPrompt(null);
     setResumingAuth(false);
   }, [effectiveSessionId, sessionKey, isControlledDraft, consumeForkDraftPrompt, pendingDraftPrompt, setLocalDraftMarkup]);
@@ -1302,6 +1310,47 @@ export function SessionChatPage({
   const rimPendingApprovals = isViewingSubSession ? [] : nonElicitationPendingApprovals;
   const subSessionRedirectApprovalCount = isViewingSubSession ? pendingApprovals.length : 0;
 
+  // BUG 0119：统一识别当前活跃的 Ask 交互提问（阻塞审批通道或 Turn 非阻塞通道），
+  // 展开态以磨砂玻璃悬浮层贴合输入舱顶沿向上弹出并锁定底层时间轴滚动；暂收态落回顶沿紧凑条并解锁滚动。
+  const hasRimAskApproval =
+    !archived &&
+    !isAiManagedMode &&
+    rimPendingApprovals.some((item) => isAskUserQuestionToolName(item.toolName));
+  const hasTurnAskQuestion =
+    !archived &&
+    !isAiManagedMode &&
+    rimPendingApprovals.length === 0 &&
+    subSessionRedirectApprovalCount === 0 &&
+    Boolean(pendingTurnQuestion);
+  const activeAskKey = hasRimAskApproval
+    ? `approval:${rimPendingApprovals.map((item) => item.approvalId).join(',')}`
+    : hasTurnAskQuestion && pendingTurnQuestion
+      ? `turn:${pendingTurnQuestion.tool.toolCallId}`
+      : '';
+  const isAskCollapsed = Boolean(activeAskKey) && collapsedAskKey === activeAskKey;
+  const isAskFloatingVisible = Boolean(activeAskKey) && !isAskCollapsed;
+
+  React.useEffect(() => {
+    if (!activeAskKey && collapsedAskKey) {
+      setCollapsedAskKey('');
+    }
+  }, [activeAskKey, collapsedAskKey]);
+
+  const activeAskQuestionCount = React.useMemo(() => {
+    if (hasRimAskApproval) {
+      let count = 0;
+      for (const item of rimPendingApprovals) {
+        const parsed = parseAskUserQuestionApproval(item);
+        if (parsed) count += parsed.questions.length;
+      }
+      return count;
+    }
+    if (hasTurnAskQuestion && pendingTurnQuestion) {
+      return pendingTurnQuestion.parsed.questions.length;
+    }
+    return 0;
+  }, [hasRimAskApproval, hasTurnAskQuestion, pendingTurnQuestion, rimPendingApprovals]);
+
   const effectiveSessionCaps = viewCapabilities ?? sessionSummary?.harnessCapabilities ?? null;
   const questionReplyCmdIdRef = React.useRef<{ key: string; clientCmdId: string } | null>(null);
   const handleSubmitPendingTurnQuestion = React.useCallback(
@@ -1454,6 +1503,7 @@ export function SessionChatPage({
     sessionRedoCount > 0 &&
     !isTurnRunning &&
     pendingApprovals.length === 0 &&
+    !hasTurnAskQuestion &&
     supportsAnyRollback;
 
   const handleRedoRollback = React.useCallback(async () => {
@@ -1704,6 +1754,7 @@ export function SessionChatPage({
           ) : null}
           <ChatTimeline
             hasFloatingPlan={chatStageStyle === 'precision-workbench'}
+            scrollLocked={isAskFloatingVisible}
             columnBoardReservePx={floatingBoardColumnReservePx}
             onOpenDiff={archived ? undefined : onOpenDiff}
             onOpenCheckpoints={archived ? undefined : onOpenCheckpoints}
@@ -1752,8 +1803,88 @@ export function SessionChatPage({
               }
               continuationDockProps={effectiveContinuationDockProps}
               topDockSlot={archived ? null : combinedTopDockSlot}
+              floatingRimSlot={
+                isAskFloatingVisible ? (
+                  <m.div
+                    key={activeAskKey}
+                    data-slot="ask-question-floating-shell"
+                    initial={
+                      effectiveMotionMode === 'off'
+                        ? false
+                        : effectiveMotionMode === 'reduced'
+                          ? { opacity: 0 }
+                          : { opacity: 0, y: 10 }
+                    }
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={
+                      effectiveMotionMode === 'off'
+                        ? { duration: 0 }
+                        : effectiveMotionMode === 'reduced'
+                          ? { duration: 0.1, ease: 'easeOut' }
+                          : { duration: 0.18, ease: EASE_OUT_EXPO }
+                    }
+                    className="w-full"
+                  >
+                    {hasRimAskApproval ? (
+                      <ApprovalDock
+                        approvals={rimPendingApprovals}
+                        variant="rim"
+                        onCollapseAsk={() => setCollapsedAskKey(activeAskKey)}
+                      />
+                    ) : pendingTurnQuestion ? (
+                      <DockedRim
+                        surface="glass"
+                        data-slot="ask-question-rim-dock"
+                        data-ask-floating="true"
+                        className="flex max-h-[min(66dvh,calc(100dvh-176px))] flex-col overflow-hidden"
+                      >
+                        <AskUserQuestionCard
+                          parsed={pendingTurnQuestion.parsed}
+                          rawInputJson={pendingTurnQuestion.tool.inputJson}
+                          mode="turn"
+                          variant="rim"
+                          draftCacheKey={activeAskKey}
+                          onSubmit={handleSubmitPendingTurnQuestion}
+                          onCollapse={() => setCollapsedAskKey(activeAskKey)}
+                          className="min-h-0 flex-1"
+                        />
+                      </DockedRim>
+                    ) : null}
+                  </m.div>
+                ) : undefined
+              }
               workRimSlot={
-                archived ? null : rimPendingApprovals.length > 0 ? (
+                archived ? null : isAskCollapsed ? (
+                  <DockedRim
+                    role="region"
+                    aria-label="已收起的待确认问答"
+                    data-slot="ask-question-collapsed-bar"
+                  >
+                    <DockedRimRow className="py-1.5 text-[11.5px]">
+                      <div className="flex min-w-0 items-center gap-2">
+                        <MessageCircleQuestion
+                          className="size-3.5 shrink-0 text-primary"
+                          strokeWidth={1.8}
+                          aria-hidden="true"
+                        />
+                        <span className="truncate font-medium text-foreground">
+                          {activeAskQuestionCount > 0
+                            ? `有待确认的问题（共 ${activeAskQuestionCount} 题）`
+                            : '有待确认的问题'}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        data-slot="ask-question-expand"
+                        onClick={() => setCollapsedAskKey('')}
+                        className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-sm bg-primary/12 px-2 py-0.5 text-[11px] font-medium text-primary tx-fast hover:bg-primary/20"
+                      >
+                        <span>展开回答</span>
+                        <ChevronUp className="size-3" strokeWidth={2} aria-hidden="true" />
+                      </button>
+                    </DockedRimRow>
+                  </DockedRim>
+                ) : isAskFloatingVisible ? null : rimPendingApprovals.length > 0 && !hasRimAskApproval ? (
                   <ApprovalDock approvals={rimPendingApprovals} variant="rim" />
                 ) : subSessionRedirectApprovalCount > 0 ? (
                   <DockedRim
@@ -1779,19 +1910,6 @@ export function SessionChatPage({
                         </button>
                       ) : null}
                     </DockedRimRow>
-                  </DockedRim>
-                ) : pendingTurnQuestion ? (
-                  <DockedRim
-                    data-slot="ask-question-rim-dock"
-                    className="max-h-[360px] overflow-y-auto"
-                  >
-                    <AskUserQuestionCard
-                      parsed={pendingTurnQuestion.parsed}
-                      rawInputJson={pendingTurnQuestion.tool.inputJson}
-                      mode="turn"
-                      variant="rim"
-                      onSubmit={handleSubmitPendingTurnQuestion}
-                    />
                   </DockedRim>
                 ) : queuedMessagesRimNode ? (
                   queuedMessagesRimNode

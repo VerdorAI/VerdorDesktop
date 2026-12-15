@@ -57,6 +57,8 @@ export interface ChatTimelineProps {
   onOpenCheckpoints?: () => void;
   /** 是否存在顶部悬浮执行计划胶囊；为 `true` 时自动为滚动容器预留顶部安全留白。 */
   hasFloatingPlan?: boolean;
+  /** 是否锁定底层时间轴滚动（例如 Ask 交互提问悬浮层展开期间防止误滑与滚动穿透）。 */
+  scrollLocked?: boolean;
   /** 右侧悬浮实况看板处于独立占列模式（`column`）时需为内部内容让出的右侧占位宽度（像素）。 */
   columnBoardReservePx?: number;
   /** 附加到最外层滚动容器的自定义样式类名。 */
@@ -85,6 +87,7 @@ export const ChatTimeline = React.memo(function ChatTimeline({
   onOpenDiff,
   onOpenCheckpoints,
   hasFloatingPlan = false,
+  scrollLocked = false,
   columnBoardReservePx = 0,
   className,
 }: ChatTimelineProps) {
@@ -575,8 +578,25 @@ export const ChatTimeline = React.memo(function ChatTimeline({
     }
   }, [committedTurns, getActiveScrollElement, loadingOlderMessages]);
 
+  // 锁定态下对非虚拟滚动容器挂接非 passive 滚轮/触摸拦截，确保 Ask 浮层弹出期间底层时间轴纹丝不动。
+  React.useEffect(() => {
+    if (!scrollLocked || useVirtual) return;
+    const el = plainScrollRef.current;
+    if (!el) return;
+    const preventScroll = (event: Event) => {
+      event.preventDefault();
+    };
+    el.addEventListener('wheel', preventScroll, { passive: false });
+    el.addEventListener('touchmove', preventScroll, { passive: false });
+    return () => {
+      el.removeEventListener('wheel', preventScroll);
+      el.removeEventListener('touchmove', preventScroll);
+    };
+  }, [scrollLocked, useVirtual, loadingSnapshot]);
+
   const handlePlainWheel = React.useCallback(
     (event: React.WheelEvent<HTMLDivElement>) => {
+      if (scrollLocked) return;
       if (event.deltaY < 0) {
         userScrollUpUntilRef.current = performance.now() + 260;
         cancelScheduledSettle();
@@ -584,15 +604,17 @@ export const ChatTimeline = React.memo(function ChatTimeline({
         userScrollUpUntilRef.current = 0;
       }
     },
-    [cancelScheduledSettle],
+    [cancelScheduledSettle, scrollLocked],
   );
 
   const handlePlainTouchStart = React.useCallback((event: React.TouchEvent<HTMLDivElement>) => {
+    if (scrollLocked) return;
     lastTouchYRef.current = event.touches[0]?.clientY ?? null;
-  }, []);
+  }, [scrollLocked]);
 
   const handlePlainTouchMove = React.useCallback(
     (event: React.TouchEvent<HTMLDivElement>) => {
+      if (scrollLocked) return;
       const nextY = event.touches[0]?.clientY;
       if (nextY === undefined) return;
       if (lastTouchYRef.current !== null && nextY > lastTouchYRef.current + 2) {
@@ -601,7 +623,7 @@ export const ChatTimeline = React.memo(function ChatTimeline({
       }
       lastTouchYRef.current = nextY;
     },
-    [cancelScheduledSettle],
+    [cancelScheduledSettle, scrollLocked],
   );
 
   const handlePlainScroll = React.useCallback(() => {
@@ -948,10 +970,16 @@ export const ChatTimeline = React.memo(function ChatTimeline({
     <TimelineDisplayContext.Provider value={timelineCache}>
     <div
       data-slot="chat-timeline"
-      className={cn('contain-panel relative flex min-h-0 flex-1 flex-col pr-2', className)}
+      data-scroll-locked={scrollLocked ? 'true' : undefined}
+      className={cn('contain-panel isolate relative flex min-h-0 flex-1 flex-col pr-2', className)}
     >
       {loadingSnapshot && firstMessage ? (
-        <div className="min-h-0 flex-1 overflow-y-auto px-6 pt-4">
+        <div
+          className={cn(
+            'min-h-0 flex-1 px-6 pt-4',
+            scrollLocked ? 'overflow-y-hidden overscroll-none' : 'overflow-y-auto',
+          )}
+        >
           <FirstMessage {...firstMessage} />
         </div>
       ) : loadingSnapshot ? (
@@ -967,6 +995,7 @@ export const ChatTimeline = React.memo(function ChatTimeline({
       ) : useVirtual ? (
         <VirtualList
           timelineScroll
+          scrollLocked={scrollLocked}
           listRef={virtualListRef}
           items={committedTurns}
           renderItem={renderVirtualTurn}
@@ -1001,6 +1030,7 @@ export const ChatTimeline = React.memo(function ChatTimeline({
         <div
           ref={plainScrollRef}
           data-timeline-scroll
+          data-scroll-locked={scrollLocked ? 'true' : undefined}
           onScroll={handlePlainScroll}
           onWheel={handlePlainWheel}
           onTouchStart={handlePlainTouchStart}
@@ -1008,7 +1038,8 @@ export const ChatTimeline = React.memo(function ChatTimeline({
           data-plan-padded={hasFloatingPlan ? 'true' : undefined}
           style={scrollRightPaddingStyle}
           className={cn(
-            'verdor-floating-scrollbar flex-1 overflow-y-auto pl-6 pr-4 pb-8',
+            'verdor-floating-scrollbar flex-1 pl-6 pr-4 pb-8',
+            scrollLocked ? 'overflow-y-hidden overscroll-none' : 'overflow-y-auto',
             hasFloatingPlan ? 'pt-14' : 'pt-4',
           )}
         >
@@ -1067,7 +1098,7 @@ export const ChatTimeline = React.memo(function ChatTimeline({
         </div>
       )}
 
-      {/* 仅使用透明度与位移的合成层吸底按钮，避免触发重排或绘制闪烁。 */}
+      {/* 仅使用透明度与位移的合成层吸底按钮，避免触发重排或绘制闪烁；锁定底层滚动期间隐藏防干扰。 */}
       <div
         style={
           columnBoardReservePx > 0
@@ -1075,20 +1106,20 @@ export const ChatTimeline = React.memo(function ChatTimeline({
             : undefined
         }
         className={cn(
-          'pointer-events-none absolute inset-x-0 bottom-3 z-20 flex justify-center',
+          'pointer-events-none absolute inset-x-0 bottom-3 z-[var(--z-local-float)] flex justify-center',
           'transition-[opacity,transform] duration-150 ease-[cubic-bezier(0.2,0,0,1)]',
-          atBottom ? 'translate-y-2 opacity-0' : 'translate-y-0 opacity-100',
+          atBottom || scrollLocked ? 'translate-y-2 opacity-0' : 'translate-y-0 opacity-100',
         )}
       >
         <button
           type="button"
-          tabIndex={atBottom ? -1 : 0}
+          tabIndex={atBottom || scrollLocked ? -1 : 0}
           onClick={() => scrollToBottom('smooth')}
           aria-label="回到底部"
           data-slot="scroll-to-bottom-btn"
           className={cn(
             'inline-flex h-8 items-center gap-1.5 rounded-full border border-border bg-card px-3 text-[12.5px] font-medium text-foreground shadow-sm tx-fast hover:bg-accent',
-            atBottom ? 'pointer-events-none' : 'pointer-events-auto cursor-pointer',
+            atBottom || scrollLocked ? 'pointer-events-none' : 'pointer-events-auto cursor-pointer',
           )}
         >
           <ArrowDown className="size-3.5 text-muted-foreground" strokeWidth={1.75} />

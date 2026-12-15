@@ -206,8 +206,10 @@ export interface ComposerBarProps {
         readonly onRestoreComposerFocus?: () => void;
       })
     | null;
-  /** 紧贴输入卡片顶沿的实时脉搏条槽位（风格 A「静谧裱框」专用）。 */
+  /** 紧贴输入卡片顶沿的实时脉搏条槽位（常规流，风格 A「静谧裱框」专用）。 */
   workRimSlot?: React.ReactNode;
+  /** 贴合输入卡片顶沿向上浮起的悬浮弹出槽位（绝对定位 `bottom-full`，不挤压上方时间轴高度，如 Ask 交互提问浮层）。 */
+  floatingRimSlot?: React.ReactNode;
   /** 可选自定义 `#` 插件实体候选项。 */
   extraPluginMentionItems?: readonly PluginMentionItem[];
   /** 可选上下文窗口用量覆盖。 */
@@ -285,6 +287,7 @@ const DraftComposer = React.memo(function DraftComposer({
   pendingContinuationTarget = null,
   continuationDockProps = null,
   workRimSlot,
+  floatingRimSlot,
   extraPluginMentionItems,
   contextUsage,
   showContextStrip = true,
@@ -1693,9 +1696,19 @@ const DraftComposer = React.memo(function DraftComposer({
             </div>
           ) : null}
 
-          {/* 1. 独立浮起的纯净圆角输入卡片（内部严禁任何 <hr> 或横向 border-t / border-b 分割线） */}
-          <div
-            ref={floatingCardRef}
+          <div className="relative z-[1]">
+            {floatingRimSlot ? (
+              <div
+                data-slot="composer-floating-rim-slot"
+                className="pointer-events-auto absolute inset-x-0 bottom-full z-[2] w-full"
+              >
+                {floatingRimSlot}
+              </div>
+            ) : null}
+
+            {/* 1. 独立浮起的纯净圆角输入卡片（内部严禁任何 <hr> 或横向 border-t / border-b 分割线） */}
+            <div
+              ref={floatingCardRef}
             data-slot="composer-floating-card"
             data-disabled={isDisconnected ? 'true' : undefined}
             data-label-drop-ready={isLabelDragReady ? 'true' : undefined}
@@ -1895,6 +1908,7 @@ const DraftComposer = React.memo(function DraftComposer({
               submitDisabled={submitDisabled}
               onSubmit={() => handleSubmitWithDraftReset()}
             />
+          </div>
           </div>
         </div>
 

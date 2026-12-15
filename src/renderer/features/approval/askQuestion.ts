@@ -878,3 +878,58 @@ export function hasPendingAskQuestionDecision(
   }
   return false;
 }
+
+// ==============================
+// 问答草稿内存保持（支持浮层暂收后无损恢复）
+// ==============================
+
+/** 单个问答实例在浮层收起/重展期间暂存的草稿与当前步骤快照。 */
+export interface CachedAskQuestionDraftState {
+  readonly signature: string;
+  readonly drafts: Record<string, AskQuestionAnswerDraft>;
+  readonly activeStep: number;
+}
+
+const MAX_CACHED_ASK_DRAFT_ENTRIES = 32;
+const askQuestionDraftCache = new Map<string, CachedAskQuestionDraftState>();
+
+/**
+ * 读取指定提问键暂存的草稿与步骤快照（校验题目签名一致后返回）。
+ */
+export function readCachedAskQuestionState(
+  cacheKey: string | undefined,
+  signature: string,
+): CachedAskQuestionDraftState | null {
+  if (!cacheKey) return null;
+  const cached = askQuestionDraftCache.get(cacheKey);
+  if (!cached || cached.signature !== signature) return null;
+  return cached;
+}
+
+/**
+ * 写入指定提问键的草稿与步骤快照，供用户点击「暂收」回看上下文后再展开时无损恢复。
+ */
+export function writeCachedAskQuestionState(
+  cacheKey: string | undefined,
+  state: CachedAskQuestionDraftState,
+): void {
+  if (!cacheKey) return;
+  if (askQuestionDraftCache.has(cacheKey)) {
+    askQuestionDraftCache.delete(cacheKey);
+  }
+  askQuestionDraftCache.set(cacheKey, state);
+  if (askQuestionDraftCache.size > MAX_CACHED_ASK_DRAFT_ENTRIES) {
+    const oldest = askQuestionDraftCache.keys().next().value;
+    if (oldest !== undefined) {
+      askQuestionDraftCache.delete(oldest);
+    }
+  }
+}
+
+/**
+ * 清理指定提问键暂存的草稿快照（提交成功或取消后调用）。
+ */
+export function clearCachedAskQuestionState(cacheKey: string | undefined): void {
+  if (!cacheKey) return;
+  askQuestionDraftCache.delete(cacheKey);
+}

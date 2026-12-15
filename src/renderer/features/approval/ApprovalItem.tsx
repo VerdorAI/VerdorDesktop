@@ -74,6 +74,8 @@ export interface ApprovalItemProps {
   isPrimaryShortcutTarget: boolean;
   /** 可选收敛过渡态；当 `phase === 'converged'` 时就地渲染为 {@link ApprovalResolvedBanner}。 */
   converging?: ConvergingApprovalState;
+  /** 可选「暂时收起」回调（仅 Ask 交互问答项在 `variant="rim"` 下透传给问答卡片顶栏）。 */
+  onCollapseAsk?: () => void;
   /** 审批提交回调函数，提交失败时抛出的错误将回显于当前项告警区域。 */
   onDecide: (
     approval: PendingApproval__Output,
@@ -98,6 +100,7 @@ export function ApprovalItem({
   showConnector,
   isPrimaryShortcutTarget,
   converging,
+  onCollapseAsk,
   onDecide,
 }: ApprovalItemProps) {
   const [cmdExpanded, setCmdExpanded] = React.useState(false);
@@ -372,12 +375,17 @@ export function ApprovalItem({
       rawInputJson={approval.inputJson}
       mode="approval"
       variant={isRim ? 'rim' : 'card'}
+      draftCacheKey={`approval:${approval.approvalId}`}
       disabled={isCollapsing}
       busy={Boolean(submittingDecision)}
       errorMessage={errorMsg}
       onSubmit={handleSubmitQuestion}
       onCancel={handleCancelQuestion}
-      className="border-0 bg-transparent p-0 shadow-none"
+      onCollapse={isRim ? onCollapseAsk : undefined}
+      className={cn(
+        'border-0 bg-transparent shadow-none',
+        isRim ? 'min-h-0 flex-1' : 'p-0',
+      )}
     />
   ) : (
     <>
@@ -675,6 +683,8 @@ export function ApprovalItem({
   );
 
   if (isRim) {
+    const showRimHeaderRow =
+      !askQuestionMeta || isSubSessionApproval || isExternalSubagentApproval;
     return (
       <div
         data-slot="approval-rim-item"
@@ -691,10 +701,12 @@ export function ApprovalItem({
         data-expands-parent-scope={expandsParentScope ? 'true' : 'false'}
         className={cn(
           'w-full transition-[opacity,transform] duration-150 ease-[cubic-bezier(0.2,0,0,1)]',
+          askQuestionMeta && 'flex min-h-0 flex-1 flex-col',
           isCollapsing ? 'pointer-events-none scale-[0.985] opacity-0' : 'scale-100 opacity-100',
         )}
       >
-        <DockedRimRow className="py-1.5 text-[11.5px]">
+        {showRimHeaderRow ? (
+          <DockedRimRow className="shrink-0 py-1.5 text-[11.5px]">
           <div className="flex min-w-0 flex-wrap items-center gap-1.5">
             {mountApproval ? (
               mountApproval.action === 'switch_worktree' ? (
@@ -768,8 +780,15 @@ export function ApprovalItem({
             ) : null}
           </div>
         </DockedRimRow>
+        ) : null}
 
-        <div data-slot="approval-panel" className="px-3.5 pb-2.5 pt-1 text-[12px]">
+        <div
+          data-slot="approval-panel"
+          className={cn(
+            'text-[12px]',
+            askQuestionMeta ? 'flex min-h-0 flex-1 flex-col' : 'px-3.5 pb-2.5 pt-1',
+          )}
+        >
           {isSubSessionApproval && decisionContext ? (
             <div
               data-slot="approval-decision-context"

@@ -53,6 +53,8 @@ export interface ApprovalDockProps {
     decision: ApprovalDecisionKind,
     options?: { updatedInputJson?: string; reason?: string; selectedValue?: string },
   ) => Promise<unknown>;
+  /** 可选「暂时收起」回调（仅当待审批包含 Ask 交互问答且处于 `variant="rim"` 时透传给问答卡片顶栏）。 */
+  onCollapseAsk?: () => void;
   /** 附加到最外层容器的自定义样式类名。 */
   className?: string;
 }
@@ -79,6 +81,7 @@ export function ApprovalDock({
   variant = 'rim',
   enableShortcuts = true,
   onResolve,
+  onCollapseAsk,
   className,
 }: ApprovalDockProps) {
   const storeApprovals = useSessionStore((s) => s.view.pendingApprovals);
@@ -173,14 +176,30 @@ export function ApprovalDock({
     );
   }
 
+  const hasAskQuestion = activeApprovals.some((item) => isAskUserQuestionToolName(item.toolName));
+  const isSingleAskQuestion = activeApprovals.length === 1 && hasAskQuestion;
+
   return (
     <DockedRim
-      tone="amber"
+      tone={hasAskQuestion ? 'default' : 'amber'}
+      surface={hasAskQuestion ? 'glass' : 'default'}
       data-slot="approval-rim-dock"
       data-approval-count={activeApprovals.length}
-      className={className}
+      data-ask-floating={hasAskQuestion ? 'true' : undefined}
+      className={cn(
+        hasAskQuestion && 'flex max-h-[min(66dvh,calc(100dvh-176px))] flex-col overflow-hidden',
+        className,
+      )}
     >
-      <div className="max-h-[340px] divide-y divide-border/60 overflow-y-auto">
+      <div
+        className={cn(
+          isSingleAskQuestion
+            ? 'flex min-h-0 flex-1 flex-col'
+            : hasAskQuestion
+              ? 'verdor-floating-scrollbar min-h-0 flex-1 divide-y divide-border/60 overflow-y-auto overscroll-contain'
+              : 'max-h-[340px] divide-y divide-border/60 overflow-y-auto',
+        )}
+      >
         {activeApprovals.map((approval, idx) => (
           <ApprovalItem
             key={approval.approvalId}
@@ -188,6 +207,7 @@ export function ApprovalDock({
             variant="rim"
             showConnector={false}
             isPrimaryShortcutTarget={enableShortcuts && idx === 0}
+            onCollapseAsk={onCollapseAsk}
             onDecide={handleDecide}
           />
         ))}

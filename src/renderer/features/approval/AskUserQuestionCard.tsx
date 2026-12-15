@@ -2,6 +2,7 @@ import * as React from 'react';
 import { ErrorMessage } from '@/components/common/ErrorMessage';
 import {
   Check,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   CornerDownLeft,
@@ -15,10 +16,13 @@ import { cn } from '@/lib/utils';
 import {
   applyRecommendedSelections,
   buildAskUserQuestionSubmission,
+  clearCachedAskQuestionState,
   createInitialAskQuestionDrafts,
   hasAnyRecommendedOption,
+  readCachedAskQuestionState,
   resolveNextAskQuestionStep,
   resolveSingleQuestionAnswer,
+  writeCachedAskQuestionState,
   type AskQuestionAnswerDraft,
   type AskUserQuestionSubmission,
   type ParsedAskUserQuestion,
@@ -54,10 +58,14 @@ export interface AskUserQuestionCardProps {
   readonly errorMessage?: string | null;
   /** 初始展示的步骤下标（`0..N-1` 为题目页，`N` 为总览页；默认 `0`）。 */
   readonly initialStep?: number;
+  /** 可选草稿持久化键；传入时在浮层暂时收起/重新展开期间无损保留已选答案与当前步骤。 */
+  readonly draftCacheKey?: string;
   /** 提交回答时触发，返回构造完成的 {@link AskUserQuestionSubmission}。 */
   readonly onSubmit: (submission: AskUserQuestionSubmission) => Promise<void> | void;
   /** 可选取消/跳过问题回调（仅在存在跳过动作时展示按钮）。 */
   readonly onCancel?: () => Promise<void> | void;
+  /** 可选「暂时收起」回调；传入时在顶栏右侧展示收起按钮，方便用户回看被遮挡对话。 */
+  readonly onCollapse?: () => void;
   /** 附加到卡片根节点的样式类名。 */
   readonly className?: string;
 }
@@ -87,8 +95,10 @@ export function AskUserQuestionCard({
   busy = false,
   errorMessage = null,
   initialStep = 0,
+  draftCacheKey,
   onSubmit,
   onCancel,
+  onCollapse,
   className,
 }: AskUserQuestionCardProps) {
   const totalQuestions = parsed.questions.length;
@@ -99,25 +109,49 @@ export function AskUserQuestionCard({
     [reviewStep],
   );
 
-  const [drafts, setDrafts] = React.useState<Record<string, AskQuestionAnswerDraft>>(() =>
-    createInitialAskQuestionDrafts(parsed),
-  );
-  const [activeStep, setActiveStep] = React.useState<number>(() => clampStep(initialStep));
-  const [localError, setLocalError] = React.useState<string | null>(null);
-  const [internalBusy, setInternalBusy] = React.useState(false);
-  const cardRef = React.useRef<HTMLDivElement>(null);
-  const customInputRef = React.useRef<HTMLInputElement>(null);
-
-  // 当题目集合发生变化时重新初始化草稿映射与步骤，避免跨回合残留旧选择。
   const signature = React.useMemo(
     () => parsed.questions.map((q) => `${q.id}:${q.question}`).join('|'),
     [parsed.questions],
   );
+
+  const [drafts, setDrafts] = React.useState<Record<string, AskQuestionAnswerDraft>>(() => {
+    const cached = readCachedAskQuestionState(draftCacheKey, signature);
+    return cached ? cached.drafts : createInitialAskQuestionDrafts(parsed);
+  });
+  const [activeStep, setActiveStep] = React.useState<number>(() => {
+    const cached = readCachedAskQuestionState(draftCacheKey, signature);
+    return clampStep(cached ? cached.activeStep : initialStep);
+  });
+  const [localError, setLocalError] = React.useState<string | null>(null);
+  const [internalBusy, setInternalBusy] = React.useState(false);
+  const cardRef = React.useRef<HTMLDivElement>(null);
+  const bodyRef = React.useRef<HTMLDivElement>(null);
+  const customInputRef = React.useRef<HTMLInputElement>(null);
+  const lastSignatureRef = React.useRef<string>(`${draftCacheKey ?? ''}::${signature}`);
+
+  // 当题目集合或提问键发生变化时重新水合草稿与步骤，避免跨回合残留旧选择；同一提问键则无损恢复缓存。
   React.useEffect(() => {
-    setDrafts(createInitialAskQuestionDrafts(parsed));
-    setActiveStep(clampStep(initialStep));
+    const nextIdentity = `${draftCacheKey ?? ''}::${signature}`;
+    if (lastSignatureRef.current === nextIdentity) return;
+    lastSignatureRef.current = nextIdentity;
+    const cached = readCachedAskQuestionState(draftCacheKey, signature);
+    setDrafts(cached ? cached.drafts : createInitialAskQuestionDrafts(parsed));
+    setActiveStep(clampStep(cached ? cached.activeStep : initialStep));
     setLocalError(null);
-  }, [clampStep, initialStep, parsed, signature]);
+  }, [clampStep, draftCacheKey, initialStep, parsed, signature]);
+
+  // 将当前草稿与步骤同步写入轻量内存缓存，确保用户点击「收起」回看上下文后再展开时不丢进度。
+  React.useEffect(() => {
+    if (!draftCacheKey) return;
+    writeCachedAskQuestionState(draftCacheKey, { signature, drafts, activeStep });
+  }, [activeStep, draftCacheKey, drafts, signature]);
+
+  // 切换题目步骤时将主体滚动区复位到顶部，防止前一题滚动位置带偏下一题视口。
+  React.useEffect(() => {
+    if (bodyRef.current) {
+      bodyRef.current.scrollTop = 0;
+    }
+  }, [activeStep]);
 
   const isSubmitting = busy || internalBusy;
   const isLocked = disabled || isSubmitting;
@@ -270,12 +304,13 @@ export function AskUserQuestionCard({
     try {
       const submission = buildAskUserQuestionSubmission(parsed, drafts, rawInputJson);
       await onSubmit(submission);
+      clearCachedAskQuestionState(draftCacheKey);
     } catch (err) {
       setLocalError(err instanceof Error ? err.message : String(err));
     } finally {
       setInternalBusy(false);
     }
-  }, [allAnswered, drafts, isLocked, onSubmit, parsed, rawInputJson]);
+  }, [allAnswered, draftCacheKey, drafts, isLocked, onSubmit, parsed, rawInputJson]);
 
   // 全局安全键盘快捷键：不拦截外部输入框与弹窗，支持多选 Enter 下一题、总览 Enter 提交与数字键快选。
   React.useEffect(() => {
@@ -351,17 +386,19 @@ export function AskUserQuestionCard({
       data-active-step={String(activeStep)}
       data-review-step={isReviewStep ? 'true' : 'false'}
       className={cn(
+        'flex min-h-0 flex-col select-none outline-none',
         isRim
-          ? 'select-none px-3.5 py-2.5 outline-none'
-          : 'rounded-xl border border-border/85 bg-card p-3.5 shadow-xs select-none outline-none',
+          ? 'max-h-full px-3.5 py-2.5'
+          : 'rounded-xl border border-border/85 bg-card p-3.5 shadow-xs',
         className,
       )}
     >
-      {/* 顶栏：标题、当前步骤徽标与一键选推荐 */}
+      {/* 固定顶区：标题、当前步骤徽标、一键选推荐与可选暂收按钮 */}
       <div
+        data-slot="ask-question-header"
         className={cn(
-          'flex flex-wrap items-center justify-between gap-2',
-          isRim ? 'mb-2 pb-1.5 border-b border-border/50' : 'mb-2.5 border-b border-border/60 pb-2',
+          'flex shrink-0 flex-wrap items-center justify-between gap-2',
+          isRim ? 'mb-2 border-b border-border/50 pb-1.5' : 'mb-2.5 border-b border-border/60 pb-2',
         )}
       >
         <div className="flex min-w-0 items-center gap-1.5">
@@ -381,30 +418,45 @@ export function AskUserQuestionCard({
           </StatusMicroBadge>
         </div>
 
-        {hasRecommended ? (
-          <button
-            type="button"
-            disabled={isLocked}
-            onClick={handleFillRecommended}
-            data-slot="ask-question-apply-recommended"
-            className={cn(
-              'inline-flex items-center gap-1 rounded-md border border-primary/25 bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-primary tx-fast',
-              isLocked
-                ? 'cursor-not-allowed opacity-50'
-                : 'cursor-pointer hover:bg-primary/15',
-            )}
-          >
-            <Sparkles className="size-3" strokeWidth={1.75} aria-hidden="true" />
-            <span>一键选推荐</span>
-          </button>
-        ) : null}
+        <div className="flex shrink-0 items-center gap-1.5">
+          {hasRecommended ? (
+            <button
+              type="button"
+              disabled={isLocked}
+              onClick={handleFillRecommended}
+              data-slot="ask-question-apply-recommended"
+              className={cn(
+                'inline-flex items-center gap-1 rounded-md border border-primary/25 bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-primary tx-fast',
+                isLocked
+                  ? 'cursor-not-allowed opacity-50'
+                  : 'cursor-pointer hover:bg-primary/15',
+              )}
+            >
+              <Sparkles className="size-3" strokeWidth={1.75} aria-hidden="true" />
+              <span>一键选推荐</span>
+            </button>
+          ) : null}
+
+          {onCollapse ? (
+            <button
+              type="button"
+              onClick={onCollapse}
+              data-slot="ask-question-collapse"
+              aria-label="暂时收起问答面板以查看对话"
+              className="inline-flex cursor-pointer items-center gap-0.5 rounded-md border border-border/70 bg-background/55 px-2 py-0.5 text-[11px] font-medium text-muted-foreground tx-fast hover:bg-accent/70 hover:text-foreground"
+            >
+              <span>收起</span>
+              <ChevronDown className="size-3" strokeWidth={1.9} aria-hidden="true" />
+            </button>
+          ) : null}
+        </div>
       </div>
 
-      {/* 步骤导航条：逐题进度胶囊 + 末页总览 */}
+      {/* 固定步骤导航条：逐题进度胶囊 + 末页总览 */}
       <nav
         aria-label="问答步骤导航"
         data-slot="ask-question-stepper"
-        className={cn('flex flex-wrap items-center gap-1', isRim ? 'mb-2' : 'mb-2.5')}
+        className={cn('flex shrink-0 flex-wrap items-center gap-1', isRim ? 'mb-2' : 'mb-2.5')}
       >
         {parsed.questions.map((question, qIdx) => {
           const answered = Boolean(resolveSingleQuestionAnswer(question, drafts[question.id]));
@@ -460,8 +512,13 @@ export function AskUserQuestionCard({
         </button>
       </nav>
 
-      {/* 主体：单题聚焦视图 OR 末页总览确认视图 */}
-      {isReviewStep ? (
+      {/* 仅主体区按需滚动（整体未超 2/3 屏幕高度时不出现滚动条，超限时固定顶栏与底栏并阻断滚动穿透） */}
+      <div
+        ref={bodyRef}
+        data-slot="ask-question-body"
+        className="verdor-floating-scrollbar min-h-0 flex-1 overflow-y-auto overscroll-contain pr-0.5"
+      >
+        {isReviewStep ? (
         <section data-slot="ask-question-review" className="space-y-2">
           <p className="text-[12.5px] text-muted-foreground">
             {allAnswered
@@ -694,17 +751,19 @@ export function AskUserQuestionCard({
           </div>
         </section>
       ) : null}
+      </div>
 
       {displayedError ? (
-        <p className="mt-2.5 text-[12px] text-destructive" role="alert">
+        <p className="mt-2.5 shrink-0 text-[12px] text-destructive" role="alert">
           <ErrorMessage error={displayedError} action="提交回答失败" />
         </p>
       ) : null}
 
-      {/* 底栏：上一步 / 跳过 + 下一步或确认提交 */}
+      {/* 固定底栏：上一步 / 跳过 + 下一步或确认提交 */}
       <div
+        data-slot="ask-question-footer"
         className={cn(
-          'flex flex-wrap items-center justify-between gap-2 border-t border-border/55',
+          'flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-border/55',
           isRim ? 'mt-2.5 pt-2' : 'mt-3 pt-2.5',
         )}
       >

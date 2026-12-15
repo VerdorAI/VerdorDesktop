@@ -10,11 +10,13 @@ import { cn } from '@/lib/utils';
  * `[Renderer]` {@link DockedRim} 附着于悬浮卡片顶沿的同心圆角轨变体集合。
  *
  * @remarks
- * 统一承载“贴合悬浮卡片顶沿（`rounded-t-xl border border-b-0 backdrop-blur-sm`）”的计划轨、状态脉搏条、
- * 子代理审批托盘与上展抽屉，保留 `0007` 权威三栏稿定义的轻磨砂通透质感，
- * 支持 `default`（静谧灰）、`destructive`（停滞/异常）与 `amber`（警示）三种语义色调。
+ * 统一承载“贴合悬浮卡片顶沿（`rounded-t-xl border border-b-0`）”的计划轨、状态脉搏条、
+ * 子代理审批托盘与悬浮上展问答抽屉：
+ * - `tone` 支持 `default`（静谧灰）、`destructive`（停滞/异常）与 `amber`（警示）三种语义色调；
+ * - `surface` 支持 `default`（实底常驻轨，保持零多余合成模糊开销）与 `glass`（半透明磨砂玻璃悬浮层，
+ *   专用于向上覆在 `ChatTimeline` 之上的 Ask 提问浮层）。
  *
- * @defaultValue `tone = 'default'`
+ * @defaultValue `tone = 'default'`，`surface = 'default'`
  */
 const dockedRimVariants = cva(
   'mx-2.5 overflow-hidden rounded-t-xl border border-b-0 text-[12px] select-none transition-colors',
@@ -25,9 +27,14 @@ const dockedRimVariants = cva(
         destructive: 'border-destructive/35 bg-destructive/12 text-destructive',
         amber: 'border-amber/35 bg-amber/14 text-foreground',
       },
+      surface: {
+        default: '',
+        glass: 'ask-question-glass text-foreground',
+      },
     },
     defaultVariants: {
       tone: 'default',
+      surface: 'default',
     },
   },
 );
@@ -74,12 +81,13 @@ export interface DockedRimTriggerProps extends React.ButtonHTMLAttributes<HTMLBu
  * ```
  */
 const DockedRim = React.forwardRef<HTMLDivElement, DockedRimProps>(
-  ({ className, tone, ...props }, ref) => (
+  ({ className, tone, surface, ...props }, ref) => (
     <div
       ref={ref}
       data-slot="docked-rim"
+      data-rim-surface={surface ?? 'default'}
       {...props}
-      className={cn(dockedRimVariants({ tone }), className)}
+      className={cn(dockedRimVariants({ tone, surface }), className)}
     />
   ),
 );

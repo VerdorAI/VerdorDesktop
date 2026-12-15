@@ -362,6 +362,20 @@ html:not(.dark) .popover-glass {
   background-color: color-mix(in srgb, var(--popover) 99%, transparent);
 }
 
+/* Ask 交互提问顶部悬浮层磨砂玻璃材质（BUG 0119）：
+ * 仅用于真正向上浮起覆在 ChatTimeline 之上的半透明待决策弹层，在暗/浅双主题下兼顾磨砂通透层次与高文字对比度。 */
+.ask-question-glass {
+  background-color: color-mix(in srgb, var(--popover) 78%, transparent);
+  border-color: color-mix(in srgb, var(--popover-border, var(--border)) 90%, transparent);
+  box-shadow: var(--shadow-popover);
+  backdrop-filter: blur(18px) saturate(140%);
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
+}
+
+html:not(.dark) .ask-question-glass {
+  background-color: color-mix(in srgb, var(--popover) 82%, transparent);
+}
+
 /* 二级侧滑弹出卡片进出场微动效（严格仅 transform + opacity，支持 reduced / off） */
 .prokit-sub-popup {
   transform-origin: var(--transform-origin);
