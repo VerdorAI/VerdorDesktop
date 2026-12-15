@@ -259,7 +259,8 @@ describe('FileTypeColorIcon & FolderTypeColorIcon · 分层渲染与向后兼容
     expect(expandedPlainDirHtml).toContain('data-slot="folder-type-icon"');
     expect(expandedPlainDirHtml).toContain('data-icon-key="folder-open"');
     expect(expandedPlainDirHtml).toContain('data-folder-open="true"');
-    expect(expandedPlainDirHtml).toContain('lucide-chevron-down');
+    expect(expandedPlainDirHtml).toContain('lucide-chevron-right');
+    expect(expandedPlainDirHtml).toContain('rotate-90');
 
     const fileHtml = renderToStaticMarkup(
       <FileTreeEntryLeading isFolder={false} expanded={false} path="proto/verdor/core/v1/session.proto" />,

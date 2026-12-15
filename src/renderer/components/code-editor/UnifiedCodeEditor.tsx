@@ -26,6 +26,13 @@ import {
   rectangularSelection,
 } from '@codemirror/view';
 import { AtSign, Check, Copy, Link2, MessageSquarePlus } from 'lucide-react';
+import {
+  isFileOrFolderDragPayload,
+  lookupCachedMarkdownContentForDrop,
+  resolveEditorDropText,
+  useLabelDropZone,
+} from '@/components/label-drag';
+import { cn } from '@/lib/utils';
 import type { PendingReviewComment } from '@/stores/workspace.store';
 import { SourceReviewDraftDialog } from '@/features/right-side/files/SourceReviewDraftDialog';
 import './renderers/base.css';
@@ -55,6 +62,10 @@ import { resolveLanguageProfile } from './languages/registry';
 
 export interface UnifiedCodeEditorProps {
   readonly filePath: string;
+  /** 可选所属工作区物理根目录（用于拖入文件时计算相对/绝对路径）。 */
+  readonly workspaceRoot?: string;
+  /** 当前编辑文件是否为工作区外外部文件。 */
+  readonly isExternal?: boolean;
   readonly value: string;
   readonly readOnly: boolean;
   readonly wrapLines: boolean;
@@ -104,6 +115,8 @@ export function UnifiedCodeEditor(props: UnifiedCodeEditorProps) {
 
 function UnifiedCodeEditorInner({
   filePath,
+  workspaceRoot,
+  isExternal = false,
   value,
   readOnly,
   wrapLines,
@@ -162,6 +175,54 @@ function UnifiedCodeEditorInner({
   const [reviewDraftRange, setReviewDraftRange] = React.useState<SourceLineRange | null>(null);
   const [copiedAction, setCopiedAction] = React.useState<'code' | 'ref' | null>(null);
   const copyTimerRef = React.useRef<number | null>(null);
+  const dropZoneId = React.useId();
+
+  const { isHovered: isLabelDropHovered, hoverPoint: labelDropHoverPoint } = useLabelDropZone({
+    id: `editor-drop-zone-code-${dropZoneId}`,
+    kind: 'editor',
+    priority: 20,
+    elementRef: hostRef,
+    disabled: readOnly,
+    accepts: isFileOrFolderDragPayload,
+    onDrop: (payload, point) => {
+      if (callbacksRef.current.readOnly) return false;
+      const view = viewRef.current;
+      if (!view) return false;
+      const insertText = resolveEditorDropText({
+        payload,
+        targetFilePath: filePath,
+        targetWorkspaceRoot: workspaceRoot,
+        targetIsExternal: isExternal,
+        sourceMarkdownContent: lookupCachedMarkdownContentForDrop(payload),
+      });
+      if (!insertText) return false;
+      const pos =
+        view.posAtCoords({ x: point.x, y: point.y }) ?? view.state.selection.main.head;
+      view.dispatch({
+        changes: { from: pos, to: pos, insert: insertText },
+        selection: { anchor: pos + insertText.length },
+      });
+      view.focus();
+      return true;
+    },
+  });
+
+  const dropCaretStyle = React.useMemo<{ top: number; left: number; height: number } | null>(() => {
+    if (!isLabelDropHovered || !labelDropHoverPoint || !viewRef.current || !hostRef.current) {
+      return null;
+    }
+    const view = viewRef.current;
+    const pos = view.posAtCoords({ x: labelDropHoverPoint.x, y: labelDropHoverPoint.y });
+    if (pos === null) return null;
+    const coords = view.coordsAtPos(pos);
+    if (!coords) return null;
+    const hostRect = hostRef.current.getBoundingClientRect();
+    return {
+      top: Math.max(0, coords.top - hostRect.top),
+      left: Math.max(0, coords.left - hostRect.left),
+      height: Math.max(14, coords.bottom - coords.top),
+    };
+  }, [isLabelDropHovered, labelDropHoverPoint]);
 
   React.useEffect(
     () => () => {
@@ -474,7 +535,11 @@ function UnifiedCodeEditorInner({
       data-lang={profile.id}
       data-lang-family={profile.family}
       data-readonly={readOnly ? 'true' : 'false'}
-      className="verdor-code-editor"
+      data-drop-hovered={isLabelDropHovered ? 'true' : undefined}
+      className={cn(
+        'verdor-code-editor',
+        isLabelDropHovered && 'ring-1 ring-inset ring-primary/50',
+      )}
       onKeyDownCapture={(ev) => {
         if (ev.key === 'Escape' && (reviewDraftRange || selectionBubble)) {
           ev.stopPropagation();
@@ -483,6 +548,18 @@ function UnifiedCodeEditorInner({
       }}
     >
       <div ref={editorMountRef} className="min-h-0 flex-1 overflow-hidden" />
+      {dropCaretStyle ? (
+        <div
+          aria-hidden="true"
+          data-slot="code-editor-drop-caret"
+          style={{
+            top: `${dropCaretStyle.top}px`,
+            left: `${dropCaretStyle.left}px`,
+            height: `${dropCaretStyle.height}px`,
+          }}
+          className="pointer-events-none absolute z-[var(--z-local-float)] w-0.5 rounded-full bg-primary"
+        />
+      ) : null}
 
       {selectionBubble && !reviewDraftRange ? (
         <div

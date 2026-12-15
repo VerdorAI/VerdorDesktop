@@ -6,8 +6,28 @@
 
 export { LabelDragOverlay } from './LabelDragOverlay';
 export {
+  OVERLAY_SHEET_BOTTOM_ESCAPE_MARGIN_PX,
+  OVERLAY_SHEET_LEFT_ESCAPE_MARGIN_PX,
+  buildFileLabelDragDescriptor,
+  getDragFileBasename,
+  isDraggableImageFilePath,
+  isFileOrFolderDragPayload,
+  lookupCachedMarkdownContentForDrop,
+  prefetchMarkdownTitleForDrag,
+  shouldAutoCollapseOverlaySheetOnDrag,
+  type BuildFileLabelDragParams,
+  type FileLabelDragDescriptor,
+} from './fileDragAdapter';
+export {
+  computeRelativeOrAbsoluteDropPath,
+  extractMarkdownDocumentTitle,
+  isMarkdownDocumentPath,
+  resolveEditorDropText,
+} from './editorDrop';
+export {
   cancelActiveLabelDrag,
   getActiveLabelDragSnapshot,
+  hasActiveDropZoneOfKind,
   registerLabelDropZone,
   resetLabelDragManagerForTests,
   shouldSuppressLabelDragClick,
@@ -38,5 +58,6 @@ export type {
   DraggableLabelSource,
   LabelDragOutcome,
   LabelDragPhase,
+  LabelDropZoneKind,
   LabelDropZoneRegistration,
 } from './types';

@@ -11,12 +11,14 @@
 
 import * as React from 'react';
 import { useUiStore } from '@/stores/ui.store';
+import { prefetchMarkdownTitleForDrag } from './fileDragAdapter';
 import { hasExceededDragThreshold, isPointInsideRect } from './physics';
 import type {
   ActiveLabelDragSession,
   DragPoint,
   DraggableLabelChipPayload,
   DraggableLabelSource,
+  LabelDropZoneKind,
   LabelDropZoneRegistration,
 } from './types';
 import type { InlineLabelPresentation } from '@shared/types/index';
@@ -72,18 +74,49 @@ function clearSettleTimer(): void {
   }
 }
 
-function hitTestDropZone(point: DragPoint): LabelDropZoneRegistration | null {
+function hitTestDropZone(
+  point: DragPoint,
+  payload?: DraggableLabelChipPayload,
+): LabelDropZoneRegistration | null {
+  let bestZone: LabelDropZoneRegistration | null = null;
+  let bestPriority = Number.NEGATIVE_INFINITY;
+
   for (const zone of dropZones.values()) {
     if (zone.isDisabled?.()) continue;
+    if (payload && zone.accepts && !zone.accepts(payload)) continue;
+    const priority = zone.priority ?? 0;
+    if (priority < bestPriority) continue;
     const el = zone.getElement();
     if (!el || !el.isConnected) continue;
     const rect = el.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) continue;
     if (isPointInsideRect(point, rect, 8)) {
-      return zone;
+      bestZone = zone;
+      bestPriority = priority;
     }
   }
-  return null;
+  return bestZone;
+}
+
+/**
+ * 判断当前是否存在处于挂载且可用状态的指定类型投放区（例如 `'editor'`）。
+ */
+export function hasActiveDropZoneOfKind(
+  kind: LabelDropZoneKind,
+  payload?: DraggableLabelChipPayload,
+): boolean {
+  for (const zone of dropZones.values()) {
+    if ((zone.kind ?? 'custom') !== kind) continue;
+    if (zone.isDisabled?.()) continue;
+    if (payload && zone.accepts && !zone.accepts(payload)) continue;
+    const el = zone.getElement();
+    if (!el || !el.isConnected) continue;
+    const rect = el.getBoundingClientRect();
+    if (rect.width > 0 && rect.height > 0) {
+      return true;
+    }
+  }
+  return false;
 }
 
 function detachGlobalListeners(): void {
@@ -172,7 +205,7 @@ function handleGlobalPointerMove(event: PointerEvent): void {
     setBodyDraggingFlag(true);
     clearSettleTimer();
 
-    const hovered = hitTestDropZone(point);
+    const hovered = hitTestDropZone(point, activated.source.chipPayload);
     activeSession = {
       sessionId: ++sessionCounter,
       phase: 'dragging',
@@ -182,13 +215,14 @@ function handleGlobalPointerMove(event: PointerEvent): void {
       hoveredZoneId: hovered?.id ?? null,
     };
     activated.onActivate?.();
+    prefetchMarkdownTitleForDrag(activated.source.chipPayload);
     emitChange();
     event.preventDefault();
     return;
   }
 
   if (activeSession && activeSession.phase === 'dragging') {
-    const hovered = hitTestDropZone(point);
+    const hovered = hitTestDropZone(point, activeSession.source.chipPayload);
     activeSession = {
       ...activeSession,
       pointer: point,
@@ -214,7 +248,7 @@ function handleGlobalPointerUp(event: PointerEvent): void {
   const point: DragPoint = { x: event.clientX, y: event.clientY };
   suppressClickUntilMs = nowMs() + CLICK_SUPPRESS_WINDOW_MS;
 
-  const targetZone = hitTestDropZone(point);
+  const targetZone = hitTestDropZone(point, activeSession.source.chipPayload);
   if (targetZone) {
     const accepted = targetZone.onDrop(activeSession.source.chipPayload, point);
     if (accepted !== false) {
@@ -388,11 +422,16 @@ export function resetLabelDragManagerForTests(): void {
  * 订阅当前全局活跃的物理 Label 拖拽会话快照。
  */
 export function useActiveLabelDrag(): ActiveLabelDragSession | null {
-  return React.useSyncExternalStore(
-    subscribeLabelDrag,
-    getActiveLabelDragSnapshot,
-    () => null,
+  const [session, setSession] = React.useState<ActiveLabelDragSession | null>(() =>
+    getActiveLabelDragSnapshot(),
   );
+  React.useEffect(() => {
+    setSession(getActiveLabelDragSnapshot());
+    return subscribeLabelDrag(() => {
+      setSession(getActiveLabelDragSnapshot());
+    });
+  }, []);
+  return session;
 }
 
 /**
@@ -408,33 +447,51 @@ export function useIsLabelDragSource(sourceId: string | null | undefined): boole
  */
 export function useLabelDropZone(options: {
   readonly id: string;
+  readonly kind?: LabelDropZoneKind;
+  readonly priority?: number;
   readonly elementRef: React.RefObject<HTMLElement | null>;
   readonly disabled?: boolean;
+  readonly accepts?: (payload: DraggableLabelChipPayload) => boolean;
   readonly onDrop: (payload: DraggableLabelChipPayload, point: DragPoint) => boolean | void;
 }): {
-  /** 当前是否存在任意活跃的物理 Label 拖拽会话。 */
+  /** 当前是否存在任意活跃的物理 Label 拖拽会话（且满足本投放区准入条件）。 */
   readonly isDraggingAny: boolean;
   /** 当前拖拽中的 Label 是否正悬停在本投放区上方。 */
   readonly isHovered: boolean;
+  /** 当 `isHovered === true` 时的实时指针视口坐标，供编辑器渲染落点插入线。 */
+  readonly hoverPoint: DragPoint | null;
 } {
-  const { id, elementRef, disabled = false, onDrop } = options;
+  const { id, kind, priority, elementRef, disabled = false, accepts, onDrop } = options;
   const onDropRef = React.useRef(onDrop);
   onDropRef.current = onDrop;
   const disabledRef = React.useRef(disabled);
   disabledRef.current = disabled;
+  const acceptsRef = React.useRef(accepts);
+  acceptsRef.current = accepts;
 
   React.useEffect(() => {
     return registerLabelDropZone({
       id,
+      kind,
+      priority,
       getElement: () => elementRef.current,
       isDisabled: () => disabledRef.current,
+      accepts: (payload) => (acceptsRef.current ? acceptsRef.current(payload) : true),
       onDrop: (payload, point) => onDropRef.current(payload, point),
     });
-  }, [elementRef, id]);
+  }, [elementRef, id, kind, priority]);
 
   const session = useActiveLabelDrag();
-  const isDraggingAny = Boolean(session && session.phase === 'dragging' && !disabled);
+  const acceptsCurrent =
+    !session || !acceptsRef.current || acceptsRef.current(session.source.chipPayload);
+  const isDraggingAny = Boolean(
+    session && session.phase === 'dragging' && !disabled && acceptsCurrent,
+  );
   const isHovered = Boolean(isDraggingAny && session?.hoveredZoneId === id);
 
-  return { isDraggingAny, isHovered };
+  return {
+    isDraggingAny,
+    isHovered,
+    hoverPoint: isHovered && session ? session.pointer : null,
+  };
 }

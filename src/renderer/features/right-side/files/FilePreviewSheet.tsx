@@ -996,6 +996,8 @@ export function FilePreviewSheet({
                     <LazyUnifiedCodeEditor
                       key={docKey}
                       filePath={path}
+                      workspaceRoot={isExternal ? undefined : root}
+                      isExternal={isExternal}
                       value={activeText}
                       readOnly={!canWrite}
                       wrapLines={globalCodeWrap}

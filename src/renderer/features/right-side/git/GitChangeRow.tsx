@@ -37,7 +37,7 @@ export function GitChangeRow({
       data-slot="git-file-row"
       style={{ height: rowHeight, ...style }}
       className={cn(
-        "group relative flex items-center gap-1 px-2 text-xs select-none hover:bg-accent/60",
+        "group relative flex items-center gap-1 rounded-md px-2 text-xs select-none",
         active && "bg-accent",
         // 反例已修（spec/0008）：禁止用 inset box-shadow 画导引条（圆角行上会弯成弧），改独立 2px 直条元素
         conflict &&
@@ -50,7 +50,8 @@ export function GitChangeRow({
     >
       <button
         type="button"
-        className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
+        data-slot="git-file-select-btn"
+        className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 text-left"
         aria-pressed={active}
         onClick={onSelect}
       >

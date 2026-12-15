@@ -10,6 +10,11 @@ import {
   clampTransientDurationMs,
   resolveEffectiveMotionMode,
 } from '@/lib/motion';
+import {
+  hasActiveDropZoneOfKind,
+  shouldAutoCollapseOverlaySheetOnDrag,
+  useActiveLabelDrag,
+} from '@/components/label-drag';
 import { cn } from '@/lib/utils';
 import {
   FLOATING_EDGE_GAP,
@@ -315,6 +320,49 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
     onCollapse: handleCollapse,
     disabled: isMobileViewport || isInlineDetail,
   });
+
+  // 覆盖式 Sheet 态发起物理 Label 拖拽时自动收起 Sheet 露出主对话输入舱（同时保留向已展开编辑器直接拖入的能力）。
+  const activeLabelDrag = useActiveLabelDrag();
+  const autoCollapsedDragSessionRef = React.useRef<number | null>(null);
+
+  React.useEffect(() => {
+    if (!activeLabelDrag || activeLabelDrag.phase !== 'dragging') {
+      autoCollapsedDragSessionRef.current = null;
+      return;
+    }
+    if (isMobileViewport || !isOverlaySheet) return;
+    if (autoCollapsedDragSessionRef.current === activeLabelDrag.sessionId) return;
+
+    const cardRect = cardRef.current?.getBoundingClientRect() ?? null;
+    const hasEditorZone = hasActiveDropZoneOfKind(
+      'editor',
+      activeLabelDrag.source.chipPayload,
+    );
+    const isHoveredOnEditor = Boolean(
+      activeLabelDrag.hoveredZoneId &&
+        activeLabelDrag.hoveredZoneId.startsWith('editor-drop-zone-'),
+    );
+
+    if (
+      shouldAutoCollapseOverlaySheetOnDrag({
+        isOverlaySheet,
+        dragSession: activeLabelDrag,
+        hasActiveEditorDropZone: hasEditorZone,
+        isHoveredOnEditorZone: isHoveredOnEditor,
+        sheetRect: cardRect
+          ? {
+              left: cardRect.left,
+              top: cardRect.top,
+              width: cardRect.width,
+              height: cardRect.height,
+            }
+          : null,
+      })
+    ) {
+      autoCollapsedDragSessionRef.current = activeLabelDrag.sessionId;
+      collapsePaneSheet(paneIdx);
+    }
+  }, [activeLabelDrag, collapsePaneSheet, isMobileViewport, isOverlaySheet, paneIdx]);
 
   // 动效切出 full（切至 reduced / off 或窗口不可见）时，立刻停止全部命令式瞬态模糊并清理内联滤镜。
   React.useEffect(() => {

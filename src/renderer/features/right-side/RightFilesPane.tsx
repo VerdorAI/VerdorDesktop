@@ -11,7 +11,6 @@ import * as React from 'react';
 import {
   AlertTriangle,
   AtSign,
-  ChevronDown,
   ChevronRight,
   ChevronsDownUp,
   ChevronsRight,
@@ -23,7 +22,14 @@ import {
 import type { DirectoryEntry__Output, MentionCandidate__Output } from '@shared/types/index';
 import { SearchFilterInput } from '@/components/common/SearchFilterInput';
 import { FileTypeColorIcon } from '@/components/icons';
+import {
+  buildFileLabelDragDescriptor,
+  shouldSuppressLabelDragClick,
+  startPendingLabelDrag,
+  useActiveLabelDrag,
+} from '@/components/label-drag';
 import { FileTree, FileTreeEntryLeading } from '@/components/ui/file-tree';
+import { useHoverPlate } from '@/components/ui/useHoverPlate';
 import { getPlatformCapabilities, getVerdorClient } from '@/platform/runtime';
 import { useSessionStore } from '@/stores/session.store';
 import {
@@ -836,6 +842,13 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
   const isOverlaySheet = pane.sheetOpen && !inlineDetail;
   const showDetail = isOverlaySheet || inlineDetail;
   const hasWorkspace = activeRoots.length > 0;
+  const activeLabelDrag = useActiveLabelDrag();
+  const searchHoverPlate = useHoverPlate();
+  const draggingTreeEntryPath =
+    activeLabelDrag?.phase === 'dragging' &&
+    activeLabelDrag.source.id.startsWith(`file-tree:${paneIdx}:`)
+      ? activeLabelDrag.source.id.slice(`file-tree:${paneIdx}:`.length)
+      : null;
 
   return (
     <div
@@ -977,7 +990,17 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
               </p>
             )}
             {flat ? (
-              <div className="min-h-0 flex-1 overflow-auto">
+              <div
+                ref={searchHoverPlate.containerRef}
+                onMouseLeave={searchHoverPlate.hide}
+                className="relative min-h-0 flex-1 overflow-auto"
+              >
+                <div
+                  ref={searchHoverPlate.plateRef}
+                  data-slot="file-search-hover-plate"
+                  aria-hidden="true"
+                  className="pointer-events-none absolute top-0 left-0 rounded-md bg-accent/60 opacity-0 transition-[transform,height,width,opacity] duration-150 ease-out"
+                />
                 {searchError !== null && (
                   <FileLoadError
                     centered={foundEntries.length === 0}
@@ -1002,8 +1025,9 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
                       key={`${item.root}::${item.path}`}
                       data-slot="right-files-search-row"
                       data-entry-path={item.path}
+                      onMouseEnter={(event) => searchHoverPlate.moveTo(event.currentTarget)}
                       className={cn(
-                        'group flex items-center gap-1.5 px-2 text-xs hover:bg-accent/55',
+                        'group relative flex items-center gap-1.5 rounded-md px-2 text-xs',
                         isRowSelected && 'bg-accent',
                       )}
                       style={{ height: rowHeight }}
@@ -1012,8 +1036,28 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
                         type="button"
                         data-slot="right-files-search-open-btn"
                         className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 text-left"
-                        onClick={() => openFileInRoot(item.root, item.path)}
-                        onDoubleClick={() => openFileInRoot(item.root, item.path, 'auto', true)}
+                        onPointerDown={(event) => {
+                          const descriptor = buildFileLabelDragDescriptor({
+                            sourceId: `file-search:${paneIdx}:${item.root}:${item.path}`,
+                            filePath: item.path,
+                            workspaceRoot: item.root,
+                            mountAlias: isMultiMount ? item.mountLabel : undefined,
+                            isDir: false,
+                          });
+                          startPendingLabelDrag(event, descriptor);
+                        }}
+                        onClick={(event) => {
+                          if (shouldSuppressLabelDragClick()) {
+                            event.preventDefault();
+                            event.stopPropagation();
+                            return;
+                          }
+                          openFileInRoot(item.root, item.path);
+                        }}
+                        onDoubleClick={() => {
+                          if (shouldSuppressLabelDragClick()) return;
+                          openFileInRoot(item.root, item.path, 'auto', true);
+                        }}
                       >
                         <FileTypeColorIcon filePath={item.path} size={14} className="shrink-0" />
                         <span
@@ -1044,24 +1088,28 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
                           <LocateFixed className="size-3.5" />
                         </button>
                       )}
-                      <button
-                        type="button"
-                        className={cn(action, 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100')}
-                        title={`引用 ${displayPath}`}
-                        aria-label={`引用 ${displayPath}`}
-                        onPointerDown={(event) => {
-                          event.stopPropagation();
-                        }}
-                        onMouseDown={(event) => {
-                          event.stopPropagation();
-                        }}
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          quote(item.path, item.mountLabel);
-                        }}
-                      >
-                        <AtSign className="size-3" />
-                      </button>
+                      <div className="grid shrink-0 grid-cols-[0fr] opacity-0 pointer-events-none transition-[grid-template-columns,opacity] duration-200 ease-[var(--ease-panel)] group-hover:grid-cols-[1fr] group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:grid-cols-[1fr] group-focus-within:opacity-100 group-focus-within:pointer-events-auto">
+                        <div className="flex min-w-0 items-center overflow-hidden translate-x-1.5 transition-transform duration-200 ease-[var(--ease-panel)] group-hover:translate-x-0 group-focus-within:translate-x-0">
+                          <button
+                            type="button"
+                            className={action}
+                            title={`引用 ${displayPath}`}
+                            aria-label={`引用 ${displayPath}`}
+                            onPointerDown={(event) => {
+                              event.stopPropagation();
+                            }}
+                            onMouseDown={(event) => {
+                              event.stopPropagation();
+                            }}
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              quote(item.path, item.mountLabel);
+                            }}
+                          >
+                            <AtSign className="size-3" />
+                          </button>
+                        </div>
+                      </div>
                       <FileGitStatusBadge
                         status={rowGitStatus}
                         filePath={item.path}
@@ -1112,10 +1160,14 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
                     if (!decoded) return undefined;
                     if (decoded.relPath === '') {
                       const m = mountById.get(decoded.mountId);
-                      const Chevron = isExpanded ? ChevronDown : ChevronRight;
                       return (
                         <>
-                          <Chevron className="size-3 shrink-0" />
+                          <ChevronRight
+                            className={cn(
+                              'size-3 shrink-0 transition-transform duration-150 ease-out',
+                              isExpanded && 'rotate-90',
+                            )}
+                          />
                           {m?.isMissing ? (
                             <AlertTriangle className="size-3.5 shrink-0 text-amber" strokeWidth={1.75} />
                           ) : (
@@ -1148,6 +1200,19 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
                     if (target.relPath) {
                       openFileInRoot(target.targetRoot, target.relPath, 'auto', true, true);
                     }
+                  }}
+                  draggingEntryPath={draggingTreeEntryPath}
+                  onEntryPointerDown={(event, entry) => {
+                    const target = resolveEntryTarget(entry.path);
+                    if (!target.relPath) return;
+                    const descriptor = buildFileLabelDragDescriptor({
+                      sourceId: `file-tree:${paneIdx}:${entry.path}`,
+                      filePath: target.relPath,
+                      workspaceRoot: target.targetRoot,
+                      mountAlias: isMultiMount ? target.mountLabel : undefined,
+                      isDir: entry.isDir,
+                    });
+                    startPendingLabelDrag(event, descriptor);
                   }}
                   onOpenDiff={(entry) => {
                     const target = resolveEntryTarget(entry.path);

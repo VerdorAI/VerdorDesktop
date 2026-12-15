@@ -2,6 +2,12 @@ import * as React from 'react';
 import { Dialog } from '@base-ui/react/dialog';
 import { ArrowLeft, ChevronsRight, PanelRightClose, X } from 'lucide-react';
 import { FileTypeColorIcon } from '@/components/icons';
+import {
+  buildFileLabelDragDescriptor,
+  shouldSuppressLabelDragClick,
+  startPendingLabelDrag,
+  useActiveLabelDrag,
+} from '@/components/label-drag';
 import { cn } from '@/lib/utils';
 import { useBrowserStore } from '@/stores/browser.store';
 import {
@@ -253,6 +259,7 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
         (allowPluginDetail ||
           (effectiveActiveTab === 'git' && Boolean(pane.selectedItemPath)) ||
           (effectiveActiveTab === 'browser' && Boolean(browserActiveTab)))));
+  const activeLabelDrag = useActiveLabelDrag();
 
   return (
     <>
@@ -562,6 +569,10 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
                     previewOrdinalByRoot.set(fileTab.root, ord + 1);
                     return `${fileTab.root}::__preview__::${ord}`;
                   })();
+              const dragSourceId = `open-file-tab:${paneIdx}:${fileTab.root}:${fileTab.path}`;
+              const isDraggingFileTab =
+                activeLabelDrag?.phase === 'dragging' &&
+                activeLabelDrag.source.id === dragSourceId;
               return (
                 <div
                   key={tabKey}
@@ -569,6 +580,7 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
                   data-file-path={fileTab.path}
                   data-external={fileTab.isExternal ? 'true' : undefined}
                   data-pinned={fileTab.pinned ? 'true' : 'false'}
+                  data-label-dragging-source={isDraggingFileTab ? 'true' : undefined}
                   title={`${fileTab.path}${fileTab.isExternal ? '（外部只读）' : ''}${fileTab.pinned ? '（已固定）' : '（预览，双击固定）'}`}
                   onMouseDown={(e) => {
                     if (e.button === 1) {
@@ -583,13 +595,40 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
                     isActive
                       ? 'border-border bg-card text-foreground shadow-xs'
                       : 'border-transparent text-muted-foreground hover:bg-accent/55 hover:text-foreground',
+                    isDraggingFileTab && 'opacity-45',
                   )}
                 >
                   <button
                     type="button"
                     role="tab"
                     aria-selected={isActive}
-                    onClick={() => {
+                    onPointerDown={
+                      isMobileViewport
+                        ? undefined
+                        : (event) => {
+                            const isExternal =
+                              Boolean(fileTab.isExternal) ||
+                              fileTab.root === EXTERNAL_WORKSPACE_ROOT;
+                            const descriptor = buildFileLabelDragDescriptor({
+                              sourceId: dragSourceId,
+                              filePath: fileTab.path,
+                              workspaceRoot: isExternal ? undefined : fileTab.root,
+                              mountAlias:
+                                !isExternal && sessionMounts.length >= 2
+                                  ? matchedMount?.mountAlias
+                                  : undefined,
+                              isDir: false,
+                              isExternal,
+                            });
+                            startPendingLabelDrag(event, descriptor);
+                          }
+                    }
+                    onClick={(event) => {
+                      if (shouldSuppressLabelDragClick()) {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        return;
+                      }
                       void activateFileTabGuarded(paneIdx, fileTab.root, fileTab.path).then((ok) => {
                         // BUG 0049：切换已打开的工作区文件标签时，同步展开并滚动定位右侧目录树到该文件。
                         if (ok && !fileTab.isExternal && fileTab.root && fileTab.root !== EXTERNAL_WORKSPACE_ROOT) {
@@ -597,7 +636,10 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
                         }
                       });
                     }}
-                    onDoubleClick={() => pinFileTabInPane(paneIdx, fileTab.root, fileTab.path)}
+                    onDoubleClick={() => {
+                      if (shouldSuppressLabelDragClick()) return;
+                      pinFileTabInPane(paneIdx, fileTab.root, fileTab.path);
+                    }}
                     className="inline-flex min-w-0 items-center gap-1.5 cursor-pointer focus:outline-none"
                   >
                     <FileTypeColorIcon filePath={fileTab.path} size={13} className="shrink-0" />

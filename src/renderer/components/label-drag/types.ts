@@ -18,6 +18,21 @@ export interface DraggableLabelChipPayload {
   readonly targetKey: string;
   /** 可选显示名称（Markdown 别名或短文件名）。 */
   readonly displayName?: string;
+  /** 可选：条目所属工作区物理根目录（用于跨仓相对/绝对路径计算与多挂载识别）。 */
+  readonly workspaceRoot?: string;
+  /** 可选：规范路径（工作区内为相对路径，外部文件为绝对路径）。 */
+  readonly filePath?: string;
+  /** 可选：是否为目录条目。 */
+  readonly isDir?: boolean;
+  /** 可选：是否为仓库外外部路径。 */
+  readonly isExternal?: boolean;
+  /** 可选：多挂载仓库显示别名（用于芯片前缀与跨仓提示）。 */
+  readonly mountAlias?: string;
+  /** 可选：Git 变更多选批量拖拽载荷（供 Git 暂存/取消暂存投放区与输入舱复用）。 */
+  readonly gitBatch?: {
+    readonly root: string;
+    readonly paths: readonly string[];
+  };
   /** 可选插件扩展视觉元信息。 */
   readonly pluginMeta?: {
     readonly tone?: InlineLabelTone;
@@ -88,16 +103,25 @@ export interface ActiveLabelDragSession {
   readonly dropPoint?: DragPoint;
 }
 
+/** 投放区语义分类（用于覆盖式 Sheet 自动收起决策与重叠区消歧）。 */
+export type LabelDropZoneKind = 'composer' | 'editor' | 'git-stage' | 'custom';
+
 /**
- * 可承接物理 Label 投放的目标区域注册项（如对话输入框卡片）。
+ * 可承接物理 Label 投放的目标区域注册项（如对话输入框卡片、代码/Markdown 编辑器或 Git 暂存分组）。
  */
 export interface LabelDropZoneRegistration {
   /** 投放区唯一标识。 */
   readonly id: string;
+  /** 可选语义分类（默认 `'custom'`）。 */
+  readonly kind?: LabelDropZoneKind;
+  /** 可选命中优先级（数值越大越优先命中，默认 `0`；用于上层浮层/编辑器优先于底层输入舱）。 */
+  readonly priority?: number;
   /** 返回投放区承载 DOM 元素用于视口命中检测。 */
   readonly getElement: () => HTMLElement | null;
-  /** 可选实时禁用判断（如输入框处于离线/发送锁定态时返回 `true`）。 */
+  /** 可选实时禁用判断（如输入框处于离线/发送锁定态或编辑器只读时返回 `true`）。 */
   readonly isDisabled?: () => boolean;
+  /** 可选载荷准入过滤；返回 `false` 时当前投放区跳过命中，交由下层投放区承接。 */
+  readonly accepts?: (payload: DraggableLabelChipPayload) => boolean;
   /**
    * 拖拽标签在当前投放区内松手时触发的落点回调。
    * 返回 `false` 表示拒绝承接并触发回弹归位；其余情况视为成功承接并执行吸入动画。

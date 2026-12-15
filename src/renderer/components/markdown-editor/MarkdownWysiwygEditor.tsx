@@ -25,6 +25,12 @@ import {
   type MarkdownReadingScale,
   type MarkdownTypographyPreset,
 } from '@/components/markdown';
+import {
+  isFileOrFolderDragPayload,
+  lookupCachedMarkdownContentForDrop,
+  resolveEditorDropText,
+  useLabelDropZone,
+} from '@/components/label-drag';
 import { StatusMicroBadge } from '@/components/ui/status-badge';
 import { cn } from '@/lib/utils';
 import type { PendingReviewComment, RevealMarkdownBlockRequest } from '@/stores/workspace.store';
@@ -167,6 +173,7 @@ export function MarkdownWysiwygEditor({
 
   const stageRef = React.useRef<HTMLDivElement | null>(null);
   const textareaRef = React.useRef<HTMLTextAreaElement | null>(null);
+  const dropZoneId = React.useId();
   const valueRef = React.useRef<string>(value);
   const blockDocRef = React.useRef(blockDoc);
   const editingBlockRef = React.useRef<number | null>(editingBlockIndex);
@@ -379,6 +386,121 @@ export function MarkdownWysiwygEditor({
     }
   }, []);
 
+  const resolveBlockIndexAtClientY = React.useCallback((clientY: number): number | null => {
+    const stage = stageRef.current;
+    if (!stage) return null;
+    const nodes = stage.querySelectorAll<HTMLElement>('[data-slot="markdown-block-item"]');
+    if (nodes.length === 0) return null;
+    let bestIdx: number | null = null;
+    let bestDist = Number.POSITIVE_INFINITY;
+    for (const node of nodes) {
+      const idx = Number.parseInt(node.dataset.blockIndex ?? '', 10);
+      if (!Number.isFinite(idx)) continue;
+      const rect = node.getBoundingClientRect();
+      if (clientY >= rect.top && clientY <= rect.bottom) {
+        return idx;
+      }
+      const dist = clientY < rect.top ? rect.top - clientY : clientY - rect.bottom;
+      if (dist < bestDist) {
+        bestDist = dist;
+        bestIdx = idx;
+      }
+    }
+    return bestIdx;
+  }, []);
+
+  const { isHovered: isLabelDropHovered, hoverPoint: labelDropHoverPoint } = useLabelDropZone({
+    id: `editor-drop-zone-md-${dropZoneId}`,
+    kind: 'editor',
+    priority: 20,
+    elementRef: stageRef,
+    accepts: isFileOrFolderDragPayload,
+    onDrop: (payload, point) => {
+      const insertText = resolveEditorDropText({
+        payload,
+        targetFilePath: filePath,
+        targetWorkspaceRoot: workspaceRoot,
+        sourceMarkdownContent: lookupCachedMarkdownContentForDrop(payload),
+        asMarkdown: true,
+      });
+      if (!insertText) return false;
+
+      // 分支 A：正在块源码编辑态，直接在当前 textarea 光标位置插入并即时同步文档
+      const activeEditIdx = editingBlockRef.current;
+      if (activeEditIdx !== null) {
+        const textarea = textareaRef.current;
+        const curRaw = editingRawRef.current;
+        const selStart = textarea ? textarea.selectionStart : curRaw.length;
+        const selEnd = textarea ? textarea.selectionEnd : curRaw.length;
+        const nextRaw = `${curRaw.slice(0, selStart)}${insertText}${curRaw.slice(selEnd)}`;
+        editingRawRef.current = nextRaw;
+        setEditingRaw(nextRaw);
+
+        const currentDoc = blockDocRef.current;
+        const currentBlock = currentDoc.blocks[activeEditIdx - 1];
+        const itemIdx = editingListItemRef.current;
+        const nextBlockRaw =
+          currentBlock?.kind === 'list' && itemIdx !== null
+            ? replaceListItemInRaw(currentBlock.raw, itemIdx, nextRaw)
+            : nextRaw;
+        const nextMarkdown = replaceBlockRawInDoc(currentDoc, activeEditIdx, nextBlockRaw);
+        if (nextMarkdown !== valueRef.current) {
+          valueRef.current = nextMarkdown;
+          onChangeRef.current(nextMarkdown);
+        }
+        requestAnimationFrame(() => {
+          const el = textareaRef.current;
+          if (!el) return;
+          el.focus();
+          const caret = selStart + insertText.length;
+          el.setSelectionRange(caret, caret);
+        });
+        return true;
+      }
+
+      // 分支 B：富渲染态投放，依据落点命中块进行智能块内追加或独立块插入
+      const currentDoc = blockDocRef.current;
+      if (currentDoc.blocks.length === 0) {
+        const { markdown } = insertBlockAfterInDoc(currentDoc, 0, insertText);
+        valueRef.current = markdown;
+        onChangeRef.current(markdown);
+        return true;
+      }
+
+      const targetIdx =
+        resolveBlockIndexAtClientY(point.y) ??
+        currentDoc.blocks[currentDoc.blocks.length - 1]!.blockIndex;
+      const targetBlock = currentDoc.blocks[targetIdx - 1];
+      const isStandaloneBlockInsert =
+        insertText.startsWith('![') ||
+        insertText.includes('\n') ||
+        !targetBlock ||
+        (targetBlock.kind !== 'paragraph' && targetBlock.kind !== 'blockquote');
+
+      if (isStandaloneBlockInsert) {
+        const { markdown } = insertBlockAfterInDoc(currentDoc, targetIdx, insertText);
+        valueRef.current = markdown;
+        onChangeRef.current(markdown);
+        return true;
+      }
+
+      const separator = targetBlock.raw.endsWith(' ') || targetBlock.raw.endsWith('\n') ? '' : ' ';
+      const nextMarkdown = replaceBlockRawInDoc(
+        currentDoc,
+        targetIdx,
+        `${targetBlock.raw}${separator}${insertText}`,
+      );
+      valueRef.current = nextMarkdown;
+      onChangeRef.current(nextMarkdown);
+      return true;
+    },
+  });
+
+  const dropHoveredBlockIndex = React.useMemo(() => {
+    if (!isLabelDropHovered || !labelDropHoverPoint) return null;
+    return resolveBlockIndexAtClientY(labelDropHoverPoint.y);
+  }, [isLabelDropHovered, labelDropHoverPoint, resolveBlockIndexAtClientY]);
+
   const handleRequestGutterComment = React.useCallback(
     (blockIndex: number, shiftKey: boolean) => {
       const startIdx = shiftKey && anchorBlock !== null ? Math.min(anchorBlock, blockIndex) : blockIndex;
@@ -513,9 +635,13 @@ export function MarkdownWysiwygEditor({
       {/* 主编辑舞台：全宽 Gutenberg/Typora 块画布 + 锚定浮层（遵循 .verdor-markdown 原始渲染 CSS） */}
       <div
         ref={stageRef}
+        data-drop-hovered={isLabelDropHovered ? 'true' : undefined}
         onMouseUp={handleStageMouseUp}
         onMouseLeave={() => setHoveredBlock(null)}
-        className="relative"
+        className={cn(
+          'relative rounded-lg',
+          isLabelDropHovered && 'ring-1 ring-inset ring-primary/45',
+        )}
       >
         {/* 划选文本浮层评论触发胶囊（独立浮层，零挤压正文流） */}
         {selectionBadge ? (
@@ -859,6 +985,7 @@ export function MarkdownWysiwygEditor({
                   data-heading-level={liveVisual.headingLevel ? String(liveVisual.headingLevel) : undefined}
                   data-editing={isEditing ? 'true' : 'false'}
                   data-editing-list-item={isEditingSingleListItem ? 'true' : undefined}
+                  data-drop-target={dropHoveredBlockIndex === block.blockIndex ? 'true' : undefined}
                   onMouseEnter={() => setHoveredBlock(block.blockIndex)}
                   onClick={(event) => {
                     if (isEditing) return;
@@ -875,6 +1002,8 @@ export function MarkdownWysiwygEditor({
                   className={cn(
                     'verdor-md-block-shell group relative rounded-lg transition-colors duration-150 ease-out',
                     isHighlighted && 'verdor-md-block-highlight',
+                    dropHoveredBlockIndex === block.blockIndex &&
+                      'bg-primary/8 ring-1 ring-primary/45',
                     isEditingSingleListItem
                       ? 'bg-transparent'
                       : isEditing

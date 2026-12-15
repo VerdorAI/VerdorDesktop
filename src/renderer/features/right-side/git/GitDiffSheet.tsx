@@ -2,6 +2,11 @@ import * as React from 'react';
 import { ChevronDown, ChevronLeft, ChevronRight, ChevronsRight, MessageSquarePlus, MessageSquareQuote } from 'lucide-react';
 import type { DiffLineAnnotation, SelectedLineRange } from '@pierre/diffs';
 import { DiffViewer } from '@/components/common/DiffViewer';
+import {
+  buildFileLabelDragDescriptor,
+  shouldSuppressLabelDragClick,
+  startPendingLabelDrag,
+} from '@/components/label-drag';
 import { StatusMicroBadge } from '@/components/ui/status-badge';
 import { DiffFlipCounter } from '@/features/chat-timeline/DiffFlipCounter';
 import {
@@ -436,7 +441,28 @@ function GitDiffSection({ id, root, file, mode, collapsed, mountedInWindow, isAn
       ref={(node) => { section.current = node; attach(node); }}
       onPointerUpCapture={(event) => { pointer.current = { x: event.clientX, y: event.clientY }; }}>
       <header className="sticky top-0 z-10 flex min-h-8 items-center gap-1.5 border-b border-border bg-background px-2 text-xs">
-        <button type="button" onClick={toggle} className="flex min-w-0 flex-1 items-center gap-1.5 text-left" aria-expanded={!collapsed}>
+        <button
+          type="button"
+          onPointerDown={(event) => {
+            const descriptor = buildFileLabelDragDescriptor({
+              sourceId: `git-diff-header:${root}:${id}`,
+              filePath: file.path,
+              workspaceRoot: root,
+              isDiff: true,
+            });
+            startPendingLabelDrag(event, descriptor);
+          }}
+          onClick={(event) => {
+            if (shouldSuppressLabelDragClick()) {
+              event.preventDefault();
+              event.stopPropagation();
+              return;
+            }
+            toggle();
+          }}
+          className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 text-left"
+          aria-expanded={!collapsed}
+        >
           {collapsed ? <ChevronRight className="size-3.5 shrink-0" /> : <ChevronDown className="size-3.5 shrink-0" />}
           <span className="shrink-0 font-mono text-[length:var(--code-font-size)] font-medium">{getFileBasename(file.path)}</span>
           <span className="truncate font-mono text-[length:var(--code-font-size)] text-muted-foreground" title={file.path}>{file.path.slice(0, file.path.lastIndexOf('/') + 1)}</span>

@@ -1541,12 +1541,29 @@ const DraftComposer = React.memo(function DraftComposer({
   const isDisconnected = connectionStatus !== 'connected' && !onSubmitDraft;
   const { isDraggingAny: isLabelDragReady, isHovered: isLabelDropHovered } = useLabelDropZone({
     id: `composer-drop-zone-${dropZoneId}`,
+    kind: 'composer',
+    priority: 0,
     elementRef: floatingCardRef,
     disabled: isDisconnected || isContinuationSending,
     onDrop: (payload, point) => {
       if (!editorRef.current) return false;
       if (payload.pluginMeta) {
         chipLabelCacheRef.current.set(payload.targetKey, payload.pluginMeta);
+      }
+      if (payload.gitBatch && payload.gitBatch.paths.length > 1) {
+        for (const itemPath of payload.gitBatch.paths) {
+          const qualified = payload.mountAlias ? `${payload.mountAlias}/${itemPath}` : itemPath;
+          const baseName = itemPath.split('/').at(-1) ?? itemPath;
+          editorRef.current.insertChipAtPoint(
+            {
+              targetKey: `diff:${qualified}`,
+              displayName: baseName,
+            },
+            point.x,
+            point.y,
+          );
+        }
+        return true;
       }
       editorRef.current.insertChipAtPoint(payload, point.x, point.y);
       return true;
