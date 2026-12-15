@@ -12,6 +12,7 @@ import type { ContinuationMarker as _verdor_core_v1_ContinuationMarker, Continua
 import type { ContinuationOperation as _verdor_core_v1_ContinuationOperation, ContinuationOperation__Output as _verdor_core_v1_ContinuationOperation__Output } from '../../../verdor/core/v1/ContinuationOperation';
 import type { ApprovalExecution as _verdor_core_v1_ApprovalExecution, ApprovalExecution__Output as _verdor_core_v1_ApprovalExecution__Output } from '../../../verdor/core/v1/ApprovalExecution';
 import type { SessionRuntimeState as _verdor_core_v1_SessionRuntimeState, SessionRuntimeState__Output as _verdor_core_v1_SessionRuntimeState__Output } from '../../../verdor/core/v1/SessionRuntimeState';
+import type { ComposerDraft as _verdor_core_v1_ComposerDraft, ComposerDraft__Output as _verdor_core_v1_ComposerDraft__Output } from '../../../verdor/core/v1/ComposerDraft';
 import type { Long } from '@grpc/proto-loader';
 
 export interface GetSessionSnapshotResponse {
@@ -30,6 +31,7 @@ export interface GetSessionSnapshotResponse {
   'activeContinuation'?: (_verdor_core_v1_ContinuationOperation | null);
   'approvalExecutions'?: (_verdor_core_v1_ApprovalExecution)[];
   'runtimeState'?: (_verdor_core_v1_SessionRuntimeState | null);
+  'composerDraft'?: (_verdor_core_v1_ComposerDraft | null);
 }
 
 export interface GetSessionSnapshotResponse__Output {
@@ -48,4 +50,5 @@ export interface GetSessionSnapshotResponse__Output {
   'activeContinuation': (_verdor_core_v1_ContinuationOperation__Output | null);
   'approvalExecutions': (_verdor_core_v1_ApprovalExecution__Output)[];
   'runtimeState': (_verdor_core_v1_SessionRuntimeState__Output | null);
+  'composerDraft': (_verdor_core_v1_ComposerDraft__Output | null);
 }

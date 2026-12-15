@@ -31,6 +31,12 @@ import {
   type SessionViewState,
 } from '@/entities/timeline/index';
 import { getVerdorClient } from '@/platform/runtime';
+import {
+  flushPendingDraftPersistence,
+  hydrateDraftFromServer,
+  sessionDraftKey,
+} from '@/features/composer/composerDraft';
+import { useConnectionStore } from './connection.store';
 import { beginRecapSelection, refreshVisibleRecap } from './session-recap';
 import { useUiStore } from './ui.store';
 import { useUsageStore } from './usage.store';
@@ -1054,6 +1060,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
       // 用户一直打开着上一对话，切换离开前将其可见最高位点标记为已读，
       // 防止离开后在侧边栏被误判为「已完成待查看」。
       markSessionReadIfNeeded(prevId, resolveSessionKnownLatestSeq(prevId, get()));
+      void flushPendingDraftPersistence();
       void client.unwatchSession(prevId).catch(() => {});
     }
 
@@ -1110,6 +1117,10 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
         return hydrated;
       }
       acceptRecap(snapshot.recap);
+      const connState = useConnectionStore.getState();
+      const draftNodeKey =
+        connState.activeNodeId || connState.connection.endpointAddress || 'default';
+      hydrateDraftFromServer(sessionDraftKey(draftNodeKey, sessionId), snapshot.composerDraft);
 
       set((prev) => {
         const parentId = hydrated.session?.parentSessionId?.trim() ?? '';

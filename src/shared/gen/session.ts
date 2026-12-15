@@ -49,6 +49,7 @@ export interface ProtoGrpcType {
         CommitContinuationRequest: MessageTypeDefinition
         CommitContinuationResponse: MessageTypeDefinition
         CompactionUpdatedEvent: MessageTypeDefinition
+        ComposerDraft: MessageTypeDefinition
         ConfigOptionsUpdatedEvent: MessageTypeDefinition
         ContentBlock: MessageTypeDefinition
         ContextWindowMetrics: MessageTypeDefinition
@@ -72,6 +73,8 @@ export interface ProtoGrpcType {
         CreateSessionRequest: MessageTypeDefinition
         CreateSessionResponse: MessageTypeDefinition
         CreateSessionStreamFrame: MessageTypeDefinition
+        DeleteComposerDraftRequest: MessageTypeDefinition
+        DeleteComposerDraftResponse: MessageTypeDefinition
         DeleteProjectRequest: MessageTypeDefinition
         DeleteProjectResponse: MessageTypeDefinition
         DeleteSessionRequest: MessageTypeDefinition
@@ -93,6 +96,8 @@ export interface ProtoGrpcType {
         ForkSessionRequest: MessageTypeDefinition
         ForkSessionResponse: MessageTypeDefinition
         GenerateContinuationSummaryRequest: MessageTypeDefinition
+        GetComposerDraftRequest: MessageTypeDefinition
+        GetComposerDraftResponse: MessageTypeDefinition
         GetContinuationRequest: MessageTypeDefinition
         GetContinuationResponse: MessageTypeDefinition
         GetProjectRequest: MessageTypeDefinition
@@ -232,6 +237,8 @@ export interface ProtoGrpcType {
         UpdateRegisteredRepoResponse: MessageTypeDefinition
         UpdateSessionMetadataRequest: MessageTypeDefinition
         UpdateSessionMetadataResponse: MessageTypeDefinition
+        UpsertComposerDraftRequest: MessageTypeDefinition
+        UpsertComposerDraftResponse: MessageTypeDefinition
         UpsertTagDefinitionRequest: MessageTypeDefinition
         UpsertTagDefinitionResponse: MessageTypeDefinition
         UsageMetrics: MessageTypeDefinition

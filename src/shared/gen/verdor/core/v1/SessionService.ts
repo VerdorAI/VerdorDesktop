@@ -14,6 +14,8 @@ import type { ContinuationSummaryFrame as _verdor_core_v1_ContinuationSummaryFra
 import type { CreateSessionRequest as _verdor_core_v1_CreateSessionRequest, CreateSessionRequest__Output as _verdor_core_v1_CreateSessionRequest__Output } from '../../../verdor/core/v1/CreateSessionRequest';
 import type { CreateSessionResponse as _verdor_core_v1_CreateSessionResponse, CreateSessionResponse__Output as _verdor_core_v1_CreateSessionResponse__Output } from '../../../verdor/core/v1/CreateSessionResponse';
 import type { CreateSessionStreamFrame as _verdor_core_v1_CreateSessionStreamFrame, CreateSessionStreamFrame__Output as _verdor_core_v1_CreateSessionStreamFrame__Output } from '../../../verdor/core/v1/CreateSessionStreamFrame';
+import type { DeleteComposerDraftRequest as _verdor_core_v1_DeleteComposerDraftRequest, DeleteComposerDraftRequest__Output as _verdor_core_v1_DeleteComposerDraftRequest__Output } from '../../../verdor/core/v1/DeleteComposerDraftRequest';
+import type { DeleteComposerDraftResponse as _verdor_core_v1_DeleteComposerDraftResponse, DeleteComposerDraftResponse__Output as _verdor_core_v1_DeleteComposerDraftResponse__Output } from '../../../verdor/core/v1/DeleteComposerDraftResponse';
 import type { DeleteSessionRequest as _verdor_core_v1_DeleteSessionRequest, DeleteSessionRequest__Output as _verdor_core_v1_DeleteSessionRequest__Output } from '../../../verdor/core/v1/DeleteSessionRequest';
 import type { DeleteSessionResponse as _verdor_core_v1_DeleteSessionResponse, DeleteSessionResponse__Output as _verdor_core_v1_DeleteSessionResponse__Output } from '../../../verdor/core/v1/DeleteSessionResponse';
 import type { DeleteTagDefinitionRequest as _verdor_core_v1_DeleteTagDefinitionRequest, DeleteTagDefinitionRequest__Output as _verdor_core_v1_DeleteTagDefinitionRequest__Output } from '../../../verdor/core/v1/DeleteTagDefinitionRequest';
@@ -21,6 +23,8 @@ import type { DeleteTagDefinitionResponse as _verdor_core_v1_DeleteTagDefinition
 import type { ForkSessionRequest as _verdor_core_v1_ForkSessionRequest, ForkSessionRequest__Output as _verdor_core_v1_ForkSessionRequest__Output } from '../../../verdor/core/v1/ForkSessionRequest';
 import type { ForkSessionResponse as _verdor_core_v1_ForkSessionResponse, ForkSessionResponse__Output as _verdor_core_v1_ForkSessionResponse__Output } from '../../../verdor/core/v1/ForkSessionResponse';
 import type { GenerateContinuationSummaryRequest as _verdor_core_v1_GenerateContinuationSummaryRequest, GenerateContinuationSummaryRequest__Output as _verdor_core_v1_GenerateContinuationSummaryRequest__Output } from '../../../verdor/core/v1/GenerateContinuationSummaryRequest';
+import type { GetComposerDraftRequest as _verdor_core_v1_GetComposerDraftRequest, GetComposerDraftRequest__Output as _verdor_core_v1_GetComposerDraftRequest__Output } from '../../../verdor/core/v1/GetComposerDraftRequest';
+import type { GetComposerDraftResponse as _verdor_core_v1_GetComposerDraftResponse, GetComposerDraftResponse__Output as _verdor_core_v1_GetComposerDraftResponse__Output } from '../../../verdor/core/v1/GetComposerDraftResponse';
 import type { GetContinuationRequest as _verdor_core_v1_GetContinuationRequest, GetContinuationRequest__Output as _verdor_core_v1_GetContinuationRequest__Output } from '../../../verdor/core/v1/GetContinuationRequest';
 import type { GetContinuationResponse as _verdor_core_v1_GetContinuationResponse, GetContinuationResponse__Output as _verdor_core_v1_GetContinuationResponse__Output } from '../../../verdor/core/v1/GetContinuationResponse';
 import type { GetSessionArchiveSnapshotRequest as _verdor_core_v1_GetSessionArchiveSnapshotRequest, GetSessionArchiveSnapshotRequest__Output as _verdor_core_v1_GetSessionArchiveSnapshotRequest__Output } from '../../../verdor/core/v1/GetSessionArchiveSnapshotRequest';
@@ -58,6 +62,8 @@ import type { UnarchiveSessionRequest as _verdor_core_v1_UnarchiveSessionRequest
 import type { UnarchiveSessionResponse as _verdor_core_v1_UnarchiveSessionResponse, UnarchiveSessionResponse__Output as _verdor_core_v1_UnarchiveSessionResponse__Output } from '../../../verdor/core/v1/UnarchiveSessionResponse';
 import type { UpdateSessionMetadataRequest as _verdor_core_v1_UpdateSessionMetadataRequest, UpdateSessionMetadataRequest__Output as _verdor_core_v1_UpdateSessionMetadataRequest__Output } from '../../../verdor/core/v1/UpdateSessionMetadataRequest';
 import type { UpdateSessionMetadataResponse as _verdor_core_v1_UpdateSessionMetadataResponse, UpdateSessionMetadataResponse__Output as _verdor_core_v1_UpdateSessionMetadataResponse__Output } from '../../../verdor/core/v1/UpdateSessionMetadataResponse';
+import type { UpsertComposerDraftRequest as _verdor_core_v1_UpsertComposerDraftRequest, UpsertComposerDraftRequest__Output as _verdor_core_v1_UpsertComposerDraftRequest__Output } from '../../../verdor/core/v1/UpsertComposerDraftRequest';
+import type { UpsertComposerDraftResponse as _verdor_core_v1_UpsertComposerDraftResponse, UpsertComposerDraftResponse__Output as _verdor_core_v1_UpsertComposerDraftResponse__Output } from '../../../verdor/core/v1/UpsertComposerDraftResponse';
 import type { UpsertTagDefinitionRequest as _verdor_core_v1_UpsertTagDefinitionRequest, UpsertTagDefinitionRequest__Output as _verdor_core_v1_UpsertTagDefinitionRequest__Output } from '../../../verdor/core/v1/UpsertTagDefinitionRequest';
 import type { UpsertTagDefinitionResponse as _verdor_core_v1_UpsertTagDefinitionResponse, UpsertTagDefinitionResponse__Output as _verdor_core_v1_UpsertTagDefinitionResponse__Output } from '../../../verdor/core/v1/UpsertTagDefinitionResponse';
 import type { WatchSessionRequest as _verdor_core_v1_WatchSessionRequest, WatchSessionRequest__Output as _verdor_core_v1_WatchSessionRequest__Output } from '../../../verdor/core/v1/WatchSessionRequest';
@@ -113,6 +119,15 @@ export interface SessionServiceClient extends grpc.Client {
   createSessionStream(argument: _verdor_core_v1_CreateSessionRequest, metadata: grpc.Metadata, options?: grpc.CallOptions): grpc.ClientReadableStream<_verdor_core_v1_CreateSessionStreamFrame__Output>;
   createSessionStream(argument: _verdor_core_v1_CreateSessionRequest, options?: grpc.CallOptions): grpc.ClientReadableStream<_verdor_core_v1_CreateSessionStreamFrame__Output>;
   
+  DeleteComposerDraft(argument: _verdor_core_v1_DeleteComposerDraftRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_DeleteComposerDraftResponse__Output>): grpc.ClientUnaryCall;
+  DeleteComposerDraft(argument: _verdor_core_v1_DeleteComposerDraftRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_DeleteComposerDraftResponse__Output>): grpc.ClientUnaryCall;
+  DeleteComposerDraft(argument: _verdor_core_v1_DeleteComposerDraftRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_DeleteComposerDraftResponse__Output>): grpc.ClientUnaryCall;
+  DeleteComposerDraft(argument: _verdor_core_v1_DeleteComposerDraftRequest, callback: grpc.requestCallback<_verdor_core_v1_DeleteComposerDraftResponse__Output>): grpc.ClientUnaryCall;
+  deleteComposerDraft(argument: _verdor_core_v1_DeleteComposerDraftRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_DeleteComposerDraftResponse__Output>): grpc.ClientUnaryCall;
+  deleteComposerDraft(argument: _verdor_core_v1_DeleteComposerDraftRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_DeleteComposerDraftResponse__Output>): grpc.ClientUnaryCall;
+  deleteComposerDraft(argument: _verdor_core_v1_DeleteComposerDraftRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_DeleteComposerDraftResponse__Output>): grpc.ClientUnaryCall;
+  deleteComposerDraft(argument: _verdor_core_v1_DeleteComposerDraftRequest, callback: grpc.requestCallback<_verdor_core_v1_DeleteComposerDraftResponse__Output>): grpc.ClientUnaryCall;
+  
   DeleteSession(argument: _verdor_core_v1_DeleteSessionRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_DeleteSessionResponse__Output>): grpc.ClientUnaryCall;
   DeleteSession(argument: _verdor_core_v1_DeleteSessionRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_DeleteSessionResponse__Output>): grpc.ClientUnaryCall;
   DeleteSession(argument: _verdor_core_v1_DeleteSessionRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_DeleteSessionResponse__Output>): grpc.ClientUnaryCall;
@@ -144,6 +159,15 @@ export interface SessionServiceClient extends grpc.Client {
   GenerateContinuationSummary(argument: _verdor_core_v1_GenerateContinuationSummaryRequest, options?: grpc.CallOptions): grpc.ClientReadableStream<_verdor_core_v1_ContinuationSummaryFrame__Output>;
   generateContinuationSummary(argument: _verdor_core_v1_GenerateContinuationSummaryRequest, metadata: grpc.Metadata, options?: grpc.CallOptions): grpc.ClientReadableStream<_verdor_core_v1_ContinuationSummaryFrame__Output>;
   generateContinuationSummary(argument: _verdor_core_v1_GenerateContinuationSummaryRequest, options?: grpc.CallOptions): grpc.ClientReadableStream<_verdor_core_v1_ContinuationSummaryFrame__Output>;
+  
+  GetComposerDraft(argument: _verdor_core_v1_GetComposerDraftRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_GetComposerDraftResponse__Output>): grpc.ClientUnaryCall;
+  GetComposerDraft(argument: _verdor_core_v1_GetComposerDraftRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_GetComposerDraftResponse__Output>): grpc.ClientUnaryCall;
+  GetComposerDraft(argument: _verdor_core_v1_GetComposerDraftRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_GetComposerDraftResponse__Output>): grpc.ClientUnaryCall;
+  GetComposerDraft(argument: _verdor_core_v1_GetComposerDraftRequest, callback: grpc.requestCallback<_verdor_core_v1_GetComposerDraftResponse__Output>): grpc.ClientUnaryCall;
+  getComposerDraft(argument: _verdor_core_v1_GetComposerDraftRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_GetComposerDraftResponse__Output>): grpc.ClientUnaryCall;
+  getComposerDraft(argument: _verdor_core_v1_GetComposerDraftRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_GetComposerDraftResponse__Output>): grpc.ClientUnaryCall;
+  getComposerDraft(argument: _verdor_core_v1_GetComposerDraftRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_GetComposerDraftResponse__Output>): grpc.ClientUnaryCall;
+  getComposerDraft(argument: _verdor_core_v1_GetComposerDraftRequest, callback: grpc.requestCallback<_verdor_core_v1_GetComposerDraftResponse__Output>): grpc.ClientUnaryCall;
   
   GetContinuation(argument: _verdor_core_v1_GetContinuationRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_GetContinuationResponse__Output>): grpc.ClientUnaryCall;
   GetContinuation(argument: _verdor_core_v1_GetContinuationRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_GetContinuationResponse__Output>): grpc.ClientUnaryCall;
@@ -307,6 +331,15 @@ export interface SessionServiceClient extends grpc.Client {
   updateSessionMetadata(argument: _verdor_core_v1_UpdateSessionMetadataRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_UpdateSessionMetadataResponse__Output>): grpc.ClientUnaryCall;
   updateSessionMetadata(argument: _verdor_core_v1_UpdateSessionMetadataRequest, callback: grpc.requestCallback<_verdor_core_v1_UpdateSessionMetadataResponse__Output>): grpc.ClientUnaryCall;
   
+  UpsertComposerDraft(argument: _verdor_core_v1_UpsertComposerDraftRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_UpsertComposerDraftResponse__Output>): grpc.ClientUnaryCall;
+  UpsertComposerDraft(argument: _verdor_core_v1_UpsertComposerDraftRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_UpsertComposerDraftResponse__Output>): grpc.ClientUnaryCall;
+  UpsertComposerDraft(argument: _verdor_core_v1_UpsertComposerDraftRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_UpsertComposerDraftResponse__Output>): grpc.ClientUnaryCall;
+  UpsertComposerDraft(argument: _verdor_core_v1_UpsertComposerDraftRequest, callback: grpc.requestCallback<_verdor_core_v1_UpsertComposerDraftResponse__Output>): grpc.ClientUnaryCall;
+  upsertComposerDraft(argument: _verdor_core_v1_UpsertComposerDraftRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_UpsertComposerDraftResponse__Output>): grpc.ClientUnaryCall;
+  upsertComposerDraft(argument: _verdor_core_v1_UpsertComposerDraftRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_UpsertComposerDraftResponse__Output>): grpc.ClientUnaryCall;
+  upsertComposerDraft(argument: _verdor_core_v1_UpsertComposerDraftRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_UpsertComposerDraftResponse__Output>): grpc.ClientUnaryCall;
+  upsertComposerDraft(argument: _verdor_core_v1_UpsertComposerDraftRequest, callback: grpc.requestCallback<_verdor_core_v1_UpsertComposerDraftResponse__Output>): grpc.ClientUnaryCall;
+  
   UpsertTagDefinition(argument: _verdor_core_v1_UpsertTagDefinitionRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_UpsertTagDefinitionResponse__Output>): grpc.ClientUnaryCall;
   UpsertTagDefinition(argument: _verdor_core_v1_UpsertTagDefinitionRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_UpsertTagDefinitionResponse__Output>): grpc.ClientUnaryCall;
   UpsertTagDefinition(argument: _verdor_core_v1_UpsertTagDefinitionRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_UpsertTagDefinitionResponse__Output>): grpc.ClientUnaryCall;
@@ -336,6 +369,8 @@ export interface SessionServiceHandlers extends grpc.UntypedServiceImplementatio
   
   CreateSessionStream: grpc.handleServerStreamingCall<_verdor_core_v1_CreateSessionRequest__Output, _verdor_core_v1_CreateSessionStreamFrame>;
   
+  DeleteComposerDraft: grpc.handleUnaryCall<_verdor_core_v1_DeleteComposerDraftRequest__Output, _verdor_core_v1_DeleteComposerDraftResponse>;
+  
   DeleteSession: grpc.handleUnaryCall<_verdor_core_v1_DeleteSessionRequest__Output, _verdor_core_v1_DeleteSessionResponse>;
   
   DeleteTagDefinition: grpc.handleUnaryCall<_verdor_core_v1_DeleteTagDefinitionRequest__Output, _verdor_core_v1_DeleteTagDefinitionResponse>;
@@ -343,6 +378,8 @@ export interface SessionServiceHandlers extends grpc.UntypedServiceImplementatio
   ForkSession: grpc.handleUnaryCall<_verdor_core_v1_ForkSessionRequest__Output, _verdor_core_v1_ForkSessionResponse>;
   
   GenerateContinuationSummary: grpc.handleServerStreamingCall<_verdor_core_v1_GenerateContinuationSummaryRequest__Output, _verdor_core_v1_ContinuationSummaryFrame>;
+  
+  GetComposerDraft: grpc.handleUnaryCall<_verdor_core_v1_GetComposerDraftRequest__Output, _verdor_core_v1_GetComposerDraftResponse>;
   
   GetContinuation: grpc.handleUnaryCall<_verdor_core_v1_GetContinuationRequest__Output, _verdor_core_v1_GetContinuationResponse>;
   
@@ -380,6 +417,8 @@ export interface SessionServiceHandlers extends grpc.UntypedServiceImplementatio
   
   UpdateSessionMetadata: grpc.handleUnaryCall<_verdor_core_v1_UpdateSessionMetadataRequest__Output, _verdor_core_v1_UpdateSessionMetadataResponse>;
   
+  UpsertComposerDraft: grpc.handleUnaryCall<_verdor_core_v1_UpsertComposerDraftRequest__Output, _verdor_core_v1_UpsertComposerDraftResponse>;
+  
   UpsertTagDefinition: grpc.handleUnaryCall<_verdor_core_v1_UpsertTagDefinitionRequest__Output, _verdor_core_v1_UpsertTagDefinitionResponse>;
   
   WatchSession: grpc.handleServerStreamingCall<_verdor_core_v1_WatchSessionRequest__Output, _verdor_core_v1_SessionServerFrame>;
@@ -393,10 +432,12 @@ export interface SessionServiceDefinition extends grpc.ServiceDefinition {
   CommitContinuation: MethodDefinition<_verdor_core_v1_CommitContinuationRequest, _verdor_core_v1_CommitContinuationResponse, _verdor_core_v1_CommitContinuationRequest__Output, _verdor_core_v1_CommitContinuationResponse__Output>
   CreateSession: MethodDefinition<_verdor_core_v1_CreateSessionRequest, _verdor_core_v1_CreateSessionResponse, _verdor_core_v1_CreateSessionRequest__Output, _verdor_core_v1_CreateSessionResponse__Output>
   CreateSessionStream: MethodDefinition<_verdor_core_v1_CreateSessionRequest, _verdor_core_v1_CreateSessionStreamFrame, _verdor_core_v1_CreateSessionRequest__Output, _verdor_core_v1_CreateSessionStreamFrame__Output>
+  DeleteComposerDraft: MethodDefinition<_verdor_core_v1_DeleteComposerDraftRequest, _verdor_core_v1_DeleteComposerDraftResponse, _verdor_core_v1_DeleteComposerDraftRequest__Output, _verdor_core_v1_DeleteComposerDraftResponse__Output>
   DeleteSession: MethodDefinition<_verdor_core_v1_DeleteSessionRequest, _verdor_core_v1_DeleteSessionResponse, _verdor_core_v1_DeleteSessionRequest__Output, _verdor_core_v1_DeleteSessionResponse__Output>
   DeleteTagDefinition: MethodDefinition<_verdor_core_v1_DeleteTagDefinitionRequest, _verdor_core_v1_DeleteTagDefinitionResponse, _verdor_core_v1_DeleteTagDefinitionRequest__Output, _verdor_core_v1_DeleteTagDefinitionResponse__Output>
   ForkSession: MethodDefinition<_verdor_core_v1_ForkSessionRequest, _verdor_core_v1_ForkSessionResponse, _verdor_core_v1_ForkSessionRequest__Output, _verdor_core_v1_ForkSessionResponse__Output>
   GenerateContinuationSummary: MethodDefinition<_verdor_core_v1_GenerateContinuationSummaryRequest, _verdor_core_v1_ContinuationSummaryFrame, _verdor_core_v1_GenerateContinuationSummaryRequest__Output, _verdor_core_v1_ContinuationSummaryFrame__Output>
+  GetComposerDraft: MethodDefinition<_verdor_core_v1_GetComposerDraftRequest, _verdor_core_v1_GetComposerDraftResponse, _verdor_core_v1_GetComposerDraftRequest__Output, _verdor_core_v1_GetComposerDraftResponse__Output>
   GetContinuation: MethodDefinition<_verdor_core_v1_GetContinuationRequest, _verdor_core_v1_GetContinuationResponse, _verdor_core_v1_GetContinuationRequest__Output, _verdor_core_v1_GetContinuationResponse__Output>
   GetSessionArchiveSnapshot: MethodDefinition<_verdor_core_v1_GetSessionArchiveSnapshotRequest, _verdor_core_v1_GetSessionArchiveSnapshotResponse, _verdor_core_v1_GetSessionArchiveSnapshotRequest__Output, _verdor_core_v1_GetSessionArchiveSnapshotResponse__Output>
   GetSessionCommandResult: MethodDefinition<_verdor_core_v1_GetSessionCommandResultRequest, _verdor_core_v1_GetSessionCommandResultResponse, _verdor_core_v1_GetSessionCommandResultRequest__Output, _verdor_core_v1_GetSessionCommandResultResponse__Output>
@@ -415,6 +456,7 @@ export interface SessionServiceDefinition extends grpc.ServiceDefinition {
   SendSessionCommand: MethodDefinition<_verdor_core_v1_SendSessionCommandRequest, _verdor_core_v1_SendSessionCommandResponse, _verdor_core_v1_SendSessionCommandRequest__Output, _verdor_core_v1_SendSessionCommandResponse__Output>
   UnarchiveSession: MethodDefinition<_verdor_core_v1_UnarchiveSessionRequest, _verdor_core_v1_UnarchiveSessionResponse, _verdor_core_v1_UnarchiveSessionRequest__Output, _verdor_core_v1_UnarchiveSessionResponse__Output>
   UpdateSessionMetadata: MethodDefinition<_verdor_core_v1_UpdateSessionMetadataRequest, _verdor_core_v1_UpdateSessionMetadataResponse, _verdor_core_v1_UpdateSessionMetadataRequest__Output, _verdor_core_v1_UpdateSessionMetadataResponse__Output>
+  UpsertComposerDraft: MethodDefinition<_verdor_core_v1_UpsertComposerDraftRequest, _verdor_core_v1_UpsertComposerDraftResponse, _verdor_core_v1_UpsertComposerDraftRequest__Output, _verdor_core_v1_UpsertComposerDraftResponse__Output>
   UpsertTagDefinition: MethodDefinition<_verdor_core_v1_UpsertTagDefinitionRequest, _verdor_core_v1_UpsertTagDefinitionResponse, _verdor_core_v1_UpsertTagDefinitionRequest__Output, _verdor_core_v1_UpsertTagDefinitionResponse__Output>
   WatchSession: MethodDefinition<_verdor_core_v1_WatchSessionRequest, _verdor_core_v1_SessionServerFrame, _verdor_core_v1_WatchSessionRequest__Output, _verdor_core_v1_SessionServerFrame__Output>
 }

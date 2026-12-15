@@ -95,6 +95,7 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
       activeContinuation: null,
       approvalExecutions: [],
       runtimeState: null,
+      composerDraft: null,
       messages: [
         {
           messageId: 'm1',
@@ -191,6 +192,7 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
       activeContinuation: null,
       approvalExecutions: [],
       runtimeState: null,
+      composerDraft: null,
       recentEvents: [
         makeFrame({
           seq: '10',
@@ -243,6 +245,7 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
       activeContinuation: null,
       approvalExecutions: [],
       runtimeState: null,
+      composerDraft: null,
       messages: [
         {
           messageId: 'm1',
@@ -695,6 +698,7 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
       activeContinuation: null,
       approvalExecutions: [],
       runtimeState: null,
+      composerDraft: null,
       messages: [
         {
           messageId: 'm1',
@@ -868,6 +872,7 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
       activeContinuation: null,
       approvalExecutions: [],
       runtimeState: null,
+      composerDraft: null,
       messages: [
         {
           requestedModel: null,

@@ -25,6 +25,8 @@ import type {
   CheckMarketUpdatesResult,
   CommitContinuationInput,
   CommitContinuationResponse__Output,
+  ComposerDraftInput,
+  ComposerDraft__Output,
   ContinuationSummaryStreamEnvelope,
   DaemonBrowserCookieEntry,
   DaemonBrowserImportCookiesResult,
@@ -754,6 +756,18 @@ export class WebConnectAdapter implements VerdorClient {
 
   clearSessionRecap(sessionId: string): Promise<void> {
     return serviceRpc.clearSessionRecapViaConnect(this.getEndpointConfig(), sessionId);
+  }
+
+  getComposerDraft(draftKey: string): Promise<ComposerDraft__Output | null> {
+    return serviceRpc.getComposerDraftViaConnect(this.getEndpointConfig(), draftKey);
+  }
+
+  upsertComposerDraft(draft: ComposerDraftInput): Promise<ComposerDraft__Output | null> {
+    return serviceRpc.upsertComposerDraftViaConnect(this.getEndpointConfig(), draft);
+  }
+
+  deleteComposerDraft(draftKey: string): Promise<void> {
+    return serviceRpc.deleteComposerDraftViaConnect(this.getEndpointConfig(), draftKey);
   }
 
   /** 按游标向前分页懒加载指定会话更早期的结构化历史消息。 */

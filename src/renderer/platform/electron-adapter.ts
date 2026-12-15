@@ -39,6 +39,8 @@ import {
   type CheckMarketUpdatesResult,
   type CommitContinuationInput,
   type CommitContinuationResponse__Output,
+  type ComposerDraftInput,
+  type ComposerDraft__Output,
   type ContinuationSummaryStreamEnvelope,
   type CustomAcpProviderSummary__Output,
   type DaemonBrowserCookieEntry,
@@ -504,6 +506,27 @@ export class ElectronIpcAdapter implements VerdorClient {
 
   clearSessionRecap(sessionId: string): Promise<void> {
     return this.bridge.clearSessionRecap(sessionId);
+  }
+
+  getComposerDraft(draftKey: string): Promise<ComposerDraft__Output | null> {
+    if (typeof this.bridge.getComposerDraft === 'function') {
+      return this.bridge.getComposerDraft(draftKey);
+    }
+    return Promise.resolve(null);
+  }
+
+  upsertComposerDraft(draft: ComposerDraftInput): Promise<ComposerDraft__Output | null> {
+    if (typeof this.bridge.upsertComposerDraft === 'function') {
+      return this.bridge.upsertComposerDraft(draft);
+    }
+    return Promise.resolve(null);
+  }
+
+  deleteComposerDraft(draftKey: string): Promise<void> {
+    if (typeof this.bridge.deleteComposerDraft === 'function') {
+      return this.bridge.deleteComposerDraft(draftKey);
+    }
+    return Promise.resolve();
   }
 
   /** 拉取指定会话的近期消息历史窗口、待审批列表与近期流式事件快照。 */

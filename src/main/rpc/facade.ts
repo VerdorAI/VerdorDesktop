@@ -13,6 +13,8 @@ import type {
   CheckMarketUpdatesResult,
   CommitContinuationInput,
   CommitContinuationResponse__Output,
+  ComposerDraftInput,
+  ComposerDraft__Output,
   ContinuationSummaryStreamEnvelope,
   ControlBackgroundResponse__Output,
   CreateProjectInput,
@@ -663,6 +665,24 @@ export class VerdorRpcFacade extends EventEmitter {
   /** 清除会话回顾，保留原始消息。 */
   public clearSessionRecap(sessionId: string, nodeId?: string): Promise<void> {
     return this.sessionService.clearSessionRecap(sessionId, nodeId);
+  }
+
+  /** 读取持久化输入框草稿（BUG 0133）。 */
+  public getComposerDraft(draftKey: string, nodeId?: string): Promise<ComposerDraft__Output | null> {
+    return this.sessionService.getComposerDraft(draftKey, nodeId);
+  }
+
+  /** 写入或更新持久化输入框草稿（BUG 0133）。 */
+  public upsertComposerDraft(
+    draft: ComposerDraftInput,
+    nodeId?: string,
+  ): Promise<ComposerDraft__Output | null> {
+    return this.sessionService.upsertComposerDraft(draft, nodeId);
+  }
+
+  /** 删除持久化输入框草稿（BUG 0133）。 */
+  public deleteComposerDraft(draftKey: string, nodeId?: string): Promise<void> {
+    return this.sessionService.deleteComposerDraft(draftKey, nodeId);
   }
 
   /** 按游标向前分页懒加载更早期历史消息，详见 {@link SessionRpcService.listSessionMessages}。 */

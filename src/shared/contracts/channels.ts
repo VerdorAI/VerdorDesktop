@@ -81,6 +81,10 @@ export const IPC_INVOKE = {
   /** SessionService：拉取指定会话的近期消息窗口、待审批项与近期事件快照。 */
   sessionGetSnapshot: 'verdor:session:get-snapshot',
   sessionClearRecap: 'verdor:session:clear-recap',
+  /** SessionService：读取、写入与删除持久化输入框草稿（BUG 0133）。 */
+  sessionGetComposerDraft: 'verdor:session:get-composer-draft',
+  sessionUpsertComposerDraft: 'verdor:session:upsert-composer-draft',
+  sessionDeleteComposerDraft: 'verdor:session:delete-composer-draft',
   /** SessionService：按游标向前分页懒加载指定会话更早期的历史消息。 */
   sessionListMessages: 'verdor:session:list-messages',
   /** SessionService：删除指定会话并按需清理关联 Git Worktree 与后台任务。 */

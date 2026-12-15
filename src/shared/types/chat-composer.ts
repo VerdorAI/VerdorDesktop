@@ -280,6 +280,7 @@ export function deserializeLocalQueueItems(
 export function loadPersistedLocalQueue(
   sessionId: string,
   storage: LocalQueueStorageAdapter | null = getSafeBrowserLocalStorage(),
+  options?: { readonly markRestoredAsPaused?: boolean },
 ): PersistedLocalQueueItem[] {
   const normalizedId = sessionId.trim();
   if (!normalizedId || !storage) return [];
@@ -287,7 +288,7 @@ export function loadPersistedLocalQueue(
     const raw = storage.getItem(buildLocalQueueStorageKey(normalizedId));
     return deserializeLocalQueueItems(raw, {
       sessionId: normalizedId,
-      markRestoredAsPaused: true,
+      markRestoredAsPaused: options?.markRestoredAsPaused ?? true,
     });
   } catch {
     return [];

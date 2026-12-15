@@ -4,6 +4,7 @@ import { IPC_EVENTS, IPC_INVOKE } from '../../shared/contracts/channels';
 import type {
   CancelContinuationInput,
   CommitContinuationInput,
+  ComposerDraftInput,
   ContinuationSummaryStreamEnvelope,
   CreateSessionInput,
   CreateSessionStreamEnvelope,
@@ -115,6 +116,15 @@ export function registerSessionIpc(manager: ConnectionManager): string[] {
   );
   ipcMain.handle(IPC_INVOKE.sessionClearRecap, (_evt, sessionId: string) =>
     bridge.clearSessionRecap(sessionId),
+  );
+  ipcMain.handle(IPC_INVOKE.sessionGetComposerDraft, (_evt, draftKey: string) =>
+    bridge.getComposerDraft(draftKey),
+  );
+  ipcMain.handle(IPC_INVOKE.sessionUpsertComposerDraft, (_evt, draft: ComposerDraftInput) =>
+    bridge.upsertComposerDraft(draft),
+  );
+  ipcMain.handle(IPC_INVOKE.sessionDeleteComposerDraft, (_evt, draftKey: string) =>
+    bridge.deleteComposerDraft(draftKey),
   );
   ipcMain.handle(
     IPC_INVOKE.sessionGetSnapshot,
@@ -260,6 +270,9 @@ export function registerSessionIpc(manager: ConnectionManager): string[] {
     IPC_INVOKE.sessionReclaimWorktree,
     IPC_INVOKE.sessionGetSnapshot,
     IPC_INVOKE.sessionClearRecap,
+    IPC_INVOKE.sessionGetComposerDraft,
+    IPC_INVOKE.sessionUpsertComposerDraft,
+    IPC_INVOKE.sessionDeleteComposerDraft,
     IPC_INVOKE.sessionListMessages,
     IPC_INVOKE.sessionDelete,
     IPC_INVOKE.sessionWatch,

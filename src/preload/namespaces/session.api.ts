@@ -15,6 +15,7 @@ import type { VerdorDesktopApi } from '../../shared/contracts/desktop-api';
 import type {
   CancelContinuationInput,
   CommitContinuationInput,
+  ComposerDraftInput,
   ContinuationSummaryStreamEnvelope,
   CreateSessionInput,
   CreateSessionStreamEnvelope,
@@ -57,6 +58,9 @@ export type SessionPreloadApi = Pick<
   | 'reclaimArchivedWorktree'
   | 'getSessionSnapshot'
   | 'clearSessionRecap'
+  | 'getComposerDraft'
+  | 'upsertComposerDraft'
+  | 'deleteComposerDraft'
   | 'listSessionMessages'
   | 'deleteSession'
   | 'watchSession'
@@ -117,6 +121,12 @@ export const sessionApi: SessionPreloadApi = {
   listSessionMessages: (sessionId: string, beforeSeq?: string | number, limit?: number) =>
     ipcRenderer.invoke(IPC_INVOKE.sessionListMessages, sessionId, beforeSeq, limit),
   clearSessionRecap: (sessionId) => ipcRenderer.invoke(IPC_INVOKE.sessionClearRecap, sessionId),
+  getComposerDraft: (draftKey: string) =>
+    ipcRenderer.invoke(IPC_INVOKE.sessionGetComposerDraft, draftKey),
+  upsertComposerDraft: (draft: ComposerDraftInput) =>
+    ipcRenderer.invoke(IPC_INVOKE.sessionUpsertComposerDraft, draft),
+  deleteComposerDraft: (draftKey: string) =>
+    ipcRenderer.invoke(IPC_INVOKE.sessionDeleteComposerDraft, draftKey),
   deleteSession: (req) => ipcRenderer.invoke(IPC_INVOKE.sessionDelete, req),
   watchSession: (sessionId: string, afterSeq?: string | number) =>
     ipcRenderer.invoke(IPC_INVOKE.sessionWatch, sessionId, afterSeq),

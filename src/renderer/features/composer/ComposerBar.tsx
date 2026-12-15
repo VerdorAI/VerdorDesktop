@@ -398,7 +398,8 @@ const DraftComposer = React.memo(function DraftComposer({
   const [internalSyncVersion, setInternalSyncVersion] = React.useState(0);
   const draftMarkup =
     controlledDraftMarkup !== undefined ? controlledDraftMarkup : internalDraftMarkup;
-  const syncVersion = (controlledSyncVersion ?? 0) + internalSyncVersion;
+  const syncVersion =
+    (controlledSyncVersion ?? 0) + internalSyncVersion + (snapshot.hydratedVersion ?? 0);
   const activeSessionIdRef = React.useRef<string | null>(effectiveSessionId ?? null);
   activeSessionIdRef.current = effectiveSessionId ?? null;
 

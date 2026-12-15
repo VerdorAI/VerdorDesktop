@@ -25,6 +25,7 @@ import type { ConfigOptionsUpdatedEvent, ConfigOptionsUpdatedEvent__Output } fro
 import type { CheckpointFileChange, CheckpointFileChange__Output } from '../gen/verdor/core/v1/CheckpointFileChange';
 import type { CommitContinuationRequest, CommitContinuationRequest__Output } from '../gen/verdor/core/v1/CommitContinuationRequest';
 import type { CommitContinuationResponse, CommitContinuationResponse__Output } from '../gen/verdor/core/v1/CommitContinuationResponse';
+import type { ComposerDraft, ComposerDraft__Output } from '../gen/verdor/core/v1/ComposerDraft';
 import type { ContinuationAttachmentCandidate, ContinuationAttachmentCandidate__Output } from '../gen/verdor/core/v1/ContinuationAttachmentCandidate';
 import type { ContinuationBudget, ContinuationBudget__Output } from '../gen/verdor/core/v1/ContinuationBudget';
 import type { ContinuationCommittedEvent, ContinuationCommittedEvent__Output } from '../gen/verdor/core/v1/ContinuationCommittedEvent';
@@ -118,6 +119,8 @@ export type {
   AttachmentKind__Output,
   BootstrapAuthRequiredEvent,
   BootstrapAuthRequiredEvent__Output,
+  ComposerDraft,
+  ComposerDraft__Output,
   BootstrapReadyEvent,
   BootstrapReadyEvent__Output,
   BootstrapStepEvent,
@@ -349,6 +352,24 @@ export interface TurnAttachmentInput {
   readonly sizeBytes?: number;
   /** 可选轻量缩略图二进制载荷（仅图片且 <= 256 KiB 时保留供历史消息气泡展示）。 */
   readonly thumbnailData?: Uint8Array;
+}
+
+/**
+ * 写入或更新 Daemon SQLite 输入框草稿的请求载荷（BUG 0133）。
+ */
+export interface ComposerDraftInput {
+  /** 规范化草稿键（会话草稿 `"session:<id>"`，欢迎页草稿 `"welcome"`）。 */
+  readonly draftKey: string;
+  /** 关联会话 ID；欢迎页草稿留空。 */
+  readonly sessionId?: string;
+  /** 输入框富文本标记内容（含 `@` / `#` 引用标记）。 */
+  readonly markup: string;
+  /** 随草稿持久化的外部附件载荷列表。 */
+  readonly attachments?: readonly TurnAttachmentInput[];
+  /** 可选扩展载荷 JSON（预留引用/模型覆盖等扩展字段）。 */
+  readonly payloadJson?: string;
+  /** 可选客户端写入时间戳（毫秒）。 */
+  readonly updatedUnixMs?: number;
 }
 
 /**

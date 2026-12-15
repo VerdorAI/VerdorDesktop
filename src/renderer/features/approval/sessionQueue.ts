@@ -15,6 +15,9 @@ export type LocalQueueItem = PersistedLocalQueueItem & Partial<LocalQueueEnqueue
   readonly editing?: boolean;
 };
 
+/** 队首投递回调结果：`'deferred'` 表示会话已切离或视图/门控瞬态未就绪，仅解除发送态而绝不误标错误暂停（BUG 0133）。 */
+export type LocalQueueDispatchOutcome = boolean | 'deferred';
+
 /** 旧版纯文字记录没有 mentions，只有这类记录需要从标记重建引用。 */
 export function queuedTurn(item: LocalQueueItem, extract: (markup: string) => string[]): SendSessionCommandInput {
   return {
@@ -70,6 +73,7 @@ export function turnAttachmentsToExternalFiles(
 
 // 二进制不可交给仅保存文本的序列化器。切换会话保留原快照，刷新后绝不恢复残缺正文。
 const pending = new Map<string, ReturnType<typeof createQueue>>();
+const hydratedStorageBySession = new Map<string, LocalQueueStorageAdapter | null | undefined>();
 
 export function sessionQueue(sessionId: string, storage?: LocalQueueStorageAdapter | null) {
   const existing = pending.get(sessionId);
@@ -77,7 +81,18 @@ export function sessionQueue(sessionId: string, storage?: LocalQueueStorageAdapt
 }
 
 function createQueue(sessionId: string, storage?: LocalQueueStorageAdapter | null) {
-  let items: LocalQueueItem[] = loadPersistedLocalQueue(sessionId, storage);
+  // BUG 0133：区分「本进程首次冷恢复（页面刷新/重开）」与「同进程切换会话」。
+  // 同一进程内已经交互过的会话重建队列时不重复套用 restored_after_reload 强制暂停。
+  const alreadyHydratedInProcess =
+    Boolean(sessionId) &&
+    hydratedStorageBySession.has(sessionId) &&
+    hydratedStorageBySession.get(sessionId) === storage;
+  let items: LocalQueueItem[] = loadPersistedLocalQueue(sessionId, storage, {
+    markRestoredAsPaused: !alreadyHydratedInProcess,
+  });
+  if (sessionId) {
+    hydratedStorageBySession.set(sessionId, storage);
+  }
   const listeners = new Set<() => void>();
   const queue = {
     storage,
@@ -131,20 +146,39 @@ function createQueue(sessionId: string, storage?: LocalQueueStorageAdapter | nul
       }
       queue.update((prev) => prev.map((item) => item === target ? next : item));
     },
-    async dispatch(send: (item: LocalQueueItem) => Promise<boolean> | boolean) {
+    async dispatch(send: (item: LocalQueueItem) => Promise<LocalQueueDispatchOutcome> | LocalQueueDispatchOutcome) {
       const head = items[0];
       if (!head || head.sending || head.editing || head.pausedReason) return;
       queue.update((prev) => [{ ...head, sending: true }, ...prev.slice(1)]);
-      let sent = false;
+      let outcome: LocalQueueDispatchOutcome = false;
       try {
-        sent = await send(head);
+        outcome = await send(head);
       } catch {
         // 保留整个快照，等待用户显式重试。
+        outcome = false;
       }
-      queue.update((prev) => sent
-        ? prev.filter((item) => item.id !== head.id)
-        : prev.map((item) => ({ ...item, sending: false, pausedReason: 'error' })));
+      if (outcome === true) {
+        queue.update((prev) => prev.filter((item) => item.id !== head.id));
+      } else if (outcome === 'deferred') {
+        // BUG 0133：瞬态切离会话或视图/门控未就绪导致的放弃投递，仅还原 sending，绝不误标 error 暂停。
+        queue.update((prev) =>
+          prev.map((item) => (item.id === head.id ? { ...item, sending: false } : item)),
+        );
+      } else {
+        queue.update((prev) =>
+          prev.map((item) => ({ ...item, sending: false, pausedReason: 'error' })),
+        );
+      }
     },
   };
+  if (sessionId && items.length > 0) {
+    pending.set(sessionId, queue);
+  }
   return queue;
+}
+
+/** 仅限单元测试复位内存队列缓存，避免跨用例互相干扰。 */
+export function resetSessionQueueCacheForTests(): void {
+  pending.clear();
+  hydratedStorageBySession.clear();
 }

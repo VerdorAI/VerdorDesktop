@@ -50,7 +50,7 @@ import {
 } from '@/lib/motion';
 import { cn } from '@/lib/utils';
 import { getPlatformCapabilities, getVerdorClient } from '@/platform/runtime';
-import { consumeDraft, readDraft, updateDraft, useComposerDraft, welcomeDraftKey, type ComposerDraft } from '@/features/composer/composerDraft';
+import { consumeDraft, loadDraftFromServer, readDraft, updateDraft, useComposerDraft, welcomeDraftKey, type ComposerDraft } from '@/features/composer/composerDraft';
 import { useConnectionStore } from '@/stores/connection.store';
 import { orderedDraftRepos } from '@/features/project-library/workspaceSelection';
 import { sanitizeWorkspaceRpcRoot, useProjectStore } from '@/stores/project.store';
@@ -301,6 +301,11 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
   const setDraftMarkup = React.useCallback((markup: string) => {
     updateDraft(draftKey, { markup });
   }, [draftKey]);
+  // BUG 0133：连接就绪或切换节点时，从 Daemon SQLite 水合欢迎页持久化草稿（不覆盖用户已敲入内容）。
+  React.useEffect(() => {
+    if (connectionStatus !== 'connected') return;
+    void loadDraftFromServer(draftKey);
+  }, [connectionStatus, draftKey]);
   const [syncVersion, setSyncVersion] = React.useState(0);
   // 全局字段仅消费外部入口的预填，避免下一项目沿用当前正文。
   React.useLayoutEffect(() => {

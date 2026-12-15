@@ -23,6 +23,8 @@ import {
   type CancelContinuationResponse__Output,
   type CommitContinuationInput,
   type CommitContinuationResponse__Output,
+  type ComposerDraftInput,
+  type ComposerDraft__Output,
   type ContinuationSummaryStreamEnvelope,
   type CreateSessionInput,
   type CreateSessionStreamEnvelope,
@@ -354,6 +356,7 @@ export class SessionRpcService {
             activeContinuation: res.activeContinuation
               ? normalizeContinuationOperationProto(res.activeContinuation)
               : null,
+            composerDraft: res.composerDraft ?? null,
           });
         },
       );
@@ -366,6 +369,71 @@ export class SessionRpcService {
     return new Promise((resolve, reject) => {
       conn.session.clearSessionRecap(
         { sessionId },
+        conn.buildMetadata(),
+        conn.buildCallOptions(),
+        (err) => (err ? reject(formatGrpcError(err)) : resolve()),
+      );
+    });
+  }
+
+  /** 读取指定草稿键对应的持久化输入框草稿（BUG 0133）。 */
+  public getComposerDraft(draftKey: string, nodeId?: string): Promise<ComposerDraft__Output | null> {
+    const conn = this.pool.require('SessionService', nodeId);
+    return new Promise((resolve, reject) => {
+      conn.session.getComposerDraft(
+        { draftKey },
+        conn.buildMetadata(),
+        conn.buildCallOptions(),
+        (err, res) => (err ? reject(formatGrpcError(err)) : resolve(res?.draft ?? null)),
+      );
+    });
+  }
+
+  /** 幂等写入或更新持久化输入框草稿（BUG 0133）。 */
+  public upsertComposerDraft(
+    draft: ComposerDraftInput,
+    nodeId?: string,
+  ): Promise<ComposerDraft__Output | null> {
+    const conn = this.pool.require('SessionService', nodeId);
+    const attachments =
+      draft.attachments && draft.attachments.length > 0
+        ? draft.attachments.map((att) => ({
+            name: att.name,
+            mimeType: att.mimeType ?? '',
+            kind: att.kind,
+            ...(att.data && att.data.byteLength > 0 ? { data: Buffer.from(att.data) } : {}),
+            localPath: att.localPath ?? '',
+            sizeBytes: att.sizeBytes ?? att.data?.byteLength ?? 0,
+            ...(att.thumbnailData && att.thumbnailData.byteLength > 0
+              ? { thumbnailData: Buffer.from(att.thumbnailData) }
+              : {}),
+          }))
+        : undefined;
+    return new Promise((resolve, reject) => {
+      conn.session.upsertComposerDraft(
+        {
+          draft: {
+            draftKey: draft.draftKey,
+            sessionId: draft.sessionId ?? '',
+            markup: draft.markup,
+            ...(attachments ? { attachments } : {}),
+            payloadJson: draft.payloadJson ?? '',
+            ...(draft.updatedUnixMs !== undefined ? { updatedUnixMs: draft.updatedUnixMs } : {}),
+          },
+        },
+        conn.buildMetadata(),
+        conn.buildCallOptions(),
+        (err, res) => (err ? reject(formatGrpcError(err)) : resolve(res?.draft ?? null)),
+      );
+    });
+  }
+
+  /** 幂等删除指定草稿键对应的持久化输入框草稿（BUG 0133）。 */
+  public deleteComposerDraft(draftKey: string, nodeId?: string): Promise<void> {
+    const conn = this.pool.require('SessionService', nodeId);
+    return new Promise((resolve, reject) => {
+      conn.session.deleteComposerDraft(
+        { draftKey },
         conn.buildMetadata(),
         conn.buildCallOptions(),
         (err) => (err ? reject(formatGrpcError(err)) : resolve()),

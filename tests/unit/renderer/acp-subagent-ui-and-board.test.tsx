@@ -311,6 +311,7 @@ describe('ACP SubAgent 分类、状态归约、时间线与实况看板协同', 
       activeContinuation: null,
       approvalExecutions: [],
       runtimeState: null,
+      composerDraft: null,
     };
     const hydrated = hydrateSessionSnapshot(snapRes);
     expect(hydrated.externalSubagents).toHaveLength(1);
@@ -1195,6 +1196,7 @@ describe('ACP SubAgent 分类、状态归约、时间线与实况看板协同', 
       activeContinuation: null,
       approvalExecutions: [],
       runtimeState: null,
+      composerDraft: null,
     };
 
     const hydrated = hydrateSessionSnapshot(snapRes);

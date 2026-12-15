@@ -10,6 +10,7 @@ import { m } from 'motion/react';
 import {
   queuedTurn,
   turnAttachmentsToExternalFiles,
+  type LocalQueueDispatchOutcome,
   type LocalQueueItem,
 } from '../approval/sessionQueue';
 import { ArrowUpRight, ChevronUp, MessageCircleQuestion, RotateCw, ShieldAlert } from 'lucide-react';
@@ -645,11 +646,19 @@ export function SessionChatPage({
   );
 
   const handleDispatchQueuedItem = React.useCallback(
-    async (item: LocalQueueItem): Promise<boolean> => {
+    async (item: LocalQueueItem): Promise<LocalQueueDispatchOutcome> => {
       const targetSessionId = activeSessionIdRef.current;
-      if (!targetSessionId || item.sessionId !== targetSessionId) return false;
+      // BUG 0133：若会话已切离或快照尚未对齐目标会话，返回 'deferred' 而非 false，绝不误标 error 暂停。
+      if (!targetSessionId || item.sessionId !== targetSessionId) return 'deferred';
       // 同步读取 store 最新态做二次防线，按 originSessionId 隔离本会话审批，杜绝 ask-question 或本会话审批刚到达瞬间抢跑误发
       const liveState = useSessionStore.getState();
+      if (
+        liveState.loadingSnapshot ||
+        (liveState.view.session?.sessionId &&
+          liveState.view.session.sessionId !== targetSessionId)
+      ) {
+        return 'deferred';
+      }
       const liveOwnApprovals = liveState.view.pendingApprovals.filter(
         (approval) => !approval.originSessionId || approval.originSessionId === targetSessionId,
       );
@@ -661,7 +670,7 @@ export function SessionChatPage({
             submittedQuestionIds,
           }))
       ) {
-        return false;
+        return 'deferred';
       }
       try {
         const ack = await sendCommand(queuedTurn(item, extractMentionsFromMarkup));
@@ -723,6 +732,13 @@ export function SessionChatPage({
     }
   }, [activeTurnId, pushToast, sendCommand]);
 
+  // BUG 0133：仅当快照加载完成且 view.session 已对齐目标会话（或外传非空 prop 时）才允许本机队列边沿判定与自动续发。
+  const viewSessionId = useSessionStore((s) => s.view.session?.sessionId ?? null);
+  const isSessionViewReady =
+    !loadingSnapshot &&
+    Boolean(effectiveSessionId) &&
+    (!viewSessionId || viewSessionId === effectiveSessionId);
+
   const localQueue = useSessionLocalQueue({
     sessionId: effectiveSessionId,
     // BUG 0098: 仅以真实回合运行态判断 isTurnRunning，不再把远端待发项误判为运行中。
@@ -731,6 +747,7 @@ export function SessionChatPage({
     hasBlockingGate,
     hasError: Boolean(lastError),
     daemonFollowUp,
+    viewReady: isSessionViewReady,
     onDispatchItem: handleDispatchQueuedItem,
     onInterruptTurn: handleInterruptForQueueSendNow,
   });

@@ -74,6 +74,8 @@ import {
   type CheckHarnessCatalogUpdatesResponse__Output,
   type CommitContinuationInput,
   type CommitContinuationResponse__Output,
+  type ComposerDraftInput,
+  type ComposerDraft__Output,
   type CommitWorkspaceChangesInput,
   type CommitWorkspaceChangesResponse__Output,
   type ControlBackgroundResponse__Output,
@@ -363,6 +365,55 @@ export function normalizeConnectSessionSnapshot(
           .filter((item): item is NonNullable<typeof item> => item !== null)
       : [],
     runtimeState: ((rec.runtimeState ?? rec.runtime_state) as GetSessionSnapshotResponse__Output['runtimeState']) ?? null,
+    composerDraft: normalizeConnectComposerDraft(rec.composerDraft ?? rec.composer_draft),
+  };
+}
+
+function decodeConnectBytes(raw: unknown): Buffer {
+  if (raw instanceof Uint8Array) {
+    return raw as unknown as Buffer;
+  }
+  if (typeof raw === 'string' && raw.length > 0 && typeof atob === 'function') {
+    try {
+      const bin = atob(raw);
+      const out = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i += 1) {
+        out[i] = bin.charCodeAt(i);
+      }
+      return out as unknown as Buffer;
+    } catch {
+      return new Uint8Array(0) as unknown as Buffer;
+    }
+  }
+  return new Uint8Array(0) as unknown as Buffer;
+}
+
+function normalizeConnectComposerDraft(raw: unknown): ComposerDraft__Output | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const rec = raw as Record<string, unknown>;
+  const draftKey = String(rec.draftKey ?? rec.draft_key ?? '').trim();
+  const markup = String(rec.markup ?? '');
+  const rawAtts = Array.isArray(rec.attachments) ? rec.attachments : [];
+  const attachments = rawAtts
+    .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
+    .map((att) => ({
+      name: String(att.name ?? ''),
+      mimeType: String(att.mimeType ?? att.mime_type ?? ''),
+      kind: String(att.kind ?? 'ATTACHMENT_KIND_UNSPECIFIED') as ComposerDraft__Output['attachments'][number]['kind'],
+      data: decodeConnectBytes(att.data),
+      localPath: String(att.localPath ?? att.local_path ?? ''),
+      sizeBytes: String(att.sizeBytes ?? att.size_bytes ?? '0'),
+      thumbnailData: decodeConnectBytes(att.thumbnailData ?? att.thumbnail_data),
+    }));
+  const payloadJson = String(rec.payloadJson ?? rec.payload_json ?? '');
+  if (!draftKey && !markup && attachments.length === 0 && !payloadJson) return null;
+  return {
+    draftKey,
+    sessionId: String(rec.sessionId ?? rec.session_id ?? ''),
+    markup,
+    attachments,
+    payloadJson,
+    updatedUnixMs: String(rec.updatedUnixMs ?? rec.updated_unix_ms ?? '0'),
   };
 }
 
@@ -639,6 +690,67 @@ export async function clearSessionRecapViaConnect(
 ): Promise<void> {
   await invokeConnectUnary(endpoint, 'verdor.core.v1.SessionService', 'ClearSessionRecap', {
     sessionId,
+  });
+}
+
+/** 读取指定草稿键对应的持久化输入框草稿（BUG 0133）。 @internal */
+export async function getComposerDraftViaConnect(
+  endpoint: ConnectEndpointConfig,
+  draftKey: string,
+): Promise<ComposerDraft__Output | null> {
+  const res = await invokeConnectUnary<{ draftKey: string }, { draft?: unknown }>(
+    endpoint,
+    'verdor.core.v1.SessionService',
+    'GetComposerDraft',
+    { draftKey },
+  );
+  return normalizeConnectComposerDraft(res?.draft);
+}
+
+/** 幂等写入或更新持久化输入框草稿（BUG 0133）。 @internal */
+export async function upsertComposerDraftViaConnect(
+  endpoint: ConnectEndpointConfig,
+  draft: ComposerDraftInput,
+): Promise<ComposerDraft__Output | null> {
+  const attachments =
+    draft.attachments && draft.attachments.length > 0
+      ? draft.attachments.map((att) => ({
+          name: att.name,
+          mimeType: att.mimeType ?? '',
+          kind: att.kind,
+          ...(att.data && att.data.byteLength > 0 ? { data: bytesToBase64(att.data) } : {}),
+          localPath: att.localPath ?? '',
+          sizeBytes: String(att.sizeBytes ?? att.data?.byteLength ?? 0),
+          ...(att.thumbnailData && att.thumbnailData.byteLength > 0
+            ? { thumbnailData: bytesToBase64(att.thumbnailData) }
+            : {}),
+        }))
+      : undefined;
+  const res = await invokeConnectUnary<Record<string, unknown>, { draft?: unknown }>(
+    endpoint,
+    'verdor.core.v1.SessionService',
+    'UpsertComposerDraft',
+    {
+      draft: {
+        draftKey: draft.draftKey,
+        sessionId: draft.sessionId ?? '',
+        markup: draft.markup,
+        ...(attachments ? { attachments } : {}),
+        payloadJson: draft.payloadJson ?? '',
+        ...(draft.updatedUnixMs !== undefined ? { updatedUnixMs: String(draft.updatedUnixMs) } : {}),
+      },
+    },
+  );
+  return normalizeConnectComposerDraft(res?.draft);
+}
+
+/** 幂等删除指定草稿键对应的持久化输入框草稿（BUG 0133）。 @internal */
+export async function deleteComposerDraftViaConnect(
+  endpoint: ConnectEndpointConfig,
+  draftKey: string,
+): Promise<void> {
+  await invokeConnectUnary(endpoint, 'verdor.core.v1.SessionService', 'DeleteComposerDraft', {
+    draftKey,
   });
 }
 

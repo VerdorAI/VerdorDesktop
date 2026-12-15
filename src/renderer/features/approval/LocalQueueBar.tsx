@@ -8,7 +8,11 @@ import {
   type LocalQueueStorageAdapter,
 } from '@shared/types/index';
 import type { LocalQueueEnqueuePayload } from '../composer/useComposerSubmit';
-import { sessionQueue, type LocalQueueItem } from './sessionQueue';
+import {
+  sessionQueue,
+  type LocalQueueDispatchOutcome,
+  type LocalQueueItem,
+} from './sessionQueue';
 import { DockedRim } from '@/components/ui/docked-rim';
 import { cn } from '@/lib/utils';
 
@@ -73,8 +77,10 @@ export interface UseSessionLocalQueueOptions {
   readonly daemonFollowUp?: boolean;
   /** 当前会话是否处于错误态（出错时自动暂停队列防止连续误发）。 */
   readonly hasError: boolean;
+  /** 当前会话快照是否已与 `sessionId` 对齐（未就绪时冻结自动暂停边沿与空闲抢跑续发，BUG 0133）。 */
+  readonly viewReady?: boolean;
   /** 本轮正常结束后自动或手动恢复触发续发队首条目的回调。 */
-  readonly onDispatchItem: (item: LocalQueueItem) => Promise<boolean> | boolean;
+  readonly onDispatchItem: (item: LocalQueueItem) => Promise<LocalQueueDispatchOutcome> | LocalQueueDispatchOutcome;
   /** 当前轮次运行中，用户点击某条「立刻发送」时触发中断当前回合的回调。 */
   readonly onInterruptTurn?: () => Promise<boolean> | boolean;
   /** 可选存储适配器覆写（主要用于单测注入内存存储）。 */
@@ -188,6 +194,7 @@ export function useSessionLocalQueue({
   hasBlockingGate: blocked,
   daemonFollowUp = false,
   hasError,
+  viewReady = true,
   onDispatchItem,
   onInterruptTurn,
   storage,
@@ -197,29 +204,42 @@ export function useSessionLocalQueue({
   const queue = React.useMemo(() => sessionQueue(normalizedSessionId, storage), [normalizedSessionId, storage]);
   const items = React.useSyncExternalStore(queue.subscribe, queue.snapshot, queue.snapshot);
   const commitItems = queue.update;
-  const prevRunningRef = React.useRef(isTurnRunning);
-  const prevHasErrorRef = React.useRef(hasError);
-  const prevBlockingGateRef = React.useRef(hasBlockingGate);
+  const syncedQueueRef = React.useRef<typeof queue | null>(viewReady ? queue : null);
+  const prevRunningRef = React.useRef(viewReady ? isTurnRunning : false);
+  const prevHasErrorRef = React.useRef(viewReady ? hasError : false);
+  const prevBlockingGateRef = React.useRef(viewReady ? hasBlockingGate : false);
   const errorAcknowledgedRef = React.useRef(false);
   const manualResumeHandledRef = React.useRef(0);
   const sendNowTargetIdRef = React.useRef<string | null>(null);
 
   const [manualResumeSeq, setManualResumeSeq] = React.useState(0);
   React.useEffect(() => {
-    prevRunningRef.current = isTurnRunning;
-    prevHasErrorRef.current = hasError;
-    prevBlockingGateRef.current = hasBlockingGate;
+    syncedQueueRef.current = null;
     errorAcknowledgedRef.current = false;
     manualResumeHandledRef.current = manualResumeSeq;
     sendNowTargetIdRef.current = null;
-    // BUG 0096: 仅退出编辑态；刷新重载的 restored_after_reload 已由 loadPersistedLocalQueue 标记，
-    // 切换同进程活跃会话时不再把在途 sending 或带图暂存项强置暂停。
+    // BUG 0096 & 0133: 仅退出编辑态；不在切换瞬间把旧会话 view 写入边沿基准，等目标会话快照对齐后再校准。
     commitItems((prev) =>
       prev.some((item) => item.editing)
         ? prev.map((item) => (item.editing ? { ...item, editing: false } : item))
         : prev,
     );
   }, [queue]);
+
+  // BUG 0133：当目标会话快照对齐（viewReady === true）时，以本会话真实快照初始化边沿基准，
+  // 彻底阻断切会话异步窗口期内旧会话的 running/error/approval 状态污染新会话队列。
+  React.useEffect(() => {
+    if (!viewReady) {
+      syncedQueueRef.current = null;
+      return;
+    }
+    if (syncedQueueRef.current !== queue) {
+      syncedQueueRef.current = queue;
+      prevRunningRef.current = isTurnRunning;
+      prevHasErrorRef.current = hasError;
+      prevBlockingGateRef.current = hasBlockingGate;
+    }
+  }, [viewReady, queue, isTurnRunning, hasError, hasBlockingGate]);
 
   const enqueue = React.useCallback(
     (payload: LocalQueueEnqueuePayload) => {
@@ -302,9 +322,10 @@ export function useSessionLocalQueue({
     [queue],
   );
 
-  // BUG 0096 & 0097: 阻塞门控或新错误边沿自动暂停；当阻塞审批/问答解除（hasBlockingGate true -> false）时，
-  // 自动清除 pausedReason === 'approval'（仅人工重载恢复或失败错误保持人工确认），杜绝答完/批完后队列永久卡死。
+  // BUG 0096 & 0097 & 0133: 仅在目标会话视图就绪后响应阻塞门控或错误边沿自动暂停，
+  // 杜绝切换会话窗口期旧会话错误/审批态跨会话传染暂停。
   React.useEffect(() => {
+    if (!viewReady) return;
     const errorBecameTrue = !prevHasErrorRef.current && hasError;
     const blockingGateCleared = prevBlockingGateRef.current && !hasBlockingGate;
     prevHasErrorRef.current = hasError;
@@ -334,23 +355,24 @@ export function useSessionLocalQueue({
           : prev,
       );
     }
-  }, [daemonFollowUp, hasBlockingGate, hasError, items.length, pauseAll, commitItems]);
+  }, [viewReady, daemonFollowUp, hasBlockingGate, hasError, items.length, pauseAll, commitItems]);
 
   const dispatchHeadIfReady = React.useCallback(
     (
       candidateList: readonly LocalQueueItem[],
       options: { readonly ignoreHistoricalError?: boolean } = {},
     ) => {
-      if (isTurnRunning || hasBlockingGate || !candidateList.length) return;
+      if (!viewReady || isTurnRunning || hasBlockingGate || !candidateList.length) return;
       if (hasError && !options.ignoreHistoricalError && !errorAcknowledgedRef.current) return;
       void queue.dispatch(onDispatchItem);
     },
-    [isTurnRunning, hasBlockingGate, hasError, onDispatchItem, queue],
+    [viewReady, isTurnRunning, hasBlockingGate, hasError, onDispatchItem, queue],
   );
 
   // H02：监听同会话轮次从 running 收敛为 idle：仅 completed 自动续发，aborted/failed 一律强制暂停；
   // 若用户显式点击了某条消息的「立刻发送」主动打断当前回合，则在收敛后放行该条立即投递。
   React.useEffect(() => {
+    if (!viewReady) return;
     if (isTurnRunning) prevRunningRef.current = true;
 
     // 图片读取可能晚于本轮结束；首次从空队列入队时也要消费刚到达的终态。
@@ -389,6 +411,7 @@ export function useSessionLocalQueue({
       }
     }
   }, [
+    viewReady,
     isTurnRunning,
     lastTurnTerminalStatus,
     items,
@@ -398,10 +421,10 @@ export function useSessionLocalQueue({
     dispatchHeadIfReady,
   ]);
 
-  // BUG 0096 & 0097: 空闲态若队首已完全就绪（如删除旧暂停首条后露出未暂停项，或审批阻塞解除后本轮已正常结束），
-  // 自动安全续发，消除边沿丢失与队列永久卡死。
+  // BUG 0096 & 0097 & 0133: 空闲态若队首已完全就绪且当前会话快照已对齐，自动安全续发。
   React.useEffect(() => {
     if (
+      !viewReady ||
       isTurnRunning ||
       hasBlockingGate ||
       hasError ||
@@ -415,6 +438,7 @@ export function useSessionLocalQueue({
     if (lastTurnTerminalStatus === 'aborted' || lastTurnTerminalStatus === 'failed') return;
     dispatchHeadIfReady(items);
   }, [
+    viewReady,
     isTurnRunning,
     hasBlockingGate,
     hasError,
@@ -426,6 +450,7 @@ export function useSessionLocalQueue({
 
   // M01：在状态提交后可靠响应用户手动「恢复发送」，避免在 setState updater 内同步读取队列并允许覆盖历史错误重试
   React.useEffect(() => {
+    if (!viewReady) return;
     if (manualResumeSeq <= manualResumeHandledRef.current) return;
     if (isTurnRunning || hasBlockingGate) return;
     if (items.length === 0) {
@@ -437,7 +462,7 @@ export function useSessionLocalQueue({
     }
     manualResumeHandledRef.current = manualResumeSeq;
     dispatchHeadIfReady(items, { ignoreHistoricalError: true });
-  }, [manualResumeSeq, items, isTurnRunning, hasBlockingGate, dispatchHeadIfReady]);
+  }, [viewReady, manualResumeSeq, items, isTurnRunning, hasBlockingGate, dispatchHeadIfReady]);
 
   const resume = React.useCallback(() => {
     if (hasBlockingGate) return;

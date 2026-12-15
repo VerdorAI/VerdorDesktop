@@ -12,6 +12,8 @@ import type {
   CancelContinuationResponse__Output,
   CommitContinuationInput,
   CommitContinuationResponse__Output,
+  ComposerDraftInput,
+  ComposerDraft__Output,
   ContinuationSummaryStreamEnvelope,
   ControlBackgroundResponse__Output,
   CreateSessionInput,
@@ -108,6 +110,15 @@ export interface SessionDesktopApi {
 
   /** 仅清除指定对话的回顾，不修改消息历史。 */
   clearSessionRecap(sessionId: string): Promise<void>;
+
+  /** 读取指定草稿键对应的持久化输入框草稿（不存在时返回 `null`）。 */
+  getComposerDraft(draftKey: string): Promise<ComposerDraft__Output | null>;
+
+  /** 幂等持久化输入框草稿；空内容自动删除并返回 `null`。 */
+  upsertComposerDraft(draft: ComposerDraftInput): Promise<ComposerDraft__Output | null>;
+
+  /** 幂等删除指定草稿键对应的持久化输入框草稿。 */
+  deleteComposerDraft(draftKey: string): Promise<void>;
 
   /**
    * 按游标向前分页懒加载指定会话更早期的结构化消息。

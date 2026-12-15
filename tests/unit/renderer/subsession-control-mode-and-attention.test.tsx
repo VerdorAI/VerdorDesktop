@@ -188,6 +188,7 @@ function makeSnapshot(
     activeContinuation: null,
     approvalExecutions: [],
     runtimeState: null,
+    composerDraft: null,
   };
 }
 
