@@ -55,6 +55,13 @@ export interface ApprovalDockProps {
   ) => Promise<unknown>;
   /** 可选「暂时收起」回调（仅当待审批包含 Ask 交互问答且处于 `variant="rim"` 时透传给问答卡片顶栏）。 */
   onCollapseAsk?: () => void;
+  /**
+   * 是否以纯内容模式渲染（仅在 `variant="rim"` 时生效）：
+   * 为 `true` 时不自行包裹 {@link DockedRim} 外壳，交由 `ComposerBar` 一体化共享顶沿托盘壳体统一承载（`BUG 0129`）。
+   *
+   * @defaultValue false
+   */
+  bare?: boolean;
   /** 附加到最外层容器的自定义样式类名。 */
   className?: string;
 }
@@ -82,6 +89,7 @@ export function ApprovalDock({
   enableShortcuts = true,
   onResolve,
   onCollapseAsk,
+  bare = false,
   className,
 }: ApprovalDockProps) {
   const storeApprovals = useSessionStore((s) => s.view.pendingApprovals);
@@ -179,6 +187,35 @@ export function ApprovalDock({
   const hasAskQuestion = activeApprovals.some((item) => isAskUserQuestionToolName(item.toolName));
   const isSingleAskQuestion = activeApprovals.length === 1 && hasAskQuestion;
 
+  const rimInnerList = (
+    <div
+      className={cn(
+        isSingleAskQuestion
+          ? 'flex min-h-0 flex-1 flex-col'
+          : hasAskQuestion
+            ? 'verdor-floating-scrollbar min-h-0 flex-1 divide-y divide-border/60 overflow-y-auto overscroll-contain'
+            : 'max-h-[340px] divide-y divide-border/60 overflow-y-auto',
+        bare && className,
+      )}
+    >
+      {activeApprovals.map((approval, idx) => (
+        <ApprovalItem
+          key={approval.approvalId}
+          approval={approval}
+          variant="rim"
+          showConnector={false}
+          isPrimaryShortcutTarget={enableShortcuts && idx === 0}
+          onCollapseAsk={onCollapseAsk}
+          onDecide={handleDecide}
+        />
+      ))}
+    </div>
+  );
+
+  if (bare) {
+    return rimInnerList;
+  }
+
   return (
     <DockedRim
       tone={hasAskQuestion ? 'default' : 'amber'}
@@ -191,27 +228,7 @@ export function ApprovalDock({
         className,
       )}
     >
-      <div
-        className={cn(
-          isSingleAskQuestion
-            ? 'flex min-h-0 flex-1 flex-col'
-            : hasAskQuestion
-              ? 'verdor-floating-scrollbar min-h-0 flex-1 divide-y divide-border/60 overflow-y-auto overscroll-contain'
-              : 'max-h-[340px] divide-y divide-border/60 overflow-y-auto',
-        )}
-      >
-        {activeApprovals.map((approval, idx) => (
-          <ApprovalItem
-            key={approval.approvalId}
-            approval={approval}
-            variant="rim"
-            showConnector={false}
-            isPrimaryShortcutTarget={enableShortcuts && idx === 0}
-            onCollapseAsk={onCollapseAsk}
-            onDecide={handleDecide}
-          />
-        ))}
-      </div>
+      {rimInnerList}
     </DockedRim>
   );
 }

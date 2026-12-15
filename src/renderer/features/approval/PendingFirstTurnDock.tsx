@@ -32,6 +32,12 @@ export interface PendingFirstTurnDockProps {
   readonly statusText?: string;
   /** 点击「取消并退回编辑」恢复草稿的回调。 */
   readonly onCancelAndRestore?: () => void;
+  /**
+   * 是否以纯内容模式渲染（不自包 {@link DockedRim} 外壳，交由 `ComposerBar` 一体化顶沿托盘壳体统一承载，`BUG 0129`）。
+   *
+   * @defaultValue false
+   */
+  readonly bare?: boolean;
   /** 附加样式类名。 */
   readonly className?: string;
 }
@@ -51,6 +57,7 @@ export const PendingFirstTurnDock: React.FC<PendingFirstTurnDockProps> = ({
   tone = 'default',
   statusText,
   onCancelAndRestore,
+  bare = false,
   className,
 }) => {
   const resolvedStatusText =
@@ -59,14 +66,8 @@ export const PendingFirstTurnDock: React.FC<PendingFirstTurnDockProps> = ({
       ? '环境已就绪 · 正在发出首条消息…'
       : '待发送 · 等待会话准备就绪后自动发出');
 
-  return (
-    <DockedRim
-      tone={tone}
-      data-slot="pending-first-turn-dock"
-      data-dispatching={dispatching ? 'true' : undefined}
-      data-tone={tone}
-      className={className}
-    >
+  const innerContent = (
+    <>
       <DockedRimRow className="py-1.5 text-[11.5px]">
         <span className="flex min-w-0 items-center gap-2 font-medium">
           <span
@@ -102,6 +103,31 @@ export const PendingFirstTurnDock: React.FC<PendingFirstTurnDockProps> = ({
           <p className="line-clamp-2 break-words">{promptPreview}</p>
         </div>
       ) : null}
+    </>
+  );
+
+  if (bare) {
+    return (
+      <div
+        data-slot="pending-first-turn-dock"
+        data-dispatching={dispatching ? 'true' : undefined}
+        data-tone={tone}
+        className={className}
+      >
+        {innerContent}
+      </div>
+    );
+  }
+
+  return (
+    <DockedRim
+      tone={tone}
+      data-slot="pending-first-turn-dock"
+      data-dispatching={dispatching ? 'true' : undefined}
+      data-tone={tone}
+      className={className}
+    >
+      {innerContent}
     </DockedRim>
   );
 };

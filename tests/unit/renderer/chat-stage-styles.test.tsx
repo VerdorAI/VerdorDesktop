@@ -200,8 +200,18 @@ describe('0019 Chat Stage Styles, LiveActivitySvg & Magnetic Rail Provider Popov
     expect(invalid.chatStageStyle).toBeUndefined();
   });
 
-  it('renders LiveActivitySvg across all 5 phases and respects reduced motion', () => {
-    const phases = ['tool', 'thinking', 'approval', 'stalled', 'idle'] as const;
+  it('renders LiveActivitySvg across all phases (including 0052 reading/editing/running/writing) and respects reduced motion', () => {
+    const phases = [
+      'tool',
+      'thinking',
+      'reading',
+      'editing',
+      'running',
+      'writing',
+      'approval',
+      'stalled',
+      'idle',
+    ] as const;
     for (const phase of phases) {
       const html = renderToStaticMarkup(<LiveActivitySvg phase={phase} />);
       expect(html).toContain('data-slot="live-activity-svg"');
@@ -247,11 +257,11 @@ describe('0019 Chat Stage Styles, LiveActivitySvg & Magnetic Rail Provider Popov
       },
     }));
 
-    // Style A: WorkRimBar
+    // Style A: WorkRimBar（edit_file 工具运行期精准推导为 editing 阶段）
     const rimHtml = renderToStaticMarkup(<WorkRimBar />);
     expect(rimHtml).toContain('data-slot="work-rim-bar"');
-    expect(rimHtml).toContain('data-phase="tool"');
-    expect(rimHtml).toContain('工作中');
+    expect(rimHtml).toContain('data-phase="editing"');
+    expect(rimHtml).toContain('正在编辑');
 
     // Style B: LivingHeartbeatCard + editorial collapsible journal
     const toolNode = SAMPLE_RUNNING_TURN.items[1] as Extract<

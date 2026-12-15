@@ -20,6 +20,7 @@ import { AuthGuideCard, PendingFirstTurnDock } from '@/features/approval';
 import { BootstrapTimeline, sanitizeBootstrapCopyText } from '@/features/chat-timeline';
 import {
   ComposerBar,
+  DOCKED_RIM_PRIORITY,
   applyDraftSkillSelection,
   buildProviderCatalog,
   isAuthRequiredError,
@@ -946,17 +947,29 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
     />
   ) : null;
 
-  const workRimNode =
-    !authGuide && isBootstrappingLayout && frozenTurn ? (
-      <PendingFirstTurnDock
-        dispatching={bootstrapPhase === 'dispatching'}
-        tone={bootstrapPhase === 'failed' ? 'destructive' : 'default'}
-        statusText={
-          bootstrapPhase === 'failed' ? '激活失败 · 首条消息尚未发出，草稿已保留' : undefined
-        }
-        onCancelAndRestore={handleCancelAndRestoreDraft}
-      />
-    ) : null;
+  const welcomeDockedRim =
+    !authGuide && isBootstrappingLayout && frozenTurn
+      ? [
+          {
+            key: `pending-first-turn:${bootstrapPhase}`,
+            priority: DOCKED_RIM_PRIORITY.PENDING_FIRST,
+            presentation: 'docked' as const,
+            tone: bootstrapPhase === 'failed' ? ('destructive' as const) : ('default' as const),
+            dataSlot: 'pending-first-turn-rim-shell',
+            content: (
+              <PendingFirstTurnDock
+                bare
+                dispatching={bootstrapPhase === 'dispatching'}
+                tone={bootstrapPhase === 'failed' ? 'destructive' : 'default'}
+                statusText={
+                  bootstrapPhase === 'failed' ? '激活失败 · 首条消息尚未发出，草稿已保留' : undefined
+                }
+                onCancelAndRestore={handleCancelAndRestoreDraft}
+              />
+            ),
+          },
+        ]
+      : [];
 
   return (
     <section
@@ -1089,7 +1102,7 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
             onProviderChange={handleSelectProvider}
             onSubmitDraft={handleSubmitDraft}
             topDockSlot={topDockNode}
-            workRimSlot={workRimNode}
+            dockedRim={welcomeDockedRim}
             submitting={isBootstrappingLayout}
             autoFocus={!isBootstrappingLayout}
             placeholder={welcomePlaceholder}

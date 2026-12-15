@@ -36,6 +36,10 @@ import {
   type ExternalAttachmentItem,
 } from './ComposerAttachments';
 import { consumeDraft, readDraft, sessionDraftKey, updateDraft, useComposerDraft, welcomeDraftKey } from './composerDraft';
+import {
+  ComposerDockedRim,
+  type ComposerDockedRimInput,
+} from './ComposerDockedRim';
 import { ComposerToolbar } from './ComposerToolbar';
 import {
   ContinuationConfirmDock,
@@ -206,9 +210,15 @@ export interface ComposerBarProps {
         readonly onRestoreComposerFocus?: () => void;
       })
     | null;
-  /** 紧贴输入卡片顶沿的实时脉搏条槽位（常规流，风格 A「静谧裱框」专用）。 */
+  /**
+   * 输入舱一体化「顶沿托盘（`DockedRim`）」声明式配置（`BUG 0129`）：
+   * 统一承载 Ask 悬浮毛玻璃浮层、权限审批、待发队列、执行计划轨等业务内容，
+   * 由输入舱单一壳体统一管控物理层叠（始终在输入舱卡片之后）、真毛玻璃与接缝咬合。
+   */
+  dockedRim?: ComposerDockedRimInput;
+  /** 紧贴输入卡片顶沿的实时脉搏条槽位（向后兼容旧直传模式；新接入优先使用 {@link dockedRim}）。 */
   workRimSlot?: React.ReactNode;
-  /** 贴合输入卡片顶沿向上浮起的悬浮弹出槽位（绝对定位 `bottom-full`，不挤压上方时间轴高度，如 Ask 交互提问浮层）。 */
+  /** 贴合输入卡片顶沿向上浮起的悬浮弹出槽位（向后兼容旧直传模式；新接入优先使用 {@link dockedRim}）。 */
   floatingRimSlot?: React.ReactNode;
   /** 可选自定义 `#` 插件实体候选项。 */
   extraPluginMentionItems?: readonly PluginMentionItem[];
@@ -286,6 +296,7 @@ const DraftComposer = React.memo(function DraftComposer({
   onSelectContinuationTarget,
   pendingContinuationTarget = null,
   continuationDockProps = null,
+  dockedRim,
   workRimSlot,
   floatingRimSlot,
   extraPluginMentionItems,
@@ -1695,7 +1706,7 @@ const DraftComposer = React.memo(function DraftComposer({
 
         <div
           className={cn(
-            'relative isolate',
+            'relative',
             effectiveChatStyle === 'editorial-study' &&
               'rounded-2xl bg-muted/40 p-1.5 ring-1 ring-border/70',
           )}
@@ -1720,23 +1731,35 @@ const DraftComposer = React.memo(function DraftComposer({
             }
           />
 
-          {workRimSlot ? (
+          {dockedRim !== undefined ? (
+            <ComposerDockedRim
+              config={dockedRim}
+              layer="docked"
+              motionMode={isWindowVisible ? resolvedMotionMode : 'off'}
+            />
+          ) : workRimSlot ? (
             <div data-slot="composer-work-rim-slot" className="relative z-[1] w-full">
               {workRimSlot}
             </div>
           ) : null}
 
-          <div className="relative z-[1]">
-            {floatingRimSlot ? (
+          <div className="relative">
+            {dockedRim !== undefined ? (
+              <ComposerDockedRim
+                config={dockedRim}
+                layer="floating-glass"
+                motionMode={isWindowVisible ? resolvedMotionMode : 'off'}
+              />
+            ) : floatingRimSlot ? (
               <div
                 data-slot="composer-floating-rim-slot"
-                className="pointer-events-auto absolute inset-x-0 bottom-full z-[2] w-full"
+                className="pointer-events-auto absolute inset-x-0 bottom-full -mb-3 z-[4] w-full"
               >
                 {floatingRimSlot}
               </div>
             ) : null}
 
-            {/* 1. 独立浮起的纯净圆角输入卡片（内部严禁任何 <hr> 或横向 border-t / border-b 分割线） */}
+            {/* 1. 独立浮起的纯净圆角输入卡片（z-[5] 永远高于后方 z-[1..4] 全部顶沿托盘叠栈，内部严禁任何 <hr> 或横向分割线） */}
             <div
               ref={floatingCardRef}
             data-slot="composer-floating-card"
@@ -1757,7 +1780,7 @@ const DraftComposer = React.memo(function DraftComposer({
                 : { boxShadow: 'var(--shadow-float-composer)' }
             }
             className={cn(
-              'relative z-[1] border border-border/90 bg-card',
+              'relative z-[5] border border-border/90 bg-card',
               effectiveChatStyle === 'editorial-study'
                 ? 'rounded-xl'
                 : effectiveChatStyle === 'precision-workbench'
@@ -1770,7 +1793,7 @@ const DraftComposer = React.memo(function DraftComposer({
               <div
                 aria-hidden="true"
                 data-slot="composer-label-drop-hint"
-                className="pointer-events-none absolute -top-2.5 right-4 z-[2] inline-flex items-center rounded-md border border-primary/40 bg-card px-2 py-0.5 text-[11px] font-medium text-primary shadow-sm"
+                className="pointer-events-none absolute -top-2.5 right-4 z-[6] inline-flex items-center rounded-md border border-primary/40 bg-card px-2 py-0.5 text-[11px] font-medium text-primary shadow-sm"
               >
                 松手引用至对话
               </div>

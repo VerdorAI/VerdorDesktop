@@ -23,15 +23,32 @@ const dockedRimVariants = cva(
   {
     variants: {
       tone: {
-        default: 'border-border/80 bg-muted/92 text-foreground',
-        destructive: 'border-destructive/35 bg-destructive/12 text-destructive',
-        amber: 'border-amber/35 bg-amber/14 text-foreground',
+        default: 'text-foreground',
+        destructive: 'text-destructive',
+        amber: 'text-foreground',
       },
       surface: {
         default: '',
-        glass: 'ask-question-glass text-foreground',
+        glass: 'docked-rim-glass ask-question-glass text-foreground',
       },
     },
+    compoundVariants: [
+      {
+        surface: 'default',
+        tone: 'default',
+        class: 'border-border/80 bg-muted/92',
+      },
+      {
+        surface: 'default',
+        tone: 'destructive',
+        class: 'border-destructive/35 bg-destructive/12',
+      },
+      {
+        surface: 'default',
+        tone: 'amber',
+        class: 'border-amber/35 bg-amber/14',
+      },
+    ],
     defaultVariants: {
       tone: 'default',
       surface: 'default',

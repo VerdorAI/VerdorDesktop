@@ -6,20 +6,18 @@
  */
 
 import * as React from 'react';
-import { m } from 'motion/react';
 import {
   queuedTurn,
   turnAttachmentsToExternalFiles,
   type LocalQueueDispatchOutcome,
   type LocalQueueItem,
 } from '../approval/sessionQueue';
-import { ArrowUpRight, ChevronUp, MessageCircleQuestion, RotateCw, ShieldAlert } from 'lucide-react';
+import { ArrowUpRight, RotateCw } from 'lucide-react';
 import {
   isSubSessionSummary,
   resolveEffectiveSessionControlMode,
   type PendingApproval__Output,
 } from '@shared/types/index';
-import { DockedRim, DockedRimRow } from '@/components/ui/docked-rim';
 import type { TimelineTurnStatus } from '@/entities/timeline/index';
 import {
   ApprovalDock,
@@ -43,10 +41,11 @@ import {
   extractMentionsFromMarkup,
   markupToPlainPrompt,
   type ComposerBarProps,
+  DOCKED_RIM_PRIORITY,
+  type ComposerDockedRimConfig,
   type ContinuationTargetSelection,
   type LocalQueueEnqueuePayload,
 } from '@/features/composer/index';
-import { EASE_OUT_EXPO, resolveEffectiveMotionMode } from '@/lib/motion';
 import { cn } from '@/lib/utils';
 import { ChatStageResizeHandles, useChatStageWidth } from '@/app/layout/chatStageWidth';
 import { useWorkbenchCorridor } from '@/app/layout/corridorContext';
@@ -62,6 +61,11 @@ import { useUiStore } from '@/stores/ui.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 import { ArchiveSnapshotBanner, useArchivedSession } from '@/features/archive/ArchiveSnapshotBanner';
 import { ChatTimeline } from './ChatTimeline';
+import {
+  AskCollapsedRimContent,
+  RemoteQueueRimContent,
+  SubSessionApprovalRedirectRimContent,
+} from './ComposerRimContents';
 import { RepoRenameProposal } from './RepoRenameProposal';
 import { SubagentConversationView } from './SubagentConversationView';
 import { SubSessionManagedBar } from './SubSessionManagedBar';
@@ -475,9 +479,6 @@ export function SessionChatPage({
   onDraftMarkupChangeRef.current = composerProps?.onDraftMarkupChange;
   const [clearingRemoteQueue, setClearingRemoteQueue] = React.useState(false);
   const [collapsedAskKey, setCollapsedAskKey] = React.useState('');
-  const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
-  const isWindowVisible = useUiStore((s) => s.isWindowVisible);
-  const effectiveMotionMode = resolveEffectiveMotionMode(resolvedMotionMode, isWindowVisible);
 
   const isControlledDraft = composerProps?.draftMarkup !== undefined;
   const draftMarkup = isControlledDraft ? (composerProps?.draftMarkup ?? '') : localDraftMarkup;
@@ -1598,116 +1599,177 @@ export function SessionChatPage({
       </div>
     ) : null;
 
-  // 排队等待（远端待发队列 / 本机待发暂存队列）整合进输入舱融合式顶沿托盘（workRimSlot），
-  // 取代原先与 Timeline 末尾重复的「思考中」WorkRimBar。
-  const queuedMessagesRimNode =
-    hasRemoteQueue || hasLocalQueue ? (
-      <div className="space-y-1.5">
-        {hasRemoteQueue ? (
-          <DockedRim
-            role="region"
-            aria-label="等待发送队列"
-            data-slot="remote-queue-bar"
-            className="space-y-1.5 px-3 py-2"
-          >
-            <div className="flex items-center justify-between gap-2 text-[11.5px]">
-              <div className="flex items-center gap-2 font-medium text-foreground">
-                <span role="status">
-                  {remoteQueue?.paused ? '已暂停 · ' : ''}{recoverable.length ? `${recoverable.length} 条待核对` : statusLabel || '等待发送'}
-                  {remoteQueue?.reason ? `：${remoteQueue.reason}` : ''}
-                </span>
-                <span className="font-mono text-[11px] text-muted-foreground tabular">
-                  {remoteSteering.length + remoteFollowUp.length} 条
-                </span>
-              </div>
-              <div className="flex items-center gap-1.5">
-                {remoteQueue?.paused && hasPendingRemote ? (
-                  <button
-                    type="button"
-                    data-slot="remote-queue-resume-btn"
-                    disabled={clearingRemoteQueue || hasBlockingGate}
-                    onClick={() => void handleQueueAction('resume', '')}
-                    className="rounded-sm bg-primary/12 px-2 py-0.5 text-[11px] font-medium text-primary tx-fast select-none hover:bg-primary/20 disabled:opacity-55 cursor-pointer"
-                  >
-                    恢复发送
-                  </button>
-                ) : !remoteQueue?.paused && hasPendingRemote && remoteQueue?.issuesComplete ? (
-                  <button
-                    type="button"
-                    data-slot="remote-queue-pause-btn"
-                    disabled={clearingRemoteQueue}
-                    onClick={() => void handleQueueAction('pause', '')}
-                    className="rounded-sm px-2 py-0.5 text-[11px] font-medium text-muted-foreground tx-fast select-none hover:bg-muted/60 hover:text-foreground disabled:opacity-55 cursor-pointer"
-                  >
-                    暂停
-                  </button>
-                ) : null}
-                <button
-                  type="button"
-                  data-slot="remote-queue-clear-btn"
-                  disabled={clearingRemoteQueue || !canRetrieve}
-                  hidden={!canRetrieve}
-                  onClick={() => void handleQueueAction('all', '')}
-                  className="rounded-sm px-2 py-0.5 text-[11px] font-medium text-primary tx-fast select-none hover:bg-primary/10 disabled:opacity-55 cursor-pointer"
-                >
-                  {clearingRemoteQueue ? '处理中…' : '全部撤回并编辑'}
-                </button>
-              </div>
-            </div>
-            <div className="max-h-48 space-y-1 overflow-y-auto text-[11.5px] text-muted-foreground">
-              {recoverable.map(([id, draft]) => (
-                <div key={id} role="alert" className="whitespace-pre-wrap break-words select-text">
-                  {draft.state === 'unknown' ? '结果未知，请勿重复发送' : '未发送'}
-                  {draft.reason ? `（${draft.reason}）` : ''}：{draft.text}
-                  <div className="flex gap-3 text-primary select-none">
-                    <button type="button" disabled={clearingRemoteQueue} onClick={() => appendRecovered(draft.text)}>
-                      取回到草稿
-                    </button>
-                    {remoteQueue?.issuesComplete && (
-                      <button type="button" data-slot="acknowledge-delivery" disabled={clearingRemoteQueue}
-                        onClick={() => void handleQueueAction('acknowledge', id)}>
-                        已核对，不重发
-                      </button>
-                    )}
-                  </div>
-                </div>
-              ))}
-              {remoteSteering.map((text, idx) => (
-                <div key={`steer-${idx}`} className="flex items-baseline gap-1.5 truncate">
-                  <span className="shrink-0 rounded bg-amber/12 px-1 py-0.5 text-[10px] font-medium text-amber">
-                    插入
-                  </span>
-                  <span className="truncate text-foreground/85 select-text">{text}</span>
-                  {remoteItemActions(remoteQueue?.steeringIds?.[idx], idx > 0)}
-                </div>
-              ))}
-              {remoteFollowUp.map((text, idx) => (
-                <div key={`follow-${idx}`} className="flex items-baseline gap-1.5 truncate">
-                  <span className="shrink-0 rounded bg-primary/12 px-1 py-0.5 text-[10px] font-medium text-primary">
-                    排队
-                  </span>
-                  <span className="truncate text-foreground/85 select-text">{text}</span>
-                  {remoteItemActions(remoteQueue?.followUpIds?.[idx], idx > 0 || remoteSteering.length > 0)}
-                </div>
-              ))}
-            </div>
-          </DockedRim>
-        ) : null}
-        <LocalQueueBar
-          variant="rim"
-          items={localQueue.items}
-          isTurnRunning={isTurnRunning}
-          onResume={localQueue.resume}
-          onSendNowItem={(id) => void localQueue.sendNow(id)}
-          sendNowDisabled={hasBlockingGate}
-          onEditItem={handleEditLocalQueueItem}
-          onCancelEditItem={handleCancelEditLocalQueueItem}
-          onMoveUpItem={localQueue.moveUp}
-          onRemoveItem={handleWithdrawLocalQueueItem}
-          onClearAll={localQueue.clear}
-        />
-      </div>
-    ) : null;
+  // 统一收编进 ComposerBar 一体化「顶沿托盘（DockedRim）」优先级叠栈壳体（BUG 0129）：
+  // 业务侧按声明式数组注入各项托盘与 priority，由 ComposerDockedRim 自动按「越靠下优先级越高」
+  // 阶梯叠放并从输入舱卡片背面自下而上丝绒弹出/向下收回，彻底告别互斥三元互相吞掉与多处手写外壳。
+  const localQueuePaused = localQueue.items.some((item) => Boolean(item.pausedReason));
+  const composerDockedRims: ComposerDockedRimConfig[] = [];
+  if (!archived) {
+    // 10 · 执行计划轨（背景参考，排在叠栈较上方）
+    if (chatStageStyle !== 'precision-workbench' && hasPlanEntries) {
+      composerDockedRims.push({
+        key: 'docked-plan',
+        priority: DOCKED_RIM_PRIORITY.PLAN,
+        presentation: 'docked',
+        tone: 'default',
+        dataSlot: 'docked-plan-rim-shell',
+        content: <DockedPlanRimBar entries={resolvedPlanEntries} bare />,
+      });
+    }
+
+    // 20 · 待发暂存队列（远端 / 本机队列）
+    if (hasRemoteQueue || hasLocalQueue) {
+      composerDockedRims.push({
+        key: 'queued-messages',
+        priority: DOCKED_RIM_PRIORITY.QUEUE,
+        presentation: 'docked',
+        tone: !hasRemoteQueue && localQueuePaused ? 'amber' : 'default',
+        dataSlot: 'queued-messages-rim-dock',
+        content: (
+          <div className="divide-y divide-border/60">
+            {hasRemoteQueue ? (
+              <RemoteQueueRimContent
+                paused={Boolean(remoteQueue?.paused)}
+                reason={remoteQueue?.reason}
+                statusLabel={statusLabel}
+                hasPendingRemote={hasPendingRemote}
+                issuesComplete={Boolean(remoteQueue?.issuesComplete)}
+                canRetrieve={Boolean(canRetrieve)}
+                busy={clearingRemoteQueue}
+                hasBlockingGate={hasBlockingGate}
+                recoverable={recoverable.map(([id, draft]) => ({
+                  id,
+                  state: draft.state,
+                  reason: draft.reason,
+                  text: draft.text,
+                }))}
+                steering={remoteSteering}
+                steeringIds={remoteQueue?.steeringIds}
+                followUp={remoteFollowUp}
+                followUpIds={remoteQueue?.followUpIds}
+                onQueueAction={(action, id) => void handleQueueAction(action, id)}
+                onRecoverDraft={appendRecovered}
+                renderItemActions={remoteItemActions}
+              />
+            ) : null}
+            {hasLocalQueue ? (
+              <LocalQueueBar
+                variant="rim"
+                bare
+                items={localQueue.items}
+                isTurnRunning={isTurnRunning}
+                onResume={localQueue.resume}
+                onSendNowItem={(id) => void localQueue.sendNow(id)}
+                sendNowDisabled={hasBlockingGate}
+                onEditItem={handleEditLocalQueueItem}
+                onCancelEditItem={handleCancelEditLocalQueueItem}
+                onMoveUpItem={localQueue.moveUp}
+                onRemoveItem={handleWithdrawLocalQueueItem}
+                onClearAll={localQueue.clear}
+              />
+            ) : null}
+          </div>
+        ),
+      });
+    }
+
+    // 30 · 权限审批 / 子会话审批汇聚提示
+    if (rimPendingApprovals.length > 0 && !hasRimAskApproval) {
+      composerDockedRims.push({
+        key: `approval:${rimPendingApprovals[0]?.approvalId ?? rimPendingApprovals.length}`,
+        priority: DOCKED_RIM_PRIORITY.APPROVAL,
+        presentation: 'docked',
+        tone: 'amber',
+        dataSlot: 'approval-rim-dock',
+        dataAttributes: {
+          'data-approval-count': String(rimPendingApprovals.length),
+        },
+        content: <ApprovalDock approvals={rimPendingApprovals} variant="rim" bare />,
+      });
+    } else if (subSessionRedirectApprovalCount > 0) {
+      composerDockedRims.push({
+        key: 'subsession-approval-redirect',
+        priority: DOCKED_RIM_PRIORITY.APPROVAL,
+        presentation: 'docked',
+        tone: 'amber',
+        role: 'status',
+        dataSlot: 'subsession-approval-redirect-banner',
+        content: (
+          <SubSessionApprovalRedirectRimContent
+            count={subSessionRedirectApprovalCount}
+            onReturnToMain={
+              parentSessionId
+                ? () => void useSessionStore.getState().selectSession(parentSessionId)
+                : undefined
+            }
+          />
+        ),
+      });
+    }
+
+    // 40 · 已收起的 Ask 确认摘要条（紧贴输入框顶沿，高于普通队列/审批）
+    if (isAskCollapsed) {
+      composerDockedRims.push({
+        key: `ask-collapsed:${activeAskKey}`,
+        priority: DOCKED_RIM_PRIORITY.ASK_COLLAPSED,
+        presentation: 'docked',
+        tone: 'default',
+        role: 'region',
+        ariaLabel: '已收起的待确认问答',
+        dataSlot: 'ask-question-collapsed-bar',
+        content: (
+          <AskCollapsedRimContent
+            questionCount={activeAskQuestionCount}
+            onExpand={() => setCollapsedAskKey('')}
+          />
+        ),
+      });
+    }
+
+    // 50 · Ask 展开态悬浮磨砂毛玻璃（最高优先级，从输入舱顶沿背面自下而上滑出覆盖时间轴）
+    if (isAskFloatingVisible) {
+      if (hasRimAskApproval) {
+        composerDockedRims.push({
+          key: `ask-approval:${activeAskKey}`,
+          priority: DOCKED_RIM_PRIORITY.ASK_FLOATING,
+          presentation: 'floating-glass',
+          tone: 'default',
+          dataSlot: 'approval-rim-dock',
+          dataAttributes: {
+            'data-approval-count': String(rimPendingApprovals.length),
+          },
+          content: (
+            <ApprovalDock
+              approvals={rimPendingApprovals}
+              variant="rim"
+              bare
+              onCollapseAsk={() => setCollapsedAskKey(activeAskKey)}
+            />
+          ),
+        });
+      } else if (pendingTurnQuestion) {
+        composerDockedRims.push({
+          key: `ask-turn:${activeAskKey}`,
+          priority: DOCKED_RIM_PRIORITY.ASK_FLOATING,
+          presentation: 'floating-glass',
+          tone: 'default',
+          dataSlot: 'ask-question-rim-dock',
+          content: (
+            <AskUserQuestionCard
+              parsed={pendingTurnQuestion.parsed}
+              rawInputJson={pendingTurnQuestion.tool.inputJson}
+              mode="turn"
+              variant="rim"
+              draftCacheKey={activeAskKey}
+              onSubmit={handleSubmitPendingTurnQuestion}
+              onCollapse={() => setCollapsedAskKey(activeAskKey)}
+              className="min-h-0 flex-1"
+            />
+          ),
+        });
+      }
+    }
+  }
 
   const composerReserveStyle = React.useMemo<React.CSSProperties | undefined>(
     () =>
@@ -1820,120 +1882,7 @@ export function SessionChatPage({
               }
               continuationDockProps={effectiveContinuationDockProps}
               topDockSlot={archived ? null : combinedTopDockSlot}
-              floatingRimSlot={
-                isAskFloatingVisible ? (
-                  <m.div
-                    key={activeAskKey}
-                    data-slot="ask-question-floating-shell"
-                    initial={
-                      effectiveMotionMode === 'off'
-                        ? false
-                        : effectiveMotionMode === 'reduced'
-                          ? { opacity: 0 }
-                          : { opacity: 0, y: 10 }
-                    }
-                    animate={{ opacity: 1, y: 0 }}
-                    transition={
-                      effectiveMotionMode === 'off'
-                        ? { duration: 0 }
-                        : effectiveMotionMode === 'reduced'
-                          ? { duration: 0.1, ease: 'easeOut' }
-                          : { duration: 0.18, ease: EASE_OUT_EXPO }
-                    }
-                    className="w-full"
-                  >
-                    {hasRimAskApproval ? (
-                      <ApprovalDock
-                        approvals={rimPendingApprovals}
-                        variant="rim"
-                        onCollapseAsk={() => setCollapsedAskKey(activeAskKey)}
-                      />
-                    ) : pendingTurnQuestion ? (
-                      <DockedRim
-                        surface="glass"
-                        data-slot="ask-question-rim-dock"
-                        data-ask-floating="true"
-                        className="flex max-h-[min(66dvh,calc(100dvh-176px))] flex-col overflow-hidden"
-                      >
-                        <AskUserQuestionCard
-                          parsed={pendingTurnQuestion.parsed}
-                          rawInputJson={pendingTurnQuestion.tool.inputJson}
-                          mode="turn"
-                          variant="rim"
-                          draftCacheKey={activeAskKey}
-                          onSubmit={handleSubmitPendingTurnQuestion}
-                          onCollapse={() => setCollapsedAskKey(activeAskKey)}
-                          className="min-h-0 flex-1"
-                        />
-                      </DockedRim>
-                    ) : null}
-                  </m.div>
-                ) : undefined
-              }
-              workRimSlot={
-                archived ? null : isAskCollapsed ? (
-                  <DockedRim
-                    role="region"
-                    aria-label="已收起的待确认问答"
-                    data-slot="ask-question-collapsed-bar"
-                  >
-                    <DockedRimRow className="py-1.5 text-[11.5px]">
-                      <div className="flex min-w-0 items-center gap-2">
-                        <MessageCircleQuestion
-                          className="size-3.5 shrink-0 text-primary"
-                          strokeWidth={1.8}
-                          aria-hidden="true"
-                        />
-                        <span className="truncate font-medium text-foreground">
-                          {activeAskQuestionCount > 0
-                            ? `有待确认的问题（共 ${activeAskQuestionCount} 题）`
-                            : '有待确认的问题'}
-                        </span>
-                      </div>
-                      <button
-                        type="button"
-                        data-slot="ask-question-expand"
-                        onClick={() => setCollapsedAskKey('')}
-                        className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-sm bg-primary/12 px-2 py-0.5 text-[11px] font-medium text-primary tx-fast hover:bg-primary/20"
-                      >
-                        <span>展开回答</span>
-                        <ChevronUp className="size-3" strokeWidth={2} aria-hidden="true" />
-                      </button>
-                    </DockedRimRow>
-                  </DockedRim>
-                ) : isAskFloatingVisible ? null : rimPendingApprovals.length > 0 && !hasRimAskApproval ? (
-                  <ApprovalDock approvals={rimPendingApprovals} variant="rim" />
-                ) : subSessionRedirectApprovalCount > 0 ? (
-                  <DockedRim
-                    tone="amber"
-                    role="status"
-                    data-slot="subsession-approval-redirect-banner"
-                  >
-                    <DockedRimRow className="py-1.5 text-[11.5px]">
-                      <div className="flex min-w-0 items-center gap-2">
-                        <ShieldAlert className="size-3.5 shrink-0 text-amber" strokeWidth={1.8} />
-                        <span className="truncate font-medium">
-                          当前协作任务有 {subSessionRedirectApprovalCount} 项待确认事项已汇聚至主对话，请返回主对话统一处理
-                        </span>
-                      </div>
-                      {parentSessionId ? (
-                        <button
-                          type="button"
-                          data-slot="subsession-goto-main-approval-btn"
-                          onClick={() => void useSessionStore.getState().selectSession(parentSessionId)}
-                          className="shrink-0 cursor-pointer rounded-sm bg-amber/15 px-2 py-0.5 text-[11px] font-medium text-amber tx-fast hover:bg-amber/25"
-                        >
-                          前往主对话
-                        </button>
-                      ) : null}
-                    </DockedRimRow>
-                  </DockedRim>
-                ) : queuedMessagesRimNode ? (
-                  queuedMessagesRimNode
-                ) : chatStageStyle !== 'precision-workbench' && hasPlanEntries ? (
-                  <DockedPlanRimBar entries={resolvedPlanEntries} />
-                ) : undefined
-              }
+              dockedRim={composerDockedRims}
             />
           )}
 

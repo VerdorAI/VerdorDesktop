@@ -1,8 +1,9 @@
 import * as React from 'react';
-import { ArrowLeft, MoreHorizontal, ShieldAlert, Sparkles } from 'lucide-react';
+import { ArrowLeft, MoreHorizontal, Sparkles } from 'lucide-react';
 import { AsyncActionButton } from '@/components/common/AsyncActionButton';
-import { DockedRim, DockedRimRow } from '@/components/ui/docked-rim';
+import { DockedRim } from '@/components/ui/docked-rim';
 import { cn } from '@/lib/utils';
+import { SubSessionApprovalRedirectRimContent } from './ComposerRimContents';
 
 // ==============================
 // 导出协作任务只读托管观察舱组件
@@ -91,30 +92,20 @@ export const SubSessionManagedBar: React.FC<SubSessionManagedBarProps> = ({
     >
       <div style={maxWidthStyle} className="mx-auto w-full space-y-2">
         {pendingApprovalCount > 0 ? (
-          <DockedRim
-            tone="amber"
-            role="status"
-            data-slot="subsession-approval-redirect-banner"
-          >
-            <DockedRimRow className="py-1.5 text-[11.5px]">
-              <div className="flex min-w-0 items-center gap-2">
-                <ShieldAlert className="size-3.5 shrink-0 text-amber" strokeWidth={1.8} />
-                <span className="truncate font-medium">
-                  当前协作任务有 {pendingApprovalCount} 项待确认事项已汇聚至主对话，请返回主对话统一处理
-                </span>
-              </div>
-              {parentSessionId && onReturnToMain ? (
-                <button
-                  type="button"
-                  data-slot="subsession-approval-return-btn"
-                  onClick={onReturnToMain}
-                  className="shrink-0 cursor-pointer rounded-md bg-amber/15 px-2 py-0.5 text-[11px] font-medium text-amber tx-fast hover:bg-amber/25"
-                >
-                  前往主对话
-                </button>
-              ) : null}
-            </DockedRimRow>
-          </DockedRim>
+          <div className="relative z-[1] -mb-2 w-full">
+            <DockedRim
+              tone="amber"
+              role="status"
+              data-slot="subsession-approval-redirect-banner"
+              className="pb-2"
+            >
+              <SubSessionApprovalRedirectRimContent
+                count={pendingApprovalCount}
+                buttonDataSlot="subsession-approval-return-btn"
+                onReturnToMain={parentSessionId && onReturnToMain ? onReturnToMain : undefined}
+              />
+            </DockedRim>
+          </div>
         ) : null}
 
         {confirmOpen ? (
@@ -187,7 +178,7 @@ export const SubSessionManagedBar: React.FC<SubSessionManagedBarProps> = ({
         <div
           role="status"
           data-slot="subsession-managed-bar"
-          className="flex min-h-12 items-center justify-between gap-3 rounded-2xl border border-border/80 bg-card/95 px-3.5 py-2 shadow-xs"
+          className="relative z-[2] flex min-h-12 items-center justify-between gap-3 rounded-2xl border border-border/80 bg-card/95 px-3.5 py-2 shadow-xs"
         >
           <div className="flex min-w-0 items-center gap-2 text-[12.5px] text-muted-foreground">
             <span

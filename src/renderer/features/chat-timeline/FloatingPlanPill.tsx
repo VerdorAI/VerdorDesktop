@@ -55,6 +55,12 @@ export interface DockedPlanRimBarProps {
   readonly open?: boolean;
   /** 展开/收起状态变更回调。 */
   readonly onOpenChange?: (open: boolean) => void;
+  /**
+   * 是否以纯内容模式渲染（不自包 {@link DockedRim} 外壳，交由 `ComposerBar` 一体化顶沿托盘壳体统一承载，`BUG 0129`）。
+   *
+   * @defaultValue false
+   */
+  readonly bare?: boolean;
   /** 附加到顶沿计划轨容器的样式类名。 */
   readonly className?: string;
 }
@@ -485,6 +491,7 @@ export const DockedPlanRimBar = React.memo(function DockedPlanRimBar({
   entries,
   open: controlledOpen,
   onOpenChange,
+  bare = false,
   className,
 }: DockedPlanRimBarProps) {
   const [uncontrolledOpen, setUncontrolledOpen] = React.useState(false);
@@ -523,13 +530,8 @@ export const DockedPlanRimBar = React.memo(function DockedPlanRimBar({
     return null;
   }
 
-  return (
-    <DockedRim
-      data-slot="docked-plan-rim-bar"
-      data-plan-open={open ? 'true' : 'false'}
-      data-plan-completed={allDone ? 'true' : 'false'}
-      className={className}
-    >
+  const innerContent = (
+    <>
       {open ? (
         <DockedRimBody data-slot="docked-plan-body">
           <FloatingPlanListContent
@@ -591,6 +593,30 @@ export const DockedPlanRimBar = React.memo(function DockedPlanRimBar({
           />
         </span>
       </DockedRimTrigger>
+    </>
+  );
+
+  if (bare) {
+    return (
+      <div
+        data-slot="docked-plan-rim-bar"
+        data-plan-open={open ? 'true' : 'false'}
+        data-plan-completed={allDone ? 'true' : 'false'}
+        className={className}
+      >
+        {innerContent}
+      </div>
+    );
+  }
+
+  return (
+    <DockedRim
+      data-slot="docked-plan-rim-bar"
+      data-plan-open={open ? 'true' : 'false'}
+      data-plan-completed={allDone ? 'true' : 'false'}
+      className={className}
+    >
+      {innerContent}
     </DockedRim>
   );
 });

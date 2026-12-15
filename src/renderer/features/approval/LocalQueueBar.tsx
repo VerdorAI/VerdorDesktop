@@ -57,6 +57,13 @@ export interface LocalQueueBarProps {
    * - `'rim'`：复用 {@link DockedRim} 贴合于 `ComposerBar` 顶沿的融合式托盘（`workRimSlot`）。
    */
   readonly variant?: 'card' | 'rim';
+  /**
+   * 是否以纯内容模式渲染（仅在 `variant="rim"` 时生效）：
+   * 为 `true` 时不自行包裹 {@link DockedRim} 外壳，交由 `ComposerBar` 一体化共享顶沿托盘壳体统一承载（`BUG 0129`）。
+   *
+   * @defaultValue false
+   */
+  readonly bare?: boolean;
   /** 附加到队列卡片容器的样式类名。 */
   readonly className?: string;
 }
@@ -553,6 +560,7 @@ export const LocalQueueBar = React.memo(function LocalQueueBar({
   onClearAll,
   defaultExpanded = false,
   variant = 'card',
+  bare = false,
   className,
 }: LocalQueueBarProps) {
   const [expanded, setExpanded] = React.useState(defaultExpanded);
@@ -840,6 +848,21 @@ export const LocalQueueBar = React.memo(function LocalQueueBar({
   );
 
   if (variant === 'rim') {
+    if (bare) {
+      return (
+        <div
+          role="region"
+          aria-label="本机待发暂存队列"
+          data-slot="local-queue-bar"
+          data-stacked={isStacked ? 'true' : 'false'}
+          data-paused={isPaused ? 'true' : 'false'}
+          data-paused-reason={pausedReason ?? undefined}
+          className={cn('space-y-1.5 px-3 py-2', className)}
+        >
+          {innerContent}
+        </div>
+      );
+    }
     return (
       <DockedRim
         role="region"

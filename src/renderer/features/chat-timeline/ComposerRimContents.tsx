@@ -1,0 +1,271 @@
+/**
+ * `[Renderer]` 输入舱一体化「顶沿托盘（DockedRim）」内部纯业务内容子组件集合（`BUG 0129`）。
+ *
+ * @remarks
+ * 本模块仅承载顶沿托盘内部的业务展示与交互逻辑，**绝不自行包裹 `<DockedRim>` 外壳**，
+ * 统一由 {@link ComposerBar} 内建的 {@link ComposerDockedRim} 共享壳体负责物理层叠、
+ * 双主题材质与接缝咬合。
+ */
+
+import * as React from 'react';
+import { ChevronUp, MessageCircleQuestion, ShieldAlert } from 'lucide-react';
+import { DockedRimRow } from '@/components/ui/docked-rim';
+
+// ==============================
+// 导出纯业务内容子组件
+// ==============================
+
+/**
+ * {@link AskCollapsedRimContent} 属性。
+ */
+export interface AskCollapsedRimContentProps {
+  /** 待确认问题总数（未知时传 `0`）。 */
+  readonly questionCount: number;
+  /** 点击「展开回答」恢复悬浮问答浮层的回调。 */
+  readonly onExpand: () => void;
+}
+
+/**
+ * `[Renderer]` 已暂收待确认问答的顶沿托盘单行摘要内容。
+ */
+export const AskCollapsedRimContent: React.FC<AskCollapsedRimContentProps> = React.memo(
+  function AskCollapsedRimContent({ questionCount, onExpand }) {
+    return (
+      <DockedRimRow className="py-1.5 text-[11.5px]">
+        <div className="flex min-w-0 items-center gap-2">
+          <MessageCircleQuestion
+            className="size-3.5 shrink-0 text-primary"
+            strokeWidth={1.8}
+            aria-hidden="true"
+          />
+          <span className="truncate font-medium text-foreground">
+            {questionCount > 0 ? `有待确认的问题（共 ${questionCount} 题）` : '有待确认的问题'}
+          </span>
+        </div>
+        <button
+          type="button"
+          data-slot="ask-question-expand"
+          onClick={onExpand}
+          className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-sm bg-primary/12 px-2 py-0.5 text-[11px] font-medium text-primary tx-fast hover:bg-primary/20"
+        >
+          <span>展开回答</span>
+          <ChevronUp className="size-3" strokeWidth={2} aria-hidden="true" />
+        </button>
+      </DockedRimRow>
+    );
+  },
+);
+AskCollapsedRimContent.displayName = 'AskCollapsedRimContent';
+
+/**
+ * {@link SubSessionApprovalRedirectRimContent} 属性。
+ */
+export interface SubSessionApprovalRedirectRimContentProps {
+  /** 汇聚至主对话的待确认审批条数。 */
+  readonly count: number;
+  /** 点击「前往主对话」的回调（为空时隐藏跳转按钮）。 */
+  readonly onReturnToMain?: () => void;
+  /** 可选按钮 `data-slot` 标识（默认 `'subsession-goto-main-approval-btn'`）。 */
+  readonly buttonDataSlot?: string;
+}
+
+/**
+ * `[Renderer]` 协作任务待审批事项汇聚至主对话时的顶沿托盘提醒内容。
+ */
+export const SubSessionApprovalRedirectRimContent: React.FC<SubSessionApprovalRedirectRimContentProps> =
+  React.memo(function SubSessionApprovalRedirectRimContent({
+    count,
+    onReturnToMain,
+    buttonDataSlot = 'subsession-goto-main-approval-btn',
+  }) {
+    return (
+      <DockedRimRow className="py-1.5 text-[11.5px]">
+        <div className="flex min-w-0 items-center gap-2">
+          <ShieldAlert className="size-3.5 shrink-0 text-amber" strokeWidth={1.8} aria-hidden="true" />
+          <span className="truncate font-medium">
+            当前协作任务有 {count} 项待确认事项已汇聚至主对话，请返回主对话统一处理
+          </span>
+        </div>
+        {onReturnToMain ? (
+          <button
+            type="button"
+            data-slot={buttonDataSlot}
+            onClick={onReturnToMain}
+            className="shrink-0 cursor-pointer rounded-sm bg-amber/15 px-2 py-0.5 text-[11px] font-medium text-amber tx-fast hover:bg-amber/25"
+          >
+            前往主对话
+          </button>
+        ) : null}
+      </DockedRimRow>
+    );
+  });
+SubSessionApprovalRedirectRimContent.displayName = 'SubSessionApprovalRedirectRimContent';
+
+/**
+ * 可恢复未决投递草稿条目结构。
+ */
+export interface RecoverableDeliveryEntry {
+  readonly id: string;
+  readonly state?: string;
+  readonly reason?: string;
+  readonly text: string;
+}
+
+/**
+ * {@link RemoteQueueRimContent} 属性。
+ */
+export interface RemoteQueueRimContentProps {
+  /** 远端队列是否处于暂停态。 */
+  readonly paused: boolean;
+  /** 远端队列暂停或状态说明。 */
+  readonly reason?: string;
+  /** 队列状态标签文案（例如「等待发送」）。 */
+  readonly statusLabel?: string;
+  /** 远端队列是否包含待发送条目。 */
+  readonly hasPendingRemote: boolean;
+  /** 远端队列未决核对项是否已完整拉取。 */
+  readonly issuesComplete: boolean;
+  /** 是否允许一键全部撤回并编辑。 */
+  readonly canRetrieve: boolean;
+  /** 是否正处于队列控制请求中。 */
+  readonly busy: boolean;
+  /** 当前是否存在审批或问答阻塞门控。 */
+  readonly hasBlockingGate: boolean;
+  /** 待核对/未发送的草稿列表。 */
+  readonly recoverable: readonly RecoverableDeliveryEntry[];
+  /** 待插入发送的消息文案列表。 */
+  readonly steering: readonly string[];
+  /** 对应插入发送条目的稳定 ID 列表。 */
+  readonly steeringIds?: readonly string[];
+  /** 待整轮后排队发送的消息文案列表。 */
+  readonly followUp: readonly string[];
+  /** 对应排队发送条目的稳定 ID 列表。 */
+  readonly followUpIds?: readonly string[];
+  /** 队列动作回调（`resume` / `pause` / `all` / `acknowledge`）。 */
+  readonly onQueueAction: (action: 'resume' | 'pause' | 'all' | 'acknowledge', itemId: string) => void;
+  /** 将待核对草稿取回至当前输入框的回调。 */
+  readonly onRecoverDraft: (text: string) => void;
+  /** 渲染单条远端队列行动作控件的回调。 */
+  readonly renderItemActions: (itemId: string | undefined, canPromote: boolean) => React.ReactNode;
+}
+
+/**
+ * `[Renderer]` 远端待发队列的顶沿托盘纯内容组件。
+ */
+export const RemoteQueueRimContent: React.FC<RemoteQueueRimContentProps> = React.memo(
+  function RemoteQueueRimContent({
+    paused,
+    reason,
+    statusLabel,
+    hasPendingRemote,
+    issuesComplete,
+    canRetrieve,
+    busy,
+    hasBlockingGate,
+    recoverable,
+    steering,
+    steeringIds,
+    followUp,
+    followUpIds,
+    onQueueAction,
+    onRecoverDraft,
+    renderItemActions,
+  }) {
+    return (
+      <div
+        role="region"
+        aria-label="等待发送队列"
+        data-slot="remote-queue-bar"
+        className="space-y-1.5 px-3 py-2"
+      >
+        <div className="flex items-center justify-between gap-2 text-[11.5px]">
+          <div className="flex items-center gap-2 font-medium text-foreground">
+            <span role="status">
+              {paused ? '已暂停 · ' : ''}
+              {recoverable.length ? `${recoverable.length} 条待核对` : statusLabel || '等待发送'}
+              {reason ? `：${reason}` : ''}
+            </span>
+            <span className="font-mono text-[11px] text-muted-foreground tabular">
+              {steering.length + followUp.length} 条
+            </span>
+          </div>
+          <div className="flex items-center gap-1.5">
+            {paused && hasPendingRemote ? (
+              <button
+                type="button"
+                data-slot="remote-queue-resume-btn"
+                disabled={busy || hasBlockingGate}
+                onClick={() => onQueueAction('resume', '')}
+                className="rounded-sm bg-primary/12 px-2 py-0.5 text-[11px] font-medium text-primary tx-fast select-none hover:bg-primary/20 disabled:opacity-55 cursor-pointer"
+              >
+                恢复发送
+              </button>
+            ) : !paused && hasPendingRemote && issuesComplete ? (
+              <button
+                type="button"
+                data-slot="remote-queue-pause-btn"
+                disabled={busy}
+                onClick={() => onQueueAction('pause', '')}
+                className="rounded-sm px-2 py-0.5 text-[11px] font-medium text-muted-foreground tx-fast select-none hover:bg-muted/60 hover:text-foreground disabled:opacity-55 cursor-pointer"
+              >
+                暂停
+              </button>
+            ) : null}
+            <button
+              type="button"
+              data-slot="remote-queue-clear-btn"
+              disabled={busy || !canRetrieve}
+              hidden={!canRetrieve}
+              onClick={() => onQueueAction('all', '')}
+              className="rounded-sm px-2 py-0.5 text-[11px] font-medium text-primary tx-fast select-none hover:bg-primary/10 disabled:opacity-55 cursor-pointer"
+            >
+              {busy ? '处理中…' : '全部撤回并编辑'}
+            </button>
+          </div>
+        </div>
+        <div className="max-h-48 space-y-1 overflow-y-auto text-[11.5px] text-muted-foreground">
+          {recoverable.map((draft) => (
+            <div key={draft.id} role="alert" className="whitespace-pre-wrap break-words select-text">
+              {draft.state === 'unknown' ? '结果未知，请勿重复发送' : '未发送'}
+              {draft.reason ? `（${draft.reason}）` : ''}：{draft.text}
+              <div className="flex gap-3 text-primary select-none">
+                <button type="button" disabled={busy} onClick={() => onRecoverDraft(draft.text)}>
+                  取回到草稿
+                </button>
+                {issuesComplete ? (
+                  <button
+                    type="button"
+                    data-slot="acknowledge-delivery"
+                    disabled={busy}
+                    onClick={() => onQueueAction('acknowledge', draft.id)}
+                  >
+                    已核对，不重发
+                  </button>
+                ) : null}
+              </div>
+            </div>
+          ))}
+          {steering.map((text, idx) => (
+            <div key={`steer-${idx}`} className="flex items-baseline gap-1.5 truncate">
+              <span className="shrink-0 rounded bg-amber/12 px-1 py-0.5 text-[10px] font-medium text-amber">
+                插入
+              </span>
+              <span className="truncate text-foreground/85 select-text">{text}</span>
+              {renderItemActions(steeringIds?.[idx], idx > 0)}
+            </div>
+          ))}
+          {followUp.map((text, idx) => (
+            <div key={`follow-${idx}`} className="flex items-baseline gap-1.5 truncate">
+              <span className="shrink-0 rounded bg-primary/12 px-1 py-0.5 text-[10px] font-medium text-primary">
+                排队
+              </span>
+              <span className="truncate text-foreground/85 select-text">{text}</span>
+              {renderItemActions(followUpIds?.[idx], idx > 0 || steering.length > 0)}
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  },
+);
+RemoteQueueRimContent.displayName = 'RemoteQueueRimContent';

@@ -24,6 +24,18 @@ export {
 } from './ComposerBar';
 
 export {
+  ComposerDockedRim,
+  DOCKED_RIM_PRIORITY,
+  MAX_VISIBLE_DOCKED_RIM_LAYERS,
+  resolveDockedRimLayers,
+  type ComposerDockedRimConfig,
+  type ComposerDockedRimInput,
+  type ComposerDockedRimPresentation,
+  type ComposerDockedRimProps,
+  type ComposerDockedRimTone,
+} from './ComposerDockedRim';
+
+export {
   applyDraftSkillSelection,
   isAuthRequiredError,
   useComposerSubmit,
