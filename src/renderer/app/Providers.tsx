@@ -334,6 +334,7 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
 
     const unsubCallbackFrame = client.onCallbackFrame?.((frame) => {
       useSessionStore.getState().handleCallbackFrame(frame);
+      useWorkspaceStore.getState().handleCallbackFrame(frame);
     });
 
     const unsubNotice = client.onNotice((frame) => {

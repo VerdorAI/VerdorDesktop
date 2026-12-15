@@ -6,10 +6,12 @@ export interface SubscribeCallbacksRequest {
   'sessionId'?: (string);
   'topics'?: (_verdor_core_v1_CallbackTopic)[];
   'clientId'?: (string);
+  'workspaceRoots'?: (string)[];
 }
 
 export interface SubscribeCallbacksRequest__Output {
   'sessionId': (string);
   'topics': (_verdor_core_v1_CallbackTopic__Output)[];
   'clientId': (string);
+  'workspaceRoots': (string)[];
 }

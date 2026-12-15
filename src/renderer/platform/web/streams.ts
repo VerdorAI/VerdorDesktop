@@ -2256,6 +2256,79 @@ export function normalizeCallbackFrame(
     string,
     unknown
   > | null;
+  const workspaceDiffRaw = (src.workspaceDiffChanged ??
+    src.workspace_diff_changed ??
+    null) as Record<string, unknown> | null;
+
+  const normalizeGitChange = (item: Record<string, unknown>) => ({
+    path: String(item.path ?? ''),
+    status: String(item.status ?? ''),
+    staged: Boolean(item.staged ?? false),
+    oldPath: String(item.oldPath ?? item.old_path ?? ''),
+    additions: Number(item.additions ?? 0) || 0,
+    deletions: Number(item.deletions ?? 0) || 0,
+    hasStats: Boolean(item.hasStats ?? item.has_stats ?? false),
+    isBinary: Boolean(item.isBinary ?? item.is_binary ?? false),
+    stagedAdditions: Number(item.stagedAdditions ?? item.staged_additions ?? 0) || 0,
+    stagedDeletions: Number(item.stagedDeletions ?? item.staged_deletions ?? 0) || 0,
+    hasStagedStats: Boolean(item.hasStagedStats ?? item.has_staged_stats ?? false),
+    stagedIsBinary: Boolean(item.stagedIsBinary ?? item.staged_is_binary ?? false),
+  });
+
+  const normalizeFileDiff = (item: Record<string, unknown>) => ({
+    unifiedDiff: String(item.unifiedDiff ?? item.unified_diff ?? ''),
+    additions: Number(item.additions ?? 0) || 0,
+    deletions: Number(item.deletions ?? 0) || 0,
+    hunkCount: Number(item.hunkCount ?? item.hunk_count ?? 0) || 0,
+    isBinary: Boolean(item.isBinary ?? item.is_binary ?? false),
+    truncated: Boolean(item.truncated ?? false),
+  });
+
+  const normalizedWorkspaceDiff = workspaceDiffRaw
+    ? {
+        workspaceRoot: String(
+          workspaceDiffRaw.workspaceRoot ?? workspaceDiffRaw.workspace_root ?? '',
+        ),
+        revision: String(workspaceDiffRaw.revision ?? '0'),
+        gitMetaChanged: Boolean(
+          workspaceDiffRaw.gitMetaChanged ?? workspaceDiffRaw.git_meta_changed ?? false,
+        ),
+        changedPaths: Array.isArray(
+          workspaceDiffRaw.changedPaths ?? workspaceDiffRaw.changed_paths,
+        )
+          ? (
+              (workspaceDiffRaw.changedPaths ?? workspaceDiffRaw.changed_paths) as unknown[]
+            ).map((p) => String(p ?? ''))
+          : [],
+        fileUpdates: Array.isArray(
+          workspaceDiffRaw.fileUpdates ?? workspaceDiffRaw.file_updates,
+        )
+          ? ((workspaceDiffRaw.fileUpdates ?? workspaceDiffRaw.file_updates) as Record<
+              string,
+              unknown
+            >[]).map((u) => {
+              const changeRaw = (u.change ?? null) as Record<string, unknown> | null;
+              const diffRaw = (u.diff ?? null) as Record<string, unknown> | null;
+              return {
+                relativePath: String(u.relativePath ?? u.relative_path ?? ''),
+                staged: Boolean(u.staged ?? false),
+                removed: Boolean(u.removed ?? false),
+                change: changeRaw ? normalizeGitChange(changeRaw) : null,
+                diff: diffRaw ? normalizeFileDiff(diffRaw) : null,
+                diffOmitted: Boolean(u.diffOmitted ?? u.diff_omitted ?? false),
+              };
+            })
+          : [],
+        overflow: Boolean(workspaceDiffRaw.overflow ?? false),
+        branch: String(workspaceDiffRaw.branch ?? ''),
+        headCommit: String(workspaceDiffRaw.headCommit ?? workspaceDiffRaw.head_commit ?? ''),
+        ahead: Number(workspaceDiffRaw.ahead ?? 0) || 0,
+        behind: Number(workspaceDiffRaw.behind ?? 0) || 0,
+        hasGitSummary: Boolean(
+          workspaceDiffRaw.hasGitSummary ?? workspaceDiffRaw.has_git_summary ?? false,
+        ),
+      }
+    : null;
 
   const normalized: CallbackFrame__Output = {
     callbackId: String(src.callbackId ?? src.callback_id ?? '0'),
@@ -2284,9 +2357,12 @@ export function normalizeCallbackFrame(
           ),
         }
       : null,
+    workspaceDiffChanged: normalizedWorkspaceDiff,
   };
 
-  if (normalized.toolEditProgress) {
+  if (normalized.workspaceDiffChanged) {
+    normalized.payload = 'workspaceDiffChanged';
+  } else if (normalized.toolEditProgress) {
     normalized.payload = 'toolEditProgress';
   } else if (normalized.heartbeat) {
     normalized.payload = 'heartbeat';

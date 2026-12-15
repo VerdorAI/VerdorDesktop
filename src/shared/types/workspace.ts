@@ -12,6 +12,7 @@ import type { DirectoryEntry__Output } from '../gen/verdor/core/v1/DirectoryEntr
 import type { DiscardWorkspaceFilesResponse__Output } from '../gen/verdor/core/v1/DiscardWorkspaceFilesResponse';
 import type { GetFileDiffResponse__Output } from '../gen/verdor/core/v1/GetFileDiffResponse';
 import type { GetGitStatusResponse__Output } from '../gen/verdor/core/v1/GetGitStatusResponse';
+import type { GitFileChange__Output } from '../gen/verdor/core/v1/GitFileChange';
 import type { ImportSkillResponse__Output } from '../gen/verdor/core/v1/ImportSkillResponse';
 import type { ListDirectoryResponse__Output } from '../gen/verdor/core/v1/ListDirectoryResponse';
 import type { LocalSkillCandidate, LocalSkillCandidate__Output } from '../gen/verdor/core/v1/LocalSkillCandidate';
@@ -39,6 +40,7 @@ export type {
   DiscardWorkspaceFilesResponse__Output,
   GetFileDiffResponse__Output,
   GetGitStatusResponse__Output,
+  GitFileChange__Output,
   ImportSkillResponse__Output,
   ListDirectoryResponse__Output,
   LocalSkillCandidate,

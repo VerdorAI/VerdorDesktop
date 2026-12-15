@@ -15,6 +15,7 @@ import {
   useWorkspaceStore,
   type PendingReviewComment,
 } from '@/stores/workspace.store';
+import { selectProgressiveDiffTargets } from '@/stores/workspace/diffSync';
 import { cn } from '@/lib/utils';
 import { SheetContentLoading } from '../SheetContentLoading';
 import { useSheetExpandPhaseContext } from '../sheetExpandPhase';
@@ -41,6 +42,8 @@ interface GitDiffSheetProps {
   root: string;
   files: readonly EnrichedGitFile[];
   active: string | null;
+  /** 是否处于「激活态用户实际查看 Diff」（窗口可见 + 右侧面板展开 + Git 变更视图），缺省为 `true`。 */
+  activeViewing?: boolean;
   comments: readonly PendingReviewComment[];
   moveTo: { id: string; sequence: number; comment?: PendingReviewComment } | null;
   onActive: (id: string) => void;
@@ -68,7 +71,7 @@ function matchingLine(section: HTMLElement | undefined, line: number, side?: Sel
 const SCROLL_EDGE_THRESHOLD_PX = 240;
 
 export function GitDiffSheet(props: GitDiffSheetProps) {
-  const { root, files, active, comments, moveTo, onActive, onNavigate, onComment, onClose, onStage, writable, pendingReview } = props;
+  const { root, files, active, activeViewing = true, comments, moveTo, onActive, onNavigate, onComment, onClose, onStage, writable, pendingReview } = props;
   const { contentReady } = useSheetExpandPhaseContext();
   const sheet = React.useRef<HTMLDivElement>(null);
   const scroll = React.useRef<HTMLDivElement>(null);
@@ -107,7 +110,7 @@ export function GitDiffSheet(props: GitDiffSheetProps) {
 
   // Sheet 展开动画期间先行高优预取当前锚点文件 Diff（零 DOM 重型挂载，数据拉取与动画并行完成）。
   React.useEffect(() => {
-    if (contentReady || !root || !activeFile) return;
+    if (!activeViewing || contentReady || !root || !activeFile) return;
     const key = fileDiffKey(root, activeFile.path, activeFile.staged);
     const cached = useWorkspaceStore.getState().fileDiffCache[key];
     if (cached && cached.source !== 'session_fallback') return;
@@ -115,7 +118,36 @@ export function GitDiffSheet(props: GitDiffSheetProps) {
       .getState()
       .loadFileDiff(root, activeFile.path, activeFile.staged, { priority: 'high' })
       .catch(() => {});
-  }, [contentReady, root, activeFile?.path, activeFile?.staged]);
+  }, [activeViewing, contentReady, root, activeFile?.path, activeFile?.staged]);
+
+  // BUG 0127：仅在激活态用户实际查看 Diff 且展开动画落位后，按低优温和节拍慢慢异步拉完其余 Diff 内容；
+  // 绝不一次性全量并发打满，后续由 CallbackService 增量回调原地更新，离开查看态立刻取消剩余低优队列。
+  const filesSignature = React.useMemo(
+    () => files.map((file) => gitFileId(file)).join('\n'),
+    [files],
+  );
+  React.useEffect(() => {
+    if (!activeViewing || !contentReady || !root || files.length === 0) {
+      useWorkspaceStore.getState().cancelLowPriorityDiffLoads();
+      return;
+    }
+    const store = useWorkspaceStore.getState();
+    const targets = selectProgressiveDiffTargets({
+      root,
+      files,
+      anchorIndex,
+      fileDiffCache: store.fileDiffCache,
+      excludeWindow: renderWindowRef.current,
+    });
+    for (const target of targets) {
+      void store
+        .loadFileDiff(root, target.path, target.staged, { priority: 'low' })
+        .catch(() => {});
+    }
+    return () => {
+      useWorkspaceStore.getState().cancelLowPriorityDiffLoads();
+    };
+  }, [activeViewing, anchorIndex, contentReady, filesSignature, root]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // 仅在展开动画落位后启动宽窄模式 ResizeObserver，杜绝 .tx-sheet 扩张中途触发 unified <-> split 闪切重排。
   React.useEffect(() => {
@@ -310,6 +342,7 @@ export function GitDiffSheet(props: GitDiffSheetProps) {
               const isAnchor = fileIndex === anchorIndex;
               return <GitDiffSection key={id} id={id} root={root} file={file} mode={mode}
                 collapsed={collapsed.has(id)} mountedInWindow={mountedInWindow} isAnchor={isAnchor}
+                activeViewing={activeViewing}
                 cachedBodyHeight={measuredHeights.current.get(id) ?? DIFF_SECTION_DEFAULT_PLACEHOLDER_HEIGHT}
                 onMeasureBodyHeight={handleMeasureBodyHeight}
                 attach={(node) => { if (node) sections.current.set(id, node); else sections.current.delete(id); }}
@@ -343,7 +376,7 @@ export function GitDiffSheet(props: GitDiffSheetProps) {
   }
 }
 
-function GitDiffSection({ id, root, file, mode, collapsed, mountedInWindow, isAnchor,
+function GitDiffSection({ id, root, file, mode, collapsed, mountedInWindow, isAnchor, activeViewing,
   cachedBodyHeight, onMeasureBodyHeight, attach, toggle, onStage, writable,
   comments, onComment, onSelect, selectedLines }: {
   id: string;
@@ -353,6 +386,7 @@ function GitDiffSection({ id, root, file, mode, collapsed, mountedInWindow, isAn
   collapsed: boolean;
   mountedInWindow: boolean;
   isAnchor: boolean;
+  activeViewing: boolean;
   cachedBodyHeight: number;
   onMeasureBodyHeight: (id: string, height: number) => void;
   attach: (node: HTMLElement | null) => void;
@@ -377,9 +411,9 @@ function GitDiffSection({ id, root, file, mode, collapsed, mountedInWindow, isAn
   const filePath = file.path;
   const staged = file.staged;
 
-  // 仅在处于活跃窗口且未折叠时按优先级入队拉取；滑出窗口时取消尚在排队的请求。
+  // 仅在处于激活查看态、活跃窗口且未折叠时按优先级入队拉取；滑出窗口或失活时取消尚在排队的请求。
   React.useEffect(() => {
-    if (!mountedInWindow || collapsed) {
+    if (!activeViewing || !mountedInWindow || collapsed) {
       useWorkspaceStore.getState().cancelQueuedFileDiff(root, filePath, staged);
       return;
     }
@@ -397,7 +431,7 @@ function GitDiffSection({ id, root, file, mode, collapsed, mountedInWindow, isAn
       current = false;
       useWorkspaceStore.getState().cancelQueuedFileDiff(root, filePath, staged);
     };
-  }, [root, filePath, staged, mountedInWindow, collapsed, isAnchor, diff?.source, file.diffPatch, attempt]);
+  }, [activeViewing, root, filePath, staged, mountedInWindow, collapsed, isAnchor, diff?.source, file.diffPatch, attempt]);
 
   // 记录已挂载正文高度，以便滚出活跃窗口卸载重型 DOM 时用精确占位高度防止滚动条跳动。
   React.useEffect(() => {

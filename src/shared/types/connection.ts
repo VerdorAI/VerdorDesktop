@@ -35,6 +35,8 @@ import type { CallbackHeartbeat__Output } from '../gen/verdor/core/v1/CallbackHe
 import type { CallbackTopic__Output } from '../gen/verdor/core/v1/CallbackTopic';
 import type { NoticeFrame__Output } from '../gen/verdor/core/v1/NoticeFrame';
 import type { ToolEditProgressCallback__Output } from '../gen/verdor/core/v1/ToolEditProgressCallback';
+import type { WorkspaceDiffChangedCallback__Output } from '../gen/verdor/core/v1/WorkspaceDiffChangedCallback';
+import type { WorkspaceDiffFileUpdate__Output } from '../gen/verdor/core/v1/WorkspaceDiffFileUpdate';
 import type { StartHarnessAuthRequest } from '../gen/verdor/core/v1/StartHarnessAuthRequest';
 import type { StartHarnessAuthResponse, StartHarnessAuthResponse__Output } from '../gen/verdor/core/v1/StartHarnessAuthResponse';
 import type { SubSessionChangedNotice__Output } from '../gen/verdor/core/v1/SubSessionChangedNotice';
@@ -90,6 +92,8 @@ export type {
   CallbackTopic__Output,
   NoticeFrame__Output,
   ToolEditProgressCallback__Output,
+  WorkspaceDiffChangedCallback__Output,
+  WorkspaceDiffFileUpdate__Output,
   StartHarnessAuthRequest,
   StartHarnessAuthResponse,
   StartHarnessAuthResponse__Output,

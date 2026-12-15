@@ -105,6 +105,8 @@ export function clampDiffWindow(
 
 /** 右侧 Git 变更列表视口步进预拉的判定输入。 */
 export interface GitListPrefetchInput {
+  /** 应用窗口/页面当前是否可见（缺省视为 `true` 以保持单测向后兼容）。 */
+  readonly isWindowVisible?: boolean;
   readonly rightOpen: boolean;
   readonly root: string;
   readonly subView: 'changes' | 'worktrees' | 'checkpoints';
@@ -117,12 +119,13 @@ export interface GitListPrefetchInput {
  * 判断是否应在右侧 Git 变更列表中启用视口可见行步进式 Diff 预拉（严格遵守 `sheet-on-select`，绝不自动打开 Sheet）。
  *
  * @remarks
- * - 仅当右侧栏已打开、位于 `changes` 子视图、存在变更文件且 Sheet 处于合上态（`!sheetOpen`）时返回 `true`；
+ * - 仅当窗口可见、右侧栏已打开、位于 `changes` 子视图、存在变更文件且 Sheet 处于合上态（`!sheetOpen`）时返回 `true`；
  * - 一旦用户主动点击文件展开 Sheet（`sheetOpen === true`），列表背景预拉立即让路，
  *   将并发调度通道全部留给用户当前点选的目标文件与 Sheet 步进窗口。
  */
 export function shouldPrefetchGitListDiffs(input: GitListPrefetchInput): boolean {
   return (
+    input.isWindowVisible !== false &&
     input.rightOpen &&
     Boolean(input.root) &&
     input.subView === 'changes' &&

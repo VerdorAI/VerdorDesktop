@@ -21,6 +21,7 @@ import { StatusMicroBadge } from '@/components/ui/status-badge';
 import { useHoverPlate } from '@/components/ui/useHoverPlate';
 import { CheckpointsTab } from '@/features/workspace-inspector/CheckpointsTab';
 import { splitGitChanges } from '@/stores/workspace/helpers';
+import { computeDiffViewActivity } from '@/stores/workspace/diffSync';
 import { cn } from '@/lib/utils';
 import {
   resolveActiveMountForSession,
@@ -192,6 +193,7 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
   const reviewQueue = useWorkspaceStore((state) => state.pendingReviewComments);
   const writable = useWorkspaceStore((state) => state.gitCapabilities.supportsStageCommitRpc !== false);
   const rightOpen = useUiStore((state) => state.rightOpen);
+  const isWindowVisible = useUiStore((state) => state.isWindowVisible);
   const session = useSessionStore((state) => state.view.session);
   // 仅订阅已提交回合 + 当前活跃回合工具调用签名，流式纯文本增量期间零重渲染（BUG 0087）。
   const committedTurns = useSessionStore((state) => state.committedTurns);
@@ -288,6 +290,28 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
   }, [collapsedMountIds, filter, gitHoverPlate.hide, isMultiMount, root, subView]);
   const isOverlaySheet = pane.sheetOpen && !inlineDetail;
   const sheetOpen = (isOverlaySheet || inlineDetail) && subView === 'changes';
+  const diffActivity = computeDiffViewActivity({
+    isWindowVisible,
+    rightOpen,
+    subView,
+    sheetOpen,
+    hasActiveRepo: Boolean(root && (gitStatus?.isGitRepo !== false || isMultiMount)),
+  });
+
+  // BUG 0127：严格将 Diff 回调同步与渐进异步加载绑定到「激活态用户实际查看」，失活即止且切回自动对账脏台账。
+  React.useEffect(() => {
+    const activeRoots = diffActivity.listActive
+      ? isMultiMount
+        ? mountRepos.map((m) => m.root)
+        : root
+          ? [root]
+          : []
+      : [];
+    ws().setDiffViewActivity(diffActivity.listActive, activeRoots, diffActivity.sheetActive);
+    return () => {
+      ws().setDiffViewActivity(false, [], false);
+    };
+  }, [diffActivity.listActive, diffActivity.sheetActive, isMultiMount, mountRootsKey, root, ws]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const deferredTimeline = React.useDeferredValue(timeline);
   // BUG 0114：未推送提交 100% 消费 Daemon 权威 GetGitStatusResponse.unpushedCommits，不再扫聊天时间线伪造提交列表。
@@ -373,6 +397,7 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
   // 滑出视口或展开 Sheet 时立即取消未发出的列表排队请求，避免大批量改动一次性加载并把通道让给目标 Diff。
   React.useEffect(() => {
     const canPrefetch = shouldPrefetchGitListDiffs({
+      isWindowVisible,
       rightOpen,
       root,
       subView,
@@ -436,7 +461,7 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
       }
       queued.clear();
     };
-  }, [gitStatus?.isGitRepo, rightOpen, root, sheetOpen, subView, visible, ws]);
+  }, [gitStatus?.isGitRepo, isWindowVisible, rightOpen, root, sheetOpen, subView, visible, ws]);
 
   // 若从其他支持展开详情的标签页保持展开态切回 Git，而上次停留在「独立工作目录 / 检查点」，
   // 自动切回「变更」子视图以无缝承接详情区域（在 Git 内主动切离变更时 changeTab 已先收起详情，互不冲突）。
@@ -664,6 +689,7 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
         }
       }}>
       {sheetOpen && <GitDiffSheet key={root} root={root} files={files} active={activeId} moveTo={moveTo}
+        activeViewing={diffActivity.sheetActive}
         comments={diffLineComments} onActive={activate} onNavigate={jump} onComment={jumpReview} writable={writable && !busy}
         onClose={isOverlaySheet ? () => ui().collapsePaneSheet(paneIdx) : undefined}
         onStage={(file) => stage([file.path], file.staged)} pendingReview={review} />}

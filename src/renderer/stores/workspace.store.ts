@@ -9,6 +9,7 @@
 import { create } from 'zustand';
 import {
   normalizeSkillList,
+  type CallbackFrame__Output,
   type CommitWorkspaceChangesResponse__Output,
   type CreateWorktreeInput,
   type DirectoryEntry__Output,
@@ -35,6 +36,11 @@ import {
   putWithLruLimit,
   type DiffLoadPriority,
 } from './workspace/diffScheduler';
+import {
+  applyWorkspaceDiffCallbackToGitStatus,
+  diffGitStatusSlots,
+  isSameFileDiffData,
+} from './workspace/diffSync';
 import {
   createPreviewUrl, EXTERNAL_WORKSPACE_ROOT, externalFileCacheKey, FILE_PAGE_BYTES, FILE_PREVIEW_IDLE_TTL_MS,
   FILE_PREVIEW_LIMIT, fileDiffKey, formatPendingReviewForComposer,
@@ -363,7 +369,23 @@ export interface WorkspaceStoreState {
   gitCapabilities: {
     supportsFileDiffRpc: boolean | null;
     supportsStageCommitRpc: boolean | null;
+    supportsDiffCallback: boolean | null;
   };
+  /** 当前处于「激活态用户实际查看 Diff」的规范化仓库根路径列表（BUG 0127）。 */
+  diffActiveRoots: string[];
+  /** 当前 Diff 详情视图（覆盖 Sheet 或宽屏内嵌直显）是否处于激活展示态。 */
+  diffSheetActive: boolean;
+  /** 各仓库最近一次已应用的 `WorkspaceDiffChangedCallback.revision` 单调水位。 */
+  diffSyncRevisionByRoot: Record<string, number>;
+  /** 非激活查看态期间累计的轻量脏变更台账，待用户重新切回 Diff 激活态时再增量对齐。 */
+  diffDirtyByRoot: Record<
+    string,
+    {
+      readonly paths: readonly string[];
+      readonly gitMetaChanged: boolean;
+      readonly overflow: boolean;
+    }
+  >;
 
   /** 文件系统模块扩展状态（`design/0010`、`design/0055`）。 */
   directoryCache: Record<string, DirectoryEntry__Output[]>;
@@ -606,15 +628,29 @@ export interface WorkspaceStoreState {
   clearMarkdownDraft: (root: string, path: string) => void;
   /** 标签离开/关闭/替换前的脏草稿保存守卫：干净或保存成功返回 `true`，冲突/删除/保存失败返回 `false`。 */
   flushDirtyDraftBeforeLeave: (root: string, path: string) => Promise<boolean>;
-  /** 按并发限流与优先级队列加载单文件差异（高优目标文件插队执行，结果按 LRU 上限缓存）。 */
+  /** 按并发限流与优先级队列加载单文件差异（高优目标文件插队执行，`force` 支持 SWR 原地无闪烁刷新）。 */
   loadFileDiff: (
     workspaceRoot: string,
     filePath: string,
     staged: boolean,
-    options?: { readonly priority?: DiffLoadPriority },
+    options?: { readonly priority?: DiffLoadPriority; readonly force?: boolean },
   ) => Promise<FileDiffData>;
   /** 取消仍在队列中尚未发出的单文件差异请求（用于快速滚离视口时跳过无效拉取）。 */
   cancelQueuedFileDiff: (workspaceRoot: string, filePath: string, staged: boolean) => void;
+  /** 取消全部尚未发出的低优渐进 Diff 预拉任务（失活/收起时即刻止住后台渐进加载）。 */
+  cancelLowPriorityDiffLoads: () => void;
+  /**
+   * 声明当前「激活态用户实际查看 Diff」状态及目标仓库集合（BUG 0127）。
+   * - 进入激活态时按轻量脏台账静默对账并局部刷新受影响文件；
+   * - 离开激活态时立刻取消所有低优渐进预拉，避免后台空耗。
+   */
+  setDiffViewActivity: (
+    active: boolean,
+    roots: readonly string[],
+    sheetActive?: boolean,
+  ) => void;
+  /** 消费来自 `CallbackService.SubscribeCallbacks` 的工作区 Diff 增量回调帧（BUG 0127）。 */
+  handleCallbackFrame: (frame: CallbackFrame__Output) => void;
   createWorktree: (input: CreateWorktreeInput) => Promise<WorktreeInfo__Output>;
   removeWorktree: (input: RemoveWorktreeInput) => Promise<boolean>;
   stageFiles: (workspaceRoot: string, paths: readonly string[], unstage?: boolean) => Promise<StageWorkspaceFilesResponse__Output>;
@@ -1355,7 +1391,12 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
     gitCapabilities: {
       supportsFileDiffRpc: null,
       supportsStageCommitRpc: null,
+      supportsDiffCallback: null,
     },
+    diffActiveRoots: [],
+    diffSheetActive: false,
+    diffSyncRevisionByRoot: {},
+    diffDirtyByRoot: {},
     canonicalRoots: {},
     directoryCache: {},
     expandedDirs: {},
@@ -1546,6 +1587,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
         const statusCurrent = revision === version(gitVersions, targetRoot) && read === version(gitReads, targetRoot);
         const show = foreground && request === gitRequest;
         let newlyChangedFileDirs: string[] = [];
+        let swrRefreshSlots: Array<{ path: string; staged: boolean }> = [];
         set((prev) => {
           const prevCached = prev.gitStatusByRoot[targetRoot];
           const nextStatus =
@@ -1554,6 +1596,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
                 ? prevCached
                 : status.value
               : undefined;
+          let nextDiffCache = prev.fileDiffCache;
           if (nextStatus && nextStatus !== prevCached) {
             const prevPaths = new Set((prevCached?.changes ?? []).map((c) => c.path));
             const nextPaths = new Set(nextStatus.changes.map((c) => c.path));
@@ -1576,6 +1619,46 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
               }
             }
             newlyChangedFileDirs = [...dirSet];
+
+            // BUG 0127：仅清理已不再存在于权威变更集的失效 Diff 条目；保留未变化条目避免全局刷新闪屏。
+            const slotDelta = diffGitStatusSlots(prevCached, nextStatus);
+            const prefix = `${targetRoot}::`;
+            const isActiveDiffRoot = prev.diffActiveRoots.includes(targetRoot);
+            const supportsCallback = prev.gitCapabilities.supportsDiffCallback === true;
+            const changedSlotKeys = new Set(
+              slotDelta.changedSlots.map((slot) => `${slot.staged ? 'staged' : 'unstaged'}::${slot.path}`),
+            );
+            let cacheMutated = false;
+            const candidateCache: Record<string, FileDiffData> = {};
+            for (const [k, entry] of Object.entries(prev.fileDiffCache)) {
+              if (!k.startsWith(prefix)) {
+                candidateCache[k] = entry;
+                continue;
+              }
+              const slotKey = k.slice(prefix.length);
+              if (!slotDelta.liveSlotKeys.has(slotKey)) {
+                // 文件已提交、还原或移出变更集：局部移除死缓存。
+                cacheMutated = true;
+                diffRequests.delete(k);
+                diffScheduler.cancel(k);
+                continue;
+              }
+              if (changedSlotKeys.has(slotKey) && !supportsCallback) {
+                if (isActiveDiffRoot) {
+                  // 激活查看态下保留旧画面做 SWR 原地刷新，杜绝闪回「正在读取差异…」。
+                  candidateCache[k] = entry;
+                  swrRefreshSlots.push({ path: entry.filePath, staged: entry.staged });
+                } else {
+                  // 非激活态且旧版 Daemon 无回调时，仅精准淘汰已变化文件的旧缓存。
+                  cacheMutated = true;
+                }
+                continue;
+              }
+              candidateCache[k] = entry;
+            }
+            if (cacheMutated) {
+              nextDiffCache = candidateCache;
+            }
           }
           return {
             ...(nextStatus !== undefined && {
@@ -1585,6 +1668,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
                   ? prev.gitStatusByRoot
                   : { ...prev.gitStatusByRoot, [targetRoot]: nextStatus },
             }),
+            ...(nextDiffCache !== prev.fileDiffCache && { fileDiffCache: nextDiffCache }),
             ...(show && {
               worktrees: worktrees.status === 'fulfilled' && worktrees.value ? worktrees.value : prev.worktrees,
               loadingGit: false,
@@ -1592,6 +1676,11 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
             }),
           };
         });
+        for (const slot of swrRefreshSlots) {
+          void get()
+            .loadFileDiff(targetRoot, slot.path, slot.staged, { priority: 'normal', force: true })
+            .catch(() => {});
+        }
         // BUG 0050：Git 状态捕获到新增/删除文件时，同步重拉已缓存的父目录并失效搜索缓存，确保文件树与 Diff 同步及时。
         if (newlyChangedFileDirs.length > 0 && typeof getVerdorClient().listDirectory === 'function') {
           const rootPrefix = `${targetRoot}::`;
@@ -2880,16 +2969,18 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
       const path = normalizedPath;
       const key = fileDiffKey(root, path, staged);
       const priority: DiffLoadPriority = options?.priority ?? 'normal';
+      const force = Boolean(options?.force);
       const cached = get().fileDiffCache[key];
       const git = get().gitStatusByRoot[root] ?? (get().gitStatusRoot === root ? get().gitStatus : null);
       const oldPath = git?.changes.find((item) => item.path === path)?.oldPath || undefined;
-      if (cached?.source === 'daemon_rpc') return Promise.resolve(cached);
+      if (!force && cached?.source === 'daemon_rpc') return Promise.resolve(cached);
       const pending = diffRequests.get(key);
-      if (pending) {
-        if (priority === 'high') {
-          diffScheduler.prioritize(key);
-        }
+      if (pending && !force) {
+        diffScheduler.prioritize(key, priority);
         return pending;
+      }
+      if (pending && force) {
+        diffScheduler.cancel(key);
       }
 
       const request: Promise<FileDiffData> = diffScheduler
@@ -2928,20 +3019,31 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
         )
         .then(({ data, unsupportedRpc }) => {
           if (diffRequests.get(key) === request) {
-            set((prev) => ({
-              fileDiffCache: putWithLruLimit(
-                prev.fileDiffCache,
-                key,
-                data,
-                FILE_DIFF_CACHE_MAX_ENTRIES,
-              ),
-              ...(unsupportedRpc && {
-                gitCapabilities: { ...prev.gitCapabilities, supportsFileDiffRpc: false },
-              }),
-              ...(data.source === 'daemon_rpc' && {
-                gitCapabilities: { ...prev.gitCapabilities, supportsFileDiffRpc: true },
-              }),
-            }));
+            set((prev) => {
+              const unchanged = isSameFileDiffData(prev.fileDiffCache[key], data);
+              const nextCaps =
+                unsupportedRpc
+                  ? { ...prev.gitCapabilities, supportsFileDiffRpc: false }
+                  : data.source === 'daemon_rpc' && prev.gitCapabilities.supportsFileDiffRpc !== true
+                    ? { ...prev.gitCapabilities, supportsFileDiffRpc: true }
+                    : prev.gitCapabilities;
+              if (unchanged && nextCaps === prev.gitCapabilities) {
+                return prev;
+              }
+              return {
+                ...(unchanged
+                  ? {}
+                  : {
+                      fileDiffCache: putWithLruLimit(
+                        prev.fileDiffCache,
+                        key,
+                        data,
+                        FILE_DIFF_CACHE_MAX_ENTRIES,
+                      ),
+                    }),
+                ...(nextCaps !== prev.gitCapabilities && { gitCapabilities: nextCaps }),
+              };
+            });
           }
           return data;
         })
@@ -2958,6 +3060,278 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
       const key = fileDiffKey(root, normalizedPath, staged);
       if (diffScheduler.cancel(key)) {
         diffRequests.delete(key);
+      }
+    },
+
+    cancelLowPriorityDiffLoads: () => {
+      diffScheduler.cancelLowPriority();
+    },
+
+    setDiffViewActivity: (active, roots, sheetActive = false) => {
+      const normalizedRoots: string[] = [];
+      const seen = new Set<string>();
+      const canonicalMap = get().canonicalRoots;
+      if (active) {
+        for (const raw of roots) {
+          const clean = sanitizeWorkspaceRpcRoot(raw);
+          if (!clean) continue;
+          if (!seen.has(clean)) {
+            seen.add(clean);
+            normalizedRoots.push(clean);
+          }
+          const canonical = canonicalMap[clean];
+          if (canonical && !seen.has(canonical)) {
+            seen.add(canonical);
+            normalizedRoots.push(canonical);
+          }
+        }
+      }
+
+      const effectiveActive = active && normalizedRoots.length > 0;
+      const effectiveSheetActive = effectiveActive && Boolean(sheetActive);
+      const prev = get();
+      const sameRoots =
+        prev.diffActiveRoots.length === normalizedRoots.length &&
+        prev.diffActiveRoots.every((item, idx) => item === normalizedRoots[idx]);
+
+      if (!effectiveSheetActive) {
+        diffScheduler.cancelLowPriority();
+      }
+
+      if (sameRoots && prev.diffSheetActive === effectiveSheetActive) {
+        return;
+      }
+
+      const dirtyToReconcile: Array<{
+        root: string;
+        paths: readonly string[];
+        gitMetaChanged: boolean;
+        overflow: boolean;
+      }> = [];
+      let nextDirtyByRoot = prev.diffDirtyByRoot;
+      if (effectiveActive) {
+        for (const root of normalizedRoots) {
+          const dirty = prev.diffDirtyByRoot[root];
+          if (!dirty) continue;
+          dirtyToReconcile.push({
+            root,
+            paths: dirty.paths,
+            gitMetaChanged: dirty.gitMetaChanged,
+            overflow: dirty.overflow,
+          });
+          if (nextDirtyByRoot === prev.diffDirtyByRoot) {
+            nextDirtyByRoot = { ...prev.diffDirtyByRoot };
+          }
+          delete nextDirtyByRoot[root];
+        }
+      }
+
+      set({
+        diffActiveRoots: normalizedRoots,
+        diffSheetActive: effectiveSheetActive,
+        ...(nextDirtyByRoot !== prev.diffDirtyByRoot && { diffDirtyByRoot: nextDirtyByRoot }),
+      });
+
+      // 从非激活态切回实际查看 Diff 时，对累计脏记录做静默 SWR 对账与局部受影响文件补拉（绝不整仓清屏）。
+      for (const item of dirtyToReconcile) {
+        void get().loadWorkspaceGit(item.root, { silent: true }).catch(() => {});
+        const cache = get().fileDiffCache;
+        for (const relPath of item.paths) {
+          for (const staged of [false, true] as const) {
+            const key = fileDiffKey(item.root, relPath, staged);
+            if (cache[key]) {
+              void get()
+                .loadFileDiff(item.root, relPath, staged, { priority: 'normal', force: true })
+                .catch(() => {});
+            }
+          }
+        }
+      }
+    },
+
+    handleCallbackFrame: (frame) => {
+      const cb =
+        frame.payload === 'workspaceDiffChanged'
+          ? frame.workspaceDiffChanged
+          : frame.workspaceDiffChanged ?? null;
+      if (!cb) return;
+      const rawRoot = sanitizeWorkspaceRpcRoot(cb.workspaceRoot);
+      if (!rawRoot) return;
+
+      const state = get();
+      const aliases = Object.entries(state.canonicalRoots)
+        .filter(([, canonical]) => canonical === rawRoot)
+        .map(([alias]) => alias);
+      const targetRoots = [...new Set([rawRoot, ...aliases])];
+      const incomingRev = Number(cb.revision || 0) || 0;
+
+      const swrRefetchTargets: Array<{
+        root: string;
+        path: string;
+        staged: boolean;
+        priority: DiffLoadPriority;
+      }> = [];
+      const reconcileStatusRoots: string[] = [];
+
+      set((prev) => {
+        let nextCaps = prev.gitCapabilities;
+        if (nextCaps.supportsDiffCallback !== true) {
+          nextCaps = { ...nextCaps, supportsDiffCallback: true };
+        }
+        let nextRevisions = prev.diffSyncRevisionByRoot;
+        let nextDirtyByRoot = prev.diffDirtyByRoot;
+        let nextDiffCache = prev.fileDiffCache;
+        let nextGitStatusByRoot = prev.gitStatusByRoot;
+        let nextGitStatus = prev.gitStatus;
+
+        for (const root of targetRoots) {
+          const prevRev = nextRevisions[root] ?? 0;
+          if (incomingRev > 0 && incomingRev <= prevRev) {
+            continue;
+          }
+          const revisionGap = prevRev > 0 && incomingRev > prevRev + 1;
+          if (incomingRev > 0) {
+            if (nextRevisions === prev.diffSyncRevisionByRoot) {
+              nextRevisions = { ...prev.diffSyncRevisionByRoot };
+            }
+            nextRevisions[root] = incomingRev;
+          }
+
+          const isActiveDiffRoot = prev.diffActiveRoots.includes(root);
+          const changedPathSet = new Set<string>();
+          for (const p of cb.changedPaths ?? []) {
+            if (p) changedPathSet.add(p);
+          }
+          for (const u of cb.fileUpdates ?? []) {
+            if (u.relativePath) changedPathSet.add(u.relativePath);
+          }
+
+          if (!isActiveDiffRoot) {
+            // 非激活态（用户未在看 Diff）：零 GetFileDiff 请求、零重型 Diff 渲染，仅记录轻量脏水位供切回查看时对齐。
+            const existingDirty = nextDirtyByRoot[root];
+            const mergedPaths = new Set<string>(existingDirty?.paths ?? []);
+            for (const p of changedPathSet) {
+              if (mergedPaths.size >= 128) break;
+              mergedPaths.add(p);
+            }
+            if (nextDirtyByRoot === prev.diffDirtyByRoot) {
+              nextDirtyByRoot = { ...prev.diffDirtyByRoot };
+            }
+            nextDirtyByRoot[root] = {
+              paths: [...mergedPaths],
+              gitMetaChanged: Boolean(existingDirty?.gitMetaChanged || cb.gitMetaChanged || revisionGap),
+              overflow: Boolean(existingDirty?.overflow || cb.overflow || mergedPaths.size >= 128),
+            };
+            continue;
+          }
+
+          // 激活查看态：按单文件回调原地增量更新 fileDiffCache 与 gitStatusByRoot，零全局刷新。
+          for (const update of cb.fileUpdates ?? []) {
+            const relPath = update.relativePath || update.change?.path || '';
+            if (!relPath) continue;
+            const staged = Boolean(update.staged);
+            const key = fileDiffKey(root, relPath, staged);
+
+            if (update.removed) {
+              if (key in nextDiffCache) {
+                if (nextDiffCache === prev.fileDiffCache) {
+                  nextDiffCache = { ...prev.fileDiffCache };
+                }
+                delete nextDiffCache[key];
+              }
+              diffRequests.delete(key);
+              diffScheduler.cancel(key);
+              continue;
+            }
+
+            if (update.diff && !update.diffOmitted) {
+              const nextEntry: FileDiffData = {
+                unifiedDiff: update.diff.unifiedDiff ?? '',
+                additions: update.diff.additions ?? 0,
+                deletions: update.diff.deletions ?? 0,
+                hunkCount: update.diff.hunkCount ?? 0,
+                isBinary: Boolean(update.diff.isBinary),
+                truncated: Boolean(update.diff.truncated),
+                filePath: relPath,
+                oldPath: update.change?.oldPath || nextDiffCache[key]?.oldPath || undefined,
+                staged,
+                source: 'daemon_rpc',
+              };
+              if (!isSameFileDiffData(nextDiffCache[key], nextEntry)) {
+                nextDiffCache = putWithLruLimit(
+                  nextDiffCache,
+                  key,
+                  nextEntry,
+                  FILE_DIFF_CACHE_MAX_ENTRIES,
+                );
+              }
+            } else if (
+              key in nextDiffCache ||
+              (prev.diffSheetActive &&
+                prev.selectedFilePath === relPath &&
+                prev.selectedDiffStaged === staged)
+            ) {
+              // 回调省略了超大/批量正文：保留旧画面（绝不删缓存闪白），仅对受影响单文件发起 SWR 原地补拉。
+              swrRefetchTargets.push({
+                root,
+                path: relPath,
+                staged,
+                priority:
+                  prev.selectedFilePath === relPath && prev.selectedDiffStaged === staged
+                    ? 'high'
+                    : 'normal',
+              });
+            }
+          }
+
+          const prevStatusForRoot =
+            nextGitStatusByRoot[root] ?? (prev.gitStatusRoot === root ? prev.gitStatus : null);
+          const patchedStatus = applyWorkspaceDiffCallbackToGitStatus(prevStatusForRoot, cb);
+          if (patchedStatus && patchedStatus !== prevStatusForRoot) {
+            if (nextGitStatusByRoot === prev.gitStatusByRoot) {
+              nextGitStatusByRoot = { ...prev.gitStatusByRoot };
+            }
+            nextGitStatusByRoot[root] = patchedStatus;
+            if (prev.gitStatusRoot === root) {
+              nextGitStatus = patchedStatus;
+            }
+          }
+
+          if (cb.gitMetaChanged || cb.overflow || revisionGap) {
+            reconcileStatusRoots.push(root);
+          }
+        }
+
+        if (
+          nextCaps === prev.gitCapabilities &&
+          nextRevisions === prev.diffSyncRevisionByRoot &&
+          nextDirtyByRoot === prev.diffDirtyByRoot &&
+          nextDiffCache === prev.fileDiffCache &&
+          nextGitStatusByRoot === prev.gitStatusByRoot &&
+          nextGitStatus === prev.gitStatus
+        ) {
+          return prev;
+        }
+        return {
+          ...(nextCaps !== prev.gitCapabilities && { gitCapabilities: nextCaps }),
+          ...(nextRevisions !== prev.diffSyncRevisionByRoot && { diffSyncRevisionByRoot: nextRevisions }),
+          ...(nextDirtyByRoot !== prev.diffDirtyByRoot && { diffDirtyByRoot: nextDirtyByRoot }),
+          ...(nextDiffCache !== prev.fileDiffCache && { fileDiffCache: nextDiffCache }),
+          ...(nextGitStatusByRoot !== prev.gitStatusByRoot && { gitStatusByRoot: nextGitStatusByRoot }),
+          ...(nextGitStatus !== prev.gitStatus && { gitStatus: nextGitStatus }),
+        };
+      });
+
+      for (const target of swrRefetchTargets) {
+        void get()
+          .loadFileDiff(target.root, target.path, target.staged, {
+            priority: target.priority,
+            force: true,
+          })
+          .catch(() => {});
+      }
+      for (const root of reconcileStatusRoots) {
+        get().scheduleWorkspaceGitRefresh(root, 180);
       }
     },
 
@@ -3159,12 +3533,35 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
         });
         scheduleFilePreviewEviction();
         if (gitChanged) {
-          invalidateDiffs(root);
+          // BUG 0127：严禁在收到粗粒度 WorkspaceFsChangedNotice 时无差别清空整仓 fileDiffCache（杜绝全局闪屏重拉）。
+          // - 支持 CallbackService Diff 回调时，由 WorkspaceDiffChangedCallback 按单文件粒度原地更新；
+          // - 兼容旧版 Daemon 或非激活查看态时，仅标记轻量脏态并在 SWR Git 刷新返回后按差集精准剔除/局部补拉。
+          const currentState = get();
+          const supportsCallback = currentState.gitCapabilities.supportsDiffCallback === true;
+          const isActiveDiffRoot = currentState.diffActiveRoots.includes(root);
+          if (!isActiveDiffRoot && !supportsCallback) {
+            set((prev) => {
+              const existing = prev.diffDirtyByRoot[root];
+              if (existing?.gitMetaChanged) return prev;
+              return {
+                diffDirtyByRoot: {
+                  ...prev.diffDirtyByRoot,
+                  [root]: {
+                    paths: existing?.paths ?? [],
+                    gitMetaChanged: true,
+                    overflow: Boolean(existing?.overflow),
+                  },
+                },
+              };
+            });
+          }
           // 活跃工作区与多挂载监听中的仓库均走防抖 SWR 静默刷新；未监听的非活跃工作区失效旧缓存。
           // 纯 Git 状态变动不再无差别强刷全部已缓存目录：RightFilesPane 的徽标直接叠加 gitStatusByRoot，
           // 若 Git 发现新增/删除文件，loadWorkspaceGit 会自动精准刷新受影响的父目录并失效 mentionsCache（BUG 0050）。
           if (foreground === root || activeWatchedRoots.has(root)) {
-            get().scheduleWorkspaceGitRefresh(root, 240, { background: foreground !== root });
+            if (!supportsCallback || !isActiveDiffRoot) {
+              get().scheduleWorkspaceGitRefresh(root, 240, { background: foreground !== root });
+            }
           } else {
             bump(gitVersions, root);
             set((prev) => {
@@ -3495,7 +3892,12 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
         gitCapabilities: {
           supportsFileDiffRpc: null,
           supportsStageCommitRpc: null,
+          supportsDiffCallback: null,
         },
+        diffActiveRoots: [],
+        diffSheetActive: false,
+        diffSyncRevisionByRoot: {},
+        diffDirtyByRoot: {},
         canonicalRoots: {},
         directoryCache: {},
         expandedDirs: {},

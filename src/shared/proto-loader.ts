@@ -146,6 +146,14 @@ export type {
   ToolEditProgressCallback__Output,
 } from './gen/verdor/core/v1/ToolEditProgressCallback';
 export type {
+  WorkspaceDiffFileUpdate,
+  WorkspaceDiffFileUpdate__Output,
+} from './gen/verdor/core/v1/WorkspaceDiffFileUpdate';
+export type {
+  WorkspaceDiffChangedCallback,
+  WorkspaceDiffChangedCallback__Output,
+} from './gen/verdor/core/v1/WorkspaceDiffChangedCallback';
+export type {
   ApprovalPendingNotice,
   ApprovalPendingNotice__Output,
 } from './gen/verdor/core/v1/ApprovalPendingNotice';
