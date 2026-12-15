@@ -28,6 +28,7 @@ import { EXTERNAL_WORKSPACE_ROOT } from '@/stores/workspace/helpers';
 import { RightModuleIcon, RightPluginIcon } from './RightModuleIcon';
 import { RightModulePickerPopover } from './RightModulePickerPopover';
 import { useRightTabDragContext } from './RightTabDragContext';
+import { useTransientLocalBlur } from './files/filePreview';
 import { splitSheetItemPath } from './rightSideHelpers';
 
 // ==============================
@@ -522,7 +523,9 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
             aria-label="已打开文件标签"
             className="no-scrollbar flex h-9 shrink-0 items-center gap-1 overflow-x-auto border-b border-border/70 bg-muted/25 px-2 text-[11.5px]"
           >
-            {visibleFileTabs.map((fileTab) => {
+            {(() => {
+              const previewOrdinalByRoot = new Map<string, number>();
+              return visibleFileTabs.map((fileTab) => {
               const { fileName, dirPath } = splitSheetItemPath(fileTab.path);
               const isActive =
                 pane.selectedItemPath === fileTab.path &&
@@ -551,9 +554,17 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
                     ? `${matchedMount.mountAlias}/${dirPath}`
                     : matchedMount.mountAlias
                   : dirPath;
+              // 斜体预览标签按工作区复用稳定槽位 key，切换预览文件时外框与关闭按钮保持静止，仅内部文件名局部模糊切换。
+              const tabKey = fileTab.pinned
+                ? `${fileTab.root}::${fileTab.path}`
+                : (() => {
+                    const ord = previewOrdinalByRoot.get(fileTab.root) ?? 0;
+                    previewOrdinalByRoot.set(fileTab.root, ord + 1);
+                    return `${fileTab.root}::__preview__::${ord}`;
+                  })();
               return (
                 <div
-                  key={`${fileTab.root}::${fileTab.path}`}
+                  key={tabKey}
                   data-slot="files-open-tab"
                   data-file-path={fileTab.path}
                   data-external={fileTab.isExternal ? 'true' : undefined}
@@ -590,14 +601,11 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
                     className="inline-flex min-w-0 items-center gap-1.5 cursor-pointer focus:outline-none"
                   >
                     <FileTypeColorIcon filePath={fileTab.path} size={13} className="shrink-0" />
-                    <span
-                      className={cn(
-                        'truncate font-mono text-[11.5px]',
-                        fileTab.pinned ? 'font-medium not-italic' : 'italic pr-0.5',
-                      )}
-                    >
-                      {fileName || fileTab.path}
-                    </span>
+                    <FileOpenTabName
+                      filePath={fileTab.path}
+                      fileName={fileName || fileTab.path}
+                      pinned={fileTab.pinned}
+                    />
                     {isTabDirty ? (
                       <span
                         data-slot="files-open-tab-dirty-dot"
@@ -640,7 +648,8 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
                   </button>
                 </div>
               );
-            })}
+            });
+            })()}
           </div>
         ) : showDesktopDetailTitleBar ? (
           <div
@@ -720,3 +729,35 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
   );
 };
 RightSideCardHeader.displayName = 'RightSideCardHeader';
+
+// ==============================
+// 私有斜体预览标签内部文件名模糊切换组件
+// ==============================
+
+interface FileOpenTabNameProps {
+  readonly filePath: string;
+  readonly fileName: string;
+  readonly pinned: boolean;
+}
+
+function FileOpenTabName({ filePath, fileName, pinned }: FileOpenTabNameProps) {
+  const blurRef = useTransientLocalBlur<HTMLSpanElement>(filePath, {
+    enabled: !pinned,
+    radiusPx: 2.2,
+    durationMs: 180,
+    fromOpacity: 0.34,
+  });
+
+  return (
+    <span
+      ref={blurRef}
+      data-slot="files-open-tab-name"
+      className={cn(
+        'truncate font-mono text-[11.5px]',
+        pinned ? 'font-medium not-italic' : 'italic pr-0.5',
+      )}
+    >
+      {fileName}
+    </span>
+  );
+}

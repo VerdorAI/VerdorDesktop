@@ -805,7 +805,6 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
       {showDetail && (
         activeSheetPath ? (
           <FilePreviewSheet
-            key={`${activeSheetRoot}::${activeSheetPath}`}
             root={activeSheetRoot}
             path={activeSheetPath}
             isExternal={isExternalSheet}

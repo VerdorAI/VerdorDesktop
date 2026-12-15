@@ -1,5 +1,6 @@
 import * as React from 'react';
 import { Popover } from '@base-ui/react/popover';
+import { AnimatePresence, m } from 'motion/react';
 import {
   AtSign,
   Check,
@@ -23,8 +24,17 @@ import {
 } from '@/components/markdown';
 import { ReadonlyParagraphGutter } from '@/components/markdown-editor/ReadonlyParagraphGutter';
 import type { ParagraphReviewDraftTarget } from '@/components/markdown-editor/ReviewDraftPopover';
+import {
+  EASE_OUT_EXPO,
+  TRANSITION_REDUCED_FADE,
+  resolveEffectiveMotionMode,
+} from '@/lib/motion';
 import { cn } from '@/lib/utils';
-import { useUiStore, type RightPaneState } from '@/stores/ui.store';
+import {
+  useUiStore,
+  type ResolvedMotionMode,
+  type RightPaneState,
+} from '@/stores/ui.store';
 import {
   fileDiffKey,
   useWorkspaceStore,
@@ -36,7 +46,12 @@ import { jumpToPendingReviewComment, PendingReview } from '../git/PendingReview'
 import { SheetContentLoading } from '../SheetContentLoading';
 import { useSheetExpandPhaseContext } from '../sheetExpandPhase';
 import { FileConflictDiffDialog } from './FileConflictDiffDialog';
-import { getFilePreviewKind, useWorkspaceFile } from './filePreview';
+import {
+  getFilePreviewKind,
+  splitFileBreadcrumbDiff,
+  useTransientLocalBlur,
+  useWorkspaceFile,
+} from './filePreview';
 
 /** 按需异步分包懒加载 TipTap 混合块级 Markdown 编辑器，确保首屏与聊天区零 `@tiptap/*` 体积渗入。 */
 const LazyMarkdownWysiwygEditor = React.lazy(() => import('@/components/markdown-editor'));
@@ -105,6 +120,9 @@ export function FilePreviewSheet({
   const markdownAutoSave = useUiStore((state) => state.markdownAutoSave);
   const sourceAutoSave = useUiStore((state) => state.sourceAutoSave);
   const globalCodeWrap = useUiStore((state) => state.codeWrap);
+  const resolvedMotionMode = useUiStore((state) => state.resolvedMotionMode);
+  const isWindowVisible = useUiStore((state) => state.isWindowVisible);
+  const effectiveMotionMode = resolveEffectiveMotionMode(resolvedMotionMode, isWindowVisible);
   const supportsFileWriteRpc = useWorkspaceStore((state) => state.supportsFileWriteRpc);
   const fileDraft = useWorkspaceStore((state) => state.fileDrafts[docKey]);
   const revealMarkdownBlockRequest = useWorkspaceStore((state) => state.revealMarkdownBlockRequest);
@@ -156,6 +174,14 @@ export function FilePreviewSheet({
   React.useEffect(() => {
     setConflictDiffOpen(false);
     setCopiedContent(false);
+    setDiffError(null);
+    setDiffAttempt(0);
+    setActualSize(false);
+    setDimensions('');
+    setOpenCommentSeq(0);
+    if (scrollContainerRef.current) {
+      scrollContainerRef.current.scrollTop = 0;
+    }
   }, [docKey]);
 
   React.useEffect(() => {
@@ -450,46 +476,67 @@ export function FilePreviewSheet({
     >
       <div className="flex min-h-10 shrink-0 flex-wrap items-center gap-1 border-b border-border px-2 text-xs select-none">
         <FileTypeColorIcon filePath={path} size={15} className="shrink-0" />
-        {isExternal ? (
-          <span
-            data-slot="file-preview-external-badge"
-            className="shrink-0 rounded border border-border/80 bg-muted px-1.5 py-0.5 text-[10.5px] font-medium text-muted-foreground"
-          >
-            外部 · 只读
-          </span>
-        ) : null}
-        <div
-          title={pathTitle}
-          className="min-w-20 flex-1 truncate font-mono text-[length:var(--code-font-size)]"
-        >
-          {isExternal ? displayPath : path.split('/').join(' › ')}
-        </div>
-
-        {/* Markdown 渲染态编辑状态与保存按钮 */}
-        {canEditMarkdownRender ? (
-          <>
-            <span
-              data-slot="markdown-save-status"
-              className={cn(
-                'inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] font-medium',
-                fileDraft?.saveState === 'conflict' || fileDraft?.saveState === 'deleted'
-                  ? 'bg-amber/14 text-amber-foreground'
-                  : fileDraft?.saveState === 'dirty'
-                    ? 'bg-primary/12 text-primary'
-                    : 'text-muted-foreground',
-              )}
+        <AnimatePresence initial={false}>
+          {isExternal ? (
+            <ToolbarActionSlide
+              key="external-badge"
+              motionMode={effectiveMotionMode}
+              slot="file-preview-external-badge-motion"
             >
-              {fileDraft?.saveState === 'saving' || fileDraft?.inFlight
-                ? '正在保存…'
-                : fileDraft?.saveState === 'conflict'
-                  ? '文件已在别处修改'
-                  : fileDraft?.saveState === 'deleted'
-                    ? '文件已在磁盘移除'
+              <span
+                data-slot="file-preview-external-badge"
+                className="shrink-0 rounded border border-border/80 bg-muted px-1.5 py-0.5 text-[10.5px] font-medium text-muted-foreground"
+              >
+                外部 · 只读
+              </span>
+            </ToolbarActionSlide>
+          ) : null}
+        </AnimatePresence>
+        <FileBreadcrumbPath
+          root={root}
+          displayPath={displayPath}
+          pathTitle={pathTitle}
+          isExternal={isExternal}
+        />
+
+        {/* 动态操作区（Markdown 保存状态 / 源码编辑工具）：采用划入 + 渐入渐出，禁止整组模糊 */}
+        <AnimatePresence initial={false}>
+          {canEditMarkdownRender ? (
+            <ToolbarActionSlide
+              key="markdown-save-status"
+              motionMode={effectiveMotionMode}
+              slot="file-toolbar-action-motion"
+            >
+              <span
+                data-slot="markdown-save-status"
+                className={cn(
+                  'inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] font-medium',
+                  fileDraft?.saveState === 'conflict' || fileDraft?.saveState === 'deleted'
+                    ? 'bg-amber/14 text-amber-foreground'
                     : fileDraft?.saveState === 'dirty'
-                      ? '有未保存修改'
-                      : '已保存'}
-            </span>
-            {isDirty || !markdownAutoSave ? (
+                      ? 'bg-primary/12 text-primary'
+                      : 'text-muted-foreground',
+                )}
+              >
+                {fileDraft?.saveState === 'saving' || fileDraft?.inFlight
+                  ? '正在保存…'
+                  : fileDraft?.saveState === 'conflict'
+                    ? '文件已在别处修改'
+                    : fileDraft?.saveState === 'deleted'
+                      ? '文件已在磁盘移除'
+                      : fileDraft?.saveState === 'dirty'
+                        ? '有未保存修改'
+                        : '已保存'}
+              </span>
+            </ToolbarActionSlide>
+          ) : null}
+
+          {canEditMarkdownRender && (isDirty || !markdownAutoSave) ? (
+            <ToolbarActionSlide
+              key="markdown-save-btn"
+              motionMode={effectiveMotionMode}
+              slot="file-toolbar-action-motion"
+            >
               <button
                 type="button"
                 data-slot="markdown-editor-save-btn"
@@ -506,39 +553,56 @@ export function FilePreviewSheet({
                 <Save className="size-3" />
                 <span>{effectiveSaving ? '保存中…' : '保存'}</span>
               </button>
-            ) : null}
-          </>
-        ) : null}
+            </ToolbarActionSlide>
+          ) : null}
 
-        {/* 源码态一体化操作区（可写态显示保存/撤销，所有源码态统一显示换行/复制） */}
-        {isUnifiedSourceView && canWrite && isDirty ? (
-          <span
-            data-slot="source-editor-dirty-badge"
-            className="inline-flex shrink-0 items-center gap-1 rounded bg-primary/12 px-1.5 py-0.5 text-[10.5px] font-medium text-primary"
-          >
-            <span aria-hidden="true" className="size-1.5 rounded-full bg-primary" />
-            有未保存修改
-          </span>
-        ) : null}
-        {isUnifiedSourceView && canWrite ? (
-          <>
-            <button
-              type="button"
-              data-slot="source-editor-save-btn"
-              disabled={!isDirty || effectiveSaving}
-              title="保存修改（⌘/Ctrl + S）"
-              className={cn(
-                'inline-flex items-center gap-1 rounded px-2 py-1 text-[11.5px] font-medium tx-fast',
-                isDirty
-                  ? 'bg-primary text-primary-foreground cursor-pointer hover:opacity-90 disabled:opacity-50'
-                  : 'text-muted-foreground opacity-45',
-              )}
-              onClick={() => void handleSaveFile()}
+          {isUnifiedSourceView && canWrite && isDirty ? (
+            <ToolbarActionSlide
+              key="source-dirty-badge"
+              motionMode={effectiveMotionMode}
+              slot="file-toolbar-action-motion"
             >
-              <Save className="size-3" />
-              <span>{effectiveSaving ? '保存中…' : '保存'}</span>
-            </button>
-            {isDirty ? (
+              <span
+                data-slot="source-editor-dirty-badge"
+                className="inline-flex shrink-0 items-center gap-1 rounded bg-primary/12 px-1.5 py-0.5 text-[10.5px] font-medium text-primary"
+              >
+                <span aria-hidden="true" className="size-1.5 rounded-full bg-primary" />
+                有未保存修改
+              </span>
+            </ToolbarActionSlide>
+          ) : null}
+
+          {isUnifiedSourceView && canWrite ? (
+            <ToolbarActionSlide
+              key="source-save-btn"
+              motionMode={effectiveMotionMode}
+              slot="file-toolbar-action-motion"
+            >
+              <button
+                type="button"
+                data-slot="source-editor-save-btn"
+                disabled={!isDirty || effectiveSaving}
+                title="保存修改（⌘/Ctrl + S）"
+                className={cn(
+                  'inline-flex items-center gap-1 rounded px-2 py-1 text-[11.5px] font-medium tx-fast',
+                  isDirty
+                    ? 'bg-primary text-primary-foreground cursor-pointer hover:opacity-90 disabled:opacity-50'
+                    : 'text-muted-foreground opacity-45',
+                )}
+                onClick={() => void handleSaveFile()}
+              >
+                <Save className="size-3" />
+                <span>{effectiveSaving ? '保存中…' : '保存'}</span>
+              </button>
+            </ToolbarActionSlide>
+          ) : null}
+
+          {isUnifiedSourceView && canWrite && isDirty ? (
+            <ToolbarActionSlide
+              key="source-discard-btn"
+              motionMode={effectiveMotionMode}
+              slot="file-toolbar-action-motion"
+            >
               <button
                 type="button"
                 data-slot="source-editor-discard-btn"
@@ -550,50 +614,62 @@ export function FilePreviewSheet({
               >
                 <RotateCcw className="size-3.5" />
               </button>
-            ) : null}
-          </>
-        ) : null}
-        {isUnifiedSourceView && !isExternal ? (
-          <button
-            type="button"
-            data-slot="source-editor-comment-btn"
-            title="对当前行添加评论"
-            aria-label="对当前行添加评论"
-            className={button}
-            onClick={() => setOpenCommentSeq((v) => v + 1)}
-          >
-            <MessageSquarePlus className="size-3.5" />
-          </button>
-        ) : null}
-        {isUnifiedSourceView ? (
-          <>
-            <button
-              type="button"
-              data-slot="source-wrap-btn"
-              title={globalCodeWrap ? '取消自动换行' : '开启自动换行'}
-              aria-label={globalCodeWrap ? '取消自动换行' : '开启自动换行'}
-              aria-pressed={globalCodeWrap}
-              className={cn(
-                button,
-                'inline-flex items-center gap-1',
-                globalCodeWrap && 'bg-accent text-primary',
-              )}
-              onClick={() => ui().toggleCodeWrap()}
+            </ToolbarActionSlide>
+          ) : null}
+
+          {isUnifiedSourceView && !isExternal ? (
+            <ToolbarActionSlide
+              key="source-comment-btn"
+              motionMode={effectiveMotionMode}
+              slot="file-toolbar-action-motion"
             >
-              <WrapText className="size-3.5" />
-            </button>
-            <button
-              type="button"
-              data-slot="source-copy-btn"
-              title="复制文件内容"
-              aria-label="复制文件内容"
-              className={cn(button, 'inline-flex items-center gap-1', copiedContent && 'text-primary')}
-              onClick={() => void handleCopySourceContent()}
+              <button
+                type="button"
+                data-slot="source-editor-comment-btn"
+                title="对当前行添加评论"
+                aria-label="对当前行添加评论"
+                className={button}
+                onClick={() => setOpenCommentSeq((v) => v + 1)}
+              >
+                <MessageSquarePlus className="size-3.5" />
+              </button>
+            </ToolbarActionSlide>
+          ) : null}
+
+          {isUnifiedSourceView ? (
+            <ToolbarActionSlide
+              key="source-utility-btns"
+              motionMode={effectiveMotionMode}
+              slot="file-toolbar-action-motion"
             >
-              {copiedContent ? <Check className="size-3.5" /> : <ClipboardCopy className="size-3.5" />}
-            </button>
-          </>
-        ) : null}
+              <button
+                type="button"
+                data-slot="source-wrap-btn"
+                title={globalCodeWrap ? '取消自动换行' : '开启自动换行'}
+                aria-label={globalCodeWrap ? '取消自动换行' : '开启自动换行'}
+                aria-pressed={globalCodeWrap}
+                className={cn(
+                  button,
+                  'inline-flex items-center gap-1',
+                  globalCodeWrap && 'bg-accent text-primary',
+                )}
+                onClick={() => ui().toggleCodeWrap()}
+              >
+                <WrapText className="size-3.5" />
+              </button>
+              <button
+                type="button"
+                data-slot="source-copy-btn"
+                title="复制文件内容"
+                aria-label="复制文件内容"
+                className={cn(button, 'inline-flex items-center gap-1', copiedContent && 'text-primary')}
+                onClick={() => void handleCopySourceContent()}
+              >
+                {copiedContent ? <Check className="size-3.5" /> : <ClipboardCopy className="size-3.5" />}
+              </button>
+            </ToolbarActionSlide>
+          ) : null}
+        </AnimatePresence>
 
         {(
           [
@@ -616,18 +692,34 @@ export function FilePreviewSheet({
           </button>
         ))}
 
-        {isMarkdownRender ? (
-          <>
-            <DocumentTocPopover
-              headings={docMeta.headings}
-              activeHeadingId={activeHeadingId}
-              onSelectHeading={handleSelectHeading}
-            />
-            <ReaderTypographyPopover mode="render" isMarkdownFile />
-          </>
-        ) : isUnifiedSourceView ? (
-          <ReaderTypographyPopover mode="source" isMarkdownFile={isMarkdownFile} />
-        ) : null}
+        <AnimatePresence initial={false}>
+          {isMarkdownRender && docMeta.headings.length > 0 ? (
+            <ToolbarActionSlide
+              key="markdown-toc-popover"
+              motionMode={effectiveMotionMode}
+              slot="file-toolbar-action-motion"
+            >
+              <DocumentTocPopover
+                headings={docMeta.headings}
+                activeHeadingId={activeHeadingId}
+                onSelectHeading={handleSelectHeading}
+              />
+            </ToolbarActionSlide>
+          ) : null}
+
+          {isMarkdownRender || isUnifiedSourceView ? (
+            <ToolbarActionSlide
+              key="reader-typography-popover"
+              motionMode={effectiveMotionMode}
+              slot="file-toolbar-action-motion"
+            >
+              <ReaderTypographyPopover
+                mode={isMarkdownRender ? 'render' : 'source'}
+                isMarkdownFile={isMarkdownFile}
+              />
+            </ToolbarActionSlide>
+          ) : null}
+        </AnimatePresence>
 
         <button
           type="button"
@@ -986,6 +1078,102 @@ export function FilePreviewSheet({
         />
       ) : null}
     </div>
+  );
+}
+
+// ==============================
+// 私有差异路径局部模糊与工具栏划入动效组件
+// ==============================
+
+function FileBreadcrumbPath({
+  root,
+  displayPath,
+  pathTitle,
+  isExternal,
+}: {
+  readonly root: string;
+  readonly displayPath: string;
+  readonly pathTitle: string;
+  readonly isExternal: boolean;
+}) {
+  const scopeKey = `${isExternal ? 'ext' : 'ws'}::${root}`;
+  const [pathState, setPathState] = React.useState<{
+    readonly prevPath: string | null;
+    readonly currPath: string;
+    readonly currScopeKey: string;
+    readonly changeNonce: number;
+  }>(() => ({
+    prevPath: null,
+    currPath: displayPath,
+    currScopeKey: scopeKey,
+    changeNonce: 0,
+  }));
+
+  if (pathState.currPath !== displayPath || pathState.currScopeKey !== scopeKey) {
+    const nextPrev = pathState.currScopeKey === scopeKey ? pathState.currPath : '';
+    setPathState({
+      prevPath: nextPrev,
+      currPath: displayPath,
+      currScopeKey: scopeKey,
+      changeNonce: pathState.changeNonce + 1,
+    });
+  }
+
+  const diff = splitFileBreadcrumbDiff(pathState.prevPath, displayPath, isExternal);
+  const changedBlurRef = useTransientLocalBlur<HTMLSpanElement>(String(pathState.changeNonce), {
+    enabled: diff.hasChanged,
+    radiusPx: 2.4,
+    durationMs: 180,
+    fromOpacity: 0.32,
+  });
+
+  return (
+    <div
+      title={pathTitle}
+      data-slot="file-preview-breadcrumb"
+      className="min-w-20 flex-1 truncate font-mono text-[length:var(--code-font-size)]"
+    >
+      {diff.unchangedPrefix ? (
+        <span data-slot="file-breadcrumb-unchanged">{diff.unchangedPrefix}</span>
+      ) : null}
+      <span ref={changedBlurRef} data-slot="file-breadcrumb-changed">
+        {diff.changedSuffix}
+      </span>
+    </div>
+  );
+}
+
+function ToolbarActionSlide({
+  children,
+  motionMode,
+  slot,
+}: {
+  readonly children: React.ReactNode;
+  readonly motionMode: ResolvedMotionMode;
+  readonly slot?: string;
+}) {
+  if (motionMode === 'off') {
+    return (
+      <span data-slot={slot} className="inline-flex shrink-0 items-center gap-1">
+        {children}
+      </span>
+    );
+  }
+
+  const isReduced = motionMode === 'reduced';
+  return (
+    <m.span
+      data-slot={slot}
+      initial={isReduced ? { opacity: 0 } : { opacity: 0, x: 8, width: 0 }}
+      animate={isReduced ? { opacity: 1 } : { opacity: 1, x: 0, width: 'auto' }}
+      exit={isReduced ? { opacity: 0 } : { opacity: 0, x: 6, width: 0 }}
+      transition={
+        isReduced ? TRANSITION_REDUCED_FADE : { duration: 0.2, ease: EASE_OUT_EXPO }
+      }
+      className="inline-flex shrink-0 items-center overflow-hidden whitespace-nowrap"
+    >
+      <span className="inline-flex shrink-0 items-center gap-1">{children}</span>
+    </m.span>
   );
 }
 

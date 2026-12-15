@@ -332,6 +332,7 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
   const prevSnapshotRef = React.useRef<RightBlurTransitionSnapshot | null>(null);
 
   React.useEffect(() => {
+    const prevSnapshot = prevSnapshotRef.current;
     const currentSnapshot: RightBlurTransitionSnapshot = {
       sheetOpen: isOverlaySheet,
       inlineDetail: isInlineDetail,
@@ -340,11 +341,20 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
       selectedItemPath: pane.selectedItemPath,
     };
 
-    const shouldWholeBlur = shouldTriggerBlurTransition(prevSnapshotRef.current, currentSnapshot);
-    const shouldItemBlur = shouldTriggerSheetItemContentBlur(
-      prevSnapshotRef.current,
-      currentSnapshot,
-    );
+    // 文件系统维持详情态切换文件或切换预览模式时，禁止整卡与整块 Sheet 模糊，
+    // 交由斜体预览标签文件名、差异路径后缀与右侧按钮划入/渐隐动效各自精细呈现。
+    const staysInFilesDetail =
+      prevSnapshot !== null &&
+      prevSnapshot.activeTab === 'files' &&
+      currentSnapshot.activeTab === 'files' &&
+      prevSnapshot.sheetOpen === currentSnapshot.sheetOpen &&
+      Boolean(prevSnapshot.inlineDetail) === Boolean(currentSnapshot.inlineDetail) &&
+      (currentSnapshot.sheetOpen || Boolean(currentSnapshot.inlineDetail));
+
+    const shouldWholeBlur =
+      !staysInFilesDetail && shouldTriggerBlurTransition(prevSnapshot, currentSnapshot);
+    const shouldItemBlur =
+      !staysInFilesDetail && shouldTriggerSheetItemContentBlur(prevSnapshot, currentSnapshot);
     prevSnapshotRef.current = currentSnapshot;
 
     if (effectiveMotionMode === 'off') {
