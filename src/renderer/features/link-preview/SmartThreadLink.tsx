@@ -70,6 +70,8 @@ export interface SmartThreadLinkProps
   readonly baseDir?: string;
   /** 可选显式工作区根目录覆盖（如文件阅读器当前打开的挂载根）。 */
   readonly workspaceRoot?: string;
+  /** 流式高斯模糊揭示标记（由 `streamBlurPlugin` 挂载并透传至触发器）。 */
+  readonly 'data-sd-animate'?: boolean | string;
 }
 
 // ==============================
@@ -155,6 +157,9 @@ interface ResolvedSmartThreadLinkProps {
   readonly workspaceRoot: string;
   readonly webPreviewEnabled: boolean;
   readonly className?: string;
+  readonly style?: React.CSSProperties;
+  readonly 'data-sd-animate'?: boolean | string;
+  readonly morphFromIncomplete?: boolean;
   readonly title?: string;
   readonly onClick?: React.MouseEventHandler<HTMLAnchorElement>;
   readonly labelOverride?: Partial<InlineLabelPresentation> | null;
@@ -178,6 +183,9 @@ function ResolvedSmartThreadLink({
   workspaceRoot,
   webPreviewEnabled,
   className,
+  style,
+  'data-sd-animate': sdAnimate,
+  morphFromIncomplete = false,
   title,
   onClick,
   labelOverride,
@@ -370,6 +378,8 @@ function ResolvedSmartThreadLink({
       disableNativeDrag={!useExternalUnderlineBaseline}
       triggerRef={triggerRef}
       className={cn(useExternalUnderlineBaseline && 'inline', className)}
+      style={style}
+      data-sd-animate={sdAnimate}
       title={title}
       onLinkClick={handleLinkClick}
       onHoverStart={handleHoverStart}
@@ -396,13 +406,14 @@ function ResolvedSmartThreadLink({
           </span>
         </span>
       ) : (
-        <InlineLabel
-          presentation={labelPresentation}
-          draggablePayload={draggablePayload}
-          title={null}
-        >
-          {displayContent}
-        </InlineLabel>
+      <InlineLabel
+        presentation={labelPresentation}
+        draggablePayload={draggablePayload}
+        className={morphFromIncomplete ? 'verdor-label-morph' : undefined}
+        title={null}
+      >
+        {displayContent}
+      </InlineLabel>
       )}
     </LinkHoverCard>
   );
@@ -426,6 +437,8 @@ export function SmartThreadLink({
   href,
   children,
   className,
+  style,
+  'data-sd-animate': sdAnimate,
   title,
   onClick,
   node: _node,
@@ -463,11 +476,49 @@ export function SmartThreadLink({
     workspaceRoot: propWorkspaceRoot,
   });
 
-  // 流式未闭合链接严格守卫：零 RPC 请求、零 PreviewCard 挂载
+  const hadIncompleteRef = React.useRef(false);
+  const wasPredictedLabelRef = React.useRef(false);
+
+  // 流式未闭合链接严格守卫：零 RPC 请求、零 PreviewCard 挂载；
+  // 若文本本身已可识别为本地文件/目录（如 `streamBlurPlugin.ts`），直接渲染同尺 InlineLabel 骨架，
+  // 杜绝右括号到达后从「蓝字下划线」突变为「带图标胶囊」且重播隐身闪烁（BUG 0122）。
+  const incompleteText = React.useMemo(
+    () => (resolvedFileContext.route.kind === 'incomplete' ? extractPlainChildrenText(children).trim() : ''),
+    [children, resolvedFileContext.route.kind],
+  );
+  const predictedIncompletePresentation = React.useMemo(() => {
+    if (resolvedFileContext.route.kind !== 'incomplete' || !incompleteText) return null;
+    const guessed = classifyLinkTarget(incompleteText);
+    if (guessed.kind !== 'file' && guessed.kind !== 'folder') return null;
+    return resolveLabelPresentation({
+      route: guessed,
+      markdownText: incompleteText,
+    });
+  }, [incompleteText, resolvedFileContext.route.kind]);
+
   if (resolvedFileContext.route.kind === 'incomplete') {
+    hadIncompleteRef.current = true;
+    wasPredictedLabelRef.current = Boolean(predictedIncompletePresentation);
+    if (predictedIncompletePresentation) {
+      return (
+        <span
+          data-slot="incomplete-thread-link"
+          data-predicted-label="true"
+          data-sd-animate={sdAnimate}
+          style={style}
+          className={cn('inline-flex max-w-full align-baseline', className)}
+        >
+          <InlineLabel presentation={predictedIncompletePresentation} title={null}>
+            {children}
+          </InlineLabel>
+        </span>
+      );
+    }
     return (
       <span
         data-slot="incomplete-thread-link"
+        data-sd-animate={sdAnimate}
+        style={style}
         className={cn(
           'thread-link text-primary/75 underline decoration-primary/30 underline-offset-4',
           className,
@@ -477,6 +528,10 @@ export function SmartThreadLink({
       </span>
     );
   }
+
+  // 若该链接刚刚从流式未闭合态闭合转正，禁止将仍处于保护窗口的 data-sd-animate 重放一遍导致先隐身再弹回。
+  const transitionedFromIncomplete = hadIncompleteRef.current;
+  const shouldMorphToLabel = transitionedFromIncomplete && !wasPredictedLabelRef.current;
 
   return (
     <ResolvedSmartThreadLink
@@ -499,6 +554,9 @@ export function SmartThreadLink({
       workspaceRoot={resolvedFileContext.workspaceRoot}
       webPreviewEnabled={webPreviewEnabled}
       className={className}
+      style={transitionedFromIncomplete ? undefined : style}
+      data-sd-animate={transitionedFromIncomplete ? undefined : sdAnimate}
+      morphFromIncomplete={shouldMorphToLabel}
       title={title}
       onClick={onClick}
       labelOverride={labelOverride}

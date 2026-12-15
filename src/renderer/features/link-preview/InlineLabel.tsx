@@ -56,6 +56,10 @@ export interface InlineLabelProps {
   readonly onRemove?: (targetKey: string) => void;
   /** 追加至芯片根元素的自定义 CSS 类名。 */
   readonly className?: string;
+  /** 可选内联样式（用于承接流式逐词揭示变量）。 */
+  readonly style?: React.CSSProperties;
+  /** 流式高斯模糊揭示标记。 */
+  readonly 'data-sd-animate'?: boolean | string;
   /** 原生提示。嵌入自定义预览触发器时传 null，避免路径重复弹出。 */
   readonly title?: string | null;
   /** 可选物理随风摇曳拖拽载荷；传入时允许按住整个 Label 拖入对话输入舱并禁用原生 HTML 拖拽。 */
@@ -177,6 +181,8 @@ export const InlineLabel = React.memo(function InlineLabel({
   compact = false,
   onRemove,
   className,
+  style,
+  'data-sd-animate': sdAnimate,
   title,
   draggablePayload = null,
   onDragActivate,
@@ -226,6 +232,8 @@ export const InlineLabel = React.memo(function InlineLabel({
       data-target-key={presentation.targetKey}
       data-draggable-label={isDragEnabled ? 'true' : undefined}
       data-label-lifted={isLifted ? 'true' : undefined}
+      data-sd-animate={sdAnimate}
+      style={style}
       draggable={isDragEnabled ? false : undefined}
       onDragStart={isDragEnabled ? handleNativeDragStart : undefined}
       onPointerDown={isDragEnabled ? handlePointerDown : undefined}

@@ -60,12 +60,43 @@
     var(--sd-marker-easing, cubic-bezier(0.2, 0, 0, 1)) var(--sd-marker-delay, 0ms) both;
 }
 
+/* 流式未闭合中文别名链接闭合为胶囊 Label 时的极轻柔衔接过渡（杜绝隐身重播与生硬闪烁，BUG 0122） */
+@keyframes verdor-labelMorph {
+  from {
+    opacity: 0.78;
+    filter: blur(1.2px);
+  }
+  to {
+    opacity: 1;
+    filter: none;
+  }
+}
+
+.verdor-label-morph {
+  animation: verdor-labelMorph 140ms var(--ease-standard, cubic-bezier(0.2, 0, 0, 1)) both;
+}
+
+html[data-motion="reduced"] .verdor-label-morph {
+  animation-name: sd-fadeIn;
+  animation-duration: 100ms;
+  filter: none;
+}
+
+html[data-motion="off"] .verdor-label-morph {
+  animation: none;
+}
+
 html[data-motion="reduced"] [data-sd-animate] {
   animation-name: sd-fadeIn !important;
   animation-duration: 120ms !important;
   animation-delay: 0ms !important;
   filter: none !important;
   transform: none !important;
+}
+
+html[data-motion="reduced"] [data-sd-animate-marker]::marker {
+  animation-duration: 120ms !important;
+  animation-delay: 0ms !important;
 }
 
 html[data-motion="off"] [data-sd-animate],
@@ -82,6 +113,11 @@ html[data-motion="off"] [data-sd-animate-marker]::marker {
     animation-delay: 0ms !important;
     filter: none !important;
     transform: none !important;
+  }
+
+  html:not([data-motion="full"]) [data-sd-animate-marker]::marker {
+    animation-duration: 120ms !important;
+    animation-delay: 0ms !important;
   }
 }
 

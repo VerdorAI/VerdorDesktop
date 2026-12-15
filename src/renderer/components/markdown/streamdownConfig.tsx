@@ -244,11 +244,15 @@ export function InlineRefChipLink({
   displayName,
   baseDir,
   workspaceRoot,
+  style,
+  'data-sd-animate': sdAnimate,
 }: {
   readonly targetKey: string;
   readonly displayName?: string;
   readonly baseDir?: string;
   readonly workspaceRoot?: string;
+  readonly style?: React.CSSProperties;
+  readonly 'data-sd-animate'?: boolean | string;
 }) {
   const trimmedKey = targetKey.trim();
   const isExplicitFolderChip =
@@ -333,7 +337,13 @@ export function InlineRefChipLink({
 
   if (resolved.route.kind === 'incomplete') {
     return (
-      <InlineLabel presentation={presentation} draggablePayload={draggablePayload} compact />
+      <InlineLabel
+        presentation={presentation}
+        draggablePayload={draggablePayload}
+        compact
+        style={style}
+        data-sd-animate={sdAnimate}
+      />
     );
   }
 
@@ -351,6 +361,8 @@ export function InlineRefChipLink({
       }
       bareTrigger
       disableNativeDrag
+      style={style}
+      data-sd-animate={sdAnimate}
       onLinkClick={handleClick}
       onOpenInRightSide={handleOpenInRightSide}
     >
@@ -448,12 +460,24 @@ export function buildMarkdownComponents({
       const keyVal = readStringAttr(rawProps, 'data-key', 'dataKey');
       const labelVal = readStringAttr(rawProps, 'data-label', 'dataLabel');
       if (!keyVal) return null;
+      const rawSdAnimate = rawProps['data-sd-animate'];
+      const sdAnimate =
+        typeof rawSdAnimate === 'boolean' || typeof rawSdAnimate === 'string'
+          ? rawSdAnimate
+          : undefined;
+      const rawStyle = rawProps.style;
+      const style =
+        rawStyle && typeof rawStyle === 'object' && !Array.isArray(rawStyle)
+          ? (rawStyle as React.CSSProperties)
+          : undefined;
       return (
         <InlineRefChipLink
           targetKey={keyVal}
           displayName={labelVal || undefined}
           baseDir={baseDir}
           workspaceRoot={workspaceRoot}
+          style={style}
+          data-sd-animate={sdAnimate}
         />
       );
     },

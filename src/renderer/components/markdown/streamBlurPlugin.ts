@@ -10,8 +10,10 @@
  *   只要 `now - bornAtMs < delayMs + durationMs + SETTLE_GUARD_MS`，后续帧原样保留该词元的
  *   `--sd-duration` 与 `--sd-delay`，确保 DOM 上正在执行的 CSS 高斯模糊动画不被腰斩；
  *   超过完整揭示窗口后再转为 `0ms` 静默态，防止后续语法闭合（如 `**...**`）重挂时误重播；
- * - **结构化富块豁免**：自动跳过 `<pre>`、`<table>`、`<svg>`、`<math>`、`<verdor-alert>` 等富块子树，
- *   交由 {@link MarkdownBlockReveal} 执行独立的快速自下而上入场动画，避免双层叠放模糊。
+ * - **结构化富块豁免与行内胶囊同步**：自动跳过 `<pre>`、`<table>`、`<svg>`、`<math>`、`<verdor-alert>` 等富块子树
+ *   （交由 {@link MarkdownBlockReveal} 承接），同时将行内原子外观容器（`<code>`、`<a>`、`<verdor-ref>`、
+ *   `<kbd>`、`<mark>`）与列表项 `<li>::marker` 纳入同一条 {@link StreamBlurTimeline} 节拍统一调度，
+ *   彻底消除「空胶囊外壳/图标/列表圆点先于正文抢跑」的视觉割裂（`BUG 0122`）。
  */
 
 // ==============================
@@ -204,7 +206,7 @@ const SETTLE_GUARD_MS = 60;
 /** 突发大段文本时的最小错拍步长（ms），确保肉眼仍可见柔和波纹而非整段齐刷刷弹出。 */
 const MIN_COMPRESSED_STAGGER_MS = 6;
 
-/** 结构化富块与非正文容器标签：由独立组件入场动效承接，不叠加逐词模糊 span。 */
+/** 结构化富块容器标签：由独立组件入场动效承接，不叠加逐词模糊 span。 */
 const SKIP_BLUR_ANCESTOR_TAGS = new Set([
   'pre',
   'table',
@@ -212,8 +214,21 @@ const SKIP_BLUR_ANCESTOR_TAGS = new Set([
   'math',
   'annotation',
   'verdor-alert',
-  'verdor-ref',
 ]);
+
+/** 带视觉外壳（底色、边框、图标或胶囊样式）的行内容器标签：须与正文波纹同步显现，避免空壳抢跑。 */
+const INLINE_SURFACE_TAGS = new Set(['code', 'a', 'verdor-ref', 'kbd', 'mark']);
+
+/** 视为整体原子胶囊的行内元素最大文本长度（超长链接/代码改为外层随首词元淡入 + 内部逐词柔焦）。 */
+const ATOMIC_INLINE_MAX_CHARS = 48;
+
+/** 列表容器标签（收集 `<li>` 首词元节拍时跳过嵌套子列表，避免子列表干扰父项标点时序）。 */
+const LIST_CONTAINER_TAGS = new Set(['ul', 'ol']);
+
+interface TokenTiming {
+  readonly durationMs: number;
+  readonly delayMs: number;
+}
 
 function defaultNowMs(): number {
   return typeof performance !== 'undefined' && typeof performance.now === 'function'
@@ -225,6 +240,152 @@ function isElementNode(node: HastNode): boolean {
   return node.type === 'element' && typeof node.tagName === 'string';
 }
 
+function measureSubtreeTextLength(node: HastNode): number {
+  if (node.type === 'text' && typeof node.value === 'string') {
+    return node.value.length;
+  }
+  if (!Array.isArray(node.children)) return 0;
+  let total = 0;
+  for (const child of node.children) {
+    total += measureSubtreeTextLength(child);
+  }
+  return total;
+}
+
+function hasSkippedDescendant(node: HastNode): boolean {
+  if (!Array.isArray(node.children)) return false;
+  for (const child of node.children) {
+    if (isElementNode(child) && SKIP_BLUR_ANCESTOR_TAGS.has(child.tagName!)) {
+      return true;
+    }
+    if (hasSkippedDescendant(child)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function isAtomicInlineSurfaceElement(node: HastNode): boolean {
+  if (!isElementNode(node)) return false;
+  const tag = node.tagName!;
+  if (!INLINE_SURFACE_TAGS.has(tag)) return false;
+  if (tag === 'verdor-ref') return true;
+  if (hasSkippedDescendant(node)) return false;
+  return measureSubtreeTextLength(node) <= ATOMIC_INLINE_MAX_CHARS;
+}
+
+function isLongInlineSurfaceElement(node: HastNode): boolean {
+  if (!isElementNode(node)) return false;
+  const tag = node.tagName!;
+  if (!INLINE_SURFACE_TAGS.has(tag) || tag === 'verdor-ref') return false;
+  if (hasSkippedDescendant(node)) return false;
+  return measureSubtreeTextLength(node) > ATOMIC_INLINE_MAX_CHARS;
+}
+
+function mergeElementStyle(
+  node: HastNode,
+  patch: Record<string, string>,
+): Record<string, string> {
+  const existing = node.properties?.style;
+  const merged: Record<string, string> = {};
+  if (existing && typeof existing === 'object' && !Array.isArray(existing)) {
+    for (const [k, v] of Object.entries(existing as Record<string, unknown>)) {
+      if (typeof v === 'string') merged[k] = v;
+    }
+  } else if (typeof existing === 'string') {
+    for (const part of existing.split(';')) {
+      const idx = part.indexOf(':');
+      if (idx > 0) {
+        const key = part.slice(0, idx).trim();
+        const val = part.slice(idx + 1).trim();
+        if (key && val) merged[key] = val;
+      }
+    }
+  }
+  for (const [k, v] of Object.entries(patch)) {
+    merged[k] = v;
+  }
+  return merged;
+}
+
+function resolveTokenTiming(
+  tokenStart: number,
+  config: StreamBlurConfig,
+  seenTokens: Map<number, SeenTokenRecord>,
+  slot: { readonly baseDelayMs: number; readonly stepMs: number },
+  nowMs: number,
+  state: { charOffset: number; newIndex: number },
+): TokenTiming {
+  const existing = seenTokens.get(tokenStart);
+  if (!existing) {
+    const delayMs = Math.round(slot.baseDelayMs + state.newIndex * slot.stepMs);
+    state.newIndex += 1;
+    seenTokens.set(tokenStart, { bornAtMs: nowMs, delayMs });
+    return { durationMs: config.durationMs, delayMs };
+  }
+  const elapsedMs = nowMs - existing.bornAtMs;
+  const finishWindowMs = existing.delayMs + config.durationMs + SETTLE_GUARD_MS;
+  if (elapsedMs < finishWindowMs) {
+    // 仍在途：原样维持初始时长与延迟，防止 60Hz/120Hz 后续帧中断正在播放的 CSS 高斯模糊动画
+    return { durationMs: config.durationMs, delayMs: existing.delayMs };
+  }
+  // 已完整落定：转为 0ms 静默态，避免后续标签闭合重挂时重播
+  return { durationMs: 0, delayMs: 0 };
+}
+
+function buildAnimateStylePatch(
+  animation: 'blurIn' | 'fadeIn',
+  timing: TokenTiming,
+  easing: string,
+): Record<string, string> {
+  const style: Record<string, string> = {
+    '--sd-animation': `sd-${animation}`,
+    '--sd-duration': `${timing.durationMs}ms`,
+    '--sd-easing': easing,
+  };
+  if (timing.delayMs > 0 && timing.durationMs > 0) {
+    style['--sd-delay'] = `${timing.delayMs}ms`;
+  }
+  return style;
+}
+
+function isTaskCheckboxInput(node: HastNode): boolean {
+  return (
+    isElementNode(node) &&
+    node.tagName === 'input' &&
+    node.properties?.type === 'checkbox'
+  );
+}
+
+function attachDirectTaskCheckboxTiming(
+  liNode: HastNode,
+  timing: TokenTiming,
+  easing: string,
+): void {
+  if (!Array.isArray(liNode.children)) return;
+  for (const child of liNode.children) {
+    if (isTaskCheckboxInput(child)) {
+      child.properties = {
+        ...(child.properties ?? {}),
+        'data-sd-animate': true,
+        style: mergeElementStyle(child, buildAnimateStylePatch('fadeIn', timing, easing)),
+      };
+      return;
+    }
+    if (isElementNode(child) && child.tagName === 'p' && Array.isArray(child.children)) {
+      const first = child.children[0];
+      if (first && isTaskCheckboxInput(first)) {
+        first.properties = {
+          ...(first.properties ?? {}),
+          'data-sd-animate': true,
+          style: mergeElementStyle(first, buildAnimateStylePatch('fadeIn', timing, easing)),
+        };
+        return;
+      }
+    }
+  }
+}
+
 function countNewTokens(
   node: HastNode,
   skipSubtree: boolean,
@@ -233,6 +394,18 @@ function countNewTokens(
 ): void {
   if (skipSubtree) return;
   if (isElementNode(node) && SKIP_BLUR_ANCESTOR_TAGS.has(node.tagName!)) {
+    return;
+  }
+
+  // 行内原子外观容器（如短 `<code>`、`<a>`、`<verdor-ref>`、`<kbd>`）整体计为 1 个波纹槽位，
+  // 推进 charOffset >= 1 防止空子节点的自闭合标签（如 <verdor-ref>）与后继正文首字撞 key。
+  if (isAtomicInlineSurfaceElement(node)) {
+    const tokenStart = state.charOffset;
+    const textLen = measureSubtreeTextLength(node);
+    state.charOffset += Math.max(1, textLen);
+    if (!seenTokens.has(tokenStart)) {
+      state.newTokenCount += 1;
+    }
     return;
   }
 
@@ -268,17 +441,34 @@ function applyBlurTokens(
   slot: { readonly baseDelayMs: number; readonly stepMs: number },
   nowMs: number,
   state: { charOffset: number; newIndex: number },
-): void {
-  if (skipSubtree) return;
+): TokenTiming | null {
+  if (skipSubtree) return null;
   if (isElementNode(node) && SKIP_BLUR_ANCESTOR_TAGS.has(node.tagName!)) {
-    return;
+    return null;
   }
+
+  // 行内原子胶囊：外壳、图标与文字在同一节拍整体 blurIn，彻底消除空壳抢跑
+  if (isAtomicInlineSurfaceElement(node)) {
+    const tokenStart = state.charOffset;
+    const textLen = measureSubtreeTextLength(node);
+    state.charOffset += Math.max(1, textLen);
+    const timing = resolveTokenTiming(tokenStart, config, seenTokens, slot, nowMs, state);
+    node.properties = {
+      ...(node.properties ?? {}),
+      'data-sd-animate': true,
+      style: mergeElementStyle(node, buildAnimateStylePatch(config.animation, timing, config.easing)),
+    };
+    return timing;
+  }
+
   if (!Array.isArray(node.children) || node.children.length === 0) {
-    return;
+    return null;
   }
 
   const nextChildren: HastNode[] = [];
   let mutated = false;
+  let firstTiming: TokenTiming | null = null;
+  const isListItem = isElementNode(node) && node.tagName === 'li';
 
   for (const child of node.children) {
     if (child.type === 'text' && typeof child.value === 'string') {
@@ -298,35 +488,9 @@ function applyBlurTokens(
           continue;
         }
 
-        const existing = seenTokens.get(tokenStart);
-        let durationMs = config.durationMs;
-        let delayMs = 0;
-
-        if (!existing) {
-          delayMs = Math.round(slot.baseDelayMs + state.newIndex * slot.stepMs);
-          state.newIndex += 1;
-          seenTokens.set(tokenStart, { bornAtMs: nowMs, delayMs });
-        } else {
-          const elapsedMs = nowMs - existing.bornAtMs;
-          const finishWindowMs = existing.delayMs + config.durationMs + SETTLE_GUARD_MS;
-          if (elapsedMs < finishWindowMs) {
-            // 仍在途：原样维持初始时长与延迟，防止 60Hz/120Hz 后续帧中断正在播放的 CSS 高斯模糊动画
-            durationMs = config.durationMs;
-            delayMs = existing.delayMs;
-          } else {
-            // 已完整落定：转为 0ms 静默态，避免后续标签闭合重挂时重播
-            durationMs = 0;
-            delayMs = 0;
-          }
-        }
-
-        const style: Record<string, string> = {
-          '--sd-animation': `sd-${config.animation}`,
-          '--sd-duration': `${durationMs}ms`,
-          '--sd-easing': config.easing,
-        };
-        if (delayMs > 0 && durationMs > 0) {
-          style['--sd-delay'] = `${delayMs}ms`;
+        const timing = resolveTokenTiming(tokenStart, config, seenTokens, slot, nowMs, state);
+        if (firstTiming === null) {
+          firstTiming = timing;
         }
 
         nextChildren.push({
@@ -334,7 +498,7 @@ function applyBlurTokens(
           tagName: 'span',
           properties: {
             'data-sd-animate': true,
-            style,
+            style: buildAnimateStylePatch(config.animation, timing, config.easing),
           },
           children: [{ type: 'text', value: token }],
         });
@@ -343,11 +507,43 @@ function applyBlurTokens(
       continue;
     }
 
-    applyBlurTokens(child, false, config, seenTokens, slot, nowMs, state);
+    const childTiming = applyBlurTokens(child, false, config, seenTokens, slot, nowMs, state);
+    const isNestedListInLi =
+      isListItem && isElementNode(child) && LIST_CONTAINER_TAGS.has(child.tagName!);
+    if (firstTiming === null && childTiming !== null && !isNestedListInLi) {
+      firstTiming = childTiming;
+    }
     nextChildren.push(child);
   }
 
   if (mutated) {
     node.children = nextChildren;
   }
+
+  // 超长行内容器（>48 字）：外层随首词元同步 fadeIn 显现（不提前显壳，也不叠加双倍 blur），内部继续逐词柔焦
+  if (isLongInlineSurfaceElement(node) && firstTiming !== null) {
+    node.properties = {
+      ...(node.properties ?? {}),
+      'data-sd-animate': true,
+      style: mergeElementStyle(node, buildAnimateStylePatch('fadeIn', firstTiming, config.easing)),
+    };
+  }
+
+  // 列表项 `<li>`：将首词元/首原子胶囊节拍同步绑定至 `::marker` 与任务复选框，消除孤立圆点先行
+  if (isListItem && firstTiming !== null) {
+    const markerStyle: Record<string, string> = {
+      '--sd-marker-duration': `${firstTiming.durationMs}ms`,
+      '--sd-marker-easing': config.easing,
+      '--sd-marker-delay':
+        firstTiming.delayMs > 0 && firstTiming.durationMs > 0 ? `${firstTiming.delayMs}ms` : '0ms',
+    };
+    node.properties = {
+      ...(node.properties ?? {}),
+      'data-sd-animate-marker': true,
+      style: mergeElementStyle(node, markerStyle),
+    };
+    attachDirectTaskCheckboxTiming(node, firstTiming, config.easing);
+  }
+
+  return firstTiming;
 }

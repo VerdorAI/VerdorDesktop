@@ -92,6 +92,10 @@ export interface LinkHoverCardProps {
   readonly triggerRef?: React.RefObject<HTMLAnchorElement | null>;
   /** 追加至 `<a>` 触发元素的自定义 CSS 类名。 */
   readonly className?: string;
+  /** 可选内联样式（用于承接流式逐词揭示的 `--sd-animation` / `--sd-delay` 等变量）。 */
+  readonly style?: React.CSSProperties;
+  /** 流式高斯模糊揭示标记（由 `streamBlurPlugin` 透传，确保整颗链接/Label 与正文同步浮现）。 */
+  readonly 'data-sd-animate'?: boolean | string;
   /** 原生 HTML `title` 提示属性。 */
   readonly title?: string;
   /** 左键点击链接触发元素时的回调。 */
@@ -231,6 +235,8 @@ export function LinkHoverCard({
   disableNativeDrag = false,
   triggerRef: externalTriggerRef,
   className,
+  style,
+  'data-sd-animate': sdAnimate,
   title,
   onLinkClick,
   onHoverStart,
@@ -398,6 +404,8 @@ export function LinkHoverCard({
         target={isHttpLink ? '_blank' : undefined}
         rel={isHttpLink ? 'noreferrer noopener' : undefined}
         title={title}
+        style={style}
+        data-sd-animate={sdAnimate}
         data-hover-disabled="true"
         data-open-browser={isHttpLink ? 'true' : undefined}
         onClick={handleEffectiveLinkClick}
@@ -449,6 +457,8 @@ export function LinkHoverCard({
           delay={openDelay}
           closeDelay={closeDelay}
           aria-description={title}
+          style={style}
+          data-sd-animate={sdAnimate}
           data-default-side={defaultSide}
           data-default-align={defaultAlign}
           data-open-browser={isHttpLink ? 'true' : undefined}
