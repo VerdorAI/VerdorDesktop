@@ -32,6 +32,7 @@ import {
   useIsLabelDragSource,
   type DraggableLabelChipPayload,
 } from '@/components/label-drag';
+import { resolveNativeTitle, useSuppressNativeTitle } from '@/components/ui/custom-hover-context';
 import { cn } from '@/lib/utils';
 import { enforceInlineLabelTrailingPolicy } from './resolveLabelPresentation';
 import { getLinkCardToneStyle } from './UniversalLinkCard';
@@ -213,6 +214,10 @@ export const InlineLabel = React.memo(function InlineLabel({
     e.preventDefault();
   }, []);
 
+  const suppressNativeTitle = useSuppressNativeTitle();
+  const resolvedTitleText = title === null ? undefined : (title ?? presentation.targetKey);
+  const effectiveNativeTitle = resolveNativeTitle(resolvedTitleText, suppressNativeTitle);
+
   return (
     <span
       data-slot="inline-label"
@@ -224,7 +229,8 @@ export const InlineLabel = React.memo(function InlineLabel({
       draggable={isDragEnabled ? false : undefined}
       onDragStart={isDragEnabled ? handleNativeDragStart : undefined}
       onPointerDown={isDragEnabled ? handlePointerDown : undefined}
-      title={title === null ? undefined : title ?? presentation.targetKey}
+      title={effectiveNativeTitle}
+      aria-description={suppressNativeTitle ? resolvedTitleText : undefined}
       className={cn(
         'verdor-inline-label',
         toneClass,

@@ -1,6 +1,10 @@
 import * as React from 'react';
 import { Tooltip as TooltipPrimitive } from '@base-ui/react/tooltip';
 import { cn } from '@/lib/utils';
+import {
+  CustomHoverSurfaceProvider,
+  useSuppressNativeTitleDomGuard,
+} from './custom-hover-context';
 import { useIsInsideModal } from './modal-layer-context';
 
 // ==============================
@@ -70,16 +74,50 @@ export interface TooltipTriggerProps
  * `[Renderer]` 触发显示 {@link TooltipContent} 的目标元素包装器（支持 `render` 与 `asChild`）。
  */
 const TooltipTrigger = React.forwardRef<HTMLButtonElement, TooltipTriggerProps>(
-  ({ asChild = false, render, children, ...props }, ref) => {
-  const isAsChildElement = asChild && !render && React.isValidElement(children);
-  const resolvedRender = isAsChildElement ? children : render;
+  ({ asChild = false, render, children, title, onMouseEnter, onMouseLeave, ...props }, ref) => {
+    const nativeTitleGuard = useSuppressNativeTitleDomGuard(true);
+    const isAsChildElement = asChild && !render && React.isValidElement(children);
+    const rawRender = isAsChildElement ? children : render;
 
-  return (
-    <TooltipPrimitive.Trigger ref={ref} render={resolvedRender} {...props}>
-      {isAsChildElement ? undefined : children}
-    </TooltipPrimitive.Trigger>
-  );
-});
+    // 若触发元素自身携带了原生 title，自动剥离并保留 aria-description，杜绝与自定义 Tooltip 重叠（BUG 0121）。
+    let sanitizedRender = rawRender;
+    let fallbackAriaDescription = props['aria-description'] ?? title;
+    if (React.isValidElement<Record<string, unknown>>(rawRender) && typeof rawRender.props?.title === 'string') {
+      const renderTitle = rawRender.props.title;
+      fallbackAriaDescription = fallbackAriaDescription ?? renderTitle;
+      sanitizedRender = React.cloneElement(rawRender, {
+        title: undefined,
+        ...(rawRender.props['aria-label'] || rawRender.props['aria-description']
+          ? {}
+          : { 'aria-description': renderTitle }),
+      });
+    }
+
+    const handleMouseEnter: TooltipTriggerProps['onMouseEnter'] = (event) => {
+      nativeTitleGuard.handleMouseEnter(event);
+      onMouseEnter?.(event);
+    };
+    const handleMouseLeave: TooltipTriggerProps['onMouseLeave'] = (event) => {
+      nativeTitleGuard.handleMouseLeave(event);
+      onMouseLeave?.(event);
+    };
+
+    return (
+      <CustomHoverSurfaceProvider active>
+        <TooltipPrimitive.Trigger
+          ref={ref}
+          render={sanitizedRender}
+          aria-description={fallbackAriaDescription}
+          onMouseEnter={handleMouseEnter}
+          onMouseLeave={handleMouseLeave}
+          {...props}
+        >
+          {isAsChildElement ? undefined : children}
+        </TooltipPrimitive.Trigger>
+      </CustomHoverSurfaceProvider>
+    );
+  },
+);
 TooltipTrigger.displayName = 'TooltipTrigger';
 
 /**

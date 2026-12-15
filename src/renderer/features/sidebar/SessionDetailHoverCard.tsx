@@ -13,6 +13,10 @@ import * as React from 'react';
 import { PreviewCard } from '@base-ui/react/preview-card';
 import { Cpu, FolderGit2, GitBranch, MessageSquare, Pencil } from 'lucide-react';
 import type { SessionSummary__Output } from '@shared/types/index';
+import {
+  CustomHoverSurfaceProvider,
+  useSuppressNativeTitleDomGuard,
+} from '@/components/ui/custom-hover-context';
 import { useIsInsideModal } from '@/components/ui/modal-layer-context';
 import { StatusMicroBadge, type StatusMicroBadgeProps } from '@/components/ui/status-badge';
 import { extractProjectName, formatRelativeTime } from '@/lib/format';
@@ -134,6 +138,7 @@ export const SessionDetailHoverCard: React.FC<SessionDetailHoverCardProps> = ({
   }, [session.forkedFromSessionId, sessions]);
 
   const isBlocked = Boolean(disabled || editSessionModalId);
+  const nativeTitleGuard = useSuppressNativeTitleDomGuard(!isBlocked);
 
   const syncHoverOcclusion = React.useCallback((nextOpen: boolean) => {
     if (wasOpenRef.current !== nextOpen) {
@@ -209,10 +214,12 @@ export const SessionDetailHoverCard: React.FC<SessionDetailHoverCardProps> = ({
       <PreviewCard.Trigger
         delay={DETAIL_OPEN_DELAY_MS}
         closeDelay={DETAIL_CLOSE_DELAY_MS}
+        onMouseEnter={nativeTitleGuard.handleMouseEnter}
+        onMouseLeave={nativeTitleGuard.handleMouseLeave}
         onContextMenu={handleTriggerContextMenu}
         render={<div className="w-full" />}
       >
-        {children}
+        <CustomHoverSurfaceProvider active={!isBlocked}>{children}</CustomHoverSurfaceProvider>
       </PreviewCard.Trigger>
 
       <PreviewCard.Portal>

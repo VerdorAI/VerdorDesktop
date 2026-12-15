@@ -45,6 +45,7 @@ export * from './timeline-rail';
 // 弹层与交互导航
 export * from './collapsible';
 export * from './command';
+export * from './custom-hover-context';
 export * from './dialog';
 export * from './drawer';
 export * from './popover';

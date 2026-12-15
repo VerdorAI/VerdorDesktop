@@ -2,6 +2,10 @@ import * as React from 'react';
 import { PreviewCard } from '@base-ui/react/preview-card';
 import { Folder, Globe, PanelRightOpen, ShieldOff } from 'lucide-react';
 import type { LinkCardData, PreviewLinkSourceKind } from '@shared/types/index';
+import {
+  CustomHoverSurfaceProvider,
+  useSuppressNativeTitleDomGuard,
+} from '@/components/ui/custom-hover-context';
 import { useIsInsideModal } from '@/components/ui/modal-layer-context';
 import { shouldSuppressLabelDragClick, useActiveLabelDrag } from '@/components/label-drag';
 import { cn } from '@/lib/utils';
@@ -312,14 +316,17 @@ export function LinkHoverCard({
     [],
   );
 
+  const nativeTitleGuard = useSuppressNativeTitleDomGuard(!hoverDisabled);
+
   const handleMouseEnter = React.useCallback(
     (e: React.MouseEvent<HTMLAnchorElement>) => {
       pointerRef.current = { x: e.clientX, y: e.clientY };
       if (!hoverDisabled) {
+        nativeTitleGuard.suppressTarget(e.currentTarget);
         onHoverStart?.();
       }
     },
-    [hoverDisabled, onHoverStart],
+    [hoverDisabled, nativeTitleGuard, onHoverStart],
   );
 
   const isFileLink = route.kind === 'file';
@@ -446,11 +453,12 @@ export function LinkHoverCard({
           data-default-align={defaultAlign}
           data-open-browser={isHttpLink ? 'true' : undefined}
           onMouseEnter={handleMouseEnter}
+          onMouseLeave={nativeTitleGuard.handleMouseLeave}
           onMouseMove={handlePointerTrack}
           onClick={handleEffectiveLinkClick}
           className={linkClassName}
         >
-          {children}
+          <CustomHoverSurfaceProvider active>{children}</CustomHoverSurfaceProvider>
         </PreviewCard.Trigger>
 
         <PreviewCard.Portal>

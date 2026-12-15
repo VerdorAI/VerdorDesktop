@@ -11,6 +11,10 @@
 
 import * as React from 'react';
 import { PreviewCard } from '@base-ui/react/preview-card';
+import {
+  CustomHoverSurfaceProvider,
+  useSuppressNativeTitleDomGuard,
+} from '@/components/ui/custom-hover-context';
 import { useIsInsideModal } from '@/components/ui/modal-layer-context';
 import { cn } from '@/lib/utils';
 import { useUiStore } from '@/stores/ui.store';
@@ -65,6 +69,7 @@ export const StatusColorLegendHoverCard: React.FC<StatusColorLegendHoverCardProp
   const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
   const editSessionModalId = useUiStore((s) => s.editSessionModalId);
   const blocked = Boolean(editSessionModalId);
+  const nativeTitleGuard = useSuppressNativeTitleDomGuard(!blocked);
 
   const syncHoverOcclusion = React.useCallback((nextOpen: boolean) => {
     if (wasOpenRef.current !== nextOpen) {
@@ -155,9 +160,11 @@ export const StatusColorLegendHoverCard: React.FC<StatusColorLegendHoverCardProp
       <PreviewCard.Trigger
         delay={LEGEND_OPEN_DELAY_MS}
         closeDelay={LEGEND_CLOSE_DELAY_MS}
+        onMouseEnter={nativeTitleGuard.handleMouseEnter}
+        onMouseLeave={nativeTitleGuard.handleMouseLeave}
         render={<span className="inline-flex items-center" />}
       >
-        {children}
+        <CustomHoverSurfaceProvider active={!blocked}>{children}</CustomHoverSurfaceProvider>
       </PreviewCard.Trigger>
 
       <PreviewCard.Portal>

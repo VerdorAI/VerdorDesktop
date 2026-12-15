@@ -693,7 +693,8 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
                                   <span
                                     data-slot="session-agent-badge"
                                     data-harness-kind={session.harnessKind}
-                                    title={agentLabel}
+                                    title={hoverCardDisabled ? agentLabel : undefined}
+                                    aria-label={agentLabel}
                                     className="inline-flex shrink-0 items-center justify-center text-muted-foreground"
                                   >
                                     <HarnessBrandIcon
@@ -730,7 +731,7 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
                                       <span
                                         data-slot="session-pin-indicator"
                                         className="inline-flex shrink-0 items-center text-primary/85"
-                                        title="已置顶对话"
+                                        title={hoverCardDisabled ? '已置顶对话' : undefined}
                                         aria-label="已置顶对话"
                                       >
                                         <Pin className="size-3" strokeWidth={1.75} />
@@ -776,7 +777,7 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
                                       data-slot="session-subsession-badge"
                                       data-active-subsessions={activeSubSessionCount}
                                       className="inline-flex h-4 shrink-0 items-center gap-0.5 rounded-full bg-muted px-1.5 font-mono text-[10px] leading-none text-muted-foreground tabular"
-                                      title={`${activeSubSessionCount} 个活跃子会话`}
+                                      title={hoverCardDisabled ? `${activeSubSessionCount} 个活跃子会话` : undefined}
                                       aria-label={`${activeSubSessionCount} 个活跃子会话`}
                                     >
                                       <GitBranch className="size-2.5 shrink-0 opacity-80" strokeWidth={1.75} />
