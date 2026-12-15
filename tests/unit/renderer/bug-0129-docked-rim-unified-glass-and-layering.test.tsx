@@ -64,9 +64,9 @@ describe('BUG 0129 · 一体化顶沿托盘（DockedRim）优先级叠栈、自�
     // 1. 严禁再出现截断 backdrop-filter 的 isolation: isolate（Tailwind `isolate`）
     expect(floatingHtml).not.toMatch(/\bisolate\b/);
 
-    // 2. 悬浮顶沿托盘位于 z-[4] + bottom-full -mb-3（12px 精准藏入输入舱 rounded-xl 圆角背面）
+    // 2. 悬浮顶沿托盘位于 z-[4] + bottom-full -mb-3（12px 精准藏入输入舱 rounded-xl 圆角背面）且带 overflow-y-clip 裁剪底沿滑出
     expect(floatingHtml).toContain('data-slot="composer-floating-rim-slot"');
-    expect(floatingHtml).toContain('bottom-full -mb-3 z-[4] w-full');
+    expect(floatingHtml).toContain('bottom-full -mb-3 z-[4] overflow-y-clip');
     expect(floatingHtml).toContain('data-slot="ask-question-rim-dock"');
     expect(floatingHtml).toContain('docked-rim-glass');
     expect(floatingHtml).toContain('ask-question-glass');
@@ -162,6 +162,70 @@ describe('BUG 0129 · 一体化顶沿托盘（DockedRim）优先级叠栈、自�
     ]);
     expect(withFloating.dockedItems).toHaveLength(0);
     expect(withFloating.floatingItem?.key).toBe('ask-floating');
+
+    // 连续 Sheet 收起为单行摘要态时，其余低优先级常驻托盘可继续在上方叠放（最多 2 层 + 1 层收起条 = 3 层）
+    const withCollapsedFloating = resolveDockedRimLayers([
+      { key: 'plan', priority: DOCKED_RIM_PRIORITY.PLAN, presentation: 'docked', content: null },
+      { key: 'queue', priority: DOCKED_RIM_PRIORITY.QUEUE, presentation: 'docked', content: null },
+      { key: 'approval', priority: DOCKED_RIM_PRIORITY.APPROVAL, presentation: 'docked', content: null },
+      {
+        key: 'ask-floating',
+        priority: DOCKED_RIM_PRIORITY.ASK_FLOATING,
+        presentation: 'floating-glass',
+        collapsed: true,
+        collapsedContent: <div>已收起摘要</div>,
+        content: <div>完整问答</div>,
+      },
+    ]);
+    expect(withCollapsedFloating.floatingItem?.key).toBe('ask-floating');
+    expect(withCollapsedFloating.floatingItem?.collapsed).toBe(true);
+    expect(withCollapsedFloating.dockedItems.map((i) => i.key)).toEqual(['queue', 'approval']);
+  });
+
+  it('连续 Sheet 展开 ↔ 收起共用同一壳体与 verdo-sheet-section 连贯过渡，不销毁重建', () => {
+    const expandedSheetHtml = renderToStaticMarkup(
+      <ComposerBar
+        mode="chat"
+        draftKey="test:0129:sheet-expanded"
+        showContextStrip={false}
+        dockedRim={{
+          key: 'ask-turn:tc-sheet',
+          priority: DOCKED_RIM_PRIORITY.ASK_FLOATING,
+          presentation: 'floating-glass',
+          dataSlot: 'ask-question-rim-dock',
+          collapsed: false,
+          collapsedDataSlot: 'ask-question-collapsed-bar',
+          collapsedContent: <div>已收起摘要条</div>,
+          content: <div>完整交互确认面板</div>,
+        }}
+      />,
+    );
+    expect(expandedSheetHtml).toContain('data-rim-sheet-collapsed="false"');
+    expect(expandedSheetHtml).toContain('data-rim-surface="glass"');
+    expect(expandedSheetHtml).toContain('data-slot="docked-rim-sheet-expanded" data-open="true"');
+    expect(expandedSheetHtml).toContain('data-slot="ask-question-collapsed-bar" data-open="false"');
+
+    const collapsedSheetHtml = renderToStaticMarkup(
+      <ComposerBar
+        mode="chat"
+        draftKey="test:0129:sheet-collapsed"
+        showContextStrip={false}
+        dockedRim={{
+          key: 'ask-turn:tc-sheet',
+          priority: DOCKED_RIM_PRIORITY.ASK_FLOATING,
+          presentation: 'floating-glass',
+          dataSlot: 'ask-question-rim-dock',
+          collapsed: true,
+          collapsedDataSlot: 'ask-question-collapsed-bar',
+          collapsedContent: <div>已收起摘要条</div>,
+          content: <div>完整交互确认面板</div>,
+        }}
+      />,
+    );
+    expect(collapsedSheetHtml).toContain('data-rim-sheet-collapsed="true"');
+    expect(collapsedSheetHtml).toContain('data-rim-surface="default"');
+    expect(collapsedSheetHtml).toContain('data-slot="docked-rim-sheet-expanded" data-open="false"');
+    expect(collapsedSheetHtml).toContain('data-slot="ask-question-collapsed-bar" data-open="true"');
   });
 
   it('DockedRim surface="glass" 不与默认实底 bg-muted/92 冲突，且 globals.css 使用向上投影与强磨砂毛玻璃', () => {

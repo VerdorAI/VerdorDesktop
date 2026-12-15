@@ -317,6 +317,8 @@ export function AskUserQuestionCard({
     if (isLocked || typeof window === 'undefined') return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.isComposing) return;
+      // 顶沿托盘 Sheet 处于收起摘要态时暂停卡片快捷键，防止误触发后台题目选择或提交。
+      if (cardRef.current?.closest('[data-rim-sheet-collapsed="true"]')) return;
       const activeEl = document.activeElement;
       const insideCard = Boolean(cardRef.current && activeEl && cardRef.current.contains(activeEl));
 

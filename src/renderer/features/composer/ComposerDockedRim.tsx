@@ -93,6 +93,19 @@ export interface ComposerDockedRimConfig {
   readonly className?: string;
   /** 顶沿托盘内部渲染的纯业务内容子组件（不再自包 `<DockedRim>`）。 */
   readonly content: React.ReactNode;
+  /**
+   * 连续 Sheet 收起态开关（主要用于 `presentation === 'floating-glass'`，如 Ask 确认浮层）：
+   * 保持同一 `key` 与同一托盘壳体不卸载，通过连贯高度过渡在完整面板与单行摘要条之间丝滑收展。
+   *
+   * @defaultValue false
+   */
+  readonly collapsed?: boolean;
+  /** 连续 Sheet 收起态下展示的单行摘要内容（与 {@link collapsed} 配套使用）。 */
+  readonly collapsedContent?: React.ReactNode;
+  /** 收起摘要区可选 `data-slot` 标识。 */
+  readonly collapsedDataSlot?: string;
+  /** 收起摘要区可选无障碍标题。 */
+  readonly collapsedAriaLabel?: string;
 }
 
 /** 支持单条配置或优先级栈数组输入（保持既有单对象调用方 100% 兼容）。 */
@@ -134,18 +147,22 @@ export function resolveDockedRimLayers(input: ComposerDockedRimInput): {
   const floatingList = sorted.filter((item) => item.presentation === 'floating-glass');
   const floatingItem = floatingList.length > 0 ? floatingList[floatingList.length - 1]! : null;
 
-  // 若存在最高优先级悬浮毛玻璃层，常驻叠栈暂时退让收起，防止与半透明毛玻璃叠穿干扰视线
-  if (floatingItem) {
+  // 若存在展开态最高优先级悬浮毛玻璃层，常驻叠栈暂时退让收起，防止与半透明毛玻璃叠穿干扰视线；
+  // 若该悬浮层已收起为单行摘要条，则允许其余低优先级常驻托盘在其上方继续按阶梯景深叠放（总计 <= 3 层）。
+  if (floatingItem && !floatingItem.collapsed) {
     return { dockedItems: [], floatingItem };
   }
 
+  const dockedLimit = floatingItem?.collapsed
+    ? Math.max(0, MAX_VISIBLE_DOCKED_RIM_LAYERS - 1)
+    : MAX_VISIBLE_DOCKED_RIM_LAYERS;
   const dockedAll = sorted.filter((item) => item.presentation === 'docked');
   const dockedItems =
-    dockedAll.length > MAX_VISIBLE_DOCKED_RIM_LAYERS
-      ? dockedAll.slice(dockedAll.length - MAX_VISIBLE_DOCKED_RIM_LAYERS)
+    dockedAll.length > dockedLimit
+      ? dockedAll.slice(dockedAll.length - dockedLimit)
       : dockedAll;
 
-  return { dockedItems, floatingItem: null };
+  return { dockedItems, floatingItem };
 }
 
 function buildExtraDataAttrs(
@@ -197,6 +214,7 @@ export const ComposerDockedRim: React.FC<ComposerDockedRimProps> = React.memo(
 
     const showDocked = layer === 'docked' || layer === 'all';
     const showFloating = layer === 'floating-glass' || layer === 'all';
+    const isFloatingCollapsed = Boolean(floatingItem?.collapsed && floatingItem.collapsedContent);
 
     return (
       <>
@@ -205,11 +223,15 @@ export const ComposerDockedRim: React.FC<ComposerDockedRimProps> = React.memo(
             data-slot="composer-work-rim-slot"
             data-rim-presentation="docked"
             data-rim-stack-count={String(dockedItems.length)}
-            className="relative z-[1] flex w-full flex-col"
+            className={cn(
+              'relative z-[1] flex w-full flex-col transition-[margin] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]',
+              isFloatingCollapsed && dockedItems.length > 0 && 'mb-6',
+            )}
           >
             <AnimatePresence initial={false}>
               {dockedItems.map((item, idx) => {
-                const depthFromBottom = dockedItems.length - 1 - idx;
+                const depthFromBottom =
+                  dockedItems.length - 1 - idx + (isFloatingCollapsed ? 1 : 0);
                 const clampedDepth = Math.min(depthFromBottom, STACK_DEPTH_INSET_CLASS.length - 1);
                 const insetClass = STACK_DEPTH_INSET_CLASS[clampedDepth]!;
                 const zClass = STACK_DEPTH_Z_CLASS[clampedDepth]!;
@@ -227,7 +249,7 @@ export const ComposerDockedRim: React.FC<ComposerDockedRimProps> = React.memo(
                         ? false
                         : motionMode === 'reduced'
                           ? { opacity: 0 }
-                          : { height: 0, opacity: 0, y: 12 }
+                          : { height: 0, y: 18 }
                     }
                     animate={{
                       height: 'auto',
@@ -240,7 +262,7 @@ export const ComposerDockedRim: React.FC<ComposerDockedRimProps> = React.memo(
                         ? { opacity: 0, transition: { duration: 0 } }
                         : motionMode === 'reduced'
                           ? { opacity: 0, transition: dismissTransition }
-                          : { height: 0, opacity: 0, y: 10, transition: dismissTransition }
+                          : { height: 0, y: 18, transition: dismissTransition }
                     }
                     className={cn(
                       'relative w-full overflow-hidden',
@@ -276,49 +298,84 @@ export const ComposerDockedRim: React.FC<ComposerDockedRimProps> = React.memo(
           <div
             data-slot="composer-floating-rim-slot"
             data-rim-presentation="floating-glass"
-            className="pointer-events-none absolute inset-x-0 bottom-full -mb-3 z-[4] w-full"
+            className="pointer-events-none absolute -inset-x-4 bottom-full -mb-3 z-[4] overflow-y-clip px-4 pt-10"
           >
             <AnimatePresence initial={false}>
               {floatingItem ? (
                 <m.div
                   key={floatingItem.key}
                   role={floatingItem.role}
-                  aria-label={floatingItem.ariaLabel}
+                  aria-label={
+                    isFloatingCollapsed
+                      ? (floatingItem.collapsedAriaLabel ?? floatingItem.ariaLabel)
+                      : floatingItem.ariaLabel
+                  }
                   data-slot={floatingItem.dataSlot ?? 'docked-rim'}
-                  data-rim-surface="glass"
+                  data-rim-surface={isFloatingCollapsed ? 'default' : 'glass'}
                   data-rim-priority={String(floatingItem.priority ?? DOCKED_RIM_PRIORITY.ASK_FLOATING)}
-                  data-ask-floating="true"
+                  data-rim-sheet-collapsed={isFloatingCollapsed ? 'true' : 'false'}
+                  data-ask-floating={isFloatingCollapsed ? 'false' : 'true'}
                   {...buildExtraDataAttrs(floatingItem.dataAttributes)}
                   initial={
                     motionMode === 'off'
                       ? false
                       : motionMode === 'reduced'
                         ? { opacity: 0 }
-                        : { opacity: 0, y: 22, scale: 0.985 }
+                        : { y: '100%' }
                   }
-                  animate={{
-                    opacity: 1,
-                    y: 0,
-                    scale: 1,
-                    transition: enterPanelTransition,
-                  }}
+                  animate={
+                    motionMode === 'reduced'
+                      ? { opacity: 1, transition: enterPanelTransition }
+                      : { y: '0%', transition: enterPanelTransition }
+                  }
                   exit={
                     motionMode === 'off'
                       ? { opacity: 0, transition: { duration: 0 } }
                       : motionMode === 'reduced'
                         ? { opacity: 0, transition: dismissTransition }
-                        : { opacity: 0, y: 18, scale: 0.985, transition: dismissTransition }
+                        : { y: '100%', transition: dismissTransition }
                   }
                   className={cn(
                     dockedRimVariants({
                       tone: floatingItem.tone ?? 'default',
-                      surface: 'glass',
+                      surface: isFloatingCollapsed ? 'default' : 'glass',
                     }),
-                    'pointer-events-auto flex max-h-[min(66dvh,calc(100dvh-176px))] flex-col overflow-hidden pb-3',
+                    'pointer-events-auto flex flex-col overflow-hidden pb-3 transition-[background-color,box-shadow,border-color] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]',
                     floatingItem.className,
                   )}
                 >
-                  {floatingItem.content}
+                  {floatingItem.collapsedContent ? (
+                    <>
+                      <div
+                        data-slot="docked-rim-sheet-expanded"
+                        data-open={isFloatingCollapsed ? 'false' : 'true'}
+                        aria-hidden={isFloatingCollapsed || undefined}
+                        inert={isFloatingCollapsed || undefined}
+                        className="verdor-sheet-section"
+                      >
+                        <div className="verdor-sheet-section-inner">
+                          <div className="flex max-h-[min(66dvh,calc(100dvh-176px))] flex-col overflow-hidden">
+                            {floatingItem.content}
+                          </div>
+                        </div>
+                      </div>
+                      <div
+                        data-slot={floatingItem.collapsedDataSlot ?? 'docked-rim-sheet-collapsed'}
+                        data-open={isFloatingCollapsed ? 'true' : 'false'}
+                        aria-hidden={!isFloatingCollapsed || undefined}
+                        inert={!isFloatingCollapsed || undefined}
+                        className="verdor-sheet-section"
+                      >
+                        <div className="verdor-sheet-section-inner">
+                          {floatingItem.collapsedContent}
+                        </div>
+                      </div>
+                    </>
+                  ) : (
+                    <div className="flex max-h-[min(66dvh,calc(100dvh-176px))] flex-col overflow-hidden">
+                      {floatingItem.content}
+                    </div>
+                  )}
                 </m.div>
               ) : null}
             </AnimatePresence>

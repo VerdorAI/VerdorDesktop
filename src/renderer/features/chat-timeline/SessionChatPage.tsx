@@ -1707,37 +1707,29 @@ export function SessionChatPage({
       });
     }
 
-    // 40 · 已收起的 Ask 确认摘要条（紧贴输入框顶沿，高于普通队列/审批）
-    if (isAskCollapsed) {
-      composerDockedRims.push({
-        key: `ask-collapsed:${activeAskKey}`,
-        priority: DOCKED_RIM_PRIORITY.ASK_COLLAPSED,
-        presentation: 'docked',
-        tone: 'default',
-        role: 'region',
-        ariaLabel: '已收起的待确认问答',
-        dataSlot: 'ask-question-collapsed-bar',
-        content: (
-          <AskCollapsedRimContent
-            questionCount={activeAskQuestionCount}
-            onExpand={() => setCollapsedAskKey('')}
-          />
-        ),
-      });
-    }
-
-    // 50 · Ask 展开态悬浮磨砂毛玻璃（最高优先级，从输入舱顶沿背面自下而上滑出覆盖时间轴）
-    if (isAskFloatingVisible) {
+    // 50 · Ask 交互确认连续 Sheet（从无到有自下而上弹出，展开 ↔ 收起共用同一壳体连贯伸缩，提交后从上到下收回）
+    if (isAskFloatingVisible || isAskCollapsed) {
+      const askCollapsedContent = (
+        <AskCollapsedRimContent
+          questionCount={activeAskQuestionCount}
+          onExpand={() => setCollapsedAskKey('')}
+        />
+      );
       if (hasRimAskApproval) {
         composerDockedRims.push({
           key: `ask-approval:${activeAskKey}`,
           priority: DOCKED_RIM_PRIORITY.ASK_FLOATING,
           presentation: 'floating-glass',
           tone: 'default',
+          role: 'region',
           dataSlot: 'approval-rim-dock',
           dataAttributes: {
             'data-approval-count': String(rimPendingApprovals.length),
           },
+          collapsed: isAskCollapsed,
+          collapsedDataSlot: 'ask-question-collapsed-bar',
+          collapsedAriaLabel: '已收起的待确认问答',
+          collapsedContent: askCollapsedContent,
           content: (
             <ApprovalDock
               approvals={rimPendingApprovals}
@@ -1753,7 +1745,12 @@ export function SessionChatPage({
           priority: DOCKED_RIM_PRIORITY.ASK_FLOATING,
           presentation: 'floating-glass',
           tone: 'default',
+          role: 'region',
           dataSlot: 'ask-question-rim-dock',
+          collapsed: isAskCollapsed,
+          collapsedDataSlot: 'ask-question-collapsed-bar',
+          collapsedAriaLabel: '已收起的待确认问答',
+          collapsedContent: askCollapsedContent,
           content: (
             <AskUserQuestionCard
               parsed={pendingTurnQuestion.parsed}

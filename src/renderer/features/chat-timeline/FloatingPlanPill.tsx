@@ -6,6 +6,7 @@ import {
   DockedRimBody,
   DockedRimTrigger,
 } from '@/components/ui/docked-rim';
+import { VelvetCollapse } from '@/components/ui/velvet-collapse';
 import type { TimelineItem } from '@/entities/timeline/index';
 import { cn } from '@/lib/utils';
 import { useUiStore } from '@/stores/ui.store';
@@ -532,7 +533,7 @@ export const DockedPlanRimBar = React.memo(function DockedPlanRimBar({
 
   const innerContent = (
     <>
-      {open ? (
+      <VelvetCollapse open={open} lazyMount>
         <DockedRimBody data-slot="docked-plan-body">
           <FloatingPlanListContent
             entries={entries}
@@ -541,7 +542,7 @@ export const DockedPlanRimBar = React.memo(function DockedPlanRimBar({
             allDone={allDone}
           />
         </DockedRimBody>
-      ) : null}
+      </VelvetCollapse>
 
       <DockedRimTrigger
         data-slot="docked-plan-trigger"
