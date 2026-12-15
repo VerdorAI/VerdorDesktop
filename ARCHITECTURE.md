@@ -12,7 +12,7 @@
 | 预加载层（`src/preload/`） | 通过 `contextBridge` 暴露白名单 `window.verdor` 并返回事件注销函数 | → 共享契约层、`electron`（禁裸露 `ipcRenderer`） | [预加载桥接与共享契约层](./docs/architecture/preload-shared.md) |
 | 主进程层（`src/main/`） | 单实例锁、三模式 Daemon 接入、gRPC 门面、IPC、原生浏览器与非密存储 | → 共享契约层、`electron`、Node / `@grpc/*` | [Electron 主进程与边车连接层](./docs/architecture/main-sidecar.md) |
 | 共享契约层（`src/shared/`） | 同构 API 接口、IPC 通道常量、`proto:gen` 生成类型与领域 DTO | 无外部运行时依赖（禁 Node / Electron / DOM） | [预加载桥接与共享契约层](./docs/architecture/preload-shared.md) |
-| 协议生成源（`proto/`） | 9 份 `verdor.core.v1` `.proto` 契约文件 | 被 `proto:gen` 与主进程加载器读取 | — |
+| 协议生成源（`proto/`） | 11 份 `verdor.core.v1` `.proto` 契约文件 | 被 `proto:gen` 与主进程加载器读取 | — |
 
 ## 跨层不变量
 

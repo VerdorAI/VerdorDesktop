@@ -27,6 +27,7 @@ import {
   normalizeSessionSummary,
   normalizeSlashCommands,
   normalizeStartHarnessAuthResponse,
+  type CallbackFrame__Output,
   type ConnectionState,
   type ContinuationSummaryStreamEnvelope,
   type CreateSessionInput,
@@ -106,6 +107,11 @@ export class WebStreamHub {
   private noticeReconnectGen = 0;
   private lastNoticeId = '0';
   private lastNoticeDaemonEpoch = '';
+  private callbackListeners = new Set<(frame: CallbackFrame__Output) => void>();
+  private callbackStream: AbortController | null = null;
+  private callbackReconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private callbackReconnectGen = 0;
+  private callbackUnsupportedForBaseUrl = '';
   private internalNoticeObserver: ((frame: NoticeFrame__Output) => void) | null = null;
   private readonly frameBatcher: RendererStreamBatcher;
 
@@ -217,6 +223,77 @@ export class WebStreamHub {
     if (this.noticeStream) {
       this.noticeStream.abort();
       this.noticeStream = null;
+    }
+  }
+
+  /** 将守护进程瞬时回调帧归一化后分发给全部回调监听器。 */
+  ingestCallbackFrame(raw: CallbackFrame__Output | Record<string, unknown>): void {
+    const normalized = normalizeCallbackFrame(raw);
+    for (const listener of this.callbackListeners) {
+      listener(normalized);
+    }
+  }
+
+  /** 当前是否存在已注册的瞬时回调流监听器。 */
+  hasCallbackListeners(): boolean {
+    return this.callbackListeners.size > 0;
+  }
+
+  /** 注册守护进程瞬时回调帧监听器并返回幂等注销函数。 */
+  onCallbackFrame(cb: (frame: CallbackFrame__Output) => void): () => void {
+    this.callbackListeners.add(cb);
+    return () => {
+      this.callbackListeners.delete(cb);
+      if (this.callbackListeners.size === 0) {
+        this.stopSubscribeCallbacks();
+      }
+    };
+  }
+
+  /** 启动或重启守护进程瞬时回调流订阅（`CallbackService/SubscribeCallbacks`）。 */
+  startSubscribeCallbacks(endpoint: ConnectEndpointConfig, attempt = 0): void {
+    this.stopSubscribeCallbacks();
+    if (!endpoint.baseUrl) return;
+    if (this.callbackUnsupportedForBaseUrl === endpoint.baseUrl) return;
+    const gen = ++this.callbackReconnectGen;
+    const controller = new AbortController();
+    this.callbackStream = controller;
+    void this.consumeCallbackStream(endpoint, controller.signal).then((outcome) => {
+      if (this.callbackStream === controller) {
+        this.callbackStream = null;
+      }
+      if (outcome === 'unimplemented') {
+        this.callbackUnsupportedForBaseUrl = endpoint.baseUrl ?? '';
+        return;
+      }
+      if (
+        outcome === 'reconnect' &&
+        !controller.signal.aborted &&
+        this.callbackReconnectGen === gen &&
+        this.callbackListeners.size > 0 &&
+        endpoint.baseUrl
+      ) {
+        const delays = [500, 1_000, 2_000, 4_000, 8_000];
+        const delayMs = delays[Math.min(attempt, delays.length - 1)];
+        this.callbackReconnectTimer = setTimeout(() => {
+          this.callbackReconnectTimer = null;
+          if (this.callbackReconnectGen !== gen || this.callbackListeners.size === 0) return;
+          this.startSubscribeCallbacks(endpoint, attempt + 1);
+        }, delayMs);
+      }
+    });
+  }
+
+  /** 幂等停止当前守护进程瞬时回调流订阅。 */
+  stopSubscribeCallbacks(): void {
+    this.callbackReconnectGen += 1;
+    if (this.callbackReconnectTimer !== null) {
+      clearTimeout(this.callbackReconnectTimer);
+      this.callbackReconnectTimer = null;
+    }
+    if (this.callbackStream) {
+      this.callbackStream.abort();
+      this.callbackStream = null;
     }
   }
 
@@ -589,6 +666,8 @@ export class WebStreamHub {
   /** 断开连接时中止全部活动流并冲刷微批队列中剩余帧。 */
   abortAllStreamsAndFlush(): void {
     this.stopWatchNotices();
+    this.stopSubscribeCallbacks();
+    this.callbackUnsupportedForBaseUrl = '';
     for (const sid of Array.from(this.sessionRecoveryBySession.keys())) {
       this.cancelSessionRecovery(sid);
     }
@@ -646,6 +725,7 @@ export class WebStreamHub {
   /** 销毁批处理器并中止所有后台与会话流订阅（重复调用幂等）。 */
   dispose(): void {
     this.stopWatchNotices();
+    this.stopSubscribeCallbacks();
     this.frameBatcher.dispose();
     for (const ctrl of this.sessionStreams.values()) {
       ctrl.abort();
@@ -1275,6 +1355,125 @@ export class WebStreamHub {
         return true;
       }
       return false;
+    }
+  }
+
+  private async consumeCallbackStream(
+    endpoint: ConnectEndpointConfig,
+    signal: AbortSignal,
+  ): Promise<'stop' | 'reconnect' | 'unimplemented'> {
+    if (!endpoint.baseUrl) return 'stop';
+
+    const url = `${endpoint.baseUrl}/verdor.core.v1.CallbackService/SubscribeCallbacks`;
+    const bodyJson = JSON.stringify({
+      clientId: endpoint.clientId || '',
+    });
+
+    try {
+      const fetcher = resolveEndpointFetcher(endpoint, url);
+      const baseHeaders = buildConnectBaseHeaders(endpoint);
+
+      const reqEnvelope = encodeEnvelope(0, new TextEncoder().encode(bodyJson));
+      let response = await fetcher(url, {
+        method: 'POST',
+        headers: { ...baseHeaders, 'Content-Type': 'application/connect+json' },
+        body: new Uint8Array(reqEnvelope),
+        signal,
+      });
+
+      if ((response.status === 415 || response.status === 400) && !signal.aborted) {
+        await response.body?.cancel().catch(() => undefined);
+        response = await fetcher(url, {
+          method: 'POST',
+          headers: { ...baseHeaders, 'Content-Type': 'application/json' },
+          body: bodyJson,
+          signal,
+        });
+      }
+
+      if (response.status === 404 || response.status === 501) {
+        await response.body?.cancel().catch(() => undefined);
+        return 'unimplemented';
+      }
+      if (!response.ok || !response.body) {
+        return signal.aborted ? 'stop' : 'reconnect';
+      }
+
+      const reader = response.body.getReader();
+      const cancelReader = () => {
+        void reader.cancel().catch(() => undefined);
+      };
+      signal.addEventListener('abort', cancelReader, { once: true });
+
+      const decoder = new TextDecoder();
+      const contentType = response.headers.get('Content-Type');
+      try {
+        let first = await reader.read();
+        while (!first.done && first.value.length === 0) {
+          first = await reader.read();
+        }
+        if (!first.done && !signal.aborted) {
+          const firstChunk = first.value;
+          const isFramed =
+            contentType?.toLowerCase().includes('application/connect+json') || firstChunk[0] <= 3;
+
+          if (isFramed) {
+            async function* framedChunks(): AsyncGenerator<Uint8Array> {
+              yield firstChunk;
+              while (!signal.aborted) {
+                const next = await reader.read();
+                if (next.done) break;
+                yield next.value;
+              }
+            }
+            const envelopes = transformSplitEnvelope(64 * 1024 * 1024)(framedChunks());
+            for await (const env of envelopes) {
+              if (signal.aborted) break;
+              if ((env.flags & endStreamFlag) !== 0) {
+                const rawEnd = decoder.decode(env.data);
+                if (rawEnd.includes('"unimplemented"')) {
+                  return 'unimplemented';
+                }
+                break;
+              }
+              if (env.flags !== 0) continue;
+              const jsonLine = decoder.decode(env.data).trim();
+              if (!jsonLine) continue;
+              const parsed = JSON.parse(jsonLine) as Record<string, unknown>;
+              this.ingestCallbackFrame(parsed);
+            }
+          } else {
+            let buffer = decoder.decode(firstChunk, { stream: true });
+            const flushLines = () => {
+              const lines = buffer.split('\n');
+              buffer = lines.pop() ?? '';
+              for (const rawLine of lines) {
+                const trimmed = rawLine.trim();
+                if (!trimmed) continue;
+                const parsed = JSON.parse(trimmed) as Record<string, unknown>;
+                this.ingestCallbackFrame(parsed);
+              }
+            };
+            flushLines();
+            while (!signal.aborted) {
+              const { done, value } = await reader.read();
+              if (done) break;
+              buffer += decoder.decode(value, { stream: true });
+              flushLines();
+            }
+            buffer += decoder.decode();
+            if (buffer.trim() && !signal.aborted) {
+              const parsed = JSON.parse(buffer.trim()) as Record<string, unknown>;
+              this.ingestCallbackFrame(parsed);
+            }
+          }
+        }
+      } finally {
+        signal.removeEventListener('abort', cancelReader);
+      }
+      return signal.aborted ? 'stop' : 'reconnect';
+    } catch {
+      return signal.aborted ? 'stop' : 'reconnect';
     }
   }
 
@@ -2045,4 +2244,52 @@ export function normalizeNoticeFrame(
     normalized.payload = detectedPayload;
   }
   return normalized as unknown as NoticeFrame__Output;
+}
+
+/** 将 Connect JSON 或 Proto 形态的瞬时回调帧归一化为标准 {@link CallbackFrame__Output}。 */
+export function normalizeCallbackFrame(
+  raw: CallbackFrame__Output | Record<string, unknown>,
+): CallbackFrame__Output {
+  const src = raw as Record<string, unknown>;
+  const heartbeatRaw = (src.heartbeat ?? null) as Record<string, unknown> | null;
+  const toolEditRaw = (src.toolEditProgress ?? src.tool_edit_progress ?? null) as Record<
+    string,
+    unknown
+  > | null;
+
+  const normalized: CallbackFrame__Output = {
+    callbackId: String(src.callbackId ?? src.callback_id ?? '0'),
+    timestampUnixMs: String(src.timestampUnixMs ?? src.timestamp_unix_ms ?? '0'),
+    sessionId: String(src.sessionId ?? src.session_id ?? ''),
+    turnId: String(src.turnId ?? src.turn_id ?? ''),
+    topic: String(src.topic ?? 'CALLBACK_TOPIC_UNSPECIFIED') as CallbackFrame__Output['topic'],
+    heartbeat: heartbeatRaw
+      ? {
+          daemonEpoch: String(heartbeatRaw.daemonEpoch ?? heartbeatRaw.daemon_epoch ?? ''),
+        }
+      : null,
+    toolEditProgress: toolEditRaw
+      ? {
+          toolCallId: String(toolEditRaw.toolCallId ?? toolEditRaw.tool_call_id ?? ''),
+          toolName: String(toolEditRaw.toolName ?? toolEditRaw.tool_name ?? ''),
+          subagentId: String(toolEditRaw.subagentId ?? toolEditRaw.subagent_id ?? ''),
+          targetPath: String(toolEditRaw.targetPath ?? toolEditRaw.target_path ?? ''),
+          addedLines: Number(toolEditRaw.addedLines ?? toolEditRaw.added_lines ?? 0) || 0,
+          removedLines: Number(toolEditRaw.removedLines ?? toolEditRaw.removed_lines ?? 0) || 0,
+          streamedBytes: String(toolEditRaw.streamedBytes ?? toolEditRaw.streamed_bytes ?? '0'),
+          elapsedMs: String(toolEditRaw.elapsedMs ?? toolEditRaw.elapsed_ms ?? '0'),
+          previewSnippet: String(toolEditRaw.previewSnippet ?? toolEditRaw.preview_snippet ?? ''),
+          previewTruncated: Boolean(
+            toolEditRaw.previewTruncated ?? toolEditRaw.preview_truncated ?? false,
+          ),
+        }
+      : null,
+  };
+
+  if (normalized.toolEditProgress) {
+    normalized.payload = 'toolEditProgress';
+  } else if (normalized.heartbeat) {
+    normalized.payload = 'heartbeat';
+  }
+  return normalized;
 }

@@ -17,6 +17,7 @@ import type {
   WindowVisibilityEvent,
 } from '../../shared/contracts/desktop-api';
 import type {
+  CallbackFrame__Output,
   CheckHarnessCatalogUpdatesInput,
   ConnectionConfig,
   ConnectionState,
@@ -93,6 +94,7 @@ export type ConnectionPreloadApi = Pick<
   | 'logoutHarness'
   | 'onConnectionState'
   | 'onNotice'
+  | 'onCallbackFrame'
   | 'onStreamError'
   | 'onQuitGuardState'
   | 'onWindowVisibility'
@@ -147,6 +149,7 @@ export const connectionApi: ConnectionPreloadApi = {
 
   onConnectionState: (cb) => subscribeIpcEvent<ConnectionState>(IPC_EVENTS.connectionState, cb),
   onNotice: (cb) => subscribeIpcEvent<NoticeFrame__Output>(IPC_EVENTS.noticeFrame, cb),
+  onCallbackFrame: (cb) => subscribeIpcEvent<CallbackFrame__Output>(IPC_EVENTS.callbackFrame, cb),
   onStreamError: (cb) => subscribeIpcEvent<StreamErrorEvent>(IPC_EVENTS.streamError, cb),
   onQuitGuardState: (cb) => subscribeIpcEvent<QuitGuardState>(IPC_EVENTS.quitGuardState, cb),
   onWindowVisibility: (cb) =>

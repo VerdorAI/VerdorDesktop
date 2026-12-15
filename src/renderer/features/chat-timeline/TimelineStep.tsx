@@ -634,14 +634,24 @@ export const TimelineStep = React.memo(function TimelineStep({
   const filePath = tool.activity.filePath;
 
   // 分支 3：read 与 edit 节点去展开化，改为右侧优先 LinkHoverCard + 点击直达 Right Side
+  // 长耗时编辑（收到 CallbackService 瞬时预览片段）在运行期下方展示紧凑可折叠的实时写入预览。
   if (isReadOrEdit) {
+    const liveProgress = isRunning && verb === 'edit' ? tool.liveEditProgress : undefined;
+    const livePreviewText = liveProgress?.previewSnippet?.trimEnd() ?? '';
+    const hasLivePreview = Boolean(livePreviewText);
+    const livePreviewLines = hasLivePreview ? livePreviewText.split('\n') : [];
+    const livePreviewTail =
+      livePreviewLines.length > 8
+        ? livePreviewLines.slice(-8).join('\n')
+        : livePreviewText;
+
     return (
       <StepRoot
         {...motionProps}
         role="listitem"
         data-slot="timeline-step"
         data-step-verb={verb}
-        data-step-expandable="false"
+        data-step-expandable={hasLivePreview ? 'true' : 'false'}
         className={cn('group flex gap-3', className)}
       >
         <div className="flex w-5 shrink-0 flex-col items-center">
@@ -706,7 +716,7 @@ export const TimelineStep = React.memo(function TimelineStep({
               ) : null}
             </div>
 
-            {diffStats || rawFilePath || durationText || approvalTag ? (
+            {diffStats || rawFilePath || durationText || approvalTag || hasLivePreview ? (
               <div
                 data-slot="timeline-step-meta"
                 className="flex shrink-0 items-center gap-2"
@@ -765,6 +775,25 @@ export const TimelineStep = React.memo(function TimelineStep({
                   </button>
                 ) : null}
 
+                {hasLivePreview ? (
+                  <button
+                    type="button"
+                    data-slot="timeline-live-preview-toggle"
+                    onClick={toggleDetails}
+                    aria-expanded={!expanded}
+                    className="inline-flex shrink-0 items-center gap-0.5 rounded px-1.5 py-0.5 text-[11.5px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent/70 hover:text-foreground"
+                  >
+                    <span>{expanded ? '展开预览' : '收起预览'}</span>
+                    <ChevronDown
+                      className={cn(
+                        'size-3 transition-transform duration-150',
+                        !expanded && 'rotate-180',
+                      )}
+                      strokeWidth={1.75}
+                    />
+                  </button>
+                ) : null}
+
                 {durationText ? (
                   <span
                     data-slot="timeline-step-duration"
@@ -777,6 +806,19 @@ export const TimelineStep = React.memo(function TimelineStep({
               </div>
             ) : null}
           </div>
+
+          {hasLivePreview && !expanded ? (
+            <div
+              data-slot="timeline-live-edit-preview"
+              className="mt-1.5 overflow-hidden rounded-lg border border-border/60 bg-muted/40"
+            >
+              <pre className="max-h-40 overflow-x-auto overflow-y-auto px-3 py-2 font-mono text-[11.5px] leading-[1.55] text-muted-foreground whitespace-pre-wrap select-text">
+                {liveProgress?.previewTruncated || livePreviewLines.length > 8
+                  ? `…\n${livePreviewTail}`
+                  : livePreviewTail}
+              </pre>
+            </div>
+          ) : null}
         </div>
       </StepRoot>
     );

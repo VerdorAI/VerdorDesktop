@@ -30,7 +30,11 @@ import type { InstallHarnessRequest } from '../gen/verdor/core/v1/InstallHarness
 import type { InstallHarnessResponse, InstallHarnessResponse__Output } from '../gen/verdor/core/v1/InstallHarnessResponse';
 import type { LogoutHarnessRequest } from '../gen/verdor/core/v1/LogoutHarnessRequest';
 import type { LogoutHarnessResponse, LogoutHarnessResponse__Output } from '../gen/verdor/core/v1/LogoutHarnessResponse';
+import type { CallbackFrame__Output } from '../gen/verdor/core/v1/CallbackFrame';
+import type { CallbackHeartbeat__Output } from '../gen/verdor/core/v1/CallbackHeartbeat';
+import type { CallbackTopic__Output } from '../gen/verdor/core/v1/CallbackTopic';
 import type { NoticeFrame__Output } from '../gen/verdor/core/v1/NoticeFrame';
+import type { ToolEditProgressCallback__Output } from '../gen/verdor/core/v1/ToolEditProgressCallback';
 import type { StartHarnessAuthRequest } from '../gen/verdor/core/v1/StartHarnessAuthRequest';
 import type { StartHarnessAuthResponse, StartHarnessAuthResponse__Output } from '../gen/verdor/core/v1/StartHarnessAuthResponse';
 import type { SubSessionChangedNotice__Output } from '../gen/verdor/core/v1/SubSessionChangedNotice';
@@ -81,7 +85,11 @@ export type {
   LogoutHarnessRequest,
   LogoutHarnessResponse,
   LogoutHarnessResponse__Output,
+  CallbackFrame__Output,
+  CallbackHeartbeat__Output,
+  CallbackTopic__Output,
   NoticeFrame__Output,
+  ToolEditProgressCallback__Output,
   StartHarnessAuthRequest,
   StartHarnessAuthResponse,
   StartHarnessAuthResponse__Output,

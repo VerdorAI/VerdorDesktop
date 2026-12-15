@@ -9,6 +9,7 @@
 
 import type { SessionServerFrame__Output } from '@shared/types/index';
 import { compareSeq, flattenTurns, parseTimestamp } from './reducer-helpers';
+import { applyToolEditProgressCallback } from './reducer-tools';
 import { dispatchSessionFrameEvent, mergePendingApprovals } from './reducer-turns';
 import {
   mergeContinuationMarkers,
@@ -21,7 +22,13 @@ import {
 // 兼容重导出基础序号与回合工具
 // ==============================
 
-export { compareSeq, flattenTurns, mergePendingApprovals, parseTimestamp };
+export {
+  applyToolEditProgressCallback,
+  compareSeq,
+  flattenTurns,
+  mergePendingApprovals,
+  parseTimestamp,
+};
 
 // ==============================
 // 公开单帧与微批会话帧归约入口

@@ -73,6 +73,7 @@ export {
   type ApprovalResolvedBannerItem,
   type ContextWindowSummary,
   type DiffStats,
+  type LiveToolEditProgress,
   type ExternalSubagentActivityStep,
   type ExternalSubagentState,
   type GitCommitBatchEntry,
@@ -116,6 +117,7 @@ export {
 export {
   applySessionFrame,
   applySessionFrames,
+  applyToolEditProgressCallback,
   compareSeq,
   flattenTurns,
   mergePendingApprovals,

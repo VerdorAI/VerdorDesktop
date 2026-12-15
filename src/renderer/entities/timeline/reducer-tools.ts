@@ -7,7 +7,10 @@
  * 活动步骤重新分类与仓库上下文迁移。
  */
 
-import type { SessionServerFrame__Output } from '@shared/types/index';
+import type {
+  SessionServerFrame__Output,
+  ToolEditProgressCallback__Output,
+} from '@shared/types/index';
 import { classifyActivityStep } from './classifier';
 import {
   deriveNextRepoContext,
@@ -96,7 +99,12 @@ export function applyToolCallStarted(
     activity,
     ...(existing?.approvalGranted ? { approvalGranted: true } : {}),
     ...(existing?.approvalId ? { approvalId: existing.approvalId } : {}),
-    ...(activity.diffStats ? { diffStats: activity.diffStats } : {}),
+    ...(activity.diffStats
+      ? { diffStats: activity.diffStats }
+      : existing?.diffStats
+        ? { diffStats: existing.diffStats }
+        : {}),
+    ...(existing?.liveEditProgress ? { liveEditProgress: existing.liveEditProgress } : {}),
     ...(activity.git ? { gitEvent: activity.git } : {}),
     ...(linkedSubagentId ? { linkedSubagentId } : {}),
     ...(parentToolCallId ? { parentToolCallId } : {}),
@@ -310,8 +318,9 @@ export function applyToolCallCompleted(
         ...(cur.recognitionTier ? { recognitionTier: cur.recognitionTier } : {}),
       },
     );
+    const { liveEditProgress: _clearedLiveProgress, ...curWithoutLive } = cur;
     updatedTool = {
-      ...cur,
+      ...curWithoutLive,
       output: nextOutput,
       isError: ev.isError,
       status: 'completed',
@@ -372,5 +381,84 @@ export function applyToolCallCompleted(
         ? { externalSubagents: nextExternalSubagents }
         : {}),
     },
+  );
+}
+
+/**
+ * 将 `CallbackService` 推送的瞬时 `ToolEditProgressCallback` 就地合并到当前运行中的工具条目上。
+ *
+ * @remarks
+ * 不修改 `latestSeq`、不重建 `committedTurns`，仅更新匹配 `toolCallId` 且仍处于 `running` 态的
+ * 工具条目的 `liveEditProgress`、`diffStats` 及缺失的目标文件路径。
+ *
+ * @internal
+ */
+export function applyToolEditProgressCallback(
+  prev: SessionViewState,
+  cb: ToolEditProgressCallback__Output,
+): SessionViewState {
+  if (!prev.activeTurn || !cb.toolCallId || cb.subagentId) {
+    return prev;
+  }
+  const activeTurn = prev.activeTurn;
+  const existingIdx = activeTurn.items.findIndex(
+    (item) =>
+      item.kind === 'tool_call' &&
+      item.toolCallId === cb.toolCallId &&
+      item.status === 'running',
+  );
+  if (existingIdx < 0) {
+    return prev;
+  }
+  const cur = activeTurn.items[existingIdx] as ToolCallTimelineItem;
+  const targetPath = cb.targetPath?.trim() || cur.activity.filePath || '';
+  const addedLines = Math.max(0, Number(cb.addedLines) || 0);
+  const removedLines = Math.max(0, Number(cb.removedLines) || 0);
+  const streamedBytes = Number.parseInt(String(cb.streamedBytes || '0'), 10) || 0;
+  const elapsedMs = Number.parseInt(String(cb.elapsedMs || '0'), 10) || 0;
+
+  let nextActivity = cur.activity;
+  if (targetPath && !cur.activity.filePath) {
+    nextActivity = classifyActivityStep(
+      cur.toolName || cb.toolName,
+      JSON.stringify({ path: targetPath }),
+      cur.output,
+      prev.currentRepoContext,
+      {
+        previousFilePath: targetPath,
+        ...(cur.linkedSubagentId ? { linkedSubagentId: cur.linkedSubagentId } : {}),
+        ...(cur.recognitionTier ? { recognitionTier: cur.recognitionTier } : {}),
+      },
+    );
+  }
+
+  const nextDiffStats =
+    addedLines > 0 || removedLines > 0
+      ? { added: addedLines, removed: removedLines }
+      : cur.diffStats;
+
+  const updatedTool: ToolCallTimelineItem = {
+    ...cur,
+    activity: nextActivity,
+    ...(nextDiffStats ? { diffStats: nextDiffStats } : {}),
+    liveEditProgress: {
+      ...(targetPath ? { targetPath } : {}),
+      addedLines,
+      removedLines,
+      streamedBytes,
+      elapsedMs,
+      previewSnippet: cb.previewSnippet || '',
+      previewTruncated: Boolean(cb.previewTruncated),
+    },
+  };
+
+  const nextItems = [...activeTurn.items];
+  nextItems[existingIdx] = updatedTool;
+  return withUpdatedActiveTurn(
+    prev,
+    prev.committedTurns,
+    { ...activeTurn, items: nextItems },
+    {},
+    { preserveItems: true },
   );
 }

@@ -9,6 +9,7 @@
 
 import type { IPC_EVENTS, IPC_INVOKE } from '../channels';
 import type {
+  CallbackFrame__Output,
   CommitWorkspaceChangesInput,
   CommitWorkspaceChangesResponse__Output,
   ConnectionState,
@@ -405,6 +406,15 @@ export interface DesktopEventSubscriptions {
    * @returns 幂等的取消订阅函数；重复调用安全
    */
   onNotice(cb: (frame: NoticeFrame__Output) => void): () => void;
+
+  /**
+   * 订阅守护进程纯内存瞬时回调补充事件（`CallbackService.SubscribeCallbacks`）。
+   *
+   * @remarks 对应通道 {@link IPC_EVENTS.callbackFrame}；用于长耗时编辑流式进度与片段预览等瞬时 UI 行为，旧版节点或 Preload 可缺省。
+   * @param cb - 收到回调帧时的回调函数
+   * @returns 幂等的取消订阅函数；重复调用安全
+   */
+  onCallbackFrame?(cb: (frame: CallbackFrame__Output) => void): () => void;
 
   /**
    * 订阅已监听会话的增量服务端事件帧。

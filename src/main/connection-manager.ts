@@ -279,6 +279,7 @@ export class ConnectionManager extends EventEmitter {
 
     // 将底层 RPC StreamHub 事件向上透传给 IPC 广播器与其他监听方
     this.rpc.on('notice', (frame) => this.emit('notice', frame));
+    this.rpc.on('callbackFrame', (frame) => this.emit('callbackFrame', frame));
     this.rpc.on('sessionFrame', (frame) => this.emit('sessionFrame', frame));
     this.rpc.on('sessionSnapshotRefresh', (payload) =>
       this.emit('sessionSnapshotRefresh', payload),
@@ -698,8 +699,13 @@ export class ConnectionManager extends EventEmitter {
       this.activeHubRelayUrl = nextHubRelayUrl;
       this.resolvedDaemonBinPath = nextResolvedDaemonBinPath;
 
-      // 打开守护进程级全局公告流
+      // 打开守护进程级全局公告流与可选瞬时回调补充流（回调流启动失败绝不阻断主连接）
       this.rpc.startWatchNotices(0);
+      try {
+        this.rpc.startSubscribeCallbacks();
+      } catch {
+        // 可选瞬时回调通道启动异常时静默降级
+      }
 
       const normalizedHandshake = normalizeMainHandshakeResponse(handshake);
 

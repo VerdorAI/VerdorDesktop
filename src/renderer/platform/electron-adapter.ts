@@ -30,6 +30,7 @@ import {
   normalizeUsageOverview,
   normalizeWarmupHarnessResponse,
   type BackgroundTaskSummary__Output,
+  type CallbackFrame__Output,
   type CancelContinuationInput,
   type CancelContinuationResponse__Output,
   type CheckHarnessCatalogUpdatesInput,
@@ -1359,6 +1360,14 @@ export class ElectronIpcAdapter implements VerdorClient {
   /** 订阅守护进程通知帧广播，返回幂等注销函数。 */
   onNotice(cb: (frame: NoticeFrame__Output) => void): () => void {
     return this.bridge.onNotice(cb);
+  }
+
+  /** 订阅守护进程纯内存瞬时回调流广播，返回幂等注销函数；旧版 Preload 缺省时静默降级。 */
+  onCallbackFrame(cb: (frame: CallbackFrame__Output) => void): () => void {
+    if (typeof this.bridge.onCallbackFrame === 'function') {
+      return this.bridge.onCallbackFrame(cb);
+    }
+    return () => undefined;
   }
 
   /** 订阅会话流式事件帧推送，返回幂等注销函数。 */

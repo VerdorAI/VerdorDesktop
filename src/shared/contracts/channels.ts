@@ -397,6 +397,8 @@ export const IPC_EVENTS = {
   connectionState: 'verdor:event:connection-state',
   /** 守护进程级轻量通知帧（心跳、会话/审批/插件状态与 UI 副作用通知）。 */
   noticeFrame: 'verdor:event:notice-frame',
+  /** 守护进程纯内存瞬时回调补充事件帧（如长耗时编辑流式进度与片段预览，不落盘）。 */
+  callbackFrame: 'verdor:event:callback-frame',
   /** 会话增量服务端事件帧（经主进程微批聚合后的输出、工具调用、审批与结算事件）。 */
   sessionFrame: 'verdor:event:session-frame',
   /** 流式建会冷启动事件帧（阶段进度、授权中断、就绪摘要与流结束/异常信封）。 */

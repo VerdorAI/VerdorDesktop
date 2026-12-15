@@ -22,6 +22,7 @@ import {
 } from '@shared/types/index';
 import {
   applySessionFrames,
+  applyToolEditProgressCallback,
   compareSeq,
   createEmptySessionViewState,
   hydrateSessionSnapshot,
@@ -2146,6 +2147,20 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
 
   dismissStreamGapNotice: () => {
     set({ streamGapNotice: null });
+  },
+
+  handleCallbackFrame: (frame) => {
+    if (frame.payload !== 'toolEditProgress' || !frame.toolEditProgress) {
+      return;
+    }
+    const targetSessionId = frame.sessionId?.trim();
+    if (!targetSessionId) return;
+    set((prev) => {
+      if (prev.activeSessionId !== targetSessionId) return prev;
+      const nextView = applyToolEditProgressCallback(prev.view, frame.toolEditProgress!);
+      if (nextView === prev.view) return prev;
+      return { view: nextView };
+    });
   },
 
   handleNotice: (frame) => {

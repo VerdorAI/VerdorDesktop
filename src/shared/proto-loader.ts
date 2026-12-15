@@ -81,6 +81,7 @@ export const PROTO_LOADER_OPTIONS = {
 
 export type { NodeServiceClient } from './gen/verdor/core/v1/NodeService';
 export type { NoticeServiceClient } from './gen/verdor/core/v1/NoticeService';
+export type { CallbackServiceClient } from './gen/verdor/core/v1/CallbackService';
 export type { SessionServiceClient } from './gen/verdor/core/v1/SessionService';
 export type { BackgroundServiceClient } from './gen/verdor/core/v1/BackgroundService';
 export type { WorkspaceServiceClient } from './gen/verdor/core/v1/WorkspaceService';
@@ -129,6 +130,20 @@ export type { UsageMetrics, UsageMetrics__Output } from './gen/verdor/core/v1/Us
 export type { HandshakeRequest, HandshakeRequest__Output } from './gen/verdor/core/v1/HandshakeRequest';
 export type { HandshakeResponse, HandshakeResponse__Output } from './gen/verdor/core/v1/HandshakeResponse';
 export type { NoticeFrame, NoticeFrame__Output } from './gen/verdor/core/v1/NoticeFrame';
+export type { CallbackTopic, CallbackTopic__Output } from './gen/verdor/core/v1/CallbackTopic';
+export type {
+  SubscribeCallbacksRequest,
+  SubscribeCallbacksRequest__Output,
+} from './gen/verdor/core/v1/SubscribeCallbacksRequest';
+export type { CallbackFrame, CallbackFrame__Output } from './gen/verdor/core/v1/CallbackFrame';
+export type {
+  CallbackHeartbeat,
+  CallbackHeartbeat__Output,
+} from './gen/verdor/core/v1/CallbackHeartbeat';
+export type {
+  ToolEditProgressCallback,
+  ToolEditProgressCallback__Output,
+} from './gen/verdor/core/v1/ToolEditProgressCallback';
 export type {
   ApprovalPendingNotice,
   ApprovalPendingNotice__Output,

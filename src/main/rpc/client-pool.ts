@@ -4,6 +4,7 @@ import type { UsageServiceClient } from '../../shared/gen/verdor/core/v1/UsageSe
 import {
   VERDOR_METADATA_KEYS,
   type BackgroundServiceClient,
+  type CallbackServiceClient,
   type ConfigServiceClient,
   type NodeServiceClient,
   type NoticeServiceClient,
@@ -81,6 +82,9 @@ export interface NodeRpcConnection {
 
   /** `NoticeService` gRPC 客户端 Stub。 */
   readonly notice: NoticeServiceClient;
+
+  /** `CallbackService` gRPC 客户端 Stub（纯内存瞬时回调流）。 */
+  readonly callback: CallbackServiceClient;
 
   /** `SessionService` gRPC 客户端 Stub。 */
   readonly session: SessionServiceClient;
@@ -363,6 +367,7 @@ export class GrpcClientPool {
 
         const node = new v1.NodeService(dialTarget, credentials, channelOptions);
         const notice = new v1.NoticeService(dialTarget, credentials, channelOptions);
+        const callback = new v1.CallbackService(dialTarget, credentials, channelOptions);
         const session = new v1.SessionService(dialTarget, credentials, channelOptions);
         const background = new v1.BackgroundService(dialTarget, credentials, channelOptions);
         const workspace = new v1.WorkspaceService(dialTarget, credentials, channelOptions);
@@ -377,6 +382,7 @@ export class GrpcClientPool {
           dialed,
           node,
           notice,
+          callback,
           session,
           background,
           workspace,
@@ -401,6 +407,7 @@ export class GrpcClientPool {
             for (const client of [
               node,
               notice,
+              callback,
               session,
               background,
               workspace,

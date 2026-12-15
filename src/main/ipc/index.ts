@@ -103,6 +103,7 @@ export function registerVerdorIpc(
 ): () => void {
   const onStateChanged = (state: unknown) => broadcastToWindows(IPC_EVENTS.connectionState, state);
   const onNotice = (frame: unknown) => broadcastToWindows(IPC_EVENTS.noticeFrame, frame);
+  const onCallbackFrame = (frame: unknown) => broadcastToWindows(IPC_EVENTS.callbackFrame, frame);
   const onSessionFrame = (frame: unknown) => broadcastToWindows(IPC_EVENTS.sessionFrame, frame);
   const onSessionSnapshotRefresh = (payload: unknown) =>
     broadcastToWindows(IPC_EVENTS.sessionSnapshotRefresh, payload);
@@ -114,6 +115,7 @@ export function registerVerdorIpc(
 
   manager.on('stateChanged', onStateChanged);
   manager.on('notice', onNotice);
+  manager.on('callbackFrame', onCallbackFrame);
   manager.on('sessionFrame', onSessionFrame);
   manager.on('sessionSnapshotRefresh', onSessionSnapshotRefresh);
   manager.on('backgroundFrame', onBackgroundFrame);
@@ -143,6 +145,7 @@ export function registerVerdorIpc(
     disposed = true;
     manager.off('stateChanged', onStateChanged);
     manager.off('notice', onNotice);
+    manager.off('callbackFrame', onCallbackFrame);
     manager.off('sessionFrame', onSessionFrame);
     manager.off('sessionSnapshotRefresh', onSessionSnapshotRefresh);
     manager.off('backgroundFrame', onBackgroundFrame);

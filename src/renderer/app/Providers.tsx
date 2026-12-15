@@ -293,6 +293,10 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
       useSessionStore.getState().handleStreamError(info);
     });
 
+    const unsubCallbackFrame = client.onCallbackFrame?.((frame) => {
+      useSessionStore.getState().handleCallbackFrame(frame);
+    });
+
     const unsubNotice = client.onNotice((frame) => {
       useSessionStore.getState().handleNotice(frame);
       if (frame.payload === 'sessionChanged' && frame.sessionChanged) {
@@ -447,6 +451,7 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
       unsubSnapshotRefresh();
       unsubBackgroundFrame();
       unsubStreamError();
+      unsubCallbackFrame?.();
       unsubNotice();
       unsubSessionFocus();
       unsubWindowVisibility();

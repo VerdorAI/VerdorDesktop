@@ -18,6 +18,7 @@ import type {
 } from '@shared/contracts/desktop-api';
 import type {
   BackgroundTaskSummary__Output,
+  CallbackFrame__Output,
   CancelContinuationInput,
   CancelContinuationResponse__Output,
   CheckMarketUpdatesInput,
@@ -520,6 +521,13 @@ export class WebConnectAdapter implements VerdorClient {
         this.streamHub.hasNoticeListeners()
       ) {
         this.streamHub.startWatchNotices(this.getEndpointConfig(), 0);
+      }
+      if (
+        state.status === 'connected' &&
+        this.connectBaseUrl &&
+        this.streamHub.hasCallbackListeners()
+      ) {
+        this.streamHub.startSubscribeCallbacks(this.getEndpointConfig());
       }
       return state;
     } catch (err) {
@@ -1275,6 +1283,16 @@ export class WebConnectAdapter implements VerdorClient {
     const unsub = this.streamHub.onNotice(cb);
     if (!hadListeners && this.connectionState.status === 'connected' && this.connectBaseUrl) {
       this.streamHub.startWatchNotices(this.getEndpointConfig(), 0);
+    }
+    return unsub;
+  }
+
+  /** 订阅节点级纯内存瞬时回调流帧，返回幂等注销函数；已连接时自动启动 `SubscribeCallbacks` 流。 */
+  onCallbackFrame(cb: (frame: CallbackFrame__Output) => void): () => void {
+    const hadListeners = this.streamHub.hasCallbackListeners();
+    const unsub = this.streamHub.onCallbackFrame(cb);
+    if (!hadListeners && this.connectionState.status === 'connected' && this.connectBaseUrl) {
+      this.streamHub.startSubscribeCallbacks(this.getEndpointConfig());
     }
     return unsub;
   }

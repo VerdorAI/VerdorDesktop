@@ -3,6 +3,7 @@ import type {
   AttachProjectMountInput,
   AttachProjectMountResult,
   BackgroundTaskSummary__Output,
+  CallbackFrame__Output,
   CancelContinuationInput,
   CancelContinuationResponse__Output,
   CheckDaemonUpdateResponse__Output,
@@ -342,6 +343,9 @@ export class VerdorRpcFacade extends EventEmitter {
     this.backgroundService = new BackgroundRpcService(this.pool, this.streams);
 
     this.streams.on('notice', (frame: NoticeFrame__Output) => this.emit('notice', frame));
+    this.streams.on('callbackFrame', (frame: CallbackFrame__Output) =>
+      this.emit('callbackFrame', frame),
+    );
     this.streams.on('sessionFrame', (frame: SessionServerFrame__Output) =>
       this.emit('sessionFrame', frame),
     );
@@ -558,6 +562,11 @@ export class VerdorRpcFacade extends EventEmitter {
   /** 启动全局通知流订阅（`afterNoticeId` 默认 `0`），详见 {@link RpcStreamHub.startWatchNotices}。 */
   public startWatchNotices(afterNoticeId: string | number = 0, nodeId?: string): void {
     this.streams.startWatchNotices(afterNoticeId, nodeId);
+  }
+
+  /** 启动守护进程纯内存瞬时回调流订阅，详见 {@link RpcStreamHub.startSubscribeCallbacks}。 */
+  public startSubscribeCallbacks(nodeId?: string): void {
+    this.streams.startSubscribeCallbacks(nodeId);
   }
 
   /** 创建新会话，详见 {@link SessionRpcService.createSession}。 */

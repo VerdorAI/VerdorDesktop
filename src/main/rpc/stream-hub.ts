@@ -2,6 +2,7 @@ import { EventEmitter } from 'node:events';
 import * as grpc from '@grpc/grpc-js';
 import type {
   BackgroundServerFrame__Output,
+  CallbackFrame__Output,
   NoticeFrame__Output,
   SessionServerFrame__Output,
 } from '../../shared/proto-types';
@@ -152,6 +153,9 @@ export class RpcStreamHub extends EventEmitter {
   private noticesGen = 0;
   private lastNoticeId = '0';
   private lastNoticeDaemonEpoch = '';
+  private callbacksStream: grpc.ClientReadableStream<CallbackFrame__Output> | null = null;
+  private callbacksRetryTimer: ReturnType<typeof setTimeout> | null = null;
+  private callbacksGen = 0;
   private readonly sessionStreams = new Map<string, SessionStreamEntry>();
   private readonly backgroundStreams = new Map<
     string,
@@ -271,6 +275,81 @@ export class RpcStreamHub extends EventEmitter {
     if (this.noticesStream) {
       const current = this.noticesStream;
       this.noticesStream = null;
+      try {
+        current.cancel();
+      } catch {
+        // 忽略主动取消流时可能出现的竞态异常
+      }
+    }
+  }
+
+  /**
+   * 启动或重启守护进程瞬时回调流订阅（`CallbackService.subscribeCallbacks`）。
+   *
+   * @remarks
+   * 若远端为不支持 `CallbackService` 的旧版守护进程（返回 `UNIMPLEMENTED`），将静默停止重连且不上报错误。
+   */
+  public startSubscribeCallbacks(nodeId?: string, attempt = 0): void {
+    const conn = this.pool.require('CallbackService', nodeId);
+    this.stopSubscribeCallbacks();
+    const gen = ++this.callbacksGen;
+
+    const stream = conn.callback.subscribeCallbacks(
+      { clientId: this.pool.getClientId() },
+      conn.buildMetadata(),
+    );
+    this.callbacksStream = stream;
+
+    const scheduleCallbackReconnect = () => {
+      if (this.callbacksGen !== gen || !this.pool.has(conn.nodeId)) return;
+      if (this.callbacksRetryTimer !== null) return;
+      const delayMs =
+        STREAM_GAP_RETRY_DELAYS_MS[Math.min(attempt, STREAM_GAP_RETRY_DELAYS_MS.length - 1)];
+      this.callbacksRetryTimer = setTimeout(() => {
+        this.callbacksRetryTimer = null;
+        if (this.callbacksGen !== gen || !this.pool.has(conn.nodeId)) return;
+        try {
+          this.startSubscribeCallbacks(conn.nodeId, attempt + 1);
+        } catch {
+          // 节点已断开时停止自动重连
+        }
+      }, delayMs);
+    };
+
+    stream.on('data', (frame: CallbackFrame__Output) => {
+      this.emit('callbackFrame', frame);
+    });
+    stream.on('error', (err: grpc.ServiceError) => {
+      if (err.code === grpc.status.CANCELLED) {
+        return;
+      }
+      if (this.callbacksStream === stream) {
+        this.callbacksStream = null;
+      }
+      if (err.code === grpc.status.UNIMPLEMENTED) {
+        // 兼容未实现 CallbackService 的旧版 Daemon：静默停用回调流，不干扰主连接。
+        return;
+      }
+      scheduleCallbackReconnect();
+    });
+    stream.on('end', () => {
+      if (this.callbacksStream === stream) {
+        this.callbacksStream = null;
+        scheduleCallbackReconnect();
+      }
+    });
+  }
+
+  /** 幂等取消当前活跃的瞬时回调流订阅。 */
+  public stopSubscribeCallbacks(): void {
+    this.callbacksGen += 1;
+    if (this.callbacksRetryTimer !== null) {
+      clearTimeout(this.callbacksRetryTimer);
+      this.callbacksRetryTimer = null;
+    }
+    if (this.callbacksStream) {
+      const current = this.callbacksStream;
+      this.callbacksStream = null;
       try {
         current.cancel();
       } catch {
@@ -453,6 +532,7 @@ export class RpcStreamHub extends EventEmitter {
   public stopAll(): void {
     this.coalescer.clear();
     this.stopWatchNotices();
+    this.stopSubscribeCallbacks();
 
     for (const [, entry] of this.sessionStreams) {
       try {

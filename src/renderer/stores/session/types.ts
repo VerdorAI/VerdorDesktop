@@ -4,6 +4,7 @@
 
 import type {
   ApprovalDecisionKind,
+  CallbackFrame__Output,
   CreateSessionInput,
   ForkSessionInput,
   ForkSessionResponse__Output,
@@ -352,6 +353,10 @@ export interface SessionStoreState {
    * 处理全局通知帧（`sessionChanged`、`approvalPending`、`approvalResolved`）。
    */
   handleNotice: (frame: NoticeFrame__Output) => void;
+  /**
+   * 处理守护进程纯内存瞬时回调补充帧（如长耗时编辑流式行数与片段预览，不落盘）。
+   */
+  handleCallbackFrame: (frame: CallbackFrame__Output) => void;
   /**
    * 处理主进程或 Web 流中心转发的非取消类流异常事件；若作用于当前激活会话则同步更新 `view.lastError`。
    */

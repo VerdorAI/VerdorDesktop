@@ -413,6 +413,26 @@ export interface RepoContext {
 // ==============================
 
 /**
+ * 长耗时文件写入/编辑参数流式生成期的瞬时实时进度快照（由 `CallbackService` 推送，不落盘）。
+ */
+export interface LiveToolEditProgress {
+  /** 已解析的目标文件路径（可能为空）。 */
+  readonly targetPath?: string;
+  /** 累计新增/写入行数估算。 */
+  readonly addedLines: number;
+  /** 累计删除/被替换行数估算。 */
+  readonly removedLines: number;
+  /** 已流式接收的编辑载荷字节数。 */
+  readonly streamedBytes: number;
+  /** 累计已持续耗时（毫秒）。 */
+  readonly elapsedMs: number;
+  /** 受限（<= 8KB UTF-8）的最新增量预览片段。 */
+  readonly previewSnippet: string;
+  /** 预览片段是否做过尾部滚动截断。 */
+  readonly previewTruncated: boolean;
+}
+
+/**
  * 时间线中的工具调用条目，包含输入输出、耗时与活动分类元数据。
  */
 export interface ToolCallTimelineItem {
@@ -454,6 +474,8 @@ export interface ToolCallTimelineItem {
   readonly parentToolCallId?: string;
   /** 后端识别层级标识（`'acp_native' | 'meta_transcript' | 'heuristic'`，可选）。 */
   readonly recognitionTier?: string;
+  /** 运行中长耗时文件编辑的纯内存实时流式进度与预览片段（完成态自动清除）。 */
+  readonly liveEditProgress?: LiveToolEditProgress;
 }
 
 /**
