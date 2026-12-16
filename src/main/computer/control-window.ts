@@ -336,7 +336,10 @@ export class ComputerControlWindowManager {
       process.platform === 'darwin' &&
       typeof controlWin.setVisibleOnAllWorkspaces === 'function'
     ) {
-      controlWin.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+      controlWin.setVisibleOnAllWorkspaces(true, {
+        visibleOnFullScreen: true,
+        skipTransformProcessType: true,
+      });
     }
     if (typeof controlWin.on === 'function') {
       controlWin.on('focus', () => {

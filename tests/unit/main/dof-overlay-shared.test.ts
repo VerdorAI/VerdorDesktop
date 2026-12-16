@@ -151,6 +151,11 @@ afterEach(() => {
 });
 
 describe('Shared DOF Overlay Core & Auxiliary Control Window', () => {
+  it('accepts visible secondary display bounds with negative y', () => {
+    const rect = { x: 3008, y: -198, width: 1080, height: 752 };
+    expect(isExternalWindowFullyExpanded(rect)).toBe(true);
+    expect(isExternalWindowFullyExpanded(rect, { minimized: true })).toBe(false);
+  });
   it('reuses single OVERLAY_SHELL_HTML with configurable corner radius and isolates Native vs External instances', async () => {
     const nativeMgr = new NativeDofOverlayManager();
     const externalMgr = new ExternalWindowDofOverlayManager();
@@ -338,6 +343,13 @@ describe('Shared DOF Overlay Core & Auxiliary Control Window', () => {
     const readyPromise = externalMgr.waitForExpandedReady('lease-expanded:1', 500);
     await flushMicrotasks();
     expect(await readyPromise).toBe(true);
+    if (process.platform === 'darwin') {
+      const overlayWin = hoisted.createdWindows.at(-1);
+      expect(overlayWin?.setVisibleOnAllWorkspaces).toHaveBeenCalledWith(true, {
+        visibleOnFullScreen: true,
+        skipTransformProcessType: true,
+      });
+    }
     externalMgr.disposeAll();
   });
 });

@@ -728,7 +728,10 @@ export class ExternalWindowDofOverlayManager {
           overlay.setAlwaysOnTop(true, 'screen-saver');
         }
         if (process.platform === 'darwin' && typeof overlay.setVisibleOnAllWorkspaces === 'function') {
-          overlay.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+          overlay.setVisibleOnAllWorkspaces(true, {
+            visibleOnFullScreen: true,
+            skipTransformProcessType: true,
+          });
         }
       },
       onBeforeShow: (overlay) => {
