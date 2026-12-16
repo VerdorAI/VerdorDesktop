@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "protocolVersion": 1,
   "helperVersion": "0.1.0",
-  "updatedAt": "2026-12-16T09:55:21.137Z",
+  "updatedAt": "2026-12-16T14:19:44.853Z",
   "targets": {
     "mac-arm64": {
       "platform": "mac",
@@ -11,9 +11,9 @@
       "relativePath": "mac-arm64/verdor-computer-helper",
       "binaryName": "verdor-computer-helper",
       "format": "macho",
-      "sha256": "9bfff8b5f8967327f02f5e9353581c4bee8b7a8440380a6af8452fb1f2820660",
-      "size": 538552,
-      "builtAt": "2026-12-16T09:54:59.715Z"
+      "sha256": "9811c782368df46410fa9e81d25d32bbddb5e6fbaaa2fb8fb8f89837692994d6",
+      "size": 560056,
+      "builtAt": "2026-12-16T14:19:44.853Z"
     },
     "mac-x64": {
       "platform": "mac",

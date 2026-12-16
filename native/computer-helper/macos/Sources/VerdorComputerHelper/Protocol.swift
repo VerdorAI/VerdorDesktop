@@ -116,6 +116,14 @@ enum JSONValue: Codable {
         }
     }
 
+    var doubleValue: Double? {
+        switch self {
+        case .double(let d): return d
+        case .int(let i): return Double(i)
+        default: return nil
+        }
+    }
+
     var objectValue: [String: JSONValue]? {
         if case .object(let o) = self { return o }
         return nil

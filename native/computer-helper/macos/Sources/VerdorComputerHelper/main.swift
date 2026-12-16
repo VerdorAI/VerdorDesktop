@@ -116,9 +116,18 @@ struct VerdorComputerHelperMain {
                     let action = params["action"]?.stringValue ?? ""
                     let value = params["value"]?.stringValue
                     let expectedValue = params["expected_value"]?.stringValue
+                    let ratioX = params["ratio_x"]?.doubleValue
+                    let ratioY = params["ratio_y"]?.doubleValue
+                    let button = params["button"]?.stringValue
+                    let clicks = params["clicks"]?.intValue
+                    let key = params["key"]?.stringValue
+                    let deltaX = params["delta_x"]?.intValue
+                    let deltaY = params["delta_y"]?.intValue
                     let prepareOnly = params["prepare_only"]?.boolValue ?? false
-                    guard !leaseId.isEmpty, !requestId.isEmpty, !snapshotId.isEmpty, !ref.isEmpty, !action.isEmpty else {
-                        JSONCodec.writeError(id: req.id, code: "invalid_params", message: "act requires lease_id, request_id, snapshot_id, ref, and action")
+                    let isSemanticAction = (action == "press" || action == "set_value")
+                    guard !leaseId.isEmpty, !requestId.isEmpty, !snapshotId.isEmpty, !action.isEmpty,
+                          (!isSemanticAction || !ref.isEmpty) else {
+                        JSONCodec.writeError(id: req.id, code: "invalid_params", message: "act requires lease_id, request_id, snapshot_id, and valid action parameters")
                         return
                     }
                     let res = engine.act(
@@ -129,6 +138,13 @@ struct VerdorComputerHelperMain {
                         action: action,
                         value: value,
                         expectedValue: expectedValue,
+                        ratioX: ratioX,
+                        ratioY: ratioY,
+                        button: button,
+                        clicks: clicks,
+                        key: key,
+                        deltaX: deltaX,
+                        deltaY: deltaY,
                         prepareOnly: prepareOnly,
                         deadline: deadline
                     )

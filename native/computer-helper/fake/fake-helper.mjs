@@ -710,6 +710,35 @@ function executeActImmediately(id, params) {
     return;
   }
 
+  if (action === 'click' || action === 'scroll' || action === 'type' || action === 'key') {
+    let actionPoint = null;
+    if (typeof params.ratio_x === 'number' && typeof params.ratio_y === 'number') {
+      actionPoint = {
+        x: Math.round(win.bounds_dip.x + params.ratio_x * win.bounds_dip.width),
+        y: Math.round(win.bounds_dip.y + params.ratio_y * win.bounds_dip.height),
+      };
+    }
+    if (prepareOnly) {
+      writeSuccess(id, {
+        ok: true,
+        delivery: 'not_dispatched',
+        bounds_dip: win.bounds_dip,
+        action_point_dip: actionPoint,
+      });
+      return;
+    }
+    requestStates.set(requestId, 'dispatched');
+    activeSnapshot = null;
+    recordDispatch(win.window_id, action, action);
+    writeSuccess(id, {
+      ok: true,
+      delivery: 'dispatched',
+      bounds_dip: win.bounds_dip,
+      action_point_dip: actionPoint,
+    });
+    return;
+  }
+
   const refEntry = activeSnapshot.refs.get(ref);
   if (!refEntry) {
     writeSuccess(id, {
@@ -969,8 +998,9 @@ function handleLine(rawLine) {
       const snapshotId = String(params.snapshot_id ?? '');
       const ref = String(params.ref ?? '');
       const action = String(params.action ?? '');
-      if (!leaseId || !requestId || !snapshotId || !ref || !action) {
-        writeError(id, 'invalid_params', 'act requires lease_id, request_id, snapshot_id, ref, and action');
+      const isSemantic = action === 'press' || action === 'set_value';
+      if (!leaseId || !requestId || !snapshotId || !action || (isSemantic && !ref)) {
+        writeError(id, 'invalid_params', 'act requires lease_id, request_id, snapshot_id, and valid action parameters');
         return;
       }
       const delayMs = Number(scenario.delay_dispatch_ms ?? 0);

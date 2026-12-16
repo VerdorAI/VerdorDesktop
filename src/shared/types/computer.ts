@@ -133,7 +133,7 @@ export interface ComputerConfirmRequest {
   readonly windowTitle?: string;
   readonly controlLabel: string;
   readonly actionLabel: string;
-  readonly actionKind: 'press' | 'set_value' | 'send_image';
+  readonly actionKind: 'press' | 'set_value' | 'click' | 'type' | 'key' | 'scroll' | 'send_image';
   readonly proposedValue?: string;
   /** 仅允许经严格校验的 `data:image/...;base64,...` 单帧窗口缩略图。 */
   readonly previewImageDataUrl?: string;

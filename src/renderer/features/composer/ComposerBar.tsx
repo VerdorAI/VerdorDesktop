@@ -1849,9 +1849,22 @@ const DraftComposer = React.memo(function DraftComposer({
       computerHandbackHint.sessionId === effectiveSessionId) ? (
       <ComputerHandbackBanner
         hint={computerHandbackHint}
-        onConfirmHandback={(leaseId) =>
-          void useComputerStore.getState().confirmHandback(leaseId)
-        }
+        onConfirmHandback={(leaseId) => {
+          void useComputerStore
+            .getState()
+            .confirmHandback(leaseId)
+            .then((res) => {
+              if (!res.ok) {
+                pushToast(res.errorMessage || '暂无法交还窗口控制，请稍后重试', 'warning');
+              }
+            })
+            .catch((err) => {
+              pushToast(
+                err instanceof Error ? err.message : '交还窗口控制失败，请稍后重试',
+                'warning',
+              );
+            });
+        }}
         onDismissHandback={(leaseId) =>
           void useComputerStore.getState().dismissHandback(leaseId)
         }

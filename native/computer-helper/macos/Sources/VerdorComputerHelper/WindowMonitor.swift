@@ -1,3 +1,4 @@
+import AppKit
 import ApplicationServices
 import Foundation
 
@@ -40,14 +41,17 @@ enum WindowMonitor {
         }
 
         if !verify.frontmost {
+            // 若当前前台仍是 Verdor 桌面端自身（例如刚点击发送、双屏查看对话或操作确认浮窗），
+            // 不将其误判为外部人工切窗接管，由主进程决定是否宽限。
+            let isVerdorFrontmost = engine.verdorIsFrontmost()
             return .success(
                 PollWindowStateResult(
                     alive: true,
                     frontmost: false,
                     boundsDip: verify.boundsDip,
                     screenLocked: false,
-                    userIntervened: true,
-                    interventionReason: "focus_changed"
+                    userIntervened: !isVerdorFrontmost,
+                    interventionReason: isVerdorFrontmost ? "verdor_frontmost" : "focus_changed"
                 )
             )
         }

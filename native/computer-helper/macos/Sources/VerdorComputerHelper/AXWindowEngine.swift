@@ -168,7 +168,7 @@ final class AXWindowEngine {
     private let sessionLock: GraphicalSessionLock
     private let requestRegistry: RequestRegistry
     private let selfPID: pid_t = ProcessInfo.processInfo.processIdentifier
-    private let parentPID: pid_t = getppid()
+    let verdorParentPID: pid_t = getppid()
 
     private(set) var bound: BoundWindowContext?
     private(set) var currentSnapshot: ActiveSnapshot?
@@ -201,7 +201,7 @@ final class AXWindowEngine {
             if deadline.isExpired { break }
             guard app.activationPolicy == .regular else { continue }
             let pid = app.processIdentifier
-            if pid == selfPID || pid == parentPID { continue }
+            if pid == selfPID || pid == verdorParentPID { continue }
 
             let bundleID = app.bundleIdentifier ?? ""
             let appName = app.localizedName ?? bundleID
@@ -286,7 +286,7 @@ final class AXWindowEngine {
         guard let parsed = parseMacFingerprint(fingerprint) else {
             return .failure(HelperCallError(code: "invalid_fingerprint", message: "Malformed window fingerprint"))
         }
-        guard parsed.pid != selfPID && parsed.pid != parentPID else {
+        guard parsed.pid != selfPID && parsed.pid != verdorParentPID else {
             return .failure(HelperCallError(code: "denied_target", message: "Cannot bind Verdor or helper window"))
         }
 
@@ -306,6 +306,8 @@ final class AXWindowEngine {
 
         let appEl = AXUIElementCreateApplication(parsed.pid)
         AXUIElementSetMessagingTimeout(appEl, min(deadline.osTimeoutSeconds, 1.5))
+        // 静默请求 Chromium/Electron 类应用开启语义无障碍树暴露；不支持的自绘软件会安全忽略。
+        _ = AXUIElementSetAttributeValue(appEl, "AXManualAccessibility" as CFString, kCFBooleanTrue)
 
         guard let axWindows = copyAXElementArray(appEl, attribute: kAXWindowsAttribute as CFString) else {
             return .failure(HelperCallError(code: "window_not_found", message: "Unable to query application windows"))
@@ -340,7 +342,7 @@ final class AXWindowEngine {
             ?? ""
         let alias = "\(appName.isEmpty ? "App" : appName) #\(parsed.cgWindowID)"
 
-        self.bound = BoundWindowContext(
+        let boundCtx = BoundWindowContext(
             leaseId: leaseId,
             fingerprint: fingerprint,
             targetAlias: alias,
@@ -353,14 +355,20 @@ final class AXWindowEngine {
             appElement: appEl,
             windowElement: targetWin
         )
+        self.bound = boundCtx
         self.currentSnapshot = nil
         self.requestRegistry.reset()
+
+        // 主动将用户已授权的目标应用与目标窗口提至前台，避免发起发送时焦点仍在 Verdor 主窗导致立刻误判失焦。
+        _ = bringWindowToFront(app: app, ctx: boundCtx, timeoutSec: min(deadline.osTimeoutSeconds, 0.35))
+
+        let liveBounds = loadCGWindowInfoMap()[parsed.cgWindowID]?.bounds ?? bounds
 
         return .success(
             BindWindowResult(
                 bound: true,
                 targetAlias: alias,
-                boundsDip: bounds,
+                boundsDip: liveBounds,
                 appName: appName.isEmpty ? "Unknown" : appName,
                 windowTitle: title
             )
@@ -487,6 +495,13 @@ final class AXWindowEngine {
         action: String,
         value: String?,
         expectedValue: String?,
+        ratioX: Double? = nil,
+        ratioY: Double? = nil,
+        button: String? = nil,
+        clicks: Int? = nil,
+        key: String? = nil,
+        deltaX: Int? = nil,
+        deltaY: Int? = nil,
         prepareOnly: Bool,
         deadline: MonotonicDeadline
     ) -> ActResult {
@@ -514,9 +529,17 @@ final class AXWindowEngine {
             return ActResult(ok: false, delivery: .notDispatched, errorCode: "accessibility_permission_missing", errorMessage: "Accessibility permission revoked", boundsDip: nil, actionPointDip: nil)
         }
 
-        let verify = verifyBoundWindow(ctx: ctx, timeoutSec: deadline.osTimeoutSeconds)
+        var verify = verifyBoundWindow(ctx: ctx, timeoutSec: deadline.osTimeoutSeconds)
         guard verify.alive else {
             return ActResult(ok: false, delivery: .notDispatched, errorCode: "target_lost", errorMessage: verify.reason ?? "Bound window lost", boundsDip: nil, actionPointDip: nil)
+        }
+        // 若用户刚在 Verdor 确认浮窗点完“允许一次”或仅停留在 Verdor 主窗，派发前自动将授权窗口切回前台再核验。
+        if !verify.frontmost,
+           verdorIsFrontmost(),
+           let app = NSRunningApplication(processIdentifier: ctx.pid),
+           !app.isTerminated {
+            _ = bringWindowToFront(app: app, ctx: ctx, timeoutSec: min(deadline.osTimeoutSeconds, 0.35))
+            verify = verifyBoundWindow(ctx: ctx, timeoutSec: deadline.osTimeoutSeconds)
         }
         guard verify.frontmost else {
             return ActResult(ok: false, delivery: .notDispatched, errorCode: "window_not_frontmost", errorMessage: "Bound window is not frontmost", boundsDip: verify.boundsDip, actionPointDip: nil)
@@ -524,6 +547,25 @@ final class AXWindowEngine {
 
         guard let snap = currentSnapshot, snap.snapshotId == snapshotId else {
             return ActResult(ok: false, delivery: .notDispatched, errorCode: "stale_snapshot", errorMessage: "Snapshot is stale or superseded; call observe first", boundsDip: verify.boundsDip, actionPointDip: nil)
+        }
+
+        if action == "click" || action == "scroll" || action == "type" || action == "key" {
+            return executeWindowScopedInputAction(
+                ctx: ctx,
+                verify: verify,
+                requestId: requestId,
+                action: action,
+                value: value,
+                ratioX: ratioX,
+                ratioY: ratioY,
+                button: button,
+                clicks: clicks,
+                key: key,
+                deltaX: deltaX,
+                deltaY: deltaY,
+                prepareOnly: prepareOnly,
+                deadline: deadline
+            )
         }
 
         guard let entry = snap.refs[ref] else {
@@ -659,6 +701,325 @@ final class AXWindowEngine {
         )
     }
 
+    // MARK: - Window-Scoped Universal Input Actions (click / scroll / type / key)
+
+    private func resolveWindowNormalizedPoint(bounds: BoundsDIP, ratioX: Double?, ratioY: Double?) -> PointDIP? {
+        guard let rx = ratioX, let ry = ratioY,
+              rx.isFinite, ry.isFinite,
+              rx >= 0.0, rx <= 1.0,
+              ry >= 0.0, ry <= 1.0,
+              bounds.width > 1.0, bounds.height > 1.0 else {
+            return nil
+        }
+        let clampedRx = min(max(rx, 0.005), 0.995)
+        let clampedRy = min(max(ry, 0.005), 0.995)
+        return PointDIP(
+            x: bounds.x + clampedRx * bounds.width,
+            y: bounds.y + clampedRy * bounds.height
+        )
+    }
+
+    private func isFocusedElementPassword(ctx: BoundWindowContext) -> Bool {
+        if let focused = copyAXElement(ctx.appElement, attribute: kAXFocusedUIElementAttribute as CFString) {
+            return isPasswordElement(focused)
+        }
+        return false
+    }
+
+    private func executeWindowScopedInputAction(
+        ctx: BoundWindowContext,
+        verify: WindowVerifyResult,
+        requestId: String,
+        action: String,
+        value: String?,
+        ratioX: Double?,
+        ratioY: Double?,
+        button: String?,
+        clicks: Int?,
+        key: String?,
+        deltaX: Int?,
+        deltaY: Int?,
+        prepareOnly: Bool,
+        deadline: MonotonicDeadline
+    ) -> ActResult {
+        var actionPoint: PointDIP? = nil
+
+        switch action {
+        case "click":
+            guard let pt = resolveWindowNormalizedPoint(bounds: verify.boundsDip, ratioX: ratioX, ratioY: ratioY) else {
+                return ActResult(ok: false, delivery: .notDispatched, errorCode: "invalid_argument", errorMessage: "click requires valid ratio_x and ratio_y in [0, 1]", boundsDip: verify.boundsDip, actionPointDip: nil)
+            }
+            let btn = (button ?? "left").lowercased()
+            guard btn == "left" || btn == "right" else {
+                return ActResult(ok: false, delivery: .notDispatched, errorCode: "invalid_argument", errorMessage: "button must be left or right", boundsDip: verify.boundsDip, actionPointDip: pt)
+            }
+            let cnt = clicks ?? 1
+            guard cnt >= 1 && cnt <= 2 else {
+                return ActResult(ok: false, delivery: .notDispatched, errorCode: "invalid_argument", errorMessage: "clicks must be 1 or 2", boundsDip: verify.boundsDip, actionPointDip: pt)
+            }
+            actionPoint = pt
+
+        case "scroll":
+            guard let pt = resolveWindowNormalizedPoint(bounds: verify.boundsDip, ratioX: ratioX, ratioY: ratioY) else {
+                return ActResult(ok: false, delivery: .notDispatched, errorCode: "invalid_argument", errorMessage: "scroll requires valid ratio_x and ratio_y in [0, 1]", boundsDip: verify.boundsDip, actionPointDip: nil)
+            }
+            let dx = deltaX ?? 0
+            let dy = deltaY ?? 0
+            guard (dx != 0 || dy != 0) && abs(dx) <= 2000 && abs(dy) <= 2000 else {
+                return ActResult(ok: false, delivery: .notDispatched, errorCode: "invalid_argument", errorMessage: "scroll requires non-zero delta within [-2000, 2000]", boundsDip: verify.boundsDip, actionPointDip: pt)
+            }
+            actionPoint = pt
+
+        case "type":
+            guard let text = value, !text.isEmpty, text.count <= 2000 else {
+                return ActResult(ok: false, delivery: .notDispatched, errorCode: "invalid_argument", errorMessage: "type requires non-empty value up to 2000 characters", boundsDip: verify.boundsDip, actionPointDip: nil)
+            }
+            if ratioX != nil || ratioY != nil {
+                guard let pt = resolveWindowNormalizedPoint(bounds: verify.boundsDip, ratioX: ratioX, ratioY: ratioY) else {
+                    return ActResult(ok: false, delivery: .notDispatched, errorCode: "invalid_argument", errorMessage: "type optional ratio_x/ratio_y must both be in [0, 1]", boundsDip: verify.boundsDip, actionPointDip: nil)
+                }
+                actionPoint = pt
+            }
+            if isFocusedElementPassword(ctx: ctx) && actionPoint == nil {
+                return ActResult(ok: false, delivery: .notDispatched, errorCode: "password_field_forbidden", errorMessage: "Password or protected fields cannot be targeted", boundsDip: verify.boundsDip, actionPointDip: nil)
+            }
+
+        case "key":
+            guard let rawKey = key?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+                  resolveAllowedKeySpec(rawKey) != nil else {
+                return ActResult(ok: false, delivery: .notDispatched, errorCode: "invalid_argument", errorMessage: "Unsupported or forbidden key shortcut", boundsDip: verify.boundsDip, actionPointDip: nil)
+            }
+            if isFocusedElementPassword(ctx: ctx) {
+                return ActResult(ok: false, delivery: .notDispatched, errorCode: "password_field_forbidden", errorMessage: "Password or protected fields cannot be targeted", boundsDip: verify.boundsDip, actionPointDip: nil)
+            }
+
+        default:
+            return ActResult(ok: false, delivery: .notDispatched, errorCode: "unsupported_action", errorMessage: "Unsupported action", boundsDip: verify.boundsDip, actionPointDip: nil)
+        }
+
+        if prepareOnly {
+            return ActResult(
+                ok: true,
+                delivery: .notDispatched,
+                errorCode: nil,
+                errorMessage: nil,
+                boundsDip: verify.boundsDip,
+                actionPointDip: actionPoint
+            )
+        }
+
+        if deadline.isExpired {
+            return ActResult(ok: false, delivery: .notDispatched, errorCode: "deadline_exceeded", errorMessage: "Budget exhausted before dispatch point", boundsDip: verify.boundsDip, actionPointDip: actionPoint)
+        }
+
+        // SERIALIZED DISPATCH POINT: consume request_id right before invoking OS CGEvent API
+        let dispatchGate = requestRegistry.tryEnterDispatchPoint(requestId: requestId)
+        if !dispatchGate.entered {
+            return ActResult(
+                ok: false,
+                delivery: .notDispatched,
+                errorCode: dispatchGate.errorCode,
+                errorMessage: dispatchGate.errorMessage,
+                boundsDip: verify.boundsDip,
+                actionPointDip: actionPoint
+            )
+        }
+
+        // Consume current snapshot so caller must re-observe after mutation
+        self.currentSnapshot = nil
+
+        let source = CGEventSource(stateID: .hidSystemState)
+        var dispatchedOk = false
+
+        switch action {
+        case "click":
+            if let pt = actionPoint {
+                let isRight = (button ?? "left").lowercased() == "right"
+                let cnt = clicks ?? 1
+                dispatchedOk = postMouseClicks(source: source, point: CGPoint(x: pt.x, y: pt.y), rightButton: isRight, clicks: cnt)
+            }
+
+        case "scroll":
+            if let pt = actionPoint {
+                dispatchedOk = postMouseScroll(source: source, point: CGPoint(x: pt.x, y: pt.y), deltaX: Int32(deltaX ?? 0), deltaY: Int32(deltaY ?? 0))
+            }
+
+        case "type":
+            if let pt = actionPoint {
+                _ = postMouseClicks(source: source, point: CGPoint(x: pt.x, y: pt.y), rightButton: false, clicks: 1)
+                usleep(60_000)
+                if isFocusedElementPassword(ctx: ctx) {
+                    return ActResult(ok: false, delivery: .dispatched, errorCode: "password_field_forbidden", errorMessage: "Focused element after click is a protected password field", boundsDip: verify.boundsDip, actionPointDip: actionPoint)
+                }
+            }
+            if let text = value {
+                dispatchedOk = postUnicodeText(source: source, text: text)
+            }
+
+        case "key":
+            if let rawKey = key?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+               let spec = resolveAllowedKeySpec(rawKey) {
+                dispatchedOk = postKeyCombo(source: source, keyCode: spec.keyCode, flags: spec.flags)
+            }
+
+        default:
+            dispatchedOk = false
+        }
+
+        if dispatchedOk {
+            return ActResult(
+                ok: true,
+                delivery: .dispatched,
+                errorCode: nil,
+                errorMessage: nil,
+                boundsDip: verify.boundsDip,
+                actionPointDip: actionPoint
+            )
+        }
+        return ActResult(
+            ok: false,
+            delivery: .dispatched,
+            errorCode: "os_action_failed",
+            errorMessage: "Failed to dispatch macOS input event",
+            boundsDip: verify.boundsDip,
+            actionPointDip: actionPoint
+        )
+    }
+
+    private func postMouseClicks(source: CGEventSource?, point: CGPoint, rightButton: Bool, clicks: Int) -> Bool {
+        if let move = CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left) {
+            move.post(tap: .cghidEventTap)
+            usleep(18_000)
+        }
+        let downType: CGEventType = rightButton ? .rightMouseDown : .leftMouseDown
+        let upType: CGEventType = rightButton ? .rightMouseUp : .leftMouseUp
+        let btn: CGMouseButton = rightButton ? .right : .left
+
+        for idx in 1...max(1, clicks) {
+            guard let down = CGEvent(mouseEventSource: source, mouseType: downType, mouseCursorPosition: point, mouseButton: btn),
+                  let up = CGEvent(mouseEventSource: source, mouseType: upType, mouseCursorPosition: point, mouseButton: btn) else {
+                return false
+            }
+            down.setIntegerValueField(.mouseEventClickState, value: Int64(idx))
+            up.setIntegerValueField(.mouseEventClickState, value: Int64(idx))
+            down.post(tap: .cghidEventTap)
+            usleep(22_000)
+            up.post(tap: .cghidEventTap)
+            if idx < clicks {
+                usleep(28_000)
+            }
+        }
+        return true
+    }
+
+    private func postMouseScroll(source: CGEventSource?, point: CGPoint, deltaX: Int32, deltaY: Int32) -> Bool {
+        if let move = CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left) {
+            move.post(tap: .cghidEventTap)
+            usleep(18_000)
+        }
+        guard let ev = CGEvent(
+            scrollWheelEvent2Source: source,
+            units: .pixel,
+            wheelCount: 2,
+            wheel1: deltaY,
+            wheel2: deltaX,
+            wheel3: 0
+        ) else {
+            return false
+        }
+        ev.post(tap: .cghidEventTap)
+        return true
+    }
+
+    private func postUnicodeText(source: CGEventSource?, text: String) -> Bool {
+        let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
+        for (lineIdx, segment) in lines.enumerated() {
+            let units = Array(segment.utf16)
+            var offset = 0
+            while offset < units.count {
+                let end = min(offset + 16, units.count)
+                let chunk = Array(units[offset..<end])
+                guard let down = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: true),
+                      let up = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: false) else {
+                    return false
+                }
+                down.keyboardSetUnicodeString(stringLength: chunk.count, unicodeString: chunk)
+                up.keyboardSetUnicodeString(stringLength: chunk.count, unicodeString: chunk)
+                down.post(tap: .cghidEventTap)
+                usleep(10_000)
+                up.post(tap: .cghidEventTap)
+                usleep(12_000)
+                offset = end
+            }
+            if lineIdx < lines.count - 1 {
+                if !postKeyCombo(source: source, keyCode: 36, flags: []) {
+                    return false
+                }
+            }
+        }
+        return true
+    }
+
+    private func postKeyCombo(source: CGEventSource?, keyCode: CGKeyCode, flags: CGEventFlags) -> Bool {
+        guard let down = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: true),
+              let up = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: false) else {
+            return false
+        }
+        down.flags = flags
+        up.flags = flags
+        down.post(tap: .cghidEventTap)
+        usleep(18_000)
+        up.post(tap: .cghidEventTap)
+        return true
+    }
+
+    private struct AllowedKeySpec {
+        let keyCode: CGKeyCode
+        let flags: CGEventFlags
+    }
+
+    private func resolveAllowedKeySpec(_ key: String) -> AllowedKeySpec? {
+        switch key {
+        case "enter", "return": return AllowedKeySpec(keyCode: 36, flags: [])
+        case "escape": return AllowedKeySpec(keyCode: 53, flags: [])
+        case "tab": return AllowedKeySpec(keyCode: 48, flags: [])
+        case "backspace": return AllowedKeySpec(keyCode: 51, flags: [])
+        case "delete": return AllowedKeySpec(keyCode: 117, flags: [])
+        case "space": return AllowedKeySpec(keyCode: 49, flags: [])
+        case "up": return AllowedKeySpec(keyCode: 126, flags: [])
+        case "down": return AllowedKeySpec(keyCode: 125, flags: [])
+        case "left": return AllowedKeySpec(keyCode: 123, flags: [])
+        case "right": return AllowedKeySpec(keyCode: 124, flags: [])
+        case "home": return AllowedKeySpec(keyCode: 115, flags: [])
+        case "end": return AllowedKeySpec(keyCode: 119, flags: [])
+        case "page_up": return AllowedKeySpec(keyCode: 116, flags: [])
+        case "page_down": return AllowedKeySpec(keyCode: 121, flags: [])
+        case "cmd+f": return AllowedKeySpec(keyCode: 3, flags: .maskCommand)
+        case "cmd+a": return AllowedKeySpec(keyCode: 0, flags: .maskCommand)
+        case "cmd+c": return AllowedKeySpec(keyCode: 8, flags: .maskCommand)
+        case "cmd+v": return AllowedKeySpec(keyCode: 9, flags: .maskCommand)
+        case "cmd+x": return AllowedKeySpec(keyCode: 7, flags: .maskCommand)
+        case "cmd+z": return AllowedKeySpec(keyCode: 6, flags: .maskCommand)
+        case "cmd+shift+z": return AllowedKeySpec(keyCode: 6, flags: [.maskCommand, .maskShift])
+        case "cmd+l": return AllowedKeySpec(keyCode: 37, flags: .maskCommand)
+        case "cmd+k": return AllowedKeySpec(keyCode: 40, flags: .maskCommand)
+        case "cmd+r": return AllowedKeySpec(keyCode: 15, flags: .maskCommand)
+        case "cmd+enter": return AllowedKeySpec(keyCode: 36, flags: .maskCommand)
+        case "ctrl+f": return AllowedKeySpec(keyCode: 3, flags: .maskControl)
+        case "ctrl+a": return AllowedKeySpec(keyCode: 0, flags: .maskControl)
+        case "ctrl+c": return AllowedKeySpec(keyCode: 8, flags: .maskControl)
+        case "ctrl+v": return AllowedKeySpec(keyCode: 9, flags: .maskControl)
+        case "ctrl+x": return AllowedKeySpec(keyCode: 7, flags: .maskControl)
+        case "ctrl+z": return AllowedKeySpec(keyCode: 6, flags: .maskControl)
+        case "ctrl+y": return AllowedKeySpec(keyCode: 16, flags: .maskControl)
+        case "ctrl+l": return AllowedKeySpec(keyCode: 37, flags: .maskControl)
+        case "ctrl+k": return AllowedKeySpec(keyCode: 40, flags: .maskControl)
+        case "ctrl+r": return AllowedKeySpec(keyCode: 15, flags: .maskControl)
+        case "ctrl+enter": return AllowedKeySpec(keyCode: 36, flags: .maskControl)
+        default: return nil
+        }
+    }
+
     // MARK: - Release
 
     func release(leaseId: String) -> ReleaseResult {
@@ -727,9 +1088,9 @@ final class AXWindowEngine {
             ?? readAXBounds(ctx.windowElement)
             ?? BoundsDIP(x: 0, y: 0, width: 0, height: 0)
 
-        let frontAppPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        let appIsFrontmost = copyAXBool(ctx.appElement, attribute: kAXFrontmostAttribute as CFString) == true
         var isFrontmost = false
-        if frontAppPID == ctx.pid {
+        if appIsFrontmost {
             if let focusedWin = copyAXElement(ctx.appElement, attribute: kAXFocusedWindowAttribute as CFString) {
                 if CFEqual(focusedWin, ctx.windowElement) {
                     isFrontmost = true
@@ -740,6 +1101,32 @@ final class AXWindowEngine {
         }
 
         return WindowVerifyResult(alive: true, frontmost: isFrontmost, boundsDip: bounds, reason: nil)
+    }
+
+    func verdorIsFrontmost() -> Bool {
+        let parent = AXUIElementCreateApplication(verdorParentPID)
+        AXUIElementSetMessagingTimeout(parent, 0.2)
+        return copyAXBool(parent, attribute: kAXFrontmostAttribute as CFString) == true
+    }
+
+    @discardableResult
+    func bringWindowToFront(app: NSRunningApplication, ctx: BoundWindowContext, timeoutSec: Float) -> Bool {
+        AXUIElementSetMessagingTimeout(ctx.windowElement, min(max(timeoutSec, 0.2), 1.0))
+        _ = AXUIElementSetAttributeValue(ctx.windowElement, kAXMainAttribute as CFString, kCFBooleanTrue)
+        _ = AXUIElementPerformAction(ctx.windowElement, kAXRaiseAction as CFString)
+        // Standalone helper 没有前台应用的激活资格。仅在已授权的 bind / 交还路径请求 AX 激活。
+        if AXUIElementSetAttributeValue(ctx.appElement, kAXFrontmostAttribute as CFString, kCFBooleanTrue) != .success {
+            _ = app.activate(options: [.activateIgnoringOtherApps])
+        }
+
+        let waitLimit = Date().addingTimeInterval(Double(min(max(timeoutSec, 0.1), 0.35)))
+        while Date() < waitLimit {
+            if verifyBoundWindow(ctx: ctx, timeoutSec: 0.2).frontmost {
+                return true
+            }
+            usleep(25_000)
+        }
+        return verifyBoundWindow(ctx: ctx, timeoutSec: 0.2).frontmost
     }
 
     private func walkAXTree(

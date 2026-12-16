@@ -13,7 +13,7 @@
  * - 人工接管、失焦、锁屏、窗口缩小或点击停止后立即释放锁与凭据，保留最多 120 秒无授权交还提醒。
  */
 
-import { nativeTheme, powerMonitor, shell } from 'electron';
+import { BrowserWindow, desktopCapturer, nativeTheme, powerMonitor, shell } from 'electron';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -347,12 +347,13 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
     }
 
     // 人工接管后的原回合彻底结算时，立即解锁 120 秒横幅上的“交还并重新读取”按钮。
+    // 注意：仅在回合终态原因（turn_settled / actor_closed）时解锁，避免因 paused_by_human 同步回执过早解锁导致点击交还报 busy。
     if (
       this.handbackRecord &&
       this.handbackRecord.hint.leaseId === notice.leaseId &&
       this.handbackRecord.hint.settling &&
-      (nextState === 'stopped' || nextState === 'paused_by_human' || nextState === 'idle') &&
-      notice.reason !== 'paused_by_human'
+      (nextState === 'stopped' || nextState === 'idle') &&
+      isTurnSettledRevokeReason(notice.reason)
     ) {
       this.settleHandbackHint();
     }
@@ -456,7 +457,11 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
   }
 
   public handleDaemonRevoke(revoke: ComputerRevokeLease__Output): void {
-    if (this.handbackRecord && this.handbackRecord.hint.leaseId === revoke.leaseId) {
+    if (
+      this.handbackRecord &&
+      this.handbackRecord.hint.leaseId === revoke.leaseId &&
+      isTurnSettledRevokeReason(revoke.reason)
+    ) {
       this.settleHandbackHint();
     }
     const lease = this.activeLease;
@@ -753,6 +758,15 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
           ok: false,
           errorCode: 'target_not_expanded',
           errorMessage: '目标窗口尚未完全展开，请先将其展开显示后再发送',
+        };
+      }
+
+      if (poll.userIntervened || (!poll.frontmost && poll.interventionReason !== 'verdor_frontmost')) {
+        await cleanupFailure();
+        return {
+          ok: false,
+          errorCode: 'window_not_frontmost',
+          errorMessage: '无法确认目标窗口焦点，请先激活目标窗口后重试',
         };
       }
 
@@ -1083,10 +1097,21 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
       let imageBytes = Buffer.alloc(0);
       let imageMimeType = '';
       let omittedReason = obs.imageOmittedReason ?? '';
+      const region = obs.boundsDip ?? lease.bounds ?? { x: 0, y: 0, width: 800, height: 600 };
 
+      let rawPng: Buffer | null = null;
       if (wantImage && obs.imagePngBase64) {
-        const rawPng = Buffer.from(obs.imagePngBase64, 'base64');
-        const region = obs.boundsDip ?? lease.bounds ?? { x: 0, y: 0, width: 800, height: 600 };
+        rawPng = Buffer.from(obs.imagePngBase64, 'base64');
+      } else if (wantImage) {
+        // 开发态重编辅助程序可能导致子进程 ad-hoc 签名变化而丢失 TCC 屏幕录制条目；
+        // 按精确单窗 CGWindowID 回退至拥有屏幕录制权限的 Electron 主进程 desktopCapturer 抓取同一授权单窗。
+        rawPng = await this.captureSingleWindowViaDesktopCapturer(lease, region);
+        if (rawPng) {
+          omittedReason = '';
+        }
+      }
+
+      if (wantImage && rawPng && rawPng.byteLength > 0) {
         const compressed = compressScreenshotProportionally(
           rawPng,
           {
@@ -1125,6 +1150,10 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
         snapshot_id: obs.snapshotId,
         target_alive: obs.targetAlive,
         frontmost: obs.frontmost,
+        window_size: {
+          width: Math.max(1, Math.round(region.width)),
+          height: Math.max(1, Math.round(region.height)),
+        },
         nodes: obs.nodes,
         truncated: obs.truncated,
         ...(omittedReason ? { image_omitted_reason: omittedReason } : {}),
@@ -1162,6 +1191,13 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
       ref?: string;
       action?: string;
       value?: string;
+      ratio_x?: number;
+      ratio_y?: number;
+      button?: 'left' | 'right';
+      clicks?: number;
+      key?: string;
+      delta_x?: number;
+      delta_y?: number;
     };
     try {
       parsed = JSON.parse(req.payloadJson || '{}') as typeof parsed;
@@ -1172,32 +1208,54 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
     const snapshotId = (parsed.snapshot || '').trim();
     const ref = (parsed.ref || '').trim();
     const action = parsed.action;
-    if (!snapshotId || !ref || (action !== 'press' && action !== 'set_value')) {
-      return this.failNotDispatched(lease, requestId, 'invalid_argument', '缺少必要控件引用或动作类型');
+    const isSemanticAction = action === 'press' || action === 'set_value';
+    const isUniversalAction =
+      action === 'click' || action === 'type' || action === 'key' || action === 'scroll';
+
+    if (!snapshotId || (!isSemanticAction && !isUniversalAction)) {
+      return this.failNotDispatched(lease, requestId, 'invalid_argument', '缺少必要快照标识或动作类型');
     }
     if (snapshotId !== lease.latestSnapshotId) {
       return this.failNotDispatched(lease, requestId, 'stale_snapshot', '窗口画面已变化，请先重新读取');
     }
-    const targetNode = lease.nodesByRef.get(ref);
-    if (!targetNode) {
-      return this.failNotDispatched(lease, requestId, 'stale_snapshot', '未在最新读取结果中找到该控件');
-    }
-    if (targetNode.role === 'password_field') {
-      return this.failNotDispatched(lease, requestId, 'password_field_forbidden', '密码输入框受保护，禁止自动写入');
+
+    let targetNode: HelperObserveNode | undefined;
+    if (isSemanticAction) {
+      if (!ref) {
+        return this.failNotDispatched(lease, requestId, 'invalid_argument', '缺少必要控件引用');
+      }
+      targetNode = lease.nodesByRef.get(ref);
+      if (!targetNode) {
+        return this.failNotDispatched(lease, requestId, 'stale_snapshot', '未在最新读取结果中找到该控件');
+      }
+      if (targetNode.role === 'password_field') {
+        return this.failNotDispatched(lease, requestId, 'password_field_forbidden', '密码输入框受保护，禁止自动写入');
+      }
     }
 
+    const helperParamsBase = {
+      leaseId: lease.helperLeaseId,
+      requestId,
+      snapshotId,
+      ref,
+      action,
+      ...(action === 'set_value' || action === 'type' ? { value: parsed.value ?? '' } : {}),
+      ...(action === 'set_value' && targetNode && typeof targetNode.value === 'string'
+        ? { expectedValue: targetNode.value }
+        : {}),
+      ...(typeof parsed.ratio_x === 'number' ? { ratioX: parsed.ratio_x } : {}),
+      ...(typeof parsed.ratio_y === 'number' ? { ratioY: parsed.ratio_y } : {}),
+      ...(parsed.button === 'left' || parsed.button === 'right' ? { button: parsed.button } : {}),
+      ...(typeof parsed.clicks === 'number' ? { clicks: parsed.clicks } : {}),
+      ...(typeof parsed.key === 'string' && parsed.key.trim() ? { key: parsed.key.trim() } : {}),
+      ...(typeof parsed.delta_x === 'number' ? { deltaX: parsed.delta_x } : {}),
+      ...(typeof parsed.delta_y === 'number' ? { deltaY: parsed.delta_y } : {}),
+    } as const;
+
     try {
-      // 1. 预检定位：确认控件仍在场，不消耗 requestId，不触发系统副作用。
+      // 1. 预检定位：确认控件/目标位置仍在场，不消耗 requestId，不触发系统副作用。
       const prep = await this.helperClient.act({
-        leaseId: lease.helperLeaseId,
-        requestId,
-        snapshotId,
-        ref,
-        action,
-        ...(action === 'set_value' ? { value: parsed.value ?? '' } : {}),
-        ...(action === 'set_value' && typeof targetNode.value === 'string'
-          ? { expectedValue: targetNode.value }
-          : {}),
+        ...helperParamsBase,
         prepareOnly: true,
       });
       if (!prep.ok) {
@@ -1205,18 +1263,13 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
           lease,
           requestId,
           prep.errorCode || 'precheck_failed',
-          mapFriendlyHelperError(prep.errorCode || '', prep.errorMessage || '控件状态已变更'),
+          mapFriendlyHelperError(prep.errorCode || '', prep.errorMessage || '窗口状态已变更'),
         );
       }
 
       // 2. 本机独立控制浮窗一次一确认。
-      const controlLabel = targetNode.label || targetNode.role || '目标控件';
-      const decision = await this.requestLocalConfirmation(lease, requestId, {
-        actionKind: action,
-        controlLabel,
-        actionLabel: action === 'press' ? '点击控件' : '写入文本内容',
-        ...(action === 'set_value' ? { proposedValue: parsed.value ?? '' } : {}),
-      });
+      const confirmDetail = buildActConfirmDetail(action, targetNode, parsed);
+      const decision = await this.requestLocalConfirmation(lease, requestId, confirmDetail);
       if (decision !== 'allow_once') {
         const code = decision === 'canceled' ? 'canceled' : 'denied';
         const message = decision === 'canceled' ? '本次操作已取消' : '你拒绝了本次窗口操作';
@@ -1246,15 +1299,7 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
 
       // 5. 跨过串行派发点，调用系统辅助 API，并如实回传三态投递结果。
       const res = await this.helperClient.act({
-        leaseId: lease.helperLeaseId,
-        requestId,
-        snapshotId,
-        ref,
-        action,
-        ...(action === 'set_value' ? { value: parsed.value ?? '' } : {}),
-        ...(action === 'set_value' && typeof targetNode.value === 'string'
-          ? { expectedValue: targetNode.value }
-          : {}),
+        ...helperParamsBase,
         prepareOnly: false,
       });
 
@@ -1316,11 +1361,42 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
     }
   }
 
+  private async captureSingleWindowViaDesktopCapturer(
+    lease: ActiveLeaseRecord,
+    region: ComputerWindowBoundsDip,
+  ): Promise<Buffer | null> {
+    if (typeof desktopCapturer?.getSources !== 'function') {
+      return null;
+    }
+    const windowId = extractMacWindowIdFromFingerprint(lease.targetFingerprint);
+    if (!windowId) {
+      return null;
+    }
+    try {
+      const targetWidth = Math.min(DEFAULT_MAX_LONG_EDGE_PX, Math.max(320, Math.round(region.width || 1080)));
+      const targetHeight = Math.min(DEFAULT_MAX_LONG_EDGE_PX, Math.max(240, Math.round(region.height || 720)));
+      const sources = await desktopCapturer.getSources({
+        types: ['window'],
+        thumbnailSize: { width: targetWidth, height: targetHeight },
+        fetchWindowIcons: false,
+      });
+      const expectedId = `window:${windowId}:0`;
+      const matched = sources.find((src) => src.id === expectedId);
+      if (!matched || !matched.thumbnail || matched.thumbnail.isEmpty()) {
+        return null;
+      }
+      const png = matched.thumbnail.toPNG();
+      return png && png.byteLength > 0 ? png : null;
+    } catch {
+      return null;
+    }
+  }
+
   private requestLocalConfirmation(
     lease: ActiveLeaseRecord,
     requestId: string,
     detail: {
-      readonly actionKind: 'press' | 'set_value' | 'send_image';
+      readonly actionKind: ComputerConfirmRequest['actionKind'];
       readonly controlLabel: string;
       readonly actionLabel: string;
       readonly proposedValue?: string;
@@ -1413,6 +1489,10 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
       if (this.activeLease !== lease || this.disposed) return;
 
       const controlFocused = this.controlWindow.isControlWindowFocused();
+      const verdorFocused =
+        controlFocused ||
+        (typeof BrowserWindow?.getAllWindows === 'function' &&
+          BrowserWindow.getAllWindows().some((win) => !win.isDestroyed() && win.isFocused()));
       if (poll.screenLocked) {
         await this.pauseLeaseForHuman(lease, 'screen_locked', true, true);
         return;
@@ -1437,7 +1517,7 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
         return;
       }
 
-      if (poll.userIntervened && !controlFocused) {
+      if (poll.userIntervened && (poll.interventionReason !== 'focus_changed' || !verdorFocused)) {
         await this.pauseLeaseForHuman(
           lease,
           poll.interventionReason || 'human_input',
@@ -1446,7 +1526,7 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
         );
         return;
       }
-      if (!poll.frontmost && !controlFocused && lease.state !== 'awaiting_confirmation') {
+      if (!poll.frontmost && !verdorFocused && poll.interventionReason !== 'verdor_frontmost' && lease.state !== 'awaiting_confirmation') {
         await this.pauseLeaseForHuman(lease, 'focus_lost', true, true);
         return;
       }
@@ -1474,6 +1554,10 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
     this.stopWindowPollLoop();
     this.settlePendingConfirm('canceled');
 
+    console.info('[computer.pause]', {
+      reason: ['window_collapsed', 'focus_changed', 'focus_lost', 'focused_control_changed', 'screen_locked', 'user_takeover', 'window_not_frontmost'].includes(reason) ? reason : 'other',
+      state: lease.state,
+    });
     this.activeLease = null;
     this.lastControlStateForDisconnect = 'paused_by_human';
     this.overlayManager.dispose(lease.overlaySlotKey);
@@ -1849,6 +1933,98 @@ function mapFriendlyHelperError(code: string, fallback: string): string {
     default:
       return fallback;
   }
+}
+
+function isTurnSettledRevokeReason(reason?: string): boolean {
+  const normalized = (reason || '').trim().toLowerCase();
+  if (!normalized) return false;
+  return (
+    normalized.startsWith('turn_settled') ||
+    normalized === 'actor_closed' ||
+    normalized === 'session_detached'
+  );
+}
+
+function extractMacWindowIdFromFingerprint(fingerprint: string): string | null {
+  const parts = String(fingerprint || '').split(':');
+  if (parts.length === 5 && parts[0] === 'mac' && /^\d+$/.test(parts[3] || '')) {
+    return parts[3]!;
+  }
+  return null;
+}
+
+function buildActConfirmDetail(
+  action: 'press' | 'set_value' | 'click' | 'type' | 'key' | 'scroll',
+  targetNode: HelperObserveNode | undefined,
+  parsed: {
+    value?: string;
+    ratio_x?: number;
+    ratio_y?: number;
+    button?: 'left' | 'right';
+    clicks?: number;
+    key?: string;
+    delta_x?: number;
+    delta_y?: number;
+  },
+): {
+  readonly actionKind: ComputerConfirmRequest['actionKind'];
+  readonly controlLabel: string;
+  readonly actionLabel: string;
+  readonly proposedValue?: string;
+} {
+  if (action === 'press' || action === 'set_value') {
+    const controlLabel = targetNode?.label || targetNode?.role || '目标控件';
+    return {
+      actionKind: action,
+      controlLabel,
+      actionLabel: action === 'press' ? '点击控件' : '写入文本内容',
+      ...(action === 'set_value' ? { proposedValue: parsed.value ?? '' } : {}),
+    };
+  }
+  if (action === 'click') {
+    const pctX = Math.round((parsed.ratio_x ?? 0) * 100);
+    const pctY = Math.round((parsed.ratio_y ?? 0) * 100);
+    const label =
+      parsed.button === 'right'
+        ? '右键点击窗口位置'
+        : parsed.clicks === 2
+          ? '双击窗口位置'
+          : '点击窗口位置';
+    return {
+      actionKind: 'click',
+      controlLabel: `窗口坐标 (${pctX}%, ${pctY}%)`,
+      actionLabel: label,
+    };
+  }
+  if (action === 'scroll') {
+    const pctX = Math.round((parsed.ratio_x ?? 0) * 100);
+    const pctY = Math.round((parsed.ratio_y ?? 0) * 100);
+    const dy = parsed.delta_y ?? 0;
+    const dir = dy > 0 ? '向上滚动' : dy < 0 ? '向下滚动' : '横向滚动';
+    return {
+      actionKind: 'scroll',
+      controlLabel: `窗口位置 (${pctX}%, ${pctY}%)`,
+      actionLabel: `${dir}窗口内容`,
+    };
+  }
+  if (action === 'type') {
+    const hasPoint = typeof parsed.ratio_x === 'number' && typeof parsed.ratio_y === 'number';
+    const pctLabel = hasPoint
+      ? `窗口输入位置 (${Math.round(parsed.ratio_x! * 100)}%, ${Math.round(parsed.ratio_y! * 100)}%)`
+      : '当前焦点输入框';
+    return {
+      actionKind: 'type',
+      controlLabel: pctLabel,
+      actionLabel: '输入文本内容',
+      proposedValue: parsed.value ?? '',
+    };
+  }
+  return {
+    actionKind: 'key',
+    controlLabel: '窗口键盘输入',
+    actionLabel: '发送按键',
+    proposedValue: (parsed.key || '').trim().toUpperCase(),
+  };
 }
 
 function delayMs(ms: number): Promise<void> {

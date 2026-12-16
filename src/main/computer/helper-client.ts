@@ -104,9 +104,16 @@ export interface HelperActParams {
   readonly requestId: string;
   readonly snapshotId: string;
   readonly ref: string;
-  readonly action: 'press' | 'set_value';
+  readonly action: 'press' | 'set_value' | 'click' | 'type' | 'key' | 'scroll';
   readonly value?: string;
   readonly expectedValue?: string;
+  readonly ratioX?: number;
+  readonly ratioY?: number;
+  readonly button?: 'left' | 'right';
+  readonly clicks?: number;
+  readonly key?: string;
+  readonly deltaX?: number;
+  readonly deltaY?: number;
   readonly prepareOnly?: boolean;
 }
 
@@ -587,6 +594,13 @@ export class ComputerHelperClient implements ComputerHelperTransport {
         action: params.action,
         ...(params.value !== undefined ? { value: params.value } : {}),
         ...(params.expectedValue !== undefined ? { expected_value: params.expectedValue } : {}),
+        ...(typeof params.ratioX === 'number' ? { ratio_x: params.ratioX } : {}),
+        ...(typeof params.ratioY === 'number' ? { ratio_y: params.ratioY } : {}),
+        ...(params.button ? { button: params.button } : {}),
+        ...(typeof params.clicks === 'number' ? { clicks: params.clicks } : {}),
+        ...(params.key ? { key: params.key } : {}),
+        ...(typeof params.deltaX === 'number' ? { delta_x: params.deltaX } : {}),
+        ...(typeof params.deltaY === 'number' ? { delta_y: params.deltaY } : {}),
         ...(params.prepareOnly ? { prepare_only: true } : {}),
       },
       15_000,
