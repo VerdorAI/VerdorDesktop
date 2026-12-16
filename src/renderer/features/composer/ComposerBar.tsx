@@ -1899,6 +1899,7 @@ const DraftComposer = React.memo(function DraftComposer({
       role: 'region',
       ariaLabel: '本地电脑控制状态与操作确认',
       dataSlot: 'computer-use-rim-dock',
+      className: effectiveComputerPendingConfirm ? 'border-0 bg-card' : undefined,
       content: (
         <ComputerUseRimContent
           activeLease={effectiveComputerLease}

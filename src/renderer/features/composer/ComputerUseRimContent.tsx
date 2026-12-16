@@ -123,7 +123,7 @@ export const ComputerUseRimContent: React.FC<ComputerUseRimContentProps> = ({
         data-action-kind={pendingConfirm.actionKind}
         className="flex flex-col"
       >
-        <DockedRimBody className="space-y-2">
+        <DockedRimBody className="space-y-2 border-0 bg-transparent">
           <div className="flex items-center justify-between gap-2">
             <div className="flex min-w-0 items-center gap-2">
               <Laptop className="size-3.5 shrink-0 text-amber" strokeWidth={1.8} aria-hidden="true" />
