@@ -35,6 +35,50 @@ export interface UseOutsideSheetCollapseOptions {
 }
 
 // ==============================
+// 导出纯事件判定函数（便于无 DOM 单测与复核）
+// ==============================
+
+/**
+ * 处理右侧覆盖式 Sheet 展开期间文档捕获阶段的 `mousedown` 事件。
+ *
+ * @internal
+ */
+export function handleOutsideSheetMouseDown(
+  event: Pick<MouseEvent, 'target' | 'preventDefault' | 'stopPropagation'>,
+  cardEl: Pick<HTMLElement, 'contains'> | null,
+  onCollapse: () => void,
+): 'inside' | 'backdrop' | 'exempt' | 'collapsed' {
+  const target = event.target;
+
+  if (cardEl && target && typeof cardEl.contains === 'function') {
+    try {
+      if (cardEl.contains(target as Node)) {
+        return 'inside';
+      }
+    } catch {
+      // 非 DOM Node 目标（如测试替身）跳过 contains 检查，交由选择器判断
+    }
+  }
+
+  // 覆盖式 Sheet 遮罩层自身完整承接 pointerdown/mousedown/click 拦截并关闭 Sheet，
+  // 此处不抢跑提前卸载遮罩，避免后续 mouseup/click 穿透至底层工作区（BUG 0137）。
+  const targetEl = target as { closest?: (selector: string) => unknown } | null;
+  if (typeof targetEl?.closest === 'function' && targetEl.closest('[data-slot="right-sheet-backdrop"]')) {
+    return 'backdrop';
+  }
+
+  if (isOutsideCollapseExemptTarget(target)) {
+    return 'exempt';
+  }
+
+  // 无遮罩兜底路径下同样阻断事件传播与默认聚焦，防止点击穿透触发底层控件（BUG 0137）。
+  event.preventDefault();
+  event.stopPropagation();
+  onCollapse();
+  return 'collapsed';
+}
+
+// ==============================
 // 导出 Custom Hook
 // ==============================
 
@@ -44,9 +88,8 @@ export interface UseOutsideSheetCollapseOptions {
  * @remarks
  * - 使用捕获阶段（`capture: true`）绑定 `document` 的 `mousedown` 事件，确保在内部元素阻止冒泡前可靠拦截；
  * - 当 `sheetOpen` 为 `false`、`disabled` 为 `true` 或运行于非浏览器 SSR 环境时不会注册监听器；
- * - 若点击落点位于 `cardRef.current` 内部或命中 {@link OUTSIDE_COLLAPSE_EXEMPT_SELECTORS}
- *   白名单区域（拖拽手柄、跨栏 Diff/文件触发器、命令面板、弹窗、菜单、Popover、HoverCard、Base UI Portal 或 Toast），
- *   则会豁免本次点击而不触发 `onCollapse`；
+ * - 若点击落点位于 `cardRef.current` 内部、命中覆盖式 Sheet 遮罩层（`[data-slot="right-sheet-backdrop"]`）
+ *   或命中 {@link OUTSIDE_COLLAPSE_EXEMPT_SELECTORS} 白名单区域，则会安全放行而不重复抢跑收起；
  * - 组件卸载或依赖项变化时自动执行 `removeEventListener` 清理，兼容 React StrictMode 双次挂载。
  *
  * @param options - 外部点击收起配置项
@@ -69,18 +112,7 @@ export function useOutsideSheetCollapse({
     }
 
     const handleMouseDown = (event: MouseEvent) => {
-      const cardEl = cardRef.current;
-      const target = event.target;
-
-      if (cardEl && target instanceof Node && cardEl.contains(target)) {
-        return;
-      }
-
-      if (isOutsideCollapseExemptTarget(target)) {
-        return;
-      }
-
-      onCollapseRef.current();
+      handleOutsideSheetMouseDown(event, cardRef.current, () => onCollapseRef.current());
     };
 
     document.addEventListener('mousedown', handleMouseDown, true);

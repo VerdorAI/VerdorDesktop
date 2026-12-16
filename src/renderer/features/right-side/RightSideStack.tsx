@@ -1,11 +1,13 @@
 import * as React from 'react';
-import { m, type Transition } from 'motion/react';
+import { AnimatePresence, m, type Transition } from 'motion/react';
 import { Rows2 } from 'lucide-react';
+import { useActiveLabelDrag } from '@/components/label-drag';
 import { renderAnchoredPortal } from '@/components/ui/anchored-portal';
 import { floatingShellVariants } from '@/components/ui/floating-panel';
 import { ResizeHandle } from '@/components/ui/resize-handle';
 import {
   CHOREO_DELAY_BOARD_AUTO_REVEAL_SEC,
+  EASE_OUT_EXPO,
   SPRING_VELVET_DISMISS,
   SPRING_VELVET_PANEL,
   resolveEffectiveMotionMode,
@@ -17,6 +19,7 @@ import {
   SPLIT_RATIO_MIN,
   getRightSideModuleMeta,
   isPluginTabId,
+  isRightInlineDetailWidth,
   resolveEffectiveRightBaseWidth,
   selectGlobalOverlayOccluded,
   selectPaneOccludedForBrowser,
@@ -164,6 +167,9 @@ export const RightSideStack: React.FC<RightSideStackProps> = ({
   const rightDragging = useUiStore((s) => s.rightDragging);
   const hoverCardOpen = useUiStore((s) => s.hoverCardOpen);
   const setSplitRatio = useUiStore((s) => s.setSplitRatio);
+  const collapseAllSheets = useUiStore((s) => s.collapseAllSheets);
+  const activeLabelDrag = useActiveLabelDrag();
+  const isLabelDragging = activeLabelDrag?.phase === 'dragging';
 
   const mountRef = React.useRef<HTMLDivElement | null>(null);
   const splitDragCleanupRef = React.useRef<(() => void) | null>(null);
@@ -514,12 +520,22 @@ export const RightSideStack: React.FC<RightSideStackProps> = ({
     window.addEventListener('blur', cleanup);
   };
 
+  const effectiveViewportWidth =
+    viewportWidth > 0
+      ? viewportWidth
+      : typeof window !== 'undefined'
+        ? window.innerWidth
+        : 1440;
   const effectiveRightWidth = resolveEffectiveRightBaseWidth({
     rightBaseWidth,
-    viewportWidth,
+    viewportWidth: effectiveViewportWidth,
     sidebarOpen: isNarrowViewport ? false : sidebarOpen,
     sidebarWidth,
   });
+  const isInlineDetail =
+    !isMobileViewport && isRightInlineDetailWidth(effectiveRightWidth, effectiveViewportWidth);
+  // 仅在桌面端真正的覆盖式 Sheet 展开时挂载遮罩拦截层；宽屏内嵌双栏态（isInlineDetail）与移动端全屏态无需背后遮罩（BUG 0137）。
+  const hasOverlaySheetOpen = rightOpen && !isMobileViewport && !isInlineDetail && anySheetOpen;
   const effectiveMotionMode = resolveEffectiveMotionMode(resolvedMotionMode, isWindowVisible);
   const rightTransition: Transition = resolveVelvetTransition(
     resolvedMotionMode,
@@ -539,40 +555,88 @@ export const RightSideStack: React.FC<RightSideStackProps> = ({
       : false;
 
   return (
-    <m.div
-      data-slot="right-side-stack"
-      data-right-open={rightOpen ? 'true' : 'false'}
-      data-right-split={effectiveRightSplit ? 'true' : 'false'}
-      data-mobile-viewport={isMobileViewport ? 'true' : 'false'}
-      data-overlay-occluded={String(globalOccluded)}
-      data-pane0-browser-occluded={String(pane0Occluded)}
-      data-pane1-browser-occluded={String(pane1Occluded)}
-      aria-hidden={!rightOpen}
-      initial={initialMountState}
-      animate={
-        effectiveMotionMode === 'full'
-          ? {
-              x: rightOpen ? 0 : closedOffsetX,
-              opacity: rightOpen ? 1 : 0,
+    <>
+      {/* 覆盖式 Sheet 专属交互遮罩层：位于 RightSideStack 之前的同级 z-[var(--z-sheet-float)] 节点，
+          阻断背后主画布、输入框、左侧导航栏与侧栏拖拽手柄的 hover/拖拽/点击穿透；物理标签拖拽时放行落点（BUG 0137 / BUG 0126）。 */}
+      <AnimatePresence>
+        {hasOverlaySheetOpen ? (
+          <m.div
+            key="right-sheet-backdrop"
+            data-slot="right-sheet-backdrop"
+            data-dragging-passthrough={isLabelDragging ? 'true' : 'false'}
+            role="presentation"
+            aria-label="关闭详情面板"
+            initial={effectiveMotionMode === 'off' ? false : { opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={effectiveMotionMode === 'off' ? undefined : { opacity: 0 }}
+            transition={
+              effectiveMotionMode === 'off'
+                ? { duration: 0 }
+                : { duration: 0.16, ease: EASE_OUT_EXPO }
             }
-          : {
-              x: 0,
-              opacity: rightOpen ? 1 : 0,
-            }
-      }
-      transition={rightTransition}
-      onAnimationComplete={() => {
-        if (rightOpen && typeof window !== 'undefined') {
-          window.dispatchEvent(new Event('resize'));
+            className={cn(
+              'fixed inset-0 z-[var(--z-sheet-float)] select-none bg-foreground/10 dark:bg-black/35',
+              isLabelDragging ? 'pointer-events-none' : 'pointer-events-auto cursor-default',
+            )}
+            onPointerDown={(event) => {
+              event.preventDefault();
+              event.stopPropagation();
+            }}
+            onMouseDown={(event) => {
+              event.preventDefault();
+              event.stopPropagation();
+            }}
+            onClick={(event) => {
+              event.preventDefault();
+              event.stopPropagation();
+              collapseAllSheets();
+            }}
+            onContextMenu={(event) => {
+              event.preventDefault();
+              event.stopPropagation();
+              collapseAllSheets();
+            }}
+            onWheel={(event) => {
+              event.stopPropagation();
+            }}
+          />
+        ) : null}
+      </AnimatePresence>
+
+      <m.div
+        data-slot="right-side-stack"
+        data-right-open={rightOpen ? 'true' : 'false'}
+        data-right-split={effectiveRightSplit ? 'true' : 'false'}
+        data-mobile-viewport={isMobileViewport ? 'true' : 'false'}
+        data-overlay-occluded={String(globalOccluded)}
+        data-pane0-browser-occluded={String(pane0Occluded)}
+        data-pane1-browser-occluded={String(pane1Occluded)}
+        aria-hidden={!rightOpen}
+        initial={initialMountState}
+        animate={
+          effectiveMotionMode === 'full'
+            ? {
+                x: rightOpen ? 0 : closedOffsetX,
+                opacity: rightOpen ? 1 : 0,
+              }
+            : {
+                x: 0,
+                opacity: rightOpen ? 1 : 0,
+              }
         }
-      }}
-      className={cn(
-        'fixed flex flex-col',
-        isMobileViewport ? 'inset-0' : 'top-2.5 right-2.5 bottom-2.5',
-        anySheetOpen ? 'z-[var(--z-sheet-float)]' : 'z-[var(--z-side-float)]',
-        rightOpen ? 'pointer-events-auto' : 'pointer-events-none',
-        className,
-      )}
+        transition={rightTransition}
+        onAnimationComplete={() => {
+          if (rightOpen && typeof window !== 'undefined') {
+            window.dispatchEvent(new Event('resize'));
+          }
+        }}
+        className={cn(
+          'fixed flex flex-col',
+          isMobileViewport ? 'inset-0' : 'top-2.5 right-2.5 bottom-2.5',
+          hasOverlaySheetOpen ? 'z-[var(--z-sheet-float)]' : 'z-[var(--z-side-float)]',
+          rightOpen ? 'pointer-events-auto' : 'pointer-events-none',
+          className,
+        )}
       style={{
         width: isMobileViewport ? '100%' : `${effectiveRightWidth}px`,
       }}
@@ -657,7 +721,8 @@ export const RightSideStack: React.FC<RightSideStackProps> = ({
             </div>,
           )
         : null}
-    </m.div>
+      </m.div>
+    </>
   );
 };
 RightSideStack.displayName = 'RightSideStack';
