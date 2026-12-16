@@ -569,7 +569,7 @@ html:not([data-prose-font-custom="true"]) .verdor-markdown[data-md-preset="edito
   margin-bottom: 0.45em;
 }
 
-/* 任务列表：纸墨轩 15px / 4px 定制复选框 */
+/* 任务列表：纸墨轩 15px / 4px 定制复选框（悬挂缩进；严禁对 <li> 使用 display: flex 导致行内节点分列换行，BUG 0140） */
 .verdor-markdown ul.contains-task-list {
   padding-inline-start: 0.15em;
   list-style-type: none;
@@ -577,20 +577,22 @@ html:not([data-prose-font-custom="true"]) .verdor-markdown[data-md-preset="edito
 }
 
 .verdor-markdown li.task-list-item {
-  display: flex;
-  align-items: flex-start;
-  gap: 0.55em;
+  position: relative;
+  display: block;
+  padding-inline-start: calc(15px + 0.55em);
   list-style-type: none;
 }
 
-.verdor-markdown li.task-list-item > input[type="checkbox"] {
+.verdor-markdown li.task-list-item > input[type="checkbox"],
+.verdor-markdown li.task-list-item > p:first-child > input[type="checkbox"] {
   appearance: none;
   -webkit-appearance: none;
-  position: relative;
-  margin-top: 0.33em;
+  position: absolute;
+  inset-inline-start: 0;
+  top: 0.49em;
+  margin: 0;
   width: 15px;
   height: 15px;
-  flex-shrink: 0;
   border: 1.25px solid color-mix(in srgb, var(--muted-foreground) 55%, var(--border));
   border-radius: var(--verdor-radius-sm);
   background: var(--card);
@@ -598,12 +600,19 @@ html:not([data-prose-font-custom="true"]) .verdor-markdown[data-md-preset="edito
   transition: background-color 140ms ease-out, border-color 140ms ease-out;
 }
 
-.verdor-markdown li.task-list-item > input[type="checkbox"]:checked {
+.verdor-markdown[data-md-preset="compact"] li.task-list-item > input[type="checkbox"],
+.verdor-markdown[data-md-preset="compact"] li.task-list-item > p:first-child > input[type="checkbox"] {
+  top: 0.43em;
+}
+
+.verdor-markdown li.task-list-item > input[type="checkbox"]:checked,
+.verdor-markdown li.task-list-item > p:first-child > input[type="checkbox"]:checked {
   border-color: var(--primary);
   background: var(--primary);
 }
 
-.verdor-markdown li.task-list-item > input[type="checkbox"]:checked::after {
+.verdor-markdown li.task-list-item > input[type="checkbox"]:checked::after,
+.verdor-markdown li.task-list-item > p:first-child > input[type="checkbox"]:checked::after {
   content: "";
   position: absolute;
   left: 4.5px;
@@ -615,7 +624,8 @@ html:not([data-prose-font-custom="true"]) .verdor-markdown[data-md-preset="edito
   transform: rotate(42deg);
 }
 
-.verdor-markdown li.task-list-item:has(> input[type="checkbox"]:checked) {
+.verdor-markdown li.task-list-item:has(> input[type="checkbox"]:checked),
+.verdor-markdown li.task-list-item:has(> p:first-child > input[type="checkbox"]:checked) {
   color: var(--muted-foreground);
 }
 
