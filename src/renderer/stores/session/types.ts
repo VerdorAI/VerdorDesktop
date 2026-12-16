@@ -318,6 +318,8 @@ export interface SessionStoreState {
   promoteRemoteDelivery: (sessionId: string, id: string) => Promise<void>;
   /** 由 Daemon 权威编排立即派发指定远端待发消息（必要时由 Daemon 自动中断当前轮次，BUG 0106）。 */
   dispatchRemoteDeliveryNow: (sessionId: string, id: string) => Promise<void>;
+  /** 将指定远端排队消息不中断当前任务地直接插入当前运行轮（BUG 0138）。 */
+  insertRemoteDeliveryNow: (sessionId: string, id: string) => Promise<void>;
   /** 按 `clientCmdId` 查询指定幂等指令在 Daemon 侧的权威受理与执行结果（BUG 0106）。 */
   getCommandResult: (
     sessionId: string,

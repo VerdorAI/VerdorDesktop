@@ -376,12 +376,17 @@ export function SessionChatPage({
   const supportsDaemonFollowUp = useSessionStore((s) =>
     (s.view.capabilities ?? s.view.session?.harnessCapabilities)?.daemonFollowUp === true,
   );
-  const daemonFollowUp = useUiStore((s) => s.realtimeDeliveryEnabled) && supportsDaemonFollowUp;
+  const supportsInTurnSteer = useSessionStore((s) =>
+    (s.view.capabilities ?? s.view.session?.harnessCapabilities)?.supportsSteer === true,
+  );
+  // BUG 0138: 服务端权威投递默认常开，不再受实验开关门控。
+  const daemonFollowUp = supportsDaemonFollowUp;
   const resolveDelivery = useSessionStore((s) => s.resolveDelivery);
   const resumeRemoteQueue = useSessionStore((s) => s.resumeRemoteQueue);
   const pauseRemoteQueue = useSessionStore((s) => s.pauseRemoteQueue);
   const promoteRemoteDelivery = useSessionStore((s) => s.promoteRemoteDelivery);
   const dispatchRemoteDeliveryNow = useSessionStore((s) => s.dispatchRemoteDeliveryNow);
+  const insertRemoteDeliveryNow = useSessionStore((s) => s.insertRemoteDeliveryNow);
   const clearRemoteQueue = useSessionStore((s) => s.clearRemoteQueue);
   const consumeForkDraftPrompt = useSessionStore((s) => s.consumeForkDraftPrompt);
   const redoSessionAction = useSessionStore((s) => s.redoSession);
@@ -883,7 +888,7 @@ export function SessionChatPage({
   };
 
   const handleQueueAction = async (
-    action: 'all' | 'withdraw' | 'acknowledge' | 'resume' | 'pause' | 'promote' | 'dispatch_now',
+    action: 'all' | 'withdraw' | 'acknowledge' | 'resume' | 'pause' | 'promote' | 'dispatch_now' | 'insert_now',
     id: string,
   ) => {
     const targetSessionId = activeSessionIdRef.current;
@@ -913,11 +918,18 @@ export function SessionChatPage({
         pushToast('已置顶至队首');
         return;
       }
+      if (action === 'insert_now') {
+        await insertRemoteDeliveryNow(targetSessionId, id);
+        if (!mountedRef.current || activeSessionIdRef.current !== targetSessionId ||
+            remoteQueueClearGenRef.current !== myGen) return;
+        pushToast('已请求插入当前轮，不会中断当前任务');
+        return;
+      }
       if (action === 'dispatch_now') {
         await dispatchRemoteDeliveryNow(targetSessionId, id);
         if (!mountedRef.current || activeSessionIdRef.current !== targetSessionId ||
             remoteQueueClearGenRef.current !== myGen) return;
-        pushToast('已请求立刻发送');
+        pushToast(isTurnRunning ? '已请求停止当前任务并发送' : '已请求立即发送');
         return;
       }
       if (action === 'all') {
@@ -946,19 +958,32 @@ export function SessionChatPage({
       }
     }
   };
-  const remoteItemActions = (id?: string, showPromote = false) =>
+  const remoteItemActions = (id?: string, showPromote = false, canInsertInTurn = false) =>
     id ? (
       <div className="ml-auto flex shrink-0 items-center gap-2 select-none">
         {remoteQueue?.issuesComplete ? (
           <>
+            {isTurnRunning && canInsertInTurn && supportsInTurnSteer && !remoteQueue?.paused ? (
+              <button
+                type="button"
+                data-slot="insert-now-delivery"
+                title="不中断当前任务，将此消息插入当前轮"
+                className="shrink-0 text-primary tx-fast hover:underline disabled:opacity-55 cursor-pointer"
+                disabled={clearingRemoteQueue || hasBlockingGate}
+                onClick={() => void handleQueueAction('insert_now', id)}
+              >
+                插入当前轮
+              </button>
+            ) : null}
             <button
               type="button"
               data-slot="dispatch-now-delivery"
-              className="shrink-0 text-primary tx-fast hover:underline disabled:opacity-55 cursor-pointer"
+              title={isTurnRunning ? '停止当前任务并发送' : '立即发送'}
+              className="shrink-0 text-muted-foreground tx-fast hover:text-foreground disabled:opacity-55 cursor-pointer"
               disabled={clearingRemoteQueue || hasBlockingGate}
               onClick={() => void handleQueueAction('dispatch_now', id)}
             >
-              立刻发送
+              {isTurnRunning ? '停止并发送' : '立即发送'}
             </button>
             {showPromote ? (
               <button

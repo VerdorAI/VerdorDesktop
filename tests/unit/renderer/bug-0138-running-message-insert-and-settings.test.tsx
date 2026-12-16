@@ -1,0 +1,264 @@
+import * as React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { normalizeHarnessCapabilities } from '@shared/types/index';
+import { evaluateHarnessCapabilities } from '@/entities/harness/capabilities';
+import { createEmptySessionViewState } from '@/entities/timeline/types';
+import { RemoteQueueRimContent } from '@/features/chat-timeline/ComposerRimContents';
+import { useComposerSubmit, type UseComposerSubmitResult } from '@/features/composer/useComposerSubmit';
+import { SETTINGS_SEARCH_INDEX } from '@/features/settings/searchIndex';
+import { resetVerdorClientForTests, setVerdorClientForTests } from '@/platform';
+import { useSessionStore } from '@/stores/session.store';
+import { useUiStore } from '@/stores/ui.store';
+
+vi.mock('@/stores/session.store', async (load) => {
+  const actual = await load<typeof import('@/stores/session.store')>();
+  const store = actual.useSessionStore;
+  const selectState = (select: (s: ReturnType<typeof store.getState>) => unknown) =>
+    select(store.getState());
+  return { ...actual, useSessionStore: Object.assign(selectState, store) };
+});
+
+vi.mock('@/stores/ui.store', async (load) => {
+  const actual = await load<typeof import('@/stores/ui.store')>();
+  const store = actual.useUiStore;
+  const selectState = (select: (s: ReturnType<typeof store.getState>) => unknown) =>
+    select(store.getState());
+  return { ...actual, useUiStore: Object.assign(selectState, store) };
+});
+
+const originalUi = useUiStore.getState();
+const originalSession = useSessionStore.getState();
+
+afterEach(() => {
+  useUiStore.setState(originalUi);
+  useSessionStore.setState(originalSession);
+  resetVerdorClientForTests();
+  vi.restoreAllMocks();
+});
+
+function mountComposer(options: {
+  runningSendMode: 'steer' | 'follow_up';
+  supportsSteer: boolean;
+  draftMarkup?: string;
+  includeModelOverrideInTurn?: boolean;
+  selectedModelProvider?: string;
+  selectedModelId?: string;
+  isTurnRunning?: boolean;
+}) {
+  const pushToast = vi.fn();
+  useUiStore.setState({
+    runningSendMode: options.runningSendMode,
+    // 故意把旧字段设为 false，验证已彻底脱离实验开关门控（BUG 0138）
+    realtimeDeliveryEnabled: false,
+    pushToast,
+  });
+  const capabilities = normalizeHarnessCapabilities({
+    daemonFollowUp: true,
+    supportsSteer: options.supportsSteer,
+    supportsFollowUp: true,
+  });
+  const send = vi.fn().mockResolvedValue({ status: 'COMMAND_ACK_STATUS_ACCEPTED' });
+  const setDraft = vi.fn();
+  const enqueue = vi.fn();
+  const view = {
+    ...createEmptySessionViewState(),
+    capabilities,
+    activeTurnId: options.isTurnRunning === false ? '' : 'turn-A',
+  };
+  useSessionStore.setState({ sendCommand: send, view });
+
+  let hook!: UseComposerSubmitResult;
+  function Harness() {
+    hook = useComposerSubmit({
+      draftMarkup: options.draftMarkup ?? '补充要求 B',
+      setDraftWithSync: setDraft,
+      effectiveSessionId: 'sess-0138',
+      effectiveWorkspaceRoot: '/workspace',
+      effectiveHarnessKind: 'HARNESS_KIND_CODEX',
+      isTurnRunning: options.isTurnRunning ?? true,
+      closePopovers: vi.fn(),
+      capabilitySummary: evaluateHarnessCapabilities(null, capabilities),
+      onLocalQueueEnqueue: enqueue,
+      includeModelOverrideInTurn: options.includeModelOverrideInTurn,
+      selectedModelProvider: options.selectedModelProvider,
+      selectedModelId: options.selectedModelId,
+    });
+    return null;
+  }
+  renderToStaticMarkup(React.createElement(Harness));
+  return { hook, send, setDraft, enqueue, pushToast };
+}
+
+describe('BUG 0138 · 运行中同轮插入、反转快捷键与设置精简', () => {
+  it.each([
+    {
+      defaultMode: 'steer' as const,
+      intent: undefined,
+      expectedIntent: 'DELIVERY_INTENT_INSERT',
+      expectedTurnId: 'turn-A',
+    },
+    {
+      defaultMode: 'steer' as const,
+      intent: 'alternate' as const,
+      expectedIntent: 'DELIVERY_INTENT_ENQUEUE',
+      expectedTurnId: undefined,
+    },
+    {
+      defaultMode: 'follow_up' as const,
+      intent: undefined,
+      expectedIntent: 'DELIVERY_INTENT_ENQUEUE',
+      expectedTurnId: undefined,
+    },
+    {
+      defaultMode: 'follow_up' as const,
+      intent: 'alternate' as const,
+      expectedIntent: 'DELIVERY_INTENT_INSERT',
+      expectedTurnId: 'turn-A',
+    },
+  ])(
+    '默认 $defaultMode + intent=$intent 严格投递 $expectedIntent 且不改偏好',
+    async ({ defaultMode, intent, expectedIntent, expectedTurnId }) => {
+      const { hook, send, enqueue } = mountComposer({
+        runningSendMode: defaultMode,
+        supportsSteer: true,
+      });
+
+      const outcome = await hook.handleSubmit(intent);
+      expect(outcome).toBe('queued');
+      expect(enqueue).not.toHaveBeenCalled();
+      expect(send).toHaveBeenCalledExactlyOnceWith({
+        clientCmdId: expect.any(String),
+        sessionId: 'sess-0138',
+        deliverTurn: {
+          content: { prompt: '补充要求 B', mentions: [] },
+          intent: expectedIntent,
+          ...(expectedTurnId ? { expectedTurnId } : {}),
+        },
+      });
+      // 组合键仅反转本次发送，不修改用户默认偏好
+      expect(useUiStore.getState().runningSendMode).toBe(defaultMode);
+    },
+  );
+
+  it('空闲时正常直发，不走队列', async () => {
+    const { hook, send } = mountComposer({
+      runningSendMode: 'follow_up',
+      supportsSteer: true,
+      isTurnRunning: false,
+      draftMarkup: '新任务 A',
+    });
+    const outcome = await hook.handleSubmit();
+    expect(outcome).toBe('sent');
+    expect(send).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        sessionId: 'sess-0138',
+        deliverTurn: expect.objectContaining({
+          intent: 'DELIVERY_INTENT_AUTO',
+          content: { prompt: '新任务 A', mentions: [] },
+        }),
+      }),
+    );
+  });
+
+  it('引擎不支持同轮插入或携带模型覆盖时明确拦截、保留草稿、不改投排队且不中断', async () => {
+    const unsupported = mountComposer({
+      runningSendMode: 'steer',
+      supportsSteer: false,
+      draftMarkup: '无法插入的补充',
+    });
+    expect(await unsupported.hook.handleSubmit()).toBe('skipped');
+    expect(unsupported.send).not.toHaveBeenCalled();
+    expect(unsupported.setDraft).not.toHaveBeenCalled();
+    expect(unsupported.pushToast).toHaveBeenCalledWith(
+      expect.stringContaining('草稿已保留'),
+      'warning',
+    );
+
+    const withModelOverride = mountComposer({
+      runningSendMode: 'steer',
+      supportsSteer: true,
+      draftMarkup: '换模型插入',
+      includeModelOverrideInTurn: true,
+      selectedModelProvider: 'openai',
+      selectedModelId: 'gpt-5',
+    });
+    expect(await withModelOverride.hook.handleSubmit()).toBe('skipped');
+    expect(withModelOverride.send).not.toHaveBeenCalled();
+    expect(withModelOverride.setDraft).not.toHaveBeenCalled();
+    expect(withModelOverride.pushToast).toHaveBeenCalledWith(
+      expect.stringContaining('草稿已保留'),
+      'warning',
+    );
+  });
+
+  it('insertRemoteDeliveryNow 通过 ManageDelivery.insertNowDeliveryId 原子发起不中断同轮插入', async () => {
+    const sendSessionCommand = vi.fn().mockResolvedValue({
+      status: 'COMMAND_ACK_STATUS_ACCEPTED',
+      disposition: 'DELIVERY_DISPOSITION_STEERING',
+      deliveryId: 'del-q1',
+    });
+    setVerdorClientForTests({
+      sendSessionCommand,
+    } as unknown as Parameters<typeof setVerdorClientForTests>[0]);
+
+    await originalSession.insertRemoteDeliveryNow('sess-0138', 'del-q1');
+    expect(sendSessionCommand).toHaveBeenCalledWith(
+      expect.objectContaining({
+        sessionId: 'sess-0138',
+        manageDelivery: { insertNowDeliveryId: 'del-q1' },
+      }),
+    );
+  });
+
+  it('RemoteQueueRimContent 仅为排队项开启同轮插入槽位，并与停止并发送区分', () => {
+    const calls: Array<{ id?: string; canPromote: boolean; canInsertInTurn?: boolean }> = [];
+    const html = renderToStaticMarkup(
+      React.createElement(RemoteQueueRimContent, {
+        paused: false,
+        hasPendingRemote: true,
+        issuesComplete: true,
+        canRetrieve: true,
+        busy: false,
+        hasBlockingGate: false,
+        recoverable: [],
+        steering: ['已在插入'],
+        steeringIds: ['s1'],
+        followUp: ['排队任务 C'],
+        followUpIds: ['f1'],
+        onQueueAction: vi.fn(),
+        onRecoverDraft: vi.fn(),
+        renderItemActions: (id, canPromote, canInsertInTurn) => {
+          calls.push({ id, canPromote, canInsertInTurn });
+          return React.createElement(
+            'div',
+            null,
+            canInsertInTurn
+              ? React.createElement('button', { 'data-slot': 'insert-now-delivery' }, '插入当前轮')
+              : null,
+            React.createElement('button', { 'data-slot': 'dispatch-now-delivery' }, '停止并发送'),
+          );
+        },
+      }),
+    );
+
+    expect(calls).toEqual([
+      { id: 's1', canPromote: false, canInsertInTurn: false },
+      { id: 'f1', canPromote: true, canInsertInTurn: true },
+    ]);
+    expect(html).toContain('data-slot="insert-now-delivery"');
+    expect(html).toContain('插入当前轮');
+    expect(html).toContain('停止并发送');
+  });
+
+  it('设置搜索索引已移除旧消息队列合并项，仅保留运行中发送方式入口', () => {
+    expect(
+      SETTINGS_SEARCH_INDEX.find((item) => item.rowId === 'settings-row-message-queues'),
+    ).toBeUndefined();
+    const sendModeEntry = SETTINGS_SEARCH_INDEX.find(
+      (item) => item.rowId === 'settings-row-running-send-mode',
+    );
+    expect(sendModeEntry).toBeDefined();
+    expect(sendModeEntry?.title).toBe('运行中发送方式');
+  });
+});

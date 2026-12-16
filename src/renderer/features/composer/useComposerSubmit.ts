@@ -316,8 +316,8 @@ export function useComposerSubmit({
     }
   }, []);
 
-  const realtimeDeliveryEnabled = useUiStore((s) => s.realtimeDeliveryEnabled);
-  const daemonFollowUp = realtimeDeliveryEnabled && sessionCaps?.daemonFollowUp === true;
+  // BUG 0138: 服务端权威投递默认常开，不再受实验开关门控；仅旧版无 daemonFollowUp 的节点保留本机待发兜底。
+  const daemonFollowUp = sessionCaps?.daemonFollowUp === true;
   const steerSupported = daemonFollowUp ? sessionCaps.supportsSteer : capabilitySummary.features.steer.supported;
   const followUpSupported = daemonFollowUp || capabilitySummary.features.followUp.supported;
   // 新端由服务端持有队列；旧端才由本机队列实现下一轮优先。
@@ -677,7 +677,16 @@ export function useComposerSubmit({
         }
         const steer = daemonFollowUp && priority;
         if (steer ? !steerSupported : !followUpSupported) {
-          pushToast(steer ? '当前不支持同轮纠偏，草稿已保留，可手动选择追问' : '当前不支持追问', 'warning');
+          pushToast(
+            steer
+              ? '当前引擎暂不支持运行中插入当前轮，草稿已保留，可改选排队发送'
+              : '当前引擎暂不支持排队发送',
+            'warning',
+          );
+          return 'skipped';
+        }
+        if (steer && (preparedAttachments.length > 0 || Boolean(effectiveModelOverride.modelProvider || effectiveModelOverride.modelId))) {
+          pushToast('带附件或切换模型的消息暂不支持插入当前轮，草稿已保留，可改选排队发送', 'warning');
           return 'skipped';
         }
       }

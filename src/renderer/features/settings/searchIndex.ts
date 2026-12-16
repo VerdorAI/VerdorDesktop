@@ -607,19 +607,11 @@ export const SETTINGS_SEARCH_INDEX: readonly SettingsSearchItem[] = Object.freez
 
   // 08. 对话、回退与隐私
   {
-    id: 'conversation-message-queues',
-    sectionId: 'conversations',
-    rowId: 'settings-row-message-queues',
-    title: '消息队列',
-    description: '分别设置插队和排队消息的处理方式',
-    keywords: ['插队', '排队', '逐条', '合并', 'steering', 'follow-up'],
-  },
-  {
     id: 'conversations-running-send-mode',
     sectionId: 'conversations',
     rowId: 'settings-row-running-send-mode',
     title: '运行中发送方式',
-    description: '设置助手运行中继续发消息时默认采用插入发送还是排队发送（本机生效）',
+    description: '设置助手运行中继续发消息时默认插入当前轮还是排队等待本轮结束（本机生效）',
     keywords: [
       '运行中',
       '发送方式',
@@ -627,7 +619,7 @@ export const SETTINGS_SEARCH_INDEX: readonly SettingsSearchItem[] = Object.freez
       '排队发送',
       '插入',
       '插入发送',
-      '纠偏',
+      '消息队列',
       'steer',
       'follow_up',
       'followup',

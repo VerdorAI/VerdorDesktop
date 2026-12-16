@@ -431,6 +431,7 @@ export interface ManageDeliveryInput {
   pauseQueue?: boolean;
   promoteDeliveryId?: string;
   dispatchNowDeliveryId?: string;
+  insertNowDeliveryId?: string;
   reorderDeliveryIds?: string[];
   expectedQueueRevision?: number | string;
 }

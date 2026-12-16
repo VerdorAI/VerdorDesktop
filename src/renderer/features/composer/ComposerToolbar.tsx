@@ -59,6 +59,10 @@ export interface ComposerToolbarProps {
   isTurnRunning: boolean;
   /** 当前选择的运行态提交模式（`'steer'` 或 `'follow_up'`，由设置直接决定）。 */
   runningMode?: RunningSubmitMode;
+  /** 当前会话是否支持运行中无中断同轮插入（BUG 0138）。 */
+  steerSupported?: boolean;
+  /** 是否处于旧版无服务端队列的本机暂存兜底模式。 */
+  isLocalQueueMode?: boolean;
   /** 兼容保留：切换运行态提交模式回调（不再在输入栏直接呈现切换按钮）。 */
   onSelectRunningMode?: (mode: RunningSubmitMode) => void;
   /** 兼容保留：交替切换 Steer/FollowUp。 */
@@ -150,6 +154,8 @@ export function ComposerToolbar({
   isSubmitting = false,
   isTurnRunning,
   runningMode = 'steer',
+  steerSupported = false,
+  isLocalQueueMode = false,
   activeProvider,
   providers,
   canSwitchProvider,
@@ -221,8 +227,12 @@ export function ComposerToolbar({
     ? '请先在上方接续面板确认后再发送'
     : isTurnRunning
       ? runningMode === 'steer'
-        ? '插入队列，本轮结束后优先发送 (Enter)'
-        : '加入待发队列，完成后继续 (Enter)'
+        ? isLocalQueueMode
+          ? '本轮结束后优先发送 (Enter)'
+          : steerSupported
+            ? '插入当前轮 (Enter)'
+            : '当前暂不支持同轮插入，按 ⌘/Ctrl + Enter 排队发送'
+        : '排队等待本轮结束后发送 (Enter)'
       : '发送消息 (Enter)';
 
   // 对话运行中且无法发送排队内容（如输入框为空）时，在原发送按钮槽位原地切换为停止按钮，避免并排出现两个按钮。

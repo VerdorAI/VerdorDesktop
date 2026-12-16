@@ -1319,6 +1319,7 @@ const DraftComposer = React.memo(function DraftComposer({
 
   const {
     runningMode,
+    steerSupported,
     isLocalQueueMode,
     setRunningMode,
     canSendRunning,
@@ -1601,16 +1602,21 @@ const DraftComposer = React.memo(function DraftComposer({
   const submitDisabled =
     Boolean(selectionWarning) || !hasContent || isBusySubmitting || isDisconnected || !canSendRunning;
 
+  const hasDaemonFollowUp = Boolean((sessionCaps ?? sessionSummary?.harnessCapabilities)?.daemonFollowUp);
   const computedPlaceholder =
     placeholder ??
     (resolvedMode === 'welcome'
       ? '输入任务；直接键入 @ 在光标处引用文件/对话、# 插入插件实体、/ 执行指令或 Skill…'
       : isTurnRunning
         ? runningMode === 'steer'
-          ? !isLocalQueueMode && (sessionCaps ?? sessionSummary?.harnessCapabilities)?.daemonFollowUp
-            ? '输入同轮纠偏指令，或按 ⌘/Ctrl + Enter 排队追问…'
+          ? !isLocalQueueMode && hasDaemonFollowUp
+            ? steerSupported
+              ? '输入补充要求插入当前轮，或按 ⌘/Ctrl + Enter 排队发送…'
+              : '当前暂不支持同轮插入，可按 ⌘/Ctrl + Enter 排队发送…'
             : '助手正在回复，输入内容将在本轮结束后优先发送…'
-          : '助手正在回复，输入内容将自动排队等待本轮完成后发出…'
+          : !isLocalQueueMode && hasDaemonFollowUp && steerSupported
+            ? '助手正在回复，按 Enter 排队发送，或按 ⌘/Ctrl + Enter 插入当前轮…'
+            : '助手正在回复，输入内容将自动排队等待本轮完成后发出…'
         : '继续对话，键入 @ 在光标处引用文件/对话、# 插件实体、/ 指令或 Skill…');
 
   const canSwitchProvider = resolvedMode === 'welcome' && providerCatalog.length > 0;
@@ -1917,6 +1923,8 @@ const DraftComposer = React.memo(function DraftComposer({
               isSubmitting={isBusySubmitting}
               isTurnRunning={isTurnRunning}
               runningMode={runningMode}
+              steerSupported={steerSupported}
+              isLocalQueueMode={isLocalQueueMode}
               onSelectRunningMode={setRunningMode}
               onToggleRunningMode={handleToggleRunningMode}
               capabilitySummary={capabilitySummary}

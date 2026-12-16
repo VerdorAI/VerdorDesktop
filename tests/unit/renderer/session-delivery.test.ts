@@ -142,11 +142,19 @@ it('引用随同轮纠偏完整透传 mentions，不再静默降级或拦截', a
   expect(setDraft).toHaveBeenCalledWith('', 's');
 });
 
-it('未开启实时投递时，即使节点支持也只在下一轮优先发送', async () => {
-  const { hook, send, enqueue } = composer(true, true, '下一轮', false);
+it('服务端支持时默认常开权威投递，不再因旧开关降级为本机下一轮优先（BUG 0138）', async () => {
+  const { hook, send, enqueue } = composer(true, true, '补充要求', false);
   expect(await hook.handleSubmit()).toBe('queued');
-  expect(enqueue).toHaveBeenCalledWith(expect.objectContaining({ insertNext: true, plainText: '下一轮' }));
-  expect(send).not.toHaveBeenCalled();
+  expect(send).toHaveBeenCalledExactlyOnceWith({
+    clientCmdId: expect.any(String),
+    sessionId: 's',
+    deliverTurn: {
+      content: { prompt: '补充要求', mentions: [] },
+      intent: 'DELIVERY_INTENT_INSERT',
+      expectedTurnId: 'target',
+    },
+  });
+  expect(enqueue).not.toHaveBeenCalled();
 });
 
 it('旧端即使声明 Steer 也不把插入发送变成同轮纠偏', async () => {

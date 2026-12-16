@@ -103,48 +103,45 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe('消息队列设置', () => {
-  it('逐条为默认值，单字段保存，失败恢复，重新打开读取设备配置', async () => {
-    let stored = makeSummary();
-    const updateSettings = vi.fn(async (patch: { mergeSteering?: boolean; mergeFollowUp?: boolean }) => {
-      stored = { ...stored, ...patch };
-      return stored;
-    });
+describe('对话交互设置精简（BUG 0138）', () => {
+  it('仅保留运行中发送方式（插入发送 / 排队发送），不渲染消息队列合并与实时投递实验开关', async () => {
+    const stored = makeSummary();
     const getConfigSummary = vi.fn(async () => stored);
-    setVerdorClientForTests({ getConfigSummary, updateSettings } as unknown as VerdorClient);
+    const updateSettings = vi.fn(async () => stored);
+    const updatePreferences = vi.fn(async () => ({}));
+    setVerdorClientForTests({
+      getConfigSummary,
+      updateSettings,
+      updatePreferences,
+    } as unknown as VerdorClient);
     useConnectionStore.setState({
       connection: { ...useConnectionStore.getState().connection, status: 'connected' },
     });
-    let harness = mountHookHarness(hookBridge, ConversationsPrivacySection, {});
-    const control = (title: string) =>
-      findElement(harness.getTree(), (el) => el.props.ariaLabel === title)!.props;
-    const modes = () => [control('插队消息').value, control('排队消息').value];
-    const refresh = async () => {
-      await flushMicrotasks();
-      harness.rerender();
-    };
-    await refresh();
-    expect(modes()).toEqual(['single', 'single']);
-    (control('插队消息').onChange as (mode: string) => void)('merge');
-    await refresh();
-    expect(updateSettings).toHaveBeenLastCalledWith({ mergeSteering: true });
-    expect(modes()).toEqual(['merge', 'single']);
-    (control('排队消息').onChange as (mode: string) => void)('merge');
-    await refresh();
-    expect(updateSettings).toHaveBeenLastCalledWith({ mergeFollowUp: true });
-    expect(modes()).toEqual(['merge', 'merge']);
-    updateSettings.mockRejectedValueOnce(new Error('offline'));
-    (control('插队消息').onChange as (mode: string) => void)('single');
+    const harness = mountHookHarness(hookBridge, ConversationsPrivacySection, {});
+    await flushMicrotasks();
     harness.rerender();
-    expect(modes()).toEqual(['single', 'merge']);
-    await refresh();
-    expect(updateSettings).toHaveBeenLastCalledWith({ mergeSteering: false });
-    expect(modes()).toEqual(['merge', 'merge']);
-    harness.unmount();
-    stored = makeSummary({ mergeFollowUp: true });
-    harness = mountHookHarness(hookBridge, ConversationsPrivacySection, {});
-    await refresh();
-    expect(modes()).toEqual(['single', 'merge']);
+
+    // 确认已彻底移除「插队消息」「排队消息」逐条/合并与「实时投递（实验性）」开关
+    expect(findElement(harness.getTree(), (el) => el.props.ariaLabel === '插队消息')).toBeNull();
+    expect(findElement(harness.getTree(), (el) => el.props.ariaLabel === '排队消息')).toBeNull();
+    expect(
+      findElement(harness.getTree(), (el) => el.props.dataSlot === 'settings-realtime-delivery-switch'),
+    ).toBeNull();
+
+    // 确认保留唯一选择「运行中发送方式」且可切换插入发送 / 排队发送
+    const sendModeControl = findElement(
+      harness.getTree(),
+      (el) => el.props.ariaLabel === '运行中发送方式',
+    );
+    expect(sendModeControl).not.toBeNull();
+    expect(sendModeControl!.props.options).toEqual([
+      expect.objectContaining({ value: 'steer', label: '插入发送' }),
+      expect.objectContaining({ value: 'follow_up', label: '排队发送' }),
+    ]);
+    (sendModeControl!.props.onChange as (mode: 'steer' | 'follow_up') => void)('steer');
+    harness.rerender();
+    expect(useUiStore.getState().runningSendMode).toBe('steer');
+    expect(updatePreferences).toHaveBeenCalledWith({ runningSendMode: 'steer' });
     harness.unmount();
   });
 });

@@ -146,7 +146,11 @@ export interface RemoteQueueRimContentProps {
   /** 将待核对草稿取回至当前输入框的回调。 */
   readonly onRecoverDraft: (text: string) => void;
   /** 渲染单条远端队列行动作控件的回调。 */
-  readonly renderItemActions: (itemId: string | undefined, canPromote: boolean) => React.ReactNode;
+  readonly renderItemActions: (
+    itemId: string | undefined,
+    canPromote: boolean,
+    canInsertInTurn?: boolean,
+  ) => React.ReactNode;
 }
 
 /**
@@ -251,7 +255,7 @@ export const RemoteQueueRimContent: React.FC<RemoteQueueRimContentProps> = React
                 插入
               </span>
               <span className="truncate text-foreground/85 select-text">{text}</span>
-              {renderItemActions(steeringIds?.[idx], idx > 0)}
+              {renderItemActions(steeringIds?.[idx], idx > 0, false)}
             </div>
           ))}
           {followUp.map((text, idx) => (
@@ -260,7 +264,7 @@ export const RemoteQueueRimContent: React.FC<RemoteQueueRimContentProps> = React
                 排队
               </span>
               <span className="truncate text-foreground/85 select-text">{text}</span>
-              {renderItemActions(followUpIds?.[idx], idx > 0 || steering.length > 0)}
+              {renderItemActions(followUpIds?.[idx], idx > 0 || steering.length > 0, true)}
             </div>
           ))}
         </div>

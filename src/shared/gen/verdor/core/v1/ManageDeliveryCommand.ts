@@ -11,6 +11,7 @@ export interface ManageDeliveryCommand {
   'pauseQueue'?: (boolean);
   'reorderDeliveryIds'?: (string)[];
   'expectedQueueRevision'?: (number | string | Long);
+  'insertNowDeliveryId'?: (string);
   '_expectedQueueRevision'?: "expectedQueueRevision";
 }
 
@@ -23,5 +24,6 @@ export interface ManageDeliveryCommand__Output {
   'pauseQueue': (boolean);
   'reorderDeliveryIds': (string)[];
   'expectedQueueRevision'?: (string);
+  'insertNowDeliveryId': (string);
   '_expectedQueueRevision'?: "expectedQueueRevision";
 }

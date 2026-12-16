@@ -1720,6 +1720,25 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
     }
   },
 
+  insertRemoteDeliveryNow: async (sessionId, id) => {
+    if (!sessionId || !id.trim()) {
+      throw new Error('缺少会话或消息标识');
+    }
+    const expectedSegmentId = resolveExpectedSegmentId(sessionId, get());
+    const res = await getVerdorClient().sendSessionCommand({
+      sessionId,
+      clientCmdId: crypto.randomUUID(),
+      ...(expectedSegmentId !== undefined ? { expectedSegmentId } : {}),
+      manageDelivery: { insertNowDeliveryId: id },
+    });
+    if (
+      res.status !== 'COMMAND_ACK_STATUS_ACCEPTED' &&
+      res.status !== 'COMMAND_ACK_STATUS_DUPLICATE'
+    ) {
+      throw new Error(res.message || '插入当前轮失败，原排队消息已保留');
+    }
+  },
+
   getCommandResult: async (sessionId, clientCmdId) => {
     if (!sessionId || !clientCmdId.trim()) return null;
     const client = getVerdorClient();

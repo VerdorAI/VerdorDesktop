@@ -2,10 +2,11 @@
  * `[Renderer]` 设置悬浮大卡片「对话与隐私」独立分区（`scope: 'device'`，对应 `design/0045`）。
  *
  * @remarks
- * 消息队列策略及以下三项设置：
- * 1. 对话回退与快照：{@link RollbackRetentionCard}（从旧版「智能体与模型」归位至此，保留全部 `data-slot`）；
- * 2. 对话归档管理：闲置对话自动归档策略（未支持时零负担置不可用）+ 快捷前往已归档对话清单入口；
- * 3. 网络与链接隐私：公网链接自动预览（标注「本机生效」以区分本地客户端偏好）+
+ * 包含以下四项设置：
+ * 1. 对话交互：运行中发送方式（插入发送 / 排队发送，本机生效）；
+ * 2. 对话回退与快照：{@link RollbackRetentionCard}（从旧版「智能体与模型」归位至此，保留全部 `data-slot`）；
+ * 3. 对话归档管理：闲置对话自动归档策略（未支持时零负担置不可用）+ 快捷前往已归档对话清单入口；
+ * 4. 网络与链接隐私：公网链接自动预览（标注「本机生效」以区分本地客户端偏好）+
  *    渐进披露的「允许使用内置浏览器 Cookie」子行 + {@link LinkPreviewMicroDemo} 实时微演示。
  */
 
@@ -31,12 +32,6 @@ import {
 // 导出属性契约与对话隐私分区组件
 // ==============================
 
-const QUEUES = [
-  { field: 'mergeSteering', title: '插队消息', description: '在当前轮次中处理' },
-  { field: 'mergeFollowUp', title: '排队消息', description: '在当前轮次结束后处理' },
-] as const;
-type QueueField = (typeof QUEUES)[number]['field'];
-
 /** {@link ConversationsPrivacySection} 组件输入属性。 */
 export interface ConversationsPrivacySectionProps {
   /** 可选：来自跨分组搜索或外部入口的定位聚焦行标识。 */
@@ -52,8 +47,6 @@ export const ConversationsPrivacySection: React.FC<ConversationsPrivacySectionPr
   const webPreviewEnabled = useUiStore((s) => s.webPreviewEnabled);
   const setWebPreviewEnabled = useUiStore((s) => s.setWebPreviewEnabled);
   const runningSendMode = useUiStore((s) => s.runningSendMode);
-  const realtimeDeliveryEnabled = useUiStore((s) => s.realtimeDeliveryEnabled);
-  const setRealtimeDeliveryEnabled = useUiStore((s) => s.setRealtimeDeliveryEnabled);
   const setRunningSendMode = useUiStore((s) => s.setRunningSendMode);
   const closeSettingsModal = useUiStore((s) => s.closeSettingsModal);
   const setSidebarOpen = useUiStore((s) => s.setSidebarOpen);
@@ -78,10 +71,6 @@ export const ConversationsPrivacySection: React.FC<ConversationsPrivacySectionPr
   const [browserSaving, setBrowserSaving] = React.useState(false);
   const canEmbedNativeBrowser = getPlatformCapabilities().canEmbedNativeBrowser;
 
-  const [pendingQueue, setPendingQueue] = React.useState<{
-    field: QueueField;
-    merge: boolean;
-  } | null>(null);
   const requestGenRef = React.useRef(0);
   const activeNodeKeyRef = React.useRef(nodeKey);
 
@@ -128,30 +117,11 @@ export const ConversationsPrivacySection: React.FC<ConversationsPrivacySectionPr
     setSummary(null);
     setBrowserSupported(false);
     setBrowserSaving(false);
-    setPendingQueue(null);
     void fetchSummary();
     return () => {
       requestGenRef.current += 1;
     };
   }, [fetchSummary, nodeKey]);
-
-  const saveQueueMode = async (field: QueueField, merge: boolean) => {
-    if (!isConnected || !summary || pendingQueue || Boolean(summary[field]) === merge) return;
-    const gen = requestGenRef.current;
-    setPendingQueue({ field, merge });
-    try {
-      const updated = await getVerdorClient().updateSettings({ [field]: merge });
-      if (requestGenRef.current !== gen) return;
-      if (updated[field] !== merge) throw new Error('设备服务未应用该设置');
-      setSummary((prev) => (prev ? { ...prev, [field]: merge } : prev));
-    } catch (error) {
-      if (requestGenRef.current !== gen) return;
-      pushToast(`保存消息队列设置失败：${error instanceof Error ? error.message : String(error)}`, 'error');
-    } finally {
-      // 撤下临时选择；失败时仍显示上次确认的值。
-      if (requestGenRef.current === gen) setPendingQueue(null);
-    }
-  };
 
   const handleToggleInternalCookies = async (next: boolean) => {
     if (!isConnected || browserSaving || archiveSaving) return;
@@ -290,35 +260,7 @@ export const ConversationsPrivacySection: React.FC<ConversationsPrivacySectionPr
       aria-label="对话与隐私"
       className="flex flex-col gap-5"
     >
-      <SettingsGroupCard
-        title="消息队列"
-        description="默认按发送顺序逐条处理。选择合并后，可一起处理连续的同类消息。"
-        rowId="settings-row-message-queues"
-        focused={focusRowId === 'settings-row-message-queues'}
-      >
-        {QUEUES.map(({ field, title, description }) => {
-          const merge = pendingQueue?.field === field ? pendingQueue.merge : summary?.[field];
-          return (
-            <SettingsRow key={field} title={title} description={description}>
-              <fieldset
-                disabled={!isConnected || !summary || summaryLoading || !!pendingQueue}
-                className="disabled:opacity-50"
-              >
-                <SettingsSegmentedControl
-                  ariaLabel={title}
-                  value={merge ? 'merge' : 'single'}
-                  options={[
-                    { value: 'single', label: '逐条' },
-                    { value: 'merge', label: '合并' },
-                  ]}
-                  onChange={(mode) => void saveQueueMode(field, mode === 'merge')}
-                />
-              </fieldset>
-            </SettingsRow>
-          );
-        })}
-      </SettingsGroupCard>
-      {/* 卡片零：运行中消息发送方式（本机生效，替代输入栏临时切换） */}
+      {/* 卡片零：运行中消息发送方式（本机生效，仅保留唯一选择，BUG 0138） */}
       <SettingsGroupCard
         title="对话交互"
         description="决定助手正在回复时再次发送消息的默认处理方式，无需在输入框临时切换"
@@ -336,11 +278,9 @@ export const ConversationsPrivacySection: React.FC<ConversationsPrivacySectionPr
             </span>
           }
           description={
-            realtimeDeliveryEnabled
-              ? '支持实时投递时，插入发送改为同轮纠偏。⌘/Ctrl + Enter 仅本次反转选择。'
-              : runningSendMode === 'steer'
-              ? '默认在本轮结束后优先发送，⌘/Ctrl + Enter 仅本次按顺序排队。'
-              : '默认按顺序排队，⌘/Ctrl + Enter 仅本次在本轮结束后优先发送。'
+            runningSendMode === 'steer'
+              ? '默认按 Enter 直接向当前轮补充要求，不中断任务；按 ⌘/Ctrl + Enter 仅本次改为本轮结束后排队发送。'
+              : '默认按 Enter 排队等待本轮结束；按 ⌘/Ctrl + Enter 仅本次改为向当前轮补充要求，不中断任务。'
           }
           dataSlot="settings-running-send-mode-row"
         >
@@ -360,17 +300,6 @@ export const ConversationsPrivacySection: React.FC<ConversationsPrivacySectionPr
                 dataSlot: 'settings-running-send-mode-follow-up',
               },
             ]}
-          />
-        </SettingsRow>
-        <SettingsRow
-          title="实时投递（实验性）"
-          description="在支持的节点上，将运行中的纯文字交给服务端。插入发送会尝试纠正当前轮，排队发送仍等待本轮结束。图文排队和逐条编辑请保持关闭。"
-        >
-          <SettingsSwitch
-            checked={realtimeDeliveryEnabled}
-            onCheckedChange={setRealtimeDeliveryEnabled}
-            ariaLabel="实时投递"
-            dataSlot="settings-realtime-delivery-switch"
           />
         </SettingsRow>
       </SettingsGroupCard>
