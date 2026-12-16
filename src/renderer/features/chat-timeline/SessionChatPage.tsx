@@ -65,6 +65,7 @@ import { ArchiveSnapshotBanner, useArchivedSession } from '@/features/archive/Ar
 import { ChatTimeline } from './ChatTimeline';
 import {
   AskCollapsedRimContent,
+  RemoteQueueItemActions,
   RemoteQueueRimContent,
   SubSessionApprovalRedirectRimContent,
 } from './ComposerRimContents';
@@ -378,6 +379,7 @@ export function SessionChatPage({
   const supportsDaemonFollowUp = useSessionStore((s) =>
     (s.view.capabilities ?? s.view.session?.harnessCapabilities)?.daemonFollowUp === true,
   );
+  const pendingInitialRevealSessionId = useSessionStore((s) => s.pendingInitialRevealSessionId);
   const supportsInTurnSteer = useSessionStore((s) =>
     (s.view.capabilities ?? s.view.session?.harnessCapabilities)?.supportsSteer === true,
   );
@@ -890,7 +892,7 @@ export function SessionChatPage({
   };
 
   const handleQueueAction = async (
-    action: 'all' | 'withdraw' | 'acknowledge' | 'resume' | 'pause' | 'promote' | 'dispatch_now' | 'insert_now',
+    action: 'all' | 'withdraw' | 'delete' | 'acknowledge' | 'resume' | 'pause' | 'promote' | 'dispatch_now' | 'insert_now',
     id: string,
   ) => {
     const targetSessionId = activeSessionIdRef.current;
@@ -924,7 +926,7 @@ export function SessionChatPage({
         await insertRemoteDeliveryNow(targetSessionId, id);
         if (!mountedRef.current || activeSessionIdRef.current !== targetSessionId ||
             remoteQueueClearGenRef.current !== myGen) return;
-        pushToast('已请求插入当前轮，不会中断当前任务');
+        pushToast('已受理插入，将在当前步骤完成后生效');
         return;
       }
       if (action === 'dispatch_now') {
@@ -932,6 +934,13 @@ export function SessionChatPage({
         if (!mountedRef.current || activeSessionIdRef.current !== targetSessionId ||
             remoteQueueClearGenRef.current !== myGen) return;
         pushToast(isTurnRunning ? '已请求停止当前任务并发送' : '已请求立即发送');
+        return;
+      }
+      if (action === 'delete') {
+        await resolveDelivery(targetSessionId, id, 'withdraw');
+        if (!mountedRef.current || activeSessionIdRef.current !== targetSessionId ||
+            remoteQueueClearGenRef.current !== myGen) return;
+        pushToast('已删除待发消息');
         return;
       }
       if (action === 'all') {
@@ -960,56 +969,20 @@ export function SessionChatPage({
       }
     }
   };
-  const remoteItemActions = (id?: string, showPromote = false, canInsertInTurn = false) =>
+  const remoteItemActions = (id?: string, _showPromote = false, canInsertInTurn = false) =>
     id ? (
-      <div className="ml-auto flex shrink-0 items-center gap-2 select-none">
-        {remoteQueue?.issuesComplete ? (
-          <>
-            {isTurnRunning && canInsertInTurn && supportsInTurnSteer && !remoteQueue?.paused ? (
-              <button
-                type="button"
-                data-slot="insert-now-delivery"
-                title="不中断当前任务，将此消息插入当前轮"
-                className="shrink-0 text-primary tx-fast hover:underline disabled:opacity-55 cursor-pointer"
-                disabled={clearingRemoteQueue || hasBlockingGate}
-                onClick={() => void handleQueueAction('insert_now', id)}
-              >
-                插入当前轮
-              </button>
-            ) : null}
-            <button
-              type="button"
-              data-slot="dispatch-now-delivery"
-              title={isTurnRunning ? '停止当前任务并发送' : '立即发送'}
-              className="shrink-0 text-muted-foreground tx-fast hover:text-foreground disabled:opacity-55 cursor-pointer"
-              disabled={clearingRemoteQueue || hasBlockingGate}
-              onClick={() => void handleQueueAction('dispatch_now', id)}
-            >
-              {isTurnRunning ? '停止并发送' : '立即发送'}
-            </button>
-            {showPromote ? (
-              <button
-                type="button"
-                data-slot="promote-delivery"
-                className="shrink-0 text-muted-foreground tx-fast hover:text-foreground disabled:opacity-55 cursor-pointer"
-                disabled={clearingRemoteQueue}
-                onClick={() => void handleQueueAction('promote', id)}
-              >
-                置顶
-              </button>
-            ) : null}
-            <button
-              type="button"
-              data-slot="withdraw-delivery"
-              className="shrink-0 text-primary tx-fast hover:underline disabled:opacity-55 cursor-pointer"
-              disabled={clearingRemoteQueue}
-              onClick={() => void handleQueueAction('withdraw', id)}
-            >
-              撤回并编辑
-            </button>
-          </>
-        ) : null}
-      </div>
+      <RemoteQueueItemActions
+        deliveryId={id}
+        issuesComplete={Boolean(remoteQueue?.issuesComplete)}
+        isTurnRunning={isTurnRunning}
+        canInsertInTurn={canInsertInTurn}
+        supportsInTurnSteer={supportsInTurnSteer}
+        paused={Boolean(remoteQueue?.paused)}
+        busy={clearingRemoteQueue}
+        hasBlockingGate={hasBlockingGate}
+        hasPendingAskQuestion={hasPendingAskQuestion}
+        onAction={(action, itemId) => void handleQueueAction(action, itemId)}
+      />
     ) : null;
 
   const handleAuthRequired = React.useCallback(
@@ -1895,6 +1868,10 @@ export function SessionChatPage({
           ) : (
             <ComposerBar
               {...composerProps}
+              submitting={
+                Boolean(composerProps?.submitting) ||
+                Boolean(effectiveSessionId && pendingInitialRevealSessionId === effectiveSessionId)
+              }
               placeholder={
                 editingQueueItem
                   ? '正在修改待发队列中的消息，按 Enter 保存回原排队位…'

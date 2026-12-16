@@ -399,7 +399,7 @@ export const FlowTimelineBlockView: React.FC<FlowTimelineBlockViewProps> = React
           ) : null}
           {rendered}
         </>,
-        isFinalProse ? 'pt-1 pb-2' : undefined,
+        isFinalProse ? 'pt-2.5 pb-2' : undefined,
       );
     }
 

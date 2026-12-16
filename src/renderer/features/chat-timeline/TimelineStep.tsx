@@ -788,8 +788,14 @@ export const TimelineStep = React.memo(function TimelineStep({
                 )}
               />
 
+              {formattedTarget?.fullPath ? (
+                <MountLabel
+                  alias={formattedTarget.mountAlias}
+                  labelSlot="timeline-step-project"
+                  className="max-w-[min(12rem,max(2.5rem,calc(100%-9.5rem)))]"
+                />
+              ) : null}
               <LiveFileTarget path={formattedTarget?.fullPath ?? ''}>
-                <MountLabel alias={formattedTarget?.mountAlias} labelSlot="timeline-step-project" />
                 {fileRoute && rawFilePath ? (
                   <span
                     data-slot="timeline-step-path"
@@ -1023,7 +1029,11 @@ export const TimelineStep = React.memo(function TimelineStep({
                       : 'text-foreground/90',
               )}
             />
-            <MountLabel alias={command?.project ?? formattedTarget?.mountAlias} labelSlot="timeline-step-project" />
+            <MountLabel
+              alias={command?.project ?? formattedTarget?.mountAlias}
+              labelSlot="timeline-step-project"
+              className="max-w-[min(12rem,max(2.5rem,calc(100%-9.5rem)))]"
+            />
             {targetText ? (
               <span
                 title={targetTitle}

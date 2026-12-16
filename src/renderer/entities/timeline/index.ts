@@ -108,7 +108,12 @@ export {
   parseDiffStats,
   type ClassifyActivityOptions,
 } from './classifier';
-export { sanitizeGitCommandOutput } from './git-event-parser';
+export {
+  isGitShellCommand,
+  isGitToolCall,
+  isGitToolName,
+  sanitizeGitCommandOutput,
+} from './git-event-parser';
 export {
   createRendererStreamBatcher,
   type RendererStreamBatcher,
@@ -124,7 +129,11 @@ export {
   parseTimestamp,
 } from './reducer';
 export { buildSubagentTimelineTurn } from './reducer-subagents';
-export { hydrateSessionSnapshot, prependOlderSessionMessages } from './snapshot';
+export {
+  hydrateSessionSnapshot,
+  mergeRefreshedSessionSnapshot,
+  prependOlderSessionMessages,
+} from './snapshot';
 export {
   deriveLiveActivitySnapshot,
   formatCompactTurnTokens,

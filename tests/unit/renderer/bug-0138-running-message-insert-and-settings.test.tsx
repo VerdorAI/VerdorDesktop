@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { normalizeHarnessCapabilities } from '@shared/types/index';
 import { evaluateHarnessCapabilities } from '@/entities/harness/capabilities';
 import { createEmptySessionViewState } from '@/entities/timeline/types';
-import { RemoteQueueRimContent } from '@/features/chat-timeline/ComposerRimContents';
+import { RemoteQueueItemActions, RemoteQueueRimContent } from '@/features/chat-timeline/ComposerRimContents';
 import { useComposerSubmit, type UseComposerSubmitResult } from '@/features/composer/useComposerSubmit';
 import { SETTINGS_SEARCH_INDEX } from '@/features/settings/searchIndex';
 import { resetVerdorClientForTests, setVerdorClientForTests } from '@/platform';
@@ -249,6 +249,63 @@ describe('BUG 0138 · 运行中同轮插入、反转快捷键与设置精简', (
     expect(html).toContain('data-slot="insert-now-delivery"');
     expect(html).toContain('插入当前轮');
     expect(html).toContain('停止并发送');
+  });
+
+  it('RemoteQueueItemActions 右侧仅渲染发送、编辑、删除三个图标按钮且无文字标签', () => {
+    const onAction = vi.fn();
+    const html = renderToStaticMarkup(
+      React.createElement(RemoteQueueItemActions, {
+        deliveryId: 'f1',
+        issuesComplete: true,
+        isTurnRunning: true,
+        canInsertInTurn: true,
+        supportsInTurnSteer: true,
+        paused: false,
+        busy: false,
+        hasBlockingGate: true, // 普通工具审批期间仍允许插入当前轮（BUG 0147）
+        hasPendingAskQuestion: false,
+        onAction,
+      }),
+    );
+
+    const buttons = html.match(/<button\b[^>]*>[\s\S]*?<\/button>/g) ?? [];
+    expect(buttons).toHaveLength(3);
+    expect(html).toContain('data-slot="insert-now-delivery"');
+    expect(html).toContain('data-slot="withdraw-delivery"');
+    expect(html).toContain('data-slot="delete-delivery"');
+    // 三个按钮全部使用图标，不含旧文字标签
+    for (const btn of buttons) {
+      expect(btn).toContain('<svg');
+      const strippedText = btn.replace(/<[^>]+>/g, '').trim();
+      expect(strippedText).toBe('');
+    }
+    expect(html).not.toContain('>插入当前轮<');
+    expect(html).not.toContain('>停止并发送<');
+    expect(html).not.toContain('>置顶<');
+    expect(html).not.toContain('>撤回并编辑<');
+    // 普通工具审批期间（非问答决策）发送插入图标保持可点击
+    expect(buttons[0]).not.toContain('disabled=""');
+    expect(buttons[0]).toContain('aria-label="插入当前轮"');
+    expect(buttons[1]).toContain('aria-label="编辑此消息"');
+    expect(buttons[2]).toContain('aria-label="删除此消息"');
+
+    // 不支持同轮插入时发送图标切换为 dispatch-now-delivery
+    const fallbackHtml = renderToStaticMarkup(
+      React.createElement(RemoteQueueItemActions, {
+        deliveryId: 'f2',
+        issuesComplete: true,
+        isTurnRunning: true,
+        canInsertInTurn: true,
+        supportsInTurnSteer: false,
+        paused: false,
+        busy: false,
+        hasBlockingGate: false,
+        hasPendingAskQuestion: false,
+        onAction,
+      }),
+    );
+    expect(fallbackHtml).toContain('data-slot="dispatch-now-delivery"');
+    expect(fallbackHtml).toContain('aria-label="停止当前任务并发送"');
   });
 
   it('设置搜索索引已移除旧消息队列合并项，仅保留运行中发送方式入口', () => {

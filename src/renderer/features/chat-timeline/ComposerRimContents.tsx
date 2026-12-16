@@ -8,7 +8,7 @@
  */
 
 import * as React from 'react';
-import { ChevronUp, MessageCircleQuestion, ShieldAlert } from 'lucide-react';
+import { ChevronUp, MessageCircleQuestion, Pencil, SendHorizontal, ShieldAlert, Trash2 } from 'lucide-react';
 import { DockedRimRow } from '@/components/ui/docked-rim';
 
 // ==============================
@@ -110,6 +110,107 @@ export interface RecoverableDeliveryEntry {
   readonly reason?: string;
   readonly text: string;
 }
+
+/**
+ * {@link RemoteQueueItemActions} 属性。
+ */
+export interface RemoteQueueItemActionsProps {
+  /** 待发条目的稳定投递标识。 */
+  readonly deliveryId: string;
+  /** 队列问题状态是否已完整水合（仅完整时允许单项操控）。 */
+  readonly issuesComplete: boolean;
+  /** 当前会话是否存在运行中的回合。 */
+  readonly isTurnRunning: boolean;
+  /** 当前条目是否允许无中断插入当前轮（仅排队项为 true）。 */
+  readonly canInsertInTurn: boolean;
+  /** 当前引擎是否支持原生同轮无中断插入。 */
+  readonly supportsInTurnSteer: boolean;
+  /** 远端队列当前是否处于暂停状态。 */
+  readonly paused: boolean;
+  /** 是否正在执行队列异步管理请求。 */
+  readonly busy: boolean;
+  /** 是否存在任意阻塞门控（审批 / 问答 / 授权）。 */
+  readonly hasBlockingGate: boolean;
+  /** 是否存在待用户回答的非阻塞问答决策（与普通工具审批分离，BUG 0147）。 */
+  readonly hasPendingAskQuestion: boolean;
+  /** 触发单条远端队列动作的回调（发送 / 编辑 / 删除）。 */
+  readonly onAction: (action: 'insert_now' | 'dispatch_now' | 'withdraw' | 'delete', id: string) => void;
+}
+
+/**
+ * `[Renderer]` 远端待发队列单行右侧三图标动作组（发送、编辑、删除）。
+ */
+export const RemoteQueueItemActions: React.FC<RemoteQueueItemActionsProps> = React.memo(
+  function RemoteQueueItemActions({
+    deliveryId,
+    issuesComplete,
+    isTurnRunning,
+    canInsertInTurn,
+    supportsInTurnSteer,
+    paused,
+    busy,
+    hasBlockingGate,
+    hasPendingAskQuestion,
+    onAction,
+  }) {
+    if (!issuesComplete) return null;
+    const useInsertInTurn = isTurnRunning && canInsertInTurn && supportsInTurnSteer && !paused;
+    const sendSlot = useInsertInTurn ? 'insert-now-delivery' : 'dispatch-now-delivery';
+    const sendLabel = useInsertInTurn
+      ? '插入当前轮'
+      : isTurnRunning
+        ? '停止当前任务并发送'
+        : '立即发送';
+    const sendTitle = useInsertInTurn
+      ? '不中断当前任务，在当前步骤完成后插入'
+      : isTurnRunning
+        ? '停止当前任务并发送'
+        : '立即发送';
+    const sendDisabled = busy || (useInsertInTurn ? hasPendingAskQuestion : hasBlockingGate);
+
+    return (
+      <div
+        data-slot="remote-queue-item-actions"
+        className="ml-auto flex shrink-0 items-center gap-0.5 text-muted-foreground select-none"
+      >
+        <button
+          type="button"
+          data-slot={sendSlot}
+          aria-label={sendLabel}
+          title={sendTitle}
+          disabled={sendDisabled}
+          onClick={() => onAction(useInsertInTurn ? 'insert_now' : 'dispatch_now', deliveryId)}
+          className="flex size-6 items-center justify-center rounded-md tx-fast cursor-pointer hover:bg-primary/14 hover:text-primary disabled:pointer-events-none disabled:opacity-40"
+        >
+          <SendHorizontal className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+        </button>
+        <button
+          type="button"
+          data-slot="withdraw-delivery"
+          aria-label="编辑此消息"
+          title="撤回至输入框编辑"
+          disabled={busy}
+          onClick={() => onAction('withdraw', deliveryId)}
+          className="flex size-6 items-center justify-center rounded-md tx-fast cursor-pointer hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-40"
+        >
+          <Pencil className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+        </button>
+        <button
+          type="button"
+          data-slot="delete-delivery"
+          aria-label="删除此消息"
+          title="删除此排队消息"
+          disabled={busy}
+          onClick={() => onAction('delete', deliveryId)}
+          className="flex size-6 items-center justify-center rounded-md tx-fast cursor-pointer hover:bg-destructive/10 hover:text-destructive disabled:pointer-events-none disabled:opacity-40"
+        >
+          <Trash2 className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+        </button>
+      </div>
+    );
+  },
+);
+RemoteQueueItemActions.displayName = 'RemoteQueueItemActions';
 
 /**
  * {@link RemoteQueueRimContent} 属性。
@@ -250,20 +351,20 @@ export const RemoteQueueRimContent: React.FC<RemoteQueueRimContentProps> = React
             </div>
           ))}
           {steering.map((text, idx) => (
-            <div key={`steer-${idx}`} className="flex items-baseline gap-1.5 truncate">
+            <div key={`steer-${idx}`} className="flex min-w-0 items-center gap-1.5">
               <span className="shrink-0 rounded bg-amber/12 px-1 py-0.5 text-[10px] font-medium text-amber">
                 插入
               </span>
-              <span className="truncate text-foreground/85 select-text">{text}</span>
+              <span className="min-w-0 flex-1 truncate text-foreground/85 select-text">{text}</span>
               {renderItemActions(steeringIds?.[idx], idx > 0, false)}
             </div>
           ))}
           {followUp.map((text, idx) => (
-            <div key={`follow-${idx}`} className="flex items-baseline gap-1.5 truncate">
+            <div key={`follow-${idx}`} className="flex min-w-0 items-center gap-1.5">
               <span className="shrink-0 rounded bg-primary/12 px-1 py-0.5 text-[10px] font-medium text-primary">
                 排队
               </span>
-              <span className="truncate text-foreground/85 select-text">{text}</span>
+              <span className="min-w-0 flex-1 truncate text-foreground/85 select-text">{text}</span>
               {renderItemActions(followUpIds?.[idx], idx > 0 || steering.length > 0, true)}
             </div>
           ))}

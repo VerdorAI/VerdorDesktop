@@ -160,7 +160,7 @@ describe('design/0052：扁平块拍平与语义轨道纯函数契约', () => {
       pendingApprovalToolIds: new Set(['tc-wait']),
     });
     const gitStep = blocks.find((b) => b.kind === 'activity_step' && b.node.id === 'git');
-    expect(gitStep?.kind === 'activity_step' && gitStep.rail.dotKind).toBe('lapis-ring');
+    expect(gitStep?.kind === 'activity_step' && gitStep.rail.dotKind).toBe('lapis-solid');
     expect(gitStep?.kind === 'activity_step' && gitStep.rail.fromTone).toBe('lapis');
 
     const groupWithWaitAndAbort = blocks.find(
@@ -332,7 +332,7 @@ describe('design/0052：扁平块拍平与语义轨道纯函数契约', () => {
     expect(expandedSteps[0]?.rail.prevTone).toBe('bamboo');
   });
 
-  it('⑨ 已确认问答纳入语义左轨链（蓝色 lapis-ring + lapis 竖线），且与上一轮思考/工具无缝跨轮接力', () => {
+  it('⑨ 已确认问答纳入语义左轨链（蓝色 lapis-solid + lapis 竖线），且与上一轮思考/工具无缝跨轮接力', () => {
     const turn1: TimelineTurn = {
       turnId: 'turn-ask-1',
       status: 'completed',
@@ -391,7 +391,7 @@ describe('design/0052：扁平块拍平与语义轨道纯函数契约', () => {
     expect(askBlock.kind).toBe('ask_reply');
     if (askBlock.kind === 'ask_reply') {
       expect(askBlock.rail.chained).toBe(true);
-      expect(askBlock.rail.dotKind).toBe('lapis-ring');
+      expect(askBlock.rail.dotKind).toBe('lapis-solid');
       expect(askBlock.rail.fromTone).toBe('lapis');
       expect(askBlock.rail.prevTone).toBe('bamboo');
       expect(askBlock.rail.toTone).toBe('bamboo');
@@ -408,7 +408,7 @@ describe('design/0052：扁平块拍平与语义轨道纯函数契约', () => {
       }),
     );
     expect(renderedHtml).toContain('data-slot="ask-reply-rail"');
-    expect(renderedHtml).toContain('data-kind="lapis-ring"');
+    expect(renderedHtml).toContain('data-kind="lapis-solid"');
     expect(renderedHtml).toContain('data-slot="ask-question-reply-card"');
     expect(renderedHtml).not.toContain('text-lapis');
     expect(renderedHtml).not.toContain('bg-lapis-soft');

@@ -16,12 +16,13 @@ import type {
   SemanticRailMeta,
   SemanticRailTone,
 } from '@/components/ui/semantic-timeline-rail';
-import type {
-  MessageTimelineItem,
-  TimelineContinuationMarker,
-  TimelineItem,
-  TimelineTurn,
-  ToolCallTimelineItem,
+import {
+  isGitToolCall,
+  type MessageTimelineItem,
+  type TimelineContinuationMarker,
+  type TimelineItem,
+  type TimelineTurn,
+  type ToolCallTimelineItem,
 } from '@/entities/timeline/index';
 import {
   isApprovalAllowed,
@@ -254,6 +255,53 @@ function isQuestionToolItem(item: TimelineItem): item is ToolCallTimelineItem {
   );
 }
 
+const AGENT_SELF_ACTION_TOOL_NAMES = new Set([
+  'message_subsession',
+  'cancel_subsession',
+  'list_subsessions',
+  'wait_subsessions',
+  'read_subsession',
+  'create_new_session',
+  'define_subagent',
+  'manage_subagents',
+  'send_message',
+]);
+
+function extractNormalizedToolBaseName(toolName: string): string {
+  let candidate = (toolName || '').trim().toLowerCase();
+  if (!candidate) return '';
+  const doubleUnderscoreIdx = candidate.lastIndexOf('__');
+  if (doubleUnderscoreIdx >= 0 && doubleUnderscoreIdx + 2 < candidate.length) {
+    candidate = candidate.slice(doubleUnderscoreIdx + 2);
+  }
+  const sepIdx = Math.max(
+    candidate.lastIndexOf('.'),
+    candidate.lastIndexOf(':'),
+    candidate.lastIndexOf('/'),
+  );
+  if (sepIdx >= 0 && sepIdx + 1 < candidate.length) {
+    candidate = candidate.slice(sepIdx + 1);
+  }
+  return candidate.trim();
+}
+
+/**
+ * 判断工具调用是否属于 Agent 自身编排行为或已专门展示优化的操作（成功态标为实心蓝点 `lapis-solid`，`BUG 0146`）。
+ */
+function isAgentOrOptimizedToolCall(node: ToolCallTimelineItem): boolean {
+  if (isCompactToolCall(node)) return true;
+  if (
+    node.activity.verb === 'subagent' ||
+    node.activity.verb === 'subsession' ||
+    node.activity.verb === 'question' ||
+    Boolean(node.linkedSubagentId)
+  ) {
+    return true;
+  }
+  const baseName = extractNormalizedToolBaseName(node.toolName);
+  return AGENT_SELF_ACTION_TOOL_NAMES.has(baseName);
+}
+
 /**
  * 将单个 {@link ActivityTimelineNode} 分类为五态语义圆点与对应轨道线色（`design/0052` §2.1C）。
  */
@@ -278,7 +326,7 @@ export function classifyActivityNodeRail(
     return { dotKind: 'cinnabar-solid', tone: 'cinnabar' };
   }
 
-  // tool_call 分支
+  // tool_call 分支：待审批、运行中、中断与失败始终优先，不被蓝色覆盖（BUG 0146）
   if (options?.pendingApprovalToolIds?.has(node.toolCallId)) {
     return { dotKind: 'amber-spin', tone: 'amber' };
   }
@@ -291,21 +339,8 @@ export function classifyActivityNodeRail(
   if (node.isError) {
     return { dotKind: 'cinnabar-solid', tone: 'cinnabar' };
   }
-  if (
-    node.gitEvent ||
-    isCompactToolCall(node) ||
-    node.activity.verb === 'git_commit' ||
-    node.activity.verb === 'git_push' ||
-    node.activity.verb === 'git_switch_repo'
-  ) {
-    return { dotKind: 'lapis-ring', tone: 'lapis' };
-  }
-  if (
-    node.activity.verb === 'subagent' ||
-    node.activity.verb === 'subsession' ||
-    Boolean(node.linkedSubagentId)
-  ) {
-    return { dotKind: 'neutral-solid', tone: 'neutral' };
+  if (isGitToolCall(node) || isAgentOrOptimizedToolCall(node)) {
+    return { dotKind: 'lapis-solid', tone: 'lapis' };
   }
   return { dotKind: 'bamboo-solid', tone: 'bamboo' };
 }
@@ -810,7 +845,7 @@ export function flattenTurnToBlocks(
           turn,
           item: seg.item,
           reply: askReply,
-          rail: defaultRailMeta('lapis-ring', 'lapis', 11, 'text'),
+          rail: defaultRailMeta('lapis-solid', 'lapis', 11, 'text'),
         });
         continue;
       }
@@ -837,7 +872,7 @@ export function flattenTurnToBlocks(
           turn,
           item: seg.item,
           reply: askReply,
-          rail: defaultRailMeta('lapis-ring', 'lapis', 11, 'text'),
+          rail: defaultRailMeta('lapis-solid', 'lapis', 11, 'text'),
         });
         continue;
       }

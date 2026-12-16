@@ -20,7 +20,15 @@ vi.mock('zustand', async () => {
 });
 
 import {
+  CHOREO_BOARD_FULL_EXPAND_WAIT_MS,
+  CHOREO_BOARD_FULL_EXPAND_WAIT_REDUCED_MS,
+  CHOREO_DELAY_BOARD_AUTO_REVEAL_SEC,
+  CHOREO_DELAY_COMPOSER_SEC,
+  CHOREO_DELAY_SIDEBAR_SEC,
+  CHOREO_DELAY_WELCOME_HERO_SEC,
+  CHOREO_SPLASH_SETTLE_HOLD_MS,
   CHOREO_STAGGER_MAX_SPAN_SEC,
+  CHOREO_STAGGER_WELCOME_PILL_SEC,
   MotionFeatureBoundary,
   SPRING_VELVET_CARD,
   SPRING_VELVET_COMPOSER,
@@ -31,6 +39,13 @@ import {
   computeStaggerDelaySec,
   resolveVelvetTransition,
 } from '@/lib/motion';
+import {
+  MagicSendGenieOverlay,
+  consumePendingGenieMessage,
+  markPendingGenieMessage,
+  resetMagicSendGenieState,
+} from '@/components/ui/magic-send-genie';
+import { BootstrapTimeline } from '@/features/chat-timeline/BootstrapTimeline';
 import { LaunchSplash } from '@/features/connection/LaunchSplash';
 import { useUiStore } from '@/stores/ui.store';
 
@@ -44,6 +59,7 @@ function computeDampingRatio(spring: { stiffness?: number; damping?: number; mas
 describe('spec/0020 幽篁丝绒弹簧体系与三幕入场编排', () => {
   beforeEach(() => {
     useUiStore.getState().reset();
+    resetMagicSendGenieState();
   });
 
   it('六档丝绒弹簧的物理阻尼比严格落在 spec/0020 准临界阻尼与轻过阻尼区间', () => {
@@ -112,23 +128,54 @@ describe('spec/0020 幽篁丝绒弹簧体系与三幕入场编排', () => {
     expect(computeStaggerDelaySec(20, 0.07)).toBe(CHOREO_STAGGER_MAX_SPAN_SEC);
   });
 
-  it('LaunchSplash 渲染自然中文启卷加载页并响应降级档位且零工程黑话', () => {
+  it('Act II / Act III 编排常量严格遵守先落印展卷后侧栏右移、折叠+看板完全展开后再发消息的时序顺序', () => {
+    expect(CHOREO_SPLASH_SETTLE_HOLD_MS).toBeGreaterThanOrEqual(140);
+    expect(CHOREO_SPLASH_SETTLE_HOLD_MS).toBeLessThanOrEqual(180);
+    expect(CHOREO_DELAY_WELCOME_HERO_SEC).toBeLessThan(CHOREO_DELAY_COMPOSER_SEC);
+    expect(CHOREO_DELAY_COMPOSER_SEC).toBeLessThan(CHOREO_DELAY_SIDEBAR_SEC);
+    // Act III 看板随初始化折叠同步展开（0s 延迟），首条消息须等待折叠与面板完全展开落稳（>= 420ms）后再发射
+    expect(CHOREO_DELAY_BOARD_AUTO_REVEAL_SEC).toBe(0);
+    expect(CHOREO_BOARD_FULL_EXPAND_WAIT_MS).toBeGreaterThanOrEqual(420);
+    expect(CHOREO_BOARD_FULL_EXPAND_WAIT_REDUCED_MS).toBeLessThanOrEqual(120);
+    // 4 枚起手胶囊总错拍跨度严格低于上限
+    expect(computeStaggerDelaySec(3, CHOREO_STAGGER_WELCOME_PILL_SEC)).toBeLessThanOrEqual(
+      CHOREO_STAGGER_MAX_SPAN_SEC,
+    );
+  });
+
+  it('LaunchSplash 渲染自然中文启卷加载页、支持就绪礼仪阶段并响应降级档位且零工程黑话', () => {
     const onSwitch = vi.fn();
     useUiStore.setState({ resolvedMotionMode: 'reduced', isWindowVisible: true });
 
-    const html = renderToStaticMarkup(
+    const connectingHtml = renderToStaticMarkup(
       <MotionFeatureBoundary>
         <LaunchSplash launchMode="ephemeral" isElectron onSwitchOtherDevice={onSwitch} />
       </MotionFeatureBoundary>,
     );
 
-    expect(html).toContain('data-slot="startup-autoconnect-card"');
-    expect(html).toContain('data-splash-motion="reduced"');
-    expect(html).toContain('data-slot="launch-splash-emblem"');
-    expect(html).toContain('正在启动 Verdor');
-    expect(html).toContain('切换其他设备');
-    expect(html).not.toContain('Daemon');
-    expect(html).not.toContain('--ephemeral');
+    expect(connectingHtml).toContain('data-slot="startup-autoconnect-card"');
+    expect(connectingHtml).toContain('data-splash-motion="reduced"');
+    expect(connectingHtml).toContain('data-splash-phase="connecting"');
+    expect(connectingHtml).toContain('data-slot="launch-splash-emblem"');
+    expect(connectingHtml).toContain('正在启动 Verdor');
+    expect(connectingHtml).toContain('切换其他设备');
+    expect(connectingHtml).not.toContain('Daemon');
+    expect(connectingHtml).not.toContain('--ephemeral');
+
+    useUiStore.setState({ resolvedMotionMode: 'full', isWindowVisible: true });
+    const settlingHtml = renderToStaticMarkup(
+      <MotionFeatureBoundary>
+        <LaunchSplash
+          launchMode="persistent"
+          isElectron
+          phase="settling"
+          onSwitchOtherDevice={onSwitch}
+        />
+      </MotionFeatureBoundary>,
+    );
+    expect(settlingHtml).toContain('data-splash-phase="settling"');
+    expect(settlingHtml).toContain('已就绪，正在展开工作台');
+    expect(settlingHtml).toContain('verdor-splash-silk-track-complete');
   });
 
   it('ui.store 正确管理一次性冷启动入场标志与对话开启看板弹出序号', () => {
@@ -144,5 +191,66 @@ describe('spec/0020 幽篁丝绒弹簧体系与三幕入场编排', () => {
     ui.applySessionStartBoard();
     expect(useUiStore.getState().sessionBoardRevealSeq).toBe(1);
     expect(useUiStore.getState().rightOpen).toBe(true);
+  });
+
+  it('BootstrapTimeline 接入 VelvetCollapse 丝绒折叠并支持 autoCollapseOnMount 首帧展开态过渡', () => {
+    const steps = [
+      {
+        id: 'bs-ready',
+        phase: 'ready',
+        status: 'completed' as const,
+        target: 'Bamboo',
+        detail: '',
+        durationMs: 120,
+        startedAtMs: 0,
+      },
+    ];
+
+    useUiStore.setState({ resolvedMotionMode: 'full', isWindowVisible: true });
+    const collapsedHtml = renderToStaticMarkup(
+      <BootstrapTimeline steps={steps} providerName="Bamboo" collapsible defaultCollapsed isHydrated />,
+    );
+    expect(collapsedHtml).toContain('data-slot="bootstrap-steps-collapse"');
+    expect(collapsedHtml).toContain('data-open="false"');
+
+    const autoCollapseHtml = renderToStaticMarkup(
+      <BootstrapTimeline
+        steps={steps}
+        providerName="Bamboo"
+        collapsible
+        defaultCollapsed
+        autoCollapseOnMount
+        isHydrated
+      />,
+    );
+    expect(autoCollapseHtml).toContain('data-slot="bootstrap-steps-collapse"');
+    expect(autoCollapseHtml).toContain('data-open="true"');
+
+    // off 动效档下不播放自动折叠，直接落位为折叠态
+    useUiStore.setState({ resolvedMotionMode: 'off', isWindowVisible: true });
+    const offAutoCollapseHtml = renderToStaticMarkup(
+      <BootstrapTimeline
+        steps={steps}
+        providerName="Bamboo"
+        collapsible
+        defaultCollapsed
+        autoCollapseOnMount
+        isHydrated
+      />,
+    );
+    expect(offAutoCollapseHtml).toContain('data-open="false"');
+  });
+
+  it('MagicSendGenie 队列按会话隔离一次性消费且覆盖层挂载于语义 z-index 层', () => {
+    markPendingGenieMessage('sess-a', '帮我审查   本次改动');
+    // 其他会话不得误消费
+    expect(consumePendingGenieMessage('sess-b', '帮我审查 本次改动')).toBe(false);
+    // 归一化空白后精确命中且仅消费一次，杜绝 FirstMessage -> UserMessageBlock 双重飞行
+    expect(consumePendingGenieMessage('sess-a', '帮我审查 本次改动')).toBe(true);
+    expect(consumePendingGenieMessage('sess-a', '帮我审查 本次改动')).toBe(false);
+
+    const overlayHtml = renderToStaticMarkup(<MagicSendGenieOverlay />);
+    expect(overlayHtml).toContain('data-slot="magic-send-genie-layer"');
+    expect(overlayHtml).toContain('z-[var(--z-popover)]');
   });
 });

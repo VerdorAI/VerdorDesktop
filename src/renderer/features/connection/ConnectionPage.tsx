@@ -14,13 +14,18 @@ import type { LocalRuntimeLaunchMode } from '@shared/types/index';
 import { AsyncActionButton, StatusIndicator } from '@/components/common';
 import { VerdorBrandIcon } from '@/components/icons';
 import { Button } from '@/components/ui/button';
+import {
+  CHOREO_SPLASH_SETTLE_HOLD_MS,
+  CHOREO_SPLASH_SETTLE_HOLD_REDUCED_MS,
+  resolveEffectiveMotionMode,
+} from '@/lib/motion';
 import { cn } from '@/lib/utils';
 import { getVerdorClient } from '@/platform';
 import { getPlatformCapabilities } from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
 import { useUiStore } from '@/stores/ui.store';
 import { HubAccountCard } from './HubAccountCard';
-import { LaunchSplash } from './LaunchSplash';
+import { LaunchSplash, type LaunchSplashPhase } from './LaunchSplash';
 import { LocalDaemonCard } from './LocalDaemonCard';
 import { RemoteNodeCard } from './RemoteNodeCard';
 import { WelcomeOnboardingSplit } from './WelcomeOnboardingSplit';
@@ -139,6 +144,8 @@ export const ConnectionPage: React.FC<ConnectionPageProps> = ({ onConnected, cla
 
   const onboardingCompleted = useUiStore((s) => s.onboardingCompleted);
   const storedLaunchMode = useUiStore((s) => s.localLaunchMode);
+  const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
+  const isWindowVisible = useUiStore((s) => s.isWindowVisible);
   const setOnboardingCompleted = useUiStore((s) => s.setOnboardingCompleted);
   const setLocalLaunchMode = useUiStore((s) => s.setLocalLaunchMode);
 
@@ -402,14 +409,50 @@ export const ConnectionPage: React.FC<ConnectionPageProps> = ({ onConnected, cla
   const isConnected = connection.status === 'connected' && Boolean(activeNodeId);
   const canUseLocalRuntime = capabilities.canProbeLocalDaemon || capabilities.canSpawnSidecar;
   const showWelcomeGuide = !onboardingCompleted && !isConnected && canUseLocalRuntime;
-  const showAutoConnectSplash = startupAutoConnecting && !manualSelectOpen && !isConnected;
+  const effectiveMotion = resolveEffectiveMotionMode(resolvedMotionMode, isWindowVisible);
 
-  // 当冷启动自动连接进行时标记一次性入场编排，确保就绪切入工作台时播放 Act II 丝绒三段入场（spec/0020 条款 6）。
+  // 维护启卷接力态：一旦进入冷启动自动连接，在连接就绪至路由正式切换至工作台前始终保持 LaunchSplash 挂载，
+  // 杜绝中间闪现常规连接页导致 layoutId="verdor-launch-emblem" 共享元素飞渡断裂（spec/0020 条款 5–6）。
+  const [splashPhase, setSplashPhase] = React.useState<LaunchSplashPhase | null>(() =>
+    startupAutoConnecting && !isConnected ? 'connecting' : null,
+  );
+
   React.useEffect(() => {
-    if (startupAutoConnecting && !manualSelectOpen && !isConnected) {
-      useUiStore.getState().markStartupIntroPending();
+    if (manualSelectOpen) {
+      setSplashPhase(null);
+      return undefined;
     }
-  }, [isConnected, manualSelectOpen, startupAutoConnecting]);
+    if (startupAutoConnecting && !isConnected) {
+      setSplashPhase('connecting');
+      useUiStore.getState().markStartupIntroPending();
+      return undefined;
+    }
+    if (isConnected && splashPhase === 'connecting') {
+      setSplashPhase('settling');
+      const holdMs =
+        effectiveMotion === 'off'
+          ? 0
+          : effectiveMotion === 'reduced'
+            ? CHOREO_SPLASH_SETTLE_HOLD_REDUCED_MS
+            : CHOREO_SPLASH_SETTLE_HOLD_MS;
+      if (holdMs === 0) {
+        setSplashPhase('exiting');
+        return undefined;
+      }
+      const exitTimer = window.setTimeout(() => {
+        setSplashPhase('exiting');
+      }, holdMs);
+      return () => window.clearTimeout(exitTimer);
+    }
+    if (!startupAutoConnecting && !isConnected && splashPhase !== null) {
+      setSplashPhase(null);
+    }
+    return undefined;
+  }, [effectiveMotion, isConnected, manualSelectOpen, splashPhase, startupAutoConnecting]);
+
+  const showAutoConnectSplash =
+    !manualSelectOpen &&
+    ((startupAutoConnecting && !isConnected) || (isConnected && splashPhase !== null));
 
   const dragBarStyle: React.CSSProperties | undefined = isElectron
     ? ({ WebkitAppRegion: 'drag' } as React.CSSProperties)
@@ -430,7 +473,11 @@ export const ConnectionPage: React.FC<ConnectionPageProps> = ({ onConnected, cla
         <LaunchSplash
           launchMode={storedLaunchMode}
           isElectron={isElectron}
-          onSwitchOtherDevice={() => setManualSelectOpen(true)}
+          phase={splashPhase ?? 'connecting'}
+          onSwitchOtherDevice={() => {
+            setSplashPhase(null);
+            setManualSelectOpen(true);
+          }}
         />
       </div>
     );

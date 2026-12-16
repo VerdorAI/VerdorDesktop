@@ -108,6 +108,8 @@ export interface SessionBootstrapRecord {
   readonly totalDurationMs: number;
   /** 是否走了一元 `CreateSession` 降级路径。 */
   readonly isFallback: boolean;
+  /** 首次切入 `SessionChatPage` 时是否播放一次从展开态丝绒收起为单行摘要的过渡动画。 */
+  readonly animateCollapse?: boolean;
 }
 
 /**
@@ -158,6 +160,8 @@ export interface SessionStoreState {
   loadingSnapshot: boolean;
   /** 是否正在向上分页懒加载更早期的历史消息。 */
   loadingOlderMessages: boolean;
+  /** 向上分页加载更早历史失败时的错误摘要；加载中、成功或切换会话后清零（BUG 0148）。 */
+  olderMessagesError: string | null;
   /** 当前激活会话是否正在发送会话控制或对话输入指令（按 `activeSessionId` 从 `inFlightCommandsBySession` 派生）。 */
   sendingCommand: boolean;
   /** 按会话 ID 隔离的在途指令计数表（BUG 0110：消除跨会话互锁与同会话并发提前解锁）。 */
@@ -180,6 +184,8 @@ export interface SessionStoreState {
   bootstrapRecordBySessionId: Record<string, SessionBootstrapRecord>;
   /** 欢迎舞台冷启动期临时同步至顶栏与桌宠的上下文摘要；空闲时为 `null`。 */
   activeBootstrapHeader: ActiveBootstrapHeader | null;
+  /** 刚完成冷启动切入会话、正等待初始化折叠与右侧看板完全展开的会话 ID（期间保持输入舱灰色锁定并延后发首条消息）。 */
+  pendingInitialRevealSessionId: string | null;
   /** 欢迎页尚未正式发出的草稿缓存（用于切往历史会话后再返回时无损恢复）。 */
   welcomeDraftMarkup: string;
   /** 由对话分叉带出的新会话初始草稿（按目标会话 ID 暂存，进入编辑器后一次性消费）。 */
@@ -272,6 +278,14 @@ export interface SessionStoreState {
    * 写入已就绪会话的冷启动引导记录，供路由接管后零闪烁渲染折叠摘要。
    */
   setSessionBootstrapRecord: (sessionId: string, record: SessionBootstrapRecord) => void;
+  /**
+   * 标记指定会话的初始化折叠入场动画已启动，防止切换会话后重播折叠动画。
+   */
+  markBootstrapCollapsePlayed: (sessionId: string) => void;
+  /**
+   * 设置或清除刚完成冷启动、正等待折叠与看板完全展开再发射首条消息的会话 ID。
+   */
+  setPendingInitialRevealSessionId: (sessionId: string | null) => void;
   /**
    * 更新或清空当前冷启动顶栏/桌宠联动状态。
    */

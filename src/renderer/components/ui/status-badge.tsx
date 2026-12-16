@@ -136,7 +136,7 @@ const StatusMicroBadge = React.forwardRef<HTMLSpanElement, StatusMicroBadgeProps
           {icon}
         </span>
       ) : null}
-      <span>{children}</span>
+      <span className="inline-flex min-w-0 items-center">{children}</span>
     </span>
   ),
 );

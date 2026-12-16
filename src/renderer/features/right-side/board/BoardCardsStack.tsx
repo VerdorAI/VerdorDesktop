@@ -7,7 +7,6 @@ import type { SessionViewState } from '@/entities/timeline';
 import { selectLiveOverviewSnapshot } from '@/entities/live-overview';
 import { useTerminalTasks } from '@/features/terminal/useTerminalTasks';
 import {
-  CHOREO_DELAY_BOARD_AUTO_REVEAL_SEC,
   CHOREO_STAGGER_BOARD_CARD_SEC,
   SPRING_VELVET_CARD,
   computeStaggerDelaySec,
@@ -274,10 +273,7 @@ export function BoardCardsStack({
       return node;
     }
     const cardTransition = resolveVelvetTransition(resolvedMotionMode, SPRING_VELVET_CARD, {
-      delaySec:
-        CHOREO_DELAY_BOARD_AUTO_REVEAL_SEC +
-        0.08 +
-        computeStaggerDelaySec(index, CHOREO_STAGGER_BOARD_CARD_SEC),
+      delaySec: 0.06 + computeStaggerDelaySec(index, CHOREO_STAGGER_BOARD_CARD_SEC),
       isWindowVisible,
     });
     return (

@@ -2,7 +2,6 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { m } from 'motion/react';
 import { ResizeHandle } from '@/components/ui/resize-handle';
 import {
-  CHOREO_DELAY_BOARD_AUTO_REVEAL_SEC,
   SPRING_VELVET_PANEL,
   resolveEffectiveMotionMode,
   resolveVelvetTransition,
@@ -128,9 +127,9 @@ export function FloatingBoardOverlay({
 
   const effectiveMotionMode = resolveEffectiveMotionMode(resolvedMotionMode, isWindowVisible);
   const isDragging = draftWidthPx !== null || draftPct !== null;
+  // 340ms 首条消息落稳等待已由 WorkbenchShell 门控统一计时，挂载瞬间直接以 SPRING_VELVET_PANEL 丝绒滑入。
   const boardEnterTransition = resolveVelvetTransition(resolvedMotionMode, SPRING_VELVET_PANEL, {
     dragging: isDragging,
-    delaySec: playAutoReveal ? CHOREO_DELAY_BOARD_AUTO_REVEAL_SEC : 0,
     isWindowVisible,
   });
 

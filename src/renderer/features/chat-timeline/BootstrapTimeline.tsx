@@ -18,7 +18,6 @@ import {
   Check,
   CheckCircle2,
   ChevronDown,
-  ChevronRight,
   Folder,
   GitBranch,
   Loader2,
@@ -30,9 +29,12 @@ import {
 } from 'lucide-react';
 import { StatusMicroBadge } from '@/components/ui/status-badge';
 import { TimelineRailLayout } from '@/components/ui/timeline-rail';
+import { VelvetCollapse } from '@/components/ui/velvet-collapse';
 import { formatDurationMs } from '@/lib/format';
+import { resolveEffectiveMotionMode } from '@/lib/motion';
 import { cn } from '@/lib/utils';
 import type { BootstrapStepItem } from '@/stores/session/types';
+import { useUiStore } from '@/stores/ui.store';
 import { MAX_ANIMATED_STEPS_PER_BATCH, TIMELINE_STAGGER_STEP_MS } from './ActivityTimeline';
 import { useTimelineEnterMotion } from './TimelineStep';
 
@@ -56,6 +58,13 @@ export interface BootstrapTimelineProps {
   readonly collapsible?: boolean;
   /** 可折叠模式下默认是否收起（默认 `true`）。 */
   readonly defaultCollapsed?: boolean;
+  /**
+   * 为 `true` 且处于可折叠模式时，挂载瞬间先保持展开，并在下一帧通过 {@link VelvetCollapse}
+   * 丝绒收起为单行摘要，供冷启动就绪进入会话时与右侧看板展开同步编排。
+   */
+  readonly autoCollapseOnMount?: boolean;
+  /** 触发首次自动丝绒收起时的回调（用于消费一次性标记，防止切会话后重播）。 */
+  readonly onAutoCollapseStarted?: () => void;
   /** 冷启动总耗时（毫秒）；缺省时自动汇总各步耗时。 */
   readonly totalDurationMs?: number;
   /** 跨路由共享的已播放入场动效节点 ID 集合，防止路由接管时闪烁重播。 */
@@ -315,6 +324,8 @@ export const BootstrapTimeline: React.FC<BootstrapTimelineProps> = ({
   isFallback = false,
   collapsible = false,
   defaultCollapsed = true,
+  autoCollapseOnMount = false,
+  onAutoCollapseStarted,
   totalDurationMs,
   animatedStepIds,
   isHydrated = false,
@@ -322,10 +333,40 @@ export const BootstrapTimeline: React.FC<BootstrapTimelineProps> = ({
   onBackToEdit,
   className,
 }) => {
-  const [collapsed, setCollapsed] = React.useState(collapsible ? defaultCollapsed : false);
+  const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
+  const isWindowVisible = useUiStore((s) => s.isWindowVisible);
+  const effectiveMotionMode = resolveEffectiveMotionMode(resolvedMotionMode, isWindowVisible);
+  const shouldPlayAutoCollapse =
+    collapsible && autoCollapseOnMount && effectiveMotionMode !== 'off';
+  const [collapsed, setCollapsed] = React.useState(() => {
+    if (!collapsible) return false;
+    if (shouldPlayAutoCollapse) return false;
+    return defaultCollapsed;
+  });
+  const autoCollapseTriggeredRef = React.useRef(false);
   const localAnimatedRef = React.useRef<Set<string>>(new Set());
   const seenSet = animatedStepIds ?? localAnimatedRef.current;
   const delayMapRef = React.useRef<Map<string, number | null>>(new Map());
+
+  React.useEffect(() => {
+    if (!shouldPlayAutoCollapse || autoCollapseTriggeredRef.current) return undefined;
+    autoCollapseTriggeredRef.current = true;
+    onAutoCollapseStarted?.();
+    if (typeof window === 'undefined' || typeof window.requestAnimationFrame !== 'function') {
+      setCollapsed(true);
+      return undefined;
+    }
+    let raf2 = 0;
+    const raf1 = window.requestAnimationFrame(() => {
+      raf2 = window.requestAnimationFrame(() => {
+        setCollapsed(true);
+      });
+    });
+    return () => {
+      window.cancelAnimationFrame(raf1);
+      if (raf2) window.cancelAnimationFrame(raf2);
+    };
+  }, [onAutoCollapseStarted, shouldPlayAutoCollapse]);
 
   const stepDelays = React.useMemo(() => {
     const delays = new Map<string, number | null>();
@@ -402,15 +443,21 @@ export const BootstrapTimeline: React.FC<BootstrapTimelineProps> = ({
                 ? `${completedCount > 0 ? ' · ' : ''}${formatDurationMs(computedTotalMs)}）`
                 : '）'}
             </span>
-            {collapsed ? (
-              <ChevronRight className="size-3.5" strokeWidth={1.75} />
-            ) : (
-              <ChevronDown className="size-3.5" strokeWidth={1.75} />
-            )}
+            <ChevronDown
+              className={cn(
+                'size-3.5 transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]',
+                collapsed ? '-rotate-90' : 'rotate-0',
+              )}
+              strokeWidth={1.75}
+            />
           </button>
 
-          {!collapsed ? (
-            <div role="list" aria-label="会话初始化阶段" className="pl-1">
+          <VelvetCollapse
+            open={!collapsed}
+            dataSlot="bootstrap-steps-collapse"
+            innerClassName="pl-1 pt-0.5"
+          >
+            <div role="list" aria-label="会话初始化阶段">
               {steps.map((step, index) => (
                 <BootstrapStepRow
                   key={step.id}
@@ -421,7 +468,7 @@ export const BootstrapTimeline: React.FC<BootstrapTimelineProps> = ({
                 />
               ))}
             </div>
-          ) : null}
+          </VelvetCollapse>
         </div>
       ) : (
         <div className="space-y-2.5 select-none">

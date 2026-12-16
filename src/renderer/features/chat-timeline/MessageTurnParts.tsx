@@ -31,6 +31,7 @@ import type {
   TurnCheckpointSummary__Output,
 } from '@shared/types/index';
 import { VerdorMarkdown } from '@/components/markdown';
+import { useMagicSendGenieTarget } from '@/components/ui/magic-send-genie';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { TimelineRailItem } from '@/components/ui/timeline-rail';
 import { VelvetCollapse } from '@/components/ui/velvet-collapse';
@@ -47,6 +48,7 @@ import {
 } from '@/features/approval/index';
 import { resolveEffectiveMotionMode, SPRING_VELVET_CARD } from '@/lib/motion';
 import { cn } from '@/lib/utils';
+import { useSessionStore } from '@/stores/session.store';
 import { useUiStore, type ChatStageStyle } from '@/stores/ui.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 import { resolveContinuationChannelLabel } from './ContinuationMarkerRow';
@@ -385,6 +387,17 @@ export const AskQuestionReplyReceipt = React.memo(function AskQuestionReplyRecei
   );
 });
 
+/** 首条占位与真实回合共用气泡内容盒。 */
+export function userBubbleClassName(style: ChatStageStyle): string {
+  if (style === 'precision-workbench') {
+    return 'rounded-lg border border-border/75 bg-secondary/75 px-3.5 py-2.5 text-[14px] leading-[1.6] text-foreground break-words';
+  }
+  if (style === 'editorial-study') {
+    return 'w-full rounded-r-lg border-l-2 border-primary/55 bg-secondary/55 px-4 py-2.5 text-[14.5px] leading-[1.68] text-foreground break-words';
+  }
+  return 'max-w-[82%] rounded-lg border border-border/60 bg-secondary px-4 py-2.5 text-[14.5px] leading-[1.6] text-foreground break-words';
+}
+
 /** 用户消息气泡及悬停分叉/三模回退弹出菜单。 */
 export const UserMessageBlock = React.memo(function UserMessageBlock({
   turn,
@@ -419,10 +432,14 @@ export const UserMessageBlock = React.memo(function UserMessageBlock({
     [capabilities],
   );
 
+  const activeSessionId = useSessionStore((s) => s.activeSessionId);
+  const userBubbleRef = React.useRef<HTMLDivElement | null>(null);
   const deltaPrefix = parseContextDeltaPrefix(item.text);
   const askReply = !item.attachments?.length
     ? parseAskUserQuestionReplyMessage(deltaPrefix ? deltaPrefix.body : item.text)
     : null;
+  const forkCandidateText = deltaPrefix ? deltaPrefix.body : item.text;
+  useMagicSendGenieTarget(userBubbleRef, activeSessionId, forkCandidateText, !askReply);
   const isPrecision = chatStageStyle === 'precision-workbench';
   const isEditorial = chatStageStyle === 'editorial-study';
   const turnClock = formatTurnShortClock(turn.startedUnixMs);
@@ -431,8 +448,6 @@ export const UserMessageBlock = React.memo(function UserMessageBlock({
     const receiptNode = <AskQuestionReplyReceipt reply={askReply} contextDelta={deltaPrefix} />;
     return isPrecision ? renderPrecisionRow(item.id, 'DONE', turnClock, receiptNode) : receiptNode;
   }
-
-  const forkCandidateText = deltaPrefix ? deltaPrefix.body : item.text;
   const effectiveCanConv = checkpointSummary
     ? checkpointSummary.canRollbackConversation && canRollback
     : canRollback;
@@ -601,8 +616,9 @@ export const UserMessageBlock = React.memo(function UserMessageBlock({
       turnClock,
       <div className="group">
         <div
+          ref={userBubbleRef}
           data-slot="user-message"
-          className="rounded-lg border border-border/75 bg-secondary/75 px-3.5 py-2.5 text-[14px] leading-[1.6] text-foreground break-words"
+          className={userBubbleClassName(chatStageStyle)}
         >
           <UserMessageContent
             text={item.text}
@@ -618,8 +634,9 @@ export const UserMessageBlock = React.memo(function UserMessageBlock({
     return (
       <div className="group flex flex-col items-stretch">
         <div
+          ref={userBubbleRef}
           data-slot="user-message"
-          className="w-full rounded-r-lg border-l-2 border-primary/55 bg-secondary/55 px-4 py-2.5 text-[14.5px] leading-[1.68] text-foreground break-words"
+          className={userBubbleClassName(chatStageStyle)}
         >
           <UserMessageContent
             text={item.text}
@@ -634,8 +651,9 @@ export const UserMessageBlock = React.memo(function UserMessageBlock({
   return (
     <div className="group flex flex-col items-end">
       <div
+        ref={userBubbleRef}
         data-slot="user-message"
-        className="max-w-[82%] rounded-lg border border-border/60 bg-secondary px-4 py-2.5 text-[14.5px] leading-[1.6] text-foreground break-words"
+        className={userBubbleClassName(chatStageStyle)}
       >
         <UserMessageContent
           text={item.text}

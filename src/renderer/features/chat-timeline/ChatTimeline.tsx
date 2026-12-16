@@ -117,6 +117,7 @@ export const ChatTimeline = React.memo(function ChatTimeline({
   const timelineCache = useTimelineDisplayCache(activeSessionId, committedTurns);
   const loadingSnapshot = useSessionStore((s) => s.loadingSnapshot);
   const loadingOlderMessages = useSessionStore((s) => s.loadingOlderMessages);
+  const olderMessagesError = useSessionStore((s) => s.olderMessagesError);
   const hasMoreMessages = useSessionStore((s) => s.view.hasMoreMessages);
   const loadOlderMessages = useSessionStore((s) => s.loadOlderMessages);
   const streamGapNotice = useSessionStore((s) => s.streamGapNotice);
@@ -150,6 +151,10 @@ export const ChatTimeline = React.memo(function ChatTimeline({
   const pendingApprovals = useSessionStore((s) => s.view.pendingApprovals);
   const bootstrapRecord = useSessionStore((s) =>
     s.activeSessionId ? s.bootstrapRecordBySessionId[s.activeSessionId] ?? null : null,
+  );
+  const markBootstrapCollapsePlayed = useSessionStore((s) => s.markBootstrapCollapsePlayed);
+  const isPendingInitialReveal = useSessionStore((s) =>
+    Boolean(s.activeSessionId && s.pendingInitialRevealSessionId === s.activeSessionId),
   );
   const harnesses = useConnectionStore((s) => s.connection.harnesses);
   const chatStageStyle = useUiStore((s) => s.chatStageStyle);
@@ -558,6 +563,10 @@ export const ChatTimeline = React.memo(function ChatTimeline({
     void loadOlderMessages();
   }, [getActiveScrollElement, hasMoreMessages, loadOlderMessages, loadingOlderMessages, loadingSnapshot]);
 
+  React.useEffect(() => {
+    pendingScrollAnchorRef.current = null;
+  }, [activeSessionId]);
+
   React.useLayoutEffect(() => {
     const anchor = pendingScrollAnchorRef.current;
     if (!anchor || loadingOlderMessages) return;
@@ -625,11 +634,11 @@ export const ChatTimeline = React.memo(function ChatTimeline({
         atBottomRef.current = transition.atBottom;
         setAtBottom(transition.atBottom);
       }
-      if (!transition.atBottom && el.scrollTop <= TOP_LAZY_LOAD_THRESHOLD_PX) {
+      if (!transition.atBottom && !olderMessagesError && el.scrollTop <= TOP_LAZY_LOAD_THRESHOLD_PX) {
         triggerLoadOlderMessages();
       }
     },
-    [triggerLoadOlderMessages],
+    [olderMessagesError, triggerLoadOlderMessages],
   );
 
   const lastCommittedTurnId =
@@ -983,8 +992,15 @@ export const ChatTimeline = React.memo(function ChatTimeline({
       </header>
     ) : null;
 
+  const handleBootstrapAutoCollapseStarted = React.useCallback(() => {
+    if (bootstrapRecord?.sessionId) {
+      markBootstrapCollapsePlayed(bootstrapRecord.sessionId);
+    }
+  }, [bootstrapRecord?.sessionId, markBootstrapCollapsePlayed]);
+
   const bootstrapSummaryNode = bootstrapRecord ? (
     <BootstrapTimeline
+      key={bootstrapRecord.sessionId}
       steps={bootstrapRecord.steps}
       providerName={bootstrapProviderName}
       isFallback={bootstrapRecord.isFallback}
@@ -993,6 +1009,8 @@ export const ChatTimeline = React.memo(function ChatTimeline({
       isHydrated
       collapsible
       defaultCollapsed
+      autoCollapseOnMount={Boolean(bootstrapRecord.animateCollapse)}
+      onAutoCollapseStarted={handleBootstrapAutoCollapseStarted}
       className="pb-1"
     />
   ) : null;
@@ -1004,12 +1022,25 @@ export const ChatTimeline = React.memo(function ChatTimeline({
         disabled={loadingOlderMessages}
         onClick={triggerLoadOlderMessages}
         data-slot="load-older-messages-btn"
-        className="inline-flex h-7 items-center gap-1.5 rounded-full border border-border bg-card px-3 text-[12px] font-medium text-muted-foreground tx-fast hover:bg-accent hover:text-foreground disabled:cursor-default disabled:opacity-70 cursor-pointer"
+        data-state={
+          loadingOlderMessages ? 'loading' : olderMessagesError ? 'error' : 'idle'
+        }
+        className={cn(
+          'inline-flex h-7 items-center gap-1.5 rounded-full border px-3 text-[12px] font-medium tx-fast disabled:cursor-default disabled:opacity-70 cursor-pointer',
+          olderMessagesError
+            ? 'border-destructive/40 bg-destructive/5 text-destructive hover:bg-destructive/10'
+            : 'border-border bg-card text-muted-foreground hover:bg-accent hover:text-foreground',
+        )}
       >
         {loadingOlderMessages ? (
           <>
             <Loader2 className="size-3 spin-slow" strokeWidth={1.75} />
             <span>正在加载更早历史…</span>
+          </>
+        ) : olderMessagesError ? (
+          <>
+            <RefreshCw className="size-3" strokeWidth={1.75} />
+            <span>更早历史加载失败，点击重试</span>
           </>
         ) : (
           <span>加载更早历史</span>
@@ -1062,12 +1093,16 @@ export const ChatTimeline = React.memo(function ChatTimeline({
     >
       {loadingSnapshot && firstMessage ? (
         <div
+          style={scrollRightPaddingStyle}
           className={cn(
-            'min-h-0 flex-1 px-6 pt-4',
+            'verdor-floating-scrollbar min-h-0 flex-1 pl-6 pr-4 pb-8',
+            hasFloatingPlan ? 'pt-14' : 'pt-4',
             scrollLocked ? 'overflow-y-hidden overscroll-none' : 'overflow-y-auto',
           )}
         >
-          <FirstMessage {...firstMessage} />
+          <div style={stageMaxWidthStyle} className="mx-auto flex w-full flex-col pt-1 pb-2">
+            <FirstMessage {...firstMessage} />
+          </div>
         </div>
       ) : loadingSnapshot ? (
         <div
@@ -1112,7 +1147,9 @@ export const ChatTimeline = React.memo(function ChatTimeline({
             <div className="flex flex-col pt-1 pb-2">
               {firstMessage ? <FirstMessage {...firstMessage} /> : null}
               {tailElement}
-              {!firstMessage && committedTurns.length === 0 ? <EmptySessionPlaceholder /> : null}
+              {!firstMessage && !isPendingInitialReveal && committedTurns.length === 0 ? (
+                <EmptySessionPlaceholder />
+              ) : null}
             </div>
           }
         />

@@ -83,6 +83,30 @@ html[data-theme="dark"],
     transparent 78%
   );
 
+  /* 启卷冷启动光晕、强减速涟漪、落印轻漪与丝绸流光进度轨（墨竹夜露 · 青金石冷蓝，对齐 0061 原型） */
+  --verdor-splash-emblem-aura: radial-gradient(
+    circle,
+    rgba(91, 132, 196, 0.26) 0%,
+    rgba(53, 83, 138, 0.09) 48%,
+    transparent 74%
+  );
+  --verdor-splash-ring-1: rgba(91, 132, 196, 0.28);
+  --verdor-splash-ring-2: rgba(91, 132, 196, 0.12);
+  --verdor-splash-settle-ring: rgba(91, 132, 196, 0.34);
+  --verdor-splash-progress-sheen: linear-gradient(
+    90deg,
+    #3c8164 0%,
+    #4a9976 64%,
+    #77b79b 100%
+  );
+  --verdor-splash-progress-sheen-glint: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.42) 50%,
+    transparent 100%
+  );
+  --verdor-splash-progress-complete-glow: 0 0 14px rgba(91, 132, 196, 0.45);
+
   /* 对话时间线语义左轨令牌（墨竹夜露 · 对齐 design/0052 §2.1B 与 .stitch/designs/0052/） */
   --rail-bamboo: #4a9976;
   --rail-bamboo-line: rgba(74, 153, 118, 0.48);

@@ -258,13 +258,20 @@ html:not([data-prose-font-custom="true"]) .verdor-markdown[data-md-preset="edito
   contain-intrinsic-size: auto 120px;
 }
 
+/* 穿透 Streamdown 包装 div / 延迟块壳体，确保真正首尾块清零外边距（防止 margin-collapse 撑断语义左轨，BUG 0145） */
 .verdor-markdown > :first-child,
-.verdor-markdown [data-verdor-md-body] > :first-child {
+.verdor-markdown [data-verdor-md-body] > :first-child,
+.verdor-markdown [data-verdor-md-body] > div > :first-child,
+.verdor-markdown [data-verdor-md-body] > div > .verdor-md-block-deferred:first-child > :first-child,
+.verdor-markdown [data-verdor-md-body] > div > div[style*="contents"]:first-child > :first-child {
   margin-top: 0;
 }
 
 .verdor-markdown > :last-child,
-.verdor-markdown [data-verdor-md-body] > :last-child {
+.verdor-markdown [data-verdor-md-body] > :last-child,
+.verdor-markdown [data-verdor-md-body] > div > :last-child,
+.verdor-markdown [data-verdor-md-body] > div > .verdor-md-block-deferred:last-child > :last-child,
+.verdor-markdown [data-verdor-md-body] > div > div[style*="contents"]:last-child > :last-child {
   margin-bottom: 0;
 }
 

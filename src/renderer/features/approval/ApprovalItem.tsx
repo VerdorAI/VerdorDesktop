@@ -29,7 +29,11 @@ import { resolveSessionMounts, useProjectStore } from '@/stores/project.store';
 import { useSessionStore } from '@/stores/session.store';
 import { useUiStore } from '@/stores/ui.store';
 import { ApprovalResolvedBanner } from './ApprovalResolvedBanner';
-import { extractApprovalPreview, parseProjectMountApproval } from './approvalPreview';
+import {
+  extractApprovalPreview,
+  isComputerUseApproval,
+  parseProjectMountApproval,
+} from './approvalPreview';
 import {
   parseAskUserQuestionApproval,
   type AskUserQuestionSubmission,
@@ -238,11 +242,14 @@ export function ApprovalItem({
   );
   const isLongCommand = commandLines.length > 3 || commandPreviewText.length > 160;
 
-  const fallbackActionTitle = /bash|exec|shell|command|terminal/i.test(approval.toolName || '')
-    ? '申请执行终端命令'
-    : /write|edit|patch|create|delete|rm/i.test(approval.toolName || '')
-      ? '申请修改文件'
-      : '申请执行操作';
+  const computerUseApproval = isComputerUseApproval(approval.toolName);
+  const fallbackActionTitle = computerUseApproval
+    ? '申请操作选定应用窗口'
+    : /bash|exec|shell|command|terminal/i.test(approval.toolName || '')
+      ? '申请执行终端命令'
+      : /write|edit|patch|create|delete|rm/i.test(approval.toolName || '')
+        ? '申请修改文件'
+        : '申请执行操作';
   const headerTitle = expandsParentScope
     ? mountApproval
       ? '协作任务申请开启新项目'
@@ -662,7 +669,7 @@ export function ApprovalItem({
             {isPrimaryShortcutTarget ? <ShortcutBadge keys="Esc" className="ml-0.5" /> : null}
           </AsyncActionButton>
 
-          {!mountApproval && !isStructuredConfirm ? (
+          {!mountApproval && !isStructuredConfirm && !computerUseApproval ? (
             <AsyncActionButton
               size="sm"
               variant="ghost"

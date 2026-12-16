@@ -10,6 +10,7 @@ import {
   extractRepoNameFromPath,
   readNumberField,
   readStringField,
+  safeParseJson,
   type JsonRecord,
 } from './diff-parser';
 import type {
@@ -25,6 +26,7 @@ import type {
   GitPushTargetEntry,
   GitSwitchRepoMetadata,
   RepoContext,
+  ToolCallTimelineItem,
 } from './types';
 
 // ==============================
@@ -35,6 +37,341 @@ const GIT_COMMIT_CMD_RE = /\bgit\s+(?:-C\s+(?:"[^"]+"|'[^']+'|\S+)\s+)?commit\b/
 const GIT_PUSH_CMD_RE = /\bgit\s+(?:-C\s+(?:"[^"]+"|'[^']+'|\S+)\s+)?push\b/;
 const GIT_SWITCH_CMD_RE =
   /\bgit\s+(?:-C\s+(?:"[^"]+"|'[^']+'|\S+)\s+)?(?:switch|checkout|worktree\s+add)\b/;
+
+const GIT_EXECUTABLE_RE = /(?:^|[\\/])git(?:\.exe)?$/i;
+const SHELL_EXECUTABLE_RE = /(?:^|[\\/])(?:sh|bash|zsh|dash|ksh)(?:\.exe)?$/i;
+const SHELL_ENV_ASSIGN_RE = /^[A-Za-z_][A-Za-z0-9_]*=/;
+const SHELL_REDIRECT_PREFIX_RE = /^(?:\d+)?(?:>>?|<<?|<&|>&|&>)/;
+const SHELL_CONTROL_WORDS = new Set(['if', 'then', 'elif', 'else', 'do', 'while', 'until', '!']);
+
+/**
+ * 判断工具名称是否属于专用 Git 工具（如 `git_status`、`git.diff`、`mcp__git__log`），
+ * 严格排除 `github_*` 等仅含前缀子串的非 Git 工具。
+ */
+export function isGitToolName(toolName: string): boolean {
+  const normalized = (toolName || '').trim().toLowerCase();
+  if (!normalized) return false;
+  if (normalized.startsWith('mcp__git__')) return true;
+  if (normalized.endsWith('_git_commit') || normalized.endsWith('_git_push')) return true;
+
+  const afterMcp = normalized.includes('__')
+    ? normalized.slice(normalized.lastIndexOf('__') + 2)
+    : normalized;
+  if (/^git(?:$|[_.:-][a-z0-9])/.test(afterMcp)) return true;
+
+  const slashIdx = afterMcp.lastIndexOf('/');
+  if (slashIdx >= 0) {
+    const tail = afterMcp.slice(slashIdx + 1);
+    if (/^git(?:$|[_.:-][a-z0-9])/.test(tail)) return true;
+  }
+  return false;
+}
+
+/**
+ * 将 Shell 命令行按真实语法边界切分为简单命令片段（跳过引号内容与 `#` 注释）。
+ */
+function splitShellSimpleCommands(command: string): string[] {
+  const segments: string[] = [];
+  let buf = '';
+  let quote: '"' | "'" | null = null;
+  for (let i = 0; i < command.length; i += 1) {
+    const ch = command[i]!;
+    if (quote === "'") {
+      buf += ch;
+      if (ch === "'") quote = null;
+      continue;
+    }
+    if (quote === '"') {
+      buf += ch;
+      if (ch === '\\' && i + 1 < command.length) {
+        i += 1;
+        buf += command[i]!;
+        continue;
+      }
+      if (ch === '"') quote = null;
+      continue;
+    }
+    if (ch === '\\' && i + 1 < command.length) {
+      buf += ch + command[i + 1]!;
+      i += 1;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      buf += ch;
+      continue;
+    }
+    if (ch === '#' && (buf.length === 0 || /\s$/.test(buf))) {
+      while (i < command.length && command[i] !== '\n') {
+        i += 1;
+      }
+      if (buf.trim()) segments.push(buf);
+      buf = '';
+      continue;
+    }
+    if (
+      ch === '\n' ||
+      ch === ';' ||
+      ch === '|' ||
+      ch === '&' ||
+      ch === '(' ||
+      ch === ')' ||
+      ch === '{' ||
+      ch === '}'
+    ) {
+      if (buf.trim()) segments.push(buf);
+      buf = '';
+      if ((ch === '&' && command[i + 1] === '&') || (ch === '|' && command[i + 1] === '|')) {
+        i += 1;
+      }
+      continue;
+    }
+    buf += ch;
+  }
+  if (buf.trim()) segments.push(buf);
+  return segments;
+}
+
+/**
+ * 将单条简单命令切分为词元并剥离外层成对引号。
+ */
+function tokenizeSimpleShellSegment(segment: string): string[] {
+  const tokens: string[] = [];
+  let current = '';
+  let hasToken = false;
+  let quote: '"' | "'" | null = null;
+
+  for (let i = 0; i < segment.length; i += 1) {
+    const ch = segment[i]!;
+    if (quote === "'") {
+      if (ch === "'") {
+        quote = null;
+      } else {
+        current += ch;
+      }
+      hasToken = true;
+      continue;
+    }
+    if (quote === '"') {
+      if (ch === '\\' && i + 1 < segment.length) {
+        i += 1;
+        current += segment[i]!;
+      } else if (ch === '"') {
+        quote = null;
+      } else {
+        current += ch;
+      }
+      hasToken = true;
+      continue;
+    }
+    if (ch === '\\' && i + 1 < segment.length) {
+      i += 1;
+      current += segment[i]!;
+      hasToken = true;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      hasToken = true;
+      continue;
+    }
+    if (/\s/.test(ch)) {
+      if (hasToken) {
+        tokens.push(current);
+        current = '';
+        hasToken = false;
+      }
+      continue;
+    }
+    current += ch;
+    hasToken = true;
+  }
+  if (hasToken) tokens.push(current);
+  return tokens;
+}
+
+/**
+ * 判断一条 Shell 命令是否在真实命令执行位置调用了 `git` 可执行程序（`BUG 0146`）。
+ *
+ * @remarks
+ * - 支持 `git status`、`git diff`、`git log`、`git -C <dir> ...`、`cd repo && git ...`、
+ *   环境变量前缀（`GIT_PAGER=cat git ...`）、`env` / `command` / `sudo` / `timeout` / `time` 包装，
+ *   以及 `sh -c "git ..."` / `zsh -lc "git ..."` 壳层调用；
+ * - 严格排除仅在参数、引号文本、路径或注释中提及 `git` 的非 Git 命令（如 `echo "git status"`、
+ *   `grep git`、`cat .gitignore`、`gh pr list`、`command -v git`、`pnpm test git.test.ts`）。
+ */
+export function isGitShellCommand(command: string, depth = 0): boolean {
+  if (!command || depth > 2) return false;
+  const segments = splitShellSimpleCommands(command);
+
+  for (const segment of segments) {
+    const tokens = tokenizeSimpleShellSegment(segment);
+    let idx = 0;
+
+    while (idx < tokens.length) {
+      const tok = tokens[idx]!;
+      if (!tok) {
+        idx += 1;
+        continue;
+      }
+      if (SHELL_CONTROL_WORDS.has(tok) || SHELL_ENV_ASSIGN_RE.test(tok)) {
+        idx += 1;
+        continue;
+      }
+      if (SHELL_REDIRECT_PREFIX_RE.test(tok)) {
+        const stripped = tok.replace(SHELL_REDIRECT_PREFIX_RE, '');
+        idx += stripped.length > 0 ? 1 : 2;
+        continue;
+      }
+
+      if (tok === 'nohup') {
+        idx += 1;
+        continue;
+      }
+      if (tok === 'time') {
+        idx += 1;
+        if (tokens[idx] === '-p') idx += 1;
+        continue;
+      }
+      if (tok === 'exec') {
+        idx += 1;
+        while (idx < tokens.length && tokens[idx]!.startsWith('-')) {
+          const flag = tokens[idx]!;
+          idx += flag === '-a' ? 2 : 1;
+        }
+        continue;
+      }
+      if (tok === 'command') {
+        idx += 1;
+        let isLookupOnly = false;
+        while (idx < tokens.length && tokens[idx]!.startsWith('-')) {
+          const flag = tokens[idx]!;
+          if (flag === '--') {
+            idx += 1;
+            break;
+          }
+          if (flag.includes('v') || flag.includes('V')) {
+            isLookupOnly = true;
+            break;
+          }
+          idx += 1;
+        }
+        if (isLookupOnly) {
+          idx = tokens.length;
+          break;
+        }
+        continue;
+      }
+      if (tok === 'env') {
+        idx += 1;
+        while (idx < tokens.length) {
+          const arg = tokens[idx]!;
+          if (arg === '--') {
+            idx += 1;
+            break;
+          }
+          if (arg === '-u' || arg === '-C' || arg === '--unset' || arg === '--chdir') {
+            idx += 2;
+            continue;
+          }
+          if (arg.startsWith('-') || SHELL_ENV_ASSIGN_RE.test(arg)) {
+            idx += 1;
+            continue;
+          }
+          break;
+        }
+        continue;
+      }
+      if (tok === 'sudo') {
+        idx += 1;
+        while (idx < tokens.length && tokens[idx]!.startsWith('-')) {
+          const flag = tokens[idx]!;
+          if (flag === '--') {
+            idx += 1;
+            break;
+          }
+          idx += flag === '-u' || flag === '-g' || flag === '-C' || flag === '-h' || flag === '-p' ? 2 : 1;
+        }
+        continue;
+      }
+      if (tok === 'nice') {
+        idx += 1;
+        if (tokens[idx] === '-n') {
+          idx += 2;
+        } else if (tokens[idx] && /^-\d+$/.test(tokens[idx]!)) {
+          idx += 1;
+        }
+        continue;
+      }
+      if (tok === 'timeout') {
+        idx += 1;
+        while (idx < tokens.length && tokens[idx]!.startsWith('-')) {
+          const flag = tokens[idx]!;
+          if (flag === '--') {
+            idx += 1;
+            break;
+          }
+          idx += flag === '-k' || flag === '-s' ? 2 : 1;
+        }
+        // 跳过时长参数（如 `30`、`30s`）
+        if (idx < tokens.length) idx += 1;
+        continue;
+      }
+
+      if (GIT_EXECUTABLE_RE.test(tok)) {
+        return true;
+      }
+
+      if (SHELL_EXECUTABLE_RE.test(tok)) {
+        for (let j = idx + 1; j < tokens.length; j += 1) {
+          const flag = tokens[j]!;
+          if (flag === '--') break;
+          if (/^-[a-zA-Z]*c$/.test(flag) && j + 1 < tokens.length) {
+            if (isGitShellCommand(tokens[j + 1]!, depth + 1)) {
+              return true;
+            }
+            break;
+          }
+          if (!flag.startsWith('-')) break;
+        }
+      }
+      break;
+    }
+  }
+
+  return false;
+}
+
+/**
+ * 判断时间线工具调用条目是否属于 Git 操作（含 commit/push/switch 里程碑与常规 `git status`/`git diff` 等）。
+ */
+export function isGitToolCall(node: ToolCallTimelineItem): boolean {
+  if (
+    node.gitEvent ||
+    node.activity.verb === 'git_commit' ||
+    node.activity.verb === 'git_push' ||
+    node.activity.verb === 'git_switch_repo'
+  ) {
+    return true;
+  }
+  if (isGitToolName(node.toolName)) {
+    return true;
+  }
+  if (node.activity.verb !== 'exec') {
+    return false;
+  }
+  const targetCmd = (node.activity.target || '').trim();
+  if (
+    targetCmd &&
+    targetCmd.toLowerCase() !== (node.toolName || '').trim().toLowerCase() &&
+    isGitShellCommand(targetCmd)
+  ) {
+    return true;
+  }
+  const parsed = safeParseJson(node.inputJson);
+  const inputCmd = readStringField(parsed, ['command', 'cmd', 'CommandLine', 'script']);
+  return Boolean(inputCmd && isGitShellCommand(inputCmd));
+}
 
 /**
  * 检测一次工具调用是否属于 `git_commit`、`git_push` 或 `git_switch_repo` 专项事件。

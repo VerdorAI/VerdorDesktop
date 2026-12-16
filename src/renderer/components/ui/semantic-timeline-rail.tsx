@@ -25,7 +25,7 @@ import { VelvetCollapse } from './velvet-collapse';
 export type SemanticRailDotKind =
   | 'bamboo-solid'
   | 'cinnabar-solid'
-  | 'lapis-ring'
+  | 'lapis-solid'
   | 'neutral-ring'
   | 'neutral-solid'
   | 'running-spin'
@@ -387,14 +387,11 @@ export const SemanticRailItem: React.FC<SemanticRailItemProps> = React.memo(
                 <span className="st-dot" data-kind={rail.dotKind} aria-hidden="true" />
                 {hasOutgoingLine ? <span className="st-line" aria-hidden="true" /> : null}
                 {isGroupOpen ? (
-                  <>
-                    <span
-                      className="st-group-neck"
-                      data-dashed={neckDashed ? 'true' : 'false'}
-                      aria-hidden="true"
-                    />
-                    {hasOutgoingLine ? <span className="st-tail-bridge" aria-hidden="true" /> : null}
-                  </>
+                  <span
+                    className="st-group-neck"
+                    data-dashed={neckDashed ? 'true' : 'false'}
+                    aria-hidden="true"
+                  />
                 ) : null}
               </>
             ) : null}

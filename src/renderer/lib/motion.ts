@@ -157,11 +157,25 @@ export const SPRING_LABEL_DRAG_RETURN: Transition = SPRING_VELVET_PANEL;
 /** 物理标签落入对话区时的吸入收敛弹簧（复用 {@link SPRING_VELVET_DISMISS}）。 */
 export const SPRING_LABEL_DRAG_ABSORB: Transition = SPRING_VELVET_DISMISS;
 
-/** 端到端三幕编排标准延迟与错拍上限常量（单位：秒，严格对齐 `spec/0020` 条款 6）。 */
-export const CHOREO_DELAY_WELCOME_HERO_SEC = 0.09;
-export const CHOREO_DELAY_SIDEBAR_SEC = 0.13;
-export const CHOREO_DELAY_COMPOSER_SEC = 0.2;
-export const CHOREO_DELAY_BOARD_AUTO_REVEAL_SEC = 0.14;
+/** 端到端三幕编排标准延迟与错拍上限常量（单位：秒，严格对齐 `spec/0020` 条款 6 与 `0061` 原型）。 */
+export const CHOREO_SPLASH_SETTLE_HOLD_MS = 160;
+export const CHOREO_SPLASH_SETTLE_HOLD_REDUCED_MS = 80;
+export const CHOREO_DELAY_WELCOME_HERO_SEC = 0.14;
+export const CHOREO_DELAY_COMPOSER_SEC = 0.19;
+export const CHOREO_DELAY_SIDEBAR_SEC = 0.56;
+export const CHOREO_DELAY_SIDEBAR_REDUCED_MS = 90;
+/**
+ * Act III 看板随初始化折叠同步滑入后的完全展开等待窗口（单位：`ms`，`full` 档）。
+ * 覆盖 `VelvetCollapse`（`300ms`）与 `SPRING_VELVET_PANEL`（`~400ms`）落稳，
+ * 随后才解锁输入舱并发射首条 macOS Genie 消息（对齐 `0061` 定稿原型 v7）。
+ */
+export const CHOREO_BOARD_FULL_EXPAND_WAIT_MS = 460;
+/** `'reduced'` 减弱动效档下等待折叠与看板就位后再解锁发消息的窗口（单位：`ms`）。 */
+export const CHOREO_BOARD_FULL_EXPAND_WAIT_REDUCED_MS = 120;
+/** 向后兼容保留：看板与初始化折叠同步展开后不再额外叠延迟（`0s`）。 */
+export const CHOREO_DELAY_BOARD_AUTO_REVEAL_SEC = 0;
+export const CHOREO_DELAY_BOARD_AUTO_REVEAL_REDUCED_MS = 0;
+export const CHOREO_STAGGER_WELCOME_PILL_SEC = 0.024;
 export const CHOREO_STAGGER_ITEM_SEC = 0.036;
 export const CHOREO_STAGGER_BOARD_CARD_SEC = 0.045;
 export const CHOREO_STAGGER_MAX_SPAN_SEC = 0.22;

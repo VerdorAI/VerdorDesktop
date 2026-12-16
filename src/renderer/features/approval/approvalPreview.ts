@@ -197,3 +197,11 @@ export function extractApprovalPreview(approval: PendingApproval__Output): Appro
     prettyInput: raw.length > 96 ? sanitizeProjectionPath(raw.slice(0, 600)) : null,
   };
 }
+
+/**
+ * 判断指定工具名是否属于本地电脑控制（`verdor_computer_*`）动作，
+ * 用于彻底屏蔽「本会话始终允许」持久化授权选项。
+ */
+export function isComputerUseApproval(toolName?: string | null): boolean {
+  return typeof toolName === 'string' && toolName.trim().toLowerCase().startsWith('verdor_computer_');
+}

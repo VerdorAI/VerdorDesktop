@@ -1142,6 +1142,164 @@ html[data-window-visible="false"] .verdor-ambient-composer-aura-running {
   animation: none;
 }
 
+/* 启卷冷启动（Act I）与欢迎舞台落印轻漪（Act II）：纯 GPU 合成层光效与强减速涟漪，零 JS 定时循环 */
+.verdor-splash-emblem-aura {
+  background-image: var(--verdor-splash-emblem-aura);
+}
+
+.verdor-splash-emblem-aura-active {
+  animation: verdor-splash-aura-breathe 2.8s ease-in-out 240ms infinite;
+}
+
+@keyframes verdor-splash-aura-breathe {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) scale(0.94);
+    opacity: 0.72;
+  }
+  50% {
+    transform: translate3d(0, 0, 0) scale(1.09);
+    opacity: 1;
+  }
+}
+
+.verdor-splash-ring-inner {
+  border-color: var(--verdor-splash-ring-1);
+}
+
+.verdor-splash-ring-outer {
+  border-color: var(--verdor-splash-ring-2);
+}
+
+.verdor-splash-ring-inner-active {
+  animation: verdor-splash-ring-pulse 2.4s cubic-bezier(0.16, 1, 0.3, 1) 120ms infinite;
+}
+
+.verdor-splash-ring-outer-active {
+  animation: verdor-splash-ring-pulse-outer 2.4s cubic-bezier(0.16, 1, 0.3, 1) 520ms infinite;
+}
+
+@keyframes verdor-splash-ring-pulse {
+  0% {
+    transform: translate3d(0, 0, 0) scale(0.94);
+    opacity: 0;
+  }
+  18% {
+    opacity: 0.85;
+  }
+  100% {
+    transform: translate3d(0, 0, 0) scale(1.24);
+    opacity: 0;
+  }
+}
+
+@keyframes verdor-splash-ring-pulse-outer {
+  0% {
+    transform: translate3d(0, 0, 0) scale(0.95);
+    opacity: 0;
+  }
+  18% {
+    opacity: 0.58;
+  }
+  100% {
+    transform: translate3d(0, 0, 0) scale(1.28);
+    opacity: 0;
+  }
+}
+
+.verdor-splash-silk-track-complete {
+  box-shadow: var(--verdor-splash-progress-complete-glow);
+}
+
+.verdor-splash-silk-fill {
+  background-image: var(--verdor-splash-progress-sheen);
+}
+
+.verdor-splash-silk-fill-sheen::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background-image: var(--verdor-splash-progress-sheen-glint);
+  transform: translate3d(-100%, 0, 0);
+  animation: verdor-splash-silk-sheen 1.45s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+}
+
+@keyframes verdor-splash-silk-sheen {
+  0% {
+    transform: translate3d(-100%, 0, 0);
+  }
+  100% {
+    transform: translate3d(130%, 0, 0);
+  }
+}
+
+.verdor-splash-status-swap {
+  animation: verdor-splash-status-swap 220ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes verdor-splash-status-swap {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 4px, 0);
+    filter: blur(2.4px);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+    filter: none;
+  }
+}
+
+.verdor-emblem-settle-ripple {
+  border-color: var(--verdor-splash-settle-ring);
+  opacity: 0;
+  transform: translate3d(0, 0, 0) scale(0.86);
+  animation: verdor-emblem-settle-ripple 440ms cubic-bezier(0.16, 1, 0.3, 1) 190ms forwards;
+}
+
+@keyframes verdor-emblem-settle-ripple {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 0, 0) scale(0.86);
+  }
+  22% {
+    opacity: 0.65;
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(0, 0, 0) scale(1.48);
+  }
+}
+
+html[data-motion="reduced"] .verdor-splash-emblem-aura-active,
+html[data-motion="reduced"] .verdor-splash-ring-inner-active,
+html[data-motion="reduced"] .verdor-splash-ring-outer-active,
+html[data-motion="reduced"] .verdor-splash-silk-fill-sheen::after,
+html[data-motion="reduced"] .verdor-splash-status-swap,
+html[data-motion="reduced"] .verdor-emblem-settle-ripple,
+html[data-motion="off"] .verdor-splash-emblem-aura-active,
+html[data-motion="off"] .verdor-splash-ring-inner-active,
+html[data-motion="off"] .verdor-splash-ring-outer-active,
+html[data-motion="off"] .verdor-splash-silk-fill-sheen::after,
+html[data-motion="off"] .verdor-splash-status-swap,
+html[data-motion="off"] .verdor-emblem-settle-ripple,
+html[data-window-visible="false"] .verdor-splash-emblem-aura-active,
+html[data-window-visible="false"] .verdor-splash-ring-inner-active,
+html[data-window-visible="false"] .verdor-splash-ring-outer-active,
+html[data-window-visible="false"] .verdor-splash-silk-fill-sheen::after,
+html[data-window-visible="false"] .verdor-splash-status-swap,
+html[data-window-visible="false"] .verdor-emblem-settle-ripple {
+  animation: none;
+  filter: none;
+}
+
+html[data-motion="reduced"] .verdor-splash-silk-fill-sheen::after,
+html[data-motion="off"] .verdor-splash-silk-fill-sheen::after,
+html[data-motion="reduced"] .verdor-emblem-settle-ripple,
+html[data-motion="off"] .verdor-emblem-settle-ripple {
+  display: none;
+}
+
 /* 设置中心统一精工滑动条（对齐 design/0045 视觉工艺，纯语义 Token） */
 input[type="range"].verdor-slider {
   -webkit-appearance: none;
@@ -1443,6 +1601,7 @@ html[data-motion='off'] .verdor-conveyor-slot .verdor-conveyor-body {
 /* 幽篁语义时间线左轨（固定整数主轴 x = 12px · 8px 五态圆点 · 2px 零负溢出两段接力竖线） */
 .st-item {
   position: relative;
+  display: flow-root;
   --rail-x: 12px;
   --indent: 0px;
   --prev-tone: var(--rail-neutral-line);
@@ -1663,9 +1822,8 @@ html[data-motion='off'] .st-dot {
   color: var(--rail-cinnabar);
 }
 
-.st-dot[data-kind='lapis-ring'] {
-  background: var(--rail-halo);
-  border: 2px solid var(--rail-lapis);
+.st-dot[data-kind='lapis-solid'] {
+  background: var(--rail-lapis);
   color: var(--rail-lapis);
 }
 
@@ -1821,6 +1979,7 @@ html[data-motion='off'] .st-tail-bridge {
 /* 组内子步骤共轴定位（容器固定 30px 左内边距，圆点 left: -18px、竖线 left: -19px 在展开/收起全帧恒定共中轴 12.00px） */
 .st-sub-step {
   position: relative;
+  display: flow-root;
   --sub-prev: var(--rail-bamboo-line);
   --sub-from: var(--rail-bamboo-line);
   --sub-next: var(--rail-bamboo-line);
@@ -2207,4 +2366,85 @@ html[data-motion='off'] .session-row-meta-unread {
 
 [data-verdor-find-active-line='true'] {
   box-shadow: inset 2px 0 0 var(--primary);
+}
+
+/* ============================================================================
+ * 0020 macOS 神奇效果（Genie）消息发送飞行原语（100% 语义令牌，遵循 data-motion）
+ * ========================================================================== */
+
+.verdor-genie-svg {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.verdor-genie-shape {
+  fill: var(--secondary);
+  stroke: none;
+}
+
+.verdor-genie-text-layer {
+  position: relative;
+  transform-origin: 0 0;
+  will-change: transform, opacity;
+}
+
+.verdor-genie-text {
+  position: absolute;
+  box-sizing: border-box;
+  color: var(--foreground);
+  overflow-wrap: break-word;
+}
+
+@keyframes verdor-send-btn-recoil {
+  0% {
+    transform: scale(1);
+  }
+  26% {
+    transform: scale(0.84) translateY(1px);
+  }
+  62% {
+    transform: scale(1.06) translateY(-1px);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes verdor-send-btn-ring {
+  0% {
+    transform: scale(0.92);
+    opacity: 0.72;
+  }
+  100% {
+    transform: scale(1.85);
+    opacity: 0;
+  }
+}
+
+.verdor-send-btn-launching {
+  position: relative;
+  animation: verdor-send-btn-recoil 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.verdor-send-btn-launching::after {
+  content: '';
+  position: absolute;
+  inset: -3px;
+  border-radius: 9999px;
+  border: 1.5px solid color-mix(in srgb, var(--primary) 70%, transparent);
+  pointer-events: none;
+  animation: verdor-send-btn-ring 420ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+html[data-motion='reduced'] .verdor-send-btn-launching,
+html[data-motion='off'] .verdor-send-btn-launching,
+html[data-window-visible='false'] .verdor-send-btn-launching,
+html[data-motion='reduced'] .verdor-send-btn-launching::after,
+html[data-motion='off'] .verdor-send-btn-launching::after,
+html[data-window-visible='false'] .verdor-send-btn-launching::after {
+  animation: none !important;
 }

@@ -28,6 +28,7 @@ import {
   normalizeContinuationOperation,
   type RepoContext,
   type SessionViewState,
+  type TimelineItem,
   type TimelineTurn,
 } from './types';
 
@@ -54,6 +55,74 @@ function extractInitialRepoContext(
     ...(snapshot.session?.worktreeBranch ? { branch: snapshot.session.worktreeBranch } : {}),
     ...(snapshot.session?.worktreePath ? { worktreePath: snapshot.session.worktreePath } : {}),
   };
+}
+
+/**
+ * 为跨页合并与快照刷新边界去重生成规范条目键。
+ *
+ * @remarks
+ * - 实时流式帧（`userTurnCommitted` / `steerCommitted`）生成的用户条目 ID 为裸 `messageId`，
+ *   而 SQLite 水合（`storedMessagesToTurns`）生成的用户条目 ID 为 `${messageId}-text-0` 或
+ *   `${messageId}-attachment-0`。统一归一化后可彻底消除同一消息跨页/刷新时产生双气泡，
+ *   同时确保不同 `messageId` 即使文本完全相同也绝不会被误去重。
+ */
+function canonicalTurnItemDedupKey(item: TimelineItem): string {
+  if (item.kind === 'user') {
+    const baseId = item.id.replace(/-(?:text|attachment)-0$/, '');
+    return `user:${baseId}`;
+  }
+  if (item.kind === 'tool_call') {
+    return `tool:${item.toolCallId}`;
+  }
+  return `${item.kind}:${item.id}`;
+}
+
+/**
+ * 将同 `turnId` 的较早条目无损前插合并到目标回合中，并按规范键去重。
+ */
+function mergeOlderItemsIntoTurn(older: TimelineTurn, target: TimelineTurn): TimelineTurn {
+  const seen = new Set(target.items.map(canonicalTurnItemDedupKey));
+  const prepended = older.items.filter((item) => {
+    const key = canonicalTurnItemDedupKey(item);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+  if (
+    prepended.length === 0 &&
+    target.requestedModel !== undefined &&
+    target.segmentId !== undefined &&
+    older.startedUnixMs >= target.startedUnixMs
+  ) {
+    return target;
+  }
+  return {
+    ...target,
+    requestedModel: target.requestedModel ?? older.requestedModel,
+    segmentId: target.segmentId ?? older.segmentId,
+    segmentProviderId: target.segmentProviderId ?? older.segmentProviderId,
+    segmentHarnessKind: target.segmentHarnessKind ?? older.segmentHarnessKind,
+    items: prepended.length > 0 ? [...prepended, ...target.items] : target.items,
+    startedUnixMs: Math.min(older.startedUnixMs, target.startedUnixMs),
+  };
+}
+
+function isHistoricalTurnContentEvent(event: string | undefined): boolean {
+  return (
+    event === 'userTurnCommitted' ||
+    event === 'steerCommitted' ||
+    event === 'followUpCommitted' ||
+    event === 'textDelta' ||
+    event === 'thinkingDelta' ||
+    event === 'toolCallStarted' ||
+    event === 'toolCallDelta' ||
+    event === 'toolCallCompleted' ||
+    event === 'turnSettled' ||
+    event === 'turnAborted' ||
+    event === 'turnFailed' ||
+    event === 'turnError' ||
+    event === 'slashCommandOutput'
+  );
 }
 
 // ==============================
@@ -288,6 +357,33 @@ export function hydrateSessionSnapshot(
       }
 
       if (flatItems.length > 0) {
+        const isBeforePersistedWindow =
+          oldestMessageSeq !== '0' &&
+          frameSeq !== '0' &&
+          compareSeq(frameSeq, oldestMessageSeq) < 0;
+        const isExcludedHistoricalTurn =
+          isWithinAuthoritativeSnapshot &&
+          Boolean(frameTurnId) &&
+          !persistedTurnIds.has(frameTurnId) &&
+          !(isLiveRunning && frameTurnId === sessionActiveTurnId);
+
+        // 严格隔离早于当前持久化消息窗口（seq < oldestMessageSeq）或已在快照内被软归档的非活跃轮次事件：
+        // 严禁将其对话内容帧重放追加到 committedTurns 末尾导致时间线乱序、半轮残缺或复活已回退轮次（BUG 0148）。
+        if (
+          (isBeforePersistedWindow || isExcludedHistoricalTurn) &&
+          (isHistoricalTurnContentEvent(frame.event) ||
+            (frame.event === 'systemNotice' &&
+              !frame.systemNotice?.code?.startsWith('subsession_') &&
+              !completedSubSessionId(frame.systemNotice?.message ?? '') &&
+              frame.systemNotice?.code !== 'pi_compaction_end' &&
+              frame.systemNotice?.code !== 'context_compacted'))
+        ) {
+          if (compareSeq(frameSeq, state.latestSeq) > 0) {
+            state = { ...state, latestSeq: frameSeq };
+          }
+          continue;
+        }
+
         // 已从持久化 messages 水合完成的历史轮次（committedTurns）禁止再次按流式帧展开，以免重复造轮；
         // 仅允许会话级元信息同步帧更新状态，并单调推进 latestSeq。
         if (frameTurnId && persistedTurnIds.has(frameTurnId)) {
@@ -469,18 +565,46 @@ export function hydrateSessionSnapshot(
  * 将 `ListSessionMessages` 分页拉取到的更早期历史消息无损前插合并至既有 {@link SessionViewState}。
  *
  * @remarks
+ * - **游标连续性硬守卫（BUG 0148）**：若调用方传入 `requestedBeforeSeq`，而当前视图的
+ *   `prevView.oldestMessageSeq` 已在请求在途期间被快照刷新或回退改写，直接丢弃该过期页并返回 `prevView`，
+ *   杜绝把过期分页误拼到新窗口前造成整段历史跳段；若返回非空页的 `oldestSeq` 未严格早于当前游标亦拒绝覆写；
  * - 若分页边界恰好将同一 `turnId` 拆在两页（例如上页是用户消息、本页是助手回复），
- *   按 `turnId` 合并条目并按 `item.id` 去重，绝不产生重复轮次卡片；
+ *   按 `turnId` 合并条目并按规范条目键去重，绝不产生重复轮次卡片或重复用户气泡；
  * - 若正在流式运行的 `activeTurn` 尚未包含在当前窗口且命中同 `turnId`，合并至 `activeTurn`。
  */
 export function prependOlderSessionMessages(
   prevView: SessionViewState,
   page: ListSessionMessagesResponse__Output,
+  requestedBeforeSeq?: string,
 ): SessionViewState {
+  if (
+    requestedBeforeSeq &&
+    requestedBeforeSeq !== '0' &&
+    prevView.oldestMessageSeq !== requestedBeforeSeq
+  ) {
+    return prevView;
+  }
+
   const incoming = page.messages ?? [];
   const nextHasMore = Boolean(page.hasMore);
-  const nextOldestSeq =
-    page.oldestSeq && page.oldestSeq !== '0' ? page.oldestSeq : prevView.oldestMessageSeq;
+  const pageOldestSeq =
+    page.oldestSeq && page.oldestSeq !== '0'
+      ? page.oldestSeq
+      : incoming[0]?.seq && incoming[0].seq !== '0'
+        ? incoming[0].seq
+        : '';
+
+  // 非空分页返回的游标必须严格早于当前窗口起点，避免乱序或重复旧页污染 oldestMessageSeq。
+  if (
+    incoming.length > 0 &&
+    prevView.oldestMessageSeq !== '0' &&
+    pageOldestSeq &&
+    compareSeq(pageOldestSeq, prevView.oldestMessageSeq) >= 0
+  ) {
+    return prevView;
+  }
+
+  const nextOldestSeq = pageOldestSeq || prevView.oldestMessageSeq;
   const rawPage = page as unknown as Record<string, unknown>;
   const mergedMarkers = mergeContinuationMarkers(
     prevView.continuationMarkers,
@@ -511,20 +635,7 @@ export function prependOlderSessionMessages(
 
   for (const older of olderTurns) {
     if (nextActiveTurn && older.turnId === nextActiveTurn.turnId) {
-      const seen = new Set(nextActiveTurn.items.map((item) => item.id));
-      const mergedItems = [
-        ...older.items.filter((item) => !seen.has(item.id)),
-        ...nextActiveTurn.items,
-      ];
-      nextActiveTurn = {
-        ...nextActiveTurn,
-        requestedModel: nextActiveTurn.requestedModel ?? older.requestedModel,
-        segmentId: nextActiveTurn.segmentId ?? older.segmentId,
-        segmentProviderId: nextActiveTurn.segmentProviderId ?? older.segmentProviderId,
-        segmentHarnessKind: nextActiveTurn.segmentHarnessKind ?? older.segmentHarnessKind,
-        items: mergedItems,
-        startedUnixMs: Math.min(older.startedUnixMs, nextActiveTurn.startedUnixMs),
-      };
+      nextActiveTurn = mergeOlderItemsIntoTurn(older, nextActiveTurn);
       continue;
     }
 
@@ -532,20 +643,7 @@ export function prependOlderSessionMessages(
     if (existingIdx !== undefined) {
       const target = nextCommitted[existingIdx];
       if (target) {
-        const seen = new Set(target.items.map((item) => item.id));
-        const mergedItems = [
-          ...older.items.filter((item) => !seen.has(item.id)),
-          ...target.items,
-        ];
-        nextCommitted[existingIdx] = {
-          ...target,
-          requestedModel: target.requestedModel ?? older.requestedModel,
-          segmentId: target.segmentId ?? older.segmentId,
-          segmentProviderId: target.segmentProviderId ?? older.segmentProviderId,
-          segmentHarnessKind: target.segmentHarnessKind ?? older.segmentHarnessKind,
-          items: mergedItems,
-          startedUnixMs: Math.min(older.startedUnixMs, target.startedUnixMs),
-        };
+        nextCommitted[existingIdx] = mergeOlderItemsIntoTurn(older, target);
       }
       continue;
     }
@@ -563,5 +661,95 @@ export function prependOlderSessionMessages(
     continuationMarkers: mergedMarkers,
     hasMoreMessages: nextHasMore,
     oldestMessageSeq: nextOldestSeq,
+  };
+}
+
+/**
+ * 在同会话发生断流/重连快照刷新（`applySnapshotRefresh`）时，安全保留已向上翻页加载的更早历史窗口（BUG 0148）。
+ *
+ * @remarks
+ * 合并契约与安全红线：
+ * 1. **仅同会话且存在更早游标才尝试保留**：`prevView.oldestMessageSeq < refreshedView.oldestMessageSeq`；
+ * 2. **连续重叠锚点硬校验**：取 `refreshedView` 最早的权威回合（`committedTurns[0] ?? activeTurn`）作为锚点，
+ *    仅当该 `turnId` 仍存在于 `prevView` 中时，才保留 `prevView` 中严格早于锚点的已加载历史前缀，
+ *    并在锚点轮被窗口截断拆分时无损补回该轮的前置消息；
+ * 3. **绝不复活已回退轮次，绝不制造断档**：
+ *    - 锚点及之后的所有轮次一律以 `refreshedView` 为唯一权威（尾部回退自动裁除，绝不复活）；
+ *    - 若因深回退越过锚点或离线新增超出一整页导致 `refreshedView` 与 `prevView` 无重叠锚点，
+ *      直接采用干净的 `refreshedView`，禁止盲目拼接造成中间跳段或复活废弃轮次。
+ */
+export function mergeRefreshedSessionSnapshot(
+  prevView: SessionViewState,
+  refreshedView: SessionViewState,
+): SessionViewState {
+  const prevSessionId = prevView.session?.sessionId?.trim() ?? '';
+  const nextSessionId = refreshedView.session?.sessionId?.trim() ?? '';
+  if (!prevSessionId || prevSessionId !== nextSessionId) {
+    return refreshedView;
+  }
+
+  if (
+    prevView.oldestMessageSeq === '0' ||
+    refreshedView.oldestMessageSeq === '0' ||
+    compareSeq(prevView.oldestMessageSeq, refreshedView.oldestMessageSeq) >= 0
+  ) {
+    return refreshedView;
+  }
+
+  const anchorIsCommitted = refreshedView.committedTurns.length > 0;
+  const anchorTurn = anchorIsCommitted
+    ? refreshedView.committedTurns[0]
+    : refreshedView.activeTurn;
+  if (!anchorTurn) {
+    return refreshedView;
+  }
+
+  const prevCommittedAnchorIdx = prevView.committedTurns.findIndex(
+    (turn) => turn.turnId === anchorTurn.turnId,
+  );
+  const matchedPrevActive =
+    prevCommittedAnchorIdx === -1 && prevView.activeTurn?.turnId === anchorTurn.turnId;
+
+  if (prevCommittedAnchorIdx === -1 && !matchedPrevActive) {
+    return refreshedView;
+  }
+
+  const preservedPrefix = matchedPrevActive
+    ? prevView.committedTurns
+    : prevView.committedTurns.slice(0, prevCommittedAnchorIdx);
+  const prevAnchorTurn = matchedPrevActive
+    ? prevView.activeTurn!
+    : prevView.committedTurns[prevCommittedAnchorIdx]!;
+
+  const mergedAnchorTurn = mergeOlderItemsIntoTurn(prevAnchorTurn, anchorTurn);
+
+  const nextCommitted = anchorIsCommitted
+    ? [
+        ...preservedPrefix,
+        mergedAnchorTurn,
+        ...refreshedView.committedTurns.slice(1),
+      ]
+    : [...preservedPrefix];
+  const nextActiveTurn = anchorIsCommitted ? refreshedView.activeTurn : mergedAnchorTurn;
+
+  const mergedSubSessionCompletions = new Map(prevView.subSessionCompletions);
+  for (const [id, message] of refreshedView.subSessionCompletions ?? []) {
+    mergedSubSessionCompletions.set(id, message);
+  }
+
+  const mergedMarkers = mergeContinuationMarkers(
+    prevView.continuationMarkers,
+    refreshedView.continuationMarkers,
+  );
+
+  return {
+    ...refreshedView,
+    committedTurns: nextCommitted,
+    activeTurn: nextActiveTurn,
+    items: flattenTurns(nextCommitted, nextActiveTurn),
+    subSessionCompletions: mergedSubSessionCompletions,
+    continuationMarkers: mergedMarkers,
+    oldestMessageSeq: prevView.oldestMessageSeq,
+    hasMoreMessages: prevView.hasMoreMessages,
   };
 }
