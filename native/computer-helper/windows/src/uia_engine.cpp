@@ -1,4 +1,7 @@
 #include <windows.h>
+// WIN32_LEAN_AND_MEAN excludes the COM declarations required by UIAutomationCore.h.
+#include <ole2.h>
+#include <oleacc.h>
 #include <UIAutomation.h>
 #include <dwmapi.h>
 #include <psapi.h>

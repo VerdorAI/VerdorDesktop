@@ -273,6 +273,7 @@ jobs:
           set -euo pipefail
           docker run --rm \
             -e EB_ARCH="${EB_ARCH}" \
+            -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" \
             -v "$PWD:/work" \
             -w /work \
             debian:12 \
@@ -288,6 +289,7 @@ jobs:
               mkdir -p "resources/computer-helper/linux-${EB_ARCH}"
               cp .build-linux-helper/verdor-computer-helper "resources/computer-helper/linux-${EB_ARCH}/verdor-computer-helper"
               chmod 0755 "resources/computer-helper/linux-${EB_ARCH}/verdor-computer-helper"
+              chown -R "${HOST_UID}:${HOST_GID}" "resources/computer-helper/linux-${EB_ARCH}"
               rm -rf .build-linux-helper
             '
 
