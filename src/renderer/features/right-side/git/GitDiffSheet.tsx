@@ -62,6 +62,18 @@ const iconButton = 'rounded p-1 text-muted-foreground hover:bg-accent hover:text
 
 function matchingLine(section: HTMLElement | undefined, line: number, side?: SelectedLineRange['side']) {
   if (!section) return null;
+  const shadow = section.querySelector('diffs-container')?.shadowRoot;
+  if (shadow) {
+    const query = `[data-line="${line}"]`;
+    if (side === 'deletions') {
+      return shadow.querySelector<HTMLElement>(
+        `[data-deletions] ${query}, ${query}[data-line-type="change-deletion"], [data-alt-line="${line}"]`,
+      );
+    }
+    return shadow.querySelector<HTMLElement>(
+      `[data-additions] ${query}, ${query}:not([data-line-type="change-deletion"])`,
+    );
+  }
   const query = `[data-slot="diff-code-line"][data-line="${line}"]`;
   if (side === 'deletions') {
     return section.querySelector<HTMLElement>(
@@ -368,7 +380,9 @@ export function GitDiffSheet(props: GitDiffSheetProps) {
           if (!activeFile) return;
           toggleIfCollapsed(activeFile);
           const fallback = sections.current.get(gitFileId(activeFile));
-          const first = fallback?.querySelector('[data-slot="diff-code-line"][data-line]');
+          const first =
+            fallback?.querySelector('diffs-container')?.shadowRoot?.querySelector('[data-line]') ??
+            fallback?.querySelector('[data-slot="diff-code-line"][data-line]');
           const line = Number(first?.getAttribute('data-line')) || 1;
           setSelection({ file: activeFile, range: { start: line, end: line } });
         }}>评论</button>
@@ -502,6 +516,30 @@ function GitDiffSection({ id, root, file, mode, collapsed, mountedInWindow, isAn
   const annotations: DiffLineAnnotation<unknown>[] = comments.map((item) => ({
     lineNumber: item.endLine, side: item.side ?? 'additions', metadata: item,
   }));
+  const annotationCSS = React.useMemo(() => {
+    const lineSelectors = new Set<string>();
+    const gutterSelectors = new Set<string>();
+    for (const item of comments) {
+      for (let line = item.startLine; line <= Math.min(item.endLine, item.startLine + 3000); line++) {
+        if (!Number.isInteger(line)) break;
+        const side = item.side === 'deletions';
+        const kind = side ? 'deletion' : 'addition';
+        lineSelectors.add(`[data-${kind}s] [data-line="${line}"]`);
+        lineSelectors.add(`[data-line-type="change-${kind}"][data-line="${line}"]`);
+        gutterSelectors.add(`[data-${kind}s] [data-column-number="${line}"]`);
+        gutterSelectors.add(`[data-line-type="change-${kind}"][data-column-number="${line}"]`);
+        if (!side) {
+          lineSelectors.add(`[data-line-type="context"][data-line="${line}"]`);
+          gutterSelectors.add(`[data-line-type="context"][data-column-number="${line}"]`);
+        }
+      }
+    }
+    if (!lineSelectors.size) return '';
+    return [
+      `${[...lineSelectors, ...gutterSelectors].join(',')} { background: color-mix(in oklch, var(--review) 12%, transparent); }`,
+      `${[...gutterSelectors].join(',')} { box-shadow: inset 3px 0 0 var(--review); }`,
+    ].join('\n');
+  }, [comments]);
 
   return (
     <section
@@ -562,7 +600,7 @@ function GitDiffSection({ id, root, file, mode, collapsed, mountedInWindow, isAn
                 <>
                   <DiffViewer filePath={file.path} diff={diff?.unifiedDiff} mode={mode} hideHeader
                     conflictContent={conflictText} selectedLines={selectedLines}
-                    lineAnnotations={annotations}
+                    lineAnnotations={annotations} annotationCSS={annotationCSS}
                     onLineSelectionEnd={(range) => onSelect(range && { file, range, pointer: pointer.current })}
                     onMergeConflictAction={({ resolution, conflict: region }) => {
                       const labels = { current: '采用当前变更', incoming: '采用传入变更', both: '保留双方变更' };

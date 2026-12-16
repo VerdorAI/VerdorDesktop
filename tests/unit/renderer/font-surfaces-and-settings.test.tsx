@@ -27,6 +27,7 @@ import { resolve } from 'node:path';
 import type { VerdorClient } from '@shared/contracts/desktop-api';
 import { CodeBlock } from '@/components/common/CodeBlock';
 import { DiffViewer } from '@/components/common/DiffViewer';
+import { buildPierreThemeUnsafeCSS } from '@/components/common/pierreDiffConfig';
 import { GitChangeRow } from '@/features/right-side/git/GitChangeRow';
 import { FontSettingsSection } from '@/features/harness-config/FontSettingsSection';
 import {
@@ -43,7 +44,7 @@ afterEach(() => {
 });
 
 describe('异构渲染载体与 Right Side 代码面字体适配', () => {
-  it('统一代码面（base.css / CodeBlock / DiffViewer）完整消费 5 条字体 CSS 变量并零 Shadow DOM 依赖', () => {
+  it('统一代码面（base.css / pierreDiffConfig / CodeBlock / DiffViewer）完整消费 5 条字体 CSS 变量', () => {
     const baseCss = readFileSync(
       resolve(__dirname, '../../../src/renderer/components/code-editor/renderers/base.css'),
       'utf8',
@@ -53,6 +54,13 @@ describe('异构渲染载体与 Right Side 代码面字体适配', () => {
     expect(baseCss).toContain('line-height: var(--code-line-height');
     expect(baseCss).toContain('font-feature-settings: var(--code-font-features');
     expect(baseCss).toContain('font-variant-ligatures: var(--code-font-ligatures');
+
+    const pierreCss = buildPierreThemeUnsafeCSS({ themeType: 'dark', codeRevision: 1 });
+    expect(pierreCss).toContain('--diffs-font-family: var(--font-code)');
+    expect(pierreCss).toContain('--diffs-font-size: var(--code-font-size');
+    expect(pierreCss).toContain('--diffs-line-height: var(--code-line-height');
+    expect(pierreCss).toContain('--diffs-font-features: var(--code-font-features');
+    expect(pierreCss).toContain('font-variant-ligatures: var(--code-font-ligatures');
 
     const codeHtml = renderToStaticMarkup(
       <CodeBlock code="const x = 1;" language="ts" filename="demo.ts" />,

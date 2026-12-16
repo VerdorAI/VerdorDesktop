@@ -25,7 +25,7 @@ src/renderer/components/
 | 调整或扩展基础交互原语 | `ui/` (`index.ts`) | 基于 `@base-ui/react` 与 `m.*`，提供标准 `data-slot` 与 `ModalLayerContext` 遮挡计数 |
 | 修改统一 Markdown 渲染、表格或代码块 | `markdown/` (`VerdorMarkdown.tsx` + `blocks/`) | 含 `profiles.ts`、`preprocessor.ts`、`streamPacer.ts`、`AdaptiveMarkdownTable.tsx`、`FencedCodeRouter.tsx` |
 | 新增 AI 品牌或文件/目录类型图标 | `icons/` (`aiBrandRegistry.ts` / `fileTypeIconRegistry.ts`) | 分 Tier 0/1/2 按需加载，唯一允许导入第三方静态 SVG 资产包的收口模块 |
-| 修改 `⌘K` 命令面板、Diff 视图或退出胶囊 | `common/` (`CommandPalette.tsx` / `DiffViewer.tsx` / `QuitGuardHud.tsx`) | `CodeBlock` 与 `DiffViewer` 统一经 `useHighlightedCodeLines.tsx` 复用 `code-editor/` Lezer 高亮与 `--syn-*` 动态色盘 |
+| 修改 `⌘K` 命令面板、Diff 视图或退出胶囊 | `common/` (`CommandPalette.tsx` / `DiffViewer.tsx` / `pierreDiffConfig.tsx` / `QuitGuardHud.tsx`) | `CodeBlock` 经 `useHighlightedCodeLines.tsx` 复用 `code-editor/` Lezer 高亮；`DiffViewer` 经 `pierreDiffConfig.tsx` 单点懒加载 `@pierre/diffs` 并绑定 Verdor 双主题语义色盘（`spec/0011`） |
 
 ## 约定
 

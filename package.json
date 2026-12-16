@@ -60,6 +60,7 @@
     "@noble/ciphers": "^2.4.0",
     "@noble/curves": "^2.4.0",
     "@noble/hashes": "^2.4.0",
+    "@pierre/diffs": "^1.7.3",
     "@react-symbols/icons": "^1.4.1",
     "@streamdown/cjk": "^1.0.5",
     "@streamdown/math": "^1.0.4",

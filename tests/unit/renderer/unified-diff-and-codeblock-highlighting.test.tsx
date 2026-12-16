@@ -6,11 +6,13 @@ import { describe, expect, it } from 'vitest';
 import { highlightCodeLines } from '@/components/code-editor/highlightLines';
 import { resolveLanguageMetadataByHint } from '@/components/code-editor/languages/detect';
 import { CodeBlock } from '@/components/common/CodeBlock';
-import { DiffViewer } from '@/components/common/DiffViewer';
+import { DiffViewer, normalizePatchForPierre } from '@/components/common/DiffViewer';
+import { buildPierreThemeUnsafeCSS } from '@/components/common/pierreDiffConfig';
 import {
   computeInlineDiffRange,
   parseMergeConflictDocument,
 } from '@/components/common/diffTypes';
+import { DiffHunksRenderer, parsePatchFiles } from '@pierre/diffs';
 
 const SAMPLE_YAML_LINES = [
   'name: Release',
@@ -25,15 +27,89 @@ const SAMPLE_YAML_LINES = [
   '      note: null',
 ];
 
-describe('统一单引擎代码高亮：CodeBlock / DiffViewer / 合并冲突（彻底移除 @pierre/diffs）', () => {
-  it('package.json 已卸载 @pierre/diffs，短别名识别统一收口至 detect.ts', () => {
+describe('代码高亮与 Diff 渲染分层：CodeBlock（CM6/Lezer）与 DiffViewer（@pierre/diffs 双主题适配）', () => {
+  it('package.json 锁定 @pierre/diffs 仅用于 Diff 单点收口，普通源码与代码块保持 CM6/Lezer 且语言别名收口至 detect.ts', () => {
     const pkgJson = readFileSync(resolve(__dirname, '../../../package.json'), 'utf8');
-    expect(pkgJson).not.toContain('@pierre/diffs');
+    expect(pkgJson).toContain('"@pierre/diffs"');
+
+    const codeBlockSrc = readFileSync(
+      resolve(__dirname, '../../../src/renderer/components/common/CodeBlock.tsx'),
+      'utf8',
+    );
+    expect(codeBlockSrc).not.toContain('@pierre/diffs');
+    const hoverCardSrc = readFileSync(
+      resolve(__dirname, '../../../src/renderer/features/link-preview/FileHoverCard.tsx'),
+      'utf8',
+    );
+    expect(hoverCardSrc).not.toContain('@pierre/diffs');
 
     expect(resolveLanguageMetadataByHint('yml')?.id).toBe('yaml');
     expect(resolveLanguageMetadataByHint('ts')?.id).toBe('typescript');
     expect(resolveLanguageMetadataByHint('bash')?.id).toBe('shell');
     expect(resolveLanguageMetadataByHint('py')?.id).toBe('python');
+  });
+
+  it('BUG 0149：@pierre/diffs 主题 CSS 零硬编码色值且完整配对 Verdor 双主题与查找高亮，多处行内修改不误标中间未改动文本', async () => {
+    for (const themeType of ['light', 'dark'] as const) {
+      const css = buildPierreThemeUnsafeCSS({
+        themeType,
+        surfaceVar: 'var(--background)',
+        codeRevision: 3,
+      });
+      // 零硬编码静态 Hex 色值
+      expect(css).not.toMatch(/#[0-9a-fA-F]{3,8}\b/);
+      // 绑定纸墨轩增/删/改语义锚点、行号色、词级强调、选区与查找高亮
+      expect(css).toContain(`color-scheme: ${themeType}`);
+      expect(css).toContain('--diffs-addition-color-override: var(--primary)');
+      expect(css).toContain('--diffs-deletion-color-override: var(--destructive)');
+      expect(css).toContain('--diffs-modified-color-override: var(--verdor-lapis)');
+      expect(css).toContain('--diffs-fg-number-addition-override: var(--diff-add-fg)');
+      expect(css).toContain('--diffs-fg-number-deletion-override: var(--diff-del-fg)');
+      expect(css).toContain('--diffs-bg-addition-emphasis-override:');
+      expect(css).toContain('--diffs-bg-deletion-emphasis-override:');
+      expect(css).toContain('--diffs-bg-selection-override: var(--review)');
+      expect(css).toContain('::highlight(verdor-find-match)');
+      expect(css).toContain('::highlight(verdor-find-current)');
+      expect(css).toContain('[data-verdor-find-active-line="true"]');
+    }
+
+    // 仅含 @@ 块头的局部补丁自动补齐文件头，以便 @pierre/diffs 正确解析与高亮
+    const barePatch = [
+      '@@ -1,2 +1,2 @@',
+      ' const a = 1;',
+      '-const bounds = [10, unchanged, 20];',
+      '+const bounds = [15, unchanged, 25];',
+      '',
+    ].join('\n');
+    const normalized = normalizePatchForPierre(barePatch, 'example.ts');
+    expect(normalized).toContain('diff --git a/example.ts b/example.ts');
+    expect(normalized).toContain('--- a/example.ts');
+    expect(normalized).toContain('+++ b/example.ts');
+
+    // 验证 BUG 0149 复现用例在 unified 与 split 两种模式下均只高亮 10/20 与 15/25，绝不误标 unchanged
+    const parsed = parsePatchFiles(normalized);
+    const fileDiff = parsed[0]?.files[0];
+    expect(fileDiff).toBeTruthy();
+
+    for (const diffStyle of ['unified', 'split'] as const) {
+      const renderer = new DiffHunksRenderer({
+        theme: 'github-dark',
+        diffStyle,
+        lineDiffType: 'word-alt',
+      });
+      const rendered = await renderer.asyncRender(fileDiff!);
+      const html = renderer.renderFullHTML(rendered);
+      const emphasisSpans = html.match(/<span[^>]*data-diff-span[^>]*>.*?<\/span>/g) ?? [];
+      expect(emphasisSpans.length).toBeGreaterThanOrEqual(4);
+      const combinedEmphasisText = emphasisSpans
+        .map((span) => span.replace(/<[^>]+>/g, ''))
+        .join('|');
+      expect(combinedEmphasisText).toContain('10');
+      expect(combinedEmphasisText).toContain('20');
+      expect(combinedEmphasisText).toContain('15');
+      expect(combinedEmphasisText).toContain('25');
+      expect(combinedEmphasisText).not.toContain('unchanged');
+    }
   });
 
   it('highlightCodeLines 为 YAML 与 TypeScript 输出与编辑器一致的语义与层级类', async () => {

@@ -6,8 +6,16 @@ import {
   parseMergeConflictDocument,
   type DiffLineAnnotation,
   type MergeConflictActionPayload,
+  type MergeConflictRegion,
   type SelectedLineRange,
 } from './diffTypes';
+import {
+  canRenderPierre,
+  PierreBoundary,
+  PierreConflict,
+  PierrePatch,
+  usePierreOptions,
+} from './pierreDiffConfig';
 import {
   renderHighlightedLineSpans,
   useHighlightedCodeLines,
@@ -131,6 +139,28 @@ export function parseUnifiedDiff(patch: string): ParsedDiffResult {
 }
 
 /**
+ * `[Renderer]` 将任意 Unified Diff 补丁归一化为 `@pierre/diffs` 可解析的单文件补丁文本。
+ *
+ * @remarks
+ * - 若补丁包含 `diff --git `（例如 `git --no-index` 前带提示行），自动自首个 `diff --git ` 处截取；
+ * - 若补丁仅含 `@@ ... @@` 块头而缺少 `--- ` / `+++ ` 文件头，则自动依据 `filePath` 补全标准头，
+ *   确保 `@pierre/diffs` 可稳定解析并正确匹配语法高亮语言。
+ */
+export function normalizePatchForPierre(diff: string, filePath?: string): string {
+  const normalized = diff.replace(/\r\n/g, '\n');
+  const gitStart = normalized.indexOf('diff --git ');
+  const sliced = gitStart >= 0 ? normalized.slice(gitStart) : normalized;
+  if (/^--- /m.test(sliced) && /^\+\+\+ /m.test(sliced)) {
+    return sliced;
+  }
+  if (!/^@@ /m.test(sliced)) {
+    return sliced;
+  }
+  const safeName = (filePath?.trim() || 'diff.txt').replace(/^\/+/, '');
+  return `diff --git a/${safeName} b/${safeName}\n--- a/${safeName}\n+++ b/${safeName}\n${sliced}`;
+}
+
+/**
  * `[Renderer]` {@link DiffViewer} 代码变更对比视图组件属性。
  */
 export interface DiffViewerProps {
@@ -187,7 +217,7 @@ export interface DiffViewerProps {
   selectedLines?: SelectedLineRange | null;
   lineAnnotations?: DiffLineAnnotation<unknown>[];
   renderAnnotation?: (annotation: DiffLineAnnotation<unknown>) => React.ReactNode;
-  /** 保留历史属性槽位以向后兼容调用方（当前视图直接以原生 DOM `data-annotated` 渲染，不再注入 Shadow CSS）。 */
+  /** 传入 `@pierre/diffs` Shadow DOM 的附加样式（例如审阅批注行的左侧与背景高亮规则）。 */
   annotationCSS?: string;
 
   /** 覆盖外层卡片容器的额外样式类名。 */
@@ -367,14 +397,16 @@ function buildAnnotatedLineSets(
 // ==============================
 
 /**
- * `[Renderer]` 支持统一单栏（Unified）、双栏对比（Split）与 Git 合并冲突解决的统一代码差异查看组件。
+ * `[Renderer]` 支持统一单栏（Unified）、双栏对比（Split）与 Git 合并冲突解决的代码差异查看组件。
  *
  * @remarks
- * - 100% 复用主力 CodeMirror 6 / Lezer 语法高亮与 18 家族 CSS 渲染器（零 `@pierre/diffs`、零 Shadow DOM），
- *   与右侧源码编辑器、悬浮预览卡片和对话代码块呈现完全一致的词法与层级配色；
- * - 旧侧（`context` + `del`）与新侧（`context` + `add`）分别送入 Lezer 独立高亮，保证语法树完整不断裂，
- *   并对配对修改行叠加轻量字符级差异强调；
- * - 支持行号点击 / Shift+点击 / 拖拽多行选择，并在目标行正下方原生渲染行内审阅批注卡片。
+ * - **主渲染引擎（`@pierre/diffs`，BUG 0149 / `spec/0011`）**：在支持 Custom Elements 与 Shadow DOM 的浏览器运行时，
+ *   自动通过 `pierreDiffConfig.tsx` 单点懒加载 `@pierre/diffs`（`PatchDiff` / `UnresolvedFile`），
+ *   保留原库的多处词级行内差异强调（`word-alt`）、对齐分栏、折叠 hunk 展开与冲突解决交互，
+ *   并以 Verdor 双主题语义色盘（`--syn-*`、`--primary`、`--destructive`、`--verdor-lapis`、`--review`）全量配对；
+ * - **兜底与 SSR 降级**：当处于无 Shadow DOM 环境（如 SSR/Node 单测）、传入预解析 `lines`、
+ *   遇到合并补丁（`@@@`）或异步分包尚在加载时，无缝降级至内置 Lezer 高亮表格视图，零闪烁零崩溃；
+ * - 支持行号点击 / Shift+点击 / 拖拽多行选择，并在目标行正下方渲染行内审阅批注卡片。
  */
 export function DiffViewer({
   filePath,
@@ -394,8 +426,11 @@ export function DiffViewer({
   selectedLines,
   lineAnnotations,
   renderAnnotation,
+  annotationCSS,
   className,
 }: DiffViewerProps) {
+  const pierreSurfaceVar = hideHeader ? 'var(--background)' : 'var(--card)';
+  const pierreBaseOptions = usePierreOptions(showLineNumbers, annotationCSS, pierreSurfaceVar);
   const [mode, setMode] = React.useState<'unified' | 'split'>(initialMode);
   const dragAnchorRef = React.useRef<{ line: number; side: 'deletions' | 'additions' } | null>(
     null,
@@ -433,16 +468,22 @@ export function DiffViewer({
     () => parsed.lines.filter((l) => l.kind !== 'meta'),
     [parsed.lines],
   );
+  const hasConflictContent = Boolean(conflictContent);
+  const canUsePierre =
+    !providedLines &&
+    canRenderPierre() &&
+    (hasConflictContent || (visibleLines.some((line) => line.kind === 'hunk') && !/^@@@/m.test(diff)));
+
   const splitRows = React.useMemo(
     () => (mode === 'split' ? buildSplitRows(visibleLines) : []),
     [mode, visibleLines],
   );
   const inlineEmphasisMap = React.useMemo(
-    () => computeInlineEmphasisByVisibleIndex(visibleLines),
-    [visibleLines],
+    () => (canUsePierre ? new Map<number, InlineDiffEmphasis>() : computeInlineEmphasisByVisibleIndex(visibleLines)),
+    [canUsePierre, visibleLines],
   );
 
-  // 分别抽取旧侧（del + context）与新侧（add + context）纯代码行送入 Lezer 独立高亮，保证语法树连续
+  // 分别抽取旧侧（del + context）与新侧（add + context）纯代码行送入 Lezer 独立高亮（仅降级/SSR 时启用）
   const sideProjection = React.useMemo(() => {
     const oldLines: string[] = [];
     const newLines: string[] = [];
@@ -462,7 +503,6 @@ export function DiffViewer({
     return { oldLines, newLines, oldIdxByVisible, newIdxByVisible };
   }, [visibleLines]);
 
-  const hasConflictContent = Boolean(conflictContent);
   const conflictDoc = React.useMemo(() => {
     if (!conflictContent) return null;
     const normalized = conflictContent.replace(/\r\n/g, '\n');
@@ -476,20 +516,31 @@ export function DiffViewer({
     };
   }, [conflictContent]);
 
+  const conflictRegionsByIndex = React.useMemo(() => {
+    const map = new Map<number, MergeConflictRegion>();
+    if (!conflictDoc) return map;
+    for (const seg of conflictDoc.segments) {
+      if (seg.kind === 'conflict') {
+        map.set(seg.region.index, seg.region);
+      }
+    }
+    return map;
+  }, [conflictDoc]);
+
   const oldHighlight = useHighlightedCodeLines({
     lines: sideProjection.oldLines,
     filePath,
-    disabled: hasConflictContent || sideProjection.oldLines.length === 0,
+    disabled: canUsePierre || hasConflictContent || sideProjection.oldLines.length === 0,
   });
   const newHighlight = useHighlightedCodeLines({
     lines: sideProjection.newLines,
     filePath,
-    disabled: hasConflictContent || sideProjection.newLines.length === 0,
+    disabled: canUsePierre || hasConflictContent || sideProjection.newLines.length === 0,
   });
   const conflictHighlight = useHighlightedCodeLines({
     lines: conflictDoc?.rawLines ?? [],
     filePath,
-    disabled: !hasConflictContent,
+    disabled: canUsePierre || !hasConflictContent,
   });
 
   const activeLangId = hasConflictContent
@@ -506,6 +557,57 @@ export function DiffViewer({
   const annotated = React.useMemo(
     () => buildAnnotatedLineSets(lineAnnotations),
     [lineAnnotations],
+  );
+
+  const normalizedPierreAnnotations = React.useMemo(
+    () =>
+      lineAnnotations?.map((ann) => ({
+        lineNumber: ann.lineNumber,
+        side: ann.side ?? ('additions' as const),
+        metadata: ann.metadata,
+      })),
+    [lineAnnotations],
+  );
+
+  const pierreDiffOptions = React.useMemo(
+    () => ({
+      ...pierreBaseOptions,
+      diffStyle: mode,
+      overflow: wrapLines ? ('wrap' as const) : ('scroll' as const),
+      lineDiffType: 'word-alt' as const,
+      diffIndicators: 'bars' as const,
+      hunkSeparators: 'line-info' as const,
+      enableLineSelection: Boolean(onLineSelectionEnd),
+      onLineSelectionEnd,
+    }),
+    [pierreBaseOptions, mode, wrapLines, onLineSelectionEnd],
+  );
+
+  const pierreConflictOptions = React.useMemo(
+    () => ({
+      ...pierreBaseOptions,
+      overflow: wrapLines ? ('wrap' as const) : ('scroll' as const),
+      lineDiffType: 'word-alt' as const,
+      diffIndicators: 'bars' as const,
+      hunkSeparators: 'line-info' as const,
+      enableLineSelection: Boolean(onLineSelectionEnd),
+      onLineSelectionEnd,
+    }),
+    [pierreBaseOptions, wrapLines, onLineSelectionEnd],
+  );
+
+  const normalizedPierrePatch = React.useMemo(
+    () => (canUsePierre && !hasConflictContent ? normalizePatchForPierre(diff, filePath) : ''),
+    [canUsePierre, hasConflictContent, diff, filePath],
+  );
+
+  const pierreRenderAnnotation = React.useMemo(
+    () =>
+      renderAnnotation
+        ? (annotation: { lineNumber: number; side: 'deletions' | 'additions'; metadata: unknown }) =>
+            renderAnnotation(annotation)
+        : undefined,
+    [renderAnnotation],
   );
 
   const selectionEnabled = Boolean(onLineSelectionEnd);
@@ -575,71 +677,66 @@ export function DiffViewer({
   const wrapClass = wrapLines ? 'whitespace-pre-wrap break-words' : 'whitespace-pre';
   const unifiedColSpan = showLineNumbers ? 4 : 2;
 
-  return (
-    <div
-      data-slot="diff-viewer"
-      data-lang={activeLangId}
-      data-lang-family={activeFamily}
-      className={cn(
-        hideHeader
-          ? 'min-w-0 text-foreground'
-          : 'overflow-hidden rounded-lg border border-border bg-card text-foreground',
-        className,
-      )}
-    >
-      {!hideHeader && (filePath || showModeToggle || additions > 0 || deletions > 0) ? (
-        <div className="flex items-center justify-between gap-2 border-b border-border bg-muted/50 px-3 py-2 text-[12.5px] select-none">
-          <span className="truncate font-mono font-medium text-foreground">
-            {filePath ?? '变更差异'}
-          </span>
-          <div className="flex shrink-0 items-center gap-2">
-            <span className="inline-flex items-center gap-1.5 font-mono text-[12px] font-medium tabular">
-              <span className="text-primary">+{additions}</span>
-              <span className="text-destructive">-{deletions}</span>
-            </span>
-            {showModeToggle ? (
-              <div className="inline-flex rounded-md bg-muted p-0.5">
-                <button
-                  type="button"
-                  onClick={() => setMode('unified')}
-                  aria-label="统一视图"
-                  title="统一视图"
-                  className={cn(
-                    'flex size-6 items-center justify-center rounded tx-fast cursor-pointer',
-                    mode === 'unified'
-                      ? 'bg-card text-foreground shadow-xs'
-                      : 'text-muted-foreground hover:text-foreground',
-                  )}
-                >
-                  <Rows2 className="size-3.5" strokeWidth={1.75} />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setMode('split')}
-                  aria-label="双栏对比"
-                  title="双栏对比"
-                  className={cn(
-                    'flex size-6 items-center justify-center rounded tx-fast cursor-pointer',
-                    mode === 'split'
-                      ? 'bg-card text-foreground shadow-xs'
-                      : 'text-muted-foreground hover:text-foreground',
-                  )}
-                >
-                  <Columns2 className="size-3.5" strokeWidth={1.75} />
-                </button>
+  const pierreElement = canUsePierre
+    ? conflictContent
+      ? (
+        <PierreConflict
+          file={{ name: filePath ?? 'conflict.txt', contents: conflictContent }}
+          options={pierreConflictOptions}
+          lineAnnotations={normalizedPierreAnnotations}
+          renderAnnotation={pierreRenderAnnotation}
+          selectedLines={selectedLines}
+          renderMergeConflictUtility={(action) =>
+            onMergeConflictAction ? (
+              <div className="flex flex-wrap items-center gap-1.5 px-2.5 py-1.5 font-sans text-xs select-none">
+                {(
+                  [
+                    ['current', '采用当前变更'],
+                    ['incoming', '采用传入变更'],
+                    ['both', '保留双方变更'],
+                  ] as const
+                ).map(([resolution, label]) => (
+                  <button
+                    key={resolution}
+                    type="button"
+                    data-slot={`diff-conflict-action-${resolution}`}
+                    className="rounded-md border border-border/80 bg-card px-2 py-0.5 text-[11px] font-medium text-foreground tx-fast cursor-pointer hover:bg-accent"
+                    onClick={() => {
+                      const matchedRegion = conflictRegionsByIndex.get(action.conflict.conflictIndex);
+                      const region: MergeConflictRegion = matchedRegion ?? {
+                        index: action.conflict.conflictIndex,
+                        startLineNumber: action.conflict.startLineNumber,
+                        endLineNumber: action.conflict.endLineNumber,
+                        currentLabel: 'HEAD',
+                        incomingLabel: 'incoming',
+                        currentLines: [],
+                        incomingLines: [],
+                        currentStartLine: action.conflict.startLineNumber + 1,
+                        incomingStartLine: action.conflict.separatorLineNumber + 1,
+                      };
+                      onMergeConflictAction({ resolution, conflict: region });
+                    }}
+                  >
+                    {label} · 批注
+                  </button>
+                ))}
               </div>
-            ) : null}
-          </div>
-        </div>
-      ) : null}
+            ) : null
+          }
+        />
+      )
+      : (
+        <PierrePatch
+          patch={normalizedPierrePatch}
+          options={pierreDiffOptions}
+          lineAnnotations={normalizedPierreAnnotations}
+          renderAnnotation={pierreRenderAnnotation}
+          selectedLines={selectedLines}
+        />
+      )
+    : null;
 
-      <div
-        data-lang={activeLangId}
-        data-lang-family={activeFamily}
-        className="verdor-code-editor verdor-code-editor--static overflow-auto py-1.5 verdor-code-surface"
-        style={maxHeight !== undefined ? { maxHeight } : undefined}
-      >
-        {conflictDoc ? (
+  const fallbackDiffBody = conflictDoc ? (
           <div data-slot="diff-conflict-view">
             <table className="w-full border-collapse">
               <tbody>
@@ -1161,6 +1258,85 @@ export function DiffViewer({
               })}
             </tbody>
           </table>
+        );
+
+  return (
+    <div
+      data-slot="diff-viewer"
+      data-diff-engine={canUsePierre ? 'pierre' : 'fallback'}
+      data-lang={activeLangId}
+      data-lang-family={activeFamily}
+      className={cn(
+        hideHeader
+          ? 'min-w-0 text-foreground'
+          : 'overflow-hidden rounded-lg border border-border bg-card text-foreground',
+        className,
+      )}
+    >
+      {!hideHeader && (filePath || showModeToggle || additions > 0 || deletions > 0) ? (
+        <div className="flex items-center justify-between gap-2 border-b border-border bg-muted/50 px-3 py-2 text-[12.5px] select-none">
+          <span className="truncate font-mono font-medium text-foreground">
+            {filePath ?? '变更差异'}
+          </span>
+          <div className="flex shrink-0 items-center gap-2">
+            <span className="inline-flex items-center gap-1.5 font-mono text-[12px] font-medium tabular">
+              <span className="text-primary">+{additions}</span>
+              <span className="text-destructive">-{deletions}</span>
+            </span>
+            {showModeToggle ? (
+              <div className="inline-flex rounded-md bg-muted p-0.5">
+                <button
+                  type="button"
+                  onClick={() => setMode('unified')}
+                  aria-label="统一视图"
+                  title="统一视图"
+                  className={cn(
+                    'flex size-6 items-center justify-center rounded tx-fast cursor-pointer',
+                    mode === 'unified'
+                      ? 'bg-card text-foreground shadow-xs'
+                      : 'text-muted-foreground hover:text-foreground',
+                  )}
+                >
+                  <Rows2 className="size-3.5" strokeWidth={1.75} />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMode('split')}
+                  aria-label="双栏对比"
+                  title="双栏对比"
+                  className={cn(
+                    'flex size-6 items-center justify-center rounded tx-fast cursor-pointer',
+                    mode === 'split'
+                      ? 'bg-card text-foreground shadow-xs'
+                      : 'text-muted-foreground hover:text-foreground',
+                  )}
+                >
+                  <Columns2 className="size-3.5" strokeWidth={1.75} />
+                </button>
+              </div>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
+
+      <div
+        data-lang={activeLangId}
+        data-lang-family={activeFamily}
+        className={cn(
+          'verdor-code-editor verdor-code-editor--static overflow-auto verdor-code-surface',
+          !canUsePierre && 'py-1.5',
+        )}
+        style={maxHeight !== undefined ? { maxHeight } : undefined}
+      >
+        {canUsePierre && pierreElement ? (
+          <PierreBoundary
+            key={`${normalizedPierrePatch}:${Boolean(conflictContent)}`}
+            fallback={fallbackDiffBody}
+          >
+            <React.Suspense fallback={fallbackDiffBody}>{pierreElement}</React.Suspense>
+          </PierreBoundary>
+        ) : (
+          fallbackDiffBody
         )}
       </div>
     </div>

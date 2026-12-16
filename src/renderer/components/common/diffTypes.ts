@@ -2,8 +2,8 @@
  * `[Renderer]` 代码块、Diff 视图与合并冲突的统一前端类型契约与冲突块解析器（零外部依赖）。
  *
  * @remarks
- * 取代原 `@pierre/diffs` 的 `SelectedLineRange` / `LineAnnotation` / `DiffLineAnnotation` /
- * `MergeConflictActionPayload` 契约，彻底收敛至单一 CodeMirror 6 + Lezer 渲染体系。
+ * 将 `SelectedLineRange` / `LineAnnotation` / `DiffLineAnnotation` / `MergeConflictActionPayload`
+ * 解耦为纯前端契约，避免业务模块（如 `GitDiffSheet`、`CodeBlock`）越界直接导入 `@pierre/diffs`（受 `spec/0011` 单点收口约束）。
  */
 
 // ==============================

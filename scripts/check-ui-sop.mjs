@@ -1018,6 +1018,7 @@ function scanRuleD(allFiles) {
 const AI_BRAND_REGISTRY_FILE = 'src/renderer/components/icons/aiBrandRegistry.ts';
 const FILE_TYPE_ICON_REGISTRY_FILE = 'src/renderer/components/icons/fileTypeIconRegistry.ts';
 const CODE_EDITOR_DIR_PREFIX = 'src/renderer/components/code-editor/';
+const PIERRE_DIFF_CONFIG_FILE = 'src/renderer/components/common/pierreDiffConfig.tsx';
 
 function scanRuleE(allSrcTsFiles) {
   const violations = [];
@@ -1062,9 +1063,10 @@ function scanRuleE(allSrcTsFiles) {
           specifier === '@uiw/react-codemirror' ||
           specifier.startsWith('@uiw/react-codemirror/') ||
           specifier === 'monaco-editor' ||
-          specifier.startsWith('monaco-editor/') ||
-          specifier === '@pierre/diffs' ||
-          specifier.startsWith('@pierre/diffs/');
+          specifier.startsWith('monaco-editor/');
+        const isPierreDiffsOutOfBounds =
+          (specifier === '@pierre/diffs' || specifier.startsWith('@pierre/diffs/')) &&
+          relPath !== PIERRE_DIFF_CONFIG_FILE;
         const isCodeMirrorOutOfBounds =
           (specifier.startsWith('@codemirror/') || specifier.startsWith('@lezer/')) &&
           !relPath.startsWith(CODE_EDITOR_DIR_PREFIX);
@@ -1078,6 +1080,7 @@ function scanRuleE(allSrcTsFiles) {
           !isReactSymbolsUtils &&
           !isReactSymbolsOutOfBounds &&
           !isForbiddenEditorPkg &&
+          !isPierreDiffsOutOfBounds &&
           !isCodeMirrorOutOfBounds
         ) {
           continue;
@@ -1163,6 +1166,17 @@ function scanRuleE(allSrcTsFiles) {
             file: relPath,
             line: lineNo,
             detail: `严禁导入 [${specifier}]（违反 spec/0011 编辑器锁定基线），请使用 @/components/code-editor 原生 CodeMirror 6 封装`,
+            snippet,
+          });
+          continue;
+        }
+
+        if (isPierreDiffsOutOfBounds) {
+          violations.push({
+            rule: 'E',
+            file: relPath,
+            line: lineNo,
+            detail: `严禁在 ${PIERRE_DIFF_CONFIG_FILE} 之外直接导入 [${specifier}]（spec/0011 仅限 Diff 视图单点懒加载收口，源码预览与代码块统一走 CodeMirror 6）`,
             snippet,
           });
           continue;
