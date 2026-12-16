@@ -96,6 +96,8 @@ export function ApprovalDock({
   const storeResolveApproval = useSessionStore((s) => s.resolveApproval);
 
   const activeApprovals = propApprovals ?? storeApprovals;
+  const primary = activeApprovals[0];
+  const queuedCount = activeApprovals.length - 1;
 
   const handleDecide = React.useCallback(
     async (
@@ -114,14 +116,12 @@ export function ApprovalDock({
 
   // 为首条待审批请求注册全局键盘快捷键；焦点位于可编辑控件或交互问答卡内时不劫持输入按键。
   React.useEffect(() => {
-    if (!enableShortcuts || activeApprovals.length === 0) return;
-    const primary = activeApprovals[0];
-    if (!primary) return;
-    if (isAskUserQuestionToolName(primary.toolName)) return;
+    if (!enableShortcuts || !primary || isAskUserQuestionToolName(primary.toolName)) return;
 
     const handleKeyDown = (e: KeyboardEvent) => {
       // 上层弹窗/命令面板已消费事件或存在全屏模态遮罩时，暂停后台审批快捷键，避免按 Escape 关闭弹窗时误拒审批。
-      if (e.defaultPrevented) return;
+      // 长按快捷键不能在队首补位后继续裁决下一项。
+      if (e.defaultPrevented || e.repeat || e.isComposing) return;
       const uiState = useUiStore.getState();
       if (
         uiState.modalOpenCount > 0 ||
@@ -157,58 +157,55 @@ export function ApprovalDock({
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [activeApprovals, enableShortcuts, handleDecide]);
+  }, [primary, enableShortcuts, handleDecide]);
 
   const { maxWidthStyle } = useChatStageWidth();
 
-  if (activeApprovals.length === 0) return null;
+  if (!primary) return null;
+
+  // 只有队首挂载表单、操作按钮与快捷键。后续请求只显示叠层和数量，队首变化时重置输入与提交状态。
+  const hasAskQuestion = isAskUserQuestionToolName(primary.toolName);
+  const stack = (
+    <>
+      {queuedCount > 0 ? (
+        <div data-slot="approval-stack-back" aria-hidden="true" className="pointer-events-none shrink-0">
+          {queuedCount > 1 ? <div className="mx-5 h-1 rounded-t-xl bg-amber/10" /> : null}
+          <div className="mx-2.5 h-1 rounded-t-xl bg-amber/20" />
+        </div>
+      ) : null}
+      <ApprovalItem
+        key={primary.approvalId}
+        approval={primary}
+        variant={variant}
+        showConnector={false}
+        isPrimaryShortcutTarget={enableShortcuts}
+        queuedCount={queuedCount}
+        onCollapseAsk={onCollapseAsk}
+        onDecide={handleDecide}
+      />
+    </>
+  );
 
   if (variant === 'dock') {
     return (
       <div
         data-slot="approval-dock"
         style={maxWidthStyle}
-        className={cn('mx-auto w-full space-y-2.5 px-6 pb-2', className)}
+        className={cn('mx-auto w-full px-6 pb-2', className)}
       >
-        {activeApprovals.map((approval, idx) => (
-          <ApprovalItem
-            key={approval.approvalId}
-            approval={approval}
-            variant="dock"
-            showConnector={false}
-            isPrimaryShortcutTarget={enableShortcuts && idx === 0}
-            onDecide={handleDecide}
-          />
-        ))}
+        {stack}
       </div>
     );
   }
 
-  const hasAskQuestion = activeApprovals.some((item) => isAskUserQuestionToolName(item.toolName));
-  const isSingleAskQuestion = activeApprovals.length === 1 && hasAskQuestion;
-
   const rimInnerList = (
     <div
       className={cn(
-        isSingleAskQuestion
-          ? 'flex min-h-0 flex-1 flex-col'
-          : hasAskQuestion
-            ? 'verdor-floating-scrollbar min-h-0 flex-1 divide-y divide-border/60 overflow-y-auto overscroll-contain'
-            : 'max-h-[340px] divide-y divide-border/60 overflow-y-auto',
+        hasAskQuestion ? 'flex min-h-0 flex-1 flex-col' : 'max-h-[340px] overflow-y-auto',
         bare && className,
       )}
     >
-      {activeApprovals.map((approval, idx) => (
-        <ApprovalItem
-          key={approval.approvalId}
-          approval={approval}
-          variant="rim"
-          showConnector={false}
-          isPrimaryShortcutTarget={enableShortcuts && idx === 0}
-          onCollapseAsk={onCollapseAsk}
-          onDecide={handleDecide}
-        />
-      ))}
+      {stack}
     </div>
   );
 

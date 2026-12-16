@@ -45,6 +45,55 @@ const sampleApproval: PendingApproval__Output = {
 };
 
 describe('BUG 0129 · 一体化顶沿托盘（DockedRim）优先级叠栈、自下而上动效与真毛玻璃', () => {
+  it('队列悬浮在常驻审批上沿，不增加布局高度，展开问答时让出位置', () => {
+    const queue = {
+      key: 'queue', priority: DOCKED_RIM_PRIORITY.QUEUE, presentation: 'floating-glass' as const,
+      floatingAnchor: 'stack-top' as const, dataSlot: 'queued-messages-rim-dock', content: <div>待发消息</div>,
+    };
+    const approval = {
+      key: 'approval', priority: DOCKED_RIM_PRIORITY.APPROVAL, presentation: 'docked' as const,
+      dataSlot: 'approval-rim-dock', content: <div>待审批</div>,
+    };
+    const ask = {
+      key: 'ask', priority: DOCKED_RIM_PRIORITY.ASK_FLOATING, presentation: 'floating-glass' as const,
+      content: <div>问答</div>, collapsedContent: <div>已收起</div>,
+    };
+    const html = renderToStaticMarkup(
+      <ComposerBar mode="chat" draftKey="queue-overlay" dockedRim={[queue, approval]} />,
+    );
+    expect(html).toContain('data-rim-stack-count="1"');
+    expect(html).toMatch(/data-slot="composer-stack-overlay-slot"[^>]*class="[^"]*absolute[^"]*bottom-full/);
+    expect(html).toMatch(/data-slot="queued-messages-rim-dock"[^>]*data-rim-surface="glass"/);
+    expect(html).toContain('data-slot="approval-rim-dock"');
+    expect(resolveDockedRimLayers([queue]).dockedItems).toHaveLength(0);
+    expect(resolveDockedRimLayers([queue, ask]).stackOverlay).toBeNull();
+    expect(resolveDockedRimLayers([queue, { ...ask, collapsed: true }]).stackOverlay).toBe(queue);
+  });
+
+  it('多项审批只挂载快捷键对应的队首，后续项不显示操作，处理后原位补位', () => {
+    const second = { ...sampleApproval, approvalId: 'apr-2', toolCallId: 'tc-2', reason: '第二项授权' };
+    const third = { ...sampleApproval, approvalId: 'apr-3', toolCallId: 'tc-3', toolName: 'ask_question' };
+    const render = (approvals: PendingApproval__Output[]) => renderToStaticMarkup(
+      <ApprovalDock approvals={approvals} variant="rim" />,
+    );
+    const first = render([sampleApproval, second, third]);
+    expect(first).toContain('data-approval-count="3"');
+    expect(first).toContain('data-slot="approval-stack-back"');
+    expect(first).toContain('另有 2 项待审批');
+    expect(first).toContain('data-approval-id="apr-0129-1"');
+    expect(first).not.toContain('第二项授权');
+    expect(first).not.toContain('data-ask-floating="true"');
+    expect(first.match(/data-slot="approval-panel"/g)).toHaveLength(1);
+    expect(first.match(/<button\b/g)?.length).toBe(render([sampleApproval]).match(/<button\b/g)?.length);
+    const next = render([second, third]);
+    expect(next).toContain('data-approval-id="apr-2"');
+    expect(next).toContain('另有 1 项待审批');
+    expect(next).not.toContain('data-approval-id="apr-0129-1"');
+    expect(render([third])).toContain('data-ask-floating="true"');
+    expect(render([second])).not.toContain('approval-stack-back');
+    expect(render([])).toBe('');
+  });
+
   it('ComposerBar 解除 isolate Backdrop Root 截断，且输入舱卡片（z-[5]）严格压在悬浮毛玻璃托盘（z-[4]）前方', () => {
     const floatingHtml = renderToStaticMarkup(
       <ComposerBar

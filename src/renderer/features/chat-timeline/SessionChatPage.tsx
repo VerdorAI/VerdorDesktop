@@ -1339,10 +1339,11 @@ export function SessionChatPage({
 
   // BUG 0119：统一识别当前活跃的 Ask 交互提问（阻塞审批通道或 Turn 非阻塞通道），
   // 展开态以磨砂玻璃悬浮层贴合输入舱顶沿向上弹出并锁定底层时间轴滚动；暂收态落回顶沿紧凑条并解锁滚动。
+  const primaryRimApproval = rimPendingApprovals[0];
   const hasRimAskApproval =
     !archived &&
     !isAiManagedMode &&
-    rimPendingApprovals.some((item) => isAskUserQuestionToolName(item.toolName));
+    Boolean(primaryRimApproval && isAskUserQuestionToolName(primaryRimApproval.toolName));
   const hasTurnAskQuestion =
     !archived &&
     !isAiManagedMode &&
@@ -1350,7 +1351,7 @@ export function SessionChatPage({
     subSessionRedirectApprovalCount === 0 &&
     Boolean(pendingTurnQuestion);
   const activeAskKey = hasRimAskApproval
-    ? `approval:${rimPendingApprovals.map((item) => item.approvalId).join(',')}`
+    ? `approval:${primaryRimApproval.approvalId}`
     : hasTurnAskQuestion && pendingTurnQuestion
       ? `turn:${pendingTurnQuestion.tool.toolCallId}`
       : '';
@@ -1364,19 +1365,14 @@ export function SessionChatPage({
   }, [activeAskKey, collapsedAskKey]);
 
   const activeAskQuestionCount = React.useMemo(() => {
-    if (hasRimAskApproval) {
-      let count = 0;
-      for (const item of rimPendingApprovals) {
-        const parsed = parseAskUserQuestionApproval(item);
-        if (parsed) count += parsed.questions.length;
-      }
-      return count;
+    if (hasRimAskApproval && primaryRimApproval) {
+      return parseAskUserQuestionApproval(primaryRimApproval)?.questions.length ?? 0;
     }
     if (hasTurnAskQuestion && pendingTurnQuestion) {
       return pendingTurnQuestion.parsed.questions.length;
     }
     return 0;
-  }, [hasRimAskApproval, hasTurnAskQuestion, pendingTurnQuestion, rimPendingApprovals]);
+  }, [hasRimAskApproval, hasTurnAskQuestion, pendingTurnQuestion, primaryRimApproval]);
 
   const questionReplyCmdIdRef = React.useRef<{ key: string; clientCmdId: string } | null>(null);
   const handleSubmitPendingTurnQuestion = React.useCallback(
@@ -1700,7 +1696,8 @@ export function SessionChatPage({
     }
     if (rimPendingApprovals.length > 0 && !hasRimAskApproval) {
       composerDockedRims.push({
-        key: `approval:${rimPendingApprovals[0]?.approvalId ?? rimPendingApprovals.length}`,
+        // 队首切换时复用同一外壳，避免上一张退场与下一张入场同时占位。
+        key: `approval:${sessionKey}`,
         priority: DOCKED_RIM_PRIORITY.APPROVAL,
         presentation: 'docked',
         tone: 'amber',

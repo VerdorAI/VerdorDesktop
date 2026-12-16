@@ -76,6 +76,8 @@ export interface ApprovalItemProps {
   showConnector: boolean;
   /** 是否作为当前首个待审批项展示 `Mod+Enter` / `Esc` 键盘快捷键提示徽章。 */
   isPrimaryShortcutTarget: boolean;
+  /** 当前可操作卡片之后仍待审批的请求数。 */
+  queuedCount?: number;
   /** 可选收敛过渡态；当 `phase === 'converged'` 时就地渲染为 {@link ApprovalResolvedBanner}。 */
   converging?: ConvergingApprovalState;
   /** 可选「暂时收起」回调（仅 Ask 交互问答项在 `variant="rim"` 下透传给问答卡片顶栏）。 */
@@ -103,6 +105,7 @@ export function ApprovalItem({
   variant,
   showConnector,
   isPrimaryShortcutTarget,
+  queuedCount = 0,
   converging,
   onCollapseAsk,
   onDecide,
@@ -689,6 +692,17 @@ export function ApprovalItem({
     </>
   );
 
+  const queueBadge = queuedCount > 0 ? (
+    <span
+      data-slot="approval-queue-count"
+      role="status"
+      className="inline-flex shrink-0 items-center gap-1 text-[11px] text-muted-foreground tabular"
+    >
+      <Layers className="size-3" strokeWidth={1.75} aria-hidden="true" />
+      另有 {queuedCount} 项待审批
+    </span>
+  ) : null;
+
   if (isRim) {
     const showRimHeaderRow =
       !askQuestionMeta || isSubSessionApproval || isExternalSubagentApproval;
@@ -775,6 +789,7 @@ export function ApprovalItem({
           </div>
 
           <div className="flex shrink-0 items-center gap-1.5">
+            {queueBadge}
             {isExternalSubagentApproval ? (
               <button
                 type="button"
@@ -787,6 +802,8 @@ export function ApprovalItem({
             ) : null}
           </div>
         </DockedRimRow>
+        ) : queueBadge ? (
+          <div className="flex shrink-0 justify-end px-3.5 pt-1.5">{queueBadge}</div>
         ) : null}
 
         <div
@@ -851,6 +868,7 @@ export function ApprovalItem({
         isCollapsing ? 'pointer-events-none scale-[0.985] opacity-0' : 'scale-100 opacity-100',
       )}
     >
+      {queueBadge ? <div className="mb-1 flex justify-end">{queueBadge}</div> : null}
       {isSubSessionApproval ? (
         <div
           data-slot="approval-subsession-banner"
