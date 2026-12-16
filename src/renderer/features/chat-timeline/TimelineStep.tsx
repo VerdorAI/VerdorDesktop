@@ -156,9 +156,53 @@ function LiveFileTarget({ path, children }: { path: string; children: React.Reac
     <span
       ref={ref}
       data-slot="live-file-target"
-      className="flex min-w-0 max-w-full items-center gap-1.5 overflow-hidden"
+      className="flex min-w-0 max-w-full flex-1 items-center gap-1.5 overflow-hidden"
     >
       {children}
+    </span>
+  );
+}
+
+/** 折叠时复用详情已有的可见文本。只观察活动行的宽度，新增文本从右侧进入，不滚动外层时间线。 */
+function ThinkingPreview({ text, active }: { text: string; active: boolean }) {
+  const viewport = React.useRef<HTMLSpanElement>(null);
+  const content = React.useRef<HTMLSpanElement>(null);
+  const animate = useUiStore((s) => s.resolvedMotionMode === 'full' && s.isWindowVisible);
+  const preview = text.slice(-1024).replace(/\s+/g, ' ').trim();
+
+  React.useLayoutEffect(() => {
+    const box = viewport.current;
+    const line = content.current;
+    if (!active || !box || !line || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => {
+      const offset = Math.min(0, box.clientWidth - line.scrollWidth);
+      line.style.transform = `translateX(${offset}px)`;
+    });
+    observer.observe(box);
+    observer.observe(line);
+    return () => {
+      observer.disconnect();
+      line.style.removeProperty('transform');
+    };
+  }, [active]);
+
+  return (
+    <span
+      ref={viewport}
+      data-slot="timeline-thinking-preview"
+      aria-hidden="true"
+      className="min-w-0 flex-1 overflow-hidden text-left text-[12px] text-muted-foreground"
+    >
+      <span
+        ref={content}
+        className={cn(
+          'block whitespace-nowrap',
+          active ? 'w-max' : 'truncate',
+          active && animate && 'transition-transform duration-150 ease-out',
+        )}
+      >
+        {preview}
+      </span>
     </span>
   );
 }
@@ -346,6 +390,8 @@ export const TimelineStep = React.memo(function TimelineStep({
   }, [externalSubagents, toolItem, toolVerb]);
   const rawFilePath = React.useMemo(() => {
     if (!toolItem || (toolVerb !== 'read' && toolVerb !== 'edit')) return '';
+    const livePath = toolItem.status === 'running' ? toolItem.liveEditProgress?.targetPath?.trim() : '';
+    if (livePath) return livePath;
     if (toolItem.activity.filePath) return toolItem.activity.filePath;
     const candidate = (toolItem.activity.target || '').trim();
     const rawToolName = (toolItem.toolName || '').trim();
@@ -463,7 +509,7 @@ export const TimelineStep = React.memo(function TimelineStep({
             aria-expanded={hasDetails ? expanded : undefined}
             data-step-running={isActive ? 'true' : undefined}
             className={cn(
-              'flex min-h-[22px] items-center gap-1.5 px-1 -ml-1 text-[13px] text-muted-foreground tx-fast',
+              'flex min-h-[22px] w-full min-w-0 items-center gap-1.5 -ml-1 pl-1 text-left text-[13px] text-muted-foreground tx-fast',
               hasDetails && 'cursor-pointer hover:text-foreground',
             )}
           >
@@ -481,24 +527,24 @@ export const TimelineStep = React.memo(function TimelineStep({
             <BlurSwapText
               text={verbText}
               className={cn(
-                'font-medium',
+                'shrink-0 font-medium',
                 isActive ? 'verdor-step-text-shimmer' : 'text-foreground/90',
               )}
             />
+            {hasDetails && !expanded ? (
+              <ThinkingPreview text={item.text} active={isActive} />
+            ) : (
+              <span className="min-w-0 flex-1" />
+            )}
             {durationHint ? (
-              <span
-                className={cn(
-                  'text-[12px] tabular',
-                  isActive && 'verdor-step-text-shimmer-muted',
-                )}
-              >
+              <span className="shrink-0 text-[12px] tabular">
                 {durationHint}
               </span>
             ) : null}
             {hasDetails ? (
               <ChevronDown
                 className={cn(
-                  'size-3.5 opacity-70 transition-transform duration-150',
+                  'size-3.5 shrink-0 opacity-70 transition-transform duration-150',
                   expanded && 'rotate-180',
                 )}
                 strokeWidth={1.75}
@@ -761,27 +807,19 @@ export const TimelineStep = React.memo(function TimelineStep({
   const targetTitle = showsPath ? formattedTarget?.fullPath : tool.activity.target;
   const durationText = !isRunning ? formatDurationMs(tool.durationMs) : '';
   const diffStats = tool.diffStats ?? tool.activity.diffStats;
-  const filePath = tool.activity.filePath;
+  const filePath = rawFilePath || tool.activity.filePath;
 
-  // 分支 3：read 与 edit 节点去展开化，改为右侧优先 LinkHoverCard + 点击直达 Right Side
-  // 长耗时编辑（收到 CallbackService 瞬时预览片段）在运行期下方展示紧凑可折叠的实时写入预览。
-  if (isReadOrEdit) {
-    const liveProgress = isRunning && verb === 'edit' ? tool.liveEditProgress : undefined;
-    const livePreviewText = liveProgress?.previewSnippet?.trimEnd() ?? '';
-    const hasLivePreview = Boolean(livePreviewText);
-    const livePreviewLines = hasLivePreview ? livePreviewText.split('\n') : [];
-    const livePreviewTail =
-      livePreviewLines.length > 8
-        ? livePreviewLines.slice(-8).join('\n')
-        : livePreviewText;
-
+  // MCP 名称可能含 read_file / edit 等动词，运行中仍应允许手动查看调用参数。
+  const isMcp = /^(?:mcp(?:__|[.:/]|$)|call_mcp_tool$|use_mcp_tool$|mcp_call$)/i.test(tool.toolName.trim());
+  // 分支 3：文件读写只显示单行与实时增删统计，详情由悬浮卡和右侧面板承载。
+  if (isReadOrEdit && !(isRunning && isMcp)) {
     return (
       <StepRoot
         {...motionProps}
         role="listitem"
         data-slot="timeline-step"
         data-step-verb={verb}
-        data-step-expandable={hasLivePreview ? 'true' : 'false'}
+        data-step-expandable="false"
         className={cn('group flex', isSemanticRail ? 'flex-col' : 'gap-3', className)}
       >
         {!isSemanticRail ? (
@@ -835,7 +873,7 @@ export const TimelineStep = React.memo(function TimelineStep({
                 {fileRoute && rawFilePath ? (
                   <span
                     data-slot="timeline-step-path"
-                    className="min-w-0 max-w-full overflow-hidden"
+                    className="min-w-0 max-w-full flex-1 overflow-hidden"
                   >
                     <LinkHoverCard
                       key={rawFilePath}
@@ -849,15 +887,15 @@ export const TimelineStep = React.memo(function TimelineStep({
                       defaultAlign="start"
                       bareTrigger
                       title={targetTitle}
-                      triggerWrapperClassName="block min-w-0 max-w-full overflow-hidden"
+                      triggerWrapperClassName="block min-w-0 max-w-full overflow-hidden w-full"
                       onLinkClick={handleOpenRightSideFileOrDiff}
                       onOpenInRightSide={() => handleOpenRightSideFileOrDiff()}
-                      className="flex min-w-0 max-w-full items-center overflow-hidden rounded px-1 py-0.5 font-mono text-[12.5px] text-muted-foreground tx-fast hover:bg-accent/70 hover:text-foreground"
+                      className="flex w-full min-w-0 max-w-full items-center overflow-hidden rounded px-1 py-0.5 font-mono text-[12.5px] text-muted-foreground tx-fast hover:bg-accent/70 hover:text-foreground"
                     >
                       <span
                         data-slot="timeline-step-path-text"
                         className={cn(
-                          'block min-w-0 max-w-full truncate text-left',
+                          'block min-w-0 max-w-full flex-1 truncate text-left',
                           isRunning && !tool.isError && 'verdor-step-text-shimmer-muted',
                         )}
                         dir="rtl"
@@ -871,7 +909,7 @@ export const TimelineStep = React.memo(function TimelineStep({
                     data-slot="timeline-step-path-text"
                     title={targetTitle}
                     className={cn(
-                      'block min-w-0 max-w-full truncate text-left font-mono text-[12.5px]',
+                      'block min-w-0 max-w-full flex-1 truncate text-left font-mono text-[12.5px]',
                       isRunning && !tool.isError ? 'verdor-step-text-shimmer-muted' : 'text-muted-foreground',
                     )}
                     dir="rtl"
@@ -899,7 +937,7 @@ export const TimelineStep = React.memo(function TimelineStep({
               {waitingApprovalTag}
             </div>
 
-            {diffStats || rawFilePath || durationText || approvalTag || hasLivePreview ? (
+            {diffStats || rawFilePath || durationText || approvalTag ? (
               <div
                 data-slot="timeline-step-meta"
                 className="flex shrink-0 items-center gap-2"
@@ -959,25 +997,6 @@ export const TimelineStep = React.memo(function TimelineStep({
                   </button>
                 ) : null}
 
-                {hasLivePreview ? (
-                  <button
-                    type="button"
-                    data-slot="timeline-live-preview-toggle"
-                    onClick={toggleDetails}
-                    aria-expanded={!expanded}
-                    className="inline-flex shrink-0 items-center gap-0.5 rounded px-1.5 py-0.5 text-[11.5px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent/70 hover:text-foreground"
-                  >
-                    <span>{expanded ? '展开预览' : '收起预览'}</span>
-                    <ChevronDown
-                      className={cn(
-                        'size-3 transition-transform duration-150',
-                        !expanded && 'rotate-180',
-                      )}
-                      strokeWidth={1.75}
-                    />
-                  </button>
-                ) : null}
-
                 {durationText ? (
                   <span
                     data-slot="timeline-step-duration"
@@ -990,19 +1009,6 @@ export const TimelineStep = React.memo(function TimelineStep({
               </div>
             ) : null}
           </div>
-
-          {hasLivePreview && !expanded ? (
-            <div
-              data-slot="timeline-live-edit-preview"
-              className="mt-1.5 overflow-hidden rounded-lg border border-border/60 bg-muted/40"
-            >
-              <pre className="max-h-40 overflow-x-auto overflow-y-auto px-3 py-2 font-mono text-[11.5px] leading-[1.55] text-muted-foreground whitespace-pre-wrap select-text">
-                {liveProgress?.previewTruncated || livePreviewLines.length > 8
-                  ? `…\n${livePreviewTail}`
-                  : livePreviewTail}
-              </pre>
-            </div>
-          ) : null}
         </div>
       </StepRoot>
     );
@@ -1013,8 +1019,9 @@ export const TimelineStep = React.memo(function TimelineStep({
     ? describeWorkspaceCommand(targetText, resolveSessionMounts(currentSession, projectsById),
         currentSession?.projectId ? projectsById[currentSession.projectId]?.projectionDir : undefined)
     : null;
-  const outputText = tool.output.trim();
-  const inputText = command ? targetText : formatInputPreview(tool.inputJson);
+  const allowDetails = !isRunning || verb === 'exec' || isMcp;
+  const outputText = allowDetails ? tool.output.trim() : '';
+  const inputText = !allowDetails ? '' : command ? targetText : formatInputPreview(tool.inputJson);
   const hasDetails = Boolean(outputText || inputText);
   const outputLineCount = outputText ? outputText.split('\n').length : 0;
 
@@ -1024,6 +1031,7 @@ export const TimelineStep = React.memo(function TimelineStep({
       role="listitem"
       data-slot="timeline-step"
       data-step-verb={verb}
+      data-step-expandable={hasDetails ? 'true' : 'false'}
       className={cn('group flex', isSemanticRail ? 'flex-col' : 'gap-3', className)}
     >
       {!isSemanticRail ? (

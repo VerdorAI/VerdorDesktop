@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import {
   applySessionFrame,
   applyToolEditProgressCallback,
+  classifyActivityStep,
   createEmptySessionViewState,
   type ToolCallTimelineItem,
 } from '@/entities/timeline/index';
@@ -102,7 +103,14 @@ describe('BUG 0123: CallbackService live edit progress & preview', () => {
     expect(frame.toolEditProgress?.previewTruncated).toBe(true);
   });
 
-  it('renders live diff counter and collapsible streaming preview in TimelineStep while running and clears on completion', () => {
+  it('参数尚未收全时只采用已完整到达的文件路径或补丁头', () => {
+    expect(classifyActivityStep('write_file', '{"path":"src/live.ts","content":"pending', '').filePath).toBe('src/live.ts');
+    expect(classifyActivityStep('write_file', '{"path":"src/not-finished', '').filePath).toBeUndefined();
+    expect(classifyActivityStep('apply_patch', '{"patch":"*** Begin Patch\\n*** Update File: src/app.ts\\n@@', '').filePath).toBe('src/app.ts');
+    expect(classifyActivityStep('write_file', '{"content":"example: \\"path\\":\\"bad.ts\\"', '').filePath).toBeUndefined();
+  });
+
+  it('编辑过程中只更新增删计数，即使收到流式片段或已有展开状态也不展示内联预览', () => {
     const runningTool: ToolCallTimelineItem = {
       id: 'tool-tc-ui',
       kind: 'tool_call',
@@ -134,18 +142,26 @@ describe('BUG 0123: CallbackService live edit progress & preview', () => {
 
     const htmlRunning = renderToStaticMarkup(
       <TimelineStep
-        step={{ kind: 'tool_call', item: runningTool }}
+        step={{ kind: 'tool_call', item: {
+          ...runningTool,
+          inputJson: '{}',
+          activity: { ...runningTool.activity, filePath: undefined, target: '' },
+        } }}
         showConnector={false}
         enterDelayMs={null}
       />,
     );
+    expect(htmlRunning).toContain('<bdi dir="ltr">docs/guide.md</bdi>');
+    expect(htmlRunning).toMatch(/data-slot="live-file-target"[^>]*flex-1/);
+    expect(htmlRunning).toMatch(/data-slot="timeline-step-path"[^>]*flex-1/);
     expect(htmlRunning).toContain('data-slot="timeline-step-diff"');
     expect(htmlRunning).toContain('+36');
-    expect(htmlRunning).toContain('data-slot="timeline-live-edit-preview"');
-    expect(htmlRunning).toContain('Streaming line 2');
-    expect(htmlRunning).toContain('收起预览');
+    expect(htmlRunning).toContain('data-step-expandable="false"');
+    expect(htmlRunning).not.toContain('data-slot="timeline-live-edit-preview"');
+    expect(htmlRunning).not.toContain('Streaming line 2');
+    expect(htmlRunning).not.toContain('data-slot="timeline-live-preview-toggle"');
 
-    // 当 expandedDetails 包含该条目 details 键时（点击收起后），预览区折叠并切换为「展开预览」。
+    // 旧的展开状态也不应让流式预览重新出现。
     const htmlCollapsed = renderToStaticMarkup(
       <TimelineStep
         step={{ kind: 'tool_call', item: runningTool }}
@@ -155,9 +171,9 @@ describe('BUG 0123: CallbackService live edit progress & preview', () => {
       />,
     );
     expect(htmlCollapsed).not.toContain('data-slot="timeline-live-edit-preview"');
-    expect(htmlCollapsed).toContain('展开预览');
+    expect(htmlCollapsed).not.toContain('展开预览');
 
-    // 完成态自动移除实时预览区与切换按钮。
+    // 完成后仍可查看差异。
     const doneTool: ToolCallTimelineItem = {
       ...runningTool,
       status: 'completed',
@@ -173,5 +189,28 @@ describe('BUG 0123: CallbackService live edit progress & preview', () => {
     );
     expect(htmlDone).not.toContain('data-slot="timeline-live-edit-preview"');
     expect(htmlDone).not.toContain('data-slot="timeline-live-preview-toggle"');
+    expect(htmlDone).toContain('data-slot="timeline-step-diff"');
+  });
+
+  it.each([
+    ['bash', 'exec', true],
+    ['call_mcp_tool', 'tool', true],
+    ['mcp__server__search', 'search', true],
+    ['mcp__server__read_file', 'read', true],
+    ['grep', 'search', false],
+    ['other_tool', 'tool', false],
+  ] as const)('执行中 %s 的展开入口受工具类型限制，完成后恢复普通详情', (toolName, verb, expandable) => {
+    const item: ToolCallTimelineItem = {
+      id: 'step', kind: 'tool_call', turnId: 'turn', toolCallId: 'call', toolName,
+      inputJson: '{"value":"test"}', output: 'result', isError: false, status: 'running', timestampUnixMs: 1,
+      activity: { verb, verbLabel: { active: '执行中', done: '已执行' }, target: 'test' },
+    };
+    const render = (tool: ToolCallTimelineItem) => renderToStaticMarkup(
+      <TimelineStep step={{ kind: 'tool_call', item: tool }} showConnector={false} enterDelayMs={null} />,
+    );
+    const html = render(item);
+    expect(html.includes('data-slot="tool-detail-collapse"')).toBe(expandable);
+    expect(html.includes('aria-expanded="false"')).toBe(expandable);
+    if (!expandable) expect(render({ ...item, status: 'completed' })).toContain('data-slot="tool-detail-collapse"');
   });
 });

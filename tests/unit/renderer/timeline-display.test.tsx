@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { TimelineTurn, ToolCallTimelineItem } from '@/entities/timeline';
 import { FlowTimelineViewport } from '@/features/chat-timeline/FlowTimelineViewport';
 import { MessageTurn } from '@/features/chat-timeline/MessageTurn';
+import { TimelineStep } from '@/features/chat-timeline/TimelineStep';
 import { estimateTimelineBlockHeight, flattenTurnToBlocks } from '@/features/chat-timeline/timelineBlocks';
 import { projectActivities } from '@/features/chat-timeline/timelineDisplay';
 import { timelineMotionSlots } from '@/features/chat-timeline/useTimelineMotionBudget';
@@ -28,6 +29,24 @@ function steps(length: number): ToolCallTimelineItem[] {
     activity: { verb: 'read', verbLabel: { active: '读取中', done: '已读取' }, target: `file-${index}` },
   }));
 }
+
+it('折叠思考在标题和耗时之间保留单行，追加时展示最新文本，展开后不重复渲染', () => {
+  const text = '旧内容'.repeat(500) + '\n最新进展';
+  const render = (isActive: boolean, expanded = false) => renderToStaticMarkup(
+    <TimelineStep
+      step={{ kind: 'thinking', isActive, item: { kind: 'thinking', turnId: 'turn', id: 'thought', text, timestampUnixMs: 1 } }}
+      expandedDetails={expanded ? new Set(['details:thought']) : undefined}
+      enterDelayMs={null}
+      showConnector={false}
+    />,
+  );
+  const live = render(true);
+  expect(live).toMatch(/data-slot="timeline-thinking-preview"[^>]*flex-1/);
+  expect(live).toContain('最新进展');
+  expect(live).not.toContain('旧内容'.repeat(500));
+  expect(render(false)).toContain('最新进展');
+  expect(render(true, true)).not.toContain('data-slot="timeline-thinking-preview"');
+});
 
 function splitTurn(): TimelineTurn {
   const nodes = steps(12);

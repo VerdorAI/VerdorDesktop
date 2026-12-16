@@ -417,7 +417,7 @@ function extractFilePathFromRecord(obj: JsonRecord | null, allowNested: boolean)
     }
   }
 
-  const inlinePatch = readStringField(obj, ['patch', 'diff', 'unified_diff', 'unifiedDiff', 'input']);
+  const inlinePatch = readStringField(obj, ['patch', 'patchText', 'patch_text', 'diff', 'unified_diff', 'unifiedDiff', 'input']);
   if (inlinePatch) {
     const fromPatch = extractFilePathFromPatchText(inlinePatch);
     if (fromPatch) return fromPatch;
@@ -440,6 +440,15 @@ function extractFilePathFromRecord(obj: JsonRecord | null, allowNested: boolean)
   }
 
   return '';
+}
+
+// 流式参数尚未闭合时只读开头已经完整的路径字段或补丁文件头，不把正文里的示例路径当成目标。
+function extractStreamingEditPath(raw: string): string {
+  const prefix = raw.slice(0, 8192);
+  const first = /^\s*\{\s*"\w+"\s*:\s*"(?:[^"\\]|\\.)*"/.exec(prefix);
+  if (first) return extractFilePathFromRecord(safeParseJson(`${first[0]}}`), false);
+  const patch = /^\s*\{\s*"(?:patch|patchText|patch_text|input)"\s*:\s*"(\*\*\* Begin Patch\\n\*\*\* (?:Update|Add|Delete) File: [^"\\]+)\\n/.exec(prefix);
+  return patch ? extractFilePathFromPatchText(patch[1].replace('\\n', '\n')) : '';
 }
 
 function extractFilePathFromToolTitle(toolName: string): string {
@@ -632,6 +641,7 @@ export function classifyActivityStep(
 
   const verb = classifyBaseVerb(normalizedName);
   const filePath = extractActivityFilePath(toolName, input, output, verb) ||
+    (verb === 'edit' && !input ? extractStreamingEditPath(inputJson) : '') ||
     (verb === 'search' ? readStringField(input, ['directory', 'dir', 'root']) : '') ||
     (verb === 'read' || verb === 'edit' ? options?.previousFilePath || '' : '');
   const diffStats = verb === 'edit' ? parseDiffStats(inputJson, output) : undefined;
