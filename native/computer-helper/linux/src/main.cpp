@@ -89,25 +89,51 @@ int main() {
           verdor::protocol::write_error(out_mu, id, ec, em);
         }
       } else if (method == "act") {
-        std::string lease_id = param_str("lease_id");
-        std::string request_id = param_str("request_id");
-        std::string snapshot_id = param_str("snapshot_id");
-        std::string ref = param_str("ref");
-        std::string action = param_str("action");
-        if (lease_id.empty() || request_id.empty() || snapshot_id.empty() || ref.empty() || action.empty()) {
+        verdor::protocol::ActParams act_p;
+        act_p.lease_id = param_str("lease_id");
+        act_p.request_id = param_str("request_id");
+        act_p.snapshot_id = param_str("snapshot_id");
+        act_p.ref = param_str("ref");
+        act_p.action = param_str("action");
+        const bool is_semantic = (act_p.action == "press" || act_p.action == "set_value");
+        if (act_p.lease_id.empty() || act_p.request_id.empty() || act_p.snapshot_id.empty() ||
+            act_p.action.empty() || (is_semantic && act_p.ref.empty())) {
           verdor::protocol::write_error(out_mu, id, "invalid_params", "act missing required parameters");
           continue;
         }
-        std::optional<std::string> val_opt;
-        if (params_val && params_val->get("value") && params_val->get("value")->is_string()) {
-          val_opt = params_val->get("value")->as_string();
+        if (params_val) {
+          if (const auto* v = params_val->get("value"); v && v->is_string()) {
+            act_p.value = v->as_string();
+          }
+          if (const auto* v = params_val->get("expected_value"); v && v->is_string()) {
+            act_p.expected_value = v->as_string();
+          }
+          if (const auto* v = params_val->get("ratio_x"); v && v->is_number()) {
+            act_p.ratio_x = v->as_double();
+          }
+          if (const auto* v = params_val->get("ratio_y"); v && v->is_number()) {
+            act_p.ratio_y = v->as_double();
+          }
+          if (const auto* v = params_val->get("button"); v && v->is_string()) {
+            act_p.button = v->as_string();
+          }
+          if (const auto* v = params_val->get("clicks"); v && v->is_number()) {
+            act_p.clicks = static_cast<int>(v->as_int());
+          }
+          if (const auto* v = params_val->get("key"); v && v->is_string()) {
+            act_p.key = v->as_string();
+          }
+          if (const auto* v = params_val->get("delta_x"); v && v->is_number()) {
+            act_p.delta_x = static_cast<int>(v->as_int());
+          }
+          if (const auto* v = params_val->get("delta_y"); v && v->is_number()) {
+            act_p.delta_y = static_cast<int>(v->as_int());
+          }
+          if (const auto* v = params_val->get("prepare_only"); v && v->is_bool()) {
+            act_p.prepare_only = v->as_bool(false);
+          }
         }
-        std::optional<std::string> exp_opt;
-        if (params_val && params_val->get("expected_value") && params_val->get("expected_value")->is_string()) {
-          exp_opt = params_val->get("expected_value")->as_string();
-        }
-        bool prepare_only = params_val && params_val->get("prepare_only") ? params_val->get("prepare_only")->as_bool(false) : false;
-        auto res = engine.act(lease_id, request_id, snapshot_id, ref, action, val_opt, exp_opt, prepare_only, deadline);
+        auto res = engine.act(act_p, deadline);
         verdor::protocol::write_response(out_mu, id, verdor::json::Value(std::move(res)));
       } else if (method == "poll_window_state") {
         std::string lease_id = param_str("lease_id");

@@ -95,6 +95,7 @@ describe('BrowserAutomationController', () => {
     const stateEvents: BrowserControlStateEvent[] = [];
     const materializeEvents: BrowserTabMaterializeEvent[] = [];
 
+    const showTakeoverHint = vi.fn();
     const surfaces = {
       setHooks: vi.fn(),
       getWebContents: (k: BrowserSurfaceKey) => wcMap.get(k) ?? null,
@@ -107,6 +108,7 @@ describe('BrowserAutomationController', () => {
       disposeView: vi.fn((k: BrowserSurfaceKey) => {
         wcMap.delete(k);
       }),
+      showTakeoverHint,
     } as unknown as BrowserSurfaceManager;
 
     const controller = new BrowserAutomationController({
@@ -127,11 +129,11 @@ describe('BrowserAutomationController', () => {
       onElementAnnotated: vi.fn(),
     });
 
-    return { controller, wcMap, stateEvents, materializeEvents };
+    return { controller, wcMap, stateEvents, materializeEvents, showTakeoverHint };
   }
 
-  it('materializes AI tab, supports Daemon schema actions/params, ignores synthetic echo, and pauses on human input', async () => {
-    const { controller, wcMap, stateEvents } = setup();
+  it('materializes AI tab, supports Daemon schema actions/params, ignores synthetic echo, and pauses on double-click human input', async () => {
+    const { controller, wcMap, stateEvents, showTakeoverHint } = setup();
 
     const openRes = await controller.executeCommand({
       requestId: 'r1',
@@ -234,8 +236,16 @@ describe('BrowserAutomationController', () => {
 
     expect(controller.isSurfaceControlled(surfaceKey)).toBe(true);
 
-    // 真实人工鼠标按下必须立即无缝接管并提升 controlEpoch。
-    wc.emit('before-mouse-event', {}, { type: 'mouseDown', button: 'left' });
+    // 真实人工首次单击仅弹轻提醒不暂停，切窗快捷键不误暂停，1.5 秒内第二次点击（双击）才无缝接管并提升 controlEpoch。
+    wc.emit('before-input-event', {}, { type: 'keyDown', key: 'Meta', meta: true });
+    wc.emit('before-input-event', {}, { type: 'keyDown', key: 'Tab', meta: true });
+    expect(controller.isSurfaceControlled(surfaceKey)).toBe(true);
+
+    wc.emit('before-mouse-event', {}, { type: 'mouseDown', button: 'left', x: 120, y: 80 });
+    expect(controller.isSurfaceControlled(surfaceKey)).toBe(true);
+    expect(showTakeoverHint).toHaveBeenCalledTimes(1);
+
+    wc.emit('before-mouse-event', {}, { type: 'mouseDown', button: 'left', x: 120, y: 80 });
     expect(controller.isSurfaceControlled(surfaceKey)).toBe(false);
     expect(stateEvents.at(-1)?.controlState).toBe('paused_by_human');
 

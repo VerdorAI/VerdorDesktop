@@ -230,6 +230,24 @@ class BaseDofOverlayManager<K extends string, TContext> {
     this.runOverlayScript(slot, 'window.__verdorScanWave && window.__verdorScanWave();');
   }
 
+  /** 在受控窗口透明光幕上短暂浮现“再点一次接管控制”轻提示气泡（Browser Use 与 Computer Use 共用）。 */
+  public showTakeoverHint(key: K, message: string, x?: number, y?: number): void {
+    const slot = this.slots.get(key);
+    if (!slot || slot.occluded || slot.mode !== 'agent_controlled') return;
+    const { width, height } = this.adapter.resolveViewportSize(slot.context);
+    const hasCoords =
+      typeof x === 'number' &&
+      Number.isFinite(x) &&
+      typeof y === 'number' &&
+      Number.isFinite(y);
+    const clampedX = hasCoords ? Math.max(24, Math.min(width - 24, x!)) : null;
+    const clampedY = hasCoords ? Math.max(28, Math.min(height - 28, y!)) : null;
+    this.runOverlayScript(
+      slot,
+      `window.__verdorShowTakeoverHint && window.__verdorShowTakeoverHint(${JSON.stringify(message)}, ${JSON.stringify(clampedX)}, ${JSON.stringify(clampedY)});`,
+    );
+  }
+
   public syncAll(): void {
     for (const [key, slot] of [...this.slots.entries()]) {
       this.syncSlot(key, slot);
@@ -561,6 +579,11 @@ export class NativeDofOverlayManager {
     this.core.triggerScanWave(paneKey);
   }
 
+  /** 在浏览器受控窗口内首次单击时短暂弹出“再点一次接管控制”轻提示气泡。 */
+  public showTakeoverHint(paneKey: BrowserSurfaceKey, message: string, x?: number, y?: number): void {
+    this.core.showTakeoverHint(paneKey, message, x, y);
+  }
+
   /** 同步表面最新几何矩形（与 `WebContentsView.setBounds` 同拍更新）。 */
   public syncBounds(paneKey: BrowserSurfaceKey, bounds: BrowserViewportBounds): void {
     const slot = this.core.getSlot(paneKey);
@@ -854,6 +877,11 @@ export class ExternalWindowDofOverlayManager {
     this.core.triggerScanWave(slotKey);
   }
 
+  /** 在外部受控窗口内首次单击时短暂弹出“再点一次接管控制”轻提示气泡。 */
+  public showTakeoverHint(slotKey: string, message: string, x?: number, y?: number): void {
+    this.core.showTakeoverHint(slotKey, message, x, y);
+  }
+
   /** 销毁单个外部窗口槽位对应的覆盖层资源。 */
   public dispose(slotKey: string): void {
     this.core.dispose(slotKey);
@@ -1133,6 +1161,50 @@ export const OVERLAY_SHELL_HTML = `<!doctype html>
     background: rgba(114, 236, 186, 0.32);
     filter: blur(1px);
   }
+
+  /* 受控窗口内首次单击时的非侵入轻提示气泡（双击才真正接管） */
+  #takeover-hint {
+    position: fixed;
+    left: 50%;
+    top: 18px;
+    transform: translate3d(-50%, -6px, 0) scale(0.96);
+    opacity: 0;
+    z-index: 20;
+    pointer-events: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    max-width: min(320px, calc(100% - 28px));
+    padding: 6px 12px;
+    border-radius: 9999px;
+    background: rgba(20, 26, 23, 0.88);
+    border: 1px solid rgba(54, 184, 134, 0.45);
+    box-shadow: 0 10px 26px -10px rgba(8, 22, 16, 0.56);
+    color: #eef6f2;
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Segoe UI", sans-serif;
+    font-size: 12px;
+    font-weight: 500;
+    line-height: 1.3;
+    white-space: nowrap;
+    transition: opacity 160ms ease-out, transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  #takeover-hint.is-visible {
+    opacity: 1;
+    transform: translate3d(-50%, 0, 0) scale(1);
+  }
+  #takeover-hint-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 9999px;
+    flex-shrink: 0;
+    background: #36b886;
+    box-shadow: 0 0 8px rgba(54, 184, 134, 0.8);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    #takeover-hint {
+      transition: none;
+    }
+  }
 </style>
 </head>
 <body>
@@ -1167,13 +1239,45 @@ export const OVERLAY_SHELL_HTML = `<!doctype html>
     </div>
   </div>
 
+  <div id="takeover-hint" aria-hidden="true">
+    <span id="takeover-hint-dot"></span>
+    <span id="takeover-hint-text"></span>
+  </div>
+
   <script>
     let currentBreathAnim = null;
     let cursorRafId = null;
     let waveRafId = null;
+    let takeoverHintTimer = null;
     let currentPalette = null;
     let cursorX = -100;
     let cursorY = -100;
+
+    window.__verdorShowTakeoverHint = (message, x, y) => {
+      const box = document.getElementById('takeover-hint');
+      const text = document.getElementById('takeover-hint-text');
+      if (!box || !text) return;
+      text.textContent = String(message || '再点一次以接管控制');
+      const w = Math.max(120, window.innerWidth || 800);
+      const h = Math.max(120, window.innerHeight || 600);
+      if (typeof x === 'number' && typeof y === 'number' && Number.isFinite(x) && Number.isFinite(y)) {
+        const clampedX = Math.max(120, Math.min(w - 120, x));
+        const clampedY = y > 68 ? Math.max(18, y - 42) : Math.min(h - 46, y + 22);
+        box.style.left = clampedX + 'px';
+        box.style.top = clampedY + 'px';
+      } else {
+        box.style.left = '50%';
+        box.style.top = '18px';
+      }
+      box.classList.add('is-visible');
+      if (takeoverHintTimer !== null) {
+        clearTimeout(takeoverHintTimer);
+      }
+      takeoverHintTimer = setTimeout(() => {
+        box.classList.remove('is-visible');
+        takeoverHintTimer = null;
+      }, 1550);
+    };
 
     function applyPaletteToCursor(p) {
       const shape = document.getElementById('cursor-shape');

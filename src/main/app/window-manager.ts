@@ -65,6 +65,12 @@ export interface WindowManagerOptions {
    * 可选回调：当主工作台窗口关闭或执行整页重载时触发，用于通知深链控制器重置渲染层握手态。
    */
   onMainWindowDetached?: () => void;
+
+  /**
+   * 可选回调：当主工作台窗口前后台状态（聚焦/失焦/最小化/隐藏/恢复）变化时触发，
+   * 用于联动 Computer Use 外部悬浮胶囊显隐（前台时由主窗口 DockedRim 承接，后台/最小化时才显示顶部浮窗）。
+   */
+  onMainWindowForegroundChanged?: (foreground: boolean) => void;
 }
 
 /**
@@ -91,6 +97,7 @@ export class WindowManager {
 
   private readonly browserSurfaces?: BrowserSurfaceManager;
   private readonly onMainWindowDetached?: () => void;
+  private readonly onMainWindowForegroundChanged?: (foreground: boolean) => void;
   private mainWindow: BrowserWindow | null = null;
   private saveBoundsTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -103,6 +110,7 @@ export class WindowManager {
     this.store = options.store;
     this.browserSurfaces = options.browserSurfaces;
     this.onMainWindowDetached = options.onMainWindowDetached;
+    this.onMainWindowForegroundChanged = options.onMainWindowForegroundChanged;
     this.preloadPath = options.preloadPath ?? path.join(__dirname, '../preload/index.cjs');
     this.rendererIndexPath =
       options.rendererIndexPath ?? path.join(__dirname, '../renderer/index.html');
@@ -119,6 +127,18 @@ export class WindowManager {
    */
   public getMainWindow(): BrowserWindow | null {
     return this.mainWindow && !this.mainWindow.isDestroyed() ? this.mainWindow : null;
+  }
+
+  /**
+   * 判断主工作台窗口当前是否正处于桌面可见前台（未最小化、可见且持有焦点）。
+   */
+  public isMainWindowForeground(): boolean {
+    const win = this.getMainWindow();
+    if (!win) return false;
+    const minimized = typeof win.isMinimized === 'function' ? win.isMinimized() : false;
+    const visible = typeof win.isVisible === 'function' ? win.isVisible() : true;
+    const focused = typeof win.isFocused === 'function' ? win.isFocused() : false;
+    return !minimized && visible && focused;
   }
 
   private resolveInitialBackgroundColor(): string {
@@ -338,11 +358,29 @@ export class WindowManager {
       logMainInfo('window', 'Main window recovered responsiveness');
     });
 
+    const emitForegroundChanged = () => {
+      this.onMainWindowForegroundChanged?.(this.isMainWindowForeground());
+    };
+
     // 仅在窗口被明确最小化/隐藏/恢复/展示时通知渲染层，绝不将 blur 视作不可见（严格防回归 BUG 0025，BUG 0087 主线 D）。
-    win.on('minimize', () => emitWindowVisibility(false, 'minimize'));
-    win.on('hide', () => emitWindowVisibility(false, 'hide'));
-    win.on('restore', () => emitWindowVisibility(resolveWindowVisible(), 'restore'));
-    win.on('show', () => emitWindowVisibility(resolveWindowVisible(), 'show'));
+    win.on('minimize', () => {
+      emitWindowVisibility(false, 'minimize');
+      emitForegroundChanged();
+    });
+    win.on('hide', () => {
+      emitWindowVisibility(false, 'hide');
+      emitForegroundChanged();
+    });
+    win.on('restore', () => {
+      emitWindowVisibility(resolveWindowVisible(), 'restore');
+      emitForegroundChanged();
+    });
+    win.on('show', () => {
+      emitWindowVisibility(resolveWindowVisible(), 'show');
+      emitForegroundChanged();
+    });
+    win.on('focus', () => emitForegroundChanged());
+    win.on('blur', () => emitForegroundChanged());
 
     win.on('resize', () => this.schedulePersistBounds(win));
     win.on('move', () => this.schedulePersistBounds(win));
@@ -357,6 +395,7 @@ export class WindowManager {
       if (this.mainWindow === win) {
         this.disposeBrowserSurfaces();
         this.mainWindow = null;
+        this.onMainWindowForegroundChanged?.(false);
         this.onMainWindowDetached?.();
       }
     });

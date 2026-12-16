@@ -241,6 +241,7 @@ if (hasSingleInstanceLock) {
       helperClient: computerHelperClient,
       bridge: connectionManager.getBridge().computerBridgeService,
       desktopVersion: app.getVersion(),
+      isMainWindowForeground: () => windowManager?.isMainWindowForeground() ?? false,
       onStateChanged: (snapshot) => {
         broadcastToWindows(IPC_EVENTS.computerStateChanged, snapshot);
       },
@@ -258,6 +259,9 @@ if (hasSingleInstanceLock) {
       browserSurfaces,
       onMainWindowDetached: () => {
         deepLinkController.markRendererDetached();
+      },
+      onMainWindowForegroundChanged: (foreground) => {
+        computerController.setMainWindowForeground(foreground);
       },
     });
     deepLinkController.setFocusWindowHandler(() => {

@@ -436,6 +436,8 @@ export const IPC_INVOKE = {
   computerStop: 'verdor:computer:stop',
   /** ComputerService：打开系统权限设置页引导授予辅助功能或录屏权限。 */
   computerOpenPermissions: 'verdor:computer:open-permissions',
+  /** ComputerService：主窗口输入舱 DockedRim 提交本地一次一确认动作或单帧画面裁决。 */
+  computerRespondConfirmation: 'verdor:computer:respond-confirmation',
 } as const;
 
 // ==============================

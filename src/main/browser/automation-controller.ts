@@ -148,6 +148,8 @@ interface ControlledSurfaceState {
   approvedHosts: Set<string>;
   syntheticMouseQueue: SyntheticMouseExpectation[];
   syntheticKeyQueue: SyntheticKeyExpectation[];
+  /** 受控网页内上一次非合成人工单击的时间戳（毫秒），用于“单击提醒、双击接管”判定。 */
+  lastHumanClickAt: number;
   lastScreenshotMeta?: ScreenshotScaleMeta;
   consoleRing: SanitizedConsoleEntry[];
   networkRing: SanitizedNetworkEntry[];
@@ -171,6 +173,8 @@ const MAX_SCREENSHOT_PNG_BYTES = 2 * 1024 * 1024;
 const SCREENSHOT_DEFAULT_MAX_LONG_EDGE = 1280;
 const SCREENSHOT_TARGET_COMPRESSED_BYTES = 450 * 1024;
 const MATERIALIZE_TIMEOUT_MS = 8_000;
+const BROWSER_DOUBLE_CLICK_TAKEOVER_WINDOW_MS = 1_500;
+const MODIFIER_ONLY_KEYS = new Set(['Meta', 'Control', 'Alt', 'Shift', 'CapsLock', 'Super']);
 const DEFAULT_ALLOWED_DOMAINS = ['localhost', '127.0.0.1', '::1'];
 
 /**
@@ -1261,6 +1265,7 @@ export class BrowserAutomationController {
       approvedHosts: new Set(),
       syntheticMouseQueue: [],
       syntheticKeyQueue: [],
+      lastHumanClickAt: 0,
       consoleRing: [],
       networkRing: [],
       networkById: new Map(),
@@ -1329,17 +1334,45 @@ export class BrowserAutomationController {
     const onBeforeMouse = (_event: Electron.Event, mouse: Electron.MouseInputEvent) => {
       if (entry.controlState !== 'agent_controlled') return;
       const type = String(mouse.type ?? '');
-      if (type !== 'mouseDown' && type !== 'mouseWheel' && type !== 'contextMenu') return;
+      if (type !== 'mouseDown' && type !== 'contextMenu') return;
       const button = String((mouse as { button?: string }).button ?? 'none');
       if (this.consumeExpectedSyntheticMouse(entry, type, button)) return;
-      // 绝不 preventDefault()：人类输入零吞没，立即无缝接管。
-      this.pauseEntry(entry, 'paused_by_human', 'human_mouse_input');
+
+      // 单击提醒、双击接管（与 Computer Use 保持一致）：
+      // 首次单击仅在共享光幕上浮现轻提醒，1.5 秒内再次点击或系统双击才真正接管暂停。
+      const now = Date.now();
+      const clickCount = Number((mouse as { clickCount?: number }).clickCount ?? 1);
+      const isDoubleTakeover =
+        clickCount >= 2 ||
+        (entry.lastHumanClickAt > 0 &&
+          now - entry.lastHumanClickAt <= BROWSER_DOUBLE_CLICK_TAKEOVER_WINDOW_MS);
+
+      if (isDoubleTakeover) {
+        entry.lastHumanClickAt = 0;
+        // 绝不 preventDefault()：人类输入零吞没，立即无缝接管。
+        this.pauseEntry(entry, 'paused_by_human', 'human_mouse_input');
+        return;
+      }
+
+      entry.lastHumanClickAt = now;
+      const mx = Number((mouse as { x?: number }).x);
+      const my = Number((mouse as { y?: number }).y);
+      this.deps.surfaces.showTakeoverHint?.(
+        entry.surfaceKey,
+        '当前由幽篁浏览中 · 再点一次接管控制',
+        Number.isFinite(mx) ? mx : undefined,
+        Number.isFinite(my) ? my : undefined,
+      );
     };
 
     const onBeforeInput = (_event: Electron.Event, input: Electron.Input) => {
       if (entry.controlState !== 'agent_controlled') return;
       if (input.type !== 'keyDown') return;
-      if (this.consumeExpectedSyntheticKey(entry, String(input.key ?? ''))) return;
+      const key = String(input.key ?? '');
+      // 忽略纯修饰键与系统切换/复制快捷键（如 Cmd+Tab、Cmd+C），避免切换窗口时误暂停。
+      if (MODIFIER_ONLY_KEYS.has(key) || input.meta || input.control) return;
+      if (this.consumeExpectedSyntheticKey(entry, key)) return;
+      entry.lastHumanClickAt = 0;
       this.pauseEntry(entry, 'paused_by_human', 'human_keyboard_input');
     };
 

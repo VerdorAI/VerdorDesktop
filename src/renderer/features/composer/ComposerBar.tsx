@@ -34,10 +34,12 @@ import { useSessionStore } from '@/stores/session.store';
 import { useUiStore } from '@/stores/ui.store';
 import { tryNormalizeWorkspaceRelativePath, useWorkspaceStore } from '@/stores/workspace.store';
 import { ComposerAttachments, formatAttachmentBytes, type ExternalAttachmentItem } from './ComposerAttachments';
-import { ComputerHandbackBanner } from './ComputerHandbackBanner';
+import { ComputerUseRimContent } from './ComputerUseRimContent';
 import { consumeDraft, readDraft, sessionDraftKey, updateDraft, useComposerDraft, welcomeDraftKey } from './composerDraft';
 import {
   ComposerDockedRim,
+  DOCKED_RIM_PRIORITY,
+  type ComposerDockedRimConfig,
   type ComposerDockedRimInput,
 } from './ComposerDockedRim';
 import { ComposerToolbar } from './ComposerToolbar';
@@ -363,7 +365,9 @@ const DraftComposer = React.memo(function DraftComposer({
   const loadingComputerWindows = useComputerStore((s) => s.loadingWindows);
   const computerWindowsError = useComputerStore((s) => s.windowsError);
   const computerStatus = useComputerStore((s) => s.status);
+  const computerActiveLease = useComputerStore((s) => s.activeLease);
   const computerHandbackHint = useComputerStore((s) => s.handbackHint);
+  const computerPendingConfirm = useComputerStore((s) => s.pendingLocalConfirm);
   const computerUseEnabled =
     computerGateEligible &&
     Boolean(
@@ -1841,35 +1845,127 @@ const DraftComposer = React.memo(function DraftComposer({
     />
   ) : null;
 
-  const renderedComputerHandbackDock =
+  // 前台可见时，将本会话相关的本地电脑控制状态、一次一确认卡片与 120 秒交还条统一收口至输入舱 DockedRim，
+  // 彻底消除“顶部外部胶囊 + 输入舱重复胶囊”的双轨重复呈现。
+  const effectiveComputerLease =
     computerGateEligible &&
+    computerActiveLease &&
+    (!effectiveSessionId ||
+      !computerActiveLease.sessionId ||
+      computerActiveLease.sessionId === effectiveSessionId)
+      ? computerActiveLease
+      : null;
+
+  const effectiveComputerPendingConfirm =
+    computerGateEligible &&
+    computerPendingConfirm &&
+    (!effectiveComputerLease || computerPendingConfirm.leaseId === effectiveComputerLease.leaseId)
+      ? computerPendingConfirm
+      : null;
+
+  const effectiveComputerHandbackHint =
+    computerGateEligible &&
+    !effectiveComputerLease &&
+    !effectiveComputerPendingConfirm &&
     computerHandbackHint &&
     (!effectiveSessionId ||
       !computerHandbackHint.sessionId ||
-      computerHandbackHint.sessionId === effectiveSessionId) ? (
-      <ComputerHandbackBanner
-        hint={computerHandbackHint}
-        onConfirmHandback={(leaseId) => {
-          void useComputerStore
-            .getState()
-            .confirmHandback(leaseId)
-            .then((res) => {
-              if (!res.ok) {
-                pushToast(res.errorMessage || '暂无法交还窗口控制，请稍后重试', 'warning');
-              }
-            })
-            .catch((err) => {
-              pushToast(
-                err instanceof Error ? err.message : '交还窗口控制失败，请稍后重试',
-                'warning',
-              );
-            });
-        }}
-        onDismissHandback={(leaseId) =>
-          void useComputerStore.getState().dismissHandback(leaseId)
-        }
-      />
-    ) : null;
+      computerHandbackHint.sessionId === effectiveSessionId)
+      ? computerHandbackHint
+      : null;
+
+  const computerDockedRimConfig = React.useMemo<ComposerDockedRimConfig | null>(() => {
+    if (!effectiveComputerPendingConfirm && !effectiveComputerLease && !effectiveComputerHandbackHint) {
+      return null;
+    }
+    const tone: ComposerDockedRimConfig['tone'] = effectiveComputerPendingConfirm
+      ? 'amber'
+      : effectiveComputerLease?.state === 'unknown'
+        ? 'destructive'
+        : effectiveComputerHandbackHint
+          ? 'amber'
+          : 'default';
+    const key = effectiveComputerPendingConfirm
+      ? `computer-confirm:${effectiveComputerPendingConfirm.confirmId}`
+      : effectiveComputerLease
+        ? `computer-lease:${effectiveComputerLease.leaseId}`
+        : `computer-handback:${effectiveComputerHandbackHint!.leaseId}`;
+
+    return {
+      key,
+      priority: DOCKED_RIM_PRIORITY.COMPUTER_CONTROL,
+      presentation: 'docked',
+      tone,
+      role: 'region',
+      ariaLabel: '本地电脑控制状态与操作确认',
+      dataSlot: 'computer-use-rim-dock',
+      content: (
+        <ComputerUseRimContent
+          activeLease={effectiveComputerLease}
+          pendingConfirm={effectiveComputerPendingConfirm}
+          handbackHint={effectiveComputerHandbackHint}
+          onRespondConfirmation={(confirmId, decision) => {
+            void useComputerStore
+              .getState()
+              .respondConfirmation(confirmId, decision)
+              .then((res) => {
+                if (!res.ok) {
+                  pushToast(res.errorMessage || '提交操作确认失败，请重试', 'warning');
+                }
+              })
+              .catch((err) => {
+                pushToast(
+                  err instanceof Error ? err.message : '提交操作确认失败，请重试',
+                  'warning',
+                );
+              });
+          }}
+          onTakeover={(leaseId) => {
+            void useComputerStore.getState().takeover(leaseId);
+          }}
+          onStop={(leaseId) => {
+            void useComputerStore.getState().stop(leaseId);
+          }}
+          onConfirmHandback={(leaseId) => {
+            void useComputerStore
+              .getState()
+              .confirmHandback(leaseId)
+              .then((res) => {
+                if (!res.ok) {
+                  pushToast(res.errorMessage || '暂无法交还窗口控制，请稍后重试', 'warning');
+                }
+              })
+              .catch((err) => {
+                pushToast(
+                  err instanceof Error ? err.message : '交还窗口控制失败，请稍后重试',
+                  'warning',
+                );
+              });
+          }}
+          onDismissHandback={(leaseId) =>
+            void useComputerStore.getState().dismissHandback(leaseId)
+          }
+        />
+      ),
+    };
+  }, [
+    effectiveComputerHandbackHint,
+    effectiveComputerLease,
+    effectiveComputerPendingConfirm,
+    pushToast,
+  ]);
+
+  const effectiveDockedRim = React.useMemo<ComposerDockedRimInput>(() => {
+    if (!computerDockedRimConfig) {
+      return dockedRim;
+    }
+    if (!dockedRim) {
+      return [computerDockedRimConfig];
+    }
+    return Array.isArray(dockedRim)
+      ? [...dockedRim, computerDockedRimConfig]
+      : [dockedRim, computerDockedRimConfig];
+  }, [computerDockedRimConfig, dockedRim]);
 
   return (
     <div
@@ -1889,10 +1985,9 @@ const DraftComposer = React.memo(function DraftComposer({
         style={composerMaxWidthStyle}
         className="relative mx-auto w-full space-y-2.5"
       >
-        {topDockSlot || renderedComputerHandbackDock || renderedContinuationDock ? (
+        {topDockSlot || renderedContinuationDock ? (
           <div data-slot="composer-top-dock-slot" className="w-full space-y-2">
             {topDockSlot}
-            {renderedComputerHandbackDock}
             {renderedContinuationDock}
           </div>
         ) : null}
@@ -1924,9 +2019,9 @@ const DraftComposer = React.memo(function DraftComposer({
             }
           />
 
-          {dockedRim !== undefined ? (
+          {effectiveDockedRim !== undefined ? (
             <ComposerDockedRim
-              config={dockedRim}
+              config={effectiveDockedRim}
               layer="docked"
               motionMode={isWindowVisible ? resolvedMotionMode : 'off'}
             />
@@ -1937,9 +2032,9 @@ const DraftComposer = React.memo(function DraftComposer({
           ) : null}
 
           <div className="relative">
-            {dockedRim !== undefined ? (
+            {effectiveDockedRim !== undefined ? (
               <ComposerDockedRim
-                config={dockedRim}
+                config={effectiveDockedRim}
                 layer="floating-glass"
                 motionMode={isWindowVisible ? resolvedMotionMode : 'off'}
               />

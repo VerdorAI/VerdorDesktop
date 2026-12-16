@@ -149,6 +149,8 @@ export interface HelperPollWindowStateResult {
   readonly interventionReason: string;
   readonly isMinimized?: boolean;
   readonly occluded?: boolean;
+  readonly humanClickHintSeq?: number;
+  readonly humanClickPointDip?: { readonly x: number; readonly y: number } | null;
 }
 
 /** `ComputerController` 消费的辅助执行器传输抽象，便于生产原生进程与单测/端到端替身共享逻辑。 */
@@ -639,6 +641,7 @@ export class ComputerHelperClient implements ComputerHelperTransport {
     const raw = (await this.callRpc('poll_window_state', {
       lease_id: params.leaseId,
     })) as Record<string, unknown>;
+    const hintPt = raw.human_click_point_dip as Record<string, unknown> | null | undefined;
     return {
       alive: Boolean(raw.alive),
       frontmost: Boolean(raw.frontmost),
@@ -649,6 +652,12 @@ export class ComputerHelperClient implements ComputerHelperTransport {
         typeof raw.intervention_reason === 'string' ? raw.intervention_reason : '',
       ...(typeof raw.is_minimized === 'boolean' ? { isMinimized: raw.is_minimized } : {}),
       ...(typeof raw.occluded === 'boolean' ? { occluded: raw.occluded } : {}),
+      ...(typeof raw.human_click_hint_seq === 'number'
+        ? { humanClickHintSeq: raw.human_click_hint_seq }
+        : {}),
+      ...(hintPt && typeof hintPt.x === 'number' && typeof hintPt.y === 'number'
+        ? { humanClickPointDip: { x: hintPt.x, y: hintPt.y } }
+        : {}),
     };
   }
 

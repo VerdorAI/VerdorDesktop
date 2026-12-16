@@ -13,7 +13,7 @@
  * - 人工接管、失焦、锁屏、窗口缩小或点击停止后立即释放锁与凭据，保留最多 120 秒无授权交还提醒。
  */
 
-import { BrowserWindow, desktopCapturer, nativeTheme, powerMonitor, shell } from 'electron';
+import { desktopCapturer, nativeTheme, powerMonitor, shell } from 'electron';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -101,6 +101,8 @@ export interface ComputerControllerDeps {
   readonly pollIntervalMs?: number;
   readonly confirmTimeoutMs?: number;
   readonly handbackTtlMs?: number;
+  /** 可选主窗口前台可见性探测器：返回 `true` 时说明用户正在查看 Verdor 主窗，顶部外部悬浮胶囊自动隐藏，改由输入舱 DockedRim 承接。 */
+  readonly isMainWindowForeground?: () => boolean;
   readonly onStateChanged?: (snapshot: ComputerControlStatusSnapshot) => void;
   readonly onHandbackHintChanged?: (hint: ComputerHandbackHint | null) => void;
   readonly onTrayStatusChanged?: (
@@ -127,6 +129,8 @@ interface ActiveLeaseRecord {
   readonly overlaySlotKey: string;
   readonly startedAt: number;
   overlayEnabled: boolean;
+  overlayOccluded: boolean;
+  lastHumanClickHintSeq: number;
   state: ComputerControlState;
   targetAlive: boolean;
   bounds: ComputerWindowBoundsDip | null;
@@ -165,11 +169,13 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
   private readonly pollIntervalMs: number;
   private readonly confirmTimeoutMs: number;
   private readonly handbackTtlMs: number;
+  private readonly isMainWindowForeground?: () => boolean;
   private readonly onStateChanged?: (snapshot: ComputerControlStatusSnapshot) => void;
   private readonly onHandbackHintChanged?: (hint: ComputerHandbackHint | null) => void;
   private readonly onTrayStatusChanged?: ComputerControllerDeps['onTrayStatusChanged'];
 
   private disposed = false;
+  private mainWindowForegroundOverride: boolean | null = null;
   private isLocalTransport = false;
   private screenLocked = false;
   private computerUseEnabled = false;
@@ -201,6 +207,7 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
     this.pollIntervalMs = Math.max(80, deps.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS);
     this.confirmTimeoutMs = Math.max(1000, deps.confirmTimeoutMs ?? DEFAULT_CONFIRM_TIMEOUT_MS);
     this.handbackTtlMs = Math.max(5000, deps.handbackTtlMs ?? DEFAULT_HANDBACK_TTL_MS);
+    this.isMainWindowForeground = deps.isMainWindowForeground;
     this.onStateChanged = deps.onStateChanged;
     this.onHandbackHintChanged = deps.onHandbackHintChanged;
     this.onTrayStatusChanged = deps.onTrayStatusChanged;
@@ -247,6 +254,43 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
     this.pendingConfirm = null;
     clearTimeout(pending.timer);
     pending.resolve(decision);
+  }
+
+  /**
+   * 同步主工作台窗口的前后台状态，立即切换顶层悬浮胶囊的显隐：
+   * - 主窗口在前台可见时隐藏外部顶部胶囊，所有状态与确认统一收口至输入舱 `DockedRim`；
+   * - 主窗口在后台或最小化时展示独立非激活顶层控制浮窗。
+   */
+  public setMainWindowForeground(foreground: boolean): void {
+    if (this.disposed) return;
+    this.mainWindowForegroundOverride = Boolean(foreground);
+    this.syncControlWindowFromRuntime();
+  }
+
+  /**
+   * 由主窗口输入舱 `DockedRim` 提交本地一次一确认动作或单帧画面预览的裁决结果。
+   */
+  public respondConfirmation(
+    confirmId: string,
+    decision: ComputerConfirmDecision,
+  ): ComputerActionResult {
+    const trimmed = typeof confirmId === 'string' ? confirmId.trim() : '';
+    if (!trimmed || (decision !== 'allow_once' && decision !== 'deny')) {
+      return {
+        ok: false,
+        errorCode: 'invalid_argument',
+        errorMessage: '无效的确认请求或裁决结果',
+      };
+    }
+    if (!this.pendingConfirm || this.pendingConfirm.confirmId !== trimmed) {
+      return {
+        ok: false,
+        errorCode: 'confirm_not_found',
+        errorMessage: '该操作确认已过期或已处理',
+      };
+    }
+    this.handleControlWindowConfirmDecision(trimmed, decision);
+    return { ok: true };
   }
 
   // ==============================
@@ -761,37 +805,43 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
         };
       }
 
-      if (poll.userIntervened || (!poll.frontmost && poll.interventionReason !== 'verdor_frontmost')) {
+      if (
+        poll.userIntervened &&
+        poll.interventionReason !== 'focus_changed' &&
+        poll.interventionReason !== 'verdor_frontmost'
+      ) {
         await cleanupFailure();
         return {
           ok: false,
-          errorCode: 'window_not_frontmost',
-          errorMessage: '无法确认目标窗口焦点，请先激活目标窗口后重试',
+          errorCode: poll.interventionReason || 'user_intervened',
+          errorMessage: '检测到窗口状态异常，请确认目标窗口后重试',
         };
       }
 
-      // 3. 挂载独立停止浮窗，并先展开透明光学景深光幕至完全就绪（禁止提前动画或提前发消息）。
+      // 3. 按主窗口前后台状态决定是否展示外部顶层控制浮窗，并展开透明光学景深光幕至完全就绪。
       const armedInfo = this.armedWindows.get(input.sessionId);
       const displayAppName = bindRes.appName || armedInfo?.appName || input.targetAlias || '目标窗口';
       const displayTitle = bindRes.windowTitle || armedInfo?.windowTitle || '';
 
-      this.controlWindow.updateState(
-        {
-          visible: true,
-          themePolarity: this.resolveThemePolarity(),
-          reducedMotion: false,
-          state: 'active',
-          appName: displayAppName,
-          windowTitle: displayTitle,
-          statusText: `正在展开控制画面 · ${displayAppName}`,
-          canTakeover: true,
-          canHandback: false,
-          canStop: true,
-          pendingConfirm: null,
-        },
-        { focusOnConfirm: false },
-      );
-      controlWindowShown = true;
+      if (!this.resolveMainWindowForeground()) {
+        this.controlWindow.updateState(
+          {
+            visible: true,
+            themePolarity: this.resolveThemePolarity(),
+            reducedMotion: false,
+            state: 'active',
+            appName: displayAppName,
+            windowTitle: displayTitle,
+            statusText: `正在展开控制画面 · ${displayAppName}`,
+            canTakeover: true,
+            canHandback: false,
+            canStop: true,
+            pendingConfirm: null,
+          },
+          { focusOnConfirm: false },
+        );
+        controlWindowShown = true;
+      }
 
       if (positioningSupported && liveBounds) {
         this.overlayManager.setExternalMode(tentativeSlotKey, 'agent_controlled', liveBounds, false);
@@ -868,6 +918,8 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
         windowTitle: displayTitle,
         overlaySlotKey: finalSlotKey,
         overlayEnabled: positioningSupported,
+        overlayOccluded: false,
+        lastHumanClickHintSeq: poll.humanClickHintSeq ?? 0,
         startedAt: Date.now(),
         state: 'active',
         targetAlive: true,
@@ -1045,29 +1097,28 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
         await this.teardownActiveLease('target_lost', 'stopped', true);
         return this.failNotDispatched(lease, requestId, 'target_lost', '授权窗口已关闭');
       }
-      if (
+      const shouldHideOverlay =
         Boolean(poll.isMinimized) ||
         Boolean(poll.occluded) ||
-        ((lease.overlayEnabled || bounds !== null) &&
+        (bounds !== null &&
           !isExternalWindowFullyExpanded(bounds, {
             visible: poll.alive,
             minimized: false,
             occluded: false,
-          }))
-      ) {
-        await this.pauseLeaseForHuman(lease, 'window_not_expanded', true, true);
-        return this.failNotDispatched(
-          lease,
-          requestId,
-          'paused_by_human',
-          '目标窗口未完全展开或被遮挡，已交还由你调整',
-        );
-      }
+          }));
 
-      if (bounds && lease.overlayEnabled) {
+      // 焦点切走或目标窗被其他软件遮挡时不再暂停租约：仅自动隐藏贴窗光幕防遮挡，后台继续静默读取。
+      if (lease.overlayEnabled) {
+        lease.overlayOccluded = shouldHideOverlay;
+        if (shouldHideOverlay) {
+          this.overlayManager.setExternalOccluded?.(lease.overlaySlotKey, true);
+        } else if (bounds) {
+          lease.bounds = bounds;
+          this.overlayManager.syncExternalBounds(lease.overlaySlotKey, bounds, false);
+          this.overlayManager.triggerScanWave(lease.overlaySlotKey);
+        }
+      } else if (bounds) {
         lease.bounds = bounds;
-        this.overlayManager.syncExternalBounds(lease.overlaySlotKey, bounds, false);
-        this.overlayManager.triggerScanWave(lease.overlaySlotKey);
       }
 
       const wantImage = Boolean(req.includeImage && this.imagesEnabled);
@@ -1089,7 +1140,7 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
       }
       if (obs.boundsDip) {
         lease.bounds = obs.boundsDip;
-        if (lease.overlayEnabled) {
+        if (lease.overlayEnabled && !lease.overlayOccluded) {
           this.overlayManager.syncExternalBounds(lease.overlaySlotKey, obs.boundsDip, false);
         }
       }
@@ -1174,7 +1225,7 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
       const msg = err instanceof Error ? err.message : '读取窗口内容失败';
       if (code === 'target_lost') {
         await this.teardownActiveLease('target_lost', 'stopped', true);
-      } else if (code === 'window_not_frontmost' || code === 'screen_locked') {
+      } else if (code === 'screen_locked') {
         await this.pauseLeaseForHuman(lease, code, true, true);
       }
       return this.failNotDispatched(lease, requestId, code, mapFriendlyHelperError(code, msg));
@@ -1286,8 +1337,8 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
         return this.failNotDispatched(lease, requestId, 'canceled', '窗口控制已暂停或停止');
       }
 
-      // 4. 在共享透明景深光幕上播放虚拟 AI 指针飞掠与点击水波纹动效。
-      if (lease.overlayEnabled && lease.bounds && prep.actionPointDip) {
+      // 4. 在共享透明景深光幕上播放虚拟 AI 指针飞掠与点击水波纹动效（窗口被遮挡时跳过慢动效，后台直接执行）。
+      if (lease.overlayEnabled && !lease.overlayOccluded && lease.bounds && prep.actionPointDip) {
         const relX = prep.actionPointDip.x - lease.bounds.x;
         const relY = prep.actionPointDip.y - lease.bounds.y;
         const glide = this.overlayManager.moveVirtualCursor(lease.overlaySlotKey, relX, relY);
@@ -1323,7 +1374,7 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
       if (!res.ok) {
         if (res.errorCode === 'target_lost') {
           await this.teardownActiveLease('target_lost', 'stopped', true);
-        } else if (res.errorCode === 'window_not_frontmost' || res.errorCode === 'screen_locked') {
+        } else if (res.errorCode === 'screen_locked') {
           await this.pauseLeaseForHuman(lease, res.errorCode, true, true);
         }
         return {
@@ -1447,7 +1498,7 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
         resolve: settle,
       };
       lease.state = 'awaiting_confirmation';
-      this.syncControlWindowFromRuntime(true);
+      this.syncControlWindowFromRuntime(false);
       this.emitAllState();
     });
   }
@@ -1488,11 +1539,6 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
       const poll = await this.helperClient.pollWindowState({ leaseId: lease.helperLeaseId });
       if (this.activeLease !== lease || this.disposed) return;
 
-      const controlFocused = this.controlWindow.isControlWindowFocused();
-      const verdorFocused =
-        controlFocused ||
-        (typeof BrowserWindow?.getAllWindows === 'function' &&
-          BrowserWindow.getAllWindows().some((win) => !win.isDestroyed() && win.isFocused()));
       if (poll.screenLocked) {
         await this.pauseLeaseForHuman(lease, 'screen_locked', true, true);
         return;
@@ -1503,38 +1549,60 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
       }
 
       const bounds = poll.boundsDip ?? lease.bounds;
-      if (
+      const shouldHideOverlay =
         Boolean(poll.isMinimized) ||
         Boolean(poll.occluded) ||
-        ((lease.overlayEnabled || bounds !== null) &&
+        (bounds !== null &&
           !isExternalWindowFullyExpanded(bounds, {
             visible: poll.alive,
             minimized: false,
             occluded: false,
-          }))
-      ) {
-        await this.pauseLeaseForHuman(lease, 'window_collapsed', true, true);
-        return;
-      }
+          }));
 
-      if (poll.userIntervened && (poll.interventionReason !== 'focus_changed' || !verdorFocused)) {
+      // 仅响应受控窗口内双击接管等显式人工接管信号；切去其他软件（focus_changed）不再自动暂停。
+      if (
+        poll.userIntervened &&
+        poll.interventionReason !== 'focus_changed' &&
+        poll.interventionReason !== 'verdor_frontmost'
+      ) {
         await this.pauseLeaseForHuman(
           lease,
-          poll.interventionReason || 'human_input',
+          poll.interventionReason || 'human_double_click_takeover',
           true,
           true,
         );
         return;
       }
-      if (!poll.frontmost && !verdorFocused && poll.interventionReason !== 'verdor_frontmost' && lease.state !== 'awaiting_confirmation') {
-        await this.pauseLeaseForHuman(lease, 'focus_lost', true, true);
-        return;
-      }
 
+      // 动态同步贴窗光幕显隐与几何：窗口被遮挡或最小化时静默隐藏光幕防穿透，可见时自动恢复跟随。
       if (bounds) {
         lease.bounds = bounds;
-        if (lease.overlayEnabled) {
+      }
+      if (lease.overlayEnabled) {
+        lease.overlayOccluded = shouldHideOverlay;
+        if (shouldHideOverlay) {
+          this.overlayManager.setExternalOccluded?.(lease.overlaySlotKey, true);
+        } else if (bounds) {
           this.overlayManager.syncExternalBounds(lease.overlaySlotKey, bounds, false);
+        }
+      }
+
+      // 受控目标窗口内首次人工单击：仅在光幕浮现轻提示“再点一次接管控制”，绝不中断任务。
+      if (
+        typeof poll.humanClickHintSeq === 'number' &&
+        poll.humanClickHintSeq > lease.lastHumanClickHintSeq
+      ) {
+        lease.lastHumanClickHintSeq = poll.humanClickHintSeq;
+        if (lease.overlayEnabled && !lease.overlayOccluded) {
+          const clickPt = poll.humanClickPointDip;
+          const relX = clickPt && lease.bounds ? clickPt.x - lease.bounds.x : undefined;
+          const relY = clickPt && lease.bounds ? clickPt.y - lease.bounds.y : undefined;
+          this.overlayManager.showTakeoverHint?.(
+            lease.overlaySlotKey,
+            '当前由幽篁操作中 · 再点一次接管控制',
+            relX,
+            relY,
+          );
         }
       }
     } catch {
@@ -1555,7 +1623,18 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
     this.settlePendingConfirm('canceled');
 
     console.info('[computer.pause]', {
-      reason: ['window_collapsed', 'focus_changed', 'focus_lost', 'focused_control_changed', 'screen_locked', 'user_takeover', 'window_not_frontmost'].includes(reason) ? reason : 'other',
+      reason: [
+        'window_collapsed',
+        'focus_changed',
+        'focus_lost',
+        'focused_control_changed',
+        'screen_locked',
+        'user_takeover',
+        'window_not_frontmost',
+        'human_double_click_takeover',
+      ].includes(reason)
+        ? reason
+        : 'other',
       state: lease.state,
     });
     this.activeLease = null;
@@ -1724,10 +1803,30 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
     };
   }
 
-  private syncControlWindowFromRuntime(focusOnConfirm = false): void {
+  private resolveMainWindowForeground(): boolean {
+    if (this.mainWindowForegroundOverride !== null) {
+      return this.mainWindowForegroundOverride;
+    }
+    if (typeof this.isMainWindowForeground === 'function') {
+      try {
+        return Boolean(this.isMainWindowForeground());
+      } catch {
+        return false;
+      }
+    }
+    return false;
+  }
+
+  private syncControlWindowFromRuntime(_focusOnConfirm = false): void {
     const lease = this.activeLease;
     const hint = this.handbackRecord?.hint ?? null;
     const pendingConfirm = this.pendingConfirm?.request ?? null;
+
+    // 主窗口在前台可见时，由主窗口输入舱顶沿 DockedRim 统一承接状态、确认与交还交互，隐藏外部顶部悬浮胶囊，避免重复展示。
+    if (this.resolveMainWindowForeground()) {
+      this.hideControlWindow();
+      return;
+    }
 
     if (lease) {
       let statusText = `正在操作「${lease.appName}」`;
@@ -1749,7 +1848,7 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
         canStop: true,
         pendingConfirm,
       };
-      this.controlWindow.updateState(nextWinState, { focusOnConfirm });
+      this.controlWindow.updateState(nextWinState, { focusOnConfirm: false });
       return;
     }
 

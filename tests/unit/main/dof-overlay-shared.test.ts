@@ -229,7 +229,7 @@ describe('Shared DOF Overlay Core & Auxiliary Control Window', () => {
     externalMgr.disposeAll();
   });
 
-  it('enforces strict IPC sender validation, confirm-only focus toggle, and tray emergency controls', async () => {
+  it('enforces strict IPC sender validation, non-activating confirm overlay, and tray emergency controls', async () => {
     const onIntent = vi.fn();
     const onConfirmDecision = vi.fn();
     const onComputerTakeover = vi.fn();
@@ -268,8 +268,9 @@ describe('Shared DOF Overlay Core & Auxiliary Control Window', () => {
         actionKind: 'set_value', proposedValue: '会议纪要已整理',
       },
     });
-    expect(controlWin.setFocusable).toHaveBeenCalledWith(true);
-    expect(controlWin.focus).toHaveBeenCalled();
+    // 确认卡片展示期间严格保持非激活态，绝不抢占用户当前应用的输入焦点。
+    expect(controlWin.setFocusable).not.toHaveBeenCalledWith(true);
+    expect(controlWin.focus).not.toHaveBeenCalled();
 
     const confirmHandlers = [...(hoisted.ipcHandlers.get(IPC_COMPUTER_CONTROL.confirmDecision) ?? [])];
     confirmHandlers[0](validEvent, { confirmId: 'cfm-1', decision: 'allow_always' });
@@ -282,7 +283,7 @@ describe('Shared DOF Overlay Core & Auxiliary Control Window', () => {
       state: 'active', appName: '备忘录', statusText: '正在操作备忘录',
       canTakeover: true, canHandback: false, canStop: true, pendingConfirm: null,
     });
-    expect(controlWin.setFocusable).toHaveBeenLastCalledWith(false);
+    expect(controlWin.focus).not.toHaveBeenCalled();
 
     const tray = new TrayManager({ iconPath: '/tmp/tray.png', onComputerTakeover, onComputerStop });
     tray.init();

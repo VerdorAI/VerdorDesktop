@@ -174,20 +174,12 @@ export class ComputerControlWindowManager {
       return;
     }
 
-    const needsFocus =
-      Boolean(sanitizedState.pendingConfirm) && (options.focusOnConfirm ?? true);
-    this.setWindowFocusable(needsFocus);
+    // 严格保持非激活浮层（focusable: false），绝不因弹出确认卡片而抢夺用户正在使用软件的焦点。
+    this.setWindowFocusable(false);
     this.syncBoundsForState();
     this.pushStateToRenderer();
 
-    if (needsFocus) {
-      if (typeof this.win.show === 'function') {
-        this.win.show();
-      }
-      if (typeof this.win.focus === 'function') {
-        this.win.focus();
-      }
-    } else if (!this.win.isVisible() && typeof this.win.showInactive === 'function') {
+    if (!this.win.isVisible() && typeof this.win.showInactive === 'function') {
       this.win.showInactive();
     }
   }
@@ -293,8 +285,7 @@ export class ComputerControlWindowManager {
     this.ready = false;
 
     const initialBounds = this.computeBoundsForState();
-    const needsFocus = Boolean(this.latestState.pendingConfirm);
-    this.currentFocusable = needsFocus;
+    this.currentFocusable = false;
 
     let controlWin: BrowserWindow;
     try {
@@ -311,7 +302,7 @@ export class ComputerControlWindowManager {
         movable: true,
         minimizable: false,
         maximizable: false,
-        focusable: needsFocus,
+        focusable: false,
         skipTaskbar: true,
         show: false,
         backgroundColor: '#00000000',
@@ -372,16 +363,10 @@ export class ComputerControlWindowManager {
         if (!this.latestState.visible) {
           return;
         }
-        const activeConfirm = Boolean(this.latestState.pendingConfirm);
-        this.setWindowFocusable(activeConfirm);
+        this.setWindowFocusable(false);
         this.syncBoundsForState();
         this.pushStateToRenderer();
-        if (activeConfirm) {
-          controlWin.show?.();
-          controlWin.focus?.();
-        } else {
-          controlWin.showInactive?.();
-        }
+        controlWin.showInactive?.();
       })
       .catch(() => {
         this.creating = false;

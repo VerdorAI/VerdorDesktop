@@ -105,6 +105,8 @@ function createMockOverlayManager(timeline: string[] = [], readyResult = true) {
       timeline.push(`overlay:setExternalMode:${slotKey.startsWith('pending:') ? 'pending' : 'final'}`);
     }),
     syncExternalBounds: vi.fn(),
+    setExternalOccluded: vi.fn(),
+    showTakeoverHint: vi.fn(),
     waitForExpandedReady: vi.fn(async (slotKey: string) => {
       timeline.push(
         `overlay:waitForExpandedReady:${slotKey.startsWith('pending:') ? 'pending' : 'final'}`,
@@ -1141,4 +1143,205 @@ describe('Computer Use E2E', () => {
       await client.shutdown('e2e_smoke_done');
     },
   );
+
+  it('切走焦点与遮挡不暂停（自动隐藏贴窗光幕）、单击弹轻提醒、双击接管，且主窗前台隐藏顶部胶囊由 DockedRim 承接', async () => {
+    const baseHandshake: HelperHandshakeResult = {
+      protocolVersion: 1,
+      platform: process.platform,
+      arch: process.arch,
+      sessionType: 'aqua',
+      helperVersion: '0.1.0-test',
+      signingSubject: 'test',
+      capabilities: {
+        semanticRead: true,
+        semanticWrite: true,
+        singleWindowImage: false,
+        overlayPositioning: true,
+        independentStopReady: true,
+        humanInputDetection: true,
+        accessibilityPermission: 'granted',
+        screenRecordingPermission: 'missing',
+        missingRequirements: [],
+      },
+    };
+
+    let pollState: HelperPollWindowStateResult = {
+      alive: true,
+      frontmost: true,
+      boundsDip: { x: 100, y: 120, width: 780, height: 560 },
+      screenLocked: false,
+      userIntervened: false,
+      interventionReason: '',
+      isMinimized: false,
+      occluded: false,
+      humanClickHintSeq: 0,
+      humanClickPointDip: null,
+    };
+
+    let mainForeground = true;
+    const overlay = createMockOverlayManager();
+    const controlWindow = createMockControlWindow();
+    const bridge = createMockBridge();
+
+    const helper: ComputerHelperTransport = {
+      handshake: vi.fn(async () => baseHandshake),
+      listWindows: vi.fn(async () => []),
+      bindWindow: vi.fn(async () => ({
+        bound: true,
+        targetAlias: '测试窗口 #1',
+        boundsDip: { x: 100, y: 120, width: 780, height: 560 },
+        appName: '备忘录',
+        windowTitle: '周会草稿',
+      })),
+      observe: vi.fn(async () => ({
+        snapshotId: 'snap_bg_1',
+        targetAlive: true,
+        frontmost: pollState.frontmost,
+        boundsDip: pollState.boundsDip,
+        nodes: [
+          {
+            ref: 'ref_btn_1',
+            role: 'button',
+            label: '暂存',
+            actions: ['press'],
+            boundsDip: { x: 200, y: 200, width: 80, height: 32 },
+          },
+        ],
+        truncated: false,
+      })),
+      act: vi.fn(async (params) => ({
+        ok: true,
+        delivery: (params.prepareOnly ? 'not_dispatched' : 'dispatched') as 'not_dispatched' | 'dispatched',
+        boundsDip: { x: 200, y: 200, width: 80, height: 32 },
+        actionPointDip: { x: 240, y: 216 },
+      })),
+      cancel: vi.fn(async (p) => ({
+        requestId: p.requestId,
+        cancelled: true,
+        delivery: 'not_dispatched' as const,
+      })),
+      pollWindowState: vi.fn(async () => pollState),
+      release: vi.fn(async () => undefined),
+      shutdown: vi.fn(async () => undefined),
+    };
+
+    const controller = new ComputerController({
+      overlayManager: overlay,
+      controlWindow,
+      helperClient: helper,
+      bridge,
+      lockDir: createTempDir('verdor-cu-bg-'),
+      pollIntervalMs: 60_000,
+      isMainWindowForeground: () => mainForeground,
+    });
+    controllersToDispose.push(controller);
+    controller.setConnectionContext({
+      connected: true,
+      isLocalTransport: true,
+      computerUseEnabled: true,
+      imagesEnabled: false,
+    });
+
+    const startRes = await controller.startTurnWithWindow({
+      sessionId: 'sess_bg',
+      clientCmdId: 'cmd_bg_1',
+      targetId: 'mac:1:1:10:1',
+      targetAlias: '备忘录 #10',
+      targetFingerprint: 'mac:1:1:10:1',
+      submitTurn: { prompt: '后台操作测试', mentions: [] },
+    });
+    expect(startRes.ok).toBe(true);
+    const leaseId = startRes.leaseId!;
+
+    // 1. 主窗口在前台可见时：顶部外部悬浮胶囊保持隐藏（visible: false）。
+    expect(controlWindow.getState().visible).toBe(false);
+
+    // 2. 主窗口切去后台/最小化：外部非激活控制浮窗立即显示，且不抢焦点。
+    mainForeground = false;
+    controller.setMainWindowForeground(false);
+    expect(controlWindow.getState().visible).toBe(true);
+    expect(controlWindow.getState().state).toBe('active');
+
+    // 3. 再切回主窗口前台：外部顶部胶囊立刻隐藏，改由输入舱 DockedRim 承接确认。
+    mainForeground = true;
+    controller.setMainWindowForeground(true);
+    expect(controlWindow.getState().visible).toBe(false);
+
+    // 4. 焦点离开目标软件且目标窗被其他软件遮挡：轮询与观察均绝不暂停，仅自动隐藏贴窗光幕防穿透。
+    pollState = {
+      ...pollState,
+      frontmost: false,
+      occluded: true,
+    };
+    await (controller as unknown as { pollActiveWindowOnce: () => Promise<void> }).pollActiveWindowOnce();
+    expect((await controller.getStatus('sess_bg')).activeLease?.state).toBe('active');
+    expect(overlay.setExternalOccluded).toHaveBeenCalledWith(expect.stringContaining(leaseId), true);
+
+    const bgObs = await controller.handleDaemonCommand(
+      makeDaemonCmd({
+        requestId: 'req_obs_bg',
+        sessionId: 'sess_bg',
+        turnId: startRes.turnId!,
+        leaseId,
+        operation: 'observe',
+      }),
+    );
+    expect(bgObs.ok).toBe(true);
+
+    // 5. 后台状态执行 act，由主窗口 DockedRim 通道 respondConfirmation 完成本地一次一确认并成功派发。
+    const actPromise = controller.handleDaemonCommand(
+      makeDaemonCmd({
+        requestId: 'req_act_bg',
+        sessionId: 'sess_bg',
+        turnId: startRes.turnId!,
+        leaseId,
+        operation: 'act',
+        payloadJson: JSON.stringify({
+          snapshot: 'snap_bg_1',
+          ref: 'ref_btn_1',
+          action: 'press',
+        }),
+      }),
+    );
+    await new Promise((r) => setTimeout(r, 20));
+    const pendingSnap = await controller.getStatus('sess_bg');
+    expect(pendingSnap.pendingConfirm?.confirmId).toBeTruthy();
+    // 主窗在前台，顶部浮窗仍然保持隐藏！
+    expect(controlWindow.getState().visible).toBe(false);
+    const confirmRes = controller.respondConfirmation(
+      pendingSnap.pendingConfirm!.confirmId,
+      'allow_once',
+    );
+    expect(confirmRes.ok).toBe(true);
+    const actResp = await actPromise;
+    expect(actResp.ok).toBe(true);
+
+    // 6. 目标窗恢复可见并在窗口内首次人工单击：仅在共享光幕弹出轻提醒，绝不暂停。
+    pollState = {
+      ...pollState,
+      frontmost: true,
+      occluded: false,
+      humanClickHintSeq: 1,
+      humanClickPointDip: { x: 260, y: 240 },
+    };
+    await (controller as unknown as { pollActiveWindowOnce: () => Promise<void> }).pollActiveWindowOnce();
+    expect((await controller.getStatus('sess_bg')).activeLease?.state).toBe('active');
+    expect(overlay.showTakeoverHint).toHaveBeenCalledWith(
+      expect.stringContaining(leaseId),
+      expect.stringContaining('再点一次'),
+      160,
+      120,
+    );
+
+    // 7. 窗口内双击（human_double_click_takeover）：平稳交出控制权并保留 120 秒交还提醒。
+    pollState = {
+      ...pollState,
+      userIntervened: true,
+      interventionReason: 'human_double_click_takeover',
+    };
+    await (controller as unknown as { pollActiveWindowOnce: () => Promise<void> }).pollActiveWindowOnce();
+    const afterDoubleClick = await controller.getStatus('sess_bg');
+    expect(afterDoubleClick.activeLease).toBeNull();
+    expect(afterDoubleClick.handbackHint?.reason).toBe('human_double_click_takeover');
+  });
 });

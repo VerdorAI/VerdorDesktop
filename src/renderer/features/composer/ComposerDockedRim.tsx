@@ -45,6 +45,8 @@ export const DOCKED_RIM_PRIORITY = {
   PENDING_FIRST: 25,
   /** 权限审批与子会话审批汇聚提示。 */
   APPROVAL: 30,
+  /** 本地电脑控制活跃态、本地一次一确认与 120 秒交还条（紧贴输入舱顶沿）。 */
+  COMPUTER_CONTROL: 35,
   /** 已收起的 Ask 交互确认摘要条。 */
   ASK_COLLAPSED: 40,
   /** Ask 交互确认展开态悬浮磨砂毛玻璃（最高优先级，紧贴输入舱顶沿向上覆盖时间轴）。 */

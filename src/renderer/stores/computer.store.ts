@@ -10,6 +10,7 @@ import { create } from 'zustand';
 import type {
   ComputerActionResult,
   ComputerArmedWindowSelection,
+  ComputerConfirmDecision,
   ComputerConfirmRequest,
   ComputerControlStatusSnapshot,
   ComputerEligibleWindow,
@@ -60,6 +61,10 @@ export interface ComputerStoreState {
   dismissHandback: (leaseId: string) => Promise<ComputerActionResult>;
   takeover: (leaseId?: string) => Promise<ComputerActionResult>;
   stop: (leaseId?: string) => Promise<ComputerActionResult>;
+  respondConfirmation: (
+    confirmId: string,
+    decision: ComputerConfirmDecision,
+  ) => Promise<ComputerActionResult>;
   openSystemPermissionSettings: (kind: ComputerPermissionKind) => Promise<ComputerActionResult>;
   applyStatusSnapshot: (snapshot: ComputerControlStatusSnapshot) => void;
   applyHandbackHint: (hint: ComputerHandbackHint | null) => void;
@@ -206,6 +211,20 @@ export const useComputerStore = create<ComputerStoreState>((set, get) => ({
       return { ok: false, errorCode: 'UNAVAILABLE', errorMessage: '当前环境暂不支持本地电脑控制' };
     }
     return bridge.stop(leaseId);
+  },
+
+  respondConfirmation: async (confirmId, decision) => {
+    const bridge = getVerdorClient().computer;
+    if (!bridge || typeof bridge.respondConfirmation !== 'function') {
+      return { ok: false, errorCode: 'UNAVAILABLE', errorMessage: '当前环境暂不支持提交本地确认' };
+    }
+    const res = await bridge.respondConfirmation(confirmId, decision);
+    if (res.ok) {
+      set((state) =>
+        state.pendingLocalConfirm?.confirmId === confirmId ? { pendingLocalConfirm: null } : state,
+      );
+    }
+    return res;
   },
 
   openSystemPermissionSettings: async (kind) => {

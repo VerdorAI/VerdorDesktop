@@ -251,6 +251,17 @@ export class BrowserSurfaceManager {
     this.dofOverlays.triggerScanWave(paneKey);
   }
 
+  /** 在受控浏览器表面首次人工单击时短暂浮现“再点一次以接管控制”轻提示气泡。 */
+  public showTakeoverHint(
+    paneKey: BrowserSurfaceKey,
+    message: string,
+    x?: number,
+    y?: number,
+  ): void {
+    if (!this.isSurfaceVisualPacingEnabled(paneKey)) return;
+    this.dofOverlays.showTakeoverHint(paneKey, message, x, y);
+  }
+
   /**
    * 切离会话时批量挂起归属该会话的全部原生浏览器表面（绝不销毁视图或分离调试器）。
    *

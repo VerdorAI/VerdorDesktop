@@ -7,11 +7,14 @@ import Darwin
 let HELPER_PROTOCOL_VERSION = 1
 let HELPER_VERSION = "0.1.0"
 
-let MAX_OBSERVE_NODES = 200
-let MAX_OBSERVE_DEPTH = 12
+let MAX_OBSERVE_NODES = 320
+let MAX_OBSERVE_DEPTH = 18
 let MAX_OBSERVE_TEXT_BYTES = 65536
 let MAX_OBSERVE_IMAGE_BYTES = 1_048_576
 let MAX_OS_CALL_MS = 5000
+
+/// 标记由幽篁辅助程序自身合成的输入事件（ASCII "VERDORCU"），供点击监听精准排除 AI 合成事件。
+let VERDOR_SYNTHETIC_EVENT_TAG: Int64 = 0x564552444F524355
 
 // MARK: - Logging (Zero User Text / Screenshots)
 
@@ -351,6 +354,10 @@ struct PollWindowStateResult: Encodable {
     let screenLocked: Bool
     let userIntervened: Bool
     let interventionReason: String
+    let isMinimized: Bool
+    let occluded: Bool
+    let humanClickHintSeq: Int
+    let humanClickPointDip: PointDIP?
 
     enum CodingKeys: String, CodingKey {
         case alive
@@ -359,6 +366,10 @@ struct PollWindowStateResult: Encodable {
         case screenLocked = "screen_locked"
         case userIntervened = "user_intervened"
         case interventionReason = "intervention_reason"
+        case isMinimized = "is_minimized"
+        case occluded
+        case humanClickHintSeq = "human_click_hint_seq"
+        case humanClickPointDip = "human_click_point_dip"
     }
 }
 

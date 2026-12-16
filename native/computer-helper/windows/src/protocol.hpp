@@ -14,11 +14,12 @@ namespace verdor::protocol {
 
 constexpr int kProtocolVersion = 1;
 constexpr const char* kHelperVersion = "0.1.0";
-constexpr size_t kMaxObserveNodes = 200;
-constexpr int kMaxObserveDepth = 12;
+constexpr size_t kMaxObserveNodes = 320;
+constexpr int kMaxObserveDepth = 18;
 constexpr size_t kMaxObserveTextBytes = 65536;
 constexpr size_t kMaxObserveImageBytes = 1048576;
 constexpr int kMaxOsCallMs = 5000;
+constexpr uintptr_t kVerdorSyntheticExtraInfo = static_cast<uintptr_t>(0x56455244UL);
 
 struct BoundsDip {
   double x = 0.0;
@@ -46,6 +47,24 @@ struct PointDip {
         {"y", y},
     };
   }
+};
+
+struct ActParams {
+  std::string lease_id;
+  std::string request_id;
+  std::string snapshot_id;
+  std::string ref;
+  std::string action;
+  std::optional<std::string> value;
+  std::optional<std::string> expected_value;
+  std::optional<double> ratio_x;
+  std::optional<double> ratio_y;
+  std::optional<std::string> button;
+  std::optional<int> clicks;
+  std::optional<std::string> key;
+  std::optional<int> delta_x;
+  std::optional<int> delta_y;
+  bool prepare_only = false;
 };
 
 class MonotonicDeadline {

@@ -23,6 +23,8 @@ export const computerApi: DesktopComputerBridge = {
   stop: (leaseId) => ipcRenderer.invoke(IPC_INVOKE.computerStop, leaseId),
   openSystemPermissionSettings: (kind) =>
     ipcRenderer.invoke(IPC_INVOKE.computerOpenPermissions, kind),
+  respondConfirmation: (confirmId, decision) =>
+    ipcRenderer.invoke(IPC_INVOKE.computerRespondConfirmation, confirmId, decision),
   onStateChanged: (cb) => subscribeIpcEvent(IPC_EVENTS.computerStateChanged, cb),
   onHandbackHintChanged: (cb) =>
     subscribeIpcEvent(IPC_EVENTS.computerHandbackHintChanged, cb),

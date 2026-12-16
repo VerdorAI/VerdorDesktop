@@ -9,6 +9,7 @@ import { ipcMain, type IpcMainInvokeEvent } from 'electron';
 import { IPC_INVOKE } from '../../shared/contracts/channels';
 import type {
   ComputerArmWindowInput,
+  ComputerConfirmDecision,
   ComputerPermissionKind,
   ComputerStartTurnInput,
 } from '../../shared/types/computer';
@@ -68,6 +69,14 @@ export function registerComputerIpc(
       requireController().openSystemPermissionSettings(kind)) as (
       ...args: never[]
     ) => unknown,
+    [IPC_INVOKE.computerRespondConfirmation]: ((
+      confirmId: string,
+      decision: ComputerConfirmDecision,
+    ) =>
+      requireController().respondConfirmation(
+        typeof confirmId === 'string' ? confirmId : '',
+        decision,
+      )) as (...args: never[]) => unknown,
   };
 
   for (const [channel, handler] of Object.entries(handlers)) {

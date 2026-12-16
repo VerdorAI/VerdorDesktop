@@ -179,7 +179,7 @@ Params:
 
 Caps & Redaction:
 
-- Tree traversal limits: max `200` nodes, max depth `12`, max `64 KiB` (`65536` bytes) serialized text, max `1 MiB` (`1048576` bytes) PNG image (`min(max_image_bytes, 1048576)`).
+- Tree traversal limits: max `320` nodes, max depth `18`, max `64 KiB` (`65536` bytes) serialized text, max `1 MiB` (`1048576` bytes) PNG image (`min(max_image_bytes, 1048576)`).
 - Password / secure / protected controls MUST be emitted as `role: "password_field"`, with **`value` omitted** and `actions: []`.
 - Each `observe` generates a new `snapshot_id` and invalidates all `ref` handles from prior snapshots.
 - When `bounds_only` is `true`, skips AX/UIA/AT-SPI tree walk and image capture and only reports live `target_alive`, `frontmost`, and `bounds_dip`.
@@ -241,7 +241,7 @@ Strict Pre-Dispatch Verification & Atomic Dispatch Point:
 
 1. Verify `request_id` was neither previously dispatched (`duplicate_request`) nor cancelled (`cancelled`).
 2. Verify `lease_id` matches the active lease and `snapshot_id` matches the latest unconsumed snapshot (`stale_snapshot`).
-3. Re-verify `screen_locked == false`, active local graphical session, target not elevated (`elevated_target`), and bound window still alive, frontmost (`window_not_frontmost`), and matching the exact bound instance fingerprint (`target_lost`).
+3. Re-verify `screen_locked == false`, active local graphical session, target not elevated (`elevated_target`), and bound window still alive and matching the exact bound instance fingerprint (`target_lost`). Semantic actions (`press`, `set_value`) and process/window-targeted background dispatches operate without requiring the bound window to be frontmost or stealing physical mouse/keyboard focus; physical cursor injection is strictly forbidden when the bound window is backgrounded or occluded, and when used on an unoccluded foreground custom control MUST restore the prior physical cursor position immediately.
 4. Re-verify `ref` exists in the live OS window tree, matches its captured `role` (never `password_field`), still supports `action` (`press` or `set_value`, `control_rebuilt` if changed/gone), and if `expected_value` is present, its live value equals `expected_value` (`value_changed_before_dispatch`).
 5. If `prepare_only == true`, return `{ ok: true, delivery: "not_dispatched", bounds_dip, action_point_dip }` without consuming `request_id` or calling OS mutation APIs.
 6. **Serialized Dispatch Point**: Acquire the dispatch mutex, verify `request_id` was not cancelled in the meantime, atomically mark `request_id` as `dispatched`, invalidate `snapshot_id` / refs so subsequent actions require a fresh `observe`, and then invoke the platform API (`AXPress`/`AXValue`, UIA `Invoke`/`SetValue`, AT-SPI `DoAction`/`SetTextContents`).
@@ -288,9 +288,16 @@ Result:
   "bounds_dip": { "x": 120, "y": 140, "width": 820, "height": 620 },
   "screen_locked": false,
   "user_intervened": false,
-  "intervention_reason": ""
+  "intervention_reason": "",
+  "is_minimized": false,
+  "occluded": false,
+  "human_click_hint_seq": 0,
+  "human_click_point_dip": null
 }
 ```
+
+- Focus switching away from the bound window or background control value updates MUST NOT set `user_intervened: true`.
+- Within the bound window, a single physical click increments `human_click_hint_seq` (with `human_click_point_dip`) so the client displays a non-intrusive reminder; a double-click (or second click within `1500ms`) sets `user_intervened: true` with `intervention_reason: "human_double_click_takeover"`.
 
 ### 4.8 `release`
 

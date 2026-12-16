@@ -17,8 +17,8 @@ import readline from 'node:readline';
 
 const PROTOCOL_VERSION = 1;
 const HELPER_VERSION = '0.1.0-fake';
-const MAX_NODES = 200;
-const MAX_DEPTH = 12;
+const MAX_NODES = 320;
+const MAX_DEPTH = 18;
 const MAX_TEXT_BYTES = 65536;
 const MAX_IMAGE_BYTES = 1048576;
 
@@ -316,6 +316,17 @@ let aborted = false;
 let boundLease = null; // { lease_id, window_id, fingerprint, launch_id }
 let activeSnapshot = null; // { snapshot_id, refs: Map<ref, { internalId, role, actions, value }>, observe_count }
 let observeCount = 0;
+
+function recordDispatch(windowId, label, action, requestId = '') {
+  const counterKey = `${windowId}:${label}:${action}`;
+  dispatchCounts[counterKey] = (dispatchCounts[counterKey] ?? 0) + 1;
+  dispatchLog.push({
+    request_id: requestId,
+    window_id: windowId,
+    label,
+    action,
+  });
+}
 
 function persistState() {
   const statePath = process.env.VERDOR_FAKE_HELPER_STATE_FILE;
@@ -729,7 +740,8 @@ function executeActImmediately(id, params) {
     }
     requestStates.set(requestId, 'dispatched');
     activeSnapshot = null;
-    recordDispatch(win.window_id, action, action);
+    recordDispatch(win.window_id, action, action, requestId);
+    persistState();
     writeSuccess(id, {
       ok: true,
       delivery: 'dispatched',
@@ -827,15 +839,7 @@ function executeActImmediately(id, params) {
   // Serialized dispatch point: mark request_id dispatched & consume snapshot before OS side effect
   requestStates.set(requestId, 'dispatched');
   activeSnapshot = null;
-
-  const counterKey = `${win.window_id}:${liveCtrl.label}:${action}`;
-  dispatchCounts[counterKey] = (dispatchCounts[counterKey] ?? 0) + 1;
-  dispatchLog.push({
-    request_id: requestId,
-    window_id: win.window_id,
-    label: liveCtrl.label,
-    action,
-  });
+  recordDispatch(win.window_id, liveCtrl.label, action, requestId);
 
   if (action === 'set_value') {
     liveCtrl.value = value;
@@ -1073,6 +1077,10 @@ function handleLine(rawLine) {
           screen_locked: true,
           user_intervened: true,
           intervention_reason: 'screen_locked',
+          is_minimized: false,
+          occluded: true,
+          human_click_hint_seq: 0,
+          human_click_point_dip: null,
         });
         return;
       }
@@ -1085,27 +1093,41 @@ function handleLine(rawLine) {
           screen_locked: false,
           user_intervened: true,
           intervention_reason: 'window_closed',
+          is_minimized: false,
+          occluded: true,
+          human_click_hint_seq: 0,
+          human_click_point_dip: null,
         });
         return;
       }
-      if (scenario.simulate_takeover) {
+      if (scenario.simulate_takeover || scenario.simulate_double_click_takeover) {
         writeSuccess(id, {
           alive: true,
-          frontmost: false,
+          frontmost: !scenario.simulate_takeover,
           bounds_dip: scenario.wayland_no_bounds ? null : win.bounds_dip,
           screen_locked: false,
           user_intervened: true,
-          intervention_reason: 'user_takeover',
+          intervention_reason: scenario.simulate_double_click_takeover
+            ? 'human_double_click_takeover'
+            : 'user_takeover',
+          is_minimized: Boolean(win.is_minimized || scenario.simulate_minimized),
+          occluded: Boolean(win.occluded || scenario.simulate_occluded),
+          human_click_hint_seq: Number(scenario.human_click_hint_seq ?? 0),
+          human_click_point_dip: scenario.human_click_point_dip ?? null,
         });
         return;
       }
       writeSuccess(id, {
         alive: true,
-        frontmost: true,
+        frontmost: scenario.simulate_background ? false : true,
         bounds_dip: scenario.wayland_no_bounds ? null : win.bounds_dip,
         screen_locked: false,
         user_intervened: false,
         intervention_reason: '',
+        is_minimized: Boolean(win.is_minimized || scenario.simulate_minimized),
+        occluded: Boolean(win.occluded || scenario.simulate_occluded),
+        human_click_hint_seq: Number(scenario.human_click_hint_seq ?? 0),
+        human_click_point_dip: scenario.human_click_point_dip ?? null,
       });
       return;
     }

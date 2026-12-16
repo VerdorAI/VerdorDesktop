@@ -10,6 +10,7 @@ import type {
   ComputerActionResult,
   ComputerArmWindowInput,
   ComputerArmedWindowSelection,
+  ComputerConfirmDecision,
   ComputerControlStatusSnapshot,
   ComputerEligibleWindow,
   ComputerHandbackHint,
@@ -55,6 +56,12 @@ export interface DesktopComputerBridge {
 
   /** 打开操作系统对应权限设置页（辅助功能或录屏权限）。 */
   openSystemPermissionSettings(kind: ComputerPermissionKind): Promise<ComputerActionResult>;
+
+  /** 在主窗口输入舱 DockedRim 提交本地一次一确认动作或单帧画面的裁决结果。 */
+  respondConfirmation(
+    confirmId: string,
+    decision: ComputerConfirmDecision,
+  ): Promise<ComputerActionResult>;
 
   /** 订阅主进程推送的电脑控制状态变更，返回幂等注销函数。 */
   onStateChanged(cb: (snapshot: ComputerControlStatusSnapshot) => void): () => void;

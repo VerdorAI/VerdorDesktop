@@ -9,6 +9,7 @@ import { evaluateHarnessCapabilities } from '@/entities/harness/capabilities';
 import { ApprovalItem } from '@/features/approval/ApprovalItem';
 import { isComputerUseApproval } from '@/features/approval/approvalPreview';
 import { ComputerHandbackBanner } from '@/features/composer/ComputerHandbackBanner';
+import { ComputerUseRimContent } from '@/features/composer/ComputerUseRimContent';
 import {
   ComputerWindowPickerContent,
   isEligibleWindowExpanded,
@@ -94,7 +95,7 @@ describe('Track 2B Computer Use UI, Contracts & Approval Guards', () => {
     expect(agentHtml).toContain('data-control-mode="agent_controlled"');
     expect(agentHtml).toContain('data-slot="browser-control-pill"');
     expect(agentHtml).toContain('data-pill-tone="agent_controlled"');
-    expect(agentHtml).toContain('智能体正在浏览你移交的页面 · 直接点击或输入即可接管');
+    expect(agentHtml).toContain('智能体正在浏览你移交的页面 · 双击页面即可接管');
     expect(agentHtml).toContain('data-slot="browser-pill-pause"');
     expect(agentHtml).toContain('data-slot="browser-pill-reclaim"');
 
@@ -312,5 +313,88 @@ describe('Track 2B Computer Use UI, Contracts & Approval Guards', () => {
       }),
     );
     expect(regularHtml).toContain('本会话始终允许');
+  });
+
+  it('renders unified ComputerUseRimContent inside DockedRim for active, confirmation, and handback states', () => {
+    const activeHtml = renderToStaticMarkup(
+      React.createElement(ComputerUseRimContent, {
+        activeLease: {
+          leaseId: 'lease-rim-1',
+          sessionId: 'sess-1',
+          turnId: 'turn-1',
+          controlEpoch: 1,
+          state: 'active',
+          targetAlias: '备忘录 #1',
+          appName: '备忘录',
+          windowTitle: '产品规划',
+          targetAlive: true,
+        },
+        pendingConfirm: null,
+        handbackHint: null,
+        onRespondConfirmation: () => {},
+        onTakeover: () => {},
+        onStop: () => {},
+        onConfirmHandback: () => {},
+        onDismissHandback: () => {},
+      }),
+    );
+    expect(activeHtml).toContain('data-slot="computer-active-rim"');
+    expect(activeHtml).toContain('正在操作「备忘录 · 产品规划」');
+    expect(activeHtml).toContain('双击窗口可接管');
+    expect(activeHtml).toContain('data-slot="computer-rim-takeover"');
+    expect(activeHtml).toContain('data-slot="computer-rim-stop"');
+
+    const confirmHtml = renderToStaticMarkup(
+      React.createElement(ComputerUseRimContent, {
+        activeLease: null,
+        pendingConfirm: {
+          confirmId: 'cfm-1',
+          leaseId: 'lease-rim-1',
+          controlEpoch: 1,
+          appName: '备忘录',
+          windowTitle: '产品规划',
+          controlLabel: '正文输入区',
+          actionLabel: '写入文本内容',
+          actionKind: 'set_value',
+          proposedValue: '已完成复核',
+        },
+        handbackHint: null,
+        onRespondConfirmation: () => {},
+        onTakeover: () => {},
+        onStop: () => {},
+        onConfirmHandback: () => {},
+        onDismissHandback: () => {},
+      }),
+    );
+    expect(confirmHtml).toContain('data-slot="computer-confirm-rim"');
+    expect(confirmHtml).toContain('确认窗口操作');
+    expect(confirmHtml).toContain('已完成复核');
+    expect(confirmHtml).toContain('data-slot="computer-confirm-allow-once"');
+    expect(confirmHtml).toContain('data-slot="computer-confirm-deny"');
+    expect(confirmHtml).toContain('仅这一次');
+
+    const handbackHtml = renderToStaticMarkup(
+      React.createElement(ComputerUseRimContent, {
+        activeLease: null,
+        pendingConfirm: null,
+        handbackHint: {
+          leaseId: 'lease-rim-1',
+          sessionId: 'sess-1',
+          controlEpoch: 1,
+          appName: '备忘录',
+          settling: false,
+          expiresAtMs: Date.now() + 90_000,
+          remainingSeconds: 90,
+        },
+        onRespondConfirmation: () => {},
+        onTakeover: () => {},
+        onStop: () => {},
+        onConfirmHandback: () => {},
+        onDismissHandback: () => {},
+      }),
+    );
+    expect(handbackHtml).toContain('data-slot="computer-handback-rim"');
+    expect(handbackHtml).toContain('交还并重新读取');
+    expect(handbackHtml).toContain('结束');
   });
 });

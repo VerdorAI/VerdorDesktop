@@ -50,8 +50,8 @@ export const BrowserControlPill: React.FC<BrowserControlPillProps> = ({
     ? '元素圈选已开启 · 点击页面元素添加标注，按 Esc 退出'
     : isAgent
       ? handedOffFromUser
-        ? '智能体正在浏览你移交的页面 · 直接点击或输入即可接管'
-        : '智能体正在浏览此页面 · 直接点击或输入即可接管'
+        ? '智能体正在浏览你移交的页面 · 双击页面即可接管'
+        : '智能体正在浏览此页面 · 双击页面即可接管'
       : isHuman
         ? '已由你接管 · 智能体已暂停操作'
         : devtoolsOpened

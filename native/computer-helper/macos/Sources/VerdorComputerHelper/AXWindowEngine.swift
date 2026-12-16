@@ -139,6 +139,7 @@ struct SnapshotNodeEntry {
     let canonicalRole: String
     let allowedActions: [String]
     let baselineValue: String?
+    let boundsDip: BoundsDIP?
 }
 
 struct ActiveSnapshot {
@@ -169,6 +170,7 @@ final class AXWindowEngine {
     private let requestRegistry: RequestRegistry
     private let selfPID: pid_t = ProcessInfo.processInfo.processIdentifier
     let verdorParentPID: pid_t = getppid()
+    let clickWatcher: HumanWindowClickWatcher
 
     private(set) var bound: BoundWindowContext?
     private(set) var currentSnapshot: ActiveSnapshot?
@@ -176,6 +178,10 @@ final class AXWindowEngine {
     init(sessionLock: GraphicalSessionLock, requestRegistry: RequestRegistry) {
         self.sessionLock = sessionLock
         self.requestRegistry = requestRegistry
+        self.clickWatcher = HumanWindowClickWatcher(
+            selfPID: ProcessInfo.processInfo.processIdentifier,
+            verdorParentPID: getppid()
+        )
     }
 
     // MARK: - List Windows
@@ -359,10 +365,9 @@ final class AXWindowEngine {
         self.currentSnapshot = nil
         self.requestRegistry.reset()
 
-        // 主动将用户已授权的目标应用与目标窗口提至前台，避免发起发送时焦点仍在 Verdor 主窗导致立刻误判失焦。
-        _ = bringWindowToFront(app: app, ctx: boundCtx, timeoutSec: min(deadline.osTimeoutSeconds, 0.35))
-
+        // 严格遵守非抢占原则：绑定时不强行将目标窗口拉至前台，仅启动受控窗内只读点击监听器（单击提醒、双击接管）。
         let liveBounds = loadCGWindowInfoMap()[parsed.cgWindowID]?.bounds ?? bounds
+        self.clickWatcher.start(windowID: parsed.cgWindowID, pid: parsed.pid, bounds: liveBounds)
 
         return .success(
             BindWindowResult(
@@ -403,6 +408,7 @@ final class AXWindowEngine {
         guard verify.alive else {
             return .failure(HelperCallError(code: "target_lost", message: verify.reason ?? "Bound window no longer exists"))
         }
+        self.clickWatcher.updateBounds(verify.boundsDip)
 
         let snapshotId = generateOpaqueRef(prefix: "snap")
 
@@ -529,21 +535,11 @@ final class AXWindowEngine {
             return ActResult(ok: false, delivery: .notDispatched, errorCode: "accessibility_permission_missing", errorMessage: "Accessibility permission revoked", boundsDip: nil, actionPointDip: nil)
         }
 
-        var verify = verifyBoundWindow(ctx: ctx, timeoutSec: deadline.osTimeoutSeconds)
+        let verify = verifyBoundWindow(ctx: ctx, timeoutSec: deadline.osTimeoutSeconds)
         guard verify.alive else {
             return ActResult(ok: false, delivery: .notDispatched, errorCode: "target_lost", errorMessage: verify.reason ?? "Bound window lost", boundsDip: nil, actionPointDip: nil)
         }
-        // 若用户刚在 Verdor 确认浮窗点完“允许一次”或仅停留在 Verdor 主窗，派发前自动将授权窗口切回前台再核验。
-        if !verify.frontmost,
-           verdorIsFrontmost(),
-           let app = NSRunningApplication(processIdentifier: ctx.pid),
-           !app.isTerminated {
-            _ = bringWindowToFront(app: app, ctx: ctx, timeoutSec: min(deadline.osTimeoutSeconds, 0.35))
-            verify = verifyBoundWindow(ctx: ctx, timeoutSec: deadline.osTimeoutSeconds)
-        }
-        guard verify.frontmost else {
-            return ActResult(ok: false, delivery: .notDispatched, errorCode: "window_not_frontmost", errorMessage: "Bound window is not frontmost", boundsDip: verify.boundsDip, actionPointDip: nil)
-        }
+        self.clickWatcher.updateBounds(verify.boundsDip)
 
         guard let snap = currentSnapshot, snap.snapshotId == snapshotId else {
             return ActResult(ok: false, delivery: .notDispatched, errorCode: "stale_snapshot", errorMessage: "Snapshot is stale or superseded; call observe first", boundsDip: verify.boundsDip, actionPointDip: nil)
@@ -552,6 +548,7 @@ final class AXWindowEngine {
         if action == "click" || action == "scroll" || action == "type" || action == "key" {
             return executeWindowScopedInputAction(
                 ctx: ctx,
+                snap: snap,
                 verify: verify,
                 requestId: requestId,
                 action: action,
@@ -605,8 +602,8 @@ final class AXWindowEngine {
 
         if action == "press" {
             let liveActions = copyAXActionNames(entry.element)
-            if !liveActions.contains(kAXPressAction as String) {
-                return ActResult(ok: false, delivery: .notDispatched, errorCode: "control_rebuilt", errorMessage: "Control no longer supports AXPress", boundsDip: verify.boundsDip, actionPointDip: nil)
+            if resolvePressableAXAction(from: liveActions) == nil {
+                return ActResult(ok: false, delivery: .notDispatched, errorCode: "control_rebuilt", errorMessage: "Control no longer supports press action", boundsDip: verify.boundsDip, actionPointDip: nil)
             }
         } else {
             var settable = DarwinBoolean(false)
@@ -661,7 +658,8 @@ final class AXWindowEngine {
 
         let axResult: AXError
         if action == "press" {
-            axResult = AXUIElementPerformAction(entry.element, kAXPressAction as CFString)
+            let pressAction = resolvePressableAXAction(from: copyAXActionNames(entry.element)) ?? (kAXPressAction as String)
+            axResult = AXUIElementPerformAction(entry.element, pressAction as CFString)
         } else {
             axResult = AXUIElementSetAttributeValue(
                 entry.element,
@@ -728,6 +726,7 @@ final class AXWindowEngine {
 
     private func executeWindowScopedInputAction(
         ctx: BoundWindowContext,
+        snap: ActiveSnapshot,
         verify: WindowVerifyResult,
         requestId: String,
         action: String,
@@ -812,7 +811,7 @@ final class AXWindowEngine {
             return ActResult(ok: false, delivery: .notDispatched, errorCode: "deadline_exceeded", errorMessage: "Budget exhausted before dispatch point", boundsDip: verify.boundsDip, actionPointDip: actionPoint)
         }
 
-        // SERIALIZED DISPATCH POINT: consume request_id right before invoking OS CGEvent API
+        // SERIALIZED DISPATCH POINT: consume request_id right before invoking OS AX / CGEvent API
         let dispatchGate = requestRegistry.tryEnterDispatchPoint(requestId: requestId)
         if !dispatchGate.entered {
             return ActResult(
@@ -828,7 +827,9 @@ final class AXWindowEngine {
         // Consume current snapshot so caller must re-observe after mutation
         self.currentSnapshot = nil
 
-        let source = CGEventSource(stateID: .hidSystemState)
+        // 使用独立 privateState 避免污染用户真实键盘修饰键与物理鼠标状态。
+        let source = CGEventSource(stateID: .privateState)
+        let isForegroundUnoccluded = verify.frontmost && !verify.occluded && !verify.isMinimized
         var dispatchedOk = false
 
         switch action {
@@ -836,30 +837,123 @@ final class AXWindowEngine {
             if let pt = actionPoint {
                 let isRight = (button ?? "left").lowercased() == "right"
                 let cnt = clicks ?? 1
-                dispatchedOk = postMouseClicks(source: source, point: CGPoint(x: pt.x, y: pt.y), rightButton: isRight, clicks: cnt)
+                // Tier 1: 左键单击优先自动升格为纯后台 AX 命中（零物理鼠标移动、零焦点抢占）。
+                if !isRight && cnt == 1 {
+                    let axOutcome = trySemanticAXClickAt(
+                        ctx: ctx,
+                        point: pt,
+                        snap: snap,
+                        timeoutSec: deadline.osTimeoutSeconds
+                    )
+                    if axOutcome == .passwordForbidden {
+                        return ActResult(ok: false, delivery: .notDispatched, errorCode: "password_field_forbidden", errorMessage: "Password or protected fields cannot be targeted", boundsDip: verify.boundsDip, actionPointDip: actionPoint)
+                    }
+                    if axOutcome == .dispatched {
+                        dispatchedOk = true
+                        break
+                    }
+                }
+                // Tier 3 (仅当前台且未遮挡的自绘控件): 极速点击并毫秒级归还物理鼠标原位；
+                // Tier 2 (后台态): 严格不触碰物理鼠标、不切焦点，走 CGEvent.postToPid 定向投递。
+                let cgPt = CGPoint(x: pt.x, y: pt.y)
+                if isForegroundUnoccluded {
+                    dispatchedOk = postForegroundMouseClicksRestoringCursor(
+                        source: source,
+                        pid: ctx.pid,
+                        windowID: ctx.cgWindowID,
+                        point: cgPt,
+                        rightButton: isRight,
+                        clicks: cnt
+                    )
+                } else {
+                    dispatchedOk = postMouseClicksToPid(
+                        source: source,
+                        pid: ctx.pid,
+                        windowID: ctx.cgWindowID,
+                        point: cgPt,
+                        rightButton: isRight,
+                        clicks: cnt
+                    )
+                }
             }
 
         case "scroll":
             if let pt = actionPoint {
-                dispatchedOk = postMouseScroll(source: source, point: CGPoint(x: pt.x, y: pt.y), deltaX: Int32(deltaX ?? 0), deltaY: Int32(deltaY ?? 0))
+                let cgPt = CGPoint(x: pt.x, y: pt.y)
+                if isForegroundUnoccluded {
+                    dispatchedOk = postForegroundMouseScrollRestoringCursor(
+                        source: source,
+                        pid: ctx.pid,
+                        windowID: ctx.cgWindowID,
+                        point: cgPt,
+                        deltaX: Int32(deltaX ?? 0),
+                        deltaY: Int32(deltaY ?? 0)
+                    )
+                } else {
+                    dispatchedOk = postMouseScrollToPid(
+                        source: source,
+                        pid: ctx.pid,
+                        windowID: ctx.cgWindowID,
+                        point: cgPt,
+                        deltaX: Int32(deltaX ?? 0),
+                        deltaY: Int32(deltaY ?? 0)
+                    )
+                }
             }
 
         case "type":
-            if let pt = actionPoint {
-                _ = postMouseClicks(source: source, point: CGPoint(x: pt.x, y: pt.y), rightButton: false, clicks: 1)
-                usleep(60_000)
-                if isFocusedElementPassword(ctx: ctx) {
-                    return ActResult(ok: false, delivery: .dispatched, errorCode: "password_field_forbidden", errorMessage: "Focused element after click is a protected password field", boundsDip: verify.boundsDip, actionPointDip: actionPoint)
-                }
-            }
             if let text = value {
-                dispatchedOk = postUnicodeText(source: source, text: text)
+                // Tier 1: 优先纯后台 AX 聚焦并写入（AXSelectedText / AXValue），零鼠标零串字。
+                let axTypeOutcome = trySemanticAXType(
+                    ctx: ctx,
+                    text: text,
+                    point: actionPoint,
+                    snap: snap,
+                    timeoutSec: deadline.osTimeoutSeconds
+                )
+                if axTypeOutcome == .passwordForbidden {
+                    return ActResult(ok: false, delivery: .notDispatched, errorCode: "password_field_forbidden", errorMessage: "Password or protected fields cannot be targeted", boundsDip: verify.boundsDip, actionPointDip: actionPoint)
+                }
+                if axTypeOutcome == .dispatched {
+                    dispatchedOk = true
+                    break
+                }
+
+                // 若 AX 不可直接写入，按需点一下目标输入框后走 Tier 2 进程定向 Unicode 投递（零全局串字）。
+                if let pt = actionPoint {
+                    let cgPt = CGPoint(x: pt.x, y: pt.y)
+                    if isForegroundUnoccluded {
+                        _ = postForegroundMouseClicksRestoringCursor(
+                            source: source,
+                            pid: ctx.pid,
+                            windowID: ctx.cgWindowID,
+                            point: cgPt,
+                            rightButton: false,
+                            clicks: 1
+                        )
+                    } else {
+                        _ = postMouseClicksToPid(
+                            source: source,
+                            pid: ctx.pid,
+                            windowID: ctx.cgWindowID,
+                            point: cgPt,
+                            rightButton: false,
+                            clicks: 1
+                        )
+                    }
+                    usleep(45_000)
+                    if isFocusedElementPassword(ctx: ctx) {
+                        return ActResult(ok: false, delivery: .dispatched, errorCode: "password_field_forbidden", errorMessage: "Focused element after click is a protected password field", boundsDip: verify.boundsDip, actionPointDip: actionPoint)
+                    }
+                }
+                dispatchedOk = postUnicodeTextToPid(source: source, pid: ctx.pid, text: text)
             }
 
         case "key":
             if let rawKey = key?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
                let spec = resolveAllowedKeySpec(rawKey) {
-                dispatchedOk = postKeyCombo(source: source, keyCode: spec.keyCode, flags: spec.flags)
+                // Tier 2: 键盘快捷键统一按目标 PID 定向投递，绝不干扰用户在其他软件里的键盘输入。
+                dispatchedOk = postKeyComboToPid(source: source, pid: ctx.pid, keyCode: spec.keyCode, flags: spec.flags)
             }
 
         default:
@@ -886,11 +980,225 @@ final class AXWindowEngine {
         )
     }
 
-    private func postMouseClicks(source: CGEventSource?, point: CGPoint, rightButton: Bool, clicks: Int) -> Bool {
-        if let move = CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left) {
-            move.post(tap: .cghidEventTap)
-            usleep(18_000)
+    // MARK: - Tier 1: Semantic AX Promotion (Zero Cursor / Zero Focus Steal)
+
+    private enum SemanticAXPromotionOutcome {
+        case dispatched
+        case notHandled
+        case passwordForbidden
+    }
+
+    private func elementBelongsToBoundWindow(_ el: AXUIElement, ctx: BoundWindowContext) -> Bool {
+        if CFEqual(el, ctx.windowElement) {
+            return true
         }
+        if let win = copyAXElement(el, attribute: kAXWindowAttribute as CFString) {
+            if CFEqual(win, ctx.windowElement) {
+                return true
+            }
+            if let wid = getCGWindowID(for: win), wid == ctx.cgWindowID {
+                return true
+            }
+            return false
+        }
+        // 部分应用子元素未显式暴露 kAXWindowAttribute，沿父链上溯校验。
+        var cur: AXUIElement? = el
+        for _ in 0..<12 {
+            guard let node = cur else { break }
+            if CFEqual(node, ctx.windowElement) { return true }
+            if let wid = getCGWindowID(for: node), wid == ctx.cgWindowID { return true }
+            cur = copyAXElement(node, attribute: kAXParentAttribute as CFString)
+        }
+        return false
+    }
+
+    private func findSnapshotEntryContainingPoint(
+        point: PointDIP,
+        snap: ActiveSnapshot,
+        preferredAction: String?
+    ) -> SnapshotNodeEntry? {
+        var bestMatch: (entry: SnapshotNodeEntry, area: Double)? = nil
+        for entry in snap.refs.values {
+            guard let b = entry.boundsDip, b.width > 0, b.height > 0 else { continue }
+            if point.x >= b.x && point.x <= b.x + b.width &&
+               point.y >= b.y && point.y <= b.y + b.height {
+                if let reqAction = preferredAction, !entry.allowedActions.contains(reqAction) {
+                    continue
+                }
+                let area = b.width * b.height
+                if bestMatch == nil || area < bestMatch!.area {
+                    bestMatch = (entry, area)
+                }
+            }
+        }
+        return bestMatch?.entry
+    }
+
+    private func trySemanticAXClickAt(
+        ctx: BoundWindowContext,
+        point: PointDIP,
+        snap: ActiveSnapshot,
+        timeoutSec: Float
+    ) -> SemanticAXPromotionOutcome {
+        var candidates: [AXUIElement] = []
+
+        var hitElement: AXUIElement?
+        if AXUIElementCopyElementAtPosition(ctx.appElement, Float(point.x), Float(point.y), &hitElement) == .success,
+           let direct = hitElement,
+           elementBelongsToBoundWindow(direct, ctx: ctx) {
+            if isPasswordElement(direct) {
+                return .passwordForbidden
+            }
+            candidates.append(direct)
+            var cur = direct
+            for _ in 0..<5 {
+                guard let parent = copyAXElement(cur, attribute: kAXParentAttribute as CFString) else { break }
+                if CFEqual(parent, ctx.windowElement) || CFEqual(parent, ctx.appElement) { break }
+                candidates.append(parent)
+                cur = parent
+            }
+        }
+
+        if let snapMatch = findSnapshotEntryContainingPoint(point: point, snap: snap, preferredAction: "press") {
+            if snapMatch.canonicalRole == "password_field" || isPasswordElement(snapMatch.element) {
+                return .passwordForbidden
+            }
+            candidates.append(snapMatch.element)
+        } else if let textMatch = findSnapshotEntryContainingPoint(point: point, snap: snap, preferredAction: "set_value") {
+            if textMatch.canonicalRole == "password_field" || isPasswordElement(textMatch.element) {
+                return .passwordForbidden
+            }
+            candidates.append(textMatch.element)
+        }
+
+        let opTimeout = min(timeoutSec, 0.8)
+        for el in candidates {
+            AXUIElementSetMessagingTimeout(el, opTimeout)
+            if isPasswordElement(el) {
+                return .passwordForbidden
+            }
+            if copyAXBool(el, attribute: kAXEnabledAttribute as CFString) == false {
+                continue
+            }
+            let role = copyAXString(el, attribute: kAXRoleAttribute as CFString) ?? ""
+            if role == "AXWindow" || role == "AXApplication" || role == "AXScrollArea" {
+                continue
+            }
+            let actions = copyAXActionNames(el)
+            if let pressAct = resolvePressableAXAction(from: actions) {
+                if AXUIElementPerformAction(el, pressAct as CFString) == .success {
+                    return .dispatched
+                }
+            }
+            let canonical = mapCanonicalRole(axRole: role, axSubrole: copyAXString(el, attribute: kAXSubroleAttribute as CFString), protectedFlag: false)
+            if canonical == "text_field" {
+                if AXUIElementSetAttributeValue(el, kAXFocusedAttribute as CFString, kCFBooleanTrue) == .success {
+                    return .dispatched
+                }
+            }
+        }
+        return .notHandled
+    }
+
+    private func trySemanticAXType(
+        ctx: BoundWindowContext,
+        text: String,
+        point: PointDIP?,
+        snap: ActiveSnapshot,
+        timeoutSec: Float
+    ) -> SemanticAXPromotionOutcome {
+        var targetEl: AXUIElement? = nil
+
+        if let pt = point {
+            var hit: AXUIElement?
+            if AXUIElementCopyElementAtPosition(ctx.appElement, Float(pt.x), Float(pt.y), &hit) == .success,
+               let direct = hit,
+               elementBelongsToBoundWindow(direct, ctx: ctx) {
+                if isPasswordElement(direct) { return .passwordForbidden }
+                targetEl = direct
+            }
+            if targetEl == nil,
+               let snapText = findSnapshotEntryContainingPoint(point: pt, snap: snap, preferredAction: "set_value") {
+                if snapText.canonicalRole == "password_field" || isPasswordElement(snapText.element) {
+                    return .passwordForbidden
+                }
+                targetEl = snapText.element
+            }
+        } else if let focused = copyAXElement(ctx.appElement, attribute: kAXFocusedUIElementAttribute as CFString),
+                  elementBelongsToBoundWindow(focused, ctx: ctx) {
+            if isPasswordElement(focused) { return .passwordForbidden }
+            targetEl = focused
+        }
+
+        guard var el = targetEl else {
+            return .notHandled
+        }
+
+        let opTimeout = min(timeoutSec, 0.8)
+        // 若直接命中的是输入框内部的静态文字子节点，上溯至最多 3 层找可写文本框。
+        for _ in 0..<4 {
+            AXUIElementSetMessagingTimeout(el, opTimeout)
+            if isPasswordElement(el) { return .passwordForbidden }
+            let role = copyAXString(el, attribute: kAXRoleAttribute as CFString) ?? ""
+            let canonical = mapCanonicalRole(axRole: role, axSubrole: copyAXString(el, attribute: kAXSubroleAttribute as CFString), protectedFlag: false)
+
+            var selectedSettable = DarwinBoolean(false)
+            let canSetSelected =
+                AXUIElementIsAttributeSettable(el, kAXSelectedTextAttribute as CFString, &selectedSettable) == .success &&
+                selectedSettable.boolValue
+
+            var valueSettable = DarwinBoolean(false)
+            let canSetValue =
+                AXUIElementIsAttributeSettable(el, kAXValueAttribute as CFString, &valueSettable) == .success &&
+                valueSettable.boolValue
+
+            if canSetSelected || (canonical == "text_field" && canSetValue) {
+                _ = AXUIElementSetAttributeValue(el, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+                if canSetSelected {
+                    if AXUIElementSetAttributeValue(el, kAXSelectedTextAttribute as CFString, text as CFTypeRef) == .success {
+                        return .dispatched
+                    }
+                }
+                if canSetValue {
+                    let existing = copyAXString(el, attribute: kAXValueAttribute as CFString) ?? ""
+                    let nextValue = existing.isEmpty ? text : (existing + text)
+                    if AXUIElementSetAttributeValue(el, kAXValueAttribute as CFString, nextValue as CFTypeRef) == .success {
+                        return .dispatched
+                    }
+                }
+                return .notHandled
+            }
+
+            guard let parent = copyAXElement(el, attribute: kAXParentAttribute as CFString),
+                  !CFEqual(parent, ctx.windowElement),
+                  !CFEqual(parent, ctx.appElement) else {
+                break
+            }
+            el = parent
+        }
+        return .notHandled
+    }
+
+    // MARK: - Tier 2 & Tier 3: Non-Intrusive PID-Targeted & Cursor-Restoring CGEvent Dispatch
+
+    private func tagSyntheticEvent(_ event: CGEvent, pid: pid_t, windowID: CGWindowID?) {
+        event.setIntegerValueField(.eventSourceUserData, value: VERDOR_SYNTHETIC_EVENT_TAG)
+        event.setIntegerValueField(.eventTargetUnixProcessID, value: Int64(pid))
+        if let wid = windowID {
+            event.setIntegerValueField(.mouseEventWindowUnderMousePointer, value: Int64(wid))
+            event.setIntegerValueField(.mouseEventWindowUnderMousePointerThatCanHandleThisEvent, value: Int64(wid))
+        }
+    }
+
+    /// Tier 2：后台纯进程定向鼠标点击（100% 不移动物理鼠标、不切焦点）。
+    private func postMouseClicksToPid(
+        source: CGEventSource?,
+        pid: pid_t,
+        windowID: CGWindowID,
+        point: CGPoint,
+        rightButton: Bool,
+        clicks: Int
+    ) -> Bool {
         let downType: CGEventType = rightButton ? .rightMouseDown : .leftMouseDown
         let upType: CGEventType = rightButton ? .rightMouseUp : .leftMouseUp
         let btn: CGMouseButton = rightButton ? .right : .left
@@ -900,23 +1208,70 @@ final class AXWindowEngine {
                   let up = CGEvent(mouseEventSource: source, mouseType: upType, mouseCursorPosition: point, mouseButton: btn) else {
                 return false
             }
+            tagSyntheticEvent(down, pid: pid, windowID: windowID)
+            tagSyntheticEvent(up, pid: pid, windowID: windowID)
             down.setIntegerValueField(.mouseEventClickState, value: Int64(idx))
             up.setIntegerValueField(.mouseEventClickState, value: Int64(idx))
-            down.post(tap: .cghidEventTap)
-            usleep(22_000)
-            up.post(tap: .cghidEventTap)
+            down.postToPid(pid)
+            usleep(18_000)
+            up.postToPid(pid)
             if idx < clicks {
-                usleep(28_000)
+                usleep(24_000)
             }
         }
         return true
     }
 
-    private func postMouseScroll(source: CGEventSource?, point: CGPoint, deltaX: Int32, deltaY: Int32) -> Bool {
-        if let move = CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left) {
-            move.post(tap: .cghidEventTap)
-            usleep(18_000)
+    /// Tier 3：仅当前台目标窗含纯自绘控件时极速派发点击，并在毫秒内把物理鼠标无缝还原回用户原位。
+    private func postForegroundMouseClicksRestoringCursor(
+        source: CGEventSource?,
+        pid: pid_t,
+        windowID: CGWindowID,
+        point: CGPoint,
+        rightButton: Bool,
+        clicks: Int
+    ) -> Bool {
+        let savedCursor = CGEvent(source: nil)?.location
+        self.clickWatcher.markSyntheticActivity(durationMs: 180)
+        defer {
+            if let saved = savedCursor {
+                CGWarpMouseCursorPosition(saved)
+                CGAssociateMouseAndMouseCursorPosition(1)
+            }
         }
+
+        let downType: CGEventType = rightButton ? .rightMouseDown : .leftMouseDown
+        let upType: CGEventType = rightButton ? .rightMouseUp : .leftMouseUp
+        let btn: CGMouseButton = rightButton ? .right : .left
+
+        for idx in 1...max(1, clicks) {
+            guard let down = CGEvent(mouseEventSource: source, mouseType: downType, mouseCursorPosition: point, mouseButton: btn),
+                  let up = CGEvent(mouseEventSource: source, mouseType: upType, mouseCursorPosition: point, mouseButton: btn) else {
+                return false
+            }
+            tagSyntheticEvent(down, pid: pid, windowID: windowID)
+            tagSyntheticEvent(up, pid: pid, windowID: windowID)
+            down.setIntegerValueField(.mouseEventClickState, value: Int64(idx))
+            up.setIntegerValueField(.mouseEventClickState, value: Int64(idx))
+            down.post(tap: .cgSessionEventTap)
+            usleep(16_000)
+            up.post(tap: .cgSessionEventTap)
+            if idx < clicks {
+                usleep(22_000)
+            }
+        }
+        return true
+    }
+
+    /// Tier 2：后台纯进程定向滚动（不碰物理鼠标）。
+    private func postMouseScrollToPid(
+        source: CGEventSource?,
+        pid: pid_t,
+        windowID: CGWindowID,
+        point: CGPoint,
+        deltaX: Int32,
+        deltaY: Int32
+    ) -> Bool {
         guard let ev = CGEvent(
             scrollWheelEvent2Source: source,
             units: .pixel,
@@ -927,11 +1282,49 @@ final class AXWindowEngine {
         ) else {
             return false
         }
-        ev.post(tap: .cghidEventTap)
+        ev.location = point
+        tagSyntheticEvent(ev, pid: pid, windowID: windowID)
+        ev.postToPid(pid)
         return true
     }
 
-    private func postUnicodeText(source: CGEventSource?, text: String) -> Bool {
+    /// Tier 3：前台未遮挡窗口极速滚动并毫秒级还原物理鼠标位置。
+    private func postForegroundMouseScrollRestoringCursor(
+        source: CGEventSource?,
+        pid: pid_t,
+        windowID: CGWindowID,
+        point: CGPoint,
+        deltaX: Int32,
+        deltaY: Int32
+    ) -> Bool {
+        let savedCursor = CGEvent(source: nil)?.location
+        self.clickWatcher.markSyntheticActivity(durationMs: 140)
+        defer {
+            if let saved = savedCursor {
+                CGWarpMouseCursorPosition(saved)
+                CGAssociateMouseAndMouseCursorPosition(1)
+            }
+        }
+        CGWarpMouseCursorPosition(point)
+        guard let ev = CGEvent(
+            scrollWheelEvent2Source: source,
+            units: .pixel,
+            wheelCount: 2,
+            wheel1: deltaY,
+            wheel2: deltaX,
+            wheel3: 0
+        ) else {
+            return false
+        }
+        ev.location = point
+        tagSyntheticEvent(ev, pid: pid, windowID: windowID)
+        ev.post(tap: .cgSessionEventTap)
+        usleep(12_000)
+        return true
+    }
+
+    /// Tier 2：进程定向 Unicode 文本输入（不抢焦点、不干扰用户在他处打字）。
+    private func postUnicodeTextToPid(source: CGEventSource?, pid: pid_t, text: String) -> Bool {
         let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
         for (lineIdx, segment) in lines.enumerated() {
             let units = Array(segment.utf16)
@@ -943,16 +1336,18 @@ final class AXWindowEngine {
                       let up = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: false) else {
                     return false
                 }
+                tagSyntheticEvent(down, pid: pid, windowID: nil)
+                tagSyntheticEvent(up, pid: pid, windowID: nil)
                 down.keyboardSetUnicodeString(stringLength: chunk.count, unicodeString: chunk)
                 up.keyboardSetUnicodeString(stringLength: chunk.count, unicodeString: chunk)
-                down.post(tap: .cghidEventTap)
+                down.postToPid(pid)
                 usleep(10_000)
-                up.post(tap: .cghidEventTap)
+                up.postToPid(pid)
                 usleep(12_000)
                 offset = end
             }
             if lineIdx < lines.count - 1 {
-                if !postKeyCombo(source: source, keyCode: 36, flags: []) {
+                if !postKeyComboToPid(source: source, pid: pid, keyCode: 36, flags: []) {
                     return false
                 }
             }
@@ -960,16 +1355,19 @@ final class AXWindowEngine {
         return true
     }
 
-    private func postKeyCombo(source: CGEventSource?, keyCode: CGKeyCode, flags: CGEventFlags) -> Bool {
+    /// Tier 2：进程定向快捷键投递（不抢焦点、不污染全局键盘状态）。
+    private func postKeyComboToPid(source: CGEventSource?, pid: pid_t, keyCode: CGKeyCode, flags: CGEventFlags) -> Bool {
         guard let down = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: true),
               let up = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: false) else {
             return false
         }
+        tagSyntheticEvent(down, pid: pid, windowID: nil)
+        tagSyntheticEvent(up, pid: pid, windowID: nil)
         down.flags = flags
         up.flags = flags
-        down.post(tap: .cghidEventTap)
-        usleep(18_000)
-        up.post(tap: .cghidEventTap)
+        down.postToPid(pid)
+        usleep(16_000)
+        up.postToPid(pid)
         return true
     }
 
@@ -1024,6 +1422,7 @@ final class AXWindowEngine {
 
     func release(leaseId: String) -> ReleaseResult {
         if let ctx = bound, ctx.leaseId == leaseId || leaseId.isEmpty {
+            clickWatcher.stop()
             bound = nil
             currentSnapshot = nil
             requestRegistry.reset()
@@ -1031,6 +1430,7 @@ final class AXWindowEngine {
             return ReleaseResult(released: true)
         }
         if bound == nil {
+            clickWatcher.stop()
             sessionLock.release()
             return ReleaseResult(released: true)
         }
@@ -1038,6 +1438,7 @@ final class AXWindowEngine {
     }
 
     func releaseAll() {
+        clickWatcher.stop()
         bound = nil
         currentSnapshot = nil
         requestRegistry.abortAll()
@@ -1049,24 +1450,26 @@ final class AXWindowEngine {
     struct WindowVerifyResult {
         let alive: Bool
         let frontmost: Bool
+        let isMinimized: Bool
+        let occluded: Bool
         let boundsDip: BoundsDIP
         let reason: String?
     }
 
     func verifyBoundWindow(ctx: BoundWindowContext, timeoutSec: Float) -> WindowVerifyResult {
         guard let app = NSRunningApplication(processIdentifier: ctx.pid), !app.isTerminated else {
-            return WindowVerifyResult(alive: false, frontmost: false, boundsDip: BoundsDIP(x: 0, y: 0, width: 0, height: 0), reason: "Bound process terminated")
+            return WindowVerifyResult(alive: false, frontmost: false, isMinimized: false, occluded: true, boundsDip: BoundsDIP(x: 0, y: 0, width: 0, height: 0), reason: "Bound process terminated")
         }
         let actualLaunch = resolveLaunchId(app: app, pid: ctx.pid)
         guard actualLaunch == ctx.launchId else {
-            return WindowVerifyResult(alive: false, frontmost: false, boundsDip: BoundsDIP(x: 0, y: 0, width: 0, height: 0), reason: "Process PID reused by another launch")
+            return WindowVerifyResult(alive: false, frontmost: false, isMinimized: false, occluded: true, boundsDip: BoundsDIP(x: 0, y: 0, width: 0, height: 0), reason: "Process PID reused by another launch")
         }
 
         AXUIElementSetMessagingTimeout(ctx.appElement, min(timeoutSec, 1.5))
         AXUIElementSetMessagingTimeout(ctx.windowElement, min(timeoutSec, 1.5))
 
         guard let axWindows = copyAXElementArray(ctx.appElement, attribute: kAXWindowsAttribute as CFString) else {
-            return WindowVerifyResult(alive: false, frontmost: false, boundsDip: BoundsDIP(x: 0, y: 0, width: 0, height: 0), reason: "Unable to query application windows")
+            return WindowVerifyResult(alive: false, frontmost: false, isMinimized: false, occluded: true, boundsDip: BoundsDIP(x: 0, y: 0, width: 0, height: 0), reason: "Unable to query application windows")
         }
 
         let stillPresent = axWindows.contains { candidate in
@@ -1080,27 +1483,51 @@ final class AXWindowEngine {
         }
 
         guard stillPresent else {
-            return WindowVerifyResult(alive: false, frontmost: false, boundsDip: BoundsDIP(x: 0, y: 0, width: 0, height: 0), reason: "Bound window no longer open")
+            return WindowVerifyResult(alive: false, frontmost: false, isMinimized: false, occluded: true, boundsDip: BoundsDIP(x: 0, y: 0, width: 0, height: 0), reason: "Bound window no longer open")
         }
 
+        let minimized = isAXMinimized(ctx.windowElement)
         let cgMap = loadCGWindowInfoMap()
-        let bounds = cgMap[ctx.cgWindowID]?.bounds
+        let cgRec = cgMap[ctx.cgWindowID]
+        let bounds = cgRec?.bounds
             ?? readAXBounds(ctx.windowElement)
             ?? BoundsDIP(x: 0, y: 0, width: 0, height: 0)
 
         let appIsFrontmost = copyAXBool(ctx.appElement, attribute: kAXFrontmostAttribute as CFString) == true
         var isFrontmost = false
-        if appIsFrontmost {
-            if let focusedWin = copyAXElement(ctx.appElement, attribute: kAXFocusedWindowAttribute as CFString) {
-                if CFEqual(focusedWin, ctx.windowElement) {
-                    isFrontmost = true
-                } else if let focusedWid = getCGWindowID(for: focusedWin), focusedWid == ctx.cgWindowID {
-                    isFrontmost = true
-                }
+        if appIsFrontmost && !minimized {
+            if let focusedWin = copyAXElement(ctx.appElement, attribute: kAXFocusedWindowAttribute as CFString),
+               matchesBoundWindow(focusedWin, ctx: ctx) {
+                isFrontmost = true
+            } else if let mainWin = copyAXElement(ctx.appElement, attribute: kAXMainWindowAttribute as CFString),
+                      matchesBoundWindow(mainWin, ctx: ctx) {
+                // 目标应用弹出菜单、Popover 或子面板时主窗仍是绑定窗，不误判失焦。
+                isFrontmost = true
             }
         }
 
-        return WindowVerifyResult(alive: true, frontmost: isFrontmost, boundsDip: bounds, reason: nil)
+        let occluded = minimized
+            || !(cgRec?.isOnscreen ?? true)
+            || isWindowOccludedByHigherNormalWindow(targetWindowID: ctx.cgWindowID, targetBounds: bounds, excludedPID: selfPID)
+
+        return WindowVerifyResult(
+            alive: true,
+            frontmost: isFrontmost,
+            isMinimized: minimized,
+            occluded: occluded,
+            boundsDip: bounds,
+            reason: nil
+        )
+    }
+
+    private func matchesBoundWindow(_ candidate: AXUIElement, ctx: BoundWindowContext) -> Bool {
+        if CFEqual(candidate, ctx.windowElement) {
+            return true
+        }
+        if let wid = getCGWindowID(for: candidate), wid == ctx.cgWindowID {
+            return true
+        }
+        return false
     }
 
     func verdorIsFrontmost() -> Bool {
@@ -1116,7 +1543,7 @@ final class AXWindowEngine {
         _ = AXUIElementPerformAction(ctx.windowElement, kAXRaiseAction as CFString)
         // Standalone helper 没有前台应用的激活资格。仅在已授权的 bind / 交还路径请求 AX 激活。
         if AXUIElementSetAttributeValue(ctx.appElement, kAXFrontmostAttribute as CFString, kCFBooleanTrue) != .success {
-            _ = app.activate(options: [.activateIgnoringOtherApps])
+            _ = app.activate()
         }
 
         let waitLimit = Date().addingTimeInterval(Double(min(max(timeoutSec, 0.1), 0.35)))
@@ -1180,10 +1607,10 @@ final class AXWindowEngine {
                 nodeValue = rawVal
             }
             let axActions = copyAXActionNames(element)
-            if axActions.contains(kAXPressAction as String) && isPressableCanonicalRole(canonicalRole) {
+            if resolvePressableAXAction(from: axActions) != nil && isPressableCanonicalRole(canonicalRole) {
                 actions.append("press")
             }
-            if canonicalRole == "text_field" {
+            if canonicalRole == "text_field" || canonicalRole == "axwebarea" {
                 var settable = DarwinBoolean(false)
                 if AXUIElementIsAttributeSettable(element, kAXValueAttribute as CFString, &settable) == .success,
                    settable.boolValue {
@@ -1220,7 +1647,8 @@ final class AXWindowEngine {
                 element: element,
                 canonicalRole: canonicalRole,
                 allowedActions: isPassword ? [] : actions,
-                baselineValue: isPassword ? nil : nodeValue
+                baselineValue: isPassword ? nil : nodeValue,
+                boundsDip: elemBounds
             )
             if !isPassword, let val = nodeValue {
                 trackedValues.append((element, val))
@@ -1356,13 +1784,72 @@ private func mapCanonicalRole(axRole: String, axSubrole: String?, protectedFlag:
     }
 }
 
+private func resolvePressableAXAction(from actions: [String]) -> String? {
+    if actions.contains(kAXPressAction as String) {
+        return kAXPressAction as String
+    }
+    if actions.contains(kAXConfirmAction as String) {
+        return kAXConfirmAction as String
+    }
+    if actions.contains(kAXPickAction as String) {
+        return kAXPickAction as String
+    }
+    return nil
+}
+
 private func isPressableCanonicalRole(_ role: String) -> Bool {
     switch role {
-    case "button", "checkbox", "radio", "menu_item", "link", "popup_button", "tab":
-        return true
+    case "window", "password_field", "axapplication", "axscrollarea":
+        return false
     default:
+        return true
+    }
+}
+
+private func isWindowOccludedByHigherNormalWindow(
+    targetWindowID: CGWindowID,
+    targetBounds: BoundsDIP,
+    excludedPID: pid_t
+) -> Bool {
+    guard targetBounds.width > 1, targetBounds.height > 1 else { return true }
+    guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else {
         return false
     }
+    let targetRect = CGRect(
+        x: targetBounds.x,
+        y: targetBounds.y,
+        width: targetBounds.width,
+        height: targetBounds.height
+    )
+    let targetArea = targetRect.width * targetRect.height
+    guard targetArea > 1 else { return true }
+
+    for entry in list {
+        guard let widNum = entry[kCGWindowNumber as String] as? NSNumber,
+              let pidNum = entry[kCGWindowOwnerPID as String] as? NSNumber else {
+            continue
+        }
+        let wid = CGWindowID(widNum.uint32Value)
+        if wid == targetWindowID {
+            return false
+        }
+        let pid = pid_t(pidNum.int32Value)
+        if pid == excludedPID { continue }
+        let layer = (entry[kCGWindowLayer as String] as? NSNumber)?.intValue ?? 0
+        if layer != 0 { continue }
+        let alpha = (entry[kCGWindowAlpha as String] as? NSNumber)?.doubleValue ?? 1.0
+        if alpha <= 0.01 { continue }
+        guard let boundsDict = entry[kCGWindowBounds as String] as? [String: Any],
+              let rect = CGRect(dictionaryRepresentation: boundsDict as CFDictionary),
+              rect.width > 1, rect.height > 1 else {
+            continue
+        }
+        let overlap = targetRect.intersection(rect)
+        if !overlap.isNull && (overlap.width * overlap.height) >= targetArea * 0.05 {
+            return true
+        }
+    }
+    return false
 }
 
 private func isAXMinimized(_ el: AXUIElement) -> Bool {
