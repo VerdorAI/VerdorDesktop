@@ -231,8 +231,10 @@ describe('main/app icons, WindowManager & TrayManager', () => {
       webContents: { send: ReturnType<typeof vi.fn> };
     };
 
-    // 失焦（blur）绝对不得被当作不可见
-    expect(win.listenerCount('blur')).toBe(0);
+    // 允许用 blur 更新前台状态，但不得因此向渲染层报告窗口不可见。
+    win.webContents.send.mockClear();
+    win.emit('blur');
+    expect(win.webContents.send.mock.calls.some(([channel]) => channel === 'verdor:event:window-visibility')).toBe(false);
 
     win.minimized = true;
     win.emit('minimize');
