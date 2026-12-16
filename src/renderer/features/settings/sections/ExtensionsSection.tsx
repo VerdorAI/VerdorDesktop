@@ -396,11 +396,8 @@ export const ExtensionsSection: React.FC<ExtensionsSectionProps> = ({ focusRowId
   const handleToggleTrustedPlugin = React.useCallback(
     async (plugin: PluginInfoDto, nextEnabled: boolean) => {
       if (togglingPluginId !== null) return;
+      // Daemon v2 已彻底废止空列表全授：无论是否授予敏感权限，均原样透传已授权限并允许随时启停。
       const preservedPermissions = [...plugin.grantedPermissions];
-      if (plugin.permissions.length > 0 && preservedPermissions.length === 0) {
-        setPluginError('该插件已授权限记录为空，为避免自动扩大授权，请重新确认信任权限。');
-        return;
-      }
 
       const gen = ++pluginGenRef.current;
       const toggleGen = ++pluginToggleGenRef.current;

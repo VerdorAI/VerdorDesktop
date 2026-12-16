@@ -174,11 +174,6 @@ export const MarketInstalledView: React.FC<MarketInstalledViewProps> = ({
   const handleTogglePlugin = React.useCallback(
     async (plugin: PluginInfoDto, nextEnabled: boolean) => {
       if (togglingPluginId) return;
-      if (plugin.permissions.length > 0 && plugin.grantedPermissions.length === 0) {
-        pushToast('请先在详情中确认该插件的权限授权', 'warning');
-        onSelect({ kind: 'plugin', pluginId: plugin.pluginId });
-        return;
-      }
       setTogglingPluginId(plugin.pluginId);
       try {
         await setPluginTrust({

@@ -31,6 +31,8 @@ export type { PluginStoreState } from './plugin/types';
 // ==============================
 
 let refreshPluginsGen = 0;
+let refreshApprovalsGen = 0;
+let refreshSlashGen = 0;
 
 function resolvePluginNodeKey(): string {
   const conn = useConnectionStore.getState();
@@ -303,7 +305,7 @@ export const usePluginStore = create<PluginStoreState>((set, get) => ({
       set((s) => ({ views: { ...s.views, [key]: patched } }));
     }
 
-    if (res.composeQuote) {
+    if (res.ok && res.composeQuote) {
       set({ pendingComposeQuote: res.composeQuote });
     }
     if (res.openSheet) {
@@ -327,6 +329,8 @@ export const usePluginStore = create<PluginStoreState>((set, get) => ({
 
   reset: () => {
     refreshPluginsGen += 1;
+    refreshApprovalsGen += 1;
+    refreshSlashGen += 1;
     syncRightSideSlots([]);
     set({
       plugins: [],
@@ -408,10 +412,27 @@ export const usePluginStore = create<PluginStoreState>((set, get) => ({
     if (typeof client.listPendingPluginApprovals !== 'function') {
       return;
     }
+    const gen = ++refreshApprovalsGen;
+    const expectedNodeKey = resolvePluginNodeKey();
     try {
       const res = await client.listPendingPluginApprovals(req);
-      set({
-        pendingApprovals: res.approvals.filter((item) => item.state === 'pending'),
+      if (gen !== refreshApprovalsGen || resolvePluginNodeKey() !== expectedNodeKey) {
+        return;
+      }
+      const incomingPending = res.approvals.filter((item) => item.state === 'pending');
+      set((s) => {
+        const incomingById = new Map(incomingPending.map((item) => [item.approvalId, item]));
+        // 保留既有队列顺序（防止队首审批被跳换），并追加快照中新发现的待审项。
+        const merged = s.pendingApprovals
+          .filter((item) => incomingById.has(item.approvalId))
+          .map((item) => incomingById.get(item.approvalId) ?? item);
+        const mergedIds = new Set(merged.map((item) => item.approvalId));
+        for (const item of incomingPending) {
+          if (!mergedIds.has(item.approvalId)) {
+            merged.push(item);
+          }
+        }
+        return { pendingApprovals: merged };
       });
     } catch {
       // 旧版守护进程或短暂网络波动时保持静默降级。
@@ -423,12 +444,15 @@ export const usePluginStore = create<PluginStoreState>((set, get) => ({
     if (typeof client.resolvePluginApproval !== 'function') {
       return null;
     }
+    const expectedNodeKey = resolvePluginNodeKey();
     const res = await client.resolvePluginApproval(req);
-    set((s) => ({
-      pendingApprovals: s.pendingApprovals.filter(
-        (item) => item.approvalId !== req.approvalId,
-      ),
-    }));
+    if (resolvePluginNodeKey() === expectedNodeKey) {
+      set((s) => ({
+        pendingApprovals: s.pendingApprovals.filter(
+          (item) => item.approvalId !== req.approvalId,
+        ),
+      }));
+    }
     return res;
   },
 
@@ -437,8 +461,13 @@ export const usePluginStore = create<PluginStoreState>((set, get) => ({
     if (typeof client.listPluginSlashCommands !== 'function') {
       return;
     }
+    const gen = ++refreshSlashGen;
+    const expectedNodeKey = resolvePluginNodeKey();
     try {
       const res = await client.listPluginSlashCommands(req);
+      if (gen !== refreshSlashGen || resolvePluginNodeKey() !== expectedNodeKey) {
+        return;
+      }
       set({ slashCommands: [...res.commands] });
     } catch {
       // 旧版守护进程暂未提供扩展命令目录时静默降级为空。
@@ -450,8 +479,9 @@ export const usePluginStore = create<PluginStoreState>((set, get) => ({
     if (typeof client.invokePluginSlashCommand !== 'function') {
       return null;
     }
+    const expectedNodeKey = resolvePluginNodeKey();
     const res = await client.invokePluginSlashCommand(req);
-    if (res.composeQuote) {
+    if (res.ok && res.composeQuote && resolvePluginNodeKey() === expectedNodeKey) {
       set({ pendingComposeQuote: res.composeQuote });
     }
     return res;

@@ -110,19 +110,34 @@ export function dispatchPluginNoticeFrame(
     return;
   }
 
-  if (payloadKind === 'pluginActionApproval' && f.pluginActionApproval) {
-    const notice = f.pluginActionApproval as Record<string, unknown>;
+  if (
+    (payloadKind === 'pluginActionApproval' || payloadKind === 'plugin_action_approval') &&
+    (f.pluginActionApproval || f.plugin_action_approval)
+  ) {
+    const notice = (f.pluginActionApproval ?? f.plugin_action_approval) as Record<string, unknown>;
     const rawApproval = notice.approval;
     if (!rawApproval || typeof rawApproval !== 'object') return;
     const approval: PluginActionApprovalDto = normalizePluginActionApproval(rawApproval);
     if (!approval.approvalId) return;
 
     deps.updateState((s) => {
-      const rest = s.pendingApprovals.filter((item) => item.approvalId !== approval.approvalId);
+      const existingIdx = s.pendingApprovals.findIndex(
+        (item) => item.approvalId === approval.approvalId,
+      );
       if (approval.state === 'pending') {
-        return { pendingApprovals: [approval, ...rest] };
+        if (existingIdx >= 0) {
+          const next = [...s.pendingApprovals];
+          next[existingIdx] = approval;
+          return { pendingApprovals: next };
+        }
+        // 新到达审批追加到队尾，绝不抢占用户正在审阅的队首项。
+        return { pendingApprovals: [...s.pendingApprovals, approval] };
       }
-      return { pendingApprovals: rest };
+      return {
+        pendingApprovals: s.pendingApprovals.filter(
+          (item) => item.approvalId !== approval.approvalId,
+        ),
+      };
     });
 
     if (approval.state === 'pending') {

@@ -24,17 +24,36 @@ export interface PluginActionApprovalBannerProps {
 }
 
 /**
- * 渲染当前最靠前的扩展写操作审批请求（复用现有输入舱顶部 Dock 槽位）。
+ * 渲染当前聚焦的扩展写操作审批请求（固定聚焦项防队首抢占，复用现有输入舱顶部 Dock 槽位）。
  */
 export const PluginActionApprovalBanner: React.FC<PluginActionApprovalBannerProps> = ({
   approvals,
   className,
 }) => {
   const resolvePluginApproval = usePluginStore((s) => s.resolvePluginApproval);
+  const refreshPendingApprovals = usePluginStore((s) => s.refreshPendingApprovals);
   const pushToast = useUiStore((s) => s.pushToast);
   const [busyId, setBusyId] = React.useState<string | null>(null);
+  const [pinnedApprovalId, setPinnedApprovalId] = React.useState<string | null>(null);
 
-  const active = approvals[0];
+  // 固定用户正在阅读的审批项：新到达的审批仅追加到队列尾部，不会抢占正在审阅的条目。
+  const active = React.useMemo(() => {
+    if (approvals.length === 0) return null;
+    if (pinnedApprovalId) {
+      const pinned = approvals.find((item) => item.approvalId === pinnedApprovalId);
+      if (pinned) return pinned;
+    }
+    return approvals[0] ?? null;
+  }, [approvals, pinnedApprovalId]);
+
+  React.useEffect(() => {
+    if (active && active.approvalId !== pinnedApprovalId) {
+      setPinnedApprovalId(active.approvalId);
+    } else if (!active && pinnedApprovalId !== null) {
+      setPinnedApprovalId(null);
+    }
+  }, [active, pinnedApprovalId]);
+
   if (!active) return null;
 
   const isBusy = busyId === active.approvalId;
@@ -43,11 +62,16 @@ export const PluginActionApprovalBanner: React.FC<PluginActionApprovalBannerProp
     if (isBusy) return;
     setBusyId(active.approvalId);
     try {
-      await resolvePluginApproval({
+      const res = await resolvePluginApproval({
         approvalId: active.approvalId,
         approve,
         reason: approve ? '' : '用户拒绝了该扩展操作请求',
       });
+      if (!res || !res.approval.approvalId) {
+        pushToast('当前设备暂不支持处理该扩展操作确认', 'warning');
+        void refreshPendingApprovals();
+        return;
+      }
       pushToast(
         approve
           ? `已批准扩展「${active.pluginDisplayName}」的操作请求`
@@ -56,6 +80,7 @@ export const PluginActionApprovalBanner: React.FC<PluginActionApprovalBannerProp
       );
     } catch (err) {
       pushToast(err instanceof Error ? err.message : '提交扩展操作确认失败', 'error');
+      void refreshPendingApprovals();
     } finally {
       setBusyId(null);
     }
@@ -76,10 +101,10 @@ export const PluginActionApprovalBanner: React.FC<PluginActionApprovalBannerProp
           <div className="min-w-0 flex-1 space-y-0.5">
             <div className="flex flex-wrap items-center gap-1.5 font-medium text-foreground">
               <span>扩展操作确认</span>
-              <span className="rounded bg-muted px-1.5 py-0.5 text-[10.5px] font-medium text-foreground">
+              <span className="rounded bg-muted px-1.5 py-0.5 text-[11px] font-medium text-foreground">
                 {active.pluginDisplayName || active.pluginId}
               </span>
-              <span className="rounded bg-[var(--verdor-amber)]/15 px-1.5 py-0.5 text-[10.5px] font-medium text-[var(--verdor-amber)]">
+              <span className="rounded bg-[var(--verdor-amber)]/15 px-1.5 py-0.5 text-[11px] font-medium text-[var(--verdor-amber)]">
                 {formatPluginActionKind(active.actionKind)}
               </span>
               {approvals.length > 1 ? (
@@ -88,7 +113,7 @@ export const PluginActionApprovalBanner: React.FC<PluginActionApprovalBannerProp
                 </span>
               ) : null}
             </div>
-            <div className="truncate text-[11.5px] text-muted-foreground select-text">
+            <div className="break-words text-[12px] leading-snug text-muted-foreground select-text">
               {active.targetSummary || '请求执行受保护的写入操作'}
               {active.reason ? ` · ${active.reason}` : ''}
             </div>
@@ -101,7 +126,7 @@ export const PluginActionApprovalBanner: React.FC<PluginActionApprovalBannerProp
             disabled={isBusy}
             data-slot="plugin-approval-deny-btn"
             onClick={() => void handleResolve(false)}
-            className="inline-flex h-7 items-center gap-1 rounded-md border border-border bg-background px-2.5 text-[11.5px] text-muted-foreground cursor-pointer hover:text-foreground disabled:opacity-50"
+            className="inline-flex h-7 items-center gap-1 rounded-md border border-border bg-background px-2.5 text-[12px] text-muted-foreground cursor-pointer hover:text-foreground disabled:opacity-50"
           >
             <X className="size-3.5" aria-hidden="true" />
             <span>拒绝</span>
@@ -111,7 +136,7 @@ export const PluginActionApprovalBanner: React.FC<PluginActionApprovalBannerProp
             disabled={isBusy}
             data-slot="plugin-approval-approve-btn"
             onClick={() => void handleResolve(true)}
-            className="inline-flex h-7 items-center gap-1 rounded-md border border-primary bg-primary px-2.5 text-[11.5px] font-medium text-primary-foreground cursor-pointer hover:opacity-90 disabled:opacity-50"
+            className="inline-flex h-7 items-center gap-1 rounded-md border border-primary bg-primary px-2.5 text-[12px] font-medium text-primary-foreground cursor-pointer hover:opacity-90 disabled:opacity-50"
           >
             <Check className="size-3.5" aria-hidden="true" />
             <span>批准执行</span>
@@ -120,7 +145,7 @@ export const PluginActionApprovalBanner: React.FC<PluginActionApprovalBannerProp
       </div>
 
       {active.previewDiff ? (
-        <details className="rounded-md border border-border bg-background/80 px-2.5 py-1.5 text-[11px]">
+        <details className="rounded-md border border-border bg-background/80 px-2.5 py-1.5 text-[11.5px]">
           <summary className="cursor-pointer select-none text-muted-foreground hover:text-foreground">
             查看变更预览
           </summary>

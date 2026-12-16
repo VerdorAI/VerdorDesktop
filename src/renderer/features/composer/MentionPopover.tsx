@@ -121,6 +121,7 @@ export const MentionPopover = React.forwardRef<MentionPopoverHandle, MentionPopo
     const hasMentionPlugins = usePluginStore((s) =>
       s.plugins.some((p) => p.enabled && p.trusted && p.supportsMention),
     );
+    const activeProjectId = useSessionStore((s) => s.view.session?.projectId ?? '');
     const sessions = useSessionStore((s) => s.sessions);
 
     const [fileCandidates, setFileCandidates] = React.useState<readonly MentionCandidate__Output[]>(
@@ -146,12 +147,16 @@ export const MentionPopover = React.forwardRef<MentionPopoverHandle, MentionPopo
 
     React.useEffect(() => {
       if (!open) {
+        // 关闭时递增代际，立即使所有在途文件/插件异步查询失效，防止延迟回写。
+        requestSeqRef.current += 1;
         setActiveIndex(0);
         setErrorText(null);
+        setLoading(false);
         return;
       }
 
       if (!workspaceRoot && !hasMentionPlugins) {
+        requestSeqRef.current += 1;
         setFileCandidates([]);
         setPluginCandidates([]);
         setLoading(false);
@@ -160,38 +165,56 @@ export const MentionPopover = React.forwardRef<MentionPopoverHandle, MentionPopo
       }
 
       const seq = ++requestSeqRef.current;
-      setLoading(true);
+      let pendingTasks = (workspaceRoot ? 1 : 0) + (hasMentionPlugins ? 1 : 0);
+      setLoading(pendingTasks > 0);
       setErrorText(null);
 
-      const timer = window.setTimeout(() => {
-        const fileReq = workspaceRoot
-          ? completeMention(workspaceRoot, query, 20)
-          : Promise.resolve([] as MentionCandidate__Output[]);
-        const pluginReq = hasMentionPlugins
-          ? completePluginMention({
-              workspaceRoot,
-              sessionId: currentSessionId ?? '',
-              query,
-              limit: 8,
-            }).then((res) => res.candidates)
-          : Promise.resolve([] as readonly PluginMentionCandidateDto[]);
-
-        void Promise.allSettled([fileReq, pluginReq]).then(([fileRes, pluginRes]) => {
-          if (requestSeqRef.current !== seq) return;
-          if (fileRes.status === 'fulfilled') {
-            setFileCandidates(fileRes.value);
-          } else {
-            setFileCandidates([]);
-            setErrorText(presentError(fileRes.reason, '加载文件候选失败').message);
-          }
-          if (pluginRes.status === 'fulfilled') {
-            setPluginCandidates(pluginRes.value);
-          } else {
-            setPluginCandidates([]);
-          }
-          setActiveIndex(0);
+      const finishOne = () => {
+        pendingTasks -= 1;
+        if (requestSeqRef.current === seq && pendingTasks <= 0) {
           setLoading(false);
-        });
+        }
+      };
+
+      const timer = window.setTimeout(() => {
+        // 文件补全与插件补全各自独立异步更新：慢插件绝不拖慢本地文件补全呈现。
+        if (workspaceRoot) {
+          void completeMention(workspaceRoot, query, 20)
+            .then((list) => {
+              if (requestSeqRef.current !== seq) return;
+              setFileCandidates(list);
+              setActiveIndex(0);
+            })
+            .catch((err) => {
+              if (requestSeqRef.current !== seq) return;
+              setFileCandidates([]);
+              setErrorText(presentError(err, '加载文件候选失败').message);
+            })
+            .finally(finishOne);
+        } else {
+          setFileCandidates([]);
+        }
+
+        if (hasMentionPlugins) {
+          void completePluginMention({
+            workspaceRoot,
+            projectId: activeProjectId,
+            sessionId: currentSessionId ?? '',
+            query,
+            limit: 8,
+          })
+            .then((res) => {
+              if (requestSeqRef.current !== seq) return;
+              setPluginCandidates(res.candidates);
+            })
+            .catch(() => {
+              if (requestSeqRef.current !== seq) return;
+              setPluginCandidates([]);
+            })
+            .finally(finishOne);
+        } else {
+          setPluginCandidates([]);
+        }
       }, 65);
 
       return () => {
@@ -204,6 +227,7 @@ export const MentionPopover = React.forwardRef<MentionPopoverHandle, MentionPopo
       completeMention,
       completePluginMention,
       hasMentionPlugins,
+      activeProjectId,
       currentSessionId,
     ]);
 

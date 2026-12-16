@@ -362,6 +362,7 @@ const DraftComposer = React.memo(function DraftComposer({
   const completeMention = useWorkspaceStore((s) => s.completeMention);
   const composerQuotes = useWorkspaceStore((s) => s.composerQuotes);
   const enqueueComposerQuote = useWorkspaceStore((s) => s.enqueueComposerQuote);
+  const updateComposerQuote = useWorkspaceStore((s) => s.updateComposerQuote);
   const removeComposerQuote = useWorkspaceStore((s) => s.removeComposerQuote);
   const pluginSlashCommands = usePluginStore((s) => s.slashCommands);
   const pendingPluginComposeQuote = usePluginStore((s) => s.pendingComposeQuote);
@@ -1453,56 +1454,76 @@ const DraftComposer = React.memo(function DraftComposer({
     [caretTrigger, closePopovers],
   );
 
-  // 协议级扩展 @-引用（context.mention@v1）：解析后以可见引用卡片呈现在输入舱，绝不静默注入隐藏上下文。
+  // 协议级扩展 @-引用（context.mention@v1）：先入队独立 resolving 占位卡片，异步解析完成后展示可见预览，
+  // 预览与最终上下文严格分离且按会话与节点隔离，绝不静默注入隐藏上下文或串会话。
   const handleSelectAtPluginMention = React.useCallback(
     (candidate: PluginMentionCandidateDto) => {
       const token = candidate.insertToken || `plugin:${candidate.pluginId}:${candidate.id}`;
-      editorRef.current?.insertChipAtCaret(
-        {
-          targetKey: token,
-          displayName: candidate.label || candidate.id,
-          pluginMeta: {
-            tone: 'plugin',
-            badgeText: candidate.pluginDisplayName || candidate.pluginId,
-          },
-        },
-        caretTrigger?.kind === 'mention' ? caretTrigger : null,
-      );
+      const targetSessionId = effectiveSessionId ?? '';
+      const expectedNodeKey =
+        useConnectionStore.getState().activeNodeId ||
+        useConnectionStore.getState().connection.endpointAddress ||
+        'default';
+
+      const quoteId = enqueueComposerQuote({
+        kind: 'plugin_mention',
+        pluginId: candidate.pluginId,
+        pluginDisplayName: candidate.pluginDisplayName || candidate.pluginId,
+        mentionId: candidate.id,
+        insertToken: token,
+        sourceSessionId: targetSessionId,
+        label: candidate.label || candidate.id,
+        title: candidate.label || candidate.id,
+        previewMarkdown: '',
+        resolvedContext: '',
+        status: 'resolving',
+        filePath: token,
+      });
       closePopovers();
 
       void resolvePluginMention({
         pluginId: candidate.pluginId,
         workspaceRoot: effectiveWorkspaceRoot,
         projectId: sessionSummary?.projectId ?? '',
-        sessionId: effectiveSessionId ?? '',
+        sessionId: targetSessionId,
         mentionId: candidate.id,
         insertToken: candidate.insertToken,
       })
         .then((res) => {
-          if (!res || !res.ok) {
-            if (res?.errorMessage) {
-              pushToast(res.errorMessage, 'warning');
-            }
+          const currentNodeKey =
+            useConnectionStore.getState().activeNodeId ||
+            useConnectionStore.getState().connection.endpointAddress ||
+            'default';
+          if (currentNodeKey !== expectedNodeKey) {
             return;
           }
-          const visibleText = (res.previewMarkdown || res.resolvedContext || '').trim();
-          if (visibleText) {
-            enqueueComposerQuote({
-              kind: 'code',
-              label: res.title || `${candidate.pluginDisplayName}: ${candidate.label}`,
-              filePath: res.title || `${candidate.pluginDisplayName}: ${candidate.label}`,
-              startLine: 1,
-              endLine: Math.max(1, visibleText.split('\n').length),
-              snippet: visibleText,
-            });
+          if (!res || !res.ok) {
+            const errMsg = res?.errorMessage || '未能解析扩展引用内容';
+            updateComposerQuote(quoteId, { status: 'failed', errorMessage: errMsg });
+            pushToast(errMsg, 'warning');
+            return;
           }
+          updateComposerQuote(quoteId, {
+            title: res.title || candidate.label || candidate.id,
+            previewMarkdown: res.previewMarkdown || res.resolvedContext || '',
+            resolvedContext: res.resolvedContext || res.previewMarkdown || '',
+            status: 'ready',
+          });
         })
         .catch((err) => {
-          pushToast(err instanceof Error ? err.message : '解析扩展引用内容失败', 'warning');
+          const currentNodeKey =
+            useConnectionStore.getState().activeNodeId ||
+            useConnectionStore.getState().connection.endpointAddress ||
+            'default';
+          if (currentNodeKey !== expectedNodeKey) {
+            return;
+          }
+          const errMsg = err instanceof Error ? err.message : '解析扩展引用内容失败';
+          updateComposerQuote(quoteId, { status: 'failed', errorMessage: errMsg });
+          pushToast(errMsg, 'warning');
         });
     },
     [
-      caretTrigger,
       closePopovers,
       effectiveSessionId,
       effectiveWorkspaceRoot,
@@ -1510,16 +1531,18 @@ const DraftComposer = React.memo(function DraftComposer({
       pushToast,
       resolvePluginMention,
       sessionSummary?.projectId,
+      updateComposerQuote,
     ],
   );
 
-  // 消费插件动作或斜杠命令注入的待填入引用文本（可见插入输入框）。
+  // 消费插件动作或斜杠命令注入的待填入引用文本（严格校验编辑器存活且作用域匹配，插入后再清除）。
   React.useEffect(() => {
     if (!pendingPluginComposeQuote) return;
+    if (!editorRef.current) return;
     const text = pendingPluginComposeQuote;
+    editorRef.current.insertTextAtCaret(text);
+    editorRef.current.focus();
     setPendingPluginComposeQuote(null);
-    editorRef.current?.insertTextAtCaret(text);
-    editorRef.current?.focus();
   }, [pendingPluginComposeQuote, setPendingPluginComposeQuote]);
 
   const handleCompactContext = React.useCallback(() => {
@@ -1661,22 +1684,37 @@ const DraftComposer = React.memo(function DraftComposer({
   });
   const visibleComposerQuotes = React.useMemo(
     () =>
-      composerQuotes.filter(
-        (q) =>
-          q.kind !== 'browser_annotation' ||
-          !q.sourceSessionId ||
-          q.sourceSessionId === effectiveSessionId,
-      ),
+      composerQuotes.filter((q) => {
+        if (q.kind === 'browser_annotation') {
+          return !q.sourceSessionId || q.sourceSessionId === effectiveSessionId;
+        }
+        if (q.kind === 'plugin_mention') {
+          return q.sourceSessionId === (effectiveSessionId ?? '');
+        }
+        return true;
+      }),
     [composerQuotes, effectiveSessionId],
+  );
+  const hasResolvingPluginMention = visibleComposerQuotes.some(
+    (q) => q.kind === 'plugin_mention' && q.status === 'resolving',
   );
   const hasContent =
     Boolean(markupToPlainPrompt(draftMarkup).trim()) ||
     externalFiles.length > 0 ||
-    visibleComposerQuotes.some((q) => q.kind === 'browser_annotation');
+    visibleComposerQuotes.some(
+      (q) =>
+        q.kind === 'browser_annotation' ||
+        (q.kind === 'plugin_mention' && q.status === 'ready'),
+    );
   const isBusySubmitting = sendingCommand || externalSubmitting;
   const selectionWarning = useProjectStore((s) => effectiveSessionId ? null : s.draftSelectionWarning);
   const submitDisabled =
-    Boolean(selectionWarning) || !hasContent || isBusySubmitting || isDisconnected || !canSendRunning;
+    Boolean(selectionWarning) ||
+    !hasContent ||
+    hasResolvingPluginMention ||
+    isBusySubmitting ||
+    isDisconnected ||
+    !canSendRunning;
 
   const hasDaemonFollowUp = Boolean((sessionCaps ?? sessionSummary?.harnessCapabilities)?.daemonFollowUp);
   const computedPlaceholder =

@@ -313,14 +313,38 @@ export interface BrowserAnnotationQuote {
 }
 
 /**
+ * 协议级扩展 `@` 引用（`context.mention@v1`）的独立可见预览引用载荷（按会话隔离，解析与发送字段分离）。
+ */
+export interface PluginMentionQuote {
+  readonly id: string;
+  readonly kind: 'plugin_mention';
+  readonly pluginId: string;
+  readonly pluginDisplayName: string;
+  readonly mentionId: string;
+  readonly insertToken: string;
+  readonly sourceSessionId: string;
+  readonly label: string;
+  readonly title: string;
+  readonly previewMarkdown: string;
+  readonly resolvedContext: string;
+  readonly status: 'resolving' | 'ready' | 'failed';
+  readonly errorMessage?: string;
+  readonly filePath: string;
+}
+
+/**
  * 左侧输入舱统一支持的可区分引用片段联合类型。
  */
-export type ComposerQuote = FileOrCodeComposerQuote | BrowserAnnotationQuote;
+export type ComposerQuote =
+  | FileOrCodeComposerQuote
+  | BrowserAnnotationQuote
+  | PluginMentionQuote;
 
 /** 入队引用片段载荷（自动分配 `id`）。 */
 export type EnqueueComposerQuoteInput =
   | Omit<FileOrCodeComposerQuote, 'id'>
-  | Omit<BrowserAnnotationQuote, 'id'>;
+  | Omit<BrowserAnnotationQuote, 'id'>
+  | Omit<PluginMentionQuote, 'id'>;
 
 // ==============================
 // 导出 Store 契约与实例
@@ -471,6 +495,11 @@ export interface WorkspaceStoreState {
    * 向输入区引用队列追加条目前先按 `(filePath, startLine, endLine, kind)` 去重，返回生成 ID。
    */
   enqueueComposerQuote: (quote: EnqueueComposerQuoteInput) => string;
+  /** 按引用 ID 局部更新异步解析中的 `plugin_mention` 引用载荷。 */
+  updateComposerQuote: (
+    id: string,
+    patch: Partial<Omit<PluginMentionQuote, 'id' | 'kind'>>,
+  ) => void;
   /** 按引用 ID 从队列移除对应条目。 */
   removeComposerQuote: (id: string) => void;
   /** 清空全部待发送的代码/文件引用条目。 */
@@ -1906,6 +1935,15 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
               item.annotationId === quote.annotationId
             );
           }
+          if (quote.kind === 'plugin_mention' || item.kind === 'plugin_mention') {
+            return (
+              quote.kind === 'plugin_mention' &&
+              item.kind === 'plugin_mention' &&
+              item.pluginId === quote.pluginId &&
+              item.mentionId === quote.mentionId &&
+              item.sourceSessionId === quote.sourceSessionId
+            );
+          }
           if (quote.reviewIds || item.reviewIds) {
             return quote.reviewIds?.length === item.reviewIds?.length &&
               quote.reviewIds?.every((reviewId, index) => reviewId === item.reviewIds?.[index]);
@@ -1921,6 +1959,16 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
         };
       });
       return id;
+    },
+
+    updateComposerQuote: (id, patch) => {
+      set((prev) => ({
+        composerQuotes: prev.composerQuotes.map((item) =>
+          item.id === id && item.kind === 'plugin_mention'
+            ? { ...item, ...patch }
+            : item,
+        ),
+      }));
     },
 
     removeComposerQuote: (id) => {

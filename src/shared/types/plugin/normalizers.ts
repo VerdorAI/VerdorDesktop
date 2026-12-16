@@ -463,6 +463,7 @@ export function normalizePluginViewPatch(raw: unknown): PluginViewPatchDto {
 // 导出权限分级与宿主审批/扩展点归一化函数（plan/0063）
 // ==============================
 
+// 严格与 VerdorDaemon internal/plugin/manifest.go 的 IsHighRiskPermission / IsSensitivePermission 对齐。
 const HIGH_RISK_PERMISSIONS = new Set<string>([
   'workspace:write',
   'workspace:create',
@@ -471,9 +472,6 @@ const HIGH_RISK_PERMISSIONS = new Set<string>([
   'git:worktree_create',
   'session:deliver',
   'session:send',
-  'sessions:deliver',
-  'secrets:read',
-  'browser:cookies',
 ]);
 
 const SENSITIVE_PERMISSION_PREFIXES = [
@@ -481,23 +479,17 @@ const SENSITIVE_PERMISSION_PREFIXES = [
   'git:',
   'project:',
   'session:',
-  'sessions:',
   'subsession:',
   'usage:',
   'quota:',
   'skills:',
   'mcp:',
   'background:',
-  'catalog:',
   'events:',
-  'net:',
-  'network:',
-  'secret:',
-  'secrets:',
 ] as const;
 
 /**
- * 将权限声明字符串划分为标准 / 敏感 / 高风险三级，用于安装与升级时的权限分层展示。
+ * 将权限声明字符串划分为标准 / 敏感 / 高风险三级（100% 对齐 `VerdorDaemon/internal/plugin/manifest.go`）。
  */
 export function classifyPluginPermissionRisk(permission: string): PluginPermissionRiskTier {
   const perm = permission.trim().toLowerCase();
@@ -517,40 +509,79 @@ export function describePluginPermission(permission: string): {
   readonly risk: PluginPermissionRiskTier;
 } {
   const perm = permission.trim();
+  const lower = perm.toLowerCase();
   const risk = classifyPluginPermissionRisk(perm);
-  if (perm.startsWith('net:')) {
-    return { label: `访问外部网络（${perm.slice(4)}）`, risk };
+  if (lower.startsWith('network:')) {
+    return { label: `访问外部网络地址（${perm.slice(8)}）`, risk };
   }
-  switch (perm) {
+  if (lower.startsWith('secret:')) {
+    return { label: `读取扩展专属凭据（${perm.slice(7)}）`, risk };
+  }
+  switch (lower) {
+    case 'workspace:list':
+      return { label: '浏览当前项目目录结构', risk };
     case 'workspace:read':
       return { label: '读取当前项目文件内容', risk };
+    case 'workspace:mention':
+      return { label: '检索项目文件引用候选', risk };
     case 'workspace:write':
       return { label: '提议并修改项目文件（每次需您确认）', risk };
-    case 'git:read':
+    case 'workspace:create':
+      return { label: '提议新建项目文件（每次需您确认）', risk };
+    case 'git:status':
       return { label: '查看代码变更与分支状态', risk };
+    case 'git:diff':
+      return { label: '查看文件差异内容', risk };
+    case 'git:worktrees':
+      return { label: '查看独立工作目录列表', risk };
     case 'git:stage':
       return { label: '暂存代码变更（每次需您确认）', risk };
     case 'git:commit':
       return { label: '创建代码提交（每次需您确认）', risk };
     case 'git:worktree_create':
-      return { label: '创建独立工作副本（每次需您确认）', risk };
-    case 'sessions:read':
-      return { label: '查看对话列表与状态摘要', risk };
-    case 'sessions:messages':
-      return { label: '读取对话消息内容', risk };
-    case 'sessions:deliver':
+      return { label: '创建独立工作目录（每次需您确认）', risk };
+    case 'session:context':
+      return { label: '查看当前对话基本信息', risk };
+    case 'session:state':
+      return { label: '查看当前对话运行状态', risk };
+    case 'session:list':
+      return { label: '浏览当前项目下的对话列表', risk };
+    case 'session:recap':
+      return { label: '查看对话摘要回顾', risk };
+    case 'session:commands':
+      return { label: '查看当前对话可用指令', risk };
+    case 'subsession:read':
+      return { label: '查看协作子对话状态', risk };
+    case 'session:send':
+      return { label: '向当前对话发送内容', risk };
+    case 'session:deliver':
       return { label: '向对话排队发送内容', risk };
+    case 'session:delivery_read':
+      return { label: '查看自身发送任务的执行状态', risk };
+    case 'session:queue_read':
+      return { label: '查看当前对话待发队列摘要', risk };
     case 'project:read':
       return { label: '查看当前项目挂载结构', risk };
-    case 'usage:read':
-      return { label: '查看配额与用量摘要', risk };
+    case 'usage:project':
+      return { label: '查看当前项目用量摘要', risk };
+    case 'usage:global':
+      return { label: '查看全局用量统计摘要', risk };
+    case 'quota:read':
+      return { label: '查看订阅额度余量', risk };
+    case 'quota:refresh':
+      return { label: '按需刷新订阅额度信息', risk };
     case 'catalog:read':
-      return { label: '查看可用模型与技能目录', risk };
+      return { label: '查看可用模型目录', risk };
+    case 'skills:list':
+      return { label: '浏览可用技能列表', risk };
+    case 'skills:read':
+      return { label: '读取技能说明文档', risk };
+    case 'mcp:catalog':
+      return { label: '查看已接入工具服务摘要', risk };
+    case 'background:status':
+      return { label: '查看后台任务运行状态', risk };
     case 'storage:own':
-    case 'storage:write':
       return { label: '保存扩展自身配置', risk };
-    case 'secrets:read':
-      return { label: '读取扩展专属凭据', risk };
     case 'ui:toast':
       return { label: '显示界面提示通知', risk };
     case 'ui:open_tab':
@@ -559,17 +590,35 @@ export function describePluginPermission(permission: string): {
       return { label: '展开扩展详情视图', risk };
     case 'ui:compose_quote':
       return { label: '向输入框填入引用内容', risk };
+    case 'events:session':
+      return { label: '接收对话变更通知', risk };
+    case 'events:runtime':
+      return { label: '接收对话运行状态通知', risk };
+    case 'events:turn':
+      return { label: '接收回复进度与完成通知', risk };
+    case 'events:delivery':
+      return { label: '接收排队发送状态通知', risk };
+    case 'events:subsession':
+      return { label: '接收协作子对话状态通知', risk };
     case 'events:workspace':
-      return { label: '订阅项目文件变更通知', risk };
-    case 'events:sessions':
-      return { label: '订阅对话状态变更通知', risk };
-    case 'events:turns':
-      return { label: '订阅回复进度与完成通知', risk };
-    case 'events:approvals':
-      return { label: '订阅审批状态通知', risk };
+      return { label: '接收项目文件变更通知', risk };
+    case 'events:project':
+      return { label: '接收项目结构变更通知', risk };
+    case 'events:quota':
+      return { label: '接收额度阈值提醒通知', risk };
+    case 'events:catalog':
+      return { label: '接收模型与目录更新通知', risk };
+    case 'events:background':
+      return { label: '接收后台任务状态通知', risk };
+    case 'events:approval':
+      return { label: '接收审批状态变更通知', risk };
     default:
       return {
-        label: perm.startsWith('events:') ? `订阅事件通知（${perm.slice(7)}）` : perm,
+        label: lower.startsWith('events:')
+          ? '接收扩展事件通知'
+          : risk === 'high_risk'
+            ? '执行受保护操作（需您确认）'
+            : '访问扩展所需业务能力',
         risk,
       };
   }

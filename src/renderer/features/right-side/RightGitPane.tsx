@@ -206,6 +206,9 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
     state.plugins.some((p) => p.enabled && p.trusted && p.supportsCommitMessage),
   );
   const [suggestingCommit, setSuggestingCommit] = React.useState(false);
+  const commitSuggestGenRef = React.useRef(0);
+  const messageEditRevRef = React.useRef(0);
+  const activeGitScopeRef = React.useRef('');
   // 仅订阅已提交回合 + 当前活跃回合工具调用签名，流式纯文本增量期间零重渲染（BUG 0087）。
   const committedTurns = useSessionStore((state) => state.committedTurns);
   const activeTurnToolSig = useSessionStore((state) => {
@@ -251,6 +254,7 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
     ? resolveSessionFocusWorkspaceRoot(session, projectsById, activeMountIdBySession)
     : '';
   const root = home ? sanitizeWorkspaceRpcRoot(gitTarget) || home : '';
+  activeGitScopeRef.current = `${root}::${session?.projectId ?? ''}::${activeMount?.mountId ?? ''}`;
   const gitStatusByRoot = useWorkspaceStore((state) => state.gitStatusByRoot);
   const gitStatus = useWorkspaceStore((state) => state.gitStatusByRoot[root] ??
     (state.gitStatusRoot === root || !state.gitStatusRoot ? state.gitStatus : null));
@@ -671,6 +675,9 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
 
   const suggestCommitDraft = () => {
     if (suggestingCommit || !root) return;
+    const gen = ++commitSuggestGenRef.current;
+    const expectedScope = activeGitScopeRef.current;
+    const expectedEditRev = messageEditRevRef.current;
     setSuggestingCommit(true);
     void usePluginStore
       .getState()
@@ -681,21 +688,32 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
         locale: 'zh-CN',
       })
       .then((res) => {
+        if (commitSuggestGenRef.current !== gen || activeGitScopeRef.current !== expectedScope) {
+          return;
+        }
         if (!res || !res.ok) {
           ui().pushToast(res?.errorMessage || '未能生成提交说明草稿', 'warning');
           return;
         }
         const draft = [res.subject.trim(), res.body.trim()].filter(Boolean).join('\n\n');
-        if (draft) {
-          setMessage(draft);
-          ui().pushToast('已填充提交说明草稿，请核对后手动提交');
+        if (!draft) return;
+        if (messageEditRevRef.current !== expectedEditRev) {
+          ui().pushToast('您已手动编辑提交说明，已保留当前输入内容', 'info');
+          return;
         }
+        setMessage(draft);
+        ui().pushToast('已填充提交说明草稿，请核对后手动提交');
       })
       .catch((err) => {
+        if (commitSuggestGenRef.current !== gen || activeGitScopeRef.current !== expectedScope) {
+          return;
+        }
         ui().pushToast(err instanceof Error ? err.message : '生成提交说明草稿失败', 'error');
       })
       .finally(() => {
-        setSuggestingCommit(false);
+        if (commitSuggestGenRef.current === gen) {
+          setSuggestingCommit(false);
+        }
       });
   };
 
@@ -1315,7 +1333,7 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
             </button>
             {commitOpen && <>
               <textarea aria-label="提交说明" placeholder="提交说明…" className="w-full resize-y rounded border border-border bg-background p-2"
-                value={message} onChange={(event) => setMessage(event.target.value)} rows={3} />
+                value={message} onChange={(event) => { messageEditRevRef.current += 1; setMessage(event.target.value); }} rows={3} />
               <div className="mt-1 flex items-center justify-between gap-2">
                 <label className="flex items-center gap-1"><input type="checkbox" checked={amend} onChange={(event) => setAmend(event.target.checked)} />Amend</label>
                 <div className="flex items-center gap-1.5">
@@ -1324,6 +1342,7 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
                       type="button"
                       data-slot="git-suggest-commit-btn"
                       disabled={busy || suggestingCommit || !stagedCount}
+                      title={!stagedCount ? '请先暂存变更后再生成提交草稿' : '基于已暂存变更生成提交说明草稿'}
                       onClick={suggestCommitDraft}
                       className="inline-flex items-center gap-1 rounded border border-border bg-background px-2 py-1 text-foreground cursor-pointer hover:bg-accent disabled:opacity-40"
                     >

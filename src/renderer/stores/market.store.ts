@@ -8,6 +8,7 @@
 
 import { create } from 'zustand';
 import {
+  classifyPluginPermissionRisk,
   normalizeScanLocalSkillsResponse,
   normalizeSkillList,
   type CheckMarketUpdatesInput,
@@ -560,10 +561,14 @@ export const useMarketStore = create<MarketStoreState>((set, get) => ({
       const compatOk =
         (summary ? summary.compatOk : true) && inspection.compatWarnings.length === 0;
       const hasRequiredEnv = inspection.envRequirements.some((env) => env.required);
+      const hasSensitivePerms = inspection.permissions.some(
+        (perm) => classifyPluginPermissionRisk(perm) !== 'standard',
+      );
 
       if (
         inspection.requiresExecutionApproval ||
         hasRequiredEnv ||
+        hasSensitivePerms ||
         !compatOk ||
         yanked ||
         inspection.idConflict
@@ -580,7 +585,9 @@ export const useMarketStore = create<MarketStoreState>((set, get) => ({
           sourceId,
           listingId,
           expectedSha256: inspection.selectedArtifact?.sha256 ?? '',
-          approvedPermissions: [...inspection.permissions],
+          approvedPermissions: inspection.permissions.filter(
+            (perm) => classifyPluginPermissionRisk(perm) === 'standard',
+          ),
           approveExecution: false,
           envValues: {},
         },
@@ -656,22 +663,39 @@ export const useMarketStore = create<MarketStoreState>((set, get) => ({
             (env) => env.required && !env.isSet,
           );
           const compatOk = inspection.compatWarnings.length === 0;
+          const existingPlugin = usePluginStore
+            .getState()
+            .plugins.find((p) => p.pluginId === (entry.pluginId || inspection.suggestedPluginId));
+          const existingGranted = new Set(existingPlugin?.grantedPermissions ?? []);
+          const hasNewSensitivePerms = inspection.permissions.some(
+            (perm) =>
+              classifyPluginPermissionRisk(perm) !== 'standard' && !existingGranted.has(perm),
+          );
           if (
             inspection.requiresExecutionApproval ||
             hasMissingRequiredEnv ||
+            hasNewSensitivePerms ||
             !compatOk ||
             inspection.idConflict
           ) {
             needsConfig += 1;
             continue;
           }
+          const preservedPermissions = existingPlugin
+            ? inspection.permissions.filter(
+                (perm) =>
+                  existingGranted.has(perm) || classifyPluginPermissionRisk(perm) === 'standard',
+              )
+            : inspection.permissions.filter(
+                (perm) => classifyPluginPermissionRisk(perm) === 'standard',
+              );
           await client.installMarketItem({
             sourceId: entry.sourceId,
             listingId: entry.listingId,
             version: entry.latestVersion,
             pluginId: entry.pluginId || inspection.suggestedPluginId,
             expectedSha256: inspection.selectedArtifact?.sha256 ?? '',
-            approvedPermissions: [...inspection.permissions],
+            approvedPermissions: preservedPermissions,
             approveExecution: false,
             envValues: {},
             overwriteExisting: true,

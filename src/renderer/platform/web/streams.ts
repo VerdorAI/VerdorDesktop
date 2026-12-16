@@ -2085,7 +2085,14 @@ export function normalizeNoticeFrame(
     timestampUnixMs: String(rec.timestampUnixMs ?? rec.timestamp_unix_ms ?? '0'),
   };
 
-  let detectedPayload = typeof rec.payload === 'string' ? rec.payload : undefined;
+  const rawPayloadTag = typeof rec.payload === 'string' ? rec.payload : undefined;
+  let detectedPayload: string | undefined = rawPayloadTag;
+  if (rawPayloadTag) {
+    const mapped = NOTICE_PAYLOAD_MAPPINGS.find(([, snake]) => snake === rawPayloadTag);
+    if (mapped) {
+      detectedPayload = mapped[0];
+    }
+  }
   for (const [camelKey, snakeKey] of NOTICE_PAYLOAD_MAPPINGS) {
     const val = rec[camelKey] ?? rec[snakeKey];
     if (val && typeof val === 'object') {

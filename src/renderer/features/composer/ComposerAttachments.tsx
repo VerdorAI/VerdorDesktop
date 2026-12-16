@@ -1,4 +1,14 @@
-import { Image as ImageIcon, MousePointerClick, X } from 'lucide-react';
+import * as React from 'react';
+import {
+  AlertCircle,
+  ChevronDown,
+  ChevronRight,
+  Image as ImageIcon,
+  Loader2,
+  MousePointerClick,
+  Puzzle,
+  X,
+} from 'lucide-react';
 import { FileTypeColorIcon } from '@/components/icons';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { cn } from '@/lib/utils';
@@ -165,9 +175,95 @@ function AttachmentRow({ att, imageUnsupported, onRemoveExternalFile }: {
 }
 
 function QuoteTray({ quotes = [], onRemoveQuote }: Pick<ComposerAttachmentsProps, 'quotes' | 'onRemoveQuote'>) {
+  const [expandedIds, setExpandedIds] = React.useState<ReadonlySet<string>>(() => new Set());
+  const toggleExpanded = React.useCallback((id: string) => {
+    setExpandedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }, []);
+
   return (
-    <div data-slot="composer-attachments-tray" className="flex flex-wrap items-center gap-2 px-3.5 pt-3.5 sm:px-4">
+    <div data-slot="composer-attachments-tray" className="flex flex-wrap items-start gap-2 px-3.5 pt-3.5 sm:px-4">
       {quotes.map((quote) => {
+        if (quote.kind === 'plugin_mention') {
+          const previewText = (quote.previewMarkdown || quote.resolvedContext || '').trim();
+          const expanded = expandedIds.has(quote.id);
+          return (
+            <div
+              key={quote.id}
+              data-slot="composer-plugin-mention-card"
+              data-status={quote.status}
+              className={cn(
+                'flex max-w-full flex-col gap-1 rounded-lg border px-2.5 py-1.5 text-[11.5px] text-foreground',
+                quote.status === 'failed'
+                  ? 'border-destructive/40 bg-destructive/10'
+                  : 'border-primary/30 bg-primary/8',
+              )}
+            >
+              <div className="flex items-center gap-1.5 leading-none">
+                {quote.status === 'resolving' ? (
+                  <Loader2 className="size-3.5 shrink-0 spin-slow text-primary" aria-hidden="true" />
+                ) : quote.status === 'failed' ? (
+                  <AlertCircle className="size-3.5 shrink-0 text-destructive" aria-hidden="true" />
+                ) : (
+                  <Puzzle className="size-3.5 shrink-0 text-primary" strokeWidth={1.8} aria-hidden="true" />
+                )}
+                <span className="shrink-0 rounded bg-muted px-1 py-0.5 text-[10px] font-medium text-muted-foreground">
+                  {quote.pluginDisplayName || quote.pluginId}
+                </span>
+                <span className="max-w-[220px] truncate font-medium leading-[1.35]">
+                  {quote.title || quote.label}
+                </span>
+                {quote.status === 'resolving' ? (
+                  <span className="text-[10.5px] text-muted-foreground">正在获取预览…</span>
+                ) : quote.status === 'failed' ? (
+                  <span className="text-[10.5px] text-destructive">
+                    {quote.errorMessage || '解析失败'}
+                  </span>
+                ) : previewText ? (
+                  <button
+                    type="button"
+                    onClick={() => toggleExpanded(quote.id)}
+                    className="inline-flex items-center gap-0.5 rounded px-1 py-0.5 text-[10.5px] text-primary cursor-pointer hover:bg-primary/10"
+                  >
+                    {expanded ? (
+                      <ChevronDown className="size-3" aria-hidden="true" />
+                    ) : (
+                      <ChevronRight className="size-3" aria-hidden="true" />
+                    )}
+                    <span>{expanded ? '收起预览' : '查看预览'}</span>
+                  </button>
+                ) : null}
+                {onRemoveQuote ? (
+                  <button
+                    type="button"
+                    onClick={() => onRemoveQuote(quote.id)}
+                    aria-label={`移除扩展引用 ${quote.label}`}
+                    title="移除扩展引用"
+                    className="ml-auto flex size-4 shrink-0 items-center justify-center rounded text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+                  >
+                    <X className="size-3" strokeWidth={1.75} />
+                  </button>
+                ) : null}
+              </div>
+              {quote.status === 'ready' && previewText ? (
+                <div
+                  data-slot="composer-plugin-mention-preview"
+                  className={cn(
+                    'select-text whitespace-pre-wrap break-words rounded border border-border/60 bg-background/80 px-2 py-1 font-mono text-[11px] leading-snug text-muted-foreground',
+                    expanded ? 'max-h-40 overflow-y-auto' : 'line-clamp-2 max-w-[360px]',
+                  )}
+                >
+                  {previewText}
+                </div>
+              ) : null}
+            </div>
+          );
+        }
+
         const isBrowserAnnotation = quote.kind === 'browser_annotation';
         return (
           <span

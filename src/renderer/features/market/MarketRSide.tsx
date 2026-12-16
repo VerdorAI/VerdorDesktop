@@ -39,6 +39,7 @@ import {
   Wrench,
   X,
 } from 'lucide-react';
+import { classifyPluginPermissionRisk } from '@shared/types/index';
 import { VerdorMarkdown } from '@/components/markdown';
 import { Button } from '@/components/ui/button';
 import { PluginTrustCard } from '@/features/plugins';
@@ -317,6 +318,18 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
       }
       setInstallError(null);
       try {
+        const existingPlugin = plugins.find((p) => p.pluginId === inspection.suggestedPluginId);
+        const existingGranted = new Set(existingPlugin?.grantedPermissions ?? []);
+        // spec/0005 §4.2 默认拒绝基线：安装阶段仅授予非敏感基础权限（升级时保留已有授权与新清单交集），
+        // 敏感与高风险权限均交由安装后的分层权限卡片显式勾选授予，绝不静默全授。
+        const safeApprovedPermissions = existingPlugin
+          ? inspection.permissions.filter(
+              (perm) =>
+                existingGranted.has(perm) || classifyPluginPermissionRisk(perm) === 'standard',
+            )
+          : inspection.permissions.filter(
+              (perm) => classifyPluginPermissionRisk(perm) === 'standard',
+            );
         const res = await installItem(
           {
             sourceId: inspection.sourceId,
@@ -324,7 +337,7 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
             version: inspection.version,
             pluginId: inspection.suggestedPluginId,
             expectedSha256: inspection.selectedArtifact?.sha256 ?? '',
-            approvedPermissions: [...inspection.permissions],
+            approvedPermissions: safeApprovedPermissions,
             approveExecution: !inspection.requiresExecutionApproval || approveExec,
             envValues: cleanEnv,
             overwriteExisting: summary.installed,

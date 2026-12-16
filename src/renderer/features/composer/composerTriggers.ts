@@ -705,15 +705,23 @@ export function toHarnessIconKind(kind: HarnessKind | string | undefined): Harne
  * @param raw - 输入框文本
  * @returns 若属于合法非空斜杠命令则返回 `{ name, args }`，否则返回 `null`
  */
-export function parseSlashCommandInput(raw: string): { name: string; args: string[] } | null {
+export function parseSlashCommandInput(
+  raw: string,
+): { name: string; args: string[]; rawArgs: string } | null {
   const trimmed = raw.trim();
   if (!trimmed.startsWith('/')) return null;
   const body = trimmed.slice(1).trim();
   if (!body) return null;
-  const parts = body.split(/\s+/);
-  const name = parts[0] ?? '';
+  const firstSpaceIdx = body.search(/\s/);
+  if (firstSpaceIdx < 0) {
+    return { name: body, args: [], rawArgs: '' };
+  }
+  const name = body.slice(0, firstSpaceIdx);
   if (!name) return null;
-  return { name, args: parts.slice(1) };
+  // 保留命令名后单个分隔空白之外的原始参数尾串（保留多行与内部连续空白），同时保持兼容 args 分词数组。
+  const afterName = body.slice(firstSpaceIdx + 1);
+  const args = afterName.trim() ? afterName.trim().split(/\s+/) : [];
+  return { name, args, rawArgs: afterName };
 }
 
 /**
@@ -753,12 +761,20 @@ export function buildPromptWithQuotes(
               ];
               return lines.join('\n');
             }
+            if (q.kind === 'plugin_mention') {
+              if (q.status !== 'ready') return '';
+              const contextBody = (q.resolvedContext || q.previewMarkdown || '').trim();
+              if (!contextBody) return '';
+              const header = `[扩展引用 · ${q.pluginDisplayName || q.pluginId}: ${q.title || q.label}]`;
+              return `${header}\n${contextBody}`;
+            }
             const loc =
               q.startLine !== undefined
                 ? `${q.filePath}:L${q.startLine}${q.endLine && q.endLine !== q.startLine ? `-${q.endLine}` : ''}`
                 : q.filePath;
             return q.snippet ? `> [${loc}]\n\`\`\`\n${q.snippet}\n\`\`\`` : `@${loc}`;
           })
+          .filter(Boolean)
           .join('\n\n')}\n\n`
       : '';
 
@@ -766,7 +782,7 @@ export function buildPromptWithQuotes(
   const mergeMentions = (base: string[]): string[] => {
     const merged = new Set(base);
     for (const q of quotes) {
-      if (q.kind === 'browser_annotation') continue;
+      if (q.kind === 'browser_annotation' || q.kind === 'plugin_mention') continue;
       if (q.filePath && !/^https?:\/\//i.test(q.filePath)) merged.add(q.filePath);
     }
     return Array.from(merged);

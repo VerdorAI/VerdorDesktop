@@ -15,6 +15,7 @@ import { usePluginStore } from '@/stores/plugin.store';
 import { useSessionStore } from '@/stores/session.store';
 import { useUiStore } from '@/stores/ui.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
+import { resolveSlashCommandRoute } from './SlashCommandPopover';
 import type { ExternalAttachmentItem } from './ComposerAttachments';
 import {
   buildBrowserAnnotationAttachments,
@@ -366,15 +367,33 @@ export function useComposerSubmit({
     const rawMarkup = draftMarkup.trim();
     const plainText = markupToPlainPrompt(rawMarkup).trim();
     const hasExternalFiles = externalFiles.length > 0;
-    const sessionScopedQuotes = composerQuotes.filter(
-      (q) =>
-        q.kind !== 'browser_annotation' ||
-        !q.sourceSessionId ||
-        q.sourceSessionId === effectiveSessionId,
-    );
+    const sessionScopedQuotes = composerQuotes.filter((q) => {
+      if (q.kind === 'browser_annotation') {
+        return !q.sourceSessionId || q.sourceSessionId === effectiveSessionId;
+      }
+      if (q.kind === 'plugin_mention') {
+        return q.sourceSessionId === (effectiveSessionId ?? '');
+      }
+      return true;
+    });
+    if (sessionScopedQuotes.some((q) => q.kind === 'plugin_mention' && q.status === 'resolving')) {
+      pushToast('扩展引用内容正在解析，请稍候再发送', 'info');
+      return 'skipped';
+    }
+    if (sessionScopedQuotes.some((q) => q.kind === 'plugin_mention' && q.status === 'failed')) {
+      pushToast('存在解析失败的扩展引用，请先移除后再发送', 'warning');
+      return 'skipped';
+    }
     const hasBrowserAnnotations = sessionScopedQuotes.some((q) => q.kind === 'browser_annotation');
-    // H08：文字、外部附件与当前会话的浏览器圈选标注均为空，或命中提交并发锁时立即返回 'skipped'，严禁清空草稿！
-    if ((!plainText && !hasExternalFiles && !hasBrowserAnnotations) || sendingCommand || submittingLockRef.current) {
+    const hasReadyPluginMentions = sessionScopedQuotes.some(
+      (q) => q.kind === 'plugin_mention' && q.status === 'ready',
+    );
+    // H08：文字、外部附件与当前会话引用均为空，或命中提交并发锁时立即返回 'skipped'，严禁清空草稿！
+    if (
+      (!plainText && !hasExternalFiles && !hasBrowserAnnotations && !hasReadyPluginMentions) ||
+      sendingCommand ||
+      submittingLockRef.current
+    ) {
       return 'skipped';
     }
 
@@ -412,40 +431,57 @@ export function useComposerSubmit({
         return 'sent';
       }
 
-      // 0.1 协议级扩展斜杠命令（command.slash@v1）：由宿主路由至对应扩展，不发送给大模型。
+      // 0.1 协议级扩展斜杠命令（command.slash@v1）：与 SlashCommandPopover 共用权威路由表，
+      // 宿主内建/远端/技能命令绝对优先；仅在服务端确认 ok=true 后才清空草稿，且透传原始参数空白。
       if (parsedSlash) {
-        const cleanCmd = parsedSlash.name.trim().replace(/^\/+/, '').toLowerCase();
+        const wsState = useWorkspaceStore.getState();
         const pluginStore = usePluginStore.getState();
-        const matchedPluginCmd = pluginStore.slashCommands.find((cmd) => {
-          const qualified = (cmd.qualifiedCommand || cmd.name).trim().replace(/^\/+/, '').toLowerCase();
-          return qualified === cleanCmd;
-        });
-        if (matchedPluginCmd) {
-          const sessionProjectId = useSessionStore.getState().view.session?.projectId ?? '';
-          const res = await pluginStore.invokePluginSlashCommand({
-            pluginId: matchedPluginCmd.pluginId,
-            workspaceRoot: effectiveWorkspaceRoot,
-            projectId: sessionProjectId,
-            sessionId: submitSessionId ?? '',
-            command: matchedPluginCmd.qualifiedCommand || `/${matchedPluginCmd.name}`,
-            arguments: parsedSlash.args.join(' '),
-          });
-          clearSubmittedDraftAfterAck();
-          if (!res) {
-            pushToast('当前设备暂不支持执行扩展斜杠指令', 'warning');
-            return 'failed';
+        const route = resolveSlashCommandRoute(
+          parsedSlash.name,
+          wsState.slashCommands,
+          wsState.skills,
+          pluginStore.slashCommands,
+        );
+        if (route?.sourceGroup === 'extension' && route.pluginId) {
+          const matchedPluginCmd = pluginStore.slashCommands.find(
+            (cmd) =>
+              cmd.pluginId === route.pluginId &&
+              (cmd.qualifiedCommand || cmd.name).trim().replace(/^\/+/, '').toLowerCase() ===
+                route.name.toLowerCase(),
+          );
+          if (matchedPluginCmd) {
+            const sessionProjectId = useSessionStore.getState().view.session?.projectId ?? '';
+            try {
+              const res = await pluginStore.invokePluginSlashCommand({
+                pluginId: matchedPluginCmd.pluginId,
+                workspaceRoot: effectiveWorkspaceRoot,
+                projectId: sessionProjectId,
+                sessionId: submitSessionId ?? '',
+                command: matchedPluginCmd.qualifiedCommand || `/${matchedPluginCmd.name}`,
+                arguments: parsedSlash.rawArgs,
+              });
+              if (!res) {
+                pushToast('当前设备暂不支持执行扩展斜杠指令', 'warning');
+                return 'failed';
+              }
+              if (!res.ok) {
+                pushToast(res.errorMessage || '扩展指令执行失败', 'error');
+                return 'failed';
+              }
+              clearSubmittedDraftAfterAck();
+              if (res.outputMarkdown.trim()) {
+                const lines = res.outputMarkdown.trim().split('\n');
+                const preview = lines.slice(0, 3).join(' · ').slice(0, 200);
+                pushToast(preview || '扩展指令已完成', 'info');
+              } else if (!res.composeQuote) {
+                pushToast(`已执行扩展指令 /${route.name}`, 'info');
+              }
+              return 'sent';
+            } catch (err) {
+              pushToast(err instanceof Error ? err.message : '扩展指令执行失败', 'error');
+              return 'failed';
+            }
           }
-          if (!res.ok) {
-            pushToast(res.errorMessage || '扩展指令执行失败', 'error');
-            return 'failed';
-          }
-          if (res.outputMarkdown.trim()) {
-            const firstLine = res.outputMarkdown.trim().split('\n')[0] ?? '扩展指令已完成';
-            pushToast(firstLine.slice(0, 140), 'info');
-          } else if (!res.composeQuote) {
-            pushToast(`已执行扩展指令 /${cleanCmd}`, 'info');
-          }
-          return 'sent';
         }
       }
 

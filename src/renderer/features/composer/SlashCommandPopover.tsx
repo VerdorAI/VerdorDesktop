@@ -202,6 +202,30 @@ export function buildMergedSlashCommands(
 }
 
 /**
+ * 权威斜杠命令路由解析：Popover 展示与 Submit 提交共用同一份优先级规则
+ * （宿主内建 > 远端引擎 > 技能 > 协议级扩展），严禁扩展劫持宿主保留命令。
+ */
+export function resolveSlashCommandRoute(
+  rawName: string,
+  remoteCommands: readonly SlashCommandInfo__Output[],
+  skills: readonly SkillInfo__Output[],
+  pluginCommands: readonly PluginSlashCommandDescriptorDto[],
+  harness?: HarnessInfo__Output | null,
+  capabilities?: HarnessCapabilities__Output | null,
+): SlashCommandEntry | null {
+  const cleanName = normalizeCommandName(rawName).toLowerCase();
+  if (!cleanName) return null;
+  const merged = buildMergedSlashCommands(
+    remoteCommands,
+    harness,
+    capabilities,
+    skills,
+    pluginCommands,
+  );
+  return merged.find((entry) => entry.name.toLowerCase() === cleanName) ?? null;
+}
+
+/**
  * 按「常用指令 / 技能 / 模板 / 扩展」分组并保持键盘上下导航与视觉顺序一致。
  */
 export function groupSlashCommands(commands: readonly SlashCommandEntry[]): {
