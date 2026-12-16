@@ -127,13 +127,27 @@ html[data-theme="light"],
     transparent 100%
   );
   --beam-color: rgba(30, 77, 59, 0.85);
-  --step-row-shimmer: linear-gradient(
+  /* 进行中步骤文字绿色扫光令牌（日和竹影 · 亮色下较深墨绿基底 + 翠绿亮锋划过文字，BUG 0150） */
+  --step-text-shimmer-base: #1b523d;
+  --step-text-shimmer-gradient: linear-gradient(
     105deg,
-    transparent 0%,
-    rgba(30, 77, 59, 0.04) 28%,
-    rgba(255, 255, 255, 0.62) 48%,
-    rgba(30, 77, 59, 0.085) 56%,
-    rgba(30, 77, 59, 0.03) 72%,
-    transparent 100%
+    #1b523d 0%,
+    #1b523d 37%,
+    #2f8a65 46%,
+    #52b88e 50%,
+    #2f8a65 54%,
+    #1b523d 63%,
+    #1b523d 100%
+  );
+  --step-text-shimmer-muted-base: #2b6a51;
+  --step-text-shimmer-muted-gradient: linear-gradient(
+    105deg,
+    #2b6a51 0%,
+    #2b6a51 37%,
+    #3d9672 46%,
+    #66c49e 50%,
+    #3d9672 54%,
+    #2b6a51 63%,
+    #2b6a51 100%
   );
 }

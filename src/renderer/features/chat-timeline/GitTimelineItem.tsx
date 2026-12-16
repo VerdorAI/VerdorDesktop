@@ -112,14 +112,17 @@ export const GitTimelineItem = React.memo(function GitTimelineItem({
       <>
         <div
           data-step-running={isRunning ? 'true' : undefined}
-          className={cn(
-            'flex min-h-[22px] items-center justify-between gap-2 px-1 -ml-1',
-            isRunning && 'verdor-step-row-shimmer',
-          )}
+          className="flex min-h-[22px] items-center justify-between gap-2 px-1 -ml-1"
         >
           <div className="flex min-w-0 flex-1 items-center gap-1.5 text-[13px]">
             {isSemanticRail ? (
-              <span className="inline-flex shrink-0 items-center text-muted-foreground" aria-hidden="true">
+              <span
+                className={cn(
+                  'inline-flex shrink-0 items-center',
+                  isRunning && !item.isError ? 'verdor-step-running-icon' : 'text-muted-foreground',
+                )}
+                aria-hidden="true"
+              >
                 {commitIcon}
               </span>
             ) : null}
@@ -127,18 +130,30 @@ export const GitTimelineItem = React.memo(function GitTimelineItem({
               text={verbText}
               className={cn(
                 'shrink-0 font-medium',
-                item.isError ? 'text-destructive' : isRunning ? 'text-foreground' : 'text-foreground/90',
+                item.isError
+                  ? 'text-destructive'
+                  : isRunning
+                    ? 'verdor-step-text-shimmer'
+                    : 'text-foreground/90',
               )}
             />
               {batchEntries ? (
-                <span className="min-w-0 truncate text-foreground/90 tabular">
+                <span
+                  className={cn(
+                    'min-w-0 truncate tabular',
+                    isRunning && !item.isError ? 'verdor-step-text-shimmer-muted' : 'text-foreground/90',
+                  )}
+                >
                   {batchEntries.length} 个项目提交
                 </span>
               ) : (
                 <>
                   <span
                     title={commit.summary}
-                    className="min-w-0 truncate text-foreground/90"
+                    className={cn(
+                      'min-w-0 truncate',
+                      isRunning && !item.isError ? 'verdor-step-text-shimmer-muted' : 'text-foreground/90',
+                    )}
                   >
                     {commit.summary}
                   </span>
@@ -324,14 +339,17 @@ export const GitTimelineItem = React.memo(function GitTimelineItem({
       <>
         <div
           data-step-running={isRunning ? 'true' : undefined}
-          className={cn(
-            'flex min-h-[22px] items-center justify-between gap-2 px-1 -ml-1',
-            isRunning && 'verdor-step-row-shimmer',
-          )}
+          className="flex min-h-[22px] items-center justify-between gap-2 px-1 -ml-1"
         >
           <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5 text-[13px]">
             {isSemanticRail ? (
-              <span className="inline-flex shrink-0 items-center text-muted-foreground" aria-hidden="true">
+              <span
+                className={cn(
+                  'inline-flex shrink-0 items-center',
+                  isRunning && !item.isError ? 'verdor-step-running-icon' : 'text-muted-foreground',
+                )}
+                aria-hidden="true"
+              >
                 {pushIcon}
               </span>
             ) : null}
@@ -339,12 +357,21 @@ export const GitTimelineItem = React.memo(function GitTimelineItem({
               text={verbText}
               className={cn(
                 'shrink-0 font-medium',
-                item.isError ? 'text-destructive' : isRunning ? 'text-foreground' : 'text-foreground/90',
+                item.isError
+                  ? 'text-destructive'
+                  : isRunning
+                    ? 'verdor-step-text-shimmer'
+                    : 'text-foreground/90',
               )}
             />
               {pushEntries ? (
                 <>
-                  <span className="shrink-0 text-foreground/90 tabular">
+                  <span
+                    className={cn(
+                      'shrink-0 tabular',
+                      isRunning && !item.isError ? 'verdor-step-text-shimmer-muted' : 'text-foreground/90',
+                    )}
+                  >
                     {pushEntries.every((e) => e.refKind === 'tag')
                       ? `${pushEntries.length} 个标签`
                       : distinctRepos.length > 1
@@ -362,10 +389,20 @@ export const GitTimelineItem = React.memo(function GitTimelineItem({
                 </>
               ) : (
                 <>
-                  <span className="shrink-0 text-foreground/90 tabular">
+                  <span
+                    className={cn(
+                      'shrink-0 tabular',
+                      isRunning && !item.isError ? 'verdor-step-text-shimmer-muted' : 'text-foreground/90',
+                    )}
+                  >
                     {formatPushLeadLabel(singleRefKind, push.commitCount)}
                   </span>
-                  <span className="truncate font-mono text-[12.5px] text-muted-foreground">
+                  <span
+                    className={cn(
+                      'truncate font-mono text-[12.5px]',
+                      isRunning && !item.isError ? 'verdor-step-text-shimmer-muted' : 'text-muted-foreground',
+                    )}
+                  >
                     {singleRefKind === 'tag'
                       ? `${push.branch} → ${push.remote}`
                       : `${push.remote}/${push.branch}`}
@@ -495,33 +532,59 @@ export const GitTimelineItem = React.memo(function GitTimelineItem({
   const switchContent = (
     <div
       data-step-running={isRunning ? 'true' : undefined}
-      className={cn(
-        'flex min-h-[22px] flex-wrap items-center gap-x-1.5 gap-y-0.5 px-1 -ml-1 text-[13px]',
-        isRunning && 'verdor-step-row-shimmer',
-      )}
+      className="flex min-h-[22px] flex-wrap items-center gap-x-1.5 gap-y-0.5 px-1 -ml-1 text-[13px]"
     >
       {isSemanticRail ? (
-        <span className="inline-flex shrink-0 items-center text-muted-foreground" aria-hidden="true">
+        <span
+          className={cn(
+            'inline-flex shrink-0 items-center',
+            isRunning ? 'verdor-step-running-icon' : 'text-muted-foreground',
+          )}
+          aria-hidden="true"
+        >
           {switchIcon}
         </span>
       ) : null}
       <BlurSwapText
         text={verbText}
-        className={cn('font-medium', isRunning ? 'text-foreground' : 'text-foreground/85')}
+        className={cn(
+          'font-medium',
+          isRunning ? 'verdor-step-text-shimmer' : 'text-foreground/85',
+        )}
       />
       {showArrow ? (
         <>
-          <span className="font-mono text-[12px] text-muted-foreground">
+          <span
+            className={cn(
+              'font-mono text-[12px]',
+              isRunning ? 'verdor-step-text-shimmer-muted' : 'text-muted-foreground',
+            )}
+          >
             {switchRepo.fromRepo}
           </span>
-          <span className="text-muted-foreground/70" aria-hidden="true">
+          <span
+            className={cn(isRunning ? 'verdor-step-text-shimmer-muted' : 'text-muted-foreground/70')}
+            aria-hidden="true"
+          >
             →
           </span>
         </>
       ) : null}
-      <span className="font-mono text-[12px] text-foreground">{switchRepo.toRepo}</span>
+      <span
+        className={cn(
+          'font-mono text-[12px]',
+          isRunning ? 'verdor-step-text-shimmer' : 'text-foreground',
+        )}
+      >
+        {switchRepo.toRepo}
+      </span>
       {switchRepo.toBranch ? (
-        <span className="font-mono text-[11.5px] text-muted-foreground">
+        <span
+          className={cn(
+            'font-mono text-[11.5px]',
+            isRunning ? 'verdor-step-text-shimmer-muted' : 'text-muted-foreground',
+          )}
+        >
           ({switchRepo.toBranch})
         </span>
       ) : null}

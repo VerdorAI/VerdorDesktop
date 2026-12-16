@@ -373,13 +373,17 @@ async function runAllOverlapScenarios() {
     wrapper.querySelector('[data-slot="active-turn-live-indicator"][data-detached="true"]'),
   );
   const legacyTailOrbAbsent = !wrapper.querySelector('[data-slot="semantic-tail-orb"]');
-  const liveRowShimmerActive = Boolean(
-    wrapper.querySelector(
+  const liveRowShimmerActive =
+    Boolean(
+      wrapper.querySelector(
+        '[data-slot="active-turn-tail"] [data-step-running="true"] .verdor-step-text-shimmer',
+      ),
+    ) &&
+    !wrapper.querySelector(
       '[data-slot="active-turn-tail"] [data-step-running="true"].verdor-step-row-shimmer',
-    ),
-  );
+    );
   const liveIndicatorNoShimmer = !wrapper.querySelector(
-    '[data-slot="active-turn-live-indicator"] .verdor-step-row-shimmer',
+    '[data-slot="active-turn-live-indicator"] .verdor-step-row-shimmer, [data-slot="active-turn-live-indicator"] .verdor-step-text-shimmer, [data-slot="active-turn-live-indicator"] .verdor-step-text-shimmer-muted',
   );
   const blurSwapTextPresent = Boolean(
     wrapper.querySelector('[data-slot="active-turn-tail"] [data-slot="blur-swap-text"]'),

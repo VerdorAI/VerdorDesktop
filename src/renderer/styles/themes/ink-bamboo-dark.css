@@ -127,13 +127,27 @@ html[data-theme="dark"],
     transparent 100%
   );
   --beam-color: rgba(74, 153, 118, 0.92);
-  --step-row-shimmer: linear-gradient(
+  /* 进行中步骤文字绿色扫光令牌（墨竹夜露 · 暗色下柔淡浅绿基底 + 明亮薄荷绿锋划过文字，BUG 0150） */
+  --step-text-shimmer-base: #8ad4b2;
+  --step-text-shimmer-gradient: linear-gradient(
     105deg,
-    transparent 0%,
-    rgba(255, 255, 255, 0.025) 26%,
-    rgba(255, 255, 255, 0.11) 50%,
-    rgba(91, 132, 196, 0.09) 60%,
-    rgba(255, 255, 255, 0.02) 74%,
-    transparent 100%
+    #8ad4b2 0%,
+    #8ad4b2 37%,
+    #b6ebd1 46%,
+    #e2fbf0 50%,
+    #b6ebd1 54%,
+    #8ad4b2 63%,
+    #8ad4b2 100%
+  );
+  --step-text-shimmer-muted-base: #6bb594;
+  --step-text-shimmer-muted-gradient: linear-gradient(
+    105deg,
+    #6bb594 0%,
+    #6bb594 37%,
+    #9adbb9 46%,
+    #cef4e1 50%,
+    #9adbb9 54%,
+    #6bb594 63%,
+    #6bb594 100%
   );
 }

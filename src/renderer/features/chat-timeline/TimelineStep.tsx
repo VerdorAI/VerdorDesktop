@@ -464,12 +464,17 @@ export const TimelineStep = React.memo(function TimelineStep({
             data-step-running={isActive ? 'true' : undefined}
             className={cn(
               'flex min-h-[22px] items-center gap-1.5 px-1 -ml-1 text-[13px] text-muted-foreground tx-fast',
-              isActive && 'verdor-step-row-shimmer',
               hasDetails && 'cursor-pointer hover:text-foreground',
             )}
           >
             {isSemanticRail ? (
-              <span className="inline-flex shrink-0 items-center text-muted-foreground" aria-hidden="true">
+              <span
+                className={cn(
+                  'inline-flex shrink-0 items-center',
+                  isActive ? 'verdor-step-running-icon' : 'text-muted-foreground',
+                )}
+                aria-hidden="true"
+              >
                 {renderVerbIcon('thinking', false, false)}
               </span>
             ) : null}
@@ -477,10 +482,19 @@ export const TimelineStep = React.memo(function TimelineStep({
               text={verbText}
               className={cn(
                 'font-medium',
-                isActive ? 'text-foreground' : 'text-foreground/90',
+                isActive ? 'verdor-step-text-shimmer' : 'text-foreground/90',
               )}
             />
-            {durationHint ? <span className="text-[12px] tabular">{durationHint}</span> : null}
+            {durationHint ? (
+              <span
+                className={cn(
+                  'text-[12px] tabular',
+                  isActive && 'verdor-step-text-shimmer-muted',
+                )}
+              >
+                {durationHint}
+              </span>
+            ) : null}
             {hasDetails ? (
               <ChevronDown
                 className={cn(
@@ -548,23 +562,33 @@ export const TimelineStep = React.memo(function TimelineStep({
         <div className={cn('min-w-0 flex-1', !isSemanticRail && (showConnector ? 'pb-3.5' : 'pb-0.5'))}>
           <div
             data-step-running={isRunning ? 'true' : undefined}
-            className={cn(
-              'flex min-h-[22px] min-w-0 items-center gap-1.5 px-1 -ml-1 text-[13px] text-muted-foreground',
-              isRunning && 'verdor-step-row-shimmer',
-            )}
+            className="flex min-h-[22px] min-w-0 items-center gap-1.5 px-1 -ml-1 text-[13px] text-muted-foreground"
           >
             {isSemanticRail ? (
-              <ChevronsUpDown className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
+              <ChevronsUpDown
+                className={cn(
+                  'size-3.5 shrink-0',
+                  isRunning ? 'verdor-step-running-icon' : 'text-muted-foreground',
+                )}
+                strokeWidth={1.75}
+                aria-hidden="true"
+              />
             ) : null}
             <BlurSwapText
               text={isRunning ? '压缩上下文中' : '已压缩上下文'}
-              className={cn('shrink-0 font-medium', isRunning ? 'text-foreground' : 'text-foreground/85')}
+              className={cn(
+                'shrink-0 font-medium',
+                isRunning ? 'verdor-step-text-shimmer' : 'text-foreground/85',
+              )}
             />
             {compactSummary ? (
               <span
                 data-slot="compact-summary"
                 title={compactSummary}
-                className="truncate font-mono text-[12px] text-muted-foreground/90 tabular"
+                className={cn(
+                  'truncate font-mono text-[12px] tabular',
+                  isRunning ? 'verdor-step-text-shimmer-muted' : 'text-muted-foreground/90',
+                )}
               >
                 · {compactSummary}
               </span>
@@ -637,13 +661,16 @@ export const TimelineStep = React.memo(function TimelineStep({
         <div className={cn('min-w-0 flex-1', !isSemanticRail && (showConnector ? 'pb-3.5' : 'pb-0.5'))}>
           <div
             data-step-running={isRunning ? 'true' : undefined}
-            className={cn(
-              'flex min-h-[22px] min-w-0 items-center gap-1.5 px-1 -ml-1 text-[13px]',
-              isRunning && 'verdor-step-row-shimmer',
-            )}
+            className="flex min-h-[22px] min-w-0 items-center gap-1.5 px-1 -ml-1 text-[13px]"
           >
             {isSemanticRail ? (
-              <span className="inline-flex shrink-0 items-center text-muted-foreground" aria-hidden="true">
+              <span
+                className={cn(
+                  'inline-flex shrink-0 items-center',
+                  isRunning && !tool.isError ? 'verdor-step-running-icon' : 'text-muted-foreground',
+                )}
+                aria-hidden="true"
+              >
                 {isSubSession ? (
                   <GitBranch className="size-3.5" strokeWidth={1.75} />
                 ) : (
@@ -658,14 +685,17 @@ export const TimelineStep = React.memo(function TimelineStep({
                 tool.isError
                   ? 'text-destructive'
                   : isRunning
-                    ? 'text-foreground'
+                    ? 'verdor-step-text-shimmer'
                     : 'text-foreground/90',
               )}
             />
 
             <span
               data-slot={isSubSession ? 'subsession-step-title' : 'subagent-step-role'}
-              className="max-w-[14rem] min-w-0 truncate font-medium text-foreground"
+              className={cn(
+                'max-w-[14rem] min-w-0 truncate font-medium',
+                isRunning && !tool.isError ? 'verdor-step-text-shimmer' : 'text-foreground',
+              )}
             >
               {roleTitle}
             </span>
@@ -682,7 +712,10 @@ export const TimelineStep = React.memo(function TimelineStep({
             {promptSummary && promptSummary !== roleTitle ? (
               <span
                 title={promptFull}
-                className="min-w-0 flex-1 truncate text-[12.5px] text-muted-foreground"
+                className={cn(
+                  'min-w-0 flex-1 truncate text-[12.5px]',
+                  isRunning && !tool.isError ? 'verdor-step-text-shimmer-muted' : 'text-muted-foreground',
+                )}
               >
                 · {promptSummary}
               </span>
@@ -763,14 +796,17 @@ export const TimelineStep = React.memo(function TimelineStep({
         <div className={cn('min-w-0 flex-1', !isSemanticRail && (showConnector ? 'pb-3.5' : 'pb-0.5'))}>
           <div
             data-step-running={isRunning ? 'true' : undefined}
-            className={cn(
-              'flex min-h-[22px] items-center justify-between gap-2 px-1 -ml-1',
-              isRunning && 'verdor-step-row-shimmer',
-            )}
+            className="flex min-h-[22px] items-center justify-between gap-2 px-1 -ml-1"
           >
             <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden text-[13px]">
               {isSemanticRail ? (
-                <span className="inline-flex shrink-0 items-center text-muted-foreground" aria-hidden="true">
+                <span
+                  className={cn(
+                    'inline-flex shrink-0 items-center',
+                    isRunning && !tool.isError ? 'verdor-step-running-icon' : 'text-muted-foreground',
+                  )}
+                  aria-hidden="true"
+                >
                   {renderVerbIcon(verb, false, tool.isError)}
                 </span>
               ) : null}
@@ -781,7 +817,7 @@ export const TimelineStep = React.memo(function TimelineStep({
                   tool.isError
                     ? 'text-destructive'
                     : isRunning
-                      ? 'text-foreground'
+                      ? 'verdor-step-text-shimmer'
                       : verb === 'read'
                         ? 'text-foreground/85'
                         : 'text-foreground/90',
@@ -820,7 +856,10 @@ export const TimelineStep = React.memo(function TimelineStep({
                     >
                       <span
                         data-slot="timeline-step-path-text"
-                        className="block min-w-0 max-w-full truncate text-left"
+                        className={cn(
+                          'block min-w-0 max-w-full truncate text-left',
+                          isRunning && !tool.isError && 'verdor-step-text-shimmer-muted',
+                        )}
                         dir="rtl"
                       >
                         <bdi dir="ltr">{targetText}</bdi>
@@ -831,7 +870,10 @@ export const TimelineStep = React.memo(function TimelineStep({
                   <span
                     data-slot="timeline-step-path-text"
                     title={targetTitle}
-                    className="block min-w-0 max-w-full truncate text-left font-mono text-[12.5px] text-muted-foreground"
+                    className={cn(
+                      'block min-w-0 max-w-full truncate text-left font-mono text-[12.5px]',
+                      isRunning && !tool.isError ? 'verdor-step-text-shimmer-muted' : 'text-muted-foreground',
+                    )}
                     dir="rtl"
                   >
                     <bdi dir="ltr">{targetText}</bdi>
@@ -996,10 +1038,7 @@ export const TimelineStep = React.memo(function TimelineStep({
       <div className={cn('min-w-0 flex-1', !isSemanticRail && (showConnector ? 'pb-3.5' : 'pb-0.5'))}>
         <div
           data-step-running={isRunning ? 'true' : undefined}
-          className={cn(
-            'flex min-h-[22px] items-center justify-between gap-2 px-1 -ml-1',
-            isRunning && 'verdor-step-row-shimmer',
-          )}
+          className="flex min-h-[22px] items-center justify-between gap-2 px-1 -ml-1"
         >
           <button
             type="button"
@@ -1012,7 +1051,13 @@ export const TimelineStep = React.memo(function TimelineStep({
             )}
           >
             {isSemanticRail ? (
-              <span className="inline-flex shrink-0 items-center text-muted-foreground" aria-hidden="true">
+              <span
+                className={cn(
+                  'inline-flex shrink-0 items-center',
+                  isRunning && !tool.isError ? 'verdor-step-running-icon' : 'text-muted-foreground',
+                )}
+                aria-hidden="true"
+              >
                 {renderVerbIcon(verb, false, tool.isError)}
               </span>
             ) : null}
@@ -1023,7 +1068,7 @@ export const TimelineStep = React.memo(function TimelineStep({
                 tool.isError
                   ? 'text-destructive'
                   : isRunning
-                    ? 'text-foreground'
+                    ? 'verdor-step-text-shimmer'
                     : verb === 'search'
                       ? 'text-foreground/85'
                       : 'text-foreground/90',
@@ -1037,7 +1082,10 @@ export const TimelineStep = React.memo(function TimelineStep({
             {targetText ? (
               <span
                 title={targetTitle}
-                className="min-w-0 truncate font-mono text-[12px] text-muted-foreground"
+                className={cn(
+                  'min-w-0 truncate font-mono text-[12px]',
+                  isRunning && !tool.isError ? 'verdor-step-text-shimmer-muted' : 'text-muted-foreground',
+                )}
               >
                 {command?.summary ?? targetText}
               </span>

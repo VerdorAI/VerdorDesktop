@@ -2258,39 +2258,53 @@ html[data-motion='off'] .verdor-svg-bar-3 {
   animation: verdor-ticker-enter calc(280ms * var(--verdor-timeline-speed)) cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
-/* 进行中整行 div 柔和亮色流光波动（替代局部文字渐变，双主题语义变量驱动） */
-.verdor-step-row-shimmer {
-  position: relative;
-  overflow: hidden;
-  border-radius: var(--verdor-radius-md);
+/* 进行中步骤文字级绿色流光扫过（BUG 0150：仅作用于行内文字，严禁对整行 div 叠加遮罩扫光；双主题语义变量驱动） */
+.verdor-step-text-shimmer,
+.verdor-step-text-shimmer-muted {
+  color: var(--step-text-shimmer-base);
+  background-image: var(--step-text-shimmer-gradient);
+  background-size: 260% 100%;
+  background-position: 100% 50%;
+  background-repeat: no-repeat;
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  animation: verdor-text-shimmer-sweep 2.1s cubic-bezier(0.4, 0, 0.2, 1) infinite;
 }
 
-.verdor-step-row-shimmer::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  width: 58%;
-  background: var(--step-row-shimmer);
-  transform: translate3d(-120%, 0, 0);
-  animation: verdor-row-shimmer-sweep 1.85s cubic-bezier(0.4, 0, 0.2, 1) infinite;
-  pointer-events: none;
-  z-index: 1;
+.verdor-step-text-shimmer-muted {
+  color: var(--step-text-shimmer-muted-base);
+  background-image: var(--step-text-shimmer-muted-gradient);
+  animation-delay: 120ms;
 }
 
-@keyframes verdor-row-shimmer-sweep {
+.verdor-step-running-icon {
+  color: var(--step-text-shimmer-muted-base);
+}
+
+@keyframes verdor-text-shimmer-sweep {
   0% {
-    transform: translate3d(-120%, 0, 0);
+    background-position: 100% 50%;
   }
   100% {
-    transform: translate3d(290%, 0, 0);
+    background-position: 0% 50%;
   }
 }
 
 html[data-motion='reduced'] .verdor-group-head-live::after,
-html[data-motion='off'] .verdor-group-head-live::after,
-html[data-motion='reduced'] .verdor-step-row-shimmer::after,
-html[data-motion='off'] .verdor-step-row-shimmer::after {
+html[data-motion='off'] .verdor-group-head-live::after {
   display: none;
+}
+
+html[data-motion='reduced'] .verdor-step-text-shimmer,
+html[data-motion='off'] .verdor-step-text-shimmer,
+html[data-motion='reduced'] .verdor-step-text-shimmer-muted,
+html[data-motion='off'] .verdor-step-text-shimmer-muted {
+  animation: none;
+  background-image: none;
+  -webkit-background-clip: border-box;
+  background-clip: border-box;
+  -webkit-text-fill-color: currentColor;
 }
 
 html[data-motion='reduced'] .verdor-group-head-absorb,
