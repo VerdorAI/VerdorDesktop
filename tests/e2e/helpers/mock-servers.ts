@@ -216,7 +216,7 @@ export async function startMockConnectServer(
     res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
     res.setHeader(
       'Access-Control-Allow-Headers',
-      'Content-Type, Authorization, Connect-Protocol-Version',
+      'Content-Type, Authorization, Connect-Protocol-Version, X-Verdor-Client-Id',
     );
 
     if (req.method === 'OPTIONS') {

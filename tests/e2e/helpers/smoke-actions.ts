@@ -193,7 +193,7 @@ export async function connectRemoteViaForm(
   await waitFor(
     () =>
       page.evalJs<boolean>(
-        `return Boolean(document.querySelector('input[type="url"]'));`,
+        `return Boolean(document.querySelector('input[type="url"][placeholder="https://daemon.example.com:7443"]'));`,
       ),
     5_000,
     60,
@@ -206,7 +206,8 @@ export async function connectRemoteViaForm(
       setter.call(el, val);
       el.dispatchEvent(new Event('input', { bubbles: true }));
     };
-    const urlInput = document.querySelector('input[type="url"]');
+    // Hub 授权中心也有 URL 输入框，仅填写直连 Daemon 的地址。
+    const urlInput = document.querySelector('input[type="url"][placeholder="https://daemon.example.com:7443"]');
     const tokenInput = document.querySelector('input[type="password"]');
     if (!urlInput || !tokenInput) throw new Error('Missing Connect form inputs');
     setNativeValue(urlInput, ${JSON.stringify(connectUrl)});

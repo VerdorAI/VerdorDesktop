@@ -148,8 +148,8 @@ describe('Wave 4 E2E · SOP-5 Real Chromium Sidebar v2, Tags, EditSessionModal &
               name: '性能优化',
               icon: 'zap',
               colorToken: 'amber',
-              origin: 'TAG_ORIGIN_USER',
-              taggedByModel: '',
+              origin: 'TAG_ORIGIN_AI',
+              taggedByModel: 'test-agent',
               reason: '',
               createdUnixMs: String(now - 30_000),
             },
@@ -246,7 +246,9 @@ describe('Wave 4 E2E · SOP-5 Real Chromium Sidebar v2, Tags, EditSessionModal &
     expect(metrics.kindTabsCount).toBe(3);
 
     // 红线：Sidebar 卡片绝不出现 AI 字样或星光符号
-    expect(metrics.sidebarText).toContain('紧急排查');
+    // 运行项优先展示状态，空闲置顶项展示标签名，但不在行内展示 AI 来源。
+    expect(metrics.sidebarText).toContain('执行中');
+    expect(metrics.sidebarText).toContain('性能优化');
     expect(metrics.sidebarText).not.toContain('AI 标注');
     expect(metrics.sidebarText).not.toContain('✦');
     expect(metrics.sidebarText).not.toMatch(/\bAI\b/);
@@ -310,11 +312,11 @@ describe('Wave 4 E2E · SOP-5 Real Chromium Sidebar v2, Tags, EditSessionModal &
       'session context menu open',
     );
 
-    const menuItemsCount = await browser.page.evalJs<number>(`
-      return document.querySelectorAll('[data-slot="session-context-menu"] [role="menuitem"]').length;
+    const menuItems = await browser.page.evalJs<string[]>(`
+      return [...document.querySelectorAll('[data-slot="session-context-menu"] [role="menuitem"]')]
+        .map((item) => item.textContent.trim());
     `);
-    // 进行中会话隐藏条件项「标为已读」，展示 4 项（编辑对话 / 管理与新建标签 / 置顶 / 删除）
-    expect(menuItemsCount).toBe(4);
+    expect(menuItems).toEqual(['编辑对话…', '管理与新建标签…', '置顶对话', expect.stringMatching(/^归档对话/), '删除对话…']);
 
     await browser.page.evalJs(`
       const items = [...document.querySelectorAll('[data-slot="session-context-menu"] [role="menuitem"]')];
