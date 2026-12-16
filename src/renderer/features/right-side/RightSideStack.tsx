@@ -6,7 +6,6 @@ import { renderAnchoredPortal } from '@/components/ui/anchored-portal';
 import { floatingShellVariants } from '@/components/ui/floating-panel';
 import { ResizeHandle } from '@/components/ui/resize-handle';
 import {
-  CHOREO_DELAY_BOARD_AUTO_REVEAL_SEC,
   EASE_OUT_EXPO,
   SPRING_VELVET_DISMISS,
   SPRING_VELVET_PANEL,
@@ -14,6 +13,8 @@ import {
   resolveVelvetTransition,
 } from '@/lib/motion';
 import { cn } from '@/lib/utils';
+import { recordActiveDragGeometry } from '@/stores/right-side-session.coordinator';
+import { useSessionStore } from '@/stores/session.store';
 import {
   SPLIT_RATIO_MAX,
   SPLIT_RATIO_MIN,
@@ -497,17 +498,25 @@ export const RightSideStack: React.FC<RightSideStackProps> = ({
     document.body.classList.add('resizing-row');
     useUiStore.getState().setRightDragging(true);
 
+    let lastDraggedRatio: number | null = null;
     const handleMouseMove = (moveEvent: MouseEvent) => {
       const rect = mountEl.getBoundingClientRect();
       if (rect.height <= 0) return;
       const rawRatio = (moveEvent.clientY - rect.top) / rect.height;
       const clamped = Math.max(SPLIT_RATIO_MIN, Math.min(SPLIT_RATIO_MAX, rawRatio));
+      lastDraggedRatio = clamped;
       setSplitRatio(clamped);
     };
 
     const cleanup = () => {
       document.body.classList.remove('resizing-row');
       useUiStore.getState().setRightDragging(false);
+      if (lastDraggedRatio !== null) {
+        const activeSid = useSessionStore.getState().activeSessionId;
+        if (activeSid) {
+          recordActiveDragGeometry(activeSid, { splitRatio: lastDraggedRatio });
+        }
+      }
       window.removeEventListener('mousemove', handleMouseMove);
       window.removeEventListener('mouseup', cleanup);
       window.removeEventListener('blur', cleanup);
@@ -537,12 +546,12 @@ export const RightSideStack: React.FC<RightSideStackProps> = ({
   // 仅在桌面端真正的覆盖式 Sheet 展开时挂载遮罩拦截层；宽屏内嵌双栏态（isInlineDetail）与移动端全屏态无需背后遮罩（BUG 0137）。
   const hasOverlaySheetOpen = rightOpen && !isMobileViewport && !isInlineDetail && anySheetOpen;
   const effectiveMotionMode = resolveEffectiveMotionMode(resolvedMotionMode, isWindowVisible);
+  // 340ms 首条消息落稳等待已由 WorkbenchShell 门控统一计时，此处与 LeftSide paddingRight 同步 0ms 起步滑入。
   const rightTransition: Transition = resolveVelvetTransition(
     resolvedMotionMode,
     rightOpen ? SPRING_VELVET_PANEL : SPRING_VELVET_DISMISS,
     {
       dragging: rightDragging,
-      delaySec: shouldPlayAutoReveal ? CHOREO_DELAY_BOARD_AUTO_REVEAL_SEC : 0,
       isWindowVisible,
     },
   );

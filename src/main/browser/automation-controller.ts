@@ -9,15 +9,18 @@
 
 import { nativeImage, type WebContents } from 'electron';
 import { randomUUID } from 'node:crypto';
-import type {
-  BrowserControlState,
-  BrowserControlStateEvent,
-  BrowserElementAnnotation,
-  BrowserSurfaceKey,
-  BrowserTabControlAction,
-  BrowserTabMaterializeEvent,
-  BrowserViewportBounds,
-  BrowserViewportPreset,
+import {
+  formatSessionBrowserSurfaceKey,
+  parseBrowserSurfaceKey,
+  toSafeBrowserSessionKey,
+  type BrowserControlState,
+  type BrowserControlStateEvent,
+  type BrowserElementAnnotation,
+  type BrowserSurfaceKey,
+  type BrowserTabControlAction,
+  type BrowserTabMaterializeEvent,
+  type BrowserViewportBounds,
+  type BrowserViewportPreset,
 } from '../../shared/types/browser';
 import {
   cancelElementAnnotationPicker,
@@ -81,6 +84,8 @@ export interface BrowserAutomationControllerDeps {
   readonly onControlStateChanged: (event: BrowserControlStateEvent) => void;
   readonly onTabMaterializeRequest: (event: BrowserTabMaterializeEvent) => void;
   readonly onElementAnnotated: (annotation: BrowserElementAnnotation) => void;
+  /** 可选主窗口可见性探测回调；省略时回落至 `surfaces.isMainWindowVisible?.() ?? true`。 */
+  readonly isMainWindowVisible?: () => boolean;
 }
 
 interface SyntheticMouseExpectation {
@@ -152,6 +157,7 @@ interface ControlledSurfaceState {
 }
 
 interface PendingMaterialization {
+  readonly sessionId: string;
   readonly tabId: string;
   readonly resolve: (ack: { surfaceKey: BrowserSurfaceKey; bounds: BrowserViewportBounds }) => void;
   readonly reject: (err: Error) => void;
@@ -173,6 +179,7 @@ const DEFAULT_ALLOWED_DOMAINS = ['localhost', '127.0.0.1', '::1'];
 export class BrowserAutomationController {
   private readonly entriesBySurface = new Map<BrowserSurfaceKey, ControlledSurfaceState>();
   private readonly surfaceByTabId = new Map<string, BrowserSurfaceKey>();
+  private readonly surfaceBySessionTab = new Map<string, BrowserSurfaceKey>();
   private readonly pendingMaterializations = new Map<string, PendingMaterialization>();
   private readonly surfaceQueues = new Map<BrowserSurfaceKey, Promise<void>>();
   private readonly inflightCommands = new Map<
@@ -181,6 +188,8 @@ export class BrowserAutomationController {
   >();
   private readonly annotatingSurfaces = new Set<BrowserSurfaceKey>();
   private allowedDomains = new Set<string>(DEFAULT_ALLOWED_DOMAINS);
+  private activeSessionId: string | null = null;
+  private activeSessionSet = false;
   private stateRevision = 0;
 
   constructor(private readonly deps: BrowserAutomationControllerDeps) {
@@ -189,8 +198,54 @@ export class BrowserAutomationController {
       isSurfaceControlled: (paneKey) => this.isSurfaceControlled(paneKey),
       isControlledNavigationAllowed: (paneKey, targetUrl) =>
         this.isControlledNavigationAllowed(paneKey, targetUrl),
-      onSurfaceDisposed: (paneKey) => this.handleSurfaceDisposed(paneKey),
+      onSurfaceDisposed: (paneKey, reason) => this.handleSurfaceDisposed(paneKey, reason),
     });
+  }
+
+  /** 同步当前主窗口正在查看的会话 ID（`null` 表示欢迎页），并立即对账全部受控表面的景深覆层。 */
+  public setActiveSession(sessionId: string | null): void {
+    const trimmed = typeof sessionId === 'string' ? sessionId.trim() : '';
+    this.activeSessionSet = true;
+    this.activeSessionId = trimmed || null;
+
+    const allKeys = new Set<BrowserSurfaceKey>([
+      ...this.entriesBySurface.keys(),
+      ...this.annotatingSurfaces,
+    ]);
+    for (const surfaceKey of allKeys) {
+      this.syncOverlayForSurface(surfaceKey);
+    }
+  }
+
+  /** 返回当前已知的前台活跃会话 ID（欢迎页或未设置时为 `null`）。 */
+  public getActiveSessionId(): string | null {
+    return this.activeSessionId;
+  }
+
+  /**
+   * 判断指定表面当前是否应启用人类观赏型可视化节律（虚拟鼠标滑行、逐字打字延迟与海浪覆层）。
+   *
+   * @remarks
+   * 当表面归属后台会话、被遮挡隐藏或主窗口不可见时返回 `false`，直接跳过慢动作以加速后台 CDP 执行。
+   */
+  public isSurfaceVisualPacingEnabled(surfaceKey: BrowserSurfaceKey): boolean {
+    if (this.deps.surfaces.isSurfaceOccluded?.(surfaceKey)) {
+      return false;
+    }
+    const entry = this.entriesBySurface.get(surfaceKey);
+    if (entry?.ownerSessionId && !this.isForegroundSession(entry.ownerSessionId)) {
+      return false;
+    }
+    if (!entry) {
+      const parsed = parseBrowserSurfaceKey(surfaceKey);
+      if (parsed?.sessionKey && this.activeSessionSet) {
+        const activeSafe = this.activeSessionId ? toSafeBrowserSessionKey(this.activeSessionId) : null;
+        if (!activeSafe || parsed.sessionKey !== activeSafe) {
+          return false;
+        }
+      }
+    }
+    return Boolean(this.deps.surfaces.isSurfaceVisualPacingEnabled?.(surfaceKey));
   }
 
   /** 判断指定表面是否处于受控态或存在在途指令（供 LRU 驱逐保护）。 */
@@ -260,7 +315,11 @@ export class BrowserAutomationController {
         this.assertSessionTabCapacity(sid);
         entry = this.createEntry(surfaceKey, tabId, sid, true);
       } else {
-        entry.ownerSessionId = sid;
+        if (entry.ownerSessionId !== sid) {
+          this.surfaceBySessionTab.delete(sessionTabKey(entry.ownerSessionId, entry.tabId));
+          entry.ownerSessionId = sid;
+          this.surfaceBySessionTab.set(sessionTabKey(sid, entry.tabId), surfaceKey);
+        }
         entry.handedOffFromUser = true;
       }
       const currentUrl = contents.getURL();
@@ -340,7 +399,7 @@ export class BrowserAutomationController {
   ): Promise<void> {
     const normalized = action.trim().toLowerCase();
     if (normalized === 'handoff') return;
-    const surfaceKey = this.surfaceByTabId.get(tabId);
+    const surfaceKey = this.lookupSurfaceByTab(sessionId, tabId);
     if (!surfaceKey) return;
     const entry = this.entriesBySurface.get(surfaceKey);
     if (!entry) return;
@@ -452,6 +511,38 @@ export class BrowserAutomationController {
     }
   }
 
+  /** 精准撤销指定会话的全部受控租约、在途物化与隔离视图，绝不影响其他活跃会话。 */
+  public revokeSession(sessionId: string, reason = 'session_disposed'): void {
+    const trimmed = typeof sessionId === 'string' ? sessionId.trim() : '';
+    if (!trimmed) return;
+    const targetSafeKey = toSafeBrowserSessionKey(trimmed);
+
+    for (const [reqId, pending] of this.pendingMaterializations.entries()) {
+      if (pending.sessionId !== trimmed) continue;
+      clearTimeout(pending.timer);
+      pending.reject(new BrowserActionError('CLIENT_DISCONNECTED', `会话已清理，物化中止：${reason}`));
+      this.pendingMaterializations.delete(reqId);
+    }
+
+    for (const entry of [...this.entriesBySurface.values()]) {
+      if (entry.ownerSessionId !== trimmed) continue;
+      if (entry.handedOffFromUser) {
+        this.reclaimEntry(entry, reason, false);
+      } else {
+        this.reclaimEntry(entry, reason, true);
+        this.deps.surfaces.disposeView(entry.surfaceKey);
+      }
+    }
+
+    for (const surfaceKey of [...this.annotatingSurfaces]) {
+      const parsed = parseBrowserSurfaceKey(surfaceKey);
+      if (parsed?.sessionKey !== targetSafeKey) continue;
+      this.annotatingSurfaces.delete(surfaceKey);
+      this.deps.surfaces.setSurfaceDofMode?.(surfaceKey, 'idle');
+      this.emitAnnotationCancelled(surfaceKey, extractTabIdFromSurfaceKey(surfaceKey));
+    }
+  }
+
   /** 在节点断开、切换节点或应用退出时，彻底解绑全部调试会话并清理状态。 */
   public revokeAll(reason = 'disconnected'): void {
     for (const [reqId, pending] of this.pendingMaterializations.entries()) {
@@ -523,6 +614,9 @@ export class BrowserAutomationController {
         return failResult(cmd.requestId, err.code, err.message);
       }
       const message = err instanceof Error ? err.message : String(err);
+      if (message.startsWith('SURFACE_CAPACITY_EXCEEDED')) {
+        return failResult(cmd.requestId, 'SURFACE_CAPACITY_EXCEEDED', message);
+      }
       return failResult(cmd.requestId, 'EXECUTION_FAILED', message);
     } finally {
       if (timer !== null) clearTimeout(timer);
@@ -620,8 +714,10 @@ export class BrowserAutomationController {
     if (action === 'snapshot') {
       const interactiveOnly = args.interactive_only !== false;
       const maxChars = clampInt(args.max_chars, 12_000, 1000, 24_000);
-      // 智能体读取页面结构快照时同样触发斜向炫彩海浪扫屏，让用户直观感知 AI 正在检视当前页面。
-      this.deps.surfaces.triggerScreenshotWave?.(entry.surfaceKey);
+      // 智能体读取页面结构快照时仅在前台可视化节律开启时触发海浪扫屏，后台离屏静默跳过。
+      if (this.isSurfaceVisualPacingEnabled(entry.surfaceKey)) {
+        this.deps.surfaces.triggerScreenshotWave?.(entry.surfaceKey);
+      }
       const axRes = (await contents.debugger.sendCommand('Accessibility.getFullAXTree')) as {
         nodes?: CdpAXNode[];
       };
@@ -656,8 +752,10 @@ export class BrowserAutomationController {
         const target = this.resolveRef(entry, ref);
         clip = await this.resolveElementClip(contents, target.backendDOMNodeId);
       }
-      // 触发透明覆盖层的液态海浪光波扫屏与边框高亮浪涌（独立窗口层，绝不污染底层截图帧）。
-      this.deps.surfaces.triggerScreenshotWave?.(entry.surfaceKey);
+      // 仅在前台可视化节律开启时触发透明覆盖层海浪光波扫屏（后台离屏直接跳过，避免穿透）。
+      if (this.isSurfaceVisualPacingEnabled(entry.surfaceKey)) {
+        this.deps.surfaces.triggerScreenshotWave?.(entry.surfaceKey);
+      }
       const shot = await withLocalTimeout(
         contents.debugger.sendCommand('Page.captureScreenshot', {
           format: 'png',
@@ -761,7 +859,7 @@ export class BrowserAutomationController {
         args.clear_first !== undefined ? Boolean(args.clear_first) : args.clear !== false;
       const submit = Boolean(args.submit);
       const target = this.resolveRef(entry, ref);
-      const visualPacing = Boolean(this.deps.surfaces.isSurfaceVisualPacingEnabled?.(entry.surfaceKey));
+      const visualPacing = this.isSurfaceVisualPacingEnabled(entry.surfaceKey);
 
       // 先让虚拟鼠标滑行到位并轻点聚焦输入框，再以 DOM.focus 兜底，模拟真实点选输入流程。
       if (visualPacing) {
@@ -979,35 +1077,70 @@ export class BrowserAutomationController {
     const safeUrl = validateAllowedBrowserUrl(rawUrl);
     const viewport: BrowserViewportPreset = args.viewport === 'mobile_390' ? 'mobile_390' : 'fill';
     const tabId = `ai-${randomUUID().slice(0, 8)}`;
-    const defaultSurfaceKey: BrowserSurfaceKey = `pane-0::${tabId}`;
+    const defaultSurfaceKey: BrowserSurfaceKey = cmd.sessionId.trim()
+      ? formatSessionBrowserSurfaceKey(cmd.sessionId, 'pane-0', tabId)
+      : `pane-0::${tabId}`;
     const materializeRequestId = `mat_${randomUUID().slice(0, 10)}`;
+    const isForeground = this.isForegroundSession(cmd.sessionId);
 
-    // 1. 先请求渲染层物化标签页壳体并回传实际分栏 surfaceKey 与有效视口矩形。
-    const ack = await new Promise<{ surfaceKey: BrowserSurfaceKey; bounds: BrowserViewportBounds }>(
-      (resolve, reject) => {
-        const timer = setTimeout(() => {
-          this.pendingMaterializations.delete(materializeRequestId);
-          reject(new BrowserActionError('MATERIALIZE_TIMEOUT', '等待桌面端创建受控浏览器标签超时'));
-        }, MATERIALIZE_TIMEOUT_MS);
-        this.pendingMaterializations.set(materializeRequestId, {
-          tabId,
-          resolve,
-          reject,
-          timer,
-        });
-        this.deps.onTabMaterializeRequest({
-          requestId: materializeRequestId,
-          sessionId: cmd.sessionId,
-          tabId,
-          surfaceKey: defaultSurfaceKey,
-          url: safeUrl,
-          viewport,
-        });
-      },
-    );
+    let surfaceKey: BrowserSurfaceKey;
+    let contents: WebContents;
 
-    const surfaceKey = ack.surfaceKey;
-    const contents = this.deps.surfaces.ensureIsolatedSurface(surfaceKey, cmd.sessionId, ack.bounds);
+    if (isForeground) {
+      // 前台轨道：请求渲染层物化标签页壳体并回传实际分栏 surfaceKey 与有效视口矩形。
+      const ack = await new Promise<{ surfaceKey: BrowserSurfaceKey; bounds: BrowserViewportBounds }>(
+        (resolve, reject) => {
+          const timer = setTimeout(() => {
+            this.pendingMaterializations.delete(materializeRequestId);
+            reject(new BrowserActionError('MATERIALIZE_TIMEOUT', '等待桌面端创建受控浏览器标签超时'));
+          }, MATERIALIZE_TIMEOUT_MS);
+          this.pendingMaterializations.set(materializeRequestId, {
+            sessionId: cmd.sessionId,
+            tabId,
+            resolve,
+            reject,
+            timer,
+          });
+          this.deps.onTabMaterializeRequest({
+            requestId: materializeRequestId,
+            sessionId: cmd.sessionId,
+            tabId,
+            surfaceKey: defaultSurfaceKey,
+            url: safeUrl,
+            viewport,
+            background: false,
+          });
+        },
+      );
+      surfaceKey = ack.surfaceKey;
+      contents = this.deps.surfaces.ensureIsolatedSurface(surfaceKey, cmd.sessionId, ack.bounds, {
+        hiddenOffscreen: false,
+      });
+    } else {
+      // 后台静默离屏轨道：不等待 8s 渲染层回执，直接以标准离屏视口挂载至离屏宿主，零抢屏零穿透。
+      surfaceKey = defaultSurfaceKey;
+      const offscreenBounds: BrowserViewportBounds =
+        viewport === 'mobile_390'
+          ? { x: 0, y: 0, width: 390, height: 844, insetPx: 0 }
+          : { x: 0, y: 0, width: 1280, height: 800, insetPx: 0 };
+      contents = this.deps.surfaces.ensureIsolatedSurface(
+        surfaceKey,
+        cmd.sessionId,
+        offscreenBounds,
+        { hiddenOffscreen: true },
+      );
+      // 异步通知渲染层将受控标签写入对应后台会话桶（background: true），绝不改动前台 UI。
+      this.deps.onTabMaterializeRequest({
+        requestId: materializeRequestId,
+        sessionId: cmd.sessionId,
+        tabId,
+        surfaceKey,
+        url: safeUrl,
+        viewport,
+        background: true,
+      });
+    }
+
     const entry = this.createEntry(surfaceKey, tabId, cmd.sessionId, false);
     const initialHost = normalizeHostname(safeUrl);
     if (initialHost) entry.approvedHosts.add(initialHost);
@@ -1043,6 +1176,39 @@ export class BrowserAutomationController {
   // 私有状态机、调试器生命周期与实时接管
   // ==============================
 
+  private isMainWindowVisible(): boolean {
+    if (this.deps.isMainWindowVisible) {
+      return this.deps.isMainWindowVisible();
+    }
+    return this.deps.surfaces.isMainWindowVisible?.() ?? true;
+  }
+
+  private isForegroundSession(sessionId: string): boolean {
+    if (!this.isMainWindowVisible()) return false;
+    const trimmed = sessionId.trim();
+    if (!trimmed) return false;
+    if (!this.activeSessionSet) {
+      // 未显式同步过 activeSessionId（例如既有单测环境）时保持默认前台轨道兼容。
+      return true;
+    }
+    return this.activeSessionId !== null && trimmed === this.activeSessionId;
+  }
+
+  private lookupSurfaceByTab(sessionId: string, tabId: string): BrowserSurfaceKey | undefined {
+    const trimmedTab = tabId.trim();
+    if (!trimmedTab) return undefined;
+    const trimmedSession = sessionId.trim();
+    if (trimmedSession) {
+      const scoped = this.surfaceBySessionTab.get(sessionTabKey(trimmedSession, trimmedTab));
+      if (scoped) return scoped;
+    }
+    const fallback = this.surfaceByTabId.get(trimmedTab);
+    if (!fallback) return undefined;
+    if (!trimmedSession) return fallback;
+    const entry = this.entriesBySurface.get(fallback);
+    return entry && entry.ownerSessionId === trimmedSession ? fallback : undefined;
+  }
+
   private assertSessionTabCapacity(sessionId: string): void {
     let count = 0;
     for (const entry of this.entriesBySurface.values()) {
@@ -1060,7 +1226,7 @@ export class BrowserAutomationController {
 
   private resolveSurfaceKeyHint(sessionId: string, tabId: string): BrowserSurfaceKey | undefined {
     const trimmed = tabId.trim();
-    if (trimmed) return this.surfaceByTabId.get(trimmed);
+    if (trimmed) return this.lookupSurfaceByTab(sessionId, trimmed);
     const matches: BrowserSurfaceKey[] = [];
     for (const entry of this.entriesBySurface.values()) {
       if (entry.ownerSessionId === sessionId && entry.controlState !== 'idle') {
@@ -1102,6 +1268,9 @@ export class BrowserAutomationController {
     };
     this.entriesBySurface.set(surfaceKey, entry);
     this.surfaceByTabId.set(tabId, surfaceKey);
+    if (ownerSessionId) {
+      this.surfaceBySessionTab.set(sessionTabKey(ownerSessionId, tabId), surfaceKey);
+    }
     return entry;
   }
 
@@ -1111,7 +1280,7 @@ export class BrowserAutomationController {
     expectedEpoch: number,
   ): ControlledSurfaceState {
     const trimmed = tabId.trim();
-    let surfaceKey = trimmed ? this.surfaceByTabId.get(trimmed) : undefined;
+    let surfaceKey = trimmed ? this.lookupSurfaceByTab(sessionId, trimmed) : undefined;
     if (!trimmed) {
       const owned: ControlledSurfaceState[] = [];
       for (const candidate of this.entriesBySurface.values()) {
@@ -1405,19 +1574,46 @@ export class BrowserAutomationController {
     entry.refs = new Map();
     const ev = this.buildStateEvent(entry, surfaceDestroyed);
     this.entriesBySurface.delete(entry.surfaceKey);
-    this.surfaceByTabId.delete(entry.tabId);
+    if (this.surfaceByTabId.get(entry.tabId) === entry.surfaceKey) {
+      this.surfaceByTabId.delete(entry.tabId);
+    }
+    if (entry.ownerSessionId) {
+      const compositeKey = sessionTabKey(entry.ownerSessionId, entry.tabId);
+      if (this.surfaceBySessionTab.get(compositeKey) === entry.surfaceKey) {
+        this.surfaceBySessionTab.delete(compositeKey);
+      }
+    }
     if (!surfaceDestroyed) {
       this.deps.surfaces.setSurfaceDofMode?.(entry.surfaceKey, 'idle');
     }
     this.deps.onControlStateChanged(ev);
   }
 
-  private handleSurfaceDisposed(surfaceKey: BrowserSurfaceKey): void {
+  private handleSurfaceDisposed(
+    surfaceKey: BrowserSurfaceKey,
+    reason?: 'lru' | 'manual' | 'session_disposed',
+  ): void {
     if (this.annotatingSurfaces.delete(surfaceKey)) {
       this.emitAnnotationCancelled(surfaceKey, extractTabIdFromSurfaceKey(surfaceKey));
     }
     const entry = this.entriesBySurface.get(surfaceKey);
-    if (!entry) return;
+    if (!entry) {
+      if (reason === 'lru') {
+        this.deps.onControlStateChanged({
+          surfaceKey,
+          tabId: extractTabIdFromSurfaceKey(surfaceKey),
+          ownerSessionId: '',
+          handedOffFromUser: false,
+          controlState: 'idle',
+          controlEpoch: 0,
+          stateRevision: 0,
+          displayHost: '',
+          pauseReason: 'lru_evicted',
+          surfaceDestroyed: true,
+        });
+      }
+      return;
+    }
     this.reclaimEntry(entry, 'surface_destroyed', true);
   }
 
@@ -1531,7 +1727,9 @@ export class BrowserAutomationController {
     expectedEpoch: number,
   ): Promise<void> {
     this.assertStillActive(entry, expectedEpoch);
-    const flight = this.deps.surfaces.moveVirtualCursor?.(entry.surfaceKey, x, y);
+    const flight = this.isSurfaceVisualPacingEnabled(entry.surfaceKey)
+      ? this.deps.surfaces.moveVirtualCursor?.(entry.surfaceKey, x, y)
+      : undefined;
     if (!flight || flight.durationMs <= 0) {
       await contents.debugger.sendCommand('Input.dispatchMouseEvent', {
         type: 'mouseMoved',
@@ -1604,11 +1802,13 @@ export class BrowserAutomationController {
   ): Promise<void> {
     // 严格遵守“鼠标滑行到位后才触发点击”的物理时序。
     await this.glideCursorTo(entry, contents, x, y, expectedEpoch);
-    const visualPacing = Boolean(this.deps.surfaces.isSurfaceVisualPacingEnabled?.(entry.surfaceKey));
+    const visualPacing = this.isSurfaceVisualPacingEnabled(entry.surfaceKey);
 
     for (let i = 1; i <= clickCount; i++) {
       this.assertStillActive(entry, expectedEpoch);
-      this.deps.surfaces.pulseVirtualCursorClick?.(entry.surfaceKey, x, y);
+      if (visualPacing) {
+        this.deps.surfaces.pulseVirtualCursorClick?.(entry.surfaceKey, x, y);
+      }
       this.expectSyntheticMouse(entry, 'mouseDown', button);
       await contents.debugger.sendCommand('Input.dispatchMouseEvent', {
         type: 'mousePressed',
@@ -1802,17 +2002,33 @@ export class BrowserAutomationController {
   }
 
   private syncOverlayForSurface(surfaceKey: BrowserSurfaceKey): void {
+    const entry = this.entriesBySurface.get(surfaceKey);
     let mode: InwardDofOverlayMode = 'idle';
     if (this.annotatingSurfaces.has(surfaceKey)) {
       mode = 'annotating';
     } else {
-      const state = this.entriesBySurface.get(surfaceKey)?.controlState;
+      const state = entry?.controlState;
       if (
         state === 'agent_controlled' ||
         state === 'paused_by_human' ||
         state === 'paused_by_devtools'
       ) {
         mode = state;
+      }
+    }
+    if (mode !== 'idle') {
+      if (entry?.ownerSessionId && !this.isForegroundSession(entry.ownerSessionId)) {
+        mode = 'idle';
+      } else if (!entry) {
+        const parsed = parseBrowserSurfaceKey(surfaceKey);
+        if (parsed?.sessionKey && this.activeSessionSet) {
+          const activeSafe = this.activeSessionId
+            ? toSafeBrowserSessionKey(this.activeSessionId)
+            : null;
+          if (!activeSafe || parsed.sessionKey !== activeSafe) {
+            mode = 'idle';
+          }
+        }
       }
     }
     this.deps.surfaces.setSurfaceDofMode?.(surfaceKey, mode);
@@ -1848,8 +2064,16 @@ function failResult(
   return { requestId, ok: false, errorCode, errorMessage };
 }
 
+function sessionTabKey(sessionId: string, tabId: string): string {
+  return `${sessionId}\0${tabId}`;
+}
+
 function extractTabIdFromSurfaceKey(surfaceKey: BrowserSurfaceKey): string {
-  const sep = surfaceKey.indexOf('::');
+  const parsed = parseBrowserSurfaceKey(surfaceKey);
+  if (parsed) {
+    return parsed.tabId ?? parsed.paneKey;
+  }
+  const sep = surfaceKey.lastIndexOf('::');
   return sep >= 0 ? surfaceKey.slice(sep + 2) : surfaceKey;
 }
 
@@ -1897,7 +2121,7 @@ function resolveScrollDeltas(args: Record<string, unknown>): { deltaX: number; d
   };
 }
 
-function compressScreenshotProportionally(
+export function compressScreenshotProportionally(
   rawPng: Buffer,
   logicalRegion: { originX: number; originY: number; width: number; height: number },
   maxLongEdge: number,

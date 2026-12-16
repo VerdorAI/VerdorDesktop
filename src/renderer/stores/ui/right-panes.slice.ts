@@ -52,6 +52,28 @@ export type FileTabLeaveGuard = (
 ) => boolean | Promise<boolean>;
 
 let fileTabLeaveGuard: FileTabLeaveGuard | null = null;
+let activeSessionProbe: (() => boolean) | null = null;
+
+/**
+ * 注册用于判断当前是否处于活跃会话的只读探针（避免循环依赖 `session.store`）。
+ *
+ * @remarks
+ * 当探针返回 `true` 时，右侧栏会话级状态（`rightOpen` / `rightBaseWidth` / `rightSplit` /
+ * `splitRatio` / `rightPanes`）交由 `RightSideSessionCoordinator` 写入 Daemon `session_right_sides`，
+ * 不再污染本机全局 `desktop-store` 偏好；仅无会话（欢迎页）或探针未注册时写入本机兜底偏好。
+ */
+export function setRightSideActiveSessionProbe(probe: (() => boolean) | null): void {
+  activeSessionProbe = probe;
+}
+
+function persistRightSideFallbackPreferences(
+  patch: Parameters<ReturnType<typeof getVerdorClient>['updatePreferences']>[0],
+): void {
+  if (activeSessionProbe?.()) {
+    return;
+  }
+  void getVerdorClient().updatePreferences?.(patch)?.catch(() => {});
+}
 
 /**
  * 注册或清除文件标签离开前的脏草稿保存守卫（供 `workspace.store` 注入，避免循环依赖）。
@@ -388,9 +410,7 @@ export const createRightPanesSlice: StateCreator<
             { ...prev.panes[1], sheetOpen: false },
           ],
     }));
-    void getVerdorClient()
-      .updatePreferences({ rightOpen, inspectorOpen: rightOpen })
-      .catch(() => {});
+    persistRightSideFallbackPreferences({ rightOpen, inspectorOpen: rightOpen });
   },
 
   toggleRight: () => {
@@ -420,9 +440,7 @@ export const createRightPanesSlice: StateCreator<
           : {}),
       };
     });
-    void getVerdorClient()
-      .updatePreferences({ rightBaseWidth, inspectorWidth: rightBaseWidth })
-      .catch(() => {});
+    persistRightSideFallbackPreferences({ rightBaseWidth, inspectorWidth: rightBaseWidth });
   },
 
   setRightSplit: (rightSplit) => {
@@ -433,9 +451,7 @@ export const createRightPanesSlice: StateCreator<
         { ...prev.panes[1], sheetOpen: false },
       ],
     }));
-    void getVerdorClient()
-      .updatePreferences({ rightSplit })
-      .catch(() => {});
+    persistRightSideFallbackPreferences({ rightSplit });
   },
 
   toggleRightSplit: () => {
@@ -497,14 +513,12 @@ export const createRightPanesSlice: StateCreator<
           seq: transferSeq,
         },
       });
-      void getVerdorClient()
-        .updatePreferences({
-          rightOpen: true,
-          inspectorOpen: true,
-          rightSplit: true,
-          rightPanes: toPersistedRightPanes(nextPanes),
-        })
-        .catch(() => {});
+      persistRightSideFallbackPreferences({
+        rightOpen: true,
+        inspectorOpen: true,
+        rightSplit: true,
+        rightPanes: toPersistedRightPanes(nextPanes),
+      });
       return true;
     }
 
@@ -557,14 +571,12 @@ export const createRightPanesSlice: StateCreator<
         seq: transferSeq,
       },
     });
-    void getVerdorClient()
-      .updatePreferences({
-        rightOpen: true,
-        inspectorOpen: true,
-        rightSplit: nextRightSplit,
-        rightPanes: toPersistedRightPanes(nextPanes),
-      })
-      .catch(() => {});
+    persistRightSideFallbackPreferences({
+      rightOpen: true,
+      inspectorOpen: true,
+      rightSplit: nextRightSplit,
+      rightPanes: toPersistedRightPanes(nextPanes),
+    });
     return true;
   },
 
@@ -601,17 +613,13 @@ export const createRightPanesSlice: StateCreator<
     const nextPanes: [RightPaneState, RightPaneState] =
       paneIdx === 0 ? [nextPane, prev.panes[1]] : [prev.panes[0], nextPane];
     set({ panes: nextPanes });
-    void getVerdorClient()
-      .updatePreferences({ rightPanes: toPersistedRightPanes(nextPanes) })
-      .catch(() => {});
+    persistRightSideFallbackPreferences({ rightPanes: toPersistedRightPanes(nextPanes) });
   },
 
   setSplitRatio: (ratio) => {
     const splitRatio = clampRatio(ratio, SPLIT_RATIO_MIN, SPLIT_RATIO_MAX);
     set({ splitRatio });
-    void getVerdorClient()
-      .updatePreferences({ splitRatio })
-      .catch(() => {});
+    persistRightSideFallbackPreferences({ splitRatio });
   },
 
   setBoardPlacement: (boardPlacement) => {
@@ -725,13 +733,11 @@ export const createRightPanesSlice: StateCreator<
       inspectorOpen: true,
       panes: nextPanes,
     });
-    void getVerdorClient()
-      .updatePreferences({
-        rightOpen: true,
-        inspectorOpen: true,
-        rightPanes: toPersistedRightPanes(nextPanes),
-      })
-      .catch(() => {});
+    persistRightSideFallbackPreferences({
+      rightOpen: true,
+      inspectorOpen: true,
+      rightPanes: toPersistedRightPanes(nextPanes),
+    });
   },
 
   closeTabInPane: (paneIdx, moduleId) => {
@@ -773,12 +779,10 @@ export const createRightPanesSlice: StateCreator<
       panes: outcome.panes,
       ...(outcome.lastTabTransfer ? { lastTabTransfer: outcome.lastTabTransfer } : {}),
     });
-    void getVerdorClient()
-      .updatePreferences?.({
-        rightSplit: outcome.rightSplit,
-        rightPanes: toPersistedRightPanes(outcome.panes),
-      })
-      ?.catch(() => {});
+    persistRightSideFallbackPreferences({
+      rightSplit: outcome.rightSplit,
+      rightPanes: toPersistedRightPanes(outcome.panes),
+    });
   },
 
   registerRightSidePluginSlot: (input) => {
@@ -918,12 +922,10 @@ export const createRightPanesSlice: StateCreator<
       ...(outcome.lastTabTransfer ? { lastTabTransfer: outcome.lastTabTransfer } : {}),
     });
     if (outcome.rightSplit !== prev.rightSplit) {
-      void getVerdorClient()
-        .updatePreferences?.({
-          rightSplit: outcome.rightSplit,
-          rightPanes: toPersistedRightPanes(outcome.panes),
-        })
-        ?.catch(() => {});
+      persistRightSideFallbackPreferences({
+        rightSplit: outcome.rightSplit,
+        rightPanes: toPersistedRightPanes(outcome.panes),
+      });
     }
   },
 
@@ -1018,13 +1020,11 @@ export const createRightPanesSlice: StateCreator<
       inspectorOpen: true,
       panes: nextPanes,
     });
-    void getVerdorClient()
-      .updatePreferences({
-        rightOpen: true,
-        inspectorOpen: true,
-        rightPanes: toPersistedRightPanes(nextPanes),
-      })
-      .catch(() => {});
+    persistRightSideFallbackPreferences({
+      rightOpen: true,
+      inspectorOpen: true,
+      rightPanes: toPersistedRightPanes(nextPanes),
+    });
   },
 
   openFileTabInPane: (paneIdx, root, path, options) => {
@@ -1112,13 +1112,11 @@ export const createRightPanesSlice: StateCreator<
       panes: nextPanes,
     });
     if (needsPersist) {
-      void getVerdorClient()
-        .updatePreferences?.({
-          rightOpen: true,
-          inspectorOpen: true,
-          rightPanes: toPersistedRightPanes(nextPanes),
-        })
-        ?.catch(() => {});
+      persistRightSideFallbackPreferences({
+        rightOpen: true,
+        inspectorOpen: true,
+        rightPanes: toPersistedRightPanes(nextPanes),
+      });
     }
   },
 
@@ -1496,9 +1494,7 @@ export const createRightPanesSlice: StateCreator<
     const nextPanes: [RightPaneState, RightPaneState] =
       paneIdx === 0 ? [nextPane, prev.panes[1]] : [prev.panes[0], nextPane];
     set({ panes: nextPanes });
-    void getVerdorClient()
-      .updatePreferences({ rightPanes: toPersistedRightPanes(nextPanes) })
-      .catch(() => {});
+    persistRightSideFallbackPreferences({ rightPanes: toPersistedRightPanes(nextPanes) });
   },
 
   setPaneFsFilter: (paneIdx, filter) => {

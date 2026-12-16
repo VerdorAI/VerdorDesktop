@@ -5,14 +5,61 @@ import {
   BrowserSurfaceManager,
   computeInsetBrowserBounds,
   validateAllowedBrowserUrl,
+  type BrowserSurfaceDisposeReason,
   type BrowserSurfaceHost,
+  type OffscreenSurfaceHost,
 } from '../../../src/main/browser';
-import type {
-  BrowserNavigationState,
-  BrowserViewportBounds,
+import {
+  formatSessionBrowserSurfaceKey,
+  toSafeBrowserSessionKey,
+  type BrowserNavigationState,
+  type BrowserSurfaceKey,
+  type BrowserViewportBounds,
 } from '../../../src/shared/types/browser';
 
-vi.mock('electron', () => ({ shell: {}, WebContentsView: class {} }));
+const overlayState = vi.hoisted(() => ({
+  createdOverlays: [] as Array<{ destroyed: boolean; visible: boolean }>,
+}));
+
+vi.mock('electron', () => {
+  class MockOverlayBrowserWindow {
+    destroyed = false;
+    visible = false;
+    parent: unknown;
+    readonly webContents = {
+      isDestroyed: () => this.destroyed,
+      executeJavaScript: vi.fn(async () => undefined),
+    };
+    constructor(opts: Record<string, unknown> = {}) {
+      this.parent = opts.parent ?? null;
+      overlayState.createdOverlays.push(this);
+    }
+    setIgnoreMouseEvents = vi.fn();
+    setBounds = vi.fn();
+    getParentWindow = () => this.parent;
+    setParentWindow = vi.fn((p: unknown) => {
+      this.parent = p;
+    });
+    showInactive = vi.fn(() => {
+      this.visible = true;
+    });
+    hide = vi.fn(() => {
+      this.visible = false;
+    });
+    loadURL = vi.fn(async () => undefined);
+    isVisible = () => this.visible;
+    isDestroyed = () => this.destroyed;
+    destroy = vi.fn(() => {
+      this.destroyed = true;
+      this.visible = false;
+    });
+  }
+  return {
+    shell: {},
+    WebContentsView: class {},
+    BrowserWindow: MockOverlayBrowserWindow,
+  };
+});
 vi.mock('electron-context-menu', () => ({ default: () => () => undefined }));
 
 // ==============================
@@ -40,6 +87,7 @@ class PreviewContents extends EventEmitter {
     canGoBack: () => true,
     canGoForward: () => false,
   };
+  readonly setBackgroundThrottling = vi.fn();
 
   async loadURL(url: string): Promise<void> {
     this.loading = true;
@@ -75,40 +123,95 @@ class PreviewView {
   }
 }
 
-function createHarness() {
+function createHarness(options?: {
+  allowCustomWebPrefs?: boolean;
+  nullWindow?: boolean;
+  isSurfaceBusy?: (key: BrowserSurfaceKey) => boolean;
+  onSurfaceDisposed?: (key: BrowserSurfaceKey, reason: BrowserSurfaceDisposeReason) => void;
+}) {
+  overlayState.createdOverlays.length = 0;
   const attached = new Set<PreviewView>();
+  const offscreenAttached = new Set<PreviewView>();
+  const offscreenHosts: Array<{ destroyed: boolean; ignoreMouse: boolean }> = [];
   const created: PreviewView[] = [];
   const states: BrowserNavigationState[] = [];
   const external: string[] = [];
   const win = {
     isDestroyed: () => false,
+    isVisible: () => true,
+    isMinimized: () => false,
+    getContentBounds: () => ({ x: 0, y: 0, width: 1280, height: 800 }),
+    on: vi.fn(),
+    removeListener: vi.fn(),
     contentView: {
       addChildView: (view: PreviewView) => attached.add(view),
       removeChildView: (view: PreviewView) => attached.delete(view),
     },
   } as unknown as BrowserWindow;
-  const createView: BrowserSurfaceHost['createView'] = vi.fn((options) => {
-    expect(options?.webPreferences).toEqual({
-      partition: 'persist:verdor-preview',
-      sandbox: true,
-      contextIsolation: true,
-      nodeIntegration: false,
-      webSecurity: true,
-    });
+  const createView: BrowserSurfaceHost['createView'] = vi.fn((viewOptions) => {
+    if (!options?.allowCustomWebPrefs) {
+      expect(viewOptions?.webPreferences).toEqual({
+        partition: 'persist:verdor-preview',
+        sandbox: true,
+        contextIsolation: true,
+        nodeIntegration: false,
+        webSecurity: true,
+      });
+    }
     const view = new PreviewView();
     created.push(view);
     return view as unknown as WebContentsView;
   });
-  const manager = new BrowserSurfaceManager(() => win, (state) => states.push(state), {
-    createView,
-    openExternal: async (url) => { external.push(url); },
-    installContextMenu: (options) => {
-      const view = created.find((candidate) => candidate.webContents === options?.window as unknown);
-      if (!view) throw new Error('菜单应绑定至预览 WebContents');
-      return () => { view.menuDisposed = true; };
-    },
+  const createOffscreenHost = vi.fn((): OffscreenSurfaceHost => {
+    const rec = { destroyed: false, ignoreMouse: true };
+    offscreenHosts.push(rec);
+    return {
+      isDestroyed: () => rec.destroyed,
+      destroy: () => {
+        rec.destroyed = true;
+      },
+      setIgnoreMouseEvents: (ignore: boolean) => {
+        rec.ignoreMouse = ignore;
+      },
+      contentView: {
+        addChildView: (view: WebContentsView) => offscreenAttached.add(view as unknown as PreviewView),
+        removeChildView: (view: WebContentsView) =>
+          offscreenAttached.delete(view as unknown as PreviewView),
+      },
+    };
   });
-  return { manager, attached, created, states, external };
+  const manager = new BrowserSurfaceManager(
+    () => (options?.nullWindow ? null : win),
+    (state) => states.push(state),
+    {
+      createView,
+      openExternal: async (url) => { external.push(url); },
+      installContextMenu: (menuOptions) => {
+        const view = created.find((candidate) => candidate.webContents === menuOptions?.window as unknown);
+        if (!view) throw new Error('菜单应绑定至预览 WebContents');
+        return () => { view.menuDisposed = true; };
+      },
+      createOffscreenHost,
+    },
+    undefined,
+    options?.isSurfaceBusy || options?.onSurfaceDisposed
+      ? {
+          isSurfaceBusy: options.isSurfaceBusy,
+          onSurfaceDisposed: options.onSurfaceDisposed,
+        }
+      : undefined,
+  );
+  return {
+    manager,
+    attached,
+    offscreenAttached,
+    offscreenHosts,
+    createOffscreenHost,
+    createView,
+    created,
+    states,
+    external,
+  };
 }
 
 // ==============================
@@ -214,5 +317,153 @@ describe('BrowserSurfaceManager', () => {
     expect(attached.size).toBe(0);
     expect(created[1].menuDisposed).toBe(true);
     expect(created[1].webContents.isDestroyed()).toBe(true);
+  });
+
+  it('支持会话命名空间表面键、挂起受控表面至离屏宿主、拦截跨会话景深光幕并在切回时无损迁回', async () => {
+    const busyKeys = new Set<BrowserSurfaceKey>();
+    const disposedLog: Array<{ key: BrowserSurfaceKey; reason: BrowserSurfaceDisposeReason }> = [];
+    const { manager, attached, offscreenAttached, offscreenHosts, created } = createHarness({
+      allowCustomWebPrefs: true,
+      isSurfaceBusy: (key) => busyKeys.has(key),
+      onSurfaceDisposed: (key, reason) => disposedLog.push({ key, reason }),
+    });
+
+    const aiKey = formatSessionBrowserSurfaceKey('sess-alpha', 'pane-0', 'ai-1');
+    const manualKey = formatSessionBrowserSurfaceKey('sess-alpha', 'pane-0', 'manual-1');
+    const hashedKey = formatSessionBrowserSurfaceKey('sess/with spaces:123', 'pane-1', 'tab-x');
+    expect(aiKey).toBe('s:sess-alpha::pane-0::ai-1');
+    expect(hashedKey).toBe(`s:${toSafeBrowserSessionKey('sess/with spaces:123')}::pane-1::tab-x`);
+
+    manager.setActiveSession('sess-alpha');
+    const aiWc = manager.ensureIsolatedSurface(aiKey, 'sess-alpha', bounds);
+    busyKeys.add(aiKey);
+    await manager.navigate(manualKey, 'https://example.test/manual', bounds);
+    await manager.navigate(hashedKey, 'https://example.test/hashed', bounds);
+    expect(created).toHaveLength(3);
+
+    // 前台活跃会话允许点亮景深光幕。
+    manager.setSurfaceDofMode(aiKey, 'agent_controlled');
+    await Promise.resolve();
+    expect(manager.isSurfaceVisualPacingEnabled(aiKey)).toBe(true);
+    expect(overlayState.createdOverlays.some((o) => !o.destroyed)).toBe(true);
+
+    // 切离会话 A：受控表面迁入离屏宿主保活且不销毁，空闲手动表面仅在主窗内隐藏，景深光幕立即撤除。
+    manager.suspendSessionSurfaces('sess-alpha');
+    const aiView = created[0];
+    const manualView = created[1];
+    expect(aiView.webContents.isDestroyed()).toBe(false);
+    expect(manualView.webContents.isDestroyed()).toBe(false);
+    expect(manager.isSurfaceOccluded(aiKey)).toBe(true);
+    expect(manager.isSurfaceInOffscreenHost(aiKey)).toBe(true);
+    expect(attached.has(aiView)).toBe(false);
+    expect(offscreenAttached.has(aiView)).toBe(true);
+    expect(aiView.visible).toBe(true);
+    expect(aiView.webContents.setBackgroundThrottling).toHaveBeenCalledWith(false);
+    expect(manager.isSurfaceInOffscreenHost(manualKey)).toBe(false);
+    expect(attached.has(manualView)).toBe(true);
+    expect(manualView.visible).toBe(false);
+    expect(manager.isSurfaceVisualPacingEnabled(aiKey)).toBe(false);
+    expect(overlayState.createdOverlays.every((o) => o.destroyed)).toBe(true);
+
+    // 切到会话 B 后，任何对会话 A 触发景深光幕或解除遮挡的企图均被彻底拦截。
+    manager.setActiveSession('sess-beta');
+    const overlayCountBefore = overlayState.createdOverlays.length;
+    manager.setSurfaceDofMode(aiKey, 'agent_controlled');
+    await manager.setOccluded(aiKey, false);
+    expect(overlayState.createdOverlays.length).toBe(overlayCountBefore);
+    expect(manager.isSurfaceVisualPacingEnabled(aiKey)).toBe(false);
+    expect(manager.isSurfaceInOffscreenHost(aiKey)).toBe(true);
+    expect(attached.has(aiView)).toBe(false);
+
+    // 切回会话 A 并同步边界 + 解除遮挡：视图原位无损迁回主窗口并清理闲置离屏宿主。
+    manager.setActiveSession('sess-alpha');
+    manager.setSurfaceDofMode(aiKey, 'agent_controlled');
+    manager.syncBounds(aiKey, { x: 120, y: 80, width: 640, height: 480, insetPx: 0 });
+    await manager.setOccluded(aiKey, false);
+    expect(manager.isSurfaceInOffscreenHost(aiKey)).toBe(false);
+    expect(attached.has(aiView)).toBe(true);
+    expect(offscreenAttached.size).toBe(0);
+    expect(offscreenHosts[0]?.destroyed).toBe(true);
+    expect(aiView.bounds).toEqual({ x: 120, y: 80, width: 640, height: 480 });
+    expect(manager.getWebContents(aiKey)).toBe(aiWc);
+    expect(manager.isSurfaceVisualPacingEnabled(aiKey)).toBe(true);
+
+    // 删除会话批量回收归属该会话的全部表面，不影响他会话。
+    manager.disposeSessionSurfaces('sess-alpha');
+    expect(manager.hasSurface(aiKey)).toBe(false);
+    expect(manager.hasSurface(manualKey)).toBe(false);
+    expect(manager.hasSurface(hashedKey)).toBe(true);
+    expect(disposedLog).toHaveLength(2);
+    expect(disposedLog).toEqual(
+      expect.arrayContaining([
+        { key: aiKey, reason: 'session_disposed' },
+        { key: manualKey, reason: 'session_disposed' },
+      ]),
+    );
+    manager.disposeAll();
+  });
+
+  it('hiddenOffscreen 模式直接挂入离屏宿主且无需主窗口，分级 LRU 优先淘汰他会话空闲表面并保护全部受控表面', async () => {
+    const offscreenOnly = createHarness({ allowCustomWebPrefs: true, nullWindow: true });
+    const bgKey = formatSessionBrowserSurfaceKey('sess-bg', 'pane-0', 'ai-bg');
+    offscreenOnly.manager.ensureIsolatedSurface(
+      bgKey,
+      'sess-bg',
+      { x: 0, y: 0, width: 390, height: 844, insetPx: 0 },
+      { hiddenOffscreen: true },
+    );
+    expect(offscreenOnly.attached.size).toBe(0);
+    expect(offscreenOnly.offscreenAttached.size).toBe(1);
+    expect(offscreenOnly.created[0]?.bounds).toEqual({ x: 0, y: 0, width: 390, height: 844 });
+    expect(offscreenOnly.manager.isSurfaceOccluded(bgKey)).toBe(true);
+    offscreenOnly.manager.disposeAll();
+    expect(offscreenOnly.offscreenHosts[0]?.destroyed).toBe(true);
+
+    // 分级 LRU：优先淘汰非当前活跃会话的空闲手动表面，16 槽全忙时抛出 SURFACE_CAPACITY_EXCEEDED。
+    const busyKeys = new Set<BrowserSurfaceKey>();
+    const lruEvents: Array<{ key: BrowserSurfaceKey; reason: BrowserSurfaceDisposeReason }> = [];
+    const { manager } = createHarness({
+      allowCustomWebPrefs: true,
+      isSurfaceBusy: (key) => busyKeys.has(key),
+      onSurfaceDisposed: (key, reason) => lruEvents.push({ key, reason }),
+    });
+    manager.setActiveSession('sess-active');
+
+    // 先在当前会话创建 1 个已遮挡空闲手动表面（时间更早）+ 14 个受控繁忙表面。
+    const activeIdleKey = formatSessionBrowserSurfaceKey('sess-active', 'pane-0', 'manual-old');
+    await manager.navigate(activeIdleKey, 'https://example.test/active-old', bounds);
+    await manager.setOccluded(activeIdleKey, true);
+    for (let i = 1; i <= 14; i += 1) {
+      const key = formatSessionBrowserSurfaceKey('sess-active', 'pane-0', `busy-${i}`);
+      manager.ensureIsolatedSurface(key, 'sess-active', bounds);
+      busyKeys.add(key);
+    }
+    // 再在后台会话创建 1 个较新的空闲手动表面（第 16 槽）。
+    const otherIdleKey = formatSessionBrowserSurfaceKey('sess-other', 'pane-0', 'manual-newer');
+    await manager.navigate(otherIdleKey, 'https://example.test/other', bounds);
+
+    // 插入第 17 个表面：必须优先驱逐他会话空闲手动表面（而非本会话更早的遮挡表面）。
+    const seventeenthBusy = formatSessionBrowserSurfaceKey('sess-active', 'pane-1', 'busy-15');
+    manager.ensureIsolatedSurface(seventeenthBusy, 'sess-active', bounds);
+    busyKeys.add(seventeenthBusy);
+    expect(manager.hasSurface(otherIdleKey)).toBe(false);
+    expect(manager.hasSurface(activeIdleKey)).toBe(true);
+    expect(lruEvents).toEqual([{ key: otherIdleKey, reason: 'lru' }]);
+
+    // 插入第 18 个表面：此时仅剩本会话遮挡空闲手动表面可驱逐。
+    const eighteenthBusy = formatSessionBrowserSurfaceKey('sess-active', 'pane-1', 'busy-16');
+    manager.ensureIsolatedSurface(eighteenthBusy, 'sess-active', bounds);
+    busyKeys.add(eighteenthBusy);
+    expect(manager.hasSurface(activeIdleKey)).toBe(false);
+    expect(lruEvents.at(-1)).toEqual({ key: activeIdleKey, reason: 'lru' });
+
+    // 16 槽全忙：拒绝驱逐任何受控表面并抛出 SURFACE_CAPACITY_EXCEEDED。
+    const overflowKey = formatSessionBrowserSurfaceKey('sess-other', 'pane-0', 'ai-overflow');
+    expect(() => manager.ensureIsolatedSurface(overflowKey, 'sess-other', bounds)).toThrow(
+      /SURFACE_CAPACITY_EXCEEDED/,
+    );
+    expect(manager.hasSurface(seventeenthBusy)).toBe(true);
+    expect(manager.hasSurface(eighteenthBusy)).toBe(true);
+    manager.disposeAll();
   });
 });

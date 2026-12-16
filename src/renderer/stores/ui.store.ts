@@ -140,6 +140,7 @@ export {
 
 export {
   setFileTabLeaveGuard,
+  setRightSideActiveSessionProbe,
   type FileTabLeaveGuard,
   type FileTabLeaveReason,
 } from './ui/right-panes.slice';

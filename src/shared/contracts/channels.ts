@@ -85,6 +85,10 @@ export const IPC_INVOKE = {
   sessionGetComposerDraft: 'verdor:session:get-composer-draft',
   sessionUpsertComposerDraft: 'verdor:session:upsert-composer-draft',
   sessionDeleteComposerDraft: 'verdor:session:delete-composer-draft',
+  /** SessionService：读取、写入与删除会话级 Right Side 协作布局状态（design/0063）。 */
+  sessionGetRightSideState: 'verdor:session:get-right-side-state',
+  sessionUpsertRightSideState: 'verdor:session:upsert-right-side-state',
+  sessionDeleteRightSideState: 'verdor:session:delete-right-side-state',
   /** SessionService：按游标向前分页懒加载指定会话更早期的历史消息。 */
   sessionListMessages: 'verdor:session:list-messages',
   /** SessionService：删除指定会话并按需清理关联 Git Worktree 与后台任务。 */
@@ -218,6 +222,12 @@ export const IPC_INVOKE = {
   browserAckTabMaterialized: 'verdor:browser:ack-tab-materialized',
   /** BrowserUse：向主进程上报当前活跃会话标识。 */
   browserReportActiveSession: 'verdor:browser:report-active-session',
+  /** BrowserSurfaceManager：同步主窗口当前活跃会话 ID（允许 `null` 表示欢迎页）。 */
+  browserSetActiveSession: 'verdor:browser:set-active-session',
+  /** BrowserSurfaceManager：切离会话时批量隐藏该会话全部原生浏览器视图并撤除景深覆层（绝不销毁）。 */
+  browserSuspendSessionSurfaces: 'verdor:browser:suspend-session-surfaces',
+  /** BrowserSurfaceManager：删除/归档会话时批量销毁该会话全部原生浏览器视图与受控租约。 */
+  browserDisposeSessionSurfaces: 'verdor:browser:dispose-session-surfaces',
 
   /** ConfigService：读取脱敏后的全局配置摘要（不含任何明文凭证）。 */
   configGetSummary: 'verdor:config:get-summary',
@@ -405,6 +415,27 @@ export const IPC_INVOKE = {
   usageRefreshQuota: 'verdor:usage:refresh-quota',
   /** UsageService：获取指定助手的完整配额窗口、模型消耗分布与高消耗会话明细。 */
   usageGetProviderDetail: 'verdor:usage:get-provider-detail',
+
+  /** ComputerService：读取当前桌面端本地电脑控制能力、开启状态与活跃租约状态。 */
+  computerGetStatus: 'verdor:computer:get-status',
+  /** ComputerService：列举当前可在本轮授权读取/操作的本机应用窗口列表。 */
+  computerListWindows: 'verdor:computer:list-windows',
+  /** ComputerService：在当前会话中为下一轮预先指定并校验目标应用窗口。 */
+  computerArmWindow: 'verdor:computer:arm-window',
+  /** ComputerService：取消当前会话的窗口授权预选。 */
+  computerClearArmedWindow: 'verdor:computer:clear-armed-window',
+  /** ComputerService：携带已授权窗口绑定与 `clientCmdId` 发起受控执行轮次。 */
+  computerStartTurn: 'verdor:computer:start-turn',
+  /** ComputerService：人工接管后确认交还控制权并触发重新读取窗口画面。 */
+  computerConfirmHandback: 'verdor:computer:confirm-handback',
+  /** ComputerService：结束当前交还提醒或放弃继续由智能体接续操作。 */
+  computerDismissHandback: 'verdor:computer:dismiss-handback',
+  /** ComputerService：人工立即暂停电脑控制并夺回焦点操作权。 */
+  computerTakeover: 'verdor:computer:takeover',
+  /** ComputerService：立即终止当前电脑控制租约与覆盖层。 */
+  computerStop: 'verdor:computer:stop',
+  /** ComputerService：打开系统权限设置页引导授予辅助功能或录屏权限。 */
+  computerOpenPermissions: 'verdor:computer:open-permissions',
 } as const;
 
 // ==============================
@@ -459,4 +490,28 @@ export const IPC_EVENTS = {
   deepLinkReceived: 'verdor:event:deep-link',
   /** 主窗口可靠可见性生命周期变更事件（仅响应最小化/隐藏/恢复/展示，绝不将失焦视作不可见，BUG 0087）。 */
   windowVisibility: 'verdor:event:window-visibility',
+  /** 本机电脑控制租约状态与能力变更推送事件。 */
+  computerStateChanged: 'verdor:event:computer-state',
+  /** 本机电脑控制人工接管与 120 秒交还提醒横幅状态推送事件。 */
+  computerHandbackHintChanged: 'verdor:event:computer-handback-hint',
+} as const;
+
+// ==============================
+// 独立非激活控制浮窗专用微通道（与主渲染窗口隔离）
+// ==============================
+
+/**
+ * 独立电脑控制浮窗（`computer-control`）专用受限 IPC 通道映射表。
+ *
+ * @remarks
+ * 仅供 `src/preload/computer-control.ts` 与 `src/main/computer/control-window.ts` 之间通信使用，
+ * 绝不挂入主窗口 `window.verdor` 命名空间。
+ */
+export const IPC_COMPUTER_CONTROL = {
+  /** 主进程向控制浮窗单向推送状态与待确认动作快照。 */
+  state: 'verdor:computer-control:state',
+  /** 控制浮窗向主进程发送用户控制意图（暂停接管 / 交还并重读 / 停止）。 */
+  intent: 'verdor:computer-control:intent',
+  /** 控制浮窗向主进程回传本地显式动作确认结果（仅本次允许 / 拒绝）。 */
+  confirmDecision: 'verdor:computer-control:confirm-decision',
 } as const;

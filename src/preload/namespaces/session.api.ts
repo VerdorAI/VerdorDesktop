@@ -34,6 +34,7 @@ import type {
   SessionServerFrame__Output,
   SessionSnapshotRefreshEvent,
   UpdateSessionMetadataInput,
+  UpsertSessionRightSideStateInput,
   UpsertTagDefinitionInput,
 } from '../../shared/types';
 import { subscribeIpcEvent } from './connection.api';
@@ -61,6 +62,9 @@ export type SessionPreloadApi = Pick<
   | 'getComposerDraft'
   | 'upsertComposerDraft'
   | 'deleteComposerDraft'
+  | 'getSessionRightSideState'
+  | 'upsertSessionRightSideState'
+  | 'deleteSessionRightSideState'
   | 'listSessionMessages'
   | 'deleteSession'
   | 'watchSession'
@@ -127,6 +131,12 @@ export const sessionApi: SessionPreloadApi = {
     ipcRenderer.invoke(IPC_INVOKE.sessionUpsertComposerDraft, draft),
   deleteComposerDraft: (draftKey: string) =>
     ipcRenderer.invoke(IPC_INVOKE.sessionDeleteComposerDraft, draftKey),
+  getSessionRightSideState: (sessionId: string) =>
+    ipcRenderer.invoke(IPC_INVOKE.sessionGetRightSideState, sessionId),
+  upsertSessionRightSideState: (input: UpsertSessionRightSideStateInput) =>
+    ipcRenderer.invoke(IPC_INVOKE.sessionUpsertRightSideState, input),
+  deleteSessionRightSideState: (sessionId: string) =>
+    ipcRenderer.invoke(IPC_INVOKE.sessionDeleteRightSideState, sessionId),
   deleteSession: (req) => ipcRenderer.invoke(IPC_INVOKE.sessionDelete, req),
   watchSession: (sessionId: string, afterSeq?: string | number) =>
     ipcRenderer.invoke(IPC_INVOKE.sessionWatch, sessionId, afterSeq),

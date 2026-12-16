@@ -52,7 +52,16 @@ import {
 } from './app';
 import { ConnectionManager } from './connection-manager';
 import { resolveVerdorPaths } from './daemon/paths';
-import { BrowserAutomationController, BrowserSurfaceManager } from './browser';
+import {
+  BrowserAutomationController,
+  BrowserSurfaceManager,
+  ExternalWindowDofOverlayManager,
+} from './browser';
+import {
+  ComputerControlWindowManager,
+  ComputerController,
+  ComputerHelperClient,
+} from './computer';
 import { broadcastToWindows, registerVerdorIpc } from './ipc';
 import { IPC_EVENTS } from '../shared/contracts/channels';
 import {
@@ -197,6 +206,10 @@ if (hasSingleInstanceLock) {
     );
     const browserAutomation = new BrowserAutomationController({
       surfaces: browserSurfaces,
+      isMainWindowVisible: () => {
+        const win = windowManager?.getMainWindow();
+        return Boolean(win && !win.isDestroyed() && win.isVisible() && !win.isMinimized());
+      },
       onControlStateChanged: (event) => {
         connectionManager.publishBrowserTabState(event);
         broadcastToWindows(IPC_EVENTS.browserControlStateChanged, event);
@@ -209,6 +222,37 @@ if (hasSingleInstanceLock) {
       },
     });
     connectionManager.attachBrowserAutomation(browserAutomation);
+
+    let trayManager: TrayManager | null = null;
+    const computerOverlay = new ExternalWindowDofOverlayManager();
+    let computerController: ComputerController;
+    const computerControlWindow = new ComputerControlWindowManager({
+      onIntent: (intent) => {
+        computerController?.handleControlWindowIntent(intent);
+      },
+      onConfirmDecision: (confirmId, decision) => {
+        computerController?.handleControlWindowConfirmDecision(confirmId, decision);
+      },
+    });
+    const computerHelperClient = new ComputerHelperClient();
+    computerController = new ComputerController({
+      overlayManager: computerOverlay,
+      controlWindow: computerControlWindow,
+      helperClient: computerHelperClient,
+      bridge: connectionManager.getBridge().computerBridgeService,
+      desktopVersion: app.getVersion(),
+      onStateChanged: (snapshot) => {
+        broadcastToWindows(IPC_EVENTS.computerStateChanged, snapshot);
+      },
+      onHandbackHintChanged: (hint) => {
+        broadcastToWindows(IPC_EVENTS.computerHandbackHintChanged, hint);
+      },
+      onTrayStatusChanged: (trayStatus) => {
+        trayManager?.setComputerUseStatus(trayStatus);
+      },
+    });
+    connectionManager.attachComputerController(computerController);
+
     windowManager = new WindowManager({
       store: connectionManager.getStore(),
       browserSurfaces,
@@ -247,10 +291,11 @@ if (hasSingleInstanceLock) {
       updaterService,
       deepLinkController,
       browserAutomation,
+      computerController,
     );
     const unregisterPluginProtocol = registerPluginProtocolHandler(connectionManager);
 
-    const trayManager = new TrayManager({
+    trayManager = new TrayManager({
       environmentLabel:
         runtimeCtx.profile === 'isolated'
           ? runtimeCtx.scope === 'project'
@@ -259,6 +304,12 @@ if (hasSingleInstanceLock) {
           : undefined,
       onActivateMainWindow: () => windowManager?.focusOrCreateMainWindow(),
       onQuitRequested: () => app.quit(),
+      onComputerTakeover: () => {
+        void computerController.takeover();
+      },
+      onComputerStop: () => {
+        void computerController.stop();
+      },
     });
     trayManager.init();
     connectionManager.on('stateChanged', (state) => {
@@ -288,6 +339,7 @@ if (hasSingleInstanceLock) {
       connectionManager,
       windowManager,
       trayManager,
+      disposeComputerUse: () => computerController.dispose('app_shutdown'),
       unregisterIpc: () => {
         browserAutomation.revokeAll('app_shutdown');
         deepLinkController.dispose();

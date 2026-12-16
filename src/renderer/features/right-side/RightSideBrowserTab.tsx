@@ -30,6 +30,7 @@ import { cn } from '@/lib/utils';
 import {
   BROWSER_LOCAL_URL_PRESETS,
   formatBrowserIssuesForQuote,
+  parseBrowserSurfaceKey,
   useBrowserStore,
   type BrowserTabRecord,
 } from '@/stores/browser.store';
@@ -108,29 +109,24 @@ export const RightSideBrowserTab: React.FC<{
   const isAnnotatingCurrent = annotatingSurfaceKey === activeSurfaceKey;
   const depthMode = resolveBrowserDepthMode(activeTab?.controlState, isAnnotatingCurrent);
   const activePendingAnnotation =
-    pendingAnnotation && pendingAnnotation.surfaceKey.startsWith(`${paneKey}::`)
+    pendingAnnotation && parseBrowserSurfaceKey(pendingAnnotation.surfaceKey).paneKey === paneKey
       ? pendingAnnotation
       : null;
 
-  const controlledTabs = React.useMemo(
+  const sessionScopedTabs = React.useMemo(
     () =>
       paneRecord.tabs.filter(
-        (t) =>
-          t.controlState &&
-          t.controlState !== 'idle' &&
-          (!activeSessionId || t.ownerSessionId === activeSessionId),
+        (t) => !activeSessionId || !t.ownerSessionId || t.ownerSessionId === activeSessionId,
       ),
     [paneRecord.tabs, activeSessionId],
   );
+  const controlledTabs = React.useMemo(
+    () => sessionScopedTabs.filter((t) => Boolean(t.controlState && t.controlState !== 'idle')),
+    [sessionScopedTabs],
+  );
   const manualTabs = React.useMemo(
-    () =>
-      paneRecord.tabs.filter(
-        (t) =>
-          !t.controlState ||
-          t.controlState === 'idle' ||
-          (Boolean(activeSessionId) && t.ownerSessionId !== activeSessionId),
-      ),
-    [paneRecord.tabs, activeSessionId],
+    () => sessionScopedTabs.filter((t) => !t.controlState || t.controlState === 'idle'),
+    [sessionScopedTabs],
   );
 
   const bridge = getNativeBrowserBridge();
@@ -142,15 +138,17 @@ export const RightSideBrowserTab: React.FC<{
 
   // 记录已加载完成的 Web iframe 键（仅用于加载态微标，绝不作为卸载或重置依据）。
   const [loadedFrames, setLoadedFrames] = React.useState<Record<string, boolean>>({});
-  // 记录已创建并保活的 Web iframe 键：展开动画期间推迟新 iframe 首次挂载，但已存在的 iframe 仅切 hidden 绝不卸载刷新。
+  // 记录已创建并保活的 Web iframe 键：展开动画期间与懒加载未激活标签推迟首次挂载，已存在的 iframe 仅切 hidden 绝不卸载刷新。
   const mountedFramesRef = React.useRef<Set<string>>(new Set());
   if (!bridge) {
     const liveKeys = new Set<string>();
-    for (const tab of paneRecord.tabs) {
+    for (const tab of sessionScopedTabs) {
       if (!tab.url) continue;
-      const key = `${tab.id}::${tab.reloadToken}`;
+      const key = `${tab.surfaceKey}::${tab.reloadToken}`;
       liveKeys.add(key);
-      if (contentReady) {
+      const isActiveTab = tab.id === activeTab?.id;
+      const canMountLazy = !tab.hydratedLazy || (showBrowserView && isActiveTab);
+      if (contentReady && canMountLazy) {
         mountedFramesRef.current.add(key);
       }
     }
@@ -160,7 +158,12 @@ export const RightSideBrowserTab: React.FC<{
       }
     }
   }
-  const activeFrameKey = activeTab ? `${activeTab.id}::${activeTab.reloadToken}` : '';
+  React.useEffect(() => {
+    if (!bridge && showBrowserView && contentReady && activeTab?.hydratedLazy) {
+      useBrowserStore.getState().markTabActivated(paneKey, activeTab.id);
+    }
+  }, [bridge, showBrowserView, contentReady, activeTab?.id, activeTab?.hydratedLazy, paneKey]);
+  const activeFrameKey = activeTab ? `${activeTab.surfaceKey}::${activeTab.reloadToken}` : '';
   const showExpandingLoading =
     isOverlaySheet &&
     isExpanding &&
@@ -652,12 +655,15 @@ export const RightSideBrowserTab: React.FC<{
               />
             ) : null}
 
-            {/* 纯 Web 运行时多标签保活 iframe 池 */}
+            {/* 纯 Web 运行时多标签保活 iframe 池（按会话隔离且遵守 hydratedLazy 懒加载边界） */}
             {!bridge
-              ? paneRecord.tabs.map((tab) => {
+              ? sessionScopedTabs.map((tab) => {
                   if (!tab.url) return null;
                   const isActiveTab = tab.id === activeTab?.id;
-                  const frameKey = `${tab.id}::${tab.reloadToken}`;
+                  const frameKey = `${tab.surfaceKey}::${tab.reloadToken}`;
+                  if (tab.hydratedLazy && (!showBrowserView || !isActiveTab) && !mountedFramesRef.current.has(frameKey)) {
+                    return null;
+                  }
                   if (!contentReady && !mountedFramesRef.current.has(frameKey)) {
                     return null;
                   }
@@ -809,9 +815,9 @@ export const RightSideBrowserTab: React.FC<{
           <div className="flex min-w-0 items-center gap-1.5">
             <Globe className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
             <span className="truncate text-[12px] font-medium text-foreground">已打开网页</span>
-            {paneRecord.tabs.length > 0 ? (
+            {sessionScopedTabs.length > 0 ? (
               <span className="rounded-full bg-muted px-1.5 py-0.2 text-[10px] font-medium text-muted-foreground">
-                {paneRecord.tabs.length}
+                {sessionScopedTabs.length}
               </span>
             ) : null}
           </div>
@@ -829,7 +835,7 @@ export const RightSideBrowserTab: React.FC<{
         </div>
 
         <div className="min-h-0 flex-1 overflow-y-auto p-2">
-          {paneRecord.tabs.length === 0 ? (
+          {sessionScopedTabs.length === 0 ? (
             <div
               data-slot="right-browser-list-empty"
               className="flex flex-col items-center gap-3 rounded-lg border border-dashed border-border/80 bg-background/40 px-4 py-6 text-center"

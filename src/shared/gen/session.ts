@@ -79,6 +79,8 @@ export interface ProtoGrpcType {
         DeleteProjectResponse: MessageTypeDefinition
         DeleteSessionRequest: MessageTypeDefinition
         DeleteSessionResponse: MessageTypeDefinition
+        DeleteSessionRightSideStateRequest: MessageTypeDefinition
+        DeleteSessionRightSideStateResponse: MessageTypeDefinition
         DeleteTagDefinitionRequest: MessageTypeDefinition
         DeleteTagDefinitionResponse: MessageTypeDefinition
         DeleteWorkspacePresetRequest: MessageTypeDefinition
@@ -106,6 +108,8 @@ export interface ProtoGrpcType {
         GetSessionArchiveSnapshotResponse: MessageTypeDefinition
         GetSessionCommandResultRequest: MessageTypeDefinition
         GetSessionCommandResultResponse: MessageTypeDefinition
+        GetSessionRightSideStateRequest: MessageTypeDefinition
+        GetSessionRightSideStateResponse: MessageTypeDefinition
         GetSessionSnapshotRequest: MessageTypeDefinition
         GetSessionSnapshotResponse: MessageTypeDefinition
         GetTurnCheckpointDiffRequest: MessageTypeDefinition
@@ -181,6 +185,7 @@ export interface ProtoGrpcType {
         SessionHeartbeatEvent: MessageTypeDefinition
         SessionRecap: MessageTypeDefinition
         SessionRedoneEvent: MessageTypeDefinition
+        SessionRightSideState: MessageTypeDefinition
         SessionRolledBackEvent: MessageTypeDefinition
         SessionRuntimeState: MessageTypeDefinition
         SessionServerFrame: MessageTypeDefinition
@@ -239,6 +244,8 @@ export interface ProtoGrpcType {
         UpdateSessionMetadataResponse: MessageTypeDefinition
         UpsertComposerDraftRequest: MessageTypeDefinition
         UpsertComposerDraftResponse: MessageTypeDefinition
+        UpsertSessionRightSideStateRequest: MessageTypeDefinition
+        UpsertSessionRightSideStateResponse: MessageTypeDefinition
         UpsertTagDefinitionRequest: MessageTypeDefinition
         UpsertTagDefinitionResponse: MessageTypeDefinition
         UsageMetrics: MessageTypeDefinition

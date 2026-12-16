@@ -2,9 +2,12 @@ import type * as grpc from '@grpc/grpc-js';
 import type { EnumTypeDefinition, MessageTypeDefinition } from '@grpc/proto-loader';
 
 import type { BrowserServiceClient as _verdor_core_v1_BrowserServiceClient, BrowserServiceDefinition as _verdor_core_v1_BrowserServiceDefinition } from './verdor/core/v1/BrowserService';
+import type { ComputerServiceClient as _verdor_core_v1_ComputerServiceClient, ComputerServiceDefinition as _verdor_core_v1_ComputerServiceDefinition } from './verdor/core/v1/ComputerService';
 import type { NodeServiceClient as _verdor_core_v1_NodeServiceClient, NodeServiceDefinition as _verdor_core_v1_NodeServiceDefinition } from './verdor/core/v1/NodeService';
 import type { NoticeServiceClient as _verdor_core_v1_NoticeServiceClient, NoticeServiceDefinition as _verdor_core_v1_NoticeServiceDefinition } from './verdor/core/v1/NoticeService';
 import type { PluginServiceClient as _verdor_core_v1_PluginServiceClient, PluginServiceDefinition as _verdor_core_v1_PluginServiceDefinition } from './verdor/core/v1/PluginService';
+import type { ProjectServiceClient as _verdor_core_v1_ProjectServiceClient, ProjectServiceDefinition as _verdor_core_v1_ProjectServiceDefinition } from './verdor/core/v1/ProjectService';
+import type { SessionServiceClient as _verdor_core_v1_SessionServiceClient, SessionServiceDefinition as _verdor_core_v1_SessionServiceDefinition } from './verdor/core/v1/SessionService';
 
 type SubtypeConstructor<Constructor extends new (...args: any) => any, Subtype> = {
   new(...args: ConstructorParameters<Constructor>): Subtype;
@@ -14,10 +17,34 @@ export interface ProtoGrpcType {
   verdor: {
     core: {
       v1: {
+        AddWorkspaceToSessionRequest: MessageTypeDefinition
+        AddWorkspaceToSessionResponse: MessageTypeDefinition
+        ApplyRepoNameRequest: MessageTypeDefinition
+        ApplyRepoNameResponse: MessageTypeDefinition
         ApprovalDecisionKind: EnumTypeDefinition
+        ApprovalExecution: MessageTypeDefinition
+        ApprovalExecutionChangedEvent: MessageTypeDefinition
+        ApprovalExecutionState: EnumTypeDefinition
         ApprovalPendingNotice: MessageTypeDefinition
+        ApprovalRequestedEvent: MessageTypeDefinition
+        ApprovalResolvedEvent: MessageTypeDefinition
         ApprovalResolvedNotice: MessageTypeDefinition
+        ArchiveGitFileStat: MessageTypeDefinition
+        ArchiveGitMountSnapshot: MessageTypeDefinition
+        ArchiveRecoveryMode: EnumTypeDefinition
+        ArchiveSessionRequest: MessageTypeDefinition
+        ArchiveSessionResponse: MessageTypeDefinition
+        ArchiveWorktreeState: EnumTypeDefinition
+        AttachProjectMountRequest: MessageTypeDefinition
+        AttachProjectMountResponse: MessageTypeDefinition
+        AttachmentContentBlock: MessageTypeDefinition
+        AttachmentKind: EnumTypeDefinition
+        AvailableCommandsUpdatedEvent: MessageTypeDefinition
         BackgroundTaskNotice: MessageTypeDefinition
+        BootstrapAuthRequiredEvent: MessageTypeDefinition
+        BootstrapReadyEvent: MessageTypeDefinition
+        BootstrapStepEvent: MessageTypeDefinition
+        BootstrapStepStatus: EnumTypeDefinition
         BrowserClientFrame: MessageTypeDefinition
         BrowserClientHeartbeat: MessageTypeDefinition
         BrowserClientHello: MessageTypeDefinition
@@ -32,31 +59,128 @@ export interface ProtoGrpcType {
         BrowserService: SubtypeConstructor<typeof grpc.Client, _verdor_core_v1_BrowserServiceClient> & { service: _verdor_core_v1_BrowserServiceDefinition }
         BrowserTabBinding: MessageTypeDefinition
         CancelBrowserCommand: MessageTypeDefinition
+        CancelContinuationRequest: MessageTypeDefinition
+        CancelContinuationResponse: MessageTypeDefinition
+        CancelSubagentCommand: MessageTypeDefinition
         CheckDaemonUpdateRequest: MessageTypeDefinition
         CheckDaemonUpdateResponse: MessageTypeDefinition
         CheckHarnessCatalogUpdatesRequest: MessageTypeDefinition
         CheckHarnessCatalogUpdatesResponse: MessageTypeDefinition
         CheckMarketUpdatesRequest: MessageTypeDefinition
         CheckMarketUpdatesResponse: MessageTypeDefinition
+        CheckpointFileChange: MessageTypeDefinition
+        ClearQueueCommand: MessageTypeDefinition
+        ClearSessionRecapRequest: MessageTypeDefinition
+        ClearSessionRecapResponse: MessageTypeDefinition
         CommandAckStatus: EnumTypeDefinition
+        CommandOperationState: EnumTypeDefinition
+        CommitContinuationRequest: MessageTypeDefinition
+        CommitContinuationResponse: MessageTypeDefinition
+        CompactionUpdatedEvent: MessageTypeDefinition
         CompletePluginMentionRequest: MessageTypeDefinition
         CompletePluginMentionResponse: MessageTypeDefinition
+        ComposerDraft: MessageTypeDefinition
+        ComputerActionKind: EnumTypeDefinition
+        ComputerCancelCommand: MessageTypeDefinition
+        ComputerCapabilities: MessageTypeDefinition
+        ComputerClientFrame: MessageTypeDefinition
+        ComputerClientHeartbeat: MessageTypeDefinition
+        ComputerClientHello: MessageTypeDefinition
+        ComputerCommandRequest: MessageTypeDefinition
+        ComputerCommandResponse: MessageTypeDefinition
+        ComputerControlState: EnumTypeDefinition
+        ComputerControlStateNotice: MessageTypeDefinition
+        ComputerDaemonFrame: MessageTypeDefinition
+        ComputerDeliveryOutcome: EnumTypeDefinition
+        ComputerLeaseStateUpdate: MessageTypeDefinition
+        ComputerPrepareTurnRequest: MessageTypeDefinition
+        ComputerPrepareTurnResponse: MessageTypeDefinition
+        ComputerRevokeLease: MessageTypeDefinition
+        ComputerService: SubtypeConstructor<typeof grpc.Client, _verdor_core_v1_ComputerServiceClient> & { service: _verdor_core_v1_ComputerServiceDefinition }
+        ComputerStartTurnRequest: MessageTypeDefinition
+        ComputerStartTurnResponse: MessageTypeDefinition
         ConfigChangedNotice: MessageTypeDefinition
+        ConfigOptionsUpdatedEvent: MessageTypeDefinition
+        ContentBlock: MessageTypeDefinition
+        ContextWindowMetrics: MessageTypeDefinition
+        ContinuationAttachmentCandidate: MessageTypeDefinition
+        ContinuationBudget: MessageTypeDefinition
+        ContinuationCommittedEvent: MessageTypeDefinition
+        ContinuationErrorCode: EnumTypeDefinition
+        ContinuationExclusionSummary: MessageTypeDefinition
+        ContinuationMarker: MessageTypeDefinition
+        ContinuationMode: EnumTypeDefinition
+        ContinuationOperation: MessageTypeDefinition
+        ContinuationPhase: EnumTypeDefinition
+        ContinuationPreviewRecord: MessageTypeDefinition
+        ContinuationReason: EnumTypeDefinition
+        ContinuationRecipient: MessageTypeDefinition
+        ContinuationSummaryFrame: MessageTypeDefinition
+        ContinuationTargetRef: MessageTypeDefinition
+        ContinuationUpdatedEvent: MessageTypeDefinition
+        CreateProjectRequest: MessageTypeDefinition
+        CreateProjectResponse: MessageTypeDefinition
+        CreateSessionRequest: MessageTypeDefinition
+        CreateSessionResponse: MessageTypeDefinition
+        CreateSessionStreamFrame: MessageTypeDefinition
         DaemonInstallKind: EnumTypeDefinition
         DaemonStatusNotice: MessageTypeDefinition
         DaemonUpdateNotice: MessageTypeDefinition
         DaemonUpdateStage: EnumTypeDefinition
+        DeleteComposerDraftRequest: MessageTypeDefinition
+        DeleteComposerDraftResponse: MessageTypeDefinition
+        DeleteProjectRequest: MessageTypeDefinition
+        DeleteProjectResponse: MessageTypeDefinition
+        DeleteSessionRequest: MessageTypeDefinition
+        DeleteSessionResponse: MessageTypeDefinition
+        DeleteSessionRightSideStateRequest: MessageTypeDefinition
+        DeleteSessionRightSideStateResponse: MessageTypeDefinition
+        DeleteTagDefinitionRequest: MessageTypeDefinition
+        DeleteTagDefinitionResponse: MessageTypeDefinition
+        DeleteWorkspacePresetRequest: MessageTypeDefinition
+        DeleteWorkspacePresetResponse: MessageTypeDefinition
+        DeliverTurnCommand: MessageTypeDefinition
+        DeliveryDisposition: EnumTypeDefinition
+        DeliveryIntent: EnumTypeDefinition
+        DeliveryIssue: MessageTypeDefinition
+        DetachProjectMountRequest: MessageTypeDefinition
+        DetachProjectMountResponse: MessageTypeDefinition
         ExternalMcpServerPreview: MessageTypeDefinition
         ExternalPluginCandidate: MessageTypeDefinition
         ExternalPluginEcosystem: EnumTypeDefinition
         ExternalPluginInspection: MessageTypeDefinition
         ExternalPluginSourceKind: EnumTypeDefinition
+        ExternalPurgeStatus: EnumTypeDefinition
+        ExternalSubagentSnapshot: MessageTypeDefinition
+        FollowUpCommand: MessageTypeDefinition
+        FollowUpCommittedEvent: MessageTypeDefinition
+        ForkSessionRequest: MessageTypeDefinition
+        ForkSessionResponse: MessageTypeDefinition
+        GenerateContinuationSummaryRequest: MessageTypeDefinition
         GetBrowserControlStatusRequest: MessageTypeDefinition
         GetBrowserControlStatusResponse: MessageTypeDefinition
+        GetComposerDraftRequest: MessageTypeDefinition
+        GetComposerDraftResponse: MessageTypeDefinition
+        GetComputerControlStatusRequest: MessageTypeDefinition
+        GetComputerControlStatusResponse: MessageTypeDefinition
+        GetContinuationRequest: MessageTypeDefinition
+        GetContinuationResponse: MessageTypeDefinition
         GetMarketItemRequest: MessageTypeDefinition
         GetMarketItemResponse: MessageTypeDefinition
         GetPluginViewRequest: MessageTypeDefinition
         GetPluginViewResponse: MessageTypeDefinition
+        GetProjectRequest: MessageTypeDefinition
+        GetProjectResponse: MessageTypeDefinition
+        GetSessionArchiveSnapshotRequest: MessageTypeDefinition
+        GetSessionArchiveSnapshotResponse: MessageTypeDefinition
+        GetSessionCommandResultRequest: MessageTypeDefinition
+        GetSessionCommandResultResponse: MessageTypeDefinition
+        GetSessionRightSideStateRequest: MessageTypeDefinition
+        GetSessionRightSideStateResponse: MessageTypeDefinition
+        GetSessionSnapshotRequest: MessageTypeDefinition
+        GetSessionSnapshotResponse: MessageTypeDefinition
+        GetTurnCheckpointDiffRequest: MessageTypeDefinition
+        GetTurnCheckpointDiffResponse: MessageTypeDefinition
         HandshakeRequest: MessageTypeDefinition
         HandshakeResponse: MessageTypeDefinition
         HarnessAuthMethod: MessageTypeDefinition
@@ -72,6 +196,7 @@ export interface ProtoGrpcType {
         HarnessInstallState: EnumTypeDefinition
         HarnessIsolationMode: EnumTypeDefinition
         HarnessKind: EnumTypeDefinition
+        HarnessRuntimeState: EnumTypeDefinition
         ImportCompatibilityItem: MessageTypeDefinition
         ImportCompatibilityStatus: EnumTypeDefinition
         ImportEnvRequirement: MessageTypeDefinition
@@ -88,6 +213,7 @@ export interface ProtoGrpcType {
         InstallMarketItemResponse: MessageTypeDefinition
         InstructionSnapshotMeta: MessageTypeDefinition
         InstructionSource: EnumTypeDefinition
+        InterruptCommand: MessageTypeDefinition
         InvokePluginActionRequest: MessageTypeDefinition
         InvokePluginActionResponse: MessageTypeDefinition
         InvokePluginSlashCommandRequest: MessageTypeDefinition
@@ -112,8 +238,25 @@ export interface ProtoGrpcType {
         ListPluginSlashCommandsResponse: MessageTypeDefinition
         ListPluginsRequest: MessageTypeDefinition
         ListPluginsResponse: MessageTypeDefinition
+        ListProjectsRequest: MessageTypeDefinition
+        ListProjectsResponse: MessageTypeDefinition
+        ListRegisteredReposRequest: MessageTypeDefinition
+        ListRegisteredReposResponse: MessageTypeDefinition
+        ListSessionForkPointsRequest: MessageTypeDefinition
+        ListSessionForkPointsResponse: MessageTypeDefinition
+        ListSessionMessagesRequest: MessageTypeDefinition
+        ListSessionMessagesResponse: MessageTypeDefinition
+        ListSessionsRequest: MessageTypeDefinition
+        ListSessionsResponse: MessageTypeDefinition
+        ListTagDefinitionsRequest: MessageTypeDefinition
+        ListTagDefinitionsResponse: MessageTypeDefinition
+        ListTurnCheckpointsRequest: MessageTypeDefinition
+        ListTurnCheckpointsResponse: MessageTypeDefinition
+        ListWorkspacePresetsRequest: MessageTypeDefinition
+        ListWorkspacePresetsResponse: MessageTypeDefinition
         LogoutHarnessRequest: MessageTypeDefinition
         LogoutHarnessResponse: MessageTypeDefinition
+        ManageDeliveryCommand: MessageTypeDefinition
         MarketArtifactSpec: MessageTypeDefinition
         MarketInspection: MessageTypeDefinition
         MarketListingDetail: MessageTypeDefinition
@@ -122,11 +265,14 @@ export interface ProtoGrpcType {
         MarketSourceInfo: MessageTypeDefinition
         MarketUpdateEntry: MessageTypeDefinition
         MarketVersionSpec: MessageTypeDefinition
+        MessageRole: EnumTypeDefinition
         NodeService: SubtypeConstructor<typeof grpc.Client, _verdor_core_v1_NodeServiceClient> & { service: _verdor_core_v1_NodeServiceDefinition }
         NoticeFrame: MessageTypeDefinition
         NoticeGapEvent: MessageTypeDefinition
         NoticeHeartbeat: MessageTypeDefinition
         NoticeService: SubtypeConstructor<typeof grpc.Client, _verdor_core_v1_NoticeServiceClient> & { service: _verdor_core_v1_NoticeServiceDefinition }
+        PathTranslateDirection: EnumTypeDefinition
+        PendingApproval: MessageTypeDefinition
         PluginActionApprovalInfo: MessageTypeDefinition
         PluginActionApprovalNotice: MessageTypeDefinition
         PluginActionApprovalState: EnumTypeDefinition
@@ -148,13 +294,29 @@ export interface ProtoGrpcType {
         PluginViewNode: MessageTypeDefinition
         PluginViewPatch: MessageTypeDefinition
         PluginViewPatchedNotice: MessageTypeDefinition
+        PrepareContinuationRequest: MessageTypeDefinition
+        PrepareContinuationResponse: MessageTypeDefinition
         PreviewLinkRequest: MessageTypeDefinition
         PreviewLinkResponse: MessageTypeDefinition
         PreviewLinkSource: EnumTypeDefinition
+        ProjectMount: MessageTypeDefinition
+        ProjectService: SubtypeConstructor<typeof grpc.Client, _verdor_core_v1_ProjectServiceClient> & { service: _verdor_core_v1_ProjectServiceDefinition }
+        ProjectSummary: MessageTypeDefinition
         ProjectTopologyChangedNotice: MessageTypeDefinition
+        QueueUpdatedEvent: MessageTypeDefinition
         QuotaThresholdNotice: MessageTypeDefinition
+        ReadContinuationPreviewRequest: MessageTypeDefinition
+        ReadContinuationPreviewResponse: MessageTypeDefinition
         ReadPluginAssetRequest: MessageTypeDefinition
         ReadPluginAssetResponse: MessageTypeDefinition
+        ReclaimArchivedWorktreeRequest: MessageTypeDefinition
+        ReclaimArchivedWorktreeResponse: MessageTypeDefinition
+        RedoSessionRequest: MessageTypeDefinition
+        RedoSessionResponse: MessageTypeDefinition
+        RegisterRepoRequest: MessageTypeDefinition
+        RegisterRepoResponse: MessageTypeDefinition
+        RegisteredRepo: MessageTypeDefinition
+        ReleaseSessionControlCommand: MessageTypeDefinition
         RemoveMarketSourceRequest: MessageTypeDefinition
         RemoveMarketSourceResponse: MessageTypeDefinition
         RenderPluginTuiRequest: MessageTypeDefinition
@@ -162,48 +324,128 @@ export interface ProtoGrpcType {
         RepoDescriptionNotice: MessageTypeDefinition
         RepoLibraryChangedNotice: MessageTypeDefinition
         RepoRenameProposalNotice: MessageTypeDefinition
+        RequestedModel: MessageTypeDefinition
+        ResolveApprovalCommand: MessageTypeDefinition
         ResolvePluginApprovalRequest: MessageTypeDefinition
         ResolvePluginApprovalResponse: MessageTypeDefinition
         ResolvePluginMentionRequest: MessageTypeDefinition
         ResolvePluginMentionResponse: MessageTypeDefinition
+        RollbackMode: EnumTypeDefinition
+        RollbackSessionRequest: MessageTypeDefinition
+        RollbackSessionResponse: MessageTypeDefinition
+        RuntimeStateChangedEvent: MessageTypeDefinition
+        SaveWorkspacePresetRequest: MessageTypeDefinition
+        SaveWorkspacePresetResponse: MessageTypeDefinition
         ScanLocalExternalPluginsRequest: MessageTypeDefinition
         ScanLocalExternalPluginsResponse: MessageTypeDefinition
         SearchMarketRequest: MessageTypeDefinition
         SearchMarketResponse: MessageTypeDefinition
+        SendSessionCommandRequest: MessageTypeDefinition
+        SendSessionCommandResponse: MessageTypeDefinition
+        SessionArchiveFilter: EnumTypeDefinition
+        SessionArchiveSnapshot: MessageTypeDefinition
         SessionChangedNotice: MessageTypeDefinition
         SessionConfigChoice: MessageTypeDefinition
         SessionConfigOption: MessageTypeDefinition
+        SessionControlChangedEvent: MessageTypeDefinition
         SessionControlMode: EnumTypeDefinition
+        SessionForkPoint: MessageTypeDefinition
+        SessionHeartbeatEvent: MessageTypeDefinition
+        SessionRecap: MessageTypeDefinition
+        SessionRedoneEvent: MessageTypeDefinition
+        SessionRightSideChangedNotice: MessageTypeDefinition
+        SessionRightSideState: MessageTypeDefinition
+        SessionRolledBackEvent: MessageTypeDefinition
+        SessionRuntimeState: MessageTypeDefinition
+        SessionServerFrame: MessageTypeDefinition
+        SessionService: SubtypeConstructor<typeof grpc.Client, _verdor_core_v1_SessionServiceClient> & { service: _verdor_core_v1_SessionServiceDefinition }
+        SessionSummary: MessageTypeDefinition
+        SessionTagBinding: MessageTypeDefinition
+        SessionTagDefinition: MessageTypeDefinition
         SetPluginTrustRequest: MessageTypeDefinition
         SetPluginTrustResponse: MessageTypeDefinition
+        SetSessionConfigOptionCommand: MessageTypeDefinition
+        SlashCommand: MessageTypeDefinition
         SlashCommandInfo: MessageTypeDefinition
+        SlashCommandOutputEvent: MessageTypeDefinition
         StartHarnessAuthRequest: MessageTypeDefinition
         StartHarnessAuthResponse: MessageTypeDefinition
         SteerCapability: EnumTypeDefinition
+        SteerCommand: MessageTypeDefinition
+        SteerCommittedEvent: MessageTypeDefinition
+        StoredMessage: MessageTypeDefinition
+        StreamGapEvent: MessageTypeDefinition
         StreamRecoveryInfo: MessageTypeDefinition
         SubSessionChangedNotice: MessageTypeDefinition
+        SubagentMessageEvent: MessageTypeDefinition
+        SubagentUpdatedEvent: MessageTypeDefinition
+        SubmitTurnCommand: MessageTypeDefinition
         SuggestPluginCommitMessageRequest: MessageTypeDefinition
         SuggestPluginCommitMessageResponse: MessageTypeDefinition
+        SuggestRepoNameRequest: MessageTypeDefinition
+        SuggestRepoNameResponse: MessageTypeDefinition
+        SwitchMountWorktreeRequest: MessageTypeDefinition
+        SwitchMountWorktreeResponse: MessageTypeDefinition
+        SystemNoticeEvent: MessageTypeDefinition
+        TagOrigin: EnumTypeDefinition
+        TakeoverSessionCommand: MessageTypeDefinition
         TaskScope: EnumTypeDefinition
         TaskStatus: EnumTypeDefinition
+        TextContentBlock: MessageTypeDefinition
+        TextDeltaEvent: MessageTypeDefinition
+        ThinkingContentBlock: MessageTypeDefinition
+        ThinkingDeltaEvent: MessageTypeDefinition
+        ToolCallCompletedEvent: MessageTypeDefinition
+        ToolCallDeltaEvent: MessageTypeDefinition
+        ToolCallStartedEvent: MessageTypeDefinition
+        ToolResultContentBlock: MessageTypeDefinition
+        ToolUseContentBlock: MessageTypeDefinition
+        TranslateProjectPathsRequest: MessageTypeDefinition
+        TranslateProjectPathsResponse: MessageTypeDefinition
+        TranslatedPathEntry: MessageTypeDefinition
+        TurnAbortedEvent: MessageTypeDefinition
+        TurnAttachment: MessageTypeDefinition
+        TurnCheckpointSummary: MessageTypeDefinition
+        TurnSettledEvent: MessageTypeDefinition
         TurnStatus: EnumTypeDefinition
+        UnarchiveProjectRequest: MessageTypeDefinition
+        UnarchiveProjectResponse: MessageTypeDefinition
+        UnarchiveSessionRequest: MessageTypeDefinition
+        UnarchiveSessionResponse: MessageTypeDefinition
         UninstallHarnessRequest: MessageTypeDefinition
         UninstallHarnessResponse: MessageTypeDefinition
         UninstallPluginRequest: MessageTypeDefinition
         UninstallPluginResponse: MessageTypeDefinition
+        UnregisterRepoRequest: MessageTypeDefinition
+        UnregisterRepoResponse: MessageTypeDefinition
         UpdateBrowserTabControlRequest: MessageTypeDefinition
         UpdateBrowserTabControlResponse: MessageTypeDefinition
         UpdateDaemonRequest: MessageTypeDefinition
         UpdateDaemonResponse: MessageTypeDefinition
         UpdateImportedPluginRequest: MessageTypeDefinition
         UpdateImportedPluginResponse: MessageTypeDefinition
+        UpdateRegisteredRepoRequest: MessageTypeDefinition
+        UpdateRegisteredRepoResponse: MessageTypeDefinition
+        UpdateSessionMetadataRequest: MessageTypeDefinition
+        UpdateSessionMetadataResponse: MessageTypeDefinition
+        UpsertComposerDraftRequest: MessageTypeDefinition
+        UpsertComposerDraftResponse: MessageTypeDefinition
         UpsertMarketSourceRequest: MessageTypeDefinition
         UpsertMarketSourceResponse: MessageTypeDefinition
+        UpsertSessionRightSideStateRequest: MessageTypeDefinition
+        UpsertSessionRightSideStateResponse: MessageTypeDefinition
+        UpsertTagDefinitionRequest: MessageTypeDefinition
+        UpsertTagDefinitionResponse: MessageTypeDefinition
         UsageMetrics: MessageTypeDefinition
+        UsageUpdatedEvent: MessageTypeDefinition
+        UserTurnCommittedEvent: MessageTypeDefinition
         WarmupHarnessRequest: MessageTypeDefinition
         WarmupHarnessResponse: MessageTypeDefinition
+        WatchAttachedEvent: MessageTypeDefinition
         WatchNoticesRequest: MessageTypeDefinition
+        WatchSessionRequest: MessageTypeDefinition
         WorkspaceFsChangedNotice: MessageTypeDefinition
+        WorkspacePreset: MessageTypeDefinition
         WorktreeMode: EnumTypeDefinition
       }
     }

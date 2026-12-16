@@ -1,0 +1,1263 @@
+/**
+ * `[Renderer]` 会话级 Right Side 协作状态协调器（`design/0063`）。
+ *
+ * @remarks
+ * 本模块是跨会话 `Right Side` 持久化、热缓存瞬切、跨分辨率无损宽度投影、400ms 防抖落盘、
+ * 多端变更通知回声过滤以及多会话浏览器视图挂起/回收的统一协调中枢：
+ * - 聚合读取/投影 `useUiStore`、`useWorkspaceStore`、`useTerminalStore`、`useProjectStore` 与 `useBrowserStore`；
+ * - 维护每个会话的 `storedRightBaseWidth` / `storedCustomSheetWidth` / `storedSplitRatio`，确保窗口临时缩小钳制绝不覆写大屏记忆值；
+ * - 旧版 Daemon 返回 `UNIMPLEMENTED` 时自动按节点标记降级，静默维持内存会话分桶而不抛错、不弹窗。
+ */
+
+import {
+  MAX_PERSISTED_FILE_TABS_PER_PANE,
+  MAX_PERSISTED_FS_FILTER_BYTES,
+  SESSION_RIGHT_SIDE_MAX_BYTES,
+  SESSION_RIGHT_SIDE_SCHEMA_VERSION,
+  parseSessionRightSideStatePayload,
+  type PersistedRightFileTabEntry,
+  type PersistedSessionRightPaneState,
+  type SessionRightSideRecordDto,
+  type SessionRightSideStatePayload,
+} from '@shared/types/right-side';
+import type {
+  SessionRightSideChangedNotice__Output,
+  SessionRightSideState__Output,
+  SessionSummary__Output,
+} from '@shared/types/session';
+import { getVerdorClient } from '@/platform/runtime';
+import {
+  isBrowserUiSyncSuppressed,
+  runWithBrowserUiSyncSuppressed,
+  useBrowserStore,
+} from './browser.store';
+import { deriveNodeIdFromConnection, useConnectionStore } from './connection.store';
+import { usePluginStore } from './plugin.store';
+import { resolveSessionMounts, useProjectStore } from './project.store';
+import {
+  createDefaultSessionRightSide,
+  sanitizeSessionRightSide,
+  type DefaultSessionRightSideContext,
+  type SanitizeSessionRightSideContext,
+  type SanitizedSessionRightSideResult,
+} from './right-side-sanitizer';
+import { useTerminalStore } from './terminal.store';
+import {
+  RIGHT_MIN_WIDTH,
+  SPLIT_RATIO_DEFAULT,
+  SPLIT_RATIO_MAX,
+  SPLIT_RATIO_MIN,
+} from './ui/constants';
+import {
+  computeSheetMaxWidth,
+  resolveEffectiveRightBaseWidth,
+} from './ui/geometry-helpers';
+import { setRightSideActiveSessionProbe, useUiStore } from './ui.store';
+import type { RightFileTabEntry, RightPaneState } from './ui/types';
+import { EXTERNAL_WORKSPACE_ROOT, isVirtualProjectProjectionRoot } from './workspace/helpers';
+import { useWorkspaceStore } from './workspace.store';
+
+// ==============================
+// 导出常量与协调器数据结构契约
+// ==============================
+
+/** 会话级 Right Side 状态写入防抖窗口（毫秒，`design/0063 §1.2`）。 */
+export const RIGHT_SIDE_PERSIST_DEBOUNCE_MS = 400;
+
+/** 单个会话在渲染层内存热缓存中的完整 Right Side 记录。 */
+export interface CachedSessionRightSide {
+  /** 会话 ID。 */
+  readonly sessionId: string;
+  /** 最近采集或水合净化后的规范持久化载荷。 */
+  readonly payload: SessionRightSideStatePayload;
+  /** 已知服务端权威修订号（未落盘新会话为 `0`）。 */
+  readonly revision: number;
+  /** 是否已完成至少一次服务端水合。 */
+  readonly hydratedFromServer: boolean;
+  /** 本地是否存在尚未冲刷落盘的脏修改。 */
+  readonly dirty: boolean;
+  /** 后台会话收到其他端变更通知后标记的过期提示（下次进入将等待服务端快照刷新）。 */
+  readonly stale: boolean;
+  /** 跨分辨率无损存储的期望右侧基础宽度（px，仅主动拖拽或服务端水合更新）。 */
+  readonly storedRightBaseWidth: number;
+  /** 跨分辨率无损存储的双分栏期望 Sheet 自定义宽度（px 或 `null`）。 */
+  readonly storedCustomSheetWidth: readonly [number | null, number | null];
+  /** 跨分辨率无损存储的期望上下分栏比例。 */
+  readonly storedSplitRatio: number;
+  /** 归档只读会话文件只读降级标记。 */
+  readonly readOnlyFiles: boolean;
+  /** 归档只读会话禁用 AI 浏览器自动化标记。 */
+  readonly browserAutomationDisabled: boolean;
+  /** 最近本地缓存更新时间戳（毫秒）。 */
+  readonly updatedUnixMs: number;
+}
+
+/** 用户主动完成边框拖拽后提交的新几何期望值补丁。 */
+export interface ActiveDragGeometryPatch {
+  /** 主动拖拽右侧基础边框后的新期望宽度（px）。 */
+  readonly rightBaseWidth?: number;
+  /** 主动拖拽指定分栏 Sheet 左缘后的新期望宽度（`null` 表示恢复自适应）。 */
+  readonly customSheetWidth?: {
+    readonly paneIdx: 0 | 1;
+    readonly width: number | null;
+  };
+  /** 主动拖拽上下分栏分隔条后的新期望比例（`[0.28, 0.72]`）。 */
+  readonly splitRatio?: number;
+  /** 是否立即调度防抖落盘（默认 `true`）。 */
+  readonly scheduleSave?: boolean;
+}
+
+/** 面向当前视口尺寸只读投影计算后的几何结果（绝不反向污染存储值）。 */
+export interface ProjectedRightSideGeometry {
+  /** 经当前视口与侧栏安全钳制后实际渲染使用的右侧基础宽度（px）。 */
+  readonly effectiveRightBaseWidth: number;
+  /** 经当前视口钳制后实际渲染使用的双分栏 Sheet 宽度（px 或 `null`）。 */
+  readonly effectiveCustomSheetWidth: readonly [number | null, number | null];
+  /** 持久化保留的原期望基础宽度（px）。 */
+  readonly storedRightBaseWidth: number;
+  /** 持久化保留的原期望双分栏 Sheet 宽度。 */
+  readonly storedCustomSheetWidth: readonly [number | null, number | null];
+  /** 持久化保留的原期望上下分栏比例。 */
+  readonly storedSplitRatio: number;
+}
+
+/** 服务端快照水合可选控制参数。 */
+export interface HydrateSessionRightSideOptions {
+  /** 双向代次守卫：为 `false` 时说明用户已切至其他会话，仅更新热缓存绝不污染前台 UI（默认 `true`）。 */
+  readonly isCurrentActive?: boolean;
+  /** 当服务端尚无记录时用于生成干净初始态的上下文覆盖。 */
+  readonly defaultCtx?: DefaultSessionRightSideContext;
+  /** 当服务端尚无记录且生成了默认模板时，是否立即调度首次落盘（默认 `false`）。 */
+  readonly persistIfDefaultCreated?: boolean;
+}
+
+/** `SessionRightSideChangedNotice` 的宽松入参形态（兼容 Proto 输出与纯数字字段）。 */
+export interface RightSideChangedNoticeLike {
+  readonly sessionId: string;
+  readonly revision: number | string;
+  readonly updatedByClientId: string;
+  readonly updatedUnixMs?: number | string;
+}
+
+// ==============================
+// 进程内协调器状态存储
+// ==============================
+
+const selfClientId = createStableClientId();
+const cacheBySession = new Map<string, CachedSessionRightSide>();
+const persistenceUnsupportedByNode = new Set<string>();
+const pendingTimers = new Map<string, ReturnType<typeof setTimeout>>();
+const pendingSnapshots = new Map<string, SessionRightSideStatePayload>();
+const inFlightFlushes = new Map<string, Promise<void>>();
+
+// ==============================
+// 导出协调器公共接口
+// ==============================
+
+/** 返回本渲染进程实例稳定的客户端标识（用于多端 `SessionRightSideChangedNotice` 回声过滤）。 */
+export function getRightSideSelfClientId(): string {
+  return selfClientId;
+}
+
+/** 判断指定（或当前活跃）节点是否已因旧版 Daemon `UNIMPLEMENTED` 进入自动降级态。 */
+export function isRightSidePersistenceUnsupported(nodeKey?: string): boolean {
+  const key = nodeKey?.trim() || resolveActiveNodeKey();
+  return persistenceUnsupportedByNode.has(key);
+}
+
+/** 判断异常是否为旧版 Daemon / Preload 尚未实现 Right Side 持久化 RPC 的 `UNIMPLEMENTED` 降级信号。 */
+export function isRightSideUnimplementedError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error ?? '');
+  return (
+    /UNIMPLEMENTED/i.test(message) ||
+    /\bHTTP\s+(404|501)\b/i.test(message) ||
+    /unknown method.*SessionRightSide/i.test(message) ||
+    /not implemented/i.test(message)
+  );
+}
+
+/** 读取指定会话的内存热缓存条目（只读快照）。 */
+export function getCachedSessionRightSide(sessionId: string): CachedSessionRightSide | undefined {
+  return cacheBySession.get(sessionId);
+}
+
+/**
+ * 将 `GetSessionSnapshotResponse.rightSideState`（Proto 输出）或 `SessionRightSideRecordDto`
+ * 统一归一化为 {@link SessionRightSideRecordDto}。
+ */
+export function normalizeServerRightSideRecord(
+  raw: SessionRightSideRecordDto | SessionRightSideState__Output | null | undefined,
+): SessionRightSideRecordDto | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const sessionId = String(raw.sessionId ?? '').trim();
+  const stateJson = String(raw.stateJson ?? '');
+  const revision = Number(raw.revision ?? 0);
+  if (!sessionId && !stateJson && (!Number.isFinite(revision) || revision <= 0)) {
+    return null;
+  }
+  const schemaVersion = Number(raw.schemaVersion ?? SESSION_RIGHT_SIDE_SCHEMA_VERSION);
+  const updatedUnixMs = Number(raw.updatedUnixMs ?? 0);
+  return {
+    sessionId,
+    schemaVersion:
+      Number.isFinite(schemaVersion) && schemaVersion > 0
+        ? Math.round(schemaVersion)
+        : SESSION_RIGHT_SIDE_SCHEMA_VERSION,
+    revision: Number.isFinite(revision) && revision >= 0 ? revision : 0,
+    stateJson,
+    updatedByClientId: String(raw.updatedByClientId ?? ''),
+    updatedUnixMs: Number.isFinite(updatedUnixMs) && updatedUnixMs >= 0 ? updatedUnixMs : 0,
+  };
+}
+
+/**
+ * 从当前各渲染层 Store 采集指定会话的规范 {@link SessionRightSideStatePayload} 快照。
+ *
+ * @remarks
+ * 几何宽度与分栏比例严格优先读取该会话缓存中的 `storedRightBaseWidth` / `storedCustomSheetWidth` /
+ * `storedSplitRatio`，确保小屏视口临时钳制绝不会被误采并写回数据库。
+ */
+export function collectCurrentSessionPayload(sessionId: string): SessionRightSideStatePayload {
+  const ui = useUiStore.getState();
+  const ws = useWorkspaceStore.getState();
+  const terminal = useTerminalStore.getState();
+  const project = useProjectStore.getState();
+  const browser = useBrowserStore.getState().exportPersistableBrowserState(sessionId);
+  const cached = cacheBySession.get(sessionId);
+
+  const storedBaseWidth = cached ? cached.storedRightBaseWidth : clampStoredBaseWidth(ui.rightBaseWidth);
+  const storedSheet0 = cached
+    ? cached.storedCustomSheetWidth[0]
+    : normalizeStoredSheetWidth(ui.panes[0].customSheetWidth);
+  const storedSheet1 = cached
+    ? cached.storedCustomSheetWidth[1]
+    : normalizeStoredSheetWidth(ui.panes[1].customSheetWidth);
+  const storedSplitRatio = cached ? cached.storedSplitRatio : clampStoredRatio(ui.splitRatio);
+
+  return {
+    right_open: Boolean(ui.rightOpen),
+    right_base_width: storedBaseWidth,
+    right_split: Boolean(ui.rightSplit),
+    split_ratio: storedSplitRatio,
+    panes: [
+      toPersistedPane(ui.panes[0], storedSheet0),
+      toPersistedPane(ui.panes[1], storedSheet1),
+    ],
+    git: {
+      sub_view: ws.gitSubView,
+      diff_filter: ws.diffFilter,
+      diff_view_mode: ws.diffViewMode,
+    },
+    terminal: {
+      active_task_id: terminal.activeTaskId ?? '',
+    },
+    workspace_context: {
+      active_mount_id: project.activeMountIdBySession[sessionId] ?? '',
+    },
+    browser,
+  };
+}
+
+/**
+ * 仅在用户主动结束拖拽（如 `pointerup`）时更新会话存储的期望几何值并标记脏落盘。
+ *
+ * @remarks
+ * 窗口缩放或窄屏渲染钳制绝不应调用本函数，以保证大屏记忆宽度永不被小屏压扁。
+ */
+export function recordActiveDragGeometry(
+  sessionId: string,
+  patch: ActiveDragGeometryPatch,
+): void {
+  const sid = sessionId.trim();
+  if (!sid) return;
+
+  const existing = cacheBySession.get(sid);
+  const basePayload = existing?.payload ?? collectCurrentSessionPayload(sid);
+
+  const nextStoredBaseWidth =
+    patch.rightBaseWidth !== undefined
+      ? clampStoredBaseWidth(patch.rightBaseWidth)
+      : (existing?.storedRightBaseWidth ?? basePayload.right_base_width);
+
+  let nextSheet0 = existing
+    ? existing.storedCustomSheetWidth[0]
+    : basePayload.panes[0].custom_sheet_width;
+  let nextSheet1 = existing
+    ? existing.storedCustomSheetWidth[1]
+    : basePayload.panes[1].custom_sheet_width;
+  if (patch.customSheetWidth) {
+    const normalized = normalizeStoredSheetWidth(patch.customSheetWidth.width);
+    if (patch.customSheetWidth.paneIdx === 0) {
+      nextSheet0 = normalized;
+    } else {
+      nextSheet1 = normalized;
+    }
+  }
+
+  const nextSplitRatio =
+    patch.splitRatio !== undefined
+      ? clampStoredRatio(patch.splitRatio)
+      : (existing?.storedSplitRatio ?? basePayload.split_ratio);
+
+  const nextPayload: SessionRightSideStatePayload = {
+    ...basePayload,
+    right_base_width: nextStoredBaseWidth,
+    split_ratio: nextSplitRatio,
+    panes: [
+      { ...basePayload.panes[0], custom_sheet_width: nextSheet0 },
+      { ...basePayload.panes[1], custom_sheet_width: nextSheet1 },
+    ],
+  };
+
+  cacheBySession.set(sid, {
+    sessionId: sid,
+    payload: nextPayload,
+    revision: existing?.revision ?? 0,
+    hydratedFromServer: existing?.hydratedFromServer ?? false,
+    dirty: true,
+    stale: false,
+    storedRightBaseWidth: nextStoredBaseWidth,
+    storedCustomSheetWidth: [nextSheet0, nextSheet1],
+    storedSplitRatio: nextSplitRatio,
+    readOnlyFiles: existing?.readOnlyFiles ?? false,
+    browserAutomationDisabled: existing?.browserAutomationDisabled ?? false,
+    updatedUnixMs: Date.now(),
+  });
+
+  if (patch.scheduleSave !== false) {
+    schedulePersist(sid, nextPayload);
+  }
+}
+
+/**
+ * 针对给定视口尺寸只读投影指定会话的生效宽度（实时钳制，绝不触发脏标记或写回）。
+ */
+export function projectRightSideGeometryForViewport(
+  sessionId: string,
+  viewport: {
+    readonly viewportWidth: number;
+    readonly sidebarOpen?: boolean;
+    readonly sidebarWidth?: number;
+  },
+): ProjectedRightSideGeometry {
+  const cached = cacheBySession.get(sessionId);
+  const ui = useUiStore.getState();
+  const storedRightBaseWidth = cached
+    ? cached.storedRightBaseWidth
+    : clampStoredBaseWidth(ui.rightBaseWidth);
+  const storedSheet0 = cached
+    ? cached.storedCustomSheetWidth[0]
+    : normalizeStoredSheetWidth(ui.panes[0].customSheetWidth);
+  const storedSheet1 = cached
+    ? cached.storedCustomSheetWidth[1]
+    : normalizeStoredSheetWidth(ui.panes[1].customSheetWidth);
+  const storedSplitRatio = cached ? cached.storedSplitRatio : clampStoredRatio(ui.splitRatio);
+
+  const effectiveRightBaseWidth = resolveEffectiveRightBaseWidth({
+    rightBaseWidth: storedRightBaseWidth,
+    viewportWidth: viewport.viewportWidth,
+    sidebarOpen: viewport.sidebarOpen,
+    sidebarWidth: viewport.sidebarWidth,
+  });
+  const sheetMax = computeSheetMaxWidth(viewport.viewportWidth);
+  const clampSheet = (w: number | null): number | null =>
+    w === null ? null : Math.max(RIGHT_MIN_WIDTH, Math.min(sheetMax, w));
+
+  return {
+    effectiveRightBaseWidth,
+    effectiveCustomSheetWidth: [clampSheet(storedSheet0), clampSheet(storedSheet1)],
+    storedRightBaseWidth,
+    storedCustomSheetWidth: [storedSheet0, storedSheet1],
+    storedSplitRatio,
+  };
+}
+
+/**
+ * 将当前活跃会话的 Right Side 变更记入热缓存并触发 400ms 防抖持久化（可选立即冲刷）。
+ */
+export function markSessionRightSideDirty(
+  sessionId: string,
+  options?: { readonly immediate?: boolean },
+): void {
+  const sid = sessionId.trim();
+  if (!sid) return;
+  const snapshot = collectCurrentSessionPayload(sid);
+  const existing = cacheBySession.get(sid);
+  cacheBySession.set(sid, {
+    sessionId: sid,
+    payload: snapshot,
+    revision: existing?.revision ?? 0,
+    hydratedFromServer: existing?.hydratedFromServer ?? false,
+    dirty: true,
+    stale: false,
+    storedRightBaseWidth: existing?.storedRightBaseWidth ?? snapshot.right_base_width,
+    storedCustomSheetWidth: existing?.storedCustomSheetWidth ?? [
+      snapshot.panes[0].custom_sheet_width,
+      snapshot.panes[1].custom_sheet_width,
+    ],
+    storedSplitRatio: existing?.storedSplitRatio ?? snapshot.split_ratio,
+    readOnlyFiles: existing?.readOnlyFiles ?? false,
+    browserAutomationDisabled: existing?.browserAutomationDisabled ?? false,
+    updatedUnixMs: Date.now(),
+  });
+
+  if (options?.immediate) {
+    pendingSnapshots.set(sid, snapshot);
+    void flushPendingRightSidePersistence(sid);
+    return;
+  }
+  schedulePersist(sid, snapshot);
+}
+
+/**
+ * 为指定会话调度 400ms 防抖 `UpsertSessionRightSideState` 写盘任务。
+ */
+export function schedulePersist(
+  sessionId: string,
+  snapshotOverride?: SessionRightSideStatePayload,
+): void {
+  const sid = sessionId.trim();
+  if (!sid) return;
+  const snapshot = snapshotOverride ?? collectCurrentSessionPayload(sid);
+  pendingSnapshots.set(sid, snapshot);
+
+  const prevTimer = pendingTimers.get(sid);
+  if (prevTimer !== undefined) {
+    clearTimeout(prevTimer);
+  }
+  const timer = setTimeout(() => {
+    pendingTimers.delete(sid);
+    void flushPendingRightSidePersistence(sid);
+  }, RIGHT_SIDE_PERSIST_DEBOUNCE_MS);
+  pendingTimers.set(sid, timer);
+}
+
+/**
+ * 立即冲刷指定会话（或全部待落盘会话）的 Right Side 持久化更新。
+ *
+ * @remarks
+ * 使用离开/标脏瞬间捕获的静态快照副本发包，确保快速连切 `A → B → C` 时绝不会把 `B` 的字段写到 `A`；
+ * 当远端或旧版 Daemon 返回 `UNIMPLEMENTED` 时自动记录节点降级标记并静默返回，绝不抛错。
+ */
+export async function flushPendingRightSidePersistence(sessionId?: string): Promise<void> {
+  if (sessionId !== undefined) {
+    const sid = sessionId.trim();
+    if (!sid) return;
+    await flushSingleSession(sid);
+    return;
+  }
+
+  const allIds = new Set<string>([...pendingTimers.keys(), ...pendingSnapshots.keys()]);
+  for (const [sid, entry] of cacheBySession.entries()) {
+    if (entry.dirty) {
+      allIds.add(sid);
+    }
+  }
+  await Promise.all([...allIds].map((sid) => flushSingleSession(sid)));
+}
+
+/**
+ * 注册浏览器/Electron 窗口 `beforeunload` 冲刷钩子，返回幂等注销函数。
+ */
+export function registerRightSideBeforeUnloadFlush(): () => void {
+  if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') {
+    return () => {};
+  }
+  const onBeforeUnload = () => {
+    void flushPendingRightSidePersistence();
+  };
+  window.addEventListener('beforeunload', onBeforeUnload);
+  return () => {
+    window.removeEventListener('beforeunload', onBeforeUnload);
+  };
+}
+
+/**
+ * 切离上一会话前执行的事务前置动作：
+ * 1. 采集上一会话最新快照写入热缓存；
+ * 2. 若存在脏修改或待冲刷防抖定时任务，则以静态快照副本异步冲刷写盘（不阻塞切换）；
+ * 3. 调用主进程 `browser.suspendSessionSurfaces(prevSessionId)` 隐藏保活原生视图并撤除景深光幕（绝不销毁）。
+ */
+export function beforeLeaveSession(prevSessionId: string | null): void {
+  const sid = prevSessionId?.trim();
+  if (!sid) return;
+
+  const snapshot = collectCurrentSessionPayload(sid);
+  const existing = cacheBySession.get(sid);
+  const payloadChanged = !existing || JSON.stringify(existing.payload) !== JSON.stringify(snapshot);
+  const shouldFlush = Boolean(existing?.dirty || pendingTimers.has(sid) || pendingSnapshots.has(sid) || (existing?.hydratedFromServer && payloadChanged));
+
+  cacheBySession.set(sid, {
+    sessionId: sid,
+    payload: snapshot,
+    revision: existing?.revision ?? 0,
+    hydratedFromServer: existing?.hydratedFromServer ?? false,
+    dirty: shouldFlush ? true : Boolean(existing?.dirty),
+    stale: false,
+    storedRightBaseWidth: existing?.storedRightBaseWidth ?? snapshot.right_base_width,
+    storedCustomSheetWidth: existing?.storedCustomSheetWidth ?? [
+      snapshot.panes[0].custom_sheet_width,
+      snapshot.panes[1].custom_sheet_width,
+    ],
+    storedSplitRatio: existing?.storedSplitRatio ?? snapshot.split_ratio,
+    readOnlyFiles: existing?.readOnlyFiles ?? false,
+    browserAutomationDisabled: existing?.browserAutomationDisabled ?? false,
+    updatedUnixMs: Date.now(),
+  });
+
+  if (shouldFlush) {
+    pendingSnapshots.set(sid, snapshot);
+    void flushPendingRightSidePersistence(sid);
+  }
+
+  void getVerdorClient().browser?.suspendSessionSurfaces?.(sid)?.catch(() => {});
+}
+
+/**
+ * 切入目标会话时的乐观瞬切动作：
+ * 1. 切换 `useBrowserStore` 活跃会话分桶并通知主进程 `browser.setActiveSession(nextSessionId)`；
+ * 2. 若命中有效热缓存则 0ms 瞬时投影至各 Store；
+ * 3. 若首次进入未命中缓存，立即收起瞬态 Sheet 并清空残留文件路径，防止上一会话内容泄漏。
+ */
+export function enterSessionOptimistic(
+  nextSessionId: string | null,
+  _ctx?: DefaultSessionRightSideContext,
+): CachedSessionRightSide | null {
+  const sid = nextSessionId?.trim() || null;
+
+  useBrowserStore.getState().setActiveSession(sid);
+  void getVerdorClient().browser?.setActiveSession?.(sid)?.catch(() => {});
+
+  if (!sid) {
+    collapseTransientSheetsForSwitch();
+    return null;
+  }
+
+  const cached = cacheBySession.get(sid);
+  if (cached && !cached.stale) {
+    projectPayloadToStores(sid, cached.payload);
+    return cached;
+  }
+
+  // 首次进入或热缓存已失效：立即收起上一会话的瞬态 Sheet 与残留选中路径，等待快照水合
+  collapseTransientSheetsForSwitch();
+  return null;
+}
+
+/**
+ * 将服务端返回的 `right_side_state`（来自 `GetSessionSnapshot` 或 `GetSessionRightSideState`）
+ * 经版本号守卫、跨会话兼容净化与 AI 运行态合并后水合至热缓存及前台 Store。
+ */
+export function hydrateSessionFromServer(
+  sessionId: string,
+  serverRecord: SessionRightSideRecordDto | SessionRightSideState__Output | null | undefined,
+  sanitizeCtx: SanitizeSessionRightSideContext,
+  opts?: HydrateSessionRightSideOptions,
+): CachedSessionRightSide {
+  const sid = sessionId.trim();
+  const isCurrentActive = opts?.isCurrentActive !== false;
+  const normalized = normalizeServerRightSideRecord(serverRecord);
+  const existing = cacheBySession.get(sid);
+
+  // 双向版本号与本地脏编辑保护：本地有未冲刷脏编辑或已知 revision 不落后于服务端时，绝不回滚本地状态
+  const keepLocalOverServer =
+    Boolean(existing) &&
+    (Boolean(existing?.dirty) ||
+      (Boolean(existing?.hydratedFromServer) &&
+        !existing?.stale &&
+        normalized !== null &&
+        normalized.revision > 0 &&
+        normalized.revision <= (existing?.revision ?? 0)));
+
+  if (keepLocalOverServer && existing) {
+    const sanitizedLocal = sanitizeSessionRightSide(existing.payload, sanitizeCtx);
+    const updated: CachedSessionRightSide = {
+      ...existing,
+      payload: sanitizedLocal.payload,
+      stale: false,
+      readOnlyFiles: sanitizedLocal.readOnlyFiles,
+      browserAutomationDisabled: sanitizedLocal.browserAutomationDisabled,
+      updatedUnixMs: Date.now(),
+    };
+    cacheBySession.set(sid, updated);
+    useBrowserStore.getState().hydrateSessionManualTabs(sid, sanitizedLocal.payload.browser);
+    if (isCurrentActive) {
+      projectPayloadToStores(sid, sanitizedLocal.payload);
+    }
+    return updated;
+  }
+
+  const parsedPayload = normalized ? parseSessionRightSideStatePayload(normalized.stateJson) : null;
+  const fallbackCtx: DefaultSessionRightSideContext = opts?.defaultCtx ?? {
+    hasWorkspaceOrMounts: sanitizeCtx.hasWorkspaceOrMounts,
+    boardPlacement: useUiStore.getState().boardPlacement,
+    fallbackBaseWidth: useUiStore.getState().rightBaseWidth,
+    isArchived: sanitizeCtx.isArchived,
+  };
+  const rawPayload = parsedPayload ?? createDefaultSessionRightSide(fallbackCtx);
+  const sanitized = sanitizeSessionRightSide(rawPayload, sanitizeCtx);
+
+  const nextCached: CachedSessionRightSide = {
+    sessionId: sid,
+    payload: sanitized.payload,
+    revision: normalized?.revision ?? 0,
+    hydratedFromServer: true,
+    dirty: false,
+    stale: false,
+    storedRightBaseWidth: sanitized.payload.right_base_width,
+    storedCustomSheetWidth: [
+      sanitized.payload.panes[0].custom_sheet_width,
+      sanitized.payload.panes[1].custom_sheet_width,
+    ],
+    storedSplitRatio: sanitized.payload.split_ratio,
+    readOnlyFiles: sanitized.readOnlyFiles,
+    browserAutomationDisabled: sanitized.browserAutomationDisabled,
+    updatedUnixMs: normalized?.updatedUnixMs || Date.now(),
+  };
+
+  cacheBySession.set(sid, nextCached);
+  // 合并服务端手动标签（默认 hydratedLazy: true）同时无损保留本机存活的 AI 受控标签
+  useBrowserStore.getState().hydrateSessionManualTabs(sid, sanitized.payload.browser);
+
+  // 双向守卫：迟到的非活跃会话快照仅写入其热缓存，绝不污染当前前台 UI
+  if (isCurrentActive) {
+    projectPayloadToStores(sid, sanitized.payload);
+  }
+
+  if (!normalized && opts?.persistIfDefaultCreated) {
+    cacheBySession.set(sid, { ...nextCached, dirty: true });
+    schedulePersist(sid, sanitized.payload);
+  }
+
+  return cacheBySession.get(sid) ?? nextCached;
+}
+
+/**
+ * 处理多端推送的 `SessionRightSideChangedNotice`（含自写回声过滤与修订号去重）。
+ *
+ * @returns 若触发了缓存失效或远端状态刷新则返回 `true`，被回声/旧版本忽略时返回 `false`
+ */
+export async function handleRightSideChangedNotice(
+  notice: SessionRightSideChangedNotice__Output | RightSideChangedNoticeLike,
+  activeSessionId: string | null,
+  sanitizeCtx?: SanitizeSessionRightSideContext,
+): Promise<boolean> {
+  const sid = notice.sessionId?.trim();
+  if (!sid) return false;
+
+  // 1. 回声过滤：忽略本客户端自身发起写入引发的广播通知
+  if (notice.updatedByClientId && notice.updatedByClientId === selfClientId) {
+    return false;
+  }
+
+  // 2. 版本号过滤：忽略不高于已知 revision 的乱序/重复通知
+  const noticeRevision = Number(notice.revision ?? 0);
+  const existing = cacheBySession.get(sid);
+  if (
+    existing &&
+    existing.hydratedFromServer &&
+    Number.isFinite(noticeRevision) &&
+    noticeRevision > 0 &&
+    noticeRevision <= existing.revision
+  ) {
+    return false;
+  }
+
+  // 3. 后台会话：仅标记其热缓存过期，等待下次切入时重新拉取合并
+  if (!activeSessionId || sid !== activeSessionId) {
+    if (existing && !existing.dirty) {
+      cacheBySession.set(sid, { ...existing, stale: true });
+    }
+    return true;
+  }
+
+  // 4. 当前活跃会话：若正在拖拽或存在本地未冲刷脏编辑，不强行覆盖用户输入
+  if (existing?.dirty || useUiStore.getState().rightDragging) {
+    return false;
+  }
+
+  const nodeKey = resolveActiveNodeKey();
+  if (persistenceUnsupportedByNode.has(nodeKey)) {
+    return false;
+  }
+
+  const client = getVerdorClient();
+  if (typeof client.getSessionRightSideState !== 'function') {
+    return false;
+  }
+
+  try {
+    const latest = await client.getSessionRightSideState(sid);
+    if (!latest) return false;
+    const latestCached = cacheBySession.get(sid);
+    if (latestCached?.dirty) return false;
+    if (latestCached?.hydratedFromServer && latest.revision <= latestCached.revision) {
+      return false;
+    }
+    const effectiveCtx = sanitizeCtx ?? buildFallbackSanitizeContext();
+    hydrateSessionFromServer(sid, latest, effectiveCtx, {
+      isCurrentActive: true,
+    });
+    return true;
+  } catch (error) {
+    if (isRightSideUnimplementedError(error)) {
+      persistenceUnsupportedByNode.add(nodeKey);
+    }
+    return false;
+  }
+}
+
+/**
+ * 响应挂载拓扑变更、插件启用/卸载或归档切换，对当前活跃会话即时重新执行净化并更新前台投影。
+ */
+export function resanitizeActiveSession(
+  sessionId: string,
+  sanitizeCtx: SanitizeSessionRightSideContext,
+): SanitizedSessionRightSideResult | null {
+  const sid = sessionId.trim();
+  if (!sid) return null;
+  const currentPayload = collectCurrentSessionPayload(sid);
+  const result = sanitizeSessionRightSide(currentPayload, sanitizeCtx);
+  const existing = cacheBySession.get(sid);
+
+  cacheBySession.set(sid, {
+    sessionId: sid,
+    payload: result.payload,
+    revision: existing?.revision ?? 0,
+    hydratedFromServer: existing?.hydratedFromServer ?? false,
+    dirty: existing?.dirty ?? false,
+    stale: false,
+    storedRightBaseWidth: existing?.storedRightBaseWidth ?? result.payload.right_base_width,
+    storedCustomSheetWidth: existing?.storedCustomSheetWidth ?? [
+      result.payload.panes[0].custom_sheet_width,
+      result.payload.panes[1].custom_sheet_width,
+    ],
+    storedSplitRatio: existing?.storedSplitRatio ?? result.payload.split_ratio,
+    readOnlyFiles: result.readOnlyFiles,
+    browserAutomationDisabled: result.browserAutomationDisabled,
+    updatedUnixMs: Date.now(),
+  });
+
+  if (result.changed) {
+    projectPayloadToStores(sid, result.payload);
+  }
+  return result;
+}
+
+/**
+ * 会话删除联动清理：取消待落盘定时器、清空热缓存与浏览器会话桶，并回收主进程原生浏览器表面。
+ */
+export function handleSessionDeleted(sessionId: string): void {
+  const sid = sessionId.trim();
+  if (!sid) return;
+  const timer = pendingTimers.get(sid);
+  if (timer !== undefined) {
+    clearTimeout(timer);
+    pendingTimers.delete(sid);
+  }
+  pendingSnapshots.delete(sid);
+  cacheBySession.delete(sid);
+  useBrowserStore.getState().clearSessionBucket(sid);
+  void getVerdorClient().browser?.disposeSessionSurfaces?.(sid)?.catch(() => {});
+}
+
+/**
+ * 会话归档联动清理：保留 SQLite 持久化记录供只读查看，仅撤销 AI 浏览器受控态并释放隔离视图。
+ */
+export function handleSessionArchived(sessionId: string): void {
+  const sid = sessionId.trim();
+  if (!sid) return;
+  const existing = cacheBySession.get(sid);
+  if (existing) {
+    cacheBySession.set(sid, {
+      ...existing,
+      readOnlyFiles: true,
+      browserAutomationDisabled: true,
+    });
+  }
+  useBrowserStore.getState().clearSessionControlledTabs(sid);
+  void getVerdorClient().browser?.disposeSessionSurfaces?.(sid)?.catch(() => {});
+}
+
+/** 切换连接节点或断连时清空会话热缓存与防抖定时器（保留节点级 `UNIMPLEMENTED` 降级记录）。 */
+export function resetCoordinatorForNodeSwitch(): void {
+  for (const timer of pendingTimers.values()) {
+    clearTimeout(timer);
+  }
+  pendingTimers.clear();
+  pendingSnapshots.clear();
+  cacheBySession.clear();
+  inFlightFlushes.clear();
+}
+
+/** 单元测试专用完全重置函数（清空热缓存、定时器与全部节点级降级标记）。 */
+export function resetCoordinatorForTest(): void {
+  resetCoordinatorForNodeSwitch();
+  persistenceUnsupportedByNode.clear();
+}
+
+/**
+ * 依据指定会话摘要与当前已加载的项目/插件/终端状态，构造权威的 {@link SanitizeSessionRightSideContext}。
+ */
+export function buildSessionRightSideSanitizeContext(
+  session: SessionSummary__Output | null | undefined,
+): SanitizeSessionRightSideContext {
+  const projectState = useProjectStore.getState();
+  const uiState = useUiStore.getState();
+  const pluginState = usePluginStore.getState();
+  const terminalState = useTerminalStore.getState();
+
+  const mounts = resolveSessionMounts(session, projectState.projectsById);
+  const validRoots: string[] = [];
+  const validMountIds: string[] = [];
+  const pushRoot = (raw?: string | null) => {
+    const trimmed = (raw ?? '').trim();
+    if (!trimmed || isVirtualProjectProjectionRoot(trimmed)) return;
+    if (!validRoots.includes(trimmed)) {
+      validRoots.push(trimmed);
+    }
+  };
+
+  for (const mount of mounts) {
+    if (mount.mountId) {
+      validMountIds.push(mount.mountId);
+    }
+    pushRoot(mount.activeTargetPath);
+    pushRoot(mount.originRootPath);
+  }
+  pushRoot(session?.worktreePath);
+  pushRoot(session?.workspaceRoot);
+  pushRoot(session?.effectiveCwd);
+
+  const registeredPluginTabIds = Object.values(uiState.rightSidePluginSlots)
+    .filter((slot) => slot.register)
+    .map((slot) => slot.tabId);
+  const pluginsReady = !pluginState.loading && (pluginState.plugins.length > 0 || pluginState.unimplemented || registeredPluginTabIds.length > 0);
+
+  const sessionId = session?.sessionId?.trim() ?? '';
+  const validTerminalTaskIds = terminalState.tasks
+    .filter((task) => {
+      if (!task.taskId) return false;
+      const taskSid = task.sessionId?.trim() ?? '';
+      if (taskSid && sessionId && taskSid !== sessionId) return false;
+      const taskRoot = task.workspaceRoot?.trim() ?? '';
+      if (!taskSid && taskRoot && validRoots.length > 0 && !validRoots.includes(taskRoot)) {
+        return false;
+      }
+      return true;
+    })
+    .map((task) => task.taskId);
+  const terminalTasksReady = terminalState.tasks.length > 0;
+  const isArchived = Number(session?.archivedUnixMs ?? 0) > 0;
+
+  return {
+    validRoots,
+    hasWorkspaceOrMounts: validRoots.length > 0 || validMountIds.length > 0,
+    validMountIds,
+    registeredPluginTabIds,
+    pluginsReady,
+    validTerminalTaskIds,
+    terminalTasksReady,
+    isArchived,
+  };
+}
+
+/**
+ * 启动渲染层 Store 自动标脏同步订阅，并向 `useUiStore` 注入活跃会话探针（阻止活跃会话污染全局 `desktop-store`）。
+ *
+ * @remarks
+ * 仅在存在活跃会话、非协调器投影窗口（`!isBrowserUiSyncSuppressed()`）且非边框拖拽中（`!rightDragging`）时，
+ * 捕获会话级 Right Side 变更并调度 400ms 防抖写盘；纯几何宽度拖拽变更由拖拽结束回调调用
+ * {@link recordActiveDragGeometry} 显式提交，确保窗口缩放钳制永不触发写回。
+ */
+export function startRightSideStoreAutoSync(getActiveSessionId: () => string | null): () => void {
+  setRightSideActiveSessionProbe(() => Boolean(getActiveSessionId()?.trim()));
+
+  const triggerDirtyIfActive = () => {
+    if (isBrowserUiSyncSuppressed()) return;
+    if (useUiStore.getState().rightDragging) return;
+    const sid = getActiveSessionId()?.trim();
+    if (!sid) return;
+    const cached = cacheBySession.get(sid);
+    // 仅在已完成首次水合或已有缓存时响应交互变更，防止冷启动切会话前误将上一会话初始态写给新会话
+    if (!cached) return;
+    markSessionRightSideDirty(sid);
+  };
+
+  const unsubUi = useUiStore.subscribe((state, prev) => {
+    if (isBrowserUiSyncSuppressed() || state.rightDragging) return;
+    if (
+      state.rightOpen !== prev.rightOpen ||
+      state.rightSplit !== prev.rightSplit ||
+      state.panes !== prev.panes
+    ) {
+      triggerDirtyIfActive();
+    }
+  });
+
+  const unsubWs = useWorkspaceStore.subscribe((state, prev) => {
+    if (isBrowserUiSyncSuppressed()) return;
+    if (
+      state.gitSubView !== prev.gitSubView ||
+      state.diffFilter !== prev.diffFilter ||
+      state.diffViewMode !== prev.diffViewMode
+    ) {
+      triggerDirtyIfActive();
+    }
+  });
+
+  const unsubTerminal = useTerminalStore.subscribe((state, prev) => {
+    if (isBrowserUiSyncSuppressed()) return;
+    if (state.activeTaskId !== prev.activeTaskId) {
+      triggerDirtyIfActive();
+    }
+  });
+
+  const unsubProject = useProjectStore.subscribe((state, prev) => {
+    if (isBrowserUiSyncSuppressed()) return;
+    const sid = getActiveSessionId()?.trim();
+    if (!sid) return;
+    if (state.activeMountIdBySession[sid] !== prev.activeMountIdBySession[sid]) {
+      triggerDirtyIfActive();
+    }
+  });
+
+  let lastBrowserExportJson = '';
+  let lastBrowserExportSessionId = '';
+  const unsubBrowser = useBrowserStore.subscribe((state) => {
+    if (isBrowserUiSyncSuppressed()) return;
+    const sid = getActiveSessionId()?.trim();
+    if (!sid || state.activeSessionId !== sid) return;
+    const cached = cacheBySession.get(sid);
+    if (!cached) return;
+    const exported = JSON.stringify(state.exportPersistableBrowserState(sid));
+    if (lastBrowserExportSessionId === sid && lastBrowserExportJson === exported) {
+      return;
+    }
+    const prevCachedJson = JSON.stringify(cached.payload.browser);
+    lastBrowserExportSessionId = sid;
+    lastBrowserExportJson = exported;
+    if (exported !== prevCachedJson) {
+      triggerDirtyIfActive();
+    }
+  });
+
+  return () => {
+    unsubUi();
+    unsubWs();
+    unsubTerminal();
+    unsubProject();
+    unsubBrowser();
+    setRightSideActiveSessionProbe(null);
+  };
+}
+
+// ==============================
+// 私有投影、序列化与冲刷实现
+// ==============================
+
+function createStableClientId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return `rside-${crypto.randomUUID()}`;
+  }
+  return `rside-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function resolveActiveNodeKey(): string {
+  const conn = useConnectionStore.getState();
+  return conn.activeNodeId || deriveNodeIdFromConnection(conn.connection) || 'default-node';
+}
+
+function clampStoredBaseWidth(width: number): number {
+  if (!Number.isFinite(width)) return RIGHT_MIN_WIDTH;
+  return Math.max(RIGHT_MIN_WIDTH, Math.min(1600, Math.round(width)));
+}
+
+function normalizeStoredSheetWidth(width: number | null | undefined): number | null {
+  if (typeof width !== 'number' || !Number.isFinite(width) || width <= 0) {
+    return null;
+  }
+  return Math.max(RIGHT_MIN_WIDTH, Math.round(width));
+}
+
+function clampStoredRatio(ratio: number): number {
+  if (!Number.isFinite(ratio)) return SPLIT_RATIO_DEFAULT;
+  const clamped = Math.max(SPLIT_RATIO_MIN, Math.min(SPLIT_RATIO_MAX, ratio));
+  return Math.round(clamped * 1000) / 1000;
+}
+
+function toPersistedPane(
+  pane: RightPaneState,
+  storedCustomSheetWidth: number | null,
+): PersistedSessionRightPaneState {
+  const openFileTabs: PersistedRightFileTabEntry[] = [];
+  for (const tab of pane.openFileTabs) {
+    if (openFileTabs.length >= MAX_PERSISTED_FILE_TABS_PER_PANE) break;
+    if (!tab.path) continue;
+    const isExternal = Boolean(tab.isExternal || tab.root === EXTERNAL_WORKSPACE_ROOT);
+    openFileTabs.push({
+      root: isExternal ? EXTERNAL_WORKSPACE_ROOT : tab.root,
+      path: tab.path,
+      pinned: Boolean(tab.pinned),
+      mode: tab.mode === 'diff' || tab.mode === 'render' ? tab.mode : 'source',
+      is_external: isExternal,
+    });
+  }
+  const fsFilter =
+    pane.fsFilter.length > MAX_PERSISTED_FS_FILTER_BYTES
+      ? pane.fsFilter.slice(0, MAX_PERSISTED_FS_FILTER_BYTES)
+      : pane.fsFilter;
+
+  return {
+    open_tabs: [...pane.openTabs],
+    active_tab: pane.activeTab ?? '',
+    open_plugin_tabs: [...pane.openPluginTabs],
+    active_plugin_tab_id: pane.activePluginTabId ?? '',
+    open_file_tabs: openFileTabs,
+    sheet_open: Boolean(pane.sheetOpen),
+    custom_sheet_width: storedCustomSheetWidth,
+    selected_item_path: pane.selectedItemPath ?? '',
+    selected_item_root: pane.selectedItemRoot ?? '',
+    fs_view_mode: pane.fsViewMode,
+    fs_filter: fsFilter,
+  };
+}
+
+function toRuntimePane(persisted: PersistedSessionRightPaneState): RightPaneState {
+  const openFileTabs: RightFileTabEntry[] = persisted.open_file_tabs.map((tab) => ({
+    root: tab.root,
+    path: tab.path,
+    pinned: tab.pinned,
+    mode: tab.mode,
+    ...(tab.is_external ? { isExternal: true } : {}),
+  }));
+  return {
+    openTabs: [...persisted.open_tabs],
+    activeTab: persisted.active_tab || null,
+    openPluginTabs: [...persisted.open_plugin_tabs],
+    activePluginTabId: persisted.active_plugin_tab_id || null,
+    openFileTabs,
+    sheetOpen: persisted.sheet_open,
+    customSheetWidth: persisted.custom_sheet_width,
+    selectedItemPath: persisted.selected_item_path || null,
+    selectedItemRoot: persisted.selected_item_root || null,
+    fsViewMode: persisted.fs_view_mode,
+    fsFilter: persisted.fs_filter,
+  };
+}
+
+function collapseTransientSheetsForSwitch(): void {
+  runWithBrowserUiSyncSuppressed(() => {
+    useUiStore.setState((prev) => ({
+      panes: [
+        {
+          ...prev.panes[0],
+          sheetOpen: false,
+          selectedItemPath: null,
+          selectedItemRoot: null,
+          openFileTabs: [],
+        },
+        {
+          ...prev.panes[1],
+          sheetOpen: false,
+          selectedItemPath: null,
+          selectedItemRoot: null,
+          openFileTabs: [],
+        },
+      ],
+    }));
+  });
+}
+
+function projectPayloadToStores(
+  sessionId: string,
+  payload: SessionRightSideStatePayload,
+): void {
+  runWithBrowserUiSyncSuppressed(() => {
+    useUiStore.setState({
+      rightOpen: payload.right_open,
+      inspectorOpen: payload.right_open,
+      rightBaseWidth: payload.right_base_width,
+      inspectorWidth: payload.right_base_width,
+      rightSplit: payload.right_split,
+      splitRatio: payload.split_ratio,
+      panes: [toRuntimePane(payload.panes[0]), toRuntimePane(payload.panes[1])],
+    });
+
+    useWorkspaceStore.setState({
+      gitSubView: payload.git.sub_view,
+      diffFilter: payload.git.diff_filter,
+      diffViewMode: payload.git.diff_view_mode,
+    });
+
+    useTerminalStore.getState().setActiveTask(payload.terminal.active_task_id || null);
+
+    const activeMountId = payload.workspace_context.active_mount_id || null;
+    const currentMountId = useProjectStore.getState().activeMountIdBySession[sessionId] ?? null;
+    if (activeMountId !== currentMountId) {
+      useProjectStore.getState().setActiveMountForSession(sessionId, activeMountId);
+    }
+  });
+}
+
+function buildFallbackSanitizeContext(): SanitizeSessionRightSideContext {
+  const ws = useWorkspaceStore.getState();
+  const ui = useUiStore.getState();
+  const terminal = useTerminalStore.getState();
+  const validRoots = ws.workspaceRoot ? [ws.workspaceRoot] : [];
+  const registeredPluginTabIds = Object.values(ui.rightSidePluginSlots)
+    .filter((slot) => slot.register)
+    .map((slot) => slot.tabId);
+  return {
+    validRoots,
+    hasWorkspaceOrMounts: validRoots.length > 0,
+    validMountIds: [],
+    registeredPluginTabIds,
+    pluginsReady: registeredPluginTabIds.length > 0,
+    validTerminalTaskIds: terminal.tasks.map((t) => t.taskId),
+    terminalTasksReady: terminal.tasks.length > 0,
+    isArchived: false,
+  };
+}
+
+function serializePayloadWithinBudget(payload: SessionRightSideStatePayload): string | null {
+  const json = JSON.stringify(payload);
+  const byteLength =
+    typeof TextEncoder !== 'undefined' ? new TextEncoder().encode(json).byteLength : json.length;
+  if (byteLength <= SESSION_RIGHT_SIDE_MAX_BYTES) {
+    return json;
+  }
+  // 极端情况下裁剪过滤词再试一次，确保不触碰 256 KiB 硬上限
+  const trimmed: SessionRightSideStatePayload = {
+    ...payload,
+    panes: [
+      { ...payload.panes[0], fs_filter: '' },
+      { ...payload.panes[1], fs_filter: '' },
+    ],
+  };
+  const fallbackJson = JSON.stringify(trimmed);
+  const fallbackBytes =
+    typeof TextEncoder !== 'undefined'
+      ? new TextEncoder().encode(fallbackJson).byteLength
+      : fallbackJson.length;
+  return fallbackBytes <= SESSION_RIGHT_SIDE_MAX_BYTES ? fallbackJson : null;
+}
+
+async function flushSingleSession(sessionId: string): Promise<void> {
+  const timer = pendingTimers.get(sessionId);
+  if (timer !== undefined) {
+    clearTimeout(timer);
+    pendingTimers.delete(sessionId);
+  }
+
+  const cachedEntry = cacheBySession.get(sessionId);
+  const hasQueuedSnapshot = pendingSnapshots.has(sessionId);
+  const needsFlush = hasQueuedSnapshot || Boolean(cachedEntry?.dirty);
+
+  if (!needsFlush) {
+    const existingFlight = inFlightFlushes.get(sessionId);
+    if (existingFlight) {
+      await existingFlight.catch(() => {});
+    }
+    return;
+  }
+
+  const snapshot = pendingSnapshots.get(sessionId) ?? cachedEntry?.payload;
+  pendingSnapshots.delete(sessionId);
+  if (!snapshot) return;
+
+  if (cachedEntry) {
+    cacheBySession.set(sessionId, { ...cachedEntry, dirty: false });
+  }
+
+  const nodeKey = resolveActiveNodeKey();
+  if (persistenceUnsupportedByNode.has(nodeKey)) {
+    return;
+  }
+
+  const client = getVerdorClient();
+  if (typeof client.upsertSessionRightSideState !== 'function') {
+    persistenceUnsupportedByNode.add(nodeKey);
+    return;
+  }
+
+  const stateJson = serializePayloadWithinBudget(snapshot);
+  if (!stateJson) return;
+
+  const previousInFlight = inFlightFlushes.get(sessionId);
+  const run = (async () => {
+    if (previousInFlight) {
+      await previousInFlight.catch(() => {});
+    }
+    if (persistenceUnsupportedByNode.has(nodeKey)) {
+      return;
+    }
+    const beforeCache = cacheBySession.get(sessionId);
+    try {
+      const result = await client.upsertSessionRightSideState!({
+        sessionId,
+        schemaVersion: SESSION_RIGHT_SIDE_SCHEMA_VERSION,
+        expectedRevision: 0,
+        stateJson,
+        clientId: selfClientId,
+      });
+
+      const currentCache = cacheBySession.get(sessionId);
+      if (!currentCache) return;
+
+      const serverState = result?.state;
+      const serverRevision = serverState?.revision ?? currentCache.revision;
+      const hasNewerPending = pendingSnapshots.has(sessionId) || pendingTimers.has(sessionId);
+
+      // 若并发冲突且远端修订号领先且本地已无更新编辑，静默同步远端修订号避免循环互写
+      if (result?.conflict && serverState && !hasNewerPending) {
+        const parsedRemote = parseSessionRightSideStatePayload(serverState.stateJson);
+        if (parsedRemote && serverRevision > currentCache.revision) {
+          cacheBySession.set(sessionId, {
+            ...currentCache,
+            payload: parsedRemote,
+            revision: serverRevision,
+            hydratedFromServer: true,
+            dirty: false,
+            stale: false,
+            storedRightBaseWidth: parsedRemote.right_base_width,
+            storedCustomSheetWidth: [
+              parsedRemote.panes[0].custom_sheet_width,
+              parsedRemote.panes[1].custom_sheet_width,
+            ],
+            storedSplitRatio: parsedRemote.split_ratio,
+            updatedUnixMs: serverState.updatedUnixMs || Date.now(),
+          });
+          return;
+        }
+      }
+
+      cacheBySession.set(sessionId, {
+        ...currentCache,
+        revision: Math.max(currentCache.revision, serverRevision),
+        hydratedFromServer: true,
+        dirty: hasNewerPending,
+        stale: false,
+        updatedUnixMs: serverState?.updatedUnixMs || beforeCache?.updatedUnixMs || Date.now(),
+      });
+    } catch (error) {
+      if (isRightSideUnimplementedError(error)) {
+        persistenceUnsupportedByNode.add(nodeKey);
+        const currentCache = cacheBySession.get(sessionId);
+        if (currentCache) {
+          cacheBySession.set(sessionId, { ...currentCache, dirty: false });
+        }
+      }
+      // 网络波动或离线时静默保留热缓存，绝不向用户抛未捕获异常
+    }
+  })();
+
+  inFlightFlushes.set(sessionId, run);
+  try {
+    await run;
+  } finally {
+    if (inFlightFlushes.get(sessionId) === run) {
+      inFlightFlushes.delete(sessionId);
+    }
+  }
+}

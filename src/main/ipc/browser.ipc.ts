@@ -24,6 +24,14 @@ export function registerBrowserIpc(
   automation?: BrowserAutomationController,
   connections?: ConnectionManager,
 ): string[] {
+  const applyActiveSession = (rawSessionId: string | null | undefined): void => {
+    const normalized = typeof rawSessionId === 'string' ? rawSessionId.trim() : '';
+    const nextSessionId = normalized || null;
+    manager.setActiveSession(nextSessionId);
+    automation?.setActiveSession(nextSessionId);
+    connections?.reportActiveBrowserSession(normalized);
+  };
+
   const handlers: Record<string, (...args: never[]) => unknown> = {
     [IPC_INVOKE.browserNavigate]: ((
       paneKey: BrowserSurfaceKey,
@@ -75,7 +83,22 @@ export function registerBrowserIpc(
       automation?.ackTabMaterialized(requestId, surfaceKey, bounds);
     }) as (...args: never[]) => unknown,
     [IPC_INVOKE.browserReportActiveSession]: ((sessionId: string) => {
-      connections?.reportActiveBrowserSession(typeof sessionId === 'string' ? sessionId : '');
+      applyActiveSession(sessionId);
+    }) as (...args: never[]) => unknown,
+    [IPC_INVOKE.browserSetActiveSession]: ((sessionId: string | null) => {
+      applyActiveSession(sessionId);
+    }) as (...args: never[]) => unknown,
+    [IPC_INVOKE.browserSuspendSessionSurfaces]: ((sessionId: string) => {
+      if (typeof sessionId === 'string' && sessionId.trim()) {
+        manager.suspendSessionSurfaces(sessionId.trim());
+      }
+    }) as (...args: never[]) => unknown,
+    [IPC_INVOKE.browserDisposeSessionSurfaces]: ((sessionId: string) => {
+      if (typeof sessionId === 'string' && sessionId.trim()) {
+        const sid = sessionId.trim();
+        automation?.revokeSession(sid, 'session_disposed');
+        manager.disposeSessionSurfaces(sid);
+      }
     }) as (...args: never[]) => unknown,
   };
 

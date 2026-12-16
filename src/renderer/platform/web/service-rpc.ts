@@ -9,6 +9,7 @@
 
 import {
   DEFAULT_PROVIDER_PRESETS,
+  SESSION_RIGHT_SIDE_SCHEMA_VERSION,
   createUnimplementedResolveModelMetadataResponse,
   normalizeCheckHarnessCatalogUpdatesResponse,
   archiveSettingsPatch,
@@ -179,6 +180,8 @@ import {
   type ScanLocalSkillsResult,
   type SendSessionCommandInput,
   type SendSessionCommandResponse__Output,
+  type SessionRightSideRecordDto,
+  type SessionRightSideState__Output,
   type SessionSummary,
   type SessionSummary__Output,
   type SessionTagDefinition,
@@ -209,6 +212,8 @@ import {
   type UpsertCustomAcpProviderInput,
   type UpsertMcpServerInput,
   type UpsertModelProviderInput,
+  type UpsertSessionRightSideStateInput,
+  type UpsertSessionRightSideStateResult,
   type UpsertTagDefinitionInput,
   type WarmupHarnessInput,
   type WarmupHarnessResponse__Output,
@@ -366,6 +371,9 @@ export function normalizeConnectSessionSnapshot(
       : [],
     runtimeState: ((rec.runtimeState ?? rec.runtime_state) as GetSessionSnapshotResponse__Output['runtimeState']) ?? null,
     composerDraft: normalizeConnectComposerDraft(rec.composerDraft ?? rec.composer_draft),
+    rightSideState: normalizeConnectSessionRightSideProto(
+      rec.rightSideState ?? rec.right_side_state,
+    ),
   };
 }
 
@@ -414,6 +422,44 @@ function normalizeConnectComposerDraft(raw: unknown): ComposerDraft__Output | nu
     attachments,
     payloadJson,
     updatedUnixMs: String(rec.updatedUnixMs ?? rec.updated_unix_ms ?? '0'),
+  };
+}
+
+function normalizeConnectSessionRightSideProto(raw: unknown): SessionRightSideState__Output | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const rec = raw as Record<string, unknown>;
+  const sessionId = String(rec.sessionId ?? rec.session_id ?? '').trim();
+  const stateJson = String(rec.stateJson ?? rec.state_json ?? '');
+  const revision = String(rec.revision ?? '0');
+  if (!sessionId && !stateJson && revision === '0') return null;
+  const rawSchemaVersion = Number(
+    rec.schemaVersion ?? rec.schema_version ?? SESSION_RIGHT_SIDE_SCHEMA_VERSION,
+  );
+  return {
+    sessionId,
+    schemaVersion:
+      Number.isFinite(rawSchemaVersion) && rawSchemaVersion > 0
+        ? Math.round(rawSchemaVersion)
+        : SESSION_RIGHT_SIDE_SCHEMA_VERSION,
+    revision,
+    stateJson,
+    updatedByClientId: String(rec.updatedByClientId ?? rec.updated_by_client_id ?? ''),
+    updatedUnixMs: String(rec.updatedUnixMs ?? rec.updated_unix_ms ?? '0'),
+  };
+}
+
+function normalizeConnectSessionRightSideDto(raw: unknown): SessionRightSideRecordDto | null {
+  const proto = normalizeConnectSessionRightSideProto(raw);
+  if (!proto) return null;
+  const revision = Number(proto.revision);
+  const updatedUnixMs = Number(proto.updatedUnixMs);
+  return {
+    sessionId: proto.sessionId,
+    schemaVersion: proto.schemaVersion,
+    revision: Number.isFinite(revision) && revision >= 0 ? revision : 0,
+    stateJson: proto.stateJson,
+    updatedByClientId: proto.updatedByClientId,
+    updatedUnixMs: Number.isFinite(updatedUnixMs) && updatedUnixMs >= 0 ? updatedUnixMs : 0,
   };
 }
 
@@ -752,6 +798,54 @@ export async function deleteComposerDraftViaConnect(
   await invokeConnectUnary(endpoint, 'verdor.core.v1.SessionService', 'DeleteComposerDraft', {
     draftKey,
   });
+}
+
+/** 读取指定会话持久化的 Right Side 协作布局状态（`design/0063`）。 @internal */
+export async function getSessionRightSideStateViaConnect(
+  endpoint: ConnectEndpointConfig,
+  sessionId: string,
+): Promise<SessionRightSideRecordDto | null> {
+  const res = await invokeConnectUnary<{ sessionId: string }, { state?: unknown }>(
+    endpoint,
+    'verdor.core.v1.SessionService',
+    'GetSessionRightSideState',
+    { sessionId },
+  );
+  return normalizeConnectSessionRightSideDto(res?.state);
+}
+
+/** 幂等写入或更新指定会话的 Right Side 协作布局状态（`design/0063`）。 @internal */
+export async function upsertSessionRightSideStateViaConnect(
+  endpoint: ConnectEndpointConfig,
+  input: UpsertSessionRightSideStateInput,
+): Promise<UpsertSessionRightSideStateResult> {
+  const res = await invokeConnectUnary<
+    Record<string, unknown>,
+    { state?: unknown; conflict?: boolean }
+  >(endpoint, 'verdor.core.v1.SessionService', 'UpsertSessionRightSideState', {
+    sessionId: input.sessionId,
+    schemaVersion: input.schemaVersion ?? SESSION_RIGHT_SIDE_SCHEMA_VERSION,
+    expectedRevision: String(input.expectedRevision ?? 0),
+    stateJson: input.stateJson,
+    clientId: input.clientId ?? '',
+  });
+  return {
+    state: normalizeConnectSessionRightSideDto(res?.state),
+    conflict: Boolean(res?.conflict),
+  };
+}
+
+/** 幂等删除指定会话的 Right Side 持久化状态（`design/0063`）。 @internal */
+export async function deleteSessionRightSideStateViaConnect(
+  endpoint: ConnectEndpointConfig,
+  sessionId: string,
+): Promise<void> {
+  await invokeConnectUnary(
+    endpoint,
+    'verdor.core.v1.SessionService',
+    'DeleteSessionRightSideState',
+    { sessionId },
+  );
 }
 
 /** 按游标向前分页懒加载指定会话更早期的结构化历史消息。 @internal */
@@ -1880,6 +1974,12 @@ export async function updateSettingsViaConnect(
       : {}),
     ...(req.browserUseAllowedDomains !== undefined
       ? { browserUseAllowedDomains: { hosts: [...req.browserUseAllowedDomains] } }
+      : {}),
+    ...(req.computerUseEnabled !== undefined
+      ? { computerUseEnabled: req.computerUseEnabled }
+      : {}),
+    ...(req.computerUseImagesEnabled !== undefined
+      ? { computerUseImagesEnabled: req.computerUseImagesEnabled }
       : {}),
     ...(req.bambooCapabilities !== undefined && req.bambooCapabilities !== null
       ? {

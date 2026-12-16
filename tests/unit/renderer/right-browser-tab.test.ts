@@ -287,7 +287,7 @@ describe('原生浏览器遮挡协调与多标签保活', () => {
     }
   });
 
-  it.each(['close', 'workspace'] as const)('释放原生视图并丢弃 %s 后迟到的导航状态', (reason) => {
+  it.each(['close', 'clearSession'] as const)('释放原生视图并丢弃 %s 后迟到的导航状态', (reason) => {
     const bridge = createBridge();
     useWorkspaceStore.getState().setWorkspaceRoot('/projects/old');
     useBrowserStore.getState().openUrlInRightBrowser(target);
@@ -296,12 +296,31 @@ describe('原生浏览器遮挡协调与多标签保活', () => {
       paneKey: 'pane-0', bridge, initiallyOccluded: false, getBounds: () => initialBounds,
     });
     try {
-      if (reason === 'close') useUiStore.getState().closeTabInPane(0, 'browser');
-      else useWorkspaceStore.getState().setWorkspaceRoot('/projects/new');
+      if (reason === 'close') {
+        useUiStore.getState().closeTabInPane(0, 'browser');
+      } else {
+        useBrowserStore.getState().clearSessionBucket(useBrowserStore.getState().activeSessionId);
+      }
 
       bridge.onNavigationState.mock.calls[0][0]({ ...navigation, paneKey: surfaceKey });
       expect(bridge.disposeView).toHaveBeenCalledWith(surfaceKey);
       expect(useBrowserStore.getState().byPane['pane-0']).toMatchObject({ url: '', navState: null, tabs: [] });
+    } finally {
+      surface.dispose();
+    }
+  });
+
+  it('切换 workspaceRoot 不再清空浏览器分桶或销毁原生视图（design/0063）', () => {
+    const bridge = createBridge();
+    useWorkspaceStore.getState().setWorkspaceRoot('/projects/old');
+    useBrowserStore.getState().openUrlInRightBrowser(target);
+    const surface = connectBrowserSurface({
+      paneKey: 'pane-0', bridge, initiallyOccluded: false, getBounds: () => initialBounds,
+    });
+    try {
+      useWorkspaceStore.getState().setWorkspaceRoot('/projects/new');
+      expect(bridge.disposeView).not.toHaveBeenCalled();
+      expect(useBrowserStore.getState().byPane['pane-0'].tabs).toHaveLength(1);
     } finally {
       surface.dispose();
     }

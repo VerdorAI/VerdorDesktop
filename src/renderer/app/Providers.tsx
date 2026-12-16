@@ -7,10 +7,20 @@ import { LazyMotion, MotionConfig, domMax } from 'motion/react';
 import { resolveMotionConfigReduced } from '@/lib/motion';
 import { getPlatformCapabilities, getVerdorClient } from '@/platform/runtime';
 import { useBrowserStore } from '@/stores/browser.store';
+import { useComputerStore } from '@/stores/computer.store';
 import { useConnectionStore } from '@/stores/connection.store';
 import { usePluginStore } from '@/stores/plugin.store';
 import { sanitizeWorkspaceRpcRoot, useProjectStore } from '@/stores/project.store';
 import { useArchiveStore } from '@/stores/archive.store';
+import {
+  buildSessionRightSideSanitizeContext,
+  handleRightSideChangedNotice,
+  handleSessionArchived,
+  registerRightSideBeforeUnloadFlush,
+  resanitizeActiveSession,
+  resetCoordinatorForNodeSwitch,
+  startRightSideStoreAutoSync,
+} from '@/stores/right-side-session.coordinator';
 import { useSessionStore } from '@/stores/session.store';
 import { useTerminalStore } from '@/stores/terminal.store';
 import { useUiStore } from '@/stores/ui.store';
@@ -68,6 +78,7 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
   const isWindowVisible = useUiStore((s) => s.isWindowVisible);
   const reducedMotion = resolveMotionConfigReduced(resolvedMotionMode, isWindowVisible);
   const connectionStatus = useConnectionStore((s) => s.connection.status);
+  const isLocalTransport = useConnectionStore((s) => s.connection.isLocalTransport === true);
   const activeNodeKey = useConnectionStore(
     (s) =>
       s.activeNodeId ||
@@ -196,6 +207,20 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
     };
   }, [activeNodeKey, connectionStatus]);
 
+  // Electron 桌面端且为本地安全直连时，挂载 Computer Use 状态与 120 秒交还提醒订阅。
+  useEffect(() => {
+    if (!getPlatformCapabilities().canUseComputerControl || connectionStatus !== 'connected' || !isLocalTransport) {
+      useComputerStore.getState().reset();
+      return undefined;
+    }
+    const store = useComputerStore.getState();
+    const unbind = store.bindBridge();
+    void store.refreshStatus(useSessionStore.getState().activeSessionId ?? undefined).catch(() => {});
+    return () => {
+      unbind();
+    };
+  }, [activeNodeKey, connectionStatus, isLocalTransport]);
+
   // 在路由器首跳重定向（`/` -> `/connect`）前同步捕获入口 Hash，区分显式深链与正常默认启动。
   const initialHashRef = React.useRef<string>(
     typeof window !== 'undefined' ? window.location.hash : '',
@@ -299,14 +324,21 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
           void useWorkspaceStore.getState().loadWorkspaceGit(activeWsRoot, { silent: true });
         }
       } else if (state.status === 'disconnected' && previousStatus !== 'disconnected') {
+        resetCoordinatorForNodeSwitch();
         useSessionStore.getState().reset();
         useProjectStore.getState().reset();
         useWorkspaceStore.getState().reset();
         useTerminalStore.getState().reset();
         usePluginStore.getState().reset();
         useBrowserStore.getState().reset();
+        useComputerStore.getState().reset();
       }
     });
+
+    const unsubRightSideAutoSync = startRightSideStoreAutoSync(
+      () => useSessionStore.getState().activeSessionId,
+    );
+    const unsubRightSideBeforeUnload = registerRightSideBeforeUnloadFlush();
 
     const unsubSessionFrame = client.onSessionFrame((frame) => {
       useSessionStore.getState().enqueueSessionFrame(frame);
@@ -357,27 +389,60 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
               : browserNotice.controlState === 'BROWSER_CONTROL_STATE_PAUSED_BY_DEVTOOLS'
                 ? 'paused_by_devtools'
                 : 'idle';
-        const byPane = useBrowserStore.getState().byPane;
-        for (const paneKey of ['pane-0', 'pane-1'] as const) {
-          const tab = byPane[paneKey].tabs.find((t) => t.id === browserNotice.tabId);
-          if (tab) {
-            useBrowserStore.getState().applyControlStateEvent({
-              surfaceKey: tab.surfaceKey,
-              tabId: tab.id,
-              ownerSessionId: browserNotice.sessionId ?? '',
-              handedOffFromUser: Boolean(tab.handedOffFromUser),
-              controlState: mappedState,
-              controlEpoch: Number(browserNotice.controlEpoch ?? 0),
-              stateRevision: Number(browserNotice.stateRevision ?? 0),
-              displayHost: browserNotice.displayHost ?? '',
-              pauseReason: browserNotice.pauseReason || undefined,
-            });
+        if (browserNotice.sessionId) {
+          useBrowserStore.getState().recordRemoteControlStateNotice({
+            sessionId: browserNotice.sessionId,
+            tabId: browserNotice.tabId,
+            controlState: mappedState,
+            controlEpoch: Number(browserNotice.controlEpoch ?? 0),
+            stateRevision: Number(browserNotice.stateRevision ?? 0),
+            displayHost: browserNotice.displayHost ?? '',
+            pauseReason: browserNotice.pauseReason || undefined,
+          });
+        } else {
+          const byPane = useBrowserStore.getState().byPane;
+          for (const paneKey of ['pane-0', 'pane-1'] as const) {
+            const tab = byPane[paneKey].tabs.find((t) => t.id === browserNotice.tabId);
+            if (tab) {
+              useBrowserStore.getState().applyControlStateEvent({
+                surfaceKey: tab.surfaceKey,
+                tabId: tab.id,
+                ownerSessionId: '',
+                handedOffFromUser: Boolean(tab.handedOffFromUser),
+                controlState: mappedState,
+                controlEpoch: Number(browserNotice.controlEpoch ?? 0),
+                stateRevision: Number(browserNotice.stateRevision ?? 0),
+                displayHost: browserNotice.displayHost ?? '',
+                pauseReason: browserNotice.pauseReason || undefined,
+              });
+            }
           }
         }
+      }
+      if (frame.payload === 'sessionRightSideChanged' && frame.sessionRightSideChanged) {
+        const sessionState = useSessionStore.getState();
+        const activeSid = sessionState.activeSessionId;
+        const activeSummary = activeSid
+          ? sessionState.view.session?.sessionId === activeSid
+            ? sessionState.view.session
+            : sessionState.sessions.find((s) => s.sessionId === activeSid) ?? null
+          : null;
+        const sanitizeCtx =
+          activeSid && activeSid === frame.sessionRightSideChanged.sessionId
+            ? buildSessionRightSideSanitizeContext(activeSummary)
+            : undefined;
+        void handleRightSideChangedNotice(
+          frame.sessionRightSideChanged,
+          activeSid,
+          sanitizeCtx,
+        ).catch(() => {});
       }
       if (frame.payload === 'sessionChanged' && frame.sessionChanged) {
         const { action, sessionId } = frame.sessionChanged;
         const archive = useArchiveStore.getState();
+        if (action === 'archived') {
+          handleSessionArchived(sessionId);
+        }
         if (action === 'archived' && useSessionStore.getState().activeSessionId === sessionId) {
           useSessionStore.getState().openNewSessionDraft();
         }
@@ -390,6 +455,20 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
       }
       useProjectStore.getState().handleNotice(frame);
       usePluginStore.getState().handleNotice(frame);
+      if (
+        frame.payload === 'projectTopologyChanged' ||
+        frame.payload === 'pluginStateChanged'
+      ) {
+        const sessionState = useSessionStore.getState();
+        const activeSid = sessionState.activeSessionId;
+        if (activeSid) {
+          const activeSummary =
+            sessionState.view.session?.sessionId === activeSid
+              ? sessionState.view.session
+              : sessionState.sessions.find((s) => s.sessionId === activeSid) ?? null;
+          resanitizeActiveSession(activeSid, buildSessionRightSideSanitizeContext(activeSummary));
+        }
+      }
       if (frame.payload === 'backgroundTask') {
         void useTerminalStore.getState().refreshTasks();
       } else if (frame.payload === 'workspaceFsChanged' && frame.workspaceFsChanged) {
@@ -398,6 +477,15 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
       } else if (frame.payload === 'configChanged') {
         // BUG 0112：响应全局配置变更广播，多端/多窗实时同步脱敏配置摘要。
         void useConnectionStore.getState().refreshConfigSummary().catch(() => {});
+        if (
+          getPlatformCapabilities().canUseComputerControl &&
+          useConnectionStore.getState().connection.isLocalTransport
+        ) {
+          void useComputerStore
+            .getState()
+            .refreshStatus(useSessionStore.getState().activeSessionId ?? undefined)
+            .catch(() => {});
+        }
       } else if (frame.payload === 'harnessCatalogChanged') {
         void useConnectionStore.getState().refreshHarnesses(false).catch(() => {});
       } else if (frame.payload === 'repoLibraryChanged') {
@@ -529,6 +617,8 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
       unsubStreamError();
       unsubCallbackFrame?.();
       unsubNotice();
+      unsubRightSideAutoSync();
+      unsubRightSideBeforeUnload();
       unsubSessionFocus();
       unsubWindowVisibility();
 

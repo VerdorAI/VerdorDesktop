@@ -88,6 +88,15 @@ export interface DesktopBrowserBridge {
   /** 向主进程上报当前渲染层活跃会话 ID，供 Browser Use 多端仲裁参考。 */
   reportActiveSession?(sessionId: string): Promise<void>;
 
+  /** 通知主进程当前主窗口正在查看的会话 ID（`null` 表示欢迎页），驱动前台/后台物化分流与景深覆层归属校验。 */
+  setActiveSession?(sessionId: string | null): Promise<void>;
+
+  /** 切离会话时批量隐藏该会话下全部未销毁的原生浏览器视图并撤除景深覆层（绝不销毁页面与调试器）。 */
+  suspendSessionSurfaces?(sessionId: string): Promise<void>;
+
+  /** 仅在删除/归档会话或显式重置时，批量回收该会话下全部原生视图与受控租约。 */
+  disposeSessionSurfaces?(sessionId: string): Promise<void>;
+
   /** 订阅主进程推送的受控状态变更（浏览中/人工接管/DevTools 占用/销毁）。 */
   onControlStateChanged?(cb: (event: BrowserControlStateEvent) => void): () => void;
 

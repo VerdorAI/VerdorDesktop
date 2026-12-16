@@ -170,12 +170,15 @@ import type {
   SendSessionCommandInput,
   SendSessionCommandResponse__Output,
   SerializedBackgroundFrame,
+  SessionRightSideRecordDto,
   SessionServerFrame__Output,
   SessionSnapshotRefreshEvent,
   SessionSummary__Output,
   SessionTagDefinition__Output,
   UpdateSessionMetadataInput,
   UpsertModelProviderInput,
+  UpsertSessionRightSideStateInput,
+  UpsertSessionRightSideStateResult,
   UpsertTagDefinitionInput,
   SetPluginTrustInput,
   SetProviderAuthInput,
@@ -289,6 +292,16 @@ export class WebConnectAdapter implements VerdorClient {
 
   /** 纯静态 Web 运行时不接管操作系统 `verdor://` 自定义协议，诚实降级为 `undefined`。 */
   readonly deepLink: undefined = undefined;
+
+  /** 纯静态 Web 运行时不支持本地电脑控制，诚实降级为 `undefined`。 */
+  readonly computer: undefined = undefined;
+
+  /**
+   * 纯静态 Web 运行时不持有 Electron 原生 `WebContentsView`（`canEmbedNativeBrowser === false`），
+   * 诚实降级为 `undefined`；多会话浏览器的 `setActiveSession` / `suspendSessionSurfaces` / `disposeSessionSurfaces`
+   * 在 Web 端由 `useBrowserStore.bySession` 内存分桶与 `RightSideBrowserTab` 懒加载 `<iframe>` 无缝承接。
+   */
+  readonly browser: undefined = undefined;
 
   private readonly updaterBridge: WebUpdaterBridge;
   private lastConnectConfig: ConnectionConfig | null = null;
@@ -782,6 +795,23 @@ export class WebConnectAdapter implements VerdorClient {
 
   deleteComposerDraft(draftKey: string): Promise<void> {
     return serviceRpc.deleteComposerDraftViaConnect(this.getEndpointConfig(), draftKey);
+  }
+
+  /** 读取指定会话持久化的 Right Side 协作布局状态（`design/0063`）。 */
+  getSessionRightSideState(sessionId: string): Promise<SessionRightSideRecordDto | null> {
+    return serviceRpc.getSessionRightSideStateViaConnect(this.getEndpointConfig(), sessionId);
+  }
+
+  /** 幂等写入或更新指定会话的 Right Side 协作布局状态（`design/0063`）。 */
+  upsertSessionRightSideState(
+    input: UpsertSessionRightSideStateInput,
+  ): Promise<UpsertSessionRightSideStateResult> {
+    return serviceRpc.upsertSessionRightSideStateViaConnect(this.getEndpointConfig(), input);
+  }
+
+  /** 幂等删除指定会话的 Right Side 持久化状态（`design/0063`）。 */
+  deleteSessionRightSideState(sessionId: string): Promise<void> {
+    return serviceRpc.deleteSessionRightSideStateViaConnect(this.getEndpointConfig(), sessionId);
   }
 
   /** 按游标向前分页懒加载指定会话更早期的结构化历史消息。 */

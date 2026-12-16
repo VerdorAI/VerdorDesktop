@@ -15,9 +15,101 @@
 export type BrowserPaneKey = 'pane-0' | 'pane-1';
 
 /**
- * 原生浏览器表面标识键：支持按分栏单表面（`'pane-0' | 'pane-1'`）或多标签页表面（`'pane-0::tab-1'`）。
+ * 原生浏览器表面标识键：
+ * - 会话隔离命名空间格式（`design/0063`）：`'s:<safeSessionKey>::pane-0'` 或 `'s:<safeSessionKey>::pane-0::tab-1'`；
+ * - 向后兼容旧格式：`'pane-0' | 'pane-1'` 或 `'pane-0::tab-1'`。
  */
-export type BrowserSurfaceKey = BrowserPaneKey | `${BrowserPaneKey}::${string}`;
+export type BrowserSurfaceKey =
+  | BrowserPaneKey
+  | `${BrowserPaneKey}::${string}`
+  | `s:${string}::${BrowserPaneKey}`
+  | `s:${string}::${BrowserPaneKey}::${string}`;
+
+/** 解析 {@link BrowserSurfaceKey} 后得到的结构化坐标。 */
+export interface ParsedBrowserSurfaceKey {
+  /** 会话安全命名空间键（旧格式表面键为 `null`）。 */
+  readonly sessionKey: string | null;
+  /** 所属右侧分栏槽位键。 */
+  readonly paneKey: BrowserPaneKey;
+  /** 可选标签页 ID（单表面模式为 `null`）。 */
+  readonly tabId: string | null;
+}
+
+/** 合法浏览器表面键白名单正则（同时兼容会话命名空间与旧版格式）。 */
+export const VALID_BROWSER_SURFACE_KEY_RE =
+  /^(?:s:([a-zA-Z0-9_-]{1,64})::)?(pane-[01])(?:::([a-zA-Z0-9_-]{1,64}))?$/;
+
+const SAFE_SESSION_KEY_RE = /^[a-zA-Z0-9_-]{1,64}$/;
+
+/**
+ * 将任意 `sessionId` 确定性地映射为符合表面键白名单的 `<safeSessionKey>`（`^[a-zA-Z0-9_-]{1,64}$`）。
+ *
+ * @remarks
+ * 当 `sessionId` 本身已满足白名单时直接原样返回；若超长或包含特殊字符，则采用零依赖双路 FNV-1a 64-bit
+ * 确定性哈希生成 32 位小写十六进制标识，确保 `[Main]` 与 `[Renderer]` 零差异一致。
+ */
+export function toSafeBrowserSessionKey(sessionId: string): string {
+  const trimmed = sessionId.trim();
+  if (!trimmed) {
+    return 'default';
+  }
+  if (SAFE_SESSION_KEY_RE.test(trimmed)) {
+    return trimmed;
+  }
+  return hashToHex32(trimmed);
+}
+
+/** 构造带会话命名空间的规范浏览器表面键 `s:<safeSessionKey>::<paneKey>[::<tabId>]`。 */
+export function formatSessionBrowserSurfaceKey(
+  sessionId: string,
+  paneKey: BrowserPaneKey,
+  tabId?: string | null,
+): BrowserSurfaceKey {
+  const safeSession = toSafeBrowserSessionKey(sessionId);
+  const safeTab = tabId?.trim();
+  if (safeTab) {
+    return `s:${safeSession}::${paneKey}::${safeTab}`;
+  }
+  return `s:${safeSession}::${paneKey}`;
+}
+
+/** 校验给定字符串是否为合法的 {@link BrowserSurfaceKey}。 */
+export function isValidBrowserSurfaceKey(surfaceKey: string): surfaceKey is BrowserSurfaceKey {
+  return VALID_BROWSER_SURFACE_KEY_RE.test(surfaceKey);
+}
+
+/** 解析浏览器表面键（支持会话命名空间格式与旧格式兼容），非法键返回 `null`。 */
+export function parseBrowserSurfaceKey(surfaceKey: string): ParsedBrowserSurfaceKey | null {
+  const match = VALID_BROWSER_SURFACE_KEY_RE.exec(surfaceKey);
+  if (!match) {
+    return null;
+  }
+  return {
+    sessionKey: match[1] ?? null,
+    paneKey: match[2] as BrowserPaneKey,
+    tabId: match[3] ?? null,
+  };
+}
+
+function hashToHex32(input: string): string {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b1;
+  let h3 = 0x85ebca6b;
+  let h4 = 0xc2b2ae35;
+  for (let i = 0; i < input.length; i += 1) {
+    const c = input.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 0x01000193) >>> 0;
+    h2 = Math.imul(h2 ^ (c + i), 0x85ebca6b) >>> 0;
+    h3 = Math.imul(h3 ^ (c * 31 + i), 0xc2b2ae35) >>> 0;
+    h4 = Math.imul(h4 ^ ((c << 3) ^ i), 0x27d4eb2f) >>> 0;
+  }
+  return (
+    h1.toString(16).padStart(8, '0') +
+    h2.toString(16).padStart(8, '0') +
+    h3.toString(16).padStart(8, '0') +
+    h4.toString(16).padStart(8, '0')
+  );
+}
 
 /**
  * 内嵌浏览器视口预设模式：自适应填充容器（`'fill'`）或 390×844 居中手机预览（`'mobile_390'`）。
@@ -144,6 +236,8 @@ export interface BrowserTabMaterializeEvent {
   readonly surfaceKey: BrowserSurfaceKey;
   readonly url: string;
   readonly viewport?: BrowserViewportPreset;
+  /** 为 `true` 表示主进程已以离屏视口完成后台物化，渲染层仅写入后台会话桶且不得改动前台 UI 或回执。 */
+  readonly background?: boolean;
 }
 
 /** 页面元素可视化圈选标注采集的结构化上下文（回填左侧输入舱 `BrowserAnnotationQuote`）。 */

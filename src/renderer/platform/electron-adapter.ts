@@ -9,6 +9,7 @@
 
 import type {
   DesktopBrowserBridge,
+  DesktopComputerBridge,
   DesktopDeepLinkBridge,
   DesktopProjectBridge,
   DesktopUpdaterBridge,
@@ -190,9 +191,12 @@ import {
   SendSessionCommandInput,
   SendSessionCommandResponse__Output,
   SerializedBackgroundFrame,
+  SessionRightSideRecordDto,
   SessionTagDefinition__Output,
   UpdateSessionMetadataInput,
   UpsertModelProviderInput,
+  UpsertSessionRightSideStateInput,
+  UpsertSessionRightSideStateResult,
   UpsertTagDefinitionInput,
   SessionServerFrame__Output,
   SessionSnapshotRefreshEvent,
@@ -239,6 +243,8 @@ import {
  */
 export class ElectronIpcAdapter implements VerdorClient {
   private readonly bridge: VerdorDesktopApi;
+  private cachedRawBrowser: DesktopBrowserBridge | undefined;
+  private cachedBrowserBridge: DesktopBrowserBridge | undefined;
   private readonly fallbackBootstrapListeners = new Set<
     (envelope: CreateSessionStreamEnvelope) => void
   >();
@@ -262,9 +268,45 @@ export class ElectronIpcAdapter implements VerdorClient {
     this.bridge = bridge;
   }
 
-  /** Electron 主进程原生内嵌浏览器桥接（透传 `window.verdor.browser`）。 */
+  /** Electron 主进程原生内嵌浏览器桥接（透传 `window.verdor.browser`，并对新增多会话方法提供旧版预加载空实现兜底）。 */
   get browser(): DesktopBrowserBridge | undefined {
-    return this.bridge.browser;
+    const raw = this.bridge.browser;
+    if (!raw) return undefined;
+    if (this.cachedRawBrowser === raw && this.cachedBrowserBridge) {
+      return this.cachedBrowserBridge;
+    }
+    const wrapped: DesktopBrowserBridge = {
+      ...raw,
+      navigate: raw.navigate.bind(raw),
+      goBack: raw.goBack.bind(raw),
+      goForward: raw.goForward.bind(raw),
+      reload: raw.reload.bind(raw),
+      openDevTools: raw.openDevTools.bind(raw),
+      syncBounds: raw.syncBounds.bind(raw),
+      setOccluded: raw.setOccluded.bind(raw),
+      disposeView: raw.disposeView.bind(raw),
+      onNavigationState: raw.onNavigationState.bind(raw),
+      setActiveSession: (sessionId) =>
+        typeof raw.setActiveSession === 'function'
+          ? raw.setActiveSession(sessionId)
+          : Promise.resolve(),
+      suspendSessionSurfaces: (sessionId) =>
+        typeof raw.suspendSessionSurfaces === 'function'
+          ? raw.suspendSessionSurfaces(sessionId)
+          : Promise.resolve(),
+      disposeSessionSurfaces: (sessionId) =>
+        typeof raw.disposeSessionSurfaces === 'function'
+          ? raw.disposeSessionSurfaces(sessionId)
+          : Promise.resolve(),
+    };
+    this.cachedRawBrowser = raw;
+    this.cachedBrowserBridge = wrapped;
+    return wrapped;
+  }
+
+  /** Electron 主进程本地电脑控制桥接（透传 `window.verdor.computer`）。 */
+  get computer(): DesktopComputerBridge | undefined {
+    return this.bridge.computer;
   }
 
   /** 虚拟项目空间与项目库桥接（透传 `window.verdor.project`）。 */
@@ -539,6 +581,32 @@ export class ElectronIpcAdapter implements VerdorClient {
   deleteComposerDraft(draftKey: string): Promise<void> {
     if (typeof this.bridge.deleteComposerDraft === 'function') {
       return this.bridge.deleteComposerDraft(draftKey);
+    }
+    return Promise.resolve();
+  }
+
+  /** 读取指定会话持久化的 Right Side 协作布局状态（旧版 Preload 缺口时返回 `UNIMPLEMENTED` 供协调器降级）。 */
+  getSessionRightSideState(sessionId: string): Promise<SessionRightSideRecordDto | null> {
+    if (typeof this.bridge.getSessionRightSideState === 'function') {
+      return this.bridge.getSessionRightSideState(sessionId);
+    }
+    return Promise.reject(new Error('UNIMPLEMENTED: SessionService.GetSessionRightSideState'));
+  }
+
+  /** 幂等持久化指定会话的 Right Side 协作布局状态（旧版 Preload 缺口时返回 `UNIMPLEMENTED` 供协调器降级）。 */
+  upsertSessionRightSideState(
+    input: UpsertSessionRightSideStateInput,
+  ): Promise<UpsertSessionRightSideStateResult> {
+    if (typeof this.bridge.upsertSessionRightSideState === 'function') {
+      return this.bridge.upsertSessionRightSideState(input);
+    }
+    return Promise.reject(new Error('UNIMPLEMENTED: SessionService.UpsertSessionRightSideState'));
+  }
+
+  /** 幂等删除指定会话的 Right Side 持久化状态。 */
+  deleteSessionRightSideState(sessionId: string): Promise<void> {
+    if (typeof this.bridge.deleteSessionRightSideState === 'function') {
+      return this.bridge.deleteSessionRightSideState(sessionId);
     }
     return Promise.resolve();
   }

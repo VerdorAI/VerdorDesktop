@@ -20,7 +20,8 @@
  * - 链接预览卡片（`./link-card`）：{@link LinkCardData}、{@link LINK_CARD_LIMITS}、{@link normalizePreviewLinkResponse}；
  * - 对话输入舱与队列契约（`./chat-composer`）：{@link InlineLabelPresentation}、{@link ProviderDisplayMeta}、{@link PersistedLocalQueueItem}；
  * - 插件治理与 SDUI（`./plugin`）：{@link PluginInfoDto}、{@link PluginViewDocumentDto}、{@link normalizePluginInfo}；
- * - 智能体用量与订阅配额（`./usage`）：{@link UsageOverviewDto}、{@link ProviderQuotaSnapshotDto}、{@link ProviderUsageDetailDto}（`design/0056`）。
+ * - 智能体用量与订阅配额（`./usage`）：{@link UsageOverviewDto}、{@link ProviderQuotaSnapshotDto}、{@link ProviderUsageDetailDto}（`design/0056`）；
+ * - 本地电脑控制（`./computer`）：{@link ComputerControlStatusSnapshot}、{@link ComputerEligibleWindow}、{@link ComputerHandbackHint}。
  *
  * @packageDocumentation
  */
@@ -35,6 +36,8 @@ export * from './link-card';
 export * from './chat-composer';
 export * from './plugin';
 export * from './browser';
+export * from './right-side';
 export * from './project';
 export * from './usage';
+export * from './computer';
 export * from './error-info';

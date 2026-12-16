@@ -12,12 +12,16 @@ export {
   BrowserSurfaceManager,
   computeInsetBrowserBounds,
   validateAllowedBrowserUrl,
+  type BrowserSurfaceDisposeReason,
   type BrowserSurfaceHost,
   type BrowserSurfaceManagerHooks,
+  type EnsureIsolatedSurfaceOptions,
+  type OffscreenSurfaceHost,
 } from './browser-surface-manager';
 export {
   ALLOWED_ADVANCED_CDP_METHODS,
   BrowserAutomationController,
+  compressScreenshotProportionally,
   type BrowserAutomationControllerDeps,
   type IncomingBrowserCommand,
   type OutgoingBrowserCommandResult,
@@ -30,6 +34,14 @@ export {
   type AXSnapshotResult,
   type CdpAXNode,
 } from './ax-snapshot';
+export {
+  ExternalWindowDofOverlayManager,
+  MIN_EXPANDED_EXTERNAL_WINDOW_HEIGHT,
+  MIN_EXPANDED_EXTERNAL_WINDOW_WIDTH,
+  isExternalWindowFullyExpanded,
+  type ExternalWindowOverlayRect,
+  type InwardDofOverlayMode,
+} from './dof-overlay-injector';
 export {
   cancelElementAnnotationPicker,
   runElementAnnotationPicker,

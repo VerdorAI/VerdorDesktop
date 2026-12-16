@@ -28,6 +28,7 @@ import {
   flattenTurns,
   hydrateSessionSnapshot,
   mergePendingApprovals,
+  mergeRefreshedSessionSnapshot,
   prependOlderSessionMessages,
   type SessionViewState,
 } from '@/entities/timeline/index';
@@ -38,6 +39,16 @@ import {
   sessionDraftKey,
 } from '@/features/composer/composerDraft';
 import { useConnectionStore } from './connection.store';
+import {
+  beforeLeaveSession,
+  buildSessionRightSideSanitizeContext,
+  enterSessionOptimistic,
+  flushPendingRightSidePersistence,
+  getCachedSessionRightSide,
+  handleSessionDeleted,
+  hydrateSessionFromServer,
+  resetCoordinatorForNodeSwitch,
+} from './right-side-session.coordinator';
 import { beginRecapSelection, refreshVisibleRecap } from './session-recap';
 import { useUiStore } from './ui.store';
 import { useUsageStore } from './usage.store';
@@ -88,6 +99,7 @@ export {
 // ==============================
 
 let selectSessionGen = 0;
+let historyWindowEpoch = 0;
 let refreshSessionsGen = 0;
 const subSessionLoadGenByParent = new Map<string, number>();
 const inFlightSubSessionLoadByParent = new Map<string, Promise<SessionSummary__Output[]>>();
@@ -479,6 +491,10 @@ function buildDeletedSessionCachePatch(
     firstMessageBySession: nextMessages,
     bootstrapRecordBySessionId: nextBootstrap,
     pendingForkDraftBySession: nextForkDraft,
+    pendingInitialRevealSessionId:
+      prev.pendingInitialRevealSessionId === deletedSessionId
+        ? null
+        : prev.pendingInitialRevealSessionId,
   };
 }
 
@@ -521,6 +537,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
   loadingSessions: false,
   loadingSnapshot: false,
   loadingOlderMessages: false,
+  olderMessagesError: null,
   sendingCommand: false,
   inFlightCommandsBySession: {},
   streamGapNotice: null,
@@ -532,6 +549,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
   userSendScrollNonce: 0,
   bootstrapRecordBySessionId: {},
   activeBootstrapHeader: null,
+  pendingInitialRevealSessionId: null,
   welcomeDraftMarkup: '',
   pendingForkDraftBySession: {},
 
@@ -1053,6 +1071,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
     const client = getVerdorClient();
     const prevId = get().activeSessionId;
     const gen = ++selectSessionGen;
+    historyWindowEpoch += 1;
 
     // 切换会话前先冲刷上一会话仍在批处理窗口内排队的流式帧。
     get().flushPendingFrames();
@@ -1062,6 +1081,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
       // 防止离开后在侧边栏被误判为「已完成待查看」。
       markSessionReadIfNeeded(prevId, resolveSessionKnownLatestSeq(prevId, get()));
       void flushPendingDraftPersistence();
+      beforeLeaveSession(prevId);
       void client.unwatchSession(prevId).catch(() => {});
     }
 
@@ -1102,10 +1122,14 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
         activeSubagentId: null,
         loadingSnapshot: true,
         loadingOlderMessages: false,
+        olderMessagesError: null,
         sendingCommand: (prev.inFlightCommandsBySession[sessionId] ?? 0) > 0,
         streamGapNotice: null,
       };
     });
+    if (prevId !== sessionId) {
+      enterSessionOptimistic(sessionId);
+    }
     markSessionReadIfNeeded(sessionId, resolveSessionKnownLatestSeq(sessionId, get()));
 
     try {
@@ -1113,8 +1137,15 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
       const snapshot = await client.getSessionSnapshot(sessionId, 200);
       clearSessionRecentlyDeleted(sessionId);
       const hydrated = hydrateSessionSnapshot(snapshot);
+      const isCurrentActive = selectSessionGen === gen && get().activeSessionId === sessionId;
+      const rightSideSanitizeCtx = buildSessionRightSideSanitizeContext(
+        hydrated.session ?? findSessionSummaryInStore(sessionId, get()),
+      );
+      hydrateSessionFromServer(sessionId, snapshot.rightSideState, rightSideSanitizeCtx, {
+        isCurrentActive,
+      });
       // 代次与目标会话双向守卫（incidents/0008）：防止慢回包覆盖新切换的会话。
-      if (selectSessionGen !== gen || get().activeSessionId !== sessionId) {
+      if (!isCurrentActive) {
         return hydrated;
       }
       acceptRecap(snapshot.recap);
@@ -1224,6 +1255,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
       const existingSummary = findSessionSummaryInStore(sessionId, get());
       if (isSessionNotFoundError(err)) {
         markSessionRecentlyDeleted(sessionId);
+        handleSessionDeleted(sessionId);
         if (selectSessionGen === gen && get().activeSessionId === sessionId) {
           const empty = createEmptySessionViewState();
           set({
@@ -1236,6 +1268,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
             loadingOlderMessages: false,
             streamGapNotice: null,
           });
+          enterSessionOptimistic(null);
           resetWorkspaceIfOwnedByDeletedSession(existingSummary);
           useUiStore.getState().pushToast('该对话不存在或已被删除', 'warning');
           void get().refreshSessions();
@@ -1254,6 +1287,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
           activeTurn: fallbackView.activeTurn,
           loadingSnapshot: false,
           loadingOlderMessages: false,
+          olderMessagesError: null,
         });
       }
       return fallbackView;
@@ -1276,31 +1310,48 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
       return;
     }
     const gen = selectSessionGen;
-    set({ loadingOlderMessages: true });
+    const epoch = historyWindowEpoch;
+    set({ loadingOlderMessages: true, olderMessagesError: null });
     try {
       const page = await getVerdorClient().listSessionMessages(sessionId, beforeSeq, 20);
-      if (selectSessionGen !== gen || get().activeSessionId !== sessionId) {
+      // 双向代次与历史窗口代次守卫（BUG 0148）：若在途期间发生切换会话、断流快照刷新或回退/重做，
+      // 直接丢弃过期分页响应，绝不允许将其拼接到已重置的新窗口之前造成整段历史跳段。
+      if (
+        selectSessionGen !== gen ||
+        historyWindowEpoch !== epoch ||
+        get().activeSessionId !== sessionId
+      ) {
         return;
       }
       set((prev) => {
-        const nextView = prependOlderSessionMessages(prev.view, page);
+        if (
+          selectSessionGen !== gen ||
+          historyWindowEpoch !== epoch ||
+          prev.activeSessionId !== sessionId
+        ) {
+          return prev;
+        }
+        const nextView = prependOlderSessionMessages(prev.view, page, beforeSeq);
         return {
           firstMessageBySession: reconcileFirstMessage(prev, sessionId, nextView),
           view: nextView,
           committedTurns: nextView.committedTurns,
           activeTurn: nextView.activeTurn,
           loadingOlderMessages: false,
+          olderMessagesError: null,
         };
       });
     } catch (err) {
-      if (selectSessionGen === gen && get().activeSessionId === sessionId) {
-        set((prev) => ({
+      if (
+        selectSessionGen === gen &&
+        historyWindowEpoch === epoch &&
+        get().activeSessionId === sessionId
+      ) {
+        const message = err instanceof Error ? err.message : String(err);
+        set({
           loadingOlderMessages: false,
-          view: {
-            ...prev.view,
-            lastError: err instanceof Error ? err.message : String(err),
-          },
-        }));
+          olderMessagesError: message || '更早历史加载失败',
+        });
       }
     }
   },
@@ -1308,9 +1359,11 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
   openNewSessionDraft: (workspaceRoot) => {
     const prevId = get().activeSessionId;
     selectSessionGen += 1;
+    historyWindowEpoch += 1;
     get().flushPendingFrames();
     if (prevId) {
       markSessionReadIfNeeded(prevId, resolveSessionKnownLatestSeq(prevId, get()));
+      beforeLeaveSession(prevId);
       void getVerdorClient().unwatchSession(prevId).catch(() => {});
     }
     const empty = createEmptySessionViewState();
@@ -1322,9 +1375,11 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
       committedTurns: empty.committedTurns,
       activeTurn: empty.activeTurn,
       loadingOlderMessages: false,
+      olderMessagesError: null,
       sendingCommand: false,
       streamGapNotice: null,
     }));
+    enterSessionOptimistic(null);
   },
 
   setSessionBootstrapRecord: (sessionId, record) => {
@@ -1336,6 +1391,28 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
         [id]: record,
       },
     }));
+  },
+
+  markBootstrapCollapsePlayed: (sessionId) => {
+    const id = sessionId.trim();
+    if (!id) return;
+    set((prev) => {
+      const existing = prev.bootstrapRecordBySessionId[id];
+      if (!existing || !existing.animateCollapse) return prev;
+      return {
+        bootstrapRecordBySessionId: {
+          ...prev.bootstrapRecordBySessionId,
+          [id]: {
+            ...existing,
+            animateCollapse: false,
+          },
+        },
+      };
+    });
+  },
+
+  setPendingInitialRevealSessionId: (sessionId) => {
+    set({ pendingInitialRevealSessionId: sessionId ? sessionId.trim() || null : null });
   },
 
   setActiveBootstrapHeader: (header) => {
@@ -1375,6 +1452,15 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
       void get().refreshSessions();
     }
     await get().selectSession(created.sessionId);
+    // 新建对话首次落盘初始 Right Side 模板（区分项目对话与自由对话，revision = 1）
+    const cachedAfterCreate = getCachedSessionRightSide(created.sessionId);
+    if (!cachedAfterCreate || cachedAfterCreate.revision === 0) {
+      const sanitizeCtx = buildSessionRightSideSanitizeContext(created);
+      hydrateSessionFromServer(created.sessionId, null, sanitizeCtx, {
+        isCurrentActive: get().activeSessionId === created.sessionId,
+        persistIfDefaultCreated: true,
+      });
+    }
     return created;
   },
 
@@ -1413,10 +1499,12 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
     }
 
     markSessionRecentlyDeleted(req.sessionId);
+    handleSessionDeleted(req.sessionId);
 
     // 删除成功后立刻退出该激活会话态，防止 refreshSessions 等待期间残留旧会话内容或触发 NOT_FOUND 请求。
     if (get().activeSessionId === req.sessionId) {
       selectSessionGen += 1;
+      historyWindowEpoch += 1;
       get().flushPendingFrames();
       const empty = createEmptySessionViewState();
       set({
@@ -1427,9 +1515,11 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
         activeTurn: empty.activeTurn,
         loadingSnapshot: false,
         loadingOlderMessages: false,
+        olderMessagesError: null,
         sendingCommand: false,
         streamGapNotice: null,
       });
+      enterSessionOptimistic(null);
       resetWorkspaceIfOwnedByDeletedSession(deletedSummary);
     }
 
@@ -2098,6 +2188,13 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
       );
       const nextPendingMap = derivePendingCounts(nextIdsMap, prev.pendingApprovalBySession);
 
+      const hasHistoryMutationFrame = relevant.some(
+        (frame) => frame.event === 'sessionRolledBack' || frame.event === 'sessionRedone',
+      );
+      if (hasHistoryMutationFrame) {
+        historyWindowEpoch += 1;
+      }
+
       return {
         sessions: nextSessions,
         firstMessageBySession: reconcileFirstMessage(prev, activeId, nextView),
@@ -2107,6 +2204,9 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
         pendingApprovalIdsBySession: nextIdsMap,
         pendingApprovalBySession: nextPendingMap,
         pendingForkDraftBySession: nextDrafts,
+        ...(hasHistoryMutationFrame
+          ? { loadingOlderMessages: false, olderMessagesError: null }
+          : {}),
       };
     });
     const hasToolCompleted = frames.some((f) => f.event === 'toolCallCompleted');
@@ -2171,6 +2271,8 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
   applySnapshotRefresh: (payload) => {
     if (payload.sessionId !== get().activeSessionId) return;
     get().flushPendingFrames();
+    // 递增历史窗口代次，作废此前在途的 loadOlderMessages 过期回包（BUG 0148）。
+    historyWindowEpoch += 1;
     refreshVisibleRecap(payload.sessionId);
     const hydrated = hydrateSessionSnapshot(payload.snapshot, get().view.deliveryDrafts);
     const message =
@@ -2178,26 +2280,29 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
         ? '连接曾发生丢帧，已从快照同步最新状态'
         : '连接已恢复，已从快照同步最新状态';
     set((prev) => {
-      const parentId = hydrated.session?.parentSessionId?.trim() ?? '';
+      if (prev.activeSessionId !== payload.sessionId) return prev;
+      // 若此前已向上翻页且新快照与现有窗口存在连续重叠锚点，安全保留较早历史前缀并绝不复活已回退轮次（BUG 0148）。
+      const mergedView = mergeRefreshedSessionSnapshot(prev.view, hydrated);
+      const parentId = mergedView.session?.parentSessionId?.trim() ?? '';
       const nextIdsMap = syncSessionApprovalsInMap(
         prev.pendingApprovalIdsBySession,
         payload.sessionId,
-        hydrated.pendingApprovals,
+        mergedView.pendingApprovals,
         parentId,
       );
       let nextSessions = prev.sessions;
-      if (hydrated.session) {
-        const target = hydrated.session;
+      if (mergedView.session) {
+        const target = mergedView.session;
         const idx = prev.sessions.findIndex((item) => item.sessionId === target.sessionId);
         if (idx >= 0) {
           const cur = prev.sessions[idx];
           const authoritativeTurnStatus = resolveAuthoritativeTurnStatus(
-            hydrated.turnStatus,
+            mergedView.turnStatus,
             target.turnStatus,
           );
           const authoritativeLatestSeq =
-            parseSeqNumber(hydrated.latestSeq) > parseSeqNumber(target.latestSeq)
-              ? hydrated.latestSeq
+            parseSeqNumber(mergedView.latestSeq) > parseSeqNumber(target.latestSeq)
+              ? mergedView.latestSeq
               : target.latestSeq;
           const mergedSummary = mergeSessionSummaryMonotonic(cur, {
             ...cur,
@@ -2245,10 +2350,12 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
       }
       return {
         sessions: nextSessions,
-        firstMessageBySession: reconcileFirstMessage(prev, payload.sessionId, hydrated),
-        view: hydrated,
-        committedTurns: hydrated.committedTurns,
-        activeTurn: hydrated.activeTurn,
+        firstMessageBySession: reconcileFirstMessage(prev, payload.sessionId, mergedView),
+        view: mergedView,
+        committedTurns: mergedView.committedTurns,
+        activeTurn: mergedView.activeTurn,
+        loadingOlderMessages: false,
+        olderMessagesError: null,
         streamGapNotice: {
           sessionId: payload.sessionId,
           reason: payload.reason,
@@ -2301,12 +2408,14 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
         refreshVisibleRecap(changed.sessionId, 'deleted');
         const deletedId = changed.sessionId;
         markSessionRecentlyDeleted(deletedId);
+        handleSessionDeleted(deletedId);
         const currentState = get();
         const deletedSummary = findSessionSummaryInStore(deletedId, currentState);
         const deletedParentId = findParentSessionIdForSub(deletedId, currentState);
         const wasActive = currentState.activeSessionId === deletedId;
         if (wasActive) {
           selectSessionGen += 1;
+          historyWindowEpoch += 1;
           get().flushPendingFrames();
           const client = getVerdorClient();
           if (typeof client.unwatchSession === 'function') {
@@ -2321,8 +2430,10 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
             activeTurn: empty.activeTurn,
             loadingSnapshot: false,
             loadingOlderMessages: false,
+            olderMessagesError: null,
             streamGapNotice: null,
           });
+          enterSessionOptimistic(null);
           resetWorkspaceIfOwnedByDeletedSession(deletedSummary);
         }
         set((prev) => buildDeletedSessionCachePatch(prev, deletedId, deletedParentId));
@@ -2375,11 +2486,13 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
 
       if (action === 'deleted') {
         markSessionRecentlyDeleted(sessionId);
+        handleSessionDeleted(sessionId);
         const currentState = get();
         const deletedSummary = findSessionSummaryInStore(sessionId, currentState);
         const wasActive = currentState.activeSessionId === sessionId;
         if (wasActive) {
           selectSessionGen += 1;
+          historyWindowEpoch += 1;
           get().flushPendingFrames();
           const client = getVerdorClient();
           if (typeof client.unwatchSession === 'function') {
@@ -2394,8 +2507,10 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
             activeTurn: empty.activeTurn,
             loadingSnapshot: false,
             loadingOlderMessages: false,
+            olderMessagesError: null,
             streamGapNotice: null,
           });
+          enterSessionOptimistic(null);
           resetWorkspaceIfOwnedByDeletedSession(deletedSummary);
         }
         get().removeSubSession(normalizedParentId, sessionId);
@@ -2697,8 +2812,11 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
   },
 
   reset: () => {
+    void flushPendingRightSidePersistence();
+    resetCoordinatorForNodeSwitch();
     useUsageStore.getState().reset();
     selectSessionGen += 1;
+    historyWindowEpoch += 1;
     refreshSessionsGen += 1;
     subSessionLoadGenByParent.clear();
     clearRefreshCoordinators();
@@ -2718,6 +2836,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
       loadingSessions: false,
       loadingSnapshot: false,
       loadingOlderMessages: false,
+      olderMessagesError: null,
       sendingCommand: false,
       inFlightCommandsBySession: {},
       streamGapNotice: null,
@@ -2729,6 +2848,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
       userSendScrollNonce: 0,
       bootstrapRecordBySessionId: {},
       activeBootstrapHeader: null,
+      pendingInitialRevealSessionId: null,
       welcomeDraftMarkup: '',
       pendingForkDraftBySession: {},
     });

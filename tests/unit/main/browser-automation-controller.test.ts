@@ -403,4 +403,220 @@ describe('BrowserAutomationController', () => {
     expect(imgClick.ok).toBe(true);
     expect(JSON.parse(imgClick.resultJson!)).toMatchObject({ clicked: 'proportional_point', x: 200, y: 300 });
   });
+
+  it('materializes background session tabs silently offscreen without waiting for ack and skips visual pacing', async () => {
+    const wcMap = new Map<BrowserSurfaceKey, ReturnType<typeof createMockWebContents>>();
+    const occluded = new Set<BrowserSurfaceKey>();
+    const materializeEvents: BrowserTabMaterializeEvent[] = [];
+    const ensureIsolatedSurface = vi.fn(
+      (
+        k: BrowserSurfaceKey,
+        _sid: string,
+        _bounds?: unknown,
+        opts?: { hiddenOffscreen?: boolean },
+      ) => {
+        const wc = createMockWebContents('http://localhost:3000');
+        wcMap.set(k, wc);
+        if (opts?.hiddenOffscreen) occluded.add(k);
+        return wc;
+      },
+    );
+    const moveVirtualCursor = vi.fn(() => ({ fromX: 0, fromY: 0, durationMs: 300 }));
+    const pulseVirtualCursorClick = vi.fn();
+    const triggerScreenshotWave = vi.fn();
+    const setSurfaceDofMode = vi.fn();
+    let mainVisible = true;
+
+    const surfaces = {
+      setHooks: vi.fn(),
+      setSurfaceDofMode,
+      isSurfaceOccluded: (k: BrowserSurfaceKey) => occluded.has(k),
+      isSurfaceVisualPacingEnabled: () => true,
+      moveVirtualCursor,
+      pulseVirtualCursorClick,
+      triggerScreenshotWave,
+      getWebContents: (k: BrowserSurfaceKey) => wcMap.get(k) ?? null,
+      getSurfaceBounds: () => ({ x: 0, y: 0, width: 390, height: 844 }),
+      ensureIsolatedSurface,
+      disposeView: vi.fn((k: BrowserSurfaceKey) => {
+        wcMap.delete(k);
+        occluded.delete(k);
+      }),
+    } as unknown as BrowserSurfaceManager;
+
+    // 刻意不回执 ackTabMaterialized：若误走前台轨道必然超时挂起。
+    const controller = new BrowserAutomationController({
+      surfaces,
+      isMainWindowVisible: () => mainVisible,
+      onControlStateChanged: vi.fn(),
+      onTabMaterializeRequest: (ev) => materializeEvents.push(ev),
+      onElementAnnotated: vi.fn(),
+    });
+    controller.setActiveSession('sess-foreground');
+
+    const openMobile = await controller.executeCommand({
+      requestId: 'bg-open-1',
+      sessionId: 'sess-bg',
+      tabId: '',
+      action: 'open',
+      payloadJson: JSON.stringify({ url: 'http://localhost:3000/mobile', viewport: 'mobile_390' }),
+      timeoutMs: 3000,
+      expectedControlEpoch: 0,
+    });
+    expect(openMobile.ok).toBe(true);
+    const opened = JSON.parse(openMobile.resultJson!);
+    expect(opened.surface_key).toMatch(/^s:sess-bg::pane-0::ai-/);
+    expect(materializeEvents).toHaveLength(1);
+    expect(materializeEvents[0]).toMatchObject({
+      sessionId: 'sess-bg',
+      surfaceKey: opened.surface_key,
+      viewport: 'mobile_390',
+      background: true,
+    });
+    expect(ensureIsolatedSurface).toHaveBeenCalledWith(
+      opened.surface_key,
+      'sess-bg',
+      { x: 0, y: 0, width: 390, height: 844, insetPx: 0 },
+      { hiddenOffscreen: true },
+    );
+    expect(controller.isSurfaceVisualPacingEnabled(opened.surface_key)).toBe(false);
+    expect(setSurfaceDofMode).toHaveBeenCalledWith(opened.surface_key, 'idle');
+
+    // 后台会话连续执行 snapshot / click / fill / screenshot：零观赏延迟、零海浪/虚拟鼠标穿透、整串直插输入。
+    const wc = wcMap.get(opened.surface_key)!;
+    const runBg = (requestId: string, action: string, payload: Record<string, unknown> = {}) =>
+      controller.executeCommand({
+        requestId,
+        sessionId: 'sess-bg',
+        tabId: opened.tab_id,
+        action,
+        payloadJson: JSON.stringify(payload),
+        timeoutMs: 3000,
+        expectedControlEpoch: opened.control_epoch,
+      });
+    expect((await runBg('bg-snap', 'snapshot')).ok).toBe(true);
+    expect((await runBg('bg-click', 'click', { ref: 'e1@1' })).ok).toBe(true);
+    wc.debugger.sendCommand.mockClear();
+    expect((await runBg('bg-fill', 'fill', { ref: 'e1@1', value: 'FastInput' })).ok).toBe(true);
+    expect((await runBg('bg-shot', 'screenshot')).ok).toBe(true);
+
+    expect(triggerScreenshotWave).not.toHaveBeenCalled();
+    expect(moveVirtualCursor).not.toHaveBeenCalled();
+    expect(pulseVirtualCursorClick).not.toHaveBeenCalled();
+    const inserted = wc.debugger.sendCommand.mock.calls
+      .filter(([method]) => method === 'Input.insertText')
+      .map(([, params]) => (params as { text?: string })?.text);
+    expect(inserted).toEqual(['FastInput']);
+
+    // 当主窗口隐藏时，即便活跃会话也自动走后台静默离屏轨道（默认 1280×800）。
+    mainVisible = false;
+    const hiddenFgOpen = await controller.executeCommand({
+      requestId: 'bg-open-2',
+      sessionId: 'sess-foreground',
+      tabId: '',
+      action: 'open',
+      payloadJson: JSON.stringify({ url: 'http://localhost:3000/fg' }),
+      timeoutMs: 3000,
+      expectedControlEpoch: 0,
+    });
+    expect(hiddenFgOpen.ok).toBe(true);
+    expect(ensureIsolatedSurface).toHaveBeenLastCalledWith(
+      JSON.parse(hiddenFgOpen.resultJson!).surface_key,
+      'sess-foreground',
+      { x: 0, y: 0, width: 1280, height: 800, insetPx: 0 },
+      { hiddenOffscreen: true },
+    );
+    expect(materializeEvents.at(-1)?.background).toBe(true);
+  });
+
+  it('isolates concurrent multi-session tabs with identical tabIds and revokes only the target session', async () => {
+    const wcMap = new Map<BrowserSurfaceKey, ReturnType<typeof createMockWebContents>>();
+    const disposeView = vi.fn((k: BrowserSurfaceKey) => {
+      wcMap.delete(k);
+    });
+    const surfaces = {
+      setHooks: vi.fn(),
+      setSurfaceDofMode: vi.fn(),
+      isSurfaceOccluded: () => true,
+      getWebContents: (k: BrowserSurfaceKey) => wcMap.get(k) ?? null,
+      getSurfaceBounds: () => ({ x: 0, y: 0, width: 1280, height: 800 }),
+      ensureIsolatedSurface: (k: BrowserSurfaceKey) => {
+        const wc = createMockWebContents('http://localhost:3000');
+        wcMap.set(k, wc);
+        return wc;
+      },
+      disposeView,
+    } as unknown as BrowserSurfaceManager;
+
+    const controller = new BrowserAutomationController({
+      surfaces,
+      onControlStateChanged: vi.fn(),
+      onTabMaterializeRequest: vi.fn(),
+      onElementAnnotated: vi.fn(),
+    });
+    controller.setActiveSession('sess-other');
+
+    // 会话 A 和会话 B 同时打开 AI 隔离标签，并各自移交相同 tabId ('shared-tab') 的手动标签。
+    const openA = await controller.executeCommand({
+      requestId: 'm-a',
+      sessionId: 'sess-a',
+      tabId: '',
+      action: 'open',
+      payloadJson: JSON.stringify({ url: 'http://localhost:3000/a' }),
+      timeoutMs: 3000,
+      expectedControlEpoch: 0,
+    });
+    const openB = await controller.executeCommand({
+      requestId: 'm-b',
+      sessionId: 'sess-b',
+      tabId: '',
+      action: 'open',
+      payloadJson: JSON.stringify({ url: 'http://localhost:3000/b' }),
+      timeoutMs: 3000,
+      expectedControlEpoch: 0,
+    });
+    const aiA = JSON.parse(openA.resultJson!);
+    const aiB = JSON.parse(openB.resultJson!);
+
+    const manualA: BrowserSurfaceKey = 's:sess-a::pane-0::shared-tab';
+    const manualB: BrowserSurfaceKey = 's:sess-b::pane-0::shared-tab';
+    wcMap.set(manualA, createMockWebContents('http://localhost:4001'));
+    wcMap.set(manualB, createMockWebContents('http://localhost:4002'));
+    const handA = await controller.setTabControlState(manualA, 'handoff', 'sess-a');
+    const handB = await controller.setTabControlState(manualB, 'handoff', 'sess-b');
+    expect(handA.controlState).toBe('agent_controlled');
+    expect(handB.controlState).toBe('agent_controlled');
+
+    // 精准撤销 sess-a：仅释放 sess-a 的手动租约并销毁 sess-a 的 AI 隔离视图，sess-b 全部受控标签零影响！
+    controller.revokeSession('sess-a', 'session_deleted');
+    expect(disposeView).toHaveBeenCalledWith(aiA.surface_key);
+    expect(disposeView).not.toHaveBeenCalledWith(manualA);
+    expect(disposeView).not.toHaveBeenCalledWith(aiB.surface_key);
+    expect(controller.isSurfaceControlled(aiA.surface_key)).toBe(false);
+    expect(controller.isSurfaceControlled(manualA)).toBe(false);
+    expect(controller.isSurfaceControlled(aiB.surface_key)).toBe(true);
+    expect(controller.isSurfaceControlled(manualB)).toBe(true);
+
+    // sess-b 的两个标签（AI 标签与同名 shared-tab）仍可正常执行指令。
+    const snapB = await controller.executeCommand({
+      requestId: 'm-b-snap',
+      sessionId: 'sess-b',
+      tabId: aiB.tab_id,
+      action: 'snapshot',
+      payloadJson: '{}',
+      timeoutMs: 3000,
+      expectedControlEpoch: aiB.control_epoch,
+    });
+    const snapManualB = await controller.executeCommand({
+      requestId: 'm-b-manual-snap',
+      sessionId: 'sess-b',
+      tabId: 'shared-tab',
+      action: 'snapshot',
+      payloadJson: '{}',
+      timeoutMs: 3000,
+      expectedControlEpoch: handB.controlEpoch,
+    });
+    expect(snapB.ok).toBe(true);
+    expect(snapManualB.ok).toBe(true);
+  });
 });

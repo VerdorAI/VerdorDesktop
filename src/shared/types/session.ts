@@ -81,6 +81,8 @@ import type { SessionConfigChoice, SessionConfigChoice__Output } from '../gen/ve
 import type { SessionConfigOption, SessionConfigOption__Output } from '../gen/verdor/core/v1/SessionConfigOption';
 import type { SessionForkPoint, SessionForkPoint__Output } from '../gen/verdor/core/v1/SessionForkPoint';
 import type { SessionRedoneEvent, SessionRedoneEvent__Output } from '../gen/verdor/core/v1/SessionRedoneEvent';
+import type { SessionRightSideChangedNotice, SessionRightSideChangedNotice__Output } from '../gen/verdor/core/v1/SessionRightSideChangedNotice';
+import type { SessionRightSideState, SessionRightSideState__Output } from '../gen/verdor/core/v1/SessionRightSideState';
 import type { SessionRolledBackEvent, SessionRolledBackEvent__Output } from '../gen/verdor/core/v1/SessionRolledBackEvent';
 import type { SessionRuntimeState, SessionRuntimeState__Output } from '../gen/verdor/core/v1/SessionRuntimeState';
 import type { SessionServerFrame__Output } from '../gen/verdor/core/v1/SessionServerFrame';
@@ -204,6 +206,10 @@ export type {
   RollbackSessionResponse__Output,
   SessionRedoneEvent,
   SessionRedoneEvent__Output,
+  SessionRightSideChangedNotice,
+  SessionRightSideChangedNotice__Output,
+  SessionRightSideState,
+  SessionRightSideState__Output,
   SessionRolledBackEvent,
   SessionRolledBackEvent__Output,
   ForkSessionResponse,

@@ -1,7 +1,11 @@
 import * as React from 'react';
 import type { DesktopBrowserBridge } from '@shared/contracts/apis/browser';
 import type { BrowserViewportBounds } from '@shared/types/browser';
-import { useBrowserStore } from '@/stores/browser.store';
+import {
+  DEFAULT_BROWSER_SESSION_ID,
+  parseBrowserSurfaceKey,
+  useBrowserStore,
+} from '@/stores/browser.store';
 import {
   MOBILE_BREAKPOINT_PX,
   isRightBaseInlineDetail,
@@ -85,8 +89,20 @@ export function useBrowserOcclusion(
 
     const flushPendingMaterializations = () => {
       if (!bridge?.ackTabMaterialized) return;
-      const list = useBrowserStore.getState().pendingMaterializations;
-      const matched = list.filter((item) => item.surfaceKey.startsWith(`${paneKey}::`));
+      const browserState = useBrowserStore.getState();
+      const currentSessionId = browserState.activeSessionId;
+      const matched = browserState.pendingMaterializations.filter((item) => {
+        if (item.background) return false;
+        const parsed = parseBrowserSurfaceKey(item.surfaceKey);
+        if (parsed.paneKey !== paneKey) return false;
+        if (
+          currentSessionId !== DEFAULT_BROWSER_SESSION_ID &&
+          item.sessionId !== currentSessionId
+        ) {
+          return false;
+        }
+        return true;
+      });
       if (matched.length === 0) return;
       const rect = readRect();
       const bounds = toNativeBounds(rect);
@@ -141,6 +157,7 @@ export function useBrowserOcclusion(
         flushPendingMaterializations();
       }
       if (
+        state.activeSessionId !== previous.activeSessionId ||
         state.byPane[paneKey].preset !== previous.byPane[paneKey].preset ||
         state.byPane[paneKey].activeTabId !== previous.byPane[paneKey].activeTabId
       ) {
@@ -171,7 +188,7 @@ export function useBrowserOcclusion(
       window.removeEventListener('resize', onResize);
       window.removeEventListener('transitionend', onTransitionEnd, true);
       window.removeEventListener('transitioncancel', onTransitionEnd, true);
-      surface?.dispose();
+      surface?.dispose({ preserveLiveTabs: true });
     };
   }, [bridge, paneIdx, paneKey]);
 

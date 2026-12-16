@@ -16,6 +16,8 @@ import {
   useActiveLabelDrag,
 } from '@/components/label-drag';
 import { cn } from '@/lib/utils';
+import { recordActiveDragGeometry } from '@/stores/right-side-session.coordinator';
+import { useSessionStore } from '@/stores/session.store';
 import {
   FLOATING_EDGE_GAP,
   RIGHT_INLINE_DETAIL_MIN_WIDTH,
@@ -488,6 +490,7 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
     useUiStore.getState().setRightDragging(true);
 
     const isSheetDrag = isOverlaySheet;
+    let lastDraggedWidth: number | null = null;
     const handleMouseMove = (moveEvent: MouseEvent) => {
       const vw =
         typeof window !== 'undefined' && window.innerWidth > 0
@@ -501,11 +504,13 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
       if (isSheetDrag) {
         // 覆盖详情模式：在 [RIGHT_MIN_WIDTH, sheetMax] 内独立拖拽，不挤压主对话走廊
         const clamped = Math.max(RIGHT_MIN_WIDTH, Math.min(currentSheetMax, Math.round(rawTarget)));
+        lastDraggedWidth = clamped;
         setPaneSheetWidth(paneIdx, clamped);
       } else {
         // 基础模式：受当前视口与主对话最小留白动态约束，拉宽达到阈值后自动内嵌双栏直显
         const maxBase = computeRightBaseMaxWidth(vw, sidebarActiveForBase, uiState.sidebarWidth);
         const clamped = Math.max(RIGHT_MIN_WIDTH, Math.min(maxBase, Math.round(rawTarget)));
+        lastDraggedWidth = clamped;
         setRightBaseWidth(clamped);
       }
     };
@@ -513,6 +518,18 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
     const cleanup = () => {
       document.body.classList.remove('resizing-col');
       useUiStore.getState().setRightDragging(false);
+      if (lastDraggedWidth !== null) {
+        const activeSid = useSessionStore.getState().activeSessionId;
+        if (activeSid) {
+          if (isSheetDrag) {
+            recordActiveDragGeometry(activeSid, {
+              customSheetWidth: { paneIdx, width: lastDraggedWidth },
+            });
+          } else {
+            recordActiveDragGeometry(activeSid, { rightBaseWidth: lastDraggedWidth });
+          }
+        }
+      }
       window.removeEventListener('mousemove', handleMouseMove);
       window.removeEventListener('mouseup', cleanup);
       window.removeEventListener('blur', cleanup);

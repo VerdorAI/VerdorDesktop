@@ -20,6 +20,7 @@ interface BrowserSurfaceOptions {
 }
 
 interface TabSurfaceEntry {
+  readonly sessionId: string;
   hasSurface: boolean;
   hidden?: boolean;
   visibilityRevision: number;
@@ -34,12 +35,12 @@ export function getNativeBrowserBridge(): DesktopBrowserBridge | undefined {
 }
 
 /**
- * 协调单个右侧分栏下多个 Chromium 浏览器标签页表面的显式导航、折叠/切换保活、遮挡与回收。
+ * 协调单个右侧分栏下多个 Chromium 浏览器标签页表面的显式导航、折叠/切会话保活、懒加载、遮挡与回收。
  *
  * @remarks
- * - 仅在标签页被关闭、清空或整个浏览器模块卸载时销毁 `WebContentsView`；
- * - 折叠 Sheet、切换后台标签或切换其他右侧模块时仅隐藏视图并保留页面实例与滚动定位，
- *   再次展开或切回时直接同步边界并恢复可见，绝不重复 `navigate` 刷新页面。
+ * - 仅在标签页于当前会话被显式关闭或清空时销毁 `WebContentsView`；
+ * - 切离会话或组件卸载时若标签仍存活于对应会话分桶，跳过 `disposeView` 交由协调器 `suspendSessionSurfaces` 隐藏保活；
+ * - 处于 `hydratedLazy === true` 的持久化恢复标签在未展开/未激活前绝不触发 `navigate` 创建原生视图。
  */
 export function connectBrowserSurface({
   paneKey, bridge, getBounds, initiallyOccluded,
@@ -49,14 +50,18 @@ export function connectBrowserSurface({
   let occluded = initiallyOccluded;
   let disposed = false;
 
-  function readPane() {
-    return useBrowserStore.getState().byPane[paneKey];
+  function readState() {
+    const state = useBrowserStore.getState();
+    return {
+      activeSessionId: state.activeSessionId,
+      pane: state.byPane[paneKey],
+    };
   }
 
-  function getOrCreateEntry(surfaceKey: BrowserSurfaceKey): TabSurfaceEntry {
+  function getOrCreateEntry(surfaceKey: BrowserSurfaceKey, sessionId: string): TabSurfaceEntry {
     let entry = entries.get(surfaceKey);
     if (!entry) {
-      entry = { hasSurface: false, visibilityRevision: 0 };
+      entry = { sessionId, hasSurface: false, visibilityRevision: 0 };
       entries.set(surfaceKey, entry);
     }
     return entry;
@@ -78,8 +83,19 @@ export function connectBrowserSurface({
     store.setSnapshotDataUrl(surfaceKey, null);
   }
 
-  function releaseAll() {
-    for (const surfaceKey of [...entries.keys()]) {
+  function releaseAll(preserveLiveTabs = false) {
+    const bySession = preserveLiveTabs ? useBrowserStore.getState().bySession : null;
+    for (const [surfaceKey, entry] of [...entries.entries()]) {
+      if (preserveLiveTabs && bySession) {
+        const bucket = bySession[entry.sessionId];
+        const stillLive = bucket?.byPane[paneKey].tabs.some((tab) => tab.surfaceKey === surfaceKey);
+        if (stillLive) {
+          entry.visibilityRevision += 1;
+          entry.pendingNavigation = undefined;
+          entries.delete(surfaceKey);
+          continue;
+        }
+      }
       releaseSurface(surfaceKey);
     }
   }
@@ -148,14 +164,20 @@ export function connectBrowserSurface({
 
   function refresh() {
     if (disposed) return;
-    const pane = readPane();
+    const { activeSessionId, pane } = readState();
     const aliveSurfaceKeys = new Set<BrowserSurfaceKey>();
     for (const tab of pane.tabs) {
       aliveSurfaceKeys.add(tab.surfaceKey);
     }
 
-    // 1. 仅回收已被显式关闭或清空的标签页视图。
-    for (const existingKey of [...entries.keys()]) {
+    // 1. 仅回收当前会话内被显式关闭/清空的标签页视图；切到其他会话时仅卸下本控制器跟踪，绝不调用 disposeView。
+    for (const [existingKey, existingEntry] of [...entries.entries()]) {
+      if (existingEntry.sessionId !== activeSessionId) {
+        existingEntry.visibilityRevision += 1;
+        existingEntry.pendingNavigation = undefined;
+        entries.delete(existingKey);
+        continue;
+      }
       if (!aliveSurfaceKeys.has(existingKey)) {
         releaseSurface(existingKey);
       }
@@ -163,7 +185,7 @@ export function connectBrowserSurface({
 
     const bounds = getBounds();
 
-    // 2. 后台标签页统一隐藏保活（绝不销毁或重新加载），活跃标签页按展开/遮挡状态协调显示。
+    // 2. 后台标签页统一隐藏保活；懒加载标签在真正展开激活前绝不创建原生视图。
     for (const tab of pane.tabs) {
       const url = normalizeAllowedBrowserUrl(tab.url);
       if (!url) {
@@ -180,12 +202,22 @@ export function connectBrowserSurface({
         continue;
       }
 
-      const entry = getOrCreateEntry(tab.surfaceKey);
       const shouldHide = occluded || !bounds || Boolean(tab.navState?.lastError);
+
+      // 持久化恢复或 LRU 驱逐后的懒加载标签：在遮挡/折叠态下绝不创建原生视图。
+      if (tab.hydratedLazy && shouldHide) {
+        continue;
+      }
+
+      const entry = getOrCreateEntry(tab.surfaceKey, activeSessionId);
       if (shouldHide) {
         hideSurface(tab.surfaceKey, entry, occluded);
       }
       if (!bounds) continue;
+
+      if (tab.hydratedLazy) {
+        useBrowserStore.getState().markTabActivated(paneKey, tab.id, activeSessionId);
+      }
 
       const reqToken = tab.navigationRequest?.token;
       if (tab.managedByAgent && reqToken === undefined) {
@@ -214,7 +246,10 @@ export function connectBrowserSurface({
   });
 
   const unsubscribeStore = useBrowserStore.subscribe((state, previous) => {
-    if (state.byPane[paneKey] !== previous.byPane[paneKey]) {
+    if (
+      state.activeSessionId !== previous.activeSessionId ||
+      state.byPane[paneKey] !== previous.byPane[paneKey]
+    ) {
       refresh();
     }
   });
@@ -227,12 +262,12 @@ export function connectBrowserSurface({
       occluded = next;
       refresh();
     },
-    dispose() {
+    dispose(options?: { readonly preserveLiveTabs?: boolean }) {
       if (disposed) return;
       disposed = true;
       unsubscribeNavigation();
       unsubscribeStore();
-      releaseAll();
+      releaseAll(Boolean(options?.preserveLiveTabs));
     },
   };
 }

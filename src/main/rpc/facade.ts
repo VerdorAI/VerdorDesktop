@@ -157,6 +157,7 @@ import type {
   SendSessionCommandInput,
   SendSessionCommandResponse__Output,
   SerializedBackgroundFrame,
+  SessionRightSideRecordDto,
   SessionServerFrame__Output,
   SessionSnapshotRefreshEvent,
   SessionSummary__Output,
@@ -185,6 +186,8 @@ import type {
   UpsertMarketSourceInput,
   UpsertMcpServerInput,
   UpsertModelProviderInput,
+  UpsertSessionRightSideStateInput,
+  UpsertSessionRightSideStateResult,
   UpsertTagDefinitionInput,
   UpdateHarnessConfigInput,
   UpdateRegisteredRepoInput,
@@ -222,6 +225,8 @@ import {
 import {
   BackgroundRpcService,
   BrowserBridgeService,
+  ComputerBridgeService,
+  type ComputerBridgeDaemonHandler,
   ConfigRpcService,
   HubRpcService,
   NodeRpcService,
@@ -328,6 +333,7 @@ export class VerdorRpcFacade extends EventEmitter {
   /** `UsageService` 领域服务实例。 */
   public readonly usageService: UsageRpcService;
   public readonly browserBridgeService: BrowserBridgeService;
+  public readonly computerBridgeService: ComputerBridgeService;
 
   private connected = false;
   private endpointAddress = '';
@@ -351,6 +357,7 @@ export class VerdorRpcFacade extends EventEmitter {
     this.projectService = new ProjectRpcService(this.pool);
     this.usageService = new UsageRpcService(this.pool);
     this.browserBridgeService = new BrowserBridgeService(this.pool);
+    this.computerBridgeService = new ComputerBridgeService(this.pool);
 
     // 注入快照拉取函数，供 StreamHub 在遇到 StreamGapEvent 时自动执行断点快照恢复。
     this.streams = new RpcStreamHub({
@@ -474,6 +481,7 @@ export class VerdorRpcFacade extends EventEmitter {
           settled = true;
           this.streams.stopAll();
           this.browserBridgeService.stop('node_switched');
+          this.computerBridgeService.stop('node_switched');
           await this.pool.promoteNode(stagingNodeId, targetNodeId);
           this.endpointAddress = stagedEndpoint;
           this.transportLabel = stagedLabel;
@@ -500,6 +508,7 @@ export class VerdorRpcFacade extends EventEmitter {
     this.connected = false;
     this.streams.stopAll();
     this.browserBridgeService.stop();
+    this.computerBridgeService.stop('disconnected');
     await this.pool.disconnectAll();
     this.endpointAddress = '';
     this.transportLabel = '';
@@ -528,6 +537,27 @@ export class VerdorRpcFacade extends EventEmitter {
   /** 向 Daemon 推送单标签受控状态变更。 */
   public publishBrowserTabState(event: BrowserControlStateEvent): void {
     this.browserBridgeService.publishTabState(event);
+  }
+
+  /** 判断当前活跃节点的底层传输是否为本机直连 `uds` / Named Pipe（非 SSH / Direct TLS / Hub 中继）。 */
+  public isLocalUdsTransport(nodeId = DEFAULT_NODE_ID): boolean {
+    const conn = this.pool.get(nodeId);
+    return Boolean(conn && conn.dialed.targetKind === 'uds');
+  }
+
+  /** 注入主进程电脑控制协调器，用于响应本机专用 `ComputerService` 控制流。 */
+  public setComputerController(controller: ComputerBridgeDaemonHandler | null): void {
+    this.computerBridgeService.setController(controller);
+  }
+
+  /** 仅当 `isLocalTransport === true` 且底层目标为 `uds` 时启动 `ComputerService` 控制流。 */
+  public startComputerBridge(nodeId = DEFAULT_NODE_ID, isLocalTransport = false): void {
+    this.computerBridgeService.start(nodeId, isLocalTransport);
+  }
+
+  /** 停止本机 `ComputerService` 双向控制流并按需通知协调器撤销活跃占用。 */
+  public stopComputerBridge(revokeReason?: string): void {
+    this.computerBridgeService.stop(revokeReason);
   }
 
   /** 在目标节点执行协议握手，详见 {@link NodeRpcService.handshake}。 */
@@ -697,6 +727,27 @@ export class VerdorRpcFacade extends EventEmitter {
   /** 删除持久化输入框草稿（BUG 0133）。 */
   public deleteComposerDraft(draftKey: string, nodeId?: string): Promise<void> {
     return this.sessionService.deleteComposerDraft(draftKey, nodeId);
+  }
+
+  /** 读取指定会话持久化的 Right Side 协作布局状态（`design/0063`）。 */
+  public getSessionRightSideState(
+    sessionId: string,
+    nodeId?: string,
+  ): Promise<SessionRightSideRecordDto | null> {
+    return this.sessionService.getSessionRightSideState(sessionId, nodeId);
+  }
+
+  /** 幂等持久化指定会话的 Right Side 协作布局状态（`design/0063`）。 */
+  public upsertSessionRightSideState(
+    input: UpsertSessionRightSideStateInput,
+    nodeId?: string,
+  ): Promise<UpsertSessionRightSideStateResult> {
+    return this.sessionService.upsertSessionRightSideState(input, nodeId);
+  }
+
+  /** 幂等删除指定会话持久化的 Right Side 协作布局状态（`design/0063`）。 */
+  public deleteSessionRightSideState(sessionId: string, nodeId?: string): Promise<void> {
+    return this.sessionService.deleteSessionRightSideState(sessionId, nodeId);
   }
 
   /** 按游标向前分页懒加载更早期历史消息，详见 {@link SessionRpcService.listSessionMessages}。 */

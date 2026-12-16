@@ -9,6 +9,7 @@ import {
   Ellipsis,
   FolderGit2,
   GitBranch,
+  Globe,
   Loader2,
   MessageSquare,
   Pin,
@@ -20,6 +21,10 @@ import type { SessionSummary__Output } from '@shared/types/index';
 import { HarnessBrandIcon } from '@/components/icons';
 import { StatusMicroBadge, StatusSpine } from '@/components/ui/status-badge';
 import { cn } from '@/lib/utils';
+import {
+  resolveSessionBackgroundBrowserControlState,
+  useBrowserStore,
+} from '@/stores/browser.store';
 import { useConnectionStore } from '@/stores/connection.store';
 import { useProjectStore } from '@/stores/project.store';
 import { useSessionStore } from '@/stores/session.store';
@@ -154,6 +159,8 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
   const markSessionsReadBatch = useUiStore((s) => s.markSessionsReadBatch);
   const mergeRemoteReadSeqs = useUiStore((s) => s.mergeRemoteReadSeqs);
   const pushToast = useUiStore((s) => s.pushToast);
+  const browserBySession = useBrowserStore((s) => s.bySession);
+  const browserRemoteControlBySession = useBrowserStore((s) => s.remoteControlBySession);
 
   // 合并服务端持久化的 lastReadSeq，保障跨设备/重启后已读位点零回跳
   React.useEffect(() => {
@@ -583,6 +590,15 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
                       } = item;
                       const isActive = session.sessionId === activeSessionId;
                       const isArchiving = Boolean(archivingSessionIds[session.sessionId]);
+                      const bgBrowserControlState = !isActive
+                        ? resolveSessionBackgroundBrowserControlState(
+                            {
+                              bySession: browserBySession,
+                              remoteControlBySession: browserRemoteControlBySession,
+                            },
+                            session.sessionId,
+                          )
+                        : null;
                       const spineTone =
                         indicator === 'approval_needed'
                           ? 'amber'
@@ -782,6 +798,34 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
                                     >
                                       <GitBranch className="size-2.5 shrink-0 opacity-80" strokeWidth={1.75} />
                                       <span>{activeSubSessionCount}</span>
+                                    </span>
+                                  ) : null}
+
+                                  {bgBrowserControlState ? (
+                                    <span
+                                      data-slot="session-browser-control-badge"
+                                      data-browser-control-state={bgBrowserControlState}
+                                      className={cn(
+                                        'inline-flex h-4 shrink-0 items-center gap-0.5 rounded-full px-1.5 text-[10px] font-medium leading-none',
+                                        bgBrowserControlState === 'paused_by_human'
+                                          ? 'bg-[var(--verdor-amber)]/12 text-[var(--verdor-amber)]'
+                                          : 'bg-primary/10 text-primary',
+                                      )}
+                                      title={
+                                        bgBrowserControlState === 'paused_by_human'
+                                          ? '该对话的网页浏览已暂停，等待你的确认'
+                                          : '该对话正在后台浏览网页'
+                                      }
+                                      aria-label={
+                                        bgBrowserControlState === 'paused_by_human'
+                                          ? '网页浏览待接管'
+                                          : '后台浏览中'
+                                      }
+                                    >
+                                      <Globe className="size-2.5 shrink-0" strokeWidth={1.85} aria-hidden="true" />
+                                      <span>
+                                        {bgBrowserControlState === 'paused_by_human' ? '待接管' : '浏览中'}
+                                      </span>
                                     </span>
                                   ) : null}
                                 </div>

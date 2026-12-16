@@ -130,6 +130,7 @@ function makeSnapshot(
     approvalExecutions: [],
     runtimeState: null,
     composerDraft: null,
+    rightSideState: null,
   };
 }
 

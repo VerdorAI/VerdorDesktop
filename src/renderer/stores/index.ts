@@ -53,4 +53,7 @@ export * from './ui.store';
 export * from './plugin.store';
 export * from './project.store';
 export * from './browser.store';
+export * from './right-side-sanitizer';
+export * from './right-side-session.coordinator';
+export * from './computer.store';
 export * from './usage.store';

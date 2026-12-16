@@ -46,10 +46,13 @@ import type {
   RollbackSessionResponse__Output,
   SendSessionCommandInput,
   SendSessionCommandResponse__Output,
+  SessionRightSideRecordDto,
   SessionSummary__Output,
   SessionTagDefinition__Output,
   TaskScope,
   UpdateSessionMetadataInput,
+  UpsertSessionRightSideStateInput,
+  UpsertSessionRightSideStateResult,
   UpsertTagDefinitionInput,
 } from '../../types/index';
 import type { DesktopEventSubscriptions } from './workspace-config';
@@ -119,6 +122,17 @@ export interface SessionDesktopApi {
 
   /** 幂等删除指定草稿键对应的持久化输入框草稿。 */
   deleteComposerDraft(draftKey: string): Promise<void>;
+
+  /** 读取指定会话持久化的 Right Side 协作布局状态（不存在时返回 `null`，`design/0063`）。 */
+  getSessionRightSideState?(sessionId: string): Promise<SessionRightSideRecordDto | null>;
+
+  /** 幂等持久化指定会话的 Right Side 状态，支持可选乐观并发基线校验。 */
+  upsertSessionRightSideState?(
+    input: UpsertSessionRightSideStateInput,
+  ): Promise<UpsertSessionRightSideStateResult>;
+
+  /** 幂等删除指定会话的 Right Side 持久化状态。 */
+  deleteSessionRightSideState?(sessionId: string): Promise<void>;
 
   /**
    * 按游标向前分页懒加载指定会话更早期的结构化消息。

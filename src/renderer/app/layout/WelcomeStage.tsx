@@ -4,7 +4,6 @@
 
 import * as React from 'react';
 import { presentError } from '@/lib/presentError';
-import { FirstMessage } from '@/features/chat-timeline/FirstMessage';
 import { AnimatePresence, animate, m } from 'motion/react';
 import { useNavigate } from '@tanstack/react-router';
 import { Compass, History, Laptop, Sparkles, Wrench } from 'lucide-react';
@@ -18,6 +17,7 @@ import type {
 } from '@shared/types/index';
 import { AuthGuideCard, PendingFirstTurnDock } from '@/features/approval';
 import { BootstrapTimeline, sanitizeBootstrapCopyText } from '@/features/chat-timeline';
+import { scheduleInitialTurnAfterBoardExpand } from '@/features/chat-timeline/initialTurnHandoff';
 import {
   ComposerBar,
   DOCKED_RIM_PRIORITY,
@@ -38,6 +38,7 @@ import {
   CHOREO_DELAY_COMPOSER_SEC,
   CHOREO_DELAY_WELCOME_HERO_SEC,
   CHOREO_STAGGER_ITEM_SEC,
+  CHOREO_STAGGER_WELCOME_PILL_SEC,
   EASE_MICRO,
   SPRING_VELVET_CARD,
   SPRING_VELVET_COMPOSER,
@@ -55,6 +56,10 @@ import { consumeDraft, loadDraftFromServer, readDraft, updateDraft, useComposerD
 import { useConnectionStore } from '@/stores/connection.store';
 import { orderedDraftRepos } from '@/features/project-library/workspaceSelection';
 import { sanitizeWorkspaceRpcRoot, useProjectStore } from '@/stores/project.store';
+import {
+  buildSessionRightSideSanitizeContext,
+  hydrateSessionFromServer,
+} from '@/stores/right-side-session.coordinator';
 import {
   runSessionBootstrapStream,
   useSessionStore,
@@ -194,22 +199,48 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
   });
 
   const heroMotionRef = React.useRef<HTMLDivElement | null>(null);
+  const headingBlurRef = React.useRef<HTMLHeadingElement | null>(null);
+  const subtitleBlurRef = React.useRef<HTMLParagraphElement | null>(null);
   const suggestionsMotionRef = React.useRef<HTMLDivElement | null>(null);
   const composerDockRef = React.useRef<HTMLDivElement | null>(null);
   const pendingFlipFromTopRef = React.useRef<number | null>(null);
 
   const effectiveMotionMode = resolveEffectiveMotionMode(resolvedMotionMode, isWindowVisible);
 
-  const welcomeEnterPreset = React.useMemo(
+  // Act II 三层景深微错拍：状态胶囊 (+140ms) → 衬线问候语柔焦沁出 (+180ms) → 副标题轻落 (+215ms)
+  const heroDelayBaseMs = playStartupIntro ? Math.round(CHOREO_DELAY_WELCOME_HERO_SEC * 1000) : 0;
+
+  const statusPillTransition = React.useMemo(
     () =>
-      createTransientBlurPreset(resolvedMotionMode, {
-        radiusPx: playStartupIntro ? 2.5 : 0,
-        yPx: playStartupIntro ? 14 : 8,
-        durationMs: playStartupIntro ? 280 : 200,
-        delayMs: playStartupIntro ? Math.round(CHOREO_DELAY_WELCOME_HERO_SEC * 1000) : 0,
+      resolveVelvetTransition(resolvedMotionMode, SPRING_VELVET_CARD, {
+        delaySec: playStartupIntro ? CHOREO_DELAY_WELCOME_HERO_SEC : 0,
         isWindowVisible,
       }),
     [resolvedMotionMode, isWindowVisible, playStartupIntro],
+  );
+
+  const headingEnterPreset = React.useMemo(
+    () =>
+      createTransientBlurPreset(resolvedMotionMode, {
+        radiusPx: playStartupIntro ? 2.5 : 0,
+        yPx: playStartupIntro ? 12 : 6,
+        durationMs: playStartupIntro ? 260 : 180,
+        delayMs: playStartupIntro ? heroDelayBaseMs + 40 : 0,
+        isWindowVisible,
+      }),
+    [resolvedMotionMode, isWindowVisible, playStartupIntro, heroDelayBaseMs],
+  );
+
+  const subtitleEnterPreset = React.useMemo(
+    () =>
+      createTransientBlurPreset(resolvedMotionMode, {
+        radiusPx: playStartupIntro ? 1.8 : 0,
+        yPx: playStartupIntro ? 8 : 4,
+        durationMs: playStartupIntro ? 240 : 160,
+        delayMs: playStartupIntro ? heroDelayBaseMs + 75 : 0,
+        isWindowVisible,
+      }),
+    [resolvedMotionMode, isWindowVisible, playStartupIntro, heroDelayBaseMs],
   );
 
   const logoSpringTransition = React.useMemo(
@@ -230,7 +261,9 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
     (index: number) =>
       resolveVelvetTransition(resolvedMotionMode, SPRING_VELVET_CARD, {
         delaySec: playStartupIntro
-          ? CHOREO_DELAY_COMPOSER_SEC + 0.08 + computeStaggerDelaySec(index, CHOREO_STAGGER_ITEM_SEC)
+          ? CHOREO_DELAY_COMPOSER_SEC +
+            0.03 +
+            computeStaggerDelaySec(index, CHOREO_STAGGER_WELCOME_PILL_SEC)
           : computeStaggerDelaySec(index, CHOREO_STAGGER_ITEM_SEC),
         isWindowVisible,
       }),
@@ -258,11 +291,13 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
   }, [effectiveMotionMode]);
 
   React.useEffect(() => {
-    if (!welcomeEnterPreset.enabled) {
+    if (!headingEnterPreset.enabled) {
       clearInlineMotionFilter(heroMotionRef.current);
+      clearInlineMotionFilter(headingBlurRef.current);
+      clearInlineMotionFilter(subtitleBlurRef.current);
       clearInlineMotionFilter(suggestionsMotionRef.current);
     }
-  }, [welcomeEnterPreset.enabled]);
+  }, [headingEnterPreset.enabled]);
 
   const capabilities = getPlatformCapabilities();
 
@@ -663,11 +698,14 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
               animatedStepIds: animatedIds,
               totalDurationMs,
               isFallback: effectiveFallback,
+              animateCollapse: true,
             });
 
             void (async () => {
               try {
-                await finalizeCreatedSession(created, frozen.workspaceRoot, frozen.firstMessage);
+                // Act III 丝绒同步编排（对齐 0061 v7）：先完成会话水合且不提前渲染首条气泡，
+                // 切入会话后由初始化时间轴丝绒折叠与右侧看板同步展开，待完全展开后再解锁输入舱并由 macOS Genie 发射首条消息。
+                await finalizeCreatedSession(created, frozen.workspaceRoot, '');
                 if (activeTokenRef.current !== token) return;
 
                 await applyDraftSkillSelection(
@@ -677,22 +715,7 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
                 );
                 if (activeTokenRef.current !== token) return;
 
-                // 严格门控：仅在收到 BootstrapReadyEvent 并完成会话水合后才正式提交首条消息。
-                await sendCommand({
-                  sessionId: created.sessionId,
-                  submitTurn: {
-                    prompt: frozen.payload.prompt,
-                    mentions: [...frozen.payload.mentions],
-                    ...(frozen.payload.attachments && frozen.payload.attachments.length > 0
-                      ? { attachments: [...frozen.payload.attachments] }
-                      : {}),
-                    ...frozen.model,
-                  },
-                });
-                consumeDraft(draftKey, frozen.draft);
-                if (activeTokenRef.current !== token) return;
-
-                // 建会并发送首条消息成功后固化本次实际使用的智能体与模型偏好，防止下次新开回退旧选择（BUG 0102）。
+                // 建会就绪后固化本次实际使用的智能体与模型偏好，防止下次新开回退旧选择（BUG 0102）。
                 const committedProviderId = frozen.payload.providerId || selectedProviderId;
                 const committedModelValue =
                   frozen.model.modelProvider && frozen.model.modelId
@@ -708,6 +731,18 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
                 if (!legacyDaemonMode) {
                   setDraftRepoIds([]);
                 }
+
+                const submitTurnPayload = {
+                  prompt: frozen.payload.prompt,
+                  mentions: [...frozen.payload.mentions],
+                  ...(frozen.payload.attachments && frozen.payload.attachments.length > 0
+                    ? { attachments: [...frozen.payload.attachments] }
+                    : {}),
+                  ...frozen.model,
+                };
+                const capturedDraftKey = draftKey;
+                const capturedFrozenDraft = frozen.draft;
+
                 completedDispatchedRef.current = true;
                 setActiveBootstrapHeader(null);
                 submittingRef.current = false;
@@ -716,12 +751,29 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
                 const targetNodeId =
                   activeNodeId || useConnectionStore.getState().activeNodeId;
                 if (targetNodeId) {
+                  const initialSanitizeCtx = buildSessionRightSideSanitizeContext(created);
+                  hydrateSessionFromServer(created.sessionId, null, initialSanitizeCtx, {
+                    isCurrentActive: true,
+                    persistIfDefaultCreated: true,
+                  });
                   useUiStore.getState().applySessionStartBoard();
+                  scheduleInitialTurnAfterBoardExpand({
+                    sessionId: created.sessionId,
+                    firstMessage: frozen.firstMessage,
+                    submitTurn: submitTurnPayload,
+                    onConsumeDraft: () => consumeDraft(capturedDraftKey, capturedFrozenDraft),
+                  });
                   void navigate({
                     to: '/nodes/$nodeId/sessions/$sessionId',
                     params: { nodeId: targetNodeId, sessionId: created.sessionId },
                     replace: true,
                   });
+                } else {
+                  await sendCommand({
+                    sessionId: created.sessionId,
+                    submitTurn: submitTurnPayload,
+                  });
+                  consumeDraft(capturedDraftKey, capturedFrozenDraft);
                 }
               } catch (dispatchErr) {
                 if (activeTokenRef.current !== token) return;
@@ -766,6 +818,7 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
     setError(null);
     setBootstrapPhase('idle');
     setActiveBootstrapHeader(null);
+    setSyncVersion((v) => v + 1);
     settleSubmitOutcome('skipped');
   }, [setActiveBootstrapHeader, settleSubmitOutcome]);
 
@@ -926,7 +979,7 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
   );
 
   const welcomePlaceholder = isBootstrappingLayout
-    ? '会话环境激活中，可点击上方「取消并退回编辑」调整首条消息…'
+    ? '正在启动会话环境，就绪后自动发出…'
     : legacyDaemonMode
       ? effectiveWorkspaceRoot
         ? `你想在 ${projectName} 中处理哪项任务？`
@@ -989,18 +1042,18 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
             style={welcomeMaxWidthStyle}
             className="verdor-floating-scrollbar flex min-h-0 w-full flex-1 flex-col justify-start overflow-y-auto pr-2 pt-4 pb-6"
           >
-          {frozenTurn ? <FirstMessage text={frozenTurn.firstMessage} /> : null}
-          <BootstrapTimeline
-            steps={bootstrapSteps}
-            providerName={activeProviderDisplayName}
-            isBootstrapping={bootstrapPhase === 'bootstrapping' || bootstrapPhase === 'dispatching'}
-            isFallback={bootstrapFallback}
-            animatedStepIds={bootstrapAnimatedIdsRef.current}
-            onRetry={bootstrapPhase === 'failed' ? handleRetryBootstrap : undefined}
-            onBackToEdit={bootstrapPhase === 'failed' ? handleCancelAndRestoreDraft : undefined}
-          />
-        </div>
-      ) : null}
+            {/* 冷启动期间仅展示会话环境激活进度，绝不提前渲染已发出的用户气泡；待启动就绪正式发送后再于对话页呈现。 */}
+            <BootstrapTimeline
+              steps={bootstrapSteps}
+              providerName={activeProviderDisplayName}
+              isBootstrapping={bootstrapPhase === 'bootstrapping' || bootstrapPhase === 'dispatching'}
+              isFallback={bootstrapFallback}
+              animatedStepIds={bootstrapAnimatedIdsRef.current}
+              onRetry={bootstrapPhase === 'failed' ? handleRetryBootstrap : undefined}
+              onBackToEdit={bootstrapPhase === 'failed' ? handleCancelAndRestoreDraft : undefined}
+            />
+          </div>
+        ) : null}
 
       <div
         data-slot="welcome-stage-column"
@@ -1020,31 +1073,39 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
               exit={heroExitAnim}
               className="flex flex-col items-center select-none"
             >
-              {/* 共享品牌印记锚点：从 LaunchSplash 以 SPRING_VELVET_HERO 单段丝绒归中落位 */}
-              <m.div
-                layoutId="verdor-launch-emblem"
-                data-slot="welcome-brand-emblem"
-                initial={
-                  playStartupIntro && effectiveMotionMode === 'full'
-                    ? { opacity: 0.9, scale: 1.18, y: 12 }
-                    : false
-                }
-                animate={{ opacity: 1, scale: 1, y: 0 }}
-                transition={logoSpringTransition}
-                className="mb-3.5 flex size-12 items-center justify-center rounded-xl shadow-xs"
-              >
-                <VerdorBrandIcon size={48} />
-              </m.div>
+              {/* 共享品牌印记锚点：从 LaunchSplash 以 SPRING_VELVET_HERO 沿全屏中轴垂直飞渡落位，触位扩散一次落印轻漪 */}
+              <div className="relative mb-3.5 flex size-12 items-center justify-center">
+                {playStartupIntro && effectiveMotionMode === 'full' ? (
+                  <span
+                    aria-hidden="true"
+                    data-slot="welcome-emblem-settle-ripple"
+                    className="verdor-emblem-settle-ripple pointer-events-none absolute -inset-1.5 rounded-2xl border"
+                  />
+                ) : null}
+                <m.div
+                  layoutId="verdor-launch-emblem"
+                  data-slot="welcome-brand-emblem"
+                  initial={false}
+                  animate={{ opacity: 1, scale: 1, y: 0 }}
+                  transition={logoSpringTransition}
+                  className="relative flex size-12 items-center justify-center rounded-xl shadow-xs"
+                >
+                  <VerdorBrandIcon size={48} />
+                </m.div>
+              </div>
 
-              <m.div
-                initial={welcomeEnterPreset.initial}
-                animate={welcomeEnterPreset.animate}
-                transition={welcomeEnterPreset.transition}
-                onAnimationComplete={() => clearInlineMotionFilter(heroMotionRef.current)}
-                className="flex flex-col items-center"
-              >
-                <div
+              <div className="flex flex-col items-center">
+                <m.div
                   data-slot="welcome-status-pill"
+                  initial={
+                    playStartupIntro && effectiveMotionMode !== 'off'
+                      ? effectiveMotionMode === 'reduced'
+                        ? { opacity: 0 }
+                        : { opacity: 0, y: 10, scale: 0.97 }
+                      : false
+                  }
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  transition={statusPillTransition}
                   className="mb-3.5 inline-flex items-center gap-2 rounded-full border border-border/80 bg-card/85 px-3 py-1 text-[11.5px] text-muted-foreground shadow-2xs"
                 >
                   <span
@@ -1060,15 +1121,29 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
                     ·
                   </span>
                   <span className="max-w-[180px] truncate">{welcomeDeviceLabel}</span>
-                </div>
+                </m.div>
 
-                <h1 className="font-serif text-[32px] font-medium tracking-[-0.015em] text-foreground">
+                <m.h1
+                  ref={headingBlurRef}
+                  initial={headingEnterPreset.initial}
+                  animate={headingEnterPreset.animate}
+                  transition={headingEnterPreset.transition}
+                  onAnimationComplete={() => clearInlineMotionFilter(headingBlurRef.current)}
+                  className="font-serif text-[32px] font-medium tracking-[-0.015em] text-foreground"
+                >
                   {resolveTimeGreeting(greetingName)}
-                </h1>
-                <p className="mt-1.5 text-[14px] text-muted-foreground">
+                </m.h1>
+                <m.p
+                  ref={subtitleBlurRef}
+                  initial={subtitleEnterPreset.initial}
+                  animate={subtitleEnterPreset.animate}
+                  transition={subtitleEnterPreset.transition}
+                  onAnimationComplete={() => clearInlineMotionFilter(subtitleBlurRef.current)}
+                  className="mt-1.5 text-[14px] text-muted-foreground"
+                >
                   隐于数字幽篁之中，以静谧之心破解代码繁局
-                </p>
-              </m.div>
+                </m.p>
+              </div>
             </m.div>
           ) : null}
         </AnimatePresence>

@@ -22,6 +22,7 @@ import type {
   RollbackSessionInput,
   SendSessionCommandInput,
   UpdateSessionMetadataInput,
+  UpsertSessionRightSideStateInput,
   UpsertTagDefinitionInput,
 } from '../../shared/types';
 import type { ConnectionManager } from '../connection-manager';
@@ -125,6 +126,16 @@ export function registerSessionIpc(manager: ConnectionManager): string[] {
   );
   ipcMain.handle(IPC_INVOKE.sessionDeleteComposerDraft, (_evt, draftKey: string) =>
     bridge.deleteComposerDraft(draftKey),
+  );
+  ipcMain.handle(IPC_INVOKE.sessionGetRightSideState, (_evt, sessionId: string) =>
+    bridge.getSessionRightSideState(sessionId),
+  );
+  ipcMain.handle(
+    IPC_INVOKE.sessionUpsertRightSideState,
+    (_evt, input: UpsertSessionRightSideStateInput) => bridge.upsertSessionRightSideState(input),
+  );
+  ipcMain.handle(IPC_INVOKE.sessionDeleteRightSideState, (_evt, sessionId: string) =>
+    bridge.deleteSessionRightSideState(sessionId),
   );
   ipcMain.handle(
     IPC_INVOKE.sessionGetSnapshot,
@@ -273,6 +284,9 @@ export function registerSessionIpc(manager: ConnectionManager): string[] {
     IPC_INVOKE.sessionGetComposerDraft,
     IPC_INVOKE.sessionUpsertComposerDraft,
     IPC_INVOKE.sessionDeleteComposerDraft,
+    IPC_INVOKE.sessionGetRightSideState,
+    IPC_INVOKE.sessionUpsertRightSideState,
+    IPC_INVOKE.sessionDeleteRightSideState,
     IPC_INVOKE.sessionListMessages,
     IPC_INVOKE.sessionDelete,
     IPC_INVOKE.sessionWatch,

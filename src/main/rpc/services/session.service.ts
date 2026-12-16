@@ -1,7 +1,9 @@
 import crypto from 'node:crypto';
 import * as grpc from '@grpc/grpc-js';
+import type { SessionRightSideState__Output } from '../../../shared/gen/verdor/core/v1/SessionRightSideState';
 import type { SendSessionCommandRequest } from '../../../shared/proto-types';
 import {
+  SESSION_RIGHT_SIDE_SCHEMA_VERSION,
   normalizeCancelContinuationResponse,
   normalizeCommitContinuationResponse,
   normalizeContinuationMarkerProto,
@@ -57,13 +59,37 @@ import {
   type RollbackSessionResponse__Output,
   type SendSessionCommandInput,
   type SendSessionCommandResponse__Output,
+  type SessionRightSideRecordDto,
   type SessionSummary__Output,
   type SessionTagDefinition__Output,
   type UpdateSessionMetadataInput,
+  type UpsertSessionRightSideStateInput,
+  type UpsertSessionRightSideStateResult,
   type UpsertTagDefinitionInput,
 } from '../../../shared/types';
 import { formatGrpcError, type GrpcClientPool } from '../client-pool';
 import type { RpcStreamHub } from '../stream-hub';
+
+function normalizeSessionRightSideState(
+  raw?: SessionRightSideState__Output | null,
+): SessionRightSideRecordDto | null {
+  if (!raw || !raw.sessionId) {
+    return null;
+  }
+  const revisionNum = Number(raw.revision);
+  const updatedMsNum = Number(raw.updatedUnixMs);
+  return {
+    sessionId: raw.sessionId,
+    schemaVersion:
+      typeof raw.schemaVersion === 'number' && Number.isFinite(raw.schemaVersion)
+        ? raw.schemaVersion
+        : SESSION_RIGHT_SIDE_SCHEMA_VERSION,
+    revision: Number.isFinite(revisionNum) ? revisionNum : 0,
+    stateJson: typeof raw.stateJson === 'string' ? raw.stateJson : '{}',
+    updatedByClientId: typeof raw.updatedByClientId === 'string' ? raw.updatedByClientId : '',
+    updatedUnixMs: Number.isFinite(updatedMsNum) ? updatedMsNum : 0,
+  };
+}
 
 function buildCreateSessionPayload(req: CreateSessionInput) {
   return {
@@ -357,6 +383,7 @@ export class SessionRpcService {
               ? normalizeContinuationOperationProto(res.activeContinuation)
               : null,
             composerDraft: res.composerDraft ?? null,
+            rightSideState: res.rightSideState ?? null,
           });
         },
       );
@@ -434,6 +461,72 @@ export class SessionRpcService {
     return new Promise((resolve, reject) => {
       conn.session.deleteComposerDraft(
         { draftKey },
+        conn.buildMetadata(),
+        conn.buildCallOptions(),
+        (err) => (err ? reject(formatGrpcError(err)) : resolve()),
+      );
+    });
+  }
+
+  /** 读取指定会话持久化的 Right Side 协作布局状态（不存在时返回 `null`，`design/0063`）。 */
+  public getSessionRightSideState(
+    sessionId: string,
+    nodeId?: string,
+  ): Promise<SessionRightSideRecordDto | null> {
+    const conn = this.pool.require('SessionService', nodeId);
+    return new Promise((resolve, reject) => {
+      conn.session.getSessionRightSideState(
+        { sessionId },
+        conn.buildMetadata(),
+        conn.buildCallOptions(),
+        (err, res) =>
+          err
+            ? reject(formatGrpcError(err))
+            : resolve(normalizeSessionRightSideState(res?.state)),
+      );
+    });
+  }
+
+  /** 幂等持久化指定会话的 Right Side 协作布局状态，支持可选乐观并发基线校验（`design/0063`）。 */
+  public upsertSessionRightSideState(
+    input: UpsertSessionRightSideStateInput,
+    nodeId?: string,
+  ): Promise<UpsertSessionRightSideStateResult> {
+    const conn = this.pool.require('SessionService', nodeId);
+    const defaultClientId =
+      typeof this.pool.getClientId === 'function' ? this.pool.getClientId() : '';
+    return new Promise((resolve, reject) => {
+      conn.session.upsertSessionRightSideState(
+        {
+          sessionId: input.sessionId,
+          schemaVersion: input.schemaVersion ?? SESSION_RIGHT_SIDE_SCHEMA_VERSION,
+          expectedRevision:
+            input.expectedRevision !== undefined ? String(input.expectedRevision) : '0',
+          stateJson: input.stateJson,
+          clientId: input.clientId ?? defaultClientId,
+        },
+        conn.buildMetadata(),
+        conn.buildCallOptions(),
+        (err, res) => {
+          if (err) {
+            reject(formatGrpcError(err));
+            return;
+          }
+          resolve({
+            state: normalizeSessionRightSideState(res?.state),
+            conflict: Boolean(res?.conflict),
+          });
+        },
+      );
+    });
+  }
+
+  /** 幂等删除指定会话持久化的 Right Side 协作布局状态（`design/0063`）。 */
+  public deleteSessionRightSideState(sessionId: string, nodeId?: string): Promise<void> {
+    const conn = this.pool.require('SessionService', nodeId);
+    return new Promise((resolve, reject) => {
+      conn.session.deleteSessionRightSideState(
+        { sessionId },
         conn.buildMetadata(),
         conn.buildCallOptions(),
         (err) => (err ? reject(formatGrpcError(err)) : resolve()),

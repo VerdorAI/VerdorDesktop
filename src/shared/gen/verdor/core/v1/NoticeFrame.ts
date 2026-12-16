@@ -22,6 +22,8 @@ import type { HarnessCatalogChangedNotice as _verdor_core_v1_HarnessCatalogChang
 import type { RepoLibraryChangedNotice as _verdor_core_v1_RepoLibraryChangedNotice, RepoLibraryChangedNotice__Output as _verdor_core_v1_RepoLibraryChangedNotice__Output } from '../../../verdor/core/v1/RepoLibraryChangedNotice';
 import type { BrowserControlStateNotice as _verdor_core_v1_BrowserControlStateNotice, BrowserControlStateNotice__Output as _verdor_core_v1_BrowserControlStateNotice__Output } from '../../../verdor/core/v1/BrowserControlStateNotice';
 import type { PluginActionApprovalNotice as _verdor_core_v1_PluginActionApprovalNotice, PluginActionApprovalNotice__Output as _verdor_core_v1_PluginActionApprovalNotice__Output } from '../../../verdor/core/v1/PluginActionApprovalNotice';
+import type { ComputerControlStateNotice as _verdor_core_v1_ComputerControlStateNotice, ComputerControlStateNotice__Output as _verdor_core_v1_ComputerControlStateNotice__Output } from '../../../verdor/core/v1/ComputerControlStateNotice';
+import type { SessionRightSideChangedNotice as _verdor_core_v1_SessionRightSideChangedNotice, SessionRightSideChangedNotice__Output as _verdor_core_v1_SessionRightSideChangedNotice__Output } from '../../../verdor/core/v1/SessionRightSideChangedNotice';
 import type { Long } from '@grpc/proto-loader';
 
 export interface NoticeFrame {
@@ -49,7 +51,9 @@ export interface NoticeFrame {
   'repoLibraryChanged'?: (_verdor_core_v1_RepoLibraryChangedNotice | null);
   'browserControlState'?: (_verdor_core_v1_BrowserControlStateNotice | null);
   'pluginActionApproval'?: (_verdor_core_v1_PluginActionApprovalNotice | null);
-  'payload'?: "heartbeat"|"sessionChanged"|"approvalPending"|"approvalResolved"|"backgroundTask"|"daemonStatus"|"pluginStateChanged"|"pluginUiEffect"|"pluginViewPatched"|"workspaceFsChanged"|"projectTopologyChanged"|"subSessionChanged"|"daemonUpdate"|"repoDescription"|"repoRenameProposal"|"quotaThreshold"|"noticeGap"|"configChanged"|"harnessCatalogChanged"|"repoLibraryChanged"|"browserControlState"|"pluginActionApproval";
+  'computerControlState'?: (_verdor_core_v1_ComputerControlStateNotice | null);
+  'sessionRightSideChanged'?: (_verdor_core_v1_SessionRightSideChangedNotice | null);
+  'payload'?: "heartbeat"|"sessionChanged"|"approvalPending"|"approvalResolved"|"backgroundTask"|"daemonStatus"|"pluginStateChanged"|"pluginUiEffect"|"pluginViewPatched"|"workspaceFsChanged"|"projectTopologyChanged"|"subSessionChanged"|"daemonUpdate"|"repoDescription"|"repoRenameProposal"|"quotaThreshold"|"noticeGap"|"configChanged"|"harnessCatalogChanged"|"repoLibraryChanged"|"browserControlState"|"pluginActionApproval"|"computerControlState"|"sessionRightSideChanged";
 }
 
 export interface NoticeFrame__Output {
@@ -77,5 +81,7 @@ export interface NoticeFrame__Output {
   'repoLibraryChanged'?: (_verdor_core_v1_RepoLibraryChangedNotice__Output | null);
   'browserControlState'?: (_verdor_core_v1_BrowserControlStateNotice__Output | null);
   'pluginActionApproval'?: (_verdor_core_v1_PluginActionApprovalNotice__Output | null);
-  'payload'?: "heartbeat"|"sessionChanged"|"approvalPending"|"approvalResolved"|"backgroundTask"|"daemonStatus"|"pluginStateChanged"|"pluginUiEffect"|"pluginViewPatched"|"workspaceFsChanged"|"projectTopologyChanged"|"subSessionChanged"|"daemonUpdate"|"repoDescription"|"repoRenameProposal"|"quotaThreshold"|"noticeGap"|"configChanged"|"harnessCatalogChanged"|"repoLibraryChanged"|"browserControlState"|"pluginActionApproval";
+  'computerControlState'?: (_verdor_core_v1_ComputerControlStateNotice__Output | null);
+  'sessionRightSideChanged'?: (_verdor_core_v1_SessionRightSideChangedNotice__Output | null);
+  'payload'?: "heartbeat"|"sessionChanged"|"approvalPending"|"approvalResolved"|"backgroundTask"|"daemonStatus"|"pluginStateChanged"|"pluginUiEffect"|"pluginViewPatched"|"workspaceFsChanged"|"projectTopologyChanged"|"subSessionChanged"|"daemonUpdate"|"repoDescription"|"repoRenameProposal"|"quotaThreshold"|"noticeGap"|"configChanged"|"harnessCatalogChanged"|"repoLibraryChanged"|"browserControlState"|"pluginActionApproval"|"computerControlState"|"sessionRightSideChanged";
 }

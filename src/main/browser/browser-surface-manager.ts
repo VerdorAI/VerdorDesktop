@@ -5,15 +5,25 @@
  * 对应设计与规范见 `design/0013` 与 `spec/0004`。
  */
 
-import { session, shell, WebContentsView, type BrowserWindow, type WebContentsViewConstructorOptions } from 'electron';
+import {
+  BaseWindow,
+  session,
+  shell,
+  WebContentsView,
+  type BrowserWindow,
+  type WebContentsViewConstructorOptions,
+} from 'electron';
 import contextMenu from 'electron-context-menu';
-import type {
-  BrowserConsoleIssue,
-  BrowserNavigationState,
-  BrowserOccludedResult,
-  BrowserSurfaceKey,
-  BrowserViewportBounds,
-  DaemonBrowserCookieEntry,
+import {
+  VALID_BROWSER_SURFACE_KEY_RE,
+  parseBrowserSurfaceKey,
+  toSafeBrowserSessionKey,
+  type BrowserConsoleIssue,
+  type BrowserNavigationState,
+  type BrowserOccludedResult,
+  type BrowserSurfaceKey,
+  type BrowserViewportBounds,
+  type DaemonBrowserCookieEntry,
 } from '../../shared/types/browser';
 import {
   NativeDofOverlayManager,
@@ -24,12 +34,37 @@ import {
 // 导出宿主依赖与浏览器管理器
 // ==============================
 
+/** [Main] 承载后台受控/离屏物化 `WebContentsView` 的不可见透明宿主窗口最小契约（Wave 0 实机方案）。 */
+export interface OffscreenSurfaceHost {
+  isDestroyed(): boolean;
+  destroy(): void;
+  setIgnoreMouseEvents?(ignore: boolean): void;
+  readonly contentView: {
+    addChildView(view: WebContentsView): void;
+    removeChildView(view: WebContentsView): void;
+  };
+}
+
 /** [Main] 原生视图、系统外链和上下文菜单的可替换宿主边界。 */
 export interface BrowserSurfaceHost {
   createView(options: WebContentsViewConstructorOptions): WebContentsView;
   openExternal: typeof shell.openExternal;
   installContextMenu: typeof contextMenu;
+  /** 可选离屏合成宿主窗口构造器；省略时在 Electron 运行时懒创建不可聚焦透明 `BaseWindow`。 */
+  createOffscreenHost?: () => OffscreenSurfaceHost | null;
 }
+
+/** [Main] `ensureIsolatedSurface` 的可选物化模式参数。 */
+export interface EnsureIsolatedSurfaceOptions {
+  /**
+   * 为 `true` 时直接挂入离屏宿主 `BaseWindow` 并标记为遮挡隐藏态，
+   * 绝不挂载至主窗口 `contentView` 也绝不激活透明景深光幕（`design/0063`）。
+   */
+  readonly hiddenOffscreen?: boolean;
+}
+
+/** [Main] 触发原生浏览器表面销毁的原因分类（便于主进程追踪与单测断言）。 */
+export type BrowserSurfaceDisposeReason = 'lru' | 'manual' | 'session_disposed';
 
 /**
  * 校验并规范化浏览器导航地址。
@@ -72,16 +107,24 @@ export interface BrowserSurfaceManagerHooks {
   /** 受控态顶层导航/重定向域名白名单守卫（返回 `false` 时阻断未授权外域跳转）。 */
   isControlledNavigationAllowed?: (paneKey: BrowserSurfaceKey, targetUrl: string) => boolean;
   /** 当表面被销毁或驱逐时通知自动化控制器撤销绑定并解绑调试通道。 */
-  onSurfaceDisposed?: (paneKey: BrowserSurfaceKey) => void;
+  onSurfaceDisposed?: (
+    paneKey: BrowserSurfaceKey,
+    reason: BrowserSurfaceDisposeReason,
+  ) => void;
 }
 
 const MAX_BROWSER_SURFACES = 16;
+const DEFAULT_OFFSCREEN_VIEWPORT_WIDTH = 1280;
+const DEFAULT_OFFSCREEN_VIEWPORT_HEIGHT = 800;
 
 /** [Main] 托管主窗口内嵌浏览器多标签预览表面及其 Chromium 导航、折叠保活、遮挡与资源生命周期。 */
 export class BrowserSurfaceManager {
   private readonly surfaces = new Map<BrowserSurfaceKey, BrowserSurface>();
   private readonly occludedPanes = new Set<BrowserSurfaceKey>();
   private readonly dofOverlays = new NativeDofOverlayManager();
+  private activeSessionId: string | null = null;
+  private activeSessionSafeKey: string | null = null;
+  private offscreenHost: OffscreenSurfaceHost | null = null;
   private cookieChangeTimer: ReturnType<typeof setTimeout> | null = null;
   private disposeCookieWatcher: (() => void) | null = null;
   private hooks: BrowserSurfaceManagerHooks = {};
@@ -100,6 +143,35 @@ export class BrowserSurfaceManager {
   /** 动态挂载自动化控制器的生命周期与租约钩子。 */
   public setHooks(hooks: BrowserSurfaceManagerHooks): void {
     this.hooks = hooks;
+  }
+
+  /** 同步当前主窗口正在查看的会话 ID（`null` 表示欢迎页），并立即撤销非前台会话的景深光幕。 */
+  public setActiveSession(sessionId: string | null): void {
+    const trimmed = typeof sessionId === 'string' ? sessionId.trim() : '';
+    this.activeSessionId = trimmed || null;
+    this.activeSessionSafeKey = this.activeSessionId
+      ? toSafeBrowserSessionKey(this.activeSessionId)
+      : null;
+
+    for (const [key, surface] of this.surfaces.entries()) {
+      if (!this.isSurfaceBelongingToActiveSession(key, surface)) {
+        this.dofOverlays.dispose(key);
+      }
+    }
+  }
+
+  /** 返回当前主窗口正在查看的会话 ID（欢迎页为 `null`）。 */
+  public getActiveSessionId(): string | null {
+    return this.activeSessionId;
+  }
+
+  /** 判断主窗口当前是否存活、可见且未最小化。 */
+  public isMainWindowVisible(): boolean {
+    const win = this.getWindow();
+    if (!win || win.isDestroyed()) return false;
+    const visible = typeof win.isVisible === 'function' ? win.isVisible() : true;
+    const minimized = typeof win.isMinimized === 'function' ? win.isMinimized() : false;
+    return visible && !minimized;
   }
 
   /** 返回指定表面关联的原生 WebContents（不存在或已销毁时返回 `null`）。 */
@@ -125,6 +197,11 @@ export class BrowserSurfaceManager {
     return this.occludedPanes.has(paneKey);
   }
 
+  /** 判断指定表面当前是否暂驻在专用离屏合成宿主 `BaseWindow` 内。 */
+  public isSurfaceInOffscreenHost(paneKey: BrowserSurfaceKey): boolean {
+    return this.surfaces.get(paneKey)?.hostKind === 'offscreen';
+  }
+
   /** 同步指定表面的穿透式向内光学景深光幕模式（覆盖包含原生滚动条在内的完整视图区域）。 */
   public setSurfaceDofMode(paneKey: BrowserSurfaceKey, mode: InwardDofOverlayMode): void {
     const surface = this.surfaces.get(paneKey);
@@ -132,17 +209,16 @@ export class BrowserSurfaceManager {
       this.dofOverlays.dispose(paneKey);
       return;
     }
-    this.dofOverlays.setMode(
-      paneKey,
-      surface.window,
-      mode,
-      surface.bounds,
-      this.occludedPanes.has(paneKey),
-    );
+    surface.desiredDofMode = mode;
+    this.syncEffectiveDofOverlay(paneKey, surface);
   }
 
   /** 判断指定表面是否处于实机可视化节律模式（虚拟鼠标滑行、流式打字与截图海浪动效）。 */
   public isSurfaceVisualPacingEnabled(paneKey: BrowserSurfaceKey): boolean {
+    const surface = this.surfaces.get(paneKey);
+    if (!surface || surface.view.webContents.isDestroyed()) return false;
+    if (this.occludedPanes.has(paneKey) || surface.hostKind !== 'main') return false;
+    if (!this.isSurfaceBelongingToActiveSession(paneKey, surface)) return false;
     return this.dofOverlays.isVisualPacingActive(paneKey);
   }
 
@@ -152,11 +228,15 @@ export class BrowserSurfaceManager {
     x: number,
     y: number,
   ): { fromX: number; fromY: number; durationMs: number } {
+    if (!this.isSurfaceVisualPacingEnabled(paneKey)) {
+      return { fromX: x, fromY: y, durationMs: 0 };
+    }
     return this.dofOverlays.moveVirtualCursor(paneKey, x, y);
   }
 
   /** 在虚拟 AI 鼠标落点播放按下弹起与水波涟漪反馈。 */
   public pulseVirtualCursorClick(paneKey: BrowserSurfaceKey, x: number, y: number): void {
+    if (!this.isSurfaceVisualPacingEnabled(paneKey)) return;
     this.dofOverlays.pulseVirtualCursorClick(paneKey, x, y);
   }
 
@@ -167,27 +247,119 @@ export class BrowserSurfaceManager {
 
   /** 触发截图液态海浪光波扫屏与四边边框高光浪涌。 */
   public triggerScreenshotWave(paneKey: BrowserSurfaceKey): void {
+    if (!this.isSurfaceVisualPacingEnabled(paneKey)) return;
     this.dofOverlays.triggerScanWave(paneKey);
   }
 
   /**
-   * 为智能体新建会话专属的隔离非持久化表面（`verdor-ai:<sessionId>`，不与用户手工登录分区混用）。
+   * 切离会话时批量挂起归属该会话的全部原生浏览器表面（绝不销毁视图或分离调试器）。
+   *
+   * @remarks
+   * - 立即关闭并销毁每个匹配表面的透明景深覆盖层，杜绝跨会话穿透；
+   * - 受控活跃表面迁入专用离屏宿主 `BaseWindow` 维持活跃合成（保证后台 CDP 与 `fromSurface: true` 截图零超时）；
+   * - 空闲手动表面留在主窗口内执行 `view.setVisible(false)`，零额外离屏合成开销。
+   */
+  public suspendSessionSurfaces(sessionId: string): void {
+    const trimmed = typeof sessionId === 'string' ? sessionId.trim() : '';
+    if (!trimmed) return;
+    const targetSafeKey = toSafeBrowserSessionKey(trimmed);
+
+    for (const [key, surface] of this.surfaces.entries()) {
+      if (!this.matchesSession(key, surface, trimmed, targetSafeKey)) continue;
+      this.occludedPanes.add(key);
+      this.setSurfaceDofMode(key, 'idle');
+
+      const isControlledActive =
+        this.hooks.isSurfaceBusy || this.hooks.isSurfaceControlled
+          ? Boolean(this.hooks.isSurfaceBusy?.(key) || this.hooks.isSurfaceControlled?.(key))
+          : Boolean(surface.isolatedSessionId);
+
+      if (isControlledActive) {
+        this.attachViewToOffscreenHost(surface, surface.bounds);
+      } else if (surface.hostKind === 'main') {
+        surface.view.setVisible(false);
+      }
+    }
+  }
+
+  /**
+   * 批量销毁归属指定会话的全部原生浏览器表面（含离屏宿主内与主窗口内视图），供会话删除/归档时调用。
+   */
+  public disposeSessionSurfaces(sessionId: string): void {
+    const trimmed = typeof sessionId === 'string' ? sessionId.trim() : '';
+    if (!trimmed) return;
+    const targetSafeKey = toSafeBrowserSessionKey(trimmed);
+
+    const matchedKeys: BrowserSurfaceKey[] = [];
+    for (const [key, surface] of this.surfaces.entries()) {
+      if (this.matchesSession(key, surface, trimmed, targetSafeKey)) {
+        matchedKeys.push(key);
+      }
+    }
+    for (const key of matchedKeys) {
+      this.disposeView(key, 'session_disposed');
+    }
+    for (const key of [...this.occludedPanes]) {
+      if (parseBrowserSurfaceKey(key)?.sessionKey === targetSafeKey) {
+        this.occludedPanes.delete(key);
+      }
+    }
+  }
+
+  /**
+   * 为智能体新建会话专属的隔离非持久化表面（`verdor-ai-<sessionId>`，不与用户手工登录分区混用）。
+   *
+   * @remarks
+   * 当 `options?.hiddenOffscreen === true` 时，视图直接挂入不可见离屏宿主 `BaseWindow` 并关闭后台节流，
+   * 标记为遮挡态，绝不挂载至主窗口也绝不激活透明景深光幕。
    */
   public ensureIsolatedSurface(
     paneKey: BrowserSurfaceKey,
     sessionId: string,
     bounds?: BrowserViewportBounds,
+    options?: EnsureIsolatedSurfaceOptions,
   ): Electron.WebContents {
     validatePaneKey(paneKey);
+    const hiddenOffscreen = Boolean(options?.hiddenOffscreen);
+    const trimmedSessionId = sessionId.trim();
+    const parsedSessionKey = parseBrowserSurfaceKey(paneKey)?.sessionKey ?? null;
+    const ownerSessionSafeKey =
+      parsedSessionKey ?? (trimmedSessionId ? toSafeBrowserSessionKey(trimmedSessionId) : null);
+
     const existing = this.surfaces.get(paneKey);
     if (existing && !existing.view.webContents.isDestroyed()) {
       this.touchSurface(paneKey, existing);
-      if (bounds) this.syncBounds(paneKey, bounds);
+      if (trimmedSessionId) existing.ownerSessionId = trimmedSessionId;
+      if (ownerSessionSafeKey) existing.ownerSessionSafeKey = ownerSessionSafeKey;
+      if (hiddenOffscreen) {
+        this.occludedPanes.add(paneKey);
+        this.setSurfaceDofMode(paneKey, 'idle');
+        if (bounds) {
+          validateBounds(bounds);
+          existing.bounds = computeInsetBrowserBounds(bounds, bounds.insetPx ?? 0);
+        }
+        this.attachViewToOffscreenHost(existing, existing.bounds);
+      } else if (bounds) {
+        this.syncBounds(paneKey, bounds);
+      }
       return existing.view.webContents;
     }
-    const safeSession = sessionId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 48) || 'session';
-    const surface = this.createSurface(paneKey, `verdor-ai-${safeSession}`);
-    if (bounds) this.syncBounds(paneKey, bounds);
+
+    const safePartitionSession =
+      sessionId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 48) || 'session';
+    if (hiddenOffscreen) {
+      this.occludedPanes.add(paneKey);
+    }
+    const surface = this.createSurface(paneKey, `verdor-ai-${safePartitionSession}`, {
+      hiddenOffscreen,
+      ownerSessionId: trimmedSessionId || undefined,
+      ownerSessionSafeKey,
+      isolatedSessionId: trimmedSessionId || safePartitionSession,
+      initialBounds: bounds,
+    });
+    if (!hiddenOffscreen && bounds) {
+      this.syncBounds(paneKey, bounds);
+    }
     return surface.view.webContents;
   }
 
@@ -249,7 +421,7 @@ export class BrowserSurfaceManager {
     this.getSurface(paneKey)?.view.webContents.openDevTools({ mode: 'detach' });
   }
 
-  /** 记录内缩边界，遮挡或折叠保活期间延后至恢复可见时应用。 */
+  /** 记录内缩边界，遮挡或折叠保活期间延后至恢复可见时应用；若视图正驻留离屏宿主且当前会话已激活未遮挡则无损迁回主窗口。 */
   public syncBounds(paneKey: BrowserSurfaceKey, bounds: BrowserViewportBounds): void {
     const surface = this.getSurface(paneKey);
     validateBounds(bounds);
@@ -257,12 +429,23 @@ export class BrowserSurfaceManager {
 
     const insetPx = bounds.insetPx ?? 8;
     surface.bounds = computeInsetBrowserBounds(bounds, insetPx);
-    if (!this.occludedPanes.has(paneKey)) surface.view.setBounds(surface.bounds);
+    if (!this.occludedPanes.has(paneKey)) {
+      if (surface.hostKind === 'offscreen') {
+        if (this.isSurfaceBelongingToActiveSession(paneKey, surface)) {
+          this.attachViewToMainWindow(surface);
+          surface.view.setBounds(surface.bounds);
+          surface.view.setVisible(true);
+          this.syncEffectiveDofOverlay(paneKey, surface);
+        }
+        return;
+      }
+      surface.view.setBounds(surface.bounds);
+    }
     this.dofOverlays.syncBounds(paneKey, surface.bounds);
   }
 
   /**
-   * 冻结原生视图并返回末帧，或恢复视图至最近同步的边界。
+   * 冻结原生视图并返回末帧，或恢复视图至最近同步的边界（离屏宿主内的受控视图将在切回其活跃会话时原位无损迁回主窗口）。
    *
    * @remarks 截图失败时仍保持隐藏，过期截图在恢复或销毁后直接丢弃；隐藏期间完整保留页面实例与滚动状态。
    */
@@ -271,13 +454,22 @@ export class BrowserSurfaceManager {
     if (typeof occluded !== 'boolean') throw new Error('浏览器遮挡状态必须为布尔值');
 
     if (!occluded) {
+      if (surface && !this.isSurfaceBelongingToActiveSession(paneKey, surface)) {
+        // 拒绝将非当前活跃会话的表面恢复到前台主窗口或点亮其景深光幕。
+        this.occludedPanes.add(paneKey);
+        this.dofOverlays.dispose(paneKey);
+        return {};
+      }
       this.occludedPanes.delete(paneKey);
       if (surface) {
         this.touchSurface(paneKey, surface);
         surface.snapshot = undefined;
+        if (surface.hostKind === 'offscreen') {
+          this.attachViewToMainWindow(surface);
+        }
         if (surface.bounds) surface.view.setBounds(surface.bounds);
         surface.view.setVisible(true);
-        this.dofOverlays.setOccluded(paneKey, false);
+        this.syncEffectiveDofOverlay(paneKey, surface);
       }
       return {};
     }
@@ -285,6 +477,10 @@ export class BrowserSurfaceManager {
     this.occludedPanes.add(paneKey);
     this.dofOverlays.setOccluded(paneKey, true);
     if (!surface) return {};
+    if (surface.hostKind === 'offscreen') {
+      // 离屏宿主内视图需保持 view.setVisible(true) 以维持 Chromium 合成帧产出，绝不切 false。
+      return {};
+    }
     if (!surface.snapshot) {
       surface.snapshot = BrowserSurfaceManager.withTimeout(
         surface.view.webContents.capturePage(undefined, { stayHidden: true }),
@@ -303,25 +499,41 @@ export class BrowserSurfaceManager {
   }
 
   /** 移除表面视图、卸载菜单并关闭对应 WebContents，重复调用安全。 */
-  public disposeView(paneKey: BrowserSurfaceKey): void {
+  public disposeView(
+    paneKey: BrowserSurfaceKey,
+    reason: BrowserSurfaceDisposeReason = 'manual',
+  ): void {
     const surface = this.getSurface(paneKey);
     this.occludedPanes.delete(paneKey);
     this.dofOverlays.dispose(paneKey);
     if (!surface) return;
 
     this.surfaces.delete(paneKey);
-    this.hooks.onSurfaceDisposed?.(paneKey);
-    if (!surface.window.isDestroyed()) surface.window.contentView.removeChildView(surface.view);
+    this.hooks.onSurfaceDisposed?.(paneKey, reason);
+    if (surface.hostKind === 'offscreen') {
+      if (this.offscreenHost && !this.offscreenHost.isDestroyed()) {
+        this.offscreenHost.contentView.removeChildView(surface.view);
+      }
+      this.disposeOffscreenHostIfUnused();
+    } else if (surface.window && !surface.window.isDestroyed()) {
+      surface.window.contentView.removeChildView(surface.view);
+    }
     surface.disposeMenu();
     const contents = surface.view.webContents;
     if (!contents.isDestroyed()) contents.close({ waitForBeforeUnload: false });
   }
 
-  /** 回收全部表面并注销 Cookie 变更监听器，供主窗口关闭和应用退出时调用。 */
+  /** 回收全部表面、离屏宿主并注销 Cookie 变更监听器，供主窗口关闭和应用退出时调用。 */
   public disposeAll(): void {
-    for (const paneKey of [...this.surfaces.keys()]) this.disposeView(paneKey);
+    for (const paneKey of [...this.surfaces.keys()]) this.disposeView(paneKey, 'manual');
     this.dofOverlays.disposeAll();
     this.occludedPanes.clear();
+    if (this.offscreenHost) {
+      if (!this.offscreenHost.isDestroyed()) {
+        this.offscreenHost.destroy();
+      }
+      this.offscreenHost = null;
+    }
     if (this.cookieChangeTimer !== null) {
       clearTimeout(this.cookieChangeTimer);
       this.cookieChangeTimer = null;
@@ -408,20 +620,147 @@ export class BrowserSurfaceManager {
     this.surfaces.set(paneKey, surface);
   }
 
+  private matchesSession(
+    paneKey: BrowserSurfaceKey,
+    surface: BrowserSurface,
+    rawSessionId: string,
+    safeSessionKey: string,
+  ): boolean {
+    const parsedKey = parseBrowserSurfaceKey(paneKey)?.sessionKey ?? null;
+    if (parsedKey !== null && parsedKey === safeSessionKey) return true;
+    if (surface.ownerSessionId && surface.ownerSessionId === rawSessionId) return true;
+    if (surface.ownerSessionSafeKey !== null && surface.ownerSessionSafeKey === safeSessionKey) {
+      return true;
+    }
+    return false;
+  }
+
+  private isSurfaceBelongingToActiveSession(
+    paneKey: BrowserSurfaceKey,
+    surface?: BrowserSurface,
+  ): boolean {
+    const surfaceSessionKey =
+      parseBrowserSurfaceKey(paneKey)?.sessionKey ?? surface?.ownerSessionSafeKey ?? null;
+    if (surfaceSessionKey === null) {
+      // 旧格式表面键（无会话命名空间且未绑定 ownerSessionId）向下兼容视为当前活跃。
+      return true;
+    }
+    return this.activeSessionSafeKey !== null && surfaceSessionKey === this.activeSessionSafeKey;
+  }
+
+  private syncEffectiveDofOverlay(paneKey: BrowserSurfaceKey, surface: BrowserSurface): void {
+    const desired = surface.desiredDofMode;
+    const canShow =
+      desired !== 'idle' &&
+      !this.occludedPanes.has(paneKey) &&
+      surface.hostKind === 'main' &&
+      Boolean(surface.window && !surface.window.isDestroyed()) &&
+      this.isSurfaceBelongingToActiveSession(paneKey, surface);
+
+    if (!canShow || !surface.window) {
+      this.dofOverlays.dispose(paneKey);
+      return;
+    }
+    this.dofOverlays.setMode(paneKey, surface.window, desired, surface.bounds, false);
+  }
+
+  private ensureOffscreenHost(): OffscreenSurfaceHost | null {
+    if (this.offscreenHost && !this.offscreenHost.isDestroyed()) {
+      return this.offscreenHost;
+    }
+    const factory = this.host.createOffscreenHost ?? electronHost.createOffscreenHost;
+    const created = factory ? factory() : null;
+    this.offscreenHost = created ?? null;
+    return this.offscreenHost;
+  }
+
+  private disposeOffscreenHostIfUnused(): void {
+    if (!this.offscreenHost) return;
+    for (const surface of this.surfaces.values()) {
+      if (surface.hostKind === 'offscreen') return;
+    }
+    if (!this.offscreenHost.isDestroyed()) {
+      this.offscreenHost.destroy();
+    }
+    this.offscreenHost = null;
+  }
+
+  private attachViewToOffscreenHost(
+    surface: BrowserSurface,
+    bounds?: BrowserViewportBounds,
+  ): void {
+    const contents = surface.view.webContents;
+    if (typeof contents.setBackgroundThrottling === 'function') {
+      contents.setBackgroundThrottling(false);
+    }
+    const offscreen = this.ensureOffscreenHost();
+    if (!offscreen) {
+      surface.view.setVisible(false);
+      return;
+    }
+    if (surface.hostKind === 'main' && surface.window && !surface.window.isDestroyed()) {
+      surface.window.contentView.removeChildView(surface.view);
+    }
+    if (surface.hostKind !== 'offscreen') {
+      offscreen.contentView.addChildView(surface.view);
+      surface.hostKind = 'offscreen';
+    }
+    const width = Math.max(1, bounds?.width ?? surface.bounds?.width ?? DEFAULT_OFFSCREEN_VIEWPORT_WIDTH);
+    const height = Math.max(
+      1,
+      bounds?.height ?? surface.bounds?.height ?? DEFAULT_OFFSCREEN_VIEWPORT_HEIGHT,
+    );
+    surface.view.setBounds({ x: 0, y: 0, width, height });
+    surface.view.setVisible(true);
+  }
+
+  private attachViewToMainWindow(surface: BrowserSurface): void {
+    const targetWindow = this.getWindow() ?? surface.window;
+    if (!targetWindow || targetWindow.isDestroyed()) return;
+    if (surface.hostKind === 'offscreen') {
+      if (this.offscreenHost && !this.offscreenHost.isDestroyed()) {
+        this.offscreenHost.contentView.removeChildView(surface.view);
+      }
+      targetWindow.contentView.addChildView(surface.view);
+      surface.window = targetWindow;
+      surface.hostKind = 'main';
+      this.disposeOffscreenHostIfUnused();
+      return;
+    }
+    if (surface.window !== targetWindow) {
+      if (surface.window && !surface.window.isDestroyed()) {
+        surface.window.contentView.removeChildView(surface.view);
+      }
+      targetWindow.contentView.addChildView(surface.view);
+      surface.window = targetWindow;
+    }
+  }
+
   private evictOldestHiddenIfNeeded(): void {
     if (this.surfaces.size < MAX_BROWSER_SURFACES) return;
-    for (const candidateKey of this.surfaces.keys()) {
+    // 优先级 1：非当前活跃会话且空闲（!isSurfaceBusy）的最久未使用手动表面。
+    for (const [candidateKey, surface] of this.surfaces.entries()) {
       if (this.hooks.isSurfaceBusy?.(candidateKey)) continue;
-      if (this.occludedPanes.has(candidateKey)) {
-        this.disposeView(candidateKey);
+      if (!this.isSurfaceBelongingToActiveSession(candidateKey, surface)) {
+        this.disposeView(candidateKey, 'lru');
         if (this.surfaces.size < MAX_BROWSER_SURFACES) return;
       }
     }
+    // 优先级 2：当前活跃会话中被遮挡/非当前活跃且空闲的手动表面。
     for (const candidateKey of this.surfaces.keys()) {
       if (this.hooks.isSurfaceBusy?.(candidateKey)) continue;
-      this.disposeView(candidateKey);
+      if (this.occludedPanes.has(candidateKey)) {
+        this.disposeView(candidateKey, 'lru');
+        if (this.surfaces.size < MAX_BROWSER_SURFACES) return;
+      }
+    }
+    // 优先级 2b：当前活跃会话中其余空闲非受控表面。
+    for (const candidateKey of this.surfaces.keys()) {
+      if (this.hooks.isSurfaceBusy?.(candidateKey)) continue;
+      this.disposeView(candidateKey, 'lru');
       if (this.surfaces.size < MAX_BROWSER_SURFACES) return;
     }
+    // 优先级 3：16 槽全忙时严禁驱逐受控表面，抛出结构化容量超限错误。
     if (this.surfaces.size >= MAX_BROWSER_SURFACES) {
       throw new Error('SURFACE_CAPACITY_EXCEEDED: 浏览器标签页数量已达 16 个上限，请先关闭部分标签页');
     }
@@ -430,29 +769,59 @@ export class BrowserSurfaceManager {
   private createSurface(
     paneKey: BrowserSurfaceKey,
     partition = 'persist:verdor-preview',
+    options?: {
+      readonly hiddenOffscreen?: boolean;
+      readonly ownerSessionId?: string;
+      readonly ownerSessionSafeKey?: string | null;
+      readonly isolatedSessionId?: string;
+      readonly initialBounds?: BrowserViewportBounds;
+    },
   ): BrowserSurface {
+    const hiddenOffscreen = Boolean(options?.hiddenOffscreen);
     const window = this.getWindow();
-    if (!window || window.isDestroyed()) throw new Error('浏览器预览需要可用的主窗口');
+    if (!hiddenOffscreen && (!window || window.isDestroyed())) {
+      throw new Error('浏览器预览需要可用的主窗口');
+    }
     this.evictOldestHiddenIfNeeded();
 
-    const view = this.host.createView({
-      webPreferences: {
-        partition,
-        sandbox: true,
-        contextIsolation: true,
-        nodeIntegration: false,
-        webSecurity: true,
-      },
-    });
+    const webPreferences: WebContentsViewConstructorOptions['webPreferences'] = {
+      partition,
+      sandbox: true,
+      contextIsolation: true,
+      nodeIntegration: false,
+      webSecurity: true,
+      ...(hiddenOffscreen ? { backgroundThrottling: false } : {}),
+    };
+    const view = this.host.createView({ webPreferences });
     // 与渲染层 rounded-lg（8px）圆角容器精确对齐，避免原生视图直角刺破边框与内向景深光幕。
     const viewWithRadius = view as WebContentsView & { setBorderRadius?: (radius: number) => void };
     if (typeof viewWithRadius.setBorderRadius === 'function') {
       viewWithRadius.setBorderRadius(8);
     }
     const contents = view.webContents;
+    const parsedSessionKey = parseBrowserSurfaceKey(paneKey)?.sessionKey ?? null;
+    const initialBounds = options?.initialBounds
+      ? (() => {
+          validateBounds(options.initialBounds);
+          return computeInsetBrowserBounds(options.initialBounds, options.initialBounds.insetPx ?? 0);
+        })()
+      : hiddenOffscreen
+        ? {
+            x: 0,
+            y: 0,
+            width: DEFAULT_OFFSCREEN_VIEWPORT_WIDTH,
+            height: DEFAULT_OFFSCREEN_VIEWPORT_HEIGHT,
+          }
+        : undefined;
     const surface: BrowserSurface = {
-      window,
+      window: window && !window.isDestroyed() ? window : null,
       view,
+      hostKind: 'main',
+      ownerSessionId: options?.ownerSessionId,
+      ownerSessionSafeKey: options?.ownerSessionSafeKey ?? parsedSessionKey,
+      isolatedSessionId: options?.isolatedSessionId,
+      desiredDofMode: 'idle',
+      bounds: initialBounds,
       consoleIssues: [],
       disposeMenu: this.host.installContextMenu({
         window: contents,
@@ -548,8 +917,14 @@ export class BrowserSurfaceManager {
       emit();
     });
 
-    view.setVisible(!this.occludedPanes.has(paneKey));
-    window.contentView.addChildView(view);
+    if (hiddenOffscreen) {
+      // 离屏物化绝不挂载至主窗口，直接驻留专用不可见离屏宿主 BaseWindow 维持合成帧产出。
+      this.occludedPanes.add(paneKey);
+      this.attachViewToOffscreenHost(surface, initialBounds);
+    } else if (window && !window.isDestroyed()) {
+      view.setVisible(!this.occludedPanes.has(paneKey));
+      window.contentView.addChildView(view);
+    }
     return surface;
   }
 }
@@ -559,8 +934,13 @@ export class BrowserSurfaceManager {
 // ==============================
 
 interface BrowserSurface {
-  readonly window: BrowserWindow;
+  window: BrowserWindow | null;
   readonly view: WebContentsView;
+  hostKind: 'main' | 'offscreen';
+  ownerSessionId?: string;
+  ownerSessionSafeKey: string | null;
+  isolatedSessionId?: string;
+  desiredDofMode: InwardDofOverlayMode;
   readonly consoleIssues: BrowserConsoleIssue[];
   readonly disposeMenu: () => void;
   bounds?: BrowserViewportBounds;
@@ -572,12 +952,32 @@ const electronHost: BrowserSurfaceHost = {
   createView: (options) => new WebContentsView(options),
   openExternal: (url, options) => shell.openExternal(url, options),
   installContextMenu: contextMenu,
+  createOffscreenHost: () => {
+    if (typeof BaseWindow !== 'function') return null;
+    const host = new BaseWindow({
+      width: DEFAULT_OFFSCREEN_VIEWPORT_WIDTH,
+      height: DEFAULT_OFFSCREEN_VIEWPORT_HEIGHT,
+      show: true,
+      opacity: 0,
+      focusable: false,
+      skipTaskbar: true,
+      frame: false,
+      hasShadow: false,
+    });
+    try {
+      (host as unknown as { __verdorAuxiliary?: boolean }).__verdorAuxiliary = true;
+    } catch {
+      // 忽略只读宿主对象
+    }
+    if (typeof host.setIgnoreMouseEvents === 'function') {
+      host.setIgnoreMouseEvents(true);
+    }
+    return host;
+  },
 };
 
-const VALID_SURFACE_KEY_RE = /^pane-[01](::[a-zA-Z0-9_-]{1,64})?$/;
-
 function validatePaneKey(paneKey: BrowserSurfaceKey): void {
-  if (typeof paneKey !== 'string' || !VALID_SURFACE_KEY_RE.test(paneKey)) {
+  if (typeof paneKey !== 'string' || !VALID_BROWSER_SURFACE_KEY_RE.test(paneKey)) {
     throw new Error('无效的浏览器预览槽位');
   }
 }
