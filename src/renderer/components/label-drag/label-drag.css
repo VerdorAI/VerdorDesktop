@@ -29,8 +29,8 @@ body[data-label-dragging="true"] * {
   line-height: 1.35;
   white-space: nowrap;
   box-shadow: var(--shadow-popover);
-  backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
   transition:
     border-color var(--motion-fast, 140ms) var(--ease-standard, ease-out),
     box-shadow var(--motion-fast, 140ms) var(--ease-standard, ease-out);

@@ -370,24 +370,25 @@ html:not(.dark) .popover-glass {
   background-color: color-mix(in srgb, var(--popover) 99%, transparent);
 }
 
-/* 输入舱一体化顶沿托盘悬浮磨砂玻璃材质（BUG 0119 / BUG 0129）：
+/* 输入舱一体化顶沿托盘悬浮磨砂玻璃材质（BUG 0119 / BUG 0129 / BUG 0151）：
  * 仅用于真正向上浮起覆在 ChatTimeline 之上的半透明待决策弹层；
- * 须保证祖先链路零 isolation: isolate / 外部 opacity Backdrop Root 截断，且投影仅向上/向侧扩散不压黑下方输入舱。 */
+ * 须保证祖先链路零 isolation: isolate / 外部 opacity Backdrop Root 截断，且投影仅向上/向侧扩散不压黑下方输入舱；
+ * 严禁把 -webkit-backdrop-filter 写在标准 backdrop-filter 之后（LightningCSS 会保留末条声明而误删标准属性，导致 Chromium 失效）。 */
 .docked-rim-glass,
 .ask-question-glass {
-  background-color: color-mix(in srgb, var(--popover) 58%, transparent);
+  background-color: color-mix(in srgb, var(--popover) 72%, transparent);
   border-color: color-mix(in srgb, var(--foreground) 14%, transparent);
   box-shadow: var(--shadow-docked-rim-glass);
-  backdrop-filter: blur(28px) saturate(175%);
   -webkit-backdrop-filter: blur(28px) saturate(175%);
+  backdrop-filter: blur(28px) saturate(175%);
 }
 
 html:not(.dark) .docked-rim-glass,
 html:not(.dark) .ask-question-glass {
-  background-color: color-mix(in srgb, var(--popover) 68%, transparent);
+  background-color: color-mix(in srgb, var(--popover) 78%, transparent);
   border-color: color-mix(in srgb, var(--foreground) 12%, transparent);
-  backdrop-filter: blur(26px) saturate(165%);
   -webkit-backdrop-filter: blur(26px) saturate(165%);
+  backdrop-filter: blur(26px) saturate(165%);
 }
 
 /* 多层优先级顶沿托盘叠栈中，位于上方的低优先级卡匣层微沉背景，突出「越靠下优先级越高」的物理景深 */

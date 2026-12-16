@@ -250,6 +250,14 @@ describe('BUG 0129 · 一体化顶沿托盘（DockedRim）优先级叠栈、自�
     expect(glassRuleBody).toContain('backdrop-filter: blur(28px)');
     expect(glassRuleBody).toContain('var(--shadow-docked-rim-glass)');
     expect(glassRuleBody).not.toContain('var(--shadow-popover)');
+    // BUG 0151 防回归：-webkit-backdrop-filter 必须写在标准 backdrop-filter 之前，
+    // 否则 LightningCSS 会保留末条声明并抹除标准属性，导致 Chromium/Electron 退化为清玻璃。
+    const webkitIdx = glassRuleBody.indexOf('-webkit-backdrop-filter:');
+    const stdIdx = glassRuleBody.search(/(?<!-webkit-)backdrop-filter:/);
+    expect(stdIdx).toBeGreaterThan(-1);
+    if (webkitIdx !== -1) {
+      expect(webkitIdx).toBeLessThan(stdIdx);
+    }
     expect(globalsCss).toContain('--shadow-docked-rim-glass:');
     expect(globalsCss).toContain('.docked-rim-stacked-upper');
   });
