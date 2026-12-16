@@ -598,6 +598,8 @@ export interface ConnectionState {
   status: ConnectionStatus;
   /** 当前活动连接模式；未连接时为 `null`。 */
   mode: ConnectionMode | null;
+  /** 当前是否通过本机直接管道/套接字直连（SSH 转发与中继均严格为 `false`）。 */
+  isLocalTransport?: boolean;
   /** 面向 UI 展示的传输通道可读标签（如 `'Local UDS'`、`'Connect HTTPS'`）。 */
   transportLabel: string;
   /** 当前已连接或正在拨号的目标端点地址描述。 */

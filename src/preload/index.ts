@@ -27,6 +27,7 @@ import type { VerdorDesktopApi } from '../shared/contracts/desktop-api';
 import {
   backgroundApi,
   browserApi,
+  computerApi,
   configApi,
   connectionApi,
   deepLinkApi,
@@ -49,6 +50,7 @@ const verdorApi: VerdorDesktopApi = {
   ...sessionApi,
   ...backgroundApi,
   browser: browserApi,
+  computer: computerApi,
   project: projectApi,
   updater: updaterApi,
   hub: hubApi,

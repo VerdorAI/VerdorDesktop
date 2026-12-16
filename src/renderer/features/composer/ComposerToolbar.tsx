@@ -11,6 +11,10 @@ import {
   SlashSquare,
   Square,
 } from 'lucide-react';
+import type {
+  ComputerArmedWindowSelection,
+  ComputerEligibleWindow,
+} from '@shared/types/computer';
 import type { MentionCandidate__Output } from '@shared/types/index';
 import {
   PopoverActionRow,
@@ -21,6 +25,7 @@ import { PromptInputAction } from '@/components/ui/prompt-input';
 import type { HarnessCapabilitySummary } from '@/entities/harness/capabilities';
 import { cn } from '@/lib/utils';
 import { useUiStore, type ChatStageStyle } from '@/stores/ui.store';
+import { ComputerWindowPickerPopover } from './ComputerWindowPickerPopover';
 import type { PluginMentionItem, RunningSubmitMode } from './composerTriggers';
 import {
   ModelConfigPopover,
@@ -129,6 +134,22 @@ export interface ComposerToolbarProps {
   submitDisabled: boolean;
   /** 点击主发送按钮回调。 */
   onSubmit: () => void;
+  /** 是否在工具栏左侧展示「本轮使用电脑」窗口授权触发器（仅 Electron + 本地连接且开关开启时为 `true`）。 */
+  showComputerUse?: boolean;
+  /** 可选应用窗口列表。 */
+  computerWindows?: readonly ComputerEligibleWindow[];
+  /** 是否正在读取应用窗口列表。 */
+  loadingComputerWindows?: boolean;
+  /** 读取窗口列表失败文案。 */
+  computerWindowsError?: string | null;
+  /** 当前会话已预先锁定的应用窗口。 */
+  armedComputerWindow?: ComputerArmedWindowSelection | null;
+  /** 刷新可操作应用窗口列表回调。 */
+  onRefreshComputerWindows?: () => void;
+  /** 锁定目标窗口至本轮发送回调。 */
+  onArmComputerWindow?: (win: ComputerEligibleWindow) => void | Promise<void>;
+  /** 清除本轮已锁定窗口回调。 */
+  onClearArmedComputerWindow?: () => void | Promise<void>;
 }
 
 type PlusMenuView = 'root' | 'mention' | 'hash' | 'slash';
@@ -184,6 +205,14 @@ export function ComposerToolbar({
   onInterrupt,
   submitDisabled,
   onSubmit,
+  showComputerUse = false,
+  computerWindows = [],
+  loadingComputerWindows = false,
+  computerWindowsError = null,
+  armedComputerWindow = null,
+  onRefreshComputerWindows,
+  onArmComputerWindow,
+  onClearArmedComputerWindow,
 }: ComposerToolbarProps) {
   const [plusOpen, setPlusOpen] = React.useState(false);
   const [plusView, setPlusView] = React.useState<PlusMenuView>('root');
@@ -618,6 +647,20 @@ export function ComposerToolbar({
           disabled={isDisconnected}
           reopening={permissionSwitching}
         />
+
+        {showComputerUse ? (
+          <ComputerWindowPickerPopover
+            mode={mode}
+            disabled={isDisconnected || isSubmitting}
+            windows={computerWindows}
+            loadingWindows={loadingComputerWindows}
+            windowsError={computerWindowsError}
+            armedSelection={armedComputerWindow}
+            onRefreshWindows={() => onRefreshComputerWindows?.()}
+            onArmWindow={(win) => onArmComputerWindow?.(win)}
+            onClearArmedWindow={() => onClearArmedComputerWindow?.()}
+          />
+        ) : null}
       </div>
 
       {/* 右侧严格按认知顺序：Provider 与模型/Effort/速度合一选项框 → 单槽位主动作按钮（与同排控件等高 `size-7`） */}

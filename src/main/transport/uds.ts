@@ -40,6 +40,7 @@ export function dialUdsTransport(socketPath: string): DialedTransport {
       ? `\\\\.\\pipe\\${trimmed.slice('//./pipe/'.length)}`
       : trimmed;
     return {
+      targetKind: 'uds',
       dialTarget: `unix:${canonicalPipe}`,
       credentials: grpc.credentials.createInsecure(),
       channelOptions: createBaseChannelOptions(),
@@ -50,6 +51,7 @@ export function dialUdsTransport(socketPath: string): DialedTransport {
 
   const resolvedPath = path.resolve(trimmed);
   return {
+    targetKind: 'uds',
     dialTarget: `unix://${resolvedPath}`,
     credentials: grpc.credentials.createInsecure(),
     channelOptions: createBaseChannelOptions(),

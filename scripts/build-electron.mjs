@@ -11,9 +11,11 @@
  *   - 构建目标：`platform: 'node'`、`format: 'cjs'`、`target: 'node22'`、`bundle: true`；
  *   - 外部依赖（`external`）：排除 `electron`、`@grpc/grpc-js`、`@grpc/proto-loader`，避免原生
  *     Electron 绑定与动态 `.proto` 文件加载器被静态内联导致运行期路径或原生模块解析失败。
- * - **预加载入口**：`src/preload/index.ts` -> `dist/preload/index.cjs`
+ * - **主预加载入口**：`src/preload/index.ts` -> `dist/preload/index.cjs`
  *   - 构建目标：`platform: 'node'`、`format: 'cjs'`、`target: 'node22'`、`bundle: true`；
  *   - 外部依赖（`external`）：排除 `electron`，仅从宿主 Electron 运行时解析 `contextBridge` 与 `ipcRenderer`。
+ * - **电脑控制浮窗预加载入口**：`src/preload/computer-control.ts` -> `dist/preload/computer-control.cjs`
+ *   - 构建目标与主预加载一致，仅注入独立非激活浮窗的极简控制桥接。
  */
 
 import { build } from 'esbuild';
@@ -37,6 +39,16 @@ await Promise.all([
   build({
     entryPoints: [path.join(rootDir, 'src/preload/index.ts')],
     outfile: path.join(rootDir, 'dist/preload/index.cjs'),
+    bundle: true,
+    platform: 'node',
+    format: 'cjs',
+    target: 'node22',
+    sourcemap: true,
+    external: ['electron'],
+  }),
+  build({
+    entryPoints: [path.join(rootDir, 'src/preload/computer-control.ts')],
+    outfile: path.join(rootDir, 'dist/preload/computer-control.cjs'),
     bundle: true,
     platform: 'node',
     format: 'cjs',

@@ -4,19 +4,18 @@
  * @remarks
  * Electron 原生 `WebContentsView` 位于 React 渲染层之上，且网页内部 `position: fixed; inset: 0` 会被
  * Chromium 经典滚动条槽位截断（导致右侧拖拽条落在光幕之外）。
- * 本模块在主进程维护与父 `BrowserWindow` 硬件锁步的透明、不可聚焦、完全鼠标穿透（`setIgnoreMouseEvents(true)`）
- * 子覆盖窗口，直接覆盖在 `WebContentsView` 完整物理矩形之上：
- * - 四层向内光学景深光幕（滚动条完整包裹在光幕内，点击/拖拽滚动条/选字 100% 穿透）；
- * - 虚拟 AI 指针：平滑曲线滑行到位后再执行点击，并伴随竹青点击水波涟漪；
- * - 截图海浪扫屏：AI 截图检视页面时，触发液态双层海浪光幕扫过整个视口并联动边框高光浪涌；
- * - 零网页 DOM 注入、零导航闪烁、零 AI `Page.captureScreenshot` 画面污染、零视口缩小。
+ * 本模块在主进程维护透明、不可聚焦、完全鼠标穿透（`setIgnoreMouseEvents(true)`）的独立覆盖窗口，
+ * 通过 `BaseDofOverlayManager` 与 `DofOverlayHostAdapter` 复用同一套 `OVERLAY_SHELL_HTML` 与 `PALETTES`，
+ * 同时驱动两套彼此完全隔离的覆盖层管理器：
+ * - `NativeDofOverlayManager`：绑定父 `BrowserWindow` 的内置浏览器表面景深光幕；
+ * - `ExternalWindowDofOverlayManager`：按屏幕绝对 DIP 坐标追踪外部应用窗口，不挂父窗口、支持能力开关与自定义圆角。
  */
 
 import { BrowserWindow } from 'electron';
 import type { BrowserSurfaceKey, BrowserViewportBounds } from '../../shared/types/browser';
 
 // ==============================
-// 导出内向景深光幕类型与原生窗口控制器
+// 导出内向景深光幕类型与共享宿主内核
 // ==============================
 
 /** 内向光学景深光幕视觉模式。 */
@@ -27,75 +26,166 @@ export type InwardDofOverlayMode =
   | 'paused_by_devtools'
   | 'annotating';
 
-interface OverlaySlot {
-  readonly parent: BrowserWindow;
+/** 外部应用窗口满足“完全展开”门控的最小逻辑宽度（DIP）。 */
+export const MIN_EXPANDED_EXTERNAL_WINDOW_WIDTH = 120;
+
+/** 外部应用窗口满足“完全展开”门控的最小逻辑高度（DIP）。 */
+export const MIN_EXPANDED_EXTERNAL_WINDOW_HEIGHT = 80;
+
+/** 外部应用窗口覆盖层的屏幕绝对 DIP 矩形与可选圆角。 */
+export interface ExternalWindowOverlayRect {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+  readonly cornerRadius?: number;
+}
+
+/** 校验目标外部窗口是否处于完全展开、可见且非遮挡态，满足后才允许触发光幕动效或发送消息。 */
+export function isExternalWindowFullyExpanded(
+  bounds: ExternalWindowOverlayRect | null | undefined,
+  state?: { visible?: boolean; minimized?: boolean; occluded?: boolean },
+): boolean {
+  if (!bounds) return false;
+  if (state?.visible === false || state?.minimized === true || state?.occluded === true) {
+    return false;
+  }
+  return (
+    Number.isFinite(bounds.x) &&
+    Number.isFinite(bounds.y) &&
+    Number.isFinite(bounds.width) &&
+    Number.isFinite(bounds.height) &&
+    bounds.width >= MIN_EXPANDED_EXTERNAL_WINDOW_WIDTH &&
+    bounds.height >= MIN_EXPANDED_EXTERNAL_WINDOW_HEIGHT
+  );
+}
+
+interface BaseOverlaySlot<TContext> {
+  context: TContext;
   mode: InwardDofOverlayMode;
-  bounds?: BrowserViewportBounds;
   occluded: boolean;
+  cornerRadius: number;
   window: BrowserWindow | null;
   ready: boolean;
   creating: boolean;
   lastAppliedMode: InwardDofOverlayMode | null;
+  lastAppliedCornerRadius: number | null;
   cursorPos: { x: number; y: number } | null;
   pendingScripts: string[];
+  readyWaiters: Array<(ready: boolean) => void>;
+}
+
+interface DofOverlayHostAdapter<K extends string, TContext> {
+  canCreateOverlay(context: TContext): boolean;
+  isHostVisible(context: TContext): boolean;
+  resolveScreenRect(context: TContext): Electron.Rectangle | null;
+  resolveViewportSize(context: TContext): { width: number; height: number };
+  buildWindowOptions(
+    context: TContext,
+    initialRect: Electron.Rectangle,
+  ): Electron.BrowserWindowConstructorOptions;
+  afterWindowCreated?(overlay: BrowserWindow, context: TContext): void;
+  onBeforeShow?(overlay: BrowserWindow, context: TContext): void;
+  onSlotDisposed?(key: K, context: TContext): void;
+  onDisposeAll?(): void;
+}
+
+const DEFAULT_OVERLAY_CORNER_RADIUS_PX = 8;
+
+function markOverlayAuxiliaryWindow(overlay: BrowserWindow): void {
+  try {
+    (overlay as unknown as { __verdorAuxiliary?: boolean }).__verdorAuxiliary = true;
+  } catch {
+    // 忽略只读模拟对象
+  }
+}
+
+function normalizeCornerRadiusPx(value: number | undefined): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    return DEFAULT_OVERLAY_CORNER_RADIUS_PX;
+  }
+  return Math.max(0, Math.min(48, Math.round(value)));
 }
 
 /**
- * `[Main]` 管理每个浏览器表面对应的透明穿透式景深光幕、虚拟鼠标与截图海浪覆盖层。
+ * 共享的四层景深光幕、虚拟指针与扫屏海浪管理内核。
+ * 每个实例持有独立的 `slots` 容器与窗口生命周期，互不串扰。
  */
-export class NativeDofOverlayManager {
-  private readonly slots = new Map<BrowserSurfaceKey, OverlaySlot>();
-  private readonly boundParents = new Map<BrowserWindow, () => void>();
+class BaseDofOverlayManager<K extends string, TContext> {
+  private readonly slots = new Map<K, BaseOverlaySlot<TContext>>();
 
-  /** 登记或更新某个表面的景深模式（进入非 `idle` 且可见时按需创建透明覆盖层）。 */
-  public setMode(
-    paneKey: BrowserSurfaceKey,
-    parent: BrowserWindow,
+  public constructor(private readonly adapter: DofOverlayHostAdapter<K, TContext>) {}
+
+  public getSlot(key: K): BaseOverlaySlot<TContext> | undefined {
+    return this.slots.get(key);
+  }
+
+  public getSlots(): IterableIterator<[K, BaseOverlaySlot<TContext>]> {
+    return this.slots.entries();
+  }
+
+  public setSlotState(
+    key: K,
+    context: TContext,
     mode: InwardDofOverlayMode,
-    bounds: BrowserViewportBounds | undefined,
     occluded: boolean,
+    cornerRadius?: number,
   ): void {
-    const slot = this.ensureSlot(paneKey, parent, bounds, occluded);
+    let slot = this.slots.get(key);
+    if (!slot) {
+      slot = {
+        context,
+        mode: 'idle',
+        occluded,
+        cornerRadius: normalizeCornerRadiusPx(cornerRadius),
+        window: null,
+        ready: false,
+        creating: false,
+        lastAppliedMode: null,
+        lastAppliedCornerRadius: null,
+        cursorPos: null,
+        pendingScripts: [],
+        readyWaiters: [],
+      };
+      this.slots.set(key, slot);
+    } else {
+      slot.context = context;
+      if (cornerRadius !== undefined) {
+        slot.cornerRadius = normalizeCornerRadiusPx(cornerRadius);
+      }
+    }
+
     const prevMode = slot.mode;
     slot.mode = mode;
-    if (bounds) slot.bounds = bounds;
     slot.occluded = occluded;
     if (prevMode === 'agent_controlled' && mode !== 'agent_controlled') {
       slot.cursorPos = null;
       this.runOverlayScript(slot, 'window.__verdorHideCursor && window.__verdorHideCursor();');
     }
-    this.syncSlot(paneKey, slot);
+    this.syncSlot(key, slot);
   }
 
-  /** 判断指定表面当前是否具备原生可见覆盖层（用于区分实机视觉节律与无头单测模式）。 */
-  public isVisualPacingActive(paneKey: BrowserSurfaceKey): boolean {
-    const slot = this.slots.get(paneKey);
+  public isVisualPacingActive(key: K): boolean {
+    const slot = this.slots.get(key);
     if (!slot || slot.occluded || slot.mode !== 'agent_controlled') return false;
-    return this.canCreateNativeOverlay(slot.parent);
+    return this.adapter.canCreateOverlay(slot.context);
   }
 
-  /** 返回指定表面虚拟鼠标的当前坐标（若尚未出现则返回 `null`）。 */
-  public getVirtualCursorPosition(paneKey: BrowserSurfaceKey): { x: number; y: number } | null {
-    const pos = this.slots.get(paneKey)?.cursorPos;
+  public getVirtualCursorPosition(key: K): { x: number; y: number } | null {
+    const pos = this.slots.get(key)?.cursorPos;
     return pos ? { x: pos.x, y: pos.y } : null;
   }
 
-  /**
-   * 驱动虚拟 AI 鼠标沿平滑弧线飞向 `(targetX, targetY)`，并返回对应的自然飞行时长（毫秒）。
-   *
-   * @remarks 调用方须等待返回的飞行时长后再下发真实点击事件，确保“鼠标到了才能点击”。
-   */
   public moveVirtualCursor(
-    paneKey: BrowserSurfaceKey,
+    key: K,
     targetX: number,
     targetY: number,
   ): { fromX: number; fromY: number; durationMs: number } {
-    const slot = this.slots.get(paneKey);
-    if (!slot || !this.isVisualPacingActive(paneKey)) {
+    const slot = this.slots.get(key);
+    if (!slot || !this.isVisualPacingActive(key)) {
       return { fromX: targetX, fromY: targetY, durationMs: 0 };
     }
-    const width = Math.max(100, slot.bounds?.width ?? 800);
-    const height = Math.max(100, slot.bounds?.height ?? 600);
+    const { width, height } = this.adapter.resolveViewportSize(slot.context);
     const clampedX = Math.max(4, Math.min(width - 4, targetX));
     const clampedY = Math.max(4, Math.min(height - 4, targetY));
 
@@ -117,10 +207,9 @@ export class NativeDofOverlayManager {
     return { fromX: prev.x, fromY: prev.y, durationMs };
   }
 
-  /** 在虚拟鼠标落点播放按下弹起与竹青水波涟漪动效。 */
-  public pulseVirtualCursorClick(paneKey: BrowserSurfaceKey, x: number, y: number): void {
-    const slot = this.slots.get(paneKey);
-    if (!slot || !this.isVisualPacingActive(paneKey)) return;
+  public pulseVirtualCursorClick(key: K, x: number, y: number): void {
+    const slot = this.slots.get(key);
+    if (!slot || !this.isVisualPacingActive(key)) return;
     slot.cursorPos = { x, y };
     this.runOverlayScript(
       slot,
@@ -128,93 +217,374 @@ export class NativeDofOverlayManager {
     );
   }
 
-  /** 柔和隐藏虚拟 AI 指针（人工接管、收回标签或关闭页面时调用）。 */
-  public hideVirtualCursor(paneKey: BrowserSurfaceKey): void {
-    const slot = this.slots.get(paneKey);
+  public hideVirtualCursor(key: K): void {
+    const slot = this.slots.get(key);
     if (!slot) return;
     slot.cursorPos = null;
     this.runOverlayScript(slot, 'window.__verdorHideCursor && window.__verdorHideCursor();');
   }
 
-  /** 在截图检视时触发液态海浪光幕扫过整个浏览器窗口，并联动四边景深边框高亮浪涌。 */
-  public triggerScanWave(paneKey: BrowserSurfaceKey): void {
-    const slot = this.slots.get(paneKey);
-    if (!slot || !this.isVisualPacingActive(paneKey)) return;
+  public triggerScanWave(key: K): void {
+    const slot = this.slots.get(key);
+    if (!slot || !this.isVisualPacingActive(key)) return;
     this.runOverlayScript(slot, 'window.__verdorScanWave && window.__verdorScanWave();');
   }
 
-  /** 同步表面最新几何矩形（与 `WebContentsView.setBounds` 同拍更新）。 */
-  public syncBounds(paneKey: BrowserSurfaceKey, bounds: BrowserViewportBounds): void {
-    const slot = this.slots.get(paneKey);
-    if (!slot) return;
-    slot.bounds = bounds;
-    this.syncSlot(paneKey, slot);
+  public syncAll(): void {
+    for (const [key, slot] of [...this.slots.entries()]) {
+      this.syncSlot(key, slot);
+    }
   }
 
-  /** 同步表面遮挡/隐藏态（与 `WebContentsView.setVisible` 同拍隐藏或恢复）。 */
-  public setOccluded(paneKey: BrowserSurfaceKey, occluded: boolean): void {
-    const slot = this.slots.get(paneKey);
-    if (!slot) return;
-    slot.occluded = occluded;
-    this.syncSlot(paneKey, slot);
+  public waitForSlotReady(key: K, timeoutMs = 1500): Promise<boolean> {
+    const slot = this.slots.get(key);
+    if (!slot || slot.occluded || slot.mode === 'idle' || !this.adapter.canCreateOverlay(slot.context)) {
+      return Promise.resolve(false);
+    }
+    if (slot.ready && slot.window && !slot.window.isDestroyed()) {
+      return Promise.resolve(true);
+    }
+    const clampedMs = Math.max(50, Math.round(timeoutMs));
+    return new Promise<boolean>((resolve) => {
+      let settled = false;
+      const done = (ok: boolean) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        const idx = slot.readyWaiters.indexOf(done);
+        if (idx >= 0) slot.readyWaiters.splice(idx, 1);
+        resolve(ok);
+      };
+      const timer = setTimeout(() => done(false), clampedMs);
+      slot.readyWaiters.push(done);
+    });
   }
 
-  /** 销毁单个表面的覆盖层资源。 */
-  public dispose(paneKey: BrowserSurfaceKey): void {
-    const slot = this.slots.get(paneKey);
-    if (!slot) return;
-    this.slots.delete(paneKey);
-    slot.pendingScripts.length = 0;
+  public destroySlotWindow(slot: BaseOverlaySlot<TContext>): void {
+    slot.creating = false;
+    slot.ready = false;
+    slot.lastAppliedMode = null;
+    slot.lastAppliedCornerRadius = null;
+    this.resolveReadyWaiters(slot, false);
     if (slot.window && !slot.window.isDestroyed()) {
       slot.window.destroy();
     }
     slot.window = null;
-    this.cleanupUnusedParents();
+  }
+
+  private resolveReadyWaiters(slot: BaseOverlaySlot<TContext>, ready: boolean): void {
+    if (slot.readyWaiters.length === 0) return;
+    const waiters = slot.readyWaiters.splice(0, slot.readyWaiters.length);
+    for (const cb of waiters) {
+      cb(ready);
+    }
+  }
+
+  public syncSlot(key: K, slot: BaseOverlaySlot<TContext>): void {
+    if (!this.adapter.canCreateOverlay(slot.context)) {
+      if (slot.window) {
+        this.destroySlotWindow(slot);
+      }
+      return;
+    }
+
+    const hostVisible = this.adapter.isHostVisible(slot.context);
+    const screenRect = this.adapter.resolveScreenRect(slot.context);
+    const shouldShow = slot.mode !== 'idle' && !slot.occluded && hostVisible && screenRect !== null;
+
+    if (!shouldShow) {
+      this.resolveReadyWaiters(slot, false);
+      if (slot.window && !slot.window.isDestroyed()) {
+        if (slot.window.isVisible()) slot.window.hide();
+      }
+      return;
+    }
+
+    if (!slot.window || slot.window.isDestroyed()) {
+      if (slot.creating) return;
+      this.createOverlayWindow(key, slot, screenRect);
+      return;
+    }
+
+    slot.window.setBounds(screenRect, false);
+    if (slot.ready) {
+      this.applyCornerRadiusToWindow(slot);
+      this.applyModeToWindow(slot);
+      this.flushPendingScripts(slot);
+      this.adapter.onBeforeShow?.(slot.window, slot.context);
+      if (!slot.window.isVisible()) {
+        slot.window.showInactive();
+      }
+    }
+  }
+
+  public dispose(key: K): void {
+    const slot = this.slots.get(key);
+    if (!slot) return;
+    this.slots.delete(key);
+    slot.pendingScripts.length = 0;
+    this.destroySlotWindow(slot);
+    this.adapter.onSlotDisposed?.(key, slot.context);
+  }
+
+  public disposeAll(): void {
+    for (const key of [...this.slots.keys()]) {
+      this.dispose(key);
+    }
+    this.adapter.onDisposeAll?.();
+  }
+
+  private runOverlayScript(slot: BaseOverlaySlot<TContext>, script: string): void {
+    if (slot.ready && slot.window && !slot.window.isDestroyed()) {
+      void slot.window.webContents.executeJavaScript(script).catch(() => {});
+      return;
+    }
+    if (slot.pendingScripts.length >= 12) {
+      slot.pendingScripts.shift();
+    }
+    slot.pendingScripts.push(script);
+  }
+
+  private flushPendingScripts(slot: BaseOverlaySlot<TContext>): void {
+    if (!slot.ready || !slot.window || slot.window.isDestroyed()) return;
+    if (slot.pendingScripts.length === 0) return;
+    const batch = slot.pendingScripts.splice(0, slot.pendingScripts.length);
+    for (const script of batch) {
+      void slot.window.webContents.executeJavaScript(script).catch(() => {});
+    }
+  }
+
+  private createOverlayWindow(
+    key: K,
+    slot: BaseOverlaySlot<TContext>,
+    initialRect: Electron.Rectangle,
+  ): void {
+    slot.creating = true;
+    slot.ready = false;
+    slot.lastAppliedMode = null;
+    slot.lastAppliedCornerRadius = null;
+
+    let overlay: BrowserWindow;
+    try {
+      overlay = new BrowserWindow(this.adapter.buildWindowOptions(slot.context, initialRect));
+    } catch {
+      slot.creating = false;
+      return;
+    }
+
+    markOverlayAuxiliaryWindow(overlay);
+    overlay.setIgnoreMouseEvents(true);
+    this.adapter.afterWindowCreated?.(overlay, slot.context);
+    slot.window = overlay;
+
+    const htmlUrl = `data:text/html;charset=utf-8,${encodeURIComponent(OVERLAY_SHELL_HTML)}`;
+    void overlay
+      .loadURL(htmlUrl)
+      .then(() => {
+        slot.creating = false;
+        if (this.slots.get(key) !== slot || overlay.isDestroyed()) {
+          this.resolveReadyWaiters(slot, false);
+          if (!overlay.isDestroyed()) overlay.destroy();
+          return;
+        }
+        slot.ready = true;
+        this.syncSlot(key, slot);
+        this.resolveReadyWaiters(
+          slot,
+          !slot.occluded && slot.mode !== 'idle' && this.adapter.canCreateOverlay(slot.context),
+        );
+      })
+      .catch(() => {
+        slot.creating = false;
+        this.resolveReadyWaiters(slot, false);
+        if (!overlay.isDestroyed()) overlay.destroy();
+        if (slot.window === overlay) slot.window = null;
+      });
+  }
+
+  private applyCornerRadiusToWindow(slot: BaseOverlaySlot<TContext>): void {
+    const overlay = slot.window;
+    if (!overlay || overlay.isDestroyed()) return;
+    if (slot.lastAppliedCornerRadius === slot.cornerRadius) return;
+    slot.lastAppliedCornerRadius = slot.cornerRadius;
+    void overlay.webContents
+      .executeJavaScript(
+        `window.__verdorSetCornerRadius && window.__verdorSetCornerRadius(${JSON.stringify(slot.cornerRadius)});`,
+      )
+      .catch(() => {});
+  }
+
+  private applyModeToWindow(slot: BaseOverlaySlot<TContext>): void {
+    const overlay = slot.window;
+    if (!overlay || overlay.isDestroyed() || slot.mode === 'idle') return;
+    if (slot.lastAppliedMode === slot.mode) return;
+    slot.lastAppliedMode = slot.mode;
+    const paletteJson = JSON.stringify(PALETTES[slot.mode]);
+    void overlay.webContents
+      .executeJavaScript(`window.__verdorSetDof && window.__verdorSetDof(${paletteJson});`)
+      .catch(() => {});
+  }
+}
+
+// ==============================
+// 导出内置浏览器与外部窗口覆盖层管理器
+// ==============================
+
+interface NativeOverlayContext {
+  readonly parent: BrowserWindow;
+  bounds?: BrowserViewportBounds;
+}
+
+/**
+ * `[Main]` 管理每个内置浏览器表面对应的透明穿透式景深光幕、虚拟鼠标与截图海浪覆盖层。
+ */
+export class NativeDofOverlayManager {
+  private readonly boundParents = new Map<BrowserWindow, () => void>();
+  private readonly core: BaseDofOverlayManager<BrowserSurfaceKey, NativeOverlayContext>;
+
+  public constructor() {
+    this.core = new BaseDofOverlayManager<BrowserSurfaceKey, NativeOverlayContext>({
+      canCreateOverlay: (context) =>
+        typeof BrowserWindow === 'function' &&
+        !context.parent.isDestroyed() &&
+        typeof context.parent.getContentBounds === 'function',
+      isHostVisible: (context) =>
+        (typeof context.parent.isVisible !== 'function' || context.parent.isVisible()) &&
+        (typeof context.parent.isMinimized !== 'function' || !context.parent.isMinimized()),
+      resolveScreenRect: (context) =>
+        context.bounds ? this.computeScreenRect(context.parent, context.bounds) : null,
+      resolveViewportSize: (context) => ({
+        width: Math.max(100, context.bounds?.width ?? 800),
+        height: Math.max(100, context.bounds?.height ?? 600),
+      }),
+      buildWindowOptions: (context, initialRect) => ({
+        x: initialRect.x,
+        y: initialRect.y,
+        width: initialRect.width,
+        height: initialRect.height,
+        minWidth: 1,
+        minHeight: 1,
+        useContentSize: true,
+        parent: context.parent,
+        frame: false,
+        transparent: true,
+        hasShadow: false,
+        resizable: false,
+        movable: false,
+        minimizable: false,
+        maximizable: false,
+        closable: false,
+        focusable: false,
+        skipTaskbar: true,
+        roundedCorners: false,
+        show: false,
+        backgroundColor: '#00000000',
+        webPreferences: {
+          sandbox: true,
+          contextIsolation: true,
+          nodeIntegration: false,
+          backgroundThrottling: false,
+        },
+      }),
+      onBeforeShow: (overlay, context) => {
+        if (overlay.getParentWindow() !== context.parent) {
+          overlay.setParentWindow(context.parent);
+        }
+      },
+      onSlotDisposed: () => {
+        this.cleanupUnusedParents();
+      },
+      onDisposeAll: () => {
+        for (const [, cleanup] of this.boundParents) {
+          cleanup();
+        }
+        this.boundParents.clear();
+      },
+    });
+  }
+
+  /** 登记或更新某个表面的景深模式（进入非 `idle` 且可见时按需创建透明覆盖层）。 */
+  public setMode(
+    paneKey: BrowserSurfaceKey,
+    parent: BrowserWindow,
+    mode: InwardDofOverlayMode,
+    bounds: BrowserViewportBounds | undefined,
+    occluded: boolean,
+  ): void {
+    const existing = this.core.getSlot(paneKey);
+    if (existing && existing.context.parent !== parent) {
+      this.core.dispose(paneKey);
+    }
+    this.bindParentWindow(parent);
+    const nextContext: NativeOverlayContext = {
+      parent,
+      bounds: bounds ?? existing?.context.bounds,
+    };
+    this.core.setSlotState(paneKey, nextContext, mode, occluded, DEFAULT_OVERLAY_CORNER_RADIUS_PX);
+  }
+
+  /** 判断指定表面当前是否具备原生可见覆盖层（用于区分实机视觉节律与无头单测模式）。 */
+  public isVisualPacingActive(paneKey: BrowserSurfaceKey): boolean {
+    return this.core.isVisualPacingActive(paneKey);
+  }
+
+  /** 返回指定表面虚拟鼠标的当前坐标（若尚未出现则返回 `null`）。 */
+  public getVirtualCursorPosition(paneKey: BrowserSurfaceKey): { x: number; y: number } | null {
+    return this.core.getVirtualCursorPosition(paneKey);
+  }
+
+  /**
+   * 驱动虚拟 AI 鼠标沿平滑弧线飞向 `(targetX, targetY)`，并返回对应的自然飞行时长（毫秒）。
+   *
+   * @remarks 调用方须等待返回的飞行时长后再下发真实点击事件，确保“鼠标到了才能点击”。
+   */
+  public moveVirtualCursor(
+    paneKey: BrowserSurfaceKey,
+    targetX: number,
+    targetY: number,
+  ): { fromX: number; fromY: number; durationMs: number } {
+    return this.core.moveVirtualCursor(paneKey, targetX, targetY);
+  }
+
+  /** 在虚拟鼠标落点播放按下弹起与竹青水波涟漪动效。 */
+  public pulseVirtualCursorClick(paneKey: BrowserSurfaceKey, x: number, y: number): void {
+    this.core.pulseVirtualCursorClick(paneKey, x, y);
+  }
+
+  /** 柔和隐藏虚拟 AI 指针（人工接管、收回标签或关闭页面时调用）。 */
+  public hideVirtualCursor(paneKey: BrowserSurfaceKey): void {
+    this.core.hideVirtualCursor(paneKey);
+  }
+
+  /** 在截图检视时触发液态海浪光幕扫过整个浏览器窗口，并联动四边景深边框高亮浪涌。 */
+  public triggerScanWave(paneKey: BrowserSurfaceKey): void {
+    this.core.triggerScanWave(paneKey);
+  }
+
+  /** 同步表面最新几何矩形（与 `WebContentsView.setBounds` 同拍更新）。 */
+  public syncBounds(paneKey: BrowserSurfaceKey, bounds: BrowserViewportBounds): void {
+    const slot = this.core.getSlot(paneKey);
+    if (!slot) return;
+    slot.context.bounds = bounds;
+    this.core.syncSlot(paneKey, slot);
+  }
+
+  /** 同步表面遮挡/隐藏态（与 `WebContentsView.setVisible` 同拍隐藏或恢复）。 */
+  public setOccluded(paneKey: BrowserSurfaceKey, occluded: boolean): void {
+    const slot = this.core.getSlot(paneKey);
+    if (!slot) return;
+    slot.occluded = occluded;
+    this.core.syncSlot(paneKey, slot);
+  }
+
+  /** 销毁单个表面的覆盖层资源。 */
+  public dispose(paneKey: BrowserSurfaceKey): void {
+    this.core.dispose(paneKey);
   }
 
   /** 销毁全部覆盖层并注销主窗口监听器。 */
   public disposeAll(): void {
-    for (const paneKey of [...this.slots.keys()]) {
-      this.dispose(paneKey);
-    }
-    for (const [, cleanup] of this.boundParents) {
-      cleanup();
-    }
-    this.boundParents.clear();
-  }
-
-  // ==============================
-  // 私有窗口同步与光学样式注入
-  // ==============================
-
-  private ensureSlot(
-    paneKey: BrowserSurfaceKey,
-    parent: BrowserWindow,
-    bounds: BrowserViewportBounds | undefined,
-    occluded: boolean,
-  ): OverlaySlot {
-    let slot = this.slots.get(paneKey);
-    if (slot && slot.parent === parent) {
-      return slot;
-    }
-    if (slot) {
-      this.dispose(paneKey);
-    }
-    this.bindParentWindow(parent);
-    slot = {
-      parent,
-      mode: 'idle',
-      bounds,
-      occluded,
-      window: null,
-      ready: false,
-      creating: false,
-      lastAppliedMode: null,
-      cursorPos: null,
-      pendingScripts: [],
-    };
-    this.slots.set(paneKey, slot);
-    return slot;
+    this.core.disposeAll();
   }
 
   private bindParentWindow(parent: BrowserWindow): void {
@@ -222,20 +592,20 @@ export class NativeDofOverlayManager {
     if (typeof parent.on !== 'function' || typeof parent.removeListener !== 'function') return;
 
     const syncAllForParent = () => {
-      for (const [key, slot] of this.slots.entries()) {
-        if (slot.parent === parent) this.syncSlot(key, slot);
+      for (const [key, slot] of [...this.core.getSlots()]) {
+        if (slot.context.parent === parent) this.core.syncSlot(key, slot);
       }
     };
     const hideAllForParent = () => {
-      for (const slot of this.slots.values()) {
-        if (slot.parent === parent && slot.window && !slot.window.isDestroyed()) {
+      for (const [, slot] of this.core.getSlots()) {
+        if (slot.context.parent === parent && slot.window && !slot.window.isDestroyed()) {
           slot.window.hide();
         }
       }
     };
     const handleClosed = () => {
-      for (const [key, slot] of [...this.slots.entries()]) {
-        if (slot.parent === parent) this.dispose(key);
+      for (const [key, slot] of [...this.core.getSlots()]) {
+        if (slot.context.parent === parent) this.dispose(key);
       }
     };
 
@@ -270,8 +640,8 @@ export class NativeDofOverlayManager {
 
   private cleanupUnusedParents(): void {
     const activeParents = new Set<BrowserWindow>();
-    for (const slot of this.slots.values()) {
-      activeParents.add(slot.parent);
+    for (const [, slot] of this.core.getSlots()) {
+      activeParents.add(slot.context.parent);
     }
     for (const [parent, cleanup] of [...this.boundParents.entries()]) {
       if (!activeParents.has(parent)) {
@@ -279,14 +649,6 @@ export class NativeDofOverlayManager {
         this.boundParents.delete(parent);
       }
     }
-  }
-
-  private canCreateNativeOverlay(parent: BrowserWindow): boolean {
-    return (
-      typeof BrowserWindow === 'function' &&
-      !parent.isDestroyed() &&
-      typeof parent.getContentBounds === 'function'
-    );
   }
 
   private computeScreenRect(
@@ -305,75 +667,34 @@ export class NativeDofOverlayManager {
       height,
     };
   }
+}
 
-  private runOverlayScript(slot: OverlaySlot, script: string): void {
-    if (slot.ready && slot.window && !slot.window.isDestroyed()) {
-      void slot.window.webContents.executeJavaScript(script).catch(() => {});
-      return;
-    }
-    if (slot.pendingScripts.length >= 12) {
-      slot.pendingScripts.shift();
-    }
-    slot.pendingScripts.push(script);
-  }
+interface ExternalOverlayContext {
+  screenRect?: ExternalWindowOverlayRect;
+}
 
-  private flushPendingScripts(slot: OverlaySlot): void {
-    if (!slot.ready || !slot.window || slot.window.isDestroyed()) return;
-    if (slot.pendingScripts.length === 0) return;
-    const batch = slot.pendingScripts.splice(0, slot.pendingScripts.length);
-    for (const script of batch) {
-      void slot.window.webContents.executeJavaScript(script).catch(() => {});
-    }
-  }
+/**
+ * `[Main]` 面向受控外部应用窗口的独立透明景深光幕管理器。
+ *
+ * @remarks
+ * 与内置浏览器 `NativeDofOverlayManager` 完全隔离，复用同一套 `OVERLAY_SHELL_HTML` 与 `PALETTES`；
+ * 使用 `${leaseId}:${controlEpoch}` 字符串槽位键与屏幕绝对 DIP 坐标，不绑定父窗口，并在宿主平台不支持透明叠加定位时自动降级静默。
+ */
+export class ExternalWindowDofOverlayManager {
+  private positioningSupported = true;
+  private readonly core: BaseDofOverlayManager<string, ExternalOverlayContext>;
 
-  private syncSlot(paneKey: BrowserSurfaceKey, slot: OverlaySlot): void {
-    const parent = slot.parent;
-    if (!this.canCreateNativeOverlay(parent)) return;
-
-    const parentVisible =
-      (typeof parent.isVisible !== 'function' || parent.isVisible()) &&
-      (typeof parent.isMinimized !== 'function' || !parent.isMinimized());
-    const screenRect = slot.bounds ? this.computeScreenRect(parent, slot.bounds) : null;
-    const shouldShow = slot.mode !== 'idle' && !slot.occluded && parentVisible && screenRect !== null;
-
-    if (!shouldShow) {
-      if (slot.window && !slot.window.isDestroyed()) {
-        if (slot.window.isVisible()) slot.window.hide();
-      }
-      return;
-    }
-
-    if (!slot.window || slot.window.isDestroyed()) {
-      if (slot.creating) return;
-      this.createOverlayWindow(paneKey, slot, screenRect);
-      return;
-    }
-
-    slot.window.setBounds(screenRect, false);
-    if (slot.ready) {
-      this.applyModeToWindow(slot);
-      this.flushPendingScripts(slot);
-      if (slot.window.getParentWindow() !== parent) {
-        slot.window.setParentWindow(parent);
-      }
-      if (!slot.window.isVisible()) {
-        slot.window.showInactive();
-      }
-    }
-  }
-
-  private createOverlayWindow(
-    paneKey: BrowserSurfaceKey,
-    slot: OverlaySlot,
-    initialRect: Electron.Rectangle,
-  ): void {
-    slot.creating = true;
-    slot.ready = false;
-    slot.lastAppliedMode = null;
-
-    let overlay: BrowserWindow;
-    try {
-      overlay = new BrowserWindow({
+  public constructor(initialPositioningSupported = true) {
+    this.positioningSupported = initialPositioningSupported;
+    this.core = new BaseDofOverlayManager<string, ExternalOverlayContext>({
+      canCreateOverlay: () => this.positioningSupported && typeof BrowserWindow === 'function',
+      isHostVisible: () => true,
+      resolveScreenRect: (context) => this.normalizeScreenRect(context.screenRect),
+      resolveViewportSize: (context) => ({
+        width: Math.max(100, context.screenRect?.width ?? 800),
+        height: Math.max(100, context.screenRect?.height ?? 600),
+      }),
+      buildWindowOptions: (_context, initialRect) => ({
         x: initialRect.x,
         y: initialRect.y,
         width: initialRect.width,
@@ -381,10 +702,10 @@ export class NativeDofOverlayManager {
         minWidth: 1,
         minHeight: 1,
         useContentSize: true,
-        parent: slot.parent,
         frame: false,
         transparent: true,
         hasShadow: false,
+        alwaysOnTop: true,
         resizable: false,
         movable: false,
         minimizable: false,
@@ -401,43 +722,166 @@ export class NativeDofOverlayManager {
           nodeIntegration: false,
           backgroundThrottling: false,
         },
-      });
-    } catch {
-      slot.creating = false;
-      return;
-    }
-
-    overlay.setIgnoreMouseEvents(true);
-    slot.window = overlay;
-
-    const htmlUrl = `data:text/html;charset=utf-8,${encodeURIComponent(OVERLAY_SHELL_HTML)}`;
-    void overlay
-      .loadURL(htmlUrl)
-      .then(() => {
-        slot.creating = false;
-        if (this.slots.get(paneKey) !== slot || overlay.isDestroyed()) {
-          if (!overlay.isDestroyed()) overlay.destroy();
-          return;
+      }),
+      afterWindowCreated: (overlay) => {
+        if (typeof overlay.setAlwaysOnTop === 'function') {
+          overlay.setAlwaysOnTop(true, 'screen-saver');
         }
-        slot.ready = true;
-        this.syncSlot(paneKey, slot);
-      })
-      .catch(() => {
-        slot.creating = false;
-        if (!overlay.isDestroyed()) overlay.destroy();
-        if (slot.window === overlay) slot.window = null;
-      });
+        if (process.platform === 'darwin' && typeof overlay.setVisibleOnAllWorkspaces === 'function') {
+          overlay.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+        }
+      },
+      onBeforeShow: (overlay) => {
+        if (typeof overlay.setAlwaysOnTop === 'function') {
+          overlay.setAlwaysOnTop(true, 'screen-saver');
+        }
+      },
+    });
   }
 
-  private applyModeToWindow(slot: OverlaySlot): void {
-    const overlay = slot.window;
-    if (!overlay || overlay.isDestroyed() || slot.mode === 'idle') return;
-    if (slot.lastAppliedMode === slot.mode) return;
-    slot.lastAppliedMode = slot.mode;
-    const paletteJson = JSON.stringify(PALETTES[slot.mode]);
-    void overlay.webContents
-      .executeJavaScript(`window.__verdorSetDof && window.__verdorSetDof(${paletteJson});`)
-      .catch(() => {});
+  /** 设置当前窗口系统是否支持精确的透明顶层定位（例如无合成器或坐标不可靠时设为 `false`）。 */
+  public setOverlayPositioningSupported(supported: boolean): void {
+    const next = Boolean(supported);
+    if (this.positioningSupported === next) return;
+    this.positioningSupported = next;
+    if (!next) {
+      for (const [, slot] of this.core.getSlots()) {
+        this.core.destroySlotWindow(slot);
+      }
+      return;
+    }
+    this.core.syncAll();
+  }
+
+  /** 查询当前是否启用外部窗口透明景深光幕定位。 */
+  public isOverlayPositioningSupported(): boolean {
+    return this.positioningSupported;
+  }
+
+  /** 登记或更新受控外部窗口槽位（键格式建议为 `${leaseId}:${controlEpoch}`）。 */
+  public setExternalMode(
+    slotKey: string,
+    mode: InwardDofOverlayMode,
+    screenRect: ExternalWindowOverlayRect | undefined,
+    occluded: boolean,
+  ): void {
+    const existing = this.core.getSlot(slotKey);
+    const nextRect = screenRect ?? existing?.context.screenRect;
+    this.core.setSlotState(
+      slotKey,
+      { screenRect: nextRect },
+      mode,
+      occluded,
+      nextRect?.cornerRadius,
+    );
+  }
+
+  /** 按最新屏幕绝对 DIP 矩形同步外部窗口光幕位置，可选同步遮挡状态。 */
+  public syncExternalBounds(
+    slotKey: string,
+    screenRect: ExternalWindowOverlayRect,
+    occluded?: boolean,
+  ): void {
+    const slot = this.core.getSlot(slotKey);
+    if (!slot) return;
+    slot.context.screenRect = screenRect;
+    if (screenRect.cornerRadius !== undefined) {
+      slot.cornerRadius = normalizeCornerRadiusPx(screenRect.cornerRadius);
+    }
+    if (occluded !== undefined) {
+      slot.occluded = occluded;
+    }
+    this.core.syncSlot(slotKey, slot);
+  }
+
+  /** 同步外部窗口当前是否被遮挡或失活隐藏。 */
+  public setExternalOccluded(slotKey: string, occluded: boolean): void {
+    const slot = this.core.getSlot(slotKey);
+    if (!slot) return;
+    slot.occluded = occluded;
+    this.core.syncSlot(slotKey, slot);
+  }
+
+  /** 判断指定外部窗口槽位当前是否处于可见视觉节律激活态。 */
+  public isVisualPacingActive(slotKey: string): boolean {
+    return this.core.isVisualPacingActive(slotKey);
+  }
+
+  /** 等待外部窗口透明光幕彻底加载并处于可显示展开就绪态，用于发送前门控。 */
+  public waitForExpandedReady(slotKey: string, timeoutMs = 1500): Promise<boolean> {
+    if (!this.positioningSupported) return Promise.resolve(false);
+    const slot = this.core.getSlot(slotKey);
+    if (
+      !slot ||
+      slot.occluded ||
+      slot.mode === 'idle' ||
+      !isExternalWindowFullyExpanded(slot.context.screenRect, { occluded: slot.occluded })
+    ) {
+      return Promise.resolve(false);
+    }
+    return this.core.waitForSlotReady(slotKey, timeoutMs);
+  }
+
+  /** 返回指定外部窗口虚拟鼠标当前相对窗口左上角的坐标。 */
+  public getVirtualCursorPosition(slotKey: string): { x: number; y: number } | null {
+    return this.core.getVirtualCursorPosition(slotKey);
+  }
+
+  /** 驱动虚拟 AI 指针沿平滑弧线飞向外部窗口内坐标，返回飞行时长（毫秒）。 */
+  public moveVirtualCursor(
+    slotKey: string,
+    targetX: number,
+    targetY: number,
+  ): { fromX: number; fromY: number; durationMs: number } {
+    return this.core.moveVirtualCursor(slotKey, targetX, targetY);
+  }
+
+  /** 在外部窗口虚拟指针落点触发点击水波纹。 */
+  public pulseVirtualCursorClick(slotKey: string, x: number, y: number): void {
+    this.core.pulseVirtualCursorClick(slotKey, x, y);
+  }
+
+  /** 柔和隐藏外部窗口虚拟 AI 指针。 */
+  public hideVirtualCursor(slotKey: string): void {
+    this.core.hideVirtualCursor(slotKey);
+  }
+
+  /** 在截图观察外部窗口时触发一次斜向炫彩海浪扫屏动效。 */
+  public triggerScanWave(slotKey: string): void {
+    this.core.triggerScanWave(slotKey);
+  }
+
+  /** 销毁单个外部窗口槽位对应的覆盖层资源。 */
+  public dispose(slotKey: string): void {
+    this.core.dispose(slotKey);
+  }
+
+  /** 销毁全部外部窗口覆盖层资源（不影响内置浏览器覆盖层）。 */
+  public disposeAll(): void {
+    this.core.disposeAll();
+  }
+
+  private normalizeScreenRect(
+    rect: ExternalWindowOverlayRect | undefined,
+  ): Electron.Rectangle | null {
+    if (!rect) return null;
+    if (
+      !Number.isFinite(rect.x) ||
+      !Number.isFinite(rect.y) ||
+      !Number.isFinite(rect.width) ||
+      !Number.isFinite(rect.height)
+    ) {
+      return null;
+    }
+    const width = Math.round(rect.width);
+    const height = Math.round(rect.height);
+    if (width <= 1 || height <= 1) return null;
+    return {
+      x: Math.round(rect.x),
+      y: Math.round(rect.y),
+      width,
+      height,
+    };
   }
 }
 
@@ -539,11 +983,14 @@ const PALETTES: Record<Exclude<InwardDofOverlayMode, 'idle'>, DofPalette> = {
   },
 };
 
-const OVERLAY_SHELL_HTML = `<!doctype html>
+export const OVERLAY_SHELL_HTML = `<!doctype html>
 <html>
 <head>
 <meta charset="utf-8" />
 <style>
+  :root {
+    --verdor-overlay-radius: 8px;
+  }
   html, body {
     margin: 0;
     padding: 0;
@@ -557,7 +1004,7 @@ const OVERLAY_SHELL_HTML = `<!doctype html>
   .layer {
     position: fixed;
     inset: 0;
-    border-radius: 8px;
+    border-radius: var(--verdor-overlay-radius, 8px);
     box-sizing: border-box;
     pointer-events: none;
   }
@@ -596,7 +1043,7 @@ const OVERLAY_SHELL_HTML = `<!doctype html>
   #scan-stage {
     position: fixed;
     inset: 0;
-    border-radius: 8px;
+    border-radius: var(--verdor-overlay-radius, 8px);
     overflow: hidden;
     pointer-events: none;
     z-index: 6;
@@ -614,7 +1061,7 @@ const OVERLAY_SHELL_HTML = `<!doctype html>
   #cursor-stage {
     position: fixed;
     inset: 0;
-    border-radius: 8px;
+    border-radius: var(--verdor-overlay-radius, 8px);
     overflow: hidden;
     pointer-events: none;
     z-index: 10;
@@ -732,6 +1179,12 @@ const OVERLAY_SHELL_HTML = `<!doctype html>
         shape.setAttribute('fill-opacity', '0.72');
       }
     }
+
+    window.__verdorSetCornerRadius = (px) => {
+      const numeric = Number(px);
+      const safe = Number.isFinite(numeric) ? Math.max(0, Math.min(48, Math.round(numeric))) : 8;
+      document.documentElement.style.setProperty('--verdor-overlay-radius', safe + 'px');
+    };
 
     window.__verdorSetDof = (p) => {
       currentPalette = p;

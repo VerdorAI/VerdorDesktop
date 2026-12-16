@@ -217,6 +217,12 @@ export class ConfigRpcService {
       ...(req.browserUseAllowedDomains !== undefined
         ? { browserUseAllowedDomains: { hosts: [...req.browserUseAllowedDomains] } }
         : {}),
+      ...(req.computerUseEnabled !== undefined
+        ? { computerUseEnabled: req.computerUseEnabled }
+        : {}),
+      ...(req.computerUseImagesEnabled !== undefined
+        ? { computerUseImagesEnabled: req.computerUseImagesEnabled }
+        : {}),
       ...(req.bambooCapabilities !== undefined && req.bambooCapabilities !== null
         ? {
             bambooCapabilities: {

@@ -29,6 +29,17 @@
 
 export { BackgroundRpcService } from './background.service';
 export { BrowserBridgeService } from './browser-bridge.service';
+export {
+  ComputerBridgeService,
+  fromProtoControlState,
+  toProtoControlState,
+  type ComputerBridgeClient,
+  type ComputerBridgeDaemonHandler,
+  type ComputerBridgeHeartbeatState,
+  type ComputerBridgeHelloMetadata,
+  type ComputerBridgePrepareTurnParams,
+  type ComputerBridgeStartTurnParams,
+} from './computer-bridge.service';
 export { ConfigRpcService } from './config.service';
 export {
   ACCESS_TOKEN_REFRESH_LEAD_MS,

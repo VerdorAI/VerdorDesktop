@@ -385,7 +385,7 @@ export const MentionPopover = React.forwardRef<MentionPopoverHandle, MentionPopo
             )}
           >
         <div className="flex items-center justify-between px-2.5 py-1 text-[11px] font-medium text-muted-foreground">
-          <span className="flex min-w-0 items-center gap-1.5 truncate text-foreground">
+          <span className="flex min-w-0 flex-1 items-center gap-1.5 truncate text-foreground">
             <AtSign className="size-3.5 shrink-0 text-lapis" strokeWidth={1.85} />
             文件与对话
             <MountLabel alias={mountAlias} />

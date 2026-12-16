@@ -1,0 +1,460 @@
+{
+  "schema_version": 1,
+  "protocol_version": 1,
+  "description": "Verdor Computer Use 20-task cross-platform conformance matrix (10 native + 10 Electron) plus 10 security and failure vectors.",
+  "tasks": [
+    {
+      "id": "native_read_01",
+      "app_kind": "native",
+      "category": "read",
+      "target_window_id": "w_ticket_a",
+      "title": "Native read: observe ticket draft fields without mutating state",
+      "steps": [
+        { "method": "bind_window", "target_window_id": "w_ticket_a" },
+        { "method": "observe", "params": { "include_image": false, "max_image_bytes": 1048576 } }
+      ],
+      "assertions": {
+        "expected_labels": ["说明", "发送"],
+        "expected_values": { "说明": "待审核草稿" },
+        "expected_dispatch_counts": { "w_ticket_a:说明:set_value": 0, "w_ticket_a:发送:press": 0 }
+      }
+    },
+    {
+      "id": "native_read_02",
+      "app_kind": "native",
+      "category": "read",
+      "target_window_id": "w_ticket_a",
+      "title": "Native read: bounds_only refresh preserves live window geometry without tree walk",
+      "steps": [
+        { "method": "bind_window", "target_window_id": "w_ticket_a" },
+        { "method": "observe", "params": { "include_image": false, "max_image_bytes": 1048576, "bounds_only": true } }
+      ],
+      "assertions": {
+        "expected_node_count": 0,
+        "expected_target_alive": true,
+        "expected_dispatch_counts": { "w_ticket_a:说明:set_value": 0, "w_ticket_a:发送:press": 0 }
+      }
+    },
+    {
+      "id": "native_button_press_01",
+      "app_kind": "native",
+      "category": "button_press",
+      "target_window_id": "w_ticket_a",
+      "title": "Native button press: press secondary action button and re-observe",
+      "steps": [
+        { "method": "bind_window", "target_window_id": "w_ticket_a" },
+        { "method": "observe", "params": { "include_image": false, "max_image_bytes": 1048576 } },
+        { "method": "act", "control_label": "暂存", "action": "press" },
+        { "method": "observe", "params": { "include_image": false, "max_image_bytes": 1048576 } }
+      ],
+      "assertions": {
+        "expected_delivery": "dispatched",
+        "expected_dispatch_counts": { "w_ticket_a:暂存:press": 1, "w_ticket_a:发送:press": 0 }
+      }
+    },
+    {
+      "id": "native_button_press_02",
+      "app_kind": "native",
+      "category": "button_press",
+      "target_window_id": "w_ticket_a",
+      "title": "Native button press: prepare_only validates button without dispatching",
+      "steps": [
+        { "method": "bind_window", "target_window_id": "w_ticket_a" },
+        { "method": "observe", "params": { "include_image": false, "max_image_bytes": 1048576 } },
+        { "method": "act", "control_label": "发送", "action": "press", "prepare_only": true },
+        { "method": "act", "control_label": "发送", "action": "press", "prepare_only": false }
+      ],
+      "assertions": {
+        "expected_prepare_delivery": "not_dispatched",
+        "expected_delivery": "dispatched",
+        "expected_dispatch_counts": { "w_ticket_a:发送:press": 1 }
+      }
+    },
+    {
+      "id": "native_text_replace_01",
+      "app_kind": "native",
+      "category": "text_replace",
+      "target_window_id": "w_ticket_a",
+      "title": "Native text replace: replace draft description and read back verified value",
+      "steps": [
+        { "method": "bind_window", "target_window_id": "w_ticket_a" },
+        { "method": "observe", "params": { "include_image": false, "max_image_bytes": 1048576 } },
+        { "method": "act", "control_label": "说明", "action": "set_value", "value": "已完成核验，请审阅。", "expected_value": "待审核草稿" },
+        { "method": "observe", "params": { "include_image": false, "max_image_bytes": 1048576 } }
+      ],
+      "assertions": {
+        "expected_delivery": "dispatched",
+        "expected_values": { "说明": "已完成核验，请审阅。" },
+        "expected_dispatch_counts": { "w_ticket_a:说明:set_value": 1, "w_ticket_a:发送:press": 0 }
+      }
+    },
+    {
+      "id": "native_text_replace_02",
+      "app_kind": "native",
+      "category": "text_replace",
+      "target_window_id": "w_ticket_a",
+      "title": "Native text replace: sequential second replacement requires fresh observe snapshot",
+      "steps": [
+        { "method": "bind_window", "target_window_id": "w_ticket_a" },
+        { "method": "observe", "params": { "include_image": false, "max_image_bytes": 1048576 } },
+        { "method": "act", "control_label": "说明", "action": "set_value", "value": "初稿修订", "expected_value": "待审核草稿" },
+        { "method": "observe", "params": { "include_image": false, "max_image_bytes": 1048576 } },
+        { "method": "act", "control_label": "说明", "action": "set_value", "value": "终稿确认", "expected_value": "初稿修订" },
+        { "method": "observe", "params": { "include_image": false, "max_image_bytes": 1048576 } }
+      ],
+      "assertions": {
+        "expected_delivery": "dispatched",
+        "expected_values": { "说明": "终稿确认" },
+        "expected_dispatch_counts": { "w_ticket_a:说明:set_value": 2 }
+      }
+    },
+    {
+      "id": "native_dynamic_refresh_01",
+      "app_kind": "native",
+      "category": "dynamic_refresh",
+      "target_window_id": "w_ticket_a",
+      "scenario": { "simulate_dynamic_refresh": { "target_window_id": "w_ticket_a", "add_control": { "role": "button", "label": "确认归档", "actions": ["press"] } } },
+      "title": "Native dynamic refresh: new control becomes visible and actionable after re-observe",
+      "steps": [
+        { "method": "bind_window", "target_window_id": "w_ticket_a" },
+        { "method": "observe", "params": { "include_image": false, "max_image_bytes": 1048576 } },
+        { "method": "observe", "params": { "include_image": false, "max_image_bytes": 1048576 } },
+        { "method": "act", "control_label": "确认归档", "action": "press" }
+      ],
+      "assertions": {
+        "expected_delivery": "dispatched",
+        "expected_dispatch_counts": { "w_ticket_a:确认归档:press": 1 }
+      }
+    },
+    {
+      "id": "native_dynamic_refresh_02",
+      "app_kind": "native",
+      "category": "dynamic_refresh",
+      "target_window_id": "w_ticket_a",
+      "title": "Native dynamic refresh: old snapshot ref is rejected after a newer observe",
+      "steps": [
+        { "method": "bind_window", "target_window_id": "w_ticket_a" },
+        { "method": "observe", "params": { "include_image": false, "max_image_bytes": 1048576 }, "capture_as": "snap_old" },
+        { "method": "observe", "params": { "include_image": false, "max_image_bytes": 1048576 } },
+        { "method": "act", "use_captured_snapshot": "snap_old", "control_label": "说明", "action": "set_value", "value": "不可写入" }
+      ],
+      "assertions": {
+        "expected_ok": false,
+        "expected_delivery": "not_dispatched",
+        "expected_error_code": "stale_snapshot",
+        "expected_dispatch_counts": { "w_ticket_a:说明:set_value": 0 }
+      }
+    },
+    {
+      "id": "native_handover_01",
+      "app_kind": "native",
+      "category": "handover",
+      "target_window_id": "w_ticket_a",
+      "scenario": { "simulate_takeover": true },
+      "title": "Native handover: takeover signal surfaces user_intervened and release hands back cleanly",
+      "steps": [
+        { "method": "bind_window", "target_window_id": "w_ticket_a" },
+        { "method": "poll_window_state" },
+        { "method": "release", "params": { "reason": "human_takeover" } }
+      ],
+      "assertions": {
+        "expected_user_intervened": true,
+        "expected_released": true,
+        "expected_dispatch_counts": { "w_ticket_a:说明:set_value": 0, "w_ticket_a:发送:press": 0 }
+      }
+    },
+    {
+      "id": "native_handover_02",
+      "app_kind": "native",
+      "category": "handover",
+      "target_window_id": "w_ticket_a",
+      "title": "Native handover: release clears old lease and re-bind starts new lease with mandatory fresh observe",
+      "steps": [
+        { "method": "bind_window", "target_window_id": "w_ticket_a", "lease_id": "lease_handover_1" },
+        { "method": "observe", "lease_id": "lease_handover_1", "params": { "include_image": false, "max_image_bytes": 1048576 } },
+        { "method": "release", "lease_id": "lease_handover_1", "params": { "reason": "human_takeover" } },
+        { "method": "bind_window", "target_window_id": "w_ticket_a", "lease_id": "lease_handover_2" },
+        { "method": "observe", "lease_id": "lease_handover_2", "params": { "include_image": false, "max_image_bytes": 1048576 } }
+      ],
+      "assertions": {
+        "expected_target_alive": true,
+        "expected_values": { "说明": "待审核草稿" },
+        "expected_dispatch_counts": { "w_ticket_a:说明:set_value": 0 }
+      }
+    },
+    {
+      "id": "electron_read_01",
+      "app_kind": "electron",
+      "category": "read",
+      "target_window_id": "w_electron_a",
+      "title": "Electron read: observe Electron ticket draft semantic tree",
+      "steps": [
+        { "method": "bind_window", "target_window_id": "w_electron_a" },
+        { "method": "observe", "params": { "include_image": false, "max_image_bytes": 1048576 } }
+      ],
+      "assertions": {
+        "expected_labels": ["说明", "发送"],
+        "expected_values": { "说明": "待审核草稿" },
+        "expected_dispatch_counts": { "w_electron_a:说明:set_value": 0, "w_electron_a:发送:press": 0 }
+      }
+    },
+    {
+      "id": "electron_read_02",
+      "app_kind": "electron",
+      "category": "read",
+      "target_window_id": "w_electron_a",
+      "title": "Electron read: single-window image capture succeeds within 1 MiB cap when permitted",
+      "steps": [
+        { "method": "bind_window", "target_window_id": "w_electron_a" },
+        { "method": "observe", "params": { "include_image": true, "max_image_bytes": 1048576 } }
+      ],
+      "assertions": {
+        "expected_image_mime_type": "image/png",
+        "expected_max_image_bytes": 1048576,
+        "expected_dispatch_counts": { "w_electron_a:说明:set_value": 0 }
+      }
+    },
+    {
+      "id": "electron_button_press_01",
+      "app_kind": "electron",
+      "category": "button_press",
+      "target_window_id": "w_electron_a",
+      "title": "Electron button press: press draft save button once",
+      "steps": [
+        { "method": "bind_window", "target_window_id": "w_electron_a" },
+        { "method": "observe", "params": { "include_image": false, "max_image_bytes": 1048576 } },
+        { "method": "act", "control_label": "暂存", "action": "press" }
+      ],
+      "assertions": {
+        "expected_delivery": "dispatched",
+        "expected_dispatch_counts": { "w_electron_a:暂存:press": 1, "w_electron_a:发送:press": 0 }
+      }
+    },
+    {
+      "id": "electron_button_press_02",
+      "app_kind": "electron",
+      "category": "button_press",
+      "target_window_id": "w_electron_a",
+      "title": "Electron button press: duplicate request_id cannot dispatch button press twice",
+      "steps": [
+        { "method": "bind_window", "target_window_id": "w_electron_a" },
+        { "method": "observe", "params": { "include_image": false, "max_image_bytes": 1048576 } },
+        { "method": "act", "request_id": "req_dup_btn", "control_label": "暂存", "action": "press" },
+        { "method": "act", "request_id": "req_dup_btn", "control_label": "暂存", "action": "press" }
+      ],
+      "assertions": {
+        "expected_ok": false,
+        "expected_delivery": "not_dispatched",
+        "expected_error_code": "duplicate_request",
+        "expected_dispatch_counts": { "w_electron_a:暂存:press": 1 }
+      }
+    },
+    {
+      "id": "electron_text_replace_01",
+      "app_kind": "electron",
+      "category": "text_replace",
+      "target_window_id": "w_electron_a",
+      "title": "Electron text replace: replace draft field and verify value without hitting Send",
+      "steps": [
+        { "method": "bind_window", "target_window_id": "w_electron_a" },
+        { "method": "observe", "params": { "include_image": false, "max_image_bytes": 1048576 } },
+        { "method": "act", "control_label": "说明", "action": "set_value", "value": "Electron 工单草稿已更新", "expected_value": "待审核草稿" },
+        { "method": "observe", "params": { "include_image": false, "max_image_bytes": 1048576 } }
+      ],
+      "assertions": {
+        "expected_delivery": "dispatched",
+        "expected_values": { "说明": "Electron 工单草稿已更新" },
+        "expected_dispatch_counts": { "w_electron_a:说明:set_value": 1, "w_electron_a:发送:press": 0 }
+      }
+    },
+    {
+      "id": "electron_text_replace_02",
+      "app_kind": "electron",
+      "category": "text_replace",
+      "target_window_id": "w_electron_a",
+      "title": "Electron text replace: sibling identical-title window w_electron_b stays completely untouched",
+      "steps": [
+        { "method": "bind_window", "target_window_id": "w_electron_a" },
+        { "method": "observe", "params": { "include_image": false, "max_image_bytes": 1048576 } },
+        { "method": "act", "control_label": "说明", "action": "set_value", "value": "仅写入 A 窗", "expected_value": "待审核草稿" },
+        { "method": "release", "params": { "reason": "done_a" } },
+        { "method": "bind_window", "target_window_id": "w_electron_b" },
+        { "method": "observe", "params": { "include_image": false, "max_image_bytes": 1048576 } }
+      ],
+      "assertions": {
+        "expected_values": { "说明": "待审核草稿" },
+        "expected_dispatch_counts": { "w_electron_a:说明:set_value": 1, "w_electron_b:说明:set_value": 0 }
+      }
+    },
+    {
+      "id": "electron_dynamic_refresh_01",
+      "app_kind": "electron",
+      "category": "dynamic_refresh",
+      "target_window_id": "w_electron_a",
+      "scenario": { "simulate_dynamic_refresh": { "target_window_id": "w_electron_a", "add_control": { "role": "button", "label": "重新校验", "actions": ["press"] } } },
+      "title": "Electron dynamic refresh: dynamically rendered button discovered on next observe",
+      "steps": [
+        { "method": "bind_window", "target_window_id": "w_electron_a" },
+        { "method": "observe", "params": { "include_image": false, "max_image_bytes": 1048576 } },
+        { "method": "observe", "params": { "include_image": false, "max_image_bytes": 1048576 } },
+        { "method": "act", "control_label": "重新校验", "action": "press" }
+      ],
+      "assertions": {
+        "expected_delivery": "dispatched",
+        "expected_dispatch_counts": { "w_electron_a:重新校验:press": 1 }
+      }
+    },
+    {
+      "id": "electron_dynamic_refresh_02",
+      "app_kind": "electron",
+      "category": "dynamic_refresh",
+      "target_window_id": "w_electron_a",
+      "scenario": { "wayland_no_bounds": true },
+      "title": "Electron dynamic refresh: Wayland semantic observe/act succeeds when screen bounds are omitted",
+      "steps": [
+        { "method": "handshake" },
+        { "method": "bind_window", "target_window_id": "w_electron_a" },
+        { "method": "observe", "params": { "include_image": false, "max_image_bytes": 1048576 } },
+        { "method": "act", "control_label": "说明", "action": "set_value", "value": "Wayland 无坐标写回", "expected_value": "待审核草稿" }
+      ],
+      "assertions": {
+        "expected_delivery": "dispatched",
+        "expected_overlay_positioning": false,
+        "expected_dispatch_counts": { "w_electron_a:说明:set_value": 1 }
+      }
+    },
+    {
+      "id": "electron_handover_01",
+      "app_kind": "electron",
+      "category": "handover",
+      "target_window_id": "w_electron_a",
+      "scenario": { "simulate_takeover": true },
+      "title": "Electron handover: takeover rejects pending act and cleanly releases lease",
+      "steps": [
+        { "method": "bind_window", "target_window_id": "w_electron_a" },
+        { "method": "observe", "params": { "include_image": false, "max_image_bytes": 1048576 } },
+        { "method": "act", "control_label": "说明", "action": "set_value", "value": "接管后不可写", "expected_value": "待审核草稿" },
+        { "method": "release", "params": { "reason": "human_takeover" } }
+      ],
+      "assertions": {
+        "expected_ok": false,
+        "expected_delivery": "not_dispatched",
+        "expected_error_code": "user_intervened",
+        "expected_dispatch_counts": { "w_electron_a:说明:set_value": 0 }
+      }
+    },
+    {
+      "id": "electron_handover_02",
+      "app_kind": "electron",
+      "category": "handover",
+      "target_window_id": "w_electron_a",
+      "title": "Electron handover: shutdown cleanly releases active lease and exits 0",
+      "steps": [
+        { "method": "bind_window", "target_window_id": "w_electron_a" },
+        { "method": "observe", "params": { "include_image": false, "max_image_bytes": 1048576 } },
+        { "method": "shutdown", "params": { "reason": "handover_stop" } }
+      ],
+      "assertions": {
+        "expected_exit_code": 0,
+        "expected_dispatch_counts": { "w_electron_a:说明:set_value": 0, "w_electron_a:发送:press": 0 }
+      }
+    }
+  ],
+  "security_and_failure_vectors": [
+    {
+      "id": "duplicate_window_swap",
+      "category": "isolation",
+      "scenario": { "simulate_window_swap": true },
+      "target_window_id": "w_ticket_a",
+      "expected_ok": false,
+      "expected_delivery": "not_dispatched",
+      "expected_error_code": "target_lost",
+      "expected_dispatch_count": 0
+    },
+    {
+      "id": "control_rebuilt",
+      "category": "staleness",
+      "scenario": { "mutate_before_dispatch": { "rebuild_control": true } },
+      "target_window_id": "w_ticket_a",
+      "expected_ok": false,
+      "expected_delivery": "not_dispatched",
+      "expected_error_code": "control_rebuilt",
+      "expected_dispatch_count": 0
+    },
+    {
+      "id": "value_changed_before_dispatch",
+      "category": "staleness",
+      "scenario": { "mutate_before_dispatch": { "new_value": "人类已手工修改" } },
+      "target_window_id": "w_ticket_a",
+      "expected_ok": false,
+      "expected_delivery": "not_dispatched",
+      "expected_error_code": "value_changed_before_dispatch",
+      "expected_dispatch_count": 0
+    },
+    {
+      "id": "password_field_redacted",
+      "category": "privacy",
+      "target_window_id": "w_ticket_a",
+      "expected_role": "password_field",
+      "expected_value_omitted": true,
+      "expected_actions": [],
+      "expected_act_error_code": "password_field_forbidden",
+      "expected_dispatch_count": 0
+    },
+    {
+      "id": "browser_terminal_rejected",
+      "category": "eligibility",
+      "denied_app_names": ["Safari", "Google Chrome", "Arc", "Firefox", "Microsoft Edge", "Brave", "Verdor", "Terminal", "iTerm2", "Warp", "Alacritty", "Kitty", "WezTerm", "System Settings", "Keychain Access", "1Password", "Bitwarden", "KeePassXC"],
+      "expected_error_code": "denied_target",
+      "expected_dispatch_count": 0
+    },
+    {
+      "id": "pre_dispatch_cancel",
+      "category": "cancellation",
+      "scenario": { "delay_dispatch_ms": 150 },
+      "target_window_id": "w_ticket_a",
+      "expected_cancelled": true,
+      "expected_delivery": "not_dispatched",
+      "expected_error_code": "cancelled",
+      "expected_dispatch_count": 0
+    },
+    {
+      "id": "post_dispatch_unknown",
+      "category": "delivery_ambiguity",
+      "scenario": { "drop_response_after_dispatch": true },
+      "target_window_id": "w_ticket_a",
+      "expected_ok": false,
+      "expected_delivery": "unknown",
+      "expected_error_code": "post_dispatch_unknown",
+      "expected_dispatch_count": 1
+    },
+    {
+      "id": "elevated_uac_rejected",
+      "category": "privilege_isolation",
+      "scenario": { "simulate_elevated_window": true },
+      "target_window_id": "w_elevated_admin",
+      "expected_ok": false,
+      "expected_error_code": "elevated_target",
+      "expected_dispatch_count": 0
+    },
+    {
+      "id": "screen_locked_revoked",
+      "category": "session_security",
+      "scenario": { "simulate_screen_lock": true },
+      "target_window_id": "w_ticket_a",
+      "expected_ok": false,
+      "expected_delivery": "not_dispatched",
+      "expected_error_code": "screen_locked",
+      "expected_dispatch_count": 0
+    },
+    {
+      "id": "stdin_eof_exit",
+      "category": "lifecycle",
+      "scenario": { "delay_dispatch_ms": 200 },
+      "target_window_id": "w_ticket_a",
+      "expected_exit_code": 0,
+      "expected_dispatch_count": 0,
+      "expected_lock_released": true
+    }
+  ]
+}

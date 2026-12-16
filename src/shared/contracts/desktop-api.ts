@@ -11,6 +11,7 @@
  */
 
 import type { DesktopBrowserBridge } from './apis/browser';
+import type { DesktopComputerBridge } from './apis/computer';
 import type { ConnectionDesktopApi, HarnessLifecycleBridge } from './apis/connection';
 import type { DesktopDeepLinkBridge, VerdorDeepLinkEvent } from './apis/deep-link';
 import type {
@@ -89,6 +90,7 @@ export type {
   DaemonBootstrapStatus,
   DaemonInstallKind,
   DesktopBrowserBridge,
+  DesktopComputerBridge,
   DesktopDeepLinkBridge,
   DesktopEventSubscriptions,
   DesktopHubBridge,
@@ -166,6 +168,8 @@ export interface VerdorDesktopApi
     DesktopEventSubscriptions {
   /** Electron 桌面原生内嵌浏览器桥接（纯静态 Web 运行时缺省）。 */
   readonly browser?: DesktopBrowserBridge;
+  /** Electron 桌面端单窗口本地电脑控制桥接（纯静态 Web 运行时缺省）。 */
+  readonly computer?: DesktopComputerBridge;
   /** 虚拟项目空间与项目库桥接（Wave 2 接入前或连接旧版守护进程时可缺省）。 */
   readonly project?: DesktopProjectBridge;
   /** 桌面端与已连服务联合检查更新、频道持久化、升级与首次引导双栖桥接。 */

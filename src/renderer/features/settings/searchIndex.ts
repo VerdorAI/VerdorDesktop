@@ -678,6 +678,15 @@ export const SETTINGS_SEARCH_INDEX: readonly SettingsSearchItem[] = Object.freez
     keywords: ['browser', 'use', '浏览器', '智能体', '自动化', '共驾', '接管', '调试'],
   },
   {
+    id: 'conversations-computer-use',
+    sectionId: 'conversations',
+    rowId: 'settings-row-computer-use',
+    title: '允许智能体操作此电脑',
+    description: '开启后可在本轮手动指定一个已打开的应用窗口，未授权时无法读取或点击',
+    keywords: ['电脑', '电脑控制', '操作此电脑', '应用窗口', '窗口授权', '单帧画面'],
+    requiresCapability: 'computerControl',
+  },
+  {
     id: 'conversations-browser-use-domains',
     sectionId: 'conversations',
     rowId: 'settings-row-browser-use-domains',
@@ -791,6 +800,8 @@ export function isSettingsItemSupported(
       return capabilities.canProbeLocalDaemon || capabilities.canSpawnSidecar;
     case 'sshTunnel':
       return capabilities.canUseSshTunnel;
+    case 'computerControl':
+      return capabilities.canUseComputerControl;
     default:
       return true;
   }

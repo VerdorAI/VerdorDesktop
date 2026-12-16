@@ -9,6 +9,7 @@ import {
 import type { ProtoGrpcType as BackgroundProtoGrpcType } from '../../shared/gen/background';
 import type { ProtoGrpcType as BrowserProtoGrpcType } from '../../shared/gen/browser';
 import type { ProtoGrpcType as CallbackProtoGrpcType } from '../../shared/gen/callback';
+import type { ProtoGrpcType as ComputerProtoGrpcType } from '../../shared/gen/computer';
 import type { ProtoGrpcType as ConfigProtoGrpcType } from '../../shared/gen/config';
 import type { ProtoGrpcType as NodeProtoGrpcType } from '../../shared/gen/node';
 import type { ProtoGrpcType as NoticeProtoGrpcType } from '../../shared/gen/notice';
@@ -45,7 +46,8 @@ export interface VerdorCoreGrpcPackage {
         PluginProtoGrpcType['verdor']['core']['v1'] &
         ProjectProtoGrpcType['verdor']['core']['v1'] &
         UsageProtoGrpcType['verdor']['core']['v1'] &
-        BrowserProtoGrpcType['verdor']['core']['v1'];
+        BrowserProtoGrpcType['verdor']['core']['v1'] &
+        ComputerProtoGrpcType['verdor']['core']['v1'];
     };
   };
 }
@@ -69,6 +71,9 @@ const RUNTIME_PROTO_FILES: readonly string[] = [
   ...((VERDOR_CORE_PROTO_FILES as readonly string[]).includes('verdor/core/v1/browser.proto')
     ? []
     : ['verdor/core/v1/browser.proto']),
+  ...((VERDOR_CORE_PROTO_FILES as readonly string[]).includes('verdor/core/v1/computer.proto')
+    ? []
+    : ['verdor/core/v1/computer.proto']),
 ];
 
 // ==============================

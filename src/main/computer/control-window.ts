@@ -1,0 +1,750 @@
+/**
+ * `[Main]` 独立非激活电脑控制浮窗管理器与辅助窗口标记注册表。
+ *
+ * @remarks
+ * 本模块提供两个核心能力：
+ * 1. `markAuxiliaryComputerWindow` / `isAuxiliaryComputerWindow`：标记所有电脑控制覆盖层与浮窗，
+ *    使主窗口枚举、Dock 唤醒与 IPC 广播自动跳过这些辅助窗口；
+ * 2. `ComputerControlWindowManager`：维护独立、无父窗口、默认不可聚焦（`focusable: false`）的
+ *    常驻顶层控制浮窗，在人工确认卡片出现时临时恢复聚焦并在结束后立即归还无干扰浮窗态。
+ */
+
+import path from 'node:path';
+import {
+  BrowserWindow,
+  ipcMain,
+  nativeTheme,
+  screen,
+  type IpcMainEvent,
+} from 'electron';
+import { IPC_COMPUTER_CONTROL } from '../../shared/contracts/channels';
+import type {
+  ComputerConfirmDecision,
+  ComputerControlIntent,
+  ComputerControlWindowState,
+} from '../../shared/types/computer';
+
+// ==============================
+// 辅助窗口标记与安全载荷校验工具
+// ==============================
+
+const auxiliaryWindows = new WeakSet<BrowserWindow>();
+
+const VALID_INTENTS: ReadonlySet<ComputerControlIntent> = new Set([
+  'takeover',
+  'handback',
+  'stop',
+]);
+
+const VALID_DECISIONS: ReadonlySet<ComputerConfirmDecision> = new Set([
+  'allow_once',
+  'deny',
+]);
+
+const SAFE_PREVIEW_IMAGE_RE =
+  /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/;
+
+/**
+ * 将指定窗口标记为电脑控制辅助窗口（透明景深光幕或独立控制浮窗）。
+ *
+ * @param win - 需要标记的 Electron `BrowserWindow` 实例。
+ */
+export function markAuxiliaryComputerWindow(win: BrowserWindow): void {
+  auxiliaryWindows.add(win);
+  try {
+    (win as unknown as { __verdorAuxiliary?: boolean }).__verdorAuxiliary = true;
+  } catch {
+    // 忽略只读模拟窗口对象
+  }
+}
+
+/**
+ * 判断指定窗口是否为电脑控制辅助窗口（非主应用界面窗口）。
+ *
+ * @param win - 待检测的窗口对象。
+ * @returns 若为辅助覆盖层或控制浮窗则返回 `true`。
+ */
+export function isAuxiliaryComputerWindow(
+  win: BrowserWindow | null | undefined,
+): boolean {
+  if (!win) return false;
+  if (auxiliaryWindows.has(win)) return true;
+  return (win as unknown as { __verdorAuxiliary?: boolean }).__verdorAuxiliary === true;
+}
+
+/** 仅放行严格校验的 base64 单帧图像 Data URL，拦截任意 SVG / HTML 脚本载荷。 */
+export function sanitizeComputerPreviewDataUrl(
+  rawUrl: string | undefined,
+): string | undefined {
+  if (typeof rawUrl !== 'string') return undefined;
+  const trimmed = rawUrl.trim();
+  if (!trimmed || trimmed.length > 2_000_000) return undefined;
+  return SAFE_PREVIEW_IMAGE_RE.test(trimmed) ? trimmed : undefined;
+}
+
+// ==============================
+// 独立非激活控制浮窗生命周期管理器
+// ==============================
+
+/** 独立控制浮窗的回调契约。 */
+export interface ComputerControlWindowCallbacks {
+  readonly onIntent?: (intent: ComputerControlIntent) => void;
+  readonly onConfirmDecision?: (
+    confirmId: string,
+    decision: ComputerConfirmDecision,
+  ) => void;
+}
+
+/** `updateState` 的可选窗口行为提示。 */
+export interface ComputerControlWindowUpdateOptions {
+  /** 在确认阶段或焦点冻结往返期间临时启用窗口可聚焦。 */
+  readonly focusOnConfirm?: boolean;
+}
+
+const DEFAULT_CONTROL_WINDOW_STATE: ComputerControlWindowState = {
+  visible: false,
+  themePolarity: 'light',
+  reducedMotion: false,
+  state: 'idle',
+  appName: '',
+  statusText: '',
+  canTakeover: false,
+  canHandback: false,
+  canStop: false,
+  pendingConfirm: null,
+};
+
+/**
+ * `[Main]` 管理独立、非激活态常驻顶层的电脑控制浮窗。
+ */
+export class ComputerControlWindowManager {
+  private win: BrowserWindow | null = null;
+  private ready = false;
+  private creating = false;
+  private focused = false;
+  private currentFocusable = false;
+  private latestState: ComputerControlWindowState = DEFAULT_CONTROL_WINDOW_STATE;
+  private ipcRegistered = false;
+  private disposed = false;
+
+  public constructor(private readonly callbacks: ComputerControlWindowCallbacks = {}) {}
+
+  /** 推送最新控制状态并同步浮窗显隐、位置与确认聚焦模式。 */
+  public updateState(
+    nextState: ComputerControlWindowState,
+    options: ComputerControlWindowUpdateOptions = {},
+  ): void {
+    if (this.disposed) return;
+
+    const sanitizedState: ComputerControlWindowState = {
+      ...nextState,
+      themePolarity: nextState.themePolarity ?? this.resolveSystemThemePolarity(),
+      pendingConfirm: nextState.pendingConfirm
+        ? {
+            ...nextState.pendingConfirm,
+            previewImageDataUrl: sanitizeComputerPreviewDataUrl(
+              nextState.pendingConfirm.previewImageDataUrl,
+            ),
+          }
+        : null,
+    };
+    this.latestState = sanitizedState;
+
+    if (!sanitizedState.visible) {
+      this.setWindowFocusable(false);
+      if (this.win && !this.win.isDestroyed()) {
+        this.pushStateToRenderer();
+        if (this.win.isVisible()) {
+          this.win.hide();
+        }
+      }
+      return;
+    }
+
+    if (typeof BrowserWindow !== 'function') {
+      return;
+    }
+
+    this.ensureIpcListeners();
+
+    if (!this.win || this.win.isDestroyed()) {
+      if (!this.creating) {
+        this.createControlWindow();
+      }
+      return;
+    }
+
+    const needsFocus =
+      Boolean(sanitizedState.pendingConfirm) && (options.focusOnConfirm ?? true);
+    this.setWindowFocusable(needsFocus);
+    this.syncBoundsForState();
+    this.pushStateToRenderer();
+
+    if (needsFocus) {
+      if (typeof this.win.show === 'function') {
+        this.win.show();
+      }
+      if (typeof this.win.focus === 'function') {
+        this.win.focus();
+      }
+    } else if (!this.win.isVisible() && typeof this.win.showInactive === 'function') {
+      this.win.showInactive();
+    }
+  }
+
+  /** 判断独立控制浮窗当前是否持有输入焦点。 */
+  public isControlWindowFocused(): boolean {
+    if (!this.win || this.win.isDestroyed()) return false;
+    if (typeof this.win.isFocused === 'function') {
+      return this.win.isFocused();
+    }
+    return this.focused;
+  }
+
+  /** 获取当前内部维护的最新浮窗视图状态（测试与状态协调可读）。 */
+  public getState(): ComputerControlWindowState {
+    return this.latestState;
+  }
+
+  /** 销毁独立控制浮窗并清理所有 IPC 监听器。 */
+  public destroy(): void {
+    this.disposed = true;
+    this.unregisterIpcListeners();
+    this.ready = false;
+    this.creating = false;
+    this.focused = false;
+    this.currentFocusable = false;
+    this.latestState = DEFAULT_CONTROL_WINDOW_STATE;
+    if (this.win && !this.win.isDestroyed()) {
+      this.win.destroy();
+    }
+    this.win = null;
+  }
+
+  // ==============================
+  // 私有窗口创建、安全校验与布局同步
+  // ==============================
+
+  private resolveSystemThemePolarity(): 'light' | 'dark' {
+    try {
+      return nativeTheme?.shouldUseDarkColors ? 'dark' : 'light';
+    } catch {
+      return 'light';
+    }
+  }
+
+  private ensureIpcListeners(): void {
+    if (this.ipcRegistered) return;
+    if (typeof ipcMain?.on !== 'function') return;
+    ipcMain.on(IPC_COMPUTER_CONTROL.intent, this.handleIntentEvent);
+    ipcMain.on(IPC_COMPUTER_CONTROL.confirmDecision, this.handleConfirmDecisionEvent);
+    this.ipcRegistered = true;
+  }
+
+  private unregisterIpcListeners(): void {
+    if (!this.ipcRegistered) return;
+    if (typeof ipcMain?.removeListener === 'function') {
+      ipcMain.removeListener(IPC_COMPUTER_CONTROL.intent, this.handleIntentEvent);
+      ipcMain.removeListener(
+        IPC_COMPUTER_CONTROL.confirmDecision,
+        this.handleConfirmDecisionEvent,
+      );
+    }
+    this.ipcRegistered = false;
+  }
+
+  private isTrustedSender(event: IpcMainEvent): boolean {
+    if (!this.win || this.win.isDestroyed()) return false;
+    if (event.sender !== this.win.webContents) return false;
+    return event.senderFrame === this.win.webContents.mainFrame;
+  }
+
+  private readonly handleIntentEvent = (
+    event: IpcMainEvent,
+    payload: unknown,
+  ): void => {
+    if (!this.isTrustedSender(event)) return;
+    if (!payload || typeof payload !== 'object') return;
+    const intent = (payload as { intent?: unknown }).intent as ComputerControlIntent;
+    if (!VALID_INTENTS.has(intent)) return;
+    this.callbacks.onIntent?.(intent);
+  };
+
+  private readonly handleConfirmDecisionEvent = (
+    event: IpcMainEvent,
+    payload: unknown,
+  ): void => {
+    if (!this.isTrustedSender(event)) return;
+    if (!payload || typeof payload !== 'object') return;
+    const { confirmId, decision } = payload as {
+      confirmId?: unknown;
+      decision?: unknown;
+    };
+    if (typeof confirmId !== 'string' || !confirmId.trim()) return;
+    if (!VALID_DECISIONS.has(decision as ComputerConfirmDecision)) return;
+    this.callbacks.onConfirmDecision?.(
+      confirmId.trim(),
+      decision as ComputerConfirmDecision,
+    );
+  };
+
+  private createControlWindow(): void {
+    this.creating = true;
+    this.ready = false;
+
+    const initialBounds = this.computeBoundsForState();
+    const needsFocus = Boolean(this.latestState.pendingConfirm);
+    this.currentFocusable = needsFocus;
+
+    let controlWin: BrowserWindow;
+    try {
+      controlWin = new BrowserWindow({
+        x: initialBounds.x,
+        y: initialBounds.y,
+        width: initialBounds.width,
+        height: initialBounds.height,
+        frame: false,
+        transparent: true,
+        hasShadow: false,
+        alwaysOnTop: true,
+        resizable: false,
+        movable: true,
+        minimizable: false,
+        maximizable: false,
+        focusable: needsFocus,
+        skipTaskbar: true,
+        show: false,
+        backgroundColor: '#00000000',
+        webPreferences: {
+          preload: path.join(__dirname, '../preload/computer-control.cjs'),
+          sandbox: true,
+          contextIsolation: true,
+          nodeIntegration: false,
+          backgroundThrottling: false,
+        },
+      });
+    } catch {
+      this.creating = false;
+      return;
+    }
+
+    markAuxiliaryComputerWindow(controlWin);
+    if (typeof controlWin.setAlwaysOnTop === 'function') {
+      controlWin.setAlwaysOnTop(true, 'screen-saver');
+    }
+    if (
+      process.platform === 'darwin' &&
+      typeof controlWin.setVisibleOnAllWorkspaces === 'function'
+    ) {
+      controlWin.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+    }
+    if (typeof controlWin.on === 'function') {
+      controlWin.on('focus', () => {
+        this.focused = true;
+      });
+      controlWin.on('blur', () => {
+        this.focused = false;
+      });
+      controlWin.on('closed', () => {
+        this.focused = false;
+        this.ready = false;
+        if (this.win === controlWin) {
+          this.win = null;
+        }
+      });
+    }
+
+    this.win = controlWin;
+    const htmlUrl = `data:text/html;charset=utf-8,${encodeURIComponent(CONTROL_WINDOW_HTML)}`;
+
+    void controlWin
+      .loadURL(htmlUrl)
+      .then(() => {
+        this.creating = false;
+        if (this.disposed || this.win !== controlWin || controlWin.isDestroyed()) {
+          if (!controlWin.isDestroyed()) controlWin.destroy();
+          return;
+        }
+        this.ready = true;
+        if (!this.latestState.visible) {
+          return;
+        }
+        const activeConfirm = Boolean(this.latestState.pendingConfirm);
+        this.setWindowFocusable(activeConfirm);
+        this.syncBoundsForState();
+        this.pushStateToRenderer();
+        if (activeConfirm) {
+          controlWin.show?.();
+          controlWin.focus?.();
+        } else {
+          controlWin.showInactive?.();
+        }
+      })
+      .catch(() => {
+        this.creating = false;
+        if (!controlWin.isDestroyed()) controlWin.destroy();
+        if (this.win === controlWin) {
+          this.win = null;
+        }
+      });
+  }
+
+  private setWindowFocusable(focusable: boolean): void {
+    if (this.currentFocusable === focusable) return;
+    this.currentFocusable = focusable;
+    if (
+      this.win &&
+      !this.win.isDestroyed() &&
+      typeof this.win.setFocusable === 'function'
+    ) {
+      this.win.setFocusable(focusable);
+    }
+  }
+
+  private computeBoundsForState(): Electron.Rectangle {
+    const workArea = this.getPrimaryWorkArea();
+    const hasConfirm = Boolean(this.latestState.pendingConfirm);
+    const hasPreviewImage = Boolean(
+      this.latestState.pendingConfirm?.previewImageDataUrl,
+    );
+    const width = hasConfirm ? 448 : 420;
+    const height = hasConfirm ? (hasPreviewImage ? 360 : 250) : 58;
+    const clampedWidth = Math.min(width, Math.max(260, workArea.width - 24));
+    const clampedHeight = Math.min(height, Math.max(58, workArea.height - 24));
+    return {
+      x: Math.round(workArea.x + (workArea.width - clampedWidth) / 2),
+      y: Math.round(workArea.y + 18),
+      width: clampedWidth,
+      height: clampedHeight,
+    };
+  }
+
+  private syncBoundsForState(): void {
+    if (!this.win || this.win.isDestroyed()) return;
+    if (typeof this.win.setBounds !== 'function') return;
+    this.win.setBounds(this.computeBoundsForState(), false);
+  }
+
+  private getPrimaryWorkArea(): Electron.Rectangle {
+    try {
+      const area = screen?.getPrimaryDisplay?.().workArea;
+      if (area && area.width > 0 && area.height > 0) {
+        return area;
+      }
+    } catch {
+      // 测试或无显示上下文回退默认安全尺寸
+    }
+    return { x: 0, y: 0, width: 1280, height: 800 };
+  }
+
+  private pushStateToRenderer(): void {
+    if (!this.ready || !this.win || this.win.isDestroyed()) return;
+    this.win.webContents.send(IPC_COMPUTER_CONTROL.state, this.latestState);
+  }
+}
+
+// ==============================
+// 独立非激活控制浮窗语义化 HTML 骨架
+// ==============================
+
+const CONTROL_WINDOW_HTML = `<!doctype html>
+<html data-theme="light">
+<head>
+<meta charset="utf-8" />
+<style>
+  :root {
+    color-scheme: light;
+    --surface: rgba(251, 250, 246, 0.94);
+    --surface-sub: rgba(242, 240, 233, 0.92);
+    --border: rgba(31, 41, 36, 0.14);
+    --text: #1c2420;
+    --text-muted: #5a665f;
+    --shadow: 0 12px 32px -12px rgba(18, 28, 22, 0.28);
+    --accent: #24996c;
+    --accent-soft: rgba(36, 153, 108, 0.14);
+    --warn: #d99124;
+    --warn-soft: rgba(217, 145, 36, 0.15);
+    --danger: #d04c4c;
+    --danger-soft: rgba(208, 76, 76, 0.14);
+  }
+  html[data-theme="dark"] {
+    color-scheme: dark;
+    --surface: rgba(23, 27, 25, 0.94);
+    --surface-sub: rgba(32, 37, 34, 0.94);
+    --border: rgba(236, 244, 239, 0.14);
+    --text: #edf3ef;
+    --text-muted: #9aa7a0;
+    --shadow: 0 14px 36px -12px rgba(0, 0, 0, 0.56);
+    --accent: #36b886;
+    --accent-soft: rgba(54, 184, 134, 0.18);
+    --warn: #e8a434;
+    --warn-soft: rgba(232, 164, 52, 0.2);
+    --danger: #e25e5e;
+    --danger-soft: rgba(226, 94, 94, 0.2);
+  }
+  * {
+    box-sizing: border-box;
+  }
+  html, body {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: transparent;
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Segoe UI", sans-serif;
+    color: var(--text);
+    user-select: none;
+  }
+  .shell {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 4px 8px;
+    gap: 8px;
+    width: 100%;
+  }
+  .verdor-browser-dof-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 38px;
+    max-width: 100%;
+    padding: 5px 8px 5px 12px;
+    border-radius: 9999px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    box-shadow: var(--shadow);
+    backdrop-filter: blur(16px);
+    -webkit-app-region: drag;
+  }
+  .dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 9999px;
+    flex-shrink: 0;
+    background: var(--accent);
+  }
+  .dot.is-paused {
+    background: var(--warn);
+  }
+  .dot.is-active {
+    animation: verdorPulse 1.8s ease-in-out infinite;
+  }
+  @keyframes verdorPulse {
+    0%, 100% { transform: scale(1); opacity: 0.92; }
+    50% { transform: scale(1.22); opacity: 1; }
+  }
+  .label {
+    font-size: 12px;
+    font-weight: 500;
+    line-height: 1.3;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 190px;
+  }
+  .actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    -webkit-app-region: no-drag;
+  }
+  button {
+    border: 1px solid var(--border);
+    background: transparent;
+    color: var(--text);
+    border-radius: 9999px;
+    height: 26px;
+    padding: 0 10px;
+    font-size: 11.5px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background-color 140ms ease-out, opacity 140ms ease-out;
+  }
+  button:hover:not(:disabled) {
+    background: var(--surface-sub);
+  }
+  button:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+  button.primary {
+    background: var(--accent-soft);
+    border-color: transparent;
+    color: var(--accent);
+  }
+  button.warn {
+    background: var(--warn-soft);
+    border-color: transparent;
+    color: var(--warn);
+  }
+  button.danger {
+    background: var(--danger-soft);
+    border-color: transparent;
+    color: var(--danger);
+  }
+  .confirm-card {
+    width: 100%;
+    padding: 12px 14px;
+    border-radius: 14px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    box-shadow: var(--shadow);
+    backdrop-filter: blur(18px);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .confirm-card[hidden] {
+    display: none;
+  }
+  .confirm-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 12.5px;
+    font-weight: 600;
+  }
+  .confirm-meta {
+    font-size: 11.5px;
+    color: var(--text-muted);
+    line-height: 1.45;
+  }
+  .confirm-value {
+    padding: 6px 8px;
+    border-radius: 8px;
+    background: var(--surface-sub);
+    font-size: 11.5px;
+    line-height: 1.45;
+    max-height: 68px;
+    overflow: auto;
+    user-select: text;
+    word-break: break-word;
+  }
+  .confirm-preview {
+    width: 100%;
+    max-height: 132px;
+    object-fit: contain;
+    border-radius: 8px;
+    background: var(--surface-sub);
+  }
+  .confirm-footer {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .dot.is-active {
+      animation: none;
+    }
+    button {
+      transition: none;
+    }
+  }
+</style>
+</head>
+<body>
+  <div class="shell">
+    <div class="verdor-browser-dof-pill" role="status" aria-live="polite">
+      <span id="status-dot" class="dot"></span>
+      <span id="status-label" class="label"></span>
+      <div class="actions">
+        <button id="btn-takeover" class="warn" type="button" hidden>接管</button>
+        <button id="btn-handback" class="primary" type="button" hidden>交还并重新读取</button>
+        <button id="btn-stop" class="danger" type="button" hidden>停止</button>
+      </div>
+    </div>
+
+    <div id="confirm-card" class="confirm-card" hidden>
+      <div class="confirm-header">
+        <span id="confirm-title"></span>
+        <span id="confirm-app" class="confirm-meta"></span>
+      </div>
+      <div id="confirm-detail" class="confirm-meta"></div>
+      <div id="confirm-value" class="confirm-value" hidden></div>
+      <img id="confirm-preview" class="confirm-preview" alt="待发送的单帧窗口画面预览" hidden />
+      <div class="confirm-footer">
+        <button id="btn-deny" type="button">拒绝</button>
+        <button id="btn-allow-once" class="primary" type="button">仅这一次</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const api = window.verdorComputerControl;
+    const dotEl = document.getElementById('status-dot');
+    const labelEl = document.getElementById('status-label');
+    const btnTakeover = document.getElementById('btn-takeover');
+    const btnHandback = document.getElementById('btn-handback');
+    const btnStop = document.getElementById('btn-stop');
+    const confirmCard = document.getElementById('confirm-card');
+    const confirmTitle = document.getElementById('confirm-title');
+    const confirmApp = document.getElementById('confirm-app');
+    const confirmDetail = document.getElementById('confirm-detail');
+    const confirmValue = document.getElementById('confirm-value');
+    const confirmPreview = document.getElementById('confirm-preview');
+    const btnAllowOnce = document.getElementById('btn-allow-once');
+    const btnDeny = document.getElementById('btn-deny');
+
+    let currentConfirmId = null;
+
+    btnTakeover.addEventListener('click', () => api && api.sendIntent('takeover'));
+    btnHandback.addEventListener('click', () => api && api.sendIntent('handback'));
+    btnStop.addEventListener('click', () => api && api.sendIntent('stop'));
+    btnAllowOnce.addEventListener('click', () => {
+      if (api && currentConfirmId) api.respondConfirmation(currentConfirmId, 'allow_once');
+    });
+    btnDeny.addEventListener('click', () => {
+      if (api && currentConfirmId) api.respondConfirmation(currentConfirmId, 'deny');
+    });
+
+    if (api && typeof api.onState === 'function') {
+      api.onState((s) => {
+        document.documentElement.dataset.theme = s.themePolarity === 'dark' ? 'dark' : 'light';
+        const isPaused = s.state === 'paused_by_human' || s.state === 'awaiting_confirmation';
+        const isActive = s.state === 'active' && !s.reducedMotion;
+        dotEl.className = 'dot' + (isPaused ? ' is-paused' : '') + (isActive ? ' is-active' : '');
+        labelEl.textContent = s.statusText || (s.appName ? '正在操作 ' + s.appName : '');
+
+        btnTakeover.hidden = !s.canTakeover;
+        btnHandback.hidden = !s.canHandback;
+        btnHandback.disabled = Boolean(s.settling);
+        btnStop.hidden = !s.canStop;
+
+        const c = s.pendingConfirm;
+        if (!c) {
+          currentConfirmId = null;
+          confirmCard.hidden = true;
+          confirmValue.hidden = true;
+          confirmPreview.hidden = true;
+          confirmPreview.removeAttribute('src');
+          return;
+        }
+        currentConfirmId = c.confirmId;
+        confirmCard.hidden = false;
+        confirmTitle.textContent = c.actionKind === 'send_image' ? '确认发送单帧窗口画面' : '确认窗口操作';
+        confirmApp.textContent = c.appName || '';
+        confirmDetail.textContent = [c.controlLabel, c.actionLabel].filter(Boolean).join(' · ');
+
+        if (c.proposedValue) {
+          confirmValue.hidden = false;
+          confirmValue.textContent = c.proposedValue;
+        } else {
+          confirmValue.hidden = true;
+          confirmValue.textContent = '';
+        }
+
+        if (c.previewImageDataUrl && /^data:image\\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(c.previewImageDataUrl)) {
+          confirmPreview.hidden = false;
+          confirmPreview.src = c.previewImageDataUrl;
+        } else {
+          confirmPreview.hidden = true;
+          confirmPreview.removeAttribute('src');
+        }
+      });
+    }
+  </script>
+</body>
+</html>`;

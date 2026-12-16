@@ -44,7 +44,10 @@ import { BrowserWindow, ipcMain } from 'electron';
 import { IPC_EVENTS } from '../../shared/contracts/channels';
 import type { WindowManager } from '../app';
 import type { BrowserAutomationController, BrowserSurfaceManager } from '../browser';
+import type { ComputerController } from '../computer';
+import { isAuxiliaryComputerWindow } from '../computer/control-window';
 import { registerBrowserIpc } from './browser.ipc';
+import { registerComputerIpc } from './computer.ipc';
 import type { ConnectionManager } from '../connection-manager';
 import { registerBackgroundIpc } from './background.ipc';
 import { registerConfigIpc } from './config.ipc';
@@ -75,7 +78,11 @@ import type { DesktopUpdaterService } from '../updater';
  */
 export function broadcastToWindows(channel: string, payload: unknown): void {
   for (const win of BrowserWindow.getAllWindows()) {
-    if (!win.isDestroyed() && !win.webContents.isDestroyed()) {
+    if (
+      !isAuxiliaryComputerWindow(win) &&
+      !win.isDestroyed() &&
+      !win.webContents.isDestroyed()
+    ) {
       win.webContents.send(channel, payload);
     }
   }
@@ -101,6 +108,7 @@ export function registerVerdorIpc(
   updater?: DesktopUpdaterService,
   deepLinks?: DeepLinkController,
   browserAutomation?: BrowserAutomationController,
+  computerController?: ComputerController,
 ): () => void {
   const onStateChanged = (state: unknown) => broadcastToWindows(IPC_EVENTS.connectionState, state);
   const onNotice = (frame: unknown) => broadcastToWindows(IPC_EVENTS.noticeFrame, frame);
@@ -128,6 +136,7 @@ export function registerVerdorIpc(
     ...registerSessionIpc(manager),
     ...registerBackgroundIpc(manager),
     ...registerBrowserIpc(browserSurfaces, windows, browserAutomation, manager),
+    ...registerComputerIpc(windows, computerController),
     ...registerWorkspaceIpc(manager),
     ...registerConfigIpc(manager),
     ...registerHubIpc(manager),

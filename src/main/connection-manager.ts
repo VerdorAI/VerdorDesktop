@@ -30,6 +30,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 import type { BrowserAutomationController } from './browser';
+import type { ComputerController } from './computer';
 import type { BrowserControlStateEvent } from '../shared/types/browser';
 import type { GetHubRelayStatusResponse__Output } from '../shared/gen/verdor/core/v1/GetHubRelayStatusResponse';
 import type {
@@ -204,6 +205,7 @@ export class ConnectionManager extends EventEmitter {
   private pendingHubRelayUrl: string | null = null;
   private resolvedDaemonBinPath: string | null = null;
   private browserAutomation: BrowserAutomationController | null = null;
+  private computerController: ComputerController | null = null;
   private lastConnectConfig: ConnectionConfig | null = null;
   private lastHubNodeTarget: { readonly daemonId: string; readonly hubUrl?: string } | null = null;
   private sessionGeneration = 0;
@@ -271,6 +273,7 @@ export class ConnectionManager extends EventEmitter {
     this.state = {
       status: 'disconnected',
       mode: null,
+      isLocalTransport: false,
       transportLabel: '',
       endpointAddress: '',
       clientId,
@@ -281,9 +284,23 @@ export class ConnectionManager extends EventEmitter {
     };
 
     // 将底层 RPC StreamHub 事件向上透传给 IPC 广播器与其他监听方
-    this.rpc.on('notice', (frame) => this.emit('notice', frame));
+    this.rpc.on('notice', (frame) => {
+      if (this.computerController) {
+        if (frame.payload === 'computerControlState' && frame.computerControlState) {
+          this.computerController.handleDaemonNotice(frame.computerControlState);
+        } else if (frame.payload === 'configChanged') {
+          void this.computerController.refreshStatus().catch(() => {});
+        }
+      }
+      this.emit('notice', frame);
+    });
     this.rpc.on('callbackFrame', (frame) => this.emit('callbackFrame', frame));
-    this.rpc.on('sessionFrame', (frame) => this.emit('sessionFrame', frame));
+    this.rpc.on('sessionFrame', (frame) => {
+      if (this.computerController && frame.event === 'turnSettled') {
+        this.computerController.notifySessionTurnSettled(frame.sessionId, frame.turnId);
+      }
+      this.emit('sessionFrame', frame);
+    });
     this.rpc.on('sessionSnapshotRefresh', (payload) =>
       this.emit('sessionSnapshotRefresh', payload),
     );
@@ -567,6 +584,7 @@ export class ConnectionManager extends EventEmitter {
       this.updateState({
         status: 'connecting',
         mode: config.mode,
+        isLocalTransport: false,
         error: null,
         handshake: null,
         harnesses: [],
@@ -714,6 +732,18 @@ export class ConnectionManager extends EventEmitter {
       } catch {
         // 旧版守护进程或通道不可用时静默降级
       }
+      const isLocalUds =
+        (config.mode === 'persistent' || config.mode === 'ephemeral') &&
+        this.rpc.isLocalUdsTransport();
+      try {
+        this.rpc.startComputerBridge(undefined, isLocalUds);
+      } catch {
+        // 旧版守护进程或非本机传输时保持禁用
+      }
+      this.computerController?.setConnectionContext({
+        connected: true,
+        isLocalTransport: isLocalUds,
+      });
 
       const normalizedHandshake = normalizeMainHandshakeResponse(handshake);
 
@@ -740,6 +770,7 @@ export class ConnectionManager extends EventEmitter {
       return this.updateState({
         status: 'connected',
         mode: config.mode,
+        isLocalTransport: isLocalUds,
         transportLabel,
         endpointAddress: this.rpc.currentEndpoint,
         handshake: normalizedHandshake,
@@ -777,6 +808,7 @@ export class ConnectionManager extends EventEmitter {
       return this.updateState({
         status: 'error',
         mode: config.mode,
+        isLocalTransport: false,
         transportLabel: '',
         endpointAddress: '',
         handshake: null,
@@ -995,6 +1027,7 @@ export class ConnectionManager extends EventEmitter {
     return this.updateState({
       status: 'disconnected',
       mode: null,
+      isLocalTransport: false,
       transportLabel: '',
       endpointAddress: '',
       handshake: null,
@@ -1010,6 +1043,11 @@ export class ConnectionManager extends EventEmitter {
     this.resolvedDaemonBinPath = null;
     this.rpc.stopBrowserBridge();
     this.browserAutomation?.revokeAll('node_disconnected');
+    this.rpc.stopComputerBridge('node_disconnected');
+    this.computerController?.setConnectionContext({
+      connected: false,
+      isLocalTransport: false,
+    });
     await this.rpc.disconnect();
     await this.sidecar.stop();
   }
@@ -1380,6 +1418,20 @@ export class ConnectionManager extends EventEmitter {
     this.rpc.publishBrowserTabState(event);
   }
 
+  /** 绑定主进程电脑控制协调器至 `ComputerBridgeService` 与通知分发链路。 */
+  public attachComputerController(controller: ComputerController | null): void {
+    this.computerController = controller;
+    this.rpc.setComputerController(controller);
+    if (controller) {
+      controller.setConnectionContext({
+        connected: this.state.status === 'connected',
+        isLocalTransport: Boolean(
+          this.state.status === 'connected' && this.state.isLocalTransport,
+        ),
+      });
+    }
+  }
+
   /**
    * 仅停止当前活跃的临时边车与 RPC 通道（供主进程原子替换 `~/.verdor/bin/verdor(.exe)` 前释放句柄），
    * 并同步将连接状态置为 `disconnected`，绝不保留已停止边车的陈旧 `connected` 状态。
@@ -1389,6 +1441,7 @@ export class ConnectionManager extends EventEmitter {
     this.updateState({
       status: 'disconnected',
       mode: null,
+      isLocalTransport: false,
       transportLabel: '',
       endpointAddress: '',
       handshake: null,

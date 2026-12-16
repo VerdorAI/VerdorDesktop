@@ -1,4 +1,5 @@
 import { app, BrowserWindow } from 'electron';
+import { isAuxiliaryComputerWindow } from '../computer/control-window';
 import type { ConnectionManager } from '../connection-manager';
 import type { TrayManager } from './tray';
 import type { WindowManager } from './window-manager';
@@ -46,6 +47,9 @@ export interface AppLifecycleDependencies {
 
   /** 可选的 IPC 与自定义协议注销回调，在 `before-quit` 阶段幂等执行。 */
   unregisterIpc?: () => void;
+
+  /** 可选的电脑控制辅助进程与窗口协调器销毁钩子，在退出与更新重启时调用。 */
+  disposeComputerUse?: () => Promise<void> | void;
 }
 
 /**
@@ -99,11 +103,47 @@ export function acquireSingleInstanceLock(
  *
  * @param deps - 包含连接管理器、窗口管理器及可选托盘与 IPC 卸载钩子的依赖对象
  */
+function destroyAuxiliaryComputerWindows(): void {
+  if (typeof BrowserWindow?.getAllWindows !== 'function') {
+    return;
+  }
+  for (const win of BrowserWindow.getAllWindows()) {
+    if (isAuxiliaryComputerWindow(win) && !win.isDestroyed()) {
+      try {
+        win.destroy();
+      } catch {
+        // 忽略退出或主窗口关闭阶段辅助窗口的销毁异常
+      }
+    }
+  }
+}
+
+function hasSurvivingMainAppWindows(): boolean {
+  if (typeof BrowserWindow?.getAllWindows !== 'function') {
+    return false;
+  }
+  return BrowserWindow.getAllWindows().some(
+    (win) => !win.isDestroyed() && !isAuxiliaryComputerWindow(win),
+  );
+}
+
 export function registerAppLifecycle(deps: AppLifecycleDependencies): void {
   let isShuttingDown = false;
 
+  app.on('browser-window-created', (_event, win) => {
+    if (isAuxiliaryComputerWindow(win) || typeof win?.on !== 'function') {
+      return;
+    }
+    win.on('closed', () => {
+      // 主界面全部关闭后立即回收透明景深光幕与控制浮窗，避免 Windows/Linux 进程被辅助窗口挂住
+      if (!hasSurvivingMainAppWindows()) {
+        destroyAuxiliaryComputerWindows();
+      }
+    });
+  });
+
   app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) {
+    if (!deps.windowManager.getMainWindow()) {
       deps.windowManager.createMainWindow();
     } else {
       deps.windowManager.focusOrCreateMainWindow();
@@ -111,6 +151,7 @@ export function registerAppLifecycle(deps: AppLifecycleDependencies): void {
   });
 
   app.on('window-all-closed', () => {
+    destroyAuxiliaryComputerWindows();
     // macOS 惯例下关闭全部窗口后应用仍驻留 Dock，仅 Windows/Linux 直接退出进程
     if (process.platform !== 'darwin') {
       app.quit();
@@ -125,6 +166,12 @@ export function registerAppLifecycle(deps: AppLifecycleDependencies): void {
       isShuttingDown = true;
       try {
         deps.windowManager.disposeBrowserSurfaces();
+      } catch {
+        // 忽略清理异常，保持同步放行
+      }
+      destroyAuxiliaryComputerWindows();
+      try {
+        void deps.disposeComputerUse?.();
       } catch {
         // 忽略清理异常，保持同步放行
       }
@@ -148,6 +195,7 @@ export function registerAppLifecycle(deps: AppLifecycleDependencies): void {
     } catch {
       // 退出期间继续回收 IPC、托盘与连接资源。
     }
+    destroyAuxiliaryComputerWindows();
 
     try {
       deps.unregisterIpc?.();
@@ -161,13 +209,13 @@ export function registerAppLifecycle(deps: AppLifecycleDependencies): void {
       // 退出期间忽略托盘释放的非致命异常
     }
 
-    void deps.connectionManager
-      .shutdown()
-      .catch(() => {
+    void Promise.all([
+      Promise.resolve(deps.disposeComputerUse?.()).catch(() => {}),
+      deps.connectionManager.shutdown().catch(() => {
         // 忽略关机阶段的传输清理错误，避免阻塞应用退出
-      })
-      .finally(() => {
-        app.quit();
-      });
+      }),
+    ]).finally(() => {
+      app.quit();
+    });
   });
 }

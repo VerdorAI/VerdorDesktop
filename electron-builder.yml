@@ -30,6 +30,10 @@ extraResources:
     filter:
       - "verdor.gz"
       - "bundled-daemon.json"
+  - from: resources/computer-helper
+    to: computer-helper
+    filter:
+      - "computer-helper-manifest.json"
 
 afterPack: scripts/after-pack.cjs
 
@@ -40,6 +44,13 @@ publish:
 mac:
   icon: resources/icons/icon.icns
   category: public.app-category.developer-tools
+  signIgnore:
+    - "Contents/Helpers/verdor-computer-helper$"
+  extraFiles:
+    - from: resources/computer-helper/mac-${arch}
+      to: Helpers
+      filter:
+        - "verdor-computer-helper"
   target:
     - dmg
     - zip
@@ -47,6 +58,11 @@ mac:
 
 win:
   icon: resources/icons/icon.ico
+  extraResources:
+    - from: resources/computer-helper/win-${arch}
+      to: computer-helper
+      filter:
+        - "verdor-computer-helper.exe"
   target:
     - nsis
   artifactName: Verdor-${version}-win-${arch}.${ext}
@@ -61,6 +77,11 @@ linux:
   icon: resources/icons/icon.png
   category: Development
   maintainer: VerdorAI <release@verdor.dev>
+  extraResources:
+    - from: resources/computer-helper/linux-${arch}
+      to: computer-helper
+      filter:
+        - "verdor-computer-helper"
   target:
     - AppImage
   artifactName: Verdor-${version}-linux-${arch}.${ext}

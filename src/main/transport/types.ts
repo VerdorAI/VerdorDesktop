@@ -89,6 +89,9 @@ export interface TlsPinningResult {
  * `[Main]` 传输拨号完成后返回给 gRPC 客户端池的统一通道描述符。
  */
 export interface DialedTransport {
+  /** 拨号采用的传输协议判别标识（用于区分本机 `'uds'` 与经本地套接字转发的隧道通道）。 */
+  readonly targetKind: TransportTarget['kind'];
+
   /** 传递给 `@grpc/grpc-js` 客户端构造函数的目标 URI（如 `unix://...` 或 `host:port`）。 */
   dialTarget: string;
 

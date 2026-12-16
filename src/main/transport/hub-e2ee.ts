@@ -598,6 +598,7 @@ export async function dialHubE2eeTransport(
   const hubHost = safeExtractHost(normalizedHubUrl);
 
   return {
+    targetKind: 'hub_zk_relay',
     dialTarget,
     credentials: grpc.credentials.createInsecure(),
     channelOptions: createBaseChannelOptions(),

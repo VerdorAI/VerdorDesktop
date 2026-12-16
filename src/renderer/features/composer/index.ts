@@ -127,6 +127,18 @@ export {
 } from './SlashCommandPopover';
 
 export {
+  ComputerWindowPickerContent,
+  ComputerWindowPickerPopover,
+  type ComputerWindowPickerContentProps,
+  type ComputerWindowPickerPopoverProps,
+} from './ComputerWindowPickerPopover';
+
+export {
+  ComputerHandbackBanner,
+  type ComputerHandbackBannerProps,
+} from './ComputerHandbackBanner';
+
+export {
   applyPartialConfigOptionChange,
   bindSessionModelToConfigOptions,
   buildBambooConfigOptionsFromSummary,

@@ -18,7 +18,8 @@ import { useChatStageWidth } from '@/app/layout/chatStageWidth';
 import { useLabelDropZone } from '@/components/label-drag';
 import { evaluateHarnessCapabilities } from '@/entities/harness/capabilities';
 import { cn } from '@/lib/utils';
-import { getVerdorClient } from '@/platform/runtime';
+import { getPlatformCapabilities, getVerdorClient } from '@/platform';
+import { resolveArmedSessionKey, useComputerStore } from '@/stores/computer.store';
 import { useConnectionStore } from '@/stores/connection.store';
 import { usePluginStore } from '@/stores/plugin.store';
 import {
@@ -32,11 +33,8 @@ import { orderedDraftRepos } from '@/features/project-library/workspaceSelection
 import { useSessionStore } from '@/stores/session.store';
 import { useUiStore } from '@/stores/ui.store';
 import { tryNormalizeWorkspaceRelativePath, useWorkspaceStore } from '@/stores/workspace.store';
-import {
-  ComposerAttachments,
-  formatAttachmentBytes,
-  type ExternalAttachmentItem,
-} from './ComposerAttachments';
+import { ComposerAttachments, formatAttachmentBytes, type ExternalAttachmentItem } from './ComposerAttachments';
+import { ComputerHandbackBanner } from './ComputerHandbackBanner';
 import { consumeDraft, readDraft, sessionDraftKey, updateDraft, useComposerDraft, welcomeDraftKey } from './composerDraft';
 import {
   ComposerDockedRim,
@@ -346,12 +344,39 @@ const DraftComposer = React.memo(function DraftComposer({
   const harnesses = useConnectionStore((s) => s.connection.harnesses);
   const connectionStatus = useConnectionStore((s) => s.connection.status);
   const connectionMode = useConnectionStore((s) => s.connection.mode);
+  const isLocalTransport = useConnectionStore((s) => s.connection.isLocalTransport === true);
   const connectionEndpointAddress = useConnectionStore((s) => s.connection.endpointAddress);
   const activeNodeId = useConnectionStore((s) => s.activeNodeId);
   const storeConfigSummary = useConnectionStore((s) => s.configSummary);
   const storeConfigSummaryNodeId = useConnectionStore((s) => s.configSummaryNodeId);
   const refreshConfigSummary = useConnectionStore((s) => s.refreshConfigSummary);
   const isLocalDaemon = connectionMode !== 'remote';
+
+  const canUseComputerControl = getPlatformCapabilities().canUseComputerControl;
+  const computerGateEligible =
+    canUseComputerControl && isLocalTransport && connectionStatus === 'connected';
+  const armedSessionKey = resolveArmedSessionKey(propSessionId ?? storeActiveSessionId);
+  const armedComputerWindow = useComputerStore(
+    (s) => s.armedBySession[armedSessionKey] ?? null,
+  );
+  const computerWindows = useComputerStore((s) => s.windows);
+  const loadingComputerWindows = useComputerStore((s) => s.loadingWindows);
+  const computerWindowsError = useComputerStore((s) => s.windowsError);
+  const computerStatus = useComputerStore((s) => s.status);
+  const computerHandbackHint = useComputerStore((s) => s.handbackHint);
+  const computerUseEnabled =
+    computerGateEligible &&
+    Boolean(
+      computerStatus?.computerUseEnabled ?? storeConfigSummary?.computerUseEnabled,
+    );
+
+  React.useEffect(() => {
+    if (!computerGateEligible) return;
+    const store = useComputerStore.getState();
+    const unbind = store.bindBridge();
+    void store.refreshStatus(targetSessionIdForSend ?? undefined);
+    return unbind;
+  }, [computerGateEligible, targetSessionIdForSend]);
 
   const storeWorkspaceRoot = useWorkspaceStore((s) => s.workspaceRoot);
   const slashCommands = useWorkspaceStore((s) => s.slashCommands);
@@ -1707,6 +1732,22 @@ const DraftComposer = React.memo(function DraftComposer({
         (q.kind === 'plugin_mention' && q.status === 'ready'),
     );
   const isBusySubmitting = sendingCommand || externalSubmitting;
+  const isStartupLocked = externalSubmitting;
+  const isEditorDisabled = isDisconnected || isContinuationSending || isStartupLocked;
+  const prevStartupLockedRef = React.useRef(isStartupLocked);
+  React.useEffect(() => {
+    if (prevStartupLockedRef.current === isStartupLocked) return;
+    prevStartupLockedRef.current = isStartupLocked;
+    if (isStartupLocked) {
+      editorRef.current?.clear();
+      if (typeof document !== 'undefined' && document.activeElement instanceof HTMLElement) {
+        if (floatingCardRef.current?.contains(document.activeElement)) {
+          document.activeElement.blur();
+        }
+      }
+    }
+    setInternalSyncVersion((v) => v + 1);
+  }, [isStartupLocked]);
   const selectionWarning = useProjectStore((s) => effectiveSessionId ? null : s.draftSelectionWarning);
   const submitDisabled =
     Boolean(selectionWarning) ||
@@ -1800,6 +1841,23 @@ const DraftComposer = React.memo(function DraftComposer({
     />
   ) : null;
 
+  const renderedComputerHandbackDock =
+    computerGateEligible &&
+    computerHandbackHint &&
+    (!effectiveSessionId ||
+      !computerHandbackHint.sessionId ||
+      computerHandbackHint.sessionId === effectiveSessionId) ? (
+      <ComputerHandbackBanner
+        hint={computerHandbackHint}
+        onConfirmHandback={(leaseId) =>
+          void useComputerStore.getState().confirmHandback(leaseId)
+        }
+        onDismissHandback={(leaseId) =>
+          void useComputerStore.getState().dismissHandback(leaseId)
+        }
+      />
+    ) : null;
+
   return (
     <div
       data-slot="composer-bar"
@@ -1818,9 +1876,10 @@ const DraftComposer = React.memo(function DraftComposer({
         style={composerMaxWidthStyle}
         className="relative mx-auto w-full space-y-2.5"
       >
-        {topDockSlot || renderedContinuationDock ? (
+        {topDockSlot || renderedComputerHandbackDock || renderedContinuationDock ? (
           <div data-slot="composer-top-dock-slot" className="w-full space-y-2">
             {topDockSlot}
+            {renderedComputerHandbackDock}
             {renderedContinuationDock}
           </div>
         ) : null}
@@ -1885,10 +1944,11 @@ const DraftComposer = React.memo(function DraftComposer({
               ref={floatingCardRef}
             data-slot="composer-floating-card"
             data-disabled={isDisconnected ? 'true' : undefined}
+            data-locked={isStartupLocked ? 'true' : undefined}
             data-label-drop-ready={isLabelDragReady ? 'true' : undefined}
             data-label-drop-hover={isLabelDropHovered ? 'true' : undefined}
             onClick={(e) => {
-              if (e.target === e.currentTarget) {
+              if (!isStartupLocked && e.target === e.currentTarget) {
                 editorRef.current?.focus();
               }
             }}
@@ -1901,7 +1961,10 @@ const DraftComposer = React.memo(function DraftComposer({
                 : { boxShadow: 'var(--shadow-float-composer)' }
             }
             className={cn(
-              'relative z-[5] border border-border/90 bg-card',
+              'relative z-[5] border transition-[background-color,border-color,opacity] duration-200 ease-out',
+              isStartupLocked
+                ? 'cursor-not-allowed border-border/65 bg-muted/80'
+                : 'border-border/90 bg-card',
               effectiveChatStyle === 'editorial-study'
                 ? 'rounded-xl'
                 : effectiveChatStyle === 'precision-workbench'
@@ -1992,20 +2055,29 @@ const DraftComposer = React.memo(function DraftComposer({
               }}
             />
 
-            {/* 代码摘录保留在正文上方，外部文件不占用独立行。 */}
-            <ComposerAttachments quotes={visibleComposerQuotes} onRemoveQuote={removeComposerQuote} />
+            {/* 代码摘录保留在正文上方，外部文件不占用独立行；冷启动锁定期间隐藏已冻结的待发内容，退回编辑即刻还原。 */}
+            {!isStartupLocked ? (
+              <ComposerAttachments quotes={visibleComposerQuotes} onRemoveQuote={removeComposerQuote} />
+            ) : null}
 
-            <div data-slot="composer-writing-area" className="flex items-start gap-3 px-4 pt-3.5 pb-1.5 sm:px-4.5">
+            <div
+              data-slot="composer-writing-area"
+              className={cn(
+                'flex items-start gap-3 px-4 pt-3.5 pb-1.5 sm:px-4.5 transition-opacity duration-200 ease-out',
+                isStartupLocked && 'pointer-events-none select-none opacity-60',
+              )}
+            >
               <InlineRichEditor
                 className="min-w-0 flex-1"
                 ref={editorRef}
-                draftMarkup={draftMarkup}
+                draftMarkup={isStartupLocked ? '' : draftMarkup}
                 syncVersion={syncVersion}
                 mode={resolvedMode}
                 placeholder={computedPlaceholder}
-                disabled={isDisconnected || isContinuationSending}
-                autoFocus={autoFocus}
+                disabled={isEditorDisabled}
+                autoFocus={autoFocus && !isStartupLocked}
                 onDraftMarkupChange={(next) => {
+                  if (isStartupLocked) return;
                   setDraftMarkupOnly(next);
                   setManualPopover(null);
                 }}
@@ -2023,14 +2095,22 @@ const DraftComposer = React.memo(function DraftComposer({
                 onExternalFiles={handleAddExternalFiles}
                 resolveChipMeta={resolveChipMeta}
               />
-              <ComposerAttachments
-                externalFiles={externalFiles}
-                onRemoveExternalFile={handleRemoveExternalFile}
-                supportsMultimodalImage={activeProvider.capabilities.supportsMultimodalImage}
-              />
+              {!isStartupLocked ? (
+                <ComposerAttachments
+                  externalFiles={externalFiles}
+                  onRemoveExternalFile={handleRemoveExternalFile}
+                  supportsMultimodalImage={activeProvider.capabilities.supportsMultimodalImage}
+                />
+              ) : null}
             </div>
 
             {/* 卡片底部极简操作行（零 border-t / 零 hr）：左 +，右 Provider → 模型/Effort/速度 → 发送 */}
+            <div
+              className={cn(
+                'transition-opacity duration-200 ease-out',
+                isStartupLocked && 'pointer-events-none select-none opacity-55',
+              )}
+            >
             <ComposerToolbar
               mode={resolvedMode}
               chatStageStyle={effectiveChatStyle}
@@ -2085,7 +2165,22 @@ const DraftComposer = React.memo(function DraftComposer({
               onInterrupt={() => void handleInterrupt()}
               submitDisabled={submitDisabled}
               onSubmit={() => handleSubmitWithDraftReset()}
+              showComputerUse={computerUseEnabled}
+              computerWindows={computerWindows}
+              loadingComputerWindows={loadingComputerWindows}
+              computerWindowsError={computerWindowsError}
+              armedComputerWindow={armedComputerWindow}
+              onRefreshComputerWindows={() =>
+                void useComputerStore.getState().refreshWindows()
+              }
+              onArmComputerWindow={(win) =>
+                useComputerStore.getState().armWindowForTurn(effectiveSessionId, win).then(() => {})
+              }
+              onClearArmedComputerWindow={() =>
+                useComputerStore.getState().clearArmedWindow(effectiveSessionId)
+              }
             />
+            </div>
           </div>
           </div>
         </div>

@@ -88,6 +88,7 @@ export type { WorkspaceServiceClient } from './gen/verdor/core/v1/WorkspaceServi
 export type { ConfigServiceClient } from './gen/verdor/core/v1/ConfigService';
 export type { ProjectServiceClient } from './gen/verdor/core/v1/ProjectService';
 export type { BrowserServiceClient } from './gen/verdor/core/v1/BrowserService';
+export type { ComputerServiceClient } from './gen/verdor/core/v1/ComputerService';
 
 // ==============================
 // 核心领域线缆协议类型重导出

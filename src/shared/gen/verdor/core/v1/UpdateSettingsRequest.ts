@@ -23,6 +23,8 @@ export interface UpdateSettingsRequest {
   'browserUseEnabled'?: (boolean);
   'enableFullCdpAccess'?: (boolean);
   'browserUseAllowedDomains'?: (_verdor_core_v1_BrowserAllowedDomains | null);
+  'computerUseEnabled'?: (boolean);
+  'computerUseImagesEnabled'?: (boolean);
   '_defaultProvider'?: "defaultProvider";
   '_defaultModel'?: "defaultModel";
   '_defaultThinkingLevel'?: "defaultThinkingLevel";
@@ -40,6 +42,8 @@ export interface UpdateSettingsRequest {
   '_mergeFollowUp'?: "mergeFollowUp";
   '_browserUseEnabled'?: "browserUseEnabled";
   '_enableFullCdpAccess'?: "enableFullCdpAccess";
+  '_computerUseEnabled'?: "computerUseEnabled";
+  '_computerUseImagesEnabled'?: "computerUseImagesEnabled";
 }
 
 export interface UpdateSettingsRequest__Output {
@@ -62,6 +66,8 @@ export interface UpdateSettingsRequest__Output {
   'browserUseEnabled'?: (boolean);
   'enableFullCdpAccess'?: (boolean);
   'browserUseAllowedDomains': (_verdor_core_v1_BrowserAllowedDomains__Output | null);
+  'computerUseEnabled'?: (boolean);
+  'computerUseImagesEnabled'?: (boolean);
   '_defaultProvider'?: "defaultProvider";
   '_defaultModel'?: "defaultModel";
   '_defaultThinkingLevel'?: "defaultThinkingLevel";
@@ -79,4 +85,6 @@ export interface UpdateSettingsRequest__Output {
   '_mergeFollowUp'?: "mergeFollowUp";
   '_browserUseEnabled'?: "browserUseEnabled";
   '_enableFullCdpAccess'?: "enableFullCdpAccess";
+  '_computerUseEnabled'?: "computerUseEnabled";
+  '_computerUseImagesEnabled'?: "computerUseImagesEnabled";
 }

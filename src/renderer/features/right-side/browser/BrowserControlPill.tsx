@@ -9,7 +9,7 @@
 import * as React from 'react';
 import { Hand, MousePointerClick, Play, RotateCcw, Wrench } from 'lucide-react';
 import type { BrowserTabControlAction } from '@shared/types/browser';
-import { cn } from '@/lib/utils';
+import { ControlStatusPill, type ControlStatusPillAction } from '@/components/ui/ControlStatusPill';
 import type { BrowserDepthVisualMode } from './BrowserDepthFrame';
 
 // ==============================
@@ -28,12 +28,6 @@ export interface BrowserControlPillProps {
   /** 用户在标注模式点击退出圈选时触发。 */
   readonly onCancelAnnotation?: () => void;
 }
-
-const pillActionButton =
-  'inline-flex h-6 shrink-0 items-center gap-1 rounded-full border border-border/80 bg-background/85 px-2.5 text-[11px] font-medium text-foreground tx-fast cursor-pointer hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-45 disabled:cursor-not-allowed';
-
-const pillPrimaryButton =
-  'inline-flex h-6 shrink-0 items-center gap-1 rounded-full bg-primary px-2.5 text-[11px] font-medium text-primary-foreground tx-fast cursor-pointer hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-45 disabled:cursor-not-allowed';
 
 /**
  * `[Renderer]` 位于浏览器视口下方独立槽位的人机共驾状态胶囊。
@@ -64,121 +58,89 @@ export const BrowserControlPill: React.FC<BrowserControlPillProps> = ({
           ? '开发者工具已打开 · 智能体已暂停，关闭后可恢复'
           : '开发者工具已关闭 · 点击恢复后继续交由智能体';
 
+  const leadingIcon = isAnnotating ? (
+    <MousePointerClick className="size-3.5 shrink-0 text-primary" strokeWidth={1.8} aria-hidden="true" />
+  ) : isDevTools ? (
+    <Wrench className="size-3.5 shrink-0 text-destructive" strokeWidth={1.8} aria-hidden="true" />
+  ) : null;
+
+  const actions: ControlStatusPillAction[] = [];
+  if (isAnnotating) {
+    actions.push({
+      id: 'exit-annotation',
+      label: '退出圈选',
+      dataSlot: 'browser-pill-exit-annotation',
+      onClick: onCancelAnnotation,
+    });
+  } else if (isAgent) {
+    actions.push(
+      {
+        id: 'pause',
+        label: '暂停接管',
+        icon: <Hand className="size-3" strokeWidth={1.8} aria-hidden="true" />,
+        dataSlot: 'browser-pill-pause',
+        onClick: () => onAction('pause'),
+      },
+      {
+        id: 'reclaim',
+        label: '收回标签',
+        icon: <RotateCcw className="size-3" strokeWidth={1.8} aria-hidden="true" />,
+        dataSlot: 'browser-pill-reclaim',
+        onClick: () => onAction('reclaim'),
+      },
+    );
+  } else if (isHuman) {
+    actions.push(
+      {
+        id: 'resume',
+        label: '继续交由智能体',
+        icon: <Play className="size-3" strokeWidth={1.8} aria-hidden="true" />,
+        variant: 'primary',
+        dataSlot: 'browser-pill-resume',
+        onClick: () => onAction('resume'),
+      },
+      {
+        id: 'reclaim',
+        label: '收回标签',
+        icon: <RotateCcw className="size-3" strokeWidth={1.8} aria-hidden="true" />,
+        dataSlot: 'browser-pill-reclaim',
+        onClick: () => onAction('reclaim'),
+      },
+    );
+  } else if (isDevTools) {
+    actions.push(
+      {
+        id: 'resume',
+        label: '恢复控制',
+        icon: <Play className="size-3" strokeWidth={1.8} aria-hidden="true" />,
+        variant: 'primary',
+        disabled: devtoolsOpened,
+        dataSlot: 'browser-pill-resume',
+        onClick: () => onAction('resume'),
+      },
+      {
+        id: 'reclaim',
+        label: '收回标签',
+        icon: <RotateCcw className="size-3" strokeWidth={1.8} aria-hidden="true" />,
+        dataSlot: 'browser-pill-reclaim',
+        onClick: () => onAction('reclaim'),
+      },
+    );
+  }
+
   return (
     <div
       data-slot="browser-control-pill-slot"
       data-control-mode={mode}
       className="flex h-12 shrink-0 items-center justify-center px-3 pb-2"
     >
-      <div
-        role="status"
-        aria-live="polite"
-        data-slot="browser-control-pill"
-        data-pill-tone={mode}
-        className="verdor-browser-dof-pill flex max-w-full items-center gap-2.5 rounded-full py-1.5 pr-2 pl-3.5 text-foreground backdrop-blur-md"
-      >
-        <span
-          aria-hidden="true"
-          className={cn(
-            'size-2 shrink-0 rounded-full',
-            isAgent && 'bg-primary animate-pulse',
-            isHuman && 'bg-amber',
-            isDevTools && 'bg-destructive',
-            isAnnotating && 'bg-primary',
-          )}
-        />
-
-        {isAnnotating ? (
-          <MousePointerClick className="size-3.5 shrink-0 text-primary" strokeWidth={1.8} aria-hidden="true" />
-        ) : isDevTools ? (
-          <Wrench className="size-3.5 shrink-0 text-destructive" strokeWidth={1.8} aria-hidden="true" />
-        ) : null}
-
-        <span className="truncate text-[11.5px] font-medium text-foreground">{statusText}</span>
-
-        <div className="flex shrink-0 items-center gap-1.5">
-          {isAnnotating ? (
-            <button
-              type="button"
-              data-slot="browser-pill-exit-annotation"
-              onClick={onCancelAnnotation}
-              className={pillActionButton}
-            >
-              <span>退出圈选</span>
-            </button>
-          ) : null}
-
-          {isAgent ? (
-            <>
-              <button
-                type="button"
-                data-slot="browser-pill-pause"
-                onClick={() => onAction('pause')}
-                className={pillActionButton}
-              >
-                <Hand className="size-3" strokeWidth={1.8} aria-hidden="true" />
-                <span>暂停接管</span>
-              </button>
-              <button
-                type="button"
-                data-slot="browser-pill-reclaim"
-                onClick={() => onAction('reclaim')}
-                className={pillActionButton}
-              >
-                <RotateCcw className="size-3" strokeWidth={1.8} aria-hidden="true" />
-                <span>收回标签</span>
-              </button>
-            </>
-          ) : null}
-
-          {isHuman ? (
-            <>
-              <button
-                type="button"
-                data-slot="browser-pill-resume"
-                onClick={() => onAction('resume')}
-                className={pillPrimaryButton}
-              >
-                <Play className="size-3" strokeWidth={1.8} aria-hidden="true" />
-                <span>继续交由智能体</span>
-              </button>
-              <button
-                type="button"
-                data-slot="browser-pill-reclaim"
-                onClick={() => onAction('reclaim')}
-                className={pillActionButton}
-              >
-                <RotateCcw className="size-3" strokeWidth={1.8} aria-hidden="true" />
-                <span>收回标签</span>
-              </button>
-            </>
-          ) : null}
-
-          {isDevTools ? (
-            <>
-              <button
-                type="button"
-                data-slot="browser-pill-resume"
-                disabled={devtoolsOpened}
-                onClick={() => onAction('resume')}
-                className={pillPrimaryButton}
-              >
-                <Play className="size-3" strokeWidth={1.8} aria-hidden="true" />
-                <span>恢复控制</span>
-              </button>
-              <button
-                type="button"
-                data-slot="browser-pill-reclaim"
-                onClick={() => onAction('reclaim')}
-                className={pillActionButton}
-              >
-                <RotateCcw className="size-3" strokeWidth={1.8} aria-hidden="true" />
-                <span>收回标签</span>
-              </button>
-            </>
-          ) : null}
-        </div>
-      </div>
+      <ControlStatusPill
+        tone={mode}
+        statusText={statusText}
+        leadingIcon={leadingIcon}
+        actions={actions}
+        dataSlot="browser-control-pill"
+      />
     </div>
   );
 };

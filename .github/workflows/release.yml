@@ -263,6 +263,55 @@ jobs:
             --daemon-version="${VERDOR_DAEMON_VERSION}" \
             --mandatory-sync="${VERDOR_MANDATORY_DAEMON_SYNC}"
 
+      - name: Build Linux Computer Use helper inside Debian 12 baseline (${{ matrix.eb_arch }})
+        if: matrix.eb_platform == 'linux'
+        working-directory: VerdorDesktop
+        shell: bash
+        env:
+          EB_ARCH: ${{ matrix.eb_arch }}
+        run: |
+          set -euo pipefail
+          docker run --rm \
+            -e EB_ARCH="${EB_ARCH}" \
+            -v "$PWD:/work" \
+            -w /work \
+            debian:12 \
+            bash -lc '
+              set -euo pipefail
+              apt-get update
+              DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+                build-essential cmake pkg-config libatspi2.0-dev libglib2.0-dev libx11-dev binutils
+              cmake -S native/computer-helper/linux -B .build-linux-helper -DCMAKE_BUILD_TYPE=Release
+              cmake --build .build-linux-helper --parallel
+              ldd .build-linux-helper/verdor-computer-helper
+              ! ldd .build-linux-helper/verdor-computer-helper | grep -qiE "not found|libxdo"
+              mkdir -p "resources/computer-helper/linux-${EB_ARCH}"
+              cp .build-linux-helper/verdor-computer-helper "resources/computer-helper/linux-${EB_ARCH}/verdor-computer-helper"
+              chmod 0755 "resources/computer-helper/linux-${EB_ARCH}/verdor-computer-helper"
+              rm -rf .build-linux-helper
+            '
+
+      - name: Build & verify Computer Use native helper (${{ matrix.eb_platform }}/${{ matrix.eb_arch }})
+        working-directory: VerdorDesktop
+        shell: bash
+        env:
+          EB_PLATFORM: ${{ matrix.eb_platform }}
+          EB_ARCH: ${{ matrix.eb_arch }}
+        run: |
+          set -euo pipefail
+          if [ "${EB_PLATFORM}" = "linux" ]; then
+            node scripts/build-computer-helper.mjs \
+              --platform="${EB_PLATFORM}" \
+              --arch="${EB_ARCH}" \
+              --skip-host-ldd \
+              --prebuilt="resources/computer-helper/linux-${EB_ARCH}/verdor-computer-helper"
+          else
+            node scripts/build-computer-helper.mjs \
+              --platform="${EB_PLATFORM}" \
+              --arch="${EB_ARCH}"
+          fi
+          test -s "resources/computer-helper/computer-helper-manifest.json"
+
       - name: Package Desktop installer (${{ matrix.eb_platform }}/${{ matrix.eb_arch }})
         working-directory: VerdorDesktop
         shell: bash

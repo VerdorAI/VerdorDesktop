@@ -32,6 +32,7 @@
 
 export { browserApi } from './browser.api';
 export { backgroundApi, type BackgroundPreloadApi } from './background.api';
+export { computerApi } from './computer.api';
 export { configApi, type ConfigPreloadApi } from './config.api';
 export {
   connectionApi,

@@ -14,6 +14,11 @@ import { createVerdorRouter } from '@/app/routes';
 import { SessionChatPage } from '@/features/chat-timeline';
 import { ConnectionPage, DeepLinkCoordinator } from '@/features/connection';
 import { WorkspacePage } from '@/features/workspace-inspector';
+import {
+  CHOREO_SPLASH_SETTLE_HOLD_MS,
+  CHOREO_SPLASH_SETTLE_HOLD_REDUCED_MS,
+  resolveEffectiveMotionMode,
+} from '@/lib/motion';
 import { useConnectionStore } from '@/stores/connection.store';
 import { useSessionStore } from '@/stores/session.store';
 import { useUiStore } from '@/stores/ui.store';
@@ -124,11 +129,13 @@ const AppRouterHost: React.FC = () => {
     typeof window !== 'undefined' ? window.location.hash : '',
   );
   const startupSyncDoneRef = React.useRef(false);
+  const sawStartupSplashRef = React.useRef(false);
 
-  // 若冷启动阶段发生过自动连接，则在首跳进入工作台时保留一次性 Act II 三段入场编排标志。
+  // 若冷启动阶段发生过自动连接，则在首跳进入工作台时保留一次性 Act II 三拍入场编排标志。
   const startupAutoConnecting = useConnectionStore((s) => s.startupAutoConnecting);
   React.useEffect(() => {
     if (startupAutoConnecting) {
+      sawStartupSplashRef.current = true;
       useUiStore.getState().markStartupIntroPending();
     }
   }, [startupAutoConnecting]);
@@ -220,19 +227,45 @@ const AppRouterHost: React.FC = () => {
 
       const currentPath = appRouter.state.location.pathname;
       if (currentPath === '/' || currentPath === '/connect') {
-        if (activeSessionId) {
-          void appRouter.navigate({
-            to: '/nodes/$nodeId/sessions/$sessionId',
-            params: { nodeId: activeNodeId, sessionId: activeSessionId },
-            replace: true,
-          });
-        } else {
-          void appRouter.navigate({
-            to: '/nodes/$nodeId',
-            params: { nodeId: activeNodeId },
-            replace: true,
-          });
+        const navigateToEntry = () => {
+          startupSyncDoneRef.current = true;
+          if (activeSessionId) {
+            void appRouter.navigate({
+              to: '/nodes/$nodeId/sessions/$sessionId',
+              params: { nodeId: activeNodeId, sessionId: activeSessionId },
+              replace: true,
+            });
+          } else {
+            void appRouter.navigate({
+              to: '/nodes/$nodeId',
+              params: { nodeId: activeNodeId },
+              replace: true,
+            });
+          }
+        };
+
+        // 经过启卷冷启动屏且将进入欢迎舞台时，保留 160ms 满轨确认礼仪 + 35ms 文案上隐，
+        // 使 LaunchSplash 与 WelcomeStage 在同一 React 批次无缝交接 layoutId="verdor-launch-emblem"。
+        if (sawStartupSplashRef.current && !activeSessionId) {
+          const uiState = useUiStore.getState();
+          const effectiveMotion = resolveEffectiveMotionMode(
+            uiState.resolvedMotionMode,
+            uiState.isWindowVisible,
+          );
+          const handoffDelayMs =
+            effectiveMotion === 'off'
+              ? 0
+              : effectiveMotion === 'reduced'
+                ? CHOREO_SPLASH_SETTLE_HOLD_REDUCED_MS
+                : CHOREO_SPLASH_SETTLE_HOLD_MS + 35;
+          if (handoffDelayMs > 0) {
+            // 延后置位 startupSyncDoneRef，防止 195ms 内依赖变更触发 cleanup 吞掉首跳导航
+            startupSyncDoneRef.current = false;
+            const timer = window.setTimeout(navigateToEntry, handoffDelayMs);
+            return () => window.clearTimeout(timer);
+          }
         }
+        navigateToEntry();
       }
     }
   }, [connectionStatus, activeNodeId, activeSessionId, suppressStartupRedirect]);

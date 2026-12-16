@@ -16,6 +16,7 @@ import type { GetConfigSummaryResponse__Output } from '@shared/types/index';
 import { notifyBrowserInternalCookiesChanged } from '@/app/Providers';
 import { getPlatformCapabilities, getVerdorClient } from '@/platform';
 import { useArchiveStore } from '@/stores/archive.store';
+import { useComputerStore } from '@/stores/computer.store';
 import { useConnectionStore } from '@/stores/connection.store';
 import { useUiStore } from '@/stores/ui.store';
 import { LinkPreviewMicroDemo } from '../components/LinkPreviewMicroDemo';
@@ -53,6 +54,7 @@ export const ConversationsPrivacySection: React.FC<ConversationsPrivacySectionPr
   const pushToast = useUiStore((s) => s.pushToast);
 
   const connectionStatus = useConnectionStore((s) => s.connection.status);
+  const isLocalTransport = useConnectionStore((s) => s.connection.isLocalTransport === true);
   const activeNodeId = useConnectionStore((s) => s.activeNodeId);
   const endpointAddress = useConnectionStore((s) => s.connection.endpointAddress);
   const nodeKey = activeNodeId || endpointAddress || 'default';
@@ -66,10 +68,16 @@ export const ConversationsPrivacySection: React.FC<ConversationsPrivacySectionPr
   const [enableFullCdpAccess, setEnableFullCdpAccess] = React.useState(false);
   const [allowedDomainsText, setAllowedDomainsText] = React.useState('localhost, 127.0.0.1, ::1');
   const [showDeveloperBrowserOptions, setShowDeveloperBrowserOptions] = React.useState(false);
+  const [computerUseEnabled, setComputerUseEnabled] = React.useState(false);
+  const [computerUseImagesEnabled, setComputerUseImagesEnabled] = React.useState(false);
+  const [computerSaving, setComputerSaving] = React.useState(false);
   const [archiveSaving, setArchiveSaving] = React.useState(false);
   const archiveSupported = useArchiveStore((s) => s.supported);
+  const computerStatus = useComputerStore((s) => s.status);
   const [browserSaving, setBrowserSaving] = React.useState(false);
-  const canEmbedNativeBrowser = getPlatformCapabilities().canEmbedNativeBrowser;
+  const platformCaps = getPlatformCapabilities();
+  const canEmbedNativeBrowser = platformCaps.canEmbedNativeBrowser;
+  const canUseComputerControl = platformCaps.canUseComputerControl;
 
   const requestGenRef = React.useRef(0);
   const activeNodeKeyRef = React.useRef(nodeKey);
@@ -93,6 +101,8 @@ export const ConversationsPrivacySection: React.FC<ConversationsPrivacySectionPr
         typeof data.browserUseEnabled === 'boolean' ? data.browserUseEnabled : true,
       );
       setEnableFullCdpAccess(Boolean(data.enableFullCdpAccess));
+      setComputerUseEnabled(Boolean(data.computerUseEnabled));
+      setComputerUseImagesEnabled(Boolean(data.computerUseImagesEnabled));
       const domains = data.browserUseAllowedDomains?.hosts;
       if (Array.isArray(domains)) {
         setAllowedDomainsText(domains.join(', '));
@@ -244,6 +254,66 @@ export const ConversationsPrivacySection: React.FC<ConversationsPrivacySectionPr
     void useArchiveStore.getState().load().catch((error) => pushToast(`刷新归档失败：${String(error)}`, 'error'));
   };
 
+  React.useEffect(() => {
+    if (canUseComputerControl && isConnected && isLocalTransport) {
+      void useComputerStore.getState().refreshStatus();
+    }
+  }, [canUseComputerControl, isConnected, isLocalTransport, nodeKey]);
+
+  const handleToggleComputerUse = async (next: boolean) => {
+    if (!isConnected || computerSaving || browserSaving || archiveSaving) return;
+    const generation = requestGenRef.current;
+    const prev = computerUseEnabled;
+    setComputerUseEnabled(next);
+    setComputerSaving(true);
+    try {
+      const updated = await getVerdorClient().updateSettings({ computerUseEnabled: next });
+      if (generation !== requestGenRef.current) return;
+      setSummary(updated);
+      setComputerUseEnabled(Boolean(updated.computerUseEnabled));
+      if (!updated.computerUseEnabled) {
+        setComputerUseImagesEnabled(Boolean(updated.computerUseImagesEnabled));
+      }
+      void useComputerStore.getState().refreshStatus();
+    } catch (error) {
+      if (generation !== requestGenRef.current) return;
+      setComputerUseEnabled(prev);
+      pushToast(`更新电脑操作开关失败：${error instanceof Error ? error.message : String(error)}`, 'error');
+    } finally {
+      if (generation === requestGenRef.current) setComputerSaving(false);
+    }
+  };
+
+  const handleToggleComputerUseImages = async (next: boolean) => {
+    if (!isConnected || computerSaving || browserSaving || archiveSaving) return;
+    const generation = requestGenRef.current;
+    const prev = computerUseImagesEnabled;
+    setComputerUseImagesEnabled(next);
+    setComputerSaving(true);
+    try {
+      const updated = await getVerdorClient().updateSettings({ computerUseImagesEnabled: next });
+      if (generation !== requestGenRef.current) return;
+      setSummary(updated);
+      setComputerUseImagesEnabled(Boolean(updated.computerUseImagesEnabled));
+      void useComputerStore.getState().refreshStatus();
+    } catch (error) {
+      if (generation !== requestGenRef.current) return;
+      setComputerUseImagesEnabled(prev);
+      pushToast(`更新窗口画面确认开关失败：${error instanceof Error ? error.message : String(error)}`, 'error');
+    } finally {
+      if (generation === requestGenRef.current) setComputerSaving(false);
+    }
+  };
+
+  const handleOpenComputerPermissions = async (
+    kind: 'accessibility' | 'screen_recording',
+  ) => {
+    const res = await useComputerStore.getState().openSystemPermissionSettings(kind);
+    if (!res.ok) {
+      pushToast(res.errorMessage || '未能打开系统权限设置，请手动在系统设置中开启授权', 'warning');
+    }
+  };
+
   const canConfigureBrowserUse =
     isConnected &&
     !summaryLoading &&
@@ -253,6 +323,16 @@ export const ConversationsPrivacySection: React.FC<ConversationsPrivacySectionPr
   // 搜索直接命中 Cookie 子行时强制展开以便用户一眼看到原因与引导
   const showCookieSubRow =
     webPreviewEnabled || focusRowId === 'settings-row-browser-internal-cookies';
+
+  const showComputerUseCard = canUseComputerControl && isConnected && isLocalTransport;
+  const missingAccessibilityPermission =
+    computerStatus?.capabilities.accessibilityPermission === 'missing';
+  const missingScreenRecordingPermission =
+    computerUseImagesEnabled &&
+    computerStatus?.capabilities.screenRecordingPermission === 'missing';
+  const showComputerPermissionGuide =
+    (computerUseEnabled || focusRowId === 'settings-row-computer-use-images') &&
+    (missingAccessibilityPermission || missingScreenRecordingPermission);
 
   return (
     <div
@@ -530,6 +610,83 @@ export const ConversationsPrivacySection: React.FC<ConversationsPrivacySectionPr
                   </div>
                 ) : null}
               </div>
+            </div>
+          </SettingsConditionalSubRow>
+        </SettingsGroupCard>
+      ) : null}
+
+      {/* 卡片五：本地电脑窗口操作（仅本机桌面本地连接可见，默认关闭） */}
+      {showComputerUseCard ? (
+        <SettingsGroupCard
+          title="电脑操作"
+          description="开启后仅在你每轮主动选定单个应用窗口时协助读取与操作，绝不全局窥屏或后台静默接管"
+          rowId="settings-row-computer-use"
+          focused={focusRowId === 'settings-row-computer-use'}
+          dataSlot="settings-conversations-computer-use-card"
+        >
+          <SettingsRow
+            title="允许智能体操作此电脑"
+            description="开启后可在本轮手动指定一个已打开的应用窗口，未授权时无法读取或点击"
+            dataSlot="settings-computer-use-enabled-row"
+          >
+            <SettingsSwitch
+              checked={computerUseEnabled}
+              disabled={summaryLoading || computerSaving || browserSaving || archiveSaving}
+              onCheckedChange={(checked) => void handleToggleComputerUse(checked)}
+              ariaLabel="允许智能体操作此电脑"
+              dataSlot="settings-computer-use-enabled-switch"
+            />
+          </SettingsRow>
+
+          <SettingsConditionalSubRow
+            open={computerUseEnabled || focusRowId === 'settings-row-computer-use-images'}
+            rowId="settings-row-computer-use-images"
+            focused={focusRowId === 'settings-row-computer-use-images'}
+            dataSlot="settings-computer-use-images-row"
+          >
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="min-w-0 flex-1">
+                  <div className="text-[13px] font-medium text-foreground">
+                    允许在确认后发送窗口画面
+                  </div>
+                  <div className="mt-0.5 text-[12px] leading-relaxed text-muted-foreground">
+                    仅在每次画面预览并点击确认后，将当前单帧发给当前模型
+                  </div>
+                </div>
+                <SettingsSwitch
+                  checked={computerUseImagesEnabled}
+                  disabled={summaryLoading || computerSaving || browserSaving || archiveSaving}
+                  onCheckedChange={(checked) => void handleToggleComputerUseImages(checked)}
+                  ariaLabel="允许在确认后发送窗口画面"
+                  dataSlot="settings-computer-use-images-switch"
+                />
+              </div>
+
+              {showComputerPermissionGuide ? (
+                <div
+                  data-slot="settings-computer-use-permission-guide"
+                  className="flex flex-wrap items-center justify-between gap-2.5 rounded-lg border border-amber/35 bg-amber/10 px-3 py-2.5"
+                >
+                  <div className="min-w-0 flex-1 text-[12px] leading-relaxed text-foreground">
+                    {missingAccessibilityPermission
+                      ? '尚未获得系统辅助操作权限，请先授权后再选择应用窗口。'
+                      : '尚未获得系统屏幕录制权限，暂时无法在确认后发送单帧窗口画面。'}
+                  </div>
+                  <button
+                    type="button"
+                    data-slot="settings-computer-use-open-permissions"
+                    onClick={() =>
+                      void handleOpenComputerPermissions(
+                        missingAccessibilityPermission ? 'accessibility' : 'screen_recording',
+                      )
+                    }
+                    className="inline-flex h-7 shrink-0 items-center rounded-md border border-border bg-background px-2.5 text-[12px] font-medium text-foreground tx-fast cursor-pointer hover:bg-accent"
+                  >
+                    打开系统设置
+                  </button>
+                </div>
+              ) : null}
             </div>
           </SettingsConditionalSubRow>
         </SettingsGroupCard>

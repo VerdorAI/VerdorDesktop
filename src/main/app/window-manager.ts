@@ -5,7 +5,14 @@
  * 对应设计与规范见 `spec/0004`、`design/0001`、`design/0007` 与 `design/0013`。
  */
 
-import { BrowserWindow, dialog, screen, shell, type BrowserWindowConstructorOptions } from 'electron';
+import {
+  BrowserWindow,
+  dialog,
+  nativeTheme,
+  screen,
+  shell,
+  type BrowserWindowConstructorOptions,
+} from 'electron';
 import path from 'node:path';
 import { IPC_EVENTS } from '../../shared/contracts/channels';
 import type { WindowVisibilityEvent } from '../../shared/contracts/desktop-api';
@@ -114,6 +121,22 @@ export class WindowManager {
     return this.mainWindow && !this.mainWindow.isDestroyed() ? this.mainWindow : null;
   }
 
+  private resolveInitialBackgroundColor(): string {
+    try {
+      const prefs =
+        typeof this.store.loadPreferences === 'function' ? this.store.loadPreferences() : undefined;
+      const theme = prefs?.theme;
+      if (theme === 'light') return '#faf9f5';
+      if (theme === 'dark') return '#141518';
+      if (typeof nativeTheme?.shouldUseDarkColors === 'boolean') {
+        return nativeTheme.shouldUseDarkColors ? '#141518' : '#faf9f5';
+      }
+    } catch {
+      // 读取偏好失败时回落默认暗底色，不阻断建窗
+    }
+    return '#141518';
+  }
+
   private createStrictWebPreferences(): NonNullable<BrowserWindowConstructorOptions['webPreferences']> {
     return {
       preload: this.preloadPath,
@@ -202,6 +225,7 @@ export class WindowManager {
     const usePosition = saved && isBoundsVisibleOnAnyDisplay(saved);
 
     const isMac = process.platform === 'darwin';
+    const initialBgColor = this.resolveInitialBackgroundColor();
     const win = new BrowserWindow({
       width: saved?.width ?? DEFAULT_MAIN_WIDTH,
       height: saved?.height ?? DEFAULT_MAIN_HEIGHT,
@@ -211,7 +235,7 @@ export class WindowManager {
       minHeight: MIN_MAIN_HEIGHT,
       title: '幽篁 · Verdor',
       icon: this.windowIconPath,
-      backgroundColor: '#141518',
+      backgroundColor: initialBgColor,
       // macOS 使用 hiddenInset 保留顶部拖拽栏并为左上角红绿灯留白（中心与顶栏内容同为 y≈31px）；
       // Windows/Linux 保留系统标题栏但默认自动隐藏窗口内原生菜单栏（按 Alt 可临时呼出且完整保留快捷键，bugs/0094）。
       titleBarStyle: isMac ? 'hiddenInset' : 'default',

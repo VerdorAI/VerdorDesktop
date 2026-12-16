@@ -52,6 +52,8 @@ export interface PlatformCapabilities {
   readonly canSelectLocalDir: boolean;
   /** 是否支持嵌入 Electron 主进程原生 `WebContentsView` 浏览器预览视图。 */
   readonly canEmbedNativeBrowser: boolean;
+  /** 是否支持本地连接下的单窗口电脑控制（Electron 为 `true`，纯 Web 为 `false`）。 */
+  readonly canUseComputerControl: boolean;
   /** 是否支持附着到守护进程交互式 PTY 终端并接收流式输出。 */
   readonly canAttachPty: boolean;
   /** 是否允许无需浏览器权限弹窗直接静默枚举本机已安装字体（Electron 为 `true`，纯 Web 为 `false`）。 */
@@ -149,6 +151,7 @@ export function createPlatformCapabilities(runtime: RuntimeKind): PlatformCapabi
       canUseSshTunnel: true,
       canSelectLocalDir: true,
       canEmbedNativeBrowser: true,
+      canUseComputerControl: true,
       canAttachPty: true,
       canAutoEnumerateLocalFonts: true,
       supportedTransports: ELECTRON_TRANSPORTS,
@@ -162,6 +165,7 @@ export function createPlatformCapabilities(runtime: RuntimeKind): PlatformCapabi
     canUseSshTunnel: false,
     canSelectLocalDir: false,
     canEmbedNativeBrowser: false,
+    canUseComputerControl: false,
     canAttachPty: true,
     canAutoEnumerateLocalFonts: false,
     supportedTransports: WEB_TRANSPORTS,

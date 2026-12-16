@@ -10,6 +10,7 @@ import { ArchiveProvider } from '@/features/archive/ArchiveProvider';
 import { CommandPalette } from '@/components/common/CommandPalette';
 import { ToastViewport } from '@/components/common/ToastViewport';
 import { Drawer, DrawerContent, DrawerTitle } from '@/components/ui/drawer';
+import { MagicSendGenieOverlay } from '@/components/ui/magic-send-genie';
 import { serializeEditorToMarkup } from '@/features/composer';
 import { DiagnosticsModal } from '@/features/harness-config';
 import { FloatingBoardOverlay, RightSideStack } from '@/features/right-side';
@@ -18,10 +19,12 @@ import { SettingsModal } from '@/features/settings';
 import { EditSessionModal, SidebarHoverPeek, SidebarPanel } from '@/features/sidebar';
 import { dismissTopmostEscapeLayer, registerKeybindings } from '@/lib/keybindings';
 import {
-  CHOREO_DELAY_BOARD_AUTO_REVEAL_SEC,
+  CHOREO_DELAY_SIDEBAR_REDUCED_MS,
   CHOREO_DELAY_SIDEBAR_SEC,
+  EASE_PANEL,
   SPRING_VELVET_DISMISS,
   SPRING_VELVET_PANEL,
+  resolveEffectiveMotionMode,
   resolveVelvetTransition,
 } from '@/lib/motion';
 import { cn } from '@/lib/utils';
@@ -40,7 +43,7 @@ import { WorkbenchAmbientCanvas } from './WorkbenchAmbientCanvas';
 import { WorkbenchCorridorContext } from './corridorContext';
 
 // 面板与安全走廊弹簧唯一真源统一来自 `@/lib/motion`（spec/0020 条款 2–4）
-const STARTUP_INTRO_SETTLE_MS = 1050;
+const STARTUP_INTRO_SETTLE_MS = 1350;
 
 // ==============================
 // 导出 Props 契约与工作台布局壳层
@@ -98,16 +101,32 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
   const isWindowVisible = useUiStore((s) => s.isWindowVisible);
   const boardPlacement = useUiStore((s) => s.boardPlacement);
   const floatingBoardWidthPx = useUiStore((s) => s.floatingBoardWidthPx);
-  const sessionBoardRevealSeq = useUiStore((s) => s.sessionBoardRevealSeq);
   // 捕获一次性的冷启动 Act II 入场标志；编排结束后自动清空，日常切换路由不重播（spec/0020 条款 6）。
   const [playStartupIntro] = React.useState(() => useUiStore.getState().startupIntroPending);
-  const lastBoardRevealSeqRef = React.useRef(sessionBoardRevealSeq);
-  const isSessionAutoReveal =
-    sessionBoardRevealSeq > 0 && sessionBoardRevealSeq !== lastBoardRevealSeqRef.current;
+  const effectiveMotionMode = resolveEffectiveMotionMode(resolvedMotionMode, isWindowVisible);
+  // Act II 三拍刚体编排（对齐 0061 定稿原型）：冷启动首进时先保持左侧侧栏收起与 paddingLeft = 0，
+  // 让品牌印记垂直归位并使问候语与居中对话框在全屏正中显示完毕，随后在 T+560ms 推入 Sidebar 并整体刚体向右平移。
+  const [startupSidebarRevealed, setStartupSidebarRevealed] = React.useState(() => {
+    const ui = useUiStore.getState();
+    const initialEffective = resolveEffectiveMotionMode(ui.resolvedMotionMode, ui.isWindowVisible);
+    return !(ui.startupIntroPending && initialEffective !== 'off');
+  });
 
   React.useEffect(() => {
-    lastBoardRevealSeqRef.current = sessionBoardRevealSeq;
-  }, [sessionBoardRevealSeq]);
+    if (startupSidebarRevealed) return undefined;
+    if (effectiveMotionMode === 'off') {
+      setStartupSidebarRevealed(true);
+      return undefined;
+    }
+    const delayMs =
+      effectiveMotionMode === 'reduced'
+        ? CHOREO_DELAY_SIDEBAR_REDUCED_MS
+        : Math.round(CHOREO_DELAY_SIDEBAR_SEC * 1000);
+    const timer = window.setTimeout(() => {
+      setStartupSidebarRevealed(true);
+    }, delayMs);
+    return () => window.clearTimeout(timer);
+  }, [effectiveMotionMode, startupSidebarRevealed]);
 
   React.useEffect(() => {
     if (!playStartupIntro) return undefined;
@@ -353,6 +372,8 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
   const isConnectRoute = location.pathname === '/connect';
   const isSessionRoute = location.pathname.includes('/sessions/');
   // 未开启对话（欢迎空态/新对话草稿页）及独立全屏页/市场画布禁止展示与挂载右侧协作面板。
+  // Act III 丝绒同步编排（对齐 0061 v7）：新建会话进入路由瞬间即与 BootstrapTimeline 折叠动画同步展开
+  // RightSideStack（RSide）与 FloatingBoardOverlay，待两者完全展开落稳（460ms）后再解锁输入舱并发射首条消息。
   const rightSideRouteVisible =
     isSessionRoute &&
     !viewingHistory &&
@@ -360,18 +381,23 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
     !isSettingsRoute &&
     !isMarketRoute &&
     !isConnectRoute;
-  const showRightSide = rightOpen && rightSideRouteVisible;
+
+  const effectiveRightSideRouteVisible = rightSideRouteVisible;
+  const showRightSide = rightOpen && effectiveRightSideRouteVisible;
+  // 冷启动首进且位于欢迎舞台时，前 560ms 保持侧栏待命与 paddingLeft=0，对话框显毕后再同源弹簧整体右移。
+  const holdSidebarForWelcomeIntro = playStartupIntro && !startupSidebarRevealed && !isSessionRoute;
+  const effectiveSidebarOpen = sidebarOpen && !holdSidebarForWelcomeIntro;
 
   const insets = React.useMemo(
     () =>
       computeCorridorInsets({
-        sidebarOpen,
+        sidebarOpen: effectiveSidebarOpen,
         sidebarWidth,
         rightOpen: showRightSide,
         rightBaseWidth,
         viewportWidth,
       }),
-    [sidebarOpen, sidebarWidth, showRightSide, rightBaseWidth, viewportWidth],
+    [effectiveSidebarOpen, sidebarWidth, showRightSide, rightBaseWidth, viewportWidth],
   );
 
   const chatAvailWidth = Math.max(0, viewportWidth - insets.left - insets.right);
@@ -383,24 +409,24 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
         desktop: desktopBoardLayout,
         widthPx: floatingBoardWidthPx,
         draftWidthPx: floatingBoardDraftWidthPx,
-        rightSideRouteVisible,
+        rightSideRouteVisible: effectiveRightSideRouteVisible,
       }),
     [
       boardPlacement,
       chatAvailWidth,
       desktopBoardLayout,
+      effectiveRightSideRouteVisible,
       floatingBoardDraftWidthPx,
       floatingBoardWidthPx,
-      rightSideRouteVisible,
     ],
   );
   const corridorContextValue = React.useMemo(
     () => ({
       chatAvailWidth,
-      rightSideRouteVisible,
+      rightSideRouteVisible: effectiveRightSideRouteVisible,
       floatingBoardColumnReservePx: floatingBoardMetrics.columnReservePx,
     }),
-    [chatAvailWidth, floatingBoardMetrics.columnReservePx, rightSideRouteVisible],
+    [chatAvailWidth, effectiveRightSideRouteVisible, floatingBoardMetrics.columnReservePx],
   );
 
   const handleOpenSidebar = React.useCallback(() => {
@@ -413,16 +439,16 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
 
   const leftCorridorTransition: Transition = resolveVelvetTransition(
     resolvedMotionMode,
-    sidebarOpen ? SPRING_VELVET_PANEL : SPRING_VELVET_DISMISS,
+    effectiveSidebarOpen ? SPRING_VELVET_PANEL : SPRING_VELVET_DISMISS,
     { dragging: sidebarDragging, isWindowVisible },
   );
 
+  // 右侧安全走廊与 RightSideStack / FloatingBoardOverlay 共享同源丝绒弹簧（随初始化折叠同步展开）
   const rightCorridorTransition: Transition = resolveVelvetTransition(
     resolvedMotionMode,
     showRightSide ? SPRING_VELVET_PANEL : SPRING_VELVET_DISMISS,
     {
       dragging: rightDragging,
-      delaySec: showRightSide && isSessionAutoReveal ? CHOREO_DELAY_BOARD_AUTO_REVEAL_SEC : 0,
       isWindowVisible,
     },
   );
@@ -432,13 +458,11 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
     paddingRight: rightCorridorTransition,
   };
 
+  // Sidebar 与 LeftSide 安全走廊严格同步启动（560ms 延后已由 startupSidebarRevealed 统一门控，绝不二次叠延迟）
   const sidebarEnterTransition: Transition = resolveVelvetTransition(
     resolvedMotionMode,
     SPRING_VELVET_PANEL,
-    {
-      delaySec: playStartupIntro ? CHOREO_DELAY_SIDEBAR_SEC : 0,
-      isWindowVisible,
-    },
+    { isWindowVisible },
   );
 
   const sidebarExitTransition: Transition = resolveVelvetTransition(
@@ -446,6 +470,13 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
     SPRING_VELVET_DISMISS,
     { isWindowVisible },
   );
+
+  const titleBarTransition: Transition =
+    effectiveMotionMode === 'off'
+      ? { duration: 0 }
+      : effectiveMotionMode === 'reduced'
+        ? { duration: 0.12, ease: 'easeOut' }
+        : { duration: 0.24, ease: EASE_PANEL };
 
   const sidebarSlideOffset = -(sidebarWidth + FLOATING_EDGE_GAP + 14);
 
@@ -474,10 +505,20 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
         transition={corridorTransition}
       >
         {!isMarketRoute ? (
-          <TitleBar
-            isNarrowViewport={isNarrowViewport}
-            onOpenSidebar={handleOpenSidebar}
-          />
+          <m.div
+            initial={false}
+            animate={{
+              opacity: holdSidebarForWelcomeIntro ? 0 : 1,
+              y: holdSidebarForWelcomeIntro && effectiveMotionMode === 'full' ? -4 : 0,
+            }}
+            transition={titleBarTransition}
+            className={cn('shrink-0', holdSidebarForWelcomeIntro && 'pointer-events-none')}
+          >
+            <TitleBar
+              isNarrowViewport={isNarrowViewport}
+              onOpenSidebar={handleOpenSidebar}
+            />
+          </m.div>
         ) : null}
 
         <div className="relative flex min-h-0 flex-1 overflow-hidden">
@@ -485,7 +526,7 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
             <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
               {children ?? <Outlet />}
             </div>
-            {rightSideRouteVisible ? (
+            {effectiveRightSideRouteVisible ? (
               <FloatingBoardOverlay
                 chatAvailWidth={chatAvailWidth}
                 onDraftWidthChange={setFloatingBoardDraftWidthPx}
@@ -497,18 +538,20 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
         {showStatusBar ? <StatusBar /> : null}
       </m.main>
 
-      {/* 2. 左侧全高浮动导航栏（桌面端真实弹簧实体推拉滑移；冷启动首进自动执行 Act II +260ms 丝绒推入） */}
-      <AnimatePresence initial={playStartupIntro}>
-        {!isNarrowViewport && sidebarOpen ? (
+      {/* 2. 左侧全高浮动导航栏（对话框在全屏正中显示完毕后于 T+560ms 与主画布同源弹簧同步推入让位） */}
+      <AnimatePresence initial={playStartupIntro && effectiveMotionMode !== 'off'}>
+        {!isNarrowViewport && effectiveSidebarOpen ? (
           <m.div
             key="floating-sidebar-spring"
             data-slot="floating-sidebar-motion"
             className="verdor-drawer-clip pointer-events-none fixed top-2.5 bottom-2.5 left-2.5 z-[var(--z-side-float)]"
             style={{ width: sidebarWidth }}
             initial={
-              resolvedMotionMode === 'full'
-                ? { x: sidebarSlideOffset, opacity: 0.01 }
-                : { opacity: 0 }
+              effectiveMotionMode === 'off'
+                ? false
+                : effectiveMotionMode === 'full'
+                  ? { x: sidebarSlideOffset, opacity: 0.01 }
+                  : { opacity: 0 }
             }
             animate={{
               x: 0,
@@ -516,7 +559,7 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
               transition: sidebarEnterTransition,
             }}
             exit={
-              resolvedMotionMode === 'full'
+              effectiveMotionMode === 'full'
                 ? { x: sidebarSlideOffset, opacity: 0, transition: sidebarExitTransition }
                 : { opacity: 0, transition: sidebarExitTransition }
             }
@@ -549,13 +592,14 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
 
       {/* 3. 右侧全高浮动双分栏与 Keep-Alive 容器 */}
       <RightSideStack
-        visible={rightSideRouteVisible}
+        visible={effectiveRightSideRouteVisible}
         viewportWidth={viewportWidth}
         isNarrowViewport={isNarrowViewport}
         isMobileViewport={isMobileViewport}
       />
 
-      {/* 4. 全局最高层级浮层：命令面板、编辑对话弹窗、全局设置大卡片、L3 诊断弹窗（Z-40）与 Toast 队列（Z-50） */}
+      {/* 4. 全局最高层级浮层：Genie 消息飞行层、命令面板、编辑对话弹窗、全局设置大卡片、L3 诊断弹窗（Z-40）与 Toast 队列（Z-50） */}
+      <MagicSendGenieOverlay />
       <CommandPalette />
       <EditSessionModal />
       <SettingsModal />

@@ -12,6 +12,16 @@ import { resolveAppResourceIconPath } from './resource-icons';
 export type TrayConnectionStatus = 'disconnected' | 'connecting' | 'connected' | 'error';
 
 /**
+ * `[Main]` 系统托盘展示的电脑控制活跃状态摘要。
+ */
+export interface ComputerTrayStatus {
+  readonly active: boolean;
+  readonly appName: string;
+  readonly stateLabel: string;
+  readonly canTakeover: boolean;
+}
+
+/**
  * `[Main]` 系统托盘管理器初始化选项。
  */
 export interface TrayManagerOptions {
@@ -29,6 +39,12 @@ export interface TrayManagerOptions {
 
   /** 用户通过托盘菜单触发退出应用时的回调。 */
   onQuitRequested?: () => void;
+
+  /** 用户通过托盘菜单触发暂停电脑控制并由人工接管时的回调。 */
+  onComputerTakeover?: () => void;
+
+  /** 用户通过托盘菜单触发立即终止电脑控制时的回调。 */
+  onComputerStop?: () => void;
 }
 
 const TRAY_STATUS_LABELS: Record<TrayConnectionStatus, string> = {
@@ -49,6 +65,7 @@ const TRAY_STATUS_LABELS: Record<TrayConnectionStatus, string> = {
  */
 export class TrayManager {
   private status: TrayConnectionStatus = 'disconnected';
+  private computerStatus: ComputerTrayStatus | null = null;
   private initialized = false;
   private tray: Tray | null = null;
 
@@ -137,6 +154,16 @@ export class TrayManager {
   }
 
   /**
+   * 同步更新托盘中的电脑控制活跃状态；激活时提供兜底「暂停由你操作」与「立即停止电脑控制」入口。
+   *
+   * @param status - 当前电脑控制活跃状态；传 `null` 或 `active: false` 时清除菜单条目
+   */
+  public setComputerUseStatus(status: ComputerTrayStatus | null): void {
+    this.computerStatus = status && status.active ? status : null;
+    this.syncTrayPresentation();
+  }
+
+  /**
    * 幂等销毁原生托盘句柄并重置初始化状态标记。
    */
   public dispose(): void {
@@ -159,16 +186,44 @@ export class TrayManager {
     const statusLabel = TRAY_STATUS_LABELS[this.status];
     const envLabel = this.options.environmentLabel?.trim();
     const titlePrefix = envLabel ? `幽篁 · Verdor [${envLabel}]` : '幽篁 · Verdor';
-    this.tray.setToolTip(`${titlePrefix}（${statusLabel}）`);
+    const computerActive = this.computerStatus?.active ? this.computerStatus : null;
+    const tooltip = computerActive
+      ? `${titlePrefix}（${statusLabel} · 电脑控制：${computerActive.appName || '目标窗口'}）`
+      : `${titlePrefix}（${statusLabel}）`;
+    this.tray.setToolTip(tooltip);
 
     if (typeof Menu?.buildFromTemplate !== 'function') {
       return;
     }
 
+    const computerItems: MenuItemConstructorOptions[] = computerActive
+      ? [
+          {
+            label: `电脑控制：${computerActive.appName || '目标窗口'}（${computerActive.stateLabel || '进行中'}）`,
+            enabled: false,
+          },
+          {
+            label: '暂停由你操作',
+            enabled: computerActive.canTakeover,
+            click: () => {
+              this.options.onComputerTakeover?.();
+            },
+          },
+          {
+            label: '立即停止电脑控制',
+            click: () => {
+              this.options.onComputerStop?.();
+            },
+          },
+          { type: 'separator' },
+        ]
+      : [];
+
     const menuTemplate: MenuItemConstructorOptions[] = [
       { label: titlePrefix, enabled: false },
       { label: `节点状态：${statusLabel}`, enabled: false },
       { type: 'separator' },
+      ...computerItems,
       {
         label: '显示主窗口',
         click: () => {

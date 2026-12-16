@@ -265,6 +265,7 @@ export async function dialDirectTlsTransport(
   const dialTarget = address.trim();
 
   return {
+    targetKind: 'direct_tcp',
     dialTarget,
     credentials,
     channelOptions: createBaseChannelOptions({

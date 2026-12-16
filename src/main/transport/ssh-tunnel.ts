@@ -190,6 +190,7 @@ export async function dialSshTunnelTransport(
   const localSock = await tunnel.start(config);
 
   return {
+    targetKind: 'ssh_tunnel',
     dialTarget: `unix://${localSock}`,
     credentials: grpc.credentials.createInsecure(),
     channelOptions: createBaseChannelOptions(),
