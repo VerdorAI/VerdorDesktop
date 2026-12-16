@@ -31,19 +31,28 @@ export interface HoverPlateHandle {
 /**
  * `[Renderer]` 驱动侧边栏导航、对话列表与归档列表的丝滑行间滑板 hover 动效。
  */
-export function useHoverPlate(): HoverPlateHandle {
+export function useHoverPlate({ coalesce = false }: { coalesce?: boolean } = {}): HoverPlateHandle {
   const containerRef = React.useRef<HTMLDivElement | null>(null);
   const plateRef = React.useRef<HTMLDivElement | null>(null);
   const visibleRef = React.useRef(false);
+  const pending = React.useRef<HTMLElement | null>(null);
+  const frame = React.useRef<number | null>(null);
+  const cancelPending = React.useCallback(() => {
+    if (frame.current !== null) cancelAnimationFrame(frame.current);
+    frame.current = null;
+    pending.current = null;
+  }, []);
+  React.useEffect(() => cancelPending, [cancelPending]);
 
   const hide = React.useCallback(() => {
+    cancelPending();
     const plate = plateRef.current;
     visibleRef.current = false;
     if (!plate) return;
     plate.style.opacity = '0';
-  }, []);
+  }, [cancelPending]);
 
-  const moveTo = React.useCallback((target: HTMLElement | null) => {
+  const position = React.useCallback((target: HTMLElement | null) => {
     const container = containerRef.current;
     const plate = plateRef.current;
     if (!container || !plate || !target) {
@@ -79,6 +88,19 @@ export function useHoverPlate(): HoverPlateHandle {
     visibleRef.current = true;
     plate.style.opacity = '1';
   }, [hide]);
+
+  // 同一帧快速跨过多行时只测量最后一行，不让前一行的样式写入触发下一行的同步布局。
+  const moveTo = React.useCallback((target: HTMLElement | null) => {
+    if (!coalesce || !target) return position(target);
+    pending.current = target;
+    if (frame.current !== null) return;
+    frame.current = requestAnimationFrame(() => {
+      const row = pending.current;
+      frame.current = null;
+      pending.current = null;
+      position(row && containerRef.current?.contains(row) ? row : null);
+    });
+  }, [coalesce, position]);
 
   return { containerRef, plateRef, moveTo, hide };
 }

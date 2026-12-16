@@ -55,7 +55,8 @@ import {
   SessionContextMenu,
   type SessionContextMenuAnchor,
 } from './SessionContextMenu';
-import { SessionDetailHoverCard } from './SessionDetailHoverCard';
+import { SessionHoverLayer } from './SessionDetailHoverCard';
+import { CustomHoverSurfaceProvider } from '@/components/ui/custom-hover-context';
 import { useHoverPlate } from '@/components/ui/useHoverPlate';
 import { StatusColorLegendHoverCard } from './StatusColorLegendHoverCard';
 import { resolveTagColorOption, resolveTagIcon } from './tagRegistry';
@@ -389,7 +390,8 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
   );
 
   const hoverCardDisabled = Boolean(contextMenuAnchor) || Boolean(editSessionModalId);
-  const hoverPlate = useHoverPlate();
+  const hoverPlate = useHoverPlate({ coalesce: true });
+  const listRef = React.useRef<HTMLDivElement>(null);
 
   React.useEffect(() => {
     hoverPlate.hide();
@@ -397,6 +399,7 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
 
   return (
     <div
+      ref={listRef}
       data-slot="project-tree"
       data-view-mode="status-three-tier-v2"
       className={cn(
@@ -641,15 +644,10 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
                         indicator === 'unread';
 
                       return (
-                        <SessionDetailHoverCard
-                          key={session.sessionId}
-                          session={session}
-                          displayTitle={displayTitle}
-                          indicator={indicator}
-                          disabled={hoverCardDisabled}
-                        >
+                        <CustomHoverSurfaceProvider key={session.sessionId} active={!hoverCardDisabled}>
                           <div
                             data-slot="sidebar-session-row"
+                            data-hover-session-id={isArchiving ? undefined : session.sessionId}
                             className="session-row group/s relative z-[1]"
                             onMouseEnter={(event) => {
                               if (!isArchiving) {
@@ -928,7 +926,7 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
                             </div>
                             ) : null}
                           </div>
-                        </SessionDetailHoverCard>
+                        </CustomHoverSurfaceProvider>
                       );
                     })}
                   </div>
@@ -939,6 +937,13 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
         </div>
       )}
 
+      {!hoverCardDisabled && sections.length > 0 ? (
+        <SessionHoverLayer
+          key={JSON.stringify([activeNodeId, selectedFilterRepoId, sidebarKindFilter, sidebarQuery, collapsedGroups])}
+          listRef={listRef}
+          sections={sections}
+        />
+      ) : null}
       <SessionContextMenu
         anchor={contextMenuAnchor}
         onClose={() => setContextMenuAnchor(null)}

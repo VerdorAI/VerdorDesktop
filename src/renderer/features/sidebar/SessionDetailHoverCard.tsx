@@ -25,7 +25,13 @@ import { resolveSessionMounts, useProjectStore } from '@/stores/project.store';
 import { useSessionStore } from '@/stores/session.store';
 import { type SidebarSessionIndicator, useUiStore } from '@/stores/ui.store';
 import { SessionRecapCard } from './SessionRecapCard';
-import { parseSessionTimestamp } from './projectTreeHelpers';
+import { parseSessionTimestamp, type SidebarStatusSection } from './projectTreeHelpers';
+import {
+  bindSessionHoverIntent,
+  DETAIL_CLOSE_DELAY_MS,
+  DETAIL_OPEN_DELAY_MS,
+  type SessionHoverTarget,
+} from './sessionHoverIntent';
 import { resolveTagColorOption, resolveTagIcon } from './tagRegistry';
 
 // ==============================
@@ -44,16 +50,19 @@ export interface SessionDetailHoverCardProps {
   indicator: SidebarSessionIndicator;
   /** 外部禁用开关（如右键菜单打开时传入 `true` 立即收起并阻止弹出）。 */
   disabled?: boolean;
-  /** 触发悬浮详情的会话行元素。 */
-  children: React.ReactNode;
+  /** 独立使用时的触发元素；会话列表传入已停稳的锚点，不为每一行挂载 Trigger。 */
+  children?: React.ReactNode;
+  hover?: {
+    anchor: HTMLElement;
+    hold: () => void;
+    leave: () => void;
+    reset: () => void;
+  };
 }
 
 // ==============================
 // 私有常量与状态视觉映射
 // ==============================
-
-const DETAIL_OPEN_DELAY_MS = 320;
-const DETAIL_CLOSE_DELAY_MS = 160;
 
 interface IndicatorDetailMeta {
   readonly label: string;
@@ -120,8 +129,9 @@ export const SessionDetailHoverCard: React.FC<SessionDetailHoverCardProps> = ({
   indicator,
   disabled = false,
   children,
+  hover,
 }) => {
-  const [open, setOpen] = React.useState(false);
+  const [open, setOpen] = React.useState(Boolean(hover));
   const wasOpenRef = React.useRef(false);
   const insideModal = useIsInsideModal();
 
@@ -163,8 +173,18 @@ export const SessionDetailHoverCard: React.FC<SessionDetailHoverCardProps> = ({
     };
   }, []);
 
+  const anchor = hover?.anchor;
+  const { suppressTarget } = nativeTitleGuard;
+  React.useEffect(() => {
+    if (anchor && !isBlocked) {
+      suppressTarget(anchor);
+      syncHoverOcclusion(true);
+    }
+  }, [anchor, isBlocked, suppressTarget, syncHoverOcclusion]);
+
   const handleOpenChange = React.useCallback(
     (nextOpen: boolean) => {
+      if (hover && !nextOpen) hover.reset();
       if (isBlocked && nextOpen) {
         setOpen(false);
         syncHoverOcclusion(false);
@@ -173,7 +193,7 @@ export const SessionDetailHoverCard: React.FC<SessionDetailHoverCardProps> = ({
       setOpen(nextOpen);
       syncHoverOcclusion(nextOpen);
     },
-    [isBlocked, syncHoverOcclusion],
+    [hover, isBlocked, syncHoverOcclusion],
   );
 
   const handleTriggerContextMenu = React.useCallback(() => {
@@ -211,19 +231,26 @@ export const SessionDetailHoverCard: React.FC<SessionDetailHoverCardProps> = ({
 
   return (
     <PreviewCard.Root open={isBlocked ? false : open} onOpenChange={handleOpenChange}>
-      <PreviewCard.Trigger
-        delay={DETAIL_OPEN_DELAY_MS}
-        closeDelay={DETAIL_CLOSE_DELAY_MS}
-        onMouseEnter={nativeTitleGuard.handleMouseEnter}
-        onMouseLeave={nativeTitleGuard.handleMouseLeave}
-        onContextMenu={handleTriggerContextMenu}
-        render={<div className="w-full" />}
-      >
-        <CustomHoverSurfaceProvider active={!isBlocked}>{children}</CustomHoverSurfaceProvider>
-      </PreviewCard.Trigger>
+      {!anchor ? (
+        <PreviewCard.Trigger
+          delay={DETAIL_OPEN_DELAY_MS}
+          closeDelay={DETAIL_CLOSE_DELAY_MS}
+          onMouseEnter={nativeTitleGuard.handleMouseEnter}
+          onMouseLeave={nativeTitleGuard.handleMouseLeave}
+          onContextMenu={handleTriggerContextMenu}
+          render={<div className="w-full" />}
+        >
+          <CustomHoverSurfaceProvider active={!isBlocked}>{children}</CustomHoverSurfaceProvider>
+        </PreviewCard.Trigger>
+      ) : null}
 
       <PreviewCard.Portal>
         <PreviewCard.Positioner
+          anchor={anchor}
+          onPointerEnter={hover?.hold}
+          onPointerLeave={hover?.leave}
+          onFocus={hover?.hold}
+          onBlur={hover?.leave}
           positionMethod="fixed"
           side="right"
           align="start"
@@ -403,3 +430,46 @@ export const SessionDetailHoverCard: React.FC<SessionDetailHoverCardProps> = ({
   );
 };
 SessionDetailHoverCard.displayName = 'SessionDetailHoverCard';
+
+/** 在独立子树中只挂载已停稳的会话卡，开合不让整个 ProjectTree 重渲染。 */
+export function SessionHoverLayer({ listRef, sections }: {
+  listRef: React.RefObject<HTMLDivElement | null>;
+  sections: readonly SidebarStatusSection[];
+}) {
+  const [target, setTarget] = React.useState<SessionHoverTarget | null>(null);
+  const intent = React.useRef<ReturnType<typeof bindSessionHoverIntent> | null>(null);
+  React.useEffect(() => {
+    const list = listRef.current;
+    if (!list) return;
+    const controller = bindSessionHoverIntent(list, setTarget);
+    intent.current = controller;
+    return () => {
+      controller.dispose();
+      intent.current = null;
+    };
+  }, [listRef]);
+
+  React.useLayoutEffect(() => {
+    if (target && (!listRef.current?.contains(target.row) || target.row.dataset.hoverSessionId !== target.sessionId)) {
+      intent.current?.reset();
+    }
+  });
+
+  if (!target || !intent.current) return null;
+  for (const section of sections) {
+    const item = section.items.find(({ session }) => session.sessionId === target.sessionId);
+    if (item) {
+      const { hold, leave, reset } = intent.current;
+      return (
+        <SessionDetailHoverCard
+          key={target.sessionId}
+          session={item.session}
+          displayTitle={item.displayTitle}
+          indicator={item.indicator}
+          hover={{ anchor: target.row, hold, leave, reset }}
+        />
+      );
+    }
+  }
+  return null;
+}
