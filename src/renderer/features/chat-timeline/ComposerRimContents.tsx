@@ -8,8 +8,12 @@
  */
 
 import * as React from 'react';
-import { ChevronUp, MessageCircleQuestion, Pencil, SendHorizontal, ShieldAlert, Trash2 } from 'lucide-react';
-import { DockedRimRow } from '@/components/ui/docked-rim';
+import {
+  ArrowUpToLine, ChevronDown, ChevronUp, Loader2, MessageCircleQuestion, Pause, Pencil, Play,
+  SendHorizontal, ShieldAlert, Trash2, Undo2,
+} from 'lucide-react';
+import { DockedRimRow, QueueStackLayers } from '@/components/ui/docked-rim';
+import { VelvetCollapse } from '@/components/ui/velvet-collapse';
 
 // ==============================
 // 导出纯业务内容子组件
@@ -134,7 +138,7 @@ export interface RemoteQueueItemActionsProps {
   /** 是否存在待用户回答的非阻塞问答决策（与普通工具审批分离，BUG 0147）。 */
   readonly hasPendingAskQuestion: boolean;
   /** 触发单条远端队列动作的回调（发送 / 编辑 / 删除）。 */
-  readonly onAction: (action: 'insert_now' | 'dispatch_now' | 'withdraw' | 'delete', id: string) => void;
+  readonly onAction: (action: 'insert_now' | 'promote' | 'dispatch_now' | 'withdraw' | 'delete', id: string) => void;
 }
 
 /**
@@ -154,19 +158,18 @@ export const RemoteQueueItemActions: React.FC<RemoteQueueItemActionsProps> = Rea
     onAction,
   }) {
     if (!issuesComplete) return null;
-    const useInsertInTurn = isTurnRunning && canInsertInTurn && supportsInTurnSteer && !paused;
-    const sendSlot = useInsertInTurn ? 'insert-now-delivery' : 'dispatch-now-delivery';
-    const sendLabel = useInsertInTurn
-      ? '插入当前轮'
-      : isTurnRunning
-        ? '停止当前任务并发送'
-        : '立即发送';
-    const sendTitle = useInsertInTurn
-      ? '不中断当前任务，在当前步骤完成后插入'
-      : isTurnRunning
-        ? '停止当前任务并发送'
-        : '立即发送';
-    const sendDisabled = busy || (useInsertInTurn ? hasPendingAskQuestion : hasBlockingGate);
+    // dispatch_now 会强制中断活跃轮。没有原生插入能力时只能调整排队顺序，不能借用立即发送。
+    const send = !isTurnRunning
+      ? { action: 'dispatch_now', slot: 'dispatch-now-delivery', label: '立即发送', title: '立即发送' } as const
+      : supportsInTurnSteer
+        ? { action: 'insert_now', slot: 'insert-now-delivery', label: '插入当前轮', title: '不中断当前任务，在当前步骤完成后插入' } as const
+        : { action: 'promote', slot: 'promote-delivery', label: '本轮结束后优先发送', title: '当前引擎不支持同轮插入，本轮正常结束后优先发送' } as const;
+    const sendDisabled = busy || (isTurnRunning && (!canInsertInTurn || paused)) ||
+      (send.action === 'insert_now' ? hasPendingAskQuestion : hasBlockingGate);
+    const sendTitle = isTurnRunning && !canInsertInTurn
+      ? '已在等待插入'
+      : isTurnRunning && paused ? '请先恢复发送' : send.title;
+    const SendIcon = send.action === 'promote' ? ArrowUpToLine : SendHorizontal;
 
     return (
       <div
@@ -175,14 +178,14 @@ export const RemoteQueueItemActions: React.FC<RemoteQueueItemActionsProps> = Rea
       >
         <button
           type="button"
-          data-slot={sendSlot}
-          aria-label={sendLabel}
+          data-slot={send.slot}
+          aria-label={send.label}
           title={sendTitle}
           disabled={sendDisabled}
-          onClick={() => onAction(useInsertInTurn ? 'insert_now' : 'dispatch_now', deliveryId)}
+          onClick={() => onAction(send.action, deliveryId)}
           className="flex size-6 items-center justify-center rounded-md tx-fast cursor-pointer hover:bg-primary/14 hover:text-primary disabled:pointer-events-none disabled:opacity-40"
         >
-          <SendHorizontal className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+          <SendIcon className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
         </button>
         <button
           type="button"

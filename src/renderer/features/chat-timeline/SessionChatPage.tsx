@@ -18,6 +18,7 @@ import {
   resolveEffectiveSessionControlMode,
   type PendingApproval__Output,
 } from '@shared/types/index';
+import { resolveAcpRunningMode } from '@/entities/harness/capabilities';
 import type { TimelineTurnStatus } from '@/entities/timeline/index';
 import {
   ApprovalDock,
@@ -380,9 +381,9 @@ export function SessionChatPage({
     (s.view.capabilities ?? s.view.session?.harnessCapabilities)?.daemonFollowUp === true,
   );
   const pendingInitialRevealSessionId = useSessionStore((s) => s.pendingInitialRevealSessionId);
-  const supportsInTurnSteer = useSessionStore((s) =>
-    (s.view.capabilities ?? s.view.session?.harnessCapabilities)?.supportsSteer === true,
-  );
+  const effectiveSessionCaps = viewCapabilities ?? sessionSummary?.harnessCapabilities ?? null;
+  const acpRunningMode = resolveAcpRunningMode(sessionSummary?.harnessKind, effectiveSessionCaps);
+  const supportsInTurnSteer = effectiveSessionCaps?.supportsSteer === true && acpRunningMode !== 'follow_up';
   // BUG 0138: 服务端权威投递默认常开，不再受实验开关门控。
   const daemonFollowUp = supportsDaemonFollowUp;
   const resolveDelivery = useSessionStore((s) => s.resolveDelivery);
@@ -759,7 +760,8 @@ export function SessionChatPage({
     daemonFollowUp,
     viewReady: isSessionViewReady,
     onDispatchItem: handleDispatchQueuedItem,
-    onInterruptTurn: handleInterruptForQueueSendNow,
+    // 旧节点的本机队列没有原生插入路径，ACP 只等本轮自然结束。
+    onInterruptTurn: acpRunningMode === null ? handleInterruptForQueueSendNow : undefined,
   });
 
   const stashedDraftBeforeEditRef = React.useRef<{
@@ -919,7 +921,7 @@ export function SessionChatPage({
         await promoteRemoteDelivery(targetSessionId, id);
         if (!mountedRef.current || activeSessionIdRef.current !== targetSessionId ||
             remoteQueueClearGenRef.current !== myGen) return;
-        pushToast('已置顶至队首');
+        pushToast('已置顶，本轮正常结束后优先发送');
         return;
       }
       if (action === 'insert_now') {
@@ -930,10 +932,16 @@ export function SessionChatPage({
         return;
       }
       if (action === 'dispatch_now') {
+        // 列表渲染和点击之间可能已开始新一轮，不能拿旧的空闲快照请求强制发送。
+        const live = useSessionStore.getState();
+        if (isTurnRunning || live.activeTurn?.status === 'running' || live.view.turnStatus === 'TURN_STATUS_RUNNING' || live.view.activeTurnId) {
+          pushToast('当前任务已开始，消息仍在排队');
+          return;
+        }
         await dispatchRemoteDeliveryNow(targetSessionId, id);
         if (!mountedRef.current || activeSessionIdRef.current !== targetSessionId ||
             remoteQueueClearGenRef.current !== myGen) return;
-        pushToast(isTurnRunning ? '已请求停止当前任务并发送' : '已请求立即发送');
+        pushToast('已请求立即发送');
         return;
       }
       if (action === 'delete') {
@@ -1370,7 +1378,6 @@ export function SessionChatPage({
     return 0;
   }, [hasRimAskApproval, hasTurnAskQuestion, pendingTurnQuestion, rimPendingApprovals]);
 
-  const effectiveSessionCaps = viewCapabilities ?? sessionSummary?.harnessCapabilities ?? null;
   const questionReplyCmdIdRef = React.useRef<{ key: string; clientCmdId: string } | null>(null);
   const handleSubmitPendingTurnQuestion = React.useCallback(
     async (submission: AskUserQuestionSubmission) => {
@@ -1660,7 +1667,7 @@ export function SessionChatPage({
                 items={localQueue.items}
                 isTurnRunning={isTurnRunning}
                 onResume={localQueue.resume}
-                onSendNowItem={(id) => void localQueue.sendNow(id)}
+                onSendNowItem={isTurnRunning && acpRunningMode !== null ? undefined : (id) => void localQueue.sendNow(id)}
                 sendNowDisabled={hasBlockingGate}
                 onEditItem={handleEditLocalQueueItem}
                 onCancelEditItem={handleCancelEditLocalQueueItem}

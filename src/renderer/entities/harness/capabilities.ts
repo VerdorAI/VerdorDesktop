@@ -129,6 +129,17 @@ function resolveDisplayName(harness?: HarnessInfo__Output | null): string {
   }
 }
 
+/** ACP 系会话只采信当前连接已核验的原生插入能力；未适配代理、旧快照和停段续跑均按整轮后排队。 */
+export function resolveAcpRunningMode(
+  kind: HarnessKind | undefined,
+  caps: HarnessCapabilities__Output | null | undefined,
+): 'steer' | 'follow_up' | null {
+  if (kind !== 'HARNESS_KIND_ACP' && kind !== 'HARNESS_KIND_ANTIGRAVITY') return null;
+  return caps?.supportsSteer && caps.steerCapability === 'STEER_CAPABILITY_NATIVE_STEER'
+    ? 'steer'
+    : 'follow_up';
+}
+
 function defaultCapabilitiesForKind(kind?: HarnessKind | string): HarnessCapabilities__Output {
   if (kind === 'HARNESS_KIND_BAMBOO') {
     return {

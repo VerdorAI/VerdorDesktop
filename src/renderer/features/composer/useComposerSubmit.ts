@@ -6,7 +6,7 @@ import type {
   SendSessionCommandResponse__Output,
   TurnAttachmentInput,
 } from '@shared/types/index';
-import type { HarnessCapabilitySummary } from '@/entities/harness/capabilities';
+import { resolveAcpRunningMode, type HarnessCapabilitySummary } from '@/entities/harness/capabilities';
 import {
   consumePendingGenieMessage,
   markPendingGenieMessage,
@@ -325,7 +325,8 @@ export function useComposerSubmit({
 
   // BUG 0138: 服务端权威投递默认常开，不再受实验开关门控；仅旧版无 daemonFollowUp 的节点保留本机待发兜底。
   const daemonFollowUp = sessionCaps?.daemonFollowUp === true;
-  const steerSupported = daemonFollowUp ? sessionCaps.supportsSteer : capabilitySummary.features.steer.supported;
+  const acpQueueOnly = daemonFollowUp && resolveAcpRunningMode(effectiveHarnessKind, sessionCaps) === 'follow_up';
+  const steerSupported = daemonFollowUp ? !acpQueueOnly && sessionCaps.supportsSteer : capabilitySummary.features.steer.supported;
   const followUpSupported = daemonFollowUp || capabilitySummary.features.followUp.supported;
   // 新端由服务端持有队列；旧端才由本机队列实现下一轮优先。
   const latestDraft = React.useRef({ draftMarkup, externalFiles });
@@ -335,7 +336,9 @@ export function useComposerSubmit({
   const isAnsweringIdleQuestion = !isTurnRunning && hasPendingAskQuestion;
   const isLocalQueueMode =
     !daemonFollowUp && Boolean(onLocalQueueEnqueue) && !isAnsweringIdleQuestion && (isTurnRunning || hasLocalQueue);
-  const runningMode: RunningSubmitMode = daemonFollowUp || isLocalQueueMode ? preferredRunningMode : 'follow_up';
+  const runningMode: RunningSubmitMode = !acpQueueOnly && (daemonFollowUp || isLocalQueueMode)
+    ? preferredRunningMode
+    : 'follow_up';
 
   const setRunningMode = React.useCallback(
     (next: RunningSubmitMode) => {
@@ -367,7 +370,8 @@ export function useComposerSubmit({
   }, [effectiveSessionId, activeTurnId, interrupting, sendCommand, pushToast]);
 
   const handleSubmit = React.useCallback(async (intent?: 'alternate'): Promise<ComposerSubmitOutcome> => {
-    const priority = intent === 'alternate' ? runningMode === 'follow_up' : runningMode === 'steer';
+    // 未适配的 ACP 两种快捷键均走权威队列，既不改全局偏好，也不先尝试发送一次 Prompt。
+    const priority = !acpQueueOnly && (intent === 'alternate' ? runningMode === 'follow_up' : runningMode === 'steer');
     const insertNext = isLocalQueueMode && priority;
     const rawMarkup = draftMarkup.trim();
     const plainText = markupToPlainPrompt(rawMarkup).trim();
@@ -1097,6 +1101,7 @@ export function useComposerSubmit({
     onAuthRequired,
     capabilitySummary.features.checkpointUndo,
     runningMode,
+    acpQueueOnly,
     steerSupported,
     activeTurnId,
     daemonFollowUp,

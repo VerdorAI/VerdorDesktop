@@ -40,6 +40,8 @@ afterEach(() => {
 function mountComposer(options: {
   runningSendMode: 'steer' | 'follow_up';
   supportsSteer: boolean;
+  kind?: 'HARNESS_KIND_ACP' | 'HARNESS_KIND_ANTIGRAVITY';
+  tier?: 'STEER_CAPABILITY_NATIVE_STEER' | 'STEER_CAPABILITY_SEGMENT_RESUME';
   draftMarkup?: string;
   includeModelOverrideInTurn?: boolean;
   selectedModelProvider?: string;
@@ -56,6 +58,7 @@ function mountComposer(options: {
   const capabilities = normalizeHarnessCapabilities({
     daemonFollowUp: true,
     supportsSteer: options.supportsSteer,
+    steerCapability: options.tier,
     supportsFollowUp: true,
   });
   const send = vi.fn().mockResolvedValue({ status: 'COMMAND_ACK_STATUS_ACCEPTED' });
@@ -75,7 +78,7 @@ function mountComposer(options: {
       setDraftWithSync: setDraft,
       effectiveSessionId: 'sess-0138',
       effectiveWorkspaceRoot: '/workspace',
-      effectiveHarnessKind: 'HARNESS_KIND_CODEX',
+      effectiveHarnessKind: options.kind ?? 'HARNESS_KIND_CODEX',
       isTurnRunning: options.isTurnRunning ?? true,
       closePopovers: vi.fn(),
       capabilitySummary: evaluateHarnessCapabilities(null, capabilities),
@@ -140,6 +143,35 @@ describe('BUG 0138 · 运行中同轮插入、反转快捷键与设置精简', (
       expect(useUiStore.getState().runningSendMode).toBe(defaultMode);
     },
   );
+
+  it.each(['HARNESS_KIND_ACP', 'HARNESS_KIND_ANTIGRAVITY'] as const)(
+    '%s 未适配时 Enter 和组合键均只排队，不改全局偏好或先试发插入', async (kind) => {
+      for (const intent of [undefined, 'alternate'] as const) {
+        const { hook, send } = mountComposer({
+          kind, runningSendMode: 'steer', supportsSteer: true, tier: 'STEER_CAPABILITY_SEGMENT_RESUME',
+        });
+        expect(hook.runningMode).toBe('follow_up');
+        expect(hook.steerSupported).toBe(false);
+        expect(await hook.handleSubmit(intent)).toBe('queued');
+        expect(send).toHaveBeenCalledExactlyOnceWith({
+          clientCmdId: expect.any(String), sessionId: 'sess-0138',
+          deliverTurn: { content: { prompt: '补充要求 B', mentions: [] }, intent: 'DELIVERY_INTENT_ENQUEUE' },
+        });
+        expect(useUiStore.getState().runningSendMode).toBe('steer');
+      }
+    },
+  );
+
+  it('Antigravity 经原生能力确认后才可向活跃轮插入', async () => {
+    const { hook, send } = mountComposer({
+      kind: 'HARNESS_KIND_ANTIGRAVITY', runningSendMode: 'steer', supportsSteer: true,
+      tier: 'STEER_CAPABILITY_NATIVE_STEER',
+    });
+    expect(await hook.handleSubmit()).toBe('queued');
+    expect(send).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      deliverTurn: expect.objectContaining({ intent: 'DELIVERY_INTENT_INSERT', expectedTurnId: 'turn-A' }),
+    }));
+  });
 
   it('空闲时正常直发，不走队列', async () => {
     const { hook, send } = mountComposer({
@@ -289,8 +321,8 @@ describe('BUG 0138 · 运行中同轮插入、反转快捷键与设置精简', (
     expect(buttons[1]).toContain('aria-label="编辑此消息"');
     expect(buttons[2]).toContain('aria-label="删除此消息"');
 
-    // 不支持同轮插入时发送图标切换为 dispatch-now-delivery
-    const fallbackHtml = renderToStaticMarkup(
+    // 未验证原生同轮插入的 ACP 只能置顶等自然结束，不能触发 user_send_now。
+    const renderQueueAction = (overrides: Partial<React.ComponentProps<typeof RemoteQueueItemActions>> = {}) =>
       React.createElement(RemoteQueueItemActions, {
         deliveryId: 'f2',
         issuesComplete: true,
@@ -302,10 +334,26 @@ describe('BUG 0138 · 运行中同轮插入、反转快捷键与设置精简', (
         hasBlockingGate: false,
         hasPendingAskQuestion: false,
         onAction,
-      }),
-    );
-    expect(fallbackHtml).toContain('data-slot="dispatch-now-delivery"');
-    expect(fallbackHtml).toContain('aria-label="停止当前任务并发送"');
+        ...overrides,
+      });
+    const fallbackHtml = renderToStaticMarkup(renderQueueAction());
+    expect(fallbackHtml).toContain('data-slot="promote-delivery"');
+    expect(fallbackHtml).toContain('aria-label="本轮结束后优先发送"');
+    expect(fallbackHtml).not.toContain('dispatch-now-delivery');
+    expect(fallbackHtml).not.toContain('停止当前任务');
+    for (const props of [
+      { paused: true },
+      { supportsInTurnSteer: true, paused: true },
+      { supportsInTurnSteer: true, canInsertInTurn: false },
+      { supportsInTurnSteer: true, hasPendingAskQuestion: true },
+    ]) {
+      const blocked = renderToStaticMarkup(renderQueueAction(props));
+      expect(blocked).not.toContain('dispatch-now-delivery');
+      expect(blocked).toMatch(/<button[^>]*disabled=""/);
+    }
+    const idle = renderToStaticMarkup(renderQueueAction({ isTurnRunning: false }));
+    expect(idle).toContain('data-slot="dispatch-now-delivery"');
+    expect(idle).toContain('aria-label="立即发送"');
   });
 
   it('设置搜索索引已移除旧消息队列合并项，仅保留运行中发送方式入口', () => {
