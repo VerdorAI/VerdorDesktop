@@ -3,6 +3,7 @@ import { AlertTriangle, Sparkles, Terminal } from 'lucide-react';
 import type {
   HarnessCapabilities__Output,
   HarnessInfo__Output,
+  PluginSlashCommandDescriptorDto,
   SkillInfo__Output,
   SlashCommandInfo__Output,
 } from '@shared/types/index';
@@ -36,6 +37,8 @@ export interface SlashCommandEntry {
   readonly sourceGroup?: 'builtin' | 'verdor' | 'remote' | 'skill' | 'prompt' | 'extension';
   /** 面向 UI 展示的来源微标文本。 */
   readonly sourceLabel?: string;
+  /** 可选：来自 `command.slash@v1` 协议级扩展的所属扩展 ID。 */
+  readonly pluginId?: string;
 }
 
 /**
@@ -61,6 +64,8 @@ export interface SlashCommandPopoverProps {
   commands: readonly SlashCommandInfo__Output[];
   /** 可选动态 Skill 清单，合入 `/` Skill 兼容层（如 `/ui-ux-pro-max`）。 */
   skills?: readonly SkillInfo__Output[];
+  /** 可选：由已启用 `command.slash@v1` 扩展注册的协议级斜杠命令。 */
+  pluginCommands?: readonly PluginSlashCommandDescriptorDto[];
   /** 当前活跃 Harness 描述信息，用于综合判断命令可用性。 */
   harness?: HarnessInfo__Output | null;
   /** 会话级能力位图（若存在则覆盖或补充 `harness` 默认能力）。 */
@@ -82,6 +87,7 @@ export function buildMergedSlashCommands(
   harness?: HarnessInfo__Output | null,
   capabilities?: HarnessCapabilities__Output | null,
   skills?: readonly SkillInfo__Output[],
+  pluginCommands?: readonly PluginSlashCommandDescriptorDto[],
 ): SlashCommandEntry[] {
   const effectiveHarnessOrCaps =
     harness && capabilities
@@ -172,6 +178,23 @@ export function buildMergedSlashCommands(
       unavailableReason: null,
       sourceGroup: 'skill',
       sourceLabel: '技能',
+    });
+  }
+
+  // 合入已启用扩展注册的协议级斜杠命令（`command.slash@v1`），严禁覆盖宿主保留命令。
+  for (const pcmd of pluginCommands ?? []) {
+    const cleanName = normalizeCommandName(pcmd.qualifiedCommand || pcmd.name);
+    if (!cleanName || map.has(cleanName)) continue;
+    const hint = (pcmd.argumentHint || '').trim();
+    map.set(cleanName, {
+      name: cleanName,
+      description: pcmd.description || `执行扩展「${pcmd.pluginDisplayName || pcmd.pluginId}」指令`,
+      usage: hint ? `/${cleanName} ${hint}` : `/${cleanName}`,
+      available: true,
+      unavailableReason: null,
+      sourceGroup: 'extension',
+      sourceLabel: pcmd.pluginDisplayName || '扩展',
+      pluginId: pcmd.pluginId,
     });
   }
 
@@ -393,7 +416,18 @@ export const SlashCommandPopover = React.forwardRef<
   SlashCommandPopoverHandle,
   SlashCommandPopoverProps
 >(function SlashCommandPopover(
-  { open, query, commands, skills, harness, capabilities, onSelect, onClose, className },
+  {
+    open,
+    query,
+    commands,
+    skills,
+    pluginCommands,
+    harness,
+    capabilities,
+    onSelect,
+    onClose,
+    className,
+  },
   ref,
 ) {
   const [activeIndex, setActiveIndex] = React.useState(0);
@@ -409,8 +443,8 @@ export const SlashCommandPopover = React.forwardRef<
   });
 
   const merged = React.useMemo(
-    () => buildMergedSlashCommands(commands, harness, capabilities, skills),
-    [commands, harness, capabilities, skills],
+    () => buildMergedSlashCommands(commands, harness, capabilities, skills, pluginCommands),
+    [commands, harness, capabilities, skills, pluginCommands],
   );
 
   const filtered = React.useMemo(() => {

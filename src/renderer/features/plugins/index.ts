@@ -40,6 +40,7 @@
  */
 
 export * from './ExternalPluginImportDialog';
+export * from './PluginActionApprovalBanner';
 export * from './PluginIframeHost';
 export * from './PluginPaneContent';
 export * from './PluginTrustCard';

@@ -90,6 +90,12 @@ function makePlugin(overrides: Partial<PluginInfoDto> & { pluginId: string }): P
     abilitiesUses: [],
     permissions: overrides.permissions ?? ['workspace:read'],
     grantedPermissions: overrides.grantedPermissions ?? [],
+    grantRevision: overrides.grantRevision ?? 1,
+    pendingSensitivePermissions: overrides.pendingSensitivePermissions ?? [],
+    requiresPermissionReview: overrides.requiresPermissionReview ?? false,
+    slashCommands: overrides.slashCommands ?? [],
+    supportsMention: overrides.supportsMention ?? false,
+    supportsCommitMessage: overrides.supportsCommitMessage ?? false,
     tools: [],
     links: [],
   };
@@ -286,7 +292,8 @@ describe('Settings 入口收口与各设置域面板行为', () => {
       manifestHash: 'abc123def456',
       trusted: true,
       enabled: true,
-      grantedPermissions: ['workspace:read', 'shell:exec'],
+      // spec/0005 §4.2 默认拒绝基线：未显式勾选的敏感/高风险权限不随初次信任自动授予。
+      grantedPermissions: [],
     });
 
     expect(renderToStaticMarkup(React.createElement(SettingsNav, navProps))).not.toContain(

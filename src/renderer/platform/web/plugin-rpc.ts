@@ -16,13 +16,18 @@ import {
   normalizeMarketListingSummary,
   normalizeMarketSourceInfo,
   normalizeMarketUpdateEntry,
+  normalizePluginActionApproval,
   normalizePluginInfo,
+  normalizePluginMentionCandidate,
+  normalizePluginSlashCommandDescriptor,
   normalizePluginTone,
   normalizePluginViewDocument,
   normalizePluginViewPatch,
   normalizePreviewLinkResponse,
   type CheckMarketUpdatesInput,
   type CheckMarketUpdatesResult,
+  type CompletePluginMentionInput,
+  type CompletePluginMentionResult,
   type DaemonBrowserCookieEntry,
   type DaemonBrowserImportCookiesResult,
   type ExternalPluginInspectionDto,
@@ -37,8 +42,14 @@ import {
   type InstallMarketItemResult,
   type InvokePluginActionInput,
   type InvokePluginActionResult,
+  type InvokePluginSlashCommandInput,
+  type InvokePluginSlashCommandResult,
   type ListMarketSourcesInput,
   type ListMarketSourcesResult,
+  type ListPendingPluginApprovalsInput,
+  type ListPendingPluginApprovalsResult,
+  type ListPluginSlashCommandsInput,
+  type ListPluginSlashCommandsResult,
   type ListPluginsInput,
   type ListPluginsResult,
   type MarketInspectionDto,
@@ -53,11 +64,17 @@ import {
   type ReadPluginAssetResult,
   type RemoveMarketSourceInput,
   type RemoveMarketSourceResult,
+  type ResolvePluginApprovalInput,
+  type ResolvePluginApprovalResult,
+  type ResolvePluginMentionInput,
+  type ResolvePluginMentionResult,
   type ScanLocalExternalPluginsInput,
   type ScanLocalExternalPluginsResult,
   type SearchMarketInput,
   type SearchMarketResult,
   type SetPluginTrustInput,
+  type SuggestPluginCommitMessageInput,
+  type SuggestPluginCommitMessageResult,
   type UninstallPluginInput,
   type UninstallPluginResult,
   type UpdateImportedPluginInput,
@@ -680,4 +697,197 @@ export async function checkMarketUpdatesViaConnect(
     }
     throw err;
   }
+}
+
+/** 列出待审批的插件写操作请求（旧版守护进程返回未实现时优雅降级）。 @internal */
+export async function listPendingPluginApprovalsViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req?: ListPendingPluginApprovalsInput,
+): Promise<ListPendingPluginApprovalsResult> {
+  if (!endpoint.baseUrl) return { approvals: [] };
+  try {
+    const raw = await invokeConnectUnary<
+      { projectId: string; pluginId: string },
+      { approvals?: unknown[] }
+    >(endpoint, 'verdor.core.v1.PluginService', 'ListPendingPluginApprovals', {
+      projectId: req?.projectId?.trim() ?? '',
+      pluginId: req?.pluginId?.trim() ?? '',
+    });
+    return {
+      approvals: Array.isArray(raw.approvals)
+        ? raw.approvals.map(normalizePluginActionApproval)
+        : [],
+    };
+  } catch (err) {
+    if (isUnimplementedConnectError(err)) {
+      return { approvals: [], unimplemented: true };
+    }
+    throw err;
+  }
+}
+
+/** 批准或拒绝宿主托管的插件写操作审批请求。 @internal */
+export async function resolvePluginApprovalViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req: ResolvePluginApprovalInput,
+): Promise<ResolvePluginApprovalResult> {
+  const raw = await invokeConnectUnary<
+    { approvalId: string; approve: boolean; reason: string },
+    { approval?: unknown }
+  >(endpoint, 'verdor.core.v1.PluginService', 'ResolvePluginApproval', {
+    approvalId: req.approvalId.trim(),
+    approve: Boolean(req.approve),
+    reason: req.reason?.trim() ?? '',
+  });
+  return {
+    approval: normalizePluginActionApproval(raw.approval),
+  };
+}
+
+/** 列举已启用插件注册的协议级斜杠命令。 @internal */
+export async function listPluginSlashCommandsViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req?: ListPluginSlashCommandsInput,
+): Promise<ListPluginSlashCommandsResult> {
+  if (!endpoint.baseUrl) return { commands: [] };
+  try {
+    const raw = await invokeConnectUnary<
+      { workspaceRoot: string; projectId: string; sessionId: string },
+      { commands?: unknown[] }
+    >(endpoint, 'verdor.core.v1.PluginService', 'ListPluginSlashCommands', {
+      workspaceRoot: req?.workspaceRoot?.trim() ?? '',
+      projectId: req?.projectId?.trim() ?? '',
+      sessionId: req?.sessionId?.trim() ?? '',
+    });
+    return {
+      commands: Array.isArray(raw.commands)
+        ? raw.commands.map(normalizePluginSlashCommandDescriptor)
+        : [],
+    };
+  } catch (err) {
+    if (isUnimplementedConnectError(err)) {
+      return { commands: [], unimplemented: true };
+    }
+    throw err;
+  }
+}
+
+/** 调用指定插件的协议级斜杠命令。 @internal */
+export async function invokePluginSlashCommandViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req: InvokePluginSlashCommandInput,
+): Promise<InvokePluginSlashCommandResult> {
+  const raw = await invokeConnectUnary<
+    Record<string, unknown>,
+    {
+      ok?: boolean;
+      outputMarkdown?: string;
+      composeQuote?: string;
+      errorMessage?: string;
+    }
+  >(endpoint, 'verdor.core.v1.PluginService', 'InvokePluginSlashCommand', {
+    pluginId: req.pluginId.trim(),
+    workspaceRoot: req.workspaceRoot?.trim() ?? '',
+    projectId: req.projectId?.trim() ?? '',
+    sessionId: req.sessionId?.trim() ?? '',
+    command: req.command.trim(),
+    arguments: req.arguments ?? '',
+  });
+  return {
+    ok: Boolean(raw.ok),
+    outputMarkdown: raw.outputMarkdown ?? '',
+    composeQuote: raw.composeQuote ?? '',
+    errorMessage: raw.errorMessage ?? '',
+  };
+}
+
+/** 补全插件提供的协议级 `@` 上下文候选项。 @internal */
+export async function completePluginMentionViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req: CompletePluginMentionInput,
+): Promise<CompletePluginMentionResult> {
+  if (!endpoint.baseUrl) return { candidates: [] };
+  try {
+    const raw = await invokeConnectUnary<
+      Record<string, unknown>,
+      { candidates?: unknown[] }
+    >(endpoint, 'verdor.core.v1.PluginService', 'CompletePluginMention', {
+      workspaceRoot: req.workspaceRoot?.trim() ?? '',
+      projectId: req.projectId?.trim() ?? '',
+      sessionId: req.sessionId?.trim() ?? '',
+      query: req.query ?? '',
+      limit: req.limit ?? 15,
+    });
+    return {
+      candidates: Array.isArray(raw.candidates)
+        ? raw.candidates.map(normalizePluginMentionCandidate)
+        : [],
+    };
+  } catch (err) {
+    if (isUnimplementedConnectError(err)) {
+      return { candidates: [], unimplemented: true };
+    }
+    throw err;
+  }
+}
+
+/** 解析插件 `@` 候选项以获取可见预览与可注入上下文。 @internal */
+export async function resolvePluginMentionViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req: ResolvePluginMentionInput,
+): Promise<ResolvePluginMentionResult> {
+  const raw = await invokeConnectUnary<
+    Record<string, unknown>,
+    {
+      ok?: boolean;
+      title?: string;
+      previewMarkdown?: string;
+      resolvedContext?: string;
+      errorMessage?: string;
+    }
+  >(endpoint, 'verdor.core.v1.PluginService', 'ResolvePluginMention', {
+    pluginId: req.pluginId.trim(),
+    workspaceRoot: req.workspaceRoot?.trim() ?? '',
+    projectId: req.projectId?.trim() ?? '',
+    sessionId: req.sessionId?.trim() ?? '',
+    mentionId: req.mentionId.trim(),
+    insertToken: req.insertToken ?? '',
+  });
+  return {
+    ok: Boolean(raw.ok),
+    title: raw.title ?? '',
+    previewMarkdown: raw.previewMarkdown ?? '',
+    resolvedContext: raw.resolvedContext ?? '',
+    errorMessage: raw.errorMessage ?? '',
+  };
+}
+
+/** 请求插件基于受限暂存区 Diff 生成提交说明草稿。 @internal */
+export async function suggestPluginCommitMessageViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req: SuggestPluginCommitMessageInput,
+): Promise<SuggestPluginCommitMessageResult> {
+  const raw = await invokeConnectUnary<
+    Record<string, unknown>,
+    {
+      ok?: boolean;
+      pluginId?: string;
+      subject?: string;
+      body?: string;
+      errorMessage?: string;
+    }
+  >(endpoint, 'verdor.core.v1.PluginService', 'SuggestPluginCommitMessage', {
+    pluginId: req.pluginId?.trim() ?? '',
+    workspaceRoot: req.workspaceRoot?.trim() ?? '',
+    projectId: req.projectId?.trim() ?? '',
+    mountId: req.mountId?.trim() ?? '',
+    locale: req.locale?.trim() ?? '',
+  });
+  return {
+    ok: Boolean(raw.ok),
+    pluginId: raw.pluginId ?? '',
+    subject: raw.subject ?? '',
+    body: raw.body ?? '',
+    errorMessage: raw.errorMessage ?? '',
+  };
 }

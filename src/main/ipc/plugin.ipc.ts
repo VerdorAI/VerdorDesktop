@@ -2,6 +2,7 @@ import { ipcMain } from 'electron';
 import { IPC_INVOKE } from '../../shared/contracts/channels';
 import type {
   CheckMarketUpdatesInput,
+  CompletePluginMentionInput,
   DaemonBrowserCookieEntry,
   GetMarketItemInput,
   GetPluginViewInput,
@@ -10,14 +11,20 @@ import type {
   InstallExternalPluginInput,
   InstallMarketItemInput,
   InvokePluginActionInput,
+  InvokePluginSlashCommandInput,
   ListMarketSourcesInput,
+  ListPendingPluginApprovalsInput,
+  ListPluginSlashCommandsInput,
   ListPluginsInput,
   PreviewLinkInput,
   ReadPluginAssetInput,
   RemoveMarketSourceInput,
+  ResolvePluginApprovalInput,
+  ResolvePluginMentionInput,
   ScanLocalExternalPluginsInput,
   SearchMarketInput,
   SetPluginTrustInput,
+  SuggestPluginCommitMessageInput,
   UninstallPluginInput,
   UpdateImportedPluginInput,
   UpsertMarketSourceInput,
@@ -102,6 +109,29 @@ export function registerPluginIpc(manager: ConnectionManager): string[] {
   ipcMain.handle(IPC_INVOKE.pluginCheckMarketUpdates, (_evt, req?: CheckMarketUpdatesInput) =>
     bridge.checkMarketUpdates(req),
   );
+  ipcMain.handle(
+    IPC_INVOKE.pluginListPendingApprovals,
+    (_evt, req?: ListPendingPluginApprovalsInput) => bridge.listPendingPluginApprovals(req),
+  );
+  ipcMain.handle(IPC_INVOKE.pluginResolveApproval, (_evt, req: ResolvePluginApprovalInput) =>
+    bridge.resolvePluginApproval(req),
+  );
+  ipcMain.handle(IPC_INVOKE.pluginListSlashCommands, (_evt, req?: ListPluginSlashCommandsInput) =>
+    bridge.listPluginSlashCommands(req),
+  );
+  ipcMain.handle(IPC_INVOKE.pluginInvokeSlashCommand, (_evt, req: InvokePluginSlashCommandInput) =>
+    bridge.invokePluginSlashCommand(req),
+  );
+  ipcMain.handle(IPC_INVOKE.pluginCompleteMention, (_evt, req: CompletePluginMentionInput) =>
+    bridge.completePluginMention(req),
+  );
+  ipcMain.handle(IPC_INVOKE.pluginResolveMention, (_evt, req: ResolvePluginMentionInput) =>
+    bridge.resolvePluginMention(req),
+  );
+  ipcMain.handle(
+    IPC_INVOKE.pluginSuggestCommitMessage,
+    (_evt, req: SuggestPluginCommitMessageInput) => bridge.suggestPluginCommitMessage(req),
+  );
 
   return [
     IPC_INVOKE.pluginPreviewLink,
@@ -125,5 +155,12 @@ export function registerPluginIpc(manager: ConnectionManager): string[] {
     IPC_INVOKE.pluginInspectMarketItem,
     IPC_INVOKE.pluginInstallMarketItem,
     IPC_INVOKE.pluginCheckMarketUpdates,
+    IPC_INVOKE.pluginListPendingApprovals,
+    IPC_INVOKE.pluginResolveApproval,
+    IPC_INVOKE.pluginListSlashCommands,
+    IPC_INVOKE.pluginInvokeSlashCommand,
+    IPC_INVOKE.pluginCompleteMention,
+    IPC_INVOKE.pluginResolveMention,
+    IPC_INVOKE.pluginSuggestCommitMessage,
   ];
 }

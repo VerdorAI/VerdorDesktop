@@ -11,6 +11,8 @@ import type {
   CheckHarnessCatalogUpdatesResponse__Output,
   CheckMarketUpdatesInput,
   CheckMarketUpdatesResult,
+  CompletePluginMentionInput,
+  CompletePluginMentionResult,
   CommitContinuationInput,
   CommitContinuationResponse__Output,
   ComposerDraftInput,
@@ -79,8 +81,14 @@ import type {
   InstallMarketItemResult,
   InvokePluginActionInput,
   InvokePluginActionResult,
+  InvokePluginSlashCommandInput,
+  InvokePluginSlashCommandResult,
   ListMarketSourcesInput,
   ListMarketSourcesResult,
+  ListPendingPluginApprovalsInput,
+  ListPendingPluginApprovalsResult,
+  ListPluginSlashCommandsInput,
+  ListPluginSlashCommandsResult,
   ListPluginsInput,
   ListPluginsResult,
   ListProjectsInput,
@@ -114,6 +122,12 @@ import type {
   ReadPluginAssetResult,
   ReadSkillContentInput,
   ReadSkillContentResponse__Output,
+  ResolvePluginApprovalInput,
+  ResolvePluginApprovalResult,
+  ResolvePluginMentionInput,
+  ResolvePluginMentionResult,
+  SuggestPluginCommitMessageInput,
+  SuggestPluginCommitMessageResult,
   RedoSessionInput,
   RedoSessionResponse__Output,
   RefreshProviderQuotaInput,
@@ -1324,6 +1338,55 @@ export class VerdorRpcFacade extends EventEmitter {
     nodeId?: string,
   ): Promise<CheckMarketUpdatesResult> {
     return this.pluginService.checkMarketUpdates(req, nodeId);
+  }
+
+  public listPendingPluginApprovals(
+    req?: ListPendingPluginApprovalsInput,
+    nodeId?: string,
+  ): Promise<ListPendingPluginApprovalsResult> {
+    return this.pluginService.listPendingPluginApprovals(req, nodeId);
+  }
+
+  public resolvePluginApproval(
+    req: ResolvePluginApprovalInput,
+    nodeId?: string,
+  ): Promise<ResolvePluginApprovalResult> {
+    return this.pluginService.resolvePluginApproval(req, nodeId);
+  }
+
+  public listPluginSlashCommands(
+    req?: ListPluginSlashCommandsInput,
+    nodeId?: string,
+  ): Promise<ListPluginSlashCommandsResult> {
+    return this.pluginService.listPluginSlashCommands(req, nodeId);
+  }
+
+  public invokePluginSlashCommand(
+    req: InvokePluginSlashCommandInput,
+    nodeId?: string,
+  ): Promise<InvokePluginSlashCommandResult> {
+    return this.pluginService.invokePluginSlashCommand(req, nodeId);
+  }
+
+  public completePluginMention(
+    req: CompletePluginMentionInput,
+    nodeId?: string,
+  ): Promise<CompletePluginMentionResult> {
+    return this.pluginService.completePluginMention(req, nodeId);
+  }
+
+  public resolvePluginMention(
+    req: ResolvePluginMentionInput,
+    nodeId?: string,
+  ): Promise<ResolvePluginMentionResult> {
+    return this.pluginService.resolvePluginMention(req, nodeId);
+  }
+
+  public suggestPluginCommitMessage(
+    req: SuggestPluginCommitMessageInput,
+    nodeId?: string,
+  ): Promise<SuggestPluginCommitMessageResult> {
+    return this.pluginService.suggestPluginCommitMessage(req, nodeId);
   }
 
   /** 向项目库登记本机目录，详见 {@link ProjectRpcService.registerRepo}。 */

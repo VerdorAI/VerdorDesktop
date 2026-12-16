@@ -9,13 +9,18 @@ import {
   normalizeMarketListingSummary,
   normalizeMarketSourceInfo,
   normalizeMarketUpdateEntry,
+  normalizePluginActionApproval,
   normalizePluginInfo,
+  normalizePluginMentionCandidate,
+  normalizePluginSlashCommandDescriptor,
   normalizePluginTone,
   normalizePluginViewDocument,
   normalizePluginViewPatch,
   normalizePreviewLinkResponse,
   type CheckMarketUpdatesInput,
   type CheckMarketUpdatesResult,
+  type CompletePluginMentionInput,
+  type CompletePluginMentionResult,
   type DaemonBrowserCookieEntry,
   type DaemonBrowserImportCookiesResult,
   type ExternalPluginInspectionDto,
@@ -30,8 +35,14 @@ import {
   type InstallMarketItemResult,
   type InvokePluginActionInput,
   type InvokePluginActionResult,
+  type InvokePluginSlashCommandInput,
+  type InvokePluginSlashCommandResult,
   type ListMarketSourcesInput,
   type ListMarketSourcesResult,
+  type ListPendingPluginApprovalsInput,
+  type ListPendingPluginApprovalsResult,
+  type ListPluginSlashCommandsInput,
+  type ListPluginSlashCommandsResult,
   type ListPluginsInput,
   type ListPluginsResult,
   type MarketInspectionDto,
@@ -45,11 +56,17 @@ import {
   type ReadPluginAssetResult,
   type RemoveMarketSourceInput,
   type RemoveMarketSourceResult,
+  type ResolvePluginApprovalInput,
+  type ResolvePluginApprovalResult,
+  type ResolvePluginMentionInput,
+  type ResolvePluginMentionResult,
   type ScanLocalExternalPluginsInput,
   type ScanLocalExternalPluginsResult,
   type SearchMarketInput,
   type SearchMarketResult,
   type SetPluginTrustInput,
+  type SuggestPluginCommitMessageInput,
+  type SuggestPluginCommitMessageResult,
   type UninstallPluginInput,
   type UninstallPluginResult,
   type UpdateImportedPluginInput,
@@ -938,6 +955,248 @@ export class PluginRpcService {
           resolve({
             updates: (res?.updates ?? []).map(normalizeMarketUpdateEntry),
             warnings: (res?.warnings ?? []).filter(Boolean),
+          });
+        },
+      );
+    });
+  }
+
+  public listPendingPluginApprovals(
+    req?: ListPendingPluginApprovalsInput,
+    nodeId?: string,
+  ): Promise<ListPendingPluginApprovalsResult> {
+    const conn = this.pool.get(nodeId);
+    if (!conn) {
+      return Promise.resolve({ approvals: [] });
+    }
+    return new Promise((resolve, reject) => {
+      conn.plugin.listPendingPluginApprovals(
+        {
+          projectId: req?.projectId?.trim() ?? '',
+          pluginId: req?.pluginId?.trim() ?? '',
+        },
+        conn.buildMetadata(),
+        conn.buildCallOptions(PLUGIN_RPC_TIMEOUT_MS),
+        (err, res) => {
+          if (err) {
+            if (err.code === grpc.status.UNIMPLEMENTED) {
+              resolve({ approvals: [], unimplemented: true });
+              return;
+            }
+            reject(formatGrpcError(err));
+            return;
+          }
+          resolve({
+            approvals: (res?.approvals ?? []).map(normalizePluginActionApproval),
+          });
+        },
+      );
+    });
+  }
+
+  public resolvePluginApproval(
+    req: ResolvePluginApprovalInput,
+    nodeId?: string,
+  ): Promise<ResolvePluginApprovalResult> {
+    const conn = this.pool.get(nodeId);
+    if (!conn) {
+      return Promise.reject(new Error('Not connected to VerdorDaemon'));
+    }
+    return new Promise((resolve, reject) => {
+      conn.plugin.resolvePluginApproval(
+        {
+          approvalId: req.approvalId.trim(),
+          approve: Boolean(req.approve),
+          reason: req.reason?.trim() ?? '',
+        },
+        conn.buildMetadata(),
+        conn.buildCallOptions(PLUGIN_RPC_TIMEOUT_MS),
+        (err, res) => {
+          if (err) {
+            reject(formatGrpcError(err));
+            return;
+          }
+          resolve({
+            approval: normalizePluginActionApproval(res?.approval),
+          });
+        },
+      );
+    });
+  }
+
+  public listPluginSlashCommands(
+    req?: ListPluginSlashCommandsInput,
+    nodeId?: string,
+  ): Promise<ListPluginSlashCommandsResult> {
+    const conn = this.pool.get(nodeId);
+    if (!conn) {
+      return Promise.resolve({ commands: [] });
+    }
+    return new Promise((resolve, reject) => {
+      conn.plugin.listPluginSlashCommands(
+        {
+          workspaceRoot: req?.workspaceRoot?.trim() ?? '',
+          projectId: req?.projectId?.trim() ?? '',
+          sessionId: req?.sessionId?.trim() ?? '',
+        },
+        conn.buildMetadata(),
+        conn.buildCallOptions(PREVIEW_LINK_TIMEOUT_MS),
+        (err, res) => {
+          if (err) {
+            if (err.code === grpc.status.UNIMPLEMENTED) {
+              resolve({ commands: [], unimplemented: true });
+              return;
+            }
+            reject(formatGrpcError(err));
+            return;
+          }
+          resolve({
+            commands: (res?.commands ?? []).map(normalizePluginSlashCommandDescriptor),
+          });
+        },
+      );
+    });
+  }
+
+  public invokePluginSlashCommand(
+    req: InvokePluginSlashCommandInput,
+    nodeId?: string,
+  ): Promise<InvokePluginSlashCommandResult> {
+    const conn = this.pool.get(nodeId);
+    if (!conn) {
+      return Promise.reject(new Error('Not connected to VerdorDaemon'));
+    }
+    return new Promise((resolve, reject) => {
+      conn.plugin.invokePluginSlashCommand(
+        {
+          pluginId: req.pluginId.trim(),
+          workspaceRoot: req.workspaceRoot?.trim() ?? '',
+          projectId: req.projectId?.trim() ?? '',
+          sessionId: req.sessionId?.trim() ?? '',
+          command: req.command.trim(),
+          arguments: req.arguments ?? '',
+        },
+        conn.buildMetadata(),
+        conn.buildCallOptions(PLUGIN_RPC_TIMEOUT_MS),
+        (err, res) => {
+          if (err) {
+            reject(formatGrpcError(err));
+            return;
+          }
+          resolve({
+            ok: Boolean(res?.ok),
+            outputMarkdown: res?.outputMarkdown ?? '',
+            composeQuote: res?.composeQuote ?? '',
+            errorMessage: res?.errorMessage ?? '',
+          });
+        },
+      );
+    });
+  }
+
+  public completePluginMention(
+    req: CompletePluginMentionInput,
+    nodeId?: string,
+  ): Promise<CompletePluginMentionResult> {
+    const conn = this.pool.get(nodeId);
+    if (!conn) {
+      return Promise.resolve({ candidates: [] });
+    }
+    return new Promise((resolve, reject) => {
+      conn.plugin.completePluginMention(
+        {
+          workspaceRoot: req.workspaceRoot?.trim() ?? '',
+          projectId: req.projectId?.trim() ?? '',
+          sessionId: req.sessionId?.trim() ?? '',
+          query: req.query ?? '',
+          limit: req.limit ?? 15,
+        },
+        conn.buildMetadata(),
+        conn.buildCallOptions(PREVIEW_LINK_TIMEOUT_MS),
+        (err, res) => {
+          if (err) {
+            if (err.code === grpc.status.UNIMPLEMENTED) {
+              resolve({ candidates: [], unimplemented: true });
+              return;
+            }
+            reject(formatGrpcError(err));
+            return;
+          }
+          resolve({
+            candidates: (res?.candidates ?? []).map(normalizePluginMentionCandidate),
+          });
+        },
+      );
+    });
+  }
+
+  public resolvePluginMention(
+    req: ResolvePluginMentionInput,
+    nodeId?: string,
+  ): Promise<ResolvePluginMentionResult> {
+    const conn = this.pool.get(nodeId);
+    if (!conn) {
+      return Promise.reject(new Error('Not connected to VerdorDaemon'));
+    }
+    return new Promise((resolve, reject) => {
+      conn.plugin.resolvePluginMention(
+        {
+          pluginId: req.pluginId.trim(),
+          workspaceRoot: req.workspaceRoot?.trim() ?? '',
+          projectId: req.projectId?.trim() ?? '',
+          sessionId: req.sessionId?.trim() ?? '',
+          mentionId: req.mentionId.trim(),
+          insertToken: req.insertToken ?? '',
+        },
+        conn.buildMetadata(),
+        conn.buildCallOptions(PLUGIN_RPC_TIMEOUT_MS),
+        (err, res) => {
+          if (err) {
+            reject(formatGrpcError(err));
+            return;
+          }
+          resolve({
+            ok: Boolean(res?.ok),
+            title: res?.title ?? '',
+            previewMarkdown: res?.previewMarkdown ?? '',
+            resolvedContext: res?.resolvedContext ?? '',
+            errorMessage: res?.errorMessage ?? '',
+          });
+        },
+      );
+    });
+  }
+
+  public suggestPluginCommitMessage(
+    req: SuggestPluginCommitMessageInput,
+    nodeId?: string,
+  ): Promise<SuggestPluginCommitMessageResult> {
+    const conn = this.pool.get(nodeId);
+    if (!conn) {
+      return Promise.reject(new Error('Not connected to VerdorDaemon'));
+    }
+    return new Promise((resolve, reject) => {
+      conn.plugin.suggestPluginCommitMessage(
+        {
+          pluginId: req.pluginId?.trim() ?? '',
+          workspaceRoot: req.workspaceRoot?.trim() ?? '',
+          projectId: req.projectId?.trim() ?? '',
+          mountId: req.mountId?.trim() ?? '',
+          locale: req.locale?.trim() ?? '',
+        },
+        conn.buildMetadata(),
+        conn.buildCallOptions(PLUGIN_RPC_TIMEOUT_MS),
+        (err, res) => {
+          if (err) {
+            reject(formatGrpcError(err));
+            return;
+          }
+          resolve({
+            ok: Boolean(res?.ok),
+            pluginId: res?.pluginId ?? '',
+            subject: res?.subject ?? '',
+            body: res?.body ?? '',
+            errorMessage: res?.errorMessage ?? '',
           });
         },
       );

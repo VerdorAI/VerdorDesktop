@@ -11,6 +11,7 @@ import { IPC_INVOKE } from '../../shared/contracts/channels';
 import type { PluginPreviewBridge } from '../../shared/contracts/desktop-api';
 import type {
   CheckMarketUpdatesInput,
+  CompletePluginMentionInput,
   DaemonBrowserCookieEntry,
   GetMarketItemInput,
   GetPluginViewInput,
@@ -19,14 +20,20 @@ import type {
   InstallExternalPluginInput,
   InstallMarketItemInput,
   InvokePluginActionInput,
+  InvokePluginSlashCommandInput,
   ListMarketSourcesInput,
+  ListPendingPluginApprovalsInput,
+  ListPluginSlashCommandsInput,
   ListPluginsInput,
   PreviewLinkInput,
   ReadPluginAssetInput,
   RemoveMarketSourceInput,
+  ResolvePluginApprovalInput,
+  ResolvePluginMentionInput,
   ScanLocalExternalPluginsInput,
   SearchMarketInput,
   SetPluginTrustInput,
+  SuggestPluginCommitMessageInput,
   UninstallPluginInput,
   UpdateImportedPluginInput,
   UpsertMarketSourceInput,
@@ -87,4 +94,18 @@ export const pluginApi: PluginPreloadApi = {
     ipcRenderer.invoke(IPC_INVOKE.pluginInstallMarketItem, req),
   checkMarketUpdates: (req?: CheckMarketUpdatesInput) =>
     ipcRenderer.invoke(IPC_INVOKE.pluginCheckMarketUpdates, req),
+  listPendingPluginApprovals: (req?: ListPendingPluginApprovalsInput) =>
+    ipcRenderer.invoke(IPC_INVOKE.pluginListPendingApprovals, req),
+  resolvePluginApproval: (req: ResolvePluginApprovalInput) =>
+    ipcRenderer.invoke(IPC_INVOKE.pluginResolveApproval, req),
+  listPluginSlashCommands: (req?: ListPluginSlashCommandsInput) =>
+    ipcRenderer.invoke(IPC_INVOKE.pluginListSlashCommands, req),
+  invokePluginSlashCommand: (req: InvokePluginSlashCommandInput) =>
+    ipcRenderer.invoke(IPC_INVOKE.pluginInvokeSlashCommand, req),
+  completePluginMention: (req: CompletePluginMentionInput) =>
+    ipcRenderer.invoke(IPC_INVOKE.pluginCompleteMention, req),
+  resolvePluginMention: (req: ResolvePluginMentionInput) =>
+    ipcRenderer.invoke(IPC_INVOKE.pluginResolveMention, req),
+  suggestPluginCommitMessage: (req: SuggestPluginCommitMessageInput) =>
+    ipcRenderer.invoke(IPC_INVOKE.pluginSuggestCommitMessage, req),
 };

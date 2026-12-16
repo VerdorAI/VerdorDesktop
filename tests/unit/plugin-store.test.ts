@@ -67,6 +67,12 @@ describe('usePluginStore Notice & NOT_MODIFIED cache lifecycle', () => {
       abilitiesUses: ['host.ui_effect@v1'],
       permissions: ['ui:open_tab'],
       grantedPermissions: ['ui:open_tab'],
+      grantRevision: 1,
+      pendingSensitivePermissions: [],
+      requiresPermissionReview: false,
+      slashCommands: [],
+      supportsMention: false,
+      supportsCommitMessage: false,
       rightSide: {
         register: true,
         title: 'Demo 工作台',

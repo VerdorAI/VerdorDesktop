@@ -67,6 +67,12 @@ function makeInstalledPlugin(pluginId = 'git-lens'): PluginInfoDto {
     abilitiesUses: [],
     permissions: [],
     grantedPermissions: [],
+    grantRevision: 1,
+    pendingSensitivePermissions: [],
+    requiresPermissionReview: false,
+    slashCommands: [],
+    supportsMention: false,
+    supportsCommitMessage: false,
     tools: [],
     links: [],
   };

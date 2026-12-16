@@ -8,6 +8,8 @@ import type { PluginToolInfo as _verdor_core_v1_PluginToolInfo, PluginToolInfo__
 import type { PluginLinkRuleInfo as _verdor_core_v1_PluginLinkRuleInfo, PluginLinkRuleInfo__Output as _verdor_core_v1_PluginLinkRuleInfo__Output } from '../../../verdor/core/v1/PluginLinkRuleInfo';
 import type { ImportedPluginOrigin as _verdor_core_v1_ImportedPluginOrigin, ImportedPluginOrigin__Output as _verdor_core_v1_ImportedPluginOrigin__Output } from '../../../verdor/core/v1/ImportedPluginOrigin';
 import type { MarketPluginOrigin as _verdor_core_v1_MarketPluginOrigin, MarketPluginOrigin__Output as _verdor_core_v1_MarketPluginOrigin__Output } from '../../../verdor/core/v1/MarketPluginOrigin';
+import type { PluginSlashCommandDescriptor as _verdor_core_v1_PluginSlashCommandDescriptor, PluginSlashCommandDescriptor__Output as _verdor_core_v1_PluginSlashCommandDescriptor__Output } from '../../../verdor/core/v1/PluginSlashCommandDescriptor';
+import type { Long } from '@grpc/proto-loader';
 
 export interface PluginInfo {
   'pluginId'?: (string);
@@ -32,6 +34,12 @@ export interface PluginInfo {
   'iconAssetPath'?: (string);
   'origin'?: (_verdor_core_v1_ImportedPluginOrigin | null);
   'marketOrigin'?: (_verdor_core_v1_MarketPluginOrigin | null);
+  'grantRevision'?: (number | string | Long);
+  'pendingSensitivePermissions'?: (string)[];
+  'requiresPermissionReview'?: (boolean);
+  'slashCommands'?: (_verdor_core_v1_PluginSlashCommandDescriptor)[];
+  'supportsMention'?: (boolean);
+  'supportsCommitMessage'?: (boolean);
 }
 
 export interface PluginInfo__Output {
@@ -57,4 +65,10 @@ export interface PluginInfo__Output {
   'iconAssetPath': (string);
   'origin': (_verdor_core_v1_ImportedPluginOrigin__Output | null);
   'marketOrigin': (_verdor_core_v1_MarketPluginOrigin__Output | null);
+  'grantRevision': (string);
+  'pendingSensitivePermissions': (string)[];
+  'requiresPermissionReview': (boolean);
+  'slashCommands': (_verdor_core_v1_PluginSlashCommandDescriptor__Output)[];
+  'supportsMention': (boolean);
+  'supportsCommitMessage': (boolean);
 }

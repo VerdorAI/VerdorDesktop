@@ -77,6 +77,8 @@ export const usePluginStore = create<PluginStoreState>((set, get) => ({
   views: {},
   refreshNonceByPlugin: {},
   pendingComposeQuote: null,
+  pendingApprovals: [],
+  slashCommands: [],
 
   refreshPlugins: async (workspaceRoot = '') => {
     const client = getVerdorClient();
@@ -101,6 +103,8 @@ export const usePluginStore = create<PluginStoreState>((set, get) => ({
         unimplemented: Boolean(res.unimplemented),
       });
       syncRightSideSlots(plugins);
+      void get().refreshPluginSlashCommands({ workspaceRoot });
+      void get().refreshPendingApprovals();
     } catch (err) {
       if (gen !== refreshPluginsGen || resolvePluginNodeKey() !== expectedNodeKey) {
         return;
@@ -334,6 +338,8 @@ export const usePluginStore = create<PluginStoreState>((set, get) => ({
       views: {},
       refreshNonceByPlugin: {},
       pendingComposeQuote: null,
+      pendingApprovals: [],
+      slashCommands: [],
     });
   },
 
@@ -395,5 +401,87 @@ export const usePluginStore = create<PluginStoreState>((set, get) => ({
         set({ lastError: '插件列表同步失败，请稍后刷新' });
       });
     return res;
+  },
+
+  refreshPendingApprovals: async (req) => {
+    const client = getVerdorClient();
+    if (typeof client.listPendingPluginApprovals !== 'function') {
+      return;
+    }
+    try {
+      const res = await client.listPendingPluginApprovals(req);
+      set({
+        pendingApprovals: res.approvals.filter((item) => item.state === 'pending'),
+      });
+    } catch {
+      // 旧版守护进程或短暂网络波动时保持静默降级。
+    }
+  },
+
+  resolvePluginApproval: async (req) => {
+    const client = getVerdorClient();
+    if (typeof client.resolvePluginApproval !== 'function') {
+      return null;
+    }
+    const res = await client.resolvePluginApproval(req);
+    set((s) => ({
+      pendingApprovals: s.pendingApprovals.filter(
+        (item) => item.approvalId !== req.approvalId,
+      ),
+    }));
+    return res;
+  },
+
+  refreshPluginSlashCommands: async (req) => {
+    const client = getVerdorClient();
+    if (typeof client.listPluginSlashCommands !== 'function') {
+      return;
+    }
+    try {
+      const res = await client.listPluginSlashCommands(req);
+      set({ slashCommands: [...res.commands] });
+    } catch {
+      // 旧版守护进程暂未提供扩展命令目录时静默降级为空。
+    }
+  },
+
+  invokePluginSlashCommand: async (req) => {
+    const client = getVerdorClient();
+    if (typeof client.invokePluginSlashCommand !== 'function') {
+      return null;
+    }
+    const res = await client.invokePluginSlashCommand(req);
+    if (res.composeQuote) {
+      set({ pendingComposeQuote: res.composeQuote });
+    }
+    return res;
+  },
+
+  completePluginMention: async (req) => {
+    const client = getVerdorClient();
+    if (typeof client.completePluginMention !== 'function') {
+      return { candidates: [] };
+    }
+    try {
+      return await client.completePluginMention(req);
+    } catch {
+      return { candidates: [] };
+    }
+  },
+
+  resolvePluginMention: async (req) => {
+    const client = getVerdorClient();
+    if (typeof client.resolvePluginMention !== 'function') {
+      return null;
+    }
+    return client.resolvePluginMention(req);
+  },
+
+  suggestPluginCommitMessage: async (req) => {
+    const client = getVerdorClient();
+    if (typeof client.suggestPluginCommitMessage !== 'function') {
+      return null;
+    }
+    return client.suggestPluginCommitMessage(req);
   },
 }));

@@ -8,7 +8,7 @@
 import * as React from 'react';
 import { ErrorMessage } from '@/components/common/ErrorMessage';
 import type { TimelineItem } from '@/entities/timeline';
-import { ChevronDown, ChevronRight, FolderGit2, GitBranch, Minus, Plus, RefreshCw, RotateCcw, X } from 'lucide-react';
+import { ChevronDown, ChevronRight, FolderGit2, GitBranch, Minus, Plus, RefreshCw, RotateCcw, Sparkles, X } from 'lucide-react';
 import {
   buildFileLabelDragDescriptor,
   shouldSuppressLabelDragClick,
@@ -30,6 +30,7 @@ import {
   sanitizeWorkspaceRpcRoot,
   useProjectStore,
 } from '@/stores/project.store';
+import { usePluginStore } from '@/stores/plugin.store';
 import { useSessionStore } from '@/stores/session.store';
 import { useUiStore, type RightPaneState } from '@/stores/ui.store';
 import {
@@ -201,6 +202,10 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
   const rightOpen = useUiStore((state) => state.rightOpen);
   const isWindowVisible = useUiStore((state) => state.isWindowVisible);
   const session = useSessionStore((state) => state.view.session);
+  const hasCommitMessagePlugin = usePluginStore((state) =>
+    state.plugins.some((p) => p.enabled && p.trusted && p.supportsCommitMessage),
+  );
+  const [suggestingCommit, setSuggestingCommit] = React.useState(false);
   // 仅订阅已提交回合 + 当前活跃回合工具调用签名，流式纯文本增量期间零重渲染（BUG 0087）。
   const committedTurns = useSessionStore((state) => state.committedTurns);
   const activeTurnToolSig = useSessionStore((state) => {
@@ -662,6 +667,36 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
       setMessage(''); setAmend(false); setCommitOpen(false);
       ui().pushToast(`已提交 ${result.commitHash.slice(0, 8)}`);
     });
+  };
+
+  const suggestCommitDraft = () => {
+    if (suggestingCommit || !root) return;
+    setSuggestingCommit(true);
+    void usePluginStore
+      .getState()
+      .suggestPluginCommitMessage({
+        workspaceRoot: root,
+        projectId: session?.projectId ?? '',
+        mountId: activeMount?.mountId ?? '',
+        locale: 'zh-CN',
+      })
+      .then((res) => {
+        if (!res || !res.ok) {
+          ui().pushToast(res?.errorMessage || '未能生成提交说明草稿', 'warning');
+          return;
+        }
+        const draft = [res.subject.trim(), res.body.trim()].filter(Boolean).join('\n\n');
+        if (draft) {
+          setMessage(draft);
+          ui().pushToast('已填充提交说明草稿，请核对后手动提交');
+        }
+      })
+      .catch((err) => {
+        ui().pushToast(err instanceof Error ? err.message : '生成提交说明草稿失败', 'error');
+      })
+      .finally(() => {
+        setSuggestingCommit(false);
+      });
   };
 
   // BUG 0136：多仓按各自仓库根路径统一转换拆分后的 Git 变更记录（零跨仓工具补数），
@@ -1281,10 +1316,24 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
             {commitOpen && <>
               <textarea aria-label="提交说明" placeholder="提交说明…" className="w-full resize-y rounded border border-border bg-background p-2"
                 value={message} onChange={(event) => setMessage(event.target.value)} rows={3} />
-              <div className="mt-1 flex items-center justify-between">
+              <div className="mt-1 flex items-center justify-between gap-2">
                 <label className="flex items-center gap-1"><input type="checkbox" checked={amend} onChange={(event) => setAmend(event.target.checked)} />Amend</label>
-                <button type="submit" className="rounded bg-primary px-2 py-1 text-primary-foreground disabled:opacity-40"
-                  disabled={busy || !message.trim() || (!stagedCount && !amend)}>提交</button>
+                <div className="flex items-center gap-1.5">
+                  {hasCommitMessagePlugin ? (
+                    <button
+                      type="button"
+                      data-slot="git-suggest-commit-btn"
+                      disabled={busy || suggestingCommit || !stagedCount}
+                      onClick={suggestCommitDraft}
+                      className="inline-flex items-center gap-1 rounded border border-border bg-background px-2 py-1 text-foreground cursor-pointer hover:bg-accent disabled:opacity-40"
+                    >
+                      <Sparkles className="size-3" strokeWidth={1.75} aria-hidden="true" />
+                      <span>{suggestingCommit ? '生成中…' : '生成草稿'}</span>
+                    </button>
+                  ) : null}
+                  <button type="submit" className="rounded bg-primary px-2 py-1 text-primary-foreground disabled:opacity-40"
+                    disabled={busy || !message.trim() || (!stagedCount && !amend)}>提交</button>
+                </div>
               </div>
             </>}
           </form>

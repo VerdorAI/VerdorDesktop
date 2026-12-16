@@ -1767,6 +1767,7 @@ const NOTICE_PAYLOAD_MAPPINGS: ReadonlyArray<
   ['backgroundTask', 'background_task'],
   ['daemonStatus', 'daemon_status'],
   ['pluginStateChanged', 'plugin_state_changed'],
+  ['pluginActionApproval', 'plugin_action_approval'],
   ['pluginUiEffect', 'plugin_ui_effect'],
   ['pluginViewPatched', 'plugin_view_patched'],
   ['workspaceFsChanged', 'workspace_fs_changed'],

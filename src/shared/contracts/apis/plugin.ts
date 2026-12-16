@@ -9,6 +9,8 @@ import type { IPC_INVOKE } from '../channels';
 import type {
   CheckMarketUpdatesInput,
   CheckMarketUpdatesResult,
+  CompletePluginMentionInput,
+  CompletePluginMentionResult,
   DaemonBrowserCookieEntry,
   DaemonBrowserImportCookiesResult,
   ExternalPluginInspectionDto,
@@ -23,8 +25,14 @@ import type {
   InstallMarketItemResult,
   InvokePluginActionInput,
   InvokePluginActionResult,
+  InvokePluginSlashCommandInput,
+  InvokePluginSlashCommandResult,
   ListMarketSourcesInput,
   ListMarketSourcesResult,
+  ListPendingPluginApprovalsInput,
+  ListPendingPluginApprovalsResult,
+  ListPluginSlashCommandsInput,
+  ListPluginSlashCommandsResult,
   ListPluginsInput,
   ListPluginsResult,
   MarketInspectionDto,
@@ -38,11 +46,17 @@ import type {
   ReadPluginAssetResult,
   RemoveMarketSourceInput,
   RemoveMarketSourceResult,
+  ResolvePluginApprovalInput,
+  ResolvePluginApprovalResult,
+  ResolvePluginMentionInput,
+  ResolvePluginMentionResult,
   ScanLocalExternalPluginsInput,
   ScanLocalExternalPluginsResult,
   SearchMarketInput,
   SearchMarketResult,
   SetPluginTrustInput,
+  SuggestPluginCommitMessageInput,
+  SuggestPluginCommitMessageResult,
   UninstallPluginInput,
   UninstallPluginResult,
   UpdateImportedPluginInput,
@@ -192,4 +206,33 @@ export interface PluginPreviewBridge {
   installMarketItem?(req: InstallMarketItemInput): Promise<InstallMarketItemResult>;
   /** 批量检查已安装市场扩展包的更新与 `yanked` 安全通告。 */
   checkMarketUpdates?(req?: CheckMarketUpdatesInput): Promise<CheckMarketUpdatesResult>;
+
+  /** 列出待审批的插件高风险写操作请求（独立于 AI 工具自动通过策略）。 */
+  listPendingPluginApprovals?(
+    req?: ListPendingPluginApprovalsInput,
+  ): Promise<ListPendingPluginApprovalsResult>;
+  /** 批准或拒绝宿主托管的插件写操作审批请求。 */
+  resolvePluginApproval?(
+    req: ResolvePluginApprovalInput,
+  ): Promise<ResolvePluginApprovalResult>;
+  /** 列举已启用插件注册的协议级斜杠命令。 */
+  listPluginSlashCommands?(
+    req?: ListPluginSlashCommandsInput,
+  ): Promise<ListPluginSlashCommandsResult>;
+  /** 调用指定插件的协议级斜杠命令。 */
+  invokePluginSlashCommand?(
+    req: InvokePluginSlashCommandInput,
+  ): Promise<InvokePluginSlashCommandResult>;
+  /** 补全插件提供的协议级 `@` 上下文候选项。 */
+  completePluginMention?(
+    req: CompletePluginMentionInput,
+  ): Promise<CompletePluginMentionResult>;
+  /** 解析插件 `@` 候选项以获取可见预览与可注入上下文。 */
+  resolvePluginMention?(
+    req: ResolvePluginMentionInput,
+  ): Promise<ResolvePluginMentionResult>;
+  /** 请求插件基于受限暂存区 Diff 生成提交说明草稿（仅草稿，不自动提交）。 */
+  suggestPluginCommitMessage?(
+    req: SuggestPluginCommitMessageInput,
+  ): Promise<SuggestPluginCommitMessageResult>;
 }

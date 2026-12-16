@@ -156,6 +156,18 @@ export interface PluginInfoDto {
   readonly permissions: readonly string[];
   /** 用户当前已实际授予该插件的权限子集。 */
   readonly grantedPermissions: readonly string[];
+  /** 当前权限授权的持久化单调修订号（变更即吊销旧运行态令牌）。 */
+  readonly grantRevision: number;
+  /** 升级后尚未经用户显式确认的新增敏感权限列表。 */
+  readonly pendingSensitivePermissions: readonly string[];
+  /** 是否存在待确认的新增敏感权限（升级复核提示）。 */
+  readonly requiresPermissionReview: boolean;
+  /** 插件声明提供的命名空间斜杠命令（如 `/linear`）。 */
+  readonly slashCommands: readonly string[];
+  /** 插件是否声明提供 `context.mention@v1` @-引用能力。 */
+  readonly supportsMention: boolean;
+  /** 插件是否声明提供 `git.commit_message@v1` 提交草稿能力。 */
+  readonly supportsCommitMessage: boolean;
   /** 可选右侧扩展面板注册信息。 */
   readonly rightSide?: PluginRightSideInfoDto;
   /** 插件暴露给 Agent 使用的工具列表。 */
@@ -375,4 +387,153 @@ export interface ReadPluginAssetResult {
   readonly etag: string;
   /** 静态资源二进制字节内容。 */
   readonly content: Uint8Array;
+}
+
+// ==============================
+// 权限分级、宿主动作审批与协议级交互扩展 DTO（plan/0063）
+// ==============================
+
+/** 插件权限风险等级分类（对齐 `spec/0005` §4.2）。 */
+export type PluginPermissionRiskTier = 'standard' | 'sensitive' | 'high_risk';
+
+/** 插件高风险写操作宿主审批状态。 */
+export type PluginActionApprovalStateDto =
+  | 'pending'
+  | 'approved'
+  | 'denied'
+  | 'expired'
+  | 'revoked'
+  | 'unspecified';
+
+/** 宿主托管的插件写操作审批请求摘要（独立于 AI 工具自动通过策略）。 */
+export interface PluginActionApprovalDto {
+  readonly approvalId: string;
+  readonly pluginId: string;
+  readonly pluginDisplayName: string;
+  readonly actionKind: string;
+  readonly targetSummary: string;
+  readonly previewDiff: string;
+  readonly contentSha256: string;
+  readonly reason: string;
+  readonly projectId: string;
+  readonly sessionId: string;
+  readonly mountId: string;
+  readonly state: PluginActionApprovalStateDto;
+  readonly createdUnixMs: number;
+  readonly expiresUnixMs: number;
+  readonly resolvedUnixMs: number;
+}
+
+export interface ListPendingPluginApprovalsInput {
+  readonly projectId?: string;
+  readonly pluginId?: string;
+}
+
+export interface ListPendingPluginApprovalsResult {
+  readonly approvals: readonly PluginActionApprovalDto[];
+  readonly unimplemented?: boolean;
+}
+
+export interface ResolvePluginApprovalInput {
+  readonly approvalId: string;
+  readonly approve: boolean;
+  readonly reason?: string;
+}
+
+export interface ResolvePluginApprovalResult {
+  readonly approval: PluginActionApprovalDto;
+}
+
+/** 插件注册的协议级斜杠命令描述。 */
+export interface PluginSlashCommandDescriptorDto {
+  readonly pluginId: string;
+  readonly pluginDisplayName: string;
+  readonly name: string;
+  readonly qualifiedCommand: string;
+  readonly description: string;
+  readonly argumentHint: string;
+}
+
+export interface ListPluginSlashCommandsInput {
+  readonly workspaceRoot?: string;
+  readonly projectId?: string;
+  readonly sessionId?: string;
+}
+
+export interface ListPluginSlashCommandsResult {
+  readonly commands: readonly PluginSlashCommandDescriptorDto[];
+  readonly unimplemented?: boolean;
+}
+
+export interface InvokePluginSlashCommandInput {
+  readonly pluginId: string;
+  readonly workspaceRoot?: string;
+  readonly projectId?: string;
+  readonly sessionId?: string;
+  readonly command: string;
+  readonly arguments?: string;
+}
+
+export interface InvokePluginSlashCommandResult {
+  readonly ok: boolean;
+  readonly outputMarkdown: string;
+  readonly composeQuote: string;
+  readonly errorMessage: string;
+}
+
+/** 插件提供的协议级 `@` 上下文补全候选项。 */
+export interface PluginMentionCandidateDto {
+  readonly pluginId: string;
+  readonly pluginDisplayName: string;
+  readonly id: string;
+  readonly label: string;
+  readonly subtitle: string;
+  readonly insertToken: string;
+  readonly icon: string;
+}
+
+export interface CompletePluginMentionInput {
+  readonly workspaceRoot?: string;
+  readonly projectId?: string;
+  readonly sessionId?: string;
+  readonly query: string;
+  readonly limit?: number;
+}
+
+export interface CompletePluginMentionResult {
+  readonly candidates: readonly PluginMentionCandidateDto[];
+  readonly unimplemented?: boolean;
+}
+
+export interface ResolvePluginMentionInput {
+  readonly pluginId: string;
+  readonly workspaceRoot?: string;
+  readonly projectId?: string;
+  readonly sessionId?: string;
+  readonly mentionId: string;
+  readonly insertToken?: string;
+}
+
+export interface ResolvePluginMentionResult {
+  readonly ok: boolean;
+  readonly title: string;
+  readonly previewMarkdown: string;
+  readonly resolvedContext: string;
+  readonly errorMessage: string;
+}
+
+export interface SuggestPluginCommitMessageInput {
+  readonly pluginId?: string;
+  readonly workspaceRoot?: string;
+  readonly projectId?: string;
+  readonly mountId?: string;
+  readonly locale?: string;
+}
+
+export interface SuggestPluginCommitMessageResult {
+  readonly ok: boolean;
+  readonly pluginId: string;
+  readonly subject: string;
+  readonly body: string;
+  readonly errorMessage: string;
 }

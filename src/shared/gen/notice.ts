@@ -39,6 +39,8 @@ export interface ProtoGrpcType {
         CheckMarketUpdatesRequest: MessageTypeDefinition
         CheckMarketUpdatesResponse: MessageTypeDefinition
         CommandAckStatus: EnumTypeDefinition
+        CompletePluginMentionRequest: MessageTypeDefinition
+        CompletePluginMentionResponse: MessageTypeDefinition
         ConfigChangedNotice: MessageTypeDefinition
         DaemonInstallKind: EnumTypeDefinition
         DaemonStatusNotice: MessageTypeDefinition
@@ -88,6 +90,8 @@ export interface ProtoGrpcType {
         InstructionSource: EnumTypeDefinition
         InvokePluginActionRequest: MessageTypeDefinition
         InvokePluginActionResponse: MessageTypeDefinition
+        InvokePluginSlashCommandRequest: MessageTypeDefinition
+        InvokePluginSlashCommandResponse: MessageTypeDefinition
         LinkCard: MessageTypeDefinition
         LinkCardAuthor: MessageTypeDefinition
         LinkCardBadge: MessageTypeDefinition
@@ -100,8 +104,12 @@ export interface ProtoGrpcType {
         ListHarnessesResponse: MessageTypeDefinition
         ListMarketSourcesRequest: MessageTypeDefinition
         ListMarketSourcesResponse: MessageTypeDefinition
+        ListPendingPluginApprovalsRequest: MessageTypeDefinition
+        ListPendingPluginApprovalsResponse: MessageTypeDefinition
         ListPluginBoardStatusRequest: MessageTypeDefinition
         ListPluginBoardStatusResponse: MessageTypeDefinition
+        ListPluginSlashCommandsRequest: MessageTypeDefinition
+        ListPluginSlashCommandsResponse: MessageTypeDefinition
         ListPluginsRequest: MessageTypeDefinition
         ListPluginsResponse: MessageTypeDefinition
         LogoutHarnessRequest: MessageTypeDefinition
@@ -119,13 +127,18 @@ export interface ProtoGrpcType {
         NoticeGapEvent: MessageTypeDefinition
         NoticeHeartbeat: MessageTypeDefinition
         NoticeService: SubtypeConstructor<typeof grpc.Client, _verdor_core_v1_NoticeServiceClient> & { service: _verdor_core_v1_NoticeServiceDefinition }
+        PluginActionApprovalInfo: MessageTypeDefinition
+        PluginActionApprovalNotice: MessageTypeDefinition
+        PluginActionApprovalState: EnumTypeDefinition
         PluginBoardStatusItem: MessageTypeDefinition
         PluginInfo: MessageTypeDefinition
         PluginLifecycleState: EnumTypeDefinition
         PluginLinkRuleInfo: MessageTypeDefinition
+        PluginMentionCandidateItem: MessageTypeDefinition
         PluginRightSideInfo: MessageTypeDefinition
         PluginRuntimeKind: EnumTypeDefinition
         PluginService: SubtypeConstructor<typeof grpc.Client, _verdor_core_v1_PluginServiceClient> & { service: _verdor_core_v1_PluginServiceDefinition }
+        PluginSlashCommandDescriptor: MessageTypeDefinition
         PluginSourceKind: EnumTypeDefinition
         PluginStateChangedNotice: MessageTypeDefinition
         PluginToolInfo: MessageTypeDefinition
@@ -149,6 +162,10 @@ export interface ProtoGrpcType {
         RepoDescriptionNotice: MessageTypeDefinition
         RepoLibraryChangedNotice: MessageTypeDefinition
         RepoRenameProposalNotice: MessageTypeDefinition
+        ResolvePluginApprovalRequest: MessageTypeDefinition
+        ResolvePluginApprovalResponse: MessageTypeDefinition
+        ResolvePluginMentionRequest: MessageTypeDefinition
+        ResolvePluginMentionResponse: MessageTypeDefinition
         ScanLocalExternalPluginsRequest: MessageTypeDefinition
         ScanLocalExternalPluginsResponse: MessageTypeDefinition
         SearchMarketRequest: MessageTypeDefinition
@@ -165,6 +182,8 @@ export interface ProtoGrpcType {
         SteerCapability: EnumTypeDefinition
         StreamRecoveryInfo: MessageTypeDefinition
         SubSessionChangedNotice: MessageTypeDefinition
+        SuggestPluginCommitMessageRequest: MessageTypeDefinition
+        SuggestPluginCommitMessageResponse: MessageTypeDefinition
         TaskScope: EnumTypeDefinition
         TaskStatus: EnumTypeDefinition
         TurnStatus: EnumTypeDefinition

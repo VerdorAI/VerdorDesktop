@@ -4,10 +4,14 @@
 
 import type {
   NoticeFrame__Output,
+  PluginActionApprovalDto,
   PluginInfoDto,
   PluginViewPatchDto,
 } from '@shared/types/index';
-import { normalizePluginViewPatch } from '@shared/types/index';
+import {
+  normalizePluginActionApproval,
+  normalizePluginViewPatch,
+} from '@shared/types/index';
 import {
   applyPluginViewPatches,
   buildPluginViewCacheKey,
@@ -102,6 +106,32 @@ export function dispatchPluginNoticeFrame(
       useUiStore
         .getState()
         .pushToast(`插件 ${String(notice.pluginId ?? '')}: ${notice.reason}`, 'warning');
+    }
+    return;
+  }
+
+  if (payloadKind === 'pluginActionApproval' && f.pluginActionApproval) {
+    const notice = f.pluginActionApproval as Record<string, unknown>;
+    const rawApproval = notice.approval;
+    if (!rawApproval || typeof rawApproval !== 'object') return;
+    const approval: PluginActionApprovalDto = normalizePluginActionApproval(rawApproval);
+    if (!approval.approvalId) return;
+
+    deps.updateState((s) => {
+      const rest = s.pendingApprovals.filter((item) => item.approvalId !== approval.approvalId);
+      if (approval.state === 'pending') {
+        return { pendingApprovals: [approval, ...rest] };
+      }
+      return { pendingApprovals: rest };
+    });
+
+    if (approval.state === 'pending') {
+      useUiStore
+        .getState()
+        .pushToast(
+          `扩展「${approval.pluginDisplayName || approval.pluginId}」请求确认：${approval.targetSummary || '执行写操作'}`,
+          'warning',
+        );
     }
     return;
   }

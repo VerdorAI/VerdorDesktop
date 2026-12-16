@@ -879,6 +879,18 @@ export const ExtensionsSection: React.FC<ExtensionsSectionProps> = ({ focusRowId
                                       v{plugin.version}
                                     </span>
                                   ) : null}
+                                  {plugin.requiresPermissionReview &&
+                                  plugin.pendingSensitivePermissions.length > 0 ? (
+                                    <span
+                                      data-slot={`settings-plugin-review-badge-${plugin.pluginId}`}
+                                      className="inline-flex items-center gap-1 rounded border border-amber/40 bg-amber/10 px-1.5 py-0.5 text-[10.5px] font-medium text-amber"
+                                    >
+                                      <ShieldAlert className="size-3" strokeWidth={1.75} />
+                                      <span>
+                                        待确认新增权限（{plugin.pendingSensitivePermissions.length}）
+                                      </span>
+                                    </span>
+                                  ) : null}
                                 </div>
                                 {plugin.description ? (
                                   <p className="text-[12px] text-muted-foreground">
@@ -941,6 +953,11 @@ export const ExtensionsSection: React.FC<ExtensionsSectionProps> = ({ focusRowId
                                 />
                               </div>
                             </div>
+
+                            {plugin.requiresPermissionReview &&
+                            plugin.pendingSensitivePermissions.length > 0 ? (
+                              <PluginTrustCard plugin={plugin} />
+                            ) : null}
 
                             {awaitingUpdateApproval ? (
                               <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-amber/35 bg-amber/10 px-3 py-2 text-[12px] text-foreground">

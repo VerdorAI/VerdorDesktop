@@ -23,6 +23,8 @@ import type {
   CancelContinuationResponse__Output,
   CheckMarketUpdatesInput,
   CheckMarketUpdatesResult,
+  CompletePluginMentionInput,
+  CompletePluginMentionResult,
   CommitContinuationInput,
   CommitContinuationResponse__Output,
   ComposerDraftInput,
@@ -119,8 +121,14 @@ import type {
   HubZkRelayRemoteConfig,
   InvokePluginActionInput,
   InvokePluginActionResult,
+  InvokePluginSlashCommandInput,
+  InvokePluginSlashCommandResult,
   ListDirectoryInput,
   ListDirectoryResponse__Output,
+  ListPendingPluginApprovalsInput,
+  ListPendingPluginApprovalsResult,
+  ListPluginSlashCommandsInput,
+  ListPluginSlashCommandsResult,
   ListPluginsInput,
   ListPluginsResult,
   ListSessionForkPointsResponse__Output,
@@ -143,6 +151,12 @@ import type {
   ReadContinuationPreviewResponse__Output,
   ReadPluginAssetInput,
   ReadPluginAssetResult,
+  ResolvePluginApprovalInput,
+  ResolvePluginApprovalResult,
+  ResolvePluginMentionInput,
+  ResolvePluginMentionResult,
+  SuggestPluginCommitMessageInput,
+  SuggestPluginCommitMessageResult,
   ReadExternalFileInput,
   ReadExternalFileResult,
   ReadWorkspaceFileInput,
@@ -1269,6 +1283,42 @@ export class WebConnectAdapter implements VerdorClient {
 
   checkMarketUpdates(req?: CheckMarketUpdatesInput): Promise<CheckMarketUpdatesResult> {
     return pluginRpc.checkMarketUpdatesViaConnect(this.getEndpointConfig(), req);
+  }
+
+  listPendingPluginApprovals(
+    req?: ListPendingPluginApprovalsInput,
+  ): Promise<ListPendingPluginApprovalsResult> {
+    return pluginRpc.listPendingPluginApprovalsViaConnect(this.getEndpointConfig(), req);
+  }
+
+  resolvePluginApproval(req: ResolvePluginApprovalInput): Promise<ResolvePluginApprovalResult> {
+    return pluginRpc.resolvePluginApprovalViaConnect(this.getEndpointConfig(), req);
+  }
+
+  listPluginSlashCommands(
+    req?: ListPluginSlashCommandsInput,
+  ): Promise<ListPluginSlashCommandsResult> {
+    return pluginRpc.listPluginSlashCommandsViaConnect(this.getEndpointConfig(), req);
+  }
+
+  invokePluginSlashCommand(
+    req: InvokePluginSlashCommandInput,
+  ): Promise<InvokePluginSlashCommandResult> {
+    return pluginRpc.invokePluginSlashCommandViaConnect(this.getEndpointConfig(), req);
+  }
+
+  completePluginMention(req: CompletePluginMentionInput): Promise<CompletePluginMentionResult> {
+    return pluginRpc.completePluginMentionViaConnect(this.getEndpointConfig(), req);
+  }
+
+  resolvePluginMention(req: ResolvePluginMentionInput): Promise<ResolvePluginMentionResult> {
+    return pluginRpc.resolvePluginMentionViaConnect(this.getEndpointConfig(), req);
+  }
+
+  suggestPluginCommitMessage(
+    req: SuggestPluginCommitMessageInput,
+  ): Promise<SuggestPluginCommitMessageResult> {
+    return pluginRpc.suggestPluginCommitMessageViaConnect(this.getEndpointConfig(), req);
   }
 
   /** 获取远端节点已登录助手的订阅配额与本地用量总览。 */

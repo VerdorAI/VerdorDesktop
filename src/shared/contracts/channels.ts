@@ -302,6 +302,20 @@ export const IPC_INVOKE = {
   pluginInstallMarketItem: 'verdor:plugin:install-market-item',
   /** PluginService：批量检查已安装市场扩展包的更新与 `yanked` 通告。 */
   pluginCheckMarketUpdates: 'verdor:plugin:check-market-updates',
+  /** PluginService：列出待审批的插件高风险写操作请求。 */
+  pluginListPendingApprovals: 'verdor:plugin:list-pending-approvals',
+  /** PluginService：批准或拒绝指定插件操作审批请求。 */
+  pluginResolveApproval: 'verdor:plugin:resolve-approval',
+  /** PluginService：列举已启用插件注册的协议级斜杠命令。 */
+  pluginListSlashCommands: 'verdor:plugin:list-slash-commands',
+  /** PluginService：执行插件协议级斜杠命令。 */
+  pluginInvokeSlashCommand: 'verdor:plugin:invoke-slash-command',
+  /** PluginService：补全插件提供的协议级 `@` 上下文候选。 */
+  pluginCompleteMention: 'verdor:plugin:complete-mention',
+  /** PluginService：解析插件 `@` 候选项生成可见上下文预览。 */
+  pluginResolveMention: 'verdor:plugin:resolve-mention',
+  /** PluginService：请求插件基于受限暂存区 Diff 生成提交说明草稿。 */
+  pluginSuggestCommitMessage: 'verdor:plugin:suggest-commit-message',
 
   /** ProjectService：向「设置 → 项目库」登记合法本地仓库目录。 */
   projectRegisterRepo: 'verdor:project:register-repo',

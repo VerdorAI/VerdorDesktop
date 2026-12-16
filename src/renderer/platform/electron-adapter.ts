@@ -37,6 +37,8 @@ import {
   type CheckHarnessCatalogUpdatesResponse__Output,
   type CheckMarketUpdatesInput,
   type CheckMarketUpdatesResult,
+  type CompletePluginMentionInput,
+  type CompletePluginMentionResult,
   type CommitContinuationInput,
   type CommitContinuationResponse__Output,
   type ComposerDraftInput,
@@ -60,6 +62,18 @@ import {
   type UpsertCustomAcpProviderInput,
   type WarmupHarnessInput,
   type WarmupHarnessResponse__Output,
+  type InvokePluginSlashCommandInput,
+  type InvokePluginSlashCommandResult,
+  type ListPendingPluginApprovalsInput,
+  type ListPendingPluginApprovalsResult,
+  type ListPluginSlashCommandsInput,
+  type ListPluginSlashCommandsResult,
+  type ResolvePluginApprovalInput,
+  type ResolvePluginApprovalResult,
+  type ResolvePluginMentionInput,
+  type ResolvePluginMentionResult,
+  type SuggestPluginCommitMessageInput,
+  type SuggestPluginCommitMessageResult,
   CommitWorkspaceChangesInput,
   CommitWorkspaceChangesResponse__Output,
   ConnectionConfig,
@@ -1345,6 +1359,63 @@ export class ElectronIpcAdapter implements VerdorClient {
       return Promise.resolve({ updates: [], warnings: [], unimplemented: true });
     }
     return this.bridge.checkMarketUpdates(req);
+  }
+
+  listPendingPluginApprovals(
+    req?: ListPendingPluginApprovalsInput,
+  ): Promise<ListPendingPluginApprovalsResult> {
+    if (typeof this.bridge.listPendingPluginApprovals !== 'function') {
+      return Promise.resolve({ approvals: [], unimplemented: true });
+    }
+    return this.bridge.listPendingPluginApprovals(req);
+  }
+
+  resolvePluginApproval(req: ResolvePluginApprovalInput): Promise<ResolvePluginApprovalResult> {
+    if (typeof this.bridge.resolvePluginApproval !== 'function') {
+      return Promise.reject(new Error('UNIMPLEMENTED: PluginService.ResolvePluginApproval'));
+    }
+    return this.bridge.resolvePluginApproval(req);
+  }
+
+  listPluginSlashCommands(
+    req?: ListPluginSlashCommandsInput,
+  ): Promise<ListPluginSlashCommandsResult> {
+    if (typeof this.bridge.listPluginSlashCommands !== 'function') {
+      return Promise.resolve({ commands: [], unimplemented: true });
+    }
+    return this.bridge.listPluginSlashCommands(req);
+  }
+
+  invokePluginSlashCommand(
+    req: InvokePluginSlashCommandInput,
+  ): Promise<InvokePluginSlashCommandResult> {
+    if (typeof this.bridge.invokePluginSlashCommand !== 'function') {
+      return Promise.reject(new Error('UNIMPLEMENTED: PluginService.InvokePluginSlashCommand'));
+    }
+    return this.bridge.invokePluginSlashCommand(req);
+  }
+
+  completePluginMention(req: CompletePluginMentionInput): Promise<CompletePluginMentionResult> {
+    if (typeof this.bridge.completePluginMention !== 'function') {
+      return Promise.resolve({ candidates: [], unimplemented: true });
+    }
+    return this.bridge.completePluginMention(req);
+  }
+
+  resolvePluginMention(req: ResolvePluginMentionInput): Promise<ResolvePluginMentionResult> {
+    if (typeof this.bridge.resolvePluginMention !== 'function') {
+      return Promise.reject(new Error('UNIMPLEMENTED: PluginService.ResolvePluginMention'));
+    }
+    return this.bridge.resolvePluginMention(req);
+  }
+
+  suggestPluginCommitMessage(
+    req: SuggestPluginCommitMessageInput,
+  ): Promise<SuggestPluginCommitMessageResult> {
+    if (typeof this.bridge.suggestPluginCommitMessage !== 'function') {
+      return Promise.reject(new Error('UNIMPLEMENTED: PluginService.SuggestPluginCommitMessage'));
+    }
+    return this.bridge.suggestPluginCommitMessage(req);
   }
 
   /** 获取已登录智能体的订阅配额与本地用量总览。 */

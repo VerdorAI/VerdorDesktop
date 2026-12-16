@@ -3,16 +3,30 @@
  */
 
 import type {
+  CompletePluginMentionInput,
+  CompletePluginMentionResult,
   ExternalPluginInspectionDto,
   InspectExternalPluginInput,
   InstallExternalPluginInput,
   InstallExternalPluginResult,
   InvokePluginActionResult,
+  InvokePluginSlashCommandInput,
+  InvokePluginSlashCommandResult,
+  ListPendingPluginApprovalsInput,
+  ListPluginSlashCommandsInput,
   NoticeFrame__Output,
+  PluginActionApprovalDto,
   PluginBoardStatusItemDto,
   PluginInfoDto,
+  PluginSlashCommandDescriptorDto,
+  ResolvePluginApprovalInput,
+  ResolvePluginApprovalResult,
+  ResolvePluginMentionInput,
+  ResolvePluginMentionResult,
   ScanLocalExternalPluginsInput,
   ScanLocalExternalPluginsResult,
+  SuggestPluginCommitMessageInput,
+  SuggestPluginCommitMessageResult,
   UninstallPluginInput,
   UninstallPluginResult,
   UpdateImportedPluginInput,
@@ -52,6 +66,10 @@ export interface PluginStoreState {
    * 由插件动作或内嵌 Iframe 注入至左侧对话输入框的待消费引用文本；无待消费内容时为 `null`。
    */
   pendingComposeQuote: string | null;
+  /** 待用户显式批准或拒绝的插件高风险写操作审批请求列表。 */
+  pendingApprovals: PluginActionApprovalDto[];
+  /** 当前工作区已启用插件注册的协议级斜杠命令列表。 */
+  slashCommands: PluginSlashCommandDescriptorDto[];
 
   /**
    * 刷新指定工作区的插件列表并同步右侧栏 `ui.right_side@v1` 槽位注册态。
@@ -140,4 +158,26 @@ export interface PluginStoreState {
   updateImportedPlugin: (req: UpdateImportedPluginInput) => Promise<UpdateImportedPluginResult>;
   /** 卸载全局已安装插件并刷新插件清单。 */
   uninstallPlugin: (req: UninstallPluginInput) => Promise<UninstallPluginResult>;
+  /** 拉取待处理的插件写操作审批请求列表。 */
+  refreshPendingApprovals: (req?: ListPendingPluginApprovalsInput) => Promise<void>;
+  /** 批准或拒绝宿主托管的插件写操作审批请求。 */
+  resolvePluginApproval: (
+    req: ResolvePluginApprovalInput,
+  ) => Promise<ResolvePluginApprovalResult | null>;
+  /** 刷新已启用插件提供的协议级斜杠命令目录。 */
+  refreshPluginSlashCommands: (req?: ListPluginSlashCommandsInput) => Promise<void>;
+  /** 调用指定插件的协议级斜杠命令，并将返回的引用或反馈交由界面呈现。 */
+  invokePluginSlashCommand: (
+    req: InvokePluginSlashCommandInput,
+  ) => Promise<InvokePluginSlashCommandResult | null>;
+  /** 补全插件提供的协议级 `@` 上下文候选项。 */
+  completePluginMention: (req: CompletePluginMentionInput) => Promise<CompletePluginMentionResult>;
+  /** 解析插件 `@` 候选项以获取可见预览与可注入上下文。 */
+  resolvePluginMention: (
+    req: ResolvePluginMentionInput,
+  ) => Promise<ResolvePluginMentionResult | null>;
+  /** 请求插件基于受限暂存区变更生成提交说明草稿。 */
+  suggestPluginCommitMessage: (
+    req: SuggestPluginCommitMessageInput,
+  ) => Promise<SuggestPluginCommitMessageResult | null>;
 }

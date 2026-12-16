@@ -51,6 +51,8 @@ import { ChatStageResizeHandles, useChatStageWidth } from '@/app/layout/chatStag
 import { useWorkbenchCorridor } from '@/app/layout/corridorContext';
 import { readDraft, sessionDraftKey, updateDraft, useComposerDraft } from '@/features/composer/composerDraft';
 import { useConnectionStore } from '@/stores/connection.store';
+import { usePluginStore } from '@/stores/plugin.store';
+import { PluginActionApprovalBanner } from '@/features/plugins';
 import {
   resolveSessionFocusWorkspaceRoot,
   sanitizeWorkspaceRpcRoot,
@@ -1352,6 +1354,7 @@ export function SessionChatPage({
   );
   const rimPendingApprovals = isViewingSubSession ? [] : nonElicitationPendingApprovals;
   const subSessionRedirectApprovalCount = isViewingSubSession ? pendingApprovals.length : 0;
+  const pluginPendingApprovals = usePluginStore((s) => s.pendingApprovals);
 
   // BUG 0119：统一识别当前活跃的 Ask 交互提问（阻塞审批通道或 Turn 非阻塞通道），
   // 展开态以磨砂玻璃悬浮层贴合输入舱顶沿向上弹出并锁定底层时间轴滚动；暂收态落回顶沿紧凑条并解锁滚动。
@@ -1699,6 +1702,20 @@ export function SessionChatPage({
     }
 
     // 30 · 权限审批 / 子会话审批汇聚提示
+    if (pluginPendingApprovals.length > 0) {
+      composerDockedRims.push({
+        key: `plugin-approval:${pluginPendingApprovals[0]?.approvalId ?? pluginPendingApprovals.length}`,
+        priority: DOCKED_RIM_PRIORITY.APPROVAL,
+        presentation: 'docked',
+        tone: 'amber',
+        role: 'region',
+        dataSlot: 'plugin-action-approval-rim-dock',
+        dataAttributes: {
+          'data-approval-count': String(pluginPendingApprovals.length),
+        },
+        content: <PluginActionApprovalBanner approvals={pluginPendingApprovals} />,
+      });
+    }
     if (rimPendingApprovals.length > 0 && !hasRimAskApproval) {
       composerDockedRims.push({
         key: `approval:${rimPendingApprovals[0]?.approvalId ?? rimPendingApprovals.length}`,

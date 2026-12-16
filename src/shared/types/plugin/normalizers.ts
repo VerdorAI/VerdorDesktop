@@ -16,12 +16,17 @@ import type {
   ImportCompatibilityStatusDto,
   ImportEnvRequirementDto,
   ImportedPluginOriginDto,
+  PluginActionApprovalDto,
+  PluginActionApprovalStateDto,
   PluginInfoDto,
   PluginLifecycleStateDto,
+  PluginMentionCandidateDto,
+  PluginPermissionRiskTier,
   PluginRightSideInfoDto,
   PluginRuntimeKindDto,
   PluginSemanticSurface,
   PluginSemanticTone,
+  PluginSlashCommandDescriptorDto,
   PluginSourceKindDto,
 } from './manifest';
 import { normalizeMarketPluginOrigin } from './market';
@@ -223,6 +228,20 @@ export function normalizePluginInfo(raw: unknown): PluginInfoDto {
     grantedPermissions: Array.isArray(r.grantedPermissions)
       ? r.grantedPermissions.map(asStr).filter(Boolean)
       : [],
+    grantRevision: asNum(r.grantRevision ?? r.grant_revision),
+    pendingSensitivePermissions: Array.isArray(
+      r.pendingSensitivePermissions ?? r.pending_sensitive_permissions,
+    )
+      ? ((r.pendingSensitivePermissions ?? r.pending_sensitive_permissions) as unknown[])
+          .map(asStr)
+          .filter(Boolean)
+      : [],
+    requiresPermissionReview: Boolean(r.requiresPermissionReview ?? r.requires_permission_review),
+    slashCommands: Array.isArray(r.slashCommands ?? r.slash_commands)
+      ? ((r.slashCommands ?? r.slash_commands) as unknown[]).map(asStr).filter(Boolean)
+      : [],
+    supportsMention: Boolean(r.supportsMention ?? r.supports_mention),
+    supportsCommitMessage: Boolean(r.supportsCommitMessage ?? r.supports_commit_message),
     ...(rightSide ? { rightSide } : {}),
     tools: Array.isArray(r.tools)
       ? r.tools.map((t) => {
@@ -437,6 +456,183 @@ export function normalizePluginViewPatch(raw: unknown): PluginViewPatchDto {
     payloadJson: asStr(r.payloadJson),
     nextCursor: asStr(r.nextCursor),
     replacementNode: normalizePluginViewNode(r.replacementNode),
+  };
+}
+
+// ==============================
+// 导出权限分级与宿主审批/扩展点归一化函数（plan/0063）
+// ==============================
+
+const HIGH_RISK_PERMISSIONS = new Set<string>([
+  'workspace:write',
+  'workspace:create',
+  'git:stage',
+  'git:commit',
+  'git:worktree_create',
+  'session:deliver',
+  'session:send',
+  'sessions:deliver',
+  'secrets:read',
+  'browser:cookies',
+]);
+
+const SENSITIVE_PERMISSION_PREFIXES = [
+  'workspace:',
+  'git:',
+  'project:',
+  'session:',
+  'sessions:',
+  'subsession:',
+  'usage:',
+  'quota:',
+  'skills:',
+  'mcp:',
+  'background:',
+  'catalog:',
+  'events:',
+  'net:',
+  'network:',
+  'secret:',
+  'secrets:',
+] as const;
+
+/**
+ * 将权限声明字符串划分为标准 / 敏感 / 高风险三级，用于安装与升级时的权限分层展示。
+ */
+export function classifyPluginPermissionRisk(permission: string): PluginPermissionRiskTier {
+  const perm = permission.trim().toLowerCase();
+  if (!perm) return 'standard';
+  if (HIGH_RISK_PERMISSIONS.has(perm) || perm.startsWith('shell:')) return 'high_risk';
+  if (SENSITIVE_PERMISSION_PREFIXES.some((prefix) => perm.startsWith(prefix))) {
+    return 'sensitive';
+  }
+  return 'standard';
+}
+
+/**
+ * 将插件权限标识转换为面向用户的可读中文说明（遵守 `spec/0007` L0-L2 文案规范）。
+ */
+export function describePluginPermission(permission: string): {
+  readonly label: string;
+  readonly risk: PluginPermissionRiskTier;
+} {
+  const perm = permission.trim();
+  const risk = classifyPluginPermissionRisk(perm);
+  if (perm.startsWith('net:')) {
+    return { label: `访问外部网络（${perm.slice(4)}）`, risk };
+  }
+  switch (perm) {
+    case 'workspace:read':
+      return { label: '读取当前项目文件内容', risk };
+    case 'workspace:write':
+      return { label: '提议并修改项目文件（每次需您确认）', risk };
+    case 'git:read':
+      return { label: '查看代码变更与分支状态', risk };
+    case 'git:stage':
+      return { label: '暂存代码变更（每次需您确认）', risk };
+    case 'git:commit':
+      return { label: '创建代码提交（每次需您确认）', risk };
+    case 'git:worktree_create':
+      return { label: '创建独立工作副本（每次需您确认）', risk };
+    case 'sessions:read':
+      return { label: '查看对话列表与状态摘要', risk };
+    case 'sessions:messages':
+      return { label: '读取对话消息内容', risk };
+    case 'sessions:deliver':
+      return { label: '向对话排队发送内容', risk };
+    case 'project:read':
+      return { label: '查看当前项目挂载结构', risk };
+    case 'usage:read':
+      return { label: '查看配额与用量摘要', risk };
+    case 'catalog:read':
+      return { label: '查看可用模型与技能目录', risk };
+    case 'storage:own':
+    case 'storage:write':
+      return { label: '保存扩展自身配置', risk };
+    case 'secrets:read':
+      return { label: '读取扩展专属凭据', risk };
+    case 'ui:toast':
+      return { label: '显示界面提示通知', risk };
+    case 'ui:open_tab':
+      return { label: '切换右侧扩展面板', risk };
+    case 'ui:open_sheet':
+      return { label: '展开扩展详情视图', risk };
+    case 'ui:compose_quote':
+      return { label: '向输入框填入引用内容', risk };
+    case 'events:workspace':
+      return { label: '订阅项目文件变更通知', risk };
+    case 'events:sessions':
+      return { label: '订阅对话状态变更通知', risk };
+    case 'events:turns':
+      return { label: '订阅回复进度与完成通知', risk };
+    case 'events:approvals':
+      return { label: '订阅审批状态通知', risk };
+    default:
+      return {
+        label: perm.startsWith('events:') ? `订阅事件通知（${perm.slice(7)}）` : perm,
+        risk,
+      };
+  }
+}
+
+export function normalizePluginActionApprovalState(raw: unknown): PluginActionApprovalStateDto {
+  const s = asStr(raw).toUpperCase();
+  if (s === 'PLUGIN_ACTION_APPROVAL_STATE_PENDING' || s === 'PENDING' || raw === 1) return 'pending';
+  if (s === 'PLUGIN_ACTION_APPROVAL_STATE_APPROVED' || s === 'APPROVED' || raw === 2) return 'approved';
+  if (s === 'PLUGIN_ACTION_APPROVAL_STATE_DENIED' || s === 'DENIED' || raw === 3) return 'denied';
+  if (s === 'PLUGIN_ACTION_APPROVAL_STATE_EXPIRED' || s === 'EXPIRED' || raw === 4) return 'expired';
+  if (s === 'PLUGIN_ACTION_APPROVAL_STATE_REVOKED' || s === 'REVOKED' || raw === 5) return 'revoked';
+  return 'unspecified';
+}
+
+export function normalizePluginActionApproval(raw: unknown): PluginActionApprovalDto {
+  const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  return {
+    approvalId: asStr(r.approvalId ?? r.approval_id),
+    pluginId: asStr(r.pluginId ?? r.plugin_id),
+    pluginDisplayName:
+      asStr(r.pluginDisplayName ?? r.plugin_display_name) || asStr(r.pluginId ?? r.plugin_id),
+    actionKind: asStr(r.actionKind ?? r.action_kind),
+    targetSummary: asStr(r.targetSummary ?? r.target_summary),
+    previewDiff: asStr(r.previewDiff ?? r.preview_diff),
+    contentSha256: asStr(r.contentSha256 ?? r.content_sha256),
+    reason: asStr(r.reason),
+    projectId: asStr(r.projectId ?? r.project_id),
+    sessionId: asStr(r.sessionId ?? r.session_id),
+    mountId: asStr(r.mountId ?? r.mount_id),
+    state: normalizePluginActionApprovalState(r.state),
+    createdUnixMs: asNum(r.createdUnixMs ?? r.created_unix_ms),
+    expiresUnixMs: asNum(r.expiresUnixMs ?? r.expires_unix_ms),
+    resolvedUnixMs: asNum(r.resolvedUnixMs ?? r.resolved_unix_ms),
+  };
+}
+
+export function normalizePluginSlashCommandDescriptor(
+  raw: unknown,
+): PluginSlashCommandDescriptorDto {
+  const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  return {
+    pluginId: asStr(r.pluginId ?? r.plugin_id),
+    pluginDisplayName:
+      asStr(r.pluginDisplayName ?? r.plugin_display_name) || asStr(r.pluginId ?? r.plugin_id),
+    name: asStr(r.name),
+    qualifiedCommand: asStr(r.qualifiedCommand ?? r.qualified_command),
+    description: asStr(r.description),
+    argumentHint: asStr(r.argumentHint ?? r.argument_hint),
+  };
+}
+
+export function normalizePluginMentionCandidate(raw: unknown): PluginMentionCandidateDto {
+  const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  return {
+    pluginId: asStr(r.pluginId ?? r.plugin_id),
+    pluginDisplayName:
+      asStr(r.pluginDisplayName ?? r.plugin_display_name) || asStr(r.pluginId ?? r.plugin_id),
+    id: asStr(r.id),
+    label: asStr(r.label),
+    subtitle: asStr(r.subtitle),
+    insertToken: asStr(r.insertToken ?? r.insert_token),
+    icon: asStr(r.icon),
   };
 }
 

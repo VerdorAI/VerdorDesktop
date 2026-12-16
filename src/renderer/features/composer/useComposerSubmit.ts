@@ -11,6 +11,7 @@ import { getVerdorClient } from '@/platform/runtime';
 import { useProjectStore } from '@/stores/project.store';
 import { useArchiveActions } from '@/features/archive/ArchiveProvider';
 import { useArchiveStore } from '@/stores/archive.store';
+import { usePluginStore } from '@/stores/plugin.store';
 import { useSessionStore } from '@/stores/session.store';
 import { useUiStore } from '@/stores/ui.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
@@ -409,6 +410,43 @@ export function useComposerSubmit({
         }
         pushToast('已清空当前草稿与附件');
         return 'sent';
+      }
+
+      // 0.1 协议级扩展斜杠命令（command.slash@v1）：由宿主路由至对应扩展，不发送给大模型。
+      if (parsedSlash) {
+        const cleanCmd = parsedSlash.name.trim().replace(/^\/+/, '').toLowerCase();
+        const pluginStore = usePluginStore.getState();
+        const matchedPluginCmd = pluginStore.slashCommands.find((cmd) => {
+          const qualified = (cmd.qualifiedCommand || cmd.name).trim().replace(/^\/+/, '').toLowerCase();
+          return qualified === cleanCmd;
+        });
+        if (matchedPluginCmd) {
+          const sessionProjectId = useSessionStore.getState().view.session?.projectId ?? '';
+          const res = await pluginStore.invokePluginSlashCommand({
+            pluginId: matchedPluginCmd.pluginId,
+            workspaceRoot: effectiveWorkspaceRoot,
+            projectId: sessionProjectId,
+            sessionId: submitSessionId ?? '',
+            command: matchedPluginCmd.qualifiedCommand || `/${matchedPluginCmd.name}`,
+            arguments: parsedSlash.args.join(' '),
+          });
+          clearSubmittedDraftAfterAck();
+          if (!res) {
+            pushToast('当前设备暂不支持执行扩展斜杠指令', 'warning');
+            return 'failed';
+          }
+          if (!res.ok) {
+            pushToast(res.errorMessage || '扩展指令执行失败', 'error');
+            return 'failed';
+          }
+          if (res.outputMarkdown.trim()) {
+            const firstLine = res.outputMarkdown.trim().split('\n')[0] ?? '扩展指令已完成';
+            pushToast(firstLine.slice(0, 140), 'info');
+          } else if (!res.composeQuote) {
+            pushToast(`已执行扩展指令 /${cleanCmd}`, 'info');
+          }
+          return 'sent';
+        }
       }
 
       // 保留原草稿与附件直到恢复成功；切换会话或编辑过草稿则不再发送。

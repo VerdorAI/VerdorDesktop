@@ -16,6 +16,8 @@ export interface ProtoGrpcType {
         BrowserImportCookiesResponse: MessageTypeDefinition
         CheckMarketUpdatesRequest: MessageTypeDefinition
         CheckMarketUpdatesResponse: MessageTypeDefinition
+        CompletePluginMentionRequest: MessageTypeDefinition
+        CompletePluginMentionResponse: MessageTypeDefinition
         ExternalMcpServerPreview: MessageTypeDefinition
         ExternalPluginCandidate: MessageTypeDefinition
         ExternalPluginEcosystem: EnumTypeDefinition
@@ -39,6 +41,8 @@ export interface ProtoGrpcType {
         InstallMarketItemResponse: MessageTypeDefinition
         InvokePluginActionRequest: MessageTypeDefinition
         InvokePluginActionResponse: MessageTypeDefinition
+        InvokePluginSlashCommandRequest: MessageTypeDefinition
+        InvokePluginSlashCommandResponse: MessageTypeDefinition
         LinkCard: MessageTypeDefinition
         LinkCardAuthor: MessageTypeDefinition
         LinkCardBadge: MessageTypeDefinition
@@ -49,8 +53,12 @@ export interface ProtoGrpcType {
         LinkCardTone: EnumTypeDefinition
         ListMarketSourcesRequest: MessageTypeDefinition
         ListMarketSourcesResponse: MessageTypeDefinition
+        ListPendingPluginApprovalsRequest: MessageTypeDefinition
+        ListPendingPluginApprovalsResponse: MessageTypeDefinition
         ListPluginBoardStatusRequest: MessageTypeDefinition
         ListPluginBoardStatusResponse: MessageTypeDefinition
+        ListPluginSlashCommandsRequest: MessageTypeDefinition
+        ListPluginSlashCommandsResponse: MessageTypeDefinition
         ListPluginsRequest: MessageTypeDefinition
         ListPluginsResponse: MessageTypeDefinition
         MarketArtifactSpec: MessageTypeDefinition
@@ -61,13 +69,17 @@ export interface ProtoGrpcType {
         MarketSourceInfo: MessageTypeDefinition
         MarketUpdateEntry: MessageTypeDefinition
         MarketVersionSpec: MessageTypeDefinition
+        PluginActionApprovalInfo: MessageTypeDefinition
+        PluginActionApprovalState: EnumTypeDefinition
         PluginBoardStatusItem: MessageTypeDefinition
         PluginInfo: MessageTypeDefinition
         PluginLifecycleState: EnumTypeDefinition
         PluginLinkRuleInfo: MessageTypeDefinition
+        PluginMentionCandidateItem: MessageTypeDefinition
         PluginRightSideInfo: MessageTypeDefinition
         PluginRuntimeKind: EnumTypeDefinition
         PluginService: SubtypeConstructor<typeof grpc.Client, _verdor_core_v1_PluginServiceClient> & { service: _verdor_core_v1_PluginServiceDefinition }
+        PluginSlashCommandDescriptor: MessageTypeDefinition
         PluginSourceKind: EnumTypeDefinition
         PluginToolInfo: MessageTypeDefinition
         PluginTuiDirtyRow: MessageTypeDefinition
@@ -83,12 +95,18 @@ export interface ProtoGrpcType {
         RemoveMarketSourceResponse: MessageTypeDefinition
         RenderPluginTuiRequest: MessageTypeDefinition
         RenderPluginTuiResponse: MessageTypeDefinition
+        ResolvePluginApprovalRequest: MessageTypeDefinition
+        ResolvePluginApprovalResponse: MessageTypeDefinition
+        ResolvePluginMentionRequest: MessageTypeDefinition
+        ResolvePluginMentionResponse: MessageTypeDefinition
         ScanLocalExternalPluginsRequest: MessageTypeDefinition
         ScanLocalExternalPluginsResponse: MessageTypeDefinition
         SearchMarketRequest: MessageTypeDefinition
         SearchMarketResponse: MessageTypeDefinition
         SetPluginTrustRequest: MessageTypeDefinition
         SetPluginTrustResponse: MessageTypeDefinition
+        SuggestPluginCommitMessageRequest: MessageTypeDefinition
+        SuggestPluginCommitMessageResponse: MessageTypeDefinition
         UninstallPluginRequest: MessageTypeDefinition
         UninstallPluginResponse: MessageTypeDefinition
         UpdateImportedPluginRequest: MessageTypeDefinition

@@ -1,6 +1,7 @@
 // Original file: proto/verdor/core/v1/notice.proto
 
 import type { PluginLifecycleState as _verdor_core_v1_PluginLifecycleState, PluginLifecycleState__Output as _verdor_core_v1_PluginLifecycleState__Output } from '../../../verdor/core/v1/PluginLifecycleState';
+import type { Long } from '@grpc/proto-loader';
 
 export interface PluginStateChangedNotice {
   'pluginId'?: (string);
@@ -10,6 +11,7 @@ export interface PluginStateChangedNotice {
   'enabled'?: (boolean);
   'reason'?: (string);
   'manifestHash'?: (string);
+  'grantRevision'?: (number | string | Long);
 }
 
 export interface PluginStateChangedNotice__Output {
@@ -20,4 +22,5 @@ export interface PluginStateChangedNotice__Output {
   'enabled': (boolean);
   'reason': (string);
   'manifestHash': (string);
+  'grantRevision': (string);
 }

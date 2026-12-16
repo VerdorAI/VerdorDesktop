@@ -10,6 +10,7 @@ import type {
   HarnessInfo__Output,
   HarnessKind,
   MentionCandidate__Output,
+  PluginMentionCandidateDto,
   SessionConfigOption__Output as ProtoSessionConfigOption__Output,
   TurnAttachmentInput,
 } from '@shared/types/index';
@@ -19,6 +20,7 @@ import { evaluateHarnessCapabilities } from '@/entities/harness/capabilities';
 import { cn } from '@/lib/utils';
 import { getVerdorClient } from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
+import { usePluginStore } from '@/stores/plugin.store';
 import {
   resolveActiveMountForSession,
   resolveSessionFocusWorkspaceRoot,
@@ -359,7 +361,12 @@ const DraftComposer = React.memo(function DraftComposer({
   const loadDraftSkills = useWorkspaceStore((s) => s.loadDraftSkills);
   const completeMention = useWorkspaceStore((s) => s.completeMention);
   const composerQuotes = useWorkspaceStore((s) => s.composerQuotes);
+  const enqueueComposerQuote = useWorkspaceStore((s) => s.enqueueComposerQuote);
   const removeComposerQuote = useWorkspaceStore((s) => s.removeComposerQuote);
+  const pluginSlashCommands = usePluginStore((s) => s.slashCommands);
+  const pendingPluginComposeQuote = usePluginStore((s) => s.pendingComposeQuote);
+  const setPendingPluginComposeQuote = usePluginStore((s) => s.setPendingComposeQuote);
+  const resolvePluginMention = usePluginStore((s) => s.resolvePluginMention);
   const openRightSideForFile = useWorkspaceStore((s) => s.openRightSideForFile);
   const openRightSideForFolder = useWorkspaceStore((s) => s.openRightSideForFolder);
 
@@ -1446,6 +1453,75 @@ const DraftComposer = React.memo(function DraftComposer({
     [caretTrigger, closePopovers],
   );
 
+  // 协议级扩展 @-引用（context.mention@v1）：解析后以可见引用卡片呈现在输入舱，绝不静默注入隐藏上下文。
+  const handleSelectAtPluginMention = React.useCallback(
+    (candidate: PluginMentionCandidateDto) => {
+      const token = candidate.insertToken || `plugin:${candidate.pluginId}:${candidate.id}`;
+      editorRef.current?.insertChipAtCaret(
+        {
+          targetKey: token,
+          displayName: candidate.label || candidate.id,
+          pluginMeta: {
+            tone: 'plugin',
+            badgeText: candidate.pluginDisplayName || candidate.pluginId,
+          },
+        },
+        caretTrigger?.kind === 'mention' ? caretTrigger : null,
+      );
+      closePopovers();
+
+      void resolvePluginMention({
+        pluginId: candidate.pluginId,
+        workspaceRoot: effectiveWorkspaceRoot,
+        projectId: sessionSummary?.projectId ?? '',
+        sessionId: effectiveSessionId ?? '',
+        mentionId: candidate.id,
+        insertToken: candidate.insertToken,
+      })
+        .then((res) => {
+          if (!res || !res.ok) {
+            if (res?.errorMessage) {
+              pushToast(res.errorMessage, 'warning');
+            }
+            return;
+          }
+          const visibleText = (res.previewMarkdown || res.resolvedContext || '').trim();
+          if (visibleText) {
+            enqueueComposerQuote({
+              kind: 'code',
+              label: res.title || `${candidate.pluginDisplayName}: ${candidate.label}`,
+              filePath: res.title || `${candidate.pluginDisplayName}: ${candidate.label}`,
+              startLine: 1,
+              endLine: Math.max(1, visibleText.split('\n').length),
+              snippet: visibleText,
+            });
+          }
+        })
+        .catch((err) => {
+          pushToast(err instanceof Error ? err.message : '解析扩展引用内容失败', 'warning');
+        });
+    },
+    [
+      caretTrigger,
+      closePopovers,
+      effectiveSessionId,
+      effectiveWorkspaceRoot,
+      enqueueComposerQuote,
+      pushToast,
+      resolvePluginMention,
+      sessionSummary?.projectId,
+    ],
+  );
+
+  // 消费插件动作或斜杠命令注入的待填入引用文本（可见插入输入框）。
+  React.useEffect(() => {
+    if (!pendingPluginComposeQuote) return;
+    const text = pendingPluginComposeQuote;
+    setPendingPluginComposeQuote(null);
+    editorRef.current?.insertTextAtCaret(text);
+    editorRef.current?.focus();
+  }, [pendingPluginComposeQuote, setPendingPluginComposeQuote]);
+
   const handleCompactContext = React.useCallback(() => {
     if (!effectiveSessionId || sendingCommand) return;
     void sendCommand({
@@ -1835,6 +1911,7 @@ const DraftComposer = React.memo(function DraftComposer({
               query={mentionQuery}
               onSelect={handleSelectMention}
               onSelectSession={handleSelectMentionSession}
+              onSelectPluginMention={handleSelectAtPluginMention}
               onClose={closePopovers}
             />
 
@@ -1855,6 +1932,7 @@ const DraftComposer = React.memo(function DraftComposer({
               query={slashQuery}
               commands={slashCommands}
               skills={workspaceSkills}
+              pluginCommands={pluginSlashCommands}
               harness={activeHarnessInfo}
               capabilities={sessionCaps}
               onSelect={handleSelectSlash}
