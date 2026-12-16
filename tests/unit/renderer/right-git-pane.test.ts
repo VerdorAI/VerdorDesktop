@@ -9,6 +9,7 @@ import { GitDiffSheet } from '@/features/right-side/git/GitDiffSheet';
 import {
   buildAnchorDiffWindow,
   DIFF_WINDOW_MAX_MOUNTED,
+  fitDiffWindowToViewport,
   isIndexInDiffWindow,
   shouldPrefetchGitListDiffs,
   stepDiffWindow,
@@ -68,6 +69,20 @@ describe('Right Git workspace contracts', () => {
     expect(index).toMatchObject({ source: 'daemon_rpc', filePath: path, staged: true, unifiedDiff: patch });
     expect(disk.staged).toBe(false);
     expect(Object.keys(ws().fileDiffCache)).toEqual([fileDiffKey(root, path, true), fileDiffKey(root, path, false)]);
+    expect(getFileDiff).toHaveBeenCalledTimes(2);
+  });
+
+  it('取消后台预拉后，同一轮挂载的邻近文件可以立即按前台优先级重新读取', async () => {
+    const getFileDiff = vi.fn(async () => rpcDiff);
+    client({ getFileDiff });
+    const first = ws().loadFileDiff(root, 'first.ts', false, { priority: 'low' });
+    const queued = ws().loadFileDiff(root, path, false, { priority: 'low' });
+    ws().cancelLowPriorityDiffLoads();
+    const visible = ws().loadFileDiff(root, path, false, { priority: 'normal' });
+
+    await expect(queued).rejects.toBeInstanceOf(DiffLoadCancelledError);
+    await expect(visible).resolves.toMatchObject({ filePath: path, unifiedDiff: patch });
+    await first;
     expect(getFileDiff).toHaveBeenCalledTimes(2);
   });
 
@@ -278,6 +293,38 @@ describe('Right Git workspace contracts', () => {
     ).length;
     expect(mountedCount).toBe(3); // [19, 20, 21]
     expect(offscreenPlaceholderCount).toBe(47);
+  });
+
+  it('自动定位后无需滚动即可分批填满视口，正文变矮或跳到末尾时也能向前补齐', () => {
+    const viewport = { top: 0, bottom: 660 };
+    const fit = (win: ReturnType<typeof buildAnchorDiffWindow>, topIndex: number, height: number) =>
+      fitDiffWindowToViewport(win, 50, viewport, (index) => ({
+        top: (index - topIndex) * height, bottom: (index + 1 - topIndex) * height,
+      }));
+    const anchor = buildAnchorDiffWindow(50, 25);
+    expect(fit(anchor, 25, 500)).toBe(anchor);
+    const expanded = fit(anchor, 25, 120);
+    expect(expanded).toEqual({ start: 24, end: 29 });
+    const filled = fit(expanded, 25, 120);
+    expect(filled.end).toBeGreaterThanOrEqual(30);
+    expect(filled.end - filled.start + 1).toBeLessThanOrEqual(DIFF_WINDOW_MAX_MOUNTED);
+    expect(fit(filled, 25, 120)).toBe(filled);
+
+    const end = buildAnchorDiffWindow(50, 49);
+    const backfilled = fit(fit(end, 44, 110), 44, 110);
+    expect(backfilled.start).toBeLessThanOrEqual(44);
+    expect(backfilled.end).toBe(49);
+  });
+
+  it('两端均靠近视口时不反复卸载可见文件，出现缺口只替换完全离屏的项', () => {
+    const full = { start: 10, end: 17 };
+    const boundsAt = (index: number) => ({ top: (index - 10) * 100, bottom: (index - 9) * 100 });
+    const fit = (top: number, bottom: number) => fitDiffWindowToViewport(full, 50, { top, bottom }, boundsAt);
+    expect(fit(10, 780)).toBe(full);
+    expect(fit(-10, 810)).toBe(full);
+    expect(fit(120, 840)).toEqual({ start: 11, end: 18 });
+    expect(fit(-40, 680)).toEqual({ start: 9, end: 16 });
+    expect(fit(0, 0)).toBe(full);
   });
 
   it('BUG 0020 契约防线: 严格遵循 sheet-on-select（未点击绝不自动弹 Sheet），仅在列表合上态按视口步进预拉并在 Sheet 展开后立即让路', () => {

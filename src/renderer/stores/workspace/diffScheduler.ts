@@ -116,7 +116,7 @@ export class DiffLoadScheduler {
    * 仅取消全部尚未发出的 `'low'` 低优渐进预热任务（保留 `'high'` 与 `'normal'` 任务）。
    * 用于用户离开 Diff 激活查看态、收起面板或窗口隐藏时即刻止住后台渐进加载。
    */
-  public cancelLowPriority(): number {
+  public cancelLowPriority(onCancel?: (key: string) => void): number {
     this.clearLowPaceTimer();
     let cancelled = 0;
     for (let i = this.queue.length - 1; i >= 0; i -= 1) {
@@ -124,6 +124,7 @@ export class DiffLoadScheduler {
       if (task.priority !== 'low') continue;
       this.queue.splice(i, 1);
       this.queuedByKey.delete(task.key);
+      onCancel?.(task.key);
       task.reject(new DiffLoadCancelledError());
       cancelled += 1;
     }

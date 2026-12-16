@@ -77,6 +77,40 @@ export function stepDiffWindow(
   return { start, end };
 }
 
+const SCROLL_EDGE_THRESHOLD_PX = 240;
+
+type VerticalBounds = Pick<DOMRect, 'top' | 'bottom'>;
+
+/** 按实测视口补齐锚点附近的内容。预加载时保留对侧缓冲区，有可见缺口时才借用它。 */
+export function fitDiffWindowToViewport(
+  current: DiffRenderWindow,
+  total: number,
+  viewport: VerticalBounds,
+  boundsAt: (index: number) => VerticalBounds | undefined,
+): DiffRenderWindow {
+  if (viewport.bottom <= viewport.top || current.start > current.end) return current;
+  const head = boundsAt(current.start);
+  const tail = boundsAt(current.end);
+  if (!head || !tail || head.top >= viewport.bottom || tail.bottom <= viewport.top) return current;
+
+  const above = current.start > 0 ? head.top - viewport.top : -Infinity;
+  const below = current.end < total - 1 ? viewport.bottom - tail.bottom : -Infinity;
+  const gap = Math.max(above, below);
+  if (gap <= -SCROLL_EDGE_THRESHOLD_PX) return current;
+
+  // 两端同时靠近边界时优先填较大的缺口，绝不为扩窗卸载视口内的正文，避免来回换窗。
+  const down = below >= above;
+  const buffer = gap > 0 ? 0 : SCROLL_EDGE_THRESHOLD_PX;
+  let room = DIFF_WINDOW_MAX_MOUNTED - (current.end - current.start + 1);
+  for (let offset = 0; room < DIFF_WINDOW_STEP_BATCH; offset++) {
+    const rect = boundsAt(down ? current.start + offset : current.end - offset);
+    if (!rect || (down ? rect.bottom > viewport.top - buffer : rect.top < viewport.bottom + buffer)) break;
+    room++;
+  }
+  if (room <= 0) return current;
+  return stepDiffWindow(current, total, down ? 'down' : 'up', Math.min(room, DIFF_WINDOW_STEP_BATCH));
+}
+
 /**
  * 判断指定文件索引是否位于当前活跃渲染窗口内。
  */

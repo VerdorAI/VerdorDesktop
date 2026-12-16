@@ -29,8 +29,8 @@ import {
   buildAnchorDiffWindow,
   clampDiffWindow,
   DIFF_SECTION_DEFAULT_PLACEHOLDER_HEIGHT,
+  fitDiffWindowToViewport,
   isIndexInDiffWindow,
-  stepDiffWindow,
   type DiffRenderWindow,
 } from './gitDiffWindow';
 
@@ -84,8 +84,6 @@ function matchingLine(section: HTMLElement | undefined, line: number, side?: Sel
     `[data-slot="diff-code-line"][data-side="additions"][data-line="${line}"], ${query}:not([data-line-type="change-deletion"])`,
   );
 }
-
-const SCROLL_EDGE_THRESHOLD_PX = 240;
 
 export function GitDiffSheet(props: GitDiffSheetProps) {
   const { root, files, active, activeViewing = true, comments, moveTo, onActive, onNavigate, onComment, onClose, onStage, writable, pendingReview } = props;
@@ -232,6 +230,41 @@ export function GitDiffSheet(props: GitDiffSheetProps) {
     }
   }, []);
 
+  const fitViewport = React.useCallback((viewport: DOMRect) => {
+    const win = renderWindowRef.current;
+    const next = fitDiffWindowToViewport(win, files.length, viewport, (i) => {
+      const file = files[i];
+      return file && sections.current.get(gitFileId(file))?.getBoundingClientRect();
+    });
+    if (next !== win) setRenderWindow((prev) => prev === win ? next : prev);
+  }, [files]);
+
+  // 自动定位不一定产生 scroll。首帧、扩窗和异步正文重排后都补齐视口，但不改变用户点选的文件。
+  React.useEffect(() => {
+    const scroller = scroll.current;
+    if (!activeViewing || !contentReady || !scroller || !files.length) return;
+    let frame: number | null = null;
+    const schedule = () => {
+      if (frame !== null) return;
+      frame = requestAnimationFrame(() => {
+        frame = null;
+        fitViewport(scroller.getBoundingClientRect());
+      });
+    };
+    schedule();
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(schedule);
+    observer?.observe(scroller);
+    for (let i = renderWindow.start; i <= renderWindow.end; i++) {
+      const file = files[i];
+      const section = file && sections.current.get(gitFileId(file));
+      if (section) observer?.observe(section);
+    }
+    return () => {
+      observer?.disconnect();
+      if (frame !== null) cancelAnimationFrame(frame);
+    };
+  }, [activeViewing, contentReady, files, fitViewport, renderWindow]);
+
   const syncScrollAndStepWindow = React.useCallback(() => {
     const scroller = scroll.current;
     if (!scroller) return;
@@ -246,7 +279,7 @@ export function GitDiffSheet(props: GitDiffSheetProps) {
         const id = gitFileId(file);
         const rect = sections.current.get(id)?.getBoundingClientRect();
         if (!rect) continue;
-        if (rect.bottom > viewport.top + 30) {
+        if (rect.top <= viewport.top + 30 && rect.bottom > viewport.top + 30) {
           current = id;
           break;
         }
@@ -257,32 +290,17 @@ export function GitDiffSheet(props: GitDiffSheetProps) {
           const id = gitFileId(files[i]!);
           const rect = sections.current.get(id)?.getBoundingClientRect();
           if (rect && rect.bottom > viewport.top + 30) {
-            current = id;
+            if (id !== active) onActive(id);
             setRenderWindow(buildAnchorDiffWindow(files.length, i));
-            break;
+            return;
           }
         }
       }
       if (current && current !== active) onActive(current);
     }
 
-    if (win.end < files.length - 1 && win.end >= 0) {
-      const tailFile = files[win.end];
-      const tailRect = tailFile ? sections.current.get(gitFileId(tailFile))?.getBoundingClientRect() : null;
-      if (tailRect && tailRect.bottom - viewport.bottom < SCROLL_EDGE_THRESHOLD_PX) {
-        setRenderWindow((prev) => stepDiffWindow(prev, files.length, 'down'));
-        return;
-      }
-    }
-
-    if (win.start > 0) {
-      const headFile = files[win.start];
-      const headRect = headFile ? sections.current.get(gitFileId(headFile))?.getBoundingClientRect() : null;
-      if (headRect && viewport.top - headRect.top < SCROLL_EDGE_THRESHOLD_PX) {
-        setRenderWindow((prev) => stepDiffWindow(prev, files.length, 'up'));
-      }
-    }
-  }, [active, files, onActive]);
+    fitViewport(viewport);
+  }, [active, files, fitViewport, onActive]);
 
   const handleScroll = React.useCallback(() => {
     if (scrollRaf.current !== null) return;

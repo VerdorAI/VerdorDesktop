@@ -3115,7 +3115,8 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
     },
 
     cancelLowPriorityDiffLoads: () => {
-      diffScheduler.cancelLowPriority();
+      // 同一轮 effect 清理后可能立即挂载该文件，不能等 Promise.finally 才移除已取消的请求。
+      diffScheduler.cancelLowPriority((key) => diffRequests.delete(key));
     },
 
     setDiffViewActivity: (active, roots, sheetActive = false) => {
@@ -3146,7 +3147,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
         prev.diffActiveRoots.every((item, idx) => item === normalizedRoots[idx]);
 
       if (!effectiveSheetActive) {
-        diffScheduler.cancelLowPriority();
+        get().cancelLowPriorityDiffLoads();
       }
 
       if (sameRoots && prev.diffSheetActive === effectiveSheetActive) {
