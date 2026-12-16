@@ -1324,6 +1324,7 @@ export function DiffViewer({
         data-lang-family={activeFamily}
         className={cn(
           'verdor-code-editor verdor-code-editor--static overflow-auto verdor-code-surface',
+          wrapLines && '[&_tr[data-slot=diff-code-line]>td]:align-top',
           !canUsePierre && 'py-1.5',
         )}
         style={maxHeight !== undefined ? { maxHeight } : undefined}

@@ -173,6 +173,20 @@ describe('代码高亮与 Diff 渲染分层：CodeBlock（CM6/Lezer）与 DiffVi
     expect(diffHtml).not.toContain('diffs-container');
   });
 
+  it('自动换行时行号和增删符号与首行代码顶部对齐，不改横向滚动模式', () => {
+    const render = (wrapLines: boolean) => renderToStaticMarkup(
+      React.createElement(DiffViewer, {
+        filePath: 'example.ts', mode: 'unified', hideHeader: true, wrapLines,
+        diff: `@@ -724 +726 @@\n-${'old '.repeat(40)}\n+${'new '.repeat(40)}\n`,
+      }),
+    );
+    const wrapped = render(true);
+    expect(wrapped).toContain('data-column-number="724"');
+    expect(wrapped).toContain('data-column-number="726"');
+    expect(wrapped).toContain('[&amp;_tr[data-slot=diff-code-line]&gt;td]:align-top');
+    expect(render(false)).not.toContain(']:align-top');
+  });
+
   it('parseMergeConflictDocument 与 DiffViewer 合并冲突视图支持标准冲突、diff3 与三选一按钮，computeInlineDiffRange 精准定位变更', () => {
     const conflictText = [
       'name: Release',
