@@ -219,6 +219,8 @@ RemoteQueueItemActions.displayName = 'RemoteQueueItemActions';
  * {@link RemoteQueueRimContent} 属性。
  */
 export interface RemoteQueueRimContentProps {
+  /** 多条待发消息默认只展示队首，与本机队列一致。 */
+  readonly defaultExpanded?: boolean;
   /** 远端队列是否处于暂停态。 */
   readonly paused: boolean;
   /** 远端队列暂停或状态说明。 */
@@ -278,60 +280,133 @@ export const RemoteQueueRimContent: React.FC<RemoteQueueRimContentProps> = React
     onQueueAction,
     onRecoverDraft,
     renderItemActions,
+    defaultExpanded = false,
   }) {
+    const count = steering.length + followUp.length;
+    const [expanded, setExpanded] = React.useState(defaultExpanded);
+    React.useEffect(() => {
+      if (count <= 1) setExpanded(false);
+    }, [count]);
+
+    const stacked = count > 1 && !expanded;
+    const summary = (
+      <>
+        <span role="status" className="min-w-0 break-words">
+          {paused ? '已暂停 · ' : ''}
+          {recoverable.length ? `${recoverable.length} 条待核对` : statusLabel || '等待发送'}
+          {reason ? `：${reason}` : ''}
+        </span>
+        <span className="shrink-0 font-mono text-[11px] text-muted-foreground tabular">{count} 条</span>
+      </>
+    );
+
+    // 插入消息在前，排队消息在后；折叠只改变可见范围，不改动各自的投递 ID 和操作。
+    const renderRow = (index: number) => {
+      const isSteering = index < steering.length;
+      const offset = isSteering ? index : index - steering.length;
+      const text = isSteering ? steering[offset] : followUp[offset];
+      const id = isSteering ? steeringIds?.[offset] : followUpIds?.[offset];
+      return (
+        <div key={id || `queue-${index}`} className="flex min-w-0 items-center gap-1.5 rounded-lg bg-background/80 px-2.5 py-1">
+          {isSteering ? (
+            <span className="shrink-0 rounded bg-amber/12 px-1 py-0.5 text-[10px] font-medium text-amber">插入</span>
+          ) : (
+            <span className="shrink-0 rounded bg-primary/12 px-1 py-0.5 text-[10px] font-medium text-primary">排队</span>
+          )}
+          <span className="min-w-0 flex-1 truncate text-foreground/85 select-text">{text}</span>
+          {stacked && index === 0 ? (
+            <button
+              type="button"
+              data-slot="remote-queue-stack-toggle"
+              aria-label={`展开全部 ${count} 条待发消息`}
+              aria-expanded={false}
+              onClick={() => setExpanded(true)}
+              className="inline-flex shrink-0 cursor-pointer items-center gap-0.5 rounded-full bg-accent/80 px-1.5 py-0.5 font-mono text-[10.5px] tabular hover:text-foreground"
+            >
+              +{count - 1}
+              <ChevronUp className="size-3" aria-hidden="true" />
+            </button>
+          ) : null}
+          {renderItemActions(id, index > 0, !isSteering)}
+        </div>
+      );
+    };
+
     return (
       <div
         role="region"
         aria-label="等待发送队列"
         data-slot="remote-queue-bar"
+        data-stacked={stacked}
         className="space-y-1.5 px-3 py-2"
       >
         <div className="flex items-center justify-between gap-2 text-[11.5px]">
-          <div className="flex items-center gap-2 font-medium text-foreground">
-            <span role="status">
-              {paused ? '已暂停 · ' : ''}
-              {recoverable.length ? `${recoverable.length} 条待核对` : statusLabel || '等待发送'}
-              {reason ? `：${reason}` : ''}
-            </span>
-            <span className="font-mono text-[11px] text-muted-foreground tabular">
-              {steering.length + followUp.length} 条
-            </span>
-          </div>
-          <div className="flex items-center gap-1.5">
+          {count > 1 ? (
+            <button
+              type="button"
+              data-slot="remote-queue-toggle"
+              aria-expanded={expanded}
+              aria-label={expanded ? '收起待发队列' : `展开全部 ${count} 条待发消息`}
+              onClick={() => setExpanded((prev) => !prev)}
+              className="flex min-w-0 cursor-pointer items-center gap-1.5 rounded-sm text-left font-medium text-foreground tx-fast hover:text-primary"
+            >
+              {summary}
+              {expanded ? (
+                <ChevronDown className="size-3.5 shrink-0" aria-hidden="true" />
+              ) : (
+                <ChevronUp className="size-3.5 shrink-0" aria-hidden="true" />
+              )}
+            </button>
+          ) : (
+            <div className="flex min-w-0 items-center gap-2 font-medium text-foreground">{summary}</div>
+          )}
+          <div className="flex shrink-0 items-center gap-0.5 text-muted-foreground">
             {paused && hasPendingRemote ? (
               <button
                 type="button"
                 data-slot="remote-queue-resume-btn"
+                aria-label="恢复发送"
+                title="恢复发送"
                 disabled={busy || hasBlockingGate}
                 onClick={() => onQueueAction('resume', '')}
-                className="rounded-sm bg-primary/12 px-2 py-0.5 text-[11px] font-medium text-primary tx-fast select-none hover:bg-primary/20 disabled:opacity-55 cursor-pointer"
+                className="flex size-6 cursor-pointer items-center justify-center rounded-md text-primary tx-fast hover:bg-primary/14 disabled:opacity-40"
               >
-                恢复发送
+                <Play className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
               </button>
             ) : !paused && hasPendingRemote && issuesComplete ? (
               <button
                 type="button"
                 data-slot="remote-queue-pause-btn"
+                aria-label="暂停发送"
+                title="暂停发送"
                 disabled={busy}
                 onClick={() => onQueueAction('pause', '')}
-                className="rounded-sm px-2 py-0.5 text-[11px] font-medium text-muted-foreground tx-fast select-none hover:bg-muted/60 hover:text-foreground disabled:opacity-55 cursor-pointer"
+                className="flex size-6 cursor-pointer items-center justify-center rounded-md tx-fast hover:bg-accent hover:text-foreground disabled:opacity-40"
               >
-                暂停
+                <Pause className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
               </button>
             ) : null}
-            <button
-              type="button"
-              data-slot="remote-queue-clear-btn"
-              disabled={busy || !canRetrieve}
-              hidden={!canRetrieve}
-              onClick={() => onQueueAction('all', '')}
-              className="rounded-sm px-2 py-0.5 text-[11px] font-medium text-primary tx-fast select-none hover:bg-primary/10 disabled:opacity-55 cursor-pointer"
-            >
-              {busy ? '处理中…' : '全部撤回并编辑'}
-            </button>
+            {canRetrieve ? (
+              <button
+                type="button"
+                data-slot="remote-queue-clear-btn"
+                aria-label="全部撤回并编辑"
+                aria-busy={busy}
+                title={busy ? '处理中…' : '全部撤回并编辑'}
+                disabled={busy}
+                onClick={() => onQueueAction('all', '')}
+                className="flex size-6 cursor-pointer items-center justify-center rounded-md tx-fast hover:bg-primary/14 hover:text-primary disabled:opacity-40"
+              >
+                {busy ? (
+                  <Loader2 className="size-3.5 spin-slow" strokeWidth={1.75} aria-hidden="true" />
+                ) : (
+                  <Undo2 className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+                )}
+              </button>
+            ) : null}
           </div>
         </div>
-        <div className="max-h-48 space-y-1 overflow-y-auto text-[11.5px] text-muted-foreground">
+        <div className="max-h-[min(34vh,280px)] space-y-1 overflow-y-auto overscroll-contain text-[11.5px] text-muted-foreground">
           {recoverable.map((draft) => (
             <div key={draft.id} role="alert" className="whitespace-pre-wrap break-words select-text">
               {draft.state === 'unknown' ? '结果未知，请勿重复发送' : '未发送'}
@@ -353,24 +428,19 @@ export const RemoteQueueRimContent: React.FC<RemoteQueueRimContentProps> = React
               </div>
             </div>
           ))}
-          {steering.map((text, idx) => (
-            <div key={`steer-${idx}`} className="flex min-w-0 items-center gap-1.5">
-              <span className="shrink-0 rounded bg-amber/12 px-1 py-0.5 text-[10px] font-medium text-amber">
-                插入
-              </span>
-              <span className="min-w-0 flex-1 truncate text-foreground/85 select-text">{text}</span>
-              {renderItemActions(steeringIds?.[idx], idx > 0, false)}
+          {count > 0 ? (
+            <div>
+              {stacked ? <QueueStackLayers count={count} slot="remote-queue-stack-layer" /> : null}
+              {renderRow(0)}
+              {count > 1 ? (
+                <VelvetCollapse open={expanded} lazyMount dataSlot="remote-queue-more">
+                  <div inert={!expanded} className="space-y-1 pt-1">
+                    {Array.from({ length: count - 1 }, (_, i) => renderRow(i + 1))}
+                  </div>
+                </VelvetCollapse>
+              ) : null}
             </div>
-          ))}
-          {followUp.map((text, idx) => (
-            <div key={`follow-${idx}`} className="flex min-w-0 items-center gap-1.5">
-              <span className="shrink-0 rounded bg-primary/12 px-1 py-0.5 text-[10px] font-medium text-primary">
-                排队
-              </span>
-              <span className="min-w-0 flex-1 truncate text-foreground/85 select-text">{text}</span>
-              {renderItemActions(followUpIds?.[idx], idx > 0 || steering.length > 0, true)}
-            </div>
-          ))}
+          ) : null}
         </div>
       </div>
     );

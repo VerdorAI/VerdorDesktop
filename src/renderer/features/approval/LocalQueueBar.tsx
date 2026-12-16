@@ -13,7 +13,7 @@ import {
   type LocalQueueDispatchOutcome,
   type LocalQueueItem,
 } from './sessionQueue';
-import { DockedRim } from '@/components/ui/docked-rim';
+import { DockedRim, QueueStackLayers } from '@/components/ui/docked-rim';
 import { cn } from '@/lib/utils';
 
 // ==============================
@@ -580,7 +580,6 @@ export const LocalQueueBar = React.memo(function LocalQueueBar({
   const isPaused = Boolean(pausedReason);
   const editing = items.some((item) => item.editing);
   const isStacked = items.length > 1 && !expanded;
-  const stackLayerCount = isStacked ? Math.min(items.length - 1, 2) : 0;
 
   const renderItemSummary = (item: LocalQueueItem, idx: number) => (
     <span className="min-w-0 flex-1 truncate text-foreground/90 select-text" title={item.plainText}>
@@ -720,11 +719,12 @@ export const LocalQueueBar = React.memo(function LocalQueueBar({
             <button
               type="button"
               data-slot="local-queue-resume"
+              aria-label="恢复发送"
+              title="恢复发送"
               onClick={onResume}
-              className="inline-flex h-6 items-center gap-1 rounded-md bg-primary/14 px-2 text-[11px] font-medium text-primary tx-fast cursor-pointer hover:bg-primary/22"
+              className="flex size-6 cursor-pointer items-center justify-center rounded-md text-primary tx-fast hover:bg-primary/14"
             >
-              <Play className="size-2.5 fill-current" strokeWidth={1.75} />
-              <span>恢复发送</span>
+              <Play className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
             </button>
           ) : null}
 
@@ -732,10 +732,12 @@ export const LocalQueueBar = React.memo(function LocalQueueBar({
             <button
               type="button"
               data-slot="local-queue-clear"
+              aria-label="清空本机待发队列"
+              title="清空本机待发队列"
               onClick={onClearAll}
-              className="rounded px-1.5 py-0.5 text-[11px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-destructive"
+              className="flex size-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground tx-fast hover:bg-destructive/10 hover:text-destructive"
             >
-              清空
+              <Trash2 className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
             </button>
           ) : null}
 
@@ -760,29 +762,8 @@ export const LocalQueueBar = React.memo(function LocalQueueBar({
       </div>
 
       {isStacked ? (
-        <div
-          data-slot="local-queue-stack-inner"
-          className={cn('relative', stackLayerCount >= 2 ? 'pt-3' : 'pt-1.5')}
-        >
-          {stackLayerCount >= 2 ? (
-            <div
-              aria-hidden="true"
-              data-slot="local-queue-stack-layer"
-              className={cn(
-                'pointer-events-none absolute inset-x-4 top-0 h-5 rounded-t-lg border border-b-0 border-border/45 transition-[transform,opacity] duration-200 ease-out',
-                variant === 'rim' ? 'bg-background/30' : 'bg-muted/30',
-              )}
-            />
-          ) : null}
-          <div
-            aria-hidden="true"
-            data-slot="local-queue-stack-layer"
-            className={cn(
-              'pointer-events-none absolute inset-x-2 h-5 rounded-t-lg border border-b-0 border-border/65 transition-[transform,opacity] duration-200 ease-out',
-              stackLayerCount >= 2 ? 'top-1.5' : 'top-0',
-              variant === 'rim' ? 'bg-background/45' : 'bg-muted/45',
-            )}
-          />
+        <div data-slot="local-queue-stack-inner">
+          <QueueStackLayers count={items.length} variant={variant} slot="local-queue-stack-layer" />
 
           <div
             role="button"

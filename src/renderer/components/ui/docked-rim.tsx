@@ -162,4 +162,21 @@ const DockedRimTrigger = React.forwardRef<HTMLButtonElement, DockedRimTriggerPro
 );
 DockedRimTrigger.displayName = 'DockedRimTrigger';
 
+/** 折叠后的待发卡片背板；最多露出两层，不为后续消息挂载交互控件。 */
+export function QueueStackLayers({ count, variant = 'rim', slot }: {
+  count: number;
+  variant?: 'rim' | 'card';
+  slot: string;
+}) {
+  if (count < 2) return null;
+  return (
+    <div className="pointer-events-none" aria-hidden="true">
+      {count > 2 ? (
+        <div data-slot={slot} className={cn('mx-4 h-1.5 rounded-t-lg', variant === 'rim' ? 'bg-background/35' : 'bg-muted/35')} />
+      ) : null}
+      <div data-slot={slot} className={cn('mx-2 h-1.5 rounded-t-lg', variant === 'rim' ? 'bg-background/60' : 'bg-muted/60')} />
+    </div>
+  );
+}
+
 export { DockedRim, DockedRimBody, DockedRimRow, DockedRimTrigger, dockedRimVariants };

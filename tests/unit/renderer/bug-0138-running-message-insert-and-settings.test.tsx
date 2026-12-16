@@ -243,7 +243,36 @@ describe('BUG 0138 · 运行中同轮插入、反转快捷键与设置精简', (
     );
   });
 
-  it('RemoteQueueRimContent 仅为排队项开启同轮插入槽位，并与停止并发送区分', () => {
+  it('多条待发默认折叠并保留队首操作和待核对提醒，单条不显示折叠按钮', () => {
+    const renderQueue = (followUp: string[]) => renderToStaticMarkup(
+      React.createElement(RemoteQueueRimContent, {
+        paused: false, hasPendingRemote: true, issuesComplete: true, canRetrieve: true,
+        busy: false, hasBlockingGate: false,
+        recoverable: [{ id: 'unknown', state: 'unknown', text: '请核对这条消息' }],
+        steering: [], followUp, followUpIds: ['first', 'second'],
+        onQueueAction: vi.fn(), onRecoverDraft: vi.fn(),
+        renderItemActions: (id) => React.createElement('button', null, `编辑 ${id}`),
+      }),
+    );
+    const folded = renderQueue(['队首消息', '第二条消息']);
+    expect(folded).toContain('aria-expanded="false"');
+    expect(folded).toContain('展开全部 2 条待发消息');
+    expect(folded).toContain('队首消息');
+    expect(folded).toContain('编辑 first');
+    expect(folded).toMatch(/aria-label="暂停发送"[^>]*><svg/);
+    expect(folded).toMatch(/aria-label="全部撤回并编辑"[^>]*><svg/);
+    expect(folded).not.toMatch(/>(暂停|暂停发送|全部撤回并编辑)</);
+    expect(folded).toContain('请核对这条消息');
+    expect(folded).not.toContain('第二条消息');
+    expect(folded).not.toContain('编辑 second');
+    expect(folded).toContain('data-stacked="true"');
+    expect(folded).toContain('data-slot="remote-queue-stack-toggle"');
+    expect(folded.match(/data-slot="remote-queue-stack-layer"/g)).toHaveLength(1);
+    expect(renderQueue(['一', '二', '三', '四']).match(/data-slot="remote-queue-stack-layer"/g)).toHaveLength(2);
+    expect(renderQueue(['队首消息'])).not.toContain('remote-queue-toggle');
+  });
+
+  it('RemoteQueueRimContent 展开后仅为排队项开启同轮插入槽位，并与停止并发送区分', () => {
     const calls: Array<{ id?: string; canPromote: boolean; canInsertInTurn?: boolean }> = [];
     const html = renderToStaticMarkup(
       React.createElement(RemoteQueueRimContent, {
@@ -254,6 +283,7 @@ describe('BUG 0138 · 运行中同轮插入、反转快捷键与设置精简', (
         busy: false,
         hasBlockingGate: false,
         recoverable: [],
+        defaultExpanded: true,
         steering: ['已在插入'],
         steeringIds: ['s1'],
         followUp: ['排队任务 C'],
@@ -274,6 +304,10 @@ describe('BUG 0138 · 运行中同轮插入、反转快捷键与设置精简', (
       }),
     );
 
+    expect(html).toContain('aria-expanded="true"');
+    expect(html).not.toContain('remote-queue-stack-layer');
+    expect(html).toContain('已在插入');
+    expect(html).toContain('排队任务 C');
     expect(calls).toEqual([
       { id: 's1', canPromote: false, canInsertInTurn: false },
       { id: 'f1', canPromote: true, canInsertInTurn: true },

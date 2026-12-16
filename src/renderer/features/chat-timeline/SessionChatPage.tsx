@@ -1628,15 +1628,17 @@ export function SessionChatPage({
     // 20 · 待发暂存队列（远端 / 本机队列）
     if (hasRemoteQueue || hasLocalQueue) {
       composerDockedRims.push({
-        key: 'queued-messages',
+        key: `queued-messages:${sessionKey}`,
         priority: DOCKED_RIM_PRIORITY.QUEUE,
-        presentation: 'docked',
+        presentation: 'floating-glass',
+        floatingAnchor: 'stack-top',
         tone: !hasRemoteQueue && localQueuePaused ? 'amber' : 'default',
         dataSlot: 'queued-messages-rim-dock',
         content: (
-          <div className="divide-y divide-border/60">
+          <div className="min-h-0 divide-y divide-border/60 overflow-y-auto overscroll-contain">
             {hasRemoteQueue ? (
               <RemoteQueueRimContent
+                key={effectiveSessionId}
                 paused={Boolean(remoteQueue?.paused)}
                 reason={remoteQueue?.reason}
                 statusLabel={statusLabel}
