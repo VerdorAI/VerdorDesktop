@@ -86,6 +86,31 @@ it('0104：按被对话正文隔开的各过程段独立投影，单段展开不
   expect(recent.slices.get(seg2)?.nodes.map((n) => n.id)).toEqual(['step-8', 'step-9', 'step-10', 'step-11', 'step-12']);
 });
 
+it('半折叠摘要只统计隐藏的成功工具，保留其中最近三个图标，工具滑入后更新', () => {
+  useUiStore.setState({ timelineDisplayMode: 'recent', timelineRecentCount: 5 });
+  const nodes = steps(12);
+  nodes[3] = { ...nodes[3], isError: true };
+  nodes[4] = { ...nodes[4], activity: { verb: 'edit', verbLabel: { active: '编辑中', done: '已编辑' }, target: 'file-4' } };
+  nodes[5] = { ...nodes[5], status: 'running' };
+  const renderHead = (length: number) => {
+    const turn: TimelineTurn = { turnId: 'turn', startedUnixMs: 1, status: 'running', items: nodes.slice(0, length) };
+    const html = renderToStaticMarkup(<MessageTurn turn={turn} isActiveTurn />);
+    return html.match(/data-slot="activity-segment-toggle-rail"[\s\S]*?<\/button>/)?.[0] ?? '';
+  };
+  const folded = renderHead(10);
+  expect(folded).toContain('已读取 3 次 · 已编辑 1 次');
+  expect(folded).not.toContain('running-spin');
+  expect(folded.match(/data-tool-id="step-\d+"/g)).toEqual([
+    'data-tool-id="step-3"', 'data-tool-id="step-4"', 'data-tool-id="step-5"',
+  ]);
+  const next = renderHead(11);
+  expect(next).toContain('data-kind="running-spin" data-tone="bamboo"');
+  expect(next.match(/data-tool-id="step-\d+"/g)).toEqual([
+    'data-tool-id="step-4"', 'data-tool-id="step-5"', 'data-tool-id="step-6"',
+  ]);
+  expect(next).toContain('已读取 3 次 · 已编辑 1 次');
+});
+
 describe.each(['quiet-tactile', 'editorial-study', 'precision-workbench'] as const)('%s', style => {
   it.each(['all', 'collapsed', 'recent'] as const)('%s 按过程正文自然隔离各过程段（BUG 0104）', mode => {
     useUiStore.setState({ timelineDisplayMode: mode, timelineRecentCount: 5 });

@@ -550,7 +550,7 @@ export const TimelineStep = React.memo(function TimelineStep({
           <div className="flex w-5 shrink-0 flex-col items-center">
             <div className="mt-[3px] flex size-5 items-center justify-center" aria-hidden="true">
               {isRunning ? (
-                <Loader2 className="size-3.5 spin-slow text-muted-foreground" strokeWidth={1.75} />
+                <Loader2 className="size-3.5 spin-slow text-lapis" strokeWidth={1.75} />
               ) : (
                 <ChevronsUpDown className="size-3.5 text-muted-foreground" strokeWidth={1.75} />
               )}
@@ -647,7 +647,7 @@ export const TimelineStep = React.memo(function TimelineStep({
               {tool.isError ? (
                 <AlertCircle className="size-3.5 text-muted-foreground" strokeWidth={1.75} />
               ) : isRunning ? (
-                <Loader2 className="size-3.5 spin-slow text-muted-foreground" strokeWidth={1.75} />
+                <Loader2 className="size-3.5 spin-slow text-lapis" strokeWidth={1.75} />
               ) : isSubSession ? (
                 <GitBranch className="size-3.5 text-muted-foreground" strokeWidth={1.75} />
               ) : (
@@ -1220,7 +1220,7 @@ function deriveCompactSingleLineSummary(tool: ToolCallTimelineItem): string {
 /**
  * 渲染全部中性配色（`text-muted-foreground`）的 Lucide `1.75px` 活动图标（`design/0052` ADR：色彩语义唯一归口至左侧语义轨道）。
  */
-function renderVerbIcon(
+export function renderVerbIcon(
   verb: ActivityVerbKind,
   isRunning: boolean,
   isError: boolean,
@@ -1232,7 +1232,7 @@ function renderVerbIcon(
     return <MessageCircleQuestion className="size-3.5 text-muted-foreground" strokeWidth={1.75} />;
   }
   if (isRunning) {
-    return <Loader2 className="size-3.5 spin-slow text-muted-foreground" strokeWidth={1.75} />;
+    return <Loader2 className="size-3.5 spin-slow text-primary" strokeWidth={1.75} />;
   }
   switch (verb) {
     case 'thinking':
@@ -1247,6 +1247,9 @@ function renderVerbIcon(
       return <Terminal className="size-3.5 text-muted-foreground" strokeWidth={1.75} />;
     case 'subagent':
       return <Bot className="size-3.5 text-muted-foreground" strokeWidth={1.75} />;
+    case 'git_commit':
+    case 'git_push':
+    case 'git_switch_repo':
     case 'subsession':
       return <GitBranch className="size-3.5 text-muted-foreground" strokeWidth={1.75} />;
     default:

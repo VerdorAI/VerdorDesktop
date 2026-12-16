@@ -314,7 +314,7 @@ export function classifyActivityNodeRail(
 ): { readonly dotKind: SemanticRailDotKind; readonly tone: SemanticRailTone } {
   if (node.kind === 'thinking') {
     if (options?.isThinkingActive) {
-      return { dotKind: 'running-spin', tone: 'neutral' };
+      return { dotKind: 'running-spin', tone: 'bamboo' };
     }
     return { dotKind: 'bamboo-solid', tone: 'bamboo' };
   }
@@ -326,12 +326,9 @@ export function classifyActivityNodeRail(
     return { dotKind: 'cinnabar-solid', tone: 'cinnabar' };
   }
 
-  // tool_call 分支：待审批、运行中、中断与失败始终优先，不被蓝色覆盖（BUG 0146）
+  // 运行时沿用成功态配色，待审批、中断和失败仍优先显示各自的状态色。
   if (options?.pendingApprovalToolIds?.has(node.toolCallId)) {
     return { dotKind: 'amber-spin', tone: 'amber' };
-  }
-  if (node.status === 'running') {
-    return { dotKind: 'running-spin', tone: 'neutral' };
   }
   if (node.status === 'aborted') {
     return { dotKind: 'neutral-solid', tone: 'neutral' };
@@ -339,10 +336,11 @@ export function classifyActivityNodeRail(
   if (node.isError) {
     return { dotKind: 'cinnabar-solid', tone: 'cinnabar' };
   }
-  if (isGitToolCall(node) || isAgentOrOptimizedToolCall(node)) {
-    return { dotKind: 'lapis-solid', tone: 'lapis' };
-  }
-  return { dotKind: 'bamboo-solid', tone: 'bamboo' };
+  const tone = isGitToolCall(node) || isAgentOrOptimizedToolCall(node) ? 'lapis' : 'bamboo';
+  return {
+    dotKind: node.status === 'running' ? 'running-spin' : `${tone}-solid`,
+    tone,
+  };
 }
 
 /**
@@ -352,12 +350,19 @@ export function classifyGroupHeadRail(options: {
   readonly hasRunning: boolean;
   readonly hasError: boolean;
   readonly hasPendingApproval?: boolean;
+  readonly nodes?: readonly ActivityTimelineNode[];
 }): { readonly dotKind: SemanticRailDotKind; readonly tone: SemanticRailTone } {
   if (options.hasPendingApproval) {
     return { dotKind: 'amber-spin', tone: 'amber' };
   }
   if (options.hasRunning) {
-    return { dotKind: 'running-spin', tone: 'neutral' };
+    // 并行工具以最近仍在执行的那一步为准，不让已完成的特殊工具染蓝后续步骤。
+    const nodes = options.nodes ?? [];
+    for (let i = nodes.length - 1; i >= 0; i--) {
+      const node = nodes[i]!;
+      if (node.kind === 'tool_call' && node.status === 'running') return classifyActivityNodeRail(node);
+    }
+    return { dotKind: 'running-spin', tone: 'bamboo' };
   }
   if (options.hasError) {
     return { dotKind: 'cinnabar-solid', tone: 'cinnabar' };
@@ -929,20 +934,6 @@ export function flattenTurnToBlocks(
       const isLastSegActive = Boolean(options.isActiveTurn && segIdx === segments.length - 1);
       const lastVisibleNode = visibleNodes[visibleNodes.length - 1];
 
-      const hasPendingInSeg = seg.nodes.some(
-        (n) => n.kind === 'tool_call' && Boolean(pendingApprovalToolIds?.has(n.toolCallId)),
-      );
-      const hasAnyRunningInSeg = seg.nodes.some(
-        (n) =>
-          (n.kind === 'tool_call' && n.status === 'running') ||
-          (n.kind === 'thinking' && isLastSegActive && n === lastVisibleNode),
-      );
-      const hasAnyErrorInSeg = seg.nodes.some(
-        (n) =>
-          (n.kind === 'tool_call' && n.isError) ||
-          (n.kind === 'approval_resolved' && !isApprovalAllowed(n.decision)),
-      );
-
       if (showToggle) {
         const hiddenNodes = seg.nodes.slice(0, projection.hidden);
         const useInlineVelvetHidden =
@@ -954,10 +945,17 @@ export function flattenTurnToBlocks(
           : visibleNodes;
         const flatOffset = useInlineVelvetHidden ? projection.hidden : projection.offset;
 
+        // 半折叠头只代表折进去的步骤，最近仍在显示的工具自行呈现运行、审批与失败状态。
         const headRailInfo = classifyGroupHeadRail({
-          hasPendingApproval: hasPendingInSeg,
-          hasRunning: projection.running || (!projection.expanded && hasAnyRunningInSeg),
-          hasError: projection.failures > 0 || (!projection.expanded && hasAnyErrorInSeg),
+          nodes: hiddenNodes,
+          hasPendingApproval: hiddenNodes.some(
+            (node) => node.kind === 'tool_call' && Boolean(pendingApprovalToolIds?.has(node.toolCallId)),
+          ),
+          hasRunning: projection.running || (!projection.expanded && isLastSegActive &&
+            projection.hidden === seg.nodes.length && hiddenNodes.at(-1)?.kind === 'thinking'),
+          hasError: projection.failures > 0 || (!projection.expanded && hiddenNodes.some(
+            (node) => node.kind === 'approval_resolved' && !isApprovalAllowed(node.decision),
+          )),
         });
         const firstInnerNode = useInlineVelvetHidden ? hiddenNodes[0] : visibleNodes[0];
         const lastInnerNode = useInlineVelvetHidden
@@ -1067,6 +1065,7 @@ export function flattenTurnToBlocks(
           lastVisibleNode?.kind === 'thinking';
         const isGroupCollapsed = collapsedGroups.has(part.id);
         const headRailInfo = classifyGroupHeadRail({
+          nodes: part.nodes,
           hasPendingApproval: groupPendingApproval,
           hasRunning: part.hasRunning || groupHasActiveThinking,
           hasError: part.hasError,

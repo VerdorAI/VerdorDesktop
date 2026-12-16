@@ -286,6 +286,9 @@ describe('BUG 0146 · 补齐 Git 操作识别，蓝色节点统一为实心（la
       msgSubsession,
       question,
     ]) {
+      expect(classifyActivityNodeRail({ ...node, status: 'running' })).toEqual({
+        dotKind: 'running-spin', tone: 'lapis',
+      });
       expect(classifyActivityNodeRail(node), `应映射为 lapis-solid: ${node.id}`).toEqual({
         dotKind: 'lapis-solid',
         tone: 'lapis',
@@ -301,19 +304,20 @@ describe('BUG 0146 · 补齐 Git 操作识别，蓝色节点统一为实心（la
     expect(isGitToolCall(grepGit)).toBe(false);
     expect(isGitToolCall(echoGit)).toBe(false);
     for (const node of [readGitignore, grepGit, echoGit, editFile]) {
+      expect(classifyActivityNodeRail({ ...node, status: 'running' })).toEqual({
+        dotKind: 'running-spin', tone: 'bamboo',
+      });
       expect(classifyActivityNodeRail(node), `普通工具应保持 bamboo-solid: ${node.id}`).toEqual({
         dotKind: 'bamboo-solid',
         tone: 'bamboo',
       });
     }
 
-    // 运行中、待审批、失败、中断优先级高于实心蓝点
-    const runningGit = makeClassifiedTool('g-run', 'bash', { command: 'git status' }, { status: 'running' });
+    // 待审批、失败、中断优先于工具配色
     const pendingGit = makeClassifiedTool('g-wait', 'bash', { command: 'git push origin main' }, { status: 'running' });
     const failedGit = makeClassifiedTool('g-err', 'bash', { command: 'git diff' }, { isError: true });
     const abortedGit = makeClassifiedTool('g-abort', 'bash', { command: 'git status' }, { status: 'aborted' });
 
-    expect(classifyActivityNodeRail(runningGit)).toEqual({ dotKind: 'running-spin', tone: 'neutral' });
     expect(
       classifyActivityNodeRail(pendingGit, { pendingApprovalToolIds: new Set([pendingGit.toolCallId]) }),
     ).toEqual({ dotKind: 'amber-spin', tone: 'amber' });

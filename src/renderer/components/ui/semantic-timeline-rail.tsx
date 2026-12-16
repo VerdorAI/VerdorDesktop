@@ -359,7 +359,7 @@ export const SemanticRailItem: React.FC<SemanticRailItemProps> = React.memo(
               {rail.chained ? (
                 <>
                   {hasIncomingLine ? <span className="st-line-in" aria-hidden="true" /> : null}
-                  <span className="st-dot" data-kind={rail.dotKind} aria-hidden="true" />
+                  <span className="st-dot" data-kind={rail.dotKind} data-tone={rail.fromTone} aria-hidden="true" />
                   {isGroupOpen ? (
                     <span
                       className="st-group-neck"
@@ -384,7 +384,7 @@ export const SemanticRailItem: React.FC<SemanticRailItemProps> = React.memo(
             {rail.chained ? (
               <>
                 {hasIncomingLine ? <span className="st-line-in" aria-hidden="true" /> : null}
-                <span className="st-dot" data-kind={rail.dotKind} aria-hidden="true" />
+                <span className="st-dot" data-kind={rail.dotKind} data-tone={rail.fromTone} aria-hidden="true" />
                 {hasOutgoingLine ? <span className="st-line" aria-hidden="true" /> : null}
                 {isGroupOpen ? (
                   <span
@@ -440,7 +440,7 @@ export const SemanticSubStepItem: React.FC<SemanticSubStepItemProps> = React.mem
         className={cn('st-sub-step', className)}
       >
         <span className="st-line-in" aria-hidden="true" />
-        <span className="st-dot" data-kind={dotKind} aria-hidden="true" />
+        <span className="st-dot" data-kind={dotKind} data-tone={fromTone} aria-hidden="true" />
         {drawBottomLine ? <span className="st-line" aria-hidden="true" /> : null}
         {children}
       </div>

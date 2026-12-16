@@ -103,7 +103,7 @@ export const GitTimelineItem = React.memo(function GitTimelineItem({
     const commitIcon = item.isError ? (
       <AlertCircle className="size-3.5 text-muted-foreground" strokeWidth={1.75} />
     ) : isRunning && !isSemanticRail ? (
-      <Loader2 className="size-3.5 spin-slow text-muted-foreground" strokeWidth={1.75} />
+      <Loader2 className="size-3.5 spin-slow text-lapis" strokeWidth={1.75} />
     ) : (
       <GitCommitHorizontal className="size-3.5 text-muted-foreground" strokeWidth={1.75} />
     );
@@ -330,7 +330,7 @@ export const GitTimelineItem = React.memo(function GitTimelineItem({
     const pushIcon = item.isError ? (
       <AlertCircle className="size-3.5 text-muted-foreground" strokeWidth={1.75} />
     ) : isRunning && !isSemanticRail ? (
-      <Loader2 className="size-3.5 spin-slow text-muted-foreground" strokeWidth={1.75} />
+      <Loader2 className="size-3.5 spin-slow text-lapis" strokeWidth={1.75} />
     ) : (
       <ArrowUp className="size-3.5 text-muted-foreground" strokeWidth={1.75} />
     );
@@ -524,7 +524,7 @@ export const GitTimelineItem = React.memo(function GitTimelineItem({
   const showArrow = Boolean(switchRepo.fromRepo && switchRepo.fromRepo !== switchRepo.toRepo);
   const switchIcon =
     isRunning && !isSemanticRail ? (
-      <Loader2 className="size-3.5 spin-slow text-muted-foreground" strokeWidth={1.75} />
+      <Loader2 className="size-3.5 spin-slow text-lapis" strokeWidth={1.75} />
     ) : (
       <ArrowLeftRight className="size-3.5 text-muted-foreground" strokeWidth={1.75} />
     );

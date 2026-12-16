@@ -12,6 +12,7 @@
  */
 
 import * as React from 'react';
+import { AnimatePresence, m } from 'motion/react';
 import { AlertCircle, ChevronRight, Terminal } from 'lucide-react';
 import type {
   HarnessCapabilities__Output,
@@ -30,10 +31,12 @@ import type {
   LiveActivityPhase,
   TimelineContinuationMarker,
   TimelineTurn,
+  ToolCallTimelineItem,
 } from '@/entities/timeline/index';
 import { ApprovalResolvedBanner } from '@/features/approval/index';
 import { cn } from '@/lib/utils';
-import type { ChatStageStyle } from '@/stores/ui.store';
+import { resolveEffectiveMotionMode, SPRING_VELVET_CARD } from '@/lib/motion';
+import { useUiStore, type ChatStageStyle } from '@/stores/ui.store';
 import type { ActivityTimelineNode } from './ActivityTimeline';
 import { AssistantProse } from './AssistantProse';
 import { ContinuationMarkerRow } from './ContinuationMarkerRow';
@@ -52,7 +55,7 @@ import {
   TurnFooterActions,
   UserMessageBlock,
 } from './MessageTurnParts';
-import { TimelineStep } from './TimelineStep';
+import { renderVerbIcon, TimelineStep } from './TimelineStep';
 import {
   classifyActivityNodeRail,
   type TimelineRenderBlock,
@@ -131,16 +134,22 @@ const UNCHAINED_PROSE_RAIL: SemanticRailMeta = {
   toTone: null,
 };
 
-function computeSegmentAggregateMeta(nodes: readonly ActivityTimelineNode[]): {
-  readonly added: number;
-  readonly removed: number;
-  readonly latestTickerKey: string;
-  readonly latestTickerText: string;
-} {
+function computeSegmentAggregateMeta(nodes: readonly ActivityTimelineNode[], hiddenCount: number) {
+  const tools: ToolCallTimelineItem[] = [];
+  const counts = new Map<string, number>();
   let added = 0;
   let removed = 0;
-  for (const node of nodes) {
+  for (const [index, node] of nodes.entries()) {
     if (node.kind === 'tool_call') {
+      // 摘要只描述已折叠的前缀，右侧 Diff 仍汇总整段。按调用而非动词保留最近三个图标。
+      if (index < hiddenCount) {
+        tools.push(node);
+        if (tools.length > 3) tools.shift();
+        if (node.status === 'completed' && !node.isError) {
+          const label = node.activity.verbLabel.done;
+          counts.set(label, (counts.get(label) ?? 0) + 1);
+        }
+      }
       const stats = node.diffStats ?? node.activity.diffStats;
       if (stats) {
         added += stats.added;
@@ -166,7 +175,48 @@ function computeSegmentAggregateMeta(nodes: readonly ActivityTimelineNode[]): {
       latestTickerText = '已记录审批结果';
     }
   }
-  return { added, removed, latestTickerKey, latestTickerText };
+  const summary = Array.from(counts, ([label, count]) => `${label} ${count} 次`).join(' · ');
+  return { added, removed, latestTickerKey, latestTickerText, tools, summary };
+}
+
+/** 稳定的调用 ID 让留在栈内的图标只移位，不随每次流式更新重复入场。 */
+function FoldedToolStack({ tools, live }: {
+  tools: readonly ToolCallTimelineItem[];
+  live: boolean;
+}) {
+  const mode = useUiStore((s) => resolveEffectiveMotionMode(s.resolvedMotionMode, s.isWindowVisible));
+  const animate = live && mode === 'full';
+  if (!tools.length) return null;
+  return (
+    <span
+      data-slot="timeline-fold-tool-stack"
+      aria-hidden="true"
+      className="relative inline-flex h-5 shrink-0 items-center"
+      style={{ width: 20 + (tools.length - 1) * 14 }}
+    >
+      <AnimatePresence initial={false}>
+        {tools.map((tool, index) => {
+          const depth = tools.length - 1 - index;
+          const x = -14 * depth;
+          return (
+            <m.span
+              key={tool.id}
+              data-slot="timeline-fold-tool"
+              data-tool-id={tool.id}
+              initial={animate ? { opacity: 0, x: 6, scale: 0.85 } : false}
+              animate={{ opacity: 1, x, scale: 1 }}
+              exit={animate ? { opacity: 0, x: x - 6, scale: 0.85 } : { opacity: 0 }}
+              transition={animate ? { ...SPRING_VELVET_CARD, opacity: { duration: 0.15 } } : { duration: 0 }}
+              className="absolute right-0 inline-flex size-5 items-center justify-center rounded-full bg-muted ring-1 ring-background"
+              style={{ zIndex: 3 - depth }}
+            >
+              {renderVerbIcon(tool.activity.verb, false, tool.isError)}
+            </m.span>
+          );
+        })}
+      </AnimatePresence>
+    </span>
+  );
 }
 
 function renderSingleActivityNodeContent(
@@ -422,7 +472,8 @@ export const FlowTimelineBlockView: React.FC<FlowTimelineBlockViewProps> = React
           ? '收起过程步骤'
           : '展开';
 
-      const agg = computeSegmentAggregateMeta(allNodes);
+      const showFoldedTools = isRecentMode && !segExpanded;
+      const agg = computeSegmentAggregateMeta(allNodes, showFoldedTools ? projection.hidden : 0);
       const isLiveCollapsed = mode === 'collapsed' && !segExpanded && (isActiveTurn || projection.running);
       const hasDiff = agg.added > 0 || agg.removed > 0;
       const hasFollowingChainNode = block.rail.toTone !== null;
@@ -439,6 +490,7 @@ export const FlowTimelineBlockView: React.FC<FlowTimelineBlockViewProps> = React
           data-display-mode={mode}
           data-live={isLiveCollapsed ? 'true' : 'false'}
           aria-expanded={segExpanded}
+          aria-label={showFoldedTools ? `${primaryTitle}，${countLabel}${agg.summary ? `，${agg.summary}` : ''}` : undefined}
           onClick={handleClick}
           className={cn(
             'group relative flex w-full cursor-pointer items-center justify-between gap-2 overflow-hidden text-left text-[12.5px] text-muted-foreground tx-fast select-none hover:text-foreground',
@@ -458,7 +510,16 @@ export const FlowTimelineBlockView: React.FC<FlowTimelineBlockViewProps> = React
               )}
               strokeWidth={1.75}
             />
-            <span className="shrink-0 font-medium text-foreground/90">{primaryTitle}</span>
+            {showFoldedTools ? (
+              <>
+                <FoldedToolStack tools={agg.tools} live={animateLive} />
+                <span data-slot="timeline-fold-summary" className="min-w-0 truncate font-medium text-foreground/90" title={agg.summary || primaryTitle}>
+                  {agg.summary || primaryTitle}
+                </span>
+              </>
+            ) : (
+              <span className="shrink-0 font-medium text-foreground/90">{primaryTitle}</span>
+            )}
             <TimelineFoldCountPill hiddenCount={projection.hidden} label={countLabel} />
             {isLiveCollapsed && agg.latestTickerText ? (
               <LiveCollapsedTicker tickerKey={agg.latestTickerKey} text={agg.latestTickerText} />

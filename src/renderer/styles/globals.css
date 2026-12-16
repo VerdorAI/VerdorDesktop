@@ -1773,7 +1773,7 @@ html[data-motion='off'] .st-line::after {
   display: none;
 }
 
-/* 五态 8px 圆点 + 2.5px 防透光环 + 进行中灰点转圈 / 待审批琥珀转圈（零多余完成波动圈） */
+/* 运行时圆点与外圈沿用成功色（竹青 / 青金石），待审批仍为琥珀慢转。 */
 .st-dot {
   position: absolute;
   left: var(--rail-x);
@@ -1813,6 +1813,7 @@ html[data-motion='off'] .st-dot {
   transition: none;
 }
 
+.st-dot[data-kind='running-spin'],
 .st-dot[data-kind='bamboo-solid'] {
   background: var(--rail-bamboo);
   color: var(--rail-bamboo);
@@ -1823,6 +1824,7 @@ html[data-motion='off'] .st-dot {
   color: var(--rail-cinnabar);
 }
 
+.st-dot[data-kind='running-spin'][data-tone='lapis'],
 .st-dot[data-kind='lapis-solid'] {
   background: var(--rail-lapis);
   color: var(--rail-lapis);
@@ -1835,11 +1837,6 @@ html[data-motion='off'] .st-dot {
 }
 
 .st-dot[data-kind='neutral-solid'] {
-  background: var(--rail-neutral);
-  color: var(--rail-neutral);
-}
-
-.st-dot[data-kind='running-spin'] {
   background: var(--rail-neutral);
   color: var(--rail-neutral);
 }

@@ -103,7 +103,7 @@ describe('design/0052：扁平块拍平与语义轨道纯函数契约', () => {
       dotKind: 'neutral-ring',
       fromTone: 'neutral',
       prevTone: 'bamboo',
-      toTone: 'neutral',
+      toTone: 'bamboo',
     });
 
     // 阶段 C：后续工具完成并输出最终正文 → 中间回复保持单点入链，最终正文贴左无圆点
@@ -129,6 +129,19 @@ describe('design/0052：扁平块拍平与语义轨道纯函数契约', () => {
       toTone: 'bamboo',
     });
     expect(settledBlocks.some((b) => b.kind === 'final_prose')).toBe(true);
+  });
+
+  it('折叠头跟随正在执行的工具配色，不继承上一步的颜色', () => {
+    const git = makeTool('git', { toolName: 'git_log', inputJson: '{}' });
+    const read = makeTool('read');
+    for (const [previous, active, tone] of [[git, read, 'bamboo'], [read, git, 'lapis']] as const) {
+      const blocks = flattenTurnToBlocks({
+        turnId: 'turn-1', status: 'running', startedUnixMs: 1000,
+        items: [previous, { ...active, status: 'running' }],
+      }, { mode: 'collapsed', recentCount: 10, isActiveTurn: true });
+      const head = blocks.find((block) => block.kind === 'activity_segment_toggle');
+      expect(head?.rail).toMatchObject({ dotKind: 'running-spin', fromTone: tone });
+    }
   });
 
   it('③ 五态圆点与 fromTone/toTone 严格匹配（竹青/朱砂/青金石/琥珀等待/中断灰），链尾 toTone === null', () => {
