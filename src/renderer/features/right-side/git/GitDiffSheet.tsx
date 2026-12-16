@@ -1,7 +1,8 @@
 import * as React from 'react';
-import { ChevronDown, ChevronLeft, ChevronRight, ChevronsRight, MessageSquarePlus, MessageSquareQuote } from 'lucide-react';
-import type { DiffLineAnnotation, SelectedLineRange } from '@pierre/diffs';
+import { ChevronDown, ChevronLeft, ChevronRight, ChevronsRight, MessageSquarePlus, MessageSquareQuote, Search } from 'lucide-react';
+import type { DiffLineAnnotation, SelectedLineRange } from '@/components/common/diffTypes';
 import { DiffViewer } from '@/components/common/DiffViewer';
+import { FloatingFindBar, useSheetFindController } from '@/components/find-bar';
 import {
   buildFileLabelDragDescriptor,
   shouldSuppressLabelDragClick,
@@ -9,6 +10,7 @@ import {
 } from '@/components/label-drag';
 import { StatusMicroBadge } from '@/components/ui/status-badge';
 import { DiffFlipCounter } from '@/features/chat-timeline/DiffFlipCounter';
+import { useUiStore } from '@/stores/ui.store';
 import {
   DiffLoadCancelledError,
   fileDiffKey,
@@ -59,13 +61,16 @@ interface GitDiffSheetProps {
 const iconButton = 'rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-40';
 
 function matchingLine(section: HTMLElement | undefined, line: number, side?: SelectedLineRange['side']) {
-  const shadow = section?.querySelector('diffs-container')?.shadowRoot;
-  if (!shadow) return null;
-  const query = `[data-line="${line}"]`;
+  if (!section) return null;
+  const query = `[data-slot="diff-code-line"][data-line="${line}"]`;
   if (side === 'deletions') {
-    return shadow.querySelector<HTMLElement>(`[data-deletions] ${query}, ${query}[data-line-type="change-deletion"], [data-alt-line="${line}"]`);
+    return section.querySelector<HTMLElement>(
+      `[data-slot="diff-code-line"][data-side="deletions"][data-line="${line}"], [data-slot="diff-code-line"][data-alt-line="${line}"], ${query}[data-line-type="change-deletion"]`,
+    );
   }
-  return shadow.querySelector<HTMLElement>(`[data-additions] ${query}, ${query}:not([data-line-type="change-deletion"])`);
+  return section.querySelector<HTMLElement>(
+    `[data-slot="diff-code-line"][data-side="additions"][data-line="${line}"], ${query}:not([data-line-type="change-deletion"])`,
+  );
 }
 
 const SCROLL_EDGE_THRESHOLD_PX = 240;
@@ -87,6 +92,13 @@ export function GitDiffSheet(props: GitDiffSheetProps) {
   const index = files.findIndex((file) => gitFileId(file) === active);
   const anchorIndex = index >= 0 ? index : 0;
   const activeFile = files[anchorIndex];
+  const activeFileId = activeFile ? gitFileId(activeFile) : '';
+  const activeFileDiff = useWorkspaceStore((state) =>
+    activeFile ? state.fileDiffCache[fileDiffKey(root, activeFile.path, activeFile.staged)] : undefined,
+  );
+  const hasBlockingModalOpen = useUiStore(
+    (state) => state.settingsModalOpen || state.commandPaletteOpen || state.diagnosticsModalOpen,
+  );
   const allFolded = files.length > 0 && files.every((file) => collapsed.has(gitFileId(file)));
 
   // 真正的滚动步进窗口：初始/跳转仅挂载 [anchor - 1, anchor + 1]，随滚动按 +3 增量步进并自动卸载远端重型 DOM。
@@ -275,6 +287,30 @@ export function GitDiffSheet(props: GitDiffSheetProps) {
     return next;
   });
 
+  // Diff 视图内悬浮查找：作用域严格限定在当前活跃文件的 section 内，绝不串到其他文件（BUG 0139）。
+  const getActiveDiffSectionRoot = React.useCallback(
+    () => (activeFileId ? sections.current.get(activeFileId) ?? null : null),
+    [activeFileId],
+  );
+  const ensureActiveDiffExpanded = React.useCallback(() => {
+    if (!activeFileId) return;
+    setCollapsed((prev) => {
+      if (!prev.has(activeFileId)) return prev;
+      const next = new Set(prev);
+      next.delete(activeFileId);
+      return next;
+    });
+  }, [activeFileId]);
+  const findController = useSheetFindController({
+    mode: activeFile ? 'diff' : 'none',
+    canReplace: false,
+    contentVersion: `${activeFileId}::${mode}::${activeFileDiff?.unifiedDiff.length ?? 0}::${collapsed.has(activeFileId) ? '1' : '0'}`,
+    shortcutsEnabled: Boolean(activeViewing && contentReady && !hasBlockingModalOpen),
+    sheetRef: sheet,
+    getDomRoot: getActiveDiffSectionRoot,
+    onBeforeOpen: ensureActiveDiffExpanded,
+  });
+
   // 点击 Diff 空白处或外部区域时释放受控行选高亮与评论弹出框（穿透 Shadow DOM 检查事件路径）。
   React.useEffect(() => {
     if (!selection) return;
@@ -286,7 +322,7 @@ export function GitDiffSheet(props: GitDiffSheetProps) {
         if (slot === 'git-review-draft' || slot === 'git-diff-comment-trigger') {
           return true;
         }
-        // 正在点击行号列重新拖选代码行时交由 @pierre/diffs 接管，不提前打断拖拽。
+        // 正在点击行号列重新拖选代码行时交由 DiffViewer 接管，不提前打断拖拽。
         return node.hasAttribute('data-column-number') || node.hasAttribute('data-line-number');
       });
       if (!keepOpen) {
@@ -316,11 +352,23 @@ export function GitDiffSheet(props: GitDiffSheetProps) {
           onClick={() => setCollapsed(allFolded ? new Set() : new Set(files.map(gitFileId)))}>
           {allFolded ? '全部展开' : '全部折叠'}
         </button>
+        <button
+          type="button"
+          data-slot="git-diff-find-btn"
+          aria-pressed={findController.open}
+          disabled={!activeFile}
+          title="在当前文件 Diff 中查找 (⌘/Ctrl+F)"
+          aria-label="在当前文件 Diff 中查找"
+          className={cn(iconButton, findController.open && 'bg-accent text-primary')}
+          onClick={findController.toggleFind}
+        >
+          <Search className="size-3.5" />
+        </button>
         <button type="button" data-slot="git-diff-comment-trigger" className={iconButton} disabled={!activeFile} onClick={() => {
           if (!activeFile) return;
           toggleIfCollapsed(activeFile);
           const fallback = sections.current.get(gitFileId(activeFile));
-          const first = fallback?.querySelector('diffs-container')?.shadowRoot?.querySelector('[data-line]');
+          const first = fallback?.querySelector('[data-slot="diff-code-line"][data-line]');
           const line = Number(first?.getAttribute('data-line')) || 1;
           setSelection({ file: activeFile, range: { start: line, end: line } });
         }}>评论</button>
@@ -329,8 +377,10 @@ export function GitDiffSheet(props: GitDiffSheetProps) {
             onClick={onClose}><ChevronsRight className="size-4" /></button>
         ) : null}
       </div>
-      <div ref={scroll} onScroll={handleScroll}
-        onWheel={() => { ignoreScrollUntil.current = 0; }} onTouchMove={() => { ignoreScrollUntil.current = 0; }} className={cn('min-h-0 flex-1 overflow-auto select-text', comments.length && 'pb-14')}>
+      <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
+        <FloatingFindBar {...findController.findBarProps} />
+        <div ref={scroll} tabIndex={-1} onScroll={handleScroll}
+          onWheel={() => { ignoreScrollUntil.current = 0; }} onTouchMove={() => { ignoreScrollUntil.current = 0; }} className={cn('min-h-0 flex-1 overflow-auto outline-none select-text', comments.length && 'pb-14')}>
         {!contentReady ? (
           <SheetContentLoading variant="diff" label="正在读取差异…" />
         ) : (
@@ -353,6 +403,7 @@ export function GitDiffSheet(props: GitDiffSheetProps) {
             })}
           </>
         )}
+        </div>
       </div>
       {pendingReview && <div className="pointer-events-none absolute inset-x-2 bottom-2 z-20 [&>*]:pointer-events-auto">{pendingReview}</div>}
       {selection && <ReviewDraft key={`${gitFileId(selection.file)}-${selection.range.start}-${selection.range.end}`}
@@ -451,22 +502,6 @@ function GitDiffSection({ id, root, file, mode, collapsed, mountedInWindow, isAn
   const annotations: DiffLineAnnotation<unknown>[] = comments.map((item) => ({
     lineNumber: item.endLine, side: item.side ?? 'additions', metadata: item,
   }));
-  const annotationCSS = React.useMemo(() => {
-    const selectors = new Set<string>();
-    for (const item of comments) {
-      for (let line = item.startLine; line <= Math.min(item.endLine, item.startLine + 3000); line++) {
-        if (!Number.isInteger(line)) break;
-        const side = item.side === 'deletions';
-        const kind = side ? 'deletion' : 'addition';
-        selectors.add(`[data-${kind}s] [data-line="${line}"]`);
-        selectors.add(`[data-${kind}s] [data-column-number="${line}"]`);
-        selectors.add(`[data-line-type="change-${kind}"][data-line="${line}"]`);
-        selectors.add(`[data-line-type="change-${kind}"][data-column-number="${line}"]`);
-        if (!side) selectors.add(`[data-line-type="context"][data-line="${line}"]`);
-      }
-    }
-    return selectors.size ? `${[...selectors].join(',')} {background: color-mix(in srgb, var(--review) 13%, transparent); box-shadow: inset 3px 0 var(--review);}` : '';
-  }, [comments]);
 
   return (
     <section
@@ -527,7 +562,7 @@ function GitDiffSection({ id, root, file, mode, collapsed, mountedInWindow, isAn
                 <>
                   <DiffViewer filePath={file.path} diff={diff?.unifiedDiff} mode={mode} hideHeader
                     conflictContent={conflictText} selectedLines={selectedLines}
-                    lineAnnotations={annotations} annotationCSS={annotationCSS}
+                    lineAnnotations={annotations}
                     onLineSelectionEnd={(range) => onSelect(range && { file, range, pointer: pointer.current })}
                     onMergeConflictAction={({ resolution, conflict: region }) => {
                       const labels = { current: '采用当前变更', incoming: '采用传入变更', both: '保留双方变更' };

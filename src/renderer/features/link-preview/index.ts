@@ -19,7 +19,7 @@
  *   {@link buildLinkPreviewCacheKey}、{@link stripUrlHash}、{@link isPrefetchableRouteKind}、
  *   {@link isCoarsePointerDevice}、{@link isMobileViewport}、{@link isHoverCardDisabledEnvironment}、
  *   {@link useHoverCardDisabled}、{@link useLinkPreviewEntry}、{@link useLinkPreviewPrefetch}；
- * - **本地文件/Diff 与图片原生预览**：{@link FileHoverCard}（复用 `@pierre/diffs/react`）、
+ * - **本地文件/Diff 与图片原生预览**：{@link FileHoverCard}（复用主力 CodeMirror 6 / Lezer 高亮与 {@link DiffViewer}）、
  *   {@link ImageHoverCard}（单层无嵌套满幅预览）、{@link isLocalImageFilePath}、
  *   {@link FileSnippetCache}、{@link defaultFileSnippetCache}、{@link sliceFilePreviewWindow}；
  * - **六模板通用卡片与跨行虚拟锚点**：{@link SmartThreadLink}、{@link PluginLinkRulesContext}、

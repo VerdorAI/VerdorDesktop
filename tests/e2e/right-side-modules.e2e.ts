@@ -174,7 +174,7 @@ describe('Wave 3 · 真实 Electron + 隔离 Daemon 的 Right Side', () => {
     const gitRow = '[data-slot="git-file-row"][title="' + file + '"] button';
     await waitInPage(app.page, 'document.querySelector(' + JSON.stringify(gitRow) + ')', 'Git 变更行');
     await click(app.page, gitRow);
-    await waitInPage(app.page, 'document.querySelector(\'[data-slot="right-git-sheet"] diffs-container\')', '真实 Diff 载入');
+    await waitInPage(app.page, 'document.querySelector(\'[data-slot="right-git-sheet"] [data-slot="diff-viewer"] [data-slot="diff-code-line"]\')', '真实 Diff 载入');
   });
 
   it('plan/0061 · 统一 CodeMirror 6 编辑器直编保存、语义语法高亮、双主题算色联动与截断只读查找', async () => {

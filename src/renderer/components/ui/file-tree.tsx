@@ -217,6 +217,10 @@ export interface FileTreeProps {
   getEntryTitle?: (entry: DirectoryEntry__Output) => string;
   /** 可选自定义前导图标渲染（返回 `undefined` 时回退默认文件/目录图标）。 */
   renderLeading?: (entry: DirectoryEntry__Output, expanded: boolean) => React.ReactNode | undefined;
+  /** 可选自定义节点名称渲染（例如搜索结果树中仅显示当前节点名并高亮匹配片段）。 */
+  renderName?: (entry: DirectoryEntry__Output) => React.ReactNode;
+  /** 可选：对外暴露内部滚动容器 ref，便于搜索前后记录并恢复原树滚动位置（BUG 0139）。 */
+  scrollContainerRef?: React.MutableRefObject<HTMLDivElement | null>;
   /** 可选：保持顶层根节点原始顺序而不按名称重排（适用于多挂载项目根节点）。 */
   preserveRootOrder?: boolean;
   /** 可选：文件/目录行 `onPointerDown` 回调（用于接入统一物理 Label 拖拽）。 */
@@ -284,6 +288,8 @@ export function FileTree({
   renderActions,
   getEntryTitle,
   renderLeading,
+  renderName,
+  scrollContainerRef,
   preserveRootOrder = false,
   onEntryPointerDown,
   draggingEntryPath,
@@ -949,7 +955,12 @@ export function FileTree({
 
   return (
     <div
-      ref={scrollRef}
+      ref={(node) => {
+        (scrollRef as React.MutableRefObject<HTMLDivElement | null>).current = node;
+        if (scrollContainerRef) {
+          scrollContainerRef.current = node;
+        }
+      }}
       data-slot="file-tree-scroll"
       onMouseLeave={hoverPlate.hide}
       style={{ scrollbarGutter: 'stable' }}
@@ -1090,7 +1101,9 @@ export function FileTree({
               {renderLeading?.(entry, isVisuallyExpanded) ?? (
                 <FileTreeEntryLeading isFolder={isFolder} expanded={isVisuallyExpanded} path={entry.path} />
               )}
-              <span data-slot="file-tree-entry-name" className="min-w-0 flex-1 truncate font-mono text-[length:var(--code-font-size)]">{entry.name}</span>
+              <span data-slot="file-tree-entry-name" className="min-w-0 flex-1 truncate font-mono text-[length:var(--code-font-size)]">
+                {renderName ? renderName(entry) : entry.name}
+              </span>
               {renderActions?.(entry)}
               <FileGitStatusBadge
                 status={rawGitStatus}

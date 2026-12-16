@@ -3,6 +3,7 @@
  */
 
 import type { Extension } from '@codemirror/state';
+import type { LanguageEnhancerOptions } from './enhancers';
 import type { LanguageProfile, SupportedLanguageId } from './registry';
 
 // ==============================
@@ -21,7 +22,10 @@ const cssLoaded = new Set<string>();
 /**
  * 并行按需加载语言解析器扩展与专属家族 CSS；若任一动态 chunk 加载失败则平滑降级为空扩展明文。
  */
-export async function loadLanguageBundle(profile: LanguageProfile): Promise<LoadedLanguageBundle> {
+export async function loadLanguageBundle(
+  profile: LanguageProfile,
+  options?: LanguageEnhancerOptions,
+): Promise<LoadedLanguageBundle> {
   const cssPromise = cssLoaded.has(profile.rendererCssFile)
     ? Promise.resolve()
     : profile
@@ -43,7 +47,7 @@ export async function loadLanguageBundle(profile: LanguageProfile): Promise<Load
   }
 
   const [support] = await Promise.all([supportPromise, cssPromise]);
-  const enhancer = profile.enhancer ? profile.enhancer() : [];
+  const enhancer = profile.enhancer ? profile.enhancer(options) : [];
 
   return {
     languageId: profile.id,

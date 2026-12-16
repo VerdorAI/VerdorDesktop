@@ -44,7 +44,7 @@ export function syncDocumentFonts(state: ResolvedFontState): void {
  * 监听内置 `"Verdor JetBrains Mono"` `.woff2` 首次解码就绪，仅触发一次度量校准回调。
  *
  * @remarks
- * 用于确保 `@xterm/xterm` 与 `@pierre/diffs` 在异步字库加载完毕后清理纹理图集并重跑 `fit`，
+ * 用于确保 `@xterm/xterm` 在异步字库加载完毕后清理纹理图集并重跑 `fit`，
  * 消除首屏字符偏窄或光标微偏。返回幂等取消函数，安全兼容 React StrictMode 双挂载。
  */
 export function watchBundledFontReady(onReady: () => void): () => void {

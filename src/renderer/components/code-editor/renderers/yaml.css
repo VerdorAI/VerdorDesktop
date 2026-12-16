@@ -1,21 +1,81 @@
-/* YAML 专属 CSS 渲染器（4 级缩进层级键名着色 + 锚点/别名强调，零硬编码色值） */
-.verdor-code-editor[data-lang="yaml"] .tok-depth-0 {
+/*
+ * YAML 专属 CSS 渲染器（BUG 0143 · 零硬编码色值，100% 消费 --syn-* 动态色盘）
+ *
+ * 视觉层级设计（深浅双主题下全员 WCAG AA >= 6.3:1，相邻键层级色相差 59°–167°）：
+ * - Level 0（顶层区块键，如 name / on / jobs）：--syn-keyword（青金石蓝，H≈259°）+ 600 字重
+ * - Level 1（二级键，如 push / release）     ：--syn-tag（赤陶暖橙，H≈40°）+ 500 字重
+ * - Level 2（三级键，如 tags / runs-on / steps）：--syn-function（松石青，H≈207°）
+ * - Level 3（四级键，如 - name / uses / with）：--syn-control（雅致梅紫，H≈318°）
+ * - 字符串值（带引号与无引号纯文本标量）      ：--syn-string（墨竹翠绿，H≈163°）
+ * - 数字值                                    ：--syn-number（琥珀金，H≈73°）
+ * - 布尔值（true / false）                    ：--syn-variable-special（绛玫红，H≈354°）+ 500 字重
+ * - 空值（null / ~）                          ：--syn-decorator（珊瑚朱，H≈24°）+ 斜体
+ * - 锚点 / 别名 / 标签 / 文档分隔符 / 块标头  ：--syn-decorator（珊瑚朱，H≈24°）+ 500 字重
+ * - 注释                                      ：--syn-comment（中性柔和灰，斜体，继承 base.css）
+ */
+
+/* 默认键名兜底（解析器/增强器未命中前，须置于 .tok-depth-* 之前避免级联覆盖） */
+.verdor-code-editor[data-lang="yaml"] .tok-property {
   color: var(--syn-keyword);
+}
+
+/* 4 级嵌套键名冷暖交替着色（覆盖 .tok-property，同时兼容同类合并或嵌套 span） */
+.verdor-code-editor[data-lang="yaml"] .tok-depth-0,
+.verdor-code-editor[data-lang="yaml"] .tok-depth-0 .tok-property,
+.verdor-code-editor[data-lang="yaml"] .tok-property.tok-depth-0 {
+  color: var(--syn-keyword);
+  font-weight: 600;
+}
+
+.verdor-code-editor[data-lang="yaml"] .tok-depth-1,
+.verdor-code-editor[data-lang="yaml"] .tok-depth-1 .tok-property,
+.verdor-code-editor[data-lang="yaml"] .tok-property.tok-depth-1 {
+  color: var(--syn-tag);
   font-weight: 500;
 }
 
-.verdor-code-editor[data-lang="yaml"] .tok-depth-1 {
-  color: var(--syn-property);
+.verdor-code-editor[data-lang="yaml"] .tok-depth-2,
+.verdor-code-editor[data-lang="yaml"] .tok-depth-2 .tok-property,
+.verdor-code-editor[data-lang="yaml"] .tok-property.tok-depth-2 {
+  color: var(--syn-function);
 }
 
-.verdor-code-editor[data-lang="yaml"] .tok-depth-2 {
-  color: var(--syn-type);
+.verdor-code-editor[data-lang="yaml"] .tok-depth-3,
+.verdor-code-editor[data-lang="yaml"] .tok-depth-3 .tok-property,
+.verdor-code-editor[data-lang="yaml"] .tok-property.tok-depth-3 {
+  color: var(--syn-control);
 }
 
-.verdor-code-editor[data-lang="yaml"] .tok-depth-3 {
+/* 字符串值（带引号 QuotedLiteral 与无引号普通标量 Literal）：墨竹翠绿 */
+.verdor-code-editor[data-lang="yaml"] .tok-string,
+.verdor-code-editor[data-lang="yaml"] .tok-lang-yaml-string {
+  color: var(--syn-string);
+}
+
+/* 数字标量：琥珀金 */
+.verdor-code-editor[data-lang="yaml"] .tok-number,
+.verdor-code-editor[data-lang="yaml"] .tok-lang-yaml-number {
+  color: var(--syn-number);
+}
+
+/* 布尔标量（true / false）：绛玫红 + 中字重 */
+.verdor-code-editor[data-lang="yaml"] .tok-bool,
+.verdor-code-editor[data-lang="yaml"] .tok-lang-yaml-bool {
+  color: var(--syn-variable-special);
+  font-weight: 500;
+}
+
+/* 空值标量（null / ~）：珊瑚朱斜体 */
+.verdor-code-editor[data-lang="yaml"] .tok-atom,
+.verdor-code-editor[data-lang="yaml"] .tok-lang-yaml-null {
   color: var(--syn-decorator);
+  font-style: italic;
 }
 
-.verdor-code-editor[data-lang="yaml"] .tok-meta {
+/* 锚点 &anchor、别名 *alias、标签 !!tag、文档分隔符 ---/... 与块标头 | / >（置于 .tok-string 之后覆盖块标头） */
+.verdor-code-editor[data-lang="yaml"] .tok-meta,
+.verdor-code-editor[data-lang="yaml"] .tok-lang-yaml-meta,
+.verdor-code-editor[data-lang="yaml"] .tok-string.tok-lang-yaml-meta {
   color: var(--syn-decorator);
+  font-weight: 500;
 }

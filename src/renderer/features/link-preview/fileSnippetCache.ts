@@ -1,3 +1,7 @@
+import {
+  extractFirstLine,
+  resolveLanguageMetadata,
+} from '@/components/code-editor/languages/detect';
 import { getVerdorClient } from '@/platform/runtime';
 import { deriveNodeIdFromConnection, useConnectionStore } from '@/stores/connection.store';
 import { useSessionStore } from '@/stores/session.store';
@@ -610,27 +614,9 @@ export const defaultFileSnippetCache = new FileSnippetCache();
 // 私有语言推断、路径归一化与会话读取辅助
 // ==============================
 
-function inferLanguageFromPath(filePath: string): string | undefined {
-  const ext = filePath.split('.').pop()?.toLowerCase();
-  if (!ext || ext === filePath.toLowerCase()) return undefined;
-  const map: Record<string, string> = {
-    ts: 'typescript',
-    tsx: 'tsx',
-    js: 'javascript',
-    jsx: 'jsx',
-    go: 'go',
-    rs: 'rust',
-    py: 'python',
-    md: 'markdown',
-    json: 'json',
-    css: 'css',
-    html: 'html',
-    yml: 'yaml',
-    yaml: 'yaml',
-    sh: 'bash',
-    proto: 'protobuf',
-  };
-  return map[ext] ?? ext;
+function inferLanguageFromPath(filePath: string, content?: string): string | undefined {
+  const meta = resolveLanguageMetadata(filePath, extractFirstLine(content));
+  return meta.id === 'plaintext' ? undefined : meta.id;
 }
 
 function normalizePathForCompare(raw: string): string {
@@ -795,7 +781,7 @@ function readSnippetFromSessionContext(filePath: string): FileSnippetResult | nu
       return {
         filePath,
         content: body,
-        language: inferLanguageFromPath(filePath),
+        language: inferLanguageFromPath(filePath, body),
         sourceKind: 'session_context',
       };
     }
@@ -837,7 +823,7 @@ async function readWorkspaceCandidateSnippet(
       snippet: {
         filePath: displayFilePath,
         content: response.textContent,
-        language: inferLanguageFromPath(displayFilePath),
+        language: inferLanguageFromPath(displayFilePath, response.textContent),
         sourceKind: 'workspace_rpc',
       },
     };
@@ -949,7 +935,7 @@ export const defaultSessionFileSnippetSource: FileSnippetSource = {
                 filePath: resolvedPath,
                 resolvedPath,
                 content: response.textContent,
-                language: inferLanguageFromPath(resolvedPath),
+                language: inferLanguageFromPath(resolvedPath, response.textContent),
                 sourceKind: 'external_rpc',
               },
             };

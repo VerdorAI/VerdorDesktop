@@ -54,6 +54,12 @@ import { FileGitStatusBadge, normalizeFileGitStatus } from './files/FileGitStatu
 import { FileLoadError } from './FileLoadError';
 import { FilePreviewSheet } from './files/FilePreviewSheet';
 import { getFilePreviewKind } from './files/filePreview';
+import {
+  buildSearchResultTree,
+  collectSearchEntriesForRoot,
+  computeMatchHighlightSegments,
+  type SearchResultEntry,
+} from './files/fileSearchTree';
 import { UnmountedWorkspaceEmptyState } from './MountRepoSwitcher';
 import { getFileBasename } from './rightPaneUtils';
 
@@ -71,13 +77,6 @@ interface MountTreeItem {
   readonly label: string;
   readonly branch: string;
   readonly isMissing: boolean;
-}
-
-interface SearchResultEntry {
-  readonly root: string;
-  readonly mountId?: string;
-  readonly mountLabel?: string;
-  readonly path: string;
 }
 
 const EMPTY_DIRS: string[] = [];
@@ -275,6 +274,15 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
   const [treeErrors, setTreeErrors] = React.useState<Record<string, string>>({});
   const lastClickedTreeTargetRef = React.useRef<string | null>(null);
   const lastAutoRevealedTargetRef = React.useRef<string | null>(null);
+  const normalTreeScrollRef = React.useRef<HTMLDivElement | null>(null);
+  const savedNormalScrollTopRef = React.useRef<number | null>(null);
+  const skipNextScrollRestoreRef = React.useRef(false);
+  const wasSearchTreeRef = React.useRef(false);
+  const [searchExpandedDelta, setSearchExpandedDelta] = React.useState<{
+    readonly term: string;
+    readonly added: readonly string[];
+    readonly removed: readonly string[];
+  }>({ term: '', added: EMPTY_DIRS, removed: EMPTY_DIRS });
 
   const activeExternalTab = React.useMemo(
     () =>
@@ -496,7 +504,7 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
     ws,
   ]);
 
-  // 扁平搜索（支持跨所有已挂载仓库并行检索）。
+  // 树形文件/目录搜索（支持跨所有已挂载仓库并行检索，保留目录独立命中，BUG 0139）。
   React.useEffect(() => {
     if (activeRoots.length === 0 || !rightOpen || !flat || (search && term !== pane.fsFilter.trim())) return;
 
@@ -505,20 +513,14 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
       candidates: readonly MentionCandidate__Output[],
     ): SearchResultEntry[] => {
       const mount = mountByRoot.get(targetRoot);
-      const unique = [
-        ...new Set(
-          candidates
-            .filter((candidate) => !/^(directory|dir|folder)$/i.test(candidate.kind))
-            .map((candidate) => workspaceRelativePath(targetRoot, candidate.path))
-            .filter((p) => p && !p.startsWith('/') && !p.split('/').includes('..')),
-        ),
-      ];
-      return unique.map((p) => ({
+      return collectSearchEntriesForRoot({
         root: targetRoot,
+        term,
+        candidates,
+        directoryCache,
         mountId: mount?.mountId,
         mountLabel: isMultiMount ? mount?.label : undefined,
-        path: p,
-      }));
+      });
     };
 
     const allCached = activeRoots.every((r) => Boolean(mentionsCache[`${r}::${term}::${limit}`]));
@@ -561,6 +563,7 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
   }, [
     activeRoots,
     activeRootsKey,
+    directoryCache,
     flat,
     isMultiMount,
     limit,
@@ -720,6 +723,7 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
   };
 
   const locate = (targetRoot: string, relPath: string) => {
+    skipNextScrollRestoreRef.current = true;
     const matched = mountByRoot.get(targetRoot);
     if (matched && isMultiMount) {
       setExpandedMountIds((prev) => (prev.includes(matched.mountId) ? prev : [...prev, matched.mountId]));
@@ -927,6 +931,126 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
     }
   };
 
+  // 搜索结果树模型与独立展开状态（清空搜索后不污染原树展开状态并恢复滚动位置，BUG 0139）。
+  const isSearchTreeMode = search && !unsupported;
+  const activeSearchAdded = React.useMemo(
+    () => (searchExpandedDelta.term === term ? new Set(searchExpandedDelta.added) : new Set<string>()),
+    [searchExpandedDelta.added, searchExpandedDelta.term, term],
+  );
+  const activeSearchRemoved = React.useMemo(
+    () => (searchExpandedDelta.term === term ? new Set(searchExpandedDelta.removed) : new Set<string>()),
+    [searchExpandedDelta.removed, searchExpandedDelta.term, term],
+  );
+
+  const searchTreeModel = React.useMemo(() => {
+    if (!isSearchTreeMode) return null;
+    return buildSearchResultTree({
+      entries: foundEntries,
+      mountItems: isMultiMount
+        ? mountItems
+        : root
+          ? [{ mountId: 'single', root, label: getFileBasename(root) || root }]
+          : [],
+      isMultiMount,
+      directoryCache,
+      encodeNodeId: encodeMountNodeId,
+      userExpandedPaths: activeSearchAdded,
+    });
+  }, [activeSearchAdded, directoryCache, foundEntries, isMultiMount, isSearchTreeMode, mountItems, root]);
+
+  const searchTreeExpanded = React.useMemo(() => {
+    if (!searchTreeModel) return EMPTY_DIRS;
+    const set = new Set<string>();
+    for (const pathId of searchTreeModel.autoExpandedPaths) {
+      if (!activeSearchRemoved.has(pathId)) set.add(pathId);
+    }
+    for (const pathId of activeSearchAdded) {
+      set.add(pathId);
+    }
+    return Array.from(set);
+  }, [activeSearchAdded, activeSearchRemoved, searchTreeModel]);
+
+  const handleSearchExpandedChange = React.useCallback(
+    (nextIds: string[]) => {
+      if (!searchTreeModel) return;
+      const autoSet = new Set(searchTreeModel.autoExpandedPaths);
+      const nextSet = new Set(nextIds);
+      const added: string[] = [];
+      const removed: string[] = [];
+      for (const id of nextSet) {
+        if (!autoSet.has(id)) added.push(id);
+      }
+      for (const id of autoSet) {
+        if (!nextSet.has(id)) removed.push(id);
+      }
+      setSearchExpandedDelta({ term, added, removed });
+
+      // 对用户在搜索树中展开的目录按需拉取子项，允许直接展开并浏览命中目录内容。
+      for (const id of nextSet) {
+        const target = resolveEntryTarget(id);
+        if (!target.targetRoot) continue;
+        const cacheKey = `${target.targetRoot}::${target.relPath}`;
+        if (!ws().directoryCache[cacheKey]) {
+          void ws().loadDirectory(target.targetRoot, target.relPath).catch(() => {});
+        }
+      }
+    },
+    [resolveEntryTarget, searchTreeModel, term, ws],
+  );
+
+  // 清空搜索回到正常树时，恢复进入搜索前的滚动位置（定位跳转时跳过恢复，避免覆盖 revealFileInTree）。
+  React.useEffect(() => {
+    const prev = wasSearchTreeRef.current;
+    wasSearchTreeRef.current = isSearchTreeMode;
+    if (prev && !isSearchTreeMode) {
+      if (skipNextScrollRestoreRef.current) {
+        skipNextScrollRestoreRef.current = false;
+        savedNormalScrollTopRef.current = null;
+        return;
+      }
+      const savedTop = savedNormalScrollTopRef.current;
+      savedNormalScrollTopRef.current = null;
+      if (savedTop !== null) {
+        const applyRestore = () => {
+          if (normalTreeScrollRef.current) {
+            normalTreeScrollRef.current.scrollTop = savedTop;
+          }
+        };
+        applyRestore();
+        if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
+          window.requestAnimationFrame(applyRestore);
+        }
+      }
+    }
+  }, [isSearchTreeMode]);
+
+  const renderSearchHighlightedName = React.useCallback(
+    (entry: DirectoryEntry__Output) => {
+      const segments = computeMatchHighlightSegments(entry.name, term);
+      if (segments.length <= 1 && !segments[0]?.matched) {
+        return entry.name;
+      }
+      return (
+        <>
+          {segments.map((seg, idx) =>
+            seg.matched ? (
+              <mark
+                key={idx}
+                data-slot="file-search-match-highlight"
+                className="rounded-xs bg-primary/18 px-0.5 text-foreground"
+              >
+                {seg.text}
+              </mark>
+            ) : (
+              <React.Fragment key={idx}>{seg.text}</React.Fragment>
+            ),
+          )}
+        </>
+      );
+    },
+    [term],
+  );
+
   const isOverlaySheet = pane.sheetOpen && !inlineDetail;
   const showDetail = isOverlaySheet || inlineDetail;
   const hasWorkspace = activeRoots.length > 0;
@@ -1061,12 +1185,17 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
             <div className="px-2 pb-2">
               <SearchFilterInput
                 aria-label="搜索工作区文件"
-                placeholder="搜索文件…"
+                placeholder="搜索文件或目录…"
                 value={pane.fsFilter}
                 debounceMs={160}
                 onChange={(value) => {
+                  const hadSearch = Boolean(pane.fsFilter.trim());
+                  const willSearch = Boolean(value.trim());
+                  if (!hadSearch && willSearch && normalTreeScrollRef.current) {
+                    savedNormalScrollTopRef.current = normalTreeScrollRef.current.scrollTop;
+                  }
                   ui().setPaneFsFilter(paneIdx, value);
-                  if (!value.trim()) setQuery('');
+                  if (!willSearch) setQuery('');
                 }}
                 onDebouncedChange={(value) => setQuery(value.trim())}
                 disabled={!hasWorkspace}
@@ -1077,7 +1206,178 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
                 当前 Daemon 仅支持路径补全。升级后可展开目录并预览文件。
               </p>
             )}
-            {flat ? (
+            {isSearchTreeMode ? (
+              <div
+                data-slot="right-files-search-tree"
+                className="flex min-h-0 flex-1 flex-col overflow-hidden"
+              >
+                {searchError !== null && (
+                  <FileLoadError
+                    centered={foundEntries.length === 0}
+                    operation="search"
+                    message={searchError}
+                    onRetry={() => setSearchAttempt((id) => id + 1)}
+                  />
+                )}
+                {searching && !foundEntries.length && (
+                  <p className="p-3 text-xs text-muted-foreground">正在搜索文件与目录…</p>
+                )}
+                {!searching && searchError === null && !foundEntries.length && (
+                  <p className="p-3 text-xs text-muted-foreground">未找到匹配的文件或目录</p>
+                )}
+                {searchTreeModel && foundEntries.length > 0 ? (
+                  <FileTree
+                    key={`search-tree::${isMultiMount ? activeRootsKey : root}`}
+                    directories={searchTreeModel.directories}
+                    expanded={searchTreeExpanded}
+                    selectedPath={treeSelectedPath}
+                    gitStatusByPath={isMultiMount ? multiGitStatusByPath : singleGitStatusByPath}
+                    preserveRootOrder={isMultiMount}
+                    getEntryTitle={(entry) => {
+                      if (!isMultiMount) return entry.path;
+                      const decoded = decodeMountNodeId(entry.path);
+                      if (!decoded) return entry.path;
+                      const m = mountById.get(decoded.mountId);
+                      if (!m) return decoded.relPath || entry.name;
+                      return decoded.relPath ? `${m.label}/${decoded.relPath}` : m.root;
+                    }}
+                    renderLeading={(entry, isExpanded) => {
+                      if (!isMultiMount) return undefined;
+                      const decoded = decodeMountNodeId(entry.path);
+                      if (!decoded) return undefined;
+                      if (decoded.relPath === '') {
+                        const m = mountById.get(decoded.mountId);
+                        return (
+                          <>
+                            <ChevronRight
+                              className={cn(
+                                'size-3 shrink-0 transition-transform duration-150 ease-out',
+                                isExpanded && 'rotate-90',
+                              )}
+                            />
+                            {m?.isMissing ? (
+                              <AlertTriangle className="size-3.5 shrink-0 text-amber" strokeWidth={1.75} />
+                            ) : (
+                              <FolderGit2 className="size-3.5 shrink-0 text-primary" strokeWidth={1.75} />
+                            )}
+                          </>
+                        );
+                      }
+                      return (
+                        <FileTreeEntryLeading
+                          isFolder={entry.isDir}
+                          expanded={isExpanded}
+                          path={decoded.relPath}
+                        />
+                      );
+                    }}
+                    renderName={(entry) => {
+                      if (isMultiMount) {
+                        const decoded = decodeMountNodeId(entry.path);
+                        if (decoded && decoded.relPath === '') return entry.name;
+                      }
+                      return renderSearchHighlightedName(entry);
+                    }}
+                    onExpandedChange={handleSearchExpandedChange}
+                    onOpen={(entry) => {
+                      const target = resolveEntryTarget(entry.path);
+                      if (target.relPath) {
+                        openFileInRoot(target.targetRoot, target.relPath, 'auto', false, true);
+                      }
+                    }}
+                    onPin={(entry) => {
+                      const target = resolveEntryTarget(entry.path);
+                      if (target.relPath) {
+                        openFileInRoot(target.targetRoot, target.relPath, 'auto', true, true);
+                      }
+                    }}
+                    draggingEntryPath={draggingTreeEntryPath}
+                    onEntryPointerDown={(event, entry) => {
+                      const target = resolveEntryTarget(entry.path);
+                      if (!target.relPath) return;
+                      const descriptor = buildFileLabelDragDescriptor({
+                        sourceId: `file-tree:${paneIdx}:${entry.path}`,
+                        filePath: target.relPath,
+                        workspaceRoot: target.targetRoot,
+                        mountAlias: isMultiMount ? target.mountLabel : undefined,
+                        isDir: entry.isDir,
+                      });
+                      startPendingLabelDrag(event, descriptor);
+                    }}
+                    onOpenDiff={(entry) => {
+                      const target = resolveEntryTarget(entry.path);
+                      if (target.relPath) {
+                        openDiffInRoot(target.targetRoot, target.relPath, true);
+                      }
+                    }}
+                    renderActions={(entry) => {
+                      if (isMultiMount) {
+                        const decoded = decodeMountNodeId(entry.path);
+                        if (decoded && decoded.relPath === '') {
+                          const m = mountById.get(decoded.mountId);
+                          if (m?.branch) {
+                            return (
+                              <span className="max-w-[78px] shrink-0 truncate rounded bg-muted/70 px-1 py-0.2 font-mono text-[10px] text-muted-foreground">
+                                {m.branch}
+                              </span>
+                            );
+                          }
+                          return null;
+                        }
+                      }
+                      const target = resolveEntryTarget(entry.path);
+                      const displayPath = target.mountLabel
+                        ? `${target.mountLabel}/${target.relPath}`
+                        : target.relPath;
+                      return (
+                        <div className="flex shrink-0 items-center gap-0.5 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100">
+                          <button
+                            type="button"
+                            data-slot="right-files-search-locate-btn"
+                            className={action}
+                            title="定位到原目录树"
+                            aria-label={`定位 ${displayPath}`}
+                            onPointerDown={(event) => {
+                              event.stopPropagation();
+                            }}
+                            onMouseDown={(event) => {
+                              event.stopPropagation();
+                            }}
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              if (!entry.isDir) {
+                                openFileInRoot(target.targetRoot, target.relPath);
+                              }
+                              locate(target.targetRoot, target.relPath);
+                            }}
+                          >
+                            <LocateFixed className="size-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            className={action}
+                            title={`引用 ${displayPath}`}
+                            aria-label={`引用 ${displayPath}`}
+                            onPointerDown={(event) => {
+                              event.stopPropagation();
+                            }}
+                            onMouseDown={(event) => {
+                              event.stopPropagation();
+                            }}
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              quote(target.relPath, target.mountLabel);
+                            }}
+                          >
+                            <AtSign className="size-3" />
+                          </button>
+                        </div>
+                      );
+                    }}
+                  />
+                ) : null}
+              </div>
+            ) : flat ? (
               <div
                 ref={searchHoverPlate.containerRef}
                 onMouseLeave={searchHoverPlate.hide}
@@ -1295,6 +1595,7 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
                   {!hasBlockingTreeError ? (
                     <FileTree
                   key={isMultiMount ? `multi::${activeRootsKey}` : root}
+                  scrollContainerRef={normalTreeScrollRef}
                   directories={isMultiMount ? multiDirectories : singleDirectories}
                   expanded={isMultiMount ? multiExpanded : expanded}
                   selectedPath={treeSelectedPath}

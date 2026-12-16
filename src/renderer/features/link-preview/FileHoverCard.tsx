@@ -1,5 +1,4 @@
 import * as React from 'react';
-import type { SupportedLanguages } from '@pierre/diffs';
 import {
   Check,
   ChevronDown,
@@ -16,12 +15,10 @@ import {
   WrapText,
 } from 'lucide-react';
 import {
-  PierreBoundary,
-  PierreFile,
-  PierrePatch,
-  canRenderPierre,
-  usePierreOptions,
-} from '@/components/common/pierreDiffConfig';
+  extractFirstLine,
+  resolveLanguageMetadata,
+} from '@/components/code-editor/languages/detect';
+import { DiffViewer } from '@/components/common/DiffViewer';
 import { MountLabel } from '@/components/common/MountLabel';
 import { VerdorMarkdown } from '@/components/markdown';
 import { StatusMicroBadge } from '@/components/ui/status-badge';
@@ -137,46 +134,38 @@ export interface FileHoverCardProps {
 }
 
 // ==============================
-// 私有高亮样式与补丁归一化辅助
+// 私有高亮样式、源码预览懒加载与补丁归一化辅助
 // ==============================
 
-function buildHighlightUnsafeCss(
-  themeType: 'dark' | 'light',
-  highlightStart?: number,
-  highlightEnd?: number,
-): string {
-  const baseCss = `
-    :host {
-      --diffs-bg: var(--background);
-    }
-  `;
-  if (highlightStart === undefined || highlightStart < 1) {
-    return baseCss;
+const LazyCodeSourcePreview = React.lazy(
+  () => import('@/components/code-editor/CodeSourcePreview'),
+);
+
+class HoverCodePreviewBoundary extends React.Component<
+  { readonly fallback: React.ReactNode; readonly children: React.ReactNode },
+  { readonly failed: boolean }
+> {
+  state = { failed: false };
+  static getDerivedStateFromError() {
+    return { failed: true };
   }
-  const end = Math.max(highlightStart, highlightEnd ?? highlightStart);
-  const mixPct = themeType === 'dark' ? '16%' : '10%';
-  const bg = `color-mix(in srgb, var(--verdor-lapis) ${mixPct}, transparent)`;
-  const selectors: string[] = [];
-  const capEnd = Math.min(end, highlightStart + 40);
-  for (let ln = highlightStart; ln <= capEnd; ln++) {
-    selectors.push(`[data-line="${ln}"]`);
+  render() {
+    return this.state.failed ? this.props.fallback : this.props.children;
   }
-  return `
-    ${baseCss}
-    ${selectors.join(', ')} {
-      background: ${bg} !important;
-      box-shadow: inset 3px 0 0 var(--verdor-lapis);
-    }
-  `;
+}
+
+function canRenderCodePreview(): boolean {
+  return typeof document !== 'undefined' && typeof HTMLElement !== 'undefined';
+}
+
+function extractContextPrefixBeforeLine(content: string, startLine: number): string {
+  if (!content || startLine <= 1) return '';
+  const rawLines = content.replace(/\r\n/g, '\n').split('\n');
+  return rawLines.slice(0, startLine - 1).join('\n');
 }
 
 function extractPatchLines(patch: string): readonly string[] {
   return patch.replace(/\r\n/g, '\n').split('\n');
-}
-
-function extractFileBaseName(filePath: string): string {
-  const parts = filePath.replace(/\\/g, '/').split('/');
-  return parts[parts.length - 1] || filePath;
 }
 
 function getUnavailableCopy(
@@ -250,8 +239,8 @@ function getUnavailableCopy(
  * @remarks
  * - **Markdown 直出渲染**：`.md` / `.mdx` 非 Diff 预览直接复用 {@link VerdorMarkdown}（`file-hover` Profile），
  *   不展示原始源码，隐藏无意义的换行按钮并禁止内部嵌套二级 HoverCard；
- * - **引擎复用**：普通代码文件与 Diff 补丁严格复用 `@pierre/diffs/react` 的 `<File>` 与 `<PatchDiff>`（通过
- *   `components/common/pierreDiffConfig.tsx` 注入纸墨双主题），无 ShadowDOM 环境下平滑回退至轻量代码视图；
+ * - **引擎复用**：普通源码与代码 Diff 悬浮预览全面复用主力 CodeMirror 6 / Lezer 统一高亮与层级着色管线
+ *   （`components/code-editor/CodeSourcePreview.tsx` 与 `components/common/DiffViewer.tsx`），无 DOM 环境下平滑回退至轻量视图；
  * - **实时自动换行**：源码与 Diff 模式顶栏提供自动换行切换按钮（`wrap` / `scroll`），默认绑定 `useUiStore.codeWrap` 与
  *   `toggleCodeWrap`，并支持通过 `syncGlobalWrap={false}` 或 `codeWrap` / `onCodeWrapChange` 局部覆写；
  * - **行号高亮与居中定位**：预览窗口默认上限 `1,000` 行 / `100,000` 字符；当 `target.startLine` 存在时保留前置 120 行上下文并高亮目标行区间；
@@ -593,53 +582,30 @@ export function FileHoverCard({
     return gitStatus.changes.find((change) => pathsMatch(change.path, target.filePath)) ?? null;
   }, [gitStatus, target.filePath]);
 
-  const relativeHighlightStart = React.useMemo(() => {
-    if (isMarkdownRender || !previewWindow || previewWindow.targetLine === undefined) {
-      return undefined;
-    }
-    return Math.max(1, previewWindow.targetLine - previewWindow.startLine + 1);
-  }, [isMarkdownRender, previewWindow]);
-
-  const relativeHighlightEnd = React.useMemo(() => {
-    if (isMarkdownRender || !previewWindow || previewWindow.highlightEndLine === undefined) {
-      return relativeHighlightStart;
-    }
-    return Math.max(1, previewWindow.highlightEndLine - previewWindow.startLine + 1);
-  }, [isMarkdownRender, previewWindow, relativeHighlightStart]);
-
-  const highlightUnsafeCss = React.useMemo(
-    () => buildHighlightUnsafeCss(resolvedTheme, relativeHighlightStart, relativeHighlightEnd),
-    [resolvedTheme, relativeHighlightStart, relativeHighlightEnd],
-  );
-
-  const basePierreOptions = usePierreOptions(true, highlightUnsafeCss);
-
-  const pierreFileModel = React.useMemo(() => {
+  const sourcePreviewModel = React.useMemo(() => {
     if (isMarkdownRender || !previewWindow || previewWindow.lines.length === 0) return null;
+    const fullContent = snippet?.content ?? '';
     return {
-      name: extractFileBaseName(target.filePath),
-      contents: previewWindow.lines.map((line) => line.text).join('\n'),
-      lang: snippet?.language as SupportedLanguages | undefined,
+      filePath: snippet?.resolvedPath || target.filePath,
+      value: previewWindow.lines.map((line) => line.text).join('\n'),
+      firstLine: extractFirstLine(fullContent),
+      contextPrefix: extractContextPrefixBeforeLine(fullContent, previewWindow.startLine),
+      startLine: previewWindow.startLine,
+      highlightStartLine: previewWindow.targetLine,
+      highlightEndLine: previewWindow.highlightEndLine,
     };
-  }, [isMarkdownRender, previewWindow, target.filePath, snippet?.language]);
+  }, [isMarkdownRender, previewWindow, snippet?.content, snippet?.resolvedPath, target.filePath]);
 
-  const pierreFileOptions = React.useMemo(
-    () => ({
-      ...basePierreOptions,
-      overflow: overflowMode,
-    }),
-    [basePierreOptions, overflowMode],
-  );
-
-  const pierreDiffOptions = React.useMemo(
-    () => ({
-      ...basePierreOptions,
-      diffStyle: 'unified' as const,
-      hunkSeparators: 'line-info' as const,
-      overflow: overflowMode,
-    }),
-    [basePierreOptions, overflowMode],
-  );
+  const detectedLanguageLabel = React.useMemo(() => {
+    const meta = resolveLanguageMetadata(
+      snippet?.resolvedPath || target.filePath,
+      extractFirstLine(snippet?.content),
+    );
+    if (meta.id !== 'plaintext') {
+      return meta.displayName;
+    }
+    return snippet?.language ?? '';
+  }, [snippet?.resolvedPath, snippet?.content, snippet?.language, target.filePath]);
 
   const normalizedPatch = React.useMemo(() => {
     const raw = hasRawPatch ? patch : editChangeSet?.rawPatch;
@@ -739,7 +705,7 @@ export function FileHoverCard({
     }
   }, [fileRefText]);
 
-  const pierreSupported = canRenderPierre();
+  const codePreviewSupported = canRenderCodePreview();
   const wrapCellClass = effectiveWrap ? 'whitespace-pre-wrap break-all' : 'whitespace-pre';
 
   const fileFallbackView = previewWindow ? (
@@ -1215,20 +1181,20 @@ export function FileHoverCard({
                     data-hunk-index={hunk.index}
                     data-active="true"
                   >
-                    {pierreSupported ? (
-                      <div data-slot="file-hover-pierre-host" data-overflow-mode={overflowMode}>
-                        <PierreBoundary
+                    {codePreviewSupported ? (
+                      <div data-slot="file-hover-diff-host" data-overflow-mode={overflowMode}>
+                        <HoverCodePreviewBoundary
                           key={`patch-${target.filePath}-${hunk.index}-${overflowMode}`}
                           fallback={hunkFallback}
                         >
-                          <React.Suspense fallback={hunkFallback}>
-                            <PierrePatch
-                              key={`pierre-patch-${resolvedTheme}-${overflowMode}-${hunk.index}`}
-                              patch={hunk.patchText}
-                              options={pierreDiffOptions}
-                            />
-                          </React.Suspense>
-                        </PierreBoundary>
+                          <DiffViewer
+                            filePath={target.filePath}
+                            diff={hunk.patchText}
+                            mode="unified"
+                            hideHeader
+                            wrapLines={effectiveWrap}
+                          />
+                        </HoverCodePreviewBoundary>
                       </div>
                     ) : (
                       hunkFallback
@@ -1241,24 +1207,24 @@ export function FileHoverCard({
           </>
         ) : (
           <>
-            {pierreSupported && normalizedPatch ? (
+            {codePreviewSupported && normalizedPatch ? (
               <div
-                data-slot="file-hover-pierre-host"
+                data-slot="file-hover-diff-host"
                 data-overflow-mode={overflowMode}
                 className="mx-2 min-h-0 flex-1 overflow-auto rounded-lg bg-background/80"
               >
-                <PierreBoundary
+                <HoverCodePreviewBoundary
                   key={`patch-${target.filePath}-${overflowMode}`}
                   fallback={patchFallbackView}
                 >
-                  <React.Suspense fallback={patchFallbackView}>
-                    <PierrePatch
-                      key={`pierre-patch-${resolvedTheme}-${overflowMode}`}
-                      patch={normalizedPatch}
-                      options={pierreDiffOptions}
-                    />
-                  </React.Suspense>
-                </PierreBoundary>
+                  <DiffViewer
+                    filePath={target.filePath}
+                    diff={normalizedPatch}
+                    mode="unified"
+                    hideHeader
+                    wrapLines={effectiveWrap}
+                  />
+                </HoverCodePreviewBoundary>
               </div>
             ) : (
               patchFallbackView
@@ -1302,24 +1268,30 @@ export function FileHoverCard({
           </>
         ) : (
           <>
-            {pierreSupported && pierreFileModel ? (
+            {codePreviewSupported && sourcePreviewModel ? (
               <div
-                data-slot="file-hover-pierre-host"
+                data-slot="file-hover-code-host"
                 data-overflow-mode={overflowMode}
-                className="mx-2 min-h-0 flex-1 overflow-auto rounded-lg bg-background/80"
+                className="mx-2 flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg bg-background/80"
               >
-                <PierreBoundary
-                  key={`file-${target.filePath}-${previewWindow.startLine}-${overflowMode}`}
+                <HoverCodePreviewBoundary
+                  key={`file-${sourcePreviewModel.filePath}-${sourcePreviewModel.startLine}`}
                   fallback={fileFallbackView}
                 >
                   <React.Suspense fallback={fileFallbackView}>
-                    <PierreFile
-                      key={`pierre-file-${resolvedTheme}-${overflowMode}-${previewWindow.startLine}`}
-                      file={pierreFileModel}
-                      options={pierreFileOptions}
+                    <LazyCodeSourcePreview
+                      filePath={sourcePreviewModel.filePath}
+                      value={sourcePreviewModel.value}
+                      firstLine={sourcePreviewModel.firstLine}
+                      contextPrefix={sourcePreviewModel.contextPrefix}
+                      startLine={sourcePreviewModel.startLine}
+                      highlightStartLine={sourcePreviewModel.highlightStartLine}
+                      highlightEndLine={sourcePreviewModel.highlightEndLine}
+                      wrapLines={effectiveWrap}
+                      inert={inert}
                     />
                   </React.Suspense>
-                </PierreBoundary>
+                </HoverCodePreviewBoundary>
               </div>
             ) : (
               fileFallbackView
@@ -1330,7 +1302,7 @@ export function FileHoverCard({
                 行
               </span>
               <span className="shrink-0">
-                {snippet?.language ? `${snippet.language} · ` : ''}
+                {detectedLanguageLabel ? `${detectedLanguageLabel} · ` : ''}
                 {wrapModeLabel}
               </span>
             </div>

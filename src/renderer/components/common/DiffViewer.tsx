@@ -1,12 +1,31 @@
 import * as React from 'react';
-import type { DiffLineAnnotation, MergeConflictActionPayload, SelectedLineRange } from '@pierre/diffs';
-import { canRenderPierre, PierreBoundary, PierreConflict, PierrePatch, usePierreOptions } from './pierreDiffConfig';
 import { Columns2, Rows2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import {
+  computeInlineDiffRange,
+  parseMergeConflictDocument,
+  type DiffLineAnnotation,
+  type MergeConflictActionPayload,
+  type SelectedLineRange,
+} from './diffTypes';
+import {
+  renderHighlightedLineSpans,
+  useHighlightedCodeLines,
+  type HighlightedCodeSpan,
+} from './useHighlightedCodeLines';
 
 // ==============================
 // 导出差异数据结构、解析函数与 Props
 // ==============================
+
+export type {
+  DiffLineAnnotation,
+  LineAnnotation,
+  MergeConflictActionPayload,
+  MergeConflictRegion,
+  MergeConflictResolution,
+  SelectedLineRange,
+} from './diffTypes';
 
 /**
  * `[Renderer]` 单行 Unified Diff 语义类型枚举。
@@ -44,9 +63,6 @@ export interface ParsedDiffResult {
   deletions: number;
 }
 
-/**
- * `[Renderer]` {@link parseUnifiedDiff} 解析区块头正则（匹配 `@@ -old,+new @@`）。
- */
 const HUNK_HEADER_RE = /^@@\s+-(\d+)(?:,\d+)?\s+\+(\d+)(?:,\d+)?\s+@@/;
 
 /**
@@ -68,7 +84,7 @@ export function parseUnifiedDiff(patch: string): ParsedDiffResult {
   let newLine = 0;
 
   for (let i = 0; i < rawLines.length; i += 1) {
-    const raw = rawLines[i];
+    const raw = rawLines[i] ?? '';
     if (raw === '' && i === rawLines.length - 1) continue;
 
     if (
@@ -83,8 +99,8 @@ export function parseUnifiedDiff(patch: string): ParsedDiffResult {
 
     const hunkMatch = HUNK_HEADER_RE.exec(raw);
     if (hunkMatch) {
-      oldLine = Number.parseInt(hunkMatch[1], 10);
-      newLine = Number.parseInt(hunkMatch[2], 10);
+      oldLine = Number.parseInt(hunkMatch[1]!, 10);
+      newLine = Number.parseInt(hunkMatch[2]!, 10);
       lines.push({ kind: 'hunk', content: raw });
       continue;
     }
@@ -118,7 +134,7 @@ export function parseUnifiedDiff(patch: string): ParsedDiffResult {
  * `[Renderer]` {@link DiffViewer} 代码变更对比视图组件属性。
  */
 export interface DiffViewerProps {
-  /** 可选目标文件路径，显示于组件顶栏左侧；省略且需渲染顶栏时显示 `'变更差异'`。 */
+  /** 可选目标文件路径，显示于组件顶栏左侧并用于统一 Lezer 语言识别；省略且需渲染顶栏时显示 `'变更差异'`。 */
   filePath?: string;
 
   /**
@@ -159,6 +175,9 @@ export interface DiffViewerProps {
    */
   showLineNumbers?: boolean;
 
+  /** 是否开启代码行自动换行。 @defaultValue `false` */
+  wrapLines?: boolean;
+
   /** 差异内容区最大滚动高度（数字像素值或 CSS 长度字符串）。 */
   maxHeight?: number | string;
   hideHeader?: boolean;
@@ -168,6 +187,7 @@ export interface DiffViewerProps {
   selectedLines?: SelectedLineRange | null;
   lineAnnotations?: DiffLineAnnotation<unknown>[];
   renderAnnotation?: (annotation: DiffLineAnnotation<unknown>) => React.ReactNode;
+  /** 保留历史属性槽位以向后兼容调用方（当前视图直接以原生 DOM `data-annotated` 渲染，不再注入 Shadow CSS）。 */
   annotationCSS?: string;
 
   /** 覆盖外层卡片容器的额外样式类名。 */
@@ -175,40 +195,44 @@ export interface DiffViewerProps {
 }
 
 // ==============================
-// 私有双栏配对算法与样式映射
+// 私有双栏配对、行内差异与批注索引辅助
 // ==============================
 
-// 双栏对比模式下的单行配对结构。
-interface SplitRow {
-  left?: DiffLine;    // 左侧旧文件对应行（上下文或删除行）
-  right?: DiffLine;   // 右侧新文件对应行（上下文或新增行）
-  fullRow?: DiffLine; // 通栏占满的区块头（hunk）行
+interface IndexedDiffLine {
+  readonly line: DiffLine;
+  readonly visibleIndex: number;
 }
 
-// 将线性差异行重组为双栏并排视图行序列，连续的删除块与新增块按索引一一配对。
+interface SplitRow {
+  readonly left?: IndexedDiffLine;
+  readonly right?: IndexedDiffLine;
+  readonly fullRow?: IndexedDiffLine;
+}
+
 function buildSplitRows(lines: readonly DiffLine[]): SplitRow[] {
   const rows: SplitRow[] = [];
   let i = 0;
   while (i < lines.length) {
-    const current = lines[i];
+    const current = lines[i]!;
     if (current.kind === 'hunk' || current.kind === 'meta') {
-      rows.push({ fullRow: current });
+      rows.push({ fullRow: { line: current, visibleIndex: i } });
       i += 1;
       continue;
     }
     if (current.kind === 'context') {
-      rows.push({ left: current, right: current });
+      const entry = { line: current, visibleIndex: i };
+      rows.push({ left: entry, right: entry });
       i += 1;
       continue;
     }
-    const dels: DiffLine[] = [];
-    const adds: DiffLine[] = [];
-    while (i < lines.length && lines[i].kind === 'del') {
-      dels.push(lines[i]);
+    const dels: IndexedDiffLine[] = [];
+    const adds: IndexedDiffLine[] = [];
+    while (i < lines.length && lines[i]!.kind === 'del') {
+      dels.push({ line: lines[i]!, visibleIndex: i });
       i += 1;
     }
-    while (i < lines.length && lines[i].kind === 'add') {
-      adds.push(lines[i]);
+    while (i < lines.length && lines[i]!.kind === 'add') {
+      adds.push({ line: lines[i]!, visibleIndex: i });
       i += 1;
     }
     const maxLen = Math.max(dels.length, adds.length);
@@ -219,41 +243,138 @@ function buildSplitRows(lines: readonly DiffLine[]): SplitRow[] {
   return rows;
 }
 
-// 解析增删行对应的 CSS 主题变量背景与前景色。
+interface InlineDiffEmphasis {
+  readonly start: number;
+  readonly end: number;
+  readonly className: string;
+}
+
+function computeInlineEmphasisByVisibleIndex(
+  lines: readonly DiffLine[],
+): ReadonlyMap<number, InlineDiffEmphasis> {
+  const map = new Map<number, InlineDiffEmphasis>();
+  let i = 0;
+  while (i < lines.length) {
+    if (lines[i]!.kind !== 'del') {
+      i += 1;
+      continue;
+    }
+    const delIndices: number[] = [];
+    while (i < lines.length && lines[i]!.kind === 'del') {
+      delIndices.push(i);
+      i += 1;
+    }
+    const addIndices: number[] = [];
+    while (i < lines.length && lines[i]!.kind === 'add') {
+      addIndices.push(i);
+      i += 1;
+    }
+    const pairCount = Math.min(delIndices.length, addIndices.length);
+    for (let k = 0; k < pairCount; k += 1) {
+      const delIdx = delIndices[k]!;
+      const addIdx = addIndices[k]!;
+      const range = computeInlineDiffRange(lines[delIdx]!.content, lines[addIdx]!.content);
+      if (!range) continue;
+      if (range.oldEnd > range.oldStart) {
+        map.set(delIdx, {
+          start: range.oldStart,
+          end: range.oldEnd,
+          className: 'verdor-diff-inline-del',
+        });
+      }
+      if (range.newEnd > range.newStart) {
+        map.set(addIdx, {
+          start: range.newStart,
+          end: range.newEnd,
+          className: 'verdor-diff-inline-add',
+        });
+      }
+    }
+  }
+  return map;
+}
+
 const lineBgStyle = (kind?: DiffLineKind): React.CSSProperties | undefined => {
   if (kind === 'add') {
-    return { backgroundColor: 'var(--diff-add-bg)', color: 'var(--diff-add-fg)' };
+    return { backgroundColor: 'var(--diff-add-bg)' };
   }
   if (kind === 'del') {
-    return { backgroundColor: 'var(--diff-del-bg)', color: 'var(--diff-del-fg)' };
+    return { backgroundColor: 'var(--diff-del-bg)' };
   }
   return undefined;
 };
 
+function isLineInRange(
+  lineNo: number | undefined,
+  side: 'deletions' | 'additions',
+  range: SelectedLineRange | null | undefined,
+): boolean {
+  if (!range || lineNo === undefined) return false;
+  const rangeSide = range.side ?? 'additions';
+  if (rangeSide !== side) return false;
+  const lo = Math.min(range.start, range.end);
+  const hi = Math.max(range.start, range.end);
+  return lineNo >= lo && lineNo <= hi;
+}
+
+interface AnnotationMetaRange {
+  readonly startLine?: number;
+  readonly endLine?: number;
+}
+
+function buildAnnotatedLineSets(
+  annotations: readonly DiffLineAnnotation<unknown>[] | undefined,
+): {
+  readonly additions: ReadonlySet<number>;
+  readonly deletions: ReadonlySet<number>;
+  readonly byKey: ReadonlyMap<string, readonly DiffLineAnnotation<unknown>[]>;
+} {
+  const additions = new Set<number>();
+  const deletions = new Set<number>();
+  const byKey = new Map<string, DiffLineAnnotation<unknown>[]>();
+  if (!annotations?.length) {
+    return { additions, deletions, byKey };
+  }
+
+  for (const ann of annotations) {
+    const side = ann.side ?? 'additions';
+    const key = `${side}:${ann.lineNumber}`;
+    const list = byKey.get(key) ?? [];
+    list.push(ann);
+    byKey.set(key, list);
+
+    const targetSet = side === 'deletions' ? deletions : additions;
+    const meta = ann.metadata as AnnotationMetaRange | null | undefined;
+    const start =
+      typeof meta?.startLine === 'number' && Number.isInteger(meta.startLine)
+        ? meta.startLine
+        : ann.lineNumber;
+    const end =
+      typeof meta?.endLine === 'number' && Number.isInteger(meta.endLine)
+        ? Math.min(meta.endLine, start + 3000)
+        : ann.lineNumber;
+    const lo = Math.min(start, end);
+    const hi = Math.max(start, end);
+    for (let ln = lo; ln <= hi; ln += 1) {
+      targetSet.add(ln);
+    }
+  }
+  return { additions, deletions, byKey };
+}
+
 // ==============================
-// 导出代码差异查看器组件
+// 导出代码差异与合并冲突查看器组件
 // ==============================
 
 /**
- * `[Renderer]` 支持统一单栏（Unified）与双栏对比（Split）的代码差异查看组件。
+ * `[Renderer]` 支持统一单栏（Unified）、双栏对比（Split）与 Git 合并冲突解决的统一代码差异查看组件。
  *
  * @remarks
- * - 自动过滤 `'meta'` 元数据行仅保留 `hunk`、`add`、`del` 与 `context`；
- * - 组件在挂载时采用 `mode` 初始化视图状态，并允许用户通过内置切换按钮临时切换，
- *   但当外部 `mode` prop 发生改变时会同步重置回外部指定值；
- * - 无差异行时展示中文空状态提示文案 `'暂无可展示的代码差异'`。
- *
- * @defaultValue `diff = ''`、`mode = 'unified'`、`showModeToggle = false`、`showLineNumbers = true`
- *
- * @example
- * ```tsx
- * <DiffViewer
- *   filePath="src/renderer/app/App.tsx"
- *   diff={gitDiffPatch}
- *   showModeToggle
- *   maxHeight={420}
- * />
- * ```
+ * - 100% 复用主力 CodeMirror 6 / Lezer 语法高亮与 18 家族 CSS 渲染器（零 `@pierre/diffs`、零 Shadow DOM），
+ *   与右侧源码编辑器、悬浮预览卡片和对话代码块呈现完全一致的词法与层级配色；
+ * - 旧侧（`context` + `del`）与新侧（`context` + `add`）分别送入 Lezer 独立高亮，保证语法树完整不断裂，
+ *   并对配对修改行叠加轻量字符级差异强调；
+ * - 支持行号点击 / Shift+点击 / 拖拽多行选择，并在目标行正下方原生渲染行内审阅批注卡片。
  */
 export function DiffViewer({
   filePath,
@@ -264,6 +385,7 @@ export function DiffViewer({
   mode: initialMode = 'unified',
   showModeToggle = false,
   showLineNumbers = true,
+  wrapLines = false,
   maxHeight,
   hideHeader = false,
   conflictContent,
@@ -272,15 +394,25 @@ export function DiffViewer({
   selectedLines,
   lineAnnotations,
   renderAnnotation,
-  annotationCSS,
   className,
 }: DiffViewerProps) {
-  const pierreOptions = usePierreOptions(showLineNumbers, annotationCSS);
   const [mode, setMode] = React.useState<'unified' | 'split'>(initialMode);
+  const dragAnchorRef = React.useRef<{ line: number; side: 'deletions' | 'additions' } | null>(
+    null,
+  );
 
   React.useEffect(() => {
     setMode(initialMode);
   }, [initialMode]);
+
+  React.useEffect(() => {
+    if (!onLineSelectionEnd) return;
+    const endDrag = () => {
+      dragAnchorRef.current = null;
+    };
+    window.addEventListener('pointerup', endDrag);
+    return () => window.removeEventListener('pointerup', endDrag);
+  }, [onLineSelectionEnd]);
 
   const parsed = React.useMemo(() => {
     if (providedLines) {
@@ -305,44 +437,158 @@ export function DiffViewer({
     () => (mode === 'split' ? buildSplitRows(visibleLines) : []),
     [mode, visibleLines],
   );
+  const inlineEmphasisMap = React.useMemo(
+    () => computeInlineEmphasisByVisibleIndex(visibleLines),
+    [visibleLines],
+  );
 
-  const diffOptions = React.useMemo(() => ({
-    ...pierreOptions, diffStyle: mode, enableLineSelection: Boolean(onLineSelectionEnd),
-    onLineSelectionEnd, hunkSeparators: 'line-info' as const,
-  }), [pierreOptions, mode, onLineSelectionEnd]);
-  const annotationProps = { lineAnnotations, renderAnnotation, selectedLines };
-  const canRender = !providedLines && canRenderPierre() && (Boolean(conflictContent) ||
-    (visibleLines.some((line) => line.kind === 'hunk') && !/^@@@/m.test(diff)));
-  // git --no-index 可能在补丁前添加提示行，Pierre 只接收单文件补丁。
-  const patchStart = diff.indexOf('diff --git ');
-  const patch = patchStart < 0 ? diff : diff.slice(patchStart);
-  const highlighted = conflictContent ? (
-    <PierreConflict
-      file={{ name: filePath ?? 'conflict.txt', contents: conflictContent }}
-      options={diffOptions}
-      {...annotationProps}
-      renderMergeConflictUtility={(action) => onMergeConflictAction && (
-        <div className="flex flex-wrap gap-2 px-2 py-1 text-xs">
-          {([['current', '采用当前变更'], ['incoming', '采用传入变更'], ['both', '保留双方变更']] as const)
-            .map(([resolution, label]) => (
-              <button className="rounded bg-accent px-2 py-1" key={resolution} type="button"
-                onClick={() => onMergeConflictAction({ resolution, conflict: action.conflict })}>{label} · 批注</button>
-            ))}
-        </div>
-      )}
-    />
-  ) : <PierrePatch patch={patch} options={diffOptions} {...annotationProps} />;
+  // 分别抽取旧侧（del + context）与新侧（add + context）纯代码行送入 Lezer 独立高亮，保证语法树连续
+  const sideProjection = React.useMemo(() => {
+    const oldLines: string[] = [];
+    const newLines: string[] = [];
+    const oldIdxByVisible = new Map<number, number>();
+    const newIdxByVisible = new Map<number, number>();
+    for (let i = 0; i < visibleLines.length; i += 1) {
+      const line = visibleLines[i]!;
+      if (line.kind === 'del' || line.kind === 'context') {
+        oldIdxByVisible.set(i, oldLines.length);
+        oldLines.push(line.content);
+      }
+      if (line.kind === 'add' || line.kind === 'context') {
+        newIdxByVisible.set(i, newLines.length);
+        newLines.push(line.content);
+      }
+    }
+    return { oldLines, newLines, oldIdxByVisible, newIdxByVisible };
+  }, [visibleLines]);
+
+  const hasConflictContent = Boolean(conflictContent);
+  const conflictDoc = React.useMemo(() => {
+    if (!conflictContent) return null;
+    const normalized = conflictContent.replace(/\r\n/g, '\n');
+    const rawLines = normalized.split('\n');
+    if (rawLines.length > 1 && rawLines[rawLines.length - 1] === '') {
+      rawLines.pop();
+    }
+    return {
+      rawLines,
+      segments: parseMergeConflictDocument(conflictContent),
+    };
+  }, [conflictContent]);
+
+  const oldHighlight = useHighlightedCodeLines({
+    lines: sideProjection.oldLines,
+    filePath,
+    disabled: hasConflictContent || sideProjection.oldLines.length === 0,
+  });
+  const newHighlight = useHighlightedCodeLines({
+    lines: sideProjection.newLines,
+    filePath,
+    disabled: hasConflictContent || sideProjection.newLines.length === 0,
+  });
+  const conflictHighlight = useHighlightedCodeLines({
+    lines: conflictDoc?.rawLines ?? [],
+    filePath,
+    disabled: !hasConflictContent,
+  });
+
+  const activeLangId = hasConflictContent
+    ? conflictHighlight.languageId
+    : newHighlight.languageId !== 'plaintext'
+      ? newHighlight.languageId
+      : oldHighlight.languageId;
+  const activeFamily = hasConflictContent
+    ? conflictHighlight.family
+    : newHighlight.languageId !== 'plaintext'
+      ? newHighlight.family
+      : oldHighlight.family;
+
+  const annotated = React.useMemo(
+    () => buildAnnotatedLineSets(lineAnnotations),
+    [lineAnnotations],
+  );
+
+  const selectionEnabled = Boolean(onLineSelectionEnd);
+
+  const handleLineNumberPointerDown = React.useCallback(
+    (
+      lineNo: number | undefined,
+      side: 'deletions' | 'additions',
+      event: React.PointerEvent<HTMLElement>,
+    ) => {
+      if (!selectionEnabled || lineNo === undefined) return;
+      event.preventDefault();
+      if (event.shiftKey && selectedLines && (selectedLines.side ?? 'additions') === side) {
+        onLineSelectionEnd?.({
+          start: selectedLines.start,
+          end: lineNo,
+          side,
+          endSide: side,
+        });
+        return;
+      }
+      dragAnchorRef.current = { line: lineNo, side };
+      onLineSelectionEnd?.({ start: lineNo, end: lineNo, side, endSide: side });
+    },
+    [selectionEnabled, selectedLines, onLineSelectionEnd],
+  );
+
+  const handleLineNumberPointerEnter = React.useCallback(
+    (lineNo: number | undefined, side: 'deletions' | 'additions') => {
+      const anchor = dragAnchorRef.current;
+      if (!selectionEnabled || !anchor || lineNo === undefined || anchor.side !== side) return;
+      onLineSelectionEnd?.({ start: anchor.line, end: lineNo, side, endSide: side });
+    },
+    [selectionEnabled, onLineSelectionEnd],
+  );
+
+  const getSpansForVisibleLine = (
+    visibleIndex: number,
+    kind: DiffLineKind,
+  ): readonly HighlightedCodeSpan[] | undefined => {
+    if (kind === 'del') {
+      const idx = sideProjection.oldIdxByVisible.get(visibleIndex);
+      return idx !== undefined ? oldHighlight.highlightedLines?.[idx] : undefined;
+    }
+    const idx = sideProjection.newIdxByVisible.get(visibleIndex);
+    return idx !== undefined ? newHighlight.highlightedLines?.[idx] : undefined;
+  };
+
+  const renderAnnotationRows = (
+    lineNo: number | undefined,
+    side: 'deletions' | 'additions',
+    colSpan: number,
+    rowKeyPrefix: string,
+  ): React.ReactNode => {
+    if (!renderAnnotation || lineNo === undefined) return null;
+    const list = annotated.byKey.get(`${side}:${lineNo}`);
+    if (!list || list.length === 0) return null;
+    return list.map((ann, idx) => (
+      <tr key={`${rowKeyPrefix}-ann-${side}-${lineNo}-${idx}`}>
+        <td colSpan={colSpan} className="p-0 font-sans">
+          {renderAnnotation(ann)}
+        </td>
+      </tr>
+    ));
+  };
+
+  const wrapClass = wrapLines ? 'whitespace-pre-wrap break-words' : 'whitespace-pre';
+  const unifiedColSpan = showLineNumbers ? 4 : 2;
 
   return (
     <div
       data-slot="diff-viewer"
+      data-lang={activeLangId}
+      data-lang-family={activeFamily}
       className={cn(
-        hideHeader ? 'min-w-0 text-foreground' : 'overflow-hidden rounded-lg border border-border bg-card text-foreground',
+        hideHeader
+          ? 'min-w-0 text-foreground'
+          : 'overflow-hidden rounded-lg border border-border bg-card text-foreground',
         className,
       )}
     >
       {!hideHeader && (filePath || showModeToggle || additions > 0 || deletions > 0) ? (
-        <div className="flex items-center justify-between gap-2 border-b border-border bg-muted/50 px-3 py-2 text-[12.5px]">
+        <div className="flex items-center justify-between gap-2 border-b border-border bg-muted/50 px-3 py-2 text-[12.5px] select-none">
           <span className="truncate font-mono font-medium text-foreground">
             {filePath ?? '变更差异'}
           </span>
@@ -388,13 +634,219 @@ export function DiffViewer({
       ) : null}
 
       <div
-        className="overflow-auto py-1.5 verdor-code-surface"
+        data-lang={activeLangId}
+        data-lang-family={activeFamily}
+        className="verdor-code-editor verdor-code-editor--static overflow-auto py-1.5 verdor-code-surface"
         style={maxHeight !== undefined ? { maxHeight } : undefined}
       >
-        {canRender ? (
-          <PierreBoundary key={patch + Boolean(conflictContent)} fallback={<pre className="px-3">{conflictContent ?? diff}</pre>}>
-            <React.Suspense fallback={<pre className="px-3">{conflictContent ?? diff}</pre>}>{highlighted}</React.Suspense>
-          </PierreBoundary>
+        {conflictDoc ? (
+          <div data-slot="diff-conflict-view">
+            <table className="w-full border-collapse">
+              <tbody>
+                {conflictDoc.segments.map((seg, segIdx) => {
+                  if (seg.kind === 'normal') {
+                    return seg.lines.map((lineText, idx) => {
+                      const lineNo = seg.startLineNumber + idx;
+                      const isSelected = isLineInRange(lineNo, 'additions', selectedLines);
+                      const isAnnotated = annotated.additions.has(lineNo);
+                      return (
+                        <React.Fragment key={`cn-${segIdx}-${lineNo}`}>
+                          <tr
+                            data-slot="diff-code-line"
+                            data-line={lineNo}
+                            data-side="additions"
+                            data-line-type="context"
+                            data-selected-line={isSelected ? 'true' : undefined}
+                            data-annotated={isAnnotated ? 'true' : undefined}
+                          >
+                            {showLineNumbers ? (
+                              <td
+                                data-line-number={lineNo}
+                                data-column-number={lineNo}
+                                data-line-side="additions"
+                                onPointerDown={(ev) =>
+                                  handleLineNumberPointerDown(lineNo, 'additions', ev)
+                                }
+                                onPointerEnter={() =>
+                                  handleLineNumberPointerEnter(lineNo, 'additions')
+                                }
+                                className={cn(
+                                  'w-[1%] min-w-[3.4ch] select-none px-2 text-right text-[11px] opacity-60 tabular',
+                                  selectionEnabled && 'cursor-pointer hover:opacity-100',
+                                )}
+                              >
+                                {lineNo}
+                              </td>
+                            ) : null}
+                            <td className="w-[1%] select-none pl-2 pr-1 text-center opacity-70">
+                              {' '}
+                            </td>
+                            <td
+                              data-slot="diff-line-content"
+                              className={cn('pr-3', wrapClass)}
+                            >
+                              {renderHighlightedLineSpans(
+                                lineText,
+                                conflictHighlight.highlightedLines?.[lineNo - 1],
+                              )}
+                            </td>
+                          </tr>
+                          {renderAnnotationRows(lineNo, 'additions', showLineNumbers ? 3 : 2, `cn-${segIdx}`)}
+                        </React.Fragment>
+                      );
+                    });
+                  }
+
+                  const { region } = seg;
+                  const conflictColSpan = showLineNumbers ? 3 : 2;
+                  return (
+                    <React.Fragment key={`cc-${region.index}`}>
+                      <tr
+                        data-slot="diff-conflict-header"
+                        className="border-y border-border bg-muted/55 text-[11.5px] text-muted-foreground select-none"
+                      >
+                        <td colSpan={conflictColSpan} className="px-3 py-1.5 font-sans">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="font-mono text-[11px] text-foreground/85 tabular">
+                              冲突 #{region.index + 1} · L{region.startLineNumber}–L
+                              {region.endLineNumber}（{region.currentLabel} ↔ {region.incomingLabel}）
+                            </span>
+                            {onMergeConflictAction ? (
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                {(
+                                  [
+                                    ['current', '采用当前变更'],
+                                    ['incoming', '采用传入变更'],
+                                    ['both', '保留双方变更'],
+                                  ] as const
+                                ).map(([resolution, label]) => (
+                                  <button
+                                    key={resolution}
+                                    type="button"
+                                    data-slot={`diff-conflict-action-${resolution}`}
+                                    className="rounded-md border border-border/80 bg-card px-2 py-0.5 text-[11px] font-medium text-foreground tx-fast cursor-pointer hover:bg-accent"
+                                    onClick={() =>
+                                      onMergeConflictAction({ resolution, conflict: region })
+                                    }
+                                  >
+                                    {label} · 批注
+                                  </button>
+                                ))}
+                              </div>
+                            ) : null}
+                          </div>
+                        </td>
+                      </tr>
+
+                      {region.currentLines.map((lineText, idx) => {
+                        const lineNo = region.currentStartLine + idx;
+                        const isSelected = isLineInRange(lineNo, 'additions', selectedLines);
+                        const isAnnotated = annotated.additions.has(lineNo);
+                        return (
+                          <React.Fragment key={`cc-cur-${region.index}-${lineNo}`}>
+                            <tr
+                              data-slot="diff-code-line"
+                              data-line={lineNo}
+                              data-side="additions"
+                              data-line-type="change-addition"
+                              data-selected-line={isSelected ? 'true' : undefined}
+                              data-annotated={isAnnotated ? 'true' : undefined}
+                              className="verdor-conflict-current-row"
+                            >
+                              {showLineNumbers ? (
+                                <td
+                                  data-line-number={lineNo}
+                                  data-column-number={lineNo}
+                                  data-line-side="additions"
+                                  onPointerDown={(ev) =>
+                                    handleLineNumberPointerDown(lineNo, 'additions', ev)
+                                  }
+                                  onPointerEnter={() =>
+                                    handleLineNumberPointerEnter(lineNo, 'additions')
+                                  }
+                                  className={cn(
+                                    'w-[1%] min-w-[3.4ch] select-none px-2 text-right text-[11px] opacity-65 tabular',
+                                    selectionEnabled && 'cursor-pointer hover:opacity-100',
+                                  )}
+                                >
+                                  {lineNo}
+                                </td>
+                              ) : null}
+                              <td className="w-[1%] select-none pl-2 pr-1 text-center text-[var(--diff-add-fg)]">
+                                +
+                              </td>
+                              <td
+                                data-slot="diff-line-content"
+                                className={cn('pr-3', wrapClass)}
+                              >
+                                {renderHighlightedLineSpans(
+                                  lineText,
+                                  conflictHighlight.highlightedLines?.[lineNo - 1],
+                                )}
+                              </td>
+                            </tr>
+                            {renderAnnotationRows(lineNo, 'additions', conflictColSpan, `cc-cur-${region.index}`)}
+                          </React.Fragment>
+                        );
+                      })}
+
+                      {region.incomingLines.map((lineText, idx) => {
+                        const lineNo = region.incomingStartLine + idx;
+                        const isSelected = isLineInRange(lineNo, 'additions', selectedLines);
+                        const isAnnotated = annotated.additions.has(lineNo);
+                        return (
+                          <React.Fragment key={`cc-inc-${region.index}-${lineNo}`}>
+                            <tr
+                              data-slot="diff-code-line"
+                              data-line={lineNo}
+                              data-side="additions"
+                              data-line-type="change-addition"
+                              data-selected-line={isSelected ? 'true' : undefined}
+                              data-annotated={isAnnotated ? 'true' : undefined}
+                              className="verdor-conflict-incoming-row"
+                            >
+                              {showLineNumbers ? (
+                                <td
+                                  data-line-number={lineNo}
+                                  data-column-number={lineNo}
+                                  data-line-side="additions"
+                                  onPointerDown={(ev) =>
+                                    handleLineNumberPointerDown(lineNo, 'additions', ev)
+                                  }
+                                  onPointerEnter={() =>
+                                    handleLineNumberPointerEnter(lineNo, 'additions')
+                                  }
+                                  className={cn(
+                                    'w-[1%] min-w-[3.4ch] select-none px-2 text-right text-[11px] opacity-65 tabular',
+                                    selectionEnabled && 'cursor-pointer hover:opacity-100',
+                                  )}
+                                >
+                                  {lineNo}
+                                </td>
+                              ) : null}
+                              <td className="w-[1%] select-none pl-2 pr-1 text-center text-[var(--verdor-lapis)]">
+                                ↳
+                              </td>
+                              <td
+                                data-slot="diff-line-content"
+                                className={cn('pr-3', wrapClass)}
+                              >
+                                {renderHighlightedLineSpans(
+                                  lineText,
+                                  conflictHighlight.highlightedLines?.[lineNo - 1],
+                                )}
+                              </td>
+                            </tr>
+                            {renderAnnotationRows(lineNo, 'additions', conflictColSpan, `cc-inc-${region.index}`)}
+                          </React.Fragment>
+                        );
+                      })}
+                    </React.Fragment>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
         ) : visibleLines.length === 0 ? (
           <div className="px-3 py-4 text-center font-sans text-[12.5px] text-muted-foreground">
             暂无可展示的代码差异
@@ -405,9 +857,13 @@ export function DiffViewer({
               {visibleLines.map((line, idx) => {
                 if (line.kind === 'hunk') {
                   return (
-                    <tr key={`h-${idx}`} className="bg-muted/35 text-muted-foreground">
+                    <tr
+                      key={`h-${idx}`}
+                      data-separator="true"
+                      className="bg-muted/35 text-muted-foreground"
+                    >
                       <td
-                        colSpan={showLineNumbers ? 3 : 2}
+                        colSpan={unifiedColSpan}
                         className="px-3 py-0.5 text-[11.5px] select-none"
                       >
                         {line.content}
@@ -415,24 +871,114 @@ export function DiffViewer({
                     </tr>
                   );
                 }
+
                 const prefix = line.kind === 'add' ? '+' : line.kind === 'del' ? '-' : ' ';
+                const side: 'deletions' | 'additions' =
+                  line.kind === 'del' ? 'deletions' : 'additions';
+                const targetLineNo = line.kind === 'del' ? line.oldLine : line.newLine ?? line.oldLine;
+                const lineType =
+                  line.kind === 'add'
+                    ? 'change-addition'
+                    : line.kind === 'del'
+                      ? 'change-deletion'
+                      : 'context';
+                const isSelected =
+                  isLineInRange(targetLineNo, side, selectedLines) ||
+                  (line.kind === 'context' &&
+                    isLineInRange(line.oldLine, 'deletions', selectedLines));
+                const isAnnotated =
+                  (targetLineNo !== undefined &&
+                    (side === 'deletions'
+                      ? annotated.deletions.has(targetLineNo)
+                      : annotated.additions.has(targetLineNo))) ||
+                  (line.kind === 'context' &&
+                    line.oldLine !== undefined &&
+                    annotated.deletions.has(line.oldLine));
+
+                const spans = getSpansForVisibleLine(idx, line.kind);
+                const inlineEmphasis = inlineEmphasisMap.get(idx) ?? null;
+
                 return (
-                  <tr key={`u-${idx}`} style={lineBgStyle(line.kind)}>
-                    {showLineNumbers ? (
-                      <>
-                        <td className="w-[1%] min-w-[3.2ch] select-none px-2 text-right text-[11px] opacity-60 tabular">
-                          {line.oldLine ?? ''}
-                        </td>
-                        <td className="w-[1%] min-w-[3.2ch] select-none px-2 text-right text-[11px] opacity-60 tabular">
-                          {line.newLine ?? ''}
-                        </td>
-                      </>
-                    ) : null}
-                    <td className="w-[1%] select-none pl-2 pr-1 text-center opacity-80">
-                      {prefix}
-                    </td>
-                    <td className="pr-3 whitespace-pre">{line.content || ' '}</td>
-                  </tr>
+                  <React.Fragment key={`u-${idx}`}>
+                    <tr
+                      data-slot="diff-code-line"
+                      data-line={targetLineNo}
+                      data-alt-line={line.kind === 'context' ? line.oldLine : undefined}
+                      data-side={side}
+                      data-line-type={lineType}
+                      data-selected-line={isSelected ? 'true' : undefined}
+                      data-annotated={isAnnotated ? 'true' : undefined}
+                      style={lineBgStyle(line.kind)}
+                    >
+                      {showLineNumbers ? (
+                        <>
+                          <td
+                            data-line-number={line.oldLine}
+                            data-column-number={line.oldLine}
+                            data-line-side="deletions"
+                            onPointerDown={(ev) =>
+                              handleLineNumberPointerDown(
+                                line.oldLine,
+                                line.kind === 'del' ? 'deletions' : 'additions',
+                                ev,
+                              )
+                            }
+                            onPointerEnter={() =>
+                              handleLineNumberPointerEnter(
+                                line.oldLine,
+                                line.kind === 'del' ? 'deletions' : 'additions',
+                              )
+                            }
+                            className={cn(
+                              'w-[1%] min-w-[3.2ch] select-none px-2 text-right text-[11px] opacity-60 tabular',
+                              selectionEnabled && line.oldLine !== undefined && 'cursor-pointer hover:opacity-100',
+                            )}
+                          >
+                            {line.oldLine ?? ''}
+                          </td>
+                          <td
+                            data-line-number={line.newLine}
+                            data-column-number={line.newLine}
+                            data-line-side="additions"
+                            onPointerDown={(ev) =>
+                              handleLineNumberPointerDown(line.newLine, 'additions', ev)
+                            }
+                            onPointerEnter={() =>
+                              handleLineNumberPointerEnter(line.newLine, 'additions')
+                            }
+                            className={cn(
+                              'w-[1%] min-w-[3.2ch] select-none px-2 text-right text-[11px] opacity-60 tabular',
+                              selectionEnabled && line.newLine !== undefined && 'cursor-pointer hover:opacity-100',
+                            )}
+                          >
+                            {line.newLine ?? ''}
+                          </td>
+                        </>
+                      ) : null}
+                      <td
+                        className={cn(
+                          'w-[1%] select-none pl-2 pr-1 text-center',
+                          line.kind === 'add'
+                            ? 'text-[var(--diff-add-fg)]'
+                            : line.kind === 'del'
+                              ? 'text-[var(--diff-del-fg)]'
+                              : 'opacity-70',
+                        )}
+                      >
+                        {prefix}
+                      </td>
+                      <td
+                        data-slot="diff-line-content"
+                        className={cn('pr-3', wrapClass)}
+                      >
+                        {renderHighlightedLineSpans(line.content, spans, inlineEmphasis)}
+                      </td>
+                    </tr>
+                    {renderAnnotationRows(targetLineNo, side, unifiedColSpan, `u-${idx}`)}
+                    {line.kind === 'context'
+                      ? renderAnnotationRows(line.oldLine, 'deletions', unifiedColSpan, `u-ctx-del-${idx}`)
+                      : null}
+                  </React.Fragment>
                 );
               })}
             </tbody>
@@ -443,49 +989,174 @@ export function DiffViewer({
               {splitRows.map((row, idx) => {
                 if (row.fullRow) {
                   return (
-                    <tr key={`sh-${idx}`} className="bg-muted/35 text-muted-foreground">
+                    <tr
+                      key={`sh-${idx}`}
+                      data-separator="true"
+                      className="bg-muted/35 text-muted-foreground"
+                    >
                       <td colSpan={2} className="px-3 py-0.5 text-[11.5px] select-none">
-                        {row.fullRow.content}
+                        {row.fullRow.line.content}
                       </td>
                     </tr>
                   );
                 }
+
+                const leftLine = row.left?.line;
+                const rightLine = row.right?.line;
+                const leftSelected = isLineInRange(leftLine?.oldLine, 'deletions', selectedLines);
+                const rightSelected = isLineInRange(rightLine?.newLine, 'additions', selectedLines);
+                const leftAnnotated =
+                  leftLine?.oldLine !== undefined && annotated.deletions.has(leftLine.oldLine);
+                const rightAnnotated =
+                  rightLine?.newLine !== undefined && annotated.additions.has(rightLine.newLine);
+
+                const leftSpans = row.left
+                  ? getSpansForVisibleLine(
+                      row.left.visibleIndex,
+                      leftLine?.kind === 'del' ? 'del' : 'context',
+                    )
+                  : undefined;
+                const rightSpans = row.right
+                  ? getSpansForVisibleLine(
+                      row.right.visibleIndex,
+                      rightLine?.kind === 'add' ? 'add' : 'context',
+                    )
+                  : undefined;
+
+                const leftEmphasis = row.left
+                  ? (inlineEmphasisMap.get(row.left.visibleIndex) ?? null)
+                  : null;
+                const rightEmphasis = row.right
+                  ? (inlineEmphasisMap.get(row.right.visibleIndex) ?? null)
+                  : null;
+
                 return (
-                  <tr key={`sr-${idx}`}>
-                    <td
-                      className="w-1/2 border-r border-border/60 align-top"
-                      style={lineBgStyle(row.left?.kind)}
-                    >
-                      <div className="flex">
-                        {showLineNumbers ? (
-                          <span className="w-[4ch] shrink-0 select-none px-2 text-right text-[11px] opacity-60 tabular">
-                            {row.left?.oldLine ?? ''}
+                  <React.Fragment key={`sr-${idx}`}>
+                    <tr>
+                      <td
+                        data-slot={leftLine ? 'diff-code-line' : undefined}
+                        data-line={leftLine?.oldLine}
+                        data-side={leftLine ? 'deletions' : undefined}
+                        data-line-type={
+                          leftLine?.kind === 'del'
+                            ? 'change-deletion'
+                            : leftLine
+                              ? 'context'
+                              : undefined
+                        }
+                        data-selected-line={leftSelected ? 'true' : undefined}
+                        data-annotated={leftAnnotated ? 'true' : undefined}
+                        className="w-1/2 border-r border-border/60 align-top"
+                        style={lineBgStyle(leftLine?.kind)}
+                      >
+                        <div className="flex">
+                          {showLineNumbers ? (
+                            <span
+                              data-line-number={leftLine?.oldLine}
+                              data-column-number={leftLine?.oldLine}
+                              data-line-side="deletions"
+                              onPointerDown={(ev) =>
+                                handleLineNumberPointerDown(leftLine?.oldLine, 'deletions', ev)
+                              }
+                              onPointerEnter={() =>
+                                handleLineNumberPointerEnter(leftLine?.oldLine, 'deletions')
+                              }
+                              className={cn(
+                                'w-[4ch] shrink-0 select-none px-2 text-right text-[11px] opacity-60 tabular',
+                                selectionEnabled &&
+                                  leftLine?.oldLine !== undefined &&
+                                  'cursor-pointer hover:opacity-100',
+                              )}
+                            >
+                              {leftLine?.oldLine ?? ''}
+                            </span>
+                          ) : null}
+                          <span
+                            className={cn(
+                              'w-4 shrink-0 select-none text-center',
+                              leftLine?.kind === 'del' ? 'text-[var(--diff-del-fg)]' : 'opacity-70',
+                            )}
+                          >
+                            {leftLine?.kind === 'del' ? '-' : ' '}
                           </span>
-                        ) : null}
-                        <span className="w-4 shrink-0 select-none text-center opacity-80">
-                          {row.left?.kind === 'del' ? '-' : ' '}
-                        </span>
-                        <span className="min-w-0 flex-1 overflow-x-auto pr-2 whitespace-pre">
-                          {row.left?.content ?? ' '}
-                        </span>
-                      </div>
-                    </td>
-                    <td className="w-1/2 align-top" style={lineBgStyle(row.right?.kind)}>
-                      <div className="flex">
-                        {showLineNumbers ? (
-                          <span className="w-[4ch] shrink-0 select-none px-2 text-right text-[11px] opacity-60 tabular">
-                            {row.right?.newLine ?? ''}
+                          <span
+                            data-slot={leftLine ? 'diff-line-content' : undefined}
+                            className={cn('min-w-0 flex-1 overflow-x-auto pr-2', wrapClass)}
+                          >
+                            {leftLine
+                              ? renderHighlightedLineSpans(
+                                  leftLine.content,
+                                  leftSpans,
+                                  leftEmphasis,
+                                )
+                              : ' '}
                           </span>
-                        ) : null}
-                        <span className="w-4 shrink-0 select-none text-center opacity-80">
-                          {row.right?.kind === 'add' ? '+' : ' '}
-                        </span>
-                        <span className="min-w-0 flex-1 overflow-x-auto pr-2 whitespace-pre">
-                          {row.right?.content ?? ' '}
-                        </span>
-                      </div>
-                    </td>
-                  </tr>
+                        </div>
+                      </td>
+                      <td
+                        data-slot={rightLine ? 'diff-code-line' : undefined}
+                        data-line={rightLine?.newLine}
+                        data-side={rightLine ? 'additions' : undefined}
+                        data-line-type={
+                          rightLine?.kind === 'add'
+                            ? 'change-addition'
+                            : rightLine
+                              ? 'context'
+                              : undefined
+                        }
+                        data-selected-line={rightSelected ? 'true' : undefined}
+                        data-annotated={rightAnnotated ? 'true' : undefined}
+                        className="w-1/2 align-top"
+                        style={lineBgStyle(rightLine?.kind)}
+                      >
+                        <div className="flex">
+                          {showLineNumbers ? (
+                            <span
+                              data-line-number={rightLine?.newLine}
+                              data-column-number={rightLine?.newLine}
+                              data-line-side="additions"
+                              onPointerDown={(ev) =>
+                                handleLineNumberPointerDown(rightLine?.newLine, 'additions', ev)
+                              }
+                              onPointerEnter={() =>
+                                handleLineNumberPointerEnter(rightLine?.newLine, 'additions')
+                              }
+                              className={cn(
+                                'w-[4ch] shrink-0 select-none px-2 text-right text-[11px] opacity-60 tabular',
+                                selectionEnabled &&
+                                  rightLine?.newLine !== undefined &&
+                                  'cursor-pointer hover:opacity-100',
+                              )}
+                            >
+                              {rightLine?.newLine ?? ''}
+                            </span>
+                          ) : null}
+                          <span
+                            className={cn(
+                              'w-4 shrink-0 select-none text-center',
+                              rightLine?.kind === 'add' ? 'text-[var(--diff-add-fg)]' : 'opacity-70',
+                            )}
+                          >
+                            {rightLine?.kind === 'add' ? '+' : ' '}
+                          </span>
+                          <span
+                            data-slot={rightLine ? 'diff-line-content' : undefined}
+                            className={cn('min-w-0 flex-1 overflow-x-auto pr-2', wrapClass)}
+                          >
+                            {rightLine
+                              ? renderHighlightedLineSpans(
+                                  rightLine.content,
+                                  rightSpans,
+                                  rightEmphasis,
+                                )
+                              : ' '}
+                          </span>
+                        </div>
+                      </td>
+                    </tr>
+                    {renderAnnotationRows(leftLine?.oldLine, 'deletions', 2, `s-del-${idx}`)}
+                    {renderAnnotationRows(rightLine?.newLine, 'additions', 2, `s-add-${idx}`)}
+                  </React.Fragment>
                 );
               })}
             </tbody>

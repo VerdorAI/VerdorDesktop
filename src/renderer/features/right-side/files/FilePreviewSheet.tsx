@@ -10,10 +10,17 @@ import {
   MessageSquarePlus,
   RotateCcw,
   Save,
+  Search,
   SlidersHorizontal,
   WrapText,
 } from 'lucide-react';
+import type { CodeEditorFindHandle } from '@/components/code-editor';
 import { DiffViewer } from '@/components/common/DiffViewer';
+import {
+  FloatingFindBar,
+  useSheetFindController,
+  type SheetFindViewMode,
+} from '@/components/find-bar';
 import { FileTypeColorIcon } from '@/components/icons';
 import {
   DocumentTocPopover,
@@ -133,6 +140,12 @@ export function FilePreviewSheet({
   const [openCommentSeq, setOpenCommentSeq] = React.useState(0);
   const [reviewDockOpen, setReviewDockOpen] = React.useState(false);
   const [sendingReview, setSendingReview] = React.useState(false);
+  const sheetRootRef = React.useRef<HTMLDivElement | null>(null);
+  const codeFindHandleRef = React.useRef<CodeEditorFindHandle | null>(null);
+  const [hasEditorSelection, setHasEditorSelection] = React.useState(false);
+  const hasBlockingModalOpen = useUiStore(
+    (state) => state.settingsModalOpen || state.commandPaletteOpen || state.diagnosticsModalOpen,
+  );
 
   const allPendingReviews = useWorkspaceStore((state) => state.pendingReviewComments);
   const filePendingReviews = React.useMemo(
@@ -469,8 +482,37 @@ export function FilePreviewSheet({
     contentReady && isUnifiedSourceView && !error && preview?.truncated && !preview.isBinary,
   );
 
+  // 统一文件内悬浮查找/替换控制器（覆盖源码编辑/只读源码、Diff 与 Markdown 渲染三视图，BUG 0139）。
+  const findViewMode: SheetFindViewMode = isUnifiedSourceView
+    ? 'source'
+    : currentMode === 'diff' && Boolean(diff && !diff.isBinary)
+      ? 'diff'
+      : isMarkdownRender && Boolean(preview && !preview.isBinary)
+        ? 'render'
+        : 'none';
+  const findContentVersion =
+    findViewMode === 'source'
+      ? `src::${docKey}::${activeText.length}::${fileDraft?.draftRevision ?? 0}`
+      : findViewMode === 'diff'
+        ? `diff::${docKey}::${staged ? 's' : 'u'}::${diff?.unifiedDiff.length ?? 0}`
+        : findViewMode === 'render'
+          ? `rnd::${docKey}::${activeText.length}::${canEditMarkdownRender ? 'e' : 'r'}`
+          : `none::${docKey}`;
+  const getFindDomRoot = React.useCallback(() => scrollContainerRef.current, []);
+  const findController = useSheetFindController({
+    mode: findViewMode,
+    canReplace: findViewMode === 'source' && canWrite,
+    contentVersion: findContentVersion,
+    shortcutsEnabled: Boolean(contentReady && !hasBlockingModalOpen && !conflictDiffOpen),
+    sheetRef: sheetRootRef,
+    getDomRoot: getFindDomRoot,
+    codeEditorHandleRef: codeFindHandleRef,
+    hasEditorSelection,
+  });
+
   return (
     <div
+      ref={sheetRootRef}
       data-slot="right-files-sheet"
       className="flex min-w-0 flex-1 flex-col overflow-hidden bg-background"
     >
@@ -723,6 +765,22 @@ export function FilePreviewSheet({
 
         <button
           type="button"
+          data-slot="file-preview-find-btn"
+          disabled={findViewMode === 'none'}
+          aria-pressed={findController.open}
+          className={cn(button, findController.open && 'bg-accent text-primary')}
+          title={
+            findViewMode === 'source' && canWrite
+              ? '在当前文件中查找与替换 (⌘/Ctrl+F)'
+              : '在当前文件中查找 (⌘/Ctrl+F)'
+          }
+          aria-label="在当前文件中查找"
+          onClick={findController.toggleFind}
+        >
+          <Search className="size-3.5" />
+        </button>
+        <button
+          type="button"
           className={button}
           title="@引用"
           aria-label="@引用"
@@ -830,16 +888,19 @@ export function FilePreviewSheet({
         </div>
       ) : null}
 
-      {/* 内容画布区：源码态切为 overflow-hidden 让 CodeMirror .cm-scroller 独享虚拟滚动 */}
-      <div
-        ref={scrollContainerRef}
-        data-slot={isUnifiedSourceView ? 'source-editor-viewport' : 'file-preview-viewport'}
-        className={
-          isUnifiedSourceView
-            ? 'flex min-h-0 flex-1 flex-col overflow-hidden select-none'
-            : 'min-h-0 flex-1 overflow-auto select-text'
-        }
-      >
+      {/* 内容画布区 + 右上角统一悬浮查找替换条（绝不挤压正文流，BUG 0139） */}
+      <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
+        <FloatingFindBar {...findController.findBarProps} />
+        <div
+          ref={scrollContainerRef}
+          tabIndex={-1}
+          data-slot={isUnifiedSourceView ? 'source-editor-viewport' : 'file-preview-viewport'}
+          className={
+            isUnifiedSourceView
+              ? 'flex min-h-0 flex-1 flex-col overflow-hidden outline-none select-none'
+              : 'min-h-0 flex-1 overflow-auto outline-none select-text'
+          }
+        >
         {!contentReady ? (
           <SheetContentLoading
             variant={loadingVariant}
@@ -1011,6 +1072,8 @@ export function FilePreviewSheet({
                       onRemoveComment={handleRemoveSourceComment}
                       revealLineRequest={matchingSourceRevealRequest}
                       openCommentRequest={openCommentSeq}
+                      findHandleRef={codeFindHandleRef}
+                      onSelectionHasRangeChange={setHasEditorSelection}
                     />
                   </React.Suspense>
                 </div>
@@ -1030,6 +1093,7 @@ export function FilePreviewSheet({
             )}
           </>
         )}
+        </div>
       </div>
 
       {/* 截断源码固定底栏：独立于虚拟滚动视口外，加载完整后自动解除只读保护 */}

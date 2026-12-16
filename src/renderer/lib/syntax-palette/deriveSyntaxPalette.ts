@@ -2,7 +2,7 @@
  * `[Renderer]` 基于当前主题语义色锚点的 OKLCH 动态语法色盘算色引擎（`design/0059 §二.2`）。
  *
  * @remarks
- * 本模块零 `@codemirror/*` / `@lezer/*` 依赖，作为编辑器、18 语法家族 CSS 与 `@pierre/diffs`
+ * 本模块零 `@codemirror/*` / `@lezer/*` 依赖，作为统一代码编辑器、悬浮预览、代码块、Diff 视图与 18 语法家族 CSS
  * 的唯一 `--syn-*` 动态色盘真源；所有输出均经 8-bit 量化后 WCAG 2.1 AA 对比度复核。
  */
 

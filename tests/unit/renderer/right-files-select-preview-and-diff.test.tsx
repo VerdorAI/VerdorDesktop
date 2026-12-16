@@ -618,24 +618,36 @@ describe('RightFilesPane · 双通路预览路由、hasDiff 兜底与搜索扁�
       { runEffects: true },
     );
 
-    // 第 1 次渲染执行 effect 将 searchCached 同步写入 found；第 2 次渲染呈现结果行
+    // 第 1 次渲染执行 effect 将 searchCached 同步写入 found；第 2 次渲染呈现树形搜索结果（BUG 0139）
     harness.render();
-    const flatTree = harness.render({
+    const searchTreeRoot = harness.render({
       paneIdx: 0,
       pane: useUiStore.getState().panes[0],
     });
-    const searchRow = findElement(
-      flatTree,
-      (el) => el.props['data-slot'] === 'right-files-search-row' && el.props['data-entry-path'] === 'docs/guide.md',
+    const searchTree = findElement(
+      searchTreeRoot,
+      (el) => el.props['data-slot'] === 'right-files-search-tree',
     )!;
-    expect(searchRow).toBeTruthy();
+    expect(searchTree).toBeTruthy();
+
+    const treeEl = findElement(searchTree, (el) => el.type === FileTree)!;
+    expect(treeEl).toBeTruthy();
+    expect(treeEl.props.expanded).toContain('docs');
+    const treeDirs = treeEl.props.directories as Record<string, readonly DirectoryEntry__Output[]>;
+    expect(treeDirs.docs).toEqual(
+      expect.arrayContaining([expect.objectContaining({ name: 'guide.md', path: 'docs/guide.md', isDir: false })]),
+    );
 
     // 左区点击打开 Markdown 渲染视图
-    const openBtn = findElement(
-      searchRow,
-      (el) => el.props['data-slot'] === 'right-files-search-open-btn',
-    )!;
-    (openBtn.props.onClick as () => void)();
+    (treeEl.props.onOpen as (entry: DirectoryEntry__Output) => void)({
+      name: 'guide.md',
+      path: 'docs/guide.md',
+      isDir: false,
+      sizeBytes: '0',
+      modTimeUnixMs: '0',
+      isIgnored: false,
+      gitStatus: '',
+    });
     expect(useUiStore.getState().panes[0]).toMatchObject({
       sheetOpen: true,
       selectedItemPath: 'docs/guide.md',
@@ -643,10 +655,17 @@ describe('RightFilesPane · 双通路预览路由、hasDiff 兜底与搜索扁�
     });
 
     // 右区 Diff Label 胶囊直达 Diff 视图
-    const badgeEl = findElement(searchRow, (el) => el.type === FileGitStatusBadge)!;
-    expect(badgeEl.props.status).toBe('.M');
-    expect(typeof badgeEl.props.onClick).toBe('function');
-    (badgeEl.props.onClick as (e: unknown) => void)(makeFakeMouseEvent());
+    const gitStatusMap = treeEl.props.gitStatusByPath as ReadonlyMap<string, string>;
+    expect(gitStatusMap.get('docs/guide.md')).toBe('.M');
+    (treeEl.props.onOpenDiff as (entry: DirectoryEntry__Output) => void)({
+      name: 'guide.md',
+      path: 'docs/guide.md',
+      isDir: false,
+      sizeBytes: '0',
+      modTimeUnixMs: '0',
+      isIgnored: false,
+      gitStatus: '.M',
+    });
     expect(useUiStore.getState().panes[0]).toMatchObject({
       sheetOpen: true,
       selectedItemPath: 'docs/guide.md',

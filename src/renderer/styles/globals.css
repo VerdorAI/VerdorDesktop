@@ -2193,3 +2193,18 @@ html[data-motion='off'] .session-row-actions,
 html[data-motion='off'] .session-row-meta-unread {
   transition: none;
 }
+
+/* 统一文件内悬浮查找高亮（CSS Custom Highlight API + 行锚点兜底，BUG 0139） */
+::highlight(verdor-find-match) {
+  background-color: color-mix(in oklch, var(--amber) 30%, transparent);
+  color: inherit;
+}
+
+::highlight(verdor-find-current) {
+  background-color: color-mix(in oklch, var(--primary) 42%, transparent);
+  color: inherit;
+}
+
+[data-verdor-find-active-line='true'] {
+  box-shadow: inset 2px 0 0 var(--primary);
+}

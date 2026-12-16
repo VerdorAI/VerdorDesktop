@@ -25,9 +25,8 @@
  *     2. `src/renderer/styles/globals.css`：基础样式、全局滚动条与兜底默认变量定义；
  *     3. `src/renderer/components/icons/`：品牌徽标、Provider 彩标、文件类型彩标与幽篁灵多色 SVG 资产；
  *     4. `src/renderer/features/terminal/xtermThemes.ts`：终端 ANSI 16 色标准调色板；
- *     5. `src/renderer/components/common/pierreDiffConfig.tsx`：Diff / Shiki 语法高亮引擎色值配置；
- *     6. `src/renderer/app/ErrorBoundary.tsx`：样式表加载失效时的顶层崩溃兜底 `var(--token, #fallback)`；
- *     7. `src/renderer/features/connection/WelcomeOnboardingSplit.tsx` 中位于
+ *     5. `src/renderer/app/ErrorBoundary.tsx`：样式表加载失效时的顶层崩溃兜底 `var(--token, #fallback)`；
+ *     6. `src/renderer/features/connection/WelcomeOnboardingSplit.tsx` 中位于
  *        `@sop-exempt-hex: shoji-illustration-start` 与 `@sop-exempt-hex: shoji-illustration-end`
  *        标记之间的东方「日和竹影障子门」品牌矢量插画 SVG。
  * - **规则 D（动效红线防回退）**：
@@ -1063,7 +1062,9 @@ function scanRuleE(allSrcTsFiles) {
           specifier === '@uiw/react-codemirror' ||
           specifier.startsWith('@uiw/react-codemirror/') ||
           specifier === 'monaco-editor' ||
-          specifier.startsWith('monaco-editor/');
+          specifier.startsWith('monaco-editor/') ||
+          specifier === '@pierre/diffs' ||
+          specifier.startsWith('@pierre/diffs/');
         const isCodeMirrorOutOfBounds =
           (specifier.startsWith('@codemirror/') || specifier.startsWith('@lezer/')) &&
           !relPath.startsWith(CODE_EDITOR_DIR_PREFIX);

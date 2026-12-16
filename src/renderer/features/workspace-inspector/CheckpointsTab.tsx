@@ -67,7 +67,7 @@ function formatCheckpointFileDisplay(file: CheckpointFileChange__Output): string
  *
  * @remarks
  * - 直接对接 `SessionService.ListTurnCheckpoints` 与 `SessionService.GetTurnCheckpointDiff`（零外部进程唤醒）；
- * - 点击任意检查点或其下变更文件时，内联挂载基于 `@pierre/diffs` 的 {@link DiffViewer} 对比检查点相对当前磁盘的差异；
+ * - 点击任意检查点或其下变更文件时，内联挂载统一 Lezer 语法高亮的 {@link DiffViewer} 对比检查点相对当前磁盘的差异；
  * - 支持「回退对话与文件」「仅回退对话」「仅还原文件」与对称「恢复回退」，并在检测到对话后外部手动修改时弹出轻量确认框。
  */
 export const CheckpointsTab: React.FC<CheckpointsTabProps> = ({ className }) => {
@@ -520,7 +520,7 @@ export const CheckpointsTab: React.FC<CheckpointsTabProps> = ({ className }) => 
                   </button>
                 </div>
 
-                {/* 展开态：受影响文件筛选与 @pierre/diffs 差异预览 */}
+                {/* 展开态：受影响文件筛选与统一 DiffViewer 差异预览 */}
                 {isExpanded ? (
                   <div className="mt-2.5 space-y-2 border-t border-border/60 pt-2.5">
                     {cp.files.length > 0 ? (

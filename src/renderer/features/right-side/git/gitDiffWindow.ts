@@ -2,7 +2,7 @@
  * `[Renderer]` Git Diff 连续流滚动步进式懒加载与离屏卸载窗口纯计算模块。
  *
  * @remarks
- * 严格约束同时挂载重型 `@pierre/diffs`（Shadow DOM + Shiki 语法高亮）的段落窗口大小，
+ * 严格约束同时挂载重型 Diff 语法高亮节点的段落窗口大小，
  * 避免大批量变更（数十至上百文件）场景下一次性加载或平滑滚过沿途导致并发风暴与主线程卡顿。
  */
 
@@ -12,7 +12,7 @@ export const DIFF_WINDOW_INITIAL_RADIUS = 1;
 /** 滚动触及边界时每次步进扩展的文件数量。 */
 export const DIFF_WINDOW_STEP_BATCH = 3;
 
-/** 同时允许挂载重型 `@pierre/diffs` 高亮节点的最大活跃窗口段落数。 */
+/** 同时允许挂载 Diff 语法高亮节点的最大活跃窗口段落数。 */
 export const DIFF_WINDOW_MAX_MOUNTED = 8;
 
 /** 尚未渲染测量过高度的离屏段落默认占位高度（px）。 */

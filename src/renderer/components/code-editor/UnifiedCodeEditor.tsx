@@ -13,7 +13,6 @@ import * as React from 'react';
 import { closeBrackets, closeBracketsKeymap } from '@codemirror/autocomplete';
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
 import { bracketMatching, foldGutter, foldKeymap, indentOnInput } from '@codemirror/language';
-import { closeSearchPanel, searchPanelOpen } from '@codemirror/search';
 import { Compartment, EditorState, Prec, Transaction } from '@codemirror/state';
 import {
   drawSelection,
@@ -48,7 +47,11 @@ import {
   setReviewCommentsEffect,
   type ReviewGutterCallbacks,
 } from './extensions/reviewGutter';
-import { createVerdorSearchExtension } from './extensions/searchPanel';
+import type { FindRange, ReplaceChange } from '@/components/find-bar/findEngine';
+import {
+  createVerdorSearchExtension,
+  setVerdorFindHighlightEffect,
+} from './extensions/searchPanel';
 import {
   computeSelectionBubbleSnapshot,
   type SelectionBubbleSnapshot,
@@ -59,6 +62,32 @@ import { resolveLanguageProfile } from './languages/registry';
 // ==============================
 // 导出统一代码编辑器属性契约与组件
 // ==============================
+
+/** 供统一悬浮查找条（`FloatingFindBar`）操作源码编辑器的命令句柄（BUG 0139）。 */
+export interface CodeEditorFindHandle {
+  /** 读取当前编辑器中的完整文本（含未保存修改）。 */
+  readonly getDocText: () => string;
+  /** 读取当前主选区偏移区间；若光标未划选则返回 `null`。 */
+  readonly getSelectionRange: () => FindRange | null;
+  /** 读取单行选中文本（供按 `⌘F` 时预填查找词，多行选区返回空串）。 */
+  readonly getSelectedInlineText: () => string;
+  /** 读取当前主光标偏移位置。 */
+  readonly getCaretOffset: () => number;
+  /** 更新编辑器内的普通命中、当前命中与选区范围高亮。 */
+  readonly setHighlights: (
+    matches: readonly FindRange[],
+    currentIndex: number,
+    scope?: FindRange | null,
+  ) => void;
+  /** 滚动并选中当前命中区间。 */
+  readonly scrollToMatch: (match: FindRange) => void;
+  /** 替换单处匹配（写入 CM6 撤销历史，不自动写盘）。 */
+  readonly replaceRange: (range: FindRange, replacement: string) => boolean;
+  /** 原子批量替换全部匹配（单次事务进 CM6 撤销历史，支持一次撤销）。 */
+  readonly replaceAll: (changes: readonly ReplaceChange[]) => boolean;
+  /** 归还焦点至编辑器。 */
+  readonly focus: () => void;
+}
 
 export interface UnifiedCodeEditorProps {
   readonly filePath: string;
@@ -80,6 +109,10 @@ export interface UnifiedCodeEditorProps {
   readonly onRemoveComment?: (id: string) => void;
   readonly revealLineRequest?: { readonly line: number; readonly nonce: number } | null;
   readonly openCommentRequest?: number;
+  /** 供外层 `FilePreviewSheet` 统一悬浮查找条绑定的编辑器句柄 ref。 */
+  readonly findHandleRef?: React.MutableRefObject<CodeEditorFindHandle | null>;
+  /** 编辑器内是否存在非空文本选区变化回调（用于启用/禁用「仅在选区中查找」）。 */
+  readonly onSelectionHasRangeChange?: (hasRange: boolean) => void;
 }
 
 class CodeEditorErrorBoundary extends React.Component<
@@ -130,6 +163,8 @@ function UnifiedCodeEditorInner({
   onRemoveComment,
   revealLineRequest = null,
   openCommentRequest = 0,
+  findHandleRef,
+  onSelectionHasRangeChange,
 }: UnifiedCodeEditorProps) {
   const hostRef = React.useRef<HTMLDivElement | null>(null);
   const editorMountRef = React.useRef<HTMLDivElement | null>(null);
@@ -158,6 +193,7 @@ function UnifiedCodeEditorInner({
     onAddComment,
     onQuoteLines,
     onRemoveComment,
+    onSelectionHasRangeChange,
     readOnly,
   });
   callbacksRef.current = {
@@ -166,8 +202,10 @@ function UnifiedCodeEditorInner({
     onAddComment,
     onQuoteLines,
     onRemoveComment,
+    onSelectionHasRangeChange,
     readOnly,
   };
+  const lastHasSelectionRangeRef = React.useRef(false);
 
   const [selectionBubble, setSelectionBubble] = React.useState<SelectionBubbleSnapshot | null>(
     null,
@@ -367,15 +405,6 @@ function UnifiedCodeEditorInner({
                 return true;
               },
             },
-            {
-              key: 'Escape',
-              run: (view) => {
-                if (searchPanelOpen(view.state)) {
-                  return closeSearchPanel(view);
-                }
-                return false;
-              },
-            },
           ]),
         ),
         keymap.of([...closeBracketsKeymap, ...defaultKeymap, ...historyKeymap, ...foldKeymap, indentWithTab]),
@@ -386,6 +415,13 @@ function UnifiedCodeEditorInner({
             );
             if (!isExternal) {
               callbacksRef.current.onChange?.(update.state.doc.toString());
+            }
+          }
+          if (update.selectionSet || update.docChanged) {
+            const hasRange = !update.state.selection.main.empty;
+            if (hasRange !== lastHasSelectionRangeRef.current) {
+              lastHasSelectionRangeRef.current = hasRange;
+              callbacksRef.current.onSelectionHasRangeChange?.(hasRange);
             }
           }
           if (update.selectionSet || update.docChanged || update.viewportChanged) {
@@ -407,7 +443,68 @@ function UnifiedCodeEditorInner({
     viewRef.current = view;
     view.dispatch({ effects: setReviewCommentsEffect.of(comments) });
 
+    if (findHandleRef) {
+      findHandleRef.current = {
+        getDocText: () => view.state.doc.toString(),
+        getSelectionRange: () => {
+          const main = view.state.selection.main;
+          return main.empty ? null : { from: main.from, to: main.to };
+        },
+        getSelectedInlineText: () => {
+          const main = view.state.selection.main;
+          if (main.empty || main.to - main.from > 200) return '';
+          const text = view.state.doc.sliceString(main.from, main.to);
+          return text.includes('\n') ? '' : text;
+        },
+        getCaretOffset: () => view.state.selection.main.head,
+        setHighlights: (matches, currentIndex, scope = null) => {
+          view.dispatch({
+            effects: setVerdorFindHighlightEffect.of({ matches, currentIndex, scope }),
+          });
+        },
+        scrollToMatch: (match) => {
+          const docLen = view.state.doc.length;
+          const from = Math.max(0, Math.min(match.from, docLen));
+          const to = Math.max(from, Math.min(match.to, docLen));
+          view.dispatch({
+            effects: EditorView.scrollIntoView(from, { y: 'center' }),
+          });
+          // 轻微对齐目标区间尾部保证长行横向可见
+          if (to > from) {
+            view.dispatch({
+              effects: EditorView.scrollIntoView(to, { y: 'nearest' }),
+            });
+          }
+        },
+        replaceRange: (range, replacement) => {
+          if (callbacksRef.current.readOnly) return false;
+          const docLen = view.state.doc.length;
+          if (range.from < 0 || range.to > docLen || range.from > range.to) return false;
+          view.dispatch({
+            changes: { from: range.from, to: range.to, insert: replacement },
+            selection: { anchor: range.from + replacement.length },
+            userEvent: 'input.replace',
+          });
+          return true;
+        },
+        replaceAll: (changes) => {
+          if (callbacksRef.current.readOnly || changes.length === 0) return false;
+          view.dispatch({
+            changes: changes.map((ch) => ({ from: ch.from, to: ch.to, insert: ch.insert })),
+            userEvent: 'input.replace.all',
+          });
+          return true;
+        },
+        focus: () => {
+          view.focus();
+        },
+      };
+    }
+
     return () => {
+      if (findHandleRef) {
+        findHandleRef.current = null;
+      }
       view.destroy();
       viewRef.current = null;
     };

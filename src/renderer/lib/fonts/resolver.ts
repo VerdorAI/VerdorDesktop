@@ -60,7 +60,7 @@ export interface ResolvedFontState {
   readonly isProseCustom: boolean;
   /** 当前代码字体栈是否包含随仓内置的 `"Verdor JetBrains Mono"`。 */
   readonly usesBundledCodeFont: boolean;
-  /** 代码字体栈、代码字号或代码连字任一有效变更时递增，供 `@pierre/diffs` 与 `@xterm/xterm` 精确响应。 */
+  /** 代码字体栈、代码字号或代码连字任一有效变更时递增，供 `@xterm/xterm` 与依赖字体度量的组件精确响应。 */
   readonly codeRevision: number;
 }
 

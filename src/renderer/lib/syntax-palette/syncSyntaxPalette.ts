@@ -3,7 +3,7 @@
  *
  * @remarks
  * 由 `syncDocumentThemeAndMotion()` 在每次主题切换时同步调用（零 `MutationObserver`），
- * 供 `<UnifiedCodeEditor />`、18 家族 CSS 渲染器与 `@pierre/diffs`（Shadow DOM）0ms 实时共享。
+ * 供 `<UnifiedCodeEditor />`、`<CodeSourcePreview />`、`<CodeBlock />`、`<DiffViewer />` 与 18 家族 CSS 渲染器 0ms 实时共享。
  */
 
 import {

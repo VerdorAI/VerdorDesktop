@@ -22,8 +22,11 @@ vi.mock('zustand', async () => {
   };
 });
 
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import type { VerdorClient } from '@shared/contracts/desktop-api';
-import { usePierreOptions } from '@/components/common/pierreDiffConfig';
+import { CodeBlock } from '@/components/common/CodeBlock';
+import { DiffViewer } from '@/components/common/DiffViewer';
 import { GitChangeRow } from '@/features/right-side/git/GitChangeRow';
 import { FontSettingsSection } from '@/features/harness-config/FontSettingsSection';
 import {
@@ -40,26 +43,33 @@ afterEach(() => {
 });
 
 describe('异构渲染载体与 Right Side 代码面字体适配', () => {
-  it('usePierreOptions 输出完整 5 条 Shadow DOM 字体变量并响应 codeRevision 更新', () => {
-    let capturedCss = '';
-    function Probe() {
-      const opts = usePierreOptions(true);
-      capturedCss = opts.unsafeCSS ?? '';
-      return <div data-rev={capturedCss} />;
-    }
+  it('统一代码面（base.css / CodeBlock / DiffViewer）完整消费 5 条字体 CSS 变量并零 Shadow DOM 依赖', () => {
+    const baseCss = readFileSync(
+      resolve(__dirname, '../../../src/renderer/components/code-editor/renderers/base.css'),
+      'utf8',
+    );
+    expect(baseCss).toContain('font-family: var(--font-code)');
+    expect(baseCss).toContain('font-size: var(--code-font-size');
+    expect(baseCss).toContain('line-height: var(--code-line-height');
+    expect(baseCss).toContain('font-feature-settings: var(--code-font-features');
+    expect(baseCss).toContain('font-variant-ligatures: var(--code-font-ligatures');
 
-    renderToStaticMarkup(<Probe />);
-    expect(capturedCss).toContain('--diffs-font-family: var(--font-code)');
-    expect(capturedCss).toContain('--diffs-header-font-family: var(--font-ui)');
-    expect(capturedCss).toContain('--diffs-font-size: var(--code-font-size)');
-    expect(capturedCss).toContain('--diffs-line-height: var(--code-line-height)');
-    expect(capturedCss).toContain('--diffs-font-features: var(--code-font-features)');
-    expect(capturedCss).toContain('verdor-code-font-rev:0');
+    const codeHtml = renderToStaticMarkup(
+      <CodeBlock code="const x = 1;" language="ts" filename="demo.ts" />,
+    );
+    expect(codeHtml).toContain('verdor-code-editor');
+    expect(codeHtml).toContain('data-lang="typescript"');
+
+    const diffHtml = renderToStaticMarkup(
+      <DiffViewer filePath="demo.ts" diff={'@@ -1,1 +1,1 @@\n-const x = 1;\n+const x = 2;\n'} />,
+    );
+    expect(diffHtml).toContain('verdor-code-editor');
+    expect(diffHtml).toContain('data-lang="typescript"');
 
     setVerdorClientForTests({ updatePreferences: vi.fn(async () => ({})) } as unknown as VerdorClient);
+    const revBefore = useUiStore.getState().resolvedFonts.codeRevision;
     useUiStore.getState().setCodeFontScale('lg');
-    renderToStaticMarkup(<Probe />);
-    expect(capturedCss).toContain('verdor-code-font-rev:1');
+    expect(useUiStore.getState().resolvedFonts.codeRevision).toBe(revBefore + 1);
   });
 
   it('GitChangeRow 绑定代码字体且行高随 codeScale 精确在 26/28/30px 间切换', () => {

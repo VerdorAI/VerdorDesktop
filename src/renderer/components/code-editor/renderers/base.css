@@ -389,3 +389,112 @@
   background-color: color-mix(in oklch, var(--review) 16%, transparent);
   box-shadow: inset 3px 0 0 var(--review);
 }
+
+/* 统一悬浮查找高亮与当前命中标记（BUG 0139） */
+.verdor-code-editor .verdor-cm-find-scope {
+  background-color: color-mix(in oklch, var(--primary) 8%, transparent);
+}
+
+.verdor-code-editor .verdor-cm-find-match {
+  background-color: color-mix(in oklch, var(--amber) 32%, transparent);
+  border-radius: 2px;
+}
+
+.verdor-code-editor .verdor-cm-find-match-current {
+  background-color: color-mix(in oklch, var(--primary) 38%, transparent);
+  box-shadow: 0 0 0 1px color-mix(in oklch, var(--primary) 75%, transparent);
+  border-radius: 2px;
+}
+
+/* 悬浮预览只读紧凑画布（复用全部 .tok-* 与语言 CSS 渲染规则，仅微调画布边距与透明底色） */
+.verdor-code-editor.verdor-code-editor--hover-preview {
+  height: auto;
+  max-height: 100%;
+  background-color: transparent;
+  font-size: calc(var(--code-font-size, 13px) - 1px);
+  line-height: 1.6;
+}
+
+.verdor-code-editor.verdor-code-editor--hover-preview .cm-editor {
+  height: auto;
+  max-height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+.verdor-code-editor.verdor-code-editor--hover-preview .cm-scroller {
+  flex: 1 1 auto;
+  min-height: 0;
+  font-size: inherit;
+  line-height: inherit;
+}
+
+.verdor-code-editor.verdor-code-editor--hover-preview .cm-content {
+  padding: 6px 0 8px 0;
+}
+
+.verdor-code-editor.verdor-code-editor--hover-preview .cm-line {
+  padding: 0 12px 0 8px;
+}
+
+.verdor-code-editor.verdor-code-editor--hover-preview .cm-gutters {
+  background-color: transparent;
+  border-right-color: color-mix(in oklch, var(--border) 50%, transparent);
+}
+
+.verdor-code-editor.verdor-code-editor--hover-preview .cm-lineNumbers .cm-gutterElement {
+  min-width: 30px;
+  padding: 0 6px 0 6px;
+  cursor: default;
+}
+
+.verdor-code-editor.verdor-code-editor--hover-preview[data-inert="true"] .cm-content {
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* 静态只读代码块与统一 Diff / 合并冲突视图（复用全部 .tok-* 与 18 家族语言 CSS，零 Shadow DOM） */
+.verdor-code-editor.verdor-code-editor--static {
+  height: auto;
+  background-color: transparent;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.verdor-code-editor.verdor-code-editor--static [data-slot="code-line-content"],
+.verdor-code-editor.verdor-code-editor--static [data-slot="diff-line-content"] {
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.verdor-code-editor.verdor-code-editor--static [data-selected-line="true"] {
+  background-color: color-mix(in oklch, var(--review) 14%, transparent);
+  box-shadow: inset 3px 0 0 var(--review);
+}
+
+.verdor-code-editor.verdor-code-editor--static [data-annotated="true"] {
+  background-color: color-mix(in oklch, var(--review) 10%, transparent);
+  box-shadow: inset 3px 0 0 var(--review);
+}
+
+.verdor-code-editor.verdor-code-editor--static [data-verdor-find-active-line="true"] {
+  box-shadow: inset 3px 0 0 var(--primary);
+}
+
+.verdor-code-editor.verdor-code-editor--static .verdor-diff-inline-add {
+  background-color: color-mix(in oklch, var(--diff-add-fg) 24%, transparent);
+  border-radius: var(--verdor-radius-2xs, 2px);
+}
+
+.verdor-code-editor.verdor-code-editor--static .verdor-diff-inline-del {
+  background-color: color-mix(in oklch, var(--diff-del-fg) 24%, transparent);
+  border-radius: var(--verdor-radius-2xs, 2px);
+}
+
+.verdor-code-editor.verdor-code-editor--static .verdor-conflict-current-row {
+  background-color: var(--diff-add-bg);
+}
+
+.verdor-code-editor.verdor-code-editor--static .verdor-conflict-incoming-row {
+  background-color: color-mix(in oklch, var(--verdor-lapis, var(--primary)) 11%, transparent);
+}
