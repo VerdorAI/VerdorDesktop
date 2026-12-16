@@ -153,7 +153,11 @@ function LiveFileTarget({ path, children }: { path: string; children: React.Reac
   }, [path, enabled]);
   if (!path) return null;
   return (
-    <span ref={ref} data-slot="live-file-target" className="flex min-w-0 flex-1 items-center gap-2">
+    <span
+      ref={ref}
+      data-slot="live-file-target"
+      className="flex min-w-0 max-w-full items-center gap-1.5 overflow-hidden"
+    >
       {children}
     </span>
   );
@@ -715,7 +719,12 @@ export const TimelineStep = React.memo(function TimelineStep({
   const verbText = isRunning ? tool.activity.verbLabel.active : tool.activity.verbLabel.done;
   const isReadOrEdit = verb === 'read' || verb === 'edit';
   const showsPath = isReadOrEdit || (verb !== 'exec' && tool.activity.target === tool.activity.filePath);
-  const targetText = showsPath ? truncatePath(formattedTarget?.displayPath ?? '', 64) : tool.activity.target;
+  // BUG 0141: read/edit 保留完整相对路径，交由 CSS 左侧省略按真实像素宽度动态适配，宽屏显示完整路径、窄屏保留文件名尾部。
+  const targetText = isReadOrEdit
+    ? (formattedTarget?.displayPath ?? '')
+    : showsPath
+      ? truncatePath(formattedTarget?.displayPath ?? '', 64)
+      : tool.activity.target;
   const targetTitle = showsPath ? formattedTarget?.fullPath : tool.activity.target;
   const durationText = !isRunning ? formatDurationMs(tool.durationMs) : '';
   const diffStats = tool.diffStats ?? tool.activity.diffStats;
@@ -782,40 +791,60 @@ export const TimelineStep = React.memo(function TimelineStep({
               <LiveFileTarget path={formattedTarget?.fullPath ?? ''}>
                 <MountLabel alias={formattedTarget?.mountAlias} labelSlot="timeline-step-project" />
                 {fileRoute && rawFilePath ? (
-                  <LinkHoverCard
-                    key={rawFilePath}
-                    href={rawFilePath}
-                    route={fileRoute}
-                    linkText={targetText}
-                    patch={extractedPatch}
-                    editChangeSet={extractedEditChangeSet}
-                    workspaceRoot={workspaceRoot}
-                    defaultSide="right"
-                    defaultAlign="start"
-                    bareTrigger
-                    title={targetTitle}
-                    onLinkClick={handleOpenRightSideFileOrDiff}
-                    onOpenInRightSide={() => handleOpenRightSideFileOrDiff()}
-                    className="min-w-0 truncate rounded px-1 py-0.5 font-mono text-[12.5px] text-muted-foreground tx-fast hover:bg-accent/70 hover:text-foreground"
+                  <span
+                    data-slot="timeline-step-path"
+                    className="min-w-0 max-w-full overflow-hidden"
                   >
-                    <span className="truncate" dir={verb === 'edit' ? 'rtl' : undefined}>
-                      <bdi dir="ltr">{targetText}</bdi>
-                    </span>
-                  </LinkHoverCard>
+                    <LinkHoverCard
+                      key={rawFilePath}
+                      href={rawFilePath}
+                      route={fileRoute}
+                      linkText={targetText}
+                      patch={extractedPatch}
+                      editChangeSet={extractedEditChangeSet}
+                      workspaceRoot={workspaceRoot}
+                      defaultSide="right"
+                      defaultAlign="start"
+                      bareTrigger
+                      title={targetTitle}
+                      triggerWrapperClassName="block min-w-0 max-w-full overflow-hidden"
+                      onLinkClick={handleOpenRightSideFileOrDiff}
+                      onOpenInRightSide={() => handleOpenRightSideFileOrDiff()}
+                      className="flex min-w-0 max-w-full items-center overflow-hidden rounded px-1 py-0.5 font-mono text-[12.5px] text-muted-foreground tx-fast hover:bg-accent/70 hover:text-foreground"
+                    >
+                      <span
+                        data-slot="timeline-step-path-text"
+                        className="block min-w-0 max-w-full truncate text-left"
+                        dir="rtl"
+                      >
+                        <bdi dir="ltr">{targetText}</bdi>
+                      </span>
+                    </LinkHoverCard>
+                  </span>
                 ) : (
                   <span
+                    data-slot="timeline-step-path-text"
                     title={targetTitle}
-                    className="truncate font-mono text-[12.5px] text-muted-foreground"
+                    className="block min-w-0 max-w-full truncate text-left font-mono text-[12.5px] text-muted-foreground"
+                    dir="rtl"
                   >
-                    {targetText}
+                    <bdi dir="ltr">{targetText}</bdi>
                   </span>
                 )}
               </LiveFileTarget>
 
               {tool.isError ? (
-                <span className="shrink-0 text-[12px] text-destructive">失败</span>
+                <span
+                  data-slot="step-error-tag"
+                  className="shrink-0 whitespace-nowrap text-[12px] text-destructive"
+                >
+                  失败
+                </span>
               ) : isAborted ? (
-                <span data-slot="step-aborted-tag" className="shrink-0 rounded bg-muted px-1.5 text-[11px] text-muted-foreground">
+                <span
+                  data-slot="step-aborted-tag"
+                  className="shrink-0 whitespace-nowrap rounded bg-muted px-1.5 text-[11px] text-muted-foreground"
+                >
                   已中断
                 </span>
               ) : null}

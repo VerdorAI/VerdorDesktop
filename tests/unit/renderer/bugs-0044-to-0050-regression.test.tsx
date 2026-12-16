@@ -99,7 +99,9 @@ describe('BUG 0044–0050 专项回归测试', () => {
       expect(html).toContain(`>${alias}</span>`);
       expect(html).not.toContain(`[${alias}]`);
       expect(html).toContain(`href="${path}"`);
-      expect(html).toContain('…/long/file.md');
+      // BUG 0141: 保留完整相对路径并交由 CSS dir="rtl" + bdi dir="ltr" 按真实像素宽度动态左侧省略
+      expect(html).toContain('dir="rtl"');
+      expect(html).toContain('long/file.md</bdi>');
     }
     expect(renderEdit('/work/Docs/file.md', 1)).not.toContain('timeline-step-project');
   });

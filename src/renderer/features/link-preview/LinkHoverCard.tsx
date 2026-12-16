@@ -95,6 +95,8 @@ export interface LinkHoverCardProps {
   readonly triggerRef?: React.RefObject<HTMLAnchorElement | null>;
   /** 追加至 `<a>` 触发元素的自定义 CSS 类名。 */
   readonly className?: string;
+  /** 可选覆盖外层右键菜单触发包装的类名（用于 Flex 收缩路径左侧省略防溢出，BUG 0141）。 */
+  readonly triggerWrapperClassName?: string;
   /** 可选内联样式（用于承接流式逐词揭示的 `--sd-animation` / `--sd-delay` 等变量）。 */
   readonly style?: React.CSSProperties;
   /** 流式高斯模糊揭示标记（由 `streamBlurPlugin` 透传，确保整颗链接/Label 与正文同步浮现）。 */
@@ -239,6 +241,7 @@ export function LinkHoverCard({
   disableNativeDrag = false,
   triggerRef: externalTriggerRef,
   className,
+  triggerWrapperClassName,
   style,
   'data-sd-animate': sdAnimate,
   title,
@@ -444,6 +447,7 @@ export function LinkHoverCard({
       source={source}
       pluginId={pluginId}
       isExternalFolder={isExternalFolder}
+      triggerClassName={triggerWrapperClassName}
       onOpenChange={handleContextMenuOpenChange}
       onOpenInRightSide={handleOpenInRightSideResolved}
     >

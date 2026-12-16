@@ -47,6 +47,8 @@ export interface LinkContextMenuProps {
   /** 目标路径是否为当前仓库之外的外部文件夹（用于显示准确的非工作区提示）。 */
   readonly isExternalFolder?: boolean;
   /** 被菜单触发器包裹的链接节点（通常为 `PreviewCard.Trigger`）。 */
+  /** 可选自定义右键菜单触发包装类名（默认 `'inline'`；Flex 收缩截断场景可传 `'block min-w-0 max-w-full overflow-hidden'`）。 */
+  readonly triggerClassName?: string;
   readonly children: React.ReactNode;
 }
 
@@ -121,6 +123,7 @@ export function LinkContextMenu({
   onOpenChange,
   onOpenInRightSide,
   isExternalFolder = false,
+  triggerClassName = 'inline',
   children,
 }: LinkContextMenuProps) {
   const isOpenRef = React.useRef(false);
@@ -172,7 +175,7 @@ export function LinkContextMenu({
 
   return (
     <ContextMenu.Root onOpenChange={handleOpenChange}>
-      <ContextMenu.Trigger className="inline">{children}</ContextMenu.Trigger>
+      <ContextMenu.Trigger className={triggerClassName}>{children}</ContextMenu.Trigger>
       <ContextMenu.Portal>
         <ContextMenu.Positioner
           sideOffset={6}
