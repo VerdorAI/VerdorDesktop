@@ -1302,7 +1302,7 @@ describe('Composer V2 (design/0019 · Wave 1C)', () => {
       useSessionStore.setState({ sendingCommand: false });
     });
 
-    it('H06 & H08：RPC 失败带会话守卫回滚草稿、并发重复提交返回 skipped 且严禁清稿', async () => {
+    it('H06 & H08 & BUG 0135：RPC 失败绝不提前清空原草稿、并发重复提交返回 skipped 且严禁清稿', async () => {
       const sendCommandFail = vi.fn(async () => {
         throw new Error('network reset');
       });
@@ -1337,10 +1337,7 @@ describe('Composer V2 (design/0019 · Wave 1C)', () => {
       );
       const failOutcome = await submitHandle!.handleSubmit();
       expect(failOutcome).toBe('failed');
-      expect(syncCalls).toEqual([
-        { markup: '', sid: 'sess-fail-1' },
-        { markup: '待恢复的草稿 {{ref:file:a.ts|a.ts}}', sid: 'sess-fail-1' },
-      ]);
+      expect(syncCalls).toEqual([]);
 
       // H08：并发重复按 Enter 时第二次命中提交锁返回 'skipped'，且 onSubmitDraft 返回 'skipped' 时严禁清稿
       syncCalls.length = 0;

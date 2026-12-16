@@ -323,6 +323,17 @@ export interface SessionStoreState {
     sessionId: string,
     clientCmdId: string,
   ) => Promise<GetSessionCommandResultResponse__Output | null>;
+  /**
+   * 在直发消息已获服务端受理确认（`ACCEPTED`/`DUPLICATE`）但下行 `UserTurnCommittedEvent` 尚未到达的短窗内，
+   * 原位写入轻量乐观用户消息占位，收到真实帧或刷新快照时自动无痕收敛去重（BUG 0135）。
+   */
+  recordOptimisticUserTurn: (params: {
+    readonly sessionId: string;
+    readonly turnId: string;
+    readonly clientCmdId: string;
+    readonly prompt: string;
+    readonly mentions?: readonly string[];
+  }) => void;
   /** 显式清空全部待发消息并返回被移除的文本。 */
   clearRemoteQueue: (
     sessionId?: string,

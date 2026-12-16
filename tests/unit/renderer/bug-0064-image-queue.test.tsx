@@ -259,7 +259,6 @@ describe('BUG 0064 · 图片排队', () => {
         deliverTurn: {
           content: { prompt: '追问', mentions: [] },
           intent: 'DELIVERY_INTENT_ENQUEUE',
-          expectedTurnId: 'turn-1',
         },
       });
       expect(setDraft).toHaveBeenCalledWith('', 'daemon');
@@ -280,7 +279,6 @@ describe('BUG 0064 · 图片排队', () => {
           sessionId: 'daemon',
           deliverTurn: expect.objectContaining({
             intent: 'DELIVERY_INTENT_ENQUEUE',
-            expectedTurnId: 'turn-1',
             content: expect.objectContaining({
               prompt: '图文',
               attachments: [expect.objectContaining({ data: Uint8Array.of(1) })],

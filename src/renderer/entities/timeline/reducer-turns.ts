@@ -161,23 +161,33 @@ export function dispatchSessionFrameEvent(
       const targetTurnId = frame.turnId || `turn-${seq}`;
       const { committedTurns, activeTurn } = ensureActiveTurn(prev, targetTurnId, ts);
       const attachments = toTimelineAttachments(ev.attachments);
+      const committedItem: MessageTimelineItem = {
+        id: ev.messageId || `user-${seq}`,
+        kind: 'user',
+        turnId: targetTurnId,
+        text: ev.prompt,
+        clientId: ev.clientId,
+        ...(ev.clientCmdId ? { clientCmdId: ev.clientCmdId } : {}),
+        mentions: ev.mentions,
+        ...(attachments.length > 0 ? { attachments } : {}),
+        timestampUnixMs: ts,
+      };
+      // 若此前因 ACK 先于 WatchSession 下行帧到达已渲染轻量乐观占位，则按 clientCmdId / turnId 原位无痕收敛替换（BUG 0135）。
+      const optimisticIdx = activeTurn.items.findIndex(
+        (item) =>
+          item.kind === 'user' &&
+          item.optimistic === true &&
+          ((ev.clientCmdId && item.clientCmdId === ev.clientCmdId) || item.turnId === targetTurnId),
+      );
+      const nextItems =
+        optimisticIdx >= 0
+          ? activeTurn.items.map((item, idx) => (idx === optimisticIdx ? committedItem : item))
+          : [...activeTurn.items, committedItem];
       const nextActive: TimelineTurn = {
         ...activeTurn,
         requestedModel: readRequestedModel(ev) ?? activeTurn.requestedModel,
         status: 'running',
-        items: [
-          ...activeTurn.items,
-          {
-            id: ev.messageId || `user-${seq}`,
-            kind: 'user',
-            turnId: targetTurnId,
-            text: ev.prompt,
-            clientId: ev.clientId,
-            mentions: ev.mentions,
-            ...(attachments.length > 0 ? { attachments } : {}),
-            timestampUnixMs: ts,
-          },
-        ],
+        items: nextItems,
       };
       // 新用户回合一旦落盘即形成全新时间线分支，立即作废此前挂起的 Redo 状态（BUG 0124）。
       const nextSession = prev.session

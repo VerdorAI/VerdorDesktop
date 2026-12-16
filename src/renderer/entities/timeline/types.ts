@@ -554,6 +554,10 @@ export interface MessageTimelineItem {
   readonly text: string;
   /** 发送该指令或消息的客户端标识（可选）。 */
   readonly clientId?: string;
+  /** 对应的客户端幂等命令 ID，用于乐观待确认消息与真实 `UserTurnCommittedEvent` 原位收敛去重（BUG 0135）。 */
+  readonly clientCmdId?: string;
+  /** 是否为已获服务端受理确认但尚未收到下行 `UserTurnCommittedEvent` 的轻量乐观占位条目（BUG 0135）。 */
+  readonly optimistic?: boolean;
   /** 用户消息中通过 `@` 引用的上下文路径列表（可选）。 */
   readonly mentions?: readonly string[];
   /** 用户消息附带的外部图片与文件链接列表（可选）。 */

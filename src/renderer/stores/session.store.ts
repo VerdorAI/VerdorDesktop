@@ -25,6 +25,7 @@ import {
   applyToolEditProgressCallback,
   compareSeq,
   createEmptySessionViewState,
+  flattenTurns,
   hydrateSessionSnapshot,
   mergePendingApprovals,
   prependOlderSessionMessages,
@@ -1728,6 +1729,71 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
     } catch {
       return null;
     }
+  },
+
+  recordOptimisticUserTurn: ({ sessionId, turnId, clientCmdId, prompt, mentions }) => {
+    const cleanTurnId = turnId.trim();
+    const cleanCmdId = clientCmdId.trim();
+    if (!sessionId || !cleanTurnId || !cleanCmdId) return;
+    set((prev) => {
+      if (prev.activeSessionId !== sessionId) return prev;
+      const alreadyPresent =
+        prev.view.committedTurns.some(
+          (t) =>
+            t.turnId === cleanTurnId ||
+            t.items.some((item) => item.kind === 'user' && item.clientCmdId === cleanCmdId),
+        ) ||
+        (prev.view.activeTurn !== null &&
+          (prev.view.activeTurn.turnId === cleanTurnId ||
+            prev.view.activeTurn.items.some(
+              (item) => item.kind === 'user' && item.clientCmdId === cleanCmdId,
+            )));
+      if (alreadyPresent) return prev;
+
+      const now = Date.now();
+      const committedTurns = prev.view.activeTurn
+        ? [...prev.view.committedTurns, { ...prev.view.activeTurn, status: 'completed' as const }]
+        : prev.view.committedTurns;
+      const optimisticTurn = {
+        turnId: cleanTurnId,
+        status: 'running' as const,
+        startedUnixMs: now,
+        items: [
+          {
+            id: `optimistic-${cleanCmdId}`,
+            kind: 'user' as const,
+            turnId: cleanTurnId,
+            text: prompt,
+            clientCmdId: cleanCmdId,
+            optimistic: true,
+            ...(mentions && mentions.length > 0 ? { mentions: [...mentions] } : {}),
+            timestampUnixMs: now,
+          },
+        ],
+      };
+      const nextSession = prev.view.session
+        ? {
+            ...prev.view.session,
+            activeTurnId: cleanTurnId,
+            turnStatus: 'TURN_STATUS_RUNNING' as const,
+            redoCount: 0,
+          }
+        : prev.view.session;
+      const nextView = {
+        ...prev.view,
+        committedTurns,
+        activeTurn: optimisticTurn,
+        items: flattenTurns(committedTurns, optimisticTurn),
+        activeTurnId: cleanTurnId,
+        turnStatus: 'TURN_STATUS_RUNNING' as const,
+        ...(nextSession !== prev.view.session ? { session: nextSession } : {}),
+      };
+      return {
+        view: nextView,
+        committedTurns,
+        activeTurn: optimisticTurn,
+      };
+    });
   },
 
   clearRemoteQueue: async (targetSessionId) => {

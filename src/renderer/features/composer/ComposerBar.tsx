@@ -1349,6 +1349,7 @@ const DraftComposer = React.memo(function DraftComposer({
     externalFiles,
     isDraftCurrent: () => mountedRef.current && readDraft(draftKey) === snapshot,
     onClearExternalFiles: () => consumeDraft(draftKey, snapshot),
+    onConsumeSubmittedDraft: () => consumeDraft(draftKey, snapshot),
     supportsMultimodalImage: activeProvider.capabilities.supportsMultimodalImage,
     isLocalDaemon,
     onClearDraft: handleClearDraft,

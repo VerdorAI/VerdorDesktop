@@ -101,6 +101,11 @@ export interface UseComposerSubmitOptions {
   /** 发送成功后清空外部附件托盘并释放预览 URL 的回调。 */
   isDraftCurrent?: () => boolean;
   onClearExternalFiles?: () => void;
+  /**
+   * 仅当发送已获服务端确认受理且用户已切离原会话时调用，按原会话草稿槽位精准消费本次提交内容，
+   * 既不覆盖当前新会话草稿，也不在原会话残留已发出的旧草稿（BUG 0135）。
+   */
+  onConsumeSubmittedDraft?: () => void;
   /** 当前所选 Provider 是否声明支持多模态图像输入，默认 `true`。 */
   supportsMultimodalImage?: boolean;
   /** 当前连接是否为本机守护进程（决定外部文件是否可直接传递本机路径链接），默认 `true`。 */
@@ -257,6 +262,7 @@ export function useComposerSubmit({
   externalFiles = [],
   isDraftCurrent,
   onClearExternalFiles,
+  onConsumeSubmittedDraft,
   supportsMultimodalImage = true,
   isLocalDaemon = true,
   onClearDraft,
@@ -380,9 +386,14 @@ export function useComposerSubmit({
       latestDraft.current.draftMarkup === draftMarkup &&
       latestDraft.current.externalFiles === externalFiles &&
       (isDraftCurrent?.() ?? true);
-    const restoreDraftIfSameSession = () => {
-      if (activeSessionIdRef.current === submitSessionId) {
-        setDraftWithSync(rawMarkup, submitSessionId);
+    // 仅在收到服务端确认受理后才正式清空草稿：
+    // 若仍停留在原会话且草稿未被重新编辑则同步清空编辑器 DOM；
+    // 若用户已切离原会话或组件已卸载则交由 consumeDraft 按原草稿槽位引用相等守卫精准消费（BUG 0135）。
+    const clearSubmittedDraftAfterAck = () => {
+      if (matchesDraft()) {
+        setDraftWithSync('', submitSessionId);
+      } else {
+        onConsumeSubmittedDraft?.();
       }
     };
 
@@ -614,7 +625,6 @@ export function useComposerSubmit({
           return 'skipped';
         }
         try {
-          setDraftWithSync('', submitSessionId);
           await sendCommand({
             sessionId: effectiveSessionId,
             slashCommand: {
@@ -623,9 +633,9 @@ export function useComposerSubmit({
               rawInput: plainText,
             },
           });
+          clearSubmittedDraftAfterAck();
           return 'sent';
         } catch (err) {
-          restoreDraftIfSameSession();
           if (isAuthRequiredError(err)) {
             onAuthRequired?.(err);
           }
@@ -700,13 +710,17 @@ export function useComposerSubmit({
         ...(isAnsweringIdleQuestion ? { isDecisionReply: true } : {}),
       };
 
+      // 仅对绑定当前活跃轮的同轮插队（INSERT）携带 expectedTurnId；
+      // 普通排队（ENQUEUE）/ 自动裁决（AUTO）/ 问答回复（REPLY）交由 Daemon 依执行时真实状态裁决，消除尾毫秒 CAS 拒单（BUG 0135）。
       const deliverReq: SendSessionCommandInput = {
         sessionId: effectiveSessionId,
         clientCmdId,
         deliverTurn: {
           content: contentPayload,
           intent: deliveryIntent,
-          ...(isTurnRunning && daemonFollowUp && activeTurnId ? { expectedTurnId: activeTurnId } : {}),
+          ...(deliveryIntent === 'DELIVERY_INTENT_INSERT' && isTurnRunning && daemonFollowUp && activeTurnId
+            ? { expectedTurnId: activeTurnId }
+            : {}),
         },
       };
 
@@ -748,13 +762,10 @@ export function useComposerSubmit({
         deliveryIntent === 'DELIVERY_INTENT_INSERT' || deliveryIntent === 'DELIVERY_INTENT_ENQUEUE';
 
       try {
-        if (!isQueuedIntent && !hasExternalFiles) {
-          setDraftWithSync('', submitSessionId);
-        }
+        // BUG 0135：严禁在服务端确认受理前提前清空草稿（否则唤醒/预检失败或中途切会话将直接吞掉原草稿）。
         const ack = await sendWithLegacyFallback();
         if (ack?.status === 'COMMAND_ACK_STATUS_REJECTED') {
           clearStableClientCmdId(submissionSignature);
-          if (!isQueuedIntent && !hasExternalFiles) restoreDraftIfSameSession();
           const msg = ack.message || (isQueuedIntent ? '请求被拒绝' : '发送消息失败');
           pushToast(isQueuedIntent ? `未发送，草稿已保留：${msg}` : msg, isQueuedIntent ? 'warning' : 'error');
           return 'failed';
@@ -769,9 +780,7 @@ export function useComposerSubmit({
           return 'failed';
         }
         clearStableClientCmdId(submissionSignature);
-        if ((isQueuedIntent || hasExternalFiles) && matchesDraft()) {
-          setDraftWithSync('', submitSessionId);
-        }
+        clearSubmittedDraftAfterAck();
         removeSentQuotes();
         clearSentExternalFiles();
         const queuedDisposition =
@@ -781,6 +790,15 @@ export function useComposerSubmit({
           ack?.disposition === 'DELIVERY_DISPOSITION_WAITING_BOUNDARY' ||
           ack?.disposition === 'DELIVERY_DISPOSITION_WAITING_APPROVAL' ||
           ack?.disposition === 'DELIVERY_DISPOSITION_INTERRUPTING';
+        if (!queuedDisposition && ack?.turnId) {
+          useSessionStore.getState().recordOptimisticUserTurn({
+            sessionId: effectiveSessionId,
+            turnId: ack.turnId,
+            clientCmdId,
+            prompt: finalPrompt,
+            mentions,
+          });
+        }
         if (queuedDisposition) {
           if (daemonFollowUp) {
             pushToast('请求已受理，投递结果以会话事件为准');
@@ -793,17 +811,24 @@ export function useComposerSubmit({
         const reconciled = await useSessionStore
           .getState()
           .getCommandResult(effectiveSessionId, clientCmdId);
+        const reconciledPersistedTurn = Boolean(
+          reconciled?.found &&
+          (reconciled.turnId?.trim() || (reconciled.seq && reconciled.seq !== '0')),
+        );
         if (
           reconciled?.found &&
           reconciled.operationState !== 'COMMAND_OPERATION_STATE_REJECTED' &&
-          reconciled.operationState !== 'COMMAND_OPERATION_STATE_FAILED'
+          (reconciled.operationState !== 'COMMAND_OPERATION_STATE_FAILED' || reconciledPersistedTurn)
         ) {
           clearStableClientCmdId(submissionSignature);
-          if (matchesDraft()) {
-            setDraftWithSync('', submitSessionId);
-          }
+          clearSubmittedDraftAfterAck();
           removeSentQuotes();
           clearSentExternalFiles();
+          if (reconciled.operationState === 'COMMAND_OPERATION_STATE_FAILED') {
+            const detail = reconciled.message || (err instanceof Error ? err.message : String(err));
+            pushToast(detail || '消息已保存，但执行启动失败，请重试', 'error');
+            return 'failed';
+          }
           const isReconciledQueued =
             isQueuedIntent ||
             reconciled.disposition === 'DELIVERY_DISPOSITION_QUEUED' ||
@@ -811,6 +836,15 @@ export function useComposerSubmit({
             reconciled.disposition === 'DELIVERY_DISPOSITION_WAITING_BOUNDARY' ||
             reconciled.disposition === 'DELIVERY_DISPOSITION_WAITING_APPROVAL' ||
             reconciled.disposition === 'DELIVERY_DISPOSITION_INTERRUPTING';
+          if (!isReconciledQueued && reconciled.turnId) {
+            useSessionStore.getState().recordOptimisticUserTurn({
+              sessionId: effectiveSessionId,
+              turnId: reconciled.turnId,
+              clientCmdId,
+              prompt: finalPrompt,
+              mentions,
+            });
+          }
           pushToast('服务端已确认受理该消息');
           return isReconciledQueued ? 'queued' : 'sent';
         }
@@ -820,8 +854,7 @@ export function useComposerSubmit({
         ) {
           clearStableClientCmdId(submissionSignature);
         }
-        // 未确认被拒绝时保留草稿与 stableIntentRef，方便用户使用同一 clientCmdId 幂等重试。
-        if (!isQueuedIntent && !hasExternalFiles) restoreDraftIfSameSession();
+        // 未确认落库时草稿从未被清空，原样保留于内存与 SQLite session_drafts 中，并保留稳定 clientCmdId 便于幂等重试（BUG 0135）。
         if (isAuthRequiredError(err) && (!hasExternalFiles || matchesDraft())) {
           onAuthRequired?.(err);
         }
@@ -841,6 +874,7 @@ export function useComposerSubmit({
     externalFiles,
     isDraftCurrent,
     onClearExternalFiles,
+    onConsumeSubmittedDraft,
     supportsMultimodalImage,
     isLocalDaemon,
     sendingCommand,
