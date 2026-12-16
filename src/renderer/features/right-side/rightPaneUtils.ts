@@ -152,6 +152,33 @@ export function buildSessionEditMap(
 type GitChangeLike = Pick<GitFileChangeItem, 'path' | 'status' | 'staged' | 'oldPath'> &
   Partial<Pick<GitFileChangeItem, 'additions' | 'deletions' | 'hasStats' | 'isBinary'>>;
 
+/**
+ * 将 `splitGitChanges` 拆分后的 Git 变更记录规范映射为带展示行数的 {@link EnrichedGitFile} 列表（BUG 0136）。
+ *
+ * @remarks
+ * 供多仓列表、分组、仓库头与顶栏汇总统一复用，不借用会话工具记录跨仓补数；
+ * 严格区分二进制文件（`isBinary: true`）、无可用统计（`added`/`removed` 为 `undefined`）与真实零行变更（`0`/`0`）。
+ *
+ * @internal
+ * @param changes - 经 `splitGitChanges` 拆分后的单仓 Git 变更条目集合
+ * @returns 映射后的只读展示变更条目数组
+ */
+export function toEnrichedGitFiles(changes: readonly GitChangeLike[]): EnrichedGitFile[] {
+  return changes.map((change) => {
+    const hasServerStats = Boolean(change.hasStats);
+    const isBinary = change.isBinary ? true : hasServerStats ? false : undefined;
+    return {
+      path: change.path,
+      status: change.status || 'M',
+      staged: change.staged,
+      oldPath: change.oldPath || undefined,
+      added: !isBinary && hasServerStats ? (change.additions ?? 0) : undefined,
+      removed: !isBinary && hasServerStats ? (change.deletions ?? 0) : undefined,
+      isBinary,
+    };
+  });
+}
+
 export function mergeGitChangeFiles(
   changes: readonly GitChangeLike[],
   sessionEditMap: ReadonlyMap<string, { added: number; removed: number; patch?: string }>,
@@ -167,14 +194,15 @@ export function mergeGitChangeFiles(
       )?.[1];
     seen.add(change.path);
     const hasServerStats = Boolean(change.hasStats);
+    const isBinary = change.isBinary ? true : hasServerStats ? false : undefined;
     list.push({
       path: change.path,
       status: change.status || 'M',
       staged: change.staged,
       oldPath: change.oldPath || undefined,
-      added: hasServerStats ? (change.additions ?? 0) : matchedEdit?.added,
-      removed: hasServerStats ? (change.deletions ?? 0) : matchedEdit?.removed,
-      isBinary: hasServerStats ? Boolean(change.isBinary) : undefined,
+      added: isBinary ? undefined : hasServerStats ? (change.additions ?? 0) : matchedEdit?.added,
+      removed: isBinary ? undefined : hasServerStats ? (change.deletions ?? 0) : matchedEdit?.removed,
+      isBinary,
       diffPatch: matchedEdit?.patch,
     });
   }

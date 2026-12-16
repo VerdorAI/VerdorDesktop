@@ -194,6 +194,7 @@ export function splitGitChanges(changes: readonly GitChange[] = []): GitChange[]
     if (isGitConflict(status)) return [{ ...change, status, staged: false }];
     if (!/^[.MADRCT]{2}$/.test(status) || status === '..') return [{ ...change, status }];
     const [index, working] = status;
+    const hasBothSides = index !== '.' && working !== '.';
     const stagedItem: GitChange[] =
       index === '.'
         ? []
@@ -202,10 +203,25 @@ export function splitGitChanges(changes: readonly GitChange[] = []): GitChange[]
               ...change,
               staged: true,
               status: index,
-              additions: change.hasStagedStats ? change.stagedAdditions : change.additions,
-              deletions: change.hasStagedStats ? change.stagedDeletions : change.deletions,
-              hasStats: change.hasStagedStats ?? change.hasStats,
-              isBinary: change.hasStagedStats ? change.stagedIsBinary : change.isBinary,
+              // 双侧均修改（如 MM）时严禁把工作区统计回退抄给暂存侧，防止在「全部」视图下双算同一份工作区变更（BUG 0136）。
+              additions: change.hasStagedStats
+                ? change.stagedAdditions
+                : hasBothSides
+                  ? undefined
+                  : change.additions,
+              deletions: change.hasStagedStats
+                ? change.stagedDeletions
+                : hasBothSides
+                  ? undefined
+                  : change.deletions,
+              hasStats: hasBothSides
+                ? Boolean(change.hasStagedStats)
+                : (change.hasStagedStats ?? change.hasStats),
+              isBinary: change.hasStagedStats
+                ? change.stagedIsBinary
+                : hasBothSides
+                  ? undefined
+                  : change.isBinary,
             },
           ];
     const workingItem: GitChange[] =

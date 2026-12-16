@@ -50,7 +50,13 @@ import {
   PendingReview,
   subscribePendingGitCommentJump,
 } from './git/PendingReview';
-import { buildSessionEditMap, getFileBasename, mergeGitChangeFiles, type EnrichedGitFile } from './rightPaneUtils';
+import {
+  buildSessionEditMap,
+  getFileBasename,
+  mergeGitChangeFiles,
+  toEnrichedGitFiles,
+  type EnrichedGitFile,
+} from './rightPaneUtils';
 
 function GitStageDropSection({
   dropId,
@@ -562,7 +568,7 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
           targetRoot === root
             ? allFiles
             : repoStatus?.isGitRepo
-              ? splitGitChanges(repoStatus.changes)
+              ? toEnrichedGitFiles(splitGitChanges(repoStatus.changes))
               : [];
         const match =
           repoFiles.find((file) => file.path === filePath && file.staged === staged) ??
@@ -658,16 +664,34 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
     });
   };
 
+  // BUG 0136：多仓按各自仓库根路径统一转换拆分后的 Git 变更记录（零跨仓工具补数），
+  // 使行、分组、仓库头与顶栏汇总 100% 复用同一份筛选后的 EnrichedGitFile[]，不受 Diff 缓存冷热与 LRU 淘汰影响。
+  const multiMountRepoEntries = React.useMemo(() => {
+    if (!isMultiMount) return [];
+    return mountRepos.map((mount) => {
+      const mStatus = gitStatusByRoot[mount.root];
+      const mAllFiles = mStatus?.isGitRepo
+        ? toEnrichedGitFiles(splitGitChanges(mStatus.changes))
+        : [];
+      const mVisible = orderedGitFiles(mAllFiles, filter);
+      return {
+        mount,
+        status: mStatus,
+        allFiles: mAllFiles,
+        visible: mVisible,
+      };
+    });
+  }, [isMultiMount, mountRepos, gitStatusByRoot, filter]);
+
   const headerAggregateEntries = React.useMemo(() => {
     if (isMultiMount) {
-      return mountRepos.map((m) => {
-        const mStatus = gitStatusByRoot[m.root];
-        const mFiles = mStatus?.isGitRepo ? orderedGitFiles(splitGitChanges(mStatus.changes), filter) : [];
-        return { root: m.root, files: mFiles };
-      });
+      return multiMountRepoEntries.map(({ mount, visible: mVisible }) => ({
+        root: mount.root,
+        files: mVisible,
+      }));
     }
     return root ? [{ root, files: visible }] : [];
-  }, [isMultiMount, mountRepos, gitStatusByRoot, filter, root, visible]);
+  }, [isMultiMount, multiMountRepoEntries, root, visible]);
 
   const review = dockComments.length > 0 && (
     <PendingReview
@@ -830,13 +854,9 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
               />
               {isMultiMount ? (
                 <div data-slot="git-multi-mount-list" className="divide-y divide-border/50">
-                  {mountRepos.map((m) => {
-                    const mStatus = gitStatusByRoot[m.root];
+                  {multiMountRepoEntries.map(({ mount: m, status: mStatus, allFiles: mAllFiles, visible: mVisible }) => {
                     const isFocusedRepo = m.root === root;
                     const isCollapsed = collapsedMountIds.has(m.mountId);
-                    const mRawChanges = mStatus?.isGitRepo ? splitGitChanges(mStatus.changes) : [];
-                    const mAllFiles: EnrichedGitFile[] = mRawChanges;
-                    const mVisible = orderedGitFiles(mAllFiles, filter);
                     const Chevron = isCollapsed ? ChevronRight : ChevronDown;
                     return (
                       <section
