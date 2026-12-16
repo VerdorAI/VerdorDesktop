@@ -1049,6 +1049,8 @@ export const ChatTimeline = React.memo(function ChatTimeline({
     </div>
   ) : null;
 
+  // 跨轮问答的上下两段轨线分别止于历史区底部和活跃区顶部，中间不能再留轮间距。
+  const joinsHistoryRail = activeTurnLeadingChainTone !== null && !firstMessage && !activeTurnMarker;
   const tailElement = (
     <>
       {activeTurnMarker ? (
@@ -1144,7 +1146,7 @@ export const ChatTimeline = React.memo(function ChatTimeline({
             ) : null
           }
           footer={
-            <div className="flex flex-col pt-1 pb-2">
+            <div className={cn('flex flex-col pb-2', !joinsHistoryRail && 'pt-1')}>
               {firstMessage ? <FirstMessage {...firstMessage} /> : null}
               {tailElement}
               {!firstMessage && !isPendingInitialReveal && committedTurns.length === 0 ? (

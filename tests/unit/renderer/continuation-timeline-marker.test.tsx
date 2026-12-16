@@ -417,6 +417,32 @@ describe('ContinuationMarkerRow、MessageTurn 按段署名与 ChatTimeline 插�
     expect(html2).toContain('Claude Sonnet');
   });
 
+  it.each([true, false])('历史区接正在回复的轮次时，仅连续问答轨道移除顶部间距（问答：%s）', (isAskReply) => {
+    const previous: TimelineTurn = {
+      turnId: 'think', status: 'completed', startedUnixMs: 1000,
+      items: [{ id: 't1', kind: 'thinking', turnId: 'think', text: '整理问题', timestampUnixMs: 1001 }],
+    };
+    const active: TimelineTurn = {
+      turnId: 'reply', status: 'running', startedUnixMs: 2000,
+      items: [{
+        id: 'u1', kind: 'user', turnId: 'reply', timestampUnixMs: 2001,
+        text: isAskReply ? '以下是我的选择：\n1. 认证方式：OAuth 2.0' : '普通提问',
+      }],
+    };
+    useSessionStore.setState({
+      activeSessionId: 'sess-rail', loadingSnapshot: false, committedTurns: [previous], activeTurn: active,
+      view: { ...createEmptySessionViewState(), committedTurns: [previous], activeTurn: active },
+    });
+
+    const html = renderToStaticMarkup(<ChatTimeline />);
+    const footer = html.match(/<div class="([^"]*)"><div data-slot="active-turn-tail"/)?.[1];
+    expect(footer).toBeDefined();
+    expect(footer?.split(' ').includes('pt-1')).toBe(!isAskReply);
+    if (isAskReply) {
+      expect(html).toMatch(/data-slot="ask-reply-rail"[^>]*data-in="shown"[^>]*--prev-tone:var\(--rail-bamboo-line\)/);
+    }
+  });
+
   it('ChatTimeline 将永久切换标记准确渲染在上一轮与 marker.firstTurnId 之间', () => {
     const turn1: TimelineTurn = {
       turnId: 'turn-1',
