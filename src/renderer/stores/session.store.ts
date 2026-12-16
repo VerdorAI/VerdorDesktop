@@ -2106,30 +2106,55 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
         const idx = prev.sessions.findIndex((item) => item.sessionId === target.sessionId);
         if (idx >= 0) {
           const cur = prev.sessions[idx];
+          const authoritativeTurnStatus = resolveAuthoritativeTurnStatus(
+            hydrated.turnStatus,
+            target.turnStatus,
+          );
+          const authoritativeLatestSeq =
+            parseSeqNumber(hydrated.latestSeq) > parseSeqNumber(target.latestSeq)
+              ? hydrated.latestSeq
+              : target.latestSeq;
+          const mergedSummary = mergeSessionSummaryMonotonic(cur, {
+            ...cur,
+            title: target.title || cur.title,
+            providerId: target.providerId,
+            harnessKind: target.harnessKind,
+            harnessCapabilities: target.harnessCapabilities,
+            modelProvider: target.modelProvider,
+            modelId: target.modelId,
+            configOptions: target.configOptions,
+            activeSegmentId: target.activeSegmentId,
+            segmentCount: target.segmentCount,
+            pendingContinuationId: target.pendingContinuationId,
+            continuationState: target.continuationState,
+            activeTurnId: target.activeTurnId,
+            turnStatus: authoritativeTurnStatus,
+            latestSeq: authoritativeLatestSeq,
+            lastReadSeq: target.lastReadSeq,
+            updatedUnixMs: target.updatedUnixMs || cur.updatedUnixMs,
+            undoCount: target.undoCount,
+            redoCount: target.redoCount,
+          });
           if (
-            cur.activeSegmentId !== target.activeSegmentId ||
-            cur.segmentCount !== target.segmentCount ||
-            cur.pendingContinuationId !== target.pendingContinuationId ||
-            cur.continuationState !== target.continuationState ||
-            cur.providerId !== target.providerId ||
-            cur.harnessKind !== target.harnessKind ||
-            cur.modelProvider !== target.modelProvider ||
-            cur.modelId !== target.modelId
+            cur.title !== mergedSummary.title ||
+            cur.turnStatus !== mergedSummary.turnStatus ||
+            cur.latestSeq !== mergedSummary.latestSeq ||
+            cur.lastReadSeq !== mergedSummary.lastReadSeq ||
+            cur.updatedUnixMs !== mergedSummary.updatedUnixMs ||
+            cur.activeTurnId !== mergedSummary.activeTurnId ||
+            cur.activeSegmentId !== mergedSummary.activeSegmentId ||
+            cur.segmentCount !== mergedSummary.segmentCount ||
+            cur.pendingContinuationId !== mergedSummary.pendingContinuationId ||
+            cur.continuationState !== mergedSummary.continuationState ||
+            cur.providerId !== mergedSummary.providerId ||
+            cur.harnessKind !== mergedSummary.harnessKind ||
+            cur.modelProvider !== mergedSummary.modelProvider ||
+            cur.modelId !== mergedSummary.modelId ||
+            cur.undoCount !== mergedSummary.undoCount ||
+            cur.redoCount !== mergedSummary.redoCount
           ) {
             nextSessions = prev.sessions.slice();
-            nextSessions[idx] = {
-              ...cur,
-              providerId: target.providerId,
-              harnessKind: target.harnessKind,
-              harnessCapabilities: target.harnessCapabilities,
-              modelProvider: target.modelProvider,
-              modelId: target.modelId,
-              configOptions: target.configOptions,
-              activeSegmentId: target.activeSegmentId,
-              segmentCount: target.segmentCount,
-              pendingContinuationId: target.pendingContinuationId,
-              continuationState: target.continuationState,
-            };
+            nextSessions[idx] = mergedSummary;
           }
         }
       }

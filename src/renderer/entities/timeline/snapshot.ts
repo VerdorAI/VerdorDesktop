@@ -251,6 +251,7 @@ export function hydrateSessionSnapshot(
 
   // 若存在 recentEvents，按 BigInt seq 升序排序后幂等重放，还原尚未固化到 assistant 消息中的活跃轮工具与流式进度。
   if (snapshot.recentEvents && snapshot.recentEvents.length > 0) {
+    const authoritativeSnapshotSeq = snapshot.latestSeq || snapshot.session?.latestSeq || '0';
     const persistedTurnIds = new Set(committedTurns.map((turn) => turn.turnId));
     const persistedMessageIds = new Set<string>();
     const persistedUserTurnIds = new Set<string>();
@@ -266,9 +267,25 @@ export function hydrateSessionSnapshot(
     const sortedEvents = [...snapshot.recentEvents].sort((a, b) =>
       compareSeq(a.seq || '0', b.seq || '0'),
     );
+    let replayedRollbackInSnapshot = false;
     for (const frame of sortedEvents) {
       const frameTurnId = frame.turnId || '';
       const frameSeq = frame.seq || '0';
+      const isWithinAuthoritativeSnapshot =
+        authoritativeSnapshotSeq !== '0' &&
+        frameSeq !== '0' &&
+        compareSeq(frameSeq, authoritativeSnapshotSeq) <= 0;
+
+      // snapshot.session 与 snapshot.messages 已经是截至 authoritativeSnapshotSeq 的单事务权威持久化终态，
+      // 已完整反映此前全部回退/重做结果（undoCount、redoCount 与活跃消息集合）；
+      // 重放已包含于快照内的历史 sessionRolledBack / sessionRedone 会倒灌覆盖已被新分支清零的 redoCount，
+      // 或在回退/重做交错历史下误删/误复活已结算轮次（BUG 0134）。
+      if (
+        (frame.event === 'sessionRolledBack' || frame.event === 'sessionRedone') &&
+        isWithinAuthoritativeSnapshot
+      ) {
+        continue;
+      }
 
       if (flatItems.length > 0) {
         // 已从持久化 messages 水合完成的历史轮次（committedTurns）禁止再次按流式帧展开，以免重复造轮；
@@ -287,7 +304,16 @@ export function hydrateSessionSnapshot(
             frame.event === 'continuationCommitted' ||
             isExternalSubagentFrame(frame)
           ) {
+            const prevSession = state.session;
             state = applySessionFrame(state, frame, true);
+            // 快照内历史 continuationCommitted 仅用于兼容补全 continuationMarkers，绝不以旧 updatedSession 覆盖权威 snapshot.session。
+            if (
+              frame.event === 'continuationCommitted' &&
+              isWithinAuthoritativeSnapshot &&
+              prevSession
+            ) {
+              state = { ...state, session: prevSession };
+            }
           } else if (
             frame.event === 'toolCallStarted' &&
             frame.toolCallStarted &&
@@ -319,9 +345,17 @@ export function hydrateSessionSnapshot(
           } else if (frame.event === 'turnSettled' && frame.turnSettled) {
             const settledCW = buildContextWindow(frame.turnSettled.contextWindow);
             const settledTurnUsage = buildUsage(frame.turnSettled.turnUsage);
+            const clearStaleRedo =
+              replayedRollbackInSnapshot && state.session && state.session.redoCount !== 0;
+            if (clearStaleRedo) {
+              replayedRollbackInSnapshot = false;
+            }
             state = {
               ...state,
               latestSeq: compareSeq(frameSeq, state.latestSeq) > 0 ? frameSeq : state.latestSeq,
+              ...(clearStaleRedo && state.session
+                ? { session: { ...state.session, redoCount: 0 } }
+                : {}),
               latestTurnUsage: settledTurnUsage ?? state.latestTurnUsage,
               contextWindow: settledCW ?? state.contextWindow,
             };
@@ -349,8 +383,19 @@ export function hydrateSessionSnapshot(
                     compacted: true,
                   },
             };
-          } else if (compareSeq(frameSeq, state.latestSeq) > 0) {
-            state = { ...state, latestSeq: frameSeq };
+          } else {
+            if (frame.event === 'userTurnCommitted' && replayedRollbackInSnapshot) {
+              replayedRollbackInSnapshot = false;
+              if (state.session && state.session.redoCount !== 0) {
+                state = {
+                  ...state,
+                  session: { ...state.session, redoCount: 0 },
+                };
+              }
+            }
+            if (compareSeq(frameSeq, state.latestSeq) > 0) {
+              state = { ...state, latestSeq: frameSeq };
+            }
           }
           continue;
         }
@@ -363,6 +408,15 @@ export function hydrateSessionSnapshot(
             (msgId && persistedMessageIds.has(msgId)) ||
             (frameTurnId && persistedUserTurnIds.has(frameTurnId))
           ) {
+            if (replayedRollbackInSnapshot) {
+              replayedRollbackInSnapshot = false;
+              if (state.session && state.session.redoCount !== 0) {
+                state = {
+                  ...state,
+                  session: { ...state.session, redoCount: 0 },
+                };
+              }
+            }
             if (compareSeq(frameSeq, state.latestSeq) > 0) {
               state = { ...state, latestSeq: frameSeq };
             }
@@ -371,6 +425,15 @@ export function hydrateSessionSnapshot(
         }
       }
 
+      if (frame.event === 'sessionRolledBack') {
+        replayedRollbackInSnapshot = true;
+      } else if (
+        frame.event === 'userTurnCommitted' ||
+        frame.event === 'continuationCommitted' ||
+        frame.event === 'sessionRedone'
+      ) {
+        replayedRollbackInSnapshot = false;
+      }
       state = applySessionFrame(state, frame, true);
     }
     if (state.activeTurn?.status === 'running' && state.lastFrameReceivedUnixMs === undefined) {

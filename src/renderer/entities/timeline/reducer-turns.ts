@@ -434,12 +434,15 @@ export function dispatchSessionFrameEvent(
     case 'turnSettled': {
       const ev = frame.turnSettled;
       if (!ev) return prev;
+      // 任何已完成结算的新回合必然位于当前新分支终态，绝不可能同时挂着旧分支未作废的 redoCount（BUG 0134）。
+      const shouldClearRedo = Boolean(prev.activeTurn || prev.activeTurnId || frame.turnId);
       const nextSession = prev.session
         ? {
             ...prev.session,
             turnStatus: ev.status,
             undoCount: ev.undoCount,
             activeTurnId: '',
+            ...(shouldClearRedo ? { redoCount: 0 } : {}),
           }
         : null;
 
