@@ -16,7 +16,7 @@ import { DiagnosticsModal } from '@/features/harness-config';
 import { FloatingBoardOverlay, RightSideStack } from '@/features/right-side';
 import { resolveFloatingBoardMetrics } from '@/features/right-side/board/boardPlacement';
 import { SettingsModal } from '@/features/settings';
-import { EditSessionModal, SidebarHoverPeek, SidebarPanel } from '@/features/sidebar';
+import { ActivityBar, EditSessionModal, SidebarHoverPeek, SidebarPanel } from '@/features/sidebar';
 import { dismissTopmostEscapeLayer, registerKeybindings } from '@/lib/keybindings';
 import {
   CHOREO_DELAY_SIDEBAR_REDUCED_MS,
@@ -32,7 +32,7 @@ import { useConnectionStore } from '@/stores/connection.store';
 import { useProjectStore } from '@/stores/project.store';
 import { isSessionRecentlyDeleted, useSessionStore } from '@/stores/session.store';
 import {
-  FLOATING_EDGE_GAP,
+  ACTIVITY_BAR_WIDTH,
   MOBILE_BREAKPOINT_PX,
   computeCorridorInsets,
   useUiStore,
@@ -73,7 +73,7 @@ export interface WorkbenchShellProps {
  *   {@link computeCorridorInsets} 仅依据左右浮动面板的基础宽度计算左右内边距，
  *   不受右侧全高弹出 Sheet 或左侧 Hover Peek 影响，保证对话时间线横向稳定不跳动；
  * - **多端响应式策略**：
- *   - 桌面宽屏（`>= 1024px`）：左侧展示全高浮动 `SidebarPanel`，收起后自动挂载 `SidebarHoverPeek`；
+ *   - 桌面宽屏（`>= 1024px`）：左侧常驻全局图标栏并展开 `SidebarPanel`，收起二级栏后挂载 `SidebarHoverPeek`；
  *   - 窄屏（`< 1024px`）：左侧边栏降级为滑动 `Drawer`，且主画布安全走廊自动归零；
  *   - 移动端（`< 768px`）：首次进入自动折叠两侧面板让出全屏聊天宽度，不覆写后续用户手动切换；
  * - **右侧栏与 Keep-Alive 协调**：挂载 `RightSideStack`（在 `/workspace`、`/settings`、`/connect`
@@ -104,7 +104,7 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
   // 捕获一次性的冷启动 Act II 入场标志；编排结束后自动清空，日常切换路由不重播（spec/0020 条款 6）。
   const [playStartupIntro] = React.useState(() => useUiStore.getState().startupIntroPending);
   const effectiveMotionMode = resolveEffectiveMotionMode(resolvedMotionMode, isWindowVisible);
-  // Act II 三拍刚体编排（对齐 0061 定稿原型）：冷启动首进时先保持左侧侧栏收起与 paddingLeft = 0，
+  // Act II 三拍刚体编排：冷启动首进时同时隐藏图标栏和会话栏，主画布不预留左侧空间，
   // 让品牌印记垂直归位并使问候语与居中对话框在全屏正中显示完毕，随后在 T+560ms 推入 Sidebar 并整体刚体向右平移。
   const [startupSidebarRevealed, setStartupSidebarRevealed] = React.useState(() => {
     const ui = useUiStore.getState();
@@ -400,7 +400,9 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
     [effectiveSidebarOpen, sidebarWidth, showRightSide, rightBaseWidth, viewportWidth],
   );
 
-  const chatAvailWidth = Math.max(0, viewportWidth - insets.left - insets.right);
+  // 首屏必须按整个视口居中，不能把折叠态的 52px 也算进去。两栏作为同一个整体入场。
+  const navigationWidth = holdSidebarForWelcomeIntro ? 0 : insets.left;
+  const chatAvailWidth = Math.max(0, viewportWidth - navigationWidth - insets.right);
   const floatingBoardMetrics = React.useMemo(
     () =>
       resolveFloatingBoardMetrics({
@@ -454,7 +456,7 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
   );
 
   const corridorTransition: Transition = {
-    paddingLeft: leftCorridorTransition,
+    marginLeft: leftCorridorTransition,
     paddingRight: rightCorridorTransition,
   };
 
@@ -478,7 +480,7 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
         ? { duration: 0.12, ease: 'easeOut' }
         : { duration: 0.24, ease: EASE_PANEL };
 
-  const sidebarSlideOffset = -(sidebarWidth + FLOATING_EDGE_GAP + 14);
+  const sidebarSlideOffset = -sidebarWidth;
 
   return (
     <ArchiveProvider>
@@ -486,24 +488,25 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
       data-slot="workbench-shell"
       data-mobile-viewport={isMobileViewport ? 'true' : 'false'}
       className={cn(
-        'relative h-screen w-screen overflow-hidden bg-background text-foreground',
+        'relative h-screen w-screen overflow-hidden bg-sidebar text-foreground',
         className,
       )}
     >
-      {/* 0. 全视口统一环境画布（z-0 底层，穿透顶栏、对话走廊与左右悬浮面板 10px 边距缝隙） */}
-      <WorkbenchAmbientCanvas />
-
-      {/* 1. 底层全宽 Left Side 主画布（与双侧悬浮面板共享同源弹簧方程，1:1 刚体让位零穿模） */}
+      {/* 主画布直接让出左侧导航空间；右侧仍在画布内浮动。 */}
       <m.main
         data-slot="left-side"
-        className="contain-panel relative z-[1] flex h-full w-full flex-col overflow-hidden"
+        className={cn(
+          'contain-panel relative isolate flex h-full flex-col overflow-hidden bg-background',
+          navigationWidth > 0 && 'rounded-l-xl',
+        )}
         initial={false}
         animate={{
-          paddingLeft: insets.left,
+          marginLeft: navigationWidth,
           paddingRight: insets.right,
         }}
         transition={corridorTransition}
       >
+        <WorkbenchAmbientCanvas className="absolute -z-10" />
         {!isMarketRoute ? (
           <m.div
             initial={false}
@@ -538,42 +541,49 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
         {showStatusBar ? <StatusBar /> : null}
       </m.main>
 
-      {/* 2. 左侧全高浮动导航栏（对话框在全屏正中显示完毕后于 T+560ms 与主画布同源弹簧同步推入让位） */}
-      <AnimatePresence initial={playStartupIntro && effectiveMotionMode !== 'off'}>
-        {!isNarrowViewport && effectiveSidebarOpen ? (
-          <m.div
-            key="floating-sidebar-spring"
-            data-slot="floating-sidebar-motion"
-            className="verdor-drawer-clip pointer-events-none fixed top-2.5 bottom-2.5 left-2.5 z-[var(--z-side-float)]"
-            style={{ width: sidebarWidth }}
-            initial={
-              effectiveMotionMode === 'off'
-                ? false
-                : effectiveMotionMode === 'full'
-                  ? { x: sidebarSlideOffset, opacity: 0.01 }
-                  : { opacity: 0 }
-            }
-            animate={{
-              x: 0,
-              opacity: 1,
-              transition: sidebarEnterTransition,
-            }}
-            exit={
-              effectiveMotionMode === 'full'
-                ? { x: sidebarSlideOffset, opacity: 0, transition: sidebarExitTransition }
-                : { opacity: 0, transition: sidebarExitTransition }
-            }
-          >
-            <SidebarPanel
-              floating
-              onCollapse={() => setSidebarOpen(false)}
-              className="pointer-events-auto !static !h-full"
-            />
-          </m.div>
-        ) : null}
-      </AnimatePresence>
+      {/* 冷启动只让外层入场，之后折叠/展开只移动二级导航，避免两重弹簧叠加。 */}
+      {!isNarrowViewport && !holdSidebarForWelcomeIntro ? (
+        <m.div
+          data-slot="workbench-navigation"
+          className="fixed inset-y-0 left-0 z-[var(--z-side-float)]"
+          style={{ width: ACTIVITY_BAR_WIDTH }}
+          initial={
+            !playStartupIntro || effectiveMotionMode === 'off'
+              ? false
+              : { x: effectiveMotionMode === 'full' ? -navigationWidth : 0, opacity: 0 }
+          }
+          animate={{ x: 0, opacity: 1 }}
+          transition={sidebarEnterTransition}
+        >
+          <AnimatePresence initial={false}>
+            {effectiveSidebarOpen ? (
+              <m.div
+                key="sidebar-spring"
+                data-slot="floating-sidebar-motion"
+                className="absolute inset-y-0 left-full"
+                style={{ width: sidebarWidth }}
+                initial={effectiveMotionMode === 'off' ? false : {
+                  x: effectiveMotionMode === 'full' ? sidebarSlideOffset : 0,
+                  opacity: 0,
+                }}
+                animate={{ x: 0, opacity: 1, transition: sidebarEnterTransition }}
+                exit={{
+                  x: effectiveMotionMode === 'full' ? sidebarSlideOffset : 0,
+                  opacity: 0,
+                  transition: sidebarExitTransition,
+                }}
+              >
+                <SidebarPanel integrated onCollapse={() => setSidebarOpen(false)} className="h-full" />
+              </m.div>
+            ) : null}
+          </AnimatePresence>
+          <div className="relative h-full bg-sidebar">
+            <ActivityBar settings={false} />
+          </div>
+        </m.div>
+      ) : null}
 
-      {!isNarrowViewport && !sidebarOpen ? (
+      {!isNarrowViewport && !holdSidebarForWelcomeIntro && !sidebarOpen ? (
         <SidebarHoverPeek enabled onPinSidebar={() => setSidebarOpen(true)} />
       ) : null}
 

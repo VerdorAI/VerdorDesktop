@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { useUiStore } from '@/stores/ui.store';
+import { ACTIVITY_BAR_WIDTH, useUiStore } from '@/stores/ui.store';
 import { SidebarPanel } from './SidebarPanel';
 
 // ==============================
@@ -230,13 +230,17 @@ export const SidebarHoverPeek: React.FC<SidebarHoverPeekProps> = ({
         data-slot="sidebar-peek-hotspot"
         onMouseEnter={handleHotspotEnter}
         onMouseLeave={handleHotspotLeave}
-        className="fixed top-0 left-0 bottom-0 z-[var(--z-side-float)] w-2.5"
+        className="fixed inset-y-0 z-[var(--z-side-float)] w-2.5"
+        style={{ left: ACTIVITY_BAR_WIDTH }}
         aria-hidden="true"
       />
 
       <div
         data-slot="sidebar-hover-peek"
         data-open={isVisible ? 'true' : 'false'}
+        inert={!isVisible}
+        className="pointer-events-none fixed inset-y-0 right-0 z-[var(--z-side-float)] transform-gpu"
+        style={{ left: ACTIVITY_BAR_WIDTH }}
         onMouseEnter={handleDrawerEnter}
         onMouseLeave={handleDrawerLeave}
       >

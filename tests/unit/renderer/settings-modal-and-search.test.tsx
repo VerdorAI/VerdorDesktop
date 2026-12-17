@@ -69,7 +69,7 @@ import { useConnectionStore } from '@/stores/connection.store';
 import { useProjectStore } from '@/stores/project.store';
 import { useSessionStore } from '@/stores/session.store';
 import { selectGlobalOverlayOccluded, useUiStore } from '@/stores/ui.store';
-import { mountHookHarness } from './helpers/settings-test-harness';
+import { findElement, mountHookHarness } from './helpers/settings-test-harness';
 
 function makeKeyboardEvent(init: {
   key: string;
@@ -155,6 +155,36 @@ describe('Settings Modal 状态流转、快捷键与跨 7 域搜索', () => {
     expect(snap.settingsActiveSection).toBe('appearance');
     expect(snap.settingsExtensionsTab).toBe('plugins');
     expect(snap.settingsFocusRowId).toBeNull();
+  });
+
+  it.each([
+    ['full', 560, true, 292],
+    ['full', 560, false, 52],
+    ['reduced', 90, true, 292],
+    ['off', 0, true, 292],
+  ] as const)('冷启动 %s：延后 %i ms 整体显示导航，侧栏展开=%s', (mode, delay, sidebarOpen, width) => {
+    vi.useFakeTimers();
+    vi.stubGlobal('window', Object.assign(new EventTarget(), { innerWidth: 1528, setTimeout, clearTimeout }));
+    useUiStore.setState({ startupIntroPending: true, resolvedMotionMode: mode, isWindowVisible: true, sidebarOpen, sidebarWidth: 240 });
+    const shell = mountHookHarness(hookBridge, WorkbenchShell, {});
+    const slot = (name: string) => findElement(shell.getTree(), el => el.props['data-slot'] === name);
+    try {
+      if (delay) {
+        vi.advanceTimersByTime(delay - 1);
+        shell.rerender();
+        expect(slot('workbench-navigation')).toBeNull();
+        expect(slot('left-side')?.props.animate).toMatchObject({ marginLeft: 0 });
+        vi.advanceTimersByTime(1);
+        shell.rerender();
+      }
+      expect(slot('left-side')?.props.animate).toMatchObject({ marginLeft: width });
+      expect(slot('workbench-navigation')?.props.initial).toEqual(
+        mode === 'off' ? false : { x: mode === 'full' ? -width : 0, opacity: 0 },
+      );
+    } finally {
+      shell.unmount();
+      vi.useRealTimers();
+    }
   });
 
   it('WorkbenchShell 注册 mod+, 打开设置并按单层 Escape 优先级逐层退出', () => {

@@ -75,7 +75,7 @@ export class DesktopStore {
       ...DEFAULT_TIMELINE_PREFERENCES,
       lastMode: null,
       lastWorkspaceRoot: this.paths.homeDir,
-      sidebarWidth: 280,
+      sidebarWidth: 240,
       terminalHeight: 240,
       terminalOpen: false,
       markdownAutoSave: true,

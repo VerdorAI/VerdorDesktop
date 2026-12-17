@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import {
+  ACTIVITY_BAR_WIDTH,
   FLOATING_EDGE_GAP,
   RIGHT_BASE_CHAT_MIN_RESERVE,
   RIGHT_BASE_WIDTH_MAX,
@@ -63,7 +64,7 @@ describe('Floating Shell v2 geometry & Right Side contracts', () => {
         viewportWidth: 1440,
       }),
     ).toEqual({
-      left: 264 + FLOATING_EDGE_GAP,
+      left: 264 + ACTIVITY_BAR_WIDTH,
       right: 380 + FLOATING_EDGE_GAP,
     });
 
@@ -77,7 +78,7 @@ describe('Floating Shell v2 geometry & Right Side contracts', () => {
         viewportWidth: 1440,
       }),
     ).toEqual({
-      left: SIDEBAR_WIDTH_MIN + FLOATING_EDGE_GAP,
+      left: SIDEBAR_WIDTH_MIN + ACTIVITY_BAR_WIDTH,
       right: RIGHT_MIN_WIDTH + FLOATING_EDGE_GAP,
     });
 
@@ -90,7 +91,7 @@ describe('Floating Shell v2 geometry & Right Side contracts', () => {
         viewportWidth: 1440,
       }),
     ).toEqual({
-      left: SIDEBAR_WIDTH_MAX + FLOATING_EDGE_GAP,
+      left: SIDEBAR_WIDTH_MAX + ACTIVITY_BAR_WIDTH,
       right: 0,
     });
 
@@ -106,24 +107,28 @@ describe('Floating Shell v2 geometry & Right Side contracts', () => {
     ).toEqual({ left: 0, right: 0 });
   });
 
+  it('reserves only the activity rail when collapsed and no navigation in drawer mode', () => {
+    const layout = { sidebarOpen: false, sidebarWidth: 240, rightOpen: false, rightBaseWidth: 340 };
+    expect(computeCorridorInsets({ ...layout, viewportWidth: 1023 }).left).toBe(0);
+    expect(computeCorridorInsets({ ...layout, viewportWidth: 1024 }).left).toBe(52);
+    expect(computeCorridorInsets({ ...layout, sidebarOpen: true, viewportWidth: 1528 }).left).toBe(292);
+  });
+
   it('computes dynamic rightBaseMaxWidth from viewport & min chat reserve and clamps oversized widths on narrower viewports (BUG 0037)', () => {
-    // 2560px 开侧栏（264 + 10 = 274）：2560 - 274 - 420 - 10 = 1856（突破旧 720 硬上限）
+    // 保留自定义的 264px 会话栏，图标栏独立计宽。
     expect(computeRightBaseMaxWidth(2560, true, 264)).toBe(
-      2560 - (264 + FLOATING_EDGE_GAP) - RIGHT_BASE_CHAT_MIN_RESERVE - FLOATING_EDGE_GAP,
+      2560 - (264 + ACTIVITY_BAR_WIDTH) - RIGHT_BASE_CHAT_MIN_RESERVE - FLOATING_EDGE_GAP,
     );
-    // 1920px 开侧栏：1920 - 274 - 420 - 10 = 1216；关侧栏受 sheetMax(1430) 限制
-    expect(computeRightBaseMaxWidth(1920, true, 264)).toBe(1216);
+    expect(computeRightBaseMaxWidth(1920, true, 264)).toBe(1174);
     expect(computeRightBaseMaxWidth(1920, false, 264)).toBe(computeSheetMaxWidth(1920));
-    // 1440px 开侧栏：1440 - 274 - 420 - 10 = 736（仍超过 640px 内嵌直显阈值）
-    expect(computeRightBaseMaxWidth(1440, true, 264)).toBe(736);
-    expect(computeRightBaseMaxWidth(1440, false, 264)).toBe(1010);
-    // 1280px 开侧栏：576；关侧栏：850
-    expect(computeRightBaseMaxWidth(1280, true, 264)).toBe(576);
-    expect(computeRightBaseMaxWidth(1280, false, 264)).toBe(850);
+    expect(computeRightBaseMaxWidth(1440, true, 264)).toBe(694);
+    expect(computeRightBaseMaxWidth(1440, false, 264)).toBe(958);
+    expect(computeRightBaseMaxWidth(1280, true, 264)).toBe(534);
+    expect(computeRightBaseMaxWidth(1280, false, 264)).toBe(798);
     // 1024px 开侧栏不得低于 RIGHT_MIN_WIDTH
     expect(computeRightBaseMaxWidth(1024, true, 264)).toBe(RIGHT_MIN_WIDTH);
 
-    // 大屏持久化的 1200px 宽度在缩回 1280px（开侧栏）时自动钳制至 576px，确保主对话区至少留出 420px
+    // 持久化宽度在缩回 1280px 时临时钳制，确保主对话区至少留出 420px
     expect(
       resolveEffectiveRightBaseWidth({
         rightBaseWidth: 1200,
@@ -131,7 +136,7 @@ describe('Floating Shell v2 geometry & Right Side contracts', () => {
         sidebarOpen: true,
         sidebarWidth: 264,
       }),
-    ).toBe(576);
+    ).toBe(534);
     const insetsOnNarrowDesktop = computeCorridorInsets({
       sidebarOpen: true,
       sidebarWidth: 264,

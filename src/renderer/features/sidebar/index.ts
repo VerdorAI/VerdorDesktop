@@ -51,6 +51,7 @@
  * @packageDocumentation
  */
 
+export { ActivityBar, type ActivityBarProps } from './ActivityBar';
 export { SidebarPanel, type SidebarPanelProps } from './SidebarPanel';
 export { SidebarHoverPeek, type SidebarHoverPeekProps } from './SidebarHoverPeek';
 export {

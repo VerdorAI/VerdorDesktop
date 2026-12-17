@@ -792,7 +792,7 @@ describe('DESIGN.md §8 workbench UI refinements', () => {
     );
 
     expect(html).toContain('data-slot="welcome-status-pill"');
-    expect(html).toContain('Verdor');
+    expect(html).toContain('data-slot="welcome-brand-emblem"');
     expect(html).toContain('已就绪');
     expect(html).toContain('MacBook Pro 本机');
     expect(html).toContain('data-slot="welcome-suggestion-primary"');

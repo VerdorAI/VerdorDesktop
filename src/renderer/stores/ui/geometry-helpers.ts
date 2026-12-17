@@ -5,6 +5,7 @@
 import { syncSyntaxPalette } from '@/lib/syntax-palette';
 import {
   CHAT_CONTENT_HORIZONTAL_GUTTER_PX,
+  ACTIVITY_BAR_WIDTH,
   CHAT_CONTENT_WIDTH_DEFAULT_BY_STYLE,
   CHAT_CONTENT_WIDTH_MAX,
   CHAT_CONTENT_WIDTH_MIN,
@@ -121,6 +122,11 @@ export function computePluginDefaultSheetWidth(
   return Math.max(RIGHT_MIN_WIDTH, Math.min(sheetMax, desired));
 }
 
+/** 图标栏始终驻留；只有二级导航计入可折叠宽度。仅用于非抽屉布局。 */
+function desktopNavigationWidth(open: boolean, width: number): number {
+  return ACTIVITY_BAR_WIDTH + (open ? clamp(width, SIDEBAR_WIDTH_MIN, SIDEBAR_WIDTH_MAX) : 0);
+}
+
 /**
  * 计算右侧基础面板在当前视口下允许拖拽拉伸的动态最大宽度（像素）。
  *
@@ -149,9 +155,7 @@ export function computeRightBaseMaxWidth(
   if (viewportWidth < 1024) {
     return Math.max(RIGHT_MIN_WIDTH, Math.min(RIGHT_BASE_WIDTH_MAX, sheetMax));
   }
-  const leftInset = sidebarOpen
-    ? clamp(sidebarWidth, SIDEBAR_WIDTH_MIN, SIDEBAR_WIDTH_MAX) + FLOATING_EDGE_GAP
-    : 0;
+  const leftInset = desktopNavigationWidth(sidebarOpen, sidebarWidth);
   const chatBudgetMax = Math.round(
     viewportWidth - leftInset - RIGHT_BASE_CHAT_MIN_RESERVE - FLOATING_EDGE_GAP,
   );
@@ -247,7 +251,7 @@ export function isRightBaseInlineDetail(
 }
 
 /**
- * 计算底层 `Left Side` 主画布左右内边距（安全走廊），仅由两侧浮动面板的**基础宽度**决定。
+ * 计算工作台布局：左侧固定导航占宽与右侧浮动面板基础占宽。
  *
  * @remarks
  * 右侧临时弹出的 Sheet 覆层或左侧 Hover Peek 预览不会挤压主画布走廊，避免产生对话流跳动；
@@ -267,9 +271,7 @@ export function computeCorridorInsets(params: {
   if (vw < 1024) {
     return { left: 0, right: 0 };
   }
-  const left = params.sidebarOpen
-    ? clamp(params.sidebarWidth, SIDEBAR_WIDTH_MIN, SIDEBAR_WIDTH_MAX) + FLOATING_EDGE_GAP
-    : 0;
+  const left = desktopNavigationWidth(params.sidebarOpen, params.sidebarWidth);
   const effectiveRightBase = resolveEffectiveRightBaseWidth({
     rightBaseWidth: params.rightBaseWidth,
     viewportWidth: vw,

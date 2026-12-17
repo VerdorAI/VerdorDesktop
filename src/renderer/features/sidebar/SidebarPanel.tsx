@@ -6,7 +6,7 @@ import {
   Moon,
   PanelLeftClose,
   PanelLeftOpen,
-  Plus,
+  SquarePen,
   Search,
   Settings,
   Store,
@@ -19,12 +19,11 @@ import { isMacPlatform } from '@/lib/keybindings';
 import { cn } from '@/lib/utils';
 import { getPlatformCapabilities } from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
-import { useMarketStore } from '@/stores/market.store';
-import { usePluginStore } from '@/stores/plugin.store';
+import { MarketBadge, UsageBadge } from './NavigationBadges';
 import { useProjectStore } from '@/stores/project.store';
 import { useSessionStore } from '@/stores/session.store';
-import { useUsageStore } from '@/stores/usage.store';
 import {
+  ACTIVITY_BAR_WIDTH,
   FLOATING_EDGE_GAP,
   SIDEBAR_WIDTH_MAX,
   SIDEBAR_WIDTH_MIN,
@@ -47,6 +46,9 @@ import { countSidebarSessionKinds } from './projectTreeHelpers';
  * {@link SidebarPanel} 组件属性。
  */
 export interface SidebarPanelProps {
+  /** 桌面嵌入模式：外壳负责宽度布局，ActivityBar 提供全局导航。 */
+  integrated?: boolean;
+
   /** 折叠按钮点击回调；未传入时默认触发 `useUiStore().toggleSidebar()`。 */
   onCollapse?: () => void;
 
@@ -95,7 +97,7 @@ export interface SidebarPanelProps {
  * 依赖 TanStack Router（`useNavigate`）及 `uiStore` / `connectionStore` / `sessionStore`：
  * - **严格五段式布局**：顶栏、搜索栏、快捷操作带与底部收口区均保持 `shrink-0` 静止，仅中部 {@link ProjectTree} 承担 `overflow-y-auto no-scrollbar` 滚动；
  * - **Electron macOS 平台适配**：在桌面端非抽屉非预览态（`isElectron && !inDrawer && !isPeek`）下，顶栏启用 `-webkit-app-region: drag` 拖拽区，并保留 `pl-[68px]` 红绿灯窗口控制安全留白，内部按钮标记 `no-drag`；
- * - **右缘 6px 调宽手柄**：仅在桌面固定悬浮卡片模式下挂载，拖拽受 `[SIDEBAR_WIDTH_MIN, SIDEBAR_WIDTH_MAX]` 约束，组件卸载时自动注销全局鼠标监听并清理 `resizing-col` 类名。
+ * - **右缘 6px 调宽手柄**：桌面嵌入模式及固定悬浮卡片模式下挂载，拖拽受 `[SIDEBAR_WIDTH_MIN, SIDEBAR_WIDTH_MAX]` 约束，组件卸载时自动注销全局鼠标监听并清理 `resizing-col` 类名。
  *
  * @param props - 组件属性 {@link SidebarPanelProps}
  * @returns 左侧边栏 `<aside>` 元素
@@ -103,6 +105,7 @@ export interface SidebarPanelProps {
 export const SidebarPanel: React.FC<SidebarPanelProps> = ({
   onCollapse,
   onNavigateDone,
+  integrated = false,
   inDrawer = false,
   floating = false,
   isPeek = false,
@@ -128,40 +131,8 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
   const settingsModalOpen = useUiStore((s) => s.settingsModalOpen);
 
   const activeNodeId = useConnectionStore((s) => s.activeNodeId);
-  const hasUntrustedPlugins = usePluginStore((s) =>
-    s.plugins.some((plugin) => !plugin.trusted || plugin.state === 'untrusted'),
-  );
-  const hasMarketUpdates = useMarketStore((s) =>
-    s.updates.some((u) => u.updateAvailable || u.yanked),
-  );
   const isMarketActive = currentPathname.endsWith('/market');
   const isUsageActive = currentPathname.endsWith('/usage');
-  const usageUnsupported = useUsageStore((s) => s.unsupportedByOldDaemon);
-  const quotaAlertsByProvider = useUsageStore((s) => s.quotaAlertsByProvider);
-  const usageHighestAlert = React.useMemo(() => {
-    if (usageUnsupported) return null;
-    let highest: {
-      readonly level: 'warning' | 'critical';
-      readonly label: string;
-      readonly usedPercent: number;
-    } | null = null;
-    for (const alert of Object.values(quotaAlertsByProvider)) {
-      if (alert.level !== 'warning' && alert.level !== 'critical') continue;
-      if (
-        !highest ||
-        (alert.level === 'critical' && highest.level !== 'critical') ||
-        (alert.level === highest.level && alert.usedPercent > highest.usedPercent)
-      ) {
-        const pct = Math.round(alert.usedPercent);
-        highest = {
-          level: alert.level,
-          usedPercent: alert.usedPercent,
-          label: `${alert.displayName || alert.providerId} 额度已用 ${pct}%`,
-        };
-      }
-    }
-    return highest;
-  }, [quotaAlertsByProvider, usageUnsupported]);
 
   const sessions = useSessionStore((s) => s.sessions);
   const openNewSessionDraft = useSessionStore((s) => s.openNewSessionDraft);
@@ -172,8 +143,8 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
   const setDraftRepoIds = useProjectStore((s) => s.setDraftRepoIds);
 
   const kindCounts = React.useMemo(
-    () => countSidebarSessionKinds(sessions, projectsById),
-    [projectsById, sessions],
+    () => integrated ? null : countSidebarSessionKinds(sessions, projectsById),
+    [integrated, projectsById, sessions],
   );
   const selectedFilterRepo = React.useMemo(
     () =>
@@ -213,7 +184,7 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
     [],
   );
   // Electron macOS 红绿灯固定位于窗口左上角 (x=20, y=24，垂直中心 y≈31px)，无论是常驻浮动、Hover Peek 还是窄屏 Drawer 都需让位
-  const showTrafficLightSpacer = isElectron;
+  const showTrafficLightSpacer = isElectron && !integrated;
   const enableHeaderDragRegion = isElectron && !inDrawer && !isPeek;
 
   const handleOpenNewChat = React.useCallback(() => {
@@ -288,9 +259,10 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
     setTheme(resolvedTheme === 'dark' ? 'light' : 'dark');
   };
 
+  const canResize = (integrated || floating) && !inDrawer && !isPeek;
   const handleStartResize = React.useCallback(
     (event: React.MouseEvent<HTMLDivElement>) => {
-      if (!floating || inDrawer || isPeek) return;
+      if (!canResize) return;
       event.preventDefault();
       event.stopPropagation();
 
@@ -300,7 +272,7 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
       useUiStore.getState().setSidebarDragging(true);
 
       const handleMouseMove = (moveEvent: MouseEvent) => {
-        const rawWidth = moveEvent.clientX - FLOATING_EDGE_GAP;
+        const rawWidth = moveEvent.clientX - (integrated ? ACTIVITY_BAR_WIDTH : FLOATING_EDGE_GAP);
         const nextWidth = Math.max(SIDEBAR_WIDTH_MIN, Math.min(SIDEBAR_WIDTH_MAX, rawWidth));
         setSidebarWidth(nextWidth);
       };
@@ -319,18 +291,19 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
       window.addEventListener('mouseup', cleanup);
       window.addEventListener('blur', cleanup);
     },
-    [floating, inDrawer, isPeek, setSidebarWidth],
+    [canResize, integrated, setSidebarWidth],
   );
 
   const isSettingsActive = settingsModalOpen;
-  const isFloatingCard = floating && !inDrawer;
+  const isFloatingCard = floating && !inDrawer && !integrated;
 
   return (
     <aside
       data-slot="sidebar-panel"
       data-floating={isFloatingCard ? 'true' : 'false'}
       data-peek={isPeek ? 'true' : 'false'}
-      style={!inDrawer ? { width: sidebarWidth } : undefined}
+      data-integrated={integrated}
+      style={!inDrawer && !integrated ? { width: sidebarWidth } : undefined}
       className={cn(
         'contain-panel flex flex-col overflow-hidden bg-sidebar text-sidebar-foreground',
         isFloatingCard
@@ -338,19 +311,22 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
               floatingShellVariants({ surface: 'sidebar' }),
               'fixed top-2.5 left-2.5 bottom-2.5 z-[var(--z-side-float)] tx-panel',
             )
-          : inDrawer
+          : integrated
+            ? 'relative h-full min-w-0 w-full select-none'
+            : inDrawer
             ? 'h-full w-full'
             : 'h-full shrink-0 border-r border-sidebar-border',
         className,
       )}
     >
+      {integrated && <div aria-hidden="true" className="verdor-drag-region h-[52px] shrink-0" />}
       {/* 1. 固定顶栏（strict shrink-0） */}
       <div
         data-slot="sidebar-header"
         className={cn(
           'flex shrink-0 items-center justify-between px-3',
           enableHeaderDragRegion && 'verdor-drag-region',
-          isFloatingCard ? 'h-10' : showTrafficLightSpacer ? 'h-[52px] pt-2.5' : 'h-12',
+          integrated ? 'h-8 mb-2' : isFloatingCard ? 'h-10' : showTrafficLightSpacer ? 'h-[52px] pt-2.5' : 'h-12',
         )}
         style={
           enableHeaderDragRegion
@@ -404,7 +380,7 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
       </div>
 
       {/* 2. 固定搜索框与新建对话（strict shrink-0） */}
-      <div data-slot="sidebar-search" className="shrink-0 space-y-1.5 px-2.5 pb-2">
+      <div data-slot="sidebar-search" className={integrated ? 'shrink-0 space-y-2.5 px-2 pb-3.5' : 'shrink-0 space-y-1.5 px-2.5 pb-2'}>
         <div className="relative flex items-center">
           <Search
             className="pointer-events-none absolute left-2.5 size-3.5 text-muted-foreground"
@@ -422,7 +398,10 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
             }}
             placeholder="搜索对话、标签或模型…"
             aria-label="搜索对话、标签或模型"
-            className="h-8 w-full rounded-md border border-sidebar-border bg-background pl-8 pr-12 text-[12.5px] text-foreground placeholder:text-muted-foreground tx-fast focus:border-primary focus-visible:outline-none"
+            className={cn(
+              'h-8 w-full select-text border border-sidebar-border pl-8 pr-12 text-[12.5px] text-foreground placeholder:text-muted-foreground tx-fast focus:border-primary focus-visible:outline-none',
+              integrated ? 'rounded-lg bg-transparent' : 'rounded-md bg-background',
+            )}
           />
           <button
             type="button"
@@ -456,7 +435,7 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
             className="relative z-[1] flex h-8 w-full items-center justify-between rounded-md bg-sidebar-accent/45 px-2.5 text-[13px] font-medium text-foreground tx-fast cursor-pointer"
           >
             <span className="flex min-w-0 items-center gap-2">
-              <Plus className="size-4 shrink-0 text-primary" strokeWidth={1.75} />
+              <SquarePen className="size-4 shrink-0" strokeWidth={1.75} />
               <span className="shrink-0">新对话</span>
               {sidebarKindFilter === 'free' ? (
                 <span className="truncate font-mono text-[11px] font-normal text-muted-foreground">
@@ -471,7 +450,7 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
             <span className="shrink-0 font-mono text-[11px] text-muted-foreground/75">⌘N</span>
           </button>
 
-          <button
+          {!integrated && <button
             type="button"
             data-slot="sidebar-market-nav"
             aria-current={isMarketActive ? 'page' : undefined}
@@ -499,24 +478,10 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
               />
               <span className="truncate">市场</span>
             </span>
-            {hasUntrustedPlugins ? (
-              <span
-                data-slot="sidebar-market-dot-untrusted"
-                aria-label="存在待确认信任的插件"
-                title="存在待确认信任的插件"
-                className="size-[7px] shrink-0 rounded-full bg-[var(--verdor-amber)]"
-              />
-            ) : hasMarketUpdates ? (
-              <span
-                data-slot="sidebar-market-dot-update"
-                aria-label="有可用的扩展更新"
-                title="有可用的扩展更新"
-                className="size-[7px] shrink-0 rounded-full bg-primary"
-              />
-            ) : null}
-          </button>
+            <MarketBadge />
+          </button>}
 
-          <button
+          {!integrated && <button
             type="button"
             data-slot="sidebar-usage-nav"
             aria-current={isUsageActive ? 'page' : undefined}
@@ -544,44 +509,31 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
               />
               <span className="truncate">用量</span>
             </span>
-            {usageHighestAlert ? (
-              <span
-                data-slot={
-                  usageHighestAlert.level === 'critical'
-                    ? 'sidebar-usage-dot-critical'
-                    : 'sidebar-usage-dot-warning'
-                }
-                aria-label={usageHighestAlert.label}
-                title={usageHighestAlert.label}
-                className={cn(
-                  'size-[7px] shrink-0 rounded-full',
-                  usageHighestAlert.level === 'critical'
-                    ? 'bg-destructive'
-                    : 'bg-[var(--verdor-amber)]',
-                )}
-              />
-            ) : null}
-          </button>
+            <UsageBadge />
+          </button>}
         </div>
       </div>
 
       {/* 3. 三段对话类型切换器（全部 / 自由对话 / 项目）+ 项目细筛胶囊（strict shrink-0） */}
-      {viewingArchive ? <ArchiveList onNavigateDone={onNavigateDone} /> : <>
+      {viewingArchive ? <>
+        {integrated && <ArchiveToggle />}
+        <ArchiveList onNavigateDone={onNavigateDone} />
+      </> : <>
       <div
         data-slot="sidebar-shortcuts"
-        className="shrink-0 space-y-1.5 border-y border-sidebar-border/70 px-2.5 py-2"
+        className={integrated ? 'shrink-0 space-y-1.5 px-2' : 'shrink-0 space-y-1.5 border-y border-sidebar-border/70 px-2.5 py-2'}
       >
         <div
           data-slot="sidebar-kind-filter"
           role="tablist"
           aria-label="按对话类型筛选"
-          className="grid grid-cols-3 gap-0.5 rounded-lg border border-sidebar-border bg-background p-0.5"
+          className={integrated ? 'grid grid-cols-3 gap-[5px]' : 'grid grid-cols-3 gap-0.5 rounded-lg border border-sidebar-border bg-background p-0.5'}
         >
           {(
             [
-              { id: 'all', label: '全部', count: kindCounts.all },
-              { id: 'free', label: '自由对话', count: kindCounts.free },
-              { id: 'project', label: '项目', count: kindCounts.project },
+              { id: 'all', label: '全部' },
+              { id: 'free', label: '自由对话' },
+              { id: 'project', label: '项目' },
             ] as const
           ).map((tab) => {
             const active = sidebarKindFilter === tab.id;
@@ -600,13 +552,14 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
                 }}
                 className={cn(
                   'inline-flex h-6 items-center justify-center gap-1 rounded-md text-[11.5px] tx-fast cursor-pointer whitespace-nowrap',
+                  integrated && 'h-[27px] text-[12.5px]',
                   active
                     ? 'bg-sidebar-accent font-medium text-foreground'
                     : 'text-muted-foreground hover:text-foreground',
                 )}
               >
                 <span>{tab.label}</span>
-                <span className="font-mono text-[10px] tabular opacity-65">{tab.count}</span>
+                {kindCounts && <span className="font-mono text-[10px] tabular opacity-65">{kindCounts[tab.id]}</span>}
               </button>
             );
           })}
@@ -671,22 +624,21 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
         onOverlayLockChange={setTreeOverlayLocked}
       />
       </>}
-      <ArchiveToggle />
+      {!integrated && <ArchiveToggle />}
 
       {/* 5. 固定底部收口区（strict shrink-0） */}
       <div
         data-slot="sidebar-footer"
-        className="shrink-0 space-y-1.5 border-t border-sidebar-border p-2.5"
+        className={integrated ? 'shrink-0 px-2 pt-2.5 pb-3' : 'shrink-0 space-y-1.5 border-t border-sidebar-border p-2.5'}
       >
-
-        <ActiveSessionRecap />
+        {!integrated && <ActiveSessionRecap />}
         <div className="flex items-center justify-between gap-1 rounded-lg px-1 py-0.5">
           <NodeSwitcher
             onOpenNodes={handleOpenNodes}
             onOpenChange={setNodeSwitcherLocked}
           />
 
-          <div className="flex shrink-0 items-center gap-0.5">
+          {!integrated && <div className="flex shrink-0 items-center gap-0.5">
             <button
               type="button"
               onClick={handleToggleTheme}
@@ -719,19 +671,22 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
             >
               <Settings className="size-[15px]" strokeWidth={1.75} />
             </button>
-          </div>
+          </div>}
         </div>
       </div>
 
       {/* 右侧边缘 6px 拖拽调宽手柄（复用统一 ResizeHandle，与 RSide 镜像对称） */}
-      {isFloatingCard && !isPeek ? (
+      {canResize ? (
         <ResizeHandle
           orientation="vertical"
           data-sidebar-resize="true"
           aria-label="拖拽调整侧边栏宽度"
-          title="拖拽调整悬浮侧边栏宽度"
+          title="拖拽调整侧边栏宽度"
           onMouseDown={handleStartResize}
-          className="absolute right-0 top-3 bottom-3 z-[var(--z-local-float)] w-[6px] justify-end pr-[1px]"
+          className={cn(
+            'absolute right-0 bottom-3 z-[var(--z-local-float)] w-[6px] justify-end pr-[1px]',
+            integrated ? 'top-[52px]' : 'top-3',
+          )}
         />
       ) : null}
     </aside>

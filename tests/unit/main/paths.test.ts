@@ -133,7 +133,7 @@ describe('main/daemon/paths & storage/desktop-store', () => {
 
     const initial = store.loadPreferences();
     expect(initial.clientId).toMatch(/^desktop-/);
-    expect(initial.sidebarWidth).toBe(280);
+    expect(initial.sidebarWidth).toBe(240);
     expect(initial.terminalHeight).toBe(240);
     expect(initial.terminalOpen).toBe(false);
 

@@ -57,7 +57,7 @@ function createDefaultPreferences(): DesktopPreferences {
     onboardingCompleted: false,
     localLaunchMode: 'ephemeral',
     lastWorkspaceRoot: '',
-    sidebarWidth: 264,
+    sidebarWidth: 240,
     terminalHeight: 240,
     terminalOpen: false,
     clientId: generateClientId(),

@@ -24,8 +24,11 @@ import type { MotionMode, RightSideModuleMeta, ThemeMode } from './types';
 // 导出侧边栏与右侧栏布局尺寸常量
 // ==============================
 
-/** 左侧浮动边栏默认宽度（像素）。 */
-export const SIDEBAR_WIDTH_DEFAULT = 264;
+/** 桌面全局导航图标栏固定宽度（像素），收起会话栏后仍保留。 */
+export const ACTIVITY_BAR_WIDTH = 52;
+
+/** 桌面二级导航默认宽度（像素），不包含全局图标栏。 */
+export const SIDEBAR_WIDTH_DEFAULT = 240;
 
 /** 左侧浮动边栏允许拖拽收缩的最小宽度（像素）。 */
 export const SIDEBAR_WIDTH_MIN = 220;

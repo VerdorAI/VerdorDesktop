@@ -147,6 +147,9 @@ function sanitizeAuthGuideReason(rawText: string | undefined): string {
 }
 
 // ==============================
+const welcomeActionClass =
+  'inline-flex cursor-pointer items-center gap-1.5 rounded-md px-2.5 py-1.5 text-[13px] text-muted-foreground tx-fast hover:bg-accent hover:text-foreground';
+
 // 导出欢迎舞台组件
 // ==============================
 
@@ -1106,21 +1109,14 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
                   }
                   animate={{ opacity: 1, y: 0, scale: 1 }}
                   transition={statusPillTransition}
-                  className="mb-3.5 inline-flex items-center gap-2 rounded-full border border-border/80 bg-card/85 px-3 py-1 text-[11.5px] text-muted-foreground shadow-2xs"
+                  className="mb-4 inline-flex items-center gap-2 text-[12px] text-muted-foreground"
                 >
                   <span
                     aria-hidden="true"
                     className={cn('size-1.5 shrink-0 rounded-full', welcomeReadinessMeta.dotClass)}
                   />
-                  <span className="font-serif text-[12.5px] italic text-primary">Verdor</span>
-                  <span aria-hidden="true" className="text-border">
-                    ·
-                  </span>
-                  <span className="font-medium text-foreground/85">{welcomeReadinessMeta.label}</span>
-                  <span aria-hidden="true" className="text-border">
-                    ·
-                  </span>
                   <span className="max-w-[180px] truncate">{welcomeDeviceLabel}</span>
+                  <span>{welcomeReadinessMeta.label}</span>
                 </m.div>
 
                 <m.h1
@@ -1235,12 +1231,7 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
                     setSyncVersion((v) => v + 1);
                   }
                 }}
-                className={cn(
-                  'inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-[12.5px] font-medium tx-fast cursor-pointer',
-                  latestSession
-                    ? 'border-primary/25 bg-primary/10 text-primary hover:bg-primary/15'
-                    : 'border-border bg-card text-muted-foreground hover:bg-accent hover:text-foreground',
-                )}
+                className={welcomeActionClass}
               >
                 {latestSession ? (
                   <History className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
@@ -1274,7 +1265,7 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
                   setDraftMarkup('帮我排查最近的构建或测试报错，定位根因并给出修复方案。');
                   setSyncVersion((v) => v + 1);
                 }}
-                className="inline-flex items-center gap-1.5 rounded-full border border-border bg-card px-3.5 py-1.5 text-[12.5px] font-medium text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+                className={welcomeActionClass}
               >
                 <Wrench
                   className="size-3.5 shrink-0 text-muted-foreground"
@@ -1300,7 +1291,7 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
                   setDraftMarkup('帮我评审近期改动，排查潜在边界问题并给出结构优化建议。');
                   setSyncVersion((v) => v + 1);
                 }}
-                className="inline-flex items-center gap-1.5 rounded-full border border-border bg-card px-3.5 py-1.5 text-[12.5px] font-medium text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+                className={welcomeActionClass}
               >
                 <Sparkles
                   className="size-3.5 shrink-0 text-muted-foreground"
@@ -1323,7 +1314,7 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
                 animate={{ opacity: 1, y: 0 }}
                 transition={buildSuggestionTransition(3)}
                 onClick={handleOpenConnectNodes}
-                className="inline-flex items-center gap-1.5 rounded-full border border-border bg-card px-3.5 py-1.5 text-[12.5px] font-medium text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+                className={welcomeActionClass}
               >
                 <Laptop
                   className="size-3.5 shrink-0 text-muted-foreground"
