@@ -4,6 +4,7 @@
 
 import * as React from 'react';
 import { useLocation, useNavigate } from '@tanstack/react-router';
+import { m, type Transition } from 'motion/react';
 import { ArrowLeft, FolderOpen, PanelLeftOpen, PanelRightClose, PanelRightOpen } from 'lucide-react';
 import { SessionSkillsPopover } from '@/components/layout/SessionSkillsPopover';
 import { ProjectMountCapsule } from '@/features/project-library';
@@ -30,6 +31,8 @@ export interface TitleBarProps {
    * @defaultValue false
    */
   isNarrowViewport?: boolean;
+  /** 标题跟随导航平移；独立保留其排版宽度，右侧操作按钮不参与平移。 */
+  navigation?: { width: number; layoutWidth: number; transition: Transition };
   /** 对话页独立看板入口；不跟随右侧面板卸载。 */
   board?: { expanded: boolean; controls?: string; onToggle: () => void };
   /** 点击左侧展开边栏按钮时的回调；未传入时默认回退调用 `useUiStore.toggleSidebar`。 */
@@ -57,6 +60,7 @@ export interface TitleBarProps {
  */
 export const TitleBar: React.FC<TitleBarProps> = ({
   isNarrowViewport = false,
+  navigation,
   board,
   onOpenSidebar,
   rightExtra,
@@ -135,6 +139,10 @@ export const TitleBar: React.FC<TitleBarProps> = ({
   const boardLabel = board?.expanded ? '隐藏看板' : '显示看板';
   const rightActionsDisabled = !isSessionRoute;
 
+  // macOS 固定折叠键到 x=124，留 8px 间隔，扣除 header 自带的 16px 左内边距。
+  const minimumOffset = macWindow && !isNarrowViewport ? 116 : 0;
+  const titleX = Math.max(minimumOffset, navigation?.width ?? 0);
+  const titleReserve = Math.max(minimumOffset, navigation?.layoutWidth ?? 0);
   const headerStyle: React.CSSProperties = isElectron
     ? ({
         zIndex: 'var(--z-local-float)',
@@ -151,11 +159,18 @@ export const TitleBar: React.FC<TitleBarProps> = ({
         isElectron ? 'verdor-drag-region h-[52px]' : 'h-12',
         // 原生红绿灯 y=24、高 14px；52px 顶栏上内边距 10px 后中线同为 y=31。
         macWindow && 'pt-2.5',
-        macWindow && (isNarrowViewport ? 'pl-[92px]' : 'pl-[var(--workbench-title-inset)]'),
+        macWindow && isNarrowViewport && 'pl-[92px]',
         className,
       )}
     >
-      <div className="flex min-w-0 flex-1 items-center gap-2 overflow-visible">
+      <m.div
+        data-slot="title-bar-leading"
+        className="flex min-w-0 flex-1 items-center gap-2 overflow-visible"
+        initial={false}
+        animate={{ x: titleX }}
+        transition={navigation?.transition}
+        style={{ marginRight: titleReserve }}
+      >
         {showExpandButton ? (
           <button
             type="button"
@@ -228,7 +243,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({
             </>
           )}
         </div>
-      </div>
+      </m.div>
 
       <div
         className="flex shrink-0 items-center gap-1"

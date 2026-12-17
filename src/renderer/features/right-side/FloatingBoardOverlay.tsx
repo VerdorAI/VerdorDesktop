@@ -19,11 +19,14 @@ function clampHeight(value: number) {
  */
 export function FloatingBoardOverlay({
   chatAvailWidth,
+  rightInset = 0,
   desktop: desktopOverride,
   placement: placementOverride,
   onDraftWidthChange,
 }: {
   chatAvailWidth: number;
+  /** 右侧面板占位；浮动看板不随正文一起平移。 */
+  rightInset?: number;
   desktop?: boolean;
   placement?: 'embedded' | 'floating';
   onDraftWidthChange?: (widthPx: number | null) => void;
@@ -136,6 +139,7 @@ export function FloatingBoardOverlay({
       }`}
       style={{
         width: `${activeWidthPx}px`,
+        marginRight: rightInset,
         ...(covered ? { height: `${activePct}%`, minHeight: '172px', maxHeight: 'calc(100% - 140px)' } : {}),
       }}
     >

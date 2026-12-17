@@ -393,40 +393,40 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
 
   const effectiveRightSideRouteVisible = rightSideRouteVisible;
   const showRightSide = rightOpen && effectiveRightSideRouteVisible;
-  // 冷启动首进且位于欢迎舞台时，前 560ms 保持侧栏待命与 paddingLeft=0，对话框显毕后再同源弹簧整体右移。
+  // 首屏整个视口居中；日常收起先平移，待退出完成才一次释放正文宽度。
   const holdSidebarForWelcomeIntro = playStartupIntro && !startupSidebarRevealed && !isSessionRoute;
   const effectiveSidebarOpen = sidebarOpen && !holdSidebarForWelcomeIntro;
-
-  const insets = React.useMemo(
-    () =>
-      computeCorridorInsets({
-        sidebarOpen: effectiveSidebarOpen,
-        sidebarWidth,
-        rightOpen: showRightSide,
-        rightBaseWidth,
-        viewportWidth,
-      }),
-    [effectiveSidebarOpen, sidebarWidth, showRightSide, rightBaseWidth, viewportWidth],
-  );
-
+  const animateNavigation = effectiveMotionMode === 'full' && !isNarrowViewport && !sidebarDragging;
+  const [sidebarPresent, setSidebarPresent] = React.useState(effectiveSidebarOpen && !isNarrowViewport);
+  React.useEffect(() => {
+    if (effectiveSidebarOpen || !animateNavigation) {
+      setSidebarPresent(effectiveSidebarOpen && !isNarrowViewport);
+    }
+  }, [effectiveSidebarOpen, animateNavigation, isNarrowViewport]);
+  // 右侧面板可能随着左栏退出而解除最大宽度钳制。目标边界与正文排版宽度分开算，
+  // 避免先按旧右栏居中，退出结束又向左跳一次。
+  const closingSidebar = animateNavigation && !effectiveSidebarOpen && sidebarPresent;
   const floating = desktopBoardLayout && boardPlacement === 'floating';
   const boardExpanded = floating ? floatingVisible : rightOpen && boardPane !== null;
   const keepDockWidth = !floating && effectiveRightSideRouteVisible && boardPane !== null;
-  // 顶栏随真实走廊伸缩，对话按展开态排版，只平移半个让位宽度。
-  const layoutRight = keepDockWidth && !rightOpen
-    ? computeCorridorInsets({
-        sidebarOpen: effectiveSidebarOpen, sidebarWidth, rightOpen: true, rightBaseWidth, viewportWidth,
-      }).right
-    : insets.right;
-  // 首屏必须按整个视口居中，不能把折叠态的 52px 也算进去。两栏作为同一个整体入场。
-  const navigationWidth = holdSidebarForWelcomeIntro ? 0 : insets.left;
+  const corridorOptions = {
+    sidebarWidth, rightOpen: showRightSide || keepDockWidth, rightBaseWidth, viewportWidth,
+  };
+  const target = computeCorridorInsets({ ...corridorOptions, sidebarOpen: effectiveSidebarOpen });
+  const layout = closingSidebar
+    ? computeCorridorInsets({ ...corridorOptions, sidebarOpen: true })
+    : target;
+  const layoutLeft = holdSidebarForWelcomeIntro ? 0 : layout.left;
+  const navigationWidth = holdSidebarForWelcomeIntro ? 0 : target.left;
+  const rightInset = showRightSide ? target.right : 0;
   // 顶栏是窗口的一部分，不随会话栏的开关换底色或改变高度。
   const macWorkbench = !isNarrowViewport && detectRuntime() === 'electron' && isMacPlatform();
   const sidebarToggleLabel = sidebarOpen ? '折叠侧边栏' : '展开侧边栏';
   const SidebarToggleIcon = sidebarOpen ? PanelLeftClose : PanelLeftOpen;
-  // 标题跟随正文边缘移动，同时让出固定折叠键（x=92，宽 32，间隔 8）。
-  const titleInset = Math.max(16, 132 - navigationWidth);
-  const chatAvailWidth = Math.max(0, viewportWidth - navigationWidth - layoutRight);
+  // 对称留白只决定排版宽度；左右走廊的差值决定中心点，动画不再逐帧改变尺寸。
+  const chatAvailWidth = Math.max(0, viewportWidth - layoutLeft - layout.right);
+  const corridorMargin = (layoutLeft + layout.right) / 2;
+  const corridorOffset = (navigationWidth - target.right) / 2;
   const floatingBoardMetrics = React.useMemo(
     () =>
       resolveFloatingBoardMetrics({
@@ -463,11 +463,9 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
     }
   }, [isNarrowViewport, setSidebarOpen]);
 
-  const leftCorridorTransition: Transition = resolveVelvetTransition(
-    resolvedMotionMode,
-    effectiveSidebarOpen ? SPRING_VELVET_PANEL : SPRING_VELVET_DISMISS,
-    { dragging: sidebarDragging, isWindowVisible },
-  );
+  const leftCorridorTransition = animateNavigation
+    ? (effectiveSidebarOpen ? SPRING_VELVET_PANEL : SPRING_VELVET_DISMISS)
+    : TRANSITION_INSTANT;
 
   // 右侧安全走廊与 RightSideStack / FloatingBoardOverlay 共享同源丝绒弹簧（随初始化折叠同步展开）
   const rightCorridorTransition: Transition = resolveVelvetTransition(
@@ -479,7 +477,7 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
     },
   );
 
-  const boardReserve = keepDockWidth ? layoutRight : floatingBoardMetrics.columnReservePx;
+  const boardReserve = keepDockWidth ? target.right : floatingBoardMetrics.columnReservePx;
   const chatShift = boardExpanded ? 0 : boardReserve / 2;
   const chatTransition = effectiveMotionMode !== 'full' || !boardReserve
     ? TRANSITION_INSTANT
@@ -493,11 +491,12 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
         },
       );
 
-  const corridorTransition: Transition = {
-    marginLeft: leftCorridorTransition,
-    '--workbench-title-inset': leftCorridorTransition,
-    paddingRight: rightCorridorTransition,
-  };
+  // 左右切换共用同一条平移轴。宽度拖拽、低动效和窄屏切换直接跟手。
+  const corridorTransition = !animateNavigation || rightDragging
+    ? TRANSITION_INSTANT
+    : effectiveSidebarOpen !== sidebarPresent
+      ? leftCorridorTransition
+      : rightCorridorTransition;
 
   // Sidebar 与 LeftSide 安全走廊严格同步启动（560ms 延后已由 startupSidebarRevealed 统一门控，绝不二次叠延迟）
   const sidebarEnterTransition: Transition = resolveVelvetTransition(
@@ -527,31 +526,19 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
       data-slot="workbench-shell"
       data-mobile-viewport={isMobileViewport ? 'true' : 'false'}
       data-mac-workbench={macWorkbench || undefined}
+      data-compact-navigation={(hasOwnTitleBar && navigationWidth === ACTIVITY_BAR_WIDTH) || undefined}
       className={cn(
-        'relative h-screen w-screen overflow-hidden bg-sidebar text-foreground',
+        'relative isolate h-screen w-screen overflow-hidden bg-background text-foreground',
         className,
       )}
     >
-      {/* 主画布直接让出左侧导航空间；右侧仍在画布内浮动。 */}
-      <m.main
+      {/* 全窗底板始终不变，导航面板和 macOS 顶栏只覆盖它，不参与它的布局。 */}
+      <WorkbenchAmbientCanvas />
+      {macWorkbench ? <div aria-hidden="true" className="absolute inset-x-0 top-0 h-[52px] bg-sidebar" /> : null}
+      <main
         data-slot="left-side"
-        className={cn(
-          'contain-panel relative isolate flex h-full flex-col overflow-hidden',
-          macWorkbench ? 'bg-sidebar rounded-bl-xl' : 'bg-background',
-          !macWorkbench && navigationWidth > 0 && 'rounded-l-xl',
-        )}
-        initial={false}
-        animate={{
-          marginLeft: navigationWidth,
-          '--workbench-title-inset': `${titleInset}px`,
-          paddingRight: insets.right,
-        }}
-        transition={corridorTransition}
+        className="contain-panel relative isolate flex h-full w-full flex-col overflow-hidden"
       >
-        {/* 两态共享 L 形底面，环境光和正文圆角恒定从顶栏下方开始。 */}
-        <WorkbenchAmbientCanvas
-          className={cn('absolute -z-10', macWorkbench && 'top-[52px] rounded-tl-xl bg-background')}
-        />
         {!hasOwnTitleBar ? (
           <m.div
             initial={false}
@@ -560,9 +547,11 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
               y: holdSidebarForWelcomeIntro && effectiveMotionMode === 'full' ? -4 : 0,
             }}
             transition={titleBarTransition}
+            style={{ marginRight: rightInset }}
             className={cn('shrink-0', holdSidebarForWelcomeIntro && 'pointer-events-none')}
           >
             <TitleBar
+              navigation={{ width: navigationWidth, layoutWidth: layoutLeft, transition: leftCorridorTransition }}
               board={effectiveRightSideRouteVisible ? {
                 expanded: boardExpanded,
                 controls: floating ? 'floating-board' : boardPane !== null ? `right-board-${boardPane}` : undefined,
@@ -574,23 +563,29 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
           </m.div>
         ) : null}
 
-        <div
-          data-slot="workbench-content"
-          className={cn('relative flex min-h-0 flex-1 overflow-hidden', macWorkbench && !hasOwnTitleBar && 'rounded-tl-xl')}
-        >
+        <div data-slot="workbench-content" className="relative flex min-h-0 flex-1 overflow-hidden">
           <WorkbenchCorridorContext.Provider value={corridorContextValue}>
             <m.div
-              data-slot="chat-board-stage"
+              data-slot="content-corridor"
               initial={false}
-              animate={{ x: chatShift }}
-              transition={chatTransition}
-              style={keepDockWidth && layoutRight ? { flex: `0 0 ${chatAvailWidth}px` } : undefined}
-              className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+              animate={{ x: hasOwnTitleBar ? navigationWidth : corridorOffset }}
+              transition={corridorTransition}
+              style={hasOwnTitleBar ? { marginRight: layoutLeft } : { marginInline: corridorMargin }}
+              className="flex min-h-0 min-w-0 flex-1"
             >
-              {children ?? <Outlet />}
+              <m.div
+                data-slot="chat-board-stage"
+                initial={false}
+                animate={{ x: chatShift }}
+                transition={chatTransition}
+                className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+              >
+                {children ?? <Outlet />}
+              </m.div>
             </m.div>
             {effectiveRightSideRouteVisible ? (
               <FloatingBoardOverlay
+                rightInset={rightInset}
                 chatAvailWidth={chatAvailWidth}
                 onDraftWidthChange={setFloatingBoardDraftWidthPx}
               />
@@ -598,8 +593,23 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
           </WorkbenchCorridorContext.Provider>
         </div>
 
-        {showStatusBar ? <StatusBar /> : null}
-      </m.main>
+        {showStatusBar ? (
+          <div style={{ marginLeft: layoutLeft, marginRight: rightInset }}>
+            <StatusBar />
+          </div>
+        ) : null}
+      </main>
+
+      {layoutLeft > 0 ? (
+        <m.div
+          aria-hidden="true"
+          data-slot="navigation-corners"
+          className={cn('pointer-events-none absolute bottom-0 left-0', macWorkbench ? 'top-[52px]' : 'top-0')}
+          initial={false}
+          animate={{ x: navigationWidth }}
+          transition={leftCorridorTransition}
+        />
+      ) : null}
 
       {/* 冷启动只让外层入场，之后折叠/展开只移动二级导航，避免两重弹簧叠加。 */}
       {!isNarrowViewport && !holdSidebarForWelcomeIntro ? (
@@ -615,7 +625,13 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
           animate={{ x: 0, opacity: 1 }}
           transition={sidebarEnterTransition}
         >
-          <AnimatePresence initial={false}>
+          <AnimatePresence
+            initial={false}
+            onExitComplete={() => {
+              // 快速反向展开时，已过期的退出回调不得清掉新一轮占位。
+              if (!useUiStore.getState().sidebarOpen) setSidebarPresent(false);
+            }}
+          >
             {effectiveSidebarOpen ? (
               <m.div
                 key="sidebar-spring"

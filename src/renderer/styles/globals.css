@@ -249,9 +249,24 @@ html:is([data-ui-scale="sm"], [data-ui-scale="lg"]) .text-\[26px\]:not(.verdor-m
 }
 
 [data-mac-workbench] :is([data-slot="market-topbar"], [data-slot="usage-topbar"]) {
-  padding-left: var(--workbench-title-inset);
+  padding-left: 16px;
   background-color: var(--sidebar);
   border-bottom: 0;
+}
+
+[data-mac-workbench][data-compact-navigation] :is([data-slot="market-topbar"], [data-slot="usage-topbar"]) {
+  padding-left: 80px;
+}
+
+/* 两块圆角补片随导航移动，不对整张环境光底板或时间线做动态裁剪。 */
+[data-slot="navigation-corners"] {
+  --corner-size: var(--verdor-radius-xl);
+  width: var(--corner-size);
+  background:
+    radial-gradient(circle at top right, transparent calc(var(--corner-size) - 0.5px), var(--sidebar) var(--corner-size))
+      bottom / 100% var(--corner-size) no-repeat,
+    radial-gradient(circle at bottom right, transparent calc(var(--corner-size) - 0.5px), var(--sidebar) var(--corner-size))
+      top / 100% var(--corner-size) no-repeat;
 }
 
 [data-mac-workbench] :is([data-slot="sidebar-peek-hotspot"], [data-slot="sidebar-hover-peek"]) {
