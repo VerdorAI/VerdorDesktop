@@ -44,7 +44,7 @@ export const ThemePickerGrid: React.FC<ThemePickerGridProps> = ({ value, onChang
     role="group"
     aria-label="界面主题"
     data-slot="settings-theme-picker-grid"
-    className="grid grid-cols-1 gap-3 sm:grid-cols-3"
+    className="grid grid-cols-3 gap-3 sm:gap-4"
   >
     {THEME_CARDS.map((card) => {
       const active = value === card.value;
@@ -55,16 +55,12 @@ export const ThemePickerGrid: React.FC<ThemePickerGridProps> = ({ value, onChang
           data-slot={card.dataSlot}
           aria-pressed={active}
           onClick={() => onChange(card.value)}
-          className={cn(
-            'group flex flex-col rounded-lg bg-card p-2.5 text-left tx-fast cursor-pointer',
-            'dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]',
-            active
-              ? 'border-[1.5px] border-primary'
-              : 'border border-border/80 hover:border-foreground/30',
-          )}
+          className="group relative flex min-w-0 cursor-pointer flex-col items-center rounded-lg"
         >
-          {/* 96px 微缩桌面画布 */}
-          <div className="relative mb-2.5 h-24 w-full overflow-hidden rounded-sm border border-border/65">
+          <div className={cn(
+            'relative mb-2 h-16 w-full overflow-hidden rounded-lg ring-1 ring-border sm:h-24',
+            active ? 'ring-2 ring-primary ring-offset-2 ring-offset-background' : 'group-hover:ring-foreground/30',
+          )}>
             {card.value === 'light' ? (
               <MiniDesktopThemeCanvas tone="light" />
             ) : card.value === 'dark' ? (
@@ -86,24 +82,12 @@ export const ThemePickerGrid: React.FC<ThemePickerGridProps> = ({ value, onChang
             )}
           </div>
 
-          <div className="flex items-center justify-between px-0.5">
-            <span className="text-[13.5px] font-medium tracking-[-0.01em] text-foreground">
-              {card.label}
+          <span className="text-[13px] text-foreground">{card.label}</span>
+          {active && (
+            <span aria-hidden="true" className="absolute top-1.5 right-1.5 flex size-4 items-center justify-center rounded-full bg-primary text-primary-foreground">
+              <Check className="size-2.5" strokeWidth={2.75} />
             </span>
-            {active ? (
-              <span
-                aria-hidden="true"
-                className="inline-flex size-4 items-center justify-center rounded-full bg-primary text-primary-foreground"
-              >
-                <Check className="size-2.5" strokeWidth={2.75} />
-              </span>
-            ) : (
-              <span
-                aria-hidden="true"
-                className="size-4 rounded-full border border-border/80 opacity-0 tx-fast group-hover:opacity-60"
-              />
-            )}
-          </div>
+          )}
         </button>
       );
     })}

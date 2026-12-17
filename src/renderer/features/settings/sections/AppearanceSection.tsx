@@ -110,14 +110,7 @@ export const AppearanceSection: React.FC<AppearanceSectionProps> = ({ focusRowId
           focusRowId === 'settings-row-theme' && 'settings-row-focus-pulse',
         )}
       >
-        <div className="space-y-0.5">
-          <h2 className="text-[16px] leading-[22px] font-medium tracking-[-0.01em] text-foreground">
-            界面主题
-          </h2>
-          <p className="text-[13px] text-muted-foreground">
-            切换「日和竹影」暖米纸浅色或「墨竹夜露」暖炭暗色
-          </p>
-        </div>
+        <h2 className="text-[15px] font-medium leading-6">界面主题</h2>
         <ThemePickerGrid value={theme} onChange={setTheme} />
       </section>
 
@@ -130,34 +123,35 @@ export const AppearanceSection: React.FC<AppearanceSectionProps> = ({ focusRowId
           focusRowId === 'settings-row-chat-stage-style' && 'settings-row-focus-pulse',
         )}
       >
-        <div className="space-y-0.5">
-          <h2 className="text-[16px] leading-[22px] font-medium tracking-[-0.01em] text-foreground">
-            对话主区样式
-          </h2>
-          <p className="text-[13px] text-muted-foreground">
-            同屏预览三种对话画布视觉形态，点击即刻切换
-          </p>
-        </div>
-        <ChatStageStylePickerGrid value={chatStageStyle} onChange={setChatStageStyle} />
+        <h2 className="text-[15px] font-medium leading-6">对话与布局</h2>
+        <details className="group">
+          <summary className="-mx-3 flex min-h-[68px] cursor-pointer list-none items-center justify-between gap-3 rounded-md px-3 py-3 hover:bg-accent/40">
+            <span className="flex flex-col gap-1 text-sm font-medium">
+              对话主区样式
+              <span className="text-[13px] font-normal text-muted-foreground">选择消息和输入区的显示方式。</span>
+            </span>
+            <span className="shrink-0 rounded-md border border-input bg-secondary px-3 py-1.5 text-[13px]">
+              {{ 'quiet-tactile': '静谧裱框', 'editorial-study': '书斋宣纸', 'precision-workbench': '精密手账' }[chatStageStyle]} ▾
+            </span>
+          </summary>
+          <ChatStageStylePickerGrid value={chatStageStyle} onChange={setChatStageStyle} />
+        </details>
 
         <SettingsGroupCard dataSlot="settings-chat-content-width-card">
           <div
             data-slot="settings-chat-content-width"
             data-settings-row-id="settings-row-chat-content-width"
             className={cn(
-              'flex flex-col gap-2.5 px-4 py-3',
+              '-mx-3 flex flex-wrap items-center justify-between gap-3 rounded-md px-3 py-3 hover:bg-accent/40',
               focusRowId === 'settings-row-chat-content-width' && 'settings-row-focus-pulse',
             )}
           >
-            <div className="flex flex-wrap items-center justify-between gap-3 sm:flex-nowrap">
-              <div className="min-w-0">
-                <div className="text-[13px] font-medium text-foreground">对话内容宽度</div>
-                <div className="text-[12px] text-muted-foreground">
-                  大屏下可适当加宽阅读视野，亦可直接在对话两侧边缘拖拽调节（双击复位）
-                </div>
-              </div>
-
-              <div className="flex shrink-0 items-center gap-2">
+            <div className="min-w-0">
+              <div className="text-sm font-medium">对话内容宽度</div>
+              <div className="mt-1 text-[13px] text-muted-foreground">限制对话和输入区的最大宽度。</div>
+            </div>
+            <div className="flex max-w-full flex-wrap items-center justify-end gap-3">
+              <div className="order-last flex shrink-0 items-center gap-2">
                 <span
                   data-slot="settings-chat-width-value"
                   className="font-mono text-[12px] text-foreground tabular-nums"
@@ -177,12 +171,6 @@ export const AppearanceSection: React.FC<AppearanceSectionProps> = ({ focusRowId
                   </button>
                 ) : null}
               </div>
-            </div>
-
-            <div className="flex items-center gap-3">
-              <span className="shrink-0 font-mono text-[11px] text-muted-foreground tabular-nums">
-                {CHAT_CONTENT_WIDTH_MIN}px
-              </span>
               <input
                 type="range"
                 min={CHAT_CONTENT_WIDTH_MIN}
@@ -195,11 +183,8 @@ export const AppearanceSection: React.FC<AppearanceSectionProps> = ({ focusRowId
                 style={{
                   background: `linear-gradient(to right, var(--primary) 0%, var(--primary) ${chatWidthSliderPct}%, var(--muted) ${chatWidthSliderPct}%, var(--muted) 100%)`,
                 }}
-                className="verdor-slider flex-1 cursor-pointer"
+                className="verdor-slider w-36 cursor-pointer"
               />
-              <span className="shrink-0 font-mono text-[11px] text-muted-foreground tabular-nums">
-                {CHAT_CONTENT_WIDTH_MAX}px
-              </span>
             </div>
           </div>
           <TimelinePreferencesRow focused={focusRowId === 'settings-row-chat-timeline'} />
@@ -215,24 +200,27 @@ export const AppearanceSection: React.FC<AppearanceSectionProps> = ({ focusRowId
           focusRowId === 'settings-row-board-placement' && 'settings-row-focus-pulse',
         )}
       >
-        <div className="space-y-0.5">
-          <h2 className="text-[16px] leading-[22px] font-medium tracking-[-0.01em] text-foreground">
-            实况看板形态与尺寸
-          </h2>
-          <p className="text-[13px] text-muted-foreground">
-            选择实况看板在工作台中的停靠或悬浮方式
-          </p>
-        </div>
-
         <SettingsGroupCard dataSlot="settings-appearance-layout-card">
-          <div className="p-3">
+          <SettingsRow title="实况看板" description="在右侧面板内显示，或单独悬浮。">
+            <SettingsSegmentedControl
+              ariaLabel="实况看板"
+              value={boardPlacement}
+              options={[
+                { value: 'embedded', label: '内部看板', dataSlot: 'settings-board-embedded' },
+                { value: 'floating', label: '悬浮看板', dataSlot: 'settings-board-floating' },
+              ]}
+              onChange={setBoardPlacement}
+            />
+          </SettingsRow>
+          <details>
+            <summary className="cursor-pointer text-[12px] text-muted-foreground hover:text-foreground">预览看板布局</summary>
             <BoardPlacementPickerGrid
               value={boardPlacement}
               onChange={setBoardPlacement}
               floatingOverlayHeightPct={floatingOverlayHeightPct}
               floatingBoardWidthPx={floatingBoardWidthPx}
             />
-          </div>
+          </details>
 
           {/* 渐进披露单行精工滑块底条（1:1 对齐设计稿，仅悬浮看板模式展开） */}
           <SettingsConditionalSubRow

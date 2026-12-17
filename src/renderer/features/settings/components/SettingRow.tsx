@@ -51,15 +51,15 @@ export const SettingsGroupCard: React.FC<SettingsGroupCardProps> = ({
       data-slot={dataSlot}
       data-settings-row-id={rowId}
       className={cn(
-        'overflow-hidden rounded-xl border border-border/60 bg-card/85 divide-y divide-border/45 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]',
+        'min-w-0',
         focused && 'settings-row-focus-pulse',
         className,
       )}
     >
       {hasHeader ? (
-        <div className="flex flex-wrap items-center justify-between gap-3 px-5 pt-3.5 pb-3">
+        <div className="mb-2 flex flex-wrap items-center justify-between gap-3">
           <div className="min-w-0 flex-1">
-            {title ? <div className="text-[13.5px] font-medium text-foreground">{title}</div> : null}
+            {title ? <div className="text-[15px] font-medium leading-6 text-foreground">{title}</div> : null}
             {description ? (
               <div className="mt-0.5 text-[12px] leading-relaxed text-muted-foreground/85">
                 {description}
@@ -112,24 +112,22 @@ export const SettingsRow: React.FC<SettingsRowProps> = ({
     data-slot={dataSlot}
     data-settings-row-id={rowId}
     className={cn(
-      'px-5 py-3.5',
-      vertical
-        ? 'space-y-3'
-        : 'flex flex-wrap items-center justify-between gap-3',
-      focused && 'settings-row-focus-pulse rounded-lg',
+      '-mx-3 min-h-[68px] rounded-md px-3 py-3 hover:bg-accent/40',
+      vertical ? 'space-y-3' : 'flex flex-wrap items-center justify-between gap-x-6 gap-y-3',
+      focused && 'settings-row-focus-pulse',
       className,
     )}
   >
-    <div className="min-w-0 flex-1">
-      <div className="text-[13.5px] font-medium text-foreground">{title}</div>
+    <div className="min-w-0 flex-1 basis-44">
+      <div className="text-[14px] font-medium leading-5 text-foreground">{title}</div>
       {description ? (
-        <div className="mt-0.5 text-[12px] leading-relaxed text-muted-foreground">
+        <div className="mt-1 text-[13px] leading-5 text-muted-foreground">
           {description}
         </div>
       ) : null}
     </div>
     {children ? (
-      <div className={cn(vertical ? 'w-full' : 'shrink-0')}>{children}</div>
+      <div className={cn('max-w-full', vertical ? 'w-full' : 'shrink-0')}>{children}</div>
     ) : null}
   </div>
 );
@@ -320,13 +318,13 @@ export const SettingsConditionalSubRow: React.FC<SettingsConditionalSubRowProps>
       animate={motionProps.animate}
       transition={motionProps.transition}
       className={cn(
-        'bg-secondary/35 px-5 py-3',
+        '-mx-3 rounded-md px-3 py-3 hover:bg-accent/40',
         focused && 'settings-row-focus-pulse',
         className,
       )}
     >
       {indented ? (
-        <div className="border-l-2 border-primary/25 pl-3.5">{children}</div>
+        <div className="pl-4">{children}</div>
       ) : (
         children
       )}
