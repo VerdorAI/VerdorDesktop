@@ -612,7 +612,7 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
       <MagicSendGenieOverlay />
       <CommandPalette />
       <EditSessionModal />
-      <SettingsModal />
+      <SettingsModal activityBar={<ActivityBar settings />} />
       <DiagnosticsModal />
       <ToastViewport />
     </div>

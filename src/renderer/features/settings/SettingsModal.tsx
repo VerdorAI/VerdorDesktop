@@ -1,5 +1,5 @@
 /**
- * `[Renderer]` 居中悬浮大卡片全局设置模态窗（Desktop `min(94vw, 1180px) × min(88vh, 800px)` 宽画幅 + `max-w-[880px]` 右侧主轴 / Mobile 全屏双步抽屉，对应 `design/0045` 与 `bugs/archive/0083`）。
+ * `[Renderer]` 全页设置：桌面活动栏、分类导航与详情；移动端双步抽屉。
  *
  * @remarks
  * - 基于 `@base-ui/react/dialog`，打开时自动挂载 {@link ModalLayerContext} 与
@@ -7,7 +7,7 @@
  * - 桌面端采用 `240px` 左侧导览（内嵌「设置对象」作用域分水岭）+ 右侧无底线通透极简页头与宽画布主区；
  * - 实现严格单层 `Escape` 拦截：依次优先放行更高层诊断/确认弹窗、收起内嵌 Popover、
  *   关闭内联注册层、清空搜索关键词，最后才关闭设置大卡片并阻止冒泡穿透；
- * - 内置跨 10 域即时搜索面板、按运行时能力动态裁剪的检索索引，以及跳转后的
+ * - 内置跨分类即时搜索面板、按运行时能力动态裁剪的检索索引，以及跳转后的
  *   `requestAnimationFrame` 滚动定位与 `900ms` 温和墨绿脉冲高亮。
  */
 
@@ -84,7 +84,8 @@ export function useSettingsInnerEscape(active: boolean, onDismiss: () => void): 
 
 /** {@link SettingsModal} 组件属性。 */
 export interface SettingsModalProps {
-  /** 可选附加到外层大卡片面板的样式类名。 */
+  /** 桌面端由工作台提供共用活动栏，移动端不挂载。 */
+  readonly activityBar?: React.ReactNode;
   readonly className?: string;
 }
 
@@ -97,9 +98,9 @@ const FOCUS_PULSE_DURATION_MS = 900;
 const MOBILE_QUERY = '(max-width: 767px)';
 
 /**
- * `[Renderer]` 幽篁全局设置居中悬浮大卡片模态窗。
+ * `[Renderer]` 全页设置，保留底层工作台挂载及对话框焦点管理。
  */
-export const SettingsModal: React.FC<SettingsModalProps> = ({ className }) => {
+export const SettingsModal: React.FC<SettingsModalProps> = ({ activityBar, className }) => {
   const router = useRouter({ warn: false });
   const activeNodeId = useConnectionStore((s) => s.activeNodeId);
   const open = useUiStore((s) => s.settingsModalOpen);
@@ -476,8 +477,24 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ className }) => {
   };
 
   const renderSearchPanel = () => (
-    <div data-slot="settings-search-results" className="flex flex-col gap-5">
-      {groupedSearchResults.length > 0 ? (
+    <div data-slot="settings-search-results" className={isMobile ? 'flex flex-col gap-5' : 'pt-2'}>
+      {!isMobile && searchResults.length > 0 ? (
+        searchResults.map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            data-slot={`settings-search-hit-${item.id}`}
+            title={item.description}
+            onClick={() => handleSelectSearchHit(item)}
+            className="block w-full cursor-pointer rounded-md px-2 py-2.5 text-left text-sm hover:bg-accent"
+          >
+            {item.title}
+            <small className="block text-muted-foreground">
+              {item.marketTarget ? '市场' : SECTION_META_BY_ID.get(item.sectionId)?.title}
+            </small>
+          </button>
+        ))
+      ) : groupedSearchResults.length > 0 ? (
         groupedSearchResults.map(({ section, items }) => (
           <section key={section.id} className="flex flex-col gap-2">
             <div className="flex items-center justify-between px-0.5 text-[12px] font-medium text-muted-foreground">
@@ -559,21 +576,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ className }) => {
           data-slot="settings-modal-backdrop"
           className="verdor-modal-backdrop fixed inset-0 z-[var(--z-modal)] bg-[rgba(30,29,26,0.30)] dark:bg-[rgba(10,11,14,0.56)]"
         />
-        <DialogPrimitive.Viewport
-          className={cn(
-            'pointer-events-none fixed inset-0 z-[var(--z-modal)] flex items-center justify-center',
-            isMobile ? 'p-0' : 'p-4',
-          )}
-        >
+        <DialogPrimitive.Viewport className="pointer-events-none fixed inset-0 z-[var(--z-modal)] flex">
           <DialogPrimitive.Popup
             ref={popupRef}
             data-slot="settings-modal"
             aria-label="设置"
             className={cn(
-              'verdor-modal-popup pointer-events-auto relative overflow-hidden bg-background text-foreground select-none focus:outline-none',
+              'pointer-events-auto relative flex overflow-hidden text-foreground select-none focus:outline-none',
               isMobile
-                ? 'fixed inset-0 flex h-[100dvh] w-screen flex-col rounded-none border-0'
-                : 'settings-modal-surface flex h-[min(88vh,800px)] w-[min(94vw,1180px)] rounded-2xl border border-border/70',
+                ? 'verdor-modal-popup fixed inset-0 h-[100dvh] w-screen flex-col rounded-none border-0 bg-background'
+                : 'size-full bg-[var(--sidebar)]',
               className,
             )}
           >
@@ -609,7 +621,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ className }) => {
                         onSearchQueryChange={setSearchQuery}
                         searchInputRef={searchInputRef}
                         isMobile
-                        mobileSearchResultsNode={isSearching ? renderSearchPanel() : undefined}
+                        searchResultsNode={isSearching ? renderSearchPanel() : undefined}
                       />
                     </div>
                   ) : (
@@ -661,63 +673,49 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ className }) => {
                   )
                 ) : (
                   <>
-                    {/* 左侧导览栏（桌面固定 240px，内置通用 vs 设置对象作用域分界） */}
+                    {activityBar}
+                    <div aria-hidden className="verdor-drag-region absolute inset-x-0 top-0 h-[52px] z-[var(--z-local-float)]" />
                     <SettingsNav
                       activeSection={activeSection}
                       onSelectSection={handleSelectSection}
                       searchQuery={searchQuery}
                       onSearchQueryChange={setSearchQuery}
                       searchInputRef={searchInputRef}
+                      searchResultsNode={isSearching ? renderSearchPanel() : undefined}
                     />
-
-                    {/* 右侧独立滚动宽画布主工作区 */}
-                    <div className="relative flex min-h-0 min-w-0 flex-1 flex-col bg-background">
-                      <header className="shrink-0 px-10 pt-7 pb-3">
-                        <div className="mx-auto flex w-full max-w-[880px] items-start justify-between gap-4">
-                          <div className="min-w-0 flex-1 space-y-1">
-                            <h1 className="truncate text-[22px] leading-[28px] font-semibold tracking-[-0.025em] text-foreground">
-                              {isSearching
-                                ? `搜索结果 · “${trimmedSearch}”`
-                                : activeSectionMeta.title}
+                    <div
+                      ref={contentScrollRef}
+                      data-slot="settings-modal-body"
+                      className="contain-panel min-h-0 min-w-0 flex-1 overflow-y-auto rounded-l-xl bg-background px-[clamp(28px,5vw,96px)] pt-[72px] pb-[60px] max-[1040px]:px-7 max-[1040px]:pt-[52px]"
+                    >
+                      <div className="mx-auto w-full max-w-[728px]">
+                        <header className="mb-[38px] flex items-start justify-between gap-4">
+                          <div className="min-w-0">
+                            <h1 className="text-[26px] leading-9 font-medium tracking-[-0.02em]">
+                              {activeSectionMeta.title}
                             </h1>
-                            <p className="truncate text-[13px] leading-[20px] text-muted-foreground/85">
-                              {isSearching
-                                ? `跨全部可用设置域共找到 ${searchResults.length} 项匹配结果`
-                                : activeSectionMeta.subtitle}
+                            <p className="mt-1.5 text-sm leading-[22px] text-muted-foreground">
+                              {activeSectionMeta.subtitle}
                             </p>
                           </div>
-
-                          <div className="flex shrink-0 items-center gap-2">
+                          {!activityBar && (
                             <DialogPrimitive.Close
                               aria-label="关闭设置"
                               data-slot="settings-modal-close"
-                              className="inline-flex size-8 items-center justify-center rounded-lg text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+                              className="inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-lg text-muted-foreground hover:bg-accent hover:text-foreground"
                             >
-                              <X className="size-[17px]" strokeWidth={1.75} aria-hidden="true" />
+                              <X className="size-4" strokeWidth={1.75} aria-hidden />
                             </DialogPrimitive.Close>
-                          </div>
-                        </div>
-                      </header>
-
-                      <div
-                        ref={contentScrollRef}
-                        data-slot="settings-modal-body"
-                        className="contain-panel min-h-0 flex-1 overflow-y-auto px-10 pt-3 pb-10"
-                      >
-                        <div className="mx-auto w-full max-w-[880px] pb-4">
-                          {isSearching ? (
-                            renderSearchPanel()
-                          ) : (
-                            <m.div
-                              key={activeSection}
-                              initial={panelMotion.initial}
-                              animate={panelMotion.animate}
-                              transition={panelMotion.transition}
-                            >
-                              {renderActiveSection()}
-                            </m.div>
                           )}
-                        </div>
+                      </header>
+                        <m.div
+                          key={activeSection}
+                          initial={panelMotion.initial}
+                          animate={panelMotion.animate}
+                          transition={panelMotion.transition}
+                        >
+                          {renderActiveSection()}
+                        </m.div>
                       </div>
                     </div>
                   </>

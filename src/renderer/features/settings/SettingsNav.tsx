@@ -54,8 +54,8 @@ export interface SettingsNavProps {
   readonly searchInputRef?: React.RefObject<HTMLInputElement | null>;
   /** 是否处于窄屏全屏双步目录模式（`< 768px` 时铺满容器宽度）。 */
   readonly isMobile?: boolean;
-  /** 可选窄屏搜索结果节点：传入时保持头部搜索框挂载且仅替换下方分组导览区域，防止输入焦点与输入法中断。 */
-  readonly mobileSearchResultsNode?: React.ReactNode;
+  /** 保持搜索框挂载，只替换分类列表。 */
+  readonly searchResultsNode?: React.ReactNode;
   /** 可选额外样式类名。 */
   readonly className?: string;
 }
@@ -84,7 +84,7 @@ export const SettingsNav: React.FC<SettingsNavProps> = ({
   onSearchQueryChange,
   searchInputRef,
   isMobile = false,
-  mobileSearchResultsNode,
+  searchResultsNode,
   className,
 }) => {
   const connection = useConnectionStore((s) => s.connection);
@@ -177,9 +177,10 @@ export const SettingsNav: React.FC<SettingsNavProps> = ({
         onClick={() => handleSelectNavItem(item.id)}
         className={cn(
           'relative flex h-[32px] w-full items-center justify-between gap-2 rounded-lg px-2.5 text-left text-[13px] tx-fast cursor-pointer',
+          !isMobile && 'rounded-md px-2 text-sm text-foreground',
           isActive
             ? 'bg-accent font-medium text-foreground'
-            : 'font-normal text-muted-foreground/90 hover:bg-accent/50 hover:text-foreground',
+            : isMobile ? 'font-normal text-muted-foreground/90 hover:bg-accent/50 hover:text-foreground' : 'hover:bg-foreground/5',
         )}
       >
         <span className="flex min-w-0 items-center gap-2.5">
@@ -187,7 +188,7 @@ export const SettingsNav: React.FC<SettingsNavProps> = ({
             aria-hidden="true"
             className={cn(
               'inline-flex shrink-0 items-center justify-center tx-fast',
-              isActive ? 'text-foreground' : 'text-muted-foreground/80',
+              !isMobile || isActive ? 'text-foreground' : 'text-muted-foreground/80',
             )}
           >
             {renderNavIcon(item.icon)}
@@ -244,18 +245,28 @@ export const SettingsNav: React.FC<SettingsNavProps> = ({
     );
   };
 
+  const groupHeadingClass = isMobile
+    ? 'px-2.5 pb-1 text-[11px] font-medium tracking-[0.01em] text-muted-foreground/70'
+    : 'px-2 pb-1.5 text-[13px] leading-5 text-muted-foreground';
+  const renderGroup = (group: (typeof appGroups)[number]) => (
+    <div key={group.id} className={cn('flex shrink-0 flex-col', isMobile && 'gap-0.5')}>
+      <div className={groupHeadingClass}>{group.label}</div>
+      {group.items.map(renderNavButton)}
+    </div>
+  );
+
   return (
     <aside
       aria-label="设置分类导览"
       data-slot="settings-nav"
       className={cn(
         'flex min-h-0 flex-col gap-3 bg-[var(--sidebar)] px-3.5 py-4 select-none',
-        isMobile ? 'w-full flex-1' : 'w-[240px] shrink-0 border-r border-border/55',
+        isMobile ? 'w-full flex-1' : 'w-[240px] shrink-0 gap-0 pt-[52px] pr-3 pb-3 pl-2',
         className,
       )}
     >
       {!isMobile ? (
-        <div className="px-2 text-[14px] font-semibold tracking-[-0.01em] text-foreground">
+        <div className="mb-2 pl-2 text-lg leading-8 font-medium text-foreground">
           设置
         </div>
       ) : null}
@@ -272,11 +283,12 @@ export const SettingsNav: React.FC<SettingsNavProps> = ({
           type="text"
           value={searchQuery}
           onChange={(event) => onSearchQueryChange(event.target.value)}
-          placeholder="搜索设置…"
+          placeholder={isMobile ? '搜索设置…' : '搜索设置'}
           aria-label="搜索设置项"
           data-slot="settings-nav-search"
           className={cn(
             'h-8 w-full rounded-lg border border-border/60 bg-background/65 pr-11 pl-8 text-[12.5px] text-foreground placeholder:text-muted-foreground/70 select-text tx-fast',
+            !isMobile && 'border-input bg-transparent text-[13px]',
             'focus:border-primary/60 focus:bg-background focus:outline-none',
           )}
         />
@@ -304,50 +316,46 @@ export const SettingsNav: React.FC<SettingsNavProps> = ({
       </div>
 
       {/* 通用应用级 → 显性「设置对象」作用域分水岭 → 设备专属条目 */}
-      {mobileSearchResultsNode ? (
-        <div className="min-h-0 flex-1 overflow-y-auto rounded-lg bg-background p-2.5">
-          {mobileSearchResultsNode}
+      {searchResultsNode ? (
+        <div className={cn('min-h-0 flex-1 overflow-y-auto', isMobile && 'rounded-lg bg-background p-2.5')}>
+          {searchResultsNode}
         </div>
       ) : (
         <nav
           aria-label="设置分组列表"
-          className="no-scrollbar flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto pr-0.5 pt-0.5"
+          className={cn(
+            'flex min-h-0 flex-1 flex-col overflow-y-auto',
+            isMobile ? 'no-scrollbar gap-3 pr-0.5 pt-0.5' : 'gap-[22px] pt-[22px] pb-2',
+          )}
         >
-          {appGroups.map((group) => (
-            <div key={group.id} className="flex flex-col gap-0.5">
-              <div className="px-2.5 pb-1 text-[11px] font-medium tracking-[0.01em] text-muted-foreground/70">
-                {group.label}
-              </div>
-              {group.items.map(renderNavButton)}
-            </div>
-          ))}
+          {appGroups.map(renderGroup)}
 
           {/* 显性作用域分水岭：切换当前管理的设备对象 */}
           <div
             data-slot="settings-nav-scope-divider"
-            className="mt-1 flex flex-col gap-1.5 border-t border-border/50 pt-3"
+            className={cn('flex shrink-0 flex-col', isMobile && 'mt-1 gap-1.5 border-t border-border/50 pt-3')}
           >
-            <div className="px-2.5 text-[11px] font-medium tracking-[0.01em] text-muted-foreground/75">
+            <div className={isMobile ? 'px-2.5 text-[11px] font-medium text-muted-foreground/75' : groupHeadingClass}>
               设置对象
             </div>
-            <ContextualDeviceScopePill className="h-8 w-full max-w-none justify-between rounded-lg border-border/65 bg-background/70 px-2.5 text-[12.5px] shadow-none" />
+            <ContextualDeviceScopePill
+              className={cn(
+                'h-8 w-full max-w-none justify-between rounded-lg shadow-none',
+                isMobile
+                  ? 'border-border/65 bg-background/70 px-2.5 text-[12.5px]'
+                  : 'border-0 bg-transparent px-2 text-[13px]',
+              )}
+            />
           </div>
 
-          {deviceGroups.map((group) => (
-            <div key={group.id} className="flex flex-col gap-0.5">
-              <div className="px-2.5 pb-1 text-[11px] font-medium tracking-[0.01em] text-muted-foreground/70">
-                {group.label}
-              </div>
-              {group.items.map(renderNavButton)}
-            </div>
-          ))}
+          {deviceGroups.map(renderGroup)}
         </nav>
       )}
 
       {/* 底部固定「关于与更新」入口与轻量快捷键脚栏 */}
-      <div className="flex flex-col gap-2 border-t border-border/55 pt-2.5">
+      <div className={isMobile ? 'flex flex-col gap-2 border-t border-border/55 pt-2.5' : 'shrink-0'}>
         {aboutSection ? renderNavButton(aboutSection) : null}
-        <div className="flex items-center justify-between gap-2 px-2 text-[11px] text-muted-foreground/80">
+        {isMobile && <div className="flex items-center justify-between gap-2 px-2 text-[11px] text-muted-foreground/80">
           <span className="inline-flex items-center gap-1.5">
             <span>按</span>
             <kbd className="inline-flex h-[18px] min-w-[22px] items-center justify-center rounded-sm border border-border/65 bg-background/70 px-1.5 font-mono text-[10px] font-medium text-foreground/85">
@@ -358,7 +366,7 @@ export const SettingsNav: React.FC<SettingsNavProps> = ({
           <span className="tabular font-mono text-[10.5px] text-muted-foreground/75">
             {DESKTOP_VERSION_LABEL}
           </span>
-        </div>
+        </div>}
       </div>
     </aside>
   );
