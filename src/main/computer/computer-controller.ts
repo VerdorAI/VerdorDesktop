@@ -6,11 +6,10 @@
  * {@link ExternalWindowDofOverlayManager}、{@link ComputerControlWindowManager} 与
  * {@link ComputerHelperTransport} 的单一安全收口：
  * - 非本地直接连接或未挂载控制流时全部能力 fail-closed 拒绝；
- * - 发起任何动效（扫屏海浪/光学景深边框）与发送消息（`PrepareTurn -> StartTurn`）前，
- *   严格核验目标窗口已完全展开、非最小化/遮挡且透明光幕已就绪；
- * - 全部有副作用动作（`press` / `set_value`）与带图观察（`include_image`）均在本机独立控制浮窗中
- *   强制一次一确认，严禁持久放行；
- * - 人工接管、失焦、锁屏、窗口缩小或点击停止后立即释放锁与凭据，保留最多 120 秒无授权交还提醒。
+ * - 智能体可自主发现并选择已打开窗口或启动本机已安装应用（`list_windows` / `select_window` / `open_app`）；
+ * - 每个桌面软件仅在首次被访问或启动时弹窗请求一次人工确认，通过后持久化至宿主机 `computer_use.allowed_apps`
+ *   白名单，后续同软件的读取、单窗截图与常规操作免二次确认（可随时在设置中撤销并立即断开活跃租约）；
+ * - 人工接管、锁屏、窗口关闭或点击停止后立即释放锁与凭据，保留最多 120 秒无授权交还提醒。
  */
 
 import { desktopCapturer, nativeTheme, powerMonitor, shell } from 'electron';
@@ -24,34 +23,39 @@ import type { ComputerCommandResponse } from '../../shared/gen/verdor/core/v1/Co
 import type { ComputerControlStateNotice__Output } from '../../shared/gen/verdor/core/v1/ComputerControlStateNotice';
 import type { ComputerDeliveryOutcome as ProtoDeliveryOutcome } from '../../shared/gen/verdor/core/v1/ComputerDeliveryOutcome';
 import type { ComputerRevokeLease__Output } from '../../shared/gen/verdor/core/v1/ComputerRevokeLease';
-import type {
-  ComputerActionResult,
-  ComputerArmWindowInput,
-  ComputerArmedWindowSelection,
-  ComputerCapabilitiesSnapshot,
-  ComputerConfirmDecision,
-  ComputerConfirmRequest,
-  ComputerControlIntent,
-  ComputerControlState,
-  ComputerControlStatusSnapshot,
-  ComputerControlWindowState,
-  ComputerEligibleWindow,
-  ComputerHandbackHint,
-  ComputerLeaseStatus,
-  ComputerPermissionKind,
-  ComputerStartTurnInput,
-  ComputerStartTurnResult,
-  ComputerWindowBoundsDip,
+import {
+  normalizeComputerAppId,
+  type ComputerActionResult,
+  type ComputerArmWindowInput,
+  type ComputerArmedWindowSelection,
+  type ComputerCapabilitiesSnapshot,
+  type ComputerConfirmDecision,
+  type ComputerConfirmRequest,
+  type ComputerControlIntent,
+  type ComputerControlState,
+  type ComputerControlStatusSnapshot,
+  type ComputerControlWindowState,
+  type ComputerEligibleWindow,
+  type ComputerHandbackHint,
+  type ComputerLeaseStatus,
+  type ComputerPermissionKind,
+  type ComputerStartTurnInput,
+  type ComputerStartTurnResult,
+  type ComputerWindowBoundsDip,
 } from '../../shared/types/computer';
+import { logMainWarn } from '../app/logger';
 import {
   compressScreenshotProportionally,
   type ExternalWindowDofOverlayManager,
   isExternalWindowFullyExpanded,
 } from '../browser';
 import {
-  sanitizeComputerPreviewDataUrl,
-  type ComputerControlWindowManager,
-} from './control-window';
+  DesktopAppLauncher,
+  deriveWindowAppId,
+  isDeniedComputerApp,
+  type ComputerAppLauncher,
+} from './app-launcher';
+import type { ComputerControlWindowManager } from './control-window';
 import {
   ComputerHelperRpcError,
   type ComputerHelperTransport,
@@ -73,7 +77,9 @@ import {
 // ==============================
 
 const DEFAULT_POLL_INTERVAL_MS = 250;
-const DEFAULT_CONFIRM_TIMEOUT_MS = 30_000;
+const DEFAULT_CONFIRM_TIMEOUT_MS = 60_000;
+const DEFAULT_OPEN_APP_POLL_TIMEOUT_MS = 6_000;
+const DEFAULT_OPEN_APP_POLL_INTERVAL_MS = 350;
 const DEFAULT_HANDBACK_TTL_MS = 120_000;
 const DEFAULT_MAX_IMAGE_BYTES = 1_048_576;
 const DEFAULT_MAX_LONG_EDGE_PX = 1280;
@@ -96,10 +102,13 @@ export interface ComputerControllerDeps {
   readonly controlWindow: ComputerControlWindowManager;
   readonly helperClient: ComputerHelperTransport;
   readonly bridge: ComputerBridgeClient;
+  readonly appLauncher?: ComputerAppLauncher;
   readonly lockDir?: string;
   readonly desktopVersion?: string;
   readonly pollIntervalMs?: number;
   readonly confirmTimeoutMs?: number;
+  readonly openAppPollTimeoutMs?: number;
+  readonly openAppPollIntervalMs?: number;
   readonly handbackTtlMs?: number;
   /** 可选主窗口前台可见性探测器：返回 `true` 时说明用户正在查看 Verdor 主窗，顶部外部悬浮胶囊自动隐藏，改由输入舱 DockedRim 承接。 */
   readonly isMainWindowForeground?: () => boolean;
@@ -124,10 +133,12 @@ interface ActiveLeaseRecord {
   readonly targetId: string;
   readonly targetAlias: string;
   readonly targetFingerprint: string;
+  readonly appId: string;
   readonly appName: string;
   readonly windowTitle: string;
   readonly overlaySlotKey: string;
   readonly startedAt: number;
+  readonly requiresAllowlist: boolean;
   overlayEnabled: boolean;
   overlayOccluded: boolean;
   lastHumanClickHintSeq: number;
@@ -152,6 +163,7 @@ interface InternalHandbackRecord {
   readonly targetId: string;
   readonly targetAlias: string;
   readonly targetFingerprint: string;
+  readonly appId: string;
   expiryTimer: ReturnType<typeof setTimeout> | null;
   countdownTimer: ReturnType<typeof setInterval> | null;
 }
@@ -164,10 +176,13 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
   private readonly controlWindow: ComputerControlWindowManager;
   private readonly helperClient: ComputerHelperTransport;
   private readonly bridge: ComputerBridgeClient;
+  private readonly appLauncher: ComputerAppLauncher;
   private readonly lockDir: string;
   private readonly desktopVersion: string;
   private readonly pollIntervalMs: number;
   private readonly confirmTimeoutMs: number;
+  private readonly openAppPollTimeoutMs: number;
+  private readonly openAppPollIntervalMs: number;
   private readonly handbackTtlMs: number;
   private readonly isMainWindowForeground?: () => boolean;
   private readonly onStateChanged?: (snapshot: ComputerControlStatusSnapshot) => void;
@@ -180,6 +195,7 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
   private screenLocked = false;
   private computerUseEnabled = false;
   private imagesEnabled = false;
+  private allowedApps = new Set<string>();
   private capabilities: ComputerCapabilitiesSnapshot = EMPTY_CAPABILITIES;
   private cachedWindows = new Map<string, HelperObserveWindowCache>();
   private armedWindows = new Map<string, ComputerArmedWindowSelection>();
@@ -201,11 +217,20 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
     this.controlWindow = deps.controlWindow;
     this.helperClient = deps.helperClient;
     this.bridge = deps.bridge;
+    this.appLauncher = deps.appLauncher ?? new DesktopAppLauncher();
     this.lockDir =
       deps.lockDir ?? path.join(os.homedir(), '.verdor', 'desktop', 'computer-locks');
     this.desktopVersion = deps.desktopVersion ?? '';
     this.pollIntervalMs = Math.max(80, deps.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS);
-    this.confirmTimeoutMs = Math.max(1000, deps.confirmTimeoutMs ?? DEFAULT_CONFIRM_TIMEOUT_MS);
+    this.confirmTimeoutMs = Math.max(200, deps.confirmTimeoutMs ?? DEFAULT_CONFIRM_TIMEOUT_MS);
+    this.openAppPollTimeoutMs = Math.max(
+      200,
+      deps.openAppPollTimeoutMs ?? DEFAULT_OPEN_APP_POLL_TIMEOUT_MS,
+    );
+    this.openAppPollIntervalMs = Math.max(
+      50,
+      deps.openAppPollIntervalMs ?? DEFAULT_OPEN_APP_POLL_INTERVAL_MS,
+    );
     this.handbackTtlMs = Math.max(5000, deps.handbackTtlMs ?? DEFAULT_HANDBACK_TTL_MS);
     this.isMainWindowForeground = deps.isMainWindowForeground;
     this.onStateChanged = deps.onStateChanged;
@@ -302,6 +327,7 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
     isLocalTransport: boolean;
     computerUseEnabled?: boolean;
     imagesEnabled?: boolean;
+    allowedApps?: readonly string[];
   }): void {
     if (this.disposed) return;
     const prevLocal = this.isLocalTransport;
@@ -313,10 +339,14 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
     if (typeof ctx.imagesEnabled === 'boolean') {
       this.imagesEnabled = ctx.computerUseEnabled === false ? false : ctx.imagesEnabled;
     }
+    if (Array.isArray(ctx.allowedApps)) {
+      this.replaceAllowedApps(ctx.allowedApps);
+    }
 
     if (!this.isLocalTransport) {
       this.armedWindows.clear();
       this.cachedWindows.clear();
+      this.allowedApps.clear();
       this.clearHandbackRecord(true);
       if (this.activeLease) {
         void this.teardownActiveLease('non_local_or_disconnected', 'stopped', false);
@@ -341,18 +371,34 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
       const remote = await this.bridge.getControlStatus(sessionId);
       this.computerUseEnabled = Boolean(remote.computerUseEnabled);
       this.imagesEnabled = Boolean(remote.computerUseEnabled && remote.imagesEnabled);
+      if (Array.isArray(remote.allowedApps)) {
+        this.replaceAllowedApps(remote.allowedApps);
+      }
       if (!this.computerUseEnabled && this.activeLease) {
         await this.teardownActiveLease('computer_use_disabled', 'stopped', false);
+      } else if (
+        this.activeLease &&
+        this.activeLease.requiresAllowlist &&
+        this.activeLease.appId &&
+        Array.isArray(remote.allowedApps) &&
+        !this.allowedApps.has(this.activeLease.appId)
+      ) {
+        await this.teardownActiveLease('app_authorization_revoked', 'stopped', false);
       }
-    } catch {
-      // 仅本地控制状态未就绪时维持保守本地态
+    } catch (err) {
+      logMainWarn('computer', 'Failed to refresh computer control status from daemon', {
+        error: err instanceof Error ? err.message : String(err),
+      });
     }
 
     if (this.computerUseEnabled) {
       try {
         const hs = await this.helperClient.handshake();
         this.capabilities = hs.capabilities;
-      } catch {
+      } catch (err) {
+        logMainWarn('computer', 'Computer helper handshake failed', {
+          error: err instanceof Error ? err.message : String(err),
+        });
         this.capabilities = EMPTY_CAPABILITIES;
       }
     }
@@ -479,15 +525,15 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
 
   public handleDaemonCancel(cmd: ComputerCancelCommand__Output): void {
     const requestId = cmd.requestId || '';
-    const lease = this.activeLease;
-    if (!lease || lease.leaseId !== cmd.leaseId) return;
-
     if (this.pendingConfirm && this.pendingConfirm.requestId === requestId) {
       const pending = this.pendingConfirm;
       this.pendingConfirm = null;
       clearTimeout(pending.timer);
       pending.resolve('canceled');
     }
+
+    const lease = this.activeLease;
+    if (!lease || lease.leaseId !== cmd.leaseId) return;
 
     if (requestId) {
       void this.helperClient
@@ -518,6 +564,18 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
     req: ComputerCommandRequest__Output,
   ): Promise<ComputerCommandResponse> {
     const requestId = req.requestId || '';
+
+    // 自主发现、选窗与启应用指令允许在尚未建立活跃窗口租约时调用。
+    if (req.operation === 'list_windows') {
+      return this.executeListWindowsCommand(req);
+    }
+    if (req.operation === 'select_window') {
+      return this.executeSelectWindowCommand(req);
+    }
+    if (req.operation === 'open_app') {
+      return this.executeOpenAppCommand(req);
+    }
+
     const lease = this.activeLease;
     if (
       !lease ||
@@ -611,10 +669,15 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
 
     for (const item of rawList) {
       const targetId = item.fingerprint;
+      const appId = deriveWindowAppId({ appId: item.appId, appName: item.appName });
+      if (isDeniedComputerApp(appId, item.appName)) {
+        continue;
+      }
       const entry: ComputerEligibleWindow = {
         targetId,
         alias: item.alias || `${item.appName || '应用窗口'} #${item.windowId || '1'}`,
         fingerprint: item.fingerprint,
+        ...(appId ? { appId } : {}),
         appName: item.appName || '应用窗口',
         windowTitle: item.windowTitle || '',
         disambiguatorLabel: item.disambiguator || item.alias || '',
@@ -783,11 +846,10 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
         Boolean(hs.capabilities.overlayPositioning) &&
         this.overlayManager.isOverlayPositioningSupported();
 
-      const minimizedOrOccluded = Boolean(poll.isMinimized || poll.occluded);
       const expandedOk =
         poll.alive &&
         !poll.screenLocked &&
-        !minimizedOrOccluded &&
+        !poll.isMinimized &&
         (positioningSupported || liveBounds !== null
           ? isExternalWindowFullyExpanded(liveBounds, {
               visible: poll.alive,
@@ -801,7 +863,7 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
         return {
           ok: false,
           errorCode: 'target_not_expanded',
-          errorMessage: '目标窗口尚未完全展开，请先将其展开显示后再发送',
+          errorMessage: '目标窗口处于最小化或不可用状态，请确认窗口已打开后再试',
         };
       }
 
@@ -843,18 +905,10 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
         controlWindowShown = true;
       }
 
-      if (positioningSupported && liveBounds) {
+      if (positioningSupported && liveBounds && !poll.occluded) {
         this.overlayManager.setExternalMode(tentativeSlotKey, 'agent_controlled', liveBounds, false);
         overlayMounted = true;
-        const overlayReady = await this.overlayManager.waitForExpandedReady(tentativeSlotKey, 1500);
-        if (!overlayReady) {
-          await cleanupFailure();
-          return {
-            ok: false,
-            errorCode: 'overlay_not_ready',
-            errorMessage: '窗口视觉边界尚未完全展开就绪，请保持窗口可见后重试',
-          };
-        }
+        await this.overlayManager.waitForExpandedReady(tentativeSlotKey, 1500).catch(() => false);
       }
 
       // 4. 仅在窗口与视觉框完全展开后，再发 PrepareTurn -> StartTurn 并将光幕槽位切入正式租约。
@@ -905,6 +959,11 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
         this.overlayManager.triggerScanWave(finalSlotKey);
       }
 
+      const cachedWin = this.cachedWindows.get(input.targetId)?.window;
+      const boundAppId = deriveWindowAppId({
+        appId: cachedWin?.appId,
+        appName: displayAppName,
+      });
       this.activeLease = {
         leaseId: start.leaseId,
         helperLeaseId,
@@ -914,11 +973,13 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
         targetId: input.targetId,
         targetAlias,
         targetFingerprint: fingerprint,
+        appId: boundAppId,
         appName: displayAppName,
         windowTitle: displayTitle,
         overlaySlotKey: finalSlotKey,
+        requiresAllowlist: false,
         overlayEnabled: positioningSupported,
-        overlayOccluded: false,
+        overlayOccluded: Boolean(poll.occluded),
         lastHumanClickHintSeq: poll.humanClickHintSeq ?? 0,
         startedAt: Date.now(),
         state: 'active',
@@ -1053,7 +1114,11 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
       await shell.openExternal(targetUrl);
       return { ok: true };
     }
-    return { ok: true };
+    return {
+      ok: false,
+      errorCode: 'unsupported_platform',
+      errorMessage: '当前系统无需通过此入口打开权限设置',
+    };
   }
 
   public async dispose(reason = 'app_shutdown'): Promise<void> {
@@ -1078,7 +1143,605 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
   }
 
   // ==============================
-  // 私有指令执行与单次确认流程
+  // 私有自主选窗、启应用与首次软件授权流程
+  // ==============================
+
+  private replaceAllowedApps(ids: readonly string[]): void {
+    const next = new Set<string>();
+    for (const raw of ids) {
+      const norm = normalizeComputerAppId(raw);
+      if (norm) next.add(norm);
+    }
+    this.allowedApps = next;
+  }
+
+  private isAppAllowed(appId: string): boolean {
+    const norm = normalizeComputerAppId(appId);
+    return Boolean(norm && this.allowedApps.has(norm));
+  }
+
+  private async syncRemoteAllowedApps(sessionId = ''): Promise<void> {
+    try {
+      const remote = await this.bridge.getControlStatus(sessionId);
+      this.computerUseEnabled = Boolean(remote.computerUseEnabled);
+      this.imagesEnabled = Boolean(remote.computerUseEnabled && remote.imagesEnabled);
+      if (Array.isArray(remote.allowedApps)) {
+        this.replaceAllowedApps(remote.allowedApps);
+      }
+    } catch {
+      // 保留本地最近一次同步状态
+    }
+  }
+
+  private async executeListWindowsCommand(
+    req: ComputerCommandRequest__Output,
+  ): Promise<ComputerCommandResponse> {
+    const requestId = req.requestId || '';
+    const leaseId = req.leaseId || '';
+    const epoch = String(req.controlEpoch || 0);
+    if (this.disposed || !this.isLocalTransport) {
+      return this.failControlNotDispatched(requestId, leaseId, epoch, 'unavailable', '仅可在本地桌面连接就绪时查询窗口列表');
+    }
+    await this.syncRemoteAllowedApps(req.sessionId || '');
+    if (!this.computerUseEnabled) {
+      return this.failControlNotDispatched(requestId, leaseId, epoch, 'computer_use_disabled', '请先在设置中开启“允许智能体操作此电脑”');
+    }
+    if (this.screenLocked) {
+      return this.failControlNotDispatched(requestId, leaseId, epoch, 'screen_locked', '当前屏幕已锁定，无法列举窗口');
+    }
+    try {
+      const windows = await this.listWindows();
+      const payload = {
+        windows: windows.map((w) => {
+          const cached = this.cachedWindows.get(w.targetId);
+          const appId = deriveWindowAppId({ appId: w.appId, appName: w.appName });
+          return {
+            target_id: w.targetId,
+            fingerprint: w.fingerprint,
+            alias: w.alias,
+            app_id: appId,
+            app_name: w.appName,
+            window_title: w.windowTitle,
+            disambiguator: w.disambiguatorLabel,
+            is_minimized: Boolean(w.isMinimized),
+            occluded: Boolean(cached?.occluded),
+            authorized: this.isAppAllowed(appId),
+          };
+        }),
+        allowed_apps: [...this.allowedApps],
+      };
+      return {
+        requestId,
+        leaseId,
+        controlEpoch: epoch,
+        ok: true,
+        delivery: 'COMPUTER_DELIVERY_OUTCOME_NOT_DISPATCHED',
+        resultJson: JSON.stringify(payload),
+      };
+    } catch (err) {
+      const code = err instanceof ComputerHelperRpcError ? err.errorCode : 'list_windows_failed';
+      const msg = err instanceof Error ? err.message : '读取已打开窗口列表失败';
+      return this.failControlNotDispatched(
+        requestId,
+        leaseId,
+        epoch,
+        code,
+        mapFriendlyHelperError(code, msg),
+      );
+    }
+  }
+
+  private async executeSelectWindowCommand(
+    req: ComputerCommandRequest__Output,
+  ): Promise<ComputerCommandResponse> {
+    const requestId = req.requestId || '';
+    const leaseId = req.leaseId || '';
+    const epoch = String(req.controlEpoch || 0);
+    if (this.disposed || !this.isLocalTransport) {
+      return this.failControlNotDispatched(requestId, leaseId, epoch, 'unavailable', '仅可在本地桌面连接就绪时选择窗口');
+    }
+    await this.syncRemoteAllowedApps(req.sessionId || '');
+    if (!this.computerUseEnabled) {
+      return this.failControlNotDispatched(requestId, leaseId, epoch, 'computer_use_disabled', '请先在设置中开启“允许智能体操作此电脑”');
+    }
+    if (this.screenLocked) {
+      return this.failControlNotDispatched(requestId, leaseId, epoch, 'screen_locked', '当前屏幕已锁定，无法选择窗口');
+    }
+
+    let parsed: {
+      target_id?: string;
+      app_id?: string;
+      app_name?: string;
+      window_title?: string;
+    };
+    try {
+      parsed = JSON.parse(req.payloadJson || '{}') as typeof parsed;
+    } catch {
+      return this.failControlNotDispatched(requestId, leaseId, epoch, 'invalid_argument', '选窗参数格式无效');
+    }
+
+    let windows: ComputerEligibleWindow[];
+    try {
+      windows = await this.listWindows();
+    } catch (err) {
+      const code = err instanceof ComputerHelperRpcError ? err.errorCode : 'list_windows_failed';
+      const msg = err instanceof Error ? err.message : '读取已打开窗口列表失败';
+      return this.failControlNotDispatched(
+        requestId,
+        leaseId,
+        epoch,
+        code,
+        mapFriendlyHelperError(code, msg),
+      );
+    }
+
+    const target = resolveMatchingOpenWindow(windows, {
+      targetId: parsed.target_id,
+      appId: parsed.app_id,
+      appName: parsed.app_name,
+      windowTitle: parsed.window_title,
+    });
+    if (!target) {
+      return this.failControlNotDispatched(
+        requestId,
+        leaseId,
+        epoch,
+        'target_not_found',
+        '未找到匹配的已打开窗口；若目标软件尚未启动，请先调用 verdor_computer_open_app 打开该软件',
+      );
+    }
+    if (target.isMinimized) {
+      return this.failControlNotDispatched(
+        requestId,
+        leaseId,
+        epoch,
+        'target_minimized',
+        `目标窗口「${target.appName}」当前处于最小化状态，无法读取或操作`,
+      );
+    }
+
+    const appId = deriveWindowAppId({ appId: target.appId, appName: target.appName });
+    if (!appId || isDeniedComputerApp(appId, target.appName)) {
+      return this.failControlNotDispatched(
+        requestId,
+        leaseId,
+        epoch,
+        'denied_target',
+        '该软件受系统安全保护，禁止自动操作',
+      );
+    }
+
+    let newlyAuthorizedAppId = '';
+    if (!this.isAppAllowed(appId)) {
+      const decision = await this.requestAppAuthorization(req, {
+        appId,
+        appName: target.appName,
+        windowTitle: target.windowTitle,
+        actionLabel: '首次授权幽篁读取并操作此软件（之后免重复确认，可随时在设置中撤销）',
+      });
+      if (decision !== 'allow_once') {
+        const code = decision === 'canceled' ? 'canceled' : 'denied';
+        const message =
+          decision === 'canceled'
+            ? '首次软件授权请求已取消'
+            : `你拒绝了操作「${target.appName}」的授权请求`;
+        return this.failControlNotDispatched(requestId, leaseId, epoch, code, message);
+      }
+      this.allowedApps.add(appId);
+      newlyAuthorizedAppId = appId;
+    }
+
+    return this.bindAndActivateAutonomousLease(req, target, appId, newlyAuthorizedAppId, {
+      launched: false,
+    });
+  }
+
+  private async executeOpenAppCommand(
+    req: ComputerCommandRequest__Output,
+  ): Promise<ComputerCommandResponse> {
+    const requestId = req.requestId || '';
+    const leaseId = req.leaseId || '';
+    const epoch = String(req.controlEpoch || 0);
+    if (this.disposed || !this.isLocalTransport) {
+      return this.failControlNotDispatched(requestId, leaseId, epoch, 'unavailable', '仅可在本地桌面连接就绪时启动软件');
+    }
+    await this.syncRemoteAllowedApps(req.sessionId || '');
+    if (!this.computerUseEnabled) {
+      return this.failControlNotDispatched(requestId, leaseId, epoch, 'computer_use_disabled', '请先在设置中开启“允许智能体操作此电脑”');
+    }
+    if (this.screenLocked) {
+      return this.failControlNotDispatched(requestId, leaseId, epoch, 'screen_locked', '当前屏幕已锁定，无法启动软件');
+    }
+
+    let parsed: { app_id?: string; app_name?: string };
+    try {
+      parsed = JSON.parse(req.payloadJson || '{}') as typeof parsed;
+    } catch {
+      return this.failControlNotDispatched(requestId, leaseId, epoch, 'invalid_argument', '启动软件参数格式无效');
+    }
+
+    // 1. 若目标软件已有打开且未最小化的窗口，直接走同套首次授权 + 绑定复用链路。
+    try {
+      const existingWindows = await this.listWindows();
+      const existing = resolveMatchingOpenWindow(existingWindows, {
+        appId: parsed.app_id,
+        appName: parsed.app_name,
+      });
+      if (existing && !existing.isMinimized) {
+        const existingAppId = deriveWindowAppId({ appId: existing.appId, appName: existing.appName });
+        if (!existingAppId || isDeniedComputerApp(existingAppId, existing.appName)) {
+          return this.failControlNotDispatched(requestId, leaseId, epoch, 'denied_target', '该软件受系统安全保护，禁止自动操作');
+        }
+        let newlyAuthorizedAppId = '';
+        if (!this.isAppAllowed(existingAppId)) {
+          const decision = await this.requestAppAuthorization(req, {
+            appId: existingAppId,
+            appName: existing.appName,
+            windowTitle: existing.windowTitle,
+            actionLabel: '首次授权幽篁读取并操作此软件（之后免重复确认，可随时在设置中撤销）',
+          });
+          if (decision !== 'allow_once') {
+            const code = decision === 'canceled' ? 'canceled' : 'denied';
+            const message =
+              decision === 'canceled'
+                ? '首次软件授权请求已取消'
+                : `你拒绝了操作「${existing.appName}」的授权请求`;
+            return this.failControlNotDispatched(requestId, leaseId, epoch, code, message);
+          }
+          this.allowedApps.add(existingAppId);
+          newlyAuthorizedAppId = existingAppId;
+        }
+        return this.bindAndActivateAutonomousLease(req, existing, existingAppId, newlyAuthorizedAppId, {
+          launched: false,
+          alreadyOpen: true,
+        });
+      }
+    } catch {
+      // 列举已打开窗口失败不阻断应用目录发现
+    }
+
+    // 2. 检索本机已安装桌面应用目录并执行安全黑名单过滤。
+    if (isDeniedComputerApp(parsed.app_id, parsed.app_name)) {
+      return this.failControlNotDispatched(requestId, leaseId, epoch, 'denied_target', '该软件受系统安全保护，禁止自动启动或操作');
+    }
+    const app = await this.appLauncher.findInstalledApp({
+      appId: parsed.app_id,
+      appName: parsed.app_name,
+    });
+    if (!app) {
+      return this.failControlNotDispatched(
+        requestId,
+        leaseId,
+        epoch,
+        'app_not_found',
+        '未在本机已安装桌面应用中找到匹配的软件',
+      );
+    }
+    if (isDeniedComputerApp(app.appId, app.displayName)) {
+      return this.failControlNotDispatched(requestId, leaseId, epoch, 'denied_target', '该软件受系统安全保护，禁止自动启动或操作');
+    }
+
+    // 3. 首次访问该软件时请求一次性永久授权。
+    let newlyAuthorizedAppId = '';
+    if (!this.isAppAllowed(app.appId)) {
+      const decision = await this.requestAppAuthorization(req, {
+        appId: app.appId,
+        appName: app.displayName,
+        actionLabel: '首次授权幽篁启动并操作此软件（之后免重复确认，可随时在设置中撤销）',
+      });
+      if (decision !== 'allow_once') {
+        const code = decision === 'canceled' ? 'canceled' : 'denied';
+        const message =
+          decision === 'canceled'
+            ? '首次软件授权请求已取消'
+            : `你拒绝了启动并操作「${app.displayName}」的授权请求`;
+        return this.failControlNotDispatched(requestId, leaseId, epoch, code, message);
+      }
+      this.allowedApps.add(app.appId);
+      newlyAuthorizedAppId = app.appId;
+    }
+
+    // 4. 安全无 Shell 注入拉起应用，并轮询等待首个可用窗口出现。
+    try {
+      await this.appLauncher.launchApp(app);
+    } catch (err) {
+      return this.failControlNotDispatched(
+        requestId,
+        leaseId,
+        epoch,
+        'launch_failed',
+        err instanceof Error ? err.message : '启动目标软件失败',
+      );
+    }
+
+    const deadline = Date.now() + this.openAppPollTimeoutMs;
+    while (Date.now() <= deadline && !this.disposed) {
+      await delayMs(this.openAppPollIntervalMs);
+      try {
+        const windows = await this.listWindows();
+        const found = resolveMatchingOpenWindow(windows, {
+          appId: app.appId,
+          appName: app.displayName,
+        });
+        if (found && !found.isMinimized) {
+          const matchedAppId = deriveWindowAppId({ appId: found.appId, appName: found.appName }) || app.appId;
+          // 若运行后窗口实际暴露的 appId 与清单 appId 略有差异，同步记入白名单防被误撤。
+          if (matchedAppId && matchedAppId !== app.appId) {
+            this.allowedApps.add(matchedAppId);
+          }
+          return this.bindAndActivateAutonomousLease(
+            req,
+            found,
+            matchedAppId,
+            newlyAuthorizedAppId || (matchedAppId !== app.appId ? matchedAppId : ''),
+            { launched: true },
+          );
+        }
+      } catch {
+        // 等待窗口就绪期间忽略单次列举异常
+      }
+    }
+
+    return {
+      requestId,
+      leaseId,
+      controlEpoch: epoch,
+      ok: true,
+      delivery: 'COMPUTER_DELIVERY_OUTCOME_NOT_DISPATCHED',
+      resultJson: JSON.stringify({
+        launched: true,
+        bound: false,
+        app_id: app.appId,
+        app_name: app.displayName,
+        ...(newlyAuthorizedAppId ? { newly_authorized_app_id: newlyAuthorizedAppId } : {}),
+        message: '应用已启动但窗口尚未完全就绪，可稍后调用 verdor_computer_list_windows 与 verdor_computer_select_window 绑定',
+      }),
+    };
+  }
+
+  private async bindAndActivateAutonomousLease(
+    req: ComputerCommandRequest__Output,
+    target: ComputerEligibleWindow,
+    appId: string,
+    newlyAuthorizedAppId: string,
+    extra: { launched: boolean; alreadyOpen?: boolean },
+  ): Promise<ComputerCommandResponse> {
+    const requestId = req.requestId || '';
+    const leaseId = req.leaseId || `cu_lease_${randomUUID()}`;
+    const controlEpoch = Math.max(1, Number(req.controlEpoch || 1));
+    const epochStr = String(controlEpoch);
+    const sessionId = req.sessionId || '';
+    const turnId = req.turnId || '';
+
+    // 同一会话切换窗口时先清理旧本地租约句柄。
+    if (this.activeLease) {
+      await this.teardownActiveLease('switched_window', 'stopped', false);
+    }
+
+    const helperLeaseId = `hl_${randomUUID()}`;
+    const slotKey = `${leaseId}:${controlEpoch}`;
+    let helperBound = false;
+    let overlayMounted = false;
+
+    const cleanup = async () => {
+      if (overlayMounted) {
+        this.overlayManager.dispose(slotKey);
+        overlayMounted = false;
+      }
+      if (helperBound) {
+        await this.helperClient
+          .release({ leaseId: helperLeaseId, reason: 'autonomous_bind_aborted' })
+          .catch(() => {});
+        helperBound = false;
+      }
+    };
+
+    try {
+      const hs = await this.helperClient.handshake();
+      this.capabilities = hs.capabilities;
+      if (hs.capabilities.independentStopReady === false) {
+        return this.failControlNotDispatched(
+          requestId,
+          leaseId,
+          epochStr,
+          'independent_stop_entry_missing',
+          '控制停止入口尚未就绪，已中止绑定',
+        );
+      }
+
+      const localLockPath = this.prepareLockFilePath(sessionId || 'autonomous');
+      const bindRes = await this.helperClient.bindWindow({
+        fingerprint: target.fingerprint,
+        leaseId: helperLeaseId,
+        localLockPath,
+      });
+      helperBound = Boolean(bindRes.bound);
+      if (!bindRes.bound) {
+        return this.failControlNotDispatched(
+          requestId,
+          leaseId,
+          epochStr,
+          'bind_failed',
+          '无法锁定目标窗口，请确认窗口已打开',
+        );
+      }
+
+      const poll = await this.helperClient.pollWindowState({ leaseId: helperLeaseId });
+      const liveBounds = poll.boundsDip ?? bindRes.boundsDip ?? target.bounds ?? null;
+      if (poll.screenLocked) {
+        await cleanup();
+        return this.failControlNotDispatched(requestId, leaseId, epochStr, 'screen_locked', '当前屏幕已锁定，已暂停操作');
+      }
+      if (!poll.alive || poll.isMinimized) {
+        await cleanup();
+        return this.failControlNotDispatched(
+          requestId,
+          leaseId,
+          epochStr,
+          'target_not_expanded',
+          '目标窗口已关闭或处于最小化状态',
+        );
+      }
+
+      const positioningSupported =
+        Boolean(hs.capabilities.overlayPositioning) &&
+        this.overlayManager.isOverlayPositioningSupported();
+      const overlayOccluded =
+        Boolean(poll.occluded) ||
+        (liveBounds !== null &&
+          !isExternalWindowFullyExpanded(liveBounds, {
+            visible: poll.alive,
+            minimized: false,
+            occluded: false,
+          }));
+
+      if (positioningSupported && liveBounds && !overlayOccluded) {
+        this.overlayManager.setExternalMode(slotKey, 'agent_controlled', liveBounds, false);
+        overlayMounted = true;
+        await this.overlayManager.waitForExpandedReady(slotKey, 1000).catch(() => false);
+        this.overlayManager.triggerScanWave(slotKey);
+      }
+
+      const displayAppName = bindRes.appName || target.appName || '目标窗口';
+      const displayTitle = bindRes.windowTitle || target.windowTitle || '';
+      const targetAlias = bindRes.targetAlias || target.alias || displayAppName;
+
+      this.activeLease = {
+        leaseId,
+        helperLeaseId,
+        sessionId,
+        turnId,
+        controlEpoch,
+        targetId: target.targetId,
+        targetAlias,
+        targetFingerprint: target.fingerprint,
+        appId,
+        appName: displayAppName,
+        windowTitle: displayTitle,
+        overlaySlotKey: slotKey,
+        requiresAllowlist: true,
+        overlayEnabled: positioningSupported,
+        overlayOccluded,
+        lastHumanClickHintSeq: poll.humanClickHintSeq ?? 0,
+        startedAt: Date.now(),
+        state: 'active',
+        targetAlive: true,
+        bounds: liveBounds,
+        latestSnapshotId: '',
+        nodesByRef: new Map(),
+      };
+      helperBound = false;
+      overlayMounted = false;
+
+      this.clearHandbackRecord(false);
+      this.startWindowPollLoop();
+      this.syncControlWindowFromRuntime();
+      this.emitAllState();
+
+      return {
+        requestId,
+        leaseId,
+        controlEpoch: epochStr,
+        ok: true,
+        delivery: 'COMPUTER_DELIVERY_OUTCOME_DISPATCHED',
+        resultJson: JSON.stringify({
+          bound: true,
+          launched: extra.launched,
+          ...(extra.alreadyOpen ? { already_open: true } : {}),
+          lease_id: leaseId,
+          app_id: appId,
+          app_name: displayAppName,
+          window_title: displayTitle,
+          target_alias: targetAlias,
+          target_fingerprint: target.fingerprint,
+          ...(newlyAuthorizedAppId ? { newly_authorized_app_id: newlyAuthorizedAppId } : {}),
+        }),
+      };
+    } catch (err) {
+      await cleanup();
+      const code = err instanceof ComputerHelperRpcError ? err.errorCode : 'bind_error';
+      const msg = err instanceof Error ? err.message : '绑定目标窗口失败';
+      return this.failControlNotDispatched(
+        requestId,
+        leaseId,
+        epochStr,
+        code,
+        mapFriendlyHelperError(code, msg),
+      );
+    }
+  }
+
+  private requestAppAuthorization(
+    req: ComputerCommandRequest__Output,
+    info: {
+      readonly appId: string;
+      readonly appName: string;
+      readonly windowTitle?: string;
+      readonly actionLabel: string;
+    },
+  ): Promise<'allow_once' | 'deny' | 'canceled'> {
+    this.settlePendingConfirm('canceled');
+
+    const confirmId = `cfm_${randomUUID()}`;
+    const confirmRequest: ComputerConfirmRequest = {
+      confirmId,
+      leaseId: req.leaseId || '',
+      controlEpoch: Number(req.controlEpoch || 0),
+      appId: info.appId,
+      appName: info.appName,
+      ...(info.windowTitle ? { windowTitle: info.windowTitle } : {}),
+      controlLabel: info.windowTitle ? `${info.appName} · ${info.windowTitle}` : info.appName,
+      actionLabel: info.actionLabel,
+      actionKind: 'authorize_app',
+    };
+
+    return new Promise((resolve) => {
+      const settle = (outcome: 'allow_once' | 'deny' | 'canceled') => {
+        if (this.pendingConfirm?.confirmId === confirmId) {
+          this.pendingConfirm = null;
+        }
+        clearTimeout(timer);
+        this.syncControlWindowFromRuntime();
+        this.emitAllState();
+        resolve(outcome);
+      };
+
+      const timer = setTimeout(() => {
+        settle('deny');
+      }, this.confirmTimeoutMs);
+
+      this.pendingConfirm = {
+        confirmId,
+        requestId: req.requestId || '',
+        request: confirmRequest,
+        timer,
+        resolve: settle,
+      };
+      this.syncControlWindowFromRuntime(false);
+      this.emitAllState();
+    });
+  }
+
+  private failControlNotDispatched(
+    requestId: string,
+    leaseId: string,
+    controlEpoch: string,
+    errorCode: string,
+    errorMessage: string,
+  ): ComputerCommandResponse {
+    return {
+      requestId,
+      leaseId,
+      controlEpoch,
+      ok: false,
+      delivery: 'COMPUTER_DELIVERY_OUTCOME_NOT_DISPATCHED',
+      errorCode,
+      errorMessage,
+    };
+  }
+
+  // ==============================
+  // 私有指令执行与单窗读取/动作派发
   // ==============================
 
   private async executeObserveCommand(
@@ -1175,21 +1838,9 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
           DEFAULT_IMAGE_JPEG_QUALITY,
         );
         if (compressed.bytes.byteLength <= DEFAULT_MAX_IMAGE_BYTES) {
-          const previewUrl = sanitizeComputerPreviewDataUrl(
-            `data:${compressed.mimeType};base64,${compressed.bytes.toString('base64')}`,
-          );
-          const decision = await this.requestLocalConfirmation(lease, requestId, {
-            actionKind: 'send_image',
-            controlLabel: lease.windowTitle || lease.appName,
-            actionLabel: '在确认后将当前窗口单帧画面发送给模型',
-            previewImageDataUrl: previewUrl,
-          });
-          if (decision === 'allow_once') {
-            imageBytes = Buffer.from(compressed.bytes);
-            imageMimeType = compressed.mimeType;
-          } else {
-            omittedReason = decision === 'canceled' ? 'cancelled' : 'user_denied_image';
-          }
+          // 软件首次授权通过后，在用户开启图像开关的前提下免单帧二次确认直接附带当前授权单窗画面。
+          imageBytes = Buffer.from(compressed.bytes);
+          imageMimeType = compressed.mimeType;
         } else {
           omittedReason = 'image_exceeds_limit';
         }
@@ -1318,16 +1969,7 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
         );
       }
 
-      // 2. 本机独立控制浮窗一次一确认。
-      const confirmDetail = buildActConfirmDetail(action, targetNode, parsed);
-      const decision = await this.requestLocalConfirmation(lease, requestId, confirmDetail);
-      if (decision !== 'allow_once') {
-        const code = decision === 'canceled' ? 'canceled' : 'denied';
-        const message = decision === 'canceled' ? '本次操作已取消' : '你拒绝了本次窗口操作';
-        return this.failNotDispatched(lease, requestId, code, message);
-      }
-
-      // 3. 重新确认租约尚未在等待期间被停止、接管或更换。
+      // 2. 已通过软件首次授权的活跃租约免逐动作弹窗，直接校验租约仍然有效。
       if (
         this.activeLease !== lease ||
         lease.state === 'paused_by_human' ||
@@ -1441,66 +2083,6 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
     } catch {
       return null;
     }
-  }
-
-  private requestLocalConfirmation(
-    lease: ActiveLeaseRecord,
-    requestId: string,
-    detail: {
-      readonly actionKind: ComputerConfirmRequest['actionKind'];
-      readonly controlLabel: string;
-      readonly actionLabel: string;
-      readonly proposedValue?: string;
-      readonly previewImageDataUrl?: string;
-    },
-  ): Promise<'allow_once' | 'deny' | 'canceled'> {
-    this.settlePendingConfirm('canceled');
-
-    const confirmId = `cfm_${randomUUID()}`;
-    const confirmRequest: ComputerConfirmRequest = {
-      confirmId,
-      leaseId: lease.leaseId,
-      controlEpoch: lease.controlEpoch,
-      appName: lease.appName,
-      windowTitle: lease.windowTitle || undefined,
-      controlLabel: detail.controlLabel,
-      actionLabel: detail.actionLabel,
-      actionKind: detail.actionKind,
-      ...(detail.proposedValue !== undefined ? { proposedValue: detail.proposedValue } : {}),
-      ...(detail.previewImageDataUrl
-        ? { previewImageDataUrl: detail.previewImageDataUrl }
-        : {}),
-    };
-
-    return new Promise((resolve) => {
-      const settle = (outcome: 'allow_once' | 'deny' | 'canceled') => {
-        if (this.pendingConfirm?.confirmId === confirmId) {
-          this.pendingConfirm = null;
-        }
-        clearTimeout(timer);
-        if (this.activeLease === lease && lease.state === 'awaiting_confirmation') {
-          lease.state = 'active';
-        }
-        this.syncControlWindowFromRuntime();
-        this.emitAllState();
-        resolve(outcome);
-      };
-
-      const timer = setTimeout(() => {
-        settle('deny');
-      }, this.confirmTimeoutMs);
-
-      this.pendingConfirm = {
-        confirmId,
-        requestId,
-        request: confirmRequest,
-        timer,
-        resolve: settle,
-      };
-      lease.state = 'awaiting_confirmation';
-      this.syncControlWindowFromRuntime(false);
-      this.emitAllState();
-    });
   }
 
   private settlePendingConfirm(outcome: 'allow_once' | 'deny' | 'canceled'): void {
@@ -1739,6 +2321,7 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
       targetId: lease.targetId,
       targetAlias: lease.targetAlias,
       targetFingerprint: lease.targetFingerprint,
+      appId: lease.appId,
       expiryTimer,
       countdownTimer,
     };
@@ -1783,6 +2366,7 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
       controlEpoch: lease.controlEpoch,
       state: lease.state,
       targetAlias: lease.targetAlias,
+      ...(lease.appId ? { appId: lease.appId } : {}),
       appName: lease.appName,
       windowTitle: lease.windowTitle || undefined,
       targetAlive: lease.targetAlive,
@@ -1797,6 +2381,7 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
       imagesEnabled: this.imagesEnabled,
       localTransportReady: this.isLocalTransport && this.bridge.isAttached(),
       capabilities: this.capabilities,
+      allowedApps: [...this.allowedApps],
       activeLease: this.buildLeaseStatusSnapshot(),
       handbackHint: this.handbackRecord?.hint ?? null,
       pendingConfirm: this.pendingConfirm?.request ?? null,
@@ -1849,6 +2434,29 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
         pendingConfirm,
       };
       this.controlWindow.updateState(nextWinState, { focusOnConfirm: false });
+      return;
+    }
+
+    if (!lease && pendingConfirm) {
+      this.controlWindow.updateState(
+        {
+          visible: true,
+          themePolarity: this.resolveThemePolarity(),
+          reducedMotion: false,
+          state: 'awaiting_confirmation',
+          appName: pendingConfirm.appName,
+          windowTitle: pendingConfirm.windowTitle,
+          statusText:
+            pendingConfirm.actionKind === 'authorize_app'
+              ? `请求首次授权 ·「${pendingConfirm.appName}」`
+              : `等待你的确认 ·「${pendingConfirm.appName}」`,
+          canTakeover: false,
+          canHandback: false,
+          canStop: false,
+          pendingConfirm,
+        },
+        { focusOnConfirm: false },
+      );
       return;
     }
 
@@ -1914,6 +2522,16 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
         canTakeover:
           this.activeLease.state === 'active' ||
           this.activeLease.state === 'awaiting_confirmation',
+      });
+    } else if (this.pendingConfirm) {
+      this.onTrayStatusChanged?.({
+        active: true,
+        appName: this.pendingConfirm.request.appName,
+        stateLabel:
+          this.pendingConfirm.request.actionKind === 'authorize_app'
+            ? '等待首次授权'
+            : '等待确认',
+        canTakeover: false,
       });
     } else if (this.handbackRecord) {
       this.onTrayStatusChanged?.({
@@ -2052,78 +2670,81 @@ function extractMacWindowIdFromFingerprint(fingerprint: string): string | null {
   return null;
 }
 
-function buildActConfirmDetail(
-  action: 'press' | 'set_value' | 'click' | 'type' | 'key' | 'scroll',
-  targetNode: HelperObserveNode | undefined,
-  parsed: {
-    value?: string;
-    ratio_x?: number;
-    ratio_y?: number;
-    button?: 'left' | 'right';
-    clicks?: number;
-    key?: string;
-    delta_x?: number;
-    delta_y?: number;
+function resolveMatchingOpenWindow(
+  windows: readonly ComputerEligibleWindow[],
+  query: {
+    targetId?: string;
+    appId?: string;
+    appName?: string;
+    windowTitle?: string;
   },
-): {
-  readonly actionKind: ComputerConfirmRequest['actionKind'];
-  readonly controlLabel: string;
-  readonly actionLabel: string;
-  readonly proposedValue?: string;
-} {
-  if (action === 'press' || action === 'set_value') {
-    const controlLabel = targetNode?.label || targetNode?.role || '目标控件';
-    return {
-      actionKind: action,
-      controlLabel,
-      actionLabel: action === 'press' ? '点击控件' : '写入文本内容',
-      ...(action === 'set_value' ? { proposedValue: parsed.value ?? '' } : {}),
-    };
+): ComputerEligibleWindow | null {
+  const targetId = (query.targetId ?? '').trim();
+  if (targetId) {
+    const exact = windows.find((w) => w.targetId === targetId || w.fingerprint === targetId);
+    if (exact) return exact;
   }
-  if (action === 'click') {
-    const pctX = Math.round((parsed.ratio_x ?? 0) * 100);
-    const pctY = Math.round((parsed.ratio_y ?? 0) * 100);
-    const label =
-      parsed.button === 'right'
-        ? '右键点击窗口位置'
-        : parsed.clicks === 2
-          ? '双击窗口位置'
-          : '点击窗口位置';
-    return {
-      actionKind: 'click',
-      controlLabel: `窗口坐标 (${pctX}%, ${pctY}%)`,
-      actionLabel: label,
-    };
+
+  const qAppId = normalizeComputerAppId(query.appId);
+  const qAppName = normalizeComputerAppId(query.appName);
+  const qTitle = (query.windowTitle ?? '').trim().toLowerCase();
+  const stripSuffix = (v: string) =>
+    v.replace(/\.desktop$/i, '').replace(/\.app$/i, '').replace(/\.exe$/i, '');
+
+  let best: { win: ComputerEligibleWindow; score: number } | null = null;
+  for (const win of windows) {
+    let score = 0;
+    const winAppId = deriveWindowAppId({ appId: win.appId, appName: win.appName });
+    const winAppIdClean = stripSuffix(winAppId);
+    const winNameNorm = normalizeComputerAppId(win.appName);
+    const winAliasNorm = normalizeComputerAppId(win.alias);
+
+    if (qAppId) {
+      const qClean = stripSuffix(qAppId);
+      if (winAppId === qAppId || winAppIdClean === qClean) {
+        score = Math.max(score, 100);
+      } else if (winAppIdClean.endsWith(`.${qClean}`) || qClean.endsWith(`.${winAppIdClean}`)) {
+        score = Math.max(score, 85);
+      } else if (winNameNorm === qAppId || winNameNorm === qClean) {
+        score = Math.max(score, 80);
+      }
+    }
+
+    if (qAppName) {
+      const qClean = stripSuffix(qAppName);
+      if (winNameNorm === qAppName || stripSuffix(winNameNorm) === qClean) {
+        score = Math.max(score, 95);
+      } else if (winAppIdClean === qClean || winAppIdClean.endsWith(`.${qClean}`)) {
+        score = Math.max(score, 85);
+      } else if (
+        qClean.length >= 2 &&
+        (winNameNorm.includes(qClean) || winAliasNorm.includes(qClean) || winAppIdClean.includes(qClean))
+      ) {
+        score = Math.max(score, 60);
+      }
+    }
+
+    if (score === 0) continue;
+
+    if (qTitle) {
+      const titleLower = (win.windowTitle || '').toLowerCase();
+      if (titleLower === qTitle) {
+        score += 30;
+      } else if (titleLower.includes(qTitle)) {
+        score += 15;
+      } else {
+        score -= 20;
+      }
+    }
+    if (!win.isMinimized) {
+      score += 5;
+    }
+
+    if (!best || score > best.score) {
+      best = { win, score };
+    }
   }
-  if (action === 'scroll') {
-    const pctX = Math.round((parsed.ratio_x ?? 0) * 100);
-    const pctY = Math.round((parsed.ratio_y ?? 0) * 100);
-    const dy = parsed.delta_y ?? 0;
-    const dir = dy > 0 ? '向上滚动' : dy < 0 ? '向下滚动' : '横向滚动';
-    return {
-      actionKind: 'scroll',
-      controlLabel: `窗口位置 (${pctX}%, ${pctY}%)`,
-      actionLabel: `${dir}窗口内容`,
-    };
-  }
-  if (action === 'type') {
-    const hasPoint = typeof parsed.ratio_x === 'number' && typeof parsed.ratio_y === 'number';
-    const pctLabel = hasPoint
-      ? `窗口输入位置 (${Math.round(parsed.ratio_x! * 100)}%, ${Math.round(parsed.ratio_y! * 100)}%)`
-      : '当前焦点输入框';
-    return {
-      actionKind: 'type',
-      controlLabel: pctLabel,
-      actionLabel: '输入文本内容',
-      proposedValue: parsed.value ?? '',
-    };
-  }
-  return {
-    actionKind: 'key',
-    controlLabel: '窗口键盘输入',
-    actionLabel: '发送按键',
-    proposedValue: (parsed.key || '').trim().toUpperCase(),
-  };
+  return best?.win ?? null;
 }
 
 function delayMs(ms: number): Promise<void> {

@@ -24,6 +24,7 @@ import type { ComputerStartTurnResponse__Output } from '../../../shared/gen/verd
 import type { GetComputerControlStatusResponse__Output } from '../../../shared/gen/verdor/core/v1/GetComputerControlStatusResponse';
 import type { SubmitTurnCommand } from '../../../shared/gen/verdor/core/v1/SubmitTurnCommand';
 import type { ComputerControlState } from '../../../shared/types/computer';
+import { logMainInfo, logMainWarn } from '../../app/logger';
 import { DEFAULT_NODE_ID, type GrpcClientPool } from '../client-pool';
 
 // ==============================
@@ -371,6 +372,11 @@ export class ComputerBridgeService implements ComputerBridgeClient {
 
     stream.on('error', (err: grpc.ServiceError) => {
       if (this.stream !== stream) return;
+      logMainWarn('computer-bridge', 'AttachComputerClient stream failed', {
+        code: err?.code,
+        details: err?.details || err?.message || 'unknown',
+        generation: gen,
+      });
       this.cleanupStreamRef(stream, 'computer_stream_error');
       if (
         err?.code === grpc.status.UNIMPLEMENTED ||
@@ -386,6 +392,7 @@ export class ComputerBridgeService implements ComputerBridgeClient {
 
     stream.on('end', () => {
       if (this.stream !== stream) return;
+      logMainInfo('computer-bridge', 'AttachComputerClient stream ended', { generation: gen });
       this.cleanupStreamRef(stream, 'computer_stream_ended');
       this.controller?.handleBridgeDisconnected('computer_stream_ended');
       if (this.running) this.scheduleReconnect();
@@ -393,6 +400,11 @@ export class ComputerBridgeService implements ComputerBridgeClient {
 
     this.reconnectAttempt = 0;
     this.attached = true;
+    logMainInfo('computer-bridge', 'AttachComputerClient stream attached', {
+      generation: gen,
+      platform: helloMeta.capabilities.platform,
+      sessionType: helloMeta.capabilities.sessionType,
+    });
     this.enqueueFrame({
       hello: {
         protocolVersion: 1,

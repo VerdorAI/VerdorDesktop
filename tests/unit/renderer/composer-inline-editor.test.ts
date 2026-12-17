@@ -589,6 +589,7 @@ describe('Composer V2 (design/0019 · Wave 1C)', () => {
         maxRollbackCheckpoints: 20,
         allowBrowserInternalCookies: false,
         browserUseAllowedDomains: null,
+        computerUseAllowedApps: null,
         harnesses: [],
         providers: [
           {
@@ -1110,6 +1111,7 @@ describe('Composer V2 (design/0019 · Wave 1C)', () => {
         maxRollbackCheckpoints: 20,
         allowBrowserInternalCookies: false,
         browserUseAllowedDomains: null,
+        computerUseAllowedApps: null,
         harnesses: [],
         providers: [
           {

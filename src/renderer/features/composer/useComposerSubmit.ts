@@ -12,7 +12,6 @@ import {
   markPendingGenieMessage,
 } from '@/components/ui/magic-send-genie';
 import { getVerdorClient } from '@/platform/runtime';
-import { useComputerStore } from '@/stores/computer.store';
 import { useProjectStore } from '@/stores/project.store';
 import { useArchiveActions } from '@/features/archive/ArchiveProvider';
 import { useArchiveStore } from '@/stores/archive.store';
@@ -670,53 +669,16 @@ export function useComposerSubmit({
             selectedSkillNames,
             availableSkillNames,
           );
-          const armedWelcomeWindow = useComputerStore.getState().getArmedWindow(null);
-          if (armedWelcomeWindow) {
-            const computerBridge = getVerdorClient().computer;
-            if (!computerBridge) {
-              pushToast('当前桌面环境暂不支持本地电脑控制，请关闭窗口授权后再试', 'error');
-              return 'failed';
-            }
-            const welcomeCmdId = getOrCreateStableClientCmdId(
-              buildSubmissionSignature({
-                sessionId: created.sessionId,
-                prompt: finalPrompt,
-                mentions,
-                attachments: preparedAttachments,
-                intent: 'DELIVERY_INTENT_AUTO',
-              }),
-            );
-            const startRes = await computerBridge.startTurnWithWindow({
-              sessionId: created.sessionId,
-              clientCmdId: welcomeCmdId,
-              targetId: armedWelcomeWindow.targetId,
-              targetAlias: armedWelcomeWindow.alias,
-              targetFingerprint: armedWelcomeWindow.fingerprint,
-              submitTurn: {
-                prompt: finalPrompt,
-                mentions,
-                ...(preparedAttachments.length > 0 ? { attachments: preparedAttachments } : {}),
-                ...(selectedModelProvider ? { modelProvider: selectedModelProvider } : {}),
-                ...(selectedModelId ? { modelId: selectedModelId } : {}),
-              },
-            });
-            if (!startRes?.ok) {
-              pushToast(startRes?.errorMessage || '启动电脑控制失败，请重新确认窗口', 'error');
-              return 'failed';
-            }
-            useComputerStore.getState().clearArmedWindowLocal(null);
-          } else {
-            await sendCommand({
-              sessionId: created.sessionId,
-              submitTurn: {
-                prompt: finalPrompt,
-                mentions,
-                ...(preparedAttachments.length > 0 ? { attachments: preparedAttachments } : {}),
-                ...(selectedModelProvider ? { modelProvider: selectedModelProvider } : {}),
-                ...(selectedModelId ? { modelId: selectedModelId } : {}),
-              },
-            });
-          }
+          await sendCommand({
+            sessionId: created.sessionId,
+            submitTurn: {
+              prompt: finalPrompt,
+              mentions,
+              ...(preparedAttachments.length > 0 ? { attachments: preparedAttachments } : {}),
+              ...(selectedModelProvider ? { modelProvider: selectedModelProvider } : {}),
+              ...(selectedModelId ? { modelId: selectedModelId } : {}),
+            },
+          });
           if (matchesDraft()) {
             setDraftWithSync('', submitSessionId);
             if (!legacyDaemonMode) projectState.setDraftRepoIds([]);
@@ -769,12 +731,6 @@ export function useComposerSubmit({
         ...(includeModelOverrideInTurn && selectedModelId ? { modelId: selectedModelId } : {}),
       };
       const effectiveModelOverride = confirmedModel ?? modelOverride;
-
-      const armedComputerWindow = useComputerStore.getState().getArmedWindow(effectiveSessionId);
-      if (armedComputerWindow && isTurnRunning) {
-        pushToast('当前轮次正在执行，请等待结束后再使用选定应用窗口', 'warning');
-        return 'skipped';
-      }
 
       // 3. 旧版无服务端队列时的本机待发降级路径（BUG 0106：仅保留给未启用 daemonFollowUp 的旧版 Daemon）。
       if (isTurnRunning || (!daemonFollowUp && hasLocalQueue && !isAnsweringIdleQuestion)) {
@@ -844,57 +800,6 @@ export function useComposerSubmit({
         ...(effectiveModelOverride.modelId ? { modelId: effectiveModelOverride.modelId } : {}),
         ...(isAnsweringIdleQuestion ? { isDecisionReply: true } : {}),
       };
-
-      // 4.1 若本轮已显式锁定单个应用窗口，必须走本地电脑控制专道，绝不允许静默回退为普通 sendCommand。
-      if (armedComputerWindow) {
-        const computerBridge = getVerdorClient().computer;
-        if (!computerBridge) {
-          pushToast('当前桌面环境暂不支持本地电脑控制，已中止发送', 'error');
-          return 'failed';
-        }
-        try {
-          markPendingGenieMessage(effectiveSessionId, finalPrompt);
-          const startRes = await computerBridge.startTurnWithWindow({
-            sessionId: effectiveSessionId,
-            clientCmdId,
-            targetId: armedComputerWindow.targetId,
-            targetAlias: armedComputerWindow.alias,
-            targetFingerprint: armedComputerWindow.fingerprint,
-            submitTurn: contentPayload,
-          });
-          if (!startRes?.ok) {
-            consumePendingGenieMessage(effectiveSessionId, finalPrompt);
-            clearStableClientCmdId(submissionSignature);
-            pushToast(
-              startRes?.errorMessage || '启动电脑控制失败，请核对目标窗口后重试',
-              'error',
-            );
-            return 'failed';
-          }
-          useComputerStore.getState().clearArmedWindowLocal(effectiveSessionId);
-          clearStableClientCmdId(submissionSignature);
-          clearSubmittedDraftAfterAck();
-          removeSentQuotes();
-          clearSentExternalFiles();
-          if (startRes.turnId) {
-            useSessionStore.getState().recordOptimisticUserTurn({
-              sessionId: effectiveSessionId,
-              turnId: startRes.turnId,
-              clientCmdId,
-              prompt: finalPrompt,
-              mentions,
-            });
-          }
-          return 'sent';
-        } catch (err) {
-          consumePendingGenieMessage(effectiveSessionId, finalPrompt);
-          pushToast(
-            err instanceof Error ? err.message : '启动电脑控制失败，已中止发送',
-            'error',
-          );
-          return 'failed';
-        }
-      }
 
       // 仅对绑定当前活跃轮的同轮插队（INSERT）携带 expectedTurnId；
       // 普通排队（ENQUEUE）/ 自动裁决（AUTO）/ 问答回复（REPLY）交由 Daemon 依执行时真实状态裁决，消除尾毫秒 CAS 拒单（BUG 0135）。

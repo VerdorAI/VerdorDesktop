@@ -906,6 +906,30 @@ function parseHandshakeResult(raw: Record<string, unknown>): HelperHandshakeResu
   const missing = Array.isArray(caps.missing_requirements)
     ? caps.missing_requirements.map((item) => String(item))
     : [];
+  const platform = typeof raw.platform === 'string' ? raw.platform : '';
+  const missingLower = missing.map((item) => item.trim().toLowerCase());
+  const missingScreenRecording = missingLower.some(
+    (item) => item === 'screen_recording_permission' || item === 'screen_recording',
+  );
+  const missingAccessibility = missingLower.some(
+    (item) =>
+      item === 'accessibility_permission' ||
+      item === 'accessibility' ||
+      item === 'atspi_unavailable' ||
+      item === 'atspi_disabled',
+  );
+  const inferredAccessibility: ComputerPermissionStatus = caps.semantic_read
+    ? 'granted'
+    : missingAccessibility || platform === 'darwin'
+      ? 'missing'
+      : 'unknown';
+  const inferredScreenRecording: ComputerPermissionStatus = caps.single_window_image
+    ? 'granted'
+    : missingScreenRecording
+      ? 'missing'
+      : platform && platform !== 'darwin'
+        ? 'unsupported'
+        : 'missing';
   const capabilities: ComputerCapabilitiesSnapshot = {
     semanticRead: Boolean(caps.semantic_read),
     semanticWrite: Boolean(caps.semantic_write),
@@ -914,13 +938,13 @@ function parseHandshakeResult(raw: Record<string, unknown>): HelperHandshakeResu
     independentStopReady: caps.independent_stop_ready !== false,
     humanInputDetection: Boolean(caps.human_input_detection),
     accessibilityPermission: parsePermissionStatus(
-      caps.accessibility_permission ?? (caps.semantic_read ? 'granted' : 'missing'),
+      caps.accessibility_permission ?? inferredAccessibility,
     ),
     screenRecordingPermission: parsePermissionStatus(
-      caps.screen_recording_permission ?? (caps.single_window_image ? 'granted' : 'missing'),
+      caps.screen_recording_permission ?? inferredScreenRecording,
     ),
     missingRequirements: missing,
-    platform: typeof raw.platform === 'string' ? raw.platform : undefined,
+    platform: platform || undefined,
     sessionType: typeof raw.session_type === 'string' ? raw.session_type : undefined,
   };
   return {

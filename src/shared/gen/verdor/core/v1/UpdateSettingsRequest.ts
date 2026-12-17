@@ -2,6 +2,7 @@
 
 import type { BambooCapabilitiesConfig as _verdor_core_v1_BambooCapabilitiesConfig, BambooCapabilitiesConfig__Output as _verdor_core_v1_BambooCapabilitiesConfig__Output } from '../../../verdor/core/v1/BambooCapabilitiesConfig';
 import type { BrowserAllowedDomains as _verdor_core_v1_BrowserAllowedDomains, BrowserAllowedDomains__Output as _verdor_core_v1_BrowserAllowedDomains__Output } from '../../../verdor/core/v1/BrowserAllowedDomains';
+import type { ComputerAllowedApps as _verdor_core_v1_ComputerAllowedApps, ComputerAllowedApps__Output as _verdor_core_v1_ComputerAllowedApps__Output } from '../../../verdor/core/v1/ComputerAllowedApps';
 
 export interface UpdateSettingsRequest {
   'defaultProvider'?: (string);
@@ -25,6 +26,7 @@ export interface UpdateSettingsRequest {
   'browserUseAllowedDomains'?: (_verdor_core_v1_BrowserAllowedDomains | null);
   'computerUseEnabled'?: (boolean);
   'computerUseImagesEnabled'?: (boolean);
+  'computerUseAllowedApps'?: (_verdor_core_v1_ComputerAllowedApps | null);
   '_defaultProvider'?: "defaultProvider";
   '_defaultModel'?: "defaultModel";
   '_defaultThinkingLevel'?: "defaultThinkingLevel";
@@ -68,6 +70,7 @@ export interface UpdateSettingsRequest__Output {
   'browserUseAllowedDomains': (_verdor_core_v1_BrowserAllowedDomains__Output | null);
   'computerUseEnabled'?: (boolean);
   'computerUseImagesEnabled'?: (boolean);
+  'computerUseAllowedApps': (_verdor_core_v1_ComputerAllowedApps__Output | null);
   '_defaultProvider'?: "defaultProvider";
   '_defaultModel'?: "defaultModel";
   '_defaultThinkingLevel'?: "defaultThinkingLevel";

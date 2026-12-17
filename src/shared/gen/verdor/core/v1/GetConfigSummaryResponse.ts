@@ -6,6 +6,7 @@ import type { InstructionSnapshotMeta as _verdor_core_v1_InstructionSnapshotMeta
 import type { BambooCapabilitiesConfig as _verdor_core_v1_BambooCapabilitiesConfig, BambooCapabilitiesConfig__Output as _verdor_core_v1_BambooCapabilitiesConfig__Output } from '../../../verdor/core/v1/BambooCapabilitiesConfig';
 import type { CustomAcpProviderSummary as _verdor_core_v1_CustomAcpProviderSummary, CustomAcpProviderSummary__Output as _verdor_core_v1_CustomAcpProviderSummary__Output } from '../../../verdor/core/v1/CustomAcpProviderSummary';
 import type { BrowserAllowedDomains as _verdor_core_v1_BrowserAllowedDomains, BrowserAllowedDomains__Output as _verdor_core_v1_BrowserAllowedDomains__Output } from '../../../verdor/core/v1/BrowserAllowedDomains';
+import type { ComputerAllowedApps as _verdor_core_v1_ComputerAllowedApps, ComputerAllowedApps__Output as _verdor_core_v1_ComputerAllowedApps__Output } from '../../../verdor/core/v1/ComputerAllowedApps';
 
 export interface GetConfigSummaryResponse {
   'defaultProvider'?: (string);
@@ -39,6 +40,7 @@ export interface GetConfigSummaryResponse {
   'browserUseAllowedDomains'?: (_verdor_core_v1_BrowserAllowedDomains | null);
   'computerUseEnabled'?: (boolean);
   'computerUseImagesEnabled'?: (boolean);
+  'computerUseAllowedApps'?: (_verdor_core_v1_ComputerAllowedApps | null);
   '_browserUseEnabled'?: "browserUseEnabled";
   '_enableFullCdpAccess'?: "enableFullCdpAccess";
   '_computerUseEnabled'?: "computerUseEnabled";
@@ -77,6 +79,7 @@ export interface GetConfigSummaryResponse__Output {
   'browserUseAllowedDomains': (_verdor_core_v1_BrowserAllowedDomains__Output | null);
   'computerUseEnabled'?: (boolean);
   'computerUseImagesEnabled'?: (boolean);
+  'computerUseAllowedApps': (_verdor_core_v1_ComputerAllowedApps__Output | null);
   '_browserUseEnabled'?: "browserUseEnabled";
   '_enableFullCdpAccess'?: "enableFullCdpAccess";
   '_computerUseEnabled'?: "computerUseEnabled";

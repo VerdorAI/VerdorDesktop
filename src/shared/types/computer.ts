@@ -24,8 +24,19 @@ export type ComputerControlState =
 /** 独立非激活控制浮窗或主界面发出的用户控制意图。 */
 export type ComputerControlIntent = 'takeover' | 'handback' | 'stop';
 
-/** 高风险写操作或单帧图像发送的本地显式确认结果（严禁持久化永久授权）。 */
+/** 首次软件授权或显式确认的本地裁决结果。 */
 export type ComputerConfirmDecision = 'allow_once' | 'deny';
+
+/** 将应用标识归一化为稳定小写键（用于本机已授权软件白名单匹配，与 Daemon `NormalizeComputerAppID` 对齐）。 */
+export function normalizeComputerAppId(raw?: string | null): string {
+  const trimmed = String(raw ?? '').trim().toLowerCase();
+  if (!trimmed || trimmed.length > 160) return '';
+  for (let i = 0; i < trimmed.length; i++) {
+    const code = trimmed.charCodeAt(i);
+    if (code < 0x20 || code === 0x7f) return '';
+  }
+  return trimmed;
+}
 
 /** 宿主机单项权限状态。 */
 export type ComputerPermissionStatus = 'granted' | 'missing' | 'unsupported' | 'unknown';
@@ -61,7 +72,7 @@ export interface ComputerWindowBoundsDip {
   readonly cornerRadius?: number;
 }
 
-/** 本轮可由用户手动授权读取/操作的单个应用窗口摘要。 */
+/** 当前可由智能体选择或授权的单个应用窗口摘要。 */
 export interface ComputerEligibleWindow {
   /** 本机主进程与辅助程序间的不透明目标索引键（不暴露进程号）。 */
   readonly targetId: string;
@@ -69,6 +80,8 @@ export interface ComputerEligibleWindow {
   readonly alias: string;
   /** 目标窗口身份指纹（用于校验窗口归属与防偷梁换柱）。 */
   readonly fingerprint: string;
+  /** 归一化后的软件稳定标识（如 macOS Bundle ID、Linux `.desktop` ID、Windows 应用标识）。 */
+  readonly appId?: string;
   /** 应用显示名称（如“备忘录”“表格”）。 */
   readonly appName: string;
   /** 窗口标题。 */
@@ -103,6 +116,7 @@ export interface ComputerLeaseStatus {
   readonly controlEpoch: number;
   readonly state: ComputerControlState;
   readonly targetAlias: string;
+  readonly appId?: string;
   readonly appName: string;
   readonly windowTitle?: string;
   readonly targetAlive: boolean;
@@ -124,16 +138,25 @@ export interface ComputerHandbackHint {
   readonly reason?: string;
 }
 
-/** 本地显式动作或单帧画面确认卡片数据。 */
+/** 本地首次软件授权或显式确认卡片数据。 */
 export interface ComputerConfirmRequest {
   readonly confirmId: string;
   readonly leaseId: string;
   readonly controlEpoch: number;
+  readonly appId?: string;
   readonly appName: string;
   readonly windowTitle?: string;
   readonly controlLabel: string;
   readonly actionLabel: string;
-  readonly actionKind: 'press' | 'set_value' | 'click' | 'type' | 'key' | 'scroll' | 'send_image';
+  readonly actionKind:
+    | 'authorize_app'
+    | 'press'
+    | 'set_value'
+    | 'click'
+    | 'type'
+    | 'key'
+    | 'scroll'
+    | 'send_image';
   readonly proposedValue?: string;
   /** 仅允许经严格校验的 `data:image/...;base64,...` 单帧窗口缩略图。 */
   readonly previewImageDataUrl?: string;
@@ -145,6 +168,8 @@ export interface ComputerControlStatusSnapshot {
   readonly imagesEnabled: boolean;
   readonly localTransportReady: boolean;
   readonly capabilities: ComputerCapabilitiesSnapshot;
+  /** 已通过首次人工确认并记住的本机软件标识列表（随时可在设置中撤销）。 */
+  readonly allowedApps: readonly string[];
   readonly activeLease: ComputerLeaseStatus | null;
   readonly handbackHint: ComputerHandbackHint | null;
   readonly pendingConfirm: ComputerConfirmRequest | null;

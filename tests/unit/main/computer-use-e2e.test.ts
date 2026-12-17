@@ -275,19 +275,6 @@ describe('Computer Use E2E', () => {
         },
       },
       {
-        label: 'occluded',
-        poll: {
-          alive: true,
-          frontmost: true,
-          boundsDip: { x: 100, y: 120, width: 780, height: 560 },
-          screenLocked: false,
-          userIntervened: false,
-          interventionReason: '',
-          isMinimized: false,
-          occluded: true,
-        },
-      },
-      {
         label: 'undersized',
         poll: {
           alive: true,
@@ -365,13 +352,12 @@ describe('Computer Use E2E', () => {
       expect(releaseSpy).toHaveBeenCalledTimes(1);
     }
 
-    // 情况 2：目标窗口已展开但透明景深光幕未能就绪 -> 阻塞动画与发送并清理。
+    // 情况 2：窗口被遮挡（非最小化）时允许后台继续绑定控制，仅自动跳过外部贴窗光幕防穿透。
     {
       const timeline: string[] = [];
-      const overlay = createMockOverlayManager(timeline, false);
+      const overlay = createMockOverlayManager(timeline, true);
       const controlWindow = createMockControlWindow();
       const bridge = createMockBridge(timeline);
-      const releaseSpy = vi.fn(async () => undefined);
       const helper: ComputerHelperTransport = {
         handshake: vi.fn(async () => baseHandshake),
         listWindows: vi.fn(async () => []),
@@ -392,16 +378,16 @@ describe('Computer Use E2E', () => {
           timeline.push('helper:pollWindowState');
           return {
             alive: true,
-            frontmost: true,
+            frontmost: false,
             boundsDip: { x: 100, y: 120, width: 780, height: 560 },
             screenLocked: false,
             userIntervened: false,
             interventionReason: '',
             isMinimized: false,
-            occluded: false,
+            occluded: true,
           };
         }),
-        release: releaseSpy,
+        release: vi.fn(async () => undefined),
         shutdown: vi.fn(async () => undefined),
       };
 
@@ -421,22 +407,17 @@ describe('Computer Use E2E', () => {
       });
 
       const res = await controller.startTurnWithWindow({
-        sessionId: 'sess_overlay_not_ready',
-        clientCmdId: 'cmd_overlay_not_ready',
+        sessionId: 'sess_occluded_bg',
+        clientCmdId: 'cmd_occluded_bg',
         targetId: 'fp-1',
         targetAlias: '工单客户端 #a',
         targetFingerprint: 'fp-1',
         submitTurn: { prompt: '请读取工单说明', mentions: [] },
       });
 
-      expect(res.ok).toBe(false);
-      expect(res.errorCode).toBe('overlay_not_ready');
+      expect(res.ok).toBe(true);
+      expect(overlay.setExternalMode).toHaveBeenCalledTimes(0);
       expect(overlay.triggerScanWave).toHaveBeenCalledTimes(0);
-      expect(bridge.prepareTurn).toHaveBeenCalledTimes(0);
-      expect(bridge.startTurn).toHaveBeenCalledTimes(0);
-      expect(overlay.dispose).toHaveBeenCalledTimes(1);
-      expect(controlWindow.getState().visible).toBe(false);
-      expect(releaseSpy).toHaveBeenCalledTimes(1);
     }
 
     // 情况 3：窗口与景深光幕均完全展开后，严格按序执行并触发扫屏动画与 Prepare -> Start。
@@ -614,9 +595,8 @@ describe('Computer Use E2E', () => {
     expect(pwNode.value).toBeUndefined();
     expect(pwNode.actions).toEqual([]);
 
-    // 2. 发起 set_value -> 进入 awaiting_confirmation -> 点击“仅此一次允许” -> 虚拟鼠标滑行 + 派发。
-    const confirmPromise = controlWindow.waitForPendingConfirm();
-    const actPromise = controller.handleDaemonCommand(
+    // 2. 已建立受控租约后发起 set_value -> 免逐动作二次确认，直接虚拟鼠标滑行 + 派发。
+    const actRes = await controller.handleDaemonCommand(
       makeDaemonCmd({
         requestId: 'req_act_1',
         sessionId: 'sess_ticket',
@@ -632,15 +612,6 @@ describe('Computer Use E2E', () => {
         }),
       }),
     );
-
-    const confirmId = await confirmPromise;
-    const statusDuringConfirm = await controller.getStatus('sess_ticket');
-    expect(statusDuringConfirm.activeLease?.state).toBe('awaiting_confirmation');
-    expect(statusDuringConfirm.pendingConfirm?.actionKind).toBe('set_value');
-    expect(statusDuringConfirm.pendingConfirm?.proposedValue).toBe('已完成核验');
-
-    controller.handleControlWindowConfirmDecision(confirmId, 'allow_once');
-    const actRes = await actPromise;
     expect(actRes.ok).toBe(true);
     expect(actRes.delivery).toBe('COMPUTER_DELIVERY_OUTCOME_DISPATCHED');
     expect(overlay.moveVirtualCursor).toHaveBeenCalledTimes(1);
@@ -726,7 +697,7 @@ describe('Computer Use E2E', () => {
     const tmpDir = createTempDir('verdor-cu-cancel-unknown-');
     const stateCancelFile = path.join(tmpDir, 'cancel-state.json');
 
-    // A. 等待确认期间取消 -> NOT_DISPATCHED 且 0 次 OS 派发
+    // A. 等待首次软件授权确认期间取消 -> NOT_DISPATCHED 且 0 次 OS 派发
     {
       const helper = new ComputerHelperClient({
         isPackaged: false,
@@ -737,9 +708,10 @@ describe('Computer Use E2E', () => {
         },
       });
       helpersToShutdown.push(helper);
+      const controlWin = createMockControlWindow();
       const controller = new ComputerController({
         overlayManager: createMockOverlayManager(),
-        controlWindow: createMockControlWindow(),
+        controlWindow: controlWin,
         helperClient: helper,
         bridge: createMockBridge(),
         lockDir: path.join(tmpDir, 'locks-cancel'),
@@ -752,60 +724,30 @@ describe('Computer Use E2E', () => {
         imagesEnabled: false,
       });
 
-      const start = await controller.startTurnWithWindow({
-        sessionId: 'sess_cancel',
-        clientCmdId: 'cmd_cancel',
-        targetId: 'fake:41001:1734330001000:w_ticket_a',
-        targetAlias: '工单客户端 #a',
-        targetFingerprint: 'fake:41001:1734330001000:w_ticket_a',
-        submitTurn: { prompt: '测试取消', mentions: [] },
-      });
-      const leaseId = start.leaseId!;
-      const obs = await controller.handleDaemonCommand(
-        makeDaemonCmd({
-          requestId: 'req_obs_cancel',
-          sessionId: 'sess_cancel',
-          turnId: start.turnId ?? 'turn_cancel',
-          leaseId,
-          operation: 'observe',
-        }),
-      );
-      const obsData = JSON.parse(obs.resultJson || '{}') as {
-        snapshot_id: string;
-        nodes: Array<{ ref: string; label: string }>;
-      };
-      const descRef = obsData.nodes.find((n) => n.label === '说明')!.ref;
-
-      const controlWin = (controller as unknown as { controlWindow: ReturnType<typeof createMockControlWindow> })
-        .controlWindow;
       const confirmReady = controlWin.waitForPendingConfirm();
-      const actPromise = controller.handleDaemonCommand(
+      const selectPromise = controller.handleDaemonCommand(
         makeDaemonCmd({
-          requestId: 'req_act_to_cancel',
+          requestId: 'req_sel_to_cancel',
           sessionId: 'sess_cancel',
-          turnId: start.turnId ?? 'turn_cancel',
-          leaseId,
-          operation: 'act',
+          turnId: 'turn_cancel',
+          leaseId: 'lease_cancel_1',
+          operation: 'select_window',
           payloadJson: JSON.stringify({
-            snapshot: obsData.snapshot_id,
-            ref: descRef,
-            action: 'set_value',
-            value: '不该被写入',
+            target_id: 'fake:41001:1734330001000:w_ticket_a',
           }),
         }),
       );
       await confirmReady;
       controller.handleDaemonCancel({
-        requestId: 'req_act_to_cancel',
-        leaseId,
+        requestId: 'req_sel_to_cancel',
+        leaseId: 'lease_cancel_1',
         reason: 'timeout',
       });
-      const cancelledResp = await actPromise;
+      const cancelledResp = await selectPromise;
       expect(cancelledResp.ok).toBe(false);
       expect(cancelledResp.delivery).toBe('COMPUTER_DELIVERY_OUTCOME_NOT_DISPATCHED');
       expect(cancelledResp.errorCode).toBe('canceled');
 
-      await controller.stop(leaseId);
       const cancelState = JSON.parse(fs.readFileSync(stateCancelFile, 'utf8')) as {
         dispatches: unknown[];
       };
@@ -867,8 +809,7 @@ describe('Computer Use E2E', () => {
       };
       const saveBtnRef = obsData.nodes.find((n) => n.label === '暂存')!.ref;
 
-      const confirmPromise = controlWindow.waitForPendingConfirm();
-      const actPromise = controller.handleDaemonCommand(
+      const unknownResp = await controller.handleDaemonCommand(
         makeDaemonCmd({
           requestId: 'req_act_unknown',
           sessionId: 'sess_unknown',
@@ -882,9 +823,6 @@ describe('Computer Use E2E', () => {
           }),
         }),
       );
-      const confirmId = await confirmPromise;
-      controller.handleControlWindowConfirmDecision(confirmId, 'allow_once');
-      const unknownResp = await actPromise;
       expect(unknownResp.ok).toBe(false);
       expect(unknownResp.delivery).toBe('COMPUTER_DELIVERY_OUTCOME_UNKNOWN');
       expect(unknownResp.errorCode).toBe('delivery_unknown');
@@ -1288,8 +1226,8 @@ describe('Computer Use E2E', () => {
     );
     expect(bgObs.ok).toBe(true);
 
-    // 5. 后台状态执行 act，由主窗口 DockedRim 通道 respondConfirmation 完成本地一次一确认并成功派发。
-    const actPromise = controller.handleDaemonCommand(
+    // 5. 后台状态执行 act：已授权软件免逐动作弹窗直接派发，且主窗在前台时顶部浮窗仍保持隐藏。
+    const actResp = await controller.handleDaemonCommand(
       makeDaemonCmd({
         requestId: 'req_act_bg',
         sessionId: 'sess_bg',
@@ -1303,17 +1241,7 @@ describe('Computer Use E2E', () => {
         }),
       }),
     );
-    await new Promise((r) => setTimeout(r, 20));
-    const pendingSnap = await controller.getStatus('sess_bg');
-    expect(pendingSnap.pendingConfirm?.confirmId).toBeTruthy();
-    // 主窗在前台，顶部浮窗仍然保持隐藏！
     expect(controlWindow.getState().visible).toBe(false);
-    const confirmRes = controller.respondConfirmation(
-      pendingSnap.pendingConfirm!.confirmId,
-      'allow_once',
-    );
-    expect(confirmRes.ok).toBe(true);
-    const actResp = await actPromise;
     expect(actResp.ok).toBe(true);
 
     // 6. 目标窗恢复可见并在窗口内首次人工单击：仅在共享光幕弹出轻提醒，绝不暂停。

@@ -712,7 +712,16 @@ const CONTROL_WINDOW_HTML = `<!doctype html>
         }
         currentConfirmId = c.confirmId;
         confirmCard.hidden = false;
-        confirmTitle.textContent = c.actionKind === 'send_image' ? '确认发送单帧窗口画面' : '确认窗口操作';
+        if (c.actionKind === 'authorize_app') {
+          confirmTitle.textContent = '首次授权操作应用';
+          btnAllowOnce.textContent = '允许此软件';
+        } else if (c.actionKind === 'send_image') {
+          confirmTitle.textContent = '确认发送单帧窗口画面';
+          btnAllowOnce.textContent = '仅这一次';
+        } else {
+          confirmTitle.textContent = '确认窗口操作';
+          btnAllowOnce.textContent = '仅这一次';
+        }
         confirmApp.textContent = c.appName || '';
         confirmDetail.textContent = [c.controlLabel, c.actionLabel].filter(Boolean).join(' · ');
 

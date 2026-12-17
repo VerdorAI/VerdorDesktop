@@ -45,6 +45,129 @@ bool check_x11_compositor() {
   return has_cm;
 }
 
+bool inspect_logind_session_object(GDBusConnection* sys_bus, const gchar* obj_path,
+                                   bool& out_active, bool& out_remote, bool& out_locked,
+                                   std::string& out_type) {
+  GError* err = nullptr;
+  GVariant* props_ret = g_dbus_connection_call_sync(
+      sys_bus,
+      "org.freedesktop.login1",
+      obj_path,
+      "org.freedesktop.DBus.Properties",
+      "GetAll",
+      g_variant_new("(s)", "org.freedesktop.login1.Session"),
+      G_VARIANT_TYPE("(a{sv})"),
+      G_DBUS_CALL_FLAGS_NONE,
+      1000,
+      nullptr,
+      &err);
+  if (!props_ret) {
+    if (err) g_error_free(err);
+    return false;
+  }
+
+  bool ok = false;
+  GVariant* dict = nullptr;
+  g_variant_get(props_ret, "(@a{sv})", &dict);
+  if (dict) {
+    gboolean active = FALSE;
+    gboolean remote = FALSE;
+    gboolean locked_hint = FALSE;
+    const gchar* logind_type = nullptr;
+    g_variant_lookup(dict, "Active", "b", &active);
+    g_variant_lookup(dict, "Remote", "b", &remote);
+    g_variant_lookup(dict, "LockedHint", "b", &locked_hint);
+    g_variant_lookup(dict, "Type", "&s", &logind_type);
+
+    out_active = (active == TRUE);
+    out_remote = (remote == TRUE);
+    out_locked = (locked_hint == TRUE);
+    out_type = logind_type ? std::string(logind_type) : std::string();
+    ok = true;
+    g_variant_unref(dict);
+  }
+  g_variant_unref(props_ret);
+  return ok;
+}
+
+bool find_active_graphical_session_for_uid(GDBusConnection* sys_bus, guint32 target_uid,
+                                           SessionProbeInfo& info) {
+  GError* err = nullptr;
+  GVariant* list_ret = g_dbus_connection_call_sync(
+      sys_bus,
+      "org.freedesktop.login1",
+      "/org/freedesktop/login1",
+      "org.freedesktop.login1.Manager",
+      "ListSessions",
+      nullptr,
+      G_VARIANT_TYPE("(a(susso))"),
+      G_DBUS_CALL_FLAGS_NONE,
+      1000,
+      nullptr,
+      &err);
+  if (!list_ret) {
+    if (err) g_error_free(err);
+    return false;
+  }
+
+  GVariantIter* iter = nullptr;
+  g_variant_get(list_ret, "(a(susso))", &iter);
+  bool found_unlocked = false;
+  bool found_locked = false;
+  std::string locked_type;
+
+  if (iter) {
+    const gchar* sid = nullptr;
+    guint32 uid = 0;
+    const gchar* user = nullptr;
+    const gchar* seat = nullptr;
+    const gchar* obj_path = nullptr;
+    while (g_variant_iter_loop(iter, "(&su&s&s&o)", &sid, &uid, &user, &seat, &obj_path)) {
+      if (uid != target_uid || !obj_path || !*obj_path) {
+        continue;
+      }
+      bool active = false;
+      bool remote = false;
+      bool locked = false;
+      std::string stype;
+      if (!inspect_logind_session_object(sys_bus, obj_path, active, remote, locked, stype)) {
+        continue;
+      }
+      const bool graphical = (stype == "wayland" || stype == "x11");
+      if (!active || remote || !graphical) {
+        continue;
+      }
+      if (!locked) {
+        info.remote_session = false;
+        info.screen_locked = false;
+        info.active_local_session = true;
+        info.session_type = stype;
+        found_unlocked = true;
+        break;
+      }
+      if (!found_locked) {
+        found_locked = true;
+        locked_type = stype;
+      }
+    }
+    g_variant_iter_free(iter);
+  }
+
+  g_variant_unref(list_ret);
+
+  if (found_unlocked) {
+    return true;
+  }
+  if (found_locked) {
+    info.remote_session = false;
+    info.screen_locked = true;
+    info.active_local_session = true;
+    info.session_type = locked_type;
+    return true;
+  }
+  return false;
+}
+
 void probe_logind_session(SessionProbeInfo& info) {
   GError* err = nullptr;
   GDBusConnection* sys_bus = g_bus_get_sync(G_BUS_TYPE_SYSTEM, nullptr, &err);
@@ -72,52 +195,31 @@ void probe_logind_session(SessionProbeInfo& info) {
 
   if (!sess_ret) {
     if (err) g_error_free(err);
+    // KDE Plasma / GNOME Wayland 下的用户态 systemd 应用运行于 user@<uid>.service，
+    // GetSessionByPID 会返回 NoSessionForPID；此时按当前 UID 检索活跃的本地图形会话。
+    if (!find_active_graphical_session_for_uid(sys_bus, static_cast<guint32>(getuid()), info)) {
+      info.missing_requirements.push_back("logind_session_not_found");
+      info.active_local_session = false;
+    }
     g_object_unref(sys_bus);
-    info.missing_requirements.push_back("logind_session_not_found");
-    info.active_local_session = false;
     return;
   }
 
   const gchar* obj_path = nullptr;
   g_variant_get(sess_ret, "(&o)", &obj_path);
 
-  GVariant* props_ret = g_dbus_connection_call_sync(
-      sys_bus,
-      "org.freedesktop.login1",
-      obj_path,
-      "org.freedesktop.DBus.Properties",
-      "GetAll",
-      g_variant_new("(s)", "org.freedesktop.login1.Session"),
-      G_VARIANT_TYPE("(a{sv})"),
-      G_DBUS_CALL_FLAGS_NONE,
-      1000,
-      nullptr,
-      &err);
-
-  if (props_ret) {
-    GVariant* dict = nullptr;
-    g_variant_get(props_ret, "(@a{sv})", &dict);
-    if (dict) {
-      gboolean active = FALSE;
-      gboolean remote = FALSE;
-      gboolean locked_hint = FALSE;
-      const gchar* logind_type = nullptr;
-      g_variant_lookup(dict, "Active", "b", &active);
-      g_variant_lookup(dict, "Remote", "b", &remote);
-      g_variant_lookup(dict, "LockedHint", "b", &locked_hint);
-      g_variant_lookup(dict, "Type", "&s", &logind_type);
-
-      info.remote_session = (remote == TRUE);
-      info.screen_locked = (locked_hint == TRUE);
-      info.active_local_session = (active == TRUE) && !info.remote_session;
-      if (logind_type && (std::strcmp(logind_type, "x11") == 0 || std::strcmp(logind_type, "wayland") == 0)) {
-        info.session_type = logind_type;
-      }
-      g_variant_unref(dict);
+  bool active = false;
+  bool remote = false;
+  bool locked_hint = false;
+  std::string logind_type;
+  if (inspect_logind_session_object(sys_bus, obj_path, active, remote, locked_hint, logind_type)) {
+    info.remote_session = remote;
+    info.screen_locked = locked_hint;
+    info.active_local_session = active && !info.remote_session;
+    if (logind_type == "x11" || logind_type == "wayland") {
+      info.session_type = logind_type;
     }
-    g_variant_unref(props_ret);
   } else {
-    if (err) g_error_free(err);
     info.missing_requirements.push_back("logind_properties_unavailable");
   }
 

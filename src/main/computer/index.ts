@@ -36,6 +36,16 @@ export {
   type ResolvedHelperExecutable,
 } from './helper-client';
 export {
+  DesktopAppLauncher,
+  deriveWindowAppId,
+  isDeniedComputerApp,
+  matchInstalledApp,
+  scanLinuxDesktopEntries,
+  type ComputerAppLauncher,
+  type FindInstalledAppQuery,
+  type InstalledDesktopApp,
+} from './app-launcher';
+export {
   ComputerController,
   type ComputerControllerDeps,
 } from './computer-controller';

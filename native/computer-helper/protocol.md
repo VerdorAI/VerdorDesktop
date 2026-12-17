@@ -4,6 +4,7 @@
 
 - **Framing**: Newline-delimited JSON (NDJSON, UTF-8, one compact JSON object per `\n`-terminated line) over `stdin` (requests from Desktop main process) and `stdout` (responses from native helper).
 - **No Network Ports**: The helper MUST NOT open any TCP/UDP sockets, HTTP listeners, or IPC ports outside its inherited `stdin`/`stdout` parent-child pipe.
+- **Process Boundary**: Application discovery, first-time per-app user authorization (`computer_use.allowed_apps`), and safe no-shell launching (`verdor_computer_open_app`) live in the Electron main process (`src/main/computer/app-launcher.ts` & `computer-controller.ts`). The native helper remains strictly focused on session probing, window enumeration/binding, accessibility tree observation, and single-window action dispatch.
 - **Logging Privacy Redaction**: Operational diagnostics go ONLY to `stderr`. **Zero plaintext user text, window titles, control labels/values, passwords, or screenshot bytes/Base64 may ever be written to `stderr`.**
 - **Parent-Exit / Stdin EOF Contract**:
   - Reading `EOF` (or broken pipe) on `stdin` MUST immediately abort all queued/un-dispatched requests (marking them `not_dispatched`), clear in-memory snapshot refs, release the single-occupant graphical-session lock, and exit with status code `0`.
@@ -101,6 +102,8 @@ Result:
 - `platform`: `"darwin" | "win32" | "linux"`
 - `arch`: `"arm64" | "x64"`
 - `session_type`: `"aqua" | "console" | "rdp" | "x11" | "wayland" | "headless"`
+- **Linux `systemd-logind` Fallback**: On modern KDE Plasma / GNOME Wayland desktops, GUI apps run inside `user@<uid>.service/app.slice` where `GetSessionByPID` returns `NoSessionForPID`. The Linux helper MUST fall back to `org.freedesktop.login1.Manager.ListSessions` for the current `uid` to locate an active non-remote graphical (`wayland` / `x11`) session before declaring `headless`.
+- **Occlusion Handling**: Being occluded by Verdor or another window does NOT prevent binding or semantic background execution on non-minimized windows; Desktop hides the visual DoF overlay while `occluded: true`.
 - `signing_subject`: Code-signing identifier / subject on macOS (or `"ad-hoc"` / `"unsigned"`), certificate subject or `"unsigned"` on Windows, `"elf-unsigned"` / build identity on Linux.
 - `capabilities.missing_requirements`: Machine-readable strings explaining degraded capabilities (e.g. `accessibility_permission`, `screen_recording_permission`, `console_graphical_session`, `screen_locked`, `x11_compositor_missing`, `wayland_window_bounds_unavailable`, `wayland_global_shortcuts_portal_missing`, `wayland_screencast_portal_missing`, `atspi_unavailable`, `independent_stop_entry_missing`).
 

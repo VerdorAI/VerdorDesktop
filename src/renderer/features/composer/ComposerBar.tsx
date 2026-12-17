@@ -19,7 +19,7 @@ import { useLabelDropZone } from '@/components/label-drag';
 import { evaluateHarnessCapabilities } from '@/entities/harness/capabilities';
 import { cn } from '@/lib/utils';
 import { getPlatformCapabilities, getVerdorClient } from '@/platform';
-import { resolveArmedSessionKey, useComputerStore } from '@/stores/computer.store';
+import { useComputerStore } from '@/stores/computer.store';
 import { useConnectionStore } from '@/stores/connection.store';
 import { usePluginStore } from '@/stores/plugin.store';
 import {
@@ -357,22 +357,9 @@ const DraftComposer = React.memo(function DraftComposer({
   const canUseComputerControl = getPlatformCapabilities().canUseComputerControl;
   const computerGateEligible =
     canUseComputerControl && isLocalTransport && connectionStatus === 'connected';
-  const armedSessionKey = resolveArmedSessionKey(propSessionId ?? storeActiveSessionId);
-  const armedComputerWindow = useComputerStore(
-    (s) => s.armedBySession[armedSessionKey] ?? null,
-  );
-  const computerWindows = useComputerStore((s) => s.windows);
-  const loadingComputerWindows = useComputerStore((s) => s.loadingWindows);
-  const computerWindowsError = useComputerStore((s) => s.windowsError);
-  const computerStatus = useComputerStore((s) => s.status);
   const computerActiveLease = useComputerStore((s) => s.activeLease);
   const computerHandbackHint = useComputerStore((s) => s.handbackHint);
   const computerPendingConfirm = useComputerStore((s) => s.pendingLocalConfirm);
-  const computerUseEnabled =
-    computerGateEligible &&
-    Boolean(
-      computerStatus?.computerUseEnabled ?? storeConfigSummary?.computerUseEnabled,
-    );
 
   React.useEffect(() => {
     if (!computerGateEligible) return;
@@ -2274,20 +2261,6 @@ const DraftComposer = React.memo(function DraftComposer({
               onInterrupt={() => void handleInterrupt()}
               submitDisabled={submitDisabled}
               onSubmit={() => handleSubmitWithDraftReset()}
-              showComputerUse={computerUseEnabled}
-              computerWindows={computerWindows}
-              loadingComputerWindows={loadingComputerWindows}
-              computerWindowsError={computerWindowsError}
-              armedComputerWindow={armedComputerWindow}
-              onRefreshComputerWindows={() =>
-                void useComputerStore.getState().refreshWindows()
-              }
-              onArmComputerWindow={(win) =>
-                useComputerStore.getState().armWindowForTurn(effectiveSessionId, win).then(() => {})
-              }
-              onClearArmedComputerWindow={() =>
-                useComputerStore.getState().clearArmedWindow(effectiveSessionId)
-              }
             />
             </div>
           </div>

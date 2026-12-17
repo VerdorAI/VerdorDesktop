@@ -15,6 +15,7 @@ export interface GetComputerControlStatusResponse {
   'state'?: (_verdor_core_v1_ComputerControlState);
   'controlEpoch'?: (number | string | Long);
   'targetAlias'?: (string);
+  'allowedApps'?: (string)[];
 }
 
 export interface GetComputerControlStatusResponse__Output {
@@ -28,4 +29,5 @@ export interface GetComputerControlStatusResponse__Output {
   'state': (_verdor_core_v1_ComputerControlState__Output);
   'controlEpoch': (string);
   'targetAlias': (string);
+  'allowedApps': (string)[];
 }

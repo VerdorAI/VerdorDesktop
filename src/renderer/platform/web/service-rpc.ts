@@ -1981,6 +1981,9 @@ export async function updateSettingsViaConnect(
     ...(req.computerUseImagesEnabled !== undefined
       ? { computerUseImagesEnabled: req.computerUseImagesEnabled }
       : {}),
+    ...(req.computerUseAllowedApps !== undefined
+      ? { computerUseAllowedApps: { appIds: [...req.computerUseAllowedApps] } }
+      : {}),
     ...(req.bambooCapabilities !== undefined && req.bambooCapabilities !== null
       ? {
           bambooCapabilities: {

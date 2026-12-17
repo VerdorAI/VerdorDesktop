@@ -122,6 +122,7 @@ function makeConfigSummary(
     maxRollbackCheckpoints: 20,
     allowBrowserInternalCookies: false,
     browserUseAllowedDomains: null,
+    computerUseAllowedApps: null,
     harnesses: [],
     customAcpProviders: [],
     providers: [],

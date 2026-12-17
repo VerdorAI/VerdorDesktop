@@ -10,10 +10,7 @@ import { ApprovalItem } from '@/features/approval/ApprovalItem';
 import { isComputerUseApproval } from '@/features/approval/approvalPreview';
 import { ComputerHandbackBanner } from '@/features/composer/ComputerHandbackBanner';
 import { ComputerUseRimContent } from '@/features/composer/ComputerUseRimContent';
-import {
-  ComputerWindowPickerContent,
-  isEligibleWindowExpanded,
-} from '@/features/composer/ComputerWindowPickerPopover';
+import { ComposerToolbar } from '@/features/composer/ComposerToolbar';
 import { useComposerSubmit, type UseComposerSubmitResult } from '@/features/composer/useComposerSubmit';
 import { BrowserControlPill } from '@/features/right-side/browser/BrowserControlPill';
 import { searchSettingsItems } from '@/features/settings/searchIndex';
@@ -133,17 +130,19 @@ describe('Track 2B Computer Use UI, Contracts & Approval Guards', () => {
     const localElectronDefaultHtml = renderToStaticMarkup(React.createElement(ConversationsPrivacySection, {}));
     expect(localElectronDefaultHtml).toContain('data-slot="settings-conversations-computer-use-card"');
     expect(localElectronDefaultHtml).toContain('允许智能体操作此电脑');
-    expect(localElectronDefaultHtml).not.toContain('允许在确认后发送窗口画面');
+    expect(localElectronDefaultHtml).not.toContain('允许观察时附带窗口画面');
 
     useComputerStore.setState({
       status: {
         computerUseEnabled: true,
         imagesEnabled: false,
         localTransportReady: true,
+        allowedApps: ['com.apple.notes', 'net.netease.music'],
         capabilities: {
           semanticRead: false, semanticWrite: false, singleWindowImage: false,
           overlayPositioning: true, independentStopReady: true, humanInputDetection: true,
           accessibilityPermission: 'missing', screenRecordingPermission: 'granted', missingRequirements: [],
+          platform: 'darwin',
         },
         activeLease: null, handbackHint: null, pendingConfirm: null,
       },
@@ -151,29 +150,69 @@ describe('Track 2B Computer Use UI, Contracts & Approval Guards', () => {
     const focusedSubRowHtml = renderToStaticMarkup(
       React.createElement(ConversationsPrivacySection, { focusRowId: 'settings-row-computer-use-images' }),
     );
-    expect(focusedSubRowHtml).toContain('允许在确认后发送窗口画面');
+    expect(focusedSubRowHtml).toContain('允许观察时附带窗口画面');
     expect(focusedSubRowHtml).toContain('打开系统设置');
+    expect(focusedSubRowHtml).toContain('已授权软件');
+    expect(focusedSubRowHtml).toContain('com.apple.notes');
+    expect(focusedSubRowHtml).toContain('net.netease.music');
+    expect(focusedSubRowHtml).toContain('data-slot="settings-computer-use-revoke-app"');
+    expect(focusedSubRowHtml).toContain('data-slot="settings-computer-use-clear-apps"');
     expect(focusedSubRowHtml).not.toMatch(/\b(AX|UDS|PID|UIA|AT-SPI|TCC|ScreenCaptureKit)\b/);
+
+    // Linux 平台不展示仅限 macOS 的「打开系统设置」跳转按钮。
+    useComputerStore.setState({
+      status: {
+        computerUseEnabled: true,
+        imagesEnabled: false,
+        localTransportReady: true,
+        allowedApps: [],
+        capabilities: {
+          semanticRead: false, semanticWrite: false, singleWindowImage: false,
+          overlayPositioning: false, independentStopReady: true, humanInputDetection: false,
+          accessibilityPermission: 'missing', screenRecordingPermission: 'unsupported', missingRequirements: [],
+          platform: 'linux',
+        },
+        activeLease: null, handbackHint: null, pendingConfirm: null,
+      },
+    });
+    const linuxSubRowHtml = renderToStaticMarkup(
+      React.createElement(ConversationsPrivacySection, { focusRowId: 'settings-row-computer-use-images' }),
+    );
+    expect(linuxSubRowHtml).toContain('data-slot="settings-computer-use-allowed-apps-empty"');
+    expect(linuxSubRowHtml).not.toContain('data-slot="settings-computer-use-open-permissions"');
   });
 
-  it('renders single-window picker read-scope disclosure and 120s handback banner settling gate', () => {
-    const win = {
-      targetId: 'win-1', alias: 'notes-1', fingerprint: 'fp-notes-1',
-      appName: '备忘录', windowTitle: '周会记录', disambiguatorLabel: '工作区窗口 #1',
-    };
-    const pickerHtml = renderToStaticMarkup(
-      React.createElement(ComputerWindowPickerContent, {
-        query: '', onQueryChange: () => {}, windows: [win], filteredWindows: [win],
-        selectedTargetId: 'win-1', onSelectTargetId: () => {}, onRefreshWindows: () => {},
-        onCancel: () => {}, onConfirmArm: () => {},
+  it('removes manual window picker from ComposerToolbar and keeps 120s handback banner settling gate', () => {
+    const toolbarHtml = renderToStaticMarkup(
+      React.createElement(ComposerToolbar, {
+        mode: 'chat',
+        isDisconnected: false,
+        isTurnRunning: false,
+        capabilitySummary: evaluateHarnessCapabilities(null, normalizeHarnessCapabilities({})),
+        activeProvider: {
+          providerId: 'bamboo',
+          displayName: '幽篁内生',
+          harnessKind: 'HARNESS_KIND_BAMBOO',
+          installed: true,
+          ready: true,
+          configOptions: [],
+          capabilities: evaluateHarnessCapabilities(null, normalizeHarnessCapabilities({})),
+        } as never,
+        providers: [],
+        canSwitchProvider: false,
+        onSelectProvider: () => {},
+        configOptions: [],
+        onChangeConfigOption: () => {},
+        onPickExternalFiles: () => {},
+        onTriggerShortcut: () => {},
+        interrupting: false,
+        onInterrupt: () => {},
+        submitDisabled: false,
+        onSubmit: () => {},
       }),
     );
-    expect(pickerHtml).toContain('备忘录');
-    expect(pickerHtml).toContain('周会记录');
-    expect(pickerHtml).toContain('工作区窗口 #1');
-    expect(pickerHtml).toContain('窗口内可读的文字会发给当前模型，可能进入会话记录');
-    expect(pickerHtml).toContain('允许本轮读取此窗口');
-    expect(pickerHtml).toContain('取消');
+    expect(toolbarHtml).not.toContain('本轮使用电脑');
+    expect(toolbarHtml).not.toContain('computer-window-picker');
 
     const settlingHtml = renderToStaticMarkup(
       React.createElement(ComputerHandbackBanner, {
@@ -201,60 +240,27 @@ describe('Track 2B Computer Use UI, Contracts & Approval Guards', () => {
     expect(readyHtml).toContain('交还并重新读取');
     expect(readyHtml).toContain('结束');
     expect(readyHtml).not.toMatch(/<button[^>]*data-slot="computer-handback-confirm"[^>]*disabled=""/);
-
-    const minimizedWin = {
-      targetId: 'win-min',
-      alias: 'min-1',
-      fingerprint: 'fp-min',
-      appName: '表格',
-      windowTitle: '预算表',
-      disambiguatorLabel: '窗口 #2',
-      isMinimized: true,
-      bounds: { x: 0, y: 0, width: 800, height: 600 },
-    };
-    expect(isEligibleWindowExpanded(minimizedWin)).toBe(false);
-    expect(
-      isEligibleWindowExpanded({
-        ...minimizedWin,
-        isMinimized: false,
-        bounds: { x: 0, y: 0, width: 90, height: 500 },
-      }),
-    ).toBe(false);
-    const minimizedPickerHtml = renderToStaticMarkup(
-      React.createElement(ComputerWindowPickerContent, {
-        query: '',
-        onQueryChange: () => {},
-        windows: [minimizedWin],
-        filteredWindows: [minimizedWin],
-        selectedTargetId: null,
-        onSelectTargetId: () => {},
-        onRefreshWindows: () => {},
-        onCancel: () => {},
-        onConfirmArm: () => {},
-      }),
-    );
-    expect(minimizedPickerHtml).toContain('data-expanded="false"');
-    expect(minimizedPickerHtml).toContain('请先展开此窗口');
   });
 
-  it('routes armed-window turns strictly through startTurnWithWindow and never falls back to sendCommand', async () => {
-    const startTurnWithWindow = vi.fn().mockResolvedValue({ ok: true, leaseId: 'lease-9', turnId: 'turn-9', controlEpoch: 1 });
-    const sendCommand = vi.fn();
+  it('submits normal conversation turns directly without manual window arming interception', async () => {
+    const startTurnWithWindow = vi.fn();
+    const sendCommand = vi.fn().mockResolvedValue({
+      status: 'COMMAND_ACK_STATUS_ACCEPTED',
+      turnId: 'turn-auto-1',
+    });
     setVerdorClientForTests({ computer: { startTurnWithWindow } } as unknown as VerdorClient);
-
     useSessionStore.setState({ sendCommand });
-    const armedSample = {
-      sessionId: 'sess-cu-1', targetId: 'win-notes', alias: 'notes-1', fingerprint: 'fp-123',
-      appName: '备忘录', windowTitle: '周报', disambiguatorLabel: '窗口 #1', armedAt: 1000,
-    };
-    useComputerStore.setState({ armedBySession: { 'sess-cu-1': armedSample } });
 
     let hook!: UseComposerSubmitResult;
     function Harness() {
       hook = useComposerSubmit({
-        draftMarkup: '帮我整理备忘录要点', setDraftWithSync: vi.fn(),
-        effectiveSessionId: 'sess-cu-1', effectiveWorkspaceRoot: '/workspace',
-        effectiveHarnessKind: 'HARNESS_KIND_BAMBOO', isTurnRunning: false, closePopovers: vi.fn(),
+        draftMarkup: '帮我打开网易云音乐并播放收藏列表',
+        setDraftWithSync: vi.fn(),
+        effectiveSessionId: 'sess-cu-auto',
+        effectiveWorkspaceRoot: '/workspace',
+        effectiveHarnessKind: 'HARNESS_KIND_BAMBOO',
+        isTurnRunning: false,
+        closePopovers: vi.fn(),
         capabilitySummary: evaluateHarnessCapabilities(null, normalizeHarnessCapabilities({})),
       });
       return null;
@@ -263,19 +269,8 @@ describe('Track 2B Computer Use UI, Contracts & Approval Guards', () => {
 
     const outcome = await hook.handleSubmit();
     expect(outcome).toBe('sent');
-    expect(sendCommand).not.toHaveBeenCalled();
-    expect(startTurnWithWindow).toHaveBeenCalledTimes(1);
-    expect(startTurnWithWindow.mock.calls[0][0]).toMatchObject({
-      sessionId: 'sess-cu-1', targetId: 'win-notes', targetAlias: 'notes-1',
-      targetFingerprint: 'fp-123', submitTurn: { prompt: '帮我整理备忘录要点' },
-    });
-    expect(typeof startTurnWithWindow.mock.calls[0][0].clientCmdId).toBe('string');
-    expect(useComputerStore.getState().getArmedWindow('sess-cu-1')).toBeNull();
-
-    resetVerdorClientForTests();
-    useComputerStore.setState({ armedBySession: { 'sess-cu-1': armedSample } });
-    expect(await hook.handleSubmit()).toBe('failed');
-    expect(sendCommand).not.toHaveBeenCalled();
+    expect(startTurnWithWindow).not.toHaveBeenCalled();
+    expect(sendCommand).toHaveBeenCalledTimes(1);
   });
 
   it('suppresses ALLOW_ALWAYS on verdor_computer_* approvals while keeping ordinary tools unchanged', () => {
@@ -343,6 +338,35 @@ describe('Track 2B Computer Use UI, Contracts & Approval Guards', () => {
     expect(activeHtml).toContain('双击窗口可接管');
     expect(activeHtml).toContain('data-slot="computer-rim-takeover"');
     expect(activeHtml).toContain('data-slot="computer-rim-stop"');
+
+    const appAuthHtml = renderToStaticMarkup(
+      React.createElement(ComputerUseRimContent, {
+        activeLease: null,
+        pendingConfirm: {
+          confirmId: 'cfm-app-1',
+          leaseId: 'lease-auto-1',
+          controlEpoch: 1,
+          appId: 'com.apple.notes',
+          appName: '备忘录',
+          windowTitle: '产品规划',
+          controlLabel: '备忘录 · 产品规划',
+          actionLabel: '首次授权幽篁读取并操作此软件',
+          actionKind: 'authorize_app',
+        },
+        handbackHint: null,
+        onRespondConfirmation: () => {},
+        onTakeover: () => {},
+        onStop: () => {},
+        onConfirmHandback: () => {},
+        onDismissHandback: () => {},
+      }),
+    );
+    expect(appAuthHtml).toContain('data-slot="computer-confirm-rim"');
+    expect(appAuthHtml).toContain('data-action-kind="authorize_app"');
+    expect(appAuthHtml).toContain('首次授权操作软件');
+    expect(appAuthHtml).toContain('允许此软件');
+    expect(appAuthHtml).toContain('随时可在设置中撤销');
+    expect(appAuthHtml).not.toContain('data-slot="computer-rim-takeover"');
 
     const confirmHtml = renderToStaticMarkup(
       React.createElement(ComputerUseRimContent, {

@@ -16,6 +16,7 @@ export interface ProtoGrpcType {
         BambooCapabilitiesConfig: MessageTypeDefinition
         BrowserAllowedDomains: MessageTypeDefinition
         CommandAckStatus: EnumTypeDefinition
+        ComputerAllowedApps: MessageTypeDefinition
         ConfigService: SubtypeConstructor<typeof grpc.Client, _verdor_core_v1_ConfigServiceClient> & { service: _verdor_core_v1_ConfigServiceDefinition }
         CustomAcpProviderSummary: MessageTypeDefinition
         DeleteCustomAcpProviderRequest: MessageTypeDefinition

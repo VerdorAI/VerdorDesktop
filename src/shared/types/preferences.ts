@@ -336,10 +336,12 @@ export interface UpdateSettingsInput {
   readonly enableFullCdpAccess?: boolean;
   /** 免域级审批的信任主机列表（省略不改；空数组清空）。 */
   readonly browserUseAllowedDomains?: readonly string[];
-  /** 是否允许本机桌面端在本轮手动授权下操作单一应用窗口（默认 `false`）。 */
+  /** 是否允许本机桌面端在软件首次授权后由智能体按需操作单一应用窗口（默认 `false`）。 */
   readonly computerUseEnabled?: boolean;
-  /** 是否允许在每次人工预览确认后发送单个窗口单帧图像给当前模型（默认 `false`）。 */
+  /** 是否允许智能体在观察已授权应用窗口时附带单帧画面给当前模型（默认 `false`）。 */
   readonly computerUseImagesEnabled?: boolean;
+  /** 已授权的本机桌面软件标识列表（省略不改；空数组清空）。 */
+  readonly computerUseAllowedApps?: readonly string[];
 }
 
 /**
@@ -615,6 +617,18 @@ export function normalizeConfigSummaryResponse(
     computerUseImagesEnabled: Boolean(
       raw?.computerUseImagesEnabled ?? rawRecord?.computer_use_images_enabled ?? false,
     ),
+    computerUseAllowedApps: (() => {
+      const appsObj =
+        (raw?.computerUseAllowedApps as { appIds?: unknown; app_ids?: unknown } | null | undefined) ??
+        (rawRecord?.computer_use_allowed_apps as { appIds?: unknown; app_ids?: unknown } | null | undefined);
+      if (appsObj === null || appsObj === undefined || typeof appsObj !== object) {
+        return null;
+      }
+      const rawIds = appsObj.appIds ?? appsObj.app_ids;
+      return {
+        appIds: Array.isArray(rawIds) ? rawIds.map((id) => String(id)) : [],
+      };
+    })(),
     customAcpProviders: Array.isArray(rawCustomProviders)
       ? rawCustomProviders.map((item) =>
           normalizeCustomAcpProviderSummary(item as Record<string, unknown>),

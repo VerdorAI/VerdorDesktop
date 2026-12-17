@@ -85,6 +85,7 @@ function makeSummary(
     maxRollbackCheckpoints: 20,
     allowBrowserInternalCookies: overrides.allowBrowserInternalCookies ?? false,
     browserUseAllowedDomains: overrides.browserUseAllowedDomains ?? null,
+    computerUseAllowedApps: overrides.computerUseAllowedApps ?? null,
     customAcpProviders: overrides.customAcpProviders ?? [],
   };
 }

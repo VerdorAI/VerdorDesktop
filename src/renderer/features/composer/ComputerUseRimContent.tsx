@@ -104,17 +104,27 @@ export const ComputerUseRimContent: React.FC<ComputerUseRimContentProps> = ({
     };
   }, [handbackHint?.leaseId, handbackHint?.controlEpoch, handbackHint?.expiresAtMs]);
 
-  // 1. 待确认动作或单帧画面预览（最高优先级）
+  // 1. 首次软件授权或待确认请求（最高优先级）
   if (pendingConfirm) {
+    const isAppAuth = pendingConfirm.actionKind === 'authorize_app';
     const targetName = pendingConfirm.windowTitle
       ? `${pendingConfirm.appName} · ${pendingConfirm.windowTitle}`
       : pendingConfirm.appName;
     const previewUrl = resolveSafePreviewImageUrl(pendingConfirm.previewImageDataUrl);
-    const confirmHeading =
-      pendingConfirm.actionKind === 'send_image' ? '确认发送窗口画面' : '确认窗口操作';
-    const detailLine = [pendingConfirm.controlLabel, pendingConfirm.actionLabel]
-      .filter(Boolean)
-      .join(' · ');
+    const confirmHeading = isAppAuth
+      ? '首次授权操作软件'
+      : pendingConfirm.actionKind === 'send_image'
+        ? '确认发送窗口画面'
+        : '确认窗口操作';
+    const detailLine = isAppAuth
+      ? pendingConfirm.actionLabel || '允许幽篁首次读取并操作此软件'
+      : [pendingConfirm.controlLabel, pendingConfirm.actionLabel]
+          .filter(Boolean)
+          .join(' · ');
+    const footerHint = isAppAuth
+      ? '授权后将记住此软件，后续免重复确认，随时可在设置中撤销'
+      : '每次操作均需本机确认，仅本次生效';
+    const approveButtonLabel = isAppAuth ? '允许此软件' : '仅这一次';
 
     return (
       <div
@@ -134,32 +144,34 @@ export const ComputerUseRimContent: React.FC<ComputerUseRimContentProps> = ({
                 「{targetName}」
               </span>
             </div>
-            <div className="flex shrink-0 items-center gap-1">
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                className="h-6 px-2 text-[11.5px]"
-                disabled={submitting}
-                data-slot="computer-rim-takeover"
-                onClick={() => void onTakeover(pendingConfirm.leaseId)}
-              >
-                <Hand className="size-3" strokeWidth={1.8} aria-hidden="true" />
-                <span>接管</span>
-              </Button>
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                disabled={submitting}
-                data-slot="computer-rim-stop"
-                className="h-6 px-2 text-[11.5px] text-destructive hover:text-destructive"
-                onClick={() => void onStop(pendingConfirm.leaseId)}
-              >
-                <Square className="size-3" strokeWidth={1.8} aria-hidden="true" />
-                <span>停止</span>
-              </Button>
-            </div>
+            {activeLease ? (
+              <div className="flex shrink-0 items-center gap-1">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="h-6 px-2 text-[11.5px]"
+                  disabled={submitting}
+                  data-slot="computer-rim-takeover"
+                  onClick={() => void onTakeover(pendingConfirm.leaseId)}
+                >
+                  <Hand className="size-3" strokeWidth={1.8} aria-hidden="true" />
+                  <span>接管</span>
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  disabled={submitting}
+                  data-slot="computer-rim-stop"
+                  className="h-6 px-2 text-[11.5px] text-destructive hover:text-destructive"
+                  onClick={() => void onStop(pendingConfirm.leaseId)}
+                >
+                  <Square className="size-3" strokeWidth={1.8} aria-hidden="true" />
+                  <span>停止</span>
+                </Button>
+              </div>
+            ) : null}
           </div>
 
           {detailLine ? (
@@ -186,9 +198,7 @@ export const ComputerUseRimContent: React.FC<ComputerUseRimContentProps> = ({
         </DockedRimBody>
 
         <DockedRimRow className="py-1.5">
-          <span className="truncate text-[11.5px] text-muted-foreground">
-            每次操作均需本机确认，仅本次生效
-          </span>
+          <span className="truncate text-[11.5px] text-muted-foreground">{footerHint}</span>
           <div className="flex shrink-0 items-center gap-1.5">
             <Button
               type="button"
@@ -212,7 +222,7 @@ export const ComputerUseRimContent: React.FC<ComputerUseRimContentProps> = ({
               onClick={() => void onRespondConfirmation(pendingConfirm.confirmId, 'allow_once')}
             >
               <Check className="size-3" strokeWidth={1.8} aria-hidden="true" />
-              <span>仅这一次</span>
+              <span>{approveButtonLabel}</span>
             </Button>
           </div>
         </DockedRimRow>
