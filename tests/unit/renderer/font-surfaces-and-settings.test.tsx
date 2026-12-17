@@ -151,4 +151,16 @@ describe('异构渲染载体与 Right Side 代码面字体适配', () => {
     expect(modifiedHtml).toContain('data-slot="settings-font-reset"');
     expect(modifiedHtml).toContain('恢复默认');
   });
+
+  it('FontFamilyCombobox 仅保留唯一外层滚动容器并将本机字体虚拟列表挂于同滚动流（防双滚动条与空列表回退）', () => {
+    const comboboxSource = readFileSync(
+      resolve(__dirname, '../../../src/renderer/features/harness-config/FontFamilyCombobox.tsx'),
+      'utf8',
+    );
+    const overflowMatches = comboboxSource.match(/overflow-y-auto/g) ?? [];
+    expect(overflowMatches).toHaveLength(1);
+    expect(comboboxSource).toContain('data-slot="font-combobox-list"');
+    expect(comboboxSource).toContain('scrollMargin');
+    expect(comboboxSource).toContain('initialRect');
+  });
 });

@@ -3,15 +3,46 @@
  */
 
 import * as React from 'react';
-import { Check } from 'lucide-react';
+import { Check, Minus, Plus } from 'lucide-react';
 import { m } from 'motion/react';
+import { SegmentedControl } from '@/components/ui/segmented-control';
 import { EASE_OUT_EXPO, REDUCED_FADE_MAX_MS, TRANSITION_INSTANT } from '@/lib/motion';
 import { cn } from '@/lib/utils';
 import { useUiStore } from '@/stores/ui.store';
+import { useSettingsInnerEscape } from '../SettingsModal';
 
 // ==============================
 // 导出分组卡片与设置行原语
 // ==============================
+
+/** {@link SettingsSectionDivider} 组件属性。 */
+export interface SettingsSectionDividerProps {
+  /** 可选额外样式类名。 */
+  readonly className?: string;
+  /** 可选稳定测试/定位标记（默认 `'settings-section-divider'`）。 */
+  readonly dataSlot?: string;
+}
+
+/**
+ * `[Renderer]` 设置页面章节间纸墨发丝分隔线（语义 `<hr />`）。
+ *
+ * @remarks
+ * 仅用于**章节与章节之间**的语义断层，绝不用于同类设置行之间（遵循 `spec/0008` 零逐行横线规范）；
+ * 通过中段清晰、两端微敛的 1px 渐隐纸墨线区分不同主题板块，避免长页面内容混杂。
+ */
+export const SettingsSectionDivider: React.FC<SettingsSectionDividerProps> = ({
+  className,
+  dataSlot = 'settings-section-divider',
+}) => (
+  <hr
+    data-slot={dataSlot}
+    className={cn(
+      'my-0 h-px w-full shrink-0 border-0 bg-gradient-to-r from-border/60 via-input/95 to-border/60 dark:from-input/50 dark:via-input dark:to-input/50',
+      className,
+    )}
+  />
+);
+SettingsSectionDivider.displayName = 'SettingsSectionDivider';
 
 /** {@link SettingsGroupCard} 组件属性。 */
 export interface SettingsGroupCardProps {
@@ -58,11 +89,15 @@ export const SettingsGroupCard: React.FC<SettingsGroupCardProps> = ({
       )}
     >
       {hasHeader ? (
-        <div className="mb-2.5 flex flex-wrap items-center justify-between gap-3">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
           <div className="min-w-0 flex-1">
-            {title ? <div className="text-[15px] font-medium leading-6 text-foreground">{title}</div> : null}
+            {title ? (
+              <div className="text-[15.5px] font-semibold leading-6 tracking-[-0.015em] text-foreground">
+                {title}
+              </div>
+            ) : null}
             {description ? (
-              <div className="mt-0.5 text-[13px] leading-5 text-muted-foreground">
+              <div className="mt-1 text-[12.5px] leading-5 text-muted-foreground">
                 {description}
               </div>
             ) : null}
@@ -162,7 +197,7 @@ export interface SettingsSegmentedControlProps<T extends string> {
 }
 
 /**
- * `[Renderer]` 同心圆角（外 `8px` / 内 `6px`）分段选择器。
+ * `[Renderer]` 同心圆角（外 `8px` / 内 `6px`）丝绒分段选择器（复用全局 {@link SegmentedControl}）。
  */
 export function SettingsSegmentedControl<T extends string>({
   value,
@@ -173,35 +208,181 @@ export function SettingsSegmentedControl<T extends string>({
   className,
 }: SettingsSegmentedControlProps<T>) {
   return (
-    <div
+    <SegmentedControl
       role="group"
-      aria-label={ariaLabel}
-      className={cn('inline-flex flex-wrap rounded-lg bg-muted/75 p-0.5', className)}
-    >
-      {options.map((opt) => {
-        const active = value === opt.value;
-        return (
-          <button
-            key={opt.value}
-            type="button"
-            disabled={disabled}
-            data-slot={opt.dataSlot}
-            aria-pressed={active}
-            onClick={() => onChange(opt.value)}
-            className={cn(
-              'rounded-md px-2.5 py-1 text-[12px] tx-fast cursor-pointer disabled:pointer-events-none disabled:opacity-50',
-              active
-                ? 'bg-background font-medium text-foreground shadow-2xs ring-1 ring-border/55'
-                : 'text-muted-foreground hover:text-foreground',
-            )}
-          >
-            {opt.label}
-          </button>
-        );
-      })}
-    </div>
+      value={value}
+      options={options}
+      onChange={onChange}
+      ariaLabel={ariaLabel}
+      disabled={disabled}
+      className={className}
+    />
   );
 }
+
+/** {@link SettingsNumberStepper} 组件属性。 */
+export interface SettingsNumberStepperProps {
+  /** 当前已生效的整数值。 */
+  readonly value: number;
+  /** 允许下限（含）。 */
+  readonly min: number;
+  /** 允许上限（含）。 */
+  readonly max: number;
+  /** 单次点按步进量（默认 `1`）。 */
+  readonly step?: number;
+  /** 右侧轻单位后缀（例如 `'px'`、`'条'`）。 */
+  readonly unit?: string;
+  /** 值变更提交回调（已确保钳位在 `[min, max]` 闭区间内）。 */
+  readonly onChange: (nextValue: number) => void;
+  /** 无障碍名称。 */
+  readonly ariaLabel: string;
+  /** 可选输入框 ID。 */
+  readonly inputId?: string;
+  /** 是否禁用交互。 */
+  readonly disabled?: boolean;
+  /** 根容器稳定定位标记。 */
+  readonly dataSlot?: string;
+  /** 输入框稳定定位标记。 */
+  readonly inputDataSlot?: string;
+  /** 减号按钮稳定定位标记。 */
+  readonly decrementDataSlot?: string;
+  /** 加号按钮稳定定位标记。 */
+  readonly incrementDataSlot?: string;
+  /** 可选额外外框类名。 */
+  readonly className?: string;
+}
+
+/**
+ * `[Renderer]` 统一纸墨风数字步进输入框（`[ − | 15 px | + ]`），支持点按步进、上下键微调、直接键入与 Esc 撤销草稿。
+ */
+export const SettingsNumberStepper: React.FC<SettingsNumberStepperProps> = ({
+  value,
+  min,
+  max,
+  step = 1,
+  unit,
+  onChange,
+  ariaLabel,
+  inputId,
+  disabled = false,
+  dataSlot,
+  inputDataSlot,
+  decrementDataSlot,
+  incrementDataSlot,
+  className,
+}) => {
+  const [draft, setDraft] = React.useState<string | null>(null);
+
+  const discard = React.useCallback(() => {
+    setDraft(null);
+  }, []);
+
+  useSettingsInnerEscape(draft !== null, discard);
+
+  const clampValue = React.useCallback(
+    (raw: number) => Math.min(max, Math.max(min, Math.round(raw))),
+    [max, min],
+  );
+
+  const commitDraft = React.useCallback(() => {
+    if (draft === null) return;
+    const text = draft.trim();
+    if (/^-?\d+$/.test(text)) {
+      const next = clampValue(Number(text));
+      if (next !== value) {
+        onChange(next);
+      }
+    }
+    setDraft(null);
+  }, [clampValue, draft, onChange, value]);
+
+  const stepBy = React.useCallback(
+    (delta: number) => {
+      if (disabled) return;
+      const trimmed = draft?.trim() ?? '';
+      const base = draft !== null && /^-?\d+$/.test(trimmed) ? clampValue(Number(trimmed)) : value;
+      const next = clampValue(base + delta);
+      if (next !== value) {
+        onChange(next);
+      }
+      setDraft(null);
+    },
+    [clampValue, disabled, draft, onChange, value],
+  );
+
+  const canDecrement = !disabled && (value > min || draft !== null);
+  const canIncrement = !disabled && (value < max || draft !== null);
+
+  return (
+    <div
+      data-slot={dataSlot}
+      className={cn(
+        'inline-flex h-8 shrink-0 items-center overflow-hidden rounded-lg border border-border/80 bg-background/95 shadow-2xs tx-fast dark:bg-card/90',
+        'focus-within:border-primary/65 focus-within:ring-2 focus-within:ring-primary/15',
+        disabled && 'pointer-events-none opacity-50',
+        className,
+      )}
+    >
+      <button
+        type="button"
+        aria-label={`减小${ariaLabel}`}
+        data-slot={decrementDataSlot}
+        disabled={!canDecrement}
+        onMouseDown={(event) => event.preventDefault()}
+        onClick={() => stepBy(-step)}
+        className="inline-flex h-full w-7 items-center justify-center text-muted-foreground tx-fast cursor-pointer hover:bg-accent/70 hover:text-foreground disabled:pointer-events-none disabled:opacity-40"
+      >
+        <Minus className="size-3" strokeWidth={2} aria-hidden="true" />
+      </button>
+      <div className="flex h-full items-center border-x border-border/60 px-2">
+        <input
+          id={inputId}
+          type="text"
+          inputMode="numeric"
+          aria-label={ariaLabel}
+          data-slot={inputDataSlot}
+          disabled={disabled}
+          value={draft ?? String(value)}
+          onChange={(event) => setDraft(event.currentTarget.value)}
+          onBlur={commitDraft}
+          onKeyDown={(event) => {
+            if (event.nativeEvent.isComposing) return;
+            if (event.key === 'Enter') {
+              event.preventDefault();
+              commitDraft();
+            } else if (event.key === 'Escape' && draft !== null) {
+              event.preventDefault();
+              event.stopPropagation();
+              discard();
+            } else if (event.key === 'ArrowUp') {
+              event.preventDefault();
+              stepBy(step);
+            } else if (event.key === 'ArrowDown') {
+              event.preventDefault();
+              stepBy(-step);
+            }
+          }}
+          className="w-7 bg-transparent text-center font-mono text-[12.5px] font-medium text-foreground tabular-nums select-text focus:outline-none"
+        />
+        {unit ? (
+          <span className="ml-0.5 text-[11px] text-muted-foreground select-none">{unit}</span>
+        ) : null}
+      </div>
+      <button
+        type="button"
+        aria-label={`增大${ariaLabel}`}
+        data-slot={incrementDataSlot}
+        disabled={!canIncrement}
+        onMouseDown={(event) => event.preventDefault()}
+        onClick={() => stepBy(step)}
+        className="inline-flex h-full w-7 items-center justify-center text-muted-foreground tx-fast cursor-pointer hover:bg-accent/70 hover:text-foreground disabled:pointer-events-none disabled:opacity-40"
+      >
+        <Plus className="size-3" strokeWidth={2} aria-hidden="true" />
+      </button>
+    </div>
+  );
+};
+SettingsNumberStepper.displayName = 'SettingsNumberStepper';
 
 /** {@link SettingsSwitch} 组件属性。 */
 export interface SettingsSwitchProps {

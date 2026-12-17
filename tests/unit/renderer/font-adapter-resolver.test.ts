@@ -177,6 +177,21 @@ describe('useUiStore 字体动作与 Web localStorage 清洗持久化', () => {
     expect(useUiStore.getState().resolvedFonts.isProseCustom).toBe(true);
     expect(attrs.get('data-prose-font-custom')).toBe('true');
 
+    useUiStore.getState().setUiFontSizePx(15);
+    expect(styles.get('--ui-font-size')).toBe('15px');
+    expect(styles.get('--ui-font-delta')).toBe('2px');
+    expect(attrs.get('data-ui-scale')).toBe('lg');
+    expect(attrs.get('data-ui-font-size')).toBe('15');
+
+    useUiStore.getState().setProseFontSizePx(18);
+    expect(styles.get('--prose-font-size')).toBe('18px');
+    expect(attrs.get('data-prose-font-size')).toBe('18');
+    expect(useUiStore.getState().markdownScale).toBe('lg');
+
+    useUiStore.getState().setCodeFontSizePx(15);
+    expect(styles.get('--code-font-size')).toBe('15px');
+    expect(styles.get('--code-line-height')).toBe('25px');
+
     useUiStore.getState().setCodeFontScale('lg');
     expect(styles.get('--code-font-size')).toBe('13px');
     expect(useUiStore.getState().resolvedFonts.fileTreeRowHeightPx).toBe(30);
@@ -189,11 +204,16 @@ describe('useUiStore 字体动作与 Web localStorage 清洗持久化', () => {
       ui: 'default',
       prose: 'inherit-ui',
       code: 'default',
+      uiFontSizePx: 13,
+      proseFontSizePx: 15,
+      codeFontSizePx: 12,
       codeScale: 'md',
       codeLigatures: true,
     });
+    expect(styles.get('--ui-font-delta')).toBe('0px');
+    expect(attrs.get('data-ui-scale')).toBe('md');
     expect(attrs.get('data-prose-font-custom')).toBe('false');
-    expect(updatePreferences).toHaveBeenCalledTimes(4);
+    expect(updatePreferences).toHaveBeenCalledTimes(7);
   });
 
   it('纯 Web localStorage 读写自动过滤非法字体注入值', () => {

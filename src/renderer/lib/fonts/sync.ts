@@ -24,6 +24,10 @@ export function syncDocumentFonts(state: ResolvedFontState): void {
   root.style.setProperty('--font-ui', state.ui);
   root.style.setProperty('--font-prose', state.isProseCustom ? state.prose : 'var(--font-ui)');
   root.style.setProperty('--font-code', state.code);
+  root.style.setProperty('--ui-font-size', `${state.uiFontSizePx}px`);
+  root.style.setProperty('--ui-font-delta', `${state.uiFontDeltaPx}px`);
+  root.style.setProperty('--prose-font-size', `${state.proseFontSizePx}px`);
+  root.style.setProperty('--prose-line-height', String(state.proseLineHeight));
   root.style.setProperty('--code-font-size', `${state.codeFontSizePx}px`);
   root.style.setProperty('--code-line-height', `${state.codeLineHeightPx}px`);
   root.style.setProperty(
@@ -35,6 +39,9 @@ export function syncDocumentFonts(state: ResolvedFontState): void {
     state.codeLigatures ? '"calt" 1, "liga" 1' : '"calt" 0, "liga" 0',
   );
 
+  root.setAttribute('data-ui-scale', state.uiScale);
+  root.setAttribute('data-ui-font-size', String(state.uiFontSizePx));
+  root.setAttribute('data-prose-font-size', String(state.proseFontSizePx));
   root.setAttribute('data-prose-font-custom', state.isProseCustom ? 'true' : 'false');
   root.setAttribute('data-code-scale', state.codeScale);
   root.setAttribute('data-code-ligatures', state.codeLigatures ? 'on' : 'off');

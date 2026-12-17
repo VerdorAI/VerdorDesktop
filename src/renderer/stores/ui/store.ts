@@ -6,15 +6,12 @@ import { create } from 'zustand';
 import { BOARD_CARD_ORDER, BOARD_STATUS_MIN } from '@shared/board-preferences';
 import { resolveFontState, syncDocumentFonts } from '@/lib/fonts';
 import {
-  INITIAL_CHAT_STAGE_STYLE,
   INITIAL_TIMELINE_PREFERENCES,
   INITIAL_CODE_WRAP,
   INITIAL_FONT_PREFERENCES,
   INITIAL_LOCAL_LAUNCH_MODE,
   INITIAL_MARKDOWN_AUTO_SAVE,
-  INITIAL_MARKDOWN_PRESET,
   INITIAL_MARKDOWN_SCALE,
-  INITIAL_MARKDOWN_STREAMING_STYLE,
   INITIAL_MOTION_MODE,
   INITIAL_RENDER_FRAME_RATE_MODE,
   INITIAL_RUNNING_SEND_MODE,
@@ -29,7 +26,6 @@ import {
 import {
   resolveMotionMode,
   resolveTheme,
-  syncDocumentChatStageStyle,
   syncDocumentThemeAndMotion,
 } from './geometry-helpers';
 import { createInitialRightPanes } from './pane-helpers';
@@ -106,13 +102,10 @@ export const useUiStore = create<UiStoreState>((set, get, api) => ({
   codeWrap: INITIAL_CODE_WRAP,
   webPreviewEnabled: INITIAL_WEB_PREVIEW_ENABLED,
   webLinkPreviewEnabled: INITIAL_WEB_PREVIEW_ENABLED,
-  markdownPreset: INITIAL_MARKDOWN_PRESET,
   markdownScale: INITIAL_MARKDOWN_SCALE,
-  markdownStreamingStyle: INITIAL_MARKDOWN_STREAMING_STYLE,
   markdownAutoSave: INITIAL_MARKDOWN_AUTO_SAVE,
   sourceAutoSave: INITIAL_SOURCE_AUTO_SAVE,
   renderFrameRateMode: INITIAL_RENDER_FRAME_RATE_MODE,
-  chatStageStyle: INITIAL_CHAT_STAGE_STYLE,
   ...INITIAL_TIMELINE_PREFERENCES,
   runningSendMode: INITIAL_RUNNING_SEND_MODE,
   realtimeDeliveryEnabled: true,
@@ -199,13 +192,10 @@ export const useUiStore = create<UiStoreState>((set, get, api) => ({
       codeWrap: INITIAL_CODE_WRAP,
       webPreviewEnabled: INITIAL_WEB_PREVIEW_ENABLED,
       webLinkPreviewEnabled: INITIAL_WEB_PREVIEW_ENABLED,
-      markdownPreset: INITIAL_MARKDOWN_PRESET,
       markdownScale: INITIAL_MARKDOWN_SCALE,
-      markdownStreamingStyle: INITIAL_MARKDOWN_STREAMING_STYLE,
       markdownAutoSave: INITIAL_MARKDOWN_AUTO_SAVE,
       sourceAutoSave: INITIAL_SOURCE_AUTO_SAVE,
       renderFrameRateMode: INITIAL_RENDER_FRAME_RATE_MODE,
-      chatStageStyle: INITIAL_CHAT_STAGE_STYLE,
       ...INITIAL_TIMELINE_PREFERENCES,
       runningSendMode: INITIAL_RUNNING_SEND_MODE,
       realtimeDeliveryEnabled: true,
@@ -224,7 +214,6 @@ export const useUiStore = create<UiStoreState>((set, get, api) => ({
       resolvedMotionMode,
       isWindowVisible: true,
     });
-    syncDocumentChatStageStyle(INITIAL_CHAT_STAGE_STYLE);
     syncDocumentFonts(resolvedFonts);
   },
 }));

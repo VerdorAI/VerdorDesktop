@@ -4,25 +4,24 @@
 
 import * as React from 'react';
 import { RotateCcw } from 'lucide-react';
+import {
+  CODE_FONT_SIZE_MAX,
+  CODE_FONT_SIZE_MIN,
+} from '@shared/font-sanitize';
+import { SettingsNumberStepper } from '@/features/settings/components/SettingRow';
 import { isDefaultFontPreferences } from '@/lib/fonts';
 import { cn } from '@/lib/utils';
-import { useUiStore, type CodeFontScale } from '@/stores/ui.store';
+import { useUiStore } from '@/stores/ui.store';
 import { FontFamilyCombobox } from './FontFamilyCombobox';
 
 // ==============================
 // 导出字体设置分组卡片组件
 // ==============================
 
-const CODE_SCALE_OPTIONS: ReadonlyArray<{ readonly value: CodeFontScale; readonly label: string }> = [
-  { value: 'sm', label: '紧凑' },
-  { value: 'md', label: '标准' },
-  { value: 'lg', label: '舒展' },
-];
-
 export function FontSettingsSection() {
   const fontPreferences = useUiStore((s) => s.fontPreferences);
   const setFontPreference = useUiStore((s) => s.setFontPreference);
-  const setCodeFontScale = useUiStore((s) => s.setCodeFontScale);
+  const setCodeFontSizePx = useUiStore((s) => s.setCodeFontSizePx);
   const setCodeLigatures = useUiStore((s) => s.setCodeLigatures);
   const resetFontPreferences = useUiStore((s) => s.resetFontPreferences);
 
@@ -126,25 +125,15 @@ export function FontSettingsSection() {
             同步调整代码块、差异对比、终端及右侧文件列表字号
           </div>
         </div>
-        <div className="inline-flex shrink-0 rounded-lg bg-muted p-0.5">
-          {CODE_SCALE_OPTIONS.map((opt) => (
-            <button
-              key={opt.value}
-              type="button"
-              data-slot={`settings-font-code-scale-${opt.value}`}
-              aria-pressed={fontPreferences.codeScale === opt.value}
-              onClick={() => setCodeFontScale(opt.value)}
-              className={cn(
-                'rounded-md px-2.5 py-1 text-[12.5px] tx-fast cursor-pointer',
-                fontPreferences.codeScale === opt.value
-                  ? 'bg-card font-medium text-foreground shadow-xs'
-                  : 'text-muted-foreground hover:text-foreground',
-              )}
-            >
-              {opt.label}
-            </button>
-          ))}
-        </div>
+        <SettingsNumberStepper
+          value={fontPreferences.codeFontSizePx}
+          min={CODE_FONT_SIZE_MIN}
+          max={CODE_FONT_SIZE_MAX}
+          unit="px"
+          ariaLabel="代码字号"
+          dataSlot="settings-code-font-size-stepper"
+          onChange={setCodeFontSizePx}
+        />
       </div>
 
       {/* 5. 代码连字 */}

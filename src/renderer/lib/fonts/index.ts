@@ -39,6 +39,8 @@ export {
 
 export {
   CODE_SCALE_METRICS,
+  computeCodeScaleMetrics,
+  computeProseLineHeight,
   formatFontFamilyToken,
   isDefaultFontPreferences,
   resolveFontState,

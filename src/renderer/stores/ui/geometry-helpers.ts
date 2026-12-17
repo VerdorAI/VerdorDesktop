@@ -6,7 +6,7 @@ import { syncSyntaxPalette } from '@/lib/syntax-palette';
 import {
   CHAT_CONTENT_HORIZONTAL_GUTTER_PX,
   ACTIVITY_BAR_WIDTH,
-  CHAT_CONTENT_WIDTH_DEFAULT_BY_STYLE,
+  CHAT_CONTENT_WIDTH_DEFAULT,
   CHAT_CONTENT_WIDTH_MAX,
   CHAT_CONTENT_WIDTH_MIN,
   FLOATING_EDGE_GAP,
@@ -27,7 +27,6 @@ import {
   SPLIT_RATIO_DEFAULT,
 } from './constants';
 import type {
-  ChatStageStyle,
   MotionMode,
   OverlayOcclusionSnapshot,
   ResolvedMotionMode,
@@ -411,28 +410,17 @@ export function syncDocumentThemeAndMotion(state: {
   syncSyntaxPalette(state.resolvedTheme, root);
 }
 
-/**
- * 将纯对话主区视觉风格同步写入 `document.documentElement.dataset.chatStyle`。
- *
- * @param chatStageStyle - 当前生效的纯对话主区风格预设
- */
-export function syncDocumentChatStageStyle(chatStageStyle: ChatStageStyle): void {
-  if (typeof document === 'undefined' || !document.documentElement) return;
-  document.documentElement.dataset.chatStyle = chatStageStyle;
-}
-
 // ==============================
 // 导出主对话容器宽度几何解析辅助
 // ==============================
 
 /**
- * 读取指定对话主区视觉风格的默认基础最大宽度（像素）。
+ * 读取主对话容器的默认基础最大宽度（像素）。
  *
- * @param chatStageStyle - 当前生效的对话主区风格预设
- * @returns `quiet-tactile` 740px / `editorial-study` 720px / `precision-workbench` 820px
+ * @returns 默认 `740px`
  */
-export function getDefaultChatContentWidth(chatStageStyle: ChatStageStyle): number {
-  return CHAT_CONTENT_WIDTH_DEFAULT_BY_STYLE[chatStageStyle] ?? CHAT_CONTENT_WIDTH_DEFAULT_BY_STYLE['quiet-tactile'];
+export function getDefaultChatContentWidth(): number {
+  return CHAT_CONTENT_WIDTH_DEFAULT;
 }
 
 /**
@@ -507,16 +495,15 @@ export interface ResolvedChatContentWidth extends ChatContentWidthBounds {
 }
 
 /**
- * 综合当前对话风格、持久化自定义宽度、实时拖拽草稿宽度与安全走廊边界，解析最终生效宽度。
+ * 综合默认基础宽度、持久化自定义宽度、实时拖拽草稿宽度与安全走廊边界，解析最终生效宽度。
  */
 export function resolveEffectiveChatContentWidth(params: {
-  chatStageStyle: ChatStageStyle;
   persistedWidthPx: number | null;
   draftWidthPx?: number | null;
   chatAvailWidth?: number;
   floatingBoardColumnReservePx?: number;
 }): ResolvedChatContentWidth {
-  const defaultWidthPx = getDefaultChatContentWidth(params.chatStageStyle);
+  const defaultWidthPx = getDefaultChatContentWidth();
   const bounds = resolveChatContentWidthBounds({
     chatAvailWidth: params.chatAvailWidth ?? 0,
     floatingBoardColumnReservePx: params.floatingBoardColumnReservePx ?? 0,

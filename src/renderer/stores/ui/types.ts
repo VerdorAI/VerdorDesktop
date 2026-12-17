@@ -6,15 +6,12 @@ import type { BoardCardId } from '@shared/board-preferences';
 import type { TimelineDisplayMode } from '@shared/types/preferences';
 
 import type {
-  ChatStageStyle,
   CodeFontScale,
   DesktopFontPreferences,
   DesktopPreferences,
   FontPreferenceValue,
   LocalRuntimeLaunchMode,
   MarkdownReadingScale,
-  MarkdownStreamingStyle,
-  MarkdownTypographyPreset,
   PersistedRightPaneState,
   RightSideFsViewMode,
   RightSideModuleId,
@@ -27,15 +24,12 @@ import type { FontDomain, ResolvedFontState } from '@/lib/fonts';
 // ==============================
 
 export type {
-  ChatStageStyle,
   CodeFontScale,
   DesktopFontPreferences,
   FontDomain,
   FontPreferenceValue,
   LocalRuntimeLaunchMode,
-  MarkdownTypographyPreset,
   MarkdownReadingScale,
-  MarkdownStreamingStyle,
   ResolvedFontState,
   RightSideModuleId,
   RightSideFsViewMode,
@@ -90,10 +84,12 @@ export type SettingsSectionId =
   | 'shortcuts'
   | 'models'
   | 'agents'
+  | 'advanced'
   | 'instructions'
   | 'projects'
   | 'conversations'
   | 'browser'
+  | 'computer'
   | 'devices'
   | 'about';
 
@@ -379,26 +375,20 @@ export interface UiStoreState {
   webPreviewEnabled: boolean;
   /** {@link webPreviewEnabled} 的向后兼容镜像字段。 */
   webLinkPreviewEnabled: boolean;
-  /** Markdown 纸墨轩排版风格预设（对应 `design/0023`）。 */
-  markdownPreset: MarkdownTypographyPreset;
   /** Markdown 阅读字号尺度（对应 `design/0023`）。 */
   markdownScale: MarkdownReadingScale;
-  /** Markdown 流式呈现策略（对应 `design/0023`）。 */
-  markdownStreamingStyle: MarkdownStreamingStyle;
   /** 右侧文件面板可写 Markdown 编辑态是否开启 800ms 停顿自动保存（对应 `design/0055`，默认 `true`）。 */
   markdownAutoSave: boolean;
   /** 右侧文件面板可写普通源码编辑态是否开启 1000ms 停顿自动保存（对应 `design/0059`，默认 `false`）。 */
   sourceAutoSave: boolean;
   /** 渲染帧率与动效品质档位（`'native'` 原生高刷 / `'balanced'` 均衡节能，见 BUG 0105）。 */
   renderFrameRateMode: import('@shared/types/index').RenderFrameRateMode;
-  /** 纯对话主区三套视觉风格预设（对应 `design/0019`）。 */
-  chatStageStyle: ChatStageStyle;
   timelineDisplayMode: TimelineDisplayMode;
   timelineRecentCount: number;
   /** 对话运行中提交新消息时的默认发送方式（`'steer'` 插入发送 / `'follow_up'` 排队发送），由设置页直接控制。 */
   runningSendMode: RunningSendModePreference;
   realtimeDeliveryEnabled: boolean;
-  /** 主对话与输入区自定义最大宽度像素值（`null` 表示遵循当前 `chatStageStyle` 默认基线，持久化至偏好）。 */
+  /** 主对话与输入区自定义最大宽度像素值（`null` 表示遵循默认 `740px` 基线，持久化至偏好）。 */
   chatContentMaxWidthPx: number | null;
   /** 拖拽主对话容器左右边缘时的实时草稿宽度像素值（纯运行时交互态，不持久化）。 */
   chatContentWidthDraftPx: number | null;
@@ -440,18 +430,12 @@ export interface UiStoreState {
   setWebPreviewEnabled: (enabled: boolean) => void;
   /** 启用或禁用公网链接 OpenGraph 预览（{@link setWebPreviewEnabled} 的兼容别名）。 */
   setWebLinkPreviewEnabled: (enabled: boolean) => void;
-  /** 切换 Markdown 排版风格预设并异步持久化。 */
-  setMarkdownPreset: (preset: MarkdownTypographyPreset) => void;
   /** 切换 Markdown 阅读字号尺度并异步持久化。 */
   setMarkdownScale: (scale: MarkdownReadingScale) => void;
-  /** 切换 Markdown 流式呈现策略并异步持久化。 */
-  setMarkdownStreamingStyle: (style: MarkdownStreamingStyle) => void;
   /** 开启或关闭可写 Markdown 编辑态的 800ms 停顿自动保存并异步持久化。 */
   setMarkdownAutoSave: (enabled: boolean) => void;
   /** 开启或关闭可写普通源码编辑态的 1000ms 停顿自动保存并异步持久化。 */
   setSourceAutoSave: (enabled: boolean) => void;
-  /** 切换纯对话主区视觉风格预设，同步更新 `html[data-chat-style]` 并异步持久化。 */
-  setChatStageStyle: (style: ChatStageStyle) => void;
   setTimelineDisplayMode: (mode: TimelineDisplayMode) => void;
   setTimelineRecentCount: (count: number) => void;
   /** 设置对话运行中提交新消息的默认方式（插入发送或排队发送）并异步持久化。 */
@@ -467,6 +451,14 @@ export interface UiStoreState {
   setMarketDetailWidthPx: (widthPx: number) => void;
   /** 设置指定语义域（界面 / 对话内容 / 代码）的字体偏好，同步更新 DOM 变量并异步持久化。 */
   setFontPreference: (domain: FontDomain, value: FontPreferenceValue) => void;
+  /** 设置软件界面字号（11–16px），同步更新 DOM 变量并异步持久化。 */
+  setUiFontSizePx: (px: number) => void;
+  /** 设置对话与文档阅读字号（12–20px），同步更新 DOM 变量与兼容尺度并异步持久化。 */
+  setProseFontSizePx: (px: number) => void;
+  /** 设置代码区域字号（10–18px），同步更新 DOM 变量、文件树行高与终端度量并异步持久化。 */
+  setCodeFontSizePx: (px: number) => void;
+  /** 将三域字号一键还原为默认像素值（界面 13px / 阅读 15px / 代码 12px），保留自定义字体族。 */
+  resetFontSizes: () => void;
   /** 切换代码字号三档尺度（紧凑 / 标准 / 舒展），同步更新 DOM 变量与异构渲染载体并异步持久化。 */
   setCodeFontScale: (scale: CodeFontScale) => void;
   /** 开启或关闭代码连字，同步更新 DOM 变量并异步持久化。 */

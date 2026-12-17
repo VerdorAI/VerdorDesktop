@@ -13,7 +13,6 @@
 export type {
   BoardPlacement,
   CanonicalRightSideFsViewMode,
-  ChatStageStyle,
   CodeFontScale,
   DesktopFontPreferences,
   ExtensionsSubTabId,
@@ -21,8 +20,6 @@ export type {
   FontPreferenceValue,
   LegacySettingsSectionAlias,
   MarkdownReadingScale,
-  MarkdownStreamingStyle,
-  MarkdownTypographyPreset,
   MotionMode,
   OverlayOcclusionSnapshot,
   PersistedRightPaneState,
@@ -58,7 +55,7 @@ export type {
 export {
   ADAPTIVE_RESERVE_MAX,
   CHAT_CONTENT_HORIZONTAL_GUTTER_PX,
-  CHAT_CONTENT_WIDTH_DEFAULT_BY_STYLE,
+  CHAT_CONTENT_WIDTH_DEFAULT,
   CHAT_CONTENT_WIDTH_MAX,
   CHAT_CONTENT_WIDTH_MIN,
   FLOATING_EDGE_GAP,
@@ -113,7 +110,6 @@ export {
   resolveTheme,
   selectGlobalOverlayOccluded,
   selectPaneOccludedForBrowser,
-  syncDocumentChatStageStyle,
   syncDocumentThemeAndMotion,
   type ChatContentWidthBounds,
   type ResolvedChatContentWidth,

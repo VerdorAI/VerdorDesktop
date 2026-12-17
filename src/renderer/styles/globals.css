@@ -90,6 +90,10 @@
     "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "Microsoft YaHei UI", "Microsoft YaHei",
     "Source Han Sans SC", "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", monospace;
 
+  --ui-font-size: 13px;
+  --ui-font-delta: 0px;
+  --prose-font-size: 15px;
+  --prose-line-height: 1.72;
   --code-font-size: 12px;
   --code-line-height: 20px;
   --code-font-ligatures: contextual common-ligatures;
@@ -206,6 +210,33 @@ html[data-motion="reduced"] {
     outline-offset: 2px;
   }
 }
+
+/* 软件界面字号全局同步（仅偏离默认 13px 时启用，精准排除 Markdown 正文与代码字体变量，不扰动 rem 间距与图标尺寸） */
+html:is([data-ui-scale="sm"], [data-ui-scale="lg"]) body {
+  font-size: var(--ui-font-size);
+}
+html:is([data-ui-scale="sm"], [data-ui-scale="lg"]) .text-xs:not(.verdor-markdown, .verdor-markdown *) { font-size: calc(12px + var(--ui-font-delta)); }
+html:is([data-ui-scale="sm"], [data-ui-scale="lg"]) .text-sm:not(.verdor-markdown, .verdor-markdown *) { font-size: calc(14px + var(--ui-font-delta)); }
+html:is([data-ui-scale="sm"], [data-ui-scale="lg"]) .text-base:not(.verdor-markdown, .verdor-markdown *) { font-size: calc(16px + var(--ui-font-delta)); }
+html:is([data-ui-scale="sm"], [data-ui-scale="lg"]) .text-lg:not(.verdor-markdown, .verdor-markdown *) { font-size: calc(18px + var(--ui-font-delta)); }
+html:is([data-ui-scale="sm"], [data-ui-scale="lg"]) .text-xl:not(.verdor-markdown, .verdor-markdown *) { font-size: calc(20px + var(--ui-font-delta)); }
+html:is([data-ui-scale="sm"], [data-ui-scale="lg"]) .text-\[9\.5px\]:not(.verdor-markdown, .verdor-markdown *) { font-size: calc(9.5px + var(--ui-font-delta)); }
+html:is([data-ui-scale="sm"], [data-ui-scale="lg"]) .text-\[10px\]:not(.verdor-markdown, .verdor-markdown *) { font-size: calc(10px + var(--ui-font-delta)); }
+html:is([data-ui-scale="sm"], [data-ui-scale="lg"]) .text-\[10\.5px\]:not(.verdor-markdown, .verdor-markdown *) { font-size: calc(10.5px + var(--ui-font-delta)); }
+html:is([data-ui-scale="sm"], [data-ui-scale="lg"]) .text-\[11px\]:not(.verdor-markdown, .verdor-markdown *) { font-size: calc(11px + var(--ui-font-delta)); }
+html:is([data-ui-scale="sm"], [data-ui-scale="lg"]) .text-\[11\.5px\]:not(.verdor-markdown, .verdor-markdown *) { font-size: calc(11.5px + var(--ui-font-delta)); }
+html:is([data-ui-scale="sm"], [data-ui-scale="lg"]) .text-\[12px\]:not(.verdor-markdown, .verdor-markdown *) { font-size: calc(12px + var(--ui-font-delta)); }
+html:is([data-ui-scale="sm"], [data-ui-scale="lg"]) .text-\[12\.5px\]:not(.verdor-markdown, .verdor-markdown *) { font-size: calc(12.5px + var(--ui-font-delta)); }
+html:is([data-ui-scale="sm"], [data-ui-scale="lg"]) .text-\[13px\]:not(.verdor-markdown, .verdor-markdown *) { font-size: calc(13px + var(--ui-font-delta)); }
+html:is([data-ui-scale="sm"], [data-ui-scale="lg"]) .text-\[13\.5px\]:not(.verdor-markdown, .verdor-markdown *) { font-size: calc(13.5px + var(--ui-font-delta)); }
+html:is([data-ui-scale="sm"], [data-ui-scale="lg"]) .text-\[14px\]:not(.verdor-markdown, .verdor-markdown *) { font-size: calc(14px + var(--ui-font-delta)); }
+html:is([data-ui-scale="sm"], [data-ui-scale="lg"]) .text-\[14\.5px\]:not(.verdor-markdown, .verdor-markdown *) { font-size: calc(14.5px + var(--ui-font-delta)); }
+html:is([data-ui-scale="sm"], [data-ui-scale="lg"]) .text-\[15px\]:not(.verdor-markdown, .verdor-markdown *) { font-size: calc(15px + var(--ui-font-delta)); }
+html:is([data-ui-scale="sm"], [data-ui-scale="lg"]) .text-\[15\.5px\]:not(.verdor-markdown, .verdor-markdown *) { font-size: calc(15.5px + var(--ui-font-delta)); }
+html:is([data-ui-scale="sm"], [data-ui-scale="lg"]) .text-\[16px\]:not(.verdor-markdown, .verdor-markdown *) { font-size: calc(16px + var(--ui-font-delta)); }
+html:is([data-ui-scale="sm"], [data-ui-scale="lg"]) .text-\[18px\]:not(.verdor-markdown, .verdor-markdown *) { font-size: calc(18px + var(--ui-font-delta)); }
+html:is([data-ui-scale="sm"], [data-ui-scale="lg"]) .text-\[20px\]:not(.verdor-markdown, .verdor-markdown *) { font-size: calc(20px + var(--ui-font-delta)); }
+html:is([data-ui-scale="sm"], [data-ui-scale="lg"]) .text-\[26px\]:not(.verdor-markdown, .verdor-markdown *) { font-size: calc(26px + var(--ui-font-delta)); }
 
 /* 性能护栏：重绘域隔离 + 等宽数字 + 克制滚动条 */
 .contain-panel {

@@ -1,11 +1,12 @@
 /**
- * `[Renderer]` 设置页三域可搜索虚拟滚动字体选择器组件（`design/0024`）。
+ * `[Renderer]` 设置页三域可搜索单滚动字体选择器组件（`design/0024`）。
  *
  * @remarks
  * - 基于 `@base-ui/react/popover` + `z-[var(--z-popover)]`，弹层开关同步维护
  *   `useUiStore.adjustPopoverOpenCount`，防止遮挡原生嵌入式浏览视图；
- * - 懒触发本机字体枚举：仅在首次展开弹层时探测，超过 40 项时通过 `@tanstack/react-virtual`
- *   虚拟滚动按需渲染可见行字体预览，杜绝数百款本机字体拖慢主线程；
+ * - 整个下拉面板仅保留唯一外层滚动容器，推荐预设与本机字体在同流内自然平铺，
+ *   禁止嵌套双滚动条；超过 40 款本机字体时通过挂载在唯一滚动容器上的
+ *   `@tanstack/react-virtual`（配合 `scrollMargin` 与 `initialRect`）按需虚拟渲染；
  * - 纯浏览器环境自动展示手势授权入口或手动输入字体名 + 实时可用性核验。
  */
 
@@ -77,7 +78,7 @@ export function FontFamilyCombobox({
 
   const countedRef = React.useRef(false);
   const mountedRef = React.useRef(true);
-  const systemListRef = React.useRef<HTMLDivElement>(null);
+  const [scrollElement, setScrollElement] = React.useState<HTMLDivElement | null>(null);
 
   const canAutoEnumerate = getPlatformCapabilities().canAutoEnumerateLocalFonts;
   const presets = React.useMemo(() => getPresetsForDomain(domain), [domain]);
@@ -225,12 +226,12 @@ export function FontFamilyCombobox({
 
   const shouldVirtualize = displayedSystemFonts.length > VIRTUALIZE_THRESHOLD;
 
-  const virtualizer = useVirtualizer({
-    count: shouldVirtualize ? displayedSystemFonts.length : 0,
-    getScrollElement: () => systemListRef.current,
-    estimateSize: () => SYSTEM_ROW_HEIGHT,
-    overscan: 6,
-  });
+  // 搜索词变更时将唯一列表容器滚回顶部，避免过滤结果停留在旧滚动偏移处
+  React.useEffect(() => {
+    if (scrollElement) {
+      scrollElement.scrollTop = 0;
+    }
+  }, [normalizedQuery, scrollElement]);
 
   // 检测当前选中的本机字体在当前设备是否缺失
   const selectedSystemFamily = value.startsWith('system:') ? value.slice('system:'.length) : null;
@@ -357,7 +358,13 @@ export function FontFamilyCombobox({
                 inputDataSlot="font-combobox-search"
               />
 
-              <div className="mt-1 max-h-[340px] overflow-y-auto" role="listbox" aria-label={ariaLabel}>
+              <div
+                ref={setScrollElement}
+                data-slot="font-combobox-list"
+                className="relative mt-1 max-h-[340px] overflow-y-auto"
+                role="listbox"
+                aria-label={ariaLabel}
+              >
                 {/* 推荐预设分组 */}
                 {showDefaultOption || filteredPresets.length > 0 ? (
                   <div className="space-y-0.5 pb-1.5">
@@ -456,42 +463,19 @@ export function FontFamilyCombobox({
                     </div>
                   ) : displayedSystemFonts.length > 0 ? (
                     <>
-                      {shouldVirtualize ? (
-                        <div
-                          ref={systemListRef}
-                          className="max-h-[204px] overflow-y-auto"
-                          data-slot="font-combobox-virtual-list"
-                        >
-                          <div
-                            style={{
-                              height: virtualizer.getTotalSize(),
-                              position: 'relative',
-                              width: '100%',
-                            }}
-                          >
-                            {virtualizer.getVirtualItems().map((virtualRow) => {
-                              const entry = displayedSystemFonts[virtualRow.index];
-                              return (
-                                <div
-                                  key={entry.family}
-                                  style={{
-                                    position: 'absolute',
-                                    top: 0,
-                                    left: 0,
-                                    width: '100%',
-                                    height: virtualRow.size,
-                                    transform: `translateY(${virtualRow.start}px)`,
-                                  }}
-                                >
-                                  {renderSystemFontRow(entry)}
-                                </div>
-                              );
-                            })}
-                          </div>
-                        </div>
+                      {shouldVirtualize && scrollElement ? (
+                        <VirtualSystemFontRows
+                          scrollElement={scrollElement}
+                          entries={displayedSystemFonts}
+                          layoutKey={`${showDefaultOption ? 1 : 0}:${filteredPresets.length}:${normalizedQuery}`}
+                          renderRow={renderSystemFontRow}
+                        />
                       ) : (
-                        <div className="space-y-0.5">
-                          {displayedSystemFonts.map((entry) => renderSystemFontRow(entry))}
+                        <div className="space-y-0.5" data-slot="font-combobox-flat-list">
+                          {(shouldVirtualize
+                            ? displayedSystemFonts.slice(0, 16)
+                            : displayedSystemFonts
+                          ).map((entry) => renderSystemFontRow(entry))}
                         </div>
                       )}
 
@@ -604,8 +588,114 @@ export function FontFamilyCombobox({
 }
 
 // ==============================
-// 私有展示标签解析辅助
+// 私有单滚动容器虚拟平铺列表与展示标签辅助
 // ==============================
+
+interface VirtualSystemFontRowsProps {
+  /** 外层唯一已挂载的滚动容器。 */
+  readonly scrollElement: HTMLDivElement;
+  /** 待平铺展示的本机字体条目列表。 */
+  readonly entries: readonly SystemFontEntry[];
+  /** 上方同级内容结构指纹，变化时即时重测相对偏移。 */
+  readonly layoutKey: string;
+  /** 单行渲染函数。 */
+  readonly renderRow: (entry: SystemFontEntry) => React.ReactNode;
+}
+
+/**
+ * 挂载于外层唯一滚动容器内的本机字体虚拟平铺子列表（零内嵌滚动条）。
+ */
+function VirtualSystemFontRows({
+  scrollElement,
+  entries,
+  layoutKey,
+  renderRow,
+}: VirtualSystemFontRowsProps) {
+  const wrapperRef = React.useRef<HTMLDivElement>(null);
+  const [scrollMargin, setScrollMargin] = React.useState(0);
+
+  const measureOffset = React.useCallback(() => {
+    const wrapper = wrapperRef.current;
+    if (!wrapper) return;
+    const nextMargin = computeOffsetWithinAncestor(wrapper, scrollElement);
+    setScrollMargin((prev) => (Math.abs(prev - nextMargin) > 0.5 ? nextMargin : prev));
+  }, [scrollElement]);
+
+  React.useLayoutEffect(() => {
+    measureOffset();
+    if (typeof ResizeObserver === 'undefined') return;
+
+    const observer = new ResizeObserver(() => {
+      measureOffset();
+    });
+    observer.observe(scrollElement);
+    // 同步观测上方同级分组（如推荐预设区），字号或搜索变化导致高度变化时立即更新 scrollMargin
+    const systemSection = wrapperRef.current?.parentElement;
+    const prevSibling = systemSection?.previousElementSibling;
+    if (prevSibling) {
+      observer.observe(prevSibling);
+    }
+    return () => {
+      observer.disconnect();
+    };
+  }, [layoutKey, measureOffset, scrollElement]);
+
+  const virtualizer = useVirtualizer({
+    count: entries.length,
+    getScrollElement: () => scrollElement,
+    estimateSize: () => SYSTEM_ROW_HEIGHT,
+    scrollMargin,
+    overscan: 8,
+    initialRect: { width: 300, height: 340 },
+  });
+
+  React.useLayoutEffect(() => {
+    virtualizer.measure();
+  }, [entries.length, scrollMargin, virtualizer]);
+
+  return (
+    <div
+      ref={wrapperRef}
+      data-slot="font-combobox-virtual-list"
+      style={{
+        height: virtualizer.getTotalSize(),
+        position: 'relative',
+        width: '100%',
+      }}
+    >
+      {virtualizer.getVirtualItems().map((virtualRow) => {
+        const entry = entries[virtualRow.index];
+        if (!entry) return null;
+        return (
+          <div
+            key={entry.family}
+            style={{
+              position: 'absolute',
+              top: 0,
+              left: 0,
+              width: '100%',
+              height: virtualRow.size,
+              transform: `translateY(${virtualRow.start - virtualizer.options.scrollMargin}px)`,
+            }}
+          >
+            {renderRow(entry)}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+/** 沿 `offsetParent` 链计算元素相对目标滚动祖先的纯布局垂直偏移（不受弹窗缩放动画失真影响）。 */
+function computeOffsetWithinAncestor(element: HTMLElement, ancestor: HTMLElement): number {
+  let offset = 0;
+  let current: HTMLElement | null = element;
+  while (current && current !== ancestor) {
+    offset += current.offsetTop;
+    current = current.offsetParent as HTMLElement | null;
+  }
+  return offset;
+}
 
 function formatCurrentFontLabel(domain: FontDomain, value: FontPreferenceValue): string {
   if (value === 'inherit-ui') {

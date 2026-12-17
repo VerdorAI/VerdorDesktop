@@ -72,14 +72,11 @@ function createDefaultPreferences(): DesktopPreferences {
     pinnedSessionIds: [],
     localSessionAliases: {},
     sidebarOpen: true,
-    markdownPreset: 'crisp',
     markdownScale: 'md',
-    markdownStreamingStyle: 'smooth',
     markdownAutoSave: true,
     sourceAutoSave: false,
     renderFrameRateMode: 'native',
     ...DEFAULT_TIMELINE_PREFERENCES,
-    chatStageStyle: 'quiet-tactile',
   };
 }
 
@@ -182,23 +179,12 @@ export function readPreferencesFromStorage(): DesktopPreferences {
       ...fallback,
       ...candidate,
       ...resolveTimelinePreferences(candidate),
-      markdownPreset:
-        candidate.markdownPreset === 'crisp' ||
-        candidate.markdownPreset === 'editorial' ||
-        candidate.markdownPreset === 'compact'
-          ? candidate.markdownPreset
-          : fallback.markdownPreset,
       markdownScale:
         candidate.markdownScale === 'sm' ||
         candidate.markdownScale === 'md' ||
         candidate.markdownScale === 'lg'
           ? candidate.markdownScale
           : fallback.markdownScale,
-      markdownStreamingStyle:
-        candidate.markdownStreamingStyle === 'smooth' ||
-        candidate.markdownStreamingStyle === 'instant'
-          ? candidate.markdownStreamingStyle
-          : fallback.markdownStreamingStyle,
       markdownAutoSave:
         typeof candidate.markdownAutoSave === 'boolean'
           ? candidate.markdownAutoSave
@@ -211,12 +197,6 @@ export function readPreferencesFromStorage(): DesktopPreferences {
         candidate.renderFrameRateMode === 'native' || candidate.renderFrameRateMode === 'balanced'
           ? candidate.renderFrameRateMode
           : (fallback.renderFrameRateMode ?? 'native'),
-      chatStageStyle:
-        candidate.chatStageStyle === 'quiet-tactile' ||
-        candidate.chatStageStyle === 'editorial-study' ||
-        candidate.chatStageStyle === 'precision-workbench'
-          ? candidate.chatStageStyle
-          : fallback.chatStageStyle,
       realtimeDeliveryEnabled: candidate.realtimeDeliveryEnabled !== false,
       runningSendMode:
         candidate.runningSendMode === 'steer' || candidate.runningSendMode === 'follow_up'

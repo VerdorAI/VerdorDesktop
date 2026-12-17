@@ -907,15 +907,6 @@ export interface RemoteNodeProfile {
  */
 export type LocalRuntimeLaunchMode = 'ephemeral' | 'persistent';
 
-/**
- * 纯对话主区三套可选视觉风格（`design/0019`）。
- *
- * - `'quiet-tactile'`（默认，「静谧裱框」）：极简裱框卡片与输入舱顶沿实时脉搏条；
- * - `'editorial-study'`（「书斋宣纸」）：衬线章节报头、可折叠操作日志与正文尾标 12 格心跳卡；
- * - `'precision-workbench'`（「精密手账」）：顶部居中悬浮遥测仪、左侧 78px 时间码列与内联权限速切。
- */
-export type ChatStageStyle = 'quiet-tactile' | 'editorial-study' | 'precision-workbench';
-
 /** 每轮回复的过程步骤展示方式，不影响正文。 */
 export type TimelineDisplayMode = 'all' | 'recent' | 'collapsed';
 
@@ -959,15 +950,6 @@ export function resolveTimelinePreferences(
 export type RunningSendModePreference = 'steer' | 'follow_up';
 
 /**
- * Markdown 纸墨轩排版风格预设（`design/0023`）。
- *
- * - `'crisp'`（默认，「清朗现代」）：全无衬线干净利落，适合高频编码问答与技术排障；
- * - `'editorial'`（「纸墨书卷」）：H1–H3 与引用启用衬线字体并适度舒展行距，适合长文精读；
- * - `'compact'`（「紧凑工程」）：收敛标题级差与段距，适合窄屏对比与高密度审阅。
- */
-export type MarkdownTypographyPreset = 'crisp' | 'editorial' | 'compact';
-
-/**
  * Markdown 阅读字号尺度（`design/0023`）：`'sm'`（紧凑 14px）/ `'md'`（标准 15px）/ `'lg'`（舒展 16px）。
  */
 export type MarkdownReadingScale = 'sm' | 'md' | 'lg';
@@ -978,11 +960,6 @@ export type MarkdownReadingScale = 'sm' | 'md' | 'lg';
  * - `'balanced'`（「均衡节能」）：将流式文本提交节流在约 60Hz 并收拢流式过渡与环境航点漫游以降低功耗。
  */
 export type RenderFrameRateMode = 'native' | 'balanced';
-
-/**
- * Markdown 实时流式呈现策略（`design/0023`）：`'smooth'`（柔和流式，默认）或 `'instant'`（即时直出）。
- */
-export type MarkdownStreamingStyle = 'smooth' | 'instant';
 
 /**
  * 单个字体槽位的持久化选择值（`design/0024`）：
@@ -1010,7 +987,13 @@ export interface DesktopFontPreferences {
   prose?: FontPreferenceValue;
   /** 代码字体，含 Right Side Git / 文件系统 / 终端 / Diff（默认 `'default'`）。 */
   code?: Exclude<FontPreferenceValue, 'inherit-ui'>;
-  /** 代码字号尺度（默认 `'md'`，12px）。 */
+  /** 软件界面像素字号（`11`–`16`，默认 `13`）。 */
+  uiFontSizePx?: number;
+  /** 阅读正文像素字号（`12`–`20`，默认 `15`）。 */
+  proseFontSizePx?: number;
+  /** 代码区域像素字号（`10`–`18`，默认 `12`）。 */
+  codeFontSizePx?: number;
+  /** 代码字号兼容三档尺度（默认 `'md'`，12px）。 */
   codeScale?: CodeFontScale;
   /** 是否启用代码连字（默认 `true`）。 */
   codeLigatures?: boolean;
@@ -1087,20 +1070,14 @@ export interface DesktopPreferences {
   boardCardOrder?: readonly BoardCardId[];
   /** 看板中显示的活动状态上限，3–15 条。 */
   boardStatusLimit?: number;
-  /** Markdown 排版风格预设（`design/0023`，默认 `'crisp'`）。 */
-  markdownPreset?: MarkdownTypographyPreset;
   /** Markdown 阅读字号尺度（`design/0023`，默认 `'md'`）。 */
   markdownScale?: MarkdownReadingScale;
-  /** Markdown 实时流式呈现策略（`design/0023`，默认 `'smooth'`）。 */
-  markdownStreamingStyle?: MarkdownStreamingStyle;
   /** 右侧文件面板可写 Markdown 编辑态是否开启 800ms 停顿自动保存（`design/0055`，默认 `true`）。 */
   markdownAutoSave?: boolean;
   /** 右侧文件面板可写普通源码编辑态是否开启 1000ms 停顿自动保存（`design/0059`，默认 `false`）。 */
   sourceAutoSave?: boolean;
   /** 渲染帧率与动效品质档位（BUG 0105）：`'native'`（原生高刷，默认）或 `'balanced'`（均衡节能）。 */
   renderFrameRateMode?: RenderFrameRateMode;
-  /** 纯对话主区视觉风格预设（`design/0019`，默认 `'quiet-tactile'`）。 */
-  chatStageStyle?: ChatStageStyle;
   timelineDisplayMode?: TimelineDisplayMode;
   /** 上次有效的最近条数，切换展示方式时保留。 */
   timelineRecentCount?: number;
@@ -1108,7 +1085,7 @@ export interface DesktopPreferences {
   runningSendMode?: RunningSendModePreference;
   /** 显式选择节点实时投递；未启用时沿用本机图文队列。 */
   realtimeDeliveryEnabled?: boolean;
-  /** 主对话与输入区容器自定义最大宽度像素值（`560`–`1600`；`null` 或未设置时遵循当前 `chatStageStyle` 默认基线）。 */
+  /** 主对话与输入区容器自定义最大宽度像素值（`560`–`1600`；`null` 或未设置时遵循默认 `740px` 基线）。 */
   chatContentMaxWidthPx?: number | null;
   /** 三域字体适配与代码排版偏好（`design/0024`，缺省时全部回退至各域默认值）。 */
   fonts?: DesktopFontPreferences;

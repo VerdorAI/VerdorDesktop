@@ -8,7 +8,13 @@
  * - `isProseCustom`（控制 `editorial` 预设衬线标题优先级）与精确递增的 `codeRevision`。
  */
 
-import { normalizeFontPreferences, sanitizeSystemFontFamily } from '@shared/font-sanitize';
+import {
+  CODE_FONT_SIZE_DEFAULT,
+  normalizeFontPreferences,
+  PROSE_FONT_SIZE_DEFAULT,
+  sanitizeSystemFontFamily,
+  UI_FONT_SIZE_DEFAULT,
+} from '@shared/font-sanitize';
 import type {
   CodeFontScale,
   DesktopFontPreferences,
@@ -28,35 +34,66 @@ import {
 // 导出运行时字体快照与尺度映射
 // ==============================
 
-/** 代码字号三档精确像素度量。 */
+/** 代码字号像素度量。 */
 export interface CodeScaleMetrics {
-  readonly codeFontSizePx: 11 | 12 | 13;
-  readonly codeLineHeightPx: 18 | 20 | 22;
-  readonly fileTreeRowHeightPx: 26 | 28 | 30;
+  readonly codeFontSizePx: number;
+  readonly codeLineHeightPx: number;
+  readonly fileTreeRowHeightPx: number;
 }
 
-/** 三档 `codeScale` 到像素度量的唯一权威映射表。 */
+/** 三档 `codeScale` 到像素度量的兼容映射表。 */
 export const CODE_SCALE_METRICS: Readonly<Record<CodeFontScale, CodeScaleMetrics>> = Object.freeze({
   sm: Object.freeze({ codeFontSizePx: 11, codeLineHeightPx: 18, fileTreeRowHeightPx: 26 }),
   md: Object.freeze({ codeFontSizePx: 12, codeLineHeightPx: 20, fileTreeRowHeightPx: 28 }),
   lg: Object.freeze({ codeFontSizePx: 13, codeLineHeightPx: 22, fileTreeRowHeightPx: 30 }),
 });
 
-/** 解析后的三域运行时字体与代码排版快照。 */
+/** 根据任意合法代码像素字号（10–18px）计算行高与文件树虚拟列表行高。 */
+export function computeCodeScaleMetrics(codeFontSizePx: number): CodeScaleMetrics {
+  if (codeFontSizePx === 11) return CODE_SCALE_METRICS.sm;
+  if (codeFontSizePx === 12) return CODE_SCALE_METRICS.md;
+  if (codeFontSizePx === 13) return CODE_SCALE_METRICS.lg;
+  const codeLineHeightPx = Math.round(codeFontSizePx * 1.67);
+  const fileTreeRowHeightPx =
+    codeFontSizePx <= 13 ? codeFontSizePx * 2 + 4 : codeLineHeightPx + 8;
+  return Object.freeze({ codeFontSizePx, codeLineHeightPx, fileTreeRowHeightPx });
+}
+
+/** 根据阅读正文字号（12–20px）计算舒适行高比例。 */
+export function computeProseLineHeight(proseFontSizePx: number): number {
+  if (proseFontSizePx <= 13) return 1.62;
+  if (proseFontSizePx === 14) return 1.66;
+  if (proseFontSizePx === 15) return 1.72;
+  if (proseFontSizePx === 16) return 1.78;
+  if (proseFontSizePx <= 18) return 1.8;
+  return 1.84;
+}
+
+/** 解析后的三域运行时字体与三域字号排版快照。 */
 export interface ResolvedFontState {
   readonly ui: string;
   readonly prose: string;
   readonly code: string;
+  /** 软件界面基准像素字号（11–16，默认 13）。 */
+  readonly uiFontSizePx: number;
+  /** 软件界面相对 13px 基准的像素偏移量（`-2`..`+3`）。 */
+  readonly uiFontDeltaPx: number;
+  /** 软件界面字号兼容三档标记（`sm` / `md` / `lg`）。 */
+  readonly uiScale: 'sm' | 'md' | 'lg';
+  /** 阅读正文像素字号（12–20，默认 15）。 */
+  readonly proseFontSizePx: number;
+  /** 阅读正文行高比例。 */
+  readonly proseLineHeight: number;
   readonly codeScale: CodeFontScale;
-  /** 代码区域像素字号（11 / 12 / 13），供 `@xterm/xterm` 等非 CSS 引擎直读。 */
-  readonly codeFontSizePx: 11 | 12 | 13;
-  /** 代码区域像素行高（18 / 20 / 22）。 */
-  readonly codeLineHeightPx: 18 | 20 | 22;
-  /** Right Side `FileTree` 虚拟列表单行像素高度（26 / 28 / 30）。 */
-  readonly fileTreeRowHeightPx: 26 | 28 | 30;
+  /** 代码区域像素字号（10–18，默认 12），供 `@xterm/xterm` 等非 CSS 引擎直读。 */
+  readonly codeFontSizePx: number;
+  /** 代码区域像素行高（17–30，默认 20）。 */
+  readonly codeLineHeightPx: number;
+  /** Right Side `FileTree` 虚拟列表单行像素高度（24–38，默认 28）。 */
+  readonly fileTreeRowHeightPx: number;
   /** 是否启用代码连字。 */
   readonly codeLigatures: boolean;
-  /** 用户是否为对话输出内容显式选择了非默认/非继承字体（与 `design/0023` `editorial` 预设协同）。 */
+  /** 用户是否为对话输出内容显式选择了非默认/非继承字体。 */
   readonly isProseCustom: boolean;
   /** 当前代码字体栈是否包含随仓内置的 `"Verdor JetBrains Mono"`。 */
   readonly usesBundledCodeFont: boolean;
@@ -79,13 +116,19 @@ export function resolveFontState(
   const isProseCustom = normalized.prose !== 'inherit-ui' && normalized.prose !== 'default';
   const prose = isProseCustom ? resolveProseStack(normalized.prose) : ui;
   const code = resolveCodeStack(normalized.code);
-  const metrics = CODE_SCALE_METRICS[normalized.codeScale];
+  const uiFontSizePx = normalized.uiFontSizePx;
+  const uiFontDeltaPx = uiFontSizePx - UI_FONT_SIZE_DEFAULT;
+  const uiScale: 'sm' | 'md' | 'lg' =
+    uiFontDeltaPx < 0 ? 'sm' : uiFontDeltaPx > 0 ? 'lg' : 'md';
+  const proseFontSizePx = normalized.proseFontSizePx;
+  const proseLineHeight = computeProseLineHeight(proseFontSizePx);
+  const metrics = computeCodeScaleMetrics(normalized.codeFontSizePx);
   const usesBundledCodeFont = code.includes(`"${BUNDLED_CODE_FONT_FAMILY}"`);
 
   const codeChanged = Boolean(
     prev &&
       (prev.code !== code ||
-        prev.codeScale !== normalized.codeScale ||
+        prev.codeFontSizePx !== metrics.codeFontSizePx ||
         prev.codeLigatures !== normalized.codeLigatures),
   );
   const codeRevision = prev ? (codeChanged ? prev.codeRevision + 1 : prev.codeRevision) : 0;
@@ -94,6 +137,11 @@ export function resolveFontState(
     ui,
     prose,
     code,
+    uiFontSizePx,
+    uiFontDeltaPx,
+    uiScale,
+    proseFontSizePx,
+    proseLineHeight,
     codeScale: normalized.codeScale,
     codeFontSizePx: metrics.codeFontSizePx,
     codeLineHeightPx: metrics.codeLineHeightPx,
@@ -114,6 +162,9 @@ export function isDefaultFontPreferences(prefs: DesktopFontPreferences | undefin
     normalized.ui === 'default' &&
     normalized.prose === 'inherit-ui' &&
     normalized.code === 'default' &&
+    normalized.uiFontSizePx === UI_FONT_SIZE_DEFAULT &&
+    normalized.proseFontSizePx === PROSE_FONT_SIZE_DEFAULT &&
+    normalized.codeFontSizePx === CODE_FONT_SIZE_DEFAULT &&
     normalized.codeScale === 'md' &&
     normalized.codeLigatures === true
   );

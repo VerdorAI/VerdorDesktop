@@ -11,6 +11,7 @@ import type {
   CodeFontScale,
   DesktopFontPreferences,
   FontPreferenceValue,
+  MarkdownReadingScale,
 } from './types/preferences';
 
 // ==============================
@@ -45,14 +46,63 @@ export const VALID_CODE_FONT_PRESET_IDS: ReadonlySet<string> = new Set([
 /** 允许的代码字号三档枚举白名单。 */
 export const VALID_CODE_FONT_SCALES: ReadonlySet<CodeFontScale> = new Set(['sm', 'md', 'lg']);
 
-/** 三域字体与代码排版的默认持久化偏好快照。 */
+/** 软件界面字号安全范围与默认值（像素）。 */
+export const UI_FONT_SIZE_MIN = 11;
+export const UI_FONT_SIZE_MAX = 16;
+export const UI_FONT_SIZE_DEFAULT = 13;
+
+/** 对话与文档阅读字号安全范围与默认值（像素）。 */
+export const PROSE_FONT_SIZE_MIN = 12;
+export const PROSE_FONT_SIZE_MAX = 20;
+export const PROSE_FONT_SIZE_DEFAULT = 15;
+
+/** 代码区域字号安全范围与默认值（像素）。 */
+export const CODE_FONT_SIZE_MIN = 10;
+export const CODE_FONT_SIZE_MAX = 18;
+export const CODE_FONT_SIZE_DEFAULT = 12;
+
+/** 三域字体与三域字号的默认持久化偏好快照。 */
 export const DEFAULT_FONT_PREFERENCES: Readonly<Required<DesktopFontPreferences>> = Object.freeze({
   ui: 'default',
   prose: 'inherit-ui',
   code: 'default',
+  uiFontSizePx: UI_FONT_SIZE_DEFAULT,
+  proseFontSizePx: PROSE_FONT_SIZE_DEFAULT,
+  codeFontSizePx: CODE_FONT_SIZE_DEFAULT,
   codeScale: 'md',
   codeLigatures: true,
 });
+
+/** 校验像素字号是否为安全闭区间内的有限整数。 */
+export function isValidFontSizePx(value: unknown, min: number, max: number): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= min && value <= max;
+}
+
+/** 将数值字号四舍五入并钳位至安全闭区间。 */
+export function clampFontSizePx(value: number, min: number, max: number): number {
+  if (!Number.isFinite(value)) return min;
+  return Math.max(min, Math.min(max, Math.round(value)));
+}
+
+/** 旧三档代码尺度映射到基准像素字号。 */
+export function codeScaleToPx(scale: CodeFontScale): number {
+  return scale === 'sm' ? 11 : scale === 'lg' ? 13 : 12;
+}
+
+/** 代码像素字号映射回兼容三档尺度标签。 */
+export function pxToCodeScale(px: number): CodeFontScale {
+  return px <= 11 ? 'sm' : px >= 13 ? 'lg' : 'md';
+}
+
+/** 旧三档阅读尺度映射到基准像素字号。 */
+export function markdownScaleToPx(scale: MarkdownReadingScale): number {
+  return scale === 'sm' ? 14 : scale === 'lg' ? 16 : 15;
+}
+
+/** 阅读像素字号映射回兼容三档尺度标签。 */
+export function pxToMarkdownScale(px: number): MarkdownReadingScale {
+  return px <= 14 ? 'sm' : px >= 16 ? 'lg' : 'md';
+}
 
 // ==============================
 // 导出清洗与归一化纯函数
@@ -165,6 +215,21 @@ export function sanitizeFontPreferences(raw: unknown): DesktopFontPreferences | 
     hasField = true;
   }
 
+  if (isValidFontSizePx(candidate.uiFontSizePx, UI_FONT_SIZE_MIN, UI_FONT_SIZE_MAX)) {
+    result.uiFontSizePx = candidate.uiFontSizePx;
+    hasField = true;
+  }
+
+  if (isValidFontSizePx(candidate.proseFontSizePx, PROSE_FONT_SIZE_MIN, PROSE_FONT_SIZE_MAX)) {
+    result.proseFontSizePx = candidate.proseFontSizePx;
+    hasField = true;
+  }
+
+  if (isValidFontSizePx(candidate.codeFontSizePx, CODE_FONT_SIZE_MIN, CODE_FONT_SIZE_MAX)) {
+    result.codeFontSizePx = candidate.codeFontSizePx;
+    hasField = true;
+  }
+
   if (
     typeof candidate.codeScale === 'string' &&
     VALID_CODE_FONT_SCALES.has(candidate.codeScale as CodeFontScale)
@@ -185,15 +250,35 @@ export function sanitizeFontPreferences(raw: unknown): DesktopFontPreferences | 
  * 将可选或部分字体偏好清洗并补齐为完整的 `Required<DesktopFontPreferences>`。
  *
  * @param raw - 可选或未知的字体偏好输入
- * @returns 全部五个字段均有确定合法值的完整字体偏好对象
+ * @param fallbackMarkdownScale - 旧版独立 `markdownScale` 兜底（当未保存 `proseFontSizePx` 时平滑迁移）
+ * @returns 全部字段均有确定合法值的完整字体偏好对象
  */
-export function normalizeFontPreferences(raw: unknown): Required<DesktopFontPreferences> {
+export function normalizeFontPreferences(
+  raw: unknown,
+  fallbackMarkdownScale?: MarkdownReadingScale,
+): Required<DesktopFontPreferences> {
   const sanitized = sanitizeFontPreferences(raw);
+  const codeFontSizePx =
+    sanitized?.codeFontSizePx ??
+    (sanitized?.codeScale ? codeScaleToPx(sanitized.codeScale) : DEFAULT_FONT_PREFERENCES.codeFontSizePx);
+  const codeScale =
+    sanitized?.codeFontSizePx !== undefined
+      ? pxToCodeScale(sanitized.codeFontSizePx)
+      : (sanitized?.codeScale ?? DEFAULT_FONT_PREFERENCES.codeScale);
+  const proseFontSizePx =
+    sanitized?.proseFontSizePx ??
+    (fallbackMarkdownScale
+      ? markdownScaleToPx(fallbackMarkdownScale)
+      : DEFAULT_FONT_PREFERENCES.proseFontSizePx);
+
   return {
     ui: sanitized?.ui ?? DEFAULT_FONT_PREFERENCES.ui,
     prose: sanitized?.prose ?? DEFAULT_FONT_PREFERENCES.prose,
     code: sanitized?.code ?? DEFAULT_FONT_PREFERENCES.code,
-    codeScale: sanitized?.codeScale ?? DEFAULT_FONT_PREFERENCES.codeScale,
+    uiFontSizePx: sanitized?.uiFontSizePx ?? DEFAULT_FONT_PREFERENCES.uiFontSizePx,
+    proseFontSizePx,
+    codeFontSizePx,
+    codeScale,
     codeLigatures: sanitized?.codeLigatures ?? DEFAULT_FONT_PREFERENCES.codeLigatures,
   };
 }

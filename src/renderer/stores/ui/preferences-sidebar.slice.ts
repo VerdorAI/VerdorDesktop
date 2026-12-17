@@ -10,8 +10,22 @@ import {
   resolveTimelinePreferences,
 } from '@shared/types/preferences';
 import {
+  clampFontSizePx,
+  CODE_FONT_SIZE_DEFAULT,
+  CODE_FONT_SIZE_MAX,
+  CODE_FONT_SIZE_MIN,
+  codeScaleToPx,
+  markdownScaleToPx,
   normalizeFontPreferences,
+  PROSE_FONT_SIZE_DEFAULT,
+  PROSE_FONT_SIZE_MAX,
+  PROSE_FONT_SIZE_MIN,
+  pxToCodeScale,
+  pxToMarkdownScale,
   sanitizeFontPreferenceValue,
+  UI_FONT_SIZE_DEFAULT,
+  UI_FONT_SIZE_MAX,
+  UI_FONT_SIZE_MIN,
   VALID_CODE_FONT_SCALES,
 } from '@shared/font-sanitize';
 import { resolveFontState, syncDocumentFonts } from '@/lib/fonts';
@@ -20,14 +34,11 @@ import { isSessionRecentlyDeleted } from '../session/helpers';
 import {
   CHAT_CONTENT_WIDTH_MAX,
   CHAT_CONTENT_WIDTH_MIN,
-  INITIAL_CHAT_STAGE_STYLE,
   INITIAL_CODE_WRAP,
   INITIAL_FONT_PREFERENCES,
   INITIAL_LOCAL_LAUNCH_MODE,
   INITIAL_MARKDOWN_AUTO_SAVE,
-  INITIAL_MARKDOWN_PRESET,
   INITIAL_MARKDOWN_SCALE,
-  INITIAL_MARKDOWN_STREAMING_STYLE,
   INITIAL_RENDER_FRAME_RATE_MODE,
   INITIAL_RUNNING_SEND_MODE,
   INITIAL_SOURCE_AUTO_SAVE,
@@ -50,7 +61,6 @@ import {
   clampRatio,
   resolveMotionMode,
   resolveTheme,
-  syncDocumentChatStageStyle,
   syncDocumentThemeAndMotion,
 } from './geometry-helpers';
 import { createInitialRightPanes, hydratePaneFromPersisted } from './pane-helpers';
@@ -117,10 +127,12 @@ const VALID_SETTINGS_SECTIONS = new Set<SettingsSectionId>([
   'shortcuts',
   'models',
   'agents',
+  'advanced',
   'instructions',
   'projects',
   'conversations',
   'browser',
+  'computer',
   'devices',
   'about',
 ]);
@@ -151,6 +163,12 @@ export function normalizeSettingsSectionId(
       focusRowId === 'settings-row-default-model'
     ) {
       return 'models';
+    }
+    if (
+      focusRowId === 'settings-row-bamboo-control' ||
+      focusRowId === 'settings-row-harnesses-isolation'
+    ) {
+      return 'advanced';
     }
     return 'agents';
   }
@@ -192,13 +210,10 @@ type PreferencesSidebarActions = Pick<
   | 'toggleCodeWrap'
   | 'setWebPreviewEnabled'
   | 'setWebLinkPreviewEnabled'
-  | 'setMarkdownPreset'
   | 'setMarkdownScale'
-  | 'setMarkdownStreamingStyle'
   | 'setMarkdownAutoSave'
   | 'setSourceAutoSave'
   | 'setRenderFrameRateMode'
-  | 'setChatStageStyle'
   | 'setTimelineDisplayMode'
   | 'setTimelineRecentCount'
   | 'setRunningSendMode'
@@ -208,6 +223,10 @@ type PreferencesSidebarActions = Pick<
   | 'setChatContentWidthDraftPx'
   | 'setMarketDetailWidthPx'
   | 'setFontPreference'
+  | 'setUiFontSizePx'
+  | 'setProseFontSizePx'
+  | 'setCodeFontSizePx'
+  | 'resetFontSizes'
   | 'setCodeFontScale'
   | 'setCodeLigatures'
   | 'bumpCodeFontRevision'
@@ -288,22 +307,12 @@ export const createPreferencesSidebarSlice: StateCreator<
         prefs.localLaunchMode === 'persistent' || prefs.localLaunchMode === 'ephemeral'
           ? prefs.localLaunchMode
           : INITIAL_LOCAL_LAUNCH_MODE;
-      const markdownPreset =
-        prefs.markdownPreset === 'crisp' ||
-        prefs.markdownPreset === 'editorial' ||
-        prefs.markdownPreset === 'compact'
-          ? prefs.markdownPreset
-          : INITIAL_MARKDOWN_PRESET;
-      const markdownScale =
+      const rawMarkdownScale =
         prefs.markdownScale === 'sm' ||
         prefs.markdownScale === 'md' ||
         prefs.markdownScale === 'lg'
           ? prefs.markdownScale
           : INITIAL_MARKDOWN_SCALE;
-      const markdownStreamingStyle =
-        prefs.markdownStreamingStyle === 'smooth' || prefs.markdownStreamingStyle === 'instant'
-          ? prefs.markdownStreamingStyle
-          : INITIAL_MARKDOWN_STREAMING_STYLE;
       const markdownAutoSave =
         typeof prefs.markdownAutoSave === 'boolean'
           ? prefs.markdownAutoSave
@@ -316,17 +325,12 @@ export const createPreferencesSidebarSlice: StateCreator<
         prefs.renderFrameRateMode === 'native' || prefs.renderFrameRateMode === 'balanced'
           ? prefs.renderFrameRateMode
           : INITIAL_RENDER_FRAME_RATE_MODE;
-      const chatStageStyle =
-        prefs.chatStageStyle === 'quiet-tactile' ||
-        prefs.chatStageStyle === 'editorial-study' ||
-        prefs.chatStageStyle === 'precision-workbench'
-          ? prefs.chatStageStyle
-          : INITIAL_CHAT_STAGE_STYLE;
       const runningSendMode =
         prefs.runningSendMode === 'steer' || prefs.runningSendMode === 'follow_up'
           ? prefs.runningSendMode
           : INITIAL_RUNNING_SEND_MODE;
-      const fontPreferences = normalizeFontPreferences(prefs.fonts);
+      const fontPreferences = normalizeFontPreferences(prefs.fonts, rawMarkdownScale);
+      const markdownScale = pxToMarkdownScale(fontPreferences.proseFontSizePx);
       const resolvedFonts = resolveFontState(fontPreferences, get().resolvedFonts);
       const nextState = {
         theme,
@@ -336,13 +340,10 @@ export const createPreferencesSidebarSlice: StateCreator<
         codeWrap: prefs.codeWrap ?? INITIAL_CODE_WRAP,
         webPreviewEnabled,
         webLinkPreviewEnabled: webPreviewEnabled,
-        markdownPreset,
         markdownScale,
-        markdownStreamingStyle,
         markdownAutoSave,
         sourceAutoSave,
         renderFrameRateMode,
-        chatStageStyle,
         ...resolveTimelinePreferences(prefs),
         runningSendMode,
         realtimeDeliveryEnabled: prefs.realtimeDeliveryEnabled !== false,
@@ -416,7 +417,6 @@ export const createPreferencesSidebarSlice: StateCreator<
         resolvedMotionMode,
         isWindowVisible: get().isWindowVisible,
       });
-      syncDocumentChatStageStyle(chatStageStyle);
       syncDocumentFonts(resolvedFonts);
       return prefs;
     } catch {
@@ -425,7 +425,6 @@ export const createPreferencesSidebarSlice: StateCreator<
         resolvedMotionMode: get().resolvedMotionMode,
         isWindowVisible: get().isWindowVisible,
       });
-      syncDocumentChatStageStyle(get().chatStageStyle);
       syncDocumentFonts(get().resolvedFonts);
       return null;
     }
@@ -482,17 +481,14 @@ export const createPreferencesSidebarSlice: StateCreator<
       .catch(() => {});
   },
 
-  setMarkdownPreset: (markdownPreset) => {
-    set({ markdownPreset });
-    void getVerdorClient()
-      .updatePreferences({ markdownPreset })
-      .catch(() => {});
-  },
-
   setMarkdownScale: (markdownScale) => {
-    set({ markdownScale });
+    const proseFontSizePx = markdownScaleToPx(markdownScale);
+    const nextPrefs = { ...get().fontPreferences, proseFontSizePx };
+    const resolvedFonts = resolveFontState(nextPrefs, get().resolvedFonts);
+    set({ markdownScale, fontPreferences: nextPrefs, resolvedFonts });
+    syncDocumentFonts(resolvedFonts);
     void getVerdorClient()
-      .updatePreferences({ markdownScale })
+      .updatePreferences({ markdownScale, fonts: nextPrefs })
       .catch(() => {});
   },
 
@@ -505,13 +501,6 @@ export const createPreferencesSidebarSlice: StateCreator<
     set({ runningSendMode });
     void getVerdorClient()
       .updatePreferences({ runningSendMode })
-      .catch(() => {});
-  },
-
-  setMarkdownStreamingStyle: (markdownStreamingStyle) => {
-    set({ markdownStreamingStyle });
-    void getVerdorClient()
-      .updatePreferences({ markdownStreamingStyle })
       .catch(() => {});
   },
 
@@ -536,14 +525,6 @@ export const createPreferencesSidebarSlice: StateCreator<
     set({ renderFrameRateMode });
     void getVerdorClient()
       .updatePreferences({ renderFrameRateMode })
-      .catch(() => {});
-  },
-
-  setChatStageStyle: (chatStageStyle) => {
-    set({ chatStageStyle });
-    syncDocumentChatStageStyle(chatStageStyle);
-    void getVerdorClient()
-      .updatePreferences({ chatStageStyle })
       .catch(() => {});
   },
 
@@ -619,9 +600,64 @@ export const createPreferencesSidebarSlice: StateCreator<
       .catch(() => {});
   },
 
+  setUiFontSizePx: (px) => {
+    if (!Number.isFinite(px)) return;
+    const uiFontSizePx = clampFontSizePx(px, UI_FONT_SIZE_MIN, UI_FONT_SIZE_MAX);
+    const nextPrefs = { ...get().fontPreferences, uiFontSizePx };
+    const resolvedFonts = resolveFontState(nextPrefs, get().resolvedFonts);
+    set({ fontPreferences: nextPrefs, resolvedFonts });
+    syncDocumentFonts(resolvedFonts);
+    void getVerdorClient()
+      .updatePreferences({ fonts: nextPrefs })
+      .catch(() => {});
+  },
+
+  setProseFontSizePx: (px) => {
+    if (!Number.isFinite(px)) return;
+    const proseFontSizePx = clampFontSizePx(px, PROSE_FONT_SIZE_MIN, PROSE_FONT_SIZE_MAX);
+    const markdownScale = pxToMarkdownScale(proseFontSizePx);
+    const nextPrefs = { ...get().fontPreferences, proseFontSizePx };
+    const resolvedFonts = resolveFontState(nextPrefs, get().resolvedFonts);
+    set({ markdownScale, fontPreferences: nextPrefs, resolvedFonts });
+    syncDocumentFonts(resolvedFonts);
+    void getVerdorClient()
+      .updatePreferences({ markdownScale, fonts: nextPrefs })
+      .catch(() => {});
+  },
+
+  setCodeFontSizePx: (px) => {
+    if (!Number.isFinite(px)) return;
+    const codeFontSizePx = clampFontSizePx(px, CODE_FONT_SIZE_MIN, CODE_FONT_SIZE_MAX);
+    const codeScale = pxToCodeScale(codeFontSizePx);
+    const nextPrefs = { ...get().fontPreferences, codeFontSizePx, codeScale };
+    const resolvedFonts = resolveFontState(nextPrefs, get().resolvedFonts);
+    set({ fontPreferences: nextPrefs, resolvedFonts });
+    syncDocumentFonts(resolvedFonts);
+    void getVerdorClient()
+      .updatePreferences({ fonts: nextPrefs })
+      .catch(() => {});
+  },
+
+  resetFontSizes: () => {
+    const nextPrefs = {
+      ...get().fontPreferences,
+      uiFontSizePx: UI_FONT_SIZE_DEFAULT,
+      proseFontSizePx: PROSE_FONT_SIZE_DEFAULT,
+      codeFontSizePx: CODE_FONT_SIZE_DEFAULT,
+      codeScale: 'md' as const,
+    };
+    const resolvedFonts = resolveFontState(nextPrefs, get().resolvedFonts);
+    set({ markdownScale: INITIAL_MARKDOWN_SCALE, fontPreferences: nextPrefs, resolvedFonts });
+    syncDocumentFonts(resolvedFonts);
+    void getVerdorClient()
+      .updatePreferences({ markdownScale: INITIAL_MARKDOWN_SCALE, fonts: nextPrefs })
+      .catch(() => {});
+  },
+
   setCodeFontScale: (codeScale) => {
     if (!VALID_CODE_FONT_SCALES.has(codeScale)) return;
-    const nextPrefs = { ...get().fontPreferences, codeScale };
+    const codeFontSizePx = codeScaleToPx(codeScale);
+    const nextPrefs = { ...get().fontPreferences, codeScale, codeFontSizePx };
     const resolvedFonts = resolveFontState(nextPrefs, get().resolvedFonts);
     set({ fontPreferences: nextPrefs, resolvedFonts });
     syncDocumentFonts(resolvedFonts);
@@ -654,10 +690,14 @@ export const createPreferencesSidebarSlice: StateCreator<
   resetFontPreferences: () => {
     const nextPrefs = { ...INITIAL_FONT_PREFERENCES };
     const resolvedFonts = resolveFontState(nextPrefs, get().resolvedFonts);
-    set({ fontPreferences: nextPrefs, resolvedFonts });
+    set({
+      markdownScale: INITIAL_MARKDOWN_SCALE,
+      fontPreferences: nextPrefs,
+      resolvedFonts,
+    });
     syncDocumentFonts(resolvedFonts);
     void getVerdorClient()
-      .updatePreferences({ fonts: nextPrefs })
+      .updatePreferences({ markdownScale: INITIAL_MARKDOWN_SCALE, fonts: nextPrefs })
       .catch(() => {});
   },
 

@@ -400,20 +400,8 @@ export function sanitizePreferences(
       Math.min(520, Math.round(input.floatingBoardWidthPx)),
     );
   }
-  if (input.markdownPreset !== undefined && VALID_MARKDOWN_PRESETS.has(input.markdownPreset)) {
-    sanitized.markdownPreset = input.markdownPreset;
-  }
   if (input.markdownScale !== undefined && VALID_MARKDOWN_SCALES.has(input.markdownScale)) {
     sanitized.markdownScale = input.markdownScale;
-  }
-  if (
-    input.markdownStreamingStyle !== undefined &&
-    VALID_MARKDOWN_STREAMING_STYLES.has(input.markdownStreamingStyle)
-  ) {
-    sanitized.markdownStreamingStyle = input.markdownStreamingStyle;
-  }
-  if (input.chatStageStyle !== undefined && VALID_CHAT_STAGE_STYLES.has(input.chatStageStyle)) {
-    sanitized.chatStageStyle = input.chatStageStyle;
   }
   if (typeof input.realtimeDeliveryEnabled === 'boolean') {
     sanitized.realtimeDeliveryEnabled = input.realtimeDeliveryEnabled;
@@ -482,23 +470,10 @@ const VALID_RIGHT_MODULES = new Set<RightSideModuleId>([
   'terminal',
   'browser',
 ]);
-const VALID_MARKDOWN_PRESETS = new Set<NonNullable<DesktopPreferences['markdownPreset']>>([
-  'crisp',
-  'editorial',
-  'compact',
-]);
 const VALID_MARKDOWN_SCALES = new Set<NonNullable<DesktopPreferences['markdownScale']>>([
   'sm',
   'md',
   'lg',
-]);
-const VALID_MARKDOWN_STREAMING_STYLES = new Set<
-  NonNullable<DesktopPreferences['markdownStreamingStyle']>
->(['smooth', 'instant']);
-const VALID_CHAT_STAGE_STYLES = new Set<NonNullable<DesktopPreferences['chatStageStyle']>>([
-  'quiet-tactile',
-  'editorial-study',
-  'precision-workbench',
 ]);
 
 function sanitizeRightPane(

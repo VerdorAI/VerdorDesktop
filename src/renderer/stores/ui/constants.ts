@@ -8,12 +8,9 @@
 
 import { DEFAULT_FONT_PREFERENCES } from '@shared/font-sanitize';
 import type {
-  ChatStageStyle,
   DesktopFontPreferences,
   LocalRuntimeLaunchMode,
   MarkdownReadingScale,
-  MarkdownStreamingStyle,
-  MarkdownTypographyPreset,
   RenderFrameRateMode,
   RightSideModuleId,
   RunningSendModePreference,
@@ -77,13 +74,8 @@ export const CHAT_CONTENT_WIDTH_MAX = 1600;
 /** 主对话舞台左右保留的合计安全水平呼吸留白（左右各 24px，含手柄外缘隔离空间）。 */
 export const CHAT_CONTENT_HORIZONTAL_GUTTER_PX = 48;
 
-/** 各对话主区视觉风格未自定义或双击复位时的默认基础最大宽度（像素）。 */
-export const CHAT_CONTENT_WIDTH_DEFAULT_BY_STYLE: Readonly<Record<ChatStageStyle, number>> =
-  Object.freeze({
-    'quiet-tactile': 740,
-    'editorial-study': 720,
-    'precision-workbench': 820,
-  });
+/** 主对话舞台未自定义或双击复位时的默认基础最大宽度（像素）。 */
+export const CHAT_CONTENT_WIDTH_DEFAULT = 740;
 
 /** 触发移动端全屏抽屉自动收起策略的视口宽度阈值（像素）。 */
 export const MOBILE_BREAKPOINT_PX = 768;
@@ -242,25 +234,11 @@ export const INITIAL_WEB_PREVIEW_ENABLED = true;
 export const INITIAL_LOCAL_LAUNCH_MODE: LocalRuntimeLaunchMode = 'ephemeral';
 
 /**
- * Markdown 默认排版风格预设（清朗现代），仅供同目录 Store 初始化与水合回退使用。
- *
- * @internal
- */
-export const INITIAL_MARKDOWN_PRESET: MarkdownTypographyPreset = 'crisp';
-
-/**
  * Markdown 默认阅读字号尺度（标准），仅供同目录 Store 初始化与水合回退使用。
  *
  * @internal
  */
 export const INITIAL_MARKDOWN_SCALE: MarkdownReadingScale = 'md';
-
-/**
- * Markdown 默认流式呈现策略（柔和流式），仅供同目录 Store 初始化与水合回退使用。
- *
- * @internal
- */
-export const INITIAL_MARKDOWN_STREAMING_STYLE: MarkdownStreamingStyle = 'smooth';
 
 /**
  * 右侧文件面板可写 Markdown 编辑态默认是否开启 800ms 停顿自动保存（`design/0055`），仅供同目录 Store 初始化与水合回退使用。
@@ -279,12 +257,6 @@ export const INITIAL_SOURCE_AUTO_SAVE = false;
 /** 渲染帧率与动效品质默认档位（`'native'` 原生高刷，见 BUG 0105）。 */
 export const INITIAL_RENDER_FRAME_RATE_MODE: RenderFrameRateMode = 'native';
 
-/**
- * 纯对话主区默认视觉风格预设（静谧裱框），仅供同目录 Store 初始化与水合回退使用。
- *
- * @internal
- */
-export const INITIAL_CHAT_STAGE_STYLE: ChatStageStyle = 'quiet-tactile';
 export { DEFAULT_TIMELINE_PREFERENCES as INITIAL_TIMELINE_PREFERENCES } from '@shared/types/preferences';
 
 /**
