@@ -137,22 +137,22 @@ const CatalogGroupBucket: React.FC<CatalogGroupBucketProps> = ({
       data-slot={`settings-agents-group-${groupId}`}
       className={cn('space-y-3', focused && 'settings-row-focus-pulse rounded-xl')}
     >
-      <div className="flex flex-wrap items-baseline justify-between gap-2 px-0.5">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
         <div className="flex items-baseline gap-2">
-          <h3 className="text-[13.5px] font-semibold tracking-[-0.01em] text-foreground">
+          <h3 className="text-[15px] font-medium leading-6 text-foreground">
             {title}
           </h3>
           <span className="font-mono text-[11.5px] text-muted-foreground/80 tabular">
             · {items.length}
           </span>
         </div>
-        <p className="text-[12px] text-muted-foreground/80">{description}</p>
+        <p className="text-[12.5px] text-muted-foreground">{description}</p>
       </div>
 
       {visibleItems.length > 0 ? (
         <div
           data-slot={`settings-agents-grid-${groupId}`}
-          className="grid grid-cols-1 gap-2.5 lg:grid-cols-2"
+          className="grid grid-cols-1 gap-2"
         >
           {visibleItems.map((harness) => (
             <AcpProviderCard
@@ -191,7 +191,7 @@ const CatalogGroupBucket: React.FC<CatalogGroupBucketProps> = ({
           </button>
 
           {expandedCurated ? (
-            <div className="mt-2.5 grid grid-cols-1 gap-2.5 lg:grid-cols-2">
+            <div className="mt-2 grid grid-cols-1 gap-2">
               {collapsedCurated.map((harness) => (
                 <AcpProviderCard
                   key={harness.id}
@@ -441,7 +441,7 @@ export const AgentsEnginesSection: React.FC<AgentsEnginesSectionProps> = ({ focu
     <div
       data-slot="settings-section-agents"
       aria-label="智能体与引擎"
-      className="flex flex-col gap-6"
+      className="flex flex-col gap-8"
     >
       {/* 顶部极简生态摘要与批量动作栏（无外层套娃卡片） */}
       <div
@@ -518,20 +518,20 @@ export const AgentsEnginesSection: React.FC<AgentsEnginesSectionProps> = ({ focu
             focusRowId === 'settings-row-agents-native' && 'settings-row-focus-pulse rounded-xl',
           )}
         >
-          <div className="flex flex-wrap items-baseline justify-between gap-2 px-0.5">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
             <div className="flex items-baseline gap-2">
-              <h3 className="text-[13.5px] font-semibold tracking-[-0.01em] text-foreground">
+              <h3 className="text-[15px] font-medium leading-6 text-foreground">
                 幽篁原生适配引擎
               </h3>
               <span className="font-mono text-[11.5px] text-muted-foreground/80 tabular">
                 · {grouped.nativeExternal.length}
               </span>
             </div>
-            <p className="text-[12px] text-muted-foreground/80">
+            <p className="text-[12.5px] text-muted-foreground">
               直连本机编码引擎，提供完整工具审批与运行态协同体验
             </p>
           </div>
-          <div className="grid grid-cols-1 gap-2.5 lg:grid-cols-2">
+          <div className="grid grid-cols-1 gap-2">
             {grouped.nativeExternal.map((harness) => (
               <AcpProviderCard
                 key={harness.id}
@@ -597,9 +597,9 @@ export const AgentsEnginesSection: React.FC<AgentsEnginesSectionProps> = ({ focu
           focusRowId === 'settings-row-agents-custom' && 'settings-row-focus-pulse rounded-xl',
         )}
       >
-        <div className="flex flex-wrap items-center justify-between gap-2 px-0.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-baseline gap-2">
-            <h3 className="text-[13.5px] font-semibold tracking-[-0.01em] text-foreground">
+            <h3 className="text-[15px] font-medium leading-6 text-foreground">
               自定义外部助手
             </h3>
             <span className="font-mono text-[11.5px] text-muted-foreground/80 tabular">
@@ -626,7 +626,7 @@ export const AgentsEnginesSection: React.FC<AgentsEnginesSectionProps> = ({ focu
             description="点击右上角「添加自定义助手」，填写启动命令、参数与可选环境变量即可接入。"
           />
         ) : (
-          <div className="grid grid-cols-1 gap-2.5 lg:grid-cols-2">
+          <div className="grid grid-cols-1 gap-2">
             {grouped.customList.map((harness) => (
               <AcpProviderCard
                 key={harness.id}
@@ -648,7 +648,7 @@ export const AgentsEnginesSection: React.FC<AgentsEnginesSectionProps> = ({ focu
         focused={focusRowId === 'settings-row-harnesses-isolation'}
         dataSlot="settings-harnesses-isolation-card"
       >
-        <div className="space-y-4 p-4">
+        <div className="space-y-4">
           <div
             data-slot="settings-isolation-compare-cards"
             className="grid grid-cols-1 gap-2.5 sm:grid-cols-2"
@@ -683,9 +683,7 @@ export const AgentsEnginesSection: React.FC<AgentsEnginesSectionProps> = ({ focu
         focused={focusRowId === 'settings-row-harnesses-matrix'}
         dataSlot="settings-harnesses-matrix-card"
       >
-        <div className="p-4">
-          <HarnessMatrixView key={nodeKey} />
-        </div>
+        <HarnessMatrixView key={nodeKey} />
       </SettingsGroupCard>
 
       {/* 统一流式认证弹窗 */}

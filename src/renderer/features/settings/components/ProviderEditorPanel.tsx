@@ -38,7 +38,8 @@ import { cn } from '@/lib/utils';
 import { getVerdorClient } from '@/platform/runtime';
 import { useUiStore } from '@/stores/ui.store';
 import { useSettingsInnerEscape } from '../SettingsModal';
-import { SettingsSegmentedControl } from './SettingRow';
+import { SettingsCheckbox, SettingsSegmentedControl } from './SettingRow';
+import { SettingsSelect } from './SettingsSelect';
 import {
   PROVIDER_API_PROTOCOL_OPTIONS,
   deriveProviderIdSlug,
@@ -655,7 +656,7 @@ export const ProviderEditorPanel: React.FC<ProviderEditorPanelProps> = ({
     <div
       data-slot="provider-editor-panel"
       data-settings-inner-escape="true"
-      className="space-y-4 bg-background/50 px-4 py-4"
+      className="mb-3 space-y-4 rounded-xl border border-border/70 bg-card/70 p-4"
     >
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2">
@@ -730,21 +731,19 @@ export const ProviderEditorPanel: React.FC<ProviderEditorPanelProps> = ({
           />
         </label>
 
-        <label className="flex flex-col gap-1.5">
+        <div className="flex flex-col gap-1.5">
           <span className="text-[12px] font-medium text-foreground">接口协议</span>
-          <select
-            data-slot="provider-api-select"
+          <SettingsSelect
+            dataSlot="provider-api-select"
+            ariaLabel="接口协议"
             value={api}
-            onChange={(e) => setApi(e.target.value)}
-            className="h-8.5 w-full rounded-md border border-border bg-card px-2.5 text-[12.5px] text-foreground tx-fast focus:border-primary focus:outline-none"
-          >
-            {PROVIDER_API_PROTOCOL_OPTIONS.map((opt) => (
-              <option key={opt.value} value={opt.value}>
-                {opt.label}
-              </option>
-            ))}
-          </select>
-        </label>
+            options={PROVIDER_API_PROTOCOL_OPTIONS}
+            align="start"
+            onValueChange={setApi}
+            className="h-8.5 w-full"
+            contentClassName="w-[260px]"
+          />
+        </div>
       </div>
 
       {/* 字段 3：接口地址 */}
@@ -960,12 +959,10 @@ export const ProviderEditorPanel: React.FC<ProviderEditorPanelProps> = ({
                       data-model-id={model.id}
                       className="flex cursor-pointer items-center justify-between gap-2 px-3 py-2 tx-fast hover:bg-accent/50"
                     >
-                      <div className="flex min-w-0 flex-1 items-center gap-2">
-                        <input
-                          type="checkbox"
+                      <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                        <SettingsCheckbox
                           checked={checked}
                           onChange={() => handleToggleModel(model)}
-                          className="size-3.5 shrink-0 accent-primary"
                         />
                         <div className="min-w-0 flex-1">
                           <div className="truncate text-[12.5px] font-medium text-foreground">

@@ -28,7 +28,7 @@ import {
 } from 'lucide-react';
 import { formatKeybindingHint } from '@/lib/keybindings';
 import { cn } from '@/lib/utils';
-import { getPlatformCapabilities } from '@/platform/runtime';
+import { getPlatformCapabilities, getVerdorClient } from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
 import { useProjectStore } from '@/stores/project.store';
 import { useUiStore, type SettingsSectionId } from '@/stores/ui.store';
@@ -50,6 +50,8 @@ export interface SettingsNavProps {
   readonly searchQuery: string;
   /** 搜索关键词变更回调。 */
   readonly onSearchQueryChange: (query: string) => void;
+  /** 可选搜索输入框键盘事件（用于桌面端侧栏上下键选择与回车跳转）。 */
+  readonly onSearchKeyDown?: React.KeyboardEventHandler<HTMLInputElement>;
   /** 可选搜索输入框引用，供模态窗快捷键（⌘F / Ctrl+F）或清空后聚焦使用。 */
   readonly searchInputRef?: React.RefObject<HTMLInputElement | null>;
   /** 是否处于窄屏全屏双步目录模式（`< 768px` 时铺满容器宽度）。 */
@@ -71,17 +73,12 @@ const NAV_GROUP_ORDER: readonly {
   { id: 'system', label: '系统与设备' },
 ]);
 
-/** 桌面端脚栏轻量版本展示标识。 */
-const DESKTOP_VERSION_LABEL = 'v0.1.0';
-
-/**
- * `[Renderer]` 设置大卡片左侧导览栏 V2：置顶搜索框 + 4 组扁平菜单。
- */
 export const SettingsNav: React.FC<SettingsNavProps> = ({
   activeSection,
   onSelectSection,
   searchQuery,
   onSearchQueryChange,
+  onSearchKeyDown,
   searchInputRef,
   isMobile = false,
   searchResultsNode,
@@ -93,6 +90,29 @@ export const SettingsNav: React.FC<SettingsNavProps> = ({
 
   const registeredRepoCount = useProjectStore((s) => s.registeredRepos.length);
   const customKeybindingsCount = useUiStore((s) => Object.keys(s.customKeybindings).length);
+  const [desktopVersionLabel, setDesktopVersionLabel] = React.useState<string | null>(null);
+
+  React.useEffect(() => {
+    if (!isMobile) return;
+    let active = true;
+    try {
+      const updater = getVerdorClient()?.updater;
+      if (!updater) return;
+      void updater
+        .getUpdateState()
+        .then((snap) => {
+          if (active && snap?.desktopVersion) {
+            setDesktopVersionLabel(`v${snap.desktopVersion.replace(/^v/i, '')}`);
+          }
+        })
+        .catch(() => {});
+    } catch {
+      // 测试环境或客户端未初始化时静默省略
+    }
+    return () => {
+      active = false;
+    };
+  }, [isMobile]);
 
   const capabilities = getPlatformCapabilities();
   const canUseLocalRuntime = capabilities.canProbeLocalDaemon || capabilities.canSpawnSidecar;
@@ -283,12 +303,13 @@ export const SettingsNav: React.FC<SettingsNavProps> = ({
           type="text"
           value={searchQuery}
           onChange={(event) => onSearchQueryChange(event.target.value)}
+          onKeyDown={onSearchKeyDown}
           placeholder={isMobile ? '搜索设置…' : '搜索设置'}
           aria-label="搜索设置项"
           data-slot="settings-nav-search"
           className={cn(
             'h-8 w-full rounded-lg border border-border/60 bg-background/65 pr-11 pl-8 text-[12.5px] text-foreground placeholder:text-muted-foreground/70 select-text tx-fast',
-            !isMobile && 'border-input bg-transparent text-[13px]',
+            !isMobile && 'border-input/80 bg-background/50 text-[13px] hover:border-input',
             'focus:border-primary/60 focus:bg-background focus:outline-none',
           )}
         />
@@ -333,7 +354,10 @@ export const SettingsNav: React.FC<SettingsNavProps> = ({
           {/* 显性作用域分水岭：切换当前管理的设备对象 */}
           <div
             data-slot="settings-nav-scope-divider"
-            className={cn('flex shrink-0 flex-col', isMobile && 'mt-1 gap-1.5 border-t border-border/50 pt-3')}
+            className={cn(
+              'flex shrink-0 flex-col border-t border-border/50',
+              isMobile ? 'mt-1 gap-1.5 pt-3' : 'gap-1 pt-4',
+            )}
           >
             <div className={isMobile ? 'px-2.5 text-[11px] font-medium text-muted-foreground/75' : groupHeadingClass}>
               设置对象
@@ -343,7 +367,7 @@ export const SettingsNav: React.FC<SettingsNavProps> = ({
                 'h-8 w-full max-w-none justify-between rounded-lg shadow-none',
                 isMobile
                   ? 'border-border/65 bg-background/70 px-2.5 text-[12.5px]'
-                  : 'border-0 bg-transparent px-2 text-[13px]',
+                  : 'border-border/65 bg-background/55 px-2.5 text-[13px] hover:border-input hover:bg-background/90',
               )}
             />
           </div>
@@ -363,9 +387,11 @@ export const SettingsNav: React.FC<SettingsNavProps> = ({
             </kbd>
             <span>返回对话</span>
           </span>
-          <span className="tabular font-mono text-[10.5px] text-muted-foreground/75">
-            {DESKTOP_VERSION_LABEL}
-          </span>
+          {desktopVersionLabel ? (
+            <span className="tabular font-mono text-[10.5px] text-muted-foreground/75">
+              {desktopVersionLabel}
+            </span>
+          ) : null}
         </div>}
       </div>
     </aside>
@@ -398,7 +424,7 @@ function renderNavIcon(iconName: string): React.ReactNode {
     case 'folder-git-2':
       return <FolderGit2 className={cls} strokeWidth={1.75} />;
     case 'globe':
-      return <Globe className="size-4" strokeWidth={1.75} />;
+      return <Globe className={cls} strokeWidth={1.75} />;
     case 'history':
       return <History className={cls} strokeWidth={1.75} />;
     case 'laptop':

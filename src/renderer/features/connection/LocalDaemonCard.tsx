@@ -323,12 +323,20 @@ export const LocalDaemonCard: React.FC<LocalDaemonCardProps> = ({
                       : '当前未检测到运行中的本机服务'}
                 </span>
                 <label className="inline-flex items-center gap-1.5 cursor-pointer select-none">
-                  <input
-                    type="checkbox"
-                    checked={autoStart}
-                    onChange={(e) => setAutoStart(e.target.checked)}
-                    className="size-3.5 rounded border-input accent-[var(--primary)]"
-                  />
+                  <span className="relative inline-flex shrink-0 items-center justify-center">
+                    <input
+                      type="checkbox"
+                      checked={autoStart}
+                      onChange={(e) => setAutoStart(e.target.checked)}
+                      className="peer sr-only"
+                    />
+                    <span
+                      aria-hidden="true"
+                      className="inline-flex size-3.5 items-center justify-center rounded-sm border border-input bg-background text-transparent tx-fast peer-checked:border-primary peer-checked:bg-primary peer-checked:text-primary-foreground peer-hover:border-primary/60 peer-focus-visible:ring-2 peer-focus-visible:ring-ring/50"
+                    >
+                      <Check className="size-2.5" strokeWidth={2.75} />
+                    </span>
+                  </span>
                   <span>未运行时自动启动</span>
                 </label>
               </div>

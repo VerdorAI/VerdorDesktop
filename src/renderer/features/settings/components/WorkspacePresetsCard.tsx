@@ -4,7 +4,7 @@ import { Layers, Plus } from 'lucide-react';
 import type { RegisteredRepo__Output as Repo, WorkspacePreset__Output as Preset } from '@shared/types/index';
 import { Button } from '@/components/ui/button';
 import { useProjectStore } from '@/stores/project.store';
-import { SettingsGroupCard, SettingsRow } from './SettingRow';
+import { SettingsCheckbox, SettingsGroupCard, SettingsRow } from './SettingRow';
 
 interface WorkspacePresetsCardProps {
   focused: boolean;
@@ -12,7 +12,8 @@ interface WorkspacePresetsCardProps {
 }
 
 type Draft = Pick<Preset, 'workspaceId' | 'revision' | 'name' | 'repoIds'>;
-const inputClass = 'w-full min-w-0 select-text rounded-md bg-background px-3 py-2 text-sm placeholder:text-muted-foreground focus-visible:outline-2 focus-visible:outline-ring';
+const inputClass =
+  'h-8.5 w-full min-w-0 select-text rounded-md border border-input bg-background/85 px-3 text-[13px] text-foreground placeholder:text-muted-foreground/75 tx-fast focus:border-primary/65 focus:bg-background focus:outline-none';
 
 function matches(repo: Repo | undefined, term: string) {
   return repo && [repo.displayName, repo.originRootPath, ...(repo.tags ?? [])].some((value) =>
@@ -111,12 +112,16 @@ export const WorkspacePresetsCard: React.FC<WorkspacePresetsCardProps> = ({ focu
     const repo = byId.get(id);
     const checked = selected.has(id);
     return (
-      <label key={id} className="flex cursor-pointer items-center gap-3 rounded-md px-2 py-1.5 hover:bg-accent">
-        <input type="checkbox" className="size-4 shrink-0 accent-primary" checked={checked}
-          data-repo-id={id} disabled={busy} onChange={() => {
+      <label key={id} className="flex cursor-pointer items-center gap-3 rounded-md px-2 py-1.5 tx-fast hover:bg-accent/60">
+        <SettingsCheckbox
+          checked={checked}
+          data-repo-id={id}
+          disabled={busy}
+          onChange={() => {
             if (!draft) return;
             setDraft({ ...draft, repoIds: checked ? draft.repoIds.filter((item) => item !== id) : [...draft.repoIds, id] });
-          }} />
+          }}
+        />
         <span className="min-w-0 break-all">
           {repo?.displayName ?? '已移出项目库'}
           <span className="block text-xs text-muted-foreground" title={repo?.originRootPath}>
@@ -138,16 +143,16 @@ export const WorkspacePresetsCard: React.FC<WorkspacePresetsCardProps> = ({ focu
           </Button>
         )}
       </SettingsRow>
-      <div className="space-y-3 px-4 pb-4 text-sm">
-        {unsupported ? <p className="text-muted-foreground">请更新此设备上的 Verdor 以使用虚拟工作区。</p>
+      <div className="space-y-3 pt-1 text-sm">
+        {unsupported ? <p className="text-[13px] text-muted-foreground">请更新此设备上的 Verdor 以使用虚拟工作区。</p>
           : loadError ? (
-            <div role="alert" className="flex flex-wrap items-center gap-2">
+            <div role="alert" className="flex flex-wrap items-center gap-2 rounded-lg border border-destructive/30 bg-destructive/8 px-3.5 py-2.5 text-[13px]">
               无法加载工作区，请检查设备连接。
               <Button size="sm" variant="outline" disabled={loading || busy} onClick={() => void load()}>重试</Button>
             </div>
-          ) : (loading || loadingRepos) && <p role="status">正在加载工作区…</p>}
+          ) : (loading || loadingRepos) && <p role="status" className="text-[13px] text-muted-foreground">正在加载工作区…</p>}
         {draft ? (
-          <div className="space-y-3">
+          <div className="space-y-3 rounded-xl border border-border/65 bg-card/60 p-4">
             {deleting ? (
               <p className="break-all">删除『{draft.name}』？项目文件夹和已加入的对话不受影响。</p>
             ) : (
@@ -185,18 +190,18 @@ export const WorkspacePresetsCard: React.FC<WorkspacePresetsCardProps> = ({ focu
             </div>
           </div>
         ) : !unsupported && !loadError && !loading && !loadingRepos && presets.length > 0 && (
-          <>
+          <div className="space-y-2 rounded-xl border border-border/65 bg-card/55 p-3">
             <input type="search" className={inputClass} aria-label="搜索工作区或项目" placeholder="搜索工作区或项目…"
               value={query} onChange={(event) => setQuery(event.target.value)} />
-            {!visible.length && <p className="text-muted-foreground">没有匹配的工作区。</p>}
+            {!visible.length && <p className="px-1 py-2 text-[12.5px] text-muted-foreground">没有匹配的工作区。</p>}
             {visible.map((preset) => {
               const lost = preset.repoIds.filter((id) => !byId.has(id)).length;
               const names = preset.repoIds.slice(0, 2).map((id) => byId.get(id)?.displayName).join('、');
               return (
-                <div key={preset.workspaceId} className="flex flex-wrap items-center gap-2 rounded-md p-2 hover:bg-accent">
+                <div key={preset.workspaceId} className="flex flex-wrap items-center gap-2 rounded-lg px-2.5 py-2 tx-fast hover:bg-accent/60">
                   <div className="min-w-0 flex-1 basis-32">
-                    <p className="break-all font-medium">{preset.name}</p>
-                    <p className="truncate text-xs text-muted-foreground">{preset.repoIds.length} 个项目 · {lost
+                    <p className="break-all text-[13.5px] font-medium text-foreground">{preset.name}</p>
+                    <p className="truncate text-[12px] text-muted-foreground">{preset.repoIds.length} 个项目 · {lost
                       ? `${lost} 个项目已移出项目库` : `${names}${preset.repoIds.length > 2 ? ' 等' : ''}`}</p>
                   </div>
                   <Button variant="ghost" size="sm" onClick={() => open(preset)}>{lost ? '修复' : '编辑'}</Button>
@@ -204,7 +209,7 @@ export const WorkspacePresetsCard: React.FC<WorkspacePresetsCardProps> = ({ focu
                 </div>
               );
             })}
-          </>
+          </div>
         )}
       </div>
     </SettingsGroupCard>

@@ -457,7 +457,7 @@ export const DevicesConnectionSection: React.FC<DevicesConnectionSectionProps> =
       : connection.endpointAddress || '尚未连接设备');
 
   return (
-    <div data-slot="settings-section-devices" className="space-y-4">
+    <div data-slot="settings-section-devices" className="space-y-8">
       {/* 1. 本机服务启动方式（严格按能力裁剪：仅桌面端渲染） */}
       {canUseLocalRuntime ? (
         <SettingsGroupCard
@@ -472,7 +472,7 @@ export const DevicesConnectionSection: React.FC<DevicesConnectionSectionProps> =
           }
           description="决定桌面端打开与关闭时如何管理本机服务进程，随时可无损切换。"
         >
-          <div className="space-y-3 p-4">
+          <div className="space-y-3 pt-1">
             <div className="grid gap-2.5 sm:grid-cols-2" role="radiogroup" aria-label="本机服务启动方式">
               {LAUNCH_MODE_OPTIONS.map((opt) => {
                 const active = localLaunchMode === opt.value;
@@ -599,9 +599,9 @@ export const DevicesConnectionSection: React.FC<DevicesConnectionSectionProps> =
           focusRowId === 'settings-row-device-nodes' && 'settings-row-focus-pulse rounded-lg',
         )}
       >
-        <div className="flex flex-wrap items-center justify-between gap-2 px-0.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <span className="text-[13.5px] font-semibold text-foreground">执行设备</span>
+            <span className="text-[15px] font-medium leading-6 text-foreground">执行设备</span>
             <StatusMicroBadge tone={connection.status === 'connected' ? 'primary' : 'muted'}>
               {connection.status === 'connected'
                 ? '已连接'
@@ -638,8 +638,8 @@ export const DevicesConnectionSection: React.FC<DevicesConnectionSectionProps> =
         <div
           data-slot="settings-active-device-banner"
           className={cn(
-            'relative flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-card px-4 py-3.5 shadow-2xs',
-            connection.status === 'connected' ? 'border-primary/35' : 'border-border',
+            'relative flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card/70 px-4 py-3.5',
+            connection.status === 'connected' ? 'border-primary/35' : 'border-border/70',
           )}
         >
           <div className="flex min-w-0 items-center gap-3">
@@ -786,8 +786,8 @@ export const DevicesConnectionSection: React.FC<DevicesConnectionSectionProps> =
             focused={focusRowId === 'settings-row-add-device'}
             dataSlot="settings-add-device-card"
             title={
-              <span className="inline-flex items-center gap-2 text-[13px]">
-                <Globe className="size-3.5 text-primary" strokeWidth={1.75} />
+              <span className="inline-flex items-center gap-2">
+                <Globe className="size-4 text-primary" strokeWidth={1.75} />
                 <span>新增远端设备</span>
               </span>
             }
@@ -795,7 +795,7 @@ export const DevicesConnectionSection: React.FC<DevicesConnectionSectionProps> =
             <div
               data-slot="settings-add-device-form-container"
               data-settings-inner-escape="true"
-              className="p-4"
+              className="rounded-xl border border-border/65 bg-card/60 p-4"
             >
               <RemoteNodeForms
                 availableTabs={availableTabs}
@@ -848,7 +848,7 @@ export const DevicesConnectionSection: React.FC<DevicesConnectionSectionProps> =
           </AsyncActionButton>
         }
       >
-        <div className="p-4">
+        <div className="pt-1">
           <HubAccountCard
             refreshSignal={hubRefreshSignal}
             onConnected={() => pushToast('已通过 VerdorHub 连接远端设备')}

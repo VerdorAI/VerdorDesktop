@@ -236,13 +236,13 @@ export const ShortcutsAboutSection: React.FC<ShortcutsAboutSectionProps> = ({ fo
   };
 
   return (
-    <div data-slot="settings-section-about" className="space-y-4 select-none">
+    <div data-slot="settings-section-about" className="space-y-6 select-none">
       {/* 1. 书斋竹影品牌与更新频道 Hero 卡片 */}
       <section
         data-slot="settings-about-version-card"
         data-settings-row-id="settings-row-about-version"
         className={cn(
-          'relative overflow-hidden rounded-xl border border-border bg-card shadow-2xs',
+          'relative overflow-hidden rounded-xl border border-border/70 bg-card/70',
           focusRowId === 'settings-row-about-version' && 'settings-row-focus-pulse',
         )}
       >
@@ -347,8 +347,8 @@ export const ShortcutsAboutSection: React.FC<ShortcutsAboutSectionProps> = ({ fo
         {/* 左卡：桌面端 / 网页端应用 */}
         <section
           className={cn(
-            'relative flex flex-col gap-3 rounded-lg border bg-card p-4 shadow-2xs',
-            hasDesktopUpdate ? 'border-primary/45' : 'border-border',
+            'relative flex flex-col gap-3 rounded-xl border bg-card/70 p-4',
+            hasDesktopUpdate ? 'border-primary/45' : 'border-border/70',
           )}
         >
           <div className="flex items-center justify-between gap-2">
@@ -560,8 +560,8 @@ export const ShortcutsAboutSection: React.FC<ShortcutsAboutSectionProps> = ({ fo
         {/* 右卡：已连设备服务版本与升级闭环 */}
         <section
           className={cn(
-            'relative flex flex-col gap-3 rounded-lg border bg-card p-4 shadow-2xs',
-            hasServiceUpdate ? 'border-primary/45' : 'border-border',
+            'relative flex flex-col gap-3 rounded-xl border bg-card/70 p-4',
+            hasServiceUpdate ? 'border-primary/45' : 'border-border/70',
           )}
         >
           <div className="flex items-center justify-between gap-2">
@@ -617,7 +617,7 @@ export const ShortcutsAboutSection: React.FC<ShortcutsAboutSectionProps> = ({ fo
       {isElectronRuntime && bundledDaemon?.syncStatus === 'optional_available' && updater ? (
         <section
           data-slot="settings-about-bundled-daemon-card"
-          className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-primary/35 bg-card px-4 py-3 shadow-2xs"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-primary/35 bg-card/70 px-4 py-3"
         >
           <div className="flex min-w-0 items-center gap-2.5">
             <PackageCheck className="size-4 shrink-0 text-primary" strokeWidth={1.75} />
@@ -654,7 +654,7 @@ export const ShortcutsAboutSection: React.FC<ShortcutsAboutSectionProps> = ({ fo
           type="button"
           data-slot="settings-open-diagnostics-btn"
           onClick={() => setDiagnosticsModalOpen(true)}
-          className="flex items-center justify-between gap-2 rounded-lg border border-border bg-card px-3.5 py-2.5 text-left tx-fast cursor-pointer hover:border-input hover:bg-accent/60"
+          className="flex items-center justify-between gap-2 rounded-lg border border-border/70 bg-card/70 px-3.5 py-2.5 text-left tx-fast cursor-pointer hover:border-input hover:bg-accent/60"
         >
           <span className="flex min-w-0 items-center gap-2">
             <Activity className="size-3.5 shrink-0 text-primary" strokeWidth={1.75} />
@@ -669,7 +669,7 @@ export const ShortcutsAboutSection: React.FC<ShortcutsAboutSectionProps> = ({ fo
           type="button"
           data-slot="settings-copy-env-btn"
           onClick={handleCopyEnvSummary}
-          className="flex items-center justify-between gap-2 rounded-lg border border-border bg-card px-3.5 py-2.5 text-left tx-fast cursor-pointer hover:border-input hover:bg-accent/60"
+          className="flex items-center justify-between gap-2 rounded-lg border border-border/70 bg-card/70 px-3.5 py-2.5 text-left tx-fast cursor-pointer hover:border-input hover:bg-accent/60"
         >
           <span className="flex min-w-0 items-center gap-2">
             {copiedEnv ? (
@@ -688,7 +688,7 @@ export const ShortcutsAboutSection: React.FC<ShortcutsAboutSectionProps> = ({ fo
           type="button"
           data-slot="settings-jump-shortcuts-btn"
           onClick={() => setSettingsSection('shortcuts')}
-          className="flex items-center justify-between gap-2 rounded-lg border border-border bg-card px-3.5 py-2.5 text-left tx-fast cursor-pointer hover:border-input hover:bg-accent/60"
+          className="flex items-center justify-between gap-2 rounded-lg border border-border/70 bg-card/70 px-3.5 py-2.5 text-left tx-fast cursor-pointer hover:border-input hover:bg-accent/60"
         >
           <span className="flex min-w-0 items-center gap-2">
             <Keyboard className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} />

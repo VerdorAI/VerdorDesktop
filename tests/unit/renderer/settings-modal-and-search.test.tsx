@@ -63,6 +63,7 @@ import { WorkbenchShell } from '@/app/layout/WorkbenchShell';
 import { validateSettingsSearch } from '@/app/routes';
 import { SettingsPage } from '@/features/harness-config';
 import { LiveAtelierDeskPreview, searchSettingsItems } from '@/features/settings';
+import { setSimulatedRuntimeOverride } from '@/platform/runtime';
 import { isMacPlatform } from '@/lib/keybindings';
 import { createPlatformCapabilities } from '@/platform/capabilities';
 import { useConnectionStore } from '@/stores/connection.store';
@@ -184,6 +185,33 @@ describe('Settings Modal 状态流转、快捷键与跨 7 域搜索', () => {
     } finally {
       shell.unmount();
       vi.useRealTimers();
+    }
+  });
+
+  it('macOS 收放会话栏时保持顶栏与正文圆角，折叠键固定、标题跟随正文', () => {
+    vi.stubGlobal('window', Object.assign(new EventTarget(), { innerWidth: 1440 }));
+    vi.stubGlobal('navigator', { platform: 'MacIntel' });
+    setSimulatedRuntimeOverride('electron');
+    useUiStore.setState({ sidebarOpen: false, startupIntroPending: false });
+    const shell = mountHookHarness(hookBridge, WorkbenchShell, {});
+    const slot = (name: string) => findElement(shell.getTree(), el => el.props['data-slot'] === name);
+    try {
+      const toggle = slot('workbench-sidebar-toggle');
+      expect(toggle?.props['aria-expanded']).toBe(false);
+      expect(slot('workbench-shell')?.props['data-mac-workbench']).toBe(true);
+      expect(slot('left-side')?.props.className).toContain('bg-sidebar');
+      expect(slot('workbench-content')?.props.className).toContain('rounded-tl-xl');
+      expect(slot('left-side')?.props.animate).toMatchObject({ marginLeft: 52, '--workbench-title-inset': '80px' });
+      (toggle!.props.onClick as () => void)();
+      shell.rerender();
+      expect(slot('workbench-shell')?.props['data-mac-workbench']).toBe(true);
+      expect(slot('left-side')?.props.className).toContain('bg-sidebar');
+      expect(slot('workbench-content')?.props.className).toContain('rounded-tl-xl');
+      expect(slot('workbench-sidebar-toggle')?.props['aria-expanded']).toBe(true);
+      expect(slot('left-side')?.props.animate).toMatchObject({ marginLeft: 292, '--workbench-title-inset': '16px' });
+    } finally {
+      shell.unmount();
+      setSimulatedRuntimeOverride(null);
     }
   });
 

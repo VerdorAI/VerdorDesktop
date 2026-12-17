@@ -24,11 +24,13 @@ import { rememberDraftModelPreference } from '@/features/composer/providerCatalo
 import { getVerdorClient } from '@/platform/runtime';
 import { useUiStore } from '@/stores/ui.store';
 import {
+  SettingsCheckbox,
   SettingsGroupCard,
   SettingsRow,
   SettingsSegmentedControl,
   SettingsSwitch,
 } from './SettingRow';
+import { SettingsSelect, type SettingsSelectGroup } from './SettingsSelect';
 import {
   BAMBOO_ASSISTANCE_FEATURES,
   BAMBOO_CAPABILITY_FEATURES,
@@ -109,6 +111,28 @@ export const BambooControlCard: React.FC<BambooControlCardProps> = ({
     const list = summary?.providers ?? [];
     return list.filter(isProviderReady);
   }, [summary]);
+
+  const modelGroups = React.useMemo<readonly SettingsSelectGroup[]>(
+    () =>
+      readyProviders.map((provider) => ({
+        id: provider.providerId,
+        label: provider.displayName || provider.providerId,
+        icon: (
+          <AiBrandIcon
+            brand={provider.presetId || undefined}
+            providerId={provider.providerId}
+            fallbackName={provider.displayName || provider.providerId}
+            size={13}
+          />
+        ),
+        options: (provider.models ?? []).map((model) => ({
+          value: `${provider.providerId}::${model.id}`,
+          label: model.name || model.id,
+          description: model.name && model.name !== model.id ? model.id : undefined,
+        })),
+      })),
+    [readyProviders],
+  );
 
   const hasReadyProvider = readyProviders.length > 0;
 
@@ -385,7 +409,7 @@ export const BambooControlCard: React.FC<BambooControlCardProps> = ({
         <div
           role="status"
           data-slot="bamboo-control-unsupported"
-          className="px-4 py-3 text-[12px] text-muted-foreground"
+          className="rounded-lg border border-border/60 bg-secondary/35 px-4 py-3 text-[12px] text-muted-foreground"
         >
           当前设备服务版本暂不支持在线修改 Bamboo 配置，升级后即可直接在此管理。
         </div>
@@ -395,7 +419,7 @@ export const BambooControlCard: React.FC<BambooControlCardProps> = ({
         <div
           role="alert"
           data-slot="bamboo-control-error"
-          className="space-y-1.5 bg-destructive/8 px-4 py-3 text-[12px] text-foreground"
+          className="space-y-1.5 rounded-lg border border-destructive/30 bg-destructive/8 px-4 py-3 text-[12px] text-foreground"
         >
           <div className="flex items-center gap-1.5 font-medium text-destructive">
             <AlertTriangle className="size-3.5 shrink-0" strokeWidth={1.75} />
@@ -411,14 +435,17 @@ export const BambooControlCard: React.FC<BambooControlCardProps> = ({
       ) : null}
 
       {loading && !summary ? (
-        <div data-slot="bamboo-control-loading" className="space-y-2.5 px-4 py-4">
+        <div
+          data-slot="bamboo-control-loading"
+          className="space-y-2.5 rounded-lg border border-border/60 bg-secondary/30 p-4"
+        >
           <div className="h-4 w-44 animate-pulse rounded bg-muted" />
           <div className="h-3.5 w-72 animate-pulse rounded bg-muted/70" />
         </div>
       ) : !hasReadyProvider ? (
         <div
           data-slot="bamboo-unconfigured-guide"
-          className="flex flex-wrap items-center justify-between gap-3 px-4 py-4"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border/65 bg-card/60 p-4"
         >
           <div className="flex min-w-0 flex-1 items-start gap-2.5">
             <span className="mt-0.5 inline-flex size-7 shrink-0 items-center justify-center rounded-md bg-amber/12 text-amber">
@@ -442,19 +469,19 @@ export const BambooControlCard: React.FC<BambooControlCardProps> = ({
             <span>添加服务商</span>
           </Button>
           {assistanceFeatures.length > 0 && (
-            <fieldset disabled className="w-full space-y-2 text-[12px] text-muted-foreground">
-              <legend>请先添加服务商并选择高阶能力模型</legend>
+            <fieldset disabled className="w-full space-y-2 border-t border-border/60 pt-3 text-[12px] text-muted-foreground">
+              <legend className="mb-1.5">请先添加服务商并选择高阶能力模型</legend>
               {assistanceFeatures.map(({ key, label }) => (
-                <label key={key} data-slot={`bamboo-capability-feature-${key}`} className="flex gap-2">
-                  <input type="checkbox" checked={capFeatures[key] === true} readOnly />
-                  {label}
+                <label key={key} data-slot={`bamboo-capability-feature-${key}`} className="flex items-center gap-2">
+                  <SettingsCheckbox checked={capFeatures[key] === true} readOnly disabled />
+                  <span>{label}</span>
                 </label>
               ))}
             </fieldset>
           )}
         </div>
       ) : (
-        <>
+        <div className="space-y-2">
           {/* 角色 A：作为对话智能体使用 */}
           <SettingsRow
             dataSlot="bamboo-chat-role-row"
@@ -472,7 +499,7 @@ export const BambooControlCard: React.FC<BambooControlCardProps> = ({
 
           <div
             data-slot="bamboo-chat-defaults-panel"
-            className="space-y-3 bg-background/40 px-4 py-3.5"
+            className="space-y-3 rounded-lg border border-border/60 bg-secondary/30 p-3.5"
           >
             {chatModelInvalid ? (
               <div
@@ -486,36 +513,22 @@ export const BambooControlCard: React.FC<BambooControlCardProps> = ({
             ) : null}
 
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <label className="flex flex-col gap-1.5">
+              <div className="flex flex-col gap-1.5">
                 <span className="text-[12px] font-medium text-foreground">对话默认模型</span>
-                <select
-                  data-slot="bamboo-chat-model-select"
-                  aria-label="对话默认模型"
+                <SettingsSelect
+                  dataSlot="bamboo-chat-model-select"
+                  ariaLabel="对话默认模型"
                   disabled={savingChatDefaults}
                   value={chatModelInvalid ? '' : chatCompositeValue}
-                  onChange={(e) => void handleSelectChatModel(e.target.value)}
-                  className="h-8.5 w-full rounded-md border border-border bg-card px-2.5 text-[12.5px] text-foreground tx-fast focus:border-primary focus:outline-none disabled:opacity-50"
-                >
-                  {!chatCompositeValue || chatModelInvalid ? (
-                    <option value="">请选择对话默认模型</option>
-                  ) : null}
-                  {readyProviders.map((provider) => (
-                    <optgroup
-                      key={provider.providerId}
-                      label={provider.displayName || provider.providerId}
-                    >
-                      {provider.models.map((model) => (
-                        <option
-                          key={`${provider.providerId}::${model.id}`}
-                          value={`${provider.providerId}::${model.id}`}
-                        >
-                          {model.name || model.id}
-                        </option>
-                      ))}
-                    </optgroup>
-                  ))}
-                </select>
-              </label>
+                  placeholder="请选择对话默认模型"
+                  groups={modelGroups}
+                  align="start"
+                  searchPlaceholder="搜索服务商或模型…"
+                  onValueChange={(next) => void handleSelectChatModel(next)}
+                  className="h-8.5 w-full"
+                  contentClassName="w-[300px]"
+                />
+              </div>
 
               <div className="flex flex-col gap-1.5">
                 <span className="text-[12px] font-medium text-foreground">默认思考深度</span>
@@ -554,7 +567,7 @@ export const BambooControlCard: React.FC<BambooControlCardProps> = ({
 
           <div
             data-slot="bamboo-capabilities-detail-panel"
-            className="space-y-3.5 bg-background/40 px-4 py-3.5"
+            className="space-y-3.5 rounded-lg border border-border/60 bg-secondary/30 p-3.5"
           >
             {capModelInvalid ? (
               <div
@@ -567,39 +580,30 @@ export const BambooControlCard: React.FC<BambooControlCardProps> = ({
               </div>
             ) : null}
 
-            <label className="flex flex-col gap-1.5">
+            <div className="flex flex-col gap-1.5">
               <div className="flex flex-wrap items-baseline justify-between gap-2">
                 <span className="text-[12px] font-medium text-foreground">高阶能力模型</span>
                 <span className="text-[11.5px] text-muted-foreground">
                   推荐选择响应快、成本低的轻量模型
                 </span>
               </div>
-              <select
-                data-slot="bamboo-capabilities-model-select"
-                aria-label="高阶能力模型"
+              <SettingsSelect
+                dataSlot="bamboo-capabilities-model-select"
+                ariaLabel="高阶能力模型"
                 disabled={savingCapabilities}
                 value={capModelInvalid ? '' : capCompositeValue}
-                onChange={(e) => handleSelectCapModel(e.target.value)}
-                className="h-8.5 w-full rounded-md border border-border bg-card px-2.5 text-[12.5px] text-foreground tx-fast focus:border-primary focus:outline-none disabled:opacity-50"
-              >
-                <option value="">未指定（旧能力跟随对话默认模型）</option>
-                {readyProviders.map((provider) => (
-                  <optgroup
-                    key={provider.providerId}
-                    label={provider.displayName || provider.providerId}
-                  >
-                    {provider.models.map((model) => (
-                      <option
-                        key={`${provider.providerId}::${model.id}`}
-                        value={`${provider.providerId}::${model.id}`}
-                      >
-                        {model.name || model.id}
-                      </option>
-                    ))}
-                  </optgroup>
-                ))}
-              </select>
-            </label>
+                emptyOption={{
+                  value: '',
+                  label: '未指定（旧能力跟随对话默认模型）',
+                }}
+                groups={modelGroups}
+                align="start"
+                searchPlaceholder="搜索轻量模型…"
+                onValueChange={handleSelectCapModel}
+                className="h-8.5 w-full"
+                contentClassName="w-[320px]"
+              />
+            </div>
 
             <div className="space-y-2">
               <div className="text-[12px] font-medium text-foreground">高阶能力子项</div>
@@ -618,14 +622,13 @@ export const BambooControlCard: React.FC<BambooControlCardProps> = ({
                     <label
                       key={feature.key}
                       data-slot={`bamboo-capability-feature-${feature.key}`}
-                      className="flex cursor-pointer items-start gap-2.5 rounded-md border border-border bg-card px-3 py-2 tx-fast hover:border-primary/40"
+                      className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-border/75 bg-background/80 px-3 py-2.5 tx-fast hover:border-primary/40 hover:bg-background"
                     >
-                      <input
-                        type="checkbox"
+                      <SettingsCheckbox
                         checked={checked}
                         disabled={savingCapabilities || (needsModel && !checked)}
                         onChange={(e) => handleToggleCapFeature(feature.key, e.target.checked)}
-                        className="mt-0.5 size-3.5 shrink-0 accent-primary"
+                        className="mt-0.5"
                       />
                       <span className="min-w-0 flex-1">
                         <span className="block text-[12.5px] font-medium text-foreground">
@@ -641,7 +644,7 @@ export const BambooControlCard: React.FC<BambooControlCardProps> = ({
               </div>
             </div>
           </div>
-        </>
+        </div>
       )}
     </SettingsGroupCard>
   );

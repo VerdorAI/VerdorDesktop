@@ -310,7 +310,7 @@ export const BoardPlacementPickerGrid: React.FC<BoardPlacementPickerGridProps> =
         aria-pressed={value === 'embedded'}
         onClick={() => onChange('embedded')}
         className={cn(
-          'flex flex-col rounded-lg bg-background p-2.5 text-left tx-fast cursor-pointer',
+          'flex flex-col rounded-lg bg-card/70 p-2.5 text-left tx-fast cursor-pointer',
           value === 'embedded'
             ? 'border-[1.5px] border-primary'
             : 'border border-border/80 hover:border-foreground/30',
@@ -349,7 +349,7 @@ export const BoardPlacementPickerGrid: React.FC<BoardPlacementPickerGridProps> =
         aria-pressed={value === 'floating'}
         onClick={() => onChange('floating')}
         className={cn(
-          'flex flex-col rounded-lg bg-background p-2.5 text-left tx-fast cursor-pointer',
+          'flex flex-col rounded-lg bg-card/70 p-2.5 text-left tx-fast cursor-pointer',
           value === 'floating'
             ? 'border-[1.5px] border-primary'
             : 'border border-border/80 hover:border-foreground/30',

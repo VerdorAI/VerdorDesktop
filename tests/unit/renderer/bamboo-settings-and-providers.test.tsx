@@ -55,6 +55,7 @@ import {
   HarnessesModelsSection,
   ModelProvidersCard,
   ProviderEditorPanel,
+  SettingsCheckbox,
   searchSettingsItems,
 } from '@/features/settings';
 import { createPlatformCapabilities } from '@/platform/capabilities';
@@ -143,6 +144,7 @@ function makeSummary(
     maxRollbackCheckpoints: 20,
     allowBrowserInternalCookies: overrides.allowBrowserInternalCookies ?? false,
     browserUseAllowedDomains: overrides.browserUseAllowedDomains ?? null,
+    computerUseAllowedApps: overrides.computerUseAllowedApps ?? null,
     customAcpProviders: overrides.customAcpProviders ?? [],
   };
 }
@@ -603,7 +605,10 @@ describe('BambooControlCard 双角色总控与搜索/目录联动', () => {
       harness.getTree(),
       (el) => el.props['data-slot'] === 'bamboo-capability-feature-auto_tag',
     );
-    const autoTagCheckbox = findElement(autoTagLabel, (el) => el.type === 'input');
+    const autoTagCheckbox = findElement(
+      autoTagLabel,
+      (el) => el.type === 'input' || el.type === SettingsCheckbox,
+    );
     expect(autoTagCheckbox).not.toBeNull();
     (autoTagCheckbox!.props.onChange as (e: { target: { checked: boolean } }) => void)({
       target: { checked: true },

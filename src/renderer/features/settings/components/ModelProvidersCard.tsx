@@ -350,7 +350,10 @@ export const ModelProvidersCard: React.FC<ModelProvidersCardProps> = ({
       >
         {/* 加载态：2 行轻量骨架占位 */}
         {loading && !summary ? (
-          <div data-slot="model-providers-loading" className="space-y-3 px-4 py-4">
+          <div
+            data-slot="model-providers-loading"
+            className="space-y-3 rounded-xl border border-border/65 bg-card/50 p-4"
+          >
             <div className="flex items-center justify-between gap-3">
               <div className="h-4 w-48 animate-pulse rounded bg-muted" />
               <div className="h-7 w-28 animate-pulse rounded bg-muted" />
@@ -367,7 +370,7 @@ export const ModelProvidersCard: React.FC<ModelProvidersCardProps> = ({
           <div
             role="alert"
             data-slot="model-providers-error"
-            className="space-y-2 bg-destructive/8 px-4 py-3.5 text-[12.5px] text-foreground"
+            className="space-y-2 rounded-xl border border-destructive/30 bg-destructive/8 p-4 text-[12.5px] text-foreground"
           >
             <div className="flex items-center justify-between gap-2">
               <span className="font-medium text-destructive">暂时无法获取模型服务商列表</span>
@@ -413,7 +416,7 @@ export const ModelProvidersCard: React.FC<ModelProvidersCardProps> = ({
         {summary && providers.length === 0 && !editorState.open ? (
           <div
             data-slot="model-providers-empty"
-            className="flex flex-col items-center justify-center px-6 py-8 text-center"
+            className="flex flex-col items-center justify-center rounded-xl border border-border/65 bg-card/50 px-6 py-8 text-center"
           >
             <span
               aria-hidden="true"
@@ -457,7 +460,10 @@ export const ModelProvidersCard: React.FC<ModelProvidersCardProps> = ({
 
         {/* 正常稳态：已配置服务商列表 */}
         {providers.length > 0 ? (
-          <div data-slot="model-providers-list" className="divide-y divide-border">
+          <div
+            data-slot="model-providers-list"
+            className="divide-y divide-border/65 overflow-hidden rounded-xl border border-border/65 bg-card/60"
+          >
             {providers.map((provider) => {
               const displayName = provider.displayName || provider.providerId;
               const protocolLabel = formatApiProtocolLabel(provider.api);

@@ -31,7 +31,10 @@ export const LinkPreviewMicroDemo: React.FC<LinkPreviewMicroDemoProps> = ({
   <div
     data-slot="settings-link-preview-micro-demo"
     data-preview-enabled={webPreviewEnabled ? 'true' : 'false'}
-    className={cn('space-y-2 bg-card px-5 py-4', className)}
+    className={cn(
+      'space-y-2.5 rounded-lg border border-border/60 bg-secondary/30 p-3.5',
+      className,
+    )}
   >
     <div className="flex items-center justify-between gap-2 text-[11.5px] font-medium text-muted-foreground">
       <span>当前效果预览</span>

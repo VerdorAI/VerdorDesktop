@@ -43,6 +43,7 @@ import { cn } from '@/lib/utils';
 import { getVerdorClient } from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
 import { useUiStore } from '@/stores/ui.store';
+import { SettingsCheckbox } from './SettingRow';
 
 // ==============================
 // 导出属性契约与辅助映射
@@ -902,40 +903,38 @@ export const AcpProviderCard: React.FC<AcpProviderCardProps> = ({
 
             {/* 显式按需拉起开关（npx / uvx，默认关闭） */}
             {harness.supportsOnDemandLaunch && harness.onDemandRunner ? (
-              <label className="flex items-center justify-between gap-3 rounded-md border border-border/80 bg-muted/30 px-3 py-2 cursor-pointer">
+              <label className="flex items-center justify-between gap-3 rounded-lg border border-border/75 bg-muted/30 px-3 py-2.5 cursor-pointer">
                 <div>
-                  <div className="text-[12px] font-medium text-foreground">
+                  <div className="text-[12.5px] font-medium text-foreground">
                     允许通过 {harness.onDemandRunner} 按需拉起
                   </div>
-                  <div className="text-[11px] text-muted-foreground">
+                  <div className="text-[11.5px] text-muted-foreground">
                     默认关闭。开启后，当本机未安装且未下载托管版时，允许首次对话通过 {harness.onDemandRunner} 自动拉起。
                   </div>
                 </div>
-                <input
-                  type="checkbox"
+                <SettingsCheckbox
+                  variant="switch"
                   data-slot="acp-provider-ondemand-toggle"
                   checked={onDemandEnabled}
                   disabled={savingConfig}
                   onChange={(e) => void handleToggleOnDemand(e.target.checked)}
-                  className="size-4 accent-primary cursor-pointer"
                 />
               </label>
             ) : null}
 
             {/* 启用 / 停用开关 */}
-            <label className="flex items-center justify-between gap-3 rounded-md border border-border/80 bg-muted/30 px-3 py-2 cursor-pointer">
+            <label className="flex items-center justify-between gap-3 rounded-lg border border-border/75 bg-muted/30 px-3 py-2.5 cursor-pointer">
               <div>
-                <div className="text-[12px] font-medium text-foreground">在新建对话选择器中启用</div>
-                <div className="text-[11px] text-muted-foreground">
+                <div className="text-[12.5px] font-medium text-foreground">在新建对话选择器中启用</div>
+                <div className="text-[11.5px] text-muted-foreground">
                   停用后将暂时隐藏该助手，不影响已有历史对话。
                 </div>
               </div>
-              <input
-                type="checkbox"
+              <SettingsCheckbox
+                variant="switch"
                 checked={isEnabled}
                 disabled={savingConfig}
                 onChange={(e) => void handleToggleEnabled(e.target.checked)}
-                className="size-4 accent-primary cursor-pointer"
               />
             </label>
 

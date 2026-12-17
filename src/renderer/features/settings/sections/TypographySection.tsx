@@ -174,13 +174,13 @@ export const TypographySection: React.FC<TypographySectionProps> = ({ focusRowId
   return (
     <section
       ref={sectionRef}
-      aria-label="阅读与字体"
+      aria-label="字体与排版"
       data-slot="settings-typography-section"
-      className="flex flex-col gap-5"
+      className="flex flex-col gap-8"
     >
       {/* 顶部独家实时互动书案沙盒 */}
-      <div className="flex flex-col gap-2">
-        <div className="px-0.5 text-[12.5px] font-semibold text-foreground">实时排版与字形预览</div>
+      <div className="flex flex-col gap-2.5">
+        <h2 className="text-[15px] font-medium leading-6 text-foreground">实时排版与字形预览</h2>
         <LiveAtelierDeskPreview host="typography" onInspectRow={handleInspectRow} />
       </div>
 

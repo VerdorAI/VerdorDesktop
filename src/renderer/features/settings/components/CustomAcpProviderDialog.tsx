@@ -22,6 +22,7 @@ import {
 } from '@/components/ui/dialog';
 import { getVerdorClient } from '@/platform/runtime';
 import { useUiStore } from '@/stores/ui.store';
+import { SettingsCheckbox } from './SettingRow';
 
 // ==============================
 // 导出属性契约与对话框组件
@@ -333,18 +334,17 @@ export const CustomAcpProviderDialog: React.FC<CustomAcpProviderDialogProps> = (
             ) : null}
           </div>
 
-          <label className="flex items-center justify-between gap-3 rounded-lg border border-border bg-muted/30 px-3 py-2 cursor-pointer">
+          <label className="flex items-center justify-between gap-3 rounded-lg border border-border bg-muted/30 px-3 py-2.5 cursor-pointer">
             <div>
               <div className="text-[12.5px] font-medium text-foreground">允许复用后台连接</div>
-              <div className="text-[11px] text-muted-foreground">
+              <div className="text-[11.5px] text-muted-foreground">
                 默认关闭，仅当该助手稳定支持多会话复用时建议开启。
               </div>
             </div>
-            <input
-              type="checkbox"
+            <SettingsCheckbox
+              variant="switch"
               checked={allowMultiplexing}
               onChange={(e) => setAllowMultiplexing(e.target.checked)}
-              className="size-4 accent-primary cursor-pointer"
             />
           </label>
 

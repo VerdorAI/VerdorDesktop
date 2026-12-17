@@ -2,9 +2,11 @@ import * as React from 'react';
 import { AppWindow, Pencil } from 'lucide-react';
 import type { GetConfigSummaryResponse__Output } from '@shared/types/index';
 import { notifyBrowserInternalCookiesChanged } from '@/app/Providers';
+import { cn } from '@/lib/utils';
 import { getPlatformCapabilities, getVerdorClient } from '@/platform';
 import { useConnectionStore } from '@/stores/connection.store';
 import { useUiStore } from '@/stores/ui.store';
+import { useSettingsInnerEscape } from '../SettingsModal';
 import { LinkPreviewMicroDemo } from '../components/LinkPreviewMicroDemo';
 import {
   SettingsConditionalSubRow,
@@ -169,10 +171,12 @@ export function BrowserSection({ focusRowId }: { readonly focusRowId?: string | 
   };
 
   const confirmedHosts = summary?.browserUseAllowedDomains?.hosts.join(', ') ?? DEFAULT_HOSTS;
-  const closeEditor = () => {
+  const closeEditor = React.useCallback(() => {
     setEditing(false);
     editButtonRef.current?.focus();
-  };
+  }, []);
+
+  useSettingsInnerEscape(editing, closeEditor);
 
   const handleSaveAllowedDomains = async () => {
     if (!canConfigureBrowserUse || !browserUseEnabled || browserSaving) return;
@@ -223,12 +227,15 @@ export function BrowserSection({ focusRowId }: { readonly focusRowId?: string | 
         <div
           data-slot="settings-browser-use-enabled-row"
           data-settings-row-id="settings-row-browser-use"
-          className={`-mx-3 flex min-h-[68px] items-center gap-4 rounded-md p-3 hover:bg-secondary ${focusRowId === 'settings-row-browser-use' ? 'bg-primary/10' : ''}`}
+          className={cn(
+            '-mx-3 flex min-h-[68px] items-center gap-4 rounded-lg p-3 tx-fast hover:bg-accent/40',
+            focusRowId === 'settings-row-browser-use' && 'settings-row-focus-pulse',
+          )}
         >
-          <AppWindow className="mx-0.5 hidden size-9 shrink-0 md:block" strokeWidth={1.6} aria-hidden />
+          <AppWindow className="mx-0.5 hidden size-9 shrink-0 text-foreground/85 md:block" strokeWidth={1.6} aria-hidden />
           <div className="min-w-0 flex-1">
-            <h2 className="text-[15px] font-medium">允许智能体控制内置浏览器</h2>
-            <p className="mt-1 text-sm text-muted-foreground">
+            <h2 className="text-[15px] font-medium leading-6 text-foreground">允许智能体控制内置浏览器</h2>
+            <p className="mt-1 text-[13px] leading-5 text-muted-foreground">
               {!isConnected ? '连接设备后即可管理浏览器权限。'
                 : summaryLoading ? '正在读取浏览器权限…'
                 : !canConfigureBrowserUse ? '当前设备暂不支持浏览器控制。'
@@ -248,7 +255,7 @@ export function BrowserSection({ focusRowId }: { readonly focusRowId?: string | 
         </div>
       )}
       {canEmbedNativeBrowser && (accessEnabled || accessTarget) && (
-        <SettingsGroupCard title="网站访问" className="mt-3" dataSlot="settings-browser-use-domains">
+        <SettingsGroupCard title="网站访问" dataSlot="settings-browser-use-domains">
           <SettingsRow
             rowId="settings-row-browser-use-domains"
             focused={focusRowId === 'settings-row-browser-use-domains'}
@@ -266,15 +273,16 @@ export function BrowserSection({ focusRowId }: { readonly focusRowId?: string | 
                 setInvalidHost(false);
                 setEditing(!editing);
               }}
-              className="flex min-w-0 cursor-pointer items-center gap-3 rounded-md p-1.5 text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-50"
+              className="flex min-w-0 cursor-pointer items-center gap-2.5 rounded-md border border-transparent px-2 py-1.5 text-muted-foreground tx-fast hover:border-border/70 hover:bg-accent/60 hover:text-foreground disabled:opacity-50"
             >
               <span className="max-w-[min(19vw,240px)] truncate font-mono text-xs">{confirmedHosts || '无'}</span>
-              <Pencil className="size-[15px]" aria-hidden />
+              <Pencil className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden />
             </button>
           </SettingsRow>
           {editing && accessEnabled && (
             <form
-              className="my-2 flex flex-wrap items-center gap-2 text-[13px]"
+              data-settings-inner-escape="true"
+              className="my-2 flex flex-wrap items-center gap-2 rounded-lg border border-border/65 bg-secondary/35 p-3 text-[13px]"
               onSubmit={(event) => {
                 event.preventDefault();
                 void handleSaveAllowedDomains();
@@ -298,11 +306,24 @@ export function BrowserSection({ focusRowId }: { readonly focusRowId?: string | 
                 }}
                 disabled={browserSaving}
                 data-slot="settings-browser-use-domains-input"
-                className="h-8 min-w-0 flex-1 rounded-md border border-input bg-secondary px-2.5 font-mono select-text"
+                className="h-8 min-w-0 flex-1 rounded-md border border-input bg-background px-2.5 font-mono text-[12.5px] text-foreground select-text tx-fast focus:border-primary/65 focus:outline-none aria-invalid:border-destructive"
               />
-              <button type="button" className="h-8 cursor-pointer rounded-md border border-input px-2.5 hover:bg-accent" onClick={closeEditor}>取消</button>
-              <button type="submit" disabled={browserSaving} className="h-8 cursor-pointer rounded-md border border-input px-2.5 hover:bg-accent" data-slot="settings-browser-use-domains-save">保存</button>
-              {invalidHost && <p role="alert" className="w-full text-destructive">请只填写主机名或 IP 地址。</p>}
+              <button
+                type="button"
+                className="h-8 cursor-pointer rounded-md border border-input bg-background/80 px-2.5 text-[12.5px] text-muted-foreground tx-fast hover:bg-accent hover:text-foreground"
+                onClick={closeEditor}
+              >
+                取消
+              </button>
+              <button
+                type="submit"
+                disabled={browserSaving}
+                className="h-8 cursor-pointer rounded-md bg-primary px-3 text-[12.5px] font-medium text-primary-foreground tx-fast hover:opacity-90 disabled:opacity-50"
+                data-slot="settings-browser-use-domains-save"
+              >
+                保存
+              </button>
+              {invalidHost && <p role="alert" className="w-full text-[12px] text-destructive">请只填写主机名或 IP 地址。</p>}
             </form>
           )}
           <SettingsRow
@@ -339,7 +360,6 @@ export function BrowserSection({ focusRowId }: { readonly focusRowId?: string | 
 
         {/* 渐进披露子行：开启公网链接自动预览后展开 Cookie 授权开关 */}
         <SettingsConditionalSubRow
-          indented={false}
           open={showCookieSubRow}
           rowId="settings-row-browser-internal-cookies"
           focused={focusRowId === 'settings-row-browser-internal-cookies'}
@@ -347,10 +367,10 @@ export function BrowserSection({ focusRowId }: { readonly focusRowId?: string | 
         >
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="min-w-0 flex-1">
-              <div className="text-[13px] font-medium text-foreground">
+              <div className="text-[13.5px] font-medium leading-5 text-foreground">
                 允许使用内置浏览器 Cookie
               </div>
-              <div className="mt-0.5 text-[12px] leading-relaxed text-muted-foreground">
+              <div className="mt-0.5 text-[12.5px] leading-5 text-muted-foreground">
                 {!isConnected || !browserSupported
                   ? '当前设备服务暂不支持此项，连接新版服务后即可开启'
                   : !webPreviewEnabled
@@ -371,6 +391,7 @@ export function BrowserSection({ focusRowId }: { readonly focusRowId?: string | 
         <LinkPreviewMicroDemo
           webPreviewEnabled={webPreviewEnabled}
           allowInternalCookies={allowInternalCookies && browserSupported && isConnected}
+          className="mt-2"
         />
       </SettingsGroupCard>
     </div>

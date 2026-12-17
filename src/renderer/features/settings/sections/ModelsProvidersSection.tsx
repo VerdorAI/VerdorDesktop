@@ -18,6 +18,7 @@ import type {
   ModelProviderSummary__Output,
 } from '@shared/types/index';
 import { Button } from '@/components/ui';
+import { AiBrandIcon } from '@/components/icons';
 import { rememberDraftModelPreference } from '@/features/composer/providerCatalog';
 import { getVerdorClient } from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
@@ -33,6 +34,7 @@ import {
   SettingsGroupCard,
   SettingsSegmentedControl,
 } from '../components/SettingRow';
+import { SettingsSelect, type SettingsSelectGroup } from '../components/SettingsSelect';
 
 // ==============================
 // 导出属性契约与模型服务商分区组件
@@ -115,6 +117,28 @@ export const ModelsProvidersSection: React.FC<ModelsProvidersSectionProps> = ({ 
     return list.filter(isProviderReady);
   }, [summary]);
 
+  const modelGroups = React.useMemo<readonly SettingsSelectGroup[]>(
+    () =>
+      readyProviders.map((provider) => ({
+        id: provider.providerId,
+        label: provider.displayName || provider.providerId,
+        icon: (
+          <AiBrandIcon
+            brand={provider.presetId || undefined}
+            providerId={provider.providerId}
+            fallbackName={provider.displayName || provider.providerId}
+            size={13}
+          />
+        ),
+        options: (provider.models ?? []).map((model) => ({
+          value: `${provider.providerId}::${model.id}`,
+          label: model.name || model.id,
+          description: model.name && model.name !== model.id ? model.id : undefined,
+        })),
+      })),
+    [readyProviders],
+  );
+
   const hasReadyProvider = readyProviders.length > 0;
   const currentCompositeModel =
     summary?.defaultProvider && summary?.defaultModel
@@ -183,55 +207,43 @@ export const ModelsProvidersSection: React.FC<ModelsProvidersSectionProps> = ({ 
     <div
       data-slot="settings-section-models"
       aria-label="模型与服务商"
-      className="flex flex-col gap-5"
+      className="flex flex-col gap-8"
     >
-      {/* 卡片一：默认主力模型与思考深度（2 列紧凑并排卡片，1:1 复刻 design/0045） */}
+      {/* 卡片一：默认主力模型与思考深度 */}
       <SettingsGroupCard
+        title="默认对话模型"
+        description="新建对话与内置助手默认使用的主力模型与思考强度"
         rowId="settings-row-default-model"
         focused={focusRowId === 'settings-row-default-model'}
         dataSlot="settings-default-model-card"
       >
         {hasReadyProvider ? (
-          <div className="grid grid-cols-1 items-end gap-4 p-4 sm:grid-cols-2">
+          <div className="grid grid-cols-1 items-end gap-4 rounded-xl border border-border/65 bg-card/60 p-4 sm:grid-cols-2">
             <div className="flex flex-col gap-1.5">
               <label
                 htmlFor="settings-default-model-select"
-                className="text-[11.5px] font-medium text-muted-foreground"
+                className="text-[12px] font-medium text-muted-foreground"
               >
                 主力默认模型
               </label>
-              <select
+              <SettingsSelect
                 id="settings-default-model-select"
-                aria-label="主力默认模型"
-                data-slot="settings-default-model-select"
+                ariaLabel="主力默认模型"
+                dataSlot="settings-default-model-select"
                 value={currentCompositeModel}
                 disabled={summaryLoading || savingDefaults}
-                onChange={(event) => void handleChangeDefaultModel(event.target.value)}
-                className="h-9 w-full rounded-lg border border-border/80 bg-background px-3 text-[13px] font-medium text-foreground tx-fast focus:border-primary/70 focus:outline-none disabled:opacity-55"
-              >
-                {!currentCompositeModel ? (
-                  <option value="">请选择主力模型…</option>
-                ) : null}
-                {readyProviders.map((provider) => (
-                  <optgroup
-                    key={provider.providerId}
-                    label={provider.displayName || provider.providerId}
-                  >
-                    {(provider.models ?? []).map((model) => (
-                      <option
-                        key={`${provider.providerId}::${model.id}`}
-                        value={`${provider.providerId}::${model.id}`}
-                      >
-                        {model.name || model.id}
-                      </option>
-                    ))}
-                  </optgroup>
-                ))}
-              </select>
+                placeholder="请选择主力模型…"
+                groups={modelGroups}
+                align="start"
+                searchPlaceholder="搜索服务商或模型…"
+                onValueChange={(next) => void handleChangeDefaultModel(next)}
+                className="h-9 w-full"
+                contentClassName="w-[300px]"
+              />
             </div>
 
             <div className="flex flex-col gap-1.5">
-              <span className="text-[11.5px] font-medium text-muted-foreground">
+              <span className="text-[12px] font-medium text-muted-foreground">
                 默认思考深度
               </span>
               <SettingsSegmentedControl
@@ -244,7 +256,7 @@ export const ModelsProvidersSection: React.FC<ModelsProvidersSectionProps> = ({ 
             </div>
           </div>
         ) : (
-          <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border/65 bg-card/60 px-4 py-4">
             <div className="flex min-w-0 flex-1 items-center gap-2.5">
               <span
                 aria-hidden="true"

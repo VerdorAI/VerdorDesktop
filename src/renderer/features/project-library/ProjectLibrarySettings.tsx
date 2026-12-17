@@ -495,16 +495,24 @@ export const ProjectLibrarySettings: React.FC<ProjectLibrarySettingsProps> = ({ 
                 />
                 {allowDescription ? (
                   <div className="space-y-1 pt-1 text-[12px] text-muted-foreground">
-                    <label className="flex items-center gap-2 text-foreground">
-                      <input
-                        type="checkbox"
-                        checked={generateDescription && !description.trim()}
-                        disabled={submitting || Boolean(description.trim())}
-                        onChange={(event) => setGenerateDescription(event.target.checked)}
-                        aria-describedby="repo-description-disclosure"
-                        className="accent-primary"
-                      />
-                      自动生成描述
+                    <label className="inline-flex cursor-pointer items-center gap-2 text-foreground">
+                      <span className="relative inline-flex shrink-0 items-center justify-center">
+                        <input
+                          type="checkbox"
+                          checked={generateDescription && !description.trim()}
+                          disabled={submitting || Boolean(description.trim())}
+                          onChange={(event) => setGenerateDescription(event.target.checked)}
+                          aria-describedby="repo-description-disclosure"
+                          className="peer sr-only"
+                        />
+                        <span
+                          aria-hidden="true"
+                          className="inline-flex size-4 items-center justify-center rounded-sm border border-input bg-background text-transparent tx-fast peer-checked:border-primary peer-checked:bg-primary peer-checked:text-primary-foreground peer-hover:border-primary/60 peer-focus-visible:ring-2 peer-focus-visible:ring-ring/50 peer-disabled:opacity-50"
+                        >
+                          <Check className="size-3" strokeWidth={2.5} />
+                        </span>
+                      </span>
+                      <span>自动生成描述</span>
                     </label>
                     <p id="repo-description-disclosure">
                       {description.trim() ? '已填写简介，不会自动生成。' :

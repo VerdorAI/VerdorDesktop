@@ -6,7 +6,7 @@
  * 1. 对话交互：运行中发送方式（插入发送 / 排队发送，本机生效）；
  * 2. 对话回退与快照：{@link RollbackRetentionCard}（从旧版「智能体与模型」归位至此，保留全部 `data-slot`）；
  * 3. 对话归档管理：闲置对话自动归档策略（未支持时零负担置不可用）+ 快捷前往已归档对话清单入口；
- * 4. 本机电脑操作授权。
+ * 4. 本机电脑操作授权与已授权软件管理。
  */
 
 import * as React from 'react';
@@ -25,6 +25,14 @@ import {
   SettingsSegmentedControl,
   SettingsSwitch,
 } from '../components/SettingRow';
+import { SettingsSelect, type SettingsSelectOption } from '../components/SettingsSelect';
+
+const AUTO_ARCHIVE_OPTIONS: readonly SettingsSelectOption[] = Object.freeze([
+  { value: '0', label: '关闭' },
+  { value: '7', label: '闲置 7 天' },
+  { value: '14', label: '闲置 14 天' },
+  { value: '30', label: '闲置 30 天' },
+]);
 
 // ==============================
 // 导出属性契约与对话隐私分区组件
@@ -63,6 +71,9 @@ export const ConversationsPrivacySection: React.FC<ConversationsPrivacySectionPr
   const [archiveSaving, setArchiveSaving] = React.useState(false);
   const archiveSupported = useArchiveStore((s) => s.supported);
   const computerStatus = useComputerStore((s) => s.status);
+  const [computerAllowedApps, setComputerAllowedApps] = React.useState<string[]>(() =>
+    Array.isArray(computerStatus?.allowedApps) ? [...computerStatus.allowedApps] : [],
+  );
   const platformCaps = getPlatformCapabilities();
   const canUseComputerControl = platformCaps.canUseComputerControl;
 
@@ -83,6 +94,11 @@ export const ConversationsPrivacySection: React.FC<ConversationsPrivacySectionPr
       setSummary(data);
       setComputerUseEnabled(Boolean(data.computerUseEnabled));
       setComputerUseImagesEnabled(Boolean(data.computerUseImagesEnabled));
+      setComputerAllowedApps(
+        Array.isArray(data.computerUseAllowedApps?.appIds)
+          ? [...data.computerUseAllowedApps.appIds]
+          : [],
+      );
     } catch {
       if (requestGenRef.current !== gen || activeNodeKeyRef.current !== expectedNode) return;
     } finally {
@@ -178,6 +194,63 @@ export const ConversationsPrivacySection: React.FC<ConversationsPrivacySectionPr
     }
   };
 
+  React.useEffect(() => {
+    if (Array.isArray(computerStatus?.allowedApps)) {
+      setComputerAllowedApps([...computerStatus.allowedApps]);
+    }
+  }, [computerStatus?.allowedApps]);
+
+  const handleRevokeComputerAllowedApp = async (targetAppId: string) => {
+    if (!isConnected || computerSaving || archiveSaving) return;
+    const generation = requestGenRef.current;
+    const prev = computerAllowedApps;
+    const next = prev.filter((id) => id !== targetAppId);
+    setComputerAllowedApps(next);
+    setComputerSaving(true);
+    try {
+      const updated = await getVerdorClient().updateSettings({ computerUseAllowedApps: next });
+      if (generation !== requestGenRef.current) return;
+      setSummary(updated);
+      setComputerAllowedApps(
+        Array.isArray(updated.computerUseAllowedApps?.appIds)
+          ? [...updated.computerUseAllowedApps.appIds]
+          : next,
+      );
+      void useComputerStore.getState().refreshStatus();
+    } catch (error) {
+      if (generation !== requestGenRef.current) return;
+      setComputerAllowedApps(prev);
+      pushToast(`撤销软件授权失败：${error instanceof Error ? error.message : String(error)}`, 'error');
+    } finally {
+      if (generation === requestGenRef.current) setComputerSaving(false);
+    }
+  };
+
+  const handleClearComputerAllowedApps = async () => {
+    if (!isConnected || computerSaving || archiveSaving) return;
+    const generation = requestGenRef.current;
+    const prev = computerAllowedApps;
+    setComputerAllowedApps([]);
+    setComputerSaving(true);
+    try {
+      const updated = await getVerdorClient().updateSettings({ computerUseAllowedApps: [] });
+      if (generation !== requestGenRef.current) return;
+      setSummary(updated);
+      setComputerAllowedApps(
+        Array.isArray(updated.computerUseAllowedApps?.appIds)
+          ? [...updated.computerUseAllowedApps.appIds]
+          : [],
+      );
+      void useComputerStore.getState().refreshStatus();
+    } catch (error) {
+      if (generation !== requestGenRef.current) return;
+      setComputerAllowedApps(prev);
+      pushToast(`清空已授权软件失败：${error instanceof Error ? error.message : String(error)}`, 'error');
+    } finally {
+      if (generation === requestGenRef.current) setComputerSaving(false);
+    }
+  };
+
   const handleOpenComputerPermissions = async (
     kind: 'accessibility' | 'screen_recording',
   ) => {
@@ -193,6 +266,9 @@ export const ConversationsPrivacySection: React.FC<ConversationsPrivacySectionPr
   const missingScreenRecordingPermission =
     computerUseImagesEnabled &&
     computerStatus?.capabilities.screenRecordingPermission === 'missing';
+  const canOpenNativePermissionSettings =
+    !computerStatus?.capabilities.platform ||
+    computerStatus.capabilities.platform === 'darwin';
   const showComputerPermissionGuide =
     (computerUseEnabled || focusRowId === 'settings-row-computer-use-images') &&
     (missingAccessibilityPermission || missingScreenRecordingPermission);
@@ -201,7 +277,7 @@ export const ConversationsPrivacySection: React.FC<ConversationsPrivacySectionPr
     <div
       data-slot="settings-section-conversations"
       aria-label="对话与隐私"
-      className="flex flex-col gap-5"
+      className="flex flex-col gap-8"
     >
       {/* 卡片零：运行中消息发送方式（本机生效，仅保留唯一选择，BUG 0138） */}
       <SettingsGroupCard
@@ -266,23 +342,22 @@ export const ConversationsPrivacySection: React.FC<ConversationsPrivacySectionPr
         dataSlot="settings-conversations-archive-card"
       >
         <SettingsRow
+          rowId="settings-row-archiving"
+          focused={focusRowId === 'settings-row-archiving'}
           title="闲置对话自动归档"
           description={canConfigureArchive
             ? '跳过已置顶、运行中、待处理或有未读回复的对话'
             : !isConnected ? '连接设备后可设置' : summaryLoading ? '正在读取设备设置' : !summary ? '读取设备设置失败' : '当前设备服务暂不支持自动归档，请更新服务'}
         >
-          <select
-            aria-label="闲置对话自动归档"
-            data-slot="settings-auto-archive-status"
+          <SettingsSelect
+            ariaLabel="闲置对话自动归档"
+            dataSlot="settings-auto-archive-status"
             disabled={!canConfigureArchive || archiveSaving}
-            value={canConfigureArchive ? summary?.autoArchiveIdleDays : ''}
-            onChange={(event) => void handleAutoArchive(Number(event.target.value))}
-            className="h-7 rounded-md border border-border bg-background px-2 text-[12px] disabled:text-muted-foreground"
-          >
-            {!canConfigureArchive && <option value="">暂不可用</option>}
-            <option value={0}>关闭</option>
-            {[7, 14, 30].map((days) => <option key={days} value={days}>闲置 {days} 天</option>)}
-          </select>
+            value={canConfigureArchive ? String(summary?.autoArchiveIdleDays ?? 0) : ''}
+            placeholder="暂不可用"
+            options={AUTO_ARCHIVE_OPTIONS}
+            onValueChange={(next) => void handleAutoArchive(Number(next))}
+          />
         </SettingsRow>
 
         <SettingsRow
@@ -299,7 +374,7 @@ export const ConversationsPrivacySection: React.FC<ConversationsPrivacySectionPr
             data-slot="settings-open-archived-btn"
             disabled={!isConnected || !archiveSupported}
             onClick={handleViewArchivedConversations}
-            className="inline-flex h-7 items-center gap-1 rounded-md border border-border bg-background px-2.5 text-[12px] font-medium text-foreground tx-fast cursor-pointer hover:bg-accent"
+            className="inline-flex h-8 items-center gap-1.5 rounded-md border border-input bg-background/80 px-2.5 text-[12.5px] font-medium text-foreground tx-fast cursor-pointer hover:bg-accent/55 disabled:pointer-events-none disabled:opacity-50"
           >
             <span>查看已归档对话</span>
             <ArrowRight
@@ -315,14 +390,14 @@ export const ConversationsPrivacySection: React.FC<ConversationsPrivacySectionPr
       {showComputerUseCard ? (
         <SettingsGroupCard
           title="电脑操作"
-          description="开启后仅在你每轮主动选定单个应用窗口时协助读取与操作，绝不全局窥屏或后台静默接管"
+          description="开启后，智能体可按需选择已打开的窗口或启动桌面软件；每个软件仅首次操作时请求你的授权，之后免重复确认并随时可撤销"
           rowId="settings-row-computer-use"
           focused={focusRowId === 'settings-row-computer-use'}
           dataSlot="settings-conversations-computer-use-card"
         >
           <SettingsRow
             title="允许智能体操作此电脑"
-            description="开启后可在本轮手动指定一个已打开的应用窗口，未授权时无法读取或点击"
+            description="开启后智能体可自动发现并操作已授权的桌面应用，首次访问新软件时会在输入区或控制浮窗中征询你的同意"
             dataSlot="settings-computer-use-enabled-row"
           >
             <SettingsSwitch
@@ -340,21 +415,21 @@ export const ConversationsPrivacySection: React.FC<ConversationsPrivacySectionPr
             focused={focusRowId === 'settings-row-computer-use-images'}
             dataSlot="settings-computer-use-images-row"
           >
-            <div className="space-y-3">
+            <div className="space-y-3.5">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="min-w-0 flex-1">
-                  <div className="text-[13px] font-medium text-foreground">
-                    允许在确认后发送窗口画面
+                  <div className="text-[13.5px] font-medium leading-5 text-foreground">
+                    允许观察时附带窗口画面
                   </div>
-                  <div className="mt-0.5 text-[12px] leading-relaxed text-muted-foreground">
-                    仅在每次画面预览并点击确认后，将当前单帧发给当前模型
+                  <div className="mt-0.5 text-[12.5px] leading-5 text-muted-foreground">
+                    开启后，智能体在读取已授权应用窗口时可获取该单窗画面以辅助理解界面
                   </div>
                 </div>
                 <SettingsSwitch
                   checked={computerUseImagesEnabled}
                   disabled={summaryLoading || computerSaving || archiveSaving}
                   onCheckedChange={(checked) => void handleToggleComputerUseImages(checked)}
-                  ariaLabel="允许在确认后发送窗口画面"
+                  ariaLabel="允许观察时附带窗口画面"
                   dataSlot="settings-computer-use-images-switch"
                 />
               </div>
@@ -366,23 +441,90 @@ export const ConversationsPrivacySection: React.FC<ConversationsPrivacySectionPr
                 >
                   <div className="min-w-0 flex-1 text-[12px] leading-relaxed text-foreground">
                     {missingAccessibilityPermission
-                      ? '尚未获得系统辅助操作权限，请先授权后再选择应用窗口。'
-                      : '尚未获得系统屏幕录制权限，暂时无法在确认后发送单帧窗口画面。'}
+                      ? '尚未获得系统辅助操作权限，请先在系统设置中授权后再让智能体操作桌面软件。'
+                      : '尚未获得系统屏幕录制权限，暂时无法在观察时附带单帧窗口画面。'}
                   </div>
-                  <button
-                    type="button"
-                    data-slot="settings-computer-use-open-permissions"
-                    onClick={() =>
-                      void handleOpenComputerPermissions(
-                        missingAccessibilityPermission ? 'accessibility' : 'screen_recording',
-                      )
-                    }
-                    className="inline-flex h-7 shrink-0 items-center rounded-md border border-border bg-background px-2.5 text-[12px] font-medium text-foreground tx-fast cursor-pointer hover:bg-accent"
-                  >
-                    打开系统设置
-                  </button>
+                  {canOpenNativePermissionSettings ? (
+                    <button
+                      type="button"
+                      data-slot="settings-computer-use-open-permissions"
+                      onClick={() =>
+                        void handleOpenComputerPermissions(
+                          missingAccessibilityPermission ? 'accessibility' : 'screen_recording',
+                        )
+                      }
+                      className="inline-flex h-7 shrink-0 items-center rounded-md border border-border bg-background px-2.5 text-[12px] font-medium text-foreground tx-fast cursor-pointer hover:bg-accent"
+                    >
+                      打开系统设置
+                    </button>
+                  ) : null}
                 </div>
               ) : null}
+
+              <div
+                data-slot="settings-computer-use-allowed-apps"
+                className="space-y-2 border-t border-border/60 pt-3"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5 text-[13.5px] font-medium leading-5 text-foreground">
+                      <span>已授权软件</span>
+                      {computerAllowedApps.length > 0 ? (
+                        <span className="rounded bg-muted px-1.5 py-0.5 text-[10.5px] font-normal text-muted-foreground">
+                          {computerAllowedApps.length}
+                        </span>
+                      ) : null}
+                    </div>
+                    <div className="mt-0.5 text-[12.5px] leading-5 text-muted-foreground">
+                      以下软件已通过首次确认，智能体后续可直接读取与操作；撤销后将立即停止当前控制，下次访问时重新请求授权。
+                    </div>
+                  </div>
+                  {computerAllowedApps.length > 1 ? (
+                    <button
+                      type="button"
+                      disabled={summaryLoading || computerSaving || archiveSaving}
+                      data-slot="settings-computer-use-clear-apps"
+                      onClick={() => void handleClearComputerAllowedApps()}
+                      className="inline-flex h-7 shrink-0 items-center rounded-md border border-border bg-background px-2.5 text-[12px] font-medium text-muted-foreground tx-fast cursor-pointer hover:bg-destructive/10 hover:text-destructive disabled:opacity-50"
+                    >
+                      全部撤销
+                    </button>
+                  ) : null}
+                </div>
+
+                {computerAllowedApps.length === 0 ? (
+                  <div
+                    data-slot="settings-computer-use-allowed-apps-empty"
+                    className="rounded-lg border border-dashed border-border/70 bg-background/40 px-3 py-2.5 text-[12px] leading-relaxed text-muted-foreground"
+                  >
+                    暂未授权任何软件。当智能体首次需要操作某个桌面软件时，会在对话输入区上方或悬浮控制条中提示你确认。
+                  </div>
+                ) : (
+                  <ul className="space-y-1.5">
+                    {computerAllowedApps.map((appId) => (
+                      <li
+                        key={appId}
+                        data-slot="settings-computer-use-allowed-app-item"
+                        data-app-id={appId}
+                        className="flex items-center justify-between gap-2 rounded-lg border border-border/70 bg-background/60 px-3 py-2"
+                      >
+                        <span className="min-w-0 truncate font-mono text-[12px] text-foreground select-text">
+                          {appId}
+                        </span>
+                        <button
+                          type="button"
+                          disabled={summaryLoading || computerSaving || archiveSaving}
+                          data-slot="settings-computer-use-revoke-app"
+                          onClick={() => void handleRevokeComputerAllowedApp(appId)}
+                          className="inline-flex h-6 shrink-0 items-center rounded-md border border-border bg-background px-2 text-[11.5px] font-medium text-foreground tx-fast cursor-pointer hover:bg-destructive/10 hover:text-destructive disabled:opacity-50"
+                        >
+                          撤销
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
             </div>
           </SettingsConditionalSubRow>
         </SettingsGroupCard>

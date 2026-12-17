@@ -65,7 +65,7 @@ export const ProjectsSection: React.FC<ProjectsSectionProps> = ({ focusRowId }) 
   }, [focusRowId]);
 
   return (
-    <div data-slot="settings-section-projects" className="space-y-4">
+    <div data-slot="settings-section-projects" className="space-y-8">
       {/* 授权边界与快捷添加引导锚点 */}
       <SettingsGroupCard
         rowId="settings-row-projects-add"
@@ -107,9 +107,7 @@ export const ProjectsSection: React.FC<ProjectsSectionProps> = ({ focusRowId }) 
         focused={focusRowId === 'settings-row-projects-library'}
         dataSlot="settings-projects-library-card"
       >
-        <div className="p-4">
-          <ProjectLibrarySettings key={nodeKey} />
-        </div>
+        <ProjectLibrarySettings key={nodeKey} />
       </SettingsGroupCard>
 
       <WorkspacePresetsCard

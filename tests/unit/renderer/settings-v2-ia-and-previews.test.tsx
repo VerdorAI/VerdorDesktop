@@ -21,10 +21,12 @@ vi.mock('zustand', async () => {
 import {
   AppearanceSection,
   ContextualDeviceScopePill,
+  ConversationsPrivacySection,
   LiveAtelierDeskPreview,
   MotionMicroDemo,
   SETTINGS_NAV_SECTIONS,
   SettingsNav,
+  SettingsSelect,
   TypographySection,
 } from '@/features/settings';
 import { getPlatformCapabilities } from '@/platform/runtime';
@@ -168,5 +170,35 @@ describe('Settings V2 信息架构、作用域语义与可视化预览编排', (
     );
     expect(motionHtml).toContain('data-resolved-motion="off"');
     expect(motionHtml).toContain('试演一次');
+  });
+
+  it('设置页无原生 <select>/<details> 控件回退，且自动归档锚点与搜索索引一致', () => {
+    const appearanceHtml = renderToStaticMarkup(React.createElement(AppearanceSection));
+    expect(appearanceHtml).not.toContain('<details');
+    expect(appearanceHtml).toContain('data-slot="settings-chat-stage-style-toggle"');
+    expect(appearanceHtml).toContain('data-slot="settings-board-preview-toggle"');
+
+    const conversationsHtml = renderToStaticMarkup(
+      React.createElement(ConversationsPrivacySection),
+    );
+    expect(conversationsHtml).not.toContain('<select');
+    expect(conversationsHtml).toContain('data-settings-row-id="settings-row-archiving"');
+    expect(conversationsHtml).toContain('data-slot="settings-auto-archive-status"');
+
+    const selectHtml = renderToStaticMarkup(
+      React.createElement(SettingsSelect, {
+        ariaLabel: '测试下拉',
+        dataSlot: 'test-settings-select',
+        value: '7',
+        options: [
+          { value: '0', label: '关闭' },
+          { value: '7', label: '闲置 7 天' },
+        ],
+        onValueChange: () => {},
+      }),
+    );
+    expect(selectHtml).toContain('role="combobox"');
+    expect(selectHtml).toContain('data-slot="test-settings-select"');
+    expect(selectHtml).toContain('闲置 7 天');
   });
 });

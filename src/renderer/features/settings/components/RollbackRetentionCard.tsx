@@ -9,7 +9,6 @@
  */
 
 import * as React from 'react';
-import { History } from 'lucide-react';
 import type { GetConfigSummaryResponse__Output } from '@shared/types/index';
 import { cn } from '@/lib/utils';
 import { getVerdorClient } from '@/platform/runtime';
@@ -124,58 +123,43 @@ export const RollbackRetentionCard: React.FC<RollbackRetentionCardProps> = ({
 
   return (
     <SettingsGroupCard
+      title="对话回退记录上限"
+      description="控制单个对话最多保留多少轮可无损回退的上下文节点（上限 50 轮）。设为 0 可关闭外部智能体的回合前备份，进一步节省本地磁盘空间。"
+      headerRight={
+        <div className="flex shrink-0 items-center gap-1.5">
+          <input
+            type="number"
+            min={0}
+            max={MAX_ROLLBACK_CHECKPOINTS_LIMIT}
+            step={1}
+            disabled={loading || saving}
+            aria-label="对话回退保留轮数上限"
+            data-slot="rollback-checkpoints-input"
+            value={inputText}
+            onChange={(e) => {
+              setInputText(e.target.value);
+              const parsed = Number.parseInt(e.target.value.trim(), 10);
+              if (!Number.isNaN(parsed)) {
+                setDraftValue(clampLimit(parsed));
+              }
+            }}
+            onBlur={handleNumberBlur}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.currentTarget.blur();
+              }
+            }}
+            className="h-8 w-[64px] rounded-md border border-input bg-background px-2 text-right font-mono text-[12.5px] text-foreground tabular select-text tx-fast focus:border-primary/70 focus:outline-none disabled:opacity-55"
+          />
+          <span className="text-[12.5px] text-muted-foreground">轮</span>
+        </div>
+      }
       rowId="settings-row-rollback-retention"
       focused={focused}
       dataSlot="settings-rollback-retention-card"
     >
-      <div className="space-y-3.5 p-4 select-none">
-        <div className="flex items-start justify-between gap-3">
-          <div className="flex min-w-0 items-start gap-2.5">
-            <span
-              aria-hidden="true"
-              className="mt-0.5 inline-flex size-7 shrink-0 items-center justify-center rounded-md border border-primary/25 bg-primary/10 text-primary"
-            >
-              <History className="size-3.5" strokeWidth={1.75} />
-            </span>
-            <div className="min-w-0">
-              <div className="text-[13.5px] font-medium text-foreground">对话回退记录上限</div>
-              <p className="mt-0.5 text-[12px] leading-relaxed text-muted-foreground">
-                控制单个对话最多保留多少轮可无损回退的上下文节点（上限 50 轮）。设为 0
-                可关闭外部智能体的回合前备份，进一步节省本地磁盘空间。
-              </p>
-            </div>
-          </div>
-
-          <div className="flex shrink-0 items-center gap-1.5">
-            <input
-              type="number"
-              min={0}
-              max={MAX_ROLLBACK_CHECKPOINTS_LIMIT}
-              step={1}
-              disabled={loading || saving}
-              aria-label="对话回退保留轮数上限"
-              data-slot="rollback-checkpoints-input"
-              value={inputText}
-              onChange={(e) => {
-                setInputText(e.target.value);
-                const parsed = Number.parseInt(e.target.value.trim(), 10);
-                if (!Number.isNaN(parsed)) {
-                  setDraftValue(clampLimit(parsed));
-                }
-              }}
-              onBlur={handleNumberBlur}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') {
-                  e.currentTarget.blur();
-                }
-              }}
-              className="h-8 w-[64px] rounded-md border border-border bg-background px-2 text-right font-mono text-[12.5px] text-foreground tabular select-text tx-fast focus:border-primary/70 focus:outline-none disabled:opacity-55"
-            />
-            <span className="text-[12px] text-muted-foreground">轮</span>
-          </div>
-        </div>
-
-        <div className="flex flex-wrap items-center justify-between gap-3 pt-0.5">
+      <div className="rounded-lg border border-border/60 bg-secondary/30 px-4 py-3 select-none">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex min-w-[180px] flex-1 items-center gap-2.5">
             <span className="font-mono text-[11px] text-muted-foreground tabular">0</span>
             <input

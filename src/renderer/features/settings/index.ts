@@ -36,11 +36,13 @@ export type {
   SettingsSearchItem,
 } from './types';
 export {
+  SettingsCheckbox,
   SettingsConditionalSubRow,
   SettingsGroupCard,
   SettingsRow,
   SettingsSegmentedControl,
   SettingsSwitch,
+  type SettingsCheckboxProps,
   type SettingsConditionalSubRowProps,
   type SettingsGroupCardProps,
   type SettingsRowProps,
@@ -48,6 +50,12 @@ export {
   type SettingsSegmentedControlProps,
   type SettingsSwitchProps,
 } from './components/SettingRow';
+export {
+  SettingsSelect,
+  type SettingsSelectGroup,
+  type SettingsSelectOption,
+  type SettingsSelectProps,
+} from './components/SettingsSelect';
 export {
   ContextualDeviceScopePill,
   type ContextualDeviceScopePillProps,

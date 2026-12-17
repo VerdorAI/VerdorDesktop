@@ -190,8 +190,11 @@ export const SETTINGS_SEARCH_INDEX: readonly SettingsSearchItem[] = Object.freez
     sectionId: 'appearance',
     rowId: 'settings-row-board-placement',
     title: '实况看板形态与尺寸',
-    description: '内部看板 / 悬浮看板（含覆盖高度与悬浮列宽调节）',
+    description: '内部看板 / 悬浮看板、活动状态上限、覆盖高度与悬浮列宽调节',
     keywords: [
+      '状态上限',
+      '活动状态上限',
+      '状态条数',
       '看板',
       '实况看板',
       '内部看板',
@@ -692,8 +695,8 @@ export const SETTINGS_SEARCH_INDEX: readonly SettingsSearchItem[] = Object.freez
     sectionId: 'conversations',
     rowId: 'settings-row-computer-use',
     title: '允许智能体操作此电脑',
-    description: '开启后可在本轮手动指定一个已打开的应用窗口，未授权时无法读取或点击',
-    keywords: ['电脑', '电脑控制', '操作此电脑', '应用窗口', '窗口授权', '单帧画面'],
+    description: '开启后智能体可按需选择或启动桌面软件，每个软件仅首次操作时请求授权，并可随时在已授权软件列表中撤销',
+    keywords: ['电脑', '电脑控制', '操作此电脑', '应用窗口', '已授权软件', '软件授权', '窗口画面'],
     requiresCapability: 'computerControl',
   },
   {

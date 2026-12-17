@@ -51,10 +51,10 @@ export const MotionMicroDemo: React.FC<MotionMicroDemoProps> = ({ motionMode, cl
 
   const curveLabel =
     resolvedMotionMode === 'off'
-      ? 'Instant · 无过渡'
+      ? '即时直切 · 无过渡'
       : resolvedMotionMode === 'reduced'
-        ? 'Soft fade · 精简淡入'
-        : 'Spring ease-out';
+        ? '精简柔淡'
+        : '标准弹性';
 
   const pillMotion =
     resolvedMotionMode === 'off'
@@ -83,7 +83,7 @@ export const MotionMicroDemo: React.FC<MotionMicroDemoProps> = ({ motionMode, cl
       data-slot="settings-motion-micro-demo"
       data-resolved-motion={resolvedMotionMode}
       className={cn(
-        'flex items-center justify-between gap-4 bg-secondary/40 px-5 py-2.5',
+        'flex items-center justify-between gap-4 rounded-lg border border-border/60 bg-secondary/35 px-4 py-2.5',
         className,
       )}
     >

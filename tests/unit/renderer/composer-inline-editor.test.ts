@@ -68,7 +68,7 @@ import {
   type UseComposerSubmitOptions,
   type UseComposerSubmitResult,
 } from '@/features/composer/index';
-import { ConversationsPrivacySection } from '@/features/settings';
+import { BrowserSection } from '@/features/settings/sections/BrowserSection';
 import { normalizeSessionServerFrame } from '@/platform/web/streams';
 import { useConnectionStore } from '@/stores/connection.store';
 import { useProjectStore } from '@/stores/project.store';
@@ -1400,7 +1400,7 @@ describe('Composer V2 (design/0019 · Wave 1C)', () => {
       ).toBe(false);
     });
 
-    it('M03 & H08：ConversationsPrivacySection 渲染并绑定公网链接自动预览持久化开关，WelcomeStage 渲染零异常', async () => {
+    it('M03 & H08：BrowserSection 渲染并绑定公网链接自动预览持久化开关，WelcomeStage 渲染零异常', async () => {
       const router = createVerdorRouter(undefined, {
         history: createMemoryHistory({ initialEntries: ['/connect'] }),
       });
@@ -1410,10 +1410,10 @@ describe('Composer V2 (design/0019 · Wave 1C)', () => {
       const enabledHtml = renderToStaticMarkup(
         React.createElement(RouterContextProvider, {
           router,
-          children: React.createElement(ConversationsPrivacySection),
+          children: React.createElement(BrowserSection),
         }),
       );
-      expect(enabledHtml).toContain('公网链接自动预览');
+      expect(enabledHtml).toContain('自动预览公网链接');
       expect(enabledHtml).toContain('data-slot="settings-web-preview-switch"');
       expect(enabledHtml).toContain('aria-checked="true"');
 
@@ -1421,7 +1421,7 @@ describe('Composer V2 (design/0019 · Wave 1C)', () => {
       const disabledHtml = renderToStaticMarkup(
         React.createElement(RouterContextProvider, {
           router,
-          children: React.createElement(ConversationsPrivacySection),
+          children: React.createElement(BrowserSection),
         }),
       );
       expect(disabledHtml).toContain('data-slot="settings-web-preview-switch"');

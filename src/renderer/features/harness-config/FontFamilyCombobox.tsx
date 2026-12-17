@@ -321,7 +321,7 @@ export function FontFamilyCombobox({
           aria-label={ariaLabel}
           data-slot={dataSlot ? `${dataSlot}-trigger` : undefined}
           className={cn(
-            'inline-flex h-8 w-[216px] items-center justify-between gap-2 rounded-md border border-border bg-background px-2.5 text-[12.5px] text-foreground tx-fast cursor-pointer hover:bg-accent/55',
+            'inline-flex h-8 w-[216px] items-center justify-between gap-2 rounded-md border border-input bg-background/80 px-2.5 text-[12.5px] font-medium text-foreground tx-fast cursor-pointer hover:bg-accent/55 focus-visible:border-primary/65 focus-visible:outline-none',
             open && 'border-primary/60 bg-accent/40',
           )}
         >

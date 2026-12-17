@@ -1,8 +1,9 @@
 /**
- * `[Renderer]` 设置悬浮大卡片内共用的同心圆角分组卡、设置行、分段切换与开关原语。
+ * `[Renderer]` 全页设置内共用的分组容器、设置行、分段切换、开关、勾选与渐进披露子行原语。
  */
 
 import * as React from 'react';
+import { Check } from 'lucide-react';
 import { m } from 'motion/react';
 import { EASE_OUT_EXPO, REDUCED_FADE_MAX_MS, TRANSITION_INSTANT } from '@/lib/motion';
 import { cn } from '@/lib/utils';
@@ -57,11 +58,11 @@ export const SettingsGroupCard: React.FC<SettingsGroupCardProps> = ({
       )}
     >
       {hasHeader ? (
-        <div className="mb-2 flex flex-wrap items-center justify-between gap-3">
+        <div className="mb-2.5 flex flex-wrap items-center justify-between gap-3">
           <div className="min-w-0 flex-1">
             {title ? <div className="text-[15px] font-medium leading-6 text-foreground">{title}</div> : null}
             {description ? (
-              <div className="mt-0.5 text-[12px] leading-relaxed text-muted-foreground/85">
+              <div className="mt-0.5 text-[13px] leading-5 text-muted-foreground">
                 {description}
               </div>
             ) : null}
@@ -112,7 +113,7 @@ export const SettingsRow: React.FC<SettingsRowProps> = ({
     data-slot={dataSlot}
     data-settings-row-id={rowId}
     className={cn(
-      '-mx-3 min-h-[68px] rounded-md px-3 py-3 hover:bg-accent/40',
+      '-mx-3 min-h-[68px] rounded-lg px-3 py-3 tx-fast hover:bg-accent/40',
       vertical ? 'space-y-3' : 'flex flex-wrap items-center justify-between gap-x-6 gap-y-3',
       focused && 'settings-row-focus-pulse',
       className,
@@ -249,6 +250,69 @@ export const SettingsSwitch: React.FC<SettingsSwitchProps> = ({
 );
 SettingsSwitch.displayName = 'SettingsSwitch';
 
+/** {@link SettingsCheckbox} 组件属性。 */
+export interface SettingsCheckboxProps
+  extends Omit<React.InputHTMLAttributes<HTMLInputElement>, 'type' | 'size'> {
+  /**
+   * 视觉呈现形态：`'checkbox'` 为语义勾选框，`'switch'` 为开关滑块形态（底层仍保留原生 checkbox 语义）。
+   *
+   * @defaultValue 'checkbox'
+   */
+  readonly variant?: 'checkbox' | 'switch';
+  /** 稳定定位标记（透传至底层 `<input>`，亦支持标准 `data-slot` 属性）。 */
+  readonly dataSlot?: string;
+  readonly 'data-slot'?: string;
+}
+
+/**
+ * `[Renderer]` 统一语义配色勾选框 / 开关形态输入框（取代浏览器默认 Web checkbox 样式）。
+ *
+ * @remarks
+ * 底层保留 `<input type="checkbox" className="peer sr-only" />`，在完全消除原生 Web 外观的同时
+ * 完整继承 `<label>` 联动、键盘空格切换、屏幕阅读器与既有表单/测试契约。
+ */
+export const SettingsCheckbox = React.forwardRef<HTMLInputElement, SettingsCheckboxProps>(
+  ({ variant = 'checkbox', dataSlot, 'data-slot': dataSlotAttr, className, ...inputProps }, ref) => (
+    <span className={cn('relative inline-flex shrink-0 items-center justify-center', className)}>
+      <input
+        ref={ref}
+        type="checkbox"
+        data-slot={dataSlotAttr ?? dataSlot}
+        className="peer sr-only"
+        {...inputProps}
+      />
+      {variant === 'switch' ? (
+        <span
+          aria-hidden="true"
+          className={cn(
+            'relative inline-flex h-5 w-9 items-center rounded-full border border-input bg-muted p-0.5 tx-fast',
+            'peer-checked:border-primary peer-checked:bg-primary',
+            'peer-focus-visible:ring-2 peer-focus-visible:ring-ring/50 peer-focus-visible:ring-offset-1 peer-focus-visible:ring-offset-background',
+            'peer-disabled:cursor-not-allowed peer-disabled:opacity-50',
+            'peer-checked:[&>span]:translate-x-4',
+          )}
+        >
+          <span className="block size-3.5 rounded-full bg-card shadow-xs transition-transform duration-150" />
+        </span>
+      ) : (
+        <span
+          aria-hidden="true"
+          className={cn(
+            'inline-flex size-4 items-center justify-center rounded-sm border border-input bg-background text-transparent tx-fast',
+            'peer-checked:border-primary peer-checked:bg-primary peer-checked:text-primary-foreground',
+            'peer-hover:border-primary/60',
+            'peer-focus-visible:ring-2 peer-focus-visible:ring-ring/50 peer-focus-visible:ring-offset-1 peer-focus-visible:ring-offset-background',
+            'peer-disabled:cursor-not-allowed peer-disabled:opacity-50',
+          )}
+        >
+          <Check className="size-3" strokeWidth={2.5} />
+        </span>
+      )}
+    </span>
+  ),
+);
+SettingsCheckbox.displayName = 'SettingsCheckbox';
+
 // ==============================
 // 导出渐进披露条件子行原语
 // ==============================
@@ -318,13 +382,13 @@ export const SettingsConditionalSubRow: React.FC<SettingsConditionalSubRowProps>
       animate={motionProps.animate}
       transition={motionProps.transition}
       className={cn(
-        '-mx-3 rounded-md px-3 py-3 hover:bg-accent/40',
+        '-mx-3 rounded-lg px-3 py-3 tx-fast hover:bg-accent/40',
         focused && 'settings-row-focus-pulse',
         className,
       )}
     >
       {indented ? (
-        <div className="pl-4">{children}</div>
+        <div className="border-l border-border/75 pl-4">{children}</div>
       ) : (
         children
       )}

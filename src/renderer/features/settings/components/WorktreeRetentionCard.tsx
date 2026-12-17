@@ -6,6 +6,7 @@ import { getVerdorClient } from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
 import { useUiStore } from '@/stores/ui.store';
 import { SettingsGroupCard, SettingsRow } from './SettingRow';
+import { SettingsSelect } from './SettingsSelect';
 
 export interface WorktreeRetentionCardProps {
   readonly nodeKey: string;
@@ -60,20 +61,23 @@ export const WorktreeRetentionCard: React.FC<WorktreeRetentionCardProps> = ({
 
   function control(field: Policy, slot: string, label: string, unit: string, options: number[]) {
     const value = summary?.[field] ?? 0;
+    const selectOptions = [...new Set([...options, value])]
+      .sort((a, b) => a - b)
+      .map((n) => ({
+        value: String(n),
+        label: n === 0 ? '关闭' : `${n} ${unit}`,
+      }));
+
     return (
-      <select
-        data-slot={slot}
-        aria-label={label}
-        className="h-7 rounded-md border border-border bg-background px-2 text-[12px] disabled:text-muted-foreground"
+      <SettingsSelect
+        dataSlot={slot}
+        ariaLabel={label}
         disabled={!supported || saving}
-        value={supported ? value : ''}
-        onChange={(event) => void save(field, Number(event.target.value))}
-      >
-        {!supported && <option value="">暂不可用</option>}
-        {[...new Set([...options, value])].sort((a, b) => a - b).map((n) => (
-          <option key={n} value={n}>{n === 0 ? '关闭' : `${n} ${unit}`}</option>
-        ))}
-      </select>
+        value={supported ? String(value) : ''}
+        placeholder="暂不可用"
+        options={selectOptions}
+        onValueChange={(next) => void save(field, Number(next))}
+      />
     );
   }
 

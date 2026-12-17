@@ -223,7 +223,7 @@ export const GlobalInstructionsSection: React.FC<GlobalInstructionsSectionProps>
   }, [globalInstruction]);
 
   return (
-    <div data-slot="settings-section-instructions" className="space-y-4">
+    <div data-slot="settings-section-instructions" className="space-y-8">
       <SettingsGroupCard
         rowId="settings-row-global-instructions"
         focused={focusRowId === 'settings-row-global-instructions'}
@@ -277,7 +277,7 @@ export const GlobalInstructionsSection: React.FC<GlobalInstructionsSectionProps>
           </div>
         }
       >
-        <div className="p-4">
+        <div className="pt-1">
           {instructionUnsupported ? (
             <div
               role="status"
@@ -328,7 +328,7 @@ export const GlobalInstructionsSection: React.FC<GlobalInstructionsSectionProps>
           ) : (
             <div
               data-slot="settings-global-instruction-summary"
-              className="space-y-2.5 rounded-lg border border-border bg-background/50 p-3.5"
+              className="space-y-2.5 rounded-xl border border-border/65 bg-card/60 p-4"
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-[13px] font-medium text-foreground">
@@ -377,7 +377,7 @@ export const GlobalInstructionsSection: React.FC<GlobalInstructionsSectionProps>
       {/* 引导前往独立「市场」管理插件、MCP 与托管技能 */}
       <div
         data-slot="settings-instructions-market-bridge"
-        className="flex items-center justify-between gap-3 rounded-lg border border-border/80 bg-card/70 px-4 py-3"
+        className="flex items-center justify-between gap-3 rounded-xl border border-border/65 bg-card/60 px-4 py-3.5"
       >
         <div className="flex min-w-0 items-center gap-2.5">
           <span

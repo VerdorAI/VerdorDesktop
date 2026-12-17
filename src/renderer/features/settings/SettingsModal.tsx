@@ -122,6 +122,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ activityBar, class
   );
   const [mobileStep, setMobileStep] = React.useState<'nav' | 'detail'>('nav');
   const [searchQuery, setSearchQuery] = React.useState('');
+  const [activeSearchIndex, setActiveSearchIndex] = React.useState(0);
   const [highlightedRowId, setHighlightedRowId] = React.useState<string | null>(null);
 
   const popupRef = React.useRef<HTMLDivElement | null>(null);
@@ -282,6 +283,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ activityBar, class
     [capabilities, isSearching, trimmedSearch],
   );
 
+  React.useEffect(() => {
+    setActiveSearchIndex(0);
+  }, [trimmedSearch]);
+
   const groupedSearchResults = React.useMemo(() => {
     if (searchResults.length === 0) return [];
     const bySection = new Map<SettingsSectionId, SettingsSearchItem[]>();
@@ -333,6 +338,26 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ activityBar, class
       }
     },
     [activeNodeId, closeSettingsModal, isMobile, openSettingsModal, router],
+  );
+
+  const handleSearchKeyDown = React.useCallback(
+    (event: React.KeyboardEvent<HTMLInputElement>) => {
+      if (event.nativeEvent.isComposing || !isSearching || searchResults.length === 0) return;
+      if (event.key === 'ArrowDown') {
+        event.preventDefault();
+        setActiveSearchIndex((prev) => (prev + 1) % searchResults.length);
+      } else if (event.key === 'ArrowUp') {
+        event.preventDefault();
+        setActiveSearchIndex((prev) => (prev - 1 + searchResults.length) % searchResults.length);
+      } else if (event.key === 'Enter') {
+        const hit = searchResults[activeSearchIndex] ?? searchResults[0];
+        if (hit) {
+          event.preventDefault();
+          handleSelectSearchHit(hit);
+        }
+      }
+    },
+    [activeSearchIndex, handleSelectSearchHit, isSearching, searchResults],
   );
 
   const handleOpenChange = React.useCallback(
@@ -484,23 +509,44 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ activityBar, class
   };
 
   const renderSearchPanel = () => (
-    <div data-slot="settings-search-results" className={isMobile ? 'flex flex-col gap-5' : 'pt-2'}>
+    <div data-slot="settings-search-results" className={isMobile ? 'flex flex-col gap-5' : 'space-y-1 pt-2.5'}>
       {!isMobile && searchResults.length > 0 ? (
-        searchResults.map((item) => (
-          <button
-            key={item.id}
-            type="button"
-            data-slot={`settings-search-hit-${item.id}`}
-            title={item.description}
-            onClick={() => handleSelectSearchHit(item)}
-            className="block w-full cursor-pointer rounded-md px-2 py-2.5 text-left text-sm hover:bg-accent"
-          >
-            {item.title}
-            <small className="block text-muted-foreground">
-              {item.marketTarget ? '市场' : SECTION_META_BY_ID.get(item.sectionId)?.title}
-            </small>
-          </button>
-        ))
+        <>
+          <div className="flex items-center justify-between px-2 pb-1 text-[11px] font-medium text-muted-foreground/85">
+            <span>匹配结果</span>
+            <span className="tabular-nums">{searchResults.length} 项</span>
+          </div>
+          {searchResults.map((item, idx) => {
+            const isActiveHit = idx === activeSearchIndex;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                data-slot={`settings-search-hit-${item.id}`}
+                data-active={isActiveHit ? 'true' : undefined}
+                title={item.description}
+                onMouseEnter={() => setActiveSearchIndex(idx)}
+                onClick={() => handleSelectSearchHit(item)}
+                className={cn(
+                  'block w-full cursor-pointer rounded-md px-2.5 py-2 text-left tx-fast',
+                  isActiveHit ? 'bg-accent text-foreground' : 'hover:bg-foreground/5',
+                )}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="min-w-0 truncate text-[13px] font-medium text-foreground">
+                    {item.title}
+                  </span>
+                  <span className="shrink-0 rounded-sm bg-background/70 px-1.5 py-0.5 text-[10.5px] text-muted-foreground">
+                    {item.marketTarget ? '市场' : SECTION_META_BY_ID.get(item.sectionId)?.title}
+                  </span>
+                </div>
+                <p className="mt-0.5 truncate text-[11.5px] leading-4 text-muted-foreground">
+                  {item.description}
+                </p>
+              </button>
+            );
+          })}
+        </>
       ) : groupedSearchResults.length > 0 ? (
         groupedSearchResults.map(({ section, items }) => (
           <section key={section.id} className="flex flex-col gap-2">
@@ -543,28 +589,33 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ activityBar, class
       ) : (
         <div
           data-slot="settings-search-empty"
-          className="flex flex-col items-center justify-center rounded-lg border border-border bg-card px-6 py-12 text-center"
+          className={cn(
+            'flex flex-col items-center justify-center text-center',
+            isMobile
+              ? 'rounded-lg border border-border bg-card px-6 py-12'
+              : 'rounded-lg px-2 py-8',
+          )}
         >
           <span
             aria-hidden="true"
-            className="inline-flex size-10 items-center justify-center rounded-full border border-border bg-secondary text-muted-foreground"
+            className="inline-flex size-9 items-center justify-center rounded-full border border-border/75 bg-background/70 text-muted-foreground"
           >
             <Search className="size-4" strokeWidth={1.75} />
           </span>
-          <div className="mt-3 text-[14px] font-medium text-foreground">
+          <div className="mt-2.5 text-[13px] font-medium text-foreground">
             未找到与『{trimmedSearch}』相关的设置项
           </div>
-          <div className="mt-1 text-[12.5px] text-muted-foreground">
-            试试切换关键词，或直接点击下方常用检索词：
+          <div className="mt-1 text-[12px] text-muted-foreground">
+            试试切换关键词，或点击常用检索词：
           </div>
-          <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+          <div className="mt-3 flex flex-wrap items-center justify-center gap-1.5">
             {RECOMMENDED_SEARCH_CHIPS.map((keyword) => (
               <button
                 key={keyword}
                 type="button"
                 data-slot={`settings-search-chip-${keyword}`}
                 onClick={() => setSearchQuery(keyword)}
-                className="rounded-md border border-border bg-background px-2.5 py-1 text-[12px] font-medium text-foreground tx-fast cursor-pointer hover:border-primary/45 hover:bg-primary/10 hover:text-primary"
+                className="rounded-md border border-border/80 bg-background/80 px-2 py-1 text-[11.5px] font-medium text-foreground tx-fast cursor-pointer hover:border-primary/45 hover:bg-primary/10 hover:text-primary"
               >
                 {keyword}
               </button>
@@ -626,6 +677,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ activityBar, class
                         onSelectSection={handleSelectSection}
                         searchQuery={searchQuery}
                         onSearchQueryChange={setSearchQuery}
+                        onSearchKeyDown={handleSearchKeyDown}
                         searchInputRef={searchInputRef}
                         isMobile
                         searchResultsNode={isSearching ? renderSearchPanel() : undefined}
@@ -681,12 +733,19 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ activityBar, class
                 ) : (
                   <>
                     {activityBar}
-                    <div aria-hidden className="verdor-drag-region absolute inset-x-0 top-0 h-[52px] z-[var(--z-local-float)]" />
+                    <div
+                      aria-hidden="true"
+                      className={cn(
+                        'verdor-drag-region absolute top-0 right-0 h-[52px] z-[var(--z-local-float)]',
+                        activityBar ? 'left-[52px]' : 'left-0',
+                      )}
+                    />
                     <SettingsNav
                       activeSection={activeSection}
                       onSelectSection={handleSelectSection}
                       searchQuery={searchQuery}
                       onSearchQueryChange={setSearchQuery}
+                      onSearchKeyDown={handleSearchKeyDown}
                       searchInputRef={searchInputRef}
                       searchResultsNode={isSearching ? renderSearchPanel() : undefined}
                     />
@@ -709,7 +768,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ activityBar, class
                             <DialogPrimitive.Close
                               aria-label="关闭设置"
                               data-slot="settings-modal-close"
-                              className="inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-lg text-muted-foreground hover:bg-accent hover:text-foreground"
+                              className="verdor-no-drag relative z-[calc(var(--z-local-float)+1)] inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-lg text-muted-foreground tx-fast hover:bg-accent hover:text-foreground"
                             >
                               <X className="size-4" strokeWidth={1.75} aria-hidden />
                             </DialogPrimitive.Close>

@@ -9,7 +9,7 @@
  */
 
 import * as React from 'react';
-import { Keyboard, RotateCcw, Search, X } from 'lucide-react';
+import { RotateCcw, Search, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { StatusMicroBadge } from '@/components/ui/status-badge';
 import {
@@ -69,7 +69,7 @@ export const DEFAULT_EDITABLE_SHORTCUTS: readonly EditableShortcutItem[] = Objec
     id: 'open-settings',
     group: 'navigation',
     label: '打开设置',
-    description: '在当前工作台之上呼出居中设置大卡片',
+    description: '随时切入幽篁全页设置，保留当前对话现场',
     defaultCombo: 'mod+,',
     editable: true,
   },
@@ -117,7 +117,7 @@ export const DEFAULT_EDITABLE_SHORTCUTS: readonly EditableShortcutItem[] = Objec
     id: 'dismiss-overlay',
     group: 'system',
     label: '逐层关闭浮层',
-    description: '按优先级依次关闭弹窗、确认框、设置卡片与侧滑层',
+    description: '按优先级依次关闭弹窗、确认框、设置页与侧滑层',
     defaultCombo: 'escape',
     editable: false,
   },
@@ -220,7 +220,7 @@ export const ShortcutsSection: React.FC<ShortcutsSectionProps> = ({ focusRowId }
       data-slot="settings-section-shortcuts"
       data-settings-row-id="settings-row-shortcuts"
       className={cn(
-        'space-y-4 select-none',
+        'space-y-7 select-none',
         focusRowId === 'settings-row-shortcuts' && 'settings-row-focus-pulse rounded-lg',
       )}
     >
@@ -239,7 +239,7 @@ export const ShortcutsSection: React.FC<ShortcutsSectionProps> = ({ focusRowId }
             placeholder="筛选操作或按键…"
             aria-label="筛选快捷键"
             data-slot="settings-shortcuts-filter"
-            className="h-8 w-full rounded-md border border-border bg-card pr-7 pl-8 text-[12.5px] text-foreground placeholder:text-muted-foreground select-text tx-fast focus:border-primary/70 focus:outline-none"
+            className="h-8 w-full rounded-lg border border-input/85 bg-background/75 pr-7 pl-8 text-[12.5px] text-foreground placeholder:text-muted-foreground/75 select-text tx-fast hover:border-input focus:border-primary/65 focus:bg-background focus:outline-none"
           />
           {filterQuery ? (
             <button
@@ -299,19 +299,14 @@ export const ShortcutsSection: React.FC<ShortcutsSectionProps> = ({ focusRowId }
           <SettingsGroupCard
             key={group.id}
             dataSlot={group.id === 'navigation' ? 'settings-shortcuts-card' : undefined}
-            title={
-              <span className="inline-flex items-center gap-2 text-[13px]">
-                <Keyboard className="size-3.5 text-primary" strokeWidth={1.75} aria-hidden="true" />
-                <span>{group.title}</span>
-              </span>
-            }
+            title={group.title}
             headerRight={
               <StatusMicroBadge tone="muted" className="tabular">
                 {items.length} 项
               </StatusMicroBadge>
             }
           >
-            <div className="divide-y divide-border">
+            <div className="space-y-0.5">
               {items.map((item) => {
                 const combo = resolvedCombos.get(item.id) ?? item.defaultCombo;
                 const tokens = formatKeybindingTokens(combo, mac);
@@ -329,10 +324,10 @@ export const ShortcutsSection: React.FC<ShortcutsSectionProps> = ({ focusRowId }
                     data-slot={`settings-shortcut-${item.id}`}
                     data-recording={isRecording ? 'true' : undefined}
                     data-settings-inner-escape={isRecording ? 'true' : undefined}
-                    className="flex flex-wrap items-center justify-between gap-3 px-4 py-3"
+                    className="-mx-3 flex min-h-[60px] flex-wrap items-center justify-between gap-x-6 gap-y-2 rounded-lg px-3 py-2.5 tx-fast hover:bg-accent/40"
                   >
                     <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-2 text-[13px] font-medium text-foreground">
+                      <div className="flex flex-wrap items-center gap-2 text-[14px] font-medium leading-5 text-foreground">
                         <span>{item.label}</span>
                         {isConflict ? (
                           <StatusMicroBadge tone="amber" data-slot="settings-shortcut-conflict">
@@ -344,7 +339,7 @@ export const ShortcutsSection: React.FC<ShortcutsSectionProps> = ({ focusRowId }
                           </StatusMicroBadge>
                         ) : null}
                       </div>
-                      <div className="mt-0.5 text-[11.5px] text-muted-foreground">
+                      <div className="mt-1 text-[13px] leading-5 text-muted-foreground">
                         {item.description}
                       </div>
                     </div>
