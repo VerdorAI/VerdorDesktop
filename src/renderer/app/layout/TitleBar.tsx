@@ -8,6 +8,7 @@ import { ArrowLeft, FolderOpen, PanelLeftOpen, PanelRightClose, PanelRightOpen }
 import { SessionSkillsPopover } from '@/components/layout/SessionSkillsPopover';
 import { ProjectMountCapsule } from '@/features/project-library';
 import { extractProjectName } from '@/lib/format';
+import { isMacPlatform } from '@/lib/keybindings';
 import { cn } from '@/lib/utils';
 import { getPlatformCapabilities } from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
@@ -29,6 +30,8 @@ export interface TitleBarProps {
    * @defaultValue false
    */
   isNarrowViewport?: boolean;
+  /** 对话页独立看板入口；不跟随右侧面板卸载。 */
+  board?: { expanded: boolean; controls?: string; onToggle: () => void };
   /** 点击左侧展开边栏按钮时的回调；未传入时默认回退调用 `useUiStore.toggleSidebar`。 */
   onOpenSidebar?: () => void;
   /** 可选右侧扩展操作插槽（遵循极简视觉约束，仅放置轻量图标控件）。 */
@@ -45,8 +48,7 @@ export interface TitleBarProps {
  *   - 在 Electron 桌面运行时下，`<header>` 挂载 `WebkitAppRegion: 'drag'` 与 `.verdor-drag-region`
  *     支持原生无边框窗口拖拽，空白区域与纯展示标题文字均可直接拖动窗口；仅交互控件与右侧操作区
  *     自动或显式隔离为 `no-drag`；
- *   - 当左侧浮动导航栏收起或视口处于窄屏 Drawer 模式时，TitleBar 在 Electron 运行时自动应用 `pl-[76px]`
- *     为 macOS 左上角红绿灯窗口控件保留安全区；在纯 Web 运行时中自动回收该 76px 留白。
+ *   - macOS 桌面由工作台提供固定折叠键及标题左侧动态留白；抽屉模式预留 92px 窗口控制区。
  * - **导航与 ARIA 语义**：
  *   - 左侧展示受控于路由的页面标题或 `项目名 / 对话标题` 面包屑（优先使用 `localSessionAliases` 本地别名）；
  *   - 右侧在非全屏页面仅渲染 `1.75px` 描边纯图标按钮（打开文件系统带 `data-open-file="true"`，
@@ -55,6 +57,7 @@ export interface TitleBarProps {
  */
 export const TitleBar: React.FC<TitleBarProps> = ({
   isNarrowViewport = false,
+  board,
   onOpenSidebar,
   rightExtra,
   className,
@@ -76,9 +79,8 @@ export const TitleBar: React.FC<TitleBarProps> = ({
   const capabilities = getPlatformCapabilities();
 
   const isElectron = capabilities.runtime === 'electron';
-  const showExpandButton = isNarrowViewport || !sidebarOpen;
-  // 桌面图标栏已占据窗口最左侧的 52px，抽屉模式则需完整预留红绿灯安全区。
-  const needsTrafficLightOffset = isElectron && showExpandButton;
+  const macWindow = isElectron && isMacPlatform();
+  const showExpandButton = isNarrowViewport || (!macWindow && !sidebarOpen);
 
   const pathname = location.pathname;
   const isSettingsRoute = pathname.endsWith('/settings');
@@ -130,6 +132,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({
   }, [isSessionRoute, toggleRight]);
 
   const showRightActions = !isWorkspaceRoute && !isSettingsRoute && !isConnectRoute;
+  const boardLabel = board?.expanded ? '隐藏看板' : '显示看板';
   const rightActionsDisabled = !isSessionRoute;
 
   const headerStyle: React.CSSProperties = isElectron
@@ -146,7 +149,9 @@ export const TitleBar: React.FC<TitleBarProps> = ({
       className={cn(
         'relative flex shrink-0 items-center justify-between gap-3 pl-4 pr-6 select-none',
         isElectron ? 'verdor-drag-region h-[52px]' : 'h-12',
-        needsTrafficLightOffset && (isNarrowViewport ? 'pl-[92px]' : 'pl-10'),
+        // 原生红绿灯 y=24、高 14px；52px 顶栏上内边距 10px 后中线同为 y=31。
+        macWindow && 'pt-2.5',
+        macWindow && (isNarrowViewport ? 'pl-[92px]' : 'pl-[var(--workbench-title-inset)]'),
         className,
       )}
     >
@@ -233,6 +238,28 @@ export const TitleBar: React.FC<TitleBarProps> = ({
 
         {showRightActions ? (
           <>
+            {board && isSessionRoute ? (
+              <button
+                type="button"
+                data-slot="toggle-board"
+                aria-expanded={board.expanded}
+                aria-controls={board.controls}
+                aria-label={boardLabel}
+                title={boardLabel}
+                onClick={board.onToggle}
+                className={cn(
+                  'inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg px-2.5 text-[13px] tx-fast hover:ring-1 hover:ring-primary/40',
+                  board.expanded ? 'bg-primary/10 text-primary' : 'bg-muted text-muted-foreground',
+                )}
+              >
+                <svg className="size-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true">
+                  <rect x="3" y="4" width="18" height="16" rx="3" />
+                  <path d="M15 4v16" />
+                  <path fill="currentColor" stroke="none" opacity=".24" d="M15 4h5v16h-5z" />
+                </svg>
+                看板
+              </button>
+            ) : null}
             <button
               type="button"
               data-open-file="true"

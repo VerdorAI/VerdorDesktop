@@ -365,7 +365,7 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
             >
               <PanelLeftOpen className="size-4" strokeWidth={1.75} />
             </button>
-          ) : (
+          ) : integrated && isElectron && isMacPlatform() ? null : (
             <button
               type="button"
               onClick={onCollapse ?? toggleSidebar}

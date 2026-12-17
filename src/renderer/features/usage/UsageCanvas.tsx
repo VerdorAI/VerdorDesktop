@@ -31,6 +31,7 @@ import {
   resolveVelvetTransition,
 } from '@/lib/motion';
 import { cn } from '@/lib/utils';
+import { isMacPlatform } from '@/lib/keybindings';
 import { getPlatformCapabilities } from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
 import {
@@ -340,7 +341,7 @@ export const UsageCanvas: React.FC = () => {
   const isElectron = capabilities.runtime === 'electron';
   const isNarrowViewport = viewportWidth < NARROW_SIDEBAR_BREAKPOINT;
   const isMobileViewport = viewportWidth < MOBILE_BREAKPOINT_PX;
-  const showExpandSidebarBtn = isNarrowViewport || !sidebarOpen;
+  const showExpandSidebarBtn = isNarrowViewport || (!sidebarOpen && !(isElectron && isMacPlatform()));
   const needsTrafficLightOffset = isElectron && showExpandSidebarBtn;
 
   const canvasAvailWidth = canvasRef.current?.clientWidth || viewportWidth;
@@ -438,7 +439,7 @@ export const UsageCanvas: React.FC = () => {
           className={cn(
             'flex shrink-0 items-center justify-between gap-3 border-b border-border/70 px-5',
             isElectron ? 'verdor-drag-region h-[52px] pt-2.5' : 'h-12',
-            needsTrafficLightOffset && 'pl-[92px]',
+            needsTrafficLightOffset && (isNarrowViewport ? 'pl-[92px]' : 'pl-10'),
           )}
         >
           <div className="flex min-w-0 items-center gap-3">

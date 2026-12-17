@@ -5,6 +5,7 @@
 import * as React from 'react';
 import { Outlet, useLocation, useNavigate } from '@tanstack/react-router';
 import { AnimatePresence, m, type Transition } from 'motion/react';
+import { PanelLeftClose, PanelLeftOpen } from 'lucide-react';
 import { useArchiveStore } from '@/stores/archive.store';
 import { ArchiveProvider } from '@/features/archive/ArchiveProvider';
 import { CommandPalette } from '@/components/common/CommandPalette';
@@ -17,10 +18,13 @@ import { FloatingBoardOverlay, RightSideStack } from '@/features/right-side';
 import { resolveFloatingBoardMetrics } from '@/features/right-side/board/boardPlacement';
 import { SettingsModal } from '@/features/settings';
 import { ActivityBar, EditSessionModal, SidebarHoverPeek, SidebarPanel } from '@/features/sidebar';
-import { dismissTopmostEscapeLayer, registerKeybindings } from '@/lib/keybindings';
+import { dismissTopmostEscapeLayer, isMacPlatform, registerKeybindings } from '@/lib/keybindings';
+import { detectRuntime } from '@/platform/runtime';
 import {
   CHOREO_DELAY_SIDEBAR_REDUCED_MS,
   CHOREO_DELAY_SIDEBAR_SEC,
+  CHOREO_STAGGER_MAX_SPAN_SEC,
+  TRANSITION_INSTANT,
   EASE_PANEL,
   SPRING_VELVET_DISMISS,
   SPRING_VELVET_PANEL,
@@ -37,6 +41,7 @@ import {
   computeCorridorInsets,
   useUiStore,
 } from '@/stores/ui.store';
+import { activeBoardPane } from '@/stores/ui/boardVisibility';
 import { StatusBar } from './StatusBar';
 import { TitleBar } from './TitleBar';
 import { WorkbenchAmbientCanvas } from './WorkbenchAmbientCanvas';
@@ -99,6 +104,9 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
   const rightDragging = useUiStore((s) => s.rightDragging);
   const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
   const isWindowVisible = useUiStore((s) => s.isWindowVisible);
+  const boardPane = useUiStore(activeBoardPane);
+  const floatingVisible = useUiStore((s) => s.floatingBoardVisible);
+  const toggleBoard = useUiStore((s) => s.toggleBoardVisibility);
   const boardPlacement = useUiStore((s) => s.boardPlacement);
   const floatingBoardWidthPx = useUiStore((s) => s.floatingBoardWidthPx);
   // 捕获一次性的冷启动 Act II 入场标志；编排结束后自动清空，日常切换路由不重播（spec/0020 条款 6）。
@@ -369,6 +377,7 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
   const isFullWorkspaceRoute = location.pathname.endsWith('/workspace');
   const isSettingsRoute = location.pathname.endsWith('/settings');
   const isMarketRoute = location.pathname.endsWith('/market');
+  const hasOwnTitleBar = isMarketRoute || location.pathname.endsWith('/usage');
   const isConnectRoute = location.pathname === '/connect';
   const isSessionRoute = location.pathname.includes('/sessions/');
   // 未开启对话（欢迎空态/新对话草稿页）及独立全屏页/市场画布禁止展示与挂载右侧协作面板。
@@ -400,9 +409,24 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
     [effectiveSidebarOpen, sidebarWidth, showRightSide, rightBaseWidth, viewportWidth],
   );
 
+  const floating = desktopBoardLayout && boardPlacement === 'floating';
+  const boardExpanded = floating ? floatingVisible : rightOpen && boardPane !== null;
+  const keepDockWidth = !floating && effectiveRightSideRouteVisible && boardPane !== null;
+  // 顶栏随真实走廊伸缩，对话按展开态排版，只平移半个让位宽度。
+  const layoutRight = keepDockWidth && !rightOpen
+    ? computeCorridorInsets({
+        sidebarOpen: effectiveSidebarOpen, sidebarWidth, rightOpen: true, rightBaseWidth, viewportWidth,
+      }).right
+    : insets.right;
   // 首屏必须按整个视口居中，不能把折叠态的 52px 也算进去。两栏作为同一个整体入场。
   const navigationWidth = holdSidebarForWelcomeIntro ? 0 : insets.left;
-  const chatAvailWidth = Math.max(0, viewportWidth - navigationWidth - insets.right);
+  // 顶栏是窗口的一部分，不随会话栏的开关换底色或改变高度。
+  const macWorkbench = !isNarrowViewport && detectRuntime() === 'electron' && isMacPlatform();
+  const sidebarToggleLabel = sidebarOpen ? '折叠侧边栏' : '展开侧边栏';
+  const SidebarToggleIcon = sidebarOpen ? PanelLeftClose : PanelLeftOpen;
+  // 标题跟随正文边缘移动，同时让出固定折叠键（x=92，宽 32，间隔 8）。
+  const titleInset = Math.max(16, 132 - navigationWidth);
+  const chatAvailWidth = Math.max(0, viewportWidth - navigationWidth - layoutRight);
   const floatingBoardMetrics = React.useMemo(
     () =>
       resolveFloatingBoardMetrics({
@@ -455,8 +479,23 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
     },
   );
 
+  const boardReserve = keepDockWidth ? layoutRight : floatingBoardMetrics.columnReservePx;
+  const chatShift = boardExpanded ? 0 : boardReserve / 2;
+  const chatTransition = effectiveMotionMode !== 'full' || !boardReserve
+    ? TRANSITION_INSTANT
+    : resolveVelvetTransition(
+        resolvedMotionMode,
+        boardExpanded ? SPRING_VELVET_PANEL : SPRING_VELVET_DISMISS,
+        {
+          dragging: rightDragging || sidebarDragging || floatingBoardDraftWidthPx !== null,
+          isWindowVisible,
+          delaySec: floating && !boardExpanded ? CHOREO_STAGGER_MAX_SPAN_SEC : 0,
+        },
+      );
+
   const corridorTransition: Transition = {
     marginLeft: leftCorridorTransition,
+    '--workbench-title-inset': leftCorridorTransition,
     paddingRight: rightCorridorTransition,
   };
 
@@ -487,6 +526,7 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
     <div
       data-slot="workbench-shell"
       data-mobile-viewport={isMobileViewport ? 'true' : 'false'}
+      data-mac-workbench={macWorkbench || undefined}
       className={cn(
         'relative h-screen w-screen overflow-hidden bg-sidebar text-foreground',
         className,
@@ -496,18 +536,23 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
       <m.main
         data-slot="left-side"
         className={cn(
-          'contain-panel relative isolate flex h-full flex-col overflow-hidden bg-background',
-          navigationWidth > 0 && 'rounded-l-xl',
+          'contain-panel relative isolate flex h-full flex-col overflow-hidden',
+          macWorkbench ? 'bg-sidebar rounded-bl-xl' : 'bg-background',
+          !macWorkbench && navigationWidth > 0 && 'rounded-l-xl',
         )}
         initial={false}
         animate={{
           marginLeft: navigationWidth,
+          '--workbench-title-inset': `${titleInset}px`,
           paddingRight: insets.right,
         }}
         transition={corridorTransition}
       >
-        <WorkbenchAmbientCanvas className="absolute -z-10" />
-        {!isMarketRoute ? (
+        {/* 两态共享 L 形底面，环境光和正文圆角恒定从顶栏下方开始。 */}
+        <WorkbenchAmbientCanvas
+          className={cn('absolute -z-10', macWorkbench && 'top-[52px] rounded-tl-xl bg-background')}
+        />
+        {!hasOwnTitleBar ? (
           <m.div
             initial={false}
             animate={{
@@ -518,17 +563,32 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
             className={cn('shrink-0', holdSidebarForWelcomeIntro && 'pointer-events-none')}
           >
             <TitleBar
+              board={effectiveRightSideRouteVisible ? {
+                expanded: boardExpanded,
+                controls: floating ? 'floating-board' : boardPane !== null ? `right-board-${boardPane}` : undefined,
+                onToggle: () => toggleBoard(floating),
+              } : undefined}
               isNarrowViewport={isNarrowViewport}
               onOpenSidebar={handleOpenSidebar}
             />
           </m.div>
         ) : null}
 
-        <div className="relative flex min-h-0 flex-1 overflow-hidden">
+        <div
+          data-slot="workbench-content"
+          className={cn('relative flex min-h-0 flex-1 overflow-hidden', macWorkbench && !hasOwnTitleBar && 'rounded-tl-xl')}
+        >
           <WorkbenchCorridorContext.Provider value={corridorContextValue}>
-            <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+            <m.div
+              data-slot="chat-board-stage"
+              initial={false}
+              animate={{ x: chatShift }}
+              transition={chatTransition}
+              style={keepDockWidth && layoutRight ? { flex: `0 0 ${chatAvailWidth}px` } : undefined}
+              className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+            >
               {children ?? <Outlet />}
-            </div>
+            </m.div>
             {effectiveRightSideRouteVisible ? (
               <FloatingBoardOverlay
                 chatAvailWidth={chatAvailWidth}
@@ -585,6 +645,20 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
 
       {!isNarrowViewport && !holdSidebarForWelcomeIntro && !sidebarOpen ? (
         <SidebarHoverPeek enabled onPinSidebar={() => setSidebarOpen(true)} />
+      ) : null}
+
+      {macWorkbench && !holdSidebarForWelcomeIntro ? (
+        <button
+          type="button"
+          data-slot="workbench-sidebar-toggle"
+          aria-label={sidebarToggleLabel}
+          aria-expanded={sidebarOpen}
+          title={`${sidebarToggleLabel} (⌘\\)`}
+          onClick={() => setSidebarOpen(!sidebarOpen)}
+          className="fixed top-[15px] left-[92px] z-[var(--z-side-float)] flex size-8 cursor-pointer items-center justify-center rounded-md text-muted-foreground tx-fast hover:bg-sidebar-accent hover:text-foreground [-webkit-app-region:no-drag]"
+        >
+          <SidebarToggleIcon className="size-4" strokeWidth={1.75} aria-hidden />
+        </button>
       ) : null}
 
       {isNarrowViewport ? (

@@ -212,6 +212,21 @@ html[data-motion="reduced"] {
   contain: layout style;
 }
 
+/* macOS 桌面：整条标题栏与图标栏始终同色，两态保持图标、品牌和正文的纵向位置。 */
+[data-mac-workbench] [data-slot="activity-bar"] > .verdor-drag-region {
+  margin-bottom: 8px;
+}
+
+[data-mac-workbench] :is([data-slot="market-topbar"], [data-slot="usage-topbar"]) {
+  padding-left: var(--workbench-title-inset);
+  background-color: var(--sidebar);
+  border-bottom: 0;
+}
+
+[data-mac-workbench] :is([data-slot="sidebar-peek-hotspot"], [data-slot="sidebar-hover-peek"]) {
+  top: 52px;
+}
+
 /* Electron 无边框窗口顶栏拖拽区：空白与标题文字均可拖拽，内部可交互控件自动豁免 */
 .verdor-drag-region {
   -webkit-app-region: drag;
