@@ -45,7 +45,9 @@ export const DOCKED_RIM_PRIORITY = {
   PENDING_FIRST: 25,
   /** 权限审批与子会话审批汇聚提示。 */
   APPROVAL: 30,
-  /** 本地电脑控制活跃态、本地一次一确认与 120 秒交还条（紧贴输入舱顶沿）。 */
+  /** 内置浏览器智能体占用与人机共驾状态条。 */
+  BROWSER_CONTROL: 33,
+  /** 本地电脑控制活跃态、软件首次授权确认与 120 秒交还条（紧贴输入舱顶沿）。 */
   COMPUTER_CONTROL: 35,
   /** 已收起的 Ask 交互确认摘要条。 */
   ASK_COLLAPSED: 40,

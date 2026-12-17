@@ -313,6 +313,7 @@ describe('Autonomous Computer Use & App Launcher', () => {
       }),
     );
     const confirmWinState = await confirmReady;
+    expect(confirmWinState.pendingConfirm?.sessionId).toBe('sess_auto');
     expect(confirmWinState.pendingConfirm?.actionKind).toBe('authorize_app');
     expect(confirmWinState.pendingConfirm?.appId).toBe('com.apple.notes');
 
@@ -484,6 +485,7 @@ describe('Autonomous Computer Use & App Launcher', () => {
       }),
     );
     const st = await confirmReady;
+    expect(st.pendingConfirm?.sessionId).toBe('sess_auto');
     expect(st.pendingConfirm?.actionKind).toBe('authorize_app');
     controller.handleControlWindowConfirmDecision(st.pendingConfirm!.confirmId, 'allow_once');
 

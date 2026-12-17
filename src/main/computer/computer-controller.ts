@@ -1686,6 +1686,7 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
     const confirmRequest: ComputerConfirmRequest = {
       confirmId,
       leaseId: req.leaseId || '',
+      sessionId: req.sessionId,
       controlEpoch: Number(req.controlEpoch || 0),
       appId: info.appId,
       appName: info.appName,

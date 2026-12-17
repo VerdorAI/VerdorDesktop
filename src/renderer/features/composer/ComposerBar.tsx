@@ -19,6 +19,7 @@ import { useLabelDropZone } from '@/components/label-drag';
 import { evaluateHarnessCapabilities } from '@/entities/harness/capabilities';
 import { cn } from '@/lib/utils';
 import { getPlatformCapabilities, getVerdorClient } from '@/platform';
+import { DEFAULT_BROWSER_SESSION_ID, useBrowserStore } from '@/stores/browser.store';
 import { useComputerStore } from '@/stores/computer.store';
 import { useConnectionStore } from '@/stores/connection.store';
 import { usePluginStore } from '@/stores/plugin.store';
@@ -33,8 +34,9 @@ import { orderedDraftRepos } from '@/features/project-library/workspaceSelection
 import { useSessionStore } from '@/stores/session.store';
 import { useUiStore } from '@/stores/ui.store';
 import { tryNormalizeWorkspaceRelativePath, useWorkspaceStore } from '@/stores/workspace.store';
+import { BrowserUseRimContent, selectActiveBrowserRimTarget } from './BrowserUseRimContent';
 import { ComposerAttachments, formatAttachmentBytes, type ExternalAttachmentItem } from './ComposerAttachments';
-import { ComputerUseRimContent } from './ComputerUseRimContent';
+import { ComputerUseRimContent, selectComputerConfirmation } from './ComputerUseRimContent';
 import { consumeDraft, readDraft, sessionDraftKey, updateDraft, useComposerDraft, welcomeDraftKey } from './composerDraft';
 import {
   ComposerDockedRim,
@@ -394,6 +396,20 @@ const DraftComposer = React.memo(function DraftComposer({
   const effectiveSessionId = propSessionId !== undefined ? propSessionId : storeActiveSessionId;
   const resolvedMode: 'welcome' | 'chat' =
     propMode ?? (effectiveSessionId ? 'chat' : 'welcome');
+
+  const browserSessionKey = effectiveSessionId ?? DEFAULT_BROWSER_SESSION_ID;
+  const sessionBrowserByPane = useBrowserStore(
+    (s) =>
+      s.bySession[browserSessionKey]?.byPane ??
+      (s.activeSessionId === browserSessionKey ? s.byPane : null),
+  );
+  const remoteBrowserControlMap = useBrowserStore((s) =>
+    effectiveSessionId ? (s.remoteControlBySession[effectiveSessionId] ?? null) : null,
+  );
+  const activeBrowserRimTarget = React.useMemo(
+    () => selectActiveBrowserRimTarget(sessionBrowserByPane, remoteBrowserControlMap),
+    [remoteBrowserControlMap, sessionBrowserByPane],
+  );
 
   const sessionMounts = React.useMemo(
     () => resolveSessionMounts(sessionSummary, projectsById),
@@ -1808,12 +1824,9 @@ const DraftComposer = React.memo(function DraftComposer({
       ? computerActiveLease
       : null;
 
-  const effectiveComputerPendingConfirm =
-    computerGateEligible &&
-    computerPendingConfirm &&
-    (!effectiveComputerLease || computerPendingConfirm.leaseId === effectiveComputerLease.leaseId)
-      ? computerPendingConfirm
-      : null;
+  const effectiveComputerPendingConfirm = computerGateEligible
+    ? selectComputerConfirmation(computerPendingConfirm, effectiveSessionId, effectiveComputerLease)
+    : null;
 
   const effectiveComputerHandbackHint =
     computerGateEligible &&
@@ -1908,17 +1921,71 @@ const DraftComposer = React.memo(function DraftComposer({
     pushToast,
   ]);
 
+  const browserDockedRimConfig = React.useMemo<ComposerDockedRimConfig | null>(() => {
+    if (!activeBrowserRimTarget) {
+      return null;
+    }
+    const tone: ComposerDockedRimConfig['tone'] =
+      activeBrowserRimTarget.controlState === 'paused_by_devtools'
+        ? 'destructive'
+        : activeBrowserRimTarget.controlState === 'paused_by_human'
+          ? 'amber'
+          : 'default';
+    const nativeBrowserBridge = getPlatformCapabilities().canEmbedNativeBrowser
+      ? getVerdorClient().browser
+      : undefined;
+
+    return {
+      key: `browser-control:${browserSessionKey}`,
+      priority: DOCKED_RIM_PRIORITY.BROWSER_CONTROL,
+      presentation: 'docked',
+      tone,
+      role: 'region',
+      ariaLabel: '内置浏览器控制状态',
+      dataSlot: 'browser-use-rim-dock',
+      content: (
+        <BrowserUseRimContent
+          target={activeBrowserRimTarget}
+          onFocusTab={(paneKey, tabId) => {
+            const browser = useBrowserStore.getState();
+            if (browser.activeSessionId === browserSessionKey) {
+              browser.selectTab(paneKey, tabId, { openSheet: true });
+            }
+          }}
+          onAction={
+            nativeBrowserBridge?.setTabControlState
+              ? (surfaceKey, action) => {
+                  void nativeBrowserBridge
+                    .setTabControlState!(surfaceKey, action, effectiveSessionId ?? undefined)
+                    .then((event) => {
+                      useBrowserStore.getState().applyControlStateEvent(event);
+                    })
+                    .catch((err) => {
+                      pushToast(
+                        err instanceof Error ? err.message : '切换内置浏览器控制状态失败，请重试',
+                        'warning',
+                      );
+                    });
+                }
+              : undefined
+          }
+        />
+      ),
+    };
+  }, [activeBrowserRimTarget, browserSessionKey, effectiveSessionId, pushToast]);
+
   const effectiveDockedRim = React.useMemo<ComposerDockedRimInput>(() => {
-    if (!computerDockedRimConfig) {
+    const extras: ComposerDockedRimConfig[] = [];
+    if (browserDockedRimConfig) extras.push(browserDockedRimConfig);
+    if (computerDockedRimConfig) extras.push(computerDockedRimConfig);
+    if (extras.length === 0) {
       return dockedRim;
     }
     if (!dockedRim) {
-      return [computerDockedRimConfig];
+      return extras;
     }
-    return Array.isArray(dockedRim)
-      ? [...dockedRim, computerDockedRimConfig]
-      : [dockedRim, computerDockedRimConfig];
-  }, [computerDockedRimConfig, dockedRim]);
+    return Array.isArray(dockedRim) ? [...dockedRim, ...extras] : [dockedRim, ...extras];
+  }, [browserDockedRimConfig, computerDockedRimConfig, dockedRim]);
 
   return (
     <div

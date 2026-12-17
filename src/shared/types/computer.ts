@@ -142,6 +142,8 @@ export interface ComputerHandbackHint {
 export interface ComputerConfirmRequest {
   readonly confirmId: string;
   readonly leaseId: string;
+  /** 首次授权可能先于窗口租约建立，需独立标识发起会话。 */
+  readonly sessionId?: string;
   readonly controlEpoch: number;
   readonly appId?: string;
   readonly appName: string;

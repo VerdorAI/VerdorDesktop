@@ -28,6 +28,20 @@ import { cn } from '@/lib/utils';
 const HANDBACK_TOTAL_WINDOW_SECONDS = 120;
 const SAFE_PREVIEW_IMAGE_RE = /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/;
 
+/** 首次授权按发起会话隔离；已绑定窗口的动作还须匹配当前租约。 */
+export function selectComputerConfirmation(
+  request: ComputerConfirmRequest | null,
+  sessionId: string | null | undefined,
+  lease: ComputerLeaseStatus | null,
+): ComputerConfirmRequest | null {
+  if (!request || !sessionId) return null;
+  if (request.sessionId && request.sessionId !== sessionId) return null;
+  if (request.actionKind === 'authorize_app') {
+    return request.sessionId === sessionId ? request : null;
+  }
+  return lease?.sessionId === sessionId && lease.leaseId === request.leaseId ? request : null;
+}
+
 export interface ComputerUseRimContentProps {
   /** 当前活跃的电脑控制租约状态。 */
   readonly activeLease: ComputerLeaseStatus | null;

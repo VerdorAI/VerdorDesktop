@@ -9,7 +9,7 @@ import { evaluateHarnessCapabilities } from '@/entities/harness/capabilities';
 import { ApprovalItem } from '@/features/approval/ApprovalItem';
 import { isComputerUseApproval } from '@/features/approval/approvalPreview';
 import { ComputerHandbackBanner } from '@/features/composer/ComputerHandbackBanner';
-import { ComputerUseRimContent } from '@/features/composer/ComputerUseRimContent';
+import { ComputerUseRimContent, selectComputerConfirmation } from '@/features/composer/ComputerUseRimContent';
 import { ComposerToolbar } from '@/features/composer/ComposerToolbar';
 import { useComposerSubmit, type UseComposerSubmitResult } from '@/features/composer/useComposerSubmit';
 import { BrowserControlPill } from '@/features/right-side/browser/BrowserControlPill';
@@ -350,20 +350,26 @@ describe('Track 2B Computer Use UI, Contracts & Approval Guards', () => {
     expect(activeHtml).toContain('data-slot="computer-rim-takeover"');
     expect(activeHtml).toContain('data-slot="computer-rim-stop"');
 
+    const authRequest = {
+      confirmId: 'cfm-app-1',
+      leaseId: 'lease-auto-1',
+      sessionId: 'sess-1',
+      controlEpoch: 1,
+      appId: 'com.apple.notes',
+      appName: '备忘录',
+      windowTitle: '产品规划',
+      controlLabel: '备忘录 · 产品规划',
+      actionLabel: '首次授权幽篁读取并操作此软件',
+      actionKind: 'authorize_app',
+    } as const;
+    expect(selectComputerConfirmation(authRequest, 'sess-2', null)).toBeNull();
+    expect(selectComputerConfirmation(authRequest, null, null)).toBeNull();
+    expect(selectComputerConfirmation({ ...authRequest, sessionId: '' }, 'sess-1', null)).toBeNull();
+
     const appAuthHtml = renderToStaticMarkup(
       React.createElement(ComputerUseRimContent, {
         activeLease: null,
-        pendingConfirm: {
-          confirmId: 'cfm-app-1',
-          leaseId: 'lease-auto-1',
-          controlEpoch: 1,
-          appId: 'com.apple.notes',
-          appName: '备忘录',
-          windowTitle: '产品规划',
-          controlLabel: '备忘录 · 产品规划',
-          actionLabel: '首次授权幽篁读取并操作此软件',
-          actionKind: 'authorize_app',
-        },
+        pendingConfirm: selectComputerConfirmation(authRequest, 'sess-1', null),
         handbackHint: null,
         onRespondConfirmation: () => {},
         onTakeover: () => {},
