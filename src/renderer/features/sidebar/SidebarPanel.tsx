@@ -13,6 +13,7 @@ import {
   Sun,
 } from 'lucide-react';
 import { floatingShellVariants } from '@/components/ui/floating-panel';
+import { SegmentedControl } from '@/components/ui/segmented-control';
 import { StatusSpine } from '@/components/ui/status-badge';
 import { ResizeHandle } from '@/components/ui/resize-handle';
 import { isMacPlatform } from '@/lib/keybindings';
@@ -523,47 +524,53 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
         data-slot="sidebar-shortcuts"
         className={integrated ? 'shrink-0 space-y-1.5 px-2' : 'shrink-0 space-y-1.5 border-y border-sidebar-border/70 px-2.5 py-2'}
       >
-        <div
-          data-slot="sidebar-kind-filter"
+        <SegmentedControl
           role="tablist"
-          aria-label="按对话类型筛选"
-          className={integrated ? 'grid grid-cols-3 gap-[5px]' : 'grid grid-cols-3 gap-0.5 rounded-lg border border-sidebar-border bg-background p-0.5'}
-        >
-          {(
+          layout="grid"
+          tone={integrated ? 'sidebar' : 'bordered'}
+          ariaLabel="按对话类型筛选"
+          dataSlot="sidebar-kind-filter"
+          value={sidebarKindFilter}
+          onChange={(next) => {
+            setSidebarKindFilter(next);
+            if (next === 'free') {
+              setSelectedFilterRepoId(null);
+            }
+          }}
+          className={
+            integrated
+              ? 'grid-cols-3 gap-[5px]'
+              : 'grid-cols-3 gap-0.5 border-sidebar-border bg-background'
+          }
+          itemClassName={
+            integrated
+              ? 'h-[27px] min-h-0 gap-1 px-1.5 py-0 text-[12.5px]'
+              : 'h-6 min-h-0 gap-1 px-1.5 py-0 text-[11.5px]'
+          }
+          activeIndicatorClassName={
+            integrated ? undefined : 'bg-sidebar-accent shadow-none ring-0'
+          }
+          options={(
             [
               { id: 'all', label: '全部' },
               { id: 'free', label: '自由对话' },
               { id: 'project', label: '项目' },
             ] as const
-          ).map((tab) => {
-            const active = sidebarKindFilter === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                data-kind-filter={tab.id}
-                onClick={() => {
-                  setSidebarKindFilter(tab.id as SidebarKindFilter);
-                  if (tab.id === 'free') {
-                    setSelectedFilterRepoId(null);
-                  }
-                }}
-                className={cn(
-                  'inline-flex h-6 items-center justify-center gap-1 rounded-md text-[11.5px] tx-fast cursor-pointer whitespace-nowrap',
-                  integrated && 'h-[27px] text-[12.5px]',
-                  active
-                    ? 'bg-sidebar-accent font-medium text-foreground'
-                    : 'text-muted-foreground hover:text-foreground',
-                )}
-              >
+          ).map((tab) => ({
+            value: tab.id as SidebarKindFilter,
+            dataAttributes: { 'data-kind-filter': tab.id },
+            label: (
+              <>
                 <span>{tab.label}</span>
-                {kindCounts && <span className="font-mono text-[10px] tabular opacity-65">{kindCounts[tab.id]}</span>}
-              </button>
-            );
-          })}
-        </div>
+                {kindCounts ? (
+                  <span className="font-mono text-[10px] tabular opacity-65">
+                    {kindCounts[tab.id]}
+                  </span>
+                ) : null}
+              </>
+            ),
+          }))}
+        />
 
         {sidebarKindFilter !== 'free' && registeredRepos.length > 0 ? (
           <div

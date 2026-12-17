@@ -234,12 +234,17 @@ describe('Astra 6.2 终检 7 项交互与契约回归测试', () => {
     });
 
     // 3. 点击来源切换「幽篁托管版」 -> 写入 options.prefer_source = 'managed'
-    const preferManagedBtn = findElement(
+    const preferSourceGroup = findElement(
       tree,
-      (el) => el.props['data-slot'] === 'acp-provider-prefer-managed',
+      (el) =>
+        el.props.role === 'radiogroup' &&
+        Array.isArray(el.props.options) &&
+        (el.props.options as Array<{ dataSlot?: string }>).some(
+          (o) => o.dataSlot === 'acp-provider-prefer-managed',
+        ),
     );
-    expect(preferManagedBtn).not.toBeNull();
-    await (preferManagedBtn!.props.onClick as () => Promise<void>)();
+    expect(preferSourceGroup).not.toBeNull();
+    await (preferSourceGroup!.props.onChange as (next: string) => Promise<void>)('managed');
     expect(mockClient.updateHarnessConfig).toHaveBeenLastCalledWith({
       kind: 'HARNESS_KIND_ACP',
       providerId: 'opencode',

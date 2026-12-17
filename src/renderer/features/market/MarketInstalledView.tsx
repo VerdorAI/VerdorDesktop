@@ -24,6 +24,7 @@ import {
 import type { McpServerSummaryDto, PluginInfoDto, SkillInfo__Output } from '@shared/types/index';
 import { AsyncActionButton, EmptyState } from '@/components/common';
 import { Button } from '@/components/ui/button';
+import { SegmentedControl } from '@/components/ui/segmented-control';
 import { PluginTrustCard } from '@/features/plugins';
 import { SettingsSwitch } from '@/features/settings/components/SettingRow';
 import { cn } from '@/lib/utils';
@@ -281,29 +282,20 @@ export const MarketInstalledView: React.FC<MarketInstalledViewProps> = ({
     <div data-slot="market-installed-view" className="space-y-4">
       {/* 二级子页签 + 更新/刷新动作栏 */}
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div
+        <SegmentedControl
           role="tablist"
-          aria-label="已安装扩展分类"
-          data-slot="market-installed-subtabs"
-          className="inline-flex flex-wrap items-center gap-0.5 rounded-lg border border-border bg-muted/60 p-0.5"
-        >
-          {subTabs.map((tab) => {
-            const active = activeTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                data-slot={`market-installed-tab-${tab.id}`}
-                onClick={() => onChangeTab(tab.id)}
-                className={cn(
-                  'inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 text-[12px] tx-fast cursor-pointer whitespace-nowrap',
-                  active
-                    ? 'bg-card font-medium text-foreground shadow-2xs'
-                    : 'text-muted-foreground hover:text-foreground',
-                )}
-              >
+          tone="bordered"
+          ariaLabel="已安装扩展分类"
+          dataSlot="market-installed-subtabs"
+          value={activeTab}
+          onChange={onChangeTab}
+          className="gap-0.5 border-border"
+          itemClassName="h-7 min-h-0 py-0"
+          options={subTabs.map((tab) => ({
+            value: tab.id,
+            dataSlot: `market-installed-tab-${tab.id}`,
+            label: (
+              <>
                 <span>{tab.label}</span>
                 <span className="tabular rounded-full bg-secondary px-1.5 py-0.5 font-mono text-[10.5px] leading-none text-muted-foreground">
                   {tab.count}
@@ -314,10 +306,10 @@ export const MarketInstalledView: React.FC<MarketInstalledViewProps> = ({
                     className="size-1.5 shrink-0 rounded-full bg-[var(--verdor-amber)]"
                   />
                 ) : null}
-              </button>
-            );
-          })}
-        </div>
+              </>
+            ),
+          }))}
+        />
 
         <div className="flex flex-wrap items-center gap-1.5">
           {updatableCount > 0 ? (

@@ -378,19 +378,15 @@ describe('PermissionModePopover async switching and 完全权限 label normaliza
       onChangeOption,
     });
 
-    const yoloBtn = findElement(
-      mounted.getTree(),
-      (el) => el.props['data-slot'] === 'permission-mode-btn' && el.props['data-mode-value'] === 'yolo',
-    );
-    const planBtn = findElement(
-      mounted.getTree(),
-      (el) => el.props['data-slot'] === 'permission-mode-btn' && el.props['data-mode-value'] === 'plan',
-    );
+    const segRoot = mounted.getTree() as AnyEl;
+    const segOptions = segRoot.props.options as Array<{ value: string; dataSlot?: string }>;
+    expect(segOptions.map((o) => o.value)).toEqual(['default', 'plan', 'yolo']);
+    const onSelect = segRoot.props.onChange as (next: string) => void;
 
     // 连续切换：第二次覆盖第一次
-    (yoloBtn!.props.onClick as () => void)();
+    onSelect('yolo');
     await Promise.resolve();
-    (planBtn!.props.onClick as () => void)();
+    onSelect('plan');
     await Promise.resolve();
 
     // 第一次迟到失败应被代数守卫忽略，不弹错误 toast
@@ -408,8 +404,9 @@ describe('PermissionModePopover async switching and 完全权限 label normaliza
     expect(useUiStore.getState().toasts.some((t) => t.message.includes('切换权限超时'))).toBe(true);
 
     const segGroup = mounted.getTree() as AnyEl;
-    expect(segGroup.props['data-permission-mode']).toBe('default');
-    expect(segGroup.props['data-switching']).toBe('false');
+    const segData = segGroup.props.dataAttributes as Record<string, string | undefined>;
+    expect(segData['data-permission-mode']).toBe('default');
+    expect(segData['data-switching']).toBe('false');
   });
 
   it('does not block session sendingCommand while setConfigOption RPC is in flight', async () => {

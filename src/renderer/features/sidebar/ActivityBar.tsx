@@ -1,5 +1,6 @@
 import { useLocation, useNavigate } from '@tanstack/react-router';
 import { Folders, Gauge, House, LayoutGrid, MessagesSquare, Moon, Settings, Sun } from 'lucide-react';
+import { useHoverPlate, type HoverPlateHandle } from '@/components/ui/useHoverPlate';
 import { cn } from '@/lib/utils';
 import { useArchiveStore } from '@/stores/archive.store';
 import { useConnectionStore } from '@/stores/connection.store';
@@ -19,6 +20,9 @@ export function ActivityBar({ settings }: ActivityBarProps) {
   const sessionId = useSessionStore((s) => s.activeSessionId);
   const dark = useUiStore((s) => s.resolvedTheme === 'dark');
   const projects = useUiStore((s) => s.sidebarOpen && s.sidebarKindFilter === 'project');
+  const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
+  const topHoverPlate = useHoverPlate();
+  const footerHoverPlate = useHoverPlate();
   const active = settings ? 'settings'
     : pathname.endsWith('/market') ? 'market'
     : pathname.endsWith('/usage') ? 'usage'
@@ -81,7 +85,10 @@ export function ActivityBar({ settings }: ActivityBarProps) {
     { id: 'settings', label: settings ? '关闭设置' : '设置', Icon: Settings },
   ];
 
-  function renderAction({ id, label, Icon, badge }: (typeof navigation)[number]) {
+  function renderAction(
+    { id, label, Icon, badge }: (typeof navigation)[number],
+    plate: HoverPlateHandle,
+  ) {
     return (
       <button
         key={id}
@@ -91,8 +98,10 @@ export function ActivityBar({ settings }: ActivityBarProps) {
         aria-current={active === id ? 'page' : undefined}
         title={label}
         onClick={() => activate(id)}
+        onMouseEnter={(event) => plate.moveTo(event.currentTarget)}
+        onFocus={(event) => plate.moveTo(event.currentTarget)}
         className={cn(
-          'relative flex size-[34px] shrink-0 cursor-pointer items-center justify-center rounded-lg tx-fast hover:bg-sidebar-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring',
+          'relative z-[1] flex size-[34px] shrink-0 cursor-pointer items-center justify-center rounded-lg tx-fast hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring',
           active === id && 'bg-sidebar-accent text-foreground',
         )}
       >
@@ -102,6 +111,11 @@ export function ActivityBar({ settings }: ActivityBarProps) {
     );
   }
 
+  const plateTransitionClass =
+    resolvedMotionMode === 'off'
+      ? 'transition-none'
+      : 'transition-[transform,height,width,opacity] duration-150 ease-out';
+
   return (
     <nav
       data-slot="activity-bar"
@@ -110,11 +124,40 @@ export function ActivityBar({ settings }: ActivityBarProps) {
       className="flex h-screen shrink-0 flex-col items-center bg-sidebar pb-3 text-muted-foreground select-none"
     >
       <div aria-hidden="true" className="verdor-drag-region h-[52px] w-full shrink-0" />
-      <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto no-scrollbar">
-        {navigation.map(renderAction)}
+      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto no-scrollbar">
+        <div
+          ref={topHoverPlate.containerRef}
+          onMouseLeave={topHoverPlate.hide}
+          className="relative flex flex-col gap-2"
+        >
+          <div
+            ref={topHoverPlate.plateRef}
+            data-slot="activity-nav-hover-plate"
+            aria-hidden="true"
+            className={cn(
+              'pointer-events-none absolute top-0 left-0 rounded-lg bg-sidebar-accent/70 opacity-0',
+              plateTransitionClass,
+            )}
+          />
+          {navigation.map((item) => renderAction(item, topHoverPlate))}
+        </div>
       </div>
-      <div data-slot="activity-footer" className="flex shrink-0 flex-col gap-2 pt-2">
-        {utilities.map(renderAction)}
+      <div
+        ref={footerHoverPlate.containerRef}
+        onMouseLeave={footerHoverPlate.hide}
+        data-slot="activity-footer"
+        className="relative flex shrink-0 flex-col gap-2 pt-2"
+      >
+        <div
+          ref={footerHoverPlate.plateRef}
+          data-slot="activity-footer-hover-plate"
+          aria-hidden="true"
+          className={cn(
+            'pointer-events-none absolute top-0 left-0 rounded-lg bg-sidebar-accent/70 opacity-0',
+            plateTransitionClass,
+          )}
+        />
+        {utilities.map((item) => renderAction(item, footerHoverPlate))}
       </div>
     </nav>
   );

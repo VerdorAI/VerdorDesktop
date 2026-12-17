@@ -374,16 +374,14 @@ describe('HarnessesModelsSection & HarnessIsolationPanel (Wave 2A)', () => {
     );
     expect(agyRow).not.toBeNull();
 
-    const passthroughBtn = findElement(
+    const modeSeg = findElement(
       agyRow,
-      (el) =>
-        el.props['data-slot'] === 'isolation-mode-option' &&
-        el.props['data-mode'] === 'passthrough',
+      (el) => el.props.role === 'radiogroup' && Array.isArray(el.props.options),
     );
-    expect(passthroughBtn).not.toBeNull();
-    expect(passthroughBtn!.props['aria-checked']).toBe(false);
+    expect(modeSeg).not.toBeNull();
+    expect(modeSeg!.props.value).toBe('verdor_managed');
 
-    await (passthroughBtn!.props.onClick as () => Promise<void>)();
+    await (modeSeg!.props.onChange as (next: string) => Promise<void>)('passthrough');
     harness.rerender();
 
     expect(updateHarnessConfig).toHaveBeenCalledTimes(1);
@@ -398,13 +396,11 @@ describe('HarnessesModelsSection & HarnessIsolationPanel (Wave 2A)', () => {
         el.props['data-slot'] === 'harness-isolation-row' &&
         el.props['data-harness-kind'] === 'HARNESS_KIND_ANTIGRAVITY',
     );
-    const passthroughAfter = findElement(
+    const modeSegAfter = findElement(
       updatedRow,
-      (el) =>
-        el.props['data-slot'] === 'isolation-mode-option' &&
-        el.props['data-mode'] === 'passthrough',
+      (el) => el.props.role === 'radiogroup' && Array.isArray(el.props.options),
     );
-    expect(passthroughAfter?.props['aria-checked']).toBe(true);
+    expect(modeSegAfter?.props.value).toBe('passthrough');
     expect(
       findElement(updatedRow, (el) => el.props['data-slot'] === 'harness-isolation-saved'),
     ).not.toBeNull();
@@ -436,13 +432,11 @@ describe('HarnessesModelsSection & HarnessIsolationPanel (Wave 2A)', () => {
         el.props['data-slot'] === 'harness-isolation-row' &&
         el.props['data-harness-kind'] === 'HARNESS_KIND_ANTIGRAVITY',
     );
-    const passthroughBtn = findElement(
+    const modeSeg = findElement(
       agyRow,
-      (el) =>
-        el.props['data-slot'] === 'isolation-mode-option' &&
-        el.props['data-mode'] === 'passthrough',
+      (el) => el.props.role === 'radiogroup' && Array.isArray(el.props.options),
     );
-    await (passthroughBtn!.props.onClick as () => Promise<void>)();
+    await (modeSeg!.props.onChange as (next: string) => Promise<void>)('passthrough');
     harness.rerender();
 
     // 应回滚回 verdor_managed 并显示只读降级提示
@@ -452,13 +446,11 @@ describe('HarnessesModelsSection & HarnessIsolationPanel (Wave 2A)', () => {
         el.props['data-slot'] === 'harness-isolation-row' &&
         el.props['data-harness-kind'] === 'HARNESS_KIND_ANTIGRAVITY',
     );
-    const managedAfter = findElement(
+    const modeSegAfter = findElement(
       updatedRow,
-      (el) =>
-        el.props['data-slot'] === 'isolation-mode-option' &&
-        el.props['data-mode'] === 'verdor_managed',
+      (el) => el.props.role === 'radiogroup' && Array.isArray(el.props.options),
     );
-    expect(managedAfter?.props['aria-checked']).toBe(true);
+    expect(modeSegAfter?.props.value).toBe('verdor_managed');
     expect(
       findElement(
         harness.getTree(),
@@ -492,13 +484,11 @@ describe('HarnessesModelsSection & HarnessIsolationPanel (Wave 2A)', () => {
         el.props['data-slot'] === 'harness-isolation-row' &&
         el.props['data-harness-kind'] === 'HARNESS_KIND_ANTIGRAVITY',
     );
-    const passthroughBtn = findElement(
+    const modeSeg = findElement(
       agyRow,
-      (el) =>
-        el.props['data-slot'] === 'isolation-mode-option' &&
-        el.props['data-mode'] === 'passthrough',
+      (el) => el.props.role === 'radiogroup' && Array.isArray(el.props.options),
     );
-    await (passthroughBtn!.props.onClick as () => Promise<void>)();
+    await (modeSeg!.props.onChange as (next: string) => Promise<void>)('passthrough');
     harness.rerender();
 
     // 1. 展示态回滚回 verdor_managed
@@ -508,13 +498,11 @@ describe('HarnessesModelsSection & HarnessIsolationPanel (Wave 2A)', () => {
         el.props['data-slot'] === 'harness-isolation-row' &&
         el.props['data-harness-kind'] === 'HARNESS_KIND_ANTIGRAVITY',
     );
-    const managedAfter = findElement(
+    const modeSegAfter = findElement(
       updatedRow,
-      (el) =>
-        el.props['data-slot'] === 'isolation-mode-option' &&
-        el.props['data-mode'] === 'verdor_managed',
+      (el) => el.props.role === 'radiogroup' && Array.isArray(el.props.options),
     );
-    expect(managedAfter?.props['aria-checked']).toBe(true);
+    expect(modeSegAfter?.props.value).toBe('verdor_managed');
 
     // 2. 绝不误报「已保存」且绝不弹出切换成功 Toast
     expect(

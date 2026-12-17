@@ -30,6 +30,7 @@ import type {
 } from '@shared/types/index';
 import { HarnessBrandIcon } from '@/components/icons';
 import { Button } from '@/components/ui/button';
+import { SegmentedControl } from '@/components/ui/segmented-control';
 import {
   Dialog,
   DialogContent,
@@ -777,44 +778,27 @@ export const AcpProviderCard: React.FC<AcpProviderCardProps> = ({
             <span className="text-[11.5px] text-muted-foreground">
               本机版与托管版（{harness.managedVersion}）均已就绪，优先运行：
             </span>
-            <div
+            <SegmentedControl
               role="radiogroup"
-              aria-label={`选择 ${harness.displayName} 优先运行来源`}
-              className="inline-flex items-center rounded-md border border-border bg-background p-0.5"
-            >
-              <button
-                type="button"
-                role="radio"
-                aria-checked={preferSource === 'system'}
-                disabled={savingConfig}
-                data-slot="acp-provider-prefer-system"
-                onClick={() => void handlePreferSourceChange('system')}
-                className={cn(
-                  'rounded px-2 py-0.5 text-[11px] font-medium tx-fast cursor-pointer disabled:opacity-55',
-                  preferSource === 'system'
-                    ? 'bg-primary/12 text-primary'
-                    : 'text-muted-foreground hover:text-foreground',
-                )}
-              >
-                本机系统版
-              </button>
-              <button
-                type="button"
-                role="radio"
-                aria-checked={preferSource === 'managed'}
-                disabled={savingConfig}
-                data-slot="acp-provider-prefer-managed"
-                onClick={() => void handlePreferSourceChange('managed')}
-                className={cn(
-                  'rounded px-2 py-0.5 text-[11px] font-medium tx-fast cursor-pointer disabled:opacity-55',
-                  preferSource === 'managed'
-                    ? 'bg-primary/12 text-primary'
-                    : 'text-muted-foreground hover:text-foreground',
-                )}
-              >
-                幽篁托管版
-              </button>
-            </div>
+              tone="primary"
+              size="xs"
+              ariaLabel={`选择 ${harness.displayName} 优先运行来源`}
+              value={preferSource}
+              disabled={savingConfig}
+              onChange={(next) => void handlePreferSourceChange(next)}
+              options={[
+                {
+                  value: 'system',
+                  label: '本机系统版',
+                  dataSlot: 'acp-provider-prefer-system',
+                },
+                {
+                  value: 'managed',
+                  label: '幽篁托管版',
+                  dataSlot: 'acp-provider-prefer-managed',
+                },
+              ]}
+            />
           </div>
         ) : null}
 

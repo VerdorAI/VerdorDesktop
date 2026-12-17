@@ -2,6 +2,7 @@ import { Globe, Lock, ShieldCheck, Terminal } from 'lucide-react';
 import { AsyncActionButton } from '@/components/common';
 import { Button } from '@/components/ui/button';
 import { ErrorMessage } from '@/components/common/ErrorMessage';
+import { SegmentedControl } from '@/components/ui/segmented-control';
 import { cn } from '@/lib/utils';
 import {
   REMOTE_INPUT_CLASS,
@@ -68,22 +69,18 @@ export function RemoteNodeForms({
   return (
     <div className="mt-4 space-y-3.5 border-t border-border pt-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="inline-flex rounded-lg bg-muted p-0.5">
-          {availableTabs.map((tab) => {
-            const active = transport === tab;
-            return (
-              <button
-                key={tab}
-                type="button"
-                data-slot={`remote-tab-${tab}`}
-                onClick={() => onTransportChange(tab)}
-                className={cn(
-                  'inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[12.5px] tx-fast cursor-pointer',
-                  active
-                    ? 'bg-card font-medium text-foreground shadow-xs'
-                    : 'text-muted-foreground hover:text-foreground',
-                )}
-              >
+        <SegmentedControl
+          role="tablist"
+          ariaLabel="远端连接方式"
+          value={transport}
+          onChange={onTransportChange}
+          className="bg-muted"
+          itemClassName="text-[12.5px]"
+          options={availableTabs.map((tab) => ({
+            value: tab,
+            dataSlot: `remote-tab-${tab}`,
+            label: (
+              <>
                 {tab === 'connect_https' ? (
                   <Globe className="size-3.5" strokeWidth={1.75} />
                 ) : tab === 'direct_tcp' ? (
@@ -92,10 +89,10 @@ export function RemoteNodeForms({
                   <Terminal className="size-3.5" strokeWidth={1.75} />
                 )}
                 <span>{TRANSPORT_LABEL[tab]}</span>
-              </button>
-            );
-          })}
-        </div>
+              </>
+            ),
+          }))}
+        />
         <span className="text-[11.5px] text-muted-foreground">
           凭据仅内存会话持有，不落盘模型密钥
         </span>

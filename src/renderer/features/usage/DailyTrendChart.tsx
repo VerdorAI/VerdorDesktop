@@ -23,6 +23,7 @@ import {
   getVerdorChartColor,
   type ChartConfig,
 } from '@/components/ui/chart';
+import { SegmentedControl } from '@/components/ui/segmented-control';
 import { cn } from '@/lib/utils';
 import type { UsageChartMetric } from '@/stores/usage.store';
 import {
@@ -225,39 +226,21 @@ export const DailyTrendChart: React.FC<DailyTrendChartProps> = ({
           ) : null}
         </div>
 
-        <div
+        <SegmentedControl
           role="tablist"
-          aria-label="趋势指标切换"
-          data-slot="usage-chart-metric-toggle"
-          className="inline-flex h-7 items-center gap-0.5 rounded-md border border-border/80 bg-muted/60 p-0.5"
-        >
-          {(
-            [
-              { id: 'tokens', label: 'Token' },
-              { id: 'cost', label: '费用' },
-            ] as const
-          ).map((item) => {
-            const active = metric === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                data-slot={`usage-chart-metric-${item.id}`}
-                onClick={() => onChangeMetric(item.id)}
-                className={cn(
-                  'inline-flex h-5.5 items-center rounded-sm px-2.5 text-[11.5px] tx-fast cursor-pointer whitespace-nowrap',
-                  active
-                    ? 'bg-card font-medium text-foreground shadow-2xs'
-                    : 'text-muted-foreground hover:text-foreground',
-                )}
-              >
-                {item.label}
-              </button>
-            );
-          })}
-        </div>
+          tone="bordered"
+          size="xs"
+          ariaLabel="趋势指标切换"
+          dataSlot="usage-chart-metric-toggle"
+          value={metric}
+          onChange={onChangeMetric}
+          className="h-7 gap-0.5 rounded-md"
+          itemClassName="h-5.5 min-h-0 px-2.5 py-0 text-[11.5px]"
+          options={[
+            { value: 'tokens', label: 'Token', dataSlot: 'usage-chart-metric-tokens' },
+            { value: 'cost', label: '费用', dataSlot: 'usage-chart-metric-cost' },
+          ]}
+        />
       </div>
 
       {/* 趋势图表主体 */}

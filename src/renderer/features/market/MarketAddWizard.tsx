@@ -40,6 +40,7 @@ import type {
   LocalSkillCandidateDto,
 } from '@shared/types/index';
 import { Button } from '@/components/ui/button';
+import { SegmentedControl } from '@/components/ui/segmented-control';
 import { cn } from '@/lib/utils';
 import { useConnectionStore } from '@/stores/connection.store';
 import {
@@ -480,44 +481,25 @@ export const MarketAddWizard: React.FC<MarketAddWizardProps> = ({
         <div data-slot="market-add-panel-plugin" className="space-y-4">
           {!pluginInspection ? (
             <div className="flex items-center justify-between gap-2">
-              <div
+              <SegmentedControl
                 role="tablist"
-                aria-label="插件导入方式"
-                className="inline-flex items-center gap-0.5 rounded-lg border border-border bg-muted/50 p-0.5"
-              >
-                {(
-                  [
-                    { id: 'scan', label: '本机扫描' },
-                    { id: 'git', label: 'Git 仓库' },
-                    { id: 'local', label: '本地目录' },
-                  ] as const
-                ).map((tab) => {
-                  const active = pluginSubTab === tab.id;
-                  return (
-                    <button
-                      key={tab.id}
-                      type="button"
-                      role="tab"
-                      aria-selected={active}
-                      data-slot={`market-add-plugin-tab-${tab.id}`}
-                      onClick={() => {
-                        setPluginSubTab(tab.id);
-                        setPluginInspectError(null);
-                        if (tab.id === 'git') setPluginSourceKind('git_repo');
-                        if (tab.id === 'local') setPluginSourceKind('local_path');
-                      }}
-                      className={cn(
-                        'h-7 rounded-md px-2.5 text-[12px] tx-fast cursor-pointer',
-                        active
-                          ? 'bg-card font-medium text-foreground shadow-2xs'
-                          : 'text-muted-foreground hover:text-foreground',
-                      )}
-                    >
-                      {tab.label}
-                    </button>
-                  );
-                })}
-              </div>
+                tone="bordered"
+                ariaLabel="插件导入方式"
+                value={pluginSubTab}
+                onChange={(next) => {
+                  setPluginSubTab(next);
+                  setPluginInspectError(null);
+                  if (next === 'git') setPluginSourceKind('git_repo');
+                  if (next === 'local') setPluginSourceKind('local_path');
+                }}
+                className="gap-0.5 border-border bg-muted/50"
+                itemClassName="h-7 min-h-0 py-0"
+                options={[
+                  { value: 'scan', label: '本机扫描', dataSlot: 'market-add-plugin-tab-scan' },
+                  { value: 'git', label: 'Git 仓库', dataSlot: 'market-add-plugin-tab-git' },
+                  { value: 'local', label: '本地目录', dataSlot: 'market-add-plugin-tab-local' },
+                ]}
+              />
 
               {pluginSubTab === 'scan' ? (
                 <Button
@@ -994,44 +976,37 @@ export const MarketAddWizard: React.FC<MarketAddWizardProps> = ({
         /* 轨道 B：Agent MCP & 技能体系 */
         /* ================================ */
         <div data-slot="market-add-panel-agent" className="space-y-4">
-          <div
+          <SegmentedControl
             role="tablist"
-            aria-label="Agent 能力类型"
-            className="inline-flex items-center gap-0.5 rounded-lg border border-border bg-muted/50 p-0.5"
-          >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={agentSubTab === 'mcp'}
-              data-slot="market-add-agent-tab-mcp"
-              onClick={() => setAgentSubTab('mcp')}
-              className={cn(
-                'inline-flex h-7 items-center gap-1.5 rounded-md px-3 text-[12px] tx-fast cursor-pointer',
-                agentSubTab === 'mcp'
-                  ? 'bg-card font-medium text-foreground shadow-2xs'
-                  : 'text-muted-foreground hover:text-foreground',
-              )}
-            >
-              <Plug className="size-3 text-[var(--verdor-lapis)]" strokeWidth={1.75} />
-              <span>接入 MCP 服务</span>
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={agentSubTab === 'skill'}
-              data-slot="market-add-agent-tab-skill"
-              onClick={() => setAgentSubTab('skill')}
-              className={cn(
-                'inline-flex h-7 items-center gap-1.5 rounded-md px-3 text-[12px] tx-fast cursor-pointer',
-                agentSubTab === 'skill'
-                  ? 'bg-card font-medium text-foreground shadow-2xs'
-                  : 'text-muted-foreground hover:text-foreground',
-              )}
-            >
-              <BookOpen className="size-3 text-[var(--verdor-lapis)]" strokeWidth={1.75} />
-              <span>导入 Agent 技能</span>
-            </button>
-          </div>
+            tone="bordered"
+            ariaLabel="Agent 能力类型"
+            value={agentSubTab}
+            onChange={setAgentSubTab}
+            className="gap-0.5 border-border bg-muted/50"
+            itemClassName="h-7 min-h-0 px-3 py-0"
+            options={[
+              {
+                value: 'mcp',
+                dataSlot: 'market-add-agent-tab-mcp',
+                label: (
+                  <>
+                    <Plug className="size-3 text-[var(--verdor-lapis)]" strokeWidth={1.75} />
+                    <span>接入 MCP 服务</span>
+                  </>
+                ),
+              },
+              {
+                value: 'skill',
+                dataSlot: 'market-add-agent-tab-skill',
+                label: (
+                  <>
+                    <BookOpen className="size-3 text-[var(--verdor-lapis)]" strokeWidth={1.75} />
+                    <span>导入 Agent 技能</span>
+                  </>
+                ),
+              },
+            ]}
+          />
 
           {agentSubTab === 'mcp' ? (
             <MarketMcpForm
@@ -1095,32 +1070,19 @@ export const MarketAddWizard: React.FC<MarketAddWizardProps> = ({
               >
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-medium text-foreground">从外部来源导入技能</span>
-                  <div className="inline-flex rounded-md border border-border bg-muted/40 p-0.5 text-[11px]">
-                    <button
-                      type="button"
-                      onClick={() => setSkillSourceKind('git')}
-                      className={cn(
-                        'rounded-sm px-2 py-0.5 tx-fast cursor-pointer',
-                        skillSourceKind === 'git'
-                          ? 'bg-card font-medium text-foreground shadow-2xs'
-                          : 'text-muted-foreground hover:text-foreground',
-                      )}
-                    >
-                      Git 仓库
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setSkillSourceKind('local')}
-                      className={cn(
-                        'rounded-sm px-2 py-0.5 tx-fast cursor-pointer',
-                        skillSourceKind === 'local'
-                          ? 'bg-card font-medium text-foreground shadow-2xs'
-                          : 'text-muted-foreground hover:text-foreground',
-                      )}
-                    >
-                      本地目录
-                    </button>
-                  </div>
+                  <SegmentedControl
+                    role="group"
+                    tone="bordered"
+                    size="xs"
+                    ariaLabel="技能导入来源类型"
+                    value={skillSourceKind}
+                    onChange={setSkillSourceKind}
+                    className="rounded-md border-border bg-muted/40 text-[11px]"
+                    options={[
+                      { value: 'git', label: 'Git 仓库' },
+                      { value: 'local', label: '本地目录' },
+                    ]}
+                  />
                 </div>
 
                 <input

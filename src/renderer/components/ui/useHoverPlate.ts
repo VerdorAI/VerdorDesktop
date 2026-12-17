@@ -67,8 +67,8 @@ export function useHoverPlate({ coalesce = false }: { coalesce?: boolean } = {})
       return;
     }
 
-    const x = targetRect.left - containerRect.left + container.scrollLeft;
-    const y = targetRect.top - containerRect.top + container.scrollTop;
+    const x = targetRect.left - containerRect.left - container.clientLeft + container.scrollLeft;
+    const y = targetRect.top - containerRect.top - container.clientTop + container.scrollTop;
     const applyGeometry = () => {
       plate.style.width = `${targetRect.width}px`;
       plate.style.height = `${targetRect.height}px`;

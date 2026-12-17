@@ -22,6 +22,7 @@ import {
 } from '@shared/types/index';
 import { EmptyState } from '@/components/common';
 import { HarnessBrandIcon } from '@/components/icons';
+import { SegmentedControl } from '@/components/ui/segmented-control';
 import { cn } from '@/lib/utils';
 import { getVerdorClient } from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
@@ -589,36 +590,21 @@ export const HarnessIsolationPanel: React.FC<HarnessIsolationPanelProps> = ({
                           strokeWidth={1.75}
                         />
                       ) : null}
-                      <div
+                      <SegmentedControl
                         role="radiogroup"
-                        aria-label={`${item.displayName} 配置模式`}
-                        className="inline-flex rounded-lg bg-muted p-0.5"
-                      >
-                        {HARNESS_ISOLATION_MODE_OPTIONS.map((opt) => {
-                          const active = item.isolationMode === opt.value;
-                          return (
-                            <button
-                              key={opt.value}
-                              type="button"
-                              role="radio"
-                              aria-checked={active}
-                              data-slot="isolation-mode-option"
-                              data-mode={opt.value}
-                              disabled={savingKind !== null || writeUnsupported}
-                              title={opt.description}
-                              onClick={() => void handleChangeIsolationMode(item, opt.value)}
-                              className={cn(
-                                'rounded-md px-2.5 py-1 text-[12px] tx-fast cursor-pointer disabled:pointer-events-none disabled:opacity-45',
-                                active
-                                  ? 'bg-card font-medium text-foreground shadow-xs'
-                                  : 'text-muted-foreground hover:text-foreground',
-                              )}
-                            >
-                              {opt.label}
-                            </button>
-                          );
-                        })}
-                      </div>
+                        ariaLabel={`${item.displayName} 配置模式`}
+                        value={item.isolationMode}
+                        disabled={savingKind !== null || writeUnsupported}
+                        onChange={(next) => void handleChangeIsolationMode(item, next)}
+                        className="bg-muted"
+                        options={HARNESS_ISOLATION_MODE_OPTIONS.map((opt) => ({
+                          value: opt.value,
+                          label: opt.label,
+                          title: opt.description,
+                          dataSlot: 'isolation-mode-option',
+                          dataAttributes: { 'data-mode': opt.value },
+                        }))}
+                      />
                     </div>
                   )}
                 </div>

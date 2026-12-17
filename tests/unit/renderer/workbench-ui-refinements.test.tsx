@@ -420,7 +420,7 @@ describe('DESIGN.md §8 workbench UI refinements', () => {
     expect(segments[3]?.id).toBe('n-lone');
 
     const timelineHtml = renderToStaticMarkup(
-      <ActivityTimeline nodes={nodes} chatStageStyle="quiet-tactile" />,
+      <ActivityTimeline nodes={nodes} />,
     );
     expect(timelineHtml).toContain('data-slot="timeline-tool-group"');
     expect(timelineHtml).toContain('过程步骤');

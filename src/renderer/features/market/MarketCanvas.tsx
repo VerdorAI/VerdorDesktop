@@ -18,6 +18,7 @@ import { ContextualDeviceScopePill } from '@/components/common/ContextualDeviceS
 import { Button } from '@/components/ui/button';
 import { floatingShellVariants } from '@/components/ui/floating-panel';
 import { ResizeHandle } from '@/components/ui/resize-handle';
+import { SegmentedControl } from '@/components/ui/segmented-control';
 import {
   SPRING_VELVET_DISMISS,
   SPRING_VELVET_PANEL,
@@ -439,29 +440,20 @@ export const MarketCanvas: React.FC = () => {
               </button>
             ) : null}
 
-            <div
+            <SegmentedControl
               role="tablist"
-              aria-label="市场主视图"
-              data-slot="market-primary-tabs"
-              className="inline-flex h-8 items-center gap-0.5 rounded-lg border border-border/80 bg-muted/60 p-0.5"
-            >
-              {primaryTabs.map((tab) => {
-                const active = primaryView === tab.id;
-                return (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    role="tab"
-                    aria-selected={active}
-                    data-slot={`market-primary-tab-${tab.id}`}
-                    onClick={() => handleSelectPrimaryView(tab.id)}
-                    className={cn(
-                      'inline-flex h-6.5 items-center gap-1.5 rounded-md px-3 text-[12.5px] tx-fast cursor-pointer whitespace-nowrap',
-                      active
-                        ? 'bg-card font-medium text-foreground shadow-2xs'
-                        : 'text-muted-foreground hover:text-foreground',
-                    )}
-                  >
+              tone="bordered"
+              ariaLabel="市场主视图"
+              dataSlot="market-primary-tabs"
+              value={primaryView}
+              onChange={handleSelectPrimaryView}
+              className="h-8 gap-0.5"
+              itemClassName="h-6.5 min-h-0 px-3 py-0 text-[12.5px]"
+              options={primaryTabs.map((tab) => ({
+                value: tab.id,
+                dataSlot: `market-primary-tab-${tab.id}`,
+                label: (
+                  <>
                     <span>{tab.label}</span>
                     {tab.badge !== undefined ? (
                       <span className="tabular rounded-full bg-secondary px-1.5 py-0.5 font-mono text-[10px] leading-none text-muted-foreground">
@@ -477,10 +469,10 @@ export const MarketCanvas: React.FC = () => {
                         )}
                       />
                     ) : null}
-                  </button>
-                );
-              })}
-            </div>
+                  </>
+                ),
+              }))}
+            />
           </div>
 
           {/* 固定右侧动作带：设备切换 + 市场源抽屉 + 唯一主按钮「添加 / 导入」 */}

@@ -17,6 +17,7 @@ import {
   useLabelDropZone,
 } from '@/components/label-drag';
 import { DiffFlipStat } from '@/components/ui/diff-flip-counter';
+import { SegmentedControl } from '@/components/ui/segmented-control';
 import { StatusMicroBadge } from '@/components/ui/status-badge';
 import { useHoverPlate } from '@/components/ui/useHoverPlate';
 import { CheckpointsTab } from '@/features/workspace-inspector/CheckpointsTab';
@@ -821,9 +822,20 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
           <span className="flex-1 truncate" title={gitTarget}>独立工作目录 · {getFileBasename(gitTarget)}</span>
           <button type="button" className={action} onClick={() => { ui().collapsePaneSheet(paneIdx); ws().setGitTargetRoot(null); }}>返回主仓</button>
         </div>}
-        <nav aria-label="变更子视图" className="mx-2 my-1.5 grid shrink-0 grid-cols-3 gap-0.5 rounded-lg bg-muted/60 p-0.5 text-xs select-none">
-          {tabs.map(([id, label]) => <button key={id} type="button" className={cn('h-6 rounded-md px-1.5 text-[11.5px] font-medium text-muted-foreground tx-fast cursor-pointer hover:text-foreground',
-            subView === id && 'bg-card text-foreground shadow-xs')} aria-pressed={subView === id} onClick={() => changeTab(id)}>{label}</button>)}
+        <nav aria-label="变更子视图" className="mx-2 my-1.5 shrink-0">
+          <SegmentedControl
+            role="group"
+            layout="grid"
+            ariaLabel="变更子视图"
+            value={subView}
+            onChange={changeTab}
+            className="grid-cols-3 gap-0.5 bg-muted/60 text-xs"
+            itemClassName="h-6 min-h-0 px-1.5 py-0 text-[11.5px] font-medium"
+            options={tabs.map(([id, label]) => ({
+              value: id,
+              label,
+            }))}
+          />
         </nav>
         {gitError && <p role="alert" className="px-2 py-1 text-xs text-destructive"><ErrorMessage error={gitError} action="读取 Git 状态失败" /></p>}
         {subView === 'worktrees' && (

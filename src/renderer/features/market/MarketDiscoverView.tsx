@@ -24,6 +24,7 @@ import {
 import type { MarketListingSummaryDto } from '@shared/types/index';
 import { EmptyState } from '@/components/common';
 import { Button } from '@/components/ui/button';
+import { SegmentedControl } from '@/components/ui/segmented-control';
 import { cn } from '@/lib/utils';
 import {
   buildMarketItemKey,
@@ -502,33 +503,20 @@ export const MarketDiscoverView: React.FC<MarketDiscoverViewProps> = ({
           </div>
 
           {ecosystem === 'agent_capability' ? (
-            <div
+            <SegmentedControl
               role="tablist"
-              aria-label="Agent 能力细分"
-              data-slot="market-agent-subpills"
-              className="inline-flex h-9 items-center gap-0.5 rounded-lg border border-border bg-muted/60 p-0.5"
-            >
-              {AGENT_SUB_PILLS.map((pill) => {
-                const active = filters.kind === pill.id;
-                return (
-                  <button
-                    key={pill.id || 'all'}
-                    type="button"
-                    role="tab"
-                    aria-selected={active}
-                    onClick={() => handleFilterChange({ kind: pill.id })}
-                    className={cn(
-                      'h-7 rounded-md px-2.5 text-[12px] tx-fast cursor-pointer whitespace-nowrap',
-                      active
-                        ? 'bg-card font-medium text-foreground shadow-2xs'
-                        : 'text-muted-foreground hover:text-foreground',
-                    )}
-                  >
-                    {pill.label}
-                  </button>
-                );
-              })}
-            </div>
+              tone="bordered"
+              ariaLabel="Agent 能力细分"
+              dataSlot="market-agent-subpills"
+              value={filters.kind}
+              onChange={(next) => handleFilterChange({ kind: next })}
+              className="h-9 gap-0.5 border-border"
+              itemClassName="h-7 min-h-0 py-0"
+              options={AGENT_SUB_PILLS.map((pill) => ({
+                value: pill.id,
+                label: pill.label,
+              }))}
+            />
           ) : null}
 
           {enabledSources.length > 1 ? (

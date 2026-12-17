@@ -25,6 +25,7 @@ import { ContextualDeviceScopePill } from '@/components/common/ContextualDeviceS
 import { Button } from '@/components/ui/button';
 import { floatingShellVariants } from '@/components/ui/floating-panel';
 import { ResizeHandle } from '@/components/ui/resize-handle';
+import { SegmentedControl } from '@/components/ui/segmented-control';
 import {
   SPRING_VELVET_DISMISS,
   SPRING_VELVET_PANEL,
@@ -457,34 +458,21 @@ export const UsageCanvas: React.FC = () => {
 
             <h1 className="shrink-0 text-[15px] font-medium text-foreground">用量</h1>
 
-            <div
+            <SegmentedControl
               role="tablist"
-              aria-label="统计时间范围"
-              data-slot="usage-range-tabs"
-              className="inline-flex h-8 items-center gap-0.5 rounded-lg border border-border/80 bg-muted/60 p-0.5"
-            >
-              {RANGE_OPTIONS.map((item) => {
-                const active = activeRange === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    role="tab"
-                    aria-selected={active}
-                    data-slot={`usage-range-tab-${item.id}`}
-                    onClick={() => handleSelectRange(item.id)}
-                    className={cn(
-                      'inline-flex h-6.5 items-center rounded-md px-2.5 text-[12px] tx-fast cursor-pointer whitespace-nowrap',
-                      active
-                        ? 'bg-card font-medium text-foreground shadow-2xs'
-                        : 'text-muted-foreground hover:text-foreground',
-                    )}
-                  >
-                    {item.label}
-                  </button>
-                );
-              })}
-            </div>
+              tone="bordered"
+              ariaLabel="统计时间范围"
+              dataSlot="usage-range-tabs"
+              value={activeRange}
+              onChange={handleSelectRange}
+              className="h-8 gap-0.5"
+              itemClassName="h-6.5 min-h-0 py-0"
+              options={RANGE_OPTIONS.map((item) => ({
+                value: item.id,
+                label: item.label,
+                dataSlot: `usage-range-tab-${item.id}`,
+              }))}
+            />
           </div>
 
           <div

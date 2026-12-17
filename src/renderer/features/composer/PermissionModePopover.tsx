@@ -10,6 +10,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { ErrorMessage } from '@/components/common/ErrorMessage';
+import { SegmentedControl } from '@/components/ui/segmented-control';
 import { cn } from '@/lib/utils';
 import { useUiStore } from '@/stores/ui.store';
 import {
@@ -44,7 +45,7 @@ export interface PermissionModePopoverProps {
   disabled?: boolean;
   /** 后台是否正在异步重启引擎以应用权限切换（非阻塞展示轻微加载态）。 */
   reopening?: boolean;
-  /** 渲染形态：默认弹出胶囊（`'popover'`）或精密手账内联分段速切（`'segmented'`）。 */
+  /** 渲染形态：默认弹出胶囊（`'popover'`）或内联分段速切（`'segmented'`）。 */
   variant?: 'popover' | 'segmented';
   /** 追加至触发胶囊的类名。 */
   className?: string;
@@ -278,55 +279,51 @@ export const PermissionModePopover: React.FC<PermissionModePopoverProps> = ({
 
   if (variant === 'segmented' && choices.length <= 4) {
     return (
-      <div
+      <SegmentedControl
         role="radiogroup"
-        aria-label="执行权限模式"
-        data-slot="composer-permission-segmented"
-        data-permission-mode={effectiveValue || 'default'}
-        data-permission-tone={activeTone}
-        data-switching={showSpinner ? 'true' : 'false'}
-        className={cn(
-          'inline-flex h-7 items-center gap-0.5 rounded-md border border-border/80 bg-muted/45 p-0.5 text-[11px]',
-          className,
-        )}
-      >
-        {choices.map((choice) => {
+        tone="bordered"
+        size="xs"
+        ariaLabel="执行权限模式"
+        dataSlot="composer-permission-segmented"
+        value={effectiveValue}
+        disabled={disabled}
+        onChange={handleSelectMode}
+        dataAttributes={{
+          'data-permission-mode': effectiveValue || 'default',
+          'data-permission-tone': activeTone,
+          'data-switching': showSpinner ? 'true' : 'false',
+        }}
+        className={cn('h-7 gap-0.5 rounded-md bg-muted/45 text-[11px]', className)}
+        itemClassName="h-full min-h-0 gap-1 rounded-md px-2 py-0"
+        activeIndicatorClassName={
+          activeTone === 'yolo'
+            ? 'bg-amber-soft shadow-xs ring-0'
+            : 'bg-card shadow-xs ring-1 ring-border/60'
+        }
+        activeTextClassName="font-semibold text-foreground"
+        options={choices.map((choice) => {
           const selected = effectiveValue === choice.value;
-          const choiceTone = classifyPermissionTone(choice.value, choice.label);
           const hint = choice.meta || describePermissionMode(choice.value, choice.label);
           const shortLabel = formatCompactPermissionLabel(choice.value, choice.label);
-          return (
-            <button
-              key={choice.value}
-              type="button"
-              role="radio"
-              aria-checked={selected}
-              disabled={disabled}
-              title={
-                showSpinner && selected
-                  ? `正在后台切换为「${shortLabel}」…`
-                  : hint ?? localizePermissionLabel(choice.value, choice.label)
-              }
-              data-slot="permission-mode-btn"
-              data-mode-value={choice.value}
-              onClick={() => handleSelectMode(choice.value)}
-              className={cn(
-                'inline-flex h-full items-center gap-1 rounded-md px-2 whitespace-nowrap tx-fast cursor-pointer disabled:pointer-events-none disabled:opacity-45',
-                selected
-                  ? choiceTone === 'yolo'
-                    ? 'bg-amber-soft font-semibold text-foreground shadow-xs'
-                    : 'bg-card font-semibold text-foreground shadow-xs ring-1 ring-border/60'
-                  : 'text-muted-foreground hover:text-foreground',
-              )}
-            >
-              {showSpinner && selected ? (
-                <Loader2 className="size-3 shrink-0 spin-slow text-primary" strokeWidth={1.85} />
-              ) : null}
-              <span>{shortLabel}</span>
-            </button>
-          );
+          return {
+            value: choice.value,
+            dataSlot: 'permission-mode-btn',
+            dataAttributes: { 'data-mode-value': choice.value },
+            title:
+              showSpinner && selected
+                ? `正在后台切换为「${shortLabel}」…`
+                : hint ?? localizePermissionLabel(choice.value, choice.label),
+            label: (
+              <>
+                {showSpinner && selected ? (
+                  <Loader2 className="size-3 shrink-0 spin-slow text-primary" strokeWidth={1.85} />
+                ) : null}
+                <span>{shortLabel}</span>
+              </>
+            ),
+          };
         })}
-      </div>
+      />
     );
   }
 

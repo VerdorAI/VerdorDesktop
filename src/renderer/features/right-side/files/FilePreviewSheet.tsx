@@ -14,8 +14,13 @@ import {
   SlidersHorizontal,
   WrapText,
 } from 'lucide-react';
+import {
+  PROSE_FONT_SIZE_MAX,
+  PROSE_FONT_SIZE_MIN,
+} from '@shared/font-sanitize';
 import type { CodeEditorFindHandle } from '@/components/code-editor';
 import { DiffViewer } from '@/components/common/DiffViewer';
+import { SettingsNumberStepper } from '@/features/settings/components/SettingRow';
 import {
   FloatingFindBar,
   useSheetFindController,
@@ -25,8 +30,6 @@ import { FileTypeColorIcon } from '@/components/icons';
 import {
   DocumentTocPopover,
   type MarkdownDocumentMeta,
-  type MarkdownReadingScale,
-  type MarkdownTypographyPreset,
   type TocHeading,
 } from '@/components/markdown';
 import { ReadonlyParagraphGutter } from '@/components/markdown-editor/ReadonlyParagraphGutter';
@@ -122,7 +125,6 @@ export function FilePreviewSheet({
   const [dimensions, setDimensions] = React.useState('');
   const docKey = workspaceCacheKey(root, path);
   const ui = useUiStore.getState;
-  const markdownPreset = useUiStore((state) => state.markdownPreset);
   const markdownScale = useUiStore((state) => state.markdownScale);
   const markdownAutoSave = useUiStore((state) => state.markdownAutoSave);
   const sourceAutoSave = useUiStore((state) => state.sourceAutoSave);
@@ -995,7 +997,6 @@ export function FilePreviewSheet({
                       value={activeText}
                       filePath={path}
                       workspaceRoot={root}
-                      preset={markdownPreset}
                       scale={markdownScale}
                       comments={filePendingReviews}
                       onChange={handleDraftChange}
@@ -1017,7 +1018,6 @@ export function FilePreviewSheet({
                       content={preview.textContent}
                       filePath={path}
                       workspaceRoot={isExternal ? undefined : root}
-                      preset={markdownPreset}
                       scale={markdownScale}
                       comments={filePendingReviews}
                       onAddComment={handleAddParagraphComment}
@@ -1247,24 +1247,6 @@ function ToolbarActionSlide({
 // 私有阅读与源码偏好快捷浮层
 // ==============================
 
-const PRESET_OPTIONS: ReadonlyArray<{
-  readonly value: MarkdownTypographyPreset;
-  readonly label: string;
-}> = [
-  { value: 'crisp', label: '清朗现代' },
-  { value: 'editorial', label: '纸墨书卷' },
-  { value: 'compact', label: '紧凑工程' },
-];
-
-const SCALE_OPTIONS: ReadonlyArray<{
-  readonly value: MarkdownReadingScale;
-  readonly label: string;
-}> = [
-  { value: 'sm', label: '紧凑' },
-  { value: 'md', label: '标准' },
-  { value: 'lg', label: '舒展' },
-];
-
 function ReaderTypographyPopover({
   mode,
   isMarkdownFile,
@@ -1275,10 +1257,8 @@ function ReaderTypographyPopover({
   const [open, setOpen] = React.useState(false);
   const countedRef = React.useRef(false);
 
-  const preset = useUiStore((s) => s.markdownPreset);
-  const setPreset = useUiStore((s) => s.setMarkdownPreset);
-  const scale = useUiStore((s) => s.markdownScale);
-  const setScale = useUiStore((s) => s.setMarkdownScale);
+  const proseFontSizePx = useUiStore((s) => s.fontPreferences.proseFontSizePx);
+  const setProseFontSizePx = useUiStore((s) => s.setProseFontSizePx);
   const codeWrap = useUiStore((s) => s.codeWrap);
   const setCodeWrap = useUiStore((s) => s.setCodeWrap);
   const markdownAutoSave = useUiStore((s) => s.markdownAutoSave);
@@ -1345,49 +1325,18 @@ function ReaderTypographyPopover({
             className="w-64 space-y-3 rounded-xl border border-popover-border bg-popover p-3 text-popover-foreground shadow-lg outline-none select-none"
           >
             {showMarkdownTypography ? (
-              <>
-                <div className="space-y-1.5">
-                  <div className="text-[11.5px] font-medium text-muted-foreground">排版风格</div>
-                  <div className="grid grid-cols-3 gap-1 rounded-lg bg-muted p-0.5">
-                    {PRESET_OPTIONS.map((opt) => (
-                      <button
-                        key={opt.value}
-                        type="button"
-                        onClick={() => setPreset(opt.value)}
-                        className={cn(
-                          'rounded-md py-1 text-[11.5px] tx-fast cursor-pointer',
-                          preset === opt.value
-                            ? 'bg-card font-medium text-foreground shadow-xs'
-                            : 'text-muted-foreground hover:text-foreground',
-                        )}
-                      >
-                        {opt.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <div className="space-y-1.5">
-                  <div className="text-[11.5px] font-medium text-muted-foreground">阅读字号</div>
-                  <div className="grid grid-cols-3 gap-1 rounded-lg bg-muted p-0.5">
-                    {SCALE_OPTIONS.map((opt) => (
-                      <button
-                        key={opt.value}
-                        type="button"
-                        onClick={() => setScale(opt.value)}
-                        className={cn(
-                          'rounded-md py-1 text-[11.5px] tx-fast cursor-pointer',
-                          scale === opt.value
-                            ? 'bg-card font-medium text-foreground shadow-xs'
-                            : 'text-muted-foreground hover:text-foreground',
-                        )}
-                      >
-                        {opt.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              </>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[12px] text-foreground">阅读字号</span>
+                <SettingsNumberStepper
+                  value={proseFontSizePx}
+                  min={PROSE_FONT_SIZE_MIN}
+                  max={PROSE_FONT_SIZE_MAX}
+                  unit="px"
+                  ariaLabel="阅读字号"
+                  dataSlot="reader-prose-font-size-stepper"
+                  onChange={setProseFontSizePx}
+                />
+              </div>
             ) : null}
 
             <div

@@ -23,6 +23,7 @@ import {
   PopoverSearchRow,
   PopoverSectionLabel,
 } from '@/components/ui/headless-popover';
+import { SegmentedControl } from '@/components/ui/segmented-control';
 import { StatusMicroBadge } from '@/components/ui/status-badge';
 import { ErrorMessage } from '@/components/common/ErrorMessage';
 import { cn } from '@/lib/utils';
@@ -1347,13 +1348,19 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
                           <span className="shrink-0 text-[11px] font-medium text-muted-foreground">
                             思考深度
                           </span>
-                          <div
+                          <SegmentedControl
                             role="radiogroup"
-                            aria-label="思考深度"
-                            className="inline-flex min-w-0 flex-wrap items-center gap-0.5 rounded-lg bg-background/75 p-0.5"
-                          >
-                            {effortOpt.choices.map((choice) => {
-                              const selected = effortOpt.currentValue === choice.value;
+                            tone="surface"
+                            size="xs"
+                            ariaLabel="思考深度"
+                            value={effortOpt.currentValue}
+                            disabled={busyOptionId === effortOpt.id}
+                            onChange={(next) => void commitPartialPatch(effortOpt, next)}
+                            className="min-w-0 gap-0.5"
+                            itemClassName="shrink-0 rounded-md"
+                            activeIndicatorClassName="bg-primary shadow-none ring-0"
+                            activeTextClassName="font-semibold text-primary-foreground"
+                            options={effortOpt.choices.map((choice) => {
                               const hasDistinctMax =
                                 effortOpt.choices?.some((c) => c.value === 'max') ?? false;
                               const displayEffort =
@@ -1361,27 +1368,13 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
                                   ? 'XHigh'
                                   : formatEffortTriggerLabel(choice.value, choice.label) ||
                                     choice.label;
-                              return (
-                                <button
-                                  key={choice.value}
-                                  type="button"
-                                  role="radio"
-                                  aria-checked={selected}
-                                  disabled={busyOptionId === effortOpt.id}
-                                  data-slot="effort-choice-btn"
-                                  onClick={() => void commitPartialPatch(effortOpt, choice.value)}
-                                  className={cn(
-                                    'shrink-0 whitespace-nowrap rounded-md px-2 py-0.5 text-center text-[11px] tx-fast cursor-pointer',
-                                    selected
-                                      ? 'bg-primary font-semibold text-primary-foreground'
-                                      : 'bg-transparent text-muted-foreground hover:text-foreground',
-                                  )}
-                                >
-                                  {displayEffort}
-                                </button>
-                              );
+                              return {
+                                value: choice.value,
+                                label: displayEffort,
+                                dataSlot: 'effort-choice-btn',
+                              };
                             })}
-                          </div>
+                          />
                         </div>
                       ) : null}
 
@@ -1438,43 +1431,37 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
                           );
                         }
                         return (
-                          <div
+                          <SegmentedControl
                             role="radiogroup"
-                            aria-label="响应速度"
-                            className="inline-flex shrink-0 items-center rounded-lg bg-background/75 p-0.5"
-                          >
-                            {speedOpt.choices.map((choice) => {
-                              const selected = speedOpt.currentValue === choice.value;
+                            tone="surface"
+                            size="xs"
+                            ariaLabel="响应速度"
+                            value={speedOpt.currentValue}
+                            disabled={busyOptionId === speedOpt.id}
+                            onChange={(next) => void commitPartialPatch(speedOpt, next)}
+                            className="shrink-0"
+                            itemClassName="gap-0.5 rounded-md"
+                            options={speedOpt.choices.map((choice) => {
                               const isFastChoice =
                                 /fast|极速|快/i.test(`${choice.value} ${choice.label}`);
-                              return (
-                                <button
-                                  key={choice.value}
-                                  type="button"
-                                  role="radio"
-                                  aria-checked={selected}
-                                  disabled={busyOptionId === speedOpt.id}
-                                  data-slot="speed-choice-btn"
-                                  onClick={() => void commitPartialPatch(speedOpt, choice.value)}
-                                  className={cn(
-                                    'inline-flex items-center gap-0.5 rounded-md px-2 py-0.5 text-[11px] tx-fast cursor-pointer',
-                                    selected
-                                      ? 'bg-card font-semibold text-foreground shadow-xs'
-                                      : 'text-muted-foreground hover:text-foreground',
-                                  )}
-                                >
-                                  {isFastChoice ? (
-                                    <Zap
-                                      className="size-2.5 text-amber"
-                                      strokeWidth={2}
-                                      aria-hidden="true"
-                                    />
-                                  ) : null}
-                                  <span>{choice.label}</span>
-                                </button>
-                              );
+                              return {
+                                value: choice.value,
+                                dataSlot: 'speed-choice-btn',
+                                label: (
+                                  <>
+                                    {isFastChoice ? (
+                                      <Zap
+                                        className="size-2.5 text-amber"
+                                        strokeWidth={2}
+                                        aria-hidden="true"
+                                      />
+                                    ) : null}
+                                    <span>{choice.label}</span>
+                                  </>
+                                ),
+                              };
                             })}
-                          </div>
+                          />
                         );
                       })() : null}
                     </div>
@@ -1491,37 +1478,27 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
                           <span className="shrink-0 text-[11px] font-medium text-muted-foreground">
                             {opt.name}
                           </span>
-                          <div
+                          <SegmentedControl
                             role="radiogroup"
-                            aria-label={opt.name}
-                            data-option-id={opt.id}
-                            className="inline-flex min-w-0 items-center gap-0.5 rounded-lg bg-background/75 p-0.5"
-                          >
-                            {(opt.choices ?? []).map((choice) => {
-                              const selected = opt.currentValue === choice.value;
-                              return (
-                                <button
-                                  key={choice.value}
-                                  type="button"
-                                  role="radio"
-                                  aria-checked={selected}
-                                  disabled={busyOptionId === opt.id}
-                                  data-slot="custom-select-choice-btn"
-                                  data-option-id={opt.id}
-                                  data-choice-value={choice.value}
-                                  onClick={() => void commitPartialPatch(opt, choice.value)}
-                                  className={cn(
-                                    'rounded-md px-1.5 py-0.5 text-center text-[11px] tx-fast cursor-pointer disabled:opacity-55',
-                                    selected
-                                      ? 'bg-card font-semibold text-foreground shadow-xs'
-                                      : 'text-muted-foreground hover:text-foreground',
-                                  )}
-                                >
-                                  {choice.label}
-                                </button>
-                              );
-                            })}
-                          </div>
+                            tone="surface"
+                            size="xs"
+                            ariaLabel={opt.name}
+                            value={opt.currentValue}
+                            disabled={busyOptionId === opt.id}
+                            onChange={(next) => void commitPartialPatch(opt, next)}
+                            dataAttributes={{ 'data-option-id': opt.id }}
+                            className="min-w-0 gap-0.5"
+                            itemClassName="rounded-md px-1.5"
+                            options={(opt.choices ?? []).map((choice) => ({
+                              value: choice.value,
+                              label: choice.label,
+                              dataSlot: 'custom-select-choice-btn',
+                              dataAttributes: {
+                                'data-option-id': opt.id,
+                                'data-choice-value': choice.value,
+                              },
+                            }))}
+                          />
                         </div>
                       ))}
                     </div>

@@ -84,19 +84,24 @@ it('0052/0053: separates the read-only preview from the current model and effort
       defaultOpen: true, onChangeOption,
     });
     const slots = new Map<string, Record<string, any>[]>();
+    let effortSeg: Record<string, any> | undefined;
     visit(tree as React.ReactNode, (props) => {
       const key = props['data-slot'];
       if (key) slots.set(key, [...(slots.get(key) ?? []), props]);
+      if (props.ariaLabel === '思考深度' && Array.isArray(props.options)) {
+        effortSeg = props;
+      }
     });
     const rows = slots.get('model-choice-row')!;
-    const buttons = slots.get('effort-choice-btn') ?? [];
+    const buttons = (effortSeg?.options as Array<Record<string, any>> | undefined) ?? [];
     const rail = slots.get('provider-option')!;
     if (step === 0 || step === 2) {
       expect(rows.map((row) => row['data-selected'])).toEqual(['true', 'false']);
       expect(buttons).toHaveLength(7);
-      expect(buttons[1]!.className).toContain('bg-primary');
-      expect(buttons[6]!.children).toBe('Persistent');
-      expect(buttons[6]!.className).not.toMatch(/truncate|flex-1/);
+      expect(effortSeg?.value).toBe(buttons[1]!.value);
+      expect(effortSeg?.activeIndicatorClassName).toContain('bg-primary');
+      expect(buttons[6]!.label).toBe('Persistent');
+      expect(effortSeg?.itemClassName ?? '').not.toMatch(/truncate|flex-1/);
       if (step === 0) rail.find((p) => p['data-provider-id'] === 'pi')!.onClick();
     } else {
       expect(slots.has('provider-readonly-card')).toBe(true);

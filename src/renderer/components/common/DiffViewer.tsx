@@ -1,5 +1,6 @@
 import * as React from 'react';
 import { Columns2, Rows2 } from 'lucide-react';
+import { SegmentedControl } from '@/components/ui/segmented-control';
 import { cn } from '@/lib/utils';
 import {
   computeInlineDiffRange,
@@ -1284,36 +1285,29 @@ export function DiffViewer({
               <span className="text-destructive">-{deletions}</span>
             </span>
             {showModeToggle ? (
-              <div className="inline-flex rounded-md bg-muted p-0.5">
-                <button
-                  type="button"
-                  onClick={() => setMode('unified')}
-                  aria-label="统一视图"
-                  title="统一视图"
-                  className={cn(
-                    'flex size-6 items-center justify-center rounded tx-fast cursor-pointer',
-                    mode === 'unified'
-                      ? 'bg-card text-foreground shadow-xs'
-                      : 'text-muted-foreground hover:text-foreground',
-                  )}
-                >
-                  <Rows2 className="size-3.5" strokeWidth={1.75} />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setMode('split')}
-                  aria-label="双栏对比"
-                  title="双栏对比"
-                  className={cn(
-                    'flex size-6 items-center justify-center rounded tx-fast cursor-pointer',
-                    mode === 'split'
-                      ? 'bg-card text-foreground shadow-xs'
-                      : 'text-muted-foreground hover:text-foreground',
-                  )}
-                >
-                  <Columns2 className="size-3.5" strokeWidth={1.75} />
-                </button>
-              </div>
+              <SegmentedControl
+                role="group"
+                size="xs"
+                ariaLabel="差异视图模式"
+                value={mode}
+                onChange={setMode}
+                className="rounded-md bg-muted"
+                itemClassName="size-6 min-h-0 rounded-sm p-0"
+                options={[
+                  {
+                    value: 'unified',
+                    ariaLabel: '统一视图',
+                    title: '统一视图',
+                    label: <Rows2 className="size-3.5" strokeWidth={1.75} />,
+                  },
+                  {
+                    value: 'split',
+                    ariaLabel: '双栏对比',
+                    title: '双栏对比',
+                    label: <Columns2 className="size-3.5" strokeWidth={1.75} />,
+                  },
+                ]}
+              />
             ) : null}
           </div>
         </div>
