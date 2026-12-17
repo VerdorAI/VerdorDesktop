@@ -119,6 +119,9 @@ export interface RightSideStackProps {
    */
   isMobileViewport?: boolean;
 
+  /** 右侧面板退场收起动画完成后的回调，供外层工作台释放安全走廊占位宽度（`BUG 0153`）。 */
+  onCloseAnimationComplete?: () => void;
+
   /** 可选附加根容器类名。 */
   className?: string;
 }
@@ -148,6 +151,7 @@ export const RightSideStack: React.FC<RightSideStackProps> = ({
   viewportWidth,
   isNarrowViewport = false,
   isMobileViewport = false,
+  onCloseAnimationComplete,
   className,
 }) => {
   const rightOpen = useUiStore((s) => s.rightOpen);
@@ -635,8 +639,12 @@ export const RightSideStack: React.FC<RightSideStackProps> = ({
         }
         transition={rightTransition}
         onAnimationComplete={() => {
-          if (rightOpen && typeof window !== 'undefined') {
-            window.dispatchEvent(new Event('resize'));
+          if (rightOpen) {
+            if (typeof window !== 'undefined') {
+              window.dispatchEvent(new Event('resize'));
+            }
+          } else {
+            onCloseAnimationComplete?.();
           }
         }}
         className={cn(

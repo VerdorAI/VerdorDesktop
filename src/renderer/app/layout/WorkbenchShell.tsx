@@ -403,19 +403,46 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
       setSidebarPresent(effectiveSidebarOpen && !isNarrowViewport);
     }
   }, [effectiveSidebarOpen, animateNavigation, isNarrowViewport]);
-  // 右侧面板可能随着左栏退出而解除最大宽度钳制。目标边界与正文排版宽度分开算，
-  // 避免先按旧右栏居中，退出结束又向左跳一次。
+  const animateRightPanel =
+    effectiveMotionMode === 'full' &&
+    !isNarrowViewport &&
+    !rightDragging &&
+    effectiveRightSideRouteVisible;
+  const [rightPresent, setRightPresent] = React.useState(showRightSide && !isNarrowViewport);
+  React.useEffect(() => {
+    if (showRightSide || !animateRightPanel) {
+      setRightPresent(showRightSide && !isNarrowViewport);
+    }
+  }, [showRightSide, animateRightPanel, isNarrowViewport]);
+  const handleRightCloseAnimationComplete = React.useCallback(() => {
+    // 快速反向展开时，已过期的退场回调不得清掉新一轮占位。
+    if (!useUiStore.getState().rightOpen) {
+      setRightPresent(false);
+    }
+  }, []);
+  // 左右面板收起时都先按旧排版宽度平移，待退场完成后再一次性释放正文可用宽度；
+  // 不再因内嵌活动标签是看板而永久锁死右侧占位（BUG 0153），确保关闭宽面板后主会话自动恢复宽幅自适应。
   const closingSidebar = animateNavigation && !effectiveSidebarOpen && sidebarPresent;
+  const closingRight = animateRightPanel && !showRightSide && rightPresent;
   const floating = desktopBoardLayout && boardPlacement === 'floating';
-  const boardExpanded = floating ? floatingVisible : rightOpen && boardPane !== null;
-  const keepDockWidth = !floating && effectiveRightSideRouteVisible && boardPane !== null;
-  const corridorOptions = {
-    sidebarWidth, rightOpen: showRightSide || keepDockWidth, rightBaseWidth, viewportWidth,
-  };
-  const target = computeCorridorInsets({ ...corridorOptions, sidebarOpen: effectiveSidebarOpen });
-  const layout = closingSidebar
-    ? computeCorridorInsets({ ...corridorOptions, sidebarOpen: true })
-    : target;
+  const boardExpanded = floating ? floatingVisible : showRightSide && boardPane !== null;
+  const target = computeCorridorInsets({
+    sidebarOpen: effectiveSidebarOpen,
+    sidebarWidth,
+    rightOpen: showRightSide,
+    rightBaseWidth,
+    viewportWidth,
+  });
+  const layout =
+    closingSidebar || closingRight
+      ? computeCorridorInsets({
+          sidebarOpen: closingSidebar ? true : effectiveSidebarOpen,
+          sidebarWidth,
+          rightOpen: closingRight ? true : showRightSide,
+          rightBaseWidth,
+          viewportWidth,
+        })
+      : target;
   const layoutLeft = holdSidebarForWelcomeIntro ? 0 : layout.left;
   const navigationWidth = holdSidebarForWelcomeIntro ? 0 : target.left;
   const rightInset = showRightSide ? target.right : 0;
@@ -446,13 +473,42 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
       floatingBoardWidthPx,
     ],
   );
+  // 悬浮看板占列态隐藏时同样只在退场动画期保宽平移，动画结束后释放占位并同步归零偏移（BUG 0153）。
+  const floatingColumnTarget =
+    floating &&
+    effectiveRightSideRouteVisible &&
+    floatingBoardMetrics.layout === 'column' &&
+    floatingVisible;
+  const animateFloatingColumn =
+    effectiveMotionMode === 'full' &&
+    !isNarrowViewport &&
+    !rightDragging &&
+    !sidebarDragging &&
+    floatingBoardDraftWidthPx === null &&
+    floating &&
+    effectiveRightSideRouteVisible &&
+    floatingBoardMetrics.layout === 'column';
+  const [floatingColumnPresent, setFloatingColumnPresent] = React.useState(floatingColumnTarget);
+  React.useEffect(() => {
+    if (floatingColumnTarget || !animateFloatingColumn) {
+      setFloatingColumnPresent(floatingColumnTarget);
+    }
+  }, [floatingColumnTarget, animateFloatingColumn]);
+  const floatingColumnTargetRef = React.useRef(floatingColumnTarget);
+  floatingColumnTargetRef.current = floatingColumnTarget;
+  const openingFloatingColumn =
+    animateFloatingColumn && floatingColumnTarget && !floatingColumnPresent;
+  const closingFloatingColumn =
+    animateFloatingColumn && !floatingColumnTarget && floatingColumnPresent;
+  const activeFloatingColumnReservePx =
+    floatingColumnTarget || closingFloatingColumn ? floatingBoardMetrics.columnReservePx : 0;
   const corridorContextValue = React.useMemo(
     () => ({
       chatAvailWidth,
       rightSideRouteVisible: effectiveRightSideRouteVisible,
-      floatingBoardColumnReservePx: floatingBoardMetrics.columnReservePx,
+      floatingBoardColumnReservePx: activeFloatingColumnReservePx,
     }),
-    [chatAvailWidth, effectiveRightSideRouteVisible, floatingBoardMetrics.columnReservePx],
+    [chatAvailWidth, effectiveRightSideRouteVisible, activeFloatingColumnReservePx],
   );
 
   const handleOpenSidebar = React.useCallback(() => {
@@ -477,26 +533,35 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
     },
   );
 
-  const boardReserve = keepDockWidth ? target.right : floatingBoardMetrics.columnReservePx;
-  const chatShift = boardExpanded ? 0 : boardReserve / 2;
-  const chatTransition = effectiveMotionMode !== 'full' || !boardReserve
-    ? TRANSITION_INSTANT
-    : resolveVelvetTransition(
-        resolvedMotionMode,
-        boardExpanded ? SPRING_VELVET_PANEL : SPRING_VELVET_DISMISS,
-        {
-          dragging: rightDragging || sidebarDragging || floatingBoardDraftWidthPx !== null,
-          isWindowVisible,
-          delaySec: floating && !boardExpanded ? CHOREO_STAGGER_MAX_SPAN_SEC : 0,
-        },
-      );
+  const chatShift =
+    openingFloatingColumn || closingFloatingColumn ? activeFloatingColumnReservePx / 2 : 0;
+  // 仅作用于像素水平平移（x）的退场弹簧：放宽亚像素静止阈值，避免视觉已落稳后拖长 400–600ms 才触发宽度释放（BUG 0153）。
+  const chatTransition =
+    effectiveMotionMode !== 'full' || !activeFloatingColumnReservePx || openingFloatingColumn
+      ? TRANSITION_INSTANT
+      : closingFloatingColumn
+        ? {
+            ...resolveVelvetTransition(resolvedMotionMode, SPRING_VELVET_DISMISS, {
+              dragging: rightDragging || sidebarDragging || floatingBoardDraftWidthPx !== null,
+              isWindowVisible,
+              delaySec: CHOREO_STAGGER_MAX_SPAN_SEC,
+            }),
+            restDelta: 0.5,
+            restSpeed: 10,
+          }
+        : resolveVelvetTransition(resolvedMotionMode, SPRING_VELVET_PANEL, {
+            dragging: rightDragging || sidebarDragging || floatingBoardDraftWidthPx !== null,
+            isWindowVisible,
+          });
 
   // 左右切换共用同一条平移轴。宽度拖拽、低动效和窄屏切换直接跟手。
-  const corridorTransition = !animateNavigation || rightDragging
+  const corridorTransition: Transition = !animateNavigation || rightDragging
     ? TRANSITION_INSTANT
     : effectiveSidebarOpen !== sidebarPresent
       ? leftCorridorTransition
-      : rightCorridorTransition;
+      : closingRight
+        ? { ...rightCorridorTransition, restDelta: 0.5, restSpeed: 10 }
+        : rightCorridorTransition;
 
   // Sidebar 与 LeftSide 安全走廊严格同步启动（560ms 延后已由 startupSidebarRevealed 统一门控，绝不二次叠延迟）
   const sidebarEnterTransition: Transition = resolveVelvetTransition(
@@ -570,6 +635,7 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
               initial={false}
               animate={{ x: hasOwnTitleBar ? navigationWidth : corridorOffset }}
               transition={corridorTransition}
+              onAnimationComplete={handleRightCloseAnimationComplete}
               style={hasOwnTitleBar ? { marginRight: layoutLeft } : { marginInline: corridorMargin }}
               className="flex min-h-0 min-w-0 flex-1"
             >
@@ -578,6 +644,11 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
                 initial={false}
                 animate={{ x: chatShift }}
                 transition={chatTransition}
+                onAnimationComplete={() => {
+                  if (!floatingColumnTargetRef.current) {
+                    setFloatingColumnPresent(false);
+                  }
+                }}
                 className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
               >
                 {children ?? <Outlet />}
@@ -696,6 +767,7 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
         viewportWidth={viewportWidth}
         isNarrowViewport={isNarrowViewport}
         isMobileViewport={isMobileViewport}
+        onCloseAnimationComplete={handleRightCloseAnimationComplete}
       />
 
       {/* 4. 全局最高层级浮层：Genie 消息飞行层、命令面板、编辑对话弹窗、全局设置大卡片、L3 诊断弹窗（Z-40）与 Toast 队列（Z-50） */}
