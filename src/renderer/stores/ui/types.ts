@@ -2,6 +2,7 @@
  * `[Renderer]` 桌面壳层主题、动效、侧栏、右侧双分栏与全局遮挡状态类型定义。
  */
 
+import type { BoardCardId } from '@shared/board-preferences';
 import type { TimelineDisplayMode } from '@shared/types/preferences';
 
 import type {
@@ -315,10 +316,15 @@ export interface UiStoreState {
   splitRatio: number;
   /** 实况看板承载形态（内嵌右侧 Tab 或外部悬浮于主对话区）。 */
   boardPlacement: BoardPlacement;
+  floatingBoardVisible: boolean;
   /** 实况看板窄屏覆盖悬浮高度百分比（限幅 `[20, 85]`，默认 `30`）。 */
   floatingOverlayHeightPct: number;
   /** 实况看板外部悬浮宽度像素值（限幅 `[300, 520]`，默认 `356`）。 */
   floatingBoardWidthPx: number;
+  /** 内嵌与悬浮共享的活动卡顺序。 */
+  boardCardOrder: readonly BoardCardId[];
+  /** 活动状态最大显示条数。 */
+  boardStatusLimit: number;
   /** 新 SubAgent 出现触发看板被动打开与智能体卡片展开的单调递增信号序号。 */
   subagentRevealSeq: number;
   /** 新对话开启触发右侧实况看板自动弹出编排的单调递增信号序号（仅运行时，不持久化）。 */
@@ -536,6 +542,12 @@ export interface UiStoreState {
   setFloatingOverlayHeightPct: (pct: number) => void;
   /** 调节实况看板外部悬浮宽度像素值（限幅 `[300, 520]`）并异步持久化。 */
   setFloatingBoardWidthPx: (widthPx: number) => void;
+  /** 保存看板活动分组顺序。 */
+  setBoardCardOrder: (order: readonly BoardCardId[]) => void;
+  /** 保存活动状态上限。 */
+  setBoardStatusLimit: (limit: number) => void;
+  /** 悬浮独立开关；内嵌联动整个右栏。 */
+  toggleBoardVisibility: (floating: boolean) => void;
   /** 对话冷启动完成进入会话时，按 `boardPlacement` 设置默认展开内部看板或保持悬浮看板并收起残留右侧文件系统。 */
   applySessionStartBoard: () => void;
   /** 当新 SubAgent 创建时被动打开实况看板（若当前关闭或停留在其他模块），并递增智能体展开信号。 */

@@ -219,6 +219,7 @@ describe('实况看板聚合与布局', () => {
       }),
     );
     expect(html).toContain('data-slot="settings-board-placement"');
+    expect(html).toContain('data-slot="settings-board-status-limit"');
     expect(html).toContain('data-slot="settings-board-embedded-option"');
     expect(html).toContain('data-slot="settings-board-floating-option"');
     expect(html).toContain('内部看板');
@@ -260,7 +261,7 @@ describe('实况看板聚合与布局', () => {
     expect(useUiStore.getState().floatingBoardWidthPx).toBe(356);
   });
 
-  it('实况看板 v4：内嵌无套娃平铺隐藏滚动条、悬浮首卡可左右调宽、窄宽 Git 纯图标且零工程黑话', () => {
+  it('实况看板：内嵌平铺、首卡调宽、分支直接打开变更而不重复文件列表', () => {
     useUiStore.getState().reset();
     const router = createVerdorRouter(undefined, {
       history: createMemoryHistory({ initialEntries: ['/nodes/local'] }),
@@ -277,6 +278,7 @@ describe('实况看板聚合与布局', () => {
 
     const floatingProjectHtml = renderToStaticMarkup(
       React.createElement(ProjectContextCard, {
+        git: { isGitRepo: true, branch: 'feat/live-board-v2', dirtyCount: 0, ahead: 0, behind: 0, summary: '工作树干净', workspaceRoleLabel: '独立工作区' },
         project: {
           name: 'VerdorDesktop',
           nodeLabel: '本机',
@@ -311,11 +313,13 @@ describe('实况看板聚合与布局', () => {
           workspaceRoleLabel: '特性分支',
         },
         paneIdx: 0,
-        embedded: true,
+        scope: { repos: [], focusRoot: '/repo/VerdorDesktop', projectName: 'VerdorDesktop', unmounted: false },
       }),
     );
-    expect(gitHtml).toContain('data-slot="board-git-actions"');
-    expect(gitHtml).toContain('@[360px]:inline');
+    expect(gitHtml).toContain('data-slot="board-git-row"');
+    expect(gitHtml).toContain('打开右侧变更清单');
+    expect(gitHtml).not.toContain('4 个文件待提交');
+    expect(gitHtml).not.toContain('data-slot="board-git-actions"');
     expect(gitHtml).not.toContain('> Diff<');
 
     const terminalsHtml = renderToStaticMarkup(

@@ -620,6 +620,11 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
               '[&_[data-slot=right-git-list]]:hidden [&_[data-slot=right-files-list]]:hidden [&_[data-slot=right-terminal-list]]:hidden [&_[data-slot=right-browser-list]]:hidden',
           )}
         >
+          {pane.openTabs.includes('board') ? (
+            <React.Activity mode={effectiveActiveTab === 'board' ? 'visible' : 'hidden'}>
+              <RightSideBoardTab paneIdx={paneIdx} />
+            </React.Activity>
+          ) : null}
           {pane.openTabs.includes('terminal') ? (
             <RightSideTerminalTab
               paneIdx={paneIdx}
@@ -648,8 +653,6 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
             <RightGitPane paneIdx={paneIdx} pane={pane} inlineDetail={isInlineDetail} />
           ) : effectiveActiveTab === 'files' ? (
             <RightFilesPane paneIdx={paneIdx} pane={pane} inlineDetail={isInlineDetail} />
-          ) : effectiveActiveTab === 'board' ? (
-            <RightSideBoardTab paneIdx={paneIdx} />
           ) : null}
         </div>
       </SheetExpandContext.Provider>

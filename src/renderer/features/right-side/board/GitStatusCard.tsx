@@ -1,190 +1,92 @@
-import { useState } from 'react';
-import { ArrowDownToLine, ArrowUpFromLine, ChevronDown, FileDiff, GitBranch, RotateCw } from 'lucide-react';
+import { ChevronDown, ChevronRight, CircleCheck, GitBranch } from 'lucide-react';
 import type { LiveOverviewSnapshot } from '@/entities/live-overview';
 import { useUiStore } from '@/stores/ui.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
-import { BoardCard } from './BoardCard';
+import type { useBoardRepositories } from './useBoardRepositories';
 
-export function GitStatusCard({
-  git,
-  paneIdx,
-  workspaceRoot,
-  firstChange,
-  embedded = false,
-  overlay = false,
-}: {
+export function openBoardChanges(root: string | null, paneIdx: 0 | 1) {
+  const workspace = useWorkspaceStore.getState();
+  // 多仓即使点击当前仓也要指定目标，否则右栏会显示全部挂载。
+  workspace.setGitTargetRoot(root);
+  workspace.setGitSubView('changes');
+  workspace.setDiffFilter('all');
+  workspace.openRightSideForDiff(null, paneIdx);
+  useUiStore.getState().collapsePaneSheet(paneIdx);
+}
+
+interface GitStatusCardProps {
   git: LiveOverviewSnapshot['git'];
+  scope: ReturnType<typeof useBoardRepositories>;
   paneIdx: 0 | 1;
-  workspaceRoot?: string;
-  firstChange?: string;
-  embedded?: boolean;
-  overlay?: boolean;
-}) {
-  const [refreshing, setRefreshing] = useState(false);
-  const [overlayExpanded, setOverlayExpanded] = useState(false);
+}
 
-  const openReview = () => {
-    const workspace = useWorkspaceStore.getState();
-    workspace.setGitTargetRoot(null);
-    workspace.openRightSideForDiff(firstChange, paneIdx);
-  };
+export function GitStatusCard({ git, scope, paneIdx }: GitStatusCardProps) {
+  const cache = useWorkspaceStore((state) => state.gitStatusByRoot);
+  const { repos, focusRoot, unmounted } = scope;
+  if (unmounted) return null;
+  const multi = repos.length > 1;
+  const targets = repos.length ? repos : [{ root: focusRoot, name: '', branch: '' }];
+  const rows = targets.flatMap(({ root, name, branch }) => {
+    const cached = cache[root];
+    // 快照只属于聚焦仓；未加载的其它仓保留入口，不推断为干净。
+    const snapshot = root === focusRoot && git.isGitRepo ? git : undefined;
+    if (cached ? !cached.isGitRepo : !snapshot && !repos.length) return [];
+    const status = cached ?? snapshot;
+    const ahead = status?.ahead ?? 0;
+    const behind = status?.behind ?? 0;
+    const dirty = cached ? cached.dirty || cached.changes.length > 0 : Boolean(snapshot?.dirtyCount);
+    const branchLabel = status?.branch || branch || (status ? '分离头指针' : '待同步');
+    return [{
+      root, name, ahead, behind, dirty,
+      branch: branchLabel,
+      quiet: Boolean(status && !dirty && !ahead && !behind),
+      hint: !status ? '待同步' : dirty ? '查看变更' : '工作树干净',
+    }];
+  });
+  if (!rows.length) return null;
+  const active = rows.filter((row) => !row.quiet);
+  const quiet = rows.filter((row) => row.quiet);
 
-  const openGitPane = () => {
-    useUiStore.getState().openModuleInPane(paneIdx, 'git');
-  };
-
-  const handleRefresh = async () => {
-    if (!workspaceRoot || refreshing) return;
-    setRefreshing(true);
-    try {
-      await useWorkspaceStore.getState().loadWorkspaceGit(workspaceRoot, { silent: true });
-    } finally {
-      window.setTimeout(() => setRefreshing(false), 360);
-    }
-  };
-
-  // 覆盖悬浮态默认折叠为紧凑单行，不挤压首屏高度
-  if (overlay && !overlayExpanded) {
+  function renderRow(row: (typeof rows)[number]) {
+    const label = [row.name, row.branch, '打开右侧变更清单'].filter(Boolean).join(' · ');
     return (
-      <section
-        data-slot="board-git-card"
-        data-board-surface="overlay"
-        className="@container relative min-w-0 overflow-hidden rounded-xl border border-border bg-card/98 text-card-foreground shadow-[var(--shadow-float-panel)]"
+      <button
+        type="button"
+        key={row.root}
+        data-slot="board-git-row"
+        title={label}
+        aria-label={label}
+        onClick={() => openBoardChanges(multi || row.root !== focusRoot ? row.root : null, paneIdx)}
+        className="group/branch flex h-8 w-full items-center gap-[5px] rounded-md px-1.5 text-left text-xs transition-colors duration-150 hover:bg-accent/60 focus-visible:outline-2 focus-visible:outline-primary @[331px]:gap-[7px]"
       >
-        <button
-          type="button"
-          aria-expanded={false}
-          aria-label="展开 Git 状态"
-          onClick={() => setOverlayExpanded(true)}
-          className="flex w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left transition-colors duration-150 hover:bg-accent/45 focus-visible:outline-2 focus-visible:outline-primary"
-        >
-          <span className="flex min-w-0 items-center gap-2 text-[12.5px] font-medium text-foreground">
-            <GitBranch className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
-            <span className="truncate font-mono text-[12px]">{git.branch || 'Git'}</span>
-            {git.dirtyCount > 0 ? (
-              <span className="size-1.5 shrink-0 rounded-full bg-amber" aria-hidden="true" />
-            ) : git.isGitRepo ? (
-              <span className="size-1.5 shrink-0 rounded-full bg-primary" aria-hidden="true" />
-            ) : null}
-          </span>
-          <span className="flex shrink-0 items-center gap-1.5 text-muted-foreground">
-            {git.isGitRepo ? (
-              <span className="font-mono text-[11px] tabular-nums">
-                {git.dirtyCount > 0 ? `${git.dirtyCount} 变更` : `↑${git.ahead} ↓${git.behind}`}
-              </span>
-            ) : null}
-            <ChevronDown className="size-3.5 shrink-0" aria-hidden="true" />
-          </span>
-        </button>
-      </section>
+        <GitBranch aria-hidden="true" className={`size-[15px] shrink-0 ${row.dirty ? 'text-primary' : 'text-muted-foreground'}`} />
+        {multi ? <strong className="flex-1 truncate font-medium">{row.name}</strong> : null}
+        <code className={multi ? 'max-w-[35%] truncate text-[11.5px] text-muted-foreground' : 'flex-1 truncate'}>
+          {row.branch}
+        </code>
+        {row.ahead > 0 ? <span className="shrink-0 font-mono text-[11px] text-primary">↑{row.ahead}</span> : null}
+        {row.behind > 0 ? <span className="shrink-0 font-mono text-[11px] text-muted-foreground">↓{row.behind}</span> : null}
+        {!multi && row.branch !== row.hint ? <span className="shrink-0 text-muted-foreground">{row.hint}</span> : null}
+        <ChevronRight aria-hidden="true" className="size-[13px] shrink-0 text-muted-foreground group-hover/branch:text-primary" />
+      </button>
     );
   }
 
-  const headerAside = (
-    <>
-      {git.isGitRepo && workspaceRoot ? (
-        <button
-          type="button"
-          title="刷新仓库状态"
-          aria-label="刷新仓库状态"
-          onClick={() => void handleRefresh()}
-          className="inline-flex size-6 items-center justify-center rounded-md text-muted-foreground transition-colors duration-150 hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-primary"
-        >
-          <RotateCw
-            className={`size-3.5 ${refreshing ? 'animate-spin text-primary' : ''}`}
-            aria-hidden="true"
-          />
-        </button>
-      ) : null}
-      {overlay ? (
-        <button
-          type="button"
-          title="收起变更状态"
-          aria-label="收起变更状态"
-          onClick={() => setOverlayExpanded(false)}
-          className="inline-flex size-6 items-center justify-center rounded-md text-muted-foreground transition-colors duration-150 hover:bg-accent hover:text-foreground"
-        >
-          <ChevronDown className="size-3.5 rotate-180" aria-hidden="true" />
-        </button>
-      ) : null}
-    </>
-  );
-
   return (
-    <BoardCard
-      dataSlot="board-git-card"
-      title="变更"
-      embedded={embedded}
-      overlay={overlay}
-      aside={headerAside}
-    >
-      <div className="flex flex-col gap-2.5">
-        <div className="flex min-w-0 items-center gap-2.5">
-          <div className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-primary/25 bg-primary/10 text-primary">
-            <GitBranch className="size-4" aria-hidden="true" />
-          </div>
-          <div className="min-w-0 flex-1">
-            <div className="flex min-w-0 items-center gap-1.5">
-              <span title={git.branch} className="truncate font-mono text-[12.5px] font-semibold text-foreground">
-                {git.branch || '非 Git 目录'}
-              </span>
-              {git.isGitRepo ? (
-                <span
-                  aria-label={`领先 ${git.ahead}，落后 ${git.behind}`}
-                  className="shrink-0 rounded-sm bg-secondary px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-muted-foreground"
-                >
-                  ↑{git.ahead} ↓{git.behind}
-                </span>
-              ) : null}
-            </div>
-            <p className="mt-0.5 truncate text-[11.5px] text-muted-foreground">{git.summary}</p>
-          </div>
-        </div>
-
-        {/* 窄空位自动纯图标化（@container < 360px 仅显示图标与数量角标，宽幅自动展开文字标签） */}
-        {git.isGitRepo ? (
-          <div data-slot="board-git-actions" className="grid grid-cols-3 gap-1.5">
-            <button
-              type="button"
-              title={git.behind > 0 ? `查看远端更新（落后 ${git.behind}）` : '刷新并同步分支状态'}
-              aria-label={git.behind > 0 ? `拉取更新（落后 ${git.behind}）` : '同步分支状态'}
-              onClick={() => void handleRefresh()}
-              className={`inline-flex h-7.5 items-center justify-center gap-1 rounded-lg border px-1.5 text-[11px] font-medium transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-primary ${
-                git.behind > 0
-                  ? 'border-primary/35 bg-primary/12 text-primary hover:bg-primary/18'
-                  : 'border-border bg-background/60 text-foreground hover:border-primary/35 hover:bg-accent/70'
-              }`}
-            >
-              <ArrowDownToLine className="size-3.5 shrink-0" aria-hidden="true" />
-              <span className="hidden @[360px]:inline">更新</span>
-              {git.behind > 0 ? <span className="font-mono text-[10.5px] tabular-nums">{git.behind}</span> : null}
-            </button>
-
-            <button
-              type="button"
-              title={git.ahead > 0 ? `查看待推送提交（领先 ${git.ahead}）` : '打开版本变更列表'}
-              aria-label={git.ahead > 0 ? `待推送提交（领先 ${git.ahead}）` : '打开版本变更列表'}
-              onClick={openGitPane}
-              className="inline-flex h-7.5 items-center justify-center gap-1 rounded-lg border border-border bg-background/60 px-1.5 text-[11px] font-medium text-foreground transition-colors duration-150 hover:border-primary/35 hover:bg-accent/70 focus-visible:outline-2 focus-visible:outline-primary"
-            >
-              <ArrowUpFromLine className="size-3.5 shrink-0" aria-hidden="true" />
-              <span className="hidden @[360px]:inline">提交</span>
-              {git.ahead > 0 ? <span className="font-mono text-[10.5px] tabular-nums">{git.ahead}</span> : null}
-            </button>
-
-            <button
-              type="button"
-              title="审阅代码变更"
-              aria-label="审阅代码变更"
-              onClick={openReview}
-              className="inline-flex h-7.5 items-center justify-center gap-1 rounded-lg border border-border bg-background/60 px-1.5 text-[11px] font-medium text-foreground transition-colors duration-150 hover:border-primary/35 hover:bg-accent/70 focus-visible:outline-2 focus-visible:outline-primary"
-            >
-              <FileDiff className="size-3.5 shrink-0" aria-hidden="true" />
-              <span className="hidden @[360px]:inline">审阅</span>
-            </button>
-          </div>
-        ) : null}
+    <div data-slot="board-git-card" className="mt-2.5 border-t border-border/55 pt-[7px]">
+      <div className="-mx-1.5 -mb-1.5">
+        {active.map(renderRow)}
+        {quiet.length > 1 ? (
+          <details className="group/quiet">
+            <summary className="flex h-7 cursor-pointer items-center gap-[7px] rounded-md px-1.5 text-[11.5px] text-muted-foreground hover:bg-accent/60 focus-visible:outline-2 focus-visible:outline-primary">
+              <CircleCheck aria-hidden="true" className="size-[13px] text-primary" />
+              {active.length ? '其余 ' : ''}{quiet.length} 个项目无变更
+              <ChevronDown aria-hidden="true" className="ml-auto size-3.5 transition-transform duration-150 ease-out group-open/quiet:rotate-180" />
+            </summary>
+            {quiet.map(renderRow)}
+          </details>
+        ) : quiet.map(renderRow)}
       </div>
-    </BoardCard>
+    </div>
   );
 }

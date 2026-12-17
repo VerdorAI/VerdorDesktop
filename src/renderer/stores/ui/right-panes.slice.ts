@@ -3,6 +3,8 @@
  */
 
 import type { StateCreator } from 'zustand';
+import { activeBoardPane } from './boardVisibility';
+import { normalizeBoardLimit, normalizeBoardOrder } from '@shared/board-preferences';
 import { getVerdorClient } from '@/platform/runtime';
 import { EXTERNAL_WORKSPACE_ROOT } from '@/stores/workspace/helpers';
 import {
@@ -140,7 +142,10 @@ type RightPanesActions = Pick<
   | 'setSplitRatio'
   | 'setBoardPlacement'
   | 'setFloatingOverlayHeightPct'
+  | 'setBoardCardOrder'
+  | 'setBoardStatusLimit'
   | 'setFloatingBoardWidthPx'
+  | 'toggleBoardVisibility'
   | 'applySessionStartBoard'
   | 'revealBoardForSubagent'
   | 'openModuleInPane'
@@ -623,7 +628,7 @@ export const createRightPanesSlice: StateCreator<
   },
 
   setBoardPlacement: (boardPlacement) => {
-    set({ boardPlacement });
+    set({ boardPlacement, floatingBoardVisible: true });
     void getVerdorClient()
       .updatePreferences({ boardPlacement })
       .catch(() => {});
@@ -637,6 +642,18 @@ export const createRightPanesSlice: StateCreator<
       .catch(() => {});
   },
 
+  setBoardCardOrder: (order) => {
+    const boardCardOrder = normalizeBoardOrder(order);
+    set({ boardCardOrder });
+    void getVerdorClient().updatePreferences({ boardCardOrder }).catch(() => {});
+  },
+
+  setBoardStatusLimit: (limit) => {
+    const boardStatusLimit = normalizeBoardLimit(limit);
+    set({ boardStatusLimit });
+    void getVerdorClient().updatePreferences({ boardStatusLimit }).catch(() => {});
+  },
+
   setFloatingBoardWidthPx: (widthPx) => {
     const floatingBoardWidthPx = Math.round(clamp(widthPx, 300, 520));
     set({ floatingBoardWidthPx });
@@ -645,9 +662,20 @@ export const createRightPanesSlice: StateCreator<
       .catch(() => {});
   },
 
+  toggleBoardVisibility: (floating) => {
+    const ui = get();
+    if (floating) {
+      set({ floatingBoardVisible: !ui.floatingBoardVisible });
+    } else if (activeBoardPane(ui) !== null) {
+      ui.setRightOpen(!ui.rightOpen);
+    } else {
+      ui.openModuleInPane(0, 'board');
+    }
+  },
+
   applySessionStartBoard: () => {
     const prev = get();
-    set((state) => ({ sessionBoardRevealSeq: state.sessionBoardRevealSeq + 1 }));
+    set((state) => ({ floatingBoardVisible: true, sessionBoardRevealSeq: state.sessionBoardRevealSeq + 1 }));
     if (prev.boardPlacement === 'floating') {
       // 悬浮看板由 FloatingBoardOverlay 独立呈现，收起右侧面板避免旧的「文件系统/Git」在会话启动后自动弹出。
       if (prev.rightOpen) {
@@ -664,13 +692,7 @@ export const createRightPanesSlice: StateCreator<
       return;
     }
 
-    const paneIdx: 0 | 1 =
-      prev.rightSplit &&
-      prev.panes[1].activeTab === 'board' &&
-      !prev.panes[1].activePluginTabId
-        ? 1
-        : 0;
-    prev.openModuleInPane(paneIdx, 'board');
+    prev.openModuleInPane(activeBoardPane(prev) ?? 0, 'board');
   },
 
   revealBoardForSubagent: () => {
@@ -687,21 +709,12 @@ export const createRightPanesSlice: StateCreator<
 
     // 悬浮模式下桌面宽屏由 FloatingBoardOverlay 实时呈现，靠 subagentRevealSeq 展开「智能体」卡即可。
     if (prev.boardPlacement === 'floating') {
+      set({ floatingBoardVisible: true });
       return;
     }
 
-    const pane0IsBoard =
-      prev.panes[0].activeTab === 'board' && !prev.panes[0].activePluginTabId;
-    const pane1IsBoard =
-      prev.rightSplit &&
-      prev.panes[1].activeTab === 'board' &&
-      !prev.panes[1].activePluginTabId;
-    if (prev.rightOpen && (pane0IsBoard || pane1IsBoard)) {
-      return;
-    }
-
-    const targetPane: 0 | 1 = pane1IsBoard ? 1 : 0;
-    prev.openModuleInPane(targetPane, 'board');
+    const pane = activeBoardPane(prev);
+    if (!prev.rightOpen || pane === null) prev.openModuleInPane(pane ?? 0, 'board');
   },
 
   openModuleInPane: (paneIdx, moduleId) => {

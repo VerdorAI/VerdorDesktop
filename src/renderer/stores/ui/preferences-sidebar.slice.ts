@@ -2,6 +2,7 @@
  * `[Renderer]` 偏好水合、主题动效、左侧边栏、全局遮挡与系统状态动作切片。
  */
 
+import { normalizeBoardLimit, normalizeBoardOrder } from '@shared/board-preferences';
 import type { StateCreator } from 'zustand';
 import {
   isTimelineDisplayMode,
@@ -383,6 +384,8 @@ export const createPreferencesSidebarSlice: StateCreator<
             ? prefs.boardPlacement
             : 'embedded',
         floatingOverlayHeightPct: clamp(prefs.floatingOverlayHeightPct ?? 30, 20, 85),
+        boardCardOrder: normalizeBoardOrder(prefs.boardCardOrder),
+        boardStatusLimit: normalizeBoardLimit(prefs.boardStatusLimit),
         floatingBoardWidthPx: Math.round(clamp(prefs.floatingBoardWidthPx ?? 356, 300, 520)),
         panes,
         inspectorOpen: rightOpen,

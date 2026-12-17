@@ -10,6 +10,7 @@ import { useDesktopBoardLayout } from './board/boardPlacement';
 export function RightSideBoardTab({ paneIdx = 0 }: { paneIdx?: 0 | 1 } = {}) {
   const placement = useUiStore((state) => state.boardPlacement);
   const setPlacement = useUiStore((state) => state.setBoardPlacement);
+  const rightOpen = useUiStore((state) => state.rightOpen);
   const desktop = useDesktopBoardLayout();
 
   if (placement === 'floating' && desktop) {
@@ -43,6 +44,8 @@ export function RightSideBoardTab({ paneIdx = 0 }: { paneIdx?: 0 | 1 } = {}) {
 
   return (
     <section
+      id={`right-board-${paneIdx}`}
+      inert={!rightOpen}
       data-slot="right-board-tab"
       className="@container flex h-full min-h-0 select-none flex-col bg-card"
     >

@@ -3,6 +3,7 @@
  */
 
 import { create } from 'zustand';
+import { BOARD_CARD_ORDER, BOARD_STATUS_MIN } from '@shared/board-preferences';
 import { resolveFontState, syncDocumentFonts } from '@/lib/fonts';
 import {
   INITIAL_CHAT_STAGE_STYLE,
@@ -74,8 +75,11 @@ export const useUiStore = create<UiStoreState>((set, get, api) => ({
   rightSplit: false,
   splitRatio: SPLIT_RATIO_DEFAULT,
   boardPlacement: 'embedded',
+  floatingBoardVisible: true,
   floatingOverlayHeightPct: 30,
   floatingBoardWidthPx: 356,
+  boardCardOrder: BOARD_CARD_ORDER,
+  boardStatusLimit: BOARD_STATUS_MIN,
   subagentRevealSeq: 0,
   sessionBoardRevealSeq: 0,
   startupIntroPending: false,
@@ -165,8 +169,11 @@ export const useUiStore = create<UiStoreState>((set, get, api) => ({
       rightSplit: false,
       splitRatio: SPLIT_RATIO_DEFAULT,
       boardPlacement: 'embedded',
+      floatingBoardVisible: true,
       floatingOverlayHeightPct: 30,
       floatingBoardWidthPx: 356,
+      boardCardOrder: BOARD_CARD_ORDER,
+      boardStatusLimit: BOARD_STATUS_MIN,
       subagentRevealSeq: 0,
       sessionBoardRevealSeq: 0,
       startupIntroPending: false,

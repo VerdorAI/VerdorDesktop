@@ -1,10 +1,14 @@
-import type * as React from 'react';
 import { useState } from 'react';
-import { ChevronDown, Copy, GitBranch, Layers, PanelRight, ShieldAlert } from 'lucide-react';
+import { VelvetCollapse } from '@/components/ui/velvet-collapse';
+import type * as React from 'react';
+import { ChevronDown, Copy, Folder, Layers, PanelRight, ShieldAlert } from 'lucide-react';
 import { ResizeHandle } from '@/components/ui/resize-handle';
 import type { LiveOverviewSnapshot } from '@/entities/live-overview';
 import { useSessionStore } from '@/stores/session.store';
 import { useUiStore } from '@/stores/ui.store';
+import { GitStatusCard } from './GitStatusCard';
+import { ProjectLandscape } from './ProjectLandscape';
+import { useBoardRepositories } from './useBoardRepositories';
 
 function focusApproval(approvalId: string) {
   const selector = `[data-approval-id="${CSS.escape(approvalId)}"]`;
@@ -17,6 +21,8 @@ function focusApproval(approvalId: string) {
 
 export interface ProjectContextCardProps {
   project: LiveOverviewSnapshot['project'];
+  git?: LiveOverviewSnapshot['git'];
+  paneIdx?: 0 | 1;
   embedded?: boolean;
   overlay?: boolean;
   floatingWidthPx?: number;
@@ -31,6 +37,8 @@ export interface ProjectContextCardProps {
 
 export function ProjectContextCard({
   project,
+  git,
+  paneIdx = 0,
   embedded = false,
   overlay = false,
   floatingWidthPx,
@@ -44,102 +52,71 @@ export function ProjectContextCard({
 }: ProjectContextCardProps) {
   const approvals = useSessionStore((state) => state.view.pendingApprovals);
   const [detailsOpen, setDetailsOpen] = useState(false);
-  const { contextPercent } = project;
-  const isFloating = !embedded;
-
-  const hasDetails = Boolean(
-    project.harnessLabel ||
-      project.modelLabel ||
-      project.tokensLabel ||
-      project.costLabel ||
-      project.instructionFiles.length > 0 ||
-      (overlay && project.effectiveCwd),
-  );
-
-  const ctxBarTone =
-    contextPercent !== null && contextPercent >= 90
-      ? 'bg-destructive'
-      : contextPercent !== null && contextPercent >= 75
-        ? 'bg-amber'
-        : 'bg-primary';
-
-  const handleCopyPath = () => {
-    if (!project.effectiveCwd) return;
-    void navigator.clipboard?.writeText(project.effectiveCwd).catch(() => {});
-    useUiStore.getState().pushToast(`已复制路径 ${project.effectiveCwd}`);
-  };
-
-  const detailRows: Array<[string, string | undefined]> = [
+  const scope = useBoardRepositories();
+  const role = scope.repos.length > 1 ? `${scope.repos.length} 个项目` : project.workspaceRoleLabel;
+  const host = [project.nodeLabel, role].filter(Boolean).join(' · ');
+  const { contextPercent, effectiveCwd } = project;
+  const filled = Math.round((contextPercent ?? 0) * 32 / 100);
+  const tone = (contextPercent ?? 0) >= 90 ? 'text-destructive' : (contextPercent ?? 0) >= 75 ? 'text-amber' : 'text-primary';
+  const details = [
+    ['项目规则', project.instructionFiles.join('、')],
     ['运行引擎', project.harnessLabel],
     ['当前模型', project.modelLabel],
-    ['项目规则', project.instructionFiles.length > 0 ? project.instructionFiles.join('、') : undefined],
     ['上下文用量', project.tokensLabel],
     ['估算费用', project.costLabel],
-    ...(overlay && project.effectiveCwd ? ([['工作目录', project.effectiveCwd]] as Array<[string, string]>) : []),
-  ];
-  const visibleDetails = detailRows.filter((pair): pair is [string, string] => Boolean(pair[1]));
+  ].filter(([, value]) => value);
 
-  const surfaceClass = embedded
-    ? 'relative min-w-0 bg-transparent text-card-foreground after:mx-4 after:my-1 after:block after:h-px after:bg-border/55 after:content-[""]'
-    : [
-        'group/project relative min-w-0 overflow-visible rounded-xl border border-border text-card-foreground',
-        overlay
-          ? 'bg-card/98 shadow-[var(--shadow-float-panel)]'
-          : 'bg-card shadow-sm',
-      ].join(' ');
+  async function copyPath() {
+    if (!effectiveCwd) return;
+    try {
+      await navigator.clipboard.writeText(effectiveCwd);
+      useUiStore.getState().pushToast('已复制工作目录');
+    } catch {
+      useUiStore.getState().pushToast('复制失败，请选中路径手动复制');
+    }
+  }
+
+  const surface = embedded
+    ? 'bg-transparent'
+    : overlay
+      ? 'rounded-lg border border-border bg-card/98 shadow-[var(--shadow-float-panel)]'
+      : 'rounded-lg border border-border bg-card shadow-sm';
 
   return (
     <section
       data-slot="board-project-card"
       data-board-surface={embedded ? 'embedded' : overlay ? 'overlay' : 'column'}
-      className={`@container ${surfaceClass}`}
+      className={`@container group/project relative min-w-0 text-card-foreground select-none ${surface}`}
     >
-      {/* 外部悬浮态首张「项目」卡片专属：左右调宽热区（复用统一 ResizeHandle）与顶部微浮停靠入口 */}
-      {isFloating ? (
+      {!embedded ? (
         <>
-          <ResizeHandle
-            orientation="vertical"
-            active={Boolean(draggingWidth)}
-            data-slot="floating-board-width-handle-left"
-            aria-label="左右拖拽调节悬浮看板宽度"
-            title="左右拖拽调节悬浮看板宽度（双击复位 356px）"
-            onPointerDown={(event) => onFloatingWidthPointerDown?.('left', event)}
-            onPointerMove={onFloatingWidthPointerMove}
-            onPointerUp={onFloatingWidthPointerUp}
-            onPointerCancel={onFloatingWidthPointerCancel}
-            onLostPointerCapture={onFloatingWidthPointerCancel}
-            onDoubleClick={onResetFloatingWidth}
-            pillClassName="h-10"
-            className="absolute top-2 bottom-2 -left-1.5 z-[var(--z-local-float)] w-2.5"
-          />
-
-          <ResizeHandle
-            orientation="vertical"
-            active={Boolean(draggingWidth)}
-            data-slot="floating-board-width-handle-right"
-            aria-hidden="true"
-            title="左右拖拽调节悬浮看板宽度（双击复位 356px）"
-            onPointerDown={(event) => onFloatingWidthPointerDown?.('right', event)}
-            onPointerMove={onFloatingWidthPointerMove}
-            onPointerUp={onFloatingWidthPointerUp}
-            onPointerCancel={onFloatingWidthPointerCancel}
-            onLostPointerCapture={onFloatingWidthPointerCancel}
-            onDoubleClick={onResetFloatingWidth}
-            pillClassName="h-10"
-            className="absolute top-2 -right-1.5 bottom-2 z-[var(--z-local-float)] w-2.5"
-          />
-
+          {(['left', 'right'] as const).map((edge) => (
+            <ResizeHandle
+              key={edge}
+              orientation="vertical"
+              active={draggingWidth}
+              data-slot={`floating-board-width-handle-${edge}`}
+              aria-label="左右拖拽调节悬浮看板宽度"
+              aria-hidden={edge === 'right' || undefined}
+              title="左右拖拽调节悬浮看板宽度（双击复位 356px）"
+              onPointerDown={(event) => onFloatingWidthPointerDown?.(edge, event)}
+              onPointerMove={onFloatingWidthPointerMove}
+              onPointerUp={onFloatingWidthPointerUp}
+              onPointerCancel={onFloatingWidthPointerCancel}
+              onLostPointerCapture={onFloatingWidthPointerCancel}
+              onDoubleClick={onResetFloatingWidth}
+              pillClassName="h-10"
+              className={`absolute top-2 bottom-2 z-[var(--z-local-float)] w-2.5 ${edge === 'left' ? '-left-1.5' : '-right-1.5'}`}
+            />
+          ))}
           {floatingWidthPx ? (
             <span
               data-slot="floating-board-width-chip"
-              className={`pointer-events-none absolute -top-2.5 left-2.5 z-30 rounded-full border border-primary/30 bg-popover px-1.5 py-0.5 font-mono text-[10px] font-medium tabular-nums text-primary shadow-sm transition-opacity duration-150 ${
-                draggingWidth ? 'opacity-100' : 'opacity-0'
-              }`}
+              className={`pointer-events-none absolute -top-2.5 left-2.5 z-[var(--z-local-float)] rounded-full border border-primary/30 bg-popover px-1.5 py-0.5 font-mono text-[10px] font-medium tabular-nums text-primary shadow-sm transition-opacity duration-150 ${draggingWidth ? 'opacity-100' : 'opacity-0'}`}
             >
               {floatingWidthPx}px
             </span>
           ) : null}
-
           {onDockToRight ? (
             <button
               type="button"
@@ -147,155 +124,82 @@ export function ProjectContextCard({
               title="停靠回右侧面板"
               aria-label="停靠右侧"
               onClick={onDockToRight}
-              className="absolute -top-2.5 right-2.5 z-30 inline-flex h-[21px] items-center gap-1 rounded-full border border-border bg-popover px-2 text-[10.5px] text-muted-foreground opacity-0 shadow-sm transition-[opacity,border-color,color] duration-150 hover:border-primary/40 hover:text-primary focus-visible:opacity-100 group-hover/project:opacity-100"
+              className="absolute -top-2.5 right-2.5 z-[var(--z-local-float)] inline-flex h-[21px] items-center gap-1 rounded-full border border-border bg-popover px-2 text-[10.5px] text-muted-foreground opacity-0 shadow-sm transition-[opacity,border-color,color] duration-150 hover:border-primary/40 hover:text-primary focus-visible:opacity-100 group-hover/project:opacity-100"
             >
-              <PanelRight className="size-2.5" aria-hidden="true" />
-              <span>停靠右侧</span>
+              <PanelRight className="size-2.5" aria-hidden="true" />停靠右侧
             </button>
           ) : null}
         </>
       ) : null}
-
-      <div className={isFloating ? 'overflow-hidden rounded-[inherit]' : undefined}>
-        <div
-          className={
-            embedded
-              ? 'flex flex-col gap-2 px-4 pt-3 pb-2.5'
-              : overlay
-                ? 'flex flex-col gap-1.5 px-3 py-2.5'
-                : 'flex flex-col gap-2 px-3.5 py-3'
-          }
-        >
-          {/* 顶行：图标 + 项目名 + 上下文微型进度胶囊 */}
-          <div className="flex min-w-0 items-center justify-between gap-2">
-            <div className="flex min-w-0 items-center gap-2">
-              <span className="flex size-6 shrink-0 items-center justify-center rounded-md bg-primary/12 text-primary">
-                <Layers className="size-3.5" aria-hidden="true" />
-              </span>
-              <h3 className="min-w-0 truncate text-[13px] font-semibold tracking-[-0.01em] text-foreground">
-                {project.name}
-              </h3>
-            </div>
-
-            <button
-              type="button"
-              disabled={!hasDetails}
-              aria-expanded={hasDetails ? detailsOpen : undefined}
-              title={hasDetails ? (detailsOpen ? '收起上下文明细' : '展开上下文明细') : '当前上下文占用'}
-              onClick={() => hasDetails && setDetailsOpen((prev) => !prev)}
-              className="inline-flex shrink-0 items-center gap-1.5 rounded-md px-1.5 py-0.5 text-muted-foreground transition-colors duration-150 hover:bg-accent/60 hover:text-foreground disabled:pointer-events-none"
-            >
-              {contextPercent === null ? (
-                <span className="text-[11px]">待同步</span>
-              ) : (
-                <>
-                  <span className="font-mono text-[11px] tabular-nums">{contextPercent}%</span>
-                  <span
-                    role="progressbar"
-                    aria-label="上下文占比"
-                    aria-valuenow={contextPercent}
-                    aria-valuemin={0}
-                    aria-valuemax={100}
-                    className="inline-flex h-2 w-7 items-center rounded-full bg-muted p-[1.5px]"
-                  >
-                    <span
-                      className={`h-full rounded-full transition-[width,background-color] duration-200 ${ctxBarTone}`}
-                      style={{ width: `${Math.min(100, Math.max(0, contextPercent))}%` }}
-                    />
-                  </span>
-                </>
-              )}
-              {hasDetails ? (
-                <ChevronDown
-                  className={`size-3.5 transition-transform duration-150 ${detailsOpen ? 'rotate-180' : ''}`}
-                  aria-hidden="true"
-                />
-              ) : null}
-            </button>
+      <div className="relative overflow-hidden rounded-[inherit] px-[13px] pt-[17px] pb-3 @[327px]:px-4">
+        <ProjectLandscape />
+        <div className="relative flex items-center gap-[9px] @[327px]:gap-[11px]">
+          <span className="grid size-9 shrink-0 place-items-center rounded-lg border border-primary/15 bg-primary/10 text-primary">
+            <Layers className="size-[21px]" aria-hidden="true" />
+          </span>
+          <div className="min-w-0">
+            <h3 className="truncate text-[15px] leading-[1.35] font-semibold tracking-[-0.25px]">{scope.projectName || project.name}</h3>
+            {host ? <p title={host} className="mt-[3px] truncate text-[11px] leading-4 text-muted-foreground">{host}</p> : null}
           </div>
-
-          {/* 次行：紧凑元信息芯片 */}
-          {(project.nodeLabel || project.workspaceRoleLabel || project.branch) ? (
-            <div className="flex flex-wrap items-center gap-1.5">
-              {(project.nodeLabel || project.workspaceRoleLabel) ? (
-                <span className="inline-flex h-[21px] items-center rounded-md border border-border/75 bg-secondary/75 px-2 text-[11px] text-muted-foreground">
-                  {[project.nodeLabel, project.workspaceRoleLabel].filter(Boolean).join(' · ')}
-                </span>
-              ) : null}
-              {project.branch ? (
-                <span className="inline-flex h-[21px] max-w-full items-center gap-1 rounded-md border border-border/75 bg-secondary/75 px-2 font-mono text-[11px] text-foreground/90">
-                  <GitBranch className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
-                  <span className="truncate">{project.branch}</span>
-                </span>
-              ) : null}
-            </div>
-          ) : null}
-
-          {/* 目录路径（覆盖悬浮态收进详情以节省首屏高度） */}
-          {!overlay && project.effectiveCwd ? (
-            <button
-              type="button"
-              title={`点击复制：${project.effectiveCwd}`}
-              onClick={handleCopyPath}
-              className="group/path -mx-1 flex min-w-0 items-center justify-between gap-2 rounded-md px-1 py-0.5 text-left font-mono text-[11px] text-muted-foreground/85 transition-colors duration-150 hover:bg-accent/55 hover:text-foreground"
-            >
-              <span className="min-w-0 truncate select-text">{project.effectiveCwd}</span>
-              <Copy
-                className="size-3 shrink-0 opacity-60 transition-opacity duration-150 group-hover/path:opacity-100"
-                aria-hidden="true"
-              />
-            </button>
-          ) : null}
         </div>
-
-        {/* 渐进披露：上下文明细 */}
-        {detailsOpen && visibleDetails.length > 0 ? (
-          <dl
-            data-slot="board-project-details"
-            className={
-              embedded
-                ? 'mx-3 mb-2.5 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1.5 rounded-lg bg-secondary/55 px-3 py-2.5 text-[11.5px]'
-                : 'grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1.5 border-t border-border/70 bg-muted/30 px-3.5 py-2.5 text-[11.5px]'
-            }
-          >
-            {visibleDetails.map(([label, value]) => (
+        <div className="relative mt-3 -mb-0.5">
+          <button type="button" aria-expanded={detailsOpen} onClick={() => setDetailsOpen(!detailsOpen)} className="-mx-1.5 flex h-[29px] w-[calc(100%+0.75rem)] cursor-pointer items-center gap-2.5 rounded-md px-1.5 text-xs text-muted-foreground hover:bg-accent/60 focus-visible:outline-2 focus-visible:outline-primary">
+            上下文
+            <span role="meter" aria-label="上下文占比" aria-valuenow={contextPercent ?? undefined} aria-valuemin={0} aria-valuemax={100} className={`flex h-2.5 flex-1 items-center gap-[3px] ${tone}`}>
+              {Array.from({ length: 32 }, (_, i) => (
+                <span key={i} className={`flex-1 rounded-[1px] ${i < filled ? 'h-2.5 bg-current' : 'h-2 bg-muted-foreground/25'}`} />
+              ))}
+            </span>
+            {contextPercent === null ? '待同步' : <code className={tone}>{contextPercent}%</code>}
+            <ChevronDown aria-hidden="true" className={`size-3.5 transition-transform duration-150 ease-out ${detailsOpen ? 'rotate-180' : ''}`} />
+          </button>
+          <VelvetCollapse open={detailsOpen} lazyMount>
+          <div inert={!detailsOpen}>
+          <dl data-slot="board-project-details" className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3.5 gap-y-[7px] pt-2.5 text-xs">
+            {details.map(([label, value]) => (
               <div key={label} className="contents">
                 <dt className="text-muted-foreground">{label}</dt>
-                <dd title={value} className="truncate text-right font-mono text-[11px] text-foreground select-text">
-                  {value}
-                </dd>
+                <dd title={value} className="truncate text-right select-text">{value}</dd>
               </div>
             ))}
           </dl>
-        ) : null}
-
-        {/* 待审批内联提示带：内嵌态采用内联圆角带，悬浮态自然贴合卡底 */}
-        {approvals.length > 0 ? (
-          <div className={embedded ? 'mx-3 mb-2.5 flex flex-col gap-1.5' : 'flex flex-col'}>
-            {approvals.map((approval) => (
-              <button
-                key={approval.approvalId}
-                type="button"
-                data-slot="board-approval-strip"
-                onClick={() => focusApproval(approval.approvalId)}
-                className={
-                  embedded
-                    ? 'flex w-full min-w-0 items-center justify-between gap-2 rounded-lg border border-amber/30 bg-amber/10 px-2.5 py-1.5 text-left text-xs text-amber transition-colors duration-150 hover:bg-amber/15 focus-visible:outline-2 focus-visible:outline-primary'
-                    : 'flex w-full min-w-0 items-center justify-between gap-2 border-t border-amber/30 bg-amber/10 px-3.5 py-2 text-left text-xs text-amber transition-colors duration-150 hover:bg-amber/15 focus-visible:outline-2 focus-visible:outline-primary'
-                }
-              >
-                <span className="flex min-w-0 items-center gap-1.5">
-                  <ShieldAlert className="size-3.5 shrink-0" aria-hidden="true" />
-                  <span className="truncate font-medium">待审批 · {approval.toolName}</span>
-                </span>
-                <span className="shrink-0 rounded-md bg-primary px-2 py-0.5 text-[10.5px] font-medium text-primary-foreground">
-                  去处理
-                </span>
-              </button>
-            ))}
+          {effectiveCwd ? (
+            <button
+              type="button"
+              title={`复制工作目录：${effectiveCwd}`}
+              aria-label="复制工作目录"
+              onClick={copyPath}
+              className="mt-[11px] flex w-full items-center gap-2 rounded-md bg-muted/50 px-1.5 py-[5px] font-mono text-[11px] text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-primary"
+            >
+              <Folder aria-hidden="true" className="size-3.5 shrink-0" />
+              <span dir="rtl" className="flex-1 truncate text-left select-text"><bdi>{effectiveCwd}</bdi></span>
+              <Copy aria-hidden="true" className="size-[13px] shrink-0" />
+            </button>
+          ) : null}
           </div>
-        ) : null}
+          </VelvetCollapse>
+        </div>
+        {git ? <GitStatusCard git={git} scope={scope} paneIdx={paneIdx} /> : null}
       </div>
+      {approvals.length > 0 ? (
+        <div className={embedded ? 'mx-3 mb-2.5 flex flex-col gap-1.5' : 'flex flex-col overflow-hidden rounded-b-[inherit]'}>
+          {approvals.map((approval) => (
+            <button
+              key={approval.approvalId}
+              type="button"
+              data-slot="board-approval-strip"
+              onClick={() => focusApproval(approval.approvalId)}
+              className={`flex w-full min-w-0 items-center justify-between gap-2 border-amber/30 bg-amber/10 text-left text-xs text-amber transition-colors duration-150 hover:bg-amber/15 focus-visible:outline-2 focus-visible:outline-primary ${embedded ? 'rounded-lg border px-2.5 py-1.5' : 'border-t px-3.5 py-2'}`}
+            >
+              <span className="flex min-w-0 items-center gap-1.5">
+                <ShieldAlert className="size-3.5 shrink-0" aria-hidden="true" />
+                <span className="truncate font-medium">待审批 · {approval.toolName}</span>
+              </span>
+              <span className="shrink-0 rounded-md bg-primary px-2 py-0.5 text-[10.5px] font-medium text-primary-foreground">去处理</span>
+            </button>
+          ))}
+        </div>
+      ) : null}
     </section>
   );
 }

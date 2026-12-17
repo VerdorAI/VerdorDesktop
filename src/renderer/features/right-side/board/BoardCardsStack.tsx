@@ -1,5 +1,6 @@
 import type * as React from 'react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
+import type { BoardCardId } from '@shared/board-preferences';
 import { useNavigate } from '@tanstack/react-router';
 import { m } from 'motion/react';
 import { useShallow } from 'zustand/react/shallow';
@@ -9,6 +10,7 @@ import { useTerminalTasks } from '@/features/terminal/useTerminalTasks';
 import {
   CHOREO_STAGGER_BOARD_CARD_SEC,
   SPRING_VELVET_CARD,
+  SPRING_VELVET_DISMISS,
   computeStaggerDelaySec,
   resolveEffectiveMotionMode,
   resolveVelvetTransition,
@@ -26,12 +28,14 @@ import { useUiStore } from '@/stores/ui.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 import { AgentsCard } from './AgentsCard';
 import { DeliverablesCard } from './DeliverablesCard';
-import { GitStatusCard } from './GitStatusCard';
+import { useBoardSort } from './useBoardSort';
 import { PluginStatusCard } from './PluginStatusCard';
 import { ProjectContextCard } from './ProjectContextCard';
 import { TerminalsCard } from './TerminalsCard';
 
 export interface BoardCardsStackProps {
+  /** 外部看板的可见目标；退场期间保留卡片和滚动容器。 */
+  visible?: boolean;
   paneIdx?: 0 | 1;
   embedded?: boolean;
   overlay?: boolean;
@@ -47,6 +51,7 @@ export interface BoardCardsStackProps {
 
 /** 在内嵌平铺看板与外部裸浮看板之间复用同一组语义卡片。 */
 export function BoardCardsStack({
+  visible = true,
   paneIdx = 0,
   embedded = false,
   overlay = false,
@@ -71,6 +76,7 @@ export function BoardCardsStack({
       externalSubagents: state.view.externalSubagents,
       turnStatus: state.view.turnStatus,
       sessionUsage: state.view.sessionUsage,
+      contextWindow: state.view.contextWindow,
       items: state.view.items,
     })),
   );
@@ -96,7 +102,8 @@ export function BoardCardsStack({
   const activeNodeId = useConnectionStore((state) => state.activeNodeId);
   const resolvedMotionMode = useUiStore((state) => state.resolvedMotionMode);
   const isWindowVisible = useUiStore((state) => state.isWindowVisible);
-  const [playCardStagger] = useState(() => useUiStore.getState().sessionBoardRevealSeq > 0);
+  const order = useUiStore((state) => state.boardCardOrder);
+  const statusLimit = useUiStore((state) => state.boardStatusLimit);
   const gitStatus = cachedGitStatus;
 
   const activeSessionId = overviewView.session?.sessionId || sessionId || '';
@@ -178,6 +185,9 @@ export function BoardCardsStack({
     () =>
       selectLiveOverviewSnapshot({
         view: overviewView as unknown as SessionViewState,
+        contextPercent: overviewView.contextWindow && overviewView.contextWindow.maxTokens > 0
+          ? (overviewView.contextWindow.usedTokens / overviewView.contextWindow.maxTokens) * 100
+          : undefined,
         workspaceRoot,
         taskWorkspaceRoot: canonicalRoot,
         gitStatus,
@@ -212,6 +222,8 @@ export function BoardCardsStack({
   const projectNode = (
     <ProjectContextCard
       project={snapshot.project}
+      git={snapshot.git}
+      paneIdx={paneIdx}
       embedded={embedded}
       overlay={overlay}
       floatingWidthPx={floatingWidthPx}
@@ -222,17 +234,6 @@ export function BoardCardsStack({
       onFloatingWidthPointerMove={onFloatingWidthPointerMove}
       onFloatingWidthPointerUp={onFloatingWidthPointerUp}
       onFloatingWidthPointerCancel={onFloatingWidthPointerCancel}
-    />
-  );
-
-  const gitNode = (
-    <GitStatusCard
-      git={snapshot.git}
-      paneIdx={paneIdx}
-      workspaceRoot={focusWorkspaceRoot}
-      firstChange={gitStatus?.changes[0]?.path}
-      embedded={embedded}
-      overlay={overlay}
     />
   );
 
@@ -260,6 +261,7 @@ export function BoardCardsStack({
   const statusNode = (
     <PluginStatusCard
       items={snapshot.pluginStatuses}
+      statusLimit={statusLimit}
       workspaceRoot={workspaceRoot}
       sessionId={sessionId ?? undefined}
       embedded={embedded}
@@ -267,20 +269,37 @@ export function BoardCardsStack({
     />
   );
 
+  const cards: Record<BoardCardId, React.ReactNode> = {
+    agents: snapshot.agentsAndWatchers.totalCount ? agentsNode : null,
+    terminals: snapshot.terminals.length ? terminalsNode : null,
+    status: snapshot.pluginStatuses.length ? statusNode : null,
+    deliverables: snapshot.deliverables.length ? deliverablesNode : null,
+  };
+  const ids = order.filter((id) => cards[id] !== null);
+  const { preview, ...sortEvents } = useBoardSort(ids);
   const effectiveMotionMode = resolveEffectiveMotionMode(resolvedMotionMode, isWindowVisible);
-  const wrapCard = (index: number, node: React.ReactNode) => {
-    if (!playCardStagger || effectiveMotionMode === 'off') {
-      return node;
+  const wrapCard = (id: BoardCardId | 'project', index: number) => {
+    const node = id === 'project' ? projectNode : cards[id];
+    const key = id === 'project' ? undefined : id;
+    if (embedded) {
+      return (
+        <div key={id} data-board-key={key} className="relative min-w-0 break-inside-avoid [&:not(:first-child)]:before:mx-4 [&:not(:first-child)]:before:block [&:not(:first-child)]:before:h-px [&:not(:first-child)]:before:bg-border/55">
+          {node}
+        </div>
+      );
     }
-    const cardTransition = resolveVelvetTransition(resolvedMotionMode, SPRING_VELVET_CARD, {
-      delaySec: 0.06 + computeStaggerDelaySec(index, CHOREO_STAGGER_BOARD_CARD_SEC),
-      isWindowVisible,
+    const delay = computeStaggerDelaySec(visible ? index : ids.length - index, CHOREO_STAGGER_BOARD_CARD_SEC);
+    const hidden = { opacity: 0, x: effectiveMotionMode === 'full' ? '110%' : '0%' };
+    const transition = resolveVelvetTransition(resolvedMotionMode, visible ? SPRING_VELVET_CARD : SPRING_VELVET_DISMISS, {
+      delaySec: delay, isWindowVisible, dragging: draggingWidth,
     });
     return (
       <m.div
-        initial={effectiveMotionMode === 'reduced' ? { opacity: 0 } : { opacity: 0, y: 14 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={cardTransition}
+        key={id}
+        data-board-key={key}
+        initial={visible && effectiveMotionMode !== 'off' ? hidden : false}
+        animate={visible ? { opacity: 1, x: '0%' } : hidden}
+        transition={transition}
         className="min-w-0"
       >
         {node}
@@ -288,35 +307,18 @@ export function BoardCardsStack({
     );
   };
 
-  if (embedded) {
-    return (
-      <div
-        data-slot="board-cards-stack"
-        data-board-embedded="true"
-        className="grid min-w-0 grid-cols-1 @min-[600px]:grid-cols-2"
-      >
-        <div className="relative flex min-w-0 flex-col @min-[600px]:after:pointer-events-none @min-[600px]:after:absolute @min-[600px]:after:top-3 @min-[600px]:after:right-0 @min-[600px]:after:bottom-3 @min-[600px]:after:w-px @min-[600px]:after:bg-border/60 @min-[600px]:after:content-[''] @min-[600px]:[&>section:last-child]:after:hidden">
-          {wrapCard(0, projectNode)}
-          {wrapCard(1, gitNode)}
-          {wrapCard(2, terminalsNode)}
-        </div>
-        <div className="flex min-w-0 flex-col [&>section:last-child]:after:hidden">
-          {wrapCard(3, agentsNode)}
-          {wrapCard(4, deliverablesNode)}
-          {wrapCard(5, statusNode)}
-        </div>
-      </div>
-    );
-  }
-
   return (
-    <div data-slot="board-cards-stack" data-board-embedded="false" className="flex min-w-0 flex-col gap-2.5">
-      {wrapCard(0, projectNode)}
-      {wrapCard(1, gitNode)}
-      {wrapCard(2, agentsNode)}
-      {wrapCard(3, terminalsNode)}
-      {wrapCard(4, deliverablesNode)}
-      {wrapCard(5, statusNode)}
+    <div
+      {...sortEvents}
+      data-slot="board-cards-stack"
+      data-board-embedded={embedded}
+      className={embedded
+        ? 'min-w-0 @min-[600px]:columns-2 @min-[600px]:gap-0 @min-[600px]:[&>div:nth-child(3)]:break-before-column @min-[600px]:[&>div:nth-child(3)]:before:hidden'
+        : 'flex min-w-0 flex-col gap-2.5'}
+    >
+      {wrapCard('project', 0)}
+      {ids.map((id, index) => wrapCard(id, index + 1))}
+      {preview}
     </div>
   );
 }

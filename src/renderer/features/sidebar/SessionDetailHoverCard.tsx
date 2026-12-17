@@ -48,6 +48,10 @@ export interface SessionDetailHoverCardProps {
   displayTitle: string;
   /** 侧边栏互斥状态指示器。 */
   indicator: SidebarSessionIndicator;
+  /** 看板任务结束态比侧边栏的空闲态更具体。 */
+  statusOverride?: IndicatorDetailMeta;
+  side?: 'left' | 'right';
+  taskMeta?: string;
   /** 外部禁用开关（如右键菜单打开时传入 `true` 立即收起并阻止弹出）。 */
   disabled?: boolean;
   /** 独立使用时的触发元素；会话列表传入已停稳的锚点，不为每一行挂载 Trigger。 */
@@ -123,10 +127,22 @@ function resolveModelLabel(session: SessionSummary__Output): {
 /**
  * `[Renderer]` 侧边栏单条对话卡片的完整元数据悬浮详情卡。
  */
-export const SessionDetailHoverCard: React.FC<SessionDetailHoverCardProps> = ({
+type ActivityDetailProps = Omit<SessionDetailHoverCardProps, 'session' | 'indicator'> & {
+  session?: never;
+  indicator?: never;
+  activity: { status: IndicatorDetailMeta; time?: string; detail?: string; footer?: string };
+};
+
+export const SessionDetailHoverCard: React.FC<
+  (SessionDetailHoverCardProps & { activity?: never }) | ActivityDetailProps
+> = ({
+  activity,
   session,
   displayTitle,
   indicator,
+  statusOverride,
+  side = 'right',
+  taskMeta,
   disabled = false,
   children,
   hover,
@@ -141,11 +157,11 @@ export const SessionDetailHoverCard: React.FC<SessionDetailHoverCardProps> = ({
   const sessions = useSessionStore((s) => s.sessions);
 
   const forkedFromTitle = React.useMemo(() => {
-    const sourceId = (session.forkedFromSessionId || '').trim();
+    const sourceId = (session?.forkedFromSessionId || '').trim();
     if (!sourceId) return '';
     const parent = sessions.find((item) => item.sessionId === sourceId);
     return parent?.title?.trim() || sourceId;
-  }, [session.forkedFromSessionId, sessions]);
+  }, [session?.forkedFromSessionId, sessions]);
 
   const isBlocked = Boolean(disabled || editSessionModalId);
   const nativeTitleGuard = useSuppressNativeTitleDomGuard(!isBlocked);
@@ -208,19 +224,19 @@ export const SessionDetailHoverCard: React.FC<SessionDetailHoverCardProps> = ({
       event.stopPropagation();
       setOpen(false);
       syncHoverOcclusion(false);
-      useUiStore.getState().openEditSessionModal(session.sessionId, false);
+      if (session) useUiStore.getState().openEditSessionModal(session.sessionId, false);
     },
-    [session.sessionId, syncHoverOcclusion],
+    [session, syncHoverOcclusion],
   );
 
   const mounts = React.useMemo(
-    () => resolveSessionMounts(session, projectsById),
+    () => session ? resolveSessionMounts(session, projectsById) : [],
     [projectsById, session],
   );
-  const tags = session.tags ?? [];
-  const statusMeta = INDICATOR_DETAIL_META[indicator];
-  const relativeTime = formatRelativeTime(parseSessionTimestamp(session));
-  const modelMeta = resolveModelLabel(session);
+  const tags = session?.tags ?? [];
+  const statusMeta = activity ? activity.status : statusOverride ?? INDICATOR_DETAIL_META[indicator];
+  const relativeTime = session ? formatRelativeTime(parseSessionTimestamp(session)) : activity.time;
+  const modelMeta = session ? resolveModelLabel(session) : null;
 
   const popupMotionClass =
     resolvedMotionMode === 'full'
@@ -252,7 +268,7 @@ export const SessionDetailHoverCard: React.FC<SessionDetailHoverCardProps> = ({
           onFocus={hover?.hold}
           onBlur={hover?.leave}
           positionMethod="fixed"
-          side="right"
+          side={side}
           align="start"
           sideOffset={10}
           collisionPadding={12}
@@ -260,7 +276,7 @@ export const SessionDetailHoverCard: React.FC<SessionDetailHoverCardProps> = ({
         >
           <PreviewCard.Popup
             data-slot="session-detail-hover-card"
-            data-session-id={session.sessionId}
+            data-session-id={session?.sessionId}
             className={cn(
               'popover-glass w-[312px] max-w-[320px] rounded-xl border border-border p-3.5 text-popover-foreground outline-none select-none',
               popupMotionClass,
@@ -289,6 +305,7 @@ export const SessionDetailHoverCard: React.FC<SessionDetailHoverCardProps> = ({
                 </span>
               </div>
 
+              {taskMeta && <p className="line-clamp-3 break-words text-[11.5px] text-muted-foreground">{taskMeta}</p>}
               {forkedFromTitle ? (
                 <div
                   data-slot="session-detail-forked-from"
@@ -300,6 +317,12 @@ export const SessionDetailHoverCard: React.FC<SessionDetailHoverCardProps> = ({
               ) : null}
             </div>
 
+            {activity ? (
+              <div className="mt-3.5 space-y-2 text-xs text-muted-foreground">
+                {activity.detail && <p className="line-clamp-6 break-words">{activity.detail}</p>}
+                {activity.footer && <p className="break-all font-mono text-[11px]">{activity.footer}</p>}
+              </div>
+            ) : session && modelMeta && <>
             {/* 关联项目完整列表（留白自然区隔，零 border-t 横线） */}
             <div className="mt-3.5 space-y-1.5">
               <div className="flex items-center justify-between text-[11px] font-medium text-muted-foreground">
@@ -423,6 +446,7 @@ export const SessionDetailHoverCard: React.FC<SessionDetailHoverCardProps> = ({
                 <span>编辑对话…</span>
               </button>
             </div>
+            </>}
           </PreviewCard.Popup>
         </PreviewCard.Positioner>
       </PreviewCard.Portal>

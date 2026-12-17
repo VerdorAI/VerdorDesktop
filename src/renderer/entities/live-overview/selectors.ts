@@ -35,6 +35,9 @@ export interface LiveTerminalItem {
   readonly uptimeLabel: string;
   readonly createdUnixMs?: number;
   readonly running: boolean;
+  readonly projectName?: string;
+  readonly outcome?: 'done' | 'failed' | 'cancelled';
+  readonly exitCode?: number;
   readonly previewPort?: string;
   readonly previewUrl?: string;
 }
@@ -42,6 +45,7 @@ export interface LiveTerminalItem {
 export interface LiveSubAgentItem {
   readonly id: string;
   readonly sessionId?: string;
+  readonly session?: SessionSummary__Output;
   readonly subagentId?: string;
   readonly kind?: 'subsession' | 'external_subagent' | 'tool_delegate';
   readonly role: string;
@@ -268,6 +272,7 @@ export function selectLiveOverviewSnapshot(input: LiveOverviewInput): LiveOvervi
     subAgents.set(child.sessionId, {
       id: child.sessionId,
       sessionId: child.sessionId,
+      session: child,
       kind: 'subsession',
       role: child.title?.trim() || '协作任务',
       status,
@@ -526,22 +531,29 @@ export function selectLiveOverviewSnapshot(input: LiveOverviewInput): LiveOvervi
   }
 
   const terminals = (input.tasks ?? []).flatMap((task): LiveTerminalItem[] => {
-    if (task.status !== 'TASK_STATUS_RUNNING') return [];
+    const running = task.status === 'TASK_STATUS_RUNNING';
+    if (!running && task.status !== 'TASK_STATUS_EXITED' && task.status !== 'TASK_STATUS_KILLED' && task.status !== 'TASK_STATUS_FAILED') return [];
     if (task.scope !== 'TASK_SCOPE_WORKSPACE' && task.scope !== 'TASK_SCOPE_SESSION') return [];
     const user = task.scope === 'TASK_SCOPE_WORKSPACE';
     if (user ? task.workspaceRoot !== (input.taskWorkspaceRoot ?? workspaceRoot) : !activeSessionId || task.sessionId !== activeSessionId) return [];
     const detected = input.detectedLocalUrls?.[task.taskId];
-    const previewPort = extractPreviewPortFromCommand(detected || task.command);
+    const previewPort = running ? extractPreviewPortFromCommand(detected || task.command) : undefined;
+    const created = Number(task.createdUnixMs);
+    const end = running ? now : Number(task.updatedUnixMs);
     return [{
       taskId: task.taskId,
       scope: user ? 'user' : 'agent',
       title: task.title || task.command || 'Shell',
       command: task.command,
-      uptimeLabel: Number(task.createdUnixMs) > 0 ? durationLabel(now - Number(task.createdUnixMs)) : '',
-      createdUnixMs: Number(task.createdUnixMs) || undefined,
-      running: true,
+      projectName: extractProjectName(task.workspaceRoot || workspaceRoot),
+      uptimeLabel: created > 0 ? durationLabel(end - created) : '',
+      createdUnixMs: created || undefined,
+      running,
+      outcome: running ? undefined : task.status === 'TASK_STATUS_KILLED' ? 'cancelled'
+        : task.status === 'TASK_STATUS_FAILED' || task.exitCode !== 0 ? 'failed' : 'done',
+      exitCode: task.status === 'TASK_STATUS_EXITED' ? task.exitCode : undefined,
       previewPort,
-      previewUrl: detected || (previewPort ? `http://localhost:${previewPort}` : undefined),
+      previewUrl: previewPort ? detected || `http://localhost:${previewPort}` : undefined,
     }];
   });
 

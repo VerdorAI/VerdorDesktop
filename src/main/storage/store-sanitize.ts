@@ -15,6 +15,7 @@ import type {
   RightSideModuleId,
 } from '../../shared/types';
 import { resolveTimelinePreferences } from '../../shared/types/preferences';
+import { normalizeBoardLimit, normalizeBoardOrder } from '../../shared/board-preferences';
 import { sanitizeFontPreferences } from '../../shared/font-sanitize';
 
 // ==============================
@@ -376,6 +377,8 @@ export function sanitizePreferences(
   if (typeof input.webLinkPreviewEnabled === 'boolean') {
     sanitized.webLinkPreviewEnabled = input.webLinkPreviewEnabled;
   }
+  if (input.boardCardOrder !== undefined) sanitized.boardCardOrder = normalizeBoardOrder(input.boardCardOrder);
+  if (input.boardStatusLimit !== undefined) sanitized.boardStatusLimit = normalizeBoardLimit(input.boardStatusLimit);
   if (input.boardPlacement === 'embedded' || input.boardPlacement === 'floating') {
     sanitized.boardPlacement = input.boardPlacement;
   }

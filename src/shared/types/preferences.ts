@@ -7,6 +7,7 @@
  * 主进程 `DesktopStore` 在写入磁盘前会对字段做白名单过滤与边界钳位。
  */
 
+import type { BoardCardId } from '../board-preferences';
 import type { BambooCapabilitiesConfig__Output } from '../gen/verdor/core/v1/BambooCapabilitiesConfig';
 import type { CustomAcpProviderSummary, CustomAcpProviderSummary__Output } from '../gen/verdor/core/v1/CustomAcpProviderSummary';
 import type { DeleteCustomAcpProviderResponse__Output } from '../gen/verdor/core/v1/DeleteCustomAcpProviderResponse';
@@ -621,7 +622,7 @@ export function normalizeConfigSummaryResponse(
       const appsObj =
         (raw?.computerUseAllowedApps as { appIds?: unknown; app_ids?: unknown } | null | undefined) ??
         (rawRecord?.computer_use_allowed_apps as { appIds?: unknown; app_ids?: unknown } | null | undefined);
-      if (appsObj === null || appsObj === undefined || typeof appsObj !== object) {
+      if (appsObj === null || appsObj === undefined || typeof appsObj !== 'object') {
         return null;
       }
       const rawIds = appsObj.appIds ?? appsObj.app_ids;
@@ -1082,6 +1083,10 @@ export interface DesktopPreferences {
   floatingOverlayHeightPct?: number;
   /** 实况看板外部悬浮态宽度像素值（`300`–`520`，默认 `356`，可拖动首张项目卡左右调节）。 */
   floatingBoardWidthPx?: number;
+  /** 看板活动分组顺序，工作区首卡不参与。 */
+  boardCardOrder?: readonly BoardCardId[];
+  /** 看板中显示的活动状态上限，3–15 条。 */
+  boardStatusLimit?: number;
   /** Markdown 排版风格预设（`design/0023`，默认 `'crisp'`）。 */
   markdownPreset?: MarkdownTypographyPreset;
   /** Markdown 阅读字号尺度（`design/0023`，默认 `'md'`）。 */
