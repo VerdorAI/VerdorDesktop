@@ -66,6 +66,7 @@ import { ArchiveSnapshotBanner, useArchivedSession } from '@/features/archive/Ar
 import { ChatTimeline } from './ChatTimeline';
 import {
   AskCollapsedRimContent,
+  QueueCollapsedRimContent,
   RemoteQueueItemActions,
   RemoteQueueRimContent,
   SubSessionApprovalRedirectRimContent,
@@ -489,6 +490,7 @@ export function SessionChatPage({
   onDraftMarkupChangeRef.current = composerProps?.onDraftMarkupChange;
   const [clearingRemoteQueue, setClearingRemoteQueue] = React.useState(false);
   const [collapsedAskKey, setCollapsedAskKey] = React.useState('');
+  const [collapsedQueueSessionKey, setCollapsedQueueSessionKey] = React.useState('');
 
   const isControlledDraft = composerProps?.draftMarkup !== undefined;
   const draftMarkup = isControlledDraft ? (composerProps?.draftMarkup ?? '') : localDraftMarkup;
@@ -1508,6 +1510,17 @@ export function SessionChatPage({
   const hasRemoteQueue = canRetrieve || recoverable.length > 0 ||
     remoteQueue?.deliveryState === 'pending' || remoteQueue?.deliveryState === 'dispatching' ||
     (!remoteQueue?.issuesComplete && (remoteQueue?.deliveryState === 'unknown' || remoteQueue?.deliveryState === 'rejected'));
+  const hasAnyQueue = hasRemoteQueue || hasLocalQueue;
+  const queueCollapseScopeKey = sessionKey || '__draft__';
+  const isQueueCollapsed =
+    hasAnyQueue && !editingQueueItem && collapsedQueueSessionKey === queueCollapseScopeKey;
+
+  React.useEffect(() => {
+    if ((!hasAnyQueue || Boolean(editingQueueItem)) && collapsedQueueSessionKey) {
+      setCollapsedQueueSessionKey('');
+    }
+  }, [collapsedQueueSessionKey, editingQueueItem, hasAnyQueue]);
+
   const lastAcceptedRef = React.useRef('');
   React.useEffect(() => {
     if (remoteQueue?.deliveryState !== 'accepted' || !remoteQueue.deliveryId) return;
@@ -1621,8 +1634,11 @@ export function SessionChatPage({
       });
     }
 
-    // 20 · 待发暂存队列（远端 / 本机队列）
-    if (hasRemoteQueue || hasLocalQueue) {
+    // 20 · 待发暂存队列（远端 / 本机队列，支持一键向下暂收为单行摘要条以免遮挡主对话时间线）
+    if (hasAnyQueue) {
+      const totalQueueCount =
+        remoteSteering.length + remoteFollowUp.length + localQueue.items.length;
+      const isQueuePaused = hasRemoteQueue ? Boolean(remoteQueue?.paused) : localQueuePaused;
       composerDockedRims.push({
         key: `queued-messages:${sessionKey}`,
         priority: DOCKED_RIM_PRIORITY.QUEUE,
@@ -1630,6 +1646,18 @@ export function SessionChatPage({
         floatingAnchor: 'stack-top',
         tone: !hasRemoteQueue && localQueuePaused ? 'amber' : 'default',
         dataSlot: 'queued-messages-rim-dock',
+        collapsed: isQueueCollapsed,
+        collapsedDataSlot: 'queued-messages-collapsed-bar',
+        collapsedAriaLabel: '已收起的待发队列',
+        collapsedContent: (
+          <QueueCollapsedRimContent
+            totalCount={totalQueueCount}
+            paused={isQueuePaused}
+            recoverableCount={recoverable.length}
+            statusLabel={hasRemoteQueue ? statusLabel : '本机待发暂存队列'}
+            onExpand={() => setCollapsedQueueSessionKey('')}
+          />
+        ),
         content: (
           <div className="min-h-0 divide-y divide-border/60 overflow-y-auto overscroll-contain">
             {hasRemoteQueue ? (
@@ -1656,6 +1684,7 @@ export function SessionChatPage({
                 onQueueAction={(action, id) => void handleQueueAction(action, id)}
                 onRecoverDraft={appendRecovered}
                 renderItemActions={remoteItemActions}
+                onCollapse={() => setCollapsedQueueSessionKey(queueCollapseScopeKey)}
               />
             ) : null}
             {hasLocalQueue ? (
@@ -1672,6 +1701,11 @@ export function SessionChatPage({
                 onMoveUpItem={localQueue.moveUp}
                 onRemoveItem={handleWithdrawLocalQueueItem}
                 onClearAll={localQueue.clear}
+                onCollapse={
+                  !hasRemoteQueue
+                    ? () => setCollapsedQueueSessionKey(queueCollapseScopeKey)
+                    : undefined
+                }
               />
             ) : null}
           </div>

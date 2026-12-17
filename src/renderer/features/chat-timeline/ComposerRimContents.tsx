@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { DockedRimRow, QueueStackLayers } from '@/components/ui/docked-rim';
 import { VelvetCollapse } from '@/components/ui/velvet-collapse';
+import { cn } from '@/lib/utils';
 
 // ==============================
 // 导出纯业务内容子组件
@@ -60,6 +61,80 @@ export const AskCollapsedRimContent: React.FC<AskCollapsedRimContentProps> = Rea
   },
 );
 AskCollapsedRimContent.displayName = 'AskCollapsedRimContent';
+
+/**
+ * {@link QueueCollapsedRimContent} 属性。
+ */
+export interface QueueCollapsedRimContentProps {
+  /** 待发队列总条数（远端插入/排队 + 本机暂存合并计数）。 */
+  readonly totalCount: number;
+  /** 队列当前是否处于暂停状态。 */
+  readonly paused?: boolean;
+  /** 存在待人工核对草稿时的条数。 */
+  readonly recoverableCount?: number;
+  /** 可选远端状态标签文案（例如「已受理，等待发送」）。 */
+  readonly statusLabel?: string;
+  /** 点击展开恢复完整待发队列浮层的回调。 */
+  readonly onExpand: () => void;
+}
+
+/**
+ * `[Renderer]` 已暂收待发队列的顶沿托盘单行摘要内容（避免悬浮面板遮挡主对话时间线）。
+ */
+export const QueueCollapsedRimContent: React.FC<QueueCollapsedRimContentProps> = React.memo(
+  function QueueCollapsedRimContent({
+    totalCount,
+    paused = false,
+    recoverableCount = 0,
+    statusLabel,
+    onExpand,
+  }) {
+    const summaryLabel =
+      recoverableCount > 0 ? `${recoverableCount} 条待核对` : statusLabel || '等待发送';
+    const isAlertTone = paused || recoverableCount > 0;
+
+    return (
+      <DockedRimRow className="py-1.5 text-[11.5px]">
+        <button
+          type="button"
+          data-slot="queued-messages-expand-row"
+          onClick={onExpand}
+          aria-label={totalCount > 0 ? `展开待发队列（共 ${totalCount} 条）` : '展开待发队列'}
+          className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-left tx-fast hover:text-primary"
+        >
+          <span
+            aria-hidden="true"
+            className={cn(
+              'size-1.5 shrink-0 rounded-full',
+              isAlertTone ? 'bg-amber' : 'bg-primary dot-running',
+            )}
+          />
+          <span className="truncate font-medium text-foreground">
+            {paused ? '已暂停 · ' : ''}
+            {summaryLabel}
+          </span>
+          {totalCount > 0 ? (
+            <span className="shrink-0 font-mono text-[11px] text-muted-foreground tabular">
+              {totalCount} 条
+            </span>
+          ) : null}
+        </button>
+        <button
+          type="button"
+          data-slot="queued-messages-expand-btn"
+          onClick={onExpand}
+          aria-label="展开待发队列"
+          title="展开队列"
+          className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-sm bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-primary tx-fast hover:bg-primary/18"
+        >
+          <span>展开</span>
+          <ChevronUp className="size-3" strokeWidth={2} aria-hidden="true" />
+        </button>
+      </DockedRimRow>
+    );
+  },
+);
+QueueCollapsedRimContent.displayName = 'QueueCollapsedRimContent';
 
 /**
  * {@link SubSessionApprovalRedirectRimContent} 属性。
@@ -257,6 +332,8 @@ export interface RemoteQueueRimContentProps {
     canPromote: boolean,
     canInsertInTurn?: boolean,
   ) => React.ReactNode;
+  /** 可选向下暂收整个待发队列浮层的回调（收起为单行摘要条，不遮挡主对话时间线）。 */
+  readonly onCollapse?: () => void;
 }
 
 /**
@@ -280,6 +357,7 @@ export const RemoteQueueRimContent: React.FC<RemoteQueueRimContentProps> = React
     onQueueAction,
     onRecoverDraft,
     renderItemActions,
+    onCollapse,
     defaultExpanded = false,
   }) {
     const count = steering.length + followUp.length;
@@ -361,6 +439,18 @@ export const RemoteQueueRimContent: React.FC<RemoteQueueRimContentProps> = React
             <div className="flex min-w-0 items-center gap-2 font-medium text-foreground">{summary}</div>
           )}
           <div className="flex shrink-0 items-center gap-0.5 text-muted-foreground">
+            {onCollapse ? (
+              <button
+                type="button"
+                data-slot="remote-queue-collapse-btn"
+                aria-label="收起待发队列以查看对话"
+                title="收起队列"
+                onClick={onCollapse}
+                className="flex size-6 cursor-pointer items-center justify-center rounded-md tx-fast hover:bg-accent hover:text-foreground"
+              >
+                <ChevronDown className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+              </button>
+            ) : null}
             {paused && hasPendingRemote ? (
               <button
                 type="button"

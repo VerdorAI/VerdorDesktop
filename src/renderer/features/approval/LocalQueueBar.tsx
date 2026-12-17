@@ -1,5 +1,15 @@
 import * as React from 'react';
-import { ArrowUp, ChevronDown, ChevronUp, Pencil, Play, SendHorizontal, Trash2, X } from 'lucide-react';
+import {
+  ArrowUp,
+  ChevronDown,
+  ChevronsDown,
+  ChevronUp,
+  Pencil,
+  Play,
+  SendHorizontal,
+  Trash2,
+  X,
+} from 'lucide-react';
 import {
   buildLocalQueueStorageKey,
   deserializeLocalQueueItems,
@@ -49,6 +59,8 @@ export interface LocalQueueBarProps {
   readonly onRemoveItem: (itemId: string) => void;
   /** 可选一键清空整条本机待发队列的回调。 */
   readonly onClearAll?: () => void;
+  /** 可选向下暂收整个待发队列浮层的回调（收起为单行摘要条，不遮挡主对话时间线）。 */
+  readonly onCollapse?: () => void;
   /** 多条待发时是否默认展开为完整列表；默认 `false` 呈向上叠层堆叠，点击可展开。 */
   readonly defaultExpanded?: boolean;
   /**
@@ -559,6 +571,7 @@ export const LocalQueueBar = React.memo(function LocalQueueBar({
   onMoveUpItem,
   onRemoveItem,
   onClearAll,
+  onCollapse,
   defaultExpanded = false,
   variant = 'card',
   bare = false,
@@ -715,6 +728,23 @@ export const LocalQueueBar = React.memo(function LocalQueueBar({
         </span>
 
         <div className="flex shrink-0 items-center gap-1">
+          {onCollapse ? (
+            <button
+              type="button"
+              data-slot="local-queue-collapse-sheet"
+              aria-label="收起待发队列以查看对话"
+              title="收起队列"
+              onClick={onCollapse}
+              className="flex size-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground tx-fast hover:bg-accent hover:text-foreground"
+            >
+              {items.length > 1 && !isStacked ? (
+                <ChevronsDown className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+              ) : (
+                <ChevronDown className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+              )}
+            </button>
+          ) : null}
+
           {isPaused && onResume ? (
             <button
               type="button"
