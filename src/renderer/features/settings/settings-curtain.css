@@ -1,0 +1,71 @@
+/* 全页设置魔术帘：只把前景的两个左栏从页面快照中提取出来。
+   右边的正文、标题栏、悬浮工具与输入舱留在同一张 root 快照里，不参与布局重排。 */
+html[data-settings-curtain='workbench'] [data-slot='workbench-navigation'] [data-slot='activity-bar'],
+html[data-settings-curtain='settings'] [data-slot='settings-modal'] [data-slot='activity-bar'] {
+  view-transition-name: verdor-rail;
+}
+
+/* 两个侧栏独立命名，避免自定义宽度与设置栏的 240px 之间发生拉伸。 */
+html[data-settings-curtain='workbench'] [data-slot='floating-sidebar-motion'] {
+  view-transition-name: verdor-sessions;
+}
+html[data-settings-curtain='settings'] [data-slot='settings-nav'] {
+  view-transition-name: verdor-preferences;
+}
+
+html[data-settings-curtain]::view-transition {
+  background: var(--sidebar);
+  --curtain-shift: 6px;
+  --curtain-duration: 220ms;
+  --curtain-ease: var(--spring-velvet-card-css);
+}
+html[data-settings-curtain='fade']::view-transition {
+  --curtain-shift: 0px;
+  --curtain-duration: 120ms;
+  --curtain-ease: var(--ease-velvet-micro);
+}
+html[data-settings-curtain]::view-transition-group(*) {
+  animation: none;
+}
+html[data-settings-curtain]::view-transition-group(verdor-rail) {
+  z-index: var(--z-local-float);
+}
+html[data-settings-curtain]::view-transition-old(verdor-rail) {
+  animation: none;
+  opacity: 0;
+}
+html[data-settings-curtain]::view-transition-new(verdor-rail) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+
+/* 新旧快照同拍交叉淡化，位移只提示方向。 */
+html[data-settings-curtain]::view-transition-group(verdor-sessions),
+html[data-settings-curtain]::view-transition-group(verdor-preferences) {
+  --curtain-shift: -8px;
+}
+html[data-settings-curtain]::view-transition-old(verdor-sessions),
+html[data-settings-curtain]::view-transition-old(verdor-preferences),
+html[data-settings-curtain]::view-transition-old(root) {
+  animation: curtain-out var(--curtain-duration) var(--curtain-ease) both;
+}
+html[data-settings-curtain]::view-transition-new(verdor-sessions),
+html[data-settings-curtain]::view-transition-new(verdor-preferences),
+html[data-settings-curtain]::view-transition-new(root) {
+  animation: curtain-in var(--curtain-duration) var(--curtain-ease) both;
+}
+/* 两张主画布亮度互补，避免淡化中途透出底色。 */
+html[data-settings-curtain]::view-transition-image-pair(root) {
+  isolation: isolate;
+}
+html[data-settings-curtain]::view-transition-old(root),
+html[data-settings-curtain]::view-transition-new(root) {
+  mix-blend-mode: plus-lighter;
+}
+
+@keyframes curtain-out {
+  to { transform: translateX(var(--curtain-shift)); opacity: 0; }
+}
+@keyframes curtain-in {
+  from { transform: translateX(var(--curtain-shift)); opacity: 0; }
+}

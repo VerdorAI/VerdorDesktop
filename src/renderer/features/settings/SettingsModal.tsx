@@ -14,7 +14,9 @@
 import * as React from 'react';
 import { Dialog as DialogPrimitive } from '@base-ui/react/dialog';
 import { useRouter } from '@tanstack/react-router';
-import { m } from 'motion/react';
+import { useSettingsCurtain } from './useSettingsCurtain';
+import './settings-curtain.css';
+import { AnimatePresence, m } from 'motion/react';
 import { ArrowLeft, ChevronRight, Search, X } from 'lucide-react';
 import { ModalLayerContext, ModalOcclusionTracker } from '@/components/ui/modal-layer-context';
 import { EASE_OUT_EXPO, REDUCED_FADE_MAX_MS, TRANSITION_INSTANT } from '@/lib/motion';
@@ -103,7 +105,7 @@ const MOBILE_QUERY = '(max-width: 767px)';
 export const SettingsModal: React.FC<SettingsModalProps> = ({ activityBar, className }) => {
   const router = useRouter({ warn: false });
   const activeNodeId = useConnectionStore((s) => s.activeNodeId);
-  const open = useUiStore((s) => s.settingsModalOpen);
+  const requestedOpen = useUiStore((s) => s.settingsModalOpen);
   const activeSection = useUiStore((s) => s.settingsActiveSection);
   const focusRowId = useUiStore((s) => s.settingsFocusRowId);
   const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
@@ -113,6 +115,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ activityBar, class
   const closeSettingsModal = useUiStore((s) => s.closeSettingsModal);
 
   const isMobile = useIsNarrowViewport();
+  const isWindowVisible = useUiStore((s) => s.isWindowVisible);
+  const open = useSettingsCurtain(
+    requestedOpen,
+    activityBar && !isMobile && isWindowVisible ? resolvedMotionMode : 'off',
+  );
   const [mobileStep, setMobileStep] = React.useState<'nav' | 'detail'>('nav');
   const [searchQuery, setSearchQuery] = React.useState('');
   const [highlightedRowId, setHighlightedRowId] = React.useState<string | null>(null);
@@ -574,7 +581,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ activityBar, class
         {open ? <ModalOcclusionTracker /> : null}
         <DialogPrimitive.Backdrop
           data-slot="settings-modal-backdrop"
-          className="verdor-modal-backdrop fixed inset-0 z-[var(--z-modal)] bg-[rgba(30,29,26,0.30)] dark:bg-[rgba(10,11,14,0.56)]"
+          className={cn('fixed inset-0 z-[var(--z-modal)] bg-background', isMobile && 'verdor-modal-backdrop')}
         />
         <DialogPrimitive.Viewport className="pointer-events-none fixed inset-0 z-[var(--z-modal)] flex">
           <DialogPrimitive.Popup
@@ -707,15 +714,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ activityBar, class
                               <X className="size-4" strokeWidth={1.75} aria-hidden />
                             </DialogPrimitive.Close>
                           )}
-                      </header>
-                        <m.div
-                          key={activeSection}
-                          initial={panelMotion.initial}
-                          animate={panelMotion.animate}
-                          transition={panelMotion.transition}
-                        >
-                          {renderActiveSection()}
-                        </m.div>
+                        </header>
+                        {/* 首次显示由整页过渡接管，避免叠加分区的纵向入场。 */}
+                        <AnimatePresence initial={false}>
+                          <m.div
+                            key={activeSection}
+                            initial={panelMotion.initial}
+                            animate={panelMotion.animate}
+                            transition={panelMotion.transition}
+                          >
+                            {renderActiveSection()}
+                          </m.div>
+                        </AnimatePresence>
                       </div>
                     </div>
                   </>
