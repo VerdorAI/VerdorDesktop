@@ -80,7 +80,30 @@ export const SidebarHoverPeek: React.FC<SidebarHoverPeekProps> = ({
   const sidebarPeekOpen = useUiStore((s) => s.sidebarPeekOpen);
   const setSidebarPeekOpen = useUiStore((s) => s.setSidebarPeekOpen);
 
+  const fullMotion = useUiStore((s) => s.resolvedMotionMode === 'full');
   const [overlayLocked, setOverlayLocked] = React.useState(false);
+  const isVisible = enabled && supportsFineHover && (sidebarPeekOpen || overlayLocked);
+  const [retainPanel, setRetainPanel] = React.useState(false);
+  const drawerRef = React.useRef<HTMLDivElement>(null);
+
+  // 首次挂载由 @starting-style 入场；关闭时仅等待面板自身的 CSS 过渡，重开则取消回收。
+  React.useLayoutEffect(() => {
+    if (isVisible) {
+      setRetainPanel(true);
+      return;
+    }
+    const transitions = drawerRef.current?.firstElementChild?.getAnimations?.() ?? [];
+    if (!transitions.length) {
+      setRetainPanel(false);
+      return;
+    }
+    let cancelled = false;
+    void Promise.allSettled(transitions.map((animation) => animation.finished)).then(() => {
+      if (!cancelled) setRetainPanel(false);
+    });
+    return () => { cancelled = true; };
+  }, [isVisible]);
+
   const overlayLockedRef = React.useRef(false);
   const pointerInsideRef = React.useRef(false);
   const enterTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -222,7 +245,8 @@ export const SidebarHoverPeek: React.FC<SidebarHoverPeekProps> = ({
     return null;
   }
 
-  const isVisible = sidebarPeekOpen || overlayLocked;
+  const slide = fullMotion ? 'starting:transform-[translateX(-115%)]' : '';
+  const slideOut = fullMotion ? 'transform-[translateX(-115%)]' : '';
 
   return (
     <>
@@ -236,6 +260,7 @@ export const SidebarHoverPeek: React.FC<SidebarHoverPeekProps> = ({
       />
 
       <div
+        ref={drawerRef}
         data-slot="sidebar-hover-peek"
         data-open={isVisible ? 'true' : 'false'}
         inert={!isVisible}
@@ -244,18 +269,20 @@ export const SidebarHoverPeek: React.FC<SidebarHoverPeekProps> = ({
         onMouseEnter={handleDrawerEnter}
         onMouseLeave={handleDrawerLeave}
       >
-        <SidebarPanel
-          floating
-          isPeek
-          onPinSidebar={handlePin}
-          onNavigateDone={handleNavigateDone}
-          onOverlayLockChange={handleOverlayLockChange}
-          className={
-            isVisible
-              ? 'translate-x-0 opacity-100 pointer-events-auto'
-              : '-translate-x-[115%] opacity-0 pointer-events-none'
-          }
-        />
+        {(isVisible || retainPanel) && (
+          <SidebarPanel
+            floating
+            isPeek
+            onPinSidebar={handlePin}
+            onNavigateDone={handleNavigateDone}
+            onOverlayLockChange={handleOverlayLockChange}
+            className={
+              isVisible
+                ? `starting:opacity-0 pointer-events-auto ${slide}`
+                : `opacity-0 pointer-events-none ${slideOut}`
+            }
+          />
+        )}
       </div>
     </>
   );
