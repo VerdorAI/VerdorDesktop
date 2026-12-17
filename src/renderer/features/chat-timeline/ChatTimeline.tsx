@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { ErrorMessage } from '@/components/common/ErrorMessage';
+import { ScrollEdgeBlurFade } from '@/components/common/ScrollEdgeBlurFade';
 import { AlertTriangle, ArrowDown, Loader2, RefreshCw, X } from 'lucide-react';
 import { useChatStageWidth } from '@/app/layout/chatStageWidth';
 import { VerdorBrandIcon } from '@/components/icons/index';
@@ -1156,6 +1157,13 @@ export const ChatTimeline = React.memo(function ChatTimeline({
           }
         />
       )}
+
+      {/* 仅对滚动视口上下沿施加平滑 Alpha 渐入渐出，无额外遮罩层与滤镜。 */}
+      <ScrollEdgeBlurFade
+        getScrollElement={getActiveScrollElement}
+        observeKey={`${activeSessionId ?? ''}:${loadingSnapshot ? 'loading' : 'ready'}:${committedTurns.length}`}
+        topHeightPx={hasFloatingPlan ? 52 : 44}
+      />
 
       {/* 仅使用透明度与位移的合成层吸底按钮，避免触发重排或绘制闪烁；锁定底层滚动期间隐藏防干扰。 */}
       <div

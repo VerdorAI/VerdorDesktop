@@ -375,6 +375,32 @@ body.resizing-row .tx-sheet {
   );
 }
 
+/* 直接衰减视口上下沿内容 alpha，透出真实主题底色与环境光；第二张遮罩保留右侧 6px 浮动滚动条。 */
+[data-scroll-edge-viewport] {
+  --verdor-edge-top: 0px;
+  --verdor-edge-bottom: 0px;
+  mask-image:
+    linear-gradient(
+      to bottom,
+      transparent 0,
+      rgb(0 0 0 / 6%) calc(var(--verdor-edge-top) * 0.15),
+      rgb(0 0 0 / 28%) calc(var(--verdor-edge-top) * 0.35),
+      rgb(0 0 0 / 65%) calc(var(--verdor-edge-top) * 0.6),
+      rgb(0 0 0 / 94%) calc(var(--verdor-edge-top) * 0.85),
+      black var(--verdor-edge-top),
+      black calc(100% - var(--verdor-edge-bottom)),
+      rgb(0 0 0 / 94%) calc(100% - var(--verdor-edge-bottom) * 0.85),
+      rgb(0 0 0 / 65%) calc(100% - var(--verdor-edge-bottom) * 0.6),
+      rgb(0 0 0 / 28%) calc(100% - var(--verdor-edge-bottom) * 0.35),
+      rgb(0 0 0 / 6%) calc(100% - var(--verdor-edge-bottom) * 0.15),
+      transparent 100%
+    ),
+    linear-gradient(black, black);
+  mask-size: 100% 100%, 6px 100%;
+  mask-position: center, right;
+  mask-repeat: no-repeat;
+}
+
 .popover-glass {
   background-color: color-mix(in srgb, var(--popover) 98.5%, transparent);
   border-color: var(--popover-border, var(--border));

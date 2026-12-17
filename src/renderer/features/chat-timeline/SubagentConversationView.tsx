@@ -14,6 +14,7 @@
 import * as React from 'react';
 import { ArrowLeft, Bot, Eye, Loader2, ShieldAlert, Square } from 'lucide-react';
 import { ChatStageResizeHandles, useChatStageWidth } from '@/app/layout/chatStageWidth';
+import { ScrollEdgeBlurFade } from '@/components/common/ScrollEdgeBlurFade';
 import {
   buildSubagentTimelineTurn,
   type ExternalSubagentState,
@@ -130,6 +131,7 @@ export function SubagentConversationView({
   const view = useSessionStore((s) => s.view);
   const chatStageStyle = useUiStore((s) => s.chatStageStyle);
   const [cancelling, setCancelling] = React.useState(false);
+  const scrollRef = React.useRef<HTMLDivElement | null>(null);
 
   const { externalSubagent, parentTool } = React.useMemo(
     () => resolveSubagentContext(view.items, view.externalSubagents, subagentId),
@@ -352,47 +354,55 @@ export function SubagentConversationView({
       </header>
 
       {/* 中间对话阅读廊：100% 复用主对话 MessageTurn 渲染管线（审批统一收口于主对话，此处恒传空审批集） */}
-      <div
-        data-slot="subagent-view-scroll"
-        data-timeline-scroll
-        style={reserveStyle}
-        className="min-h-0 flex-1 overflow-y-auto px-6 py-6"
-      >
-        <div style={stageMaxWidthStyle} className="mx-auto w-full space-y-6">
-          {hasVisibleBody ? (
-            <MessageTurn
-              key={`${view.session?.sessionId}:${effectiveSubagentId}`}
-              turn={subTurn}
-              isActiveTurn={isLive}
-              isLatestTurn
-              isHydrated={!isLive}
-              capabilities={view.capabilities}
-              onOpenDiff={onOpenDiff}
-              canFork={false}
-              canRollback={false}
-              canRollbackFiles={false}
-              chatStageStyle={chatStageStyle}
-            />
-          ) : (
-            <div className="rounded-xl border border-border/70 bg-card/70 px-5 py-6 text-center text-[13px] text-muted-foreground">
-              {isLive ? '子代理正在后台初始化并收集上下文，请稍候…' : '暂无可展示的执行记录。'}
-            </div>
-          )}
+      <div className="isolate relative flex min-h-0 flex-1 flex-col">
+        <div
+          ref={scrollRef}
+          data-slot="subagent-view-scroll"
+          data-timeline-scroll
+          style={reserveStyle}
+          className="verdor-floating-scrollbar min-h-0 flex-1 overflow-y-auto px-6 py-6"
+        >
+          <div style={stageMaxWidthStyle} className="mx-auto w-full space-y-6">
+            {hasVisibleBody ? (
+              <MessageTurn
+                key={`${view.session?.sessionId}:${effectiveSubagentId}`}
+                turn={subTurn}
+                isActiveTurn={isLive}
+                isLatestTurn
+                isHydrated={!isLive}
+                capabilities={view.capabilities}
+                onOpenDiff={onOpenDiff}
+                canFork={false}
+                canRollback={false}
+                canRollbackFiles={false}
+                chatStageStyle={chatStageStyle}
+              />
+            ) : (
+              <div className="rounded-xl border border-border/70 bg-card/70 px-5 py-6 text-center text-[13px] text-muted-foreground">
+                {isLive ? '子代理正在后台初始化并收集上下文，请稍候…' : '暂无可展示的执行记录。'}
+              </div>
+            )}
 
-          {isLive ? (
-            <div
-              data-slot="subagent-live-progress"
-              className="flex items-center gap-2 text-[12.5px] text-muted-foreground"
-            >
-              <Loader2 className="size-3.5 spin-slow text-primary" strokeWidth={1.75} />
-              <span>
-                {hasRichProgress
-                  ? '子代理正在继续推进任务，新步骤与输出将实时同步…'
-                  : '子代理正在执行任务，实时步骤与输出将同步显示于此…'}
-              </span>
-            </div>
-          ) : null}
+            {isLive ? (
+              <div
+                data-slot="subagent-live-progress"
+                className="flex items-center gap-2 text-[12.5px] text-muted-foreground"
+              >
+                <Loader2 className="size-3.5 spin-slow text-primary" strokeWidth={1.75} />
+                <span>
+                  {hasRichProgress
+                    ? '子代理正在继续推进任务，新步骤与输出将实时同步…'
+                    : '子代理正在执行任务，实时步骤与输出将同步显示于此…'}
+                </span>
+              </div>
+            ) : null}
+          </div>
         </div>
+        <ScrollEdgeBlurFade
+          scrollRef={scrollRef}
+          observeKey={`${view.session?.sessionId ?? ''}:${effectiveSubagentId}:${subTurn.items.length}:${isLive ? 'live' : 'done'}`}
+          rightInsetPx={10}
+        />
       </div>
 
       {/* 底部只读提示栏：严格无对话框 / 无输入舱；有待审批时引导回到主对话统一裁决 */}

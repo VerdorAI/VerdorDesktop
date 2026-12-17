@@ -12,8 +12,8 @@
  *
  * - **无 Store 纯复用通用组件**（仅依赖 Props、React 上下文与底层 UI 原语，可独立复用及单测）：
  *   {@link AsyncActionButton}、{@link CodeBlock}、{@link DiffViewer}（含 {@link parseUnifiedDiff}）、
- *   {@link EmptyState}、{@link KeyValueTable}、{@link MermaidDiagram}、{@link SearchFilterInput}、
- *   {@link ShortcutBadge}、{@link StatusIndicator}、{@link VirtualList}；
+ *   {@link EmptyState}、{@link KeyValueTable}、{@link MermaidDiagram}、{@link ScrollEdgeBlurFade}、
+ *   {@link SearchFilterInput}、{@link ShortcutBadge}、{@link StatusIndicator}、{@link VirtualList}；
  * - **工作台全局浮层组件**（直接订阅渲染层 Zustand Store 或路由上下文，通常仅挂载于主工作台壳层）：
  *   {@link CommandPalette}（依赖 `useUiStore` / `useSessionStore` / `useConnectionStore` 与 TanStack Router）、
  *   {@link QuitGuardHud}（监听主进程 {@link QuitGuardState} 退出保护胶囊提示）、
@@ -49,6 +49,7 @@ export * from './DiffViewer';
 export * from './EmptyState';
 export * from './KeyValueTable';
 export * from './MermaidDiagram';
+export * from './ScrollEdgeBlurFade';
 export * from './SearchFilterInput';
 export * from './ShortcutBadge';
 export * from './StatusIndicator';
