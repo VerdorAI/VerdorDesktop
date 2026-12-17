@@ -1,24 +1,15 @@
 /**
- * `[Renderer]` 设置悬浮大卡片「智能体与引擎」独立分区（`scope: 'device'`，对应 `design/0045` 与 `design/0046`）。
+ * `[Renderer]` 设置页面「智能体引擎」独立分区（`scope: 'device'`）。
  *
  * @remarks
- * 按五大生态分区清晰组织智能体与外部编码助手：
- * 1. 幽篁内置与原生引擎（Bamboo / Antigravity / Pi / Claude Code / Codex + 隔离模式控制）；
- * 2. 国际编码助手（精选置顶 + 更多折叠展开）；
- * 3. 国内编码助手（精选置顶 + 更多折叠展开）；
- * 4. 开源编码助手（精选置顶 + 更多折叠展开）；
- * 5. 自定义外部助手（支持增删改，仅展示脱敏 `envKeys`）；
- * 底部保留智能体能力对比矩阵供按需核验。
+ * 按三段精简分组组织编码引擎与外部助手：
+ * 1. 幽篁原生适配引擎（Pi / Claude Code / Codex）；
+ * 2. 其他助手（统一汇总所有外部目录助手，已安装与精选置顶，更多折叠展开）；
+ * 3. 自定义外部助手（支持增删改，仅展示脱敏 `envKeys`）。
  */
 
 import * as React from 'react';
-import {
-  ChevronDown,
-  Plus,
-  RefreshCw,
-  ShieldCheck,
-  Shuffle,
-} from 'lucide-react';
+import { ChevronDown, Plus, RefreshCw } from 'lucide-react';
 import type {
   CustomAcpProviderSummary__Output,
   GetConfigSummaryResponse__Output,
@@ -31,16 +22,14 @@ import type {
 import { AsyncActionButton, EmptyState } from '@/components/common';
 import { Button } from '@/components/ui/button';
 import { filterVisibleProviders } from '@/features/composer/providerCatalog';
-import { HarnessIsolationPanel, HarnessMatrixView } from '@/features/harness-config';
 import { cn } from '@/lib/utils';
 import { getVerdorClient } from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
 import { useUiStore } from '@/stores/ui.store';
 import { AcpAuthDialog } from '../components/AcpAuthDialog';
 import { AcpProviderCard } from '../components/AcpProviderCard';
-import { BambooControlCard } from '../components/BambooControlCard';
 import { CustomAcpProviderDialog } from '../components/CustomAcpProviderDialog';
-import { SettingsGroupCard } from '../components/SettingRow';
+import { SettingsSectionDivider } from '../components/SettingRow';
 
 // ==============================
 // 导出属性契约与辅助分组函数
@@ -115,16 +104,24 @@ const CatalogGroupBucket: React.FC<CatalogGroupBucketProps> = ({
   const [expandedCurated, setExpandedCurated] = React.useState(false);
 
   const visibleItems = React.useMemo(() => {
-    const featured = items.filter((item) => item.tier !== 'HARNESS_CATALOG_TIER_CURATED');
-    const promotedCurated = items.filter(
-      (item) => item.tier === 'HARNESS_CATALOG_TIER_CURATED' && isInstalledCatalogHarness(item),
-    );
-    return [...featured, ...promotedCurated];
+    const installed: HarnessInfo__Output[] = [];
+    const featuredUninstalled: HarnessInfo__Output[] = [];
+    for (const item of items) {
+      if (isInstalledCatalogHarness(item) || item.available) {
+        installed.push(item);
+      } else if (item.tier !== 'HARNESS_CATALOG_TIER_CURATED') {
+        featuredUninstalled.push(item);
+      }
+    }
+    return [...installed, ...featuredUninstalled];
   }, [items]);
   const collapsedCurated = React.useMemo(
     () =>
       items.filter(
-        (item) => item.tier === 'HARNESS_CATALOG_TIER_CURATED' && !isInstalledCatalogHarness(item),
+        (item) =>
+          item.tier === 'HARNESS_CATALOG_TIER_CURATED' &&
+          !isInstalledCatalogHarness(item) &&
+          !item.available,
       ),
     [items],
   );
@@ -139,7 +136,7 @@ const CatalogGroupBucket: React.FC<CatalogGroupBucketProps> = ({
     >
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <div className="flex items-baseline gap-2">
-          <h3 className="text-[15px] font-medium leading-6 text-foreground">
+          <h3 className="text-[15.5px] font-semibold leading-6 tracking-[-0.015em] text-foreground">
             {title}
           </h3>
           <span className="font-mono text-[11.5px] text-muted-foreground/80 tabular">
@@ -224,11 +221,9 @@ export const AgentsEnginesSection: React.FC<AgentsEnginesSectionProps> = ({ focu
   const harnessesProbing = useConnectionStore((s) => s.harnessesProbing);
   const refreshHarnesses = useConnectionStore((s) => s.refreshHarnesses);
   const nodeKey = activeNodeId || endpointAddress || 'default';
-  const openSettingsModal = useUiStore((s) => s.openSettingsModal);
   const pushToast = useUiStore((s) => s.pushToast);
 
   const [summary, setSummary] = React.useState<GetConfigSummaryResponse__Output | null>(null);
-  const [summaryLoading, setSummaryLoading] = React.useState(false);
   const [checkingUpdates, setCheckingUpdates] = React.useState(false);
   const [catalogUpdates, setCatalogUpdates] = React.useState<
     readonly HarnessCatalogVersionEntry__Output[]
@@ -246,7 +241,6 @@ export const AgentsEnginesSection: React.FC<AgentsEnginesSectionProps> = ({ focu
   const fetchSummary = React.useCallback(async () => {
     const gen = ++summaryGenRef.current;
     const expectedNodeKey = activeNodeKeyRef.current;
-    setSummaryLoading(true);
     try {
       const data = await getVerdorClient().getConfigSummary();
       if (summaryGenRef.current !== gen || activeNodeKeyRef.current !== expectedNodeKey) return;
@@ -254,10 +248,6 @@ export const AgentsEnginesSection: React.FC<AgentsEnginesSectionProps> = ({ focu
       useConnectionStore.getState().setConfigSummary(data);
     } catch {
       if (summaryGenRef.current !== gen || activeNodeKeyRef.current !== expectedNodeKey) return;
-    } finally {
-      if (summaryGenRef.current === gen && activeNodeKeyRef.current === expectedNodeKey) {
-        setSummaryLoading(false);
-      }
     }
   }, []);
 
@@ -306,10 +296,6 @@ export const AgentsEnginesSection: React.FC<AgentsEnginesSectionProps> = ({ focu
     }
   }, [checkingUpdates, pushToast, refreshHarnesses]);
 
-  const handleGoAddProvider = React.useCallback(() => {
-    openSettingsModal('models', 'settings-row-model-providers');
-  }, [openSettingsModal]);
-
   const visibleHarnesses = React.useMemo(() => filterVisibleProviders(harnesses), [harnesses]);
 
   const configByProviderId = React.useMemo(() => {
@@ -344,9 +330,7 @@ export const AgentsEnginesSection: React.FC<AgentsEnginesSectionProps> = ({ focu
 
   const grouped = React.useMemo(() => {
     const nativeExternal: HarnessInfo__Output[] = [];
-    const international: HarnessInfo__Output[] = [];
-    const domestic: HarnessInfo__Output[] = [];
-    const openSource: HarnessInfo__Output[] = [];
+    const otherAssistants: HarnessInfo__Output[] = [];
     const customList: HarnessInfo__Output[] = [];
     const seenCustomIds = new Set<string>();
 
@@ -360,12 +344,8 @@ export const AgentsEnginesSection: React.FC<AgentsEnginesSectionProps> = ({ focu
         if (h.kind !== 'HARNESS_KIND_BAMBOO') {
           nativeExternal.push(h);
         }
-      } else if (group === 'HARNESS_GROUP_INTERNATIONAL') {
-        international.push(h);
-      } else if (group === 'HARNESS_GROUP_DOMESTIC') {
-        domestic.push(h);
       } else {
-        openSource.push(h);
+        otherAssistants.push(h);
       }
     }
 
@@ -407,7 +387,7 @@ export const AgentsEnginesSection: React.FC<AgentsEnginesSectionProps> = ({ focu
       });
     }
 
-    return { nativeExternal, international, domestic, openSource, customList };
+    return { nativeExternal, otherAssistants, customList };
   }, [summary?.customAcpProviders, visibleHarnesses]);
 
   const handleAcpMutated = React.useCallback(() => {
@@ -441,7 +421,7 @@ export const AgentsEnginesSection: React.FC<AgentsEnginesSectionProps> = ({ focu
     <div
       data-slot="settings-section-agents"
       aria-label="智能体与引擎"
-      className="flex flex-col gap-8"
+      className="flex flex-col gap-6"
     >
       {/* 顶部极简生态摘要与批量动作栏（无外层套娃卡片） */}
       <div
@@ -498,17 +478,7 @@ export const AgentsEnginesSection: React.FC<AgentsEnginesSectionProps> = ({ focu
         </div>
       </div>
 
-      {/* 分区一：幽篁内置与原生引擎 */}
-      <BambooControlCard
-        key={`bamboo-${nodeKey}`}
-        nodeKey={nodeKey}
-        summary={summary}
-        loading={summaryLoading}
-        focused={focusRowId === 'settings-row-bamboo-control'}
-        onOpenAddProvider={handleGoAddProvider}
-        onConfigMutated={handleConfigMutated}
-      />
-
+      {/* 分区一：幽篁原生适配引擎 */}
       {grouped.nativeExternal.length > 0 ? (
         <section
           data-settings-row-id="settings-row-agents-native"
@@ -520,7 +490,7 @@ export const AgentsEnginesSection: React.FC<AgentsEnginesSectionProps> = ({ focu
         >
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <div className="flex items-baseline gap-2">
-              <h3 className="text-[15px] font-medium leading-6 text-foreground">
+              <h3 className="text-[15.5px] font-semibold leading-6 tracking-[-0.015em] text-foreground">
                 幽篁原生适配引擎
               </h3>
               <span className="font-mono text-[11.5px] text-muted-foreground/80 tabular">
@@ -546,49 +516,28 @@ export const AgentsEnginesSection: React.FC<AgentsEnginesSectionProps> = ({ focu
         </section>
       ) : null}
 
-      {/* 分区二：国际编码助手 */}
+      {/* 分区二：其他助手（不再区分国际 / 国内 / 开源） */}
+      {grouped.nativeExternal.length > 0 && grouped.otherAssistants.length > 0 ? (
+        <SettingsSectionDivider />
+      ) : null}
       <CatalogGroupBucket
-        groupId="international"
-        rowId="settings-row-agents-international"
-        focused={focusRowId === 'settings-row-agents-international'}
-        title="国际编码助手"
+        groupId="others"
+        rowId="settings-row-agents-others"
+        focused={focusRowId === 'settings-row-agents-others'}
+        title="其他助手"
         description="支持本机优先探测、一键托管安装与统一登录认证"
-        items={grouped.international}
+        items={grouped.otherAssistants}
         configByProviderId={configByProviderId}
         updatesByProviderId={updatesByProviderId}
         onOpenAuth={setAuthTarget}
         onMutated={handleAcpMutated}
       />
 
-      {/* 分区三：国内编码助手 */}
-      <CatalogGroupBucket
-        groupId="domestic"
-        rowId="settings-row-agents-domestic"
-        focused={focusRowId === 'settings-row-agents-domestic'}
-        title="国内编码助手"
-        description="精选主流国产编程助手，开箱即用并支持独立托管升级"
-        items={grouped.domestic}
-        configByProviderId={configByProviderId}
-        updatesByProviderId={updatesByProviderId}
-        onOpenAuth={setAuthTarget}
-        onMutated={handleAcpMutated}
-      />
+      {grouped.nativeExternal.length > 0 || grouped.otherAssistants.length > 0 ? (
+        <SettingsSectionDivider />
+      ) : null}
 
-      {/* 分区四：开源编码助手 */}
-      <CatalogGroupBucket
-        groupId="open-source"
-        rowId="settings-row-agents-open-source"
-        focused={focusRowId === 'settings-row-agents-open-source'}
-        title="开源编码助手"
-        description="社区活跃的多模型开源编码助手，支持自定义模型与工具生态"
-        items={grouped.openSource}
-        configByProviderId={configByProviderId}
-        updatesByProviderId={updatesByProviderId}
-        onOpenAuth={setAuthTarget}
-        onMutated={handleAcpMutated}
-      />
-
-      {/* 分区五：自定义外部助手 */}
+      {/* 分区三：自定义外部助手 */}
       <section
         data-settings-row-id="settings-row-agents-custom"
         data-slot="settings-agents-group-custom"
@@ -599,7 +548,7 @@ export const AgentsEnginesSection: React.FC<AgentsEnginesSectionProps> = ({ focu
       >
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-baseline gap-2">
-            <h3 className="text-[15px] font-medium leading-6 text-foreground">
+            <h3 className="text-[15.5px] font-semibold leading-6 tracking-[-0.015em] text-foreground">
               自定义外部助手
             </h3>
             <span className="font-mono text-[11.5px] text-muted-foreground/80 tabular">
@@ -641,50 +590,6 @@ export const AgentsEnginesSection: React.FC<AgentsEnginesSectionProps> = ({ focu
           </div>
         )}
       </section>
-
-      {/* 外部智能体隔离模式对比卡片 + 实时配置面板 */}
-      <SettingsGroupCard
-        rowId="settings-row-harnesses-isolation"
-        focused={focusRowId === 'settings-row-harnesses-isolation'}
-        dataSlot="settings-harnesses-isolation-card"
-      >
-        <div className="space-y-4">
-          <div
-            data-slot="settings-isolation-compare-cards"
-            className="grid grid-cols-1 gap-2.5 sm:grid-cols-2"
-          >
-            <div className="rounded-lg border border-primary/25 bg-primary/5 p-3">
-              <div className="flex items-center gap-2 text-[12.5px] font-medium text-foreground">
-                <ShieldCheck className="size-3.5 text-primary" strokeWidth={1.75} aria-hidden="true" />
-                <span>Verdor 托管接管（推荐）</span>
-              </div>
-              <p className="mt-1 text-[11.5px] leading-relaxed text-muted-foreground">
-                屏蔽外部引擎杂乱的全局技能与 MCP 配置，统一由幽篁下发，同时保留账号登录态。
-              </p>
-            </div>
-            <div className="rounded-lg border border-border bg-secondary/45 p-3">
-              <div className="flex items-center gap-2 text-[12.5px] font-medium text-foreground">
-                <Shuffle className="size-3.5 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
-                <span>透传引擎原有配置</span>
-              </div>
-              <p className="mt-1 text-[11.5px] leading-relaxed text-muted-foreground">
-                完全沿用外部引擎在本机已有的个人配置文件与扩展环境，适合保留既有习惯。
-              </p>
-            </div>
-          </div>
-
-          <HarnessIsolationPanel key={nodeKey} />
-        </div>
-      </SettingsGroupCard>
-
-      {/* 智能体能力对比矩阵 */}
-      <SettingsGroupCard
-        rowId="settings-row-harnesses-matrix"
-        focused={focusRowId === 'settings-row-harnesses-matrix'}
-        dataSlot="settings-harnesses-matrix-card"
-      >
-        <HarnessMatrixView key={nodeKey} />
-      </SettingsGroupCard>
 
       {/* 统一流式认证弹窗 */}
       <AcpAuthDialog

@@ -36,6 +36,7 @@ import {
 } from '@/features/composer/providerCatalog';
 import { formatAgentDisplayLabel } from '@/features/sidebar/projectTreeHelpers';
 import { AcpProviderCard, supportsUnifiedAcpAuth } from '@/features/settings/components/AcpProviderCard';
+import { AdvancedCapabilitiesSection } from '@/features/settings/sections/AdvancedCapabilitiesSection';
 import { AgentsEnginesSection } from '@/features/settings/sections/AgentsEnginesSection';
 import {
   INITIAL_CONNECTION_STATE,
@@ -301,7 +302,7 @@ describe('W3.2 设置页生态分区与 AcpProviderCard 渲染校验', () => {
     expect(html).toContain('CORP_API_TOKEN');
   });
 
-  it('AgentsEnginesSection 渲染 5 个生态分区、检查更新按钮与添加自定义助手入口', () => {
+  it('AgentsEnginesSection 保留幽篁原生适配引擎、合并其他助手与自定义助手，并移除高阶能力与对比矩阵', () => {
     useConnectionStore.setState({
       connection: {
         ...INITIAL_CONNECTION_STATE,
@@ -354,11 +355,24 @@ describe('W3.2 设置页生态分区与 AcpProviderCard 渲染校验', () => {
     expect(html).toContain('检查更新');
     expect(html).toContain('幽篁原生适配引擎');
     expect(html).toContain('Claude Code');
-    expect(html).toContain('国际编码助手');
-    expect(html).toContain('国内编码助手');
-    expect(html).toContain('开源编码助手');
+    expect(html).toContain('其他助手');
+    expect(html).toContain('Cursor');
+    expect(html).toContain('Kimi Code CLI');
+    expect(html).toContain('OpenCode');
+    expect(html).not.toContain('国际编码助手');
+    expect(html).not.toContain('国内编码助手');
+    expect(html).not.toContain('开源编码助手');
+    expect(html).not.toContain('data-slot="settings-bamboo-control-card"');
+    expect(html).not.toContain('data-slot="settings-harnesses-isolation-card"');
+    expect(html).not.toContain('data-slot="settings-harnesses-matrix-card"');
     expect(html).toContain('自定义外部助手');
     expect(html).toContain('添加自定义助手');
+
+    const advancedHtml = renderToStaticMarkup(React.createElement(AdvancedCapabilitiesSection));
+    expect(advancedHtml).toContain('data-slot="settings-section-advanced"');
+    expect(advancedHtml).toContain('data-slot="settings-bamboo-control-card"');
+    expect(advancedHtml).toContain('data-slot="settings-harnesses-isolation-card"');
+    expect(advancedHtml).not.toContain('data-slot="settings-harnesses-matrix-card"');
   });
 
   it('P1-11: 系统版已安装但未装托管版时仍展示「安装托管版」，共存时展示来源切换控件', () => {
@@ -523,6 +537,6 @@ describe('W3.2 设置页生态分区与 AcpProviderCard 渲染校验', () => {
     expect(html).toContain('JetBrains Junie');
     // 未安装的 curated 助手仍在折叠区，且折叠计数为 1（剔除已提升的 3 款）
     expect(html).not.toContain('Grok CLI');
-    expect(html).toContain('展开更多国际编码助手 (1)');
+    expect(html).toContain('展开更多其他助手 (1)');
   });
 });

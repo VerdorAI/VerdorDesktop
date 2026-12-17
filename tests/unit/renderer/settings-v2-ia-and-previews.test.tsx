@@ -41,8 +41,8 @@ afterEach(() => {
 });
 
 describe('Settings V2 信息架构、作用域语义与可视化预览编排', () => {
-  it('SETTINGS_NAV_SECTIONS 精确维护 4 组 · 11 项扁平菜单与 5 app / 6 device 作用域划分', () => {
-    expect(SETTINGS_NAV_SECTIONS).toHaveLength(11);
+  it('SETTINGS_NAV_SECTIONS 精确维护 4 组 · 13 项扁平菜单与 5 app / 8 device 作用域划分', () => {
+    expect(SETTINGS_NAV_SECTIONS).toHaveLength(13);
     const appSections = SETTINGS_NAV_SECTIONS.filter((s) => s.scope === 'app').map((s) => s.id);
     const deviceSections = SETTINGS_NAV_SECTIONS.filter((s) => s.scope === 'device').map(
       (s) => s.id,
@@ -51,10 +51,12 @@ describe('Settings V2 信息架构、作用域语义与可视化预览编排', (
     expect(deviceSections).toEqual([
       'models',
       'agents',
+      'advanced',
       'instructions',
       'projects',
       'conversations',
       'browser',
+      'computer',
     ]);
   });
 
@@ -129,7 +131,7 @@ describe('Settings V2 信息架构、作用域语义与可视化预览编排', (
     useUiStore.setState({ boardPlacement: 'embedded' });
     const embeddedHtml = renderToStaticMarkup(React.createElement(AppearanceSection));
     expect(embeddedHtml).toContain('data-slot="settings-theme-picker-grid"');
-    expect(embeddedHtml).toContain('data-slot="settings-chat-stage-picker-grid"');
+    expect(embeddedHtml).not.toContain('data-slot="settings-chat-stage-picker-grid"');
     expect(embeddedHtml).toContain('data-slot="settings-board-picker-grid"');
     expect(embeddedHtml).toContain('data-slot="settings-motion-micro-demo"');
     expect(embeddedHtml).not.toContain('data-slot="live-atelier-desk-preview"');
@@ -147,7 +149,14 @@ describe('Settings V2 信息架构、作用域语义与可视化预览编排', (
     expect(html).toContain('data-slot="settings-typography-section"');
     expect(html).toContain('data-slot="live-atelier-desk-preview"');
     expect(html).toContain('data-slot="atelier-inspect-hint"');
-    expect(html).toContain('data-slot="settings-markdown-preset"');
+    expect(html).toContain('data-slot="settings-ui-font-size"');
+    expect(html).toContain('data-slot="settings-ui-font-size-stepper"');
+    expect(html).toContain('data-slot="settings-markdown-scale"');
+    expect(html).toContain('data-slot="settings-prose-font-size-stepper"');
+    expect(html).toContain('data-slot="settings-font-code-scale"');
+    expect(html).toContain('data-slot="settings-code-font-size-stepper"');
+    expect(html).not.toContain('data-slot="settings-markdown-preset"');
+    expect(html).not.toContain('data-slot="settings-markdown-streaming"');
     expect(html).toContain('data-slot="settings-font-ui"');
     expect(html).toContain('data-slot="settings-font-code-ligatures"');
   });
@@ -175,7 +184,7 @@ describe('Settings V2 信息架构、作用域语义与可视化预览编排', (
   it('设置页无原生 <select>/<details> 控件回退，且自动归档锚点与搜索索引一致', () => {
     const appearanceHtml = renderToStaticMarkup(React.createElement(AppearanceSection));
     expect(appearanceHtml).not.toContain('<details');
-    expect(appearanceHtml).toContain('data-slot="settings-chat-stage-style-toggle"');
+    expect(appearanceHtml).not.toContain('data-slot="settings-chat-stage-style-toggle"');
     expect(appearanceHtml).toContain('data-slot="settings-board-preview-toggle"');
 
     const conversationsHtml = renderToStaticMarkup(

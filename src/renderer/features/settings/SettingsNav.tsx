@@ -20,14 +20,17 @@ import {
   KeyRound,
   Keyboard,
   Laptop,
+  Monitor,
   Palette,
   Puzzle,
   Search,
+  Sparkles,
   Type,
   X,
 } from 'lucide-react';
 import { formatKeybindingHint } from '@/lib/keybindings';
 import { cn } from '@/lib/utils';
+import { useHoverPlate } from '@/components/ui/useHoverPlate';
 import { getPlatformCapabilities, getVerdorClient } from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
 import { useProjectStore } from '@/stores/project.store';
@@ -90,7 +93,14 @@ export const SettingsNav: React.FC<SettingsNavProps> = ({
 
   const registeredRepoCount = useProjectStore((s) => s.registeredRepos.length);
   const customKeybindingsCount = useUiStore((s) => Object.keys(s.customKeybindings).length);
+  const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
+  const navHoverPlate = useHoverPlate({ coalesce: true });
   const [desktopVersionLabel, setDesktopVersionLabel] = React.useState<string | null>(null);
+
+  const hasSearchResults = Boolean(searchResultsNode);
+  React.useEffect(() => {
+    navHoverPlate.hide();
+  }, [hasSearchResults, isMobile, navHoverPlate.hide]);
 
   React.useEffect(() => {
     if (!isMobile) return;
@@ -185,7 +195,7 @@ export const SettingsNav: React.FC<SettingsNavProps> = ({
     onSelectSection(sectionId);
   };
 
-  const renderNavButton = (item: SettingsNavSectionMeta) => {
+  const renderNavButton = (item: SettingsNavSectionMeta, usePlate = true) => {
     const isActive = !hasSearchQuery && activeSection === item.id;
     return (
       <button
@@ -195,12 +205,20 @@ export const SettingsNav: React.FC<SettingsNavProps> = ({
         data-settings-scope={item.scope}
         aria-current={isActive ? 'page' : undefined}
         onClick={() => handleSelectNavItem(item.id)}
+        onMouseEnter={usePlate ? (event) => navHoverPlate.moveTo(event.currentTarget) : undefined}
+        onFocus={usePlate ? (event) => navHoverPlate.moveTo(event.currentTarget) : undefined}
         className={cn(
-          'relative flex h-[32px] w-full items-center justify-between gap-2 rounded-lg px-2.5 text-left text-[13px] tx-fast cursor-pointer',
-          !isMobile && 'rounded-md px-2 text-sm text-foreground',
+          'relative z-[1] flex h-[32px] w-full items-center justify-between gap-2 rounded-lg px-2.5 text-left text-[13px] tx-fast cursor-pointer',
+          !isMobile && 'px-2 text-sm text-foreground/90',
           isActive
-            ? 'bg-accent font-medium text-foreground'
-            : isMobile ? 'font-normal text-muted-foreground/90 hover:bg-accent/50 hover:text-foreground' : 'hover:bg-foreground/5',
+            ? 'bg-sidebar-accent font-medium text-foreground'
+            : usePlate
+              ? isMobile
+                ? 'font-normal text-muted-foreground/90 hover:text-foreground'
+                : 'hover:text-foreground'
+              : isMobile
+                ? 'font-normal text-muted-foreground/90 hover:bg-sidebar-accent/70 hover:text-foreground'
+                : 'hover:bg-sidebar-accent/70 hover:text-foreground',
         )}
       >
         <span className="flex min-w-0 items-center gap-2.5">
@@ -269,9 +287,9 @@ export const SettingsNav: React.FC<SettingsNavProps> = ({
     ? 'px-2.5 pb-1 text-[11px] font-medium tracking-[0.01em] text-muted-foreground/70'
     : 'px-2 pb-1.5 text-[13px] leading-5 text-muted-foreground';
   const renderGroup = (group: (typeof appGroups)[number]) => (
-    <div key={group.id} className={cn('flex shrink-0 flex-col', isMobile && 'gap-0.5')}>
+    <div key={group.id} className="flex shrink-0 flex-col gap-0.5">
       <div className={groupHeadingClass}>{group.label}</div>
-      {group.items.map(renderNavButton)}
+      {group.items.map((item) => renderNavButton(item, true))}
     </div>
   );
 
@@ -346,39 +364,63 @@ export const SettingsNav: React.FC<SettingsNavProps> = ({
           aria-label="设置分组列表"
           className={cn(
             'flex min-h-0 flex-1 flex-col overflow-y-auto',
-            isMobile ? 'no-scrollbar gap-3 pr-0.5 pt-0.5' : 'gap-[22px] pt-[22px] pb-2',
+            isMobile ? 'no-scrollbar pr-0.5 pt-0.5' : 'pt-[22px] pb-2',
           )}
         >
-          {appGroups.map(renderGroup)}
-
-          {/* 显性作用域分水岭：切换当前管理的设备对象 */}
           <div
-            data-slot="settings-nav-scope-divider"
-            className={cn(
-              'flex shrink-0 flex-col border-t border-border/50',
-              isMobile ? 'mt-1 gap-1.5 pt-3' : 'gap-1 pt-4',
-            )}
+            ref={navHoverPlate.containerRef}
+            onMouseLeave={navHoverPlate.hide}
+            className={cn('relative flex flex-col', isMobile ? 'gap-3' : 'gap-[22px]')}
           >
-            <div className={isMobile ? 'px-2.5 text-[11px] font-medium text-muted-foreground/75' : groupHeadingClass}>
-              设置对象
-            </div>
-            <ContextualDeviceScopePill
+            <div
+              ref={navHoverPlate.plateRef}
+              data-slot="settings-nav-hover-plate"
+              aria-hidden="true"
               className={cn(
-                'h-8 w-full max-w-none justify-between rounded-lg shadow-none',
-                isMobile
-                  ? 'border-border/65 bg-background/70 px-2.5 text-[12.5px]'
-                  : 'border-border/65 bg-background/55 px-2.5 text-[13px] hover:border-input hover:bg-background/90',
+                'pointer-events-none absolute top-0 left-0 rounded-lg bg-sidebar-accent/70 opacity-0',
+                resolvedMotionMode === 'off'
+                  ? 'transition-none'
+                  : 'transition-[transform,height,width,opacity] duration-150 ease-out',
               )}
             />
-          </div>
+            {appGroups.map(renderGroup)}
 
-          {deviceGroups.map(renderGroup)}
+            {/* 显性作用域分水岭：切换当前管理的设备对象 */}
+            <div
+              data-slot="settings-nav-scope-divider"
+              onMouseEnter={navHoverPlate.hide}
+              className={cn(
+                'relative z-[1] flex shrink-0 flex-col border-t border-sidebar-border/80',
+                isMobile ? 'mt-1 gap-1.5 pt-3' : 'gap-1 pt-4',
+              )}
+            >
+              <div className={isMobile ? 'px-2.5 text-[11px] font-medium text-muted-foreground/75' : groupHeadingClass}>
+                设置对象
+              </div>
+              <ContextualDeviceScopePill
+                className={cn(
+                  'h-8 w-full max-w-none justify-between rounded-lg shadow-none',
+                  isMobile
+                    ? 'border-border/65 bg-background/70 px-2.5 text-[12.5px]'
+                    : 'border-border/65 bg-background/55 px-2.5 text-[13px] hover:border-input hover:bg-background/90',
+                )}
+              />
+            </div>
+
+            {deviceGroups.map(renderGroup)}
+          </div>
         </nav>
       )}
 
       {/* 底部固定「关于与更新」入口与轻量快捷键脚栏 */}
-      <div className={isMobile ? 'flex flex-col gap-2 border-t border-border/55 pt-2.5' : 'shrink-0'}>
-        {aboutSection ? renderNavButton(aboutSection) : null}
+      <div
+        className={
+          isMobile
+            ? 'flex flex-col gap-2 border-t border-sidebar-border/80 pt-2.5'
+            : 'shrink-0 border-t border-sidebar-border/75 pt-2.5'
+        }
+      >
+        {aboutSection ? renderNavButton(aboutSection, false) : null}
         {isMobile && <div className="flex items-center justify-between gap-2 px-2 text-[11px] text-muted-foreground/80">
           <span className="inline-flex items-center gap-1.5">
             <span>按</span>
@@ -417,6 +459,8 @@ function renderNavIcon(iconName: string): React.ReactNode {
       return <KeyRound className={cls} strokeWidth={1.75} />;
     case 'bot':
       return <Bot className={cls} strokeWidth={1.75} />;
+    case 'sparkles':
+      return <Sparkles className={cls} strokeWidth={1.75} />;
     case 'puzzle':
       return <Puzzle className={cls} strokeWidth={1.75} />;
     case 'file-text':
@@ -425,6 +469,8 @@ function renderNavIcon(iconName: string): React.ReactNode {
       return <FolderGit2 className={cls} strokeWidth={1.75} />;
     case 'globe':
       return <Globe className={cls} strokeWidth={1.75} />;
+    case 'monitor':
+      return <Monitor className={cls} strokeWidth={1.75} />;
     case 'history':
       return <History className={cls} strokeWidth={1.75} />;
     case 'laptop':

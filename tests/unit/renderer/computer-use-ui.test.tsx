@@ -14,6 +14,7 @@ import { ComposerToolbar } from '@/features/composer/ComposerToolbar';
 import { useComposerSubmit, type UseComposerSubmitResult } from '@/features/composer/useComposerSubmit';
 import { BrowserControlPill } from '@/features/right-side/browser/BrowserControlPill';
 import { searchSettingsItems } from '@/features/settings/searchIndex';
+import { ComputerSection } from '@/features/settings/sections/ComputerSection';
 import { ConversationsPrivacySection } from '@/features/settings/sections/ConversationsPrivacySection';
 import { createPlatformCapabilities } from '@/platform/capabilities';
 import { resetVerdorClientForTests, setVerdorClientForTests } from '@/platform';
@@ -116,19 +117,29 @@ describe('Track 2B Computer Use UI, Contracts & Approval Guards', () => {
     const webHits = searchSettingsItems('操作此电脑', createPlatformCapabilities('web'));
     expect(webHits.some((item) => item.id === 'conversations-computer-use')).toBe(false);
     const electronHits = searchSettingsItems('操作此电脑', createPlatformCapabilities('electron'));
-    expect(electronHits.some((item) => item.id === 'conversations-computer-use')).toBe(true);
+    expect(electronHits.some((item) => item.id === 'conversations-computer-use' && item.sectionId === 'computer')).toBe(true);
 
-    setMockWindowVerdor(false);
+    // 对话与隐私页不再混入电脑操作区块
+    setMockWindowVerdor(true);
     useConnectionStore.setState({ connection: { ...originalConnection.connection, status: 'connected', isLocalTransport: true } });
-    expect(renderToStaticMarkup(React.createElement(ConversationsPrivacySection, {}))).not.toContain('settings-conversations-computer-use-card');
+    expect(renderToStaticMarkup(React.createElement(ConversationsPrivacySection, {}))).not.toContain('settings-computer-use-enabled-row');
+
+    // Web 与远端连接下，独立电脑操作页禁用主开关且不展开详情
+    setMockWindowVerdor(false);
+    const webComputerHtml = renderToStaticMarkup(React.createElement(ComputerSection, {}));
+    expect(webComputerHtml).toContain('data-slot="settings-computer-section"');
+    expect(webComputerHtml).toContain('网页端暂不支持本机电脑操作');
+    expect(webComputerHtml).not.toContain('允许观察时附带窗口画面');
 
     setMockWindowVerdor(true);
     useConnectionStore.setState({ connection: { ...originalConnection.connection, status: 'connected', isLocalTransport: false } });
-    expect(renderToStaticMarkup(React.createElement(ConversationsPrivacySection, {}))).not.toContain('settings-conversations-computer-use-card');
+    const remoteComputerHtml = renderToStaticMarkup(React.createElement(ComputerSection, {}));
+    expect(remoteComputerHtml).toContain('当前连接的是远端设备');
+    expect(remoteComputerHtml).not.toContain('允许观察时附带窗口画面');
 
     useConnectionStore.setState({ connection: { ...originalConnection.connection, status: 'connected', isLocalTransport: true } });
-    const localElectronDefaultHtml = renderToStaticMarkup(React.createElement(ConversationsPrivacySection, {}));
-    expect(localElectronDefaultHtml).toContain('data-slot="settings-conversations-computer-use-card"');
+    const localElectronDefaultHtml = renderToStaticMarkup(React.createElement(ComputerSection, {}));
+    expect(localElectronDefaultHtml).toContain('data-slot="settings-computer-use-enabled-row"');
     expect(localElectronDefaultHtml).toContain('允许智能体操作此电脑');
     expect(localElectronDefaultHtml).not.toContain('允许观察时附带窗口画面');
 
@@ -148,7 +159,7 @@ describe('Track 2B Computer Use UI, Contracts & Approval Guards', () => {
       },
     });
     const focusedSubRowHtml = renderToStaticMarkup(
-      React.createElement(ConversationsPrivacySection, { focusRowId: 'settings-row-computer-use-images' }),
+      React.createElement(ComputerSection, { focusRowId: 'settings-row-computer-use-images' }),
     );
     expect(focusedSubRowHtml).toContain('允许观察时附带窗口画面');
     expect(focusedSubRowHtml).toContain('打开系统设置');
@@ -176,7 +187,7 @@ describe('Track 2B Computer Use UI, Contracts & Approval Guards', () => {
       },
     });
     const linuxSubRowHtml = renderToStaticMarkup(
-      React.createElement(ConversationsPrivacySection, { focusRowId: 'settings-row-computer-use-images' }),
+      React.createElement(ComputerSection, { focusRowId: 'settings-row-computer-use-images' }),
     );
     expect(linuxSubRowHtml).toContain('data-slot="settings-computer-use-allowed-apps-empty"');
     expect(linuxSubRowHtml).not.toContain('data-slot="settings-computer-use-open-permissions"');

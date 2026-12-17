@@ -16,10 +16,18 @@ import { Dialog as DialogPrimitive } from '@base-ui/react/dialog';
 import { useRouter } from '@tanstack/react-router';
 import { useSettingsCurtain } from './useSettingsCurtain';
 import './settings-curtain.css';
-import { AnimatePresence, m } from 'motion/react';
+import { AnimatePresence, m, type Variants } from 'motion/react';
 import { ArrowLeft, ChevronRight, Search, X } from 'lucide-react';
 import { ModalLayerContext, ModalOcclusionTracker } from '@/components/ui/modal-layer-context';
-import { EASE_OUT_EXPO, REDUCED_FADE_MAX_MS, TRANSITION_INSTANT } from '@/lib/motion';
+import { useHoverPlate } from '@/components/ui/useHoverPlate';
+import {
+  EASE_MICRO,
+  EASE_PANEL,
+  resolveEffectiveMotionMode,
+  SPRING_VELVET_CARD,
+  TRANSITION_INSTANT,
+  TRANSITION_REDUCED_FADE,
+} from '@/lib/motion';
 import { cn } from '@/lib/utils';
 import { getPlatformCapabilities } from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
@@ -27,9 +35,11 @@ import { useUiStore, type SettingsSectionId } from '@/stores/ui.store';
 import { SETTINGS_NAV_SECTIONS, searchSettingsItems } from './searchIndex';
 import { SettingsNav } from './SettingsNav';
 import { ContextualDeviceScopePill } from './components/ContextualDeviceScopePill';
+import { AdvancedCapabilitiesSection } from './sections/AdvancedCapabilitiesSection';
 import { AgentsEnginesSection } from './sections/AgentsEnginesSection';
 import { AppearanceSection } from './sections/AppearanceSection';
 import { BrowserSection } from './sections/BrowserSection';
+import { ComputerSection } from './sections/ComputerSection';
 import { ConversationsPrivacySection } from './sections/ConversationsPrivacySection';
 import { DevicesConnectionSection } from './sections/DevicesConnectionSection';
 import { GlobalInstructionsSection } from './sections/GlobalInstructionsSection';
@@ -95,6 +105,27 @@ const SECTION_META_BY_ID = new Map<SettingsSectionId, SettingsNavSectionMeta>(
   SETTINGS_NAV_SECTIONS.map((section) => [section.id, section]),
 );
 
+/** 与左侧导航栏自上而下的视觉排布严格对齐，用于推导切换页面的上下位移方向。 */
+const SETTINGS_VISUAL_ORDER = new Map<SettingsSectionId, number>(
+  (
+    [
+      'appearance',
+      'typography',
+      'shortcuts',
+      'devices',
+      'models',
+      'agents',
+      'advanced',
+      'instructions',
+      'projects',
+      'conversations',
+      'browser',
+      'computer',
+      'about',
+    ] as const satisfies readonly SettingsSectionId[]
+  ).map((id, index) => [id, index]),
+);
+
 const RECOMMENDED_SEARCH_CHIPS = ['主题', '模型', '隐私', '快捷键'] as const;
 const FOCUS_PULSE_DURATION_MS = 900;
 const MOBILE_QUERY = '(max-width: 767px)';
@@ -116,6 +147,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ activityBar, class
 
   const isMobile = useIsNarrowViewport();
   const isWindowVisible = useUiStore((s) => s.isWindowVisible);
+  const effectiveMotionMode = resolveEffectiveMotionMode(resolvedMotionMode, isWindowVisible);
   const open = useSettingsCurtain(
     requestedOpen,
     activityBar && !isMobile && isWindowVisible ? resolvedMotionMode : 'off',
@@ -124,10 +156,24 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ activityBar, class
   const [searchQuery, setSearchQuery] = React.useState('');
   const [activeSearchIndex, setActiveSearchIndex] = React.useState(0);
   const [highlightedRowId, setHighlightedRowId] = React.useState<string | null>(null);
+  const searchHoverPlate = useHoverPlate();
 
   const popupRef = React.useRef<HTMLDivElement | null>(null);
   const contentScrollRef = React.useRef<HTMLDivElement | null>(null);
   const searchInputRef = React.useRef<HTMLInputElement | null>(null);
+  const focusRowIdRef = React.useRef<string | null>(focusRowId);
+  focusRowIdRef.current = focusRowId;
+
+  // 在渲染期同步推导分类切换的视觉上下方向（+1 向下 / -1 向上），确保 AnimatePresence 退场快照与入场新页方向同源
+  const prevSectionRef = React.useRef<SettingsSectionId>(activeSection);
+  const sectionDirectionRef = React.useRef<number>(1);
+  if (prevSectionRef.current !== activeSection) {
+    const prevIdx = SETTINGS_VISUAL_ORDER.get(prevSectionRef.current) ?? 0;
+    const nextIdx = SETTINGS_VISUAL_ORDER.get(activeSection) ?? 0;
+    sectionDirectionRef.current = nextIdx >= prevIdx ? 1 : -1;
+    prevSectionRef.current = activeSection;
+  }
+  const sectionDirection = sectionDirectionRef.current;
 
   // 内层 Escape 拦截栈与同 tick Popover 竞态保护
   const escapeStackRef = React.useRef<InnerEscapeEntry[]>([]);
@@ -229,6 +275,44 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ activityBar, class
     };
   }, [isMobile, mobileStep, open]);
 
+  const scrollToFocusedRow = React.useCallback(
+    (targetRowId: string | null) => {
+      if (typeof window === 'undefined') return () => {};
+      const container = contentScrollRef.current;
+      if (!targetRowId) {
+        if (container) container.scrollTop = 0;
+        return () => {};
+      }
+      let innerRafId: number | null = null;
+      const outerRafId = window.requestAnimationFrame(() => {
+        innerRafId = window.requestAnimationFrame(() => {
+          const currentContainer = contentScrollRef.current;
+          if (!currentContainer) return;
+          const selector = `[data-settings-row-id="${escapeAttrValue(targetRowId)}"]`;
+          const target = currentContainer.querySelector<HTMLElement>(selector);
+          if (target && typeof target.scrollIntoView === 'function') {
+            target.scrollIntoView({
+              block: 'center',
+              behavior: effectiveMotionMode === 'off' ? 'instant' : 'smooth',
+            });
+          }
+        });
+      });
+      return () => {
+        window.cancelAnimationFrame(outerRafId);
+        if (innerRafId !== null) {
+          window.cancelAnimationFrame(innerRafId);
+        }
+      };
+    },
+    [effectiveMotionMode],
+  );
+
+  // 旧分类退场完毕、新分类挂载前统一归零或触发搜索目标定位，避免退场瞬间跳回顶部
+  const handleSectionExitComplete = React.useCallback(() => {
+    scrollToFocusedRow(focusRowIdRef.current);
+  }, [scrollToFocusedRow]);
+
   // 监听 settingsActiveSection 与 settingsFocusRowId：定位滚动 + 900ms 温和脉冲高亮
   React.useEffect(() => {
     if (!open) return;
@@ -237,42 +321,33 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ activityBar, class
 
     if (!focusRowId) {
       setHighlightedRowId(null);
-      if (contentScrollRef.current) {
+      if (effectiveMotionMode === 'off' && contentScrollRef.current) {
         contentScrollRef.current.scrollTop = 0;
       }
       return;
     }
 
     setHighlightedRowId(focusRowId);
-
-    let innerRafId: number | null = null;
-    const outerRafId = window.requestAnimationFrame(() => {
-      innerRafId = window.requestAnimationFrame(() => {
-        const container = contentScrollRef.current;
-        if (!container) return;
-        const selector = `[data-settings-row-id="${escapeAttrValue(focusRowId)}"]`;
-        const target = container.querySelector<HTMLElement>(selector);
-        if (target && typeof target.scrollIntoView === 'function') {
-          target.scrollIntoView({
-            block: 'center',
-            behavior: resolvedMotionMode === 'off' ? 'instant' : 'smooth',
-          });
-        }
-      });
-    });
+    const cancelScroll = scrollToFocusedRow(focusRowId);
 
     const pulseTimer = window.setTimeout(() => {
       setHighlightedRowId((current) => (current === focusRowId ? null : current));
     }, FOCUS_PULSE_DURATION_MS);
 
     return () => {
-      window.cancelAnimationFrame(outerRafId);
-      if (innerRafId !== null) {
-        window.cancelAnimationFrame(innerRafId);
-      }
+      cancelScroll();
       window.clearTimeout(pulseTimer);
     };
-  }, [activeSection, focusRowId, isMobile, mobileStep, open, resolvedMotionMode, searchQuery]);
+  }, [
+    activeSection,
+    effectiveMotionMode,
+    focusRowId,
+    isMobile,
+    mobileStep,
+    open,
+    scrollToFocusedRow,
+    searchQuery,
+  ]);
 
   const capabilities = getPlatformCapabilities();
   const trimmedSearch = searchQuery.trim();
@@ -285,7 +360,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ activityBar, class
 
   React.useEffect(() => {
     setActiveSearchIndex(0);
-  }, [trimmedSearch]);
+    searchHoverPlate.hide();
+  }, [searchHoverPlate.hide, trimmedSearch]);
 
   const groupedSearchResults = React.useMemo(() => {
     if (searchResults.length === 0) return [];
@@ -457,27 +533,72 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ activityBar, class
     [closeSettingsModal, searchQuery],
   );
 
-  const panelMotion = React.useMemo(() => {
-    if (resolvedMotionMode === 'off') {
+  // 设置分页切换动画（遵循 spec/0020 唯一真源：full 方向丝绒弹簧 / reduced <=120ms 纯淡入淡出 / off 瞬时）
+  const sectionVariants = React.useMemo<Variants>(() => {
+    if (effectiveMotionMode === 'off') {
       return {
-        initial: false as const,
-        animate: { opacity: 1, y: 0 },
-        transition: TRANSITION_INSTANT,
+        enter: { opacity: 1, y: 0 },
+        center: { opacity: 1, y: 0, transition: TRANSITION_INSTANT },
+        exit: { opacity: 1, y: 0, transition: TRANSITION_INSTANT },
       };
     }
-    if (resolvedMotionMode === 'reduced') {
+    if (effectiveMotionMode === 'reduced') {
       return {
-        initial: { opacity: 0 },
-        animate: { opacity: 1 },
-        transition: { duration: REDUCED_FADE_MAX_MS / 1000, ease: EASE_OUT_EXPO },
+        enter: { opacity: 0 },
+        center: { opacity: 1, transition: TRANSITION_REDUCED_FADE },
+        exit: { opacity: 0, transition: { duration: 0.08, ease: 'easeOut' } },
       };
     }
     return {
-      initial: { opacity: 0, y: 4 },
-      animate: { opacity: 1, y: 0 },
-      transition: { duration: 0.14, ease: EASE_OUT_EXPO },
+      enter: (dir: number) => ({ opacity: 0, y: dir * 12 }),
+      center: {
+        opacity: 1,
+        y: 0,
+        transition: {
+          y: SPRING_VELVET_CARD,
+          opacity: { duration: 0.22, ease: EASE_PANEL },
+        },
+      },
+      exit: (dir: number) => ({
+        opacity: 0,
+        y: -dir * 8,
+        transition: { duration: 0.11, ease: EASE_MICRO },
+      }),
     };
-  }, [resolvedMotionMode]);
+  }, [effectiveMotionMode]);
+
+  const mobileStepVariants = React.useMemo<Variants>(() => {
+    if (effectiveMotionMode === 'off') {
+      return {
+        enter: { opacity: 1, x: 0 },
+        center: { opacity: 1, x: 0, transition: TRANSITION_INSTANT },
+        exit: { opacity: 1, x: 0, transition: TRANSITION_INSTANT },
+      };
+    }
+    if (effectiveMotionMode === 'reduced') {
+      return {
+        enter: { opacity: 0 },
+        center: { opacity: 1, transition: TRANSITION_REDUCED_FADE },
+        exit: { opacity: 0, transition: { duration: 0.08, ease: 'easeOut' } },
+      };
+    }
+    return {
+      enter: (dir: number) => ({ opacity: 0, x: dir * 14 }),
+      center: {
+        opacity: 1,
+        x: 0,
+        transition: {
+          x: SPRING_VELVET_CARD,
+          opacity: { duration: 0.2, ease: EASE_PANEL },
+        },
+      },
+      exit: (dir: number) => ({
+        opacity: 0,
+        x: -dir * 10,
+        transition: { duration: 0.11, ease: EASE_MICRO },
+      }),
+    };
+  }, [effectiveMotionMode]);
 
   const renderActiveSection = () => {
     switch (activeSection) {
@@ -491,6 +612,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ activityBar, class
         return <ModelsProvidersSection focusRowId={highlightedRowId} />;
       case 'agents':
         return <AgentsEnginesSection focusRowId={highlightedRowId} />;
+      case 'advanced':
+        return <AdvancedCapabilitiesSection focusRowId={highlightedRowId} />;
       case 'instructions':
         return <GlobalInstructionsSection focusRowId={highlightedRowId} />;
       case 'projects':
@@ -499,6 +622,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ activityBar, class
         return <ConversationsPrivacySection focusRowId={highlightedRowId} />;
       case 'browser':
         return <BrowserSection focusRowId={highlightedRowId} />;
+      case 'computer':
+        return <ComputerSection focusRowId={highlightedRowId} />;
       case 'devices':
         return <DevicesConnectionSection focusRowId={highlightedRowId} />;
       case 'about':
@@ -516,36 +641,60 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ activityBar, class
             <span>匹配结果</span>
             <span className="tabular-nums">{searchResults.length} 项</span>
           </div>
-          {searchResults.map((item, idx) => {
-            const isActiveHit = idx === activeSearchIndex;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                data-slot={`settings-search-hit-${item.id}`}
-                data-active={isActiveHit ? 'true' : undefined}
-                title={item.description}
-                onMouseEnter={() => setActiveSearchIndex(idx)}
-                onClick={() => handleSelectSearchHit(item)}
-                className={cn(
-                  'block w-full cursor-pointer rounded-md px-2.5 py-2 text-left tx-fast',
-                  isActiveHit ? 'bg-accent text-foreground' : 'hover:bg-foreground/5',
-                )}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="min-w-0 truncate text-[13px] font-medium text-foreground">
-                    {item.title}
-                  </span>
-                  <span className="shrink-0 rounded-sm bg-background/70 px-1.5 py-0.5 text-[10.5px] text-muted-foreground">
-                    {item.marketTarget ? '市场' : SECTION_META_BY_ID.get(item.sectionId)?.title}
-                  </span>
-                </div>
-                <p className="mt-0.5 truncate text-[11.5px] leading-4 text-muted-foreground">
-                  {item.description}
-                </p>
-              </button>
-            );
-          })}
+          <div
+            ref={searchHoverPlate.containerRef}
+            onMouseLeave={searchHoverPlate.hide}
+            className="relative space-y-0.5"
+          >
+            <div
+              ref={searchHoverPlate.plateRef}
+              data-slot="settings-search-hover-plate"
+              aria-hidden="true"
+              className={cn(
+                'pointer-events-none absolute top-0 left-0 rounded-lg bg-sidebar-accent/70 opacity-0',
+                effectiveMotionMode === 'off'
+                  ? 'transition-none'
+                  : 'transition-[transform,height,width,opacity] duration-150 ease-out',
+              )}
+            />
+            {searchResults.map((item, idx) => {
+              const isActiveHit = idx === activeSearchIndex;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  data-slot={`settings-search-hit-${item.id}`}
+                  data-active={isActiveHit ? 'true' : undefined}
+                  title={item.description}
+                  onMouseEnter={(event) => {
+                    setActiveSearchIndex(idx);
+                    searchHoverPlate.moveTo(event.currentTarget);
+                  }}
+                  onFocus={(event) => {
+                    setActiveSearchIndex(idx);
+                    searchHoverPlate.moveTo(event.currentTarget);
+                  }}
+                  onClick={() => handleSelectSearchHit(item)}
+                  className={cn(
+                    'relative z-[1] block w-full cursor-pointer rounded-lg px-2.5 py-2 text-left tx-fast',
+                    isActiveHit ? 'bg-sidebar-accent text-foreground' : 'text-foreground/90 hover:text-foreground',
+                  )}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="min-w-0 truncate text-[13px] font-medium text-foreground">
+                      {item.title}
+                    </span>
+                    <span className="shrink-0 rounded-sm bg-background/70 px-1.5 py-0.5 text-[10.5px] text-muted-foreground">
+                      {item.marketTarget ? '市场' : SECTION_META_BY_ID.get(item.sectionId)?.title}
+                    </span>
+                  </div>
+                  <p className="mt-0.5 truncate text-[11.5px] leading-4 text-muted-foreground">
+                    {item.description}
+                  </p>
+                </button>
+              );
+            })}
+          </div>
         </>
       ) : groupedSearchResults.length > 0 ? (
         groupedSearchResults.map(({ section, items }) => (
@@ -656,80 +805,104 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ activityBar, class
                 </DialogPrimitive.Description>
 
                 {isMobile ? (
-                  mobileStep === 'nav' ? (
-                    <div
-                      data-slot="settings-mobile-nav-step"
-                      className="flex min-h-0 flex-1 flex-col bg-[var(--sidebar)]"
-                    >
-                      <header className="flex h-13 shrink-0 items-center justify-between border-b border-border px-4">
-                        <span className="text-[15px] font-semibold text-foreground">设置</span>
-                        <DialogPrimitive.Close
-                          aria-label="关闭设置"
-                          data-slot="settings-modal-close"
-                          className="inline-flex size-8 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
-                        >
-                          <X className="size-4" strokeWidth={1.75} aria-hidden="true" />
-                        </DialogPrimitive.Close>
-                      </header>
-
-                      <SettingsNav
-                        activeSection={activeSection}
-                        onSelectSection={handleSelectSection}
-                        searchQuery={searchQuery}
-                        onSearchQueryChange={setSearchQuery}
-                        onSearchKeyDown={handleSearchKeyDown}
-                        searchInputRef={searchInputRef}
-                        isMobile
-                        searchResultsNode={isSearching ? renderSearchPanel() : undefined}
-                      />
-                    </div>
-                  ) : (
-                    <div
-                      data-slot="settings-mobile-detail-step"
-                      className="flex min-h-0 flex-1 flex-col bg-background"
-                    >
-                      <header className="flex h-13 shrink-0 items-center justify-between gap-2 border-b border-border px-3">
-                        <button
-                          type="button"
-                          data-slot="settings-mobile-back"
-                          onClick={() => setMobileStep('nav')}
-                          className="inline-flex h-8 items-center gap-1 rounded-md px-2 text-[13px] font-medium text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
-                        >
-                          <ArrowLeft className="size-4" strokeWidth={1.75} aria-hidden="true" />
-                          <span>返回分类</span>
-                        </button>
-                        <div className="min-w-0 flex-1 truncate text-center text-[14.5px] font-semibold text-foreground">
-                          {activeSectionMeta.title}
-                        </div>
-                        <DialogPrimitive.Close
-                          aria-label="关闭设置"
-                          data-slot="settings-modal-close"
-                          className="inline-flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
-                        >
-                          <X className="size-4" strokeWidth={1.75} aria-hidden="true" />
-                        </DialogPrimitive.Close>
-                      </header>
-                      <div
-                        ref={contentScrollRef}
-                        data-slot="settings-modal-body"
-                        className="contain-panel min-h-0 flex-1 overflow-y-auto px-4 pt-4 pb-8"
+                  <AnimatePresence mode="wait" initial={false} custom={mobileStep === 'detail' ? 1 : -1}>
+                    {mobileStep === 'nav' ? (
+                      <m.div
+                        key="mobile-nav"
+                        data-slot="settings-mobile-nav-step"
+                        custom={-1}
+                        variants={mobileStepVariants}
+                        initial={effectiveMotionMode === 'off' ? false : 'enter'}
+                        animate="center"
+                        exit="exit"
+                        className="flex min-h-0 flex-1 flex-col bg-[var(--sidebar)]"
                       >
-                        {activeSectionMeta.scope === 'device' ? (
-                          <div className="mb-3 flex justify-end">
-                            <ContextualDeviceScopePill compact />
+                        <header className="flex h-13 shrink-0 items-center justify-between border-b border-border px-4">
+                          <span className="text-[15px] font-semibold text-foreground">设置</span>
+                          <DialogPrimitive.Close
+                            aria-label="关闭设置"
+                            data-slot="settings-modal-close"
+                            className="inline-flex size-8 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+                          >
+                            <X className="size-4" strokeWidth={1.75} aria-hidden="true" />
+                          </DialogPrimitive.Close>
+                        </header>
+
+                        <SettingsNav
+                          activeSection={activeSection}
+                          onSelectSection={handleSelectSection}
+                          searchQuery={searchQuery}
+                          onSearchQueryChange={setSearchQuery}
+                          onSearchKeyDown={handleSearchKeyDown}
+                          searchInputRef={searchInputRef}
+                          isMobile
+                          searchResultsNode={isSearching ? renderSearchPanel() : undefined}
+                        />
+                      </m.div>
+                    ) : (
+                      <m.div
+                        key="mobile-detail"
+                        data-slot="settings-mobile-detail-step"
+                        custom={1}
+                        variants={mobileStepVariants}
+                        initial={effectiveMotionMode === 'off' ? false : 'enter'}
+                        animate="center"
+                        exit="exit"
+                        className="flex min-h-0 flex-1 flex-col bg-background"
+                      >
+                        <header className="flex h-13 shrink-0 items-center justify-between gap-2 border-b border-border px-3">
+                          <button
+                            type="button"
+                            data-slot="settings-mobile-back"
+                            onClick={() => setMobileStep('nav')}
+                            className="inline-flex h-8 items-center gap-1 rounded-md px-2 text-[13px] font-medium text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+                          >
+                            <ArrowLeft className="size-4" strokeWidth={1.75} aria-hidden="true" />
+                            <span>返回分类</span>
+                          </button>
+                          <div className="min-w-0 flex-1 truncate text-center text-[14.5px] font-semibold text-foreground">
+                            {activeSectionMeta.title}
                           </div>
-                        ) : null}
-                        <m.div
-                          key={activeSection}
-                          initial={panelMotion.initial}
-                          animate={panelMotion.animate}
-                          transition={panelMotion.transition}
+                          <DialogPrimitive.Close
+                            aria-label="关闭设置"
+                            data-slot="settings-modal-close"
+                            className="inline-flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+                          >
+                            <X className="size-4" strokeWidth={1.75} aria-hidden="true" />
+                          </DialogPrimitive.Close>
+                        </header>
+                        <div
+                          ref={contentScrollRef}
+                          data-slot="settings-modal-body"
+                          className="contain-panel min-h-0 flex-1 overflow-y-auto px-4 pt-4 pb-8"
                         >
-                          {renderActiveSection()}
-                        </m.div>
-                      </div>
-                    </div>
-                  )
+                          <AnimatePresence
+                            mode="wait"
+                            initial={false}
+                            custom={sectionDirection}
+                            onExitComplete={handleSectionExitComplete}
+                          >
+                            <m.div
+                              key={activeSection}
+                              data-slot="settings-section-stage"
+                              custom={sectionDirection}
+                              variants={sectionVariants}
+                              initial={effectiveMotionMode === 'off' ? false : 'enter'}
+                              animate="center"
+                              exit="exit"
+                            >
+                              {activeSectionMeta.scope === 'device' ? (
+                                <div className="mb-3 flex justify-end">
+                                  <ContextualDeviceScopePill compact />
+                                </div>
+                              ) : null}
+                              {renderActiveSection()}
+                            </m.div>
+                          </AnimatePresence>
+                        </div>
+                      </m.div>
+                    )}
+                  </AnimatePresence>
                 ) : (
                   <>
                     {activityBar}
@@ -754,34 +927,42 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ activityBar, class
                       data-slot="settings-modal-body"
                       className="contain-panel min-h-0 min-w-0 flex-1 overflow-y-auto rounded-l-xl bg-background px-[clamp(28px,5vw,96px)] pt-[72px] pb-[60px] max-[1040px]:px-7 max-[1040px]:pt-[52px]"
                     >
-                      <div className="mx-auto w-full max-w-[728px]">
-                        <header className="mb-[38px] flex items-start justify-between gap-4">
-                          <div className="min-w-0">
-                            <h1 className="text-[26px] leading-9 font-medium tracking-[-0.02em]">
-                              {activeSectionMeta.title}
-                            </h1>
-                            <p className="mt-1.5 text-sm leading-[22px] text-muted-foreground">
-                              {activeSectionMeta.subtitle}
-                            </p>
-                          </div>
-                          {!activityBar && (
-                            <DialogPrimitive.Close
-                              aria-label="关闭设置"
-                              data-slot="settings-modal-close"
-                              className="verdor-no-drag relative z-[calc(var(--z-local-float)+1)] inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-lg text-muted-foreground tx-fast hover:bg-accent hover:text-foreground"
-                            >
-                              <X className="size-4" strokeWidth={1.75} aria-hidden />
-                            </DialogPrimitive.Close>
-                          )}
-                        </header>
-                        {/* 首次显示由整页过渡接管，避免叠加分区的纵向入场。 */}
-                        <AnimatePresence initial={false}>
+                      <div className="relative mx-auto w-full max-w-[728px]">
+                        {!activityBar && (
+                          <DialogPrimitive.Close
+                            aria-label="关闭设置"
+                            data-slot="settings-modal-close"
+                            className="verdor-no-drag absolute top-0 right-0 z-[calc(var(--z-local-float)+1)] inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-lg text-muted-foreground tx-fast hover:bg-accent hover:text-foreground"
+                          >
+                            <X className="size-4" strokeWidth={1.75} aria-hidden />
+                          </DialogPrimitive.Close>
+                        )}
+                        {/* 首次显示由整页过渡接管，避免叠加分区的纵向入场；后续切页标题与正文整页丝绒切换。 */}
+                        <AnimatePresence
+                          mode="wait"
+                          initial={false}
+                          custom={sectionDirection}
+                          onExitComplete={handleSectionExitComplete}
+                        >
                           <m.div
                             key={activeSection}
-                            initial={panelMotion.initial}
-                            animate={panelMotion.animate}
-                            transition={panelMotion.transition}
+                            data-slot="settings-section-stage"
+                            custom={sectionDirection}
+                            variants={sectionVariants}
+                            initial={effectiveMotionMode === 'off' ? false : 'enter'}
+                            animate="center"
+                            exit="exit"
                           >
+                            <header className={cn('mb-7 flex items-start justify-between gap-4 border-b border-border/80 pb-6 dark:border-input/80', !activityBar && 'pr-12')}>
+                              <div className="min-w-0">
+                                <h1 className="text-[26px] leading-9 font-medium tracking-[-0.02em]">
+                                  {activeSectionMeta.title}
+                                </h1>
+                                <p className="mt-1.5 text-sm leading-[22px] text-muted-foreground">
+                                  {activeSectionMeta.subtitle}
+                                </p>
+                              </div>
+                            </header>
                             {renderActiveSection()}
                           </m.div>
                         </AnimatePresence>

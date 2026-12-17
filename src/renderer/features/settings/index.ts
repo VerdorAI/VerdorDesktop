@@ -39,13 +39,17 @@ export {
   SettingsCheckbox,
   SettingsConditionalSubRow,
   SettingsGroupCard,
+  SettingsNumberStepper,
   SettingsRow,
+  SettingsSectionDivider,
   SettingsSegmentedControl,
   SettingsSwitch,
   type SettingsCheckboxProps,
   type SettingsConditionalSubRowProps,
   type SettingsGroupCardProps,
+  type SettingsNumberStepperProps,
   type SettingsRowProps,
+  type SettingsSectionDividerProps,
   type SettingsSegmentOption,
   type SettingsSegmentedControlProps,
   type SettingsSwitchProps,
@@ -62,10 +66,8 @@ export {
 } from './components/ContextualDeviceScopePill';
 export {
   ThemePickerGrid,
-  ChatStageStylePickerGrid,
   BoardPlacementPickerGrid,
   type ThemePickerGridProps,
-  type ChatStageStylePickerGridProps,
   type BoardPlacementPickerGridProps,
 } from './components/VisualPickerCards';
 export { MotionMicroDemo, type MotionMicroDemoProps } from './components/MotionMicroDemo';
@@ -89,9 +91,15 @@ export {
   type AgentsEnginesSectionProps,
 } from './sections/AgentsEnginesSection';
 export {
+  AdvancedCapabilitiesSection,
+  type AdvancedCapabilitiesSectionProps,
+} from './sections/AdvancedCapabilitiesSection';
+export {
   ConversationsPrivacySection,
   type ConversationsPrivacySectionProps,
 } from './sections/ConversationsPrivacySection';
+export { ComputerSection, type ComputerSectionProps } from './sections/ComputerSection';
+export { BrowserSection } from './sections/BrowserSection';
 export { ProjectsSection, type ProjectsSectionProps } from './sections/ProjectsSection';
 export {
   BambooControlCard,

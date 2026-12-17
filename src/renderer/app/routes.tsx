@@ -41,11 +41,14 @@ export type SettingsRouteSection =
   | 'shortcuts'
   | 'models'
   | 'agents'
+  | 'advanced'
   | 'harnesses'
   | 'instructions'
   | 'extensions'
   | 'projects'
   | 'conversations'
+  | 'browser'
+  | 'computer'
   | 'devices'
   | 'about'
   | 'diagnostics';
@@ -153,11 +156,14 @@ const VALID_SETTINGS_ROUTE_SECTIONS: ReadonlySet<string> = new Set<SettingsRoute
   'shortcuts',
   'models',
   'agents',
+  'advanced',
   'harnesses',
   'instructions',
   'extensions',
   'projects',
   'conversations',
+  'browser',
+  'computer',
   'devices',
   'about',
   'diagnostics',

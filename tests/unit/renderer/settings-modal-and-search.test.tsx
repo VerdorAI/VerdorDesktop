@@ -127,10 +127,14 @@ describe('Settings Modal 状态流转、快捷键与跨 7 域搜索', () => {
     expect(snap.settingsFocusRowId).toBe('settings-row-code-scale');
     expect(selectGlobalOverlayOccluded(snap)).toBe(true);
 
-    // 遗留别名 'harnesses' 自动归一化：服务商行落 'models'，其余落 'agents'
+    // 遗留别名 'harnesses' 自动归一化：服务商行落 'models'，Bamboo/隔离落 'advanced'，其余落 'agents'
     ui.openSettingsModal('harnesses', 'settings-row-model-providers');
     expect(useUiStore.getState().settingsActiveSection).toBe('models');
     ui.openSettingsModal('harnesses', 'settings-row-harnesses-isolation');
+    expect(useUiStore.getState().settingsActiveSection).toBe('advanced');
+    ui.openSettingsModal('harnesses', 'settings-row-bamboo-control');
+    expect(useUiStore.getState().settingsActiveSection).toBe('advanced');
+    ui.openSettingsModal('harnesses');
     expect(useUiStore.getState().settingsActiveSection).toBe('agents');
 
     // 历史 extensions 深链自动归一化至「全局指令」，同时保留子页签推导兼容
@@ -372,6 +376,9 @@ describe('Settings Modal 状态流转、快捷键与跨 7 域搜索', () => {
     { query: '快捷键', expectedId: 'about-shortcuts', expectedSection: 'shortcuts' },
     { query: '版本', expectedId: 'about-version', expectedSection: 'about' },
     { query: '服务商', expectedId: 'harnesses-model-providers', expectedSection: 'models' },
+    { query: '高阶能力', expectedId: 'harnesses-bamboo-control', expectedSection: 'advanced' },
+    { query: '隔离', expectedId: 'harnesses-isolation', expectedSection: 'advanced' },
+    { query: '其他助手', expectedId: 'harnesses-agents-others', expectedSection: 'agents' },
     { query: '回退', expectedId: 'harnesses-rollback-retention', expectedSection: 'conversations' },
   ])(
     'searchSettingsItems 支持跨 10 域检索词「$query」命中 $expectedId',
@@ -425,44 +432,44 @@ describe('Settings Modal 状态流转、快捷键与跨 7 域搜索', () => {
     useUiStore.setState({
       theme: 'light',
       resolvedTheme: 'light',
-      markdownPreset: 'editorial',
-      markdownScale: 'lg',
       webPreviewEnabled: true,
-      markdownStreamingStyle: 'smooth',
     });
-    const editorialHtml = renderToStaticMarkup(
+    useUiStore.getState().setUiFontSizePx(14);
+    useUiStore.getState().setProseFontSizePx(17);
+    useUiStore.getState().setCodeFontSizePx(14);
+    const largeHtml = renderToStaticMarkup(
       React.createElement(LiveAtelierDeskPreview, { host: 'appearance' }),
     );
-    expect(editorialHtml).toContain('data-md-preset="editorial"');
-    expect(editorialHtml).toContain('data-md-scale="lg"');
-    expect(editorialHtml).toContain('纸墨书卷 · 舒展');
-    expect(editorialHtml).toContain('data-slot="atelier-link-preview-card"');
-    expect(editorialHtml).toContain('柔和流式回放');
-    expect(editorialHtml).toMatch(/data-slot="atelier-project-count"[^>]*>2<\/span>/);
+    expect(largeHtml).toContain('data-md-scale="lg"');
+    expect(largeHtml).toContain('data-ui-font-size="14"');
+    expect(largeHtml).toContain('data-prose-font-size="17"');
+    expect(largeHtml).toContain('界面 14px · 阅读 17px · 代码 14px');
+    expect(largeHtml).toContain('data-slot="atelier-link-preview-card"');
+    expect(largeHtml).toContain('柔和流式回放');
+    expect(largeHtml).toMatch(/data-slot="atelier-project-count"[^>]*>2<\/span>/);
 
     useUiStore.setState({
       theme: 'dark',
       resolvedTheme: 'dark',
-      markdownPreset: 'compact',
-      markdownScale: 'sm',
       webPreviewEnabled: false,
-      markdownStreamingStyle: 'instant',
     });
-    const compactHtml = renderToStaticMarkup(
+    useUiStore.getState().setUiFontSizePx(12);
+    useUiStore.getState().setProseFontSizePx(13);
+    useUiStore.getState().setCodeFontSizePx(11);
+    const smallHtml = renderToStaticMarkup(
       React.createElement(LiveAtelierDeskPreview, { host: 'fonts' }),
     );
-    expect(compactHtml).toContain('data-md-preset="compact"');
-    expect(compactHtml).toContain('data-md-scale="sm"');
-    expect(compactHtml).toContain('紧凑工程 · 紧凑');
-    expect(compactHtml).toContain('data-slot="atelier-link-preview-minimal"');
-    expect(compactHtml).toContain('即时直出预览');
+    expect(smallHtml).toContain('data-md-scale="sm"');
+    expect(smallHtml).toContain('界面 12px · 阅读 13px · 代码 11px');
+    expect(smallHtml).toContain('data-slot="atelier-link-preview-minimal"');
+    expect(smallHtml).toContain('柔和流式回放');
 
-    useUiStore.setState({ markdownPreset: 'crisp', markdownScale: 'md' });
-    const crispHtml = renderToStaticMarkup(
+    useUiStore.getState().resetFontSizes();
+    const standardHtml = renderToStaticMarkup(
       React.createElement(LiveAtelierDeskPreview, { host: 'appearance' }),
     );
-    expect(crispHtml).toContain('data-md-preset="crisp"');
-    expect(crispHtml).toContain('清朗现代 · 标准');
+    expect(standardHtml).toContain('data-md-scale="md"');
+    expect(standardHtml).toContain('界面 13px · 阅读 15px · 代码 12px');
   });
 
   it('validateSettingsSearch 白名单与 SettingsPage 挂载深链映射至对应弹窗与分类', () => {
