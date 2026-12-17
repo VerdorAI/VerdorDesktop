@@ -1,7 +1,14 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import * as React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { LazyMotion, domMax } from 'motion/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { DesktopPreferences } from '@shared/types/index';
+import { resolveVerdorPaths } from '../../../src/main/daemon/paths';
+import { DesktopStore } from '../../../src/main/storage/desktop-store';
+import { sanitizePreferences } from '../../../src/main/storage/store-sanitize';
 
 vi.mock('zustand', async () => {
   const actual = await vi.importActual<typeof import('zustand')>('zustand');
@@ -25,6 +32,9 @@ import {
   createAmbientOrbMotion,
   resolveAmbientLifecyclePhase,
 } from '@/app/layout/WorkbenchAmbientCanvas';
+import { ComposerBar } from '@/features/composer/index';
+import { LaunchSplash } from '@/features/connection/LaunchSplash';
+import { patchPreferencesInStorage, readPreferencesFromStorage } from '@/platform/web/storage';
 import { useSessionStore } from '@/stores/session.store';
 import { useUiStore } from '@/stores/ui.store';
 
@@ -42,6 +52,9 @@ describe('WorkbenchAmbientCanvas — 全局统一环境画布与对话四态光�
     });
     useUiStore.setState({
       resolvedMotionMode: 'full',
+      renderFrameRateMode: 'native',
+      ambientBackgroundMode: 'dynamic',
+      isWindowVisible: true,
     });
   });
 
@@ -193,5 +206,163 @@ describe('WorkbenchAmbientCanvas — 全局统一环境画布与对话四态光�
     expect(reducedHtml).toContain('data-ambient-drifting="false"');
     expect(reducedHtml).not.toContain('verdor-ambient-orb-primary-ambient');
     expect(reducedHtml).not.toContain('verdor-ambient-orb-primary-drifting');
+  });
+
+  it('ambientBackgroundMode 三档切换：动态光影、静态柔光与完全关闭在工作台、启卷屏和输入舱生效', () => {
+    useSessionStore.setState({
+      activeSessionId: 'sess-live',
+      sendingCommand: false,
+      activeBootstrapHeader: null,
+      view: {
+        ...useSessionStore.getState().view,
+        turnStatus: 'TURN_STATUS_RUNNING',
+      },
+    });
+    useUiStore.setState({
+      resolvedMotionMode: 'full',
+      renderFrameRateMode: 'native',
+      isWindowVisible: true,
+      ambientBackgroundMode: 'dynamic',
+    });
+
+    const dynamicComposerHtml = renderToStaticMarkup(
+      <LazyMotion features={domMax} strict>
+        <ComposerBar mode="chat" sessionId="sess-live" draftKey="ambient-dynamic" />
+      </LazyMotion>,
+    );
+    expect(dynamicComposerHtml).toContain('data-slot="composer-ambient-aura"');
+    expect(dynamicComposerHtml).toContain('data-ambient-mode="dynamic"');
+    expect(dynamicComposerHtml).toContain('verdor-ambient-composer-aura-running');
+
+    useUiStore.setState({ ambientBackgroundMode: 'static' });
+
+    const staticCanvasHtml = renderToStaticMarkup(
+      <LazyMotion features={domMax} strict>
+        <WorkbenchAmbientCanvas />
+      </LazyMotion>,
+    );
+    expect(staticCanvasHtml).toContain('data-slot="workbench-ambient-canvas"');
+    expect(staticCanvasHtml).toContain('data-ambient-mode="static"');
+    expect(staticCanvasHtml).toContain('data-ambient-motion="off"');
+    expect(staticCanvasHtml).toContain('data-ambient-wave="false"');
+    expect(staticCanvasHtml).toContain('data-ambient-drifting="false"');
+    expect(staticCanvasHtml).toContain('data-slot="workbench-ambient-orb-primary"');
+    expect(staticCanvasHtml).toContain('data-slot="workbench-ambient-orb-secondary"');
+    expect(staticCanvasHtml).not.toContain('verdor-ambient-orb-primary-ambient');
+    expect(staticCanvasHtml).not.toContain('verdor-ambient-orb-secondary-ambient');
+    expect(staticCanvasHtml).not.toContain('verdor-ambient-orb-primary-drifting');
+    expect(staticCanvasHtml).not.toContain('verdor-ambient-orb-secondary-drifting');
+
+    const staticSplashHtml = renderToStaticMarkup(
+      <LazyMotion features={domMax} strict>
+        <LaunchSplash launchMode="ephemeral" isElectron onSwitchOtherDevice={() => {}} />
+      </LazyMotion>,
+    );
+    expect(staticSplashHtml).toContain('data-slot="launch-splash-ambient"');
+    expect(staticSplashHtml).toContain('data-ambient-mode="static"');
+    expect(staticSplashHtml).toContain('data-ambient-motion="off"');
+    expect(staticSplashHtml).not.toContain('verdor-ambient-orb-primary-ambient');
+    expect(staticSplashHtml).not.toContain('verdor-ambient-orb-secondary-ambient');
+
+    const staticComposerHtml = renderToStaticMarkup(
+      <LazyMotion features={domMax} strict>
+        <ComposerBar mode="chat" sessionId="sess-live" draftKey="ambient-static" />
+      </LazyMotion>,
+    );
+    expect(staticComposerHtml).toContain('data-slot="composer-ambient-aura"');
+    expect(staticComposerHtml).toContain('data-ambient-mode="static"');
+    expect(staticComposerHtml).not.toContain('verdor-ambient-composer-aura-running');
+
+    useUiStore.setState({ ambientBackgroundMode: 'off' });
+
+    const offCanvasHtml = renderToStaticMarkup(
+      <LazyMotion features={domMax} strict>
+        <WorkbenchAmbientCanvas />
+      </LazyMotion>,
+    );
+    expect(offCanvasHtml).toBe('');
+
+    const offSplashHtml = renderToStaticMarkup(
+      <LazyMotion features={domMax} strict>
+        <LaunchSplash launchMode="ephemeral" isElectron onSwitchOtherDevice={() => {}} />
+      </LazyMotion>,
+    );
+    expect(offSplashHtml).not.toContain('data-slot="launch-splash-ambient"');
+    expect(offSplashHtml).not.toContain('verdor-ambient-orb-primary');
+    expect(offSplashHtml).not.toContain('verdor-ambient-orb-secondary');
+
+    const offComposerHtml = renderToStaticMarkup(
+      <LazyMotion features={domMax} strict>
+        <ComposerBar mode="chat" sessionId="sess-live" draftKey="ambient-off" />
+      </LazyMotion>,
+    );
+    expect(offComposerHtml).not.toContain('data-slot="composer-ambient-aura"');
+  });
+
+  it('ambientBackgroundMode 缺省 dynamic，主进程 DesktopStore、Web 存储与 useUiStore 严格清洗非法值', () => {
+    const baseDefaults: DesktopPreferences = {
+      lastMode: null,
+      lastWorkspaceRoot: '/tmp',
+      sidebarWidth: 240,
+      terminalHeight: 240,
+      terminalOpen: false,
+      ambientBackgroundMode: 'dynamic',
+      clientId: 'client-ambient-test',
+    };
+
+    expect(sanitizePreferences({}, baseDefaults).ambientBackgroundMode).toBe('dynamic');
+    expect(
+      sanitizePreferences({ ambientBackgroundMode: 'static' }, baseDefaults).ambientBackgroundMode,
+    ).toBe('static');
+    expect(
+      sanitizePreferences({ ambientBackgroundMode: 'off' }, baseDefaults).ambientBackgroundMode,
+    ).toBe('off');
+    expect(
+      sanitizePreferences(
+        { ambientBackgroundMode: 'invalid' as unknown as 'dynamic' },
+        baseDefaults,
+      ).ambientBackgroundMode,
+    ).toBe('dynamic');
+
+    const homeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'verdor-ambient-prefs-'));
+    try {
+      const store = new DesktopStore(resolveVerdorPaths({ homeDir, machineId: 'm-ambient' }));
+      expect(store.loadPreferences().ambientBackgroundMode).toBe('dynamic');
+      expect(store.updatePreferences({ ambientBackgroundMode: 'static' }).ambientBackgroundMode).toBe(
+        'static',
+      );
+      expect(store.loadPreferences().ambientBackgroundMode).toBe('static');
+      expect(
+        store.updatePreferences({
+          ambientBackgroundMode: 'bogus' as unknown as 'off',
+        }).ambientBackgroundMode,
+      ).toBe('static');
+      expect(store.updatePreferences({ ambientBackgroundMode: 'off' }).ambientBackgroundMode).toBe(
+        'off',
+      );
+      expect(store.loadPreferences().ambientBackgroundMode).toBe('off');
+    } finally {
+      fs.rmSync(homeDir, { recursive: true, force: true });
+    }
+
+    expect(patchPreferencesInStorage({ ambientBackgroundMode: 'static' }).ambientBackgroundMode).toBe(
+      'static',
+    );
+    expect(readPreferencesFromStorage().ambientBackgroundMode).toBe('static');
+    expect(
+      patchPreferencesInStorage({
+        ambientBackgroundMode: 'bad' as unknown as 'off',
+      }).ambientBackgroundMode,
+    ).toBe('static');
+    expect(patchPreferencesInStorage({ ambientBackgroundMode: 'dynamic' }).ambientBackgroundMode).toBe(
+      'dynamic',
+    );
+
+    useUiStore.getState().setAmbientBackgroundMode('off');
+    expect(useUiStore.getState().ambientBackgroundMode).toBe('off');
+    useUiStore.getState().setAmbientBackgroundMode('invalid' as unknown as 'static');
+    expect(useUiStore.getState().ambientBackgroundMode).toBe('off');
+    useUiStore.getState().reset();
+    expect(useUiStore.getState().ambientBackgroundMode).toBe('dynamic');
   });
 });

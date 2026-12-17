@@ -76,10 +76,13 @@ export const LaunchSplash: React.FC<LaunchSplashProps> = ({
 }) => {
   const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
   const renderFrameRateMode = useUiStore((s) => s.renderFrameRateMode);
+  const ambientBackgroundMode = useUiStore((s) => s.ambientBackgroundMode);
   const isWindowVisible = useUiStore((s) => s.isWindowVisible);
   const effectiveMotion = resolveEffectiveMotionMode(resolvedMotionMode, isWindowVisible);
   const allowGpuAmbientLoop =
     effectiveMotion === 'full' && renderFrameRateMode === 'native' && isWindowVisible;
+  const allowAmbientBackgroundWave = allowGpuAmbientLoop && ambientBackgroundMode === 'dynamic';
+  const splashAmbientMotion = ambientBackgroundMode === 'dynamic' ? effectiveMotion : 'off';
 
   // 分阶段自然推进微进度（纯感知指引，不阻断真实握手完成即刻推满收束）
   const [stageIndex, setStageIndex] = React.useState<0 | 1 | 2>(0);
@@ -160,29 +163,32 @@ export const LaunchSplash: React.FC<LaunchSplashProps> = ({
       )}
     >
       {/* 0. 全视口无缝昼夜氛围画布（与 WorkbenchAmbientCanvas 同源定位与轻澜层，切页零跳变） */}
-      <div
-        aria-hidden="true"
-        data-slot="launch-splash-ambient"
-        data-ambient-motion={effectiveMotion}
-        className="pointer-events-none absolute inset-0 z-0 overflow-hidden"
-      >
-        <div className="pointer-events-none absolute -top-[22%] left-[6%] h-[78%] w-[88%] opacity-95">
-          <div
-            className={cn(
-              'verdor-ambient-orb-primary pointer-events-none size-full',
-              allowGpuAmbientLoop && 'verdor-ambient-orb-primary-ambient',
-            )}
-          />
+      {ambientBackgroundMode !== 'off' ? (
+        <div
+          aria-hidden="true"
+          data-slot="launch-splash-ambient"
+          data-ambient-mode={ambientBackgroundMode}
+          data-ambient-motion={splashAmbientMotion}
+          className="pointer-events-none absolute inset-0 z-0 overflow-hidden"
+        >
+          <div className="pointer-events-none absolute -top-[22%] left-[6%] h-[78%] w-[88%] opacity-95">
+            <div
+              className={cn(
+                'verdor-ambient-orb-primary pointer-events-none size-full',
+                allowAmbientBackgroundWave && 'verdor-ambient-orb-primary-ambient',
+              )}
+            />
+          </div>
+          <div className="pointer-events-none absolute -right-[4%] -bottom-[24%] h-[68%] w-[72%] opacity-60">
+            <div
+              className={cn(
+                'verdor-ambient-orb-secondary pointer-events-none size-full',
+                allowAmbientBackgroundWave && 'verdor-ambient-orb-secondary-ambient',
+              )}
+            />
+          </div>
         </div>
-        <div className="pointer-events-none absolute -right-[4%] -bottom-[24%] h-[68%] w-[72%] opacity-60">
-          <div
-            className={cn(
-              'verdor-ambient-orb-secondary pointer-events-none size-full',
-              allowGpuAmbientLoop && 'verdor-ambient-orb-secondary-ambient',
-            )}
-          />
-        </div>
-      </div>
+      ) : null}
 
       {/* 顶部透明无边框拖拽区（与 macOS 红绿灯中心线自然对齐，并兼容连接页顶栏契约） */}
       <header

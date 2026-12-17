@@ -8,7 +8,11 @@
  * Node 单元测试无 `window.localStorage` 环境中自动降级为内存态运行。
  */
 
-import { DEFAULT_TIMELINE_PREFERENCES, resolveTimelinePreferences } from '@shared/types/preferences';
+import {
+  DEFAULT_TIMELINE_PREFERENCES,
+  isAmbientBackgroundMode,
+  resolveTimelinePreferences,
+} from '@shared/types/preferences';
 import { sanitizeFontPreferences } from '@shared/font-sanitize';
 import type { DesktopPreferences, RemoteNodeProfile } from '@shared/types/index';
 
@@ -76,6 +80,7 @@ function createDefaultPreferences(): DesktopPreferences {
     markdownAutoSave: true,
     sourceAutoSave: false,
     renderFrameRateMode: 'native',
+    ambientBackgroundMode: 'dynamic',
     ...DEFAULT_TIMELINE_PREFERENCES,
   };
 }
@@ -197,6 +202,9 @@ export function readPreferencesFromStorage(): DesktopPreferences {
         candidate.renderFrameRateMode === 'native' || candidate.renderFrameRateMode === 'balanced'
           ? candidate.renderFrameRateMode
           : (fallback.renderFrameRateMode ?? 'native'),
+      ambientBackgroundMode: isAmbientBackgroundMode(candidate.ambientBackgroundMode)
+        ? candidate.ambientBackgroundMode
+        : (fallback.ambientBackgroundMode ?? 'dynamic'),
       realtimeDeliveryEnabled: candidate.realtimeDeliveryEnabled !== false,
       runningSendMode:
         candidate.runningSendMode === 'steer' || candidate.runningSendMode === 'follow_up'
@@ -382,6 +390,11 @@ export function patchPreferencesInStorage(
       patch.renderFrameRateMode === 'native' || patch.renderFrameRateMode === 'balanced'
         ? patch.renderFrameRateMode
         : (current.renderFrameRateMode ?? 'native');
+  }
+  if ('ambientBackgroundMode' in patch) {
+    merged.ambientBackgroundMode = isAmbientBackgroundMode(patch.ambientBackgroundMode)
+      ? patch.ambientBackgroundMode
+      : (current.ambientBackgroundMode ?? 'dynamic');
   }
   if ('runningSendMode' in patch) {
     if (patch.runningSendMode === 'steer' || patch.runningSendMode === 'follow_up') {

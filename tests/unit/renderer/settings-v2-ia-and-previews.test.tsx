@@ -134,6 +134,19 @@ describe('Settings V2 信息架构、作用域语义与可视化预览编排', (
     expect(embeddedHtml).not.toContain('data-slot="settings-chat-stage-picker-grid"');
     expect(embeddedHtml).toContain('data-slot="settings-board-picker-grid"');
     expect(embeddedHtml).toContain('data-slot="settings-motion-micro-demo"');
+    expect(embeddedHtml).toContain('data-slot="settings-ambient-background"');
+    expect(embeddedHtml).toContain('data-slot="settings-ambient-background-dynamic"');
+    expect(embeddedHtml).toContain('data-slot="settings-ambient-background-static"');
+    expect(embeddedHtml).toContain('data-slot="settings-ambient-background-off"');
+    expect(embeddedHtml).toContain('背景光影');
+    expect(embeddedHtml).toContain('动态光影');
+    expect(embeddedHtml).toContain('静态柔光');
+    expect(embeddedHtml).toContain('完全关闭');
+    expect(
+      searchSettingsItems('背景动画', getPlatformCapabilities()).some(
+        (item) => item.rowId === 'settings-row-ambient-background',
+      ),
+    ).toBe(true);
     expect(embeddedHtml).not.toContain('data-slot="live-atelier-desk-preview"');
     expect(embeddedHtml).not.toContain('data-slot="settings-board-floating-sizing"');
 
@@ -142,6 +155,13 @@ describe('Settings V2 信息架构、作用域语义与可视化预览编排', (
     expect(floatingHtml).toContain('data-slot="settings-board-floating-sizing"');
     expect(floatingHtml).toContain('data-slot="settings-board-height-range"');
     expect(floatingHtml).toContain('data-slot="settings-board-width-range"');
+
+    useUiStore.setState({
+      ambientBackgroundMode: 'dynamic',
+      renderFrameRateMode: 'balanced',
+    });
+    const balancedHintHtml = renderToStaticMarkup(React.createElement(AppearanceSection));
+    expect(balancedHintHtml).toContain('当前受动效档位或均衡节能模式限制，背景光晕已自动收拢为静态柔光');
   });
 
   it('TypographySection 独家承载 LiveAtelierDeskPreview 双向定位沙盒与完整排版/字体配置', () => {

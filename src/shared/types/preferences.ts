@@ -962,6 +962,19 @@ export type MarkdownReadingScale = 'sm' | 'md' | 'lg';
 export type RenderFrameRateMode = 'native' | 'balanced';
 
 /**
+ * 工作台全局背景光影模式：
+ * - `'dynamic'`（默认，「动态光影」）：启用全视口双色氛围光晕及其常驻轻澜、对话四态流转与输入舱呼吸微光（仍受动效档位、渲染流畅度与窗口可见性约束）；
+ * - `'static'`（「静态柔光」）：保留昼夜双色柔和底光静态停驻，停止全部背景飘动、流式涌浪与输入舱呼吸动画；
+ * - `'off'`（「完全关闭」）：彻底隐藏工作台与启卷页背景双色光晕及输入舱呼吸光，呈现纯色底面。
+ */
+export type AmbientBackgroundMode = 'dynamic' | 'static' | 'off';
+
+/** 判断输入值是否为合法的 {@link AmbientBackgroundMode} 枚举值。 */
+export function isAmbientBackgroundMode(value: unknown): value is AmbientBackgroundMode {
+  return value === 'dynamic' || value === 'static' || value === 'off';
+}
+
+/**
  * 单个字体槽位的持久化选择值（`design/0024`）：
  * - `'default'`：使用该域默认字体栈（代码域默认优先内置 `JetBrains Mono` 拉丁子集 + 系统 CJK）；
  * - `'inherit-ui'`：仅 `prose` 槽位有效，表示跟随「软件界面字体」；
@@ -1078,6 +1091,8 @@ export interface DesktopPreferences {
   sourceAutoSave?: boolean;
   /** 渲染帧率与动效品质档位（BUG 0105）：`'native'`（原生高刷，默认）或 `'balanced'`（均衡节能）。 */
   renderFrameRateMode?: RenderFrameRateMode;
+  /** 工作台背景光影模式：`'dynamic'`（动态光影，默认）、`'static'`（静态柔光）或 `'off'`（完全关闭）。 */
+  ambientBackgroundMode?: AmbientBackgroundMode;
   timelineDisplayMode?: TimelineDisplayMode;
   /** 上次有效的最近条数，切换展示方式时保留。 */
   timelineRecentCount?: number;

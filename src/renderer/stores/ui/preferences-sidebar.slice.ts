@@ -5,6 +5,7 @@
 import { normalizeBoardLimit, normalizeBoardOrder } from '@shared/board-preferences';
 import type { StateCreator } from 'zustand';
 import {
+  isAmbientBackgroundMode,
   isTimelineDisplayMode,
   isTimelineRecentCount,
   resolveTimelinePreferences,
@@ -34,6 +35,7 @@ import { isSessionRecentlyDeleted } from '../session/helpers';
 import {
   CHAT_CONTENT_WIDTH_MAX,
   CHAT_CONTENT_WIDTH_MIN,
+  INITIAL_AMBIENT_BACKGROUND_MODE,
   INITIAL_CODE_WRAP,
   INITIAL_FONT_PREFERENCES,
   INITIAL_LOCAL_LAUNCH_MODE,
@@ -214,6 +216,7 @@ type PreferencesSidebarActions = Pick<
   | 'setMarkdownAutoSave'
   | 'setSourceAutoSave'
   | 'setRenderFrameRateMode'
+  | 'setAmbientBackgroundMode'
   | 'setTimelineDisplayMode'
   | 'setTimelineRecentCount'
   | 'setRunningSendMode'
@@ -325,6 +328,9 @@ export const createPreferencesSidebarSlice: StateCreator<
         prefs.renderFrameRateMode === 'native' || prefs.renderFrameRateMode === 'balanced'
           ? prefs.renderFrameRateMode
           : INITIAL_RENDER_FRAME_RATE_MODE;
+      const ambientBackgroundMode = isAmbientBackgroundMode(prefs.ambientBackgroundMode)
+        ? prefs.ambientBackgroundMode
+        : INITIAL_AMBIENT_BACKGROUND_MODE;
       const runningSendMode =
         prefs.runningSendMode === 'steer' || prefs.runningSendMode === 'follow_up'
           ? prefs.runningSendMode
@@ -344,6 +350,7 @@ export const createPreferencesSidebarSlice: StateCreator<
         markdownAutoSave,
         sourceAutoSave,
         renderFrameRateMode,
+        ambientBackgroundMode,
         ...resolveTimelinePreferences(prefs),
         runningSendMode,
         realtimeDeliveryEnabled: prefs.realtimeDeliveryEnabled !== false,
@@ -525,6 +532,14 @@ export const createPreferencesSidebarSlice: StateCreator<
     set({ renderFrameRateMode });
     void getVerdorClient()
       .updatePreferences({ renderFrameRateMode })
+      .catch(() => {});
+  },
+
+  setAmbientBackgroundMode: (ambientBackgroundMode) => {
+    if (!isAmbientBackgroundMode(ambientBackgroundMode)) return;
+    set({ ambientBackgroundMode });
+    void getVerdorClient()
+      .updatePreferences({ ambientBackgroundMode })
       .catch(() => {});
   },
 

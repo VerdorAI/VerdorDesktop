@@ -391,6 +391,7 @@ const DraftComposer = React.memo(function DraftComposer({
   const activeMountIdBySession = useProjectStore((s) => s.activeMountIdBySession);
   const pushToast = useUiStore((s) => s.pushToast);
   const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
+  const ambientBackgroundMode = useUiStore((s) => s.ambientBackgroundMode);
   const isWindowVisible = useUiStore((s) => s.isWindowVisible);
 
   const effectiveSessionId = propSessionId !== undefined ? propSessionId : storeActiveSessionId;
@@ -2013,24 +2014,28 @@ const DraftComposer = React.memo(function DraftComposer({
 
         <div className="relative">
           {/* 对话启动/进行中背后的微弱同色系呼吸光晕（纯 CSS compositor transform + opacity，不可见/减弱/关闭档自动零帧停息，BUG 0087） */}
-          <div
-            aria-hidden="true"
-            data-slot="composer-ambient-aura"
-            data-active={isComposerAmbientActive ? 'true' : 'false'}
-            className={cn(
-              'verdor-ambient-composer-aura pointer-events-none absolute -inset-x-6 -top-2.5 -bottom-1.5 z-0 rounded-full',
-              isWindowVisible &&
-                resolvedMotionMode === 'full' &&
-                isComposerAmbientActive &&
-                isTurnRunning &&
-                'verdor-ambient-composer-aura-running',
-            )}
-            style={
-              !isWindowVisible || resolvedMotionMode !== 'full' || !isComposerAmbientActive
-                ? { opacity: 0, transform: 'translate3d(0, 4px, 0) scale(0.92)' }
-                : { opacity: 0.92, transform: 'translate3d(0, 0, 0) scale(1.04)' }
-            }
-          />
+          {ambientBackgroundMode !== 'off' ? (
+            <div
+              aria-hidden="true"
+              data-slot="composer-ambient-aura"
+              data-ambient-mode={ambientBackgroundMode}
+              data-active={isComposerAmbientActive ? 'true' : 'false'}
+              className={cn(
+                'verdor-ambient-composer-aura pointer-events-none absolute -inset-x-6 -top-2.5 -bottom-1.5 z-0 rounded-full',
+                isWindowVisible &&
+                  ambientBackgroundMode === 'dynamic' &&
+                  resolvedMotionMode === 'full' &&
+                  isComposerAmbientActive &&
+                  isTurnRunning &&
+                  'verdor-ambient-composer-aura-running',
+              )}
+              style={
+                !isWindowVisible || resolvedMotionMode !== 'full' || !isComposerAmbientActive
+                  ? { opacity: 0, transform: 'translate3d(0, 4px, 0) scale(0.92)' }
+                  : { opacity: 0.92, transform: 'translate3d(0, 0, 0) scale(1.04)' }
+              }
+            />
+          ) : null}
 
           {effectiveDockedRim !== undefined ? (
             <ComposerDockedRim

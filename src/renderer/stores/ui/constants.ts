@@ -8,6 +8,7 @@
 
 import { DEFAULT_FONT_PREFERENCES } from '@shared/font-sanitize';
 import type {
+  AmbientBackgroundMode,
   DesktopFontPreferences,
   LocalRuntimeLaunchMode,
   MarkdownReadingScale,
@@ -256,6 +257,9 @@ export const INITIAL_SOURCE_AUTO_SAVE = false;
 
 /** 渲染帧率与动效品质默认档位（`'native'` 原生高刷，见 BUG 0105）。 */
 export const INITIAL_RENDER_FRAME_RATE_MODE: RenderFrameRateMode = 'native';
+
+/** 工作台背景光影默认模式（`'dynamic'` 动态光影）。 */
+export const INITIAL_AMBIENT_BACKGROUND_MODE: AmbientBackgroundMode = 'dynamic';
 
 export { DEFAULT_TIMELINE_PREFERENCES as INITIAL_TIMELINE_PREFERENCES } from '@shared/types/preferences';
 

@@ -20,7 +20,11 @@ import type { TargetAndTransition, Transition } from 'motion/react';
 import { TRANSITION_INSTANT } from '@/lib/motion';
 import { cn } from '@/lib/utils';
 import { useSessionStore } from '@/stores/session.store';
-import { useUiStore, type ResolvedMotionMode } from '@/stores/ui.store';
+import {
+  useUiStore,
+  type AmbientBackgroundMode,
+  type ResolvedMotionMode,
+} from '@/stores/ui.store';
 
 // ==============================
 // 导出类型、常量与纯状态机归约器
@@ -224,6 +228,27 @@ export interface WorkbenchAmbientCanvasProps {
  * `[Renderer]` 幽篁工作台全视口统一环境画布层（`z-0` 底层，位于双侧悬浮面板与主内容走廊之后）。
  */
 export const WorkbenchAmbientCanvas: React.FC<WorkbenchAmbientCanvasProps> = ({ className }) => {
+  const ambientBackgroundMode = useUiStore((s) => s.ambientBackgroundMode);
+  if (ambientBackgroundMode === 'off') {
+    return null;
+  }
+  return (
+    <WorkbenchAmbientCanvasLayer
+      ambientBackgroundMode={ambientBackgroundMode}
+      className={className}
+    />
+  );
+};
+
+interface WorkbenchAmbientCanvasLayerProps {
+  readonly ambientBackgroundMode: Exclude<AmbientBackgroundMode, 'off'>;
+  readonly className?: string;
+}
+
+const WorkbenchAmbientCanvasLayer: React.FC<WorkbenchAmbientCanvasLayerProps> = ({
+  ambientBackgroundMode,
+  className,
+}) => {
   const activeSessionId = useSessionStore((s) => s.activeSessionId);
   const isBootstrapping = useSessionStore(
     (s) => s.activeBootstrapHeader?.status === 'bootstrapping',
@@ -234,10 +259,15 @@ export const WorkbenchAmbientCanvas: React.FC<WorkbenchAmbientCanvasProps> = ({ 
   const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
   const renderFrameRateMode = useUiStore((s) => s.renderFrameRateMode);
   const isWindowVisible = useUiStore((s) => s.isWindowVisible);
-  // 窗口明确不可见（最小化/隐藏）时强制收敛为 off，彻底停止全视口环境层过渡与定时器（BUG 0087）。
-  const effectiveMotionMode: ResolvedMotionMode = isWindowVisible ? resolvedMotionMode : 'off';
+  const isDynamicAmbient = ambientBackgroundMode === 'dynamic';
+  // 窗口明确不可见（最小化/隐藏）或背景光影设为「静态柔光」时强制收敛为 off，彻底停止全视口环境层过渡与定时器（BUG 0087）。
+  const effectiveMotionMode: ResolvedMotionMode =
+    isWindowVisible && isDynamicAmbient ? resolvedMotionMode : 'off';
   const allowStreamingDrift =
-    effectiveMotionMode === 'full' && renderFrameRateMode === 'native' && isWindowVisible;
+    isDynamicAmbient &&
+    effectiveMotionMode === 'full' &&
+    renderFrameRateMode === 'native' &&
+    isWindowVisible;
 
   const isTurnRunning =
     Boolean(activeSessionId) &&
@@ -374,6 +404,7 @@ export const WorkbenchAmbientCanvas: React.FC<WorkbenchAmbientCanvasProps> = ({ 
     <div
       aria-hidden="true"
       data-slot="workbench-ambient-canvas"
+      data-ambient-mode={ambientBackgroundMode}
       data-ambient-phase={phase}
       data-ambient-motion={effectiveMotionMode}
       data-ambient-wave={isAmbientWaveActive ? 'true' : 'false'}

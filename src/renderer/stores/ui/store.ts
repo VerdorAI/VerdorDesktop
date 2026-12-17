@@ -6,6 +6,7 @@ import { create } from 'zustand';
 import { BOARD_CARD_ORDER, BOARD_STATUS_MIN } from '@shared/board-preferences';
 import { resolveFontState, syncDocumentFonts } from '@/lib/fonts';
 import {
+  INITIAL_AMBIENT_BACKGROUND_MODE,
   INITIAL_TIMELINE_PREFERENCES,
   INITIAL_CODE_WRAP,
   INITIAL_FONT_PREFERENCES,
@@ -106,6 +107,7 @@ export const useUiStore = create<UiStoreState>((set, get, api) => ({
   markdownAutoSave: INITIAL_MARKDOWN_AUTO_SAVE,
   sourceAutoSave: INITIAL_SOURCE_AUTO_SAVE,
   renderFrameRateMode: INITIAL_RENDER_FRAME_RATE_MODE,
+  ambientBackgroundMode: INITIAL_AMBIENT_BACKGROUND_MODE,
   ...INITIAL_TIMELINE_PREFERENCES,
   runningSendMode: INITIAL_RUNNING_SEND_MODE,
   realtimeDeliveryEnabled: true,
@@ -196,6 +198,7 @@ export const useUiStore = create<UiStoreState>((set, get, api) => ({
       markdownAutoSave: INITIAL_MARKDOWN_AUTO_SAVE,
       sourceAutoSave: INITIAL_SOURCE_AUTO_SAVE,
       renderFrameRateMode: INITIAL_RENDER_FRAME_RATE_MODE,
+      ambientBackgroundMode: INITIAL_AMBIENT_BACKGROUND_MODE,
       ...INITIAL_TIMELINE_PREFERENCES,
       runningSendMode: INITIAL_RUNNING_SEND_MODE,
       realtimeDeliveryEnabled: true,

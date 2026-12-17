@@ -6,7 +6,7 @@
  * 1. 「界面主题」：无外层卡片包裹，3 张高保真桌面缩略图卡直铺于暖纸/玄墨底面；
  * 2. 「对话与布局」：对话时间线展示偏好；
  * 3. 「实况看板形态与尺寸」：统一分组卡承载双栏空间示意图，悬浮态平滑展开单行横向 `.verdor-slider` 控制条；
- * 4. 「动效与交互节奏」：统一分组卡承载 4 档分段控制与水平物理示范滑轨 {@link MotionMicroDemo}。
+ * 4. 「动效与交互节奏」：统一分组卡承载 4 档动效分段控制、水平物理示范滑轨 {@link MotionMicroDemo}、背景光影三档切换与渲染流畅度。
  */
 
 import * as React from 'react';
@@ -25,7 +25,7 @@ import {
 import { VelvetCollapse } from '@/components/ui/velvet-collapse';
 import { useSettingsInnerEscape } from '../SettingsModal';
 import { cn } from '@/lib/utils';
-import { useUiStore, type MotionMode } from '@/stores/ui.store';
+import { useUiStore, type AmbientBackgroundMode, type MotionMode } from '@/stores/ui.store';
 import { MotionMicroDemo } from '../components/MotionMicroDemo';
 import {
   SettingsConditionalSubRow,
@@ -57,6 +57,13 @@ const MOTION_OPTIONS: readonly SettingsSegmentOption<MotionMode>[] = Object.free
   { value: 'system', label: '跟随系统', dataSlot: 'settings-motion-system' },
 ]);
 
+const AMBIENT_BACKGROUND_OPTIONS: readonly SettingsSegmentOption<AmbientBackgroundMode>[] =
+  Object.freeze([
+    { value: 'dynamic', label: '动态光影', dataSlot: 'settings-ambient-background-dynamic' },
+    { value: 'static', label: '静态柔光', dataSlot: 'settings-ambient-background-static' },
+    { value: 'off', label: '完全关闭', dataSlot: 'settings-ambient-background-off' },
+  ]);
+
 const RENDER_FRAMERATE_OPTIONS: readonly SettingsSegmentOption<'native' | 'balanced'>[] =
   Object.freeze([
     { value: 'native', label: '原生高刷', dataSlot: 'settings-render-framerate-native' },
@@ -70,7 +77,10 @@ export const AppearanceSection: React.FC<AppearanceSectionProps> = ({ focusRowId
   const theme = useUiStore((s) => s.theme);
   const setTheme = useUiStore((s) => s.setTheme);
   const motionMode = useUiStore((s) => s.motionMode);
+  const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
   const setMotionMode = useUiStore((s) => s.setMotionMode);
+  const ambientBackgroundMode = useUiStore((s) => s.ambientBackgroundMode);
+  const setAmbientBackgroundMode = useUiStore((s) => s.setAmbientBackgroundMode);
   const renderFrameRateMode = useUiStore((s) => s.renderFrameRateMode);
   const setRenderFrameRateMode = useUiStore((s) => s.setRenderFrameRateMode);
   const boardStatusLimit = useUiStore((s) => s.boardStatusLimit);
@@ -89,6 +99,12 @@ export const AppearanceSection: React.FC<AppearanceSectionProps> = ({ focusRowId
   );
   const heightSliderPct = Math.round(((floatingOverlayHeightPct - 20) / 65) * 100);
   const widthSliderPct = Math.round(((floatingBoardWidthPx - 300) / 220) * 100);
+  const ambientBackgroundPausedByPolicy =
+    ambientBackgroundMode === 'dynamic' &&
+    (resolvedMotionMode !== 'full' || renderFrameRateMode === 'balanced');
+  const ambientBackgroundDescription = ambientBackgroundPausedByPolicy
+    ? '当前受动效档位或均衡节能模式限制，背景光晕已自动收拢为静态柔光'
+    : '控制工作台背景双色光晕：随对话柔和流动、保持静态柔光，或完全关闭呈现纯色底面';
 
   return (
     <div
@@ -307,6 +323,21 @@ export const AppearanceSection: React.FC<AppearanceSectionProps> = ({ focusRowId
 
           {/* 水平物理示范滑轨（无外框，轻竖线衔接动效档位） */}
           <MotionMicroDemo motionMode={motionMode} className="my-1" />
+
+          <SettingsRow
+            rowId="settings-row-ambient-background"
+            focused={focusRowId === 'settings-row-ambient-background'}
+            dataSlot="settings-ambient-background"
+            title="背景光影"
+            description={ambientBackgroundDescription}
+          >
+            <SettingsSegmentedControl
+              value={ambientBackgroundMode}
+              options={AMBIENT_BACKGROUND_OPTIONS}
+              onChange={setAmbientBackgroundMode}
+              ariaLabel="背景光影"
+            />
+          </SettingsRow>
 
           <SettingsRow
             rowId="settings-row-render-framerate"

@@ -6,6 +6,7 @@ import type { BoardCardId } from '@shared/board-preferences';
 import type { TimelineDisplayMode } from '@shared/types/preferences';
 
 import type {
+  AmbientBackgroundMode,
   CodeFontScale,
   DesktopFontPreferences,
   DesktopPreferences,
@@ -24,6 +25,7 @@ import type { FontDomain, ResolvedFontState } from '@/lib/fonts';
 // ==============================
 
 export type {
+  AmbientBackgroundMode,
   CodeFontScale,
   DesktopFontPreferences,
   FontDomain,
@@ -383,6 +385,8 @@ export interface UiStoreState {
   sourceAutoSave: boolean;
   /** 渲染帧率与动效品质档位（`'native'` 原生高刷 / `'balanced'` 均衡节能，见 BUG 0105）。 */
   renderFrameRateMode: import('@shared/types/index').RenderFrameRateMode;
+  /** 工作台背景光影模式（`'dynamic'` 动态光影 / `'static'` 静态柔光 / `'off'` 完全关闭）。 */
+  ambientBackgroundMode: AmbientBackgroundMode;
   timelineDisplayMode: TimelineDisplayMode;
   timelineRecentCount: number;
   /** 对话运行中提交新消息时的默认发送方式（`'steer'` 插入发送 / `'follow_up'` 排队发送），由设置页直接控制。 */
@@ -422,6 +426,8 @@ export interface UiStoreState {
   setMotionMode: (motionMode: MotionMode) => void;
   /** 切换渲染帧率与动效品质档位（原生高刷 / 均衡节能）并异步持久化。 */
   setRenderFrameRateMode: (mode: import('@shared/types/index').RenderFrameRateMode) => void;
+  /** 切换工作台背景光影模式（动态光影 / 静态柔光 / 完全关闭）并异步持久化。 */
+  setAmbientBackgroundMode: (mode: AmbientBackgroundMode) => void;
   /** 设置代码与 Diff 预览自动换行开关并异步持久化。 */
   setCodeWrap: (wrap: boolean) => void;
   /** 反转代码与 Diff 预览自动换行开关并异步持久化。 */

@@ -14,7 +14,7 @@ import type {
   RemoteTransportKind,
   RightSideModuleId,
 } from '../../shared/types';
-import { resolveTimelinePreferences } from '../../shared/types/preferences';
+import { isAmbientBackgroundMode, resolveTimelinePreferences } from '../../shared/types/preferences';
 import { normalizeBoardLimit, normalizeBoardOrder } from '../../shared/board-preferences';
 import { sanitizeFontPreferences } from '../../shared/font-sanitize';
 
@@ -252,6 +252,9 @@ export function sanitizePreferences(
       input.renderFrameRateMode === 'native' || input.renderFrameRateMode === 'balanced'
         ? input.renderFrameRateMode
         : defaults.renderFrameRateMode ?? 'native',
+    ambientBackgroundMode: isAmbientBackgroundMode(input.ambientBackgroundMode)
+      ? input.ambientBackgroundMode
+      : defaults.ambientBackgroundMode ?? 'dynamic',
     clientId:
       typeof input.clientId === 'string' && input.clientId.trim().length > 0
         ? input.clientId.trim()

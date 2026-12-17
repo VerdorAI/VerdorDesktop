@@ -1,6 +1,10 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
-import { DEFAULT_TIMELINE_PREFERENCES, resolveTimelinePreferences } from '../../shared/types/preferences';
+import {
+  DEFAULT_TIMELINE_PREFERENCES,
+  isAmbientBackgroundMode,
+  resolveTimelinePreferences,
+} from '../../shared/types/preferences';
 import { sanitizeFontPreferences } from '../../shared/font-sanitize';
 import type {
   DesktopPreferences,
@@ -81,6 +85,7 @@ export class DesktopStore {
       markdownAutoSave: true,
       sourceAutoSave: false,
       renderFrameRateMode: 'native',
+      ambientBackgroundMode: 'dynamic',
       clientId: `desktop-${crypto.randomUUID()}`,
     };
   }
@@ -163,6 +168,11 @@ export class DesktopStore {
         patch.renderFrameRateMode === 'native' || patch.renderFrameRateMode === 'balanced'
           ? patch.renderFrameRateMode
           : (current.renderFrameRateMode ?? 'native');
+    }
+    if ('ambientBackgroundMode' in patch) {
+      merged.ambientBackgroundMode = isAmbientBackgroundMode(patch.ambientBackgroundMode)
+        ? patch.ambientBackgroundMode
+        : (current.ambientBackgroundMode ?? 'dynamic');
     }
     if ('fonts' in patch) {
       if (patch.fonts === undefined) {
