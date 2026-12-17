@@ -1,44 +1,40 @@
 /**
- * `[Renderer]` 设置悬浮大卡片「设备与连接」分组面板。
+ * `[Renderer]` 设置页面「设备与连接」分区面板。
  *
  * @remarks
- * 按 {@link getPlatformCapabilities} 动态裁剪可用能力，并全量维护单调代次守卫
- * （`switchGenRef` / `actionGenRef`）以防止跨设备切换或组件卸载后的迟到异步回包污染状态
- * （遵循 `incidents/0008`）：
- * 1. `settings-row-local-launch-mode`：本机服务启动方式（仅当支持本机探测或启动时渲染，
- *    支持「随应用启动与退出」与「后台常驻运行」双卡及柔和「是否立即切换？」横幅）；
- * 2. `settings-row-device-nodes`：当前活跃设备摘要、本机服务连接卡与已保存远端设备清单；
- * 3. `settings-row-add-device`：可折叠「+ 添加远端设备」表单（纯 Web 自动隐藏 SSH 隧道仅留
- *    HTTPS 直连；展开时标记 `data-settings-inner-escape="true"` 协同单层 Esc 退栈）；
- * 4. `settings-row-verdorhub`：VerdorHub 账号与端到端加密中继状态卡片。
+ * 聚焦「当前有多少台电脑连接到这里、当前使用哪台、一键切换或接入新设备」，
+ * 采用开放式平铺列表（每台电脑仅展示一次，彻底移除本机启动方式、重复本机卡与服务更新面板；
+ * 本机服务运行方式与双端更新统一归口于「关于与更新」）：
+ * 1. `settings-row-device-nodes`：已连接电脑总览计数、本机与远端电脑统一清单、可折叠「添加远端设备」表单；
+ * 2. `settings-row-verdorhub`：VerdorHub 账号配对与中继设备接入。
  */
 
 import * as React from 'react';
-import { ErrorMessage } from '@/components/common/ErrorMessage';
 import {
-  Check,
   Globe,
   Laptop,
   Plus,
   Radio,
   RefreshCw,
   Server,
-  Zap,
+  Trash2,
 } from 'lucide-react';
-import type { DesktopUpdaterSnapshot } from '@shared/contracts/desktop-api';
-import type { LocalRuntimeLaunchMode, RemoteNodeProfile } from '@shared/types/index';
+import type { DaemonBootstrapState } from '@shared/contracts/desktop-api';
+import type { RemoteNodeProfile } from '@shared/types/index';
 import { AsyncActionButton, StatusIndicator } from '@/components/common';
+import { ErrorMessage } from '@/components/common/ErrorMessage';
 import { Button } from '@/components/ui/button';
 import { StatusMicroBadge } from '@/components/ui/status-badge';
-import { HubAccountCard, LocalDaemonCard } from '@/features/connection';
+import { HubAccountCard } from '@/features/connection';
+import { DaemonBootstrapBanner } from '@/features/connection/DaemonBootstrapBanner';
 import {
+  TRANSPORT_LABEL,
   buildProfileOnlyPayload,
   buildRemoteConnectionConfig,
   type DirectRemoteTab,
   type RemoteNodeFormValues,
 } from '@/features/connection/remoteNodeConfig';
 import { RemoteNodeForms } from '@/features/connection/RemoteNodeForms';
-import { SavedProfilesSection } from '@/features/connection/SavedProfilesSection';
 import { cn } from '@/lib/utils';
 import { getVerdorClient } from '@/platform';
 import { supportsTransport } from '@/platform/capabilities';
@@ -46,11 +42,10 @@ import { getPlatformCapabilities } from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
 import { useUiStore } from '@/stores/ui.store';
 import { useSettingsInnerEscape } from '../SettingsModal';
-import { LinkedServiceUpdatePanel } from '../components/LinkedServiceUpdatePanel';
-import { SettingsGroupCard } from '../components/SettingRow';
+import { SettingsGroupCard, SettingsSectionDivider } from '../components/SettingRow';
 
 // ==============================
-// 导出属性契约与内部初始表单常量
+// 导出属性契约与内部表单常量
 // ==============================
 
 /** {@link DevicesConnectionSection} 组件输入属性。 */
@@ -72,62 +67,49 @@ const EMPTY_REMOTE_FORM_VALUES: RemoteNodeFormValues = {
   identityFile: '',
 };
 
-const LAUNCH_MODE_OPTIONS: ReadonlyArray<{
-  readonly value: LocalRuntimeLaunchMode;
-  readonly title: string;
-  readonly description: string;
-}> = Object.freeze([
-  {
-    value: 'ephemeral',
-    title: '随应用启动与退出',
-    description: '打开 Verdor 时自动就绪，退出 Verdor 后随之退出，不占用后台资源',
-  },
-  {
-    value: 'persistent',
-    title: '后台常驻运行',
-    description: '关闭窗口后继续在后台执行任务，重新打开即可接续进度',
-  },
-]);
-
 // ==============================
 // 导出设备与连接设置分区组件
 // ==============================
 
 /**
- * `[Renderer]` 设置大卡片「设备与连接」分组内容面板。
+ * `[Renderer]` 设置页面「设备与连接」分区面板。
  */
 export const DevicesConnectionSection: React.FC<DevicesConnectionSectionProps> = ({
   focusRowId,
 }) => {
   const connection = useConnectionStore((s) => s.connection);
   const activeNodeId = useConnectionStore((s) => s.activeNodeId);
+  const nodes = useConnectionStore((s) => s.nodes);
   const profiles = useConnectionStore((s) => s.profiles);
+  const probeResult = useConnectionStore((s) => s.probeResult);
   const connect = useConnectionStore((s) => s.connect);
   const hydrateConnectionState = useConnectionStore((s) => s.hydrateConnectionState);
   const loadProfiles = useConnectionStore((s) => s.loadProfiles);
+  const probeLocalDaemon = useConnectionStore((s) => s.probeLocalDaemon);
   const saveProfile = useConnectionStore((s) => s.saveProfile);
   const deleteProfile = useConnectionStore((s) => s.deleteProfile);
 
   const localLaunchMode = useUiStore((s) => s.localLaunchMode);
-  const setLocalLaunchMode = useUiStore((s) => s.setLocalLaunchMode);
   const pushToast = useUiStore((s) => s.pushToast);
 
   const capabilities = getPlatformCapabilities();
   const canUseLocalRuntime = capabilities.canProbeLocalDaemon || capabilities.canSpawnSidecar;
   const nodeKey = activeNodeId || connection.endpointAddress || 'default';
-  const [updateSnapshot, setUpdateSnapshot] = React.useState<DesktopUpdaterSnapshot | null>(null);
 
-  const client = React.useMemo(() => {
+  const updater = React.useMemo(() => {
     try {
-      return getVerdorClient();
+      return getVerdorClient().updater;
     } catch {
-      return null;
+      return undefined;
     }
   }, []);
-  const updater = client?.updater;
+
+  // 仅在本机服务尚未就绪（缺失/下载/校验/失败）时按需展示引导横幅
+  const [bootstrapState, setBootstrapState] = React.useState<DaemonBootstrapState | null>(null);
+  const [selectBinaryError, setSelectBinaryError] = React.useState<string | null>(null);
 
   React.useEffect(() => {
-    if (!updater) {
+    if (!updater || !canUseLocalRuntime) {
       return;
     }
     let mounted = true;
@@ -135,30 +117,23 @@ export const DevicesConnectionSection: React.FC<DevicesConnectionSectionProps> =
       .getUpdateState()
       .then((snap) => {
         if (mounted) {
-          setUpdateSnapshot(snap);
+          setBootstrapState(snap.bootstrap);
         }
       })
       .catch(() => {});
     const unsub = updater.onUpdateStateChanged((snap) => {
       if (mounted) {
-        setUpdateSnapshot(snap);
+        setBootstrapState(snap.bootstrap);
       }
     });
     return () => {
       mounted = false;
       unsub();
     };
-  }, [updater]);
-
-  // 本机启动方式即时切换状态 + 单调代次守卫
-  const [pendingSwitchMode, setPendingSwitchMode] =
-    React.useState<LocalRuntimeLaunchMode | null>(null);
-  const [switchingRuntime, setSwitchingRuntime] = React.useState(false);
-  const [switchError, setSwitchError] = React.useState<string | null>(null);
-  const switchGenRef = React.useRef(0);
-  const switchWriteGenRef = React.useRef(0);
+  }, [canUseLocalRuntime, updater]);
 
   // 节点切换 / 档案连接 / 中继刷新单调代次守卫与错误反馈
+  const [connectingLocal, setConnectingLocal] = React.useState(false);
   const [remoteActionError, setRemoteActionError] = React.useState<string | null>(null);
   const [refreshingHub, setRefreshingHub] = React.useState(false);
   const [hubRefreshSignal, setHubRefreshSignal] = React.useState(0);
@@ -191,14 +166,12 @@ export const DevicesConnectionSection: React.FC<DevicesConnectionSectionProps> =
     }
   }, [availableTabs, transport]);
 
-  // 搜索精准定位「添加远端设备」时自动展开表单，便于一步操作
   React.useEffect(() => {
     if (focusRowId === 'settings-row-add-device') {
       setAddFormOpen(true);
     }
   }, [focusRowId]);
 
-  // 首次进入且尚未拉取档案时静默加载已保存设备档案
   React.useEffect(() => {
     let cancelled = false;
     void loadProfiles().catch(() => {
@@ -209,17 +182,13 @@ export const DevicesConnectionSection: React.FC<DevicesConnectionSectionProps> =
     };
   }, [loadProfiles]);
 
-  // 节点切换或组件卸载时作废在途异步回调（incidents/0008）
   React.useEffect(() => {
-    setSwitchError(null);
     setRemoteActionError(null);
     return () => {
-      switchGenRef.current += 1;
       actionGenRef.current += 1;
     };
   }, [nodeKey]);
 
-  // 内联添加远端设备表单注册至 SettingsModal 单层 Escape 栈：按一次 Esc 优先收起表单（M6）
   useSettingsInnerEscape(addFormOpen, () => {
     setAddFormOpen(false);
     setFormError(null);
@@ -234,6 +203,86 @@ export const DevicesConnectionSection: React.FC<DevicesConnectionSectionProps> =
     [capabilities, profiles],
   );
 
+  // 除本机与直连档案外，统计其余已接入的活跃/历史节点（如 VerdorHub 中继电脑）
+  const extraRemoteNodes = React.useMemo(() => {
+    return nodes.filter((node) => {
+      if (node.mode === 'ephemeral' || node.mode === 'persistent') {
+        return false;
+      }
+      const matchedProfile = directProfiles.some(
+        (profile) =>
+          profile.id === node.nodeId ||
+          profile.name === node.label ||
+          (profile.address && profile.address === node.endpointAddress) ||
+          (profile.sshTarget && profile.sshTarget === node.endpointAddress),
+      );
+      return !matchedProfile;
+    });
+  }, [directProfiles, nodes]);
+
+  const isLocalActive =
+    connection.status === 'connected' &&
+    (connection.mode === 'ephemeral' || connection.mode === 'persistent');
+
+  const localComputerName =
+    (isLocalActive ? connection.handshake?.hostname : undefined) ||
+    probeResult?.handshake?.hostname ||
+    '本机电脑';
+
+  const totalComputerCount =
+    (canUseLocalRuntime ? 1 : 0) + directProfiles.length + extraRemoteNodes.length;
+
+  const connectedComputerCount = React.useMemo(() => {
+    let count = 0;
+    if (isLocalActive) count += 1;
+    for (const profile of directProfiles) {
+      if (
+        connection.status === 'connected' &&
+        connection.endpointAddress === (profile.address || profile.sshTarget)
+      ) {
+        count += 1;
+      }
+    }
+    for (const node of extraRemoteNodes) {
+      if (node.status === 'connected') {
+        count += 1;
+      }
+    }
+    if (count === 0 && connection.status === 'connected') {
+      return 1;
+    }
+    return count;
+  }, [connection.endpointAddress, connection.status, directProfiles, extraRemoteNodes, isLocalActive]);
+
+  const effectiveBootstrap: DaemonBootstrapState | null = React.useMemo(() => {
+    if (!canUseLocalRuntime || !updater) return null;
+    if (
+      bootstrapState &&
+      (bootstrapState.status === 'checking' ||
+        bootstrapState.status === 'downloading' ||
+        bootstrapState.status === 'verifying' ||
+        bootstrapState.status === 'error' ||
+        bootstrapState.status === 'missing')
+    ) {
+      return bootstrapState;
+    }
+    if (
+      probeResult &&
+      !probeResult.alive &&
+      !probeResult.daemonBinaryPath &&
+      bootstrapState?.status !== 'ready'
+    ) {
+      return {
+        status: 'missing',
+        progressPercent: 0,
+        targetVersion: '',
+        binaryPath: '',
+        error: '',
+      };
+    }
+    return null;
+  }, [bootstrapState, canUseLocalRuntime, probeResult, updater]);
+
   const handleFieldChange = React.useCallback(
     <K extends keyof RemoteNodeFormValues>(field: K, value: RemoteNodeFormValues[K]) => {
       setFormValues((prev) => ({ ...prev, [field]: value }));
@@ -246,57 +295,76 @@ export const DevicesConnectionSection: React.FC<DevicesConnectionSectionProps> =
     setFormError(null);
   }, []);
 
-  const handleSelectLaunchMode = React.useCallback(
-    (nextMode: LocalRuntimeLaunchMode) => {
-      switchGenRef.current += 1;
-      setLocalLaunchMode(nextMode);
-      setSwitchError(null);
-      if (
-        canUseLocalRuntime &&
-        (connection.mode === 'ephemeral' || connection.mode === 'persistent') &&
-        connection.mode !== nextMode
-      ) {
-        setPendingSwitchMode(nextMode);
-      } else {
-        setPendingSwitchMode(null);
-      }
-    },
-    [canUseLocalRuntime, connection.mode, setLocalLaunchMode],
-  );
-
-  const handleSwitchRuntimeNow = React.useCallback(async () => {
-    if (!pendingSwitchMode || switchingRuntime) return;
-    const targetMode = pendingSwitchMode;
-    const gen = ++switchGenRef.current;
-    const writeGen = ++switchWriteGenRef.current;
-    setSwitchingRuntime(true);
-    setSwitchError(null);
+  const handleConnectLocal = React.useCallback(async () => {
+    if (!canUseLocalRuntime || connectingLocal) return;
+    const gen = ++actionGenRef.current;
+    setConnectingLocal(true);
+    setRemoteActionError(null);
     try {
-      const next = await connect(
-        targetMode === 'persistent'
-          ? { mode: 'persistent', autoStart: true }
-          : { mode: 'ephemeral' },
-      );
-      if (gen !== switchGenRef.current) return;
+      const targetConfig =
+        localLaunchMode === 'persistent' && capabilities.canProbeLocalDaemon
+          ? ({ mode: 'persistent', autoStart: true } as const)
+          : capabilities.canSpawnSidecar
+            ? ({ mode: 'ephemeral' } as const)
+            : ({ mode: 'persistent', autoStart: true } as const);
+      const next = await connect(targetConfig);
+      if (actionGenRef.current !== gen) return;
       if (next.status === 'connected' && !next.error) {
-        setPendingSwitchMode(null);
-        pushToast(
-          targetMode === 'persistent'
-            ? '已切换为后台常驻运行'
-            : '已切换为随应用启动与退出',
-        );
+        pushToast('已切换至本机电脑');
       } else if (next.error) {
-        setSwitchError(next.error);
+        setRemoteActionError(next.error);
       }
     } catch (err) {
-      if (gen !== switchGenRef.current) return;
-      setSwitchError(err instanceof Error ? err.message : String(err));
+      if (actionGenRef.current !== gen) return;
+      setRemoteActionError(err instanceof Error ? err.message : String(err));
     } finally {
-      if (writeGen === switchWriteGenRef.current) {
-        setSwitchingRuntime(false);
+      if (actionGenRef.current === gen) {
+        setConnectingLocal(false);
       }
     }
-  }, [connect, pendingSwitchMode, pushToast, switchingRuntime]);
+  }, [
+    canUseLocalRuntime,
+    capabilities.canProbeLocalDaemon,
+    capabilities.canSpawnSidecar,
+    connect,
+    connectingLocal,
+    localLaunchMode,
+    pushToast,
+  ]);
+
+  const handleBootstrapDownload = React.useCallback(() => {
+    if (!updater) return;
+    setSelectBinaryError(null);
+    setRemoteActionError(null);
+    const shouldForce = Boolean(probeResult?.daemonBinaryPath);
+    void updater
+      .bootstrapLocalDaemon(shouldForce ? { force: true } : undefined)
+      .then((res) => {
+        setBootstrapState(res);
+        if (res.status === 'ready') {
+          void probeLocalDaemon().catch(() => {});
+        }
+      })
+      .catch(() => {});
+  }, [probeLocalDaemon, probeResult?.daemonBinaryPath, updater]);
+
+  const handleSelectLocalBinary = React.useCallback(() => {
+    if (!updater) return;
+    setSelectBinaryError(null);
+    setRemoteActionError(null);
+    void updater
+      .selectLocalDaemonBinary()
+      .then((res) => {
+        if (res.selected) {
+          void probeLocalDaemon().catch(() => {});
+        } else if (res.error) {
+          setSelectBinaryError(res.error);
+        }
+      })
+      .catch((err) => {
+        setSelectBinaryError(err instanceof Error ? err.message : String(err));
+      });
+  }, [probeLocalDaemon, updater]);
 
   const loadProfileIntoForm = React.useCallback(
     (profile: RemoteNodeProfile) => {
@@ -450,147 +518,9 @@ export const DevicesConnectionSection: React.FC<DevicesConnectionSectionProps> =
     }
   }, [hydrateConnectionState, pushToast]);
 
-  const currentDeviceName =
-    connection.handshake?.hostname ||
-    (connection.mode === 'persistent' || connection.mode === 'ephemeral'
-      ? '本机设备'
-      : connection.endpointAddress || '尚未连接设备');
-
   return (
-    <div data-slot="settings-section-devices" className="space-y-8">
-      {/* 1. 本机服务启动方式（严格按能力裁剪：仅桌面端渲染） */}
-      {canUseLocalRuntime ? (
-        <SettingsGroupCard
-          rowId="settings-row-local-launch-mode"
-          focused={focusRowId === 'settings-row-local-launch-mode'}
-          dataSlot="settings-launch-mode"
-          title={
-            <span className="inline-flex items-center gap-2">
-              <Zap className="size-4 text-primary" strokeWidth={1.75} />
-              <span>本机服务启动方式</span>
-            </span>
-          }
-          description="决定桌面端打开与关闭时如何管理本机服务进程，随时可无损切换。"
-        >
-          <div className="space-y-3 pt-1">
-            <div className="grid gap-2.5 sm:grid-cols-2" role="radiogroup" aria-label="本机服务启动方式">
-              {LAUNCH_MODE_OPTIONS.map((opt) => {
-                const active = localLaunchMode === opt.value;
-                return (
-                  <button
-                    key={opt.value}
-                    type="button"
-                    role="radio"
-                    aria-checked={active}
-                    data-slot={`settings-launch-mode-${opt.value}`}
-                    onClick={() => handleSelectLaunchMode(opt.value)}
-                    className={cn(
-                      'relative flex flex-col items-start gap-1.5 rounded-lg border p-3.5 text-left tx-fast cursor-pointer',
-                      active
-                        ? 'border-primary/45 bg-primary/8'
-                        : 'border-border bg-background/60 hover:border-input hover:bg-muted/40',
-                    )}
-                  >
-                    <div className="flex w-full items-center justify-between gap-2">
-                      <span className="text-[13.5px] font-medium text-foreground">
-                        {opt.title}
-                      </span>
-                      <span
-                        className={cn(
-                          'flex size-4 items-center justify-center rounded-full border',
-                          active
-                            ? 'border-primary bg-primary text-primary-foreground'
-                            : 'border-input bg-card',
-                        )}
-                      >
-                        {active ? <Check className="size-2.5" strokeWidth={2.5} /> : null}
-                      </span>
-                    </div>
-                    <span className="text-[12px] leading-relaxed text-muted-foreground">
-                      {opt.description}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-
-            {pendingSwitchMode ? (
-              <div
-                data-slot="settings-launch-mode-banner"
-                className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-primary/30 bg-primary/8 px-3.5 py-2.5 text-[12.5px]"
-              >
-                <span className="min-w-0 flex-1 text-foreground">
-                  已保存为「
-                  {pendingSwitchMode === 'persistent' ? '后台常驻运行' : '随应用启动与退出'}
-                  」，下次打开自动生效。当前仍连接着
-                  {connection.mode === 'persistent' ? '后台常驻服务' : '随应用启动服务'}
-                  ，是否立即切换？
-                </span>
-                <div className="flex shrink-0 items-center gap-1.5">
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    disabled={switchingRuntime}
-                    onClick={() => {
-                      switchGenRef.current += 1;
-                      setPendingSwitchMode(null);
-                      setSwitchError(null);
-                    }}
-                  >
-                    稍后
-                  </Button>
-                  <AsyncActionButton
-                    variant="default"
-                    size="sm"
-                    data-slot="settings-switch-runtime-btn"
-                    loading={switchingRuntime}
-                    loadingText="切换中…"
-                    onClick={handleSwitchRuntimeNow}
-                  >
-                    <RefreshCw className="size-3.5" strokeWidth={1.75} />
-                    <span>立即切换</span>
-                  </AsyncActionButton>
-                </div>
-              </div>
-            ) : null}
-
-            {switchError ? (
-              <div
-                role="alert"
-                data-slot="settings-launch-mode-error"
-                className="space-y-2 rounded-lg border border-destructive/30 bg-destructive/8 px-3 py-2.5 text-[12.5px] text-foreground"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-medium text-destructive">暂时无法切换本机启动方式</span>
-                  {pendingSwitchMode ? (
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      disabled={switchingRuntime}
-                      onClick={() => void handleSwitchRuntimeNow()}
-                      className="h-7 px-2.5 text-[12px]"
-                    >
-                      重试切换
-                    </Button>
-                  ) : null}
-                </div>
-                <details className="text-[11.5px] text-muted-foreground">
-                  <summary className="cursor-pointer select-none hover:text-foreground">
-                    查看详情
-                  </summary>
-                  <pre className="mt-1.5 max-h-24 select-all overflow-auto whitespace-pre-wrap break-all rounded-md border border-border bg-background/80 p-2 font-mono text-[11px]">
-                    <ErrorMessage error={switchError} />
-                  </pre>
-                </details>
-              </div>
-            ) : null}
-          </div>
-        </SettingsGroupCard>
-      ) : null}
-
-      {/* 2. 重绘执行设备板块：活跃设备焦点卡 + 本机与远端设备名册 */}
+    <div data-slot="settings-section-devices" className="flex flex-col gap-6">
+      {/* 1. 已连接电脑与执行设备清单（开放式平铺，每台电脑只出现一次） */}
       <section
         data-slot="settings-device-nodes-card"
         data-settings-row-id="settings-row-device-nodes"
@@ -600,17 +530,18 @@ export const DevicesConnectionSection: React.FC<DevicesConnectionSectionProps> =
         )}
       >
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <span className="text-[15px] font-medium leading-6 text-foreground">执行设备</span>
-            <StatusMicroBadge tone={connection.status === 'connected' ? 'primary' : 'muted'}>
-              {connection.status === 'connected'
-                ? '已连接'
-                : connection.status === 'connecting'
-                  ? '连接中'
-                  : '未连接'}
-            </StatusMicroBadge>
-            <StatusMicroBadge tone="muted" className="tabular">
-              {directProfiles.length + (canUseLocalRuntime ? 1 : 0)} 台可用
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="text-[15.5px] font-semibold leading-6 tracking-[-0.015em] text-foreground">
+              执行设备
+            </h2>
+            <StatusMicroBadge
+              tone={connectedComputerCount > 0 ? 'primary' : 'muted'}
+              data-slot="settings-devices-summary-badge"
+              className="tabular"
+            >
+              {connectedComputerCount > 0
+                ? `已连接 ${connectedComputerCount} 台 · 共 ${totalComputerCount} 台电脑`
+                : `共 ${totalComputerCount} 台电脑`}
             </StatusMicroBadge>
           </div>
 
@@ -634,140 +565,233 @@ export const DevicesConnectionSection: React.FC<DevicesConnectionSectionProps> =
           </Button>
         </div>
 
-        {/* 活跃设备焦点卡 */}
-        <div
-          data-slot="settings-active-device-banner"
-          className={cn(
-            'relative flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card/70 px-4 py-3.5',
-            connection.status === 'connected' ? 'border-primary/35' : 'border-border/70',
-          )}
-        >
-          <div className="flex min-w-0 items-center gap-3">
-            <span
-              aria-hidden="true"
-              className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-primary/25 bg-primary/10 text-primary"
+        {/* 仅在桌面端本机服务二进制缺失或引导下载时按需展示恢复提示 */}
+        {effectiveBootstrap && updater ? (
+          <DaemonBootstrapBanner
+            bootstrap={effectiveBootstrap}
+            selectError={selectBinaryError}
+            onRetryDownload={handleBootstrapDownload}
+            onSelectLocalBinary={handleSelectLocalBinary}
+          />
+        ) : null}
+
+        {/* 统一电脑平铺清单 */}
+        <div data-slot="settings-devices-list" className="flex flex-col">
+          {/* 本机电脑（仅桌面端显示，且全局唯一一行） */}
+          {canUseLocalRuntime ? (
+            <div
+              data-slot="settings-active-device-banner"
+              className="-mx-3 flex min-h-[64px] items-center justify-between gap-4 rounded-lg px-3 py-2.5 tx-fast hover:bg-accent/40"
             >
-              {connection.mode === 'remote' ? (
-                <Server className="size-4" strokeWidth={1.75} />
-              ) : (
-                <Laptop className="size-4" strokeWidth={1.75} />
-              )}
-            </span>
-            <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span className="truncate text-[13.5px] font-semibold text-foreground">
-                  {currentDeviceName}
-                </span>
-                <StatusIndicator
-                  status={
-                    connection.status === 'connected'
-                      ? 'connected'
-                      : connection.status === 'connecting'
-                        ? 'connecting'
-                        : 'idle'
-                  }
-                />
-                <StatusMicroBadge
-                  tone={
-                    connection.status === 'connected'
-                      ? 'primary'
-                      : connection.status === 'connecting'
-                        ? 'amber'
-                        : 'muted'
-                  }
+              <div className="flex min-w-0 flex-1 items-center gap-3">
+                <span
+                  aria-hidden="true"
+                  className={cn(
+                    'flex size-8 shrink-0 items-center justify-center rounded-lg border',
+                    isLocalActive
+                      ? 'border-primary/25 bg-primary/10 text-primary'
+                      : 'border-border/75 bg-muted/45 text-muted-foreground',
+                  )}
                 >
-                  {connection.status === 'connected'
-                    ? '当前活跃'
-                    : connection.status === 'connecting'
-                      ? '连接中'
-                      : '未连接'}
-                </StatusMicroBadge>
-                {connection.handshake?.daemonVersion ? (
-                  <StatusMicroBadge tone="muted" className="font-mono tabular">
-                    v{connection.handshake.daemonVersion.replace(/^v/i, '')}
-                  </StatusMicroBadge>
+                  <Laptop className="size-4" strokeWidth={1.75} />
+                </span>
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="truncate text-[14px] font-medium leading-5 text-foreground">
+                      {localComputerName}
+                    </span>
+                    <StatusIndicator
+                      status={
+                        isLocalActive
+                          ? 'connected'
+                          : connection.status === 'connecting' &&
+                              (connection.mode === 'ephemeral' || connection.mode === 'persistent')
+                            ? 'connecting'
+                            : 'idle'
+                      }
+                    />
+                  </div>
+                  <div className="mt-0.5 truncate text-[12.5px] leading-5 text-muted-foreground">
+                    {isLocalActive
+                      ? '本机电脑 · 当前活跃'
+                      : connection.status === 'connecting'
+                        ? '本机电脑 · 正在连接…'
+                        : '本机电脑 · 未连接'}
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex shrink-0 items-center gap-2">
+                {isLocalActive ? (
+                  <StatusMicroBadge tone="primary">当前使用</StatusMicroBadge>
+                ) : (
+                  <AsyncActionButton
+                    variant="outline"
+                    size="sm"
+                    data-slot="settings-connect-local-btn"
+                    loading={connectingLocal}
+                    loadingText="连接中…"
+                    onClick={handleConnectLocal}
+                    className="h-7 px-2.5 text-[12px]"
+                  >
+                    切回本机
+                  </AsyncActionButton>
+                )}
+              </div>
+            </div>
+          ) : null}
+
+          {/* 其余非档案直连的已接入远端电脑（如 VerdorHub 中继电脑） */}
+          {extraRemoteNodes.map((node) => {
+            const isActiveNode =
+              connection.status === 'connected' && activeNodeId === node.nodeId;
+            return (
+              <div
+                key={node.nodeId}
+                data-slot="settings-device-remote-node-row"
+                className="-mx-3 flex min-h-[64px] items-center justify-between gap-4 rounded-lg px-3 py-2.5 tx-fast hover:bg-accent/40"
+              >
+                <div className="flex min-w-0 flex-1 items-center gap-3">
+                  <span
+                    aria-hidden="true"
+                    className={cn(
+                      'flex size-8 shrink-0 items-center justify-center rounded-lg border',
+                      isActiveNode
+                        ? 'border-primary/25 bg-primary/10 text-primary'
+                        : 'border-border/75 bg-muted/45 text-muted-foreground',
+                    )}
+                  >
+                    <Server className="size-4" strokeWidth={1.75} />
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="truncate text-[14px] font-medium leading-5 text-foreground">
+                        {node.hostname || node.label}
+                      </span>
+                      <StatusIndicator
+                        status={node.status === 'connected' ? 'connected' : 'idle'}
+                      />
+                      {node.transportLabel ? (
+                        <span className="text-[11.5px] text-muted-foreground">
+                          {node.transportLabel}
+                        </span>
+                      ) : null}
+                    </div>
+                    {node.endpointAddress ? (
+                      <div className="mt-0.5 truncate font-mono text-[12px] leading-5 text-muted-foreground">
+                        {node.endpointAddress}
+                      </div>
+                    ) : null}
+                  </div>
+                </div>
+
+                {isActiveNode ? (
+                  <StatusMicroBadge tone="primary">当前使用</StatusMicroBadge>
                 ) : null}
               </div>
-              {connection.transportLabel ? (
-                <div className="mt-0.5 truncate font-mono text-[11.5px] text-muted-foreground">
-                  {connection.transportLabel}
+            );
+          })}
+
+          {/* 已保存的直连远端电脑列表 */}
+          {directProfiles.map((profile) => {
+            const supported = supportsTransport(capabilities, profile.transport);
+            const isConnectedHere =
+              connection.status === 'connected' &&
+              connection.endpointAddress === (profile.address || profile.sshTarget);
+
+            return (
+              <div
+                key={profile.id}
+                data-slot="settings-device-profile-row"
+                className={cn(
+                  '-mx-3 flex min-h-[64px] items-center justify-between gap-4 rounded-lg px-3 py-2.5 tx-fast hover:bg-accent/40',
+                  !supported && 'opacity-55',
+                )}
+              >
+                <div className="flex min-w-0 flex-1 items-center gap-3">
+                  <span
+                    aria-hidden="true"
+                    className={cn(
+                      'flex size-8 shrink-0 items-center justify-center rounded-lg border',
+                      isConnectedHere
+                        ? 'border-primary/25 bg-primary/10 text-primary'
+                        : 'border-border/75 bg-muted/45 text-muted-foreground',
+                    )}
+                  >
+                    <Server className="size-4" strokeWidth={1.75} />
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="truncate text-[14px] font-medium leading-5 text-foreground">
+                        {profile.name}
+                      </span>
+                      <StatusIndicator status={isConnectedHere ? 'connected' : 'idle'} />
+                      <span className="font-mono text-[11px] text-muted-foreground">
+                        {TRANSPORT_LABEL[profile.transport]}
+                      </span>
+                    </div>
+                    <div className="mt-0.5 truncate font-mono text-[12px] leading-5 text-muted-foreground">
+                      {profile.address || `${profile.sshTarget} → ${profile.remoteSocketPath}`}
+                    </div>
+                  </div>
                 </div>
-              ) : null}
+
+                <div className="flex shrink-0 items-center gap-1.5">
+                  {isConnectedHere ? (
+                    <StatusMicroBadge tone="primary">当前使用</StatusMicroBadge>
+                  ) : (
+                    <AsyncActionButton
+                      variant="outline"
+                      size="sm"
+                      disabled={!supported}
+                      title={
+                        supported
+                          ? profile.transport === 'ssh_tunnel'
+                            ? '立即建立 SSH 隧道连接'
+                            : '载入并填写访问令牌连接'
+                          : '网页端暂不支持该连接方式'
+                      }
+                      onClick={() => handleQuickConnectProfile(profile)}
+                      className="h-7 px-2.5 text-[12px]"
+                    >
+                      {supported
+                        ? profile.transport === 'ssh_tunnel'
+                          ? '连接'
+                          : '载入连接'
+                        : '仅桌面端'}
+                    </AsyncActionButton>
+                  )}
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    onClick={() => void handleDeleteProfile(profile.id)}
+                    aria-label={`删除配置 ${profile.name}`}
+                    title="删除配置"
+                    className="text-muted-foreground hover:text-destructive"
+                  >
+                    <Trash2 className="size-3.5" strokeWidth={1.75} />
+                  </Button>
+                </div>
+              </div>
+            );
+          })}
+
+          {/* 纯网页端且尚未配置任何电脑时的极简空态提示 */}
+          {totalComputerCount === 0 && !addFormOpen ? (
+            <div className="flex items-center justify-between gap-3 py-3 text-[13px] text-muted-foreground">
+              <span>当前尚未连接任何电脑，点击右上角添加远端设备或通过下方 VerdorHub 接入。</span>
             </div>
-          </div>
-
-          {connection.status === 'connected' && updater ? (
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              disabled={Boolean(updateSnapshot?.checking)}
-              data-slot="settings-devices-check-update-btn"
-              onClick={() => void updater.checkForUpdates()}
-              className="h-7 shrink-0 gap-1.5 px-2.5 text-[12px]"
-            >
-              <RefreshCw
-                className={updateSnapshot?.checking ? 'size-3.5 animate-spin' : 'size-3.5'}
-                strokeWidth={1.75}
-              />
-              <span>{updateSnapshot?.checking ? '检查中…' : '检查服务更新'}</span>
-            </Button>
           ) : null}
-        </div>
-
-        {connection.status === 'connected' ? (
-          <LinkedServiceUpdatePanel
-            compact
-            service={updateSnapshot?.service ?? null}
-            updater={updater}
-            checking={Boolean(updateSnapshot?.checking)}
-          />
-        ) : null}
-
-        {/* 本机服务卡片（纯 Web 下 LocalDaemonCard 自动返回 null） */}
-        {canUseLocalRuntime ? (
-          <LocalDaemonCard
-            capabilities={capabilities}
-            onConnected={() => pushToast('已连接至本机设备')}
-          />
-        ) : null}
-
-        {/* 已保存远端设备名册 */}
-        <div className="space-y-2">
-          <div className="flex items-center justify-between px-0.5 text-[11.5px] text-muted-foreground">
-            <span className="inline-flex items-center gap-1.5 font-medium">
-              <Server className="size-3.5" strokeWidth={1.75} />
-              <span>远端设备（{directProfiles.length}）</span>
-            </span>
-          </div>
-
-          {directProfiles.length === 0 ? (
-            <button
-              type="button"
-              onClick={() => setAddFormOpen(true)}
-              className="flex w-full items-center justify-center gap-2 rounded-lg border border-dashed border-input bg-card/40 px-4 py-5 text-[12px] font-medium text-muted-foreground tx-fast cursor-pointer hover:border-primary/50 hover:bg-primary/6 hover:text-primary"
-            >
-              <Plus className="size-3.5" strokeWidth={1.85} />
-              <span>添加远端设备</span>
-            </button>
-          ) : (
-            <SavedProfilesSection
-              profiles={directProfiles}
-              capabilities={capabilities}
-              connection={connection}
-              onQuickConnect={handleQuickConnectProfile}
-              onDelete={(id) => void handleDeleteProfile(id)}
-            />
-          )}
         </div>
 
         {remoteActionError ? (
           <div
             role="alert"
             data-slot="settings-remote-action-error"
-            className="space-y-1.5 rounded-lg border border-destructive/30 bg-destructive/8 px-3 py-2.5 text-[12.5px] text-foreground"
+            className="space-y-1.5 border-l-2 border-destructive/60 py-1.5 pl-3.5 text-[12.5px] text-foreground"
           >
-            <div className="font-medium text-destructive">远端设备操作未完成</div>
+            <div className="font-medium text-destructive">设备连接操作未完成</div>
             <details className="text-[11.5px] text-muted-foreground">
               <summary className="cursor-pointer select-none hover:text-foreground">
                 查看详情
@@ -795,7 +819,7 @@ export const DevicesConnectionSection: React.FC<DevicesConnectionSectionProps> =
             <div
               data-slot="settings-add-device-form-container"
               data-settings-inner-escape="true"
-              className="rounded-xl border border-border/65 bg-card/60 p-4"
+              className="border-l border-border/75 py-1 pl-4"
             >
               <RemoteNodeForms
                 availableTabs={availableTabs}
@@ -823,7 +847,9 @@ export const DevicesConnectionSection: React.FC<DevicesConnectionSectionProps> =
         )}
       </section>
 
-      {/* 3. 极简无解释 VerdorHub */}
+      <SettingsSectionDivider />
+
+      {/* 2. 极简无解释 VerdorHub 远端中继接入 */}
       <SettingsGroupCard
         rowId="settings-row-verdorhub"
         focused={focusRowId === 'settings-row-verdorhub'}

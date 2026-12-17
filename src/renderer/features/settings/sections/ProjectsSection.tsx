@@ -16,7 +16,7 @@ import { ProjectLibrarySettings } from '@/features/project-library';
 import { getPlatformCapabilities } from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
 import { useProjectStore } from '@/stores/project.store';
-import { SettingsGroupCard, SettingsRow } from '../components/SettingRow';
+import { SettingsGroupCard, SettingsRow, SettingsSectionDivider } from '../components/SettingRow';
 import { WorkspacePresetsCard } from '../components/WorkspacePresetsCard';
 import { WorktreeRetentionCard } from '../components/WorktreeRetentionCard';
 
@@ -65,7 +65,7 @@ export const ProjectsSection: React.FC<ProjectsSectionProps> = ({ focusRowId }) 
   }, [focusRowId]);
 
   return (
-    <div data-slot="settings-section-projects" className="space-y-8">
+    <div data-slot="settings-section-projects" className="flex flex-col gap-6">
       {/* 授权边界与快捷添加引导锚点 */}
       <SettingsGroupCard
         rowId="settings-row-projects-add"
@@ -101,6 +101,8 @@ export const ProjectsSection: React.FC<ProjectsSectionProps> = ({ focusRowId }) 
         </SettingsRow>
       </SettingsGroupCard>
 
+      <SettingsSectionDivider />
+
       {/* 项目库主体管理卡片（含双栖表单、已授权清单、编辑重定位与移出确认） */}
       <SettingsGroupCard
         rowId="settings-row-projects-library"
@@ -110,11 +112,15 @@ export const ProjectsSection: React.FC<ProjectsSectionProps> = ({ focusRowId }) 
         <ProjectLibrarySettings key={nodeKey} />
       </SettingsGroupCard>
 
+      <SettingsSectionDivider />
+
       <WorkspacePresetsCard
         key={`workspaces-${nodeKey}`}
         focused={focusRowId === 'settings-row-projects-workspaces'}
         onAddFolder={handleFocusAddInput}
       />
+
+      <SettingsSectionDivider />
 
       {/* 隔离工作区保留策略卡（按设备服务支持态优雅降级） */}
       <WorktreeRetentionCard

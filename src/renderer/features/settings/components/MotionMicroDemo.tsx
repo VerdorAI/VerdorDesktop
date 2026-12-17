@@ -83,15 +83,15 @@ export const MotionMicroDemo: React.FC<MotionMicroDemoProps> = ({ motionMode, cl
       data-slot="settings-motion-micro-demo"
       data-resolved-motion={resolvedMotionMode}
       className={cn(
-        'flex items-center justify-between gap-4 rounded-lg border border-border/60 bg-secondary/35 px-4 py-2.5',
+        'flex items-center justify-between gap-4 border-l border-border/75 py-2 pl-4',
         className,
       )}
     >
       <div className="flex min-w-0 flex-1 items-center gap-3">
-        <span className="shrink-0 text-[11.5px] font-medium text-muted-foreground">
+        <span className="shrink-0 text-[12px] font-medium text-muted-foreground">
           {curveLabel}
         </span>
-        <div className="relative h-2 flex-1 overflow-hidden rounded-full bg-muted">
+        <div className="relative h-1.5 flex-1 overflow-hidden rounded-full bg-muted">
           <m.div
             key={resolvedMotionMode === 'reduced' ? `reduced-${fadeNonce}` : resolvedMotionMode}
             data-slot="settings-motion-demo-toast"
@@ -107,7 +107,7 @@ export const MotionMicroDemo: React.FC<MotionMicroDemoProps> = ({ motionMode, cl
         type="button"
         data-slot="settings-motion-replay-btn"
         onClick={handleReplay}
-        className="shrink-0 rounded-md border border-border/80 bg-card px-2.5 py-1 text-[11.5px] font-medium text-primary tx-fast cursor-pointer hover:bg-secondary"
+        className="inline-flex h-7 shrink-0 items-center rounded-md border border-border/80 bg-background/80 px-2.5 text-[12px] font-medium text-primary tx-fast cursor-pointer hover:bg-accent/70"
       >
         试演一次
       </button>

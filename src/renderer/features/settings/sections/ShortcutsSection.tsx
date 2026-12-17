@@ -20,7 +20,7 @@ import {
 import { cn } from '@/lib/utils';
 import { useUiStore } from '@/stores/ui.store';
 import { useSettingsInnerEscape } from '../SettingsModal';
-import { SettingsGroupCard } from '../components/SettingRow';
+import { SettingsGroupCard, SettingsSectionDivider } from '../components/SettingRow';
 
 // ==============================
 // 导出属性契约与默认快捷键清单
@@ -220,7 +220,7 @@ export const ShortcutsSection: React.FC<ShortcutsSectionProps> = ({ focusRowId }
       data-slot="settings-section-shortcuts"
       data-settings-row-id="settings-row-shortcuts"
       className={cn(
-        'space-y-7 select-none',
+        'flex flex-col gap-6 select-none',
         focusRowId === 'settings-row-shortcuts' && 'settings-row-focus-pulse rounded-lg',
       )}
     >
@@ -282,7 +282,7 @@ export const ShortcutsSection: React.FC<ShortcutsSectionProps> = ({ focusRowId }
         </div>
       </div>
 
-      {/* 按三组渲染快捷键卡片 */}
+      {/* 按三组渲染快捷键卡片，组间以纸墨细线分隔 */}
       {SHORTCUT_GROUPS.map((group) => {
         const items = DEFAULT_EDITABLE_SHORTCUTS.filter((item) => {
           if (item.group !== group.id) return false;
@@ -293,19 +293,21 @@ export const ShortcutsSection: React.FC<ShortcutsSectionProps> = ({ focusRowId }
             .toLowerCase()
             .includes(keyword);
         });
-        if (items.length === 0) return null;
-
-        return (
-          <SettingsGroupCard
-            key={group.id}
-            dataSlot={group.id === 'navigation' ? 'settings-shortcuts-card' : undefined}
-            title={group.title}
-            headerRight={
-              <StatusMicroBadge tone="muted" className="tabular">
-                {items.length} 项
-              </StatusMicroBadge>
-            }
-          >
+        return { group, items };
+      })
+        .filter(({ items }) => items.length > 0)
+        .map(({ group, items }, groupIndex) => (
+          <React.Fragment key={group.id}>
+            {groupIndex > 0 ? <SettingsSectionDivider /> : null}
+            <SettingsGroupCard
+              dataSlot={group.id === 'navigation' ? 'settings-shortcuts-card' : undefined}
+              title={group.title}
+              headerRight={
+                <StatusMicroBadge tone="muted" className="tabular">
+                  {items.length} 项
+                </StatusMicroBadge>
+              }
+            >
             <div className="space-y-0.5">
               {items.map((item) => {
                 const combo = resolvedCombos.get(item.id) ?? item.defaultCombo;
@@ -414,8 +416,8 @@ export const ShortcutsSection: React.FC<ShortcutsSectionProps> = ({ focusRowId }
               })}
             </div>
           </SettingsGroupCard>
-        );
-      })}
+          </React.Fragment>
+        ))}
     </div>
   );
 };

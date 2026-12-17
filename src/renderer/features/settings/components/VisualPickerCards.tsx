@@ -4,15 +4,13 @@
  * @remarks
  * - {@link ThemePickerGrid}：日和浅色 / 墨竹暗色 / 跟随系统（对角斜切）三卡缩略图，
  *   通过 `.theme-preview-light` 与 `.theme-preview-dark` 100% 消费语义 Token（零硬编码 Hex）；
- * - {@link ChatStageStylePickerGrid}：静谧裱框（顶部脉搏线输入舱）/ 书斋宣纸（`§ 01` 报头 + 4×3 心跳点阵）
- *   / 精密手账（顶部遥测胶囊 + `14:02` 时间码列）三卡；
  * - {@link BoardPlacementPickerGrid}：三栏微缩桌面双卡，悬浮卡片带实时虚线标尺 `356px · 30%` 并动态缩放。
  */
 
 import * as React from 'react';
 import { Check } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import type { BoardPlacement, ChatStageStyle, ThemeMode } from '@/stores/ui.store';
+import type { BoardPlacement, ThemeMode } from '@/stores/ui.store';
 
 // ==============================
 // 导出界面主题可视化三图卡
@@ -94,175 +92,6 @@ export const ThemePickerGrid: React.FC<ThemePickerGridProps> = ({ value, onChang
   </div>
 );
 ThemePickerGrid.displayName = 'ThemePickerGrid';
-
-// ==============================
-// 导出对话主区样式可视化三图卡
-// ==============================
-
-/** {@link ChatStageStylePickerGrid} 组件属性。 */
-export interface ChatStageStylePickerGridProps {
-  /** 当前选中的对话主区样式。 */
-  readonly value: ChatStageStyle;
-  /** 切换样式回调。 */
-  readonly onChange: (next: ChatStageStyle) => void;
-}
-
-const CHAT_STAGE_CARDS: ReadonlyArray<{
-  readonly value: ChatStageStyle;
-  readonly label: string;
-  readonly caption: string;
-  readonly dataSlot: string;
-}> = Object.freeze([
-  {
-    value: 'quiet-tactile',
-    label: '静谧裱框',
-    caption: '极简留白 · 输入舱脉搏条',
-    dataSlot: 'settings-chat-stage-style-quiet-tactile',
-  },
-  {
-    value: 'editorial-study',
-    label: '书斋宣纸',
-    caption: '衬线报头 · 12 格心跳卡',
-    dataSlot: 'settings-chat-stage-style-editorial-study',
-  },
-  {
-    value: 'precision-workbench',
-    label: '精密手账',
-    caption: '顶部遥测仪 · 左侧时间码列',
-    dataSlot: 'settings-chat-stage-style-precision-workbench',
-  },
-]);
-
-const HEARTBEAT_CELL_TONES = [
-  'bg-primary',
-  'bg-primary/45',
-  'bg-primary',
-  'bg-border',
-  'bg-primary/45',
-  'bg-primary',
-  'bg-border',
-  'bg-primary/45',
-  'bg-primary',
-  'bg-primary',
-  'bg-primary/45',
-  'bg-border',
-] as const;
-
-/**
- * `[Renderer]` 对话主区三大视觉流派签名预览选择卡（112px 高保真结构画布）。
- */
-export const ChatStageStylePickerGrid: React.FC<ChatStageStylePickerGridProps> = ({
-  value,
-  onChange,
-}) => (
-  <div
-    role="group"
-    aria-label="对话主区样式"
-    data-slot="settings-chat-stage-picker-grid"
-    className="grid grid-cols-1 gap-3 sm:grid-cols-3"
-  >
-    {CHAT_STAGE_CARDS.map((card) => {
-      const active = value === card.value;
-      return (
-        <button
-          key={card.value}
-          type="button"
-          data-slot={card.dataSlot}
-          aria-pressed={active}
-          onClick={() => onChange(card.value)}
-          className={cn(
-            'group flex flex-col justify-between rounded-lg bg-card p-2.5 text-left tx-fast cursor-pointer',
-            'dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]',
-            active
-              ? 'border-[1.5px] border-primary'
-              : 'border border-border/80 hover:border-foreground/30',
-          )}
-        >
-          {/* 112px 标志性微缩流派画布 */}
-          <div className="mb-2.5 flex h-28 w-full flex-col justify-between overflow-hidden rounded-sm border border-border/65 bg-background p-2.5">
-            {card.value === 'quiet-tactile' ? (
-              <>
-                <div className="space-y-1.5 pt-1">
-                  <div className="h-1.5 w-2/3 rounded-full bg-foreground/70" />
-                  <div className="h-1 w-full rounded-full bg-muted-foreground/30" />
-                  <div className="h-1 w-4/5 rounded-full bg-muted-foreground/30" />
-                </div>
-                {/* 悬浮底部输入舱卡 + 顶部 1.5px 墨绿发光脉搏线 */}
-                <div className="relative overflow-hidden rounded-sm border border-border/80 bg-card p-2 shadow-2xs">
-                  <div className="absolute top-0 right-2 left-2 h-[1.5px] rounded-full bg-primary" />
-                  <div className="mt-0.5 h-1.5 w-1/2 rounded-full bg-muted-foreground/35" />
-                </div>
-              </>
-            ) : card.value === 'editorial-study' ? (
-              <>
-                <div className="space-y-1.5">
-                  {/* 衬线章节报头 */}
-                  <div className="flex items-center gap-1.5 border-b border-border/60 pb-1">
-                    <span className="font-serif text-[10.5px] leading-none font-medium text-primary">
-                      § 01
-                    </span>
-                    <div className="h-1 w-12 rounded-full bg-foreground/55" />
-                  </div>
-                  <div className="h-1 w-full rounded-full bg-muted-foreground/30" />
-                  <div className="h-1 w-5/6 rounded-full bg-muted-foreground/30" />
-                  <div className="h-1 w-2/3 rounded-full bg-muted-foreground/25" />
-                </div>
-                {/* 右下角 4×3 = 12 格节奏心跳方块矩阵 */}
-                <div className="grid grid-cols-4 gap-0.5 self-end rounded-sm border border-border/70 bg-secondary/70 p-1">
-                  {HEARTBEAT_CELL_TONES.map((toneClass, idx) => (
-                    <span
-                      key={idx}
-                      aria-hidden="true"
-                      className={cn('size-1.5 rounded-[1px]', toneClass)}
-                    />
-                  ))}
-                </div>
-              </>
-            ) : (
-              <>
-                {/* 顶部居中悬浮遥测仪胶囊 */}
-                <div className="mx-auto flex items-center gap-1 rounded-full border border-border/75 bg-secondary px-2 py-0.5">
-                  <span className="size-1 rounded-full bg-primary" />
-                  <span className="h-1 w-8 rounded-full bg-foreground/45" />
-                </div>
-                {/* 左侧等宽时间码列 + 右侧对齐工作卡片 */}
-                <div className="mt-1 flex flex-1 gap-1.5 pt-0.5">
-                  <div className="w-7 shrink-0 space-y-2.5 font-mono text-[8px] leading-none text-muted-foreground tabular-nums">
-                    <div>14:02</div>
-                    <div>14:03</div>
-                  </div>
-                  <div className="flex-1 space-y-1.5">
-                    <div className="h-5 rounded-sm border border-border/70 bg-secondary/55 p-1">
-                      <div className="h-1 w-3/4 rounded-full bg-foreground/60" />
-                    </div>
-                    <div className="h-5 rounded-sm border border-border/70 bg-secondary/55 p-1">
-                      <div className="h-1 w-2/3 rounded-full bg-muted-foreground/45" />
-                    </div>
-                  </div>
-                </div>
-              </>
-            )}
-          </div>
-
-          <div className="px-0.5">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[13.5px] font-medium tracking-[-0.01em] text-foreground">
-                {card.label}
-              </span>
-              {active ? (
-                <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-primary" />
-              ) : null}
-            </div>
-            <div className="mt-0.5 truncate text-[11.5px] text-muted-foreground">
-              {card.caption}
-            </div>
-          </div>
-        </button>
-      );
-    })}
-  </div>
-);
-ChatStageStylePickerGrid.displayName = 'ChatStageStylePickerGrid';
 
 // ==============================
 // 导出实况看板形态可视化双图卡

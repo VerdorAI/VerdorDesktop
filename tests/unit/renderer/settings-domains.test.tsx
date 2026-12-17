@@ -60,7 +60,12 @@ vi.mock('zustand', async () => {
 import type { VerdorClient } from '@shared/contracts/desktop-api';
 import type { GetConfigSummaryResponse__Output, PluginInfoDto } from '@shared/types/index';
 import { PluginTrustCard } from '@/features/plugins';
-import { DevicesConnectionSection, ExtensionsSection, SettingsNav } from '@/features/settings';
+import {
+  DevicesConnectionSection,
+  ExtensionsSection,
+  SettingsNav,
+  ShortcutsAboutSection,
+} from '@/features/settings';
 import { NodeSwitcher, SidebarPanel } from '@/features/sidebar';
 import {
   resetVerdorClientForTests,
@@ -305,7 +310,7 @@ describe('Settings 入口收口与各设置域面板行为', () => {
     extHarness.unmount();
   });
 
-  it('DevicesConnectionSection 按运行时裁剪启动方式与 SSH 表单，并触发即时切换横幅', () => {
+  it('关于页按运行时裁剪本机运行方式并触发即时切换横幅，设备页聚焦电脑列表与协议裁剪', () => {
     setVerdorClientForTests({
       listRemoteNodeProfiles: vi.fn(async () => []),
       loadProfiles: vi.fn(async () => []),
@@ -318,22 +323,32 @@ describe('Settings 入口收口与各设置域面板行为', () => {
     }));
     useUiStore.setState({ localLaunchMode: 'ephemeral' });
 
-    const electronHarness = mountHookHarness(hookBridge, DevicesConnectionSection, {});
-    const persistentBtn = findElement(
-      electronHarness.getTree(),
-      (el) => el.props['data-slot'] === 'settings-launch-mode-persistent',
+    const aboutHarness = mountHookHarness(hookBridge, ShortcutsAboutSection, {});
+    const launchModeControl = findElement(
+      aboutHarness.getTree(),
+      (el) => el.props.ariaLabel === '本机服务运行方式',
     );
-    expect(persistentBtn).not.toBeNull();
-    (persistentBtn!.props.onClick as () => void)();
+    expect(launchModeControl).not.toBeNull();
+    (launchModeControl!.props.onChange as (v: 'persistent') => void)('persistent');
     const afterSwitchHtml = renderToStaticMarkup(
-      electronHarness.rerender() as React.ReactElement,
+      aboutHarness.rerender() as React.ReactElement,
     );
     expect(afterSwitchHtml).toContain('data-slot="settings-launch-mode"');
     expect(afterSwitchHtml).toContain('是否立即切换？');
     expect(afterSwitchHtml).toContain('data-slot="settings-switch-runtime-btn"');
-    electronHarness.unmount();
+    aboutHarness.unmount();
+
+    const electronDevicesHtml = renderToStaticMarkup(
+      React.createElement(DevicesConnectionSection, {}),
+    );
+    expect(electronDevicesHtml).not.toContain('data-slot="settings-launch-mode"');
+    expect(electronDevicesHtml).not.toContain('data-slot="linked-service-update-panel"');
+    expect(electronDevicesHtml).toContain('已连接 1 台 · 共 1 台电脑');
 
     setSimulatedRuntimeOverride('web');
+    const webAboutHtml = renderToStaticMarkup(React.createElement(ShortcutsAboutSection, {}));
+    expect(webAboutHtml).not.toContain('data-slot="settings-launch-mode"');
+
     const webHarness = mountHookHarness(hookBridge, DevicesConnectionSection, {
       focusRowId: 'settings-row-add-device',
     });

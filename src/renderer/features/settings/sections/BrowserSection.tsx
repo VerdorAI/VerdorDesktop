@@ -12,6 +12,7 @@ import {
   SettingsConditionalSubRow,
   SettingsGroupCard,
   SettingsRow,
+  SettingsSectionDivider,
   SettingsSwitch,
 } from '../components/SettingRow';
 
@@ -222,7 +223,7 @@ export function BrowserSection({ focusRowId }: { readonly focusRowId?: string | 
     focusRowId === 'settings-row-browser-debug';
 
   return (
-    <div data-slot="settings-browser-section" className="flex flex-col gap-8">
+    <div data-slot="settings-browser-section" className="flex flex-col gap-6">
       {canEmbedNativeBrowser && (
         <div
           data-slot="settings-browser-use-enabled-row"
@@ -234,7 +235,7 @@ export function BrowserSection({ focusRowId }: { readonly focusRowId?: string | 
         >
           <AppWindow className="mx-0.5 hidden size-9 shrink-0 text-foreground/85 md:block" strokeWidth={1.6} aria-hidden />
           <div className="min-w-0 flex-1">
-            <h2 className="text-[15px] font-medium leading-6 text-foreground">允许智能体控制内置浏览器</h2>
+            <h2 className="text-[15.5px] font-semibold leading-6 tracking-[-0.015em] text-foreground">允许智能体控制内置浏览器</h2>
             <p className="mt-1 text-[13px] leading-5 text-muted-foreground">
               {!isConnected ? '连接设备后即可管理浏览器权限。'
                 : summaryLoading ? '正在读取浏览器权限…'
@@ -255,7 +256,9 @@ export function BrowserSection({ focusRowId }: { readonly focusRowId?: string | 
         </div>
       )}
       {canEmbedNativeBrowser && (accessEnabled || accessTarget) && (
-        <SettingsGroupCard title="网站访问" dataSlot="settings-browser-use-domains">
+        <>
+          <SettingsSectionDivider />
+          <SettingsGroupCard title="网站访问" dataSlot="settings-browser-use-domains">
           <SettingsRow
             rowId="settings-row-browser-use-domains"
             focused={focusRowId === 'settings-row-browser-use-domains'}
@@ -340,8 +343,10 @@ export function BrowserSection({ focusRowId }: { readonly focusRowId?: string | 
               dataSlot="settings-browser-use-full-cdp-switch"
             />
           </SettingsRow>
-        </SettingsGroupCard>
+          </SettingsGroupCard>
+        </>
       )}
+      {canEmbedNativeBrowser && <SettingsSectionDivider />}
       <SettingsGroupCard title="链接预览" dataSlot="settings-browser-preview-card">
         <SettingsRow
           rowId="settings-row-web-preview"

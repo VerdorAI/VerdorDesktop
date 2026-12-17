@@ -38,6 +38,7 @@ import {
 import { AsyncActionButton, EmptyState, StatusIndicator } from '@/components/common';
 import { AiBrandIcon } from '@/components/icons';
 import { Button } from '@/components/ui/button';
+import { SegmentedControl } from '@/components/ui/segmented-control';
 import { ExternalPluginImportDialog, PluginTrustCard } from '@/features/plugins';
 import { cn } from '@/lib/utils';
 import { getPlatformCapabilities, getVerdorClient } from '@/platform/runtime';
@@ -682,29 +683,20 @@ export const ExtensionsSection: React.FC<ExtensionsSectionProps> = ({ focusRowId
   return (
     <div data-slot="settings-section-extensions" className="space-y-4">
       {/* 顶部 4 页签分段子导航（对应 design/0045 减压拆分） */}
-      <div
+      <SegmentedControl
         role="tablist"
-        aria-label="扩展与指令分类"
-        data-slot="settings-extensions-subtabs"
-        className="grid grid-cols-2 gap-1 rounded-lg bg-muted p-1 sm:grid-cols-4"
-      >
-        {subTabs.map((tab) => {
-          const isSelected = activeTab === tab.id;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              role="tab"
-              aria-selected={isSelected}
-              data-slot={`settings-extensions-tab-${tab.id}`}
-              onClick={() => setActiveTab(tab.id)}
-              className={cn(
-                'inline-flex h-8 items-center justify-center gap-1.5 rounded-md px-2.5 text-[12.5px] tx-fast cursor-pointer',
-                isSelected
-                  ? 'bg-card font-medium text-foreground shadow-2xs ring-1 ring-border/70'
-                  : 'text-muted-foreground hover:text-foreground',
-              )}
-            >
+        layout="grid"
+        ariaLabel="扩展与指令分类"
+        dataSlot="settings-extensions-subtabs"
+        value={activeTab}
+        onChange={setActiveTab}
+        className="grid-cols-2 gap-1 bg-muted p-1 sm:grid-cols-4"
+        itemClassName="h-8 min-h-0 py-0 text-[12.5px]"
+        options={subTabs.map((tab) => ({
+          value: tab.id,
+          dataSlot: `settings-extensions-tab-${tab.id}`,
+          label: (
+            <>
               <span className="truncate">{tab.label}</span>
               {typeof tab.count === 'number' && tab.count > 0 ? (
                 <span className="tabular rounded-full bg-secondary px-1.5 py-0.5 font-mono text-[10.5px] leading-none text-muted-foreground">
@@ -717,10 +709,10 @@ export const ExtensionsSection: React.FC<ExtensionsSectionProps> = ({ focusRowId
                   className="size-1.5 shrink-0 rounded-full bg-[var(--verdor-amber)]"
                 />
               ) : null}
-            </button>
-          );
-        })}
-      </div>
+            </>
+          ),
+        }))}
+      />
 
       {/* 1. 插件与权限信任 */}
       {activeTab === 'plugins' ? (

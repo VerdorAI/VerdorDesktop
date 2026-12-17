@@ -32,6 +32,7 @@ import {
 } from '../components/modelProviderUtils';
 import {
   SettingsGroupCard,
+  SettingsSectionDivider,
   SettingsSegmentedControl,
 } from '../components/SettingRow';
 import { SettingsSelect, type SettingsSelectGroup } from '../components/SettingsSelect';
@@ -207,7 +208,7 @@ export const ModelsProvidersSection: React.FC<ModelsProvidersSectionProps> = ({ 
     <div
       data-slot="settings-section-models"
       aria-label="模型与服务商"
-      className="flex flex-col gap-8"
+      className="flex flex-col gap-6"
     >
       {/* 卡片一：默认主力模型与思考深度 */}
       <SettingsGroupCard
@@ -286,6 +287,8 @@ export const ModelsProvidersSection: React.FC<ModelsProvidersSectionProps> = ({ 
           </div>
         )}
       </SettingsGroupCard>
+
+      <SettingsSectionDivider />
 
       {/* 卡片二：模型服务商与 API 密钥管理卡（Write-Only） */}
       <ModelProvidersCard

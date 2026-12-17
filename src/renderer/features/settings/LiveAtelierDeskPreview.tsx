@@ -2,9 +2,8 @@
  * `[Renderer]` 融合签名组件：活态微缩幽篁书案实时预览窗（`design/0025`）。
  *
  * @remarks
- * 在「通用与外观」与「字体设置」两页顶部共享挂载，一屏联动验证界面主题、排版风格、
- * 阅读字号、流式呈现、公网链接自动预览、三域字体（`ui / prose / code`）、代码字号、
- * 代码连字与右侧 Git 文件列表的真实视觉效果。
+ * 在「字体与排版」分区顶部挂载，一屏联动验证界面主题、软件界面字号、阅读字号、代码字号、
+ * 公网链接自动预览、三域字体（`ui / prose / code`）、代码连字与右侧 Git 文件列表的真实视觉效果。
  */
 
 import * as React from 'react';
@@ -15,8 +14,6 @@ import { useProjectStore } from '@/stores/project.store';
 import {
   useUiStore,
   type FontPreferenceValue,
-  type MarkdownReadingScale,
-  type MarkdownTypographyPreset,
 } from '@/stores/ui.store';
 
 // ==============================
@@ -62,9 +59,7 @@ export const LiveAtelierDeskPreview: React.FC<LiveAtelierDeskPreviewProps> = ({
   onInspectRow,
   className,
 }) => {
-  const markdownPreset = useUiStore((s) => s.markdownPreset);
   const markdownScale = useUiStore((s) => s.markdownScale);
-  const markdownStreamingStyle = useUiStore((s) => s.markdownStreamingStyle);
   const webPreviewEnabled = useUiStore((s) => s.webPreviewEnabled);
   const fontPreferences = useUiStore((s) => s.fontPreferences);
   const resolvedFonts = useUiStore((s) => s.resolvedFonts);
@@ -72,10 +67,9 @@ export const LiveAtelierDeskPreview: React.FC<LiveAtelierDeskPreviewProps> = ({
 
   const registeredRepoCount = useProjectStore((s) => s.registeredRepos.length);
 
-  // 受控流式/直出回放状态
+  // 受控柔和流式回放状态
   const [visibleChars, setVisibleChars] = React.useState<number>(SAMPLE_PROSE_TEXT.length);
   const [isReplaying, setIsReplaying] = React.useState(false);
-  const [instantFlash, setInstantFlash] = React.useState(false);
   const timerRef = React.useRef<number | null>(null);
 
   const clearReplayTimer = React.useCallback(() => {
@@ -86,32 +80,23 @@ export const LiveAtelierDeskPreview: React.FC<LiveAtelierDeskPreviewProps> = ({
     }
   }, []);
 
-  // 组件卸载或切换流式呈现策略时自动清理定时器并恢复完整展示
+  // 组件卸载时自动清理定时器并恢复完整展示
   React.useEffect(() => {
     clearReplayTimer();
     setIsReplaying(false);
-    setInstantFlash(false);
     setVisibleChars(SAMPLE_PROSE_TEXT.length);
     return clearReplayTimer;
-  }, [clearReplayTimer, markdownStreamingStyle]);
+  }, [clearReplayTimer]);
 
   const handleReplay = () => {
     clearReplayTimer();
 
-    if (markdownStreamingStyle === 'instant' || resolvedMotionMode === 'off') {
+    if (resolvedMotionMode === 'off') {
       setIsReplaying(false);
       setVisibleChars(SAMPLE_PROSE_TEXT.length);
-      if (resolvedMotionMode !== 'off') {
-        setInstantFlash(true);
-        timerRef.current = window.setTimeout(() => {
-          setInstantFlash(false);
-          timerRef.current = null;
-        }, 160);
-      }
       return;
     }
 
-    setInstantFlash(false);
     setIsReplaying(true);
     setVisibleChars(0);
 
@@ -130,25 +115,27 @@ export const LiveAtelierDeskPreview: React.FC<LiveAtelierDeskPreviewProps> = ({
   };
 
   const summaryMeta = React.useMemo(() => {
-    const presetLabel = formatPresetLabel(markdownPreset);
-    const scaleLabel = formatScaleLabel(markdownScale);
     const codeFontLabel = formatCodeFontShortName(fontPreferences.code);
     const ligatureLabel = fontPreferences.codeLigatures ? '连字开' : '连字关';
-    return `${presetLabel} · ${scaleLabel} · ${codeFontLabel} ${resolvedFonts.codeFontSizePx}px · ${ligatureLabel}`;
+    return `界面 ${resolvedFonts.uiFontSizePx}px · 阅读 ${resolvedFonts.proseFontSizePx}px · 代码 ${resolvedFonts.codeFontSizePx}px · ${codeFontLabel} · ${ligatureLabel}`;
   }, [
     fontPreferences.code,
     fontPreferences.codeLigatures,
-    markdownPreset,
-    markdownScale,
+    resolvedFonts.uiFontSizePx,
+    resolvedFonts.proseFontSizePx,
     resolvedFonts.codeFontSizePx,
   ]);
 
   const proseTypography = React.useMemo(
-    () => resolveMiniProseTypography(markdownPreset, markdownScale),
-    [markdownPreset, markdownScale],
+    () =>
+      resolveMiniProseTypography(
+        resolvedFonts.proseFontSizePx,
+        resolvedFonts.proseLineHeight,
+      ),
+    [resolvedFonts.proseFontSizePx, resolvedFonts.proseLineHeight],
   );
+  const miniUiFontSizePx = Math.max(10, resolvedFonts.uiFontSizePx - 1.5);
 
-  const isEditorialSerifHeading = markdownPreset === 'editorial' && !resolvedFonts.isProseCustom;
   const revealedText = SAMPLE_PROSE_TEXT.slice(0, visibleChars);
   const showTrailingLink = visibleChars >= SAMPLE_PROSE_TEXT.length;
 
@@ -204,9 +191,7 @@ export const LiveAtelierDeskPreview: React.FC<LiveAtelierDeskPreviewProps> = ({
             ) : (
               <Play className="size-3" strokeWidth={1.75} aria-hidden="true" />
             )}
-            <span>
-              {markdownStreamingStyle === 'smooth' ? '柔和流式回放' : '即时直出预览'}
-            </span>
+            <span>柔和流式回放</span>
           </button>
         </div>
       </div>
@@ -218,20 +203,21 @@ export const LiveAtelierDeskPreview: React.FC<LiveAtelierDeskPreviewProps> = ({
           'min-[820px]:grid-cols-[108px_minmax(0,1fr)_172px]',
         )}
       >
-        {/* 左微缩导航栏（绑定 --font-ui；点击定位软件界面字体） */}
+        {/* 左微缩导航栏（绑定 --font-ui 与软件界面字号；点击定位软件界面字号） */}
         <div
           role={onInspectRow ? 'button' : undefined}
           tabIndex={onInspectRow ? 0 : undefined}
-          aria-label={onInspectRow ? '点击定位软件界面字体设置' : undefined}
+          aria-label={onInspectRow ? '点击定位软件界面字号设置' : undefined}
           aria-hidden={onInspectRow ? undefined : true}
           data-slot="atelier-region-ui"
-          onClick={onInspectRow ? () => onInspectRow('settings-row-font-ui') : undefined}
+          data-ui-font-size={resolvedFonts.uiFontSizePx}
+          onClick={onInspectRow ? () => onInspectRow('settings-row-ui-font-size') : undefined}
           onKeyDown={
             onInspectRow
               ? (event) => {
                   if (event.key === 'Enter' || event.key === ' ') {
                     event.preventDefault();
-                    onInspectRow('settings-row-font-ui');
+                    onInspectRow('settings-row-ui-font-size');
                   }
                 }
               : undefined
@@ -241,53 +227,52 @@ export const LiveAtelierDeskPreview: React.FC<LiveAtelierDeskPreviewProps> = ({
             onInspectRow &&
               'cursor-pointer tx-fast hover:bg-accent/55 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary',
           )}
-          style={{ fontFamily: 'var(--font-ui)' }}
+          style={{ fontFamily: 'var(--font-ui)', fontSize: `${miniUiFontSizePx}px` }}
         >
-          <div className="px-1.5 pb-1 text-[10.5px] font-medium text-muted-foreground">工作台</div>
-          <div className="truncate rounded-md bg-primary/14 px-2 py-1 text-[11.5px] font-medium text-foreground">
+          <div className="px-1.5 pb-1 text-[0.9em] font-medium text-muted-foreground">工作台</div>
+          <div className="truncate rounded-md bg-primary/14 px-2 py-1 font-medium text-foreground">
             当前对话
           </div>
-          <div className="flex items-center justify-between gap-1 rounded-md px-2 py-1 text-[11.5px] text-muted-foreground">
+          <div className="flex items-center justify-between gap-1 rounded-md px-2 py-1 text-muted-foreground">
             <span className="truncate">项目库</span>
             <span
               data-slot="atelier-project-count"
-              className="tabular shrink-0 text-[10.5px] text-muted-foreground/85"
+              className="tabular shrink-0 text-[0.9em] text-muted-foreground/85"
             >
               {registeredRepoCount}
             </span>
           </div>
-          <div className="truncate rounded-md px-2 py-1 text-[11.5px] text-muted-foreground">
+          <div className="truncate rounded-md px-2 py-1 text-muted-foreground">
             智能体与模型
           </div>
-          <div className="truncate rounded-md px-2 py-1 text-[11.5px] text-muted-foreground">
+          <div className="truncate rounded-md px-2 py-1 text-muted-foreground">
             全局指令
           </div>
         </div>
 
         {/* 中微缩水墨对话与代码栏（绑定 --font-prose + --font-code） */}
         <div className="flex min-w-0 flex-col justify-between gap-2.5 px-3.5 py-3">
-          {/* 水墨正文与链接预览区（点击定位对话阅读排版） */}
+          {/* 水墨正文与链接预览区（点击定位对话阅读字号） */}
           <div
             role={onInspectRow ? 'button' : undefined}
             tabIndex={onInspectRow ? 0 : undefined}
-            aria-label={onInspectRow ? '点击定位对话阅读排版设置' : undefined}
+            aria-label={onInspectRow ? '点击定位阅读字号设置' : undefined}
             data-slot="atelier-prose-preview"
-            data-md-preset={markdownPreset}
             data-md-scale={markdownScale}
-            onClick={onInspectRow ? () => onInspectRow('settings-row-markdown-preset') : undefined}
+            data-prose-font-size={resolvedFonts.proseFontSizePx}
+            onClick={onInspectRow ? () => onInspectRow('settings-row-markdown-scale') : undefined}
             onKeyDown={
               onInspectRow
                 ? (event) => {
                     if (event.key === 'Enter' || event.key === ' ') {
                       event.preventDefault();
-                      onInspectRow('settings-row-markdown-preset');
+                      onInspectRow('settings-row-markdown-scale');
                     }
                   }
                 : undefined
             }
             className={cn(
               'min-w-0 rounded-md transition-opacity duration-150',
-              instantFlash ? 'opacity-60' : 'opacity-100',
               onInspectRow &&
                 '-mx-1.5 -my-1 cursor-pointer px-1.5 py-1 hover:bg-accent/35 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary',
             )}
@@ -295,16 +280,10 @@ export const LiveAtelierDeskPreview: React.FC<LiveAtelierDeskPreviewProps> = ({
               fontFamily: 'var(--font-prose)',
               fontSize: proseTypography.fontSize,
               lineHeight: proseTypography.lineHeight,
-              letterSpacing: proseTypography.letterSpacing,
             }}
           >
             <div
-              className={cn(
-                'mb-1 text-foreground',
-                isEditorialSerifHeading
-                  ? 'border-b border-border pb-0.5 font-serif font-medium tracking-[0.02em]'
-                  : 'font-semibold',
-              )}
+              className="mb-1 font-semibold text-foreground"
               style={{ fontSize: proseTypography.headingSize }}
             >
               幽篁清影 · 书案排版联动
@@ -449,28 +428,6 @@ LiveAtelierDeskPreview.displayName = 'LiveAtelierDeskPreview';
 // 私有摘要文案与微缩排版参数辅助
 // ==============================
 
-function formatPresetLabel(preset: MarkdownTypographyPreset): string {
-  switch (preset) {
-    case 'editorial':
-      return '纸墨书卷';
-    case 'compact':
-      return '紧凑工程';
-    default:
-      return '清朗现代';
-  }
-}
-
-function formatScaleLabel(scale: MarkdownReadingScale): string {
-  switch (scale) {
-    case 'sm':
-      return '紧凑';
-    case 'lg':
-      return '舒展';
-    default:
-      return '标准';
-  }
-}
-
 function formatCodeFontShortName(value: FontPreferenceValue): string {
   if (value === 'default') {
     return 'JetBrains Mono';
@@ -486,41 +443,20 @@ function formatCodeFontShortName(value: FontPreferenceValue): string {
 }
 
 function resolveMiniProseTypography(
-  preset: MarkdownTypographyPreset,
-  scale: MarkdownReadingScale,
+  proseFontSizePx: number,
+  proseLineHeight: number,
 ): {
   readonly fontSize: string;
   readonly headingSize: string;
   readonly lineHeight: number;
-  readonly letterSpacing: string;
 } {
-  const baseSize = scale === 'sm' ? 12.5 : scale === 'lg' ? 14.5 : 13.5;
-  const headingSize = baseSize + (preset === 'editorial' ? 1.5 : 1);
-  const lineHeight =
-    preset === 'editorial'
-      ? scale === 'sm'
-        ? 1.7
-        : scale === 'lg'
-          ? 1.84
-          : 1.78
-      : preset === 'compact'
-        ? scale === 'sm'
-          ? 1.48
-          : scale === 'lg'
-            ? 1.6
-            : 1.54
-        : scale === 'sm'
-          ? 1.58
-          : scale === 'lg'
-            ? 1.74
-            : 1.66;
-  const letterSpacing =
-    preset === 'editorial' ? '0.012em' : preset === 'compact' ? '-0.005em' : '0em';
+  // 微缩书案内按 0.9 倍紧凑映射，确保 12–20px 每次 1px 调节均即时可见且不撑破预览窗
+  const baseSize = Number((proseFontSizePx * 0.9).toFixed(1));
+  const lineHeight = Number(Math.max(1.5, proseLineHeight - 0.06).toFixed(2));
 
   return {
     fontSize: `${baseSize}px`,
-    headingSize: `${headingSize}px`,
+    headingSize: `${Number((baseSize + 1).toFixed(1))}px`,
     lineHeight,
-    letterSpacing,
   };
 }

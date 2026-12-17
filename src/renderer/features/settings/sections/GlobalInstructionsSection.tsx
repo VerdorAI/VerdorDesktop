@@ -28,7 +28,7 @@ import { cn } from '@/lib/utils';
 import { getPlatformCapabilities, getVerdorClient } from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
 import { useUiStore } from '@/stores/ui.store';
-import { SettingsGroupCard } from '../components/SettingRow';
+import { SettingsGroupCard, SettingsSectionDivider } from '../components/SettingRow';
 
 // ==============================
 // 导出属性契约与组件实现
@@ -223,7 +223,7 @@ export const GlobalInstructionsSection: React.FC<GlobalInstructionsSectionProps>
   }, [globalInstruction]);
 
   return (
-    <div data-slot="settings-section-instructions" className="space-y-8">
+    <div data-slot="settings-section-instructions" className="flex flex-col gap-6">
       <SettingsGroupCard
         rowId="settings-row-global-instructions"
         focused={focusRowId === 'settings-row-global-instructions'}
@@ -373,6 +373,8 @@ export const GlobalInstructionsSection: React.FC<GlobalInstructionsSectionProps>
           )}
         </div>
       </SettingsGroupCard>
+
+      <SettingsSectionDivider />
 
       {/* 引导前往独立「市场」管理插件、MCP 与托管技能 */}
       <div
