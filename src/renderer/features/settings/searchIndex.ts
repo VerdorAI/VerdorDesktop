@@ -1,5 +1,5 @@
 /**
- * `[Renderer]` 设置中心 V2 的 4 组 10 项分类元数据目录与跨 10 域即时搜索索引（`design/0045`）。
+ * `[Renderer]` 设置分类元数据与即时搜索索引（`design/0045`）。
  *
  * @remarks
  * 对应设计与规范见 `design/0045`、`design/0024`、`design/0025`、`design/0030`、`design/0036`、
@@ -11,10 +11,10 @@ import type { SettingsSectionId } from '@/stores/ui.store';
 import type { SettingsNavSectionMeta, SettingsSearchItem } from './types';
 
 // ==============================
-// 导出 4 组 10 项分类元数据目录
+// 导出分类元数据目录
 // ==============================
 
-/** 设置中心 V2 左侧导览的 4 组 10 项一级分类有序清单（严格区分 `'app'` 与 `'device'` 作用域）。 */
+/** 设置中心左侧导览的一级分类有序清单（严格区分 `'app'` 与 `'device'` 作用域）。 */
 export const SETTINGS_NAV_SECTIONS: readonly SettingsNavSectionMeta[] = Object.freeze([
   // 1. 偏好与视觉（本机生效）
   {
@@ -90,8 +90,17 @@ export const SETTINGS_NAV_SECTIONS: readonly SettingsNavSectionMeta[] = Object.f
     groupLabel: '工作区与数据',
     scope: 'device',
     title: '对话、回退与隐私',
-    subtitle: '控制对话检查点保留深度、闲置归档周期与公网链接预览的隐私边界',
+    subtitle: '管理对话发送方式、回退记录、自动归档和电脑操作权限。',
     icon: 'history',
+  },
+  {
+    id: 'browser',
+    group: 'workspace_data',
+    groupLabel: '工作区与数据',
+    scope: 'device',
+    title: '浏览器',
+    subtitle: '管理智能体如何浏览网页，以及如何预览对话中的链接。',
+    icon: 'globe',
   },
 
   // 4. 系统与设备（本机管理）
@@ -116,10 +125,10 @@ export const SETTINGS_NAV_SECTIONS: readonly SettingsNavSectionMeta[] = Object.f
 ]);
 
 // ==============================
-// 导出跨 10 域声明式检索索引
+// 导出跨分区声明式检索索引
 // ==============================
 
-/** 覆盖全 10 大设置域的声明式搜索条目索引，按运行时能力动态裁剪后供即时检索。 */
+/** 覆盖所有设置域的声明式搜索条目索引，按运行时能力动态裁剪后供即时检索。 */
 export const SETTINGS_SEARCH_INDEX: readonly SettingsSearchItem[] = Object.freeze([
   // 01. 外观与布局
   {
@@ -655,15 +664,15 @@ export const SETTINGS_SEARCH_INDEX: readonly SettingsSearchItem[] = Object.freez
   },
   {
     id: 'appearance-web-preview',
-    sectionId: 'conversations',
+    sectionId: 'browser',
     rowId: 'settings-row-web-preview',
-    title: '公网链接自动预览',
+    title: '自动预览公网链接',
     description: '悬停或展示对话中的公网链接时自动获取网页摘要卡片（本机生效）',
     keywords: ['链接', '预览', '公网', '摘要', '网页', 'link', 'preview', 'opengraph', 'url'],
   },
   {
     id: 'appearance-browser-internal-cookies',
-    sectionId: 'conversations',
+    sectionId: 'browser',
     rowId: 'settings-row-browser-internal-cookies',
     title: '允许使用内置浏览器 Cookie',
     description: '链接摘要预览访问同域受保护页面时复用内置浏览器登录态（默认关闭）',
@@ -671,7 +680,8 @@ export const SETTINGS_SEARCH_INDEX: readonly SettingsSearchItem[] = Object.freez
   },
   {
     id: 'conversations-browser-use',
-    sectionId: 'conversations',
+    sectionId: 'browser',
+    requiresCapability: 'nativeBrowser',
     rowId: 'settings-row-browser-use',
     title: '允许智能体控制内置浏览器',
     description: '管理智能体在内置浏览器中打开隔离标签页、点击交互与人机共驾接管的权限开关',
@@ -688,14 +698,24 @@ export const SETTINGS_SEARCH_INDEX: readonly SettingsSearchItem[] = Object.freez
   },
   {
     id: 'conversations-browser-use-domains',
-    sectionId: 'conversations',
+    sectionId: 'browser',
+    requiresCapability: 'nativeBrowser',
     rowId: 'settings-row-browser-use-domains',
-    title: '免域级审批的信任主机',
+    title: '受信任的主机',
     description: '配置智能体在内置浏览器中无需弹窗确认即可直接访问的本地服务或受信域名',
     keywords: ['域名', '白名单', 'localhost', '主机', '信任', '浏览器', 'browser', 'domain'],
   },
+  {
+    id: 'browser-debug',
+    sectionId: 'browser',
+    requiresCapability: 'nativeBrowser',
+    rowId: 'settings-row-browser-debug',
+    title: '高级调试',
+    description: '每次检查页面布局和样式前，都需要你确认。',
+    keywords: ['浏览器', '调试', '布局', '样式', 'browser', 'cdp'],
+  },
 
-  // 09. 设备与连接
+  // 设备与连接
   {
     id: 'devices-local-launch-mode',
     sectionId: 'devices',
@@ -800,6 +820,8 @@ export function isSettingsItemSupported(
       return capabilities.canProbeLocalDaemon || capabilities.canSpawnSidecar;
     case 'sshTunnel':
       return capabilities.canUseSshTunnel;
+    case 'nativeBrowser':
+      return capabilities.canEmbedNativeBrowser;
     case 'computerControl':
       return capabilities.canUseComputerControl;
     default:
@@ -808,7 +830,7 @@ export function isSettingsItemSupported(
 }
 
 /**
- * 在当前平台能力裁剪后的 10 大域设置索引中执行中英文大小写不敏感多词即时检索。
+ * 在当前平台能力裁剪后的设置索引中执行中英文大小写不敏感多词即时检索。
  */
 export function searchSettingsItems(
   query: string,

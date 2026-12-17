@@ -119,6 +119,7 @@ const VALID_SETTINGS_SECTIONS = new Set<SettingsSectionId>([
   'instructions',
   'projects',
   'conversations',
+  'browser',
   'devices',
   'about',
 ]);

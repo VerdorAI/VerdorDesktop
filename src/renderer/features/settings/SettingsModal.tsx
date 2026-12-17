@@ -27,6 +27,7 @@ import { SettingsNav } from './SettingsNav';
 import { ContextualDeviceScopePill } from './components/ContextualDeviceScopePill';
 import { AgentsEnginesSection } from './sections/AgentsEnginesSection';
 import { AppearanceSection } from './sections/AppearanceSection';
+import { BrowserSection } from './sections/BrowserSection';
 import { ConversationsPrivacySection } from './sections/ConversationsPrivacySection';
 import { DevicesConnectionSection } from './sections/DevicesConnectionSection';
 import { GlobalInstructionsSection } from './sections/GlobalInstructionsSection';
@@ -463,6 +464,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ className }) => {
         return <ProjectsSection focusRowId={highlightedRowId} />;
       case 'conversations':
         return <ConversationsPrivacySection focusRowId={highlightedRowId} />;
+      case 'browser':
+        return <BrowserSection focusRowId={highlightedRowId} />;
       case 'devices':
         return <DevicesConnectionSection focusRowId={highlightedRowId} />;
       case 'about':

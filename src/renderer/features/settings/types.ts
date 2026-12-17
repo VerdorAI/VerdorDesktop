@@ -1,5 +1,5 @@
 /**
- * `[Renderer]` 设置中心 V2 的 4 组 10 项元数据、作用域标识与跨 10 域即时搜索契约类型（`design/0045`）。
+ * `[Renderer]` 设置分类、作用域与即时搜索契约。
  */
 
 import type { SettingsScope, SettingsSectionId } from '@/stores/ui.store';
@@ -12,7 +12,11 @@ import type { SettingsScope, SettingsSectionId } from '@/stores/ui.store';
 export type SettingsCategoryGroupId = 'preferences' | 'models_agents' | 'workspace_data' | 'system';
 
 /** 设置项按平台运行时裁剪的能力门控键名。 */
-export type SettingsCapabilityGate = 'localDaemonControl' | 'sshTunnel' | 'computerControl';
+export type SettingsCapabilityGate =
+  | 'localDaemonControl'
+  | 'sshTunnel'
+  | 'computerControl'
+  | 'nativeBrowser';
 
 // ==============================
 // 导出导览元数据与检索条目接口
@@ -36,7 +40,7 @@ export interface SettingsNavSectionMeta {
   readonly icon: string;
 }
 
-/** 跨 10 域设置即时检索索引的单条声明式配置项。 */
+/** 单条设置检索配置。 */
 export interface SettingsSearchItem {
   /** 搜索条目稳定唯一标识。 */
   readonly id: string;

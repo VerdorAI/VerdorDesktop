@@ -27,6 +27,8 @@ import {
   SettingsNav,
   TypographySection,
 } from '@/features/settings';
+import { getPlatformCapabilities } from '@/platform/runtime';
+import { searchSettingsItems } from '@/features/settings/searchIndex';
 import { useConnectionStore } from '@/stores/connection.store';
 import { useUiStore } from '@/stores/ui.store';
 
@@ -37,8 +39,8 @@ afterEach(() => {
 });
 
 describe('Settings V2 信息架构、作用域语义与可视化预览编排', () => {
-  it('SETTINGS_NAV_SECTIONS 精确维护 4 组 · 10 项扁平菜单与 5 app / 5 device 作用域划分', () => {
-    expect(SETTINGS_NAV_SECTIONS).toHaveLength(10);
+  it('SETTINGS_NAV_SECTIONS 精确维护 4 组 · 11 项扁平菜单与 5 app / 6 device 作用域划分', () => {
+    expect(SETTINGS_NAV_SECTIONS).toHaveLength(11);
     const appSections = SETTINGS_NAV_SECTIONS.filter((s) => s.scope === 'app').map((s) => s.id);
     const deviceSections = SETTINGS_NAV_SECTIONS.filter((s) => s.scope === 'device').map(
       (s) => s.id,
@@ -50,10 +52,32 @@ describe('Settings V2 信息架构、作用域语义与可视化预览编排', (
       'instructions',
       'projects',
       'conversations',
+      'browser',
     ]);
   });
 
-  it('SettingsNav V2 移除顶部设备卡片、置顶搜索框，并渲染全部 4 组 10 项菜单', () => {
+  it('浏览器分类可直接切换，原生控制按能力检索，预览可跨平台跳转', () => {
+    const capabilities = getPlatformCapabilities();
+    const web = { ...capabilities, canEmbedNativeBrowser: false };
+    const desktop = { ...capabilities, canEmbedNativeBrowser: true };
+    const ui = useUiStore.getState();
+    ui.openSettingsModal('conversations');
+    ui.setSettingsSection('browser');
+    expect(useUiStore.getState().settingsActiveSection).toBe('browser');
+    expect(searchSettingsItems('受信任的主机', web)).toHaveLength(0);
+    expect(searchSettingsItems('高级调试', web)).toHaveLength(0);
+    expect(searchSettingsItems('受信任的主机', desktop)[0]?.sectionId).toBe('browser');
+    expect(searchSettingsItems('公网链接', web)[0]?.sectionId).toBe('browser');
+    const cookie = searchSettingsItems('cookie', web)[0];
+    ui.setSettingsSection('appearance');
+    ui.openSettingsModal(cookie.sectionId, cookie.rowId);
+    expect(useUiStore.getState()).toMatchObject({
+      settingsActiveSection: 'browser',
+      settingsFocusRowId: 'settings-row-browser-internal-cookies',
+    });
+  });
+
+  it('SettingsNav V2 移除顶部设备卡片、置顶搜索框，并渲染全部 4 组 11 项菜单', () => {
     const html = renderToStaticMarkup(
       React.createElement(SettingsNav, {
         activeSection: 'appearance',

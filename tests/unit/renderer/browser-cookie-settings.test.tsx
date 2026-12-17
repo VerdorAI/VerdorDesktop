@@ -46,6 +46,7 @@ vi.mock('zustand', async () => {
 
 import type { VerdorClient } from '@shared/contracts/desktop-api';
 import type { GetConfigSummaryResponse__Output } from '@shared/types/index';
+import { BrowserSection } from '@/features/settings/sections/BrowserSection';
 import { ConversationsPrivacySection } from '@/features/settings/sections/ConversationsPrivacySection';
 import { RightSideBrowserTab } from '@/features/right-side/RightSideBrowserTab';
 import { resetVerdorClientForTests, setSimulatedRuntimeOverride, setVerdorClientForTests } from '@/platform';
@@ -147,7 +148,56 @@ describe('对话交互设置精简（BUG 0138）', () => {
 });
 
 describe('内置浏览器共享 Cookie 可开关设置与原生视图', () => {
-  it('ConversationsPrivacySection 默认关闭内部 Cookie 复用，切换开关调用 updateSettings，关闭公网预览时渐进收起子行并联动微演示', async () => {
+  it('原生浏览器权限独立保存，信任主机去重并拒绝网址', async () => {
+    setSimulatedRuntimeOverride('electron');
+    const summary = { ...makeSummary(), browserUseEnabled: true, enableFullCdpAccess: false };
+    const updateSettings = vi.fn(async (request: { browserUseAllowedDomains?: string[] }) => ({
+      ...summary,
+      ...request,
+      browserUseAllowedDomains: { hosts: request.browserUseAllowedDomains ?? [] },
+    }));
+    setVerdorClientForTests({
+      getConfigSummary: async () => summary,
+      updateSettings,
+    } as unknown as VerdorClient);
+    useConnectionStore.setState({
+      activeNodeId: 'local-daemon',
+      connection: { ...useConnectionStore.getState().connection, status: 'connected' },
+    });
+    const harness = mountHookHarness(hookBridge, BrowserSection, {});
+    await flushMicrotasks();
+    harness.rerender();
+    const find = (label: string) => findElement(harness.getTree(), (el) =>
+      el.props['aria-label'] === label || el.props.ariaLabel === label,
+    );
+    (find('编辑受信任的主机')!.props.onClick as () => void)();
+    harness.rerender();
+    const submit = (value: string) => {
+      (find('主机列表')!.props.onChange as (e: { target: { value: string } }) => void)({ target: { value } });
+      harness.rerender();
+      const form = findElement(harness.getTree(), (el) => el.type === 'form');
+      (form!.props.onSubmit as (e: { preventDefault: () => void }) => void)({ preventDefault: vi.fn() });
+    };
+    submit('https://example.com/path');
+    expect(updateSettings).not.toHaveBeenCalled();
+    submit('localhost，::1, localhost');
+    await flushMicrotasks();
+    harness.rerender();
+    expect(updateSettings).toHaveBeenCalledWith({ browserUseAllowedDomains: ['localhost', '::1'] });
+    expect(find('主机列表')).toBeNull();
+    (find('高级调试')!.props.onCheckedChange as (next: boolean) => void)(true);
+    await flushMicrotasks();
+    harness.rerender();
+    expect(updateSettings).toHaveBeenCalledWith({ enableFullCdpAccess: true });
+    (find('允许智能体控制内置浏览器')!.props.onCheckedChange as (next: boolean) => void)(false);
+    await flushMicrotasks();
+    harness.rerender();
+    expect(updateSettings).toHaveBeenCalledWith({ browserUseEnabled: false });
+    expect(find('高级调试')).toBeNull();
+    harness.unmount();
+  });
+
+  it('BrowserSection 默认关闭内部 Cookie 复用，切换开关调用 updateSettings，关闭公网预览时渐进收起子行并联动微演示', async () => {
     const updateSettings = vi.fn(async (req: { allowBrowserInternalCookies?: boolean }) =>
       makeSummary({ allowBrowserInternalCookies: Boolean(req.allowBrowserInternalCookies) }),
     );
@@ -167,7 +217,7 @@ describe('内置浏览器共享 Cookie 可开关设置与原生视图', () => {
     });
     useUiStore.setState({ webPreviewEnabled: true });
 
-    const harness = mountHookHarness(hookBridge, ConversationsPrivacySection, {});
+    const harness = mountHookHarness(hookBridge, BrowserSection, {});
     await flushMicrotasks();
     harness.rerender();
 

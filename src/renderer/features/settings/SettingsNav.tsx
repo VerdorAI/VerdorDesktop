@@ -14,6 +14,7 @@ import {
   ChevronRight,
   FileText,
   FolderGit2,
+  Globe,
   History,
   Info,
   KeyRound,
@@ -74,7 +75,7 @@ const NAV_GROUP_ORDER: readonly {
 const DESKTOP_VERSION_LABEL = 'v0.1.0';
 
 /**
- * `[Renderer]` 设置大卡片左侧导览栏 V2：置顶搜索框 + 4 组 10 项扁平菜单。
+ * `[Renderer]` 设置大卡片左侧导览栏 V2：置顶搜索框 + 4 组扁平菜单。
  */
 export const SettingsNav: React.FC<SettingsNavProps> = ({
   activeSection,
@@ -388,6 +389,8 @@ function renderNavIcon(iconName: string): React.ReactNode {
       return <FileText className={cls} strokeWidth={1.75} />;
     case 'folder-git-2':
       return <FolderGit2 className={cls} strokeWidth={1.75} />;
+    case 'globe':
+      return <Globe className="size-4" strokeWidth={1.75} />;
     case 'history':
       return <History className={cls} strokeWidth={1.75} />;
     case 'laptop':

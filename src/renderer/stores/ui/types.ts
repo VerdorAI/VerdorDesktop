@@ -82,7 +82,7 @@ export type SettingsScope = 'app' | 'device';
 /** 「插件、MCP 与指令」页内顶栏分段子页签标识。 */
 export type ExtensionsSubTabId = 'plugins' | 'mcp' | 'skills' | 'instructions';
 
-/** 设置悬浮大卡片 V2 的 4 组 10 项一级分类标识（对应 `design/0045` 与 `design/0037` 迁移）。 */
+/** 设置中心的一级分类标识。 */
 export type SettingsSectionId =
   | 'appearance'
   | 'typography'
@@ -92,6 +92,7 @@ export type SettingsSectionId =
   | 'instructions'
   | 'projects'
   | 'conversations'
+  | 'browser'
   | 'devices'
   | 'about';
 
