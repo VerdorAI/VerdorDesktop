@@ -23,7 +23,6 @@ import {
   VerdorMarkdown,
   type MarkdownDocumentMeta,
   type MarkdownReadingScale,
-  type MarkdownTypographyPreset,
 } from '@/components/markdown';
 import {
   isFileOrFolderDragPayload,
@@ -60,8 +59,6 @@ export interface MarkdownWysiwygEditorProps {
   readonly filePath: string;
   /** 工作区物理根目录。 */
   readonly workspaceRoot?: string;
-  /** 纸墨轩排版风格预设。 */
-  readonly preset: MarkdownTypographyPreset;
   /** 阅读字号尺度。 */
   readonly scale: MarkdownReadingScale;
   /** 当前文件的待发审阅批注列表。 */
@@ -146,7 +143,6 @@ export function MarkdownWysiwygEditor({
   value,
   filePath,
   workspaceRoot,
-  preset,
   scale,
   comments,
   onChange,
@@ -764,7 +760,6 @@ export function MarkdownWysiwygEditor({
           data-slot="markdown-block-canvas"
           className="verdor-markdown min-w-0"
           data-md-profile="file-reader"
-          data-md-preset={preset}
           data-md-scale={scale}
         >
           {blockDoc.blocks.length === 0 ? (
@@ -1048,7 +1043,6 @@ export function MarkdownWysiwygEditor({
                                 profile="file-reader"
                                 workspaceRoot={workspaceRoot}
                                 baseDir={baseDir}
-                                presetOverride={preset}
                                 scaleOverride={scale}
                                 className="verdor-md-block-render"
                               />
@@ -1081,7 +1075,6 @@ export function MarkdownWysiwygEditor({
                                 profile="file-reader"
                                 workspaceRoot={workspaceRoot}
                                 baseDir={baseDir}
-                                presetOverride={preset}
                                 scaleOverride={scale}
                                 className="verdor-md-block-render"
                               />
@@ -1154,7 +1147,6 @@ export function MarkdownWysiwygEditor({
                         profile="file-reader"
                         workspaceRoot={workspaceRoot}
                         baseDir={baseDir}
-                        presetOverride={preset}
                         scaleOverride={scale}
                         className="verdor-md-block-render"
                       />

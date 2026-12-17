@@ -93,32 +93,15 @@ describe('BUG 0036: 主对话容器大屏可拖拽调宽、安全走廊钳制与
     }
   });
 
-  it('保留三套对话风格默认基础宽度（740 / 720 / 820px）作为默认与复位基准', () => {
-    expect(getDefaultChatContentWidth('quiet-tactile')).toBe(740);
-    expect(getDefaultChatContentWidth('editorial-study')).toBe(720);
-    expect(getDefaultChatContentWidth('precision-workbench')).toBe(820);
+  it('保留静谧裱框默认基础宽度（740px）作为默认与复位基准', () => {
+    expect(getDefaultChatContentWidth()).toBe(740);
 
     expect(
       resolveEffectiveChatContentWidth({
-        chatStageStyle: 'quiet-tactile',
         persistedWidthPx: null,
         chatAvailWidth: 1600,
       }).effectiveWidthPx,
     ).toBe(740);
-    expect(
-      resolveEffectiveChatContentWidth({
-        chatStageStyle: 'editorial-study',
-        persistedWidthPx: null,
-        chatAvailWidth: 1600,
-      }).effectiveWidthPx,
-    ).toBe(720);
-    expect(
-      resolveEffectiveChatContentWidth({
-        chatStageStyle: 'precision-workbench',
-        persistedWidthPx: null,
-        chatAvailWidth: 1600,
-      }).effectiveWidthPx,
-    ).toBe(820);
   });
 
   it('安全走廊合理钳制对话宽度，扣减独立占列悬浮看板留白且绝不挤压重叠', () => {
@@ -135,7 +118,6 @@ describe('BUG 0036: 主对话容器大屏可拖拽调宽、安全走廊钳制与
 
     // 开启独立占列悬浮看板（356 + 24 = 380px）：净可用 1600 - 380 - 48 = 1172px
     const wideWithBoard = resolveEffectiveChatContentWidth({
-      chatStageStyle: 'quiet-tactile',
       persistedWidthPx: 1400,
       chatAvailWidth: 1600,
       floatingBoardColumnReservePx: 380,
@@ -424,22 +406,15 @@ describe('BUG 0036: 主对话容器大屏可拖拽调宽、安全走廊钳制与
     expect(welcomeHtml).toContain('max-width:1060px');
   });
 
-  it('AppearanceSection 与设置搜索索引同步暴露对话内容宽度滑块与复位按钮', () => {
-    const defaultHtml = renderToStaticMarkup(React.createElement(AppearanceSection));
-    expect(defaultHtml).toContain('data-slot="settings-chat-content-width"');
-    expect(defaultHtml).toContain('data-slot="settings-chat-width-range"');
-    expect(defaultHtml).toContain('默认 740px');
-    expect(defaultHtml).not.toContain('data-slot="settings-chat-width-reset"');
-
-    useUiStore.getState().setChatContentMaxWidthPx(1100);
-    const customHtml = renderToStaticMarkup(React.createElement(AppearanceSection));
-    expect(customHtml).toContain('1100px');
-    expect(customHtml).toContain('data-slot="settings-chat-width-reset"');
+  it('AppearanceSection 与设置搜索索引不再暴露对话内容宽度滑块，边缘拖拽仍独立工作', () => {
+    const html = renderToStaticMarkup(React.createElement(AppearanceSection));
+    expect(html).not.toContain('data-slot="settings-chat-content-width"');
+    expect(html).not.toContain('data-slot="settings-chat-width-range"');
+    expect(html).not.toContain('对话内容宽度');
 
     const indexItem = SETTINGS_SEARCH_INDEX.find(
       (item) => item.id === 'appearance-chat-content-width',
     );
-    expect(indexItem).toBeDefined();
-    expect(indexItem?.rowId).toBe('settings-row-chat-content-width');
+    expect(indexItem).toBeUndefined();
   });
 });

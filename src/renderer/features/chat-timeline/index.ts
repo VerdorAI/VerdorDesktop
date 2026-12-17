@@ -91,10 +91,6 @@ export {
   type LiveActivitySvgProps,
 } from './LiveActivitySvg';
 export {
-  LivingHeartbeatCard,
-  type LivingHeartbeatCardProps,
-} from './LivingHeartbeatCard';
-export {
   MessageTurn,
   parseContextDeltaPrefix,
   type MessageTurnProps,
@@ -112,10 +108,6 @@ export {
   SubagentConversationView,
   type SubagentConversationViewProps,
 } from './SubagentConversationView';
-export {
-  TelemetryCapsule,
-  type TelemetryCapsuleProps,
-} from './TelemetryCapsule';
 export {
   useLiveTurnClock,
   type LiveTurnClockState,

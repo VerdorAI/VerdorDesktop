@@ -26,7 +26,7 @@ export interface StreamPacerOptions {
   readonly reducedLag?: boolean;
   /** 是否开启原生高刷新率推送（`true` 跟随显示器原生 `rAF`，`false` 节流至约 60Hz，默认 `true`，见 BUG 0105）。 */
   readonly nativeFrameRate?: boolean;
-  /** 可选初始已展示文本（从即时直出切回柔和流式时续接防倒放）。 */
+  /** 可选初始已展示文本（重新启用流速缓冲器时从当前文本续接防倒放）。 */
   readonly initialDisplayed?: string;
 }
 

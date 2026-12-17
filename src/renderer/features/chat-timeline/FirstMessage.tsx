@@ -5,7 +5,7 @@ import { useMagicSendGenieTarget } from '@/components/ui/magic-send-genie';
 import { EASE_OUT_EXPO, resolveEffectiveMotionMode } from '@/lib/motion';
 import { useSessionStore } from '@/stores/session.store';
 import { useUiStore } from '@/stores/ui.store';
-import { renderPrecisionRow, userBubbleClassName } from './MessageTurnParts';
+import { userBubbleClassName } from './MessageTurnParts';
 
 /** 等待真实回合时渲染用户首条消息（保持 `@文件` 等行内 Label 与 Markdown 样式一致，不创建可回滚、分叉的虚拟回合）。 */
 export function FirstMessage({ text, failed }: { text: string; failed?: boolean }) {
@@ -16,12 +16,11 @@ export function FirstMessage({ text, failed }: { text: string; failed?: boolean 
   const bubbleRef = React.useRef<HTMLDivElement | null>(null);
   const genieControlled = useMagicSendGenieTarget(bubbleRef, activeSessionId, text, !failed);
 
-  const chatStageStyle = useUiStore((s) => s.chatStageStyle);
   const bubble = (
     <div
       ref={bubbleRef}
       data-slot="user-message"
-      className={`${userBubbleClassName(chatStageStyle)} select-text`}
+      className={`${userBubbleClassName()} select-text`}
     >
       <VerdorMarkdown profile="chat-user" content={text} />
     </div>
@@ -47,11 +46,7 @@ export function FirstMessage({ text, failed }: { text: string; failed?: boolean 
       }
       className="relative flex shrink-0 flex-col pt-3 pb-4"
     >
-      {chatStageStyle === 'precision-workbench' ? (
-        renderPrecisionRow('pending', 'USER', '', bubble)
-      ) : (
-        <div className="flex flex-col items-end">{bubble}</div>
-      )}
+      <div className="flex flex-col items-end">{bubble}</div>
       {failed !== undefined ? (
         <span
           role="status"

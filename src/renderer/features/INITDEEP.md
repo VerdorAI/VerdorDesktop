@@ -11,7 +11,7 @@
 ```text
 src/renderer/features/
 ├── approval/             # 工具权限审批、AskUserQuestionCard、AuthGuideCard、ElicitationDock 与 LocalQueueBar
-├── chat-timeline/        # 无气泡对话时间轴、流式正文、工具折叠、LivingHeartbeatCard 与顶部计划胶囊
+├── chat-timeline/        # 无气泡对话时间轴、流式正文、工具折叠、实时状态条与计划托盘
 ├── composer/             # 行内 contentEditable 编辑器（@/#// 三路触发器）、附件、模型/Provider/权限浮层
 ├── connection/           # 节点连接向导、LocalDaemonCard、RemoteNodeCard、HubAccountCard 与 WelcomeOnboardingSplit
 ├── harness-config/       # SettingsPage（旧路由兼容页）、HarnessIsolationPanel、HarnessMatrixDrawer 与 L3 DiagnosticsModal
@@ -32,7 +32,7 @@ src/renderer/features/
 | --- | --- | --- |
 | 修改冷启动引导或节点连接向导 | `connection/` | `ConnectionPage.tsx`、`WelcomeOnboardingSplit.tsx`、`HubAccountCard.tsx` |
 | 调整输入框、行内芯片或模型/Provider 选型 | `composer/` | `InlineRichEditor.tsx`、`ProviderSelectorPopover.tsx`、`ModelConfigPopover.tsx`、`PermissionModePopover.tsx` |
-| 修改时间线渲染、心跳卡片或计划胶囊 | `chat-timeline/` | `ChatTimeline.tsx`、`ActivityTimeline.tsx`、`LivingHeartbeatCard.tsx`、`FloatingPlanPill.tsx` |
+| 修改时间线渲染或计划托盘 | `chat-timeline/` | `ChatTimeline.tsx`、`ActivityTimeline.tsx`、`FlowTimelineBlockView.tsx`、`FloatingPlanPill.tsx` |
 | 调整工具审批、问卷卡片或本地待发队列 | `approval/` | `ApprovalDock.tsx`、`AskUserQuestionCard.tsx`、`ElicitationDock.tsx`、`LocalQueueBar.tsx` |
 | 调整右侧工作台多页签、Sheet 或悬浮看板 | `right-side/` | 含 `board/`、`browser/`、`files/`、`git/` 子目录，对接 `../stores/INITDEEP.md` |
 | 修改居中设置大卡片或全 10 域配置项 | `settings/` | `SettingsModal.tsx`、`searchIndex.ts`、`sections/*.tsx` 与 `components/*.tsx` |

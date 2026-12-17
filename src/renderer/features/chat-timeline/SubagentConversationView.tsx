@@ -129,7 +129,6 @@ export function SubagentConversationView({
   className,
 }: SubagentConversationViewProps) {
   const view = useSessionStore((s) => s.view);
-  const chatStageStyle = useUiStore((s) => s.chatStageStyle);
   const [cancelling, setCancelling] = React.useState(false);
   const scrollRef = React.useRef<HTMLDivElement | null>(null);
 
@@ -242,7 +241,6 @@ export function SubagentConversationView({
   );
 
   const { maxWidthStyle: stageMaxWidthStyle } = useChatStageWidth({
-    chatStageStyleOverride: chatStageStyle,
     columnBoardReservePxOverride: columnBoardReservePx,
   });
 
@@ -375,7 +373,6 @@ export function SubagentConversationView({
                 canFork={false}
                 canRollback={false}
                 canRollbackFiles={false}
-                chatStageStyle={chatStageStyle}
               />
             ) : (
               <div className="rounded-xl border border-border/70 bg-card/70 px-5 py-6 text-center text-[13px] text-muted-foreground">

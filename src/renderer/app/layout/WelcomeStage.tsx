@@ -197,7 +197,6 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
   // 捕获一次性冷启动入场快照，仅在启卷冷启动完成切入时执行 Act II 三段编排（spec/0020 条款 6）。
   const [playStartupIntro] = React.useState(() => useUiStore.getState().startupIntroPending);
   const { maxWidthStyle: welcomeMaxWidthStyle } = useChatStageWidth({
-    chatStageStyleOverride: 'quiet-tactile',
     columnBoardReservePxOverride: 0,
   });
 
@@ -1350,7 +1349,7 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
       />
       </div>
 
-      <ChatStageResizeHandles chatStageStyleOverride="quiet-tactile" columnBoardReservePx={0} />
+      <ChatStageResizeHandles columnBoardReservePx={0} />
     </section>
   );
 };

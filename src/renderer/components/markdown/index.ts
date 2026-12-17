@@ -30,8 +30,6 @@ export type {
   MarkdownProfileConfig,
   MarkdownProfileId,
   MarkdownReadingScale,
-  MarkdownStreamingStyle,
-  MarkdownTypographyPreset,
   ParsedFrontmatter,
   TocHeading,
   VerdorMarkdownProps,

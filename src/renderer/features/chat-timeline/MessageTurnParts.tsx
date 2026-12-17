@@ -37,7 +37,6 @@ import { TimelineRailItem } from '@/components/ui/timeline-rail';
 import { VelvetCollapse } from '@/components/ui/velvet-collapse';
 import { evaluateHarnessFeature } from '@/entities/harness/capabilities';
 import type {
-  LiveActivityPhase,
   MessageTimelineItem,
   TimelineAttachment,
   TimelineTurn,
@@ -49,7 +48,7 @@ import {
 import { resolveEffectiveMotionMode, SPRING_VELVET_CARD } from '@/lib/motion';
 import { cn } from '@/lib/utils';
 import { useSessionStore } from '@/stores/session.store';
-import { useUiStore, type ChatStageStyle } from '@/stores/ui.store';
+import { useUiStore } from '@/stores/ui.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 import { resolveContinuationChannelLabel } from './ContinuationMarkerRow';
 
@@ -93,63 +92,6 @@ export function parseContextDeltaPrefix(text: string): ParsedContextDeltaPrefix 
     count: Math.max(1, parts.length),
     body: match[2] ?? '',
   };
-}
-
-/** 格式化精密手账时间码列使用的短时标（`HH:MM`）。 */
-export function formatTurnShortClock(unixMs: number): string {
-  if (!Number.isFinite(unixMs) || unixMs <= 0) return '--:--';
-  const date = new Date(unixMs);
-  const hh = String(date.getHours()).padStart(2, '0');
-  const mm = String(date.getMinutes()).padStart(2, '0');
-  return `${hh}:${mm}`;
-}
-
-/** 根据活跃态与实况阶段推导精密手账时间码标签。 */
-export function resolvePrecisionAssistantTag(
-  isActiveTurn: boolean,
-  livePhase?: LiveActivityPhase,
-): 'LIVE' | 'WAIT' | 'STALL' | 'DONE' {
-  if (!isActiveTurn) return 'DONE';
-  if (livePhase === 'approval') return 'WAIT';
-  if (livePhase === 'stalled') return 'STALL';
-  return 'LIVE';
-}
-
-/** 渲染精密手账左侧等宽时间码双列布局。 */
-export function renderPrecisionRow(
-  key: string,
-  tag: 'USER' | 'LIVE' | 'WAIT' | 'STALL' | 'DONE' | 'SYS',
-  turnClock: string,
-  content: React.ReactNode,
-): React.ReactElement {
-  return (
-    <div
-      key={key}
-      className="grid grid-cols-1 gap-y-1.5 sm:grid-cols-[78px_minmax(0,1fr)] sm:gap-x-3"
-    >
-      <div
-        data-slot="precision-timecode-gutter"
-        className="flex items-center gap-1.5 pt-0.5 font-mono text-[10.5px] leading-tight tabular sm:flex-col sm:items-end sm:gap-0.5 sm:text-right"
-      >
-        <span
-          className={cn(
-            'font-semibold tracking-[0.04em]',
-            tag === 'LIVE'
-              ? 'text-primary'
-              : tag === 'WAIT'
-                ? 'text-amber'
-                : tag === 'STALL'
-                  ? 'text-destructive'
-                  : 'text-muted-foreground/80',
-          )}
-        >
-          {tag}
-        </span>
-        <span className="text-[10px] text-muted-foreground/65">{turnClock}</span>
-      </div>
-      <div className="min-w-0">{content}</div>
-    </div>
-  );
 }
 
 // ==============================
@@ -387,14 +329,8 @@ export const AskQuestionReplyReceipt = React.memo(function AskQuestionReplyRecei
   );
 });
 
-/** 首条占位与真实回合共用气泡内容盒。 */
-export function userBubbleClassName(style: ChatStageStyle): string {
-  if (style === 'precision-workbench') {
-    return 'rounded-lg border border-border/75 bg-secondary/75 px-3.5 py-2.5 text-[14px] leading-[1.6] text-foreground break-words';
-  }
-  if (style === 'editorial-study') {
-    return 'w-full rounded-r-lg border-l-2 border-primary/55 bg-secondary/55 px-4 py-2.5 text-[14.5px] leading-[1.68] text-foreground break-words';
-  }
+/** 首条占位与真实回合共用气泡内容盒（静谧裱框）。 */
+export function userBubbleClassName(): string {
   return 'max-w-[82%] rounded-lg border border-border/60 bg-secondary px-4 py-2.5 text-[14.5px] leading-[1.6] text-foreground break-words';
 }
 
@@ -402,7 +338,6 @@ export function userBubbleClassName(style: ChatStageStyle): string {
 export const UserMessageBlock = React.memo(function UserMessageBlock({
   turn,
   item,
-  chatStageStyle,
   isActiveTurn = false,
   capabilities,
   canFork = false,
@@ -415,7 +350,6 @@ export const UserMessageBlock = React.memo(function UserMessageBlock({
 }: {
   readonly turn: TimelineTurn;
   readonly item: MessageTimelineItem;
-  readonly chatStageStyle: ChatStageStyle;
   readonly isActiveTurn?: boolean;
   readonly capabilities?: HarnessCapabilities__Output | null;
   readonly canFork?: boolean;
@@ -440,13 +374,9 @@ export const UserMessageBlock = React.memo(function UserMessageBlock({
     : null;
   const forkCandidateText = deltaPrefix ? deltaPrefix.body : item.text;
   useMagicSendGenieTarget(userBubbleRef, activeSessionId, forkCandidateText, !askReply);
-  const isPrecision = chatStageStyle === 'precision-workbench';
-  const isEditorial = chatStageStyle === 'editorial-study';
-  const turnClock = formatTurnShortClock(turn.startedUnixMs);
 
   if (askReply) {
-    const receiptNode = <AskQuestionReplyReceipt reply={askReply} contextDelta={deltaPrefix} />;
-    return isPrecision ? renderPrecisionRow(item.id, 'DONE', turnClock, receiptNode) : receiptNode;
+    return <AskQuestionReplyReceipt reply={askReply} contextDelta={deltaPrefix} />;
   }
   const effectiveCanConv = checkpointSummary
     ? checkpointSummary.canRollbackConversation && canRollback
@@ -609,51 +539,12 @@ export const UserMessageBlock = React.memo(function UserMessageBlock({
       </div>
     ) : null;
 
-  if (isPrecision) {
-    return renderPrecisionRow(
-      item.id,
-      'USER',
-      turnClock,
-      <div className="group">
-        <div
-          ref={userBubbleRef}
-          data-slot="user-message"
-          className={userBubbleClassName(chatStageStyle)}
-        >
-          <UserMessageContent
-            text={item.text}
-            attachments={item.attachments}
-            mentions={item.mentions}
-          />
-        </div>
-        {renderActions('justify-start')}
-      </div>,
-    );
-  }
-  if (isEditorial) {
-    return (
-      <div className="group flex flex-col items-stretch">
-        <div
-          ref={userBubbleRef}
-          data-slot="user-message"
-          className={userBubbleClassName(chatStageStyle)}
-        >
-          <UserMessageContent
-            text={item.text}
-            attachments={item.attachments}
-            mentions={item.mentions}
-          />
-        </div>
-        {renderActions('justify-end')}
-      </div>
-    );
-  }
   return (
     <div className="group flex flex-col items-end">
       <div
         ref={userBubbleRef}
         data-slot="user-message"
-        className={userBubbleClassName(chatStageStyle)}
+        className={userBubbleClassName()}
       >
         <UserMessageContent
           text={item.text}
@@ -668,22 +559,15 @@ export const UserMessageBlock = React.memo(function UserMessageBlock({
 
 /** Steer 插队 / FollowUp 追问消息块。 */
 export const SteerOrFollowUpBlock = React.memo(function SteerOrFollowUpBlock({
-  turn,
   item,
   subKind,
-  chatStageStyle,
 }: {
-  readonly turn: TimelineTurn;
   readonly item: MessageTimelineItem;
   readonly subKind: 'steer' | 'follow_up';
-  readonly chatStageStyle: ChatStageStyle;
 }) {
-  const isPrecision = chatStageStyle === 'precision-workbench';
-  const turnClock = formatTurnShortClock(turn.startedUnixMs);
   const askReply = parseAskUserQuestionReplyMessage(item.text);
   if (askReply) {
-    const receiptNode = <AskQuestionReplyReceipt reply={askReply} />;
-    return isPrecision ? renderPrecisionRow(item.id, 'DONE', turnClock, receiptNode) : receiptNode;
+    return <AskQuestionReplyReceipt reply={askReply} />;
   }
 
   const isSteer = subKind === 'steer';
@@ -707,20 +591,15 @@ export const SteerOrFollowUpBlock = React.memo(function SteerOrFollowUpBlock({
       </div>
     </div>
   );
-  if (isPrecision) {
-    return renderPrecisionRow(item.id, 'USER', turnClock, node);
-  }
   return <div className="flex justify-end">{node}</div>;
 });
 
 /** 渠道归属署名头（严格按轮次自身 `segmentProviderId` / `segmentHarnessKind` 渲染）。 */
 export const TurnChannelAttribution = React.memo(function TurnChannelAttribution({
   turn,
-  chatStageStyle,
   providerDisplayNames,
 }: {
   readonly turn: TimelineTurn;
-  readonly chatStageStyle: ChatStageStyle;
   readonly providerDisplayNames?: ReadonlyMap<string, string>;
 }) {
   const hasSegmentAttribution = Boolean(
@@ -742,10 +621,7 @@ export const TurnChannelAttribution = React.memo(function TurnChannelAttribution
       data-slot="turn-channel-attribution"
       data-provider-id={turn.segmentProviderId || undefined}
       data-segment-id={turn.segmentId !== undefined ? String(turn.segmentId) : undefined}
-      className={cn(
-        'mb-1.5 flex flex-wrap items-baseline gap-1.5 text-[12px] leading-snug select-none',
-        chatStageStyle === 'precision-workbench' && 'sm:pl-[90px]',
-      )}
+      className="mb-1.5 flex flex-wrap items-baseline gap-1.5 text-[12px] leading-snug select-none"
     >
       <span className="font-semibold text-primary">{label}</span>
       {turn.requestedModel?.modelId ? (
@@ -759,14 +635,12 @@ export const TurnChannelAttribution = React.memo(function TurnChannelAttribution
 export const TurnFooterActions = React.memo(function TurnFooterActions({
   turn,
   assistantPlainText,
-  chatStageStyle,
   capabilities,
   canRollbackFiles = false,
   onOpenCheckpoints,
 }: {
   readonly turn: TimelineTurn;
   readonly assistantPlainText: string;
-  readonly chatStageStyle: ChatStageStyle;
   readonly capabilities?: HarnessCapabilities__Output | null;
   readonly canRollbackFiles?: boolean;
   readonly onOpenCheckpoints?: () => void;
@@ -800,10 +674,7 @@ export const TurnFooterActions = React.memo(function TurnFooterActions({
   return (
     <div
       data-slot="turn-actions"
-      className={cn(
-        'flex items-center gap-1 pt-0.5 text-muted-foreground',
-        chatStageStyle === 'precision-workbench' && 'sm:pl-[90px]',
-      )}
+      className="flex items-center gap-1 pt-0.5 text-muted-foreground"
     >
       <button
         type="button"

@@ -13,9 +13,8 @@ import type {
   TurnCheckpointSummary__Output,
 } from '@shared/types/index';
 import type { SemanticRailTone } from '@/components/ui/semantic-timeline-rail';
-import type { LiveActivityPhase, TimelineTurn } from '@/entities/timeline/index';
+import type { TimelineTurn } from '@/entities/timeline/index';
 import { cn } from '@/lib/utils';
-import type { ChatStageStyle } from '@/stores/ui.store';
 import { FlowTimelineBlockView } from './FlowTimelineBlockView';
 import { parseContextDeltaPrefix, type ParsedContextDeltaPrefix } from './MessageTurnParts';
 import { flattenTurnToBlocks } from './timelineBlocks';
@@ -68,11 +67,7 @@ export interface MessageTurnProps {
   checkpointSummary?: TurnCheckpointSummary__Output | null;
   /** 选择回退模式后触发的回调。 */
   onRollbackToTurn?: (turn: TimelineTurn, mode?: RollbackMode) => void;
-  /** 纯对话主区当前生效的视觉风格（`design/0019`）。 */
-  chatStageStyle?: ChatStageStyle;
-  /** 活跃轮次当前推导出的实时工作阶段（仅精密手账左时间码列使用）。 */
-  livePhase?: LiveActivityPhase;
-  /** 活跃轮次底部挂接 `SemanticTailOrb` 时的目标接力线色（仅 `quiet-tactile` 运行态使用）。 */
+  /** 活跃轮次底部挂接 `SemanticTailOrb` 时的目标接力线色。 */
   liveTailTone?: SemanticRailTone | null;
   /** 活跃轮次底部挂接 `SemanticTailOrb` 时强制单节点也与尾徽章成链。 */
   forceChainedForLiveTail?: boolean;
@@ -108,8 +103,6 @@ export const MessageTurn = React.memo(function MessageTurn({
   canRollbackFiles = false,
   checkpointSummary = null,
   onRollbackToTurn,
-  chatStageStyle = 'quiet-tactile',
-  livePhase,
   liveTailTone = null,
   forceChainedForLiveTail = false,
   providerDisplayNames,
@@ -137,13 +130,11 @@ export const MessageTurn = React.memo(function MessageTurn({
         isActiveTurn,
         isLatestTurn,
         hasSubsequentAskReply,
-        leadingChainTone: chatStageStyle === 'quiet-tactile' ? leadingChainTone : null,
-        trailingChainTone:
-          chatStageStyle === 'quiet-tactile' && hasSubsequentAskReply ? 'lapis' : null,
+        leadingChainTone,
+        trailingChainTone: hasSubsequentAskReply ? 'lapis' : null,
         pendingApprovalToolIds: blockedQuestionToolIds,
-        liveTailTone: chatStageStyle === 'quiet-tactile' ? liveTailTone : null,
-        forceChainedForLiveTail:
-          chatStageStyle === 'quiet-tactile' && forceChainedForLiveTail,
+        liveTailTone,
+        forceChainedForLiveTail,
       });
     },
     [
@@ -159,7 +150,6 @@ export const MessageTurn = React.memo(function MessageTurn({
       hasSubsequentAskReply,
       leadingChainTone,
       blockedQuestionToolIds,
-      chatStageStyle,
       liveTailTone,
       forceChainedForLiveTail,
     ],
@@ -197,7 +187,6 @@ export const MessageTurn = React.memo(function MessageTurn({
       data-slot="message-turn"
       data-turn-id={turn.turnId}
       data-turn-status={turn.status}
-      data-chat-style={chatStageStyle}
       data-segment-id={turn.segmentId !== undefined ? String(turn.segmentId) : undefined}
       data-segment-provider-id={turn.segmentProviderId || undefined}
       className={cn('flex flex-col', className)}
@@ -209,8 +198,6 @@ export const MessageTurn = React.memo(function MessageTurn({
           isActiveTurn={isActiveTurn}
           isStreamingTail={isActiveTurn && index === blocks.length - 1}
           isHydrated={isHydrated}
-          chatStageStyle={chatStageStyle}
-          livePhase={livePhase}
           pendingApprovalToolIds={blockedQuestionToolIds}
           expandedDetails={state.details}
           onToggleSegment={handleToggleSegment}

@@ -61,7 +61,7 @@ export interface DeriveLiveActivityInput {
 }
 
 /**
- * 供语义尾徽章、书斋宣纸 12 格心跳卡、精密手账遥测仪共享的实时工作态快照。
+ * 供活跃轮次实时状态行与输入舱顶沿脉搏条共享的实时工作态快照。
  */
 export interface LiveActivitySnapshot {
   /** 当前主工作阶段（驱动矢量状态动画与语义色调）。 */

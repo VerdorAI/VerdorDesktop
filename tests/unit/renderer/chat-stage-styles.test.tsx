@@ -24,11 +24,7 @@ vi.mock('zustand', async () => {
 import type { HarnessInfo__Output } from '@shared/types/index';
 import { classifyActivityStep, type TimelineTurn } from '@/entities/timeline';
 import {
-  ActivityTimeline,
   LiveActivitySvg,
-  LivingHeartbeatCard,
-  MessageTurn,
-  TelemetryCapsule,
   TimelineStep,
   WorkRimBar,
 } from '@/features/chat-timeline';
@@ -181,7 +177,7 @@ describe('0019 Chat Stage Styles, LiveActivitySvg & Magnetic Rail Provider Popov
     useSessionStore.getState().reset();
   });
 
-  it('sanitizes chatStageStyle whitelist in main process store-sanitize', () => {
+  it('主进程 store-sanitize 静默忽略历史遗留的 chatStageStyle 字段', () => {
     const defaults = {
       lastMode: null,
       lastWorkspaceRoot: '/tmp',
@@ -190,14 +186,11 @@ describe('0019 Chat Stage Styles, LiveActivitySvg & Magnetic Rail Provider Popov
       terminalOpen: false,
       clientId: 'cli-1',
     };
-    const valid = sanitizePreferences({ chatStageStyle: 'precision-workbench' }, defaults);
-    expect(valid.chatStageStyle).toBe('precision-workbench');
-
-    const invalid = sanitizePreferences(
-      { chatStageStyle: 'unknown-style' as unknown as 'quiet-tactile' },
+    const sanitized = sanitizePreferences(
+      { chatStageStyle: 'editorial-study' } as Record<string, unknown>,
       defaults,
-    );
-    expect(invalid.chatStageStyle).toBeUndefined();
+    ) as unknown as Record<string, unknown>;
+    expect(sanitized.chatStageStyle).toBeUndefined();
   });
 
   it('renders LiveActivitySvg across all phases (including 0052 reading/editing/running/writing) and respects reduced motion', () => {
@@ -245,7 +238,7 @@ describe('0019 Chat Stage Styles, LiveActivitySvg & Magnetic Rail Provider Popov
     expect(triggerHtml).not.toContain('bg-background/80 px-1.5');
   });
 
-  it('renders Style A WorkRimBar, Style B LivingHeartbeatCard & editorial journal, Style C TelemetryCapsule & segmented permissions', () => {
+  it('renders WorkRimBar in editing phase and PermissionModePopover without YOLO jargon', () => {
     useSessionStore.setState((prev) => ({
       ...prev,
       activeSessionId: 'sess-live-1',
@@ -257,68 +250,35 @@ describe('0019 Chat Stage Styles, LiveActivitySvg & Magnetic Rail Provider Popov
       },
     }));
 
-    // Style A: WorkRimBar（edit_file 工具运行期精准推导为 editing 阶段）
+    // 静谧裱框 WorkRimBar（edit_file 工具运行期精准推导为 editing 阶段）
     const rimHtml = renderToStaticMarkup(<WorkRimBar />);
     expect(rimHtml).toContain('data-slot="work-rim-bar"');
     expect(rimHtml).toContain('data-phase="editing"');
     expect(rimHtml).toContain('正在编辑');
 
-    // Style B: LivingHeartbeatCard + editorial collapsible journal
-    const toolNode = SAMPLE_RUNNING_TURN.items[1] as Extract<
-      TimelineTurn['items'][number],
-      { kind: 'tool_call' }
-    >;
-    const styleBHtml = renderToStaticMarkup(
-      <>
-        <ActivityTimeline nodes={[toolNode]} chatStageStyle="editorial-study" isTurnActive />
-        <LivingHeartbeatCard />
-      </>,
+    const permHtml = renderToStaticMarkup(
+      <PermissionModePopover
+        mode="chat"
+        variant="segmented"
+        providerId="claude-code"
+        configOptions={SAMPLE_CONFIG_OPTIONS}
+      />,
     );
-    expect(styleBHtml).toContain('data-slot="editorial-journal-toggle"');
-    expect(styleBHtml).toContain('data-slot="living-heartbeat-card"');
-    expect(styleBHtml).toContain('data-slot="living-heartbeat-strip"');
-
-    // Style C: TelemetryCapsule + Precision timecode gutter + numbered step cards + inline 4-segment permissions
-    const styleCHtml = renderToStaticMarkup(
-      <>
-        <TelemetryCapsule />
-        <MessageTurn
-          turn={SAMPLE_RUNNING_TURN}
-          isActiveTurn
-          chatStageStyle="precision-workbench"
-          livePhase="tool"
-        />
-        <PermissionModePopover
-          mode="chat"
-          variant="segmented"
-          providerId="claude-code"
-          configOptions={SAMPLE_CONFIG_OPTIONS}
-        />
-      </>,
-    );
-    expect(styleCHtml).toContain('data-slot="telemetry-capsule"');
-    expect(styleCHtml).toContain('data-slot="precision-timecode-gutter"');
-    expect(styleCHtml).toContain('data-slot="precision-step-card"');
-    expect(styleCHtml).toContain('data-slot="composer-permission-segmented"');
-    expect(styleCHtml).toContain('按需');
-    expect(styleCHtml).toContain('自动编辑');
-    expect(styleCHtml).toContain('仅规划');
-    expect(styleCHtml).toContain('完全权限');
-    expect(styleCHtml).not.toContain('YOLO');
+    expect(permHtml).toContain('data-slot="composer-permission-segmented"');
+    expect(permHtml).toContain('按需');
+    expect(permHtml).toContain('自动编辑');
+    expect(permHtml).toContain('仅规划');
+    expect(permHtml).toContain('完全权限');
+    expect(permHtml).not.toContain('YOLO');
   });
 
-  it('exposes chatStageStyle segmented control in AppearanceSection and updates store state', () => {
+  it('AppearanceSection 不再暴露已移除的对话主区样式切换选项', () => {
     const html = renderToStaticMarkup(<AppearanceSection />);
-    expect(html).toContain('data-slot="settings-chat-stage-style"');
-    expect(html).toContain('对话主区样式');
-    expect(html).toContain('静谧裱框');
-    expect(html).toContain('书斋宣纸');
-    expect(html).toContain('精密手账');
-
-    useUiStore.getState().setChatStageStyle('editorial-study');
-    expect(useUiStore.getState().chatStageStyle).toBe('editorial-study');
-    useUiStore.getState().setChatStageStyle('precision-workbench');
-    expect(useUiStore.getState().chatStageStyle).toBe('precision-workbench');
+    expect(html).toContain('data-slot="settings-chat-layout"');
+    expect(html).not.toContain('data-slot="settings-chat-stage-style"');
+    expect(html).not.toContain('对话主区样式');
+    expect(html).not.toContain('书斋宣纸');
+    expect(html).not.toContain('精密手账');
   });
 
   it('BUG 0019: constrains ModelConfigPopover detail pane height and backfills missing effort choices', () => {

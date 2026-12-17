@@ -31,12 +31,22 @@ vi.mock('@/stores/ui.store', async (original) => {
 const bridge = vi.hoisted(() => ({ current: null as HookDispatcher | null }));
 vi.mock('react', async (original) => {
   const actual = await original<typeof import('react')>();
-  const hooks = {
+  const hooks: typeof actual = {
     ...actual,
-    useState: (init: unknown) => bridge.current!.useState(init),
-    useContext: (ctx: React.Context<unknown>) => bridge.current!.useContext(ctx),
-    useEffect: (...args: Parameters<typeof React.useEffect>) => bridge.current!.useEffect(...args),
-    useRef: (init: unknown) => bridge.current!.useRef(init),
+    useState: ((...args: Parameters<typeof actual.useState>) =>
+      bridge.current ? bridge.current.useState(...args) : actual.useState(...args)) as typeof actual.useState,
+    useContext: ((...args: Parameters<typeof actual.useContext>) =>
+      bridge.current ? bridge.current.useContext(...args) : actual.useContext(...args)) as typeof actual.useContext,
+    useEffect: ((...args: Parameters<typeof actual.useEffect>) =>
+      bridge.current ? bridge.current.useEffect(...args) : actual.useEffect(...args)) as typeof actual.useEffect,
+    useLayoutEffect: ((...args: Parameters<typeof actual.useLayoutEffect>) =>
+      bridge.current ? bridge.current.useEffect(...args) : actual.useLayoutEffect(...args)) as typeof actual.useLayoutEffect,
+    useRef: ((...args: Parameters<typeof actual.useRef>) =>
+      bridge.current ? bridge.current.useRef(...args) : actual.useRef(...args)) as typeof actual.useRef,
+    useCallback: ((...args: Parameters<typeof actual.useCallback>) =>
+      bridge.current ? bridge.current.useCallback(...args) : actual.useCallback(...args)) as typeof actual.useCallback,
+    useMemo: ((...args: Parameters<typeof actual.useMemo>) =>
+      bridge.current ? bridge.current.useMemo(...args) : actual.useMemo(...args)) as typeof actual.useMemo,
   };
   return { ...hooks, default: hooks };
 });
@@ -134,19 +144,31 @@ it('连续切换即时生效、按顺序写完整快照，拒绝不回滚且下�
 
 function mountRow() {
   const row = mountHookHarness(bridge, TimelinePreferencesRow, { focused: true });
-  const field = (value?: string) => findElement(row.rerender(), ({ props }) =>
-    value ? props.type === 'radio' && props.value === value : props.type === 'text',
-  )?.props as React.InputHTMLAttributes<HTMLInputElement> | undefined;
+  const segmented = () =>
+    findElement(row.rerender(), ({ props }) => props.dataSlot === 'settings-timeline-display-mode')
+      ?.props as {
+      readonly value: string;
+      readonly radioName?: string;
+      readonly onChange: (next: string) => void;
+    } | undefined;
+  const field = () =>
+    findElement(row.rerender(), ({ props }) => props.type === 'text')
+      ?.props as React.InputHTMLAttributes<HTMLInputElement> | undefined;
+  const stepButton = (slot: 'settings-timeline-count-decrement' | 'settings-timeline-count-increment') =>
+    findElement(row.rerender(), ({ props }) => props['data-slot'] === slot)
+      ?.props as React.ButtonHTMLAttributes<HTMLButtonElement> | undefined;
   const change = (value: string) => field()!.onChange!({ currentTarget: { value } } as React.ChangeEvent<HTMLInputElement>);
   const key = (key: string) => field()!.onKeyDown!({ key, nativeEvent: {}, preventDefault: vi.fn(), stopPropagation: vi.fn() } as unknown as React.KeyboardEvent<HTMLInputElement>);
-  const select = (mode: string) => field(mode)!.onChange!({} as React.ChangeEvent<HTMLInputElement>);
+  const select = (mode: string) => segmented()!.onChange(mode);
   const html = () => renderToStaticMarkup(row.rerender());
-  return { ...row, field, change, key, select, html };
+  return { ...row, segmented, field, stepButton, change, key, select, html };
 }
 
-it('搜索指向同一行，使用支持原生方向键导航的同名单选组', () => {
+it('搜索指向同一行，使用支持原生方向键导航的同名单选组，非 recent 模式不展示子参数', () => {
   const row = mountRow();
-  expect(row.html()).toContain('data-settings-row-id="settings-row-chat-timeline"');
+  const markup = row.html();
+  expect(markup).toContain('data-settings-row-id="settings-row-chat-timeline"');
+  expect(markup).toContain('data-slot="segmented-hover-plate"');
   for (const query of ['时间线', '时间轴', 'Timeline', '过程步骤', '折叠', '最近']) {
     for (const platform of ['electron', 'web'] as const) {
       expect(searchSettingsItems(query, createPlatformCapabilities(platform))).toContainEqual(
@@ -154,18 +176,28 @@ it('搜索指向同一行，使用支持原生方向键导航的同名单选组'
       );
     }
   }
-  for (const mode of ['all', 'collapsed', 'recent']) {
-    expect(row.field(mode)).toMatchObject({ name: 'timeline-display-mode', checked: mode === 'all' });
+  expect(row.segmented()).toMatchObject({ radioName: 'timeline-display-mode', value: 'all' });
+  expect(markup).toContain('name="timeline-display-mode" checked="" value="all"');
+  for (const mode of ['collapsed', 'recent']) {
+    expect(markup).toContain(`name="timeline-display-mode" value="${mode}"`);
   }
+  // 非 recent 模式不展示右侧步进框与示例文案
   expect(row.field()).toBeUndefined();
+  expect(markup).not.toContain('data-slot="settings-timeline-recent-subrow"');
+  expect(markup).not.toContain('示例：共 18 条');
   row.unmount();
 });
 
-it('Enter 和失焦提交合法值；错误关联、Esc、切换模式与关闭均不泄露草稿', async () => {
+it('Enter、失焦与步进按钮提交合法值；错误关联、Esc、切换模式与关闭均不泄露草稿', async () => {
   const row = mountRow();
   row.select('recent');
   expect(row.field()?.value).toBe('10');
+  expect(row.html()).toContain('data-slot="settings-timeline-count-stepper"');
   expect(row.html()).toContain('收起前 8 条，显示最近 10 条');
+  row.stepButton('settings-timeline-count-increment')!.onClick!({} as React.MouseEvent<HTMLButtonElement>);
+  expect(ui().timelineRecentCount).toBe(11);
+  row.stepButton('settings-timeline-count-decrement')!.onClick!({} as React.MouseEvent<HTMLButtonElement>);
+  expect(ui().timelineRecentCount).toBe(10);
   row.change('1');
   expect(ui().timelineRecentCount).toBe(10);
   row.change(' 5 ');
@@ -192,6 +224,8 @@ it('Enter 和失焦提交合法值；错误关联、Esc、切换模式与关闭�
   expect(row.field()?.['aria-invalid']).toBe(true);
   row.select('collapsed');
   expect(row.field()).toBeUndefined();
+  expect(row.html()).not.toContain('data-slot="settings-timeline-recent-subrow"');
+  expect(row.html()).not.toContain('示例：共 18 条');
   row.select('recent');
   expect(row.field()?.value).toBe('50');
   row.change('');
@@ -200,5 +234,5 @@ it('Enter 和失焦提交合法值；错误关联、Esc、切换模式与关闭�
   const reopened = mountRow();
   expect(reopened.field()).toMatchObject({ value: '50', 'aria-invalid': false });
   reopened.unmount();
-  await vi.waitFor(() => expect(client.updatePreferences).toHaveBeenCalledTimes(6));
+  await vi.waitFor(() => expect(client.updatePreferences).toHaveBeenCalledTimes(8));
 });

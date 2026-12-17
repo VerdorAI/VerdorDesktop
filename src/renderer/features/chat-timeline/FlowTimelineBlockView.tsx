@@ -1,14 +1,13 @@
 /**
- * `[Renderer]` 单层文档流扁平块统一渲染器（`design/0052` ADR · 三套样式 × 三种展示模式唯一渲染真源）。
+ * `[Renderer]` 单层文档流扁平块统一渲染器（`design/0052` ADR · 三种展示模式唯一渲染真源）。
  *
  * @remarks
  * 同时服务于：
  * 1. `ChatTimeline` 的单层扁平块虚拟视口 {@link FlowTimelineViewport}（历史已提交轮次）；
  * 2. {@link MessageTurn}（活跃流式轮次 `ActiveTurnTail`、`SubagentConversationView` 与组件级测试）。
  *
- * - **`quiet-tactile`（默认）**：启用完整幽篁语义时间线左轨（`x = 12px`、全偶数 `8px` 五态圆点、`2px` 两段接力渐变、
- *   全折叠活态微型仪表头、一半展开虚线传送带、零弹跳 `VelvetCollapse` 与全 Lucide 中性色）；
- * - **`editorial-study` / `precision-workbench`**：共享同一套无叠压单层文档流与 `VelvetCollapse`，保持各自书斋手记/精密手账表达。
+ * 统一启用完整幽篁语义时间线左轨（`x = 12px`、全偶数 `8px` 五态圆点、`2px` 两段接力渐变、
+ * 全折叠活态微型仪表头、一半展开虚线传送带、零弹跳 `VelvetCollapse` 与全 Lucide 中性色）。
  */
 
 import * as React from 'react';
@@ -25,10 +24,8 @@ import {
   SemanticSubStepItem,
   type SemanticRailMeta,
 } from '@/components/ui/semantic-timeline-rail';
-import { TimelineCollapsibleGroup } from '@/components/ui/timeline-rail';
 import { VelvetCollapse } from '@/components/ui/velvet-collapse';
 import type {
-  LiveActivityPhase,
   TimelineContinuationMarker,
   TimelineTurn,
   ToolCallTimelineItem,
@@ -36,7 +33,7 @@ import type {
 import { ApprovalResolvedBanner } from '@/features/approval/index';
 import { cn } from '@/lib/utils';
 import { resolveEffectiveMotionMode, SPRING_VELVET_CARD } from '@/lib/motion';
-import { useUiStore, type ChatStageStyle } from '@/stores/ui.store';
+import { useUiStore } from '@/stores/ui.store';
 import type { ActivityTimelineNode } from './ActivityTimeline';
 import { AssistantProse } from './AssistantProse';
 import { ContinuationMarkerRow } from './ContinuationMarkerRow';
@@ -44,11 +41,8 @@ import { DiffFlipCounter } from './DiffFlipCounter';
 import { GitTimelineItem } from './GitTimelineItem';
 import {
   AskQuestionReplyReceipt,
-  formatTurnShortClock,
   LiveCollapsedTicker,
   parseContextDeltaPrefix,
-  renderPrecisionRow,
-  resolvePrecisionAssistantTag,
   SteerOrFollowUpBlock,
   TimelineFoldCountPill,
   TurnChannelAttribution,
@@ -77,10 +71,6 @@ export interface FlowTimelineBlockViewProps {
   readonly isStreamingTail?: boolean;
   /** 是否来源于历史快照或虚拟窗口回收重挂载（为 `true` 时严格 0 动画重播）。 */
   readonly isHydrated?: boolean;
-  /** 当前全局对话舞台风格（`quiet-tactile` / `editorial-study` / `precision-workbench`）。 */
-  readonly chatStageStyle: ChatStageStyle;
-  /** 活跃轮次实时阶段（精密手账左时间码列使用）。 */
-  readonly livePhase?: LiveActivityPhase;
   /** 当前等待用户在输入舱 `DockedRim` 审批的 `toolCallId` 集合。 */
   readonly pendingApprovalToolIds?: ReadonlySet<string>;
   /** 本轮步骤详情展开状态集合（跨虚拟窗口回收持久留存）。 */
@@ -293,8 +283,6 @@ export const FlowTimelineBlockView: React.FC<FlowTimelineBlockViewProps> = React
     isActiveTurn = false,
     isStreamingTail = false,
     isHydrated = true,
-    chatStageStyle,
-    livePhase,
     pendingApprovalToolIds,
     expandedDetails,
     onToggleSegment,
@@ -314,9 +302,6 @@ export const FlowTimelineBlockView: React.FC<FlowTimelineBlockViewProps> = React
     insideRecentConveyor = false,
     markTurnAnchor = false,
   }) {
-    const isQuiet = chatStageStyle === 'quiet-tactile';
-    const isEditorial = chatStageStyle === 'editorial-study';
-    const isPrecision = chatStageStyle === 'precision-workbench';
     const animateLive = Boolean(isActiveTurn && !isHydrated);
 
     const wrapTurnAnchor = (content: React.ReactNode, spacingClass?: string) => (
@@ -340,9 +325,6 @@ export const FlowTimelineBlockView: React.FC<FlowTimelineBlockViewProps> = React
       );
     }
 
-    const turnClock = formatTurnShortClock(block.turn.startedUnixMs);
-    const assistantTag = resolvePrecisionAssistantTag(isActiveTurn, livePhase);
-
     if (block.kind === 'user_message') {
       return wrapTurnAnchor(
         <div className="flex flex-col gap-2">
@@ -357,7 +339,6 @@ export const FlowTimelineBlockView: React.FC<FlowTimelineBlockViewProps> = React
           <UserMessageBlock
             turn={block.turn}
             item={block.item}
-            chatStageStyle={chatStageStyle}
             isActiveTurn={isActiveTurn}
             capabilities={capabilities}
             canFork={canFork}
@@ -379,10 +360,10 @@ export const FlowTimelineBlockView: React.FC<FlowTimelineBlockViewProps> = React
         <AskQuestionReplyReceipt
           reply={block.reply}
           contextDelta={deltaPrefix}
-          railMode={isQuiet ? 'semantic' : 'legacy'}
+          railMode="semantic"
         />
       );
-      const rendered = isQuiet ? (
+      return wrapTurnAnchor(
         <SemanticRailItem
           rail={block.rail}
           isChainEnd={block.rail.toTone === null}
@@ -390,22 +371,15 @@ export const FlowTimelineBlockView: React.FC<FlowTimelineBlockViewProps> = React
           dataSlot="ask-reply-rail"
         >
           {receipt}
-        </SemanticRailItem>
-      ) : isPrecision ? (
-        renderPrecisionRow(block.item.id, 'DONE', turnClock, receipt)
-      ) : (
-        <div className="py-1.5">{receipt}</div>
+        </SemanticRailItem>,
       );
-      return wrapTurnAnchor(rendered);
     }
 
     if (block.kind === 'steer_or_followup') {
       return wrapTurnAnchor(
         <SteerOrFollowUpBlock
-          turn={block.turn}
           item={block.item}
           subKind={block.subKind}
-          chatStageStyle={chatStageStyle}
         />,
         'py-2',
       );
@@ -422,7 +396,7 @@ export const FlowTimelineBlockView: React.FC<FlowTimelineBlockViewProps> = React
           <AssistantProse text={block.cleanedText} isStreaming={isStreamingTail} />
         </div>
       );
-      const rendered = isQuiet ? (
+      const rendered = (
         <SemanticRailItem
           rail={effectiveRail}
           isChainEnd={isFinalProse || effectiveRail.toTone === null}
@@ -432,10 +406,6 @@ export const FlowTimelineBlockView: React.FC<FlowTimelineBlockViewProps> = React
         >
           {prose}
         </SemanticRailItem>
-      ) : isPrecision ? (
-        renderPrecisionRow(block.item.id, assistantTag, turnClock, prose)
-      ) : (
-        <div className={isFinalProse ? undefined : 'pb-3'}>{prose}</div>
       );
 
       return wrapTurnAnchor(
@@ -443,7 +413,6 @@ export const FlowTimelineBlockView: React.FC<FlowTimelineBlockViewProps> = React
           {block.showAttribution ? (
             <TurnChannelAttribution
               turn={block.turn}
-              chatStageStyle={chatStageStyle}
               providerDisplayNames={providerDisplayNames}
             />
           ) : null}
@@ -493,11 +462,8 @@ export const FlowTimelineBlockView: React.FC<FlowTimelineBlockViewProps> = React
           aria-label={showFoldedTools ? `${primaryTitle}，${countLabel}${agg.summary ? `，${agg.summary}` : ''}` : undefined}
           onClick={handleClick}
           className={cn(
-            'group relative flex w-full cursor-pointer items-center justify-between gap-2 overflow-hidden text-left text-[12.5px] text-muted-foreground tx-fast select-none hover:text-foreground',
-            isQuiet
-              ? 'min-h-6 rounded-md px-1.5 py-0.5 -ml-1.5 hover:bg-muted'
-              : 'rounded-lg border border-border/65 bg-card/55 px-2.5 py-1.5 hover:border-border',
-            isLiveCollapsed && isQuiet && 'verdor-group-head-live',
+            'group relative flex min-h-6 w-full cursor-pointer items-center justify-between gap-2 overflow-hidden rounded-md px-1.5 py-0.5 -ml-1.5 text-left text-[12.5px] text-muted-foreground tx-fast select-none hover:bg-muted hover:text-foreground',
+            isLiveCollapsed && 'verdor-group-head-live',
             !hasInlineHidden && segExpanded && 'sticky top-0 z-[var(--z-local-float)] bg-background',
           )}
         >
@@ -550,87 +516,16 @@ export const FlowTimelineBlockView: React.FC<FlowTimelineBlockViewProps> = React
       const lastSegNode = allNodes[allNodes.length - 1];
       const renderHiddenStepsBody = () => {
         if (!hasInlineHidden || !inlineHiddenNodes) return null;
-        if (isQuiet) {
-          return (
-            <VelvetCollapse
-              open={segExpanded}
-              railAware
-              lazyMount={!segExpanded}
-              onSettled={() => onBlockSettled?.()}
-              dataSlot="timeline-segment-hidden-collapse"
-            >
-              <div className="st-group-body-inner">
-                {inlineHiddenNodes.map((child, idx) => {
-                  const isThinkingActive =
-                    Boolean(block.isLastActiveSegment) &&
-                    child === lastSegNode &&
-                    child.kind === 'thinking';
-                  const isWaitingApproval =
-                    child.kind === 'tool_call' &&
-                    Boolean(pendingApprovalToolIds?.has(child.toolCallId));
-                  const childRail = classifyActivityNodeRail(child, {
-                    isThinkingActive,
-                    pendingApprovalToolIds,
-                  });
-                  const prevChild = idx > 0 ? inlineHiddenNodes[idx - 1] : null;
-                  const prevTone = prevChild
-                    ? classifyActivityNodeRail(prevChild, { pendingApprovalToolIds }).tone
-                    : block.rail.fromTone;
-                  const nextChild =
-                    idx + 1 < inlineHiddenNodes.length ? inlineHiddenNodes[idx + 1] : null;
-                  const nextTone = nextChild
-                    ? classifyActivityNodeRail(nextChild, {
-                        isThinkingActive:
-                          Boolean(block.isLastActiveSegment) &&
-                          nextChild === lastSegNode &&
-                          nextChild.kind === 'thinking',
-                        pendingApprovalToolIds,
-                      }).tone
-                    : null;
-
-                  const stepBody = (
-                    <div data-timeline-node={child.id}>
-                      {renderSingleActivityNodeContent(child, {
-                        isThinkingActive,
-                        isWaitingApproval,
-                        railMode: 'semantic',
-                        showConnector: false,
-                        expandedDetails,
-                        onOpenDiff,
-                        onDetailSettled: onBlockSettled,
-                      })}
-                    </div>
-                  );
-
-                  return (
-                    <SemanticSubStepItem
-                      key={child.id}
-                      dotKind={childRail.dotKind}
-                      prevTone={prevTone}
-                      fromTone={childRail.tone}
-                      nextTone={nextTone}
-                      isFirstStep={idx === 0}
-                      isLastStep={idx === inlineHiddenNodes.length - 1}
-                      groupHasFollowingNode={hasFollowingChainNode}
-                    >
-                      {stepBody}
-                    </SemanticSubStepItem>
-                  );
-                })}
-              </div>
-            </VelvetCollapse>
-          );
-        }
-
         return (
           <VelvetCollapse
             open={segExpanded}
+            railAware
             lazyMount={!segExpanded}
             onSettled={() => onBlockSettled?.()}
             dataSlot="timeline-segment-hidden-collapse"
           >
-            <div className="flex flex-col gap-1.5 pt-1.5">
-              {inlineHiddenNodes.map((child) => {
+            <div className="st-group-body-inner">
+              {inlineHiddenNodes.map((child, idx) => {
                 const isThinkingActive =
                   Boolean(block.isLastActiveSegment) &&
                   child === lastSegNode &&
@@ -638,18 +533,53 @@ export const FlowTimelineBlockView: React.FC<FlowTimelineBlockViewProps> = React
                 const isWaitingApproval =
                   child.kind === 'tool_call' &&
                   Boolean(pendingApprovalToolIds?.has(child.toolCallId));
-                return (
-                  <div key={child.id} data-timeline-node={child.id}>
+                const childRail = classifyActivityNodeRail(child, {
+                  isThinkingActive,
+                  pendingApprovalToolIds,
+                });
+                const prevChild = idx > 0 ? inlineHiddenNodes[idx - 1] : null;
+                const prevTone = prevChild
+                  ? classifyActivityNodeRail(prevChild, { pendingApprovalToolIds }).tone
+                  : block.rail.fromTone;
+                const nextChild =
+                  idx + 1 < inlineHiddenNodes.length ? inlineHiddenNodes[idx + 1] : null;
+                const nextTone = nextChild
+                  ? classifyActivityNodeRail(nextChild, {
+                      isThinkingActive:
+                        Boolean(block.isLastActiveSegment) &&
+                        nextChild === lastSegNode &&
+                        nextChild.kind === 'thinking',
+                      pendingApprovalToolIds,
+                    }).tone
+                  : null;
+
+                const stepBody = (
+                  <div data-timeline-node={child.id}>
                     {renderSingleActivityNodeContent(child, {
                       isThinkingActive,
                       isWaitingApproval,
-                      railMode: 'legacy',
+                      railMode: 'semantic',
                       showConnector: false,
                       expandedDetails,
                       onOpenDiff,
                       onDetailSettled: onBlockSettled,
                     })}
                   </div>
+                );
+
+                return (
+                  <SemanticSubStepItem
+                    key={child.id}
+                    dotKind={childRail.dotKind}
+                    prevTone={prevTone}
+                    fromTone={childRail.tone}
+                    nextTone={nextTone}
+                    isFirstStep={idx === 0}
+                    isLastStep={idx === inlineHiddenNodes.length - 1}
+                    groupHasFollowingNode={hasFollowingChainNode}
+                  >
+                    {stepBody}
+                  </SemanticSubStepItem>
                 );
               })}
             </div>
@@ -659,7 +589,7 @@ export const FlowTimelineBlockView: React.FC<FlowTimelineBlockViewProps> = React
 
       const hiddenBody = renderHiddenStepsBody();
 
-      const rendered = isQuiet ? (
+      const rendered = (
         <SemanticRailItem
           rail={block.rail}
           isGroupOpen={hasInlineHidden ? segExpanded : false}
@@ -674,16 +604,6 @@ export const FlowTimelineBlockView: React.FC<FlowTimelineBlockViewProps> = React
         >
           {toggleButton}
         </SemanticRailItem>
-      ) : isPrecision ? (
-        <>
-          {renderPrecisionRow(block.key, assistantTag, turnClock, toggleButton)}
-          {hiddenBody ? <div className="pl-20 pb-1.5">{hiddenBody}</div> : null}
-        </>
-      ) : (
-        <div className="pb-1.5">
-          {toggleButton}
-          {hiddenBody}
-        </div>
       );
 
       return wrapTurnAnchor(
@@ -691,7 +611,6 @@ export const FlowTimelineBlockView: React.FC<FlowTimelineBlockViewProps> = React
           {block.showAttribution ? (
             <TurnChannelAttribution
               turn={block.turn}
-              chatStageStyle={chatStageStyle}
               providerDisplayNames={providerDisplayNames}
             />
           ) : null}
@@ -706,181 +625,103 @@ export const FlowTimelineBlockView: React.FC<FlowTimelineBlockViewProps> = React
       const open = !collapsed;
       const lastGroupNode = group.nodes[group.nodes.length - 1];
 
-      if (isQuiet) {
-        return wrapTurnAnchor(
-          <>
-            {block.showAttribution ? (
-              <TurnChannelAttribution
-                turn={block.turn}
-                chatStageStyle={chatStageStyle}
-                providerDisplayNames={providerDisplayNames}
-              />
-            ) : null}
-            <div data-slot="timeline-tool-group" data-group-id={group.id} data-collapsed={collapsed ? 'true' : 'false'}>
-              <SemanticCollapsibleGroup
-                rail={block.rail}
-                open={open}
-                onToggle={(event) => {
-                  onToggleToolGroup?.(block.turnId, group.id, event.currentTarget);
-                }}
-                title="过程步骤"
-                countBadge={`${group.nodes.length} 项`}
-                summarySlot={group.summary}
-                isLive={group.hasRunning && collapsed}
-                neckToTone={block.neckToTone}
-                tailBridgeFromTone={block.tailBridgeFromTone}
-                isChainEnd={block.rail.toTone === null}
-                lazyMount={collapsed}
-                onSettled={() => onBlockSettled?.()}
-                trailingSlot={
-                  <>
-                    {collapsed && hasGroupDiff ? (
-                      <DiffFlipCounter
-                        added={group.diffStats.added}
-                        removed={group.diffStats.removed}
-                        asSpan
-                        hideZero
-                      />
-                    ) : null}
-                    <span className="text-[11px] text-muted-foreground/75">
-                      {collapsed ? '展开' : '收起'}
-                    </span>
-                  </>
-                }
-              >
-                {group.nodes.map((child, idx) => {
-                  const isThinkingActive =
-                    block.isLastActiveSegment && child === lastGroupNode && child.kind === 'thinking';
-                  const isWaitingApproval =
-                    child.kind === 'tool_call' &&
-                    Boolean(pendingApprovalToolIds?.has(child.toolCallId));
-                  const childRail = classifyActivityNodeRail(child, {
-                    isThinkingActive,
-                    pendingApprovalToolIds,
-                  });
-                  const prevChild = idx > 0 ? group.nodes[idx - 1] : null;
-                  const prevTone = prevChild
-                    ? classifyActivityNodeRail(prevChild, { pendingApprovalToolIds }).tone
-                    : block.rail.fromTone;
-                  const nextChild = idx + 1 < group.nodes.length ? group.nodes[idx + 1] : null;
-                  const nextTone = nextChild
-                    ? classifyActivityNodeRail(nextChild, {
-                        isThinkingActive:
-                          block.isLastActiveSegment &&
-                          nextChild === lastGroupNode &&
-                          nextChild.kind === 'thinking',
-                        pendingApprovalToolIds,
-                      }).tone
-                    : null;
-
-                  const stepBody = (
-                    <div data-timeline-node={child.id}>
-                      {renderSingleActivityNodeContent(child, {
-                        isThinkingActive,
-                        isWaitingApproval,
-                        railMode: 'semantic',
-                        showConnector: false,
-                        expandedDetails,
-                        onOpenDiff,
-                        onDetailSettled: onBlockSettled,
-                      })}
-                    </div>
-                  );
-
-                  return (
-                    <SemanticSubStepItem
-                      key={child.id}
-                      dotKind={childRail.dotKind}
-                      prevTone={prevTone}
-                      fromTone={childRail.tone}
-                      nextTone={nextTone}
-                      isFirstStep={idx === 0}
-                      isLastStep={idx === group.nodes.length - 1}
-                      groupHasFollowingNode={block.rail.toTone !== null}
-                    >
-                      {stepBody}
-                    </SemanticSubStepItem>
-                  );
-                })}
-              </SemanticCollapsibleGroup>
-            </div>
-          </>,
-        );
-      }
-
-      // 书斋宣纸 / 精密手账模式保持各自视觉容器并复用零弹跳 TimelineCollapsibleGroup
-      const groupContent = (
-        <TimelineCollapsibleGroup
-          groupId={group.id}
-          collapsed={collapsed}
-          onToggle={({ currentTarget }) => {
-            onToggleToolGroup?.(block.turnId, group.id, currentTarget);
-          }}
-          title={isEditorial ? (isActiveTurn ? `正在推进 · 已记录 ${group.nodes.length} 项步骤` : `已执行 ${group.nodes.length} 项操作`) : '过程步骤'}
-          countLabel={`${group.nodes.length} 项`}
-          summary={group.summary}
-          collapsedMeta={
-            hasGroupDiff ? (
-              <DiffFlipCounter
-                added={group.diffStats.added}
-                removed={group.diffStats.removed}
-                asSpan
-                hideZero
-              />
-            ) : null
-          }
-          className={isEditorial ? 'rounded-lg border border-border/75 bg-card/55 px-3 py-2' : undefined}
-        >
-          <div className={cn('flex flex-col', isPrecision && 'gap-1.5')}>
-            {group.nodes.map((child, idx) => {
-              const isThinkingActive =
-                block.isLastActiveSegment && child === lastGroupNode && child.kind === 'thinking';
-              const isWaitingApproval =
-                child.kind === 'tool_call' &&
-                Boolean(pendingApprovalToolIds?.has(child.toolCallId));
-              const inner = renderSingleActivityNodeContent(child, {
-                isThinkingActive,
-                isWaitingApproval,
-                railMode: 'legacy',
-                showConnector: !isPrecision && idx < group.nodes.length - 1,
-                expandedDetails,
-                onOpenDiff,
-                onDetailSettled: onBlockSettled,
-              });
-              return (
-                <div key={child.id} data-timeline-node={child.id}>
-                  {isPrecision ? (
-                    <div
-                      data-slot="precision-step-card"
-                      className="flex items-start gap-2 rounded-lg border border-border/65 bg-card/55 px-2.5 py-1.5"
-                    >
-                      <span className="w-5 shrink-0 pt-0.5 font-mono text-[10.5px] text-muted-foreground/75 tabular">
-                        {String(block.stepOffset + idx + 1).padStart(2, '0')}
-                      </span>
-                      <div className="min-w-0 flex-1">{inner}</div>
-                    </div>
-                  ) : (
-                    inner
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        </TimelineCollapsibleGroup>
-      );
-
       return wrapTurnAnchor(
         <>
           {block.showAttribution ? (
             <TurnChannelAttribution
               turn={block.turn}
-              chatStageStyle={chatStageStyle}
               providerDisplayNames={providerDisplayNames}
             />
           ) : null}
-          {isPrecision ? renderPrecisionRow(block.key, assistantTag, turnClock, groupContent) : groupContent}
+          <div data-slot="timeline-tool-group" data-group-id={group.id} data-collapsed={collapsed ? 'true' : 'false'}>
+            <SemanticCollapsibleGroup
+              rail={block.rail}
+              open={open}
+              onToggle={(event) => {
+                onToggleToolGroup?.(block.turnId, group.id, event.currentTarget);
+              }}
+              title="过程步骤"
+              countBadge={`${group.nodes.length} 项`}
+              summarySlot={group.summary}
+              isLive={group.hasRunning && collapsed}
+              neckToTone={block.neckToTone}
+              tailBridgeFromTone={block.tailBridgeFromTone}
+              isChainEnd={block.rail.toTone === null}
+              lazyMount={collapsed}
+              onSettled={() => onBlockSettled?.()}
+              trailingSlot={
+                <>
+                  {collapsed && hasGroupDiff ? (
+                    <DiffFlipCounter
+                      added={group.diffStats.added}
+                      removed={group.diffStats.removed}
+                      asSpan
+                      hideZero
+                    />
+                  ) : null}
+                  <span className="text-[11px] text-muted-foreground/75">
+                    {collapsed ? '展开' : '收起'}
+                  </span>
+                </>
+              }
+            >
+              {group.nodes.map((child, idx) => {
+                const isThinkingActive =
+                  block.isLastActiveSegment && child === lastGroupNode && child.kind === 'thinking';
+                const isWaitingApproval =
+                  child.kind === 'tool_call' &&
+                  Boolean(pendingApprovalToolIds?.has(child.toolCallId));
+                const childRail = classifyActivityNodeRail(child, {
+                  isThinkingActive,
+                  pendingApprovalToolIds,
+                });
+                const prevChild = idx > 0 ? group.nodes[idx - 1] : null;
+                const prevTone = prevChild
+                  ? classifyActivityNodeRail(prevChild, { pendingApprovalToolIds }).tone
+                  : block.rail.fromTone;
+                const nextChild = idx + 1 < group.nodes.length ? group.nodes[idx + 1] : null;
+                const nextTone = nextChild
+                  ? classifyActivityNodeRail(nextChild, {
+                      isThinkingActive:
+                        block.isLastActiveSegment &&
+                        nextChild === lastGroupNode &&
+                        nextChild.kind === 'thinking',
+                      pendingApprovalToolIds,
+                    }).tone
+                  : null;
+
+                const stepBody = (
+                  <div data-timeline-node={child.id}>
+                    {renderSingleActivityNodeContent(child, {
+                      isThinkingActive,
+                      isWaitingApproval,
+                      railMode: 'semantic',
+                      showConnector: false,
+                      expandedDetails,
+                      onOpenDiff,
+                      onDetailSettled: onBlockSettled,
+                    })}
+                  </div>
+                );
+
+                return (
+                  <SemanticSubStepItem
+                    key={child.id}
+                    dotKind={childRail.dotKind}
+                    prevTone={prevTone}
+                    fromTone={childRail.tone}
+                    nextTone={nextTone}
+                    isFirstStep={idx === 0}
+                    isLastStep={idx === group.nodes.length - 1}
+                    groupHasFollowingNode={block.rail.toTone !== null}
+                  >
+                    {stepBody}
+                  </SemanticSubStepItem>
+                );
+              })}
+            </SemanticCollapsibleGroup>
+          </div>
         </>,
-        'pb-2',
       );
     }
 
@@ -912,7 +753,7 @@ export const FlowTimelineBlockView: React.FC<FlowTimelineBlockViewProps> = React
         </button>
       );
 
-      const rendered = isQuiet ? (
+      const rendered = (
         <div data-slot="timeline-tool-group" data-group-id={group.id} data-collapsed="false">
           <SemanticRailItem
             rail={block.rail}
@@ -925,12 +766,6 @@ export const FlowTimelineBlockView: React.FC<FlowTimelineBlockViewProps> = React
             {headerButton}
           </SemanticRailItem>
         </div>
-      ) : isPrecision ? (
-        renderPrecisionRow(block.key, assistantTag, turnClock, headerButton)
-      ) : (
-        <div data-slot="timeline-tool-group" data-group-id={group.id} className="pb-1">
-          {headerButton}
-        </div>
       );
 
       return wrapTurnAnchor(
@@ -938,7 +773,6 @@ export const FlowTimelineBlockView: React.FC<FlowTimelineBlockViewProps> = React
           {block.showAttribution ? (
             <TurnChannelAttribution
               turn={block.turn}
-              chatStageStyle={chatStageStyle}
               providerDisplayNames={providerDisplayNames}
             />
           ) : null}
@@ -951,8 +785,8 @@ export const FlowTimelineBlockView: React.FC<FlowTimelineBlockViewProps> = React
       const innerNode = renderSingleActivityNodeContent(block.node, {
         isThinkingActive: block.isThinkingActive,
         isWaitingApproval: block.isWaitingApproval,
-        railMode: isQuiet ? 'semantic' : 'legacy',
-        showConnector: !isQuiet && !isPrecision && block.rail.toTone !== null,
+        railMode: 'semantic',
+        showConnector: false,
         expandedDetails,
         onOpenDiff,
         onDetailSettled: onBlockSettled,
@@ -964,23 +798,11 @@ export const FlowTimelineBlockView: React.FC<FlowTimelineBlockViewProps> = React
           data-timeline-suction={insideRecentConveyor ? 'true' : undefined}
           className={insideRecentConveyor ? 'verdor-conveyor-body' : undefined}
         >
-          {isPrecision ? (
-            <div
-              data-slot="precision-step-card"
-              className="flex items-start gap-2 rounded-lg border border-border/65 bg-card/55 px-2.5 py-1.5"
-            >
-              <span className="w-5 shrink-0 pt-0.5 font-mono text-[10.5px] text-muted-foreground/75 tabular">
-                {String(block.stepIndex + 1).padStart(2, '0')}
-              </span>
-              <div className="min-w-0 flex-1">{innerNode}</div>
-            </div>
-          ) : (
-            innerNode
-          )}
+          {innerNode}
         </div>
       );
 
-      const rendered = isQuiet ? (
+      const rendered = (
         <SemanticRailItem
           rail={block.rail}
           isChainEnd={block.rail.toTone === null}
@@ -990,12 +812,6 @@ export const FlowTimelineBlockView: React.FC<FlowTimelineBlockViewProps> = React
         >
           {stepEl}
         </SemanticRailItem>
-      ) : isPrecision ? (
-        renderPrecisionRow(block.key, assistantTag, turnClock, <div className="pb-1.5">{stepEl}</div>)
-      ) : isEditorial ? (
-        <div className="rounded-lg border border-border/75 bg-card/55 px-3 py-1.5 mb-1.5">{stepEl}</div>
-      ) : (
-        stepEl
       );
 
       return wrapTurnAnchor(
@@ -1003,7 +819,6 @@ export const FlowTimelineBlockView: React.FC<FlowTimelineBlockViewProps> = React
           {block.showAttribution ? (
             <TurnChannelAttribution
               turn={block.turn}
-              chatStageStyle={chatStageStyle}
               providerDisplayNames={providerDisplayNames}
             />
           ) : null}
@@ -1035,10 +850,7 @@ export const FlowTimelineBlockView: React.FC<FlowTimelineBlockViewProps> = React
           ) : null}
         </div>
       );
-      return wrapTurnAnchor(
-        isPrecision ? renderPrecisionRow(block.item.id, 'SYS', turnClock, slashNode) : slashNode,
-        'py-1.5',
-      );
+      return wrapTurnAnchor(slashNode, 'py-1.5');
     }
 
     if (block.kind === 'system_notice') {
@@ -1057,7 +869,7 @@ export const FlowTimelineBlockView: React.FC<FlowTimelineBlockViewProps> = React
         </div>
       );
 
-      if (isQuiet && block.rail) {
+      if (block.rail) {
         return wrapTurnAnchor(
           <SemanticRailItem
             rail={block.rail}
@@ -1068,10 +880,7 @@ export const FlowTimelineBlockView: React.FC<FlowTimelineBlockViewProps> = React
           </SemanticRailItem>,
         );
       }
-      return wrapTurnAnchor(
-        isPrecision ? renderPrecisionRow(block.item.id, 'SYS', turnClock, sysNode) : sysNode,
-        'py-1',
-      );
+      return wrapTurnAnchor(sysNode, 'py-1');
     }
 
     // turn_footer_actions
@@ -1079,7 +888,6 @@ export const FlowTimelineBlockView: React.FC<FlowTimelineBlockViewProps> = React
       <TurnFooterActions
         turn={block.turn}
         assistantPlainText={block.assistantPlainText}
-        chatStageStyle={chatStageStyle}
         capabilities={capabilities}
         canRollbackFiles={canRollbackFiles}
         onOpenCheckpoints={onOpenCheckpoints}

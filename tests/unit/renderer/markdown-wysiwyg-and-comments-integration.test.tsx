@@ -346,7 +346,6 @@ describe('Markdown WYSIWYG editing, conflict diff, readonly gutter & cross-pane 
         content={SAMPLE_MD}
         filePath={PATH}
         workspaceRoot={ROOT}
-        preset="crisp"
         scale="md"
         comments={[
           {
@@ -457,7 +456,6 @@ describe('Markdown WYSIWYG editing, conflict diff, readonly gutter & cross-pane 
         value={richDoc}
         filePath={PATH}
         workspaceRoot={ROOT}
-        preset="crisp"
         scale="md"
         comments={[
           {

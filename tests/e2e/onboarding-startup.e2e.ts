@@ -205,9 +205,9 @@ describe('Onboarding & Startup Runtime E2E · Real Electron + Real VerdorDaemon'
     );
 
     await secondElectron.page.evalJs(`
-      const devicesNav = document.querySelector('[data-slot="settings-nav-item-devices"]');
-      if (!devicesNav) throw new Error('Missing settings-nav-item-devices button');
-      devicesNav.click();
+      const aboutNav = document.querySelector('[data-slot="settings-nav-item-about"]');
+      if (!aboutNav) throw new Error('Missing settings-nav-item-about button');
+      aboutNav.click();
     `);
 
     await waitFor(

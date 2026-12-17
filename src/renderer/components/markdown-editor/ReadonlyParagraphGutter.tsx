@@ -13,7 +13,6 @@ import {
   VerdorMarkdown,
   type MarkdownDocumentMeta,
   type MarkdownReadingScale,
-  type MarkdownTypographyPreset,
 } from '@/components/markdown';
 import { StatusMicroBadge } from '@/components/ui/status-badge';
 import type { PendingReviewComment } from '@/stores/workspace.store';
@@ -24,7 +23,6 @@ export interface ReadonlyParagraphGutterProps {
   readonly content: string;
   readonly filePath: string;
   readonly workspaceRoot?: string;
-  readonly preset: MarkdownTypographyPreset;
   readonly scale: MarkdownReadingScale;
   readonly comments: readonly PendingReviewComment[];
   readonly onAddComment: (target: ParagraphReviewDraftTarget, comment: string) => void;
@@ -45,7 +43,6 @@ export function ReadonlyParagraphGutter({
   content,
   filePath,
   workspaceRoot,
-  preset,
   scale,
   comments,
   onAddComment,
@@ -170,7 +167,6 @@ export function ReadonlyParagraphGutter({
 
         <div
           className="min-w-0"
-          data-md-preset-hint={preset}
           data-md-scale-hint={scale}
         >
           <VerdorMarkdown
@@ -178,7 +174,6 @@ export function ReadonlyParagraphGutter({
             profile="file-reader"
             workspaceRoot={workspaceRoot}
             baseDir={baseDir}
-            presetOverride={preset}
             scaleOverride={scale}
             onDocumentMetaChange={onMetaChange}
           />

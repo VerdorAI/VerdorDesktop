@@ -7,11 +7,8 @@ import {
   formatElapsedClock,
 } from '@/entities/timeline/index';
 import { isAskUserQuestionToolName } from '@/features/approval/index';
-import { cn } from '@/lib/utils';
 import { useSessionStore } from '@/stores/session.store';
-import { useUiStore } from '@/stores/ui.store';
 import { LiveActivitySvg } from './LiveActivitySvg';
-import { LivingHeartbeatCard } from './LivingHeartbeatCard';
 import { MessageTurn } from './MessageTurn';
 import { useLiveTurnClock } from './useLiveTurnClock';
 
@@ -60,7 +57,6 @@ export const ActiveTurnTail = React.memo(function ActiveTurnTail({
   const capabilities = useSessionStore((s) => s.view.capabilities);
   const lastFrameReceivedUnixMs = useSessionStore((s) => s.view.lastFrameReceivedUnixMs);
   const latestTurnUsage = useSessionStore((s) => s.view.latestTurnUsage);
-  const chatStageStyle = useUiStore((s) => s.chatStageStyle);
 
   const blockedQuestionToolIds = React.useMemo(() => {
     const ids = new Set<string>();
@@ -76,10 +72,7 @@ export const ActiveTurnTail = React.memo(function ActiveTurnTail({
   }, [pendingApprovals]);
 
   const isRunning = activeTurn?.status === 'running';
-  const { nowMs } = useLiveTurnClock(
-    isRunning && chatStageStyle !== 'editorial-study',
-    lastFrameReceivedUnixMs,
-  );
+  const { nowMs } = useLiveTurnClock(isRunning, lastFrameReceivedUnixMs);
   const liveSnapshot = React.useMemo(
     () =>
       deriveLiveActivitySnapshot({
@@ -131,8 +124,6 @@ export const ActiveTurnTail = React.memo(function ActiveTurnTail({
         isActiveTurn
         isLatestTurn
         isHydrated={false}
-        chatStageStyle={chatStageStyle}
-        livePhase={liveSnapshot.phase}
         leadingChainTone={leadingChainTone}
         animatedStepIds={animatedStepIds}
         blockedQuestionToolIds={blockedQuestionToolIds}
@@ -141,28 +132,16 @@ export const ActiveTurnTail = React.memo(function ActiveTurnTail({
         onOpenCheckpoints={onOpenCheckpoints}
       />
 
-      {isRunning && chatStageStyle === 'editorial-study' ? (
-        <div className="pt-4">
-          <LivingHeartbeatCard />
-        </div>
-      ) : isRunning ? (
+      {isRunning ? (
         <div
           role="status"
           aria-live="polite"
           data-slot="active-turn-live-indicator"
           data-detached="true"
           data-phase={liveSnapshot.phase}
-          className={cn(
-            'pt-2.5',
-            chatStageStyle === 'precision-workbench' && 'sm:pl-[90px]',
-          )}
+          className="pt-2.5"
         >
-          <div
-            className={cn(
-              'inline-flex items-center gap-2 text-muted-foreground',
-              chatStageStyle === 'precision-workbench' ? 'text-[12px]' : 'text-[12.5px]',
-            )}
-          >
+          <div className="inline-flex items-center gap-2 text-[12.5px] text-muted-foreground">
             <LiveActivitySvg phase={liveSnapshot.phase} size={15} />
             <BlurSwapText
               text={liveSnapshot.stageLabel}

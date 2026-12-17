@@ -130,10 +130,10 @@ it('半折叠摘要只统计隐藏的成功工具，保留其中最近三个图�
   expect(next).toContain('已读取 3 次 · 已编辑 1 次');
 });
 
-describe.each(['quiet-tactile', 'editorial-study', 'precision-workbench'] as const)('%s', style => {
+describe('静谧裱框时间线展示模式', () => {
   it.each(['all', 'collapsed', 'recent'] as const)('%s 按过程正文自然隔离各过程段（BUG 0104）', mode => {
     useUiStore.setState({ timelineDisplayMode: mode, timelineRecentCount: 5 });
-    const html = renderToStaticMarkup(<MessageTurn turn={splitTurn()} chatStageStyle={style} isHydrated />);
+    const html = renderToStaticMarkup(<MessageTurn turn={splitTurn()} isHydrated />);
     const ids = [...html.matchAll(/data-timeline-node="step-(\d+)"/g)].map(([, id]) => Number(id));
     // 段 1（1–4 条）<= 5 条在 recent 模式完整显示；段 2（5–12 条）共 8 条在 recent 模式保留最近 5 条（8–12）
     expect(ids).toEqual(
@@ -163,12 +163,10 @@ describe.each(['quiet-tactile', 'editorial-study', 'precision-workbench'] as con
       expect(html.indexOf('中段正文')).toBeLessThan(html.indexOf('展开更早的 3 条'));
       expect(html.indexOf('展开更早的 3 条')).toBeLessThan(html.indexOf('data-timeline-node="step-8"'));
     }
-    if (style === 'quiet-tactile') {
-      // BUG 0089 + 0104：被控制栏接管的段不再叠加双层「过程步骤」组头；未被裁剪的段照常保留分组
-      expect(html.match(/data-slot="timeline-tool-group"/g) ?? []).toHaveLength(
-        mode === 'all' ? 2 : mode === 'recent' ? 1 : 0,
-      );
-    }
+    // BUG 0089 + 0104：被控制栏接管的段不再叠加双层「过程步骤」组头；未被裁剪的段照常保留分组
+    expect(html.match(/data-slot="timeline-tool-group"/g) ?? []).toHaveLength(
+      mode === 'all' ? 2 : mode === 'recent' ? 1 : 0,
+    );
   });
 
   it('大轮次在单层 FlowTimelineViewport 中按视口裁剪，不预建 1000 个步骤组件', () => {

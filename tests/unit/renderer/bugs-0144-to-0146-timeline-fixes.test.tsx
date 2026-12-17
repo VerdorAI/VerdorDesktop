@@ -202,7 +202,6 @@ describe('BUG 0145 · 工具步骤与中间回复左侧竖线连续不断开，�
     const finalHtml = renderToStaticMarkup(
       React.createElement(FlowTimelineBlockView, {
         block: finalProse!,
-        chatStageStyle: 'quiet-tactile',
       }),
     );
     expect(finalHtml).toContain('data-chained="false"');

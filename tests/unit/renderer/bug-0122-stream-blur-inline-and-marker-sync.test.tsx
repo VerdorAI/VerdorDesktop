@@ -250,7 +250,6 @@ describe('BUG 0122 · 流式高斯模糊行内胶囊、verdor-ref 与列表标�
   it('VerdorMarkdown 流式输出将 data-sd-animate / data-sd-animate-marker 完整透传至 DOM，静态态零残留', () => {
     useUiStore.setState({
       resolvedMotionMode: 'full',
-      markdownStreamingStyle: 'smooth',
       renderFrameRateMode: 'native',
     });
 

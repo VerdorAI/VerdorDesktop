@@ -80,7 +80,6 @@ import {
   extractSessionPlanEntries,
   type FloatingPlanEntry,
 } from './FloatingPlanPill';
-import { TelemetryCapsule } from './TelemetryCapsule';
 import { useSessionContinuation } from './useSessionContinuation';
 
 // ==============================
@@ -402,7 +401,6 @@ export function SessionChatPage({
   const activeMountIdBySession = useProjectStore((s) => s.activeMountIdBySession);
   const setWorkspaceRoot = useWorkspaceStore((s) => s.setWorkspaceRoot);
   const pushToast = useUiStore((s) => s.pushToast);
-  const chatStageStyle = useUiStore((s) => s.chatStageStyle);
   const { floatingBoardColumnReservePx } = useWorkbenchCorridor();
 
   const effectiveSessionId = sessionId ?? activeSessionId;
@@ -1565,7 +1563,6 @@ export function SessionChatPage({
   }, [effectiveSessionId, redoSessionAction, redoingRollback]);
 
   const { maxWidthStyle: stageMaxWidthStyle } = useChatStageWidth({
-    chatStageStyleOverride: chatStageStyle,
     columnBoardReservePxOverride: floatingBoardColumnReservePx,
   });
 
@@ -1623,7 +1620,7 @@ export function SessionChatPage({
   const composerDockedRims: ComposerDockedRimConfig[] = [];
   if (!archived) {
     // 10 · 执行计划轨（背景参考，排在叠栈较上方）
-    if (chatStageStyle !== 'precision-workbench' && hasPlanEntries) {
+    if (hasPlanEntries) {
       composerDockedRims.push({
         key: 'docked-plan',
         priority: DOCKED_RIM_PRIORITY.PLAN,
@@ -1844,7 +1841,6 @@ export function SessionChatPage({
   return (
     <section
       data-slot="session-chat-page"
-      data-chat-style={chatStageStyle}
       className={cn(
         'relative flex h-full min-h-0 flex-1 flex-col',
         className,
@@ -1859,10 +1855,6 @@ export function SessionChatPage({
         />
       ) : (
         <>
-          {chatStageStyle === 'precision-workbench' ? (
-            <TelemetryCapsule planEntries={resolvedPlanEntries} style={telemetryReserveStyle} />
-          ) : null}
-
           {archived && <ArchiveSnapshotBanner key={`${archived.sessionId}:${archived.archivedUnixMs}:${archived.archiveWorktreeState}`} session={archived} />}
           {!archived && !isViewingSubSession && spawnedBySessionId ? (
             <div
@@ -1884,7 +1876,7 @@ export function SessionChatPage({
             <RepoRenameProposal key={effectiveSessionId} sessionId={effectiveSessionId} />
           ) : null}
           <ChatTimeline
-            hasFloatingPlan={chatStageStyle === 'precision-workbench'}
+            hasFloatingPlan={false}
             scrollLocked={isAskFloatingVisible}
             columnBoardReservePx={floatingBoardColumnReservePx}
             onOpenDiff={archived ? undefined : onOpenDiff}

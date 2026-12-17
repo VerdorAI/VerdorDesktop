@@ -7,9 +7,7 @@
 
 import * as React from 'react';
 import { AnimatePresence, m } from 'motion/react';
-import { ChevronRight } from 'lucide-react';
 import { TimelineCollapsibleGroup } from '@/components/ui/timeline-rail';
-import { VelvetCollapse } from '@/components/ui/velvet-collapse';
 import type {
   ApprovalResolvedBannerItem,
   MessageTimelineItem,
@@ -23,7 +21,7 @@ import {
   resolveEffectiveMotionMode,
 } from '@/lib/motion';
 import { cn } from '@/lib/utils';
-import { useUiStore, type ChatStageStyle, type ResolvedMotionMode } from '@/stores/ui.store';
+import { useUiStore, type ResolvedMotionMode } from '@/stores/ui.store';
 import { DiffFlipCounter } from './DiffFlipCounter';
 import { GitTimelineItem } from './GitTimelineItem';
 import { useTimelinePosition, VIRTUALIZATION_ITEM_THRESHOLD } from './timelineDisplay';
@@ -231,7 +229,7 @@ export interface ActivityTimelineProps {
   animatedStepIds?: Set<string>;
   /** 按整轮而非单组判定是否使用步骤窗口。 */
   windowed?: boolean;
-  /** 最近模式裁掉的段内前缀，不重排精密手账序号。 */
+  /** 最近模式裁掉的段内前缀偏移量。 */
   offset?: number;
   /** 已有轮级展开控件时避免嵌套第二个日志开关。 */
   controlled?: boolean;
@@ -242,8 +240,6 @@ export interface ActivityTimelineProps {
   collapsedGroups?: Set<string>;
   /** 点击 Diff 计数或编辑步骤图标时触发的自定义跳转回调。 */
   onOpenDiff?: (filePath?: string) => void;
-  /** 纯对话主区当前生效的视觉风格（`design/0019`）。 */
-  chatStageStyle?: ChatStageStyle;
   /** 附加到时间轴根容器的样式类名。 */
   className?: string;
 }
@@ -263,7 +259,6 @@ export const ActivityTimeline = React.memo(function ActivityTimeline({
   nodes,
   isTurnActive = false,
   windowed = nodes.length > VIRTUALIZATION_ITEM_THRESHOLD,
-  offset = 0,
   controlled = false,
   isHydrated = false,
   animatedStepIds,
@@ -271,7 +266,6 @@ export const ActivityTimeline = React.memo(function ActivityTimeline({
   collapsedGroups,
   details,
   onOpenDiff,
-  chatStageStyle = 'quiet-tactile',
   className,
 }: ActivityTimelineProps) {
   const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
@@ -281,8 +275,6 @@ export const ActivityTimeline = React.memo(function ActivityTimeline({
   const groups = collapsedGroups ?? localGroups.current;
   const [revision, refresh] = React.useReducer(value => value + 1, 0);
   const position = useTimelinePosition();
-  const journalId = `journal:${nodes[0]?.id}`;
-  const editorialExpanded = controlled || !groups.has(journalId);
 
   // 追踪本时间轴已展示过的节点 ID：历史/水合轮次首次挂载直接登记全部节点（零重播）；
   // 实时活跃轮次仅对尚未动画过的新增节点赋予自下而上高斯模糊淡入（spec/0020 条款 6）。
@@ -318,9 +310,8 @@ export const ActivityTimeline = React.memo(function ActivityTimeline({
       }
     }
   }, [nodes, seenIds, animatedStepIds, windowed]);
-  const isQuiet = chatStageStyle === 'quiet-tactile';
-  // 当本轮已由轮级展示控制栏（collapsed / recent）接管范围时，quiet-tactile 不再套第二层「过程步骤」折叠头（bugs/0089）
-  const shouldGroupRoutine = isQuiet && !controlled;
+  // 当本轮已由轮级展示控制栏（collapsed / recent）接管范围时，不再套第二层「过程步骤」折叠头（bugs/0089）
+  const shouldGroupRoutine = !controlled;
   const segments = React.useMemo(
     () => (shouldGroupRoutine ? partitionActivityTimelineNodes(nodes) : []),
     [nodes, shouldGroupRoutine],
@@ -332,22 +323,6 @@ export const ActivityTimeline = React.memo(function ActivityTimeline({
     else groups.add(key);
     refresh();
   };
-
-  const aggregatedDiff = React.useMemo(() => {
-    if (chatStageStyle !== 'editorial-study' || controlled) return { added: 0, removed: 0 };
-    let added = 0;
-    let removed = 0;
-    for (const node of nodes) {
-      if (node.kind === 'tool_call') {
-        const stats = node.diffStats ?? node.activity.diffStats;
-        if (stats) {
-          added += stats.added;
-          removed += stats.removed;
-        }
-      }
-    }
-    return { added, removed };
-  }, [nodes, chatStageStyle, controlled]);
 
   // 独立长组保留组头，混合里程碑时把组头和子行按原顺序交给同一个窗口。
   const singleGroup = segments.length === 1 && segments[0].kind === 'tool_group' ? segments[0] : null;
@@ -367,9 +342,6 @@ export const ActivityTimeline = React.memo(function ActivityTimeline({
   }, [shouldGroupRoutine, singleGroup, nodes, segments, groups, revision]);
 
   if (nodes.length === 0) return null;
-
-  const isEditorial = chatStageStyle === 'editorial-study' && nodes.length > 0;
-  const isPrecision = chatStageStyle === 'precision-workbench';
 
   // 同一轮中不同思考段可能复用上游 itemId；只认当前片段真正的末节点。
   const lastNode = nodes[nodes.length - 1];
@@ -432,28 +404,14 @@ export const ActivityTimeline = React.memo(function ActivityTimeline({
 
   const renderRow = (node: ActivityTimelineNode | ActivityTimelineToolGroupSegment, idx: number) => {
     if (node.kind === 'tool_group') return renderGroup(node, idx < rows.length - 1);
-    const showConnector = !isPrecision && idx < rows.length - 1;
+    const showConnector = idx < rows.length - 1;
     const inner = renderTimelineNode(node, showConnector);
     if (!inner) return null;
 
-    const wrappedContent = isPrecision ? (
-      <div
-        data-slot="precision-step-card"
-        className="flex items-start gap-2 rounded-lg border border-border/65 bg-card/55 px-2.5 py-1.5"
-      >
-        <span className="w-5 shrink-0 pt-0.5 font-mono text-[10.5px] text-muted-foreground/75 tabular">
-          {String(offset + idx + 1).padStart(2, '0')}
-        </span>
-        <div className="min-w-0 flex-1">{inner}</div>
-      </div>
-    ) : (
-      inner
-    );
-
     if (windowed) {
       return (
-        <div key={node.id} data-timeline-node={node.id} className={isPrecision && idx > 0 ? 'pt-1.5' : undefined}>
-          {wrappedContent}
+        <div key={node.id} data-timeline-node={node.id}>
+          {inner}
         </div>
       );
     }
@@ -469,7 +427,7 @@ export const ActivityTimeline = React.memo(function ActivityTimeline({
         motionMode={resolvedMotionMode}
         isWindowVisible={isWindowVisible}
       >
-        {wrappedContent}
+        {inner}
       </TimelineAnimatedRow>
     );
   };
@@ -477,7 +435,7 @@ export const ActivityTimeline = React.memo(function ActivityTimeline({
   // 彻底退役内层 TimelineWindow（design/0052 · 关闭 BUG 0128）：长会话裁剪统一由外层单层 FlowTimelineViewport 承接。
   const renderRows = () =>
     windowed ? (
-      <div className={cn('flex flex-col', isPrecision && 'gap-1.5')}>{rows.map(renderRow)}</div>
+      <div className="flex flex-col">{rows.map(renderRow)}</div>
     ) : (
       <AnimatePresence initial={isTurnActive && !isHydrated}>{rows.map(renderRow)}</AnimatePresence>
     );
@@ -517,63 +475,12 @@ export const ActivityTimeline = React.memo(function ActivityTimeline({
     );
   };
 
-  if (isEditorial) {
-    return (
-      <div
-        role="list"
-        aria-label="执行时间轴"
-        data-slot="activity-timeline"
-        data-editorial-journal="true"
-        className={cn(
-          'rounded-lg border border-border/75 bg-card/55 px-3 py-2',
-          className,
-        )}
-      >
-        {!controlled && <button
-          type="button"
-          aria-expanded={editorialExpanded}
-          data-slot="editorial-journal-toggle"
-          onClick={({ currentTarget }) => toggle(currentTarget, currentTarget.parentElement!, journalId)}
-          className="sticky top-0 z-[var(--z-local-float)] flex w-full items-center justify-between gap-2 bg-card py-0.5 text-left text-[12px] text-muted-foreground tx-fast cursor-pointer hover:text-foreground"
-        >
-          <span className="flex min-w-0 items-center gap-1.5">
-            <ChevronRight
-              className={cn(
-                'size-3.5 shrink-0 transition-transform duration-150',
-                editorialExpanded && 'rotate-90',
-              )}
-              strokeWidth={1.75}
-              aria-hidden="true"
-            />
-            <span className="truncate font-medium text-foreground/85">
-              {isTurnActive ? `正在推进 · 已记录 ${nodes.length} 项步骤` : `已执行 ${nodes.length} 项操作`}
-            </span>
-          </span>
-          {aggregatedDiff.added > 0 || aggregatedDiff.removed > 0 ? (
-            <DiffFlipCounter asSpan added={aggregatedDiff.added} removed={aggregatedDiff.removed} />
-          ) : null}
-        </button>}
-
-        <VelvetCollapse
-          open={editorialExpanded}
-          lazyMount
-          dataSlot="editorial-journal-body"
-          innerClassName={cn('flex flex-col', !controlled && 'pt-2')}
-        >
-          <div className={cn('flex flex-col', !controlled && 'border-t border-border/55 pt-2')}>
-            {renderRows()}
-          </div>
-        </VelvetCollapse>
-      </div>
-    );
-  }
-
   return (
     <div
       role="list"
       aria-label="执行时间轴"
       data-slot="activity-timeline"
-      className={cn('flex flex-col', isPrecision && 'gap-1.5', className)}
+      className={cn('flex flex-col', className)}
     >
       {singleGroup ? renderGroup(singleGroup, false) : renderRows()}
     </div>

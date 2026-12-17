@@ -214,7 +214,6 @@ describe('spec/0020 流式连续高斯模糊文本与结构化富块快速入场
   it('流式渲染产出逐字 sd-blurIn 波纹，同时表格/代码块/提示块走独立快速自下而上入场且静态消息零包裹', () => {
     useUiStore.setState({
       resolvedMotionMode: 'full',
-      markdownStreamingStyle: 'smooth',
       renderFrameRateMode: 'native',
     });
 

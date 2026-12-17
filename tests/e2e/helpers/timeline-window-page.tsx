@@ -17,7 +17,7 @@ import {
   type TimelineRenderBlock,
 } from '@/features/chat-timeline/timelineBlocks';
 import { TimelinePreferencesRow } from '@/features/settings/sections/AppearanceSection';
-import { useUiStore, type ChatStageStyle } from '@/stores/ui.store';
+import { useUiStore } from '@/stores/ui.store';
 import '@/styles/globals.css';
 
 const host = document.createElement('div');
@@ -77,11 +77,9 @@ let sequence = 0;
 
 function FlowPerfHarness({
   turn,
-  chatStageStyle,
   initialCollapsedGroup,
 }: {
   readonly turn: TimelineTurn;
-  readonly chatStageStyle: ChatStageStyle;
   readonly initialCollapsedGroup: boolean;
 }) {
   const mode = useUiStore((s) => s.timelineDisplayMode);
@@ -130,14 +128,13 @@ function FlowPerfHarness({
       <FlowTimelineBlockView
         block={b}
         isHydrated
-        chatStageStyle={chatStageStyle}
         expandedDetails={detailsRef.current}
         onToggleSegment={handleToggleSegment}
         onToggleToolGroup={handleToggleToolGroup}
         onBlockSettled={() => viewportRef.current?.notifyBlockSettled()}
       />
     ),
-    [chatStageStyle, handleToggleSegment, handleToggleToolGroup],
+    [handleToggleSegment, handleToggleToolGroup],
   );
 
   return (
@@ -188,7 +185,6 @@ async function run(size: number, group: boolean, baseline = false) {
     <FlowPerfHarness
       key={++sequence}
       turn={fixture(size)}
-      chatStageStyle={group ? 'quiet-tactile' : 'editorial-study'}
       initialCollapsedGroup={group}
     />,
   );
@@ -259,7 +255,6 @@ async function readHistory(count = 10) {
     <FlowPerfHarness
       key={++sequence}
       turn={fixture(120, true)}
-      chatStageStyle="quiet-tactile"
       initialCollapsedGroup={false}
     />,
   );
@@ -311,31 +306,29 @@ async function integrationChecks() {
   for (const theme of ['light', 'dark']) {
     document.documentElement.dataset.theme = theme;
     document.documentElement.classList.toggle('dark', theme === 'dark');
-    for (const chatStageStyle of ['quiet-tactile', 'editorial-study', 'precision-workbench'] as const) {
-      for (const timelineDisplayMode of ['all', 'recent', 'collapsed'] as const) {
-        useUiStore.setState({ timelineDisplayMode, timelineRecentCount: 5 });
-        root.render(
-          <LazyMotion features={domAnimation} strict>
-            <div style={{ overflowY: 'auto', height: '600px' }}>
-              <TimelinePreferencesRow focused={false} />
-              <MessageTurn turn={sample} isHydrated chatStageStyle={chatStageStyle} />
-            </div>
-          </LazyMotion>,
-        );
+    for (const timelineDisplayMode of ['all', 'recent', 'collapsed'] as const) {
+      useUiStore.setState({ timelineDisplayMode, timelineRecentCount: 5 });
+      root.render(
+        <LazyMotion features={domAnimation} strict>
+          <div style={{ overflowY: 'auto', height: '600px' }}>
+            <TimelinePreferencesRow focused={false} />
+            <MessageTurn turn={sample} isHydrated />
+          </div>
+        </LazyMotion>,
+      );
+      await settle();
+      const expected = timelineDisplayMode === 'all' ? 20 : timelineDisplayMode === 'recent' ? 5 : 0;
+      const actual = host.querySelectorAll(selector).length;
+      if (actual !== expected) {
+        throw new Error(`${theme}/${timelineDisplayMode}: expected ${expected}, got ${actual}`);
+      }
+      if (timelineDisplayMode === 'collapsed') {
+        const control = find('[data-slot="timeline-display-toggle"]');
+        control.focus();
+        control.click();
         await settle();
-        const expected = timelineDisplayMode === 'all' ? 20 : timelineDisplayMode === 'recent' ? 5 : 0;
-        const actual = host.querySelectorAll(selector).length;
-        if (actual !== expected) {
-          throw new Error(`${theme}/${chatStageStyle}/${timelineDisplayMode}: expected ${expected}, got ${actual}`);
-        }
-        if (timelineDisplayMode === 'collapsed') {
-          const control = find('[data-slot="timeline-display-toggle"]');
-          control.focus();
-          control.click();
-          await settle();
-          if (control.getAttribute('aria-expanded') !== 'true') {
-            throw new Error('collapsed 展开后 aria-expanded 应为 true');
-          }
+        if (control.getAttribute('aria-expanded') !== 'true') {
+          throw new Error('collapsed 展开后 aria-expanded 应为 true');
         }
       }
     }

@@ -417,7 +417,6 @@ describe('design/0052：扁平块拍平与语义轨道纯函数契约', () => {
     const renderedHtml = renderToStaticMarkup(
       React.createElement(FlowTimelineBlockView, {
         block: askBlock,
-        chatStageStyle: 'quiet-tactile',
       }),
     );
     expect(renderedHtml).toContain('data-slot="ask-reply-rail"');

@@ -36,7 +36,7 @@ export interface FlowTimelineViewportHandle {
   readonly getScrollElement: () => HTMLDivElement | null;
   /** 将指定块 `key` 滚动进视口（支持目标块尚未挂载时通过高度索引精确定位）。 */
   readonly scrollToKey: (key: string, behavior?: ScrollBehavior) => boolean;
-  /** 使所有已测高度缓存失效并调度一次全量重测（如切换 `chatStageStyle` 或字体后）。 */
+  /** 使所有已测高度缓存失效并调度一次全量重测（如切换字体或排版设置后）。 */
   readonly invalidateHeights: () => void;
   /** 通知视口某个块折叠过渡已落稳，触发一次权威高度回写。 */
   readonly notifyBlockSettled: () => void;

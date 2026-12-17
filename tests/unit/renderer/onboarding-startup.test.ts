@@ -28,7 +28,11 @@ import type { ConnectionConfig, ConnectionState, LocalDaemonProbeResult } from '
 import { createVerdorRouter } from '@/app/routes';
 import { buildCommandPaletteActionGroups } from '@/components/common/commandPaletteItems';
 import { ConnectionPage } from '@/features/connection';
-import { AppearanceSection, DevicesConnectionSection } from '@/features/settings';
+import {
+  AppearanceSection,
+  DevicesConnectionSection,
+  ShortcutsAboutSection,
+} from '@/features/settings';
 import {
   resetVerdorClientForTests,
   setSimulatedRuntimeOverride,
@@ -269,8 +273,12 @@ describe('startup onboarding, default ephemeral runtime & launch mode switching'
     expect(autoConnectHtml).toContain('data-slot="startup-autoconnect-card"');
   });
 
-  it('renders launch mode switcher and removes prototype toggles / resident diagnostics tab in settings sections', () => {
+  it('renders launch mode switcher in About section and removes prototype toggles / resident diagnostics tab', () => {
     setSimulatedRuntimeOverride('electron');
+    const electronAboutHtml = renderWithRouter(
+      React.createElement(ShortcutsAboutSection),
+      '/nodes/local',
+    );
     const electronDevicesHtml = renderWithRouter(
       React.createElement(DevicesConnectionSection),
       '/nodes/local',
@@ -279,19 +287,24 @@ describe('startup onboarding, default ephemeral runtime & launch mode switching'
       React.createElement(AppearanceSection),
       '/nodes/local',
     );
-    expect(electronDevicesHtml).toContain('data-slot="settings-launch-mode"');
-    expect(electronDevicesHtml).toContain('data-slot="settings-launch-mode-ephemeral"');
-    expect(electronDevicesHtml).toContain('data-slot="settings-launch-mode-persistent"');
-    expect(electronDevicesHtml).toContain('随应用启动与退出');
-    expect(electronDevicesHtml).toContain('后台常驻运行');
+    expect(electronAboutHtml).toContain('data-slot="settings-launch-mode"');
+    expect(electronAboutHtml).toContain('data-slot="settings-launch-mode-ephemeral"');
+    expect(electronAboutHtml).toContain('data-slot="settings-launch-mode-persistent"');
+    expect(electronAboutHtml).toContain('随应用启动与退出');
+    expect(electronAboutHtml).toContain('后台常驻运行');
+    expect(electronDevicesHtml).not.toContain('data-slot="settings-launch-mode"');
     expect(electronAppearanceHtml).not.toContain('data-slot="settings-pet-placement"');
     expect(electronDevicesHtml).not.toContain('模拟部署运行态');
     expect(electronAppearanceHtml).not.toContain('模拟部署运行态');
     expect(electronDevicesHtml).not.toContain('节点与诊断');
     expect(electronAppearanceHtml).not.toContain('节点与诊断');
 
-    // 纯 Web 运行态下隐藏不支持的本机启动方式
+    // 纯 Web 运行态下隐藏不支持的本机运行方式
     setSimulatedRuntimeOverride('web');
+    const webAboutHtml = renderWithRouter(
+      React.createElement(ShortcutsAboutSection),
+      '/nodes/web',
+    );
     const webDevicesHtml = renderWithRouter(
       React.createElement(DevicesConnectionSection),
       '/nodes/web',
@@ -300,6 +313,7 @@ describe('startup onboarding, default ephemeral runtime & launch mode switching'
       React.createElement(AppearanceSection),
       '/nodes/web',
     );
+    expect(webAboutHtml).not.toContain('data-slot="settings-launch-mode"');
     expect(webDevicesHtml).not.toContain('data-slot="settings-launch-mode"');
     expect(webAppearanceHtml).not.toContain('data-slot="settings-pet-placement"');
   });

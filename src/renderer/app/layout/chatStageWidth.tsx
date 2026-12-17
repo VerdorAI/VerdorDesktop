@@ -7,7 +7,7 @@
  * - 鼠标悬停对话容器左右外缘时显现细指示条与 `cursor-ew-resize`；
  * - 拖拽时左右对称按 `2×` 位移实时伸缩（使被拖边缘 1:1 紧随指针），并同步更新所有同宽容器；
  * - 仅在拖拽瞬间显示实时 `px` 宽度气泡，松手后自动隐退并持久化偏好；
- * - 双击任一边缘手柄即刻复位当前对话风格的默认基础宽度（740 / 720 / 820px）。
+ * - 双击任一边缘手柄即刻复位默认基础宽度（`740px`）。
  */
 
 import * as React from 'react';
@@ -17,7 +17,6 @@ import {
   MOBILE_BREAKPOINT_PX,
   resolveEffectiveChatContentWidth,
   useUiStore,
-  type ChatStageStyle,
   type ResolvedChatContentWidth,
 } from '@/stores/ui.store';
 import { useWorkbenchCorridor } from './corridorContext';
@@ -78,8 +77,6 @@ export function useDesktopStageResize(): boolean {
  * {@link useChatStageWidth} 可选覆盖参数。
  */
 export interface UseChatStageWidthOptions {
-  /** 显式覆盖当前生效的对话主区风格（例如欢迎页固定使用 `'quiet-tactile'` 基线）。 */
-  readonly chatStageStyleOverride?: ChatStageStyle;
   /** 显式覆盖右侧悬浮看板占列让位像素值（独立挂载未包裹走廊上下文时使用）。 */
   readonly columnBoardReservePxOverride?: number;
 }
@@ -95,30 +92,26 @@ export interface ChatStageWidthState extends ResolvedChatContentWidth {
 }
 
 /**
- * 统一读取主对话容器当前生效宽度（融合对话风格默认基线、持久化自定义宽度、
+ * 统一读取主对话容器当前生效宽度（融合默认基线、持久化自定义宽度、
  * 实时拖拽草稿宽度与工作台安全走廊上限钳制）。
  */
 export function useChatStageWidth(options?: UseChatStageWidthOptions): ChatStageWidthState {
-  const storeChatStageStyle = useUiStore((s) => s.chatStageStyle);
   const persistedWidthPx = useUiStore((s) => s.chatContentMaxWidthPx);
   const draftWidthPx = useUiStore((s) => s.chatContentWidthDraftPx);
   const corridor = useWorkbenchCorridor();
 
-  const chatStageStyle = options?.chatStageStyleOverride ?? storeChatStageStyle;
   const columnBoardReservePx =
     options?.columnBoardReservePxOverride ?? corridor.floatingBoardColumnReservePx;
 
   const resolved = React.useMemo(
     () =>
       resolveEffectiveChatContentWidth({
-        chatStageStyle,
         persistedWidthPx,
         draftWidthPx,
         chatAvailWidth: corridor.chatAvailWidth,
         floatingBoardColumnReservePx: columnBoardReservePx,
       }),
     [
-      chatStageStyle,
       columnBoardReservePx,
       corridor.chatAvailWidth,
       draftWidthPx,
@@ -144,8 +137,6 @@ export function useChatStageWidth(options?: UseChatStageWidthOptions): ChatStage
 
 /** {@link ChatStageResizeHandles} 组件属性。 */
 export interface ChatStageResizeHandlesProps {
-  /** 显式覆盖对话主区视觉风格（用于确定双击复位基准宽度）。 */
-  readonly chatStageStyleOverride?: ChatStageStyle;
   /** 显式覆盖右侧悬浮看板占列让位像素值。 */
   readonly columnBoardReservePx?: number;
   /** 覆盖桌面端探测结果（供测试确定性注入）。 */
@@ -173,7 +164,6 @@ interface WidthDragSession {
  */
 export const ChatStageResizeHandles: React.FC<ChatStageResizeHandlesProps> = React.memo(
   function ChatStageResizeHandles({
-    chatStageStyleOverride,
     columnBoardReservePx: columnReserveOverride,
     desktop: desktopOverride,
     className,
@@ -190,7 +180,6 @@ export const ChatStageResizeHandles: React.FC<ChatStageResizeHandlesProps> = Rea
       maxWidthStyle,
       columnBoardReservePx,
     } = useChatStageWidth({
-      chatStageStyleOverride,
       columnBoardReservePxOverride: columnReserveOverride,
     });
 

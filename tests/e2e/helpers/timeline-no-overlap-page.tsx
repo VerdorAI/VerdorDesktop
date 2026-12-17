@@ -133,7 +133,6 @@ function makeFrame(
 async function runAllOverlapScenarios() {
   useUiStore.getState().reset();
   useUiStore.setState({
-    chatStageStyle: 'quiet-tactile',
     timelineDisplayMode: 'all',
     timelineRecentCount: 10,
     resolvedMotionMode: 'full',

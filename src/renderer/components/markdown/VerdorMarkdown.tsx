@@ -46,7 +46,6 @@ import {
 import type {
   MarkdownDocumentMeta,
   MarkdownProfileConfig,
-  MarkdownStreamingStyle,
   VerdorMarkdownProps,
 } from './types';
 
@@ -85,16 +84,13 @@ export const VerdorMarkdown = React.memo(function VerdorMarkdown({
   mentions,
   baseDir,
   workspaceRoot,
-  presetOverride,
   scaleOverride,
   onQuoteCodeLines,
   onDocumentMetaChange,
   className,
 }: VerdorMarkdownProps) {
   const profile = getMarkdownProfileConfig(profileId);
-  const storePreset = useUiStore((s) => s.markdownPreset);
   const storeScale = useUiStore((s) => s.markdownScale);
-  const streamingStyle = useUiStore((s) => s.markdownStreamingStyle);
   const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
   const renderFrameRateMode = useUiStore((s) => s.renderFrameRateMode);
   const isWindowVisible = useUiStore((s) => s.isWindowVisible);
@@ -104,7 +100,6 @@ export const VerdorMarkdown = React.memo(function VerdorMarkdown({
   const shouldUsePacer =
     effectiveStreaming &&
     profile.enablePacer &&
-    streamingStyle === 'smooth' &&
     resolvedMotionMode !== 'off';
 
   const [pacedText, setPacedText] = React.useState<string>(() => content);
@@ -117,7 +112,7 @@ export const VerdorMarkdown = React.memo(function VerdorMarkdown({
 
   const prevWindowVisibleRef = React.useRef(isWindowVisible);
 
-  // 管理 StreamPacer 实例生命周期与离屏暂停（从即时直出切回柔和流式时从当前已显示文本续接，防倒放）
+  // 管理 StreamPacer 实例生命周期与离屏暂停（重新启用时从当前已显示文本续接，防倒放）
   React.useEffect(() => {
     const wasVisible = prevWindowVisibleRef.current;
     prevWindowVisibleRef.current = isWindowVisible;
@@ -236,10 +231,9 @@ export const VerdorMarkdown = React.memo(function VerdorMarkdown({
         profile,
         effectiveStreaming,
         resolvedMotionMode,
-        streamingStyle,
         renderFrameRateMode,
       ),
-    [profile, effectiveStreaming, resolvedMotionMode, streamingStyle, renderFrameRateMode],
+    [profile, effectiveStreaming, resolvedMotionMode, renderFrameRateMode],
   );
 
   const streamBlurConfigRef = React.useRef<StreamBlurConfig | null>(streamBlurConfig);
@@ -295,11 +289,6 @@ export const VerdorMarkdown = React.memo(function VerdorMarkdown({
       ? VERDOR_CONTROLS_WITH_TABLE
       : VERDOR_CONTROLS_MINIMAL;
 
-  const effectivePreset = profile.allowUserPresetOverride
-    ? (presetOverride ?? storePreset)
-    : profile.id === 'file-hover'
-      ? 'compact'
-      : 'crisp';
   const effectiveScale = profile.allowUserPresetOverride
     ? (scaleOverride ?? storeScale)
     : profile.id === 'file-hover'
@@ -320,7 +309,6 @@ export const VerdorMarkdown = React.memo(function VerdorMarkdown({
     <div
       data-slot="verdor-markdown"
       data-md-profile={profile.id}
-      data-md-preset={effectivePreset}
       data-md-scale={effectiveScale}
       data-md-streaming={effectiveStreaming ? 'true' : 'false'}
       data-md-has-blocks={preprocessed.hasBlockSyntax ? 'true' : 'false'}
@@ -412,7 +400,6 @@ function resolveStreamBlurConfig(
   profile: MarkdownProfileConfig,
   isStreaming: boolean,
   motionMode: ResolvedMotionMode,
-  streamingStyle: MarkdownStreamingStyle,
   renderFrameRateMode: 'native' | 'balanced' = 'native',
 ): StreamBlurConfig | null {
   if (!isStreaming || profile.animationMode === 'none' || motionMode === 'off') {
@@ -429,7 +416,7 @@ function resolveStreamBlurConfig(
     };
   }
 
-  if (profile.animationMode === 'fade-only' || streamingStyle === 'instant') {
+  if (profile.animationMode === 'fade-only') {
     return {
       animation: 'fadeIn',
       durationMs: 140,

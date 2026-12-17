@@ -92,7 +92,6 @@ import {
 import { useResolvedModelsMetadata } from './useModelMetadataCatalog';
 import {
   SessionContextStrip,
-  deriveEffectiveContextWindowUsage,
   type ContextWindowUsageInfo,
 } from './SessionContextStrip';
 import {
@@ -318,9 +317,6 @@ const DraftComposer = React.memo(function DraftComposer({
   const draftWorkspaceRoot = useSessionStore((s) => s.draftWorkspaceRoot);
   const sessionSummary = useSessionStore((s) => s.view.session);
   const sessionCaps = useSessionStore((s) => s.view.capabilities);
-  const sessionUsage = useSessionStore((s) => s.view?.sessionUsage ?? null);
-  const latestTurnUsage = useSessionStore((s) => s.view?.latestTurnUsage ?? null);
-  const contextWindow = useSessionStore((s) => s.view?.contextWindow ?? null);
   const viewConfigOptions = useSessionStore(
     (s) => s.view?.configOptions ?? EMPTY_PROTO_CONFIG_OPTIONS,
   );
@@ -392,7 +388,6 @@ const DraftComposer = React.memo(function DraftComposer({
   const projectsById = useProjectStore((s) => s.projectsById);
   const activeMountIdBySession = useProjectStore((s) => s.activeMountIdBySession);
   const pushToast = useUiStore((s) => s.pushToast);
-  const chatStageStyle = useUiStore((s) => s.chatStageStyle);
   const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
   const isWindowVisible = useUiStore((s) => s.isWindowVisible);
 
@@ -1766,37 +1761,7 @@ const DraftComposer = React.memo(function DraftComposer({
         : '继续对话，键入 @ 在光标处引用文件/对话、# 插件实体、/ 指令或 Skill…');
 
   const canSwitchProvider = resolvedMode === 'welcome' && providerCatalog.length > 0;
-  const effectiveChatStyle = resolvedMode === 'chat' ? chatStageStyle : 'quiet-tactile';
-  const { maxWidthStyle: composerMaxWidthStyle } = useChatStageWidth({
-    chatStageStyleOverride: effectiveChatStyle,
-  });
-  const effectiveBarContextUsage = React.useMemo<ContextWindowUsageInfo | null>(() => {
-    if (resolvedMode !== 'chat') return null;
-    if (contextUsage) return contextUsage;
-    return deriveEffectiveContextWindowUsage({
-      contextWindow,
-      latestTurnUsage,
-      sessionUsage,
-      resolvedModelMeta: activeModelMetadata,
-    });
-  }, [activeModelMetadata, contextUsage, contextWindow, latestTurnUsage, resolvedMode, sessionUsage]);
-
-  const precisionProgressPct =
-    effectiveBarContextUsage &&
-    Number.isFinite(effectiveBarContextUsage.usedTokens) &&
-    Number.isFinite(effectiveBarContextUsage.maxTokens) &&
-    effectiveBarContextUsage.maxTokens > 0 &&
-    effectiveBarContextUsage.usedTokens > 0
-      ? Math.max(
-          4,
-          Math.min(
-            100,
-            Math.round(
-              (effectiveBarContextUsage.usedTokens / effectiveBarContextUsage.maxTokens) * 100,
-            ),
-          ),
-        )
-      : 0;
+  const { maxWidthStyle: composerMaxWidthStyle } = useChatStageWidth();
 
   const renderedContinuationDock = continuationDockProps ? (
     <ContinuationConfirmDock
@@ -1959,7 +1924,6 @@ const DraftComposer = React.memo(function DraftComposer({
     <div
       data-slot="composer-bar"
       data-mode={resolvedMode}
-      data-chat-style={effectiveChatStyle}
       style={style}
       className={cn(
         resolvedMode === 'chat'
@@ -1980,13 +1944,7 @@ const DraftComposer = React.memo(function DraftComposer({
           </div>
         ) : null}
 
-        <div
-          className={cn(
-            'relative',
-            effectiveChatStyle === 'editorial-study' &&
-              'rounded-2xl bg-muted/40 p-1.5 ring-1 ring-border/70',
-          )}
-        >
+        <div className="relative">
           {/* 对话启动/进行中背后的微弱同色系呼吸光晕（纯 CSS compositor transform + opacity，不可见/减弱/关闭档自动零帧停息，BUG 0087） */}
           <div
             aria-hidden="true"
@@ -2057,15 +2015,10 @@ const DraftComposer = React.memo(function DraftComposer({
                 : { boxShadow: 'var(--shadow-float-composer)' }
             }
             className={cn(
-              'relative z-[5] border transition-[background-color,border-color,opacity] duration-200 ease-out',
+              'relative z-[5] rounded-xl border transition-[background-color,border-color,opacity] duration-200 ease-out',
               isStartupLocked
                 ? 'cursor-not-allowed border-border/65 bg-muted/80'
                 : 'border-border/90 bg-card',
-              effectiveChatStyle === 'editorial-study'
-                ? 'rounded-xl'
-                : effectiveChatStyle === 'precision-workbench'
-                  ? 'rounded-lg'
-                  : 'rounded-xl',
               isDisconnected && 'opacity-70',
             )}
           >
@@ -2076,25 +2029,6 @@ const DraftComposer = React.memo(function DraftComposer({
                 className="pointer-events-none absolute -top-2.5 right-4 z-[6] inline-flex items-center rounded-md border border-primary/40 bg-card px-2 py-0.5 text-[11px] font-medium text-primary shadow-sm"
               >
                 松手引用至对话
-              </div>
-            ) : null}
-            {effectiveChatStyle === 'precision-workbench' ? (
-              <div
-                aria-hidden="true"
-                data-slot="precision-context-hairline"
-                className="pointer-events-none absolute inset-x-3 top-0 h-[2px] overflow-hidden rounded-full bg-border/45"
-              >
-                <div
-                  className={cn(
-                    'h-full rounded-full transition-[width] duration-200',
-                    precisionProgressPct >= 85
-                      ? 'bg-destructive'
-                      : precisionProgressPct >= 65
-                        ? 'bg-amber'
-                        : 'bg-primary',
-                  )}
-                  style={{ width: `${precisionProgressPct > 0 ? precisionProgressPct : 18}%` }}
-                />
               </div>
             ) : null}
 
@@ -2209,7 +2143,6 @@ const DraftComposer = React.memo(function DraftComposer({
             >
             <ComposerToolbar
               mode={resolvedMode}
-              chatStageStyle={effectiveChatStyle}
               sessionId={effectiveSessionId}
               isDisconnected={isDisconnected}
               isSubmitting={isBusySubmitting}

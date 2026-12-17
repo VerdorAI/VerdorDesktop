@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import * as React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -149,7 +151,7 @@ describe('VerdorMarkdown 统一渲染引擎与五大场景 Profile', () => {
       }),
     );
     expect(hoverHtml).toContain('data-md-profile="file-hover"');
-    expect(hoverHtml).toContain('data-md-preset="compact"');
+    expect(hoverHtml).not.toContain('data-md-preset=');
     expect(hoverHtml).toContain('data-md-scale="sm"');
     expect(hoverHtml).toContain('data-slot="markdown-frontmatter"');
     expect(hoverHtml).toContain('data-slot="markdown-alert"');
@@ -306,29 +308,21 @@ describe('VerdorMarkdown 统一渲染引擎与五大场景 Profile', () => {
 
     const validPrefs = sanitizePreferences(
       {
-        markdownPreset: 'editorial',
         markdownScale: 'lg',
-        markdownStreamingStyle: 'instant',
         ...({ apiKey: 'sk-secret-must-drop' } as unknown as Partial<DesktopPreferences>),
       },
       defaults,
     );
-    expect(validPrefs.markdownPreset).toBe('editorial');
     expect(validPrefs.markdownScale).toBe('lg');
-    expect(validPrefs.markdownStreamingStyle).toBe('instant');
     expect((validPrefs as unknown as Record<string, unknown>).apiKey).toBeUndefined();
 
     const invalidPrefs = sanitizePreferences(
       {
-        markdownPreset: 'hacker' as never,
         markdownScale: 'xl' as never,
-        markdownStreamingStyle: 'turbo' as never,
       },
       defaults,
     );
-    expect(invalidPrefs.markdownPreset).toBeUndefined();
     expect(invalidPrefs.markdownScale).toBeUndefined();
-    expect(invalidPrefs.markdownStreamingStyle).toBeUndefined();
   });
 
   it('支持双模式自适应表格（短文本精简表 vs 长文本建筑账本分块表）与分场景代码块限高滚动边界', () => {
@@ -393,5 +387,10 @@ describe('VerdorMarkdown 统一渲染引擎与五大场景 Profile', () => {
     expect(readerCodeHtml).toContain('data-code-wrap="true"');
     expect(readerCodeHtml).not.toContain('data-bounded-scroll="true"');
     expect(readerCodeHtml).not.toContain('data-slot="code-block-scroll-viewport"');
+
+    // markdown.css 表格样式必须排除内嵌代码块与 Diff 表格，防止行间横线与大内边距泄漏
+    const mdCss = readFileSync(resolve(__dirname, '../../../src/renderer/styles/markdown.css'), 'utf8');
+    expect(mdCss).not.toMatch(/\.verdor-markdown\s+td\s*\{/);
+    expect(mdCss).toContain('.verdor-markdown td:not([data-slot="code-block"] td, [data-slot="diff-viewer"] td, .verdor-code-editor td)');
   });
 });

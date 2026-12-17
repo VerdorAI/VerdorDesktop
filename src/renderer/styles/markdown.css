@@ -122,13 +122,13 @@ html[data-motion="off"] [data-sd-animate-marker]::marker {
 }
 
 /* --------------------------------------------------------------------------
- * 2. 排版变量基线：三档尺度（sm/md/lg）× 三套纸墨轩预设（crisp/editorial/compact）
+ * 2. 排版变量基线：清朗现代统一版式 × 三档尺度（sm/md/lg）
  * -------------------------------------------------------------------------- */
 
 .verdor-markdown {
   --md-font-body: var(--font-prose);
-  --md-font-size: 15px;
-  --md-line-height: 1.72;
+  --md-font-size: var(--prose-font-size, 15px);
+  --md-line-height: var(--prose-line-height, 1.72);
   --md-block-gap: 0.72em;
   --md-heading-font: var(--font-prose);
   --md-quote-font: var(--font-prose);
@@ -148,63 +148,6 @@ html[data-motion="off"] [data-sd-animate-marker]::marker {
   text-rendering: optimizeLegibility;
   user-select: text;
   -webkit-user-select: text;
-}
-
-/* 阅读字号尺度 */
-.verdor-markdown[data-md-scale="sm"] {
-  --md-font-size: 14px;
-  --md-line-height: 1.66;
-}
-
-.verdor-markdown[data-md-scale="md"] {
-  --md-font-size: 15px;
-  --md-line-height: 1.72;
-}
-
-.verdor-markdown[data-md-scale="lg"] {
-  --md-font-size: 16px;
-  --md-line-height: 1.78;
-}
-
-/* 预设一：清朗现代（crisp，默认） */
-.verdor-markdown[data-md-preset="crisp"] {
-  --md-heading-font: var(--font-prose);
-  --md-quote-font: var(--font-prose);
-  --md-block-gap: 0.72em;
-}
-
-/* 预设二：纸墨书卷（editorial） */
-.verdor-markdown[data-md-preset="editorial"] {
-  --md-line-height: 1.82;
-  --md-block-gap: 0.86em;
-  --md-h1-size: 1.56em;
-  --md-h2-size: 1.28em;
-  --md-h3-size: 1.12em;
-}
-
-/* 仅当用户未自定义对话输出内容字体时，editorial 保留衬线标题与引用对比韵律（design/0024 §5） */
-html:not([data-prose-font-custom="true"]) .verdor-markdown[data-md-preset="editorial"] {
-  --md-heading-font: var(--font-serif);
-  --md-quote-font: var(--font-serif);
-}
-
-.verdor-markdown[data-md-preset="editorial"][data-md-scale="sm"] {
-  --md-line-height: 1.76;
-}
-
-.verdor-markdown[data-md-preset="editorial"][data-md-scale="lg"] {
-  --md-line-height: 1.88;
-}
-
-/* 预设三：紧凑工程（compact） */
-.verdor-markdown[data-md-preset="compact"] {
-  --md-heading-font: var(--font-prose);
-  --md-quote-font: var(--font-prose);
-  --md-line-height: 1.58;
-  --md-block-gap: 0.54em;
-  --md-h1-size: 1.28em;
-  --md-h2-size: 1.14em;
-  --md-h3-size: 1.04em;
 }
 
 /* --------------------------------------------------------------------------
@@ -230,7 +173,7 @@ html:not([data-prose-font-custom="true"]) .verdor-markdown[data-md-preset="edito
   --md-h3-size: 1.04em;
 }
 
-.verdor-markdown[data-md-profile="file-reader"][data-md-preset="crisp"] {
+.verdor-markdown[data-md-profile="file-reader"] {
   --md-block-gap: 0.8em;
 }
 
@@ -297,22 +240,6 @@ html:not([data-prose-font-custom="true"]) .verdor-markdown[data-md-preset="edito
   font-size: var(--md-h1-size);
   line-height: 1.3;
   letter-spacing: -0.018em;
-}
-
-.verdor-markdown[data-md-preset="editorial"] h1 {
-  position: relative;
-  border-bottom-color: color-mix(in srgb, var(--border) 70%, transparent);
-}
-
-.verdor-markdown[data-md-preset="editorial"] h1::after {
-  content: "";
-  position: absolute;
-  left: 0;
-  bottom: -1px;
-  width: 2.6rem;
-  height: 2px;
-  border-radius: 9999px;
-  background: color-mix(in srgb, var(--primary) 65%, transparent);
 }
 
 .verdor-markdown [data-streamdown="heading-2"],
@@ -442,39 +369,6 @@ html:not([data-prose-font-custom="true"]) .verdor-markdown[data-md-preset="edito
   overflow: visible;
 }
 
-.verdor-markdown[data-md-preset="editorial"] [data-streamdown="horizontal-rule"],
-.verdor-markdown[data-md-preset="editorial"] hr {
-  margin: 1.9em 0;
-  background: linear-gradient(
-    to right,
-    transparent 6%,
-    color-mix(in srgb, var(--border) 82%, transparent) 24%,
-    transparent 45%,
-    transparent 55%,
-    color-mix(in srgb, var(--border) 82%, transparent) 76%,
-    transparent 94%
-  );
-}
-
-.verdor-markdown[data-md-preset="editorial"] [data-streamdown="horizontal-rule"]::after,
-.verdor-markdown[data-md-preset="editorial"] hr::after {
-  content: "◆";
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  transform: translate(-50%, -50%);
-  padding: 0 0.45em;
-  font-size: 0.62em;
-  line-height: 1;
-  color: color-mix(in srgb, var(--muted-foreground) 72%, transparent);
-}
-
-.verdor-markdown[data-md-preset="compact"] [data-streamdown="horizontal-rule"],
-.verdor-markdown[data-md-preset="compact"] hr {
-  margin: 0.9em 0;
-  background: color-mix(in srgb, var(--border) 78%, transparent);
-}
-
 /* --------------------------------------------------------------------------
  * 7. 有序列表（ol 三级递进 + tabular-nums + <ol start> 兼容）与无序列表（ul 三级 + 嵌套导引线）
  * -------------------------------------------------------------------------- */
@@ -501,10 +395,6 @@ html:not([data-prose-font-custom="true"]) .verdor-markdown[data-md-preset="edito
   font-size: 0.9em;
   font-weight: 500;
   color: color-mix(in srgb, var(--muted-foreground) 88%, var(--foreground));
-}
-
-.verdor-markdown[data-md-preset="editorial"] ol > li::marker {
-  color: color-mix(in srgb, var(--primary) 68%, var(--muted-foreground));
 }
 
 /* 三级有序序号阶梯：1. -> a. -> i.（显式覆盖 streamdown [data-streamdown="ordered-list"] 优先级） */
@@ -552,10 +442,6 @@ html:not([data-prose-font-custom="true"]) .verdor-markdown[data-md-preset="edito
 .verdor-markdown [data-streamdown="list-item"],
 .verdor-markdown li {
   padding-block: 0.16em;
-}
-
-.verdor-markdown[data-md-preset="compact"] li {
-  padding-block: 0.1em;
 }
 
 .verdor-markdown li > p {
@@ -607,11 +493,6 @@ html:not([data-prose-font-custom="true"]) .verdor-markdown[data-md-preset="edito
   transition: background-color 140ms ease-out, border-color 140ms ease-out;
 }
 
-.verdor-markdown[data-md-preset="compact"] li.task-list-item > input[type="checkbox"],
-.verdor-markdown[data-md-preset="compact"] li.task-list-item > p:first-child > input[type="checkbox"] {
-  top: 0.43em;
-}
-
 .verdor-markdown li.task-list-item > input[type="checkbox"]:checked,
 .verdor-markdown li.task-list-item > p:first-child > input[type="checkbox"]:checked {
   border-color: var(--primary);
@@ -650,11 +531,6 @@ html:not([data-prose-font-custom="true"]) .verdor-markdown[data-md-preset="edito
   font-family: var(--md-quote-font);
   color: color-mix(in srgb, var(--foreground) 88%, var(--muted-foreground));
   font-style: normal;
-}
-
-.verdor-markdown[data-md-preset="editorial"] blockquote {
-  padding: 0.82em 1.18em;
-  background: color-mix(in srgb, var(--muted) 38%, transparent);
 }
 
 /* 二层及以上嵌套引用：纯左缩进 + 透明底色 + 淡墨字色，彻底杜绝双竖线与叠黑发脏 */
@@ -929,19 +805,19 @@ html:not([data-prose-font-custom="true"]) .verdor-markdown[data-md-preset="edito
 }
 
 .verdor-markdown [data-streamdown="table"],
-.verdor-markdown table {
+.verdor-markdown table:not([data-slot="code-block"] table, [data-slot="diff-viewer"] table, .verdor-code-editor table) {
   width: 100%;
   border-collapse: collapse;
   font-variant-numeric: tabular-nums;
 }
 
 .verdor-markdown [data-streamdown="table-header"],
-.verdor-markdown thead {
+.verdor-markdown thead:not([data-slot="code-block"] thead, [data-slot="diff-viewer"] thead, .verdor-code-editor thead) {
   background: color-mix(in srgb, var(--muted) 64%, transparent);
 }
 
 .verdor-markdown [data-streamdown="table-header-cell"],
-.verdor-markdown th {
+.verdor-markdown th:not([data-slot="code-block"] th, [data-slot="diff-viewer"] th, .verdor-code-editor th) {
   padding: 0.55rem 0.85rem;
   font-size: 0.84em;
   font-weight: 500;
@@ -950,7 +826,7 @@ html:not([data-prose-font-custom="true"]) .verdor-markdown[data-md-preset="edito
 }
 
 .verdor-markdown [data-streamdown="table-cell"],
-.verdor-markdown td {
+.verdor-markdown td:not([data-slot="code-block"] td, [data-slot="diff-viewer"] td, .verdor-code-editor td) {
   padding: 0.52rem 0.85rem;
   font-size: 0.88em;
   vertical-align: top;
@@ -958,16 +834,12 @@ html:not([data-prose-font-custom="true"]) .verdor-markdown[data-md-preset="edito
   border-bottom: 1px solid color-mix(in srgb, var(--border) 55%, transparent);
 }
 
-.verdor-markdown tbody tr:last-child td {
+.verdor-markdown tbody:not([data-slot="code-block"] tbody, [data-slot="diff-viewer"] tbody, .verdor-code-editor tbody) tr:last-child td {
   border-bottom: 0;
 }
 
-.verdor-markdown[data-md-preset="compact"] :is(th, td) {
-  padding: 0.36rem 0.65rem;
-}
-
 .verdor-markdown [data-streamdown="table-body"] [data-streamdown="table-row"]:hover,
-.verdor-markdown tbody tr:hover {
+.verdor-markdown tbody:not([data-slot="code-block"] tbody, [data-slot="diff-viewer"] tbody, .verdor-code-editor tbody) tr:hover {
   background: color-mix(in srgb, var(--muted) 32%, transparent);
 }
 
@@ -1350,11 +1222,7 @@ html:not([data-prose-font-custom="true"]) .verdor-markdown[data-md-preset="edito
   padding-inline-start: 0.15em;
 }
 
-.verdor-markdown-editor [data-md-preset="compact"] .verdor-md-edit-surface[data-edit-kind="list"] {
-  padding-block: 0.1em;
-}
-
-/* 引用与提示块编辑态：严格复刻渲染态 padding（0.72em 1.05em / editorial 0.82em 1.18em），切入切出零坐标错位 */
+/* 引用与提示块编辑态：严格复刻渲染态 padding（0.72em 1.05em），切入切出零坐标错位 */
 .verdor-markdown-editor .verdor-md-edit-surface[data-edit-kind="blockquote"],
 .verdor-markdown-editor .verdor-md-edit-surface[data-edit-kind="alert"] {
   font-family: var(--md-quote-font);
@@ -1362,12 +1230,6 @@ html:not([data-prose-font-custom="true"]) .verdor-markdown[data-md-preset="edito
   border-radius: var(--verdor-radius-lg);
   background: color-mix(in srgb, var(--muted) 48%, transparent);
   padding: 0.72em 1.05em;
-}
-
-.verdor-markdown-editor [data-md-preset="editorial"] .verdor-md-edit-surface[data-edit-kind="blockquote"],
-.verdor-markdown-editor [data-md-preset="editorial"] .verdor-md-edit-surface[data-edit-kind="alert"] {
-  padding: 0.82em 1.18em;
-  background: color-mix(in srgb, var(--muted) 38%, transparent);
 }
 
 /* 代码块 / 表格 / 公式编辑态：等宽对齐 + 柔和表面底色 */

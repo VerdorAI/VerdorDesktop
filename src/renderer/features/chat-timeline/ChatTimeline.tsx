@@ -158,7 +158,6 @@ export const ChatTimeline = React.memo(function ChatTimeline({
     Boolean(s.activeSessionId && s.pendingInitialRevealSessionId === s.activeSessionId),
   );
   const harnesses = useConnectionStore((s) => s.connection.harnesses);
-  const chatStageStyle = useUiStore((s) => s.chatStageStyle);
   const timelineDisplayMode = useUiStore((s) => s.timelineDisplayMode);
   const timelineRecentCount = useUiStore((s) => s.timelineRecentCount);
   const pushToast = useUiStore((s) => s.pushToast);
@@ -363,7 +362,6 @@ export const ChatTimeline = React.memo(function ChatTimeline({
   }, [confirmingForceRollback, executeRollbackToTurn, pendingDriftConfirm]);
 
   const { maxWidthStyle: stageMaxWidthStyle } = useChatStageWidth({
-    chatStageStyleOverride: chatStageStyle,
     columnBoardReservePxOverride: columnBoardReservePx,
   });
 
@@ -392,11 +390,6 @@ export const ChatTimeline = React.memo(function ChatTimeline({
   }, []);
 
   React.useEffect(() => () => cancelScheduledSettle(), [cancelScheduledSettle]);
-
-  // 样式切换（quiet-tactile / editorial-study / precision-workbench）时清空高度缓存并在文档流内重测（design/0052 §4）
-  React.useEffect(() => {
-    viewportRef.current?.invalidateHeights();
-  }, [chatStageStyle]);
 
   const scrollToBottom = React.useCallback((behavior: ScrollBehavior = 'auto') => {
     userScrollUpUntilRef.current = 0;
@@ -794,10 +787,7 @@ export const ChatTimeline = React.memo(function ChatTimeline({
       const isLatestTurn = !hasActiveTurn && turn.turnId === lastCommittedTurnId;
       const entry = timelineCache.get(turn.turnId);
       const followedByAsk = turnIdsFollowedByAskReply.has(turn.turnId);
-      const leadingChainTone =
-        chatStageStyle === 'quiet-tactile' && turnStartsWithAskQuestionReply(turn)
-          ? pendingLeadingTone
-          : null;
+      const leadingChainTone = turnStartsWithAskQuestionReply(turn) ? pendingLeadingTone : null;
       const turnBlocks = flattenTurnToBlocks(turn, {
         mode: timelineDisplayMode,
         recentCount: timelineRecentCount,
@@ -807,8 +797,7 @@ export const ChatTimeline = React.memo(function ChatTimeline({
         isLatestTurn,
         hasSubsequentAskReply: followedByAsk,
         leadingChainTone,
-        trailingChainTone:
-          chatStageStyle === 'quiet-tactile' && followedByAsk ? 'lapis' : null,
+        trailingChainTone: followedByAsk ? 'lapis' : null,
         pendingApprovalToolIds: isLatestTurn ? blockedQuestionToolIds : undefined,
         continuationMarker: markerByFirstTurnId.get(turn.turnId) ?? null,
       });
@@ -824,15 +813,11 @@ export const ChatTimeline = React.memo(function ChatTimeline({
     return {
       committedBlocks: flat,
       firstBlockKeyByTurnId: firstKeyMap,
-      activeTurnLeadingChainTone:
-        chatStageStyle === 'quiet-tactile' && activeTurnStartsWithAskReply
-          ? pendingLeadingTone
-          : null,
+      activeTurnLeadingChainTone: activeTurnStartsWithAskReply ? pendingLeadingTone : null,
     };
   }, [
     activeTurnStartsWithAskReply,
     blockedQuestionToolIds,
-    chatStageStyle,
     committedTurns,
     displayRevision,
     hasActiveTurn,
@@ -877,7 +862,6 @@ export const ChatTimeline = React.memo(function ChatTimeline({
           isActiveTurn={false}
           isStreamingTail={false}
           isHydrated
-          chatStageStyle={chatStageStyle}
           pendingApprovalToolIds={isLatestTurn ? blockedQuestionToolIds : undefined}
           expandedDetails={entry.details}
           onToggleSegment={handleToggleBlockSegment}
@@ -906,7 +890,6 @@ export const ChatTimeline = React.memo(function ChatTimeline({
       canRollbackFilesSession,
       canRollbackSession,
       capabilities,
-      chatStageStyle,
       checkpointByTurnId,
       ensureTurnDisplay,
       firstBlockKeyByTurnId,
@@ -970,28 +953,6 @@ export const ChatTimeline = React.memo(function ChatTimeline({
     const matched = catalog.find((item) => item.harnessKind === kind);
     return matched?.displayName || 'Bamboo';
   }, [harnesses, sessionMeta.harnessKind]);
-
-  const editorialHeaderNode =
-    chatStageStyle === 'editorial-study' &&
-    (committedTurns.length > 0 || Boolean(sessionMeta.title)) ? (
-      <header
-        data-slot="editorial-study-header"
-        className="border-b border-border/75 pb-4 pt-1"
-      >
-        <div className="flex items-center gap-2 text-[11px] font-medium tracking-[0.04em] text-muted-foreground">
-          <span>{bootstrapProviderName}</span>
-          {sessionMeta.modelId ? (
-            <>
-              <span aria-hidden="true">·</span>
-              <span className="font-mono">{sessionMeta.modelId}</span>
-            </>
-          ) : null}
-        </div>
-        <h1 className="mt-1.5 font-serif text-[22px] font-medium leading-snug tracking-[-0.015em] text-foreground">
-          {sessionMeta.title || '未命名对话手记'}
-        </h1>
-      </header>
-    ) : null;
 
   const handleBootstrapAutoCollapseStarted = React.useCallback(() => {
     if (bootstrapRecord?.sessionId) {
@@ -1136,12 +1097,11 @@ export const ChatTimeline = React.memo(function ChatTimeline({
           columnStyle={stageMaxWidthStyle}
           className={cn(hasFloatingPlan ? 'pt-14' : 'pt-4')}
           header={
-            gapBanner || errorBanner || olderHistoryBanner || editorialHeaderNode || bootstrapSummaryNode ? (
+            gapBanner || errorBanner || olderHistoryBanner || bootstrapSummaryNode ? (
               <div style={stageMaxWidthStyle} className="mx-auto w-full space-y-3 pb-3">
                 {gapBanner}
                 {errorBanner}
                 {olderHistoryBanner}
-                {editorialHeaderNode}
                 {bootstrapSummaryNode}
               </div>
             ) : null

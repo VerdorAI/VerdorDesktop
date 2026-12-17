@@ -309,7 +309,7 @@ export interface TimelineStepProps {
   showConnector: boolean;
   /**
    * 轨道布局模式（`design/0052`）：
-   * - `'legacy'`（默认）：保留独立左 `w-5` 引线列，供 `editorial-study` / `precision-workbench` 与单测直调；
+   * - `'legacy'`（默认）：保留独立左 `w-5` 引线列，供独立时间轴与单测直调；
    * - `'semantic'`：左侧语义主轴由外层 `SemanticRailItem` / `SemanticSubStepItem` 承载，行内仅保留中性 Lucide 图标与内容。
    */
   railMode?: 'legacy' | 'semantic';

@@ -124,12 +124,11 @@ describe('BUG 0120 · Markdown 所见即所得块外壳空白收口、阅读/编
     expect(css).toContain('[data-edit-kind="list"][data-list-style="task"]');
     expect(css).toContain('.verdor-md-list-item-editing');
 
-    // 4. blockquote / alert 编辑态 padding 与渲染态 0.72em 1.05em（editorial 0.82em 1.18em）1:1 一致
+    // 4. blockquote / alert 编辑态 padding 与渲染态 0.72em 1.05em 1:1 一致
     const editQuoteStart = css.indexOf('.verdor-md-edit-surface[data-edit-kind="blockquote"]');
     expect(editQuoteStart).toBeGreaterThan(-1);
     const editQuoteSection = css.slice(editQuoteStart, editQuoteStart + 800);
     expect(editQuoteSection).toContain('padding: 0.72em 1.05em;');
-    expect(editQuoteSection).toContain('padding: 0.82em 1.18em;');
   });
 
   it('MarkdownWysiwygEditor 渲染含标题、分割线与多级列表的文档零 onChange 且块替换保持原文无损', () => {
@@ -154,7 +153,6 @@ describe('BUG 0120 · Markdown 所见即所得块外壳空白收口、阅读/编
         value={sample}
         filePath="docs/spec.md"
         workspaceRoot="/repo/demo"
-        preset="crisp"
         scale="md"
         comments={[]}
         onChange={onChangeSpy}

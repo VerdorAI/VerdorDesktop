@@ -2,13 +2,9 @@
  * `[Renderer]` 幽篁统一 Markdown 渲染引擎（`design/0023`）公开类型与场景策略契约。
  */
 
-import type {
-  MarkdownReadingScale,
-  MarkdownStreamingStyle,
-  MarkdownTypographyPreset,
-} from '@shared/types/index';
+import type { MarkdownReadingScale } from '@shared/types/index';
 
-export type { MarkdownTypographyPreset, MarkdownReadingScale, MarkdownStreamingStyle };
+export type { MarkdownReadingScale };
 
 // ==============================
 // 导出业务场景 Profile 与策略矩阵契约
@@ -56,7 +52,7 @@ export interface MarkdownProfileConfig {
   readonly imagePolicy: 'workspace-and-guarded-remote' | 'guarded-remote' | 'alt-only';
   /** 链接悬停与预取策略。 */
   readonly linkPolicy: 'smart-hover' | 'smart-no-prefetch' | 'external-safe-only';
-  /** 是否跟随用户的排版风格预设与字号尺度偏好。 */
+  /** 是否跟随用户的阅读字号尺度偏好。 */
   readonly allowUserPresetOverride: boolean;
 }
 
@@ -124,8 +120,6 @@ export interface VerdorMarkdownProps {
   readonly baseDir?: string;
   /** 工作区根目录（用于校验本地相对图片不越界）。 */
   readonly workspaceRoot?: string;
-  /** 可选局部覆写排版预设（缺省读取 `useUiStore.markdownPreset`）。 */
-  readonly presetOverride?: MarkdownTypographyPreset;
   /** 可选局部覆写字号尺度（缺省读取 `useUiStore.markdownScale`）。 */
   readonly scaleOverride?: MarkdownReadingScale;
   /** 代码块行级引用回调（与 `FilePreviewSheet` / 对话引用打通）。 */
