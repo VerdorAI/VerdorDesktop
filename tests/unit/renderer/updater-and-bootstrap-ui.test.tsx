@@ -1,6 +1,10 @@
 import * as React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  clampPercentInt,
+  resolveMonotonicUpdateProgress,
+} from '@shared/contracts/apis/updater';
 import type {
   DaemonBootstrapState,
   DesktopUpdaterBridge,
@@ -11,6 +15,7 @@ import type {
 import { DaemonBootstrapBanner } from '@/features/connection/DaemonBootstrapBanner';
 import { WelcomeOnboardingSplit } from '@/features/connection/WelcomeOnboardingSplit';
 import { LinkedServiceUpdatePanel } from '@/features/settings/components/LinkedServiceUpdatePanel';
+import { ReleaseNotesDialog } from '@/features/settings/components/ReleaseNotesDialog';
 import { ShortcutsAboutSection } from '@/features/settings/sections/ShortcutsAboutSection';
 import {
   resetVerdorClientForTests,
@@ -105,12 +110,16 @@ describe('Updater & Bootstrap UI (spec/0007 & spec/0008 compliant)', () => {
     expect(electronHtml).toContain('稳定版');
     expect(electronHtml).toContain('预览版');
     expect(electronHtml).not.toContain('v0.1.0');
+    // 默认无服务更新时仅聚焦 Desktop，不渲染服务更新行
+    expect(electronHtml).not.toContain('data-slot="settings-about-daemon-update-row"');
+    expect(electronHtml).not.toContain('data-slot="linked-service-update-panel"');
 
     setSimulatedRuntimeOverride('web');
     const webHtml = renderToStaticMarkup(React.createElement(ShortcutsAboutSection));
     expect(webHtml).toContain('data-slot="settings-about-check-update-btn"');
     expect(webHtml).toContain('data-slot="settings-about-update-channel"');
     expect(webHtml).toContain('幽篁网页端');
+    expect(webHtml).not.toContain('data-slot="settings-about-daemon-update-row"');
   });
 
   it('renders ephemeral local update button, busy confirmation dialog, and unauthorized remote copy guide', () => {
@@ -315,5 +324,57 @@ describe('Updater & Bootstrap UI (spec/0007 & spec/0008 compliant)', () => {
       }),
     );
     expect(downloadingHtml).toContain('正在下载服务…');
+  });
+
+  it('uses modal trigger for release notes and preserves monotonic progress without initial jump-back', () => {
+    const updater = makeMockUpdater({
+      desktopVersion: '0.2.0',
+      channel: 'stable',
+      checking: false,
+      checkedAt: '',
+      desktop: { status: 'idle', latestVersion: '0.2.0', mandatory: false, progressPercent: 0, releaseNotes: '', releaseUrl: '', error: '' },
+      service: null,
+      bootstrap: { status: 'ready', progressPercent: 100, targetVersion: '', binaryPath: '', error: '' },
+    });
+
+    const notesPanelHtml = renderToStaticMarkup(
+      React.createElement(LinkedServiceUpdatePanel, {
+        service: makeServiceInfo({
+          releaseNotes: '> [!IMPORTANT]\n> 本版本新增特性\n\n### 新增特性\n- 支持 `VERDOR_HOME`',
+        }),
+        updater,
+      }),
+    );
+    expect(notesPanelHtml).toContain('data-slot="linked-service-release-notes-btn"');
+    expect(notesPanelHtml).not.toContain('<details');
+    expect(notesPanelHtml).not.toContain('[!IMPORTANT]');
+
+    const serviceZeroHtml = renderToStaticMarkup(
+      React.createElement(LinkedServiceUpdatePanel, {
+        service: makeServiceInfo({ status: 'downloading', progressPercent: 0 }),
+        updater,
+      }),
+    );
+    expect(serviceZeroHtml).toContain('width:0%');
+    expect(serviceZeroHtml).not.toContain('width:10%');
+
+    const bootstrapZeroHtml = renderToStaticMarkup(
+      React.createElement(DaemonBootstrapBanner, {
+        bootstrap: { status: 'downloading', progressPercent: 0, targetVersion: '0.2.5', binaryPath: '', error: '' },
+        onRetryDownload: vi.fn(),
+        onSelectLocalBinary: vi.fn(),
+      }),
+    );
+    expect(bootstrapZeroHtml).toContain('width:0%');
+    expect(bootstrapZeroHtml).not.toContain('width:12%');
+
+    expect(clampPercentInt(undefined)).toBe(0);
+    expect(clampPercentInt(123)).toBe(100);
+    expect(resolveMonotonicUpdateProgress({ previousPercent: 0, incomingPercent: 1, stage: 'downloading' })).toBe(1);
+    expect(resolveMonotonicUpdateProgress({ previousPercent: 42, incomingPercent: 0, stage: 'downloading' })).toBe(42);
+    expect(resolveMonotonicUpdateProgress({ previousPercent: 42, incomingPercent: 15, stage: 'downloading' })).toBe(42);
+    expect(resolveMonotonicUpdateProgress({ previousPercent: 88, incomingPercent: 0, stage: 'verifying' })).toBe(88);
+    expect(resolveMonotonicUpdateProgress({ previousPercent: 88, incomingPercent: 0, stage: 'restarting' })).toBe(100);
+    expect(ReleaseNotesDialog.displayName).toBe('ReleaseNotesDialog');
   });
 });

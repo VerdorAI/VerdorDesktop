@@ -9,6 +9,7 @@
 import * as React from 'react';
 import { presentError } from '@/lib/presentError';
 import { FolderOpen, Globe, Loader2, RefreshCw } from 'lucide-react';
+import { clampPercentInt } from '@shared/contracts/apis/updater';
 import type { DaemonBootstrapState } from '@shared/contracts/desktop-api';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
@@ -44,12 +45,28 @@ export const DaemonBootstrapBanner: React.FC<DaemonBootstrapBannerProps> = ({
   onSkipToRemote,
   className,
 }) => {
+  const peakRef = React.useRef<{ key: string; value: number }>({ key: '', value: 0 });
   const isPreparing =
     bootstrap.status === 'checking' ||
     bootstrap.status === 'downloading' ||
     bootstrap.status === 'verifying';
   const isError = bootstrap.status === 'error';
   const isMissing = bootstrap.status === 'missing';
+
+  const cycleKey = bootstrap.targetVersion || '__bootstrap__';
+  let displayProgress = 0;
+  if (!isPreparing) {
+    peakRef.current = { key: cycleKey, value: 0 };
+  } else {
+    const rawPct =
+      bootstrap.status === 'verifying' ? 100 : clampPercentInt(bootstrap.progressPercent);
+    if (peakRef.current.key !== cycleKey) {
+      peakRef.current = { key: cycleKey, value: rawPct };
+    } else if (rawPct > peakRef.current.value) {
+      peakRef.current.value = rawPct;
+    }
+    displayProgress = peakRef.current.value;
+  }
 
   if (!isPreparing && !isError && !isMissing) {
     return null;
@@ -96,7 +113,7 @@ export const DaemonBootstrapBanner: React.FC<DaemonBootstrapBannerProps> = ({
             data-slot="daemon-bootstrap-percent"
             className="shrink-0 font-mono text-[12px] tabular text-primary"
           >
-            {bootstrap.progressPercent}%
+            {displayProgress}%
           </span>
         ) : null}
       </div>
@@ -105,16 +122,9 @@ export const DaemonBootstrapBanner: React.FC<DaemonBootstrapBannerProps> = ({
         <div className="space-y-1.5">
           <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
             <div
+              data-slot="daemon-bootstrap-progress-bar"
               className="h-full rounded-full bg-primary transition-[width] duration-200 ease-out"
-              style={{
-                width: `${Math.max(
-                  8,
-                  Math.min(
-                    100,
-                    bootstrap.status === 'verifying' ? 100 : bootstrap.progressPercent || 12,
-                  ),
-                )}%`,
-              }}
+              style={{ width: `${displayProgress}%` }}
             />
           </div>
           <p className="text-[11.5px] text-muted-foreground">

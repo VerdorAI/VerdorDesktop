@@ -34,6 +34,7 @@ import {
   mapProtoInstallKind,
   mapProtoUpdateStage,
   normalizeUpdateChannel,
+  resolveMonotonicUpdateProgress,
   resolveSafeUpdateOrigin,
   resolveServiceUpdateStrategy,
   stripLeadingV,
@@ -1299,14 +1300,19 @@ export class DesktopUpdaterService extends EventEmitter {
           updateOrigin: this.updateOriginOverride,
           fetcher: this.fetcher,
           onProgress: (p) => {
+            const nextStatus =
+              p.stage === 'checking'
+                ? 'checking'
+                : p.stage === 'verifying' || p.stage === 'staging'
+                  ? 'verifying'
+                  : 'downloading';
             this.updateBootstrap({
-              status:
-                p.stage === 'checking'
-                  ? 'checking'
-                  : p.stage === 'verifying' || p.stage === 'staging'
-                    ? 'verifying'
-                    : 'downloading',
-              progressPercent: p.progressPercent,
+              status: nextStatus,
+              progressPercent: resolveMonotonicUpdateProgress({
+                previousPercent: this.snapshot.bootstrap.progressPercent,
+                incomingPercent: p.progressPercent,
+                stage: nextStatus,
+              }),
               targetVersion: p.targetVersion,
               binaryPath: '',
               error: '',
@@ -1809,16 +1815,21 @@ export class DesktopUpdaterService extends EventEmitter {
         updateOrigin: this.updateOriginOverride,
         fetcher: this.fetcher,
         onProgress: (p) => {
+          const nextStatus =
+            p.stage === 'checking'
+              ? 'checking'
+              : p.stage === 'verifying'
+                ? 'verifying'
+                : p.stage === 'staging'
+                  ? 'staging'
+                  : 'downloading';
           this.patchService({
-            status:
-              p.stage === 'checking'
-                ? 'checking'
-                : p.stage === 'verifying'
-                  ? 'verifying'
-                  : p.stage === 'staging'
-                    ? 'staging'
-                    : 'downloading',
-            progressPercent: p.progressPercent,
+            status: nextStatus,
+            progressPercent: resolveMonotonicUpdateProgress({
+              previousPercent: this.snapshot.service?.progressPercent,
+              incomingPercent: p.progressPercent,
+              stage: nextStatus,
+            }),
             latestVersion: p.targetVersion || service.latestVersion,
           });
         },
@@ -2019,9 +2030,22 @@ export class DesktopUpdaterService extends EventEmitter {
           if (nextStatus === 'error') {
             failedError = frame.message || frame.errorCode || '服务更新失败';
           }
+          const resolvedStatus =
+            nextStatus === 'idle' ? this.snapshot.service?.status ?? 'checking' : nextStatus;
+          const resolvedProgress =
+            resolvedStatus === 'error' ||
+            resolvedStatus === 'blocked_busy' ||
+            resolvedStatus === 'available' ||
+            resolvedStatus === 'idle'
+              ? 0
+              : resolveMonotonicUpdateProgress({
+                  previousPercent: this.snapshot.service?.progressPercent,
+                  incomingPercent: frame.progressPercent,
+                  stage: resolvedStatus,
+                });
           this.patchService({
-            status: nextStatus === 'idle' ? this.snapshot.service?.status ?? 'checking' : nextStatus,
-            progressPercent: frame.progressPercent ?? this.snapshot.service?.progressPercent ?? 0,
+            status: resolvedStatus,
+            progressPercent: resolvedProgress,
             latestVersion: targetVersion || this.snapshot.service?.latestVersion || service.latestVersion,
             activeTurnCount: frame.activeTurnCount ?? 0,
             runningTaskCount: frame.runningTaskCount ?? 0,
@@ -2293,12 +2317,17 @@ export class DesktopUpdaterService extends EventEmitter {
         signal: controller.signal,
         onProgress: (ev) => {
           if (isStale()) return;
+          const nextStage = ev.stage === 'verifying' ? 'verifying' : 'downloading';
           this.updateSnapshot({
             ...this.snapshot,
             desktop: {
               ...this.snapshot.desktop,
-              status: ev.stage === 'verifying' ? 'verifying' : 'downloading',
-              progressPercent: ev.progressPercent,
+              status: nextStage,
+              progressPercent: resolveMonotonicUpdateProgress({
+                previousPercent: this.snapshot.desktop.progressPercent,
+                incomingPercent: ev.progressPercent,
+                stage: nextStage,
+              }),
               downloadedBytes: ev.downloadedBytes,
               totalBytes: ev.totalBytes,
               bytesPerSecond: ev.bytesPerSecond,
@@ -2410,7 +2439,11 @@ export class DesktopUpdaterService extends EventEmitter {
         desktop: {
           ...this.snapshot.desktop,
           status: 'downloading',
-          progressPercent: Math.round(progress?.percent ?? 0),
+          progressPercent: resolveMonotonicUpdateProgress({
+            previousPercent: this.snapshot.desktop.progressPercent,
+            incomingPercent: progress?.percent,
+            stage: 'downloading',
+          }),
         },
       });
     });

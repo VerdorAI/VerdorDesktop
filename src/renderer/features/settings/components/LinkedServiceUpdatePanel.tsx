@@ -14,15 +14,18 @@ import {
   ArrowUpCircle,
   Check,
   Copy,
+  FileText,
   Loader2,
   RefreshCw,
 } from 'lucide-react';
+import { clampPercentInt } from '@shared/contracts/apis/updater';
 import type {
   DesktopUpdaterBridge,
   LinkedServiceUpdateInfo,
 } from '@shared/contracts/desktop-api';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
+import { ReleaseNotesDialog } from './ReleaseNotesDialog';
 
 // ==============================
 // 导出属性契约与组件实现
@@ -54,6 +57,8 @@ export const LinkedServiceUpdatePanel: React.FC<LinkedServiceUpdatePanelProps> =
 }) => {
   const [copiedKey, setCopiedKey] = React.useState<'cmd' | 'err' | null>(null);
   const [dismissedBusyPrompt, setDismissedBusyPrompt] = React.useState(false);
+  const [notesOpen, setNotesOpen] = React.useState(false);
+  const progressPeakRef = React.useRef<{ key: string; value: number }>({ key: '', value: 0 });
 
   React.useEffect(() => {
     if (service?.status === 'blocked_busy') {
@@ -70,6 +75,22 @@ export const LinkedServiceUpdatePanel: React.FC<LinkedServiceUpdatePanelProps> =
     service.status === 'verifying' ||
     service.status === 'staging' ||
     service.status === 'restarting';
+
+  // 同一次活跃更新周期内保持进度单调非减，退出活跃期或目标版本变化时清零
+  const progressCycleKey = `${service.currentVersion}->${service.latestVersion}`;
+  let displayProgress = 0;
+  if (!isBusyStage) {
+    progressPeakRef.current = { key: progressCycleKey, value: 0 };
+  } else {
+    const rawPct =
+      service.status === 'restarting' ? 100 : clampPercentInt(service.progressPercent);
+    if (progressPeakRef.current.key !== progressCycleKey) {
+      progressPeakRef.current = { key: progressCycleKey, value: rawPct };
+    } else if (rawPct > progressPeakRef.current.value) {
+      progressPeakRef.current.value = rawPct;
+    }
+    displayProgress = progressPeakRef.current.value;
+  }
 
   const canTriggerUpdate =
     Boolean(updater) &&
@@ -104,7 +125,7 @@ export const LinkedServiceUpdatePanel: React.FC<LinkedServiceUpdatePanelProps> =
 
   const progressStageText =
     service.status === 'downloading'
-      ? `正在下载服务更新 v${service.latestVersion}（${service.progressPercent}%）`
+      ? `正在下载服务更新 v${service.latestVersion}（${displayProgress}%）`
       : service.status === 'verifying'
         ? `正在校验服务更新包 v${service.latestVersion}…`
         : service.status === 'staging'
@@ -188,7 +209,7 @@ export const LinkedServiceUpdatePanel: React.FC<LinkedServiceUpdatePanelProps> =
         </div>
       </div>
 
-      {/* 流式下载 / 校验 / 替换 / 重启进度条 */}
+      {/* 流式下载 / 校验 / 替换 / 重启进度条（严格单调推进，0% 不伪造初始假进度） */}
       {isBusyStage ? (
         <div data-slot="linked-service-progress" className="space-y-1.5">
           <div className="flex items-center gap-2 text-[12px] text-foreground">
@@ -197,8 +218,9 @@ export const LinkedServiceUpdatePanel: React.FC<LinkedServiceUpdatePanelProps> =
           </div>
           <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
             <div
+              data-slot="linked-service-progress-bar"
               className="h-full rounded-full bg-primary transition-[width] duration-200 ease-out"
-              style={{ width: `${Math.max(6, Math.min(100, service.progressPercent || 10))}%` }}
+              style={{ width: `${displayProgress}%` }}
             />
           </div>
         </div>
@@ -250,14 +272,55 @@ export const LinkedServiceUpdatePanel: React.FC<LinkedServiceUpdatePanelProps> =
         </div>
       ) : null}
 
-      {/* 发行说明（有更新且含说明时提供可折叠阅读区） */}
+      {/* 发行说明入口：点击弹出统一 Markdown 渲染模态框 */}
       {service.hasUpdate && service.releaseNotes.trim() ? (
-        <details className="text-[12px] text-muted-foreground">
-          <summary className="cursor-pointer hover:text-foreground">查看新版本更新说明</summary>
-          <div className="mt-1.5 max-h-36 select-text overflow-auto whitespace-pre-wrap rounded-md border border-border bg-background/80 p-2.5 text-[12px] leading-relaxed text-foreground">
-            {service.releaseNotes.trim()}
+        <>
+          <div>
+            <button
+              type="button"
+              data-slot="linked-service-release-notes-btn"
+              onClick={() => setNotesOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-md px-1.5 py-1 text-[12px] font-medium text-primary tx-fast cursor-pointer hover:bg-primary/10"
+            >
+              <FileText className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+              <span>查看新版本更新说明</span>
+            </button>
           </div>
-        </details>
+          <ReleaseNotesDialog
+            open={notesOpen}
+            onOpenChange={setNotesOpen}
+            title="已连设备服务更新说明"
+            currentVersion={service.currentVersion}
+            latestVersion={service.latestVersion}
+            releaseNotes={service.releaseNotes}
+            releaseUrl={service.releaseUrl}
+            subtitle={
+              service.os || service.arch
+                ? `目标运行环境：${[service.os, service.arch].filter(Boolean).join(' / ')}`
+                : undefined
+            }
+            primaryAction={
+              canTriggerUpdate && !isBusyStage && service.status !== 'blocked_busy' ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() => {
+                    setNotesOpen(false);
+                    void updater?.updateLinkedService();
+                  }}
+                  className="h-7 gap-1.5 px-2.5 text-[12px]"
+                >
+                  <ArrowUpCircle className="size-3.5" strokeWidth={1.75} />
+                  <span>
+                    {service.updateStrategy === 'desktop_managed_ephemeral'
+                      ? '更新服务'
+                      : '更新并重启服务'}
+                  </span>
+                </Button>
+              ) : undefined
+            }
+          />
+        </>
       ) : null}
 
       {/* 未授权远端或只读托管节点指引 + 一键复制宿主机升级命令 + L3 折叠排障说明 */}

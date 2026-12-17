@@ -386,3 +386,47 @@ export function resolveServiceUpdateStrategy(input: {
   }
   return 'external_guide';
 }
+
+/** 将任意原始百分比规整为 `[0, 100]` 闭区间整数（非法或 `NaN` 视为 `0`）。 */
+export function clampPercentInt(value?: number | null): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    return 0;
+  }
+  return Math.min(100, Math.max(0, Math.round(value)));
+}
+
+/**
+ * 将同一次更新周期内的下载 / 校验 / 替换进度钳位为单调非减百分比（`[0, 100]`），
+ * 防止 Protobuf 零值控制帧、多源回退或跨阶段切帧导致进度条倒退。
+ */
+export function resolveMonotonicUpdateProgress(input: {
+  readonly previousPercent?: number | null;
+  readonly incomingPercent?: number | null;
+  readonly stage:
+    | 'checking'
+    | 'downloading'
+    | 'verifying'
+    | 'staging'
+    | 'restarting'
+    | 'downloaded'
+    | 'ready'
+    | 'up-to-date'
+    | 'installing';
+}): number {
+  const prev = clampPercentInt(input.previousPercent);
+  const next = clampPercentInt(input.incomingPercent);
+
+  if (
+    input.stage === 'downloaded' ||
+    input.stage === 'ready' ||
+    input.stage === 'up-to-date' ||
+    input.stage === 'restarting' ||
+    input.stage === 'installing'
+  ) {
+    return 100;
+  }
+  if (input.stage === 'checking') {
+    return prev;
+  }
+  return Math.max(prev, next);
+}

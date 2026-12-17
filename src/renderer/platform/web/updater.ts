@@ -19,6 +19,7 @@ import {
   mapProtoInstallKind,
   mapProtoUpdateStage,
   normalizeUpdateChannel,
+  resolveMonotonicUpdateProgress,
   resolveSafeUpdateOrigin,
   resolveServiceUpdateStrategy,
   stripLeadingV,
@@ -388,9 +389,22 @@ export class WebUpdaterBridge implements DesktopUpdaterBridge {
           if (nextStatus === 'error') {
             failedError = frame.message || frame.errorCode || '远端服务更新失败';
           }
+          const resolvedStatus =
+            nextStatus === 'idle' ? this.snapshot.service?.status ?? 'checking' : nextStatus;
+          const resolvedProgress =
+            resolvedStatus === 'error' ||
+            resolvedStatus === 'blocked_busy' ||
+            resolvedStatus === 'available' ||
+            resolvedStatus === 'idle'
+              ? 0
+              : resolveMonotonicUpdateProgress({
+                  previousPercent: this.snapshot.service?.progressPercent,
+                  incomingPercent: frame.progressPercent,
+                  stage: resolvedStatus,
+                });
           this.patchService({
-            status: nextStatus === 'idle' ? this.snapshot.service?.status ?? 'checking' : nextStatus,
-            progressPercent: frame.progressPercent ?? this.snapshot.service?.progressPercent ?? 0,
+            status: resolvedStatus,
+            progressPercent: resolvedProgress,
             latestVersion: targetVersion || this.snapshot.service?.latestVersion || service.latestVersion,
             activeTurnCount: frame.activeTurnCount ?? 0,
             runningTaskCount: frame.runningTaskCount ?? 0,
