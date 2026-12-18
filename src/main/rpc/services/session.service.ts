@@ -66,10 +66,12 @@ import {
   type SessionTagDefinition__Output,
   type SuggestSessionTagsResponse__Output,
   type UpdateSessionMetadataInput,
+  type ErrorWithStructuredInfo,
   type UpsertSessionRightSideStateInput,
   type UpsertSessionRightSideStateResult,
   type UpsertTagDefinitionInput,
 } from '../../../shared/types';
+import { logMainWarn } from '../../app/logger';
 import { formatGrpcError, type GrpcClientPool } from '../client-pool';
 import type { RpcStreamHub } from '../stream-hub';
 
@@ -296,42 +298,66 @@ export class SessionRpcService {
   }
 
   private invokeArchive<T>(
+    meta: { op: string; sessionId: string; force?: boolean },
     call: (done: grpc.requestCallback<T>) => void,
   ): Promise<T> {
     return new Promise((resolve, reject) => {
       call((err, res) => {
-        if (err) reject(formatGrpcError(err));
-        else if (!res) reject(new Error('会话归档服务返回空响应'));
-        else resolve(res);
+        if (err) {
+          const formatted = formatGrpcError(err) as ErrorWithStructuredInfo;
+          logMainWarn('archive', `${meta.op} failed`, {
+            sessionId: meta.sessionId,
+            ...(meta.force !== undefined ? { force: meta.force } : {}),
+            grpcCode: formatted.grpcCode,
+            errorReason: formatted.errorReason,
+            error: formatted.message,
+          });
+          reject(formatted);
+        } else if (!res) {
+          logMainWarn('archive', `${meta.op} returned empty response`, {
+            sessionId: meta.sessionId,
+          });
+          reject(new Error('会话归档服务返回空响应'));
+        } else {
+          resolve(res);
+        }
       });
     });
   }
 
   public archiveSession(req: ArchiveRequest['archive'], nodeId?: string) {
     const conn = this.pool.require('SessionService', nodeId);
-    return this.invokeArchive<ArchiveResponse['archive']>((done) =>
-      conn.session.archiveSession(req, conn.buildMetadata(), conn.buildCallOptions(), done),
+    return this.invokeArchive<ArchiveResponse['archive']>(
+      { op: 'archiveSession', sessionId: req.sessionId, force: req.force },
+      (done) =>
+        conn.session.archiveSession(req, conn.buildMetadata(), conn.buildCallOptions(), done),
     );
   }
 
   public unarchiveSession(req: ArchiveRequest['unarchive'], nodeId?: string) {
     const conn = this.pool.require('SessionService', nodeId);
-    return this.invokeArchive<ArchiveResponse['unarchive']>((done) =>
-      conn.session.unarchiveSession(req, conn.buildMetadata(), conn.buildCallOptions(), done),
+    return this.invokeArchive<ArchiveResponse['unarchive']>(
+      { op: 'unarchiveSession', sessionId: req.sessionId },
+      (done) =>
+        conn.session.unarchiveSession(req, conn.buildMetadata(), conn.buildCallOptions(), done),
     );
   }
 
   public getSessionArchiveSnapshot(req: ArchiveRequest['snapshot'], nodeId?: string) {
     const conn = this.pool.require('SessionService', nodeId);
-    return this.invokeArchive<ArchiveResponse['snapshot']>((done) =>
-      conn.session.getSessionArchiveSnapshot(req, conn.buildMetadata(), conn.buildCallOptions(), done),
+    return this.invokeArchive<ArchiveResponse['snapshot']>(
+      { op: 'getSessionArchiveSnapshot', sessionId: req.sessionId },
+      (done) =>
+        conn.session.getSessionArchiveSnapshot(req, conn.buildMetadata(), conn.buildCallOptions(), done),
     );
   }
 
   public reclaimArchivedWorktree(req: ArchiveRequest['reclaim'], nodeId?: string) {
     const conn = this.pool.require('SessionService', nodeId);
-    return this.invokeArchive<ArchiveResponse['reclaim']>((done) =>
-      conn.session.reclaimArchivedWorktree(req, conn.buildMetadata(), conn.buildCallOptions(), done),
+    return this.invokeArchive<ArchiveResponse['reclaim']>(
+      { op: 'reclaimArchivedWorktree', sessionId: req.sessionId },
+      (done) =>
+        conn.session.reclaimArchivedWorktree(req, conn.buildMetadata(), conn.buildCallOptions(), done),
     );
   }
 

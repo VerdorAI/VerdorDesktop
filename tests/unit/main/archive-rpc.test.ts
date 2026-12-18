@@ -2,6 +2,7 @@ import { expect, it, vi } from 'vitest';
 import { SessionRpcService } from '../../../src/main/rpc/services/session.service';
 import { ConfigRpcService } from '../../../src/main/rpc/services/config.service';
 import type { GrpcClientPool } from '../../../src/main/rpc/client-pool';
+import { DesktopMainLogger } from '../../../src/main/app/logger';
 
 it('Electron RPC 保留归档能力、恢复冲突和回收结果，配置仅发送改动字段', async () => {
   const unary = (response: unknown) => vi.fn((
@@ -32,4 +33,39 @@ it('Electron RPC 保留归档能力、恢复冲突和回收结果，配置仅发
   const settings = new ConfigRpcService(pool as unknown as GrpcClientPool);
   expect(await settings.updateSettings({ archivedWorktreeTtlDays: 0 })).toMatchObject({ archiveSupported: true });
   expect(config.updateSettings.mock.calls[0]?.[0]).toEqual({ archivedWorktreeTtlDays: 0 });
+});
+
+it('BUG 0162：归档 RPC 失败时主进程记录脱敏结构化告警日志并保留错误对象', async () => {
+  const warnSpy = vi.spyOn(DesktopMainLogger.prototype, 'warn').mockImplementation(() => {});
+  const { initDesktopMainLogger } = await import('../../../src/main/app/logger');
+  initDesktopMainLogger('/tmp/verdor-test-unused-desktop.log');
+  try {
+    const grpcErr = Object.assign(new Error('cannot snapshot switchboard'), {
+      code: 9,
+      details: 'cannot snapshot switchboard',
+    });
+    const session = {
+      archiveSession: vi.fn((_req: unknown, _md: unknown, _opts: unknown, done: (err: Error | null, res: null) => void) =>
+        done(grpcErr, null),
+      ),
+    };
+    const pool = {
+      require: vi.fn(() => ({ session, buildMetadata: () => ({}), buildCallOptions: () => ({}) })),
+    };
+    const service = new SessionRpcService(pool as unknown as GrpcClientPool);
+    await expect(service.archiveSession({ sessionId: 'sess-fail', force: false })).rejects.toThrow(
+      '[gRPC FAILED_PRECONDITION] cannot snapshot switchboard',
+    );
+    expect(warnSpy).toHaveBeenCalledWith(
+      'archive',
+      'archiveSession failed',
+      expect.objectContaining({
+        sessionId: 'sess-fail',
+        force: false,
+        grpcCode: 9,
+      }),
+    );
+  } finally {
+    warnSpy.mockRestore();
+  }
 });

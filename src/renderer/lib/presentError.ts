@@ -1,3 +1,5 @@
+import { extractStructuredErrorInfo } from '@shared/types/index';
+
 // 数组下标与 gRPC 标准状态码一致。仅在展示边界解释错误，不替换业务层持有的异常。
 const statuses = [
   'OK', 'CANCELLED', 'UNKNOWN', 'INVALID_ARGUMENT', 'DEADLINE_EXCEEDED', 'NOT_FOUND',
@@ -36,6 +38,70 @@ function statusName(code: unknown): string | undefined {
 
 const diagnosticCodes = /\b(?:ECONNREFUSED|ECONNRESET|ENOTFOUND|ETIMEDOUT|EACCES|ENOENT|EADDRINUSE|ERR_TLS_CERT_ALTNAME_INVALID)\b/;
 
+function formatStructuredReasonHint(
+  reason: string,
+  meta?: Readonly<Record<string, string>>,
+): string | undefined {
+  const mount = meta?.mount_alias?.trim() ? `「${meta.mount_alias.trim()}」` : '关联仓库';
+  const rel = meta?.relative_path?.trim() ? `（${meta.relative_path.trim()}）` : '';
+  switch (reason) {
+    case 'SESSION_HAS_PENDING_DELIVERIES':
+      return '当前对话或子对话仍有待发送内容，或正在唤醒中，请处理完后再归档';
+    case 'SESSION_BUSY_CONFIRM_REQUIRED':
+      return '当前对话或子对话仍在运行或等待确认，请确认中止后再归档';
+    case 'SESSION_NEEDS_ATTENTION':
+      return '当前对话仍有未读更新或进行中的任务，暂不自动归档';
+    case 'SESSION_ARCHIVED_READ_ONLY':
+      return '当前对话已归档，恢复后方可继续操作';
+    case 'ARCHIVE_PARENT_REQUIRED':
+      return '子对话不支持单独操作，请归档或恢复对应的主对话';
+    case 'ARCHIVE_TURN_STOP_TIMEOUT':
+      return '未能及时停止当前运行中的任务，已保留为活跃对话，请稍后重试';
+    case 'ARCHIVE_DIR_UNAVAILABLE':
+      return '节点归档存储目录不可用，请检查磁盘空间与目录权限后重试';
+    case 'ARCHIVE_SNAPSHOT_NESTED_REPO':
+      return `保存工作区快照失败：${mount}中存在无法备份的嵌套 Git 仓库${rel}，请移出或忽略后重试`;
+    case 'ARCHIVE_SNAPSHOT_UNSUPPORTED_FILE':
+      return `保存工作区快照失败：${mount}中存在不支持备份的文件${rel}，请检查后重试`;
+    case 'ARCHIVE_SNAPSHOT_PATCH_TOO_LARGE':
+      return `保存工作区快照失败：${mount}的未提交改动超出 16 MiB 上限，请先提交或清理部分改动后重试`;
+    case 'ARCHIVE_SNAPSHOT_TIMEOUT':
+      return `保存工作区快照超时：${mount}响应过慢，请稍后重试或减少大改动`;
+    case 'ARCHIVE_SNAPSHOT_MISSING_DIR':
+      return `保存工作区快照失败：找不到${mount}的本地目录，请确认目录仍存在后重试`;
+    case 'ARCHIVE_SNAPSHOT_FAILED':
+      return `保存工作区快照失败：${mount}状态异常，请检查仓库状态后重试`;
+    case 'ARCHIVE_SKIPPED_FILES_BLOCK_RECLAIM':
+      return `工作区${mount}包含未封存的大文件、嵌套仓库或软链，已保留工作树以免丢失数据`;
+    case 'ARCHIVE_WORKTREE_DIRTY':
+      return '自动释放仅适用于干净的工作树，当前工作树已保留';
+    case 'ARCHIVE_WORKTREE_SHARED':
+      return '该工作树仍被其他会话使用或归属已变更，已保留工作树';
+    case 'ARCHIVE_WORKTREE_CONTAINS_REPO':
+      return '该工作树内包含已登记的仓库，无法自动移除';
+    case 'ARCHIVE_WORKTREE_UNMANAGED':
+      return '当前目录不是可释放的托管工作树';
+    case 'ARCHIVE_VERIFY_FAILED':
+      return '工作区或归档快照已发生变化，已取消释放以免丢失改动';
+    case 'ARCHIVE_RECLAIM_NOT_ELIGIBLE':
+      return '当前归档不符合释放工作树的条件，请刷新后重试';
+    case 'ARCHIVE_RECLAIM_UNAVAILABLE':
+      return '当前节点暂不支持释放工作树空间';
+    case 'ARCHIVE_MOUNT_CHANGED':
+      return '工作区挂载归属已变化，已取消释放';
+    case 'ARCHIVE_PATCH_UNAVAILABLE':
+      return '读取归档差异内容失败，请检查快照是否完整';
+    case 'ARCHIVE_PATCH_TOO_LARGE':
+      return '归档差异内容过大，请按单个工作区查看';
+    case 'ARCHIVE_PATCH_INVALID_UTF8':
+      return '归档差异包含非文本编码内容，无法直接预览';
+    case 'ARCHIVE_MOUNT_NOT_FOUND':
+      return '找不到对应的归档工作区快照';
+    default:
+      return undefined;
+  }
+}
+
 /** 只收录已知诊断标识，避免将地址、请求参数和凭据送入剪贴板。 */
 export function connectionDiagnostic(error: string | null): string {
   return presentError(error).detail ?? diagnosticCodes.exec(error ?? '')?.[0] ?? '未收到可用的连接诊断信息';
@@ -45,6 +111,7 @@ export function connectionDiagnostic(error: string | null): string {
 export function presentError(error: unknown, action?: string, streamCode?: string) {
   const fields = error as { message?: unknown; grpcCode?: unknown; code?: unknown } | null;
   const text = String(fields?.message ?? error ?? '').trim();
+  const structuredInfo = extractStructuredErrorInfo(error);
   const lowerText = text.toLowerCase();
   // 识别外部引擎在提问等待态（ask_question）拒收媒体附件或未决提问拒单的协议错误，统一收敛为友好中文提示（BUG 0159 / spec/0007）。
   if (
@@ -77,6 +144,19 @@ export function presentError(error: unknown, action?: string, streamCode?: strin
     ?? statusName(bracket?.[1])
     ?? (http ? statusName(/"code"\s*:\s*"(\w+)"/.exec(text)?.[1]) ?? httpCodes[http] : undefined);
   const network = /^(?:TypeError: )?(?:failed to fetch|network error|load failed|fetch failed)$/i.test(text);
+  if (structuredInfo) {
+    const mapped = formatStructuredReasonHint(structuredInfo.reason, structuredInfo.metadata);
+    const safeReasonCode = /^[A-Z0-9_]{2,64}$/.test(structuredInfo.reason) ? structuredInfo.reason : undefined;
+    if (mapped) {
+      const prefix = action ?? /^([\u4e00-\u9fff ]{1,20}失败)[:：]/.exec(text)?.[1];
+      const status = code ?? 'FAILED_PRECONDITION';
+      const detail = [`gRPC ${status}`, safeReasonCode].filter(Boolean).join(' · ');
+      return {
+        message: prefix && !mapped.startsWith(prefix) ? `${prefix}：${mapped}` : mapped,
+        detail,
+      };
+    }
+  }
   if (!code && !grpc && !connect && !network && !streamCode && fields?.grpcCode == null && text) {
     return { message: text, detail: undefined };
   }
@@ -87,7 +167,10 @@ export function presentError(error: unknown, action?: string, streamCode?: strin
   const reason = text.slice(grpc ? grpc.index + grpc[0].length : 0).trim();
   const safeReason = /^[\u4e00-\u9fff，。！、]{2,60}$/.test(reason) && !/密码|凭据|令牌|密钥|口令|失败$/.test(reason);
   const hint = safeReason ? reason : hints[status] ?? '暂时无法完成操作，请稍后重试';
-  const detail = [`gRPC ${status}`, http && `HTTP ${http}`, diagnosticCodes.exec(text)?.[0]]
+  const safeReasonCode = structuredInfo?.reason && /^[A-Z0-9_]{2,64}$/.test(structuredInfo.reason)
+    ? structuredInfo.reason
+    : undefined;
+  const detail = [`gRPC ${status}`, http && `HTTP ${http}`, safeReasonCode, diagnosticCodes.exec(text)?.[0]]
     .filter(Boolean).join(' · ');
   return { message: prefix && !hint.startsWith(prefix) ? `${prefix}：${hint}` : hint, detail };
 }

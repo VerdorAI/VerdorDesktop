@@ -93,16 +93,12 @@ export const useArchiveStore = create<ArchiveState>((set, get) => ({
     checkDevice(generation);
     if (get().archivingSessionIds[sessionId]) return;
 
-    // 1. 立即置入在途归档态，让 Sidebar 条目瞬间展示 Loading 并阻止重复触发（bugs/0090）
+    // 1. 立即置入在途归档态，让 Sidebar 条目瞬间展示 Loading 并阻止重复触发（bugs/0090）。
+    // BUG 0115 / BUG 0162：严禁在归档 RPC 确认成功前提前调用 openNewSessionDraft() 踢出当前活跃会话；
+    // 统一由 ArchiveProvider 在 RPC 成功后执行 onExitActiveSession。
     set((prev) => ({
       archivingSessionIds: { ...prev.archivingSessionIds, [sessionId]: true },
     }));
-
-    // 2. 若归档的是当前正在查看的对话，不等后端 RPC 返回即刻退回默认/新建对话草稿态
-    const sessions = useSessionStore.getState();
-    if (sessions.activeSessionId === sessionId) {
-      sessions.openNewSessionDraft();
-    }
 
     try {
       await getVerdorClient().archiveSession({ sessionId, force });

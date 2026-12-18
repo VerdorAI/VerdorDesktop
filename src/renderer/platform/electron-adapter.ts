@@ -23,6 +23,7 @@ import type {
 import {
   DEFAULT_PROVIDER_PRESETS,
   createUnimplementedResolveModelMetadataResponse,
+  deserializeStructuredIpcError,
   normalizeImportSkillResponse,
   normalizeProviderUsageDetail,
   normalizeRefreshProviderQuota,
@@ -556,19 +557,27 @@ export class ElectronIpcAdapter implements VerdorClient {
   }
 
   archiveSession(req: ArchiveRequest['archive']) {
-    return this.bridge.archiveSession(req);
+    return this.bridge.archiveSession(req).catch((err) => {
+      throw deserializeStructuredIpcError(err);
+    });
   }
 
   unarchiveSession(req: ArchiveRequest['unarchive']) {
-    return this.bridge.unarchiveSession(req);
+    return this.bridge.unarchiveSession(req).catch((err) => {
+      throw deserializeStructuredIpcError(err);
+    });
   }
 
   getSessionArchiveSnapshot(req: ArchiveRequest['snapshot']) {
-    return this.bridge.getSessionArchiveSnapshot(req);
+    return this.bridge.getSessionArchiveSnapshot(req).catch((err) => {
+      throw deserializeStructuredIpcError(err);
+    });
   }
 
   reclaimArchivedWorktree(req: ArchiveRequest['reclaim']) {
-    return this.bridge.reclaimArchivedWorktree(req);
+    return this.bridge.reclaimArchivedWorktree(req).catch((err) => {
+      throw deserializeStructuredIpcError(err);
+    });
   }
 
   listSessions(
@@ -764,7 +773,9 @@ export class ElectronIpcAdapter implements VerdorClient {
   /** 原位无损回退指定会话轮次（Inclusive）并返回重编辑预填载荷。 */
   rollbackSession(req: RollbackSessionInput): Promise<RollbackSessionResponse__Output> {
     if (typeof this.bridge.rollbackSession === 'function') {
-      return this.bridge.rollbackSession(req);
+      return this.bridge.rollbackSession(req).catch((err) => {
+        throw deserializeStructuredIpcError(err);
+      });
     }
     return Promise.reject(new Error('当前连接暂不支持原位回退对话'));
   }
@@ -772,7 +783,9 @@ export class ElectronIpcAdapter implements VerdorClient {
   /** 原位对称恢复最近一次回退的对话轮次与/或工作区文件。 */
   redoSession(req: RedoSessionInput): Promise<RedoSessionResponse__Output> {
     if (typeof this.bridge.redoSession === 'function') {
-      return this.bridge.redoSession(req);
+      return this.bridge.redoSession(req).catch((err) => {
+        throw deserializeStructuredIpcError(err);
+      });
     }
     return Promise.reject(new Error('当前连接暂不支持恢复已回退的对话'));
   }
@@ -1292,6 +1305,26 @@ export class ElectronIpcAdapter implements VerdorClient {
       return Promise.reject(new Error('UNIMPLEMENTED: ConfigService.SetDefaultHarnessAccount'));
     }
     return this.bridge.setDefaultHarnessAccount(req);
+  }
+
+  /** 读取指定外部引擎与账号的原生第三方模型配置（BUG 0160）。 */
+  getHarnessThirdPartyModels(
+    req: import('@shared/types/index').GetHarnessThirdPartyModelsInput,
+  ): Promise<import('@shared/types/index').GetHarnessThirdPartyModelsResponse__Output> {
+    if (typeof this.bridge.getHarnessThirdPartyModels !== 'function') {
+      return Promise.reject(new Error('UNIMPLEMENTED: ConfigService.GetHarnessThirdPartyModels'));
+    }
+    return this.bridge.getHarnessThirdPartyModels(req);
+  }
+
+  /** 双向同步写回外部引擎原生第三方模型配置（BUG 0160）。 */
+  saveHarnessThirdPartyModels(
+    req: import('@shared/types/index').SaveHarnessThirdPartyModelsInput,
+  ): Promise<import('@shared/types/index').SaveHarnessThirdPartyModelsResponse__Output> {
+    if (typeof this.bridge.saveHarnessThirdPartyModels !== 'function') {
+      return Promise.reject(new Error('UNIMPLEMENTED: ConfigService.SaveHarnessThirdPartyModels'));
+    }
+    return this.bridge.saveHarnessThirdPartyModels(req);
   }
 
   /** 新增或更新自定义外部编码助手（脱敏仅回传 envKeys）。 */

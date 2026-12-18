@@ -108,7 +108,7 @@ describe('W3 归档交互', () => {
     expect(reclaim).toHaveBeenCalledWith('idle');
   });
 
-  it('BUG 0090：归档发起瞬间即置入 archivingSessionIds 并立即退出当前对话，失败后恢复常态', async () => {
+  it('BUG 0090 & 0162：归档发起瞬间置入 archivingSessionIds 但不提前退出当前对话，失败后恢复常态', async () => {
     let resolveArchive!: () => void;
     let rejectArchive!: (err: Error) => void;
     const archiveSession = vi.fn()
@@ -134,10 +134,10 @@ describe('W3 归档交互', () => {
       archivingSessionIds: {},
     });
 
-    // 1. 归档当前活跃会话：不等 RPC 返回即刻置 Loading 且退出当前会话
+    // 1. 归档当前活跃会话：立即置 Loading 并防重入，但 RPC 确认前严禁提前调用 openNewSessionDraft（BUG 0115 / BUG 0162）
     const p1 = useArchiveStore.getState().archive('idle', false);
     expect(useArchiveStore.getState().archivingSessionIds.idle).toBe(true);
-    expect(openNewSessionDraft).toHaveBeenCalledTimes(1);
+    expect(openNewSessionDraft).not.toHaveBeenCalled();
     expect(archiveSession).toHaveBeenCalledWith({ sessionId: 'idle', force: false });
 
     // 同会话重入被忽略

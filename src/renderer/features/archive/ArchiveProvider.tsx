@@ -141,7 +141,7 @@ export function ArchiveProvider({ children }: React.PropsWithChildren) {
 
 /**
  * 每个设备按会话粒度防重入，并串行化确认弹窗；不同会话归档可并发推进，
- * 且点击归档当前活跃会话时不等 RPC 返回即刻退出至新建对话界面（bugs/0090）。
+ * 且仅在归档 RPC 成功确认后才退出当前活跃会话（BUG 0115 / BUG 0162）。
  */
 export function createArchiveActions(
   node: string | null,

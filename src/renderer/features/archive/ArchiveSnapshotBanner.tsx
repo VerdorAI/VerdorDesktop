@@ -79,7 +79,7 @@ export function ArchiveSnapshotBanner({ session }: { session: Session }) {
           className="cursor-pointer rounded-lg bg-muted px-2 py-1.5 text-left hover:bg-accent">
           {mount.mountAlias || mount.mountKey} · {mount.worktreeBranch || mount.headCommit.slice(0, 7)} · {mount.mainBranch}@{mount.mergeBaseCommit.slice(0, 7)} · +{mount.aheadCount} 提交 · {mount.changedFiles.length} 个文件 · 查看封存差异
         </button>
-        {mount.skippedLargeFiles.length > 0 && <p>未封存大文件：{mount.skippedLargeFiles.join('、')}</p>}
+        {mount.skippedLargeFiles.length > 0 && <p>未封存项：{mount.skippedLargeFiles.join('、')}</p>}
       </div>)}
     </>}
     {selected && <ArchivedDiff sessionId={session.sessionId} mount={selected} close={() => setSelected(undefined)} />}

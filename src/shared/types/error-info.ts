@@ -220,11 +220,157 @@ export function parseConnectJsonErrorInfo(rawBody: string): StructuredErrorInfo 
   return null;
 }
 
+const IPC_ERROR_INFO_MARKER_START = '[[verdor-err:';
+const IPC_ERROR_INFO_MARKER_END = ']]';
+const IPC_ERROR_INFO_MARKER_RE = /\s*\[\[verdor-err:([A-Za-z0-9_.!~*'()%-]+)\]\]/;
+const SENSITIVE_META_KEY_RE = /(token|password|secret|authorization|cookie|ticket|credential)/i;
+const MAX_IPC_ERROR_METADATA_KEYS = 12;
+const MAX_IPC_ERROR_METADATA_VAL_LEN = 256;
+
+interface SerializedIpcErrorEnvelope {
+  c?: number;
+  r?: string;
+  d?: string;
+  m?: Record<string, string>;
+}
+
+function sanitizeErrorMetadata(
+  input: unknown,
+): Record<string, string> | undefined {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return undefined;
+  const out: Record<string, string> = {};
+  let count = 0;
+  for (const [rawKey, rawVal] of Object.entries(input as Record<string, unknown>)) {
+    if (count >= MAX_IPC_ERROR_METADATA_KEYS) break;
+    const key = rawKey.trim();
+    if (!key || key.length > 64 || SENSITIVE_META_KEY_RE.test(key)) continue;
+    if (typeof rawVal !== 'string') continue;
+    out[key] = rawVal.length > MAX_IPC_ERROR_METADATA_VAL_LEN
+      ? rawVal.slice(0, MAX_IPC_ERROR_METADATA_VAL_LEN)
+      : rawVal;
+    count++;
+  }
+  return count > 0 ? out : undefined;
+}
+
+function parseIpcErrorEnvelopeFromMessage(message: string): {
+  cleanMessage: string;
+  envelope?: SerializedIpcErrorEnvelope;
+} {
+  const match = IPC_ERROR_INFO_MARKER_RE.exec(message);
+  if (!match) return { cleanMessage: message };
+  const cleanMessage = message.replace(IPC_ERROR_INFO_MARKER_RE, '').trimEnd();
+  try {
+    const parsed = JSON.parse(decodeURIComponent(match[1])) as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return { cleanMessage };
+    }
+    const obj = parsed as Record<string, unknown>;
+    const envelope: SerializedIpcErrorEnvelope = {};
+    if (typeof obj.c === 'number' && Number.isInteger(obj.c) && obj.c >= 0 && obj.c <= 32) {
+      envelope.c = obj.c;
+    }
+    if (typeof obj.r === 'string' && obj.r.trim()) {
+      envelope.r = obj.r.trim().slice(0, 128);
+    }
+    if (typeof obj.d === 'string' && obj.d.trim()) {
+      envelope.d = obj.d.trim().slice(0, 128);
+    }
+    const meta = sanitizeErrorMetadata(obj.m);
+    if (meta) envelope.m = meta;
+    return { cleanMessage, envelope };
+  } catch {
+    return { cleanMessage };
+  }
+}
+
+/**
+ * 将主进程错误实例上的结构化 gRPC / `ErrorInfo` 属性编码为可穿越 Electron IPC 与 `contextBridge` 的受控标记（BUG 0162）。
+ */
+export function serializeStructuredIpcError(err: unknown): Error {
+  const base = err instanceof Error ? err : new Error(String(err ?? 'Unknown error'));
+  const fields = base as ErrorWithStructuredInfo;
+  const envelope: SerializedIpcErrorEnvelope = {};
+  if (typeof fields.grpcCode === 'number' && Number.isInteger(fields.grpcCode)) {
+    envelope.c = fields.grpcCode;
+  }
+  if (typeof fields.errorReason === 'string' && fields.errorReason.trim()) {
+    envelope.r = fields.errorReason.trim().slice(0, 128);
+  }
+  if (typeof fields.errorDomain === 'string' && fields.errorDomain.trim()) {
+    envelope.d = fields.errorDomain.trim().slice(0, 128);
+  }
+  const meta = sanitizeErrorMetadata(fields.errorMetadata);
+  if (meta) envelope.m = meta;
+  if (envelope.c === undefined && !envelope.r) {
+    return base;
+  }
+  const { cleanMessage } = parseIpcErrorEnvelopeFromMessage(base.message);
+  const token = encodeURIComponent(JSON.stringify(envelope));
+  const encoded = new Error(
+    `${cleanMessage} ${IPC_ERROR_INFO_MARKER_START}${token}${IPC_ERROR_INFO_MARKER_END}`,
+  ) as ErrorWithStructuredInfo;
+  encoded.name = base.name;
+  if (envelope.c !== undefined) encoded.grpcCode = envelope.c;
+  if (envelope.r) encoded.errorReason = envelope.r;
+  if (envelope.d) encoded.errorDomain = envelope.d;
+  if (meta) encoded.errorMetadata = meta;
+  return encoded;
+}
+
+/**
+ * 在渲染进程还原经 Electron IPC / `contextBridge` 序列化的结构化错误属性，并剥离内部编码标记（BUG 0162）。
+ */
+export function deserializeStructuredIpcError(err: unknown): Error {
+  const base = err instanceof Error ? err : new Error(String(err ?? 'Unknown error'));
+  const fields = base as ErrorWithStructuredInfo;
+  const { cleanMessage, envelope } = parseIpcErrorEnvelopeFromMessage(base.message);
+  if (!envelope) {
+    if (cleanMessage !== base.message) {
+      base.message = cleanMessage;
+    }
+    return base;
+  }
+  const restored = new Error(cleanMessage) as ErrorWithStructuredInfo;
+  restored.name = base.name;
+  restored.grpcCode = envelope.c ?? fields.grpcCode;
+  restored.errorReason = envelope.r ?? fields.errorReason;
+  restored.errorDomain = envelope.d ?? fields.errorDomain;
+  const meta = envelope.m ?? sanitizeErrorMetadata(fields.errorMetadata);
+  if (meta) restored.errorMetadata = meta;
+  return restored;
+}
+
+/**
+ * 从任意错误实例提取 Daemon 权威挂载的完整结构化 `ErrorInfo`（兼容直接属性与 IPC 编码标记）。
+ */
+export function extractStructuredErrorInfo(err: unknown): StructuredErrorInfo | undefined {
+  if (!err || typeof err !== 'object') return undefined;
+  const fields = err as ErrorWithStructuredInfo;
+  if (typeof fields.errorReason === 'string' && fields.errorReason.trim()) {
+    const metadata = sanitizeErrorMetadata(fields.errorMetadata);
+    return {
+      reason: fields.errorReason.trim(),
+      domain: typeof fields.errorDomain === 'string' ? fields.errorDomain.trim() : '',
+      ...(metadata ? { metadata } : {}),
+    };
+  }
+  if (typeof fields.message === 'string') {
+    const { envelope } = parseIpcErrorEnvelopeFromMessage(fields.message);
+    if (envelope?.r) {
+      return {
+        reason: envelope.r,
+        domain: envelope.d ?? '',
+        ...(envelope.m ? { metadata: envelope.m } : {}),
+      };
+    }
+  }
+  return undefined;
+}
+
 /**
  * 从任意错误实例提取 Daemon 权威挂载的结构化 `ErrorInfo.reason`。
  */
 export function extractStructuredErrorReason(err: unknown): string | undefined {
-  if (!err || typeof err !== 'object') return undefined;
-  const reason = (err as { errorReason?: unknown }).errorReason;
-  return typeof reason === 'string' && reason.trim() ? reason.trim() : undefined;
+  return extractStructuredErrorInfo(err)?.reason;
 }
