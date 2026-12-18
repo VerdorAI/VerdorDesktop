@@ -858,6 +858,7 @@ export async function suggestSessionTagsViaConnect(
         icon: String(item.icon ?? ''),
         colorToken: String(item.colorToken ?? item.color_token ?? ''),
         reason: String(item.reason ?? ''),
+        action: String(item.action ?? ''),
       }))
     : [];
   return { suggestions };

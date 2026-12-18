@@ -209,30 +209,41 @@ describe('EditSessionModal 平台高阶能力入口（生成标题 + 智能建�
     harness.unmount();
   });
 
-  it('智能建议标签支持点选已有标签与原地创建新标签（合法图标与色盘兜底）且不自动关闭弹窗', async () => {
+  it('智能建议标签严格限定已有标签的添加/移除双态，过滤未知新标签且绝不调用 upsertTagDefinition（BUG 0157）', async () => {
     configurePlatformAI({ auto_title: false, auto_tag: true });
     useSessionStore.setState({
-      sessions: [makeSession()],
+      sessions: [
+        makeSession({
+          tags: [
+            {
+              tagId: 'tag-old',
+              name: '旧主题',
+              icon: 'bookmark',
+              colorToken: 'amber',
+              origin: 'TAG_ORIGIN_AI',
+              taggedByModel: 'deepseek-flash',
+              reason: '历史主题',
+              createdUnixMs: '1',
+            },
+          ],
+        }),
+      ],
       tagDefinitions: [
         { tagId: 'tag-bug', name: '排障', icon: 'bug', colorToken: 'vermilion', createdUnixMs: '1', updatedUnixMs: '1' },
+        { tagId: 'tag-old', name: '旧主题', icon: 'bookmark', colorToken: 'amber', createdUnixMs: '1', updatedUnixMs: '1' },
       ],
     });
     useUiStore.setState({ editSessionModalId: 'sess-main' });
 
     const suggestSessionTags = vi.fn(async () => ({
       suggestions: [
-        { existingTagId: 'tag-bug', name: '排障', icon: 'bug', colorToken: 'vermilion', reason: '定位并修复异常' },
-        { existingTagId: '', name: '高阶能力', icon: 'invalid-icon', colorToken: 'bad-color', reason: '新增专题分类' },
+        { existingTagId: 'tag-bug', name: '排障', icon: 'bug', colorToken: 'vermilion', reason: '定位并修复异常', action: 'add' },
+        { existingTagId: 'tag-old', name: '旧主题', icon: 'bookmark', colorToken: 'amber', reason: '已偏离旧主题', action: 'remove' },
+        { existingTagId: '', name: 'AI自造标签', icon: 'sparkles', colorToken: 'plum', reason: '必须被过滤', action: 'add' },
+        { existingTagId: 'tag-old', name: '旧主题', icon: 'bookmark', colorToken: 'amber', reason: '非法删除动作', action: 'delete' },
       ],
     }));
-    const upsertTagDefinition = vi.fn(async (req) => ({
-      tagId: 'tag-new-1',
-      name: req.name,
-      icon: req.icon ?? 'tag',
-      colorToken: req.colorToken ?? 'neutral',
-      createdUnixMs: '2',
-      updatedUnixMs: '2',
-    }));
+    const upsertTagDefinition = vi.fn();
     setVerdorClientForTests({
       listTagDefinitions: vi.fn(async () => useSessionStore.getState().tagDefinitions),
       suggestSessionTags,
@@ -248,28 +259,31 @@ describe('EditSessionModal 平台高阶能力入口（生成标题 + 智能建�
     harness.rerender();
 
     const chips = collectElements(harness.getTree(), (el) => el.props['data-slot'] === 'edit-session-tag-suggestion-chip');
-    expect(chips.map((c) => c.props['data-suggestion-kind'])).toEqual(['existing', 'new']);
+    expect(chips).toHaveLength(2);
+    expect(chips.map((c) => c.props['data-suggestion-kind'])).toEqual(['existing', 'existing']);
+    expect(chips.map((c) => c.props['data-suggestion-action'])).toEqual(['add', 'remove']);
 
-    // 点选已有标签候选
+    // 点选「建议添加」已有标签 -> 仅本地勾选，绝不调用 upsertTagDefinition
     (chips[0]!.props.onClick as () => void)();
     await flushAsync();
     harness.rerender();
     expect(upsertTagDefinition).not.toHaveBeenCalled();
 
-    // 点选新标签候选：自动按 tagRegistry 白名单兜底，创建并勾选且保持弹窗打开
+    // 点选「建议移除」已有标签 -> 仅本地取消勾选，绝不删除全局标签定义，弹窗保持打开
     const nextChips = collectElements(harness.getTree(), (el) => el.props['data-slot'] === 'edit-session-tag-suggestion-chip');
     expect(nextChips).toHaveLength(1);
     (nextChips[0]!.props.onClick as () => void)();
     await flushAsync();
     harness.rerender();
 
-    expect(upsertTagDefinition).toHaveBeenCalledWith({ name: '高阶能力', icon: 'tag', colorToken: 'neutral' });
+    expect(upsertTagDefinition).not.toHaveBeenCalled();
     expect(useUiStore.getState().editSessionModalId).toBe('sess-main');
     const selectedOpts = collectElements(
       harness.getTree(),
       (el) => el.props['data-slot'] === 'edit-session-tag-option' && el.props['data-selected'] === 'true',
     );
-    expect(selectedOpts).toHaveLength(2);
+    expect(selectedOpts).toHaveLength(1);
+    expect(selectedOpts[0]?.props['data-tag-id']).toBe('tag-bug');
     harness.unmount();
   });
 });

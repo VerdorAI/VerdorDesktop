@@ -61,7 +61,7 @@ export const PLATFORM_CAPABILITY_FEATURES: readonly BambooCapabilityFeatureItem[
   {
     key: 'auto_tag',
     label: '智能标签建议',
-    description: '所有主对话首轮完成后或按需发送近期问答与已有标签名，自动或手动推荐匹配标签。',
+    description: '所有主对话首轮完成后或按需仅从已有标签中推荐添加或移除会话标签，不会自动新建、修改或删除标签。',
   },
   {
     key: 'context_summary',

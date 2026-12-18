@@ -7,7 +7,7 @@
  *    开启 `auto_title` 且高阶能力模型就绪时支持按需重新生成候选标题，仅回填草稿不越权保存）；
  * 2. **多选关联项目**（从项目库已登记仓库多选挂载，全部取消勾选时实时提示转为自由对话）；
  * 3. **会话标签勾选、按需智能建议标签与内联「+ 新建标签」**（12 枚 Lucide 白名单图标 + 6 档纸墨语义色，不套二级弹窗；
- *    开启 `auto_tag` 时支持展示最多 3 枚候选标签芯片供一键勾选或原地创建；
+ *    开启 `auto_tag` 时支持展示最多 3 枚已有标签的添加/移除建议芯片（绝不自动新建、修改或删除全局标签，BUG 0157）；
  *    已绑定且 `origin === 'TAG_ORIGIN_AI'` 的标签温和展示低对比度 `AI 标注` 小标）。
  */
 
@@ -56,7 +56,6 @@ import {
 const MAX_TITLE_LENGTH = 160;
 const MAX_TAG_NAME_LENGTH = 16;
 const MAX_TAG_SUGGESTIONS = 3;
-const VALID_TAG_ICON_IDS = new Set<string>(TAG_ICON_OPTIONS.map((item) => item.id));
 
 function isMetadataRpcUnimplemented(error: unknown): boolean {
   if (error && typeof error === 'object') {
@@ -94,9 +93,11 @@ function isPlatformCapabilityReady(
   return (provider.models ?? []).some((item) => item.id === modelId);
 }
 
-function normalizeTagIconId(iconName?: string | null): TagIconId {
-  const normalized = (iconName ?? '').trim().toLowerCase();
-  return VALID_TAG_ICON_IDS.has(normalized) ? (normalized as TagIconId) : 'tag';
+function normalizeTagSuggestionAction(rawAction?: string | null): 'add' | 'remove' | null {
+  const normalized = (rawAction ?? '').trim().toLowerCase();
+  if (!normalized || normalized === 'add') return 'add';
+  if (normalized === 'remove') return 'remove';
+  return null;
 }
 
 function formatSessionAssistError(error: unknown, kind: 'title' | 'tag'): string {
@@ -124,7 +125,8 @@ function formatSessionAssistError(error: unknown, kind: 'title' | 'tag'): string
 }
 
 function tagSuggestionKey(suggestion: SessionTagSuggestion__Output, index: number): string {
-  return `${(suggestion.existingTagId ?? '').trim()}::${(suggestion.name ?? '').trim().toLowerCase()}::${index}`;
+  const action = normalizeTagSuggestionAction(suggestion.action) ?? 'add';
+  return `${action}::${(suggestion.existingTagId ?? '').trim()}::${(suggestion.name ?? '').trim().toLowerCase()}::${index}`;
 }
 
 interface MergedTagOption {
@@ -222,7 +224,6 @@ export function EditSessionModal(): React.JSX.Element | null {
   const [suggestingTags, setSuggestingTags] = React.useState(false);
   const [tagSuggestions, setTagSuggestions] = React.useState<readonly SessionTagSuggestion__Output[]>([]);
   const [tagSuggestError, setTagSuggestError] = React.useState<string | null>(null);
-  const [applyingSuggestionKey, setApplyingSuggestionKey] = React.useState<string | null>(null);
   const tagSuggestReqRef = React.useRef(0);
 
   // 内联「+ 新建标签」表单状态
@@ -258,7 +259,6 @@ export function EditSessionModal(): React.JSX.Element | null {
       setSuggestingTags(false);
       setTagSuggestions([]);
       setTagSuggestError(null);
-      setApplyingSuggestionKey(null);
       setSaveError(null);
       setCreateTagError(null);
       return;
@@ -274,7 +274,6 @@ export function EditSessionModal(): React.JSX.Element | null {
       setSuggestingTags(false);
       setTagSuggestions([]);
       setTagSuggestError(null);
-      setApplyingSuggestionKey(null);
 
       const initialTitle =
         localSessionAliases[targetSession.sessionId]?.trim() ||
@@ -423,8 +422,27 @@ export function EditSessionModal(): React.JSX.Element | null {
     }
   }, [canRegenerateTitle, generatingTitle, saving, targetSession]);
 
+  const resolveMatchedTag = React.useCallback(
+    (suggestion: SessionTagSuggestion__Output): MergedTagOption | null => {
+      const explicitId = (suggestion.existingTagId ?? '').trim();
+      if (explicitId) {
+        const byId = mergedTags.find((tag) => tag.tagId === explicitId);
+        if (byId) return byId;
+      }
+      const lowerName = (suggestion.name ?? '').trim().toLowerCase();
+      if (!lowerName) return null;
+      return mergedTags.find((tag) => tag.name.trim().toLowerCase() === lowerName) ?? null;
+    },
+    [mergedTags],
+  );
+
   const handleSuggestTags = React.useCallback(async () => {
     if (!targetSession || !canSuggestTags || suggestingTags || saving) return;
+    if (mergedTags.length === 0) {
+      setTagSuggestions([]);
+      setTagSuggestError('当前还没有已有标签，请先点击「新建标签」手动创建后再使用智能建议');
+      return;
+    }
     const client = getVerdorClient();
     if (typeof client.suggestSessionTags !== 'function') return;
     const reqId = ++tagSuggestReqRef.current;
@@ -434,14 +452,20 @@ export function EditSessionModal(): React.JSX.Element | null {
     try {
       const res = await client.suggestSessionTags(targetId);
       if (tagSuggestReqRef.current !== reqId) return;
+      // 防御性白名单过滤（BUG 0157）：仅保留命中本地已有全局标签且动作为 add/remove 的建议，绝不渲染或触发新建标签。
       const items = Array.isArray(res?.suggestions)
         ? res.suggestions
-            .filter((item) => Boolean(item && (item.name ?? '').trim()))
+            .filter((item) => {
+              if (!item || !(item.name ?? '').trim()) return false;
+              const action = normalizeTagSuggestionAction(item.action);
+              if (!action) return false;
+              return Boolean(resolveMatchedTag(item));
+            })
             .slice(0, MAX_TAG_SUGGESTIONS)
         : [];
       setTagSuggestions(items);
       if (items.length === 0) {
-        setTagSuggestError('暂未识别到合适的标签建议，可手动勾选或新建标签');
+        setTagSuggestError('暂未在已有标签中匹配到合适的添加或移除建议，可手动勾选调整');
       }
     } catch (err) {
       if (tagSuggestReqRef.current !== reqId) return;
@@ -451,76 +475,28 @@ export function EditSessionModal(): React.JSX.Element | null {
         setSuggestingTags(false);
       }
     }
-  }, [canSuggestTags, saving, suggestingTags, targetSession]);
-
-  const resolveMatchedTagId = React.useCallback(
-    (suggestion: SessionTagSuggestion__Output): string => {
-      const explicitId = (suggestion.existingTagId ?? '').trim();
-      if (explicitId) return explicitId;
-      const lowerName = (suggestion.name ?? '').trim().toLowerCase();
-      if (!lowerName) return '';
-      const matched = mergedTags.find((tag) => tag.name.trim().toLowerCase() === lowerName);
-      return matched?.tagId ?? '';
-    },
-    [mergedTags],
-  );
+  }, [canSuggestTags, mergedTags.length, resolveMatchedTag, saving, suggestingTags, targetSession]);
 
   const handleApplyTagSuggestion = React.useCallback(
-    async (suggestion: SessionTagSuggestion__Output, index: number) => {
-      if (saving || applyingSuggestionKey !== null) return;
+    (suggestion: SessionTagSuggestion__Output, index: number) => {
+      if (saving) return;
+      const action = normalizeTagSuggestionAction(suggestion.action);
+      if (!action) return;
+      const matched = resolveMatchedTag(suggestion);
+      if (!matched) return;
       const key = tagSuggestionKey(suggestion, index);
-      const matchedTagId = resolveMatchedTagId(suggestion);
       setTagSuggestError(null);
 
-      if (matchedTagId) {
-        setSelectedTagIds((prev) => (prev.includes(matchedTagId) ? prev : [...prev, matchedTagId]));
-        setTagSuggestions((prev) =>
-          prev.filter((item, idx) => tagSuggestionKey(item, idx) !== key),
-        );
-        return;
+      if (action === 'remove') {
+        setSelectedTagIds((prev) => prev.filter((id) => id !== matched.tagId));
+      } else {
+        setSelectedTagIds((prev) => (prev.includes(matched.tagId) ? prev : [...prev, matched.tagId]));
       }
-
-      const trimmedName = (suggestion.name ?? '').trim().slice(0, MAX_TAG_NAME_LENGTH);
-      if (!trimmedName) return;
-      const safeIcon = normalizeTagIconId(suggestion.icon);
-      const safeColor = resolveTagColorOption(suggestion.colorToken).id;
-      const reqId = tagSuggestReqRef.current;
-
-      setApplyingSuggestionKey(key);
-      try {
-        const created = await useSessionStore.getState().upsertTagDefinition({
-          name: trimmedName,
-          icon: safeIcon,
-          colorToken: safeColor,
-        });
-        if (tagSuggestReqRef.current !== reqId) return;
-        if (created.tagId) {
-          setSelectedTagIds((prev) =>
-            prev.includes(created.tagId) ? prev : [...prev, created.tagId],
-          );
-        }
-        setTagSuggestions((prev) =>
-          prev.filter((item, idx) => tagSuggestionKey(item, idx) !== key),
-        );
-        pushToast(`已创建并应用标签「${created.name || trimmedName}」`);
-      } catch (err) {
-        if (tagSuggestReqRef.current !== reqId) return;
-        if (isMetadataRpcUnimplemented(err)) {
-          const tip = '当前服务端版本暂不支持新建标签，请更新后重试';
-          setTagSuggestError(tip);
-          pushToast(tip, 'warning');
-        } else {
-          const msg = presentError(err, '创建标签失败').message;
-          setTagSuggestError(msg);
-          pushToast(msg, 'error');
-        }
-      } finally {
-        if (tagSuggestReqRef.current === reqId) {
-          setApplyingSuggestionKey(null);
-        }
-      }
+      setTagSuggestions((prev) =>
+        prev.filter((item, idx) => tagSuggestionKey(item, idx) !== key),
+      );
     },
-    [applyingSuggestionKey, pushToast, resolveMatchedTagId, saving],
+    [resolveMatchedTag, saving],
   );
 
   const handleCreateTag = React.useCallback(async () => {
@@ -843,7 +819,7 @@ export function EditSessionModal(): React.JSX.Element | null {
                           <button
                             type="button"
                             data-slot="edit-session-suggest-tags-btn"
-                            disabled={saving || suggestingTags || applyingSuggestionKey !== null}
+                            disabled={saving || suggestingTags}
                             onClick={() => void handleSuggestTags()}
                             className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11.5px] font-medium text-primary tx-fast cursor-pointer hover:bg-primary/10 disabled:cursor-not-allowed disabled:opacity-50"
                           >
@@ -891,24 +867,33 @@ export function EditSessionModal(): React.JSX.Element | null {
                         </div>
                         <div className="space-y-1.5">
                           {tagSuggestions.map((suggestion, index) => {
+                            const matched = resolveMatchedTag(suggestion);
+                            const action = normalizeTagSuggestionAction(suggestion.action);
+                            if (!matched || !action) return null;
                             const key = tagSuggestionKey(suggestion, index);
-                            const matchedTagId = resolveMatchedTagId(suggestion);
-                            const isExisting = Boolean(matchedTagId);
-                            const alreadySelected = isExisting && selectedTagIds.includes(matchedTagId);
-                            const isApplying = applyingSuggestionKey === key;
-                            const Icon = resolveTagIcon(suggestion.icon);
-                            const colorOpt = resolveTagColorOption(suggestion.colorToken);
+                            const isRemove = action === 'remove';
+                            const alreadySelected = selectedTagIds.includes(matched.tagId);
+                            const Icon = resolveTagIcon(matched.icon);
+                            const colorOpt = resolveTagColorOption(matched.colorToken);
                             const reason = (suggestion.reason ?? '').trim();
+                            const actionLabel = isRemove
+                              ? alreadySelected
+                                ? '移除'
+                                : '已移除'
+                              : alreadySelected
+                                ? '已选'
+                                : '添加';
 
                             return (
                               <button
                                 key={key}
                                 type="button"
                                 data-slot="edit-session-tag-suggestion-chip"
-                                data-suggestion-kind={isExisting ? 'existing' : 'new'}
-                                title={reason || suggestion.name}
-                                disabled={saving || applyingSuggestionKey !== null}
-                                onClick={() => void handleApplyTagSuggestion(suggestion, index)}
+                                data-suggestion-kind="existing"
+                                data-suggestion-action={action}
+                                title={reason || matched.name}
+                                disabled={saving}
+                                onClick={() => handleApplyTagSuggestion(suggestion, index)}
                                 className="flex w-full items-start justify-between gap-2 rounded-md border border-border bg-background/85 px-2.5 py-1.5 text-left tx-fast cursor-pointer hover:border-primary/45 hover:bg-accent/55 disabled:cursor-not-allowed disabled:opacity-55"
                               >
                                 <div className="min-w-0 flex-1 space-y-0.5">
@@ -920,10 +905,17 @@ export function EditSessionModal(): React.JSX.Element | null {
                                       )}
                                     >
                                       <Icon className="size-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-                                      <span>{suggestion.name}</span>
+                                      <span>{matched.name}</span>
                                     </span>
-                                    <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
-                                      {isExisting ? '已有标签' : '新标签'}
+                                    <span
+                                      className={cn(
+                                        'rounded px-1.5 py-0.5 text-[10px] font-medium',
+                                        isRemove
+                                          ? 'bg-destructive/10 text-destructive'
+                                          : 'bg-muted text-muted-foreground',
+                                      )}
+                                    >
+                                      {isRemove ? '建议移除' : '建议添加'}
                                     </span>
                                   </div>
                                   {reason ? (
@@ -932,8 +924,13 @@ export function EditSessionModal(): React.JSX.Element | null {
                                     </p>
                                   ) : null}
                                 </div>
-                                <span className="mt-0.5 shrink-0 text-[11px] font-medium text-primary">
-                                  {isApplying ? '创建中…' : alreadySelected ? '已选' : isExisting ? '选用' : '创建并选用'}
+                                <span
+                                  className={cn(
+                                    'mt-0.5 shrink-0 text-[11px] font-medium',
+                                    isRemove ? 'text-destructive' : 'text-primary',
+                                  )}
+                                >
+                                  {actionLabel}
                                 </span>
                               </button>
                             );
@@ -972,6 +969,7 @@ export function EditSessionModal(): React.JSX.Element | null {
                               type="button"
                               aria-pressed={selected}
                               data-slot="edit-session-tag-option"
+                              data-tag-id={tag.tagId}
                               data-selected={selected ? 'true' : 'false'}
                               data-tag-origin={isAi ? 'ai' : 'user'}
                               title={aiTitle}

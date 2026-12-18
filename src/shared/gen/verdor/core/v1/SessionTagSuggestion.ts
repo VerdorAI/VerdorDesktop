@@ -7,6 +7,7 @@ export interface SessionTagSuggestion {
   'icon'?: (string);
   'colorToken'?: (string);
   'reason'?: (string);
+  'action'?: (string);
 }
 
 export interface SessionTagSuggestion__Output {
@@ -15,4 +16,5 @@ export interface SessionTagSuggestion__Output {
   'icon': (string);
   'colorToken': (string);
   'reason': (string);
+  'action': (string);
 }
