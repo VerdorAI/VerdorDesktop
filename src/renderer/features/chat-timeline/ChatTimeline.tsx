@@ -3,6 +3,7 @@ import { useShallow } from 'zustand/react/shallow';
 import { ErrorMessage } from '@/components/common/ErrorMessage';
 import { ScrollEdgeBlurFade } from '@/components/common/ScrollEdgeBlurFade';
 import { AlertTriangle, ArrowDown, Loader2, RefreshCw, X } from 'lucide-react';
+import { CorridorColumn } from '@/app/layout/CorridorMotion';
 import { useChatStageWidth } from '@/app/layout/chatStageWidth';
 import { VerdorBrandIcon } from '@/components/icons/index';
 import { Button } from '@/components/ui/button';
@@ -1059,14 +1060,14 @@ export const ChatTimeline = React.memo(function ChatTimeline({
         <div
           style={scrollRightPaddingStyle}
           className={cn(
-            'verdor-floating-scrollbar min-h-0 flex-1 pl-6 pr-4 pb-8',
+            'verdor-floating-scrollbar min-h-0 flex-1 overflow-x-hidden pl-6 pr-4 pb-8',
             hasFloatingPlan ? 'pt-14' : 'pt-4',
             scrollLocked ? 'overflow-y-hidden overscroll-none' : 'overflow-y-auto',
           )}
         >
-          <div style={stageMaxWidthStyle} className="mx-auto flex w-full flex-col pt-1 pb-2">
+          <CorridorColumn style={stageMaxWidthStyle} className="mx-auto flex w-full flex-col pt-1 pb-2">
             <FirstMessage {...firstMessage} />
-          </div>
+          </CorridorColumn>
         </div>
       ) : loadingSnapshot ? (
         <div
@@ -1098,12 +1099,12 @@ export const ChatTimeline = React.memo(function ChatTimeline({
           className={cn(hasFloatingPlan ? 'pt-14' : 'pt-4')}
           header={
             gapBanner || errorBanner || olderHistoryBanner || bootstrapSummaryNode ? (
-              <div style={stageMaxWidthStyle} className="mx-auto w-full space-y-3 pb-3">
+              <CorridorColumn style={stageMaxWidthStyle} className="mx-auto w-full space-y-3 pb-3">
                 {gapBanner}
                 {errorBanner}
                 {olderHistoryBanner}
                 {bootstrapSummaryNode}
-              </div>
+              </CorridorColumn>
             ) : null
           }
           footer={

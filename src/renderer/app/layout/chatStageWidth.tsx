@@ -19,6 +19,7 @@ import {
   useUiStore,
   type ResolvedChatContentWidth,
 } from '@/stores/ui.store';
+import { CorridorColumn } from './CorridorMotion';
 import { useWorkbenchCorridor } from './corridorContext';
 
 // ==============================
@@ -307,7 +308,7 @@ export const ChatStageResizeHandles: React.FC<ChatStageResizeHandlesProps> = Rea
           className,
         )}
       >
-        <div className="relative h-full w-full" style={maxWidthStyle}>
+        <CorridorColumn className="relative h-full w-full" style={maxWidthStyle}>
           {/* 左侧边缘隐式调宽热区（复用统一 RSide 药丸手柄） */}
           <ResizeHandle
             orientation="vertical"
@@ -365,7 +366,7 @@ export const ChatStageResizeHandles: React.FC<ChatStageResizeHandlesProps> = Rea
               {effectiveWidthPx}px
             </span>
           ) : null}
-        </div>
+        </CorridorColumn>
       </div>
     );
   },

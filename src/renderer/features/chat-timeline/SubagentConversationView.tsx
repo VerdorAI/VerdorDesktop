@@ -13,6 +13,7 @@
 
 import * as React from 'react';
 import { ArrowLeft, Bot, Eye, Loader2, ShieldAlert, Square } from 'lucide-react';
+import { CorridorColumn } from '@/app/layout/CorridorMotion';
 import { ChatStageResizeHandles, useChatStageWidth } from '@/app/layout/chatStageWidth';
 import { ScrollEdgeBlurFade } from '@/components/common/ScrollEdgeBlurFade';
 import {
@@ -260,7 +261,7 @@ export function SubagentConversationView({
         style={reserveStyle}
         className="shrink-0 border-b border-border/65 bg-background/96 px-6 py-2.5"
       >
-        <div
+        <CorridorColumn
           style={stageMaxWidthStyle}
           className="mx-auto flex w-full items-center justify-between gap-3"
         >
@@ -348,7 +349,7 @@ export function SubagentConversationView({
               <span>{cancelling ? '中止中…' : '中止子代理'}</span>
             </button>
           ) : null}
-        </div>
+        </CorridorColumn>
       </header>
 
       {/* 中间对话阅读廊：100% 复用主对话 MessageTurn 渲染管线（审批统一收口于主对话，此处恒传空审批集） */}
@@ -358,9 +359,9 @@ export function SubagentConversationView({
           data-slot="subagent-view-scroll"
           data-timeline-scroll
           style={reserveStyle}
-          className="verdor-floating-scrollbar min-h-0 flex-1 overflow-y-auto px-6 py-6"
+          className="verdor-floating-scrollbar min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-6 py-6"
         >
-          <div style={stageMaxWidthStyle} className="mx-auto w-full space-y-6">
+          <CorridorColumn style={stageMaxWidthStyle} className="mx-auto w-full space-y-6">
             {hasVisibleBody ? (
               <MessageTurn
                 key={`${view.session?.sessionId}:${effectiveSubagentId}`}
@@ -393,7 +394,7 @@ export function SubagentConversationView({
                 </span>
               </div>
             ) : null}
-          </div>
+          </CorridorColumn>
         </div>
         <ScrollEdgeBlurFade
           scrollRef={scrollRef}
@@ -408,7 +409,7 @@ export function SubagentConversationView({
         style={reserveStyle}
         className="shrink-0 px-6 pb-4 pt-2"
       >
-        <div
+        <CorridorColumn
           style={stageMaxWidthStyle}
           className={cn(
             'mx-auto flex w-full items-center justify-between gap-3 rounded-xl border px-4 py-2.5 text-[12px] shadow-xs',
@@ -442,7 +443,7 @@ export function SubagentConversationView({
           >
             {hasPendingApprovalsInMain ? '前往主对话审批' : '返回主对话'}
           </button>
-        </div>
+        </CorridorColumn>
       </footer>
 
       <ChatStageResizeHandles columnBoardReservePx={columnBoardReservePx} />

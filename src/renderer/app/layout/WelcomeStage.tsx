@@ -67,6 +67,7 @@ import {
 } from '@/stores/session.store';
 import { useUiStore } from '@/stores/ui.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
+import { CorridorColumn } from './CorridorMotion';
 import { ChatStageResizeHandles, useChatStageWidth } from './chatStageWidth';
 import {
   ManualWorkspacePathDialog,
@@ -1034,7 +1035,7 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
     >
       <div
         className={cn(
-          'verdor-floating-scrollbar flex min-h-0 w-full flex-1 flex-col items-center overflow-y-auto pl-6 pr-4',
+          'verdor-floating-scrollbar flex min-h-0 w-full flex-1 flex-col items-center overflow-x-hidden overflow-y-auto pl-6 pr-4',
           isBootstrappingLayout ? 'justify-between pt-4 pb-4' : 'justify-center pb-16',
         )}
       >
@@ -1057,7 +1058,7 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
           </div>
         ) : null}
 
-      <div
+      <CorridorColumn
         data-slot="welcome-stage-column"
         style={welcomeMaxWidthStyle}
         className={cn(
@@ -1325,7 +1326,7 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
             </m.div>
           ) : null}
         </AnimatePresence>
-      </div>
+      </CorridorColumn>
 
       <ManualWorkspacePathDialog
         open={pathDialogOpen}

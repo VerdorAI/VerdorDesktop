@@ -24,6 +24,8 @@ vi.mock('react', async () => {
       hookBridge.current ? hookBridge.current.useRef(...a) : actual.useRef(...a)) as typeof actual.useRef,
     useEffect: ((...a: Parameters<typeof actual.useEffect>) =>
       hookBridge.current ? hookBridge.current.useEffect(...a) : actual.useEffect(...a)) as typeof actual.useEffect,
+    useSyncExternalStore: (subscribe, getSnapshot, getServerSnapshot) =>
+      hookBridge.current ? getSnapshot() : actual.useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot),
     useContext: ((...a: Parameters<typeof actual.useContext>) =>
       hookBridge.current ? hookBridge.current.useContext(...a) : actual.useContext(...a)) as typeof actual.useContext,
   };
@@ -178,13 +180,13 @@ describe('Settings Modal 状态流转、快捷键与跨 7 域搜索', () => {
         vi.advanceTimersByTime(delay - 1);
         shell.rerender();
         expect(slot('workbench-navigation')).toBeNull();
-        expect(slot('content-corridor')?.props.animate).toEqual({ x: 0 });
+        expect(slot('content-corridor')?.props.style).toEqual({ marginLeft: 0, marginRight: 0 });
         vi.advanceTimersByTime(1);
         shell.rerender();
       }
       expect(slot('left-side')?.props.animate).toBeUndefined();
-      expect(slot('content-corridor')?.props.animate).toEqual({ x: width / 2 });
-      expect(slot('content-corridor')?.props.style).toEqual({ marginInline: width / 2 });
+      expect(slot('content-corridor')?.props.animate).toBeUndefined();
+      expect(slot('content-corridor')?.props.style).toEqual({ marginLeft: width, marginRight: 0 });
       expect(slot('workbench-navigation')?.props.initial).toEqual(
         mode === 'off' ? false : { x: mode === 'full' ? -width : 0, opacity: 0 },
       );
@@ -207,55 +209,45 @@ describe('Settings Modal 状态流转、快捷键与跨 7 域搜索', () => {
       expect(slot('workbench-shell')?.props['data-mac-workbench']).toBe(true);
       expect(slot('left-side')?.props.className).toContain('w-full');
       expect(slot('navigation-corners')?.props.animate).toEqual({ x: 52 });
-      expect(slot('content-corridor')?.props.animate).toEqual({ x: 26 });
+      expect(slot('content-corridor')?.props.style).toEqual({ marginLeft: 52, marginRight: 0 });
       (toggle!.props.onClick as () => void)();
       shell.rerender();
       expect(slot('workbench-shell')?.props['data-mac-workbench']).toBe(true);
       expect(slot('navigation-corners')?.props.animate).toEqual({ x: 292 });
       expect(slot('workbench-sidebar-toggle')?.props['aria-expanded']).toBe(true);
-      expect(slot('content-corridor')?.props.animate).toEqual({ x: 146 });
-      expect(slot('content-corridor')?.props.style).toEqual({ marginInline: 146 });
+      expect(slot('content-corridor')?.props.style).toEqual({ marginLeft: 292, marginRight: 0 });
     } finally {
       shell.unmount();
       setSimulatedRuntimeOverride(null);
     }
   });
 
-  it('收起时保持原排版宽度，退出完成后释放；快速反向、低动效和窄屏不残留占位', () => {
+  it('收起立即释放；快速反向、低动效和窄屏不残留占位', () => {
     const win = Object.assign(new EventTarget(), { innerWidth: 1440 });
     vi.stubGlobal('window', win);
     useUiStore.setState({ sidebarOpen: true, sidebarWidth: 240, startupIntroPending: false, resolvedMotionMode: 'full', isWindowVisible: true });
     const shell = mountHookHarness(hookBridge, WorkbenchShell, {});
     const corridor = () => findElement(shell.getTree(), el => el.props['data-slot'] === 'content-corridor')!.props;
-    const complete = () => {
-      const presence = findElement(shell.getTree(), el => typeof el.props.onExitComplete === 'function');
-      (presence!.props.onExitComplete as () => void)();
-      shell.rerender();
-    };
     const toggle = (sidebarOpen: boolean) => {
       useUiStore.setState({ sidebarOpen });
       shell.rerender();
     };
     try {
       toggle(false);
-      expect(corridor().animate).toEqual({ x: 26 });
-      expect(corridor().style).toEqual({ marginInline: 146 });
+      expect(corridor().animate).toBeUndefined();
+      expect(corridor().style).toMatchObject({ marginLeft: 52 });
       toggle(true);
-      complete();
-      expect(corridor().animate).toEqual({ x: 146 });
+      expect(corridor().style).toMatchObject({ marginLeft: 292 });
       toggle(false);
-      expect(corridor().style).toEqual({ marginInline: 146 });
-      complete();
-      expect(corridor().style).toEqual({ marginInline: 26 });
+      expect(corridor().style).toMatchObject({ marginLeft: 52 });
       toggle(true);
       useUiStore.setState({ resolvedMotionMode: 'reduced' });
       toggle(false);
-      expect(corridor().style).toEqual({ marginInline: 26 });
+      expect(corridor().style).toMatchObject({ marginLeft: 52 });
       win.innerWidth = 900;
       win.dispatchEvent(new Event('resize'));
       shell.rerender();
-      expect(corridor().animate).toEqual({ x: 0 });
-      expect(corridor().style).toEqual({ marginInline: 0 });
+      expect(corridor().style).toEqual({ marginLeft: 0, marginRight: 0 });
     } finally {
       shell.unmount();
     }

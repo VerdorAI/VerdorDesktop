@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { AnimatePresence, m, type Transition } from 'motion/react';
+import { AnimatePresence, m, type MotionValue, type Transition } from 'motion/react';
 import { Rows2 } from 'lucide-react';
 import { useActiveLabelDrag } from '@/components/label-drag';
 import { renderAnchoredPortal } from '@/components/ui/anchored-portal';
@@ -119,7 +119,10 @@ export interface RightSideStackProps {
    */
   isMobileViewport?: boolean;
 
-  /** 右侧面板退场收起动画完成后的回调，供外层工作台释放安全走廊占位宽度（`BUG 0153`）。 */
+  /** 桌面展开时与对话区裁切右界共用的位移，避免两个独立弹簧错帧。 */
+  openingX?: MotionValue<number>;
+
+  /** 通知调用方退场已完成；工作台走廊不依赖此回调计算可用宽度。 */
   onCloseAnimationComplete?: () => void;
 
   /** 可选附加根容器类名。 */
@@ -151,6 +154,7 @@ export const RightSideStack: React.FC<RightSideStackProps> = ({
   viewportWidth,
   isNarrowViewport = false,
   isMobileViewport = false,
+  openingX,
   onCloseAnimationComplete,
   className,
 }) => {
@@ -560,6 +564,7 @@ export const RightSideStack: React.FC<RightSideStackProps> = ({
     },
   );
   const closedOffsetX = isMobileViewport ? viewportWidth + 24 : effectiveRightWidth + 24;
+  const sharedOpeningX = effectiveMotionMode === 'full' && rightOpen ? openingX : undefined;
   const initialMountState =
     shouldPlayAutoReveal && effectiveMotionMode !== 'off'
       ? effectiveMotionMode === 'full'
@@ -629,7 +634,7 @@ export const RightSideStack: React.FC<RightSideStackProps> = ({
         animate={
           effectiveMotionMode === 'full'
             ? {
-                x: rightOpen ? 0 : closedOffsetX,
+                ...(sharedOpeningX ? {} : { x: rightOpen ? 0 : closedOffsetX }),
                 opacity: rightOpen ? 1 : 0,
               }
             : {
@@ -655,6 +660,7 @@ export const RightSideStack: React.FC<RightSideStackProps> = ({
           className,
         )}
       style={{
+        ...(sharedOpeningX ? { x: sharedOpeningX } : {}),
         width: isMobileViewport ? '100%' : `${effectiveRightWidth}px`,
       }}
     >

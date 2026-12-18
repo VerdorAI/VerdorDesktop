@@ -411,6 +411,25 @@ body.resizing-row .tx-sheet {
   transition: none !important;
 }
 
+/* BUG 0154：滑入时扩大舞台和滚动视口的左裁切区，正文宽度由等量内边距保持不变。 */
+[data-slot="chat-board-stage"] {
+  margin-left: calc(-1 * var(--corridor-bleed, 0px));
+  padding-left: var(--corridor-bleed, 0px);
+}
+
+[data-slot="chat-board-stage"] :is(
+  [data-timeline-scroll],
+  [data-slot="chat-timeline"] > .verdor-floating-scrollbar,
+  [data-slot="welcome-stage"] > .verdor-floating-scrollbar
+) {
+  margin-left: calc(-1 * var(--corridor-bleed, 0px));
+  padding-left: calc(1.5rem + var(--corridor-bleed, 0px));
+}
+
+[data-slot="welcome-stage"] > .verdor-floating-scrollbar {
+  width: calc(100% + var(--corridor-bleed, 0px));
+}
+
 /* 悬浮舱渐隐遮罩（保持半透明柔隐，透出底层统一环境光晕）、轻浮层玻璃与运行呼吸点 */
 .composer-fade-mask {
   background: linear-gradient(

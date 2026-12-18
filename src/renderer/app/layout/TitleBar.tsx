@@ -32,7 +32,7 @@ export interface TitleBarProps {
    */
   isNarrowViewport?: boolean;
   /** 标题跟随导航平移；独立保留其排版宽度，右侧操作按钮不参与平移。 */
-  navigation?: { width: number; layoutWidth: number; transition: Transition };
+  navigation?: { width: number; transition: Transition };
   /** 对话页独立看板入口；不跟随右侧面板卸载。 */
   board?: { expanded: boolean; controls?: string; onToggle: () => void };
   /** 点击左侧展开边栏按钮时的回调；未传入时默认回退调用 `useUiStore.toggleSidebar`。 */
@@ -142,7 +142,6 @@ export const TitleBar: React.FC<TitleBarProps> = ({
   // macOS 固定折叠键到 x=124，留 8px 间隔，扣除 header 自带的 16px 左内边距。
   const minimumOffset = macWindow && !isNarrowViewport ? 116 : 0;
   const titleX = Math.max(minimumOffset, navigation?.width ?? 0);
-  const titleReserve = Math.max(minimumOffset, navigation?.layoutWidth ?? 0);
   const headerStyle: React.CSSProperties = isElectron
     ? ({
         zIndex: 'var(--z-local-float)',
@@ -169,7 +168,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({
         initial={false}
         animate={{ x: titleX }}
         transition={navigation?.transition}
-        style={{ marginRight: titleReserve }}
+        style={{ marginRight: titleX }}
       >
         {showExpandButton ? (
           <button

@@ -13,6 +13,7 @@
  */
 
 import * as React from 'react';
+import { CorridorColumn } from '@/app/layout/CorridorMotion';
 import { cn } from '@/lib/utils';
 import {
   computeFlowViewportBuffer,
@@ -607,13 +608,13 @@ export function FlowTimelineViewport<T>({
       onTouchMove={onTouchMove}
       style={{ overflowAnchor: 'none', ...style }}
       className={cn(
-        'verdor-floating-scrollbar flex-1 pl-6 pr-4 pb-8',
+        'verdor-floating-scrollbar flex-1 overflow-x-hidden pl-6 pr-4 pb-8',
         scrollLocked ? 'overflow-y-hidden overscroll-none' : 'overflow-y-auto',
         className,
       )}
     >
       {header}
-      <div
+      <CorridorColumn
         data-slot="chat-timeline-column"
         style={columnStyle}
         className={cn('mx-auto flex w-full flex-col', columnClassName)}
@@ -626,7 +627,7 @@ export function FlowTimelineViewport<T>({
           {renderedBlocks}
         </div>
         {footer}
-      </div>
+      </CorridorColumn>
     </div>
   );
 }

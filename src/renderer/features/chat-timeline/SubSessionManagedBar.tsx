@@ -2,6 +2,7 @@ import * as React from 'react';
 import { ArrowLeft, MoreHorizontal, Sparkles } from 'lucide-react';
 import { AsyncActionButton } from '@/components/common/AsyncActionButton';
 import { DockedRim } from '@/components/ui/docked-rim';
+import { CorridorColumn } from '@/app/layout/CorridorMotion';
 import { cn } from '@/lib/utils';
 import { SubSessionApprovalRedirectRimContent } from './ComposerRimContents';
 
@@ -90,7 +91,7 @@ export const SubSessionManagedBar: React.FC<SubSessionManagedBarProps> = ({
       style={containerStyle}
       className={cn('w-full shrink-0 px-4 pb-4 pt-2 select-none', className)}
     >
-      <div style={maxWidthStyle} className="mx-auto w-full space-y-2">
+      <CorridorColumn style={maxWidthStyle} className="mx-auto w-full space-y-2">
         {pendingApprovalCount > 0 ? (
           <div className="relative z-[1] -mb-2 w-full">
             <DockedRim
@@ -246,7 +247,7 @@ export const SubSessionManagedBar: React.FC<SubSessionManagedBarProps> = ({
             </div>
           </div>
         </div>
-      </div>
+      </CorridorColumn>
     </div>
   );
 };

@@ -14,6 +14,7 @@ import type {
   SessionConfigOption__Output as ProtoSessionConfigOption__Output,
   TurnAttachmentInput,
 } from '@shared/types/index';
+import { CorridorColumn } from '@/app/layout/CorridorMotion';
 import { useChatStageWidth } from '@/app/layout/chatStageWidth';
 import { useLabelDropZone } from '@/components/label-drag';
 import { evaluateHarnessCapabilities } from '@/entities/harness/capabilities';
@@ -2000,7 +2001,7 @@ const DraftComposer = React.memo(function DraftComposer({
         className,
       )}
     >
-      <div
+      <CorridorColumn
         data-slot="composer-bar-inner"
         style={composerMaxWidthStyle}
         className="relative mx-auto w-full space-y-2.5"
@@ -2303,7 +2304,7 @@ const DraftComposer = React.memo(function DraftComposer({
             }
           />
         ) : null}
-      </div>
+      </CorridorColumn>
     </div>
   );
 });
