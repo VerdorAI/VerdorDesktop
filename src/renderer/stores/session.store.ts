@@ -688,9 +688,44 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
               nextSubMap[parentId] = [];
             }
           }
+          const nextSessions = mergeTopLevelWithPrev(prev.sessions);
+          let nextView = prev.view;
+          if (prev.view.session) {
+            const curViewSession = prev.view.session;
+            const curViewParentId = (curViewSession.parentSessionId || '').trim();
+            const matchedFresh = curViewParentId
+              ? nextSubMap[curViewParentId]?.find(
+                  (item) => item.sessionId === curViewSession.sessionId,
+                )
+              : nextSessions.find((item) => item.sessionId === curViewSession.sessionId);
+            if (matchedFresh) {
+              const mergedViewSession = mergeSessionSummaryMonotonic(curViewSession, matchedFresh);
+              const metaChanged =
+                mergedViewSession.title !== curViewSession.title ||
+                mergedViewSession.pinned !== curViewSession.pinned ||
+                mergedViewSession.projectId !== curViewSession.projectId ||
+                mergedViewSession.archivedUnixMs !== curViewSession.archivedUnixMs ||
+                (mergedViewSession.tags ?? []).length !== (curViewSession.tags ?? []).length ||
+                (mergedViewSession.tags ?? []).some(
+                  (tag, idx) =>
+                    tag.tagId !== curViewSession.tags?.[idx]?.tagId ||
+                    tag.name !== curViewSession.tags?.[idx]?.name ||
+                    tag.origin !== curViewSession.tags?.[idx]?.origin,
+                ) ||
+                (mergedViewSession.mountedRepos ?? []).length !==
+                  (curViewSession.mountedRepos ?? []).length;
+              if (metaChanged) {
+                nextView = {
+                  ...prev.view,
+                  session: mergedViewSession,
+                };
+              }
+            }
+          }
           return {
-            sessions: mergeTopLevelWithPrev(prev.sessions),
+            sessions: nextSessions,
             subSessionsByParentId: nextSubMap,
+            ...(nextView !== prev.view ? { view: nextView } : {}),
             loadingSessions: false,
           };
         });
@@ -2495,6 +2530,57 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
             void get().selectSession(newSessionId);
           },
         });
+      }
+      // 当后端广播会话标题变更（如自动重命名或外部引擎改名）时，同帧原子同步侧栏与顶栏活跃会话标题，
+      // 随后再经 refreshSessions 拉齐完整元数据（标签/置顶/挂载），避免顶栏滞后或与侧栏不同步。
+      if (changed?.action === 'updated' && changed.sessionId) {
+        const updatedSessionId = changed.sessionId.trim();
+        const updatedTitle = (changed.title || '').trim();
+        if (updatedSessionId && updatedTitle) {
+          set((prev) => {
+            let sessionsChanged = false;
+            const nextSessions = prev.sessions.map((item) => {
+              if (item.sessionId !== updatedSessionId || item.title === updatedTitle) {
+                return item;
+              }
+              sessionsChanged = true;
+              return { ...item, title: updatedTitle };
+            });
+
+            let subsChanged = false;
+            const nextSubMap: Record<string, SessionSummary__Output[]> = {
+              ...prev.subSessionsByParentId,
+            };
+            for (const [parentId, list] of Object.entries(prev.subSessionsByParentId)) {
+              if (!list.some((item) => item.sessionId === updatedSessionId && item.title !== updatedTitle)) {
+                continue;
+              }
+              subsChanged = true;
+              nextSubMap[parentId] = list.map((item) =>
+                item.sessionId === updatedSessionId && item.title !== updatedTitle
+                  ? { ...item, title: updatedTitle }
+                  : item,
+              );
+            }
+
+            const nextViewSession =
+              prev.view.session?.sessionId === updatedSessionId &&
+              prev.view.session.title !== updatedTitle
+                ? { ...prev.view.session, title: updatedTitle }
+                : prev.view.session;
+
+            if (!sessionsChanged && !subsChanged && nextViewSession === prev.view.session) {
+              return prev;
+            }
+            return {
+              ...(sessionsChanged ? { sessions: nextSessions } : {}),
+              ...(subsChanged ? { subSessionsByParentId: nextSubMap } : {}),
+              ...(nextViewSession !== prev.view.session
+                ? { view: { ...prev.view, session: nextViewSession } }
+                : {}),
+            };
+          });
+        }
       }
       void get().refreshSessions();
     } else if (frame.payload === 'subSessionChanged' && frame.subSessionChanged) {
