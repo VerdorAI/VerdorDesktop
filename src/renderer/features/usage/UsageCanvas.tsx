@@ -571,7 +571,7 @@ export const UsageCanvas: React.FC = () => {
                 <section data-slot="usage-quota-section" className="space-y-3.5">
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
-                      <h2 className="text-[14px] font-medium text-foreground">订阅额度</h2>
+                      <h2 className="text-[14px] font-medium text-foreground">订阅剩余额度</h2>
                       {loading && !overview ? (
                         <Loader2
                           className="size-3.5 animate-spin text-muted-foreground"

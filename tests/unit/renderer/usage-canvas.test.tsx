@@ -88,6 +88,9 @@ function makeClaudeSnapshot(
         usedValue: 0,
         limitValue: 0,
         unit: 'percent',
+        groupId: '',
+        applicableModelIds: [],
+        observedAtUnixMs: FIXED_NOW_MS - 120_000,
       },
       {
         windowId: 'seven_day',
@@ -101,6 +104,9 @@ function makeClaudeSnapshot(
         usedValue: 0,
         limitValue: 0,
         unit: 'percent',
+        groupId: '',
+        applicableModelIds: [],
+        observedAtUnixMs: FIXED_NOW_MS - 120_000,
       },
       {
         windowId: 'seven_day_sonnet',
@@ -114,6 +120,9 @@ function makeClaudeSnapshot(
         usedValue: 0,
         limitValue: 0,
         unit: 'percent',
+        groupId: 'sonnet',
+        applicableModelIds: ['claude-sonnet-4-6'],
+        observedAtUnixMs: FIXED_NOW_MS - 120_000,
       },
     ],
     extraUsage: {
@@ -138,6 +147,7 @@ function makeClaudeSnapshot(
     },
     rangeTurnCount: 84,
     rangeSessionCount: 11,
+    windowsComplete: true,
     ...overrides,
   };
 }
@@ -170,6 +180,7 @@ function makeBambooByokSnapshot(): ProviderQuotaSnapshotDto {
     },
     rangeTurnCount: 38,
     rangeSessionCount: 5,
+    windowsComplete: null,
   };
 }
 
@@ -201,6 +212,7 @@ function makeLocalOnlySnapshot(): ProviderQuotaSnapshotDto {
     },
     rangeTurnCount: 20,
     rangeSessionCount: 2,
+    windowsComplete: null,
   };
 }
 
@@ -358,14 +370,14 @@ describe('Usage 路由校验与纯辅助语义映射（design/0056）', () => {
     expect(getQuotaPacingMeta('critical', 100).label).toBe('已达上限');
 
     const rawCases: ReadonlyArray<[string, string]> = [
-      ['five_hour', '5 小时窗口'],
-      ['primary', '5 小时窗口'],
-      ['seven_day', '本周额度'],
-      ['secondary', '本周额度'],
-      ['seven_day_sonnet', 'Sonnet 本周'],
-      ['seven_day_opus', 'Opus 本周'],
+      ['five_hour', '5 小时'],
+      ['seven_day', '7 天'],
+      ['seven_day_sonnet', 'Sonnet 7 天'],
+      ['seven_day_opus', 'Opus 7 天'],
       ['monthly_premium', '本月优质请求'],
-      ['unknown_custom_bucket', '剩余额度'],
+      ['primary', '额度窗口'],
+      ['secondary', '额度窗口'],
+      ['unknown_custom_bucket', '额度窗口'],
     ];
     for (const [windowId, expected] of rawCases) {
       const mapped = formatQuotaWindowLabel({ windowId, label: windowId, scopeModel: '' });
@@ -405,54 +417,113 @@ describe('QuotaRingCard 与 CompactLocalUsageCard 渲染契约', () => {
     expect(html).toContain('Claude Code');
     expect(html).toContain('Max 5x');
     expect(html).toContain('x***@verdor.dev');
-    expect(html).toContain('5 小时窗口');
-    expect(html).toContain('本周额度');
-    expect(html).toContain('78%');
-    expect(html).toContain('46%');
-    expect(html).toContain('消耗偏快');
-    expect(html).toContain('节奏平稳');
-    expect(html).toContain('2 小时 14 分后重置');
-    expect(html).not.toContain('five_hour');
-    expect(html).not.toContain('seven_day');
+    expect(html).toContain('5 小时');
+    expect(html).toContain('7 天');
+    expect(html).toContain('Sonnet');
+    // 多组订阅卡（默认 + Sonnet）渲染完整分组进度条，绝不截断第 3 个窗口
+    expect(html).toContain('data-slot="quota-grouped-bars"');
+    expect(html).toContain('剩余 22%');
+    expect(html).toContain('剩余 54%');
+    expect(html).toContain('剩余 68%');
+    // 单组主环显示剩余百分比（78% 已用 -> 22% 剩余；46% 已用 -> 54% 剩余）
+    const singleGroupClaude = makeClaudeSnapshot({
+      windows: makeClaudeSnapshot().windows.slice(0, 2),
+    });
+    const ringHtml = renderToStaticMarkup(
+      React.createElement(QuotaRingCard, {
+        snapshot: singleGroupClaude,
+        activeRange: '7d',
+        selected: false,
+        nowMs: FIXED_NOW_MS,
+        onSelect: vi.fn(),
+      }),
+    );
+    expect(ringHtml).toContain('22%');
+    expect(ringHtml).toContain('54%');
+    expect(ringHtml).toContain('剩余');
+    expect(ringHtml).toContain('消耗偏快');
+    expect(ringHtml).toContain('节奏平稳');
+    expect(ringHtml).toContain('2 小时 14 分后重置');
+    expect(ringHtml).not.toContain('five_hour');
+    expect(ringHtml).not.toContain('seven_day');
   });
 
-  it('单主窗口 + 模型分桶型服务渲染 1 枚主环与紧凑模型细条', () => {
-    const singlePlusBuckets = makeClaudeSnapshot({
+  it('多模型组四窗卡片完整渲染全部 4 个窗口（零截断）与未知重置时间', () => {
+    const agyGrouped = makeClaudeSnapshot({
       providerId: 'antigravity',
       displayName: 'Google Antigravity',
+      planLabel: 'Google AI',
       windows: [
         {
-          windowId: 'monthly_premium',
-          label: 'monthly_premium',
-          scopeModel: '',
-          usedPercent: 34,
-          windowDurationMins: 0,
-          resetsAtUnixMs: FIXED_NOW_MS + 5 * 60 * 60_000,
+          windowId: 'gemini:5h',
+          label: '5 小时',
+          scopeModel: 'Gemini Models',
+          usedPercent: 28,
+          windowDurationMins: 300,
+          resetsAtUnixMs: FIXED_NOW_MS + 68 * 60_000,
           pacing: 'steady',
           isPrimary: true,
           usedValue: 0,
           limitValue: 0,
           unit: 'percent',
+          groupId: 'gemini_models',
+          applicableModelIds: [],
+          observedAtUnixMs: FIXED_NOW_MS - 60_000,
         },
         {
-          windowId: 'seven_day_sonnet',
-          label: 'seven_day_sonnet',
-          scopeModel: 'Sonnet',
-          usedPercent: 60,
+          windowId: 'gemini:7d',
+          label: '7 天',
+          scopeModel: 'Gemini Models',
+          usedPercent: 19,
           windowDurationMins: 10080,
-          resetsAtUnixMs: FIXED_NOW_MS + 48 * 60 * 60_000,
+          resetsAtUnixMs: FIXED_NOW_MS + 3 * 24 * 60 * 60_000,
           pacing: 'steady',
-          isPrimary: false,
+          isPrimary: true,
           usedValue: 0,
           limitValue: 0,
           unit: 'percent',
+          groupId: 'gemini_models',
+          applicableModelIds: [],
+          observedAtUnixMs: FIXED_NOW_MS - 60_000,
+        },
+        {
+          windowId: '3p:5h',
+          label: '5 小时',
+          scopeModel: 'Claude and GPT models',
+          usedPercent: 96,
+          windowDurationMins: 300,
+          resetsAtUnixMs: 0,
+          pacing: 'critical',
+          isPrimary: true,
+          usedValue: 0,
+          limitValue: 0,
+          unit: 'percent',
+          groupId: 'claude_and_gpt_models',
+          applicableModelIds: [],
+          observedAtUnixMs: FIXED_NOW_MS - 60_000,
+        },
+        {
+          windowId: '3p:7d',
+          label: '7 天',
+          scopeModel: 'Claude and GPT models',
+          usedPercent: 44,
+          windowDurationMins: 10080,
+          resetsAtUnixMs: 0,
+          pacing: 'steady',
+          isPrimary: true,
+          usedValue: 0,
+          limitValue: 0,
+          unit: 'percent',
+          groupId: 'claude_and_gpt_models',
+          applicableModelIds: [],
+          observedAtUnixMs: FIXED_NOW_MS - 60_000,
         },
       ],
     });
 
     const html = renderToStaticMarkup(
       React.createElement(QuotaRingCard, {
-        snapshot: singlePlusBuckets,
+        snapshot: agyGrouped,
         activeRange: '7d',
         selected: false,
         nowMs: FIXED_NOW_MS,
@@ -460,9 +531,15 @@ describe('QuotaRingCard 与 CompactLocalUsageCard 渲染契约', () => {
       }),
     );
 
-    expect(html).toContain('本月优质请求');
-    expect(html).toContain('data-slot="quota-model-buckets"');
-    expect(html).toContain('Sonnet 本周');
+    expect(html).toContain('data-slot="quota-grouped-bars"');
+    expect(html).toContain('Gemini Models');
+    expect(html).toContain('Claude and GPT models');
+    expect(html).toContain('剩余 72%');
+    expect(html).toContain('剩余 81%');
+    expect(html).toContain('即将用尽');
+    expect(html).toContain('剩余 4%');
+    expect(html).toContain('剩余 56%');
+    expect(html).toContain('重置时间未知');
   });
 
   it('BYOK 与本地记录卡绝不渲染伪造配额环，并展示准确白话副文', () => {
@@ -560,9 +637,10 @@ describe('UsageRSide 右侧详情抽屉与三段式异常反馈', () => {
     );
 
     expect(html).toContain('data-slot="usage-rside"');
-    expect(html).toContain('5 小时窗口');
-    expect(html).toContain('本周额度');
-    expect(html).toContain('Sonnet 本周');
+    expect(html).toContain('5 小时');
+    expect(html).toContain('7 天');
+    expect(html).toContain('剩余 22%');
+    expect(html).toContain('已用 78%');
     expect(html).toContain('套餐外用量与余额');
     expect(html).toContain('data-slot="usage-rside-degraded-notice"');
     expect(html).toContain('查询过于频繁，已保留上次记录，将于 8 分钟后可再次刷新');
@@ -631,7 +709,7 @@ describe('UsageCanvas 整体双栏画布与旧版节点降级', () => {
     expect(html).toContain('30 天');
     expect(html).toContain('全部');
     expect(html).toContain('刷新额度');
-    expect(html).toContain('订阅额度');
+    expect(html).toContain('订阅剩余额度');
     expect(html).toContain('按量与本地记录');
     expect(html).toContain('还有 3 个助手未登录 · 前往设置');
     expect(html).toContain('总消耗 Token');

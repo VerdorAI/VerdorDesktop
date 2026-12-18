@@ -29,6 +29,8 @@ export interface ProviderQuotaSnapshot {
   'rangeLocalUsage'?: (_verdor_core_v1_UsageMetrics | null);
   'rangeTurnCount'?: (number);
   'rangeSessionCount'?: (number);
+  'windowsComplete'?: (boolean);
+  '_windowsComplete'?: "windowsComplete";
 }
 
 export interface ProviderQuotaSnapshot__Output {
@@ -51,4 +53,6 @@ export interface ProviderQuotaSnapshot__Output {
   'rangeLocalUsage': (_verdor_core_v1_UsageMetrics__Output | null);
   'rangeTurnCount': (number);
   'rangeSessionCount': (number);
+  'windowsComplete'?: (boolean);
+  '_windowsComplete'?: "windowsComplete";
 }

@@ -531,6 +531,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
   activeSessionId: null,
   activeSubagentId: null,
   draftWorkspaceRoot: '',
+  draftSkillNames: [],
   view: createEmptySessionViewState(),
   committedTurns: [],
   activeTurn: null,
@@ -552,6 +553,28 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
   pendingInitialRevealSessionId: null,
   welcomeDraftMarkup: '',
   pendingForkDraftBySession: {},
+
+  toggleDraftSkill: (skillName) => {
+    const normalized = skillName.trim();
+    if (!normalized) return;
+    set((prev) => ({
+      draftSkillNames: prev.draftSkillNames.includes(normalized)
+        ? prev.draftSkillNames.filter((item) => item !== normalized)
+        : [...prev.draftSkillNames, normalized],
+    }));
+  },
+
+  setDraftSkillNames: (skillNames) => {
+    const next: string[] = [];
+    const seen = new Set<string>();
+    for (const raw of skillNames) {
+      const normalized = raw.trim();
+      if (!normalized || seen.has(normalized)) continue;
+      seen.add(normalized);
+      next.push(normalized);
+    }
+    set({ draftSkillNames: next });
+  },
 
   refreshSessions: async (workspaceRoot = '', projectId = '') => {
     const scopeKey = `${workspaceRoot}\0${projectId}`;
@@ -2791,9 +2814,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
       (frame.payload === 'quotaThreshold' || Boolean(frame.quotaThreshold)) &&
       frame.quotaThreshold
     ) {
-      useUsageStore.getState().applyQuotaThresholdNotice(
-        normalizeQuotaThresholdNotice(frame.quotaThreshold),
-      );
+      useUsageStore.getState().handleNotice(frame);
     }
   },
 
@@ -2850,6 +2871,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
       activeBootstrapHeader: null,
       pendingInitialRevealSessionId: null,
       welcomeDraftMarkup: '',
+      draftSkillNames: [],
       pendingForkDraftBySession: {},
     });
   },

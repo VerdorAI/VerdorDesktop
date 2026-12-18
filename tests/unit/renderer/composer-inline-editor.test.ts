@@ -720,8 +720,9 @@ describe('Composer V2 (design/0019 · Wave 1C)', () => {
       expect(permPos).toBeGreaterThan(plusPos);
       expect(welcomeHtml).toContain('data-slot="session-context-strip"');
       expect(welcomeHtml).not.toContain('MacBook Pro (M3 Pro)');
-      expect(welcomeHtml).toContain('data-slot="context-project-trigger"');
-      expect(welcomeHtml).toContain('添加项目');
+      // design/0066：项目挂载与技能管理已统一收口至顶部 TitleBar，底栏不再重复渲染
+      expect(welcomeHtml).not.toContain('data-slot="context-project-trigger"');
+      expect(welcomeHtml).not.toContain('data-slot="session-skills-popover"');
       expect(welcomeHtml).not.toContain('data-slot="context-strip-window-trigger"');
 
       expect(welcomeHtml).not.toContain('data-slot="provider-selector-trigger"');
@@ -810,7 +811,7 @@ describe('Composer V2 (design/0019 · Wave 1C)', () => {
         }),
       );
       expect(chatHtml).not.toContain('<hr');
-      expect(chatHtml).toContain('data-slot="session-skills-popover"');
+      expect(chatHtml).not.toContain('data-slot="session-skills-popover"');
       expect(chatHtml).toContain('data-slot="context-strip-window-trigger"');
       expect(chatHtml).toContain('42%');
       expect(chatHtml).toContain('84.2k / 200k');
@@ -1069,20 +1070,21 @@ describe('Composer V2 (design/0019 · Wave 1C)', () => {
       expect(chatStripHtml).not.toContain('data-slot="context-strip-host-readonly"');
       expect(chatStripHtml).not.toContain('data-slot="context-strip-host-trigger"');
       expect(chatStripHtml).not.toContain('MacBook Pro (Real)');
-      expect(chatStripHtml).toContain('data-slot="context-project-trigger"');
+      expect(chatStripHtml).not.toContain('data-slot="context-project-trigger"');
+      expect(chatStripHtml).toContain('data-slot="context-strip-left"');
 
       const welcomeStripHtml = renderToStaticMarkup(
         React.createElement(SessionContextStrip, {
           mode: 'welcome',
           sessionId: null,
-          onOpenConnectNodes: vi.fn(),
         }),
       );
       expect(welcomeStripHtml).not.toContain('data-slot="context-strip-host-trigger"');
       expect(welcomeStripHtml).not.toContain('data-slot="context-strip-host-readonly"');
       expect(welcomeStripHtml).not.toContain('MacBook Pro (Real)');
       expect(welcomeStripHtml).not.toContain('Remote Devbox');
-      expect(welcomeStripHtml).toContain('data-slot="context-project-trigger"');
+      expect(welcomeStripHtml).not.toContain('data-slot="context-project-trigger"');
+      expect(welcomeStripHtml).toContain('data-slot="context-strip-left"');
     });
 
     it('H04：对话态模型选择器按 session.modelId 初始化且未显式切换时不向 submitTurn 发送模型覆盖', async () => {

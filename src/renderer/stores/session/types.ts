@@ -144,6 +144,8 @@ export interface SessionStoreState {
   activeSubagentId: string | null;
   /** 新建会话草稿态默认绑定的工作区根目录。 */
   draftWorkspaceRoot: string;
+  /** 新建会话草稿态预选的 Skill 名称列表（与顶栏 `SessionSkillsPopover mode="draft"` 单一真源共享）。 */
+  draftSkillNames: string[];
   /** 当前会话时间线的完整归约视图状态。 */
   view: SessionViewState;
   /**
@@ -188,6 +190,10 @@ export interface SessionStoreState {
   pendingInitialRevealSessionId: string | null;
   /** 欢迎页尚未正式发出的草稿缓存（用于切往历史会话后再返回时无损恢复）。 */
   welcomeDraftMarkup: string;
+  /** 切换单条草稿预选技能的勾选态（仅更新本地草稿态，绝不修改任何已有会话）。 */
+  toggleDraftSkill: (skillName: string) => void;
+  /** 整体设置或清空草稿预选技能名称列表（首条消息建会后调用清零）。 */
+  setDraftSkillNames: (skillNames: readonly string[]) => void;
   /** 由对话分叉带出的新会话初始草稿（按目标会话 ID 暂存，进入编辑器后一次性消费）。 */
   pendingForkDraftBySession: Record<string, string>;
 

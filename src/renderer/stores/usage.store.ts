@@ -51,6 +51,8 @@ export interface UsageStoreState {
   readonly chartMetric: UsageChartMetric;
   readonly selectedProviderId: string | null;
   readonly detailByProvider: Readonly<Record<string, ProviderUsageDetailDto>>;
+  /** 按 `providerId` 独立维护的最新配额快照（无需先打开用量页即可供对话底栏实时读取）。 */
+  readonly snapshotsByProvider: Readonly<Record<string, ProviderQuotaSnapshotDto>>;
   readonly loading: boolean;
   readonly error: string | null;
   readonly unsupportedByOldDaemon: boolean;
@@ -68,6 +70,16 @@ export interface UsageStoreState {
     providerId?: string,
     force?: boolean,
   ) => Promise<RefreshProviderQuotaResult | null>;
+  /**
+   * 为指定助手执行受控按需缓存读取：快照缺失、不完整、过有效期或跨过重置点时仅刷新该单助手，
+   * 绝不拉取全量总览，也不绕过服务端硬冷却。
+   */
+  ensureProviderQuota: (
+    providerId: string,
+    options?: { readonly force?: boolean; readonly maxAgeMs?: number },
+  ) => Promise<ProviderQuotaSnapshotDto | null>;
+  /** 认证切换或登出时立即清除指定助手的本地缓存、详情与告警，防止旧账号数字闪现。 */
+  invalidateProvider: (providerId: string) => void;
   loadProviderDetail: (
     providerId: string,
     overrideRange?: UsageTimeRangeKey,
@@ -222,6 +234,7 @@ export const useUsageStore = create<UsageStoreState>((set, get) => ({
   chartMetric: 'tokens',
   selectedProviderId: null,
   detailByProvider: {},
+  snapshotsByProvider: {},
   loading: false,
   error: null,
   unsupportedByOldDaemon: false,
@@ -285,12 +298,22 @@ export const useUsageStore = create<UsageStoreState>((set, get) => ({
       }
       const overview = normalizeUsageOverview(raw);
       const quotaAlertsByProvider = buildQuotaAlertsMap(overview.providers);
-      set({
-        overview,
-        loading: false,
-        error: null,
-        unsupportedByOldDaemon: false,
-        quotaAlertsByProvider,
+      set((prev) => {
+        const nextSnapshots: Record<string, ProviderQuotaSnapshotDto> = {
+          ...prev.snapshotsByProvider,
+        };
+        for (const snap of overview.providers) {
+          const pid = snap.providerId.trim().toLowerCase();
+          if (pid) nextSnapshots[pid] = snap;
+        }
+        return {
+          overview,
+          snapshotsByProvider: nextSnapshots,
+          loading: false,
+          error: null,
+          unsupportedByOldDaemon: false,
+          quotaAlertsByProvider,
+        };
       });
       return overview;
     } catch (err) {
@@ -364,11 +387,16 @@ export const useUsageStore = create<UsageStoreState>((set, get) => ({
 
         let nextDetails = prev.detailByProvider;
         let detailsChanged = false;
+        const nextSnapshots: Record<string, ProviderQuotaSnapshotDto> = {
+          ...prev.snapshotsByProvider,
+        };
         const nextAlerts: Record<string, QuotaAlertEntry> = { ...prev.quotaAlertsByProvider };
 
         for (const snap of result.providers) {
-          if (!snap.providerId) continue;
-          const existingDetail = prev.detailByProvider[snap.providerId];
+          const pid = snap.providerId.trim().toLowerCase();
+          if (!pid) continue;
+          nextSnapshots[pid] = snap;
+          const existingDetail = prev.detailByProvider[snap.providerId] ?? prev.detailByProvider[pid];
           if (existingDetail) {
             if (!detailsChanged) {
               nextDetails = { ...prev.detailByProvider };
@@ -389,6 +417,7 @@ export const useUsageStore = create<UsageStoreState>((set, get) => ({
 
         return {
           overview: nextOverview,
+          snapshotsByProvider: nextSnapshots,
           detailByProvider: nextDetails,
           quotaAlertsByProvider: nextAlerts,
           unsupportedByOldDaemon: false,
@@ -421,6 +450,80 @@ export const useUsageStore = create<UsageStoreState>((set, get) => ({
       }));
       return null;
     }
+  },
+
+  ensureProviderQuota: async (providerId, options) => {
+    const pid = providerId.trim().toLowerCase();
+    if (!pid) return null;
+    const state = get();
+    if (state.unsupportedByOldDaemon) return null;
+
+    const existing =
+      state.snapshotsByProvider[pid] ??
+      state.overview?.providers.find((p) => p.providerId.trim().toLowerCase() === pid) ??
+      null;
+
+    const force = Boolean(options?.force);
+    const now = Date.now();
+
+    if (existing && !force) {
+      if (existing.supportKind === 'pay_as_you_go' || existing.supportKind === 'local_only') {
+        return existing;
+      }
+      const hasResetWindow = existing.windows.some(
+        (w) => w.resetsAtUnixMs > 0 && w.resetsAtUnixMs <= now,
+      );
+      if (!hasResetWindow && existing.cooldownUntilUnixMs > now) {
+        return existing;
+      }
+      // 缓存优先：未点击刷新且未跨过重置时间、也未显式传 maxAgeMs===0（如实时阈值推送）时，直接展示缓存避免闪烁。
+      if (!hasResetWindow && options?.maxAgeMs !== 0) {
+        return existing;
+      }
+    }
+
+    if (state.refreshingIds.includes(pid) || state.refreshingAll) {
+      return existing;
+    }
+
+    const res = await get().refreshQuota(pid, force);
+    if (!res) {
+      return get().snapshotsByProvider[pid] ?? existing;
+    }
+    return (
+      res.providers.find((p) => p.providerId.trim().toLowerCase() === pid) ??
+      get().snapshotsByProvider[pid] ??
+      existing
+    );
+  },
+
+  invalidateProvider: (providerId) => {
+    const pid = providerId.trim().toLowerCase();
+    if (!pid) return;
+    set((prev) => {
+      const nextSnapshots = { ...prev.snapshotsByProvider };
+      delete nextSnapshots[pid];
+      const nextDetails = { ...prev.detailByProvider };
+      delete nextDetails[pid];
+      delete nextDetails[providerId];
+      const nextAlerts = { ...prev.quotaAlertsByProvider };
+      delete nextAlerts[pid];
+      delete nextAlerts[providerId];
+      const nextOverview = prev.overview
+        ? {
+            ...prev.overview,
+            providers: prev.overview.providers.filter(
+              (p) => p.providerId.trim().toLowerCase() !== pid,
+            ),
+          }
+        : prev.overview;
+      return {
+        snapshotsByProvider: nextSnapshots,
+        detailByProvider: nextDetails,
+        quotaAlertsByProvider: nextAlerts,
+        overview: nextOverview,
+      };
+    });
   },
 
   loadProviderDetail: async (providerId, overrideRange) => {
@@ -463,8 +566,15 @@ export const useUsageStore = create<UsageStoreState>((set, get) => ({
       const detail = normalizeProviderUsageDetail(raw);
       set((prev) => {
         const nextAlerts: Record<string, QuotaAlertEntry> = { ...prev.quotaAlertsByProvider };
+        const nextSnapshots: Record<string, ProviderQuotaSnapshotDto> = {
+          ...prev.snapshotsByProvider,
+        };
         let nextOverview = prev.overview;
         if (detail.snapshot && detail.snapshot.providerId) {
+          const snapPid = detail.snapshot.providerId.trim().toLowerCase();
+          if (snapPid) {
+            nextSnapshots[snapPid] = detail.snapshot;
+          }
           const alert = deriveProviderQuotaAlert(detail.snapshot);
           if (alert) {
             nextAlerts[detail.snapshot.providerId] = alert;
@@ -483,6 +593,7 @@ export const useUsageStore = create<UsageStoreState>((set, get) => ({
             ...prev.detailByProvider,
             [trimmedId]: detail,
           },
+          snapshotsByProvider: nextSnapshots,
           overview: nextOverview,
           quotaAlertsByProvider: nextAlerts,
           detailLoadingProviderId: null,
@@ -544,7 +655,20 @@ export const useUsageStore = create<UsageStoreState>((set, get) => ({
 
   handleNotice: (frame) => {
     if ((frame.payload === 'quotaThreshold' || Boolean(frame.quotaThreshold)) && frame.quotaThreshold) {
-      get().applyQuotaThresholdNotice(normalizeQuotaThresholdNotice(frame.quotaThreshold));
+      const notice = normalizeQuotaThresholdNotice(frame.quotaThreshold);
+      get().applyQuotaThresholdNotice(notice);
+      if (notice.providerId) {
+        void get().ensureProviderQuota(notice.providerId, { force: false, maxAgeMs: 0 });
+      }
+    } else if (
+      (frame.payload === 'harnessCatalogChanged' || Boolean(frame.harnessCatalogChanged)) &&
+      frame.harnessCatalogChanged
+    ) {
+      const action = (frame.harnessCatalogChanged.action || '').trim().toLowerCase();
+      const pid = (frame.harnessCatalogChanged.providerId || '').trim().toLowerCase();
+      if (pid && (action === 'auth_updated' || action === 'logged_out')) {
+        get().invalidateProvider(pid);
+      }
     }
   },
 
@@ -558,6 +682,7 @@ export const useUsageStore = create<UsageStoreState>((set, get) => ({
       chartMetric: 'tokens',
       selectedProviderId: null,
       detailByProvider: {},
+      snapshotsByProvider: {},
       loading: false,
       error: null,
       unsupportedByOldDaemon: false,

@@ -19,15 +19,18 @@ import { Cell, Pie, PieChart } from '@/components/ui/chart';
 import { cn } from '@/lib/utils';
 import {
   buildRateLimitNotice,
+  computeRemainingPercent,
   formatFreshness,
   formatQuotaWindowLabel,
-  formatResetCountdown,
-  formatUsagePercent,
+  formatRemainingPercent,
+  formatResetDisplay,
   formatUsageRangeLabel,
   formatUsageTokens,
   formatUsageUsd,
   getQuotaPacingMeta,
   getQuotaSeverityMeta,
+  getRemainingStatusText,
+  groupQuotaWindows,
   sumUsageTokens,
 } from './usageHelpers';
 
@@ -61,18 +64,20 @@ interface SingleQuotaRingProps {
 }
 
 const SingleQuotaRing: React.FC<SingleQuotaRingProps> = ({ win, nowMs }) => {
-  const clamped = Math.max(0, Math.min(100, Number.isFinite(win.usedPercent) ? win.usedPercent : 0));
-  const severity = getQuotaSeverityMeta(clamped);
-  const pacing = getQuotaPacingMeta(win.pacing, clamped);
+  const used = Math.max(0, Math.min(100, Number.isFinite(win.usedPercent) ? win.usedPercent : 0));
+  const remaining = computeRemainingPercent(used);
+  const severity = getQuotaSeverityMeta(used);
+  const statusText = getRemainingStatusText(used);
+  const pacing = getQuotaPacingMeta(win.pacing, used);
   const label = formatQuotaWindowLabel(win);
-  const countdown = formatResetCountdown(win.resetsAtUnixMs, nowMs);
+  const resetText = formatResetDisplay(win.resetsAtUnixMs, nowMs);
 
   const pieData = React.useMemo(
     () => [
-      { key: 'used', value: clamped },
-      { key: 'remaining', value: Math.max(0, 100 - clamped) },
+      { key: 'remaining', value: remaining },
+      { key: 'used', value: Math.max(0, 100 - remaining) },
     ],
-    [clamped],
+    [remaining],
   );
 
   return (
@@ -94,7 +99,7 @@ const SingleQuotaRing: React.FC<SingleQuotaRingProps> = ({ win, nowMs }) => {
             endAngle={-270}
             paddingAngle={0}
             stroke="none"
-            cornerRadius={clamped > 0 && clamped < 100 ? 4 : 0}
+            cornerRadius={remaining > 0 && remaining < 100 ? 4 : 0}
             isAnimationActive={false}
           >
             <Cell fill={severity.strokeVar} />
@@ -103,21 +108,20 @@ const SingleQuotaRing: React.FC<SingleQuotaRingProps> = ({ win, nowMs }) => {
         </PieChart>
         <span
           className={cn(
-            'pointer-events-none absolute inset-0 flex items-center justify-center font-mono text-[15px] font-semibold tabular select-text',
+            'pointer-events-none absolute inset-0 flex flex-col items-center justify-center leading-none select-text',
             severity.textClass,
           )}
         >
-          {formatUsagePercent(clamped)}
+          <span className="font-mono text-[14px] font-semibold tabular">
+            {formatRemainingPercent(used)}
+          </span>
+          <span className="mt-0.5 text-[9.5px] font-normal text-muted-foreground">剩余</span>
         </span>
       </div>
 
       <div className="mt-2 truncate text-[12.5px] font-medium text-foreground">{label}</div>
 
-      {countdown ? (
-        <div className="mt-0.5 truncate text-[11px] text-muted-foreground tabular">{countdown}</div>
-      ) : (
-        <div className="mt-0.5 text-[11px] text-muted-foreground">按周期自动重置</div>
-      )}
+      <div className="mt-0.5 truncate text-[11px] text-muted-foreground tabular">{resetText}</div>
 
       <span
         data-slot="quota-pacing-badge"
@@ -126,7 +130,7 @@ const SingleQuotaRing: React.FC<SingleQuotaRingProps> = ({ win, nowMs }) => {
           pacing.badgeClass,
         )}
       >
-        {pacing.label}
+        {statusText || pacing.label}
       </span>
     </div>
   );
@@ -187,6 +191,14 @@ export const QuotaRingCard: React.FC<QuotaRingCardProps> = ({
     () => splitCardWindows(snapshot.windows),
     [snapshot.windows],
   );
+  const windowGroups = React.useMemo(
+    () => groupQuotaWindows(snapshot.windows),
+    [snapshot.windows],
+  );
+  // 多模型组或超过 2 个主窗口时改用分组横条完整展示全部窗口（绝不截断第 3、第 4 窗口，design/0066 §工作方式.1）
+  const useGroupedBars =
+    windowGroups.length > 1 ||
+    snapshot.windows.filter((w) => w.isPrimary).length > 2;
   const localTokens = sumUsageTokens(snapshot.rangeLocalUsage);
   const localCost = formatUsageUsd(snapshot.rangeLocalUsage.costUsd);
   const freshness = formatFreshness(snapshot.fetchedAtUnixMs, nowMs);
@@ -301,8 +313,59 @@ export const QuotaRingCard: React.FC<QuotaRingCardProps> = ({
         </div>
       ) : null}
 
-      {/* 卡片中部：自适应单环/双环配额仪 */}
-      {primaryRings.length >= 2 ? (
+      {/* 卡片中部：多组四窗横条 / 自适应单环或双环剩余配额仪 */}
+      {useGroupedBars && windowGroups.length > 0 ? (
+        <div
+          data-slot="quota-grouped-bars"
+          className="mt-4 grid grid-cols-1 gap-3.5 py-1 sm:grid-cols-2"
+        >
+          {windowGroups.map((group) => (
+            <div
+              key={group.groupId || group.groupName || 'account'}
+              data-slot="quota-group-section"
+              className="min-w-0 space-y-2.5"
+            >
+              {group.groupName ? (
+                <div className="truncate text-[11.5px] font-medium text-muted-foreground">
+                  {group.groupName}
+                </div>
+              ) : null}
+              {group.windows.map((win) => {
+                const used = Math.max(0, Math.min(100, win.usedPercent));
+                const rem = computeRemainingPercent(used);
+                const sev = getQuotaSeverityMeta(used);
+                const statusText = getRemainingStatusText(used);
+                const resetText = formatResetDisplay(win.resetsAtUnixMs, nowMs);
+                return (
+                  <div
+                    key={`${group.groupId}:${win.windowId}:${win.label}`}
+                    data-slot="quota-group-window-bar"
+                    className="min-w-0"
+                  >
+                    <div className="flex items-baseline justify-between gap-2 text-[11.5px] tabular">
+                      <span className="truncate font-medium text-foreground">
+                        {formatQuotaWindowLabel(win)}
+                      </span>
+                      <span className={cn('shrink-0 font-mono font-medium', sev.textClass)}>
+                        {statusText ? `${statusText} · ` : ''}剩余 {formatRemainingPercent(used)}
+                      </span>
+                    </div>
+                    <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-secondary">
+                      <div
+                        className={cn('h-full rounded-full', sev.barClass)}
+                        style={{ width: `${rem}%` }}
+                      />
+                    </div>
+                    <div className="mt-0.5 truncate text-[10.5px] text-muted-foreground tabular">
+                      {resetText}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          ))}
+        </div>
+      ) : primaryRings.length >= 2 ? (
         <div className="mt-4 flex items-start justify-around gap-3 py-1">
           {primaryRings.map((win) => (
             <SingleQuotaRing key={win.windowId || win.label} win={win} nowMs={nowMs} />
@@ -318,29 +381,28 @@ export const QuotaRingCard: React.FC<QuotaRingCardProps> = ({
             className="flex min-w-0 flex-1 flex-col gap-2.5"
           >
             {secondaryBars.map((bucket) => {
-              const pct = Math.max(0, Math.min(100, bucket.usedPercent));
-              const sev = getQuotaSeverityMeta(pct);
+              const used = Math.max(0, Math.min(100, bucket.usedPercent));
+              const rem = computeRemainingPercent(used);
+              const sev = getQuotaSeverityMeta(used);
               const bucketLabel = formatQuotaWindowLabel(bucket);
-              const resetText = formatResetCountdown(bucket.resetsAtUnixMs, nowMs);
+              const resetText = formatResetDisplay(bucket.resetsAtUnixMs, nowMs);
               return (
                 <div key={bucket.windowId || bucket.label} className="min-w-0">
                   <div className="flex items-center justify-between gap-2 text-[11.5px]">
                     <span className="truncate font-medium text-foreground">{bucketLabel}</span>
                     <span className={cn('shrink-0 font-mono tabular', sev.textClass)}>
-                      {formatUsagePercent(pct)}
+                      剩余 {formatRemainingPercent(used)}
                     </span>
                   </div>
                   <div className="mt-1 h-1 w-full overflow-hidden rounded-full bg-secondary">
                     <div
                       className={cn('h-full rounded-full', sev.barClass)}
-                      style={{ width: `${pct}%` }}
+                      style={{ width: `${rem}%` }}
                     />
                   </div>
-                  {resetText ? (
-                    <div className="mt-0.5 truncate text-[10.5px] text-muted-foreground tabular">
-                      {resetText}
-                    </div>
-                  ) : null}
+                  <div className="mt-0.5 truncate text-[10.5px] text-muted-foreground tabular">
+                    {resetText}
+                  </div>
                 </div>
               );
             })}

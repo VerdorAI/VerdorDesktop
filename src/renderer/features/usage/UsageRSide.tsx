@@ -28,11 +28,14 @@ import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import {
   buildRateLimitNotice,
+  computeRemainingPercent,
   formatCooldownMinutes,
   formatDataSourceLabel,
   formatFreshness,
   formatQuotaWindowLabel,
-  formatResetCountdown,
+  formatRemainingPercent,
+  formatResetAbsoluteTime,
+  formatResetDisplay,
   formatSessionUpdatedLabel,
   formatUsagePercent,
   formatUsageRangeLabel,
@@ -40,6 +43,8 @@ import {
   formatUsageUsd,
   getQuotaPacingMeta,
   getQuotaSeverityMeta,
+  getRemainingStatusText,
+  groupQuotaWindows,
   sumUsageTokens,
 } from './usageHelpers';
 
@@ -288,63 +293,98 @@ export const UsageRSide: React.FC<UsageRSideProps> = ({
             </div>
           ) : null}
 
-          {/* 全部实时额度窗口明细 */}
+          {/* 全部实时额度窗口明细（按模型组展开，并列剩余、已用与绝对重置时间） */}
           {isLivePlan && snapshot && snapshot.windows.length > 0 ? (
-            <div data-slot="usage-rside-windows-list" className="space-y-2.5">
-              {snapshot.windows.map((win) => {
-                const pct = Math.max(0, Math.min(100, Number.isFinite(win.usedPercent) ? win.usedPercent : 0));
-                const severity = getQuotaSeverityMeta(pct);
-                const pacing = getQuotaPacingMeta(win.pacing, pct);
-                const label = formatQuotaWindowLabel(win);
-                const resetText = formatResetCountdown(win.resetsAtUnixMs, nowMs);
-                const rawDetail = formatWindowRawDetail(win.usedValue, win.limitValue, win.unit);
-
-                return (
-                  <div
-                    key={win.windowId || label}
-                    data-slot="usage-rside-window-item"
-                    className="rounded-lg border border-border/80 bg-card px-3 py-2.5"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex min-w-0 items-center gap-1.5">
-                        <span className="truncate text-[12.5px] font-medium text-foreground">
-                          {label}
-                        </span>
-                        <span
-                          className={cn(
-                            'shrink-0 rounded-sm px-1.5 py-0.5 text-[10px] font-medium leading-none',
-                            pacing.badgeClass,
-                          )}
-                        >
-                          {pacing.label}
-                        </span>
-                      </div>
-                      <span
-                        className={cn(
-                          'shrink-0 font-mono text-[12.5px] font-semibold tabular select-text',
-                          severity.textClass,
-                        )}
-                      >
-                        {formatUsagePercent(pct)}
-                      </span>
+            <div data-slot="usage-rside-windows-list" className="space-y-3">
+              {snapshot.windowsComplete === false ? (
+                <div
+                  data-slot="usage-rside-partial-hint"
+                  className="rounded-md bg-secondary/60 px-2.5 py-1.5 text-[11.5px] text-muted-foreground"
+                >
+                  部分额度暂不可用，以下仅展示已核实窗口。
+                </div>
+              ) : null}
+              {groupQuotaWindows(snapshot.windows).map((group) => (
+                <div
+                  key={group.groupId || group.groupName || 'account'}
+                  data-slot="usage-rside-window-group"
+                  className="space-y-2"
+                >
+                  {group.groupName ? (
+                    <div className="text-[11.5px] font-medium text-muted-foreground">
+                      {group.groupName}
                     </div>
+                  ) : null}
+                  {group.windows.map((win) => {
+                    const used = Math.max(
+                      0,
+                      Math.min(100, Number.isFinite(win.usedPercent) ? win.usedPercent : 0),
+                    );
+                    const rem = computeRemainingPercent(used);
+                    const severity = getQuotaSeverityMeta(used);
+                    const statusText = getRemainingStatusText(used);
+                    const pacing = getQuotaPacingMeta(win.pacing, used);
+                    const label = formatQuotaWindowLabel(win);
+                    const resetCountdown = formatResetDisplay(win.resetsAtUnixMs, nowMs);
+                    const resetAbs =
+                      win.resetsAtUnixMs > 0 ? formatResetAbsoluteTime(win.resetsAtUnixMs) : '';
+                    const rawDetail = formatWindowRawDetail(
+                      win.usedValue,
+                      win.limitValue,
+                      win.unit,
+                    );
 
-                    <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-secondary">
+                    return (
                       <div
-                        className={cn('h-full rounded-full', severity.barClass)}
-                        style={{ width: `${pct}%` }}
-                      />
-                    </div>
+                        key={`${group.groupId}:${win.windowId || label}`}
+                        data-slot="usage-rside-window-item"
+                        className="rounded-lg border border-border/80 bg-card px-3 py-2.5"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex min-w-0 items-center gap-1.5">
+                            <span className="truncate text-[12.5px] font-medium text-foreground">
+                              {label}
+                            </span>
+                            <span
+                              className={cn(
+                                'shrink-0 rounded-sm px-1.5 py-0.5 text-[10px] font-medium leading-none',
+                                pacing.badgeClass,
+                              )}
+                            >
+                              {statusText || pacing.label}
+                            </span>
+                          </div>
+                          <span
+                            className={cn(
+                              'shrink-0 font-mono text-[12.5px] font-semibold tabular select-text',
+                              severity.textClass,
+                            )}
+                          >
+                            剩余 {formatRemainingPercent(used)}
+                          </span>
+                        </div>
 
-                    <div className="mt-1.5 flex items-center justify-between gap-2 text-[11px] text-muted-foreground tabular">
-                      <span>{resetText || '按周期自动重置'}</span>
-                      {rawDetail ? (
-                        <span className="font-mono select-text">{rawDetail}</span>
-                      ) : null}
-                    </div>
-                  </div>
-                );
-              })}
+                        <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-secondary">
+                          <div
+                            className={cn('h-full rounded-full', severity.barClass)}
+                            style={{ width: `${rem}%` }}
+                          />
+                        </div>
+
+                        <div className="mt-1.5 flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-[11px] text-muted-foreground tabular">
+                          <span>
+                            已用 {formatUsagePercent(used)} · {resetCountdown}
+                            {resetAbs ? `（${resetAbs}）` : ''}
+                          </span>
+                          {rawDetail ? (
+                            <span className="font-mono select-text">{rawDetail}</span>
+                          ) : null}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              ))}
             </div>
           ) : snapshot && !isLivePlan ? (
             <div

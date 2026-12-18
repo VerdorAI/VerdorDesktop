@@ -64,6 +64,12 @@ export interface QuotaWindowDto {
   readonly usedValue: number;
   readonly limitValue: number;
   readonly unit: string;
+  /** 稳定模型分组 ID；仅经确认的账号公共窗口为空字符串。 */
+  readonly groupId: string;
+  /** 明确归属该窗口的模型 ID 或别名列表；未确认映射时为空数组。 */
+  readonly applicableModelIds: readonly string[];
+  /** 本窗口独立观测时间戳（Unix 毫秒），避免单窗补丁延长其他窗口有效期。 */
+  readonly observedAtUnixMs: number;
 }
 
 /** 套餐外超额消费或赠送/预充余额信息。 */
@@ -96,6 +102,11 @@ export interface ProviderQuotaSnapshotDto {
   readonly rangeLocalUsage: UsageMetricsDto;
   readonly rangeTurnCount: number;
   readonly rangeSessionCount: number;
+  /**
+   * 本次快照的窗口集合完整性标识：
+   * `true` 为可核对的完整集合；`false` 为局部补丁或含丢弃坏窗；`null` 表示旧版 Daemon 缺席。
+   */
+  readonly windowsComplete: boolean | null;
 }
 
 /** 按自然日聚合的本地 Token 与估算费用时间桶。 */
@@ -403,6 +414,44 @@ export function normalizeUsageMetrics(raw: unknown): UsageMetricsDto {
   };
 }
 
+function normalizeOptionalBool(
+  r: Record<string, unknown>,
+  camelKey: string,
+  snakeKey: string,
+): boolean | null {
+  const oneofKey = `_${camelKey}`;
+  if (oneofKey in r) {
+    if (r[oneofKey] !== camelKey) return null;
+    const v = r[camelKey];
+    return typeof v === 'boolean' ? v : asBool(v);
+  }
+  if (camelKey in r && r[camelKey] !== undefined && r[camelKey] !== null) {
+    return asBool(r[camelKey]);
+  }
+  if (snakeKey in r && r[snakeKey] !== undefined && r[snakeKey] !== null) {
+    return asBool(r[snakeKey]);
+  }
+  return null;
+}
+
+function parseOptionalUsedPercent(r: Record<string, unknown>): number | null {
+  const raw = 'usedPercent' in r ? r.usedPercent : r.used_percent;
+  if (raw === undefined || raw === null || raw === '') return null;
+  const n = typeof raw === 'number' ? raw : typeof raw === 'string' ? Number(raw) : NaN;
+  if (!Number.isFinite(n) || n < 0 || n > 100) return null;
+  return n;
+}
+
+function normalizeStringList(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const out: string[] = [];
+  for (const item of raw) {
+    const s = asStr(item).trim();
+    if (s) out.push(s);
+  }
+  return out;
+}
+
 /** 归一化单个配额窗口 `QuotaWindow`。 */
 export function normalizeQuotaWindow(raw: unknown): QuotaWindowDto {
   const r = asRecord(raw);
@@ -418,6 +467,9 @@ export function normalizeQuotaWindow(raw: unknown): QuotaWindowDto {
     usedValue: asNum(r.usedValue ?? r.used_value),
     limitValue: asNum(r.limitValue ?? r.limit_value),
     unit: asStr(r.unit),
+    groupId: asStr(r.groupId ?? r.group_id),
+    applicableModelIds: normalizeStringList(r.applicableModelIds ?? r.applicable_model_ids),
+    observedAtUnixMs: asNum(r.observedAtUnixMs ?? r.observed_at_unix_ms),
   };
 }
 
@@ -434,11 +486,30 @@ export function normalizeExtraUsageInfo(raw: unknown): ExtraUsageInfoDto | null 
   };
 }
 
-/** 归一化单个服务商配额快照 `ProviderQuotaSnapshot`（缺省 `windows` 自动归为 `[]`）。 */
+/** 归一化单个服务商配额快照 `ProviderQuotaSnapshot`（缺省 `windows` 自动归为 `[]`，丢弃越界坏窗）。 */
 export function normalizeProviderQuotaSnapshot(raw: unknown): ProviderQuotaSnapshotDto {
   const r = asRecord(raw);
   const rawWindows = r.windows;
   const rawExtra = r.extraUsage ?? r.extra_usage;
+  let hadDroppedWindow = false;
+  const normalizedWindows: QuotaWindowDto[] = [];
+  if (Array.isArray(rawWindows)) {
+    for (const item of rawWindows) {
+      const rec = asRecord(item);
+      const parsedPct = parseOptionalUsedPercent(rec);
+      // 若原始对象显式携带了非法百分比（NaN/越界）则剔除，避免伪造 0% 满额；兼容缺省 proto3 零值由上层或测试构造。
+      if (
+        ('usedPercent' in rec || 'used_percent' in rec) &&
+        parsedPct === null
+      ) {
+        hadDroppedWindow = true;
+        continue;
+      }
+      normalizedWindows.push(normalizeQuotaWindow(item));
+    }
+  }
+  const rawComplete = normalizeOptionalBool(r, 'windowsComplete', 'windows_complete');
+  const windowsComplete = hadDroppedWindow ? false : rawComplete;
   return {
     providerId: asStr(r.providerId ?? r.provider_id),
     harnessKind: normalizeHarnessKind(r.harnessKind ?? r.harness_kind),
@@ -449,7 +520,7 @@ export function normalizeProviderQuotaSnapshot(raw: unknown): ProviderQuotaSnaps
     fetchStatus: normalizeQuotaFetchStatus(r.fetchStatus ?? r.fetch_status),
     planLabel: asStr(r.planLabel ?? r.plan_label),
     maskedAccount: asStr(r.maskedAccount ?? r.masked_account),
-    windows: Array.isArray(rawWindows) ? rawWindows.map(normalizeQuotaWindow) : [],
+    windows: normalizedWindows,
     extraUsage: normalizeExtraUsageInfo(rawExtra),
     dataSource: asStr(r.dataSource ?? r.data_source),
     fetchedAtUnixMs: asNum(r.fetchedAtUnixMs ?? r.fetched_at_unix_ms),
@@ -459,6 +530,7 @@ export function normalizeProviderQuotaSnapshot(raw: unknown): ProviderQuotaSnaps
     rangeLocalUsage: normalizeUsageMetrics(r.rangeLocalUsage ?? r.range_local_usage),
     rangeTurnCount: asNum(r.rangeTurnCount ?? r.range_turn_count),
     rangeSessionCount: asNum(r.rangeSessionCount ?? r.range_session_count),
+    windowsComplete,
   };
 }
 

@@ -24,6 +24,7 @@ import {
 import { useSessionStore } from '@/stores/session.store';
 import { useTerminalStore } from '@/stores/terminal.store';
 import { useUiStore } from '@/stores/ui.store';
+import { useUsageStore } from '@/stores/usage.store';
 import { EXTERNAL_WORKSPACE_ROOT, useWorkspaceStore } from '@/stores/workspace.store';
 import { ErrorBoundary } from './ErrorBoundary';
 import { LabelDragOverlay } from '@/components/label-drag';
@@ -487,6 +488,7 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
             .catch(() => {});
         }
       } else if (frame.payload === 'harnessCatalogChanged') {
+        useUsageStore.getState().handleNotice(frame);
         void useConnectionStore.getState().refreshHarnesses(false).catch(() => {});
       } else if (frame.payload === 'repoLibraryChanged') {
         void useProjectStore.getState().loadRegisteredRepos().catch(() => {});

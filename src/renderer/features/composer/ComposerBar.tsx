@@ -487,7 +487,9 @@ const DraftComposer = React.memo(function DraftComposer({
     null,
   );
   const externalFiles = snapshot.files;
-  const [draftSkillNames, setDraftSkillNames] = React.useState<string[]>([]);
+  const draftSkillNames = useSessionStore((s) => s.draftSkillNames);
+  const setDraftSkillNames = useSessionStore((s) => s.setDraftSkillNames);
+  const toggleDraftSkill = useSessionStore((s) => s.toggleDraftSkill);
   const currentConfigNodeKey = activeNodeId || connectionEndpointAddress || 'default';
   const configSummary =
     storeConfigSummary &&
@@ -2287,21 +2289,12 @@ const DraftComposer = React.memo(function DraftComposer({
           <SessionContextStrip
             mode={resolvedMode}
             sessionId={effectiveSessionId}
-            workspaceRoot={effectiveWorkspaceRoot}
-            onChooseLegacyWorkspace={onChooseLegacyWorkspace}
-            legacyWorkspaceRoot={legacyWorkspaceRoot}
-            onOpenConnectNodes={onOpenConnectNodes}
-            onOpenProjectSettings={onOpenProjectSettings}
+            providerId={activeProvider.providerId}
+            modelId={selectedDraftMeta.modelId || sessionSummary?.modelId || null}
             contextUsage={contextUsage}
             modelMetadata={activeModelMetadata}
             onCompactContext={effectiveSessionId ? handleCompactContext : undefined}
             compactDisabled={isDisconnected || sendingCommand}
-            draftSkillNames={draftSkillNames}
-            onToggleDraftSkill={(name) =>
-              setDraftSkillNames((prev) =>
-                prev.includes(name) ? prev.filter((item) => item !== name) : [...prev, name],
-              )
-            }
           />
         ) : null}
       </CorridorColumn>

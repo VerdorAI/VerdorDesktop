@@ -23,8 +23,9 @@ import {
   PopoverSearchRow,
   PopoverSectionLabel,
 } from '@/components/ui/headless-popover';
+import { orderedDraftRepos } from '@/features/project-library/workspaceSelection';
 import { getVerdorClient } from '@/platform/runtime';
-import { sanitizeWorkspaceRpcRoot } from '@/stores/project.store';
+import { sanitizeWorkspaceRpcRoot, useProjectStore } from '@/stores/project.store';
 import { useSessionStore } from '@/stores/session.store';
 import { useUiStore } from '@/stores/ui.store';
 
@@ -36,6 +37,8 @@ import { useUiStore } from '@/stores/ui.store';
  * {@link SessionSkillsPopover} 组件属性。
  */
 export interface SessionSkillsPopoverProps {
+  /** 运行模式：`'session'`（默认，绑定当前会话实时热切）或 `'draft'`（新建草稿态顶栏预选，绝不写往旧会话）。 */
+  mode?: 'session' | 'draft';
   /** 可选受控会话 ID；省略时自动读取 `useSessionStore` 当前活跃会话。 */
   sessionId?: string | null;
   /** 可选虚拟项目 ID；省略时读取当前会话 `projectId`。 */
@@ -188,6 +191,7 @@ export function applyActiveSkillsSnapshot(
  * `[Renderer]` 会话动态 Skill 热开关 Popover。
  */
 export const SessionSkillsPopover: React.FC<SessionSkillsPopoverProps> = ({
+  mode = 'session',
   sessionId: propSessionId,
   projectId: propProjectId,
   workspacePath: propWorkspacePath,
@@ -198,27 +202,60 @@ export const SessionSkillsPopover: React.FC<SessionSkillsPopoverProps> = ({
   className,
 }) => {
   // 1. 严格遵守 incidents/0004 红线：所有 Store 订阅与 React Hook 必须无条件声明在任何早期 return 之前。
+  const isDraftMode = mode === 'draft';
   const storeSession = useSessionStore((s) => s.view.session);
   const storeActiveSessionId = useSessionStore((s) => s.activeSessionId);
+  const storeDraftWorkspaceRoot = useSessionStore((s) => s.draftWorkspaceRoot);
+  const draftSkillNames = useSessionStore((s) => s.draftSkillNames);
+  const toggleDraftSkill = useSessionStore((s) => s.toggleDraftSkill);
+  const registeredRepos = useProjectStore((s) => s.registeredRepos);
+  const draftRepoIds = useProjectStore((s) => s.draftRepoIds);
   const pushToast = useUiStore((s) => s.pushToast);
 
-  const effectiveSessionId = (
-    propSessionId !== undefined
-      ? propSessionId
-      : storeSession?.sessionId || storeActiveSessionId
-  )?.trim() || '';
+  const effectiveSessionId = isDraftMode
+    ? ''
+    : (
+        propSessionId !== undefined
+          ? propSessionId
+          : storeSession?.sessionId || storeActiveSessionId
+      )?.trim() || '';
   const matchedStoreSession =
-    storeSession && storeSession.sessionId === effectiveSessionId ? storeSession : null;
-  const effectiveProjectId =
-    propProjectId !== undefined ? propProjectId : (matchedStoreSession?.projectId ?? '');
-  const effectiveWorkspacePath =
-    propWorkspacePath !== undefined
+    !isDraftMode && storeSession && storeSession.sessionId === effectiveSessionId
+      ? storeSession
+      : null;
+  const effectiveProjectId = isDraftMode
+    ? ''
+    : propProjectId !== undefined
+      ? propProjectId
+      : (matchedStoreSession?.projectId ?? '');
+  const draftSkillRoots = React.useMemo(() => {
+    if (!isDraftMode) return [] as string[];
+    if (propWorkspacePath !== undefined) {
+      const clean = sanitizeWorkspaceRpcRoot(propWorkspacePath);
+      return clean ? [clean] : [];
+    }
+    const ordered = orderedDraftRepos(draftRepoIds, registeredRepos);
+    const roots = ordered
+      .map((repo) => sanitizeWorkspaceRpcRoot(repo.originRootPath))
+      .filter(Boolean);
+    if (roots.length === 0) {
+      const cleanFallback = sanitizeWorkspaceRpcRoot(storeDraftWorkspaceRoot);
+      if (cleanFallback) roots.push(cleanFallback);
+    }
+    return roots;
+  }, [draftRepoIds, isDraftMode, propWorkspacePath, registeredRepos, storeDraftWorkspaceRoot]);
+  const effectiveWorkspacePath = isDraftMode
+    ? draftSkillRoots[0] ?? ''
+    : propWorkspacePath !== undefined
       ? sanitizeWorkspaceRpcRoot(propWorkspacePath)
       : effectiveSessionId && effectiveProjectId
         ? ''
         : sanitizeWorkspaceRpcRoot(
             matchedStoreSession?.workspaceRoot || matchedStoreSession?.effectiveCwd,
           );
+  const activeTargetKey = isDraftMode
+    ? `draft:${draftSkillRoots.join('|')}`
+    : effectiveSessionId;
 
   const [open, setOpen] = React.useState(defaultOpen);
   const [skills, setSkills] = React.useState<SkillInfo__Output[]>(() =>
@@ -233,7 +270,7 @@ export const SessionSkillsPopover: React.FC<SessionSkillsPopoverProps> = ({
   const containerRef = React.useRef<HTMLDivElement | null>(null);
   const popupRef = React.useRef<HTMLDivElement | null>(null);
   const mountedRef = React.useRef(true);
-  const activeSessionIdRef = React.useRef(effectiveSessionId);
+  const activeTargetKeyRef = React.useRef(activeTargetKey);
   const requestGenRef = React.useRef(0);
   const busyRef = React.useRef(false);
   const { isPortaled, portalStyle } = useAnchoredPortalPosition({
@@ -244,8 +281,8 @@ export const SessionSkillsPopover: React.FC<SessionSkillsPopoverProps> = ({
     offset: 6,
   });
 
-  if (activeSessionIdRef.current !== effectiveSessionId) {
-    activeSessionIdRef.current = effectiveSessionId;
+  if (activeTargetKeyRef.current !== activeTargetKey) {
+    activeTargetKeyRef.current = activeTargetKey;
     requestGenRef.current += 1;
   }
 
@@ -258,22 +295,46 @@ export const SessionSkillsPopover: React.FC<SessionSkillsPopoverProps> = ({
 
   const loadSkills = React.useCallback(
     async (silent = false) => {
-      const targetSessionId = effectiveSessionId;
-      if (!targetSessionId) return;
+      if (!isDraftMode && !effectiveSessionId) return;
+      const targetKey = activeTargetKey;
       const gen = ++requestGenRef.current;
       if (!silent) {
         setLoading(true);
         setErrorText(null);
       }
       try {
-        const list = await getVerdorClient().listSkills({
-          sessionId: targetSessionId,
-          projectId: effectiveProjectId || undefined,
-          workspacePath: effectiveWorkspacePath || undefined,
-        });
+        let list: SkillInfo__Output[];
+        if (isDraftMode) {
+          if (draftSkillRoots.length <= 1) {
+            list = await getVerdorClient().listSkills({
+              workspacePath: draftSkillRoots[0] || undefined,
+            });
+          } else {
+            const batches = await Promise.all(
+              draftSkillRoots.map((rootPath) =>
+                getVerdorClient().listSkills({ workspacePath: rootPath }).catch(() => []),
+              ),
+            );
+            const dedup = new Map<string, SkillInfo__Output>();
+            for (const batch of batches) {
+              for (const item of normalizeSkillList(batch)) {
+                if (item.name && !dedup.has(item.name)) {
+                  dedup.set(item.name, item);
+                }
+              }
+            }
+            list = Array.from(dedup.values());
+          }
+        } else {
+          list = await getVerdorClient().listSkills({
+            sessionId: effectiveSessionId,
+            projectId: effectiveProjectId || undefined,
+            workspacePath: effectiveWorkspacePath || undefined,
+          });
+        }
         if (
           !mountedRef.current ||
-          activeSessionIdRef.current !== targetSessionId ||
+          activeTargetKeyRef.current !== targetKey ||
           requestGenRef.current !== gen
         ) {
           return;
@@ -284,7 +345,7 @@ export const SessionSkillsPopover: React.FC<SessionSkillsPopoverProps> = ({
       } catch (err) {
         if (
           !mountedRef.current ||
-          activeSessionIdRef.current !== targetSessionId ||
+          activeTargetKeyRef.current !== targetKey ||
           requestGenRef.current !== gen
         ) {
           return;
@@ -300,7 +361,7 @@ export const SessionSkillsPopover: React.FC<SessionSkillsPopoverProps> = ({
       } finally {
         if (
           mountedRef.current &&
-          activeSessionIdRef.current === targetSessionId &&
+          activeTargetKeyRef.current === targetKey &&
           requestGenRef.current === gen &&
           !silent
         ) {
@@ -308,19 +369,19 @@ export const SessionSkillsPopover: React.FC<SessionSkillsPopoverProps> = ({
         }
       }
     },
-    [effectiveProjectId, effectiveSessionId, effectiveWorkspacePath],
+    [activeTargetKey, draftSkillRoots, effectiveProjectId, effectiveSessionId, effectiveWorkspacePath, isDraftMode],
   );
 
-  // 切换活跃会话时推进请求代次、重置瞬态/只读降级态并静默拉取计数（无初始预置数据时）。
+  // 切换活跃会话或草稿工作区时推进请求代次、重置瞬态/只读降级态并静默拉取计数（无初始预置数据时）。
   React.useEffect(() => {
-    activeSessionIdRef.current = effectiveSessionId;
+    activeTargetKeyRef.current = activeTargetKey;
     requestGenRef.current += 1;
     setErrorText(null);
     setLoading(false);
     setBusySkillName(null);
     setReadOnlyLegacy(initialReadOnlyLegacy);
     busyRef.current = false;
-    if (!effectiveSessionId) {
+    if (!isDraftMode && !effectiveSessionId) {
       setOpen(false);
       setSkills([]);
       return;
@@ -331,17 +392,17 @@ export const SessionSkillsPopover: React.FC<SessionSkillsPopoverProps> = ({
       setSkills([]);
       void loadSkills(true);
     }
-  }, [effectiveSessionId, initialReadOnlyLegacy, initialSkills, loadSkills]);
+  }, [activeTargetKey, effectiveSessionId, initialReadOnlyLegacy, initialSkills, isDraftMode, loadSkills]);
 
   // 展开弹层时实时刷新列表，并广播全局浮层遮挡态以冻结原生嵌入式浏览器。
   React.useEffect(() => {
-    if (!open || !effectiveSessionId) return;
+    if (!open || (!isDraftMode && !effectiveSessionId)) return;
     useUiStore.getState().setPopoverOpen(true);
     void loadSkills(false);
     return () => {
       useUiStore.getState().setPopoverOpen(false);
     };
-  }, [effectiveSessionId, loadSkills, open]);
+  }, [effectiveSessionId, isDraftMode, loadSkills, open]);
 
   // 点击外部或按 Escape 关闭弹层。
   React.useEffect(() => {
@@ -372,6 +433,11 @@ export const SessionSkillsPopover: React.FC<SessionSkillsPopoverProps> = ({
 
   const handleToggleSkill = React.useCallback(
     async (target: SkillInfo__Output) => {
+      if (isDraftMode) {
+        if (readOnlyLegacy) return;
+        toggleDraftSkill(target.name);
+        return;
+      }
       const targetSessionId = effectiveSessionId;
       if (!targetSessionId || readOnlyLegacy || busyRef.current) return;
 
@@ -399,7 +465,7 @@ export const SessionSkillsPopover: React.FC<SessionSkillsPopoverProps> = ({
         });
         if (
           !mountedRef.current ||
-          activeSessionIdRef.current !== targetSessionId ||
+          activeTargetKeyRef.current !== targetSessionId ||
           requestGenRef.current !== gen
         ) {
           return;
@@ -410,7 +476,7 @@ export const SessionSkillsPopover: React.FC<SessionSkillsPopoverProps> = ({
       } catch (err) {
         if (
           !mountedRef.current ||
-          activeSessionIdRef.current !== targetSessionId ||
+          activeTargetKeyRef.current !== targetSessionId ||
           requestGenRef.current !== gen
         ) {
           return;
@@ -424,7 +490,7 @@ export const SessionSkillsPopover: React.FC<SessionSkillsPopoverProps> = ({
         }
       } finally {
         if (
-          activeSessionIdRef.current === targetSessionId &&
+          activeTargetKeyRef.current === targetSessionId &&
           requestGenRef.current === gen
         ) {
           busyRef.current = false;
@@ -434,31 +500,43 @@ export const SessionSkillsPopover: React.FC<SessionSkillsPopoverProps> = ({
         }
       }
     },
-    [effectiveSessionId, pushToast, readOnlyLegacy, skills],
+    [effectiveSessionId, isDraftMode, pushToast, readOnlyLegacy, skills, toggleDraftSkill],
   );
 
+  const effectiveSkills = React.useMemo(() => {
+    if (!isDraftMode) return skills;
+    const selected = new Set(draftSkillNames);
+    return skills.map((item) => ({
+      ...item,
+      enabled: selected.has(item.name),
+    }));
+  }, [draftSkillNames, isDraftMode, skills]);
+
   const enabledCount = React.useMemo(
-    () => skills.reduce((count, item) => count + (item.enabled ? 1 : 0), 0),
-    [skills],
+    () => effectiveSkills.reduce((count, item) => count + (item.enabled ? 1 : 0), 0),
+    [effectiveSkills],
   );
 
   const filteredSkills = React.useMemo(() => {
     const q = skillQuery.trim().toLowerCase();
-    if (!q) return skills;
-    return skills.filter((item) =>
+    if (!q) return effectiveSkills;
+    return effectiveSkills.filter((item) =>
       `${item.name} ${item.description ?? ''} ${item.scope ?? ''}`.toLowerCase().includes(q),
     );
-  }, [skillQuery, skills]);
+  }, [effectiveSkills, skillQuery]);
 
   const triggerTitle = React.useMemo(() => {
-    if (readOnlyLegacy) {
-      return `会话 Skills（只读模式，共 ${skills.length} 项）`;
+    if (isDraftMode) {
+      return `新对话预选技能（已选 ${enabledCount} / ${effectiveSkills.length}）`;
     }
-    return `会话动态 Skills（已启用 ${enabledCount} / ${skills.length}）`;
-  }, [enabledCount, readOnlyLegacy, skills.length]);
+    if (readOnlyLegacy) {
+      return `会话技能（只读模式，共 ${effectiveSkills.length} 项）`;
+    }
+    return `会话技能（已启用 ${enabledCount} / ${effectiveSkills.length}）`;
+  }, [effectiveSkills.length, enabledCount, isDraftMode, readOnlyLegacy]);
 
-  // 2. 所有 Hook 均已声明完毕，无活跃会话时安全返回 null。
-  if (!effectiveSessionId) {
+  // 2. 所有 Hook 均已声明完毕，会话模式下无活跃会话时安全返回 null。
+  if (!isDraftMode && !effectiveSessionId) {
     return null;
   }
 

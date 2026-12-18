@@ -15,6 +15,9 @@ export interface QuotaWindow {
   'usedValue'?: (number | string);
   'limitValue'?: (number | string);
   'unit'?: (string);
+  'groupId'?: (string);
+  'applicableModelIds'?: (string)[];
+  'observedAtUnixMs'?: (number | string | Long);
 }
 
 export interface QuotaWindow__Output {
@@ -29,4 +32,7 @@ export interface QuotaWindow__Output {
   'usedValue': (number);
   'limitValue': (number);
   'unit': (string);
+  'groupId': (string);
+  'applicableModelIds': (string)[];
+  'observedAtUnixMs': (string);
 }

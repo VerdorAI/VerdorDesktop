@@ -44,22 +44,52 @@ export interface PartitionedProviderSnapshots {
   readonly localOrPayg: readonly ProviderQuotaSnapshotDto[];
 }
 
+/** 按模型分组归集后的配额窗口集合。 */
+export interface QuotaWindowGroup {
+  readonly groupId: string;
+  readonly groupName: string;
+  readonly windows: readonly QuotaWindowDto[];
+}
+
+/** 对话底栏左侧额度摘要判别联合结构（`design/0066 §工作方式.2`）。 */
+export type RepresentativeQuotaSummary =
+  | { readonly kind: 'none' }
+  | { readonly kind: 'pay_as_you_go'; readonly label: string }
+  | { readonly kind: 'local_only'; readonly label: string }
+  | { readonly kind: 'auth_expired'; readonly label: string }
+  | { readonly kind: 'unavailable'; readonly label: string }
+  | { readonly kind: 'stale'; readonly label: string; readonly planLabel: string }
+  | { readonly kind: 'inspect_groups'; readonly label: string; readonly planLabel: string }
+  | {
+      readonly kind: 'window';
+      readonly window: QuotaWindowDto;
+      readonly planLabel: string;
+      readonly windowLabel: string;
+      readonly remainingPercent: number;
+      readonly remainingText: string;
+      readonly statusLabel: string;
+      readonly severity: QuotaSeverityMeta;
+      readonly emphasized: boolean;
+    };
+
 // ==============================
 // 私有窗口键与星期映射表
 // ==============================
 
 const KNOWN_RAW_WINDOW_LABELS: Readonly<Record<string, string>> = {
-  five_hour: '5 小时窗口',
-  '5h': '5 小时窗口',
-  primary: '5 小时窗口',
-  seven_day: '本周额度',
-  '7d': '本周额度',
-  secondary: '本周额度',
-  seven_day_sonnet: 'Sonnet 本周',
-  seven_day_opus: 'Opus 本周',
+  five_hour: '5 小时',
+  '5h': '5 小时',
+  seven_day: '7 天',
+  '7d': '7 天',
+  seven_day_sonnet: 'Sonnet 7 天',
+  seven_day_opus: 'Opus 7 天',
+  monthly_credits: '本月额度',
+  billing_period: '周期额度',
   monthly_premium: '本月优质请求',
   premium_interactions: '本月优质请求',
 };
+
+const DEFAULT_SNAPSHOT_FRESHNESS_MS = 5 * 60 * 1000;
 
 const WEEKDAY_ZH = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'] as const;
 
@@ -143,11 +173,73 @@ export function formatUsagePercent(pct: number, decimals = 0): string {
 }
 
 /**
- * 将配额窗口映射为自然中文名称，确保绝不暴露 `five_hour` / `seven_day` / `primary` 等原始键名。
+ * 以未舍入的 `usedPercent` 精确计算剩余百分比（`100 - usedPercent`，范围 `[0, 100]`）。
+ */
+export function computeRemainingPercent(usedPercent: number): number {
+  const clamped = clampPercent(usedPercent);
+  return Math.max(0, Math.min(100, 100 - clamped));
+}
+
+/**
+ * 格式化剩余百分比文案（`design/0066 §数据与接口.1`）：
+ * 仅真零显示 `0%`；`(0, 1)` 显示 `<1%`；`(99, 100)` 显示 `>99%`；真满显示 `100%`；
+ * 靠近告警阈值边界（`5%` / `15%` / `25%`）保留 1 位小数以免与语义提示冲突，其余取整。
+ */
+export function formatRemainingPercent(usedPercent: number): string {
+  const rem = computeRemainingPercent(usedPercent);
+  if (rem <= 0) return '0%';
+  if (rem < 1) return '<1%';
+  if (rem >= 100) return '100%';
+  if (rem > 99) return '>99%';
+  const nearBoundary =
+    (rem > 4.5 && rem < 5.5 && rem !== 5) ||
+    (rem > 14.5 && rem < 15.5 && rem !== 15) ||
+    (rem > 24.5 && rem < 25.5 && rem !== 25);
+  if (nearBoundary) {
+    return `${rem.toFixed(1)}%`;
+  }
+  return `${Math.round(rem)}%`;
+}
+
+/**
+ * 返回独立于色彩的剩余额度状态文案（无告警时返回空字符串）。
+ */
+export function getRemainingStatusText(usedPercent: number): '' | '余量低' | '即将用尽' | '该窗口已用尽' {
+  const rem = computeRemainingPercent(usedPercent);
+  if (rem <= 0) return '该窗口已用尽';
+  if (rem <= 5) return '即将用尽';
+  if (rem <= 15) return '余量低';
+  return '';
+}
+
+/**
+ * 根据真实分钟时长推导人类可读周期标签（300 -> `5 小时`，10080 -> `7 天`，27–32 天 -> `本月`）。
+ */
+export function formatWindowDurationLabel(durationMins?: number): string {
+  if (!durationMins || !Number.isFinite(durationMins) || durationMins <= 0) return '';
+  const mins = Math.round(durationMins);
+  if (mins === 300) return '5 小时';
+  if (mins === 10080) return '7 天';
+  if (mins >= 27 * 1440 && mins <= 32 * 1440) return '本月';
+  if (mins >= 1440 && mins % 1440 === 0) return `${mins / 1440} 天`;
+  if (mins >= 1440) return `${Math.round(mins / 1440)} 天`;
+  if (mins >= 60 && mins % 60 === 0) return `${mins / 60} 小时`;
+  return `${mins} 分钟`;
+}
+
+/**
+ * 将配额窗口映射为自然中文名称（真实 `windowDurationMins` 最高优先，绝不将 `primary` 误标为 5 小时）。
  */
 export function formatQuotaWindowLabel(
-  win: Pick<QuotaWindowDto, 'windowId' | 'label' | 'scopeModel'>,
+  win: Pick<QuotaWindowDto, 'windowId' | 'label' | 'scopeModel'> & {
+    readonly windowDurationMins?: number;
+  },
 ): string {
+  const byDuration = formatWindowDurationLabel(win.windowDurationMins);
+  if (byDuration) {
+    return byDuration;
+  }
+
   const windowIdKey = win.windowId.trim().toLowerCase();
   if (windowIdKey && KNOWN_RAW_WINDOW_LABELS[windowIdKey]) {
     return KNOWN_RAW_WINDOW_LABELS[windowIdKey];
@@ -160,7 +252,7 @@ export function formatQuotaWindowLabel(
   }
 
   // 若服务端已提供可读本地化标题（非纯下划线技术标识符），直接使用
-  if (labelTrimmed && !/^[a-z0-9_]+$/.test(labelTrimmed)) {
+  if (labelTrimmed && !/^[a-z0-9_:-]+$/.test(labelTrimmed)) {
     return labelTrimmed;
   }
 
@@ -169,7 +261,164 @@ export function formatQuotaWindowLabel(
     return `${scopeModel} 额度`;
   }
 
-  return '剩余额度';
+  return '额度窗口';
+}
+
+/**
+ * 格式化重置时间展示文案；无有效重置时间时明确显示「重置时间未知」。
+ */
+export function formatResetDisplay(resetsAtUnixMs: number, nowMs = Date.now()): string {
+  const text = formatResetCountdown(resetsAtUnixMs, nowMs);
+  return text || '重置时间未知';
+}
+
+/**
+ * 格式化详情页绝对重置时间（本地时区，如 `12 月 21 日 20:00`；未知时返回「重置时间未知」）。
+ */
+export function formatResetAbsoluteTime(resetsAtUnixMs: number): string {
+  if (!Number.isFinite(resetsAtUnixMs) || resetsAtUnixMs <= 0) {
+    return '重置时间未知';
+  }
+  const d = new Date(resetsAtUnixMs);
+  return `${d.getMonth() + 1} 月 ${d.getDate()} 日 ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+}
+
+/**
+ * 按模型组归集配额窗口（保留原始顺序；账号公共窗口 `groupId === ''` 归入无组标题段）。
+ */
+export function groupQuotaWindows(windows: readonly QuotaWindowDto[]): readonly QuotaWindowGroup[] {
+  if (windows.length === 0) return [];
+  const groups: Array<{ groupId: string; groupName: string; windows: QuotaWindowDto[] }> = [];
+  const byKey = new Map<string, { groupId: string; groupName: string; windows: QuotaWindowDto[] }>();
+  for (const win of windows) {
+    const gid = (win.groupId || '').trim();
+    const gName = (win.scopeModel || '').trim();
+    const key = gid || gName || '';
+    let bucket = byKey.get(key);
+    if (!bucket) {
+      bucket = {
+        groupId: gid,
+        groupName: gName || (gid ? gid : ''),
+        windows: [],
+      };
+      byKey.set(key, bucket);
+      groups.push(bucket);
+    }
+    bucket.windows.push(win);
+  }
+  return groups;
+}
+
+/**
+ * 按 `design/0066 §工作方式.2` 严格筛选最能代表当前模型的订阅剩余额度摘要：
+ * - 仅取确认适用于当前模型的「公共窗口 ∪ 精确命中 `applicableModelIds` 的分组窗口」；
+ * - 存在分组但模型归属不明（或旧版 Daemon 缺席 `windowsComplete`）时返回 `inspect_groups`（「查看额度」），绝不按子串猜组；
+ * - 完整且未过期时按未舍入剩余量升序 → 较早已知重置时间 → 稳定 `windowId` 排序取首项。
+ */
+export function selectRepresentativeQuotaSummary(params: {
+  readonly snapshot: ProviderQuotaSnapshotDto | null | undefined;
+  readonly modelId?: string | null;
+  readonly nowMs?: number;
+  readonly ttlMs?: number;
+}): RepresentativeQuotaSummary {
+  const { snapshot, modelId, nowMs = Date.now() } = params;
+  if (!snapshot) return { kind: 'none' };
+
+  if (snapshot.supportKind === 'pay_as_you_go') {
+    return { kind: 'pay_as_you_go', label: '按量计费' };
+  }
+  if (snapshot.supportKind === 'local_only') {
+    return { kind: 'local_only', label: '仅统计本地消耗' };
+  }
+  if (snapshot.fetchStatus === 'auth_expired') {
+    return { kind: 'auth_expired', label: '请重新登录' };
+  }
+  if (snapshot.fetchStatus === 'unavailable' && snapshot.windows.length === 0) {
+    return { kind: 'unavailable', label: '暂无法获取' };
+  }
+
+  const planLabel = snapshot.planLabel.trim();
+  const isStaleStatus =
+    snapshot.fetchStatus === 'stale' ||
+    snapshot.fetchStatus === 'rate_limited' ||
+    snapshot.windowsComplete === false;
+
+  if (snapshot.windows.length === 0) {
+    return isStaleStatus
+      ? { kind: 'stale', label: '待更新', planLabel }
+      : { kind: 'unavailable', label: '暂无法获取' };
+  }
+
+  // 旧版 Daemon 未提供 windowsComplete 时不擅自下模型级单一余量结论，提示点击查看额度。
+  if (snapshot.windowsComplete === null) {
+    return { kind: 'inspect_groups', label: '查看额度', planLabel };
+  }
+
+  const normModel = (modelId ?? '').trim().toLowerCase();
+  const publicWindows: QuotaWindowDto[] = [];
+  const groupedWindows: QuotaWindowDto[] = [];
+  for (const w of snapshot.windows) {
+    const hasGroup = Boolean(w.groupId.trim() || w.scopeModel.trim());
+    if (!hasGroup) {
+      publicWindows.push(w);
+    } else {
+      groupedWindows.push(w);
+    }
+  }
+
+  const matchedGrouped = normModel
+    ? groupedWindows.filter((w) =>
+        w.applicableModelIds.some((id) => id.trim().toLowerCase() === normModel),
+      )
+    : [];
+
+  // 存在模型分组且当前模型未精确命中任何分组时，绝不按名称子串猜测，回落「查看额度」。
+  if (groupedWindows.length > 0 && matchedGrouped.length === 0 && publicWindows.length === 0) {
+    return { kind: 'inspect_groups', label: '查看额度', planLabel };
+  }
+  if (groupedWindows.length > 0 && matchedGrouped.length === 0 && normModel) {
+    // 仅有无模型映射的分组且存在公共窗口时，若分组无归属说明仍不贸然以其他组替代；仅当无未归属分组或无模型限制时取公共窗口。
+    const hasUnmappedGroups = groupedWindows.some((w) => w.applicableModelIds.length === 0);
+    if (hasUnmappedGroups) {
+      return { kind: 'inspect_groups', label: '查看额度', planLabel };
+    }
+  }
+
+  const applicable = [...publicWindows, ...matchedGrouped];
+  if (applicable.length === 0) {
+    return { kind: 'inspect_groups', label: '查看额度', planLabel };
+  }
+
+  const hasPassedReset = applicable.some((w) => w.resetsAtUnixMs > 0 && w.resetsAtUnixMs <= nowMs);
+
+  // 只要用户未点刷新且未跨过已知重置点，即使缓存超过默认 TTL 或处于 stale/rate_limited 仍稳态展示缓存余量（浮卡标明同步时间）。
+  if (snapshot.windowsComplete === false || hasPassedReset) {
+    return { kind: 'stale', label: '待更新', planLabel };
+  }
+
+  const sorted = [...applicable].sort((a, b) => {
+    const remA = computeRemainingPercent(a.usedPercent);
+    const remB = computeRemainingPercent(b.usedPercent);
+    if (remA !== remB) return remA - remB;
+    const resetA = a.resetsAtUnixMs > 0 ? a.resetsAtUnixMs : Number.MAX_SAFE_INTEGER;
+    const resetB = b.resetsAtUnixMs > 0 ? b.resetsAtUnixMs : Number.MAX_SAFE_INTEGER;
+    if (resetA !== resetB) return resetA - resetB;
+    return a.windowId.localeCompare(b.windowId);
+  });
+
+  const tightest = sorted[0]!;
+  const remPct = computeRemainingPercent(tightest.usedPercent);
+  return {
+    kind: 'window',
+    window: tightest,
+    planLabel,
+    windowLabel: formatQuotaWindowLabel(tightest),
+    remainingPercent: remPct,
+    remainingText: formatRemainingPercent(tightest.usedPercent),
+    statusLabel: getRemainingStatusText(tightest.usedPercent),
+    severity: getQuotaSeverityMeta(tightest.usedPercent),
+    emphasized: tightest.usedPercent >= 75,
+  };
 }
 
 /**
@@ -314,6 +563,8 @@ export function formatDataSourceLabel(dataSource: string): string {
       return '实时同步于对话中';
     case 'rpc':
       return '来自助手实时查询';
+    case 'cli_usage':
+      return '来自助手命令实时查询';
     case 'oauth_api':
       return '来自订阅服务实时查询';
     case 'cache':
@@ -393,6 +644,16 @@ export function partitionProviderSnapshots(
   const localOrPayg: ProviderQuotaSnapshotDto[] = [];
   for (const item of providers) {
     if (item.supportKind === 'live_plan') {
+      // 订阅剩余额度区仅呈现具备有效窗口的已登录卡片；未登录/鉴权失效或探测失败无窗口项不在总览刷出失败卡片。
+      if (
+        item.fetchStatus === 'auth_expired' ||
+        (item.fetchStatus === 'unavailable' && item.windows.length === 0)
+      ) {
+        if (sumUsageTokens(item.rangeLocalUsage) > 0 || item.rangeTurnCount > 0) {
+          localOrPayg.push(item);
+        }
+        continue;
+      }
       livePlan.push(item);
     } else {
       localOrPayg.push(item);

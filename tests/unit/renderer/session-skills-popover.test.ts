@@ -838,122 +838,52 @@ describe('SessionSkillsPopover (Wave 2A)', () => {
     harness.unmount();
   });
 
-  it('SessionContextStrip 对话态在虚拟项目与旧版 worktree 会话下不向 SessionSkillsPopover 透传冲突挂载路径', () => {
-    const baseSession = {
-      sessionId: 'sess-proj-1',
-      title: '虚拟项目会话',
-      workspaceRoot: '',
-      effectiveCwd: '/Users/demo/.verdor/daemon/p/hash-1',
-      worktreePath: '',
-      worktreeBranch: '',
-      harnessKind: 'HARNESS_KIND_BAMBOO' as const,
-      harnessCapabilities: null,
-      externalSessionId: '',
-      instructionMeta: null,
-      latestSeq: '1',
-      activeTurnId: '',
-      turnStatus: 'TURN_STATUS_COMPLETED' as const,
-      createdUnixMs: '0',
-      updatedUnixMs: '0',
-      modelProvider: '',
-      modelId: '',
-      undoCount: 0,
-      redoCount: 0,
-      projectId: 'proj-virtual-1',
-      projectHash: 'hash-1',
-      mountedRepos: [],
-      parentSessionId: '',
-      subsessionDepth: 0,
-      subsessionState: '',
-      spawnPurpose: '',
-      configOptions: [],
-      tags: [],
-      lastReadSeq: '0',
-      pendingContextDeltaCount: 0,
-      pinned: false,
-      archivedUnixMs: '0',
-      hasArchiveSnapshot: false,
-      archiveWorktreeState: 'ARCHIVE_WORKTREE_STATE_UNSPECIFIED' as const,
-      forkedFromSessionId: '',
-      providerId: 'bamboo',
-      controlMode: 'SESSION_CONTROL_MODE_USER_STANDARD' as const,
-      spawnedBySessionId: '',
-      controlUpdatedUnixMs: '0',
-      activeSegmentId: '0',
-      segmentCount: 0,
-      pendingContinuationId: '',
-      continuationState: 'CONTINUATION_PHASE_UNSPECIFIED' as const,
-    };
+  it('底栏不再重复承载 SessionSkillsPopover；顶栏草稿模式预选技能仅写本地状态且绝不发往旧会话', async () => {
+    const listSkillsMock = vi.fn(async () => SAMPLE_SKILLS);
+    const updateSkillsMock = vi.fn();
+    setVerdorClientForTests({
+      listSkills: listSkillsMock,
+      updateSessionSkills: updateSkillsMock,
+    } as never);
 
-    // 1. 虚拟项目会话：即便 ComposerBar 传入了当前聚焦挂载仓路径，也不得作为 workspacePath 传给 SessionSkillsPopover
-    useSessionStore.setState({
-      activeSessionId: 'sess-proj-1',
-      view: {
-        ...useSessionStore.getState().view,
-        session: baseSession,
-      },
-    });
+    // 1. SessionContextStrip 底栏不再挂载 SessionSkillsPopover（技能管理统一收口至顶部 TitleBar）
     const stripHarness = mountStrictHookHarness<SessionContextStripProps>(SessionContextStrip, {
       mode: 'chat',
       sessionId: 'sess-proj-1',
-      workspaceRoot: '/Users/demo/repos/VerdorDesktop',
     });
-    const projectPopover = findElement(
-      stripHarness.getTree(),
-      (el) => el.type === SessionSkillsPopover,
-    );
-    expect(projectPopover).not.toBeNull();
-    expect(projectPopover!.props.sessionId).toBe('sess-proj-1');
-    expect(projectPopover!.props.projectId).toBe('proj-virtual-1');
-    expect(projectPopover!.props.workspacePath).toBeUndefined();
-
-    // 2. 旧版非虚拟项目会话（含 worktree）：必须回传 session.workspaceRoot，而非 worktree effectiveCwd
-    useSessionStore.setState({
-      activeSessionId: 'sess-legacy-wt',
-      view: {
-        ...useSessionStore.getState().view,
-        session: {
-          ...baseSession,
-          sessionId: 'sess-legacy-wt',
-          projectId: '',
-          projectHash: '',
-          workspaceRoot: '/Users/demo/repos/legacy-main',
-          effectiveCwd: '/Users/demo/repos/legacy-main/.verdor/worktrees/feat-x',
-          worktreePath: '/Users/demo/repos/legacy-main/.verdor/worktrees/feat-x',
-          worktreeBranch: 'feat-x',
-        },
-      },
-    });
-    stripHarness.rerender({
-      mode: 'chat',
-      sessionId: 'sess-legacy-wt',
-      workspaceRoot: '/Users/demo/repos/legacy-main/.verdor/worktrees/feat-x',
-    });
-    const legacyPopover = findElement(
-      stripHarness.getTree(),
-      (el) => el.type === SessionSkillsPopover,
-    );
-    expect(legacyPopover).not.toBeNull();
-    expect(legacyPopover!.props.sessionId).toBe('sess-legacy-wt');
-    expect(legacyPopover!.props.projectId).toBeUndefined();
-    expect(legacyPopover!.props.workspacePath).toBe('/Users/demo/repos/legacy-main');
-
-    // 3. storeSession 尚未同步切换到新 sessionId 时，绝不泄露旧会话的 projectId 或 workspacePath
-    stripHarness.rerender({
-      mode: 'chat',
-      sessionId: 'sess-other',
-      workspaceRoot: '/Users/demo/repos/stale-focus',
-    });
-    const mismatchPopover = findElement(
-      stripHarness.getTree(),
-      (el) => el.type === SessionSkillsPopover,
-    );
-    expect(mismatchPopover).not.toBeNull();
-    expect(mismatchPopover!.props.sessionId).toBe('sess-other');
-    expect(mismatchPopover!.props.projectId).toBeUndefined();
-    expect(mismatchPopover!.props.workspacePath).toBeUndefined();
-
+    expect(
+      findElement(stripHarness.getTree(), (el) => el.type === SessionSkillsPopover),
+    ).toBeNull();
     stripHarness.unmount();
+
+    // 2. 顶栏草稿模式 SessionSkillsPopover(mode="draft") 切换预选仅更新 useSessionStore.draftSkillNames，不调 updateSessionSkills
+    useSessionStore.setState({ activeSessionId: 'old-session-id', draftSkillNames: [] });
+    const draftHarness = mountStrictHookHarness<SessionSkillsPopoverProps>(SessionSkillsPopover, {
+      mode: 'draft',
+      defaultOpen: true,
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+    draftHarness.rerender();
+
+    expect(listSkillsMock).toHaveBeenCalled();
+    const firstCallArg = (listSkillsMock.mock.calls[0] as unknown[] | undefined)?.[0] as
+      | { sessionId?: string }
+      | undefined;
+    expect(firstCallArg?.sessionId).toBeUndefined();
+
+    const toggles = findAllElements(
+      draftHarness.getTree(),
+      (el) => el.props['data-slot'] === 'session-skill-toggle',
+    );
+    expect(toggles.length).toBeGreaterThan(0);
+    await (toggles[0]!.props.onClick as () => void | Promise<void>)();
+    await Promise.resolve();
+    draftHarness.rerender();
+
+    expect(useSessionStore.getState().draftSkillNames).toEqual([SAMPLE_SKILLS[0]!.name]);
+    expect(updateSkillsMock).not.toHaveBeenCalled();
+    draftHarness.unmount();
   });
 
   it('SessionSkillsPopover 在 propSessionId 与 storeSession.sessionId 不一致时不读取旧会话元数据', async () => {

@@ -1,44 +1,40 @@
+/**
+ * `[Renderer]` 对话输入舱底栏（`design/0066`）：左侧常驻当前助手套餐剩余额度与无头浮卡，右侧独立展示上下文窗口占用与一键压缩。
+ *
+ * @remarks
+ * - 项目挂载与 Skill（技能）管理已统一收口至顶部 {@link TitleBar}，本底栏零项目/技能重复入口；
+ * - 左侧套餐剩余额度完全独立于 `effectiveContextUsage`，用户在首条消息前即可核对当前助手最紧窗口余量与重置倒计时；
+ * - 额度浮卡基于 `@base-ui/react/popover` 与纯 CSS 进度条渲染，严禁引入 `recharts` 到对话首屏，并遵守 `spec/0007` 与 `spec/0008`。
+ */
+
 import * as React from 'react';
 import { Popover } from '@base-ui/react/popover';
 import {
-  Check,
-  Folder,
-  FolderOpen,
-  Gauge,
-  Loader2,
+  ChevronDown,
   Minimize2,
   RefreshCw,
-  Sparkles,
+  X,
 } from 'lucide-react';
-import type { ProjectMount__Output, WorktreeInfo__Output } from '@shared/types/index';
 import type { ContextWindowSummary, SessionUsageSummary } from '@/entities/timeline';
+import { PopoverActionRow } from '@/components/ui/headless-popover';
 import {
-  SessionSkillsPopover,
-  resolveSkillScopeMeta,
-} from '@/components/layout/SessionSkillsPopover';
-import {
-  PopoverActionRow,
-  PopoverEmptyState,
-  PopoverSearchRow,
-  PopoverSectionLabel,
-} from '@/components/ui/headless-popover';
-import { orderedDraftRepos } from '@/features/project-library/workspaceSelection';
-import { useWorkspaceSelector } from '@/features/project-library/useWorkspaceSelector';
-import { ProjectCommandPopoverBody } from '@/features/project-library/ProjectCommandPopoverBody';
-import { extractProjectName } from '@/lib/format';
+  buildRateLimitNotice,
+  computeRemainingPercent,
+  formatCooldownMinutes,
+  formatFreshness,
+  formatQuotaWindowLabel,
+  formatRemainingPercent,
+  formatResetDisplay,
+  getQuotaSeverityMeta,
+  getRemainingStatusText,
+  groupQuotaWindows,
+  selectRepresentativeQuotaSummary,
+} from '@/features/usage/usageHelpers';
 import { cn } from '@/lib/utils';
-import { getVerdorClient } from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
-import {
-  resolveActiveMountForSession,
-  resolveSessionMounts,
-  sanitizeWorkspaceRpcRoot,
-  useProjectStore,
-} from '@/stores/project.store';
 import { useSessionStore } from '@/stores/session.store';
 import { useUiStore } from '@/stores/ui.store';
 import { useUsageStore } from '@/stores/usage.store';
-import { useWorkspaceStore } from '@/stores/workspace.store';
 import {
   collectModelMetadataQueries,
   formatContextBadgeText,
@@ -49,7 +45,7 @@ import {
 import { useResolvedModelsMetadata } from './useModelMetadataCatalog';
 
 // ==============================
-// 导出会话上下文底座带属性契约
+// 导出会话底栏属性契约
 // ==============================
 
 /**
@@ -84,20 +80,14 @@ export interface ContextWindowUsageInfo {
  * {@link SessionContextStrip} 组件输入属性。
  */
 export interface SessionContextStripProps {
-  /** 当前阶段：欢迎态仅展示左侧（项目 / 技能），对话态右侧同步展示上下文窗口大小。 */
+  /** 当前阶段：欢迎态仅渲染左侧套餐剩余额度，对话态右侧独立渲染上下文占用与压缩。 */
   mode: 'welcome' | 'chat';
   /** 当前活跃会话 ID（欢迎态为 `null`）。 */
   sessionId?: string | null;
-  /** 当前生效工作区根路径（透传给 `SessionSkillsPopover`）。 */
-  workspaceRoot?: string;
-  /** 旧版守护进程降级态下点击工作区选择器的回调。 */
-  onChooseLegacyWorkspace?: () => void;
-  /** 旧版守护进程降级态下当前已选工作区路径。 */
-  legacyWorkspaceRoot?: string;
-  /** @deprecated 底座带已移除重复设备显示（设备切换统一收口至侧边栏），保留此属性仅作兼容。 */
-  onOpenConnectNodes?: () => void;
-  /** 点击项目菜单中「管理项目库…」的回调（通常跳至设置项目库）。 */
-  onOpenProjectSettings?: () => void;
+  /** 当前选中的智能体/服务商 ID（支持首条消息前草稿态直接查询剩余额度）。 */
+  providerId?: string | null;
+  /** 当前选中的模型 ID（用于精确匹配分组额度，未命中分组时诚实显示「查看额度」）。 */
+  modelId?: string | null;
   /** 可选外部覆盖的上下文窗口用量（未提供时自动从 `useSessionStore` 推导）。 */
   contextUsage?: ContextWindowUsageInfo | null;
   /** 可选由父级传入的已匹配模型元信息（省略时组件自动按当前会话解析）。 */
@@ -106,16 +96,26 @@ export interface SessionContextStripProps {
   onCompactContext?: () => void;
   /** 是否允许执行 `/compact`（正发送中或断连时置灰）。 */
   compactDisabled?: boolean;
-  /** 欢迎态预选 Skill 名称列表（受控可选）。 */
+  /** @deprecated 项目与工作区已收口至顶部 `TitleBar`，保留字段仅作调用方兼容。 */
+  workspaceRoot?: string;
+  /** @deprecated 项目与工作区已收口至顶部 `TitleBar`，保留字段仅作调用方兼容。 */
+  onChooseLegacyWorkspace?: () => void;
+  /** @deprecated 项目与工作区已收口至顶部 `TitleBar`，保留字段仅作调用方兼容。 */
+  legacyWorkspaceRoot?: string;
+  /** @deprecated 设备切换统一收口至侧边栏，保留字段仅作调用方兼容。 */
+  onOpenConnectNodes?: () => void;
+  /** @deprecated 项目设置入口已收口至顶部 `TitleBar`，保留字段仅作调用方兼容。 */
+  onOpenProjectSettings?: () => void;
+  /** @deprecated 技能预选已收口至顶部 `TitleBar`，保留字段仅作调用方兼容。 */
   draftSkillNames?: readonly string[];
-  /** 欢迎态切换单个 Skill 预选状态回调。 */
+  /** @deprecated 技能预选已收口至顶部 `TitleBar`，保留字段仅作调用方兼容。 */
   onToggleDraftSkill?: (skillName: string) => void;
   /** 附加自定义类名。 */
   className?: string;
 }
 
 // ==============================
-// 导出辅助格式化函数
+// 导出辅助格式化与上下文推导函数
 // ==============================
 
 /**
@@ -134,12 +134,6 @@ export function formatCompactTokenCount(tokens: number): string {
 
 /**
  * 统一计算当前会话真实生效的上下文窗口占用量（严格与全会话累计计费 `sessionUsage` 解耦）。
- *
- * @remarks
- * - 优先消费后端显式校准的 `contextWindow`（单步上下文水位或自动/手动 Compact 后的重置值）；
- * - 仅在兼容旧版守护进程未提供 `contextWindow` 时回退至单轮 `latestTurnUsage`，**绝不回退至全会话累计 `sessionUsage`**；
- * - 对单步已用 Token 施加物理窗口上限夹紧（`<= maxTokens`），避免整轮多步累计突破窗口上限；
- * - 费用（`costUsd`）独立读取全会话累计费用，与上下文窗口占用互不干扰。
  */
 export function deriveEffectiveContextWindowUsage(params: {
   readonly contextWindow?: ContextWindowSummary | null;
@@ -210,7 +204,6 @@ export function deriveEffectiveContextWindowUsage(params: {
     };
   }
 
-  // 旧版守护进程降级：仅取单轮 latestTurnUsage（绝不回退到全会话累计 sessionUsage），并夹紧至物理窗口上限。
   const rawUsed = latestTurnUsage
     ? Math.max(
         0,
@@ -221,116 +214,122 @@ export function deriveEffectiveContextWindowUsage(params: {
       )
     : 0;
   const usedTokens = Math.min(rawUsed, maxTokens);
-  const clampedOvercount = rawUsed > maxTokens;
-
   return {
     usedTokens,
     maxTokens,
-    ...(!clampedOvercount && latestTurnUsage
+    ...(latestTurnUsage
       ? {
-          inputTokens: latestTurnUsage.inputTokens ?? 0,
-          outputTokens: latestTurnUsage.outputTokens ?? 0,
-          thoughtTokens: latestTurnUsage.thoughtTokens ?? 0,
-          cacheReadTokens: latestTurnUsage.cacheReadTokens ?? 0,
-          cacheWriteTokens: latestTurnUsage.cacheWriteTokens ?? 0,
+          inputTokens: latestTurnUsage.inputTokens,
+          outputTokens: latestTurnUsage.outputTokens,
+          thoughtTokens: latestTurnUsage.thoughtTokens,
+          cacheReadTokens: latestTurnUsage.cacheReadTokens,
+          cacheWriteTokens: latestTurnUsage.cacheWriteTokens,
         }
-      : latestTurnUsage?.thoughtTokens
-        ? { thoughtTokens: latestTurnUsage.thoughtTokens }
-        : {}),
+      : {}),
     costUsd,
     modelDisplayName: resolvedModelMeta?.displayName,
     isEstimatedMax: matchedMax === 0,
+    compacted: false,
   };
 }
 
 // ==============================
-// 导出轻盈会话上下文底座带组件
+// 私有订阅支持判断与稳定常量
+// ==============================
+
+const EMPTY_CONFIG_OPTIONS = [] as const;
+const LIVE_PLAN_CANDIDATE_PROVIDERS = new Set([
+  'codex',
+  'claude-code',
+  'antigravity',
+  'gemini',
+  'copilot',
+]);
+
+function resolveEffectiveProviderId(
+  propProviderId: string | null | undefined,
+  sessionProviderId: string | undefined,
+  harnessKind: string | undefined,
+): string {
+  const fromProp = (propProviderId ?? '').trim().toLowerCase();
+  if (fromProp) return fromProp;
+  const fromSession = (sessionProviderId ?? '').trim().toLowerCase();
+  if (fromSession) return fromSession;
+  if (harnessKind === 'HARNESS_KIND_CLAUDE_CODE') return 'claude-code';
+  if (harnessKind === 'HARNESS_KIND_CODEX') return 'codex';
+  if (harnessKind === 'HARNESS_KIND_ANTIGRAVITY') return 'antigravity';
+  if (harnessKind === 'HARNESS_KIND_BAMBOO') return 'bamboo';
+  return '';
+}
+
+// ==============================
+// 导出会话底栏组件
 // ==============================
 
 /**
- * `[Renderer]` 紧贴独立浮起输入卡片正下方的轻盈会话上下文底座带（无边框透明文字带）。
- *
- * @remarks
- * - 左侧常驻：**已挂载项目（`纯对话` / 单仓 / 多仓多选与 Worktree）**、
- *   **技能开关（对话态直接复用既有 {@link SessionSkillsPopover} 在此处打开）**；
- * - 对话态右侧同步呈现：**上下文窗口大小**（微型环形水位 + 百分比 + `已用 / 上限` Token，
- *   点击弹出明细进度与一键触发 `/compact`）；
- * - 严格遵守 `incidents/0004`（所有 Hook 位于顶层）与原生 `WebContentsView` 遮挡广播协议。
+ * `[Renderer]` 对话输入舱正下方的极简双端底座带：
+ * - 左侧：当前助手套餐剩余额度常驻轻入口与无头额度浮卡；
+ * - 右侧：对话态上下文窗口占用环、Token 构成与 `/compact` 压缩。
  */
-const EMPTY_CONFIG_OPTIONS: readonly never[] = [];
-
 export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
   mode,
-  sessionId = null,
-  workspaceRoot = '',
-  onChooseLegacyWorkspace,
-  legacyWorkspaceRoot = '',
-  onOpenProjectSettings,
+  providerId: propProviderId,
+  modelId: propModelId,
   contextUsage,
   modelMetadata: propModelMetadata,
   onCompactContext,
   compactDisabled = false,
-  draftSkillNames = [],
-  onToggleDraftSkill,
   className,
 }) => {
   const activeNodeId = useConnectionStore((s) => s.activeNodeId);
   const connection = useConnectionStore((s) => s.connection);
-
   const sessionSummary = useSessionStore((s) => s.view.session);
-  const usageUnsupported = useUsageStore((s) => s.unsupportedByOldDaemon);
-  const usageOverview = useUsageStore((s) => s.overview);
-  const quotaAlertsByProvider = useUsageStore((s) => s.quotaAlertsByProvider);
   const sessionUsage = useSessionStore((s) => s.view?.sessionUsage ?? null);
   const latestTurnUsage = useSessionStore((s) => s.view?.latestTurnUsage ?? null);
   const contextWindow = useSessionStore((s) => s.view?.contextWindow ?? null);
   const viewConfigOptions = useSessionStore((s) => s.view?.configOptions ?? EMPTY_CONFIG_OPTIONS);
 
-  const registeredRepos = useProjectStore((s) => s.registeredRepos);
-  const projectsById = useProjectStore((s) => s.projectsById);
-  const activeMountIdBySession = useProjectStore((s) => s.activeMountIdBySession);
-  const draftRepoIds = useProjectStore((s) => s.draftRepoIds);
-  const unsupportedByNode = useProjectStore((s) => s.unsupportedByNode);
-  const attachMount = useProjectStore((s) => s.attachMount);
-  const detachMount = useProjectStore((s) => s.detachMount);
-  const switchWorktree = useProjectStore((s) => s.switchWorktree);
-  const toggleDraftRepoId = useProjectStore((s) => s.toggleDraftRepoId);
-  const setDraftRepoIds = useProjectStore((s) => s.setDraftRepoIds);
+  const usageUnsupported = useUsageStore((s) => s.unsupportedByOldDaemon);
+  const usageOverview = useUsageStore((s) => s.overview);
+  const snapshotsByProvider = useUsageStore((s) => s.snapshotsByProvider);
+  const refreshingIds = useUsageStore((s) => s.refreshingIds);
+  const ensureProviderQuota = useUsageStore((s) => s.ensureProviderQuota);
+  const refreshQuota = useUsageStore((s) => s.refreshQuota);
 
-  const workspaceSkills = useWorkspaceStore((s) => s.skills);
-  const workspaceSkillsLoading = useWorkspaceStore((s) => s.skillsLoading);
-  const loadDraftSkills = useWorkspaceStore((s) => s.loadDraftSkills);
-  const pushToast = useUiStore((s) => s.pushToast);
-
-  const [projectOpen, setProjectOpen] = React.useState(false);
-  const [draftSkillOpen, setDraftSkillOpen] = React.useState(false);
-  const [draftSkillQuery, setDraftSkillQuery] = React.useState('');
+  const [quotaOpen, setQuotaOpen] = React.useState(false);
   const [ctxOpen, setCtxOpen] = React.useState(false);
-  const [busyRepoKey, setBusyRepoKey] = React.useState<string | null>(null);
-  const [expandedMountId, setExpandedMountId] = React.useState<string | null>(null);
-  const [worktreesByMountId, setWorktreesByMountId] = React.useState<
-    Record<string, WorktreeInfo__Output[]>
-  >({});
-  const [loadingWtMountId, setLoadingWtMountId] = React.useState<string | null>(null);
+  const [nowMs, setNowMs] = React.useState<number>(() => Date.now());
+  const prevTurnStatusRef = React.useRef<string | undefined>(sessionSummary?.turnStatus);
 
   const isWelcome = mode === 'welcome';
   const popSide = isWelcome ? 'bottom' : 'top';
   const nodeKey = activeNodeId || connection.endpointAddress || 'default';
-  const legacyDaemonMode = Boolean(unsupportedByNode[nodeKey]);
-  const isSessionProjectMode = !isWelcome && Boolean(sessionSummary?.projectId);
-  const matchedSkillsSession =
-    sessionId && sessionSummary?.sessionId === sessionId ? sessionSummary : null;
-  const skillsProjectId = matchedSkillsSession?.projectId || undefined;
-  // 虚拟项目会话下不得把当前聚焦挂载仓路径（sessionFocusRoot）透传为 workspace_root，否则 Daemon 会因与会话投影根不一致拒绝 ListSkills。
-  const skillsWorkspacePath = matchedSkillsSession
-    ? matchedSkillsSession.projectId
-      ? undefined
-      : sanitizeWorkspaceRpcRoot(
-          matchedSkillsSession.workspaceRoot || matchedSkillsSession.effectiveCwd,
-        ) || undefined
-    : undefined;
 
-  const anyLocalPopoverOpen = projectOpen || draftSkillOpen || ctxOpen;
+  const effectiveProviderId = resolveEffectiveProviderId(
+    propProviderId,
+    sessionSummary?.providerId,
+    sessionSummary?.harnessKind,
+  );
+  const effectiveModelId = (propModelId ?? sessionSummary?.modelId ?? '').trim();
+  const isLiveCandidate = LIVE_PLAN_CANDIDATE_PROVIDERS.has(effectiveProviderId);
+
+  const providerSnapshot = React.useMemo(() => {
+    if (usageUnsupported || !effectiveProviderId) return null;
+    return (
+      snapshotsByProvider[effectiveProviderId] ??
+      usageOverview?.providers.find(
+        (p) => p.providerId.trim().toLowerCase() === effectiveProviderId,
+      ) ??
+      null
+    );
+  }, [effectiveProviderId, snapshotsByProvider, usageOverview?.providers, usageUnsupported]);
+
+  const isRefreshingProvider = Boolean(
+    effectiveProviderId && refreshingIds.includes(effectiveProviderId),
+  );
+
+  // 广播浮层遮挡信号（避免 Electron 原生 WebContentsView 穿透弹层）
+  const anyLocalPopoverOpen = quotaOpen || ctxOpen;
   React.useEffect(() => {
     if (!anyLocalPopoverOpen) return;
     useUiStore.getState().setPopoverOpen(true);
@@ -339,88 +338,83 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
     };
   }, [anyLocalPopoverOpen]);
 
-  const workspace = useWorkspaceSelector(
-    projectOpen && !legacyDaemonMode, nodeKey, isWelcome,
-    sessionId ? matchedSkillsSession : sessionSummary,
-  );
-
-  const mounts = React.useMemo(
-    () => (isSessionProjectMode ? resolveSessionMounts(sessionSummary, projectsById) : []),
-    [isSessionProjectMode, projectsById, sessionSummary],
-  );
-  const activeMount = React.useMemo(
-    () =>
-      isSessionProjectMode
-        ? resolveActiveMountForSession(sessionSummary, projectsById, activeMountIdBySession)
-        : null,
-    [activeMountIdBySession, isSessionProjectMode, projectsById, sessionSummary],
-  );
-
-  const draftSelectedRepos = React.useMemo(
-    () => orderedDraftRepos(draftRepoIds, registeredRepos),
-    [draftRepoIds, registeredRepos],
-  );
-  const draftSkillRoots = React.useMemo(() => {
-    const roots = draftSelectedRepos
-      .map((repo) => sanitizeWorkspaceRpcRoot(repo.originRootPath))
-      .filter(Boolean);
-    if (roots.length === 0 && legacyWorkspaceRoot) {
-      const cleanLegacy = sanitizeWorkspaceRpcRoot(legacyWorkspaceRoot);
-      if (cleanLegacy) roots.push(cleanLegacy);
-    }
-    return roots;
-  }, [draftSelectedRepos, legacyWorkspaceRoot]);
-
+  // 选定助手、切节点或打开浮卡时受控单助手刷新（不拉全量总览，不阻塞输入）
   React.useEffect(() => {
-    if (!isWelcome || !draftSkillOpen || connection.status !== 'connected') return;
-    void loadDraftSkills(draftSkillRoots);
-  }, [connection.status, draftSkillOpen, draftSkillRoots, isWelcome, loadDraftSkills]);
-
-  const projectDisplay = React.useMemo(() => {
-    if (isWelcome) {
-      if (legacyDaemonMode) {
-        return {
-          label: legacyWorkspaceRoot ? extractProjectName(legacyWorkspaceRoot) : '添加项目',
-          hasMounted: Boolean(legacyWorkspaceRoot),
-        };
-      }
-      if (draftSelectedRepos.length === 0) {
-        return { label: '添加项目', hasMounted: false };
-      }
-      if (draftSelectedRepos.length === 1) {
-        return { label: draftSelectedRepos[0]!.displayName, hasMounted: true };
-      }
-      return {
-        label: `${draftSelectedRepos[0]!.displayName} +${draftSelectedRepos.length - 1}`,
-        hasMounted: true,
-      };
-    }
-
-    if (mounts.length === 0) {
-      if (workspaceRoot && !sessionSummary?.projectId) {
-        return { label: extractProjectName(workspaceRoot), hasMounted: true };
-      }
-      return { label: '添加项目', hasMounted: false };
-    }
-    const primary = activeMount ?? mounts[0]!;
-    const branchSuffix = primary.activeWorktreeBranch ? ` · ${primary.activeWorktreeBranch}` : '';
-    if (mounts.length === 1) {
-      return { label: `${primary.mountAlias}${branchSuffix}`, hasMounted: true };
-    }
-    return {
-      label: `${primary.mountAlias} +${mounts.length - 1}`,
-      hasMounted: true,
-    };
+    if (!effectiveProviderId || !isLiveCandidate || usageUnsupported) return;
+    if (connection.status !== 'connected') return;
+    void ensureProviderQuota(effectiveProviderId, { force: false });
   }, [
-    activeMount,
-    draftSelectedRepos,
-    isWelcome,
-    legacyDaemonMode,
-    legacyWorkspaceRoot,
-    mounts,
-    sessionSummary?.projectId,
-    workspaceRoot,
+    connection.status,
+    effectiveProviderId,
+    ensureProviderQuota,
+    isLiveCandidate,
+    nodeKey,
+    usageUnsupported,
   ]);
+
+  // 当前会话回合结束时重新核对 Daemon 缓存（新鲜时零上游调用）
+  React.useEffect(() => {
+    const prev = prevTurnStatusRef.current;
+    const curr = sessionSummary?.turnStatus;
+    prevTurnStatusRef.current = curr;
+    if (
+      !effectiveProviderId ||
+      !isLiveCandidate ||
+      usageUnsupported ||
+      connection.status !== 'connected'
+    ) {
+      return;
+    }
+    if (prev === 'TURN_STATUS_RUNNING' && curr && curr !== 'TURN_STATUS_RUNNING') {
+      void ensureProviderQuota(effectiveProviderId, { force: false });
+    }
+  }, [
+    connection.status,
+    effectiveProviderId,
+    ensureProviderQuota,
+    isLiveCandidate,
+    sessionSummary?.turnStatus,
+    usageUnsupported,
+  ]);
+
+  // 窗口重获焦点时仅校准本地时钟倒计时，不主动触发上游刷新（未刷新时稳定展示缓存）
+  React.useEffect(() => {
+    if (typeof window === 'undefined' || !effectiveProviderId || !isLiveCandidate) return;
+    const onFocus = () => {
+      setNowMs(Date.now());
+    };
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
+  }, [effectiveProviderId, isLiveCandidate]);
+
+  // 到达已知重置时间点时立即更新时钟并触发一次受控刷新（绝不自动恢复 100%）
+  React.useEffect(() => {
+    if (typeof window === 'undefined' || !providerSnapshot || !effectiveProviderId) return;
+    let earliestReset = 0;
+    const current = Date.now();
+    for (const w of providerSnapshot.windows) {
+      if (w.resetsAtUnixMs > current && (earliestReset === 0 || w.resetsAtUnixMs < earliestReset)) {
+        earliestReset = w.resetsAtUnixMs;
+      }
+    }
+    if (earliestReset === 0) return;
+    const delay = Math.min(earliestReset - current + 500, 60 * 60 * 1000);
+    const timer = window.setTimeout(() => {
+      setNowMs(Date.now());
+      if (useConnectionStore.getState().connection.status === 'connected') {
+        void ensureProviderQuota(effectiveProviderId, { force: false });
+      }
+    }, delay);
+    return () => window.clearTimeout(timer);
+  }, [effectiveProviderId, ensureProviderQuota, providerSnapshot]);
+
+  // 浮卡打开时低频校准同步时间与倒计时显示
+  React.useEffect(() => {
+    if (!quotaOpen || typeof window === 'undefined') return;
+    setNowMs(Date.now());
+    const timer = window.setInterval(() => setNowMs(Date.now()), 30_000);
+    return () => window.clearInterval(timer);
+  }, [quotaOpen]);
 
   const localConfigOptions = React.useMemo(
     () =>
@@ -445,31 +439,29 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
       sessionSummary?.modelProvider,
     ],
   );
-  const fallbackResolvedMap = useResolvedModelsMetadata(fallbackQueries, {
-    enabled: !isWelcome && propModelMetadata === undefined && connection.status === 'connected',
-    nodeKey,
-  });
-  const resolvedModelMeta = React.useMemo<ResolvedModelDisplayMeta | null>(() => {
-    if (propModelMetadata !== undefined) {
-      return propModelMetadata;
-    }
+  const fallbackMetadataMap = useResolvedModelsMetadata(fallbackQueries);
+  const resolvedModelMeta = React.useMemo(() => {
+    if (propModelMetadata !== undefined) return propModelMetadata;
+    if (isWelcome) return null;
     return resolveActiveModelMetadata({
       configOptions: localConfigOptions,
+      resolvedByKey: fallbackMetadataMap,
       modelProvider: sessionSummary?.modelProvider,
       modelId: sessionSummary?.modelId,
-      resolvedByKey: fallbackResolvedMap,
     });
   }, [
-    fallbackResolvedMap,
+    fallbackMetadataMap,
+    isWelcome,
     localConfigOptions,
     propModelMetadata,
     sessionSummary?.modelId,
     sessionSummary?.modelProvider,
   ]);
 
-  const effectiveContextUsage = React.useMemo<ContextWindowUsageInfo | null>(() => {
+  const effectiveContextUsage: ContextWindowUsageInfo | null = React.useMemo(() => {
+    if (contextUsage !== undefined) return contextUsage;
     if (isWelcome) return null;
-    if (contextUsage) return contextUsage;
+    if (!contextWindow && !latestTurnUsage && !sessionUsage) return null;
     return deriveEffectiveContextWindowUsage({
       contextWindow,
       latestTurnUsage,
@@ -478,729 +470,564 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
     });
   }, [contextUsage, contextWindow, isWelcome, latestTurnUsage, resolvedModelMeta, sessionUsage]);
 
-  const ctxPct = React.useMemo(() => {
-    if (!effectiveContextUsage || effectiveContextUsage.maxTokens <= 0) return 0;
-    if (effectiveContextUsage.usedTokens <= 0) return 0;
-    return Math.max(
-      1,
-      Math.min(
+  const ctxPct = effectiveContextUsage
+    ? Math.min(
         100,
-        Math.round((effectiveContextUsage.usedTokens / effectiveContextUsage.maxTokens) * 100),
-      ),
-    );
-  }, [effectiveContextUsage]);
-
-  const handleToggleRepo = React.useCallback(
-    async (repoId: string, existingMount?: ProjectMount__Output) => {
-      if (isWelcome || !isSessionProjectMode) {
-        toggleDraftRepoId(repoId);
-        return;
-      }
-      const projectId = sessionSummary?.projectId;
-      if (!projectId || busyRepoKey) return;
-      setBusyRepoKey(repoId);
-      try {
-        if (existingMount) {
-          await detachMount({ projectId, mountId: existingMount.mountId });
-        } else {
-          await attachMount({ projectId, repoId });
-        }
-      } catch (err) {
-        pushToast(err instanceof Error ? err.message : '调整关联项目失败', 'error');
-      } finally {
-        setBusyRepoKey(null);
-      }
-    },
-    [
-      attachMount,
-      busyRepoKey,
-      detachMount,
-      isSessionProjectMode,
-      isWelcome,
-      pushToast,
-      sessionSummary?.projectId,
-      toggleDraftRepoId,
-    ],
-  );
-
-  const handleClearToPureChat = React.useCallback(async () => {
-    if (isWelcome || !isSessionProjectMode) {
-      setDraftRepoIds([]);
-      return;
-    }
-    const projectId = sessionSummary?.projectId;
-    if (!projectId || mounts.length === 0 || busyRepoKey) return;
-    setBusyRepoKey('__clear__');
-    try {
-      for (const m of mounts) {
-        await detachMount({ projectId, mountId: m.mountId });
-      }
-    } catch (err) {
-      pushToast(err instanceof Error ? err.message : '移除关联项目失败', 'error');
-    } finally {
-      setBusyRepoKey(null);
-    }
-  }, [
-    busyRepoKey,
-    detachMount,
-    isSessionProjectMode,
-    isWelcome,
-    mounts,
-    pushToast,
-    sessionSummary?.projectId,
-    setDraftRepoIds,
-  ]);
-
-  const handleCloseWorktree = React.useCallback((mountId?: string) => {
-    setExpandedMountId((prev) => (!mountId || prev === mountId ? null : prev));
-  }, []);
-
-  const handleProjectOpenChange = React.useCallback((nextOpen: boolean) => {
-    setProjectOpen(nextOpen);
-    if (!nextOpen) {
-      setExpandedMountId(null);
-    }
-  }, []);
-
-  const handleToggleWorktreeList = React.useCallback(
-    async (mount: ProjectMount__Output) => {
-      if (expandedMountId === mount.mountId) {
-        setExpandedMountId(null);
-        return;
-      }
-      setExpandedMountId(mount.mountId);
-      setLoadingWtMountId(mount.mountId);
-      try {
-        const list = await getVerdorClient().listWorktrees(mount.originRootPath);
-        setWorktreesByMountId((prev) => ({ ...prev, [mount.mountId]: list }));
-      } catch {
-        setWorktreesByMountId((prev) => ({ ...prev, [mount.mountId]: [] }));
-      } finally {
-        setLoadingWtMountId(null);
-      }
-    },
-    [expandedMountId],
-  );
-
-  const handleSwitchWorktree = React.useCallback(
-    async (
-      mount: ProjectMount__Output,
-      opts: { targetWorktreePath?: string; createBranch?: string; resetToOrigin?: boolean },
-    ) => {
-      const projectId = sessionSummary?.projectId;
-      if (!projectId || busyRepoKey) return;
-      setBusyRepoKey(`wt:${mount.mountId}`);
-      try {
-        await switchWorktree({
-          projectId,
-          mountId: mount.mountId,
-          ...opts,
-        });
-        pushToast(`已切换 ${mount.mountAlias} 独立工作目录`);
-      } catch (err) {
-        pushToast(err instanceof Error ? err.message : '切换独立工作目录失败', 'error');
-      } finally {
-        setBusyRepoKey(null);
-      }
-    },
-    [busyRepoKey, pushToast, sessionSummary?.projectId, switchWorktree],
-  );
-
-  const circleCircumference = 43.98;
-  const strokeDashoffset = String(circleCircumference * (1 - ctxPct / 100));
+        Math.max(
+          0,
+          Math.round(
+            (effectiveContextUsage.usedTokens / Math.max(1, effectiveContextUsage.maxTokens)) * 100,
+          ),
+        ),
+      )
+    : 0;
   const ctxNearLimit = ctxPct >= 80;
-  const filteredDraftSkills = React.useMemo(() => {
-    const q = draftSkillQuery.trim().toLowerCase();
-    if (!q) return workspaceSkills;
-    return workspaceSkills.filter((sk) =>
-      `${sk.name} ${sk.description ?? ''} ${sk.scope ?? ''}`.toLowerCase().includes(q),
+  const circleCircumference = 2 * Math.PI * 7;
+  const strokeDashoffset = circleCircumference * (1 - ctxPct / 100);
+
+  const quotaSummary = React.useMemo(
+    () =>
+      selectRepresentativeQuotaSummary({
+        snapshot: providerSnapshot,
+        modelId: effectiveModelId,
+        nowMs,
+      }),
+    [effectiveModelId, nowMs, providerSnapshot],
+  );
+
+  const windowGroups = React.useMemo(
+    () => (providerSnapshot ? groupQuotaWindows(providerSnapshot.windows) : []),
+    [providerSnapshot],
+  );
+
+  const cooldownMins = providerSnapshot
+    ? formatCooldownMinutes(providerSnapshot.cooldownUntilUnixMs, nowMs)
+    : 0;
+  const isCoolingDown = cooldownMins > 0;
+
+  const handleOpenUsageForProvider = React.useCallback(() => {
+    setQuotaOpen(false);
+    setCtxOpen(false);
+    if (!activeNodeId || typeof window === 'undefined') return;
+    const query = effectiveProviderId
+      ? `?provider=${encodeURIComponent(effectiveProviderId)}`
+      : '';
+    window.location.hash = `#/nodes/${encodeURIComponent(activeNodeId)}/usage${query}`;
+  }, [activeNodeId, effectiveProviderId]);
+
+  const handleManualRefreshQuota = React.useCallback(() => {
+    if (!effectiveProviderId || isRefreshingProvider || isCoolingDown) return;
+    void refreshQuota(effectiveProviderId, true);
+  }, [effectiveProviderId, isCoolingDown, isRefreshingProvider, refreshQuota]);
+
+  const showLeftQuota =
+    !usageUnsupported &&
+    Boolean(effectiveProviderId) &&
+    (quotaSummary.kind !== 'none' || (isLiveCandidate && isRefreshingProvider));
+
+  const renderLeftQuotaTrigger = () => {
+    if (!showLeftQuota) return null;
+
+    if (quotaSummary.kind === 'none' && isRefreshingProvider) {
+      return (
+        <span
+          data-slot="context-strip-quota-loading"
+          className="inline-flex h-6 items-center gap-1.5 px-2 text-[11.5px] text-muted-foreground"
+        >
+          <RefreshCw className="size-3 spin-slow" strokeWidth={1.75} aria-hidden="true" />
+          <span>正在查询额度</span>
+        </span>
+      );
+    }
+
+    const displayName = providerSnapshot?.displayName || effectiveProviderId;
+    let planPrefix = '';
+    let primaryText = '';
+    let hoverSummary = displayName;
+    let toneClass = 'text-muted-foreground hover:text-foreground';
+    let dotClass = 'bg-muted-foreground/60';
+
+    switch (quotaSummary.kind) {
+      case 'window': {
+        planPrefix = quotaSummary.planLabel;
+        primaryText = `${quotaSummary.windowLabel}剩余 ${quotaSummary.remainingText}`;
+        const resetHint = formatResetDisplay(quotaSummary.window.resetsAtUnixMs, nowMs);
+        hoverSummary = [
+          displayName,
+          planPrefix,
+          primaryText,
+          quotaSummary.statusLabel,
+          resetHint,
+        ]
+          .filter(Boolean)
+          .join(' · ');
+        if (quotaSummary.severity.tier === 'critical') {
+          toneClass = 'text-destructive hover:bg-destructive/10';
+          dotClass = 'bg-destructive';
+        } else if (quotaSummary.emphasized || quotaSummary.severity.tier === 'warning') {
+          toneClass = 'text-[var(--verdor-amber)] hover:bg-[var(--verdor-amber)]/12';
+          dotClass = 'bg-[var(--verdor-amber)]';
+        } else {
+          toneClass = 'text-muted-foreground hover:text-foreground';
+          dotClass = 'bg-primary';
+        }
+        break;
+      }
+      case 'inspect_groups':
+      case 'stale': {
+        planPrefix = quotaSummary.planLabel;
+        primaryText = quotaSummary.label;
+        hoverSummary = [displayName, planPrefix, primaryText].filter(Boolean).join(' · ');
+        break;
+      }
+      case 'pay_as_you_go':
+      case 'local_only':
+      case 'auth_expired':
+      case 'unavailable': {
+        primaryText = quotaSummary.label;
+        hoverSummary = `${displayName} · ${primaryText}`;
+        if (quotaSummary.kind === 'auth_expired') {
+          toneClass = 'text-destructive hover:bg-destructive/10';
+          dotClass = 'bg-destructive';
+        }
+        break;
+      }
+      default:
+        return null;
+    }
+
+    return (
+      <Popover.Root open={quotaOpen} onOpenChange={setQuotaOpen}>
+        <Popover.Trigger
+          type="button"
+          data-slot="context-strip-quota-trigger"
+          data-quota-kind={quotaSummary.kind}
+          aria-label={hoverSummary}
+          title={hoverSummary}
+          className={cn(
+            'inline-flex h-6 max-w-full items-center gap-1.5 rounded-md px-2 text-[11.5px] font-medium tabular tx-fast cursor-pointer hover:bg-accent/70',
+            toneClass,
+          )}
+        >
+          <span className={cn('size-1.5 shrink-0 rounded-full', dotClass)} aria-hidden="true" />
+          {planPrefix ? (
+            <span className="hidden shrink-0 sm:inline">{planPrefix} ·</span>
+          ) : null}
+          <span className="truncate">{primaryText}</span>
+          <ChevronDown
+            className={cn('size-3 shrink-0 opacity-70 tx-fast', quotaOpen && 'rotate-180')}
+            strokeWidth={1.8}
+            aria-hidden="true"
+          />
+        </Popover.Trigger>
+
+        <Popover.Portal>
+          <Popover.Positioner
+            side={popSide}
+            align="start"
+            sideOffset={6}
+            collisionPadding={12}
+            className="z-[var(--z-popover)]"
+          >
+            <Popover.Popup
+              role="dialog"
+              aria-label={`${displayName} 订阅剩余额度`}
+              data-slot="context-strip-quota-popover"
+              className="composer-baseui-popup popover-glass w-[min(360px,calc(100vw-24px))] max-h-[min(420px,calc(100svh-120px))] overflow-y-auto rounded-xl border border-[var(--popover-border)] p-3 text-[12px] text-popover-foreground outline-none select-none"
+            >
+              {/* 顶行：助手名 + 套餐铭牌 + 关闭按钮 */}
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex min-w-0 items-center gap-1.5">
+                  <span className="truncate text-[13px] font-medium text-foreground">
+                    {displayName}
+                  </span>
+                  {providerSnapshot?.planLabel ? (
+                    <span className="shrink-0 rounded-sm bg-secondary px-1.5 py-0.5 text-[10.5px] font-medium text-secondary-foreground">
+                      {providerSnapshot.planLabel}
+                    </span>
+                  ) : null}
+                </div>
+                <button
+                  type="button"
+                  data-slot="context-strip-quota-close"
+                  aria-label="关闭额度详情"
+                  onClick={() => setQuotaOpen(false)}
+                  className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+                >
+                  <X className="size-3.5" strokeWidth={1.8} />
+                </button>
+              </div>
+
+              {/* 分组/过期/降级说明 */}
+              {quotaSummary.kind === 'inspect_groups' ? (
+                <p
+                  data-slot="context-strip-quota-group-note"
+                  className="mt-2 rounded-lg bg-muted/55 px-2.5 py-1.5 text-[11.5px] leading-snug text-muted-foreground"
+                >
+                  {providerSnapshot?.windowsComplete === null
+                    ? '当前服务端版本未提供模型级完整标识，请核对下方各窗口余量。'
+                    : '尚未确认当前模型所属额度组，以下按模型组分别展示。'}
+                </p>
+              ) : null}
+
+              {providerSnapshot &&
+              (providerSnapshot.fetchStatus === 'stale' ||
+                providerSnapshot.fetchStatus === 'rate_limited' ||
+                providerSnapshot.windowsComplete === false) ? (
+                <p
+                  data-slot="context-strip-quota-stale-note"
+                  className="mt-2 rounded-lg bg-[var(--verdor-amber)]/10 px-2.5 py-1.5 text-[11.5px] leading-snug text-[var(--verdor-amber)]"
+                >
+                  {providerSnapshot.fetchStatus === 'rate_limited'
+                    ? buildRateLimitNotice(providerSnapshot.cooldownUntilUnixMs, nowMs)
+                    : providerSnapshot.windowsComplete === false &&
+                        providerSnapshot.fetchStatus === 'ok'
+                      ? '部分额度窗口暂不可用，以下仅展示已核实窗口。'
+                      : '待更新 · 以下为上次同步的读数'}
+                </p>
+              ) : null}
+
+              {/* 主体：纯 CSS 剩余进度条或无窗口说明 */}
+              {providerSnapshot && windowGroups.length > 0 ? (
+                <div className="mt-2.5 space-y-3">
+                  {windowGroups.map((group) => (
+                    <section
+                      key={group.groupId || group.groupName || 'account'}
+                      data-slot="context-strip-quota-group"
+                      className="space-y-2 border-t border-border/60 pt-2 first:border-t-0 first:pt-0"
+                    >
+                      {group.groupName ? (
+                        <div className="text-[11px] font-medium text-muted-foreground">
+                          {group.groupName}
+                        </div>
+                      ) : null}
+                      {group.windows.map((win) => {
+                        const remPct = computeRemainingPercent(win.usedPercent);
+                        const remText = formatRemainingPercent(win.usedPercent);
+                        const statusText = getRemainingStatusText(win.usedPercent);
+                        const sev = getQuotaSeverityMeta(win.usedPercent);
+                        const staleRow =
+                          providerSnapshot.fetchStatus === 'stale' ||
+                          providerSnapshot.fetchStatus === 'rate_limited';
+                        return (
+                          <div
+                            key={`${group.groupId}:${win.windowId}:${win.label}`}
+                            data-slot="context-strip-quota-window"
+                            className="space-y-1"
+                          >
+                            <div className="flex items-baseline justify-between gap-2 tabular">
+                              <span className="truncate text-[12px] text-foreground">
+                                {formatQuotaWindowLabel(win)}
+                              </span>
+                              <span
+                                className={cn(
+                                  'shrink-0 font-mono text-[11.5px] font-medium',
+                                  staleRow ? 'text-muted-foreground' : sev.textClass,
+                                )}
+                              >
+                                {statusText && !staleRow ? `${statusText} · ` : ''}
+                                剩余 {remText}
+                              </span>
+                            </div>
+                            <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
+                              <div
+                                className={cn(
+                                  'h-full rounded-full',
+                                  staleRow ? 'bg-muted-foreground/45' : sev.barClass,
+                                )}
+                                style={{ width: `${remPct}%` }}
+                              />
+                            </div>
+                            <div className="text-[11px] text-muted-foreground tabular">
+                              {formatResetDisplay(win.resetsAtUnixMs, nowMs)}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </section>
+                  ))}
+                </div>
+              ) : (
+                <p
+                  data-slot="context-strip-quota-empty-note"
+                  className="mt-2.5 rounded-lg bg-muted/50 px-2.5 py-2 text-[11.5px] text-muted-foreground"
+                >
+                  {providerSnapshot?.statusMessage ||
+                    (quotaSummary.kind === 'pay_as_you_go'
+                      ? '当前使用 API 密钥按量计费，无订阅配额窗口。'
+                      : quotaSummary.kind === 'local_only'
+                        ? '仅统计本地消耗，无上游订阅配额窗口。'
+                        : quotaSummary.kind === 'auth_expired'
+                          ? '登录状态已失效，请重新登录后查看额度。'
+                          : '暂无法获取当前助手的订阅额度。')}
+                </p>
+              )}
+
+              {/* 底栏：上次同步时间 + 受控刷新 + 查看全部用量 */}
+              <div className="mt-3 flex items-center justify-between gap-2 border-t border-border/70 pt-2 text-[11px]">
+                <span role="status" className="truncate text-muted-foreground tabular">
+                  {providerSnapshot?.fetchedAtUnixMs
+                    ? formatFreshness(providerSnapshot.fetchedAtUnixMs, nowMs)
+                    : '暂未同步'}
+                </span>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  {providerSnapshot?.supportKind !== 'pay_as_you_go' &&
+                  providerSnapshot?.supportKind !== 'local_only' ? (
+                    <button
+                      type="button"
+                      data-slot="context-strip-quota-refresh"
+                      disabled={isRefreshingProvider || isCoolingDown}
+                      onClick={handleManualRefreshQuota}
+                      title={
+                        isCoolingDown ? `冷却中，约 ${cooldownMins} 分钟后可再次刷新` : '刷新当前助手额度'
+                      }
+                      className="inline-flex h-6 items-center gap-1 rounded-md px-2 text-[11px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-45"
+                    >
+                      <RefreshCw
+                        className={cn('size-3', isRefreshingProvider && 'spin-slow')}
+                        strokeWidth={1.8}
+                      />
+                      <span>{isCoolingDown ? `${cooldownMins}m` : '刷新'}</span>
+                    </button>
+                  ) : null}
+                  {activeNodeId ? (
+                    <button
+                      type="button"
+                      data-slot="context-strip-quota-all-link"
+                      onClick={handleOpenUsageForProvider}
+                      className="inline-flex h-6 items-center rounded-md px-1.5 text-[11px] font-medium text-primary tx-fast cursor-pointer hover:underline"
+                    >
+                      查看全部用量
+                    </button>
+                  ) : null}
+                </div>
+              </div>
+            </Popover.Popup>
+          </Popover.Positioner>
+        </Popover.Portal>
+      </Popover.Root>
     );
-  }, [draftSkillQuery, workspaceSkills]);
+  };
 
   return (
     <div
       data-slot="session-context-strip"
+      data-mode={mode}
       className={cn(
-        'flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 px-1.5 text-[11.5px] text-muted-foreground',
+        'flex min-h-[26px] flex-wrap items-center justify-between gap-x-2 gap-y-1 px-1.5 pt-1.5 text-[11.5px] text-muted-foreground select-none',
         className,
       )}
     >
-      {/* 左侧常驻：已挂载项目 · 技能开关（设备信息已由侧边栏统一展示，此处不再重复） */}
-      <div className="flex flex-wrap items-center gap-x-1 gap-y-1">
-        {/* 1. 关联项目文件夹与独立工作目录 */}
-        {isWelcome && legacyDaemonMode && onChooseLegacyWorkspace ? (
-          <button
-            type="button"
-            data-slot="context-project-trigger"
-            data-legacy-slot="context-strip-project-trigger"
-            onClick={onChooseLegacyWorkspace}
-            title={legacyWorkspaceRoot || '选择项目文件夹'}
-            className={cn(
-              'inline-flex h-6 items-center gap-1.5 rounded-md px-2 tx-fast cursor-pointer hover:bg-accent/70',
-              projectDisplay.hasMounted ? 'text-foreground/90' : 'hover:text-foreground',
-            )}
-          >
-            <FolderOpen
-              className={cn(
-                'size-3.5 shrink-0',
-                projectDisplay.hasMounted ? 'text-primary' : 'text-muted-foreground',
-              )}
-              strokeWidth={1.75}
-            />
-            <span className="max-w-[140px] truncate">{projectDisplay.label}</span>
-          </button>
-        ) : (
-          <Popover.Root open={projectOpen} onOpenChange={handleProjectOpenChange}>
+      {/* 底栏左侧：独立套餐剩余额度与浮卡（零项目/技能重复控件） */}
+      <div data-slot="context-strip-left" className="flex min-w-0 items-center gap-1">
+        {renderLeftQuotaTrigger()}
+      </div>
+
+      {/* 底栏右侧：对话态上下文窗口占用与一键压缩（独立于左侧额度） */}
+      {!isWelcome && effectiveContextUsage ? (
+        <div data-slot="context-strip-right" className="flex shrink-0 items-center gap-1">
+          <Popover.Root open={ctxOpen} onOpenChange={setCtxOpen}>
             <Popover.Trigger
               type="button"
-              data-slot="context-project-trigger"
-              data-legacy-slot="context-strip-project-trigger"
-              className={cn(
-                'inline-flex h-6 items-center gap-1.5 rounded-md px-2 tx-fast cursor-pointer hover:bg-accent/70',
-                projectDisplay.hasMounted ? 'text-foreground/90' : 'hover:text-foreground',
-              )}
-              title="关联项目文件夹与独立工作目录"
+              data-slot="context-strip-window-trigger"
+              className="inline-flex h-6 items-center gap-1.5 rounded-md px-2 font-mono text-[11px] tabular text-muted-foreground tx-fast cursor-pointer hover:bg-accent/70 hover:text-foreground"
+              title="查看上下文窗口用量与一键压缩"
             >
-              <Folder
-                className={cn(
-                  'size-3.5 shrink-0',
-                  projectDisplay.hasMounted ? 'text-primary' : 'text-muted-foreground',
-                )}
-                strokeWidth={1.75}
-              />
-              <span className="max-w-[140px] truncate sm:max-w-[180px]">
-                {projectDisplay.label}
+              <svg className="size-3 shrink-0 -rotate-90" viewBox="0 0 20 20" aria-hidden="true">
+                <circle
+                  cx="10"
+                  cy="10"
+                  r="7"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeOpacity="0.22"
+                  strokeWidth="3"
+                />
+                <circle
+                  cx="10"
+                  cy="10"
+                  r="7"
+                  fill="none"
+                  stroke="var(--primary)"
+                  strokeWidth="3"
+                  strokeDasharray={String(circleCircumference)}
+                  strokeDashoffset={strokeDashoffset}
+                  strokeLinecap="round"
+                />
+              </svg>
+              <span>{ctxPct}%</span>
+              <span className="hidden opacity-75 sm:inline">
+                · {formatCompactTokenCount(effectiveContextUsage.usedTokens)} /{' '}
+                {formatCompactTokenCount(effectiveContextUsage.maxTokens)}
+                {(effectiveContextUsage.thoughtTokens ?? 0) > 0
+                  ? ` · 思考 ${formatCompactTokenCount(effectiveContextUsage.thoughtTokens ?? 0)}`
+                  : ''}
               </span>
             </Popover.Trigger>
             <Popover.Portal>
               <Popover.Positioner
-                side={popSide}
-                align="start"
+                side="top"
+                align="end"
                 sideOffset={6}
                 collisionPadding={12}
                 className="z-[var(--z-popover)]"
               >
                 <Popover.Popup
-                  data-slot="context-strip-project-popover"
-                  className="composer-baseui-popup popover-glass w-[min(396px,calc(100vw-24px))] overflow-hidden rounded-xl border border-[var(--popover-border)] p-0 text-[12px] text-popover-foreground outline-none"
+                  data-slot="context-strip-window-popover"
+                  className="composer-baseui-popup popover-glass w-[min(296px,calc(100vw-24px))] overflow-hidden rounded-xl border border-[var(--popover-border)] p-3 text-[12px] text-popover-foreground outline-none select-none"
                 >
-                  <ProjectCommandPopoverBody
-                    key={`${nodeKey}:${mode}:${sessionSummary?.sessionId}:${sessionSummary?.projectId}`}
-                    workspace={workspace}
-                    isSessionMode={isSessionProjectMode}
-                    registeredRepos={registeredRepos}
-                    mounts={mounts}
-                    draftRepoIds={draftRepoIds}
-                    busyKey={busyRepoKey}
-                    expandedMountId={expandedMountId}
-                    loadingWtMountId={loadingWtMountId}
-                    worktreesByMountId={worktreesByMountId}
-                    onToggleRepo={handleToggleRepo}
-                    onClearAll={handleClearToPureChat}
-                    onToggleWorktree={handleToggleWorktreeList}
-                    onCloseWorktree={handleCloseWorktree}
-                    onSwitchWorktree={handleSwitchWorktree}
-                    allowCreateBranch={isSessionProjectMode}
-                    onOpenProjectSettings={onOpenProjectSettings}
-                    onClose={() => handleProjectOpenChange(false)}
-                  />
-                </Popover.Popup>
-              </Popover.Positioner>
-            </Popover.Portal>
-          </Popover.Root>
-        )}
-
-        {/* 3. 技能开关：对话态直接复用既有 SessionSkillsPopover 在此处打开！ */}
-        {sessionId ? (
-          <div
-            data-slot="context-strip-skills-host"
-            className="composer-context-strip-skills-up inline-flex items-center"
-          >
-            <SessionSkillsPopover
-              sessionId={sessionId}
-              projectId={skillsProjectId}
-              workspacePath={skillsWorkspacePath}
-              align="start"
-            />
-          </div>
-        ) : (
-          <Popover.Root open={draftSkillOpen} onOpenChange={setDraftSkillOpen}>
-            <Popover.Trigger
-              type="button"
-              data-slot="context-strip-draft-skills-trigger"
-              className={cn(
-                'inline-flex h-6 items-center gap-1.5 rounded-md px-2 tx-fast cursor-pointer hover:bg-accent/70',
-                draftSkillNames.length > 0 ? 'text-foreground/90' : 'hover:text-foreground',
-              )}
-              title="选择对话技能"
-            >
-              <Sparkles
-                className={cn(
-                  'size-3.5 shrink-0',
-                  draftSkillNames.length > 0 ? 'text-primary' : 'text-muted-foreground',
-                )}
-                strokeWidth={1.75}
-              />
-              <span>技能{draftSkillNames.length > 0 ? ` (${draftSkillNames.length})` : ''}</span>
-            </Popover.Trigger>
-            <Popover.Portal>
-              <Popover.Positioner
-                side={popSide}
-                align="start"
-                sideOffset={6}
-                collisionPadding={12}
-                className="z-[var(--z-popover)]"
-              >
-                <Popover.Popup
-                  data-slot="context-strip-draft-skills-popover"
-                  className="composer-baseui-popup popover-glass w-[min(336px,calc(100vw-24px))] overflow-hidden rounded-xl border border-[var(--popover-border)] p-1.5 text-[12px] text-popover-foreground outline-none select-none"
-                >
-                  {/* 顶部无头锚点：>= 4 项为内嵌柔底搜索行（右侧收拢计数与刷新），< 4 项为无底色微标 */}
-                  {workspaceSkills.length >= 4 ? (
-                    <PopoverSearchRow
-                      value={draftSkillQuery}
-                      onChange={setDraftSkillQuery}
-                      placeholder="筛选技能…"
-                      ariaLabel="筛选对话技能"
-                      clearAriaLabel="清空技能筛选"
-                      trailingSlot={
-                        <>
-                          <span
-                            className={cn(
-                              'shrink-0 font-mono text-[11px] tabular',
-                              draftSkillNames.length > 0
-                                ? 'font-semibold text-primary'
-                                : 'text-muted-foreground',
-                            )}
-                          >
-                            {draftSkillNames.length}/{workspaceSkills.length}
-                          </span>
-                          <button
-                            type="button"
-                            disabled={workspaceSkillsLoading || connection.status !== 'connected'}
-                            onClick={() => void loadDraftSkills(draftSkillRoots)}
-                            aria-label="刷新对话技能"
-                            title="刷新可用技能"
-                            className="flex size-5.5 shrink-0 items-center justify-center rounded-sm text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-45"
-                          >
-                            <RefreshCw
-                              className={cn('size-3', workspaceSkillsLoading && 'spin-slow')}
-                              strokeWidth={1.75}
-                            />
-                          </button>
-                        </>
-                      }
-                    />
-                  ) : (
-                    <PopoverSectionLabel
-                      title={
-                        <span className="inline-flex items-center gap-1.5">
-                          <span>技能</span>
-                          {workspaceSkills.length > 0 ? (
-                            <span
-                              className={cn(
-                                'font-mono text-[11px] tabular',
-                                draftSkillNames.length > 0
-                                  ? 'font-semibold text-primary'
-                                  : 'text-muted-foreground',
-                              )}
-                            >
-                              {draftSkillNames.length}/{workspaceSkills.length}
-                            </span>
-                          ) : null}
-                        </span>
-                      }
-                      trailing={
-                        <button
-                          type="button"
-                          disabled={workspaceSkillsLoading || connection.status !== 'connected'}
-                          onClick={() => void loadDraftSkills(draftSkillRoots)}
-                          aria-label="刷新对话技能"
-                          title="刷新可用技能"
-                          className="flex size-5.5 items-center justify-center rounded-sm text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-45"
+                  <div className="flex items-baseline justify-between gap-2">
+                    <div className="flex min-w-0 items-center gap-1.5 text-[11.5px] text-muted-foreground">
+                      <span className="font-medium">上下文窗口</span>
+                      {effectiveContextUsage.compacted ? (
+                        <span
+                          data-slot="context-strip-compacted-badge"
+                          className="shrink-0 text-[11px] font-medium text-primary"
                         >
-                          <RefreshCw
-                            className={cn('size-3', workspaceSkillsLoading && 'spin-slow')}
-                            strokeWidth={1.75}
-                          />
-                        </button>
-                      }
-                    />
-                  )}
-
-                  {/* 主体列表或柔和空态（零脚栏、零冗余状态口号） */}
-                  <div className="mt-1 max-h-64 overflow-y-auto">
-                    {workspaceSkillsLoading && workspaceSkills.length === 0 ? (
-                      <div className="flex items-center justify-center gap-2 py-6 text-[12px] text-muted-foreground">
-                        <Loader2 className="size-3.5 spin-slow text-primary" strokeWidth={1.75} />
-                        <span>正在加载技能…</span>
-                      </div>
-                    ) : workspaceSkills.length === 0 ? (
-                      <PopoverEmptyState
-                        title="暂无可用技能"
-                        description="可在项目目录或「设置 → 插件、MCP 与指令」中启用。"
-                      />
-                    ) : filteredDraftSkills.length === 0 ? (
-                      <div className="py-5 text-center text-[11.5px] text-muted-foreground">
-                        未找到匹配「{draftSkillQuery.trim()}」的技能
-                      </div>
-                    ) : (
-                      <div className="space-y-0.5">
-                        {filteredDraftSkills.map((sk) => {
-                          const active = draftSkillNames.includes(sk.name);
-                          const scopeMeta = resolveSkillScopeMeta(sk.scope);
-                          return (
-                            <button
-                              key={sk.name}
-                              type="button"
-                              onClick={() => onToggleDraftSkill?.(sk.name)}
-                              className={cn(
-                                'flex w-full items-start gap-2.5 rounded-md px-2.5 py-2 text-left tx-fast cursor-pointer',
-                                active ? 'bg-primary/10' : 'hover:bg-accent/70',
-                              )}
-                            >
-                              <span
-                                className={cn(
-                                  'mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-sm border tx-fast',
-                                  active
-                                    ? 'border-primary bg-primary text-primary-foreground'
-                                    : 'border-input bg-transparent',
-                                )}
-                              >
-                                {active ? <Check className="size-3" strokeWidth={2.4} /> : null}
-                              </span>
-                              <span className="min-w-0 flex-1">
-                                <span className="flex items-center gap-1.5">
-                                  <span className="truncate font-mono text-[12px] font-medium text-foreground">
-                                    {sk.name}
-                                  </span>
-                                  {sk.scope ? (
-                                    <span
-                                      className={cn(
-                                        'inline-flex shrink-0 items-center rounded-sm px-1.5 py-0.5 text-[10px] font-medium leading-none',
-                                        scopeMeta.className,
-                                      )}
-                                    >
-                                      {scopeMeta.label}
-                                    </span>
-                                  ) : null}
-                                </span>
-                                {sk.description ? (
-                                  <span className="mt-0.5 block truncate text-[11px] text-muted-foreground">
-                                    {sk.description}
-                                  </span>
-                                ) : null}
-                              </span>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </div>
-                </Popover.Popup>
-              </Popover.Positioner>
-            </Popover.Portal>
-          </Popover.Root>
-        )}
-      </div>
-
-      {/* 对话态右侧：高水位额度微胶囊（>= 75% 浮现）+ 上下文窗口大小 */}
-      {!isWelcome && effectiveContextUsage ? (() => {
-        const rawProviderId = (
-          sessionSummary?.providerId ||
-          (sessionSummary?.harnessKind === 'HARNESS_KIND_CLAUDE_CODE'
-            ? 'claude-code'
-            : sessionSummary?.harnessKind === 'HARNESS_KIND_CODEX'
-              ? 'codex'
-              : sessionSummary?.harnessKind === 'HARNESS_KIND_ANTIGRAVITY'
-                ? 'antigravity'
-                : '')
-        ).trim().toLowerCase();
-
-        const providerAlert =
-          !usageUnsupported && rawProviderId ? quotaAlertsByProvider[rawProviderId] ?? null : null;
-        const providerSnap =
-          !usageUnsupported && rawProviderId
-            ? usageOverview?.providers.find(
-                (p) =>
-                  p.providerId.toLowerCase() === rawProviderId &&
-                  p.supportKind === 'live_plan',
-              ) ?? null
-            : null;
-        const primaryWindow =
-          providerSnap?.windows.find((w) => w.isPrimary) ?? providerSnap?.windows[0] ?? null;
-
-        const pillPercent = providerAlert
-          ? Math.round(providerAlert.usedPercent)
-          : primaryWindow
-            ? Math.round(primaryWindow.usedPercent)
-            : null;
-        const showQuotaPill =
-          Boolean(rawProviderId) && pillPercent !== null && pillPercent >= 75;
-        const pillWindowPrefix =
-          (providerAlert?.windowId || primaryWindow?.windowId || '').includes('seven') ||
-          (providerAlert?.windowId || primaryWindow?.windowId || '') === 'secondary'
-            ? '本周额度'
-            : '5h 额度';
-        const pillCritical = (pillPercent ?? 0) >= 90;
-
-        const handleOpenUsageForProvider = () => {
-          setCtxOpen(false);
-          if (!activeNodeId || typeof window === 'undefined') return;
-          const query = rawProviderId ? `?provider=${encodeURIComponent(rawProviderId)}` : '';
-          window.location.hash = `#/nodes/${encodeURIComponent(activeNodeId)}/usage${query}`;
-        };
-
-        return (
-          <div className="flex shrink-0 items-center gap-1">
-            {showQuotaPill ? (
-              <button
-                type="button"
-                data-slot="context-strip-quota-pill"
-                onClick={handleOpenUsageForProvider}
-                title={`${providerAlert?.displayName || providerSnap?.displayName || rawProviderId} ${pillWindowPrefix}已用 ${pillPercent}%，点击查看详情`}
-                className={cn(
-                  'inline-flex h-6 items-center gap-1 rounded-full px-2 font-mono text-[11px] font-medium tabular tx-fast cursor-pointer',
-                  pillCritical
-                    ? 'bg-destructive/12 text-destructive hover:bg-destructive/20'
-                    : 'bg-[var(--verdor-amber)]/14 text-[var(--verdor-amber)] hover:bg-[var(--verdor-amber)]/22',
-                )}
-              >
-                <Gauge className="size-3 shrink-0" strokeWidth={1.75} />
-                <span>
-                  {pillWindowPrefix} {pillPercent}%
-                </span>
-              </button>
-            ) : null}
-
-            <Popover.Root open={ctxOpen} onOpenChange={setCtxOpen}>
-          <Popover.Trigger
-            type="button"
-            data-slot="context-strip-window-trigger"
-            className="inline-flex h-6 items-center gap-1.5 rounded-md px-2 font-mono text-[11px] tabular text-muted-foreground tx-fast cursor-pointer hover:bg-accent/70 hover:text-foreground"
-            title="查看上下文窗口用量与一键压缩"
-          >
-            <svg className="size-3 shrink-0 -rotate-90" viewBox="0 0 20 20" aria-hidden="true">
-              <circle
-                cx="10"
-                cy="10"
-                r="7"
-                fill="none"
-                stroke="currentColor"
-                strokeOpacity="0.22"
-                strokeWidth="3"
-              />
-              <circle
-                cx="10"
-                cy="10"
-                r="7"
-                fill="none"
-                stroke="var(--primary)"
-                strokeWidth="3"
-                strokeDasharray={String(circleCircumference)}
-                strokeDashoffset={strokeDashoffset}
-                strokeLinecap="round"
-              />
-            </svg>
-            <span>{ctxPct}%</span>
-            <span className="hidden opacity-75 sm:inline">
-              · {formatCompactTokenCount(effectiveContextUsage.usedTokens)} /{' '}
-              {formatCompactTokenCount(effectiveContextUsage.maxTokens)}
-              {(effectiveContextUsage.thoughtTokens ?? 0) > 0
-                ? ` · 思考 ${formatCompactTokenCount(effectiveContextUsage.thoughtTokens ?? 0)}`
-                : ''}
-            </span>
-          </Popover.Trigger>
-          <Popover.Portal>
-            <Popover.Positioner
-              side="top"
-              align="end"
-              sideOffset={6}
-              collisionPadding={12}
-              className="z-[var(--z-popover)]"
-            >
-              <Popover.Popup
-                data-slot="context-strip-window-popover"
-                className="composer-baseui-popup popover-glass w-[min(296px,calc(100vw-24px))] overflow-hidden rounded-xl border border-[var(--popover-border)] p-3 text-[12px] text-popover-foreground outline-none select-none"
-              >
-                {/* 无页眉核心配额直出 */}
-                <div className="flex items-baseline justify-between gap-2">
-                  <div className="flex min-w-0 items-center gap-1.5 text-[11.5px] text-muted-foreground">
-                    <span className="font-medium">上下文窗口</span>
-                    {effectiveContextUsage.compacted ? (
-                      <span
-                        data-slot="context-strip-compacted-badge"
-                        className="shrink-0 text-[11px] font-medium text-primary"
-                      >
-                        · 已压缩
-                      </span>
-                    ) : null}
-                  </div>
-                  <span
-                    className={cn(
-                      'shrink-0 font-mono text-[13px] font-semibold tabular',
-                      ctxNearLimit ? 'text-amber' : 'text-primary',
-                    )}
-                  >
-                    {ctxPct}%
-                  </span>
-                </div>
-
-                {/* 进度条与精确用量 */}
-                <div className="mt-2 space-y-1.5">
-                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
-                    <div
-                      className={cn(
-                        'h-full rounded-full',
-                        ctxNearLimit ? 'bg-amber' : 'bg-primary',
-                      )}
-                      style={{ width: `${ctxPct}%` }}
-                    />
-                  </div>
-                  <div className="flex items-center justify-between font-mono text-[11px] text-muted-foreground tabular">
-                    <span>
-                      {effectiveContextUsage.usedTokens.toLocaleString()} /{' '}
-                      {effectiveContextUsage.maxTokens.toLocaleString()}
-                      {effectiveContextUsage.isEstimatedMax ? (
-                        <span className="ml-1 font-sans text-[10px] text-muted-foreground/75">
-                          估算
+                          · 已压缩
                         </span>
                       ) : null}
-                    </span>
-                    {typeof effectiveContextUsage.costUsd === 'number' &&
-                    effectiveContextUsage.costUsd > 0 ? (
-                      <span className="text-foreground/85">
-                        ${effectiveContextUsage.costUsd.toFixed(4)}
-                      </span>
-                    ) : null}
-                  </div>
-                </div>
-
-                {/* 模型名与能力收敛为单行轻量元信息（零多框胶囊） */}
-                {(() => {
-                  const metaParts: string[] = [];
-                  if (effectiveContextUsage.modelDisplayName) {
-                    metaParts.push(effectiveContextUsage.modelDisplayName);
-                  }
-                  if (resolvedModelMeta) {
-                    if (resolvedModelMeta.reasoning) metaParts.push('深度推理');
-                    if (
-                      resolvedModelMeta.inputModalities.some((m) => m.toLowerCase() === 'image')
-                    ) {
-                      metaParts.push('视觉');
-                    }
-                    if (resolvedModelMeta.attachment) metaParts.push('附件');
-                    if (resolvedModelMeta.toolCall) metaParts.push('工具');
-                    if ((resolvedModelMeta.maxOutputTokens ?? 0) > 0) {
-                      metaParts.push(`${formatContextBadgeText(resolvedModelMeta.maxOutputTokens)} 输出`);
-                    }
-                  }
-                  if (metaParts.length === 0) return null;
-                  return (
-                    <div
-                      data-slot="context-strip-model-capabilities"
-                      title={metaParts.join(' · ')}
-                      className="mt-2 truncate text-[11px] text-muted-foreground"
-                    >
-                      {metaParts.join(' · ')}
                     </div>
-                  );
-                })()}
+                    <span
+                      className={cn(
+                        'shrink-0 font-mono text-[13px] font-semibold tabular',
+                        ctxNearLimit ? 'text-amber' : 'text-primary',
+                      )}
+                    >
+                      {ctxPct}%
+                    </span>
+                  </div>
 
-                {/* 单层无边框柔底四格数据 */}
-                {(effectiveContextUsage.inputTokens !== undefined ||
+                  <div className="mt-2 space-y-1.5">
+                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
+                      <div
+                        className={cn(
+                          'h-full rounded-full',
+                          ctxNearLimit ? 'bg-amber' : 'bg-primary',
+                        )}
+                        style={{ width: `${ctxPct}%` }}
+                      />
+                    </div>
+                    <div className="flex items-center justify-between font-mono text-[11px] text-muted-foreground tabular">
+                      <span>
+                        {effectiveContextUsage.usedTokens.toLocaleString()} /{' '}
+                        {effectiveContextUsage.maxTokens.toLocaleString()}
+                        {effectiveContextUsage.isEstimatedMax ? (
+                          <span className="ml-1 font-sans text-[10px] text-muted-foreground/75">
+                            估算
+                          </span>
+                        ) : null}
+                      </span>
+                      {typeof effectiveContextUsage.costUsd === 'number' &&
+                      effectiveContextUsage.costUsd > 0 ? (
+                        <span className="text-foreground/85">
+                          ${effectiveContextUsage.costUsd.toFixed(4)}
+                        </span>
+                      ) : null}
+                    </div>
+                  </div>
+
+                  {(() => {
+                    const metaParts: string[] = [];
+                    if (effectiveContextUsage.modelDisplayName) {
+                      metaParts.push(effectiveContextUsage.modelDisplayName);
+                    }
+                    if (resolvedModelMeta) {
+                      if (resolvedModelMeta.reasoning) metaParts.push('深度推理');
+                      if (
+                        resolvedModelMeta.inputModalities.some((m) => m.toLowerCase() === 'image')
+                      ) {
+                        metaParts.push('视觉');
+                      }
+                      if (resolvedModelMeta.attachment) metaParts.push('附件');
+                      if (resolvedModelMeta.toolCall) metaParts.push('工具');
+                      if ((resolvedModelMeta.maxOutputTokens ?? 0) > 0) {
+                        metaParts.push(
+                          `${formatContextBadgeText(resolvedModelMeta.maxOutputTokens)} 输出`,
+                        );
+                      }
+                    }
+                    if (metaParts.length === 0) return null;
+                    return (
+                      <div
+                        data-slot="context-strip-model-capabilities"
+                        title={metaParts.join(' · ')}
+                        className="mt-2 truncate text-[11px] text-muted-foreground"
+                      >
+                        {metaParts.join(' · ')}
+                      </div>
+                    );
+                  })()}
+
+                  {effectiveContextUsage.inputTokens !== undefined ||
                   effectiveContextUsage.outputTokens !== undefined ||
                   effectiveContextUsage.thoughtTokens !== undefined ||
-                  effectiveContextUsage.cacheReadTokens !== undefined) ? (
-                  <div
-                    data-slot="context-strip-token-breakdown"
-                    className="mt-2.5 grid grid-cols-2 gap-x-4 gap-y-2 rounded-lg bg-muted/45 px-3 py-2.5 tabular"
-                  >
-                    <div>
-                      <div className="text-[10.5px] text-muted-foreground">输入</div>
-                      <div className="mt-0.5 font-mono text-[12px] font-medium text-foreground">
-                        {(effectiveContextUsage.inputTokens ?? 0).toLocaleString()}
+                  effectiveContextUsage.cacheReadTokens !== undefined ? (
+                    <div
+                      data-slot="context-strip-token-breakdown"
+                      className="mt-2.5 grid grid-cols-2 gap-x-4 gap-y-2 rounded-lg bg-muted/45 px-3 py-2.5 tabular"
+                    >
+                      <div>
+                        <div className="text-[10.5px] text-muted-foreground">输入</div>
+                        <div className="mt-0.5 font-mono text-[12px] font-medium text-foreground">
+                          {(effectiveContextUsage.inputTokens ?? 0).toLocaleString()}
+                        </div>
+                      </div>
+                      <div>
+                        <div className="text-[10.5px] text-muted-foreground">输出</div>
+                        <div className="mt-0.5 font-mono text-[12px] font-medium text-foreground">
+                          {(effectiveContextUsage.outputTokens ?? 0).toLocaleString()}
+                        </div>
+                      </div>
+                      <div>
+                        <div className="text-[10.5px] text-muted-foreground">思考</div>
+                        <div
+                          data-slot="context-strip-thought-tokens"
+                          className={cn(
+                            'mt-0.5 font-mono text-[12px] font-medium',
+                            (effectiveContextUsage.thoughtTokens ?? 0) > 0
+                              ? 'font-semibold text-primary'
+                              : 'text-foreground',
+                          )}
+                        >
+                          {(effectiveContextUsage.thoughtTokens ?? 0).toLocaleString()}
+                        </div>
+                      </div>
+                      <div>
+                        <div className="text-[10.5px] text-muted-foreground">缓存命中</div>
+                        <div className="mt-0.5 font-mono text-[12px] font-medium text-foreground">
+                          {(effectiveContextUsage.cacheReadTokens ?? 0).toLocaleString()}
+                        </div>
                       </div>
                     </div>
-                    <div>
-                      <div className="text-[10.5px] text-muted-foreground">输出</div>
-                      <div className="mt-0.5 font-mono text-[12px] font-medium text-foreground">
-                        {(effectiveContextUsage.outputTokens ?? 0).toLocaleString()}
-                      </div>
-                    </div>
-                    <div>
-                      <div className="text-[10.5px] text-muted-foreground">思考</div>
-                      <div
-                        data-slot="context-strip-thought-tokens"
-                        className={cn(
-                          'mt-0.5 font-mono text-[12px] font-medium',
-                          (effectiveContextUsage.thoughtTokens ?? 0) > 0
-                            ? 'font-semibold text-primary'
-                            : 'text-foreground',
-                        )}
+                  ) : null}
+
+                  {onCompactContext ? (
+                    <div className="-mx-1.5 mt-2 -mb-1.5">
+                      <PopoverActionRow
+                        disabled={compactDisabled}
+                        data-slot="context-strip-compact-btn"
+                        onClick={() => {
+                          setCtxOpen(false);
+                          onCompactContext();
+                        }}
+                        icon={<Minimize2 className="size-3.5 text-primary" strokeWidth={1.8} />}
+                        trailing={
+                          <span className="font-mono text-[10.5px] text-muted-foreground">
+                            /compact
+                          </span>
+                        }
                       >
-                        {(effectiveContextUsage.thoughtTokens ?? 0).toLocaleString()}
-                      </div>
+                        压缩对话上下文
+                      </PopoverActionRow>
                     </div>
-                    <div>
-                      <div className="text-[10.5px] text-muted-foreground">缓存命中</div>
-                      <div className="mt-0.5 font-mono text-[12px] font-medium text-foreground">
-                        {(effectiveContextUsage.cacheReadTokens ?? 0).toLocaleString()}
-                      </div>
-                    </div>
-                  </div>
-                ) : null}
-
-                {/* 当前助手订阅余量静默附注（零噪点，方便随时跳转用量总览） */}
-                {primaryWindow && activeNodeId ? (
-                  <div
-                    data-slot="context-strip-quota-note"
-                    className="mt-2 flex items-center justify-between gap-2 rounded-md bg-muted/35 px-2.5 py-1.5 text-[11px] text-muted-foreground tabular"
-                  >
-                    <span className="truncate">
-                      {providerSnap?.displayName || rawProviderId} {pillWindowPrefix}：已用{' '}
-                      <span className="font-mono font-medium text-foreground">
-                        {Math.round(primaryWindow.usedPercent)}%
-                      </span>
-                    </span>
-                    <button
-                      type="button"
-                      onClick={handleOpenUsageForProvider}
-                      className="shrink-0 font-medium text-primary tx-fast cursor-pointer hover:underline"
-                    >
-                      查看全部用量
-                    </button>
-                  </div>
-                ) : null}
-
-                {/* 末行融入压缩动作（零横线、零脚栏底色） */}
-                {onCompactContext ? (
-                  <div className="-mx-1.5 mt-2 -mb-1.5">
-                    <PopoverActionRow
-                      disabled={compactDisabled}
-                      data-slot="context-strip-compact-btn"
-                      onClick={() => {
-                        setCtxOpen(false);
-                        onCompactContext();
-                      }}
-                      icon={<Minimize2 className="size-3.5 text-primary" strokeWidth={1.8} />}
-                      trailing={
-                        <span className="font-mono text-[10.5px] text-muted-foreground">
-                          /compact
-                        </span>
-                      }
-                    >
-                      压缩对话上下文
-                    </PopoverActionRow>
-                  </div>
-                ) : null}
-              </Popover.Popup>
-            </Popover.Positioner>
-          </Popover.Portal>
-        </Popover.Root>
-          </div>
-        );
-      })() : null}
+                  ) : null}
+                </Popover.Popup>
+              </Popover.Positioner>
+            </Popover.Portal>
+          </Popover.Root>
+        </div>
+      ) : null}
     </div>
   );
 };

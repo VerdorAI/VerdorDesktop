@@ -239,6 +239,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({
                 </span>
               ) : null}
               <ProjectMountCapsule mode="draft" />
+              <SessionSkillsPopover mode="draft" />
             </>
           )}
         </div>
