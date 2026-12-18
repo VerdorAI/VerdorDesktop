@@ -245,14 +245,15 @@ describe('RSide 全模块异步刷新与按需懒保活契约', () => {
     term.unmount();
   });
 
-  it('BoardCardsStack 与 FilePreviewSheet（大文件切换）在浏览器首帧均先让出占位再异步解锁正文', () => {
+  it('BoardCardsStack 原地并发刷新零骨架闪烁，FilePreviewSheet 大文件切换首帧让出占位再异步解锁正文', () => {
     activeRaf = installFakeBrowserRaf();
     useSessionStore.setState({ activeSessionId: 'sess-board' });
 
-    const board = mountHookHarness(bridge, BoardCardsStack, { visible: true, embedded: true });
-    expect((board.getTree() as React.ReactElement<Record<string, unknown>>).props['data-board-async-loading']).toBe('true');
-    activeRaf.flushNextFrame();
-    expect((board.rerender() as React.ReactElement<Record<string, unknown>>).props['data-board-async-loading']).toBeUndefined();
+    // 悬浮/内嵌看板切会话绝不回退 SheetContentLoading 骨架导致一闪一闪
+    const board = mountHookHarness(bridge, BoardCardsStack, { visible: true, embedded: false });
+    expect(findElement(board.getTree(), (el) => el.type === SheetContentLoading)).toBeNull();
+    useSessionStore.setState({ activeSessionId: 'sess-board-2' });
+    expect(findElement(board.rerender(), (el) => el.type === SheetContentLoading)).toBeNull();
     board.unmount();
 
     const root = '/repo/docs';

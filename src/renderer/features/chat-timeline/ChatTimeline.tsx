@@ -120,9 +120,9 @@ export const ChatTimeline = React.memo(function ChatTimeline({
   const deferredCommittedTurns = useSafeDeferredValue(committedTurns);
   const timelineCache = useTimelineDisplayCache(activeSessionId, deferredCommittedTurns);
   const loadingSnapshot = useSessionStore((s) => s.loadingSnapshot);
-  // 从其他画布跳回已有历史会话或切换会话时，先让出首帧完成路由与壳层绘制，再经 rAF + startTransition 异步加载时间线。
+  // 从其他画布跳回较长历史会话（>4 轮）时，先让出首帧完成路由与壳层绘制，再经 rAF + startTransition 异步加载时间线；短对话直出零闪烁。
   const timelineMountReady = useDeferredMount(activeSessionId, {
-    immediate: loadingSnapshot || Boolean(firstMessage) || committedTurns.length === 0,
+    immediate: loadingSnapshot || Boolean(firstMessage) || committedTurns.length <= 4,
   });
   const loadingOlderMessages = useSessionStore((s) => s.loadingOlderMessages);
   const olderMessagesError = useSessionStore((s) => s.olderMessagesError);

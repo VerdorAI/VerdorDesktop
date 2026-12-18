@@ -10,7 +10,6 @@ import { useTerminalTasks } from '@/features/terminal/useTerminalTasks';
 import {
   isBrowserAsyncRenderRuntime,
   scheduleAfterPaintTransition,
-  useDeferredMount,
   useSafeDeferredValue,
 } from '@/lib/asyncRender';
 import {
@@ -32,7 +31,6 @@ import { useSessionStore } from '@/stores/session.store';
 import { useTerminalStore } from '@/stores/terminal.store';
 import { useUiStore } from '@/stores/ui.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
-import { SheetContentLoading } from '../SheetContentLoading';
 import { AgentsCard } from './AgentsCard';
 import { DeliverablesCard } from './DeliverablesCard';
 import { useBoardSort } from './useBoardSort';
@@ -121,10 +119,8 @@ export const BoardCardsStack = React.memo(function BoardCardsStack({
     [activeSessionId, isTopLevelSession, subSessionsByParentId],
   );
 
-  // 切换会话或首次展示看板时先让出首帧绘制壳体，再经 rAF + startTransition 异步推导快照与挂载卡片。
-  const boardReady = useDeferredMount(activeSessionId || 'none', { immediate: !visible });
-
-  // 将看板快照所依赖的高频/大集合输入降级为并发可中断值，避免流式输出或大变更集同步阻塞主线程。
+  // 将看板快照所依赖的高频/大集合输入降级为并发可中断值：切换会话或流式更新时保留卡片原地平滑刷新，
+  // 绝不卸载卡片回退骨架占位或重播悬浮入场动画，同时避免大集合重算阻塞主线程。
   const deferredOverviewView = useSafeDeferredValue(overviewView);
   const deferredGitStatus = useSafeDeferredValue(gitStatus);
   const deferredSessions = useSafeDeferredValue(sessions);
@@ -228,32 +224,29 @@ export const BoardCardsStack = React.memo(function BoardCardsStack({
 
   const snapshot = useMemo(
     () =>
-      !boardReady
-        ? null
-        : selectLiveOverviewSnapshot({
-            view: deferredOverviewView as unknown as SessionViewState,
-            contextPercent:
-              deferredOverviewView.contextWindow && deferredOverviewView.contextWindow.maxTokens > 0
-                ? (deferredOverviewView.contextWindow.usedTokens /
-                    deferredOverviewView.contextWindow.maxTokens) *
-                  100
-                : undefined,
-            workspaceRoot,
-            taskWorkspaceRoot: canonicalRoot,
-            gitStatus: deferredGitStatus,
-            sessions: deferredSessions,
-            subSessions: deferredSubSessions,
-            tasks: deferredTasks,
-            pendingApprovalBySession,
-            boardStatusItems: deferredBoardStatusItems,
-            detectedLocalUrls,
-            now: Date.now(),
-            nodeLabel:
-              connection.handshake?.hostname ||
-              (connection.status === 'connected' ? connection.transportLabel || '已连接节点' : undefined),
-          }),
+      selectLiveOverviewSnapshot({
+        view: deferredOverviewView as unknown as SessionViewState,
+        contextPercent:
+          deferredOverviewView.contextWindow && deferredOverviewView.contextWindow.maxTokens > 0
+            ? (deferredOverviewView.contextWindow.usedTokens /
+                deferredOverviewView.contextWindow.maxTokens) *
+              100
+            : undefined,
+        workspaceRoot,
+        taskWorkspaceRoot: canonicalRoot,
+        gitStatus: deferredGitStatus,
+        sessions: deferredSessions,
+        subSessions: deferredSubSessions,
+        tasks: deferredTasks,
+        pendingApprovalBySession,
+        boardStatusItems: deferredBoardStatusItems,
+        detectedLocalUrls,
+        now: Date.now(),
+        nodeLabel:
+          connection.handshake?.hostname ||
+          (connection.status === 'connected' ? connection.transportLabel || '已连接节点' : undefined),
+      }),
     [
-      boardReady,
       deferredOverviewView,
       workspaceRoot,
       canonicalRoot,
@@ -270,7 +263,7 @@ export const BoardCardsStack = React.memo(function BoardCardsStack({
     ],
   );
 
-  const projectNode = snapshot ? (
+  const projectNode = (
     <ProjectContextCard
       project={snapshot.project}
       git={snapshot.git}
@@ -285,9 +278,9 @@ export const BoardCardsStack = React.memo(function BoardCardsStack({
       onFloatingWidthPointerUp={onFloatingWidthPointerUp}
       onFloatingWidthPointerCancel={onFloatingWidthPointerCancel}
     />
-  ) : null;
+  );
 
-  const agentsNode = snapshot ? (
+  const agentsNode = (
     <AgentsCard
       key={sessionId}
       agents={snapshot.agentsAndWatchers}
@@ -298,17 +291,17 @@ export const BoardCardsStack = React.memo(function BoardCardsStack({
       embedded={embedded}
       overlay={overlay}
     />
-  ) : null;
+  );
 
-  const terminalsNode = snapshot ? (
+  const terminalsNode = (
     <TerminalsCard terminals={snapshot.terminals} paneIdx={paneIdx} embedded={embedded} overlay={overlay} />
-  ) : null;
+  );
 
-  const deliverablesNode = snapshot ? (
+  const deliverablesNode = (
     <DeliverablesCard items={snapshot.deliverables} paneIdx={paneIdx} embedded={embedded} overlay={overlay} />
-  ) : null;
+  );
 
-  const statusNode = snapshot ? (
+  const statusNode = (
     <PluginStatusCard
       items={snapshot.pluginStatuses}
       statusLimit={statusLimit}
@@ -317,29 +310,17 @@ export const BoardCardsStack = React.memo(function BoardCardsStack({
       embedded={embedded}
       overlay={overlay}
     />
-  ) : null;
+  );
 
   const cards: Record<BoardCardId, React.ReactNode> = {
-    agents: snapshot?.agentsAndWatchers.totalCount ? agentsNode : null,
-    terminals: snapshot?.terminals.length ? terminalsNode : null,
-    status: snapshot?.pluginStatuses.length ? statusNode : null,
-    deliverables: snapshot?.deliverables.length ? deliverablesNode : null,
+    agents: snapshot.agentsAndWatchers.totalCount ? agentsNode : null,
+    terminals: snapshot.terminals.length ? terminalsNode : null,
+    status: snapshot.pluginStatuses.length ? statusNode : null,
+    deliverables: snapshot.deliverables.length ? deliverablesNode : null,
   };
   const ids = order.filter((id) => cards[id] !== null);
   const { preview, ...sortEvents } = useBoardSort(ids);
   const effectiveMotionMode = resolveEffectiveMotionMode(resolvedMotionMode, isWindowVisible);
-  if (!boardReady || !snapshot) {
-    return (
-      <div
-        data-slot="board-cards-stack"
-        data-board-embedded={embedded}
-        data-board-async-loading="true"
-        className={embedded ? 'min-w-0' : 'flex min-w-0 flex-col gap-3.5'}
-      >
-        <SheetContentLoading variant="document" label="正在加载实况看板…" />
-      </div>
-    );
-  }
   const wrapCard = (id: BoardCardId | 'project', index: number) => {
     const node = id === 'project' ? projectNode : cards[id];
     const key = id === 'project' ? undefined : id;

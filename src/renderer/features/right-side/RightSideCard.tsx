@@ -291,19 +291,24 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
     isMobileViewport,
   });
 
-  // RSide 全部业务标签（git/files/board/terminal/browser/插件）在跨界面跳转、切会话或切换标签时，
+  // RSide 全部业务标签（git/files/board/terminal/browser/插件）在首次挂载、跨界面跳转或切入重型标签时，
   // 均先让出首帧完成路由、顶栏高亮与轻壳绘制，再经 rAF + React.startTransition 异步刷新内部内容；
-  // 同会话同 Tab 内切换文件/筛选绝不回退占位。
+  // 对已挂载保活的 board/terminal/browser，切会话或切回不再闪现 1 帧骨架占位，交由内部并发值原地平滑刷新。
   const browserRuntime = isBrowserAsyncRenderRuntime();
-  const paneBodyReady = useDeferredMount(
-    `${activeSessionId ?? 'none'}::${effectiveActiveTab ?? 'launchpad'}::${activePluginSlot?.tabId ?? ''}`,
-    { immediate: effectiveActiveTab === null },
-  );
-  // 保活型标签（board / terminal / browser）在浏览器端实行「按需懒挂载 + 挂载后保活」：
-  // 未曾激活过的标签绝不在首帧提前实例化 Xterm / 看板快照 / 浏览器宿主，一旦激活挂载后切离仅隐藏不卸载，关闭标签时才回收。
   const [mountedKeepAliveTabs, setMountedKeepAliveTabs] = React.useState<
     Readonly<Partial<Record<'board' | 'terminal' | 'browser', true>>>
   >(() => ({}));
+  const isAlreadyMountedKeepAlive = Boolean(
+    (effectiveActiveTab === 'board' && mountedKeepAliveTabs.board) ||
+      (effectiveActiveTab === 'terminal' && mountedKeepAliveTabs.terminal) ||
+      (effectiveActiveTab === 'browser' && mountedKeepAliveTabs.browser),
+  );
+  const paneBodyReady = useDeferredMount(
+    `${activeSessionId ?? 'none'}::${effectiveActiveTab ?? 'launchpad'}::${activePluginSlot?.tabId ?? ''}`,
+    { immediate: effectiveActiveTab === null || isAlreadyMountedKeepAlive },
+  );
+  // 保活型标签（board / terminal / browser）在浏览器端实行「按需懒挂载 + 挂载后保活」：
+  // 未曾激活过的标签绝不在首帧提前实例化 Xterm / 看板快照 / 浏览器宿主，一旦激活挂载后切离仅隐藏不卸载，关闭标签时才回收。
   const hasBoardOpen = pane.openTabs.includes('board');
   const hasTerminalOpen = pane.openTabs.includes('terminal');
   const hasBrowserOpen = pane.openTabs.includes('browser');
