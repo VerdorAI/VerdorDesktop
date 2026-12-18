@@ -2033,6 +2033,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
         ...(nextSession !== prev.view.session ? { session: nextSession } : {}),
       };
       return {
+        firstMessageBySession: reconcileFirstMessage(prev, sessionId, nextView),
         view: nextView,
         committedTurns,
         activeTurn: optimisticTurn,

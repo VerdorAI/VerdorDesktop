@@ -676,4 +676,63 @@ describe('0022 新建对话冷启动流式引导与转场组件单元测试', ()
     expect(dockHtml).toContain('取消并退回编辑');
     expect(dockHtml).toContain('帮我重构冷启动转场动效');
   });
+
+  it('ChatTimeline 不再在对话顶部渲染会话初始化过程摘要，且确认发送的乐观首轮自动去重首条占位消息', () => {
+    const session = makeSessionSummary('sess-no-bootstrap-banner');
+    useSessionStore.setState({
+      activeSessionId: session.sessionId,
+      view: {
+        ...useSessionStore.getState().view,
+        session,
+      },
+      firstMessageBySession: {
+        [session.sessionId]: { text: '确认发送后的首条用户提问', failed: false },
+      },
+      bootstrapRecordBySessionId: {
+        [session.sessionId]: {
+          sessionId: session.sessionId,
+          steps: [
+            {
+              id: 'bs-project_projection',
+              phase: 'project_projection',
+              status: 'completed',
+              target: 'VerdorDesktop',
+              detail: '',
+              durationMs: 12,
+              startedAtMs: 1000,
+            },
+            {
+              id: 'bs-ready',
+              phase: 'ready',
+              status: 'completed',
+              target: 'Antigravity',
+              detail: '',
+              durationMs: 2400,
+              startedAtMs: 1000,
+            },
+          ],
+          animatedStepIds: ['bs-project_projection', 'bs-ready'],
+          totalDurationMs: 2400,
+          isFallback: false,
+          animateCollapse: true,
+        },
+      },
+    });
+
+    useSessionStore.getState().recordOptimisticUserTurn({
+      sessionId: session.sessionId,
+      turnId: 'turn-confirmed-1',
+      clientCmdId: 'cmd-confirmed-1',
+      prompt: '确认发送后的首条用户提问',
+      mentions: [],
+    });
+
+    const html = renderToStaticMarkup(<ChatTimeline />);
+    expect(html).not.toContain('data-slot="bootstrap-timeline"');
+    expect(html).not.toContain('data-slot="bootstrap-summary-toggle"');
+    expect(html).not.toContain('会话初始化完成');
+    expect(html).not.toContain('已准备会话工作区');
+    expect(html).not.toContain('data-slot="first-message"');
+    expect(html.split('确认发送后的首条用户提问')).toHaveLength(2);
+  });
 });

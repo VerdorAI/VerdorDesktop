@@ -1745,14 +1745,12 @@ const DraftComposer = React.memo(function DraftComposer({
     if (prevStartupLockedRef.current === isStartupLocked) return;
     prevStartupLockedRef.current = isStartupLocked;
     if (isStartupLocked) {
-      editorRef.current?.clear();
       if (typeof document !== 'undefined' && document.activeElement instanceof HTMLElement) {
         if (floatingCardRef.current?.contains(document.activeElement)) {
           document.activeElement.blur();
         }
       }
     }
-    setInternalSyncVersion((v) => v + 1);
   }, [isStartupLocked]);
   const selectionWarning = useProjectStore((s) => effectiveSessionId ? null : s.draftSelectionWarning);
   const submitDisabled =
@@ -2090,10 +2088,8 @@ const DraftComposer = React.memo(function DraftComposer({
                 : { boxShadow: 'var(--shadow-float-composer)' }
             }
             className={cn(
-              'relative z-[5] rounded-xl border transition-[background-color,border-color,opacity] duration-200 ease-out',
-              isStartupLocked
-                ? 'cursor-not-allowed border-border/65 bg-muted/80'
-                : 'border-border/90 bg-card',
+              'relative z-[5] rounded-xl border border-border/90 bg-card transition-[background-color,border-color,opacity] duration-200 ease-out',
+              isStartupLocked && 'cursor-wait',
               isDisconnected && 'opacity-70',
             )}
           >
@@ -2160,22 +2156,25 @@ const DraftComposer = React.memo(function DraftComposer({
               }}
             />
 
-            {/* 代码摘录保留在正文上方，外部文件不占用独立行；冷启动锁定期间隐藏已冻结的待发内容，退回编辑即刻还原。 */}
-            {!isStartupLocked ? (
-              <ComposerAttachments quotes={visibleComposerQuotes} onRemoveQuote={removeComposerQuote} />
-            ) : null}
+            {/* 代码摘录保留在正文上方，等待发送期间保持只读可见，发送确认后再清空。 */}
+            <div className={cn(isStartupLocked && 'pointer-events-none select-none opacity-75')}>
+              <ComposerAttachments
+                quotes={visibleComposerQuotes}
+                onRemoveQuote={isStartupLocked ? undefined : removeComposerQuote}
+              />
+            </div>
 
             <div
               data-slot="composer-writing-area"
               className={cn(
                 'flex items-start gap-3 px-4 pt-3.5 pb-1.5 sm:px-4.5 transition-opacity duration-200 ease-out',
-                isStartupLocked && 'pointer-events-none select-none opacity-60',
+                isStartupLocked && 'pointer-events-none select-none opacity-75',
               )}
             >
               <InlineRichEditor
                 className="min-w-0 flex-1"
                 ref={editorRef}
-                draftMarkup={isStartupLocked ? '' : draftMarkup}
+                draftMarkup={draftMarkup}
                 syncVersion={syncVersion}
                 mode={resolvedMode}
                 placeholder={computedPlaceholder}
@@ -2200,22 +2199,14 @@ const DraftComposer = React.memo(function DraftComposer({
                 onExternalFiles={handleAddExternalFiles}
                 resolveChipMeta={resolveChipMeta}
               />
-              {!isStartupLocked ? (
-                <ComposerAttachments
-                  externalFiles={externalFiles}
-                  onRemoveExternalFile={handleRemoveExternalFile}
-                  supportsMultimodalImage={activeProvider.capabilities.supportsMultimodalImage}
-                />
-              ) : null}
+              <ComposerAttachments
+                externalFiles={externalFiles}
+                onRemoveExternalFile={isStartupLocked ? undefined : handleRemoveExternalFile}
+                supportsMultimodalImage={activeProvider.capabilities.supportsMultimodalImage}
+              />
             </div>
 
             {/* 卡片底部极简操作行（零 border-t / 零 hr）：左 +，右 Provider → 模型/Effort/速度 → 发送 */}
-            <div
-              className={cn(
-                'transition-opacity duration-200 ease-out',
-                isStartupLocked && 'pointer-events-none select-none opacity-55',
-              )}
-            >
             <ComposerToolbar
               mode={resolvedMode}
               sessionId={effectiveSessionId}
@@ -2270,7 +2261,6 @@ const DraftComposer = React.memo(function DraftComposer({
               submitDisabled={submitDisabled}
               onSubmit={() => handleSubmitWithDraftReset()}
             />
-            </div>
           </div>
           </div>
         </div>

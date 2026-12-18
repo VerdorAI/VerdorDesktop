@@ -250,7 +250,7 @@ export function ComposerToolbar({
         <Popover.Root open={plusOpen} onOpenChange={handlePlusOpenChange}>
           <Popover.Trigger
             type="button"
-            disabled={isDisconnected}
+            disabled={isDisconnected || isSubmitting}
             data-slot="composer-plus-trigger"
             aria-label="添加文件、引用或指令"
             title="添加图片或文件、引用文件与对话 (@)、扩展引用 (#) 或使用指令 (/)"
@@ -610,7 +610,7 @@ export function ComposerToolbar({
           providerId={activeProvider.providerId}
           configOptions={configOptions}
           onChangeOption={onChangeConfigOption}
-          disabled={isDisconnected}
+          disabled={isDisconnected || isSubmitting}
           reopening={permissionSwitching}
         />
       </div>
@@ -637,7 +637,7 @@ export function ComposerToolbar({
           warmingUp={warmingUp}
           fallbackModelLabel={fallbackModelLabel}
           onChangeOption={onChangeConfigOption}
-          disabled={isDisconnected}
+          disabled={isDisconnected || isSubmitting}
         />
 
         {showInterruptInPlace ? (
@@ -662,7 +662,10 @@ export function ComposerToolbar({
               aria-label={hasPendingContinuation ? '请在上方确认切换渠道后发送' : '发送'}
               data-slot="composer-send-btn"
               data-continuation-intercept={hasPendingContinuation ? 'true' : undefined}
-              className="flex size-7 shrink-0 items-center justify-center rounded-md bg-primary text-primary-foreground tx-fast cursor-pointer hover:opacity-90 active:scale-95 disabled:pointer-events-none disabled:opacity-40"
+              className={cn(
+                'flex size-7 shrink-0 items-center justify-center rounded-md bg-primary text-primary-foreground tx-fast cursor-pointer hover:opacity-90 active:scale-95 disabled:pointer-events-none',
+                isSubmitting ? 'disabled:opacity-85' : 'disabled:opacity-40',
+              )}
             >
               {isSubmitting ? (
                 <Loader2 className="size-3.5 spin-slow" strokeWidth={2} />

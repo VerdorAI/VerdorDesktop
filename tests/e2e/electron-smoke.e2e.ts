@@ -1162,87 +1162,77 @@ describe('Wave 4 E2E · Part B: Real Chromium 1,000-Msg Virtual Scroll, GPU Comp
       'Welcome composer send enabled',
     );
 
+    const beforeSendTop = await browser.page.evalJs<number>(`
+      const dock = document.querySelector('[data-slot="welcome-composer-dock"]');
+      if (!dock) throw new Error('Missing welcome-composer-dock');
+      return dock.getBoundingClientRect().top;
+    `);
+
     await browser.page.evalJs(`
       const btn = document.querySelector('[data-slot="composer-send-btn"]');
       if (!btn) throw new Error('Missing composer-send-btn');
       btn.click();
     `);
 
-    // 3. 在 BootstrapReadyEvent 到达前，严格校验 BootstrapTimeline + PendingFirstTurnDock + zero submitTurn 门控
+    // 3. 在 BootstrapReadyEvent 与 submitTurn 确认到达前，停留在欢迎页原位等待：
+    //    不展示 BootstrapTimeline、不提前退场欢迎抬头/起手胶囊、输入舱不位移、保留输入文本、且严格 zero submitTurn 门控
     const duringBootstrap = await waitFor(
       async () => {
         if (!coldStreamGate.reached) return null;
         const state = await browser.page.evalJs<{
+          stagePhase: string | null;
           hasCanvas: boolean;
           hasTimeline: boolean;
-          hasPendingDock: boolean;
-          stepCount: number;
-          timelineText: string;
+          hasHero: boolean;
+          hasSuggestions: boolean;
+          hasWaitingStatus: boolean;
+          composerTop: number;
+          editorText: string;
+          sendDisabled: boolean;
         }>(`
+          const stage = document.querySelector('[data-slot="welcome-stage"]');
           const canvas = document.querySelector('[data-slot="welcome-bootstrap-canvas"]');
           const timeline = document.querySelector('[data-slot="bootstrap-timeline"]');
-          const dock = document.querySelector('[data-slot="pending-first-turn-dock"]');
+          const hero = document.querySelector('[data-slot="welcome-brand-emblem"]');
+          const suggestions = document.querySelector('[data-slot="welcome-suggestions"]');
+          const waiting = document.querySelector('[data-slot="welcome-waiting-status"]');
+          const dock = document.querySelector('[data-slot="welcome-composer-dock"]');
+          const editor = document.querySelector('[data-slot="welcome-composer-dock"] [data-slot="composer-inline-editor"]');
+          const sendBtn = document.querySelector('[data-slot="composer-send-btn"]');
           return {
+            stagePhase: stage?.getAttribute('data-bootstrap-phase') || null,
             hasCanvas: Boolean(canvas),
             hasTimeline: Boolean(timeline),
-            hasPendingDock: Boolean(dock),
-            stepCount: document.querySelectorAll('[data-slot="bootstrap-step"]').length,
-            timelineText: timeline?.textContent || '',
+            hasHero: Boolean(hero),
+            hasSuggestions: Boolean(suggestions),
+            hasWaitingStatus: Boolean(waiting),
+            composerTop: dock ? dock.getBoundingClientRect().top : -1,
+            editorText: (editor?.textContent || '').trim(),
+            sendDisabled: Boolean(sendBtn?.hasAttribute('disabled')),
           };
         `);
-        return state.hasCanvas && state.hasTimeline && state.hasPendingDock && state.stepCount >= 2
-          ? state
-          : null;
+        return state.stagePhase === 'bootstrapping' && state.hasWaitingStatus ? state : null;
       },
       6_000,
       40,
-      'Welcome bootstrap canvas, timeline, and PendingFirstTurnDock visible',
+      'Welcome stage stays centered in waiting state without BootstrapTimeline',
     );
 
-    expect(duringBootstrap.timelineText).toContain('已准备会话工作区');
-    expect(duringBootstrap.timelineText).toContain('正在启动 Bamboo');
+    expect(duringBootstrap.hasCanvas).toBe(false);
+    expect(duringBootstrap.hasTimeline).toBe(false);
+    expect(duringBootstrap.hasHero).toBe(true);
+    expect(duringBootstrap.hasSuggestions).toBe(true);
+    expect(Math.abs(duringBootstrap.composerTop - beforeSendTop)).toBeLessThanOrEqual(1);
+    expect(duringBootstrap.editorText).toContain('Verify cold start E2E transition');
+    expect(duringBootstrap.sendDisabled).toBe(true);
     const preReadySubmits = sentCommands.filter(
       (cmd) => cmd.sessionId === coldSessionId || Boolean(cmd.submitTurn) || cmd.command === 'submitTurn',
     );
     expect(preReadySubmits).toHaveLength(0);
 
-    // 4. 放行 Ready 帧，校验切换至 SessionChatPage、门控放行 submitTurn 与折叠摘要接力
+    // 4. 放行 Ready 帧，确认先送达 submitTurn 并完成转场进入 SessionChatPage，且顶部不再展示初始化过程
     coldStreamGate.release();
 
-    const postReady = await waitFor(
-      async () => {
-        const info = await browser.page.evalJs<{
-          hasChatPage: boolean;
-          hasToggle: boolean;
-          toggleText: string;
-          toggleFilter: string;
-          toggleWillChange: string;
-          composerFilter: string;
-        }>(`
-          const chatPage = document.querySelector('[data-slot="session-chat-page"]');
-          const toggle = document.querySelector('[data-slot="bootstrap-summary-toggle"]');
-          const composer = document.querySelector('[data-slot="composer-bar"]');
-          const toggleCs = toggle ? getComputedStyle(toggle) : null;
-          const composerCs = composer ? getComputedStyle(composer) : null;
-          return {
-            hasChatPage: Boolean(chatPage),
-            hasToggle: Boolean(toggle),
-            toggleText: toggle?.textContent || '',
-            toggleFilter: toggleCs?.filter || '',
-            toggleWillChange: toggleCs?.willChange || '',
-            composerFilter: composerCs?.filter || '',
-          };
-        `);
-        return info.hasChatPage && info.hasToggle ? info : null;
-      },
-      6_000,
-      50,
-      'ChatTimeline mounted with collapsed bootstrap summary toggle',
-    );
-
-    expect(postReady.toggleText).toContain('会话初始化完成');
-
-    // 等待 Ready 后触发的 submitTurn 送达模拟服务端
     await waitFor(
       () =>
         sentCommands.some(
@@ -1253,42 +1243,42 @@ describe('Wave 4 E2E · Part B: Real Chromium 1,000-Msg Virtual Scroll, GPU Comp
       'submitTurn delivered strictly after BootstrapReadyEvent',
     );
 
-    // 校验摘要展开交互及 GPU 合成层释放（filter === 'none'、无残留 will-change）
-    await browser.page.evalJs(`
-      const toggle = document.querySelector('[data-slot="bootstrap-summary-toggle"]');
-      toggle?.click();
-    `);
-    const expanded = await waitFor(
+    const postReady = await waitFor(
       async () => {
         const info = await browser.page.evalJs<{
-          stepCount: number;
-          text: string;
-          toggleFilter: string;
+          hasChatPage: boolean;
+          hasBootstrapTimeline: boolean;
+          hasToggle: boolean;
+          chatText: string;
+          composerTop: number;
           composerFilter: string;
         }>(`
+          const chatPage = document.querySelector('[data-slot="session-chat-page"]');
           const timeline = document.querySelector('[data-slot="bootstrap-timeline"]');
           const toggle = document.querySelector('[data-slot="bootstrap-summary-toggle"]');
           const composer = document.querySelector('[data-slot="composer-bar"]');
+          const composerCs = composer ? getComputedStyle(composer) : null;
           return {
-            stepCount: document.querySelectorAll('[data-slot="bootstrap-step"]').length,
-            text: timeline?.textContent || '',
-            toggleFilter: toggle ? getComputedStyle(toggle).filter : '',
-            composerFilter: composer ? getComputedStyle(composer).filter : '',
+            hasChatPage: Boolean(chatPage),
+            hasBootstrapTimeline: Boolean(timeline),
+            hasToggle: Boolean(toggle),
+            chatText: chatPage?.textContent || '',
+            composerTop: composer ? composer.getBoundingClientRect().top : -1,
+            composerFilter: composerCs?.filter || '',
           };
         `);
-        return info.stepCount >= 3 && info.toggleFilter === 'none' && info.composerFilter === 'none'
-          ? info
-          : null;
+        return info.hasChatPage && info.composerFilter === 'none' ? info : null;
       },
-      3_000,
-      40,
-      'Expanded bootstrap summary timeline and clean GPU state',
+      6_000,
+      50,
+      'SessionChatPage mounted after confirmed send without bootstrap summary header',
     );
-    expect(expanded.text).toContain('已准备会话工作区');
-    expect(expanded.text).toContain('已启动 Bamboo');
-    expect(expanded.text).toContain('Bamboo 已就绪');
-    expect(expanded.toggleFilter).toBe('none');
-    expect(expanded.composerFilter).toBe('none');
+
+    expect(postReady.hasBootstrapTimeline).toBe(false);
+    expect(postReady.hasToggle).toBe(false);
+    expect(postReady.chatText).not.toContain('会话初始化完成');
+    expect(postReady.composerTop).toBeGreaterThan(beforeSendTop + 80);
+    expect(postReady.composerFilter).toBe('none');
     expect(browser.page.exceptions).toEqual([]);
   });
 });

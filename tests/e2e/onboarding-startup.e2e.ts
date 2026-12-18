@@ -306,22 +306,25 @@ describe('Onboarding & Startup Runtime E2E · Real Electron + Real VerdorDaemon'
     `);
 
     // 4a. 默认选择 Antigravity 在隔离 $HOME 下触发冷启动 AUTH_REQUIRED：
-    //     验证 BootstrapTimeline 阶段出现、纯 GUI AuthGuideCard 出现、SOP-1 脱敏（无 agy --login / .gemini / passthrough）、
-    //     零脏会话落库，以及点击「暂缓」后无损恢复编辑区草稿
+    //     验证留在欢迎页居中态（不展示 BootstrapTimeline、不提前跳入对话）、纯 GUI AuthGuideCard 出现、
+    //     SOP-1 脱敏（无 agy --login / .gemini / passthrough）、零脏会话落库，以及点击「暂缓」后无损恢复编辑区草稿
     const authCardState = await waitFor(
       () =>
         secondElectron!.page.evalJs<{
           cardText: string;
-          timelineText: string;
+          hasTimeline: boolean;
+          hasHero: boolean;
           stagePhase: string | null;
         } | null>(`
           const card = document.querySelector('[data-slot="auth-guide-card"]');
           if (!card) return null;
           const stage = document.querySelector('[data-slot="welcome-stage"]');
           const timeline = document.querySelector('[data-slot="bootstrap-timeline"]');
+          const hero = document.querySelector('[data-slot="welcome-brand-emblem"]');
           return {
             cardText: (card.textContent || '').trim(),
-            timelineText: (timeline?.textContent || '').trim(),
+            hasTimeline: Boolean(timeline),
+            hasHero: Boolean(hero),
             stagePhase: stage ? stage.getAttribute('data-bootstrap-phase') : null,
           };
         `),
@@ -330,8 +333,8 @@ describe('Onboarding & Startup Runtime E2E · Real Electron + Real VerdorDaemon'
       'AuthGuideCard rendered on cold-start AUTH_REQUIRED',
     );
     expect(authCardState.stagePhase).toBe('auth_required');
-    expect(authCardState.timelineText).toContain('已准备会话工作区');
-    expect(authCardState.timelineText).toContain('需要完成');
+    expect(authCardState.hasTimeline).toBe(false);
+    expect(authCardState.hasHero).toBe(true);
     expect(authCardState.cardText).not.toContain('agy --login');
     expect(authCardState.cardText).not.toContain('passthrough');
     expect(authCardState.cardText).not.toContain('.gemini');

@@ -55,7 +55,6 @@ import {
   FlowTimelineViewport,
   type FlowTimelineViewportHandle,
 } from './FlowTimelineViewport';
-import { BootstrapTimeline } from './BootstrapTimeline';
 import { ContinuationMarkerRow } from './ContinuationMarkerRow';
 import { FirstMessage } from './FirstMessage';
 import { buildProviderCatalog } from '../composer/providerCatalog';
@@ -158,10 +157,6 @@ export const ChatTimeline = React.memo(function ChatTimeline({
   const activeTurnId = useSessionStore((s) => s.activeTurn?.turnId ?? '');
   const continuationMarkers = useSessionStore((s) => s.view.continuationMarkers);
   const pendingApprovals = useSessionStore((s) => s.view.pendingApprovals);
-  const bootstrapRecord = useSessionStore((s) =>
-    s.activeSessionId ? s.bootstrapRecordBySessionId[s.activeSessionId] ?? null : null,
-  );
-  const markBootstrapCollapsePlayed = useSessionStore((s) => s.markBootstrapCollapsePlayed);
   const isPendingInitialReveal = useSessionStore((s) =>
     Boolean(s.activeSessionId && s.pendingInitialRevealSessionId === s.activeSessionId),
   );
@@ -963,41 +958,6 @@ export const ChatTimeline = React.memo(function ChatTimeline({
     </div>
   ) : null;
 
-  const bootstrapAnimatedIds = React.useMemo(
-    () => new Set(bootstrapRecord?.animatedStepIds ?? []),
-    [bootstrapRecord],
-  );
-  const bootstrapProviderName = React.useMemo(() => {
-    const kind = sessionMeta.harnessKind;
-    if (!kind) return 'Bamboo';
-    const catalog = buildProviderCatalog(harnesses);
-    const matched = catalog.find((item) => item.harnessKind === kind);
-    return matched?.displayName || 'Bamboo';
-  }, [harnesses, sessionMeta.harnessKind]);
-
-  const handleBootstrapAutoCollapseStarted = React.useCallback(() => {
-    if (bootstrapRecord?.sessionId) {
-      markBootstrapCollapsePlayed(bootstrapRecord.sessionId);
-    }
-  }, [bootstrapRecord?.sessionId, markBootstrapCollapsePlayed]);
-
-  const bootstrapSummaryNode = bootstrapRecord ? (
-    <BootstrapTimeline
-      key={bootstrapRecord.sessionId}
-      steps={bootstrapRecord.steps}
-      providerName={bootstrapProviderName}
-      isFallback={bootstrapRecord.isFallback}
-      totalDurationMs={bootstrapRecord.totalDurationMs}
-      animatedStepIds={bootstrapAnimatedIds}
-      isHydrated
-      collapsible
-      defaultCollapsed
-      autoCollapseOnMount={Boolean(bootstrapRecord.animateCollapse)}
-      onAutoCollapseStarted={handleBootstrapAutoCollapseStarted}
-      className="pb-1"
-    />
-  ) : null;
-
   const olderHistoryBanner = hasMoreMessages ? (
     <div style={stageMaxWidthStyle} className="mx-auto mb-2 flex w-full justify-center">
       <button
@@ -1120,12 +1080,11 @@ export const ChatTimeline = React.memo(function ChatTimeline({
           columnStyle={stageMaxWidthStyle}
           className={cn(hasFloatingPlan ? 'pt-14' : 'pt-4')}
           header={
-            gapBanner || errorBanner || olderHistoryBanner || bootstrapSummaryNode ? (
+            gapBanner || errorBanner || olderHistoryBanner ? (
               <CorridorColumn style={stageMaxWidthStyle} className="mx-auto w-full space-y-3 pb-3">
                 {gapBanner}
                 {errorBanner}
                 {olderHistoryBanner}
-                {bootstrapSummaryNode}
               </CorridorColumn>
             ) : null
           }
