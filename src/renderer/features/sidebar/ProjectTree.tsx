@@ -20,6 +20,7 @@ import { useArchiveStore } from '@/stores/archive.store';
 import type { SessionSummary__Output } from '@shared/types/index';
 import { HarnessBrandIcon } from '@/components/icons';
 import { BlurSwapText } from '@/components/ui/blur-swap-text';
+import { InlineTitleEditor } from '@/components/ui/inline-title-editor';
 import { StatusMicroBadge, StatusSpine } from '@/components/ui/status-badge';
 import { cn } from '@/lib/utils';
 import {
@@ -29,6 +30,12 @@ import {
 import { useConnectionStore } from '@/stores/connection.store';
 import { useProjectStore } from '@/stores/project.store';
 import { useSessionStore } from '@/stores/session.store';
+import {
+  canRenameSessionTitle,
+  MAX_SESSION_TITLE_LENGTH,
+  renameSessionTitle,
+  resolveEditableSessionTitle,
+} from '@/stores/session-title';
 import { useUiStore } from '@/stores/ui.store';
 import {
   buildSidebarStatusSections,
@@ -96,8 +103,15 @@ export interface ProjectTreeProps {
   onSelectSession?: (sessionId: string) => void;
   /** 兼容保留的新建会话回调。 */
   onNewSessionInProject?: (workspaceRoot: string) => void;
-  /** 右键菜单或弹窗打开/关闭时通知父级（用于锁定 Hover Peek 防误收回）。 */
+  /** 右键菜单、弹窗或行内标题重命名打开/关闭时通知父级（用于锁定 Hover Peek 防误收回）。 */
   onOverlayLockChange?: (locked: boolean) => void;
+  /**
+   * 选中会话后延迟触发 `onSelectSession` 的毫秒数（供悬停预览抽屉避免双击重命名时首击过早收起）。
+   * 路由与会话切换仍在首击同步触发，零切换延迟。
+   *
+   * @defaultValue 0
+   */
+  deferSelectNotifyMs?: number;
   /** 可选附加根容器类名。 */
   className?: string;
 }
@@ -120,6 +134,7 @@ export interface ProjectTreeProps {
 export const ProjectTree: React.FC<ProjectTreeProps> = ({
   onSelectSession,
   onOverlayLockChange,
+  deferSelectNotifyMs = 0,
   className,
 }) => {
   const navigate = useNavigate();
@@ -276,16 +291,45 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
   const [contextMenuAnchor, setContextMenuAnchor] =
     React.useState<SessionContextMenuAnchor | null>(null);
   const [menuOverlayLocked, setMenuOverlayLocked] = React.useState(false);
+  const [editingSession, setEditingSession] = React.useState<{
+    readonly sessionId: string;
+    readonly initialTitle: string;
+  } | null>(null);
+  const [savingRenameSessionId, setSavingRenameSessionId] = React.useState<string | null>(null);
+  const selectNotifyTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const clearSelectNotifyTimer = React.useCallback(() => {
+    if (selectNotifyTimerRef.current !== null) {
+      clearTimeout(selectNotifyTimerRef.current);
+      selectNotifyTimerRef.current = null;
+    }
+  }, []);
 
   React.useEffect(() => {
-    onOverlayLockChange?.(menuOverlayLocked || Boolean(editSessionModalId));
-  }, [editSessionModalId, menuOverlayLocked, onOverlayLockChange]);
+    onOverlayLockChange?.(
+      menuOverlayLocked || Boolean(editSessionModalId) || Boolean(editingSession),
+    );
+  }, [editSessionModalId, editingSession, menuOverlayLocked, onOverlayLockChange]);
 
   React.useEffect(() => {
     return () => {
+      clearSelectNotifyTimer();
       onOverlayLockChange?.(false);
     };
-  }, [onOverlayLockChange]);
+  }, [clearSelectNotifyTimer, onOverlayLockChange]);
+
+  React.useEffect(() => {
+    if (!editingSession) return;
+    const target = sessions.find((item) => item.sessionId === editingSession.sessionId);
+    if (
+      Boolean(editSessionModalId) ||
+      Boolean(contextMenuAnchor) ||
+      !canRenameSessionTitle(target, archivingSessionIds)
+    ) {
+      setEditingSession(null);
+      setSavingRenameSessionId((prev) => (prev === editingSession.sessionId ? null : prev));
+    }
+  }, [archivingSessionIds, contextMenuAnchor, editSessionModalId, editingSession, sessions]);
 
   const handleSelectSession = React.useCallback(
     (session: SessionSummary__Output) => {
@@ -294,7 +338,17 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
       if (latestSeq > 0) {
         markSessionRead(session.sessionId, latestSeq);
       }
-      onSelectSession?.(session.sessionId);
+      clearSelectNotifyTimer();
+      if (onSelectSession) {
+        if (deferSelectNotifyMs > 0) {
+          selectNotifyTimerRef.current = setTimeout(() => {
+            selectNotifyTimerRef.current = null;
+            onSelectSession(session.sessionId);
+          }, deferSelectNotifyMs);
+        } else {
+          onSelectSession(session.sessionId);
+        }
+      }
       // 将会话路由跳转标记为可中断过渡，避免目标会话携带大批量 Diff / 长对话时卡顿侧栏响应。
       React.startTransition(() => {
         if (activeNodeId) {
@@ -307,7 +361,14 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
         }
       });
     },
-    [activeNodeId, markSessionRead, navigate, onSelectSession],
+    [
+      activeNodeId,
+      clearSelectNotifyTimer,
+      deferSelectNotifyMs,
+      markSessionRead,
+      navigate,
+      onSelectSession,
+    ],
   );
 
   const handleQuickPinToggle = React.useCallback(
@@ -393,9 +454,56 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
     [],
   );
 
-  const hoverCardDisabled = Boolean(contextMenuAnchor) || Boolean(editSessionModalId);
+  const hoverCardDisabled =
+    Boolean(contextMenuAnchor) || Boolean(editSessionModalId) || Boolean(editingSession);
   const hoverPlate = useHoverPlate({ coalesce: true });
   const listRef = React.useRef<HTMLDivElement>(null);
+
+  const handleStartInlineRename = React.useCallback(
+    (event: React.MouseEvent, session: SessionSummary__Output) => {
+      if (!canRenameSessionTitle(session, archivingSessionIds)) return;
+      if (savingRenameSessionId === session.sessionId) return;
+      event.preventDefault();
+      event.stopPropagation();
+      clearSelectNotifyTimer();
+      setContextMenuAnchor(null);
+      hoverPlate.hide();
+      const initialTitle = resolveEditableSessionTitle(session, localSessionAliases);
+      setEditingSession({
+        sessionId: session.sessionId,
+        initialTitle,
+      });
+    },
+    [
+      archivingSessionIds,
+      clearSelectNotifyTimer,
+      hoverPlate.hide,
+      localSessionAliases,
+      savingRenameSessionId,
+    ],
+  );
+
+  const handleCancelInlineRename = React.useCallback(() => {
+    setEditingSession(null);
+    setSavingRenameSessionId(null);
+  }, []);
+
+  const handleCommitInlineRename = React.useCallback(
+    async (sessionId: string, initialTitle: string, nextTitle: string) => {
+      setSavingRenameSessionId(sessionId);
+      try {
+        await renameSessionTitle({
+          sessionId,
+          nextTitle,
+          currentTitle: initialTitle,
+        });
+      } finally {
+        setSavingRenameSessionId((prev) => (prev === sessionId ? null : prev));
+        setEditingSession((prev) => (prev?.sessionId === sessionId ? null : prev));
+      }
+    },
+    [],
+  );
 
   React.useEffect(() => {
     hoverPlate.hide();
@@ -597,6 +705,9 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
                       } = item;
                       const isActive = session.sessionId === activeSessionId;
                       const isArchiving = Boolean(archivingSessionIds[session.sessionId]);
+                      const isEditing =
+                        !isArchiving && editingSession?.sessionId === session.sessionId;
+                      const isSavingRename = savingRenameSessionId === session.sessionId;
                       const bgBrowserControlState = !isActive
                         ? resolveSessionBackgroundBrowserControlState(
                             {
@@ -647,249 +758,297 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
                         indicator === 'failed' ||
                         indicator === 'unread';
 
+                      const cardContent = (
+                        <>
+                          {/* 左侧 2.5px 绝对定位语义书脊色（零布局挤压，左右视觉留白均衡） */}
+                          <StatusSpine
+                            data-slot="session-status-spine"
+                            data-indicator={indicator}
+                            tone={spineTone}
+                            pulse={indicator === 'running'}
+                          />
+
+                          {/* 第 1 行：左上 Agent 品牌标 + 对话标题（编辑态展开整行输入） | 右上 归档中 Loading 或 置顶 Pin + 静默相对时间 */}
+                          <div className="flex h-[19px] w-full items-center justify-between gap-1.5">
+                            <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                              <span
+                                data-slot="session-agent-badge"
+                                data-harness-kind={session.harnessKind}
+                                title={hoverCardDisabled ? agentLabel : undefined}
+                                aria-label={agentLabel}
+                                className="inline-flex shrink-0 items-center justify-center text-muted-foreground"
+                              >
+                                <HarnessBrandIcon
+                                  kind={session.harnessKind}
+                                  providerId={sessionProviderId || matchedHarness?.id}
+                                  iconKey={matchedHarness?.iconKey}
+                                  size={14}
+                                  variant="color"
+                                />
+                              </span>
+                              {isEditing && editingSession ? (
+                                <InlineTitleEditor
+                                  key={session.sessionId}
+                                  initialValue={editingSession.initialTitle}
+                                  maxLength={MAX_SESSION_TITLE_LENGTH}
+                                  disabled={isSavingRename}
+                                  dataSlot="sidebar-session-title-input"
+                                  ariaLabel="编辑对话标题"
+                                  onCommit={(nextTitle) =>
+                                    handleCommitInlineRename(
+                                      session.sessionId,
+                                      editingSession.initialTitle,
+                                      nextTitle,
+                                    )
+                                  }
+                                  onCancel={handleCancelInlineRename}
+                                  className="flex-1"
+                                  inputClassName="-my-[1.5px] h-[22px] rounded-sm px-1.5 py-0 text-[13px] font-medium leading-[19px]"
+                                />
+                              ) : (
+                                <BlurSwapText
+                                  text={displayTitle}
+                                  crossfade
+                                  dataSlot="sidebar-session-title"
+                                  className={cn(
+                                    'min-w-0 flex-1 truncate text-[13px] leading-[19px]',
+                                    isEmphasized
+                                      ? 'font-medium text-foreground'
+                                      : 'font-normal text-sidebar-foreground',
+                                  )}
+                                />
+                              )}
+                            </div>
+
+                            {isEditing ? null : isArchiving ? (
+                              <span
+                                data-slot="session-archiving-indicator"
+                                className="inline-flex shrink-0 items-center gap-1 text-[10.5px] font-medium text-primary"
+                              >
+                                <Loader2 className="size-3 animate-spin" strokeWidth={2} aria-hidden="true" />
+                                <span>归档中…</span>
+                              </span>
+                            ) : (
+                              <span
+                                data-slot="session-meta-time"
+                                className={cn(
+                                  'flex min-w-[42px] shrink-0 items-center justify-end gap-1',
+                                  indicator === 'unread' && 'session-row-meta-unread',
+                                )}
+                              >
+                                <span className="session-row-time flex items-center gap-1">
+                                  {isPinned ? (
+                                    <span
+                                      data-slot="session-pin-indicator"
+                                      className="inline-flex shrink-0 items-center text-primary/85"
+                                      title={hoverCardDisabled ? '已置顶对话' : undefined}
+                                      aria-label="已置顶对话"
+                                    >
+                                      <Pin className="size-3" strokeWidth={1.75} />
+                                    </span>
+                                  ) : null}
+
+                                  <span className="font-mono text-[10.5px] text-muted-foreground/75 tabular">
+                                    {relativeTimeLabel}
+                                  </span>
+                                </span>
+                              </span>
+                            )}
+                          </div>
+
+                          {/* 第 2 行：左下项目胶囊或无底色自由对话（+ 子任务）| 右下纯净自选图标 Tag */}
+                          <div className="flex h-[18px] w-full items-center justify-between gap-2">
+                            <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                              {mountBadge ? (
+                                <span
+                                  data-slot="session-mount-badge"
+                                  className="inline-flex h-[18px] min-w-0 max-w-[138px] items-center gap-1 truncate rounded-sm border border-sidebar-border/80 bg-foreground/[0.045] px-1.5 font-mono text-[10.5px] text-sidebar-foreground"
+                                >
+                                  <FolderGit2
+                                    className="size-[11px] shrink-0 text-primary/90"
+                                    strokeWidth={1.75}
+                                  />
+                                  <span className="truncate">{mountBadge.label}</span>
+                                </span>
+                              ) : (
+                                <span
+                                  data-slot="session-free-badge"
+                                  className="inline-flex h-[18px] items-center gap-1 whitespace-nowrap text-[11px] text-muted-foreground/75"
+                                >
+                                  <MessageSquare
+                                    className="size-[11px] shrink-0 opacity-75"
+                                    strokeWidth={1.75}
+                                  />
+                                  <span>自由对话</span>
+                                </span>
+                              )}
+
+                              {activeSubSessionCount > 0 ? (
+                                <span
+                                  data-slot="session-subsession-badge"
+                                  data-active-subsessions={activeSubSessionCount}
+                                  className="inline-flex h-4 shrink-0 items-center gap-0.5 rounded-full bg-muted px-1.5 font-mono text-[10px] leading-none text-muted-foreground tabular"
+                                  title={hoverCardDisabled ? `${activeSubSessionCount} 个活跃子会话` : undefined}
+                                  aria-label={`${activeSubSessionCount} 个活跃子会话`}
+                                >
+                                  <GitBranch className="size-2.5 shrink-0 opacity-80" strokeWidth={1.75} />
+                                  <span>{activeSubSessionCount}</span>
+                                </span>
+                              ) : null}
+
+                              {bgBrowserControlState ? (
+                                <span
+                                  data-slot="session-browser-control-badge"
+                                  data-browser-control-state={bgBrowserControlState}
+                                  className={cn(
+                                    'inline-flex h-4 shrink-0 items-center gap-0.5 rounded-full px-1.5 text-[10px] font-medium leading-none',
+                                    bgBrowserControlState === 'paused_by_human'
+                                      ? 'bg-[var(--verdor-amber)]/12 text-[var(--verdor-amber)]'
+                                      : 'bg-primary/10 text-primary',
+                                  )}
+                                  title={
+                                    bgBrowserControlState === 'paused_by_human'
+                                      ? '该对话的网页浏览已暂停，等待你的确认'
+                                      : '该对话正在后台浏览网页'
+                                  }
+                                  aria-label={
+                                    bgBrowserControlState === 'paused_by_human'
+                                      ? '网页浏览待接管'
+                                      : '后台浏览中'
+                                  }
+                                >
+                                  <Globe className="size-2.5 shrink-0" strokeWidth={1.85} aria-hidden="true" />
+                                  <span>
+                                    {bgBrowserControlState === 'paused_by_human' ? '待接管' : '浏览中'}
+                                  </span>
+                                </span>
+                              ) : null}
+                            </div>
+
+                            {indicator === 'approval_needed' ? (
+                              <StatusMicroBadge
+                                data-slot="session-status-badge"
+                                data-status="approval_needed"
+                                tone="amber"
+                                icon={<ShieldAlert className="size-[10px]" strokeWidth={1.85} />}
+                              >
+                                待审批
+                              </StatusMicroBadge>
+                            ) : indicator === 'failed' ? (
+                              <StatusMicroBadge
+                                data-slot="session-status-badge"
+                                data-status="failed"
+                                tone="destructive"
+                                icon={<AlertCircle className="size-[10px]" strokeWidth={1.85} />}
+                              >
+                                已失败
+                              </StatusMicroBadge>
+                            ) : indicator === 'running' ? (
+                              <StatusMicroBadge
+                                data-slot="session-status-badge"
+                                data-status="running"
+                                tone="primary"
+                                appearance="ghost"
+                                pulseDot
+                              >
+                                执行中
+                              </StatusMicroBadge>
+                            ) : primaryTag && PrimaryTagIcon && primaryTagColor ? (
+                              <span className="flex shrink-0 items-center gap-1">
+                                <span
+                                  data-slot="session-sidebar-tag"
+                                  className={cn(
+                                    'inline-flex h-[17px] max-w-[88px] items-center gap-1 truncate rounded-sm px-1.5 text-[10.5px] leading-none',
+                                    primaryTagColor.pillClassName,
+                                  )}
+                                >
+                                  <PrimaryTagIcon
+                                    className="size-[10px] shrink-0 opacity-90"
+                                    strokeWidth={1.85}
+                                  />
+                                  <span className="truncate">{primaryTag.name}</span>
+                                </span>
+                                {tags.length > 1 ? (
+                                  <span className="font-mono text-[9.5px] text-muted-foreground/80 tabular">
+                                    +{tags.length - 1}
+                                  </span>
+                                ) : null}
+                              </span>
+                            ) : null}
+                          </div>
+                        </>
+                      );
+
                       return (
                         <CustomHoverSurfaceProvider key={session.sessionId} active={!hoverCardDisabled}>
                           <div
                             data-slot="sidebar-session-row"
-                            data-hover-session-id={isArchiving ? undefined : session.sessionId}
+                            data-hover-session-id={isArchiving || isEditing ? undefined : session.sessionId}
                             className="session-row group/s relative z-[1]"
                             onMouseEnter={(event) => {
-                              if (!isArchiving) {
+                              if (!isArchiving && !isEditing) {
                                 hoverPlate.moveTo(event.currentTarget);
                               }
                             }}
                             onContextMenu={(event) => handleRowContextMenu(event, session)}
                           >
-                            <button
-                              type="button"
-                              disabled={isArchiving}
-                              aria-busy={isArchiving || undefined}
-                              onClick={() => handleSelectSession(session)}
-                              onFocus={(event) => {
-                                if (!isArchiving) {
-                                  hoverPlate.moveTo(event.currentTarget);
-                                }
-                              }}
-                              data-sid={session.sessionId}
-                              data-status-group={section.id}
-                              data-indicator={indicator}
-                              data-archiving={isArchiving ? 'true' : undefined}
-                              data-pinned={isPinned ? 'true' : 'false'}
-                              data-active-subsessions={activeSubSessionCount}
-                              className={cn(
-                                'relative flex h-[54px] w-full flex-col justify-between rounded-lg border py-2 pl-2.5 pr-2 text-left tx-fast',
-                                isArchiving
-                                  ? 'cursor-wait border-border/60 bg-muted/35 text-muted-foreground opacity-70'
-                                  : isActive
-                                    ? 'cursor-pointer border-border bg-card text-foreground shadow-xs'
-                                    : indicator === 'approval_needed'
-                                      ? 'cursor-pointer border-[var(--verdor-amber)]/25 bg-[var(--verdor-amber)]/[0.06] text-foreground hover:bg-[var(--verdor-amber)]/[0.11]'
-                                      : indicator === 'failed'
-                                        ? 'cursor-pointer border-destructive/25 bg-destructive/[0.06] text-foreground hover:bg-destructive/[0.10]'
-                                        : 'cursor-pointer border-transparent text-sidebar-foreground hover:text-foreground',
-                              )}
-                            >
-                              {/* 左侧 2.5px 绝对定位语义书脊色（零布局挤压，左右视觉留白均衡） */}
-                              <StatusSpine
-                                data-slot="session-status-spine"
+                            {isEditing ? (
+                              <div
+                                role="group"
+                                aria-label="编辑对话标题"
+                                data-sid={session.sessionId}
+                                data-status-group={section.id}
                                 data-indicator={indicator}
-                                tone={spineTone}
-                                pulse={indicator === 'running'}
-                              />
-
-                              {/* 第 1 行：左上 Agent 品牌标 + 对话标题 | 右上 归档中 Loading 或 置顶 Pin + 静默相对时间 */}
-                              <div className="flex h-[19px] w-full items-center justify-between gap-1.5">
-                                <div className="flex min-w-0 flex-1 items-center gap-1.5">
-                                  <span
-                                    data-slot="session-agent-badge"
-                                    data-harness-kind={session.harnessKind}
-                                    title={hoverCardDisabled ? agentLabel : undefined}
-                                    aria-label={agentLabel}
-                                    className="inline-flex shrink-0 items-center justify-center text-muted-foreground"
-                                  >
-                                    <HarnessBrandIcon
-                                      kind={session.harnessKind}
-                                      providerId={sessionProviderId || matchedHarness?.id}
-                                      iconKey={matchedHarness?.iconKey}
-                                      size={14}
-                                      variant="color"
-                                    />
-                                  </span>
-                                  <BlurSwapText
-                                    text={displayTitle}
-                                    crossfade
-                                    dataSlot="sidebar-session-title"
-                                    className={cn(
-                                      'min-w-0 flex-1 truncate text-[13px] leading-[19px]',
-                                      isEmphasized
-                                        ? 'font-medium text-foreground'
-                                        : 'font-normal text-sidebar-foreground',
-                                    )}
-                                  />
-                                </div>
-
-                                {isArchiving ? (
-                                  <span
-                                    data-slot="session-archiving-indicator"
-                                    className="inline-flex shrink-0 items-center gap-1 text-[10.5px] font-medium text-primary"
-                                  >
-                                    <Loader2 className="size-3 animate-spin" strokeWidth={2} aria-hidden="true" />
-                                    <span>归档中…</span>
-                                  </span>
-                                ) : (
-                                  <span
-                                    data-slot="session-meta-time"
-                                    className={cn(
-                                      'flex min-w-[42px] shrink-0 items-center justify-end gap-1',
-                                      indicator === 'unread' && 'session-row-meta-unread',
-                                    )}
-                                  >
-                                    <span className="session-row-time flex items-center gap-1">
-                                      {isPinned ? (
-                                        <span
-                                          data-slot="session-pin-indicator"
-                                          className="inline-flex shrink-0 items-center text-primary/85"
-                                          title={hoverCardDisabled ? '已置顶对话' : undefined}
-                                          aria-label="已置顶对话"
-                                        >
-                                          <Pin className="size-3" strokeWidth={1.75} />
-                                        </span>
-                                      ) : null}
-
-                                      <span className="font-mono text-[10.5px] text-muted-foreground/75 tabular">
-                                        {relativeTimeLabel}
-                                      </span>
-                                    </span>
-                                  </span>
+                                data-editing="true"
+                                data-pinned={isPinned ? 'true' : 'false'}
+                                data-active-subsessions={activeSubSessionCount}
+                                className="relative flex h-[54px] w-full flex-col justify-between rounded-lg border border-primary/45 bg-card py-2 pl-2.5 pr-2 text-left text-foreground shadow-xs tx-fast"
+                              >
+                                {cardContent}
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                disabled={isArchiving}
+                                aria-busy={isArchiving || undefined}
+                                onClick={(event) => {
+                                  if (event.detail >= 2) return;
+                                  handleSelectSession(session);
+                                }}
+                                onDoubleClick={(event) => handleStartInlineRename(event, session)}
+                                onFocus={(event) => {
+                                  if (!isArchiving) {
+                                    hoverPlate.moveTo(event.currentTarget);
+                                  }
+                                }}
+                                data-sid={session.sessionId}
+                                data-status-group={section.id}
+                                data-indicator={indicator}
+                                data-archiving={isArchiving ? 'true' : undefined}
+                                data-pinned={isPinned ? 'true' : 'false'}
+                                data-active-subsessions={activeSubSessionCount}
+                                className={cn(
+                                  'relative flex h-[54px] w-full flex-col justify-between rounded-lg border py-2 pl-2.5 pr-2 text-left tx-fast',
+                                  isArchiving
+                                    ? 'cursor-wait border-border/60 bg-muted/35 text-muted-foreground opacity-70'
+                                    : isActive
+                                      ? 'cursor-pointer border-border bg-card text-foreground shadow-xs'
+                                      : indicator === 'approval_needed'
+                                        ? 'cursor-pointer border-[var(--verdor-amber)]/25 bg-[var(--verdor-amber)]/[0.06] text-foreground hover:bg-[var(--verdor-amber)]/[0.11]'
+                                        : indicator === 'failed'
+                                          ? 'cursor-pointer border-destructive/25 bg-destructive/[0.06] text-foreground hover:bg-destructive/[0.10]'
+                                          : 'cursor-pointer border-transparent text-sidebar-foreground hover:text-foreground',
                                 )}
-                              </div>
+                              >
+                                {cardContent}
+                              </button>
+                            )}
 
-                              {/* 第 2 行：左下项目胶囊或无底色自由对话（+ 子任务）| 右下纯净自选图标 Tag */}
-                              <div className="flex h-[18px] w-full items-center justify-between gap-2">
-                                <div className="flex min-w-0 flex-1 items-center gap-1.5">
-                                  {mountBadge ? (
-                                    <span
-                                      data-slot="session-mount-badge"
-                                      className="inline-flex h-[18px] min-w-0 max-w-[138px] items-center gap-1 truncate rounded-sm border border-sidebar-border/80 bg-foreground/[0.045] px-1.5 font-mono text-[10.5px] text-sidebar-foreground"
-                                    >
-                                      <FolderGit2
-                                        className="size-[11px] shrink-0 text-primary/90"
-                                        strokeWidth={1.75}
-                                      />
-                                      <span className="truncate">{mountBadge.label}</span>
-                                    </span>
-                                  ) : (
-                                    <span
-                                      data-slot="session-free-badge"
-                                      className="inline-flex h-[18px] items-center gap-1 whitespace-nowrap text-[11px] text-muted-foreground/75"
-                                    >
-                                      <MessageSquare
-                                        className="size-[11px] shrink-0 opacity-75"
-                                        strokeWidth={1.75}
-                                      />
-                                      <span>自由对话</span>
-                                    </span>
-                                  )}
-
-                                  {activeSubSessionCount > 0 ? (
-                                    <span
-                                      data-slot="session-subsession-badge"
-                                      data-active-subsessions={activeSubSessionCount}
-                                      className="inline-flex h-4 shrink-0 items-center gap-0.5 rounded-full bg-muted px-1.5 font-mono text-[10px] leading-none text-muted-foreground tabular"
-                                      title={hoverCardDisabled ? `${activeSubSessionCount} 个活跃子会话` : undefined}
-                                      aria-label={`${activeSubSessionCount} 个活跃子会话`}
-                                    >
-                                      <GitBranch className="size-2.5 shrink-0 opacity-80" strokeWidth={1.75} />
-                                      <span>{activeSubSessionCount}</span>
-                                    </span>
-                                  ) : null}
-
-                                  {bgBrowserControlState ? (
-                                    <span
-                                      data-slot="session-browser-control-badge"
-                                      data-browser-control-state={bgBrowserControlState}
-                                      className={cn(
-                                        'inline-flex h-4 shrink-0 items-center gap-0.5 rounded-full px-1.5 text-[10px] font-medium leading-none',
-                                        bgBrowserControlState === 'paused_by_human'
-                                          ? 'bg-[var(--verdor-amber)]/12 text-[var(--verdor-amber)]'
-                                          : 'bg-primary/10 text-primary',
-                                      )}
-                                      title={
-                                        bgBrowserControlState === 'paused_by_human'
-                                          ? '该对话的网页浏览已暂停，等待你的确认'
-                                          : '该对话正在后台浏览网页'
-                                      }
-                                      aria-label={
-                                        bgBrowserControlState === 'paused_by_human'
-                                          ? '网页浏览待接管'
-                                          : '后台浏览中'
-                                      }
-                                    >
-                                      <Globe className="size-2.5 shrink-0" strokeWidth={1.85} aria-hidden="true" />
-                                      <span>
-                                        {bgBrowserControlState === 'paused_by_human' ? '待接管' : '浏览中'}
-                                      </span>
-                                    </span>
-                                  ) : null}
-                                </div>
-
-                                {indicator === 'approval_needed' ? (
-                                  <StatusMicroBadge
-                                    data-slot="session-status-badge"
-                                    data-status="approval_needed"
-                                    tone="amber"
-                                    icon={<ShieldAlert className="size-[10px]" strokeWidth={1.85} />}
-                                  >
-                                    待审批
-                                  </StatusMicroBadge>
-                                ) : indicator === 'failed' ? (
-                                  <StatusMicroBadge
-                                    data-slot="session-status-badge"
-                                    data-status="failed"
-                                    tone="destructive"
-                                    icon={<AlertCircle className="size-[10px]" strokeWidth={1.85} />}
-                                  >
-                                    已失败
-                                  </StatusMicroBadge>
-                                ) : indicator === 'running' ? (
-                                  <StatusMicroBadge
-                                    data-slot="session-status-badge"
-                                    data-status="running"
-                                    tone="primary"
-                                    appearance="ghost"
-                                    pulseDot
-                                  >
-                                    执行中
-                                  </StatusMicroBadge>
-                                ) : primaryTag && PrimaryTagIcon && primaryTagColor ? (
-                                  <span className="flex shrink-0 items-center gap-1">
-                                    <span
-                                      data-slot="session-sidebar-tag"
-                                      className={cn(
-                                        'inline-flex h-[17px] max-w-[88px] items-center gap-1 truncate rounded-sm px-1.5 text-[10.5px] leading-none',
-                                        primaryTagColor.pillClassName,
-                                      )}
-                                    >
-                                      <PrimaryTagIcon
-                                        className="size-[10px] shrink-0 opacity-90"
-                                        strokeWidth={1.85}
-                                      />
-                                      <span className="truncate">{primaryTag.name}</span>
-                                    </span>
-                                    {tags.length > 1 ? (
-                                      <span className="font-mono text-[9.5px] text-muted-foreground/80 tabular">
-                                        +{tags.length - 1}
-                                      </span>
-                                    ) : null}
-                                  </span>
-                                ) : null}
-                              </div>
-                            </button>
-
-                            {/* Hover / Focus-Visible 态右上角快捷已读（未读态）、置顶与更多按钮（与相对时间原地高斯模糊柔焦切换，归档进行中隐藏防误触） */}
-                            {!isArchiving ? (
+                            {/* Hover / Focus-Visible 态右上角快捷已读（未读态）、置顶与更多按钮（与相对时间原地高斯模糊柔焦切换，归档或标题编辑进行中隐藏防遮挡） */}
+                            {!isArchiving && !isEditing ? (
                             <div
                               data-slot="session-hover-actions"
+                              onDoubleClick={(event) => event.stopPropagation()}
                               className="session-row-actions absolute right-2 top-[7px] flex items-center gap-0.5"
                             >
                               {indicator === 'unread' ? (

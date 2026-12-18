@@ -845,18 +845,33 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
     const client = getVerdorClient();
     const raw = await client.updateSessionMetadata(req);
     const updated = normalizeSessionSummary(raw);
-    set((prev) => ({
-      sessions: prev.sessions.map((item) =>
-        item.sessionId === updated.sessionId ? updated : item,
-      ),
-      view:
-        prev.view.session?.sessionId === updated.sessionId
-          ? {
-              ...prev.view,
-              session: updated,
-            }
-          : prev.view,
-    }));
+    set((prev) => {
+      let subChanged = false;
+      const nextSubMap: Record<string, SessionSummary__Output[]> = {
+        ...prev.subSessionsByParentId,
+      };
+      for (const [parentId, list] of Object.entries(prev.subSessionsByParentId)) {
+        if (list.some((item) => item.sessionId === updated.sessionId)) {
+          nextSubMap[parentId] = list.map((item) =>
+            item.sessionId === updated.sessionId ? updated : item,
+          );
+          subChanged = true;
+        }
+      }
+      return {
+        sessions: prev.sessions.map((item) =>
+          item.sessionId === updated.sessionId ? updated : item,
+        ),
+        view:
+          prev.view.session?.sessionId === updated.sessionId
+            ? {
+                ...prev.view,
+                session: updated,
+              }
+            : prev.view,
+        ...(subChanged ? { subSessionsByParentId: nextSubMap } : {}),
+      };
+    });
     return updated;
   },
 

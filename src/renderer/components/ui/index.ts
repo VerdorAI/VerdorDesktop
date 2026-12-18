@@ -39,6 +39,7 @@ export * from './card';
 export * from './diff-flip-counter';
 export * from './docked-rim';
 export * from './floating-panel';
+export * from './inline-title-editor';
 export * from './magic-send-genie';
 export * from './separator';
 export * from './semantic-timeline-rail';

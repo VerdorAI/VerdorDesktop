@@ -8,13 +8,21 @@ import { m, type Transition } from 'motion/react';
 import { ArrowLeft, FolderOpen, PanelLeftOpen, PanelRightClose, PanelRightOpen } from 'lucide-react';
 import { SessionSkillsPopover } from '@/components/layout/SessionSkillsPopover';
 import { BlurSwapText } from '@/components/ui/blur-swap-text';
+import { InlineTitleEditor } from '@/components/ui/inline-title-editor';
 import { ProjectMountCapsule } from '@/features/project-library';
 import { extractProjectName } from '@/lib/format';
 import { isMacPlatform } from '@/lib/keybindings';
 import { cn } from '@/lib/utils';
 import { getPlatformCapabilities } from '@/platform/runtime';
+import { useArchiveStore } from '@/stores/archive.store';
 import { useConnectionStore } from '@/stores/connection.store';
 import { useSessionStore } from '@/stores/session.store';
+import {
+  canRenameSessionTitle,
+  MAX_SESSION_TITLE_LENGTH,
+  renameSessionTitle,
+  resolveEditableSessionTitle,
+} from '@/stores/session-title';
 import { useUiStore } from '@/stores/ui.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 
@@ -50,8 +58,8 @@ export interface TitleBarProps {
  * @remarks
  * - **Electron 与 Web 平台差异**：
  *   - 在 Electron 桌面运行时下，`<header>` 挂载 `WebkitAppRegion: 'drag'` 与 `.verdor-drag-region`
- *     支持原生无边框窗口拖拽，空白区域与纯展示标题文字均可直接拖动窗口；仅交互控件与右侧操作区
- *     自动或显式隔离为 `no-drag`；
+ *     支持原生无边框窗口拖拽，空白区域可直接拖动窗口；可编辑会话标题、交互控件与右侧操作区
+ *     均显式隔离为 `no-drag`，且对话标题采用单击进入就地编辑，避免在 macOS 顶栏双击误触系统窗口放大；
  *   - macOS 桌面由工作台提供固定折叠键及标题左侧动态留白；抽屉模式预留 92px 窗口控制区。
  * - **导航与 ARIA 语义**：
  *   - 左侧展示受控于路由的页面标题或 `项目名 / 对话标题` 面包屑（优先使用 `localSessionAliases` 本地别名）；
@@ -74,7 +82,9 @@ export const TitleBar: React.FC<TitleBarProps> = ({
   const rightOpen = useUiStore((s) => s.rightOpen);
   const toggleRight = useUiStore((s) => s.toggleRight);
   const localSessionAliases = useUiStore((s) => s.localSessionAliases);
+  const editSessionModalId = useUiStore((s) => s.editSessionModalId);
 
+  const archivingSessionIds = useArchiveStore((s) => s.archivingSessionIds);
   const activeNodeId = useConnectionStore((s) => s.activeNodeId);
   const session = useSessionStore((s) => s.view.session);
   const sessions = useSessionStore((s) => s.sessions);
@@ -114,6 +124,73 @@ export const TitleBar: React.FC<TitleBarProps> = ({
     const alias = session?.sessionId ? localSessionAliases[session.sessionId]?.trim() : '';
     return alias || session?.title?.trim() || '当前对话';
   }, [localSessionAliases, session?.sessionId, session?.title]);
+
+  const canRenameActiveTitle =
+    isSessionRoute && canRenameSessionTitle(session, archivingSessionIds);
+  const [editingTitle, setEditingTitle] = React.useState<{
+    readonly sessionId: string;
+    readonly initialTitle: string;
+  } | null>(null);
+  const [savingTitle, setSavingTitle] = React.useState(false);
+
+  const isEditingActiveTitle = Boolean(
+    canRenameActiveTitle &&
+      editingTitle &&
+      session?.sessionId &&
+      editingTitle.sessionId === session.sessionId,
+  );
+
+  React.useEffect(() => {
+    if (!editingTitle) return;
+    if (
+      !canRenameActiveTitle ||
+      !session?.sessionId ||
+      editingTitle.sessionId !== session.sessionId ||
+      Boolean(editSessionModalId)
+    ) {
+      setEditingTitle(null);
+      setSavingTitle(false);
+    }
+  }, [canRenameActiveTitle, editSessionModalId, editingTitle, session?.sessionId]);
+
+  const handleStartTitleEdit = React.useCallback(
+    (event: React.MouseEvent<HTMLButtonElement>) => {
+      event.stopPropagation();
+      if (!canRenameActiveTitle || !session?.sessionId || savingTitle) return;
+      const initialTitle = resolveEditableSessionTitle(session, localSessionAliases);
+      setEditingTitle({
+        sessionId: session.sessionId,
+        initialTitle,
+      });
+    },
+    [canRenameActiveTitle, localSessionAliases, savingTitle, session],
+  );
+
+  const handleCancelTitleEdit = React.useCallback(() => {
+    setEditingTitle(null);
+    setSavingTitle(false);
+  }, []);
+
+  const handleCommitTitleEdit = React.useCallback(
+    async (nextTitle: string) => {
+      if (!editingTitle) return;
+      const target = editingTitle;
+      setSavingTitle(true);
+      try {
+        await renameSessionTitle({
+          sessionId: target.sessionId,
+          nextTitle,
+          currentTitle: target.initialTitle,
+        });
+      } finally {
+        setSavingTitle(false);
+        setEditingTitle((prev) =>
+          prev?.sessionId === target.sessionId ? null : prev,
+        );
+      }
+    },
+    [editingTitle],
+  );
 
   const handleReturnToParent = React.useCallback(() => {
     if (!parentSessionId) return;
@@ -211,13 +288,52 @@ export const TitleBar: React.FC<TitleBarProps> = ({
                   ) : null}
                 </button>
               ) : null}
-              <BlurSwapText
-                key={session?.sessionId || 'active-session'}
-                text={sessionLabel}
-                crossfade
-                dataSlot="title-bar-session-title"
-                className="min-w-0 truncate text-[14px] font-medium text-foreground"
-              />
+              {isEditingActiveTitle && editingTitle ? (
+                <InlineTitleEditor
+                  key={editingTitle.sessionId}
+                  initialValue={editingTitle.initialTitle}
+                  maxLength={MAX_SESSION_TITLE_LENGTH}
+                  disabled={savingTitle}
+                  autoSize
+                  dataSlot="title-bar-session-title-input"
+                  ariaLabel="编辑当前对话标题"
+                  onCommit={handleCommitTitleEdit}
+                  onCancel={handleCancelTitleEdit}
+                  className="-mx-1.5 min-w-[140px] max-w-[min(420px,100%)] shrink"
+                  inputClassName="h-7 px-1.5 py-0.5 text-[14px] font-medium leading-[20px]"
+                />
+              ) : canRenameActiveTitle ? (
+                <button
+                  type="button"
+                  data-slot="title-bar-session-title-trigger"
+                  data-no-drag="true"
+                  style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
+                  onClick={handleStartTitleEdit}
+                  onDoubleClick={(event) => {
+                    event.preventDefault();
+                    event.stopPropagation();
+                  }}
+                  title="点击修改对话标题"
+                  aria-label={`点击修改对话标题：${sessionLabel}`}
+                  className="-mx-1.5 flex min-w-0 max-w-full cursor-text items-center rounded-md px-1.5 py-0.5 text-left tx-fast hover:bg-accent/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+                >
+                  <BlurSwapText
+                    key={session?.sessionId || 'active-session'}
+                    text={sessionLabel}
+                    crossfade
+                    dataSlot="title-bar-session-title"
+                    className="min-w-0 truncate text-[14px] font-medium text-foreground"
+                  />
+                </button>
+              ) : (
+                <BlurSwapText
+                  key={session?.sessionId || 'active-session'}
+                  text={sessionLabel}
+                  crossfade
+                  dataSlot="title-bar-session-title"
+                  className="min-w-0 truncate text-[14px] font-medium text-foreground"
+                />
+              )}
               {session?.projectId ? (
                 <ProjectMountCapsule mode="session" />
               ) : (

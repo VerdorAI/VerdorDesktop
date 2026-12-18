@@ -634,6 +634,7 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
         onSelectSession={() => onNavigateDone?.()}
         onNewSessionInProject={() => onNavigateDone?.()}
         onOverlayLockChange={setTreeOverlayLocked}
+        deferSelectNotifyMs={isPeek ? 220 : 0}
       />
       </>}
       {!integrated && <ArchiveToggle />}
