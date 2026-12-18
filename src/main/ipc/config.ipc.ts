@@ -8,8 +8,10 @@ import type {
   DeleteModelProviderInput,
   DeleteProviderAuthInput,
   FetchProviderModelsInput,
+  GetHarnessThirdPartyModelsInput,
   ListHarnessAccountsInput,
   ResolveModelMetadataInput,
+  SaveHarnessThirdPartyModelsInput,
   SetDefaultHarnessAccountInput,
   SetMcpServerEnabledInput,
   SetProviderAuthInput,
@@ -96,6 +98,14 @@ export function registerConfigIpc(manager: ConnectionManager): string[] {
   ipcMain.handle(
     IPC_INVOKE.configSetDefaultHarnessAccount,
     (_evt, req: SetDefaultHarnessAccountInput) => bridge.setDefaultHarnessAccount(req),
+  );
+  ipcMain.handle(
+    IPC_INVOKE.configGetHarnessThirdPartyModels,
+    (_evt, req: GetHarnessThirdPartyModelsInput) => bridge.getHarnessThirdPartyModels(req),
+  );
+  ipcMain.handle(
+    IPC_INVOKE.configSaveHarnessThirdPartyModels,
+    (_evt, req: SaveHarnessThirdPartyModelsInput) => bridge.saveHarnessThirdPartyModels(req),
   );
   ipcMain.handle(
     IPC_INVOKE.configUpsertCustomAcpProvider,

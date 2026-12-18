@@ -1306,6 +1306,22 @@ export class VerdorRpcFacade extends EventEmitter {
     return this.configService.setDefaultHarnessAccount(req, nodeId);
   }
 
+  /** 读取外部引擎原生第三方模型配置，详见 {@link ConfigRpcService.getHarnessThirdPartyModels}。 */
+  public getHarnessThirdPartyModels(
+    req: import('../../shared/types').GetHarnessThirdPartyModelsInput,
+    nodeId?: string,
+  ): Promise<import('../../shared/types').GetHarnessThirdPartyModelsResponse__Output> {
+    return this.configService.getHarnessThirdPartyModels(req, nodeId);
+  }
+
+  /** 双向写回外部引擎原生第三方模型配置，详见 {@link ConfigRpcService.saveHarnessThirdPartyModels}。 */
+  public saveHarnessThirdPartyModels(
+    req: import('../../shared/types').SaveHarnessThirdPartyModelsInput,
+    nodeId?: string,
+  ): Promise<import('../../shared/types').SaveHarnessThirdPartyModelsResponse__Output> {
+    return this.configService.saveHarnessThirdPartyModels(req, nodeId);
+  }
+
   /** 获取节点身份标识，详见 {@link ConfigRpcService.getIdentity}。 */
   public getIdentity(nodeId?: string): Promise<GetIdentityResponse__Output> {
     return this.configService.getIdentity(nodeId);

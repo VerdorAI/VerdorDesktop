@@ -1,0 +1,1356 @@
+/**
+ * `[Renderer]` 外部智能体引擎（Codex / Claude Code）第三方模型与提供商读写编辑区块（`BUG 0160`）。
+ *
+ * @remarks
+ * 嵌入 {@link EngineDetailView} 中，承接「设置 → 智能体引擎 → 单引擎详情页」的第三方模型配置管理：
+ * - 自动从守护进程读取本机原生配置（`~/.codex/config.toml`、`~/.claude/settings.json`）或独立账号隔离目录配置；
+ * - 支持增删改第三方服务商、自定义模型与默认模型，保存时双向原位写回原生配置并自动刷新模型选择器；
+ * - 严格遵守 `spec/0007`（自然中文、零协议黑话）、`spec/0008`（100% 语义 Token、零 `transition-all`、输入区 `select-text`）
+ *   以及 Write-Only 密钥安全边界（绝不回显明文令牌）。
+ */
+
+import * as React from 'react';
+import {
+  AlertTriangle,
+  Check,
+  ChevronDown,
+  FileCode2,
+  KeyRound,
+  Plus,
+  RefreshCw,
+  Save,
+  Server,
+  Sparkles,
+  Star,
+  Trash2,
+} from 'lucide-react';
+import {
+  DEFAULT_HARNESS_ACCOUNT_ID,
+  normalizeAccountId,
+  type HarnessAccountSummary__Output,
+  type HarnessThirdPartyModelsConfig__Output,
+} from '@shared/types/index';
+import { Button } from '@/components/ui/button';
+import { SegmentedControl } from '@/components/ui/segmented-control';
+import { presentError } from '@/lib/presentError';
+import { cn } from '@/lib/utils';
+import { getVerdorClient } from '@/platform/runtime';
+import { useUiStore } from '@/stores/ui.store';
+import { SettingsCheckbox, SettingsGroupCard, SettingsRow } from './SettingRow';
+import { SettingsSelect } from './SettingsSelect';
+
+// ==============================
+// 导出属性契约与支持判定辅助
+// ==============================
+
+/** {@link EngineThirdPartyModelsSection} 组件输入属性。 */
+export interface EngineThirdPartyModelsSectionProps {
+  /** 当前引擎标识（如 `codex`、`claude-code`）。 */
+  readonly providerId: string;
+  /** 当前引擎展示名称。 */
+  readonly displayName: string;
+  /** 当前引擎可用账号列表（用于多账号下按账号查看/编辑各自配置）。 */
+  readonly accounts: readonly HarnessAccountSummary__Output[];
+  /** 当前引擎默认账号 ID。 */
+  readonly defaultAccountId: string;
+  /** 配置保存并同步成功后的回调（用于刷新引擎与模型选择器缓存）。 */
+  readonly onMutated: () => void;
+}
+
+/** 判断指定外部引擎是否支持原生第三方模型配置读取与双向同步编辑。 */
+export function supportsEngineThirdPartyModels(providerId: string): boolean {
+  const norm = providerId.trim().toLowerCase();
+  return norm === 'codex' || norm === 'claude-code' || norm === 'claude_code';
+}
+
+// ==============================
+// 私有草稿模型与映射工具
+// ==============================
+
+export interface ThirdPartyProviderDraft {
+  readonly key: string;
+  readonly id: string;
+  readonly displayName: string;
+  readonly baseUrl: string;
+  readonly envKey: string;
+  readonly wireApi: string;
+  readonly requiresOpenaiAuth: boolean;
+  readonly hasInlineToken: boolean;
+  readonly inlineTokenHint: string;
+  readonly inlineToken: string;
+  readonly clearInlineToken: boolean;
+}
+
+export interface ThirdPartyModelDraft {
+  readonly key: string;
+  readonly modelId: string;
+  readonly displayName: string;
+  readonly providerId: string;
+  readonly profileName: string;
+  readonly reasoningEffort: string;
+}
+
+export interface ThirdPartyClaudeSlotsDraft {
+  readonly sonnetModel: string;
+  readonly opusModel: string;
+  readonly haikuModel: string;
+  readonly smallFastModel: string;
+  readonly customModelOption: string;
+  readonly customModelOptionName: string;
+}
+
+const CODEX_WIRE_API_OPTIONS = [
+  { value: 'responses', label: 'Responses 接口（推荐）' },
+  { value: 'chat', label: '对话补全接口（Chat）' },
+] as const;
+
+const CODEX_MODEL_EFFORT_OPTIONS = [
+  { value: '', label: '跟随默认力度' },
+  { value: 'low', label: '轻度' },
+  { value: 'medium', label: '均衡' },
+  { value: 'high', label: '深度' },
+  { value: 'xhigh', label: '极限' },
+] as const;
+
+function makeDraftKey(prefix: string, idx: number, seed: string): string {
+  return `${prefix}-${idx}-${seed || 'item'}`;
+}
+
+/** 将守护进程返回的脱敏原生配置水合为页面编辑草稿（严守 Write-Only 零明文令牌）。 */
+export function hydrateThirdPartyModelsDraft(cfg: HarnessThirdPartyModelsConfig__Output): {
+  activeProviderId: string;
+  defaultModel: string;
+  providers: ThirdPartyProviderDraft[];
+  models: ThirdPartyModelDraft[];
+  claudeSlots: ThirdPartyClaudeSlotsDraft;
+  authTokenEnvKey: 'ANTHROPIC_AUTH_TOKEN' | 'ANTHROPIC_API_KEY';
+} {
+  const providers: ThirdPartyProviderDraft[] = (cfg.providers ?? []).map((p, idx) => ({
+    key: makeDraftKey('prov', idx, p.id),
+    id: p.id,
+    displayName: p.displayName,
+    baseUrl: p.baseUrl,
+    envKey: p.envKey,
+    wireApi: p.wireApi || 'responses',
+    requiresOpenaiAuth: p.requiresOpenaiAuth,
+    hasInlineToken: p.hasInlineToken,
+    inlineTokenHint: p.inlineTokenHint,
+    inlineToken: '',
+    clearInlineToken: false,
+  }));
+
+  const models: ThirdPartyModelDraft[] = (cfg.models ?? []).map((m, idx) => ({
+    key: makeDraftKey('model', idx, m.modelId),
+    modelId: m.modelId,
+    displayName: m.displayName || m.modelId,
+    providerId: m.providerId,
+    profileName: m.profileName,
+    reasoningEffort: m.reasoningEffort,
+  }));
+
+  const slots = cfg.claudeSlots;
+  const authTokenEnvKey =
+    cfg.authTokenEnvKey === 'ANTHROPIC_API_KEY' ? 'ANTHROPIC_API_KEY' : 'ANTHROPIC_AUTH_TOKEN';
+
+  return {
+    activeProviderId: cfg.activeProviderId || '',
+    defaultModel: cfg.defaultModel || '',
+    providers,
+    models,
+    claudeSlots: {
+      sonnetModel: slots?.sonnetModel ?? '',
+      opusModel: slots?.opusModel ?? '',
+      haikuModel: slots?.haikuModel ?? '',
+      smallFastModel: slots?.smallFastModel ?? '',
+      customModelOption: slots?.customModelOption ?? '',
+      customModelOptionName: slots?.customModelOptionName ?? '',
+    },
+    authTokenEnvKey,
+  };
+}
+
+// ==============================
+// 导出第三方模型配置区块组件
+// ==============================
+
+/**
+ * `[Renderer]` 外部引擎（Codex / Claude Code）第三方服务商与自定义模型配置卡片。
+ */
+export const EngineThirdPartyModelsSection: React.FC<EngineThirdPartyModelsSectionProps> = ({
+  providerId,
+  displayName,
+  accounts,
+  defaultAccountId,
+  onMutated,
+}) => {
+  const pushToast = useUiStore((s) => s.pushToast);
+  const normProviderId = providerId.trim().toLowerCase() === 'claude_code'
+    ? 'claude-code'
+    : providerId.trim().toLowerCase();
+  const isCodex = normProviderId === 'codex';
+  const isClaude = normProviderId === 'claude-code';
+
+  const [selectedAccountId, setSelectedAccountId] = React.useState<string>(() =>
+    normalizeAccountId(defaultAccountId),
+  );
+  const [loadedConfig, setLoadedConfig] = React.useState<HarnessThirdPartyModelsConfig__Output | null>(
+    null,
+  );
+  const [loading, setLoading] = React.useState(false);
+  const [saving, setSaving] = React.useState(false);
+  const [loadError, setLoadError] = React.useState<string | null>(null);
+  const [dirty, setDirty] = React.useState(false);
+
+  // 表单草稿状态
+  const [activeProviderId, setActiveProviderId] = React.useState('');
+  const [defaultModel, setDefaultModel] = React.useState('');
+  const [providers, setProviders] = React.useState<ThirdPartyProviderDraft[]>([]);
+  const [models, setModels] = React.useState<ThirdPartyModelDraft[]>([]);
+  const [claudeSlots, setClaudeSlots] = React.useState<ThirdPartyClaudeSlotsDraft>({
+    sonnetModel: '',
+    opusModel: '',
+    haikuModel: '',
+    smallFastModel: '',
+    customModelOption: '',
+    customModelOptionName: '',
+  });
+  const [authTokenEnvKey, setAuthTokenEnvKey] = React.useState<
+    'ANTHROPIC_AUTH_TOKEN' | 'ANTHROPIC_API_KEY'
+  >('ANTHROPIC_AUTH_TOKEN');
+
+  // 展开/新建行内状态
+  const [expandedProviderKey, setExpandedProviderKey] = React.useState<string | null>(null);
+  const [newModelId, setNewModelId] = React.useState('');
+  const [newModelProviderId, setNewModelProviderId] = React.useState('');
+  const [newModelEffort, setNewModelEffort] = React.useState('');
+  const [claudeSlotsOpen, setClaudeSlotsOpen] = React.useState(false);
+
+  const reqGenRef = React.useRef(0);
+  const mountedRef = React.useRef(true);
+
+  React.useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      reqGenRef.current += 1;
+    };
+  }, []);
+
+  // 当账号列表变化且当前所选账号被删除时回落默认账号
+  React.useEffect(() => {
+    if (accounts.length === 0) return;
+    const exists = accounts.some((a) => normalizeAccountId(a.accountId) === selectedAccountId);
+    if (!exists) {
+      setSelectedAccountId(normalizeAccountId(defaultAccountId));
+    }
+  }, [accounts, defaultAccountId, selectedAccountId]);
+
+  const applyConfigToDraft = React.useCallback((cfg: HarnessThirdPartyModelsConfig__Output) => {
+    const hydrated = hydrateThirdPartyModelsDraft(cfg);
+    setLoadedConfig(cfg);
+    setActiveProviderId(hydrated.activeProviderId);
+    setDefaultModel(hydrated.defaultModel);
+    setProviders(hydrated.providers);
+    setModels(hydrated.models);
+    setClaudeSlots(hydrated.claudeSlots);
+    setAuthTokenEnvKey(hydrated.authTokenEnvKey);
+    setNewModelProviderId(hydrated.activeProviderId || hydrated.providers[0]?.id || '');
+    setDirty(false);
+    // 若 Claude 已有别名映射值，自动展开以便直观查看
+    if (
+      hydrated.claudeSlots.sonnetModel ||
+      hydrated.claudeSlots.opusModel ||
+      hydrated.claudeSlots.haikuModel ||
+      hydrated.claudeSlots.smallFastModel
+    ) {
+      setClaudeSlotsOpen(true);
+    }
+  }, []);
+
+  const fetchConfig = React.useCallback(
+    async (targetAccountId: string) => {
+      const client = getVerdorClient();
+      if (typeof client.getHarnessThirdPartyModels !== 'function') {
+        setLoadError('当前守护进程版本暂不支持读取第三方模型配置，请先升级守护进程。');
+        return;
+      }
+      const gen = ++reqGenRef.current;
+      setLoading(true);
+      setLoadError(null);
+      try {
+        const res = await client.getHarnessThirdPartyModels({
+          providerId: normProviderId,
+          accountId: targetAccountId,
+        });
+        if (!mountedRef.current || reqGenRef.current !== gen) return;
+        if (res.config) {
+          applyConfigToDraft(res.config);
+        }
+      } catch (err) {
+        if (!mountedRef.current || reqGenRef.current !== gen) return;
+        setLoadError(presentError(err, '读取第三方模型配置失败').message);
+      } finally {
+        if (mountedRef.current && reqGenRef.current === gen) {
+          setLoading(false);
+        }
+      }
+    },
+    [applyConfigToDraft, normProviderId],
+  );
+
+  React.useEffect(() => {
+    if (!supportsEngineThirdPartyModels(normProviderId)) return;
+    void fetchConfig(selectedAccountId);
+  }, [fetchConfig, normProviderId, selectedAccountId]);
+
+  const handleAddCodexProvider = React.useCallback(() => {
+    const existingIds = new Set(providers.map((p) => p.id.toLowerCase()));
+    let suffix = providers.length + 1;
+    let nextId = suffix === 1 ? 'custom_provider' : `custom_provider_${suffix}`;
+    while (existingIds.has(nextId)) {
+      suffix += 1;
+      nextId = `custom_provider_${suffix}`;
+    }
+    const key = `prov-${Date.now()}-${suffix}`;
+    const next: ThirdPartyProviderDraft = {
+      key,
+      id: nextId,
+      displayName: '',
+      baseUrl: '',
+      envKey: '',
+      wireApi: 'responses',
+      requiresOpenaiAuth: false,
+      hasInlineToken: false,
+      inlineTokenHint: '',
+      inlineToken: '',
+      clearInlineToken: false,
+    };
+    setProviders((prev) => [...prev, next]);
+    if (!activeProviderId) {
+      setActiveProviderId(nextId);
+    }
+    if (!newModelProviderId) {
+      setNewModelProviderId(nextId);
+    }
+    setExpandedProviderKey(key);
+    setDirty(true);
+  }, [activeProviderId, newModelProviderId, providers]);
+
+  const handleUpdateProvider = React.useCallback(
+    (key: string, patch: Partial<ThirdPartyProviderDraft>) => {
+      setProviders((prev) => {
+        const old = prev.find((p) => p.key === key);
+        const nextList = prev.map((p) => (p.key === key ? { ...p, ...patch } : p));
+        if (old && patch.id !== undefined && old.id !== patch.id) {
+          if (activeProviderId === old.id) {
+            setActiveProviderId(patch.id);
+          }
+          setModels((prevModels) =>
+            prevModels.map((m) => (m.providerId === old.id ? { ...m, providerId: patch.id! } : m)),
+          );
+          if (newModelProviderId === old.id) {
+            setNewModelProviderId(patch.id);
+          }
+        }
+        return nextList;
+      });
+      setDirty(true);
+    },
+    [activeProviderId, newModelProviderId],
+  );
+
+  const handleRemoveProvider = React.useCallback(
+    (key: string) => {
+      setProviders((prev) => {
+        const removed = prev.find((p) => p.key === key);
+        const remaining = prev.filter((p) => p.key !== key);
+        if (removed && activeProviderId === removed.id) {
+          setActiveProviderId(remaining[0]?.id ?? '');
+        }
+        return remaining;
+      });
+      if (expandedProviderKey === key) {
+        setExpandedProviderKey(null);
+      }
+      setDirty(true);
+    },
+    [activeProviderId, expandedProviderKey],
+  );
+
+  const handleAddModel = React.useCallback(() => {
+    const trimmed = newModelId.trim();
+    if (!trimmed) return;
+    const dup = models.some((m) => m.modelId.toLowerCase() === trimmed.toLowerCase());
+    if (dup) {
+      pushToast(`模型「${trimmed}」已在列表中`);
+      return;
+    }
+    const targetProvider = isCodex
+      ? newModelProviderId.trim() || activeProviderId || providers[0]?.id || ''
+      : 'anthropic';
+    const nextItem: ThirdPartyModelDraft = {
+      key: `model-${Date.now()}-${models.length}`,
+      modelId: trimmed,
+      displayName: trimmed,
+      providerId: targetProvider,
+      profileName: '',
+      reasoningEffort: isCodex ? newModelEffort : '',
+    };
+    setModels((prev) => [...prev, nextItem]);
+    if (!defaultModel) {
+      setDefaultModel(trimmed);
+    }
+    setNewModelId('');
+    setDirty(true);
+  }, [
+    activeProviderId,
+    defaultModel,
+    isCodex,
+    models,
+    newModelEffort,
+    newModelId,
+    newModelProviderId,
+    providers,
+    pushToast,
+  ]);
+
+  const handleRemoveModel = React.useCallback(
+    (key: string) => {
+      setModels((prev) => {
+        const removed = prev.find((m) => m.key === key);
+        const remaining = prev.filter((m) => m.key !== key);
+        if (removed && defaultModel.toLowerCase() === removed.modelId.toLowerCase()) {
+          setDefaultModel(remaining[0]?.modelId ?? '');
+        }
+        return remaining;
+      });
+      setDirty(true);
+    },
+    [defaultModel],
+  );
+
+  const handleSetDefaultModel = React.useCallback((m: ThirdPartyModelDraft) => {
+    setDefaultModel(m.modelId);
+    if (m.providerId && m.providerId !== 'anthropic') {
+      setActiveProviderId(m.providerId);
+    }
+    setDirty(true);
+  }, []);
+
+  const handleSave = React.useCallback(async () => {
+    const client = getVerdorClient();
+    if (typeof client.saveHarnessThirdPartyModels !== 'function') {
+      pushToast('当前守护进程版本暂不支持保存第三方模型配置', 'error');
+      return;
+    }
+    if (isCodex) {
+      for (const p of providers) {
+        if (!p.id.trim()) {
+          pushToast('请为每个第三方服务商填写标识名称（仅支持字母、数字、下划线和连字符）', 'error');
+          return;
+        }
+      }
+    }
+    setSaving(true);
+    setLoadError(null);
+    try {
+      const effectiveProviders = isClaude
+        ? [
+            providers[0] ?? {
+              key: 'claude-anthropic',
+              id: 'anthropic',
+              displayName: 'Anthropic 兼容接口',
+              baseUrl: '',
+              envKey: authTokenEnvKey,
+              wireApi: '',
+              requiresOpenaiAuth: false,
+              hasInlineToken: false,
+              inlineTokenHint: '',
+              inlineToken: '',
+              clearInlineToken: false,
+            },
+          ]
+        : providers;
+
+      const res = await client.saveHarnessThirdPartyModels({
+        providerId: normProviderId,
+        accountId: selectedAccountId,
+        activeProviderId: isCodex ? activeProviderId.trim() : '',
+        defaultModel: defaultModel.trim(),
+        providers: effectiveProviders.map((p) => ({
+          id: p.id.trim(),
+          displayName: p.displayName.trim(),
+          baseUrl: p.baseUrl.trim(),
+          envKey: isClaude ? authTokenEnvKey : p.envKey.trim(),
+          wireApi: isCodex ? p.wireApi.trim() : '',
+          requiresOpenaiAuth: isCodex ? p.requiresOpenaiAuth : false,
+          ...(p.inlineToken.trim() ? { inlineToken: p.inlineToken.trim() } : {}),
+          ...(p.clearInlineToken ? { clearInlineToken: true } : {}),
+        })),
+        models: models.map((m) => ({
+          modelId: m.modelId.trim(),
+          displayName: m.displayName.trim() || m.modelId.trim(),
+          providerId: isCodex ? m.providerId.trim() : 'anthropic',
+          profileName: m.profileName.trim(),
+          isDefault:
+            defaultModel.trim() !== '' &&
+            m.modelId.trim().toLowerCase() === defaultModel.trim().toLowerCase(),
+          reasoningEffort: isCodex ? m.reasoningEffort.trim() : '',
+        })),
+        ...(isClaude
+          ? {
+              claudeSlots: {
+                sonnetModel: claudeSlots.sonnetModel.trim(),
+                opusModel: claudeSlots.opusModel.trim(),
+                haikuModel: claudeSlots.haikuModel.trim(),
+                smallFastModel: claudeSlots.smallFastModel.trim(),
+                customModelOption: claudeSlots.customModelOption.trim(),
+                customModelOptionName: claudeSlots.customModelOptionName.trim(),
+              },
+              authTokenEnvKey,
+            }
+          : {}),
+      });
+      if (!mountedRef.current) return;
+      if (res.config) {
+        applyConfigToDraft(res.config);
+      } else {
+        setDirty(false);
+      }
+      pushToast(`已同步写入 ${displayName} 配置文件并刷新模型列表`);
+      onMutated();
+    } catch (err) {
+      if (!mountedRef.current) return;
+      const msg = presentError(err, '保存第三方模型配置失败').message;
+      setLoadError(msg);
+      pushToast(msg, 'error');
+    } finally {
+      if (mountedRef.current) {
+        setSaving(false);
+      }
+    }
+  }, [
+    activeProviderId,
+    applyConfigToDraft,
+    authTokenEnvKey,
+    claudeSlots,
+    defaultModel,
+    displayName,
+    isClaude,
+    isCodex,
+    models,
+    normProviderId,
+    onMutated,
+    providers,
+    pushToast,
+    selectedAccountId,
+  ]);
+
+  if (!supportsEngineThirdPartyModels(normProviderId)) {
+    return null;
+  }
+
+  const accountOptions = accounts.map((a) => {
+    const aid = normalizeAccountId(a.accountId);
+    return {
+      value: aid,
+      label: a.label || (aid === DEFAULT_HARNESS_ACCOUNT_ID ? '本机默认账号' : aid),
+    };
+  });
+  const isHostDefaultAccount = selectedAccountId === DEFAULT_HARNESS_ACCOUNT_ID;
+  const isReadOnly = Boolean(loadedConfig?.readOnly);
+
+  const codexProviderSelectOptions = [
+    { value: '', label: activeProviderId ? `默认服务商（${activeProviderId}）` : '跟随默认服务商' },
+    ...providers
+      .filter((p) => p.id.trim().length > 0)
+      .map((p) => ({
+        value: p.id.trim(),
+        label: p.displayName.trim() ? `${p.displayName.trim()}（${p.id.trim()}）` : p.id.trim(),
+      })),
+  ];
+
+  // Claude Code 单服务商草稿（自动补齐占位项）
+  const claudeProvider: ThirdPartyProviderDraft = providers[0] ?? {
+    key: 'claude-anthropic',
+    id: 'anthropic',
+    displayName: 'Anthropic 兼容接口',
+    baseUrl: '',
+    envKey: authTokenEnvKey,
+    wireApi: '',
+    requiresOpenaiAuth: false,
+    hasInlineToken: false,
+    inlineTokenHint: '',
+    inlineToken: '',
+    clearInlineToken: false,
+  };
+
+  const updateClaudeProvider = (patch: Partial<ThirdPartyProviderDraft>) => {
+    setProviders((prev) => {
+      if (prev.length === 0) {
+        return [{ ...claudeProvider, ...patch }];
+      }
+      return [{ ...prev[0], ...patch }, ...prev.slice(1)];
+    });
+    setDirty(true);
+  };
+
+  return (
+    <SettingsGroupCard
+      title="第三方模型与接口配置"
+      description={
+        isCodex
+          ? '默认自动读取并双向同步 Codex 原生配置中的第三方服务商与模型；在托管隔离模式下也会自动生效。'
+          : '默认自动读取并双向同步 Claude Code 原生配置中的第三方接口地址、可选模型与默认映射；在托管隔离模式下自动生效。'
+      }
+      dataSlot={`engine-third-party-models-${normProviderId}`}
+      headerRight={
+        <div className="flex flex-wrap items-center gap-2">
+          {accountOptions.length > 1 ? (
+            <SettingsSelect
+              ariaLabel="选择查看配置的账号"
+              value={selectedAccountId}
+              disabled={loading || saving}
+              options={accountOptions}
+              onValueChange={(val) => setSelectedAccountId(normalizeAccountId(val))}
+              dataSlot="engine-third-party-account-select"
+            />
+          ) : null}
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={loading || saving}
+            data-slot="engine-third-party-reload-btn"
+            onClick={() => void fetchConfig(selectedAccountId)}
+          >
+            <RefreshCw className={cn('size-3.5', loading && 'spin-slow')} strokeWidth={1.75} />
+            <span>重新读取</span>
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant={dirty ? 'default' : 'outline'}
+            disabled={loading || saving || isReadOnly || !dirty}
+            data-slot="engine-third-party-save-btn"
+            onClick={() => void handleSave()}
+          >
+            <Save className="size-3.5" strokeWidth={1.75} />
+            <span>{saving ? '同步中…' : '保存并同步'}</span>
+          </Button>
+        </div>
+      }
+    >
+      <div className="space-y-4">
+        {/* 当前同步目标文件路径与状态提示 */}
+        <div
+          data-slot="engine-third-party-config-meta"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/75 bg-muted/30 px-3 py-2 text-[11.5px] text-muted-foreground"
+        >
+          <div className="flex min-w-0 items-center gap-2">
+            <FileCode2 className="size-3.5 shrink-0 text-primary" strokeWidth={1.75} />
+            <span className="shrink-0">
+              {isHostDefaultAccount ? '双向同步本机配置：' : '独立账号隔离配置：'}
+            </span>
+            <span className="truncate font-mono text-foreground/90 select-text">
+              {loadedConfig?.configPath || (loading ? '读取中…' : '尚未解析路径')}
+            </span>
+          </div>
+          <div className="flex shrink-0 items-center gap-2">
+            {loadedConfig && !loadedConfig.configExists ? (
+              <span className="rounded-md border border-border bg-background/70 px-1.5 py-0.5 text-[10.5px]">
+                尚无文件 · 保存后创建
+              </span>
+            ) : null}
+            {dirty ? (
+              <span
+                data-slot="engine-third-party-dirty-badge"
+                className="rounded-md border border-amber/35 bg-amber/10 px-1.5 py-0.5 text-[10.5px] font-medium text-amber"
+              >
+                有未保存修改
+              </span>
+            ) : null}
+          </div>
+        </div>
+
+        {loadedConfig?.warning ? (
+          <div
+            role="status"
+            data-slot="engine-third-party-warning"
+            className="flex items-start gap-2 rounded-lg border border-amber/35 bg-amber/8 px-3 py-2 text-[12px] text-foreground"
+          >
+            <AlertTriangle className="mt-0.5 size-3.5 shrink-0 text-amber" strokeWidth={1.8} />
+            <span>{loadedConfig.warning}</span>
+          </div>
+        ) : null}
+
+        {loadError ? (
+          <div
+            role="alert"
+            data-slot="engine-third-party-error"
+            className="rounded-lg border border-destructive/30 bg-destructive/8 px-3 py-2 text-[12px] text-destructive"
+          >
+            {loadError}
+          </div>
+        ) : null}
+
+        {/* ==================== Codex 配置表单 ==================== */}
+        {isCodex ? (
+          <div className="space-y-4">
+            {/* 1. 第三方服务商列表 */}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 text-[12.5px] font-medium text-foreground">
+                  <Server className="size-3.5 text-primary" strokeWidth={1.75} />
+                  <span>第三方模型服务商</span>
+                  <span className="font-mono text-[11px] text-muted-foreground tabular">
+                    · {providers.length}
+                  </span>
+                </div>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={saving || isReadOnly}
+                  data-slot="codex-add-provider-btn"
+                  onClick={handleAddCodexProvider}
+                >
+                  <Plus className="size-3.5" strokeWidth={1.75} />
+                  <span>添加服务商</span>
+                </Button>
+              </div>
+
+              {providers.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-border/80 bg-card/40 px-4 py-3 text-[12px] text-muted-foreground">
+                  尚未配置第三方服务商；点击右上角「添加服务商」或直接在你的 Codex 配置文件中新增后点击「重新读取」。
+                </div>
+              ) : (
+                <div
+                  data-slot="codex-providers-list"
+                  className="overflow-hidden rounded-xl border border-border/80 bg-card/60 divide-y divide-border/60"
+                >
+                  {providers.map((p) => {
+                    const isActive =
+                      activeProviderId !== '' &&
+                      activeProviderId.toLowerCase() === p.id.trim().toLowerCase();
+                    const expanded = expandedProviderKey === p.key;
+                    return (
+                      <div key={p.key} data-slot={`codex-provider-item-${p.id}`} className="px-3.5 py-2.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setExpandedProviderKey((cur) => (cur === p.key ? null : p.key))
+                            }
+                            className="flex min-w-0 flex-1 items-center gap-2 text-left cursor-pointer"
+                          >
+                            <ChevronDown
+                              className={cn(
+                                'size-3.5 shrink-0 text-muted-foreground transition-transform duration-150',
+                                !expanded && '-rotate-90',
+                              )}
+                              strokeWidth={1.75}
+                            />
+                            <div className="min-w-0 flex-1">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="truncate text-[13px] font-medium text-foreground">
+                                  {p.displayName || p.id || '未命名服务商'}
+                                </span>
+                                {p.displayName && p.id ? (
+                                  <span className="font-mono text-[11px] text-muted-foreground">
+                                    {p.id}
+                                  </span>
+                                ) : null}
+                                {isActive ? (
+                                  <span className="rounded-md border border-primary/30 bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium text-primary">
+                                    当前默认
+                                  </span>
+                                ) : null}
+                                {p.hasInlineToken && !p.clearInlineToken ? (
+                                  <span className="inline-flex items-center gap-1 rounded-md border border-border/80 bg-muted/50 px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                                    <KeyRound className="size-2.5" strokeWidth={1.75} />
+                                    <span>{p.inlineTokenHint || '已配令牌'}</span>
+                                  </span>
+                                ) : null}
+                              </div>
+                              <div className="truncate font-mono text-[11px] text-muted-foreground">
+                                {p.baseUrl || '未填写接口地址'}
+                                {p.envKey ? ` · 环境变量 ${p.envKey}` : ''}
+                              </div>
+                            </div>
+                          </button>
+
+                          <div className="flex shrink-0 items-center gap-1">
+                            {!isActive && p.id.trim() ? (
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="ghost"
+                                className="h-7 px-2 text-[11.5px]"
+                                disabled={saving || isReadOnly}
+                                onClick={() => {
+                                  setActiveProviderId(p.id.trim());
+                                  setDirty(true);
+                                }}
+                              >
+                                <Star className="size-3" strokeWidth={1.75} />
+                                <span>设为默认</span>
+                              </Button>
+                            ) : null}
+                            <Button
+                              type="button"
+                              size="icon-sm"
+                              variant="ghost"
+                              title="移除此服务商"
+                              disabled={saving || isReadOnly}
+                              onClick={() => handleRemoveProvider(p.key)}
+                            >
+                              <Trash2 className="size-3.5 text-destructive" strokeWidth={1.75} />
+                            </Button>
+                          </div>
+                        </div>
+
+                        {expanded ? (
+                          <div className="mt-3 grid grid-cols-1 gap-2.5 border-t border-border/60 pt-3 sm:grid-cols-2">
+                            <div className="space-y-1">
+                              <label className="block text-[11.5px] font-medium text-foreground">
+                                服务商标识
+                              </label>
+                              <input
+                                type="text"
+                                value={p.id}
+                                disabled={saving || isReadOnly}
+                                onChange={(e) => handleUpdateProvider(p.key, { id: e.target.value })}
+                                placeholder="例如：deepseek、my_relay"
+                                className="h-8 w-full rounded-lg border border-input bg-background px-2.5 font-mono text-[12px] text-foreground select-text focus:outline-none focus:ring-1 focus:ring-primary/40"
+                              />
+                            </div>
+                            <div className="space-y-1">
+                              <label className="block text-[11.5px] font-medium text-foreground">
+                                显示名称（可选）
+                              </label>
+                              <input
+                                type="text"
+                                value={p.displayName}
+                                disabled={saving || isReadOnly}
+                                onChange={(e) =>
+                                  handleUpdateProvider(p.key, { displayName: e.target.value })
+                                }
+                                placeholder="例如：DeepSeek 中转"
+                                className="h-8 w-full rounded-lg border border-input bg-background px-2.5 text-[12px] text-foreground select-text focus:outline-none focus:ring-1 focus:ring-primary/40"
+                              />
+                            </div>
+                            <div className="space-y-1 sm:col-span-2">
+                              <label className="block text-[11.5px] font-medium text-foreground">
+                                接口地址
+                              </label>
+                              <input
+                                type="text"
+                                value={p.baseUrl}
+                                disabled={saving || isReadOnly}
+                                onChange={(e) =>
+                                  handleUpdateProvider(p.key, { baseUrl: e.target.value })
+                                }
+                                placeholder="https://api.example.com/v1"
+                                className="h-8 w-full rounded-lg border border-input bg-background px-2.5 font-mono text-[12px] text-foreground select-text focus:outline-none focus:ring-1 focus:ring-primary/40"
+                              />
+                            </div>
+                            <div className="space-y-1">
+                              <label className="block text-[11.5px] font-medium text-foreground">
+                                密钥环境变量名
+                              </label>
+                              <input
+                                type="text"
+                                value={p.envKey}
+                                disabled={saving || isReadOnly}
+                                onChange={(e) =>
+                                  handleUpdateProvider(p.key, { envKey: e.target.value })
+                                }
+                                placeholder="例如：DEEPSEEK_API_KEY"
+                                className="h-8 w-full rounded-lg border border-input bg-background px-2.5 font-mono text-[12px] text-foreground select-text focus:outline-none focus:ring-1 focus:ring-primary/40"
+                              />
+                            </div>
+                            <div className="space-y-1">
+                              <label className="block text-[11.5px] font-medium text-foreground">
+                                协议格式
+                              </label>
+                              <SettingsSelect
+                                ariaLabel="选择 Codex 服务商协议格式"
+                                value={p.wireApi || 'responses'}
+                                disabled={saving || isReadOnly}
+                                options={CODEX_WIRE_API_OPTIONS}
+                                align="start"
+                                className="h-8 w-full justify-between"
+                                onValueChange={(val) =>
+                                  handleUpdateProvider(p.key, { wireApi: val })
+                                }
+                              />
+                            </div>
+                            <div className="space-y-1 sm:col-span-2">
+                              <div className="flex items-center justify-between gap-2">
+                                <label className="text-[11.5px] font-medium text-foreground">
+                                  直填访问令牌（可选，仅单向写入）
+                                </label>
+                                {p.hasInlineToken && !p.clearInlineToken ? (
+                                  <button
+                                    type="button"
+                                    disabled={saving || isReadOnly}
+                                    onClick={() =>
+                                      handleUpdateProvider(p.key, {
+                                        clearInlineToken: true,
+                                        inlineToken: '',
+                                      })
+                                    }
+                                    className="text-[11px] text-destructive hover:underline cursor-pointer"
+                                  >
+                                    清除已保存令牌
+                                  </button>
+                                ) : null}
+                              </div>
+                              <input
+                                type="password"
+                                value={p.inlineToken}
+                                disabled={saving || isReadOnly}
+                                onChange={(e) =>
+                                  handleUpdateProvider(p.key, {
+                                    inlineToken: e.target.value,
+                                    clearInlineToken: false,
+                                  })
+                                }
+                                placeholder={
+                                  p.hasInlineToken && !p.clearInlineToken
+                                    ? `已配置（${p.inlineTokenHint || '已保护'}），留空保持不变`
+                                    : '如已通过环境变量提供密钥，此处留空即可'
+                                }
+                                className="h-8 w-full rounded-lg border border-input bg-background px-2.5 font-mono text-[12px] text-foreground select-text focus:outline-none focus:ring-1 focus:ring-primary/40"
+                              />
+                            </div>
+                            <div className="sm:col-span-2">
+                              <label className="flex items-center justify-between gap-3 rounded-lg border border-border/70 bg-muted/25 px-3 py-2 cursor-pointer">
+                                <div className="min-w-0">
+                                  <div className="text-[12px] font-medium text-foreground">
+                                    跳过官方账号登录校验（第三方中转推荐开启）
+                                  </div>
+                                  <div className="text-[11px] text-muted-foreground">
+                                    开启后直接使用第三方服务商接口与密钥，不再要求登录官方 OpenAI 账号。
+                                  </div>
+                                </div>
+                                <SettingsCheckbox
+                                  variant="switch"
+                                  checked={!p.requiresOpenaiAuth}
+                                  disabled={saving || isReadOnly}
+                                  onChange={(e) =>
+                                    handleUpdateProvider(p.key, {
+                                      requiresOpenaiAuth: !e.target.checked,
+                                    })
+                                  }
+                                />
+                              </label>
+                            </div>
+                          </div>
+                        ) : null}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {/* 2. 自定义模型清单 */}
+            <div className="space-y-2">
+              <div className="flex items-center gap-1.5 text-[12.5px] font-medium text-foreground">
+                <Sparkles className="size-3.5 text-primary" strokeWidth={1.75} />
+                <span>自定义模型列表</span>
+                <span className="font-mono text-[11px] text-muted-foreground tabular">
+                  · {models.length}
+                </span>
+              </div>
+
+              {models.length > 0 ? (
+                <div
+                  data-slot="codex-models-list"
+                  className="overflow-hidden rounded-xl border border-border/80 bg-card/60 divide-y divide-border/60"
+                >
+                  {models.map((m) => {
+                    const isDef =
+                      defaultModel.trim() !== '' &&
+                      defaultModel.trim().toLowerCase() === m.modelId.trim().toLowerCase();
+                    return (
+                      <div
+                        key={m.key}
+                        data-slot={`codex-model-item-${m.modelId}`}
+                        className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="truncate font-mono text-[12.5px] font-medium text-foreground select-text">
+                              {m.modelId}
+                            </span>
+                            {isDef ? (
+                              <span className="inline-flex items-center gap-0.5 rounded-md border border-primary/30 bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium text-primary">
+                                <Check className="size-2.5" strokeWidth={2} />
+                                <span>首选</span>
+                              </span>
+                            ) : null}
+                            {m.providerId ? (
+                              <span className="rounded-md border border-border/75 bg-muted/45 px-1.5 py-0.5 font-mono text-[10.5px] text-muted-foreground">
+                                {m.providerId}
+                              </span>
+                            ) : null}
+                            {m.reasoningEffort ? (
+                              <span className="rounded-md bg-muted/45 px-1.5 py-0.5 text-[10.5px] text-muted-foreground">
+                                力度：{m.reasoningEffort}
+                              </span>
+                            ) : null}
+                          </div>
+                        </div>
+                        <div className="flex shrink-0 items-center gap-1">
+                          {!isDef ? (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="ghost"
+                              className="h-7 px-2 text-[11.5px]"
+                              disabled={saving || isReadOnly}
+                              onClick={() => handleSetDefaultModel(m)}
+                            >
+                              设为首选
+                            </Button>
+                          ) : null}
+                          <Button
+                            type="button"
+                            size="icon-sm"
+                            variant="ghost"
+                            title="移除此模型"
+                            disabled={saving || isReadOnly}
+                            onClick={() => handleRemoveModel(m.key)}
+                          >
+                            <Trash2 className="size-3.5 text-destructive" strokeWidth={1.75} />
+                          </Button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : null}
+
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  type="text"
+                  value={newModelId}
+                  disabled={saving || isReadOnly}
+                  onChange={(e) => setNewModelId(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      handleAddModel();
+                    }
+                  }}
+                  placeholder="输入第三方模型名称（如 deepseek-chat、gpt-4.1）"
+                  data-slot="codex-new-model-input"
+                  className="h-8 min-w-[200px] flex-1 rounded-lg border border-input bg-background px-2.5 font-mono text-[12px] text-foreground select-text focus:outline-none focus:ring-1 focus:ring-primary/40"
+                />
+                {providers.length > 0 ? (
+                  <SettingsSelect
+                    ariaLabel="选择模型所属服务商"
+                    value={newModelProviderId}
+                    disabled={saving || isReadOnly}
+                    options={codexProviderSelectOptions}
+                    onValueChange={setNewModelProviderId}
+                  />
+                ) : null}
+                <SettingsSelect
+                  ariaLabel="选择模型默认推理力度"
+                  value={newModelEffort}
+                  disabled={saving || isReadOnly}
+                  options={CODEX_MODEL_EFFORT_OPTIONS}
+                  onValueChange={setNewModelEffort}
+                />
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={saving || isReadOnly || !newModelId.trim()}
+                  data-slot="codex-add-model-btn"
+                  onClick={handleAddModel}
+                >
+                  <Plus className="size-3.5" strokeWidth={1.75} />
+                  <span>添加模型</span>
+                </Button>
+              </div>
+            </div>
+          </div>
+        ) : null}
+
+        {/* ==================== Claude Code 配置表单 ==================== */}
+        {isClaude ? (
+          <div className="space-y-4">
+            {/* 1. 第三方接口与凭据 */}
+            <div className="space-y-0.5 rounded-xl border border-border/80 bg-card/60 px-3.5 py-1">
+              <SettingsRow
+                title="自定义接口地址"
+                description="对接第三方 Anthropic 兼容网关时填写，留空使用官方默认地址。"
+                vertical
+              >
+                <input
+                  type="text"
+                  value={claudeProvider.baseUrl}
+                  disabled={saving || isReadOnly}
+                  onChange={(e) => updateClaudeProvider({ baseUrl: e.target.value })}
+                  placeholder="https://api.example.com"
+                  data-slot="claude-base-url-input"
+                  className="h-8 w-full rounded-lg border border-input bg-background px-2.5 font-mono text-[12px] text-foreground select-text focus:outline-none focus:ring-1 focus:ring-primary/40"
+                />
+              </SettingsRow>
+
+              <SettingsRow
+                title="访问凭据方式"
+                description="选择写入配置文件的鉴权字段；密钥仅单向保存，界面不会回显明文。"
+                vertical
+              >
+                <div className="space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <SegmentedControl
+                      role="radiogroup"
+                      ariaLabel="选择 Claude Code 凭据字段类型"
+                      value={authTokenEnvKey}
+                      onChange={(val) => {
+                        setAuthTokenEnvKey(val);
+                        setDirty(true);
+                      }}
+                      options={[
+                        { value: 'ANTHROPIC_AUTH_TOKEN', label: '认证令牌（Auth Token）' },
+                        { value: 'ANTHROPIC_API_KEY', label: 'API 密钥（API Key）' },
+                      ]}
+                    />
+                    {claudeProvider.hasInlineToken && !claudeProvider.clearInlineToken ? (
+                      <button
+                        type="button"
+                        disabled={saving || isReadOnly}
+                        onClick={() =>
+                          updateClaudeProvider({ clearInlineToken: true, inlineToken: '' })
+                        }
+                        className="text-[11.5px] text-destructive hover:underline cursor-pointer"
+                      >
+                        清除已保存凭据
+                      </button>
+                    ) : null}
+                  </div>
+                  <input
+                    type="password"
+                    value={claudeProvider.inlineToken}
+                    disabled={saving || isReadOnly}
+                    onChange={(e) =>
+                      updateClaudeProvider({
+                        inlineToken: e.target.value,
+                        clearInlineToken: false,
+                      })
+                    }
+                    placeholder={
+                      claudeProvider.hasInlineToken && !claudeProvider.clearInlineToken
+                        ? `已配置（${claudeProvider.inlineTokenHint || '已保护'}），留空保持不变`
+                        : '填写第三方网关密钥或留空使用本机登录态'
+                    }
+                    data-slot="claude-token-input"
+                    className="h-8 w-full rounded-lg border border-input bg-background px-2.5 font-mono text-[12px] text-foreground select-text focus:outline-none focus:ring-1 focus:ring-primary/40"
+                  />
+                </div>
+              </SettingsRow>
+            </div>
+
+            {/* 2. 自定义可选模型列表 */}
+            <div className="space-y-2">
+              <div className="flex items-center gap-1.5 text-[12.5px] font-medium text-foreground">
+                <Sparkles className="size-3.5 text-primary" strokeWidth={1.75} />
+                <span>自定义模型列表</span>
+                <span className="font-mono text-[11px] text-muted-foreground tabular">
+                  · {models.length}
+                </span>
+              </div>
+
+              {models.length > 0 ? (
+                <div
+                  data-slot="claude-models-list"
+                  className="overflow-hidden rounded-xl border border-border/80 bg-card/60 divide-y divide-border/60"
+                >
+                  {models.map((m) => {
+                    const isDef =
+                      defaultModel.trim() !== '' &&
+                      defaultModel.trim().toLowerCase() === m.modelId.trim().toLowerCase();
+                    return (
+                      <div
+                        key={m.key}
+                        data-slot={`claude-model-item-${m.modelId}`}
+                        className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="truncate font-mono text-[12.5px] font-medium text-foreground select-text">
+                              {m.modelId}
+                            </span>
+                            {isDef ? (
+                              <span className="inline-flex items-center gap-0.5 rounded-md border border-primary/30 bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium text-primary">
+                                <Check className="size-2.5" strokeWidth={2} />
+                                <span>首选</span>
+                              </span>
+                            ) : null}
+                          </div>
+                        </div>
+                        <div className="flex shrink-0 items-center gap-1">
+                          {!isDef ? (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="ghost"
+                              className="h-7 px-2 text-[11.5px]"
+                              disabled={saving || isReadOnly}
+                              onClick={() => handleSetDefaultModel(m)}
+                            >
+                              设为首选
+                            </Button>
+                          ) : null}
+                          <Button
+                            type="button"
+                            size="icon-sm"
+                            variant="ghost"
+                            title="移除此模型"
+                            disabled={saving || isReadOnly}
+                            onClick={() => handleRemoveModel(m.key)}
+                          >
+                            <Trash2 className="size-3.5 text-destructive" strokeWidth={1.75} />
+                          </Button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : null}
+
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  type="text"
+                  value={newModelId}
+                  disabled={saving || isReadOnly}
+                  onChange={(e) => setNewModelId(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      handleAddModel();
+                    }
+                  }}
+                  placeholder="输入自定义模型名称（如 deepseek-chat、glm-4.7、claude-sonnet-4-5）"
+                  data-slot="claude-new-model-input"
+                  className="h-8 min-w-[220px] flex-1 rounded-lg border border-input bg-background px-2.5 font-mono text-[12px] text-foreground select-text focus:outline-none focus:ring-1 focus:ring-primary/40"
+                />
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={saving || isReadOnly || !newModelId.trim()}
+                  data-slot="claude-add-model-btn"
+                  onClick={handleAddModel}
+                >
+                  <Plus className="size-3.5" strokeWidth={1.75} />
+                  <span>添加模型</span>
+                </Button>
+              </div>
+            </div>
+
+            {/* 3. 可折叠模型别名映射 */}
+            <div className="pt-0.5">
+              <button
+                type="button"
+                aria-expanded={claudeSlotsOpen}
+                data-slot="claude-slots-toggle"
+                onClick={() => setClaudeSlotsOpen((prev) => !prev)}
+                className="inline-flex items-center gap-1.5 rounded-md px-1.5 py-1 text-[12px] text-muted-foreground tx-fast hover:bg-accent hover:text-foreground cursor-pointer"
+              >
+                <span>内置系列别名映射（Sonnet / Opus / Haiku）</span>
+                <ChevronDown
+                  className={cn(
+                    'size-3.5 transition-transform duration-150',
+                    claudeSlotsOpen && 'rotate-180',
+                  )}
+                  strokeWidth={1.75}
+                />
+              </button>
+
+              {claudeSlotsOpen ? (
+                <div
+                  data-slot="claude-slots-panel"
+                  className="mt-2 grid grid-cols-1 gap-2.5 rounded-xl border border-border/75 bg-muted/25 p-3 sm:grid-cols-2"
+                >
+                  <div className="space-y-1">
+                    <label className="text-[11.5px] font-medium text-foreground">
+                      Sonnet 默认映射模型
+                    </label>
+                    <input
+                      type="text"
+                      value={claudeSlots.sonnetModel}
+                      disabled={saving || isReadOnly}
+                      onChange={(e) => {
+                        setClaudeSlots((p) => ({ ...p, sonnetModel: e.target.value }));
+                        setDirty(true);
+                      }}
+                      placeholder="留空沿用默认"
+                      className="h-8 w-full rounded-lg border border-input bg-background px-2.5 font-mono text-[12px] text-foreground select-text focus:outline-none focus:ring-1 focus:ring-primary/40"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-[11.5px] font-medium text-foreground">
+                      Opus 默认映射模型
+                    </label>
+                    <input
+                      type="text"
+                      value={claudeSlots.opusModel}
+                      disabled={saving || isReadOnly}
+                      onChange={(e) => {
+                        setClaudeSlots((p) => ({ ...p, opusModel: e.target.value }));
+                        setDirty(true);
+                      }}
+                      placeholder="留空沿用默认"
+                      className="h-8 w-full rounded-lg border border-input bg-background px-2.5 font-mono text-[12px] text-foreground select-text focus:outline-none focus:ring-1 focus:ring-primary/40"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-[11.5px] font-medium text-foreground">
+                      Haiku 默认映射模型
+                    </label>
+                    <input
+                      type="text"
+                      value={claudeSlots.haikuModel}
+                      disabled={saving || isReadOnly}
+                      onChange={(e) => {
+                        setClaudeSlots((p) => ({ ...p, haikuModel: e.target.value }));
+                        setDirty(true);
+                      }}
+                      placeholder="留空沿用默认"
+                      className="h-8 w-full rounded-lg border border-input bg-background px-2.5 font-mono text-[12px] text-foreground select-text focus:outline-none focus:ring-1 focus:ring-primary/40"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-[11.5px] font-medium text-foreground">
+                      轻量快速模型映射
+                    </label>
+                    <input
+                      type="text"
+                      value={claudeSlots.smallFastModel}
+                      disabled={saving || isReadOnly}
+                      onChange={(e) => {
+                        setClaudeSlots((p) => ({ ...p, smallFastModel: e.target.value }));
+                        setDirty(true);
+                      }}
+                      placeholder="留空沿用默认"
+                      className="h-8 w-full rounded-lg border border-input bg-background px-2.5 font-mono text-[12px] text-foreground select-text focus:outline-none focus:ring-1 focus:ring-primary/40"
+                    />
+                  </div>
+                </div>
+              ) : null}
+            </div>
+          </div>
+        ) : null}
+      </div>
+    </SettingsGroupCard>
+  );
+};
+EngineThirdPartyModelsSection.displayName = 'EngineThirdPartyModelsSection';

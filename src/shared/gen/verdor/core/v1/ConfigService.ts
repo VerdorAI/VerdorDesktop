@@ -20,6 +20,8 @@ import type { GetConfigSummaryRequest as _verdor_core_v1_GetConfigSummaryRequest
 import type { GetConfigSummaryResponse as _verdor_core_v1_GetConfigSummaryResponse, GetConfigSummaryResponse__Output as _verdor_core_v1_GetConfigSummaryResponse__Output } from '../../../verdor/core/v1/GetConfigSummaryResponse';
 import type { GetDiagnosticsRequest as _verdor_core_v1_GetDiagnosticsRequest, GetDiagnosticsRequest__Output as _verdor_core_v1_GetDiagnosticsRequest__Output } from '../../../verdor/core/v1/GetDiagnosticsRequest';
 import type { GetDiagnosticsResponse as _verdor_core_v1_GetDiagnosticsResponse, GetDiagnosticsResponse__Output as _verdor_core_v1_GetDiagnosticsResponse__Output } from '../../../verdor/core/v1/GetDiagnosticsResponse';
+import type { GetHarnessThirdPartyModelsRequest as _verdor_core_v1_GetHarnessThirdPartyModelsRequest, GetHarnessThirdPartyModelsRequest__Output as _verdor_core_v1_GetHarnessThirdPartyModelsRequest__Output } from '../../../verdor/core/v1/GetHarnessThirdPartyModelsRequest';
+import type { GetHarnessThirdPartyModelsResponse as _verdor_core_v1_GetHarnessThirdPartyModelsResponse, GetHarnessThirdPartyModelsResponse__Output as _verdor_core_v1_GetHarnessThirdPartyModelsResponse__Output } from '../../../verdor/core/v1/GetHarnessThirdPartyModelsResponse';
 import type { GetHubRelayStatusRequest as _verdor_core_v1_GetHubRelayStatusRequest, GetHubRelayStatusRequest__Output as _verdor_core_v1_GetHubRelayStatusRequest__Output } from '../../../verdor/core/v1/GetHubRelayStatusRequest';
 import type { GetHubRelayStatusResponse as _verdor_core_v1_GetHubRelayStatusResponse, GetHubRelayStatusResponse__Output as _verdor_core_v1_GetHubRelayStatusResponse__Output } from '../../../verdor/core/v1/GetHubRelayStatusResponse';
 import type { GetIdentityRequest as _verdor_core_v1_GetIdentityRequest, GetIdentityRequest__Output as _verdor_core_v1_GetIdentityRequest__Output } from '../../../verdor/core/v1/GetIdentityRequest';
@@ -36,6 +38,8 @@ import type { ReconnectMcpServerRequest as _verdor_core_v1_ReconnectMcpServerReq
 import type { ReconnectMcpServerResponse as _verdor_core_v1_ReconnectMcpServerResponse, ReconnectMcpServerResponse__Output as _verdor_core_v1_ReconnectMcpServerResponse__Output } from '../../../verdor/core/v1/ReconnectMcpServerResponse';
 import type { ResolveModelMetadataRequest as _verdor_core_v1_ResolveModelMetadataRequest, ResolveModelMetadataRequest__Output as _verdor_core_v1_ResolveModelMetadataRequest__Output } from '../../../verdor/core/v1/ResolveModelMetadataRequest';
 import type { ResolveModelMetadataResponse as _verdor_core_v1_ResolveModelMetadataResponse, ResolveModelMetadataResponse__Output as _verdor_core_v1_ResolveModelMetadataResponse__Output } from '../../../verdor/core/v1/ResolveModelMetadataResponse';
+import type { SaveHarnessThirdPartyModelsRequest as _verdor_core_v1_SaveHarnessThirdPartyModelsRequest, SaveHarnessThirdPartyModelsRequest__Output as _verdor_core_v1_SaveHarnessThirdPartyModelsRequest__Output } from '../../../verdor/core/v1/SaveHarnessThirdPartyModelsRequest';
+import type { SaveHarnessThirdPartyModelsResponse as _verdor_core_v1_SaveHarnessThirdPartyModelsResponse, SaveHarnessThirdPartyModelsResponse__Output as _verdor_core_v1_SaveHarnessThirdPartyModelsResponse__Output } from '../../../verdor/core/v1/SaveHarnessThirdPartyModelsResponse';
 import type { SetDefaultHarnessAccountRequest as _verdor_core_v1_SetDefaultHarnessAccountRequest, SetDefaultHarnessAccountRequest__Output as _verdor_core_v1_SetDefaultHarnessAccountRequest__Output } from '../../../verdor/core/v1/SetDefaultHarnessAccountRequest';
 import type { SetDefaultHarnessAccountResponse as _verdor_core_v1_SetDefaultHarnessAccountResponse, SetDefaultHarnessAccountResponse__Output as _verdor_core_v1_SetDefaultHarnessAccountResponse__Output } from '../../../verdor/core/v1/SetDefaultHarnessAccountResponse';
 import type { SetHubRelayConfigRequest as _verdor_core_v1_SetHubRelayConfigRequest, SetHubRelayConfigRequest__Output as _verdor_core_v1_SetHubRelayConfigRequest__Output } from '../../../verdor/core/v1/SetHubRelayConfigRequest';
@@ -143,6 +147,15 @@ export interface ConfigServiceClient extends grpc.Client {
   getDiagnostics(argument: _verdor_core_v1_GetDiagnosticsRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_GetDiagnosticsResponse__Output>): grpc.ClientUnaryCall;
   getDiagnostics(argument: _verdor_core_v1_GetDiagnosticsRequest, callback: grpc.requestCallback<_verdor_core_v1_GetDiagnosticsResponse__Output>): grpc.ClientUnaryCall;
   
+  GetHarnessThirdPartyModels(argument: _verdor_core_v1_GetHarnessThirdPartyModelsRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_GetHarnessThirdPartyModelsResponse__Output>): grpc.ClientUnaryCall;
+  GetHarnessThirdPartyModels(argument: _verdor_core_v1_GetHarnessThirdPartyModelsRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_GetHarnessThirdPartyModelsResponse__Output>): grpc.ClientUnaryCall;
+  GetHarnessThirdPartyModels(argument: _verdor_core_v1_GetHarnessThirdPartyModelsRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_GetHarnessThirdPartyModelsResponse__Output>): grpc.ClientUnaryCall;
+  GetHarnessThirdPartyModels(argument: _verdor_core_v1_GetHarnessThirdPartyModelsRequest, callback: grpc.requestCallback<_verdor_core_v1_GetHarnessThirdPartyModelsResponse__Output>): grpc.ClientUnaryCall;
+  getHarnessThirdPartyModels(argument: _verdor_core_v1_GetHarnessThirdPartyModelsRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_GetHarnessThirdPartyModelsResponse__Output>): grpc.ClientUnaryCall;
+  getHarnessThirdPartyModels(argument: _verdor_core_v1_GetHarnessThirdPartyModelsRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_GetHarnessThirdPartyModelsResponse__Output>): grpc.ClientUnaryCall;
+  getHarnessThirdPartyModels(argument: _verdor_core_v1_GetHarnessThirdPartyModelsRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_GetHarnessThirdPartyModelsResponse__Output>): grpc.ClientUnaryCall;
+  getHarnessThirdPartyModels(argument: _verdor_core_v1_GetHarnessThirdPartyModelsRequest, callback: grpc.requestCallback<_verdor_core_v1_GetHarnessThirdPartyModelsResponse__Output>): grpc.ClientUnaryCall;
+  
   GetHubRelayStatus(argument: _verdor_core_v1_GetHubRelayStatusRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_GetHubRelayStatusResponse__Output>): grpc.ClientUnaryCall;
   GetHubRelayStatus(argument: _verdor_core_v1_GetHubRelayStatusRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_GetHubRelayStatusResponse__Output>): grpc.ClientUnaryCall;
   GetHubRelayStatus(argument: _verdor_core_v1_GetHubRelayStatusRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_GetHubRelayStatusResponse__Output>): grpc.ClientUnaryCall;
@@ -214,6 +227,15 @@ export interface ConfigServiceClient extends grpc.Client {
   resolveModelMetadata(argument: _verdor_core_v1_ResolveModelMetadataRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_ResolveModelMetadataResponse__Output>): grpc.ClientUnaryCall;
   resolveModelMetadata(argument: _verdor_core_v1_ResolveModelMetadataRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_ResolveModelMetadataResponse__Output>): grpc.ClientUnaryCall;
   resolveModelMetadata(argument: _verdor_core_v1_ResolveModelMetadataRequest, callback: grpc.requestCallback<_verdor_core_v1_ResolveModelMetadataResponse__Output>): grpc.ClientUnaryCall;
+  
+  SaveHarnessThirdPartyModels(argument: _verdor_core_v1_SaveHarnessThirdPartyModelsRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_SaveHarnessThirdPartyModelsResponse__Output>): grpc.ClientUnaryCall;
+  SaveHarnessThirdPartyModels(argument: _verdor_core_v1_SaveHarnessThirdPartyModelsRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_SaveHarnessThirdPartyModelsResponse__Output>): grpc.ClientUnaryCall;
+  SaveHarnessThirdPartyModels(argument: _verdor_core_v1_SaveHarnessThirdPartyModelsRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_SaveHarnessThirdPartyModelsResponse__Output>): grpc.ClientUnaryCall;
+  SaveHarnessThirdPartyModels(argument: _verdor_core_v1_SaveHarnessThirdPartyModelsRequest, callback: grpc.requestCallback<_verdor_core_v1_SaveHarnessThirdPartyModelsResponse__Output>): grpc.ClientUnaryCall;
+  saveHarnessThirdPartyModels(argument: _verdor_core_v1_SaveHarnessThirdPartyModelsRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_SaveHarnessThirdPartyModelsResponse__Output>): grpc.ClientUnaryCall;
+  saveHarnessThirdPartyModels(argument: _verdor_core_v1_SaveHarnessThirdPartyModelsRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_SaveHarnessThirdPartyModelsResponse__Output>): grpc.ClientUnaryCall;
+  saveHarnessThirdPartyModels(argument: _verdor_core_v1_SaveHarnessThirdPartyModelsRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_SaveHarnessThirdPartyModelsResponse__Output>): grpc.ClientUnaryCall;
+  saveHarnessThirdPartyModels(argument: _verdor_core_v1_SaveHarnessThirdPartyModelsRequest, callback: grpc.requestCallback<_verdor_core_v1_SaveHarnessThirdPartyModelsResponse__Output>): grpc.ClientUnaryCall;
   
   SetDefaultHarnessAccount(argument: _verdor_core_v1_SetDefaultHarnessAccountRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_SetDefaultHarnessAccountResponse__Output>): grpc.ClientUnaryCall;
   SetDefaultHarnessAccount(argument: _verdor_core_v1_SetDefaultHarnessAccountRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_SetDefaultHarnessAccountResponse__Output>): grpc.ClientUnaryCall;
@@ -344,6 +366,8 @@ export interface ConfigServiceHandlers extends grpc.UntypedServiceImplementation
   
   GetDiagnostics: grpc.handleUnaryCall<_verdor_core_v1_GetDiagnosticsRequest__Output, _verdor_core_v1_GetDiagnosticsResponse>;
   
+  GetHarnessThirdPartyModels: grpc.handleUnaryCall<_verdor_core_v1_GetHarnessThirdPartyModelsRequest__Output, _verdor_core_v1_GetHarnessThirdPartyModelsResponse>;
+  
   GetHubRelayStatus: grpc.handleUnaryCall<_verdor_core_v1_GetHubRelayStatusRequest__Output, _verdor_core_v1_GetHubRelayStatusResponse>;
   
   GetIdentity: grpc.handleUnaryCall<_verdor_core_v1_GetIdentityRequest__Output, _verdor_core_v1_GetIdentityResponse>;
@@ -359,6 +383,8 @@ export interface ConfigServiceHandlers extends grpc.UntypedServiceImplementation
   ReconnectMcpServer: grpc.handleUnaryCall<_verdor_core_v1_ReconnectMcpServerRequest__Output, _verdor_core_v1_ReconnectMcpServerResponse>;
   
   ResolveModelMetadata: grpc.handleUnaryCall<_verdor_core_v1_ResolveModelMetadataRequest__Output, _verdor_core_v1_ResolveModelMetadataResponse>;
+  
+  SaveHarnessThirdPartyModels: grpc.handleUnaryCall<_verdor_core_v1_SaveHarnessThirdPartyModelsRequest__Output, _verdor_core_v1_SaveHarnessThirdPartyModelsResponse>;
   
   SetDefaultHarnessAccount: grpc.handleUnaryCall<_verdor_core_v1_SetDefaultHarnessAccountRequest__Output, _verdor_core_v1_SetDefaultHarnessAccountResponse>;
   
@@ -396,6 +422,7 @@ export interface ConfigServiceDefinition extends grpc.ServiceDefinition {
   FetchProviderModels: MethodDefinition<_verdor_core_v1_FetchProviderModelsRequest, _verdor_core_v1_FetchProviderModelsResponse, _verdor_core_v1_FetchProviderModelsRequest__Output, _verdor_core_v1_FetchProviderModelsResponse__Output>
   GetConfigSummary: MethodDefinition<_verdor_core_v1_GetConfigSummaryRequest, _verdor_core_v1_GetConfigSummaryResponse, _verdor_core_v1_GetConfigSummaryRequest__Output, _verdor_core_v1_GetConfigSummaryResponse__Output>
   GetDiagnostics: MethodDefinition<_verdor_core_v1_GetDiagnosticsRequest, _verdor_core_v1_GetDiagnosticsResponse, _verdor_core_v1_GetDiagnosticsRequest__Output, _verdor_core_v1_GetDiagnosticsResponse__Output>
+  GetHarnessThirdPartyModels: MethodDefinition<_verdor_core_v1_GetHarnessThirdPartyModelsRequest, _verdor_core_v1_GetHarnessThirdPartyModelsResponse, _verdor_core_v1_GetHarnessThirdPartyModelsRequest__Output, _verdor_core_v1_GetHarnessThirdPartyModelsResponse__Output>
   GetHubRelayStatus: MethodDefinition<_verdor_core_v1_GetHubRelayStatusRequest, _verdor_core_v1_GetHubRelayStatusResponse, _verdor_core_v1_GetHubRelayStatusRequest__Output, _verdor_core_v1_GetHubRelayStatusResponse__Output>
   GetIdentity: MethodDefinition<_verdor_core_v1_GetIdentityRequest, _verdor_core_v1_GetIdentityResponse, _verdor_core_v1_GetIdentityRequest__Output, _verdor_core_v1_GetIdentityResponse__Output>
   GetPlatformAICapabilityStatus: MethodDefinition<_verdor_core_v1_GetPlatformAICapabilityStatusRequest, _verdor_core_v1_GetPlatformAICapabilityStatusResponse, _verdor_core_v1_GetPlatformAICapabilityStatusRequest__Output, _verdor_core_v1_GetPlatformAICapabilityStatusResponse__Output>
@@ -404,6 +431,7 @@ export interface ConfigServiceDefinition extends grpc.ServiceDefinition {
   ListProviderPresets: MethodDefinition<_verdor_core_v1_ListProviderPresetsRequest, _verdor_core_v1_ListProviderPresetsResponse, _verdor_core_v1_ListProviderPresetsRequest__Output, _verdor_core_v1_ListProviderPresetsResponse__Output>
   ReconnectMcpServer: MethodDefinition<_verdor_core_v1_ReconnectMcpServerRequest, _verdor_core_v1_ReconnectMcpServerResponse, _verdor_core_v1_ReconnectMcpServerRequest__Output, _verdor_core_v1_ReconnectMcpServerResponse__Output>
   ResolveModelMetadata: MethodDefinition<_verdor_core_v1_ResolveModelMetadataRequest, _verdor_core_v1_ResolveModelMetadataResponse, _verdor_core_v1_ResolveModelMetadataRequest__Output, _verdor_core_v1_ResolveModelMetadataResponse__Output>
+  SaveHarnessThirdPartyModels: MethodDefinition<_verdor_core_v1_SaveHarnessThirdPartyModelsRequest, _verdor_core_v1_SaveHarnessThirdPartyModelsResponse, _verdor_core_v1_SaveHarnessThirdPartyModelsRequest__Output, _verdor_core_v1_SaveHarnessThirdPartyModelsResponse__Output>
   SetDefaultHarnessAccount: MethodDefinition<_verdor_core_v1_SetDefaultHarnessAccountRequest, _verdor_core_v1_SetDefaultHarnessAccountResponse, _verdor_core_v1_SetDefaultHarnessAccountRequest__Output, _verdor_core_v1_SetDefaultHarnessAccountResponse__Output>
   SetHubRelayConfig: MethodDefinition<_verdor_core_v1_SetHubRelayConfigRequest, _verdor_core_v1_SetHubRelayConfigResponse, _verdor_core_v1_SetHubRelayConfigRequest__Output, _verdor_core_v1_SetHubRelayConfigResponse__Output>
   SetMcpServerEnabled: MethodDefinition<_verdor_core_v1_SetMcpServerEnabledRequest, _verdor_core_v1_SetMcpServerEnabledResponse, _verdor_core_v1_SetMcpServerEnabledRequest__Output, _verdor_core_v1_SetMcpServerEnabledResponse__Output>

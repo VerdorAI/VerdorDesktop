@@ -36,6 +36,8 @@ import type {
   GetFileDiffInput,
   GetFileDiffResponse__Output,
   GetGitStatusResponse__Output,
+  GetHarnessThirdPartyModelsInput,
+  GetHarnessThirdPartyModelsResponse__Output,
   GetIdentityResponse__Output,
   GetPlatformAICapabilityStatusResponse__Output,
   HarnessConfigSummary__Output,
@@ -62,6 +64,8 @@ import type {
   RemoveWorktreeInput,
   ResolveModelMetadataInput,
   ResolveModelMetadataResponse__Output,
+  SaveHarnessThirdPartyModelsInput,
+  SaveHarnessThirdPartyModelsResponse__Output,
   ScanLocalSkillsInput,
   ScanLocalSkillsResult,
   SerializedBackgroundFrame,
@@ -299,6 +303,14 @@ export interface ConfigDesktopApi {
   setDefaultHarnessAccount?(
     req: SetDefaultHarnessAccountInput,
   ): Promise<SetDefaultHarnessAccountResponse__Output>;
+  /** 读取指定外部引擎与账号的原生第三方模型与提供商配置（BUG 0160）。 */
+  getHarnessThirdPartyModels?(
+    req: GetHarnessThirdPartyModelsInput,
+  ): Promise<GetHarnessThirdPartyModelsResponse__Output>;
+  /** 双向同步写回外部引擎原生第三方模型与提供商配置（BUG 0160）。 */
+  saveHarnessThirdPartyModels?(
+    req: SaveHarnessThirdPartyModelsInput,
+  ): Promise<SaveHarnessThirdPartyModelsResponse__Output>;
 
   /** 更新全局默认模型、思考深度与 Bamboo 平台内置高阶能力配置。 */
   updateSettings?(req: UpdateSettingsInput): Promise<GetConfigSummaryResponse__Output>;
@@ -382,6 +394,14 @@ export interface ConfigWriteBridge {
   setDefaultHarnessAccount?(
     req: SetDefaultHarnessAccountInput,
   ): Promise<SetDefaultHarnessAccountResponse__Output>;
+  /** 读取指定外部引擎与账号的原生第三方模型与提供商配置（BUG 0160）。 */
+  getHarnessThirdPartyModels?(
+    req: GetHarnessThirdPartyModelsInput,
+  ): Promise<GetHarnessThirdPartyModelsResponse__Output>;
+  /** 双向同步写回外部引擎原生第三方模型与提供商配置（BUG 0160）。 */
+  saveHarnessThirdPartyModels?(
+    req: SaveHarnessThirdPartyModelsInput,
+  ): Promise<SaveHarnessThirdPartyModelsResponse__Output>;
   /** 更新全局默认模型、思考深度与 Bamboo 平台内置高阶能力配置。 */
   updateSettings(req: UpdateSettingsInput): Promise<GetConfigSummaryResponse__Output>;
   /** 新增或更新模型服务商端点与模型列表配置。 */

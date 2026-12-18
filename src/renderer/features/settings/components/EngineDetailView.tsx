@@ -68,6 +68,10 @@ import {
   MigrateManagedDialog,
 } from './EngineAccountModals';
 import {
+  EngineThirdPartyModelsSection,
+  supportsEngineThirdPartyModels,
+} from './EngineThirdPartyModelsSection';
+import {
   SettingsCheckbox,
   SettingsGroupCard,
   SettingsRow,
@@ -1308,6 +1312,20 @@ export const EngineDetailView: React.FC<EngineDetailViewProps> = ({
 
       <SettingsSectionDivider />
 
+      {/* 分区 1.5：第三方模型与接口配置（Codex / Claude Code 默认自动读取并支持双向同步编辑，BUG 0160） */}
+      {supportsEngineThirdPartyModels(providerId) ? (
+        <>
+          <EngineThirdPartyModelsSection
+            providerId={providerId}
+            displayName={harness.displayName}
+            accounts={effectiveAccounts}
+            defaultAccountId={liveDefaultAccountId}
+            onMutated={onMutated}
+          />
+          <SettingsSectionDivider />
+        </>
+      ) : null}
+
       {/* 分区 2：引擎专属参数（零引擎级默认模型配置） */}
       {renderEngineSpecificSettings()}
 
@@ -1348,7 +1366,7 @@ export const EngineDetailView: React.FC<EngineDetailViewProps> = ({
                 ) : null}
               </div>
               <p className="mt-1 text-[11.5px] leading-relaxed text-muted-foreground">
-                屏蔽外部杂乱的全局技能与 MCP 配置，统一由幽篁下发，同时保留账号登录态。
+                屏蔽外部杂乱的全局技能与 MCP 配置，统一由幽篁下发，同时保留账号登录态与第三方模型配置。
               </p>
             </button>
 

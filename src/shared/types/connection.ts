@@ -37,6 +37,14 @@ import type { InstallHarnessRequest } from '../gen/verdor/core/v1/InstallHarness
 import type { InstallHarnessResponse, InstallHarnessResponse__Output } from '../gen/verdor/core/v1/InstallHarnessResponse';
 import type { ListHarnessAccountsRequest } from '../gen/verdor/core/v1/ListHarnessAccountsRequest';
 import type { ListHarnessAccountsResponse, ListHarnessAccountsResponse__Output } from '../gen/verdor/core/v1/ListHarnessAccountsResponse';
+import type { ClaudeModelSlotOverrides, ClaudeModelSlotOverrides__Output } from '../gen/verdor/core/v1/ClaudeModelSlotOverrides';
+import type { GetHarnessThirdPartyModelsRequest } from '../gen/verdor/core/v1/GetHarnessThirdPartyModelsRequest';
+import type { GetHarnessThirdPartyModelsResponse, GetHarnessThirdPartyModelsResponse__Output } from '../gen/verdor/core/v1/GetHarnessThirdPartyModelsResponse';
+import type { HarnessThirdPartyModelEntry, HarnessThirdPartyModelEntry__Output } from '../gen/verdor/core/v1/HarnessThirdPartyModelEntry';
+import type { HarnessThirdPartyModelsConfig, HarnessThirdPartyModelsConfig__Output } from '../gen/verdor/core/v1/HarnessThirdPartyModelsConfig';
+import type { HarnessThirdPartyProviderEntry, HarnessThirdPartyProviderEntry__Output } from '../gen/verdor/core/v1/HarnessThirdPartyProviderEntry';
+import type { SaveHarnessThirdPartyModelsRequest } from '../gen/verdor/core/v1/SaveHarnessThirdPartyModelsRequest';
+import type { SaveHarnessThirdPartyModelsResponse, SaveHarnessThirdPartyModelsResponse__Output } from '../gen/verdor/core/v1/SaveHarnessThirdPartyModelsResponse';
 import type { LogoutHarnessRequest } from '../gen/verdor/core/v1/LogoutHarnessRequest';
 import type { LogoutHarnessResponse, LogoutHarnessResponse__Output } from '../gen/verdor/core/v1/LogoutHarnessResponse';
 import type { SetDefaultHarnessAccountRequest } from '../gen/verdor/core/v1/SetDefaultHarnessAccountRequest';
@@ -112,6 +120,20 @@ export type {
   ListHarnessAccountsRequest,
   ListHarnessAccountsResponse,
   ListHarnessAccountsResponse__Output,
+  ClaudeModelSlotOverrides,
+  ClaudeModelSlotOverrides__Output,
+  GetHarnessThirdPartyModelsRequest,
+  GetHarnessThirdPartyModelsResponse,
+  GetHarnessThirdPartyModelsResponse__Output,
+  HarnessThirdPartyModelEntry,
+  HarnessThirdPartyModelEntry__Output,
+  HarnessThirdPartyModelsConfig,
+  HarnessThirdPartyModelsConfig__Output,
+  HarnessThirdPartyProviderEntry,
+  HarnessThirdPartyProviderEntry__Output,
+  SaveHarnessThirdPartyModelsRequest,
+  SaveHarnessThirdPartyModelsResponse,
+  SaveHarnessThirdPartyModelsResponse__Output,
   LogoutHarnessRequest,
   LogoutHarnessResponse,
   LogoutHarnessResponse__Output,
@@ -257,6 +279,59 @@ export interface DeleteHarnessAccountInput {
 export interface SetDefaultHarnessAccountInput {
   readonly providerId: string;
   readonly accountId: string;
+}
+
+/** 读取外部引擎原生第三方模型配置的请求参数（`ConfigService.GetHarnessThirdPartyModels`，BUG 0160）。 */
+export interface GetHarnessThirdPartyModelsInput {
+  readonly providerId: string;
+  readonly accountId?: string;
+}
+
+/** 保存外部引擎第三方提供商的 Write-Only 请求项（BUG 0160）。 */
+export interface SaveHarnessThirdPartyProviderInput {
+  readonly id: string;
+  readonly displayName?: string;
+  readonly baseUrl?: string;
+  readonly envKey?: string;
+  readonly wireApi?: string;
+  readonly requiresOpenaiAuth?: boolean;
+  /** Write-Only：留空表示保留原值；非空则覆写内联令牌。 */
+  readonly inlineToken?: string;
+  /** Write-Only：显式清除已有内联令牌。 */
+  readonly clearInlineToken?: boolean;
+}
+
+/** 保存外部引擎自定义模型的请求项（BUG 0160）。 */
+export interface SaveHarnessThirdPartyModelInput {
+  readonly modelId: string;
+  readonly displayName?: string;
+  readonly providerId?: string;
+  readonly profileName?: string;
+  readonly isDefault?: boolean;
+  readonly reasoningEffort?: string;
+  readonly description?: string;
+}
+
+/** Claude Code 别名槽位映射写回载荷（BUG 0160）。 */
+export interface SaveClaudeModelSlotOverridesInput {
+  readonly sonnetModel?: string;
+  readonly opusModel?: string;
+  readonly haikuModel?: string;
+  readonly smallFastModel?: string;
+  readonly customModelOption?: string;
+  readonly customModelOptionName?: string;
+}
+
+/** 双向同步保存外部引擎原生第三方模型配置的请求参数（`ConfigService.SaveHarnessThirdPartyModels`，BUG 0160）。 */
+export interface SaveHarnessThirdPartyModelsInput {
+  readonly providerId: string;
+  readonly accountId?: string;
+  readonly activeProviderId?: string;
+  readonly defaultModel?: string;
+  readonly providers?: readonly SaveHarnessThirdPartyProviderInput[];
+  readonly models?: readonly SaveHarnessThirdPartyModelInput[];
+  readonly claudeSlots?: SaveClaudeModelSlotOverridesInput;
+  readonly authTokenEnvKey?: string;
 }
 
 const HARNESS_GROUP_MAP: Record<string, HarnessGroup__Output> = {
@@ -442,6 +517,73 @@ export function normalizeSetDefaultHarnessAccountResponse(
     defaultAccountId: normalizeAccountId(
       String(rec.defaultAccountId ?? rec.default_account_id ?? ''),
     ),
+  };
+}
+
+/** 归一化 `HarnessThirdPartyModelsConfig`（兼容 gRPC 与 Connect-Web，确保零明文回显）。 */
+export function normalizeHarnessThirdPartyModelsConfig(
+  raw: Partial<HarnessThirdPartyModelsConfig__Output> | Record<string, unknown> | null | undefined,
+): HarnessThirdPartyModelsConfig__Output {
+  const rec = (raw ?? {}) as Record<string, unknown>;
+  const rawProviders = Array.isArray(rec.providers) ? rec.providers : [];
+  const rawModels = Array.isArray(rec.models) ? rec.models : [];
+  const rawSlots = (rec.claudeSlots ?? rec.claude_slots) as Record<string, unknown> | null | undefined;
+
+  return {
+    providerId: String(rec.providerId ?? rec.provider_id ?? ''),
+    accountId: normalizeAccountId(String(rec.accountId ?? rec.account_id ?? '')),
+    supported: Boolean(rec.supported),
+    configPath: String(rec.configPath ?? rec.config_path ?? ''),
+    configExists: Boolean(rec.configExists ?? rec.config_exists),
+    activeProviderId: String(rec.activeProviderId ?? rec.active_provider_id ?? ''),
+    defaultModel: String(rec.defaultModel ?? rec.default_model ?? ''),
+    providers: rawProviders
+      .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
+      .map((item) => ({
+        id: String(item.id ?? ''),
+        displayName: String(item.displayName ?? item.display_name ?? ''),
+        baseUrl: String(item.baseUrl ?? item.base_url ?? ''),
+        envKey: String(item.envKey ?? item.env_key ?? ''),
+        wireApi: String(item.wireApi ?? item.wire_api ?? ''),
+        requiresOpenaiAuth: Boolean(item.requiresOpenaiAuth ?? item.requires_openai_auth),
+        hasInlineToken: Boolean(item.hasInlineToken ?? item.has_inline_token),
+        inlineTokenHint: String(item.inlineTokenHint ?? item.inline_token_hint ?? ''),
+        inlineToken: '',
+        clearInlineToken: false,
+      })),
+    models: rawModels
+      .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
+      .map((item) => ({
+        modelId: String(item.modelId ?? item.model_id ?? ''),
+        displayName: String(item.displayName ?? item.display_name ?? ''),
+        providerId: String(item.providerId ?? item.provider_id ?? ''),
+        profileName: String(item.profileName ?? item.profile_name ?? ''),
+        isDefault: Boolean(item.isDefault ?? item.is_default),
+        reasoningEffort: String(item.reasoningEffort ?? item.reasoning_effort ?? ''),
+        description: String(item.description ?? ''),
+      })),
+    claudeSlots: rawSlots && typeof rawSlots === 'object'
+      ? {
+          sonnetModel: String(rawSlots.sonnetModel ?? rawSlots.sonnet_model ?? ''),
+          opusModel: String(rawSlots.opusModel ?? rawSlots.opus_model ?? ''),
+          haikuModel: String(rawSlots.haikuModel ?? rawSlots.haiku_model ?? ''),
+          smallFastModel: String(rawSlots.smallFastModel ?? rawSlots.small_fast_model ?? ''),
+          customModelOption: String(rawSlots.customModelOption ?? rawSlots.custom_model_option ?? ''),
+          customModelOptionName: String(
+            rawSlots.customModelOptionName ?? rawSlots.custom_model_option_name ?? '',
+          ),
+        }
+      : {
+          sonnetModel: '',
+          opusModel: '',
+          haikuModel: '',
+          smallFastModel: '',
+          customModelOption: '',
+          customModelOptionName: '',
+        },
+    authTokenEnvKey: String(rec.authTokenEnvKey ?? rec.auth_token_env_key ?? ''),
+    readOnly: Boolean(rec.readOnly ?? rec.read_only),
+    warning: String(rec.warning ?? ''),
   };
 }
 

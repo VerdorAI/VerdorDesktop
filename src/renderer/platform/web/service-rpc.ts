@@ -2517,6 +2517,80 @@ export async function setDefaultHarnessAccountViaConnect(
   return normalizeSetDefaultHarnessAccountResponse(res);
 }
 
+/** 读取远端节点指定外部引擎与账号的原生第三方模型配置（BUG 0160）。 @internal */
+export async function getHarnessThirdPartyModelsViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req: import('@shared/types/index').GetHarnessThirdPartyModelsInput,
+): Promise<import('@shared/types/index').GetHarnessThirdPartyModelsResponse__Output> {
+  const { normalizeHarnessThirdPartyModelsConfig } = await import('@shared/types/index');
+  const res = await invokeConnectUnary<Record<string, unknown>, { config?: Record<string, unknown> }>(
+    endpoint,
+    'verdor.core.v1.ConfigService',
+    'GetHarnessThirdPartyModels',
+    {
+      providerId: req.providerId,
+      ...(req.accountId ? { accountId: req.accountId } : {}),
+    },
+  );
+  return {
+    config: res.config ? normalizeHarnessThirdPartyModelsConfig(res.config) : null,
+  };
+}
+
+/** 双向同步写回远端节点外部引擎原生第三方模型配置（BUG 0160）。 @internal */
+export async function saveHarnessThirdPartyModelsViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req: import('@shared/types/index').SaveHarnessThirdPartyModelsInput,
+): Promise<import('@shared/types/index').SaveHarnessThirdPartyModelsResponse__Output> {
+  const { normalizeHarnessThirdPartyModelsConfig } = await import('@shared/types/index');
+  const res = await invokeConnectUnary<Record<string, unknown>, { config?: Record<string, unknown> }>(
+    endpoint,
+    'verdor.core.v1.ConfigService',
+    'SaveHarnessThirdPartyModels',
+    {
+      providerId: req.providerId,
+      ...(req.accountId ? { accountId: req.accountId } : {}),
+      activeProviderId: req.activeProviderId ?? '',
+      defaultModel: req.defaultModel ?? '',
+      providers: (req.providers ?? []).map((p) => ({
+        id: p.id,
+        displayName: p.displayName ?? '',
+        baseUrl: p.baseUrl ?? '',
+        envKey: p.envKey ?? '',
+        wireApi: p.wireApi ?? '',
+        requiresOpenaiAuth: Boolean(p.requiresOpenaiAuth),
+        inlineToken: p.inlineToken ?? '',
+        clearInlineToken: Boolean(p.clearInlineToken),
+      })),
+      models: (req.models ?? []).map((m) => ({
+        modelId: m.modelId,
+        displayName: m.displayName ?? '',
+        providerId: m.providerId ?? '',
+        profileName: m.profileName ?? '',
+        isDefault: Boolean(m.isDefault),
+        reasoningEffort: m.reasoningEffort ?? '',
+        description: m.description ?? '',
+      })),
+      ...(req.claudeSlots
+        ? {
+            claudeSlots: {
+              sonnetModel: req.claudeSlots.sonnetModel ?? '',
+              opusModel: req.claudeSlots.opusModel ?? '',
+              haikuModel: req.claudeSlots.haikuModel ?? '',
+              smallFastModel: req.claudeSlots.smallFastModel ?? '',
+              customModelOption: req.claudeSlots.customModelOption ?? '',
+              customModelOptionName: req.claudeSlots.customModelOptionName ?? '',
+            },
+          }
+        : {}),
+      authTokenEnvKey: req.authTokenEnvKey ?? '',
+    },
+  );
+  return {
+    config: res.config ? normalizeHarnessThirdPartyModelsConfig(res.config) : null,
+  };
+}
+
 /** 新增或更新远端节点自定义外部编码助手（脱敏仅回传 `envKeys`）。 @internal */
 export async function upsertCustomAcpProviderViaConnect(
   endpoint: ConnectEndpointConfig,

@@ -1249,6 +1249,20 @@ export class WebConnectAdapter implements VerdorClient {
     return serviceRpc.setDefaultHarnessAccountViaConnect(this.getEndpointConfig(), req);
   }
 
+  /** 读取远端节点外部引擎原生第三方模型配置（BUG 0160）。 */
+  getHarnessThirdPartyModels(
+    req: import('@shared/types/index').GetHarnessThirdPartyModelsInput,
+  ): Promise<import('@shared/types/index').GetHarnessThirdPartyModelsResponse__Output> {
+    return serviceRpc.getHarnessThirdPartyModelsViaConnect(this.getEndpointConfig(), req);
+  }
+
+  /** 双向同步写回远端节点外部引擎原生第三方模型配置（BUG 0160）。 */
+  saveHarnessThirdPartyModels(
+    req: import('@shared/types/index').SaveHarnessThirdPartyModelsInput,
+  ): Promise<import('@shared/types/index').SaveHarnessThirdPartyModelsResponse__Output> {
+    return serviceRpc.saveHarnessThirdPartyModelsViaConnect(this.getEndpointConfig(), req);
+  }
+
   /** 新增或更新远端节点自定义外部编码助手（脱敏仅回传 envKeys）。 */
   upsertCustomAcpProvider(
     req: import('@shared/types/index').UpsertCustomAcpProviderInput,

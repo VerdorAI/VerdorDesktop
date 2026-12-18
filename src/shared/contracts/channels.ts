@@ -281,6 +281,10 @@ export const IPC_INVOKE = {
   configDeleteHarnessAccount: 'verdor:config:delete-harness-account',
   /** ConfigService：切换指定外部引擎的默认建会账号（design/0068）。 */
   configSetDefaultHarnessAccount: 'verdor:config:set-default-harness-account',
+  /** ConfigService：读取指定外部引擎与账号的原生第三方模型配置（BUG 0160）。 */
+  configGetHarnessThirdPartyModels: 'verdor:config:get-harness-third-party-models',
+  /** ConfigService：双向同步写回外部引擎原生第三方模型配置（BUG 0160）。 */
+  configSaveHarnessThirdPartyModels: 'verdor:config:save-harness-third-party-models',
   /** ConfigService：新增或更新自定义外部编码助手（脱敏仅回传 envKeys）。 */
   configUpsertCustomAcpProvider: 'verdor:config:upsert-custom-acp-provider',
   /** ConfigService：删除指定自定义外部编码助手配置。 */

@@ -15,6 +15,7 @@ export interface ProtoGrpcType {
         ApprovalDecisionKind: EnumTypeDefinition
         BambooCapabilitiesConfig: MessageTypeDefinition
         BrowserAllowedDomains: MessageTypeDefinition
+        ClaudeModelSlotOverrides: MessageTypeDefinition
         CommandAckStatus: EnumTypeDefinition
         ComputerAllowedApps: MessageTypeDefinition
         ConfigService: SubtypeConstructor<typeof grpc.Client, _verdor_core_v1_ConfigServiceClient> & { service: _verdor_core_v1_ConfigServiceDefinition }
@@ -38,6 +39,8 @@ export interface ProtoGrpcType {
         GetConfigSummaryResponse: MessageTypeDefinition
         GetDiagnosticsRequest: MessageTypeDefinition
         GetDiagnosticsResponse: MessageTypeDefinition
+        GetHarnessThirdPartyModelsRequest: MessageTypeDefinition
+        GetHarnessThirdPartyModelsResponse: MessageTypeDefinition
         GetHubRelayStatusRequest: MessageTypeDefinition
         GetHubRelayStatusResponse: MessageTypeDefinition
         GetIdentityRequest: MessageTypeDefinition
@@ -59,6 +62,9 @@ export interface ProtoGrpcType {
         HarnessIsolationMode: EnumTypeDefinition
         HarnessKind: EnumTypeDefinition
         HarnessMultiAccountSupport: EnumTypeDefinition
+        HarnessThirdPartyModelEntry: MessageTypeDefinition
+        HarnessThirdPartyModelsConfig: MessageTypeDefinition
+        HarnessThirdPartyProviderEntry: MessageTypeDefinition
         HubRelayEndpointStatus: MessageTypeDefinition
         InstructionSnapshotMeta: MessageTypeDefinition
         InstructionSource: EnumTypeDefinition
@@ -82,6 +88,8 @@ export interface ProtoGrpcType {
         ResolveModelMetadataRequest: MessageTypeDefinition
         ResolveModelMetadataResponse: MessageTypeDefinition
         ResolvedModelMetadata: MessageTypeDefinition
+        SaveHarnessThirdPartyModelsRequest: MessageTypeDefinition
+        SaveHarnessThirdPartyModelsResponse: MessageTypeDefinition
         SessionConfigChoice: MessageTypeDefinition
         SessionConfigOption: MessageTypeDefinition
         SessionControlMode: EnumTypeDefinition

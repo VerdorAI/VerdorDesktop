@@ -21,6 +21,7 @@ import {
   normalizeFetchProviderModelsResponse,
   normalizeHarnessAccountSummary,
   normalizeHarnessConfigSummary,
+  normalizeHarnessThirdPartyModelsConfig,
   normalizeListHarnessAccountsResponse,
   normalizeMcpServerSummary,
   normalizeModelProviderSummary,
@@ -47,6 +48,8 @@ import {
   type FetchProviderModelsResponse__Output,
   type GetConfigSummaryResponse__Output,
   type GetDiagnosticsResponse__Output,
+  type GetHarnessThirdPartyModelsInput,
+  type GetHarnessThirdPartyModelsResponse__Output,
   type GetIdentityResponse__Output,
   type GetPlatformAICapabilityStatusResponse__Output,
   type HarnessConfigSummary__Output,
@@ -58,6 +61,8 @@ import {
   type ProviderPreset__Output,
   type ResolveModelMetadataInput,
   type ResolveModelMetadataResponse__Output,
+  type SaveHarnessThirdPartyModelsInput,
+  type SaveHarnessThirdPartyModelsResponse__Output,
   type SetDefaultHarnessAccountInput,
   type SetDefaultHarnessAccountResponse__Output,
   type SetMcpServerEnabledInput,
@@ -1098,6 +1103,97 @@ export class ConfigRpcService {
             return;
           }
           resolve(normalizeSetDefaultHarnessAccountResponse(res));
+        },
+      );
+    });
+  }
+
+  /** 读取指定外部引擎与账号的原生第三方模型与提供商配置（严格脱敏，BUG 0160）。 */
+  public getHarnessThirdPartyModels(
+    req: GetHarnessThirdPartyModelsInput,
+    nodeId?: string,
+  ): Promise<GetHarnessThirdPartyModelsResponse__Output> {
+    const conn = this.pool.require('ConfigService', nodeId);
+    return new Promise((resolve, reject) => {
+      conn.config.getHarnessThirdPartyModels(
+        {
+          providerId: req.providerId,
+          ...(req.accountId ? { accountId: req.accountId } : {}),
+        },
+        conn.buildMetadata(),
+        conn.buildCallOptions(),
+        (err, res) => {
+          if (err) {
+            reject(formatGrpcError(err));
+            return;
+          }
+          resolve({
+            config: res?.config ? normalizeHarnessThirdPartyModelsConfig(res.config) : null,
+          });
+        },
+      );
+    });
+  }
+
+  /** 双向同步写回外部引擎原生第三方模型配置（Write-Only 凭据边界与错误二次脱敏，BUG 0160）。 */
+  public saveHarnessThirdPartyModels(
+    req: SaveHarnessThirdPartyModelsInput,
+    nodeId?: string,
+  ): Promise<SaveHarnessThirdPartyModelsResponse__Output> {
+    const conn = this.pool.require('ConfigService', nodeId);
+    const secretValues = (req.providers ?? [])
+      .map((p) => p.inlineToken ?? '')
+      .filter((v) => v.trim().length > 0);
+    return new Promise((resolve, reject) => {
+      conn.config.saveHarnessThirdPartyModels(
+        {
+          providerId: req.providerId,
+          ...(req.accountId ? { accountId: req.accountId } : {}),
+          activeProviderId: req.activeProviderId ?? '',
+          defaultModel: req.defaultModel ?? '',
+          providers: (req.providers ?? []).map((p) => ({
+            id: p.id,
+            displayName: p.displayName ?? '',
+            baseUrl: p.baseUrl ?? '',
+            envKey: p.envKey ?? '',
+            wireApi: p.wireApi ?? '',
+            requiresOpenaiAuth: Boolean(p.requiresOpenaiAuth),
+            inlineToken: p.inlineToken ?? '',
+            clearInlineToken: Boolean(p.clearInlineToken),
+          })),
+          models: (req.models ?? []).map((m) => ({
+            modelId: m.modelId,
+            displayName: m.displayName ?? '',
+            providerId: m.providerId ?? '',
+            profileName: m.profileName ?? '',
+            isDefault: Boolean(m.isDefault),
+            reasoningEffort: m.reasoningEffort ?? '',
+            description: m.description ?? '',
+          })),
+          ...(req.claudeSlots
+            ? {
+                claudeSlots: {
+                  sonnetModel: req.claudeSlots.sonnetModel ?? '',
+                  opusModel: req.claudeSlots.opusModel ?? '',
+                  haikuModel: req.claudeSlots.haikuModel ?? '',
+                  smallFastModel: req.claudeSlots.smallFastModel ?? '',
+                  customModelOption: req.claudeSlots.customModelOption ?? '',
+                  customModelOptionName: req.claudeSlots.customModelOptionName ?? '',
+                },
+              }
+            : {}),
+          authTokenEnvKey: req.authTokenEnvKey ?? '',
+        },
+        conn.buildMetadata(),
+        conn.buildCallOptions(),
+        (err, res) => {
+          if (err) {
+            reject(redactGrpcError(err, secretValues));
+            return;
+          }
+          resolve({
+            config: res?.config ? normalizeHarnessThirdPartyModelsConfig(res.config) : null,
+          });
         },
       );
     });
