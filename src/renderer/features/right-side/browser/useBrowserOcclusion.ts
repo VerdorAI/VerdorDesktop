@@ -1,8 +1,10 @@
 import * as React from 'react';
 import type { DesktopBrowserBridge } from '@shared/contracts/apis/browser';
 import type { BrowserViewportBounds } from '@shared/types/browser';
+import { warmElectronOverlayPortal } from '@/lib/electronOverlayPortal';
 import {
   DEFAULT_BROWSER_SESSION_ID,
+  normalizeAllowedBrowserUrl,
   parseBrowserSurfaceKey,
   useBrowserStore,
 } from '@/stores/browser.store';
@@ -13,12 +15,9 @@ import {
   useUiStore,
   type UiStoreState,
 } from '@/stores/ui.store';
-import {
-  RIGHT_SIDE_OCCLUSION_EVENT,
-  type RightSideOcclusionEventDetail,
-} from '../RightSideStack';
 import { computeBrowserPresetRect } from './browserHelpers';
 import { connectBrowserSurface } from './browserSurface';
+import { setActiveNativeBrowserRect } from './browserViewportRegistry';
 
 function isPaneOccluded(
   state: UiStoreState,
@@ -40,13 +39,13 @@ function isPaneOccluded(
 }
 
 /**
- * 将右侧分栏、Sheet 展开动画过渡态与浮层信号合并为视图遮挡状态，并为原生及 Web 预览测量同一个宿主槽位。
+ * 将右侧分栏、Sheet 展开动画过渡态与重遮挡信号合并为单一同步遮挡真源，为原生及 Web 预览测量同一个宿主槽位。
  *
  * @remarks
- * 当 `options.isSheetExpanding` 为 `true`（`.tx-sheet` 正在执行展开动画）时，临时将原生 `WebContentsView`
- * 保持在遮挡/静帧冻结态并跳过帧内 `ResizeObserver` 同步，杜绝展开期高频 `syncBounds` IPC 造成卡顿与画面抖动；
- * 展开动画落位后自动恢复实活视口并一次性同步最终边界；
- * 当右侧面板处于宽屏内嵌直显态（`inlineDetail`）时，即使 `sheetOpen === false` 也视原生网页视口为可见并同步边界。
+ * - **单一同步真源（`bugs/0156`）**：直接订阅 `useUiStore` 推导遮挡状态，移除与 `RIGHT_SIDE_OCCLUSION_EVENT` 的双源冗余竞态滞后；
+ * - **活跃浏览器矩形广播**：在 Electron 原生浏览器可见时实时向 `browserViewportRegistry` 同步像素对齐后的客户区矩形并静默预热
+ *   同进程透明子窗口 Portal，供 HoverCard 执行几何避让与 AABB 分流；
+ * - **亚像素尺寸对齐**：返回的 `viewport` 与 `toNativeBounds` 同源取整，消除遮挡静帧与原生 `WebContentsView` 之间的 `1px` 微缩放跳动。
  */
 export function useBrowserOcclusion(
   paneIdx: 0 | 1,
@@ -69,11 +68,9 @@ export function useBrowserOcclusion(
   React.useLayoutEffect(() => {
     const host = hostRef.current;
     if (!host) return;
-    let eventOccluded = false;
     let rafId: number | null = null;
     const readOcclusion = () =>
       isExpandingRef.current
-      || eventOccluded
       || isPaneOccluded(useUiStore.getState(), paneIdx, inlineDetailRef.current);
     const readRect = () => {
       const rect = host.getBoundingClientRect();
@@ -86,6 +83,32 @@ export function useBrowserOcclusion(
       initiallyOccluded: readOcclusion(),
       getBounds: () => toNativeBounds(readRect()),
     });
+
+    const syncActiveViewportRegistry = (occluded: boolean, nativeBounds: BrowserViewportBounds | null) => {
+      if (!bridge || occluded || !nativeBounds) {
+        setActiveNativeBrowserRect(paneKey, null);
+        return;
+      }
+      const pane = useBrowserStore.getState().byPane[paneKey];
+      const activeTab = pane.activeTabId
+        ? pane.tabs.find((tab) => tab.id === pane.activeTabId) ?? pane.tabs[0]
+        : pane.tabs[0];
+      const activeUrl = activeTab ? normalizeAllowedBrowserUrl(activeTab.url) : null;
+      if (!activeUrl || Boolean(activeTab?.navState?.lastError)) {
+        setActiveNativeBrowserRect(paneKey, null);
+        return;
+      }
+      setActiveNativeBrowserRect(paneKey, {
+        left: nativeBounds.x,
+        top: nativeBounds.y,
+        right: nativeBounds.x + nativeBounds.width,
+        bottom: nativeBounds.y + nativeBounds.height,
+        width: nativeBounds.width,
+        height: nativeBounds.height,
+      });
+      // 首个原生浏览器激活可见时静默预热同进程透明子窗口 Portal，确保后续重叠态 0ms 无闪提升
+      warmElectronOverlayPortal();
+    };
 
     const flushPendingMaterializations = () => {
       if (!bridge?.ackTabMaterialized) return;
@@ -116,12 +139,19 @@ export function useBrowserOcclusion(
     const sync = () => {
       // 即使处于 Sheet 展开动画或弹窗遮挡态，只要宿主槽位矩形已就绪就立刻回执物化，避免 8s 超时卡死。
       flushPendingMaterializations();
-      if (isExpandingRef.current) return;
+      const occluded = readOcclusion();
+      if (isExpandingRef.current) {
+        syncActiveViewportRegistry(true, null);
+        return;
+      }
       const rect = readRect();
-      const { width, height } = rect;
+      const nativeBounds = toNativeBounds(rect);
+      const width = nativeBounds?.width ?? Math.round(rect.width);
+      const height = nativeBounds?.height ?? Math.round(rect.height);
       setViewport((current) => current?.width === width && current.height === height
         ? current
         : { width, height });
+      syncActiveViewportRegistry(occluded, nativeBounds);
       surface?.refresh();
     };
     const scheduleSync = () => {
@@ -140,15 +170,13 @@ export function useBrowserOcclusion(
       surface?.setOccluded(occluded);
       setIsOccluded(occluded);
       flushPendingMaterializations();
-      if (!occluded) scheduleSync();
+      if (occluded) {
+        syncActiveViewportRegistry(true, null);
+      } else {
+        scheduleSync();
+      }
     };
     syncOcclusionRef.current = syncOcclusion;
-    const onOcclusionEvent = (event: Event) => {
-      const { detail } = event as CustomEvent<RightSideOcclusionEventDetail>;
-      if (!detail) return;
-      eventOccluded = paneIdx === 0 ? detail.pane0Occluded : detail.pane1Occluded;
-      syncOcclusion();
-    };
     const observer = new ResizeObserver(sync);
     observer.observe(host);
     const unsubscribeUi = useUiStore.subscribe(syncOcclusion);
@@ -158,8 +186,7 @@ export function useBrowserOcclusion(
       }
       if (
         state.activeSessionId !== previous.activeSessionId ||
-        state.byPane[paneKey].preset !== previous.byPane[paneKey].preset ||
-        state.byPane[paneKey].activeTabId !== previous.byPane[paneKey].activeTabId
+        state.byPane[paneKey] !== previous.byPane[paneKey]
       ) {
         scheduleSync();
       }
@@ -171,7 +198,6 @@ export function useBrowserOcclusion(
     const onTransitionEnd = (event: Event) => {
       if (event.target instanceof Element && event.target.contains(host)) sync();
     };
-    window.addEventListener(RIGHT_SIDE_OCCLUSION_EVENT, onOcclusionEvent);
     window.addEventListener('resize', onResize);
     window.addEventListener('transitionend', onTransitionEnd, true);
     window.addEventListener('transitioncancel', onTransitionEnd, true);
@@ -184,10 +210,10 @@ export function useBrowserOcclusion(
       observer.disconnect();
       unsubscribeUi();
       unsubscribeBrowser();
-      window.removeEventListener(RIGHT_SIDE_OCCLUSION_EVENT, onOcclusionEvent);
       window.removeEventListener('resize', onResize);
       window.removeEventListener('transitionend', onTransitionEnd, true);
       window.removeEventListener('transitioncancel', onTransitionEnd, true);
+      setActiveNativeBrowserRect(paneKey, null);
       surface?.dispose({ preserveLiveTabs: true });
     };
   }, [bridge, paneIdx, paneKey]);

@@ -17,6 +17,8 @@ import path from 'node:path';
 import { IPC_EVENTS } from '../../shared/contracts/channels';
 import type { WindowVisibilityEvent } from '../../shared/contracts/desktop-api';
 import type { BrowserSurfaceManager } from '../browser';
+import { OverlayPortalManager } from '../browser/overlay-portal-manager';
+import { OVERLAY_PORTAL_WINDOW_NAME } from '../../shared/types/browser';
 import type { DesktopStore, WindowBoundsState } from '../storage/desktop-store';
 import { logMainError, logMainInfo, logMainWarn } from './logger';
 import { resolveAppResourceIconPath } from './resource-icons';
@@ -34,6 +36,9 @@ export interface WindowManagerOptions {
 
   /** 主窗口关闭时回收原生浏览器预览。 */
   browserSurfaces?: BrowserSurfaceManager;
+
+  /** 可选自定义同进程透明子窗口 Portal 管理器（省略时自动内置单实例）。 */
+  overlayPortal?: OverlayPortalManager;
 
   /**
    * 预加载脚本（Preload Bundle）的绝对路径。
@@ -96,6 +101,7 @@ export class WindowManager {
   private readonly windowIconPath: string | undefined;
 
   private readonly browserSurfaces?: BrowserSurfaceManager;
+  private readonly overlayPortal: OverlayPortalManager;
   private readonly onMainWindowDetached?: () => void;
   private readonly onMainWindowForegroundChanged?: (foreground: boolean) => void;
   private mainWindow: BrowserWindow | null = null;
@@ -109,6 +115,7 @@ export class WindowManager {
   constructor(options: WindowManagerOptions) {
     this.store = options.store;
     this.browserSurfaces = options.browserSurfaces;
+    this.overlayPortal = options.overlayPortal ?? new OverlayPortalManager();
     this.onMainWindowDetached = options.onMainWindowDetached;
     this.onMainWindowForegroundChanged = options.onMainWindowForegroundChanged;
     this.preloadPath = options.preloadPath ?? path.join(__dirname, '../preload/index.cjs');
@@ -127,6 +134,13 @@ export class WindowManager {
    */
   public getMainWindow(): BrowserWindow | null {
     return this.mainWindow && !this.mainWindow.isDestroyed() ? this.mainWindow : null;
+  }
+
+  /**
+   * 获取主窗口关联的同进程透明子窗口 Overlay Portal 管理器。
+   */
+  public getOverlayPortalManager(): OverlayPortalManager {
+    return this.overlayPortal;
   }
 
   /**
@@ -272,11 +286,16 @@ export class WindowManager {
       win.maximize();
     }
 
-    // 禁止渲染层 target="_blank" / window.open 弹出裸 Electron 窗口；仅白名单 HTTP(S) 转交系统默认浏览器。
+    // 禁止渲染层 target="_blank" / window.open 弹出裸 Electron 窗口；
+    // 严格仅白名单放行同进程透明子窗口 Overlay Portal（bugs/0156），其余 HTTP(S) 外链转交系统默认浏览器。
     if (typeof win.webContents?.setWindowOpenHandler === 'function') {
-      win.webContents.setWindowOpenHandler(({ url }) => {
+      win.webContents.setWindowOpenHandler((details) => {
+        const portalResponse = this.overlayPortal.handleWindowOpen(win, details);
+        if (portalResponse) {
+          return portalResponse;
+        }
         try {
-          const parsed = new URL(url);
+          const parsed = new URL(details.url);
           if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
             void shell.openExternal(parsed.href).catch((error: unknown) => {
               console.warn('打开系统外部浏览器失败', error);
@@ -286,6 +305,14 @@ export class WindowManager {
           // 忽略非法 URL
         }
         return { action: 'deny' };
+      });
+    }
+
+    if (typeof win.webContents?.on === 'function') {
+      win.webContents.on('did-create-window', (childWindow, details) => {
+        if (details.frameName === OVERLAY_PORTAL_WINDOW_NAME) {
+          this.overlayPortal.attachPortalWindow(win, childWindow);
+        }
       });
     }
 
@@ -311,6 +338,7 @@ export class WindowManager {
     if (typeof win.webContents?.on === 'function') {
       win.webContents.on('did-start-navigation', (_event, _url, isInPlace, isMainFrame) => {
         if (isMainFrame && !isInPlace) {
+          this.overlayPortal.dispose();
           this.onMainWindowDetached?.();
         }
       });
@@ -324,6 +352,7 @@ export class WindowManager {
           reason: details.reason,
           exitCode: details.exitCode,
         });
+        this.overlayPortal.dispose();
         this.onMainWindowDetached?.();
         if (details.reason === 'clean-exit' || win.isDestroyed()) {
           return;
@@ -413,8 +442,9 @@ export class WindowManager {
     return this.createMainWindow();
   }
 
-  /** 释放主窗口的原生浏览器视图，重复调用安全。 */
+  /** 释放主窗口的原生浏览器视图与透明子窗口 Portal，重复调用安全。 */
   public disposeBrowserSurfaces(): void {
+    this.overlayPortal.dispose();
     this.browserSurfaces?.disposeAll();
   }
 

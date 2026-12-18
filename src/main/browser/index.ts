@@ -46,3 +46,9 @@ export {
   cancelElementAnnotationPicker,
   runElementAnnotationPicker,
 } from './annotation-injector';
+export {
+  OverlayPortalManager,
+  computeOverlayPortalScreenRect,
+  isOverlayPortalWindowOpen,
+  type OverlayPortalManagerHost,
+} from './overlay-portal-manager';

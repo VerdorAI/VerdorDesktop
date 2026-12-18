@@ -214,8 +214,16 @@ export const IPC_INVOKE = {
   browserOpenDevTools: 'verdor:browser:open-devtools',
   /** BrowserSurfaceManager：同步原生 WebContentsView 边界矩形。 */
   browserSyncBounds: 'verdor:browser:sync-bounds',
-  /** BrowserSurfaceManager：切换遮挡冻结态并返回末帧截图 Data URL。 */
+  /** BrowserSurfaceManager：切换遮挡冻结态并返回末帧截图（支持两阶段双缓冲与单跳边界恢复）。 */
   browserSetOccluded: 'verdor:browser:set-occluded',
+  /** BrowserSurfaceManager：两阶段双缓冲冻结落屏确认，按令牌正式隐藏原生 WebContentsView。 */
+  browserCommitOccludedHidden: 'verdor:browser:commit-occluded-hidden',
+  /** BrowserSurfaceManager：单跳原子同步最新视口边界并恢复原生 WebContentsView 可见。 */
+  browserRevealSurface: 'verdor:browser:reveal-surface',
+  /** OverlayPortalManager：同步同进程透明子窗口 Portal 客户区几何矩形并以非激活态展示。 */
+  browserOverlayPortalSync: 'verdor:browser:overlay-portal-sync',
+  /** OverlayPortalManager：隐藏同进程透明子窗口 Portal。 */
+  browserOverlayPortalHide: 'verdor:browser:overlay-portal-hide',
   /** BrowserSurfaceManager：销毁指定槽位原生浏览器视图。 */
   browserDisposeView: 'verdor:browser:dispose-view',
   /** BrowserSurfaceManager：导出旧版 persist:verdor-preview 分区 Cookie 供一次性迁移。 */

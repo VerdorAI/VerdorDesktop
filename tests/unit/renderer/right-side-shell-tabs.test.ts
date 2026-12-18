@@ -90,15 +90,23 @@ describe('Right Side shell Keep-Alive, occlusion & plugin tabs (design/0008)', (
       expect(html).toContain('data-pane0-browser-occluded="false"');
       expect(html).toContain('data-pane1-browser-occluded="false"');
 
-      // 全局浮层态（悬停卡片 / 拖拽调整 / 弹出层 / 命令面板）触发全窗格 WebContentsView 遮挡
+      // 轻量 HoverCard（bugs/0156）绝不触发原生浏览器冻结遮挡，且内部引用计数防多卡踩踏
       store.setHoverCardOpen(true);
+      store.setHoverCardOpen(true);
+      expect(useUiStore.getState().hoverCardOpen).toBe(true);
+      expect(useUiStore.getState().hoverCardOpenCount).toBe(2);
       html = renderToStaticMarkup(
         React.createElement(RightSideStack, { visible: true, viewportWidth: 1440 }),
       );
-      expect(html).toContain('data-overlay-occluded="true"');
-      expect(html).toContain('data-pane0-browser-occluded="true"');
-      expect(html).toContain('data-pane1-browser-occluded="true"');
+      expect(html).toContain('data-overlay-occluded="false"');
+      expect(html).toContain('data-pane0-browser-occluded="false"');
+      expect(html).toContain('data-pane1-browser-occluded="false"');
       store.setHoverCardOpen(false);
+      expect(useUiStore.getState().hoverCardOpen).toBe(true);
+      store.setHoverCardOpen(false);
+      expect(useUiStore.getState().hoverCardOpen).toBe(false);
+
+      // 重遮挡浮层态（拖拽调整 / 弹出层 / 命令面板）触发全窗格 WebContentsView 遮挡
 
       store.setRightDragging(true);
       html = renderToStaticMarkup(

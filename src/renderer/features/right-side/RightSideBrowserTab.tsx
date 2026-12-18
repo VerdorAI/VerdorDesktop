@@ -632,29 +632,28 @@ export const RightSideBrowserTab: React.FC<{
               </div>
             ) : null}
 
-            {/* 遮挡态静帧快照垫底（防止 Electron 原生层穿透上层浮层） */}
-            {bridge && url && !navState?.lastError && isOccluded && snapshotDataUrl ? (
+            {/* 遮挡态静帧快照垫底（双缓冲倒序收口：仅依赖 snapshotDataUrl，待原生视图恢复落屏后再释放，零空底闪帧） */}
+            {bridge && url && !navState?.lastError && Boolean(snapshotDataUrl) ? (
               <div
                 data-slot="right-browser-snapshot"
                 className="relative flex h-full w-full items-center justify-center"
               >
                 <img
                   data-slot="browser-frozen-snapshot"
-                  src={snapshotDataUrl}
-                  alt="已切换静态预览快照"
+                  src={snapshotDataUrl ?? undefined}
+                  alt="浏览器页面静帧快照"
                   style={
-                    preset === 'mobile_390' && viewport
+                    viewport
                       ? { width: viewport.width, height: viewport.height }
                       : undefined
                   }
                   className={cn(
-                    'object-contain',
-                    preset === 'fill' ? 'h-full w-full' : 'rounded-lg border border-border shadow-xs',
+                    'block select-none object-fill',
+                    preset === 'fill'
+                      ? 'h-full w-full'
+                      : 'rounded-lg border border-border shadow-xs',
                   )}
                 />
-                <span className="pointer-events-none absolute right-2 bottom-2 rounded-sm bg-card/90 px-2 py-0.5 text-[10px] text-muted-foreground shadow-xs">
-                  已切换静态预览快照
-                </span>
               </div>
             ) : null}
 

@@ -18,6 +18,10 @@ import {
   CustomHoverSurfaceProvider,
   useSuppressNativeTitleDomGuard,
 } from '@/components/ui/custom-hover-context';
+import {
+  HoverCardOverlayContent,
+  useHoverCardOverlayBridge,
+} from '@/components/ui/OverlayPortalHoverSurface';
 import { useIsInsideModal } from '@/components/ui/modal-layer-context';
 import { StatusMicroBadge, type StatusMicroBadgeProps } from '@/components/ui/status-badge';
 import { extractProjectName, formatRelativeTime } from '@/lib/format';
@@ -150,6 +154,7 @@ export const SessionDetailHoverCard: React.FC<
 }) => {
   const [open, setOpen] = React.useState(Boolean(hover));
   const wasOpenRef = React.useRef(false);
+  const triggerNodeRef = React.useRef<HTMLDivElement | null>(null);
   const insideModal = useIsInsideModal();
 
   const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
@@ -191,6 +196,22 @@ export const SessionDetailHoverCard: React.FC<
   }, []);
 
   const anchor = hover?.anchor;
+  const effectiveOpen = !isBlocked && open;
+  const closeNow = React.useCallback(() => {
+    if (hover) hover.reset();
+    setOpen(false);
+    syncHoverOcclusion(false);
+  }, [hover, syncHoverOcclusion]);
+
+  const overlayBridge = useHoverCardOverlayBridge({
+    open: effectiveOpen,
+    closeDelayMs: DETAIL_CLOSE_DELAY_MS,
+    getTriggerElement: () => anchor ?? triggerNodeRef.current,
+    onRequestClose: closeNow,
+    minCorridorWidthPx: 340,
+    externalHover: hover ? { hold: hover.hold, leave: hover.leave } : undefined,
+  });
+
   const { suppressTarget } = nativeTitleGuard;
   React.useEffect(() => {
     if (anchor && !isBlocked) {
@@ -200,7 +221,13 @@ export const SessionDetailHoverCard: React.FC<
   }, [anchor, isBlocked, suppressTarget, syncHoverOcclusion]);
 
   const handleOpenChange = React.useCallback(
-    (nextOpen: boolean) => {
+    (
+      nextOpen: boolean,
+      eventDetails?: { readonly reason?: string; cancel?: () => void },
+    ) => {
+      if (!nextOpen && overlayBridge.shouldSuppressClose(eventDetails)) {
+        return;
+      }
       if (hover && !nextOpen) hover.reset();
       if (isBlocked && nextOpen) {
         setOpen(false);
@@ -210,7 +237,23 @@ export const SessionDetailHoverCard: React.FC<
       setOpen(nextOpen);
       syncHoverOcclusion(nextOpen);
     },
-    [hover, isBlocked, syncHoverOcclusion],
+    [hover, isBlocked, overlayBridge, syncHoverOcclusion],
+  );
+
+  const handleTriggerMouseEnter = React.useCallback(
+    (event: React.MouseEvent<HTMLElement>) => {
+      overlayBridge.onTriggerEnter();
+      nativeTitleGuard.handleMouseEnter(event);
+    },
+    [nativeTitleGuard, overlayBridge],
+  );
+
+  const handleTriggerMouseLeave = React.useCallback(
+    (event: React.MouseEvent<HTMLElement>) => {
+      overlayBridge.onTriggerLeave();
+      nativeTitleGuard.handleMouseLeave(event);
+    },
+    [nativeTitleGuard, overlayBridge],
   );
 
   const handleTriggerContextMenu = React.useCallback(() => {
@@ -252,10 +295,10 @@ export const SessionDetailHoverCard: React.FC<
         <PreviewCard.Trigger
           delay={DETAIL_OPEN_DELAY_MS}
           closeDelay={DETAIL_CLOSE_DELAY_MS}
-          onMouseEnter={nativeTitleGuard.handleMouseEnter}
-          onMouseLeave={nativeTitleGuard.handleMouseLeave}
+          onMouseEnter={handleTriggerMouseEnter}
+          onMouseLeave={handleTriggerMouseLeave}
           onContextMenu={handleTriggerContextMenu}
-          render={<div className="w-full" />}
+          render={<div ref={triggerNodeRef} className="w-full" />}
         >
           <CustomHoverSurfaceProvider active={!isBlocked}>{children}</CustomHoverSurfaceProvider>
         </PreviewCard.Trigger>
@@ -272,17 +315,24 @@ export const SessionDetailHoverCard: React.FC<
           side={side}
           align="start"
           sideOffset={10}
-          collisionPadding={12}
+          collisionPadding={overlayBridge.collisionPadding}
           className={insideModal ? 'z-[calc(var(--z-modal)+1)] outline-none' : 'z-[var(--z-popover)] outline-none'}
         >
           <PreviewCard.Popup
-            data-slot="session-detail-hover-card"
-            data-session-id={session?.sessionId}
             className={cn(
-              'popover-glass w-[312px] max-w-[320px] rounded-xl border border-border p-3.5 text-popover-foreground outline-none select-none',
-              popupMotionClass,
+              'outline-none',
+              overlayBridge.isElevated ? 'pointer-events-none' : popupMotionClass,
             )}
           >
+            <HoverCardOverlayContent
+              open={effectiveOpen}
+              bridge={overlayBridge}
+              dataAttributes={{
+                'data-slot': 'session-detail-hover-card',
+                'data-session-id': session?.sessionId,
+              }}
+              className="popover-glass w-[312px] max-w-[320px] rounded-xl border border-border p-3.5 text-popover-foreground outline-none select-none"
+            >
             {/* 头部：完整对话标题 */}
             <div className="space-y-1.5">
               <div
@@ -455,6 +505,7 @@ export const SessionDetailHoverCard: React.FC<
               </button>
             </div>
             </>}
+            </HoverCardOverlayContent>
           </PreviewCard.Popup>
         </PreviewCard.Positioner>
       </PreviewCard.Portal>

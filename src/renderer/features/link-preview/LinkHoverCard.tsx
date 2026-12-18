@@ -6,6 +6,10 @@ import {
   CustomHoverSurfaceProvider,
   useSuppressNativeTitleDomGuard,
 } from '@/components/ui/custom-hover-context';
+import {
+  HoverCardOverlayContent,
+  useHoverCardOverlayBridge,
+} from '@/components/ui/OverlayPortalHoverSurface';
 import { useIsInsideModal } from '@/components/ui/modal-layer-context';
 import { shouldSuppressLabelDragClick, useActiveLabelDrag } from '@/components/label-drag';
 import { cn } from '@/lib/utils';
@@ -219,7 +223,8 @@ function FolderHoverCard({
  * - **手机端与粗指针严格禁显**：视口宽度 `<768px` 或命中 `(hover: none), (pointer: coarse)` 时跳过
  *   `PreviewCard` 挂载，仅渲染保留完整点击交互的原生 `<a>`；
  * - **Hook 顺序严格合规**：全部 React Hook 均声明在早期 `return` 之前（遵守 `incidents/0004`）；
- * - **Electron 原生视图遮挡协同与右键互斥**：开合时同步 `useUiStore.setHoverCardOpen`，卸载自动复位。
+ * - **浏览器避让与同进程透明子窗口分流（`bugs/0156`）**：非重叠态零开销留在主窗口 DOM，与右侧活跃原生浏览器
+ *   重叠时无缝提升至预热同进程透明子窗口 Portal，全程不冻结浏览器；并维持引用计数 `setHoverCardOpen` 与右键互斥。
  */
 export function LinkHoverCard({
   href,
@@ -274,12 +279,37 @@ export function LinkHoverCard({
     [triggerRef],
   );
 
+  const isFileLink = route.kind === 'file';
+  const isFolderLink = route.kind === 'folder';
+  const hasImagePreview = Boolean(imagePreview && imagePreview.src);
+  const isHttpLink = /^https?:\/\//i.test(href);
+  const hasRichCard = Boolean(card);
+  const useFallbackTooltip = !hasImagePreview && !isFileLink && !isFolderLink && !hasRichCard;
+  const openDelay = useFallbackTooltip ? FALLBACK_TOOLTIP_DELAY_MS : HOVER_CARD_OPEN_DELAY_MS;
+  const closeDelay = useFallbackTooltip
+    ? FALLBACK_TOOLTIP_CLOSE_DELAY_MS
+    : HOVER_CARD_CLOSE_DELAY_MS;
+  const effectiveOpen = !hoverDisabled && !contextMenuOpen && hoverOpen;
+
   const syncHoverOcclusion = React.useCallback((nextOpen: boolean) => {
     if (hoverWasOpenRef.current !== nextOpen) {
       hoverWasOpenRef.current = nextOpen;
       useUiStore.getState().setHoverCardOpen(nextOpen);
     }
   }, []);
+
+  const closeHoverCardNow = React.useCallback(() => {
+    setHoverOpen(false);
+    syncHoverOcclusion(false);
+  }, [syncHoverOcclusion]);
+
+  const overlayBridge = useHoverCardOverlayBridge({
+    open: effectiveOpen,
+    closeDelayMs: closeDelay,
+    getTriggerElement: () => triggerRef.current,
+    onRequestClose: closeHoverCardNow,
+    minCorridorWidthPx: isFileLink ? 460 : 380,
+  });
 
   // 当视口缩小至手机端、切入粗指针环境或正在进行物理 Label 拖拽时，主动复位已打开的悬浮态与遮挡计数
   React.useEffect(() => {
@@ -299,7 +329,13 @@ export function LinkHoverCard({
   }, []);
 
   const handlePreviewOpenChange = React.useCallback(
-    (nextOpen: boolean) => {
+    (
+      nextOpen: boolean,
+      eventDetails?: { readonly reason?: string; cancel?: () => void },
+    ) => {
+      if (!nextOpen && overlayBridge.shouldSuppressClose(eventDetails)) {
+        return;
+      }
       if (hoverDisabled || isLabelDragging || (contextMenuOpen && nextOpen)) {
         setHoverOpen(false);
         syncHoverOcclusion(false);
@@ -308,7 +344,7 @@ export function LinkHoverCard({
       setHoverOpen(nextOpen);
       syncHoverOcclusion(nextOpen);
     },
-    [hoverDisabled, isLabelDragging, contextMenuOpen, syncHoverOcclusion],
+    [hoverDisabled, isLabelDragging, contextMenuOpen, overlayBridge, syncHoverOcclusion],
   );
 
   const handleContextMenuOpenChange = React.useCallback(
@@ -334,20 +370,26 @@ export function LinkHoverCard({
   const handleMouseEnter = React.useCallback(
     (e: React.MouseEvent<HTMLAnchorElement>) => {
       pointerRef.current = { x: e.clientX, y: e.clientY };
+      overlayBridge.onTriggerEnter();
       if (!hoverDisabled) {
         nativeTitleGuard.suppressTarget(e.currentTarget);
         onHoverStart?.();
       }
     },
-    [hoverDisabled, nativeTitleGuard, onHoverStart],
+    [hoverDisabled, nativeTitleGuard, onHoverStart, overlayBridge],
   );
 
-  const isFileLink = route.kind === 'file';
-  const isFolderLink = route.kind === 'folder';
-  const hasImagePreview = Boolean(imagePreview && imagePreview.src);
-  const isHttpLink = /^https?:\/\//i.test(href);
+  const handleMouseLeave = React.useCallback(
+    (e: React.MouseEvent<HTMLAnchorElement>) => {
+      overlayBridge.onTriggerLeave();
+      nativeTitleGuard.handleMouseLeave(e);
+    },
+    [nativeTitleGuard, overlayBridge],
+  );
+
   const handleOpenInRightSideResolved = React.useCallback(() => {
     setHoverOpen(false);
+    syncHoverOcclusion(false);
     if (onOpenInRightSide) {
       onOpenInRightSide();
       return;
@@ -358,7 +400,7 @@ export function LinkHoverCard({
         title: card?.title || linkText || undefined,
       });
     }
-  }, [card?.title, href, isHttpLink, linkText, onOpenInRightSide]);
+  }, [card?.title, href, isHttpLink, linkText, onOpenInRightSide, syncHoverOcclusion]);
 
   const handleEffectiveLinkClick = React.useCallback(
     (e: React.MouseEvent<HTMLAnchorElement>) => {
@@ -423,12 +465,6 @@ export function LinkHoverCard({
     );
   }
 
-  const hasRichCard = Boolean(card);
-  const useFallbackTooltip = !hasImagePreview && !isFileLink && !isFolderLink && !hasRichCard;
-  const openDelay = useFallbackTooltip ? FALLBACK_TOOLTIP_DELAY_MS : HOVER_CARD_OPEN_DELAY_MS;
-  const closeDelay = useFallbackTooltip
-    ? FALLBACK_TOOLTIP_CLOSE_DELAY_MS
-    : HOVER_CARD_CLOSE_DELAY_MS;
   const fallbackTip = useFallbackTooltip ? getFallbackTooltipLabel(route) : null;
 
   const popupMotionClass =
@@ -471,7 +507,7 @@ export function LinkHoverCard({
           data-default-align={defaultAlign}
           data-open-browser={isHttpLink ? 'true' : undefined}
           onMouseEnter={handleMouseEnter}
-          onMouseLeave={nativeTitleGuard.handleMouseLeave}
+          onMouseLeave={handleMouseLeave}
           onMouseMove={handlePointerTrack}
           onClick={handleEffectiveLinkClick}
           className={linkClassName}
@@ -486,109 +522,120 @@ export function LinkHoverCard({
             side={defaultSide}
             align={defaultAlign}
             sideOffset={8}
-            collisionPadding={12}
+            collisionPadding={overlayBridge.collisionPadding}
             className={insideModal ? 'z-[calc(var(--z-modal)+1)] outline-none' : 'z-[var(--z-popover)] outline-none'}
           >
             <PreviewCard.Popup
-              data-link-hover-card="true"
-              data-link-fallback-tooltip={useFallbackTooltip ? 'true' : undefined}
-              role={useFallbackTooltip ? 'tooltip' : undefined}
-              className={cn('outline-none', popupMotionClass)}
+              className={cn(
+                'outline-none',
+                overlayBridge.isElevated ? 'pointer-events-none' : popupMotionClass,
+              )}
             >
-              {hasImagePreview && imagePreview ? (
-                <ImageHoverCard
-                  {...imagePreview}
-                  onOpenInRightSide={handleOpenInRightSideResolved}
-                />
-              ) : isFolderLink ? (
-                <FolderHoverCard
-                  folderPath={route.folder.folderPath}
-                  isExternalFolder={isExternalFolder}
-                  onOpenInRightSide={handleOpenInRightSideResolved}
-                />
-              ) : isFileLink ? (
-                <FileHoverCard
-                  target={route.file}
-                  patch={patch}
-                  editChangeSet={editChangeSet}
-                  workspaceRoot={workspaceRoot}
-                  baseDir={baseDir}
-                  snippetSource={fileSnippetSource}
-                  onOpenInRightSide={handleOpenInRightSideResolved}
-                />
-              ) : hasRichCard && card ? (
-                <UniversalLinkCard
-                  card={card}
-                  source={source}
-                  pluginId={pluginId}
-                  onOpenPlugin={onOpenPlugin}
-                  onOpenInRightSide={isHttpLink ? handleOpenInRightSideResolved : undefined}
-                />
-              ) : fallbackTip ? (
-                isHttpLink ? (
-                  <button
-                    type="button"
-                    data-slot="link-fallback-open-browser"
-                    data-open-browser="true"
-                    onClick={handleOpenInRightSideResolved}
-                    className="popover-glass flex max-w-[340px] items-center gap-2.5 rounded-xl border border-border bg-popover px-3 py-2 text-left text-[12px] text-popover-foreground shadow-[var(--shadow-popover)] select-none tx-fast cursor-pointer hover:bg-accent/60"
-                  >
-                    <span
-                      aria-hidden="true"
-                      className={cn(
-                        'inline-flex size-6 shrink-0 items-center justify-center rounded-md',
-                        fallbackTip.previewDisabled
-                          ? 'bg-[var(--verdor-amber)]/12 text-[var(--verdor-amber)]'
-                          : 'bg-muted text-muted-foreground',
-                      )}
+              <HoverCardOverlayContent
+                open={effectiveOpen}
+                bridge={overlayBridge}
+                role={useFallbackTooltip ? 'tooltip' : undefined}
+                dataAttributes={{
+                  'data-link-hover-card': 'true',
+                  'data-link-fallback-tooltip': useFallbackTooltip ? 'true' : undefined,
+                }}
+                className="outline-none"
+              >
+                {hasImagePreview && imagePreview ? (
+                  <ImageHoverCard
+                    {...imagePreview}
+                    onOpenInRightSide={handleOpenInRightSideResolved}
+                  />
+                ) : isFolderLink ? (
+                  <FolderHoverCard
+                    folderPath={route.folder.folderPath}
+                    isExternalFolder={isExternalFolder}
+                    onOpenInRightSide={handleOpenInRightSideResolved}
+                  />
+                ) : isFileLink ? (
+                  <FileHoverCard
+                    target={route.file}
+                    patch={patch}
+                    editChangeSet={editChangeSet}
+                    workspaceRoot={workspaceRoot}
+                    baseDir={baseDir}
+                    snippetSource={fileSnippetSource}
+                    onOpenInRightSide={handleOpenInRightSideResolved}
+                  />
+                ) : hasRichCard && card ? (
+                  <UniversalLinkCard
+                    card={card}
+                    source={source}
+                    pluginId={pluginId}
+                    onOpenPlugin={onOpenPlugin}
+                    onOpenInRightSide={isHttpLink ? handleOpenInRightSideResolved : undefined}
+                  />
+                ) : fallbackTip ? (
+                  isHttpLink ? (
+                    <button
+                      type="button"
+                      data-slot="link-fallback-open-browser"
+                      data-open-browser="true"
+                      onClick={handleOpenInRightSideResolved}
+                      className="popover-glass flex max-w-[340px] items-center gap-2.5 rounded-xl border border-border bg-popover px-3 py-2 text-left text-[12px] text-popover-foreground shadow-[var(--shadow-popover)] select-none tx-fast cursor-pointer hover:bg-accent/60"
                     >
-                      {fallbackTip.previewDisabled ? (
-                        <ShieldOff className="size-3.5" strokeWidth={1.75} />
-                      ) : (
-                        <Globe className="size-3.5" strokeWidth={1.75} />
-                      )}
-                    </span>
-                    <div className="min-w-0 flex-1">
-                      <div className="truncate font-mono text-[11.5px] font-medium text-foreground">
-                        {fallbackTip.host}
+                      <span
+                        aria-hidden="true"
+                        className={cn(
+                          'inline-flex size-6 shrink-0 items-center justify-center rounded-md',
+                          fallbackTip.previewDisabled
+                            ? 'bg-[var(--verdor-amber)]/12 text-[var(--verdor-amber)]'
+                            : 'bg-muted text-muted-foreground',
+                        )}
+                      >
+                        {fallbackTip.previewDisabled ? (
+                          <ShieldOff className="size-3.5" strokeWidth={1.75} />
+                        ) : (
+                          <Globe className="size-3.5" strokeWidth={1.75} />
+                        )}
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate font-mono text-[11.5px] font-medium text-foreground">
+                          {fallbackTip.host}
+                        </div>
+                        <div className="truncate text-[11px] text-muted-foreground">
+                          {fallbackTip.hint}
+                        </div>
                       </div>
-                      <div className="truncate text-[11px] text-muted-foreground">
-                        {fallbackTip.hint}
+                      <PanelRightOpen
+                        className="size-3.5 shrink-0 text-muted-foreground/80"
+                        strokeWidth={1.75}
+                      />
+                    </button>
+                  ) : (
+                    <div className="popover-glass flex max-w-[340px] items-center gap-2.5 rounded-xl border border-border bg-popover px-3 py-2 text-left text-[12px] text-popover-foreground shadow-[var(--shadow-popover)] select-none">
+                      <span
+                        aria-hidden="true"
+                        className={cn(
+                          'inline-flex size-6 shrink-0 items-center justify-center rounded-md',
+                          fallbackTip.previewDisabled
+                            ? 'bg-[var(--verdor-amber)]/12 text-[var(--verdor-amber)]'
+                            : 'bg-muted text-muted-foreground',
+                        )}
+                      >
+                        {fallbackTip.previewDisabled ? (
+                          <ShieldOff className="size-3.5" strokeWidth={1.75} />
+                        ) : (
+                          <Globe className="size-3.5" strokeWidth={1.75} />
+                        )}
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate font-mono text-[11.5px] font-medium text-foreground">
+                          {fallbackTip.host}
+                        </div>
+                        <div className="truncate text-[11px] text-muted-foreground">
+                          {fallbackTip.hint}
+                        </div>
                       </div>
                     </div>
-                    <PanelRightOpen
-                      className="size-3.5 shrink-0 text-muted-foreground/80"
-                      strokeWidth={1.75}
-                    />
-                  </button>
-                ) : (
-                  <div className="popover-glass flex max-w-[340px] items-center gap-2.5 rounded-xl border border-border bg-popover px-3 py-2 text-[12px] text-popover-foreground shadow-[var(--shadow-popover)] select-none">
-                    <span
-                      aria-hidden="true"
-                      className={cn(
-                        'inline-flex size-6 shrink-0 items-center justify-center rounded-md',
-                        fallbackTip.previewDisabled
-                          ? 'bg-[var(--verdor-amber)]/12 text-[var(--verdor-amber)]'
-                          : 'bg-muted text-muted-foreground',
-                      )}
-                    >
-                      {fallbackTip.previewDisabled ? (
-                        <ShieldOff className="size-3.5" strokeWidth={1.75} />
-                      ) : (
-                        <Globe className="size-3.5" strokeWidth={1.75} />
-                      )}
-                    </span>
-                    <div className="min-w-0 flex-1">
-                      <div className="truncate font-mono text-[11.5px] font-medium text-foreground">
-                        {fallbackTip.host}
-                      </div>
-                      <div className="truncate text-[11px] text-muted-foreground">
-                        {fallbackTip.hint}
-                      </div>
-                    </div>
-                  </div>
-                )
-              ) : null}
+                  )
+                ) : null}
+              </HoverCardOverlayContent>
             </PreviewCard.Popup>
           </PreviewCard.Positioner>
         </PreviewCard.Portal>

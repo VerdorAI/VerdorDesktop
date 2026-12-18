@@ -15,7 +15,16 @@ export const browserApi: DesktopBrowserBridge = {
   reload: (paneKey) => ipcRenderer.invoke(IPC_INVOKE.browserReload, paneKey),
   openDevTools: (paneKey) => ipcRenderer.invoke(IPC_INVOKE.browserOpenDevTools, paneKey),
   syncBounds: (paneKey, bounds) => ipcRenderer.invoke(IPC_INVOKE.browserSyncBounds, paneKey, bounds),
-  setOccluded: (paneKey, occluded) => ipcRenderer.invoke(IPC_INVOKE.browserSetOccluded, paneKey, occluded),
+  setOccluded: (paneKey, occluded, options) =>
+    ipcRenderer.invoke(IPC_INVOKE.browserSetOccluded, paneKey, occluded, options),
+  commitOccludedHidden: (paneKey, freezeToken) =>
+    ipcRenderer.invoke(IPC_INVOKE.browserCommitOccludedHidden, paneKey, freezeToken),
+  revealSurface: (paneKey, bounds) =>
+    ipcRenderer.invoke(IPC_INVOKE.browserRevealSurface, paneKey, bounds),
+  syncOverlayPortal: (bounds) =>
+    ipcRenderer.invoke(IPC_INVOKE.browserOverlayPortalSync, bounds),
+  hideOverlayPortal: () =>
+    ipcRenderer.invoke(IPC_INVOKE.browserOverlayPortalHide),
   disposeView: (paneKey) => ipcRenderer.invoke(IPC_INVOKE.browserDisposeView, paneKey),
   onNavigationState: (cb) => subscribeIpcEvent(IPC_EVENTS.browserNavigationState, cb),
   exportLegacyCookies: () => ipcRenderer.invoke(IPC_INVOKE.browserExportLegacyCookies),

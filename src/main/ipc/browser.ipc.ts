@@ -1,9 +1,11 @@
 import { ipcMain, type IpcMainInvokeEvent } from 'electron';
 import { IPC_INVOKE } from '../../shared/contracts/channels';
 import type {
+  BrowserOccludedOptions,
   BrowserSurfaceKey,
   BrowserTabControlAction,
   BrowserViewportBounds,
+  OverlayPortalBounds,
 } from '../../shared/types/browser';
 import type { WindowManager } from '../app';
 import type { BrowserAutomationController, BrowserSurfaceManager } from '../browser';
@@ -50,8 +52,24 @@ export function registerBrowserIpc(
       paneKey: BrowserSurfaceKey,
       bounds: BrowserViewportBounds,
     ) => manager.syncBounds(paneKey, bounds)) as (...args: never[]) => unknown,
-    [IPC_INVOKE.browserSetOccluded]: ((paneKey: BrowserSurfaceKey, occluded: boolean) =>
-      manager.setOccluded(paneKey, occluded)) as (...args: never[]) => unknown,
+    [IPC_INVOKE.browserSetOccluded]: ((
+      paneKey: BrowserSurfaceKey,
+      occluded: boolean,
+      options?: BrowserOccludedOptions,
+    ) => manager.setOccluded(paneKey, occluded, options)) as (...args: never[]) => unknown,
+    [IPC_INVOKE.browserCommitOccludedHidden]: ((
+      paneKey: BrowserSurfaceKey,
+      freezeToken: number,
+    ) => manager.commitOccludedHidden(paneKey, freezeToken)) as (...args: never[]) => unknown,
+    [IPC_INVOKE.browserRevealSurface]: ((
+      paneKey: BrowserSurfaceKey,
+      bounds: BrowserViewportBounds,
+    ) => manager.revealSurface(paneKey, bounds)) as (...args: never[]) => unknown,
+    [IPC_INVOKE.browserOverlayPortalSync]: ((bounds: OverlayPortalBounds) =>
+      windows.getOverlayPortalManager().syncBounds(bounds)) as (...args: never[]) => unknown,
+    [IPC_INVOKE.browserOverlayPortalHide]: (() => {
+      windows.getOverlayPortalManager().hide();
+    }) as (...args: never[]) => unknown,
     [IPC_INVOKE.browserDisposeView]: ((paneKey: BrowserSurfaceKey) =>
       manager.disposeView(paneKey)) as (...args: never[]) => unknown,
     [IPC_INVOKE.browserExportLegacyCookies]: (() => manager.exportLegacyCookies()) as (

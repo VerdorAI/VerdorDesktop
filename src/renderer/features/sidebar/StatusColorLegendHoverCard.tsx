@@ -6,7 +6,7 @@
  * 状态色点/计数器提供中文释义与实时分项计数：
  * - `scope === 'unread'`：解释青金石藏蓝（`--verdor-lapis`）的「已完成待查看」含义与数量；
  * - `scope === 'attention'`：解释琥珀（待审批）、竹青（进行中）、朱红（已失败）与藏蓝（已完成待查看）四色书脊说明与计数；
- * - 100% 使用语义 CSS Token 与 `z-[var(--z-popover)]`，开合同步 `useUiStore.setHoverCardOpen` 协同原生视图遮挡。
+ * - 100% 使用语义 CSS Token 与 `z-[var(--z-popover)]`，接入浏览器避让与同进程透明子窗口 Portal 分流，不再触发原生浏览器冻结。
  */
 
 import * as React from 'react';
@@ -15,6 +15,10 @@ import {
   CustomHoverSurfaceProvider,
   useSuppressNativeTitleDomGuard,
 } from '@/components/ui/custom-hover-context';
+import {
+  HoverCardOverlayContent,
+  useHoverCardOverlayBridge,
+} from '@/components/ui/OverlayPortalHoverSurface';
 import { useIsInsideModal } from '@/components/ui/modal-layer-context';
 import { cn } from '@/lib/utils';
 import { useUiStore } from '@/stores/ui.store';
@@ -64,6 +68,7 @@ export const StatusColorLegendHoverCard: React.FC<StatusColorLegendHoverCardProp
 }) => {
   const [open, setOpen] = React.useState(false);
   const wasOpenRef = React.useRef(false);
+  const triggerNodeRef = React.useRef<HTMLSpanElement | null>(null);
   const insideModal = useIsInsideModal();
 
   const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
@@ -94,8 +99,29 @@ export const StatusColorLegendHoverCard: React.FC<StatusColorLegendHoverCardProp
     };
   }, []);
 
+  const effectiveOpen = !blocked && open;
+
+  const closeNow = React.useCallback(() => {
+    setOpen(false);
+    syncHoverOcclusion(false);
+  }, [syncHoverOcclusion]);
+
+  const overlayBridge = useHoverCardOverlayBridge({
+    open: effectiveOpen,
+    closeDelayMs: LEGEND_CLOSE_DELAY_MS,
+    getTriggerElement: () => triggerNodeRef.current,
+    onRequestClose: closeNow,
+    minCorridorWidthPx: 296,
+  });
+
   const handleOpenChange = React.useCallback(
-    (nextOpen: boolean) => {
+    (
+      nextOpen: boolean,
+      eventDetails?: { readonly reason?: string; cancel?: () => void },
+    ) => {
+      if (!nextOpen && overlayBridge.shouldSuppressClose(eventDetails)) {
+        return;
+      }
       if (blocked && nextOpen) {
         setOpen(false);
         syncHoverOcclusion(false);
@@ -104,7 +130,23 @@ export const StatusColorLegendHoverCard: React.FC<StatusColorLegendHoverCardProp
       setOpen(nextOpen);
       syncHoverOcclusion(nextOpen);
     },
-    [blocked, syncHoverOcclusion],
+    [blocked, overlayBridge, syncHoverOcclusion],
+  );
+
+  const handleTriggerMouseEnter = React.useCallback(
+    (event: React.MouseEvent<HTMLElement>) => {
+      overlayBridge.onTriggerEnter();
+      nativeTitleGuard.handleMouseEnter(event);
+    },
+    [nativeTitleGuard, overlayBridge],
+  );
+
+  const handleTriggerMouseLeave = React.useCallback(
+    (event: React.MouseEvent<HTMLElement>) => {
+      overlayBridge.onTriggerLeave();
+      nativeTitleGuard.handleMouseLeave(event);
+    },
+    [nativeTitleGuard, overlayBridge],
   );
 
   const rows = React.useMemo<readonly LegendRowSpec[]>(() => {
@@ -160,9 +202,9 @@ export const StatusColorLegendHoverCard: React.FC<StatusColorLegendHoverCardProp
       <PreviewCard.Trigger
         delay={LEGEND_OPEN_DELAY_MS}
         closeDelay={LEGEND_CLOSE_DELAY_MS}
-        onMouseEnter={nativeTitleGuard.handleMouseEnter}
-        onMouseLeave={nativeTitleGuard.handleMouseLeave}
-        render={<span className="inline-flex items-center" />}
+        onMouseEnter={handleTriggerMouseEnter}
+        onMouseLeave={handleTriggerMouseLeave}
+        render={<span ref={triggerNodeRef} className="inline-flex items-center" />}
       >
         <CustomHoverSurfaceProvider active={!blocked}>{children}</CustomHoverSurfaceProvider>
       </PreviewCard.Trigger>
@@ -173,17 +215,24 @@ export const StatusColorLegendHoverCard: React.FC<StatusColorLegendHoverCardProp
           side="right"
           align="start"
           sideOffset={10}
-          collisionPadding={12}
+          collisionPadding={overlayBridge.collisionPadding}
           className={insideModal ? 'z-[calc(var(--z-modal)+1)] outline-none' : 'z-[var(--z-popover)] outline-none'}
         >
           <PreviewCard.Popup
-            data-slot="status-color-legend-hover-card"
-            data-scope={scope}
             className={cn(
-              'popover-glass w-[268px] rounded-xl border border-border p-3 text-popover-foreground outline-none select-none',
-              popupMotionClass,
+              'outline-none',
+              overlayBridge.isElevated ? 'pointer-events-none' : popupMotionClass,
             )}
           >
+            <HoverCardOverlayContent
+              open={effectiveOpen}
+              bridge={overlayBridge}
+              dataAttributes={{
+                'data-slot': 'status-color-legend-hover-card',
+                'data-scope': scope,
+              }}
+              className="popover-glass w-[268px] rounded-xl border border-border p-3 text-popover-foreground outline-none select-none"
+            >
             <div className="mb-2.5 flex items-center justify-between">
               <span className="text-[12px] font-semibold text-foreground">
                 {scope === 'unread'
@@ -223,6 +272,7 @@ export const StatusColorLegendHoverCard: React.FC<StatusColorLegendHoverCardProp
                 </div>
               ))}
             </div>
+            </HoverCardOverlayContent>
           </PreviewCard.Popup>
         </PreviewCard.Positioner>
       </PreviewCard.Portal>

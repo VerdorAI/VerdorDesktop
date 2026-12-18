@@ -368,7 +368,9 @@ export interface UiStoreState {
   sidebarDragging: boolean;
   /** 是否正在拖拽右侧浮层边缘。 */
   rightDragging: boolean;
-  /** 悬浮预览卡片是否处于展示态。 */
+  /** 活跃悬浮预览卡片引用计数（避免多卡交错开合时旧卡关闭误清状态）。 */
+  hoverCardOpenCount: number;
+  /** 悬浮预览卡片是否处于展示态（由 `hoverCardOpenCount > 0` 派生，不再触发原生浏览器冻结）。 */
   hoverCardOpen: boolean;
 
   /** 代码与 Diff 预览默认是否自动换行（对应 `design/0015 v2`）。 */

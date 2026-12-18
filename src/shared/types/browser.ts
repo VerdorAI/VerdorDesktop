@@ -169,11 +169,70 @@ export interface BrowserNavigationState {
 }
 
 /**
+ * 调用 `setOccluded` 冻结或恢复原生浏览器视图时的可选行为参数。
+ */
+export interface BrowserOccludedOptions {
+  /**
+   * 为 `true` 时采用两阶段双缓冲冻结：在原生 `WebContentsView` 仍保持可见时先截取末帧并返回，
+   * 待渲染层将快照解码并落屏后再由 `commitOccludedHidden` 隐藏原生层，彻底消除进场空底闪帧。
+   */
+  readonly deferHide?: boolean;
+  /**
+   * 解除遮挡（`occluded === false`）时附带的最新视口矩形，用于单跳原子同步边界并恢复显示。
+   */
+  readonly bounds?: BrowserViewportBounds;
+}
+
+/**
  * 调用 `setOccluded` 冻结或恢复原生浏览器视图时的返回结果。
  */
 export interface BrowserOccludedResult {
-  /** 遮挡冻结时由 `capturePage()` 生成的末帧 PNG Data URL；恢复可见或无页面时为空。 */
+  /** 遮挡冻结时生成的末帧 PNG Data URL（向后兼容旧桥接与测试替身）。 */
   readonly snapshotDataUrl?: string;
+  /** 遮挡冻结时由 `capturePage()` 编码的二进制图像字节（优先 JPEG，避免 Base64 膨胀与主进程慢编码）。 */
+  readonly snapshotBytes?: Uint8Array;
+  /** {@link snapshotBytes} 对应的图像 MIME 类型。 */
+  readonly snapshotMimeType?: 'image/jpeg' | 'image/png';
+  /** 两阶段双缓冲冻结（`deferHide: true`）签发的单调递增令牌，供渲染层回执隐藏时校验防竞态。 */
+  readonly freezeToken?: number;
+}
+
+// ==============================
+// 同进程透明子窗口 Overlay Portal 契约（bugs/0156）
+// ==============================
+
+/** 主窗口 `window.open` 白名单放行的同进程透明子窗口名称。 */
+export const OVERLAY_PORTAL_WINDOW_NAME = 'verdor-overlay-portal';
+
+/** 透明子窗口四周为投影扩散预留的默认外扩安全边距（CSS 像素）。 */
+export const OVERLAY_PORTAL_SHADOW_MARGIN_PX = 16;
+
+/**
+ * 渲染层同步同进程透明子窗口 Portal 位置与尺寸的客户区矩形载荷。
+ */
+export interface OverlayPortalBounds {
+  /** 卡片内容矩形相对主窗口客户区左上角的 X 坐标（CSS 像素）。 */
+  readonly x: number;
+  /** 卡片内容矩形相对主窗口客户区左上角的 Y 坐标（CSS 像素）。 */
+  readonly y: number;
+  /** 卡片内容矩形宽度（CSS 像素）。 */
+  readonly width: number;
+  /** 卡片内容矩形高度（CSS 像素）。 */
+  readonly height: number;
+  /** 可选四周阴影安全外扩边距（CSS 像素，默认 {@link OVERLAY_PORTAL_SHADOW_MARGIN_PX}）。 */
+  readonly paddingPx?: number;
+}
+
+/**
+ * 主进程应用透明子窗口屏幕坐标后回传给渲染层的实际内偏移。
+ */
+export interface OverlayPortalSyncResult {
+  /** 透明子窗口当前是否处于有效可见态。 */
+  readonly visible: boolean;
+  /** 卡片内容在透明子窗口坐标系内的 X 偏移（通常等于 `paddingPx`，窗口被 OS 推回屏内时自动补偿）。 */
+  readonly offsetX: number;
+  /** 卡片内容在透明子窗口坐标系内的 Y 偏移（通常等于 `paddingPx`，窗口被 OS 推回屏内时自动补偿）。 */
+  readonly offsetY: number;
 }
 
 // ==============================

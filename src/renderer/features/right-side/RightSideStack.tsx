@@ -61,7 +61,7 @@ export const RIGHT_SIDE_OCCLUSION_EVENT = 'verdor:right-side-occlusion';
  * {@link RIGHT_SIDE_OCCLUSION_EVENT} 事件的 `detail` 载荷结构。
  */
 export interface RightSideOcclusionEventDetail {
-  /** 是否触发了任意全局顶层遮挡（命令面板、Popover、模态弹窗、拖拽或链接悬停卡）。 */
+  /** 是否触发了任意重遮挡全局浮层（命令面板、设置/编辑模态弹窗、Popover 或边缘拖拽；HoverCard 不再触发冻结）。 */
   readonly globalOccluded: boolean;
 
   /** 上方/主面板（`paneIdx = 0`）内嵌浏览器槽位当前是否处于被遮挡状态。 */

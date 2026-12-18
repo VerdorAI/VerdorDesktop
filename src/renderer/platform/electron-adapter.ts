@@ -292,6 +292,16 @@ export class ElectronIpcAdapter implements VerdorClient {
       openDevTools: raw.openDevTools.bind(raw),
       syncBounds: raw.syncBounds.bind(raw),
       setOccluded: raw.setOccluded.bind(raw),
+      commitOccludedHidden:
+        typeof raw.commitOccludedHidden === 'function'
+          ? raw.commitOccludedHidden.bind(raw)
+          : undefined,
+      revealSurface:
+        typeof raw.revealSurface === 'function' ? raw.revealSurface.bind(raw) : undefined,
+      syncOverlayPortal:
+        typeof raw.syncOverlayPortal === 'function' ? raw.syncOverlayPortal.bind(raw) : undefined,
+      hideOverlayPortal:
+        typeof raw.hideOverlayPortal === 'function' ? raw.hideOverlayPortal.bind(raw) : undefined,
       disposeView: raw.disposeView.bind(raw),
       onNavigationState: raw.onNavigationState.bind(raw),
       setActiveSession: (sessionId) =>

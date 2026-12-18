@@ -20,6 +20,7 @@ import {
   toSafeBrowserSessionKey,
   type BrowserConsoleIssue,
   type BrowserNavigationState,
+  type BrowserOccludedOptions,
   type BrowserOccludedResult,
   type BrowserSurfaceKey,
   type BrowserViewportBounds,
@@ -128,6 +129,7 @@ export class BrowserSurfaceManager {
   private cookieChangeTimer: ReturnType<typeof setTimeout> | null = null;
   private disposeCookieWatcher: (() => void) | null = null;
   private hooks: BrowserSurfaceManagerHooks = {};
+  private nextFreezeToken = 1;
 
   constructor(
     private readonly getWindow: () => BrowserWindow | null,
@@ -277,6 +279,7 @@ export class BrowserSurfaceManager {
 
     for (const [key, surface] of this.surfaces.entries()) {
       if (!this.matchesSession(key, surface, trimmed, targetSafeKey)) continue;
+      this.clearPendingFreeze(surface);
       this.occludedPanes.add(key);
       this.setSurfaceDofMode(key, 'idle');
 
@@ -376,6 +379,7 @@ export class BrowserSurfaceManager {
 
   private static readonly NAVIGATE_TIMEOUT_MS = 30_000;
   private static readonly CAPTURE_TIMEOUT_MS = 5_000;
+  private static readonly DEFERRED_HIDE_TIMEOUT_MS = 180;
   private static readonly COOKIE_EXPORT_TIMEOUT_MS = 5_000;
 
   private static withTimeout<T>(promise: Promise<T>, timeoutMs: number, message: string): Promise<T> {
@@ -458,15 +462,28 @@ export class BrowserSurfaceManager {
   /**
    * 冻结原生视图并返回末帧，或恢复视图至最近同步的边界（离屏宿主内的受控视图将在切回其活跃会话时原位无损迁回主窗口）。
    *
-   * @remarks 截图失败时仍保持隐藏，过期截图在恢复或销毁后直接丢弃；隐藏期间完整保留页面实例与滚动状态。
+   * @remarks
+   * - `occluded === true` 且 `options?.deferHide === true` 时采用两阶段双缓冲冻结：先在原生视图保持可见时截取
+   *   JPEG 二进制快照并返回 `freezeToken`，待渲染层将底图落屏后调用 {@link commitOccludedHidden} 隐藏原生层
+   *   （附 180ms 兜底定时器防永久悬挂）；
+   * - `occluded === false` 时可选携带 `options?.bounds` 单跳原子更新边界并恢复显示；
+   * - 截图失败时仍保持隐藏，过期截图在恢复或销毁后直接丢弃；隐藏期间完整保留页面实例与滚动状态。
    */
-  public async setOccluded(paneKey: BrowserSurfaceKey, occluded: boolean): Promise<BrowserOccludedResult> {
+  public async setOccluded(
+    paneKey: BrowserSurfaceKey,
+    occluded: boolean,
+    options?: BrowserOccludedOptions,
+  ): Promise<BrowserOccludedResult> {
     const surface = this.getSurface(paneKey);
     if (typeof occluded !== 'boolean') throw new Error('浏览器遮挡状态必须为布尔值');
+    if (options?.bounds) {
+      validateBounds(options.bounds);
+    }
 
     if (!occluded) {
       if (surface && !this.isSurfaceBelongingToActiveSession(paneKey, surface)) {
         // 拒绝将非当前活跃会话的表面恢复到前台主窗口或点亮其景深光幕。
+        this.clearPendingFreeze(surface);
         this.occludedPanes.add(paneKey);
         this.dofOverlays.dispose(paneKey);
         return {};
@@ -474,7 +491,11 @@ export class BrowserSurfaceManager {
       this.occludedPanes.delete(paneKey);
       if (surface) {
         this.touchSurface(paneKey, surface);
+        this.clearPendingFreeze(surface);
         surface.snapshot = undefined;
+        if (options?.bounds) {
+          surface.bounds = computeInsetBrowserBounds(options.bounds, options.bounds.insetPx ?? 8);
+        }
         if (surface.hostKind === 'offscreen') {
           this.attachViewToMainWindow(surface);
         }
@@ -490,23 +511,119 @@ export class BrowserSurfaceManager {
     if (!surface) return {};
     if (surface.hostKind === 'offscreen') {
       // 离屏宿主内视图需保持 view.setVisible(true) 以维持 Chromium 合成帧产出，绝不切 false。
+      this.clearPendingFreeze(surface);
       return {};
     }
+
+    const deferHide = Boolean(options?.deferHide);
     if (!surface.snapshot) {
-      surface.snapshot = BrowserSurfaceManager.withTimeout(
-        surface.view.webContents.capturePage(undefined, { stayHidden: true }),
-        BrowserSurfaceManager.CAPTURE_TIMEOUT_MS,
-        '页面截图超时',
-      ).then(
-        (image) => image.isEmpty() ? {} : { snapshotDataUrl: image.toDataURL() },
-        () => ({}),
-      );
+      if (deferHide) {
+        const freezeToken = this.nextFreezeToken++;
+        this.clearPendingFreeze(surface);
+        surface.pendingFreezeToken = freezeToken;
+        surface.pendingFreezeTimer = setTimeout(() => {
+          if (
+            this.surfaces.get(paneKey) === surface &&
+            surface.pendingFreezeToken === freezeToken &&
+            this.occludedPanes.has(paneKey) &&
+            surface.hostKind === 'main' &&
+            !surface.view.webContents.isDestroyed()
+          ) {
+            surface.pendingFreezeTimer = undefined;
+            surface.pendingFreezeToken = undefined;
+            surface.view.setVisible(false);
+          }
+        }, BrowserSurfaceManager.DEFERRED_HIDE_TIMEOUT_MS);
+
+        surface.snapshot = BrowserSurfaceManager.withTimeout(
+          surface.view.webContents.capturePage(undefined, { stayHidden: true }),
+          BrowserSurfaceManager.CAPTURE_TIMEOUT_MS,
+          '页面截图超时',
+        ).then(
+          (image) => {
+            if (
+              this.surfaces.get(paneKey) !== surface ||
+              !this.occludedPanes.has(paneKey) ||
+              surface.pendingFreezeToken !== freezeToken
+            ) {
+              return {};
+            }
+            const encoded = encodeCapturedSnapshot(image);
+            if (!encoded.snapshotBytes && !encoded.snapshotDataUrl) {
+              this.clearPendingFreeze(surface);
+              if (surface.hostKind === 'main' && !surface.view.webContents.isDestroyed()) {
+                surface.view.setVisible(false);
+              }
+              return {};
+            }
+            return { ...encoded, freezeToken };
+          },
+          () => {
+            if (
+              this.surfaces.get(paneKey) === surface &&
+              surface.pendingFreezeToken === freezeToken &&
+              this.occludedPanes.has(paneKey)
+            ) {
+              this.clearPendingFreeze(surface);
+              if (surface.hostKind === 'main' && !surface.view.webContents.isDestroyed()) {
+                surface.view.setVisible(false);
+              }
+            }
+            return {};
+          },
+        );
+      } else {
+        this.clearPendingFreeze(surface);
+        surface.snapshot = BrowserSurfaceManager.withTimeout(
+          surface.view.webContents.capturePage(undefined, { stayHidden: true }),
+          BrowserSurfaceManager.CAPTURE_TIMEOUT_MS,
+          '页面截图超时',
+        ).then(
+          (image) => encodeCapturedSnapshot(image),
+          () => ({}),
+        );
+        surface.view.setVisible(false);
+      }
+    } else if (!deferHide) {
+      // 若调用方要求立即隐藏且此前处于待落屏延迟隐藏态，立刻兑现隐藏。
+      this.clearPendingFreeze(surface);
       surface.view.setVisible(false);
     }
 
     const snapshot = surface.snapshot;
     const result = await snapshot;
     return this.surfaces.get(paneKey) === surface && surface.snapshot === snapshot ? result : {};
+  }
+
+  /**
+   * 两阶段双缓冲冻结落屏确认：渲染层绘制完静帧快照后按令牌正式隐藏原生 `WebContentsView`。
+   *
+   * @remarks 过期令牌或已解除遮挡的表面直接安全忽略，杜绝并发竞态误隐藏。
+   */
+  public commitOccludedHidden(paneKey: BrowserSurfaceKey, freezeToken: number): void {
+    const surface = this.getSurface(paneKey);
+    if (!Number.isSafeInteger(freezeToken)) {
+      throw new Error('浏览器冻结令牌必须为有效整数');
+    }
+    if (!surface || surface.view.webContents.isDestroyed() || surface.hostKind !== 'main') {
+      return;
+    }
+    if (!this.occludedPanes.has(paneKey) || surface.pendingFreezeToken !== freezeToken) {
+      return;
+    }
+    this.clearPendingFreeze(surface);
+    surface.view.setVisible(false);
+  }
+
+  /**
+   * 单跳原子同步最新视口边界并恢复原生 `WebContentsView` 可见（合并 `syncBounds` 与 `setOccluded(false)`）。
+   */
+  public async revealSurface(
+    paneKey: BrowserSurfaceKey,
+    bounds: BrowserViewportBounds,
+  ): Promise<void> {
+    validateBounds(bounds);
+    await this.setOccluded(paneKey, false, { bounds });
   }
 
   /** 移除表面视图、卸载菜单并关闭对应 WebContents，重复调用安全。 */
@@ -519,6 +636,7 @@ export class BrowserSurfaceManager {
     this.dofOverlays.dispose(paneKey);
     if (!surface) return;
 
+    this.clearPendingFreeze(surface);
     this.surfaces.delete(paneKey);
     this.hooks.onSurfaceDisposed?.(paneKey, reason);
     if (surface.hostKind === 'offscreen') {
@@ -621,6 +739,14 @@ export class BrowserSurfaceManager {
   // 私有视图装配与事件守卫
   // ==============================
 
+  private clearPendingFreeze(surface: BrowserSurface): void {
+    if (surface.pendingFreezeTimer !== undefined) {
+      clearTimeout(surface.pendingFreezeTimer);
+      surface.pendingFreezeTimer = undefined;
+    }
+    surface.pendingFreezeToken = undefined;
+  }
+
   private getSurface(paneKey: BrowserSurfaceKey): BrowserSurface | undefined {
     validatePaneKey(paneKey);
     return this.surfaces.get(paneKey);
@@ -700,6 +826,7 @@ export class BrowserSurfaceManager {
     surface: BrowserSurface,
     bounds?: BrowserViewportBounds,
   ): void {
+    this.clearPendingFreeze(surface);
     const contents = surface.view.webContents;
     if (typeof contents.setBackgroundThrottling === 'function') {
       contents.setBackgroundThrottling(false);
@@ -956,7 +1083,35 @@ interface BrowserSurface {
   readonly disposeMenu: () => void;
   bounds?: BrowserViewportBounds;
   snapshot?: Promise<BrowserOccludedResult>;
+  pendingFreezeToken?: number;
+  pendingFreezeTimer?: ReturnType<typeof setTimeout>;
   lastError?: string;
+}
+
+function encodeCapturedSnapshot(image: Electron.NativeImage): BrowserOccludedResult {
+  if (!image || (typeof image.isEmpty === 'function' && image.isEmpty())) {
+    return {};
+  }
+  if (typeof image.toJPEG === 'function') {
+    const jpegBuffer = image.toJPEG(90);
+    if (jpegBuffer && jpegBuffer.byteLength > 0) {
+      return {
+        snapshotBytes: new Uint8Array(
+          jpegBuffer.buffer,
+          jpegBuffer.byteOffset,
+          jpegBuffer.byteLength,
+        ),
+        snapshotMimeType: 'image/jpeg',
+      };
+    }
+  }
+  if (typeof image.toDataURL === 'function') {
+    const dataUrl = image.toDataURL();
+    if (dataUrl) {
+      return { snapshotDataUrl: dataUrl };
+    }
+  }
+  return {};
 }
 
 const electronHost: BrowserSurfaceHost = {

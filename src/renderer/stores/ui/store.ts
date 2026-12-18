@@ -98,6 +98,7 @@ export const useUiStore = create<UiStoreState>((set, get, api) => ({
   modalOpenCount: 0,
   sidebarDragging: false,
   rightDragging: false,
+  hoverCardOpenCount: 0,
   hoverCardOpen: false,
 
   codeWrap: INITIAL_CODE_WRAP,
@@ -190,6 +191,7 @@ export const useUiStore = create<UiStoreState>((set, get, api) => ({
       modalOpenCount: 0,
       sidebarDragging: false,
       rightDragging: false,
+      hoverCardOpenCount: 0,
       hoverCardOpen: false,
       codeWrap: INITIAL_CODE_WRAP,
       webPreviewEnabled: INITIAL_WEB_PREVIEW_ENABLED,

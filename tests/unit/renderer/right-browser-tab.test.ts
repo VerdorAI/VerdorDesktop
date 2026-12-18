@@ -336,4 +336,73 @@ describe('原生浏览器遮挡协调与多标签保活', () => {
     expect(useUiStore.getState().panes[0].sheetOpen).toBe(true);
     expect(useUiStore.getState().panes[0].selectedItemPath).toBe(pane.tabs[0]!.id);
   });
+
+  it('BUG 0156 · 两阶段双缓冲冻结采用 JPEG Blob URL、落屏回执后隐藏、单跳原子恢复后释放 Blob URL', async () => {
+    const createObjectURL = vi.fn(() => 'blob:verdor/snapshot-1');
+    const revokeObjectURL = vi.fn();
+    const originalCreate = URL.createObjectURL;
+    const originalRevoke = URL.revokeObjectURL;
+    URL.createObjectURL = createObjectURL;
+    URL.revokeObjectURL = revokeObjectURL;
+
+    try {
+      const commitOccludedHidden = vi.fn<NonNullable<DesktopBrowserBridge['commitOccludedHidden']>>()
+        .mockResolvedValue(undefined);
+      const revealDeferred = deferred<void>();
+      const revealSurface = vi.fn<NonNullable<DesktopBrowserBridge['revealSurface']>>()
+        .mockReturnValue(revealDeferred.promise);
+      const bridge: DesktopBrowserBridge = {
+        ...createBridge(),
+        commitOccludedHidden,
+        revealSurface,
+      };
+      bridge.setOccluded = vi.fn<DesktopBrowserBridge['setOccluded']>(async () => ({
+        snapshotBytes: new Uint8Array([0xff, 0xd8, 0xff, 0xd9]),
+        snapshotMimeType: 'image/jpeg',
+        freezeToken: 7,
+      }));
+
+      useBrowserStore.getState().setPaneUrl('pane-0', target);
+      const surfaceKey = useBrowserStore.getState().byPane['pane-0'].tabs[0]!.surfaceKey;
+      let currentBounds = initialBounds;
+      const surface = connectBrowserSurface({
+        paneKey: 'pane-0',
+        bridge,
+        initiallyOccluded: false,
+        getBounds: () => currentBounds,
+      });
+      try {
+        // 1. 触发两阶段冻结：携带 deferHide: true，生成 Blob URL 写入 Store 后才回执 commitOccludedHidden
+        surface.setOccluded(true);
+        expect(bridge.setOccluded).toHaveBeenCalledWith(surfaceKey, true, { deferHide: true });
+        await vi.waitFor(() => expect(commitOccludedHidden).toHaveBeenCalledWith(surfaceKey, 7));
+        expect(createObjectURL).toHaveBeenCalledOnce();
+        expect(useBrowserStore.getState().byPane['pane-0'].snapshotDataUrl).toBe(
+          'blob:verdor/snapshot-1',
+        );
+
+        // 2. 解除遮挡走单跳原子 revealSurface（带最新边界），resolve 前快照保持垫底不提前卸载，resolve 后清空并 revokeObjectURL
+        currentBounds = { x: 260, y: 180, width: 520, height: 640 };
+        bridge.syncBounds = vi.fn<DesktopBrowserBridge['syncBounds']>().mockResolvedValue(undefined);
+        surface.setOccluded(false);
+        expect(revealSurface).toHaveBeenCalledWith(surfaceKey, currentBounds);
+        expect(bridge.syncBounds).not.toHaveBeenCalled();
+        expect(useBrowserStore.getState().byPane['pane-0'].snapshotDataUrl).toBe(
+          'blob:verdor/snapshot-1',
+        );
+        expect(revokeObjectURL).not.toHaveBeenCalled();
+
+        revealDeferred.resolve();
+        await vi.waitFor(() =>
+          expect(useBrowserStore.getState().byPane['pane-0'].snapshotDataUrl).toBeNull(),
+        );
+        expect(revokeObjectURL).toHaveBeenCalledWith('blob:verdor/snapshot-1');
+      } finally {
+        surface.dispose();
+      }
+    } finally {
+      URL.createObjectURL = originalCreate;
+      URL.revokeObjectURL = originalRevoke;
+    }
+  });
 });

@@ -10,12 +10,15 @@ import type {
   BrowserControlStateEvent,
   BrowserElementAnnotation,
   BrowserNavigationState,
+  BrowserOccludedOptions,
   BrowserOccludedResult,
   BrowserSurfaceKey,
   BrowserTabControlAction,
   BrowserTabMaterializeEvent,
   BrowserViewportBounds,
   DaemonBrowserCookieEntry,
+  OverlayPortalBounds,
+  OverlayPortalSyncResult,
 } from '../../types/browser';
 
 // ==============================
@@ -48,10 +51,35 @@ export interface DesktopBrowserBridge {
    * 通知主进程当前浏览器视图进入或解除遮挡/折叠隐藏态。
    *
    * @remarks
-   * `occluded === true` 时默认执行 `capturePage()` 返回末帧 PNG Data URL 并隐藏原生视图（保留页面实例与滚动位置，绝不销毁）；
-   * 折叠 Sheet 回到标签列表或切至后台标签时仍保持页面存活，待再次展开时即时恢复。
+   * - `occluded === true` 时截取当前页末帧（优先 JPEG 二进制，兼容 PNG Data URL）；
+   *   若传入 `options.deferHide === true`，主进程先保持原生视图可见直至渲染层落屏后调用 {@link commitOccludedHidden}；
+   * - `occluded === false` 时恢复原生视图显示，可选携带 `options.bounds` 单跳同步最新边界。
    */
-  setOccluded(paneKey: BrowserSurfaceKey, occluded: boolean): Promise<BrowserOccludedResult>;
+  setOccluded(
+    paneKey: BrowserSurfaceKey,
+    occluded: boolean,
+    options?: BrowserOccludedOptions,
+  ): Promise<BrowserOccludedResult>;
+
+  /**
+   * 两阶段双缓冲冻结落屏确认：渲染层在快照 `<img>` 解码绘制完成后按令牌通知主进程安全隐藏原生 `WebContentsView`。
+   */
+  commitOccludedHidden?(paneKey: BrowserSurfaceKey, freezeToken: number): Promise<void>;
+
+  /**
+   * 单跳原子同步最新视口边界并恢复原生 `WebContentsView` 可见（合并 `syncBounds` + `setOccluded(false)`）。
+   */
+  revealSurface?(paneKey: BrowserSurfaceKey, bounds: BrowserViewportBounds): Promise<void>;
+
+  /**
+   * 同步同进程透明子窗口 Portal（`verdor-overlay-portal`）相对主窗口客户区的矩形边界并以非激活态展示。
+   */
+  syncOverlayPortal?(bounds: OverlayPortalBounds): Promise<OverlayPortalSyncResult>;
+
+  /**
+   * 隐藏同进程透明子窗口 Portal（不销毁实例，保留预热状态供下次 0ms 复用）。
+   */
+  hideOverlayPortal?(): Promise<void>;
 
   /** 销毁指定分栏或标签页的 `WebContentsView` 实例并释放 Chromium 渲染资源。 */
   disposeView(paneKey: BrowserSurfaceKey): Promise<void>;

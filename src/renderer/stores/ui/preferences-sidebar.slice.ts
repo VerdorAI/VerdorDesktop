@@ -1000,8 +1000,16 @@ export const createPreferencesSidebarSlice: StateCreator<
     set({ rightDragging });
   },
 
-  setHoverCardOpen: (hoverCardOpen) => {
-    set({ hoverCardOpen });
+  setHoverCardOpen: (open) => {
+    set((prev) => {
+      const nextCount = open
+        ? prev.hoverCardOpenCount + 1
+        : Math.max(0, prev.hoverCardOpenCount - 1);
+      return {
+        hoverCardOpenCount: nextCount,
+        hoverCardOpen: nextCount > 0,
+      };
+    });
   },
 
   setWindowVisible: (isWindowVisible) => {

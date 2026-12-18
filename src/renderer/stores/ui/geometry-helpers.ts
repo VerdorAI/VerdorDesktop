@@ -317,11 +317,13 @@ export function deriveSidebarSessionIndicator(params: {
 }
 
 /**
- * 汇总判断当前是否存在任一全局悬浮层正在遮挡底层原生 Electron `WebContentsView`（`design/0013`）。
+ * 汇总判断当前是否存在任一全屏/重遮挡浮层正在遮挡底层原生 Electron `WebContentsView`（`design/0013` · `bugs/0156`）。
  *
  * @remarks
- * 当命令面板、设置悬浮大卡片、Popover、Modal、边缘拖拽或悬浮预览任一激活时返回 `true`，
- * 通知宿主通过 `capturePage()` 冻结原生视口。
+ * - 命令面板、设置悬浮大卡片、编辑会话弹窗、Popover、Modal 或边缘拖拽激活时返回 `true`，
+ *   通知宿主执行双缓冲零闪静帧冻结；
+ * - 轻量 HoverCard（`hoverCardOpen`）不再触发原生浏览器全局冻结：非重叠态留在主窗口 DOM，
+ *   重叠态由同进程透明子窗口 Portal 直接覆盖于活浏览器之上，保持 120fps 连续浏览。
  *
  * @param state - 遮挡信号只读快照
  * @returns 若需要触发全局冻结遮挡则返回 `true`
@@ -333,8 +335,7 @@ export function selectGlobalOverlayOccluded(state: OverlayOcclusionSnapshot): bo
     Boolean(state.editSessionModalId) ||
     state.popoverOpenCount > 0 ||
     state.modalOpenCount > 0 ||
-    state.rightDragging ||
-    state.hoverCardOpen
+    state.rightDragging
   );
 }
 

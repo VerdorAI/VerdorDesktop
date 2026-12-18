@@ -1,6 +1,7 @@
 import type { DesktopBrowserBridge } from '@shared/contracts/apis/browser';
 import type {
   BrowserNavigationState,
+  BrowserOccludedResult,
   BrowserPaneKey,
   BrowserSurfaceKey,
   BrowserViewportBounds,
@@ -29,24 +30,35 @@ interface TabSurfaceEntry {
   pendingNavigation?: { latest?: BrowserNavigationState };
 }
 
+const SNAPSHOT_PAINT_TIMEOUT_MS = 120;
+
+// ==============================
+// 导出原生桥接探测与表面生命周期协调器
+// ==============================
+
 /** 从当前运行时取得可用的原生桥接，静态 Web 使用 iframe。 */
 export function getNativeBrowserBridge(): DesktopBrowserBridge | undefined {
   return getPlatformCapabilities().canEmbedNativeBrowser ? getVerdorClient().browser : undefined;
 }
 
 /**
- * 协调单个右侧分栏下多个 Chromium 浏览器标签页表面的显式导航、折叠/切会话保活、懒加载、遮挡与回收。
+ * 协调单个右侧分栏下多个 Chromium 浏览器标签页表面的显式导航、折叠/切会话保活、懒加载、双缓冲防闪遮挡与回收。
  *
  * @remarks
  * - 仅在标签页于当前会话被显式关闭或清空时销毁 `WebContentsView`；
  * - 切离会话或组件卸载时若标签仍存活于对应会话分桶，跳过 `disposeView` 交由协调器 `suspendSessionSurfaces` 隐藏保活；
- * - 处于 `hydratedLazy === true` 的持久化恢复标签在未展开/未激活前绝不触发 `navigate` 创建原生视图。
+ * - 处于 `hydratedLazy === true` 的持久化恢复标签在未展开/未激活前绝不触发 `navigate` 创建原生视图；
+ * - **双缓冲零闪交接（`bugs/0156`）**：
+ *   - 进场冻结优先走 `setOccluded(key, true, { deferHide: true })` → 渲染层 JPEG `Blob` URL 解码落屏 →
+ *     `commitOccludedHidden(key, freezeToken)` 再隐藏原生层；
+ *   - 退场恢复优先走单跳原子 `revealSurface(key, bounds)` → 等待原生视图落屏帧 → 再清空静帧快照并 `revokeObjectURL`。
  */
 export function connectBrowserSurface({
   paneKey, bridge, getBounds, initiallyOccluded,
 }: BrowserSurfaceOptions) {
   const store = useBrowserStore.getState();
   const entries = new Map<BrowserSurfaceKey, TabSurfaceEntry>();
+  const activeBlobUrls = new Map<BrowserSurfaceKey, string>();
   let occluded = initiallyOccluded;
   let disposed = false;
 
@@ -56,6 +68,26 @@ export function connectBrowserSurface({
       activeSessionId: state.activeSessionId,
       pane: state.byPane[paneKey],
     };
+  }
+
+  function applySurfaceSnapshot(surfaceKey: BrowserSurfaceKey, nextUrl: string | null) {
+    const prevBlob = activeBlobUrls.get(surfaceKey);
+    if (nextUrl && nextUrl.startsWith('blob:')) {
+      activeBlobUrls.set(surfaceKey, nextUrl);
+    } else {
+      activeBlobUrls.delete(surfaceKey);
+    }
+    store.setSnapshotDataUrl(surfaceKey, nextUrl);
+    if (prevBlob && prevBlob !== nextUrl) {
+      revokeBlobUrlSafe(prevBlob, nextUrl !== null);
+    }
+  }
+
+  function revokeAllBlobUrls() {
+    for (const blobUrl of activeBlobUrls.values()) {
+      revokeBlobUrlSafe(blobUrl, false);
+    }
+    activeBlobUrls.clear();
   }
 
   function getOrCreateEntry(surfaceKey: BrowserSurfaceKey, sessionId: string): TabSurfaceEntry {
@@ -80,7 +112,7 @@ export function connectBrowserSurface({
     entry.hidden = undefined;
     entry.hasSurface = false;
     entries.delete(surfaceKey);
-    store.setSnapshotDataUrl(surfaceKey, null);
+    applySurfaceSnapshot(surfaceKey, null);
   }
 
   function releaseAll(preserveLiveTabs = false) {
@@ -98,21 +130,54 @@ export function connectBrowserSurface({
       }
       releaseSurface(surfaceKey);
     }
+    if (!preserveLiveTabs) {
+      revokeAllBlobUrls();
+    }
   }
 
   function hideSurface(surfaceKey: BrowserSurfaceKey, entry: TabSurfaceEntry, captureSnapshot: boolean) {
     if (entry.hidden === true && entry.boundsSent === undefined) return;
+    const wasVisibleSurface = entry.hasSurface && entry.hidden !== true;
+    const useTwoPhaseFreeze =
+      captureSnapshot &&
+      wasVisibleSurface &&
+      typeof bridge.commitOccludedHidden === 'function';
+
     entry.hidden = true;
     entry.boundsSent = undefined;
     const revision = ++entry.visibilityRevision;
-    void bridge.setOccluded(surfaceKey, true).then(({ snapshotDataUrl }) => {
-      if (!disposed && revision === entry.visibilityRevision && captureSnapshot && occluded) {
-        store.setSnapshotDataUrl(surfaceKey, snapshotDataUrl ?? null);
-      }
-    }).catch((error: unknown) => {
-      if (revision === entry.visibilityRevision) entry.hidden = undefined;
-      reportBridgeError(error);
-    });
+
+    const freezePromise = useTwoPhaseFreeze
+      ? bridge.setOccluded(surfaceKey, true, { deferHide: true })
+      : bridge.setOccluded(surfaceKey, true);
+
+    void freezePromise
+      .then(async (result) => {
+        if (disposed || revision !== entry.visibilityRevision) {
+          return;
+        }
+        if (captureSnapshot && occluded) {
+          const snapshotUrl = createSnapshotUrl(result);
+          applySurfaceSnapshot(surfaceKey, snapshotUrl);
+          if (useTwoPhaseFreeze && snapshotUrl) {
+            await waitForSnapshotDecodedAndPainted(snapshotUrl);
+          }
+        }
+        if (
+          useTwoPhaseFreeze &&
+          !disposed &&
+          revision === entry.visibilityRevision &&
+          occluded &&
+          result.freezeToken !== undefined &&
+          typeof bridge.commitOccludedHidden === 'function'
+        ) {
+          await bridge.commitOccludedHidden(surfaceKey, result.freezeToken);
+        }
+      })
+      .catch((error: unknown) => {
+        if (revision === entry.visibilityRevision) entry.hidden = undefined;
+        reportBridgeError(error);
+      });
   }
 
   function showSurfaceAt(surfaceKey: BrowserSurfaceKey, entry: TabSurfaceEntry, bounds: BrowserViewportBounds) {
@@ -120,22 +185,39 @@ export function connectBrowserSurface({
     if (entry.boundsSent === key && entry.hidden === false) return;
     entry.boundsSent = key;
     const revision = ++entry.visibilityRevision;
-    void bridge.syncBounds(surfaceKey, bounds).then(async () => {
-      if (disposed || occluded || revision !== entry.visibilityRevision) return;
-      if (entry.hidden !== false) {
-        entry.hidden = false;
-        await bridge.setOccluded(surfaceKey, false);
-      }
-      if (!disposed && revision === entry.visibilityRevision) {
-        store.setSnapshotDataUrl(surfaceKey, null);
-      }
-    }).catch((error: unknown) => {
-      if (revision === entry.visibilityRevision) {
-        entry.boundsSent = undefined;
-        entry.hidden = undefined;
-      }
-      reportBridgeError(error);
-    });
+    const needsReveal = entry.hidden !== false;
+
+    const showPromise =
+      needsReveal && typeof bridge.revealSurface === 'function'
+        ? (() => {
+            entry.hidden = false;
+            return bridge.revealSurface(surfaceKey, bounds);
+          })()
+        : bridge.syncBounds(surfaceKey, bounds).then(async () => {
+            if (disposed || occluded || revision !== entry.visibilityRevision) return;
+            if (entry.hidden !== false) {
+              entry.hidden = false;
+              await bridge.setOccluded(surfaceKey, false);
+            }
+          });
+
+    void showPromise
+      .then(async () => {
+        if (disposed || occluded || revision !== entry.visibilityRevision) return;
+        if (needsReveal) {
+          await waitForAnimationFrames(2);
+        }
+        if (!disposed && !occluded && revision === entry.visibilityRevision) {
+          applySurfaceSnapshot(surfaceKey, null);
+        }
+      })
+      .catch((error: unknown) => {
+        if (revision === entry.visibilityRevision) {
+          entry.boundsSent = undefined;
+          entry.hidden = undefined;
+        }
+        reportBridgeError(error);
+      });
   }
 
   function navigateSurface(surfaceKey: BrowserSurfaceKey, entry: TabSurfaceEntry, url: string, bounds: BrowserViewportBounds) {
@@ -270,6 +352,102 @@ export function connectBrowserSurface({
       releaseAll(Boolean(options?.preserveLiveTabs));
     },
   };
+}
+
+// ==============================
+// 私有快照解码、Blob URL 回收与帧同步辅助
+// ==============================
+
+function createSnapshotUrl(result: BrowserOccludedResult): string | null {
+  if (
+    result.snapshotBytes &&
+    result.snapshotBytes.byteLength > 0 &&
+    typeof Blob === 'function' &&
+    typeof URL !== 'undefined' &&
+    typeof URL.createObjectURL === 'function'
+  ) {
+    const bytesCopy = new Uint8Array(result.snapshotBytes.byteLength);
+    bytesCopy.set(result.snapshotBytes);
+    const blob = new Blob([bytesCopy], { type: result.snapshotMimeType ?? 'image/jpeg' });
+    return URL.createObjectURL(blob);
+  }
+  return result.snapshotDataUrl ?? null;
+}
+
+function revokeBlobUrlSafe(url: string, deferOneFrame: boolean): void {
+  if (typeof URL === 'undefined' || typeof URL.revokeObjectURL !== 'function') {
+    return;
+  }
+  const revoke = () => {
+    try {
+      URL.revokeObjectURL(url);
+    } catch {
+      // 忽略已释放的 Blob URL
+    }
+  };
+  if (
+    deferOneFrame &&
+    typeof window !== 'undefined' &&
+    typeof window.requestAnimationFrame === 'function'
+  ) {
+    window.requestAnimationFrame(() => revoke());
+    return;
+  }
+  revoke();
+}
+
+async function waitForSnapshotDecodedAndPainted(snapshotUrl: string): Promise<void> {
+  if (typeof window === 'undefined' || typeof window.requestAnimationFrame !== 'function') {
+    return;
+  }
+  const paintPromise = (async () => {
+    if (typeof Image === 'function') {
+      try {
+        const img = new Image();
+        img.src = snapshotUrl;
+        if (typeof img.decode === 'function') {
+          await img.decode();
+        }
+      } catch {
+        // 图片解码异常时仍推进帧等待，交由后续兜底
+      }
+    }
+    await waitForAnimationFrames(2);
+  })();
+
+  await new Promise<void>((resolve) => {
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(finish, SNAPSHOT_PAINT_TIMEOUT_MS);
+    void paintPromise.then(finish, finish);
+  });
+}
+
+function waitForAnimationFrames(count: number): Promise<void> {
+  if (
+    count <= 0 ||
+    typeof window === 'undefined' ||
+    typeof window.requestAnimationFrame !== 'function'
+  ) {
+    return Promise.resolve();
+  }
+  return new Promise<void>((resolve) => {
+    let remaining = count;
+    const step = () => {
+      remaining -= 1;
+      if (remaining <= 0) {
+        resolve();
+      } else {
+        window.requestAnimationFrame(step);
+      }
+    };
+    window.requestAnimationFrame(step);
+  });
 }
 
 function reportBridgeError(error: unknown): void {

@@ -476,6 +476,14 @@ html:not(.dark) .popover-glass {
   background-color: color-mix(in srgb, var(--popover) 99%, transparent);
 }
 
+/* 同进程透明子窗口 Portal 内跨窗毛玻璃无法模糊主窗口原生层，切换为 100% 纸墨实底保持清晰对比度（bugs/0156） */
+html :is([data-overlay-portal="true"] .popover-glass, .popover-glass[data-overlay-portal="true"]),
+html:not(.dark) :is([data-overlay-portal="true"] .popover-glass, .popover-glass[data-overlay-portal="true"]) {
+  background-color: var(--popover);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
 /* 输入舱一体化顶沿托盘悬浮磨砂玻璃材质（BUG 0119 / BUG 0129 / BUG 0151）：
  * 仅用于真正向上浮起覆在 ChatTimeline 之上的半透明待决策弹层；
  * 须保证祖先链路零 isolation: isolate / 外部 opacity Backdrop Root 截断，且投影仅向上/向侧扩散不压黑下方输入舱；

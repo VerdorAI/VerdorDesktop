@@ -466,4 +466,68 @@ describe('BrowserSurfaceManager', () => {
     expect(manager.hasSurface(eighteenthBusy)).toBe(true);
     manager.disposeAll();
   });
+
+  it('BUG 0156 · 两阶段双缓冲冻结在落屏回执前保持原生视图可见、优先 JPEG 二进制、支持 180ms 超时兜底与单跳原子恢复', async () => {
+    const { manager, created } = createHarness();
+    await manager.navigate('pane-0', 'https://example.test/live', bounds);
+    const view = created[0];
+
+    const jpegBytes = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x01, 0x02]);
+    let resolveCapture!: (img: unknown) => void;
+    view.webContents.capturePage.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveCapture = resolve;
+        }) as unknown as ReturnType<PreviewContents['capturePage']>,
+    );
+
+    // 1. deferHide: true 发起截帧时绝不提前 setVisible(false)
+    const freezePromise = manager.setOccluded('pane-0', true, { deferHide: true });
+    expect(view.visible).toBe(true);
+
+    resolveCapture({
+      isEmpty: () => false,
+      toJPEG: vi.fn((quality: number) => {
+        expect(quality).toBe(90);
+        return jpegBytes;
+      }),
+      toDataURL: () => snapshotDataUrl,
+    });
+    const freezeResult = await freezePromise;
+    expect(freezeResult.snapshotMimeType).toBe('image/jpeg');
+    expect(freezeResult.snapshotBytes).toBeInstanceOf(Uint8Array);
+    expect(Array.from(freezeResult.snapshotBytes ?? [])).toEqual(Array.from(jpegBytes));
+    expect(typeof freezeResult.freezeToken).toBe('number');
+    // 在渲染层回执落屏前原生视图仍保持可见（0 空白闪帧）
+    expect(view.visible).toBe(true);
+
+    // 过期/错误令牌不得误隐藏
+    manager.commitOccludedHidden('pane-0', (freezeResult.freezeToken ?? 0) + 999);
+    expect(view.visible).toBe(true);
+
+    // 正确令牌回执后才正式隐藏原生视图
+    manager.commitOccludedHidden('pane-0', freezeResult.freezeToken!);
+    expect(view.visible).toBe(false);
+
+    // 2. 单跳原子 revealSurface 同时同步新边界并恢复可见
+    await manager.revealSurface('pane-0', { x: 120, y: 90, width: 420, height: 300, insetPx: 0 });
+    expect(view.visible).toBe(true);
+    expect(view.bounds).toEqual({ x: 120, y: 90, width: 420, height: 300 });
+
+    // 3. 若渲染层异常未回执，180ms 兜底定时器自动隐藏原生视图防止永久盖住模态层
+    vi.useFakeTimers();
+    try {
+      const fallbackFreeze = manager.setOccluded('pane-0', true, { deferHide: true });
+      await fallbackFreeze;
+      expect(view.visible).toBe(true);
+      vi.advanceTimersByTime(179);
+      expect(view.visible).toBe(true);
+      vi.advanceTimersByTime(1);
+      expect(view.visible).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+
+    manager.disposeAll();
+  });
 });
