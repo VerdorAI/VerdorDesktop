@@ -17,6 +17,11 @@
 import * as React from 'react';
 import { resolveEffectiveMotionMode, type ResolvedMotionMode } from '@/lib/motion';
 import { useUiStore } from '@/stores/ui.store';
+import {
+  buildGenieFrame,
+  GENIE_CROSSFADE_START,
+  GENIE_MASK_FADE,
+} from './magic-send-genie-geometry';
 
 // ==============================
 // 导出常量、状态队列与触发参数契约
@@ -24,9 +29,6 @@ import { useUiStore } from '@/stores/ui.store';
 
 /** macOS Genie 飞行标准时长（单位：`ms`，`full` 动效档位）。 */
 export const MAGIC_SEND_GENIE_DURATION_MS = 460;
-
-/** 接近目标时开始执行「飞行体渐出 + 真实气泡进入」交叉溶解的进度起点。 */
-const GENIE_CROSSFADE_START = 0.62;
 
 /** 真实对话气泡开始顺势淡入浮现的进度起点。 */
 const TARGET_ENTER_START = 0.66;
@@ -334,12 +336,12 @@ export function triggerMessageGenieLaunch({
     height: initialTargetRect.height,
   };
 
-  const sx = srcRect.left + srcRect.width / 2;
-  const sy = srcRect.top + srcRect.height / 2;
-  const sw = Math.max(12, Math.min(20, srcRect.width * 0.46));
-
-  const computedTarget = window.getComputedStyle(targetEl);
-  const borderRadiusPx = parseFloat(computedTarget.borderRadius) || 12;
+  const neck = {
+    right: srcRect.right - srcRect.width * 0.14,
+    width: Math.max(8, srcRect.width * 0.6),
+    y: srcRect.top + srcRect.height / 2,
+  };
+  let borderRadiusPx = 12;
 
   const clipId = `verdor-genie-clip-${++genieClipSeed}`;
   const svgNS = 'http://www.w3.org/2000/svg';
@@ -383,10 +385,12 @@ export function triggerMessageGenieLaunch({
     const style = window.getComputedStyle(bubble);
     foText.style.font = style.font;
     foText.style.letterSpacing = style.letterSpacing;
-    const markdown = bubble.querySelector<HTMLElement>('[data-md-profile="chat-user"]');
-    const content = markdown?.getBoundingClientRect();
-    if (markdown && content && content.width > 0) {
-      const preview = markdown.cloneNode(true) as HTMLElement;
+    borderRadiusPx = parseFloat(style.borderRadius) || 12;
+    // UserMessageContent 的附件与 Markdown 是兄弟节点，复制整个内容盒以保持原排版。
+    const body = bubble.firstElementChild;
+    const content = body?.getBoundingClientRect();
+    if (body && content && content.width > 0) {
+      const preview = body.cloneNode(true) as Element;
       preview.removeAttribute('id');
       preview.querySelectorAll('[id]').forEach((node) => node.removeAttribute('id'));
       foText.replaceChildren(preview);
@@ -509,10 +513,7 @@ export function triggerMessageGenieLaunch({
       if (liveRect.width >= 4 && liveRect.height >= 4) {
         const trueTop = liveRect.top - appliedOffsetY;
         const trueBottom = liveRect.bottom - appliedOffsetY;
-        if (
-          appliedOffsetY === 0 &&
-          (liveRect.width !== lastRect.width || liveRect.height !== lastRect.height)
-        ) {
+        if (liveRect.width !== lastRect.width || liveRect.height !== lastRect.height) {
           syncPreview(currentTargetEl, liveRect);
         }
         lastRect = {
@@ -528,64 +529,18 @@ export function triggerMessageGenieLaunch({
 
     const rawT = Math.max(0, Math.min(1, (now - startTime) / MAGIC_SEND_GENIE_DURATION_MS));
 
-    // 紧凑柔和的双相进度：顶沿率先飞向目标（leadP），底沿滞后 8% 丝滑抽离（trailP）
-    const leadRaw = Math.min(1, rawT / 0.84);
-    const leadP = 1 - Math.pow(1 - leadRaw, 3);
-
-    const trailRaw = Math.max(0, Math.min(1, (rawT - 0.08) / 0.92));
-    const trailP = 1 - Math.pow(1 - trailRaw, 3.2);
-
-    const targetCx = lastRect.left + lastRect.width / 2;
-    const topY = sy + (lastRect.top - sy) * leadP;
-    const botY = sy + (lastRect.bottom - sy) * trailP;
-
-    const topWidthP = Math.pow(leadP, 0.72);
-    const botWidthP = Math.pow(trailP, 1.3);
-
-    const topW = sw + (lastRect.width - sw) * topWidthP;
-    const botW = sw + (lastRect.width - sw) * botWidthP;
-
-    const topCx = sx + (targetCx - sx) * Math.pow(leadP, 0.88);
-    const botCx = sx + (targetCx - sx) * Math.pow(trailP, 1.12);
-
-    const xTL = topCx - topW / 2;
-    const xTR = topCx + topW / 2;
-    const xBL = botCx - botW / 2;
-    const xBR = botCx + botW / 2;
-
-    const spanH = Math.max(4, botY - topY);
-    const rTop = Math.min(borderRadiusPx, topW * 0.35, spanH * 0.45);
-    const rBot = Math.min(borderRadiusPx, botW * 0.35, spanH * 0.45);
-
-    // 标志性 macOS Genie 双 S 贝塞尔侧边轮廓
-    const cy1 = topY + spanH * 0.44;
-    const cy2 = topY + spanH * 0.56;
-
-    const d = [
-      `M ${(xTL + rTop).toFixed(1)} ${topY.toFixed(1)}`,
-      `L ${(xTR - rTop).toFixed(1)} ${topY.toFixed(1)}`,
-      `Q ${xTR.toFixed(1)} ${topY.toFixed(1)} ${xTR.toFixed(1)} ${(topY + rTop).toFixed(1)}`,
-      `C ${xTR.toFixed(1)} ${cy1.toFixed(1)} ${xBR.toFixed(1)} ${cy2.toFixed(1)} ${xBR.toFixed(1)} ${(botY - rBot).toFixed(1)}`,
-      `Q ${xBR.toFixed(1)} ${botY.toFixed(1)} ${(xBR - rBot).toFixed(1)} ${botY.toFixed(1)}`,
-      `L ${(xBL + rBot).toFixed(1)} ${botY.toFixed(1)}`,
-      `Q ${xBL.toFixed(1)} ${botY.toFixed(1)} ${xBL.toFixed(1)} ${(botY - rBot).toFixed(1)}`,
-      `C ${xBL.toFixed(1)} ${cy2.toFixed(1)} ${xTL.toFixed(1)} ${cy1.toFixed(1)} ${xTL.toFixed(1)} ${(topY + rTop).toFixed(1)}`,
-      `Q ${xTL.toFixed(1)} ${topY.toFixed(1)} ${(xTL + rTop).toFixed(1)} ${topY.toFixed(1)}`,
-      'Z',
-    ].join(' ');
+    const { d, preview, topY } = buildGenieFrame(neck, lastRect, borderRadiusPx, rawT);
 
     shapePath.setAttribute('d', d);
     clipShape.setAttribute('d', d);
     shapePath.style.opacity = '0.96';
 
-    // 文字严禁超过 1.0 倍拉伸（防止中段拖尾拉高时字形变形）
-    const textCx = topCx + (botCx - topCx) * (1 - leadRaw) * 0.5;
-    const textWidth = topW + (botW - topW) * (1 - leadRaw) * 0.28;
-    const textScaleX = Math.min(1, Math.max(0.32, textWidth / lastRect.width));
-    const textScaleY = Math.min(1, Math.max(0.36, spanH / Math.max(1, lastRect.height)));
-    const tx = textCx - (lastRect.width * textScaleX) / 2;
-    textLayer.style.transform = `translate(${tx}px, ${topY}px) scale(${textScaleX}, ${textScaleY})`;
-    textLayer.style.opacity = String(Math.min(1, Math.max(0, (rawT - 0.1) / 0.34)));
+    // 等比缩放且与轮廓共用裁切路径，颈部未舒展前不显示预览。
+    textLayer.style.transform = `translate(${preview.x}px, ${topY}px) scale(${preview.scale})`;
+    textLayer.style.width = `${lastRect.width}px`;
+    textLayer.style.height = `${lastRect.height}px`;
+    textLayer.style.maskImage = `linear-gradient(black ${preview.reveal - GENIE_MASK_FADE}px, transparent ${preview.reveal}px)`;
+    textLayer.style.opacity = String(preview.opacity);
 
     // 末段交叉溶解：快抵达目标时整层 SVG 飞行幻影柔和渐出，真实对话气泡同步顺势轻浮进入，彻底消除硬切与亚像素闪动
     const fadeOutRaw = Math.max(0, Math.min(1, (rawT - GENIE_CROSSFADE_START) / (1 - GENIE_CROSSFADE_START)));
