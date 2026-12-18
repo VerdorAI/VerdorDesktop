@@ -314,9 +314,12 @@ describe('Model Catalog Resolution & Context Window Accuracy', () => {
       }),
     );
 
-    // 100k / 1M = 10% (instead of cumulative 660k / 200k = 100%)
-    expect(html).toContain('10%');
-    expect(html).toContain('100k / 1M');
+    // 100k / 1M = 10% (instead of cumulative 660k / 200k = 100%)；底栏仅保留百分比居左 + 圆环居右，摘要保留在 title
+    expect(html).toContain('>10%<');
+    expect(html).toContain('title="上下文 10% · 100k / 1M · 思考 2.1k"');
+    expect(html.indexOf('data-slot="context-strip-window-percent"')).toBeLessThan(
+      html.indexOf('data-slot="context-strip-window-ring"'),
+    );
   });
 
   it('gracefully degrades resolveModelMetadataViaConnect on HTTP 404/501 unimplemented daemons', async () => {

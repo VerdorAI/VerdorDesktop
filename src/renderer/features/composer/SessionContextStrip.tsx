@@ -10,7 +10,6 @@
 import * as React from 'react';
 import { Popover } from '@base-ui/react/popover';
 import {
-  ChevronDown,
   Minimize2,
   RefreshCw,
   X,
@@ -242,6 +241,7 @@ const LIVE_PLAN_CANDIDATE_PROVIDERS = new Set([
   'codex',
   'claude-code',
   'antigravity',
+  'grok',
   'gemini',
   'copilot',
 ]);
@@ -544,13 +544,22 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
     let planPrefix = '';
     let primaryText = '';
     let hoverSummary = displayName;
-    let toneClass = 'text-muted-foreground hover:text-foreground';
-    let dotClass = 'bg-muted-foreground/60';
+    let triggerSurfaceClass =
+      'bg-foreground/[0.045] text-muted-foreground hover:bg-accent/75 hover:text-foreground';
+    let barFillClass = 'bg-foreground/70';
+    let windowLabelClass = 'text-muted-foreground';
+    let percentTextClass = 'text-foreground';
+    let statusDotClass = 'bg-muted-foreground/55';
+    let barFillWidth = 0;
 
     switch (quotaSummary.kind) {
       case 'window': {
         planPrefix = quotaSummary.planLabel;
         primaryText = `${quotaSummary.windowLabel}剩余 ${quotaSummary.remainingText}`;
+        barFillWidth =
+          quotaSummary.remainingPercent <= 0
+            ? 0
+            : Math.max(8, Math.min(100, quotaSummary.remainingPercent));
         const resetHint = formatResetDisplay(quotaSummary.window.resetsAtUnixMs, nowMs);
         hoverSummary = [
           displayName,
@@ -562,14 +571,16 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
           .filter(Boolean)
           .join(' · ');
         if (quotaSummary.severity.tier === 'critical') {
-          toneClass = 'text-destructive hover:bg-destructive/10';
-          dotClass = 'bg-destructive';
+          triggerSurfaceClass = 'bg-destructive/10 text-destructive hover:bg-destructive/16';
+          barFillClass = 'bg-destructive';
+          windowLabelClass = 'text-destructive/85';
+          percentTextClass = 'text-destructive';
         } else if (quotaSummary.emphasized || quotaSummary.severity.tier === 'warning') {
-          toneClass = 'text-[var(--verdor-amber)] hover:bg-[var(--verdor-amber)]/12';
-          dotClass = 'bg-[var(--verdor-amber)]';
-        } else {
-          toneClass = 'text-muted-foreground hover:text-foreground';
-          dotClass = 'bg-primary';
+          triggerSurfaceClass =
+            'bg-[var(--verdor-amber)]/10 text-[var(--verdor-amber)] hover:bg-[var(--verdor-amber)]/16';
+          barFillClass = 'bg-[var(--verdor-amber)]';
+          windowLabelClass = 'text-[var(--verdor-amber)]/85';
+          percentTextClass = 'text-[var(--verdor-amber)]';
         }
         break;
       }
@@ -587,8 +598,8 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
         primaryText = quotaSummary.label;
         hoverSummary = `${displayName} · ${primaryText}`;
         if (quotaSummary.kind === 'auth_expired') {
-          toneClass = 'text-destructive hover:bg-destructive/10';
-          dotClass = 'bg-destructive';
+          triggerSurfaceClass = 'bg-destructive/10 text-destructive hover:bg-destructive/16';
+          statusDotClass = 'bg-destructive';
         }
         break;
       }
@@ -605,20 +616,57 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
           aria-label={hoverSummary}
           title={hoverSummary}
           className={cn(
-            'inline-flex h-6 max-w-full items-center gap-1.5 rounded-md px-2 text-[11.5px] font-medium tabular tx-fast cursor-pointer hover:bg-accent/70',
-            toneClass,
+            'inline-flex h-6 max-w-full items-center gap-1.5 rounded-full px-2 text-[11.5px] tabular tx-fast cursor-pointer',
+            triggerSurfaceClass,
           )}
         >
-          <span className={cn('size-1.5 shrink-0 rounded-full', dotClass)} aria-hidden="true" />
-          {planPrefix ? (
-            <span className="hidden shrink-0 sm:inline">{planPrefix} ·</span>
-          ) : null}
-          <span className="truncate">{primaryText}</span>
-          <ChevronDown
-            className={cn('size-3 shrink-0 opacity-70 tx-fast', quotaOpen && 'rotate-180')}
-            strokeWidth={1.8}
-            aria-hidden="true"
-          />
+          {quotaSummary.kind === 'window' ? (
+            <>
+              <span
+                data-slot="context-strip-quota-mini-bar"
+                aria-hidden="true"
+                className="relative h-[5px] w-6 shrink-0 overflow-hidden rounded-full bg-foreground/15 dark:bg-foreground/18"
+              >
+                <span
+                  className={cn('block h-full rounded-full', barFillClass)}
+                  style={{ width: `${barFillWidth}%` }}
+                />
+              </span>
+              <span
+                data-slot="context-strip-quota-window-label"
+                className={cn('shrink-0 truncate', windowLabelClass)}
+              >
+                {quotaSummary.windowLabel}
+              </span>
+              <span
+                data-slot="context-strip-quota-percent"
+                className={cn('shrink-0 font-mono font-medium', percentTextClass)}
+              >
+                {quotaSummary.remainingText}
+              </span>
+            </>
+          ) : (
+            <>
+              <span
+                data-slot="context-strip-quota-status-indicator"
+                aria-hidden="true"
+                className={cn(
+                  quotaSummary.kind === 'inspect_groups'
+                    ? 'inline-flex h-[5px] w-5 shrink-0 items-center gap-[2px]'
+                    : 'size-1.5 shrink-0 rounded-full',
+                  quotaSummary.kind === 'inspect_groups' ? '' : statusDotClass,
+                )}
+              >
+                {quotaSummary.kind === 'inspect_groups' ? (
+                  <>
+                    <span className="h-full flex-1 rounded-full bg-foreground/25" />
+                    <span className="h-full flex-1 rounded-full bg-foreground/15" />
+                  </>
+                ) : null}
+              </span>
+              <span className="truncate font-medium">{primaryText}</span>
+            </>
+          )}
         </Popover.Trigger>
 
         <Popover.Portal>
@@ -809,12 +857,20 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
     );
   };
 
+  const ctxTitle = effectiveContextUsage
+    ? `上下文 ${ctxPct}% · ${formatCompactTokenCount(effectiveContextUsage.usedTokens)} / ${formatCompactTokenCount(effectiveContextUsage.maxTokens)}${
+        (effectiveContextUsage.thoughtTokens ?? 0) > 0
+          ? ` · 思考 ${formatCompactTokenCount(effectiveContextUsage.thoughtTokens ?? 0)}`
+          : ''
+      }`
+    : '';
+
   return (
     <div
       data-slot="session-context-strip"
       data-mode={mode}
       className={cn(
-        'flex min-h-[26px] flex-wrap items-center justify-between gap-x-2 gap-y-1 px-1.5 pt-1.5 text-[11.5px] text-muted-foreground select-none',
+        'flex min-h-[26px] items-center justify-between gap-2 px-1.5 pt-1.5 text-[11.5px] text-muted-foreground select-none',
         className,
       )}
     >
@@ -823,17 +879,29 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
         {renderLeftQuotaTrigger()}
       </div>
 
-      {/* 底栏右侧：对话态上下文窗口占用与一键压缩（独立于左侧额度） */}
+      {/* 底栏右侧：对话态最右端极简上下文占比与进度环（百分比居左、圆圈居右） */}
       {!isWelcome && effectiveContextUsage ? (
-        <div data-slot="context-strip-right" className="flex shrink-0 items-center gap-1">
+        <div data-slot="context-strip-right" className="ml-auto flex shrink-0 items-center gap-1">
           <Popover.Root open={ctxOpen} onOpenChange={setCtxOpen}>
             <Popover.Trigger
               type="button"
               data-slot="context-strip-window-trigger"
-              className="inline-flex h-6 items-center gap-1.5 rounded-md px-2 font-mono text-[11px] tabular text-muted-foreground tx-fast cursor-pointer hover:bg-accent/70 hover:text-foreground"
-              title="查看上下文窗口用量与一键压缩"
+              aria-label={ctxTitle}
+              title={ctxTitle}
+              className={cn(
+                'inline-flex h-6 items-center gap-1.5 rounded-full px-2 font-mono text-[11.5px] font-medium tabular tx-fast cursor-pointer hover:bg-accent/75',
+                ctxNearLimit
+                  ? 'text-[var(--verdor-amber)]'
+                  : 'text-muted-foreground hover:text-foreground',
+              )}
             >
-              <svg className="size-3 shrink-0 -rotate-90" viewBox="0 0 20 20" aria-hidden="true">
+              <span data-slot="context-strip-window-percent">{ctxPct}%</span>
+              <svg
+                data-slot="context-strip-window-ring"
+                className="size-3.5 shrink-0 -rotate-90"
+                viewBox="0 0 20 20"
+                aria-hidden="true"
+              >
                 <circle
                   cx="10"
                   cy="10"
@@ -841,28 +909,20 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
                   fill="none"
                   stroke="currentColor"
                   strokeOpacity="0.22"
-                  strokeWidth="3"
+                  strokeWidth="2.8"
                 />
                 <circle
                   cx="10"
                   cy="10"
                   r="7"
                   fill="none"
-                  stroke="var(--primary)"
-                  strokeWidth="3"
+                  stroke={ctxNearLimit ? 'var(--verdor-amber)' : 'var(--primary)'}
+                  strokeWidth="2.8"
                   strokeDasharray={String(circleCircumference)}
                   strokeDashoffset={strokeDashoffset}
                   strokeLinecap="round"
                 />
               </svg>
-              <span>{ctxPct}%</span>
-              <span className="hidden opacity-75 sm:inline">
-                · {formatCompactTokenCount(effectiveContextUsage.usedTokens)} /{' '}
-                {formatCompactTokenCount(effectiveContextUsage.maxTokens)}
-                {(effectiveContextUsage.thoughtTokens ?? 0) > 0
-                  ? ` · 思考 ${formatCompactTokenCount(effectiveContextUsage.thoughtTokens ?? 0)}`
-                  : ''}
-              </span>
             </Popover.Trigger>
             <Popover.Portal>
               <Popover.Positioner

@@ -261,8 +261,8 @@ const IMAGE_MIME_OR_EXT = /^image\/|\.(?:png|jpe?g|gif|webp|svg|bmp|ico|avif)$/i
  * - **光标处行内混排富文本**：内部由 {@link InlineRichEditor} 驱动，支持 `@`（Daemon 内置文件/图片/历史对话）、
  *   `#`（插件开放扩展）、`/`（内建指令与 Skill 兼容）三路触发与无内部 `×` 的原子芯片键盘跟随删除；
  * - **认知顺序工具栏**：左侧单一 `+` 聚合菜单，右侧严格遵循 **`Provider` 在前 → `模型/Effort/速度` 在后 → 发送**；
- * - **卡片下方会话上下文底座带**：由 {@link SessionContextStrip} 呈现执行主机、已挂载项目、技能开关
- *   （复用既有 `SessionSkillsPopover`）及对话态上下文窗口大小与一键 `/compact`。
+ * - **卡片下方会话上下文底座带**：由 {@link SessionContextStrip} 呈现左侧极简套餐剩余额度胶囊与无头浮卡，
+ *   以及右侧对话态上下文占比（百分比居左、圆环居右）与一键 `/compact` 压缩。
  */
 const EMPTY_PROTO_CONFIG_OPTIONS: readonly ProtoSessionConfigOption__Output[] = [];
 

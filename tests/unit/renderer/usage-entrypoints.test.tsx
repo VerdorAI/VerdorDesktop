@@ -150,12 +150,41 @@ describe('剩余额度与极简对话底栏（design/0066 · plan/0069）', () =
     );
 
     expect(welcomeHtml).toContain('data-slot="context-strip-quota-trigger"');
-    expect(welcomeHtml).toContain('Plus ·');
-    expect(welcomeHtml).toContain('7 天剩余 18%');
+    expect(welcomeHtml).toContain('data-slot="context-strip-quota-mini-bar"');
+    expect(welcomeHtml).toContain('data-slot="context-strip-quota-window-label"');
+    expect(welcomeHtml).toContain('>7 天<');
+    expect(welcomeHtml).toContain('data-slot="context-strip-quota-percent"');
+    expect(welcomeHtml).toContain('>18%<');
+    expect(welcomeHtml).toContain('Codex · Plus · 7 天剩余 18%');
     // 右侧无上下文时留空，且绝不渲染旧版项目或技能选择器
     expect(welcomeHtml).not.toContain('data-slot="context-strip-window-trigger"');
     expect(welcomeHtml).not.toContain('data-slot="session-skills-popover"');
     expect(welcomeHtml).not.toContain('添加项目');
+
+    // 对话态右端极简上下文仅保留百分比在圆圈左侧，删除行内 token/思考后缀并稳居最右
+    const chatHtml = renderToStaticMarkup(
+      React.createElement(SessionContextStrip, {
+        mode: 'chat',
+        sessionId: 'sess-strip-1',
+        providerId: 'codex',
+        contextUsage: {
+          usedTokens: 116_000,
+          maxTokens: 1_000_000,
+          thoughtTokens: 7_000,
+        },
+      }),
+    );
+    expect(chatHtml).toContain('data-slot="context-strip-right"');
+    expect(chatHtml).toContain('ml-auto');
+    expect(chatHtml).toContain('data-slot="context-strip-window-trigger"');
+    const percentIdx = chatHtml.indexOf('data-slot="context-strip-window-percent"');
+    const ringIdx = chatHtml.indexOf('data-slot="context-strip-window-ring"');
+    expect(percentIdx).toBeGreaterThan(-1);
+    expect(ringIdx).toBeGreaterThan(percentIdx);
+    expect(chatHtml).toContain('>12%<');
+    // 行内不再显示“· 116k / 1M · 思考 7.0k”，完整摘要保留在悬停 title 中
+    expect(chatHtml).not.toContain('>· 116k / 1M');
+    expect(chatHtml).toContain('title="上下文 12% · 116k / 1M · 思考 7.0k"');
 
     // Antigravity 分组未确认模型归属时显示「查看额度」而非跨组猜测
     const now = Date.now();
