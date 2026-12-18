@@ -1,8 +1,10 @@
 /**
- * `[Renderer]` 幽篁「用量」右侧全高悬浮详情抽屉（`Usage RSide`，对应 `design/0056 §二.2.4`）。
+ * `[Renderer]` 幽篁「用量」右侧全高悬浮详情抽屉（`Usage RSide`，对应 `design/0056 §二.2.4`、`design/0066`）。
  *
  * @remarks
- * - 展示单助手完整订阅配额窗口（主窗口 + 模型子桶 + 可选超额/余额）、模型四维 Token 拆分与 Top 5 高消耗对话；
+ * - 去机械顶/底横线与内嵌小卡多层套娃，改用柔和无边框表面分层与清晰留白；
+ * - 展示单助手完整订阅配额窗口（精密线性轨道 + 时间流逝预期参考刻度线 + 绝对重置时间）、
+ *   单助手近期趋势微图（消费后端已返回的 `detail.dailyBuckets`）、模型四色构成拆分与 Top 5 高消耗对话；
  * - 限流或鉴权失效时严格按 `spec/0007` 三段式呈现（自然语言说明 + 恢复操作 + 默认折叠的「技术详情」安全诊断码）；
  * - 底部粘性动作栏提供带冷却保护的「刷新此助手额度」与直达「管理登录与配置」。
  */
@@ -25,12 +27,22 @@ import type {
 } from '@shared/types/index';
 import { AiBrandIcon } from '@/components/icons';
 import { Button } from '@/components/ui/button';
+import {
+  ProviderMiniAreaChart,
+  type ProviderMiniTrendPoint,
+} from '@/components/ui/chart';
+import { resolveEffectiveMotionMode } from '@/lib/motion';
 import { cn } from '@/lib/utils';
+import { useUiStore } from '@/stores/ui.store';
 import {
   buildRateLimitNotice,
+  buildTokenComposition,
   computeRemainingPercent,
+  computeWindowExpectedRemainingPercent,
   formatCooldownMinutes,
   formatDataSourceLabel,
+  formatDayKeyFull,
+  formatDayKeyShort,
   formatFreshness,
   formatQuotaWindowLabel,
   formatRemainingPercent,
@@ -68,7 +80,7 @@ export interface UsageRSideProps {
 }
 
 // ==============================
-// 私有金额与子区块渲染辅助
+// 私有金额与原始值格式化辅助
 // ==============================
 
 function formatCurrencyAmount(amount: number, currency: string): string {
@@ -123,6 +135,10 @@ export const UsageRSide: React.FC<UsageRSideProps> = ({
   onOpenSession,
   onManageAuth,
 }) => {
+  const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
+  const isWindowVisible = useUiStore((s) => s.isWindowVisible);
+  const effectiveMotionMode = resolveEffectiveMotionMode(resolvedMotionMode, isWindowVisible);
+
   const snapshot = detail?.snapshot ?? fallbackSnapshot;
   const displayName = snapshot?.displayName || providerId;
   const iconKey = snapshot?.iconKey || providerId;
@@ -143,6 +159,36 @@ export const UsageRSide: React.FC<UsageRSideProps> = ({
 
   const models = detail?.models ?? [];
   const topSessions = (detail?.topSessions ?? []).slice(0, 5);
+  const windowGroups = React.useMemo(
+    () => (snapshot ? groupQuotaWindows(snapshot.windows) : []),
+    [snapshot],
+  );
+
+  // 消费后端返回的 detail.dailyBuckets 绘制单助手近期趋势微图
+  const providerTrendPoints = React.useMemo<readonly ProviderMiniTrendPoint[]>(() => {
+    const raw = detail?.dailyBuckets ?? [];
+    if (raw.length === 0) return [];
+    return raw.map((bucket) => {
+      const providerUsage = bucket.byProvider[providerId] ?? bucket.total;
+      return {
+        dayKey: bucket.dayKey,
+        dayLabel: formatDayKeyShort(bucket.dayKey),
+        fullLabel: formatDayKeyFull(bucket.dayKey),
+        value: sumUsageTokens(providerUsage),
+        turnCount: bucket.turnCount,
+      };
+    });
+  }, [detail?.dailyBuckets, providerId]);
+
+  const providerTrendTotal = React.useMemo(
+    () => providerTrendPoints.reduce((sum, pt) => sum + pt.value, 0),
+    [providerTrendPoints],
+  );
+  const providerTrendPeak = React.useMemo(
+    () => providerTrendPoints.reduce((max, pt) => Math.max(max, pt.value), 0),
+    [providerTrendPoints],
+  );
+  const hasProviderTrend = providerTrendPoints.length > 0 && providerTrendTotal > 0;
 
   return (
     <div
@@ -150,8 +196,8 @@ export const UsageRSide: React.FC<UsageRSideProps> = ({
       data-provider-id={providerId}
       className="flex h-full min-h-0 flex-col bg-card text-foreground select-none"
     >
-      {/* 顶栏：品牌图标 + 名称 + 套餐铭牌 + 关闭按钮 */}
-      <header className="flex shrink-0 items-center justify-between gap-2.5 border-b border-border/80 px-4 py-3">
+      {/* 顶栏：去机械横线，品牌标 + 名称 + 套餐铭牌 + 脱敏账号与来源 */}
+      <header className="flex shrink-0 items-start justify-between gap-2.5 px-4.5 pt-4 pb-3">
         <div className="flex min-w-0 items-center gap-2.5">
           <AiBrandIcon
             brand={iconKey}
@@ -161,12 +207,21 @@ export const UsageRSide: React.FC<UsageRSideProps> = ({
             framed
             fallbackName={displayName}
           />
-          <div className="flex min-w-0 items-center gap-2">
-            <h2 className="truncate text-[14px] font-medium text-foreground">{displayName}</h2>
-            {planLabel ? (
-              <span className="shrink-0 rounded-sm bg-secondary px-1.5 py-0.5 text-[11px] font-medium text-secondary-foreground">
-                {planLabel}
-              </span>
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <h2 className="truncate text-[14.5px] font-medium text-foreground">{displayName}</h2>
+              {planLabel ? (
+                <span className="shrink-0 whitespace-nowrap rounded-sm bg-secondary/75 px-1.5 py-0.5 text-[10.5px] font-medium text-muted-foreground">
+                  {planLabel}
+                </span>
+              ) : null}
+            </div>
+            {snapshot ? (
+              <div className="mt-0.5 truncate text-[11px] text-muted-foreground select-text">
+                {snapshot.maskedAccount
+                  ? `${snapshot.maskedAccount} · ${formatDataSourceLabel(snapshot.dataSource)}`
+                  : formatDataSourceLabel(snapshot.dataSource)}
+              </div>
             ) : null}
           </div>
         </div>
@@ -183,11 +238,11 @@ export const UsageRSide: React.FC<UsageRSideProps> = ({
       </header>
 
       {/* 主体滚动区 */}
-      <div className="contain-panel min-h-0 flex-1 space-y-5 overflow-y-auto px-4 py-4">
+      <div className="contain-panel min-h-0 flex-1 space-y-5.5 overflow-y-auto px-4.5 pt-1 pb-5">
         {/* 区块 1：账号与全部实时额度窗口 */}
-        <section data-slot="usage-rside-quota-section" className="space-y-3">
+        <section data-slot="usage-rside-quota-section" className="space-y-2.5">
           <div className="flex items-center justify-between gap-2">
-            <h3 className="text-[12px] font-medium text-muted-foreground">账号与订阅额度</h3>
+            <h3 className="text-[11.5px] font-medium text-muted-foreground">订阅剩余额度窗口</h3>
             {snapshot?.fetchedAtUnixMs ? (
               <span className="text-[11px] text-muted-foreground tabular">
                 {formatFreshness(snapshot.fetchedAtUnixMs, nowMs)}
@@ -195,45 +250,39 @@ export const UsageRSide: React.FC<UsageRSideProps> = ({
             ) : null}
           </div>
 
-          {snapshot ? (
-            <div className="rounded-lg bg-secondary/45 px-3 py-2.5 text-[12px]">
-              <div className="flex items-center justify-between gap-2">
-                <span className="truncate font-medium text-foreground select-text">
-                  {snapshot.maskedAccount || displayName}
-                </span>
-                {snapshot.planLabel ? (
-                  <span className="shrink-0 text-[11.5px] text-muted-foreground">
-                    {snapshot.planLabel}
-                  </span>
-                ) : null}
-              </div>
-              <div className="mt-1 text-[11px] text-muted-foreground">
-                {formatDataSourceLabel(snapshot.dataSource)}
-              </div>
-            </div>
-          ) : null}
-
           {/* 三段式降级/异常反馈（说明 + 恢复动作 + 默认折叠「技术详情」） */}
           {snapshot && isDegraded ? (
             <div
               data-slot="usage-rside-degraded-notice"
               data-fetch-status={fetchStatus}
               className={cn(
-                'rounded-lg border px-3 py-2.5 text-[12px]',
+                'rounded-lg px-3 py-2.5 text-[12px]',
                 isAuthExpired
-                  ? 'border-destructive/30 bg-destructive/8 text-destructive'
+                  ? 'bg-destructive/10 text-destructive'
                   : isRateLimited
-                    ? 'border-[var(--verdor-amber)]/35 bg-[var(--verdor-amber)]/10 text-[var(--verdor-amber)]'
-                    : 'border-border bg-secondary/55 text-muted-foreground',
+                    ? 'bg-[var(--verdor-amber)]/11 text-[var(--verdor-amber)]'
+                    : 'bg-secondary/55 text-muted-foreground',
               )}
             >
               <div className="flex items-start gap-2">
                 {isAuthExpired ? (
-                  <KeyRound className="mt-0.5 size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                  <KeyRound
+                    className="mt-0.5 size-3.5 shrink-0"
+                    strokeWidth={1.75}
+                    aria-hidden="true"
+                  />
                 ) : isRateLimited ? (
-                  <Clock className="mt-0.5 size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                  <Clock
+                    className="mt-0.5 size-3.5 shrink-0"
+                    strokeWidth={1.75}
+                    aria-hidden="true"
+                  />
                 ) : (
-                  <AlertCircle className="mt-0.5 size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                  <AlertCircle
+                    className="mt-0.5 size-3.5 shrink-0"
+                    strokeWidth={1.75}
+                    aria-hidden="true"
+                  />
                 )}
                 <div className="min-w-0 flex-1 space-y-2">
                   <p className="leading-snug">
@@ -283,7 +332,7 @@ export const UsageRSide: React.FC<UsageRSideProps> = ({
                       <summary className="cursor-pointer font-medium hover:text-foreground">
                         技术详情
                       </summary>
-                      <div className="mt-1.5 rounded-sm bg-card/80 px-2 py-1.5 font-mono text-[11px] text-foreground select-text">
+                      <div className="mt-1.5 rounded-sm bg-card/85 px-2 py-1.5 font-mono text-[11px] text-foreground select-text">
                         诊断码：{snapshot.diagnosticCode}
                       </div>
                     </details>
@@ -293,34 +342,37 @@ export const UsageRSide: React.FC<UsageRSideProps> = ({
             </div>
           ) : null}
 
-          {/* 全部实时额度窗口明细（按模型组展开，并列剩余、已用与绝对重置时间） */}
-          {isLivePlan && snapshot && snapshot.windows.length > 0 ? (
-            <div data-slot="usage-rside-windows-list" className="space-y-3">
+          {/* 全部实时额度窗口明细（按模型组承托于柔和无框表面，精密线性轨道 + 绝对重置时间） */}
+          {isLivePlan && snapshot && windowGroups.length > 0 ? (
+            <div data-slot="usage-rside-windows-list" className="space-y-2.5">
               {snapshot.windowsComplete === false ? (
                 <div
                   data-slot="usage-rside-partial-hint"
-                  className="rounded-md bg-secondary/60 px-2.5 py-1.5 text-[11.5px] text-muted-foreground"
+                  className="rounded-md bg-secondary/55 px-2.5 py-1.5 text-[11.5px] text-muted-foreground"
                 >
                   部分额度暂不可用，以下仅展示已核实窗口。
                 </div>
               ) : null}
-              {groupQuotaWindows(snapshot.windows).map((group) => (
+
+              {windowGroups.map((group) => (
                 <div
                   key={group.groupId || group.groupName || 'account'}
                   data-slot="usage-rside-window-group"
-                  className="space-y-2"
+                  className="space-y-3 rounded-lg bg-secondary/40 px-3.5 py-3"
                 >
                   {group.groupName ? (
-                    <div className="text-[11.5px] font-medium text-muted-foreground">
+                    <div className="-mb-1 text-[11px] font-medium text-muted-foreground">
                       {group.groupName}
                     </div>
                   ) : null}
+
                   {group.windows.map((win) => {
                     const used = Math.max(
                       0,
                       Math.min(100, Number.isFinite(win.usedPercent) ? win.usedPercent : 0),
                     );
                     const rem = computeRemainingPercent(used);
+                    const expectedRem = computeWindowExpectedRemainingPercent(win, nowMs);
                     const severity = getQuotaSeverityMeta(used);
                     const statusText = getRemainingStatusText(used);
                     const pacing = getQuotaPacingMeta(win.pacing, used);
@@ -333,12 +385,24 @@ export const UsageRSide: React.FC<UsageRSideProps> = ({
                       win.limitValue,
                       win.unit,
                     );
+                    const statusTone =
+                      severity.tier === 'critical'
+                        ? 'text-destructive'
+                        : severity.tier === 'warning' || win.pacing === 'fast'
+                          ? 'text-[var(--verdor-amber)]'
+                          : 'text-primary';
+                    const statusDot =
+                      severity.tier === 'critical'
+                        ? 'bg-destructive'
+                        : severity.tier === 'warning' || win.pacing === 'fast'
+                          ? 'bg-[var(--verdor-amber)]'
+                          : 'bg-primary';
 
                     return (
                       <div
                         key={`${group.groupId}:${win.windowId || label}`}
                         data-slot="usage-rside-window-item"
-                        className="rounded-lg border border-border/80 bg-card px-3 py-2.5"
+                        className="space-y-1.5"
                       >
                         <div className="flex items-center justify-between gap-2">
                           <div className="flex min-w-0 items-center gap-1.5">
@@ -347,16 +411,20 @@ export const UsageRSide: React.FC<UsageRSideProps> = ({
                             </span>
                             <span
                               className={cn(
-                                'shrink-0 rounded-sm px-1.5 py-0.5 text-[10px] font-medium leading-none',
-                                pacing.badgeClass,
+                                'inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-[10.5px] font-medium',
+                                statusTone,
                               )}
                             >
-                              {statusText || pacing.label}
+                              <span
+                                aria-hidden="true"
+                                className={cn('size-[5px] rounded-full', statusDot)}
+                              />
+                              <span>{statusText || pacing.label}</span>
                             </span>
                           </div>
                           <span
                             className={cn(
-                              'shrink-0 font-mono text-[12.5px] font-semibold tabular select-text',
+                              'shrink-0 whitespace-nowrap font-mono text-[12.5px] font-semibold tabular select-text',
                               severity.textClass,
                             )}
                           >
@@ -364,21 +432,30 @@ export const UsageRSide: React.FC<UsageRSideProps> = ({
                           </span>
                         </div>
 
-                        <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-secondary">
+                        <div className="relative h-[6px] w-full rounded-full bg-foreground/[0.08] dark:bg-foreground/[0.09]">
                           <div
-                            className={cn('h-full rounded-full', severity.barClass)}
+                            className={cn(
+                              'h-full rounded-full transition-[width] duration-300 ease-out',
+                              severity.barClass,
+                            )}
                             style={{ width: `${rem}%` }}
                           />
+                          {expectedRem !== null ? (
+                            <span
+                              aria-hidden="true"
+                              className="pointer-events-none absolute -top-[2px] -bottom-[2px] w-[1.5px] rounded-[1px] bg-foreground/40"
+                              style={{ left: `${expectedRem}%` }}
+                            />
+                          ) : null}
                         </div>
 
-                        <div className="mt-1.5 flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-[11px] text-muted-foreground tabular">
+                        <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-[11px] text-muted-foreground tabular">
                           <span>
                             已用 {formatUsagePercent(used)} · {resetCountdown}
-                            {resetAbs ? `（${resetAbs}）` : ''}
                           </span>
-                          {rawDetail ? (
-                            <span className="font-mono select-text">{rawDetail}</span>
-                          ) : null}
+                          <span className="shrink-0 font-mono select-text">
+                            {rawDetail || resetAbs || ''}
+                          </span>
                         </div>
                       </div>
                     );
@@ -389,7 +466,7 @@ export const UsageRSide: React.FC<UsageRSideProps> = ({
           ) : snapshot && !isLivePlan ? (
             <div
               data-slot="usage-rside-local-only-hint"
-              className="rounded-lg bg-secondary/45 px-3 py-2.5 text-[12px] text-muted-foreground"
+              className="rounded-lg bg-secondary/40 px-3.5 py-2.5 text-[12px] text-muted-foreground"
             >
               {isPayg
                 ? '该助手按量计费，无周期限额'
@@ -401,30 +478,46 @@ export const UsageRSide: React.FC<UsageRSideProps> = ({
           {snapshot?.extraUsage ? (
             <div
               data-slot="usage-rside-extra-usage"
-              className="rounded-lg border border-border/80 bg-secondary/35 px-3 py-2.5 text-[12px]"
+              className="rounded-lg bg-secondary/40 px-3.5 py-2.5 text-[12px]"
             >
               <div className="flex items-center justify-between gap-2">
                 <span className="font-medium text-foreground">套餐外用量与余额</span>
-                <span className="rounded-sm bg-secondary px-1.5 py-0.5 text-[10.5px] text-secondary-foreground">
+                <span className="text-[11px] text-muted-foreground">
                   {snapshot.extraUsage.enabled ? '已开启' : '未开启'}
                 </span>
               </div>
               <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 text-[11.5px] text-muted-foreground tabular">
                 {snapshot.extraUsage.limitAmount > 0 ? (
                   <span className="font-mono select-text">
-                    已用 {formatCurrencyAmount(snapshot.extraUsage.usedAmount, snapshot.extraUsage.currency)} /{' '}
-                    {formatCurrencyAmount(snapshot.extraUsage.limitAmount, snapshot.extraUsage.currency)}
+                    已用{' '}
+                    {formatCurrencyAmount(
+                      snapshot.extraUsage.usedAmount,
+                      snapshot.extraUsage.currency,
+                    )}{' '}
+                    /{' '}
+                    {formatCurrencyAmount(
+                      snapshot.extraUsage.limitAmount,
+                      snapshot.extraUsage.currency,
+                    )}
                   </span>
                 ) : snapshot.extraUsage.usedAmount > 0 ? (
                   <span className="font-mono select-text">
-                    已用 {formatCurrencyAmount(snapshot.extraUsage.usedAmount, snapshot.extraUsage.currency)}
+                    已用{' '}
+                    {formatCurrencyAmount(
+                      snapshot.extraUsage.usedAmount,
+                      snapshot.extraUsage.currency,
+                    )}
                   </span>
                 ) : (
                   <span>暂无超额消费</span>
                 )}
                 {snapshot.extraUsage.remainingCredits > 0 ? (
                   <span className="font-mono text-foreground select-text">
-                    可用余额 {formatCurrencyAmount(snapshot.extraUsage.remainingCredits, snapshot.extraUsage.currency)}
+                    可用余额{' '}
+                    {formatCurrencyAmount(
+                      snapshot.extraUsage.remainingCredits,
+                      snapshot.extraUsage.currency,
+                    )}
                   </span>
                 ) : null}
               </div>
@@ -432,10 +525,36 @@ export const UsageRSide: React.FC<UsageRSideProps> = ({
           ) : null}
         </section>
 
-        {/* 区块 2：该智能体的模型明细 */}
+        {/* 区块 2：单助手近期消耗趋势微图（消费后端已返回的 detail.dailyBuckets） */}
+        {hasProviderTrend ? (
+          <section data-slot="usage-rside-trend-section" className="space-y-2.5">
+            <div className="flex items-baseline justify-between gap-2">
+              <h3 className="text-[11.5px] font-medium text-muted-foreground">
+                {displayName} 趋势（{formatUsageRangeLabel(activeRange)}）
+              </h3>
+              <span className="font-mono text-[11px] text-foreground tabular">
+                {formatUsageTokens(providerTrendTotal)}
+                <span className="ml-1.5 text-muted-foreground">
+                  峰值 {formatUsageTokens(providerTrendPeak)}
+                </span>
+              </span>
+            </div>
+            <div className="rounded-lg bg-secondary/40 px-2.5 pt-2 pb-1.5">
+              <ProviderMiniAreaChart
+                data={providerTrendPoints}
+                seriesLabel={displayName}
+                colorVar="var(--primary)"
+                valueFormatter={(v) => `${formatUsageTokens(v)} Token`}
+                animate={effectiveMotionMode !== 'off'}
+              />
+            </div>
+          </section>
+        ) : null}
+
+        {/* 区块 3：该智能体的模型四维构成明细 */}
         <section data-slot="usage-rside-models-section" className="space-y-2.5">
           <div className="flex items-center justify-between gap-2">
-            <h3 className="text-[12px] font-medium text-muted-foreground">
+            <h3 className="text-[11.5px] font-medium text-muted-foreground">
               模型消耗明细（{formatUsageRangeLabel(activeRange)}）
             </h3>
             {loading ? (
@@ -444,11 +563,11 @@ export const UsageRSide: React.FC<UsageRSideProps> = ({
           </div>
 
           {error ? (
-            <div className="rounded-lg border border-destructive/25 bg-destructive/8 px-3 py-2 text-[12px] text-destructive">
+            <div className="rounded-lg bg-destructive/10 px-3 py-2 text-[12px] text-destructive">
               未能载入该助手明细，请稍后重试
             </div>
           ) : models.length === 0 ? (
-            <div className="rounded-lg bg-secondary/45 px-3 py-3 text-center text-[12px] text-muted-foreground">
+            <div className="rounded-lg bg-secondary/40 px-3 py-3 text-center text-[12px] text-muted-foreground">
               {loading ? '正在载入模型明细…' : '所选时间范围内暂无本地模型消耗'}
             </div>
           ) : (
@@ -456,13 +575,14 @@ export const UsageRSide: React.FC<UsageRSideProps> = ({
               {models.map((row) => {
                 const total = sumUsageTokens(row.usage);
                 const costText = formatUsageUsd(row.usage.costUsd);
+                const segs = buildTokenComposition(row.usage);
                 return (
                   <div
                     key={`${row.providerId}:${row.modelId}`}
                     data-slot="usage-rside-model-item"
-                    className="rounded-lg border border-border/75 bg-card px-3 py-2.5"
+                    className="space-y-2 rounded-lg bg-secondary/40 px-3.5 py-2.5"
                   >
-                    <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-baseline justify-between gap-2">
                       <span className="truncate font-mono text-[12px] font-medium text-foreground select-text">
                         {row.modelId || '未命名模型'}
                       </span>
@@ -476,11 +596,27 @@ export const UsageRSide: React.FC<UsageRSideProps> = ({
                       </span>
                     </div>
 
-                    <div className="mt-1.5 grid grid-cols-2 gap-x-3 gap-y-1 text-[11px] text-muted-foreground tabular">
+                    {segs.length > 0 ? (
+                      <div className="flex h-1 w-full gap-px overflow-hidden rounded-full bg-foreground/[0.07]">
+                        {segs.map((seg) => (
+                          <span
+                            key={seg.key}
+                            style={{
+                              width: `${seg.percent}%`,
+                              backgroundColor: seg.colorVar,
+                            }}
+                          />
+                        ))}
+                      </div>
+                    ) : null}
+
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[10.5px] text-muted-foreground tabular">
                       <span>输入 {formatUsageTokens(row.usage.inputTokens)}</span>
                       <span>输出 {formatUsageTokens(row.usage.outputTokens)}</span>
                       <span>缓存读取 {formatUsageTokens(row.usage.cacheReadTokens)}</span>
-                      <span>思考 {formatUsageTokens(row.usage.thoughtTokens)}</span>
+                      {row.usage.thoughtTokens > 0 ? (
+                        <span>思考 {formatUsageTokens(row.usage.thoughtTokens)}</span>
+                      ) : null}
                     </div>
                   </div>
                 );
@@ -489,18 +625,23 @@ export const UsageRSide: React.FC<UsageRSideProps> = ({
           )}
         </section>
 
-        {/* 区块 3：近期高消耗对话（Top 5） */}
-        <section data-slot="usage-rside-sessions-section" className="space-y-2.5">
-          <h3 className="text-[12px] font-medium text-muted-foreground">
-            近期高消耗对话（前 5）
-          </h3>
+        {/* 区块 4：近期高消耗对话（Top 5） */}
+        <section data-slot="usage-rside-sessions-section" className="space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="text-[11.5px] font-medium text-muted-foreground">
+              近期高消耗对话（前 5）
+            </h3>
+            {topSessions.length > 0 ? (
+              <span className="text-[10.5px] text-muted-foreground">点击直达</span>
+            ) : null}
+          </div>
 
           {topSessions.length === 0 ? (
-            <div className="rounded-lg bg-secondary/45 px-3 py-3 text-center text-[12px] text-muted-foreground">
+            <div className="rounded-lg bg-secondary/40 px-3 py-3 text-center text-[12px] text-muted-foreground">
               {loading ? '正在载入高消耗对话…' : '所选时间范围内暂无对话记录'}
             </div>
           ) : (
-            <div className="space-y-1.5">
+            <div className="space-y-0.5">
               {topSessions.map((sess) => {
                 const total = sumUsageTokens(sess.usage);
                 const updatedLabel = formatSessionUpdatedLabel(sess.updatedUnixMs, nowMs);
@@ -510,23 +651,23 @@ export const UsageRSide: React.FC<UsageRSideProps> = ({
                     type="button"
                     data-slot="usage-rside-session-row"
                     onClick={() => onOpenSession(sess.sessionId)}
-                    className="group flex w-full items-start justify-between gap-2.5 rounded-lg border border-border/75 bg-card px-3 py-2.5 text-left tx-fast hover:border-primary/40 hover:bg-accent/40 cursor-pointer"
+                    className="group flex w-full items-start justify-between gap-2.5 rounded-lg px-2.5 py-2 text-left transition-colors duration-150 ease-out hover:bg-secondary/55 cursor-pointer"
                   >
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-1 text-[12.5px] font-medium text-foreground">
                         <span className="truncate">{sess.title || '未命名对话'}</span>
                         <ArrowUpRight
-                          className="size-3 shrink-0 text-muted-foreground opacity-70 group-hover:text-primary"
+                          className="size-3 shrink-0 text-muted-foreground opacity-65 group-hover:text-primary"
                           strokeWidth={1.75}
                           aria-hidden="true"
                         />
                       </div>
-                      <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
-                        <span className="rounded-sm bg-secondary px-1.5 py-0.5 text-[10.5px] text-secondary-foreground">
+                      <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[10.5px] text-muted-foreground">
+                        <span className="rounded-sm bg-secondary/80 px-1.5 py-0.5 text-secondary-foreground">
                           {sess.projectName || '自由对话'}
                         </span>
                         {sess.modelId ? (
-                          <span className="truncate font-mono text-[10.5px]">{sess.modelId}</span>
+                          <span className="truncate font-mono">{sess.modelId}</span>
                         ) : null}
                       </div>
                     </div>
@@ -549,8 +690,8 @@ export const UsageRSide: React.FC<UsageRSideProps> = ({
         </section>
       </div>
 
-      {/* 固定底栏：单助手冷却受控刷新 + 管理登录与配置 */}
-      <footer className="flex shrink-0 items-center justify-between gap-2 border-t border-border/80 px-4 py-3">
+      {/* 固定底栏：去硬切线，柔和自然收口 */}
+      <footer className="flex shrink-0 items-center justify-between gap-2 px-4.5 pt-2.5 pb-3.5">
         <Button
           type="button"
           size="sm"

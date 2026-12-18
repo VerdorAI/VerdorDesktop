@@ -48,6 +48,8 @@ import {
   UsageCanvas,
   UsageRSide,
   buildRateLimitNotice,
+  buildTokenComposition,
+  computeWindowExpectedRemainingPercent,
   formatFreshness,
   formatQuotaWindowLabel,
   formatResetCountdown,
@@ -398,6 +400,40 @@ describe('Usage 路由校验与纯辅助语义映射（design/0056）', () => {
     expect(buildRateLimitNotice(FIXED_NOW_MS + 12 * 60_000, FIXED_NOW_MS)).toBe(
       '查询过于频繁，已保留上次记录，将于 12 分钟后可再次刷新',
     );
+
+    // 窗口时间流逝预期剩余百分比边界与四色 Token 构成归集
+    const halfElapsed = computeWindowExpectedRemainingPercent(
+      { windowDurationMins: 300, resetsAtUnixMs: FIXED_NOW_MS + 150 * 60_000 },
+      FIXED_NOW_MS,
+    );
+    expect(halfElapsed).toBeCloseTo(50, 1);
+    expect(
+      computeWindowExpectedRemainingPercent(
+        { windowDurationMins: 0, resetsAtUnixMs: FIXED_NOW_MS + 60_000 },
+        FIXED_NOW_MS,
+      ),
+    ).toBeNull();
+    expect(
+      computeWindowExpectedRemainingPercent(
+        { windowDurationMins: 300, resetsAtUnixMs: FIXED_NOW_MS - 1_000 },
+        FIXED_NOW_MS,
+      ),
+    ).toBeNull();
+
+    const comp = buildTokenComposition({
+      inputTokens: 20,
+      outputTokens: 10,
+      cacheReadTokens: 60,
+      cacheWriteTokens: 0,
+      thoughtTokens: 10,
+      costUsd: 1,
+    });
+    expect(comp.map((s) => [s.key, Math.round(s.percent)])).toEqual([
+      ['cacheRead', 60],
+      ['input', 20],
+      ['output', 10],
+      ['thought', 10],
+    ]);
   });
 });
 
@@ -726,6 +762,38 @@ describe('UsageCanvas 整体双栏画布与旧版节点降级', () => {
     expect(html).toContain('按项目分布');
     expect(html).toContain('自由对话');
     expect(html).toContain('data-slot="usage-rside"');
+    expect(html).toContain('data-slot="usage-token-composition"');
+    expect(html).toContain('Token 构成分布');
+    expect(html).toContain('面积趋势');
+    expect(html).toContain('堆叠柱图');
+  });
+
+  it('UsageRSide 在 detail.dailyBuckets 存在有效消耗时渲染单助手趋势微图区块', () => {
+    const snap = makeClaudeSnapshot();
+    const detailWithTrend: ProviderUsageDetailDto = {
+      snapshot: snap,
+      models: [],
+      topSessions: [],
+      dailyBuckets: makeOverview().dailyBuckets,
+    };
+    const html = renderToStaticMarkup(
+      React.createElement(UsageRSide, {
+        providerId: 'claude-code',
+        snapshot: snap,
+        detail: detailWithTrend,
+        activeRange: '7d',
+        loading: false,
+        error: null,
+        refreshing: false,
+        nowMs: FIXED_NOW_MS,
+        onClose: vi.fn(),
+        onRefreshProvider: vi.fn(),
+        onOpenSession: vi.fn(),
+        onManageAuth: vi.fn(),
+      }),
+    );
+    expect(html).toContain('data-slot="usage-rside-trend-section"');
+    expect(html).toContain('Claude Code 趋势');
   });
 
   it('旧版节点返回 UNIMPLEMENTED 时呈现温和升级引导且无红屏报错', () => {

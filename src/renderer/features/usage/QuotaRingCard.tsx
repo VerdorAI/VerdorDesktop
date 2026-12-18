@@ -1,10 +1,11 @@
 /**
- * `[Renderer]` 订阅额度环形进度卡与按量/本地记录精简卡（`design/0056 §二.2.3`）。
+ * `[Renderer]` 订阅剩余额度精密线性卡片与按量/本地记录轻卡（`design/0056`、`design/0066`）。
  *
  * @remarks
- * - 所有环形图原语统一经 `@/components/ui/chart` 导入，严禁直导 `recharts`；
- * - 环形仪表固定 `width={76} height={76}`，在桌面端浏览器与 Node SSR 单测下均可稳定渲染且无 `ResizeObserver` 依赖；
- * - 按量计费与仅本地记录类助手由 {@link CompactLocalUsageCard} 承载，绝不绘制伪造配额环。
+ * - 所有实时订阅智能体（单组双窗与多模型组四窗）统一采用纸墨轩精密线性余量轨，
+ *   消除圆弧与横条并存的视觉割裂与窄容器文字折行；
+ * - 轨道在具备有效 `windowDurationMins` 与 `resetsAtUnixMs` 时自动绘制时间进度预期参考刻线；
+ * - 按量计费与仅本地记录类助手由 {@link CompactLocalUsageCard} 承载，绝不绘制伪造配额环或假限额。
  */
 
 import * as React from 'react';
@@ -15,15 +16,16 @@ import type {
   UsageTimeRangeKey,
 } from '@shared/types/index';
 import { AiBrandIcon } from '@/components/icons';
-import { Cell, Pie, PieChart } from '@/components/ui/chart';
 import { cn } from '@/lib/utils';
 import {
   buildRateLimitNotice,
   computeRemainingPercent,
+  computeWindowExpectedRemainingPercent,
   formatFreshness,
   formatQuotaWindowLabel,
   formatRemainingPercent,
   formatResetDisplay,
+  formatUsagePercent,
   formatUsageRangeLabel,
   formatUsageTokens,
   formatUsageUsd,
@@ -43,6 +45,8 @@ export interface QuotaRingCardProps {
   readonly activeRange: UsageTimeRangeKey;
   readonly selected: boolean;
   readonly nowMs?: number;
+  /** 当外层处于两列布局且本卡为奇数尾卡时，允许跨双列展开多组内容以避免留白空洞。 */
+  readonly spanFullOnTwo?: boolean;
   readonly onSelect: (providerId: string) => void;
   readonly onManageAuth?: (providerId: string) => void;
 }
@@ -55,150 +59,161 @@ export interface CompactLocalUsageCardProps {
 }
 
 // ==============================
-// 私有单环仪表与窗口拆分子组件
+// 私有精密线性余量轨子组件
 // ==============================
 
-interface SingleQuotaRingProps {
+interface PrecisionQuotaRowProps {
   readonly win: QuotaWindowDto;
   readonly nowMs: number;
+  readonly compact: boolean;
 }
 
-const SingleQuotaRing: React.FC<SingleQuotaRingProps> = ({ win, nowMs }) => {
+const PrecisionQuotaRow: React.FC<PrecisionQuotaRowProps> = ({ win, nowMs, compact }) => {
   const used = Math.max(0, Math.min(100, Number.isFinite(win.usedPercent) ? win.usedPercent : 0));
-  const remaining = computeRemainingPercent(used);
+  const rem = computeRemainingPercent(used);
+  const expectedRem = computeWindowExpectedRemainingPercent(win, nowMs);
   const severity = getQuotaSeverityMeta(used);
   const statusText = getRemainingStatusText(used);
   const pacing = getQuotaPacingMeta(win.pacing, used);
   const label = formatQuotaWindowLabel(win);
   const resetText = formatResetDisplay(win.resetsAtUnixMs, nowMs);
 
-  const pieData = React.useMemo(
-    () => [
-      { key: 'remaining', value: remaining },
-      { key: 'used', value: Math.max(0, 100 - remaining) },
-    ],
-    [remaining],
-  );
+  const statusToneText =
+    severity.tier === 'critical'
+      ? 'text-destructive'
+      : severity.tier === 'warning' || win.pacing === 'fast'
+        ? 'text-[var(--verdor-amber)]'
+        : 'text-primary';
+
+  const statusDotBg =
+    severity.tier === 'critical'
+      ? 'bg-destructive'
+      : severity.tier === 'warning' || win.pacing === 'fast'
+        ? 'bg-[var(--verdor-amber)]'
+        : 'bg-primary';
 
   return (
     <div
-      data-slot="quota-ring-gauge"
+      data-slot={compact ? 'quota-group-window-bar' : 'quota-window-bar'}
       data-severity={severity.tier}
-      className="flex min-w-0 flex-1 flex-col items-center text-center"
+      className={cn('flex min-w-0 flex-col', compact ? 'gap-1' : 'gap-1.5')}
     >
-      <div className="relative flex size-[76px] shrink-0 items-center justify-center">
-        <PieChart width={76} height={76}>
-          <Pie
-            data={pieData}
-            dataKey="value"
-            cx="50%"
-            cy="50%"
-            innerRadius={30}
-            outerRadius={36}
-            startAngle={90}
-            endAngle={-270}
-            paddingAngle={0}
-            stroke="none"
-            cornerRadius={remaining > 0 && remaining < 100 ? 4 : 0}
-            isAnimationActive={false}
+      {/* 上行：周期名 + 节奏微点 ↔ 剩余百分比（永不折行） */}
+      <div className="flex min-w-0 items-baseline justify-between gap-2 tabular">
+        <span className="inline-flex min-w-0 items-center gap-1.5 whitespace-nowrap">
+          <span
+            className={cn(
+              'truncate font-medium text-foreground',
+              compact ? 'text-[12px]' : 'text-[12.5px]',
+            )}
           >
-            <Cell fill={severity.strokeVar} />
-            <Cell fill={severity.trackVar} />
-          </Pie>
-        </PieChart>
+            {label}
+          </span>
+          {!compact ? (
+            <span
+              data-slot="quota-pacing-badge"
+              className={cn(
+                'inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-[10.5px] font-medium',
+                statusToneText,
+              )}
+            >
+              <span aria-hidden="true" className={cn('size-[5px] rounded-full', statusDotBg)} />
+              <span>{statusText || pacing.label}</span>
+            </span>
+          ) : null}
+        </span>
+
         <span
           className={cn(
-            'pointer-events-none absolute inset-0 flex flex-col items-center justify-center leading-none select-text',
+            'inline-flex shrink-0 items-baseline gap-1 whitespace-nowrap font-mono font-semibold select-text',
             severity.textClass,
           )}
         >
-          <span className="font-mono text-[14px] font-semibold tabular">
+          <span
+            className={cn(
+              'font-sans font-normal text-muted-foreground',
+              compact ? 'text-[10px]' : 'text-[10.5px]',
+            )}
+          >
+            剩余
+          </span>
+          <span className={cn(compact ? 'text-[13px]' : 'text-[15.5px] tracking-tight')}>
             {formatRemainingPercent(used)}
           </span>
-          <span className="mt-0.5 text-[9.5px] font-normal text-muted-foreground">剩余</span>
         </span>
       </div>
 
-      <div className="mt-2 truncate text-[12.5px] font-medium text-foreground">{label}</div>
-
-      <div className="mt-0.5 truncate text-[11px] text-muted-foreground tabular">{resetText}</div>
-
-      <span
-        data-slot="quota-pacing-badge"
+      {/* 中行：精密线性余量轨 + 窗口时间流逝预期刻度线 */}
+      <div
         className={cn(
-          'mt-1.5 inline-flex items-center rounded-sm px-1.5 py-0.5 text-[10.5px] font-medium leading-none',
-          pacing.badgeClass,
+          'relative w-full rounded-full bg-foreground/[0.08] dark:bg-foreground/[0.09]',
+          compact ? 'h-[5.5px]' : 'h-[7px]',
         )}
+        title={
+          expectedRem !== null
+            ? `剩余 ${formatRemainingPercent(used)} · 已用 ${formatUsagePercent(used)}（竖线为按时间线性预期的剩余位置）`
+            : `剩余 ${formatRemainingPercent(used)} · 已用 ${formatUsagePercent(used)}`
+        }
       >
-        {statusText || pacing.label}
-      </span>
+        <div
+          className={cn(
+            'h-full rounded-full transition-[width] duration-300 ease-out',
+            severity.barClass,
+          )}
+          style={{ width: `${rem}%` }}
+        />
+        {expectedRem !== null ? (
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute -top-[2px] -bottom-[2px] w-[1.5px] rounded-[1px] bg-foreground/40"
+            style={{ left: `${expectedRem}%` }}
+          />
+        ) : null}
+      </div>
+
+      {/* 下行：重置倒计时 ↔ 仅在偏快/告警时显现紧凑状态（平稳时释放空间免截断倒计时） */}
+      <div className="flex min-w-0 items-center justify-between gap-2 text-[10.5px] text-muted-foreground tabular">
+        <span className="min-w-0 truncate whitespace-nowrap">{resetText}</span>
+        {compact ? (
+          statusText || win.pacing === 'fast' ? (
+            <span
+              data-slot="quota-pacing-badge"
+              className={cn('shrink-0 whitespace-nowrap font-medium', statusToneText)}
+            >
+              {statusText || '消耗偏快'}
+            </span>
+          ) : null
+        ) : (
+          <span className="shrink-0 whitespace-nowrap">已用 {formatUsagePercent(used)}</span>
+        )}
+      </div>
     </div>
   );
 };
-
-interface SplitWindowsResult {
-  readonly primaryRings: readonly QuotaWindowDto[];
-  readonly secondaryBars: readonly QuotaWindowDto[];
-}
-
-function splitCardWindows(windows: readonly QuotaWindowDto[]): SplitWindowsResult {
-  if (windows.length === 0) {
-    return { primaryRings: [], secondaryBars: [] };
-  }
-  const explicitPrimary = windows.filter((w) => w.isPrimary);
-  const explicitSecondary = windows.filter((w) => !w.isPrimary);
-
-  if (explicitPrimary.length >= 2) {
-    return {
-      primaryRings: explicitPrimary.slice(0, 2),
-      secondaryBars: explicitSecondary.slice(0, 3),
-    };
-  }
-  if (explicitPrimary.length === 1) {
-    return {
-      primaryRings: explicitPrimary,
-      secondaryBars: explicitSecondary.slice(0, 3),
-    };
-  }
-  if (windows.length >= 2) {
-    return {
-      primaryRings: windows.slice(0, 2),
-      secondaryBars: windows.slice(2, 5),
-    };
-  }
-  return {
-    primaryRings: windows.slice(0, 1),
-    secondaryBars: [],
-  };
-}
 
 // ==============================
 // 导出实时订阅额度卡片组件
 // ==============================
 
 /**
- * `[Renderer]` 支持实时上游配额的智能体订阅额度卡片（自适应双环或单环 + 模型分桶细条）。
+ * `[Renderer]` 支持实时上游配额的智能体订阅剩余额度卡片（全员统一精密线性轨道）。
  */
 export const QuotaRingCard: React.FC<QuotaRingCardProps> = ({
   snapshot,
   activeRange,
   selected,
   nowMs = Date.now(),
+  spanFullOnTwo = false,
   onSelect,
   onManageAuth,
 }) => {
-  const { primaryRings, secondaryBars } = React.useMemo(
-    () => splitCardWindows(snapshot.windows),
-    [snapshot.windows],
-  );
   const windowGroups = React.useMemo(
     () => groupQuotaWindows(snapshot.windows),
     [snapshot.windows],
   );
-  // 多模型组或超过 2 个主窗口时改用分组横条完整展示全部窗口（绝不截断第 3、第 4 窗口，design/0066 §工作方式.1）
-  const useGroupedBars =
-    windowGroups.length > 1 ||
-    snapshot.windows.filter((w) => w.isPrimary).length > 2;
+  const useGroupedLayout =
+    windowGroups.length > 1 || snapshot.windows.length > 2;
+
   const localTokens = sumUsageTokens(snapshot.rangeLocalUsage);
   const localCost = formatUsageUsd(snapshot.rangeLocalUsage.costUsd);
   const freshness = formatFreshness(snapshot.fetchedAtUnixMs, nowMs);
@@ -225,206 +240,168 @@ export const QuotaRingCard: React.FC<QuotaRingCardProps> = ({
       onClick={() => onSelect(snapshot.providerId)}
       onKeyDown={handleCardKeyDown}
       className={cn(
-        'group flex flex-col justify-between rounded-lg border bg-card p-4 text-left tx-fast cursor-pointer select-none',
+        'group flex flex-col justify-between rounded-xl border bg-card px-4.5 pt-4 pb-3.5 text-left transition-[border-color,box-shadow,transform] duration-150 ease-out cursor-pointer select-none',
+        spanFullOnTwo && '@[580px]/usage:@max-[860px]/usage:col-span-2',
         selected
-          ? 'border-primary/45 shadow-xs'
-          : 'border-border hover:border-border/80 hover:bg-card/90 hover:shadow-2xs',
+          ? 'border-primary/65 shadow-sm ring-1 ring-primary/20'
+          : 'border-border/75 shadow-2xs hover:-translate-y-px hover:border-border hover:shadow-xs',
       )}
     >
-      {/* 卡片头部：品牌图标 + 名称 + 套餐铭牌 + 脱敏账号 */}
-      <div className="flex items-start justify-between gap-2.5">
-        <div className="flex min-w-0 items-center gap-2.5">
-          <AiBrandIcon
-            brand={snapshot.iconKey || snapshot.providerId}
-            providerId={snapshot.providerId}
-            harnessKind={snapshot.harnessKind}
-            size={20}
-            framed
-            fallbackName={snapshot.displayName}
-          />
-          <div className="min-w-0">
-            <div className="truncate text-[14px] font-medium leading-tight text-foreground">
-              {snapshot.displayName || snapshot.providerId}
-            </div>
-            {snapshot.maskedAccount ? (
-              <div className="mt-0.5 truncate text-[11.5px] text-muted-foreground select-text">
-                {snapshot.maskedAccount}
+      <div className="flex flex-1 flex-col">
+        {/* 卡片头部：品牌图标 + 名称 + 脱敏账号 + 套餐铭牌 */}
+        <div className="flex items-center justify-between gap-2.5">
+          <div className="flex min-w-0 flex-1 items-center gap-2.5">
+            <AiBrandIcon
+              brand={snapshot.iconKey || snapshot.providerId}
+              providerId={snapshot.providerId}
+              harnessKind={snapshot.harnessKind}
+              size={18}
+              framed
+              fallbackName={snapshot.displayName}
+            />
+            <div className="min-w-0 flex-1">
+              <div className="truncate text-[13.5px] font-medium leading-tight text-foreground">
+                {snapshot.displayName || snapshot.providerId}
               </div>
-            ) : null}
+              {snapshot.maskedAccount ? (
+                <div className="mt-0.5 truncate text-[11px] text-muted-foreground select-text">
+                  {snapshot.maskedAccount}
+                </div>
+              ) : null}
+            </div>
           </div>
+
+          {snapshot.planLabel ? (
+            <span className="shrink-0 whitespace-nowrap rounded-sm bg-secondary/75 px-1.5 py-0.5 text-[10.5px] font-medium text-muted-foreground">
+              {snapshot.planLabel}
+            </span>
+          ) : null}
         </div>
 
-        {snapshot.planLabel ? (
-          <span className="shrink-0 rounded-sm bg-secondary px-1.5 py-0.5 text-[11px] font-medium text-secondary-foreground">
-            {snapshot.planLabel}
-          </span>
+        {/* 异常或降级横幅（无边框柔和提示面） */}
+        {isAuthExpired ? (
+          <div
+            data-slot="quota-card-status-auth-expired"
+            className="mt-3 flex items-center justify-between gap-2 rounded-md bg-destructive/10 px-2.5 py-2 text-[11px] text-destructive"
+          >
+            <span className="inline-flex min-w-0 items-center gap-1.5">
+              <KeyRound className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+              <span className="truncate">登录状态已失效，请重新登录后查看额度</span>
+            </span>
+            {onManageAuth ? (
+              <button
+                type="button"
+                data-slot="quota-card-relogin-btn"
+                onClick={(event) => {
+                  event.stopPropagation();
+                  onManageAuth(snapshot.providerId);
+                }}
+                className="shrink-0 whitespace-nowrap rounded-sm bg-card px-2 py-0.5 text-[11px] font-medium text-foreground tx-fast hover:bg-accent cursor-pointer"
+              >
+                前往登录
+              </button>
+            ) : null}
+          </div>
+        ) : isRateLimited ? (
+          <div
+            data-slot="quota-card-status-rate-limited"
+            className="mt-3 flex items-start gap-1.5 rounded-md bg-[var(--verdor-amber)]/11 px-2.5 py-1.5 text-[11px] text-[var(--verdor-amber)]"
+          >
+            <Clock className="mt-0.5 size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+            <span className="leading-snug">
+              {buildRateLimitNotice(snapshot.cooldownUntilUnixMs, nowMs)}
+            </span>
+          </div>
+        ) : isStale ? (
+          <div
+            data-slot="quota-card-status-stale"
+            className="mt-3 flex items-center gap-1.5 rounded-md bg-secondary/65 px-2.5 py-1.5 text-[11px] text-muted-foreground"
+          >
+            <Clock className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+            <span className="truncate">暂未刷新，已保留上次同步记录</span>
+          </div>
+        ) : isUnavailable && snapshot.windows.length === 0 ? (
+          <div
+            data-slot="quota-card-status-unavailable"
+            className="mt-3 flex items-center gap-1.5 rounded-md bg-secondary/65 px-2.5 py-2 text-[11px] text-muted-foreground"
+          >
+            <AlertCircle className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+            <span className="leading-snug">暂时无法获取实时额度，已保留本地消耗记录</span>
+          </div>
+        ) : null}
+
+        {/* 卡片中部：全员统一的精密线性余量轨（零圆弧/横条分裂、零白卡套灰块） */}
+        {useGroupedLayout && windowGroups.length > 0 ? (
+          <div
+            data-slot="quota-grouped-bars"
+            className={cn(
+              'mt-3.5 flex flex-1 flex-col gap-3',
+              spanFullOnTwo &&
+                '@[580px]/usage:@max-[860px]/usage:grid @[580px]/usage:@max-[860px]/usage:grid-cols-2 @[580px]/usage:@max-[860px]/usage:gap-4',
+            )}
+          >
+            {windowGroups.map((group) => (
+              <div
+                key={group.groupId || group.groupName || 'account'}
+                data-slot="quota-group-section"
+                className="flex min-w-0 flex-col gap-1.5"
+              >
+                {group.groupName ? (
+                  <div className="truncate text-[11px] font-medium text-muted-foreground">
+                    {group.groupName}
+                  </div>
+                ) : null}
+                <div
+                  className={cn(
+                    'grid gap-x-3 gap-y-2',
+                    group.windows.length === 2 ? 'grid-cols-2' : 'grid-cols-1',
+                  )}
+                >
+                  {group.windows.map((win) => (
+                    <PrecisionQuotaRow
+                      key={`${group.groupId}:${win.windowId}:${win.label}`}
+                      win={win}
+                      nowMs={nowMs}
+                      compact
+                    />
+                  ))}
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : snapshot.windows.length > 0 ? (
+          <div
+            data-slot="quota-primary-bars"
+            className="mt-4 flex flex-1 flex-col justify-center gap-3.5"
+          >
+            {snapshot.windows.map((win) => (
+              <PrecisionQuotaRow
+                key={win.windowId || win.label}
+                win={win}
+                nowMs={nowMs}
+                compact={false}
+              />
+            ))}
+          </div>
+        ) : !isAuthExpired && !isUnavailable ? (
+          <div className="mt-4 flex flex-1 items-center justify-center rounded-lg bg-secondary/45 px-3 py-5 text-center text-[12px] text-muted-foreground">
+            开始对话或点击刷新额度后将显示实时配额窗口
+          </div>
         ) : null}
       </div>
 
-      {/* 异常或降级横幅（限流 / 登录失效 / 过期） */}
-      {isAuthExpired ? (
-        <div
-          data-slot="quota-card-status-auth-expired"
-          className="mt-3 flex items-center justify-between gap-2 rounded-md border border-destructive/25 bg-destructive/8 px-2.5 py-2 text-[11.5px] text-destructive"
-        >
-          <span className="inline-flex min-w-0 items-center gap-1.5">
-            <KeyRound className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-            <span className="truncate">登录状态已失效，请重新登录后查看额度</span>
-          </span>
-          {onManageAuth ? (
-            <button
-              type="button"
-              data-slot="quota-card-relogin-btn"
-              onClick={(event) => {
-                event.stopPropagation();
-                onManageAuth(snapshot.providerId);
-              }}
-              className="shrink-0 rounded-sm bg-card px-2 py-0.5 text-[11px] font-medium text-foreground border border-border/80 tx-fast hover:bg-accent cursor-pointer"
-            >
-              前往登录
-            </button>
+      {/* 卡片脚部：轻盈无分割线自然收口（永不折行） */}
+      <div className="mt-4 flex items-center justify-between gap-2.5 text-[11px] text-muted-foreground tabular">
+        <span className="min-w-0 truncate whitespace-nowrap">
+          {formatUsageRangeLabel(activeRange)}{' '}
+          <strong className="font-mono font-medium text-foreground">
+            {formatUsageTokens(localTokens)}
+          </strong>
+          {localCost !== '—' ? (
+            <span className="font-mono"> · {localCost}</span>
           ) : null}
-        </div>
-      ) : isRateLimited ? (
-        <div
-          data-slot="quota-card-status-rate-limited"
-          className="mt-3 flex items-start gap-1.5 rounded-md border border-[var(--verdor-amber)]/30 bg-[var(--verdor-amber)]/10 px-2.5 py-1.5 text-[11.5px] text-[var(--verdor-amber)]"
-        >
-          <Clock className="mt-0.5 size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-          <span className="leading-snug">
-            {buildRateLimitNotice(snapshot.cooldownUntilUnixMs, nowMs)}
-          </span>
-        </div>
-      ) : isStale ? (
-        <div
-          data-slot="quota-card-status-stale"
-          className="mt-3 flex items-center gap-1.5 rounded-md bg-secondary/75 px-2.5 py-1.5 text-[11.5px] text-muted-foreground"
-        >
-          <Clock className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-          <span className="truncate">暂未刷新，已保留上次同步记录</span>
-        </div>
-      ) : isUnavailable && primaryRings.length === 0 ? (
-        <div
-          data-slot="quota-card-status-unavailable"
-          className="mt-3 flex items-center gap-1.5 rounded-md bg-secondary/75 px-2.5 py-2 text-[11.5px] text-muted-foreground"
-        >
-          <AlertCircle className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-          <span className="leading-snug">暂时无法获取实时额度，已保留本地消耗记录</span>
-        </div>
-      ) : null}
-
-      {/* 卡片中部：多组四窗横条 / 自适应单环或双环剩余配额仪 */}
-      {useGroupedBars && windowGroups.length > 0 ? (
-        <div
-          data-slot="quota-grouped-bars"
-          className="mt-4 grid grid-cols-1 gap-3.5 py-1 sm:grid-cols-2"
-        >
-          {windowGroups.map((group) => (
-            <div
-              key={group.groupId || group.groupName || 'account'}
-              data-slot="quota-group-section"
-              className="min-w-0 space-y-2.5"
-            >
-              {group.groupName ? (
-                <div className="truncate text-[11.5px] font-medium text-muted-foreground">
-                  {group.groupName}
-                </div>
-              ) : null}
-              {group.windows.map((win) => {
-                const used = Math.max(0, Math.min(100, win.usedPercent));
-                const rem = computeRemainingPercent(used);
-                const sev = getQuotaSeverityMeta(used);
-                const statusText = getRemainingStatusText(used);
-                const resetText = formatResetDisplay(win.resetsAtUnixMs, nowMs);
-                return (
-                  <div
-                    key={`${group.groupId}:${win.windowId}:${win.label}`}
-                    data-slot="quota-group-window-bar"
-                    className="min-w-0"
-                  >
-                    <div className="flex items-baseline justify-between gap-2 text-[11.5px] tabular">
-                      <span className="truncate font-medium text-foreground">
-                        {formatQuotaWindowLabel(win)}
-                      </span>
-                      <span className={cn('shrink-0 font-mono font-medium', sev.textClass)}>
-                        {statusText ? `${statusText} · ` : ''}剩余 {formatRemainingPercent(used)}
-                      </span>
-                    </div>
-                    <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-secondary">
-                      <div
-                        className={cn('h-full rounded-full', sev.barClass)}
-                        style={{ width: `${rem}%` }}
-                      />
-                    </div>
-                    <div className="mt-0.5 truncate text-[10.5px] text-muted-foreground tabular">
-                      {resetText}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          ))}
-        </div>
-      ) : primaryRings.length >= 2 ? (
-        <div className="mt-4 flex items-start justify-around gap-3 py-1">
-          {primaryRings.map((win) => (
-            <SingleQuotaRing key={win.windowId || win.label} win={win} nowMs={nowMs} />
-          ))}
-        </div>
-      ) : primaryRings.length === 1 && secondaryBars.length > 0 ? (
-        <div className="mt-4 flex items-center gap-4 py-1">
-          <div className="shrink-0">
-            <SingleQuotaRing win={primaryRings[0]} nowMs={nowMs} />
-          </div>
-          <div
-            data-slot="quota-model-buckets"
-            className="flex min-w-0 flex-1 flex-col gap-2.5"
-          >
-            {secondaryBars.map((bucket) => {
-              const used = Math.max(0, Math.min(100, bucket.usedPercent));
-              const rem = computeRemainingPercent(used);
-              const sev = getQuotaSeverityMeta(used);
-              const bucketLabel = formatQuotaWindowLabel(bucket);
-              const resetText = formatResetDisplay(bucket.resetsAtUnixMs, nowMs);
-              return (
-                <div key={bucket.windowId || bucket.label} className="min-w-0">
-                  <div className="flex items-center justify-between gap-2 text-[11.5px]">
-                    <span className="truncate font-medium text-foreground">{bucketLabel}</span>
-                    <span className={cn('shrink-0 font-mono tabular', sev.textClass)}>
-                      剩余 {formatRemainingPercent(used)}
-                    </span>
-                  </div>
-                  <div className="mt-1 h-1 w-full overflow-hidden rounded-full bg-secondary">
-                    <div
-                      className={cn('h-full rounded-full', sev.barClass)}
-                      style={{ width: `${rem}%` }}
-                    />
-                  </div>
-                  <div className="mt-0.5 truncate text-[10.5px] text-muted-foreground tabular">
-                    {resetText}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      ) : primaryRings.length === 1 ? (
-        <div className="mt-4 flex items-center justify-center py-1">
-          <SingleQuotaRing win={primaryRings[0]} nowMs={nowMs} />
-        </div>
-      ) : !isAuthExpired && !isUnavailable ? (
-        <div className="mt-4 rounded-md bg-secondary/45 px-3 py-4 text-center text-[12px] text-muted-foreground">
-          开始对话或点击刷新额度后将显示实时配额窗口
-        </div>
-      ) : null}
-
-      {/* 卡片脚部：本地消耗摘要 + 数据新鲜度 */}
-      <div className="mt-4 flex items-center justify-between gap-2 border-t border-border/70 pt-2.5 text-[11.5px] text-muted-foreground tabular">
-        <span className="truncate">
-          {formatUsageRangeLabel(activeRange)} {formatUsageTokens(localTokens)} Token
-          {localCost !== '—' ? ` · 估算 ${localCost}` : ''}
         </span>
-        <span className="shrink-0 text-[11px]">{freshness}</span>
+        <span className="shrink-0 whitespace-nowrap">{freshness}</span>
       </div>
     </div>
   );
@@ -432,11 +409,11 @@ export const QuotaRingCard: React.FC<QuotaRingCardProps> = ({
 QuotaRingCard.displayName = 'QuotaRingCard';
 
 // ==============================
-// 导出按量计费与本地记录精简卡组件
+// 导出按量计费与本地记录轻卡组件
 // ==============================
 
 /**
- * `[Renderer]` 无上游订阅限额接口的已登录助手精简卡（按量计费 / 仅本地记录，绝不绘制伪造配额环）。
+ * `[Renderer]` 无上游订阅限额接口的已登录助手轻卡（按量计费 / 仅本地记录，绝不绘制伪造配额环）。
  */
 export const CompactLocalUsageCard: React.FC<CompactLocalUsageCardProps> = ({
   snapshot,
@@ -461,10 +438,10 @@ export const CompactLocalUsageCard: React.FC<CompactLocalUsageCardProps> = ({
       data-selected={selected ? 'true' : 'false'}
       onClick={() => onSelect(snapshot.providerId)}
       className={cn(
-        'flex w-full items-center justify-between gap-3 rounded-lg border bg-card px-3.5 py-3 text-left tx-fast cursor-pointer select-none',
+        'flex w-full items-center justify-between gap-3 rounded-lg border px-3.5 py-2.5 text-left transition-[background-color,border-color,box-shadow] duration-150 ease-out cursor-pointer select-none',
         selected
-          ? 'border-primary/45 shadow-xs'
-          : 'border-border hover:border-border/80 hover:bg-card/90 hover:shadow-2xs',
+          ? 'border-primary/55 bg-card shadow-2xs'
+          : 'border-transparent bg-secondary/50 hover:bg-accent/70',
       )}
     >
       <div className="flex min-w-0 items-center gap-2.5">
@@ -472,31 +449,31 @@ export const CompactLocalUsageCard: React.FC<CompactLocalUsageCardProps> = ({
           brand={snapshot.iconKey || snapshot.providerId}
           providerId={snapshot.providerId}
           harnessKind={snapshot.harnessKind}
-          size={18}
+          size={17}
           framed
           fallbackName={snapshot.displayName}
         />
         <div className="min-w-0">
           <div className="flex items-center gap-2">
-            <span className="truncate text-[13px] font-medium text-foreground">
+            <span className="truncate text-[12.5px] font-medium text-foreground">
               {snapshot.displayName || snapshot.providerId}
             </span>
-            <span className="shrink-0 rounded-sm bg-secondary px-1.5 py-0.5 text-[10.5px] font-medium text-secondary-foreground">
+            <span className="shrink-0 whitespace-nowrap rounded-sm bg-background/70 px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
               {badgeText}
             </span>
           </div>
-          <div className="mt-0.5 truncate text-[11.5px] text-muted-foreground">{subtitle}</div>
+          <div className="mt-0.5 truncate text-[11px] text-muted-foreground">{subtitle}</div>
         </div>
       </div>
 
       <div className="shrink-0 text-right tabular">
-        <div className="font-mono text-[12.5px] font-medium text-foreground">
+        <div className="whitespace-nowrap font-mono text-[12px] font-medium text-foreground">
           {formatUsageTokens(totalTokens)} Token
           {costText !== '—' ? (
             <span className="ml-1.5 font-normal text-muted-foreground">{costText}</span>
           ) : null}
         </div>
-        <div className="mt-0.5 text-[11px] text-muted-foreground">
+        <div className="mt-0.5 whitespace-nowrap text-[10.5px] text-muted-foreground">
           {formatUsageRangeLabel(activeRange)} · {snapshot.rangeSessionCount} 个对话 ·{' '}
           {snapshot.rangeTurnCount} 轮
         </div>

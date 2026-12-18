@@ -2566,3 +2566,31 @@ html[data-motion='off'] .verdor-send-btn-launching::after,
 html[data-window-visible='false'] .verdor-send-btn-launching::after {
   animation: none !important;
 }
+
+/* 数据图表丝绒滑行准线、锚点与磨砂浮卡（spec/0008：首入瞬移对齐零飞出，图内平滑滑行） */
+[data-slot='verdor-chart-container'][data-chart-gliding='true'] .verdor-chart-glide,
+[data-slot='verdor-chart-container'][data-chart-gliding='true'] .recharts-tooltip-wrapper {
+  will-change: transform, opacity;
+  transition:
+    transform 190ms var(--ease-sheet-spring),
+    opacity 130ms var(--ease-standard);
+}
+
+[data-slot='verdor-chart-container'][data-chart-gliding='false'] .verdor-chart-glide,
+[data-slot='verdor-chart-container'][data-chart-gliding='false'] .recharts-tooltip-wrapper {
+  transition: opacity 130ms var(--ease-standard);
+}
+
+html[data-motion='reduced'] [data-slot='verdor-chart-container'][data-chart-gliding='true'] .verdor-chart-glide,
+html[data-motion='reduced'] [data-slot='verdor-chart-container'][data-chart-gliding='true'] .recharts-tooltip-wrapper {
+  transition:
+    transform 90ms var(--ease-standard),
+    opacity 80ms var(--ease-standard);
+}
+
+html[data-motion='off'] [data-slot='verdor-chart-container'] .verdor-chart-glide,
+html[data-motion='off'] [data-slot='verdor-chart-container'] .recharts-tooltip-wrapper,
+html[data-window-visible='false'] [data-slot='verdor-chart-container'] .verdor-chart-glide,
+html[data-window-visible='false'] [data-slot='verdor-chart-container'] .recharts-tooltip-wrapper {
+  transition: none !important;
+}

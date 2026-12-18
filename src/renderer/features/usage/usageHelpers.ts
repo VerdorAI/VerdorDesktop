@@ -51,6 +51,15 @@ export interface QuotaWindowGroup {
   readonly windows: readonly QuotaWindowDto[];
 }
 
+/** Token 四维构成色带的分段结构（缓存读 / 输入 / 输出 / 思考与缓存写）。 */
+export interface TokenCompositionSegment {
+  readonly key: 'cacheRead' | 'input' | 'output' | 'thought';
+  readonly label: string;
+  readonly value: number;
+  readonly percent: number;
+  readonly colorVar: string;
+}
+
 /** 对话底栏左侧额度摘要判别联合结构（`design/0066 §工作方式.2`）。 */
 export type RepresentativeQuotaSummary =
   | { readonly kind: 'none' }
@@ -178,6 +187,71 @@ export function formatUsagePercent(pct: number, decimals = 0): string {
 export function computeRemainingPercent(usedPercent: number): number {
   const clamped = clampPercent(usedPercent);
   return Math.max(0, Math.min(100, 100 - clamped));
+}
+
+/**
+ * 计算当前配额窗口按时间线性推进的「预期剩余百分比」（`0..100`）；
+ * 当窗口时长或重置时间缺失/已过重置点时返回 `null`（诚实不绘制参考刻度线）。
+ */
+export function computeWindowExpectedRemainingPercent(
+  win: Pick<QuotaWindowDto, 'windowDurationMins' | 'resetsAtUnixMs'>,
+  nowMs = Date.now(),
+): number | null {
+  if (
+    !Number.isFinite(win.windowDurationMins) ||
+    win.windowDurationMins <= 0 ||
+    !Number.isFinite(win.resetsAtUnixMs) ||
+    win.resetsAtUnixMs <= nowMs
+  ) {
+    return null;
+  }
+  const durationMs = win.windowDurationMins * 60_000;
+  const remainingMs = win.resetsAtUnixMs - nowMs;
+  if (remainingMs <= 0 || remainingMs >= durationMs) {
+    return null;
+  }
+  const pct = (remainingMs / durationMs) * 100;
+  if (!Number.isFinite(pct) || pct <= 2 || pct >= 98) {
+    return null;
+  }
+  return pct;
+}
+
+/**
+ * 将六维 {@link UsageMetricsDto} 归集为四色构成色带分段（缓存读取 / 输入 / 输出 / 思考与缓存写）。
+ */
+export function buildTokenComposition(
+  metrics: UsageMetricsDto | null | undefined,
+): readonly TokenCompositionSegment[] {
+  if (!metrics) return [];
+  const cacheRead = Number.isFinite(metrics.cacheReadTokens) && metrics.cacheReadTokens > 0 ? metrics.cacheReadTokens : 0;
+  const input = Number.isFinite(metrics.inputTokens) && metrics.inputTokens > 0 ? metrics.inputTokens : 0;
+  const output = Number.isFinite(metrics.outputTokens) && metrics.outputTokens > 0 ? metrics.outputTokens : 0;
+  const thoughtAndCacheWrite =
+    (Number.isFinite(metrics.thoughtTokens) && metrics.thoughtTokens > 0 ? metrics.thoughtTokens : 0) +
+    (Number.isFinite(metrics.cacheWriteTokens) && metrics.cacheWriteTokens > 0 ? metrics.cacheWriteTokens : 0);
+
+  const total = cacheRead + input + output + thoughtAndCacheWrite;
+  if (total <= 0) return [];
+
+  const raw: Array<Omit<TokenCompositionSegment, 'percent'>> = [
+    { key: 'cacheRead', label: '缓存读取', value: cacheRead, colorVar: 'var(--primary)' },
+    { key: 'input', label: '输入', value: input, colorVar: 'var(--verdor-lapis)' },
+    { key: 'output', label: '输出', value: output, colorVar: 'var(--verdor-amber)' },
+    {
+      key: 'thought',
+      label: metrics.thoughtTokens > 0 ? '思考' : '缓存写入',
+      value: thoughtAndCacheWrite,
+      colorVar: 'var(--verdor-plum)',
+    },
+  ];
+
+  return raw
+    .filter((item) => item.value > 0)
+    .map((item) => ({
+      ...item,
+      percent: (item.value / total) * 100,
+    }));
 }
 
 /**

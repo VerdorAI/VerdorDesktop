@@ -14,10 +14,12 @@ export {
   type QuotaRingCardProps,
   type CompactLocalUsageCardProps,
 } from './QuotaRingCard';
-export { DailyTrendChart, type DailyTrendChartProps } from './DailyTrendChart';
+export { DailyTrendChart, type DailyTrendChartProps, type UsageChartMode } from './DailyTrendChart';
 export { UsageRankings, type UsageRankingsProps } from './UsageRankings';
 export {
   buildRateLimitNotice,
+  buildTokenComposition,
+  computeWindowExpectedRemainingPercent,
   formatCooldownMinutes,
   formatDataSourceLabel,
   formatDayKeyFull,
@@ -38,4 +40,5 @@ export {
   type QuotaPacingMeta,
   type QuotaSeverityMeta,
   type QuotaSeverityTier,
+  type TokenCompositionSegment,
 } from './usageHelpers';

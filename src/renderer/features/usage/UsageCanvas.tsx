@@ -1,11 +1,12 @@
 /**
- * `[Renderer]` 幽篁「用量」（Usage）独立双栏工作台画布（`Usage LSide + Usage RSide`，对应 `design/0056`）。
+ * `[Renderer]` 幽篁「用量」（Usage）独立双栏工作台画布（`Usage LSide + Usage RSide`，对应 `design/0056`、`design/0066`）。
  *
  * @remarks
  * - 复用「市场」画布相同的悬浮壳体几何、Electron 标题栏拖拽与交通灯偏移、{@link ContextualDeviceScopePill}、
  *   单层 `Escape` 退栈及右侧浮动详情卡拖拽调宽（`380px–520px`）；
- * - 上半区呈现已登录助手的实时「订阅额度」环形仪表与「按量与本地记录」精简卡（绝不绘制伪造配额环）；
- * - 下半区呈现「本地消耗总览」四维 KPI、每日堆叠柱状趋势图（`Token / 费用`）与模型/项目双栏排行；
+ * - 顶栏初始无机械底线，内容向下滚动后按滚动状态轻柔显现发丝底边与微磨砂（`spec/0008`）；
+ * - 主画布启用容器查询（`@container/usage`），按实际可用中廊宽度自适应订阅卡列数与排行列数，
+ *   确保在打开右侧详情抽屉时零折行、零截断、零空洞；
  * - 遇到旧版节点 `UNIMPLEMENTED` 时温和降级，零报错弹窗。
  */
 
@@ -47,19 +48,13 @@ import { UsageRankings } from './UsageRankings';
 import { UsageRSide } from './UsageRSide';
 import {
   formatFreshness,
-  formatUsagePercent,
   formatUsageRangeLabel,
-  formatUsageTokens,
-  formatUsageUsd,
   partitionProviderSnapshots,
-  sumUsageTokens,
 } from './usageHelpers';
 
 // ==============================
 // 私有几何、动效与范围分段常量
 // ==============================
-
-// 详情卡弹簧唯一真源统一来自 `@/lib/motion`（spec/0020 条款 2–3）
 
 const NARROW_SIDEBAR_BREAKPOINT = 1024;
 const DETAIL_MARGIN_GAP = 10;
@@ -127,6 +122,7 @@ export const UsageCanvas: React.FC = () => {
   };
 
   const [selectedDayKey, setSelectedDayKey] = React.useState<string | null>(null);
+  const [scrolledTop, setScrolledTop] = React.useState(false);
   const [rsideWidthPx, setRsideWidthPx] = React.useState<number>(USAGE_RSIDE_WIDTH_DEFAULT);
   const [draftDetailWidth, setDraftDetailWidth] = React.useState<number | null>(null);
   const [draggingDetail, setDraggingDetail] = React.useState(false);
@@ -173,7 +169,7 @@ export const UsageCanvas: React.FC = () => {
     void loadProviderDetail(routeProvider, routeRange ?? useUsageStore.getState().activeRange);
   }, [routeProvider, routeRange, nodeKey, setSelectedProviderId, loadProviderDetail]);
 
-  // 切换时间范围时清除单日高亮
+  // 切换时间范围或节点时清除单日高亮
   React.useEffect(() => {
     setSelectedDayKey(null);
   }, [activeRange, nodeKey]);
@@ -210,11 +206,16 @@ export const UsageCanvas: React.FC = () => {
     (providerId: string) => {
       const trimmed = providerId.trim();
       if (!trimmed) return;
+      if (selectedProviderId === trimmed) {
+        setSelectedProviderId(null);
+        updateRouteSearch({ provider: null });
+        return;
+      }
       setSelectedProviderId(trimmed);
       void loadProviderDetail(trimmed);
       updateRouteSearch({ provider: trimmed });
     },
-    [loadProviderDetail, setSelectedProviderId, updateRouteSearch],
+    [loadProviderDetail, selectedProviderId, setSelectedProviderId, updateRouteSearch],
   );
 
   const handleCloseDetail = React.useCallback(() => {
@@ -338,11 +339,17 @@ export const UsageCanvas: React.FC = () => {
     [rsideWidthPx],
   );
 
+  const handleStageScroll = React.useCallback((event: React.UIEvent<HTMLDivElement>) => {
+    const next = event.currentTarget.scrollTop > 4;
+    setScrolledTop((prev) => (prev === next ? prev : next));
+  }, []);
+
   const capabilities = getPlatformCapabilities();
   const isElectron = capabilities.runtime === 'electron';
   const isNarrowViewport = viewportWidth < NARROW_SIDEBAR_BREAKPOINT;
   const isMobileViewport = viewportWidth < MOBILE_BREAKPOINT_PX;
-  const showExpandSidebarBtn = isNarrowViewport || (!sidebarOpen && !(isElectron && isMacPlatform()));
+  const showExpandSidebarBtn =
+    isNarrowViewport || (!sidebarOpen && !(isElectron && isMacPlatform()));
   const needsTrafficLightOffset = isElectron && showExpandSidebarBtn;
 
   const canvasAvailWidth = canvasRef.current?.clientWidth || viewportWidth;
@@ -415,11 +422,6 @@ export const UsageCanvas: React.FC = () => {
     selectedProviderId && refreshingIds.includes(selectedProviderId),
   );
 
-  const summary = overview?.localSummary;
-  const totalTokens = sumUsageTokens(summary?.total);
-  const cacheTotal =
-    (summary?.total.cacheReadTokens ?? 0) + (summary?.total.cacheWriteTokens ?? 0);
-
   return (
     <div
       ref={canvasRef}
@@ -431,19 +433,22 @@ export const UsageCanvas: React.FC = () => {
         data-slot="usage-lside"
         className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
       >
-        {/* 吸顶极简页头（48px / Electron 52px 含拖拽与交通灯留白） */}
+        {/* 吸顶极简页头：未滚动零硬切线，滚动时渐显轻发丝与磨砂（spec/0008） */}
         <header
           data-slot="usage-topbar"
           style={
             isElectron ? ({ WebkitAppRegion: 'drag' } as React.CSSProperties) : undefined
           }
           className={cn(
-            'flex shrink-0 items-center justify-between gap-3 border-b border-border/70 px-5',
+            'flex shrink-0 items-center justify-between gap-3 border-b px-6 transition-[border-color,background-color] duration-150 ease-out',
+            scrolledTop
+              ? 'border-border/70 bg-background/82 backdrop-blur-sm'
+              : 'border-transparent bg-transparent',
             isElectron ? 'verdor-drag-region h-[52px] pt-2.5' : 'h-12',
             needsTrafficLightOffset && (isNarrowViewport ? 'pl-[92px]' : 'pl-10'),
           )}
         >
-          <div className="flex min-w-0 items-center gap-3">
+          <div className="flex min-w-0 items-center gap-3.5">
             {showExpandSidebarBtn ? (
               <button
                 type="button"
@@ -456,11 +461,13 @@ export const UsageCanvas: React.FC = () => {
               </button>
             ) : null}
 
-            <h1 className="shrink-0 text-[15px] font-medium text-foreground">用量</h1>
+            <h1 className="shrink-0 whitespace-nowrap text-[15px] font-medium text-foreground">
+              用量
+            </h1>
 
             <SegmentedControl
               role="tablist"
-              tone="bordered"
+              tone="default"
               ariaLabel="统计时间范围"
               dataSlot="usage-range-tabs"
               value={activeRange}
@@ -506,18 +513,21 @@ export const UsageCanvas: React.FC = () => {
           </div>
         </header>
 
-        {/* 主内容滚动容器（居中 max-w-[980px] 纸墨留白） */}
-        <div className="contain-panel min-h-0 flex-1 overflow-y-auto px-5 py-5">
-          <div className="mx-auto w-full max-w-[980px] space-y-6">
+        {/* 主内容滚动容器（居中 max-w-[1040px] + 容器查询 @container/usage 彻底杜绝窄态折行） */}
+        <div
+          onScroll={handleStageScroll}
+          className="contain-panel min-h-0 flex-1 overflow-y-auto px-6 pt-3 pb-10"
+        >
+          <div className="@container/usage mx-auto w-full max-w-[1040px] space-y-7">
             {/* 旧版节点温和降级提示 */}
             {unsupportedByOldDaemon ? (
               <section
                 data-slot="usage-unsupported-card"
-                className="flex flex-col items-center justify-center rounded-xl border border-border bg-card px-6 py-12 text-center"
+                className="flex flex-col items-center justify-center rounded-xl border border-border/75 bg-card px-6 py-12 text-center shadow-2xs"
               >
                 <span
                   aria-hidden="true"
-                  className="inline-flex size-10 items-center justify-center rounded-lg bg-secondary text-muted-foreground"
+                  className="inline-flex size-11 items-center justify-center rounded-lg bg-secondary text-muted-foreground"
                 >
                   <ArrowUpCircle className="size-5" strokeWidth={1.75} />
                 </span>
@@ -542,7 +552,7 @@ export const UsageCanvas: React.FC = () => {
             ) : error && !overview ? (
               <section
                 data-slot="usage-error-card"
-                className="flex flex-col items-center justify-center rounded-xl border border-border bg-card px-6 py-10 text-center"
+                className="flex flex-col items-center justify-center rounded-xl border border-border/75 bg-card px-6 py-10 text-center shadow-2xs"
               >
                 <AlertCircle
                   className="size-6 text-muted-foreground"
@@ -567,11 +577,13 @@ export const UsageCanvas: React.FC = () => {
               </section>
             ) : (
               <>
-                {/* 上半区：订阅额度 */}
-                <section data-slot="usage-quota-section" className="space-y-3.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <h2 className="text-[14px] font-medium text-foreground">订阅剩余额度</h2>
+                {/* 乐章一：订阅剩余额度（全员统一精密线性仪表） */}
+                <section data-slot="usage-quota-section" className="space-y-3">
+                  <div className="flex items-baseline justify-between gap-3">
+                    <div className="flex min-w-0 items-center gap-2">
+                      <h2 className="shrink-0 whitespace-nowrap text-[13.5px] font-medium text-foreground">
+                        订阅剩余额度
+                      </h2>
                       {loading && !overview ? (
                         <Loader2
                           className="size-3.5 animate-spin text-muted-foreground"
@@ -582,7 +594,7 @@ export const UsageCanvas: React.FC = () => {
                     {latestFetchedAtMs > 0 ? (
                       <span
                         data-slot="usage-quota-freshness"
-                        className="text-[11.5px] text-muted-foreground tabular"
+                        className="shrink-0 whitespace-nowrap text-[11.5px] text-muted-foreground tabular"
                       >
                         {formatFreshness(latestFetchedAtMs, nowMs)}
                       </span>
@@ -592,7 +604,7 @@ export const UsageCanvas: React.FC = () => {
                   {providers.length === 0 && !loading ? (
                     <div
                       data-slot="usage-empty-providers"
-                      className="flex flex-col items-center justify-center rounded-xl border border-border bg-card px-6 py-10 text-center"
+                      className="flex flex-col items-center justify-center rounded-xl border border-border/75 bg-card px-6 py-12 text-center shadow-2xs"
                     >
                       <h3 className="text-[14px] font-medium text-foreground">
                         暂无已登录智能体
@@ -613,33 +625,52 @@ export const UsageCanvas: React.FC = () => {
                     </div>
                   ) : (
                     <>
-                      {/* 实时订阅额度卡片网格 */}
+                      {/* 实时订阅额度卡片网格（按容器可用宽度 3 列 -> 2 列 -> 1 列） */}
                       {livePlan.length > 0 ? (
                         <div
                           data-slot="usage-live-plan-grid"
-                          className="grid grid-cols-1 gap-3.5 md:grid-cols-2"
+                          className="grid grid-cols-1 gap-3.5 @[580px]/usage:grid-cols-2 @[860px]/usage:grid-cols-3"
                         >
-                          {livePlan.map((snap) => (
-                            <QuotaRingCard
-                              key={snap.providerId}
-                              snapshot={snap}
-                              activeRange={activeRange}
-                              selected={selectedProviderId === snap.providerId}
-                              nowMs={nowMs}
-                              onSelect={handleSelectProvider}
-                              onManageAuth={handleManageAgents}
-                            />
-                          ))}
+                          {livePlan.map((snap, idx) => {
+                            const spanFullOnTwo =
+                              livePlan.length % 2 === 1 &&
+                              livePlan.length >= 3 &&
+                              idx === livePlan.length - 1;
+                            return (
+                              <QuotaRingCard
+                                key={snap.providerId}
+                                snapshot={snap}
+                                activeRange={activeRange}
+                                selected={selectedProviderId === snap.providerId}
+                                nowMs={nowMs}
+                                spanFullOnTwo={spanFullOnTwo}
+                                onSelect={handleSelectProvider}
+                                onManageAuth={handleManageAgents}
+                              />
+                            );
+                          })}
                         </div>
                       ) : null}
 
-                      {/* 按量与本地记录精简卡行（零伪造配额环） */}
+                      {/* 按量与本地记录轻卡行（零伪造配额环） */}
                       {localOrPayg.length > 0 ? (
-                        <div data-slot="usage-local-payg-group" className="space-y-2">
-                          <h3 className="text-[12px] font-medium text-muted-foreground">
-                            按量与本地记录
-                          </h3>
-                          <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2">
+                        <div data-slot="usage-local-payg-group" className="space-y-2 pt-0.5">
+                          <div className="flex items-baseline justify-between gap-2">
+                            <h3 className="text-[11.5px] font-medium text-muted-foreground">
+                              按量与本地记录
+                            </h3>
+                            {overview && overview.unsignedProviderCount > 0 ? (
+                              <button
+                                type="button"
+                                data-slot="usage-unsigned-providers-link"
+                                onClick={handleManageAgents}
+                                className="inline-flex shrink-0 items-center whitespace-nowrap text-[11.5px] text-muted-foreground tx-fast hover:text-primary cursor-pointer"
+                              >
+                                还有 {overview.unsignedProviderCount} 个助手未登录 · 前往设置
+                              </button>
+                            ) : null}
+                          </div>
+                          <div className="grid grid-cols-1 gap-2.5 @[580px]/usage:grid-cols-2">
                             {localOrPayg.map((snap) => (
                               <CompactLocalUsageCard
                                 key={snap.providerId}
@@ -651,85 +682,38 @@ export const UsageCanvas: React.FC = () => {
                             ))}
                           </div>
                         </div>
+                      ) : overview && overview.unsignedProviderCount > 0 ? (
+                        <div className="flex justify-end pt-0.5">
+                          <button
+                            type="button"
+                            data-slot="usage-unsigned-providers-link"
+                            onClick={handleManageAgents}
+                            className="inline-flex items-center whitespace-nowrap text-[11.5px] text-muted-foreground tx-fast hover:text-primary cursor-pointer"
+                          >
+                            还有 {overview.unsignedProviderCount} 个助手未登录 · 前往设置
+                          </button>
+                        </div>
                       ) : null}
                     </>
                   )}
-
-                  {/* 未登录助手尾部克制折叠入口 */}
-                  {overview && overview.unsignedProviderCount > 0 ? (
-                    <div className="pt-0.5">
-                      <button
-                        type="button"
-                        data-slot="usage-unsigned-providers-link"
-                        onClick={handleManageAgents}
-                        className="inline-flex items-center text-[12px] text-muted-foreground tx-fast hover:text-foreground cursor-pointer"
-                      >
-                        还有 {overview.unsignedProviderCount} 个助手未登录 · 前往设置
-                      </button>
-                    </div>
-                  ) : null}
                 </section>
 
-                {/* 下半区：本地消耗总览 */}
+                {/* 乐章二 & 三：一体化本地消耗精密仪表台 + 双栏透视排行 */}
                 <section data-slot="usage-local-section" className="space-y-4">
-                  <div className="flex items-center justify-between gap-2">
-                    <h2 className="text-[14px] font-medium text-foreground">本地消耗总览</h2>
-                    <span className="text-[11.5px] text-muted-foreground">
-                      {formatUsageRangeLabel(activeRange)}
-                    </span>
-                  </div>
-
-                  {/* 四维 KPI 概览条（柔和无框表面分层） */}
-                  <div
-                    data-slot="usage-kpi-strip"
-                    className="grid grid-cols-2 gap-3 lg:grid-cols-4"
-                  >
-                    <div className="rounded-lg bg-secondary/55 px-4 py-3.5">
-                      <div className="text-[11.5px] text-muted-foreground">总消耗 Token</div>
-                      <div className="mt-1.5 font-mono text-[20px] font-semibold leading-tight text-foreground tabular select-text">
-                        {formatUsageTokens(totalTokens)}
-                      </div>
-                      <div className="mt-1.5 truncate text-[11px] text-muted-foreground tabular">
-                        输入 {formatUsageTokens(summary?.total.inputTokens ?? 0)} · 输出{' '}
-                        {formatUsageTokens(summary?.total.outputTokens ?? 0)} · 缓存{' '}
-                        {formatUsageTokens(cacheTotal)}
-                      </div>
-                    </div>
-
-                    <div className="rounded-lg bg-secondary/55 px-4 py-3.5">
-                      <div className="text-[11.5px] text-muted-foreground">缓存命中率</div>
-                      <div className="mt-1.5 font-mono text-[20px] font-semibold leading-tight text-foreground tabular select-text">
-                        {formatUsagePercent((summary?.cacheHitRate ?? 0) * 100, 1)}
-                      </div>
-                      <div className="mt-1.5 truncate text-[11px] text-muted-foreground tabular">
-                        缓存读取 {formatUsageTokens(summary?.total.cacheReadTokens ?? 0)} Token
-                      </div>
-                    </div>
-
-                    <div className="rounded-lg bg-secondary/55 px-4 py-3.5">
-                      <div className="text-[11.5px] text-muted-foreground">估算费用</div>
-                      <div className="mt-1.5 font-mono text-[20px] font-semibold leading-tight text-foreground tabular select-text">
-                        {formatUsageUsd(summary?.total.costUsd ?? 0)}
-                      </div>
-                      <div className="mt-1.5 truncate text-[11px] text-muted-foreground">
-                        按公开单价估算，订阅内不另扣费
-                      </div>
-                    </div>
-
-                    <div className="rounded-lg bg-secondary/55 px-4 py-3.5">
-                      <div className="text-[11.5px] text-muted-foreground">活跃回合</div>
-                      <div className="mt-1.5 font-mono text-[20px] font-semibold leading-tight text-foreground tabular select-text">
-                        {summary?.totalTurns ?? 0} 轮
-                      </div>
-                      <div className="mt-1.5 truncate text-[11px] text-muted-foreground tabular">
-                        覆盖 {summary?.activeSessions ?? 0} 个对话 · {summary?.activeProviders ?? 0}{' '}
-                        个助手
-                      </div>
+                  <div className="flex items-baseline justify-between gap-3">
+                    <div className="flex min-w-0 items-baseline gap-2.5">
+                      <h2 className="shrink-0 whitespace-nowrap text-[13.5px] font-medium text-foreground">
+                        本地消耗总览
+                      </h2>
+                      <span className="shrink-0 whitespace-nowrap text-[11.5px] text-muted-foreground">
+                        {formatUsageRangeLabel(activeRange)}
+                      </span>
                     </div>
                   </div>
 
-                  {/* 每日堆叠柱状趋势图 */}
+                  {/* 一体化 KPI + Token 构成带 + 每日双模丝绒趋势图 */}
                   <DailyTrendChart
+                    summary={overview?.localSummary}
                     buckets={overview?.dailyBuckets ?? []}
                     metric={chartMetric}
                     onChangeMetric={setChartMetric}
@@ -738,7 +722,7 @@ export const UsageCanvas: React.FC = () => {
                     onSelectDayKey={setSelectedDayKey}
                   />
 
-                  {/* 双栏排行榜 */}
+                  {/* 双栏透视排行榜 */}
                   <UsageRankings
                     topModels={overview?.topModels ?? []}
                     topProjects={overview?.topProjects ?? []}
