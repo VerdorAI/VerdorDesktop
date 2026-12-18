@@ -15,6 +15,7 @@ import { SessionChatPage } from '@/features/chat-timeline';
 import { ConnectionPage, DeepLinkCoordinator } from '@/features/connection';
 import { WorkspacePage } from '@/features/workspace-inspector';
 import {
+  CHOREO_SPLASH_EXIT_FADE_MS,
   CHOREO_SPLASH_SETTLE_HOLD_MS,
   CHOREO_SPLASH_SETTLE_HOLD_REDUCED_MS,
   resolveEffectiveMotionMode,
@@ -123,6 +124,8 @@ const AppRouterHost: React.FC = () => {
   const connectionStatus = useConnectionStore((s) => s.connection.status);
   const activeNodeId = useConnectionStore((s) => s.activeNodeId);
   const suppressStartupRedirect = useConnectionStore((s) => s.suppressStartupRedirect);
+  const bundledDaemonSync = useConnectionStore((s) => s.bundledDaemonSync);
+  const bundledSyncDismissedBusy = useConnectionStore((s) => s.bundledSyncDismissedBusy);
   const activeSessionId = useSessionStore((s) => s.activeSessionId);
 
   const initialHashRef = React.useRef<string>(
@@ -131,14 +134,18 @@ const AppRouterHost: React.FC = () => {
   const startupSyncDoneRef = React.useRef(false);
   const sawStartupSplashRef = React.useRef(false);
 
-  // 若冷启动阶段发生过自动连接，则在首跳进入工作台时保留一次性 Act II 三拍入场编排标志。
+  const isBundledSyncBlocking =
+    bundledDaemonSync?.syncStatus === 'syncing' ||
+    (bundledDaemonSync?.syncStatus === 'blocked_busy' && !bundledSyncDismissedBusy);
+
+  // 若冷启动阶段发生过自动连接或随包服务同步更新，则在首跳进入工作台时保留一次性 Act II 三拍入场编排标志。
   const startupAutoConnecting = useConnectionStore((s) => s.startupAutoConnecting);
   React.useEffect(() => {
-    if (startupAutoConnecting) {
+    if (startupAutoConnecting || isBundledSyncBlocking) {
       sawStartupSplashRef.current = true;
       useUiStore.getState().markStartupIntroPending();
     }
-  }, [startupAutoConnecting]);
+  }, [isBundledSyncBlocking, startupAutoConnecting]);
 
   React.useEffect(() => {
     if (startupSyncDoneRef.current) return;
@@ -151,6 +158,11 @@ const AppRouterHost: React.FC = () => {
     const initialHash = initialHashRef.current;
     if (initialHash.startsWith('#/connect')) {
       startupSyncDoneRef.current = true;
+      return;
+    }
+
+    // 随包内置本机服务正在更新或等待忙碌确认时，严格停留在启动加载屏，禁止提前进入工作台。
+    if (isBundledSyncBlocking) {
       return;
     }
 
@@ -247,8 +259,8 @@ const AppRouterHost: React.FC = () => {
           }
         };
 
-        // 经过启卷冷启动屏且将进入欢迎舞台时，保留 160ms 满轨确认礼仪 + 35ms 文案上隐，
-        // 使 LaunchSplash 与 WelcomeStage 在同一 React 批次无缝交接 layoutId="verdor-launch-emblem"。
+        // 经过启卷冷启动屏且将进入欢迎舞台时，保留 160ms 满轨确认礼仪 + 150ms 文案/光环柔和上隐，
+        // 使 LaunchSplash 与 WelcomeStage 在同一 React 批次无缝交接纯净的 layoutId="verdor-launch-emblem"。
         if (sawStartupSplashRef.current && !activeSessionId) {
           const uiState = useUiStore.getState();
           const effectiveMotion = resolveEffectiveMotionMode(
@@ -260,9 +272,9 @@ const AppRouterHost: React.FC = () => {
               ? 0
               : effectiveMotion === 'reduced'
                 ? CHOREO_SPLASH_SETTLE_HOLD_REDUCED_MS
-                : CHOREO_SPLASH_SETTLE_HOLD_MS + 35;
+                : CHOREO_SPLASH_SETTLE_HOLD_MS + CHOREO_SPLASH_EXIT_FADE_MS;
           if (handoffDelayMs > 0) {
-            // 延后置位 startupSyncDoneRef，防止 195ms 内依赖变更触发 cleanup 吞掉首跳导航
+            // 延后置位 startupSyncDoneRef，防止等待窗口内依赖变更触发 cleanup 吞掉首跳导航
             startupSyncDoneRef.current = false;
             const timer = window.setTimeout(navigateToEntry, handoffDelayMs);
             return () => window.clearTimeout(timer);
@@ -271,7 +283,7 @@ const AppRouterHost: React.FC = () => {
         navigateToEntry();
       }
     }
-  }, [connectionStatus, activeNodeId, activeSessionId, suppressStartupRedirect]);
+  }, [connectionStatus, activeNodeId, activeSessionId, suppressStartupRedirect, isBundledSyncBlocking]);
 
   return <RouterProvider router={appRouter} />;
 };

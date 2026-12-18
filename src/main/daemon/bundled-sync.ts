@@ -21,6 +21,7 @@ import {
   compareSemver,
   stripLeadingV,
   type BundledDaemonInfo,
+  type BundledDaemonSyncStage,
   type BundledDaemonSyncStatus,
   type DaemonInstallKind,
   type UpdateChannel,
@@ -118,6 +119,37 @@ export interface BundledSyncDecision {
   readonly installedVersion: string;
   readonly action: BundledSyncDecisionAction;
   readonly isHardSyncRequired: boolean;
+}
+
+/** 拨号前预同步评估输入（在拉起本机托管进程前决定是否直接先离线更新）。 */
+export interface BundledSyncPreDialOptions {
+  readonly isPackaged: boolean;
+  readonly paths: ResolvedVerdorPaths;
+  readonly resourcesPath?: string;
+  readonly platform?: string;
+  readonly arch?: string;
+  /** 本次即将拉起的本地二进制路径（缺失时为 `null`）；仅当缺失或指向统一托管路径时才允许预同步。 */
+  readonly resolvedBinaryPath: string | null;
+  /** 可选覆盖探测 `verdor version` 的函数（测试用）。 */
+  readonly probeBinaryVersionFn?: (binaryPath: string) => string | null;
+}
+
+/** 拨号前预同步评估结果。 */
+export interface BundledSyncPreDialDecision {
+  readonly shouldSync: boolean;
+  readonly reason: 'none' | 'initial' | 'hard_sync';
+  readonly manifest: BundledDaemonManifest | null;
+  readonly archivePath: string | null;
+  readonly installedVersion: string;
+}
+
+/** 构造 {@link BundledDaemonInfo} 时的附加状态详情。 */
+export interface BundledDaemonInfoExtra {
+  readonly error?: string;
+  readonly syncStage?: BundledDaemonSyncStage;
+  readonly installedVersion?: string;
+  readonly activeTurnCount?: number;
+  readonly runningTaskCount?: number;
 }
 
 /**
@@ -367,8 +399,18 @@ export async function syncBundledDaemonPreStart(
   const needsInitialExtract = isManagedBinaryMissingOrCorrupted(targetBin);
 
   if (!needsInitialExtract) {
+    const installedVer = resolveInstalledManagedDaemonVersion(options.paths);
+    const cmp = installedVer ? compareSemver(installedVer, manifest.version) : 0;
+    const initialStatus: BundledDaemonSyncStatus =
+      installedVer && cmp > 0
+        ? 'kept_newer_installed'
+        : installedVer && cmp < 0
+          ? 'optional_available'
+          : 'skipped_same_version';
     return {
-      bundled: toBundledDaemonInfo(manifest, 'skipped_same_version'),
+      bundled: toBundledDaemonInfo(manifest, initialStatus, {
+        installedVersion: installedVer || undefined,
+      }),
       manifest,
       extracted: false,
     };
@@ -438,6 +480,101 @@ export function resolveInstalledManagedDaemonVersion(
   }
 
   return manifest?.version ? stripLeadingV(manifest.version) : null;
+}
+
+/**
+ * `[Main]` 拨号前快速评估：在拉起未运行的本机托管服务（`ephemeral` 或需 `autoStart` 的 `persistent`）前，
+ * 判断托管二进制是否缺失/损坏（`S1`）或低于随包硬性基线（`S4`），以便直接在启动加载屏内原地离线更新，
+ * 避免先拉起旧版再杀掉重启的冗余开销与工作台短时断连。
+ */
+export function evaluateBundledDaemonPreDial(
+  options: BundledSyncPreDialOptions,
+): BundledSyncPreDialDecision {
+  if (!options.isPackaged) {
+    return {
+      shouldSync: false,
+      reason: 'none',
+      manifest: null,
+      archivePath: null,
+      installedVersion: '',
+    };
+  }
+
+  const bundledEntry = readBundledDaemonManifest({
+    resourcesPath: options.resourcesPath,
+    platform: options.platform,
+    arch: options.arch,
+  });
+  if (!bundledEntry) {
+    return {
+      shouldSync: false,
+      reason: 'none',
+      manifest: null,
+      archivePath: null,
+      installedVersion: '',
+    };
+  }
+
+  const { manifest, archivePath } = bundledEntry;
+  const targetBin = options.paths.managedDaemonBinFile;
+  if (
+    options.resolvedBinaryPath &&
+    canonicalizeLocalPath(options.resolvedBinaryPath) !== canonicalizeLocalPath(targetBin)
+  ) {
+    // 用户通过 VERDOR_DAEMON_BIN / 自定义路径 / 外部 PATH 指定了其他二进制，严禁越权覆写托管目录
+    return {
+      shouldSync: false,
+      reason: 'none',
+      manifest,
+      archivePath,
+      installedVersion: '',
+    };
+  }
+
+  if (isManagedBinaryMissingOrCorrupted(targetBin)) {
+    return {
+      shouldSync: true,
+      reason: 'initial',
+      manifest,
+      archivePath,
+      installedVersion: '',
+    };
+  }
+
+  const installedVersion =
+    resolveInstalledManagedDaemonVersion(options.paths, {
+      probeBinaryVersionFn: options.probeBinaryVersionFn,
+    }) ?? '';
+  if (!installedVersion) {
+    return {
+      shouldSync: false,
+      reason: 'none',
+      manifest,
+      archivePath,
+      installedVersion: '',
+    };
+  }
+
+  const cmp = compareSemver(installedVersion, manifest.version);
+  if (cmp >= 0) {
+    return {
+      shouldSync: false,
+      reason: 'none',
+      manifest,
+      archivePath,
+      installedVersion,
+    };
+  }
+
+  const belowMinVersion = compareSemver(installedVersion, manifest.minRequiredDaemonVersion) < 0;
+  const isHardSyncRequired = Boolean(manifest.mandatorySync || belowMinVersion);
+  return {
+    shouldSync: isHardSyncRequired,
+    reason: isHardSyncRequired ? 'hard_sync' : 'none',
+    manifest,
+    archivePath,
+    installedVersion,
+  };
 }
 
 /**
@@ -521,7 +658,7 @@ export function evaluateBundledDaemonPostHandshake(
   // S2: 同版本且满足协议要求 -> 忽略跳过
   if (cmp === 0 && !protocolTooLow) {
     return {
-      bundled: toBundledDaemonInfo(manifest, 'skipped_same_version'),
+      bundled: toBundledDaemonInfo(manifest, 'skipped_same_version', { installedVersion }),
       manifest,
       installedVersion,
       action: 'none',
@@ -533,11 +670,10 @@ export function evaluateBundledDaemonPostHandshake(
   if (cmp > 0) {
     if (protocolTooLow) {
       return {
-        bundled: toBundledDaemonInfo(
-          manifest,
-          'error',
-          '当前本地服务版本高于随包版本但通信协议不兼容，请手动检查或更新服务。',
-        ),
+        bundled: toBundledDaemonInfo(manifest, 'error', {
+          installedVersion,
+          error: '当前本地服务版本高于随包版本但通信协议不兼容，请手动检查或更新服务。',
+        }),
         manifest,
         installedVersion,
         action: 'external_incompatible',
@@ -545,7 +681,7 @@ export function evaluateBundledDaemonPostHandshake(
       };
     }
     return {
-      bundled: toBundledDaemonInfo(manifest, 'kept_newer_installed'),
+      bundled: toBundledDaemonInfo(manifest, 'kept_newer_installed', { installedVersion }),
       manifest,
       installedVersion,
       action: 'none',
@@ -558,11 +694,10 @@ export function evaluateBundledDaemonPostHandshake(
     if (isLocalConnected && !isManagedLocalConnected) {
       // 外部路径/系统服务/包管理器托管：严禁越权覆写或调用 ctl restart
       return {
-        bundled: toBundledDaemonInfo(
-          manifest,
-          'error',
-          '当前本机服务由外部环境托管且版本低于最低兼容要求，请在宿主机手动升级服务。',
-        ),
+        bundled: toBundledDaemonInfo(manifest, 'error', {
+          installedVersion,
+          error: '当前本机服务由外部环境托管且版本低于最低兼容要求，请在宿主机手动升级服务。',
+        }),
         manifest,
         installedVersion,
         action: 'external_incompatible',
@@ -576,7 +711,7 @@ export function evaluateBundledDaemonPostHandshake(
           ? 'force_sync_persistent'
           : 'force_sync_offline';
     return {
-      bundled: toBundledDaemonInfo(manifest, 'forced_synced'),
+      bundled: toBundledDaemonInfo(manifest, 'forced_synced', { installedVersion }),
       manifest,
       installedVersion,
       action,
@@ -590,7 +725,9 @@ export function evaluateBundledDaemonPostHandshake(
     const localCmp = managedLocalVer ? compareSemver(managedLocalVer, manifest.version) : 0;
     if (managedLocalVer && localCmp < 0) {
       return {
-        bundled: toBundledDaemonInfo(manifest, 'optional_available'),
+        bundled: toBundledDaemonInfo(manifest, 'optional_available', {
+          installedVersion: managedLocalVer,
+        }),
         manifest,
         installedVersion: managedLocalVer,
         action: 'optional',
@@ -601,6 +738,7 @@ export function evaluateBundledDaemonPostHandshake(
       bundled: toBundledDaemonInfo(
         manifest,
         localCmp > 0 ? 'kept_newer_installed' : 'skipped_same_version',
+        { installedVersion: managedLocalVer || installedVersion },
       ),
       manifest,
       installedVersion: managedLocalVer || installedVersion,
@@ -610,7 +748,7 @@ export function evaluateBundledDaemonPostHandshake(
   }
 
   return {
-    bundled: toBundledDaemonInfo(manifest, 'optional_available'),
+    bundled: toBundledDaemonInfo(manifest, 'optional_available', { installedVersion }),
     manifest,
     installedVersion,
     action: 'optional',
@@ -624,15 +762,21 @@ export function evaluateBundledDaemonPostHandshake(
 export function toBundledDaemonInfo(
   manifest: BundledDaemonManifest,
   syncStatus: BundledDaemonSyncStatus,
-  error?: string,
+  errorOrExtra?: string | BundledDaemonInfoExtra,
 ): BundledDaemonInfo {
+  const extra: BundledDaemonInfoExtra =
+    typeof errorOrExtra === 'string' ? { error: errorOrExtra } : (errorOrExtra ?? {});
   return {
     version: manifest.version,
     minRequiredDaemonVersion: manifest.minRequiredDaemonVersion,
     minCoreProtocol: manifest.minCoreProtocol,
     mandatorySync: manifest.mandatorySync,
     syncStatus,
-    ...(error ? { error } : {}),
+    ...(extra.syncStage ? { syncStage: extra.syncStage } : {}),
+    ...(extra.installedVersion ? { installedVersion: extra.installedVersion } : {}),
+    ...(typeof extra.activeTurnCount === 'number' ? { activeTurnCount: extra.activeTurnCount } : {}),
+    ...(typeof extra.runningTaskCount === 'number' ? { runningTaskCount: extra.runningTaskCount } : {}),
+    ...(extra.error ? { error: extra.error } : {}),
   };
 }
 
@@ -673,4 +817,15 @@ function safeRmRecursive(targetPath: string): void {
   } catch {
     // 忽略被占用或无权清理的残留项
   }
+}
+
+function canonicalizeLocalPath(rawPath: string): string {
+  const resolved = path.resolve(rawPath);
+  let canonical = resolved;
+  try {
+    canonical = fs.realpathSync(resolved);
+  } catch {
+    canonical = resolved;
+  }
+  return process.platform === 'win32' ? canonical.toLowerCase() : canonical;
 }

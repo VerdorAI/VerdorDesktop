@@ -55,7 +55,13 @@ import type {
 } from '../../shared/types';
 import { markPreparedForUpdateQuit } from '../app/lifecycle';
 import { IsolatedRuntimeGuardError } from '../app/runtime-isolation';
-import type { ConnectionManager } from '../connection-manager';
+import type {
+  ConnectionManager,
+  LocalDaemonSyncAfterHandshakeInput,
+  LocalDaemonSyncAfterHandshakeResult,
+  LocalDaemonSyncBeforeDialInput,
+  LocalDaemonSyncGate,
+} from '../connection-manager';
 import {
   bootstrapLocalDaemon,
   commitStagedDaemonBinary,
@@ -69,6 +75,7 @@ import {
 } from '../daemon/bootstrap';
 import {
   evaluateBundledDaemonPostHandshake,
+  evaluateBundledDaemonPreDial,
   extractBundledDaemonToManagedPath,
   readBundledDaemonManifest,
   syncBundledDaemonPreStart,
@@ -231,6 +238,8 @@ export class DesktopUpdaterService extends EventEmitter {
   private stagedSelfReplace: StagedDesktopSelfReplace | null = null;
   private activeDownloadedTrack: DesktopUpdateTrack | null = null;
   private bundledDaemonInfo: BundledDaemonInfo | null = null;
+  private lastGateEvaluatedNodeIdentity: string | null = null;
+  private lastPreDialSyncedVersion: string | null = null;
   private readonly lastSilentCheckByNodeKey = new Map<string, number>();
 
   private readonly onConnectionStateChangedBound: (state: ConnectionState) => void;
@@ -383,6 +392,20 @@ export class DesktopUpdaterService extends EventEmitter {
   }
 
   /**
+   * 构造注入 {@link ConnectionManager} 的本机随包基线守护服务同步门控。
+   *
+   * @remarks
+   * 在向渲染层广播 `status: 'connected'` 之前原子完成 S1/S4 离线更新与重启重连，
+   * 使启动加载界面持续停留在更新提示态直至新版服务握手就绪，彻底消除先入工作台再短时断连的问题。
+   */
+  createConnectionSyncGate(): LocalDaemonSyncGate {
+    return {
+      beforeLocalDial: (input) => this.runBundledDaemonBeforeDialGate(input),
+      afterLocalHandshake: (input) => this.runBundledDaemonAfterHandshakeGate(input),
+    };
+  }
+
+  /**
    * 阶段 B（握手后或显式触发）：结合本机连接握手结果裁决 S2–S5 随包基线策略，
    * 仅当 S4 硬性同步且确认托管本机归属时自动离线覆盖。
    */
@@ -451,6 +474,11 @@ export class DesktopUpdaterService extends EventEmitter {
     const channel = this.resolveEffectiveChannel();
     const isLocalConnected =
       conn.status === 'connected' && (conn.mode === 'ephemeral' || conn.mode === 'persistent');
+    const currentInstalledVer = stripLeadingV(
+      (isLocalConnected ? conn.handshake?.daemonVersion : undefined) ||
+        this.bundledDaemonInfo?.installedVersion ||
+        '',
+    );
 
     if (isLocalConnected) {
       const isManagedLocal =
@@ -460,11 +488,10 @@ export class DesktopUpdaterService extends EventEmitter {
           Boolean(conn.handshake?.updatable));
 
       if (!isManagedLocal) {
-        const errBundled = toBundledDaemonInfo(
-          manifest,
-          'error',
-          '当前本机服务由外部环境托管，为避免误覆盖外部程序，请手动升级宿主机服务。',
-        );
+        const errBundled = toBundledDaemonInfo(manifest, 'error', {
+          installedVersion: currentInstalledVer || undefined,
+          error: '当前本机服务由外部环境托管，为避免误覆盖外部程序，请手动升级宿主机服务。',
+        });
         this.bundledDaemonInfo = errBundled;
         this.updateSnapshot({
           ...this.snapshot,
@@ -483,11 +510,29 @@ export class DesktopUpdaterService extends EventEmitter {
       if (isLocalConnected && !forceWhenBusy) {
         const workload = await this.safeProbeLocalWorkload();
         if (!workload.ok || workload.activeTurnCount + workload.runningTaskCount > 0) {
-          this.patchService({
-            status: 'blocked_busy',
-            activeTurnCount: workload.ok ? workload.activeTurnCount : 1,
-            runningTaskCount: workload.ok ? workload.runningTaskCount : 0,
-            error: '',
+          const activeTurnCount = workload.ok ? workload.activeTurnCount : 1;
+          const runningTaskCount = workload.ok ? workload.runningTaskCount : 0;
+          const busyBundled = toBundledDaemonInfo(manifest, 'blocked_busy', {
+            installedVersion: currentInstalledVer || undefined,
+            activeTurnCount,
+            runningTaskCount,
+          });
+          this.bundledDaemonInfo = busyBundled;
+          this.updateSnapshot({
+            ...this.snapshot,
+            desktop: {
+              ...this.snapshot.desktop,
+              bundledDaemon: busyBundled,
+            },
+            service: this.snapshot.service
+              ? {
+                  ...this.snapshot.service,
+                  status: 'blocked_busy',
+                  activeTurnCount,
+                  runningTaskCount,
+                  error: '',
+                }
+              : this.snapshot.service,
           });
           return this.snapshot;
         }
@@ -495,6 +540,12 @@ export class DesktopUpdaterService extends EventEmitter {
 
       if (conn.status === 'connected' && conn.mode === 'ephemeral') {
         this.suppressDisconnectClear = true;
+        this.publishBundledDaemonInfo(
+          toBundledDaemonInfo(manifest, 'syncing', {
+            syncStage: 'extracting',
+            installedVersion: currentInstalledVer || undefined,
+          }),
+        );
         this.patchService({ status: 'staging', progressPercent: 50, error: '' });
         await withUpdaterStepTimeout(
           this.manager.stopEphemeralSidecarForUpgrade(),
@@ -515,6 +566,12 @@ export class DesktopUpdaterService extends EventEmitter {
           '解压部署内嵌服务超时',
         );
 
+        this.publishBundledDaemonInfo(
+          toBundledDaemonInfo(manifest, 'syncing', {
+            syncStage: 'reconnecting',
+            installedVersion: installed.version,
+          }),
+        );
         this.patchService({ status: 'restarting', progressPercent: 100, latestVersion: installed.version });
         const reconnected = await withUpdaterStepTimeout(
           this.manager.connect({ mode: 'ephemeral' }),
@@ -524,10 +581,20 @@ export class DesktopUpdaterService extends EventEmitter {
         this.suppressDisconnectClear = false;
         sidecarStopped = false;
 
-        const syncedBundled = toBundledDaemonInfo(manifest, 'forced_synced');
+        if (reconnected.status !== 'connected') {
+          throw new Error(reconnected.error || '服务更新完成但重新启动失败，请重试连接。');
+        }
+
+        const syncedBundled = toBundledDaemonInfo(manifest, 'forced_synced', {
+          installedVersion: stripLeadingV(reconnected.handshake?.daemonVersion || installed.version),
+        });
         this.bundledDaemonInfo = syncedBundled;
-        const refreshed =
-          reconnected.status === 'connected' ? this.buildBaselineServiceInfo(reconnected, channel) : null;
+        this.lastGateEvaluatedNodeIdentity = this.buildGateNodeIdentity(
+          'ephemeral',
+          reconnected.handshake?.daemonId,
+          reconnected.handshake?.daemonEpoch,
+        );
+        const refreshed = this.buildBaselineServiceInfo(reconnected, channel);
         this.updateSnapshot({
           ...this.snapshot,
           desktop: { ...this.snapshot.desktop, bundledDaemon: syncedBundled },
@@ -548,6 +615,12 @@ export class DesktopUpdaterService extends EventEmitter {
       if (conn.status === 'connected' && conn.mode === 'persistent') {
         const oldDaemonId = conn.handshake?.daemonId || '';
         const oldDaemonEpoch = conn.handshake?.daemonEpoch || '';
+        this.publishBundledDaemonInfo(
+          toBundledDaemonInfo(manifest, 'syncing', {
+            syncStage: 'extracting',
+            installedVersion: currentInstalledVer || undefined,
+          }),
+        );
         this.patchService({ status: 'staging', progressPercent: 60, error: '' });
         const installed = await withUpdaterStepTimeout(
           extractBundledDaemonToManagedPath({
@@ -560,18 +633,50 @@ export class DesktopUpdaterService extends EventEmitter {
           30_000,
           '解压部署内嵌服务超时',
         );
+        this.publishBundledDaemonInfo(
+          toBundledDaemonInfo(manifest, 'syncing', {
+            syncStage: 'restarting',
+            installedVersion: installed.version,
+          }),
+        );
         await withUpdaterStepTimeout(
           this.restartPersistentDaemonFn(installed.binaryPath),
           30_000,
           '重启常驻本机服务超时',
+        );
+        this.publishBundledDaemonInfo(
+          toBundledDaemonInfo(manifest, 'syncing', {
+            syncStage: 'reconnecting',
+            installedVersion: installed.version,
+          }),
         );
         await this.waitAndReconnectAfterRestart(channel, {
           oldDaemonId,
           oldDaemonEpoch,
           targetVersion: installed.version,
         });
-        const syncedBundled = toBundledDaemonInfo(manifest, 'forced_synced');
+        if (this.snapshot.service?.status === 'error') {
+          const errBundled = toBundledDaemonInfo(manifest, 'error', {
+            installedVersion: this.snapshot.service.currentVersion || currentInstalledVer || undefined,
+            error: this.snapshot.service.error || '本机服务重启后版本校验未通过，请重试。',
+          });
+          this.bundledDaemonInfo = errBundled;
+          this.updateSnapshot({
+            ...this.snapshot,
+            desktop: { ...this.snapshot.desktop, bundledDaemon: errBundled },
+          });
+          return this.snapshot;
+        }
+        const latestConn = this.manager.getState();
+        const syncedBundled = toBundledDaemonInfo(manifest, 'forced_synced', {
+          installedVersion: stripLeadingV(latestConn.handshake?.daemonVersion || installed.version),
+        });
         this.bundledDaemonInfo = syncedBundled;
+        this.lastGateEvaluatedNodeIdentity = this.buildGateNodeIdentity(
+          'persistent',
+          latestConn.handshake?.daemonId,
+          latestConn.handshake?.daemonEpoch,
+        );
         this.updateSnapshot({
           ...this.snapshot,
           desktop: { ...this.snapshot.desktop, bundledDaemon: syncedBundled },
@@ -587,6 +692,12 @@ export class DesktopUpdaterService extends EventEmitter {
       }
 
       // 未连接或仅连远端节点时，直接离线更新本机托管文件
+      this.publishBundledDaemonInfo(
+        toBundledDaemonInfo(manifest, 'syncing', {
+          syncStage: 'extracting',
+          installedVersion: currentInstalledVer || undefined,
+        }),
+      );
       const installed = await extractBundledDaemonToManagedPath({
         paths: this.manager.getPaths(),
         archivePath,
@@ -594,7 +705,9 @@ export class DesktopUpdaterService extends EventEmitter {
         channel,
         commitStagedDaemonFn: this.commitStagedDaemonFn,
       });
-      const syncedBundled = toBundledDaemonInfo(manifest, 'forced_synced');
+      const syncedBundled = toBundledDaemonInfo(manifest, 'forced_synced', {
+        installedVersion: installed.version,
+      });
       this.bundledDaemonInfo = syncedBundled;
       this.updateSnapshot({
         ...this.snapshot,
@@ -620,7 +733,10 @@ export class DesktopUpdaterService extends EventEmitter {
           : err instanceof Error
             ? err.message
             : String(err);
-      const errBundled = toBundledDaemonInfo(manifest, 'error', msg);
+      const errBundled = toBundledDaemonInfo(manifest, 'error', {
+        installedVersion: currentInstalledVer || undefined,
+        error: msg,
+      });
       this.bundledDaemonInfo = errBundled;
       this.updateSnapshot({
         ...this.snapshot,
@@ -1512,11 +1628,20 @@ export class DesktopUpdaterService extends EventEmitter {
       if (this.suppressSilentCheckOnStateChange) {
         return;
       }
-      // 打包态握手后执行阶段 B 随包基线 Daemon 协同裁决（S2–S5）
+      // 打包态握手后执行阶段 B 随包基线 Daemon 协同裁决（S2–S5）；若已在连接门控期裁决同一节点则跳过避免重复触发
+      const gateNodeId = this.buildGateNodeIdentity(
+        state.mode,
+        state.handshake.daemonId,
+        state.handshake.daemonEpoch,
+      );
       if (this.isPackaged && nodeChanged) {
-        void this.evaluateAndApplyBundledDaemonSync().catch(() => {
-          // 静默忽略后台随包同步检查异常
-        });
+        if (this.lastGateEvaluatedNodeIdentity === gateNodeId) {
+          this.lastGateEvaluatedNodeIdentity = null;
+        } else {
+          void this.evaluateAndApplyBundledDaemonSync().catch(() => {
+            // 静默忽略后台随包同步检查异常
+          });
+        }
       }
       // 仅执行非阻塞静默版本检测告知（30 分钟同节点节流冷却；绝不自动下载或重启）
       void this.checkAll({ force: false }).catch(() => {
@@ -2509,6 +2634,412 @@ export class DesktopUpdaterService extends EventEmitter {
         ...patch,
       },
     });
+  }
+
+  private publishBundledDaemonInfo(
+    bundled: BundledDaemonInfo,
+    bootstrap?: DaemonBootstrapState,
+  ): void {
+    this.bundledDaemonInfo = bundled;
+    this.updateSnapshot({
+      ...this.snapshot,
+      desktop: {
+        ...this.snapshot.desktop,
+        bundledDaemon: bundled,
+      },
+      ...(bootstrap ? { bootstrap } : {}),
+    });
+  }
+
+  private buildGateNodeIdentity(
+    mode: ConnectionState['mode'],
+    daemonId?: string,
+    daemonEpoch?: string,
+  ): string {
+    return `${mode ?? 'none'}:${daemonId || ''}:${daemonEpoch || ''}`;
+  }
+
+  private async runBundledDaemonBeforeDialGate(
+    input: LocalDaemonSyncBeforeDialInput,
+  ): Promise<void> {
+    if (!this.isPackaged || !input.willSpawnLocalBinary || this.bundledSyncInFlight) {
+      return;
+    }
+    const capability = this.resolveCapability();
+    const decision = evaluateBundledDaemonPreDial({
+      isPackaged: this.isPackaged,
+      paths: this.manager.getPaths(),
+      resourcesPath: this.resourcesPath,
+      platform: this.platform,
+      arch: capability.effectiveArch,
+      resolvedBinaryPath: input.resolvedBinaryPath,
+    });
+    if (!decision.shouldSync || !decision.manifest || !decision.archivePath) {
+      return;
+    }
+
+    const { manifest, archivePath } = decision;
+    const channel = this.resolveEffectiveChannel();
+    this.bundledSyncInFlight = true;
+    try {
+      this.publishBundledDaemonInfo(
+        toBundledDaemonInfo(manifest, 'syncing', {
+          syncStage: 'extracting',
+          installedVersion: decision.installedVersion || undefined,
+        }),
+      );
+      const installed = await withUpdaterStepTimeout(
+        extractBundledDaemonToManagedPath({
+          paths: this.manager.getPaths(),
+          archivePath,
+          manifest,
+          channel,
+          commitStagedDaemonFn: this.commitStagedDaemonFn,
+        }),
+        30_000,
+        '解压部署内嵌服务超时',
+      );
+      this.lastPreDialSyncedVersion = stripLeadingV(installed.version);
+      this.publishBundledDaemonInfo(
+        toBundledDaemonInfo(manifest, 'syncing', {
+          syncStage: 'reconnecting',
+          installedVersion: installed.version,
+        }),
+        {
+          status: 'ready',
+          progressPercent: 100,
+          targetVersion: installed.version,
+          binaryPath: installed.binaryPath,
+          error: '',
+        },
+      );
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException)?.code;
+      const msg =
+        code === 'EBUSY' || code === 'EPERM'
+          ? '本机服务程序正被系统占用，请先停止后台服务后再重试更新。'
+          : err instanceof Error
+            ? err.message
+            : String(err);
+      this.publishBundledDaemonInfo(
+        toBundledDaemonInfo(manifest, 'error', {
+          installedVersion: decision.installedVersion || undefined,
+          error: msg,
+        }),
+      );
+    } finally {
+      this.bundledSyncInFlight = false;
+    }
+  }
+
+  private async runBundledDaemonAfterHandshakeGate(
+    input: LocalDaemonSyncAfterHandshakeInput,
+  ): Promise<LocalDaemonSyncAfterHandshakeResult> {
+    if (!this.isPackaged) {
+      return {};
+    }
+
+    const gateNodeId = this.buildGateNodeIdentity(
+      input.mode,
+      input.handshake.daemonId,
+      input.handshake.daemonEpoch,
+    );
+    const capability = this.resolveCapability();
+    const decision = evaluateBundledDaemonPostHandshake({
+      isPackaged: this.isPackaged,
+      paths: this.manager.getPaths(),
+      resourcesPath: this.resourcesPath,
+      platform: this.platform,
+      arch: capability.effectiveArch,
+      connectionMode: input.mode,
+      handshakeDaemonVersion: input.handshake.daemonVersion,
+      handshakeProtocolVersion: input.handshake.protocolVersion,
+      handshakeInstallKind: mapProtoInstallKind(input.handshake.installKind),
+      handshakeUpdatable: Boolean(input.handshake.updatable),
+      isManagedLocalEphemeral: input.isManagedLocalEphemeral,
+    });
+
+    if (!decision.manifest || !decision.bundled) {
+      this.lastPreDialSyncedVersion = null;
+      return {};
+    }
+
+    const actualVersion = stripLeadingV(input.handshake.daemonVersion);
+    if (
+      this.lastPreDialSyncedVersion &&
+      actualVersion === this.lastPreDialSyncedVersion &&
+      decision.action === 'none'
+    ) {
+      this.lastPreDialSyncedVersion = null;
+      this.lastGateEvaluatedNodeIdentity = gateNodeId;
+      this.publishBundledDaemonInfo(
+        toBundledDaemonInfo(decision.manifest, 'forced_synced', {
+          installedVersion: actualVersion || undefined,
+        }),
+      );
+      return {};
+    }
+    this.lastPreDialSyncedVersion = null;
+
+    if (
+      decision.action !== 'force_sync_ephemeral' &&
+      decision.action !== 'force_sync_persistent'
+    ) {
+      this.lastGateEvaluatedNodeIdentity = gateNodeId;
+      this.publishBundledDaemonInfo(decision.bundled);
+      return {};
+    }
+
+    if (this.bundledSyncInFlight) {
+      return {};
+    }
+
+    const bundledEntry = readBundledDaemonManifest({
+      resourcesPath: this.resourcesPath,
+      platform: this.platform,
+      arch: capability.effectiveArch,
+    });
+    if (!bundledEntry) {
+      return {};
+    }
+
+    const { manifest, archivePath } = bundledEntry;
+    const activeTurnCount = Number(input.handshake.activeTurnCount ?? 0);
+    const runningTaskCount = Number(input.handshake.runningTaskCount ?? 0);
+    if (
+      !Number.isFinite(activeTurnCount) ||
+      !Number.isFinite(runningTaskCount) ||
+      activeTurnCount + runningTaskCount > 0
+    ) {
+      this.lastGateEvaluatedNodeIdentity = gateNodeId;
+      this.publishBundledDaemonInfo(
+        toBundledDaemonInfo(manifest, 'blocked_busy', {
+          installedVersion: decision.installedVersion || actualVersion || undefined,
+          activeTurnCount: Number.isFinite(activeTurnCount) ? activeTurnCount : 1,
+          runningTaskCount: Number.isFinite(runningTaskCount) ? runningTaskCount : 0,
+        }),
+      );
+      return { blockedBusy: true };
+    }
+
+    const channel = this.resolveEffectiveChannel();
+    this.bundledSyncInFlight = true;
+    let stagedReleased = false;
+
+    try {
+      if (decision.action === 'force_sync_ephemeral') {
+        this.publishBundledDaemonInfo(
+          toBundledDaemonInfo(manifest, 'syncing', {
+            syncStage: 'extracting',
+            installedVersion: decision.installedVersion || actualVersion || undefined,
+          }),
+        );
+        await withUpdaterStepTimeout(
+          input.releaseStagedForSync(),
+          15_000,
+          '停止临时本机服务超时',
+        );
+        stagedReleased = true;
+        if (input.isCancelled()) {
+          return {};
+        }
+
+        const installed = await withUpdaterStepTimeout(
+          extractBundledDaemonToManagedPath({
+            paths: this.manager.getPaths(),
+            archivePath,
+            manifest,
+            channel,
+            commitStagedDaemonFn: this.commitStagedDaemonFn,
+          }),
+          30_000,
+          '解压部署内嵌服务超时',
+        );
+        if (input.isCancelled()) {
+          return {};
+        }
+
+        this.publishBundledDaemonInfo(
+          toBundledDaemonInfo(manifest, 'syncing', {
+            syncStage: 'reconnecting',
+            installedVersion: installed.version,
+          }),
+        );
+        const updatedHandshake = await withUpdaterStepTimeout(
+          input.redialAfterSync(),
+          30_000,
+          '重连升级后的本机服务超时',
+        );
+        stagedReleased = false;
+
+        this.lastGateEvaluatedNodeIdentity = this.buildGateNodeIdentity(
+          'ephemeral',
+          updatedHandshake.daemonId,
+          updatedHandshake.daemonEpoch,
+        );
+        this.publishBundledDaemonInfo(
+          toBundledDaemonInfo(manifest, 'forced_synced', {
+            installedVersion: stripLeadingV(updatedHandshake.daemonVersion || installed.version),
+          }),
+          {
+            status: 'ready',
+            progressPercent: 100,
+            targetVersion: installed.version,
+            binaryPath: installed.binaryPath,
+            error: '',
+          },
+        );
+        return { updatedHandshake };
+      }
+
+      // force_sync_persistent: 后台已有托管常驻服务运行旧版本 -> 离线替换 -> ctl restart -> 轮询等待新 epoch 握手
+      const oldDaemonId = input.handshake.daemonId || '';
+      const oldDaemonEpoch = input.handshake.daemonEpoch || '';
+      this.publishBundledDaemonInfo(
+        toBundledDaemonInfo(manifest, 'syncing', {
+          syncStage: 'extracting',
+          installedVersion: decision.installedVersion || actualVersion || undefined,
+        }),
+      );
+      const installed = await withUpdaterStepTimeout(
+        extractBundledDaemonToManagedPath({
+          paths: this.manager.getPaths(),
+          archivePath,
+          manifest,
+          channel,
+          commitStagedDaemonFn: this.commitStagedDaemonFn,
+        }),
+        30_000,
+        '解压部署内嵌服务超时',
+      );
+      if (input.isCancelled()) {
+        return {};
+      }
+
+      await input.releaseStagedForSync();
+      stagedReleased = true;
+
+      this.publishBundledDaemonInfo(
+        toBundledDaemonInfo(manifest, 'syncing', {
+          syncStage: 'restarting',
+          installedVersion: installed.version,
+        }),
+      );
+      await withUpdaterStepTimeout(
+        this.restartPersistentDaemonFn(installed.binaryPath),
+        30_000,
+        '重启常驻本机服务超时',
+      );
+      if (input.isCancelled()) {
+        return {};
+      }
+
+      this.publishBundledDaemonInfo(
+        toBundledDaemonInfo(manifest, 'syncing', {
+          syncStage: 'reconnecting',
+          installedVersion: installed.version,
+        }),
+      );
+
+      const deadline = this.now() + this.reconnectTimeoutMs;
+      let lastRedialed: typeof input.handshake | null = null;
+      while (this.now() <= deadline) {
+        await sleep(this.reconnectPollIntervalMs);
+        if (input.isCancelled()) {
+          return {};
+        }
+        try {
+          const candidate = await input.redialAfterSync();
+          stagedReleased = false;
+          lastRedialed = candidate;
+          const nextVer = stripLeadingV(candidate.daemonVersion);
+          const idMatches = !oldDaemonId || candidate.daemonId === oldDaemonId;
+          const epochChanged = oldDaemonEpoch
+            ? Boolean(candidate.daemonEpoch && candidate.daemonEpoch !== oldDaemonEpoch)
+            : Boolean(candidate.daemonEpoch);
+          const versionReached =
+            !installed.version || compareSemver(nextVer, installed.version) >= 0;
+          if (idMatches && epochChanged && versionReached) {
+            this.lastGateEvaluatedNodeIdentity = this.buildGateNodeIdentity(
+              'persistent',
+              candidate.daemonId,
+              candidate.daemonEpoch,
+            );
+            this.publishBundledDaemonInfo(
+              toBundledDaemonInfo(manifest, 'forced_synced', {
+                installedVersion: nextVer || installed.version,
+              }),
+              {
+                status: 'ready',
+                progressPercent: 100,
+                targetVersion: installed.version,
+                binaryPath: installed.binaryPath,
+                error: '',
+              },
+            );
+            return { updatedHandshake: candidate };
+          }
+        } catch {
+          // 服务正处于重启交接窗口，继续轮询直至新实例监听就绪
+        }
+      }
+
+      if (lastRedialed) {
+        const nextVer = stripLeadingV(lastRedialed.daemonVersion);
+        this.lastGateEvaluatedNodeIdentity = this.buildGateNodeIdentity(
+          'persistent',
+          lastRedialed.daemonId,
+          lastRedialed.daemonEpoch,
+        );
+        this.publishBundledDaemonInfo(
+          toBundledDaemonInfo(manifest, 'error', {
+            installedVersion: nextVer || actualVersion || undefined,
+            error: `服务重启后仍运行在旧版本 v${nextVer}，未达到目标版本 v${installed.version}，请稍后重试。`,
+          }),
+        );
+        return { updatedHandshake: lastRedialed };
+      }
+
+      const timeoutMsg = '本机服务已触发重启，但等待重新连接超时，请重试连接。';
+      this.publishBundledDaemonInfo(
+        toBundledDaemonInfo(manifest, 'error', {
+          installedVersion: decision.installedVersion || actualVersion || undefined,
+          error: timeoutMsg,
+        }),
+      );
+      throw new Error(timeoutMsg);
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException)?.code;
+      const msg =
+        code === 'EBUSY' || code === 'EPERM'
+          ? '本机常驻服务文件正被系统占用，请先停止后台服务后再重试离线更新。'
+          : err instanceof Error
+            ? err.message
+            : String(err);
+      this.lastGateEvaluatedNodeIdentity = gateNodeId;
+      this.publishBundledDaemonInfo(
+        toBundledDaemonInfo(manifest, 'error', {
+          installedVersion: decision.installedVersion || actualVersion || undefined,
+          error: msg,
+        }),
+      );
+      if (stagedReleased) {
+        try {
+          const recovered = await input.redialAfterSync();
+          this.lastGateEvaluatedNodeIdentity = this.buildGateNodeIdentity(
+            input.mode,
+            recovered.daemonId,
+            recovered.daemonEpoch,
+          );
+          return { updatedHandshake: recovered };
+        } catch {
+          throw err;
+        }
+      }
+      return {};
+    } finally {
+      this.bundledSyncInFlight = false;
+    }
   }
 
   private updateBootstrap(nextBootstrap: DaemonBootstrapState): void {

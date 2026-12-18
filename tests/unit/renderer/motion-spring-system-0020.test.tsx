@@ -26,6 +26,7 @@ import {
   CHOREO_DELAY_COMPOSER_SEC,
   CHOREO_DELAY_SIDEBAR_SEC,
   CHOREO_DELAY_WELCOME_HERO_SEC,
+  CHOREO_SPLASH_EXIT_FADE_MS,
   CHOREO_SPLASH_SETTLE_HOLD_MS,
   CHOREO_STAGGER_MAX_SPAN_SEC,
   CHOREO_STAGGER_WELCOME_PILL_SEC,
@@ -131,6 +132,8 @@ describe('spec/0020 幽篁丝绒弹簧体系与三幕入场编排', () => {
   it('Act II / Act III 编排常量严格遵守先落印展卷后侧栏右移、折叠+看板完全展开后再发消息的时序顺序', () => {
     expect(CHOREO_SPLASH_SETTLE_HOLD_MS).toBeGreaterThanOrEqual(140);
     expect(CHOREO_SPLASH_SETTLE_HOLD_MS).toBeLessThanOrEqual(180);
+    expect(CHOREO_SPLASH_EXIT_FADE_MS).toBeGreaterThanOrEqual(120);
+    expect(CHOREO_SPLASH_EXIT_FADE_MS).toBeLessThanOrEqual(200);
     expect(CHOREO_DELAY_WELCOME_HERO_SEC).toBeLessThan(CHOREO_DELAY_COMPOSER_SEC);
     expect(CHOREO_DELAY_COMPOSER_SEC).toBeLessThan(CHOREO_DELAY_SIDEBAR_SEC);
     // Act III 看板随初始化折叠同步展开（0s 延迟），首条消息须等待折叠与面板完全展开落稳（>= 420ms）后再发射
@@ -176,6 +179,86 @@ describe('spec/0020 幽篁丝绒弹簧体系与三幕入场编排', () => {
     expect(settlingHtml).toContain('data-splash-phase="settling"');
     expect(settlingHtml).toContain('已就绪，正在展开工作台');
     expect(settlingHtml).toContain('verdor-splash-silk-track-complete');
+  });
+
+  it('LaunchSplash 在随包本机服务更新与忙碌确认态呈现自然中文进度与操作，且绝不泄露工程黑话', () => {
+    const onSwitch = vi.fn();
+    useUiStore.setState({ resolvedMotionMode: 'full', isWindowVisible: true });
+
+    const extractingHtml = renderToStaticMarkup(
+      <MotionFeatureBoundary>
+        <LaunchSplash
+          launchMode="persistent"
+          isElectron
+          onSwitchOtherDevice={onSwitch}
+          bundledSync={{
+            version: '0.2.4',
+            installedVersion: '0.2.2',
+            minRequiredDaemonVersion: '0.2.4',
+            minCoreProtocol: 1,
+            mandatorySync: true,
+            syncStatus: 'syncing',
+            syncStage: 'extracting',
+          }}
+        />
+      </MotionFeatureBoundary>,
+    );
+    expect(extractingHtml).toContain('data-splash-state="bundled-extracting"');
+    expect(extractingHtml).toContain('正在更新本机服务');
+    expect(extractingHtml).toContain('v0.2.2');
+    expect(extractingHtml).toContain('v0.2.4');
+    expect(extractingHtml).toContain('更新本机服务');
+    expect(extractingHtml).toContain('data-slot="launch-splash-updating-hint"');
+    expect(extractingHtml).not.toContain('切换其他设备');
+    expect(extractingHtml).not.toContain('Daemon');
+
+    const restartingHtml = renderToStaticMarkup(
+      <MotionFeatureBoundary>
+        <LaunchSplash
+          launchMode="persistent"
+          isElectron
+          onSwitchOtherDevice={onSwitch}
+          bundledSync={{
+            version: '0.2.4',
+            minRequiredDaemonVersion: '0.2.4',
+            minCoreProtocol: 1,
+            mandatorySync: true,
+            syncStatus: 'syncing',
+            syncStage: 'restarting',
+          }}
+        />
+      </MotionFeatureBoundary>,
+    );
+    expect(restartingHtml).toContain('data-splash-state="bundled-restarting"');
+    expect(restartingHtml).toContain('正在重启本机服务');
+
+    const busyHtml = renderToStaticMarkup(
+      <MotionFeatureBoundary>
+        <LaunchSplash
+          launchMode="persistent"
+          isElectron
+          onSwitchOtherDevice={onSwitch}
+          onForceBundledSync={() => {}}
+          onSkipBusyBundledSync={() => {}}
+          bundledSync={{
+            version: '0.2.4',
+            minRequiredDaemonVersion: '0.2.4',
+            minCoreProtocol: 1,
+            mandatorySync: true,
+            syncStatus: 'blocked_busy',
+            activeTurnCount: 2,
+            runningTaskCount: 1,
+          }}
+        />
+      </MotionFeatureBoundary>,
+    );
+    expect(busyHtml).toContain('data-splash-state="bundled-busy"');
+    expect(busyHtml).toContain('本机服务有任务正在运行');
+    expect(busyHtml).toContain('3 项任务运行中');
+    expect(busyHtml).toContain('data-slot="launch-splash-force-update-btn"');
+    expect(busyHtml).toContain('data-slot="launch-splash-skip-busy-btn"');
+    expect(busyHtml).toContain('立即更新并重启');
+    expect(busyHtml).toContain('暂不更新，先进入');
   });
 
   it('ui.store 正确管理一次性冷启动入场标志与对话开启看板弹出序号', () => {

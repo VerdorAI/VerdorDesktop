@@ -1325,10 +1325,13 @@ html[data-window-visible="false"] .verdor-ambient-composer-aura-running {
 .verdor-splash-silk-fill-sheen::after {
   content: "";
   position: absolute;
-  inset: 0;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 72%;
   background-image: var(--verdor-splash-progress-sheen-glint);
   transform: translate3d(-100%, 0, 0);
-  animation: verdor-splash-silk-sheen 1.45s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+  animation: verdor-splash-silk-sheen 1.35s cubic-bezier(0.16, 1, 0.3, 1) infinite;
 }
 
 @keyframes verdor-splash-silk-sheen {
@@ -1336,7 +1339,7 @@ html[data-window-visible="false"] .verdor-ambient-composer-aura-running {
     transform: translate3d(-100%, 0, 0);
   }
   100% {
-    transform: translate3d(130%, 0, 0);
+    transform: translate3d(175%, 0, 0);
   }
 }
 

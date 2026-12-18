@@ -160,6 +160,8 @@ export const SPRING_LABEL_DRAG_ABSORB: Transition = SPRING_VELVET_DISMISS;
 /** 端到端三幕编排标准延迟与错拍上限常量（单位：秒，严格对齐 `spec/0020` 条款 6 与 `0061` 原型）。 */
 export const CHOREO_SPLASH_SETTLE_HOLD_MS = 160;
 export const CHOREO_SPLASH_SETTLE_HOLD_REDUCED_MS = 80;
+/** 启卷冷启动满轨礼仪停顿结束后，文案、光环与进度轨柔和上隐淡出时长（`ms`），确保仅留品牌印记交接至工作台。 */
+export const CHOREO_SPLASH_EXIT_FADE_MS = 150;
 export const CHOREO_DELAY_WELCOME_HERO_SEC = 0.14;
 export const CHOREO_DELAY_COMPOSER_SEC = 0.19;
 export const CHOREO_DELAY_SIDEBAR_SEC = 0.56;

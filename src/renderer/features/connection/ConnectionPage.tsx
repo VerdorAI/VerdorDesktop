@@ -15,6 +15,7 @@ import { AsyncActionButton, StatusIndicator } from '@/components/common';
 import { VerdorBrandIcon } from '@/components/icons';
 import { Button } from '@/components/ui/button';
 import {
+  CHOREO_SPLASH_EXIT_FADE_MS,
   CHOREO_SPLASH_SETTLE_HOLD_MS,
   CHOREO_SPLASH_SETTLE_HOLD_REDUCED_MS,
   resolveEffectiveMotionMode,
@@ -136,6 +137,12 @@ export const ConnectionPage: React.FC<ConnectionPageProps> = ({ onConnected, cla
   const probeResult = useConnectionStore((s) => s.probeResult);
   const probingLocal = useConnectionStore((s) => s.probingLocal);
   const startupAutoConnecting = useConnectionStore((s) => s.startupAutoConnecting);
+  const startupHydrating = useConnectionStore((s) => s.startupHydrating);
+  const startupSplashHint = useConnectionStore((s) => s.startupSplashHint);
+  const bundledDaemonSync = useConnectionStore((s) => s.bundledDaemonSync);
+  const bundledSyncDismissedBusy = useConnectionStore((s) => s.bundledSyncDismissedBusy);
+  const dismissBundledSyncBusyGate = useConnectionStore((s) => s.dismissBundledSyncBusyGate);
+  const setBundledDaemonSync = useConnectionStore((s) => s.setBundledDaemonSync);
   const disconnect = useConnectionStore((s) => s.disconnect);
   const loadProfiles = useConnectionStore((s) => s.loadProfiles);
   const probeLocalDaemon = useConnectionStore((s) => s.probeLocalDaemon);
@@ -157,7 +164,9 @@ export const ConnectionPage: React.FC<ConnectionPageProps> = ({ onConnected, cla
   const [manualSelectOpen, setManualSelectOpen] = React.useState(false);
   const [bootstrapState, setBootstrapState] = React.useState<DaemonBootstrapState | null>(null);
   const [selectBinaryError, setSelectBinaryError] = React.useState<string | null>(null);
+  const [forceBundledSyncPending, setForceBundledSyncPending] = React.useState(false);
   const manualNodesRef = React.useRef<HTMLElement | null>(null);
+  const splashPhaseRef = React.useRef<LaunchSplashPhase | null>(null);
   const autoProbedRef = React.useRef(false);
   const autoBootstrapAttemptedRef = React.useRef(false);
 
@@ -179,19 +188,21 @@ export const ConnectionPage: React.FC<ConnectionPageProps> = ({ onConnected, cla
       .then((snap) => {
         if (mounted) {
           setBootstrapState(snap.bootstrap);
+          setBundledDaemonSync(snap.desktop.bundledDaemon ?? null);
         }
       })
       .catch(() => {});
     const unsub = updater.onUpdateStateChanged((snap) => {
       if (mounted) {
         setBootstrapState(snap.bootstrap);
+        setBundledDaemonSync(snap.desktop.bundledDaemon ?? null);
       }
     });
     return () => {
       mounted = false;
       unsub();
     };
-  }, [updater]);
+  }, [setBundledDaemonSync, updater]);
 
   React.useEffect(() => {
     setSelectedLaunchMode(storedLaunchMode);
@@ -338,6 +349,17 @@ export const ConnectionPage: React.FC<ConnectionPageProps> = ({ onConnected, cla
         setOnboardingCompleted(true);
       }
 
+      // 若随包内置服务正处于更新或忙碌待确认门控中，或已切入启卷接力屏，交由启卷屏完成满轨礼仪后再跳转工作台
+      const connState = useConnectionStore.getState();
+      const syncStatus = connState.bundledDaemonSync?.syncStatus;
+      if (
+        syncStatus === 'syncing' ||
+        (syncStatus === 'blocked_busy' && !connState.bundledSyncDismissedBusy) ||
+        splashPhaseRef.current !== null
+      ) {
+        return;
+      }
+
       if (onConnected) {
         onConnected(nodeId);
         return;
@@ -410,19 +432,28 @@ export const ConnectionPage: React.FC<ConnectionPageProps> = ({ onConnected, cla
   const canUseLocalRuntime = capabilities.canProbeLocalDaemon || capabilities.canSpawnSidecar;
   const showWelcomeGuide = !onboardingCompleted && !isConnected && canUseLocalRuntime;
   const effectiveMotion = resolveEffectiveMotionMode(resolvedMotionMode, isWindowVisible);
+  const isBundledSyncUpdating = bundledDaemonSync?.syncStatus === 'syncing';
+  const isBundledSyncBusyBlocked =
+    bundledDaemonSync?.syncStatus === 'blocked_busy' && !bundledSyncDismissedBusy;
+  const isBundledSyncActiveGate = isBundledSyncUpdating || isBundledSyncBusyBlocked;
+  const isSplashWaiting =
+    (startupHydrating && startupSplashHint && !isConnected) ||
+    (startupAutoConnecting && !isConnected) ||
+    isBundledSyncActiveGate;
 
-  // 维护启卷接力态：一旦进入冷启动自动连接，在连接就绪至路由正式切换至工作台前始终保持 LaunchSplash 挂载，
-  // 杜绝中间闪现常规连接页导致 layoutId="verdor-launch-emblem" 共享元素飞渡断裂（spec/0020 条款 5–6）。
+  // 维护启卷接力态：一旦进入冷启动自动连接或随包服务同步更新，在就绪并完成满轨礼仪与柔和退场前
+  // 始终保持 LaunchSplash 挂载，杜绝闪现常规连接页导致 layoutId="verdor-launch-emblem" 共享元素断裂（spec/0020 条款 5–6）。
   const [splashPhase, setSplashPhase] = React.useState<LaunchSplashPhase | null>(() =>
-    startupAutoConnecting && !isConnected ? 'connecting' : null,
+    isSplashWaiting ? 'connecting' : null,
   );
+  splashPhaseRef.current = splashPhase;
 
   React.useEffect(() => {
-    if (manualSelectOpen) {
+    if (manualSelectOpen && !isBundledSyncUpdating) {
       setSplashPhase(null);
       return undefined;
     }
-    if (startupAutoConnecting && !isConnected) {
+    if (isSplashWaiting) {
       setSplashPhase('connecting');
       useUiStore.getState().markStartupIntroPending();
       return undefined;
@@ -444,15 +475,86 @@ export const ConnectionPage: React.FC<ConnectionPageProps> = ({ onConnected, cla
       }, holdMs);
       return () => window.clearTimeout(exitTimer);
     }
-    if (!startupAutoConnecting && !isConnected && splashPhase !== null) {
+    if (!isSplashWaiting && !isConnected && splashPhase !== null) {
       setSplashPhase(null);
     }
     return undefined;
-  }, [effectiveMotion, isConnected, manualSelectOpen, splashPhase, startupAutoConnecting]);
+  }, [
+    effectiveMotion,
+    isBundledSyncUpdating,
+    isConnected,
+    isSplashWaiting,
+    manualSelectOpen,
+    splashPhase,
+  ]);
+
+  // 启卷退场兜底导航：覆盖从 /connect 手动重连本机并触发随包更新或忙碌确认后的收束场景，
+  // 待文案与光环完成柔和退场后若根路由尚未接管跳转，可靠推进至工作台避免停留退出态。
+  React.useEffect(() => {
+    if (splashPhase !== 'exiting' || !isConnected || !activeNodeId || isBundledSyncActiveGate) {
+      return undefined;
+    }
+    const exitDelayMs =
+      effectiveMotion === 'off'
+        ? 0
+        : effectiveMotion === 'reduced'
+          ? CHOREO_SPLASH_SETTLE_HOLD_REDUCED_MS
+          : CHOREO_SPLASH_EXIT_FADE_MS;
+    const finishNavigation = () => {
+      if (onConnected) {
+        onConnected(activeNodeId);
+        return;
+      }
+      void navigate({
+        to: '/nodes/$nodeId',
+        params: { nodeId: activeNodeId },
+        replace: true,
+      });
+    };
+    if (exitDelayMs === 0) {
+      finishNavigation();
+      return undefined;
+    }
+    const timer = window.setTimeout(finishNavigation, exitDelayMs);
+    return () => window.clearTimeout(timer);
+  }, [
+    activeNodeId,
+    effectiveMotion,
+    isBundledSyncActiveGate,
+    isConnected,
+    navigate,
+    onConnected,
+    splashPhase,
+  ]);
+
+  const handleForceBundledSync = React.useCallback(() => {
+    if (!updater || forceBundledSyncPending) return;
+    setForceBundledSyncPending(true);
+    void updater
+      .applyBundledDaemonUpdate({ forceWhenBusy: true })
+      .then((snap) => {
+        setBundledDaemonSync(snap.desktop.bundledDaemon ?? null);
+        if (snap.desktop.bundledDaemon?.syncStatus === 'error') {
+          dismissBundledSyncBusyGate();
+          setManualSelectOpen(true);
+        }
+      })
+      .catch(() => {
+        dismissBundledSyncBusyGate();
+        setManualSelectOpen(true);
+      })
+      .finally(() => {
+        setForceBundledSyncPending(false);
+      });
+  }, [dismissBundledSyncBusyGate, forceBundledSyncPending, setBundledDaemonSync, updater]);
+
+  const handleSkipBusyBundledSync = React.useCallback(() => {
+    dismissBundledSyncBusyGate();
+  }, [dismissBundledSyncBusyGate]);
 
   const showAutoConnectSplash =
-    !manualSelectOpen &&
-    ((startupAutoConnecting && !isConnected) || (isConnected && splashPhase !== null));
+    (!manualSelectOpen || isBundledSyncUpdating) &&
+    (isSplashWaiting || (isConnected && splashPhase !== null));
 
   const dragBarStyle: React.CSSProperties | undefined = isElectron
     ? ({ WebkitAppRegion: 'drag' } as React.CSSProperties)
@@ -460,6 +562,27 @@ export const ConnectionPage: React.FC<ConnectionPageProps> = ({ onConnected, cla
   const noDragStyle: React.CSSProperties | undefined = isElectron
     ? ({ WebkitAppRegion: 'no-drag' } as React.CSSProperties)
     : undefined;
+
+  // 冷启动首帧尚未确认是否首次引导前，呈现纯色静谧底布与拖拽区，彻底杜绝闪现首次引导页再切换
+  if (startupHydrating && !startupSplashHint && !isConnected && !manualSelectOpen) {
+    return (
+      <div
+        data-slot="connection-page"
+        data-startup-hydrating="true"
+        className={cn(
+          'contain-panel relative flex h-full w-full flex-col overflow-hidden bg-background text-foreground select-none',
+          className,
+        )}
+      >
+        <header
+          aria-hidden="true"
+          data-slot="connect-title-bar"
+          style={dragBarStyle}
+          className="absolute inset-x-0 top-0 z-[1] h-[52px]"
+        />
+      </div>
+    );
+  }
 
   if (showAutoConnectSplash) {
     return (
@@ -474,7 +597,12 @@ export const ConnectionPage: React.FC<ConnectionPageProps> = ({ onConnected, cla
           launchMode={storedLaunchMode}
           isElectron={isElectron}
           phase={splashPhase ?? 'connecting'}
+          bundledSync={bundledDaemonSync}
+          onForceBundledSync={updater ? handleForceBundledSync : undefined}
+          onSkipBusyBundledSync={handleSkipBusyBundledSync}
+          forceSyncPending={forceBundledSyncPending}
           onSwitchOtherDevice={() => {
+            dismissBundledSyncBusyGate();
             setSplashPhase(null);
             setManualSelectOpen(true);
           }}

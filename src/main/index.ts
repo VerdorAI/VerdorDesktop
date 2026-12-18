@@ -190,6 +190,8 @@ if (hasSingleInstanceLock) {
       hubOpenExternalUrl: (url) => shell.openExternal(url),
     });
     const updaterService = new DesktopUpdaterService(connectionManager);
+    // 将随包基线守护服务同步门控注入连接管理器：冷启动需硬性更新时在广播 connected 前原子完成，停留在启卷加载屏提示用户
+    connectionManager.attachLocalDaemonSyncGate(updaterService.createConnectionSyncGate());
     // 阶段 A（启动前，仅打包态生效）：清扫陈旧更新残留并在缺失/损坏时从随包 verdor.gz 零网提取基线服务（await 防首连竞态）
     try {
       await updaterService.runBundledDaemonPreStartSync();

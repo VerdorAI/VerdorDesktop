@@ -4,11 +4,13 @@
 
 import * as React from 'react';
 import { m } from 'motion/react';
-import { Laptop } from 'lucide-react';
+import { Laptop, Loader2, RefreshCw } from 'lucide-react';
+import type { BundledDaemonInfo } from '@shared/contracts/apis/updater';
 import type { LocalRuntimeLaunchMode } from '@shared/types/index';
 import { VerdorBrandIcon } from '@/components/icons';
 import { Button } from '@/components/ui/button';
 import {
+  CHOREO_SPLASH_EXIT_FADE_MS,
   EASE_MICRO,
   EASE_OUT_EXPO,
   EASE_PANEL,
@@ -28,9 +30,9 @@ import { useUiStore } from '@/stores/ui.store';
 
 /**
  * 启卷冷启动屏的生命周期阶段：
- * - `'connecting'`：正在连接或唤起本机服务；
+ * - `'connecting'`：正在连接、唤起或同步更新本机服务；
  * - `'settling'`：握手已就绪，丝绸进度轨平滑满轨至 100% 并保留 160ms 视觉确认礼仪；
- * - `'exiting'`：文案、进度轨与底部入口轻柔上隐，唯留品牌印记交接至工作台单段归中。
+ * - `'exiting'`：光环、文案、进度轨与底部入口轻柔上隐，唯留品牌印记交接至工作台单段归中。
  */
 export type LaunchSplashPhase = 'connecting' | 'settling' | 'exiting';
 
@@ -46,13 +48,27 @@ export interface LaunchSplashProps {
   readonly onSwitchOtherDevice: () => void;
   /** 启卷阶段态（默认 `'connecting'`），用于驱动 100% 满轨礼仪停顿与文案柔和上隐退场。 */
   readonly phase?: LaunchSplashPhase;
+  /** 可选随包内置本机服务同步状态；当处于更新中或忙碌等待确认时，停留加载屏展示对应阶段与操作。 */
+  readonly bundledSync?: BundledDaemonInfo | null;
+  /** 在忙碌等待态点击「立即更新并重启」时触发。 */
+  readonly onForceBundledSync?: () => void;
+  /** 在忙碌等待态点击「暂不更新，先进入」时触发。 */
+  readonly onSkipBusyBundledSync?: () => void;
+  /** 是否正在提交强制更新动作。 */
+  readonly forceSyncPending?: boolean;
   /** 可选追加至根容器的自定义类名。 */
   readonly className?: string;
 }
 
-const SPLASH_STEPS = [
+const LAUNCH_STEPS = [
   { id: 'service', label: '唤起本机服务' },
   { id: 'studio', label: '准备数字书斋' },
+  { id: 'workbench', label: '进入工作台' },
+] as const;
+
+const UPDATE_SYNC_STEPS = [
+  { id: 'update', label: '更新本机服务' },
+  { id: 'reconnect', label: '重启并连接' },
   { id: 'workbench', label: '进入工作台' },
 ] as const;
 
@@ -62,16 +78,23 @@ const SPLASH_STEPS = [
  * @remarks
  * - **全视口昼夜氛围底布**：与 `WorkbenchAmbientCanvas` 同源定位并叠加互质轻澜呼吸层
  *   （浅色日和竹影清竹亮绿、暗色墨竹夜露青金石冷蓝），切入工作台零跳变；
- * - **纯 GPU 呼吸光晕与强减速涟漪**：品牌印记经 {@link SPRING_VELVET_HERO} 微落定焦，
- *   光晕底座、双层强减速发散环与丝绸流光扫掠全部由纯 CSS GPU 合成层驱动，均衡节能 / 减弱 / 关闭 / 离屏自动零消耗停帧；
+ * - **纯 GPU 呼吸光晕与同心强减速涟漪**：品牌印记经 {@link SPRING_VELVET_HERO} 微落定焦，
+ *   光晕底座、双层同心强减速发散环与无畸变 `translateX` 丝绸流光轨全部由纯 GPU 合成层驱动，
+ *   均衡节能 / 减弱 / 关闭 / 离屏自动零消耗停帧；
+ * - **随包本机服务启动期更新门控**：当随包内置服务触发强制升级时，直接停留在启卷屏内以自然语言
+ *   分段呈现「更新本机服务 → 重启并连接 → 进入工作台」进度，更新就绪后再满轨礼仪展开工作台；
  * - **共享元素与礼仪收束**：品牌徽标绑定 `layoutId="verdor-launch-emblem"`，就绪时先推满进度轨至 `100%`
- *   并以瞬态柔焦切换文案，随后文案柔和上隐，印记无缝垂直飞渡至欢迎舞台全屏正中。
+ *   并以瞬态柔焦切换文案，随后光环与文案在 150ms 内柔和上隐，唯留纯净印记垂直飞渡至欢迎舞台正中。
  */
 export const LaunchSplash: React.FC<LaunchSplashProps> = ({
   launchMode,
   isElectron,
   onSwitchOtherDevice,
   phase = 'connecting',
+  bundledSync = null,
+  onForceBundledSync,
+  onSkipBusyBundledSync,
+  forceSyncPending = false,
   className,
 }) => {
   const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
@@ -84,36 +107,69 @@ export const LaunchSplash: React.FC<LaunchSplashProps> = ({
   const allowAmbientBackgroundWave = allowGpuAmbientLoop && ambientBackgroundMode === 'dynamic';
   const splashAmbientMotion = ambientBackgroundMode === 'dynamic' ? effectiveMotion : 'off';
 
-  // 分阶段自然推进微进度（纯感知指引，不阻断真实握手完成即刻推满收束）
+  const isSettled = phase === 'settling' || phase === 'exiting';
+  const isExiting = phase === 'exiting';
+  const isUpdatingBundled = !isSettled && bundledSync?.syncStatus === 'syncing';
+  const isBusyBlocked = !isSettled && bundledSync?.syncStatus === 'blocked_busy';
+
+  // 记录本次启卷周期是否经历过随包服务更新，用于在就绪礼仪态给出精准的「已更新至 vX.Y.Z」收束文案
+  const sawBundledUpdateRef = React.useRef(isUpdatingBundled);
+  if (isUpdatingBundled) {
+    sawBundledUpdateRef.current = true;
+  }
+
+  // 分阶段自然推进微进度（常规连接态作为感知指引；进入随包更新态时完全由真实同步阶段驱动）
   const [stageIndex, setStageIndex] = React.useState<0 | 1 | 2>(0);
   const wordmarkBlurRef = React.useRef<HTMLSpanElement | null>(null);
 
   React.useEffect(() => {
-    if (phase !== 'connecting') return undefined;
+    if (phase !== 'connecting' || isUpdatingBundled || isBusyBlocked) return undefined;
+    setStageIndex(0);
     const t1 = window.setTimeout(() => setStageIndex(1), 460);
     const t2 = window.setTimeout(() => setStageIndex(2), 1080);
     return () => {
       window.clearTimeout(t1);
       window.clearTimeout(t2);
     };
-  }, [phase]);
+  }, [isBusyBlocked, isUpdatingBundled, phase]);
 
-  const isSettled = phase === 'settling' || phase === 'exiting';
-  const isExiting = phase === 'exiting';
-  const effectiveStageIndex: 0 | 1 | 2 = isSettled ? 2 : stageIndex;
-  const progressScale = isSettled
-    ? 1
-    : effectiveStageIndex === 0
-      ? 0.24
-      : effectiveStageIndex === 1
-        ? 0.64
-        : 0.9;
+  const showUpdateSteps = isUpdatingBundled || isBusyBlocked || sawBundledUpdateRef.current;
+  const activeSteps = showUpdateSteps ? UPDATE_SYNC_STEPS : LAUNCH_STEPS;
+
+  let effectiveStageIndex: 0 | 1 | 2;
+  let progressScale: number;
+  if (isSettled) {
+    effectiveStageIndex = 2;
+    progressScale = 1;
+  } else if (isUpdatingBundled) {
+    const syncStage = bundledSync?.syncStage;
+    if (syncStage === 'checking') {
+      effectiveStageIndex = 0;
+      progressScale = 0.24;
+    } else if (syncStage === 'restarting') {
+      effectiveStageIndex = 1;
+      progressScale = 0.72;
+    } else if (syncStage === 'reconnecting') {
+      effectiveStageIndex = 1;
+      progressScale = 0.88;
+    } else {
+      effectiveStageIndex = 0;
+      progressScale = 0.48;
+    }
+  } else if (isBusyBlocked) {
+    effectiveStageIndex = 0;
+    progressScale = 0.34;
+  } else {
+    effectiveStageIndex = stageIndex;
+    progressScale =
+      effectiveStageIndex === 0 ? 0.24 : effectiveStageIndex === 1 ? 0.64 : 0.9;
+  }
 
   const heroTransition = resolveVelvetTransition(resolvedMotionMode, SPRING_VELVET_HERO, {
     isWindowVisible,
   });
   const cardTransition = resolveVelvetTransition(resolvedMotionMode, SPRING_VELVET_CARD, {
-    delaySec: 0.18,
+    delaySec: 0.16,
     isWindowVisible,
   });
   const wordmarkPreset = React.useMemo(
@@ -122,7 +178,7 @@ export const LaunchSplash: React.FC<LaunchSplashProps> = ({
         radiusPx: 2.4,
         yPx: 10,
         durationMs: 280,
-        delayMs: 90,
+        delayMs: 85,
         isWindowVisible,
       }),
     [resolvedMotionMode, isWindowVisible],
@@ -138,25 +194,90 @@ export const LaunchSplash: React.FC<LaunchSplashProps> = ({
     effectiveMotion === 'off'
       ? { duration: 0 }
       : effectiveMotion === 'reduced'
-        ? { duration: 0.1, ease: 'easeOut' as const }
-        : { duration: 0.18, ease: EASE_MICRO };
+        ? { duration: 0.08, ease: 'easeOut' as const }
+        : { duration: CHOREO_SPLASH_EXIT_FADE_MS / 1000, ease: EASE_MICRO };
 
   const dragBarStyle: React.CSSProperties | undefined = isElectron
     ? ({ WebkitAppRegion: 'drag' } as React.CSSProperties)
     : undefined;
 
-  const statusHeading = isSettled ? '已就绪，正在展开工作台' : '正在启动 Verdor';
-  const statusSubtitle = isSettled
-    ? '本机服务连接就绪，准备进入工作台'
-    : launchMode === 'persistent'
-      ? '正在连接本机后台服务，随后进入工作台'
-      : '正在准备本机环境，随后进入工作台';
+  const targetVerLabel = bundledSync?.version ? `v${bundledSync.version}` : '';
+  const installedVerLabel =
+    bundledSync?.installedVersion && bundledSync.installedVersion !== bundledSync.version
+      ? `v${bundledSync.installedVersion}`
+      : '';
+  const busyTaskCount = Math.max(
+    1,
+    (bundledSync?.activeTurnCount ?? 0) + (bundledSync?.runningTaskCount ?? 0),
+  );
+
+  let statusHeading: string;
+  let statusSubtitle: string;
+  if (isSettled) {
+    statusHeading = '已就绪，正在展开工作台';
+    statusSubtitle =
+      sawBundledUpdateRef.current && targetVerLabel
+        ? `本机服务已更新至 ${targetVerLabel}，准备进入工作台`
+        : '本机服务连接就绪，准备进入工作台';
+  } else if (isUpdatingBundled) {
+    const syncStage = bundledSync?.syncStage;
+    if (syncStage === 'checking') {
+      statusHeading = '正在检查本机服务版本';
+      statusSubtitle = '正在核对随应用携带的本机服务版本，请稍候';
+    } else if (syncStage === 'restarting') {
+      statusHeading = '正在重启本机服务';
+      statusSubtitle = targetVerLabel
+        ? `新版本 ${targetVerLabel} 已准备完成，正在重启本机服务`
+        : '新版本已准备完成，正在重启本机服务';
+    } else if (syncStage === 'reconnecting') {
+      statusHeading = '正在连接新版服务';
+      statusSubtitle = targetVerLabel
+        ? `正在连接更新后的本机服务 ${targetVerLabel}，随后进入工作台`
+        : '正在连接更新后的本机服务，随后进入工作台';
+    } else {
+      statusHeading = '正在更新本机服务';
+      statusSubtitle =
+        installedVerLabel && targetVerLabel
+          ? `正在将本机服务从 ${installedVerLabel} 更新至 ${targetVerLabel}，完成后自动进入`
+          : targetVerLabel
+            ? `正在将本机服务更新至 ${targetVerLabel}，完成后自动进入工作台`
+            : '正在更新本机服务，完成后自动进入工作台';
+    }
+  } else if (isBusyBlocked) {
+    statusHeading = '本机服务有任务正在运行';
+    statusSubtitle = targetVerLabel
+      ? `检测到 ${busyTaskCount} 项任务运行中，建议更新本机服务至 ${targetVerLabel} 后继续`
+      : `检测到 ${busyTaskCount} 项任务运行中，建议更新本机服务后继续`;
+  } else {
+    statusHeading = '正在启动 Verdor';
+    statusSubtitle =
+      launchMode === 'persistent'
+        ? '正在连接本机后台服务，随后进入工作台'
+        : '正在准备本机环境，随后进入工作台';
+  }
+
+  // 仅在状态文案发生后续切换时触发柔焦换词，首帧由外层 SPRING_VELVET_CARD 统一入场避免重影
+  const initialHeadingRef = React.useRef(statusHeading);
+  const statusSwapTriggeredRef = React.useRef(false);
+  if (statusHeading !== initialHeadingRef.current) {
+    statusSwapTriggeredRef.current = true;
+  }
+  const shouldAnimateStatusSwap =
+    effectiveMotion === 'full' && (isSettled || statusSwapTriggeredRef.current);
+
+  const progressOffsetPct = `${(progressScale - 1) * 100}%`;
+  const splashDataState = isBusyBlocked
+    ? 'bundled-busy'
+    : isUpdatingBundled
+      ? `bundled-${bundledSync?.syncStage ?? 'extracting'}`
+      : phase;
 
   return (
     <div
       data-slot="startup-autoconnect-card"
       data-splash-motion={effectiveMotion}
       data-splash-phase={phase}
+      data-splash-state={splashDataState}
       className={cn(
         'relative flex h-full w-full flex-1 flex-col items-center justify-center overflow-hidden bg-background text-foreground select-none',
         className,
@@ -198,43 +319,52 @@ export const LaunchSplash: React.FC<LaunchSplashProps> = ({
         className="absolute inset-x-0 top-0 z-[1] h-[52px]"
       />
 
-      {/* 1. 黄金视觉中心：柔光底座 + 纯 GPU 双环强减速涟漪 + 幽篁印记 + 衬线字标 + 丝带进度轨 */}
+      {/* 1. 黄金视觉中心：柔光底座 + 同心双环强减速涟漪 + 幽篁印记 + 衬线字标 + 丝带进度轨 */}
       <div className="relative z-[1] flex -translate-y-6 flex-col items-center px-6 text-center">
         <div className="relative flex size-[68px] items-center justify-center">
-          {/* 宣纸/玄墨透光晕底与双层强减速涟漪（退场时轻柔敛去，仅留印记本体飞渡） */}
+          {/* 宣纸/玄墨透光晕底（退场时轻柔敛去，仅留印记本体飞渡） */}
           <m.span
             aria-hidden="true"
             initial={effectiveMotion === 'full' ? { opacity: 0, scale: 0.78 } : false}
-            animate={isExiting ? { opacity: 0, scale: 1.1 } : { opacity: 1, scale: 1 }}
+            animate={isExiting ? { opacity: 0, scale: 1.12 } : { opacity: 1, scale: 1 }}
             transition={isExiting ? exitTransition : heroTransition}
             className={cn(
               'verdor-splash-emblem-aura pointer-events-none absolute -inset-9 rounded-full',
-              allowGpuAmbientLoop && !isExiting && 'verdor-splash-emblem-aura-active',
+              allowGpuAmbientLoop && !isExiting && !isBusyBlocked && 'verdor-splash-emblem-aura-active',
             )}
           />
-          {effectiveMotion === 'full' && !isExiting ? (
-            <>
-              <span
-                aria-hidden="true"
-                className={cn(
-                  'verdor-splash-ring-inner pointer-events-none absolute -inset-2.5 rounded-2xl border',
-                  allowGpuAmbientLoop && 'verdor-splash-ring-inner-active',
-                )}
-              />
-              <span
-                aria-hidden="true"
-                className={cn(
-                  'verdor-splash-ring-outer pointer-events-none absolute -inset-5 rounded-2xl border',
-                  allowGpuAmbientLoop && 'verdor-splash-ring-outer-active',
-                )}
-              />
-            </>
-          ) : !isExiting ? (
-            <span
-              aria-hidden="true"
-              className="verdor-splash-ring-inner pointer-events-none absolute -inset-2.5 rounded-2xl border opacity-60"
-            />
-          ) : null}
+
+          {/* 双层同心强减速脉冲环（光学百分比圆角与 68px 徽标严格同心；退场平滑扩散敛去绝不硬删） */}
+          <m.div
+            aria-hidden="true"
+            initial={false}
+            animate={isExiting ? { opacity: 0, scale: 1.12 } : { opacity: 1, scale: 1 }}
+            transition={exitTransition}
+            className="pointer-events-none absolute inset-0"
+          >
+            {effectiveMotion === 'full' ? (
+              <>
+                <span
+                  className={cn(
+                    'verdor-splash-ring-inner pointer-events-none absolute -inset-2.5 rounded-[25%] border',
+                    allowGpuAmbientLoop && !isExiting && !isBusyBlocked
+                      ? 'verdor-splash-ring-inner-active'
+                      : 'opacity-45',
+                  )}
+                />
+                <span
+                  className={cn(
+                    'verdor-splash-ring-outer pointer-events-none absolute -inset-5 rounded-[26%] border',
+                    allowGpuAmbientLoop && !isExiting && !isBusyBlocked
+                      ? 'verdor-splash-ring-outer-active'
+                      : 'opacity-25',
+                  )}
+                />
+              </>
+            ) : (
+              <span className="verdor-splash-ring-inner pointer-events-none absolute -inset-2.5 rounded-[25%] border opacity-55" />
+            )}
+          </m.div>
 
           <m.div
             layoutId="verdor-launch-emblem"
@@ -269,7 +399,11 @@ export const LaunchSplash: React.FC<LaunchSplashProps> = ({
             Verdor
           </m.span>
           <m.span
-            initial={effectiveMotion === 'off' ? false : { opacity: 0, y: effectiveMotion === 'full' ? 6 : 0 }}
+            initial={
+              effectiveMotion === 'off'
+                ? false
+                : { opacity: 0, y: effectiveMotion === 'full' ? 6 : 0 }
+            }
             animate={{ opacity: 1, y: 0 }}
             transition={
               effectiveMotion === 'off'
@@ -284,11 +418,15 @@ export const LaunchSplash: React.FC<LaunchSplashProps> = ({
           </m.span>
         </m.div>
 
-        {/* 丝绸流光进度轨与三步自然语言微状态点 */}
+        {/* 丝绸流光进度轨与自然语言微状态点 */}
         <m.div
           role="status"
           aria-live="polite"
-          initial={effectiveMotion === 'off' ? false : { opacity: 0, y: effectiveMotion === 'full' ? 12 : 0 }}
+          initial={
+            effectiveMotion === 'off'
+              ? false
+              : { opacity: 0, y: effectiveMotion === 'full' ? 12 : 0 }
+          }
           animate={
             isExiting
               ? { opacity: 0, y: effectiveMotion === 'full' ? -12 : 0 }
@@ -300,15 +438,23 @@ export const LaunchSplash: React.FC<LaunchSplashProps> = ({
           <h1
             key={statusHeading}
             className={cn(
-              'text-[14.5px] font-medium tracking-[0.01em] text-foreground',
-              isSettled && effectiveMotion === 'full' && 'verdor-splash-status-swap',
+              'min-h-[22px] text-[14.5px] font-medium tracking-[0.01em] text-foreground',
+              shouldAnimateStatusSwap && 'verdor-splash-status-swap',
             )}
           >
             {statusHeading}
           </h1>
-          <p className="mt-1 text-[12px] text-muted-foreground">{statusSubtitle}</p>
+          <p
+            key={statusSubtitle}
+            className={cn(
+              'mt-1 min-h-[18px] max-w-[360px] text-[12px] text-muted-foreground',
+              shouldAnimateStatusSwap && 'verdor-splash-status-swap',
+            )}
+          >
+            {statusSubtitle}
+          </p>
 
-          {/* 丝绸水平细进度轨（纯合成层 scaleX 驱动，零 width 重排，含纯 GPU 流光扫掠与满轨微光） */}
+          {/* 丝绸水平细进度轨（纯合成层 translateX 驱动，零 width 重排、零圆角压扁、流光扫掠 1:1 无畸变） */}
           <div
             aria-hidden="true"
             className={cn(
@@ -318,24 +464,27 @@ export const LaunchSplash: React.FC<LaunchSplashProps> = ({
           >
             <m.div
               className={cn(
-                'verdor-splash-silk-fill relative h-full w-full origin-left overflow-hidden rounded-full',
-                allowGpuAmbientLoop && !isExiting && 'verdor-splash-silk-fill-sheen',
+                'verdor-splash-silk-fill relative h-full w-full overflow-hidden rounded-full',
+                allowGpuAmbientLoop &&
+                  !isExiting &&
+                  !isBusyBlocked &&
+                  'verdor-splash-silk-fill-sheen',
               )}
-              initial={effectiveMotion === 'off' ? false : { scaleX: 0.14 }}
-              animate={{ scaleX: progressScale }}
+              initial={effectiveMotion === 'off' ? false : { x: '-86%' }}
+              animate={{ x: progressOffsetPct }}
               transition={
                 effectiveMotion === 'off'
                   ? { duration: 0 }
                   : effectiveMotion === 'reduced'
                     ? { duration: 0.12, ease: 'easeOut' }
-                    : { duration: isSettled ? 0.24 : 0.56, ease: EASE_PANEL }
+                    : { duration: isSettled ? 0.22 : 0.48, ease: EASE_PANEL }
               }
             />
           </div>
 
           {/* 三步自然语言微状态点 */}
           <div className="mt-3 flex items-center gap-2.5 text-[11.5px] text-muted-foreground">
-            {SPLASH_STEPS.map((step, index) => {
+            {activeSteps.map((step, index) => {
               const isDone = isSettled || index < effectiveStageIndex;
               const isActive = !isSettled && index === effectiveStageIndex;
               return (
@@ -358,7 +507,10 @@ export const LaunchSplash: React.FC<LaunchSplashProps> = ({
                       className={cn(
                         'size-1.5 rounded-full transition-colors duration-200',
                         isDone && 'bg-primary',
-                        isActive && 'bg-primary ring-2 ring-primary/20',
+                        isActive &&
+                          (isBusyBlocked
+                            ? 'bg-amber ring-2 ring-amber/25'
+                            : 'bg-primary ring-2 ring-primary/20'),
                         !isDone && !isActive && 'bg-muted-foreground/40',
                       )}
                     />
@@ -368,12 +520,54 @@ export const LaunchSplash: React.FC<LaunchSplashProps> = ({
               );
             })}
           </div>
+
+          {/* 其他窗口占用本机常驻服务时的温和确认入口（避免粗暴中断正在进行的任务） */}
+          {isBusyBlocked ? (
+            <div
+              data-slot="launch-splash-busy-actions"
+              className="mt-5 flex flex-wrap items-center justify-center gap-2.5"
+            >
+              {onForceBundledSync ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={forceSyncPending}
+                  data-slot="launch-splash-force-update-btn"
+                  onClick={onForceBundledSync}
+                >
+                  {forceSyncPending ? (
+                    <Loader2 className="size-3.5 animate-spin" strokeWidth={1.75} />
+                  ) : (
+                    <RefreshCw className="size-3.5" strokeWidth={1.75} />
+                  )}
+                  <span>{forceSyncPending ? '正在更新…' : '立即更新并重启'}</span>
+                </Button>
+              ) : null}
+              {onSkipBusyBundledSync ? (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  disabled={forceSyncPending}
+                  data-slot="launch-splash-skip-busy-btn"
+                  onClick={onSkipBusyBundledSync}
+                  className="text-muted-foreground hover:text-foreground"
+                >
+                  暂不更新，先进入
+                </Button>
+              ) : null}
+            </div>
+          ) : null}
         </m.div>
       </div>
 
-      {/* 2. 底部静谧幽灵入口（延迟 240ms 低噪淡入，退场时同步上隐） */}
+      {/* 2. 底部静谧入口：随包服务正在写入/重启时收敛为温和等待提示，避免中途切换引发竞态 */}
       <m.div
-        initial={effectiveMotion === 'off' ? false : { opacity: 0, y: effectiveMotion === 'full' ? 8 : 0 }}
+        initial={
+          effectiveMotion === 'off'
+            ? false
+            : { opacity: 0, y: effectiveMotion === 'full' ? 8 : 0 }
+        }
         animate={
           isExiting
             ? { opacity: 0, y: effectiveMotion === 'full' ? -8 : 0 }
@@ -386,19 +580,28 @@ export const LaunchSplash: React.FC<LaunchSplashProps> = ({
               ? { duration: 0 }
               : effectiveMotion === 'reduced'
                 ? { duration: 0.12, ease: 'easeOut' }
-                : { duration: 0.26, delay: 0.24, ease: EASE_OUT_EXPO }
+                : { duration: 0.26, delay: 0.22, ease: EASE_OUT_EXPO }
         }
         className="absolute bottom-7 left-1/2 z-[1] -translate-x-1/2"
       >
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={onSwitchOtherDevice}
-          className="text-muted-foreground hover:text-foreground"
-        >
-          <Laptop className="size-3.5" strokeWidth={1.75} />
-          <span>切换其他设备</span>
-        </Button>
+        {isUpdatingBundled ? (
+          <span
+            data-slot="launch-splash-updating-hint"
+            className="text-[12px] text-muted-foreground/85"
+          >
+            正在自动完成本机服务更新，请稍候…
+          </span>
+        ) : (
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={onSwitchOtherDevice}
+            className="text-muted-foreground hover:text-foreground"
+          >
+            <Laptop className="size-3.5" strokeWidth={1.75} />
+            <span>切换其他设备</span>
+          </Button>
+        )}
       </m.div>
     </div>
   );

@@ -63,6 +63,7 @@ import {
   dialPersistentDaemon,
   dialRemoteNode,
   getConnectionModeDisplayName,
+  isPidAlive,
   type ConnectionDialContext,
 } from './connection-dialers';
 import { logMainError, logMainInfo, logMainWarn } from './app/logger';
@@ -176,6 +177,46 @@ export interface ConnectionManagerOptions {
   hubDialDeps?: Omit<HubE2eeDialDeps, 'hubService' | 'tofuStore'>;
 }
 
+/** `[Main]` 本地连接拨号前的随包基线守护服务预同步门控输入。 */
+export interface LocalDaemonSyncBeforeDialInput {
+  readonly mode: 'ephemeral' | 'persistent';
+  readonly willSpawnLocalBinary: boolean;
+  readonly resolvedBinaryPath: string | null;
+}
+
+/** `[Main]` 本地连接握手后、对外广播 `connected` 前的随包基线守护服务同步门控输入。 */
+export interface LocalDaemonSyncAfterHandshakeInput {
+  readonly mode: 'ephemeral' | 'persistent';
+  readonly handshake: HandshakeResponse__Output;
+  readonly isManagedLocalEphemeral: boolean;
+  /** 释放当前暂存连接（及本次新建的临时边车），以便原地替换或重启本机服务。 */
+  readonly releaseStagedForSync: () => Promise<void>;
+  /** 在原地替换或重启后重新拨号并握手，返回新版握手响应。 */
+  readonly redialAfterSync: () => Promise<HandshakeResponse__Output>;
+  /** 当前连接尝试是否已被更新的连接或断开操作取消。 */
+  readonly isCancelled: () => boolean;
+}
+
+/** `[Main]` 本地连接握手后同步门控返回结果。 */
+export interface LocalDaemonSyncAfterHandshakeResult {
+  readonly updatedHandshake?: HandshakeResponse__Output;
+  readonly blockedBusy?: boolean;
+}
+
+/**
+ * `[Main]` 注入 {@link ConnectionManager} 的本机随包守护服务启动同步门控。
+ *
+ * @remarks
+ * 在向渲染层广播 `status: 'connected'` 之前完成 S1/S4 离线解压覆盖与重连，
+ * 让用户在启卷加载界面内等待更新就绪后再进入工作台，杜绝先入工作台再断连的问题。
+ */
+export interface LocalDaemonSyncGate {
+  readonly beforeLocalDial?: (input: LocalDaemonSyncBeforeDialInput) => Promise<void>;
+  readonly afterLocalHandshake?: (
+    input: LocalDaemonSyncAfterHandshakeInput,
+  ) => Promise<LocalDaemonSyncAfterHandshakeResult>;
+}
+
 /**
  * `[Main]` 统一管理 VerdorDesktop 主进程连接状态机、本地探测、三模式切换与流事件转发。
  *
@@ -206,6 +247,7 @@ export class ConnectionManager extends EventEmitter {
   private resolvedDaemonBinPath: string | null = null;
   private browserAutomation: BrowserAutomationController | null = null;
   private computerController: ComputerController | null = null;
+  private localDaemonSyncGate: LocalDaemonSyncGate | null = null;
   private lastConnectConfig: ConnectionConfig | null = null;
   private lastHubNodeTarget: { readonly daemonId: string; readonly hubUrl?: string } | null = null;
   private sessionGeneration = 0;
@@ -593,7 +635,8 @@ export class ConnectionManager extends EventEmitter {
 
     type StagedHandle = Awaited<ReturnType<VerdorRpcFacade['stageConnect']>>;
     let staged: StagedHandle | null = null;
-    const candidateSidecar = config.mode === 'ephemeral' ? new EphemeralSidecar() : null;
+    let candidateSidecar: EphemeralSidecar | null =
+      config.mode === 'ephemeral' ? new EphemeralSidecar() : null;
 
     const discardStagedResources = async (): Promise<void> => {
       if (staged) {
@@ -602,25 +645,67 @@ export class ConnectionManager extends EventEmitter {
         await toDiscard.discard().catch(() => {});
       }
       if (candidateSidecar) {
-        await candidateSidecar.stop().catch(() => {});
+        const sidecarToStop = candidateSidecar;
+        candidateSidecar = null;
+        await sidecarToStop.stop().catch(() => {});
       }
     };
 
     try {
-      const ctx: ConnectionDialContext = {
+      // 拨号前随包基线门控：即将拉起本机托管二进制时先完成 S1/S4 离线更新，避免先拉旧版再重启
+      if (
+        this.localDaemonSyncGate?.beforeLocalDial &&
+        (config.mode === 'ephemeral' || config.mode === 'persistent') &&
+        !config.socketPathOverride?.trim()
+      ) {
+        let willSpawnLocalBinary = config.mode === 'ephemeral';
+        if (config.mode === 'persistent' && config.autoStart) {
+          let existingAlive = false;
+          try {
+            const ep = readEndpointRecord(this.paths.endpointFile);
+            existingAlive = Boolean(ep && ep.address && ep.pid > 0 && isPidAlive(ep.pid));
+          } catch {
+            existingAlive = false;
+          }
+          willSpawnLocalBinary = !existingAlive;
+        }
+        if (willSpawnLocalBinary) {
+          let preDialBin: string | null = null;
+          try {
+            preDialBin = this.resolveDaemonBinary();
+          } catch {
+            preDialBin = null;
+          }
+          await this.localDaemonSyncGate.beforeLocalDial({
+            mode: config.mode,
+            willSpawnLocalBinary: true,
+            resolvedBinaryPath: preDialBin,
+          });
+          if (dialGen !== this.sessionGeneration) {
+            await discardStagedResources();
+            return this.getState();
+          }
+        }
+      }
+
+      const dialTarget = async (target: Parameters<VerdorRpcFacade['stageConnect']>[0]) => {
+        if (staged) {
+          const prevStaged = staged;
+          staged = null;
+          await prevStaged.discard().catch(() => {});
+        }
+        const nextStaged = await this.rpc.stageConnect(target);
+        staged = nextStaged;
+        return nextStaged.handshake;
+      };
+
+      const createCurrentDialContext = (): ConnectionDialContext => ({
         ...this.createDialContext(),
         sidecar: candidateSidecar ?? this.sidecar,
-        dialTarget: async (target) => {
-          if (staged) {
-            const prevStaged = staged;
-            staged = null;
-            await prevStaged.discard().catch(() => {});
-          }
-          const nextStaged = await this.rpc.stageConnect(target);
-          staged = nextStaged;
-          return nextStaged.handshake;
-        },
-      };
+        dialTarget,
+      });
+
+      const ctx = createCurrentDialContext();
 
       let handshake: HandshakeResponse__Output;
       let transportLabel: string;
@@ -650,6 +735,57 @@ export class ConnectionManager extends EventEmitter {
               : config.remote.transport === 'ssh_tunnel'
                 ? 'SSH 连接'
                 : '中继加密连接';
+      }
+
+      if (dialGen !== this.sessionGeneration) {
+        await discardStagedResources();
+        return this.getState();
+      }
+
+      // 握手后、对外广播 connected 前执行随包基线门控（覆盖已在后台运行的旧版托管常驻服务或协议不兼容边车）
+      if (
+        this.localDaemonSyncGate?.afterLocalHandshake &&
+        (config.mode === 'ephemeral' || config.mode === 'persistent') &&
+        !config.socketPathOverride?.trim()
+      ) {
+        const isManagedLocalEphemeral = Boolean(
+          config.mode === 'ephemeral' &&
+            nextResolvedDaemonBinPath &&
+            isManagedDaemonBinaryPath(nextResolvedDaemonBinPath, this.paths.managedDaemonBinFile),
+        );
+        const gateOutcome = await this.localDaemonSyncGate.afterLocalHandshake({
+          mode: config.mode,
+          handshake,
+          isManagedLocalEphemeral,
+          releaseStagedForSync: discardStagedResources,
+          redialAfterSync: async () => {
+            if (dialGen !== this.sessionGeneration) {
+              throw new Error('连接已取消');
+            }
+            if (config.mode === 'ephemeral') {
+              if (candidateSidecar) {
+                await candidateSidecar.stop().catch(() => {});
+              }
+              candidateSidecar = new EphemeralSidecar();
+              const nextHs = await dialEphemeralSidecar(createCurrentDialContext(), config);
+              nextResolvedDaemonBinPath = candidateSidecar.getBinaryPath() ?? null;
+              return nextHs;
+            }
+            // 常驻服务重启轮询严禁 autoStart，仅探测并拨号重启交接后的新 endpoint.json
+            return dialPersistentDaemon(createCurrentDialContext(), {
+              ...config,
+              autoStart: false,
+            });
+          },
+          isCancelled: () => dialGen !== this.sessionGeneration,
+        });
+        if (dialGen !== this.sessionGeneration) {
+          await discardStagedResources();
+          return this.getState();
+        }
+        if (gateOutcome?.updatedHandshake) {
+          handshake = gateOutcome.updatedHandshake;
+        }
       }
 
       const activeStaged = staged as StagedHandle | null;
@@ -687,11 +823,13 @@ export class ConnectionManager extends EventEmitter {
       }
 
       if (candidateSidecar) {
+        const committedSidecar = candidateSidecar;
+        candidateSidecar = null;
         const previousSidecar = this.sidecar;
-        this.sidecar = candidateSidecar;
+        this.sidecar = committedSidecar;
         // BUG 0099: 监听临时边车运行中意外退出，记录诊断日志并同步连接态，绝不静默失联。
-        candidateSidecar.setOnUnexpectedExit((info) => {
-          if (this.sidecar !== candidateSidecar || this.state.mode !== 'ephemeral') {
+        committedSidecar.setOnUnexpectedExit((info) => {
+          if (this.sidecar !== committedSidecar || this.state.mode !== 'ephemeral') {
             return;
           }
           logMainError('sidecar', 'Ephemeral daemon sidecar exited unexpectedly', {
@@ -1430,6 +1568,11 @@ export class ConnectionManager extends EventEmitter {
         ),
       });
     }
+  }
+
+  /** 绑定本机随包守护服务同步门控，使冷启动硬性更新在广播 `connected` 前原子完成。 */
+  public attachLocalDaemonSyncGate(gate: LocalDaemonSyncGate | null): void {
+    this.localDaemonSyncGate = gate;
   }
 
   /**

@@ -286,7 +286,10 @@ export const ShortcutsAboutSection: React.FC<ShortcutsAboutSectionProps> = ({ fo
         serviceUpdate.status === 'error'),
   );
   const showBundledDaemonRow = Boolean(
-    isElectronRuntime && bundledDaemon?.syncStatus === 'optional_available' && updater,
+    isElectronRuntime &&
+      (bundledDaemon?.syncStatus === 'optional_available' ||
+        bundledDaemon?.syncStatus === 'blocked_busy') &&
+      updater,
   );
 
   const handleSelectLaunchMode = React.useCallback(

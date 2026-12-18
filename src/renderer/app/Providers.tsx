@@ -34,6 +34,33 @@ import { LabelDragOverlay } from '@/components/label-drag';
 // ==============================
 
 const BROWSER_COOKIE_SHARE_TOGGLE_EVENT = 'verdor:browser-cookie-share-toggle';
+const STARTUP_SPLASH_HINT_STORAGE_KEY = 'verdor.startupSplashHint.v1';
+
+function readStartupSplashHint(): boolean {
+  if (typeof window === 'undefined' || typeof window.localStorage === 'undefined') {
+    return false;
+  }
+  try {
+    return window.localStorage.getItem(STARTUP_SPLASH_HINT_STORAGE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function writeStartupSplashHint(shouldSplash: boolean): void {
+  if (typeof window === 'undefined' || typeof window.localStorage === 'undefined') {
+    return;
+  }
+  try {
+    if (shouldSplash) {
+      window.localStorage.setItem(STARTUP_SPLASH_HINT_STORAGE_KEY, '1');
+    } else {
+      window.localStorage.removeItem(STARTUP_SPLASH_HINT_STORAGE_KEY);
+    }
+  } catch {
+    // 隐私模式或存储受限时静默忽略
+  }
+}
 
 /**
  * 通知全局同步协调器当前活跃节点的「允许使用内置浏览器 Cookie」开关已变更：
@@ -226,10 +253,55 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
   const initialHashRef = React.useRef<string>(
     typeof window !== 'undefined' ? window.location.hash : '',
   );
+  const startupHydrationInitRef = React.useRef(false);
+
+  // 首帧绘制前同步标记启动水合态，杜绝偏好返回前的短暂窗口闪现「首次欢迎引导页」再跳回启卷加载屏。
+  React.useLayoutEffect(() => {
+    if (startupHydrationInitRef.current) return;
+    startupHydrationInitRef.current = true;
+    const initialHash = initialHashRef.current;
+    if (initialHash.startsWith('#/connect')) {
+      return;
+    }
+    const caps = getPlatformCapabilities();
+    if (!caps.canProbeLocalDaemon && !caps.canSpawnSidecar) {
+      return;
+    }
+    const connState = useConnectionStore.getState();
+    if (connState.connection.status === 'disconnected' && !connState.startupAutoConnecting) {
+      connState.setStartupHydrating(true, readStartupSplashHint());
+    }
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
     const client = getVerdorClient();
+    const updater = client.updater;
+
+    // 同步随包内嵌本机服务更新状态至连接 Store，使启动加载屏与路由跳转守卫共享唯一实时真相源。
+    let unsubUpdater = () => {};
+    if (updater) {
+      void updater
+        .getUpdateState()
+        .then((snap) => {
+          if (!cancelled) {
+            useConnectionStore.getState().setBundledDaemonSync(snap.desktop.bundledDaemon ?? null);
+          }
+        })
+        .catch(() => {});
+      unsubUpdater = updater.onUpdateStateChanged((snap) => {
+        if (!cancelled) {
+          useConnectionStore.getState().setBundledDaemonSync(snap.desktop.bundledDaemon ?? null);
+        }
+      });
+    }
+
+    // 同步首次引导完成标记至本机轻量预判缓存，供下次冷启动首帧无缝渲染启卷屏。
+    const unsubOnboardingHint = useUiStore.subscribe((state, prev) => {
+      if (state.onboardingCompleted !== prev.onboardingCompleted) {
+        writeStartupSplashHint(Boolean(state.onboardingCompleted));
+      }
+    });
 
     // 1. 水合本地偏好、节点档案列表与初始连接状态。
     const prefsPromise = useUiStore
@@ -278,23 +350,25 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
     // 若已完成首次引导且非显式深链，重启后自动探测本机 Daemon（未运行时按偏好默认启动本机临时运行时）。
     void Promise.all([prefsPromise, connPromise]).then(([prefs, state]) => {
       if (cancelled) return;
+      const shouldExpectAutoLocal = Boolean(
+        prefs?.onboardingCompleted && prefs.lastMode !== 'remote',
+      );
+      if (prefs) {
+        writeStartupSplashHint(shouldExpectAutoLocal);
+      }
       const initialHash = initialHashRef.current;
-      if (initialHash.startsWith('#/connect')) {
-        return;
-      }
       const caps = getPlatformCapabilities();
-      if (!caps.canProbeLocalDaemon && !caps.canSpawnSidecar) {
-        return;
-      }
       if (
-        prefs?.onboardingCompleted &&
-        prefs.lastMode !== 'remote' &&
+        !initialHash.startsWith('#/connect') &&
+        (caps.canProbeLocalDaemon || caps.canSpawnSidecar) &&
+        shouldExpectAutoLocal &&
         state.status === 'disconnected'
       ) {
         const launchMode =
-          prefs.localLaunchMode === 'persistent' ? 'persistent' : 'ephemeral';
+          prefs?.localLaunchMode === 'persistent' ? 'persistent' : 'ephemeral';
         void useConnectionStore.getState().autoConnectLocalStartup(launchMode);
       }
+      useConnectionStore.getState().setStartupHydrating(false, shouldExpectAutoLocal);
     });
 
     // 2. 桥接 VerdorClient 下行推送流（同时兼容 Electron IPC 与纯 Web Connect 模式）。
@@ -612,6 +686,8 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
 
     return () => {
       cancelled = true;
+      unsubUpdater();
+      unsubOnboardingHint();
       unsubConnection();
       unsubSessionFrame();
       unsubSnapshotRefresh();

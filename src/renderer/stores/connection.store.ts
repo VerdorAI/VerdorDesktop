@@ -9,6 +9,7 @@
  */
 
 import { create } from 'zustand';
+import type { BundledDaemonInfo } from '@shared/contracts/apis/updater';
 import type {
   ConnectionConfig,
   ConnectionMode,
@@ -141,6 +142,14 @@ export interface ConnectionStoreState {
   connecting: boolean;
   /** 是否正在执行启动阶段的自动连接本机运行时流程。 */
   startupAutoConnecting: boolean;
+  /** 冷启动首帧是否正在等待偏好与初始连接状态水合（避免先闪现首次引导页再切入启卷加载屏）。 */
+  startupHydrating: boolean;
+  /** 本地缓存的启卷冷启动预判标记（已完成首次引导且偏好本机模式时，首帧直接挂载启卷加载屏）。 */
+  startupSplashHint: boolean;
+  /** 主进程广播的最新随包内嵌本机服务同步状态（供启卷加载屏阻塞等待更新与展示进度）。 */
+  bundledDaemonSync: BundledDaemonInfo | null;
+  /** 用户在启卷加载屏的本机服务忙碌提示中主动选择「暂不更新，先进入」后置位。 */
+  bundledSyncDismissedBusy: boolean;
   /** 是否正在强制探测或刷新可用 Harness 列表。 */
   harnessesProbing: boolean;
   /** 当前活跃节点的脱敏配置摘要（含模型服务商、默认模型与思考深度，随设置修改即时同步）。 */
@@ -213,6 +222,12 @@ export interface ConnectionStoreState {
   bumpHubRefreshSignal: () => void;
   /** 标记抑制启动首跳自动重定向（由深链主动导航至 `/connect` 时调用）。 */
   markSuppressStartupRedirect: () => void;
+  /** 更新冷启动首帧水合状态与启卷屏预判标记。 */
+  setStartupHydrating: (hydrating: boolean, splashHint?: boolean) => void;
+  /** 同步主进程推送的随包内嵌本机服务同步状态快照。 */
+  setBundledDaemonSync: (info: BundledDaemonInfo | null) => void;
+  /** 解除启动加载屏中因其他任务占用的随包更新阻塞，放行进入工作台。 */
+  dismissBundledSyncBusyGate: () => void;
   /**
    * 同步覆盖当前节点的脱敏配置摘要（供设置页保存后即时推送给输入栏与模型目录，并作废旧在途拉取）。
    */
@@ -255,6 +270,10 @@ export const useConnectionStore = create<ConnectionStoreState>((set, get) => ({
   profiles: [],
   connecting: false,
   startupAutoConnecting: false,
+  startupHydrating: false,
+  startupSplashHint: false,
+  bundledDaemonSync: null,
+  bundledSyncDismissedBusy: false,
   harnessesProbing: false,
   configSummary: null,
   configSummaryNodeId: null,
@@ -498,6 +517,30 @@ export const useConnectionStore = create<ConnectionStoreState>((set, get) => ({
     set({ suppressStartupRedirect: true });
   },
 
+  setStartupHydrating: (hydrating, splashHint) => {
+    set((prev) => ({
+      startupHydrating: hydrating,
+      startupSplashHint: splashHint !== undefined ? splashHint : prev.startupSplashHint,
+    }));
+  },
+
+  setBundledDaemonSync: (info) => {
+    set((prev) => ({
+      bundledDaemonSync: info,
+      bundledSyncDismissedBusy:
+        info?.syncStatus === 'syncing' ||
+        info?.syncStatus === 'forced_synced' ||
+        info?.syncStatus === 'skipped_same_version' ||
+        info?.syncStatus === 'kept_newer_installed'
+          ? false
+          : prev.bundledSyncDismissedBusy,
+    }));
+  },
+
+  dismissBundledSyncBusyGate: () => {
+    set({ bundledSyncDismissedBusy: true });
+  },
+
   setConfigSummary: (summary) => {
     configSummaryGen += 1;
     const nodeKey = resolveConfigSummaryNodeKey(get());
@@ -543,6 +586,10 @@ export const useConnectionStore = create<ConnectionStoreState>((set, get) => ({
       probingLocal: false,
       connecting: false,
       startupAutoConnecting: false,
+      startupHydrating: false,
+      startupSplashHint: false,
+      bundledDaemonSync: null,
+      bundledSyncDismissedBusy: false,
       harnessesProbing: false,
       configSummary: null,
       configSummaryNodeId: null,

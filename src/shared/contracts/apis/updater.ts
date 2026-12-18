@@ -40,15 +40,24 @@ export type DesktopPackageUpdateStatus =
   | 'installing'
   | 'error';
 
-/** 随包内嵌基线守护服务的两阶段五态协同结果。 */
+/** 随包内嵌基线守护服务的两阶段协同与启动门控状态。 */
 export type BundledDaemonSyncStatus =
   | 'not_bundled'
   | 'installed_initial'
   | 'skipped_same_version'
   | 'kept_newer_installed'
+  | 'syncing'
+  | 'blocked_busy'
   | 'forced_synced'
   | 'optional_available'
   | 'error';
+
+/** 随包内嵌基线守护服务同步进行中的细粒度阶段。 */
+export type BundledDaemonSyncStage =
+  | 'checking'
+  | 'extracting'
+  | 'restarting'
+  | 'reconnecting';
 
 /** 随包内嵌基线守护服务元数据与同步裁决摘要（协议版本唯一真相源为运行态 `Handshake`）。 */
 export interface BundledDaemonInfo {
@@ -57,6 +66,10 @@ export interface BundledDaemonInfo {
   readonly minCoreProtocol: number;
   readonly mandatorySync: boolean;
   readonly syncStatus: BundledDaemonSyncStatus;
+  readonly syncStage?: BundledDaemonSyncStage;
+  readonly installedVersion?: string;
+  readonly activeTurnCount?: number;
+  readonly runningTaskCount?: number;
   readonly error?: string;
 }
 
