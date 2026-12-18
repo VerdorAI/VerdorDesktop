@@ -507,9 +507,13 @@ describe('Virtual Project Workspace UI components & route guards', () => {
     const sessionTitleHtml = renderToStaticMarkup(
       React.createElement(RouterContextProvider, {
         router: sessionRouter,
-        children: React.createElement(TitleBar),
+        children: React.createElement(TitleBar, {
+          board: { expanded: true, controls: 'floating-board', onToggle: () => {} },
+        }),
       }),
     );
+    expect(sessionTitleHtml).toContain('aria-label="隐藏看板"');
+    expect(sessionTitleHtml).toMatch(/data-slot="toggle-board"[^>]*><svg.*?<\/svg><\/button>/);
     expect(sessionTitleHtml).toContain('title="打开文件"');
     expect(sessionTitleHtml).not.toContain('title="开启对话后可用"');
   });

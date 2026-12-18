@@ -262,7 +262,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({
                 title={boardLabel}
                 onClick={board.onToggle}
                 className={cn(
-                  'inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg px-2.5 text-[13px] tx-fast hover:ring-1 hover:ring-primary/40',
+                  'flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-md tx-fast hover:ring-1 hover:ring-primary/40',
                   board.expanded ? 'bg-primary/10 text-primary' : 'bg-muted text-muted-foreground',
                 )}
               >
@@ -271,7 +271,6 @@ export const TitleBar: React.FC<TitleBarProps> = ({
                   <path d="M15 4v16" />
                   <path fill="currentColor" stroke="none" opacity=".24" d="M15 4h5v16h-5z" />
                 </svg>
-                看板
               </button>
             ) : null}
             <button
