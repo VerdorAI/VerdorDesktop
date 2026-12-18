@@ -104,6 +104,8 @@ function makeParentSession(overrides: Partial<SessionSummary__Output> = {}): Ses
     segmentCount: 0,
     pendingContinuationId: '',
     continuationState: 'CONTINUATION_PHASE_UNSPECIFIED',
+    accountId: 'default',
+    accountLabel: '',
     ...overrides,
   };
 }
@@ -1070,6 +1072,7 @@ describe('ACP SubAgent 分类、状态归约、时间线与实况看板协同', 
           segmentId: '0',
           segmentProviderId: '',
           segmentHarnessKind: 'HARNESS_KIND_UNSPECIFIED',
+          segmentAccountId: '',
           blocks: [{ block: 'text', text: { text: '请派发子代理检查存储层' } }],
         },
         {
@@ -1083,6 +1086,7 @@ describe('ACP SubAgent 分类、状态归约、时间线与实况看板协同', 
           segmentId: '0',
           segmentProviderId: '',
           segmentHarnessKind: 'HARNESS_KIND_UNSPECIFIED',
+          segmentAccountId: '',
           blocks: [
             {
               block: 'toolUse',

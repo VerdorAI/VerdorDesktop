@@ -521,6 +521,11 @@ export function normalizeHarnessConfigSummary(
     options: raw?.options && typeof raw.options === 'object' ? { ...raw.options } : {},
     isolationMode: normalizeProtoHarnessIsolationMode(raw?.isolationMode),
     providerId: String(rec.providerId ?? rec.provider_id ?? ''),
+    defaultAccountId: String(rec.defaultAccountId ?? rec.default_account_id ?? ''),
+    accountCount:
+      typeof rec.accountCount === 'number'
+        ? rec.accountCount
+        : Number(rec.account_count ?? 0) || 0,
   };
 }
 

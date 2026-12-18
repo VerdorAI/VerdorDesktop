@@ -142,6 +142,8 @@ function makeMultiMountSession(): SessionSummary__Output {
     segmentCount: 0,
     pendingContinuationId: '',
     continuationState: 'CONTINUATION_PHASE_UNSPECIFIED',
+    accountId: 'default',
+    accountLabel: '',
   };
 }
 

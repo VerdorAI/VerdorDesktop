@@ -174,6 +174,8 @@ export interface ComposerBarProps {
     harnessKind: HarnessKind;
     /** 提交时当前生效的规范助手标识（可选）。 */
     providerId?: string;
+    /** 提交时当前选定的外部引擎账号 ID（`design/0068`，可选）。 */
+    accountId?: string;
     /** 选定的模型提供方 ID（可选）。 */
     modelProvider?: string;
     /** 选定的模型 ID（可选）。 */
@@ -199,6 +201,7 @@ export interface ComposerBarProps {
   /** 当前已点选但尚未确认的待切换目标标识（用于在选择器保留「当前」/「待切换」标注）。 */
   pendingContinuationTarget?: {
     readonly providerId: string;
+    readonly accountId?: string;
     readonly modelValue?: string;
     readonly modelId?: string;
   } | null;
@@ -718,10 +721,36 @@ const DraftComposer = React.memo(function DraftComposer({
     return baseActiveProvider;
   }, [baseActiveProvider, warmupAuthRequiredByProvider]);
 
+  const [selectedAccountByProvider, setSelectedAccountByProvider] = React.useState<
+    Record<string, string>
+  >({});
+
+  const activeProviderHarness = React.useMemo(() => {
+    const pid = activeProvider.providerId.trim().toLowerCase();
+    return harnesses.find((h) => h.id.trim().toLowerCase() === pid) ?? null;
+  }, [activeProvider.providerId, harnesses]);
+
+  const activeAccountId = React.useMemo(() => {
+    const pid = activeProvider.providerId.trim().toLowerCase();
+    if (resolvedMode === 'chat' && sessionSummary?.accountId) {
+      return sessionSummary.accountId.trim().toLowerCase() || 'default';
+    }
+    const chosen = selectedAccountByProvider[pid];
+    if (chosen) return chosen;
+    const def = activeProviderHarness?.defaultAccountId?.trim().toLowerCase();
+    return def || 'default';
+  }, [
+    activeProvider.providerId,
+    activeProviderHarness?.defaultAccountId,
+    resolvedMode,
+    selectedAccountByProvider,
+    sessionSummary?.accountId,
+  ]);
+
   const warmupNodeKey = activeNodeId || connectionEndpointAddress || 'default';
 
   const triggerProviderWarmup = React.useCallback(
-    (target: NamedProviderEntry, forceRefresh = false) => {
+    (target: NamedProviderEntry, forceRefresh = false, overrideAccountId?: string) => {
       if (connectionStatus !== 'connected') return;
       if (resolvedMode !== 'welcome' && target.harnessKind !== 'HARNESS_KIND_PI') return;
       if (
@@ -754,7 +783,11 @@ const DraftComposer = React.memo(function DraftComposer({
       const client = getVerdorClient();
       if (typeof client.warmupHarness !== 'function') return;
 
-      const cacheKey = `${warmupNodeKey}::${target.providerId}::${target.harnessKind}`;
+      const targetPidLower = target.providerId.trim().toLowerCase();
+      const targetAccountId =
+        (overrideAccountId ?? selectedAccountByProvider[targetPidLower] ?? '').trim().toLowerCase() ||
+        'default';
+      const cacheKey = `${warmupNodeKey}::${target.providerId}::${targetAccountId}::${target.harnessKind}`;
       if (!forceRefresh) {
         if (warmedProviderKeysRef.current.has(cacheKey)) {
           warmupGenRef.current += 1;
@@ -775,6 +808,9 @@ const DraftComposer = React.memo(function DraftComposer({
         .warmupHarness({
           harnessKind: target.harnessKind,
           providerId: target.providerId,
+          ...(targetAccountId && targetAccountId !== 'default'
+            ? { accountId: targetAccountId }
+            : {}),
           forceRefresh: forceRefresh || target.usesCoreModelCatalog,
         })
         .then((res) => {
@@ -817,7 +853,19 @@ const DraftComposer = React.memo(function DraftComposer({
           }
         });
     },
-    [connectionStatus, refreshConfigSummary, resolvedMode, warmupNodeKey],
+    [connectionStatus, refreshConfigSummary, resolvedMode, selectedAccountByProvider, warmupNodeKey],
+  );
+
+  const handleSelectAccount = React.useCallback(
+    (providerId: string, accountId: string) => {
+      const pid = providerId.trim().toLowerCase();
+      const aid = accountId.trim().toLowerCase() || 'default';
+      setSelectedAccountByProvider((prev) => ({ ...prev, [pid]: aid }));
+      if (resolvedMode === 'welcome' && pid === activeProvider.providerId.trim().toLowerCase()) {
+        triggerProviderWarmup(activeProvider, false, aid);
+      }
+    },
+    [activeProvider, resolvedMode, triggerProviderWarmup],
   );
 
   const effectiveHarnessKind: HarnessKind =
@@ -1374,6 +1422,7 @@ const DraftComposer = React.memo(function DraftComposer({
     effectiveWorkspaceRoot,
     effectiveHarnessKind,
     effectiveProviderId: activeProvider.providerId,
+    effectiveAccountId: activeAccountId,
     selectedModelProvider: selectedDraftMeta.modelProvider,
     selectedModelId: selectedDraftMeta.modelId,
     includeModelOverrideInTurn: hasExplicitSessionModelOverride,
@@ -2223,6 +2272,8 @@ const DraftComposer = React.memo(function DraftComposer({
               providers={providerCatalog}
               canSwitchProvider={canSwitchProvider}
               onSelectProvider={handleSelectProvider}
+              selectedAccountId={activeAccountId}
+              onSelectAccount={handleSelectAccount}
               continuationEnabled={resolvedMode === 'chat' && continuationEnabled}
               onSelectContinuationTarget={onSelectContinuationTarget}
               pendingContinuationTarget={pendingContinuationTarget}
@@ -2280,6 +2331,32 @@ const DraftComposer = React.memo(function DraftComposer({
             mode={resolvedMode}
             sessionId={effectiveSessionId}
             providerId={activeProvider.providerId}
+            accountId={activeAccountId}
+            accountLabel={sessionSummary?.accountLabel || null}
+            onSwitchAccount={
+              resolvedMode === 'welcome'
+                ? (acct) => handleSelectAccount(activeProvider.providerId, acct.accountId)
+                : continuationEnabled && onSelectContinuationTarget
+                  ? (acct) => {
+                      const curModelId =
+                        selectedDraftMeta.modelId || sessionSummary?.modelId || '';
+                      const curModelProvider =
+                        selectedDraftMeta.modelProvider || sessionSummary?.modelProvider || '';
+                      const modelValue = curModelProvider && curModelId
+                        ? `${curModelProvider}::${curModelId}`
+                        : curModelId;
+                      onSelectContinuationTarget({
+                        provider: activeProvider,
+                        accountId: acct.accountId,
+                        accountLabel: acct.label,
+                        modelValue,
+                        modelLabel: curModelId || '当前模型',
+                        ...(curModelProvider ? { modelProvider: curModelProvider } : {}),
+                        modelId: curModelId,
+                      });
+                    }
+                  : undefined
+            }
             modelId={selectedDraftMeta.modelId || sessionSummary?.modelId || null}
             contextUsage={contextUsage}
             modelMetadata={activeModelMetadata}

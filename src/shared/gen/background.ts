@@ -22,6 +22,8 @@ export interface ProtoGrpcType {
         ControlBackgroundResponse: MessageTypeDefinition
         CreateUserTerminalRequest: MessageTypeDefinition
         CreateUserTerminalResponse: MessageTypeDefinition
+        HarnessAccountKind: EnumTypeDefinition
+        HarnessAccountSummary: MessageTypeDefinition
         HarnessAuthMethod: MessageTypeDefinition
         HarnessAuthStage: EnumTypeDefinition
         HarnessAuthState: EnumTypeDefinition
@@ -33,6 +35,7 @@ export interface ProtoGrpcType {
         HarnessInstallState: EnumTypeDefinition
         HarnessIsolationMode: EnumTypeDefinition
         HarnessKind: EnumTypeDefinition
+        HarnessMultiAccountSupport: EnumTypeDefinition
         InstructionSnapshotMeta: MessageTypeDefinition
         InstructionSource: EnumTypeDefinition
         KillTaskAction: MessageTypeDefinition

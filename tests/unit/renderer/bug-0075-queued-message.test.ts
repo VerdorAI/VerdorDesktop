@@ -36,7 +36,7 @@ it('已落库的历史回合仍可恢复最新队列快照，清空事件不会�
     messages: [{
       sessionId: 'sess-1', messageId: 'original', seq: '1', turnId: 'turn-2',
       role: 'MESSAGE_ROLE_USER', createdUnixMs: '1', requestedModel: null,
-      segmentId: '0', segmentProviderId: '', segmentHarnessKind: 'HARNESS_KIND_UNSPECIFIED',
+      segmentId: '0', segmentProviderId: '', segmentHarnessKind: 'HARNESS_KIND_UNSPECIFIED', segmentAccountId: '',
       blocks: [{ block: 'text', text: { text: '原消息' } }],
     }],
     recentEvents: [

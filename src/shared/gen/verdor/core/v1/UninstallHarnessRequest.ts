@@ -3,8 +3,10 @@
 
 export interface UninstallHarnessRequest {
   'providerId'?: (string);
+  'migrateConfigToSystem'?: (boolean);
 }
 
 export interface UninstallHarnessRequest__Output {
   'providerId': (string);
+  'migrateConfigToSystem': (boolean);
 }

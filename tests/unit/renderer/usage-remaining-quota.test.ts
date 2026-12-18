@@ -47,6 +47,8 @@ function makeSnapshot(
   const now = Date.now();
   return {
     providerId: 'codex',
+    accountId: 'default',
+    accountLabel: '',
     harnessKind: 'HARNESS_KIND_CODEX',
     displayName: 'Codex',
     iconKey: 'codex',
@@ -328,6 +330,8 @@ describe('useUsageStore 首条消息前按需拉取与账号变更立即失效�
       quotaAlertsByProvider: {
         codex: {
           providerId: 'codex',
+          accountId: 'default',
+          accountLabel: '',
           displayName: 'Codex',
           windowId: 'five_hour',
           usedPercent: 92,

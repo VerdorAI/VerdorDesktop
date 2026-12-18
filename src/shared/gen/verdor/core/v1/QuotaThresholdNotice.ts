@@ -9,6 +9,8 @@ export interface QuotaThresholdNotice {
   'usedPercent'?: (number | string);
   'resetsAtUnixMs'?: (number | string | Long);
   'level'?: (string);
+  'accountId'?: (string);
+  'accountLabel'?: (string);
 }
 
 export interface QuotaThresholdNotice__Output {
@@ -18,4 +20,6 @@ export interface QuotaThresholdNotice__Output {
   'usedPercent': (number);
   'resetsAtUnixMs': (string);
   'level': (string);
+  'accountId': (string);
+  'accountLabel': (string);
 }

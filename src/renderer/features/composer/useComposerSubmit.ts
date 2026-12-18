@@ -78,6 +78,8 @@ export interface UseComposerSubmitOptions {
   effectiveHarnessKind: HarnessKind;
   /** 当前选定或绑定的规范助手标识（如 `'gemini'`、`'kimi-code'`、`'custom:my-agent'`）。 */
   effectiveProviderId?: string;
+  /** 当前选定或绑定的外部引擎账号 ID（`design/0068`）。 */
+  effectiveAccountId?: string;
   /** 当前选定或会话绑定的模型提供方 ID（可选）。 */
   selectedModelProvider?: string;
   /** 当前选定或会话绑定的模型 ID（可选）。 */
@@ -132,6 +134,8 @@ export interface UseComposerSubmitOptions {
     harnessKind: HarnessKind;
     /** 提交时当前生效的规范助手标识（可选）。 */
     providerId?: string;
+    /** 提交时当前选定的外部引擎账号 ID（`design/0068`，可选）。 */
+    accountId?: string;
     /** 选定的模型提供方 ID（可选）。 */
     modelProvider?: string;
     /** 选定的模型 ID（可选）。 */
@@ -254,6 +258,7 @@ export function useComposerSubmit({
   effectiveWorkspaceRoot,
   effectiveHarnessKind,
   effectiveProviderId,
+  effectiveAccountId,
   selectedModelProvider,
   selectedModelId,
   includeModelOverrideInTurn = false,
@@ -617,6 +622,7 @@ export function useComposerSubmit({
               ...(preparedAttachments.length > 0 ? { attachments: preparedAttachments } : {}),
               harnessKind: effectiveHarnessKind,
               ...(effectiveProviderId ? { providerId: effectiveProviderId } : {}),
+              ...(effectiveAccountId ? { accountId: effectiveAccountId } : {}),
               modelProvider: selectedModelProvider,
               modelId: selectedModelId,
               ...(hasHarnessOptions ? { harnessOptions: selectedHarnessOptions } : {}),
@@ -659,6 +665,7 @@ export function useComposerSubmit({
             ...(legacyDaemonMode ? {} : { repoIds: [...projectState.draftRepoIds] }),
             harnessKind: effectiveHarnessKind,
             ...(effectiveProviderId ? { providerId: effectiveProviderId } : {}),
+            ...(effectiveAccountId ? { accountId: effectiveAccountId } : {}),
             ...(selectedModelProvider ? { modelProvider: selectedModelProvider } : {}),
             ...(selectedModelId ? { modelId: selectedModelId } : {}),
             ...(hasHarnessOptions ? { harnessOptions: selectedHarnessOptions } : {}),
@@ -993,6 +1000,7 @@ export function useComposerSubmit({
     onSubmitDraft,
     effectiveHarnessKind,
     effectiveProviderId,
+    effectiveAccountId,
     selectedModelProvider,
     selectedModelId,
     includeModelOverrideInTurn,

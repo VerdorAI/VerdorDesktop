@@ -1214,6 +1214,41 @@ export class WebConnectAdapter implements VerdorClient {
     return serviceRpc.updateHarnessConfigViaConnect(this.getEndpointConfig(), req);
   }
 
+  /** 列举远端节点指定外部引擎全部多账号列表（`design/0068`）。 */
+  listHarnessAccounts(
+    req: import('@shared/types/index').ListHarnessAccountsInput,
+  ): Promise<import('@shared/types/index').ListHarnessAccountsResponse__Output> {
+    return serviceRpc.listHarnessAccountsViaConnect(this.getEndpointConfig(), req);
+  }
+
+  /** 为远端节点外部引擎新建独立受管账号（`design/0068`）。 */
+  createHarnessAccount(
+    req: import('@shared/types/index').CreateHarnessAccountInput,
+  ): Promise<import('@shared/types/index').CreateHarnessAccountResponse__Output> {
+    return serviceRpc.createHarnessAccountViaConnect(this.getEndpointConfig(), req);
+  }
+
+  /** 增量更新远端节点外部引擎账号配置（`design/0068`）。 */
+  updateHarnessAccount(
+    req: import('@shared/types/index').UpdateHarnessAccountInput,
+  ): Promise<import('@shared/types/index').UpdateHarnessAccountResponse__Output> {
+    return serviceRpc.updateHarnessAccountViaConnect(this.getEndpointConfig(), req);
+  }
+
+  /** 删除远端节点外部引擎受管账号（`design/0068`）。 */
+  deleteHarnessAccount(
+    req: import('@shared/types/index').DeleteHarnessAccountInput,
+  ): Promise<import('@shared/types/index').DeleteHarnessAccountResponse__Output> {
+    return serviceRpc.deleteHarnessAccountViaConnect(this.getEndpointConfig(), req);
+  }
+
+  /** 切换远端节点外部引擎默认建会账号（`design/0068`）。 */
+  setDefaultHarnessAccount(
+    req: import('@shared/types/index').SetDefaultHarnessAccountInput,
+  ): Promise<import('@shared/types/index').SetDefaultHarnessAccountResponse__Output> {
+    return serviceRpc.setDefaultHarnessAccountViaConnect(this.getEndpointConfig(), req);
+  }
+
   /** 新增或更新远端节点自定义外部编码助手（脱敏仅回传 envKeys）。 */
   upsertCustomAcpProvider(
     req: import('@shared/types/index').UpsertCustomAcpProviderInput,

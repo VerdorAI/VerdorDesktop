@@ -21,7 +21,7 @@ import {
   RefreshCw,
   Settings,
 } from 'lucide-react';
-import type { UsageTimeRangeKey } from '@shared/types/index';
+import { accountScopeKey, type UsageTimeRangeKey } from '@shared/types/index';
 import { ContextualDeviceScopePill } from '@/components/common/ContextualDeviceScopePill';
 import { Button } from '@/components/ui/button';
 import { floatingShellVariants } from '@/components/ui/floating-panel';
@@ -410,10 +410,24 @@ export const UsageCanvas: React.FC = () => {
     lastManualRefreshMs > 0 &&
     nowMs - lastManualRefreshMs < REFRESH_ALL_SOFT_COOLDOWN_MS;
 
+  const providerAccountCounts = React.useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const p of providers) {
+      const pid = p.providerId.trim().toLowerCase();
+      if (!pid) continue;
+      counts.set(pid, (counts.get(pid) ?? 0) + 1);
+    }
+    return counts;
+  }, [providers]);
+
   const selectedSnapshot = React.useMemo(
     () =>
       selectedProviderId
-        ? providers.find((p) => p.providerId === selectedProviderId) ?? null
+        ? providers.find(
+            (p) => accountScopeKey(p.providerId, p.accountId) === selectedProviderId.toLowerCase(),
+          ) ??
+          providers.find((p) => p.providerId === selectedProviderId) ??
+          null
         : null,
     [providers, selectedProviderId],
   );
@@ -632,16 +646,21 @@ export const UsageCanvas: React.FC = () => {
                           className="grid grid-cols-1 gap-3.5 @[580px]/usage:grid-cols-2 @[860px]/usage:grid-cols-3"
                         >
                           {livePlan.map((snap, idx) => {
+                            const scopeKey = accountScopeKey(snap.providerId, snap.accountId);
+                            const showAccountBadge =
+                              (providerAccountCounts.get(snap.providerId.trim().toLowerCase()) ?? 0) > 1 ||
+                              (Boolean(snap.accountId) && snap.accountId !== 'default');
                             const spanFullOnTwo =
                               livePlan.length % 2 === 1 &&
                               livePlan.length >= 3 &&
                               idx === livePlan.length - 1;
                             return (
                               <QuotaRingCard
-                                key={snap.providerId}
+                                key={scopeKey}
                                 snapshot={snap}
                                 activeRange={activeRange}
-                                selected={selectedProviderId === snap.providerId}
+                                selected={selectedProviderId === scopeKey}
+                                showAccountBadge={showAccountBadge}
                                 nowMs={nowMs}
                                 spanFullOnTwo={spanFullOnTwo}
                                 onSelect={handleSelectProvider}
@@ -671,15 +690,22 @@ export const UsageCanvas: React.FC = () => {
                             ) : null}
                           </div>
                           <div className="grid grid-cols-1 gap-2.5 @[580px]/usage:grid-cols-2">
-                            {localOrPayg.map((snap) => (
-                              <CompactLocalUsageCard
-                                key={snap.providerId}
-                                snapshot={snap}
-                                activeRange={activeRange}
-                                selected={selectedProviderId === snap.providerId}
-                                onSelect={handleSelectProvider}
-                              />
-                            ))}
+                            {localOrPayg.map((snap) => {
+                              const scopeKey = accountScopeKey(snap.providerId, snap.accountId);
+                              const showAccountBadge =
+                                (providerAccountCounts.get(snap.providerId.trim().toLowerCase()) ?? 0) > 1 ||
+                                (Boolean(snap.accountId) && snap.accountId !== 'default');
+                              return (
+                                <CompactLocalUsageCard
+                                  key={scopeKey}
+                                  snapshot={snap}
+                                  activeRange={activeRange}
+                                  selected={selectedProviderId === scopeKey}
+                                  showAccountBadge={showAccountBadge}
+                                  onSelect={handleSelectProvider}
+                                />
+                              );
+                            })}
                           </div>
                         </div>
                       ) : overview && overview.unsignedProviderCount > 0 ? (

@@ -540,6 +540,7 @@ export class WebStreamHub {
       {
         providerId: req.providerId,
         methodId: req.methodId ?? '',
+        ...(req.accountId ? { accountId: req.accountId } : {}),
       },
       endpoint,
       controller.signal,
@@ -1036,6 +1037,7 @@ export class WebStreamHub {
       parentSessionId: req.parentSessionId ?? '',
       spawnPurpose: req.spawnPurpose ?? '',
       ...(req.providerId ? { providerId: req.providerId } : {}),
+      ...(req.accountId ? { accountId: req.accountId } : {}),
     });
 
     try {

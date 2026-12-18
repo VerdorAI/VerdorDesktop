@@ -30,6 +30,8 @@ export interface WatchAttachedEvent {
   'deliveryQueue'?: (_verdor_core_v1_QueueUpdatedEvent | null);
   'recovery'?: (_verdor_core_v1_StreamRecoveryInfo | null);
   'runtimeState'?: (_verdor_core_v1_SessionRuntimeState | null);
+  'accountId'?: (string);
+  'accountLabel'?: (string);
 }
 
 export interface WatchAttachedEvent__Output {
@@ -49,4 +51,6 @@ export interface WatchAttachedEvent__Output {
   'deliveryQueue': (_verdor_core_v1_QueueUpdatedEvent__Output | null);
   'recovery': (_verdor_core_v1_StreamRecoveryInfo__Output | null);
   'runtimeState': (_verdor_core_v1_SessionRuntimeState__Output | null);
+  'accountId': (string);
+  'accountLabel': (string);
 }

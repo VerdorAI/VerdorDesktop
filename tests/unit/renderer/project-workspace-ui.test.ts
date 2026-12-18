@@ -401,6 +401,8 @@ describe('Virtual Project Workspace UI components & route guards', () => {
           segmentCount: 0,
           pendingContinuationId: '',
           continuationState: 'CONTINUATION_PHASE_UNSPECIFIED',
+          accountId: 'default',
+          accountLabel: '',
         },
       },
     });

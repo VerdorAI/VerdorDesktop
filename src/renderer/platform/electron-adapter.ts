@@ -1244,6 +1244,56 @@ export class ElectronIpcAdapter implements VerdorClient {
     return this.bridge.updateHarnessConfig(req);
   }
 
+  /** 列举指定外部引擎全部多账号列表（`design/0068`）。 */
+  listHarnessAccounts(
+    req: import('@shared/types/index').ListHarnessAccountsInput,
+  ): Promise<import('@shared/types/index').ListHarnessAccountsResponse__Output> {
+    if (typeof this.bridge.listHarnessAccounts !== 'function') {
+      return Promise.reject(new Error('UNIMPLEMENTED: ConfigService.ListHarnessAccounts'));
+    }
+    return this.bridge.listHarnessAccounts(req);
+  }
+
+  /** 新建外部引擎独立受管账号（`design/0068`）。 */
+  createHarnessAccount(
+    req: import('@shared/types/index').CreateHarnessAccountInput,
+  ): Promise<import('@shared/types/index').CreateHarnessAccountResponse__Output> {
+    if (typeof this.bridge.createHarnessAccount !== 'function') {
+      return Promise.reject(new Error('UNIMPLEMENTED: ConfigService.CreateHarnessAccount'));
+    }
+    return this.bridge.createHarnessAccount(req);
+  }
+
+  /** 增量更新外部引擎账号配置（`design/0068`）。 */
+  updateHarnessAccount(
+    req: import('@shared/types/index').UpdateHarnessAccountInput,
+  ): Promise<import('@shared/types/index').UpdateHarnessAccountResponse__Output> {
+    if (typeof this.bridge.updateHarnessAccount !== 'function') {
+      return Promise.reject(new Error('UNIMPLEMENTED: ConfigService.UpdateHarnessAccount'));
+    }
+    return this.bridge.updateHarnessAccount(req);
+  }
+
+  /** 删除外部引擎受管账号（`design/0068`）。 */
+  deleteHarnessAccount(
+    req: import('@shared/types/index').DeleteHarnessAccountInput,
+  ): Promise<import('@shared/types/index').DeleteHarnessAccountResponse__Output> {
+    if (typeof this.bridge.deleteHarnessAccount !== 'function') {
+      return Promise.reject(new Error('UNIMPLEMENTED: ConfigService.DeleteHarnessAccount'));
+    }
+    return this.bridge.deleteHarnessAccount(req);
+  }
+
+  /** 切换外部引擎默认建会账号（`design/0068`）。 */
+  setDefaultHarnessAccount(
+    req: import('@shared/types/index').SetDefaultHarnessAccountInput,
+  ): Promise<import('@shared/types/index').SetDefaultHarnessAccountResponse__Output> {
+    if (typeof this.bridge.setDefaultHarnessAccount !== 'function') {
+      return Promise.reject(new Error('UNIMPLEMENTED: ConfigService.SetDefaultHarnessAccount'));
+    }
+    return this.bridge.setDefaultHarnessAccount(req);
+  }
+
   /** 新增或更新自定义外部编码助手（脱敏仅回传 envKeys）。 */
   upsertCustomAcpProvider(
     req: UpsertCustomAcpProviderInput,

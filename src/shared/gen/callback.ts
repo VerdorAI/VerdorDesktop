@@ -33,6 +33,8 @@ export interface ProtoGrpcType {
         GetGitStatusResponse: MessageTypeDefinition
         GitFileChange: MessageTypeDefinition
         GitUnpushedCommit: MessageTypeDefinition
+        HarnessAccountKind: EnumTypeDefinition
+        HarnessAccountSummary: MessageTypeDefinition
         HarnessAuthMethod: MessageTypeDefinition
         HarnessAuthStage: EnumTypeDefinition
         HarnessAuthState: EnumTypeDefinition
@@ -44,6 +46,7 @@ export interface ProtoGrpcType {
         HarnessInstallState: EnumTypeDefinition
         HarnessIsolationMode: EnumTypeDefinition
         HarnessKind: EnumTypeDefinition
+        HarnessMultiAccountSupport: EnumTypeDefinition
         ImportSkillRequest: MessageTypeDefinition
         ImportSkillResponse: MessageTypeDefinition
         InstructionSnapshotMeta: MessageTypeDefinition

@@ -1,16 +1,21 @@
 import { ipcMain } from 'electron';
 import { IPC_INVOKE } from '../../shared/contracts/channels';
 import type {
+  CreateHarnessAccountInput,
   DeleteCustomAcpProviderInput,
+  DeleteHarnessAccountInput,
   DeleteMcpServerInput,
   DeleteModelProviderInput,
   DeleteProviderAuthInput,
   FetchProviderModelsInput,
+  ListHarnessAccountsInput,
   ResolveModelMetadataInput,
+  SetDefaultHarnessAccountInput,
   SetMcpServerEnabledInput,
   SetProviderAuthInput,
   TestCapabilityModelInput,
   TestProviderConnectionInput,
+  UpdateHarnessAccountInput,
   UpdateHarnessConfigInput,
   UpdateSettingsInput,
   UpsertCustomAcpProviderInput,
@@ -76,6 +81,22 @@ export function registerConfigIpc(manager: ConnectionManager): string[] {
   ipcMain.handle(IPC_INVOKE.configUpdateHarness, (_evt, req: UpdateHarnessConfigInput) =>
     bridge.updateHarnessConfig(req),
   );
+  ipcMain.handle(IPC_INVOKE.configListHarnessAccounts, (_evt, req: ListHarnessAccountsInput) =>
+    bridge.listHarnessAccounts(req),
+  );
+  ipcMain.handle(IPC_INVOKE.configCreateHarnessAccount, (_evt, req: CreateHarnessAccountInput) =>
+    bridge.createHarnessAccount(req),
+  );
+  ipcMain.handle(IPC_INVOKE.configUpdateHarnessAccount, (_evt, req: UpdateHarnessAccountInput) =>
+    bridge.updateHarnessAccount(req),
+  );
+  ipcMain.handle(IPC_INVOKE.configDeleteHarnessAccount, (_evt, req: DeleteHarnessAccountInput) =>
+    bridge.deleteHarnessAccount(req),
+  );
+  ipcMain.handle(
+    IPC_INVOKE.configSetDefaultHarnessAccount,
+    (_evt, req: SetDefaultHarnessAccountInput) => bridge.setDefaultHarnessAccount(req),
+  );
   ipcMain.handle(
     IPC_INVOKE.configUpsertCustomAcpProvider,
     (_evt, req: UpsertCustomAcpProviderInput) => bridge.upsertCustomAcpProvider(req),
@@ -114,6 +135,11 @@ export function registerConfigIpc(manager: ConnectionManager): string[] {
     IPC_INVOKE.configListProviderPresets,
     IPC_INVOKE.configResolveModelMetadata,
     IPC_INVOKE.configUpdateHarness,
+    IPC_INVOKE.configListHarnessAccounts,
+    IPC_INVOKE.configCreateHarnessAccount,
+    IPC_INVOKE.configUpdateHarnessAccount,
+    IPC_INVOKE.configDeleteHarnessAccount,
+    IPC_INVOKE.configSetDefaultHarnessAccount,
     IPC_INVOKE.configUpsertCustomAcpProvider,
     IPC_INVOKE.configDeleteCustomAcpProvider,
     IPC_INVOKE.configGetIdentity,

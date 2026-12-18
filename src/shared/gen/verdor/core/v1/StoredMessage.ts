@@ -18,6 +18,7 @@ export interface StoredMessage {
   'segmentId'?: (number | string | Long);
   'segmentProviderId'?: (string);
   'segmentHarnessKind'?: (_verdor_core_v1_HarnessKind);
+  'segmentAccountId'?: (string);
 }
 
 export interface StoredMessage__Output {
@@ -32,4 +33,5 @@ export interface StoredMessage__Output {
   'segmentId': (string);
   'segmentProviderId': (string);
   'segmentHarnessKind': (_verdor_core_v1_HarnessKind__Output);
+  'segmentAccountId': (string);
 }

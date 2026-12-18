@@ -12,6 +12,8 @@ export interface HarnessConfigSummary {
   'options'?: ({[key: string]: string});
   'isolationMode'?: (_verdor_core_v1_HarnessIsolationMode);
   'providerId'?: (string);
+  'defaultAccountId'?: (string);
+  'accountCount'?: (number);
 }
 
 export interface HarnessConfigSummary__Output {
@@ -23,4 +25,6 @@ export interface HarnessConfigSummary__Output {
   'options': ({[key: string]: string});
   'isolationMode': (_verdor_core_v1_HarnessIsolationMode__Output);
   'providerId': (string);
+  'defaultAccountId': (string);
+  'accountCount': (number);
 }

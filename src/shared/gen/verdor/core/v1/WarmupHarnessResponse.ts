@@ -13,6 +13,7 @@ export interface WarmupHarnessResponse {
   'fromCache'?: (boolean);
   'providerId'?: (string);
   'authMethods'?: (_verdor_core_v1_HarnessAuthMethod)[];
+  'accountId'?: (string);
 }
 
 export interface WarmupHarnessResponse__Output {
@@ -24,4 +25,5 @@ export interface WarmupHarnessResponse__Output {
   'fromCache': (boolean);
   'providerId': (string);
   'authMethods': (_verdor_core_v1_HarnessAuthMethod__Output)[];
+  'accountId': (string);
 }

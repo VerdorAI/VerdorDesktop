@@ -141,13 +141,28 @@ export const ContinuationMarkerRow = React.memo(function ContinuationMarkerRow({
   const turnCount = Math.max(0, marker.includedTurnCount);
   const formattedTime = formatMarkerDateTime(marker.createdUnixMs);
 
+  const isSameProviderAccountSwitch =
+    Boolean(marker.sourceProviderId) &&
+    marker.sourceProviderId.trim().toLowerCase() === marker.targetProviderId.trim().toLowerCase() &&
+    Boolean(marker.sourceAccountId || marker.targetAccountId) &&
+    (marker.sourceAccountId || 'default').trim().toLowerCase() !==
+      (marker.targetAccountId || 'default').trim().toLowerCase();
+  const srcAccountDisplay =
+    marker.sourceAccountLabel || (marker.sourceAccountId === 'default' || !marker.sourceAccountId ? '本机默认账号' : marker.sourceAccountId);
+  const dstAccountDisplay =
+    marker.targetAccountLabel || (marker.targetAccountId === 'default' || !marker.targetAccountId ? '本机默认账号' : marker.targetAccountId);
+
   const headline = isContextReset
     ? isSummary
       ? `已更换模型 · ${sourceModel} → ${targetModel} · 摘要接续 · 截至第 ${turnCount} 轮`
       : `已更换模型 · ${sourceModel} → ${targetModel} · 全文接续 · ${turnCount} 轮`
-    : isSummary
-      ? `已切换渠道 · ${resolvedSourceChannel} → ${resolvedTargetChannel} · 摘要接续 · 截至第 ${turnCount} 轮`
-      : `已切换渠道 · ${resolvedSourceChannel} → ${resolvedTargetChannel} · 全文接续 · ${turnCount} 轮`;
+    : isSameProviderAccountSwitch
+      ? isSummary
+        ? `已切换账号 · ${resolvedTargetChannel}（${srcAccountDisplay} → ${dstAccountDisplay}） · 摘要接续 · 截至第 ${turnCount} 轮`
+        : `已切换账号 · ${resolvedTargetChannel}（${srcAccountDisplay} → ${dstAccountDisplay}） · 全文接续 · ${turnCount} 轮`
+      : isSummary
+        ? `已切换渠道 · ${resolvedSourceChannel} → ${resolvedTargetChannel} · 摘要接续 · 截至第 ${turnCount} 轮`
+        : `已切换渠道 · ${resolvedSourceChannel} → ${resolvedTargetChannel} · 全文接续 · ${turnCount} 轮`;
 
   const hasIncludedAttachments = marker.includedAttachmentNames.length > 0;
   const hasOmittedAttachments = marker.omittedAttachmentNames.length > 0;

@@ -42,6 +42,7 @@ describe('双轨三模态对话与工作区文件回退归约（design/0040 & de
           segmentId: '0',
           segmentProviderId: '',
           segmentHarnessKind: 'HARNESS_KIND_UNSPECIFIED',
+          segmentAccountId: '',
         },
         {
           requestedModel: null,
@@ -55,6 +56,7 @@ describe('双轨三模态对话与工作区文件回退归约（design/0040 & de
           segmentId: '0',
           segmentProviderId: '',
           segmentHarnessKind: 'HARNESS_KIND_UNSPECIFIED',
+          segmentAccountId: '',
         },
         {
           requestedModel: null,
@@ -68,6 +70,7 @@ describe('双轨三模态对话与工作区文件回退归约（design/0040 & de
           segmentId: '0',
           segmentProviderId: '',
           segmentHarnessKind: 'HARNESS_KIND_UNSPECIFIED',
+          segmentAccountId: '',
         },
         {
           requestedModel: null,
@@ -81,6 +84,7 @@ describe('双轨三模态对话与工作区文件回退归约（design/0040 & de
           segmentId: '0',
           segmentProviderId: '',
           segmentHarnessKind: 'HARNESS_KIND_UNSPECIFIED',
+          segmentAccountId: '',
         },
       ],
       pendingApprovals: [],
@@ -146,6 +150,7 @@ describe('双轨三模态对话与工作区文件回退归约（design/0040 & de
             segmentId: '0',
             segmentProviderId: '',
             segmentHarnessKind: 'HARNESS_KIND_UNSPECIFIED',
+            segmentAccountId: '',
           },
           {
             requestedModel: null,
@@ -159,6 +164,7 @@ describe('双轨三模态对话与工作区文件回退归约（design/0040 & de
             segmentId: '0',
             segmentProviderId: '',
             segmentHarnessKind: 'HARNESS_KIND_UNSPECIFIED',
+            segmentAccountId: '',
           },
         ],
         undoCount: 2,
@@ -210,6 +216,7 @@ describe('双轨三模态对话与工作区文件回退归约（design/0040 & de
           segmentId: '0',
           segmentProviderId: '',
           segmentHarnessKind: 'HARNESS_KIND_UNSPECIFIED',
+          segmentAccountId: '',
         },
         {
           requestedModel: null,
@@ -223,6 +230,7 @@ describe('双轨三模态对话与工作区文件回退归约（design/0040 & de
           segmentId: '0',
           segmentProviderId: '',
           segmentHarnessKind: 'HARNESS_KIND_UNSPECIFIED',
+          segmentAccountId: '',
         },
       ],
       pendingApprovals: [],

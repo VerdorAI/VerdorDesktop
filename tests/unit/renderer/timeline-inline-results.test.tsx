@@ -39,7 +39,7 @@ function snapshot(): GetSessionSnapshotResponse__Output {
       requestedModel: null,
       messageId: key, sessionId: 'sess-1', seq: String(i + 1), turnId: 'turn-2',
       role: 'MESSAGE_ROLE_ASSISTANT', createdUnixMs: '1700000002000',
-      segmentId: '0', segmentProviderId: '', segmentHarnessKind: 'HARNESS_KIND_UNSPECIFIED',
+      segmentId: '0', segmentProviderId: '', segmentHarnessKind: 'HARNESS_KIND_UNSPECIFIED', segmentAccountId: '',
       blocks: [
         { block: 'toolUse', toolUse: {
           toolCallId: key, toolName: 'spawn_subsession', inputJson: '{"title":"同名"}',

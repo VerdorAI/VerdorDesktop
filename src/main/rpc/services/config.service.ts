@@ -15,20 +15,28 @@ import {
   normalizeConfigSummaryResponse,
   normalizeCustomAcpProviderSummary,
   normalizeDeleteCustomAcpProviderResponse,
+  normalizeDeleteHarnessAccountResponse,
   normalizeDeleteModelProviderResponse,
   normalizeDeleteProviderAuthResponse,
   normalizeFetchProviderModelsResponse,
+  normalizeHarnessAccountSummary,
   normalizeHarnessConfigSummary,
+  normalizeListHarnessAccountsResponse,
   normalizeMcpServerSummary,
   normalizeModelProviderSummary,
   normalizeProviderPresetList,
   normalizeResolveModelMetadataResponse,
+  normalizeSetDefaultHarnessAccountResponse,
   normalizeSetProviderAuthResponse,
   normalizeTestProviderConnectionResponse,
   toProtoHarnessIsolationMode,
+  type CreateHarnessAccountInput,
+  type CreateHarnessAccountResponse__Output,
   type CustomAcpProviderSummary__Output,
   type DeleteCustomAcpProviderInput,
   type DeleteCustomAcpProviderResponse__Output,
+  type DeleteHarnessAccountInput,
+  type DeleteHarnessAccountResponse__Output,
   type DeleteMcpServerInput,
   type DeleteMcpServerResult,
   type DeleteModelProviderInput,
@@ -42,12 +50,16 @@ import {
   type GetIdentityResponse__Output,
   type GetPlatformAICapabilityStatusResponse__Output,
   type HarnessConfigSummary__Output,
+  type ListHarnessAccountsInput,
+  type ListHarnessAccountsResponse__Output,
   type McpServerSummaryDto,
   type ModelDefinitionInput,
   type ModelProviderSummary__Output,
   type ProviderPreset__Output,
   type ResolveModelMetadataInput,
   type ResolveModelMetadataResponse__Output,
+  type SetDefaultHarnessAccountInput,
+  type SetDefaultHarnessAccountResponse__Output,
   type SetMcpServerEnabledInput,
   type SetProviderAuthInput,
   type SetProviderAuthResponse__Output,
@@ -55,6 +67,8 @@ import {
   type TestCapabilityModelResponse__Output,
   type TestProviderConnectionInput,
   type TestProviderConnectionResponse__Output,
+  type UpdateHarnessAccountInput,
+  type UpdateHarnessAccountResponse__Output,
   type UpdateHarnessConfigInput,
   type UpdateSettingsInput,
   type UpsertCustomAcpProviderInput,
@@ -946,6 +960,144 @@ export class ConfigRpcService {
             return;
           }
           resolve(normalizeMcpServerSummary(res?.server));
+        },
+      );
+    });
+  }
+
+  /** 列举指定外部引擎的全部多账号列表与实时认证状态（`design/0068`）。 */
+  public listHarnessAccounts(
+    req: ListHarnessAccountsInput,
+    nodeId?: string,
+  ): Promise<ListHarnessAccountsResponse__Output> {
+    const conn = this.pool.require('ConfigService', nodeId);
+    return new Promise((resolve, reject) => {
+      conn.config.listHarnessAccounts(
+        { providerId: req.providerId },
+        conn.buildMetadata(),
+        conn.buildCallOptions(),
+        (err, res) => {
+          if (err) {
+            reject(formatGrpcError(err));
+            return;
+          }
+          resolve(normalizeListHarnessAccountsResponse(res));
+        },
+      );
+    });
+  }
+
+  /** 为指定外部引擎新建独立受管账号（Write-Only 凭据边界，错误消息二次脱敏，`design/0068`）。 */
+  public createHarnessAccount(
+    req: CreateHarnessAccountInput,
+    nodeId?: string,
+  ): Promise<CreateHarnessAccountResponse__Output> {
+    const conn = this.pool.require('ConfigService', nodeId);
+    const secretValues = req.env ? Object.values(req.env) : [];
+    return new Promise((resolve, reject) => {
+      conn.config.createHarnessAccount(
+        {
+          providerId: req.providerId,
+          label: req.label,
+          ...(req.kind ? { kind: req.kind } : {}),
+          ...(req.authMode ? { authMode: req.authMode } : {}),
+          ...(req.env ? { env: { ...req.env } } : {}),
+          copyModelsTemplate: Boolean(req.copyModelsTemplate),
+          setAsDefault: Boolean(req.setAsDefault),
+        },
+        conn.buildMetadata(),
+        conn.buildCallOptions(),
+        (err, res) => {
+          if (err) {
+            reject(redactGrpcError(err, secretValues));
+            return;
+          }
+          resolve({
+            account: res?.account ? normalizeHarnessAccountSummary(res.account) : null,
+          });
+        },
+      );
+    });
+  }
+
+  /** 增量更新指定外部引擎账号配置（Write-Only 凭据边界，错误消息二次脱敏，`design/0068`）。 */
+  public updateHarnessAccount(
+    req: UpdateHarnessAccountInput,
+    nodeId?: string,
+  ): Promise<UpdateHarnessAccountResponse__Output> {
+    const conn = this.pool.require('ConfigService', nodeId);
+    const secretValues = req.env ? Object.values(req.env) : [];
+    return new Promise((resolve, reject) => {
+      conn.config.updateHarnessAccount(
+        {
+          providerId: req.providerId,
+          accountId: req.accountId,
+          ...(req.label !== undefined ? { label: req.label } : {}),
+          ...(req.enabled !== undefined ? { enabled: req.enabled } : {}),
+          ...(req.env ? { env: { ...req.env } } : {}),
+          ...(req.clearEnvKeys ? { clearEnvKeys: [...req.clearEnvKeys] } : {}),
+        },
+        conn.buildMetadata(),
+        conn.buildCallOptions(),
+        (err, res) => {
+          if (err) {
+            reject(redactGrpcError(err, secretValues));
+            return;
+          }
+          resolve({
+            account: res?.account ? normalizeHarnessAccountSummary(res.account) : null,
+          });
+        },
+      );
+    });
+  }
+
+  /** 删除指定外部引擎受管账号并清理隔离目录（`design/0068`）。 */
+  public deleteHarnessAccount(
+    req: DeleteHarnessAccountInput,
+    nodeId?: string,
+  ): Promise<DeleteHarnessAccountResponse__Output> {
+    const conn = this.pool.require('ConfigService', nodeId);
+    return new Promise((resolve, reject) => {
+      conn.config.deleteHarnessAccount(
+        {
+          providerId: req.providerId,
+          accountId: req.accountId,
+          acknowledgeHistorySessions: Boolean(req.acknowledgeHistorySessions),
+        },
+        conn.buildMetadata(),
+        conn.buildCallOptions(),
+        (err, res) => {
+          if (err) {
+            reject(formatGrpcError(err));
+            return;
+          }
+          resolve(normalizeDeleteHarnessAccountResponse(res));
+        },
+      );
+    });
+  }
+
+  /** 切换指定外部引擎默认建会账号（`design/0068`）。 */
+  public setDefaultHarnessAccount(
+    req: SetDefaultHarnessAccountInput,
+    nodeId?: string,
+  ): Promise<SetDefaultHarnessAccountResponse__Output> {
+    const conn = this.pool.require('ConfigService', nodeId);
+    return new Promise((resolve, reject) => {
+      conn.config.setDefaultHarnessAccount(
+        {
+          providerId: req.providerId,
+          accountId: req.accountId,
+        },
+        conn.buildMetadata(),
+        conn.buildCallOptions(),
+        (err, res) => {
+          if (err) {
+            reject(formatGrpcError(err));
+            return;
+          }
+          resolve(normalizeSetDefaultHarnessAccountResponse(res));
         },
       );
     });

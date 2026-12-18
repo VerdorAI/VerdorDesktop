@@ -494,6 +494,7 @@ describe('500fps textDelta micro-batch stress test (<= 65 flushes/s, 0 lost char
           segmentId: '0',
           segmentProviderId: '',
           segmentHarnessKind: 'HARNESS_KIND_UNSPECIFIED',
+          segmentAccountId: '',
           blocks: [{ block: 'text', text: { text: '历史轮次消息' } }],
         },
         {
@@ -507,6 +508,7 @@ describe('500fps textDelta micro-batch stress test (<= 65 flushes/s, 0 lost char
           segmentId: '0',
           segmentProviderId: '',
           segmentHarnessKind: 'HARNESS_KIND_UNSPECIFIED',
+          segmentAccountId: '',
           blocks: [{ block: 'text', text: { text: '历史轮次完整回复' } }],
         },
       ],

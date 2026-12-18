@@ -783,6 +783,8 @@ describe('Composer V2 (design/0019 · Wave 1C)', () => {
             segmentCount: 0,
             pendingContinuationId: '',
             continuationState: 'CONTINUATION_PHASE_UNSPECIFIED',
+            accountId: 'default',
+            accountLabel: '',
           },
           turnStatus: 'TURN_STATUS_RUNNING',
           contextWindow: {

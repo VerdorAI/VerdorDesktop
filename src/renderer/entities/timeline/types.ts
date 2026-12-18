@@ -693,10 +693,14 @@ export interface TimelineContinuationMarker {
   readonly reason: TimelineContinuationReason;
   readonly mode: TimelineContinuationMode;
   readonly sourceProviderId: string;
+  readonly sourceAccountId?: string;
+  readonly sourceAccountLabel?: string;
   readonly sourceHarnessKind: string;
   readonly sourceModelProvider: string;
   readonly sourceModelId: string;
   readonly targetProviderId: string;
+  readonly targetAccountId?: string;
+  readonly targetAccountLabel?: string;
   readonly targetHarnessKind: string;
   readonly targetModelProvider: string;
   readonly targetModelId: string;
@@ -787,10 +791,14 @@ export function normalizeContinuationMarker(raw: unknown): TimelineContinuationM
     reason: readStringField(obj, 'reason', 'reason') || 'CONTINUATION_REASON_UNSPECIFIED',
     mode: readStringField(obj, 'mode', 'mode') || 'CONTINUATION_MODE_UNSPECIFIED',
     sourceProviderId: readStringField(obj, 'sourceProviderId', 'source_provider_id'),
+    sourceAccountId: readStringField(obj, 'sourceAccountId', 'source_account_id'),
+    sourceAccountLabel: readStringField(obj, 'sourceAccountLabel', 'source_account_label'),
     sourceHarnessKind: readStringField(obj, 'sourceHarnessKind', 'source_harness_kind'),
     sourceModelProvider: readStringField(obj, 'sourceModelProvider', 'source_model_provider'),
     sourceModelId: readStringField(obj, 'sourceModelId', 'source_model_id'),
     targetProviderId: readStringField(obj, 'targetProviderId', 'target_provider_id'),
+    targetAccountId: readStringField(obj, 'targetAccountId', 'target_account_id'),
+    targetAccountLabel: readStringField(obj, 'targetAccountLabel', 'target_account_label'),
     targetHarnessKind: readStringField(obj, 'targetHarnessKind', 'target_harness_kind'),
     targetModelProvider: readStringField(obj, 'targetModelProvider', 'target_model_provider'),
     targetModelId: readStringField(obj, 'targetModelId', 'target_model_id'),

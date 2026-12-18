@@ -310,6 +310,8 @@ const INITIAL_CONFIGS: HarnessConfigSummary__Output[] = [
     options: {},
     isolationMode: 'HARNESS_ISOLATION_MODE_VERDOR_MANAGED',
     providerId: 'antigravity',
+    defaultAccountId: '',
+    accountCount: 0,
   },
 ];
 

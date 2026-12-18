@@ -588,6 +588,8 @@ describe('BambooControlCard 双角色总控与搜索/目录联动', () => {
           options: {},
           isolationMode: 'HARNESS_ISOLATION_MODE_VERDOR_MANAGED',
           providerId: 'bamboo',
+          defaultAccountId: '',
+          accountCount: 0,
         },
       ],
       bambooCapabilities: {

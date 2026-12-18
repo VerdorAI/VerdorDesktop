@@ -110,6 +110,7 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
           segmentId: '0',
           segmentProviderId: '',
           segmentHarnessKind: 'HARNESS_KIND_UNSPECIFIED',
+          segmentAccountId: '',
           blocks: [{ block: 'text', text: { text: '检查项目结构' } }],
         },
         {
@@ -123,6 +124,7 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
           segmentId: '0',
           segmentProviderId: '',
           segmentHarnessKind: 'HARNESS_KIND_UNSPECIFIED',
+          segmentAccountId: '',
           blocks: [
             {
               block: 'toolUse',
@@ -155,6 +157,7 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
           segmentId: '0',
           segmentProviderId: '',
           segmentHarnessKind: 'HARNESS_KIND_UNSPECIFIED',
+          segmentAccountId: '',
           blocks: [{ block: 'text', text: { text: '继续重构' } }],
         },
       ],
@@ -264,6 +267,7 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
           segmentId: '0',
           segmentProviderId: '',
           segmentHarnessKind: 'HARNESS_KIND_UNSPECIFIED',
+          segmentAccountId: '',
           blocks: [{ block: 'text', text: { text: '第一轮问题' } }],
         },
         {
@@ -277,6 +281,7 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
           segmentId: '0',
           segmentProviderId: '',
           segmentHarnessKind: 'HARNESS_KIND_UNSPECIFIED',
+          segmentAccountId: '',
           blocks: [{ block: 'text', text: { text: '第一轮回答' } }],
         },
       ],
@@ -506,6 +511,8 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
           providerId: '',
           recovery: null,
           runtimeState: null,
+          accountId: 'default',
+          accountLabel: '',
         },
       }),
     );
@@ -719,6 +726,7 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
           segmentId: '0',
           segmentProviderId: '',
           segmentHarnessKind: 'HARNESS_KIND_UNSPECIFIED',
+          segmentAccountId: '',
           blocks: [{ block: 'text', text: { text: '第一轮问题' } }],
         },
         {
@@ -732,6 +740,7 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
           segmentId: '0',
           segmentProviderId: '',
           segmentHarnessKind: 'HARNESS_KIND_UNSPECIFIED',
+          segmentAccountId: '',
           blocks: [{ block: 'text', text: { text: '第一轮回答' } }],
         },
         {
@@ -745,6 +754,7 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
           segmentId: '0',
           segmentProviderId: '',
           segmentHarnessKind: 'HARNESS_KIND_UNSPECIFIED',
+          segmentAccountId: '',
           blocks: [{ block: 'text', text: { text: '开始执行第二轮循环' } }],
         },
       ],
@@ -895,6 +905,7 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
           segmentId: '0',
           segmentProviderId: '',
           segmentHarnessKind: 'HARNESS_KIND_UNSPECIFIED',
+          segmentAccountId: '',
           blocks: [{ block: 'text', text: { text: '第二轮回答' } }],
         },
         {
@@ -908,6 +919,7 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
           segmentId: '0',
           segmentProviderId: '',
           segmentHarnessKind: 'HARNESS_KIND_UNSPECIFIED',
+          segmentAccountId: '',
           blocks: [{ block: 'text', text: { text: '第三轮问题' } }],
         },
       ],
@@ -935,6 +947,7 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
           segmentId: '0',
           segmentProviderId: '',
           segmentHarnessKind: 'HARNESS_KIND_UNSPECIFIED',
+          segmentAccountId: '',
           blocks: [{ block: 'text', text: { text: '第一轮问题' } }],
         },
         {
@@ -948,6 +961,7 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
           segmentId: '0',
           segmentProviderId: '',
           segmentHarnessKind: 'HARNESS_KIND_UNSPECIFIED',
+          segmentAccountId: '',
           blocks: [{ block: 'text', text: { text: '第一轮回答' } }],
         },
         {
@@ -961,6 +975,7 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
           segmentId: '0',
           segmentProviderId: '',
           segmentHarnessKind: 'HARNESS_KIND_UNSPECIFIED',
+          segmentAccountId: '',
           blocks: [{ block: 'text', text: { text: '第二轮问题' } }],
         },
       ],

@@ -600,6 +600,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ activityBar, class
     };
   }, [effectiveMotionMode]);
 
+  const [subViewActive, setSubViewActive] = React.useState(false);
+
+  React.useEffect(() => {
+    setSubViewActive(false);
+  }, [activeSection]);
+
   const renderActiveSection = () => {
     switch (activeSection) {
       case 'appearance':
@@ -611,7 +617,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ activityBar, class
       case 'models':
         return <ModelsProvidersSection focusRowId={highlightedRowId} />;
       case 'agents':
-        return <AgentsEnginesSection focusRowId={highlightedRowId} />;
+        return (
+          <AgentsEnginesSection
+            focusRowId={highlightedRowId}
+            onDetailActiveChange={setSubViewActive}
+          />
+        );
       case 'advanced':
         return <AdvancedCapabilitiesSection focusRowId={highlightedRowId} />;
       case 'instructions':
@@ -953,16 +964,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ activityBar, class
                             animate="center"
                             exit="exit"
                           >
-                            <header className={cn('mb-7 flex items-start justify-between gap-4 border-b border-border/80 pb-6 dark:border-input/80', !activityBar && 'pr-12')}>
-                              <div className="min-w-0">
-                                <h1 className="text-[26px] leading-9 font-medium tracking-[-0.02em]">
-                                  {activeSectionMeta.title}
-                                </h1>
-                                <p className="mt-1.5 text-sm leading-[22px] text-muted-foreground">
-                                  {activeSectionMeta.subtitle}
-                                </p>
-                              </div>
-                            </header>
+                            {!(activeSection === 'agents' && subViewActive) ? (
+                              <header className={cn('mb-7 flex items-start justify-between gap-4 border-b border-border/80 pb-6 dark:border-input/80', !activityBar && 'pr-12')}>
+                                <div className="min-w-0">
+                                  <h1 className="text-[26px] leading-9 font-medium tracking-[-0.02em]">
+                                    {activeSectionMeta.title}
+                                  </h1>
+                                  <p className="mt-1.5 text-sm leading-[22px] text-muted-foreground">
+                                    {activeSectionMeta.subtitle}
+                                  </p>
+                                </div>
+                              </header>
+                            ) : null}
                             {renderActiveSection()}
                           </m.div>
                         </AnimatePresence>

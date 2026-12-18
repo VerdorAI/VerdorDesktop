@@ -62,6 +62,10 @@ export interface AcpAuthDialogProps {
   readonly iconKey?: string;
   /** 可选底层引擎枚举。 */
   readonly harnessKind?: HarnessKind | string;
+  /** 可选目标账号 ID（`design/0068`，省略时默认认证宿主机默认账号）。 */
+  readonly accountId?: string;
+  /** 可选目标账号展示别名（非默认账号时显示在标题中）。 */
+  readonly accountLabel?: string;
   /** 可选服务端通告的认证方式列表。 */
   readonly authMethods?: readonly HarnessAuthMethod__Output[];
   /** 认证成功完成后的可选回调。 */
@@ -78,6 +82,8 @@ export const AcpAuthDialog: React.FC<AcpAuthDialogProps> = ({
   displayName,
   iconKey,
   harnessKind = 'HARNESS_KIND_ACP',
+  accountId,
+  accountLabel,
   authMethods = [],
   onAuthCompleted,
 }) => {
@@ -92,6 +98,8 @@ export const AcpAuthDialog: React.FC<AcpAuthDialogProps> = ({
   const [claimingViewport, setClaimingViewport] = React.useState(false);
   const [viewportClaimError, setViewportClaimError] = React.useState<string>('');
   const [errorText, setErrorText] = React.useState<string>('');
+  const [duplicateAccountLabel, setDuplicateAccountLabel] = React.useState<string>('');
+  const [observedIdentity, setObservedIdentity] = React.useState<string>('');
   const [copiedUrl, setCopiedUrl] = React.useState(false);
   const [streamRunning, setStreamRunning] = React.useState(false);
 
@@ -189,6 +197,8 @@ export const AcpAuthDialog: React.FC<AcpAuthDialogProps> = ({
       setClaimingViewport(false);
       setViewportClaimError('');
       setErrorText('');
+      setDuplicateAccountLabel('');
+      setObservedIdentity('');
       setCopiedUrl(false);
       setStreamRunning(true);
 
@@ -236,9 +246,18 @@ export const AcpAuthDialog: React.FC<AcpAuthDialogProps> = ({
           if (frame.stage === 'HARNESS_AUTH_STAGE_COMPLETED' || frame.completed) {
             clearStartSilenceTimer();
             setStreamRunning(false);
+            if (frame.duplicateOfAccountLabel) {
+              setDuplicateAccountLabel(frame.duplicateOfAccountLabel);
+            }
+            if (frame.maskedIdentity) {
+              setObservedIdentity(frame.maskedIdentity);
+            }
             if (!completedNotifiedRef.current) {
               completedNotifiedRef.current = true;
-              pushToastRef.current(`${displayNameRef.current} 登录认证已完成`);
+              const toastSubject = accountLabel
+                ? `${displayNameRef.current}（${accountLabel}）`
+                : displayNameRef.current;
+              pushToastRef.current(`${toastSubject} 登录认证已完成`);
               void useConnectionStore
                 .getState()
                 .refreshHarnesses(true)
@@ -285,6 +304,7 @@ export const AcpAuthDialog: React.FC<AcpAuthDialogProps> = ({
           {
             providerId,
             ...(methodId ? { methodId } : {}),
+            ...(accountId ? { accountId } : {}),
           },
           clientReqId,
         );
@@ -296,7 +316,7 @@ export const AcpAuthDialog: React.FC<AcpAuthDialogProps> = ({
         setErrorText(err instanceof Error ? err.message : String(err));
       }
     },
-    [claimAuthViewport, clearStartSilenceTimer, providerId, stopActiveStream],
+    [accountId, accountLabel, claimAuthViewport, clearStartSilenceTimer, providerId, stopActiveStream],
   );
 
   // 打开弹窗时：单种或默认认证方式直接启动；多种认证方式先让用户选择或一键启动首选
@@ -311,6 +331,8 @@ export const AcpAuthDialog: React.FC<AcpAuthDialogProps> = ({
       setClaimingViewport(false);
       setViewportClaimError('');
       setErrorText('');
+      setDuplicateAccountLabel('');
+      setObservedIdentity('');
       setStatusMessage('');
       return;
     }
@@ -325,7 +347,7 @@ export const AcpAuthDialog: React.FC<AcpAuthDialogProps> = ({
     return () => {
       stopActiveStream();
     };
-  }, [open, providerId, startAuthFlow, stopActiveStream]);
+  }, [accountId, open, providerId, startAuthFlow, stopActiveStream]);
 
   // 等待用户选择认证方式期间，若列表异步补齐了认证方法，自动预选首项但不中断流
   React.useEffect(() => {
@@ -392,7 +414,10 @@ export const AcpAuthDialog: React.FC<AcpAuthDialogProps> = ({
               size={18}
               framed
             />
-            <span>登录 {displayName}</span>
+            <span>
+              登录 {displayName}
+              {accountLabel ? ` · ${accountLabel}` : ''}
+            </span>
           </DialogTitle>
           <DialogDescription>
             登录凭据由 {displayName} 官方程序直接保存，幽篁不会截留或明文存储你的账号密钥。
@@ -557,12 +582,28 @@ export const AcpAuthDialog: React.FC<AcpAuthDialogProps> = ({
 
           {/* 完成态 */}
           {isCompleted ? (
-            <div
-              data-slot="acp-auth-completed"
-              className="flex items-center gap-2.5 rounded-lg border border-primary/35 bg-primary/8 px-3.5 py-3 text-[12.5px] text-foreground"
-            >
-              <CheckCircle2 className="size-4 shrink-0 text-primary" strokeWidth={2} />
-              <span>{statusMessage || `${displayName} 登录认证成功，现在可以直接发起对话。`}</span>
+            <div className="space-y-2.5">
+              <div
+                data-slot="acp-auth-completed"
+                className="flex items-center gap-2.5 rounded-lg border border-primary/35 bg-primary/8 px-3.5 py-3 text-[12.5px] text-foreground"
+              >
+                <CheckCircle2 className="size-4 shrink-0 text-primary" strokeWidth={2} />
+                <span>
+                  {statusMessage || `${displayName} 登录认证成功，现在可以直接发起对话。`}
+                  {observedIdentity ? `（${observedIdentity}）` : ''}
+                </span>
+              </div>
+              {duplicateAccountLabel ? (
+                <div
+                  data-slot="acp-auth-duplicate-warning"
+                  className="flex items-start gap-2.5 rounded-lg border border-amber/35 bg-amber/10 px-3.5 py-2.5 text-[12px] text-foreground"
+                >
+                  <AlertCircle className="mt-0.5 size-4 shrink-0 text-amber" strokeWidth={1.75} />
+                  <span className="leading-5">
+                    检测到当前登录身份与已有账号「{duplicateAccountLabel}」相同。你可以继续保留，或点击重新授权以切换为其他账号。
+                  </span>
+                </div>
+              ) : null}
             </div>
           ) : null}
 

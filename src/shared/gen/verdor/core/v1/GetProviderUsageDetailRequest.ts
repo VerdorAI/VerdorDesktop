@@ -6,10 +6,12 @@ export interface GetProviderUsageDetailRequest {
   'providerId'?: (string);
   'range'?: (_verdor_core_v1_UsageTimeRange);
   'tzOffsetMinutes'?: (number);
+  'accountId'?: (string);
 }
 
 export interface GetProviderUsageDetailRequest__Output {
   'providerId': (string);
   'range': (_verdor_core_v1_UsageTimeRange__Output);
   'tzOffsetMinutes': (number);
+  'accountId': (string);
 }

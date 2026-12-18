@@ -94,6 +94,7 @@ interface WelcomeDraftSubmitPayload {
   readonly attachments?: TurnAttachmentInput[];
   readonly harnessKind: HarnessKind;
   readonly providerId?: string;
+  readonly accountId?: string;
   readonly modelProvider?: string;
   readonly modelId?: string;
   readonly harnessOptions?: Record<string, string>;
@@ -591,6 +592,7 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
           ...(legacyDaemonMode ? {} : { repoIds: [...frozen.repoIds] }),
           harnessKind: frozen.payload.harnessKind,
           ...(frozen.payload.providerId ? { providerId: frozen.payload.providerId } : {}),
+          ...(frozen.payload.accountId ? { accountId: frozen.payload.accountId } : {}),
           ...frozen.model,
           ...(frozen.payload.harnessOptions &&
           Object.keys(frozen.payload.harnessOptions).length > 0

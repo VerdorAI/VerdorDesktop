@@ -75,6 +75,10 @@ export interface ComposerToolbarProps {
   canSwitchProvider: boolean;
   /** 欢迎态切换选中 Provider 回调。 */
   onSelectProvider: (provider: NamedProviderEntry) => void;
+  /** 当前引擎选中的账号 ID（`design/0068`）。 */
+  selectedAccountId?: string;
+  /** 欢迎态切换多账号引擎所选账号回调（`design/0068`）。 */
+  onSelectAccount?: (providerId: string, accountId: string) => void;
   /** 是否在对话态模型选择器中开启跨渠道对话接续目标点选（`design/0050`）。 */
   continuationEnabled?: boolean;
   /** 对话态点选目标渠道具体模型回调。 */
@@ -82,6 +86,7 @@ export interface ComposerToolbarProps {
   /** 当前已点选但尚未确认的待切换目标标识。 */
   pendingContinuationTarget?: {
     readonly providerId: string;
+    readonly accountId?: string;
     readonly modelValue?: string;
     readonly modelId?: string;
   } | null;
@@ -157,6 +162,8 @@ export function ComposerToolbar({
   providers,
   canSwitchProvider,
   onSelectProvider,
+  selectedAccountId,
+  onSelectAccount,
   continuationEnabled = false,
   onSelectContinuationTarget,
   pendingContinuationTarget = null,
@@ -627,6 +634,8 @@ export function ComposerToolbar({
           providers={providers}
           readOnlyProvider={!canSwitchProvider}
           onSelectProvider={onSelectProvider}
+          selectedAccountId={selectedAccountId}
+          onSelectAccount={onSelectAccount}
           continuationEnabled={continuationEnabled}
           onSelectContinuationTarget={onSelectContinuationTarget}
           pendingContinuationTarget={pendingContinuationTarget}

@@ -54,6 +54,7 @@ function makeLongConversationMessages(
       segmentId: '0',
       segmentProviderId: '',
       segmentHarnessKind: 'HARNESS_KIND_UNSPECIFIED',
+      segmentAccountId: '',
       blocks: [{ block: 'text', text: { text: userText } }],
     });
     messages.push({
@@ -67,6 +68,7 @@ function makeLongConversationMessages(
       segmentId: '0',
       segmentProviderId: '',
       segmentHarnessKind: 'HARNESS_KIND_UNSPECIFIED',
+      segmentAccountId: '',
       blocks: [{ block: 'text', text: { text: `A${String(i).padStart(3, '0')} 助手回复` } }],
     });
   }

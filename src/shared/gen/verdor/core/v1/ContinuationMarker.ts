@@ -30,6 +30,10 @@ export interface ContinuationMarker {
   'omittedAttachmentNames'?: (string)[];
   'confirmedSummaryText'?: (string);
   'createdUnixMs'?: (number | string | Long);
+  'sourceAccountId'?: (string);
+  'sourceAccountLabel'?: (string);
+  'targetAccountId'?: (string);
+  'targetAccountLabel'?: (string);
 }
 
 export interface ContinuationMarker__Output {
@@ -57,4 +61,8 @@ export interface ContinuationMarker__Output {
   'omittedAttachmentNames': (string)[];
   'confirmedSummaryText': (string);
   'createdUnixMs': (string);
+  'sourceAccountId': (string);
+  'sourceAccountLabel': (string);
+  'targetAccountId': (string);
+  'targetAccountLabel': (string);
 }

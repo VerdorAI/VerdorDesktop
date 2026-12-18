@@ -14,7 +14,13 @@ import type { CheckHarnessCatalogUpdatesResponse__Output } from '../gen/verdor/c
 import type { DaemonInstallKind__Output } from '../gen/verdor/core/v1/DaemonInstallKind';
 import type { DaemonUpdateNotice__Output } from '../gen/verdor/core/v1/DaemonUpdateNotice';
 import type { DaemonUpdateStage__Output } from '../gen/verdor/core/v1/DaemonUpdateStage';
+import type { CreateHarnessAccountRequest } from '../gen/verdor/core/v1/CreateHarnessAccountRequest';
+import type { CreateHarnessAccountResponse, CreateHarnessAccountResponse__Output } from '../gen/verdor/core/v1/CreateHarnessAccountResponse';
+import type { DeleteHarnessAccountRequest } from '../gen/verdor/core/v1/DeleteHarnessAccountRequest';
+import type { DeleteHarnessAccountResponse, DeleteHarnessAccountResponse__Output } from '../gen/verdor/core/v1/DeleteHarnessAccountResponse';
 import type { HandshakeResponse__Output } from '../gen/verdor/core/v1/HandshakeResponse';
+import type { HarnessAccountKind, HarnessAccountKind__Output } from '../gen/verdor/core/v1/HarnessAccountKind';
+import type { HarnessAccountSummary, HarnessAccountSummary__Output } from '../gen/verdor/core/v1/HarnessAccountSummary';
 import type { HarnessAuthMethod, HarnessAuthMethod__Output } from '../gen/verdor/core/v1/HarnessAuthMethod';
 import type { HarnessAuthStage, HarnessAuthStage__Output } from '../gen/verdor/core/v1/HarnessAuthStage';
 import type { HarnessAuthState, HarnessAuthState__Output } from '../gen/verdor/core/v1/HarnessAuthState';
@@ -26,10 +32,17 @@ import type { HarnessInfo, HarnessInfo__Output } from '../gen/verdor/core/v1/Har
 import type { HarnessInstallStage, HarnessInstallStage__Output } from '../gen/verdor/core/v1/HarnessInstallStage';
 import type { HarnessInstallState, HarnessInstallState__Output } from '../gen/verdor/core/v1/HarnessInstallState';
 import type { HarnessKind, HarnessKind__Output } from '../gen/verdor/core/v1/HarnessKind';
+import type { HarnessMultiAccountSupport, HarnessMultiAccountSupport__Output } from '../gen/verdor/core/v1/HarnessMultiAccountSupport';
 import type { InstallHarnessRequest } from '../gen/verdor/core/v1/InstallHarnessRequest';
 import type { InstallHarnessResponse, InstallHarnessResponse__Output } from '../gen/verdor/core/v1/InstallHarnessResponse';
+import type { ListHarnessAccountsRequest } from '../gen/verdor/core/v1/ListHarnessAccountsRequest';
+import type { ListHarnessAccountsResponse, ListHarnessAccountsResponse__Output } from '../gen/verdor/core/v1/ListHarnessAccountsResponse';
 import type { LogoutHarnessRequest } from '../gen/verdor/core/v1/LogoutHarnessRequest';
 import type { LogoutHarnessResponse, LogoutHarnessResponse__Output } from '../gen/verdor/core/v1/LogoutHarnessResponse';
+import type { SetDefaultHarnessAccountRequest } from '../gen/verdor/core/v1/SetDefaultHarnessAccountRequest';
+import type { SetDefaultHarnessAccountResponse, SetDefaultHarnessAccountResponse__Output } from '../gen/verdor/core/v1/SetDefaultHarnessAccountResponse';
+import type { UpdateHarnessAccountRequest } from '../gen/verdor/core/v1/UpdateHarnessAccountRequest';
+import type { UpdateHarnessAccountResponse, UpdateHarnessAccountResponse__Output } from '../gen/verdor/core/v1/UpdateHarnessAccountResponse';
 import type { CallbackFrame__Output } from '../gen/verdor/core/v1/CallbackFrame';
 import type { CallbackHeartbeat__Output } from '../gen/verdor/core/v1/CallbackHeartbeat';
 import type { CallbackTopic__Output } from '../gen/verdor/core/v1/CallbackTopic';
@@ -56,10 +69,20 @@ export type {
   CheckDaemonUpdateResponse__Output,
   CheckHarnessCatalogUpdatesRequest,
   CheckHarnessCatalogUpdatesResponse__Output,
+  CreateHarnessAccountRequest,
+  CreateHarnessAccountResponse,
+  CreateHarnessAccountResponse__Output,
   DaemonInstallKind__Output,
   DaemonUpdateNotice__Output,
   DaemonUpdateStage__Output,
+  DeleteHarnessAccountRequest,
+  DeleteHarnessAccountResponse,
+  DeleteHarnessAccountResponse__Output,
   HandshakeResponse__Output,
+  HarnessAccountKind,
+  HarnessAccountKind__Output,
+  HarnessAccountSummary,
+  HarnessAccountSummary__Output,
   HarnessAuthMethod,
   HarnessAuthMethod__Output,
   HarnessAuthStage,
@@ -81,12 +104,23 @@ export type {
   HarnessInstallState__Output,
   HarnessKind,
   HarnessKind__Output,
+  HarnessMultiAccountSupport,
+  HarnessMultiAccountSupport__Output,
   InstallHarnessRequest,
   InstallHarnessResponse,
   InstallHarnessResponse__Output,
+  ListHarnessAccountsRequest,
+  ListHarnessAccountsResponse,
+  ListHarnessAccountsResponse__Output,
   LogoutHarnessRequest,
   LogoutHarnessResponse,
   LogoutHarnessResponse__Output,
+  SetDefaultHarnessAccountRequest,
+  SetDefaultHarnessAccountResponse,
+  SetDefaultHarnessAccountResponse__Output,
+  UpdateHarnessAccountRequest,
+  UpdateHarnessAccountResponse,
+  UpdateHarnessAccountResponse__Output,
   CallbackFrame__Output,
   CallbackHeartbeat__Output,
   CallbackTopic__Output,
@@ -106,6 +140,23 @@ export type {
   WarmupHarnessResponse__Output,
 };
 
+/** 外部智能体默认隐式宿主机账号 ID（`design/0068`）。 */
+export const DEFAULT_HARNESS_ACCOUNT_ID = 'default';
+
+/** 归一化外部智能体账号 ID：空串与 `default` 统一归为 `'default'`。 */
+export function normalizeAccountId(raw?: string | null): string {
+  const s = (raw ?? '').trim().toLowerCase();
+  return !s || s === DEFAULT_HARNESS_ACCOUNT_ID ? DEFAULT_HARNESS_ACCOUNT_ID : s;
+}
+
+/** 构造正交二层作用域复合键：`default` 返回规范 `providerId`，其余返回 `${providerId}@${accountId}`。 */
+export function accountScopeKey(providerId: string, accountId?: string | null): string {
+  const pid = (providerId ?? '').trim().toLowerCase();
+  const aid = normalizeAccountId(accountId);
+  if (!pid) return aid;
+  return aid === DEFAULT_HARNESS_ACCOUNT_ID ? pid : `${pid}@${aid}`;
+}
+
 /** 建会前预热探测请求输入参数。 */
 export interface WarmupHarnessInput {
   readonly harnessKind: HarnessKind__Output;
@@ -113,6 +164,8 @@ export interface WarmupHarnessInput {
   readonly harnessOptions?: Readonly<Record<string, string>>;
   /** 目标规范助手标识（如 `'gemini'`、`'kimi-code'`、`'custom:my-agent'`）。 */
   readonly providerId?: string;
+  /** 可选目标账号 ID（`design/0068`，省略时走该引擎默认账号）。 */
+  readonly accountId?: string;
 }
 
 /** 托管安装或升级指定外部编码助手的流式请求参数（`NodeService.InstallHarness`）。 */
@@ -134,6 +187,8 @@ export interface InstallHarnessStreamEnvelope {
 /** 卸载托管版外部编码助手请求参数（`NodeService.UninstallHarness`）。 */
 export interface UninstallHarnessInput {
   readonly providerId: string;
+  /** 是否在卸载托管副本前将引擎配置与多账号列表迁移保留给本机版（`design/0068`）。 */
+  readonly migrateConfigToSystem?: boolean;
 }
 
 /** 检查精选目录最新版本请求参数（`NodeService.CheckHarnessCatalogUpdates`）。 */
@@ -145,6 +200,8 @@ export interface CheckHarnessCatalogUpdatesInput {
 export interface StartHarnessAuthInput {
   readonly providerId: string;
   readonly methodId?: string;
+  /** 可选目标账号 ID（`design/0068`，省略时默认认证 `default` 账号）。 */
+  readonly accountId?: string;
 }
 
 /** 流式认证通道向渲染层投递的事件信封。 */
@@ -159,6 +216,47 @@ export interface StartHarnessAuthStreamEnvelope {
 /** 退出外部编码助手登录态请求参数（`NodeService.LogoutHarness`）。 */
 export interface LogoutHarnessInput {
   readonly providerId: string;
+  /** 可选目标账号 ID（`design/0068`，省略时默认登出 `default` 账号）。 */
+  readonly accountId?: string;
+}
+
+/** 列举指定外部引擎全部多账号的请求参数（`ConfigService.ListHarnessAccounts`）。 */
+export interface ListHarnessAccountsInput {
+  readonly providerId: string;
+}
+
+/** 新建外部引擎独立账号的请求参数（`ConfigService.CreateHarnessAccount`）。 */
+export interface CreateHarnessAccountInput {
+  readonly providerId: string;
+  readonly label: string;
+  readonly kind?: HarnessAccountKind;
+  readonly authMode?: string;
+  readonly env?: Readonly<Record<string, string>>;
+  readonly copyModelsTemplate?: boolean;
+  readonly setAsDefault?: boolean;
+}
+
+/** 增量更新外部引擎账号配置的请求参数（`ConfigService.UpdateHarnessAccount`）。 */
+export interface UpdateHarnessAccountInput {
+  readonly providerId: string;
+  readonly accountId: string;
+  readonly label?: string;
+  readonly enabled?: boolean;
+  readonly env?: Readonly<Record<string, string>>;
+  readonly clearEnvKeys?: readonly string[];
+}
+
+/** 删除指定外部引擎受管账号的请求参数（`ConfigService.DeleteHarnessAccount`）。 */
+export interface DeleteHarnessAccountInput {
+  readonly providerId: string;
+  readonly accountId: string;
+  readonly acknowledgeHistorySessions?: boolean;
+}
+
+/** 切换外部引擎默认建会账号的请求参数（`ConfigService.SetDefaultHarnessAccount`）。 */
+export interface SetDefaultHarnessAccountInput {
+  readonly providerId: string;
+  readonly accountId: string;
 }
 
 const HARNESS_GROUP_MAP: Record<string, HarnessGroup__Output> = {
@@ -247,6 +345,106 @@ const HARNESS_INSTALL_STAGE_MAP: Record<string, HarnessInstallStage__Output> = {
   HARNESS_INSTALL_STAGE_FAILED: 'HARNESS_INSTALL_STAGE_FAILED',
 };
 
+const HARNESS_ACCOUNT_KIND_MAP: Record<string, HarnessAccountKind__Output> = {
+  '0': 'HARNESS_ACCOUNT_KIND_UNSPECIFIED',
+  '1': 'HARNESS_ACCOUNT_KIND_HOST_DEFAULT',
+  '2': 'HARNESS_ACCOUNT_KIND_MANAGED_ISOLATED',
+  '3': 'HARNESS_ACCOUNT_KIND_ENV_PROFILE',
+  HARNESS_ACCOUNT_KIND_UNSPECIFIED: 'HARNESS_ACCOUNT_KIND_UNSPECIFIED',
+  HARNESS_ACCOUNT_KIND_HOST_DEFAULT: 'HARNESS_ACCOUNT_KIND_HOST_DEFAULT',
+  HARNESS_ACCOUNT_KIND_MANAGED_ISOLATED: 'HARNESS_ACCOUNT_KIND_MANAGED_ISOLATED',
+  HARNESS_ACCOUNT_KIND_ENV_PROFILE: 'HARNESS_ACCOUNT_KIND_ENV_PROFILE',
+};
+
+const HARNESS_MULTI_ACCOUNT_SUPPORT_MAP: Record<string, HarnessMultiAccountSupport__Output> = {
+  '0': 'HARNESS_MULTI_ACCOUNT_SUPPORT_UNSPECIFIED',
+  '1': 'HARNESS_MULTI_ACCOUNT_SUPPORT_UNSUPPORTED',
+  '2': 'HARNESS_MULTI_ACCOUNT_SUPPORT_NATIVE_ISOLATED_DIR',
+  '3': 'HARNESS_MULTI_ACCOUNT_SUPPORT_ENV_OVERRIDE',
+  HARNESS_MULTI_ACCOUNT_SUPPORT_UNSPECIFIED: 'HARNESS_MULTI_ACCOUNT_SUPPORT_UNSPECIFIED',
+  HARNESS_MULTI_ACCOUNT_SUPPORT_UNSUPPORTED: 'HARNESS_MULTI_ACCOUNT_SUPPORT_UNSUPPORTED',
+  HARNESS_MULTI_ACCOUNT_SUPPORT_NATIVE_ISOLATED_DIR:
+    'HARNESS_MULTI_ACCOUNT_SUPPORT_NATIVE_ISOLATED_DIR',
+  HARNESS_MULTI_ACCOUNT_SUPPORT_ENV_OVERRIDE: 'HARNESS_MULTI_ACCOUNT_SUPPORT_ENV_OVERRIDE',
+};
+
+/** 归一化单条 `HarnessAccountSummary`。 */
+export function normalizeHarnessAccountSummary(
+  raw: Partial<HarnessAccountSummary> | Partial<HarnessAccountSummary__Output> | Record<string, unknown> | null | undefined,
+): HarnessAccountSummary__Output {
+  const rec = (raw ?? {}) as Record<string, unknown>;
+  const rawKind = String(rec.kind ?? 'HARNESS_ACCOUNT_KIND_UNSPECIFIED');
+  const rawAuthState = String(
+    rec.authState ?? rec.auth_state ?? 'HARNESS_AUTH_STATE_UNSPECIFIED',
+  );
+  const rawEnvKeys = rec.envKeys ?? rec.env_keys;
+  return {
+    accountId: normalizeAccountId(String(rec.accountId ?? rec.account_id ?? '')),
+    providerId: String(rec.providerId ?? rec.provider_id ?? ''),
+    label: String(rec.label ?? ''),
+    kind: HARNESS_ACCOUNT_KIND_MAP[rawKind] ?? 'HARNESS_ACCOUNT_KIND_UNSPECIFIED',
+    authMode: String(rec.authMode ?? rec.auth_mode ?? ''),
+    enabled: rec.enabled === undefined ? true : Boolean(rec.enabled),
+    isDefault: Boolean(rec.isDefault ?? rec.is_default),
+    authState: HARNESS_AUTH_STATE_MAP[rawAuthState] ?? 'HARNESS_AUTH_STATE_UNSPECIFIED',
+    maskedIdentity: String(rec.maskedIdentity ?? rec.masked_identity ?? ''),
+    planLabel: String(rec.planLabel ?? rec.plan_label ?? ''),
+    authMethods: normalizeHarnessAuthMethods(rec.authMethods ?? rec.auth_methods),
+    supportsLogout: Boolean(rec.supportsLogout ?? rec.supports_logout),
+    envKeys: Array.isArray(rawEnvKeys)
+      ? rawEnvKeys.filter((k): k is string => typeof k === 'string')
+      : [],
+    authHint: String(rec.authHint ?? rec.auth_hint ?? ''),
+    createdUnixMs: String(rec.createdUnixMs ?? rec.created_unix_ms ?? '0'),
+    lastUsedUnixMs: String(rec.lastUsedUnixMs ?? rec.last_used_unix_ms ?? '0'),
+  };
+}
+
+/** 归一化 `ListHarnessAccountsResponse`。 */
+export function normalizeListHarnessAccountsResponse(
+  raw: Partial<ListHarnessAccountsResponse__Output> | Record<string, unknown> | null | undefined,
+): ListHarnessAccountsResponse__Output {
+  const rec = (raw ?? {}) as Record<string, unknown>;
+  const rawAccounts = rec.accounts;
+  return {
+    providerId: String(rec.providerId ?? rec.provider_id ?? ''),
+    defaultAccountId: normalizeAccountId(
+      String(rec.defaultAccountId ?? rec.default_account_id ?? ''),
+    ),
+    accounts: Array.isArray(rawAccounts)
+      ? rawAccounts.map((item) => normalizeHarnessAccountSummary(item as Record<string, unknown>))
+      : [],
+  };
+}
+
+/** 归一化 `DeleteHarnessAccountResponse`。 */
+export function normalizeDeleteHarnessAccountResponse(
+  raw: Partial<DeleteHarnessAccountResponse__Output> | Record<string, unknown> | null | undefined,
+): DeleteHarnessAccountResponse__Output {
+  const rec = (raw ?? {}) as Record<string, unknown>;
+  return {
+    deleted: Boolean(rec.deleted),
+    fallbackDefaultAccountId: normalizeAccountId(
+      String(rec.fallbackDefaultAccountId ?? rec.fallback_default_account_id ?? ''),
+    ),
+    affectedHistorySessionCount:
+      Number(rec.affectedHistorySessionCount ?? rec.affected_history_session_count ?? 0) || 0,
+  };
+}
+
+/** 归一化 `SetDefaultHarnessAccountResponse`。 */
+export function normalizeSetDefaultHarnessAccountResponse(
+  raw: Partial<SetDefaultHarnessAccountResponse__Output> | Record<string, unknown> | null | undefined,
+): SetDefaultHarnessAccountResponse__Output {
+  const rec = (raw ?? {}) as Record<string, unknown>;
+  return {
+    providerId: String(rec.providerId ?? rec.provider_id ?? ''),
+    defaultAccountId: normalizeAccountId(
+      String(rec.defaultAccountId ?? rec.default_account_id ?? ''),
+    ),
+  };
+}
+
 /** 归一化 `HarnessAuthMethod[]`（兼容 Connect-Web 省略空数组）。 */
 export function normalizeHarnessAuthMethods(raw: unknown): HarnessAuthMethod__Output[] {
   if (!Array.isArray(raw)) return [];
@@ -306,13 +504,27 @@ export function normalizeHarnessInfo(
     managedVersion: String(rec.managedVersion ?? rec.managed_version ?? ''),
     latestRegistryVersion: String(rec.latestRegistryVersion ?? rec.latest_registry_version ?? ''),
     hasSystemBinary: Boolean(rec.hasSystemBinary ?? rec.has_system_binary),
+    multiAccountSupport:
+      HARNESS_MULTI_ACCOUNT_SUPPORT_MAP[
+        String(
+          rec.multiAccountSupport ??
+            rec.multi_account_support ??
+            'HARNESS_MULTI_ACCOUNT_SUPPORT_UNSPECIFIED',
+        )
+      ] ?? 'HARNESS_MULTI_ACCOUNT_SUPPORT_UNSPECIFIED',
+    defaultAccountId: normalizeAccountId(
+      String(rec.defaultAccountId ?? rec.default_account_id ?? ''),
+    ),
+    accounts: Array.isArray(rec.accounts)
+      ? rec.accounts.map((item) => normalizeHarnessAccountSummary(item as Record<string, unknown>))
+      : [],
   };
 }
 
 /** 归一化 `WarmupHarnessResponse`（确保 `configOptions` 与 `authMethods` 永不为 `undefined`）。 */
 export function normalizeWarmupHarnessResponse(
   raw: Partial<WarmupHarnessResponse__Output> | Record<string, unknown> | null | undefined,
-  fallback?: Pick<WarmupHarnessInput, 'harnessKind' | 'providerId'>,
+  fallback?: Pick<WarmupHarnessInput, 'harnessKind' | 'providerId' | 'accountId'>,
 ): WarmupHarnessResponse__Output {
   const rec = (raw ?? {}) as Record<string, unknown>;
   return {
@@ -327,6 +539,9 @@ export function normalizeWarmupHarnessResponse(
     fromCache: Boolean(rec.fromCache ?? rec.from_cache),
     providerId: String(rec.providerId ?? rec.provider_id ?? fallback?.providerId ?? ''),
     authMethods: normalizeHarnessAuthMethods(rec.authMethods ?? rec.auth_methods),
+    accountId: normalizeAccountId(
+      String(rec.accountId ?? rec.account_id ?? fallback?.accountId ?? ''),
+    ),
   };
 }
 
@@ -353,11 +568,17 @@ export function normalizeUninstallHarnessResponse(
   raw: Partial<UninstallHarnessResponse> | Partial<UninstallHarnessResponse__Output> | Record<string, unknown> | null | undefined,
 ): UninstallHarnessResponse__Output {
   const rec = (raw ?? {}) as Record<string, unknown>;
+  const rawMigratedFields = rec.migratedFields ?? rec.migrated_fields;
   return {
     providerId: String(rec.providerId ?? rec.provider_id ?? ''),
     uninstalled: Boolean(rec.uninstalled),
     fallbackSource: String(rec.fallbackSource ?? rec.fallback_source ?? ''),
     message: String(rec.message ?? ''),
+    configMigrated: Boolean(rec.configMigrated ?? rec.config_migrated),
+    migratedFields: Array.isArray(rawMigratedFields)
+      ? rawMigratedFields.filter((f): f is string => typeof f === 'string')
+      : [],
+    requiresReauthHint: Boolean(rec.requiresReauthHint ?? rec.requires_reauth_hint),
   };
 }
 
@@ -376,6 +597,12 @@ export function normalizeStartHarnessAuthResponse(
     ptyTaskId: String(rec.ptyTaskId ?? rec.pty_task_id ?? ''),
     message: String(rec.message ?? ''),
     errorCode: String(rec.errorCode ?? rec.error_code ?? ''),
+    accountId: normalizeAccountId(String(rec.accountId ?? rec.account_id ?? '')),
+    maskedIdentity: String(rec.maskedIdentity ?? rec.masked_identity ?? ''),
+    planLabel: String(rec.planLabel ?? rec.plan_label ?? ''),
+    duplicateOfAccountLabel: String(
+      rec.duplicateOfAccountLabel ?? rec.duplicate_of_account_label ?? '',
+    ),
   };
 }
 
@@ -388,6 +615,7 @@ export function normalizeLogoutHarnessResponse(
     providerId: String(rec.providerId ?? rec.provider_id ?? ''),
     loggedOut: Boolean(rec.loggedOut ?? rec.logged_out),
     message: String(rec.message ?? ''),
+    accountId: normalizeAccountId(String(rec.accountId ?? rec.account_id ?? '')),
   };
 }
 

@@ -271,6 +271,16 @@ export const IPC_INVOKE = {
   configResolveModelMetadata: 'verdor:config:resolve-model-metadata',
   /** ConfigService：更新指定执行引擎（Harness）的非敏感配置项（含隔离模式切换）。 */
   configUpdateHarness: 'verdor:config:update-harness',
+  /** ConfigService：列举指定外部引擎的全部多账号列表与实时认证状态（design/0068）。 */
+  configListHarnessAccounts: 'verdor:config:list-harness-accounts',
+  /** ConfigService：为指定外部引擎新建独立受管账号（design/0068）。 */
+  configCreateHarnessAccount: 'verdor:config:create-harness-account',
+  /** ConfigService：增量更新指定外部引擎账号配置（design/0068）。 */
+  configUpdateHarnessAccount: 'verdor:config:update-harness-account',
+  /** ConfigService：删除指定外部引擎受管账号并清理隔离目录（design/0068）。 */
+  configDeleteHarnessAccount: 'verdor:config:delete-harness-account',
+  /** ConfigService：切换指定外部引擎的默认建会账号（design/0068）。 */
+  configSetDefaultHarnessAccount: 'verdor:config:set-default-harness-account',
   /** ConfigService：新增或更新自定义外部编码助手（脱敏仅回传 envKeys）。 */
   configUpsertCustomAcpProvider: 'verdor:config:upsert-custom-acp-provider',
   /** ConfigService：删除指定自定义外部编码助手配置。 */

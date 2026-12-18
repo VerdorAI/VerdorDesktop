@@ -110,6 +110,7 @@ function buildCreateSessionPayload(req: CreateSessionInput) {
     parentSessionId: req.parentSessionId ?? '',
     spawnPurpose: req.spawnPurpose ?? '',
     ...(req.providerId ? { providerId: req.providerId } : {}),
+    ...(req.accountId ? { accountId: req.accountId } : {}),
   };
 }
 
@@ -1228,6 +1229,7 @@ export class SessionRpcService {
           expectedSegmentId: String(req.expectedSegmentId ?? 0),
           target: {
             providerId: req.target.providerId ?? '',
+            ...(req.target.accountId ? { accountId: req.target.accountId } : {}),
             harnessKind: req.target.harnessKind,
             modelProvider: req.target.modelProvider ?? '',
             modelId: req.target.modelId,

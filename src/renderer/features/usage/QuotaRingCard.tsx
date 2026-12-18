@@ -10,10 +10,11 @@
 
 import * as React from 'react';
 import { AlertCircle, Clock, KeyRound } from 'lucide-react';
-import type {
-  ProviderQuotaSnapshotDto,
-  QuotaWindowDto,
-  UsageTimeRangeKey,
+import {
+  accountScopeKey,
+  type ProviderQuotaSnapshotDto,
+  type QuotaWindowDto,
+  type UsageTimeRangeKey,
 } from '@shared/types/index';
 import { AiBrandIcon } from '@/components/icons';
 import { cn } from '@/lib/utils';
@@ -44,10 +45,12 @@ export interface QuotaRingCardProps {
   readonly snapshot: ProviderQuotaSnapshotDto;
   readonly activeRange: UsageTimeRangeKey;
   readonly selected: boolean;
+  /** 当同引擎存在多个账号或当前为非默认受管账号时显式展示账号别名徽章（`design/0068`）。 */
+  readonly showAccountBadge?: boolean;
   readonly nowMs?: number;
   /** 当外层处于两列布局且本卡为奇数尾卡时，允许跨双列展开多组内容以避免留白空洞。 */
   readonly spanFullOnTwo?: boolean;
-  readonly onSelect: (providerId: string) => void;
+  readonly onSelect: (providerScopeKey: string) => void;
   readonly onManageAuth?: (providerId: string) => void;
 }
 
@@ -55,7 +58,8 @@ export interface CompactLocalUsageCardProps {
   readonly snapshot: ProviderQuotaSnapshotDto;
   readonly activeRange: UsageTimeRangeKey;
   readonly selected: boolean;
-  readonly onSelect: (providerId: string) => void;
+  readonly showAccountBadge?: boolean;
+  readonly onSelect: (providerScopeKey: string) => void;
 }
 
 // ==============================
@@ -202,11 +206,13 @@ export const QuotaRingCard: React.FC<QuotaRingCardProps> = ({
   snapshot,
   activeRange,
   selected,
+  showAccountBadge = false,
   nowMs = Date.now(),
   spanFullOnTwo = false,
   onSelect,
   onManageAuth,
 }) => {
+  const scopeKey = accountScopeKey(snapshot.providerId, snapshot.accountId);
   const windowGroups = React.useMemo(
     () => groupQuotaWindows(snapshot.windows),
     [snapshot.windows],
@@ -226,7 +232,7 @@ export const QuotaRingCard: React.FC<QuotaRingCardProps> = ({
   const handleCardKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
     if (event.key === 'Enter' || event.key === ' ') {
       event.preventDefault();
-      onSelect(snapshot.providerId);
+      onSelect(scopeKey);
     }
   };
 
@@ -236,8 +242,9 @@ export const QuotaRingCard: React.FC<QuotaRingCardProps> = ({
       tabIndex={0}
       data-slot="quota-ring-card"
       data-provider-id={snapshot.providerId}
+      data-account-id={snapshot.accountId || 'default'}
       data-selected={selected ? 'true' : 'false'}
-      onClick={() => onSelect(snapshot.providerId)}
+      onClick={() => onSelect(scopeKey)}
       onKeyDown={handleCardKeyDown}
       className={cn(
         'group flex flex-col justify-between rounded-xl border bg-card px-4.5 pt-4 pb-3.5 text-left transition-[border-color,box-shadow,transform] duration-150 ease-out cursor-pointer select-none',
@@ -260,8 +267,18 @@ export const QuotaRingCard: React.FC<QuotaRingCardProps> = ({
               fallbackName={snapshot.displayName}
             />
             <div className="min-w-0 flex-1">
-              <div className="truncate text-[13.5px] font-medium leading-tight text-foreground">
-                {snapshot.displayName || snapshot.providerId}
+              <div className="flex items-center gap-1.5 min-w-0">
+                <div className="truncate text-[13.5px] font-medium leading-tight text-foreground">
+                  {snapshot.displayName || snapshot.providerId}
+                </div>
+                {showAccountBadge && snapshot.accountLabel ? (
+                  <span
+                    data-slot="quota-card-account-badge"
+                    className="shrink-0 max-w-[120px] truncate rounded-sm border border-primary/25 bg-primary/8 px-1.5 py-0.5 text-[10px] font-medium text-primary"
+                  >
+                    {snapshot.accountLabel}
+                  </span>
+                ) : null}
               </div>
               {snapshot.maskedAccount ? (
                 <div className="mt-0.5 truncate text-[11px] text-muted-foreground select-text">
@@ -419,8 +436,10 @@ export const CompactLocalUsageCard: React.FC<CompactLocalUsageCardProps> = ({
   snapshot,
   activeRange,
   selected,
+  showAccountBadge = false,
   onSelect,
 }) => {
+  const scopeKey = accountScopeKey(snapshot.providerId, snapshot.accountId);
   const isPayg = snapshot.supportKind === 'pay_as_you_go';
   const badgeText = isPayg ? '按量计费' : '本地记录';
   const subtitle = isPayg
@@ -434,9 +453,10 @@ export const CompactLocalUsageCard: React.FC<CompactLocalUsageCardProps> = ({
       type="button"
       data-slot="compact-local-usage-card"
       data-provider-id={snapshot.providerId}
+      data-account-id={snapshot.accountId || 'default'}
       data-support-kind={snapshot.supportKind}
       data-selected={selected ? 'true' : 'false'}
-      onClick={() => onSelect(snapshot.providerId)}
+      onClick={() => onSelect(scopeKey)}
       className={cn(
         'flex w-full items-center justify-between gap-3 rounded-lg border px-3.5 py-2.5 text-left transition-[background-color,border-color,box-shadow] duration-150 ease-out cursor-pointer select-none',
         selected
@@ -458,6 +478,14 @@ export const CompactLocalUsageCard: React.FC<CompactLocalUsageCardProps> = ({
             <span className="truncate text-[12.5px] font-medium text-foreground">
               {snapshot.displayName || snapshot.providerId}
             </span>
+            {showAccountBadge && snapshot.accountLabel ? (
+              <span
+                data-slot="quota-card-account-badge"
+                className="shrink-0 max-w-[110px] truncate rounded-sm border border-primary/25 bg-primary/8 px-1.5 py-0.5 text-[10px] font-medium text-primary"
+              >
+                {snapshot.accountLabel}
+              </span>
+            ) : null}
             <span className="shrink-0 whitespace-nowrap rounded-sm bg-background/70 px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
               {badgeText}
             </span>

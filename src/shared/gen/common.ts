@@ -12,6 +12,8 @@ export interface ProtoGrpcType {
       v1: {
         ApprovalDecisionKind: EnumTypeDefinition
         CommandAckStatus: EnumTypeDefinition
+        HarnessAccountKind: EnumTypeDefinition
+        HarnessAccountSummary: MessageTypeDefinition
         HarnessAuthMethod: MessageTypeDefinition
         HarnessAuthStage: EnumTypeDefinition
         HarnessAuthState: EnumTypeDefinition
@@ -23,6 +25,7 @@ export interface ProtoGrpcType {
         HarnessInstallState: EnumTypeDefinition
         HarnessIsolationMode: EnumTypeDefinition
         HarnessKind: EnumTypeDefinition
+        HarnessMultiAccountSupport: EnumTypeDefinition
         InstructionSnapshotMeta: MessageTypeDefinition
         InstructionSource: EnumTypeDefinition
         SessionConfigChoice: MessageTypeDefinition

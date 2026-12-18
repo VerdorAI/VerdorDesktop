@@ -1266,6 +1266,46 @@ export class VerdorRpcFacade extends EventEmitter {
     return this.configService.updateHarnessConfig(req, nodeId);
   }
 
+  /** 列举指定外部引擎全部多账号列表，详见 {@link ConfigRpcService.listHarnessAccounts}。 */
+  public listHarnessAccounts(
+    req: import('../../shared/types').ListHarnessAccountsInput,
+    nodeId?: string,
+  ): Promise<import('../../shared/types').ListHarnessAccountsResponse__Output> {
+    return this.configService.listHarnessAccounts(req, nodeId);
+  }
+
+  /** 新建外部引擎独立受管账号，详见 {@link ConfigRpcService.createHarnessAccount}。 */
+  public createHarnessAccount(
+    req: import('../../shared/types').CreateHarnessAccountInput,
+    nodeId?: string,
+  ): Promise<import('../../shared/types').CreateHarnessAccountResponse__Output> {
+    return this.configService.createHarnessAccount(req, nodeId);
+  }
+
+  /** 增量更新外部引擎账号配置，详见 {@link ConfigRpcService.updateHarnessAccount}。 */
+  public updateHarnessAccount(
+    req: import('../../shared/types').UpdateHarnessAccountInput,
+    nodeId?: string,
+  ): Promise<import('../../shared/types').UpdateHarnessAccountResponse__Output> {
+    return this.configService.updateHarnessAccount(req, nodeId);
+  }
+
+  /** 删除外部引擎受管账号，详见 {@link ConfigRpcService.deleteHarnessAccount}。 */
+  public deleteHarnessAccount(
+    req: import('../../shared/types').DeleteHarnessAccountInput,
+    nodeId?: string,
+  ): Promise<import('../../shared/types').DeleteHarnessAccountResponse__Output> {
+    return this.configService.deleteHarnessAccount(req, nodeId);
+  }
+
+  /** 切换外部引擎默认建会账号，详见 {@link ConfigRpcService.setDefaultHarnessAccount}。 */
+  public setDefaultHarnessAccount(
+    req: import('../../shared/types').SetDefaultHarnessAccountInput,
+    nodeId?: string,
+  ): Promise<import('../../shared/types').SetDefaultHarnessAccountResponse__Output> {
+    return this.configService.setDefaultHarnessAccount(req, nodeId);
+  }
+
   /** 获取节点身份标识，详见 {@link ConfigRpcService.getIdentity}。 */
   public getIdentity(nodeId?: string): Promise<GetIdentityResponse__Output> {
     return this.configService.getIdentity(nodeId);

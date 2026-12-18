@@ -375,7 +375,7 @@ describe('W3.2 设置页生态分区与 AcpProviderCard 渲染校验', () => {
     expect(advancedHtml).not.toContain('data-slot="settings-harnesses-matrix-card"');
   });
 
-  it('P1-11: 系统版已安装但未装托管版时仍展示「安装托管版」，共存时展示来源切换控件', () => {
+  it('P1-11 (design/0068): 本机已安装且无托管版时隐藏托管安装入口，未安装时展示安装按钮，共存时展示来源切换控件', () => {
     const sysOnlyHtml = renderToStaticMarkup(
       React.createElement(AcpProviderCard, {
         harness: makeHarness({
@@ -390,9 +390,25 @@ describe('W3.2 设置页生态分区与 AcpProviderCard 渲染校验', () => {
         onMutated: vi.fn(),
       }),
     );
-    expect(sysOnlyHtml).toContain('data-slot="acp-provider-install-btn"');
-    expect(sysOnlyHtml).toContain('安装托管版');
+    expect(sysOnlyHtml).not.toContain('data-slot="acp-provider-install-btn"');
+    expect(sysOnlyHtml).not.toContain('安装托管版');
     expect(sysOnlyHtml).not.toContain('data-slot="acp-provider-source-switch"');
+
+    const uninstalledHtml = renderToStaticMarkup(
+      React.createElement(AcpProviderCard, {
+        harness: makeHarness({
+          id: 'opencode',
+          displayName: 'OpenCode',
+          installState: 'HARNESS_INSTALL_STATE_NOT_INSTALLED',
+          hasSystemBinary: false,
+          managedVersion: '',
+          supportsManagedInstall: true,
+        }),
+        onOpenAuth: vi.fn(),
+        onMutated: vi.fn(),
+      }),
+    );
+    expect(uninstalledHtml).toContain('data-slot="acp-provider-install-btn"');
 
     const dualHtml = renderToStaticMarkup(
       React.createElement(AcpProviderCard, {
@@ -413,6 +429,8 @@ describe('W3.2 设置页生态分区与 AcpProviderCard 渲染校验', () => {
           injectVerdorApi: false,
           isolationMode: 'HARNESS_ISOLATION_MODE_UNSPECIFIED',
           options: { prefer_source: 'system' },
+          defaultAccountId: '',
+          accountCount: 0,
         },
         onOpenAuth: vi.fn(),
         onMutated: vi.fn(),

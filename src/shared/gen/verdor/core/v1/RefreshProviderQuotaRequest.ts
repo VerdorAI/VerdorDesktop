@@ -4,9 +4,11 @@
 export interface RefreshProviderQuotaRequest {
   'providerId'?: (string);
   'force'?: (boolean);
+  'accountId'?: (string);
 }
 
 export interface RefreshProviderQuotaRequest__Output {
   'providerId': (string);
   'force': (boolean);
+  'accountId': (string);
 }

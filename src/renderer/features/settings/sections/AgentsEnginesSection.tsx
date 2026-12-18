@@ -29,7 +29,9 @@ import { useUiStore } from '@/stores/ui.store';
 import { AcpAuthDialog } from '../components/AcpAuthDialog';
 import { AcpProviderCard } from '../components/AcpProviderCard';
 import { CustomAcpProviderDialog } from '../components/CustomAcpProviderDialog';
+import { EngineDetailView } from '../components/EngineDetailView';
 import { SettingsSectionDivider } from '../components/SettingRow';
+import { useSettingsInnerEscape } from '../SettingsModal';
 
 // ==============================
 // 导出属性契约与辅助分组函数
@@ -39,6 +41,8 @@ import { SettingsSectionDivider } from '../components/SettingRow';
 export interface AgentsEnginesSectionProps {
   /** 可选：来自跨分组搜索或外部入口的定位聚焦行标识。 */
   readonly focusRowId?: string | null;
+  /** 可选：进入或退出二级引擎详情页时的状态通知回调（供外层隐藏重复一级标题）。 */
+  readonly onDetailActiveChange?: (active: boolean) => void;
 }
 
 const NATIVE_PROVIDER_IDS = new Set(['bamboo', 'antigravity', 'pi', 'claude-code', 'claude_code', 'codex']);
@@ -86,6 +90,7 @@ interface CatalogGroupBucketProps {
   readonly configByProviderId: ReadonlyMap<string, HarnessConfigSummary__Output>;
   readonly updatesByProviderId: ReadonlyMap<string, HarnessCatalogVersionEntry__Output>;
   readonly onOpenAuth: (harness: HarnessInfo__Output) => void;
+  readonly onOpenDetail: (harness: HarnessInfo__Output) => void;
   readonly onMutated: () => void;
 }
 
@@ -99,6 +104,7 @@ const CatalogGroupBucket: React.FC<CatalogGroupBucketProps> = ({
   configByProviderId,
   updatesByProviderId,
   onOpenAuth,
+  onOpenDetail,
   onMutated,
 }) => {
   const [expandedCurated, setExpandedCurated] = React.useState(false);
@@ -158,6 +164,7 @@ const CatalogGroupBucket: React.FC<CatalogGroupBucketProps> = ({
               configEntry={configByProviderId.get(harness.id.toLowerCase()) ?? null}
               catalogUpdate={updatesByProviderId.get(harness.id.toLowerCase()) ?? null}
               onOpenAuth={onOpenAuth}
+              onOpenDetail={onOpenDetail}
               onMutated={onMutated}
             />
           ))}
@@ -196,6 +203,7 @@ const CatalogGroupBucket: React.FC<CatalogGroupBucketProps> = ({
                   configEntry={configByProviderId.get(harness.id.toLowerCase()) ?? null}
                   catalogUpdate={updatesByProviderId.get(harness.id.toLowerCase()) ?? null}
                   onOpenAuth={onOpenAuth}
+                  onOpenDetail={onOpenDetail}
                   onMutated={onMutated}
                 />
               ))}
@@ -214,7 +222,10 @@ const CatalogGroupBucket: React.FC<CatalogGroupBucketProps> = ({
 /**
  * `[Renderer]` 设置大卡片「智能体与引擎」独立分区。
  */
-export const AgentsEnginesSection: React.FC<AgentsEnginesSectionProps> = ({ focusRowId }) => {
+export const AgentsEnginesSection: React.FC<AgentsEnginesSectionProps> = ({
+  focusRowId,
+  onDetailActiveChange,
+}) => {
   const activeNodeId = useConnectionStore((s) => s.activeNodeId);
   const endpointAddress = useConnectionStore((s) => s.connection.endpointAddress);
   const harnesses = useConnectionStore((s) => s.connection.harnesses);
@@ -229,11 +240,27 @@ export const AgentsEnginesSection: React.FC<AgentsEnginesSectionProps> = ({ focu
     readonly HarnessCatalogVersionEntry__Output[]
   >([]);
 
-  const [authTarget, setAuthTarget] = React.useState<HarnessInfo__Output | null>(null);
+  const [activeEngineId, setActiveEngineId] = React.useState<string | null>(null);
+  const [authTarget, setAuthTarget] = React.useState<{
+    readonly harness: HarnessInfo__Output;
+    readonly accountId?: string;
+    readonly accountLabel?: string;
+  } | null>(null);
   const [customDialogOpen, setCustomDialogOpen] = React.useState(false);
   const [editingCustom, setEditingCustom] = React.useState<CustomAcpProviderSummary__Output | null>(
     null,
   );
+
+  React.useEffect(() => {
+    onDetailActiveChange?.(activeEngineId !== null);
+    return () => {
+      onDetailActiveChange?.(false);
+    };
+  }, [activeEngineId, onDetailActiveChange]);
+
+  useSettingsInnerEscape(activeEngineId !== null, () => {
+    setActiveEngineId(null);
+  });
 
   const summaryGenRef = React.useRef(0);
   const activeNodeKeyRef = React.useRef(nodeKey);
@@ -384,11 +411,43 @@ export const AgentsEnginesSection: React.FC<AgentsEnginesSectionProps> = ({ focu
         managedVersion: '',
         latestRegistryVersion: '',
         hasSystemBinary: true,
+        multiAccountSupport: 'HARNESS_MULTI_ACCOUNT_SUPPORT_UNSUPPORTED',
+        defaultAccountId: 'default',
+        accounts: [],
       });
     }
 
     return { nativeExternal, otherAssistants, customList };
   }, [summary?.customAcpProviders, visibleHarnesses]);
+
+  const allDisplayHarnesses = React.useMemo(
+    () => [...grouped.nativeExternal, ...grouped.otherAssistants, ...grouped.customList],
+    [grouped.customList, grouped.nativeExternal, grouped.otherAssistants],
+  );
+
+  const activeEngine = React.useMemo(() => {
+    if (!activeEngineId) return null;
+    const targetLower = activeEngineId.toLowerCase();
+    return allDisplayHarnesses.find((h) => h.id.toLowerCase() === targetLower) ?? null;
+  }, [activeEngineId, allDisplayHarnesses]);
+
+  const handleOpenDetail = React.useCallback((harness: HarnessInfo__Output) => {
+    setActiveEngineId(harness.id);
+  }, []);
+
+  const handleOpenAuth = React.useCallback(
+    (
+      harness: HarnessInfo__Output,
+      account?: { readonly accountId: string; readonly label: string },
+    ) => {
+      setAuthTarget({
+        harness,
+        accountId: account?.accountId,
+        accountLabel: account?.label,
+      });
+    },
+    [],
+  );
 
   const handleAcpMutated = React.useCallback(() => {
     handleConfigMutated();
@@ -416,6 +475,44 @@ export const AgentsEnginesSection: React.FC<AgentsEnginesSectionProps> = ({ focu
     () => catalogUpdates.filter((entry) => entry.hasUpdate).length,
     [catalogUpdates],
   );
+
+  if (activeEngine) {
+    const engineIdLower = activeEngine.id.toLowerCase();
+    return (
+      <div data-slot="settings-section-agents" aria-label="智能体引擎详情">
+        <EngineDetailView
+          harness={activeEngine}
+          configEntry={configByProviderId.get(engineIdLower) ?? null}
+          customMeta={customMetaByProviderId.get(engineIdLower) ?? null}
+          catalogUpdate={updatesByProviderId.get(engineIdLower) ?? null}
+          onBack={() => setActiveEngineId(null)}
+          onOpenAuth={handleOpenAuth}
+          onEditCustom={handleOpenEditCustom}
+          onMutated={handleAcpMutated}
+        />
+
+        <AcpAuthDialog
+          open={authTarget !== null}
+          onOpenChange={handleAuthDialogOpenChange}
+          providerId={authTarget?.harness.id ?? ''}
+          displayName={authTarget?.harness.displayName || authTarget?.harness.id || ''}
+          iconKey={authTarget?.harness.iconKey}
+          harnessKind={authTarget?.harness.kind}
+          accountId={authTarget?.accountId}
+          accountLabel={authTarget?.accountLabel}
+          authMethods={authTarget?.harness.authMethods ?? EMPTY_AUTH_METHODS}
+          onAuthCompleted={handleAcpMutated}
+        />
+
+        <CustomAcpProviderDialog
+          open={customDialogOpen}
+          onOpenChange={setCustomDialogOpen}
+          initialProvider={editingCustom}
+          onSaved={handleAcpMutated}
+        />
+      </div>
+    );
+  }
 
   return (
     <div
@@ -508,7 +605,8 @@ export const AgentsEnginesSection: React.FC<AgentsEnginesSectionProps> = ({ focu
                 harness={harness}
                 configEntry={configByProviderId.get(harness.id.toLowerCase()) ?? null}
                 catalogUpdate={updatesByProviderId.get(harness.id.toLowerCase()) ?? null}
-                onOpenAuth={setAuthTarget}
+                onOpenAuth={handleOpenAuth}
+                onOpenDetail={handleOpenDetail}
                 onMutated={handleAcpMutated}
               />
             ))}
@@ -525,11 +623,12 @@ export const AgentsEnginesSection: React.FC<AgentsEnginesSectionProps> = ({ focu
         rowId="settings-row-agents-others"
         focused={focusRowId === 'settings-row-agents-others'}
         title="其他助手"
-        description="支持本机优先探测、一键托管安装与统一登录认证"
+        description="点击任意助手进入详情设置页，管理账号与运行参数"
         items={grouped.otherAssistants}
         configByProviderId={configByProviderId}
         updatesByProviderId={updatesByProviderId}
-        onOpenAuth={setAuthTarget}
+        onOpenAuth={handleOpenAuth}
+        onOpenDetail={handleOpenDetail}
         onMutated={handleAcpMutated}
       />
 
@@ -582,7 +681,8 @@ export const AgentsEnginesSection: React.FC<AgentsEnginesSectionProps> = ({ focu
                 harness={harness}
                 configEntry={configByProviderId.get(harness.id.toLowerCase()) ?? null}
                 customMeta={customMetaByProviderId.get(harness.id.toLowerCase()) ?? null}
-                onOpenAuth={setAuthTarget}
+                onOpenAuth={handleOpenAuth}
+                onOpenDetail={handleOpenDetail}
                 onEditCustom={handleOpenEditCustom}
                 onMutated={handleAcpMutated}
               />
@@ -595,11 +695,13 @@ export const AgentsEnginesSection: React.FC<AgentsEnginesSectionProps> = ({ focu
       <AcpAuthDialog
         open={authTarget !== null}
         onOpenChange={handleAuthDialogOpenChange}
-        providerId={authTarget?.id ?? ''}
-        displayName={authTarget?.displayName || authTarget?.id || ''}
-        iconKey={authTarget?.iconKey}
-        harnessKind={authTarget?.kind}
-        authMethods={authTarget?.authMethods ?? EMPTY_AUTH_METHODS}
+        providerId={authTarget?.harness.id ?? ''}
+        displayName={authTarget?.harness.displayName || authTarget?.harness.id || ''}
+        iconKey={authTarget?.harness.iconKey}
+        harnessKind={authTarget?.harness.kind}
+        accountId={authTarget?.accountId}
+        accountLabel={authTarget?.accountLabel}
+        authMethods={authTarget?.harness.authMethods ?? EMPTY_AUTH_METHODS}
         onAuthCompleted={handleAcpMutated}
       />
 

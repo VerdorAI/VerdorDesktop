@@ -45,6 +45,8 @@ function buildSnapshot(overrides: Partial<ProviderQuotaSnapshotDto> = {}): Provi
   const now = Date.now();
   return {
     providerId: 'codex',
+    accountId: 'default',
+    accountLabel: '',
     harnessKind: 'HARNESS_KIND_CODEX',
     displayName: 'Codex',
     iconKey: 'codex',

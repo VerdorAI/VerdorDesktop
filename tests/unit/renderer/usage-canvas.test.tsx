@@ -69,6 +69,8 @@ function makeClaudeSnapshot(
 ): ProviderQuotaSnapshotDto {
   return {
     providerId: 'claude-code',
+    accountId: 'default',
+    accountLabel: '',
     harnessKind: 'HARNESS_KIND_CLAUDE_CODE',
     displayName: 'Claude Code',
     iconKey: 'claude',
@@ -157,6 +159,8 @@ function makeClaudeSnapshot(
 function makeBambooByokSnapshot(): ProviderQuotaSnapshotDto {
   return {
     providerId: 'bamboo',
+    accountId: 'default',
+    accountLabel: '',
     harnessKind: 'HARNESS_KIND_BAMBOO',
     displayName: 'Bamboo',
     iconKey: 'bamboo',
@@ -189,6 +193,8 @@ function makeBambooByokSnapshot(): ProviderQuotaSnapshotDto {
 function makeLocalOnlySnapshot(): ProviderQuotaSnapshotDto {
   return {
     providerId: 'pi',
+    accountId: 'default',
+    accountLabel: '',
     harnessKind: 'HARNESS_KIND_PI',
     displayName: 'Pi',
     iconKey: 'pi',

@@ -61,6 +61,7 @@ function makeStoredMessage(
     segmentId: '0',
     segmentProviderId: '',
     segmentHarnessKind: 'HARNESS_KIND_UNSPECIFIED',
+    segmentAccountId: '',
     ...rest,
   };
 }

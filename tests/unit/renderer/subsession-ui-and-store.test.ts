@@ -106,6 +106,8 @@ function makeSession(
     segmentCount: overrides.segmentCount ?? 0,
     pendingContinuationId: overrides.pendingContinuationId ?? '',
     continuationState: overrides.continuationState ?? 'CONTINUATION_PHASE_UNSPECIFIED',
+    accountId: overrides.accountId ?? 'default',
+    accountLabel: overrides.accountLabel ?? '',
   };
 }
 
@@ -958,6 +960,8 @@ describe('Plan 0009 Neon Audit Fixes: P1-A / P1-B / P2-A / P2-B regressions', ()
         providerId: 'claude-code',
         recovery: null,
         runtimeState: null,
+        accountId: 'default',
+        accountLabel: '',
       },
     });
     expect(view.pendingApprovals.map((a) => a.approvalId)).toEqual(['appr-parent-1']);

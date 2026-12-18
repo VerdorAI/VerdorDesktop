@@ -10,10 +10,17 @@
 import * as React from 'react';
 import { Popover } from '@base-ui/react/popover';
 import {
+  ArrowRight,
   Minimize2,
   RefreshCw,
   X,
 } from 'lucide-react';
+import {
+  accountScopeKey,
+  normalizeAccountId,
+  type HarnessAccountSummary__Output,
+  type ProviderQuotaSnapshotDto,
+} from '@shared/types/index';
 import type { ContextWindowSummary, SessionUsageSummary } from '@/entities/timeline';
 import { PopoverActionRow } from '@/components/ui/headless-popover';
 import {
@@ -85,6 +92,12 @@ export interface SessionContextStripProps {
   sessionId?: string | null;
   /** 当前选中的智能体/服务商 ID（支持首条消息前草稿态直接查询剩余额度）。 */
   providerId?: string | null;
+  /** 当前会话或草稿绑定的账号 ID（`design/0068`，省略时按当前会话或默认账号解析）。 */
+  accountId?: string | null;
+  /** 当前账号展示别名（省略时自动从引擎账号目录水合）。 */
+  accountLabel?: string | null;
+  /** 在多账号低余量或浮卡内点击一键切换账号时的回调（欢迎态切选号，对话态触发 `0050` 确认停靠栏）。 */
+  onSwitchAccount?: (account: { readonly accountId: string; readonly label: string }) => void;
   /** 当前选中的模型 ID（用于精确匹配分组额度，未命中分组时诚实显示「查看额度」）。 */
   modelId?: string | null;
   /** 可选外部覆盖的上下文窗口用量（未提供时自动从 `useSessionStore` 推导）。 */
@@ -274,6 +287,9 @@ function resolveEffectiveProviderId(
 export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
   mode,
   providerId: propProviderId,
+  accountId: propAccountId,
+  accountLabel: propAccountLabel,
+  onSwitchAccount,
   modelId: propModelId,
   contextUsage,
   modelMetadata: propModelMetadata,
@@ -310,23 +326,107 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
     sessionSummary?.providerId,
     sessionSummary?.harnessKind,
   );
+  const currentHarness = React.useMemo(
+    () =>
+      connection.harnesses.find(
+        (h) => h.id.trim().toLowerCase() === effectiveProviderId,
+      ) ?? null,
+    [connection.harnesses, effectiveProviderId],
+  );
+  const enabledEngineAccounts = React.useMemo<readonly HarnessAccountSummary__Output[]>(
+    () => (currentHarness?.accounts ?? []).filter((acct) => acct.enabled),
+    [currentHarness?.accounts],
+  );
+  const effectiveAccountId = normalizeAccountId(
+    propAccountId ?? sessionSummary?.accountId ?? currentHarness?.defaultAccountId,
+  );
+  const effectiveScopeKey = effectiveProviderId
+    ? accountScopeKey(effectiveProviderId, effectiveAccountId)
+    : '';
+  const effectiveAccountLabel = React.useMemo(() => {
+    if (propAccountLabel?.trim()) return propAccountLabel.trim();
+    if (
+      sessionSummary?.accountLabel?.trim() &&
+      normalizeAccountId(sessionSummary.accountId) === effectiveAccountId
+    ) {
+      return sessionSummary.accountLabel.trim();
+    }
+    const found = enabledEngineAccounts.find(
+      (a) => normalizeAccountId(a.accountId) === effectiveAccountId,
+    );
+    return found?.label || (effectiveAccountId === 'default' ? '本机默认账号' : effectiveAccountId);
+  }, [
+    effectiveAccountId,
+    enabledEngineAccounts,
+    propAccountLabel,
+    sessionSummary?.accountId,
+    sessionSummary?.accountLabel,
+  ]);
+
   const effectiveModelId = (propModelId ?? sessionSummary?.modelId ?? '').trim();
   const isLiveCandidate = LIVE_PLAN_CANDIDATE_PROVIDERS.has(effectiveProviderId);
 
   const providerSnapshot = React.useMemo(() => {
     if (usageUnsupported || !effectiveProviderId) return null;
     return (
-      snapshotsByProvider[effectiveProviderId] ??
+      snapshotsByProvider[effectiveScopeKey] ??
       usageOverview?.providers.find(
-        (p) => p.providerId.trim().toLowerCase() === effectiveProviderId,
+        (p) => accountScopeKey(p.providerId, p.accountId) === effectiveScopeKey,
       ) ??
       null
     );
-  }, [effectiveProviderId, snapshotsByProvider, usageOverview?.providers, usageUnsupported]);
+  }, [
+    effectiveProviderId,
+    effectiveScopeKey,
+    snapshotsByProvider,
+    usageOverview?.providers,
+    usageUnsupported,
+  ]);
 
   const isRefreshingProvider = Boolean(
-    effectiveProviderId && refreshingIds.includes(effectiveProviderId),
+    effectiveProviderId &&
+      (refreshingIds.includes(effectiveScopeKey) || refreshingIds.includes(effectiveProviderId)),
   );
+
+  const otherCachedAccounts = React.useMemo(() => {
+    if (!effectiveProviderId || enabledEngineAccounts.length < 2) return [];
+    const computeTightest = (snap: ProviderQuotaSnapshotDto | null | undefined): number | null => {
+      if (!snap || snap.windows.length === 0) return null;
+      let peakUsed = -1;
+      for (const w of snap.windows) {
+        if (Number.isFinite(w.usedPercent) && w.usedPercent > peakUsed) {
+          peakUsed = w.usedPercent;
+        }
+      }
+      if (peakUsed < 0) return null;
+      return Math.max(0, Math.min(100, Math.round(100 - peakUsed)));
+    };
+    return enabledEngineAccounts
+      .filter((acct) => normalizeAccountId(acct.accountId) !== effectiveAccountId)
+      .map((acct) => {
+        const aid = normalizeAccountId(acct.accountId);
+        const key = accountScopeKey(effectiveProviderId, aid);
+        const snap =
+          snapshotsByProvider[key] ??
+          usageOverview?.providers.find((p) => accountScopeKey(p.providerId, p.accountId) === key) ??
+          null;
+        return {
+          accountId: aid,
+          label: acct.label || (aid === 'default' ? '本机默认账号' : aid),
+          authState: acct.authState,
+          scopeKey: key,
+          remainingPercent: computeTightest(snap),
+          refreshing: refreshingIds.includes(key),
+        };
+      });
+  }, [
+    effectiveAccountId,
+    effectiveProviderId,
+    enabledEngineAccounts,
+    refreshingIds,
+    snapshotsByProvider,
+    usageOverview?.providers,
+  ]);
 
   // 广播浮层遮挡信号（避免 Electron 原生 WebContentsView 穿透弹层）
   const anyLocalPopoverOpen = quotaOpen || ctxOpen;
@@ -338,13 +438,17 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
     };
   }, [anyLocalPopoverOpen]);
 
-  // 选定助手、切节点或打开浮卡时受控单助手刷新（不拉全量总览，不阻塞输入）
+  // 选定助手、切节点或打开浮卡时受控单账号刷新（不拉全量总览，不阻塞输入）
   React.useEffect(() => {
     if (!effectiveProviderId || !isLiveCandidate || usageUnsupported) return;
     if (connection.status !== 'connected') return;
-    void ensureProviderQuota(effectiveProviderId, { force: false });
+    void ensureProviderQuota(effectiveProviderId, {
+      accountId: effectiveAccountId,
+      force: false,
+    });
   }, [
     connection.status,
+    effectiveAccountId,
     effectiveProviderId,
     ensureProviderQuota,
     isLiveCandidate,
@@ -366,10 +470,14 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
       return;
     }
     if (prev === 'TURN_STATUS_RUNNING' && curr && curr !== 'TURN_STATUS_RUNNING') {
-      void ensureProviderQuota(effectiveProviderId, { force: false });
+      void ensureProviderQuota(effectiveProviderId, {
+        accountId: effectiveAccountId,
+        force: false,
+      });
     }
   }, [
     connection.status,
+    effectiveAccountId,
     effectiveProviderId,
     ensureProviderQuota,
     isLiveCandidate,
@@ -402,11 +510,14 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
     const timer = window.setTimeout(() => {
       setNowMs(Date.now());
       if (useConnectionStore.getState().connection.status === 'connected') {
-        void ensureProviderQuota(effectiveProviderId, { force: false });
+        void ensureProviderQuota(effectiveProviderId, {
+          accountId: effectiveAccountId,
+          force: false,
+        });
       }
     }, delay);
     return () => window.clearTimeout(timer);
-  }, [effectiveProviderId, ensureProviderQuota, providerSnapshot]);
+  }, [effectiveAccountId, effectiveProviderId, ensureProviderQuota, providerSnapshot]);
 
   // 浮卡打开时低频校准同步时间与倒计时显示
   React.useEffect(() => {
@@ -509,16 +620,16 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
     setQuotaOpen(false);
     setCtxOpen(false);
     if (!activeNodeId || typeof window === 'undefined') return;
-    const query = effectiveProviderId
-      ? `?provider=${encodeURIComponent(effectiveProviderId)}`
+    const query = effectiveScopeKey
+      ? `?provider=${encodeURIComponent(effectiveScopeKey)}`
       : '';
     window.location.hash = `#/nodes/${encodeURIComponent(activeNodeId)}/usage${query}`;
-  }, [activeNodeId, effectiveProviderId]);
+  }, [activeNodeId, effectiveScopeKey]);
 
   const handleManualRefreshQuota = React.useCallback(() => {
     if (!effectiveProviderId || isRefreshingProvider || isCoolingDown) return;
-    void refreshQuota(effectiveProviderId, true);
-  }, [effectiveProviderId, isCoolingDown, isRefreshingProvider, refreshQuota]);
+    void refreshQuota(effectiveProviderId, true, effectiveAccountId);
+  }, [effectiveAccountId, effectiveProviderId, isCoolingDown, isRefreshingProvider, refreshQuota]);
 
   const showLeftQuota =
     !usageUnsupported &&
@@ -683,11 +794,13 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
               data-slot="context-strip-quota-popover"
               className="composer-baseui-popup popover-glass w-[min(360px,calc(100vw-24px))] max-h-[min(420px,calc(100svh-120px))] overflow-y-auto rounded-xl border border-[var(--popover-border)] p-3 text-[12px] text-popover-foreground outline-none select-none"
             >
-              {/* 顶行：助手名 + 套餐铭牌 + 关闭按钮 */}
+              {/* 顶行：助手名（多账号时含账号别名）+ 套餐铭牌 + 关闭按钮 */}
               <div className="flex items-center justify-between gap-2">
                 <div className="flex min-w-0 items-center gap-1.5">
                   <span className="truncate text-[13px] font-medium text-foreground">
-                    {displayName}
+                    {enabledEngineAccounts.length >= 2
+                      ? `${displayName} · ${effectiveAccountLabel}`
+                      : displayName}
                   </span>
                   {providerSnapshot?.planLabel ? (
                     <span className="shrink-0 rounded-sm bg-secondary px-1.5 py-0.5 text-[10.5px] font-medium text-secondary-foreground">
@@ -810,6 +923,118 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
                           : '暂无法获取当前助手的订阅额度。')}
                 </p>
               )}
+
+              {/* 多账号场景：只读缓存的其他账号余量列表（打开绝不自动群刷）+ 低余量一键换号继续 CTA */}
+              {otherCachedAccounts.length > 0 ? (() => {
+                const currentTightestRemaining =
+                  quotaSummary.kind === 'window' ? quotaSummary.remainingPercent : null;
+                const bestSwitchCandidate =
+                  onSwitchAccount &&
+                  currentTightestRemaining !== null &&
+                  currentTightestRemaining <= 15
+                    ? [...otherCachedAccounts]
+                        .filter(
+                          (item) =>
+                            item.authState === 'HARNESS_AUTH_STATE_AUTHENTICATED' &&
+                            item.remainingPercent !== null &&
+                            item.remainingPercent > currentTightestRemaining,
+                        )
+                        .sort((a, b) => (b.remainingPercent ?? 0) - (a.remainingPercent ?? 0))[0] ??
+                      null
+                    : null;
+
+                return (
+                  <div
+                    data-slot="context-strip-other-accounts"
+                    className="mt-3 space-y-2 border-t border-border/70 pt-2.5"
+                  >
+                    {bestSwitchCandidate ? (
+                      <button
+                        type="button"
+                        data-slot="context-strip-switch-account-cta"
+                        onClick={() => {
+                          setQuotaOpen(false);
+                          onSwitchAccount?.({
+                            accountId: bestSwitchCandidate.accountId,
+                            label: bestSwitchCandidate.label,
+                          });
+                        }}
+                        className="flex w-full items-center justify-between gap-2 rounded-lg border border-primary/35 bg-primary/10 px-2.5 py-2 text-left text-[11.5px] font-medium text-primary tx-fast hover:bg-primary/15 cursor-pointer"
+                      >
+                        <span className="truncate">
+                          切换到「{bestSwitchCandidate.label}」继续对话（剩余{' '}
+                          {bestSwitchCandidate.remainingPercent}%）
+                        </span>
+                        <ArrowRight className="size-3.5 shrink-0" strokeWidth={1.8} />
+                      </button>
+                    ) : null}
+
+                    <div className="text-[11px] font-medium text-muted-foreground">
+                      其他账号余量（缓存）
+                    </div>
+                    <div className="space-y-1">
+                      {otherCachedAccounts.map((other) => (
+                        <div
+                          key={other.accountId}
+                          data-slot={`context-strip-other-account-${other.accountId}`}
+                          className="flex items-center justify-between gap-2 rounded-md bg-muted/40 px-2 py-1.5 text-[11.5px]"
+                        >
+                          <span className="min-w-0 flex-1 truncate text-foreground">
+                            {other.label}
+                          </span>
+                          <div className="flex shrink-0 items-center gap-1.5">
+                            <span
+                              className={cn(
+                                'font-mono text-[11px] tabular',
+                                other.remainingPercent === null
+                                  ? 'text-muted-foreground'
+                                  : other.remainingPercent <= 15
+                                    ? 'text-destructive'
+                                    : other.remainingPercent <= 30
+                                      ? 'text-[var(--verdor-amber)]'
+                                      : 'text-foreground',
+                              )}
+                            >
+                              {other.remainingPercent !== null
+                                ? `剩余 ${other.remainingPercent}%`
+                                : '未同步'}
+                            </span>
+                            <button
+                              type="button"
+                              title={`刷新「${other.label}」额度`}
+                              disabled={other.refreshing}
+                              onClick={() =>
+                                void refreshQuota(effectiveProviderId, true, other.accountId)
+                              }
+                              className="inline-flex size-5 items-center justify-center rounded text-muted-foreground tx-fast hover:bg-accent hover:text-foreground cursor-pointer disabled:opacity-45"
+                            >
+                              <RefreshCw
+                                className={cn('size-3', other.refreshing && 'spin-slow')}
+                                strokeWidth={1.75}
+                              />
+                            </button>
+                            {onSwitchAccount ? (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setQuotaOpen(false);
+                                  onSwitchAccount({
+                                    accountId: other.accountId,
+                                    label: other.label,
+                                  });
+                                }}
+                                className="rounded px-1.5 py-0.5 text-[10.5px] font-medium text-primary tx-fast hover:bg-primary/10 cursor-pointer"
+                              >
+                                切换
+                              </button>
+                            ) : null}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })() : null}
 
               {/* 底栏：上次同步时间 + 受控刷新 + 查看全部用量 */}
               <div className="mt-3 flex items-center justify-between gap-2 border-t border-border/70 pt-2 text-[11px]">

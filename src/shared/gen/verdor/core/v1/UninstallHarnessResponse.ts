@@ -6,6 +6,9 @@ export interface UninstallHarnessResponse {
   'uninstalled'?: (boolean);
   'fallbackSource'?: (string);
   'message'?: (string);
+  'configMigrated'?: (boolean);
+  'migratedFields'?: (string)[];
+  'requiresReauthHint'?: (boolean);
 }
 
 export interface UninstallHarnessResponse__Output {
@@ -13,4 +16,7 @@ export interface UninstallHarnessResponse__Output {
   'uninstalled': (boolean);
   'fallbackSource': (string);
   'message': (string);
+  'configMigrated': (boolean);
+  'migratedFields': (string)[];
+  'requiresReauthHint': (boolean);
 }

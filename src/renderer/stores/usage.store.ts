@@ -11,6 +11,9 @@
 
 import { create } from 'zustand';
 import {
+  accountScopeKey,
+  DEFAULT_HARNESS_ACCOUNT_ID,
+  normalizeAccountId,
   normalizeProviderUsageDetail,
   normalizeQuotaThresholdNotice,
   normalizeRefreshProviderQuota,
@@ -34,9 +37,11 @@ import { useConnectionStore } from './connection.store';
 /** 每日趋势图指标切换键。 */
 export type UsageChartMetric = 'tokens' | 'cost';
 
-/** 供侧栏与对话底栏原子订阅的单服务商配额预警快照。 */
+/** 供侧栏与对话底栏原子订阅的单服务商/单账号配额预警快照。 */
 export interface QuotaAlertEntry {
   readonly providerId: string;
+  readonly accountId: string;
+  readonly accountLabel: string;
   readonly displayName: string;
   readonly windowId: string;
   readonly usedPercent: number;
@@ -44,14 +49,34 @@ export interface QuotaAlertEntry {
   readonly level: QuotaAlertLevel;
 }
 
+/** 拆解正交二层作用域键（`'codex'` -> `default`，`'codex@acct_work'` -> `acct_work`）。 */
+export function parseUsageScopeKey(scopeKey: string): {
+  readonly providerId: string;
+  readonly accountId: string;
+} {
+  const trimmed = scopeKey.trim().toLowerCase();
+  const atIdx = trimmed.indexOf('@');
+  if (atIdx > 0) {
+    return {
+      providerId: trimmed.slice(0, atIdx),
+      accountId: normalizeAccountId(trimmed.slice(atIdx + 1)),
+    };
+  }
+  return {
+    providerId: trimmed,
+    accountId: DEFAULT_HARNESS_ACCOUNT_ID,
+  };
+}
+
 /** 用量与订阅额度状态库契约。 */
 export interface UsageStoreState {
   readonly overview: UsageOverviewDto | null;
   readonly activeRange: UsageTimeRangeKey;
   readonly chartMetric: UsageChartMetric;
+  /** 当前右侧详情抽屉选中的作用域键（`providerId` 或 `${providerId}@${accountId}`）。 */
   readonly selectedProviderId: string | null;
   readonly detailByProvider: Readonly<Record<string, ProviderUsageDetailDto>>;
-  /** 按 `providerId` 独立维护的最新配额快照（无需先打开用量页即可供对话底栏实时读取）。 */
+  /** 按 `accountScopeKey(providerId, accountId)` 独立维护的最新配额快照（单账号 default 键等价于 `providerId`）。 */
   readonly snapshotsByProvider: Readonly<Record<string, ProviderQuotaSnapshotDto>>;
   readonly loading: boolean;
   readonly error: string | null;
@@ -64,25 +89,31 @@ export interface UsageStoreState {
 
   setActiveRange: (range: UsageTimeRangeKey) => void;
   setChartMetric: (metric: UsageChartMetric) => void;
-  setSelectedProviderId: (providerId: string | null) => void;
+  setSelectedProviderId: (providerIdOrScopeKey: string | null) => void;
   loadOverview: (overrideRange?: UsageTimeRangeKey) => Promise<UsageOverviewDto | null>;
   refreshQuota: (
     providerId?: string,
     force?: boolean,
+    accountId?: string,
   ) => Promise<RefreshProviderQuotaResult | null>;
   /**
-   * 为指定助手执行受控按需缓存读取：快照缺失、不完整、过有效期或跨过重置点时仅刷新该单助手，
+   * 为指定助手（可选指定账号）执行受控按需缓存读取：快照缺失、不完整、过有效期或跨过重置点时仅刷新该目标，
    * 绝不拉取全量总览，也不绕过服务端硬冷却。
    */
   ensureProviderQuota: (
     providerId: string,
-    options?: { readonly force?: boolean; readonly maxAgeMs?: number },
+    options?: {
+      readonly accountId?: string;
+      readonly force?: boolean;
+      readonly maxAgeMs?: number;
+    },
   ) => Promise<ProviderQuotaSnapshotDto | null>;
-  /** 认证切换或登出时立即清除指定助手的本地缓存、详情与告警，防止旧账号数字闪现。 */
-  invalidateProvider: (providerId: string) => void;
+  /** 认证切换、账号改名或登出时立即清除指定助手（或单账号）的本地缓存、详情与告警，防止旧数字闪现。 */
+  invalidateProvider: (providerId: string, accountId?: string) => void;
   loadProviderDetail: (
-    providerId: string,
+    providerIdOrScopeKey: string,
     overrideRange?: UsageTimeRangeKey,
+    accountId?: string,
   ) => Promise<ProviderUsageDetailDto | null>;
   applyQuotaThresholdNotice: (notice: QuotaThresholdNoticeDto | Record<string, unknown>) => void;
   handleNotice: (frame: NoticeFrame__Output) => void;
@@ -128,6 +159,8 @@ export function deriveProviderQuotaAlert(
 
   return {
     providerId,
+    accountId: normalizeAccountId(snapshot.accountId),
+    accountLabel: snapshot.accountLabel || '',
     displayName: snapshot.displayName || providerId,
     windowId: peakWindow.windowId,
     usedPercent: peakWindow.usedPercent,
@@ -137,7 +170,7 @@ export function deriveProviderQuotaAlert(
 }
 
 /**
- * 由服务商快照列表构建按 `providerId` 索引的预警映射表。
+ * 由服务商快照列表构建按 `accountScopeKey(providerId, accountId)` 索引的预警映射表。
  */
 export function buildQuotaAlertsMap(
   providers: readonly ProviderQuotaSnapshotDto[],
@@ -146,7 +179,7 @@ export function buildQuotaAlertsMap(
   for (const snapshot of providers) {
     const alert = deriveProviderQuotaAlert(snapshot);
     if (alert) {
-      next[alert.providerId] = alert;
+      next[accountScopeKey(alert.providerId, alert.accountId)] = alert;
     }
   }
   return next;
@@ -196,23 +229,25 @@ function mergeProviderSnapshots(
   refreshed: readonly ProviderQuotaSnapshotDto[],
 ): readonly ProviderQuotaSnapshotDto[] {
   if (refreshed.length === 0) return existing;
-  const byId = new Map<string, ProviderQuotaSnapshotDto>();
+  const byKey = new Map<string, ProviderQuotaSnapshotDto>();
   for (const snap of refreshed) {
     if (snap.providerId) {
-      byId.set(snap.providerId, snap);
+      byKey.set(accountScopeKey(snap.providerId, snap.accountId), snap);
     }
   }
   const seen = new Set<string>();
   const merged = existing.map((item) => {
-    const replacement = byId.get(item.providerId);
+    const key = accountScopeKey(item.providerId, item.accountId);
+    const replacement = byKey.get(key);
     if (replacement) {
-      seen.add(item.providerId);
+      seen.add(key);
       return replacement;
     }
     return item;
   });
   for (const snap of refreshed) {
-    if (snap.providerId && !seen.has(snap.providerId)) {
+    const key = accountScopeKey(snap.providerId, snap.accountId);
+    if (snap.providerId && !seen.has(key)) {
       merged.push(snap);
     }
   }
@@ -303,8 +338,8 @@ export const useUsageStore = create<UsageStoreState>((set, get) => ({
           ...prev.snapshotsByProvider,
         };
         for (const snap of overview.providers) {
-          const pid = snap.providerId.trim().toLowerCase();
-          if (pid) nextSnapshots[pid] = snap;
+          const key = accountScopeKey(snap.providerId, snap.accountId);
+          if (key) nextSnapshots[key] = snap;
         }
         return {
           overview,
@@ -339,8 +374,22 @@ export const useUsageStore = create<UsageStoreState>((set, get) => ({
     }
   },
 
-  refreshQuota: async (providerId, force = false) => {
-    const targetId = providerId?.trim() ?? '';
+  refreshQuota: async (providerId, force = false, accountId) => {
+    const rawTarget = providerId?.trim() ?? '';
+    const parsed = rawTarget ? parseUsageScopeKey(rawTarget) : { providerId: '', accountId: '' };
+    const targetId = parsed.providerId;
+    const explicitAccountId =
+      accountId !== undefined
+        ? accountId.trim()
+        : rawTarget.includes('@')
+          ? parsed.accountId
+          : '';
+    const trackKey = targetId
+      ? explicitAccountId
+        ? accountScopeKey(targetId, explicitAccountId)
+        : targetId
+      : '';
+
     const client = getVerdorClient();
     const invoke =
       typeof client.refreshProviderQuota === 'function'
@@ -359,11 +408,11 @@ export const useUsageStore = create<UsageStoreState>((set, get) => ({
     const expectedNode = resolveNodeKey();
     const myResetGen = storeResetGen;
 
-    if (targetId) {
+    if (trackKey) {
       set((prev) => ({
-        refreshingIds: prev.refreshingIds.includes(targetId)
+        refreshingIds: prev.refreshingIds.includes(trackKey)
           ? prev.refreshingIds
-          : [...prev.refreshingIds, targetId],
+          : [...prev.refreshingIds, trackKey],
         error: null,
       }));
     } else {
@@ -371,7 +420,11 @@ export const useUsageStore = create<UsageStoreState>((set, get) => ({
     }
 
     try {
-      const raw = await invoke({ providerId: targetId, force });
+      const raw = await invoke({
+        providerId: targetId,
+        ...(explicitAccountId ? { accountId: explicitAccountId } : {}),
+        force,
+      });
       if (myResetGen !== storeResetGen || resolveNodeKey() !== expectedNode) {
         return null;
       }
@@ -395,23 +448,24 @@ export const useUsageStore = create<UsageStoreState>((set, get) => ({
         for (const snap of result.providers) {
           const pid = snap.providerId.trim().toLowerCase();
           if (!pid) continue;
-          nextSnapshots[pid] = snap;
-          const existingDetail = prev.detailByProvider[snap.providerId] ?? prev.detailByProvider[pid];
+          const scopeKey = accountScopeKey(pid, snap.accountId);
+          nextSnapshots[scopeKey] = snap;
+          const existingDetail = prev.detailByProvider[scopeKey] ?? (normalizeAccountId(snap.accountId) === DEFAULT_HARNESS_ACCOUNT_ID ? prev.detailByProvider[snap.providerId] : undefined);
           if (existingDetail) {
             if (!detailsChanged) {
               nextDetails = { ...prev.detailByProvider };
               detailsChanged = true;
             }
-            (nextDetails as Record<string, ProviderUsageDetailDto>)[snap.providerId] = {
+            (nextDetails as Record<string, ProviderUsageDetailDto>)[scopeKey] = {
               ...existingDetail,
               snapshot: snap,
             };
           }
           const alert = deriveProviderQuotaAlert(snap);
           if (alert) {
-            nextAlerts[snap.providerId] = alert;
+            nextAlerts[scopeKey] = alert;
           } else {
-            delete nextAlerts[snap.providerId];
+            delete nextAlerts[scopeKey];
           }
         }
 
@@ -422,8 +476,8 @@ export const useUsageStore = create<UsageStoreState>((set, get) => ({
           quotaAlertsByProvider: nextAlerts,
           unsupportedByOldDaemon: false,
           error: null,
-          ...(targetId
-            ? { refreshingIds: removeId(prev.refreshingIds, targetId) }
+          ...(trackKey
+            ? { refreshingIds: removeId(prev.refreshingIds, trackKey) }
             : { refreshingAll: false }),
         };
       });
@@ -436,16 +490,16 @@ export const useUsageStore = create<UsageStoreState>((set, get) => ({
         set((prev) => ({
           unsupportedByOldDaemon: true,
           error: null,
-          ...(targetId
-            ? { refreshingIds: removeId(prev.refreshingIds, targetId) }
+          ...(trackKey
+            ? { refreshingIds: removeId(prev.refreshingIds, trackKey) }
             : { refreshingAll: false }),
         }));
         return null;
       }
       set((prev) => ({
         error: err instanceof Error ? err.message : String(err),
-        ...(targetId
-          ? { refreshingIds: removeId(prev.refreshingIds, targetId) }
+        ...(trackKey
+          ? { refreshingIds: removeId(prev.refreshingIds, trackKey) }
           : { refreshingAll: false }),
       }));
       return null;
@@ -455,12 +509,16 @@ export const useUsageStore = create<UsageStoreState>((set, get) => ({
   ensureProviderQuota: async (providerId, options) => {
     const pid = providerId.trim().toLowerCase();
     if (!pid) return null;
+    const aid = normalizeAccountId(options?.accountId);
+    const scopeKey = accountScopeKey(pid, aid);
     const state = get();
     if (state.unsupportedByOldDaemon) return null;
 
     const existing =
-      state.snapshotsByProvider[pid] ??
-      state.overview?.providers.find((p) => p.providerId.trim().toLowerCase() === pid) ??
+      state.snapshotsByProvider[scopeKey] ??
+      state.overview?.providers.find(
+        (p) => accountScopeKey(p.providerId, p.accountId) === scopeKey,
+      ) ??
       null;
 
     const force = Boolean(options?.force);
@@ -482,38 +540,60 @@ export const useUsageStore = create<UsageStoreState>((set, get) => ({
       }
     }
 
-    if (state.refreshingIds.includes(pid) || state.refreshingAll) {
+    if (
+      state.refreshingIds.includes(scopeKey) ||
+      state.refreshingIds.includes(pid) ||
+      state.refreshingAll
+    ) {
       return existing;
     }
 
-    const res = await get().refreshQuota(pid, force);
+    const res = await get().refreshQuota(
+      pid,
+      force,
+      options?.accountId !== undefined ? aid : undefined,
+    );
     if (!res) {
-      return get().snapshotsByProvider[pid] ?? existing;
+      return get().snapshotsByProvider[scopeKey] ?? existing;
     }
     return (
-      res.providers.find((p) => p.providerId.trim().toLowerCase() === pid) ??
-      get().snapshotsByProvider[pid] ??
+      res.providers.find((p) => accountScopeKey(p.providerId, p.accountId) === scopeKey) ??
+      get().snapshotsByProvider[scopeKey] ??
       existing
     );
   },
 
-  invalidateProvider: (providerId) => {
+  invalidateProvider: (providerId, accountId) => {
     const pid = providerId.trim().toLowerCase();
     if (!pid) return;
+    const targetAid = accountId ? normalizeAccountId(accountId) : null;
+    const targetKey = targetAid ? accountScopeKey(pid, targetAid) : null;
+    const matchesTarget = (key: string) => {
+      if (targetKey) {
+        return key.toLowerCase() === targetKey;
+      }
+      const lower = key.toLowerCase();
+      return lower === pid || lower.startsWith(`${pid}@`);
+    };
+
     set((prev) => {
-      const nextSnapshots = { ...prev.snapshotsByProvider };
-      delete nextSnapshots[pid];
-      const nextDetails = { ...prev.detailByProvider };
-      delete nextDetails[pid];
-      delete nextDetails[providerId];
-      const nextAlerts = { ...prev.quotaAlertsByProvider };
-      delete nextAlerts[pid];
-      delete nextAlerts[providerId];
+      const nextSnapshots: Record<string, ProviderQuotaSnapshotDto> = {};
+      for (const [k, v] of Object.entries(prev.snapshotsByProvider)) {
+        if (!matchesTarget(k)) nextSnapshots[k] = v;
+      }
+      const nextDetails: Record<string, ProviderUsageDetailDto> = {};
+      for (const [k, v] of Object.entries(prev.detailByProvider)) {
+        if (!matchesTarget(k)) nextDetails[k] = v;
+      }
+      const nextAlerts: Record<string, QuotaAlertEntry> = {};
+      for (const [k, v] of Object.entries(prev.quotaAlertsByProvider)) {
+        if (!matchesTarget(k)) nextAlerts[k] = v;
+      }
       const nextOverview = prev.overview
         ? {
             ...prev.overview,
             providers: prev.overview.providers.filter(
-              (p) => p.providerId.trim().toLowerCase() !== pid,
+              (p) => !matchesTarget(accountScopeKey(p.providerId, p.accountId)),
             ),
           }
         : prev.overview;
@@ -526,9 +606,18 @@ export const useUsageStore = create<UsageStoreState>((set, get) => ({
     });
   },
 
-  loadProviderDetail: async (providerId, overrideRange) => {
-    const trimmedId = providerId.trim();
-    if (!trimmedId) return null;
+  loadProviderDetail: async (providerIdOrScopeKey, overrideRange, explicitAccountId) => {
+    const trimmed = providerIdOrScopeKey.trim();
+    if (!trimmed) return null;
+    const parsed = parseUsageScopeKey(trimmed);
+    const providerId = parsed.providerId;
+    const accountId =
+      explicitAccountId !== undefined
+        ? normalizeAccountId(explicitAccountId)
+        : trimmed.includes('@')
+          ? parsed.accountId
+          : '';
+    const scopeKey = accountId ? accountScopeKey(providerId, accountId) : providerId;
 
     const range = overrideRange ?? get().activeRange;
     const client = getVerdorClient();
@@ -552,11 +641,12 @@ export const useUsageStore = create<UsageStoreState>((set, get) => ({
 
     const gen = ++detailGen;
     const expectedNode = resolveNodeKey();
-    set({ detailLoadingProviderId: trimmedId, detailError: null });
+    set({ detailLoadingProviderId: scopeKey, detailError: null });
 
     try {
       const raw = await invoke({
-        providerId: trimmedId,
+        providerId,
+        ...(accountId ? { accountId } : {}),
         range,
         tzOffsetMinutes: -new Date().getTimezoneOffset(),
       });
@@ -571,15 +661,15 @@ export const useUsageStore = create<UsageStoreState>((set, get) => ({
         };
         let nextOverview = prev.overview;
         if (detail.snapshot && detail.snapshot.providerId) {
-          const snapPid = detail.snapshot.providerId.trim().toLowerCase();
-          if (snapPid) {
-            nextSnapshots[snapPid] = detail.snapshot;
+          const snapKey = accountScopeKey(detail.snapshot.providerId, detail.snapshot.accountId);
+          if (snapKey) {
+            nextSnapshots[snapKey] = detail.snapshot;
           }
           const alert = deriveProviderQuotaAlert(detail.snapshot);
           if (alert) {
-            nextAlerts[detail.snapshot.providerId] = alert;
+            nextAlerts[snapKey] = alert;
           } else {
-            delete nextAlerts[detail.snapshot.providerId];
+            delete nextAlerts[snapKey];
           }
           if (prev.overview) {
             nextOverview = {
@@ -591,7 +681,7 @@ export const useUsageStore = create<UsageStoreState>((set, get) => ({
         return {
           detailByProvider: {
             ...prev.detailByProvider,
-            [trimmedId]: detail,
+            [scopeKey]: detail,
           },
           snapshotsByProvider: nextSnapshots,
           overview: nextOverview,
@@ -626,18 +716,21 @@ export const useUsageStore = create<UsageStoreState>((set, get) => ({
     const notice = normalizeQuotaThresholdNotice(rawNotice);
     const providerId = notice.providerId.trim();
     if (!providerId) return;
+    const scopeKey = accountScopeKey(providerId, notice.accountId);
 
     const level = resolveNoticeAlertLevel(notice);
     set((prev) => {
-      const existing = prev.quotaAlertsByProvider[providerId];
+      const existing = prev.quotaAlertsByProvider[scopeKey];
       if (!level) {
         if (!existing) return prev;
         const next = { ...prev.quotaAlertsByProvider };
-        delete next[providerId];
+        delete next[scopeKey];
         return { quotaAlertsByProvider: next };
       }
       const nextEntry: QuotaAlertEntry = {
         providerId,
+        accountId: normalizeAccountId(notice.accountId),
+        accountLabel: notice.accountLabel || existing?.accountLabel || '',
         displayName: notice.displayName || existing?.displayName || providerId,
         windowId: notice.windowId || existing?.windowId || '',
         usedPercent: notice.usedPercent,
@@ -647,7 +740,7 @@ export const useUsageStore = create<UsageStoreState>((set, get) => ({
       return {
         quotaAlertsByProvider: {
           ...prev.quotaAlertsByProvider,
-          [providerId]: nextEntry,
+          [scopeKey]: nextEntry,
         },
       };
     });
@@ -658,7 +751,11 @@ export const useUsageStore = create<UsageStoreState>((set, get) => ({
       const notice = normalizeQuotaThresholdNotice(frame.quotaThreshold);
       get().applyQuotaThresholdNotice(notice);
       if (notice.providerId) {
-        void get().ensureProviderQuota(notice.providerId, { force: false, maxAgeMs: 0 });
+        void get().ensureProviderQuota(notice.providerId, {
+          accountId: notice.accountId,
+          force: false,
+          maxAgeMs: 0,
+        });
       }
     } else if (
       (frame.payload === 'harnessCatalogChanged' || Boolean(frame.harnessCatalogChanged)) &&
@@ -666,8 +763,15 @@ export const useUsageStore = create<UsageStoreState>((set, get) => ({
     ) {
       const action = (frame.harnessCatalogChanged.action || '').trim().toLowerCase();
       const pid = (frame.harnessCatalogChanged.providerId || '').trim().toLowerCase();
-      if (pid && (action === 'auth_updated' || action === 'logged_out')) {
-        get().invalidateProvider(pid);
+      const aid = (frame.harnessCatalogChanged.accountId || '').trim().toLowerCase();
+      if (
+        pid &&
+        (action === 'auth_updated' ||
+          action === 'logged_out' ||
+          action === 'account_updated' ||
+          action === 'migrated_to_system')
+      ) {
+        get().invalidateProvider(pid, aid || undefined);
       }
     }
   },

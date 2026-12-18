@@ -198,6 +198,8 @@ function makeSession(overrides: Partial<SessionSummary__Output> = {}): SessionSu
     segmentCount: 0,
     pendingContinuationId: '',
     continuationState: 'CONTINUATION_PHASE_UNSPECIFIED',
+    accountId: 'default',
+    accountLabel: '',
     ...overrides,
   };
 }

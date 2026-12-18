@@ -22,6 +22,7 @@ export interface CreateSessionRequest {
   'handoverToUserAfterFirstTurn'?: (boolean);
   'providerId'?: (string);
   'titleIsPreview'?: (boolean);
+  'accountId'?: (string);
 }
 
 export interface CreateSessionRequest__Output {
@@ -42,4 +43,5 @@ export interface CreateSessionRequest__Output {
   'handoverToUserAfterFirstTurn': (boolean);
   'providerId': (string);
   'titleIsPreview': (boolean);
+  'accountId': (string);
 }

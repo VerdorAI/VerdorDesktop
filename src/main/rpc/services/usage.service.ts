@@ -82,6 +82,7 @@ export class UsageRpcService {
       conn.usage.refreshProviderQuota(
         {
           providerId: req?.providerId?.trim() ?? '',
+          ...(req?.accountId?.trim() ? { accountId: req.accountId.trim() } : {}),
           force: Boolean(req?.force),
         },
         conn.buildMetadata(),
@@ -109,6 +110,7 @@ export class UsageRpcService {
       conn.usage.getProviderUsageDetail(
         {
           providerId: req.providerId.trim(),
+          ...(req.accountId?.trim() ? { accountId: req.accountId.trim() } : {}),
           range: toProtoUsageTimeRange(req.range),
           tzOffsetMinutes: req.tzOffsetMinutes ?? -new Date().getTimezoneOffset(),
         },

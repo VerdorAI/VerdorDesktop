@@ -17,6 +17,11 @@ import {
   Sparkles,
   Zap,
 } from 'lucide-react';
+import {
+  accountScopeKey,
+  normalizeAccountId,
+  type HarnessAccountSummary__Output,
+} from '@shared/types/index';
 import { ModelBrandIcon } from '@/components/icons/index';
 import {
   PopoverActionRow,
@@ -30,6 +35,7 @@ import { cn } from '@/lib/utils';
 import { getVerdorClient } from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
 import { useUiStore } from '@/stores/ui.store';
+import { useUsageStore } from '@/stores/usage.store';
 import { ProviderBrandBadge } from './ProviderSelectorPopover';
 import {
   filterVisibleProviders,
@@ -55,6 +61,10 @@ import {
 export interface ContinuationTargetSelection {
   /** 目标具名智能体条目。 */
   readonly provider: NamedProviderEntry;
+  /** 可选目标账号 ID（`design/0068`，用于同引擎跨账号接续或指定目标渠道账号）。 */
+  readonly accountId?: string;
+  /** 可选目标账号展示别名。 */
+  readonly accountLabel?: string;
   /** 模型配置项原始选项值（可能为 `provider::modelId` 复合格式）。 */
   readonly modelValue: string;
   /** 面向界面的目标模型展示名。 */
@@ -81,6 +91,10 @@ export interface ModelConfigPopoverProps {
   readOnlyProvider?: boolean;
   /** 欢迎态切换选中某个可用或待授权 Provider 时触发。 */
   onSelectProvider?: (provider: NamedProviderEntry) => void;
+  /** 当前引擎选中的账号 ID（`design/0068`，欢迎态为草稿选择，对话态为当前会话绑定账号）。 */
+  selectedAccountId?: string;
+  /** 欢迎态切换多账号引擎的当前选中账号时触发。 */
+  onSelectAccount?: (providerId: string, accountId: string) => void;
   /** 是否允许在对话态预览其他智能体时点选具体模型发起跨渠道对话接续（`design/0050`）。 */
   continuationEnabled?: boolean;
   /** 对话态点选目标渠道具体模型时触发（不修改当前会话配置与偏好，仅进入确认面板）。 */
@@ -88,6 +102,7 @@ export interface ModelConfigPopoverProps {
   /** 当前已选但尚未确认提交的待切换目标（用于保持「当前」与「待切换」清晰标识）。 */
   pendingContinuationTarget?: {
     readonly providerId: string;
+    readonly accountId?: string;
     readonly modelValue?: string;
     readonly modelId?: string;
   } | null;
@@ -204,6 +219,8 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
   providers,
   readOnlyProvider,
   onSelectProvider,
+  selectedAccountId,
+  onSelectAccount,
   continuationEnabled = false,
   onSelectContinuationTarget,
   pendingContinuationTarget = null,
@@ -220,7 +237,12 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
 }) => {
   const [open, setOpen] = React.useState(defaultOpen);
   const [previewProviderId, setPreviewProviderId] = React.useState<string | null>(null);
+  const [previewAccountByProvider, setPreviewAccountByProvider] = React.useState<
+    Record<string, string>
+  >({});
   const [activePane, setActivePane] = React.useState<'providers' | 'models'>('models');
+  const connectionHarnesses = useConnectionStore((s) => s.connection.harnesses);
+  const snapshotsByProvider = useUsageStore((s) => s.snapshotsByProvider);
   const configOptions = React.useMemo(
     () =>
       allConfigOptions.filter(
@@ -592,6 +614,42 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
     [disabled, isPreviewingOtherInChat, onChangeOption, provider.providerId],
   );
 
+  const inspectedHarness = React.useMemo(() => {
+    const pid = inspectedProvider.providerId.trim().toLowerCase();
+    return (
+      connectionHarnesses.find((h) => h.id.trim().toLowerCase() === pid) ?? null
+    );
+  }, [connectionHarnesses, inspectedProvider.providerId]);
+
+  const inspectedAccounts = React.useMemo<readonly HarnessAccountSummary__Output[]>(() => {
+    const raw = inspectedHarness?.accounts ?? [];
+    return raw.filter((acct) => acct.enabled);
+  }, [inspectedHarness?.accounts]);
+
+  const activeInspectedAccountId = React.useMemo(() => {
+    const pid = inspectedProvider.providerId.trim().toLowerCase();
+    const isSameProvider = pid === provider.providerId.trim().toLowerCase();
+    if (isSameProvider) {
+      return normalizeAccountId(selectedAccountId || inspectedHarness?.defaultAccountId);
+    }
+    return normalizeAccountId(
+      previewAccountByProvider[pid] || inspectedHarness?.defaultAccountId,
+    );
+  }, [
+    inspectedHarness?.defaultAccountId,
+    inspectedProvider.providerId,
+    previewAccountByProvider,
+    provider.providerId,
+    selectedAccountId,
+  ]);
+
+  const activeInspectedAccountLabel = React.useMemo(() => {
+    const matched = inspectedAccounts.find(
+      (a) => normalizeAccountId(a.accountId) === activeInspectedAccountId,
+    );
+    return matched?.label || (activeInspectedAccountId === 'default' ? '本机默认账号' : activeInspectedAccountId);
+  }, [activeInspectedAccountId, inspectedAccounts]);
+
   const handleSelectContinuationModel = React.useCallback(
     (choice: SessionConfigChoice) => {
       if (!canSelectContinuationTarget || !onSelectContinuationTarget) return;
@@ -600,6 +658,12 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
       const modelId = modelParts.modelId || choice.value;
       onSelectContinuationTarget({
         provider: inspectedProvider,
+        ...(inspectedAccounts.length >= 2
+          ? {
+              accountId: activeInspectedAccountId,
+              accountLabel: activeInspectedAccountLabel,
+            }
+          : {}),
         modelValue: choice.value,
         modelLabel: choice.label,
         ...(modelProvider ? { modelProvider } : {}),
@@ -988,6 +1052,112 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
                   }
                 />
               )}
+
+              {/* 1.5 多账号单行快速选号胶囊条（仅当当前查看引擎存在 >= 2 个启用账号时显示，单账号零噪音） */}
+              {inspectedAccounts.length >= 2 ? (
+                <div
+                  data-slot="model-config-account-strip"
+                  aria-label={`${inspectedProvider.displayName} 账号切换`}
+                  className="mt-1.5 flex items-center gap-1 overflow-x-auto rounded-lg border border-border/60 bg-muted/35 p-1"
+                >
+                  {inspectedAccounts.map((acct) => {
+                    const aid = normalizeAccountId(acct.accountId);
+                    const isSameProvider =
+                      inspectedProvider.providerId.trim().toLowerCase() ===
+                      provider.providerId.trim().toLowerCase();
+                    const isSelectedAcct = aid === activeInspectedAccountId;
+                    const isPendingAcct =
+                      Boolean(pendingContinuationTarget) &&
+                      pendingContinuationTarget?.providerId.toLowerCase() ===
+                        inspectedProvider.providerId.trim().toLowerCase() &&
+                      normalizeAccountId(pendingContinuationTarget?.accountId) === aid;
+                    const snap =
+                      snapshotsByProvider[accountScopeKey(inspectedProvider.providerId, aid)];
+                    let tightestRem: number | null = null;
+                    if (snap && snap.windows.length > 0) {
+                      let peakUsed = -1;
+                      for (const w of snap.windows) {
+                        if (Number.isFinite(w.usedPercent) && w.usedPercent > peakUsed) {
+                          peakUsed = w.usedPercent;
+                        }
+                      }
+                      if (peakUsed >= 0) {
+                        tightestRem = Math.max(0, Math.min(100, Math.round(100 - peakUsed)));
+                      }
+                    }
+
+                    return (
+                      <button
+                        key={aid}
+                        type="button"
+                        data-slot="model-config-account-pill"
+                        data-account-id={aid}
+                        data-selected={isSelectedAcct ? 'true' : 'false'}
+                        onClick={() => {
+                          const pid = inspectedProvider.providerId.trim().toLowerCase();
+                          if (!isProviderReadOnly) {
+                            onSelectAccount?.(inspectedProvider.providerId, aid);
+                            return;
+                          }
+                          if (isSameProvider) {
+                            if (aid === normalizeAccountId(selectedAccountId)) {
+                              onCancelPendingContinuation?.();
+                              setOpen(false);
+                              return;
+                            }
+                            if (continuationEnabled && onSelectContinuationTarget) {
+                              const curChoice =
+                                modelChoices.find((c) => c.value === modelOpt?.currentValue) ??
+                                modelChoices[0];
+                              const rawVal = curChoice?.value || fallbackModelLabel || '';
+                              const parts = splitCompositeModelValue(rawVal);
+                              onSelectContinuationTarget({
+                                provider: inspectedProvider,
+                                accountId: aid,
+                                accountLabel: acct.label || aid,
+                                modelValue: rawVal,
+                                modelLabel: curChoice?.label || fallbackModelLabel || '当前模型',
+                                ...(curChoice?.providerId || parts.modelProvider
+                                  ? { modelProvider: curChoice?.providerId || parts.modelProvider }
+                                  : {}),
+                                modelId: parts.modelId || rawVal,
+                              });
+                              setOpen(false);
+                              setPreviewProviderId(null);
+                            }
+                            return;
+                          }
+                          setPreviewAccountByProvider((prev) => ({ ...prev, [pid]: aid }));
+                        }}
+                        className={cn(
+                          'inline-flex h-6 shrink-0 items-center gap-1.5 rounded-md px-2 text-[11px] font-medium tx-fast cursor-pointer',
+                          isSelectedAcct
+                            ? 'bg-card text-foreground shadow-2xs'
+                            : isPendingAcct
+                              ? 'bg-primary/12 text-primary'
+                              : 'text-muted-foreground hover:bg-accent/70 hover:text-foreground',
+                        )}
+                      >
+                        <span className="max-w-[100px] truncate">{acct.label || '本机默认账号'}</span>
+                        {tightestRem !== null ? (
+                          <span
+                            className={cn(
+                              'font-mono text-[10px] tabular',
+                              tightestRem <= 15
+                                ? 'text-destructive'
+                                : tightestRem <= 30
+                                  ? 'text-[var(--verdor-amber)]'
+                                  : 'text-muted-foreground',
+                            )}
+                          >
+                            {tightestRem}%
+                          </span>
+                        ) : null}
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : null}
 
               {errorText ? (
                 <div

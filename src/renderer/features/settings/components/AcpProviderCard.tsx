@@ -62,6 +62,8 @@ export interface AcpProviderCardProps {
   readonly catalogUpdate?: HarnessCatalogVersionEntry__Output | null;
   /** 点击「登录」按钮时打开统一流式认证弹窗的回调。 */
   readonly onOpenAuth: (harness: HarnessInfo__Output) => void;
+  /** 点击进入二级引擎详情设置页的回调（传入时卡片以纯粹的一级概览行渲染，零内联展开表单）。 */
+  readonly onOpenDetail?: (harness: HarnessInfo__Output) => void;
   /** 点击「编辑」自定义助手的回调。 */
   readonly onEditCustom?: (meta: CustomAcpProviderSummary__Output) => void;
   /** 配置或安装状态变更后触发的刷新回调。 */
@@ -159,6 +161,7 @@ export const AcpProviderCard: React.FC<AcpProviderCardProps> = ({
   customMeta,
   catalogUpdate,
   onOpenAuth,
+  onOpenDetail,
   onEditCustom,
   onMutated,
 }) => {
@@ -535,6 +538,178 @@ export const AcpProviderCard: React.FC<AcpProviderCardProps> = ({
     }
   }, [deletingCustom, harness.displayName, harness.id, onMutated, pushToast]);
 
+  const isSystemOnly = Boolean(harness.hasSystemBinary && !hasManagedCopy);
+  const isDualSource = Boolean(harness.hasSystemBinary && hasManagedCopy);
+  const accountCount = Math.max(
+    harness.accounts?.length ?? 0,
+    configEntry?.accountCount ?? 0,
+  );
+  const defaultAccountLabel = React.useMemo(() => {
+    const accounts = harness.accounts ?? [];
+    if (accounts.length < 2) return '';
+    const defId = (harness.defaultAccountId || configEntry?.defaultAccountId || 'default').toLowerCase();
+    const matched = accounts.find((a) => (a.accountId || 'default').toLowerCase() === defId) ?? accounts[0];
+    return matched?.label || '';
+  }, [configEntry?.defaultAccountId, harness.accounts, harness.defaultAccountId]);
+
+  // 二级钻取模式：一级列表仅作纯粹信息展示，点击整行或「详情设置」进入独立引擎设置页（design/0068）。
+  if (onOpenDetail) {
+    return (
+      <div
+        data-slot="acp-provider-card"
+        data-provider-id={harness.id}
+        role="button"
+        tabIndex={0}
+        onClick={() => onOpenDetail(harness)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            onOpenDetail(harness);
+          }
+        }}
+        className="group flex flex-col justify-center rounded-xl border border-border/60 bg-card/85 px-3.5 py-3 tx-fast hover:border-border hover:bg-card cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary/50"
+      >
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex min-w-0 flex-1 items-center gap-3">
+            <HarnessBrandIcon
+              kind={String(harness.kind)}
+              providerId={harness.id}
+              iconKey={harness.iconKey}
+              size={22}
+              framed
+              className="shrink-0"
+            />
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="truncate text-[13.5px] font-medium text-foreground">
+                  {harness.displayName || harness.id}
+                </span>
+                {!isEnabled ? (
+                  <span className="rounded-md border border-border bg-muted/60 px-1.5 py-0.5 text-[10.5px] text-muted-foreground">
+                    已停用
+                  </span>
+                ) : null}
+                {isDualSource ? (
+                  <span
+                    data-slot="acp-provider-migrate-badge"
+                    className="rounded-md border border-amber/35 bg-amber/10 px-1.5 py-0.5 text-[10.5px] font-medium text-amber"
+                  >
+                    可迁移至本机
+                  </span>
+                ) : null}
+                {!isSystemOnly && hasUpgrade ? (
+                  <span
+                    data-slot="acp-provider-upgrade-badge"
+                    className="inline-flex items-center gap-1 rounded-md border border-amber/35 bg-amber/10 px-1.5 py-0.5 font-mono text-[10.5px] font-medium text-amber"
+                  >
+                    <ArrowUpCircle className="size-3" strokeWidth={1.75} />
+                    <span>可升级 {latestVersion}</span>
+                  </span>
+                ) : null}
+              </div>
+
+              <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11.5px] text-muted-foreground">
+                {displayVersion ? (
+                  <>
+                    <span className="font-mono text-[11px] text-muted-foreground/90 tabular">
+                      {displayVersion}
+                    </span>
+                    <span aria-hidden="true">·</span>
+                  </>
+                ) : null}
+                <span
+                  data-slot="acp-provider-source-badge"
+                  className={cn(
+                    sourceBadge.tone === 'primary'
+                      ? 'text-muted-foreground'
+                      : sourceBadge.tone === 'amber'
+                        ? 'text-amber'
+                        : 'text-muted-foreground/75',
+                  )}
+                >
+                  {sourceBadge.label}
+                </span>
+
+                {isInstalled && harness.authState === 'HARNESS_AUTH_STATE_AUTHENTICATED' ? (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span
+                      data-slot="acp-provider-auth-badge"
+                      className="inline-flex items-center gap-1 text-primary"
+                    >
+                      <span aria-hidden="true" className="size-1.5 rounded-full bg-primary" />
+                      已登录
+                    </span>
+                  </>
+                ) : isInstalled && harness.authState === 'HARNESS_AUTH_STATE_REQUIRED' ? (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span
+                      data-slot="acp-provider-auth-badge"
+                      className="inline-flex items-center gap-1 text-amber"
+                    >
+                      <span aria-hidden="true" className="size-1.5 rounded-full bg-amber" />
+                      待登录
+                    </span>
+                  </>
+                ) : null}
+
+                {accountCount >= 2 ? (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span data-slot="acp-provider-account-count" className="text-foreground/80">
+                      {accountCount} 个账号
+                      {defaultAccountLabel ? `（默认：${defaultAccountLabel}）` : ''}
+                    </span>
+                  </>
+                ) : null}
+              </div>
+            </div>
+          </div>
+
+          <div
+            className="flex shrink-0 items-center gap-1.5"
+            onClick={(e) => e.stopPropagation()}
+            onKeyDown={(e) => e.stopPropagation()}
+          >
+            {harness.isCustom && customMeta && onEditCustom ? (
+              <Button
+                type="button"
+                size="icon-sm"
+                variant="ghost"
+                aria-label={`编辑 ${harness.displayName}`}
+                onClick={() => onEditCustom(customMeta)}
+              >
+                <Pencil className="size-3.5" strokeWidth={1.75} />
+              </Button>
+            ) : null}
+            {harness.isCustom ? (
+              <Button
+                type="button"
+                size="icon-sm"
+                variant="ghost"
+                disabled={deletingCustom}
+                aria-label={`删除 ${harness.displayName}`}
+                onClick={() => void handleDeleteCustom()}
+              >
+                <Trash2 className="size-3.5 text-destructive" strokeWidth={1.75} />
+              </Button>
+            ) : null}
+            <button
+              type="button"
+              data-slot="acp-provider-detail-btn"
+              onClick={() => onOpenDetail(harness)}
+              className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-[12px] font-medium text-muted-foreground tx-fast group-hover:text-foreground hover:bg-accent cursor-pointer"
+            >
+              <span>详情设置</span>
+              <ChevronRight className="size-3.5" strokeWidth={1.75} />
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <>
       <div
@@ -634,7 +809,9 @@ export const AcpProviderCard: React.FC<AcpProviderCardProps> = ({
               </span>
             ) : null}
 
-            {harness.supportsManagedInstall && (!hasManagedCopy || hasUpgrade) ? (
+            {harness.supportsManagedInstall &&
+            !isSystemOnly &&
+            (!hasManagedCopy || hasUpgrade) ? (
               <Button
                 type="button"
                 size="sm"

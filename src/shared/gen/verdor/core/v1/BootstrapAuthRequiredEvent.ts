@@ -9,6 +9,8 @@ export interface BootstrapAuthRequiredEvent {
   'authUrl'?: (string);
   'failedPhase'?: (string);
   'authMethods'?: (_verdor_core_v1_HarnessAuthMethod)[];
+  'accountId'?: (string);
+  'accountLabel'?: (string);
 }
 
 export interface BootstrapAuthRequiredEvent__Output {
@@ -18,4 +20,6 @@ export interface BootstrapAuthRequiredEvent__Output {
   'authUrl': (string);
   'failedPhase': (string);
   'authMethods': (_verdor_core_v1_HarnessAuthMethod__Output)[];
+  'accountId': (string);
+  'accountLabel': (string);
 }

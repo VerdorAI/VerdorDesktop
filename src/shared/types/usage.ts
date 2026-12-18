@@ -84,6 +84,10 @@ export interface ExtraUsageInfoDto {
 /** 单个已登录智能体/服务商的脱敏订阅配额与本地消耗快照。 */
 export interface ProviderQuotaSnapshotDto {
   readonly providerId: string;
+  /** 归属账号 ID（`design/0068`，宿主机默认账号为 `'default'`）。 */
+  readonly accountId: string;
+  /** 归属账号展示别名（如 `'本机默认账号'`、`'工作账号'`）。 */
+  readonly accountLabel: string;
   readonly harnessKind: HarnessKind__Output;
   readonly displayName: string;
   readonly iconKey: string;
@@ -186,6 +190,8 @@ export interface ProviderUsageDetailDto {
 /** `WatchNotices` 推送的实时订阅额度阈值预警归一化载荷。 */
 export interface QuotaThresholdNoticeDto {
   readonly providerId: string;
+  readonly accountId: string;
+  readonly accountLabel: string;
   readonly displayName: string;
   readonly windowId: string;
   readonly usedPercent: number;
@@ -207,12 +213,16 @@ export interface GetUsageOverviewInput {
 /** 手动刷新单个或全部已登录助手配额的请求参数。 */
 export interface RefreshProviderQuotaInput {
   readonly providerId?: string;
+  /** 可选目标账号 ID（`design/0068`，仅刷新该引擎下指定账号；空则错峰刷新该引擎全部账号）。 */
+  readonly accountId?: string;
   readonly force?: boolean;
 }
 
 /** 查询单个助手完整窗口、模型分布与高消耗会话明细的请求参数。 */
 export interface GetProviderUsageDetailInput {
   readonly providerId: string;
+  /** 可选目标账号 ID（`design/0068`，指定时仅统计该账号的独立配额与消耗明细）。 */
+  readonly accountId?: string;
   readonly range?: UsageTimeRangeKey;
   readonly tzOffsetMinutes?: number;
 }
@@ -510,8 +520,12 @@ export function normalizeProviderQuotaSnapshot(raw: unknown): ProviderQuotaSnaps
   }
   const rawComplete = normalizeOptionalBool(r, 'windowsComplete', 'windows_complete');
   const windowsComplete = hadDroppedWindow ? false : rawComplete;
+  const rawAccountId = asStr(r.accountId ?? r.account_id).trim().toLowerCase();
+  const accountId = !rawAccountId || rawAccountId === 'default' ? 'default' : rawAccountId;
   return {
     providerId: asStr(r.providerId ?? r.provider_id),
+    accountId,
+    accountLabel: asStr(r.accountLabel ?? r.account_label),
     harnessKind: normalizeHarnessKind(r.harnessKind ?? r.harness_kind),
     displayName: asStr(r.displayName ?? r.display_name),
     iconKey: asStr(r.iconKey ?? r.icon_key),
@@ -677,8 +691,11 @@ export function normalizeQuotaThresholdNotice(raw: unknown): QuotaThresholdNotic
   } else {
     level = 'elevated';
   }
+  const rawAccountId = asStr(r.accountId ?? r.account_id).trim().toLowerCase();
   return {
     providerId: asStr(r.providerId ?? r.provider_id),
+    accountId: !rawAccountId || rawAccountId === 'default' ? 'default' : rawAccountId,
+    accountLabel: asStr(r.accountLabel ?? r.account_label),
     displayName: asStr(r.displayName ?? r.display_name),
     windowId: asStr(r.windowId ?? r.window_id),
     usedPercent,

@@ -112,6 +112,8 @@ function makeSession(
     segmentCount: overrides.segmentCount ?? 0,
     pendingContinuationId: overrides.pendingContinuationId ?? '',
     continuationState: overrides.continuationState ?? 'CONTINUATION_PHASE_UNSPECIFIED',
+    accountId: overrides.accountId ?? 'default',
+    accountLabel: overrides.accountLabel ?? '',
   };
 }
 

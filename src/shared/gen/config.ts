@@ -18,9 +18,13 @@ export interface ProtoGrpcType {
         CommandAckStatus: EnumTypeDefinition
         ComputerAllowedApps: MessageTypeDefinition
         ConfigService: SubtypeConstructor<typeof grpc.Client, _verdor_core_v1_ConfigServiceClient> & { service: _verdor_core_v1_ConfigServiceDefinition }
+        CreateHarnessAccountRequest: MessageTypeDefinition
+        CreateHarnessAccountResponse: MessageTypeDefinition
         CustomAcpProviderSummary: MessageTypeDefinition
         DeleteCustomAcpProviderRequest: MessageTypeDefinition
         DeleteCustomAcpProviderResponse: MessageTypeDefinition
+        DeleteHarnessAccountRequest: MessageTypeDefinition
+        DeleteHarnessAccountResponse: MessageTypeDefinition
         DeleteMcpServerRequest: MessageTypeDefinition
         DeleteMcpServerResponse: MessageTypeDefinition
         DeleteModelProviderRequest: MessageTypeDefinition
@@ -40,6 +44,8 @@ export interface ProtoGrpcType {
         GetIdentityResponse: MessageTypeDefinition
         GetPlatformAICapabilityStatusRequest: MessageTypeDefinition
         GetPlatformAICapabilityStatusResponse: MessageTypeDefinition
+        HarnessAccountKind: EnumTypeDefinition
+        HarnessAccountSummary: MessageTypeDefinition
         HarnessAuthMethod: MessageTypeDefinition
         HarnessAuthStage: EnumTypeDefinition
         HarnessAuthState: EnumTypeDefinition
@@ -52,9 +58,12 @@ export interface ProtoGrpcType {
         HarnessInstallState: EnumTypeDefinition
         HarnessIsolationMode: EnumTypeDefinition
         HarnessKind: EnumTypeDefinition
+        HarnessMultiAccountSupport: EnumTypeDefinition
         HubRelayEndpointStatus: MessageTypeDefinition
         InstructionSnapshotMeta: MessageTypeDefinition
         InstructionSource: EnumTypeDefinition
+        ListHarnessAccountsRequest: MessageTypeDefinition
+        ListHarnessAccountsResponse: MessageTypeDefinition
         ListMcpServersRequest: MessageTypeDefinition
         ListMcpServersResponse: MessageTypeDefinition
         ListProviderPresetsRequest: MessageTypeDefinition
@@ -76,6 +85,8 @@ export interface ProtoGrpcType {
         SessionConfigChoice: MessageTypeDefinition
         SessionConfigOption: MessageTypeDefinition
         SessionControlMode: EnumTypeDefinition
+        SetDefaultHarnessAccountRequest: MessageTypeDefinition
+        SetDefaultHarnessAccountResponse: MessageTypeDefinition
         SetHubRelayConfigRequest: MessageTypeDefinition
         SetHubRelayConfigResponse: MessageTypeDefinition
         SetMcpServerEnabledRequest: MessageTypeDefinition
@@ -92,6 +103,8 @@ export interface ProtoGrpcType {
         TestProviderConnectionRequest: MessageTypeDefinition
         TestProviderConnectionResponse: MessageTypeDefinition
         TurnStatus: EnumTypeDefinition
+        UpdateHarnessAccountRequest: MessageTypeDefinition
+        UpdateHarnessAccountResponse: MessageTypeDefinition
         UpdateHarnessConfigRequest: MessageTypeDefinition
         UpdateHarnessConfigResponse: MessageTypeDefinition
         UpdateSettingsRequest: MessageTypeDefinition

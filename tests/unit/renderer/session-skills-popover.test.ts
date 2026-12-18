@@ -941,6 +941,8 @@ describe('SessionSkillsPopover (Wave 2A)', () => {
           segmentCount: 0,
           pendingContinuationId: '',
           continuationState: 'CONTINUATION_PHASE_UNSPECIFIED',
+          accountId: 'default',
+          accountLabel: '',
         },
       },
     });

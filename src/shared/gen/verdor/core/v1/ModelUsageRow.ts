@@ -10,6 +10,8 @@ export interface ModelUsageRow {
   'usage'?: (_verdor_core_v1_UsageMetrics | null);
   'turnCount'?: (number);
   'costEstimated'?: (boolean);
+  'accountId'?: (string);
+  'accountLabel'?: (string);
 }
 
 export interface ModelUsageRow__Output {
@@ -20,4 +22,6 @@ export interface ModelUsageRow__Output {
   'usage': (_verdor_core_v1_UsageMetrics__Output | null);
   'turnCount': (number);
   'costEstimated': (boolean);
+  'accountId': (string);
+  'accountLabel': (string);
 }

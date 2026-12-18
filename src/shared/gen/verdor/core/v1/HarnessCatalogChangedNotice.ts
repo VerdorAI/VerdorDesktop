@@ -4,9 +4,11 @@
 export interface HarnessCatalogChangedNotice {
   'providerId'?: (string);
   'action'?: (string);
+  'accountId'?: (string);
 }
 
 export interface HarnessCatalogChangedNotice__Output {
   'providerId': (string);
   'action': (string);
+  'accountId': (string);
 }

@@ -106,6 +106,8 @@ function makeVirtualSession(
     segmentCount: 0,
     pendingContinuationId: '',
     continuationState: 'CONTINUATION_PHASE_UNSPECIFIED',
+    accountId: 'default',
+    accountLabel: '',
     ...overrides,
   };
 }

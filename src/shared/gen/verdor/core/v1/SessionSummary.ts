@@ -56,6 +56,8 @@ export interface SessionSummary {
   'segmentCount'?: (number);
   'pendingContinuationId'?: (string);
   'continuationState'?: (_verdor_core_v1_ContinuationPhase);
+  'accountId'?: (string);
+  'accountLabel'?: (string);
 }
 
 export interface SessionSummary__Output {
@@ -102,4 +104,6 @@ export interface SessionSummary__Output {
   'segmentCount': (number);
   'pendingContinuationId': (string);
   'continuationState': (_verdor_core_v1_ContinuationPhase__Output);
+  'accountId': (string);
+  'accountLabel': (string);
 }

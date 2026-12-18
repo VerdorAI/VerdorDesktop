@@ -635,6 +635,7 @@ export function useSessionContinuation({
           expectedSegmentId: sessionSummary?.activeSegmentId || '0',
           target: {
             providerId: target.provider.providerId,
+            ...(target.accountId ? { accountId: target.accountId } : {}),
             harnessKind: target.provider.harnessKind,
             modelProvider: target.modelProvider ?? '',
             modelId: target.modelId,
@@ -1386,6 +1387,7 @@ export function useSessionContinuation({
       selectedTarget
         ? {
             providerId: selectedTarget.provider.providerId,
+            ...(selectedTarget.accountId ? { accountId: selectedTarget.accountId } : {}),
             modelValue: selectedTarget.modelValue,
             modelId: selectedTarget.modelId,
           }

@@ -7,6 +7,8 @@ import type { HarnessCatalogTier as _verdor_core_v1_HarnessCatalogTier, HarnessC
 import type { HarnessInstallState as _verdor_core_v1_HarnessInstallState, HarnessInstallState__Output as _verdor_core_v1_HarnessInstallState__Output } from '../../../verdor/core/v1/HarnessInstallState';
 import type { HarnessAuthState as _verdor_core_v1_HarnessAuthState, HarnessAuthState__Output as _verdor_core_v1_HarnessAuthState__Output } from '../../../verdor/core/v1/HarnessAuthState';
 import type { HarnessAuthMethod as _verdor_core_v1_HarnessAuthMethod, HarnessAuthMethod__Output as _verdor_core_v1_HarnessAuthMethod__Output } from '../../../verdor/core/v1/HarnessAuthMethod';
+import type { HarnessMultiAccountSupport as _verdor_core_v1_HarnessMultiAccountSupport, HarnessMultiAccountSupport__Output as _verdor_core_v1_HarnessMultiAccountSupport__Output } from '../../../verdor/core/v1/HarnessMultiAccountSupport';
+import type { HarnessAccountSummary as _verdor_core_v1_HarnessAccountSummary, HarnessAccountSummary__Output as _verdor_core_v1_HarnessAccountSummary__Output } from '../../../verdor/core/v1/HarnessAccountSummary';
 
 export interface HarnessInfo {
   'kind'?: (_verdor_core_v1_HarnessKind);
@@ -35,6 +37,9 @@ export interface HarnessInfo {
   'managedVersion'?: (string);
   'latestRegistryVersion'?: (string);
   'hasSystemBinary'?: (boolean);
+  'multiAccountSupport'?: (_verdor_core_v1_HarnessMultiAccountSupport);
+  'defaultAccountId'?: (string);
+  'accounts'?: (_verdor_core_v1_HarnessAccountSummary)[];
 }
 
 export interface HarnessInfo__Output {
@@ -64,4 +69,7 @@ export interface HarnessInfo__Output {
   'managedVersion': (string);
   'latestRegistryVersion': (string);
   'hasSystemBinary': (boolean);
+  'multiAccountSupport': (_verdor_core_v1_HarnessMultiAccountSupport__Output);
+  'defaultAccountId': (string);
+  'accounts': (_verdor_core_v1_HarnessAccountSummary__Output)[];
 }

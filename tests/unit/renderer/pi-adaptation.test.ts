@@ -466,6 +466,8 @@ describe('Pi 1.7.0 full adaptation (Wave 2A)', () => {
         options: { allow_extensions: 'custom-lint' },
         isolationMode: 'HARNESS_ISOLATION_MODE_VERDOR_MANAGED',
         providerId: 'pi',
+        defaultAccountId: '',
+        accountCount: 0,
       },
     ];
     const managedHtml = renderToStaticMarkup(

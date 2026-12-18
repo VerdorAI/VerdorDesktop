@@ -554,6 +554,7 @@ export async function warmupHarnessViaConnect(
       forceRefresh: Boolean(req.forceRefresh),
       harnessOptions: req.harnessOptions ? { ...req.harnessOptions } : {},
       ...(req.providerId ? { providerId: req.providerId } : {}),
+      ...(req.accountId ? { accountId: req.accountId } : {}),
     });
     return normalizeWarmupHarnessResponse(res, req);
   } catch (err) {
@@ -575,10 +576,11 @@ export async function uninstallHarnessViaConnect(
   req: UninstallHarnessInput,
 ): Promise<UninstallHarnessResponse__Output> {
   const res = await invokeConnectUnary<
-    { providerId: string },
+    Record<string, unknown>,
     Partial<UninstallHarnessResponse__Output>
   >(endpoint, 'verdor.core.v1.NodeService', 'UninstallHarness', {
     providerId: req.providerId,
+    ...(req.migrateConfigToSystem ? { migrateConfigToSystem: true } : {}),
   });
   return normalizeUninstallHarnessResponse(res);
 }
@@ -603,10 +605,11 @@ export async function logoutHarnessViaConnect(
   req: LogoutHarnessInput,
 ): Promise<LogoutHarnessResponse__Output> {
   const res = await invokeConnectUnary<
-    { providerId: string },
+    Record<string, unknown>,
     Partial<LogoutHarnessResponse__Output>
   >(endpoint, 'verdor.core.v1.NodeService', 'LogoutHarness', {
     providerId: req.providerId,
+    ...(req.accountId ? { accountId: req.accountId } : {}),
   });
   return normalizeLogoutHarnessResponse(res);
 }
@@ -621,6 +624,7 @@ export async function createSessionViaConnect(
     ...(req.parentSessionId ? { parentSessionId: req.parentSessionId } : {}),
     ...(req.spawnPurpose ? { spawnPurpose: req.spawnPurpose } : {}),
     ...(req.providerId ? { providerId: req.providerId } : {}),
+    ...(req.accountId ? { accountId: req.accountId } : {}),
   };
   const res = await invokeConnectUnary<
     Record<string, unknown>,
@@ -1413,6 +1417,7 @@ export async function prepareContinuationViaConnect(
       expectedSegmentId: String(req.expectedSegmentId ?? 0),
       target: {
         providerId: req.target.providerId ?? '',
+        ...(req.target.accountId ? { accountId: req.target.accountId } : {}),
         harnessKind: String(req.target.harnessKind),
         modelProvider: req.target.modelProvider ?? '',
         modelId: req.target.modelId,
@@ -2410,6 +2415,107 @@ export async function updateHarnessConfigViaConnect(
   return normalizeConnectHarnessConfigSummary(res.harness);
 }
 
+/** 列举远端节点指定外部引擎全部多账号列表（`design/0068`）。 @internal */
+export async function listHarnessAccountsViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req: import('@shared/types/index').ListHarnessAccountsInput,
+): Promise<import('@shared/types/index').ListHarnessAccountsResponse__Output> {
+  const { normalizeListHarnessAccountsResponse } = await import('@shared/types/index');
+  const res = await invokeConnectUnary<Record<string, unknown>, Record<string, unknown>>(
+    endpoint,
+    'verdor.core.v1.ConfigService',
+    'ListHarnessAccounts',
+    { providerId: req.providerId },
+  );
+  return normalizeListHarnessAccountsResponse(res);
+}
+
+/** 为远端节点外部引擎新建独立受管账号（`design/0068`）。 @internal */
+export async function createHarnessAccountViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req: import('@shared/types/index').CreateHarnessAccountInput,
+): Promise<import('@shared/types/index').CreateHarnessAccountResponse__Output> {
+  const { normalizeHarnessAccountSummary } = await import('@shared/types/index');
+  const res = await invokeConnectUnary<Record<string, unknown>, { account?: Record<string, unknown> }>(
+    endpoint,
+    'verdor.core.v1.ConfigService',
+    'CreateHarnessAccount',
+    {
+      providerId: req.providerId,
+      label: req.label,
+      ...(req.kind ? { kind: req.kind } : {}),
+      ...(req.authMode ? { authMode: req.authMode } : {}),
+      ...(req.env ? { env: { ...req.env } } : {}),
+      copyModelsTemplate: Boolean(req.copyModelsTemplate),
+      setAsDefault: Boolean(req.setAsDefault),
+    },
+  );
+  return {
+    account: res.account ? normalizeHarnessAccountSummary(res.account) : null,
+  };
+}
+
+/** 增量更新远端节点外部引擎账号配置（`design/0068`）。 @internal */
+export async function updateHarnessAccountViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req: import('@shared/types/index').UpdateHarnessAccountInput,
+): Promise<import('@shared/types/index').UpdateHarnessAccountResponse__Output> {
+  const { normalizeHarnessAccountSummary } = await import('@shared/types/index');
+  const res = await invokeConnectUnary<Record<string, unknown>, { account?: Record<string, unknown> }>(
+    endpoint,
+    'verdor.core.v1.ConfigService',
+    'UpdateHarnessAccount',
+    {
+      providerId: req.providerId,
+      accountId: req.accountId,
+      ...(req.label !== undefined ? { label: req.label } : {}),
+      ...(req.enabled !== undefined ? { enabled: req.enabled } : {}),
+      ...(req.env ? { env: { ...req.env } } : {}),
+      ...(req.clearEnvKeys ? { clearEnvKeys: [...req.clearEnvKeys] } : {}),
+    },
+  );
+  return {
+    account: res.account ? normalizeHarnessAccountSummary(res.account) : null,
+  };
+}
+
+/** 删除远端节点外部引擎受管账号（`design/0068`）。 @internal */
+export async function deleteHarnessAccountViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req: import('@shared/types/index').DeleteHarnessAccountInput,
+): Promise<import('@shared/types/index').DeleteHarnessAccountResponse__Output> {
+  const { normalizeDeleteHarnessAccountResponse } = await import('@shared/types/index');
+  const res = await invokeConnectUnary<Record<string, unknown>, Record<string, unknown>>(
+    endpoint,
+    'verdor.core.v1.ConfigService',
+    'DeleteHarnessAccount',
+    {
+      providerId: req.providerId,
+      accountId: req.accountId,
+      acknowledgeHistorySessions: Boolean(req.acknowledgeHistorySessions),
+    },
+  );
+  return normalizeDeleteHarnessAccountResponse(res);
+}
+
+/** 切换远端节点外部引擎默认建会账号（`design/0068`）。 @internal */
+export async function setDefaultHarnessAccountViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req: import('@shared/types/index').SetDefaultHarnessAccountInput,
+): Promise<import('@shared/types/index').SetDefaultHarnessAccountResponse__Output> {
+  const { normalizeSetDefaultHarnessAccountResponse } = await import('@shared/types/index');
+  const res = await invokeConnectUnary<Record<string, unknown>, Record<string, unknown>>(
+    endpoint,
+    'verdor.core.v1.ConfigService',
+    'SetDefaultHarnessAccount',
+    {
+      providerId: req.providerId,
+      accountId: req.accountId,
+    },
+  );
+  return normalizeSetDefaultHarnessAccountResponse(res);
+}
+
 /** 新增或更新远端节点自定义外部编码助手（脱敏仅回传 `envKeys`）。 @internal */
 export async function upsertCustomAcpProviderViaConnect(
   endpoint: ConnectEndpointConfig,
@@ -2880,13 +2986,11 @@ export async function refreshProviderQuotaViaConnect(
   req?: RefreshProviderQuotaInput,
 ): Promise<RefreshProviderQuotaResult> {
   const res = await invokeConnectUnary<
-    {
-      providerId: string;
-      force: boolean;
-    },
+    Record<string, unknown>,
     Record<string, unknown>
   >(endpoint, 'verdor.core.v1.UsageService', 'RefreshProviderQuota', {
     providerId: req?.providerId?.trim() ?? '',
+    ...(req?.accountId?.trim() ? { accountId: req.accountId.trim() } : {}),
     force: Boolean(req?.force),
   });
   return normalizeRefreshProviderQuota(res);
@@ -2898,14 +3002,11 @@ export async function getProviderUsageDetailViaConnect(
   req: GetProviderUsageDetailInput,
 ): Promise<ProviderUsageDetailDto> {
   const res = await invokeConnectUnary<
-    {
-      providerId: string;
-      range: string;
-      tzOffsetMinutes: number;
-    },
+    Record<string, unknown>,
     Record<string, unknown>
   >(endpoint, 'verdor.core.v1.UsageService', 'GetProviderUsageDetail', {
     providerId: req.providerId.trim(),
+    ...(req.accountId?.trim() ? { accountId: req.accountId.trim() } : {}),
     range: toProtoUsageTimeRange(req.range),
     tzOffsetMinutes: req.tzOffsetMinutes ?? -new Date().getTimezoneOffset(),
   });

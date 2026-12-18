@@ -36,6 +36,7 @@ import { useDeferredMount } from '@/lib/asyncRender';
 import { resolveEffectiveMotionMode } from '@/lib/motion';
 import { cn } from '@/lib/utils';
 import { useUiStore } from '@/stores/ui.store';
+import { parseUsageScopeKey } from '@/stores/usage.store';
 import {
   buildRateLimitNotice,
   buildTokenComposition,
@@ -143,9 +144,16 @@ export const UsageRSide: React.FC<UsageRSideProps> = ({
   // 展开或切换助手用量抽屉时先让出首帧绘制顶栏与底栏，下一帧再异步挂载 Recharts 趋势图与明细区块。
   const bodyReady = useDeferredMount(`${providerId}::${activeRange}`);
 
+  const parsedScope = React.useMemo(() => parseUsageScopeKey(providerId), [providerId]);
+  const rawProviderId = parsedScope.providerId || providerId;
   const snapshot = detail?.snapshot ?? fallbackSnapshot;
-  const displayName = snapshot?.displayName || providerId;
-  const iconKey = snapshot?.iconKey || providerId;
+  const displayName = snapshot?.displayName || rawProviderId;
+  const accountLabel = snapshot?.accountLabel || '';
+  const showAccountPill =
+    Boolean(accountLabel) &&
+    (parsedScope.accountId !== 'default' ||
+      Boolean(snapshot && snapshot.accountId && snapshot.accountId !== 'default'));
+  const iconKey = snapshot?.iconKey || rawProviderId;
   const planLabel = snapshot?.planLabel || '';
   const cooldownMins = snapshot ? formatCooldownMinutes(snapshot.cooldownUntilUnixMs, nowMs) : 0;
   const isCoolingDown = cooldownMins > 0;
@@ -173,7 +181,7 @@ export const UsageRSide: React.FC<UsageRSideProps> = ({
     const raw = detail?.dailyBuckets ?? [];
     if (raw.length === 0) return [];
     return raw.map((bucket) => {
-      const providerUsage = bucket.byProvider[providerId] ?? bucket.total;
+      const providerUsage = bucket.byProvider[rawProviderId] ?? bucket.total;
       return {
         dayKey: bucket.dayKey,
         dayLabel: formatDayKeyShort(bucket.dayKey),
@@ -182,7 +190,7 @@ export const UsageRSide: React.FC<UsageRSideProps> = ({
         turnCount: bucket.turnCount,
       };
     });
-  }, [detail?.dailyBuckets, providerId]);
+  }, [detail?.dailyBuckets, rawProviderId]);
 
   const providerTrendTotal = React.useMemo(
     () => providerTrendPoints.reduce((sum, pt) => sum + pt.value, 0),
@@ -205,7 +213,7 @@ export const UsageRSide: React.FC<UsageRSideProps> = ({
         <div className="flex min-w-0 items-center gap-2.5">
           <AiBrandIcon
             brand={iconKey}
-            providerId={providerId}
+            providerId={rawProviderId}
             harnessKind={snapshot?.harnessKind}
             size={20}
             framed
@@ -214,6 +222,14 @@ export const UsageRSide: React.FC<UsageRSideProps> = ({
           <div className="min-w-0">
             <div className="flex items-center gap-2">
               <h2 className="truncate text-[14.5px] font-medium text-foreground">{displayName}</h2>
+              {showAccountPill ? (
+                <span
+                  data-slot="usage-rside-account-badge"
+                  className="shrink-0 whitespace-nowrap rounded-sm border border-primary/25 bg-primary/8 px-1.5 py-0.5 text-[10.5px] font-medium text-primary"
+                >
+                  {accountLabel}
+                </span>
+              ) : null}
               {planLabel ? (
                 <span className="shrink-0 whitespace-nowrap rounded-sm bg-secondary/75 px-1.5 py-0.5 text-[10.5px] font-medium text-muted-foreground">
                   {planLabel}

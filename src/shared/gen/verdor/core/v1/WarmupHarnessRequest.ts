@@ -7,6 +7,7 @@ export interface WarmupHarnessRequest {
   'forceRefresh'?: (boolean);
   'harnessOptions'?: ({[key: string]: string});
   'providerId'?: (string);
+  'accountId'?: (string);
 }
 
 export interface WarmupHarnessRequest__Output {
@@ -14,4 +15,5 @@ export interface WarmupHarnessRequest__Output {
   'forceRefresh': (boolean);
   'harnessOptions': ({[key: string]: string});
   'providerId': (string);
+  'accountId': (string);
 }

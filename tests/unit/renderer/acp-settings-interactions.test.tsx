@@ -175,6 +175,8 @@ describe('Astra 6.2 终检 7 项交互与契约回归测试', () => {
         injectVerdorApi: false,
         isolationMode: 'HARNESS_ISOLATION_MODE_UNSPECIFIED',
         options: { allow_on_demand: 'true', prefer_source: 'system' },
+        defaultAccountId: '',
+        accountCount: 0,
       },
       onOpenAuth: vi.fn(),
       onMutated,
@@ -215,6 +217,8 @@ describe('Astra 6.2 终检 7 项交互与契约回归测试', () => {
         injectVerdorApi: false,
         isolationMode: 'HARNESS_ISOLATION_MODE_UNSPECIFIED',
         options: { prefer_source: 'system', launch_mode: 'npx' },
+        defaultAccountId: '',
+        accountCount: 0,
       },
       onOpenAuth: vi.fn(),
       onMutated,
@@ -295,6 +299,10 @@ describe('Astra 6.2 终检 7 项交互与契约回归测试', () => {
         ptyTaskId: '',
         completed: true,
         errorCode: '',
+        accountId: '',
+        maskedIdentity: '',
+        planLabel: '',
+        duplicateOfAccountLabel: '',
       },
     });
 
@@ -356,6 +364,10 @@ describe('Astra 6.2 终检 7 项交互与契约回归测试', () => {
         ptyTaskId: 'pty-auth-1',
         completed: false,
         errorCode: '',
+        accountId: '',
+        maskedIdentity: '',
+        planLabel: '',
+        duplicateOfAccountLabel: '',
       },
     });
     await Promise.resolve();

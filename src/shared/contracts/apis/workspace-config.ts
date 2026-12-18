@@ -13,10 +13,14 @@ import type {
   CommitWorkspaceChangesInput,
   CommitWorkspaceChangesResponse__Output,
   ConnectionState,
+  CreateHarnessAccountInput,
+  CreateHarnessAccountResponse__Output,
   CreateWorktreeInput,
   CustomAcpProviderSummary__Output,
   DeleteCustomAcpProviderInput,
   DeleteCustomAcpProviderResponse__Output,
+  DeleteHarnessAccountInput,
+  DeleteHarnessAccountResponse__Output,
   DeleteMcpServerInput,
   DeleteMcpServerResult,
   DeleteModelProviderInput,
@@ -39,6 +43,8 @@ import type {
   ImportSkillResult,
   ListDirectoryInput,
   ListDirectoryResponse__Output,
+  ListHarnessAccountsInput,
+  ListHarnessAccountsResponse__Output,
   ListSkillsInput,
   McpServerSummaryDto,
   MentionCandidate__Output,
@@ -61,6 +67,8 @@ import type {
   SerializedBackgroundFrame,
   SessionServerFrame__Output,
   SessionSnapshotRefreshEvent,
+  SetDefaultHarnessAccountInput,
+  SetDefaultHarnessAccountResponse__Output,
   SetMcpServerEnabledInput,
   SetProviderAuthInput,
   SetProviderAuthResponse__Output,
@@ -75,6 +83,8 @@ import type {
   TestCapabilityModelResponse__Output,
   TestProviderConnectionInput,
   TestProviderConnectionResponse__Output,
+  UpdateHarnessAccountInput,
+  UpdateHarnessAccountResponse__Output,
   UpdateHarnessConfigInput,
   UpdateSessionSkillsInput,
   UpdateSessionSkillsResult,
@@ -268,14 +278,27 @@ export interface ConfigDesktopApi {
    */
   resolveModelMetadata?(req: ResolveModelMetadataInput): Promise<ResolveModelMetadataResponse__Output>;
 
-  /**
-   * 更新指定执行引擎（Harness）的非敏感配置项（含隔离模式切换）。
-   *
-   * @remarks 对应通道 {@link IPC_INVOKE.configUpdateHarness}；旧版 Preload 可能缺省，由适配器层统一兜底。
-   * @param req - Harness 配置更新请求载荷
-   * @returns 持久化更新后的 Harness 配置摘要
-   */
+  /** 更新指定执行引擎（Harness）的非敏感配置项（含隔离模式切换）。 */
   updateHarnessConfig?(req: UpdateHarnessConfigInput): Promise<HarnessConfigSummary__Output>;
+
+  /** 列举指定外部引擎的全部多账号列表（`design/0068`）。 */
+  listHarnessAccounts?(req: ListHarnessAccountsInput): Promise<ListHarnessAccountsResponse__Output>;
+  /** 为指定外部引擎新建受管隔离账号（`design/0068`）。 */
+  createHarnessAccount?(
+    req: CreateHarnessAccountInput,
+  ): Promise<CreateHarnessAccountResponse__Output>;
+  /** 增量更新指定外部引擎账号配置（`design/0068`）。 */
+  updateHarnessAccount?(
+    req: UpdateHarnessAccountInput,
+  ): Promise<UpdateHarnessAccountResponse__Output>;
+  /** 删除指定外部引擎受管账号（`design/0068`）。 */
+  deleteHarnessAccount?(
+    req: DeleteHarnessAccountInput,
+  ): Promise<DeleteHarnessAccountResponse__Output>;
+  /** 切换指定外部引擎的默认建会账号（`design/0068`）。 */
+  setDefaultHarnessAccount?(
+    req: SetDefaultHarnessAccountInput,
+  ): Promise<SetDefaultHarnessAccountResponse__Output>;
 
   /** 更新全局默认模型、思考深度与 Bamboo 平台内置高阶能力配置。 */
   updateSettings?(req: UpdateSettingsInput): Promise<GetConfigSummaryResponse__Output>;
@@ -341,6 +364,24 @@ export interface ConfigDesktopApi {
 export interface ConfigWriteBridge {
   /** 更新指定执行引擎（Harness）的非敏感配置项（含 `isolationMode` 隔离模式切换）。 */
   updateHarnessConfig(req: UpdateHarnessConfigInput): Promise<HarnessConfigSummary__Output>;
+  /** 列举指定外部引擎的全部多账号列表（`design/0068`）。 */
+  listHarnessAccounts?(req: ListHarnessAccountsInput): Promise<ListHarnessAccountsResponse__Output>;
+  /** 为指定外部引擎新建受管隔离账号（`design/0068`）。 */
+  createHarnessAccount?(
+    req: CreateHarnessAccountInput,
+  ): Promise<CreateHarnessAccountResponse__Output>;
+  /** 增量更新指定外部引擎账号配置（`design/0068`）。 */
+  updateHarnessAccount?(
+    req: UpdateHarnessAccountInput,
+  ): Promise<UpdateHarnessAccountResponse__Output>;
+  /** 删除指定外部引擎受管账号（`design/0068`）。 */
+  deleteHarnessAccount?(
+    req: DeleteHarnessAccountInput,
+  ): Promise<DeleteHarnessAccountResponse__Output>;
+  /** 切换指定外部引擎的默认建会账号（`design/0068`）。 */
+  setDefaultHarnessAccount?(
+    req: SetDefaultHarnessAccountInput,
+  ): Promise<SetDefaultHarnessAccountResponse__Output>;
   /** 更新全局默认模型、思考深度与 Bamboo 平台内置高阶能力配置。 */
   updateSettings(req: UpdateSettingsInput): Promise<GetConfigSummaryResponse__Output>;
   /** 新增或更新模型服务商端点与模型列表配置。 */

@@ -99,6 +99,8 @@ function makeSessionSummary(id = 'sess-cold-1'): SessionSummary__Output {
     segmentCount: 0,
     pendingContinuationId: '',
     continuationState: 'CONTINUATION_PHASE_UNSPECIFIED',
+    accountId: 'default',
+    accountLabel: '',
   };
 }
 

@@ -8,6 +8,7 @@ export interface ContinuationTargetRef {
   'modelProvider'?: (string);
   'modelId'?: (string);
   'harnessOptions'?: ({[key: string]: string});
+  'accountId'?: (string);
 }
 
 export interface ContinuationTargetRef__Output {
@@ -16,4 +17,5 @@ export interface ContinuationTargetRef__Output {
   'modelProvider': (string);
   'modelId': (string);
   'harnessOptions': ({[key: string]: string});
+  'accountId': (string);
 }

@@ -89,7 +89,7 @@ describe('桌面活动栏与会话栏', () => {
   });
 
   it('桌面不重复全局入口，抽屉与预览保留入口，额度优先展示严重预警', () => {
-    const base = { windowId: 'day', resetsAtUnixMs: 0, displayName: '' };
+    const base = { windowId: 'day', resetsAtUnixMs: 0, displayName: '', accountId: 'default', accountLabel: '' };
     useUsageStore.setState({ quotaAlertsByProvider: {
       a: { ...base, providerId: 'a', level: 'warning', usedPercent: 99 },
       b: { ...base, providerId: 'b', level: 'critical', usedPercent: 95 },

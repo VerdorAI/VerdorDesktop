@@ -128,6 +128,7 @@ export class NodeRpcService {
           forceRefresh: Boolean(req.forceRefresh),
           harnessOptions: req.harnessOptions ? { ...req.harnessOptions } : {},
           ...(req.providerId ? { providerId: req.providerId } : {}),
+          ...(req.accountId ? { accountId: req.accountId } : {}),
         },
         conn.buildMetadata(),
         conn.buildCallOptions(22_000),
@@ -219,7 +220,10 @@ export class NodeRpcService {
     const conn = this.pool.require('NodeService', nodeId);
     return new Promise((resolve, reject) => {
       conn.node.uninstallHarness(
-        { providerId: req.providerId },
+        {
+          providerId: req.providerId,
+          ...(req.migrateConfigToSystem ? { migrateConfigToSystem: true } : {}),
+        },
         conn.buildMetadata(),
         conn.buildCallOptions(30_000),
         (err, res) => {
@@ -270,6 +274,7 @@ export class NodeRpcService {
       {
         providerId: req.providerId,
         methodId: req.methodId ?? '',
+        ...(req.accountId ? { accountId: req.accountId } : {}),
       },
       conn.buildMetadata(),
     );
@@ -329,7 +334,10 @@ export class NodeRpcService {
     const conn = this.pool.require('NodeService', nodeId);
     return new Promise((resolve, reject) => {
       conn.node.logoutHarness(
-        { providerId: req.providerId },
+        {
+          providerId: req.providerId,
+          ...(req.accountId ? { accountId: req.accountId } : {}),
+        },
         conn.buildMetadata(),
         conn.buildCallOptions(15_000),
         (err, res) => {

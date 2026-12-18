@@ -30,6 +30,9 @@ export interface ProviderQuotaSnapshot {
   'rangeTurnCount'?: (number);
   'rangeSessionCount'?: (number);
   'windowsComplete'?: (boolean);
+  'accountId'?: (string);
+  'accountLabel'?: (string);
+  'isDefaultAccount'?: (boolean);
   '_windowsComplete'?: "windowsComplete";
 }
 
@@ -54,5 +57,8 @@ export interface ProviderQuotaSnapshot__Output {
   'rangeTurnCount': (number);
   'rangeSessionCount': (number);
   'windowsComplete'?: (boolean);
+  'accountId': (string);
+  'accountLabel': (string);
+  'isDefaultAccount': (boolean);
   '_windowsComplete'?: "windowsComplete";
 }

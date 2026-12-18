@@ -31,6 +31,8 @@ function makeSnapshot(
 ): ProviderQuotaSnapshotDto {
   return {
     providerId: 'claude-code',
+    accountId: 'default',
+    accountLabel: '',
     harnessKind: 'HARNESS_KIND_CLAUDE_CODE',
     displayName: 'Claude Code',
     iconKey: 'claude',
@@ -541,6 +543,8 @@ describe('useUsageStore 状态守卫、降级与实时预警', () => {
       payload: 'quotaThreshold',
       quotaThreshold: {
         providerId: 'codex',
+        accountId: 'default',
+        accountLabel: '',
         displayName: 'Codex',
         windowId: '5h',
         usedPercent: 96,
@@ -552,6 +556,8 @@ describe('useUsageStore 状态守卫、降级与实时预警', () => {
 
     expect(useUsageStore.getState().quotaAlertsByProvider.codex).toEqual({
       providerId: 'codex',
+      accountId: 'default',
+      accountLabel: '',
       displayName: 'Codex',
       windowId: '5h',
       usedPercent: 96,

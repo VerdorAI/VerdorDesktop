@@ -11,6 +11,10 @@ export interface StartHarnessAuthResponse {
   'ptyTaskId'?: (string);
   'message'?: (string);
   'errorCode'?: (string);
+  'accountId'?: (string);
+  'maskedIdentity'?: (string);
+  'planLabel'?: (string);
+  'duplicateOfAccountLabel'?: (string);
 }
 
 export interface StartHarnessAuthResponse__Output {
@@ -22,4 +26,8 @@ export interface StartHarnessAuthResponse__Output {
   'ptyTaskId': (string);
   'message': (string);
   'errorCode': (string);
+  'accountId': (string);
+  'maskedIdentity': (string);
+  'planLabel': (string);
+  'duplicateOfAccountLabel': (string);
 }

@@ -336,6 +336,8 @@ export interface CreateSessionInput {
   spawnPurpose?: string;
   /** 可选目标规范助手标识（如 `'gemini'`、`'kimi-code'`、`'custom:my-agent'`）。 */
   providerId?: string;
+  /** 可选目标外部智能体账号 ID（`design/0068`，省略时由守护进程按引擎默认账号解析）。 */
+  accountId?: string;
 }
 
 /**
@@ -614,6 +616,8 @@ export interface CreateSessionStreamEnvelope {
  */
 export interface ContinuationTargetInput {
   readonly providerId?: string;
+  /** 可选目标账号 ID（`design/0068`，支持同引擎跨账号接续）。 */
+  readonly accountId?: string;
   readonly harnessKind: HarnessKind;
   readonly modelProvider?: string;
   readonly modelId: string;
@@ -944,6 +948,8 @@ export function normalizeSessionSummary(
         : Number(rec.pending_context_delta_count ?? 0) || 0,
     pinned: Boolean(rec.pinned),
     providerId: String(rec.providerId ?? rec.provider_id ?? ''),
+    accountId: String(rec.accountId ?? rec.account_id ?? 'default') || 'default',
+    accountLabel: String(rec.accountLabel ?? rec.account_label ?? ''),
     controlMode: (rec.controlMode ??
       rec.control_mode ??
       'SESSION_CONTROL_MODE_UNSPECIFIED') as SessionSummary__Output['controlMode'],
@@ -1316,6 +1322,8 @@ export function normalizeCreateSessionStreamFrame(
       authRequired: {
         providerId: String(rawAuth.providerId ?? rawAuth.provider_id ?? ''),
         providerName: String(rawAuth.providerName ?? rawAuth.provider_name ?? ''),
+        accountId: String(rawAuth.accountId ?? rawAuth.account_id ?? ''),
+        accountLabel: String(rawAuth.accountLabel ?? rawAuth.account_label ?? ''),
         reason: String(rawAuth.reason ?? ''),
         authUrl: String(rawAuth.authUrl ?? rawAuth.auth_url ?? ''),
         failedPhase: String(rawAuth.failedPhase ?? rawAuth.failed_phase ?? ''),
@@ -1465,6 +1473,7 @@ export function normalizeStoredMessage(
     requestedModel: (rec.requestedModel ?? rec.requested_model ?? null) as StoredMessage__Output['requestedModel'],
     segmentId: String(rec.segmentId ?? rec.segment_id ?? '0'),
     segmentProviderId: String(rec.segmentProviderId ?? rec.segment_provider_id ?? ''),
+    segmentAccountId: String(rec.segmentAccountId ?? rec.segment_account_id ?? ''),
     segmentHarnessKind: (rec.segmentHarnessKind ??
       rec.segment_harness_kind ??
       'HARNESS_KIND_UNSPECIFIED') as HarnessKind__Output,
@@ -1571,12 +1580,16 @@ export function normalizeContinuationMarkerProto(raw: unknown): ContinuationMark
     reason: normalizeContinuationReason(rec.reason),
     mode: normalizeContinuationMode(rec.mode),
     sourceProviderId: String(rec.sourceProviderId ?? rec.source_provider_id ?? ''),
+    sourceAccountId: String(rec.sourceAccountId ?? rec.source_account_id ?? ''),
+    sourceAccountLabel: String(rec.sourceAccountLabel ?? rec.source_account_label ?? ''),
     sourceHarnessKind: (rec.sourceHarnessKind ??
       rec.source_harness_kind ??
       'HARNESS_KIND_UNSPECIFIED') as HarnessKind__Output,
     sourceModelProvider: String(rec.sourceModelProvider ?? rec.source_model_provider ?? ''),
     sourceModelId: String(rec.sourceModelId ?? rec.source_model_id ?? ''),
     targetProviderId: String(rec.targetProviderId ?? rec.target_provider_id ?? ''),
+    targetAccountId: String(rec.targetAccountId ?? rec.target_account_id ?? ''),
+    targetAccountLabel: String(rec.targetAccountLabel ?? rec.target_account_label ?? ''),
     targetHarnessKind: (rec.targetHarnessKind ??
       rec.target_harness_kind ??
       'HARNESS_KIND_UNSPECIFIED') as HarnessKind__Output,
