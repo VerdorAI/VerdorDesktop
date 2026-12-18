@@ -1,6 +1,8 @@
 import * as React from 'react';
 import { Columns2, Rows2 } from 'lucide-react';
+import { resolveLanguageMetadataForSource } from '@/components/code-editor/languages/detect';
 import { SegmentedControl } from '@/components/ui/segmented-control';
+import { useDeferredMount } from '@/lib/asyncRender';
 import { cn } from '@/lib/utils';
 import {
   computeInlineDiffRange,
@@ -397,49 +399,120 @@ function buildAnnotatedLineSets(
 // 导出代码差异与合并冲突查看器组件
 // ==============================
 
+/** 超过该字节数的大 Diff 在浏览器端让出首帧绘制，随后经 `rAF + startTransition` 异步挂载，防阻塞路由/文件切换。 */
+const LARGE_DIFF_DEFER_BYTES = 8 * 1024;
+const QUICK_HUNK_RE = /^@@\s+-\d+/m;
+
+function hasUnifiedDiffHunk(diff: string): boolean {
+  return diff.length > 0 && QUICK_HUNK_RE.test(diff);
+}
+
+function countUnifiedDiffStatsQuick(diff: string): { additions: number; deletions: number } {
+  let additions = 0;
+  let deletions = 0;
+  let start = 0;
+  const len = diff.length;
+  while (start < len) {
+    const end = diff.indexOf('\n', start);
+    const lineEnd = end === -1 ? len : end;
+    if (lineEnd > start) {
+      const ch = diff.charCodeAt(start);
+      if (ch === 43 /* '+' */) {
+        if (
+          !(
+            lineEnd - start >= 4 &&
+            diff.charCodeAt(start + 1) === 43 &&
+            diff.charCodeAt(start + 2) === 43 &&
+            diff.charCodeAt(start + 3) === 32
+          )
+        ) {
+          additions += 1;
+        }
+      } else if (ch === 45 /* '-' */) {
+        if (
+          !(
+            lineEnd - start >= 4 &&
+            diff.charCodeAt(start + 1) === 45 &&
+            diff.charCodeAt(start + 2) === 45 &&
+            diff.charCodeAt(start + 3) === 32
+          )
+        ) {
+          deletions += 1;
+        }
+      }
+    }
+    if (end === -1) break;
+    start = end + 1;
+  }
+  return { additions, deletions };
+}
+
+function buildCompactDiffFingerprint(
+  filePath: string | undefined,
+  diff: string,
+  conflictContent: string | undefined,
+): string {
+  const payload = conflictContent ?? diff;
+  const head = payload.slice(0, 48);
+  const tail = payload.length > 48 ? payload.slice(-48) : '';
+  return `${filePath ?? ''}:${Boolean(conflictContent) ? 1 : 0}:${payload.length}:${head}:${tail}`;
+}
+
+function DiffViewerLoadingPlaceholder() {
+  return (
+    <div
+      data-slot="diff-viewer-async-loading"
+      role="status"
+      aria-live="polite"
+      className="flex min-h-20 flex-col gap-2 px-3 py-3 text-xs text-muted-foreground select-none"
+    >
+      <span>正在准备差异视图…</span>
+      <div className="space-y-1.5">
+        <div className="h-2.5 w-3/4 rounded bg-muted/55" />
+        <div className="h-2.5 w-11/12 rounded bg-muted/45" />
+        <div className="h-2.5 w-2/3 rounded bg-muted/50" />
+      </div>
+    </div>
+  );
+}
+
+interface FallbackDiffTableProps {
+  readonly filePath?: string;
+  readonly diff: string;
+  readonly providedLines?: readonly DiffLine[];
+  readonly mode: 'unified' | 'split';
+  readonly showLineNumbers: boolean;
+  readonly wrapLines: boolean;
+  readonly conflictContent?: string;
+  readonly onMergeConflictAction?: (action: MergeConflictActionPayload) => void;
+  readonly onLineSelectionEnd?: (range: SelectedLineRange | null) => void;
+  readonly selectedLines?: SelectedLineRange | null;
+  readonly lineAnnotations?: DiffLineAnnotation<unknown>[];
+  readonly renderAnnotation?: (annotation: DiffLineAnnotation<unknown>) => React.ReactNode;
+}
+
 /**
- * `[Renderer]` 支持统一单栏（Unified）、双栏对比（Split）与 Git 合并冲突解决的代码差异查看组件。
- *
- * @remarks
- * - **主渲染引擎（`@pierre/diffs`，BUG 0149 / `spec/0011`）**：在支持 Custom Elements 与 Shadow DOM 的浏览器运行时，
- *   自动通过 `pierreDiffConfig.tsx` 单点懒加载 `@pierre/diffs`（`PatchDiff` / `UnresolvedFile`），
- *   保留原库的多处词级行内差异强调（`word-alt`）、对齐分栏、折叠 hunk 展开与冲突解决交互，
- *   并以 Verdor 双主题语义色盘（`--syn-*`、`--primary`、`--destructive`、`--verdor-lapis`、`--review`）全量配对；
- * - **兜底与 SSR 降级**：当处于无 Shadow DOM 环境（如 SSR/Node 单测）、传入预解析 `lines`、
- *   遇到合并补丁（`@@@`）或异步分包尚在加载时，无缝降级至内置 Lezer 高亮表格视图，零闪烁零崩溃；
- * - 支持行号点击 / Shift+点击 / 拖拽多行选择，并在目标行正下方渲染行内审阅批注卡片。
+ * 仅在降级路径（无 Shadow DOM、SSR 单测、传入预解析 `lines`、`@@@` 合并补丁或 `@pierre/diffs` 异常回退）
+ * 才实际挂载并执行 `parseUnifiedDiff` / `buildSplitRows` / Lezer 行级高亮，
+ * 避免主力 `@pierre/diffs` 路径白白同步构造上万行无用降级表格元素。
  */
-export function DiffViewer({
+const FallbackDiffTable = React.memo(function FallbackDiffTable({
   filePath,
-  diff = '',
-  lines: providedLines,
-  additions: providedAdditions,
-  deletions: providedDeletions,
-  mode: initialMode = 'unified',
-  showModeToggle = false,
-  showLineNumbers = true,
-  wrapLines = false,
-  maxHeight,
-  hideHeader = false,
+  diff,
+  providedLines,
+  mode,
+  showLineNumbers,
+  wrapLines,
   conflictContent,
   onMergeConflictAction,
   onLineSelectionEnd,
   selectedLines,
   lineAnnotations,
   renderAnnotation,
-  annotationCSS,
-  className,
-}: DiffViewerProps) {
-  const pierreSurfaceVar = hideHeader ? 'var(--background)' : 'var(--card)';
-  const pierreBaseOptions = usePierreOptions(showLineNumbers, annotationCSS, pierreSurfaceVar);
-  const [mode, setMode] = React.useState<'unified' | 'split'>(initialMode);
+}: FallbackDiffTableProps) {
   const dragAnchorRef = React.useRef<{ line: number; side: 'deletions' | 'additions' } | null>(
     null,
   );
-
-  React.useEffect(() => {
-    setMode(initialMode);
-  }, [initialMode]);
 
   React.useEffect(() => {
     if (!onLineSelectionEnd) return;
@@ -463,28 +536,21 @@ export function DiffViewer({
     return parseUnifiedDiff(diff);
   }, [diff, providedLines]);
 
-  const additions = providedAdditions ?? parsed.additions;
-  const deletions = providedDeletions ?? parsed.deletions;
   const visibleLines = React.useMemo(
     () => parsed.lines.filter((l) => l.kind !== 'meta'),
     [parsed.lines],
   );
   const hasConflictContent = Boolean(conflictContent);
-  const canUsePierre =
-    !providedLines &&
-    canRenderPierre() &&
-    (hasConflictContent || (visibleLines.some((line) => line.kind === 'hunk') && !/^@@@/m.test(diff)));
 
   const splitRows = React.useMemo(
     () => (mode === 'split' ? buildSplitRows(visibleLines) : []),
     [mode, visibleLines],
   );
   const inlineEmphasisMap = React.useMemo(
-    () => (canUsePierre ? new Map<number, InlineDiffEmphasis>() : computeInlineEmphasisByVisibleIndex(visibleLines)),
-    [canUsePierre, visibleLines],
+    () => computeInlineEmphasisByVisibleIndex(visibleLines),
+    [visibleLines],
   );
 
-  // 分别抽取旧侧（del + context）与新侧（add + context）纯代码行送入 Lezer 独立高亮（仅降级/SSR 时启用）
   const sideProjection = React.useMemo(() => {
     const oldLines: string[] = [];
     const newLines: string[] = [];
@@ -517,98 +583,25 @@ export function DiffViewer({
     };
   }, [conflictContent]);
 
-  const conflictRegionsByIndex = React.useMemo(() => {
-    const map = new Map<number, MergeConflictRegion>();
-    if (!conflictDoc) return map;
-    for (const seg of conflictDoc.segments) {
-      if (seg.kind === 'conflict') {
-        map.set(seg.region.index, seg.region);
-      }
-    }
-    return map;
-  }, [conflictDoc]);
-
   const oldHighlight = useHighlightedCodeLines({
     lines: sideProjection.oldLines,
     filePath,
-    disabled: canUsePierre || hasConflictContent || sideProjection.oldLines.length === 0,
+    disabled: hasConflictContent || sideProjection.oldLines.length === 0,
   });
   const newHighlight = useHighlightedCodeLines({
     lines: sideProjection.newLines,
     filePath,
-    disabled: canUsePierre || hasConflictContent || sideProjection.newLines.length === 0,
+    disabled: hasConflictContent || sideProjection.newLines.length === 0,
   });
   const conflictHighlight = useHighlightedCodeLines({
     lines: conflictDoc?.rawLines ?? [],
     filePath,
-    disabled: canUsePierre || !hasConflictContent,
+    disabled: !hasConflictContent,
   });
-
-  const activeLangId = hasConflictContent
-    ? conflictHighlight.languageId
-    : newHighlight.languageId !== 'plaintext'
-      ? newHighlight.languageId
-      : oldHighlight.languageId;
-  const activeFamily = hasConflictContent
-    ? conflictHighlight.family
-    : newHighlight.languageId !== 'plaintext'
-      ? newHighlight.family
-      : oldHighlight.family;
 
   const annotated = React.useMemo(
     () => buildAnnotatedLineSets(lineAnnotations),
     [lineAnnotations],
-  );
-
-  const normalizedPierreAnnotations = React.useMemo(
-    () =>
-      lineAnnotations?.map((ann) => ({
-        lineNumber: ann.lineNumber,
-        side: ann.side ?? ('additions' as const),
-        metadata: ann.metadata,
-      })),
-    [lineAnnotations],
-  );
-
-  const pierreDiffOptions = React.useMemo(
-    () => ({
-      ...pierreBaseOptions,
-      diffStyle: mode,
-      overflow: wrapLines ? ('wrap' as const) : ('scroll' as const),
-      lineDiffType: 'word-alt' as const,
-      diffIndicators: 'bars' as const,
-      hunkSeparators: 'line-info' as const,
-      enableLineSelection: Boolean(onLineSelectionEnd),
-      onLineSelectionEnd,
-    }),
-    [pierreBaseOptions, mode, wrapLines, onLineSelectionEnd],
-  );
-
-  const pierreConflictOptions = React.useMemo(
-    () => ({
-      ...pierreBaseOptions,
-      overflow: wrapLines ? ('wrap' as const) : ('scroll' as const),
-      lineDiffType: 'word-alt' as const,
-      diffIndicators: 'bars' as const,
-      hunkSeparators: 'line-info' as const,
-      enableLineSelection: Boolean(onLineSelectionEnd),
-      onLineSelectionEnd,
-    }),
-    [pierreBaseOptions, wrapLines, onLineSelectionEnd],
-  );
-
-  const normalizedPierrePatch = React.useMemo(
-    () => (canUsePierre && !hasConflictContent ? normalizePatchForPierre(diff, filePath) : ''),
-    [canUsePierre, hasConflictContent, diff, filePath],
-  );
-
-  const pierreRenderAnnotation = React.useMemo(
-    () =>
-      renderAnnotation
-        ? (annotation: { lineNumber: number; side: 'deletions' | 'additions'; metadata: unknown }) =>
-            renderAnnotation(annotation)
-        : undefined,
-    [renderAnnotation],
   );
 
   const selectionEnabled = Boolean(onLineSelectionEnd);
@@ -678,66 +671,7 @@ export function DiffViewer({
   const wrapClass = wrapLines ? 'whitespace-pre-wrap break-words' : 'whitespace-pre';
   const unifiedColSpan = showLineNumbers ? 4 : 2;
 
-  const pierreElement = canUsePierre
-    ? conflictContent
-      ? (
-        <PierreConflict
-          file={{ name: filePath ?? 'conflict.txt', contents: conflictContent }}
-          options={pierreConflictOptions}
-          lineAnnotations={normalizedPierreAnnotations}
-          renderAnnotation={pierreRenderAnnotation}
-          selectedLines={selectedLines}
-          renderMergeConflictUtility={(action) =>
-            onMergeConflictAction ? (
-              <div className="flex flex-wrap items-center gap-1.5 px-2.5 py-1.5 font-sans text-xs select-none">
-                {(
-                  [
-                    ['current', '采用当前变更'],
-                    ['incoming', '采用传入变更'],
-                    ['both', '保留双方变更'],
-                  ] as const
-                ).map(([resolution, label]) => (
-                  <button
-                    key={resolution}
-                    type="button"
-                    data-slot={`diff-conflict-action-${resolution}`}
-                    className="rounded-md border border-border/80 bg-card px-2 py-0.5 text-[11px] font-medium text-foreground tx-fast cursor-pointer hover:bg-accent"
-                    onClick={() => {
-                      const matchedRegion = conflictRegionsByIndex.get(action.conflict.conflictIndex);
-                      const region: MergeConflictRegion = matchedRegion ?? {
-                        index: action.conflict.conflictIndex,
-                        startLineNumber: action.conflict.startLineNumber,
-                        endLineNumber: action.conflict.endLineNumber,
-                        currentLabel: 'HEAD',
-                        incomingLabel: 'incoming',
-                        currentLines: [],
-                        incomingLines: [],
-                        currentStartLine: action.conflict.startLineNumber + 1,
-                        incomingStartLine: action.conflict.separatorLineNumber + 1,
-                      };
-                      onMergeConflictAction({ resolution, conflict: region });
-                    }}
-                  >
-                    {label} · 批注
-                  </button>
-                ))}
-              </div>
-            ) : null
-          }
-        />
-      )
-      : (
-        <PierrePatch
-          patch={normalizedPierrePatch}
-          options={pierreDiffOptions}
-          lineAnnotations={normalizedPierreAnnotations}
-          renderAnnotation={pierreRenderAnnotation}
-          selectedLines={selectedLines}
-        />
-      )
-    : null;
-
-  const fallbackDiffBody = conflictDoc ? (
+  return conflictDoc ? (
           <div data-slot="diff-conflict-view">
             <table className="w-full border-collapse">
               <tbody>
@@ -1259,7 +1193,241 @@ export function DiffViewer({
               })}
             </tbody>
           </table>
-        );
+  );
+});
+
+/**
+ * `[Renderer]` 支持统一单栏（Unified）、双栏对比（Split）与 Git 合并冲突解决的代码差异查看组件。
+ *
+ * @remarks
+ * - **主渲染引擎（`@pierre/diffs`，BUG 0149 / `spec/0011`）**：在支持 Custom Elements 与 Shadow DOM 的浏览器运行时，
+ *   自动通过 `pierreDiffConfig.tsx` 单点懒加载 `@pierre/diffs`（`PatchDiff` / `UnresolvedFile`），
+ *   保留原库的多处词级行内差异强调（`word-alt`）、对齐分栏、折叠 hunk 展开与冲突解决交互，
+ *   并以 Verdor 双主题语义色盘（`--syn-*`、`--primary`、`--destructive`、`--verdor-lapis`、`--review`）全量配对；
+ * - **零冗余降级开销与大补丁异步挂载**：主力 `@pierre/diffs` 路径完全跳过 `parseUnifiedDiff` 与降级表格构建，
+ *   仅在降级模式或错误边界触发时按需挂载 {@link FallbackDiffTable}；大体积补丁（`> 8 KiB`）自动让出首帧经
+ *   `rAF + startTransition` 异步渲染，杜绝切入多 Diff 会话时主线程卡死；
+ * - 支持行号点击 / Shift+点击 / 拖拽多行选择，并在目标行正下方渲染行内审阅批注卡片。
+ */
+export const DiffViewer = React.memo(function DiffViewer({
+  filePath,
+  diff = '',
+  lines: providedLines,
+  additions: providedAdditions,
+  deletions: providedDeletions,
+  mode: initialMode = 'unified',
+  showModeToggle = false,
+  showLineNumbers = true,
+  wrapLines = false,
+  maxHeight,
+  hideHeader = false,
+  conflictContent,
+  onMergeConflictAction,
+  onLineSelectionEnd,
+  selectedLines,
+  lineAnnotations,
+  renderAnnotation,
+  annotationCSS,
+  className,
+}: DiffViewerProps) {
+  const pierreSurfaceVar = hideHeader ? 'var(--background)' : 'var(--card)';
+  const pierreBaseOptions = usePierreOptions(showLineNumbers, annotationCSS, pierreSurfaceVar);
+  const [mode, setMode] = React.useState<'unified' | 'split'>(initialMode);
+
+  React.useEffect(() => {
+    setMode(initialMode);
+  }, [initialMode]);
+
+  const hasConflictContent = Boolean(conflictContent);
+  const canUsePierre =
+    !providedLines &&
+    canRenderPierre() &&
+    (hasConflictContent || (hasUnifiedDiffHunk(diff) && !/^@@@/m.test(diff)));
+
+  const headerStats = React.useMemo(() => {
+    if (hideHeader || (providedAdditions !== undefined && providedDeletions !== undefined)) {
+      return { additions: providedAdditions ?? 0, deletions: providedDeletions ?? 0 };
+    }
+    if (providedLines) {
+      let adds = 0;
+      let dels = 0;
+      for (const l of providedLines) {
+        if (l.kind === 'add') adds += 1;
+        else if (l.kind === 'del') dels += 1;
+      }
+      return {
+        additions: providedAdditions ?? adds,
+        deletions: providedDeletions ?? dels,
+      };
+    }
+    const quick = countUnifiedDiffStatsQuick(diff);
+    return {
+      additions: providedAdditions ?? quick.additions,
+      deletions: providedDeletions ?? quick.deletions,
+    };
+  }, [diff, hideHeader, providedAdditions, providedDeletions, providedLines]);
+
+  const additions = headerStats.additions;
+  const deletions = headerStats.deletions;
+
+  const langMeta = React.useMemo(
+    () => resolveLanguageMetadataForSource(filePath),
+    [filePath],
+  );
+  const activeLangId = langMeta.id;
+  const activeFamily = langMeta.family;
+
+  const compactDiffKey = React.useMemo(
+    () => buildCompactDiffFingerprint(filePath, diff, conflictContent),
+    [conflictContent, diff, filePath],
+  );
+  const isLargePayload =
+    (conflictContent ? conflictContent.length : diff.length) > LARGE_DIFF_DEFER_BYTES;
+  const diffMountReady = useDeferredMount(compactDiffKey, { immediate: !isLargePayload });
+
+  const conflictRegionsByIndex = React.useMemo(() => {
+    const map = new Map<number, MergeConflictRegion>();
+    if (!canUsePierre || !conflictContent) return map;
+    for (const seg of parseMergeConflictDocument(conflictContent)) {
+      if (seg.kind === 'conflict') {
+        map.set(seg.region.index, seg.region);
+      }
+    }
+    return map;
+  }, [canUsePierre, conflictContent]);
+
+  const normalizedPierreAnnotations = React.useMemo(
+    () =>
+      canUsePierre
+        ? lineAnnotations?.map((ann) => ({
+            lineNumber: ann.lineNumber,
+            side: ann.side ?? ('additions' as const),
+            metadata: ann.metadata,
+          }))
+        : undefined,
+    [canUsePierre, lineAnnotations],
+  );
+
+  const pierreDiffOptions = React.useMemo(
+    () => ({
+      ...pierreBaseOptions,
+      diffStyle: mode,
+      overflow: wrapLines ? ('wrap' as const) : ('scroll' as const),
+      lineDiffType: 'word-alt' as const,
+      diffIndicators: 'bars' as const,
+      hunkSeparators: 'line-info' as const,
+      enableLineSelection: Boolean(onLineSelectionEnd),
+      onLineSelectionEnd,
+    }),
+    [pierreBaseOptions, mode, wrapLines, onLineSelectionEnd],
+  );
+
+  const pierreConflictOptions = React.useMemo(
+    () => ({
+      ...pierreBaseOptions,
+      overflow: wrapLines ? ('wrap' as const) : ('scroll' as const),
+      lineDiffType: 'word-alt' as const,
+      diffIndicators: 'bars' as const,
+      hunkSeparators: 'line-info' as const,
+      enableLineSelection: Boolean(onLineSelectionEnd),
+      onLineSelectionEnd,
+    }),
+    [pierreBaseOptions, wrapLines, onLineSelectionEnd],
+  );
+
+  const normalizedPierrePatch = React.useMemo(
+    () =>
+      canUsePierre && !hasConflictContent && diffMountReady
+        ? normalizePatchForPierre(diff, filePath)
+        : '',
+    [canUsePierre, diff, diffMountReady, filePath, hasConflictContent],
+  );
+
+  const pierreRenderAnnotation = React.useMemo(
+    () =>
+      renderAnnotation
+        ? (annotation: { lineNumber: number; side: 'deletions' | 'additions'; metadata: unknown }) =>
+            renderAnnotation(annotation)
+        : undefined,
+    [renderAnnotation],
+  );
+
+  const fallbackElement = (
+    <FallbackDiffTable
+      filePath={filePath}
+      diff={diff}
+      providedLines={providedLines}
+      mode={mode}
+      showLineNumbers={showLineNumbers}
+      wrapLines={wrapLines}
+      conflictContent={conflictContent}
+      onMergeConflictAction={onMergeConflictAction}
+      onLineSelectionEnd={onLineSelectionEnd}
+      selectedLines={selectedLines}
+      lineAnnotations={lineAnnotations}
+      renderAnnotation={renderAnnotation}
+    />
+  );
+
+  const pierreElement =
+    canUsePierre && diffMountReady
+      ? conflictContent
+        ? (
+          <PierreConflict
+            file={{ name: filePath ?? 'conflict.txt', contents: conflictContent }}
+            options={pierreConflictOptions}
+            lineAnnotations={normalizedPierreAnnotations}
+            renderAnnotation={pierreRenderAnnotation}
+            selectedLines={selectedLines}
+            renderMergeConflictUtility={(action) =>
+              onMergeConflictAction ? (
+                <div className="flex flex-wrap items-center gap-1.5 px-2.5 py-1.5 font-sans text-xs select-none">
+                  {(
+                    [
+                      ['current', '采用当前变更'],
+                      ['incoming', '采用传入变更'],
+                      ['both', '保留双方变更'],
+                    ] as const
+                  ).map(([resolution, label]) => (
+                    <button
+                      key={resolution}
+                      type="button"
+                      data-slot={`diff-conflict-action-${resolution}`}
+                      className="rounded-md border border-border/80 bg-card px-2 py-0.5 text-[11px] font-medium text-foreground tx-fast cursor-pointer hover:bg-accent"
+                      onClick={() => {
+                        const matchedRegion = conflictRegionsByIndex.get(action.conflict.conflictIndex);
+                        const region: MergeConflictRegion = matchedRegion ?? {
+                          index: action.conflict.conflictIndex,
+                          startLineNumber: action.conflict.startLineNumber,
+                          endLineNumber: action.conflict.endLineNumber,
+                          currentLabel: 'HEAD',
+                          incomingLabel: 'incoming',
+                          currentLines: [],
+                          incomingLines: [],
+                          currentStartLine: action.conflict.startLineNumber + 1,
+                          incomingStartLine: action.conflict.separatorLineNumber + 1,
+                        };
+                        onMergeConflictAction({ resolution, conflict: region });
+                      }}
+                    >
+                      {label} · 批注
+                    </button>
+                  ))}
+                </div>
+              ) : null
+            }
+          />
+        )
+        : (
+          <PierrePatch
+            patch={normalizedPierrePatch}
+            options={pierreDiffOptions}
+            lineAnnotations={normalizedPierreAnnotations}
+            renderAnnotation={pierreRenderAnnotation}
+            selectedLines={selectedLines}
+          />
+        )
+      : null;
 
   return (
     <div
@@ -1323,17 +1491,19 @@ export function DiffViewer({
         )}
         style={maxHeight !== undefined ? { maxHeight } : undefined}
       >
-        {canUsePierre && pierreElement ? (
+        {!diffMountReady ? (
+          <DiffViewerLoadingPlaceholder />
+        ) : canUsePierre && pierreElement ? (
           <PierreBoundary
-            key={`${normalizedPierrePatch}:${Boolean(conflictContent)}`}
-            fallback={fallbackDiffBody}
+            key={compactDiffKey}
+            fallback={fallbackElement}
           >
-            <React.Suspense fallback={fallbackDiffBody}>{pierreElement}</React.Suspense>
+            <React.Suspense fallback={<DiffViewerLoadingPlaceholder />}>{pierreElement}</React.Suspense>
           </PierreBoundary>
         ) : (
-          fallbackDiffBody
+          fallbackElement
         )}
       </div>
     </div>
   );
-}
+});

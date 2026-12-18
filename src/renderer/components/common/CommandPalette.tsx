@@ -191,25 +191,29 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ className }) => 
   const handleNewSession = React.useCallback(() => {
     runAndClose(() => {
       openNewSessionDraft();
-      if (effectiveNodeId) {
-        void navigate({ to: '/nodes/$nodeId', params: { nodeId: effectiveNodeId } });
-      } else {
-        void navigate({ to: '/connect' });
-      }
+      React.startTransition(() => {
+        if (effectiveNodeId) {
+          void navigate({ to: '/nodes/$nodeId', params: { nodeId: effectiveNodeId } });
+        } else {
+          void navigate({ to: '/connect' });
+        }
+      });
     });
   }, [effectiveNodeId, navigate, openNewSessionDraft, runAndClose]);
 
   const handleSelectSession = React.useCallback(
     (sessionId: string) => {
       runAndClose(() => {
-        if (effectiveNodeId) {
-          void navigate({
-            to: '/nodes/$nodeId/sessions/$sessionId',
-            params: { nodeId: effectiveNodeId, sessionId },
-          });
-        } else {
-          void selectSession(sessionId);
-        }
+        React.startTransition(() => {
+          if (effectiveNodeId) {
+            void navigate({
+              to: '/nodes/$nodeId/sessions/$sessionId',
+              params: { nodeId: effectiveNodeId, sessionId },
+            });
+          } else {
+            void selectSession(sessionId);
+          }
+        });
       });
     },
     [effectiveNodeId, navigate, runAndClose, selectSession],

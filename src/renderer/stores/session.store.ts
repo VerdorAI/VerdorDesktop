@@ -8,6 +8,7 @@
  * 使上层时间线列表得以借助 `React.memo` 避免在每次增量字符到达时重渲染历史回合。
  */
 
+import { startTransition } from 'react';
 import { create } from 'zustand';
 import {
   isSubSessionSummary,
@@ -32,6 +33,7 @@ import {
   prependOlderSessionMessages,
   type SessionViewState,
 } from '@/entities/timeline/index';
+import { isBrowserAsyncRenderRuntime, scheduleAfterPaintTransition } from '@/lib/asyncRender';
 import { getVerdorClient } from '@/platform/runtime';
 import {
   flushPendingDraftPersistence,
@@ -105,9 +107,17 @@ export {
 let selectSessionGen = 0;
 let historyWindowEpoch = 0;
 let refreshSessionsGen = 0;
+let cancelPendingRightSideHydrate: (() => void) | null = null;
 const subSessionLoadGenByParent = new Map<string, number>();
 const inFlightSubSessionLoadByParent = new Map<string, Promise<SessionSummary__Output[]>>();
 const resolvedApprovalNoticeIds = new Set<string>();
+
+function clearPendingRightSideHydrate(): void {
+  if (cancelPendingRightSideHydrate) {
+    cancelPendingRightSideHydrate();
+    cancelPendingRightSideHydrate = null;
+  }
+}
 
 /**
  * 列表刷新单飞协调器：按 `(workspaceRoot, projectId)` 作用域合并并发与高频事件触发的 `refreshSessions`，
@@ -1134,6 +1144,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
     const prevId = get().activeSessionId;
     const gen = ++selectSessionGen;
     historyWindowEpoch += 1;
+    clearPendingRightSideHydrate();
 
     // 切换会话前先冲刷上一会话仍在批处理窗口内排队的流式帧。
     get().flushPendingFrames();
@@ -1147,6 +1158,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
       void client.unwatchSession(prevId).catch(() => {});
     }
 
+    const switchingSession = prevId !== sessionId;
     set((prev) => {
       // 切离上一会话前，把上一会话已观察到的权威状态同步回 sessions 摘要，防止切出瞬间侧栏回跳旧状态（bugs/0093）。
       let nextSessions = prev.sessions;
@@ -1178,10 +1190,28 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
           }
         }
       }
+      // 切换至另一会话时立即释放旧会话重型时间线，并预填目标会话摘要，避免旧历史在等待期间继续占位重渲染。
+      const clearedView = switchingSession
+        ? {
+            ...createEmptySessionViewState(),
+            session: findSessionSummaryInStore(sessionId, {
+              sessions: nextSessions,
+              subSessionsByParentId: prev.subSessionsByParentId,
+              view: prev.view,
+            }),
+          }
+        : null;
       return {
         sessions: nextSessions,
         activeSessionId: sessionId,
         activeSubagentId: null,
+        ...(clearedView
+          ? {
+              view: clearedView,
+              committedTurns: clearedView.committedTurns,
+              activeTurn: clearedView.activeTurn,
+            }
+          : {}),
         loadingSnapshot: true,
         loadingOlderMessages: false,
         olderMessagesError: null,
@@ -1189,8 +1219,14 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
         streamGapNotice: null,
       };
     });
-    if (prevId !== sessionId) {
-      enterSessionOptimistic(sessionId);
+    if (switchingSession) {
+      if (isBrowserAsyncRenderRuntime()) {
+        startTransition(() => {
+          enterSessionOptimistic(sessionId);
+        });
+      } else {
+        enterSessionOptimistic(sessionId);
+      }
     }
     markSessionReadIfNeeded(sessionId, resolveSessionKnownLatestSeq(sessionId, get()));
 
@@ -1203,11 +1239,11 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
       const rightSideSanitizeCtx = buildSessionRightSideSanitizeContext(
         hydrated.session ?? findSessionSummaryInStore(sessionId, get()),
       );
-      hydrateSessionFromServer(sessionId, snapshot.rightSideState, rightSideSanitizeCtx, {
-        isCurrentActive,
-      });
       // 代次与目标会话双向守卫（incidents/0008）：防止慢回包覆盖新切换的会话。
       if (!isCurrentActive) {
+        hydrateSessionFromServer(sessionId, snapshot.rightSideState, rightSideSanitizeCtx, {
+          isCurrentActive: false,
+        });
         return hydrated;
       }
       acceptRecap(snapshot.recap, snapshot.recapStatus ?? null);
@@ -1216,84 +1252,104 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
         connState.activeNodeId || connState.connection.endpointAddress || 'default';
       hydrateDraftFromServer(sessionDraftKey(draftNodeKey, sessionId), snapshot.composerDraft);
 
-      set((prev) => {
-        const parentId = hydrated.session?.parentSessionId?.trim() ?? '';
-        const nextIdsMap = syncSessionApprovalsInMap(
-          prev.pendingApprovalIdsBySession,
-          sessionId,
-          hydrated.pendingApprovals,
-          parentId,
-        );
-        const nextPending = derivePendingCounts(nextIdsMap, prev.pendingApprovalBySession);
-        let nextSessions = prev.sessions;
-        if (hydrated.session) {
-          const target = hydrated.session;
-          const idx = prev.sessions.findIndex((item) => item.sessionId === target.sessionId);
-          if (idx >= 0) {
-            const cur = prev.sessions[idx];
-            const authoritativeTurnStatus = resolveAuthoritativeTurnStatus(
-              hydrated.turnStatus,
-              target.turnStatus,
-            );
-            const authoritativeLatestSeq =
-              parseSeqNumber(hydrated.latestSeq) > parseSeqNumber(target.latestSeq)
-                ? hydrated.latestSeq
-                : target.latestSeq;
-            const mergedSummary = mergeSessionSummaryMonotonic(cur, {
-              ...cur,
-              title: target.title || cur.title,
-              providerId: target.providerId,
-              harnessKind: target.harnessKind,
-              harnessCapabilities: target.harnessCapabilities,
-              modelProvider: target.modelProvider,
-              modelId: target.modelId,
-              configOptions: target.configOptions,
-              activeSegmentId: target.activeSegmentId,
-              segmentCount: target.segmentCount,
-              pendingContinuationId: target.pendingContinuationId,
-              continuationState: target.continuationState,
-              activeTurnId: target.activeTurnId,
-              turnStatus: authoritativeTurnStatus,
-              latestSeq: authoritativeLatestSeq,
-              lastReadSeq: target.lastReadSeq,
-              updatedUnixMs: target.updatedUnixMs || cur.updatedUnixMs,
-              undoCount: target.undoCount,
-              redoCount: target.redoCount,
-            });
-            if (
-              cur.title !== mergedSummary.title ||
-              cur.turnStatus !== mergedSummary.turnStatus ||
-              cur.latestSeq !== mergedSummary.latestSeq ||
-              cur.lastReadSeq !== mergedSummary.lastReadSeq ||
-              cur.updatedUnixMs !== mergedSummary.updatedUnixMs ||
-              cur.activeTurnId !== mergedSummary.activeTurnId ||
-              cur.activeSegmentId !== mergedSummary.activeSegmentId ||
-              cur.segmentCount !== mergedSummary.segmentCount ||
-              cur.pendingContinuationId !== mergedSummary.pendingContinuationId ||
-              cur.continuationState !== mergedSummary.continuationState ||
-              cur.providerId !== mergedSummary.providerId ||
-              cur.harnessKind !== mergedSummary.harnessKind ||
-              cur.modelProvider !== mergedSummary.modelProvider ||
-              cur.modelId !== mergedSummary.modelId ||
-              cur.undoCount !== mergedSummary.undoCount ||
-              cur.redoCount !== mergedSummary.redoCount
-            ) {
-              nextSessions = prev.sessions.slice();
-              nextSessions[idx] = mergedSummary;
+      const commitHydratedState = () => {
+        set((prev) => {
+          const parentId = hydrated.session?.parentSessionId?.trim() ?? '';
+          const nextIdsMap = syncSessionApprovalsInMap(
+            prev.pendingApprovalIdsBySession,
+            sessionId,
+            hydrated.pendingApprovals,
+            parentId,
+          );
+          const nextPending = derivePendingCounts(nextIdsMap, prev.pendingApprovalBySession);
+          let nextSessions = prev.sessions;
+          if (hydrated.session) {
+            const target = hydrated.session;
+            const idx = prev.sessions.findIndex((item) => item.sessionId === target.sessionId);
+            if (idx >= 0) {
+              const cur = prev.sessions[idx];
+              const authoritativeTurnStatus = resolveAuthoritativeTurnStatus(
+                hydrated.turnStatus,
+                target.turnStatus,
+              );
+              const authoritativeLatestSeq =
+                parseSeqNumber(hydrated.latestSeq) > parseSeqNumber(target.latestSeq)
+                  ? hydrated.latestSeq
+                  : target.latestSeq;
+              const mergedSummary = mergeSessionSummaryMonotonic(cur, {
+                ...cur,
+                title: target.title || cur.title,
+                providerId: target.providerId,
+                harnessKind: target.harnessKind,
+                harnessCapabilities: target.harnessCapabilities,
+                modelProvider: target.modelProvider,
+                modelId: target.modelId,
+                configOptions: target.configOptions,
+                activeSegmentId: target.activeSegmentId,
+                segmentCount: target.segmentCount,
+                pendingContinuationId: target.pendingContinuationId,
+                continuationState: target.continuationState,
+                activeTurnId: target.activeTurnId,
+                turnStatus: authoritativeTurnStatus,
+                latestSeq: authoritativeLatestSeq,
+                lastReadSeq: target.lastReadSeq,
+                updatedUnixMs: target.updatedUnixMs || cur.updatedUnixMs,
+                undoCount: target.undoCount,
+                redoCount: target.redoCount,
+              });
+              if (
+                cur.title !== mergedSummary.title ||
+                cur.turnStatus !== mergedSummary.turnStatus ||
+                cur.latestSeq !== mergedSummary.latestSeq ||
+                cur.lastReadSeq !== mergedSummary.lastReadSeq ||
+                cur.updatedUnixMs !== mergedSummary.updatedUnixMs ||
+                cur.activeTurnId !== mergedSummary.activeTurnId ||
+                cur.activeSegmentId !== mergedSummary.activeSegmentId ||
+                cur.segmentCount !== mergedSummary.segmentCount ||
+                cur.pendingContinuationId !== mergedSummary.pendingContinuationId ||
+                cur.continuationState !== mergedSummary.continuationState ||
+                cur.providerId !== mergedSummary.providerId ||
+                cur.harnessKind !== mergedSummary.harnessKind ||
+                cur.modelProvider !== mergedSummary.modelProvider ||
+                cur.modelId !== mergedSummary.modelId ||
+                cur.undoCount !== mergedSummary.undoCount ||
+                cur.redoCount !== mergedSummary.redoCount
+              ) {
+                nextSessions = prev.sessions.slice();
+                nextSessions[idx] = mergedSummary;
+              }
             }
           }
-        }
-        return {
-          sessions: nextSessions,
-          firstMessageBySession: reconcileFirstMessage(prev, sessionId, hydrated),
-          view: hydrated,
-          committedTurns: hydrated.committedTurns,
-          activeTurn: hydrated.activeTurn,
-          loadingSnapshot: false,
-          pendingApprovalIdsBySession: nextIdsMap,
-          pendingApprovalBySession: nextPending,
-        };
-      });
+          return {
+            sessions: nextSessions,
+            firstMessageBySession: reconcileFirstMessage(prev, sessionId, hydrated),
+            view: hydrated,
+            committedTurns: hydrated.committedTurns,
+            activeTurn: hydrated.activeTurn,
+            loadingSnapshot: false,
+            pendingApprovalIdsBySession: nextIdsMap,
+            pendingApprovalBySession: nextPending,
+          };
+        });
+      };
+
+      if (isBrowserAsyncRenderRuntime()) {
+        // 先以可中断过渡提交时间线状态，再让出一帧异步水合 RSide（含大批量 Git Diff / 文件预览），避免两侧争抢首帧主线程。
+        startTransition(commitHydratedState);
+        clearPendingRightSideHydrate();
+        cancelPendingRightSideHydrate = scheduleAfterPaintTransition(() => {
+          cancelPendingRightSideHydrate = null;
+          const stillActive = selectSessionGen === gen && get().activeSessionId === sessionId;
+          hydrateSessionFromServer(sessionId, snapshot.rightSideState, rightSideSanitizeCtx, {
+            isCurrentActive: stillActive,
+          });
+        }, 1);
+      } else {
+        hydrateSessionFromServer(sessionId, snapshot.rightSideState, rightSideSanitizeCtx, {
+          isCurrentActive: true,
+        });
+        commitHydratedState();
+      }
 
       markSessionReadIfNeeded(
         sessionId,
@@ -1423,6 +1479,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
     const prevId = get().activeSessionId;
     selectSessionGen += 1;
     historyWindowEpoch += 1;
+    clearPendingRightSideHydrate();
     get().flushPendingFrames();
     if (prevId) {
       markSessionReadIfNeeded(prevId, resolveSessionKnownLatestSeq(prevId, get()));
@@ -2924,6 +2981,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
   },
 
   reset: () => {
+    clearPendingRightSideHydrate();
     void flushPendingRightSidePersistence();
     resetCoordinatorForNodeSwitch();
     useUsageStore.getState().reset();

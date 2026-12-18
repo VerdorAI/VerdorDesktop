@@ -15,6 +15,7 @@ import {
   shouldAutoCollapseOverlaySheetOnDrag,
   useActiveLabelDrag,
 } from '@/components/label-drag';
+import { useDeferredMount } from '@/lib/asyncRender';
 import { cn } from '@/lib/utils';
 import { recordActiveDragGeometry } from '@/stores/right-side-session.coordinator';
 import { useSessionStore } from '@/stores/session.store';
@@ -47,6 +48,7 @@ import {
   shouldTriggerSheetItemContentBlur,
   type RightBlurTransitionSnapshot,
 } from './rightSideHelpers';
+import { SheetContentLoading } from './SheetContentLoading';
 import { SheetExpandContext, useSheetExpandPhase } from './sheetExpandPhase';
 import { useOutsideSheetCollapse } from './useOutsideSheetCollapse';
 
@@ -219,6 +221,7 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
   className,
 }) => {
   const pane = useUiStore((s) => s.panes[paneIdx]);
+  const activeSessionId = useSessionStore((s) => s.activeSessionId);
   const rightBaseWidth = useUiStore((s) => s.rightBaseWidth);
   const rightSplit = useUiStore((s) => s.rightSplit);
   const splitRatio = useUiStore((s) => s.splitRatio);
@@ -287,6 +290,25 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
     effectiveMotionMode,
     isMobileViewport,
   });
+
+  // 跨界面跳转挂载、切会话或切入 Git/Files/插件等重型面板时，先让出首帧完成页面与卡片外壳绘制，
+  // 随后经 rAF + React.startTransition 异步刷新内部内容；同会话同 Tab 内切换文件/筛选绝不回退占位。
+  const isDeferredPaneTab =
+    effectiveActiveTab === 'git' || effectiveActiveTab === 'files' || Boolean(activePluginSlot);
+  const paneBodyReady = useDeferredMount(
+    `${activeSessionId ?? 'none'}::${effectiveActiveTab ?? 'launchpad'}::${activePluginSlot?.tabId ?? ''}`,
+    { immediate: !isDeferredPaneTab },
+  );
+  const effectiveSheetExpand = React.useMemo(
+    () =>
+      paneBodyReady
+        ? sheetExpand
+        : {
+            ...sheetExpand,
+            contentReady: false,
+          },
+    [paneBodyReady, sheetExpand],
+  );
 
   const { cardWidth, sheetMax } = computeRightCardWidth({
     viewportWidth: effectiveViewportWidth,
@@ -608,10 +630,11 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
       />
 
       {/* 卡片内容主体：在模式切换时原地命令式执行整卡模糊，并通过 SheetExpandContext 解耦展开动画与重型正文渲染 */}
-      <SheetExpandContext.Provider value={sheetExpand}>
+      <SheetExpandContext.Provider value={effectiveSheetExpand}>
         <div
           ref={bodyRef}
           data-pane-body={paneIdx}
+          data-pane-async-ready={paneBodyReady ? 'true' : 'false'}
           data-sheet-item-blur={isSheetBodyBlurAnimating ? 'true' : 'false'}
           data-motion-settling={isBlurAnimating ? 'true' : undefined}
           className={cn(
@@ -641,6 +664,23 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
           ) : null}
           {effectiveActiveTab === null ? (
             <RightModuleLaunchpad paneIdx={paneIdx} />
+          ) : !paneBodyReady ? (
+            <SheetContentLoading
+              variant={
+                effectiveActiveTab === 'git'
+                  ? 'diff'
+                  : effectiveActiveTab === 'files'
+                    ? 'code'
+                    : 'plugin'
+              }
+              label={
+                effectiveActiveTab === 'git'
+                  ? '正在加载变更列表…'
+                  : effectiveActiveTab === 'files'
+                    ? '正在加载文件树…'
+                    : '正在准备内容…'
+              }
+            />
           ) : activePluginSlot ? (
             <RightPluginSlotPane
               paneIdx={paneIdx}

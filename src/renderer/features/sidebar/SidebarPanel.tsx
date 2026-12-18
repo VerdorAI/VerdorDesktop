@@ -194,14 +194,16 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
     } else {
       setDraftRepoIds([]);
     }
-    if (activeNodeId) {
-      void navigate({
-        to: '/nodes/$nodeId',
-        params: { nodeId: activeNodeId },
-      });
-    } else {
-      void navigate({ to: '/connect' });
-    }
+    React.startTransition(() => {
+      if (activeNodeId) {
+        void navigate({
+          to: '/nodes/$nodeId',
+          params: { nodeId: activeNodeId },
+        });
+      } else {
+        void navigate({ to: '/connect' });
+      }
+    });
     onNavigateDone?.();
   }, [
     activeNodeId,
@@ -214,26 +216,30 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
   ]);
 
   const handleOpenMarket = React.useCallback(() => {
-    if (activeNodeId) {
-      void navigate({
-        to: '/nodes/$nodeId/market',
-        params: { nodeId: activeNodeId },
-      });
-    } else {
-      void navigate({ to: '/connect' });
-    }
+    React.startTransition(() => {
+      if (activeNodeId) {
+        void navigate({
+          to: '/nodes/$nodeId/market',
+          params: { nodeId: activeNodeId },
+        });
+      } else {
+        void navigate({ to: '/connect' });
+      }
+    });
     onNavigateDone?.();
   }, [activeNodeId, navigate, onNavigateDone]);
 
   const handleOpenUsage = React.useCallback(() => {
-    if (activeNodeId) {
-      void navigate({
-        to: '/nodes/$nodeId/usage' as never,
-        params: { nodeId: activeNodeId } as never,
-      });
-    } else {
-      void navigate({ to: '/connect' });
-    }
+    React.startTransition(() => {
+      if (activeNodeId) {
+        void navigate({
+          to: '/nodes/$nodeId/usage' as never,
+          params: { nodeId: activeNodeId } as never,
+        });
+      } else {
+        void navigate({ to: '/connect' });
+      }
+    });
     onNavigateDone?.();
   }, [activeNodeId, navigate, onNavigateDone]);
 

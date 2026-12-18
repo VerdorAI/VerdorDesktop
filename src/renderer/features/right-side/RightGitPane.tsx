@@ -28,6 +28,11 @@ import {
 import { CheckpointsTab } from '@/features/workspace-inspector/CheckpointsTab';
 import { splitGitChanges } from '@/stores/workspace/helpers';
 import { computeDiffViewActivity } from '@/stores/workspace/diffSync';
+import {
+  isBrowserAsyncRenderRuntime,
+  scheduleAfterPaintTransition,
+  useProgressiveCount,
+} from '@/lib/asyncRender';
 import { presentError } from '@/lib/presentError';
 import { cn } from '@/lib/utils';
 import { getVerdorClient } from '@/platform/runtime';
@@ -433,11 +438,40 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
   }, [gitStatus, deferredTimeline, root, home]);
 
   const visible = React.useMemo(() => orderedGitFiles(allFiles, filter), [allFiles, filter]);
+  // 使用并发低优值承载大变更列表与 Diff Sheet 视图，保证切筛选/切会话/收起面板零阻塞。
+  const deferredVisible = React.useDeferredValue(visible);
   const currentPath = pane.selectedItemPath && workspaceRelativePath(root, pane.selectedItemPath);
   // BUG 0114：严禁为不在 gitStatus.changes 内的路径伪造 status='M' 幻觉条目，变更清单 100% 以 Daemon 权威为准。
-  const files = visible;
+  const files = deferredVisible;
   const activeId = files.some((file) => gitFileId(file) === active) ? active : files[0] ? gitFileId(files[0]) : null;
   const stagedCount = allFiles.filter((file) => file.staged).length;
+  // 按文件预分组行级批注（O(1) 查表），避免数百行变更时每行执行 O(M) filter。
+  const diffCommentsByFileId = React.useMemo(() => {
+    const map = new Map<string, PendingReviewComment[]>();
+    if (diffLineComments.length === 0) return map;
+    for (const item of diffLineComments) {
+      if (item.staged === undefined || item.staged === true) {
+        const k = `staged::${item.filePath}`;
+        const bucket = map.get(k);
+        if (bucket) bucket.push(item);
+        else map.set(k, [item]);
+      }
+      if (item.staged === undefined || item.staged === false) {
+        const k = `unstaged::${item.filePath}`;
+        const bucket = map.get(k);
+        if (bucket) bucket.push(item);
+        else map.set(k, [item]);
+      }
+    }
+    return map;
+  }, [diffLineComments]);
+  // 单仓大变更列表渐进分帧挂载（首帧 40 行铺满视口，后续每帧追加 60 行），彻底杜绝数百行同步挂载卡顿。
+  const singleRepoRenderedLimit = useProgressiveCount(deferredVisible.length, {
+    initialBatch: 40,
+    stepBatch: 60,
+    resetKey: `${root}::${filter}`,
+    disabled: isMultiMount,
+  });
 
   React.useEffect(() => {
     if (!root) return;
@@ -451,16 +485,23 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
     if (!rightOpen) return;
     setSelected(new Set()); setMulti(false); setConfirmDiscard(null); setActive(null);
     setMessage(''); setAmend(false); setFeedback(null);
-    if (isMultiMount) {
-      for (const m of mountRepos) {
-        void ws().loadWorkspaceGit(m.root, {
-          silent: Boolean(ws().gitStatusByRoot[m.root]),
-          background: m.root !== root,
-        });
+    const triggerGitLoad = () => {
+      if (isMultiMount) {
+        for (const m of mountRepos) {
+          void ws().loadWorkspaceGit(m.root, {
+            silent: Boolean(ws().gitStatusByRoot[m.root]),
+            background: m.root !== root,
+          });
+        }
+      } else {
+        void ws().loadWorkspaceGit(root, { silent: Boolean(ws().gitStatusByRoot[root]) });
       }
-    } else {
-      void ws().loadWorkspaceGit(root, { silent: Boolean(ws().gitStatusByRoot[root]) });
+    };
+    if (isBrowserAsyncRenderRuntime()) {
+      return scheduleAfterPaintTransition(triggerGitLoad, 1);
     }
+    triggerGitLoad();
+    return undefined;
   }, [root, rightOpen, isMultiMount, mountRootsKey, ws]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // BUG 0020：严格遵循 `sheet-on-select`（用户未点击文件时绝不自动打开 Sheet），
@@ -832,16 +873,28 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
       };
     });
   }, [isMultiMount, mountRepos, gitStatusByRoot, filter]);
+  const deferredMultiMountRepoEntries = React.useDeferredValue(multiMountRepoEntries);
+  const multiMountTotalFiles = React.useMemo(
+    () => deferredMultiMountRepoEntries.reduce((sum, entry) => sum + entry.visible.length, 0),
+    [deferredMultiMountRepoEntries],
+  );
+  // 多仓大批量变更同样走渐进分帧挂载预算，防止多仓数百个文件同时挂载卡死切换帧。
+  const multiMountRenderedBudget = useProgressiveCount(multiMountTotalFiles, {
+    initialBatch: 40,
+    stepBatch: 60,
+    resetKey: `${mountRootsKey}::${filter}`,
+    disabled: !isMultiMount,
+  });
 
   const headerAggregateEntries = React.useMemo(() => {
     if (isMultiMount) {
-      return multiMountRepoEntries.map(({ mount, visible: mVisible }) => ({
+      return deferredMultiMountRepoEntries.map(({ mount, visible: mVisible }) => ({
         root: mount.root,
         files: mVisible,
       }));
     }
-    return root ? [{ root, files: visible }] : [];
-  }, [isMultiMount, multiMountRepoEntries, root, visible]);
+    return root ? [{ root, files: deferredVisible }] : [];
+  }, [deferredMultiMountRepoEntries, deferredVisible, isMultiMount, root]);
 
   const review = dockComments.length > 0 && (
     <PendingReview
@@ -1015,7 +1068,9 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
               />
               {isMultiMount ? (
                 <div data-slot="git-multi-mount-list" className="divide-y divide-border/50">
-                  {multiMountRepoEntries.map(({ mount: m, status: mStatus, allFiles: mAllFiles, visible: mVisible }) => {
+                  {(() => {
+                    let remainingMultiBudget = multiMountRenderedBudget;
+                    return deferredMultiMountRepoEntries.map(({ mount: m, status: mStatus, allFiles: mAllFiles, visible: mVisible }) => {
                     const isFocusedRepo = m.root === root;
                     const isCollapsed = collapsedMountIds.has(m.mountId);
                     const Chevron = isCollapsed ? ChevronRight : ChevronDown;
@@ -1133,7 +1188,11 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
                                         </div>
                                       )}
                                     </div>
-                                    {group.map((file) => {
+                                    {(() => {
+                                      const sliceCount = Math.min(group.length, Math.max(0, remainingMultiBudget));
+                                      remainingMultiBudget = Math.max(0, remainingMultiBudget - sliceCount);
+                                      return group.slice(0, sliceCount);
+                                    })().map((file) => {
                                       const fileId = gitFileId(file);
                                       const discardKey = `${m.root}::${fileId}`;
                                       const dragSourceId = `git-row:${paneIdx}:${m.root}:${fileId}`;
@@ -1230,18 +1289,23 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
                         )}
                       </section>
                     );
-                  })}
+                  });
+                  })()}
                 </div>
               ) : (
                 <>
-                  {!visible.length && <GitChangesEmptyState status={
+                  {!deferredVisible.length && <GitChangesEmptyState status={
                     !root ? 'no-root' : gitStatus?.isGitRepo === false ? 'non-repo' :
                       loading ? 'loading' : allFiles.length ? 'filtered' : gitError ? 'failed' : 'clean'
                   } />}
-                  {gitGroups.map(({ id, title }) => {
-                    const group = visible.filter((file) => gitGroup(file) === id);
+                  {(() => {
+                    let remainingSingleBudget = singleRepoRenderedLimit;
+                    return gitGroups.map(({ id, title }) => {
+                    const group = deferredVisible.filter((file) => gitGroup(file) === id);
                     const conflict = id === 'conflicts';
-                    if (!group.length && (conflict || !writable || !visible.length || filter !== 'all')) return null;
+                    if (!group.length && (conflict || !writable || !deferredVisible.length || filter !== 'all')) return null;
+                    const renderedGroup = group.slice(0, Math.min(group.length, Math.max(0, remainingSingleBudget)));
+                    remainingSingleBudget = Math.max(0, remainingSingleBudget - renderedGroup.length);
                     return (
                       <GitStageDropSection
                         key={id}
@@ -1285,14 +1349,14 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
                             </div>
                           )}
                         </div>
-                        {group.map((file) => {
+                        {renderedGroup.map((file) => {
                           const fileId = gitFileId(file);
                           const discardKey = `${root}::${fileId}`;
                           const dragSourceId = `git-row:${paneIdx}:${root}:${fileId}`;
                           const isDraggingRow =
                             activeLabelDrag?.phase === 'dragging' &&
                             activeLabelDrag.source.id === dragSourceId;
-                          const fileComments = diffLineComments.filter((item) => item.filePath === file.path && (item.staged === undefined || item.staged === file.staged));
+                          const fileComments = diffCommentsByFileId.get(fileId) ?? [];
                           return (
                             <GitChangeRow
                               key={fileId}
@@ -1359,7 +1423,8 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
                         })}
                       </GitStageDropSection>
                     );
-                  })}
+                  });
+                  })()}
                 </>
               )}
             </div>

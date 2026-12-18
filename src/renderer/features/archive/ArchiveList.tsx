@@ -57,8 +57,10 @@ export function ArchiveList({ onNavigateDone }: { onNavigateDone?: () => void })
           className="relative z-[1] block w-full cursor-pointer rounded-lg px-3 py-2 text-left tx-fast aria-current:bg-sidebar-accent"
           onClick={() => {
             onNavigateDone?.();
-            if (nodeId) void navigate({ to: '/nodes/$nodeId/sessions/$sessionId', params: { nodeId, sessionId: session.sessionId } });
-            else void useSessionStore.getState().selectSession(session.sessionId);
+            React.startTransition(() => {
+              if (nodeId) void navigate({ to: '/nodes/$nodeId/sessions/$sessionId', params: { nodeId, sessionId: session.sessionId } });
+              else void useSessionStore.getState().selectSession(session.sessionId);
+            });
           }}>
           <span className="block truncate text-sm">{aliases[session.sessionId] || session.title || '未命名对话'}</span>
           <span className="text-[11px] text-muted-foreground">{new Date(Number(session.archivedUnixMs)).toLocaleDateString()} · {session.archiveWorktreeState === 'ARCHIVE_WORKTREE_STATE_RECLAIMED' ? '工作树已释放' : session.hasArchiveSnapshot ? '含归档快照' : '只读'}</span>

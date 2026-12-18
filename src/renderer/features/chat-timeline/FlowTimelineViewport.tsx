@@ -14,6 +14,7 @@
 
 import * as React from 'react';
 import { CorridorColumn } from '@/app/layout/CorridorMotion';
+import { isBrowserAsyncRenderRuntime, useProgressiveTailStart } from '@/lib/asyncRender';
 import { cn } from '@/lib/utils';
 import {
   computeFlowViewportBuffer,
@@ -59,6 +60,8 @@ export interface FlowTimelineViewportProps<T> {
   readonly renderBlock: (block: T, index: number) => React.ReactNode;
   /** 启用单层窗口裁剪的块数量阈值，默认 `60`（`FLOW_VIRTUAL_THRESHOLD`）。 */
   readonly virtualThreshold?: number;
+  /** 可选会话作用域键；切换时重置非虚拟化长列表的尾部渐进窗口，确保首屏始终秒出最新对话。 */
+  readonly resetKey?: string | number | null;
   /** 滚动容器顶部区域（错误/断流提示、加载更早历史、书斋页头等）。 */
   readonly header?: React.ReactNode;
   /** 紧随历史块文档流末尾的尾部区域（乐观首条、`ActiveTurnTail`、空态占位等）。 */
@@ -126,6 +129,7 @@ export function FlowTimelineViewport<T>({
   estimateHeight,
   renderBlock,
   virtualThreshold = FLOW_VIRTUAL_THRESHOLD,
+  resetKey,
   header,
   footer,
   isAtBottomRef,
@@ -169,11 +173,19 @@ export function FlowTimelineViewport<T>({
   const heightIndexRef = React.useRef(heightIndex);
   heightIndexRef.current = heightIndex;
 
-  // 默认初始窗口覆盖末尾一段（保证打开长会话直达底部时首帧即命中尾部，不空屏）
+  // 默认初始窗口覆盖末尾一段（浏览器端收敛至最后 16 块保证首帧流畅，随后按真实视口补齐；SSR 保持 32 块兼容）
+  const initialVirtualTailCount = isBrowserAsyncRenderRuntime() ? 16 : 32;
   const [range, setRange] = React.useState<TimelineRange>(() => {
     if (!isVirtualized) return { start: 0, end: blocks.length };
-    const initialCount = Math.min(blocks.length, 32);
+    const initialCount = Math.min(blocks.length, initialVirtualTailCount);
     return { start: Math.max(0, blocks.length - initialCount), end: blocks.length };
+  });
+  // 非虚拟化中等会话（<= 60 块）在浏览器端启用尾部优先渐进挂载：首帧先挂载末尾 14 块秒出底部视口，随后逐帧向上补齐。
+  const progressiveTailStart = useProgressiveTailStart(blocks.length, {
+    initialTail: 14,
+    stepBatch: 20,
+    resetKey,
+    disabled: isVirtualized,
   });
   const [focusedKey, setFocusedKey] = React.useState<string | undefined>(undefined);
 
@@ -513,9 +525,29 @@ export function FlowTimelineViewport<T>({
   // 计算最终挂载节点列表（严格正常 flex-col 文档流 + 上下静态高度 Spacer，零 position: absolute！）
   const renderedBlocks = React.useMemo(() => {
     if (!isVirtualized) {
-      return blocks.map((block, index) => {
+      const startIdx = Math.min(progressiveTailStart, blocks.length);
+      const nodes: React.ReactNode[] = [];
+      if (startIdx > 0) {
+        let topHeight = 0;
+        for (let i = 0; i < startIdx; i += 1) {
+          topHeight += estimatedByIndex[i] ?? 32;
+        }
+        if (topHeight > 0) {
+          nodes.push(
+            <div
+              key="progressive-head-spacer"
+              data-slot="flow-timeline-spacer"
+              aria-hidden="true"
+              style={{ height: `${topHeight}px` }}
+              className="w-full shrink-0"
+            />,
+          );
+        }
+      }
+      for (let index = startIdx; index < blocks.length; index += 1) {
+        const block = blocks[index]!;
         const key = keys[index]!;
-        return (
+        nodes.push(
           <div
             key={key}
             data-slot="flow-timeline-block"
@@ -523,9 +555,10 @@ export function FlowTimelineViewport<T>({
             className="[display:flow-root]"
           >
             <MemoBlockCell block={block} index={index} renderBlock={renderBlock} />
-          </div>
+          </div>,
         );
-      });
+      }
+      return nodes;
     }
 
     const clampedEnd = Math.min(range.end, blocks.length);
@@ -582,11 +615,13 @@ export function FlowTimelineViewport<T>({
     return nodes;
   }, [
     blocks,
+    estimatedByIndex,
     focusedKey,
     handleBlockKeyDown,
     heightIndex,
     isVirtualized,
     keys,
+    progressiveTailStart,
     range.end,
     range.start,
     renderBlock,

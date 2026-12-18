@@ -18,6 +18,7 @@ import {
   type PendingReviewComment,
 } from '@/stores/workspace.store';
 import { selectProgressiveDiffTargets } from '@/stores/workspace/diffSync';
+import { isBrowserAsyncRenderRuntime, scheduleAfterPaintTransition, useDeferredMount } from '@/lib/asyncRender';
 import { cn } from '@/lib/utils';
 import { SheetContentLoading } from '../SheetContentLoading';
 import { useSheetExpandPhaseContext } from '../sheetExpandPhase';
@@ -59,6 +60,32 @@ interface GitDiffSheetProps {
 }
 
 const iconButton = 'rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-40';
+const EMPTY_DIFF_COMMENTS: readonly PendingReviewComment[] = [];
+
+const GitSectionHeaderDiffStat = React.memo(function GitSectionHeaderDiffStat({
+  root,
+  file,
+  onOpenDiff,
+}: {
+  readonly root: string;
+  readonly file: EnrichedGitFile;
+  readonly onOpenDiff: () => void;
+}) {
+  const key = fileDiffKey(root, file.path, file.staged);
+  const cachedStats = useWorkspaceStore((state) => {
+    const entry = state.fileDiffCache[key];
+    if (!entry) return null;
+    return `${entry.additions}:${entry.deletions}`;
+  });
+  let added = file.added ?? 0;
+  let removed = file.removed ?? 0;
+  if (cachedStats) {
+    const [aStr, rStr] = cachedStats.split(':');
+    added = Number(aStr) || 0;
+    removed = Number(rStr) || 0;
+  }
+  return <DiffFlipCounter added={added} removed={removed} onOpenDiff={onOpenDiff} />;
+});
 
 function matchingLine(section: HTMLElement | undefined, line: number, side?: SelectedLineRange['side']) {
   if (!section) return null;
@@ -87,7 +114,10 @@ function matchingLine(section: HTMLElement | undefined, line: number, side?: Sel
 
 export function GitDiffSheet(props: GitDiffSheetProps) {
   const { root, files, active, activeViewing = true, comments, moveTo, onActive, onNavigate, onComment, onClose, onStage, writable, pendingReview } = props;
-  const { contentReady } = useSheetExpandPhaseContext();
+  const { contentReady: expandContentReady } = useSheetExpandPhaseContext();
+  // 从其他界面跳转、或大屏内嵌直显/缓存已展开态进入大 Diff 时，先让出首帧绘制轻量骨架，再经 rAF + startTransition 异步挂载 Diff 正文。
+  const mountReady = useDeferredMount(root);
+  const contentReady = expandContentReady && mountReady;
   const sheet = React.useRef<HTMLDivElement>(null);
   const scroll = React.useRef<HTMLDivElement>(null);
   const sections = React.useRef(new Map<string, HTMLElement>());
@@ -111,9 +141,11 @@ export function GitDiffSheet(props: GitDiffSheetProps) {
   );
   const allFolded = files.length > 0 && files.every((file) => collapsed.has(gitFileId(file)));
 
-  // 真正的滚动步进窗口：初始/跳转仅挂载 [anchor - 1, anchor + 1]，随滚动按 +3 增量步进并自动卸载远端重型 DOM。
+  // 浏览器运行时首帧先仅挂载聚焦锚点 1 个文件（radius=0），下一帧经 rAF + startTransition 自动扩至 [anchor-1, anchor+1]；
+  // SSR/静态渲染保持默认半径 1 保障单测与无脚本输出一致。
+  const initialRadius = isBrowserAsyncRenderRuntime() ? 0 : 1;
   const [renderWindow, setRenderWindow] = React.useState<DiffRenderWindow>(() =>
-    buildAnchorDiffWindow(files.length, anchorIndex),
+    buildAnchorDiffWindow(files.length, anchorIndex, initialRadius),
   );
   const renderWindowRef = React.useRef(renderWindow);
   renderWindowRef.current = renderWindow;
@@ -121,6 +153,20 @@ export function GitDiffSheet(props: GitDiffSheetProps) {
   React.useEffect(() => {
     setRenderWindow((prev) => clampDiffWindow(prev, files.length, anchorIndex));
   }, [anchorIndex, files.length]);
+
+  // 锚点首帧稳定后，在下一帧低优先级把活跃窗口补齐至 [anchor - 1, anchor + 1]，兼顾首帧瞬出与邻近预热。
+  React.useEffect(() => {
+    if (!contentReady || files.length <= 1 || !isBrowserAsyncRenderRuntime()) return;
+    const target = buildAnchorDiffWindow(files.length, anchorIndex, 1);
+    const cur = renderWindowRef.current;
+    if (cur.start <= target.start && cur.end >= target.end) return;
+    return scheduleAfterPaintTransition(() => {
+      setRenderWindow((prev) => ({
+        start: Math.min(prev.start, target.start),
+        end: Math.max(prev.end, target.end),
+      }));
+    }, 1);
+  }, [anchorIndex, contentReady, files.length]);
 
   React.useEffect(() => {
     return () => {
@@ -189,8 +235,8 @@ export function GitDiffSheet(props: GitDiffSheetProps) {
     if (!moveTo || !contentReady) return;
     const targetIdx = files.findIndex((file) => gitFileId(file) === moveTo.id);
     if (targetIdx >= 0) {
-      // 点击目标文件直达：立刻将活跃窗口收敛至目标及紧邻项，杜绝沿途扫过几十个矮占位触发全量加载风暴。
-      setRenderWindow(buildAnchorDiffWindow(files.length, targetIdx));
+      // 点击目标文件直达：先将活跃窗口收敛至目标单文件（下一帧再由异步扩窗补齐邻近项），杜绝沿途加载风暴。
+      setRenderWindow(buildAnchorDiffWindow(files.length, targetIdx, isBrowserAsyncRenderRuntime() ? 0 : 1));
     }
     setCollapsed((prev) => {
       if (!prev.has(moveTo.id)) return prev;
@@ -310,12 +356,38 @@ export function GitDiffSheet(props: GitDiffSheetProps) {
     });
   }, [syncScrollAndStepWindow]);
 
-  const toggle = (id: string) => setCollapsed((prev) => {
+  const toggle = React.useCallback((id: string) => setCollapsed((prev) => {
     const next = new Set(prev);
     if (next.has(id)) next.delete(id);
     else next.add(id);
     return next;
-  });
+  }), []);
+
+  const attachSection = React.useCallback((id: string, node: HTMLElement | null) => {
+    if (node) sections.current.set(id, node);
+    else sections.current.delete(id);
+  }, []);
+
+  // 按文件索引预聚合批注，消除数百个 Diff 文件渲染时的 O(files × comments) 过滤与新数组引用抖动。
+  const commentsByFileId = React.useMemo(() => {
+    const map = new Map<string, PendingReviewComment[]>();
+    if (comments.length === 0) return map;
+    for (const item of comments) {
+      if (item.staged === undefined || item.staged === true) {
+        const stagedKey = `staged::${item.filePath}`;
+        const bucket = map.get(stagedKey);
+        if (bucket) bucket.push(item);
+        else map.set(stagedKey, [item]);
+      }
+      if (item.staged === undefined || item.staged === false) {
+        const unstagedKey = `unstaged::${item.filePath}`;
+        const bucket = map.get(unstagedKey);
+        if (bucket) bucket.push(item);
+        else map.set(unstagedKey, [item]);
+      }
+    }
+    return map;
+  }, [comments]);
 
   // Diff 视图内悬浮查找：作用域严格限定在当前活跃文件的 section 内，绝不串到其他文件（BUG 0139）。
   const getActiveDiffSectionRoot = React.useCallback(
@@ -427,9 +499,9 @@ export function GitDiffSheet(props: GitDiffSheetProps) {
                 activeViewing={activeViewing}
                 cachedBodyHeight={measuredHeights.current.get(id) ?? DIFF_SECTION_DEFAULT_PLACEHOLDER_HEIGHT}
                 onMeasureBodyHeight={handleMeasureBodyHeight}
-                attach={(node) => { if (node) sections.current.set(id, node); else sections.current.delete(id); }}
-                toggle={() => toggle(id)} onStage={() => onStage(file)} writable={writable}
-                comments={comments.filter((item) => item.filePath === file.path && (item.staged === undefined || item.staged === file.staged))}
+                onAttachSection={attachSection}
+                onToggleSection={toggle} onStageFile={onStage} writable={writable}
+                comments={commentsByFileId.get(id) ?? EMPTY_DIFF_COMMENTS}
                 onComment={onComment} onSelect={setSelection}
                 selectedLines={selection && gitFileId(selection.file) === id ? selection.range : null} />;
             })}
@@ -459,44 +531,53 @@ export function GitDiffSheet(props: GitDiffSheetProps) {
   }
 }
 
-function GitDiffSection({ id, root, file, mode, collapsed, mountedInWindow, isAnchor, activeViewing,
-  cachedBodyHeight, onMeasureBodyHeight, attach, toggle, onStage, writable,
-  comments, onComment, onSelect, selectedLines }: {
-  id: string;
-  root: string;
-  file: EnrichedGitFile;
-  mode: 'unified' | 'split';
-  collapsed: boolean;
-  mountedInWindow: boolean;
-  isAnchor: boolean;
-  activeViewing: boolean;
-  cachedBodyHeight: number;
-  onMeasureBodyHeight: (id: string, height: number) => void;
-  attach: (node: HTMLElement | null) => void;
-  toggle: () => void;
-  onStage: () => void;
-  writable: boolean;
-  comments: readonly PendingReviewComment[];
-  onComment: (comment: PendingReviewComment) => void;
-  onSelect: (value: ReviewSelection | null) => void;
-  selectedLines?: SelectedLineRange | null;
+/**
+ * 仅在当前文件处于活跃挂载窗口且未折叠时才挂载的 Diff 正文子组件：
+ * 将 `fileDiffCache` 订阅、冲突文件读取、拉取队列与 `ResizeObserver` 严格隔离在此处，
+ * 避免数百个离屏 `GitDiffSection` 持有数百份 Store 订阅与副作用。
+ */
+const GitDiffSectionBody = React.memo(function GitDiffSectionBody({
+  id,
+  root,
+  file,
+  mode,
+  isAnchor,
+  activeViewing,
+  conflict,
+  onMeasureBodyHeight,
+  comments,
+  onComment,
+  onSelect,
+  selectedLines,
+  pointerRef,
+}: {
+  readonly id: string;
+  readonly root: string;
+  readonly file: EnrichedGitFile;
+  readonly mode: 'unified' | 'split';
+  readonly isAnchor: boolean;
+  readonly activeViewing: boolean;
+  readonly conflict: boolean;
+  readonly onMeasureBodyHeight: (id: string, height: number) => void;
+  readonly comments: readonly PendingReviewComment[];
+  readonly onComment: (comment: PendingReviewComment) => void;
+  readonly onSelect: (value: ReviewSelection | null) => void;
+  readonly selectedLines?: SelectedLineRange | null;
+  readonly pointerRef: React.RefObject<{ x: number; y: number } | undefined>;
 }) {
-  const section = React.useRef<HTMLElement>(null);
   const bodyRef = React.useRef<HTMLDivElement>(null);
-  const pointer = React.useRef<{ x: number; y: number } | undefined>(undefined);
   const [attempt, setAttempt] = React.useState(0);
   const [error, setError] = React.useState<string | null>(null);
-  const conflict = isGitConflict(file.status);
   const key = fileDiffKey(root, file.path, file.staged);
   const diff = useWorkspaceStore((state) => state.fileDiffCache[key]);
-  const { preview } = useWorkspaceFile(root, mountedInWindow && !collapsed && conflict ? file.path : null);
+  const { preview } = useWorkspaceFile(root, conflict ? file.path : null);
   const conflictText = preview && !preview.truncated && /^<<<<<<< /m.test(preview.textContent) ? preview.textContent : undefined;
   const filePath = file.path;
   const staged = file.staged;
 
-  // 仅在处于激活查看态、活跃窗口且未折叠时按优先级入队拉取；滑出窗口或失活时取消尚在排队的请求。
+  // 仅在处于激活查看态且挂载于活跃窗口时按优先级入队拉取；卸载或失活时立即取消尚在排队的请求。
   React.useEffect(() => {
-    if (!activeViewing || !mountedInWindow || collapsed) {
+    if (!activeViewing) {
       useWorkspaceStore.getState().cancelQueuedFileDiff(root, filePath, staged);
       return;
     }
@@ -514,11 +595,11 @@ function GitDiffSection({ id, root, file, mode, collapsed, mountedInWindow, isAn
       current = false;
       useWorkspaceStore.getState().cancelQueuedFileDiff(root, filePath, staged);
     };
-  }, [activeViewing, root, filePath, staged, mountedInWindow, collapsed, isAnchor, diff?.source, file.diffPatch, attempt]);
+  }, [activeViewing, root, filePath, staged, isAnchor, diff?.source, file.diffPatch, attempt]);
 
   // 记录已挂载正文高度，以便滚出活跃窗口卸载重型 DOM 时用精确占位高度防止滚动条跳动。
   React.useEffect(() => {
-    if (!mountedInWindow || collapsed || !bodyRef.current || typeof ResizeObserver === 'undefined') {
+    if (!bodyRef.current || typeof ResizeObserver === 'undefined') {
       return;
     }
     const el = bodyRef.current;
@@ -529,11 +610,17 @@ function GitDiffSection({ id, root, file, mode, collapsed, mountedInWindow, isAn
     });
     observer.observe(el);
     return () => observer.disconnect();
-  }, [collapsed, id, mountedInWindow, onMeasureBodyHeight]);
+  }, [id, onMeasureBodyHeight]);
 
-  const annotations: DiffLineAnnotation<unknown>[] = comments.map((item) => ({
-    lineNumber: item.endLine, side: item.side ?? 'additions', metadata: item,
-  }));
+  const annotations: DiffLineAnnotation<unknown>[] = React.useMemo(
+    () =>
+      comments.map((item) => ({
+        lineNumber: item.endLine,
+        side: item.side ?? 'additions',
+        metadata: item,
+      })),
+    [comments],
+  );
   const annotationCSS = React.useMemo(() => {
     const lineSelectors = new Set<string>();
     const gutterSelectors = new Set<string>();
@@ -559,11 +646,134 @@ function GitDiffSection({ id, root, file, mode, collapsed, mountedInWindow, isAn
     ].join('\n');
   }, [comments]);
 
+  const handleLineSelectionEnd = React.useCallback(
+    (range: SelectedLineRange | null) =>
+      onSelect(range && { file, range, pointer: pointerRef.current }),
+    [file, onSelect, pointerRef],
+  );
+
+  return (
+    <div ref={bodyRef}>
+      {error !== null ? <FileLoadError operation="diff" message={error} onRetry={() => setAttempt((n) => n + 1)} />
+        : diff?.isBinary ? <p className="m-2 rounded bg-muted/50 p-3 text-xs">不支持的文件属性 · 二进制文件</p>
+        : diff || conflictText ? (
+          <>
+            <DiffViewer filePath={file.path} diff={diff?.unifiedDiff} mode={mode} hideHeader
+              conflictContent={conflictText} selectedLines={selectedLines}
+              lineAnnotations={annotations} annotationCSS={annotationCSS}
+              onLineSelectionEnd={handleLineSelectionEnd}
+              onMergeConflictAction={({ resolution, conflict: region }) => {
+                const labels = { current: '采用当前变更', incoming: '采用传入变更', both: '保留双方变更' };
+                // 当前 RPC 只能读取冲突文件。将区间和处理意图加入可发送的审阅队列。
+                useWorkspaceStore.getState().addPendingReviewComment({
+                  workspaceRoot: root, filePath: file.path, staged, startLine: region.startLineNumber,
+                  endLine: region.endLineNumber, isConflict: true, comment: `请解决这段合并冲突，${labels[resolution]}。`,
+                });
+              }}
+              renderAnnotation={({ metadata }) => {
+                const item = metadata as PendingReviewComment;
+                return (
+                  <div
+                    data-slot="git-inline-comment-slot"
+                    className="flex items-start gap-2.5 border-y border-border bg-muted/35 px-3 py-2 text-xs select-none"
+                  >
+                    <span
+                      aria-hidden="true"
+                      className="mt-0.5 inline-flex size-5 shrink-0 items-center justify-center rounded-md border border-[var(--verdor-lapis)]/35 bg-[var(--verdor-lapis)]/12 text-[var(--verdor-lapis)]"
+                    >
+                      <MessageSquareQuote className="size-3" strokeWidth={1.75} />
+                    </span>
+                    <div
+                      data-slot="git-inline-comment-card"
+                      className="min-w-0 flex-1 rounded-lg border border-[var(--verdor-lapis)]/40 bg-card px-3 py-2 shadow-xs"
+                    >
+                      <div className="mb-1 flex items-center justify-between gap-2">
+                        <button
+                          type="button"
+                          className="inline-flex min-w-0 items-center gap-1.5 text-left cursor-pointer"
+                          onClick={() => onComment(item)}
+                        >
+                          <span className="text-[11.5px] font-semibold text-foreground">审阅批注</span>
+                          <StatusMicroBadge tone="lapis" className="font-mono tabular">
+                            L{item.startLine}–L{item.endLine}
+                          </StatusMicroBadge>
+                          <StatusMicroBadge tone="primary">待发送</StatusMicroBadge>
+                        </button>
+                        <button
+                          type="button"
+                          aria-label="删除批注"
+                          className="rounded px-1.5 py-0.5 text-[11px] text-muted-foreground tx-fast cursor-pointer hover:bg-destructive/10 hover:text-destructive"
+                          onClick={() => useWorkspaceStore.getState().removePendingReviewComment(item.id)}
+                        >
+                          移除
+                        </button>
+                      </div>
+                      <p className="select-text whitespace-pre-wrap break-words text-[12px] leading-relaxed text-foreground/90">
+                        {item.comment}
+                      </p>
+                    </div>
+                  </div>
+                );
+              }} />
+            {diff?.source === 'session_fallback' && <p className="px-3 pb-2 text-xs text-muted-foreground">会话补丁 · 升级 Daemon 可读取工作区完整差异</p>}
+            {diff?.truncated && <p className="px-3 pb-2 text-xs text-muted-foreground">差异已截断</p>}
+          </>
+        ) : <p className="min-h-16 p-3 text-xs text-muted-foreground">正在读取差异…</p>}
+    </div>
+  );
+});
+
+const GitDiffSection = React.memo(function GitDiffSection({ id, root, file, mode, collapsed, mountedInWindow, isAnchor, activeViewing,
+  cachedBodyHeight, onMeasureBodyHeight, onAttachSection, onToggleSection, onStageFile, writable,
+  comments, onComment, onSelect, selectedLines }: {
+  id: string;
+  root: string;
+  file: EnrichedGitFile;
+  mode: 'unified' | 'split';
+  collapsed: boolean;
+  mountedInWindow: boolean;
+  isAnchor: boolean;
+  activeViewing: boolean;
+  cachedBodyHeight: number;
+  onMeasureBodyHeight: (id: string, height: number) => void;
+  onAttachSection: (id: string, node: HTMLElement | null) => void;
+  onToggleSection: (id: string) => void;
+  onStageFile: (file: EnrichedGitFile) => void;
+  writable: boolean;
+  comments: readonly PendingReviewComment[];
+  onComment: (comment: PendingReviewComment) => void;
+  onSelect: (value: ReviewSelection | null) => void;
+  selectedLines?: SelectedLineRange | null;
+}) {
+  const section = React.useRef<HTMLElement>(null);
+  const pointer = React.useRef<{ x: number; y: number } | undefined>(undefined);
+  const conflict = isGitConflict(file.status);
+
+  const handleOpenDiff = React.useCallback(() => {
+    section.current?.scrollIntoView?.();
+  }, []);
+
+  const handleSectionRef = React.useCallback(
+    (node: HTMLElement | null) => {
+      section.current = node;
+      onAttachSection(id, node);
+    },
+    [id, onAttachSection],
+  );
+
   return (
     <section
       data-slot="git-diff-section"
       data-mounted={mountedInWindow ? 'true' : 'false'}
-      ref={(node) => { section.current = node; attach(node); }}
+      ref={handleSectionRef}
+      style={
+        mountedInWindow
+          ? undefined
+          : {
+              contentVisibility: 'auto',
+              containIntrinsicSize: `auto ${collapsed ? 32 : cachedBodyHeight + 32}px`,
+            }
+      }
       onPointerUpCapture={(event) => { pointer.current = { x: event.clientX, y: event.clientY }; }}>
       <header className="sticky top-0 z-10 flex min-h-8 items-center gap-1.5 border-b border-border bg-background px-2 text-xs">
         <button
@@ -583,7 +793,7 @@ function GitDiffSection({ id, root, file, mode, collapsed, mountedInWindow, isAn
               event.stopPropagation();
               return;
             }
-            toggle();
+            onToggleSection(id);
           }}
           className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 text-left"
           aria-expanded={!collapsed}
@@ -593,12 +803,12 @@ function GitDiffSection({ id, root, file, mode, collapsed, mountedInWindow, isAn
           <span className="truncate font-mono text-[length:var(--code-font-size)] text-muted-foreground" title={file.path}>{file.path.slice(0, file.path.lastIndexOf('/') + 1)}</span>
         </button>
         <span className={cn('rounded bg-muted px-1 font-mono text-[length:var(--code-font-size)]', conflict && 'text-amber')}>{gitStatusLetter(file.status)}</span>
-        <DiffFlipCounter added={diff?.additions ?? file.added ?? 0} removed={diff?.deletions ?? file.removed ?? 0} onOpenDiff={() => section.current?.scrollIntoView?.()} />
+        <GitSectionHeaderDiffStat root={root} file={file} onOpenDiff={handleOpenDiff} />
         {comments.length > 0 && <button type="button" className="rounded bg-review/15 px-1.5 text-review" title="跳到文件批注"
           onClick={() => onComment(comments[0])}>{comments.length}</button>}
-        {conflict && writable ? <button type="button" className={iconButton} onClick={onStage}>标记已解决</button>
+        {conflict && writable ? <button type="button" className={iconButton} onClick={() => onStageFile(file)}>标记已解决</button>
           : <button type="button" data-slot="git-diff-comment-trigger" className={iconButton} title="评论" aria-label="评论"
-            onClick={() => { if (collapsed) toggle(); onSelect({ file, range: { start: 1, end: 1 } }); }}>
+            onClick={() => { if (collapsed) onToggleSection(id); onSelect({ file, range: { start: 1, end: 1 } }); }}>
             <MessageSquarePlus className="size-3.5" />
           </button>}
       </header>
@@ -611,78 +821,26 @@ function GitDiffSection({ id, root, file, mode, collapsed, mountedInWindow, isAn
             aria-hidden="true"
           />
         ) : (
-          <div ref={bodyRef}>
-            {error !== null ? <FileLoadError operation="diff" message={error} onRetry={() => setAttempt((id) => id + 1)} />
-              : diff?.isBinary ? <p className="m-2 rounded bg-muted/50 p-3 text-xs">不支持的文件属性 · 二进制文件</p>
-              : diff || conflictText ? (
-                <>
-                  <DiffViewer filePath={file.path} diff={diff?.unifiedDiff} mode={mode} hideHeader
-                    conflictContent={conflictText} selectedLines={selectedLines}
-                    lineAnnotations={annotations} annotationCSS={annotationCSS}
-                    onLineSelectionEnd={(range) => onSelect(range && { file, range, pointer: pointer.current })}
-                    onMergeConflictAction={({ resolution, conflict: region }) => {
-                      const labels = { current: '采用当前变更', incoming: '采用传入变更', both: '保留双方变更' };
-                      // 当前 RPC 只能读取冲突文件。将区间和处理意图加入可发送的审阅队列。
-                      useWorkspaceStore.getState().addPendingReviewComment({
-                        workspaceRoot: root, filePath: file.path, staged, startLine: region.startLineNumber,
-                        endLine: region.endLineNumber, isConflict: true, comment: `请解决这段合并冲突，${labels[resolution]}。`,
-                      });
-                    }}
-                    renderAnnotation={({ metadata }) => {
-                      const item = metadata as PendingReviewComment;
-                      return (
-                        <div
-                          data-slot="git-inline-comment-slot"
-                          className="flex items-start gap-2.5 border-y border-border bg-muted/35 px-3 py-2 text-xs select-none"
-                        >
-                          <span
-                            aria-hidden="true"
-                            className="mt-0.5 inline-flex size-5 shrink-0 items-center justify-center rounded-md border border-[var(--verdor-lapis)]/35 bg-[var(--verdor-lapis)]/12 text-[var(--verdor-lapis)]"
-                          >
-                            <MessageSquareQuote className="size-3" strokeWidth={1.75} />
-                          </span>
-                          <div
-                            data-slot="git-inline-comment-card"
-                            className="min-w-0 flex-1 rounded-lg border border-[var(--verdor-lapis)]/40 bg-card px-3 py-2 shadow-xs"
-                          >
-                            <div className="mb-1 flex items-center justify-between gap-2">
-                              <button
-                                type="button"
-                                className="inline-flex min-w-0 items-center gap-1.5 text-left cursor-pointer"
-                                onClick={() => onComment(item)}
-                              >
-                                <span className="text-[11.5px] font-semibold text-foreground">审阅批注</span>
-                                <StatusMicroBadge tone="lapis" className="font-mono tabular">
-                                  L{item.startLine}–L{item.endLine}
-                                </StatusMicroBadge>
-                                <StatusMicroBadge tone="primary">待发送</StatusMicroBadge>
-                              </button>
-                              <button
-                                type="button"
-                                aria-label="删除批注"
-                                className="rounded px-1.5 py-0.5 text-[11px] text-muted-foreground tx-fast cursor-pointer hover:bg-destructive/10 hover:text-destructive"
-                                onClick={() => useWorkspaceStore.getState().removePendingReviewComment(item.id)}
-                              >
-                                移除
-                              </button>
-                            </div>
-                            <p className="select-text whitespace-pre-wrap break-words text-[12px] leading-relaxed text-foreground/90">
-                              {item.comment}
-                            </p>
-                          </div>
-                        </div>
-                      );
-                    }} />
-                  {diff?.source === 'session_fallback' && <p className="px-3 pb-2 text-xs text-muted-foreground">会话补丁 · 升级 Daemon 可读取工作区完整差异</p>}
-                  {diff?.truncated && <p className="px-3 pb-2 text-xs text-muted-foreground">差异已截断</p>}
-                </>
-              ) : <p className="min-h-16 p-3 text-xs text-muted-foreground">正在读取差异…</p>}
-          </div>
+          <GitDiffSectionBody
+            id={id}
+            root={root}
+            file={file}
+            mode={mode}
+            isAnchor={isAnchor}
+            activeViewing={activeViewing}
+            conflict={conflict}
+            onMeasureBodyHeight={onMeasureBodyHeight}
+            comments={comments}
+            onComment={onComment}
+            onSelect={onSelect}
+            selectedLines={selectedLines}
+            pointerRef={pointer}
+          />
         )
       )}
     </section>
   );
-}
+});
 
 function ReviewDraft({ selection, sheet, scroll, findSection, reserve, onClose, onSubmit }: {
   selection: ReviewSelection;

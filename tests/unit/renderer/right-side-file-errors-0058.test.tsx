@@ -135,8 +135,14 @@ describe('BUG 0058 · 文件和差异读取失败', () => {
       onActive: vi.fn(), onNavigate: vi.fn(), onComment: vi.fn(), onStage: vi.fn(), writable: false, pendingReview: null,
     }) : null;
     const section = findElement(sheet?.getTree(), (el) => el.props?.file !== undefined && 'mountedInWindow' in el.props);
-    const pane = sheet
-      ? mountHookHarness(bridge, section!.type as React.FC<Record<string, unknown>>, section!.props)
+    const sectionHarness = sheet
+      ? mountHookHarness(bridge, section!.type as React.ComponentType<Record<string, unknown>>, section!.props)
+      : null;
+    const sectionBody = sectionHarness
+      ? findElement(sectionHarness.getTree(), (el) => el.props?.file !== undefined && 'conflict' in el.props)
+      : null;
+    const pane = sectionBody
+      ? mountHookHarness(bridge, sectionBody.type as React.ComponentType<Record<string, unknown>>, sectionBody.props)
       : mountHookHarness(bridge, FilePreviewSheet, { ...props, mode: 'diff' });
     await flush();
     clickRetry(pane.rerender(), '未找到文件');
@@ -148,6 +154,7 @@ describe('BUG 0058 · 文件和差异读取失败', () => {
     expect(failure(recovered)).toBeNull();
     expect(findElement(recovered, (el) => el.type === DiffViewer)?.props.diff).toBe('');
     pane.unmount();
+    sectionHarness?.unmount();
     sheet?.unmount();
   });
 

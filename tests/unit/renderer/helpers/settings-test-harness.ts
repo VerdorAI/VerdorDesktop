@@ -53,9 +53,17 @@ export function createDeferred<T>() {
 
 export function mountHookHarness<P extends object>(
   hookBridge: { current: HookDispatcher | null },
-  component: React.FC<P>,
+  component: React.ComponentType<P>,
   initialProps: P,
 ) {
+  const renderFn = (
+    typeof component === 'function'
+      ? component
+      : (component as unknown as { type?: React.FC<P> })?.type
+  ) as React.FC<P>;
+  if (typeof renderFn !== 'function') {
+    throw new TypeError('mountHookHarness requires a function or React.memo component');
+  }
   const slots: HookSlot[] = [];
   let mounted = false;
   let currentProps = initialProps;
@@ -126,7 +134,7 @@ export function mountHookHarness<P extends object>(
     };
 
     try {
-      lastTree = component(currentProps) as React.ReactNode;
+      lastTree = renderFn(currentProps) as React.ReactNode;
       mounted = true;
     } finally {
       hookBridge.current = null;

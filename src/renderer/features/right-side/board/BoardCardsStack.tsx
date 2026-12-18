@@ -1,5 +1,5 @@
 import type * as React from 'react';
-import { useCallback, useEffect, useMemo, useRef } from 'react';
+import { startTransition, useCallback, useEffect, useMemo, useRef } from 'react';
 import type { BoardCardId } from '@shared/board-preferences';
 import { useNavigate } from '@tanstack/react-router';
 import { m } from 'motion/react';
@@ -7,6 +7,7 @@ import { useShallow } from 'zustand/react/shallow';
 import type { SessionViewState } from '@/entities/timeline';
 import { selectLiveOverviewSnapshot } from '@/entities/live-overview';
 import { useTerminalTasks } from '@/features/terminal/useTerminalTasks';
+import { isBrowserAsyncRenderRuntime, scheduleAfterPaintTransition } from '@/lib/asyncRender';
 import {
   CHOREO_STAGGER_BOARD_CARD_SEC,
   SPRING_VELVET_CARD,
@@ -151,20 +152,28 @@ export function BoardCardsStack({
     const ws = useWorkspaceStore.getState();
     ws.ensureWorkspaceWatch(focusWorkspaceRoot);
     if (!cachedGitStatus) {
-      void ws.loadWorkspaceGit(focusWorkspaceRoot, { silent: true });
+      if (!isBrowserAsyncRenderRuntime()) {
+        void ws.loadWorkspaceGit(focusWorkspaceRoot, { silent: true });
+        return;
+      }
+      return scheduleAfterPaintTransition(() => {
+        void useWorkspaceStore.getState().loadWorkspaceGit(focusWorkspaceRoot, { silent: true });
+      }, 1);
     }
   }, [connection.status, connection.handshake?.daemonEpoch, focusWorkspaceRoot, cachedGitStatus]);
 
   const handleFocusSubSession = useCallback(
     (targetSessionId: string) => {
       if (!targetSessionId) return;
-      if (activeNodeId) {
-        void navigate({
-          to: '/nodes/$nodeId/sessions/$sessionId',
-          params: { nodeId: activeNodeId, sessionId: targetSessionId },
-        });
-      }
-      void useSessionStore.getState().selectSession(targetSessionId);
+      startTransition(() => {
+        if (activeNodeId) {
+          void navigate({
+            to: '/nodes/$nodeId/sessions/$sessionId',
+            params: { nodeId: activeNodeId, sessionId: targetSessionId },
+          });
+        }
+        void useSessionStore.getState().selectSession(targetSessionId);
+      });
     },
     [activeNodeId, navigate],
   );

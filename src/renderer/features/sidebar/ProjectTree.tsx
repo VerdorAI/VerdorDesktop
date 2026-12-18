@@ -295,14 +295,17 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
         markSessionRead(session.sessionId, latestSeq);
       }
       onSelectSession?.(session.sessionId);
-      if (activeNodeId) {
-        void navigate({
-          to: '/nodes/$nodeId/sessions/$sessionId',
-          params: { nodeId: activeNodeId, sessionId: session.sessionId },
-        });
-      } else {
-        void useSessionStore.getState().selectSession(session.sessionId);
-      }
+      // 将会话路由跳转标记为可中断过渡，避免目标会话携带大批量 Diff / 长对话时卡顿侧栏响应。
+      React.startTransition(() => {
+        if (activeNodeId) {
+          void navigate({
+            to: '/nodes/$nodeId/sessions/$sessionId',
+            params: { nodeId: activeNodeId, sessionId: session.sessionId },
+          });
+        } else {
+          void useSessionStore.getState().selectSession(session.sessionId);
+        }
+      });
     },
     [activeNodeId, markSessionRead, navigate, onSelectSession],
   );

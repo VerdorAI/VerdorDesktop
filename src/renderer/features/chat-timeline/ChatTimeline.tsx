@@ -19,6 +19,7 @@ import {
 import { evaluateHarnessFeature } from '@/entities/harness/capabilities';
 import type { TimelineContinuationMarker, TimelineTurn } from '@/entities/timeline/index';
 import type { RollbackMode, TurnCheckpointSummary__Output } from '@shared/types/index';
+import { useDeferredMount } from '@/lib/asyncRender';
 import { cn } from '@/lib/utils';
 import {
   CHAT_TIMELINE_BOTTOM_THRESHOLD_PX,
@@ -116,8 +117,14 @@ export const ChatTimeline = React.memo(function ChatTimeline({
   );
   const userSendScrollNonce = useSessionStore((s) => s.userSendScrollNonce);
   const committedTurns = useSessionStore((s) => s.committedTurns);
-  const timelineCache = useTimelineDisplayCache(activeSessionId, committedTurns);
+  // 切会话或快照水合期间将历史轮次拍平与挂载降级为可中断并发值，避免长对话同步阻塞整体切换。
+  const deferredCommittedTurns = React.useDeferredValue(committedTurns);
+  const timelineCache = useTimelineDisplayCache(activeSessionId, deferredCommittedTurns);
   const loadingSnapshot = useSessionStore((s) => s.loadingSnapshot);
+  // 从其他画布跳回已有历史会话或切换会话时，先让出首帧完成路由与壳层绘制，再经 rAF + startTransition 异步加载时间线。
+  const timelineMountReady = useDeferredMount(activeSessionId, {
+    immediate: loadingSnapshot || Boolean(firstMessage) || committedTurns.length === 0,
+  });
   const loadingOlderMessages = useSessionStore((s) => s.loadingOlderMessages);
   const olderMessagesError = useSessionStore((s) => s.olderMessagesError);
   const hasMoreMessages = useSessionStore((s) => s.view.hasMoreMessages);
@@ -260,6 +267,7 @@ export const ChatTimeline = React.memo(function ChatTimeline({
 
   // 空闲态下按需同步会话检查点摘要，驱动三模态回退菜单的文件计数与外部手改提示（零外部进程唤醒）。
   React.useEffect(() => {
+    if (!timelineMountReady) return;
     if (!activeSessionId || hasActiveTurn || (!effectiveCaps?.supportsCheckpointUndo && !effectiveCaps?.supportsConversationRollback)) {
       if (!activeSessionId) {
         setCheckpointByTurnId(new Map());
@@ -298,6 +306,7 @@ export const ChatTimeline = React.memo(function ChatTimeline({
     effectiveCaps?.supportsCheckpointUndo,
     effectiveCaps?.supportsConversationRollback,
     hasActiveTurn,
+    timelineMountReady,
   ]);
 
   const executeRollbackToTurn = React.useCallback(
@@ -452,13 +461,13 @@ export const ChatTimeline = React.memo(function ChatTimeline({
     [cancelScheduledSettle],
   );
 
-  // 切换会话或完成初始快照同步后重置滚动位置与度量基线至底部。
+  // 切换会话或完成初始快照与异步挂载解锁后重置滚动位置与度量基线至底部。
   React.useEffect(() => {
     prevViewportMetricsRef.current = null;
-    if (!activeSessionId || loadingSnapshot) return;
+    if (!activeSessionId || loadingSnapshot || !timelineMountReady) return;
     scheduleSettleBottom({ force: true, passes: 3 });
     return () => cancelScheduledSettle();
-  }, [activeSessionId, loadingSnapshot, scheduleSettleBottom, cancelScheduledSettle]);
+  }, [activeSessionId, loadingSnapshot, timelineMountReady, scheduleSettleBottom, cancelScheduledSettle]);
 
   // BUG 0118：用户发送新消息（submitTurn / deliverTurn / steer / followUp）时无条件恢复吸底并多帧沉降置底。
   React.useEffect(() => {
@@ -637,7 +646,9 @@ export const ChatTimeline = React.memo(function ChatTimeline({
   );
 
   const lastCommittedTurnId =
-    committedTurns.length > 0 ? committedTurns[committedTurns.length - 1]?.turnId ?? null : null;
+    deferredCommittedTurns.length > 0
+      ? deferredCommittedTurns[deferredCommittedTurns.length - 1]?.turnId ?? null
+      : null;
   const blockedQuestionToolIds = React.useMemo(() => {
     const ids = new Set<string>();
     for (const approval of pendingApprovals) {
@@ -714,17 +725,17 @@ export const ChatTimeline = React.memo(function ChatTimeline({
   );
   const turnIdsFollowedByAskReply = React.useMemo(() => {
     const set = new Set<string>();
-    for (let i = 0; i < committedTurns.length; i += 1) {
-      if (i + 1 < committedTurns.length) {
-        if (turnStartsWithAskQuestionReply(committedTurns[i + 1]!)) {
-          set.add(committedTurns[i]!.turnId);
+    for (let i = 0; i < deferredCommittedTurns.length; i += 1) {
+      if (i + 1 < deferredCommittedTurns.length) {
+        if (turnStartsWithAskQuestionReply(deferredCommittedTurns[i + 1]!)) {
+          set.add(deferredCommittedTurns[i]!.turnId);
         }
       } else if (activeTurnStartsWithAskReply) {
-        set.add(committedTurns[i]!.turnId);
+        set.add(deferredCommittedTurns[i]!.turnId);
       }
     }
     return set;
-  }, [activeTurnStartsWithAskReply, committedTurns]);
+  }, [activeTurnStartsWithAskReply, deferredCommittedTurns]);
 
   const ensureTurnDisplay = React.useCallback(
     (turnId: string): TurnDisplay => {
@@ -778,13 +789,21 @@ export const ChatTimeline = React.memo(function ChatTimeline({
     viewportRef.current?.notifyBlockSettled();
   }, [expandAnchor]);
 
-  // 将所有已提交历史轮次通过 WeakMap 记忆化的纯函数拍平为唯一单层有序渲染块序列（design/0052 §2.4B）
+  // 将所有已提交历史轮次通过 WeakMap 记忆化的纯函数拍平为唯一单层有序渲染块序列（design/0052 §2.4B）；
+  // 首帧未解锁异步挂载时直接短路返回空序列，零阻塞页面切换帧。
   const { committedBlocks, firstBlockKeyByTurnId, activeTurnLeadingChainTone } = React.useMemo(() => {
     void displayRevision;
     const flat: TimelineRenderBlock[] = [];
     const firstKeyMap = new Map<string, string>();
+    if (!timelineMountReady) {
+      return {
+        committedBlocks: flat,
+        firstBlockKeyByTurnId: firstKeyMap,
+        activeTurnLeadingChainTone: null as SemanticRailTone | null,
+      };
+    }
     let pendingLeadingTone: SemanticRailTone | null = null;
-    for (const turn of committedTurns) {
+    for (const turn of deferredCommittedTurns) {
       const isLatestTurn = !hasActiveTurn && turn.turnId === lastCommittedTurnId;
       const entry = timelineCache.get(turn.turnId);
       const followedByAsk = turnIdsFollowedByAskReply.has(turn.turnId);
@@ -819,13 +838,14 @@ export const ChatTimeline = React.memo(function ChatTimeline({
   }, [
     activeTurnStartsWithAskReply,
     blockedQuestionToolIds,
-    committedTurns,
+    deferredCommittedTurns,
     displayRevision,
     hasActiveTurn,
     lastCommittedTurnId,
     markerByFirstTurnId,
     timelineCache,
     timelineDisplayMode,
+    timelineMountReady,
     timelineRecentCount,
     turnIdsFollowedByAskReply,
   ]);
@@ -1069,19 +1089,21 @@ export const ChatTimeline = React.memo(function ChatTimeline({
             <FirstMessage {...firstMessage} />
           </CorridorColumn>
         </div>
-      ) : loadingSnapshot ? (
+      ) : loadingSnapshot || !timelineMountReady ? (
         <div
+          data-slot="timeline-async-loading"
           className="flex flex-1 items-center justify-center px-6"
           style={chatCenterReserveStyle}
         >
           <div className="flex items-center gap-2.5 text-[13.5px] text-muted-foreground">
             <Loader2 className="size-4 spin-slow text-primary" strokeWidth={1.75} />
-            <span>正在从节点同步会话快照…</span>
+            <span>{loadingSnapshot ? '正在从节点同步会话快照…' : '正在准备对话内容…'}</span>
           </div>
         </div>
       ) : (
         <FlowTimelineViewport
           viewportRef={viewportRef}
+          resetKey={activeSessionId}
           blocks={committedBlocks}
           getKey={getBlockKey}
           estimateHeight={estimateTimelineBlockHeight}
