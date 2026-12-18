@@ -45,6 +45,27 @@ export function connectionDiagnostic(error: string | null): string {
 export function presentError(error: unknown, action?: string, streamCode?: string) {
   const fields = error as { message?: unknown; grpcCode?: unknown; code?: unknown } | null;
   const text = String(fields?.message ?? error ?? '').trim();
+  const lowerText = text.toLowerCase();
+  // 识别外部引擎在提问等待态（ask_question）拒收媒体附件或未决提问拒单的协议错误，统一收敛为友好中文提示（BUG 0159 / spec/0007）。
+  if (
+    lowerText.includes("media attachments can't answer") ||
+    (lowerText.includes('pending question') &&
+      (lowerText.includes('reply in text') ||
+        lowerText.includes('media') ||
+        lowerText.includes('attachment') ||
+        lowerText.includes('image')))
+  ) {
+    return {
+      message: '当前提问仅支持纯文本回复，请先回答提问后再发送图片或附件',
+      detail: 'FAILED_PRECONDITION · pending_question_media',
+    };
+  }
+  if (lowerText.includes('the running prompt is waiting for a permission or question answer')) {
+    return {
+      message: '当前仍有待确认的提问或授权，请先完成后再继续发送',
+      detail: 'FAILED_PRECONDITION · waiting_for_answer',
+    };
+  }
   const grpc = /\[gRPC\s+([\w-]+)\]|rpc error: code = (\w+)|\b\d{1,2} ([A-Z_]+):/i.exec(text);
   const connect = /(?:Connect RPC|WatchSession|WatchNotices).*?HTTP (\d{3})/i.exec(text);
   const bracket = /\[([a-z_]+)\]/i.exec(text);

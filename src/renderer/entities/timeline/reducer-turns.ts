@@ -474,8 +474,10 @@ export function dispatchSessionFrameEvent(
         : null;
 
       let committedTurns = prev.committedTurns;
+      const mappedStatus = mapProtoTurnStatus(ev.status);
+      const failureMessage =
+        mappedStatus === 'failed' && ev.errorMessage?.trim() ? ev.errorMessage.trim() : undefined;
       if (prev.activeTurn) {
-        const mappedStatus = mapProtoTurnStatus(ev.status);
         const terminalStatus =
           mappedStatus === 'aborted' || mappedStatus === 'failed' ? mappedStatus : 'completed';
         const settledTurn: TimelineTurn = {
@@ -483,8 +485,35 @@ export function dispatchSessionFrameEvent(
           status: mappedStatus,
           items: settleRunningItemsForTerminalTurn(prev.activeTurn.items, terminalStatus),
           settledUnixMs: ts,
+          ...(failureMessage ? { errorMessage: failureMessage } : {}),
         };
         committedTurns = [...prev.committedTurns, settledTurn];
+      } else if (
+        frame.turnId &&
+        (mappedStatus === 'failed' || mappedStatus === 'aborted') &&
+        committedTurns.length > 0
+      ) {
+        let matchIdx = -1;
+        for (let i = committedTurns.length - 1; i >= 0; i -= 1) {
+          if (committedTurns[i]?.turnId === frame.turnId) {
+            matchIdx = i;
+            break;
+          }
+        }
+        if (matchIdx >= 0) {
+          const target = committedTurns[matchIdx]!;
+          committedTurns = committedTurns.map((turn, idx) =>
+            idx === matchIdx
+              ? {
+                  ...target,
+                  status: mappedStatus,
+                  items: settleRunningItemsForTerminalTurn(target.items, mappedStatus),
+                  settledUnixMs: target.settledUnixMs ?? ts,
+                  ...(failureMessage ? { errorMessage: failureMessage } : {}),
+                }
+              : turn,
+          );
+        }
       }
 
       const settledTurnUsage = buildUsage(ev.turnUsage);

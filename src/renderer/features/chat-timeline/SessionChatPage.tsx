@@ -19,7 +19,7 @@ import {
   type PendingApproval__Output,
 } from '@shared/types/index';
 import { resolveAcpRunningMode } from '@/entities/harness/capabilities';
-import type { TimelineTurnStatus } from '@/entities/timeline/index';
+import type { TimelineTurn, TimelineTurnStatus } from '@/entities/timeline/index';
 import {
   ApprovalDock,
   AskUserQuestionCard,
@@ -373,6 +373,13 @@ export function SessionChatPage({
   const viewCapabilities = useSessionStore((s) => s.view.capabilities);
   const turnStatus = useSessionStore((s) => s.view.turnStatus);
   const lastError = useSessionStore((s) => s.view.lastError);
+  // 订阅 Daemon 权威决策等待态标量切片，避免失败未送达轮次误冲掉仍在等待的 AskUserQuestionCard（BUG 0159）。
+  const runtimeWaitingForDecision = useSessionStore(
+    (s) => s.view.runtimeState?.waitingForDecision === true,
+  );
+  const runtimeWaitingDecisionTurnId = useSessionStore(
+    (s) => s.view.runtimeState?.waitingDecisionTurnId ?? '',
+  );
   const remoteQueue = useSessionStore((s) => s.view.remoteQueue);
   const deliveryDrafts = useSessionStore((s) => s.view.deliveryDrafts);
   const activeContinuation = useSessionStore((s) => s.view.activeContinuation);
@@ -620,11 +627,13 @@ export function SessionChatPage({
 
   const pendingTurnQuestion = React.useMemo(() => {
     if (archived || isViewingSubSession) return null;
-    // 依赖低频结构变化后的 sessionItems / activeTurnStatus，仅在工具或轮次结构变更时重算。
+    // 依赖低频结构变化后的 sessionItems / activeTurnStatus / runtimeWaitingForDecision，仅在工具或轮次结构变更时重算。
     const currentActiveTurn = useSessionStore.getState().activeTurn;
     return findPendingTurnAskQuestion(committedTurns, currentActiveTurn, {
       blockedQuestionToolIds,
       submittedQuestionIds,
+      runtimeWaitingForDecision,
+      runtimeWaitingDecisionTurnId,
     });
   }, [
     archived,
@@ -635,6 +644,8 @@ export function SessionChatPage({
     activeTurnStatus,
     blockedQuestionToolIds,
     submittedQuestionIds,
+    runtimeWaitingForDecision,
+    runtimeWaitingDecisionTurnId,
   ]);
 
   const hasPendingAskQuestion = React.useMemo(() => {
@@ -644,6 +655,8 @@ export function SessionChatPage({
     return hasPendingAskQuestionDecision(committedTurns, currentActiveTurn, {
       blockedQuestionToolIds,
       submittedQuestionIds,
+      runtimeWaitingForDecision,
+      runtimeWaitingDecisionTurnId,
     });
   }, [
     archived,
@@ -655,6 +668,8 @@ export function SessionChatPage({
     activeTurnStatus,
     blockedQuestionToolIds,
     submittedQuestionIds,
+    runtimeWaitingForDecision,
+    runtimeWaitingDecisionTurnId,
   ]);
 
   const hasBlockingGate = Boolean(
@@ -698,6 +713,8 @@ export function SessionChatPage({
           hasPendingAskQuestionDecision(liveState.committedTurns, liveState.activeTurn, {
             blockedQuestionToolIds,
             submittedQuestionIds,
+            runtimeWaitingForDecision: liveState.view.runtimeState?.waitingForDecision === true,
+            runtimeWaitingDecisionTurnId: liveState.view.runtimeState?.waitingDecisionTurnId ?? '',
           }))
       ) {
         return 'deferred';
@@ -911,6 +928,25 @@ export function SessionChatPage({
     onDraftMarkupChangeRef.current?.(next);
     pushToast('已追加到输入框，未发送');
   };
+
+  const handleRecoverFailedTurn = React.useCallback(
+    (turn: TimelineTurn) => {
+      const parts: string[] = [];
+      for (const item of turn.items) {
+        if (item.kind !== 'user') continue;
+        const cleaned = item.text
+          .replace(/^[ \t]*【本轮上下文变更[：:]\s*[^】]+】(?:[ \t]*\r?\n+)?/, '')
+          .trim();
+        if (cleaned) parts.push(cleaned);
+      }
+      const text = parts.join('\n\n');
+      if (!text) return;
+      appendRecovered(text);
+    },
+    // appendRecovered 仅依赖 ref 与稳定 setter
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [draftKey, isControlledDraft],
+  );
 
   const handleQueueAction = async (
     action: 'all' | 'withdraw' | 'delete' | 'acknowledge' | 'resume' | 'pause' | 'promote' | 'dispatch_now' | 'insert_now',
@@ -2000,6 +2036,7 @@ export function SessionChatPage({
             onRecapVisibilityChange={setRecapBarVisible}
             onOpenDiff={archived ? undefined : onOpenDiff}
             onOpenCheckpoints={archived ? undefined : onOpenCheckpoints}
+            onRecoverFailedTurn={archived ? undefined : handleRecoverFailedTurn}
           />
 
           {isAiManagedMode ? (

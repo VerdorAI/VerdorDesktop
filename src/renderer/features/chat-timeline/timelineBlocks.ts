@@ -27,6 +27,7 @@ import {
 import {
   isApprovalAllowed,
   isAskUserQuestionToolName,
+  isUndeliveredFailedTurn,
   parseAskUserQuestionInput,
   parseAskUserQuestionReplyMessage,
   stripRedundantAskQuestionFallbackText,
@@ -193,6 +194,14 @@ export type TimelineRenderBlock =
       readonly turn: TimelineTurn;
       readonly item: MessageTimelineItem;
       readonly rail?: SemanticRailMeta;
+    }
+  | {
+      readonly kind: 'turn_failed_notice';
+      readonly key: string;
+      readonly turnId: string;
+      readonly turn: TimelineTurn;
+      readonly errorMessage: string;
+      readonly undelivered: boolean;
     }
   | {
       readonly kind: 'turn_footer_actions';
@@ -598,7 +607,11 @@ export function attachSemanticRailMeta(
 
   for (let i = 0; i < blocks.length; i += 1) {
     const block = blocks[i]!;
-    if (block.kind === 'continuation_marker' || block.kind === 'turn_footer_actions') {
+    if (
+      block.kind === 'continuation_marker' ||
+      block.kind === 'turn_failed_notice' ||
+      block.kind === 'turn_footer_actions'
+    ) {
       continue;
     }
     if (firstContentIdx === -1) firstContentIdx = i;
@@ -696,7 +709,7 @@ export function resolveTurnTrailingRailTone(
 ): SemanticRailTone | null {
   for (let i = blocks.length - 1; i >= 0; i -= 1) {
     const block = blocks[i]!;
-    if (block.kind === 'turn_footer_actions') continue;
+    if (block.kind === 'turn_footer_actions' || block.kind === 'turn_failed_notice') continue;
     if (isChainableBlock(block) && block.rail.chained) {
       return resolveBlockOutgoingTone(block);
     }
@@ -1215,6 +1228,17 @@ export function flattenTurnToBlocks(
     });
   }
 
+  if (!options.isActiveTurn && turn.status === 'failed') {
+    rawBlocks.push({
+      kind: 'turn_failed_notice',
+      key: `turn-failed:${turn.turnId}`,
+      turnId: turn.turnId,
+      turn,
+      errorMessage: turn.errorMessage?.trim() ?? '',
+      undelivered: isUndeliveredFailedTurn(turn),
+    });
+  }
+
   const assistantPlainText = assistantTexts.join('\n\n').trim();
   if (!options.isActiveTurn && assistantPlainText.length > 0) {
     rawBlocks.push({
@@ -1276,6 +1300,8 @@ export function estimateTimelineBlockHeight(block: TimelineRenderBlock): number 
       return 84;
     case 'system_notice':
       return 30;
+    case 'turn_failed_notice':
+      return 64;
     case 'turn_footer_actions':
       return 36;
   }

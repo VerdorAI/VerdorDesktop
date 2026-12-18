@@ -242,10 +242,41 @@ export function hydrateSessionSnapshot(
   const turnStatus = snapshot.session?.turnStatus ?? 'TURN_STATUS_UNSPECIFIED';
   const isLiveRunning = turnStatus === 'TURN_STATUS_RUNNING' && Boolean(sessionActiveTurnId);
 
+  // 从快照自带的 recentEvents 中按 seq 升序提取各轮次终态结算信息（状态与失败原因），
+  // 确保失败/未送达轮次在刷新或切回会话后仍保留 failed 状态与错误说明，不被静默抹平为 completed（BUG 0159）。
+  const settledMetaByTurnId = new Map<
+    string,
+    { status: TimelineTurn['status']; errorMessage?: string; settledUnixMs?: number }
+  >();
+  if (snapshot.recentEvents && snapshot.recentEvents.length > 0) {
+    const orderedSettlements = [...snapshot.recentEvents]
+      .filter((frame) => frame.event === 'turnSettled' && Boolean(frame.turnId) && Boolean(frame.turnSettled))
+      .sort((a, b) => compareSeq(a.seq || '0', b.seq || '0'));
+    for (const frame of orderedSettlements) {
+      const ev = frame.turnSettled!;
+      const mappedStatus: TimelineTurn['status'] =
+        ev.status === 'TURN_STATUS_FAILED'
+          ? 'failed'
+          : ev.status === 'TURN_STATUS_ABORTED'
+            ? 'aborted'
+            : ev.status === 'TURN_STATUS_RUNNING'
+              ? 'running'
+              : 'completed';
+      const errMsg = ev.errorMessage?.trim();
+      const ts = Number(frame.timestampUnixMs) || undefined;
+      settledMetaByTurnId.set(frame.turnId, {
+        status: mappedStatus,
+        ...(mappedStatus === 'failed' && errMsg ? { errorMessage: errMsg } : {}),
+        ...(ts ? { settledUnixMs: ts } : {}),
+      });
+    }
+  }
+
   const committedTurns: TimelineTurn[] = [];
   let activeTurn: TimelineTurn | null = null;
 
-  for (const turn of turns) {
+  for (let idx = 0; idx < turns.length; idx += 1) {
+    const turn = turns[idx]!;
     if (isLiveRunning && turn.turnId === sessionActiveTurnId) {
       activeTurn = {
         ...turn,
@@ -253,16 +284,43 @@ export function hydrateSessionSnapshot(
         settledUnixMs: undefined,
       };
     } else {
+      const settledMeta = settledMetaByTurnId.get(turn.turnId);
+      const isTrailingTurnWithoutAssistant =
+        idx === turns.length - 1 &&
+        !isLiveRunning &&
+        turnStatus === 'TURN_STATUS_FAILED' &&
+        !turn.items.some(
+          (item) =>
+            item.kind === 'assistant' ||
+            item.kind === 'thinking' ||
+            item.kind === 'tool_call' ||
+            item.kind === 'approval_resolved',
+        );
+      const resolvedStatus: TimelineTurn['status'] =
+        settledMeta && settledMeta.status !== 'running'
+          ? settledMeta.status
+          : turn.status === 'aborted' || turn.status === 'failed'
+            ? turn.status
+            : isTrailingTurnWithoutAssistant
+              ? 'failed'
+              : 'completed';
       const terminalStatus =
-        turn.status === 'aborted' || turn.status === 'failed' ? turn.status : 'completed';
+        resolvedStatus === 'aborted' || resolvedStatus === 'failed' ? resolvedStatus : 'completed';
       const settledItems = settleRunningItemsForTerminalTurn(turn.items, terminalStatus);
+      const resolvedErrorMessage = settledMeta?.errorMessage ?? turn.errorMessage;
+      const resolvedSettledUnixMs = settledMeta?.settledUnixMs ?? turn.settledUnixMs;
       committedTurns.push(
-        settledItems === turn.items && turn.status !== 'running'
+        settledItems === turn.items &&
+          resolvedStatus === turn.status &&
+          resolvedErrorMessage === turn.errorMessage &&
+          resolvedSettledUnixMs === turn.settledUnixMs
           ? turn
           : {
               ...turn,
-              status: turn.status === 'running' ? 'completed' : turn.status,
+              status: resolvedStatus,
               items: settledItems,
+              ...(resolvedErrorMessage ? { errorMessage: resolvedErrorMessage } : {}),
+              ...(resolvedSettledUnixMs !== undefined ? { settledUnixMs: resolvedSettledUnixMs } : {}),
             },
       );
     }

@@ -31,6 +31,7 @@ export {
   hasAnyRecommendedOption,
   hasPendingAskQuestionDecision,
   isAskUserQuestionToolName,
+  isUndeliveredFailedTurn,
   parseAskUserQuestionApproval,
   parseAskUserQuestionInput,
   parseAskUserQuestionReplyMessage,
@@ -49,6 +50,7 @@ export {
   type ParsedAskQuestionReply,
   type ParsedAskQuestionReplyItem,
   type ParsedAskUserQuestion,
+  type PendingAskQuestionOptions,
   type PendingTurnAskQuestion,
 } from './askQuestion';
 export {

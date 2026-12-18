@@ -642,6 +642,8 @@ export interface TimelineTurn {
   readonly startedUnixMs: number;
   /** 回合结算时间戳（Unix 毫秒，仅终态回合存在）。 */
   readonly settledUnixMs?: number;
+  /** 回合以 `failed` 终态结算时保留的错误原因（跨后续消息与快照重载持久可见，BUG 0159）。 */
+  readonly errorMessage?: string;
 }
 
 // ==============================

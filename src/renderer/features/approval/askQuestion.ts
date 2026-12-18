@@ -773,15 +773,67 @@ function turnContainsAskQuestionReply(turn: TimelineTurn): boolean {
   });
 }
 
+/**
+ * 判断某历史轮次是否属于「未送达上游 / 零助手响应的失败孤儿轮次」（BUG 0159）。
+ *
+ * @remarks
+ * 当上游在提问等待态拒收消息（如 ACP `-32602`）或启动失败导致本轮以 `failed` 终态落库、
+ * 且轮内没有任何助手文本、思考链、工具调用或审批回执时，视为未送达上游的失败轮次：
+ * 既不得冲掉上一轮仍在等待的 `AskUserQuestionCard`，也应在时间线中显式标记未送达提示。
+ */
+export function isUndeliveredFailedTurn(turn: TimelineTurn | null | undefined): boolean {
+  if (!turn || turn.status !== 'failed') return false;
+  return !turn.items.some(
+    (item) =>
+      item.kind === 'assistant' ||
+      item.kind === 'thinking' ||
+      item.kind === 'tool_call' ||
+      item.kind === 'approval_resolved',
+  );
+}
+
+/** {@link findPendingTurnAskQuestion} 与 {@link hasPendingAskQuestionDecision} 共享的判定选项。 */
+export interface PendingAskQuestionOptions {
+  readonly blockedQuestionToolIds?: ReadonlySet<string>;
+  readonly submittedQuestionIds?: readonly string[];
+  /** 来自 Daemon 权威 `SessionRuntimeState.waitingForDecision` 的实时决策等待标记（BUG 0159）。 */
+  readonly runtimeWaitingForDecision?: boolean;
+  /** 来自 Daemon 权威 `SessionRuntimeState.waitingDecisionTurnId` 的原始提问回合 ID（BUG 0159）。 */
+  readonly runtimeWaitingDecisionTurnId?: string;
+}
+
+function resolveDecisionCandidateTurn(
+  committedTurns: readonly TimelineTurn[],
+  activeTurn: TimelineTurn | null,
+  options?: PendingAskQuestionOptions,
+): TimelineTurn | null {
+  const authoritativeTurnId = options?.runtimeWaitingDecisionTurnId?.trim() ?? '';
+  if (authoritativeTurnId && options?.runtimeWaitingForDecision !== false) {
+    if (activeTurn?.turnId === authoritativeTurnId) return activeTurn;
+    for (let i = committedTurns.length - 1; i >= 0; i -= 1) {
+      const candidate = committedTurns[i];
+      if (candidate?.turnId === authoritativeTurnId) return candidate;
+    }
+  }
+
+  if (activeTurn) return activeTurn;
+
+  // 跳过尾部连续的未送达失败轮次，确保上游拒单落库的孤儿失败轮绝不冲掉仍在等待的问答卡片（BUG 0159）。
+  for (let i = committedTurns.length - 1; i >= 0; i -= 1) {
+    const candidate = committedTurns[i];
+    if (!candidate) continue;
+    if (isUndeliveredFailedTurn(candidate)) continue;
+    return candidate;
+  }
+  return null;
+}
+
 export function findPendingTurnAskQuestion(
   committedTurns: readonly TimelineTurn[],
   activeTurn: TimelineTurn | null,
-  options?: {
-    readonly blockedQuestionToolIds?: ReadonlySet<string>;
-    readonly submittedQuestionIds?: readonly string[];
-  },
+  options?: PendingAskQuestionOptions,
 ): PendingTurnAskQuestion | null {
-  const latestTurn = activeTurn ?? (committedTurns.length > 0 ? committedTurns[committedTurns.length - 1] : null);
+  const latestTurn = resolveDecisionCandidateTurn(committedTurns, activeTurn, options);
   if (!latestTurn) return null;
 
   const blocked = options?.blockedQuestionToolIds;
@@ -835,16 +887,16 @@ export function findPendingTurnAskQuestion(
 export function hasPendingAskQuestionDecision(
   committedTurns: readonly TimelineTurn[],
   activeTurn: TimelineTurn | null,
-  options?: {
-    readonly blockedQuestionToolIds?: ReadonlySet<string>;
-    readonly submittedQuestionIds?: readonly string[];
-  },
+  options?: PendingAskQuestionOptions,
 ): boolean {
-  const latestTurn = activeTurn ?? (committedTurns.length > 0 ? committedTurns[committedTurns.length - 1] : null);
-  if (!latestTurn) return false;
-
   const blocked = options?.blockedQuestionToolIds;
   if (blocked?.has('__ask_question_pending__')) return true;
+
+  const latestTurn = resolveDecisionCandidateTurn(committedTurns, activeTurn, options);
+  if (!latestTurn) {
+    return options?.runtimeWaitingForDecision === true;
+  }
+
   const submitted = options?.submittedQuestionIds ?? [];
   const turnHasReply = turnContainsAskQuestionReply(latestTurn);
 
@@ -855,7 +907,7 @@ export function hasPendingAskQuestionDecision(
     if (item.kind === 'user' || item.kind === 'steer' || item.kind === 'follow_up') {
       const body = item.kind === 'user' ? stripContextDeltaPrefix(item.text) : item.text;
       if (parseAskUserQuestionReplyMessage(body)) {
-        return false;
+        return options?.runtimeWaitingForDecision === true;
       }
       continue;
     }
@@ -876,7 +928,7 @@ export function hasPendingAskQuestionDecision(
     if (blocked?.has(item.toolCallId)) return true;
     return true;
   }
-  return false;
+  return options?.runtimeWaitingForDecision === true;
 }
 
 // ==============================

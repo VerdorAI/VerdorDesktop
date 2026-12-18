@@ -12,7 +12,8 @@
 
 import * as React from 'react';
 import { AnimatePresence, m } from 'motion/react';
-import { AlertCircle, ChevronRight, Terminal } from 'lucide-react';
+import { AlertCircle, ChevronRight, RotateCcw, Terminal, Undo2 } from 'lucide-react';
+import { ErrorMessage } from '@/components/common/ErrorMessage';
 import type {
   HarnessCapabilities__Output,
   RollbackMode,
@@ -99,6 +100,8 @@ export interface FlowTimelineBlockViewProps {
   readonly checkpointSummary?: TurnCheckpointSummary__Output | null;
   /** 触发三模回退回调。 */
   readonly onRollbackToTurn?: (turn: TimelineTurn, mode?: RollbackMode) => void;
+  /** 将失败或未送达轮次的用户内容填回输入框重试回调（BUG 0159）。 */
+  readonly onRecoverFailedTurn?: (turn: TimelineTurn) => void;
   /** 打开右侧 Diff 回调。 */
   readonly onOpenDiff?: (filePath?: string) => void;
   /** 打开右侧检查点回调。 */
@@ -297,6 +300,7 @@ export const FlowTimelineBlockView: React.FC<FlowTimelineBlockViewProps> = React
     canRollbackFiles,
     checkpointSummary,
     onRollbackToTurn,
+    onRecoverFailedTurn,
     onOpenDiff,
     onOpenCheckpoints,
     insideRecentConveyor = false,
@@ -881,6 +885,64 @@ export const FlowTimelineBlockView: React.FC<FlowTimelineBlockViewProps> = React
         );
       }
       return wrapTurnAnchor(sysNode, 'py-1');
+    }
+
+    if (block.kind === 'turn_failed_notice') {
+      const hasUserText = block.turn.items.some(
+        (item) => item.kind === 'user' && item.text.trim().length > 0,
+      );
+      return wrapTurnAnchor(
+        <div
+          role="alert"
+          data-slot="turn-failed-notice"
+          data-turn-failed-id={block.turnId}
+          data-undelivered={block.undelivered ? 'true' : 'false'}
+          className="rounded-lg border border-destructive/30 bg-destructive/5 px-3.5 py-2.5 text-[12.5px] text-destructive"
+        >
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex min-w-0 items-start gap-2">
+              <AlertCircle className="mt-0.5 size-3.5 shrink-0 text-destructive" strokeWidth={1.75} />
+              <div className="min-w-0 space-y-0.5">
+                <div className="font-medium text-destructive">
+                  {block.undelivered ? '消息未能送达，未进入本次对话' : '本轮处理未能完成'}
+                </div>
+                {block.errorMessage ? (
+                  <div className="text-[12px] text-destructive/85">
+                    <ErrorMessage error={block.errorMessage} />
+                  </div>
+                ) : null}
+              </div>
+            </div>
+            {(onRecoverFailedTurn && hasUserText) || (canRollback && onRollbackToTurn) ? (
+              <div className="flex shrink-0 items-center gap-1.5 select-none">
+                {onRecoverFailedTurn && hasUserText ? (
+                  <button
+                    type="button"
+                    data-slot="turn-failed-retry-btn"
+                    onClick={() => onRecoverFailedTurn(block.turn)}
+                    className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-md border border-destructive/30 bg-card px-2 text-[11.5px] font-medium text-foreground tx-fast hover:bg-accent"
+                  >
+                    <RotateCcw className="size-3" strokeWidth={1.75} aria-hidden="true" />
+                    <span>填入输入框重试</span>
+                  </button>
+                ) : null}
+                {canRollback && onRollbackToTurn ? (
+                  <button
+                    type="button"
+                    data-slot="turn-failed-rollback-btn"
+                    onClick={() => onRollbackToTurn(block.turn, 'ROLLBACK_MODE_CONVERSATION_ONLY')}
+                    className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-md border border-border bg-card px-2 text-[11.5px] font-medium text-muted-foreground tx-fast hover:bg-accent hover:text-foreground"
+                  >
+                    <Undo2 className="size-3" strokeWidth={1.75} aria-hidden="true" />
+                    <span>撤回此条</span>
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
+          </div>
+        </div>,
+        'pb-3',
+      );
     }
 
     // turn_footer_actions

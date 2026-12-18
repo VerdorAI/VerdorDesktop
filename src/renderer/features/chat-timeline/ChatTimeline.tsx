@@ -79,6 +79,8 @@ export interface ChatTimelineProps {
   onOpenDiff?: (filePath?: string) => void;
   /** 点击轮次底部「检查点」按钮时触发的自定义回调。 */
   onOpenCheckpoints?: () => void;
+  /** 点击失败/未送达轮次提示中的「填入输入框重试」按钮回调（BUG 0159）。 */
+  onRecoverFailedTurn?: (turn: TimelineTurn) => void;
   /** 是否存在顶部悬浮执行计划胶囊；为 `true` 时自动为滚动容器预留顶部安全留白。 */
   hasFloatingPlan?: boolean;
   /** 是否锁定底层时间轴滚动（例如 Ask 交互提问悬浮层展开期间防止误滑与滚动穿透）。 */
@@ -122,6 +124,7 @@ export interface ChatTimelineProps {
 export const ChatTimeline = React.memo(function ChatTimeline({
   onOpenDiff,
   onOpenCheckpoints,
+  onRecoverFailedTurn,
   hasFloatingPlan = false,
   scrollLocked = false,
   columnBoardReservePx = 0,
@@ -1013,6 +1016,7 @@ export const ChatTimeline = React.memo(function ChatTimeline({
           canRollbackFiles={canRollbackFilesSession}
           checkpointSummary={checkpointByTurnId.get(block.turnId) ?? null}
           onRollbackToTurn={archived ? undefined : handleRollbackToTurn}
+          onRecoverFailedTurn={archived ? undefined : onRecoverFailedTurn}
           onOpenDiff={onOpenDiff}
           onOpenCheckpoints={onOpenCheckpoints}
           insideRecentConveyor={timelineDisplayMode === 'recent' && block.kind === 'activity_step'}
@@ -1040,6 +1044,7 @@ export const ChatTimeline = React.memo(function ChatTimeline({
       lastCommittedTurnId,
       onOpenCheckpoints,
       onOpenDiff,
+      onRecoverFailedTurn,
       providerDisplayNames,
       timelineDisplayMode,
     ],
