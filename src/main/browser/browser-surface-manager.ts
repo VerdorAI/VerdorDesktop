@@ -147,7 +147,7 @@ export class BrowserSurfaceManager {
     this.hooks = hooks;
   }
 
-  /** 同步当前主窗口正在查看的会话 ID（`null` 表示欢迎页），并立即撤销非前台会话的景深光幕。 */
+  /** 同步当前主窗口正在查看的会话 ID（`null` 表示欢迎页），并立即挂起非前台会话的原生视图与景深光幕（BUG 0163）。 */
   public setActiveSession(sessionId: string | null): void {
     const trimmed = typeof sessionId === 'string' ? sessionId.trim() : '';
     this.activeSessionId = trimmed || null;
@@ -157,7 +157,7 @@ export class BrowserSurfaceManager {
 
     for (const [key, surface] of this.surfaces.entries()) {
       if (!this.isSurfaceBelongingToActiveSession(key, surface)) {
-        this.dofOverlays.dispose(key);
+        this.suspendSingleSurface(key, surface);
       }
     }
   }
@@ -279,20 +279,24 @@ export class BrowserSurfaceManager {
 
     for (const [key, surface] of this.surfaces.entries()) {
       if (!this.matchesSession(key, surface, trimmed, targetSafeKey)) continue;
-      this.clearPendingFreeze(surface);
-      this.occludedPanes.add(key);
-      this.setSurfaceDofMode(key, 'idle');
+      this.suspendSingleSurface(key, surface);
+    }
+  }
 
-      const isControlledActive =
-        this.hooks.isSurfaceBusy || this.hooks.isSurfaceControlled
-          ? Boolean(this.hooks.isSurfaceBusy?.(key) || this.hooks.isSurfaceControlled?.(key))
-          : Boolean(surface.isolatedSessionId);
+  private suspendSingleSurface(key: BrowserSurfaceKey, surface: BrowserSurface): void {
+    this.clearPendingFreeze(surface);
+    this.occludedPanes.add(key);
+    this.setSurfaceDofMode(key, 'idle');
 
-      if (isControlledActive) {
-        this.attachViewToOffscreenHost(surface, surface.bounds);
-      } else if (surface.hostKind === 'main') {
-        surface.view.setVisible(false);
-      }
+    const isControlledActive =
+      this.hooks.isSurfaceBusy || this.hooks.isSurfaceControlled
+        ? Boolean(this.hooks.isSurfaceBusy?.(key) || this.hooks.isSurfaceControlled?.(key))
+        : Boolean(surface.isolatedSessionId);
+
+    if (isControlledActive) {
+      this.attachViewToOffscreenHost(surface, surface.bounds);
+    } else if (surface.hostKind === 'main') {
+      surface.view.setVisible(false);
     }
   }
 

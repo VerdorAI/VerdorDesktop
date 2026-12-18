@@ -530,4 +530,37 @@ describe('BrowserSurfaceManager', () => {
 
     manager.disposeAll();
   });
+
+  it('BUG 0163: setActiveSession(null) 或切会话自动挂起非前台会话视图（手动隐藏、受控活跃迁入离屏宿主）', async () => {
+    const busyKeys = new Set<BrowserSurfaceKey>();
+    const { manager, offscreenAttached, created } = createHarness({
+      allowCustomWebPrefs: true,
+      isSurfaceBusy: (key) => busyKeys.has(key),
+    });
+    const bounds = { x: 100, y: 60, width: 640, height: 480, insetPx: 0 };
+    const manualKey = formatSessionBrowserSurfaceKey('sess-s1', 'pane-0', 'm1');
+    const aiKey = formatSessionBrowserSurfaceKey('sess-s1', 'pane-0', 'a1');
+
+    manager.setActiveSession('sess-s1');
+    await manager.navigate(manualKey, 'https://example.test/manual', bounds);
+    manager.ensureIsolatedSurface(aiKey, 'sess-s1', bounds);
+    busyKeys.add(aiKey);
+
+    const manualView = created[0];
+    const aiView = created[1];
+    expect(manualView.visible).toBe(true);
+    expect(aiView.visible).toBe(true);
+
+    // 切离至欢迎态（null）：手动视图隐藏且未销毁，受控活跃视图迁入离屏宿主保活且不中断自动化。
+    manager.setActiveSession(null);
+    expect(manualView.webContents.isDestroyed()).toBe(false);
+    expect(aiView.webContents.isDestroyed()).toBe(false);
+    expect(manualView.visible).toBe(false);
+    expect(manager.isSurfaceOccluded(manualKey)).toBe(true);
+    expect(manager.isSurfaceInOffscreenHost(aiKey)).toBe(true);
+    expect(offscreenAttached.has(aiView)).toBe(true);
+    expect(aiView.visible).toBe(true);
+
+    manager.disposeAll();
+  });
 });

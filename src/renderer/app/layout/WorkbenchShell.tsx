@@ -19,7 +19,7 @@ import { resolveFloatingBoardMetrics } from '@/features/right-side/board/boardPl
 import { SettingsModal } from '@/features/settings';
 import { ActivityBar, EditSessionModal, SidebarHoverPeek, SidebarPanel } from '@/features/sidebar';
 import { dismissTopmostEscapeLayer, isMacPlatform, registerKeybindings } from '@/lib/keybindings';
-import { detectRuntime } from '@/platform/runtime';
+import { detectRuntime, getVerdorClient } from '@/platform/runtime';
 import {
   CHOREO_DELAY_SIDEBAR_REDUCED_MS,
   CHOREO_DELAY_SIDEBAR_SEC,
@@ -31,6 +31,7 @@ import {
   resolveVelvetTransition,
 } from '@/lib/motion';
 import { cn } from '@/lib/utils';
+import { useBrowserStore } from '@/stores/browser.store';
 import { useConnectionStore } from '@/stores/connection.store';
 import { useProjectStore } from '@/stores/project.store';
 import { isSessionRecentlyDeleted, useSessionStore } from '@/stores/session.store';
@@ -363,22 +364,33 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
     ]);
   }, [customKeybindings, navigate]);
 
-  const isFullWorkspaceRoute = location.pathname.endsWith('/workspace');
-  const isSettingsRoute = location.pathname.endsWith('/settings');
   const isMarketRoute = location.pathname.endsWith('/market');
-  const hasOwnTitleBar = isMarketRoute || location.pathname.endsWith('/usage');
-  const isConnectRoute = location.pathname === '/connect';
+  const isUsageRoute = location.pathname.endsWith('/usage');
+  const hasOwnTitleBar = isMarketRoute || isUsageRoute;
   const isSessionRoute = location.pathname.includes('/sessions/');
-  // 未开启对话（欢迎空态/新对话草稿页）及独立全屏页/市场画布禁止展示与挂载右侧协作面板。
+  // 未开启对话（欢迎空态/新对话草稿页）及独立全屏页/市场/用量画布禁止展示与挂载右侧协作面板。
   // Act III 丝绒同步编排（对齐 0061 v7）：新建会话进入路由瞬间即与 BootstrapTimeline 折叠动画同步展开
   // RightSideStack（RSide）与 FloatingBoardOverlay，待两者完全展开落稳（460ms）后再解锁输入舱并发射首条消息。
-  const rightSideRouteVisible =
-    isSessionRoute &&
-    !viewingHistory &&
-    !isFullWorkspaceRoute &&
-    !isSettingsRoute &&
-    !isMarketRoute &&
-    !isConnectRoute;
+  const rightSideRouteVisible = isRightSideRouteVisible(location.pathname, viewingHistory);
+
+  const prevRightSideVisibleRef = React.useRef(rightSideRouteVisible);
+  const prevSessionIdForRightSideRef = React.useRef<string | null>(null);
+  // 跨画布离开对话时（如切到「用量」「市场」「工作区」「设置」「连接页」或欢迎页），
+  // 主动挂起该会话原生浏览器表面：手动视图隐藏零截帧，受控活跃表面迁入离屏宿主保活（BUG 0163）；
+  // 同轮卸载的 useBrowserOcclusion useLayoutEffect cleanup 已在绘制前同步触发隐藏，确保零一帧残影。
+  React.useEffect(() => {
+    const currentSessionId = activeSessionId ?? useBrowserStore.getState().activeSessionId;
+    if (rightSideRouteVisible) {
+      prevSessionIdForRightSideRef.current = currentSessionId || null;
+    } else if (prevRightSideVisibleRef.current) {
+      const sidToSuspend = prevSessionIdForRightSideRef.current ?? currentSessionId;
+      if (sidToSuspend) {
+        void getVerdorClient().browser?.suspendSessionSurfaces?.(sidToSuspend)?.catch(() => {});
+      }
+      prevSessionIdForRightSideRef.current = null;
+    }
+    prevRightSideVisibleRef.current = rightSideRouteVisible;
+  }, [rightSideRouteVisible, activeSessionId]);
 
   const showRightSide = rightOpen && rightSideRouteVisible;
   // 走廊只认本次布局，绝不依赖浮层退场回调释放占位（BUG 0153 / 0154）。
@@ -651,6 +663,19 @@ WorkbenchShell.displayName = 'WorkbenchShell';
 // ==============================
 // 私有视口读取与路径解析辅助
 // ==============================
+
+/** 判断当前路由是否允许展示并挂载右侧协作面板（显式排除用量、市场、工作区、设置、连接页及欢迎/归档查看态）。 */
+export function isRightSideRouteVisible(pathname: string, viewingHistory: boolean): boolean {
+  return (
+    pathname.includes('/sessions/') &&
+    !viewingHistory &&
+    !pathname.endsWith('/workspace') &&
+    !pathname.endsWith('/settings') &&
+    !pathname.endsWith('/market') &&
+    !pathname.endsWith('/usage') &&
+    pathname !== '/connect'
+  );
+}
 
 const DEFAULT_VIEWPORT_WIDTH = 1440;     // SSR 或无 window 环境回退视口宽度（像素）
 const NARROW_VIEWPORT_BREAKPOINT = 1024; // 左侧边栏切换 Drawer 模式的窄屏断点（像素）

@@ -955,6 +955,7 @@ export const useBrowserStore = create<BrowserStoreState>((set, get) => ({
           if (tab.controlState && tab.controlState !== 'idle') {
             nextTabs.push({
               ...tab,
+              hydratedLazy: true,
               controlState: 'idle',
               ownerSessionId: undefined,
               handedOffFromUser: false,
@@ -962,7 +963,10 @@ export const useBrowserStore = create<BrowserStoreState>((set, get) => ({
               devtoolsOpened: false,
             });
           } else {
-            nextTabs.push(tab);
+            nextTabs.push({
+              ...tab,
+              hydratedLazy: true,
+            });
           }
         }
         const nextActiveId =

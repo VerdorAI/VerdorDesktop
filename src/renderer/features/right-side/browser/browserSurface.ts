@@ -24,6 +24,7 @@ interface TabSurfaceEntry {
   readonly sessionId: string;
   hasSurface: boolean;
   hidden?: boolean;
+  pendingDeferredHide?: boolean;
   visibilityRevision: number;
   boundsSent?: string;
   navigationToken?: number;
@@ -31,6 +32,20 @@ interface TabSurfaceEntry {
 }
 
 const SNAPSHOT_PAINT_TIMEOUT_MS = 120;
+// 记录同一 bridge 下因跨画布/分栏卸载而保活的原生表面及最后导航令牌，避免切回时重复调用 loadURL 整页刷新（BUG 0163）。
+const preservedSurfacesByBridge = new WeakMap<
+  DesktopBrowserBridge,
+  Map<BrowserSurfaceKey, number | undefined>
+>();
+
+function getPreservedSurfaces(bridge: DesktopBrowserBridge): Map<BrowserSurfaceKey, number | undefined> {
+  let map = preservedSurfacesByBridge.get(bridge);
+  if (!map) {
+    map = new Map();
+    preservedSurfacesByBridge.set(bridge, map);
+  }
+  return map;
+}
 
 // ==============================
 // 导出原生桥接探测与表面生命周期协调器
@@ -59,6 +74,7 @@ export function connectBrowserSurface({
   const store = useBrowserStore.getState();
   const entries = new Map<BrowserSurfaceKey, TabSurfaceEntry>();
   const activeBlobUrls = new Map<BrowserSurfaceKey, string>();
+  const preservedSurfaces = getPreservedSurfaces(bridge);
   let occluded = initiallyOccluded;
   let disposed = false;
 
@@ -106,6 +122,8 @@ export function connectBrowserSurface({
     entry.pendingNavigation = undefined;
     entry.navigationToken = undefined;
     entry.boundsSent = undefined;
+    entry.pendingDeferredHide = false;
+    preservedSurfaces.delete(surfaceKey);
     if (entry.hasSurface || entry.hidden !== undefined) {
       void bridge.disposeView(surfaceKey).catch(reportBridgeError);
     }
@@ -124,6 +142,20 @@ export function connectBrowserSurface({
         if (stillLive) {
           entry.visibilityRevision += 1;
           entry.pendingNavigation = undefined;
+          // 跨画布或分栏卸载时若存活表面尚未隐藏（含两阶段 deferHide 未兑现），必须立即同步隐藏保活（BUG 0163）；
+          // 严禁调用 disposeView，保留页面实例、Cookie 与滚动状态。
+          if (entry.hasSurface) {
+            preservedSurfaces.set(surfaceKey, entry.navigationToken);
+            if (entry.hidden !== true || entry.pendingDeferredHide) {
+              entry.hidden = true;
+              entry.pendingDeferredHide = false;
+              entry.boundsSent = undefined;
+              void bridge.setOccluded(surfaceKey, true).catch(reportBridgeError);
+            }
+          }
+          if (activeBlobUrls.has(surfaceKey)) {
+            applySurfaceSnapshot(surfaceKey, null);
+          }
           entries.delete(surfaceKey);
           continue;
         }
@@ -144,6 +176,7 @@ export function connectBrowserSurface({
       typeof bridge.commitOccludedHidden === 'function';
 
     entry.hidden = true;
+    entry.pendingDeferredHide = useTwoPhaseFreeze;
     entry.boundsSent = undefined;
     const revision = ++entry.visibilityRevision;
 
@@ -172,10 +205,18 @@ export function connectBrowserSurface({
           typeof bridge.commitOccludedHidden === 'function'
         ) {
           await bridge.commitOccludedHidden(surfaceKey, result.freezeToken);
+          if (revision === entry.visibilityRevision) {
+            entry.pendingDeferredHide = false;
+          }
+        } else if (revision === entry.visibilityRevision) {
+          entry.pendingDeferredHide = false;
         }
       })
       .catch((error: unknown) => {
-        if (revision === entry.visibilityRevision) entry.hidden = undefined;
+        if (revision === entry.visibilityRevision) {
+          entry.hidden = undefined;
+          entry.pendingDeferredHide = false;
+        }
         reportBridgeError(error);
       });
   }
@@ -184,6 +225,7 @@ export function connectBrowserSurface({
     const key = `${bounds.x},${bounds.y},${bounds.width},${bounds.height}`;
     if (entry.boundsSent === key && entry.hidden === false) return;
     entry.boundsSent = key;
+    entry.pendingDeferredHide = false;
     const revision = ++entry.visibilityRevision;
     const needsReveal = entry.hidden !== false;
 
@@ -257,6 +299,9 @@ export function connectBrowserSurface({
       if (existingEntry.sessionId !== activeSessionId) {
         existingEntry.visibilityRevision += 1;
         existingEntry.pendingNavigation = undefined;
+        if (existingEntry.hasSurface) {
+          preservedSurfaces.set(existingKey, existingEntry.navigationToken);
+        }
         entries.delete(existingKey);
         continue;
       }
@@ -298,6 +343,7 @@ export function connectBrowserSurface({
       if (!bounds) continue;
 
       if (tab.hydratedLazy) {
+        preservedSurfaces.delete(tab.surfaceKey);
         useBrowserStore.getState().markTabActivated(paneKey, tab.id, activeSessionId);
       }
 
@@ -306,9 +352,21 @@ export function connectBrowserSurface({
         // 由主进程 BrowserAutomationController 直接物化并驱动导航的受控标签页：
         // 渲染层仅同步几何边界与显隐，严禁重复发起 loadURL 抢占导航所有权。
         entry.hasSurface = true;
+        preservedSurfaces.set(tab.surfaceKey, reqToken);
+      } else if (
+        !entry.hasSurface &&
+        !tab.hydratedLazy &&
+        preservedSurfaces.has(tab.surfaceKey) &&
+        preservedSurfaces.get(tab.surfaceKey) === reqToken
+      ) {
+        // 切回原对话画布且视图未被驱逐/销毁：直接经 revealSurface 无损恢复，绝不重复 loadURL 刷新页面（BUG 0163）。
+        entry.navigationToken = reqToken;
+        entry.hasSurface = true;
+        entry.hidden = true;
       } else if (!entry.hasSurface || (reqToken !== undefined && entry.navigationToken !== reqToken)) {
         entry.navigationToken = reqToken;
         entry.hasSurface = true;
+        preservedSurfaces.set(tab.surfaceKey, reqToken);
         navigateSurface(tab.surfaceKey, entry, url, bounds);
       }
       if (!shouldHide) {
