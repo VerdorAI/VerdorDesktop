@@ -26,14 +26,18 @@ function install(getSessionSnapshot: ReturnType<typeof vi.fn>, clearSessionRecap
 afterEach(() => resetVerdorClientForTests());
 
 describe('Bamboo 对话回顾', () => {
-  it('只显示有内容的列表、覆盖范围与时间，模型输出按纯文本呈现', () => {
-    const html = renderToStaticMarkup(<RecapContent recap={recap} />);
+  it('只显示当前状况与下一步两栏、忽略旧阻塞字段，模型输出按纯文本呈现', () => {
+    const html = renderToStaticMarkup(
+      <RecapContent recap={{ ...recap, blockers: ['不应展示的历史阻塞'] }} />,
+    );
     expect(html).toContain('最近几轮');
     expect(html).toContain('2023-11-14T22:13:20.000Z');
-    expect(html).toContain('已完成');
+    expect(html).toContain('当前状况');
     expect(html).toContain('&lt;b&gt;已验证&lt;/b&gt;');
-    expect(html).toContain('待处理');
+    expect(html).toContain('下一步');
     expect(html).not.toContain('阻碍');
+    expect(html).not.toContain('阻塞');
+    expect(html).not.toContain('不应展示的历史阻塞');
   });
 
   it('Electron 刷新或清除失败保留回顾；清除成功后丢弃迟到的快照', async () => {

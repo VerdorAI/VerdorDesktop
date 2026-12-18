@@ -48,7 +48,13 @@ import {
   type SessionRecapStatus__Output,
   type SessionSummary__Output,
 } from '@shared/types/index';
-import { SessionRecapBar } from '@/features/chat-timeline/SessionRecapBar';
+import type { TimelineTurn } from '@/entities/timeline/index';
+import {
+  SessionRecapBar,
+  buildSessionRecapIdentityKey,
+  hasSessionRecapContent,
+  shouldShowTimelineSessionRecap,
+} from '@/features/chat-timeline/SessionRecapBar';
 import { SessionRecapCard } from '@/features/sidebar/SessionRecapCard';
 import { resetVerdorClientForTests, setVerdorClientForTests } from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
@@ -63,9 +69,36 @@ const SAMPLE_RECAP: SessionRecap = {
   generatedUnixMs: '1734500000000',
   partial: false,
   done: ['完成底座参数净化', '打通 <b>自动标题</b>'],
-  next: ['验证全引擎回顾轻条'],
-  blockers: ['待确认旧节点兼容行为'],
+  next: ['验证时间轴底部虚线回顾框'],
+  blockers: ['不应展示的历史阻塞项'],
 };
+
+function makeCommittedTurn(turnId: string): TimelineTurn {
+  return {
+    turnId,
+    status: 'completed',
+    startedUnixMs: 1734500000000,
+    settledUnixMs: 1734500001000,
+    items: [
+      {
+        id: `user-${turnId}`,
+        kind: 'user',
+        turnId,
+        text: `提问 ${turnId}`,
+        clientId: 'client-1',
+        mentions: [],
+        timestampUnixMs: 1734500000000,
+      },
+      {
+        id: `asst-${turnId}`,
+        kind: 'assistant',
+        turnId,
+        text: `回答 ${turnId}`,
+        timestampUnixMs: 1734500001000,
+      },
+    ],
+  };
+}
 
 function makeSnapshot(
   recap: SessionRecap | null,
@@ -119,8 +152,114 @@ afterEach(() => {
   useSessionStore.getState().reset();
 });
 
-describe('SessionRecapBar 对话顶栏回顾轻条四态与交互', () => {
-  it('无回顾且状态空闲时严格返回 null（零高度不占位）', () => {
+describe('SessionRecapBar 时间轴底部两栏虚线回顾框与发送自动消失策略', () => {
+  it('纯判定：忽略仅含 blockers 的旧回顾，支持发送隐匿、运行态隐藏与跨轮防回闪', () => {
+    expect(
+      hasSessionRecapContent({
+        ...SAMPLE_RECAP,
+        done: [],
+        next: [],
+        blockers: ['旧阻塞'],
+      }),
+    ).toBe(false);
+
+    const readyKey = buildSessionRecapIdentityKey(SAMPLE_RECAP);
+
+    // 1. 生成完成且对应最新回合 -> 可见
+    expect(
+      shouldShowTimelineSessionRecap({
+        recap: SAMPLE_RECAP,
+        status: { state: 'SESSION_RECAP_STATE_READY', updatedUnixMs: '1', errorCode: '', errorMessage: '' },
+        refreshing: false,
+        refreshError: null,
+        isTurnRunning: false,
+        lastCommittedTurnId: 'turn-3',
+        dismissedRecapKey: null,
+      }),
+    ).toEqual({ visible: true, showRecapContent: true, showGenerating: false, showFailed: false });
+
+    // 2. 用户发送下一句（命中 dismissedRecapKey 或回合运行中）-> 立刻消失
+    expect(
+      shouldShowTimelineSessionRecap({
+        recap: SAMPLE_RECAP,
+        status: { state: 'SESSION_RECAP_STATE_READY', updatedUnixMs: '1', errorCode: '', errorMessage: '' },
+        refreshing: false,
+        refreshError: null,
+        isTurnRunning: false,
+        lastCommittedTurnId: 'turn-3',
+        dismissedRecapKey: readyKey,
+      }).visible,
+    ).toBe(false);
+
+    expect(
+      shouldShowTimelineSessionRecap({
+        recap: SAMPLE_RECAP,
+        status: { state: 'SESSION_RECAP_STATE_READY', updatedUnixMs: '1', errorCode: '', errorMessage: '' },
+        refreshing: false,
+        refreshError: null,
+        isTurnRunning: true,
+        lastCommittedTurnId: 'turn-3',
+        dismissedRecapKey: null,
+      }).visible,
+    ).toBe(false);
+
+    // 3. 新轮次 turn-4 已落入 committedTurns，旧 turn-3 回顾绝不回闪重现
+    expect(
+      shouldShowTimelineSessionRecap({
+        recap: SAMPLE_RECAP,
+        status: { state: 'SESSION_RECAP_STATE_READY', updatedUnixMs: '1', errorCode: '', errorMessage: '' },
+        refreshing: false,
+        refreshError: null,
+        isTurnRunning: false,
+        lastCommittedTurnId: 'turn-4',
+        dismissedRecapKey: null,
+      }).visible,
+    ).toBe(false);
+
+    // 4. 后台 SCHEDULED / 自动 GENERATING 期间尚无新回顾 -> 不提前弹空框
+    expect(
+      shouldShowTimelineSessionRecap({
+        recap: null,
+        status: { state: 'SESSION_RECAP_STATE_SCHEDULED', updatedUnixMs: '1', errorCode: '', errorMessage: '' },
+        refreshing: false,
+        refreshError: null,
+        isTurnRunning: false,
+        lastCommittedTurnId: 'turn-4',
+        dismissedRecapKey: null,
+      }).visible,
+    ).toBe(false);
+    expect(
+      shouldShowTimelineSessionRecap({
+        recap: null,
+        status: { state: 'SESSION_RECAP_STATE_GENERATING', updatedUnixMs: '1', errorCode: '', errorMessage: '' },
+        refreshing: false,
+        refreshError: null,
+        isTurnRunning: false,
+        lastCommittedTurnId: 'turn-4',
+        dismissedRecapKey: null,
+      }).visible,
+    ).toBe(false);
+
+    // 5. 新轮次 turn-4 生成新回顾 -> 重新展示虚线框
+    const nextRecap: SessionRecap = {
+      ...SAMPLE_RECAP,
+      throughTurnId: 'turn-4',
+      generatedUnixMs: '1734500999000',
+    };
+    expect(
+      shouldShowTimelineSessionRecap({
+        recap: nextRecap,
+        status: { state: 'SESSION_RECAP_STATE_READY', updatedUnixMs: '2', errorCode: '', errorMessage: '' },
+        refreshing: false,
+        refreshError: null,
+        isTurnRunning: false,
+        lastCommittedTurnId: 'turn-4',
+        dismissedRecapKey: readyKey,
+      }),
+    ).toEqual({ visible: true, showRecapContent: true, showGenerating: false, showFailed: false });
+  });
+
+  it('无回顾且空闲态严格返回 null（零高度不占位）', () => {
     setVerdorClientForTests({
       getSessionSnapshot: vi.fn(async () => makeSnapshot(null, null)),
     } as unknown as VerdorClient);
@@ -143,9 +282,13 @@ describe('SessionRecapBar 对话顶栏回顾轻条四态与交互', () => {
     harness.unmount();
   });
 
-  it('默认渲染紧凑折叠单行摘要，点击展开三栏并支持刷新、定位与清除', async () => {
+  it('生成后默认展开两栏虚线框（仅当前状况与下一步，零阻塞），支持收起、刷新与清除', async () => {
     const refreshSessionRecap = vi.fn(async () => ({
-      recap: { ...SAMPLE_RECAP, next: ['已完成全量回归'] },
+      recap: {
+        ...SAMPLE_RECAP,
+        generatedUnixMs: '1734500100000',
+        next: ['已完成全量回归'],
+      },
       status: {
         state: 'SESSION_RECAP_STATE_READY' as const,
         updatedUnixMs: '1734500100000',
@@ -159,6 +302,12 @@ describe('SessionRecapBar 对话顶栏回顾轻条四态与交互', () => {
       refreshSessionRecap,
       clearSessionRecap,
     } as unknown as VerdorClient);
+    useSessionStore.setState({
+      activeSessionId: 'sess-ready',
+      committedTurns: [makeCommittedTurn('turn-3')],
+      activeTurn: null,
+      userSendScrollNonce: 0,
+    });
     beginRecapSelection('sess-ready')(SAMPLE_RECAP, {
       state: 'SESSION_RECAP_STATE_READY',
       updatedUnixMs: '1734500000000',
@@ -171,37 +320,39 @@ describe('SessionRecapBar 对话顶栏回顾轻条四态与交互', () => {
       sessionId: 'sess-ready',
       onVisibilityChange,
     });
-    const collapsedHtml = renderToStaticMarkup(harness.rerender() as React.ReactElement);
+    const expandedHtml = renderToStaticMarkup(harness.rerender() as React.ReactElement);
 
     expect(onVisibilityChange).toHaveBeenCalledWith(true);
-    expect(collapsedHtml).toContain('data-slot="session-recap-bar"');
-    expect(collapsedHtml).toContain('对话回顾');
-    expect(collapsedHtml).toContain('验证全引擎回顾轻条');
-    expect(collapsedHtml).toContain('已完成 2');
-    expect(collapsedHtml).toContain('下一步 1');
-    expect(collapsedHtml).toContain('阻塞 1');
-    expect(collapsedHtml).toContain('data-expanded="false"');
-    expect(collapsedHtml).toContain('grid-rows-[0fr]');
-    expect(collapsedHtml).not.toContain('transition-all');
-    expect(collapsedHtml).not.toContain('ease-in');
+    expect(expandedHtml).toContain('data-slot="session-recap-bar"');
+    expect(expandedHtml).toContain('data-presentation="timeline-footer-dashed"');
+    expect(expandedHtml).toContain('border-dashed');
+    expect(expandedHtml).toContain('data-expanded="true"');
+    expect(expandedHtml).toContain('grid-rows-[1fr]');
+    expect(expandedHtml).toContain('当前状况');
+    expect(expandedHtml).toContain('下一步');
+    expect(expandedHtml).toContain('data-slot="session-recap-col-done"');
+    expect(expandedHtml).toContain('data-slot="session-recap-col-next"');
+    expect(expandedHtml).not.toContain('data-slot="session-recap-col-blockers"');
+    expect(expandedHtml).not.toContain('阻塞');
+    expect(expandedHtml).not.toContain('不应展示的历史阻塞项');
+    expect(expandedHtml).toContain('&lt;b&gt;自动标题&lt;/b&gt;');
+    expect(expandedHtml).toContain('select-text');
+    expect(expandedHtml).not.toContain('transition-all');
+    expect(expandedHtml).not.toContain('ease-in');
 
-    // 点击展开 -> CSS Grid 0fr -> 1fr 平滑展开三栏，正文字段标 select-text 且纯文本转义
+    // 点击收起 -> CSS Grid 1fr -> 0fr，顶行显示单行预览与两栏计数
     const toggleBtn = findElement(
       harness.getTree(),
       (el) => el.props['data-slot'] === 'session-recap-toggle-btn',
     );
     expect(toggleBtn).not.toBeNull();
     (toggleBtn!.props.onClick as () => void)();
-    const expandedHtml = renderToStaticMarkup(harness.rerender() as React.ReactElement);
-
-    expect(expandedHtml).toContain('data-expanded="true"');
-    expect(expandedHtml).toContain('grid-rows-[1fr]');
-    expect(expandedHtml).toContain('已完成');
-    expect(expandedHtml).toContain('下一步');
-    expect(expandedHtml).toContain('阻塞/风险');
-    expect(expandedHtml).toContain('&lt;b&gt;自动标题&lt;/b&gt;');
-    expect(expandedHtml).toContain('select-text');
-    expect(expandedHtml).toContain('定位到对应轮次');
+    const collapsedHtml = renderToStaticMarkup(harness.rerender() as React.ReactElement);
+    expect(collapsedHtml).toContain('data-expanded="false"');
+    expect(collapsedHtml).toContain('grid-rows-[0fr]');
+    expect(collapsedHtml).toContain('当前状况 2');
+    expect(collapsedHtml).toContain('下一步 1');
+    expect(collapsedHtml).not.toContain('阻塞');
 
     // 点击刷新 -> 调 refreshSessionRecap 并更新摘要
     const refreshBtn = findElement(
@@ -225,31 +376,72 @@ describe('SessionRecapBar 对话顶栏回顾轻条四态与交互', () => {
     harness.unmount();
   });
 
-  it.each([
-    ['SESSION_RECAP_STATE_SCHEDULED' as const, '即将整理对话回顾…', 'scheduled'],
-    ['SESSION_RECAP_STATE_GENERATING' as const, '正在整理对话回顾…', 'generating'],
-  ])('无旧回顾时在 %s 态显示温和状态指示', (state, expectedText, expectedAttr) => {
+  it('用户发送下一句内容时虚线回顾框立即消失，且新轮次落稳前不回闪旧回顾', () => {
     setVerdorClientForTests({
-      getSessionSnapshot: vi.fn(async () => makeSnapshot(null, null)),
+      getSessionSnapshot: vi.fn(async () => makeSnapshot(SAMPLE_RECAP, null)),
     } as unknown as VerdorClient);
-    beginRecapSelection(`sess-${expectedAttr}`)(null, {
-      state,
+    useSessionStore.setState({
+      activeSessionId: 'sess-dismiss',
+      committedTurns: [makeCommittedTurn('turn-3')],
+      activeTurn: null,
+      userSendScrollNonce: 0,
+    });
+    beginRecapSelection('sess-dismiss')(SAMPLE_RECAP, {
+      state: 'SESSION_RECAP_STATE_READY',
       updatedUnixMs: '1734500000000',
       errorCode: '',
       errorMessage: '',
     });
 
+    const onVisibilityChange = vi.fn();
     const harness = mountHookHarness(hookBridge, SessionRecapBar, {
-      sessionId: `sess-${expectedAttr}`,
+      sessionId: 'sess-dismiss',
+      onVisibilityChange,
     });
-    const html = renderToStaticMarkup(harness.rerender() as React.ReactElement);
+    expect(harness.rerender()).not.toBeNull();
+    expect(onVisibilityChange).toHaveBeenLastCalledWith(true);
 
-    expect(html).toContain(`data-recap-state="${expectedAttr}"`);
-    expect(html).toContain(expectedText);
+    // 1. 用户按下发送下一句：userSendScrollNonce 递增 -> 虚线框立刻消失
+    useSessionStore.setState({ userSendScrollNonce: 1 });
+    expect(harness.rerender()).toBeNull();
+    expect(onVisibilityChange).toHaveBeenLastCalledWith(false);
+
+    // 2. 新轮次 turn-4 结算落入 committedTurns，仍持有旧 turn-3 回顾 -> 绝不回闪
+    useSessionStore.setState({
+      committedTurns: [makeCommittedTurn('turn-3'), makeCommittedTurn('turn-4')],
+      activeTurn: null,
+    });
+    expect(harness.rerender()).toBeNull();
+
+    // 3. 新轮次 turn-4 的新一版回顾到达 -> 解除隐匿，虚线框重新展示新回顾
+    beginRecapSelection('sess-dismiss')(
+      {
+        ...SAMPLE_RECAP,
+        throughTurnId: 'turn-4',
+        throughSeq: '42',
+        generatedUnixMs: '1734500120000',
+        done: ['已完成 turn-4 验证'],
+        next: ['准备双主题实机复核'],
+      },
+      {
+        state: 'SESSION_RECAP_STATE_READY',
+        updatedUnixMs: '1734500120000',
+        errorCode: '',
+        errorMessage: '',
+      },
+    );
+    const reappeared = harness.rerender();
+    expect(reappeared).not.toBeNull();
+    expect(onVisibilityChange).toHaveBeenLastCalledWith(true);
+    const reappearedHtml = renderToStaticMarkup(reappeared as React.ReactElement);
+    expect(reappearedHtml).toContain('border-dashed');
+    expect(reappearedHtml).toContain('已完成 turn-4 验证');
+    expect(reappearedHtml).toContain('准备双主题实机复核');
+
     harness.unmount();
   });
 
-  it('FAILED 态保留旧版回顾并展示友好错误提示与重试按钮；旧版服务 UNIMPLEMENTED 优雅降级不崩溃', async () => {
+  it('FAILED 态保留当轮旧回顾并展示错误提示与重试按钮；旧版服务 UNIMPLEMENTED 优雅降级', async () => {
     const refreshSessionRecap = vi.fn(async () => {
       throw Object.assign(new Error('[gRPC UNIMPLEMENTED] RefreshSessionRecap'), { grpcCode: 12 });
     });
@@ -257,6 +449,12 @@ describe('SessionRecapBar 对话顶栏回顾轻条四态与交互', () => {
       getSessionSnapshot: vi.fn(async () => makeSnapshot(SAMPLE_RECAP, null)),
       refreshSessionRecap,
     } as unknown as VerdorClient);
+    useSessionStore.setState({
+      activeSessionId: 'sess-fail',
+      committedTurns: [makeCommittedTurn('turn-3')],
+      activeTurn: null,
+      userSendScrollNonce: 0,
+    });
     beginRecapSelection('sess-fail')(SAMPLE_RECAP, {
       state: 'SESSION_RECAP_STATE_FAILED',
       updatedUnixMs: '1734500000000',
@@ -270,10 +468,9 @@ describe('SessionRecapBar 对话顶栏回顾轻条四态与交互', () => {
     const failedHtml = renderToStaticMarkup(harness.rerender() as React.ReactElement);
     expect(failedHtml).toContain('data-recap-state="failed"');
     expect(failedHtml).toContain('更新失败');
-    expect(failedHtml).toContain('验证全引擎回顾轻条');
+    expect(failedHtml).toContain('验证时间轴底部虚线回顾框');
     expect(failedHtml).toContain('data-slot="session-recap-retry-btn"');
 
-    // 点击重试命中旧版节点 UNIMPLEMENTED：优雅展示中文升级提示且不清空既有回顾
     const retryBtn = findElement(
       harness.getTree(),
       (el) => el.props['data-slot'] === 'session-recap-retry-btn',
@@ -282,12 +479,12 @@ describe('SessionRecapBar 对话顶栏回顾轻条四态与交互', () => {
     const afterRetryHtml = renderToStaticMarkup(harness.rerender() as React.ReactElement);
 
     expect(refreshSessionRecap).toHaveBeenCalledWith('sess-fail');
-    expect(afterRetryHtml).toContain('验证全引擎回顾轻条');
+    expect(afterRetryHtml).toContain('验证时间轴底部虚线回顾框');
     expect(afterRetryHtml).toContain('暂不支持手动生成回顾');
     harness.unmount();
   });
 
-  it('解除 HARNESS_KIND_BAMBOO 限制：非 Bamboo 顶层主会话可渲染悬浮回顾卡，子会话保持隐藏', () => {
+  it('侧栏悬浮回顾卡同步仅渲染当前状况与下一步两栏，子会话保持隐藏', () => {
     setVerdorClientForTests({
       getSessionSnapshot: vi.fn(async () => makeSnapshot(SAMPLE_RECAP, null)),
     } as unknown as VerdorClient);
@@ -306,12 +503,15 @@ describe('SessionRecapBar 对话顶栏回顾轻条四态与交互', () => {
     );
     const claudeHtml = renderToStaticMarkup(visibleRecapHarness.rerender() as React.ReactElement);
     expect(claudeHtml).toContain('data-slot="session-recap"');
+    expect(claudeHtml).toContain('当前状况');
+    expect(claudeHtml).toContain('下一步');
     expect(claudeHtml).toContain('完成底座参数净化');
+    expect(claudeHtml).not.toContain('阻碍');
+    expect(claudeHtml).not.toContain('不应展示的历史阻塞项');
     visibleRecapHarness.unmount();
 
     const subSession = makeSessionSummary({
       sessionId: 'sess-sub',
-      harnessKind: 'HARNESS_KIND_BAMBOO',
       parentSessionId: 'sess-claude',
     });
     expect(SessionRecapCard({ session: subSession, preview: true })).toBeNull();

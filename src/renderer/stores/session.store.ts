@@ -33,6 +33,11 @@ import {
   prependOlderSessionMessages,
   type SessionViewState,
 } from '@/entities/timeline/index';
+import {
+  captureDeliveryGenieOrigin,
+  markPendingGenieMessage,
+  rememberDeliveryGenieOrigin,
+} from '@/components/ui/magic-send-genie';
 import { isBrowserAsyncRenderRuntime, scheduleAfterPaintTransition } from '@/lib/asyncRender';
 import { getVerdorClient } from '@/platform/runtime';
 import {
@@ -710,7 +715,19 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
               : nextSessions.find((item) => item.sessionId === curViewSession.sessionId);
             if (matchedFresh) {
               const mergedViewSession = mergeSessionSummaryMonotonic(curViewSession, matchedFresh);
+              const freshCaps = matchedFresh.harnessCapabilities ?? null;
+              const prevCaps = prev.view.capabilities ?? curViewSession.harnessCapabilities ?? null;
+              const capsChanged = Boolean(
+                freshCaps &&
+                  (!prevCaps ||
+                    freshCaps.supportsSteer !== prevCaps.supportsSteer ||
+                    freshCaps.steerCapability !== prevCaps.steerCapability ||
+                    freshCaps.daemonFollowUp !== prevCaps.daemonFollowUp ||
+                    freshCaps.supportsFollowUp !== prevCaps.supportsFollowUp ||
+                    freshCaps.supportsQueueControl !== prevCaps.supportsQueueControl),
+              );
               const metaChanged =
+                capsChanged ||
                 mergedViewSession.title !== curViewSession.title ||
                 mergedViewSession.pinned !== curViewSession.pinned ||
                 mergedViewSession.projectId !== curViewSession.projectId ||
@@ -727,7 +744,10 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
               if (metaChanged) {
                 nextView = {
                   ...prev.view,
-                  session: mergedViewSession,
+                  session: capsChanged && freshCaps
+                    ? { ...mergedViewSession, harnessCapabilities: freshCaps }
+                    : mergedViewSession,
+                  ...(capsChanged && freshCaps ? { capabilities: freshCaps } : {}),
                 };
               }
             }
@@ -2189,6 +2209,62 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
 
   applyBatchedFrames: (frames) => {
     if (frames.length === 0) return;
+    // 在提交 React 状态（卸载队列托盘并挂载新落位气泡）前，先捕获队列项几何并登记一次性 Genie 飞行，
+    // 使插入/排队消息确认受理后与普通直发复用同一套 macOS Genie 动画落位到最新受理位置。
+    const preState = get();
+    const preActiveId = preState.activeSessionId;
+    if (preActiveId) {
+      const preLatestSeq = preState.view.latestSeq || '0';
+      const existingItemIds = new Set<string>();
+      for (const item of preState.view.activeTurn?.items ?? []) {
+        existingItemIds.add(item.id);
+        existingItemIds.add(item.id.replace(/-(?:text|attachment)-0$/, ''));
+      }
+      for (const frame of frames) {
+        if (frame.sessionId && frame.sessionId !== preActiveId) continue;
+        const seq = String(frame.seq ?? '0');
+        if (seq !== '0' && compareSeq(seq, preLatestSeq) <= 0) continue;
+        if (frame.event === 'queueUpdated' && frame.queueUpdated) {
+          const prevSteerLen = preState.view.remoteQueue.steering.length;
+          const nextSteerLen = frame.queueUpdated.steering?.length ?? 0;
+          const prevFollowLen = preState.view.remoteQueue.followUp.length;
+          const nextFollowLen = frame.queueUpdated.followUp?.length ?? 0;
+          if (frame.queueUpdated.deliveryState === 'accepted' || nextSteerLen < prevSteerLen) {
+            rememberDeliveryGenieOrigin(frame.queueUpdated.deliveryId, 'steer');
+          }
+          if (nextFollowLen < prevFollowLen) {
+            rememberDeliveryGenieOrigin(frame.queueUpdated.deliveryId, 'follow_up');
+          }
+        } else if (frame.event === 'steerCommitted' && frame.steerCommitted) {
+          const msgId = (frame.steerCommitted.messageId || '').trim();
+          if (!msgId || existingItemIds.has(msgId)) continue;
+          existingItemIds.add(msgId);
+          const origin = captureDeliveryGenieOrigin(frame.steerCommitted.clientCmdId, 'steer');
+          markPendingGenieMessage(preActiveId, frame.steerCommitted.text || '', {
+            messageId: msgId,
+            sourceRect: origin.sourceRect,
+            pulseEl: origin.pulseEl,
+          });
+        } else if (
+          frame.event === 'userTurnCommitted' &&
+          frame.userTurnCommitted &&
+          (frame.userTurnCommitted.sourceDeliveryIds?.length ?? 0) > 0
+        ) {
+          const msgId = (frame.userTurnCommitted.messageId || '').trim() || `user-${seq}`;
+          if (existingItemIds.has(msgId)) continue;
+          existingItemIds.add(msgId);
+          const origin = captureDeliveryGenieOrigin(
+            frame.userTurnCommitted.sourceDeliveryIds[0],
+            'follow_up',
+          );
+          markPendingGenieMessage(preActiveId, frame.userTurnCommitted.prompt || '', {
+            messageId: msgId,
+            sourceRect: origin.sourceRect,
+            pulseEl: origin.pulseEl,
+          });
+        }
+      }
+    }
     const pendingToasts: Array<{ message: string; level: 'info' | 'warning' | 'error' }> = [];
     let settledReadTarget: { sessionId: string; seq: number } | null = null;
     set((prev) => {
@@ -2283,11 +2359,18 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
               parseSeqNumber(nextView.latestSeq) > parseSeqNumber(target.latestSeq)
                 ? nextView.latestSeq
                 : target.latestSeq;
+            const hasCommittedUserFrame = relevant.some(
+              (frame) => frame.event === 'steerCommitted' || frame.event === 'userTurnCommitted',
+            );
+            const nextUpdatedUnixMs = hasCommittedUserFrame
+              ? target.updatedUnixMs || cur.updatedUnixMs
+              : cur.updatedUnixMs;
             if (
               cur.latestSeq !== effectiveLatestSeq ||
               cur.turnStatus !== effectiveTurnStatus ||
               cur.undoCount !== target.undoCount ||
-              cur.redoCount !== target.redoCount
+              cur.redoCount !== target.redoCount ||
+              cur.updatedUnixMs !== nextUpdatedUnixMs
             ) {
               nextSessions = prev.sessions.slice();
               nextSessions[idx] = {
@@ -2296,6 +2379,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
                 latestSeq: effectiveLatestSeq,
                 undoCount: target.undoCount,
                 redoCount: target.redoCount,
+                updatedUnixMs: nextUpdatedUnixMs,
               };
             }
           }

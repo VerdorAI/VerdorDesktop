@@ -73,7 +73,7 @@ import {
   SubSessionApprovalRedirectRimContent,
 } from './ComposerRimContents';
 import { RepoRenameProposal } from './RepoRenameProposal';
-import { SessionRecapBar } from './SessionRecapBar';
+import { resolveEffectiveRimBottomOffsetPx } from './rimScrollPolicy';
 import { SubagentConversationView } from './SubagentConversationView';
 import { SubSessionManagedBar } from './SubSessionManagedBar';
 import { ParentRemoteReleaseBar, SubSessionTakeoverDock } from './SubSessionTakeoverDock';
@@ -385,7 +385,8 @@ export function SessionChatPage({
   const pendingInitialRevealSessionId = useSessionStore((s) => s.pendingInitialRevealSessionId);
   const effectiveSessionCaps = viewCapabilities ?? sessionSummary?.harnessCapabilities ?? null;
   const acpRunningMode = resolveAcpRunningMode(sessionSummary?.harnessKind, effectiveSessionCaps);
-  const supportsInTurnSteer = effectiveSessionCaps?.supportsSteer === true && acpRunningMode !== 'follow_up';
+  // 严格采信后端权威下发的 supportsSteer 展示提示，前端不再按引擎类型二次覆写。
+  const supportsInTurnSteer = effectiveSessionCaps?.supportsSteer === true;
   // BUG 0138: 服务端权威投递默认常开，不再受实验开关门控。
   const daemonFollowUp = supportsDaemonFollowUp;
   const resolveDelivery = useSessionStore((s) => s.resolveDelivery);
@@ -496,6 +497,17 @@ export function SessionChatPage({
   const [clearingRemoteQueue, setClearingRemoteQueue] = React.useState(false);
   const [collapsedAskKey, setCollapsedAskKey] = React.useState('');
   const [collapsedQueueSessionKey, setCollapsedQueueSessionKey] = React.useState('');
+  const [planRimOpen, setPlanRimOpen] = React.useState(false);
+  const planAutoCollapsedRef = React.useRef(false);
+  const [measuredFloatingRimOverhangPx, setMeasuredFloatingRimOverhangPx] = React.useState<
+    number | null
+  >(null);
+
+  React.useLayoutEffect(() => {
+    setMeasuredFloatingRimOverhangPx(null);
+    setPlanRimOpen(false);
+    planAutoCollapsedRef.current = false;
+  }, [sessionKey]);
 
   const isControlledDraft = composerProps?.draftMarkup !== undefined;
   const draftMarkup = isControlledDraft ? (composerProps?.draftMarkup ?? '') : localDraftMarkup;
@@ -939,12 +951,6 @@ export function SessionChatPage({
         return;
       }
       if (action === 'dispatch_now') {
-        // 列表渲染和点击之间可能已开始新一轮，不能拿旧的空闲快照请求强制发送。
-        const live = useSessionStore.getState();
-        if (isTurnRunning || live.activeTurn?.status === 'running' || live.view.turnStatus === 'TURN_STATUS_RUNNING' || live.view.activeTurnId) {
-          pushToast('当前任务已开始，消息仍在排队');
-          return;
-        }
         await dispatchRemoteDeliveryNow(targetSessionId, id);
         if (!mountedRef.current || activeSessionIdRef.current !== targetSessionId ||
             remoteQueueClearGenRef.current !== myGen) return;
@@ -1526,6 +1532,77 @@ export function SessionChatPage({
     }
   }, [collapsedQueueSessionKey, editingQueueItem, hasAnyQueue]);
 
+  React.useEffect(() => {
+    if (!hasPlanEntries && (planRimOpen || planAutoCollapsedRef.current)) {
+      setPlanRimOpen(false);
+      planAutoCollapsedRef.current = false;
+    }
+  }, [hasPlanEntries, planRimOpen]);
+
+  const handlePlanRimOpenChange = React.useCallback((nextOpen: boolean) => {
+    planAutoCollapsedRef.current = false;
+    setPlanRimOpen(nextOpen);
+  }, []);
+
+  // 用户在时间轴上用滚轮浏览时自动折叠默认展开的顶沿托盘（Ask / 待发队列及已展开计划轨），避免遮挡正文阅读。
+  const handleTimelineWheelScroll = React.useCallback(() => {
+    if (activeAskKey && !isAskCollapsed) {
+      setCollapsedAskKey(activeAskKey);
+    }
+    if (hasAnyQueue && !isQueueCollapsed && !editingQueueItem) {
+      setCollapsedQueueSessionKey(queueCollapseScopeKey);
+    }
+    if (hasPlanEntries && planRimOpen) {
+      planAutoCollapsedRef.current = true;
+      setPlanRimOpen(false);
+    }
+  }, [
+    activeAskKey,
+    editingQueueItem,
+    hasAnyQueue,
+    hasPlanEntries,
+    isAskCollapsed,
+    isQueueCollapsed,
+    planRimOpen,
+    queueCollapseScopeKey,
+  ]);
+
+  // 点击「回到底部」后立即恢复非阻塞托盘（待发队列与被滚动自动收起的计划轨）。
+  const handleScrollToBottomClick = React.useCallback(() => {
+    if (isQueueCollapsed) {
+      setCollapsedQueueSessionKey('');
+    }
+    if (hasPlanEntries && planAutoCollapsedRef.current) {
+      planAutoCollapsedRef.current = false;
+      setPlanRimOpen(true);
+    }
+  }, [hasPlanEntries, isQueueCollapsed]);
+
+  // 抵达底部后再自动展开曾收起的 Ask 浮层，防止平滑滚底途中被 `scrollLocked`（overflow-y-hidden）中断。
+  const handleScrollToBottomSettled = React.useCallback(() => {
+    if (isAskCollapsed) {
+      setCollapsedAskKey('');
+    }
+  }, [isAskCollapsed]);
+
+  const floatingRimBottomOffsetPx = React.useMemo(
+    () =>
+      archived || isAiManagedMode
+        ? 0
+        : resolveEffectiveRimBottomOffsetPx(measuredFloatingRimOverhangPx, {
+            hasCollapsedAsk: isAskCollapsed,
+            queueState: !hasAnyQueue ? 'none' : isQueueCollapsed ? 'collapsed' : 'expanded',
+          }),
+    [
+      archived,
+      hasAnyQueue,
+      isAiManagedMode,
+      isAskCollapsed,
+      isQueueCollapsed,
+      measuredFloatingRimOverhangPx,
+    ],
+  );
+
   const lastAcceptedRef = React.useRef('');
   React.useEffect(() => {
     if (remoteQueue?.deliveryState !== 'accepted' || !remoteQueue.deliveryId) return;
@@ -1634,7 +1711,14 @@ export function SessionChatPage({
         presentation: 'docked',
         tone: 'default',
         dataSlot: 'docked-plan-rim-shell',
-        content: <DockedPlanRimBar entries={resolvedPlanEntries} bare />,
+        content: (
+          <DockedPlanRimBar
+            entries={resolvedPlanEntries}
+            open={planRimOpen}
+            onOpenChange={handlePlanRimOpenChange}
+            bare
+          />
+        ),
       });
     }
 
@@ -1882,16 +1966,7 @@ export function SessionChatPage({
           {!archived && effectiveSessionId && !isViewingSubSession ? (
             <RepoRenameProposal key={effectiveSessionId} sessionId={effectiveSessionId} />
           ) : null}
-          {!archived && effectiveSessionId && !isViewingSubSession ? (
-            <SessionRecapBar
-              key={`recap:${effectiveSessionId}`}
-              sessionId={effectiveSessionId}
-              maxWidthStyle={stageMaxWidthStyle}
-              containerStyle={telemetryReserveStyle}
-              onVisibilityChange={setRecapBarVisible}
-            />
-          ) : null}
-          {!archived && effectiveSessionId && !isViewingSubSession && committedTurns.length > 0 && !recapBarVisible ? (
+          {!archived && effectiveSessionId && !isViewingSubSession && !isTurnRunning && committedTurns.length > 0 && !recapBarVisible ? (
             <div
               data-slot="session-recap-empty-trigger"
               style={{
@@ -1917,6 +1992,12 @@ export function SessionChatPage({
             hasFloatingPlan={false}
             scrollLocked={isAskFloatingVisible}
             columnBoardReservePx={floatingBoardColumnReservePx}
+            bottomFloatingRimOffsetPx={floatingRimBottomOffsetPx}
+            onUserWheelScroll={handleTimelineWheelScroll}
+            onScrollToBottomClick={handleScrollToBottomClick}
+            onScrollToBottomSettled={handleScrollToBottomSettled}
+            showSessionRecap={!archived && Boolean(effectiveSessionId) && !isViewingSubSession}
+            onRecapVisibilityChange={setRecapBarVisible}
             onOpenDiff={archived ? undefined : onOpenDiff}
             onOpenCheckpoints={archived ? undefined : onOpenCheckpoints}
           />
@@ -1969,6 +2050,7 @@ export function SessionChatPage({
               continuationDockProps={effectiveContinuationDockProps}
               topDockSlot={archived ? null : combinedTopDockSlot}
               dockedRim={composerDockedRims}
+              onFloatingRimOverhangChange={setMeasuredFloatingRimOverhangPx}
             />
           )}
 

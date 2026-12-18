@@ -373,7 +373,7 @@ export const UserMessageBlock = React.memo(function UserMessageBlock({
     ? parseAskUserQuestionReplyMessage(deltaPrefix ? deltaPrefix.body : item.text)
     : null;
   const forkCandidateText = deltaPrefix ? deltaPrefix.body : item.text;
-  useMagicSendGenieTarget(userBubbleRef, activeSessionId, forkCandidateText, !askReply);
+  useMagicSendGenieTarget(userBubbleRef, activeSessionId, forkCandidateText, !askReply, item.id);
 
   if (askReply) {
     return <AskQuestionReplyReceipt reply={askReply} contextDelta={deltaPrefix} />;
@@ -565,14 +565,21 @@ export const SteerOrFollowUpBlock = React.memo(function SteerOrFollowUpBlock({
   readonly item: MessageTimelineItem;
   readonly subKind: 'steer' | 'follow_up';
 }) {
+  const activeSessionId = useSessionStore((s) => s.activeSessionId);
+  const bubbleRef = React.useRef<HTMLDivElement | null>(null);
   const askReply = parseAskUserQuestionReplyMessage(item.text);
+  useMagicSendGenieTarget(bubbleRef, activeSessionId, item.text, !askReply, item.id);
   if (askReply) {
     return <AskQuestionReplyReceipt reply={askReply} />;
   }
 
   const isSteer = subKind === 'steer';
   const node = (
-    <div className="max-w-[78%] rounded-lg border border-border/80 bg-secondary/75 px-3.5 py-2 text-[13.5px] leading-[1.55] text-foreground">
+    <div
+      ref={bubbleRef}
+      data-slot="steer-message"
+      className="max-w-[78%] rounded-lg border border-border/80 bg-secondary/75 px-3.5 py-2 text-[13.5px] leading-[1.55] text-foreground"
+    >
       <div className="mb-1 flex items-center gap-1 text-[11.5px] font-medium text-primary">
         {isSteer ? (
           <>

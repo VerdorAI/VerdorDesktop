@@ -58,6 +58,63 @@ export const DOCKED_RIM_PRIORITY = {
 /** 常驻常显叠栈同时露出的最大层数（防止极端并发场景挤占对话舞台）。 */
 export const MAX_VISIBLE_DOCKED_RIM_LAYERS = 3;
 
+/** 悬浮顶沿托盘探出输入舱顶边的最大有效避让高度上限（像素）。 */
+export const MAX_FLOATING_RIM_OVERHANG_PX = 320;
+
+/**
+ * 测量输入舱内悬浮顶沿托盘（`floating-glass` 展开/折叠态与旧式 `floatingRimSlot`）
+ * 实际向上探出输入舱顶边、侵入上方 `ChatTimeline` 区域的精确像素高度。
+ *
+ * @remarks
+ * 优先基于无 `transform` 干扰的 `offsetTop` 链式累加计算静态布局顶边，确保托盘在 `y: 100% → 0%`
+ * 弹簧进场途中也能立刻返回目标探出高度而不抖动；当容器尚未具备真实布局尺寸（SSR / jsdom）时返回 `null`。
+ */
+export function measureFloatingRimOverhangPx(
+  composerBarEl: HTMLElement | null,
+): number | null {
+  if (!composerBarEl || composerBarEl.offsetHeight <= 0) {
+    return null;
+  }
+
+  const candidates = composerBarEl.querySelectorAll<HTMLElement>(
+    '[data-rim-presentation="floating-glass"] > [data-rim-priority], [data-slot="composer-floating-rim-slot"]:not([data-rim-presentation]) > *',
+  );
+  if (candidates.length === 0) {
+    return 0;
+  }
+
+  let maxOverhang = 0;
+  for (const cardEl of candidates) {
+    if (cardEl.offsetHeight <= 0) continue;
+    const layoutTop = computeLayoutOffsetTop(cardEl, composerBarEl);
+    if (layoutTop !== null) {
+      if (layoutTop < 0) {
+        maxOverhang = Math.max(maxOverhang, -layoutTop);
+      }
+      continue;
+    }
+    const barRect = composerBarEl.getBoundingClientRect();
+    const cardRect = cardEl.getBoundingClientRect();
+    if (barRect.top > cardRect.top) {
+      maxOverhang = Math.max(maxOverhang, barRect.top - cardRect.top);
+    }
+  }
+
+  return Math.max(0, Math.min(MAX_FLOATING_RIM_OVERHANG_PX, Math.ceil(maxOverhang)));
+}
+
+function computeLayoutOffsetTop(el: HTMLElement, ancestor: HTMLElement): number | null {
+  let top = 0;
+  let cur: HTMLElement | null = el;
+  let hops = 0;
+  while (cur && cur !== ancestor && hops < 16) {
+    top += cur.offsetTop;
+    cur = cur.offsetParent as HTMLElement | null;
+    hops += 1;
+  }
+  return cur === ancestor ? top : null;
+}
+
 /**
  * 顶沿托盘（`DockedRim`）展示形态：
  * - `'docked'`：常规流紧贴输入舱顶沿的优先级叠栈条（实底，支持多层自上而下按优先级由低到高叠放）；

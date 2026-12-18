@@ -97,6 +97,19 @@ export {
   type ParsedContextDeltaPrefix,
 } from './MessageTurn';
 export {
+  FALLBACK_EXPANDED_QUEUE_RIM_OVERHANG_PX,
+  FALLBACK_SINGLE_COLLAPSED_RIM_OVERHANG_PX,
+  FALLBACK_STACKED_COLLAPSED_RIM_OVERHANG_PX,
+  MAX_SCROLL_TO_BOTTOM_RIM_OFFSET_PX,
+  RIM_AUTO_COLLAPSE_MIN_WHEEL_DELTA_PX,
+  RIM_WHEEL_BOTTOM_TOLERANCE_PX,
+  estimateFallbackFloatingRimOverhangPx,
+  resolveEffectiveRimBottomOffsetPx,
+  shouldAutoCollapseRimOnWheel,
+  type FloatingRimPresenceSummary,
+  type RimWheelCollapseInput,
+} from './rimScrollPolicy';
+export {
   SessionChatPage,
   buildPendingAuthSnapshot,
   resolveLastTurnTerminalStatus,
@@ -104,6 +117,15 @@ export {
   type SessionAuthPromptState,
   type SessionChatPageProps,
 } from './SessionChatPage';
+export {
+  SessionRecapBar,
+  buildSessionRecapIdentityKey,
+  hasSessionRecapContent,
+  shouldShowTimelineSessionRecap,
+  type SessionRecapBarProps,
+  type TimelineSessionRecapVisibility,
+  type TimelineSessionRecapVisibilityInput,
+} from './SessionRecapBar';
 export {
   SubagentConversationView,
   type SubagentConversationViewProps,

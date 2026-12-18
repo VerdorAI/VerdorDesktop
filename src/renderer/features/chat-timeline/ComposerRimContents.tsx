@@ -385,9 +385,15 @@ export const RemoteQueueRimContent: React.FC<RemoteQueueRimContentProps> = React
       const text = isSteering ? steering[offset] : followUp[offset];
       const id = isSteering ? steeringIds?.[offset] : followUpIds?.[offset];
       return (
-        <div key={id || `queue-${index}`} className="flex min-w-0 items-center gap-1.5 rounded-lg bg-background/80 px-2.5 py-1">
+        <div
+          key={id || `queue-${index}`}
+          data-slot="remote-queue-item"
+          data-delivery-id={id || undefined}
+          data-delivery-kind={isSteering ? 'steer' : 'follow_up'}
+          className="flex min-w-0 items-center gap-1.5 rounded-lg bg-background/80 px-2.5 py-1"
+        >
           {isSteering ? (
-            <span className="shrink-0 rounded bg-amber/12 px-1 py-0.5 text-[10px] font-medium text-amber">插入</span>
+            <span className="shrink-0 rounded bg-amber/12 px-1 py-0.5 text-[10px] font-medium text-amber">待插入</span>
           ) : (
             <span className="shrink-0 rounded bg-primary/12 px-1 py-0.5 text-[10px] font-medium text-primary">排队</span>
           )}

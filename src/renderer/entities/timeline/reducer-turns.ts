@@ -197,6 +197,7 @@ export function dispatchSessionFrameEvent(
             activeTurnId: targetTurnId,
             turnStatus: 'TURN_STATUS_RUNNING' as const,
             redoCount: 0,
+            updatedUnixMs: String(ts),
           }
         : prev.session;
       return withUpdatedActiveTurn(prev, committedTurns, nextActive, {
@@ -219,7 +220,14 @@ export function dispatchSessionFrameEvent(
       }
       const targetTurnId = frame.turnId || prev.activeTurnId || `turn-${seq}`;
       const { committedTurns, activeTurn } = ensureActiveTurn(prev, targetTurnId, ts);
-      if (activeTurn.items.some((item) => item.id === messageId)) {
+      const alreadyPresent = activeTurn.items.some(
+        (item) =>
+          item.kind === 'user' &&
+          (item.id === messageId ||
+            item.id === `${messageId}-text-0` ||
+            item.id === `${messageId}-attachment-0`),
+      );
+      if (alreadyPresent) {
         return { ...prev, latestSeq: nextLatestSeq };
       }
       const attachments = toTimelineAttachments(ev.attachments);
@@ -233,14 +241,23 @@ export function dispatchSessionFrameEvent(
             turnId: targetTurnId,
             text: ev.text,
             clientId: ev.clientId,
+            ...(ev.clientCmdId ? { clientCmdId: ev.clientCmdId } : {}),
             mentions: ev.mentions,
             ...(attachments.length > 0 ? { attachments } : {}),
             timestampUnixMs: ts,
           },
         ],
       };
+      const nextSession = prev.session
+        ? {
+            ...prev.session,
+            latestSeq: nextLatestSeq,
+            updatedUnixMs: String(ts),
+          }
+        : prev.session;
       return withUpdatedActiveTurn(prev, committedTurns, nextActive, {
         latestSeq: nextLatestSeq,
+        ...(nextSession !== prev.session ? { session: nextSession } : {}),
         ...(ev.clientCmdId ? commitDeliveries(prev, [ev.clientCmdId]) : {}),
       });
     }

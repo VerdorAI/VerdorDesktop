@@ -5,6 +5,7 @@ import { normalizeHarnessCapabilities } from '@shared/types/index';
 import { evaluateHarnessCapabilities } from '@/entities/harness/capabilities';
 import { createEmptySessionViewState } from '@/entities/timeline/types';
 import { RemoteQueueItemActions, RemoteQueueRimContent } from '@/features/chat-timeline/ComposerRimContents';
+import { ComposerToolbar } from '@/features/composer/ComposerToolbar';
 import { useComposerSubmit, type UseComposerSubmitResult } from '@/features/composer/useComposerSubmit';
 import { SETTINGS_SEARCH_INDEX } from '@/features/settings/searchIndex';
 import { resetVerdorClientForTests, setVerdorClientForTests } from '@/platform';
@@ -145,32 +146,57 @@ describe('BUG 0138 · 运行中同轮插入、反转快捷键与设置精简', (
   );
 
   it.each(['HARNESS_KIND_ACP', 'HARNESS_KIND_ANTIGRAVITY'] as const)(
-    '%s 未适配时 Enter 和组合键均只排队，不改全局偏好或先试发插入', async (kind) => {
-      for (const intent of [undefined, 'alternate'] as const) {
-        const { hook, send } = mountComposer({
-          kind, runningSendMode: 'steer', supportsSteer: true, tier: 'STEER_CAPABILITY_SEGMENT_RESUME',
-        });
-        expect(hook.runningMode).toBe('follow_up');
-        expect(hook.steerSupported).toBe(false);
-        expect(await hook.handleSubmit(intent)).toBe('queued');
-        expect(send).toHaveBeenCalledExactlyOnceWith({
-          clientCmdId: expect.any(String), sessionId: 'sess-0138',
-          deliverTurn: { content: { prompt: '补充要求 B', mentions: [] }, intent: 'DELIVERY_INTENT_ENQUEUE' },
-        });
-        expect(useUiStore.getState().runningSendMode).toBe('steer');
-      }
+    '%s 前端不再越界覆写用户偏好或改投排队，始终按用户意图向后端透传由 Daemon 权威裁决',
+    async (kind) => {
+      const { hook, send } = mountComposer({
+        kind,
+        runningSendMode: 'steer',
+        supportsSteer: false,
+        tier: 'STEER_CAPABILITY_SEGMENT_RESUME',
+      });
+      expect(hook.runningMode).toBe('steer');
+      expect(hook.steerSupported).toBe(false);
+      // Enter 按用户偏好发 DELIVERY_INTENT_INSERT；⌘/Ctrl + Enter 仅本次反转为 ENQUEUE。
+      expect(await hook.handleSubmit()).toBe('queued');
+      expect(send).toHaveBeenLastCalledWith({
+        clientCmdId: expect.any(String),
+        sessionId: 'sess-0138',
+        deliverTurn: {
+          content: { prompt: '补充要求 B', mentions: [] },
+          intent: 'DELIVERY_INTENT_INSERT',
+          expectedTurnId: 'turn-A',
+        },
+      });
+      expect(await hook.handleSubmit('alternate')).toBe('queued');
+      expect(send).toHaveBeenLastCalledWith({
+        clientCmdId: expect.any(String),
+        sessionId: 'sess-0138',
+        deliverTurn: {
+          content: { prompt: '补充要求 B', mentions: [] },
+          intent: 'DELIVERY_INTENT_ENQUEUE',
+        },
+      });
+      expect(useUiStore.getState().runningSendMode).toBe('steer');
     },
   );
 
-  it('Antigravity 经原生能力确认后才可向活跃轮插入', async () => {
+  it('Antigravity 原生插入按用户意图透传 DELIVERY_INTENT_INSERT，由后端无缝接棒', async () => {
     const { hook, send } = mountComposer({
-      kind: 'HARNESS_KIND_ANTIGRAVITY', runningSendMode: 'steer', supportsSteer: true,
+      kind: 'HARNESS_KIND_ANTIGRAVITY',
+      runningSendMode: 'steer',
+      supportsSteer: true,
       tier: 'STEER_CAPABILITY_NATIVE_STEER',
     });
+    expect(hook.steerSupported).toBe(true);
     expect(await hook.handleSubmit()).toBe('queued');
-    expect(send).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
-      deliverTurn: expect.objectContaining({ intent: 'DELIVERY_INTENT_INSERT', expectedTurnId: 'turn-A' }),
-    }));
+    expect(send).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        deliverTurn: expect.objectContaining({
+          intent: 'DELIVERY_INTENT_INSERT',
+          expectedTurnId: 'turn-A',
+        }),
+      }),
+    );
   });
 
   it('空闲时正常直发，不走队列', async () => {
@@ -193,14 +219,25 @@ describe('BUG 0138 · 运行中同轮插入、反转快捷键与设置精简', (
     );
   });
 
-  it('引擎不支持同轮插入或携带模型覆盖时明确拦截、保留草稿、不改投排队且不中断', async () => {
+  it('后端权威拒绝同轮插入时前端保留草稿并原样展示服务端拒绝原因，绝不在前端静默改投排队', async () => {
     const unsupported = mountComposer({
       runningSendMode: 'steer',
       supportsSteer: false,
       draftMarkup: '无法插入的补充',
     });
-    expect(await unsupported.hook.handleSubmit()).toBe('skipped');
-    expect(unsupported.send).not.toHaveBeenCalled();
+    unsupported.send.mockResolvedValueOnce({
+      status: 'COMMAND_ACK_STATUS_REJECTED',
+      message: '当前引擎暂不支持运行中插入当前轮，草稿已保留，可改选排队发送',
+    });
+    expect(await unsupported.hook.handleSubmit()).toBe('failed');
+    expect(unsupported.send).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        deliverTurn: expect.objectContaining({
+          intent: 'DELIVERY_INTENT_INSERT',
+          content: { prompt: '无法插入的补充', mentions: [] },
+        }),
+      }),
+    );
     expect(unsupported.setDraft).not.toHaveBeenCalled();
     expect(unsupported.pushToast).toHaveBeenCalledWith(
       expect.stringContaining('草稿已保留'),
@@ -215,13 +252,75 @@ describe('BUG 0138 · 运行中同轮插入、反转快捷键与设置精简', (
       selectedModelProvider: 'openai',
       selectedModelId: 'gpt-5',
     });
-    expect(await withModelOverride.hook.handleSubmit()).toBe('skipped');
-    expect(withModelOverride.send).not.toHaveBeenCalled();
+    withModelOverride.send.mockResolvedValueOnce({
+      status: 'COMMAND_ACK_STATUS_REJECTED',
+      message: '带附件或切换模型的消息暂不支持原生插入当前轮，草稿已保留，可改选排队发送',
+    });
+    expect(await withModelOverride.hook.handleSubmit()).toBe('failed');
+    expect(withModelOverride.send).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        deliverTurn: expect.objectContaining({
+          intent: 'DELIVERY_INTENT_INSERT',
+          content: expect.objectContaining({
+            prompt: '换模型插入',
+            modelProvider: 'openai',
+            modelId: 'gpt-5',
+          }),
+        }),
+      }),
+    );
     expect(withModelOverride.setDraft).not.toHaveBeenCalled();
     expect(withModelOverride.pushToast).toHaveBeenCalledWith(
       expect.stringContaining('草稿已保留'),
       'warning',
     );
+  });
+
+  it('ComposerToolbar 仅在对话运行中渲染可见的「插入 / 排队」双态切换器，空闲态隐藏', () => {
+    const baseProps = {
+      mode: 'chat' as const,
+      sessionId: 'sess-0138',
+      isDisconnected: false,
+      isSubmitting: false,
+      runningMode: 'steer' as const,
+      steerSupported: true,
+      isLocalQueueMode: false,
+      onSelectRunningMode: vi.fn(),
+      capabilitySummary: evaluateHarnessCapabilities(null, null),
+      activeProvider: {
+        providerId: 'antigravity',
+        displayName: 'Google Antigravity',
+        harnessKind: 'HARNESS_KIND_ANTIGRAVITY' as const,
+        available: true,
+        configOptions: [],
+        capabilities: { supportsMultimodalImage: true },
+      } as unknown as React.ComponentProps<typeof ComposerToolbar>['activeProvider'],
+      providers: [],
+      canSwitchProvider: false,
+      onSelectProvider: vi.fn(),
+      configOptions: [],
+      onPickExternalFiles: vi.fn(),
+      onTriggerShortcut: vi.fn(),
+      interrupting: false,
+      onInterrupt: vi.fn(),
+      submitDisabled: false,
+      onSubmit: vi.fn(),
+    };
+
+    const runningHtml = renderToStaticMarkup(
+      React.createElement(ComposerToolbar, { ...baseProps, isTurnRunning: true }),
+    );
+    expect(runningHtml).toContain('data-slot="composer-running-mode-switch"');
+    expect(runningHtml).toContain('data-slot="composer-mode-steer"');
+    expect(runningHtml).toContain('data-slot="composer-mode-follow-up"');
+    expect(runningHtml).toContain('>插入<');
+    expect(runningHtml).toContain('>排队<');
+    expect(runningHtml).toContain('aria-pressed="true"');
+
+    const idleHtml = renderToStaticMarkup(
+      React.createElement(ComposerToolbar, { ...baseProps, isTurnRunning: false }),
+    );
+    expect(idleHtml).not.toContain('data-slot="composer-running-mode-switch"');
   });
 
   it('insertRemoteDeliveryNow 通过 ManageDelivery.insertNowDeliveryId 原子发起不中断同轮插入', async () => {

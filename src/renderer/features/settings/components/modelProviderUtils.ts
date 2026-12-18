@@ -56,7 +56,7 @@ export const PLATFORM_CAPABILITY_FEATURES: readonly BambooCapabilityFeatureItem[
   {
     key: 'session_recap',
     label: '自动回顾',
-    description: '所有主对话完成并停顿片刻后发送上次回顾与近期可见问答，整理进展、下一步与阻碍，随时可刷新或清除。',
+    description: '所有主对话完成并停顿片刻后发送上次回顾与近期可见问答，整理当前状况与下一步，随时可刷新或清除。',
   },
   {
     key: 'auto_tag',

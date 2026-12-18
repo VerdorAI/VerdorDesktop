@@ -107,10 +107,18 @@ it('目标轮受理仅为 queued，并发提交和本机队列不双发', async 
   expect(enqueue).not.toHaveBeenCalled();
 });
 
-it('无同轮能力时不自动转追问', async () => {
+it('无同轮能力时前端仍如实透传插入意图由后端权威拒绝，不自动转追问且保留草稿', async () => {
   const { hook, send, enqueue, setDraft } = composer(true, false);
-  expect(await hook.handleSubmit()).toBe('skipped');
-  expect(send).not.toHaveBeenCalled();
+  send.mockResolvedValueOnce({
+    status: 'COMMAND_ACK_STATUS_REJECTED',
+    message: '当前引擎暂不支持运行中插入当前轮，草稿已保留，可改选排队发送',
+  });
+  expect(await hook.handleSubmit()).toBe('failed');
+  expect(send).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({
+      deliverTurn: expect.objectContaining({ intent: 'DELIVERY_INTENT_INSERT' }),
+    }),
+  );
   expect(enqueue).not.toHaveBeenCalled();
   expect(setDraft).not.toHaveBeenCalled();
 });

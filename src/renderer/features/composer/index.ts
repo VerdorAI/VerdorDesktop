@@ -26,7 +26,9 @@ export {
 export {
   ComposerDockedRim,
   DOCKED_RIM_PRIORITY,
+  MAX_FLOATING_RIM_OVERHANG_PX,
   MAX_VISIBLE_DOCKED_RIM_LAYERS,
+  measureFloatingRimOverhangPx,
   resolveDockedRimLayers,
   type ComposerDockedRimConfig,
   type ComposerDockedRimInput,

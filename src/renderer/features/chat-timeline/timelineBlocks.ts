@@ -591,84 +591,98 @@ export function attachSemanticRailMeta(
     readonly trailingChainTone?: SemanticRailTone | null;
   },
 ): readonly TimelineRenderBlock[] {
-  const chainIndices: number[] = [];
   let firstContentIdx = -1;
   let lastContentIdx = -1;
+  const runs: number[][] = [];
+  let currentRun: number[] | null = null;
+
   for (let i = 0; i < blocks.length; i += 1) {
     const block = blocks[i]!;
-    if (block.kind !== 'continuation_marker' && block.kind !== 'turn_footer_actions') {
-      if (firstContentIdx === -1) firstContentIdx = i;
-      lastContentIdx = i;
+    if (block.kind === 'continuation_marker' || block.kind === 'turn_footer_actions') {
+      continue;
     }
+    if (firstContentIdx === -1) firstContentIdx = i;
+    lastContentIdx = i;
+
     if (isChainableBlock(block)) {
-      chainIndices.push(i);
+      if (!currentRun) {
+        currentRun = [];
+        runs.push(currentRun);
+      }
+      currentRun.push(i);
+    } else {
+      // 普通用户气泡、插入消息、最终正文、斜杠输出等非链内块自然切断语义轨道，
+      // 严禁竖线跨越用户气泡或常规正文留下悬空断头线。
+      currentRun = null;
     }
   }
 
-  if (chainIndices.length === 0) {
+  if (runs.length === 0) {
     return blocks;
   }
 
-  // 仅当链首/链尾恰好是本轮首个/末个内容块时才承接跨轮接力色，严防竖线跨越普通用户气泡或结项正文
-  const effectiveLeadingTone =
-    options?.leadingChainTone && chainIndices[0] === firstContentIdx
-      ? options.leadingChainTone
-      : null;
-  const effectiveTrailingTone =
-    options?.liveTailTone ??
-    (options?.trailingChainTone && chainIndices[chainIndices.length - 1] === lastContentIdx
-      ? options.trailingChainTone
-      : null);
-
-  // 仅当可见链内行总数 > 1（>= 2 个链内块，或单个已展开的多步过程组，或存在跨轮/尾徽章接力）时才展示左侧语义轨道与圆点；
-  // 折叠后仅剩单行且无其他链内节点时回归孤立态（chained: false，贴左 x=0 无点无线）。
-  const hasExpandedMultiStepGroup = chainIndices.some((idx) =>
-    isExpandedMultiStepGroupBlock(blocks[idx]!),
-  );
-  const shouldChain =
-    chainIndices.length >= 2 ||
-    hasExpandedMultiStepGroup ||
-    (chainIndices.length === 1 &&
-      Boolean(options?.forceChainedForLiveTail || effectiveLeadingTone || effectiveTrailingTone));
-
   const next = blocks.slice();
-  for (let pos = 0; pos < chainIndices.length; pos += 1) {
-    const idx = chainIndices[pos]!;
-    const current = next[idx]!;
-    if (!isChainableBlock(current)) continue;
+  for (const run of runs) {
+    const isFirstRunAtHead = run[0] === firstContentIdx;
+    const isLastRunAtTail = run[run.length - 1] === lastContentIdx;
 
-    if (!shouldChain) {
+    // 仅当链首/链尾恰好是本轮首个/末个内容块时才承接跨轮/尾徽章接力色，严防竖线跨越普通用户气泡或结项正文
+    const effectiveLeadingTone =
+      isFirstRunAtHead && options?.leadingChainTone ? options.leadingChainTone : null;
+    const effectiveTrailingTone = isLastRunAtTail
+      ? (options?.liveTailTone ?? options?.trailingChainTone ?? null)
+      : null;
+    const forceChained = isLastRunAtTail && Boolean(options?.forceChainedForLiveTail);
+
+    // 仅当当前连续链段内可见行数 > 1（>= 2 个链内块，或单个已展开的多步过程组，或存在跨轮/尾徽章接力）时才展示左侧语义轨道与圆点；
+    // 折叠或隔离后仅剩单行且无其他链内节点时回归孤立态（chained: false，贴左 x=0 无点无线）。
+    const hasExpandedMultiStepGroup = run.some((idx) =>
+      isExpandedMultiStepGroupBlock(blocks[idx]!),
+    );
+    const shouldChain =
+      run.length >= 2 ||
+      hasExpandedMultiStepGroup ||
+      (run.length === 1 &&
+        Boolean(forceChained || effectiveLeadingTone || effectiveTrailingTone));
+
+    for (let pos = 0; pos < run.length; pos += 1) {
+      const idx = run[pos]!;
+      const current = next[idx]!;
+      if (!isChainableBlock(current)) continue;
+
+      if (!shouldChain) {
+        next[idx] = {
+          ...current,
+          rail: {
+            ...current.rail,
+            chained: false,
+            prevTone: null,
+            toTone: null,
+          },
+        };
+        continue;
+      }
+
+      const prevBlock = pos > 0 ? next[run[pos - 1]!]! : null;
+      const nextBlock = pos + 1 < run.length ? next[run[pos + 1]!]! : null;
+
+      const prevTone = prevBlock ? resolveBlockOutgoingTone(prevBlock) : effectiveLeadingTone;
+      const toTone = nextBlock
+        ? isChainableBlock(nextBlock)
+          ? nextBlock.rail.fromTone
+          : null
+        : effectiveTrailingTone;
+
       next[idx] = {
         ...current,
         rail: {
           ...current.rail,
-          chained: false,
-          prevTone: null,
-          toTone: null,
+          chained: true,
+          prevTone,
+          toTone,
         },
       };
-      continue;
     }
-
-    const prevBlock = pos > 0 ? next[chainIndices[pos - 1]!]! : null;
-    const nextBlock = pos + 1 < chainIndices.length ? next[chainIndices[pos + 1]!]! : null;
-
-    const prevTone = prevBlock ? resolveBlockOutgoingTone(prevBlock) : effectiveLeadingTone;
-    const toTone = nextBlock
-      ? isChainableBlock(nextBlock)
-        ? nextBlock.rail.fromTone
-        : null
-      : effectiveTrailingTone;
-
-    next[idx] = {
-      ...current,
-      rail: {
-        ...current.rail,
-        chained: true,
-        prevTone,
-        toTone,
-      },
-    };
   }
 
   return next;
@@ -779,36 +793,62 @@ export function flattenTurnToBlocks(
     if (parsed) turnAskQuestions.push(parsed);
   }
 
-  // 判断哪一段助手正文是当前「结项文本（final_prose）」：
-  // 1) 乐观结项：只要最后一条非空助手正文之后尚未出现 activity/system，即使回合仍在运行中也先按结项文本贴左（x=0、无圆点无竖线）流式输出；
-  // 2) 因果升级：若后续真有工具/思考/系统节点接续，同一 key（assistant:<turnId>:<itemId>）原位升级为 interim_prose，整块文本平滑右移 30px 并弹出空心灰点与连线接上后续工具。
-  let lastNonEmptyAssistantIdx = -1;
-  let hasActivityOrSystemAfterLastAssistant = false;
+  // 判断哪些助手正文应作为常规贴左结项文本（final_prose）：
+  // 1) 乐观结项：同一子段内（至下一个普通用户/插入消息边界或本轮末尾之前）若其后没有 activity/system/ask_reply，
+  //    无论位于插入消息之前还是连续两段纯文本，均按 final_prose 贴左（x=0、无圆点无竖线）展示；
+  // 2) 因果升级：仅当同一子段内其后真有工具/思考/系统/问答回执节点接续时，同一 key（assistant:<turnId>:<itemId>）原位升级为
+  //    interim_prose，整块文本平滑右移 30px 并弹出空心灰点与连线接上后续步骤。
+  const finalAssistantIndices = new Set<number>();
   const cleanedAssistantByIdx = new Map<number, string>();
   const assistantTexts: string[] = [];
 
+  const isSubTurnUserBarrier = (seg: TurnSegment): boolean => {
+    if (seg.kind === 'user') {
+      if (seg.item.attachments?.length) return true;
+      return !parseAskUserQuestionReplyMessage(stripContextDeltaForAskCheck(seg.item.text));
+    }
+    if (seg.kind === 'steer' || seg.kind === 'follow_up') {
+      return !parseAskUserQuestionReplyMessage(seg.item.text);
+    }
+    return false;
+  };
+
   for (let i = 0; i < segments.length; i += 1) {
     const seg = segments[i]!;
-    if (seg.kind === 'assistant') {
-      const cleaned =
-        turnAskQuestions.length > 0
-          ? stripRedundantAskQuestionFallbackText(seg.item.text, turnAskQuestions)
-          : seg.item.text;
-      cleanedAssistantByIdx.set(i, cleaned);
-      if (cleaned.trim().length > 0) {
-        lastNonEmptyAssistantIdx = i;
-        hasActivityOrSystemAfterLastAssistant = false;
-        assistantTexts.push(cleaned);
-      }
-    } else if (lastNonEmptyAssistantIdx !== -1 && (seg.kind === 'activity' || seg.kind === 'system')) {
-      hasActivityOrSystemAfterLastAssistant = true;
+    if (seg.kind !== 'assistant') continue;
+    const cleaned =
+      turnAskQuestions.length > 0
+        ? stripRedundantAskQuestionFallbackText(seg.item.text, turnAskQuestions)
+        : seg.item.text;
+    cleanedAssistantByIdx.set(i, cleaned);
+    if (cleaned.trim().length > 0) {
+      assistantTexts.push(cleaned);
     }
   }
 
-  const finalAssistantIdx =
-    lastNonEmptyAssistantIdx !== -1 && !hasActivityOrSystemAfterLastAssistant
-      ? lastNonEmptyAssistantIdx
-      : -1;
+  let hasChainNodeAfter = false;
+  for (let i = segments.length - 1; i >= 0; i -= 1) {
+    const seg = segments[i]!;
+    if (isSubTurnUserBarrier(seg)) {
+      hasChainNodeAfter = false;
+      continue;
+    }
+    if (seg.kind === 'activity' || seg.kind === 'system') {
+      hasChainNodeAfter = true;
+      continue;
+    }
+    if (seg.kind === 'user' || seg.kind === 'steer' || seg.kind === 'follow_up') {
+      // 非普通用户屏障即 ask_reply（链内青金石里程碑节点）
+      hasChainNodeAfter = true;
+      continue;
+    }
+    if (seg.kind === 'assistant') {
+      const cleaned = cleanedAssistantByIdx.get(i) ?? '';
+      if (cleaned.trim().length > 0 && !hasChainNodeAfter) {
+        finalAssistantIndices.add(i);
+      }
+    }
+  }
 
   const firstAssistantOrActivityIdx = segments.findIndex(
     (seg) => seg.kind === 'assistant' || seg.kind === 'activity',
@@ -900,7 +940,7 @@ export function flattenTurnToBlocks(
       // 统一使用 `assistant:<turnId>:<itemId>` 作为确定性 key：
       // 当流式结项文本后面突然接续工具时，React 复用同一 DOM 与 AssistantProse 实例，触发平滑右移 + 弹点 + 绘线而零闪烁。
       const stableAssistantKey = `assistant:${turn.turnId}:${seg.item.id}`;
-      if (segIdx === finalAssistantIdx) {
+      if (finalAssistantIndices.has(segIdx)) {
         rawBlocks.push({
           kind: 'final_prose',
           key: stableAssistantKey,

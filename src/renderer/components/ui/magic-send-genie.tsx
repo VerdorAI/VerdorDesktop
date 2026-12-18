@@ -45,6 +45,19 @@ const PENDING_GENIE_TTL_MS = 4500;
 /** 发送按钮微后坐脉冲类名保持时长（单位：`ms`）。 */
 const SEND_BTN_LAUNCH_CLASS_MS = 420;
 
+/** 视口坐标系下的纯矩形几何快照（用于跨渲染预捕获队列项或按钮发射起点）。 */
+export type GenieRect = Pick<DOMRect, 'left' | 'right' | 'top' | 'bottom' | 'width' | 'height'>;
+
+/** 登记待发 Genie 消息时的可选精准匹配与起点锚定配置。 */
+export interface PendingGenieOptions {
+  /** 可选服务端持久化消息 ID；提供时仅与同 ID 目标气泡 1:1 匹配，避免同文案消息误触并支持纯附件消息。 */
+  readonly messageId?: string;
+  /** 可选预先捕获的发射起点矩形（例如插入/排队消息自顶沿托盘移除前的最后可见位置）。 */
+  readonly sourceRect?: GenieRect;
+  /** 可选用于触发轻脉冲的发射源按钮元素。 */
+  readonly pulseEl?: HTMLElement | null;
+}
+
 /**
  * {@link triggerMessageGenieLaunch} 的调用参数。
  */
@@ -55,8 +68,12 @@ export interface MessageGenieLaunchOptions {
   readonly targetEl: HTMLElement;
   /** 可选所属会话 ID（用于 `FirstMessage` → `UserMessageBlock` 飞行中途无缝目标接力）。 */
   readonly sessionId?: string | null;
-  /** 可选发射起点元素；缺省时自动定位当前可见的 `[data-slot="composer-send-btn"]`。 */
+  /** 可选发射起点元素；缺省时自动定位当前可见的发送/停止按钮。 */
   readonly sourceEl?: HTMLElement | null;
+  /** 可选预先捕获的发射起点矩形（队列托盘已于同一渲染帧卸载时仍可精准起飞）。 */
+  readonly sourceRect?: GenieRect;
+  /** 可选触发脉冲动画的按钮元素（缺省时若未使用自定义 `sourceRect` 则脉冲 `sourceEl`）。 */
+  readonly pulseEl?: HTMLElement | null;
   /** 可选显式覆写动效档位（单测或隔离场景使用）。 */
   readonly motionMode?: ResolvedMotionMode;
   /** 飞行完全落位或降级跳过后的回调。 */
@@ -66,8 +83,19 @@ export interface MessageGenieLaunchOptions {
 interface PendingGenieEntry {
   readonly sessionId: string;
   readonly normalizedText: string;
+  readonly messageId?: string;
+  readonly sourceRect?: GenieRect;
+  readonly pulseEl?: HTMLElement | null;
   readonly createdAtMs: number;
 }
+
+interface CachedDeliveryOrigin {
+  readonly rect: GenieRect;
+  readonly capturedAtMs: number;
+}
+
+/** 队列项卸载前缓存发射起点矩形的有效期（单位：`ms`，覆盖 16–32ms 帧批拆分窗口）。 */
+const RECENT_ORIGIN_TTL_MS = 2500;
 
 interface ActiveGenieFlight {
   readonly sessionId: string;
@@ -78,9 +106,10 @@ interface ActiveGenieFlight {
   readonly cancel: () => void;
 }
 
-// 模块级单次待发登记队列与活跃飞行集合（纯视觉协调，不触发任何 React 重渲染）
+// 模块级单次待发登记队列、活跃飞行集合与队列起飞锚点缓存（纯视觉协调，不触发任何 React 重渲染）
 const pendingGenieQueue: PendingGenieEntry[] = [];
 const activeFlights = new Set<ActiveGenieFlight>();
+const recentDeliveryOrigins = new Map<string, CachedDeliveryOrigin>();
 let overlayHostEl: HTMLDivElement | null = null;
 let genieClipSeed = 0;
 
@@ -128,40 +157,67 @@ function findMatchingActiveFlight(
 /**
  * `[Renderer]` 为指定会话登记一条即将发射的用户消息，供紧随其后挂载的气泡一次性消费并触发 Genie 飞行。
  */
-export function markPendingGenieMessage(sessionId: string | null | undefined, text: string): void {
+export function markPendingGenieMessage(
+  sessionId: string | null | undefined,
+  text: string,
+  options?: PendingGenieOptions,
+): void {
   const cleanSessionId = (sessionId ?? '').trim();
   const normalizedText = normalizeGenieText(text);
-  if (!cleanSessionId || !normalizedText) return;
+  const cleanMessageId = (options?.messageId ?? '').trim();
+  if (!cleanSessionId || (!normalizedText && !cleanMessageId)) return;
   const nowMs = Date.now();
   pruneExpiredPendingEntries(nowMs);
+  if (
+    cleanMessageId &&
+    pendingGenieQueue.some(
+      (entry) => entry.sessionId === cleanSessionId && entry.messageId === cleanMessageId,
+    )
+  ) {
+    return;
+  }
   pendingGenieQueue.push({
     sessionId: cleanSessionId,
     normalizedText,
+    ...(cleanMessageId ? { messageId: cleanMessageId } : {}),
+    ...(options?.sourceRect ? { sourceRect: options.sourceRect } : {}),
+    ...(options?.pulseEl !== undefined ? { pulseEl: options.pulseEl } : {}),
     createdAtMs: nowMs,
   });
 }
 
+function takePendingGenieMessage(
+  sessionId: string | null | undefined,
+  text: string,
+  messageId?: string | null,
+): PendingGenieEntry | null {
+  if (pendingGenieQueue.length === 0) return null;
+  const cleanSessionId = (sessionId ?? '').trim();
+  const normalizedText = normalizeGenieText(text);
+  const cleanMessageId = (messageId ?? '').trim();
+  if (!cleanSessionId || (!normalizedText && !cleanMessageId)) return null;
+  const nowMs = Date.now();
+  pruneExpiredPendingEntries(nowMs);
+  const idx = pendingGenieQueue.findIndex((entry) => {
+    if (entry.sessionId !== cleanSessionId) return false;
+    if (entry.messageId) {
+      return Boolean(cleanMessageId) && entry.messageId === cleanMessageId;
+    }
+    return Boolean(normalizedText) && textsMatchForGenie(entry.normalizedText, normalizedText);
+  });
+  if (idx < 0) return null;
+  return pendingGenieQueue.splice(idx, 1)[0] ?? null;
+}
+
 /**
- * `[Renderer]` 尝试按会话与文本一次性消费待发射记录；命中后立即出队，确保同一条消息绝不重播二次飞行。
+ * `[Renderer]` 尝试按会话与文本（或精确 `messageId`）一次性消费待发射记录；命中后立即出队，确保同一条消息绝不重播二次飞行。
  */
 export function consumePendingGenieMessage(
   sessionId: string | null | undefined,
   text: string,
+  messageId?: string | null,
 ): boolean {
-  if (pendingGenieQueue.length === 0) return false;
-  const cleanSessionId = (sessionId ?? '').trim();
-  const normalizedText = normalizeGenieText(text);
-  if (!cleanSessionId || !normalizedText) return false;
-  const nowMs = Date.now();
-  pruneExpiredPendingEntries(nowMs);
-  const idx = pendingGenieQueue.findIndex(
-    (entry) =>
-      entry.sessionId === cleanSessionId &&
-      textsMatchForGenie(entry.normalizedText, normalizedText),
-  );
-  if (idx < 0) return false;
-  pendingGenieQueue.splice(idx, 1);
-  return true;
+  return Boolean(takePendingGenieMessage(sessionId, text, messageId));
 }
 
 /**
@@ -169,10 +225,88 @@ export function consumePendingGenieMessage(
  */
 export function resetMagicSendGenieState(): void {
   pendingGenieQueue.length = 0;
+  recentDeliveryOrigins.clear();
   for (const flight of Array.from(activeFlights)) {
     flight.cancel();
   }
   activeFlights.clear();
+}
+
+/**
+ * `[Renderer]` 在 `queueUpdated` 卸载队列托盘前预缓存待插入/排队条目的屏幕几何，
+ * 供紧随其后（或跨帧批到达）的 `steerCommitted` / `userTurnCommitted` 无缝从原队列位置起飞。
+ */
+export function rememberDeliveryGenieOrigin(
+  deliveryId?: string | null,
+  kind: 'steer' | 'follow_up' = 'steer',
+): void {
+  const rect = queryLiveDeliveryOriginRect(deliveryId, kind);
+  if (!rect) return;
+  const nowMs = Date.now();
+  pruneExpiredDeliveryOrigins(nowMs);
+  const cleanId = (deliveryId ?? '').trim();
+  if (cleanId) {
+    recentDeliveryOrigins.set(`id:${cleanId}`, { rect, capturedAtMs: nowMs });
+  }
+  recentDeliveryOrigins.set(`kind:${kind}`, { rect, capturedAtMs: nowMs });
+}
+
+/**
+ * `[Renderer]` 捕获待插入/排队消息确认受理瞬间的 Genie 起飞起点矩形与可选脉冲按钮：
+ * 优先取当前可见队列行 → 跨帧预缓存队列行 → 折叠队列摘要条 → 发送/停止按钮 → 输入舱右上沿。
+ */
+export function captureDeliveryGenieOrigin(
+  deliveryId?: string | null,
+  kind: 'steer' | 'follow_up' = 'steer',
+): { readonly sourceRect?: GenieRect; readonly pulseEl?: HTMLElement | null } {
+  const nowMs = Date.now();
+  pruneExpiredDeliveryOrigins(nowMs);
+  const cleanId = (deliveryId ?? '').trim();
+  const liveQueueRect = queryLiveDeliveryOriginRect(cleanId, kind);
+  if (liveQueueRect) {
+    return { sourceRect: liveQueueRect, pulseEl: null };
+  }
+  if (cleanId) {
+    const cachedById = recentDeliveryOrigins.get(`id:${cleanId}`);
+    if (cachedById) {
+      recentDeliveryOrigins.delete(`id:${cleanId}`);
+      const cachedByKind = recentDeliveryOrigins.get(`kind:${kind}`);
+      if (cachedByKind && cachedByKind.capturedAtMs === cachedById.capturedAtMs) {
+        recentDeliveryOrigins.delete(`kind:${kind}`);
+      }
+      return { sourceRect: cachedById.rect, pulseEl: null };
+    }
+  }
+  const cachedByKind = recentDeliveryOrigins.get(`kind:${kind}`);
+  if (cachedByKind) {
+    recentDeliveryOrigins.delete(`kind:${kind}`);
+    return { sourceRect: cachedByKind.rect, pulseEl: null };
+  }
+  const anchorBtn = findVisibleComposerLaunchAnchor();
+  if (anchorBtn) {
+    const rect = anchorBtn.getBoundingClientRect();
+    if (rect.width >= 4 && rect.height >= 4) {
+      return {
+        sourceRect: {
+          left: rect.left,
+          right: rect.right,
+          top: rect.top,
+          bottom: rect.bottom,
+          width: rect.width,
+          height: rect.height,
+        },
+        pulseEl: anchorBtn,
+      };
+    }
+  }
+  const card = findLastVisibleElement('[data-slot="composer-floating-card"], [data-slot="composer-bar"]');
+  if (card) {
+    const rect = card.getBoundingClientRect();
+    if (rect.width >= 4 && rect.height >= 4) {
+      return { sourceRect: toCompactGenieOriginRect(rect), pulseEl: null };
+    }
+  }
+  return {};
 }
 
 // ==============================
@@ -181,7 +315,7 @@ export function resetMagicSendGenieState(): void {
 
 type GenieInitAction =
   | { readonly kind: 'none' }
-  | { readonly kind: 'launch' }
+  | { readonly kind: 'launch'; readonly entry: PendingGenieEntry }
   | { readonly kind: 'handoff'; readonly flight: ActiveGenieFlight };
 
 /**
@@ -198,6 +332,7 @@ export function useMagicSendGenieTarget(
   sessionId: string | null | undefined,
   rawText: string,
   enabled = true,
+  messageId?: string | null,
 ): boolean {
   const initActionRef = React.useRef<GenieInitAction | null>(null);
   if (initActionRef.current === null) {
@@ -207,10 +342,13 @@ export function useMagicSendGenieTarget(
       const existingFlight = findMatchingActiveFlight(sessionId, rawText);
       if (existingFlight) {
         initActionRef.current = { kind: 'handoff', flight: existingFlight };
-      } else if (consumePendingGenieMessage(sessionId, rawText)) {
-        initActionRef.current = { kind: 'launch' };
       } else {
-        initActionRef.current = { kind: 'none' };
+        const pendingEntry = takePendingGenieMessage(sessionId, rawText, messageId);
+        if (pendingEntry) {
+          initActionRef.current = { kind: 'launch', entry: pendingEntry };
+        } else {
+          initActionRef.current = { kind: 'none' };
+        }
       }
     }
   }
@@ -235,6 +373,12 @@ export function useMagicSendGenieTarget(
       text: rawText,
       targetEl: el,
       sessionId,
+      ...(action.kind === 'launch'
+        ? {
+            sourceRect: action.entry.sourceRect,
+            pulseEl: action.entry.pulseEl,
+          }
+        : {}),
     });
   }, [enabled, rawText, sessionId, targetRef]);
 
@@ -242,7 +386,7 @@ export function useMagicSendGenieTarget(
 }
 
 /**
- * `[Renderer]` 从发送按钮向目标用户气泡发射一次 macOS 神奇效果（Genie）曲线飞行动画。
+ * `[Renderer]` 从发送按钮或待发队列起飞点向目标用户气泡发射一次 macOS 神奇效果（Genie）曲线飞行动画。
  *
  * @returns 用于解除初始目标绑定（若后续有真实气泡接力则无缝续飞）的清理函数。
  */
@@ -251,6 +395,8 @@ export function triggerMessageGenieLaunch({
   targetEl,
   sessionId,
   sourceEl,
+  sourceRect,
+  pulseEl,
   motionMode,
   onLanded,
 }: MessageGenieLaunchOptions): () => void {
@@ -296,16 +442,21 @@ export function triggerMessageGenieLaunch({
   }
 
   const host = overlayHostEl;
-  const resolvedSourceEl = sourceEl ?? findVisibleComposerSendButton();
-  if (!host || !resolvedSourceEl) {
+  const resolvedSourceEl = sourceRect ? null : (sourceEl ?? findVisibleComposerLaunchAnchor());
+  if (!host || (!sourceRect && !resolvedSourceEl)) {
     targetEl.style.opacity = '';
     onLanded?.();
     return () => {};
   }
 
   const initialTargetRect = targetEl.getBoundingClientRect();
-  const srcRect = resolvedSourceEl.getBoundingClientRect();
+  const srcRect = sourceRect ?? resolvedSourceEl!.getBoundingClientRect();
+  const viewportHeight = window.innerHeight || 0;
+  const isTargetOffscreen =
+    viewportHeight > 0 &&
+    (initialTargetRect.bottom < -120 || initialTargetRect.top > viewportHeight + 240);
   if (
+    isTargetOffscreen ||
     initialTargetRect.width < 4 ||
     initialTargetRect.height < 4 ||
     srcRect.width < 4 ||
@@ -316,8 +467,11 @@ export function triggerMessageGenieLaunch({
     return () => {};
   }
 
-  // 发送按钮触发一次性物理微后坐与墨绿波纹环
-  triggerSendButtonPulse(resolvedSourceEl);
+  // 发送按钮触发一次性物理微后坐与墨绿波纹环（队列托盘起飞时避免向已卸载行写类名）
+  const resolvedPulseEl = pulseEl !== undefined ? pulseEl : resolvedSourceEl;
+  if (resolvedPulseEl && resolvedPulseEl.isConnected) {
+    triggerSendButtonPulse(resolvedPulseEl);
+  }
 
   // 动态目标引用：支持飞行中途由 FirstMessage 无缝交接给 UserMessageBlock，绝不半空闪断
   let currentTargetEl: HTMLElement | null = targetEl;
@@ -616,17 +770,92 @@ MagicSendGenieOverlay.displayName = 'MagicSendGenieOverlay';
 // 私有 DOM 辅助函数
 // ==============================
 
-function findVisibleComposerSendButton(): HTMLElement | null {
+function pruneExpiredDeliveryOrigins(nowMs: number): void {
+  for (const [key, entry] of recentDeliveryOrigins) {
+    if (nowMs - entry.capturedAtMs > RECENT_ORIGIN_TTL_MS) {
+      recentDeliveryOrigins.delete(key);
+    }
+  }
+}
+
+function findLastVisibleElement(selector: string): HTMLElement | null {
   if (typeof document === 'undefined') return null;
-  const candidates = document.querySelectorAll<HTMLElement>('[data-slot="composer-send-btn"]');
+  const candidates = document.querySelectorAll<HTMLElement>(selector);
   for (let i = candidates.length - 1; i >= 0; i -= 1) {
     const el = candidates[i]!;
     const rect = el.getBoundingClientRect();
-    if (rect.width > 0 && rect.height > 0) {
+    if (rect.width >= 4 && rect.height >= 4) {
       return el;
     }
   }
   return null;
+}
+
+function toCompactGenieOriginRect(rect: DOMRect | GenieRect): GenieRect {
+  if (rect.width <= 48 && rect.height <= 48) {
+    return {
+      left: rect.left,
+      right: rect.right,
+      top: rect.top,
+      bottom: rect.bottom,
+      width: rect.width,
+      height: rect.height,
+    };
+  }
+  const width = 30;
+  const height = Math.min(28, Math.max(20, rect.height));
+  const right = Math.max(rect.left + width, rect.right - 10);
+  const left = right - width;
+  const top = rect.top + (rect.height - height) / 2;
+  return {
+    left,
+    right,
+    top,
+    bottom: top + height,
+    width,
+    height,
+  };
+}
+
+function queryLiveDeliveryOriginRect(
+  deliveryId?: string | null,
+  kind: 'steer' | 'follow_up' = 'steer',
+): GenieRect | null {
+  if (typeof document === 'undefined') return null;
+  const cleanId = (deliveryId ?? '').trim();
+  const queueItems = document.querySelectorAll<HTMLElement>('[data-slot="remote-queue-item"]');
+  if (cleanId) {
+    for (let i = queueItems.length - 1; i >= 0; i -= 1) {
+      const el = queueItems[i]!;
+      if (el.dataset.deliveryId !== cleanId) continue;
+      const rect = el.getBoundingClientRect();
+      if (rect.width >= 4 && rect.height >= 4) {
+        return toCompactGenieOriginRect(rect);
+      }
+    }
+  }
+  for (let i = 0; i < queueItems.length; i += 1) {
+    const el = queueItems[i]!;
+    if (el.dataset.deliveryKind !== kind) continue;
+    const rect = el.getBoundingClientRect();
+    if (rect.width >= 4 && rect.height >= 4) {
+      return toCompactGenieOriginRect(rect);
+    }
+  }
+  const fallbackQueue = findLastVisibleElement(
+    '[data-slot="remote-queue-item"], [data-slot="remote-queue-bar"], [data-slot="queued-messages-expand-row"]',
+  );
+  if (fallbackQueue) {
+    return toCompactGenieOriginRect(fallbackQueue.getBoundingClientRect());
+  }
+  return null;
+}
+
+function findVisibleComposerLaunchAnchor(): HTMLElement | null {
+  return (
+    findLastVisibleElement('[data-slot="composer-send-btn"]') ??
+    findLastVisibleElement('[data-slot="composer-interrupt-btn"]')
+  );
 }
 
 function triggerSendButtonPulse(btn: HTMLElement): void {

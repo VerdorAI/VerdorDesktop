@@ -818,8 +818,8 @@ describe('Composer V2 (design/0019 · Wave 1C)', () => {
       expect(chatHtml).toContain('data-slot="context-strip-window-trigger"');
       expect(chatHtml).toContain('42%');
       expect(chatHtml).toContain('84.2k / 200k');
-      // BUG 0045：运行态输入栏不再展示临时 Steer/FollowUp 切换或自动排队徽章，由设置直接决定，且最右侧按钮与同排对齐 size-7
-      expect(chatHtml).not.toContain('data-slot="composer-running-mode-switch"');
+      // 运行态提供轻量的「插入 / 排队」模式指示与切换器（裁决全归后端），不展示旧自动排队徽章，且最右侧按钮保持 size-7 对齐
+      expect(chatHtml).toContain('data-slot="composer-running-mode-switch"');
       expect(chatHtml).not.toContain('data-slot="composer-local-queue-badge"');
       // BUG 0006：AI 运行且输入框为空时，停止按钮原地替换发送按钮，绝不并排出现两个按钮
       expect(chatHtml).toContain('data-slot="composer-interrupt-btn"');

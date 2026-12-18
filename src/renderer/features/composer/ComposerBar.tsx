@@ -42,6 +42,8 @@ import { consumeDraft, readDraft, sessionDraftKey, updateDraft, useComposerDraft
 import {
   ComposerDockedRim,
   DOCKED_RIM_PRIORITY,
+  measureFloatingRimOverhangPx,
+  resolveDockedRimLayers,
   type ComposerDockedRimConfig,
   type ComposerDockedRimInput,
 } from './ComposerDockedRim';
@@ -227,6 +229,11 @@ export interface ComposerBarProps {
   workRimSlot?: React.ReactNode;
   /** 贴合输入卡片顶沿向上浮起的悬浮弹出槽位（向后兼容旧直传模式；新接入优先使用 {@link dockedRim}）。 */
   floatingRimSlot?: React.ReactNode;
+  /**
+   * 悬浮顶沿托盘（`floating-glass` 展开或折叠态）向上探出输入舱顶边进入时间轴区域时的像素高度回传，
+   * 供上方 `ChatTimeline` 动态抬高「回到底部」按钮，避免被折叠摘要条或悬浮队列遮挡。
+   */
+  onFloatingRimOverhangChange?: (overhangPx: number | null) => void;
   /** 可选自定义 `#` 插件实体候选项。 */
   extraPluginMentionItems?: readonly PluginMentionItem[];
   /** 可选上下文窗口用量覆盖。 */
@@ -306,6 +313,7 @@ const DraftComposer = React.memo(function DraftComposer({
   dockedRim,
   workRimSlot,
   floatingRimSlot,
+  onFloatingRimOverhangChange,
   extraPluginMentionItems,
   contextUsage,
   showContextStrip = true,
@@ -1818,11 +1826,9 @@ const DraftComposer = React.memo(function DraftComposer({
       : isTurnRunning
         ? runningMode === 'steer'
           ? !isLocalQueueMode && hasDaemonFollowUp
-            ? steerSupported
-              ? '输入补充要求插入当前轮，或按 ⌘/Ctrl + Enter 排队发送…'
-              : '当前暂不支持同轮插入，可按 ⌘/Ctrl + Enter 排队发送…'
+            ? '输入补充要求插入当前轮，或按 ⌘/Ctrl + Enter 排队发送…'
             : '助手正在回复，输入内容将在本轮结束后优先发送…'
-          : !isLocalQueueMode && hasDaemonFollowUp && steerSupported
+          : !isLocalQueueMode && hasDaemonFollowUp
             ? '助手正在回复，按 Enter 排队发送，或按 ⌘/Ctrl + Enter 插入当前轮…'
             : '助手正在回复，输入内容将自动排队等待本轮完成后发出…'
         : '继续对话，键入 @ 在光标处引用文件/对话、# 插件实体、/ 指令或 Skill…');
@@ -2038,8 +2044,103 @@ const DraftComposer = React.memo(function DraftComposer({
     return Array.isArray(dockedRim) ? [...dockedRim, ...extras] : [dockedRim, ...extras];
   }, [browserDockedRimConfig, computerDockedRimConfig, dockedRim]);
 
+  const composerBarRef = React.useRef<HTMLDivElement | null>(null);
+  const onFloatingRimOverhangChangeRef = React.useRef(onFloatingRimOverhangChange);
+  onFloatingRimOverhangChangeRef.current = onFloatingRimOverhangChange;
+  const lastReportedOverhangRef = React.useRef<number | null | undefined>(undefined);
+  const hasOverhangListener = Boolean(onFloatingRimOverhangChange);
+
+  const hasFloatingRimLayer = React.useMemo(() => {
+    if (floatingRimSlot) return true;
+    const layers = resolveDockedRimLayers(effectiveDockedRim);
+    return Boolean(layers.floatingItem || layers.stackOverlay);
+  }, [effectiveDockedRim, floatingRimSlot]);
+
+  React.useLayoutEffect(() => {
+    if (!hasOverhangListener) return;
+    const report = (next: number | null) => {
+      if (lastReportedOverhangRef.current === next) return;
+      lastReportedOverhangRef.current = next;
+      onFloatingRimOverhangChangeRef.current?.(next);
+    };
+
+    if (!hasFloatingRimLayer) {
+      report(0);
+      return;
+    }
+
+    const barEl = composerBarRef.current;
+    if (!barEl) return;
+
+    const measure = () => {
+      report(measureFloatingRimOverhangPx(barEl));
+    };
+
+    measure();
+
+    const resizeObserver =
+      typeof ResizeObserver !== 'undefined' ? new ResizeObserver(measure) : null;
+    const observedEls = new Set<Element>();
+
+    const syncResizeTargets = () => {
+      if (!resizeObserver) return;
+      const nextTargets = new Set<Element>([barEl]);
+      barEl
+        .querySelectorAll<HTMLElement>(
+          '[data-rim-presentation="floating-glass"], [data-rim-presentation="floating-glass"] > [data-rim-priority], [data-slot="composer-floating-rim-slot"]:not([data-rim-presentation]) > *',
+        )
+        .forEach((node) => nextTargets.add(node));
+
+      for (const el of observedEls) {
+        if (!nextTargets.has(el)) {
+          resizeObserver.unobserve(el);
+          observedEls.delete(el);
+        }
+      }
+      for (const el of nextTargets) {
+        if (!observedEls.has(el)) {
+          resizeObserver.observe(el);
+          observedEls.add(el);
+        }
+      }
+    };
+
+    syncResizeTargets();
+
+    const floatingSlots = Array.from(
+      barEl.querySelectorAll<HTMLElement>(
+        '[data-rim-presentation="floating-glass"], [data-slot="composer-floating-rim-slot"]',
+      ),
+    );
+    const mutationObserver =
+      typeof MutationObserver !== 'undefined' && floatingSlots.length > 0
+        ? new MutationObserver(() => {
+            syncResizeTargets();
+            measure();
+          })
+        : null;
+    for (const slotEl of floatingSlots) {
+      mutationObserver?.observe(slotEl, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ['data-open', 'data-rim-sheet-collapsed'],
+      });
+      slotEl.addEventListener('transitionend', measure);
+    }
+
+    return () => {
+      resizeObserver?.disconnect();
+      mutationObserver?.disconnect();
+      for (const slotEl of floatingSlots) {
+        slotEl.removeEventListener('transitionend', measure);
+      }
+    };
+  }, [effectiveDockedRim, floatingRimSlot, hasFloatingRimLayer, hasOverhangListener]);
+
   return (
     <div
+      ref={composerBarRef}
       data-slot="composer-bar"
       data-mode={resolvedMode}
       style={style}

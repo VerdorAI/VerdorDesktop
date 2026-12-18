@@ -6,7 +6,7 @@ import type {
   SendSessionCommandResponse__Output,
   TurnAttachmentInput,
 } from '@shared/types/index';
-import { resolveAcpRunningMode, type HarnessCapabilitySummary } from '@/entities/harness/capabilities';
+import type { HarnessCapabilitySummary } from '@/entities/harness/capabilities';
 import {
   consumePendingGenieMessage,
   markPendingGenieMessage,
@@ -327,12 +327,14 @@ export function useComposerSubmit({
     }
   }, []);
 
-  // BUG 0138: 服务端权威投递默认常开，不再受实验开关门控；仅旧版无 daemonFollowUp 的节点保留本机待发兜底。
+  // BUG 0138 & 后端权威边界：插入与排队的全部能力裁决均归属 VerdorDaemon 后端；
+  // 前端仅读取后端下发的 supportsSteer 用于展示提示，绝不擅自覆写用户偏好或截胡篡改投递意图。
   const daemonFollowUp = sessionCaps?.daemonFollowUp === true;
-  const acpQueueOnly = daemonFollowUp && resolveAcpRunningMode(effectiveHarnessKind, sessionCaps) === 'follow_up';
-  const steerSupported = daemonFollowUp ? !acpQueueOnly && sessionCaps.supportsSteer : capabilitySummary.features.steer.supported;
+  const steerSupported = daemonFollowUp
+    ? sessionCaps?.supportsSteer === true
+    : capabilitySummary.features.steer.supported;
   const followUpSupported = daemonFollowUp || capabilitySummary.features.followUp.supported;
-  // 新端由服务端持有队列；旧端才由本机队列实现下一轮优先。
+  // 仅极早期未实现服务端队列的旧版 Daemon 降级保留本机待发队列。
   const latestDraft = React.useRef({ draftMarkup, externalFiles });
   latestDraft.current = { draftMarkup, externalFiles };
   // BUG 0097: 当会话空闲且存在待用户决策的非阻塞 ask_question 时，用户输入视为直接回答当前提问，
@@ -340,9 +342,7 @@ export function useComposerSubmit({
   const isAnsweringIdleQuestion = !isTurnRunning && hasPendingAskQuestion;
   const isLocalQueueMode =
     !daemonFollowUp && Boolean(onLocalQueueEnqueue) && !isAnsweringIdleQuestion && (isTurnRunning || hasLocalQueue);
-  const runningMode: RunningSubmitMode = !acpQueueOnly && (daemonFollowUp || isLocalQueueMode)
-    ? preferredRunningMode
-    : 'follow_up';
+  const runningMode: RunningSubmitMode = preferredRunningMode;
 
   const setRunningMode = React.useCallback(
     (next: RunningSubmitMode) => {
@@ -374,8 +374,8 @@ export function useComposerSubmit({
   }, [effectiveSessionId, activeTurnId, interrupting, sendCommand, pushToast]);
 
   const handleSubmit = React.useCallback(async (intent?: 'alternate'): Promise<ComposerSubmitOutcome> => {
-    // 未适配的 ACP 两种快捷键均走权威队列，既不改全局偏好，也不先尝试发送一次 Prompt。
-    const priority = !acpQueueOnly && (intent === 'alternate' ? runningMode === 'follow_up' : runningMode === 'steer');
+    // 严格按用户选定的运行中模式（及 ⌘/Ctrl + Enter 单次反转）如实向后端透传意图，前端绝不改写或拦截。
+    const priority = intent === 'alternate' ? runningMode === 'follow_up' : runningMode === 'steer';
     const insertNext = isLocalQueueMode && priority;
     const rawMarkup = draftMarkup.trim();
     const plainText = markupToPlainPrompt(rawMarkup).trim();
@@ -740,9 +740,9 @@ export function useComposerSubmit({
       };
       const effectiveModelOverride = confirmedModel ?? modelOverride;
 
-      // 3. 旧版无服务端队列时的本机待发降级路径（BUG 0106：仅保留给未启用 daemonFollowUp 的旧版 Daemon）。
-      if (isTurnRunning || (!daemonFollowUp && hasLocalQueue && !isAnsweringIdleQuestion)) {
-        if (!daemonFollowUp && (isLocalQueueMode || hasLocalQueue)) {
+      // 3. 仅旧版无服务端队列时的本机待发降级路径（现代 Daemon 全部直发 DeliverTurnCommand 由后端权威裁决）。
+      if (!daemonFollowUp && (isTurnRunning || (hasLocalQueue && !isAnsweringIdleQuestion))) {
+        if (isLocalQueueMode || hasLocalQueue) {
           if (onLocalQueueEnqueue) {
             if (activeSessionIdRef.current !== submitSessionId ||
                 latestDraft.current.draftMarkup !== draftMarkup || latestDraft.current.externalFiles !== externalFiles) {
@@ -765,18 +765,13 @@ export function useComposerSubmit({
           pushToast('当前引擎无服务端队列，请等待本轮完成后发送', 'warning');
           return 'skipped';
         }
-        const steer = daemonFollowUp && priority;
-        if (steer ? !steerSupported : !followUpSupported) {
+        if (priority ? !steerSupported : !followUpSupported) {
           pushToast(
-            steer
+            priority
               ? '当前引擎暂不支持运行中插入当前轮，草稿已保留，可改选排队发送'
               : '当前引擎暂不支持排队发送',
             'warning',
           );
-          return 'skipped';
-        }
-        if (steer && (preparedAttachments.length > 0 || Boolean(effectiveModelOverride.modelProvider || effectiveModelOverride.modelId))) {
-          pushToast('带附件或切换模型的消息暂不支持插入当前轮，草稿已保留，可改选排队发送', 'warning');
           return 'skipped';
         }
       }
@@ -1015,7 +1010,6 @@ export function useComposerSubmit({
     onAuthRequired,
     capabilitySummary.features.checkpointUndo,
     runningMode,
-    acpQueueOnly,
     steerSupported,
     activeTurnId,
     daemonFollowUp,

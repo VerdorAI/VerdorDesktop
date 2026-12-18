@@ -17,7 +17,7 @@ import { useSessionStore } from '@/stores/session.store';
 // 导出回顾正文与悬浮预览组件
 // ==============================
 
-const groups = [['done', '已完成'], ['next', '待处理'], ['blockers', '阻碍']] as const;
+const groups = [['done', '当前状况'], ['next', '下一步']] as const;
 
 /** 仅呈现有内容的分组，不解析模型返回的标记。 */
 export function RecapContent({ recap }: { recap: SessionRecap }) {

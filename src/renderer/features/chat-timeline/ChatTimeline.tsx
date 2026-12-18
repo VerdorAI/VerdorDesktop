@@ -57,6 +57,11 @@ import {
 } from './FlowTimelineViewport';
 import { ContinuationMarkerRow } from './ContinuationMarkerRow';
 import { FirstMessage } from './FirstMessage';
+import {
+  shouldAutoCollapseRimOnWheel,
+  type RimWheelCollapseInput,
+} from './rimScrollPolicy';
+import { SessionRecapBar } from './SessionRecapBar';
 import { buildProviderCatalog } from '../composer/providerCatalog';
 
 // ==============================
@@ -80,6 +85,18 @@ export interface ChatTimelineProps {
   scrollLocked?: boolean;
   /** 右侧悬浮实况看板处于独立占列模式（`column`）时需为内部内容让出的右侧占位宽度（像素）。 */
   columnBoardReservePx?: number;
+  /** 输入舱顶沿悬浮托盘向上探出并覆入时间轴底部的像素高度；用于抬高「回到底部」按钮防止遮挡。 */
+  bottomFloatingRimOffsetPx?: number;
+  /** 用户在时间轴视口上发起纵向滚轮浏览时触发（含 `scrollLocked` 期间），用于自动折叠遮挡视线的顶沿托盘。 */
+  onUserWheelScroll?: (info: RimWheelCollapseInput) => void;
+  /** 用户主动点击「回到底部」按钮时立即触发（适用于无需等待滚动锁解开的非阻塞托盘自动展开）。 */
+  onScrollToBottomClick?: () => void;
+  /** 用户点击「回到底部」并抵达底部后触发（用于避免平滑滚动中途被 `scrollLocked` 截断）。 */
+  onScrollToBottomSettled?: () => void;
+  /** 是否在时间轴最底部展示当前主对话的虚线回顾框（顶层非归档主会话为 `true`）。 */
+  showSessionRecap?: boolean;
+  /** 时间轴底部虚线回顾框显隐变化回调（供父级控制空态手动触发按钮）。 */
+  onRecapVisibilityChange?: (visible: boolean) => void;
   /** 附加到最外层滚动容器的自定义样式类名。 */
   className?: string;
 }
@@ -108,6 +125,12 @@ export const ChatTimeline = React.memo(function ChatTimeline({
   hasFloatingPlan = false,
   scrollLocked = false,
   columnBoardReservePx = 0,
+  bottomFloatingRimOffsetPx = 0,
+  onUserWheelScroll,
+  onScrollToBottomClick,
+  onScrollToBottomSettled,
+  showSessionRecap = false,
+  onRecapVisibilityChange,
   className,
 }: ChatTimelineProps) {
   const activeSessionId = useSessionStore((s) => s.activeSessionId);
@@ -163,6 +186,7 @@ export const ChatTimeline = React.memo(function ChatTimeline({
   const harnesses = useConnectionStore((s) => s.connection.harnesses);
   const timelineDisplayMode = useUiStore((s) => s.timelineDisplayMode);
   const timelineRecentCount = useUiStore((s) => s.timelineRecentCount);
+  const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
   const pushToast = useUiStore((s) => s.pushToast);
   const [displayRevision, bumpDisplayRevision] = React.useReducer((v: number) => v + 1, 0);
   const checkpointRevision = useWorkspaceStore((s) => s.checkpointRevision);
@@ -386,6 +410,32 @@ export const ChatTimeline = React.memo(function ChatTimeline({
   const userScrollUpUntilRef = React.useRef(0);
   const lastTouchYRef = React.useRef<number | null>(null);
   const settleRafRef = React.useRef<number | null>(null);
+  const pendingScrollArrivalCleanupRef = React.useRef<(() => void) | null>(null);
+  const pendingScrollArrivalActiveRef = React.useRef(false);
+  const onScrollToBottomSettledRef = React.useRef(onScrollToBottomSettled);
+  onScrollToBottomSettledRef.current = onScrollToBottomSettled;
+
+  const cancelPendingScrollArrival = React.useCallback(() => {
+    pendingScrollArrivalActiveRef.current = false;
+    pendingScrollArrivalCleanupRef.current?.();
+    pendingScrollArrivalCleanupRef.current = null;
+  }, []);
+
+  const completePendingScrollArrival = React.useCallback(
+    (snapIfNeeded: boolean) => {
+      if (!pendingScrollArrivalActiveRef.current) return;
+      cancelPendingScrollArrival();
+      if (snapIfNeeded) {
+        const el = viewportRef.current?.getScrollElement();
+        if (el && el.scrollHeight - el.scrollTop - el.clientHeight > 4) {
+          viewportRef.current?.scrollToBottom('auto');
+          prevViewportMetricsRef.current = readScrollViewportMetrics(el);
+        }
+      }
+      onScrollToBottomSettledRef.current?.();
+    },
+    [cancelPendingScrollArrival],
+  );
 
   const cancelScheduledSettle = React.useCallback(() => {
     if (settleRafRef.current !== null) {
@@ -394,7 +444,17 @@ export const ChatTimeline = React.memo(function ChatTimeline({
     }
   }, []);
 
-  React.useEffect(() => () => cancelScheduledSettle(), [cancelScheduledSettle]);
+  React.useEffect(
+    () => () => {
+      cancelScheduledSettle();
+      cancelPendingScrollArrival();
+    },
+    [cancelPendingScrollArrival, cancelScheduledSettle],
+  );
+
+  React.useEffect(() => {
+    cancelPendingScrollArrival();
+  }, [activeSessionId, cancelPendingScrollArrival]);
 
   const scrollToBottom = React.useCallback((behavior: ScrollBehavior = 'auto') => {
     userScrollUpUntilRef.current = 0;
@@ -408,6 +468,40 @@ export const ChatTimeline = React.memo(function ChatTimeline({
       setAtBottom(true);
     }
   }, []);
+
+  const handleScrollToBottomButtonClick = React.useCallback(() => {
+    cancelPendingScrollArrival();
+    onScrollToBottomClick?.();
+    const useSmooth = resolvedMotionMode !== 'off';
+    scrollToBottom(useSmooth ? 'smooth' : 'auto');
+
+    if (!onScrollToBottomSettledRef.current) {
+      return;
+    }
+    const el = viewportRef.current?.getScrollElement() ?? null;
+    const alreadyAtBottom = !el || el.scrollHeight - el.scrollTop - el.clientHeight <= 4;
+    if (!useSmooth || alreadyAtBottom || typeof window === 'undefined') {
+      onScrollToBottomSettledRef.current();
+      return;
+    }
+
+    pendingScrollArrivalActiveRef.current = true;
+    const handleScrollEnd = () => completePendingScrollArrival(false);
+    el.addEventListener('scrollend', handleScrollEnd, { once: true });
+    const fallbackTimer = window.setTimeout(() => {
+      completePendingScrollArrival(true);
+    }, 360);
+    pendingScrollArrivalCleanupRef.current = () => {
+      el.removeEventListener('scrollend', handleScrollEnd);
+      window.clearTimeout(fallbackTimer);
+    };
+  }, [
+    cancelPendingScrollArrival,
+    completePendingScrollArrival,
+    onScrollToBottomClick,
+    resolvedMotionMode,
+    scrollToBottom,
+  ]);
 
   // 多帧沉降置底调度器：用户发送消息或切换会话时用 force=true 强制恢复吸底并覆盖后续布局帧；
   // 若沉降期间用户主动向上滚动或触发锚点定位，立即中止以免抢占用户视角。
@@ -580,6 +674,24 @@ export const ChatTimeline = React.memo(function ChatTimeline({
 
   const handleViewportWheel = React.useCallback(
     (event: React.WheelEvent<HTMLDivElement>) => {
+      const el = event.currentTarget;
+      const distanceToBottomPx = Math.max(0, el.scrollHeight - el.scrollTop - el.clientHeight);
+      if (
+        shouldAutoCollapseRimOnWheel({
+          deltaY: event.deltaY,
+          deltaX: event.deltaX,
+          distanceToBottomPx,
+        })
+      ) {
+        if (event.deltaY < 0) {
+          cancelPendingScrollArrival();
+        }
+        onUserWheelScroll?.({
+          deltaY: event.deltaY,
+          deltaX: event.deltaX,
+          distanceToBottomPx,
+        });
+      }
       if (scrollLocked) return;
       if (event.deltaY < 0) {
         userScrollUpUntilRef.current = performance.now() + 260;
@@ -588,7 +700,7 @@ export const ChatTimeline = React.memo(function ChatTimeline({
         userScrollUpUntilRef.current = 0;
       }
     },
-    [cancelScheduledSettle, scrollLocked],
+    [cancelPendingScrollArrival, cancelScheduledSettle, onUserWheelScroll, scrollLocked],
   );
 
   const handleViewportTouchStart = React.useCallback((event: React.TouchEvent<HTMLDivElement>) => {
@@ -602,12 +714,13 @@ export const ChatTimeline = React.memo(function ChatTimeline({
       const nextY = event.touches[0]?.clientY;
       if (nextY === undefined) return;
       if (lastTouchYRef.current !== null && nextY > lastTouchYRef.current + 2) {
+        cancelPendingScrollArrival();
         userScrollUpUntilRef.current = performance.now() + 260;
         cancelScheduledSettle();
       }
       lastTouchYRef.current = nextY;
     },
-    [cancelScheduledSettle, scrollLocked],
+    [cancelPendingScrollArrival, cancelScheduledSettle, scrollLocked],
   );
 
   const handleViewportScroll = React.useCallback(
@@ -629,15 +742,23 @@ export const ChatTimeline = React.memo(function ChatTimeline({
         prevViewportMetricsRef.current = nextMetrics;
       }
 
-      if (transition.atBottom !== atBottomRef.current) {
-        atBottomRef.current = transition.atBottom;
-        setAtBottom(transition.atBottom);
+      if (
+        pendingScrollArrivalActiveRef.current &&
+        nextMetrics.scrollHeight - nextMetrics.scrollTop - nextMetrics.clientHeight <= 4
+      ) {
+        completePendingScrollArrival(false);
       }
-      if (!transition.atBottom && !olderMessagesError && el.scrollTop <= TOP_LAZY_LOAD_THRESHOLD_PX) {
+      const nextAtBottom =
+        pendingScrollArrivalActiveRef.current && !userScrollUpIntent ? true : transition.atBottom;
+      if (nextAtBottom !== atBottomRef.current) {
+        atBottomRef.current = nextAtBottom;
+        setAtBottom(nextAtBottom);
+      }
+      if (!nextAtBottom && !olderMessagesError && el.scrollTop <= TOP_LAZY_LOAD_THRESHOLD_PX) {
         triggerLoadOlderMessages();
       }
     },
-    [olderMessagesError, triggerLoadOlderMessages],
+    [completePendingScrollArrival, olderMessagesError, triggerLoadOlderMessages],
   );
 
   const lastCommittedTurnId =
@@ -1038,6 +1159,7 @@ export const ChatTimeline = React.memo(function ChatTimeline({
     >
       {loadingSnapshot && firstMessage ? (
         <div
+          onWheel={handleViewportWheel}
           style={scrollRightPaddingStyle}
           className={cn(
             'verdor-floating-scrollbar min-h-0 flex-1 overflow-x-hidden pl-6 pr-4 pb-8',
@@ -1092,6 +1214,13 @@ export const ChatTimeline = React.memo(function ChatTimeline({
             <div className={cn('flex flex-col pb-2', !joinsHistoryRail && 'pt-1')}>
               {firstMessage ? <FirstMessage {...firstMessage} /> : null}
               {tailElement}
+              {showSessionRecap && activeSessionId ? (
+                <SessionRecapBar
+                  key={`recap:${activeSessionId}`}
+                  sessionId={activeSessionId}
+                  onVisibilityChange={onRecapVisibilityChange}
+                />
+              ) : null}
               {!firstMessage && !isPendingInitialReveal && committedTurns.length === 0 ? (
                 <EmptySessionPlaceholder />
               ) : null}
@@ -1107,34 +1236,60 @@ export const ChatTimeline = React.memo(function ChatTimeline({
         topHeightPx={hasFloatingPlan ? 52 : 44}
       />
 
-      {/* 仅使用透明度与位移的合成层吸底按钮，避免触发重排或绘制闪烁；锁定底层滚动期间隐藏防干扰。 */}
-      <div
-        style={
-          columnBoardReservePx > 0
-            ? { paddingLeft: '24px', paddingRight: `${columnBoardReservePx + 16}px` }
-            : undefined
-        }
-        className={cn(
-          'pointer-events-none absolute inset-x-0 bottom-3 z-[var(--z-local-float)] flex justify-center',
-          'transition-[opacity,transform] duration-150 ease-[cubic-bezier(0.2,0,0,1)]',
-          atBottom || scrollLocked ? 'translate-y-2 opacity-0' : 'translate-y-0 opacity-100',
-        )}
-      >
-        <button
-          type="button"
-          tabIndex={atBottom || scrollLocked ? -1 : 0}
-          onClick={() => scrollToBottom('smooth')}
-          aria-label="回到底部"
-          data-slot="scroll-to-bottom-btn"
-          className={cn(
-            'inline-flex h-8 items-center gap-1.5 rounded-full border border-border bg-card px-3 text-[12.5px] font-medium text-foreground shadow-sm tx-fast hover:bg-accent',
-            atBottom || scrollLocked ? 'pointer-events-none' : 'pointer-events-auto cursor-pointer',
-          )}
-        >
-          <ArrowDown className="size-3.5 text-muted-foreground" strokeWidth={1.75} />
-          <span>回到底部</span>
-        </button>
-      </div>
+      {/* 仅使用透明度与位移的合成层吸底按钮，避免触发重排或绘制闪烁；悬浮 Rim 探出时自动抬高避让，锁定底层滚动期间隐藏防干扰。 */}
+      {(() => {
+        const safeRimOffsetPx =
+          Number.isFinite(bottomFloatingRimOffsetPx) && bottomFloatingRimOffsetPx > 0
+            ? Math.round(bottomFloatingRimOffsetPx)
+            : 0;
+        const anchorStyle: React.CSSProperties | undefined =
+          columnBoardReservePx > 0 || safeRimOffsetPx > 0
+            ? {
+                ...(columnBoardReservePx > 0
+                  ? { paddingLeft: '24px', paddingRight: `${columnBoardReservePx + 16}px` }
+                  : undefined),
+                ...(safeRimOffsetPx > 0
+                  ? { transform: `translate3d(0, -${safeRimOffsetPx}px, 0)` }
+                  : undefined),
+              }
+            : undefined;
+        return (
+          <div
+            data-slot="scroll-to-bottom-anchor"
+            data-rim-offset-px={safeRimOffsetPx > 0 ? String(safeRimOffsetPx) : undefined}
+            style={anchorStyle}
+            className={cn(
+              'pointer-events-none absolute inset-x-0 bottom-3 z-[var(--z-local-float)] flex justify-center',
+              resolvedMotionMode !== 'off' &&
+                'transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]',
+            )}
+          >
+            <div
+              className={cn(
+                'transition-[opacity,transform] duration-150 ease-[cubic-bezier(0.2,0,0,1)]',
+                atBottom || scrollLocked ? 'translate-y-2 opacity-0' : 'translate-y-0 opacity-100',
+              )}
+            >
+              <button
+                type="button"
+                tabIndex={atBottom || scrollLocked ? -1 : 0}
+                onClick={handleScrollToBottomButtonClick}
+                aria-label="回到底部"
+                data-slot="scroll-to-bottom-btn"
+                className={cn(
+                  'inline-flex h-8 items-center gap-1.5 rounded-full border border-border bg-card px-3 text-[12.5px] font-medium text-foreground shadow-sm tx-fast hover:bg-accent',
+                  atBottom || scrollLocked
+                    ? 'pointer-events-none'
+                    : 'pointer-events-auto cursor-pointer',
+                )}
+              >
+                <ArrowDown className="size-3.5 text-muted-foreground" strokeWidth={1.75} />
+                <span>回到底部</span>
+              </button>
+            </div>
+          </div>
+        );
+      })()}
 
       <Dialog
         open={Boolean(pendingDriftConfirm)}

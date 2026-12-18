@@ -169,7 +169,7 @@ function enrichCommittedTurnToolLink(
       : state;
   }
   let changed = false;
-  const nextCommitted = state.committedTurns.map((turn) => {
+  const enrichTurn = (turn: TimelineTurn): TimelineTurn => {
     let turnChanged = false;
     const nextItems = turn.items.map((item) => {
       if (item.kind !== 'tool_call' || item.toolCallId !== cleanTcId) {
@@ -199,7 +199,9 @@ function enrichCommittedTurnToolLink(
       };
     });
     return turnChanged ? { ...turn, items: nextItems } : turn;
-  });
+  };
+  const nextCommitted = state.committedTurns.map(enrichTurn);
+  const nextActive = state.activeTurn ? enrichTurn(state.activeTurn) : state.activeTurn;
 
   const nextSubagents = linkSubagentToParentTool(
     state.externalSubagents,
@@ -220,7 +222,8 @@ function enrichCommittedTurnToolLink(
     ...state,
     latestSeq: compareSeq(nextLatestSeq, state.latestSeq) > 0 ? nextLatestSeq : state.latestSeq,
     committedTurns: changed ? nextCommitted : state.committedTurns,
-    items: changed ? flattenTurns(nextCommitted, state.activeTurn) : state.items,
+    activeTurn: changed ? nextActive : state.activeTurn,
+    items: changed ? flattenTurns(nextCommitted, nextActive) : state.items,
     externalSubagents: nextSubagents,
   };
 }
@@ -324,12 +327,22 @@ export function hydrateSessionSnapshot(
     const persistedTurnIds = new Set(committedTurns.map((turn) => turn.turnId));
     const persistedMessageIds = new Set<string>();
     const persistedUserTurnIds = new Set<string>();
+    let maxPersistedActiveTurnSeq = '0';
     for (const msg of snapshot.messages ?? []) {
       if (msg.messageId) {
         persistedMessageIds.add(msg.messageId);
       }
       if (msg.role === 'MESSAGE_ROLE_USER' && msg.turnId) {
         persistedUserTurnIds.add(msg.turnId);
+      }
+      if (
+        isLiveRunning &&
+        msg.turnId === sessionActiveTurnId &&
+        msg.seq &&
+        msg.seq !== '0' &&
+        compareSeq(msg.seq, maxPersistedActiveTurnSeq) > 0
+      ) {
+        maxPersistedActiveTurnSeq = msg.seq;
       }
     }
 
@@ -517,6 +530,87 @@ export function hydrateSessionSnapshot(
               state = { ...state, latestSeq: frameSeq };
             }
             continue;
+          }
+        }
+
+        // 同轮插入在确认受理后会先将插入前的助手进度固化为先序 Assistant 消息，再落盘插入用户消息；
+        // 活跃轮快照恢复时，早于或等于 maxPersistedActiveTurnSeq 的已固化主线内容帧严禁重复重放，
+        // 以避免刷新/切换会话后插入前输出被二次追加到插入气泡之后导致乱序或双气泡。
+        if (
+          frame.event === 'steerCommitted' &&
+          frame.steerCommitted?.messageId &&
+          persistedMessageIds.has(frame.steerCommitted.messageId)
+        ) {
+          if (compareSeq(frameSeq, state.latestSeq) > 0) {
+            state = { ...state, latestSeq: frameSeq };
+          }
+          continue;
+        }
+        if (
+          isLiveRunning &&
+          frameTurnId === sessionActiveTurnId &&
+          maxPersistedActiveTurnSeq !== '0' &&
+          frameSeq !== '0' &&
+          compareSeq(frameSeq, maxPersistedActiveTurnSeq) <= 0
+        ) {
+          if (
+            (frame.event === 'thinkingDelta' && !frame.thinkingDelta?.subagentId) ||
+            (frame.event === 'textDelta' && !frame.textDelta?.subagentId)
+          ) {
+            if (compareSeq(frameSeq, state.latestSeq) > 0) {
+              state = { ...state, latestSeq: frameSeq };
+            }
+            continue;
+          }
+          if (frame.event === 'toolCallStarted' && frame.toolCallStarted && !frame.toolCallStarted.subagentId) {
+            if (frame.toolCallStarted.linkedSubagentId) {
+              state = enrichCommittedTurnToolLink(
+                state,
+                frame.toolCallStarted.toolCallId,
+                frame.toolCallStarted.linkedSubagentId,
+                frame.toolCallStarted.recognitionTier || '',
+                frameSeq,
+                parseTimestamp(frame.timestampUnixMs),
+              );
+            } else if (compareSeq(frameSeq, state.latestSeq) > 0) {
+              state = { ...state, latestSeq: frameSeq };
+            }
+            continue;
+          }
+          if (frame.event === 'toolCallCompleted' && frame.toolCallCompleted && !frame.toolCallCompleted.subagentId) {
+            const existingTool = state.activeTurn?.items.find(
+              (item) =>
+                item.kind === 'tool_call' &&
+                item.toolCallId === frame.toolCallCompleted?.toolCallId,
+            );
+            if (existingTool && existingTool.kind === 'tool_call' && existingTool.status === 'completed') {
+              if (frame.toolCallCompleted.linkedSubagentId) {
+                state = enrichCommittedTurnToolLink(
+                  state,
+                  frame.toolCallCompleted.toolCallId,
+                  frame.toolCallCompleted.linkedSubagentId,
+                  '',
+                  frameSeq,
+                  parseTimestamp(frame.timestampUnixMs),
+                );
+              } else if (compareSeq(frameSeq, state.latestSeq) > 0) {
+                state = { ...state, latestSeq: frameSeq };
+              }
+              continue;
+            }
+          }
+          if (frame.event === 'toolCallDelta' && frame.toolCallDelta && !frame.toolCallDelta.subagentId) {
+            const existingTool = state.activeTurn?.items.find(
+              (item) =>
+                item.kind === 'tool_call' &&
+                item.toolCallId === frame.toolCallDelta?.toolCallId,
+            );
+            if (existingTool && existingTool.kind === 'tool_call' && existingTool.status === 'completed') {
+              if (compareSeq(frameSeq, state.latestSeq) > 0) {
+                state = { ...state, latestSeq: frameSeq };
+              }
+              continue;
+            }
           }
         }
       }

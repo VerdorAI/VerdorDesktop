@@ -129,15 +129,20 @@ function resolveDisplayName(harness?: HarnessInfo__Output | null): string {
   }
 }
 
-/** ACP 系会话只采信当前连接已核验的原生插入能力；未适配代理、旧快照和停段续跑均按整轮后排队。 */
+/**
+ * 读取后端权威下发的同轮无中断插入能力状态（仅用于 UI 展示提示，不替代后端裁决）。
+ *
+ * @remarks
+ * 插入与排队的真实能力裁决统一由 `VerdorDaemon` 维护并通过 `HarnessCapabilities.supportsSteer` 下发，
+ * 前端严禁再按 `HARNESS_KIND_ACP` / `HARNESS_KIND_ANTIGRAVITY` 硬编码篡改用户意图。
+ */
 export function resolveAcpRunningMode(
   kind: HarnessKind | undefined,
   caps: HarnessCapabilities__Output | null | undefined,
 ): 'steer' | 'follow_up' | null {
   if (kind !== 'HARNESS_KIND_ACP' && kind !== 'HARNESS_KIND_ANTIGRAVITY') return null;
-  return caps?.supportsSteer && caps.steerCapability === 'STEER_CAPABILITY_NATIVE_STEER'
-    ? 'steer'
-    : 'follow_up';
+  if (!caps) return null;
+  return caps.supportsSteer ? 'steer' : 'follow_up';
 }
 
 function defaultCapabilitiesForKind(kind?: HarnessKind | string): HarnessCapabilities__Output {
