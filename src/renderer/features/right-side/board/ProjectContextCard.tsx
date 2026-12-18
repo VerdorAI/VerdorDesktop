@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { VelvetCollapse } from '@/components/ui/velvet-collapse';
 import type * as React from 'react';
-import { ChevronDown, Copy, Folder, Layers, PanelRight, ShieldAlert } from 'lucide-react';
+import { ChevronDown, Copy, Folder, Layers, ShieldAlert } from 'lucide-react';
 import { ResizeHandle } from '@/components/ui/resize-handle';
 import type { LiveOverviewSnapshot } from '@/entities/live-overview';
 import { useSessionStore } from '@/stores/session.store';
@@ -27,7 +27,6 @@ export interface ProjectContextCardProps {
   overlay?: boolean;
   floatingWidthPx?: number;
   draggingWidth?: boolean;
-  onDockToRight?: () => void;
   onResetFloatingWidth?: () => void;
   onFloatingWidthPointerDown?: (edge: 'left' | 'right', event: React.PointerEvent<HTMLDivElement>) => void;
   onFloatingWidthPointerMove?: (event: React.PointerEvent<HTMLDivElement>) => void;
@@ -43,7 +42,6 @@ export function ProjectContextCard({
   overlay = false,
   floatingWidthPx,
   draggingWidth = false,
-  onDockToRight,
   onResetFloatingWidth,
   onFloatingWidthPointerDown,
   onFloatingWidthPointerMove,
@@ -86,7 +84,7 @@ export function ProjectContextCard({
     <section
       data-slot="board-project-card"
       data-board-surface={embedded ? 'embedded' : overlay ? 'overlay' : 'column'}
-      className={`@container group/project relative min-w-0 text-card-foreground select-none ${surface}`}
+      className={`@container relative min-w-0 text-card-foreground select-none ${surface}`}
     >
       {!embedded ? (
         <>
@@ -116,18 +114,6 @@ export function ProjectContextCard({
             >
               {floatingWidthPx}px
             </span>
-          ) : null}
-          {onDockToRight ? (
-            <button
-              type="button"
-              data-slot="floating-board-dock-btn"
-              title="停靠回右侧面板"
-              aria-label="停靠右侧"
-              onClick={onDockToRight}
-              className="absolute -top-2.5 right-2.5 z-[var(--z-local-float)] inline-flex h-[21px] items-center gap-1 rounded-full border border-border bg-popover px-2 text-[10.5px] text-muted-foreground opacity-0 shadow-sm transition-[opacity,border-color,color] duration-150 hover:border-primary/40 hover:text-primary focus-visible:opacity-100 group-hover/project:opacity-100"
-            >
-              <PanelRight className="size-2.5" aria-hidden="true" />停靠右侧
-            </button>
           ) : null}
         </>
       ) : null}

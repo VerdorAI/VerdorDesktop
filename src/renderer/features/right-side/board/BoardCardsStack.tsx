@@ -41,7 +41,6 @@ export interface BoardCardsStackProps {
   overlay?: boolean;
   floatingWidthPx?: number;
   draggingWidth?: boolean;
-  onDockToRight?: () => void;
   onResetFloatingWidth?: () => void;
   onFloatingWidthPointerDown?: (edge: 'left' | 'right', event: React.PointerEvent<HTMLDivElement>) => void;
   onFloatingWidthPointerMove?: (event: React.PointerEvent<HTMLDivElement>) => void;
@@ -57,7 +56,6 @@ export function BoardCardsStack({
   overlay = false,
   floatingWidthPx,
   draggingWidth = false,
-  onDockToRight,
   onResetFloatingWidth,
   onFloatingWidthPointerDown,
   onFloatingWidthPointerMove,
@@ -228,7 +226,6 @@ export function BoardCardsStack({
       overlay={overlay}
       floatingWidthPx={floatingWidthPx}
       draggingWidth={draggingWidth}
-      onDockToRight={onDockToRight}
       onResetFloatingWidth={onResetFloatingWidth}
       onFloatingWidthPointerDown={onFloatingWidthPointerDown}
       onFloatingWidthPointerMove={onFloatingWidthPointerMove}

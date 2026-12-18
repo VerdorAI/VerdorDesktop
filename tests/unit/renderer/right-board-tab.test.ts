@@ -419,6 +419,7 @@ describe('实况看板聚合与布局', () => {
     expect(narrowOverlayHtml).toContain('data-board-layout="overlay"');
     expect(narrowOverlayHtml).toContain('right-6');
     expect(narrowOverlayHtml).toContain('height:55%');
+    expect(narrowOverlayHtml).not.toContain('floating-board-dock-btn');
     expect(narrowOverlayHtml).not.toContain('aria-label="悬浮看板高度"');
     expect(narrowOverlayHtml).not.toContain('上下拖拽调节覆盖高度');
 

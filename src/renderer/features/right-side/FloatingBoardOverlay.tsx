@@ -58,13 +58,6 @@ export function FloatingBoardOverlay({
     };
   }, [onDraftWidthChange]);
 
-  const handleDock = useCallback(() => {
-    const ui = useUiStore.getState();
-    ui.setBoardPlacement('embedded');
-    const paneIdx = ui.rightSplit && ui.panes[1].activeTab === 'board' ? 1 : 0;
-    ui.openModuleInPane(paneIdx, 'board');
-  }, []);
-
   const handleResetWidth = useCallback(() => {
     setDraftWidthPx(null);
     useUiStore.getState().setFloatingBoardWidthPx(356);
@@ -143,7 +136,6 @@ export function FloatingBoardOverlay({
           overlay={covered}
           floatingWidthPx={activeWidthPx}
           draggingWidth={draftWidthPx !== null}
-          onDockToRight={handleDock}
           onResetFloatingWidth={handleResetWidth}
           onFloatingWidthPointerDown={handleWidthPointerDown}
           onFloatingWidthPointerMove={handleWidthPointerMove}
