@@ -88,25 +88,21 @@ export function ProjectContextCard({
     >
       {!embedded ? (
         <>
-          {(['left', 'right'] as const).map((edge) => (
-            <ResizeHandle
-              key={edge}
-              orientation="vertical"
-              active={draggingWidth}
-              data-slot={`floating-board-width-handle-${edge}`}
-              aria-label="左右拖拽调节悬浮看板宽度"
-              aria-hidden={edge === 'right' || undefined}
-              title="左右拖拽调节悬浮看板宽度（双击复位 356px）"
-              onPointerDown={(event) => onFloatingWidthPointerDown?.(edge, event)}
-              onPointerMove={onFloatingWidthPointerMove}
-              onPointerUp={onFloatingWidthPointerUp}
-              onPointerCancel={onFloatingWidthPointerCancel}
-              onLostPointerCapture={onFloatingWidthPointerCancel}
-              onDoubleClick={onResetFloatingWidth}
-              pillClassName="h-10"
-              className={`absolute top-2 bottom-2 z-[var(--z-local-float)] w-2.5 ${edge === 'left' ? '-left-1.5' : '-right-1.5'}`}
-            />
-          ))}
+          <ResizeHandle
+            orientation="vertical"
+            active={draggingWidth}
+            data-slot="floating-board-width-handle-left"
+            aria-label="左右拖拽调节悬浮看板宽度"
+            title="左右拖拽调节悬浮看板宽度（双击复位 356px）"
+            onPointerDown={(event) => onFloatingWidthPointerDown?.('left', event)}
+            onPointerMove={onFloatingWidthPointerMove}
+            onPointerUp={onFloatingWidthPointerUp}
+            onPointerCancel={onFloatingWidthPointerCancel}
+            onLostPointerCapture={onFloatingWidthPointerCancel}
+            onDoubleClick={onResetFloatingWidth}
+            pillClassName="h-10"
+            className="absolute top-2 bottom-2 -left-1.5 z-[var(--z-local-float)] w-2.5"
+          />
           {floatingWidthPx ? (
             <span
               data-slot="floating-board-width-chip"
