@@ -472,6 +472,7 @@ describe('500fps textDelta micro-batch stress test (<= 65 flushes/s, 0 lost char
       recentEvents: [],
       hasMoreMessages: false,
       recap: null,
+      recapStatus: null,
       oldestMessageSeq: '1',
       externalSubagents: [],
       availableCommands: [],

@@ -36,6 +36,9 @@ export const configApi: ConfigPreloadApi = {
   setProviderAuth: (req) => ipcRenderer.invoke(IPC_INVOKE.configSetProviderAuth, req),
   deleteProviderAuth: (req) => ipcRenderer.invoke(IPC_INVOKE.configDeleteProviderAuth, req),
   testProviderConnection: (req) => ipcRenderer.invoke(IPC_INVOKE.configTestProviderConnection, req),
+  testCapabilityModel: (req) => ipcRenderer.invoke(IPC_INVOKE.configTestCapabilityModel, req),
+  getPlatformAICapabilityStatus: () =>
+    ipcRenderer.invoke(IPC_INVOKE.configGetPlatformAICapabilityStatus),
   fetchProviderModels: (req) => ipcRenderer.invoke(IPC_INVOKE.configFetchProviderModels, req),
   listProviderPresets: () => ipcRenderer.invoke(IPC_INVOKE.configListProviderPresets),
   resolveModelMetadata: (req) => ipcRenderer.invoke(IPC_INVOKE.configResolveModelMetadata, req),

@@ -2,10 +2,11 @@
  * `[Renderer]` 右侧协作面板 Git 变更、Worktree 与检查点子视图容器。
  *
  * @remarks
- * 对应设计与规范见 `design/0008`、`design/0010`、`design/0016`、`spec/0007` 与 `spec/0008`。
+ * 对应设计与规范见 `design/0008`、`design/0010`、`design/0016`、`design/0067`、`spec/0007` 与 `spec/0008`。
  */
 
 import * as React from 'react';
+import type { GetConfigSummaryResponse__Output } from '@shared/types/index';
 import { ErrorMessage } from '@/components/common/ErrorMessage';
 import type { TimelineItem } from '@/entities/timeline';
 import { ChevronDown, ChevronRight, FolderGit2, GitBranch, Minus, Plus, RefreshCw, RotateCcw, Sparkles, X } from 'lucide-react';
@@ -20,10 +21,17 @@ import { DiffFlipStat } from '@/components/ui/diff-flip-counter';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { StatusMicroBadge } from '@/components/ui/status-badge';
 import { useHoverPlate } from '@/components/ui/useHoverPlate';
+import {
+  isConfigRpcUnimplemented,
+  isProviderReady,
+} from '@/features/settings/components/modelProviderUtils';
 import { CheckpointsTab } from '@/features/workspace-inspector/CheckpointsTab';
 import { splitGitChanges } from '@/stores/workspace/helpers';
 import { computeDiffViewActivity } from '@/stores/workspace/diffSync';
+import { presentError } from '@/lib/presentError';
 import { cn } from '@/lib/utils';
+import { getVerdorClient } from '@/platform/runtime';
+import { useConnectionStore } from '@/stores/connection.store';
 import {
   resolveActiveMountForSession,
   resolveSessionFocusWorkspaceRoot,
@@ -59,6 +67,30 @@ import {
   toEnrichedGitFiles,
   type EnrichedGitFile,
 } from './rightPaneUtils';
+
+// ==============================
+// 私有辅助函数与子组件
+// ==============================
+
+function isBuiltinCommitAssistReady(summary: GetConfigSummaryResponse__Output | null): boolean {
+  const cap = summary?.bambooCapabilities;
+  if (!cap?.enabled) return false;
+  if (cap.features?.commit_assist !== true) return false;
+  const supported = summary?.supportedPlatformCapabilities ?? [];
+  if (supported.length > 0 && !supported.includes('commit_assist')) return false;
+  const providerId = cap.providerId?.trim();
+  const modelId = cap.modelId?.trim();
+  if (!providerId || !modelId) return false;
+  const provider = (summary?.providers ?? []).find((item) => item.providerId === providerId);
+  if (!provider || !isProviderReady(provider)) return false;
+  return (provider.models ?? []).some((item) => item.id === modelId);
+}
+
+function isCommitSuggestRpcUnimplemented(error: unknown): boolean {
+  if (isConfigRpcUnimplemented(error)) return true;
+  const message = error instanceof Error ? error.message : String(error ?? '');
+  return /\bHTTP\s+404\b/i.test(message) || /not implemented/i.test(message);
+}
 
 function GitStageDropSection({
   dropId,
@@ -105,6 +137,10 @@ function GitStageDropSection({
     </section>
   );
 }
+
+// ==============================
+// 导出 Props 与右侧 Git 面板组件
+// ==============================
 
 export interface RightGitPaneProps {
   paneIdx: 0 | 1;
@@ -203,9 +239,21 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
   const rightOpen = useUiStore((state) => state.rightOpen);
   const isWindowVisible = useUiStore((state) => state.isWindowVisible);
   const session = useSessionStore((state) => state.view.session);
+  const hasBuiltinCommitAssist = useConnectionStore((state) => {
+    const nodeKey =
+      state.activeNodeId ||
+      state.connection.endpointAddress ||
+      (state.connection.status === 'connected' ? 'default' : null);
+    if (!state.configSummary) return false;
+    if (nodeKey && state.configSummaryNodeId && state.configSummaryNodeId !== nodeKey) {
+      return false;
+    }
+    return isBuiltinCommitAssistReady(state.configSummary);
+  });
   const hasCommitMessagePlugin = usePluginStore((state) =>
     state.plugins.some((p) => p.enabled && p.trusted && p.supportsCommitMessage),
   );
+  const canSuggestCommitMessage = hasBuiltinCommitAssist || hasCommitMessagePlugin;
   const [suggestingCommit, setSuggestingCommit] = React.useState(false);
   const commitSuggestGenRef = React.useRef(0);
   const messageEditRevRef = React.useRef(0);
@@ -255,7 +303,14 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
     ? resolveSessionFocusWorkspaceRoot(session, projectsById, activeMountIdBySession)
     : '';
   const root = home ? sanitizeWorkspaceRpcRoot(gitTarget) || home : '';
-  activeGitScopeRef.current = `${root}::${session?.projectId ?? ''}::${activeMount?.mountId ?? ''}`;
+  const activeGitScope = `${root}::${session?.projectId ?? ''}::${activeMount?.mountId ?? ''}`;
+  activeGitScopeRef.current = activeGitScope;
+  React.useEffect(() => {
+    return () => {
+      commitSuggestGenRef.current += 1;
+      setSuggestingCommit(false);
+    };
+  }, [activeGitScope]);
   const gitStatusByRoot = useWorkspaceStore((state) => state.gitStatusByRoot);
   const gitStatus = useWorkspaceStore((state) => state.gitStatusByRoot[root] ??
     (state.gitStatusRoot === root || !state.gitStatusRoot ? state.gitStatus : null));
@@ -675,19 +730,46 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
   };
 
   const suggestCommitDraft = () => {
-    if (suggestingCommit || !root) return;
+    if (suggestingCommit || !root || !canSuggestCommitMessage) return;
     const gen = ++commitSuggestGenRef.current;
     const expectedScope = activeGitScopeRef.current;
     const expectedEditRev = messageEditRevRef.current;
+    const payload = {
+      workspaceRoot: root,
+      projectId: session?.projectId ?? '',
+      mountId: activeMount?.mountId ?? '',
+      locale: 'zh-CN',
+    };
     setSuggestingCommit(true);
-    void usePluginStore
-      .getState()
-      .suggestPluginCommitMessage({
-        workspaceRoot: root,
-        projectId: session?.projectId ?? '',
-        mountId: activeMount?.mountId ?? '',
-        locale: 'zh-CN',
-      })
+
+    const runSuggest = async (): Promise<{
+      ok: boolean;
+      subject: string;
+      body: string;
+      errorMessage: string;
+      providerLabel?: string;
+    } | null> => {
+      const client = getVerdorClient();
+      if (typeof client.suggestCommitMessage === 'function') {
+        try {
+          return await client.suggestCommitMessage({
+            ...payload,
+            preferSource: 'auto',
+          });
+        } catch (err) {
+          if (isCommitSuggestRpcUnimplemented(err) && hasCommitMessagePlugin) {
+            return usePluginStore.getState().suggestPluginCommitMessage(payload);
+          }
+          throw err;
+        }
+      }
+      if (hasCommitMessagePlugin) {
+        return usePluginStore.getState().suggestPluginCommitMessage(payload);
+      }
+      return null;
+    };
+
+    void runSuggest()
       .then((res) => {
         if (commitSuggestGenRef.current !== gen || activeGitScopeRef.current !== expectedScope) {
           return;
@@ -696,20 +778,34 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
           ui().pushToast(res?.errorMessage || '未能生成提交说明草稿', 'warning');
           return;
         }
-        const draft = [res.subject.trim(), res.body.trim()].filter(Boolean).join('\n\n');
-        if (!draft) return;
+        const draft = [(res.subject ?? '').trim(), (res.body ?? '').trim()]
+          .filter(Boolean)
+          .join('\n\n');
+        if (!draft) {
+          ui().pushToast('未能生成有效的提交说明草稿', 'warning');
+          return;
+        }
         if (messageEditRevRef.current !== expectedEditRev) {
           ui().pushToast('您已手动编辑提交说明，已保留当前输入内容', 'info');
           return;
         }
         setMessage(draft);
-        ui().pushToast('已填充提交说明草稿，请核对后手动提交');
+        const label = res.providerLabel?.trim();
+        ui().pushToast(
+          label
+            ? `已生成提交说明草稿（${label}），请核对后手动提交`
+            : '已生成提交说明草稿，请核对后手动提交',
+        );
       })
       .catch((err) => {
         if (commitSuggestGenRef.current !== gen || activeGitScopeRef.current !== expectedScope) {
           return;
         }
-        ui().pushToast(err instanceof Error ? err.message : '生成提交说明草稿失败', 'error');
+        if (isCommitSuggestRpcUnimplemented(err)) {
+          ui().pushToast('当前服务版本暂不支持内置提交说明建议，请更新后重试', 'warning');
+          return;
+        }
+        ui().pushToast(presentError(err, '生成提交说明草稿失败').message, 'error');
       })
       .finally(() => {
         if (commitSuggestGenRef.current === gen) {
@@ -1349,7 +1445,7 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
               <div className="mt-1 flex items-center justify-between gap-2">
                 <label className="flex items-center gap-1"><input type="checkbox" checked={amend} onChange={(event) => setAmend(event.target.checked)} />Amend</label>
                 <div className="flex items-center gap-1.5">
-                  {hasCommitMessagePlugin ? (
+                  {canSuggestCommitMessage ? (
                     <button
                       type="button"
                       data-slot="git-suggest-commit-btn"

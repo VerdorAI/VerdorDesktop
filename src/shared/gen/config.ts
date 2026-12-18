@@ -38,6 +38,8 @@ export interface ProtoGrpcType {
         GetHubRelayStatusResponse: MessageTypeDefinition
         GetIdentityRequest: MessageTypeDefinition
         GetIdentityResponse: MessageTypeDefinition
+        GetPlatformAICapabilityStatusRequest: MessageTypeDefinition
+        GetPlatformAICapabilityStatusResponse: MessageTypeDefinition
         HarnessAuthMethod: MessageTypeDefinition
         HarnessAuthStage: EnumTypeDefinition
         HarnessAuthState: EnumTypeDefinition
@@ -64,6 +66,7 @@ export interface ProtoGrpcType {
         ModelMetadataQuery: MessageTypeDefinition
         ModelProviderSummary: MessageTypeDefinition
         OAuthAuthInput: MessageTypeDefinition
+        PlatformAIActivityEntry: MessageTypeDefinition
         ProviderPreset: MessageTypeDefinition
         ReconnectMcpServerRequest: MessageTypeDefinition
         ReconnectMcpServerResponse: MessageTypeDefinition
@@ -84,6 +87,8 @@ export interface ProtoGrpcType {
         StreamRecoveryInfo: MessageTypeDefinition
         TaskScope: EnumTypeDefinition
         TaskStatus: EnumTypeDefinition
+        TestCapabilityModelRequest: MessageTypeDefinition
+        TestCapabilityModelResponse: MessageTypeDefinition
         TestProviderConnectionRequest: MessageTypeDefinition
         TestProviderConnectionResponse: MessageTypeDefinition
         TurnStatus: EnumTypeDefinition

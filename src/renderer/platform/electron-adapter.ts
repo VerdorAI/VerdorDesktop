@@ -75,6 +75,14 @@ import {
   type ResolvePluginMentionResult,
   type SuggestPluginCommitMessageInput,
   type SuggestPluginCommitMessageResult,
+  type SuggestCommitMessageInput,
+  type SuggestCommitMessageResponse__Output,
+  type RefreshSessionRecapResponse__Output,
+  type RegenerateSessionTitleResponse__Output,
+  type SuggestSessionTagsResponse__Output,
+  type TestCapabilityModelInput,
+  type TestCapabilityModelResponse__Output,
+  type GetPlatformAICapabilityStatusResponse__Output,
   CommitWorkspaceChangesInput,
   CommitWorkspaceChangesResponse__Output,
   ConnectionConfig,
@@ -564,6 +572,30 @@ export class ElectronIpcAdapter implements VerdorClient {
     return this.bridge.clearSessionRecap(sessionId);
   }
 
+  /** 按需立即生成或刷新指定主对话的回顾（`design/0067`）。 */
+  refreshSessionRecap(sessionId: string): Promise<RefreshSessionRecapResponse__Output> {
+    if (typeof this.bridge.refreshSessionRecap !== 'function') {
+      return Promise.reject(new Error('UNIMPLEMENTED: SessionService.RefreshSessionRecap'));
+    }
+    return this.bridge.refreshSessionRecap(sessionId);
+  }
+
+  /** 按需重新生成指定主对话的候选标题，不直接写入（`design/0067`）。 */
+  regenerateSessionTitle(sessionId: string): Promise<RegenerateSessionTitleResponse__Output> {
+    if (typeof this.bridge.regenerateSessionTitle !== 'function') {
+      return Promise.reject(new Error('UNIMPLEMENTED: SessionService.RegenerateSessionTitle'));
+    }
+    return this.bridge.regenerateSessionTitle(sessionId);
+  }
+
+  /** 按需生成指定主对话的智能标签候选，不直接写入（`design/0067`）。 */
+  suggestSessionTags(sessionId: string): Promise<SuggestSessionTagsResponse__Output> {
+    if (typeof this.bridge.suggestSessionTags !== 'function') {
+      return Promise.reject(new Error('UNIMPLEMENTED: SessionService.SuggestSessionTags'));
+    }
+    return this.bridge.suggestSessionTags(sessionId);
+  }
+
   getComposerDraft(draftKey: string): Promise<ComposerDraft__Output | null> {
     if (typeof this.bridge.getComposerDraft === 'function') {
       return this.bridge.getComposerDraft(draftKey);
@@ -985,6 +1017,16 @@ export class ElectronIpcAdapter implements VerdorClient {
     return this.bridge.commitWorkspaceChanges(req);
   }
 
+  /** 基于已暂存非敏感 Diff 生成提交说明草稿（内置高阶能力优先、插件协同，`design/0067`）。 */
+  suggestCommitMessage(
+    req: SuggestCommitMessageInput,
+  ): Promise<SuggestCommitMessageResponse__Output> {
+    if (typeof this.bridge.suggestCommitMessage !== 'function') {
+      return Promise.reject(new Error('UNIMPLEMENTED: WorkspaceService.SuggestCommitMessage'));
+    }
+    return this.bridge.suggestCommitMessage(req);
+  }
+
   /** 按层读取工作区目录条目。 */
   listDirectory(req: ListDirectoryInput): Promise<ListDirectoryResponse__Output> {
     if (typeof this.bridge.listDirectory !== 'function') {
@@ -1138,6 +1180,24 @@ export class ElectronIpcAdapter implements VerdorClient {
       return Promise.reject(new Error('UNIMPLEMENTED: ConfigService.TestProviderConnection'));
     }
     return this.bridge.testProviderConnection(req);
+  }
+
+  /** 对已配置高阶能力模型执行最小真实 Complete 试测（`design/0067`）。 */
+  testCapabilityModel(
+    req?: TestCapabilityModelInput,
+  ): Promise<TestCapabilityModelResponse__Output> {
+    if (typeof this.bridge.testCapabilityModel !== 'function') {
+      return Promise.reject(new Error('UNIMPLEMENTED: ConfigService.TestCapabilityModel'));
+    }
+    return this.bridge.testCapabilityModel(req);
+  }
+
+  /** 读取平台内置高阶能力实时状态与最近 20 条脱敏调用记录（`design/0067`）。 */
+  getPlatformAICapabilityStatus(): Promise<GetPlatformAICapabilityStatusResponse__Output> {
+    if (typeof this.bridge.getPlatformAICapabilityStatus !== 'function') {
+      return Promise.reject(new Error('UNIMPLEMENTED: ConfigService.GetPlatformAICapabilityStatus'));
+    }
+    return this.bridge.getPlatformAICapabilityStatus();
   }
 
   /** 在线拉取服务商可用模型列表并自动富化元信息。 */

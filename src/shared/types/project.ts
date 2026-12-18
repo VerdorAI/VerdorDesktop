@@ -101,6 +101,9 @@ export type RegisterRepoResult = RegisteredRepo__Output & { descriptionPending?:
 /** 建议名与生成时读取的项目版本。 */
 export type { SuggestRepoNameResponse__Output as RepoNameSuggestion } from '../gen/verdor/core/v1/SuggestRepoNameResponse';
 
+/** 建议简介与生成时读取的项目版本（`design/0067`）。 */
+export type { SuggestRepoDescriptionResponse__Output as RepoDescriptionSuggestion } from '../gen/verdor/core/v1/SuggestRepoDescriptionResponse';
+
 /** 用户确认后只更新显示名称；对话入口须附带一次性提案。 */
 export interface ApplyRepoNameInput {
   repoId: string;

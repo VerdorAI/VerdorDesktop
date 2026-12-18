@@ -172,6 +172,7 @@ import {
   type WorkspacePreset__Output,
   type RegisterRepoInput,
   type RegisterRepoResult,
+  type RepoDescriptionSuggestion,
   type RepoNameSuggestion,
   type RemoveWorktreeInput,
   type ResolveModelMetadataInput,
@@ -180,12 +181,18 @@ import {
   type ScanLocalSkillsResult,
   type SendSessionCommandInput,
   type SendSessionCommandResponse__Output,
+  type RefreshSessionRecapResponse__Output,
+  type RegenerateSessionTitleResponse__Output,
+  type SessionRecapState__Output,
+  type SessionRecapStatus__Output,
   type SessionRightSideRecordDto,
   type SessionRightSideState__Output,
   type SessionSummary,
   type SessionSummary__Output,
   type SessionTagDefinition,
   type SessionTagDefinition__Output,
+  type SessionTagSuggestion__Output,
+  type SuggestSessionTagsResponse__Output,
   type SetMcpServerEnabledInput,
   type SetProviderAuthInput,
   type SetProviderAuthResponse__Output,
@@ -194,9 +201,15 @@ import {
   type SlashCommandInfo__Output,
   type StageWorkspaceFilesInput,
   type StageWorkspaceFilesResponse__Output,
+  type SuggestCommitMessageInput,
+  type SuggestCommitMessageResponse__Output,
   type SwitchMountWorktreeInput,
   type SwitchMountWorktreeResult,
   type TaskScope,
+  type TestCapabilityModelInput,
+  type TestCapabilityModelResponse__Output,
+  type GetPlatformAICapabilityStatusResponse__Output,
+  type PlatformAIActivityEntry__Output,
   type TestProviderConnectionInput,
   type TestProviderConnectionResponse__Output,
   type TranslatedPathEntry__Output,
@@ -328,6 +341,7 @@ export function normalizeConnectSessionSnapshot(
   const res = raw ?? {};
   const rec = res as Record<string, unknown>;
   const recap = res.recap;
+  const rawRecapStatus = res.recapStatus ?? rec.recap_status;
   const rawMarkers = res.continuationMarkers ?? rec.continuation_markers;
   const rawActiveContinuation = res.activeContinuation ?? rec.active_continuation;
   return {
@@ -340,6 +354,7 @@ export function normalizeConnectSessionSnapshot(
       next: recap.next ?? [],
       blockers: recap.blockers ?? [],
     } : null,
+    recapStatus: normalizeConnectSessionRecapStatus(rawRecapStatus),
     session: res.session ? normalizeConnectSessionSummary(res.session) : null,
     messages: Array.isArray(res.messages) ? res.messages.map((msg) => normalizeStoredMessage(msg)) : [],
     deliveryQueue: normalizeDeliveryQueue(
@@ -374,6 +389,50 @@ export function normalizeConnectSessionSnapshot(
     rightSideState: normalizeConnectSessionRightSideProto(
       rec.rightSideState ?? rec.right_side_state,
     ),
+  };
+}
+
+function normalizeConnectSessionRecapStatus(raw: unknown): SessionRecapStatus__Output | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const rec = raw as Record<string, unknown>;
+  const rawState = rec.state;
+  const stateMap: Record<number, SessionRecapState__Output> = {
+    0: 'SESSION_RECAP_STATE_UNSPECIFIED',
+    1: 'SESSION_RECAP_STATE_IDLE',
+    2: 'SESSION_RECAP_STATE_SCHEDULED',
+    3: 'SESSION_RECAP_STATE_GENERATING',
+    4: 'SESSION_RECAP_STATE_READY',
+    5: 'SESSION_RECAP_STATE_FAILED',
+  };
+  let state: SessionRecapState__Output = 'SESSION_RECAP_STATE_UNSPECIFIED';
+  if (typeof rawState === 'string' && rawState.startsWith('SESSION_RECAP_STATE_')) {
+    state = rawState as SessionRecapState__Output;
+  } else if (typeof rawState === 'number' && stateMap[rawState]) {
+    state = stateMap[rawState];
+  }
+  return {
+    state,
+    updatedUnixMs: String(rec.updatedUnixMs ?? rec.updated_unix_ms ?? '0'),
+    errorCode: String(rec.errorCode ?? rec.error_code ?? ''),
+    errorMessage: String(rec.errorMessage ?? rec.error_message ?? ''),
+  };
+}
+
+function normalizeConnectPlatformAIActivity(raw: unknown): PlatformAIActivityEntry__Output {
+  const rec = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  return {
+    id: String(rec.id ?? ''),
+    feature: String(rec.feature ?? ''),
+    status: String(rec.status ?? ''),
+    trigger: String(rec.trigger ?? ''),
+    providerId: String(rec.providerId ?? rec.provider_id ?? ''),
+    modelId: String(rec.modelId ?? rec.model_id ?? ''),
+    latencyMs: String(rec.latencyMs ?? rec.latency_ms ?? '0'),
+    inputTokens: String(rec.inputTokens ?? rec.input_tokens ?? '0'),
+    outputTokens: String(rec.outputTokens ?? rec.output_tokens ?? '0'),
+    errorCode: String(rec.errorCode ?? rec.error_code ?? ''),
+    message: String(rec.message ?? ''),
+    timestampUnixMs: String(rec.timestampUnixMs ?? rec.timestamp_unix_ms ?? '0'),
   };
 }
 
@@ -737,6 +796,67 @@ export async function clearSessionRecapViaConnect(
   await invokeConnectUnary(endpoint, 'verdor.core.v1.SessionService', 'ClearSessionRecap', {
     sessionId,
   });
+}
+
+/** 按需立即生成或刷新指定主对话的回顾（`design/0067`）。 @internal */
+export async function refreshSessionRecapViaConnect(
+  endpoint: ConnectEndpointConfig,
+  sessionId: string,
+): Promise<RefreshSessionRecapResponse__Output> {
+  const res = await invokeConnectUnary<
+    { sessionId: string },
+    Record<string, unknown>
+  >(endpoint, 'verdor.core.v1.SessionService', 'RefreshSessionRecap', { sessionId });
+  const rawRecap = (res?.recap ?? null) as Record<string, unknown> | null;
+  return {
+    recap: rawRecap
+      ? {
+          throughTurnId: String(rawRecap.throughTurnId ?? rawRecap.through_turn_id ?? ''),
+          throughSeq: String(rawRecap.throughSeq ?? rawRecap.through_seq ?? '0'),
+          generatedUnixMs: String(rawRecap.generatedUnixMs ?? rawRecap.generated_unix_ms ?? '0'),
+          partial: rawRecap.partial === true,
+          done: Array.isArray(rawRecap.done) ? (rawRecap.done as string[]) : [],
+          next: Array.isArray(rawRecap.next) ? (rawRecap.next as string[]) : [],
+          blockers: Array.isArray(rawRecap.blockers) ? (rawRecap.blockers as string[]) : [],
+        }
+      : null,
+    status: normalizeConnectSessionRecapStatus(res?.status),
+  };
+}
+
+/** 按需重新生成指定主对话的候选标题，不直接写入（`design/0067`）。 @internal */
+export async function regenerateSessionTitleViaConnect(
+  endpoint: ConnectEndpointConfig,
+  sessionId: string,
+): Promise<RegenerateSessionTitleResponse__Output> {
+  const res = await invokeConnectUnary<
+    { sessionId: string },
+    { suggestedTitle?: string; suggested_title?: string }
+  >(endpoint, 'verdor.core.v1.SessionService', 'RegenerateSessionTitle', { sessionId });
+  return {
+    suggestedTitle: String(res?.suggestedTitle ?? res?.suggested_title ?? ''),
+  };
+}
+
+/** 按需生成指定主对话的智能标签候选，不直接写入（`design/0067`）。 @internal */
+export async function suggestSessionTagsViaConnect(
+  endpoint: ConnectEndpointConfig,
+  sessionId: string,
+): Promise<SuggestSessionTagsResponse__Output> {
+  const res = await invokeConnectUnary<
+    { sessionId: string },
+    { suggestions?: Array<Record<string, unknown>> }
+  >(endpoint, 'verdor.core.v1.SessionService', 'SuggestSessionTags', { sessionId });
+  const suggestions: SessionTagSuggestion__Output[] = Array.isArray(res?.suggestions)
+    ? res.suggestions.map((item) => ({
+        existingTagId: String(item.existingTagId ?? item.existing_tag_id ?? ''),
+        name: String(item.name ?? ''),
+        icon: String(item.icon ?? ''),
+        colorToken: String(item.colorToken ?? item.color_token ?? ''),
+        reason: String(item.reason ?? ''),
+      }))
+    : [];
+  return { suggestions };
 }
 
 /** 读取指定草稿键对应的持久化输入框草稿（BUG 0133）。 @internal */
@@ -1751,6 +1871,33 @@ export async function commitWorkspaceChangesViaConnect(
   );
 }
 
+/** 基于已暂存非敏感 Diff 生成提交说明草稿（内置高阶能力优先、插件协同，`design/0067`）。 @internal */
+export async function suggestCommitMessageViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req: SuggestCommitMessageInput,
+): Promise<SuggestCommitMessageResponse__Output> {
+  const res = await invokeConnectUnary<Record<string, unknown>, Record<string, unknown>>(
+    endpoint,
+    'verdor.core.v1.WorkspaceService',
+    'SuggestCommitMessage',
+    {
+      workspaceRoot: req.workspaceRoot,
+      projectId: req.projectId ?? '',
+      mountId: req.mountId ?? '',
+      locale: req.locale ?? 'zh-CN',
+      preferSource: req.preferSource ?? 'auto',
+    },
+  );
+  return {
+    ok: Boolean(res?.ok),
+    source: String(res?.source ?? ''),
+    providerLabel: String(res?.providerLabel ?? res?.provider_label ?? ''),
+    subject: String(res?.subject ?? ''),
+    body: String(res?.body ?? ''),
+    errorMessage: String(res?.errorMessage ?? res?.error_message ?? ''),
+  };
+}
+
 /** 按层列出工作区目录内容。 @internal */
 export async function listDirectoryViaConnect(
   endpoint: ConnectEndpointConfig,
@@ -2108,6 +2255,55 @@ export async function testProviderConnectionViaConnect(
   return normalizeTestProviderConnectionResponse(res);
 }
 
+/** 对远端已配置高阶能力模型发起最小真实 Complete 试测（`design/0067`）。 @internal */
+export async function testCapabilityModelViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req?: TestCapabilityModelInput,
+): Promise<TestCapabilityModelResponse__Output> {
+  const res = await invokeConnectUnary<Record<string, unknown>, Record<string, unknown>>(
+    endpoint,
+    'verdor.core.v1.ConfigService',
+    'TestCapabilityModel',
+    {
+      providerId: req?.providerId ?? '',
+      modelId: req?.modelId ?? '',
+    },
+  );
+  return {
+    ok: Boolean(res?.ok),
+    latencyMs: String(res?.latencyMs ?? res?.latency_ms ?? '0'),
+    providerId: String(res?.providerId ?? res?.provider_id ?? ''),
+    modelId: String(res?.modelId ?? res?.model_id ?? ''),
+    errorCode: String(res?.errorCode ?? res?.error_code ?? ''),
+    message: String(res?.message ?? ''),
+    detail: String(res?.detail ?? ''),
+  };
+}
+
+/** 读取远端平台内置高阶能力实时状态与最近 20 条脱敏调用记录（`design/0067`）。 @internal */
+export async function getPlatformAICapabilityStatusViaConnect(
+  endpoint: ConnectEndpointConfig,
+): Promise<GetPlatformAICapabilityStatusResponse__Output> {
+  const res = await invokeConnectUnary<Record<string, never>, Record<string, unknown>>(
+    endpoint,
+    'verdor.core.v1.ConfigService',
+    'GetPlatformAICapabilityStatus',
+    {},
+  );
+  const rawFeatures = res?.supportedFeatures ?? res?.supported_features;
+  const rawActivities = res?.recentActivities ?? res?.recent_activities;
+  return {
+    enabled: Boolean(res?.enabled),
+    modelReady: Boolean(res?.modelReady ?? res?.model_ready),
+    providerId: String(res?.providerId ?? res?.provider_id ?? ''),
+    modelId: String(res?.modelId ?? res?.model_id ?? ''),
+    supportedFeatures: Array.isArray(rawFeatures) ? rawFeatures.map(String) : [],
+    recentActivities: Array.isArray(rawActivities)
+      ? rawActivities.map(normalizeConnectPlatformAIActivity)
+      : [],
+  };
+}
+
 /** 按协议方言在线拉取远端服务商可用模型列表。 @internal */
 export async function fetchProviderModelsViaConnect(
   endpoint: ConnectEndpointConfig,
@@ -2387,6 +2583,23 @@ export function suggestRepoNameViaConnect(
   return invokeConnectUnary<{ repoId: string }, RepoNameSuggestion>(
     endpoint, 'verdor.core.v1.ProjectService', 'SuggestRepoName', { repoId },
   );
+}
+
+/** 请求项目简介建议，不写入（`design/0067`）。 @internal */
+export async function suggestRepoDescriptionViaConnect(
+  endpoint: ConnectEndpointConfig,
+  repoId: string,
+): Promise<RepoDescriptionSuggestion> {
+  const res = await invokeConnectUnary<{ repoId: string }, Record<string, unknown>>(
+    endpoint,
+    'verdor.core.v1.ProjectService',
+    'SuggestRepoDescription',
+    { repoId },
+  );
+  return {
+    suggestedDescription: String(res?.suggestedDescription ?? res?.suggested_description ?? ''),
+    revision: String(res?.revision ?? '0'),
+  };
 }
 
 /** 只应用已确认的显示名称。 @internal */

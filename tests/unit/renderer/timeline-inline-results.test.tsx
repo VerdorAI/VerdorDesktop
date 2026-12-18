@@ -28,6 +28,7 @@ function snapshot(): GetSessionSnapshotResponse__Output {
     oldestMessageSeq: '1', externalSubagents: [], availableCommands: [],
     deliveryQueue: null,
     recap: null,
+    recapStatus: null,
     continuationMarkers: [],
     activeContinuation: null,
     approvalExecutions: [],

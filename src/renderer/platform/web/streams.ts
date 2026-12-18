@@ -1025,6 +1025,7 @@ export class WebStreamHub {
       workspaceRoot: req.workspaceRoot ?? '',
       harnessKind: req.harnessKind,
       title: req.title ?? '',
+      ...(req.titleIsPreview ? { titleIsPreview: true } : {}),
       worktreeMode: req.worktreeMode ?? 'WORKTREE_MODE_NONE',
       worktreeBranch: req.worktreeBranch ?? '',
       modelProvider: req.modelProvider ?? '',

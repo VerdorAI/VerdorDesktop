@@ -36,6 +36,8 @@ import type { ScanLocalSkillsRequest as _verdor_core_v1_ScanLocalSkillsRequest, 
 import type { ScanLocalSkillsResponse as _verdor_core_v1_ScanLocalSkillsResponse, ScanLocalSkillsResponse__Output as _verdor_core_v1_ScanLocalSkillsResponse__Output } from '../../../verdor/core/v1/ScanLocalSkillsResponse';
 import type { StageWorkspaceFilesRequest as _verdor_core_v1_StageWorkspaceFilesRequest, StageWorkspaceFilesRequest__Output as _verdor_core_v1_StageWorkspaceFilesRequest__Output } from '../../../verdor/core/v1/StageWorkspaceFilesRequest';
 import type { StageWorkspaceFilesResponse as _verdor_core_v1_StageWorkspaceFilesResponse, StageWorkspaceFilesResponse__Output as _verdor_core_v1_StageWorkspaceFilesResponse__Output } from '../../../verdor/core/v1/StageWorkspaceFilesResponse';
+import type { SuggestCommitMessageRequest as _verdor_core_v1_SuggestCommitMessageRequest, SuggestCommitMessageRequest__Output as _verdor_core_v1_SuggestCommitMessageRequest__Output } from '../../../verdor/core/v1/SuggestCommitMessageRequest';
+import type { SuggestCommitMessageResponse as _verdor_core_v1_SuggestCommitMessageResponse, SuggestCommitMessageResponse__Output as _verdor_core_v1_SuggestCommitMessageResponse__Output } from '../../../verdor/core/v1/SuggestCommitMessageResponse';
 import type { UpdateSessionSkillsRequest as _verdor_core_v1_UpdateSessionSkillsRequest, UpdateSessionSkillsRequest__Output as _verdor_core_v1_UpdateSessionSkillsRequest__Output } from '../../../verdor/core/v1/UpdateSessionSkillsRequest';
 import type { UpdateSessionSkillsResponse as _verdor_core_v1_UpdateSessionSkillsResponse, UpdateSessionSkillsResponse__Output as _verdor_core_v1_UpdateSessionSkillsResponse__Output } from '../../../verdor/core/v1/UpdateSessionSkillsResponse';
 import type { WatchWorkspaceDirsRequest as _verdor_core_v1_WatchWorkspaceDirsRequest, WatchWorkspaceDirsRequest__Output as _verdor_core_v1_WatchWorkspaceDirsRequest__Output } from '../../../verdor/core/v1/WatchWorkspaceDirsRequest';
@@ -197,6 +199,15 @@ export interface WorkspaceServiceClient extends grpc.Client {
   stageWorkspaceFiles(argument: _verdor_core_v1_StageWorkspaceFilesRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_StageWorkspaceFilesResponse__Output>): grpc.ClientUnaryCall;
   stageWorkspaceFiles(argument: _verdor_core_v1_StageWorkspaceFilesRequest, callback: grpc.requestCallback<_verdor_core_v1_StageWorkspaceFilesResponse__Output>): grpc.ClientUnaryCall;
   
+  SuggestCommitMessage(argument: _verdor_core_v1_SuggestCommitMessageRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_SuggestCommitMessageResponse__Output>): grpc.ClientUnaryCall;
+  SuggestCommitMessage(argument: _verdor_core_v1_SuggestCommitMessageRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_SuggestCommitMessageResponse__Output>): grpc.ClientUnaryCall;
+  SuggestCommitMessage(argument: _verdor_core_v1_SuggestCommitMessageRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_SuggestCommitMessageResponse__Output>): grpc.ClientUnaryCall;
+  SuggestCommitMessage(argument: _verdor_core_v1_SuggestCommitMessageRequest, callback: grpc.requestCallback<_verdor_core_v1_SuggestCommitMessageResponse__Output>): grpc.ClientUnaryCall;
+  suggestCommitMessage(argument: _verdor_core_v1_SuggestCommitMessageRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_SuggestCommitMessageResponse__Output>): grpc.ClientUnaryCall;
+  suggestCommitMessage(argument: _verdor_core_v1_SuggestCommitMessageRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_SuggestCommitMessageResponse__Output>): grpc.ClientUnaryCall;
+  suggestCommitMessage(argument: _verdor_core_v1_SuggestCommitMessageRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_SuggestCommitMessageResponse__Output>): grpc.ClientUnaryCall;
+  suggestCommitMessage(argument: _verdor_core_v1_SuggestCommitMessageRequest, callback: grpc.requestCallback<_verdor_core_v1_SuggestCommitMessageResponse__Output>): grpc.ClientUnaryCall;
+  
   UpdateSessionSkills(argument: _verdor_core_v1_UpdateSessionSkillsRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_UpdateSessionSkillsResponse__Output>): grpc.ClientUnaryCall;
   UpdateSessionSkills(argument: _verdor_core_v1_UpdateSessionSkillsRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_UpdateSessionSkillsResponse__Output>): grpc.ClientUnaryCall;
   UpdateSessionSkills(argument: _verdor_core_v1_UpdateSessionSkillsRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_UpdateSessionSkillsResponse__Output>): grpc.ClientUnaryCall;
@@ -261,6 +272,8 @@ export interface WorkspaceServiceHandlers extends grpc.UntypedServiceImplementat
   
   StageWorkspaceFiles: grpc.handleUnaryCall<_verdor_core_v1_StageWorkspaceFilesRequest__Output, _verdor_core_v1_StageWorkspaceFilesResponse>;
   
+  SuggestCommitMessage: grpc.handleUnaryCall<_verdor_core_v1_SuggestCommitMessageRequest__Output, _verdor_core_v1_SuggestCommitMessageResponse>;
+  
   UpdateSessionSkills: grpc.handleUnaryCall<_verdor_core_v1_UpdateSessionSkillsRequest__Output, _verdor_core_v1_UpdateSessionSkillsResponse>;
   
   WatchWorkspaceDirs: grpc.handleUnaryCall<_verdor_core_v1_WatchWorkspaceDirsRequest__Output, _verdor_core_v1_WatchWorkspaceDirsResponse>;
@@ -287,6 +300,7 @@ export interface WorkspaceServiceDefinition extends grpc.ServiceDefinition {
   RemoveWorktree: MethodDefinition<_verdor_core_v1_RemoveWorktreeRequest, _verdor_core_v1_RemoveWorktreeResponse, _verdor_core_v1_RemoveWorktreeRequest__Output, _verdor_core_v1_RemoveWorktreeResponse__Output>
   ScanLocalSkills: MethodDefinition<_verdor_core_v1_ScanLocalSkillsRequest, _verdor_core_v1_ScanLocalSkillsResponse, _verdor_core_v1_ScanLocalSkillsRequest__Output, _verdor_core_v1_ScanLocalSkillsResponse__Output>
   StageWorkspaceFiles: MethodDefinition<_verdor_core_v1_StageWorkspaceFilesRequest, _verdor_core_v1_StageWorkspaceFilesResponse, _verdor_core_v1_StageWorkspaceFilesRequest__Output, _verdor_core_v1_StageWorkspaceFilesResponse__Output>
+  SuggestCommitMessage: MethodDefinition<_verdor_core_v1_SuggestCommitMessageRequest, _verdor_core_v1_SuggestCommitMessageResponse, _verdor_core_v1_SuggestCommitMessageRequest__Output, _verdor_core_v1_SuggestCommitMessageResponse__Output>
   UpdateSessionSkills: MethodDefinition<_verdor_core_v1_UpdateSessionSkillsRequest, _verdor_core_v1_UpdateSessionSkillsResponse, _verdor_core_v1_UpdateSessionSkillsRequest__Output, _verdor_core_v1_UpdateSessionSkillsResponse__Output>
   WatchWorkspaceDirs: MethodDefinition<_verdor_core_v1_WatchWorkspaceDirsRequest, _verdor_core_v1_WatchWorkspaceDirsResponse, _verdor_core_v1_WatchWorkspaceDirsRequest__Output, _verdor_core_v1_WatchWorkspaceDirsResponse__Output>
   WriteWorkspaceFile: MethodDefinition<_verdor_core_v1_WriteWorkspaceFileRequest, _verdor_core_v1_WriteWorkspaceFileResponse, _verdor_core_v1_WriteWorkspaceFileRequest__Output, _verdor_core_v1_WriteWorkspaceFileResponse__Output>

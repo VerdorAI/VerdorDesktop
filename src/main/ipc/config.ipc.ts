@@ -9,6 +9,7 @@ import type {
   ResolveModelMetadataInput,
   SetMcpServerEnabledInput,
   SetProviderAuthInput,
+  TestCapabilityModelInput,
   TestProviderConnectionInput,
   UpdateHarnessConfigInput,
   UpdateSettingsInput,
@@ -58,6 +59,13 @@ export function registerConfigIpc(manager: ConnectionManager): string[] {
     IPC_INVOKE.configTestProviderConnection,
     (_evt, req: TestProviderConnectionInput) => bridge.testProviderConnection(req),
   );
+  ipcMain.handle(
+    IPC_INVOKE.configTestCapabilityModel,
+    (_evt, req?: TestCapabilityModelInput) => bridge.testCapabilityModel(req),
+  );
+  ipcMain.handle(IPC_INVOKE.configGetPlatformAICapabilityStatus, () =>
+    bridge.getPlatformAICapabilityStatus(),
+  );
   ipcMain.handle(IPC_INVOKE.configFetchProviderModels, (_evt, req: FetchProviderModelsInput) =>
     bridge.fetchProviderModels(req),
   );
@@ -100,6 +108,8 @@ export function registerConfigIpc(manager: ConnectionManager): string[] {
     IPC_INVOKE.configSetProviderAuth,
     IPC_INVOKE.configDeleteProviderAuth,
     IPC_INVOKE.configTestProviderConnection,
+    IPC_INVOKE.configTestCapabilityModel,
+    IPC_INVOKE.configGetPlatformAICapabilityStatus,
     IPC_INVOKE.configFetchProviderModels,
     IPC_INVOKE.configListProviderPresets,
     IPC_INVOKE.configResolveModelMetadata,

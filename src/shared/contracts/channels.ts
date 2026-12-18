@@ -81,6 +81,12 @@ export const IPC_INVOKE = {
   /** SessionService：拉取指定会话的近期消息窗口、待审批项与近期事件快照。 */
   sessionGetSnapshot: 'verdor:session:get-snapshot',
   sessionClearRecap: 'verdor:session:clear-recap',
+  /** SessionService：按需立即生成或刷新会话回顾（design/0067）。 */
+  sessionRefreshRecap: 'verdor:session:refresh-recap',
+  /** SessionService：基于最近可见问答按需重新生成候选会话标题（design/0067）。 */
+  sessionRegenerateTitle: 'verdor:session:regenerate-title',
+  /** SessionService：基于会话主题按需生成标签建议候选（design/0067）。 */
+  sessionSuggestTags: 'verdor:session:suggest-tags',
   /** SessionService：读取、写入与删除持久化输入框草稿（BUG 0133）。 */
   sessionGetComposerDraft: 'verdor:session:get-composer-draft',
   sessionUpsertComposerDraft: 'verdor:session:upsert-composer-draft',
@@ -183,6 +189,8 @@ export const IPC_INVOKE = {
   workspaceDiscardFiles: 'verdor:workspace:discard-files',
   /** WorkspaceService：提交已暂存工作区变更。 */
   workspaceCommitChanges: 'verdor:workspace:commit-changes',
+  /** WorkspaceService：基于已暂存非敏感 Diff 生成提交说明草稿（内置高阶能力优先、插件协同，design/0067）。 */
+  workspaceSuggestCommitMessage: 'verdor:workspace:suggest-commit-message',
   /** WorkspaceService：按层列出工作区目录内容。 */
   workspaceListDirectory: 'verdor:workspace:list-directory',
   /** WorkspaceService：安全直读工作区文件正文或白名单图片。 */
@@ -243,6 +251,10 @@ export const IPC_INVOKE = {
   configDeleteProviderAuth: 'verdor:config:delete-provider-auth',
   /** ConfigService：按协议方言执行服务商鉴权连通测速（支持草稿内存试测）。 */
   configTestProviderConnection: 'verdor:config:test-provider-connection',
+  /** ConfigService：对所选高阶能力模型发起最小真实 Complete 试测（design/0067）。 */
+  configTestCapabilityModel: 'verdor:config:test-capability-model',
+  /** ConfigService：读取平台高阶能力实时就绪态及最近 20 条脱敏后台调用记录（design/0067）。 */
+  configGetPlatformAICapabilityStatus: 'verdor:config:get-platform-ai-capability-status',
   /** ConfigService：按协议方言在线拉取服务商可用模型列表并富化元信息。 */
   configFetchProviderModels: 'verdor:config:fetch-provider-models',
   /** ConfigService：获取守护进程权威内置的预置模型服务商模板清单。 */
@@ -333,6 +345,8 @@ export const IPC_INVOKE = {
   projectListRegisteredRepos: 'verdor:project:list-registered-repos',
   /** ProjectService：请求名称建议。 */
   projectSuggestRepoName: 'verdor:project:suggest-repo-name',
+  /** ProjectService：按需生成已有项目的用途简介建议，不直接写库（design/0067）。 */
+  projectSuggestRepoDescription: 'verdor:project:suggest-repo-description',
   /** ProjectService：确认并应用项目名。 */
   projectApplyRepoName: 'verdor:project:apply-repo-name',
   /** 设备工作区：读取、保存、删除和追加到已有会话。 */

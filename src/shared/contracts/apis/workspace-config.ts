@@ -33,6 +33,7 @@ import type {
   GetFileDiffResponse__Output,
   GetGitStatusResponse__Output,
   GetIdentityResponse__Output,
+  GetPlatformAICapabilityStatusResponse__Output,
   HarnessConfigSummary__Output,
   ImportSkillInput,
   ImportSkillResult,
@@ -68,6 +69,10 @@ import type {
   StageWorkspaceFilesInput,
   StageWorkspaceFilesResponse__Output,
   StreamErrorEvent,
+  SuggestCommitMessageInput,
+  SuggestCommitMessageResponse__Output,
+  TestCapabilityModelInput,
+  TestCapabilityModelResponse__Output,
   TestProviderConnectionInput,
   TestProviderConnectionResponse__Output,
   UpdateHarnessConfigInput,
@@ -171,6 +176,11 @@ export interface WorkspaceDirectBridge {
   commitWorkspaceChanges(
     req: CommitWorkspaceChangesInput,
   ): Promise<CommitWorkspaceChangesResponse__Output>;
+
+  /** 基于已暂存非敏感 Diff 生成提交说明草稿（内置高阶能力优先、插件协同，`design/0067`）。 */
+  suggestCommitMessage?(
+    req: SuggestCommitMessageInput,
+  ): Promise<SuggestCommitMessageResponse__Output>;
 
   /** 按层读取工作区受控目录内容（遵循 `os.Root` 沙箱与 `.gitignore` 规则）。 */
   listDirectory(req: ListDirectoryInput): Promise<ListDirectoryResponse__Output>;
@@ -287,6 +297,14 @@ export interface ConfigDesktopApi {
     req: TestProviderConnectionInput,
   ): Promise<TestProviderConnectionResponse__Output>;
 
+  /** 对已配置高阶能力模型执行最小真实 Complete 试测（`design/0067`）。 */
+  testCapabilityModel?(
+    req?: TestCapabilityModelInput,
+  ): Promise<TestCapabilityModelResponse__Output>;
+
+  /** 读取平台内置高阶能力实时状态与最近 20 条脱敏调用记录（`design/0067`）。 */
+  getPlatformAICapabilityStatus?(): Promise<GetPlatformAICapabilityStatusResponse__Output>;
+
   /** 按协议方言在线拉取服务商可用模型列表并富化元信息。 */
   fetchProviderModels?(
     req: FetchProviderModelsInput,
@@ -337,6 +355,12 @@ export interface ConfigWriteBridge {
   testProviderConnection(
     req: TestProviderConnectionInput,
   ): Promise<TestProviderConnectionResponse__Output>;
+  /** 对已配置高阶能力模型执行最小真实 Complete 试测（`design/0067`）。 */
+  testCapabilityModel?(
+    req?: TestCapabilityModelInput,
+  ): Promise<TestCapabilityModelResponse__Output>;
+  /** 读取平台内置高阶能力实时状态与最近 20 条脱敏调用记录（`design/0067`）。 */
+  getPlatformAICapabilityStatus?(): Promise<GetPlatformAICapabilityStatusResponse__Output>;
   /** 按协议方言在线拉取服务商可用模型列表并富化元信息。 */
   fetchProviderModels(
     req: FetchProviderModelsInput,

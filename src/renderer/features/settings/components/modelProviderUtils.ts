@@ -1,8 +1,14 @@
 /**
  * `[Renderer]` 设置页「智能体与模型」服务商与 Bamboo 能力配置的纯格式化与状态判定辅助。
+ *
+ * @remarks
+ * 对应设计与规范见 `design/0030`、`design/0053`、`design/0067` 与 `spec/0007`。
  */
 
-import type { ModelProviderSummary__Output } from '@shared/types/index';
+import type {
+  GetConfigSummaryResponse__Output,
+  ModelProviderSummary__Output,
+} from '@shared/types/index';
 
 // ==============================
 // 导出常量配置项
@@ -18,56 +24,140 @@ export const BAMBOO_THINKING_OPTIONS = [
 
 export type BambooThinkingLevel = (typeof BAMBOO_THINKING_OPTIONS)[number]['value'];
 
-/** Bamboo 平台内置高阶能力子项清单。 */
+/** 旧版守护进程增量探测的三项辅助能力键名。 */
 export type BambooAssistanceKey = 'project_rename' | 'project_description' | 'session_recap';
 
+/** 全部 7 项平台内置高阶能力键名联合类型（`design/0067`）。 */
+export type BambooCapabilityFeatureKey =
+  | 'auto_title'
+  | 'session_recap'
+  | 'auto_tag'
+  | 'context_summary'
+  | 'commit_assist'
+  | 'project_rename'
+  | 'project_description';
+
+/** 单条平台内置高阶能力配置项展示元数据。 */
 export interface BambooCapabilityFeatureItem {
-  readonly key: 'auto_title' | 'auto_tag' | 'context_summary' | 'commit_assist' | BambooAssistanceKey;
+  readonly key: BambooCapabilityFeatureKey;
   readonly label: string;
   readonly description: string;
 }
 
-export const BAMBOO_CAPABILITY_FEATURES: readonly BambooCapabilityFeatureItem[] = [
+/**
+ * 全部 7 项平台内置高阶能力的权威展示清单（按统一展示顺序排列，覆盖全部主对话，`design/0067`）。
+ */
+export const PLATFORM_CAPABILITY_FEATURES: readonly BambooCapabilityFeatureItem[] = [
   {
     key: 'auto_title',
     label: '自动生成会话标题',
-    description: '首轮对话后自动总结简短清晰的会话标题',
-  },
-  {
-    key: 'auto_tag',
-    label: '智能标签建议',
-    description: '根据对话主题提供会话标签建议',
-  },
-  {
-    key: 'context_summary',
-    label: '对话摘要与压缩辅助',
-    description: '在长对话中辅助生成精炼的上下文摘要',
-  },
-  {
-    key: 'commit_assist',
-    label: '提交信息建议',
-    description: '结合当前改动草拟简洁规范的提交说明',
-  },
-] as const;
-
-/** 仅展示当前节点已接通的能力，不以存量开关推断支持情况。 */
-export const BAMBOO_ASSISTANCE_FEATURES = [
-  {
-    key: 'project_rename',
-    label: '建议项目名称',
-    description: '请求建议时发送当前名称、标签和已有描述，确认后才改名。',
-  },
-  {
-    key: 'project_description',
-    label: '自动生成项目描述',
-    description: '添加项目时另行勾选后，发送名称、标签和 README 开头。',
+    description: '所有主对话首轮问答后发送首轮内容生成简短清晰的对话标题，手动改名后将锁定，也可在编辑对话中重新生成。',
   },
   {
     key: 'session_recap',
     label: '自动回顾',
-    description: 'Bamboo 主对话完成后发送上次回顾与最近最多 6 轮可见问答。',
+    description: '所有主对话完成并停顿片刻后发送上次回顾与近期可见问答，整理进展、下一步与阻碍，随时可刷新或清除。',
   },
-] as const satisfies readonly BambooCapabilityFeatureItem[];
+  {
+    key: 'auto_tag',
+    label: '智能标签建议',
+    description: '所有主对话首轮完成后或按需发送近期问答与已有标签名，自动或手动推荐匹配标签。',
+  },
+  {
+    key: 'context_summary',
+    label: '对话摘要与压缩辅助',
+    description: '在长对话压缩与跨智能体切换接续时发送较早历史内容，生成精炼上下文摘要。',
+  },
+  {
+    key: 'commit_assist',
+    label: '提交信息建议',
+    description: '在提交区域点击生成草稿时发送已暂存的非敏感改动内容，草拟简洁规范的提交说明，不自动提交。',
+  },
+  {
+    key: 'project_rename',
+    label: '建议项目名称',
+    description: '在项目库或任意主对话中请求建议时发送项目名称、标签与简介，确认后才改名。',
+  },
+  {
+    key: 'project_description',
+    label: '自动生成项目描述',
+    description: '添加或编辑项目时按需发送名称、标签与项目 README 开头，生成一句用途简介且不覆盖手写内容。',
+  },
+] as const;
+
+const FEATURE_BY_KEY = new Map<BambooCapabilityFeatureKey, BambooCapabilityFeatureItem>(
+  PLATFORM_CAPABILITY_FEATURES.map((item) => [item.key, item]),
+);
+
+/** 旧版守护进程基础 4 项平台高阶能力清单（与 {@link PLATFORM_CAPABILITY_FEATURES} 共享文案真源）。 */
+export const BAMBOO_CAPABILITY_FEATURES: readonly BambooCapabilityFeatureItem[] = [
+  FEATURE_BY_KEY.get('auto_title')!,
+  FEATURE_BY_KEY.get('auto_tag')!,
+  FEATURE_BY_KEY.get('context_summary')!,
+  FEATURE_BY_KEY.get('commit_assist')!,
+] as const;
+
+/** 旧版守护进程经 `bambooAssistanceSupported` 探测的三项辅助能力清单。 */
+export const BAMBOO_ASSISTANCE_FEATURES: readonly BambooCapabilityFeatureItem[] = [
+  FEATURE_BY_KEY.get('project_rename')!,
+  FEATURE_BY_KEY.get('project_description')!,
+  FEATURE_BY_KEY.get('session_recap')!,
+] as const;
+
+/**
+ * 依据当前设备服务的能力自省清单解析应展示的平台高阶能力子项。
+ *
+ * @remarks
+ * 新版服务优先按 `supportedPlatformCapabilities` 门控并依 {@link PLATFORM_CAPABILITY_FEATURES}
+ * 统一顺序展示；当连接旧版服务返回空数组时，自动回退至 `bambooAssistanceSupported` + 基础 4 项逻辑。
+ */
+export function resolveSupportedPlatformCapabilityFeatures(
+  summary?: Pick<
+    GetConfigSummaryResponse__Output,
+    'supportedPlatformCapabilities' | 'bambooAssistanceSupported'
+  > | null,
+): readonly BambooCapabilityFeatureItem[] {
+  const declared = summary?.supportedPlatformCapabilities ?? [];
+  if (declared.length > 0) {
+    const supportedSet = new Set(declared);
+    return PLATFORM_CAPABILITY_FEATURES.filter((item) => supportedSet.has(item.key));
+  }
+  if (summary?.bambooAssistanceSupported === true) {
+    return [...BAMBOO_ASSISTANCE_FEATURES, ...BAMBOO_CAPABILITY_FEATURES];
+  }
+  return BAMBOO_CAPABILITY_FEATURES;
+}
+
+/** 将后台调用记录中的能力键名映射为自然中文标签（严禁向界面裸露内部键名）。 */
+export function formatPlatformCapabilityLabel(feature?: string | null): string {
+  const key = (feature ?? '').trim();
+  const matched = FEATURE_BY_KEY.get(key as BambooCapabilityFeatureKey);
+  if (matched) return matched.label;
+  if (key === 'capability_test') return '模型测试调用';
+  if (key === 'diagnostic_assist') return '异常原因辅助分析';
+  return '平台高阶能力';
+}
+
+/** 将后台调用记录的触发来源映射为面向用户的简洁中文文案。 */
+export function formatPlatformActivityTriggerLabel(trigger?: string | null): string {
+  const value = (trigger ?? '').trim().toLowerCase();
+  if (value === 'auto') return '自动触发';
+  if (value === 'manual') return '手动触发';
+  if (value === 'test') return '测试调用';
+  return '后台调用';
+}
+
+/** 将后台调用记录的执行状态映射为语义徽章文案与配色变体。 */
+export function formatPlatformActivityStatusMeta(status?: string | null): {
+  readonly label: string;
+  readonly variant: 'default' | 'destructive' | 'muted' | 'secondary';
+} {
+  const value = (status ?? '').trim().toLowerCase();
+  if (value === 'ok') return { label: '成功', variant: 'default' };
+  if (value === 'failed') return { label: '失败', variant: 'destructive' };
+  if (value === 'skipped') return { label: '已跳过', variant: 'muted' };
+  return { label: '已记录', variant: 'secondary' };
+}
 
 /** 支持选择的接口协议选项。 */
 export const PROVIDER_API_PROTOCOL_OPTIONS = [

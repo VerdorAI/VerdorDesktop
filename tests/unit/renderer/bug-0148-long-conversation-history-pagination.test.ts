@@ -121,6 +121,7 @@ function makeSnapshot(
     rightSideState: null,
     deliveryQueue: null,
     recap: null,
+    recapStatus: null,
   };
 }
 

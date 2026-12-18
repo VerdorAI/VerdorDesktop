@@ -24,6 +24,7 @@ import type { ScanLocalSkillsResponse__Output } from '../gen/verdor/core/v1/Scan
 import type { SkillInfo, SkillInfo__Output } from '../gen/verdor/core/v1/SkillInfo';
 import type { SlashCommandInfo__Output } from '../gen/verdor/core/v1/SlashCommandInfo';
 import type { StageWorkspaceFilesResponse__Output } from '../gen/verdor/core/v1/StageWorkspaceFilesResponse';
+import type { SuggestCommitMessageResponse__Output } from '../gen/verdor/core/v1/SuggestCommitMessageResponse';
 import type { UpdateSessionSkillsResponse__Output } from '../gen/verdor/core/v1/UpdateSessionSkillsResponse';
 import type { WatchWorkspaceDirsResponse__Output } from '../gen/verdor/core/v1/WatchWorkspaceDirsResponse';
 import type { WorkspaceFsChangedNotice__Output } from '../gen/verdor/core/v1/WorkspaceFsChangedNotice';
@@ -54,6 +55,7 @@ export type {
   SkillInfo__Output,
   SlashCommandInfo__Output,
   StageWorkspaceFilesResponse__Output,
+  SuggestCommitMessageResponse__Output,
   UpdateSessionSkillsResponse__Output,
   WatchWorkspaceDirsResponse__Output,
   WorkspaceFsChangedNotice__Output,
@@ -127,6 +129,15 @@ export interface CommitWorkspaceChangesInput {
   readonly message: string;
   /** 是否执行 `--amend` 追加修正上一次提交。 */
   readonly amend?: boolean;
+}
+
+/** 基于已暂存变更生成提交说明草稿的统一请求载荷（`design/0067`）。 */
+export interface SuggestCommitMessageInput {
+  readonly workspaceRoot: string;
+  readonly projectId?: string;
+  readonly mountId?: string;
+  readonly locale?: string;
+  readonly preferSource?: 'auto' | 'builtin' | 'plugin';
 }
 
 /** 按层列出工作区目录条目的请求参数（`design/0010`）。 */

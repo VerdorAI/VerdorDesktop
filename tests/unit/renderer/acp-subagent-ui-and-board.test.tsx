@@ -292,6 +292,7 @@ describe('ACP SubAgent 分类、状态归约、时间线与实况看板协同', 
       hasMoreMessages: false,
       oldestMessageSeq: '0',
       recap: null,
+      recapStatus: null,
       externalSubagents: [
         {
           subagentId: 'child-acp-1',
@@ -1178,6 +1179,7 @@ describe('ACP SubAgent 分类、状态归约、时间线与实况看板协同', 
       hasMoreMessages: false,
       oldestMessageSeq: '1',
       recap: null,
+      recapStatus: null,
       externalSubagents: [
         {
           subagentId: 'sub-hist-1',

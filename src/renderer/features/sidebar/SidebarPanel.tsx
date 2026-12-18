@@ -36,7 +36,6 @@ import { ArchiveList, ArchiveToggle } from '@/features/archive/ArchiveList';
 import { useArchiveStore } from '@/stores/archive.store';
 import { ProjectTree } from './ProjectTree';
 import { useHoverPlate } from '@/components/ui/useHoverPlate';
-import { ActiveSessionRecap } from './SessionRecapCard';
 import { countSidebarSessionKinds } from './projectTreeHelpers';
 
 // ==============================
@@ -638,7 +637,6 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
         data-slot="sidebar-footer"
         className={integrated ? 'shrink-0 px-2 pt-2.5 pb-3' : 'shrink-0 space-y-1.5 border-t border-sidebar-border p-2.5'}
       >
-        {!integrated && <ActiveSessionRecap />}
         <div className="flex items-center justify-between gap-1 rounded-lg px-1 py-0.5">
           <NodeSwitcher
             onOpenNodes={handleOpenNodes}

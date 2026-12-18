@@ -30,7 +30,7 @@ it('已落库的历史回合仍可恢复最新队列快照，清空事件不会�
   const hydrate = (clear: boolean) => hydrateSessionSnapshot({
     deliveryQueue: null,
     session: makeSessionSummary({ activeTurnId: '', turnStatus: 'TURN_STATUS_COMPLETED' }),
-    latestSeq: '4', recap: null, pendingApprovals: [], externalSubagents: [], availableCommands: [],
+    latestSeq: '4', recap: null, recapStatus: null, pendingApprovals: [], externalSubagents: [], availableCommands: [],
     oldestMessageSeq: '1', hasMoreMessages: false,
     continuationMarkers: [], activeContinuation: null, approvalExecutions: [], runtimeState: null, composerDraft: null, rightSideState: null,
     messages: [{

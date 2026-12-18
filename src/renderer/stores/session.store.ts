@@ -49,7 +49,11 @@ import {
   hydrateSessionFromServer,
   resetCoordinatorForNodeSwitch,
 } from './right-side-session.coordinator';
-import { beginRecapSelection, refreshVisibleRecap } from './session-recap';
+import {
+  beginRecapSelection,
+  cancelRecapSelection,
+  refreshVisibleRecap,
+} from './session-recap';
 import { useUiStore } from './ui.store';
 import { useUsageStore } from './usage.store';
 import { useWorkspaceStore } from './workspace.store';
@@ -1171,7 +1175,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
       if (!isCurrentActive) {
         return hydrated;
       }
-      acceptRecap(snapshot.recap);
+      acceptRecap(snapshot.recap, snapshot.recapStatus ?? null);
       const connState = useConnectionStore.getState();
       const draftNodeKey =
         connState.activeNodeId || connState.connection.endpointAddress || 'default';
@@ -1275,6 +1279,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
       await client.watchSession(sessionId, hydrated.latestSeq || '0');
       return hydrated;
     } catch (err) {
+      cancelRecapSelection(sessionId);
       const existingSummary = findSessionSummaryInStore(sessionId, get());
       if (isSessionNotFoundError(err)) {
         markSessionRecentlyDeleted(sessionId);
@@ -2420,7 +2425,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
     if (frame.payload === 'sessionChanged') {
       const changed = frame.sessionChanged;
       if (changed?.action === 'recap_updated') {
-        refreshVisibleRecap(changed.sessionId);
+        if (changed.sessionId) refreshVisibleRecap(changed.sessionId, 'update');
         return;
       }
       if (changed?.action === 'read_seq_updated') {

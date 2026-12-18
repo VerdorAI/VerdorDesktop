@@ -55,6 +55,8 @@ import {
   type ReadContinuationPreviewResponse__Output,
   type RedoSessionInput,
   type RedoSessionResponse__Output,
+  type RefreshSessionRecapResponse__Output,
+  type RegenerateSessionTitleResponse__Output,
   type RollbackSessionInput,
   type RollbackSessionResponse__Output,
   type SendSessionCommandInput,
@@ -62,6 +64,7 @@ import {
   type SessionRightSideRecordDto,
   type SessionSummary__Output,
   type SessionTagDefinition__Output,
+  type SuggestSessionTagsResponse__Output,
   type UpdateSessionMetadataInput,
   type UpsertSessionRightSideStateInput,
   type UpsertSessionRightSideStateResult,
@@ -96,6 +99,7 @@ function buildCreateSessionPayload(req: CreateSessionInput) {
     workspaceRoot: req.workspaceRoot ?? '',
     harnessKind: req.harnessKind,
     title: req.title ?? '',
+    ...(req.titleIsPreview ? { titleIsPreview: true } : {}),
     worktreeMode: req.worktreeMode ?? 'WORKTREE_MODE_NONE',
     worktreeBranch: req.worktreeBranch ?? '',
     modelProvider: req.modelProvider ?? '',
@@ -376,6 +380,7 @@ export class SessionRpcService {
             externalSubagents: res.externalSubagents ?? [],
             availableCommands: res.availableCommands ?? [],
             recap: res.recap ?? null,
+            recapStatus: res.recapStatus ?? null,
             continuationMarkers: Array.isArray(res.continuationMarkers)
               ? res.continuationMarkers.map((item) => normalizeContinuationMarkerProto(item))
               : [],
@@ -399,6 +404,70 @@ export class SessionRpcService {
         conn.buildMetadata(),
         conn.buildCallOptions(),
         (err) => (err ? reject(formatGrpcError(err)) : resolve()),
+      );
+    });
+  }
+
+  /** 按需立即生成或刷新指定主对话的回顾（`design/0067`）。 */
+  public refreshSessionRecap(
+    sessionId: string,
+    nodeId?: string,
+  ): Promise<RefreshSessionRecapResponse__Output> {
+    const conn = this.pool.require('SessionService', nodeId);
+    return new Promise((resolve, reject) => {
+      conn.session.refreshSessionRecap(
+        { sessionId },
+        conn.buildMetadata(),
+        conn.buildCallOptions(),
+        (err, res) =>
+          err
+            ? reject(formatGrpcError(err))
+            : resolve({
+                recap: res?.recap ?? null,
+                status: res?.status ?? null,
+              }),
+      );
+    });
+  }
+
+  /** 按需重新生成指定主对话的候选标题，不直接写入（`design/0067`）。 */
+  public regenerateSessionTitle(
+    sessionId: string,
+    nodeId?: string,
+  ): Promise<RegenerateSessionTitleResponse__Output> {
+    const conn = this.pool.require('SessionService', nodeId);
+    return new Promise((resolve, reject) => {
+      conn.session.regenerateSessionTitle(
+        { sessionId },
+        conn.buildMetadata(),
+        conn.buildCallOptions(),
+        (err, res) =>
+          err
+            ? reject(formatGrpcError(err))
+            : resolve({
+                suggestedTitle: res?.suggestedTitle ?? '',
+              }),
+      );
+    });
+  }
+
+  /** 按需生成指定主对话的智能标签候选，不直接写入（`design/0067`）。 */
+  public suggestSessionTags(
+    sessionId: string,
+    nodeId?: string,
+  ): Promise<SuggestSessionTagsResponse__Output> {
+    const conn = this.pool.require('SessionService', nodeId);
+    return new Promise((resolve, reject) => {
+      conn.session.suggestSessionTags(
+        { sessionId },
+        conn.buildMetadata(),
+        conn.buildCallOptions(),
+        (err, res) =>
+          err
+            ? reject(formatGrpcError(err))
+            : resolve({
+                suggestions: Array.isArray(res?.suggestions) ? res.suggestions : [],
+              }),
       );
     });
   }

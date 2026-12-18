@@ -57,6 +57,7 @@ import type {
   GetSessionSnapshotResponse__Output,
   GetTurnCheckpointDiffInput,
   GetTurnCheckpointDiffResponse__Output,
+  GetPlatformAICapabilityStatusResponse__Output,
   GetUsageOverviewInput,
   HandshakeResponse__Output,
   HarnessConfigSummary__Output,
@@ -128,11 +129,19 @@ import type {
   ResolvePluginMentionResult,
   SuggestPluginCommitMessageInput,
   SuggestPluginCommitMessageResult,
+  SuggestCommitMessageInput,
+  SuggestCommitMessageResponse__Output,
+  SuggestSessionTagsResponse__Output,
+  TestCapabilityModelInput,
+  TestCapabilityModelResponse__Output,
   RedoSessionInput,
   RedoSessionResponse__Output,
   RefreshProviderQuotaInput,
   RefreshProviderQuotaResult,
+  RefreshSessionRecapResponse__Output,
+  RegenerateSessionTitleResponse__Output,
   RegisteredRepo__Output,
+  RepoDescriptionSuggestion,
   ApplyRepoNameInput,
   AddWorkspaceToSessionInput,
   AddWorkspaceToSessionResult,
@@ -711,6 +720,30 @@ export class VerdorRpcFacade extends EventEmitter {
     return this.sessionService.clearSessionRecap(sessionId, nodeId);
   }
 
+  /** 按需立即生成或刷新会话回顾（`design/0067`）。 */
+  public refreshSessionRecap(
+    sessionId: string,
+    nodeId?: string,
+  ): Promise<RefreshSessionRecapResponse__Output> {
+    return this.sessionService.refreshSessionRecap(sessionId, nodeId);
+  }
+
+  /** 按需重新生成会话候选标题，不直接写入（`design/0067`）。 */
+  public regenerateSessionTitle(
+    sessionId: string,
+    nodeId?: string,
+  ): Promise<RegenerateSessionTitleResponse__Output> {
+    return this.sessionService.regenerateSessionTitle(sessionId, nodeId);
+  }
+
+  /** 按需生成会话智能标签候选，不直接写入（`design/0067`）。 */
+  public suggestSessionTags(
+    sessionId: string,
+    nodeId?: string,
+  ): Promise<SuggestSessionTagsResponse__Output> {
+    return this.sessionService.suggestSessionTags(sessionId, nodeId);
+  }
+
   /** 读取持久化输入框草稿（BUG 0133）。 */
   public getComposerDraft(draftKey: string, nodeId?: string): Promise<ComposerDraft__Output | null> {
     return this.sessionService.getComposerDraft(draftKey, nodeId);
@@ -1045,6 +1078,14 @@ export class VerdorRpcFacade extends EventEmitter {
     return this.workspaceService.commitWorkspaceChanges(req, nodeId);
   }
 
+  /** 基于已暂存非敏感 Diff 生成提交说明草稿（内置高阶能力优先、插件协同，`design/0067`）。 */
+  public suggestCommitMessage(
+    req: SuggestCommitMessageInput,
+    nodeId?: string,
+  ): Promise<SuggestCommitMessageResponse__Output> {
+    return this.workspaceService.suggestCommitMessage(req, nodeId);
+  }
+
   /** 读取工作区目录内容，详见 {@link WorkspaceRpcService.listDirectory}。 */
   public listDirectory(req: ListDirectoryInput, nodeId?: string): Promise<ListDirectoryResponse__Output> {
     return this.workspaceService.listDirectory(req, nodeId);
@@ -1179,6 +1220,21 @@ export class VerdorRpcFacade extends EventEmitter {
     nodeId?: string,
   ): Promise<TestProviderConnectionResponse__Output> {
     return this.configService.testProviderConnection(req, nodeId);
+  }
+
+  /** 对已配置高阶能力模型发起最小真实 Complete 试测（`design/0067`）。 */
+  public testCapabilityModel(
+    req?: TestCapabilityModelInput,
+    nodeId?: string,
+  ): Promise<TestCapabilityModelResponse__Output> {
+    return this.configService.testCapabilityModel(req, nodeId);
+  }
+
+  /** 查询平台内置高阶能力实时状态及最近 20 条脱敏后台调用记录（`design/0067`）。 */
+  public getPlatformAICapabilityStatus(
+    nodeId?: string,
+  ): Promise<GetPlatformAICapabilityStatusResponse__Output> {
+    return this.configService.getPlatformAICapabilityStatus(nodeId);
   }
 
   /** 在线拉取服务商可用模型列表，详见 {@link ConfigRpcService.fetchProviderModels}。 */
@@ -1453,6 +1509,14 @@ export class VerdorRpcFacade extends EventEmitter {
   /** 仅生成项目名称建议。 */
   public suggestRepoName(repoId: string, nodeId?: string): Promise<RepoNameSuggestion> {
     return this.projectService.suggestRepoName(repoId, nodeId);
+  }
+
+  /** 仅生成项目简介建议（`design/0067`）。 */
+  public suggestRepoDescription(
+    repoId: string,
+    nodeId?: string,
+  ): Promise<RepoDescriptionSuggestion> {
+    return this.projectService.suggestRepoDescription(repoId, nodeId);
   }
 
   /** 按用户确认的版本更新项目名称。 */

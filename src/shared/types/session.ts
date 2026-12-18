@@ -72,6 +72,8 @@ import type { ReadContinuationPreviewRequest, ReadContinuationPreviewRequest__Ou
 import type { ReadContinuationPreviewResponse, ReadContinuationPreviewResponse__Output } from '../gen/verdor/core/v1/ReadContinuationPreviewResponse';
 import type { RedoSessionRequest } from '../gen/verdor/core/v1/RedoSessionRequest';
 import type { RedoSessionResponse, RedoSessionResponse__Output } from '../gen/verdor/core/v1/RedoSessionResponse';
+import type { RefreshSessionRecapResponse__Output } from '../gen/verdor/core/v1/RefreshSessionRecapResponse';
+import type { RegenerateSessionTitleResponse__Output } from '../gen/verdor/core/v1/RegenerateSessionTitleResponse';
 import type { RollbackMode } from '../gen/verdor/core/v1/RollbackMode';
 import type { RollbackSessionRequest } from '../gen/verdor/core/v1/RollbackSessionRequest';
 import type { RollbackSessionResponse, RollbackSessionResponse__Output } from '../gen/verdor/core/v1/RollbackSessionResponse';
@@ -80,6 +82,8 @@ import type { SendSessionCommandResponse, SendSessionCommandResponse__Output } f
 import type { SessionConfigChoice, SessionConfigChoice__Output } from '../gen/verdor/core/v1/SessionConfigChoice';
 import type { SessionConfigOption, SessionConfigOption__Output } from '../gen/verdor/core/v1/SessionConfigOption';
 import type { SessionForkPoint, SessionForkPoint__Output } from '../gen/verdor/core/v1/SessionForkPoint';
+import type { SessionRecapState, SessionRecapState__Output } from '../gen/verdor/core/v1/SessionRecapState';
+import type { SessionRecapStatus, SessionRecapStatus__Output } from '../gen/verdor/core/v1/SessionRecapStatus';
 import type { SessionRedoneEvent, SessionRedoneEvent__Output } from '../gen/verdor/core/v1/SessionRedoneEvent';
 import type { SessionRightSideChangedNotice, SessionRightSideChangedNotice__Output } from '../gen/verdor/core/v1/SessionRightSideChangedNotice';
 import type { SessionRightSideState, SessionRightSideState__Output } from '../gen/verdor/core/v1/SessionRightSideState';
@@ -89,6 +93,8 @@ import type { SessionServerFrame__Output } from '../gen/verdor/core/v1/SessionSe
 import type { SessionSummary, SessionSummary__Output } from '../gen/verdor/core/v1/SessionSummary';
 import type { SessionTagBinding, SessionTagBinding__Output } from '../gen/verdor/core/v1/SessionTagBinding';
 import type { SessionTagDefinition, SessionTagDefinition__Output } from '../gen/verdor/core/v1/SessionTagDefinition';
+import type { SessionTagSuggestion, SessionTagSuggestion__Output } from '../gen/verdor/core/v1/SessionTagSuggestion';
+import type { SuggestSessionTagsResponse__Output } from '../gen/verdor/core/v1/SuggestSessionTagsResponse';
 import type { SetSessionConfigOptionCommand, SetSessionConfigOptionCommand__Output } from '../gen/verdor/core/v1/SetSessionConfigOptionCommand';
 import type { SlashCommandInfo__Output } from '../gen/verdor/core/v1/SlashCommandInfo';
 import type { StoredMessage, StoredMessage__Output } from '../gen/verdor/core/v1/StoredMessage';
@@ -200,6 +206,15 @@ export type {
   RedoSessionRequest,
   RedoSessionResponse,
   RedoSessionResponse__Output,
+  RefreshSessionRecapResponse__Output,
+  RegenerateSessionTitleResponse__Output,
+  SessionRecapState,
+  SessionRecapState__Output,
+  SessionRecapStatus,
+  SessionRecapStatus__Output,
+  SessionTagSuggestion,
+  SessionTagSuggestion__Output,
+  SuggestSessionTagsResponse__Output,
   RollbackMode,
   RollbackSessionRequest,
   RollbackSessionResponse,
@@ -299,6 +314,8 @@ export interface CreateSessionInput {
   harnessKind: HarnessKind;
   /** 可选自定义会话初始标题；省略时由服务端或首轮输入推导。 */
   title?: string;
+  /** 标识初始标题是前端首条输入截断预览，允许平台高阶自动标题安全替换（`design/0067`）。 */
+  titleIsPreview?: boolean;
   /** 会话关联的 Git Worktree 隔离策略；省略时主进程默认传入 `'WORKTREE_MODE_NONE'`。 */
   worktreeMode?: WorktreeMode;
   /** 当使用或创建独立 Worktree 时指定的分支名。 */

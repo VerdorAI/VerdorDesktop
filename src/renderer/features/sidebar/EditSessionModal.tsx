@@ -1,11 +1,13 @@
 /**
- * `[Renderer]` 「编辑对话」一站式居中模态弹窗（`Z-40`，对应 `design/0027`）。
+ * `[Renderer]` 「编辑对话」一站式居中模态弹窗（`Z-40`，对应 `design/0027`、`design/0067`）。
  *
  * @remarks
  * 承接侧边栏右键菜单「编辑对话… / 管理与新建标签…」及悬浮卡编辑入口，一站式支持：
- * 1. **重命名对话标题**（优先写入服务端元数据；旧版服务端不支持时优雅回退至本机别名）；
+ * 1. **重命名对话标题**（优先写入服务端元数据；旧版服务端不支持时优雅回退至本机别名；
+ *    开启 `auto_title` 且高阶能力模型就绪时支持按需重新生成候选标题，仅回填草稿不越权保存）；
  * 2. **多选关联项目**（从项目库已登记仓库多选挂载，全部取消勾选时实时提示转为自由对话）；
- * 3. **会话标签勾选与内联「+ 新建标签」**（12 枚 Lucide 白名单图标 + 6 档纸墨语义色，不套二级弹窗；
+ * 3. **会话标签勾选、按需智能建议标签与内联「+ 新建标签」**（12 枚 Lucide 白名单图标 + 6 档纸墨语义色，不套二级弹窗；
+ *    开启 `auto_tag` 时支持展示最多 3 枚候选标签芯片供一键勾选或原地创建；
  *    已绑定且 `origin === 'TAG_ORIGIN_AI'` 的标签温和展示低对比度 `AI 标注` 小标）。
  */
 
@@ -15,16 +17,26 @@ import { Dialog as DialogPrimitive } from '@base-ui/react/dialog';
 import {
   Check,
   FolderGit2,
+  Loader2,
   MessageSquare,
   Plus,
+  Sparkles,
   Tag as TagIcon,
   X,
 } from 'lucide-react';
-import type { SessionSummary__Output, SessionTagBinding__Output } from '@shared/types/index';
+import type {
+  GetConfigSummaryResponse__Output,
+  SessionSummary__Output,
+  SessionTagBinding__Output,
+  SessionTagSuggestion__Output,
+} from '@shared/types/index';
 import { Button } from '@/components/ui/button';
 import { ModalLayerContext, ModalOcclusionTracker } from '@/components/ui/modal-layer-context';
+import { isProviderReady } from '@/features/settings/components/modelProviderUtils';
 import { truncatePath } from '@/lib/format';
 import { cn } from '@/lib/utils';
+import { getVerdorClient } from '@/platform/runtime';
+import { useConnectionStore } from '@/stores/connection.store';
 import { resolveSessionMounts, useProjectStore } from '@/stores/project.store';
 import { useSessionStore } from '@/stores/session.store';
 import { useUiStore } from '@/stores/ui.store';
@@ -43,15 +55,76 @@ import {
 
 const MAX_TITLE_LENGTH = 160;
 const MAX_TAG_NAME_LENGTH = 16;
+const MAX_TAG_SUGGESTIONS = 3;
+const VALID_TAG_ICON_IDS = new Set<string>(TAG_ICON_OPTIONS.map((item) => item.id));
 
 function isMetadataRpcUnimplemented(error: unknown): boolean {
+  if (error && typeof error === 'object') {
+    const errObj = error as { grpcCode?: unknown; code?: unknown; rawCode?: unknown };
+    if (errObj.grpcCode === 12 || errObj.code === 12) return true;
+    for (const candidate of [errObj.code, errObj.rawCode]) {
+      if (typeof candidate === 'string' && candidate.trim().toLowerCase() === 'unimplemented') {
+        return true;
+      }
+    }
+  }
   const message = error instanceof Error ? error.message : String(error ?? '');
   return (
     /UNIMPLEMENTED/i.test(message) ||
     /\bHTTP\s+(404|501)\b/i.test(message) ||
     /not implemented/i.test(message) ||
-    /unknown method/i.test(message)
+    /unknown (?:service|method)/i.test(message)
   );
+}
+
+function isPlatformCapabilityReady(
+  summary: GetConfigSummaryResponse__Output | null,
+  featureKey: 'auto_title' | 'auto_tag',
+): boolean {
+  const cap = summary?.bambooCapabilities;
+  if (!cap?.enabled) return false;
+  if (cap.features?.[featureKey] !== true) return false;
+  const supported = summary?.supportedPlatformCapabilities ?? [];
+  if (supported.length > 0 && !supported.includes(featureKey)) return false;
+  const providerId = cap.providerId?.trim();
+  const modelId = cap.modelId?.trim();
+  if (!providerId || !modelId) return false;
+  const provider = (summary?.providers ?? []).find((item) => item.providerId === providerId);
+  if (!provider || !isProviderReady(provider)) return false;
+  return (provider.models ?? []).some((item) => item.id === modelId);
+}
+
+function normalizeTagIconId(iconName?: string | null): TagIconId {
+  const normalized = (iconName ?? '').trim().toLowerCase();
+  return VALID_TAG_ICON_IDS.has(normalized) ? (normalized as TagIconId) : 'tag';
+}
+
+function formatSessionAssistError(error: unknown, kind: 'title' | 'tag'): string {
+  if (isMetadataRpcUnimplemented(error)) {
+    return kind === 'title'
+      ? '当前服务版本暂不支持重新生成标题，请更新后重试'
+      : '当前服务版本暂不支持智能建议标签，请更新后重试';
+  }
+  const raw = error instanceof Error ? error.message : String(error ?? '');
+  if (/no visible conversation turns/i.test(raw)) {
+    return kind === 'title'
+      ? '当前对话尚无可见消息，发送消息后可生成标题'
+      : '当前对话尚无可见消息，发送消息后可建议标签';
+  }
+  if (/capability is disabled|not ready|capability unavailable/i.test(raw)) {
+    return kind === 'title'
+      ? '未启用自动生成标题或高阶能力模型尚未就绪，请在设置中检查'
+      : '未启用智能标签建议或高阶能力模型尚未就绪，请在设置中检查';
+  }
+  const presented = presentError(error).message;
+  if (presented && presented !== '暂时无法完成操作，请稍后重试') {
+    return presented;
+  }
+  return kind === 'title' ? '未能获取标题建议，请稍后重试' : '未能获取标签建议，请稍后重试';
+}
+
+function tagSuggestionKey(suggestion: SessionTagSuggestion__Output, index: number): string {
+  return `${(suggestion.existingTagId ?? '').trim()}::${(suggestion.name ?? '').trim().toLowerCase()}::${index}`;
 }
 
 interface MergedTagOption {
@@ -87,6 +160,18 @@ export function EditSessionModal(): React.JSX.Element | null {
   const projectsById = useProjectStore((s) => s.projectsById);
   const loadingRepos = useProjectStore((s) => s.loadingRepos);
 
+  const configSummary = useConnectionStore((s) => {
+    const nodeKey =
+      s.activeNodeId ||
+      s.connection.endpointAddress ||
+      (s.connection.status === 'connected' ? 'default' : null);
+    if (!s.configSummary) return null;
+    if (nodeKey && s.configSummaryNodeId && s.configSummaryNodeId !== nodeKey) {
+      return null;
+    }
+    return s.configSummary;
+  });
+
   const targetSession = React.useMemo<SessionSummary__Output | null>(() => {
     if (!editSessionModalId) return null;
     const matched = sessions.find((s) => s.sessionId === editSessionModalId);
@@ -96,6 +181,22 @@ export function EditSessionModal(): React.JSX.Element | null {
   }, [editSessionModalId, sessions, viewSession]);
 
   const open = Boolean(editSessionModalId && targetSession);
+  const isTopLevelMutableSession = Boolean(
+    targetSession &&
+      !targetSession.parentSessionId?.trim() &&
+      (targetSession.subsessionDepth ?? 0) === 0 &&
+      (!targetSession.archivedUnixMs || targetSession.archivedUnixMs === '0'),
+  );
+  const canRegenerateTitle = Boolean(
+    isTopLevelMutableSession &&
+      isPlatformCapabilityReady(configSummary, 'auto_title') &&
+      typeof getVerdorClient().regenerateSessionTitle === 'function',
+  );
+  const canSuggestTags = Boolean(
+    isTopLevelMutableSession &&
+      isPlatformCapabilityReady(configSummary, 'auto_tag') &&
+      typeof getVerdorClient().suggestSessionTags === 'function',
+  );
 
   const [titleDraft, setTitleDraft] = React.useState('');
   const [selectedRepoIds, setSelectedRepoIds] = React.useState<string[]>([]);
@@ -112,6 +213,18 @@ export function EditSessionModal(): React.JSX.Element | null {
   }, [saving]);
   const [saveError, setSaveError] = React.useState<string | null>(null);
 
+  // 平台内置高阶能力：按需重新生成标题与智能标签建议（独立竞态守卫）
+  const [generatingTitle, setGeneratingTitle] = React.useState(false);
+  const [titleGenHint, setTitleGenHint] = React.useState<string | null>(null);
+  const [titleGenError, setTitleGenError] = React.useState<string | null>(null);
+  const titleGenReqRef = React.useRef(0);
+
+  const [suggestingTags, setSuggestingTags] = React.useState(false);
+  const [tagSuggestions, setTagSuggestions] = React.useState<readonly SessionTagSuggestion__Output[]>([]);
+  const [tagSuggestError, setTagSuggestError] = React.useState<string | null>(null);
+  const [applyingSuggestionKey, setApplyingSuggestionKey] = React.useState<string | null>(null);
+  const tagSuggestReqRef = React.useRef(0);
+
   // 内联「+ 新建标签」表单状态
   const [createTagOpen, setCreateTagOpen] = React.useState(false);
   const [newTagName, setNewTagName] = React.useState('');
@@ -124,10 +237,28 @@ export function EditSessionModal(): React.JSX.Element | null {
   const createTagSectionRef = React.useRef<HTMLDivElement | null>(null);
   const initializedSessionIdRef = React.useRef<string | null>(null);
 
+  // 组件卸载时作废全部在途高阶能力请求，防止卸载后写入状态
+  React.useEffect(
+    () => () => {
+      titleGenReqRef.current += 1;
+      tagSuggestReqRef.current += 1;
+    },
+    [],
+  );
+
   // 打开弹窗或切换目标会话时水合草稿并拉取最新标签定义与项目库
   React.useEffect(() => {
     if (!editSessionModalId || !targetSession) {
       initializedSessionIdRef.current = null;
+      titleGenReqRef.current += 1;
+      tagSuggestReqRef.current += 1;
+      setGeneratingTitle(false);
+      setTitleGenHint(null);
+      setTitleGenError(null);
+      setSuggestingTags(false);
+      setTagSuggestions([]);
+      setTagSuggestError(null);
+      setApplyingSuggestionKey(null);
       setSaveError(null);
       setCreateTagError(null);
       return;
@@ -135,6 +266,15 @@ export function EditSessionModal(): React.JSX.Element | null {
 
     if (initializedSessionIdRef.current !== editSessionModalId) {
       initializedSessionIdRef.current = editSessionModalId;
+      titleGenReqRef.current += 1;
+      tagSuggestReqRef.current += 1;
+      setGeneratingTitle(false);
+      setTitleGenHint(null);
+      setTitleGenError(null);
+      setSuggestingTags(false);
+      setTagSuggestions([]);
+      setTagSuggestError(null);
+      setApplyingSuggestionKey(null);
 
       const initialTitle =
         localSessionAliases[targetSession.sessionId]?.trim() ||
@@ -252,6 +392,135 @@ export function EditSessionModal(): React.JSX.Element | null {
       closeEditSessionModal();
     },
     [allowDismissWhileSaving, closeEditSessionModal, createTagOpen, saving],
+  );
+
+  const handleRegenerateTitle = React.useCallback(async () => {
+    if (!targetSession || !canRegenerateTitle || generatingTitle || saving) return;
+    const client = getVerdorClient();
+    if (typeof client.regenerateSessionTitle !== 'function') return;
+    const reqId = ++titleGenReqRef.current;
+    const targetId = targetSession.sessionId;
+    setGeneratingTitle(true);
+    setTitleGenError(null);
+    setTitleGenHint(null);
+    try {
+      const res = await client.regenerateSessionTitle(targetId);
+      if (titleGenReqRef.current !== reqId) return;
+      const suggested = (res?.suggestedTitle ?? '').trim();
+      if (!suggested) {
+        setTitleGenError('未能生成有效标题，请稍后重试或手动填写');
+        return;
+      }
+      setTitleDraft(suggested.slice(0, MAX_TITLE_LENGTH));
+      setTitleGenHint('已填入建议标题，核对后点击「保存更改」生效');
+    } catch (err) {
+      if (titleGenReqRef.current !== reqId) return;
+      setTitleGenError(formatSessionAssistError(err, 'title'));
+    } finally {
+      if (titleGenReqRef.current === reqId) {
+        setGeneratingTitle(false);
+      }
+    }
+  }, [canRegenerateTitle, generatingTitle, saving, targetSession]);
+
+  const handleSuggestTags = React.useCallback(async () => {
+    if (!targetSession || !canSuggestTags || suggestingTags || saving) return;
+    const client = getVerdorClient();
+    if (typeof client.suggestSessionTags !== 'function') return;
+    const reqId = ++tagSuggestReqRef.current;
+    const targetId = targetSession.sessionId;
+    setSuggestingTags(true);
+    setTagSuggestError(null);
+    try {
+      const res = await client.suggestSessionTags(targetId);
+      if (tagSuggestReqRef.current !== reqId) return;
+      const items = Array.isArray(res?.suggestions)
+        ? res.suggestions
+            .filter((item) => Boolean(item && (item.name ?? '').trim()))
+            .slice(0, MAX_TAG_SUGGESTIONS)
+        : [];
+      setTagSuggestions(items);
+      if (items.length === 0) {
+        setTagSuggestError('暂未识别到合适的标签建议，可手动勾选或新建标签');
+      }
+    } catch (err) {
+      if (tagSuggestReqRef.current !== reqId) return;
+      setTagSuggestError(formatSessionAssistError(err, 'tag'));
+    } finally {
+      if (tagSuggestReqRef.current === reqId) {
+        setSuggestingTags(false);
+      }
+    }
+  }, [canSuggestTags, saving, suggestingTags, targetSession]);
+
+  const resolveMatchedTagId = React.useCallback(
+    (suggestion: SessionTagSuggestion__Output): string => {
+      const explicitId = (suggestion.existingTagId ?? '').trim();
+      if (explicitId) return explicitId;
+      const lowerName = (suggestion.name ?? '').trim().toLowerCase();
+      if (!lowerName) return '';
+      const matched = mergedTags.find((tag) => tag.name.trim().toLowerCase() === lowerName);
+      return matched?.tagId ?? '';
+    },
+    [mergedTags],
+  );
+
+  const handleApplyTagSuggestion = React.useCallback(
+    async (suggestion: SessionTagSuggestion__Output, index: number) => {
+      if (saving || applyingSuggestionKey !== null) return;
+      const key = tagSuggestionKey(suggestion, index);
+      const matchedTagId = resolveMatchedTagId(suggestion);
+      setTagSuggestError(null);
+
+      if (matchedTagId) {
+        setSelectedTagIds((prev) => (prev.includes(matchedTagId) ? prev : [...prev, matchedTagId]));
+        setTagSuggestions((prev) =>
+          prev.filter((item, idx) => tagSuggestionKey(item, idx) !== key),
+        );
+        return;
+      }
+
+      const trimmedName = (suggestion.name ?? '').trim().slice(0, MAX_TAG_NAME_LENGTH);
+      if (!trimmedName) return;
+      const safeIcon = normalizeTagIconId(suggestion.icon);
+      const safeColor = resolveTagColorOption(suggestion.colorToken).id;
+      const reqId = tagSuggestReqRef.current;
+
+      setApplyingSuggestionKey(key);
+      try {
+        const created = await useSessionStore.getState().upsertTagDefinition({
+          name: trimmedName,
+          icon: safeIcon,
+          colorToken: safeColor,
+        });
+        if (tagSuggestReqRef.current !== reqId) return;
+        if (created.tagId) {
+          setSelectedTagIds((prev) =>
+            prev.includes(created.tagId) ? prev : [...prev, created.tagId],
+          );
+        }
+        setTagSuggestions((prev) =>
+          prev.filter((item, idx) => tagSuggestionKey(item, idx) !== key),
+        );
+        pushToast(`已创建并应用标签「${created.name || trimmedName}」`);
+      } catch (err) {
+        if (tagSuggestReqRef.current !== reqId) return;
+        if (isMetadataRpcUnimplemented(err)) {
+          const tip = '当前服务端版本暂不支持新建标签，请更新后重试';
+          setTagSuggestError(tip);
+          pushToast(tip, 'warning');
+        } else {
+          const msg = presentError(err, '创建标签失败').message;
+          setTagSuggestError(msg);
+          pushToast(msg, 'error');
+        }
+      } finally {
+        if (tagSuggestReqRef.current === reqId) {
+          setApplyingSuggestionKey(null);
+        }
+      }
+    },
+    [applyingSuggestionKey, pushToast, resolveMatchedTagId, saving],
   );
 
   const handleCreateTag = React.useCallback(async () => {
@@ -396,23 +665,62 @@ export function EditSessionModal(): React.JSX.Element | null {
                 <div className="contain-panel min-h-0 flex-1 space-y-5 overflow-y-auto px-5 py-4">
                   {/* 1. 对话名称 */}
                   <section className="space-y-1.5">
-                    <label
-                      htmlFor="verdor-edit-session-title"
-                      className="block text-[12.5px] font-medium text-foreground"
-                    >
-                      对话名称
-                    </label>
+                    <div className="flex items-center justify-between gap-2">
+                      <label
+                        htmlFor="verdor-edit-session-title"
+                        className="block text-[12.5px] font-medium text-foreground"
+                      >
+                        对话名称
+                      </label>
+                      {canRegenerateTitle ? (
+                        <button
+                          type="button"
+                          data-slot="edit-session-regenerate-title-btn"
+                          disabled={saving || generatingTitle}
+                          onClick={() => void handleRegenerateTitle()}
+                          className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11.5px] font-medium text-primary tx-fast cursor-pointer hover:bg-primary/10 disabled:cursor-not-allowed disabled:opacity-50"
+                        >
+                          {generatingTitle ? (
+                            <Loader2 className="size-3 spin-slow" strokeWidth={1.75} aria-hidden="true" />
+                          ) : (
+                            <Sparkles className="size-3" strokeWidth={1.75} aria-hidden="true" />
+                          )}
+                          <span>{generatingTitle ? '生成中…' : '生成标题'}</span>
+                        </button>
+                      ) : null}
+                    </div>
                     <input
                       id="verdor-edit-session-title"
                       data-slot="edit-session-title-input"
                       type="text"
                       value={titleDraft}
-                      onChange={(event) => setTitleDraft(event.target.value)}
+                      onChange={(event) => {
+                        setTitleDraft(event.target.value);
+                        if (titleGenHint) setTitleGenHint(null);
+                        if (titleGenError) setTitleGenError(null);
+                      }}
                       placeholder="输入对话名称…"
                       maxLength={MAX_TITLE_LENGTH}
-                      disabled={saving}
+                      disabled={saving || generatingTitle}
                       className="flex h-9 w-full rounded-md border border-input bg-background px-3 text-[13px] text-foreground placeholder:text-muted-foreground/70 focus:border-primary focus-visible:outline-none disabled:opacity-60"
                     />
+                    {titleGenHint ? (
+                      <p
+                        data-slot="edit-session-title-gen-hint"
+                        className="text-[11.5px] text-muted-foreground"
+                      >
+                        {titleGenHint}
+                      </p>
+                    ) : null}
+                    {titleGenError ? (
+                      <p
+                        role="alert"
+                        data-slot="edit-session-title-gen-error"
+                        className="text-[11.5px] text-destructive"
+                      >
+                        {titleGenError}
+                      </p>
+                    ) : null}
                   </section>
 
                   {/* 2. 关联项目（支持多选） */}
@@ -519,9 +827,9 @@ export function EditSessionModal(): React.JSX.Element | null {
                     ) : null}
                   </section>
 
-                  {/* 3. 会话标签 + 内联「+ 新建标签」 */}
+                  {/* 3. 会话标签 + 智能建议标签 + 内联「+ 新建标签」 */}
                   <section className="space-y-2.5">
-                    <div className="flex items-center justify-between">
+                    <div className="flex items-center justify-between gap-2">
                       <div className="flex items-center gap-1.5">
                         <span className="text-[12.5px] font-medium text-foreground">会话标签</span>
                         {selectedTagIds.length > 0 ? (
@@ -530,19 +838,119 @@ export function EditSessionModal(): React.JSX.Element | null {
                           </span>
                         ) : null}
                       </div>
-                      <button
-                        type="button"
-                        data-slot="edit-session-toggle-create-tag"
-                        onClick={() => {
-                          setCreateTagOpen((prev) => !prev);
-                          setCreateTagError(null);
-                        }}
-                        className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11.5px] font-medium text-primary tx-fast cursor-pointer hover:bg-primary/10"
-                      >
-                        <Plus className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-                        <span>{createTagOpen ? '收起新建' : '新建标签'}</span>
-                      </button>
+                      <div className="flex items-center gap-1">
+                        {canSuggestTags ? (
+                          <button
+                            type="button"
+                            data-slot="edit-session-suggest-tags-btn"
+                            disabled={saving || suggestingTags || applyingSuggestionKey !== null}
+                            onClick={() => void handleSuggestTags()}
+                            className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11.5px] font-medium text-primary tx-fast cursor-pointer hover:bg-primary/10 disabled:cursor-not-allowed disabled:opacity-50"
+                          >
+                            {suggestingTags ? (
+                              <Loader2 className="size-3.5 spin-slow" strokeWidth={1.75} aria-hidden="true" />
+                            ) : (
+                              <Sparkles className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+                            )}
+                            <span>{suggestingTags ? '分析中…' : '智能建议标签'}</span>
+                          </button>
+                        ) : null}
+                        <button
+                          type="button"
+                          data-slot="edit-session-toggle-create-tag"
+                          onClick={() => {
+                            setCreateTagOpen((prev) => !prev);
+                            setCreateTagError(null);
+                          }}
+                          className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11.5px] font-medium text-primary tx-fast cursor-pointer hover:bg-primary/10"
+                        >
+                          <Plus className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+                          <span>{createTagOpen ? '收起新建' : '新建标签'}</span>
+                        </button>
+                      </div>
                     </div>
+
+                    {/* 智能建议候选标签芯片区（最多 3 枚） */}
+                    {tagSuggestions.length > 0 ? (
+                      <div
+                        data-slot="edit-session-tag-suggestions"
+                        className="space-y-2 rounded-lg border border-border bg-muted/35 p-2.5"
+                      >
+                        <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
+                          <span className="inline-flex items-center gap-1">
+                            <Sparkles className="size-3 text-primary" strokeWidth={1.75} aria-hidden="true" />
+                            <span>点击标签即可应用</span>
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setTagSuggestions([])}
+                            className="rounded px-1.5 py-0.5 text-[11px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+                          >
+                            收起
+                          </button>
+                        </div>
+                        <div className="space-y-1.5">
+                          {tagSuggestions.map((suggestion, index) => {
+                            const key = tagSuggestionKey(suggestion, index);
+                            const matchedTagId = resolveMatchedTagId(suggestion);
+                            const isExisting = Boolean(matchedTagId);
+                            const alreadySelected = isExisting && selectedTagIds.includes(matchedTagId);
+                            const isApplying = applyingSuggestionKey === key;
+                            const Icon = resolveTagIcon(suggestion.icon);
+                            const colorOpt = resolveTagColorOption(suggestion.colorToken);
+                            const reason = (suggestion.reason ?? '').trim();
+
+                            return (
+                              <button
+                                key={key}
+                                type="button"
+                                data-slot="edit-session-tag-suggestion-chip"
+                                data-suggestion-kind={isExisting ? 'existing' : 'new'}
+                                title={reason || suggestion.name}
+                                disabled={saving || applyingSuggestionKey !== null}
+                                onClick={() => void handleApplyTagSuggestion(suggestion, index)}
+                                className="flex w-full items-start justify-between gap-2 rounded-md border border-border bg-background/85 px-2.5 py-1.5 text-left tx-fast cursor-pointer hover:border-primary/45 hover:bg-accent/55 disabled:cursor-not-allowed disabled:opacity-55"
+                              >
+                                <div className="min-w-0 flex-1 space-y-0.5">
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    <span
+                                      className={cn(
+                                        'inline-flex items-center gap-1 rounded-sm px-1.5 py-0.5 text-[11.5px] font-medium',
+                                        colorOpt.pillClassName,
+                                      )}
+                                    >
+                                      <Icon className="size-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                                      <span>{suggestion.name}</span>
+                                    </span>
+                                    <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+                                      {isExisting ? '已有标签' : '新标签'}
+                                    </span>
+                                  </div>
+                                  {reason ? (
+                                    <p className="text-[11px] leading-snug text-muted-foreground">
+                                      {reason}
+                                    </p>
+                                  ) : null}
+                                </div>
+                                <span className="mt-0.5 shrink-0 text-[11px] font-medium text-primary">
+                                  {isApplying ? '创建中…' : alreadySelected ? '已选' : isExisting ? '选用' : '创建并选用'}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    ) : null}
+
+                    {tagSuggestError ? (
+                      <p
+                        role="alert"
+                        data-slot="edit-session-tag-suggest-error"
+                        className="text-[11.5px] text-destructive"
+                      >
+                        {tagSuggestError}
+                      </p>
+                    ) : null}
 
                     {/* 标签多选列表 */}
                     {mergedTags.length > 0 ? (

@@ -550,6 +550,7 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
             ? { harnessOptions: frozen.payload.harnessOptions }
             : {}),
           title: frozen.title,
+          titleIsPreview: true,
         },
         {
           onStepsChange: (steps, isFallback) => {

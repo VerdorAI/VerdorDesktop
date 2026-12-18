@@ -424,7 +424,9 @@ export const SessionDetailHoverCard: React.FC<
               )}
             </div>
 
-            {open && !isBlocked && <SessionRecapCard session={session} preview />}
+            {open && !isBlocked && !session.parentSessionId && (
+              <SessionRecapCard session={session} preview />
+            )}
 
             {/* 底部：模型名称 + 「编辑对话…」快捷入口（零 border-t 横线） */}
             <div className="mt-3.5 flex items-center justify-between gap-2">

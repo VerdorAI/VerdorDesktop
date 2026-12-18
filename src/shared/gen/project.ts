@@ -42,6 +42,8 @@ export interface ProtoGrpcType {
         RegisteredRepo: MessageTypeDefinition
         SaveWorkspacePresetRequest: MessageTypeDefinition
         SaveWorkspacePresetResponse: MessageTypeDefinition
+        SuggestRepoDescriptionRequest: MessageTypeDefinition
+        SuggestRepoDescriptionResponse: MessageTypeDefinition
         SuggestRepoNameRequest: MessageTypeDefinition
         SuggestRepoNameResponse: MessageTypeDefinition
         SwitchMountWorktreeRequest: MessageTypeDefinition

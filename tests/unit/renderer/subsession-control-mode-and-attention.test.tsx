@@ -181,6 +181,7 @@ function makeSnapshot(
     hasMoreMessages: false,
     oldestMessageSeq: '0',
     recap: null,
+    recapStatus: null,
     externalSubagents: [],
     deliveryQueue: null,
     availableCommands: [],

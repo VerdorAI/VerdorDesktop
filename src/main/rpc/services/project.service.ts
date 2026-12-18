@@ -34,6 +34,7 @@ import type { UnregisterRepoRequest } from '../../../shared/gen/verdor/core/v1/U
 import type { UnregisterRepoResponse__Output } from '../../../shared/gen/verdor/core/v1/UnregisterRepoResponse';
 import type { ApplyRepoNameRequest } from '../../../shared/gen/verdor/core/v1/ApplyRepoNameRequest';
 import type { ApplyRepoNameResponse__Output } from '../../../shared/gen/verdor/core/v1/ApplyRepoNameResponse';
+import type { SuggestRepoDescriptionRequest } from '../../../shared/gen/verdor/core/v1/SuggestRepoDescriptionRequest';
 import type { SuggestRepoNameRequest } from '../../../shared/gen/verdor/core/v1/SuggestRepoNameRequest';
 import type { UpdateRegisteredRepoRequest } from '../../../shared/gen/verdor/core/v1/UpdateRegisteredRepoRequest';
 import type { UpdateRegisteredRepoResponse__Output } from '../../../shared/gen/verdor/core/v1/UpdateRegisteredRepoResponse';
@@ -55,6 +56,7 @@ import type {
   WorkspacePreset__Output,
   RegisterRepoInput,
   RegisterRepoResult,
+  RepoDescriptionSuggestion,
   RepoNameSuggestion,
   SwitchMountWorktreeInput,
   SwitchMountWorktreeResult,
@@ -114,6 +116,18 @@ export class ProjectRpcService {
   public suggestRepoName(repoId: string, nodeId?: string): Promise<RepoNameSuggestion> {
     return this.invoke<SuggestRepoNameRequest, RepoNameSuggestion>(
       (project) => project.suggestRepoName,
+      { repoId },
+      nodeId,
+    );
+  }
+
+  /** 按已登记仓库的脱敏 README/元数据生成简介建议，不保存（`design/0067`）。 */
+  public suggestRepoDescription(
+    repoId: string,
+    nodeId?: string,
+  ): Promise<RepoDescriptionSuggestion> {
+    return this.invoke<SuggestRepoDescriptionRequest, RepoDescriptionSuggestion>(
+      (project) => project.suggestRepoDescription,
       { repoId },
       nodeId,
     );

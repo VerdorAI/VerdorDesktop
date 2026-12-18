@@ -110,6 +110,7 @@ function makeConfigSummary(
     socketPath: '',
     globalInstruction: null,
     bambooAssistanceSupported: false,
+    supportedPlatformCapabilities: [],
     bambooCapabilities: null,
     updateChannel: '',
     allowRemoteUpdate: false,

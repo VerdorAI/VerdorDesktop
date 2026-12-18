@@ -4,23 +4,40 @@
  * @remarks
  * 共享同一套服务商与密钥池，分角色独立启停与路由：
  * - 角色 A：作为对话智能体使用（`HARNESS_KIND_BAMBOO` 开关 + 主力默认模型 + 默认思考深度）；
- * - 角色 B：作为平台内置高阶能力（总开关 + 推荐轻量模型 + 细粒度子能力勾选）。
+ * - 角色 B：作为平台内置高阶能力（总开关 + 显式指定的轻量模型 + 实测调用 + 按服务端自省门控的子能力勾选 + 脱敏调用记录）。
  *
- * 严格遵循 `spec/0007` 条款 7（无可用服务商时隐藏不可用下拉框，仅展示温和引导与快捷按钮）
+ * 严格遵循 `design/0067`（显式模型 + 显式勾选 + 实时试测与脱敏可观测性）、
+ * `spec/0007` 条款 7（无可用服务商时隐藏不可用下拉框，仅展示温和引导与快捷按钮）
  * 以及 `incidents/0008` 切节点 `(nodeKey, requestGenRef)` 竞态守卫。
  */
 
 import * as React from 'react';
-import { ErrorMessage } from '@/components/common/ErrorMessage';
-import { AlertTriangle, Plus, Sparkles } from 'lucide-react';
+import {
+  Activity,
+  AlertTriangle,
+  CheckCircle2,
+  ChevronDown,
+  Loader2,
+  Plus,
+  RefreshCw,
+  Sparkles,
+  Zap,
+} from 'lucide-react';
 import type {
   BambooCapabilitiesInput,
   GetConfigSummaryResponse__Output,
+  GetPlatformAICapabilityStatusResponse__Output,
   ModelProviderSummary__Output,
+  PlatformAIActivityEntry__Output,
+  TestCapabilityModelResponse__Output,
 } from '@shared/types/index';
+import { ErrorMessage } from '@/components/common/ErrorMessage';
 import { AiBrandIcon } from '@/components/icons';
 import { Badge, Button } from '@/components/ui';
 import { rememberDraftModelPreference } from '@/features/composer/providerCatalog';
+import { formatDurationMs, formatRelativeTime, formatTokenCount } from '@/lib/format';
+import { presentError } from '@/lib/presentError';
+import { cn } from '@/lib/utils';
 import { getVerdorClient } from '@/platform/runtime';
 import { useUiStore } from '@/stores/ui.store';
 import {
@@ -32,12 +49,14 @@ import {
 } from './SettingRow';
 import { SettingsSelect, type SettingsSelectGroup } from './SettingsSelect';
 import {
-  BAMBOO_ASSISTANCE_FEATURES,
-  BAMBOO_CAPABILITY_FEATURES,
   BAMBOO_THINKING_OPTIONS,
+  formatPlatformActivityStatusMeta,
+  formatPlatformActivityTriggerLabel,
+  formatPlatformCapabilityLabel,
   isConfigRpcUnimplemented,
   isProviderReady,
   normalizeBambooThinkingLevel,
+  resolveSupportedPlatformCapabilityFeatures,
   type BambooThinkingLevel,
 } from './modelProviderUtils';
 
@@ -62,6 +81,17 @@ export interface BambooControlCardProps {
 }
 
 // ==============================
+// 私有试测结果状态类型
+// ==============================
+
+interface CapabilityTestResultState {
+  readonly ok: boolean;
+  readonly latencyMs: number;
+  readonly message: string;
+  readonly detail?: string;
+}
+
+// ==============================
 // 导出 Bamboo 双角色总控卡组件
 // ==============================
 
@@ -74,6 +104,7 @@ export const BambooControlCard: React.FC<BambooControlCardProps> = ({
   onConfigMutated,
 }) => {
   const pushToast = useUiStore((s) => s.pushToast);
+  const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
 
   const [savingChatToggle, setSavingChatToggle] = React.useState(false);
   const [savingChatDefaults, setSavingChatDefaults] = React.useState(false);
@@ -82,13 +113,27 @@ export const BambooControlCard: React.FC<BambooControlCardProps> = ({
   const [unsupportedNotice, setUnsupportedNotice] = React.useState(false);
   const [actionError, setActionError] = React.useState<string | null>(null);
 
-  // BUG 0111：严格分离节点失效代次与四个独立写槽位 token，并发切换开关/模型/思考深度/高阶能力互不踩踏。
+  const [testingCapabilityModel, setTestingCapabilityModel] = React.useState(false);
+  const [capabilityTestResult, setCapabilityTestResult] =
+    React.useState<CapabilityTestResultState | null>(null);
+  const [testRpcUnsupported, setTestRpcUnsupported] = React.useState(false);
+
+  const [activityOpen, setActivityOpen] = React.useState(false);
+  const [loadingActivity, setLoadingActivity] = React.useState(false);
+  const [activityError, setActivityError] = React.useState<string | null>(null);
+  const [activityUnsupported, setActivityUnsupported] = React.useState(false);
+  const [activityStatus, setActivityStatus] =
+    React.useState<GetPlatformAICapabilityStatusResponse__Output | null>(null);
+
+  // BUG 0111：严格分离节点失效代次与各独立异步槽位 token，并发操作与切节点互不踩踏。
   const mountedRef = React.useRef(true);
   const nodeEpochRef = React.useRef(0);
   const chatToggleGenRef = React.useRef(0);
   const chatDefaultsGenRef = React.useRef(0);
   const thinkingLevelGenRef = React.useRef(0);
   const capabilitiesGenRef = React.useRef(0);
+  const testGenRef = React.useRef(0);
+  const activityGenRef = React.useRef(0);
   const activeNodeKeyRef = React.useRef(nodeKey);
 
   React.useEffect(() => {
@@ -101,6 +146,14 @@ export const BambooControlCard: React.FC<BambooControlCardProps> = ({
     setSavingCapabilities(false);
     setUnsupportedNotice(false);
     setActionError(null);
+    setTestingCapabilityModel(false);
+    setCapabilityTestResult(null);
+    setTestRpcUnsupported(false);
+    setActivityOpen(false);
+    setLoadingActivity(false);
+    setActivityError(null);
+    setActivityUnsupported(false);
+    setActivityStatus(null);
     return () => {
       mountedRef.current = false;
       nodeEpochRef.current += 1;
@@ -175,10 +228,25 @@ export const BambooControlCard: React.FC<BambooControlCardProps> = ({
   const capModelInvalid =
     hasReadyProvider && Boolean(capCompositeValue) && !readyModelKeys.has(capCompositeValue);
 
-  const assistanceFeatures = summary?.bambooAssistanceSupported === true
-    ? BAMBOO_ASSISTANCE_FEATURES
-    : [];
+  React.useEffect(() => {
+    setCapabilityTestResult(null);
+  }, [capCompositeValue]);
+
+  const visibleCapabilityFeatures = React.useMemo(
+    () => resolveSupportedPlatformCapabilityFeatures(summary),
+    [summary],
+  );
+  const hasDeclaredPlatformCapabilities = (summary?.supportedPlatformCapabilities?.length ?? 0) > 0;
+  const showUnconfiguredFeaturePreview =
+    hasDeclaredPlatformCapabilities || summary?.bambooAssistanceSupported === true;
   const capModelReady = Boolean(capCompositeValue) && readyModelKeys.has(capCompositeValue);
+  const showTestButton = hasDeclaredPlatformCapabilities && !testRpcUnsupported;
+  const recentActivities: readonly PlatformAIActivityEntry__Output[] =
+    activityStatus?.recentActivities ?? [];
+  const showActivityDisclosure =
+    hasDeclaredPlatformCapabilities &&
+    !activityUnsupported &&
+    (capEnabled || Boolean(capabilityTestResult) || recentActivities.length > 0);
   const thinkingLevel = normalizeBambooThinkingLevel(summary?.defaultThinkingLevel);
 
   const readinessStatus = React.useMemo<{
@@ -200,7 +268,7 @@ export const BambooControlCard: React.FC<BambooControlCardProps> = ({
       providerId: patch.providerId !== undefined ? patch.providerId : capConfig?.providerId ?? '',
       modelId: patch.modelId !== undefined ? patch.modelId : capConfig?.modelId ?? '',
       thinkingLevel:
-        patch.thinkingLevel !== undefined ? patch.thinkingLevel : capConfig?.thinkingLevel ?? 'off',
+        patch.thinkingLevel !== undefined ? patch.thinkingLevel : capConfig?.thinkingLevel ?? '',
       features: patch.features !== undefined ? patch.features : { ...capFeatures },
     }),
     [capConfig?.modelId, capConfig?.providerId, capConfig?.thinkingLevel, capEnabled, capFeatures],
@@ -387,6 +455,127 @@ export const BambooControlCard: React.FC<BambooControlCardProps> = ({
     [capFeatures, commitCapabilitiesPatch],
   );
 
+  const loadCapabilityActivity = React.useCallback(async () => {
+    const epoch = nodeEpochRef.current;
+    const token = ++activityGenRef.current;
+    const expectedNode = activeNodeKeyRef.current;
+    const isStale = () =>
+      !mountedRef.current ||
+      nodeEpochRef.current !== epoch ||
+      activityGenRef.current !== token ||
+      activeNodeKeyRef.current !== expectedNode;
+    const client = getVerdorClient();
+    if (typeof client.getPlatformAICapabilityStatus !== 'function') {
+      setActivityUnsupported(true);
+      setActivityOpen(false);
+      return;
+    }
+    setLoadingActivity(true);
+    setActivityError(null);
+    try {
+      const status = await client.getPlatformAICapabilityStatus();
+      if (isStale()) return;
+      setActivityStatus(status);
+    } catch (err) {
+      if (isStale()) return;
+      if (isConfigRpcUnimplemented(err)) {
+        setActivityUnsupported(true);
+        setActivityOpen(false);
+      } else {
+        const presented = presentError(err);
+        setActivityError(presented.message || '未能读取调用记录，请稍后重试');
+      }
+    } finally {
+      if (!isStale()) {
+        setLoadingActivity(false);
+      }
+    }
+  }, []);
+
+  const handleToggleActivityOpen = React.useCallback(() => {
+    const next = !activityOpen;
+    setActivityOpen(next);
+    if (next) {
+      void loadCapabilityActivity();
+    }
+  }, [activityOpen, loadCapabilityActivity]);
+
+  const handleTestCapabilityModel = React.useCallback(async () => {
+    if (!capModelReady || !capConfig?.providerId || !capConfig?.modelId) return;
+    const epoch = nodeEpochRef.current;
+    const token = ++testGenRef.current;
+    const expectedNode = activeNodeKeyRef.current;
+    const isStale = () =>
+      !mountedRef.current ||
+      nodeEpochRef.current !== epoch ||
+      testGenRef.current !== token ||
+      activeNodeKeyRef.current !== expectedNode;
+    const client = getVerdorClient();
+    if (typeof client.testCapabilityModel !== 'function') {
+      setTestRpcUnsupported(true);
+      return;
+    }
+    setTestingCapabilityModel(true);
+    setCapabilityTestResult(null);
+    try {
+      const resp: TestCapabilityModelResponse__Output = await client.testCapabilityModel({
+        providerId: capConfig.providerId,
+        modelId: capConfig.modelId,
+      });
+      if (isStale()) return;
+      const latencyNum = Number(resp.latencyMs ?? 0);
+      const safeLatency = Number.isFinite(latencyNum) && latencyNum >= 0 ? Math.round(latencyNum) : 0;
+      if (resp.ok) {
+        setCapabilityTestResult({
+          ok: true,
+          latencyMs: safeLatency,
+          message: resp.message || '调用成功',
+        });
+      } else {
+        const detailParts = [
+          resp.errorCode ? `原因分类：${resp.errorCode}` : '',
+          resp.detail?.trim() ?? '',
+        ]
+          .filter(Boolean)
+          .join('\n');
+        setCapabilityTestResult({
+          ok: false,
+          latencyMs: safeLatency,
+          message: resp.message || '模型调用失败，请检查模型配置或稍后重试',
+          detail: detailParts || undefined,
+        });
+      }
+      if (activityOpen) {
+        void loadCapabilityActivity();
+      }
+    } catch (err) {
+      if (isStale()) return;
+      if (isConfigRpcUnimplemented(err)) {
+        setTestRpcUnsupported(true);
+        setCapabilityTestResult(null);
+      } else {
+        const presented = presentError(err);
+        setCapabilityTestResult({
+          ok: false,
+          latencyMs: 0,
+          message: presented.message || '模型测试调用失败，请稍后重试',
+          detail: presented.detail || undefined,
+        });
+      }
+    } finally {
+      if (!isStale()) {
+        setTestingCapabilityModel(false);
+      }
+    }
+  }, [activityOpen, capConfig?.modelId, capConfig?.providerId, capModelReady, loadCapabilityActivity]);
+
+  const activityCollapseMotionClass =
+    resolvedMotionMode === 'off'
+      ? ''
+      : resolvedMotionMode === 'reduced'
+        ? 'transition-opacity duration-100 ease-out'
+        : 'transition-[grid-template-rows,opacity] duration-200 ease-out';
+
   return (
     <SettingsGroupCard
       rowId="settings-row-bamboo-control"
@@ -398,7 +587,7 @@ export const BambooControlCard: React.FC<BambooControlCardProps> = ({
           <span>Bamboo 内置能力</span>
         </div>
       }
-      description="配置模型服务商后，可将 Bamboo 用于日常对话，也可作为平台内置高阶能力底座。"
+      description="配置模型服务商后，可将 Bamboo 用于日常对话，也可作为面向全部主对话的平台内置高阶能力底座。"
       headerRight={
         <Badge data-slot="bamboo-readiness-badge" variant={readinessStatus.variant}>
           {readinessStatus.label}
@@ -468,11 +657,18 @@ export const BambooControlCard: React.FC<BambooControlCardProps> = ({
             <Plus className="size-3.5" strokeWidth={1.75} />
             <span>添加服务商</span>
           </Button>
-          {assistanceFeatures.length > 0 && (
-            <fieldset disabled className="w-full space-y-2 border-t border-border/60 pt-3 text-[12px] text-muted-foreground">
+          {showUnconfiguredFeaturePreview && visibleCapabilityFeatures.length > 0 && (
+            <fieldset
+              disabled
+              className="w-full space-y-2 border-t border-border/60 pt-3 text-[12px] text-muted-foreground"
+            >
               <legend className="mb-1.5">请先添加服务商并选择高阶能力模型</legend>
-              {assistanceFeatures.map(({ key, label }) => (
-                <label key={key} data-slot={`bamboo-capability-feature-${key}`} className="flex items-center gap-2">
+              {visibleCapabilityFeatures.map(({ key, label }) => (
+                <label
+                  key={key}
+                  data-slot={`bamboo-capability-feature-${key}`}
+                  className="flex items-center gap-2"
+                >
                   <SettingsCheckbox checked={capFeatures[key] === true} readOnly disabled />
                   <span>{label}</span>
                 </label>
@@ -549,7 +745,7 @@ export const BambooControlCard: React.FC<BambooControlCardProps> = ({
           <SettingsRow
             dataSlot="bamboo-capabilities-role-row"
             title="作为平台内置高阶能力"
-            description="用于自动生成会话标题、智能标签建议、摘要压缩等后台增强能力"
+            description="为所有主对话统一提供自动标题、对话回顾、智能标签、提交说明与项目辅助等后台增强能力"
           >
             <SettingsSwitch
               checked={capEnabled}
@@ -587,46 +783,104 @@ export const BambooControlCard: React.FC<BambooControlCardProps> = ({
                   推荐选择响应快、成本低的轻量模型
                 </span>
               </div>
-              <SettingsSelect
-                dataSlot="bamboo-capabilities-model-select"
-                ariaLabel="高阶能力模型"
-                disabled={savingCapabilities}
-                value={capModelInvalid ? '' : capCompositeValue}
-                emptyOption={{
-                  value: '',
-                  label: '未指定（旧能力跟随对话默认模型）',
-                }}
-                groups={modelGroups}
-                align="start"
-                searchPlaceholder="搜索轻量模型…"
-                onValueChange={handleSelectCapModel}
-                className="h-8.5 w-full"
-                contentClassName="w-[320px]"
-              />
+              <div className="flex flex-wrap items-center gap-2">
+                <SettingsSelect
+                  dataSlot="bamboo-capabilities-model-select"
+                  ariaLabel="高阶能力模型"
+                  disabled={savingCapabilities}
+                  value={capModelInvalid ? '' : capCompositeValue}
+                  placeholder="请选择轻量模型（全部高阶能力需显式指定）"
+                  groups={modelGroups}
+                  align="start"
+                  searchPlaceholder="搜索轻量模型…"
+                  onValueChange={handleSelectCapModel}
+                  className="h-8.5 min-w-0 flex-1"
+                  contentClassName="w-[320px]"
+                />
+                {showTestButton ? (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    data-slot="bamboo-capability-test-btn"
+                    disabled={!capModelReady || savingCapabilities || testingCapabilityModel}
+                    onClick={() => void handleTestCapabilityModel()}
+                    className="h-8.5 shrink-0"
+                  >
+                    {testingCapabilityModel ? (
+                      <Loader2 className="size-3.5 animate-spin" strokeWidth={1.75} aria-hidden="true" />
+                    ) : (
+                      <Zap className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+                    )}
+                    <span>{testingCapabilityModel ? '测试中…' : '测试调用'}</span>
+                  </Button>
+                ) : null}
+              </div>
+
+              {capabilityTestResult?.ok ? (
+                <div
+                  role="status"
+                  data-slot="bamboo-capability-test-ok"
+                  className="flex items-center gap-1.5 text-[12px] text-primary"
+                >
+                  <CheckCircle2 className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                  <span className="font-mono tabular-nums">
+                    调用成功 · {capabilityTestResult.latencyMs}ms
+                  </span>
+                </div>
+              ) : capabilityTestResult ? (
+                <div
+                  role="alert"
+                  data-slot="bamboo-capability-test-error"
+                  className="space-y-1.5 rounded-lg border border-destructive/30 bg-destructive/8 px-3 py-2 text-[12px] text-foreground"
+                >
+                  <div className="flex items-center gap-1.5 font-medium text-destructive">
+                    <AlertTriangle className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                    <span>调用失败：{capabilityTestResult.message}</span>
+                  </div>
+                  {capabilityTestResult.detail ? (
+                    <details className="text-[11.5px] text-muted-foreground">
+                      <summary className="cursor-pointer select-none hover:text-foreground">
+                        查看详情
+                      </summary>
+                      <pre className="mt-1.5 max-h-24 select-text overflow-auto whitespace-pre-wrap break-all rounded-md border border-border bg-background/80 p-2 font-mono text-[11px]">
+                        {capabilityTestResult.detail}
+                      </pre>
+                    </details>
+                  ) : null}
+                </div>
+              ) : null}
             </div>
 
             <div className="space-y-2">
               <div className="text-[12px] font-medium text-foreground">高阶能力子项</div>
-              {assistanceFeatures.length > 0 && (
-                <p className="text-[12px] text-muted-foreground">
-                  {capModelReady
-                    ? `以下新增能力将材料发送至 ${capConfig?.providerId} / ${capConfig?.modelId}，可能产生额外费用。`
-                    : '请先选择可用的高阶能力模型。新增能力不会使用对话默认模型。'}
-                </p>
-              )}
+              <p
+                data-slot="bamboo-capabilities-disclosure"
+                className="text-[12px] text-muted-foreground"
+              >
+                {capModelReady
+                  ? `以下能力将使用 ${capConfig?.providerId} / ${capConfig?.modelId} 为所有主对话提供后台增强，仅发送各能力所需的最小材料，可能产生额外费用。`
+                  : '请先选择可用的高阶能力模型。全部高阶能力均需显式指定轻量模型，不会静默使用对话默认模型。'}
+              </p>
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                {[...assistanceFeatures, ...BAMBOO_CAPABILITY_FEATURES].map((feature) => {
+                {visibleCapabilityFeatures.map((feature) => {
                   const checked = capFeatures[feature.key] === true;
-                  const needsModel = assistanceFeatures.some(({ key }) => key === feature.key) && !capModelReady;
+                  const disabledByMissingModel = !capModelReady && !checked;
+                  const disabled = savingCapabilities || disabledByMissingModel;
                   return (
                     <label
                       key={feature.key}
                       data-slot={`bamboo-capability-feature-${feature.key}`}
-                      className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-border/75 bg-background/80 px-3 py-2.5 tx-fast hover:border-primary/40 hover:bg-background"
+                      className={cn(
+                        'flex items-start gap-2.5 rounded-lg border border-border/75 bg-background/80 px-3 py-2.5 tx-fast',
+                        disabled
+                          ? 'cursor-not-allowed opacity-65'
+                          : 'cursor-pointer hover:border-primary/40 hover:bg-background',
+                      )}
                     >
                       <SettingsCheckbox
                         checked={checked}
-                        disabled={savingCapabilities || (needsModel && !checked)}
+                        disabled={disabled}
                         onChange={(e) => handleToggleCapFeature(feature.key, e.target.checked)}
                         className="mt-0.5"
                       />
@@ -643,6 +897,194 @@ export const BambooControlCard: React.FC<BambooControlCardProps> = ({
                 })}
               </div>
             </div>
+
+            {showActivityDisclosure ? (
+              <div
+                data-slot="bamboo-capability-activity-section"
+                className="rounded-lg bg-background/60 px-3 py-2.5"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    data-slot="bamboo-capability-activity-toggle"
+                    aria-expanded={activityOpen}
+                    onClick={handleToggleActivityOpen}
+                    className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-left text-[12px] font-medium text-foreground tx-fast hover:text-primary"
+                  >
+                    <ChevronDown
+                      className={cn(
+                        'size-3.5 shrink-0 text-muted-foreground transition-transform duration-150 ease-out',
+                        !activityOpen && '-rotate-90',
+                      )}
+                      strokeWidth={1.75}
+                      aria-hidden="true"
+                    />
+                    <Activity
+                      className="size-3.5 shrink-0 text-muted-foreground"
+                      strokeWidth={1.75}
+                      aria-hidden="true"
+                    />
+                    <span>最近后台调用记录</span>
+                    {activityStatus ? (
+                      <span className="font-mono text-[11px] font-normal text-muted-foreground tabular-nums">
+                        {recentActivities.length} 条
+                      </span>
+                    ) : null}
+                  </button>
+                  {activityOpen ? (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      data-slot="bamboo-capability-activity-refresh"
+                      disabled={loadingActivity}
+                      onClick={() => void loadCapabilityActivity()}
+                      className="h-7 shrink-0 px-2 text-[11.5px]"
+                    >
+                      <RefreshCw
+                        className={cn('size-3', loadingActivity && 'animate-spin')}
+                        strokeWidth={1.75}
+                        aria-hidden="true"
+                      />
+                      <span>{loadingActivity ? '刷新中…' : '刷新'}</span>
+                    </Button>
+                  ) : null}
+                </div>
+
+                <div
+                  data-slot="bamboo-capability-activity-collapse"
+                  aria-hidden={!activityOpen}
+                  className={cn(
+                    'grid',
+                    activityCollapseMotionClass,
+                    activityOpen ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0',
+                  )}
+                >
+                  <div className="overflow-hidden">
+                    <div
+                      data-slot="bamboo-capability-activity-panel"
+                      className="mt-2.5 space-y-1.5"
+                    >
+                      {loadingActivity && !activityStatus ? (
+                        <div
+                          data-slot="bamboo-capability-activity-loading"
+                          className="flex items-center gap-1.5 py-2 text-[12px] text-muted-foreground"
+                        >
+                          <Loader2
+                            className="size-3.5 animate-spin"
+                            strokeWidth={1.75}
+                            aria-hidden="true"
+                          />
+                          <span>正在读取最近调用记录…</span>
+                        </div>
+                      ) : activityError ? (
+                        <div
+                          role="alert"
+                          data-slot="bamboo-capability-activity-error"
+                          className="flex items-center justify-between gap-2 rounded-md border border-destructive/25 bg-destructive/8 px-2.5 py-2 text-[12px] text-destructive"
+                        >
+                          <span>{activityError}</span>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => void loadCapabilityActivity()}
+                            className="h-6 px-2 text-[11.5px]"
+                          >
+                            重试
+                          </Button>
+                        </div>
+                      ) : recentActivities.length === 0 ? (
+                        <div
+                          data-slot="bamboo-capability-activity-empty"
+                          className="py-2 text-[12px] text-muted-foreground"
+                        >
+                          暂无调用记录
+                        </div>
+                      ) : (
+                        <ul className="max-h-64 space-y-1.5 overflow-y-auto pr-0.5">
+                          {recentActivities.slice(0, 20).map((entry, idx) => {
+                            const statusMeta = formatPlatformActivityStatusMeta(entry.status);
+                            const latencyNum = Number(entry.latencyMs ?? 0);
+                            const latencyText =
+                              Number.isFinite(latencyNum) && latencyNum > 0
+                                ? formatDurationMs(latencyNum)
+                                : '';
+                            const inputTokens = Number(entry.inputTokens ?? 0);
+                            const outputTokens = Number(entry.outputTokens ?? 0);
+                            const hasTokens =
+                              (Number.isFinite(inputTokens) && inputTokens > 0) ||
+                              (Number.isFinite(outputTokens) && outputTokens > 0);
+                            const modelLabel =
+                              entry.providerId && entry.modelId
+                                ? `${entry.providerId} / ${entry.modelId}`
+                                : entry.modelId || entry.providerId || '';
+                            const timeLabel = formatRelativeTime(
+                              Number(entry.timestampUnixMs ?? 0),
+                            );
+                            return (
+                              <li
+                                key={entry.id || `${entry.feature}-${entry.timestampUnixMs}-${idx}`}
+                                data-slot="bamboo-capability-activity-item"
+                                className="space-y-1 rounded-md bg-secondary/45 px-2.5 py-2 text-[11.5px]"
+                              >
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                                    <span className="font-medium text-foreground">
+                                      {formatPlatformCapabilityLabel(entry.feature)}
+                                    </span>
+                                    <Badge
+                                      variant={statusMeta.variant}
+                                      className="px-1.5 py-0 text-[10.5px]"
+                                    >
+                                      {statusMeta.label}
+                                    </Badge>
+                                    <span className="text-[11px] text-muted-foreground">
+                                      {formatPlatformActivityTriggerLabel(entry.trigger)}
+                                    </span>
+                                  </div>
+                                  <span className="shrink-0 font-mono text-[10.5px] text-muted-foreground tabular-nums">
+                                    {timeLabel}
+                                  </span>
+                                </div>
+                                <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] text-muted-foreground">
+                                  {modelLabel ? (
+                                    <span className="select-text font-mono">{modelLabel}</span>
+                                  ) : null}
+                                  {latencyText ? (
+                                    <span className="font-mono tabular-nums">
+                                      耗时 {latencyText}
+                                    </span>
+                                  ) : null}
+                                  {hasTokens ? (
+                                    <span className="font-mono tabular-nums">
+                                      输入 {formatTokenCount(inputTokens)} · 输出{' '}
+                                      {formatTokenCount(outputTokens)} Token
+                                    </span>
+                                  ) : null}
+                                </div>
+                                {entry.message && entry.status !== 'ok' ? (
+                                  <p
+                                    className={cn(
+                                      'select-text break-words text-[11px]',
+                                      entry.status === 'failed'
+                                        ? 'text-destructive'
+                                        : 'text-muted-foreground',
+                                    )}
+                                  >
+                                    {entry.message}
+                                  </p>
+                                ) : null}
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            ) : null}
           </div>
         </div>
       )}

@@ -127,6 +127,7 @@ function makeConfigSummary(instructionPath: string): GetConfigSummaryResponse__O
       byteSize: '2048',
     },
     bambooAssistanceSupported: false,
+    supportedPlatformCapabilities: [],
     bambooCapabilities: null,
     updateChannel: '',
     allowRemoteUpdate: false,

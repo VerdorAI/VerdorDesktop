@@ -42,6 +42,8 @@ import type {
   ReadContinuationPreviewResponse__Output,
   RedoSessionInput,
   RedoSessionResponse__Output,
+  RefreshSessionRecapResponse__Output,
+  RegenerateSessionTitleResponse__Output,
   RollbackSessionInput,
   RollbackSessionResponse__Output,
   SendSessionCommandInput,
@@ -49,6 +51,7 @@ import type {
   SessionRightSideRecordDto,
   SessionSummary__Output,
   SessionTagDefinition__Output,
+  SuggestSessionTagsResponse__Output,
   TaskScope,
   UpdateSessionMetadataInput,
   UpsertSessionRightSideStateInput,
@@ -113,6 +116,15 @@ export interface SessionDesktopApi {
 
   /** 仅清除指定对话的回顾，不修改消息历史。 */
   clearSessionRecap(sessionId: string): Promise<void>;
+
+  /** 按需立即生成或刷新指定主对话的回顾（`design/0067`）。 */
+  refreshSessionRecap?(sessionId: string): Promise<RefreshSessionRecapResponse__Output>;
+
+  /** 按需重新生成指定主对话的候选标题，不直接写入（`design/0067`）。 */
+  regenerateSessionTitle?(sessionId: string): Promise<RegenerateSessionTitleResponse__Output>;
+
+  /** 按需生成指定主对话的智能标签候选，不直接写入（`design/0067`）。 */
+  suggestSessionTags?(sessionId: string): Promise<SuggestSessionTagsResponse__Output>;
 
   /** 读取指定草稿键对应的持久化输入框草稿（不存在时返回 `null`）。 */
   getComposerDraft(draftKey: string): Promise<ComposerDraft__Output | null>;

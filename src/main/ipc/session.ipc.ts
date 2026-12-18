@@ -118,6 +118,15 @@ export function registerSessionIpc(manager: ConnectionManager): string[] {
   ipcMain.handle(IPC_INVOKE.sessionClearRecap, (_evt, sessionId: string) =>
     bridge.clearSessionRecap(sessionId),
   );
+  ipcMain.handle(IPC_INVOKE.sessionRefreshRecap, (_evt, sessionId: string) =>
+    bridge.refreshSessionRecap(sessionId),
+  );
+  ipcMain.handle(IPC_INVOKE.sessionRegenerateTitle, (_evt, sessionId: string) =>
+    bridge.regenerateSessionTitle(sessionId),
+  );
+  ipcMain.handle(IPC_INVOKE.sessionSuggestTags, (_evt, sessionId: string) =>
+    bridge.suggestSessionTags(sessionId),
+  );
   ipcMain.handle(IPC_INVOKE.sessionGetComposerDraft, (_evt, draftKey: string) =>
     bridge.getComposerDraft(draftKey),
   );
@@ -281,6 +290,9 @@ export function registerSessionIpc(manager: ConnectionManager): string[] {
     IPC_INVOKE.sessionReclaimWorktree,
     IPC_INVOKE.sessionGetSnapshot,
     IPC_INVOKE.sessionClearRecap,
+    IPC_INVOKE.sessionRefreshRecap,
+    IPC_INVOKE.sessionRegenerateTitle,
+    IPC_INVOKE.sessionSuggestTags,
     IPC_INVOKE.sessionGetComposerDraft,
     IPC_INVOKE.sessionUpsertComposerDraft,
     IPC_INVOKE.sessionDeleteComposerDraft,

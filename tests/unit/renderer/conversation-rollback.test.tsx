@@ -26,6 +26,7 @@ describe('双轨三模态对话与工作区文件回退归约（design/0040 & de
 
     const initial = hydrateSessionSnapshot({
       recap: null,
+      recapStatus: null,
       session: baseSession,
       latestSeq: '4',
       messages: [
@@ -193,6 +194,7 @@ describe('双轨三模态对话与工作区文件回退归约（design/0040 & de
 
     const initial = hydrateSessionSnapshot({
       recap: null,
+      recapStatus: null,
       session: baseSession,
       latestSeq: '4',
       messages: [

@@ -14,6 +14,7 @@ import type { ApprovalExecution as _verdor_core_v1_ApprovalExecution, ApprovalEx
 import type { SessionRuntimeState as _verdor_core_v1_SessionRuntimeState, SessionRuntimeState__Output as _verdor_core_v1_SessionRuntimeState__Output } from '../../../verdor/core/v1/SessionRuntimeState';
 import type { ComposerDraft as _verdor_core_v1_ComposerDraft, ComposerDraft__Output as _verdor_core_v1_ComposerDraft__Output } from '../../../verdor/core/v1/ComposerDraft';
 import type { SessionRightSideState as _verdor_core_v1_SessionRightSideState, SessionRightSideState__Output as _verdor_core_v1_SessionRightSideState__Output } from '../../../verdor/core/v1/SessionRightSideState';
+import type { SessionRecapStatus as _verdor_core_v1_SessionRecapStatus, SessionRecapStatus__Output as _verdor_core_v1_SessionRecapStatus__Output } from '../../../verdor/core/v1/SessionRecapStatus';
 import type { Long } from '@grpc/proto-loader';
 
 export interface GetSessionSnapshotResponse {
@@ -34,6 +35,7 @@ export interface GetSessionSnapshotResponse {
   'runtimeState'?: (_verdor_core_v1_SessionRuntimeState | null);
   'composerDraft'?: (_verdor_core_v1_ComposerDraft | null);
   'rightSideState'?: (_verdor_core_v1_SessionRightSideState | null);
+  'recapStatus'?: (_verdor_core_v1_SessionRecapStatus | null);
 }
 
 export interface GetSessionSnapshotResponse__Output {
@@ -54,4 +56,5 @@ export interface GetSessionSnapshotResponse__Output {
   'runtimeState': (_verdor_core_v1_SessionRuntimeState__Output | null);
   'composerDraft': (_verdor_core_v1_ComposerDraft__Output | null);
   'rightSideState': (_verdor_core_v1_SessionRightSideState__Output | null);
+  'recapStatus': (_verdor_core_v1_SessionRecapStatus__Output | null);
 }

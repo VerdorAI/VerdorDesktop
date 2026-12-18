@@ -25,6 +25,7 @@ import type {
   ApplyRepoNameInput,
   RegisterRepoInput,
   RegisterRepoResult,
+  RepoDescriptionSuggestion,
   RepoNameSuggestion,
   SwitchMountWorktreeInput,
   SwitchMountWorktreeResult,
@@ -49,6 +50,9 @@ export interface DesktopProjectBridge {
 
   /** 生成候选名称，不写入项目。 */
   suggestRepoName(repoId: string): Promise<RepoNameSuggestion>;
+
+  /** 生成候选简介，不写入项目（`design/0067`）。 */
+  suggestRepoDescription?(repoId: string): Promise<RepoDescriptionSuggestion>;
 
   /** 按用户确认的版本应用名称。 */
   applyRepoName(req: ApplyRepoNameInput): Promise<RegisteredRepo__Output>;

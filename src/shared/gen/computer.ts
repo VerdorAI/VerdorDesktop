@@ -182,6 +182,10 @@ export interface ProtoGrpcType {
         ReclaimArchivedWorktreeResponse: MessageTypeDefinition
         RedoSessionRequest: MessageTypeDefinition
         RedoSessionResponse: MessageTypeDefinition
+        RefreshSessionRecapRequest: MessageTypeDefinition
+        RefreshSessionRecapResponse: MessageTypeDefinition
+        RegenerateSessionTitleRequest: MessageTypeDefinition
+        RegenerateSessionTitleResponse: MessageTypeDefinition
         RegisterRepoRequest: MessageTypeDefinition
         RegisterRepoResponse: MessageTypeDefinition
         RegisteredRepo: MessageTypeDefinition
@@ -205,6 +209,8 @@ export interface ProtoGrpcType {
         SessionForkPoint: MessageTypeDefinition
         SessionHeartbeatEvent: MessageTypeDefinition
         SessionRecap: MessageTypeDefinition
+        SessionRecapState: EnumTypeDefinition
+        SessionRecapStatus: MessageTypeDefinition
         SessionRedoneEvent: MessageTypeDefinition
         SessionRightSideState: MessageTypeDefinition
         SessionRolledBackEvent: MessageTypeDefinition
@@ -214,6 +220,7 @@ export interface ProtoGrpcType {
         SessionSummary: MessageTypeDefinition
         SessionTagBinding: MessageTypeDefinition
         SessionTagDefinition: MessageTypeDefinition
+        SessionTagSuggestion: MessageTypeDefinition
         SetSessionConfigOptionCommand: MessageTypeDefinition
         SlashCommand: MessageTypeDefinition
         SlashCommandInfo: MessageTypeDefinition
@@ -227,8 +234,12 @@ export interface ProtoGrpcType {
         SubagentMessageEvent: MessageTypeDefinition
         SubagentUpdatedEvent: MessageTypeDefinition
         SubmitTurnCommand: MessageTypeDefinition
+        SuggestRepoDescriptionRequest: MessageTypeDefinition
+        SuggestRepoDescriptionResponse: MessageTypeDefinition
         SuggestRepoNameRequest: MessageTypeDefinition
         SuggestRepoNameResponse: MessageTypeDefinition
+        SuggestSessionTagsRequest: MessageTypeDefinition
+        SuggestSessionTagsResponse: MessageTypeDefinition
         SwitchMountWorktreeRequest: MessageTypeDefinition
         SwitchMountWorktreeResponse: MessageTypeDefinition
         SystemNoticeEvent: MessageTypeDefinition

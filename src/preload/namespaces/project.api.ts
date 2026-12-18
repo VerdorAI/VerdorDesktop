@@ -13,6 +13,8 @@ export const projectApi: DesktopProjectBridge = {
   registerRepo: (req) => ipcRenderer.invoke(IPC_INVOKE.projectRegisterRepo, req),
   listRegisteredRepos: (query) => ipcRenderer.invoke(IPC_INVOKE.projectListRegisteredRepos, query),
   suggestRepoName: (repoId) => ipcRenderer.invoke(IPC_INVOKE.projectSuggestRepoName, repoId),
+  suggestRepoDescription: (repoId) =>
+    ipcRenderer.invoke(IPC_INVOKE.projectSuggestRepoDescription, repoId),
   applyRepoName: (req) => ipcRenderer.invoke(IPC_INVOKE.projectApplyRepoName, req),
   updateRegisteredRepo: (req) => ipcRenderer.invoke(IPC_INVOKE.projectUpdateRegisteredRepo, req),
   unregisterRepo: (repoId) => ipcRenderer.invoke(IPC_INVOKE.projectUnregisterRepo, repoId),

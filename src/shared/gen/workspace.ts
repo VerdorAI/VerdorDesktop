@@ -72,6 +72,8 @@ export interface ProtoGrpcType {
         StageWorkspaceFilesResponse: MessageTypeDefinition
         SteerCapability: EnumTypeDefinition
         StreamRecoveryInfo: MessageTypeDefinition
+        SuggestCommitMessageRequest: MessageTypeDefinition
+        SuggestCommitMessageResponse: MessageTypeDefinition
         TaskScope: EnumTypeDefinition
         TaskStatus: EnumTypeDefinition
         TurnStatus: EnumTypeDefinition

@@ -20,6 +20,8 @@ import type { GetHubRelayStatusRequest as _verdor_core_v1_GetHubRelayStatusReque
 import type { GetHubRelayStatusResponse as _verdor_core_v1_GetHubRelayStatusResponse, GetHubRelayStatusResponse__Output as _verdor_core_v1_GetHubRelayStatusResponse__Output } from '../../../verdor/core/v1/GetHubRelayStatusResponse';
 import type { GetIdentityRequest as _verdor_core_v1_GetIdentityRequest, GetIdentityRequest__Output as _verdor_core_v1_GetIdentityRequest__Output } from '../../../verdor/core/v1/GetIdentityRequest';
 import type { GetIdentityResponse as _verdor_core_v1_GetIdentityResponse, GetIdentityResponse__Output as _verdor_core_v1_GetIdentityResponse__Output } from '../../../verdor/core/v1/GetIdentityResponse';
+import type { GetPlatformAICapabilityStatusRequest as _verdor_core_v1_GetPlatformAICapabilityStatusRequest, GetPlatformAICapabilityStatusRequest__Output as _verdor_core_v1_GetPlatformAICapabilityStatusRequest__Output } from '../../../verdor/core/v1/GetPlatformAICapabilityStatusRequest';
+import type { GetPlatformAICapabilityStatusResponse as _verdor_core_v1_GetPlatformAICapabilityStatusResponse, GetPlatformAICapabilityStatusResponse__Output as _verdor_core_v1_GetPlatformAICapabilityStatusResponse__Output } from '../../../verdor/core/v1/GetPlatformAICapabilityStatusResponse';
 import type { ListMcpServersRequest as _verdor_core_v1_ListMcpServersRequest, ListMcpServersRequest__Output as _verdor_core_v1_ListMcpServersRequest__Output } from '../../../verdor/core/v1/ListMcpServersRequest';
 import type { ListMcpServersResponse as _verdor_core_v1_ListMcpServersResponse, ListMcpServersResponse__Output as _verdor_core_v1_ListMcpServersResponse__Output } from '../../../verdor/core/v1/ListMcpServersResponse';
 import type { ListProviderPresetsRequest as _verdor_core_v1_ListProviderPresetsRequest, ListProviderPresetsRequest__Output as _verdor_core_v1_ListProviderPresetsRequest__Output } from '../../../verdor/core/v1/ListProviderPresetsRequest';
@@ -34,6 +36,8 @@ import type { SetMcpServerEnabledRequest as _verdor_core_v1_SetMcpServerEnabledR
 import type { SetMcpServerEnabledResponse as _verdor_core_v1_SetMcpServerEnabledResponse, SetMcpServerEnabledResponse__Output as _verdor_core_v1_SetMcpServerEnabledResponse__Output } from '../../../verdor/core/v1/SetMcpServerEnabledResponse';
 import type { SetProviderAuthRequest as _verdor_core_v1_SetProviderAuthRequest, SetProviderAuthRequest__Output as _verdor_core_v1_SetProviderAuthRequest__Output } from '../../../verdor/core/v1/SetProviderAuthRequest';
 import type { SetProviderAuthResponse as _verdor_core_v1_SetProviderAuthResponse, SetProviderAuthResponse__Output as _verdor_core_v1_SetProviderAuthResponse__Output } from '../../../verdor/core/v1/SetProviderAuthResponse';
+import type { TestCapabilityModelRequest as _verdor_core_v1_TestCapabilityModelRequest, TestCapabilityModelRequest__Output as _verdor_core_v1_TestCapabilityModelRequest__Output } from '../../../verdor/core/v1/TestCapabilityModelRequest';
+import type { TestCapabilityModelResponse as _verdor_core_v1_TestCapabilityModelResponse, TestCapabilityModelResponse__Output as _verdor_core_v1_TestCapabilityModelResponse__Output } from '../../../verdor/core/v1/TestCapabilityModelResponse';
 import type { TestProviderConnectionRequest as _verdor_core_v1_TestProviderConnectionRequest, TestProviderConnectionRequest__Output as _verdor_core_v1_TestProviderConnectionRequest__Output } from '../../../verdor/core/v1/TestProviderConnectionRequest';
 import type { TestProviderConnectionResponse as _verdor_core_v1_TestProviderConnectionResponse, TestProviderConnectionResponse__Output as _verdor_core_v1_TestProviderConnectionResponse__Output } from '../../../verdor/core/v1/TestProviderConnectionResponse';
 import type { UpdateHarnessConfigRequest as _verdor_core_v1_UpdateHarnessConfigRequest, UpdateHarnessConfigRequest__Output as _verdor_core_v1_UpdateHarnessConfigRequest__Output } from '../../../verdor/core/v1/UpdateHarnessConfigRequest';
@@ -129,6 +133,15 @@ export interface ConfigServiceClient extends grpc.Client {
   getIdentity(argument: _verdor_core_v1_GetIdentityRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_GetIdentityResponse__Output>): grpc.ClientUnaryCall;
   getIdentity(argument: _verdor_core_v1_GetIdentityRequest, callback: grpc.requestCallback<_verdor_core_v1_GetIdentityResponse__Output>): grpc.ClientUnaryCall;
   
+  GetPlatformAICapabilityStatus(argument: _verdor_core_v1_GetPlatformAICapabilityStatusRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_GetPlatformAICapabilityStatusResponse__Output>): grpc.ClientUnaryCall;
+  GetPlatformAICapabilityStatus(argument: _verdor_core_v1_GetPlatformAICapabilityStatusRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_GetPlatformAICapabilityStatusResponse__Output>): grpc.ClientUnaryCall;
+  GetPlatformAICapabilityStatus(argument: _verdor_core_v1_GetPlatformAICapabilityStatusRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_GetPlatformAICapabilityStatusResponse__Output>): grpc.ClientUnaryCall;
+  GetPlatformAICapabilityStatus(argument: _verdor_core_v1_GetPlatformAICapabilityStatusRequest, callback: grpc.requestCallback<_verdor_core_v1_GetPlatformAICapabilityStatusResponse__Output>): grpc.ClientUnaryCall;
+  getPlatformAiCapabilityStatus(argument: _verdor_core_v1_GetPlatformAICapabilityStatusRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_GetPlatformAICapabilityStatusResponse__Output>): grpc.ClientUnaryCall;
+  getPlatformAiCapabilityStatus(argument: _verdor_core_v1_GetPlatformAICapabilityStatusRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_GetPlatformAICapabilityStatusResponse__Output>): grpc.ClientUnaryCall;
+  getPlatformAiCapabilityStatus(argument: _verdor_core_v1_GetPlatformAICapabilityStatusRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_GetPlatformAICapabilityStatusResponse__Output>): grpc.ClientUnaryCall;
+  getPlatformAiCapabilityStatus(argument: _verdor_core_v1_GetPlatformAICapabilityStatusRequest, callback: grpc.requestCallback<_verdor_core_v1_GetPlatformAICapabilityStatusResponse__Output>): grpc.ClientUnaryCall;
+  
   ListMcpServers(argument: _verdor_core_v1_ListMcpServersRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_ListMcpServersResponse__Output>): grpc.ClientUnaryCall;
   ListMcpServers(argument: _verdor_core_v1_ListMcpServersRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_ListMcpServersResponse__Output>): grpc.ClientUnaryCall;
   ListMcpServers(argument: _verdor_core_v1_ListMcpServersRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_ListMcpServersResponse__Output>): grpc.ClientUnaryCall;
@@ -191,6 +204,15 @@ export interface ConfigServiceClient extends grpc.Client {
   setProviderAuth(argument: _verdor_core_v1_SetProviderAuthRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_SetProviderAuthResponse__Output>): grpc.ClientUnaryCall;
   setProviderAuth(argument: _verdor_core_v1_SetProviderAuthRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_SetProviderAuthResponse__Output>): grpc.ClientUnaryCall;
   setProviderAuth(argument: _verdor_core_v1_SetProviderAuthRequest, callback: grpc.requestCallback<_verdor_core_v1_SetProviderAuthResponse__Output>): grpc.ClientUnaryCall;
+  
+  TestCapabilityModel(argument: _verdor_core_v1_TestCapabilityModelRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_TestCapabilityModelResponse__Output>): grpc.ClientUnaryCall;
+  TestCapabilityModel(argument: _verdor_core_v1_TestCapabilityModelRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_TestCapabilityModelResponse__Output>): grpc.ClientUnaryCall;
+  TestCapabilityModel(argument: _verdor_core_v1_TestCapabilityModelRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_TestCapabilityModelResponse__Output>): grpc.ClientUnaryCall;
+  TestCapabilityModel(argument: _verdor_core_v1_TestCapabilityModelRequest, callback: grpc.requestCallback<_verdor_core_v1_TestCapabilityModelResponse__Output>): grpc.ClientUnaryCall;
+  testCapabilityModel(argument: _verdor_core_v1_TestCapabilityModelRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_TestCapabilityModelResponse__Output>): grpc.ClientUnaryCall;
+  testCapabilityModel(argument: _verdor_core_v1_TestCapabilityModelRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_TestCapabilityModelResponse__Output>): grpc.ClientUnaryCall;
+  testCapabilityModel(argument: _verdor_core_v1_TestCapabilityModelRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_TestCapabilityModelResponse__Output>): grpc.ClientUnaryCall;
+  testCapabilityModel(argument: _verdor_core_v1_TestCapabilityModelRequest, callback: grpc.requestCallback<_verdor_core_v1_TestCapabilityModelResponse__Output>): grpc.ClientUnaryCall;
   
   TestProviderConnection(argument: _verdor_core_v1_TestProviderConnectionRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_TestProviderConnectionResponse__Output>): grpc.ClientUnaryCall;
   TestProviderConnection(argument: _verdor_core_v1_TestProviderConnectionRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_TestProviderConnectionResponse__Output>): grpc.ClientUnaryCall;
@@ -267,6 +289,8 @@ export interface ConfigServiceHandlers extends grpc.UntypedServiceImplementation
   
   GetIdentity: grpc.handleUnaryCall<_verdor_core_v1_GetIdentityRequest__Output, _verdor_core_v1_GetIdentityResponse>;
   
+  GetPlatformAICapabilityStatus: grpc.handleUnaryCall<_verdor_core_v1_GetPlatformAICapabilityStatusRequest__Output, _verdor_core_v1_GetPlatformAICapabilityStatusResponse>;
+  
   ListMcpServers: grpc.handleUnaryCall<_verdor_core_v1_ListMcpServersRequest__Output, _verdor_core_v1_ListMcpServersResponse>;
   
   ListProviderPresets: grpc.handleUnaryCall<_verdor_core_v1_ListProviderPresetsRequest__Output, _verdor_core_v1_ListProviderPresetsResponse>;
@@ -280,6 +304,8 @@ export interface ConfigServiceHandlers extends grpc.UntypedServiceImplementation
   SetMcpServerEnabled: grpc.handleUnaryCall<_verdor_core_v1_SetMcpServerEnabledRequest__Output, _verdor_core_v1_SetMcpServerEnabledResponse>;
   
   SetProviderAuth: grpc.handleUnaryCall<_verdor_core_v1_SetProviderAuthRequest__Output, _verdor_core_v1_SetProviderAuthResponse>;
+  
+  TestCapabilityModel: grpc.handleUnaryCall<_verdor_core_v1_TestCapabilityModelRequest__Output, _verdor_core_v1_TestCapabilityModelResponse>;
   
   TestProviderConnection: grpc.handleUnaryCall<_verdor_core_v1_TestProviderConnectionRequest__Output, _verdor_core_v1_TestProviderConnectionResponse>;
   
@@ -305,6 +331,7 @@ export interface ConfigServiceDefinition extends grpc.ServiceDefinition {
   GetDiagnostics: MethodDefinition<_verdor_core_v1_GetDiagnosticsRequest, _verdor_core_v1_GetDiagnosticsResponse, _verdor_core_v1_GetDiagnosticsRequest__Output, _verdor_core_v1_GetDiagnosticsResponse__Output>
   GetHubRelayStatus: MethodDefinition<_verdor_core_v1_GetHubRelayStatusRequest, _verdor_core_v1_GetHubRelayStatusResponse, _verdor_core_v1_GetHubRelayStatusRequest__Output, _verdor_core_v1_GetHubRelayStatusResponse__Output>
   GetIdentity: MethodDefinition<_verdor_core_v1_GetIdentityRequest, _verdor_core_v1_GetIdentityResponse, _verdor_core_v1_GetIdentityRequest__Output, _verdor_core_v1_GetIdentityResponse__Output>
+  GetPlatformAICapabilityStatus: MethodDefinition<_verdor_core_v1_GetPlatformAICapabilityStatusRequest, _verdor_core_v1_GetPlatformAICapabilityStatusResponse, _verdor_core_v1_GetPlatformAICapabilityStatusRequest__Output, _verdor_core_v1_GetPlatformAICapabilityStatusResponse__Output>
   ListMcpServers: MethodDefinition<_verdor_core_v1_ListMcpServersRequest, _verdor_core_v1_ListMcpServersResponse, _verdor_core_v1_ListMcpServersRequest__Output, _verdor_core_v1_ListMcpServersResponse__Output>
   ListProviderPresets: MethodDefinition<_verdor_core_v1_ListProviderPresetsRequest, _verdor_core_v1_ListProviderPresetsResponse, _verdor_core_v1_ListProviderPresetsRequest__Output, _verdor_core_v1_ListProviderPresetsResponse__Output>
   ReconnectMcpServer: MethodDefinition<_verdor_core_v1_ReconnectMcpServerRequest, _verdor_core_v1_ReconnectMcpServerResponse, _verdor_core_v1_ReconnectMcpServerRequest__Output, _verdor_core_v1_ReconnectMcpServerResponse__Output>
@@ -312,6 +339,7 @@ export interface ConfigServiceDefinition extends grpc.ServiceDefinition {
   SetHubRelayConfig: MethodDefinition<_verdor_core_v1_SetHubRelayConfigRequest, _verdor_core_v1_SetHubRelayConfigResponse, _verdor_core_v1_SetHubRelayConfigRequest__Output, _verdor_core_v1_SetHubRelayConfigResponse__Output>
   SetMcpServerEnabled: MethodDefinition<_verdor_core_v1_SetMcpServerEnabledRequest, _verdor_core_v1_SetMcpServerEnabledResponse, _verdor_core_v1_SetMcpServerEnabledRequest__Output, _verdor_core_v1_SetMcpServerEnabledResponse__Output>
   SetProviderAuth: MethodDefinition<_verdor_core_v1_SetProviderAuthRequest, _verdor_core_v1_SetProviderAuthResponse, _verdor_core_v1_SetProviderAuthRequest__Output, _verdor_core_v1_SetProviderAuthResponse__Output>
+  TestCapabilityModel: MethodDefinition<_verdor_core_v1_TestCapabilityModelRequest, _verdor_core_v1_TestCapabilityModelResponse, _verdor_core_v1_TestCapabilityModelRequest__Output, _verdor_core_v1_TestCapabilityModelResponse__Output>
   TestProviderConnection: MethodDefinition<_verdor_core_v1_TestProviderConnectionRequest, _verdor_core_v1_TestProviderConnectionResponse, _verdor_core_v1_TestProviderConnectionRequest__Output, _verdor_core_v1_TestProviderConnectionResponse__Output>
   UpdateHarnessConfig: MethodDefinition<_verdor_core_v1_UpdateHarnessConfigRequest, _verdor_core_v1_UpdateHarnessConfigResponse, _verdor_core_v1_UpdateHarnessConfigRequest__Output, _verdor_core_v1_UpdateHarnessConfigResponse__Output>
   UpdateSettings: MethodDefinition<_verdor_core_v1_UpdateSettingsRequest, _verdor_core_v1_UpdateSettingsResponse, _verdor_core_v1_UpdateSettingsRequest__Output, _verdor_core_v1_UpdateSettingsResponse__Output>

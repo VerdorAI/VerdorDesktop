@@ -78,6 +78,8 @@ export interface ProtoGrpcType {
         SteerCapability: EnumTypeDefinition
         StreamRecoveryInfo: MessageTypeDefinition
         SubscribeCallbacksRequest: MessageTypeDefinition
+        SuggestCommitMessageRequest: MessageTypeDefinition
+        SuggestCommitMessageResponse: MessageTypeDefinition
         TaskScope: EnumTypeDefinition
         TaskStatus: EnumTypeDefinition
         ToolEditProgressCallback: MessageTypeDefinition

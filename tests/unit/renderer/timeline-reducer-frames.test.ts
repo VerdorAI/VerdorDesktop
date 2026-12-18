@@ -79,6 +79,7 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
     const snapshot: GetSessionSnapshotResponse__Output = {
       deliveryQueue: null,
       recap: null,
+      recapStatus: null,
       session: makeSessionSummary({
         latestSeq: '5',
         activeTurnId: 'turn-2',
@@ -186,6 +187,7 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
       pendingApprovals: [],
       hasMoreMessages: false,
       recap: null,
+      recapStatus: null,
       oldestMessageSeq: '0',
       externalSubagents: [],
       availableCommands: [],
@@ -235,6 +237,7 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
     let state = hydrateSessionSnapshot({
       deliveryQueue: null,
       recap: null,
+      recapStatus: null,
       session: makeSessionSummary({ latestSeq: '5', activeTurnId: '', turnStatus: 'TURN_STATUS_COMPLETED' }),
       latestSeq: '5',
       pendingApprovals: [],
@@ -686,6 +689,7 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
     const snapshot: GetSessionSnapshotResponse__Output = {
       deliveryQueue: null,
       recap: null,
+      recapStatus: null,
       session: makeSessionSummary({
         latestSeq: '15',
         activeTurnId: 'turn-2',
@@ -869,6 +873,7 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
       recentEvents: [],
       hasMoreMessages: true,
       recap: null,
+      recapStatus: null,
       oldestMessageSeq: '6',
       externalSubagents: [],
       availableCommands: [],

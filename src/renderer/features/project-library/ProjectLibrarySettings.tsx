@@ -2,9 +2,10 @@
  * `[Renderer]` 「设置 → 项目库（`registered_repos`）」管理页组件。
  *
  * @remarks
- * 作为虚拟项目空间（`design/0016`）的唯一授权项目目录白名单池管理入口：
+ * 作为虚拟项目空间（`design/0016`、`design/0053`、`design/0067`）的唯一授权项目目录白名单池管理入口：
  * - 支持 Electron 原生目录选择与纯静态 Web 手动绝对路径输入的双栖诚实降级；
  * - 完整支持登记（`registerRepo`）、编辑与路径重定位（`updateRegisteredRepo`）及安全移出（`unregisterRepo`）；
+ * - 启用平台内置高阶能力时，支持新建自动生成描述、编辑弹窗按需建议名称与按需生成简介（仅填充草稿，经确认保存）；
  * - 清晰呈现 Daemon 返回的安全校验错误（如禁止登记 `~/.verdor/`、路径不存在或自环路径）；
  * - 当连接旧版未实现 `ProjectService` 的守护进程时，展示清晰的升级引导而不崩溃。
  */
@@ -20,6 +21,7 @@ import {
   Loader2,
   Pencil,
   RefreshCw,
+  Sparkles,
   Tag,
   Trash2,
   X,
@@ -34,12 +36,48 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { isProviderReady } from '@/features/settings/components/modelProviderUtils';
+import {
+  isConfigRpcUnimplemented,
+  isProviderReady,
+} from '@/features/settings/components/modelProviderUtils';
 import { cn } from '@/lib/utils';
 import { getPlatformCapabilities, getVerdorClient } from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
 import { useProjectStore } from '@/stores/project.store';
 import { useUiStore } from '@/stores/ui.store';
+
+// ==============================
+// 私有辅助函数
+// ==============================
+
+function isRepoAssistRpcUnimplemented(error: unknown): boolean {
+  if (isConfigRpcUnimplemented(error)) return true;
+  const message = error instanceof Error ? error.message : String(error ?? '');
+  return /\bHTTP\s+404\b/i.test(message) || /not implemented/i.test(message);
+}
+
+function formatRepoAssistError(error: unknown, kind: 'name' | 'description'): string {
+  if (isRepoAssistRpcUnimplemented(error)) {
+    return kind === 'description'
+      ? '当前服务版本暂不支持按需生成简介，请更新后重试。'
+      : '当前服务版本暂不支持建议名称，请更新后重试。';
+  }
+  const raw = error instanceof Error ? error.message : String(error ?? '');
+  if (kind === 'description' && /未找到可用于总结的\s*README|readme/i.test(raw)) {
+    return '未找到可用于总结的 README 或项目说明，请手动填写。';
+  }
+  if (
+    /disabled|not ready/i.test(raw) ||
+    (/unavailable/i.test(raw) && !/description suggestion unavailable|name suggestion unavailable/i.test(raw))
+  ) {
+    return kind === 'description'
+      ? '未启用自动生成项目描述或高阶能力模型尚未就绪，请在设置中检查。'
+      : '未启用建议项目名称或高阶能力模型尚未就绪，请在设置中检查。';
+  }
+  return kind === 'description'
+    ? '未能生成项目简介建议，请稍后重试或手动填写。'
+    : '未能获取建议名称，请重试或手动填写。';
+}
 
 // ==============================
 // 导出 Props 与项目库设置视图
@@ -90,12 +128,22 @@ export const ProjectLibrarySettings: React.FC<ProjectLibrarySettingsProps> = ({ 
   const summary = useConnectionStore((s) => s.configSummaryNodeId === nodeKey ? s.configSummary : null);
   const refreshConfigSummary = useConnectionStore((s) => s.refreshConfigSummary);
   const bamboo = summary?.bambooCapabilities;
+  const supportedCaps = summary?.supportedPlatformCapabilities ?? [];
   const provider = summary?.providers?.find((item) => item.providerId === bamboo?.providerId);
   const model = bamboo?.enabled && bamboo.providerId && bamboo.modelId && provider &&
     isProviderReady(provider) && provider.models?.some((item) => item.id === bamboo.modelId)
     ? `${provider.displayName || provider.providerId} · ${bamboo.modelId}`
     : null;
-  const allowDescription = Boolean(model && bamboo?.features?.project_description === true);
+  const allowDescription = Boolean(
+    model &&
+      bamboo?.features?.project_description === true &&
+      (supportedCaps.length === 0 || supportedCaps.includes('project_description')),
+  );
+  const allowRename = Boolean(
+    model &&
+      bamboo?.features?.project_rename === true &&
+      (supportedCaps.length === 0 || supportedCaps.includes('project_rename')),
+  );
   const [generateDescription, setGenerateDescription] = React.useState(true);
 
   // 新增登记表单状态
@@ -126,8 +174,20 @@ export const ProjectLibrarySettings: React.FC<ProjectLibrarySettingsProps> = ({ 
   const [suggesting, setSuggesting] = React.useState(false);
   const [candidate, setCandidate] = React.useState<string | null>(null);
   const suggestionRequest = React.useRef(0);
-  const canSuggest = Boolean(model && bamboo?.features?.project_rename === true &&
-    editingRepo?.revision && editingRepo.revision !== '0' && getVerdorClient().project?.suggestRepoName);
+  const [suggestingDesc, setSuggestingDesc] = React.useState(false);
+  const [descGenHint, setDescGenHint] = React.useState<string | null>(null);
+  const descSuggestReqRef = React.useRef(0);
+  const canSuggest = Boolean(
+    allowRename &&
+      editingRepo?.revision &&
+      editingRepo.revision !== '0' &&
+      getVerdorClient().project?.suggestRepoName,
+  );
+  const canSuggestDescription = Boolean(
+    allowDescription &&
+      editingRepo &&
+      typeof getVerdorClient().project?.suggestRepoDescription === 'function',
+  );
   const hasDraft = editingRepo && (editName !== editingRepo.displayName ||
     editPath !== editingRepo.originRootPath || editDesc !== (editingRepo.description ?? '') ||
     editTagsText !== (editingRepo.tags ?? []).join(', '));
@@ -148,7 +208,13 @@ export const ProjectLibrarySettings: React.FC<ProjectLibrarySettingsProps> = ({ 
   React.useEffect(() => {
     void loadRegisteredRepos();
     void refreshConfigSummary();
-    return () => { suggestionRequest.current += 1; };
+    return () => {
+      suggestionRequest.current += 1;
+      descSuggestReqRef.current += 1;
+      setSuggesting(false);
+      setSuggestingDesc(false);
+      setDescGenHint(null);
+    };
   }, [loadRegisteredRepos, refreshConfigSummary, nodeKey]);
 
   const handlePickAddDirectory = async () => {
@@ -216,7 +282,10 @@ export const ProjectLibrarySettings: React.FC<ProjectLibrarySettingsProps> = ({ 
 
   const handleOpenEdit = (repo: RegisteredRepo__Output) => {
     suggestionRequest.current += 1;
+    descSuggestReqRef.current += 1;
     setSuggesting(false);
+    setSuggestingDesc(false);
+    setDescGenHint(null);
     setCandidate(null);
     setEditingRepo(repo);
     setEditPath(repo.originRootPath);
@@ -246,24 +315,72 @@ export const ProjectLibrarySettings: React.FC<ProjectLibrarySettingsProps> = ({ 
 
   const handleSuggest = async () => {
     const project = getVerdorClient().project;
-    if (!project || !editingRepo || !canSuggest || suggesting || editSaving || hasDraft) return;
+    if (!project || !editingRepo || !canSuggest || suggesting || suggestingDesc || editSaving || hasDraft) return;
     const request = ++suggestionRequest.current;
     setSuggesting(true);
     setEditError(null);
     try {
       const result = await project.suggestRepoName(editingRepo.repoId);
       if (request !== suggestionRequest.current) return;
+      const suggestedName = (result.suggestedName ?? '').trim();
+      if (!suggestedName) {
+        setEditError('未能获取有效的建议名称，请重试或手动填写。');
+        return;
+      }
       if (result.revision !== editingRepo.revision) {
-        if (!await refreshAfterConflict(editingRepo, result.suggestedName)) {
+        if (!await refreshAfterConflict(editingRepo, suggestedName)) {
           setEditError('请刷新项目库后重新获取建议。');
         }
         return;
       }
-      setCandidate(result.suggestedName);
-    } catch {
-      if (request === suggestionRequest.current) setEditError('未能获取建议名称，请重试或手动填写。');
+      setCandidate(suggestedName);
+    } catch (err) {
+      if (request === suggestionRequest.current) {
+        setEditError(formatRepoAssistError(err, 'name'));
+      }
     } finally {
       if (request === suggestionRequest.current) setSuggesting(false);
+    }
+  };
+
+  const handleSuggestDescription = async () => {
+    const project = getVerdorClient().project;
+    if (
+      !project?.suggestRepoDescription ||
+      !editingRepo ||
+      !allowDescription ||
+      suggestingDesc ||
+      suggesting ||
+      editSaving
+    ) {
+      return;
+    }
+    const request = ++descSuggestReqRef.current;
+    const targetRepoId = editingRepo.repoId;
+    const hadPreviousDraft = Boolean(editDesc.trim());
+    setSuggestingDesc(true);
+    setEditError(null);
+    setDescGenHint(null);
+    try {
+      const result = await project.suggestRepoDescription(targetRepoId);
+      if (request !== descSuggestReqRef.current) return;
+      const suggested = (result?.suggestedDescription ?? '').trim();
+      if (!suggested) {
+        setEditError('未找到可用于总结的 README 或项目说明，请手动填写。');
+        return;
+      }
+      setEditDesc(suggested);
+      setDescGenHint('已生成简介建议，核对后点击「保存变更」生效。');
+      if (hadPreviousDraft) {
+        pushToast('已生成项目简介草稿，核对后点击保存');
+      }
+    } catch (err) {
+      if (request !== descSuggestReqRef.current) return;
+      setEditError(formatRepoAssistError(err, 'description'));
+    } finally {
+      if (request === descSuggestReqRef.current) {
+        setSuggestingDesc(false);
+      }
     }
   };
 
@@ -279,6 +396,9 @@ export const ProjectLibrarySettings: React.FC<ProjectLibrarySettingsProps> = ({ 
         expectedRevision: editingRepo.revision,
         displayName: name,
       });
+      descSuggestReqRef.current += 1;
+      setSuggestingDesc(false);
+      setDescGenHint(null);
       setEditingRepo(null);
       pushToast(`项目已改名为「${updated.displayName}」`);
       void loadRegisteredRepos();
@@ -293,7 +413,7 @@ export const ProjectLibrarySettings: React.FC<ProjectLibrarySettingsProps> = ({ 
 
   const handleEditSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (!editingRepo || editSaving || suggesting || candidate !== null) return;
+    if (!editingRepo || editSaving || suggesting || suggestingDesc || candidate !== null) return;
     const trimmedPath = editPath.trim();
     const trimmedName = editName.trim();
     if (!trimmedPath) {
@@ -313,6 +433,9 @@ export const ProjectLibrarySettings: React.FC<ProjectLibrarySettingsProps> = ({ 
         tags: parseRepoTagsInput(editTagsText),
         updateTags: true,
       });
+      descSuggestReqRef.current += 1;
+      setSuggestingDesc(false);
+      setDescGenHint(null);
       setEditingRepo(null);
       pushToast(`已更新项目「${updated.displayName}」`);
     } catch (err) {
@@ -606,6 +729,7 @@ export const ProjectLibrarySettings: React.FC<ProjectLibrarySettingsProps> = ({ 
                       type="button"
                       variant="ghost"
                       size="sm"
+                      data-slot="registered-repo-edit-btn"
                       aria-label={`编辑或重定位 ${repo.displayName}`}
                       title="编辑信息或重定位物理路径"
                       onClick={() => handleOpenEdit(repo)}
@@ -640,6 +764,10 @@ export const ProjectLibrarySettings: React.FC<ProjectLibrarySettingsProps> = ({ 
         onOpenChange={(open) => {
           if (!open && (!editSaving || allowDismissWhileEditSaving)) {
             suggestionRequest.current += 1;
+            descSuggestReqRef.current += 1;
+            setSuggesting(false);
+            setSuggestingDesc(false);
+            setDescGenHint(null);
             setEditingRepo(null);
           }
         }}
@@ -686,8 +814,14 @@ export const ProjectLibrarySettings: React.FC<ProjectLibrarySettingsProps> = ({ 
           <form onSubmit={(e) => void handleEditSubmit(e)} className="space-y-3">
             {canSuggest ? (
               <div className="flex items-center gap-2">
-                <Button type="button" size="sm" variant="outline"
-                  disabled={editSaving || suggesting || Boolean(hasDraft)} onClick={() => void handleSuggest()}>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  data-slot="edit-repo-suggest-name-btn"
+                  disabled={editSaving || suggesting || suggestingDesc || Boolean(hasDraft)}
+                  onClick={() => void handleSuggest()}
+                >
                   {suggesting ? '正在获取建议…' : '建议名称'}
                 </Button>
                 <p className="text-[12px] text-muted-foreground">
@@ -749,20 +883,51 @@ export const ProjectLibrarySettings: React.FC<ProjectLibrarySettingsProps> = ({ 
             </div>
 
             <div className="space-y-1">
-              <label
-                htmlFor="verdor-edit-repo-desc"
-                className="text-[12px] font-medium text-foreground"
-              >
-                简介
-              </label>
+              <div className="flex items-center justify-between gap-2">
+                <label
+                  htmlFor="verdor-edit-repo-desc"
+                  className="text-[12px] font-medium text-foreground"
+                >
+                  简介
+                </label>
+                {canSuggestDescription ? (
+                  <button
+                    type="button"
+                    data-slot="edit-repo-suggest-desc-btn"
+                    disabled={editSaving || suggesting || suggestingDesc}
+                    onClick={() => void handleSuggestDescription()}
+                    className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11.5px] font-medium text-primary tx-fast cursor-pointer hover:bg-primary/10 disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    {suggestingDesc ? (
+                      <Loader2 className="size-3 spin-slow" strokeWidth={1.75} aria-hidden="true" />
+                    ) : (
+                      <Sparkles className="size-3" strokeWidth={1.75} aria-hidden="true" />
+                    )}
+                    <span>{suggestingDesc ? '生成中…' : '自动生成'}</span>
+                  </button>
+                ) : null}
+              </div>
               <input
                 id="verdor-edit-repo-desc"
+                data-slot="edit-repo-desc-input"
                 type="text"
                 value={editDesc}
-                onChange={(e) => setEditDesc(e.target.value)}
-                disabled={editSaving}
-                className="flex h-9 w-full rounded-md border border-input bg-background px-3 text-[12.5px] text-foreground focus:border-primary focus-visible:outline-none"
+                onChange={(e) => {
+                  setEditDesc(e.target.value);
+                  if (descGenHint) setDescGenHint(null);
+                  if (editError) setEditError(null);
+                }}
+                disabled={editSaving || suggestingDesc}
+                className="flex h-9 w-full rounded-md border border-input bg-background px-3 text-[12.5px] text-foreground focus:border-primary focus-visible:outline-none disabled:opacity-60"
               />
+              {descGenHint ? (
+                <p
+                  data-slot="edit-repo-desc-hint"
+                  className="text-[11.5px] text-muted-foreground"
+                >
+                  {descGenHint}
+                </p>
+              ) : null}
             </div>
 
             <div className="space-y-1">
@@ -795,12 +960,19 @@ export const ProjectLibrarySettings: React.FC<ProjectLibrarySettingsProps> = ({ 
                 variant="outline"
                 size="sm"
                 disabled={editSaving && !allowDismissWhileEditSaving}
-                onClick={() => { suggestionRequest.current += 1; setEditingRepo(null); }}
+                onClick={() => {
+                  suggestionRequest.current += 1;
+                  descSuggestReqRef.current += 1;
+                  setSuggesting(false);
+                  setSuggestingDesc(false);
+                  setDescGenHint(null);
+                  setEditingRepo(null);
+                }}
               >
                 <X className="size-3.5" strokeWidth={1.75} />
                 <span>{editSaving && allowDismissWhileEditSaving ? '后台保存并关闭' : '取消'}</span>
               </Button>
-              <Button type="submit" size="sm" disabled={editSaving || suggesting || !editPath.trim()}>
+              <Button type="submit" size="sm" disabled={editSaving || suggesting || suggestingDesc || !editPath.trim()}>
                 {editSaving ? (
                   <Loader2 className="size-3.5 spin-slow" strokeWidth={1.75} />
                 ) : (

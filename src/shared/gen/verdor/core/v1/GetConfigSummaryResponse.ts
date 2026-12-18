@@ -41,6 +41,7 @@ export interface GetConfigSummaryResponse {
   'computerUseEnabled'?: (boolean);
   'computerUseImagesEnabled'?: (boolean);
   'computerUseAllowedApps'?: (_verdor_core_v1_ComputerAllowedApps | null);
+  'supportedPlatformCapabilities'?: (string)[];
   '_browserUseEnabled'?: "browserUseEnabled";
   '_enableFullCdpAccess'?: "enableFullCdpAccess";
   '_computerUseEnabled'?: "computerUseEnabled";
@@ -80,6 +81,7 @@ export interface GetConfigSummaryResponse__Output {
   'computerUseEnabled'?: (boolean);
   'computerUseImagesEnabled'?: (boolean);
   'computerUseAllowedApps': (_verdor_core_v1_ComputerAllowedApps__Output | null);
+  'supportedPlatformCapabilities': (string)[];
   '_browserUseEnabled'?: "browserUseEnabled";
   '_enableFullCdpAccess'?: "enableFullCdpAccess";
   '_computerUseEnabled'?: "computerUseEnabled";

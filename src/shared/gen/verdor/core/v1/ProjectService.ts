@@ -28,6 +28,8 @@ import type { RegisterRepoRequest as _verdor_core_v1_RegisterRepoRequest, Regist
 import type { RegisterRepoResponse as _verdor_core_v1_RegisterRepoResponse, RegisterRepoResponse__Output as _verdor_core_v1_RegisterRepoResponse__Output } from '../../../verdor/core/v1/RegisterRepoResponse';
 import type { SaveWorkspacePresetRequest as _verdor_core_v1_SaveWorkspacePresetRequest, SaveWorkspacePresetRequest__Output as _verdor_core_v1_SaveWorkspacePresetRequest__Output } from '../../../verdor/core/v1/SaveWorkspacePresetRequest';
 import type { SaveWorkspacePresetResponse as _verdor_core_v1_SaveWorkspacePresetResponse, SaveWorkspacePresetResponse__Output as _verdor_core_v1_SaveWorkspacePresetResponse__Output } from '../../../verdor/core/v1/SaveWorkspacePresetResponse';
+import type { SuggestRepoDescriptionRequest as _verdor_core_v1_SuggestRepoDescriptionRequest, SuggestRepoDescriptionRequest__Output as _verdor_core_v1_SuggestRepoDescriptionRequest__Output } from '../../../verdor/core/v1/SuggestRepoDescriptionRequest';
+import type { SuggestRepoDescriptionResponse as _verdor_core_v1_SuggestRepoDescriptionResponse, SuggestRepoDescriptionResponse__Output as _verdor_core_v1_SuggestRepoDescriptionResponse__Output } from '../../../verdor/core/v1/SuggestRepoDescriptionResponse';
 import type { SuggestRepoNameRequest as _verdor_core_v1_SuggestRepoNameRequest, SuggestRepoNameRequest__Output as _verdor_core_v1_SuggestRepoNameRequest__Output } from '../../../verdor/core/v1/SuggestRepoNameRequest';
 import type { SuggestRepoNameResponse as _verdor_core_v1_SuggestRepoNameResponse, SuggestRepoNameResponse__Output as _verdor_core_v1_SuggestRepoNameResponse__Output } from '../../../verdor/core/v1/SuggestRepoNameResponse';
 import type { SwitchMountWorktreeRequest as _verdor_core_v1_SwitchMountWorktreeRequest, SwitchMountWorktreeRequest__Output as _verdor_core_v1_SwitchMountWorktreeRequest__Output } from '../../../verdor/core/v1/SwitchMountWorktreeRequest';
@@ -159,6 +161,15 @@ export interface ProjectServiceClient extends grpc.Client {
   saveWorkspacePreset(argument: _verdor_core_v1_SaveWorkspacePresetRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_SaveWorkspacePresetResponse__Output>): grpc.ClientUnaryCall;
   saveWorkspacePreset(argument: _verdor_core_v1_SaveWorkspacePresetRequest, callback: grpc.requestCallback<_verdor_core_v1_SaveWorkspacePresetResponse__Output>): grpc.ClientUnaryCall;
   
+  SuggestRepoDescription(argument: _verdor_core_v1_SuggestRepoDescriptionRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_SuggestRepoDescriptionResponse__Output>): grpc.ClientUnaryCall;
+  SuggestRepoDescription(argument: _verdor_core_v1_SuggestRepoDescriptionRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_SuggestRepoDescriptionResponse__Output>): grpc.ClientUnaryCall;
+  SuggestRepoDescription(argument: _verdor_core_v1_SuggestRepoDescriptionRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_SuggestRepoDescriptionResponse__Output>): grpc.ClientUnaryCall;
+  SuggestRepoDescription(argument: _verdor_core_v1_SuggestRepoDescriptionRequest, callback: grpc.requestCallback<_verdor_core_v1_SuggestRepoDescriptionResponse__Output>): grpc.ClientUnaryCall;
+  suggestRepoDescription(argument: _verdor_core_v1_SuggestRepoDescriptionRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_SuggestRepoDescriptionResponse__Output>): grpc.ClientUnaryCall;
+  suggestRepoDescription(argument: _verdor_core_v1_SuggestRepoDescriptionRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_SuggestRepoDescriptionResponse__Output>): grpc.ClientUnaryCall;
+  suggestRepoDescription(argument: _verdor_core_v1_SuggestRepoDescriptionRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_SuggestRepoDescriptionResponse__Output>): grpc.ClientUnaryCall;
+  suggestRepoDescription(argument: _verdor_core_v1_SuggestRepoDescriptionRequest, callback: grpc.requestCallback<_verdor_core_v1_SuggestRepoDescriptionResponse__Output>): grpc.ClientUnaryCall;
+  
   SuggestRepoName(argument: _verdor_core_v1_SuggestRepoNameRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_SuggestRepoNameResponse__Output>): grpc.ClientUnaryCall;
   SuggestRepoName(argument: _verdor_core_v1_SuggestRepoNameRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_SuggestRepoNameResponse__Output>): grpc.ClientUnaryCall;
   SuggestRepoName(argument: _verdor_core_v1_SuggestRepoNameRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_SuggestRepoNameResponse__Output>): grpc.ClientUnaryCall;
@@ -242,6 +253,8 @@ export interface ProjectServiceHandlers extends grpc.UntypedServiceImplementatio
   
   SaveWorkspacePreset: grpc.handleUnaryCall<_verdor_core_v1_SaveWorkspacePresetRequest__Output, _verdor_core_v1_SaveWorkspacePresetResponse>;
   
+  SuggestRepoDescription: grpc.handleUnaryCall<_verdor_core_v1_SuggestRepoDescriptionRequest__Output, _verdor_core_v1_SuggestRepoDescriptionResponse>;
+  
   SuggestRepoName: grpc.handleUnaryCall<_verdor_core_v1_SuggestRepoNameRequest__Output, _verdor_core_v1_SuggestRepoNameResponse>;
   
   SwitchMountWorktree: grpc.handleUnaryCall<_verdor_core_v1_SwitchMountWorktreeRequest__Output, _verdor_core_v1_SwitchMountWorktreeResponse>;
@@ -270,6 +283,7 @@ export interface ProjectServiceDefinition extends grpc.ServiceDefinition {
   ListWorkspacePresets: MethodDefinition<_verdor_core_v1_ListWorkspacePresetsRequest, _verdor_core_v1_ListWorkspacePresetsResponse, _verdor_core_v1_ListWorkspacePresetsRequest__Output, _verdor_core_v1_ListWorkspacePresetsResponse__Output>
   RegisterRepo: MethodDefinition<_verdor_core_v1_RegisterRepoRequest, _verdor_core_v1_RegisterRepoResponse, _verdor_core_v1_RegisterRepoRequest__Output, _verdor_core_v1_RegisterRepoResponse__Output>
   SaveWorkspacePreset: MethodDefinition<_verdor_core_v1_SaveWorkspacePresetRequest, _verdor_core_v1_SaveWorkspacePresetResponse, _verdor_core_v1_SaveWorkspacePresetRequest__Output, _verdor_core_v1_SaveWorkspacePresetResponse__Output>
+  SuggestRepoDescription: MethodDefinition<_verdor_core_v1_SuggestRepoDescriptionRequest, _verdor_core_v1_SuggestRepoDescriptionResponse, _verdor_core_v1_SuggestRepoDescriptionRequest__Output, _verdor_core_v1_SuggestRepoDescriptionResponse__Output>
   SuggestRepoName: MethodDefinition<_verdor_core_v1_SuggestRepoNameRequest, _verdor_core_v1_SuggestRepoNameResponse, _verdor_core_v1_SuggestRepoNameRequest__Output, _verdor_core_v1_SuggestRepoNameResponse__Output>
   SwitchMountWorktree: MethodDefinition<_verdor_core_v1_SwitchMountWorktreeRequest, _verdor_core_v1_SwitchMountWorktreeResponse, _verdor_core_v1_SwitchMountWorktreeRequest__Output, _verdor_core_v1_SwitchMountWorktreeResponse__Output>
   TranslateProjectPaths: MethodDefinition<_verdor_core_v1_TranslateProjectPathsRequest, _verdor_core_v1_TranslateProjectPathsResponse, _verdor_core_v1_TranslateProjectPathsRequest__Output, _verdor_core_v1_TranslateProjectPathsResponse__Output>

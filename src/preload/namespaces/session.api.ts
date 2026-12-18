@@ -59,6 +59,9 @@ export type SessionPreloadApi = Pick<
   | 'reclaimArchivedWorktree'
   | 'getSessionSnapshot'
   | 'clearSessionRecap'
+  | 'refreshSessionRecap'
+  | 'regenerateSessionTitle'
+  | 'suggestSessionTags'
   | 'getComposerDraft'
   | 'upsertComposerDraft'
   | 'deleteComposerDraft'
@@ -125,6 +128,12 @@ export const sessionApi: SessionPreloadApi = {
   listSessionMessages: (sessionId: string, beforeSeq?: string | number, limit?: number) =>
     ipcRenderer.invoke(IPC_INVOKE.sessionListMessages, sessionId, beforeSeq, limit),
   clearSessionRecap: (sessionId) => ipcRenderer.invoke(IPC_INVOKE.sessionClearRecap, sessionId),
+  refreshSessionRecap: (sessionId) =>
+    ipcRenderer.invoke(IPC_INVOKE.sessionRefreshRecap, sessionId),
+  regenerateSessionTitle: (sessionId) =>
+    ipcRenderer.invoke(IPC_INVOKE.sessionRegenerateTitle, sessionId),
+  suggestSessionTags: (sessionId) =>
+    ipcRenderer.invoke(IPC_INVOKE.sessionSuggestTags, sessionId),
   getComposerDraft: (draftKey: string) =>
     ipcRenderer.invoke(IPC_INVOKE.sessionGetComposerDraft, draftKey),
   upsertComposerDraft: (draft: ComposerDraftInput) =>

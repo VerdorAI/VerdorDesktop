@@ -45,6 +45,8 @@ export const workspaceApi: WorkspacePreloadApi = {
   stageWorkspaceFiles: (req) => ipcRenderer.invoke(IPC_INVOKE.workspaceStageFiles, req),
   discardWorkspaceFiles: (req) => ipcRenderer.invoke(IPC_INVOKE.workspaceDiscardFiles, req),
   commitWorkspaceChanges: (req) => ipcRenderer.invoke(IPC_INVOKE.workspaceCommitChanges, req),
+  suggestCommitMessage: (req) =>
+    ipcRenderer.invoke(IPC_INVOKE.workspaceSuggestCommitMessage, req),
   listDirectory: (req) => ipcRenderer.invoke(IPC_INVOKE.workspaceListDirectory, req),
   readWorkspaceFile: (req) => ipcRenderer.invoke(IPC_INVOKE.workspaceReadFile, req),
   writeWorkspaceFile: (req) => ipcRenderer.invoke(IPC_INVOKE.workspaceWriteFile, req),

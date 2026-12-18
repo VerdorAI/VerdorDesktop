@@ -40,6 +40,7 @@ import {
   type GetConfigSummaryResponse__Output,
   type GetDiagnosticsResponse__Output,
   type GetIdentityResponse__Output,
+  type GetPlatformAICapabilityStatusResponse__Output,
   type HarnessConfigSummary__Output,
   type McpServerSummaryDto,
   type ModelDefinitionInput,
@@ -50,6 +51,8 @@ import {
   type SetMcpServerEnabledInput,
   type SetProviderAuthInput,
   type SetProviderAuthResponse__Output,
+  type TestCapabilityModelInput,
+  type TestCapabilityModelResponse__Output,
   type TestProviderConnectionInput,
   type TestProviderConnectionResponse__Output,
   type UpdateHarnessConfigInput,
@@ -388,6 +391,75 @@ export class ConfigRpcService {
             return;
           }
           resolve(normalizeDeleteProviderAuthResponse(res));
+        },
+      );
+    });
+  }
+
+  /**
+   * 对所选或已保存的高阶能力模型发起一次最小真实 Complete 试测（`design/0067`）。
+   */
+  public testCapabilityModel(
+    req?: TestCapabilityModelInput,
+    nodeId?: string,
+  ): Promise<TestCapabilityModelResponse__Output> {
+    const conn = this.pool.require('ConfigService', nodeId);
+    return new Promise((resolve, reject) => {
+      conn.config.testCapabilityModel(
+        {
+          providerId: req?.providerId ?? '',
+          modelId: req?.modelId ?? '',
+        },
+        conn.buildMetadata(),
+        conn.buildCallOptions(),
+        (err, res) => {
+          if (err) {
+            reject(formatGrpcError(err));
+            return;
+          }
+          resolve({
+            ok: Boolean(res?.ok),
+            latencyMs: res?.latencyMs ?? '0',
+            providerId: res?.providerId ?? '',
+            modelId: res?.modelId ?? '',
+            errorCode: res?.errorCode ?? '',
+            message: res?.message ?? '',
+            detail: res?.detail ?? '',
+          });
+        },
+      );
+    });
+  }
+
+  /**
+   * 查询平台内置高阶能力实时状态与最近 20 条脱敏后台调用记录（`design/0067`）。
+   */
+  public getPlatformAICapabilityStatus(
+    nodeId?: string,
+  ): Promise<GetPlatformAICapabilityStatusResponse__Output> {
+    const conn = this.pool.require('ConfigService', nodeId);
+    return new Promise((resolve, reject) => {
+      conn.config.getPlatformAiCapabilityStatus(
+        {},
+        conn.buildMetadata(),
+        conn.buildCallOptions(),
+        (err, res) => {
+          if (err) {
+            reject(formatGrpcError(err));
+            return;
+          }
+          resolve({
+            enabled: Boolean(res?.enabled),
+            modelReady: Boolean(res?.modelReady),
+            providerId: res?.providerId ?? '',
+            modelId: res?.modelId ?? '',
+            supportedFeatures: Array.isArray(res?.supportedFeatures)
+              ? res.supportedFeatures
+              : [],
+            recentActivities: Array.isArray(res?.recentActivities)
+              ? res.recentActivities
+              : [],
+          });
         },
       );
     });

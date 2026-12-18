@@ -17,6 +17,9 @@ import type { FetchProviderModelsResponse__Output } from '../gen/verdor/core/v1/
 import type { GetConfigSummaryResponse__Output } from '../gen/verdor/core/v1/GetConfigSummaryResponse';
 import type { GetDiagnosticsResponse__Output } from '../gen/verdor/core/v1/GetDiagnosticsResponse';
 import type { GetIdentityResponse__Output } from '../gen/verdor/core/v1/GetIdentityResponse';
+import type { GetPlatformAICapabilityStatusResponse__Output } from '../gen/verdor/core/v1/GetPlatformAICapabilityStatusResponse';
+import type { PlatformAIActivityEntry__Output } from '../gen/verdor/core/v1/PlatformAIActivityEntry';
+import type { TestCapabilityModelResponse__Output } from '../gen/verdor/core/v1/TestCapabilityModelResponse';
 import type { HarnessConfigSummary__Output } from '../gen/verdor/core/v1/HarnessConfigSummary';
 import type { HarnessIsolationMode__Output as ProtoHarnessIsolationMode__Output } from '../gen/verdor/core/v1/HarnessIsolationMode';
 import type { HarnessKind } from '../gen/verdor/core/v1/HarnessKind';
@@ -45,6 +48,9 @@ export type {
   GetConfigSummaryResponse__Output,
   GetDiagnosticsResponse__Output,
   GetIdentityResponse__Output,
+  GetPlatformAICapabilityStatusResponse__Output,
+  PlatformAIActivityEntry__Output,
+  TestCapabilityModelResponse__Output,
   HarnessConfigSummary__Output,
   ModelDefinition__Output,
   ModelProviderSummary__Output,
@@ -295,6 +301,12 @@ export interface BambooCapabilitiesInput {
   readonly thinkingLevel?: string;
   /** 细粒度子能力开关映射（如 `auto_title` / `auto_tag` / `context_summary` / `commit_assist`）。 */
   readonly features?: Record<string, boolean>;
+}
+
+/** 测试平台高阶能力模型实时调用的请求载荷（`design/0067`）。 */
+export interface TestCapabilityModelInput {
+  readonly providerId?: string;
+  readonly modelId?: string;
 }
 
 /** 局部更新仅发送显式指定的归档策略；0 表示关闭，不能按真值过滤。 */
@@ -635,6 +647,11 @@ export function normalizeConfigSummaryResponse(
           normalizeCustomAcpProviderSummary(item as Record<string, unknown>),
         )
       : [],
+    supportedPlatformCapabilities: (() => {
+      const rawSupported =
+        raw?.supportedPlatformCapabilities ?? rawRecord?.supported_platform_capabilities;
+      return Array.isArray(rawSupported) ? rawSupported.map((item) => String(item)) : [];
+    })(),
   };
 }
 

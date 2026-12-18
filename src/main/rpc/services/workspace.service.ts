@@ -47,6 +47,8 @@ import {
   type RemoveWorktreeInput,
   type StageWorkspaceFilesInput,
   type StageWorkspaceFilesResponse__Output,
+  type SuggestCommitMessageInput,
+  type SuggestCommitMessageResponse__Output,
   type UpdateSessionSkillsInput,
   type UpdateSessionSkillsResult,
   type WatchWorkspaceDirsInput,
@@ -296,6 +298,27 @@ export class WorkspaceRpcService {
   public commitWorkspaceChanges(req: CommitWorkspaceChangesInput, nodeId?: string): Promise<CommitWorkspaceChangesResponse__Output> {
     return this.invoke<CommitWorkspaceChangesInput, CommitWorkspaceChangesResponse__Output>(
       (workspace) => workspace.commitWorkspaceChanges, req, nodeId,
+    );
+  }
+
+  /** 基于已暂存非敏感 Diff 生成提交说明草稿（内置高阶能力优先、插件协同，`design/0067`）。 */
+  public suggestCommitMessage(
+    req: SuggestCommitMessageInput,
+    nodeId?: string,
+  ): Promise<SuggestCommitMessageResponse__Output> {
+    return this.invoke<
+      { workspaceRoot: string; projectId: string; mountId: string; locale: string; preferSource: string },
+      SuggestCommitMessageResponse__Output
+    >(
+      (workspace) => workspace.suggestCommitMessage,
+      {
+        workspaceRoot: req.workspaceRoot,
+        projectId: req.projectId ?? '',
+        mountId: req.mountId ?? '',
+        locale: req.locale ?? 'zh-CN',
+        preferSource: req.preferSource ?? 'auto',
+      },
+      nodeId,
     );
   }
 

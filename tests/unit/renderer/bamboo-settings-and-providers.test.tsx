@@ -46,7 +46,9 @@ import type { VerdorClient } from '@shared/contracts/desktop-api';
 import {
   DEFAULT_PROVIDER_PRESETS,
   type GetConfigSummaryResponse__Output,
+  type GetPlatformAICapabilityStatusResponse__Output,
   type ModelProviderSummary__Output,
+  type TestCapabilityModelResponse__Output,
   type TestProviderConnectionResponse__Output,
 } from '@shared/types/index';
 import { buildBambooConfigOptionsFromSummary } from '@/features/composer/providerCatalog';
@@ -121,6 +123,7 @@ function makeSummary(
     harnesses: overrides.harnesses ?? [],
     globalInstruction: null,
     bambooAssistanceSupported: overrides.bambooAssistanceSupported ?? false,
+    supportedPlatformCapabilities: overrides.supportedPlatformCapabilities ?? [],
     bambooCapabilities: overrides.bambooCapabilities ?? {
       enabled: false,
       providerId: '',
@@ -480,16 +483,22 @@ describe('BambooControlCard 双角色总控与搜索/目录联动', () => {
     expect(html).not.toContain('data-slot="bamboo-capabilities-model-select"');
   });
 
-  it('新节点展示三个开关，旧节点隐藏，缺少高阶模型时引导配置', () => {
-    const render = (supported?: boolean, configured = false, ready = true) => {
+  it('按 supportedPlatformCapabilities 渲染全部 7 项能力，旧节点平滑回退，缺少高阶模型时禁用新建勾选并引导配置', () => {
+    const render = (
+      supported?: boolean,
+      configured = false,
+      ready = true,
+      declaredCapabilities: string[] = [],
+    ) => {
       const summary = makeSummary({
         bambooAssistanceSupported: supported ?? false,
+        supportedPlatformCapabilities: declaredCapabilities,
         providers: ready ? [makeProvider({ providerId: 'openai' })] : [],
         bambooCapabilities: {
           enabled: true,
           providerId: configured ? 'openai' : '',
           modelId: configured ? 'gpt-4o-mini' : '',
-          thinkingLevel: 'off',
+          thinkingLevel: '',
           features: { session_recap: true },
         },
       });
@@ -501,19 +510,38 @@ describe('BambooControlCard 双角色总控与搜索/目录联动', () => {
     };
     expect(render()).not.toContain('session_recap');
     expect(render(false)).not.toContain('project_description');
-    expect(render(true)).toContain('请先选择可用的高阶能力模型');
-    const html = render(true, true);
+    const unconfiguredHtml = render(true);
+    expect(unconfiguredHtml).toContain('请先选择可用的高阶能力模型');
+    expect(unconfiguredHtml).toContain('请选择轻量模型（全部高阶能力需显式指定）');
+    expect(unconfiguredHtml).not.toContain('未指定（旧能力跟随对话默认模型）');
+    expect(unconfiguredHtml).not.toContain('data-slot="bamboo-capability-test-btn"');
+
+    const allSeven = [
+      'auto_title',
+      'session_recap',
+      'auto_tag',
+      'context_summary',
+      'commit_assist',
+      'project_rename',
+      'project_description',
+    ];
+    const fullHtml = render(true, true, true, allSeven);
     const noProvider = render(true, false, false);
+    for (const key of allSeven) {
+      expect(fullHtml).toContain(`bamboo-capability-feature-${key}`);
+    }
     for (const key of ['project_rename', 'project_description', 'session_recap']) {
-      expect(html).toContain(`bamboo-capability-feature-${key}`);
       expect(noProvider).toContain(`bamboo-capability-feature-${key}`);
     }
-    expect(html).toContain('openai / gpt-4o-mini');
-    expect(html).toContain('额外费用');
-    expect(html).toContain('README');
+    expect(fullHtml).toContain('openai / gpt-4o-mini');
+    expect(fullHtml).toContain('所有主对话');
+    expect(fullHtml).toContain('额外费用');
+    expect(fullHtml).toContain('README');
+    expect(fullHtml).toContain('data-slot="bamboo-capability-test-btn"');
+    expect(fullHtml).toContain('data-slot="bamboo-capability-activity-toggle"');
   });
 
-  it('有可用服务商时独立控制对话智能体与平台内置高阶能力双角色开关及子项', async () => {
+  it('有可用服务商时独立控制双角色开关，未选高阶模型时禁用新建勾选，保存不强覆 thinkingLevel: off', async () => {
     const updateHarnessConfig = vi.fn(async () => ({
       kind: 'HARNESS_KIND_BAMBOO' as const,
       enabled: false,
@@ -528,11 +556,12 @@ describe('BambooControlCard 双角色总控与搜索/目录联动', () => {
       defaultModel: 'gpt-4o-mini',
       defaultThinkingLevel: 'high',
       providers: [makeProvider({ providerId: 'openai', displayName: 'OpenAI' })],
+      supportedPlatformCapabilities: ['auto_title', 'session_recap', 'auto_tag'],
       bambooCapabilities: {
         enabled: true,
         providerId: 'openai',
         modelId: 'gpt-4o-mini',
-        thinkingLevel: 'off',
+        thinkingLevel: '',
         features: { auto_title: true, auto_tag: true },
       },
     });
@@ -548,6 +577,7 @@ describe('BambooControlCard 双角色总控与搜索/目录联动', () => {
       defaultModel: 'gpt-4o-mini',
       defaultThinkingLevel: 'medium',
       providers: [makeProvider({ providerId: 'openai', displayName: 'OpenAI' })],
+      supportedPlatformCapabilities: ['auto_title', 'session_recap', 'auto_tag'],
       harnesses: [
         {
           kind: 'HARNESS_KIND_BAMBOO',
@@ -564,7 +594,7 @@ describe('BambooControlCard 双角色总控与搜索/目录联动', () => {
         enabled: false,
         providerId: '',
         modelId: '',
-        thinkingLevel: 'off',
+        thinkingLevel: '',
         features: { auto_title: true, auto_tag: false },
       },
     });
@@ -575,6 +605,13 @@ describe('BambooControlCard 双角色总控与搜索/目录联动', () => {
       onOpenAddProvider: vi.fn(),
       onConfigMutated,
     });
+
+    // 未选高阶能力模型时，未勾选的子能力复选框应禁用
+    const disabledAutoTag = findElement(
+      findElement(harness.getTree(), (el) => el.props['data-slot'] === 'bamboo-capability-feature-auto_tag'),
+      (el) => el.type === 'input' || el.type === SettingsCheckbox,
+    );
+    expect(disabledAutoTag?.props.disabled).toBe(true);
 
     const chatSwitch = findElement(
       harness.getTree(),
@@ -597,9 +634,27 @@ describe('BambooControlCard 双角色总控与搜索/目录联动', () => {
       expect.objectContaining({
         bambooCapabilities: expect.objectContaining({
           enabled: true,
+          thinkingLevel: '',
         }),
       }),
     );
+
+    // 显式选定就绪轻量模型后，复选框解锁并可正常提交
+    harness.rerender({
+      nodeKey: 'node-1',
+      summary: makeSummary({
+        ...initialSummary,
+        bambooCapabilities: {
+          enabled: true,
+          providerId: 'openai',
+          modelId: 'gpt-4o-mini',
+          thinkingLevel: '',
+          features: { auto_title: true, auto_tag: false },
+        },
+      }),
+      onOpenAddProvider: vi.fn(),
+      onConfigMutated,
+    });
 
     const autoTagLabel = findElement(
       harness.getTree(),
@@ -609,7 +664,7 @@ describe('BambooControlCard 双角色总控与搜索/目录联动', () => {
       autoTagLabel,
       (el) => el.type === 'input' || el.type === SettingsCheckbox,
     );
-    expect(autoTagCheckbox).not.toBeNull();
+    expect(autoTagCheckbox?.props.disabled).toBe(false);
     (autoTagCheckbox!.props.onChange as (e: { target: { checked: boolean } }) => void)({
       target: { checked: true },
     });
@@ -618,11 +673,179 @@ describe('BambooControlCard 双角色总控与搜索/目录联动', () => {
     expect(updateSettings).toHaveBeenCalledWith(
       expect.objectContaining({
         bambooCapabilities: expect.objectContaining({
+          thinkingLevel: '',
           features: expect.objectContaining({ auto_tag: true }),
         }),
       }),
     );
     expect(onConfigMutated).toHaveBeenCalled();
+
+    harness.unmount();
+  });
+
+  it('测试调用按钮具备竞态守卫与失败折叠详情，最近后台调用记录按需展开拉取并在旧版 UNIMPLEMENTED 时温和隐藏', async () => {
+    const staleProbe = createDeferred<TestCapabilityModelResponse__Output>();
+    const testCapabilityModel = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        latencyMs: '420',
+        providerId: 'openai',
+        modelId: 'gpt-4o-mini',
+        errorCode: '',
+        message: '调用正常',
+        detail: '',
+      })
+      .mockResolvedValueOnce({
+        ok: false,
+        latencyMs: '180',
+        providerId: 'openai',
+        modelId: 'gpt-4o-mini',
+        errorCode: 'auth_failed',
+        message: '密钥校验未通过或无访问权限',
+        detail: 'HTTP 401 unauthorized',
+      })
+      .mockImplementationOnce(() => staleProbe.promise);
+    const statusPayload: GetPlatformAICapabilityStatusResponse__Output = {
+      enabled: true,
+      modelReady: true,
+      providerId: 'openai',
+      modelId: 'gpt-4o-mini',
+      supportedFeatures: ['auto_title', 'session_recap'],
+      recentActivities: [
+        {
+          id: 'act-1',
+          feature: 'auto_title',
+          status: 'ok',
+          trigger: 'auto',
+          providerId: 'openai',
+          modelId: 'gpt-4o-mini',
+          latencyMs: '350',
+          inputTokens: '120',
+          outputTokens: '24',
+          errorCode: '',
+          message: '',
+          timestampUnixMs: String(Date.now() - 30_000),
+        },
+        {
+          id: 'act-2',
+          feature: 'session_recap',
+          status: 'failed',
+          trigger: 'manual',
+          providerId: 'openai',
+          modelId: 'gpt-4o-mini',
+          latencyMs: '900',
+          inputTokens: '0',
+          outputTokens: '0',
+          errorCode: 'timeout',
+          message: '高阶能力模型响应超时',
+          timestampUnixMs: String(Date.now() - 120_000),
+        },
+      ],
+    };
+    const getPlatformAICapabilityStatus = vi
+      .fn()
+      .mockResolvedValueOnce(statusPayload)
+      .mockRejectedValueOnce(Object.assign(new Error('[gRPC UNIMPLEMENTED]'), { grpcCode: 12 }));
+
+    setVerdorClientForTests({
+      testCapabilityModel,
+      getPlatformAICapabilityStatus,
+    } as unknown as VerdorClient);
+
+    const readySummary = makeSummary({
+      providers: [makeProvider({ providerId: 'openai', displayName: 'OpenAI' })],
+      supportedPlatformCapabilities: ['auto_title', 'session_recap'],
+      bambooCapabilities: {
+        enabled: true,
+        providerId: 'openai',
+        modelId: 'gpt-4o-mini',
+        thinkingLevel: '',
+        features: { auto_title: true, session_recap: true },
+      },
+    });
+
+    const harness = mountHookHarness(hookBridge, BambooControlCard, {
+      nodeKey: 'node-a',
+      summary: readySummary,
+      onOpenAddProvider: vi.fn(),
+      onConfigMutated: vi.fn(),
+    });
+
+    // 1. 成功试测
+    const testBtn = findElement(
+      harness.getTree(),
+      (el) => el.props['data-slot'] === 'bamboo-capability-test-btn',
+    );
+    await (testBtn!.props.onClick as () => Promise<void>)();
+    const okHtml = renderToStaticMarkup(harness.rerender() as React.ReactElement);
+    expect(testCapabilityModel).toHaveBeenCalledWith({
+      providerId: 'openai',
+      modelId: 'gpt-4o-mini',
+    });
+    expect(okHtml).toContain('data-slot="bamboo-capability-test-ok"');
+    expect(okHtml).toContain('调用成功 · 420ms');
+
+    // 2. 失败试测展示友好提示与可折叠详情
+    const testBtn2 = findElement(
+      harness.getTree(),
+      (el) => el.props['data-slot'] === 'bamboo-capability-test-btn',
+    );
+    await (testBtn2!.props.onClick as () => Promise<void>)();
+    const errHtml = renderToStaticMarkup(harness.rerender() as React.ReactElement);
+    expect(errHtml).toContain('data-slot="bamboo-capability-test-error"');
+    expect(errHtml).toContain('密钥校验未通过或无访问权限');
+    expect(errHtml).toContain('HTTP 401 unauthorized');
+
+    // 3. 展开最近后台调用记录，校验脱敏条目字段
+    const toggleBtn = findElement(
+      harness.getTree(),
+      (el) => el.props['data-slot'] === 'bamboo-capability-activity-toggle',
+    );
+    (toggleBtn!.props.onClick as () => void)();
+    await new Promise((r) => setTimeout(r, 0));
+    const activityHtml = renderToStaticMarkup(harness.rerender() as React.ReactElement);
+    expect(getPlatformAICapabilityStatus).toHaveBeenCalledTimes(1);
+    expect(activityHtml).toContain('自动生成会话标题');
+    expect(activityHtml).toContain('自动触发');
+    expect(activityHtml).toContain('输入 120 · 输出 24 Token');
+    expect(activityHtml).toContain('自动回顾');
+    expect(activityHtml).toContain('高阶能力模型响应超时');
+
+    // 4. 发起试测后切节点 -> 迟到回包被丢弃
+    const testBtn3 = findElement(
+      harness.getTree(),
+      (el) => el.props['data-slot'] === 'bamboo-capability-test-btn',
+    );
+    const pendingProbe = (testBtn3!.props.onClick as () => Promise<void>)();
+    harness.rerender({
+      nodeKey: 'node-b',
+      summary: readySummary,
+      onOpenAddProvider: vi.fn(),
+      onConfigMutated: vi.fn(),
+    });
+    staleProbe.resolve({
+      ok: true,
+      latencyMs: '999',
+      providerId: 'openai',
+      modelId: 'gpt-4o-mini',
+      errorCode: '',
+      message: 'ok',
+      detail: '',
+    });
+    await pendingProbe;
+    const nodeBHtml = renderToStaticMarkup(harness.rerender() as React.ReactElement);
+    expect(nodeBHtml).not.toContain('999ms');
+
+    // 5. 旧节点 UNIMPLEMENTED 时温和隐藏最近调用记录折叠区
+    const nodeBToggle = findElement(
+      harness.getTree(),
+      (el) => el.props['data-slot'] === 'bamboo-capability-activity-toggle',
+    );
+    (nodeBToggle!.props.onClick as () => void)();
+    await new Promise((r) => setTimeout(r, 0));
+    const degradedHtml = renderToStaticMarkup(harness.rerender() as React.ReactElement);
+    expect(degradedHtml).not.toContain('data-slot="bamboo-capability-activity-section"');
 
     harness.unmount();
   });
@@ -643,6 +866,12 @@ describe('BambooControlCard 双角色总控与搜索/目录联动', () => {
       'settings-row-model-providers',
     );
     expect(searchSettingsItems('内置高阶能力', caps).map((i) => i.rowId)).toContain(
+      'settings-row-bamboo-control',
+    );
+    expect(searchSettingsItems('测试调用', caps).map((i) => i.rowId)).toContain(
+      'settings-row-bamboo-control',
+    );
+    expect(searchSettingsItems('自动回顾', caps).map((i) => i.rowId)).toContain(
       'settings-row-bamboo-control',
     );
     expect(searchSettingsItems('Ollama', caps).map((i) => i.rowId)).toContain(

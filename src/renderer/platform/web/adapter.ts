@@ -157,6 +157,14 @@ import type {
   ResolvePluginMentionResult,
   SuggestPluginCommitMessageInput,
   SuggestPluginCommitMessageResult,
+  SuggestCommitMessageInput,
+  SuggestCommitMessageResponse__Output,
+  RefreshSessionRecapResponse__Output,
+  RegenerateSessionTitleResponse__Output,
+  SuggestSessionTagsResponse__Output,
+  TestCapabilityModelInput,
+  TestCapabilityModelResponse__Output,
+  GetPlatformAICapabilityStatusResponse__Output,
   ReadExternalFileInput,
   ReadExternalFileResult,
   ReadWorkspaceFileInput,
@@ -355,6 +363,8 @@ export class WebConnectAdapter implements VerdorClient {
         serviceRpc.listRegisteredReposViaConnect(this.getEndpointConfig(), query),
       suggestRepoName: (repoId) =>
         serviceRpc.suggestRepoNameViaConnect(this.getEndpointConfig(), repoId),
+      suggestRepoDescription: (repoId) =>
+        serviceRpc.suggestRepoDescriptionViaConnect(this.getEndpointConfig(), repoId),
       applyRepoName: (req) =>
         serviceRpc.applyRepoNameViaConnect(this.getEndpointConfig(), req),
       updateRegisteredRepo: (req) =>
@@ -785,6 +795,21 @@ export class WebConnectAdapter implements VerdorClient {
     return serviceRpc.clearSessionRecapViaConnect(this.getEndpointConfig(), sessionId);
   }
 
+  /** 按需立即生成或刷新指定主对话的回顾（`design/0067`）。 */
+  refreshSessionRecap(sessionId: string): Promise<RefreshSessionRecapResponse__Output> {
+    return serviceRpc.refreshSessionRecapViaConnect(this.getEndpointConfig(), sessionId);
+  }
+
+  /** 按需重新生成指定主对话的候选标题，不直接写入（`design/0067`）。 */
+  regenerateSessionTitle(sessionId: string): Promise<RegenerateSessionTitleResponse__Output> {
+    return serviceRpc.regenerateSessionTitleViaConnect(this.getEndpointConfig(), sessionId);
+  }
+
+  /** 按需生成指定主对话的智能标签候选，不直接写入（`design/0067`）。 */
+  suggestSessionTags(sessionId: string): Promise<SuggestSessionTagsResponse__Output> {
+    return serviceRpc.suggestSessionTagsViaConnect(this.getEndpointConfig(), sessionId);
+  }
+
   getComposerDraft(draftKey: string): Promise<ComposerDraft__Output | null> {
     return serviceRpc.getComposerDraftViaConnect(this.getEndpointConfig(), draftKey);
   }
@@ -1057,6 +1082,13 @@ export class WebConnectAdapter implements VerdorClient {
     return serviceRpc.commitWorkspaceChangesViaConnect(this.getEndpointConfig(), req);
   }
 
+  /** 基于已暂存非敏感 Diff 生成提交说明草稿（内置高阶能力优先、插件协同，`design/0067`）。 */
+  suggestCommitMessage(
+    req: SuggestCommitMessageInput,
+  ): Promise<SuggestCommitMessageResponse__Output> {
+    return serviceRpc.suggestCommitMessageViaConnect(this.getEndpointConfig(), req);
+  }
+
   /** 按层读取远端工作区目录条目。 */
   listDirectory(req: ListDirectoryInput): Promise<ListDirectoryResponse__Output> {
     return serviceRpc.listDirectoryViaConnect(this.getEndpointConfig(), req);
@@ -1142,6 +1174,18 @@ export class WebConnectAdapter implements VerdorClient {
     req: TestProviderConnectionInput,
   ): Promise<TestProviderConnectionResponse__Output> {
     return serviceRpc.testProviderConnectionViaConnect(this.getEndpointConfig(), req);
+  }
+
+  /** 对远端已配置高阶能力模型发起最小真实 Complete 试测（`design/0067`）。 */
+  testCapabilityModel(
+    req?: TestCapabilityModelInput,
+  ): Promise<TestCapabilityModelResponse__Output> {
+    return serviceRpc.testCapabilityModelViaConnect(this.getEndpointConfig(), req);
+  }
+
+  /** 读取远端平台内置高阶能力实时状态与最近 20 条脱敏调用记录（`design/0067`）。 */
+  getPlatformAICapabilityStatus(): Promise<GetPlatformAICapabilityStatusResponse__Output> {
+    return serviceRpc.getPlatformAICapabilityStatusViaConnect(this.getEndpointConfig());
   }
 
   /** 按协议方言在线拉取远端服务商可用模型列表。 */

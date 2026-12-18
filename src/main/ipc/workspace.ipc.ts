@@ -15,6 +15,7 @@ import type {
   WriteWorkspaceFileInput,
   RemoveWorktreeInput,
   StageWorkspaceFilesInput,
+  SuggestCommitMessageInput,
   UpdateSessionSkillsInput,
   WatchWorkspaceDirsInput,
 } from '../../shared/types';
@@ -88,6 +89,10 @@ export function registerWorkspaceIpc(manager: ConnectionManager): string[] {
   ipcMain.handle(IPC_INVOKE.workspaceCommitChanges, (_evt, req: CommitWorkspaceChangesInput) =>
     bridge.commitWorkspaceChanges(req),
   );
+  ipcMain.handle(
+    IPC_INVOKE.workspaceSuggestCommitMessage,
+    (_evt, req: SuggestCommitMessageInput) => bridge.suggestCommitMessage(req),
+  );
   ipcMain.handle(IPC_INVOKE.workspaceListDirectory, (_evt, req: ListDirectoryInput) =>
     bridge.listDirectory(req),
   );
@@ -120,6 +125,7 @@ export function registerWorkspaceIpc(manager: ConnectionManager): string[] {
     IPC_INVOKE.workspaceStageFiles,
     IPC_INVOKE.workspaceDiscardFiles,
     IPC_INVOKE.workspaceCommitChanges,
+    IPC_INVOKE.workspaceSuggestCommitMessage,
     IPC_INVOKE.workspaceListDirectory,
     IPC_INVOKE.workspaceReadFile,
     IPC_INVOKE.workspaceWriteFile,

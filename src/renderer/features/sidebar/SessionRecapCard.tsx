@@ -1,9 +1,21 @@
-/** `[Renderer]` 侧栏当前对话与悬浮详情共用的纯文本回顾。 */
+/**
+ * `[Renderer]` 侧栏悬浮详情卡共用的纯文本会话回顾预览组件。
+ *
+ * @remarks
+ * 面向全部顶层主对话（不限引擎，排除子会话），与对话顶栏 `SessionRecapBar`
+ * 共用 `stores/session-recap` 订阅资源，遵守 `design/0053`、`design/0067` 与 `spec/0008`。
+ */
+
 import * as React from 'react';
 import type { SessionSummary__Output } from '@shared/types/index';
+import { cn } from '@/lib/utils';
 import { useConnectionStore } from '@/stores/connection.store';
 import { observeRecap, recapNodeKey, type Resource, type SessionRecap } from '@/stores/session-recap';
 import { useSessionStore } from '@/stores/session.store';
+
+// ==============================
+// 导出回顾正文与悬浮预览组件
+// ==============================
 
 const groups = [['done', '已完成'], ['next', '待处理'], ['blockers', '阻碍']] as const;
 
@@ -30,6 +42,29 @@ export function RecapContent({ recap }: { recap: SessionRecap }) {
   );
 }
 
+/** 为所有顶层主对话挂载回顾预览，切换节点或对话时重置展开状态。 */
+export function SessionRecapCard({
+  session,
+  preview = false,
+}: {
+  session: SessionSummary__Output;
+  preview?: boolean;
+}) {
+  const node = useConnectionStore(recapNodeKey);
+  if (session.parentSessionId) return null;
+  return (
+    <VisibleRecap
+      key={`${node}:${session.sessionId}`}
+      sessionId={session.sessionId}
+      preview={preview}
+    />
+  );
+}
+
+// ==============================
+// 私有回合定位与可见订阅实现
+// ==============================
+
 /** 复用消息已有的回合标记，不把回顾插入聊天历史。 */
 function locateTurn(turnId: string) {
   const turns = document.querySelectorAll<HTMLElement>('[data-slot="chat-timeline"] [data-turn-id]');
@@ -53,19 +88,30 @@ function VisibleRecap({ sessionId, preview }: { sessionId: string; preview: bool
   if (!recap || !groups.some(([key]) => recap[key].length)) return null;
   const source = turnIndex >= 0 ? `第 ${turnIndex + 1} 轮` : '来源回合';
   return (
-    <details data-slot="session-recap" open={preview || undefined} className="px-1 text-xs leading-relaxed">
+    <details
+      data-slot="session-recap"
+      open={preview || undefined}
+      className={cn(preview && 'mt-3.5', 'px-1 text-xs leading-relaxed')}
+    >
       <summary className="cursor-pointer font-medium">{preview ? '对话回顾' : '当前对话回顾'}</summary>
       <div className="mt-1 max-h-[30vh] space-y-2 overflow-y-auto overscroll-contain pr-1">
         <RecapContent recap={recap} />
         <div className="flex flex-wrap items-center justify-between gap-2">
           {active && turnId && (
-            <button type="button" className="text-primary hover:underline"
-              onClick={() => setMissingTurn(locateTurn(turnId) ? '' : turnId)}>
+            <button
+              type="button"
+              className="cursor-pointer text-primary hover:underline"
+              onClick={() => setMissingTurn(locateTurn(turnId) ? '' : turnId)}
+            >
               查看{source}
             </button>
           )}
-          <button type="button" className="text-muted-foreground hover:text-destructive"
-            disabled={model.clearing} onClick={() => void model.clear()}>
+          <button
+            type="button"
+            className="cursor-pointer text-muted-foreground hover:text-destructive"
+            disabled={model.clearing}
+            onClick={() => void model.clear()}
+          >
             {model.clearing ? '正在清除…' : '清除回顾'}
           </button>
         </div>
@@ -74,20 +120,4 @@ function VisibleRecap({ sessionId, preview }: { sessionId: string; preview: bool
       </div>
     </details>
   );
-}
-
-/** 只为 Bamboo 主对话挂载详情，切换节点或对话时重置展开状态。 */
-export function SessionRecapCard({ session, preview = false }: {
-  session: SessionSummary__Output;
-  preview?: boolean;
-}) {
-  const node = useConnectionStore(recapNodeKey);
-  if (session.parentSessionId || session.harnessKind !== 'HARNESS_KIND_BAMBOO') return null;
-  return <VisibleRecap key={`${node}:${session.sessionId}`} sessionId={session.sessionId} preview={preview} />;
-}
-
-/** 侧栏底部常驻入口；无回顾时不占位。 */
-export function ActiveSessionRecap() {
-  const session = useSessionStore((s) => s.view.session?.sessionId === s.activeSessionId ? s.view.session : null);
-  return session ? <SessionRecapCard session={session} /> : null;
 }
