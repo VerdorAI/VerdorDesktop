@@ -405,6 +405,7 @@ describe('实况看板聚合与布局', () => {
     expect(columnOverlayHtml).toContain('data-board-layout="column"');
     expect(columnOverlayHtml).toContain('right-6');
 
+    useUiStore.setState({ floatingBoardVisible: true, floatingOverlayHeightPct: 55 });
     const narrowOverlayHtml = renderToStaticMarkup(
       React.createElement(RouterContextProvider, {
         router,
@@ -417,6 +418,9 @@ describe('实况看板聚合与布局', () => {
     );
     expect(narrowOverlayHtml).toContain('data-board-layout="overlay"');
     expect(narrowOverlayHtml).toContain('right-6');
+    expect(narrowOverlayHtml).toContain('height:55%');
+    expect(narrowOverlayHtml).not.toContain('aria-label="悬浮看板高度"');
+    expect(narrowOverlayHtml).not.toContain('上下拖拽调节覆盖高度');
 
     const timelineHtml = renderToStaticMarkup(
       React.createElement(ChatTimeline, {
