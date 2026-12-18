@@ -32,6 +32,7 @@ import {
   isBrowserAsyncRenderRuntime,
   scheduleAfterPaintTransition,
   useProgressiveCount,
+  useSafeDeferredValue,
 } from '@/lib/asyncRender';
 import { presentError } from '@/lib/presentError';
 import { cn } from '@/lib/utils';
@@ -439,7 +440,7 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
 
   const visible = React.useMemo(() => orderedGitFiles(allFiles, filter), [allFiles, filter]);
   // 使用并发低优值承载大变更列表与 Diff Sheet 视图，保证切筛选/切会话/收起面板零阻塞。
-  const deferredVisible = React.useDeferredValue(visible);
+  const deferredVisible = useSafeDeferredValue(visible);
   const currentPath = pane.selectedItemPath && workspaceRelativePath(root, pane.selectedItemPath);
   // BUG 0114：严禁为不在 gitStatus.changes 内的路径伪造 status='M' 幻觉条目，变更清单 100% 以 Daemon 权威为准。
   const files = deferredVisible;
@@ -873,7 +874,7 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
       };
     });
   }, [isMultiMount, mountRepos, gitStatusByRoot, filter]);
-  const deferredMultiMountRepoEntries = React.useDeferredValue(multiMountRepoEntries);
+  const deferredMultiMountRepoEntries = useSafeDeferredValue(multiMountRepoEntries);
   const multiMountTotalFiles = React.useMemo(
     () => deferredMultiMountRepoEntries.reduce((sum, entry) => sum + entry.visible.length, 0),
     [deferredMultiMountRepoEntries],

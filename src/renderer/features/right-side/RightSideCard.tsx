@@ -15,7 +15,7 @@ import {
   shouldAutoCollapseOverlaySheetOnDrag,
   useActiveLabelDrag,
 } from '@/components/label-drag';
-import { useDeferredMount } from '@/lib/asyncRender';
+import { isBrowserAsyncRenderRuntime, useDeferredMount } from '@/lib/asyncRender';
 import { cn } from '@/lib/utils';
 import { recordActiveDragGeometry } from '@/stores/right-side-session.coordinator';
 import { useSessionStore } from '@/stores/session.store';
@@ -291,14 +291,70 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
     isMobileViewport,
   });
 
-  // 跨界面跳转挂载、切会话或切入 Git/Files/插件等重型面板时，先让出首帧完成页面与卡片外壳绘制，
-  // 随后经 rAF + React.startTransition 异步刷新内部内容；同会话同 Tab 内切换文件/筛选绝不回退占位。
-  const isDeferredPaneTab =
-    effectiveActiveTab === 'git' || effectiveActiveTab === 'files' || Boolean(activePluginSlot);
+  // RSide 全部业务标签（git/files/board/terminal/browser/插件）在跨界面跳转、切会话或切换标签时，
+  // 均先让出首帧完成路由、顶栏高亮与轻壳绘制，再经 rAF + React.startTransition 异步刷新内部内容；
+  // 同会话同 Tab 内切换文件/筛选绝不回退占位。
+  const browserRuntime = isBrowserAsyncRenderRuntime();
   const paneBodyReady = useDeferredMount(
     `${activeSessionId ?? 'none'}::${effectiveActiveTab ?? 'launchpad'}::${activePluginSlot?.tabId ?? ''}`,
-    { immediate: !isDeferredPaneTab },
+    { immediate: effectiveActiveTab === null },
   );
+  // 保活型标签（board / terminal / browser）在浏览器端实行「按需懒挂载 + 挂载后保活」：
+  // 未曾激活过的标签绝不在首帧提前实例化 Xterm / 看板快照 / 浏览器宿主，一旦激活挂载后切离仅隐藏不卸载，关闭标签时才回收。
+  const [mountedKeepAliveTabs, setMountedKeepAliveTabs] = React.useState<
+    Readonly<Partial<Record<'board' | 'terminal' | 'browser', true>>>
+  >(() => ({}));
+  const hasBoardOpen = pane.openTabs.includes('board');
+  const hasTerminalOpen = pane.openTabs.includes('terminal');
+  const hasBrowserOpen = pane.openTabs.includes('browser');
+  React.useEffect(() => {
+    if (!browserRuntime) return;
+    setMountedKeepAliveTabs((prev) => {
+      let changed = false;
+      const next: Partial<Record<'board' | 'terminal' | 'browser', true>> = { ...prev };
+      if (!hasBoardOpen && next.board) {
+        delete next.board;
+        changed = true;
+      }
+      if (!hasTerminalOpen && next.terminal) {
+        delete next.terminal;
+        changed = true;
+      }
+      if (!hasBrowserOpen && next.browser) {
+        delete next.browser;
+        changed = true;
+      }
+      if (
+        paneBodyReady &&
+        (effectiveActiveTab === 'board' ||
+          effectiveActiveTab === 'terminal' ||
+          effectiveActiveTab === 'browser') &&
+        !next[effectiveActiveTab]
+      ) {
+        next[effectiveActiveTab] = true;
+        changed = true;
+      }
+      return changed ? next : prev;
+    });
+  }, [browserRuntime, effectiveActiveTab, hasBoardOpen, hasBrowserOpen, hasTerminalOpen, paneBodyReady]);
+
+  const shouldMountBoard =
+    hasBoardOpen &&
+    (!browserRuntime ||
+      Boolean(mountedKeepAliveTabs.board) ||
+      (effectiveActiveTab === 'board' && paneBodyReady));
+  const shouldMountTerminal =
+    hasTerminalOpen &&
+    (!browserRuntime ||
+      Boolean(mountedKeepAliveTabs.terminal) ||
+      (effectiveActiveTab === 'terminal' && paneBodyReady));
+  const shouldMountBrowser =
+    hasBrowserOpen &&
+    (!browserRuntime ||
+      Boolean(mountedKeepAliveTabs.browser) ||
+      (effectiveActiveTab === 'browser' && paneBodyReady));
+  const showActiveAsyncPlaceholder = effectiveActiveTab !== null && !paneBodyReady;
+
   const effectiveSheetExpand = React.useMemo(
     () =>
       paneBodyReady
@@ -643,42 +699,52 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
               '[&_[data-slot=right-git-list]]:hidden [&_[data-slot=right-files-list]]:hidden [&_[data-slot=right-terminal-list]]:hidden [&_[data-slot=right-browser-list]]:hidden',
           )}
         >
-          {pane.openTabs.includes('board') ? (
-            <React.Activity mode={effectiveActiveTab === 'board' ? 'visible' : 'hidden'}>
+          {shouldMountBoard ? (
+            <React.Activity
+              mode={effectiveActiveTab === 'board' && paneBodyReady ? 'visible' : 'hidden'}
+            >
               <RightSideBoardTab paneIdx={paneIdx} />
             </React.Activity>
           ) : null}
-          {pane.openTabs.includes('terminal') ? (
+          {shouldMountTerminal ? (
             <RightSideTerminalTab
               paneIdx={paneIdx}
-              visible={effectiveActiveTab === 'terminal'}
+              visible={effectiveActiveTab === 'terminal' && paneBodyReady}
               inlineDetail={isInlineDetail}
             />
           ) : null}
-          {pane.openTabs.includes('browser') ? (
+          {shouldMountBrowser ? (
             <RightSideBrowserTab
               paneIdx={paneIdx}
-              visible={effectiveActiveTab === 'browser'}
+              visible={effectiveActiveTab === 'browser' && paneBodyReady}
               inlineDetail={isInlineDetail}
             />
           ) : null}
           {effectiveActiveTab === null ? (
             <RightModuleLaunchpad paneIdx={paneIdx} />
-          ) : !paneBodyReady ? (
+          ) : showActiveAsyncPlaceholder ? (
             <SheetContentLoading
               variant={
                 effectiveActiveTab === 'git'
                   ? 'diff'
-                  : effectiveActiveTab === 'files'
+                  : effectiveActiveTab === 'files' || effectiveActiveTab === 'terminal'
                     ? 'code'
-                    : 'plugin'
+                    : effectiveActiveTab === 'board'
+                      ? 'document'
+                      : 'plugin'
               }
               label={
                 effectiveActiveTab === 'git'
                   ? '正在加载变更列表…'
                   : effectiveActiveTab === 'files'
                     ? '正在加载文件树…'
-                    : '正在准备内容…'
+                    : effectiveActiveTab === 'board'
+                      ? '正在加载实况看板…'
+                      : effectiveActiveTab === 'terminal'
+                        ? '正在准备终端…'
+                        : effectiveActiveTab === 'browser'
+                          ? '正在准备浏览视图…'
+                          : '正在准备内容…'
               }
             />
           ) : activePluginSlot ? (

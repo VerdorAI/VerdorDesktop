@@ -1,4 +1,4 @@
-import type * as React from 'react';
+import * as React from 'react';
 import { startTransition, useCallback, useEffect, useMemo, useRef } from 'react';
 import type { BoardCardId } from '@shared/board-preferences';
 import { useNavigate } from '@tanstack/react-router';
@@ -7,7 +7,12 @@ import { useShallow } from 'zustand/react/shallow';
 import type { SessionViewState } from '@/entities/timeline';
 import { selectLiveOverviewSnapshot } from '@/entities/live-overview';
 import { useTerminalTasks } from '@/features/terminal/useTerminalTasks';
-import { isBrowserAsyncRenderRuntime, scheduleAfterPaintTransition } from '@/lib/asyncRender';
+import {
+  isBrowserAsyncRenderRuntime,
+  scheduleAfterPaintTransition,
+  useDeferredMount,
+  useSafeDeferredValue,
+} from '@/lib/asyncRender';
 import {
   CHOREO_STAGGER_BOARD_CARD_SEC,
   SPRING_VELVET_CARD,
@@ -27,6 +32,7 @@ import { useSessionStore } from '@/stores/session.store';
 import { useTerminalStore } from '@/stores/terminal.store';
 import { useUiStore } from '@/stores/ui.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
+import { SheetContentLoading } from '../SheetContentLoading';
 import { AgentsCard } from './AgentsCard';
 import { DeliverablesCard } from './DeliverablesCard';
 import { useBoardSort } from './useBoardSort';
@@ -50,7 +56,7 @@ export interface BoardCardsStackProps {
 }
 
 /** 在内嵌平铺看板与外部裸浮看板之间复用同一组语义卡片。 */
-export function BoardCardsStack({
+export const BoardCardsStack = React.memo(function BoardCardsStack({
   visible = true,
   paneIdx = 0,
   embedded = false,
@@ -115,8 +121,26 @@ export function BoardCardsStack({
     [activeSessionId, isTopLevelSession, subSessionsByParentId],
   );
 
+  // 切换会话或首次展示看板时先让出首帧绘制壳体，再经 rAF + startTransition 异步推导快照与挂载卡片。
+  const boardReady = useDeferredMount(activeSessionId || 'none', { immediate: !visible });
+
+  // 将看板快照所依赖的高频/大集合输入降级为并发可中断值，避免流式输出或大变更集同步阻塞主线程。
+  const deferredOverviewView = useSafeDeferredValue(overviewView);
+  const deferredGitStatus = useSafeDeferredValue(gitStatus);
+  const deferredSessions = useSafeDeferredValue(sessions);
+  const deferredSubSessions = useSafeDeferredValue(activeSubSessions);
+  const deferredTasks = useSafeDeferredValue(tasks);
+  const deferredBoardStatusItems = useSafeDeferredValue(boardStatusItems);
+
   useEffect(() => {
-    if (connection.status === 'connected') void usePluginStore.getState().refreshBoardStatus(workspaceRoot);
+    if (connection.status !== 'connected') return;
+    if (!isBrowserAsyncRenderRuntime()) {
+      void usePluginStore.getState().refreshBoardStatus(workspaceRoot);
+      return;
+    }
+    return scheduleAfterPaintTransition(() => {
+      void usePluginStore.getState().refreshBoardStatus(workspaceRoot);
+    }, 1);
   }, [connection.status, connection.handshake?.daemonEpoch, workspaceRoot]);
 
   const hasLoadedSubSessions = useSessionStore((state) =>
@@ -143,8 +167,22 @@ export function BoardCardsStack({
     ) {
       return;
     }
-    attemptedSubLoadRef.current = activeSessionId;
-    void store.loadSubSessions(activeSessionId, { dedupe: true });
+    const runLoad = () => {
+      const latest = useSessionStore.getState();
+      if (
+        latest.loadingSubSessionsByParentId[activeSessionId] ||
+        attemptedSubLoadRef.current === activeSessionId
+      ) {
+        return;
+      }
+      attemptedSubLoadRef.current = activeSessionId;
+      void latest.loadSubSessions(activeSessionId, { dedupe: true });
+    };
+    if (!isBrowserAsyncRenderRuntime()) {
+      runLoad();
+      return;
+    }
+    return scheduleAfterPaintTransition(runLoad, 1);
   }, [activeSessionId, connection.status, isTopLevelSession, hasLoadedSubSessions]);
 
   useEffect(() => {
@@ -190,35 +228,41 @@ export function BoardCardsStack({
 
   const snapshot = useMemo(
     () =>
-      selectLiveOverviewSnapshot({
-        view: overviewView as unknown as SessionViewState,
-        contextPercent: overviewView.contextWindow && overviewView.contextWindow.maxTokens > 0
-          ? (overviewView.contextWindow.usedTokens / overviewView.contextWindow.maxTokens) * 100
-          : undefined,
-        workspaceRoot,
-        taskWorkspaceRoot: canonicalRoot,
-        gitStatus,
-        sessions,
-        subSessions: activeSubSessions,
-        tasks,
-        pendingApprovalBySession,
-        boardStatusItems,
-        detectedLocalUrls,
-        now: Date.now(),
-        nodeLabel:
-          connection.handshake?.hostname ||
-          (connection.status === 'connected' ? connection.transportLabel || '已连接节点' : undefined),
-      }),
+      !boardReady
+        ? null
+        : selectLiveOverviewSnapshot({
+            view: deferredOverviewView as unknown as SessionViewState,
+            contextPercent:
+              deferredOverviewView.contextWindow && deferredOverviewView.contextWindow.maxTokens > 0
+                ? (deferredOverviewView.contextWindow.usedTokens /
+                    deferredOverviewView.contextWindow.maxTokens) *
+                  100
+                : undefined,
+            workspaceRoot,
+            taskWorkspaceRoot: canonicalRoot,
+            gitStatus: deferredGitStatus,
+            sessions: deferredSessions,
+            subSessions: deferredSubSessions,
+            tasks: deferredTasks,
+            pendingApprovalBySession,
+            boardStatusItems: deferredBoardStatusItems,
+            detectedLocalUrls,
+            now: Date.now(),
+            nodeLabel:
+              connection.handshake?.hostname ||
+              (connection.status === 'connected' ? connection.transportLabel || '已连接节点' : undefined),
+          }),
     [
-      overviewView,
+      boardReady,
+      deferredOverviewView,
       workspaceRoot,
       canonicalRoot,
-      gitStatus,
-      sessions,
-      activeSubSessions,
-      tasks,
+      deferredGitStatus,
+      deferredSessions,
+      deferredSubSessions,
+      deferredTasks,
       pendingApprovalBySession,
-      boardStatusItems,
+      deferredBoardStatusItems,
       detectedLocalUrls,
       connection.handshake?.hostname,
       connection.status,
@@ -226,7 +270,7 @@ export function BoardCardsStack({
     ],
   );
 
-  const projectNode = (
+  const projectNode = snapshot ? (
     <ProjectContextCard
       project={snapshot.project}
       git={snapshot.git}
@@ -241,9 +285,9 @@ export function BoardCardsStack({
       onFloatingWidthPointerUp={onFloatingWidthPointerUp}
       onFloatingWidthPointerCancel={onFloatingWidthPointerCancel}
     />
-  );
+  ) : null;
 
-  const agentsNode = (
+  const agentsNode = snapshot ? (
     <AgentsCard
       key={sessionId}
       agents={snapshot.agentsAndWatchers}
@@ -254,17 +298,17 @@ export function BoardCardsStack({
       embedded={embedded}
       overlay={overlay}
     />
-  );
+  ) : null;
 
-  const terminalsNode = (
+  const terminalsNode = snapshot ? (
     <TerminalsCard terminals={snapshot.terminals} paneIdx={paneIdx} embedded={embedded} overlay={overlay} />
-  );
+  ) : null;
 
-  const deliverablesNode = (
+  const deliverablesNode = snapshot ? (
     <DeliverablesCard items={snapshot.deliverables} paneIdx={paneIdx} embedded={embedded} overlay={overlay} />
-  );
+  ) : null;
 
-  const statusNode = (
+  const statusNode = snapshot ? (
     <PluginStatusCard
       items={snapshot.pluginStatuses}
       statusLimit={statusLimit}
@@ -273,17 +317,29 @@ export function BoardCardsStack({
       embedded={embedded}
       overlay={overlay}
     />
-  );
+  ) : null;
 
   const cards: Record<BoardCardId, React.ReactNode> = {
-    agents: snapshot.agentsAndWatchers.totalCount ? agentsNode : null,
-    terminals: snapshot.terminals.length ? terminalsNode : null,
-    status: snapshot.pluginStatuses.length ? statusNode : null,
-    deliverables: snapshot.deliverables.length ? deliverablesNode : null,
+    agents: snapshot?.agentsAndWatchers.totalCount ? agentsNode : null,
+    terminals: snapshot?.terminals.length ? terminalsNode : null,
+    status: snapshot?.pluginStatuses.length ? statusNode : null,
+    deliverables: snapshot?.deliverables.length ? deliverablesNode : null,
   };
   const ids = order.filter((id) => cards[id] !== null);
   const { preview, ...sortEvents } = useBoardSort(ids);
   const effectiveMotionMode = resolveEffectiveMotionMode(resolvedMotionMode, isWindowVisible);
+  if (!boardReady || !snapshot) {
+    return (
+      <div
+        data-slot="board-cards-stack"
+        data-board-embedded={embedded}
+        data-board-async-loading="true"
+        className={embedded ? 'min-w-0' : 'flex min-w-0 flex-col gap-3.5'}
+      >
+        <SheetContentLoading variant="document" label="正在加载实况看板…" />
+      </div>
+    );
+  }
   const wrapCard = (id: BoardCardId | 'project', index: number) => {
     const node = id === 'project' ? projectNode : cards[id];
     const key = id === 'project' ? undefined : id;
@@ -327,4 +383,4 @@ export function BoardCardsStack({
       {preview}
     </div>
   );
-}
+});

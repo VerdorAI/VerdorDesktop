@@ -1,4 +1,5 @@
 import { useEffect, useMemo } from 'react';
+import { isBrowserAsyncRenderRuntime, scheduleAfterPaintTransition } from '@/lib/asyncRender';
 import { useConnectionStore } from '@/stores/connection.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 import { resolveSessionFocusWorkspaceRoot, sanitizeWorkspaceRpcRoot, useProjectStore } from '@/stores/project.store';
@@ -26,12 +27,19 @@ export function useBoardRepositories() {
   const epoch = useConnectionStore((s) => s.connection.handshake?.daemonEpoch);
   useEffect(() => {
     if (!connected) return;
-    const ws = useWorkspaceStore.getState();
-    for (const { root } of repos) {
-      if (root === focusRoot) continue;
-      ws.ensureWorkspaceWatch(root);
-      void ws.loadWorkspaceGit(root, { silent: true, background: true });
+    const syncBackgroundRepos = () => {
+      const ws = useWorkspaceStore.getState();
+      for (const { root } of repos) {
+        if (root === focusRoot) continue;
+        ws.ensureWorkspaceWatch(root);
+        void ws.loadWorkspaceGit(root, { silent: true, background: true });
+      }
+    };
+    if (!isBrowserAsyncRenderRuntime()) {
+      syncBackgroundRepos();
+      return;
     }
+    return scheduleAfterPaintTransition(syncBackgroundRepos, 1);
   }, [connected, epoch, repos, focusRoot]);
   return {
     repos,

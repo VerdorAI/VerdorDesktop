@@ -26,6 +26,7 @@ import {
   X,
 } from 'lucide-react';
 import type { BrowserTabControlAction } from '@shared/types/browser';
+import { useDeferredMount, useSafeDeferredValue } from '@/lib/asyncRender';
 import { cn } from '@/lib/utils';
 import {
   BROWSER_LOCAL_URL_PRESETS,
@@ -120,17 +121,26 @@ export const RightSideBrowserTab: React.FC<{
       ),
     [paneRecord.tabs, activeSessionId],
   );
+  const deferredSessionScopedTabs = useSafeDeferredValue(sessionScopedTabs);
   const controlledTabs = React.useMemo(
-    () => sessionScopedTabs.filter((t) => Boolean(t.controlState && t.controlState !== 'idle')),
-    [sessionScopedTabs],
+    () => deferredSessionScopedTabs.filter((t) => Boolean(t.controlState && t.controlState !== 'idle')),
+    [deferredSessionScopedTabs],
   );
   const manualTabs = React.useMemo(
-    () => sessionScopedTabs.filter((t) => !t.controlState || t.controlState === 'idle'),
-    [sessionScopedTabs],
+    () => deferredSessionScopedTabs.filter((t) => !t.controlState || t.controlState === 'idle'),
+    [deferredSessionScopedTabs],
   );
 
   const bridge = getNativeBrowserBridge();
-  const { contentReady, isExpanding } = useSheetExpandPhaseContext();
+  const { contentReady: expandContentReady, isExpanding } = useSheetExpandPhaseContext();
+  // 首次挂载尚未缓存的新 Web 网页标签时先让出首帧绘制地址栏与标签切换高亮，再经 rAF 挂载 iframe；已挂载保活标签立即直出。
+  const activeFrameKey = activeTab ? `${activeTab.surfaceKey}::${activeTab.reloadToken}` : '';
+  const mountedFramesRef = React.useRef<Set<string>>(new Set());
+  const isAlreadyMountedFrame = Boolean(activeFrameKey && mountedFramesRef.current.has(activeFrameKey));
+  const tabFrameReady = useDeferredMount(activeFrameKey || 'empty', {
+    immediate: Boolean(bridge) || !showBrowserView || !url || isAlreadyMountedFrame,
+  });
+  const contentReady = expandContentReady && tabFrameReady;
   const { hostRef, isOccluded, viewport } = useBrowserOcclusion(paneIdx, bridge, {
     isSheetExpanding: isOverlaySheet && isExpanding,
     inlineDetail,
@@ -139,7 +149,6 @@ export const RightSideBrowserTab: React.FC<{
   // 记录已加载完成的 Web iframe 键（仅用于加载态微标，绝不作为卸载或重置依据）。
   const [loadedFrames, setLoadedFrames] = React.useState<Record<string, boolean>>({});
   // 记录已创建并保活的 Web iframe 键：展开动画期间与懒加载未激活标签推迟首次挂载，已存在的 iframe 仅切 hidden 绝不卸载刷新。
-  const mountedFramesRef = React.useRef<Set<string>>(new Set());
   if (!bridge) {
     const liveKeys = new Set<string>();
     for (const tab of sessionScopedTabs) {
@@ -148,7 +157,7 @@ export const RightSideBrowserTab: React.FC<{
       liveKeys.add(key);
       const isActiveTab = tab.id === activeTab?.id;
       const canMountLazy = !tab.hydratedLazy || (showBrowserView && isActiveTab);
-      if (contentReady && canMountLazy) {
+      if (visible && contentReady && canMountLazy) {
         mountedFramesRef.current.add(key);
       }
     }
@@ -159,11 +168,10 @@ export const RightSideBrowserTab: React.FC<{
     }
   }
   React.useEffect(() => {
-    if (!bridge && showBrowserView && contentReady && activeTab?.hydratedLazy) {
+    if (!bridge && visible && showBrowserView && contentReady && activeTab?.hydratedLazy) {
       useBrowserStore.getState().markTabActivated(paneKey, activeTab.id);
     }
-  }, [bridge, showBrowserView, contentReady, activeTab?.id, activeTab?.hydratedLazy, paneKey]);
-  const activeFrameKey = activeTab ? `${activeTab.surfaceKey}::${activeTab.reloadToken}` : '';
+  }, [bridge, visible, showBrowserView, contentReady, activeTab?.id, activeTab?.hydratedLazy, paneKey]);
   const showExpandingLoading =
     isOverlaySheet &&
     isExpanding &&
@@ -232,11 +240,15 @@ export const RightSideBrowserTab: React.FC<{
   }
 
   function handleOpenQuickUrl(targetUrl: string) {
-    useBrowserStore.getState().openUrlInRightBrowser(targetUrl, paneKey, { openSheet: true });
+    React.startTransition(() => {
+      useBrowserStore.getState().openUrlInRightBrowser(targetUrl, paneKey, { openSheet: true });
+    });
   }
 
   function handleSelectTab(tabId: string) {
-    useBrowserStore.getState().selectTab(paneKey, tabId, { openSheet: true });
+    React.startTransition(() => {
+      useBrowserStore.getState().selectTab(paneKey, tabId, { openSheet: true });
+    });
   }
 
   function handleCloseTab(event: React.MouseEvent, tabId: string) {

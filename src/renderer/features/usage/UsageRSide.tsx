@@ -31,6 +31,8 @@ import {
   ProviderMiniAreaChart,
   type ProviderMiniTrendPoint,
 } from '@/components/ui/chart';
+import { SheetContentLoading } from '@/features/right-side/SheetContentLoading';
+import { useDeferredMount } from '@/lib/asyncRender';
 import { resolveEffectiveMotionMode } from '@/lib/motion';
 import { cn } from '@/lib/utils';
 import { useUiStore } from '@/stores/ui.store';
@@ -138,6 +140,8 @@ export const UsageRSide: React.FC<UsageRSideProps> = ({
   const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
   const isWindowVisible = useUiStore((s) => s.isWindowVisible);
   const effectiveMotionMode = resolveEffectiveMotionMode(resolvedMotionMode, isWindowVisible);
+  // 展开或切换助手用量抽屉时先让出首帧绘制顶栏与底栏，下一帧再异步挂载 Recharts 趋势图与明细区块。
+  const bodyReady = useDeferredMount(`${providerId}::${activeRange}`);
 
   const snapshot = detail?.snapshot ?? fallbackSnapshot;
   const displayName = snapshot?.displayName || providerId;
@@ -238,7 +242,14 @@ export const UsageRSide: React.FC<UsageRSideProps> = ({
       </header>
 
       {/* 主体滚动区 */}
-      <div className="contain-panel min-h-0 flex-1 space-y-5.5 overflow-y-auto px-4.5 pt-1 pb-5">
+      <div
+        data-usage-rside-ready={bodyReady ? 'true' : 'false'}
+        className="contain-panel min-h-0 flex-1 space-y-5.5 overflow-y-auto px-4.5 pt-1 pb-5"
+      >
+        {!bodyReady ? (
+          <SheetContentLoading variant="document" label="正在准备用量详情…" className="px-0 py-10" />
+        ) : (
+          <>
         {/* 区块 1：账号与全部实时额度窗口 */}
         <section data-slot="usage-rside-quota-section" className="space-y-2.5">
           <div className="flex items-center justify-between gap-2">
@@ -650,7 +661,7 @@ export const UsageRSide: React.FC<UsageRSideProps> = ({
                     key={sess.sessionId}
                     type="button"
                     data-slot="usage-rside-session-row"
-                    onClick={() => onOpenSession(sess.sessionId)}
+                    onClick={() => React.startTransition(() => onOpenSession(sess.sessionId))}
                     className="group flex w-full items-start justify-between gap-2.5 rounded-lg px-2.5 py-2 text-left transition-colors duration-150 ease-out hover:bg-secondary/55 cursor-pointer"
                   >
                     <div className="min-w-0 flex-1">
@@ -688,6 +699,8 @@ export const UsageRSide: React.FC<UsageRSideProps> = ({
             </div>
           )}
         </section>
+          </>
+        )}
       </div>
 
       {/* 固定底栏：去硬切线，柔和自然收口 */}

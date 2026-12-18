@@ -1,5 +1,6 @@
 import * as React from 'react';
 import { useNavigate } from '@tanstack/react-router';
+import { useProgressiveCount, useSafeDeferredValue } from '@/lib/asyncRender';
 import { useConnectionStore } from '@/stores/connection.store';
 import { useSessionStore } from '@/stores/session.store';
 import { useUiStore } from '@/stores/ui.store';
@@ -9,6 +10,19 @@ const button = 'rounded px-2 py-1 hover:bg-accent disabled:opacity-40';
 
 export function GitWorktrees({ root, onInspect }: { root: string; onInspect: (path: string | null) => void }) {
   const worktrees = useWorkspaceStore((state) => state.worktrees);
+  const deferredWorktrees = useSafeDeferredValue(worktrees);
+  const visibleWorktreeCount = useProgressiveCount(deferredWorktrees.length, {
+    initialBatch: 30,
+    stepBatch: 50,
+    resetKey: root,
+  });
+  const renderedWorktrees = React.useMemo(
+    () =>
+      visibleWorktreeCount >= deferredWorktrees.length
+        ? deferredWorktrees
+        : deferredWorktrees.slice(0, visibleWorktreeCount),
+    [deferredWorktrees, visibleWorktreeCount],
+  );
   const [branch, setBranch] = React.useState('');
   const [baseRef, setBaseRef] = React.useState('');
   const [path, setPath] = React.useState('');
@@ -45,7 +59,7 @@ export function GitWorktrees({ root, onInspect }: { root: string; onInspect: (pa
           className="mt-1 w-full rounded border border-border bg-background px-2 py-1" /></label>
         <button type="submit" className={button + ' bg-primary/10 text-primary'} disabled={pending || !branch.trim()}>创建独立工作目录</button>
       </form>
-      {worktrees.map((item) => (
+      {renderedWorktrees.map((item) => (
         <section key={item.path} className="space-y-1 border-b border-border py-2">
           <div className="flex items-center gap-1">
             <strong className="min-w-0 flex-1 truncate font-mono text-[length:var(--code-font-size)]">{item.branch || item.headCommit.slice(0, 7)}</strong>
@@ -62,10 +76,14 @@ export function GitWorktrees({ root, onInspect }: { root: string; onInspect: (pa
                 workspaceRoot: primaryRoot, harnessKind: harness,
                 ...(item.isMain ? {} : { worktreeMode: 'WORKTREE_MODE_EXISTING', worktreeBranch: item.path }),
               });
-              if (connection.activeNodeId) void navigate({
-                to: '/nodes/$nodeId/sessions/$sessionId',
-                params: { nodeId: connection.activeNodeId, sessionId: created.sessionId },
-              });
+              if (connection.activeNodeId) {
+                React.startTransition(() => {
+                  void navigate({
+                    to: '/nodes/$nodeId/sessions/$sessionId',
+                    params: { nodeId: connection.activeNodeId!, sessionId: created.sessionId },
+                  });
+                });
+              }
               useWorkspaceStore.getState().setGitTargetRoot(null);
             })}>在此开启对话</button>
             {!item.isMain && <button type="button" className={button + ' text-destructive'} disabled={pending}

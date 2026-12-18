@@ -91,13 +91,17 @@ export const RightModulePickerPopover: React.FC<RightModulePickerPopoverProps> =
   }, []);
 
   const handleOpenModuleFromMenu = (moduleId: RightSideModuleId) => {
-    openModuleInPane(paneIdx, moduleId);
     handlePickerOpenChange(false);
+    React.startTransition(() => {
+      openModuleInPane(paneIdx, moduleId);
+    });
   };
 
   const handleOpenPluginFromMenu = (pluginTabId: PluginTabId) => {
-    openPluginInPane(paneIdx, pluginTabId);
     handlePickerOpenChange(false);
+    React.startTransition(() => {
+      openPluginInPane(paneIdx, pluginTabId);
+    });
   };
 
   return (

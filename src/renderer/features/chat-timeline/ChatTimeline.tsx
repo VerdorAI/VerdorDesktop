@@ -19,7 +19,7 @@ import {
 import { evaluateHarnessFeature } from '@/entities/harness/capabilities';
 import type { TimelineContinuationMarker, TimelineTurn } from '@/entities/timeline/index';
 import type { RollbackMode, TurnCheckpointSummary__Output } from '@shared/types/index';
-import { useDeferredMount } from '@/lib/asyncRender';
+import { useDeferredMount, useSafeDeferredValue } from '@/lib/asyncRender';
 import { cn } from '@/lib/utils';
 import {
   CHAT_TIMELINE_BOTTOM_THRESHOLD_PX,
@@ -118,7 +118,7 @@ export const ChatTimeline = React.memo(function ChatTimeline({
   const userSendScrollNonce = useSessionStore((s) => s.userSendScrollNonce);
   const committedTurns = useSessionStore((s) => s.committedTurns);
   // 切会话或快照水合期间将历史轮次拍平与挂载降级为可中断并发值，避免长对话同步阻塞整体切换。
-  const deferredCommittedTurns = React.useDeferredValue(committedTurns);
+  const deferredCommittedTurns = useSafeDeferredValue(committedTurns);
   const timelineCache = useTimelineDisplayCache(activeSessionId, deferredCommittedTurns);
   const loadingSnapshot = useSessionStore((s) => s.loadingSnapshot);
   // 从其他画布跳回已有历史会话或切换会话时，先让出首帧完成路由与壳层绘制，再经 rAF + startTransition 异步加载时间线。

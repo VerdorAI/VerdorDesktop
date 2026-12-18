@@ -91,7 +91,7 @@ export const RightModuleLaunchpad: React.FC<RightModuleLaunchpadProps> = ({
                 key={mod.id}
                 type="button"
                 data-pane-open-mod={mod.id}
-                onClick={() => openModuleInPane(paneIdx, mod.id)}
+                onClick={() => React.startTransition(() => openModuleInPane(paneIdx, mod.id))}
                 className="flex w-full items-center justify-between gap-2.5 rounded-xl border border-border bg-background/60 px-3 py-2.5 text-left tx-fast cursor-pointer hover:border-primary/45 hover:bg-accent/55"
               >
                 <div className="flex min-w-0 items-center gap-2.5">
@@ -135,7 +135,11 @@ export const RightModuleLaunchpad: React.FC<RightModuleLaunchpadProps> = ({
                     key={slot.tabId}
                     type="button"
                     data-pane-open-plugin={slot.pluginId}
-                    onClick={() => openPluginInPane(paneIdx, slot.tabId)}
+                    onClick={() =>
+                      React.startTransition(() => {
+                        openPluginInPane(paneIdx, slot.tabId);
+                      })
+                    }
                     className="flex w-full items-center justify-between gap-2.5 rounded-xl border border-border bg-background/60 px-3 py-2.5 text-left tx-fast cursor-pointer hover:border-primary/45 hover:bg-accent/55"
                   >
                     <div className="flex min-w-0 items-center gap-2.5">

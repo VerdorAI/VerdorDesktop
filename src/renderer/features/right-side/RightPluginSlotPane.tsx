@@ -2,6 +2,7 @@ import * as React from 'react';
 import { m } from 'motion/react';
 import { ChevronsRight } from 'lucide-react';
 import { PluginPaneContent } from '@/features/plugins/PluginPaneContent';
+import { useDeferredMount } from '@/lib/asyncRender';
 import {
   cancelElementMotion,
   clearInlineMotionFilter,
@@ -79,7 +80,10 @@ export const RightPluginSlotPane: React.FC<RightPluginSlotPaneProps> = ({
   const hasLivePlugin = usePluginStore((s) =>
     s.plugins.some((p) => p.pluginId === slot.pluginId),
   );
-  const { contentReady } = useSheetExpandPhaseContext();
+  const { contentReady: expandContentReady } = useSheetExpandPhaseContext();
+  const sheetViewKey = `${slot.pluginId}::${pane.selectedItemPath || 'main'}`;
+  const sheetViewReady = useDeferredMount(sheetViewKey);
+  const contentReady = expandContentReady && sheetViewReady;
 
   const sheetRef = React.useRef<HTMLDivElement | null>(null);
   const sheetPreset = React.useMemo(

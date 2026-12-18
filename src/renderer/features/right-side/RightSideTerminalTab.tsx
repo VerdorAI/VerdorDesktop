@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ErrorMessage } from '@/components/common/ErrorMessage';
 import {
   ArrowUpRight,
@@ -16,12 +16,18 @@ import { Button } from '@/components/ui/button';
 import { StatusMicroBadge } from '@/components/ui/status-badge';
 import { XtermViewport, type XtermViewportHandle } from '@/features/terminal/XtermViewport';
 import { useTerminalTasks } from '@/features/terminal/useTerminalTasks';
+import {
+  isBrowserAsyncRenderRuntime,
+  scheduleAfterPaintTransition,
+  useSafeDeferredValue,
+} from '@/lib/asyncRender';
 import { cn } from '@/lib/utils';
 import { getPlatformCapabilities } from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
 import { useTerminalStore } from '@/stores/terminal.store';
 import { useUiStore } from '@/stores/ui.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
+import { SheetContentLoading } from './SheetContentLoading';
 
 export interface RightSideTerminalTabProps {
   paneIdx?: 0 | 1;
@@ -51,11 +57,27 @@ export function RightSideTerminalTab({
   const showSplitLayout = isOverlaySheet || inlineDetail;
   const connected = useConnectionStore((state) => state.connection.status === 'connected');
   const allTasks = useTerminalStore((state) => state.tasks);
+  const deferredAllTasks = useSafeDeferredValue(allTasks);
   const activeTaskId = useTerminalStore((state) => state.activeTaskId);
-  const userTasks = allTasks.filter((task) => task.scope === 'TASK_SCOPE_WORKSPACE' && task.workspaceRoot === canonicalRoot);
-  const agentTasks = allTasks.filter((task) => sessionId && task.scope === 'TASK_SCOPE_SESSION' && task.sessionId === sessionId);
-  const tasks = [...userTasks, ...agentTasks];
-  const groups = [['用户终端', userTasks], ['Agent 后台', agentTasks]] as const;
+  const userTasks = useMemo(
+    () =>
+      deferredAllTasks.filter(
+        (task) => task.scope === 'TASK_SCOPE_WORKSPACE' && task.workspaceRoot === canonicalRoot,
+      ),
+    [canonicalRoot, deferredAllTasks],
+  );
+  const agentTasks = useMemo(
+    () =>
+      deferredAllTasks.filter(
+        (task) => sessionId && task.scope === 'TASK_SCOPE_SESSION' && task.sessionId === sessionId,
+      ),
+    [deferredAllTasks, sessionId],
+  );
+  const tasks = useMemo(() => [...userTasks, ...agentTasks], [agentTasks, userTasks]);
+  const groups = useMemo(
+    () => [['用户终端', userTasks], ['Agent 后台', agentTasks]] as const,
+    [agentTasks, userTasks],
+  );
   const selected = tasks.find((task) => task.taskId === activeTaskId) ?? tasks[0];
   const selectedId = selected?.taskId;
   const running = selected?.status === 'TASK_STATUS_RUNNING';
@@ -64,6 +86,42 @@ export function RightSideTerminalTab({
   const canAttachPty = getPlatformCapabilities().canAttachPty;
   const canAttach = connected && canAttachPty;
   const shown = panelVisible && visible !== false;
+  const browserRuntime = isBrowserAsyncRenderRuntime();
+  // 按需懒保活终端视口：浏览器端仅在某任务实际被激活查看时才经 rAF 异步创建 Xterm 实例，
+  // 创建后永久保活至任务移除，彻底杜绝多后台任务在首帧同步批量 `new Terminal()` 引发卡顿。
+  const [mountedTaskIds, setMountedTaskIds] = useState<ReadonlySet<string>>(() => new Set());
+  useEffect(() => {
+    if (!browserRuntime) return;
+    const liveIds = new Set(tasks.map((t) => t.taskId));
+    setMountedTaskIds((prev) => {
+      let changed = false;
+      const next = new Set<string>();
+      for (const id of prev) {
+        if (liveIds.has(id)) next.add(id);
+        else changed = true;
+      }
+      return changed ? next : prev;
+    });
+  }, [browserRuntime, tasks]);
+  useEffect(() => {
+    if (!browserRuntime || !shown || !selectedId) return;
+    if (mountedTaskIds.has(selectedId)) return;
+    return scheduleAfterPaintTransition(() => {
+      setMountedTaskIds((prev) => {
+        if (prev.has(selectedId)) return prev;
+        const next = new Set(prev);
+        next.add(selectedId);
+        return next;
+      });
+    }, 1);
+  }, [browserRuntime, mountedTaskIds, selectedId, shown]);
+  const renderedViewportTasks = useMemo(
+    () => (browserRuntime ? tasks.filter((task) => mountedTaskIds.has(task.taskId)) : tasks),
+    [browserRuntime, mountedTaskIds, tasks],
+  );
+  const waitingSelectedViewport = Boolean(
+    browserRuntime && shown && selectedId && !mountedTaskIds.has(selectedId),
+  );
   const [creating, setCreating] = useState(false);
   const [forceAvailable, setForceAvailable] = useState<ReadonlySet<string>>(() => new Set());
   const stopTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
@@ -130,8 +188,10 @@ export function RightSideTerminalTab({
   };
 
   const selectSessionInList = (taskId: string) => {
-    useTerminalStore.getState().setActiveTask(taskId);
-    useUiStore.getState().selectItemForSheet(paneIdx, taskId);
+    startTransition(() => {
+      useTerminalStore.getState().setActiveTask(taskId);
+      useUiStore.getState().selectItemForSheet(paneIdx, taskId);
+    });
   };
 
   const clearSelectedViewport = () => {
@@ -327,7 +387,12 @@ export function RightSideTerminalTab({
               <p>{workspaceRoot ? '暂无终端或会话后台任务' : '尚未关联项目文件夹，关联后可新建工作区终端'}</p>
             </div>
           )}
-          {tasks.map((task) => (
+          {waitingSelectedViewport && (
+            <div className="absolute inset-0 z-[1] bg-background">
+              <SheetContentLoading variant="code" label="正在准备终端视口…" />
+            </div>
+          )}
+          {renderedViewportTasks.map((task) => (
             <XtermViewport
               key={task.taskId}
               task={task}

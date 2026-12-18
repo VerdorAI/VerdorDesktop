@@ -77,6 +77,19 @@ export function scheduleAfterPaintTransition(
 // 导出异步挂载与渐进分批渲染 Hooks
 // ==============================
 
+/**
+ * `[Renderer]` 并发延迟值 Hook（浏览器真并发 + Node 轻量 Hook 沙箱单测安全封装）：
+ * - 真实浏览器 / Electron 运行时直接委托 `React.useDeferredValue`，让重型派生计算可被高优点击/切页打断；
+ * - Node SSR 或仅代理基础 Hook 的轻量单测沙箱中同步直通原值，零额外分发器依赖。
+ */
+export function useSafeDeferredValue<T>(value: T): T {
+  if (!isBrowserAsyncRenderRuntime()) {
+    return value;
+  }
+  // isBrowserAsyncRenderRuntime() 在同一运行时实例生命周期内恒定不变。
+  return React.useDeferredValue(value);
+}
+
 /** {@link useDeferredMount} 可选配置项。 */
 export interface UseDeferredMountOptions {
   /** 是否禁用延迟、首帧立即可用（例如空内容或极小内容直通）。 @defaultValue false */

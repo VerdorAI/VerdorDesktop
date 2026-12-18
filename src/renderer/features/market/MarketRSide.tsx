@@ -13,6 +13,11 @@
  */
 
 import * as React from 'react';
+import {
+  isBrowserAsyncRenderRuntime,
+  scheduleAfterPaintTransition,
+  useDeferredMount,
+} from '@/lib/asyncRender';
 import { presentError } from '@/lib/presentError';
 import {
   AlertTriangle,
@@ -43,6 +48,7 @@ import { classifyPluginPermissionRisk } from '@shared/types/index';
 import { VerdorMarkdown } from '@/components/markdown';
 import { Button } from '@/components/ui/button';
 import { PluginTrustCard } from '@/features/plugins';
+import { SheetContentLoading } from '@/features/right-side/SheetContentLoading';
 import { cn } from '@/lib/utils';
 import {
   buildMarketItemKey,
@@ -138,8 +144,9 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
   const [selectedSkillRefPath, setSelectedSkillRefPath] = React.useState<string>('');
   const [activeSkillRefContent, setActiveSkillRefContent] = React.useState<string | null>(null);
 
-  // 切换选中条目时重置内联表单态，并自动拉取详情与静默预审（消灭两步点击套娃）
+  // 切换选中条目时重置内联表单态，先让出首帧绘制抽屉壳体与标题，再错帧异步拉取详情、预审与 Markdown 正文。
   const selectionSignature = JSON.stringify(selection);
+  const bodyReady = useDeferredMount(selectionSignature);
   React.useEffect(() => {
     setEnvInputs({});
     setApproveExec(false);
@@ -150,21 +157,29 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
     setActiveSkillRefContent(null);
     clearInspection();
 
-    if (selection.kind === 'catalog') {
-      void loadItemDetail(selection.sourceId, selection.listingId).then((detail) => {
-        if (!detail) return;
-        const sum = detail.summary;
-        if (!sum.yanked && (!sum.installed || sum.updateAvailable)) {
-          void inspectItem(sum.sourceId, sum.listingId, sum.latestVersion);
-        }
-      });
-    } else if (selection.kind === 'skill') {
-      void loadSkillContent({
-        workspaceRoot,
-        name: selection.name,
-        scope: selection.scope,
-      });
+    const triggerFetch = () => {
+      if (selection.kind === 'catalog') {
+        void loadItemDetail(selection.sourceId, selection.listingId).then((detail) => {
+          if (!detail) return;
+          const sum = detail.summary;
+          if (!sum.yanked && (!sum.installed || sum.updateAvailable)) {
+            void inspectItem(sum.sourceId, sum.listingId, sum.latestVersion);
+          }
+        });
+      } else if (selection.kind === 'skill') {
+        void loadSkillContent({
+          workspaceRoot,
+          name: selection.name,
+          scope: selection.scope,
+        });
+      }
+    };
+
+    if (!isBrowserAsyncRenderRuntime()) {
+      triggerFetch();
+      return;
     }
+    return scheduleAfterPaintTransition(triggerFetch, 1);
   }, [selectionSignature]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // 计算页头标题与图标
@@ -1464,31 +1479,40 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
         </div>
       </header>
 
-      {/* 独立滚动正文 */}
-      <div className="contain-panel min-h-0 flex-1 overflow-y-auto px-5 py-4">
-        {selection.kind === 'catalog' ? renderCatalogDetail() : null}
-        {selection.kind === 'plugin' ? renderPluginDetail() : null}
-        {selection.kind === 'mcp' ||
-        selection.kind === 'mcp_create' ||
-        selection.kind === 'mcp_edit'
-          ? renderMcpDetail()
-          : null}
-        {selection.kind === 'skill' ? renderSkillDetail() : null}
-        {selection.kind === 'sources' ||
-        selection.kind === 'source' ||
-        selection.kind === 'source_create'
-          ? renderSourceDetail()
-          : null}
-        {selection.kind === 'add' ? (
-          <MarketAddWizard
-            initialTrack={selection.track}
-            initialPluginSubTab={selection.pluginSubTab}
-            initialAgentSubTab={selection.agentSubTab}
-            workspaceRoot={workspaceRoot}
-            onSelect={onSelect}
-            onClose={onClose}
-          />
-        ) : null}
+      {/* 独立滚动正文：首帧让出抽屉展开与顶栏响应，下一帧再异步挂载 Markdown/向导/工具列表 */}
+      <div
+        data-market-rside-ready={bodyReady ? 'true' : 'false'}
+        className="contain-panel min-h-0 flex-1 overflow-y-auto px-5 py-4"
+      >
+        {!bodyReady ? (
+          <SheetContentLoading variant="document" label="正在准备详情内容…" className="px-0 py-10" />
+        ) : (
+          <>
+            {selection.kind === 'catalog' ? renderCatalogDetail() : null}
+            {selection.kind === 'plugin' ? renderPluginDetail() : null}
+            {selection.kind === 'mcp' ||
+            selection.kind === 'mcp_create' ||
+            selection.kind === 'mcp_edit'
+              ? renderMcpDetail()
+              : null}
+            {selection.kind === 'skill' ? renderSkillDetail() : null}
+            {selection.kind === 'sources' ||
+            selection.kind === 'source' ||
+            selection.kind === 'source_create'
+              ? renderSourceDetail()
+              : null}
+            {selection.kind === 'add' ? (
+              <MarketAddWizard
+                initialTrack={selection.track}
+                initialPluginSubTab={selection.pluginSubTab}
+                initialAgentSubTab={selection.agentSubTab}
+                workspaceRoot={workspaceRoot}
+                onSelect={onSelect}
+                onClose={onClose}
+              />
+            ) : null}
+          </>
+        )}
       </div>
     </div>
   );

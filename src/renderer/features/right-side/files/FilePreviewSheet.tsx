@@ -39,6 +39,7 @@ import {
   TRANSITION_REDUCED_FADE,
   resolveEffectiveMotionMode,
 } from '@/lib/motion';
+import { useDeferredMount } from '@/lib/asyncRender';
 import { cn } from '@/lib/utils';
 import {
   useUiStore,
@@ -100,7 +101,7 @@ export function FilePreviewSheet({
   onQuote,
   hideCollapseButton = false,
 }: FilePreviewSheetProps) {
-  const { contentReady } = useSheetExpandPhaseContext();
+  const { contentReady: expandContentReady } = useSheetExpandPhaseContext();
   const kind = getFilePreviewKind(path);
   const canRender = kind !== 'source';
   const effectiveHasDiff = !isExternal && hasDiff;
@@ -124,6 +125,15 @@ export function FilePreviewSheet({
   const [actualSize, setActualSize] = React.useState(false);
   const [dimensions, setDimensions] = React.useState('');
   const docKey = workspaceCacheKey(root, path);
+  // 同 Sheet 内切换重型大源码（>16 KiB）、Markdown 精读或 Diff 视图时先让出首帧绘制顶栏与面包屑，下一帧再异步挂载编辑器/渲染正文。
+  const isHeavyPreviewContent =
+    currentMode === 'diff' ||
+    isMarkdownRender ||
+    (preview?.textContent?.length ?? 0) > 16 * 1024;
+  const fileSwitchReady = useDeferredMount(`${docKey}::${currentMode}`, {
+    immediate: !isHeavyPreviewContent,
+  });
+  const contentReady = expandContentReady && fileSwitchReady;
   const ui = useUiStore.getState;
   const markdownScale = useUiStore((state) => state.markdownScale);
   const markdownAutoSave = useUiStore((state) => state.markdownAutoSave);

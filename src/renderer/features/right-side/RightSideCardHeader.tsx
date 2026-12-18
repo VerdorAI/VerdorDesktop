@@ -365,7 +365,7 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
                     type="button"
                     role="tab"
                     aria-selected={isActive}
-                    onClick={() => openModuleInPane(paneIdx, tabId)}
+                    onClick={() => React.startTransition(() => openModuleInPane(paneIdx, tabId))}
                     className="inline-flex items-center gap-1.5 cursor-pointer focus:outline-none"
                   >
                     <RightModuleIcon
@@ -442,7 +442,11 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
                     type="button"
                     role="tab"
                     aria-selected={isActive}
-                    onClick={() => openPluginInPane(paneIdx, pluginTabId)}
+                    onClick={() =>
+                      React.startTransition(() => {
+                        openPluginInPane(paneIdx, pluginTabId);
+                      })
+                    }
                     className="inline-flex items-center gap-1.5 cursor-pointer focus:outline-none"
                   >
                     <RightPluginIcon

@@ -49,6 +49,12 @@ import {
   workspaceRelativePath,
 } from '@/stores/workspace.store';
 import { splitGitChanges } from '@/stores/workspace/helpers';
+import {
+  isBrowserAsyncRenderRuntime,
+  scheduleAfterPaintTransition,
+  useProgressiveCount,
+  useSafeDeferredValue,
+} from '@/lib/asyncRender';
 import { cn } from '@/lib/utils';
 import { FileGitStatusBadge, normalizeFileGitStatus } from './files/FileGitStatusBadge';
 import { FileLoadError } from './FileLoadError';
@@ -416,7 +422,7 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
     return map;
   }, [pane.openFileTabs, root, selected, selectedWorkspaceRoot]);
 
-  // 为全部挂载项目注册监听并在面板展开时拉取 Git 状态与工作区文件校验。
+  // 为全部挂载项目注册监听并在面板展开时错帧异步拉取 Git 状态与工作区文件校验，避免与切页首帧争抢主线程。
   const activeRootsKey = activeRoots.join('\n');
   React.useEffect(() => {
     if (activeRoots.length === 0) return;
@@ -424,14 +430,21 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
       ws().ensureWorkspaceWatch(targetRoot);
     }
     if (!rightOpen) return;
-    for (const targetRoot of activeRoots) {
-      const isPrimary = targetRoot === root;
-      void ws().loadWorkspaceGit(targetRoot, {
-        silent: Boolean(ws().gitStatusByRoot[targetRoot]),
-        background: !isPrimary,
-      });
-      void ws().revalidateWorkspaceFiles(targetRoot, openPathsByRoot.get(targetRoot) ?? []);
+    const triggerRefresh = () => {
+      for (const targetRoot of activeRoots) {
+        const isPrimary = targetRoot === root;
+        void ws().loadWorkspaceGit(targetRoot, {
+          silent: Boolean(ws().gitStatusByRoot[targetRoot]),
+          background: !isPrimary,
+        });
+        void ws().revalidateWorkspaceFiles(targetRoot, openPathsByRoot.get(targetRoot) ?? []);
+      }
+    };
+    if (!isBrowserAsyncRenderRuntime()) {
+      triggerRefresh();
+      return;
     }
+    return scheduleAfterPaintTransition(triggerRefresh, 1);
   }, [activeRootsKey, rightOpen, root, ws]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // BUG 0050 / 0087：前台可见且文件面板展开时，低频兜底静默对账可见目录（无变动零重渲染、不清 mentionsCache），
@@ -656,22 +669,52 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
     [directoryCache, gitStatusByRoot],
   );
 
+  const gitStatusMapByRoot = React.useMemo(() => {
+    const map = new Map<string, Map<string, string>>();
+    for (const targetRoot of activeRoots) {
+      map.set(targetRoot, buildGitStatusMapForRoot(targetRoot));
+    }
+    return map;
+  }, [activeRoots, buildGitStatusMapForRoot]);
+
   const singleGitStatusByPath = React.useMemo(
-    () => (root ? buildGitStatusMapForRoot(root) : new Map<string, string>()),
-    [buildGitStatusMapForRoot, root],
+    () => (root ? gitStatusMapByRoot.get(root) ?? buildGitStatusMapForRoot(root) : new Map<string, string>()),
+    [buildGitStatusMapForRoot, gitStatusMapByRoot, root],
   );
 
   const multiGitStatusByPath = React.useMemo(() => {
     if (!isMultiMount) return new Map<string, string>();
     const map = new Map<string, string>();
     for (const m of mountItems) {
-      const rootMap = buildGitStatusMapForRoot(m.root);
+      const rootMap = gitStatusMapByRoot.get(m.root) ?? buildGitStatusMapForRoot(m.root);
       for (const [relPath, status] of rootMap) {
         map.set(encodeMountNodeId(m.mountId, relPath), status);
       }
     }
     return map;
-  }, [buildGitStatusMapForRoot, isMultiMount, mountItems]);
+  }, [buildGitStatusMapForRoot, gitStatusMapByRoot, isMultiMount, mountItems]);
+
+  // 列表/目录树高频刷新与搜索结果走并发延迟与渐进分批，防止大仓目录与 200+ 搜索结果卡顿交互。
+  const deferredFoundEntries = useSafeDeferredValue(foundEntries);
+  const visibleFlatEntryCount = useProgressiveCount(deferredFoundEntries.length, {
+    initialBatch: 40,
+    stepBatch: 60,
+    resetKey: `${activeRootsKey}::${term}`,
+    disabled: !flat,
+  });
+  const renderedFoundEntries = React.useMemo(
+    () =>
+      visibleFlatEntryCount >= deferredFoundEntries.length
+        ? deferredFoundEntries
+        : deferredFoundEntries.slice(0, visibleFlatEntryCount),
+    [deferredFoundEntries, visibleFlatEntryCount],
+  );
+  const deferredTreeDirectories = useSafeDeferredValue(
+    isMultiMount ? multiDirectories : singleDirectories,
+  );
+  const deferredTreeGitStatusByPath = useSafeDeferredValue(
+    isMultiMount ? multiGitStatusByPath : singleGitStatusByPath,
+  );
 
   const quote = (filePath: string, mountLabel?: string) => {
     const label = mountLabel ? `@${mountLabel}/${filePath}` : `@${filePath}`;
@@ -1403,10 +1446,10 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
                 {!searching && searchError === null && !foundEntries.length && (
                   <p className="p-3 text-xs text-muted-foreground">未找到匹配文件</p>
                 )}
-                {foundEntries.map((item) => {
+                {renderedFoundEntries.map((item) => {
                   const isRowSelected =
                     selected === item.path && selectedWorkspaceRoot === item.root;
-                  const rowGitStatus = buildGitStatusMapForRoot(item.root).get(item.path);
+                  const rowGitStatus = gitStatusMapByRoot.get(item.root)?.get(item.path);
                   const displayPath = item.mountLabel ? `${item.mountLabel}/${item.path}` : item.path;
                   return (
                     <div
@@ -1596,13 +1639,13 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
                     <FileTree
                   key={isMultiMount ? `multi::${activeRootsKey}` : root}
                   scrollContainerRef={normalTreeScrollRef}
-                  directories={isMultiMount ? multiDirectories : singleDirectories}
+                  directories={deferredTreeDirectories}
                   expanded={isMultiMount ? multiExpanded : expanded}
                   selectedPath={treeSelectedPath}
                   revealPath={treeReveal.path}
                   revealNonce={treeReveal.nonce}
                   revealCollapsedAncestors={treeReveal.collapsedAncestors}
-                  gitStatusByPath={isMultiMount ? multiGitStatusByPath : singleGitStatusByPath}
+                  gitStatusByPath={deferredTreeGitStatusByPath}
                   preserveRootOrder={isMultiMount}
                   getEntryTitle={(entry) => {
                     if (!isMultiMount) return entry.path;

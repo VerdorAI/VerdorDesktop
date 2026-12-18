@@ -1,4 +1,9 @@
 import * as React from 'react';
+import {
+  isBrowserAsyncRenderRuntime,
+  scheduleAfterPaintTransition,
+  useSafeDeferredValue,
+} from '@/lib/asyncRender';
 import { presentError } from '@/lib/presentError';
 import { RefreshCw } from 'lucide-react';
 import { usePluginStore } from '@/stores/plugin.store';
@@ -56,6 +61,7 @@ export const PluginPaneContent: React.FC<PluginPaneContentProps> = ({
   const plugin = usePluginStore((s) => s.plugins.find((p) => p.pluginId === pluginId));
   const cacheKey = buildPluginViewCacheKey(pluginId, viewId, slot);
   const cachedView = usePluginStore((s) => s.views[cacheKey]);
+  const deferredCachedView = useSafeDeferredValue(cachedView);
   const refreshNonce = usePluginStore((s) => s.refreshNonceByPlugin[pluginId] ?? 0);
   const loadPluginView = usePluginStore((s) => s.loadPluginView);
   const updateLocalViewState = usePluginStore((s) => s.updateLocalViewState);
@@ -96,7 +102,13 @@ export const PluginPaneContent: React.FC<PluginPaneContentProps> = ({
   );
 
   React.useEffect(() => {
-    void doLoad(false);
+    if (!isBrowserAsyncRenderRuntime()) {
+      void doLoad(false);
+      return;
+    }
+    return scheduleAfterPaintTransition(() => {
+      void doLoad(false);
+    }, 1);
   }, [doLoad, refreshNonce]);
 
   const handleAction = React.useCallback(
@@ -169,12 +181,12 @@ export const PluginPaneContent: React.FC<PluginPaneContentProps> = ({
     );
   }
 
-  if (cachedView) {
+  if (deferredCachedView) {
     return (
       <div className="space-y-2">
         <SduiRenderer
-          document={cachedView.document}
-          state={cachedView.state}
+          document={deferredCachedView.document}
+          state={deferredCachedView.state}
           onStateChange={(k, v) => updateLocalViewState(pluginId, viewId, slot, k, v)}
           onAction={handleAction}
         />
