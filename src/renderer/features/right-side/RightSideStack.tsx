@@ -1,5 +1,12 @@
 import * as React from 'react';
-import { AnimatePresence, m, type MotionValue, type Transition } from 'motion/react';
+import {
+  AnimatePresence,
+  animate,
+  m,
+  motionValue,
+  type MotionValue,
+  type Transition,
+} from 'motion/react';
 import { Rows2 } from 'lucide-react';
 import { useActiveLabelDrag } from '@/components/label-drag';
 import { renderAnchoredPortal } from '@/components/ui/anchored-portal';
@@ -44,6 +51,8 @@ import {
 
 export { computeKeepAliveKeys };
 // 面板开关弹簧唯一真源统一来自 `@/lib/motion`（spec/0020 条款 2–4）
+const useIsomorphicLayoutEffect =
+  typeof window !== 'undefined' ? React.useLayoutEffect : React.useEffect;
 
 // ==============================
 // 导出常量、事件载荷与组件 Props
@@ -119,7 +128,10 @@ export interface RightSideStackProps {
    */
   isMobileViewport?: boolean;
 
-  /** 桌面展开时与对话区裁切右界共用的位移，避免两个独立弹簧错帧。 */
+  /**
+   * 桌面展开时与对话区裁切右界共用的只读位移真源（由 `CorridorMotion` 独占驱动，
+   * 本组件仅只读镜像而不交由自身 `initial`/`animate` 接管，避免两个弹簧错帧或回退劫持）。
+   */
   openingX?: MotionValue<number>;
 
   /** 通知调用方退场已完成；工作台走廊不依赖此回调计算可用宽度。 */
@@ -487,6 +499,102 @@ export const RightSideStack: React.FC<RightSideStackProps> = ({
   const shouldPlayAutoReveal =
     visible && rightOpen && mountRevealSeqRef.current > 0 && mountRevealSeqRef.current === sessionBoardRevealSeq;
 
+  const effectiveViewportWidth =
+    viewportWidth > 0
+      ? viewportWidth
+      : typeof window !== 'undefined'
+        ? window.innerWidth
+        : 1440;
+  const effectiveRightWidth = resolveEffectiveRightBaseWidth({
+    rightBaseWidth,
+    viewportWidth: effectiveViewportWidth,
+    sidebarOpen: isNarrowViewport ? false : sidebarOpen,
+    sidebarWidth,
+  });
+  const effectiveMotionMode = resolveEffectiveMotionMode(resolvedMotionMode, isWindowVisible);
+  const closedOffsetX = isMobileViewport ? effectiveViewportWidth + 24 : effectiveRightWidth + 24;
+  const sharedOpeningX = effectiveMotionMode === 'full' && rightOpen ? openingX : undefined;
+
+  // 独立持有面板横向位移 MotionValue：禁止把共享 openingX（rightEdgeX）直接绑到本组件的
+  // motion initial/animate 上，避免 motion-dom 移除 animate.x 时触发回退动画劫持 rightEdgeX
+  // 或首挂 initial.x 在渲染期污染 rightEdgeX 导致双倍甩偏（BUG 0158）。
+  const [panelX] = React.useState(() =>
+    motionValue(visible && !rightOpen && effectiveMotionMode === 'full' ? closedOffsetX : 0),
+  );
+  const prevMotionStateRef = React.useRef<{ visible: boolean; rightOpen: boolean } | null>(null);
+  const closedOffsetRef = React.useRef(closedOffsetX);
+  closedOffsetRef.current = closedOffsetX;
+
+  useIsomorphicLayoutEffect(() => {
+    const prev = prevMotionStateRef.current;
+    prevMotionStateRef.current = { visible, rightOpen };
+
+    if (!visible) {
+      panelX.stop();
+      return undefined;
+    }
+
+    if (effectiveMotionMode !== 'full') {
+      panelX.jump(0);
+      return undefined;
+    }
+
+    if (rightOpen) {
+      if (sharedOpeningX) {
+        // 桌面展开态只读镜像 CorridorMotion 的共享 rightEdgeX，保持滚动条与面板左缘零缝同步。
+        panelX.jump(sharedOpeningX.get());
+        return sharedOpeningX.on('change', (latest) => {
+          panelX.set(latest);
+        });
+      }
+
+      // 窄屏 / 移动端（无走廊共享右界位移）或独立挂载：由 panelX 自行完成丝绒入场。
+      const justRevealed = (!prev || !prev.visible) && shouldPlayAutoReveal;
+      const justOpened = Boolean(prev?.visible && !prev.rightOpen);
+      if (justRevealed) {
+        panelX.jump(closedOffsetRef.current);
+      }
+      if ((justRevealed || justOpened || panelX.get() !== 0) && !rightDragging) {
+        const controls = animate(panelX, 0, {
+          ...SPRING_VELVET_PANEL,
+          restDelta: 0.5,
+          restSpeed: 10,
+        });
+        return () => {
+          controls.stop();
+        };
+      }
+      panelX.jump(0);
+      return undefined;
+    }
+
+    // 关闭态：仅在可见且刚由展开切向关闭时播放退场滑出；首挂关闭或已关闭状态宽变直接落位。
+    const justClosed = Boolean(prev?.visible && prev.rightOpen);
+    if (justClosed && !rightDragging) {
+      const controls = animate(panelX, closedOffsetX, {
+        ...SPRING_VELVET_DISMISS,
+        restDelta: 0.5,
+        restSpeed: 10,
+      });
+      return () => {
+        controls.stop();
+      };
+    }
+
+    panelX.jump(closedOffsetX);
+    return undefined;
+  }, [
+    visible,
+    rightOpen,
+    effectiveMotionMode,
+    sharedOpeningX,
+    rightDragging,
+    shouldPlayAutoReveal,
+    // 展开态屏蔽 closedOffsetX 依赖，避免拖拽改宽或侧栏联动钳制宽时重复触发。
+    rightOpen ? 0 : closedOffsetX,
+    panelX,
+  ]);
+
   if (!visible) {
     return null;
   }
@@ -537,23 +645,10 @@ export const RightSideStack: React.FC<RightSideStackProps> = ({
     window.addEventListener('blur', cleanup);
   };
 
-  const effectiveViewportWidth =
-    viewportWidth > 0
-      ? viewportWidth
-      : typeof window !== 'undefined'
-        ? window.innerWidth
-        : 1440;
-  const effectiveRightWidth = resolveEffectiveRightBaseWidth({
-    rightBaseWidth,
-    viewportWidth: effectiveViewportWidth,
-    sidebarOpen: isNarrowViewport ? false : sidebarOpen,
-    sidebarWidth,
-  });
   const isInlineDetail =
     !isMobileViewport && isRightInlineDetailWidth(effectiveRightWidth, effectiveViewportWidth);
   // 仅在桌面端真正的覆盖式 Sheet 展开时挂载遮罩拦截层；宽屏内嵌双栏态（isInlineDetail）与移动端全屏态无需背后遮罩（BUG 0137）。
   const hasOverlaySheetOpen = rightOpen && !isMobileViewport && !isInlineDetail && anySheetOpen;
-  const effectiveMotionMode = resolveEffectiveMotionMode(resolvedMotionMode, isWindowVisible);
   // 340ms 首条消息落稳等待已由 WorkbenchShell 门控统一计时，此处与 LeftSide paddingRight 同步 0ms 起步滑入。
   const rightTransition: Transition = resolveVelvetTransition(
     resolvedMotionMode,
@@ -563,14 +658,8 @@ export const RightSideStack: React.FC<RightSideStackProps> = ({
       isWindowVisible,
     },
   );
-  const closedOffsetX = isMobileViewport ? viewportWidth + 24 : effectiveRightWidth + 24;
-  const sharedOpeningX = effectiveMotionMode === 'full' && rightOpen ? openingX : undefined;
   const initialMountState =
-    shouldPlayAutoReveal && effectiveMotionMode !== 'off'
-      ? effectiveMotionMode === 'full'
-        ? { x: closedOffsetX, opacity: 0 }
-        : { x: 0, opacity: 0 }
-      : false;
+    shouldPlayAutoReveal && effectiveMotionMode !== 'off' ? { opacity: 0 } : false;
 
   return (
     <>
@@ -631,17 +720,7 @@ export const RightSideStack: React.FC<RightSideStackProps> = ({
         data-pane1-browser-occluded={String(pane1Occluded)}
         aria-hidden={!rightOpen}
         initial={initialMountState}
-        animate={
-          effectiveMotionMode === 'full'
-            ? {
-                ...(sharedOpeningX ? {} : { x: rightOpen ? 0 : closedOffsetX }),
-                opacity: rightOpen ? 1 : 0,
-              }
-            : {
-                x: 0,
-                opacity: rightOpen ? 1 : 0,
-              }
-        }
+        animate={{ opacity: rightOpen ? 1 : 0 }}
         transition={rightTransition}
         onAnimationComplete={() => {
           if (rightOpen) {
@@ -659,10 +738,10 @@ export const RightSideStack: React.FC<RightSideStackProps> = ({
           rightOpen ? 'pointer-events-auto' : 'pointer-events-none',
           className,
         )}
-      style={{
-        ...(sharedOpeningX ? { x: sharedOpeningX } : {}),
-        width: isMobileViewport ? '100%' : `${effectiveRightWidth}px`,
-      }}
+        style={{
+          x: panelX,
+          width: isMobileViewport ? '100%' : `${effectiveRightWidth}px`,
+        }}
     >
       {/* 离屏 Keep-Alive 宿主：在标签切换期间保活终端 PTY 与已注册插件槽位身份 */}
       <div
