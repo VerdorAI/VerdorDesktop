@@ -13,6 +13,7 @@ import * as React from 'react';
 import { PreviewCard } from '@base-ui/react/preview-card';
 import { Cpu, FolderGit2, GitBranch, MessageSquare, Pencil } from 'lucide-react';
 import type { SessionSummary__Output } from '@shared/types/index';
+import { BlurSwapText } from '@/components/ui/blur-swap-text';
 import {
   CustomHoverSurfaceProvider,
   useSuppressNativeTitleDomGuard,
@@ -288,7 +289,12 @@ export const SessionDetailHoverCard: React.FC<
                 data-slot="session-detail-title"
                 className="line-clamp-3 break-words text-[13.5px] font-semibold leading-snug text-foreground"
               >
-                {displayTitle}
+                <BlurSwapText
+                  key={session?.sessionId || 'detail-session'}
+                  text={displayTitle}
+                  crossfade
+                  multiline
+                />
               </div>
 
               {/* 语义状态微徽章 + 相对时间 */}

@@ -1,19 +1,24 @@
 /**
- * `[Renderer]` 状态文案瞬态高斯模糊切换原语（`design/0052` · `spec/0020`）。
+ * `[Renderer]` 状态文案与会话标题的瞬态高斯模糊切换原语（`design/0052` · `spec/0020`）。
  *
  * @remarks
- * - 仅在同一组件实例内 `text` 真正发生变化时（如「思考中 → 已思考」「执行中 → 已执行」）触发一次
- *   Web Animations API 瞬态高斯模糊切换（`blur(2.4px) → none`，`220ms`，不填充结束帧，零 `filter` 残留）；
- * - 历史快照首帧挂载、虚拟滚动回收重挂载绝不误播；
- * - 严格遵守三级无障碍降级：`reduced` 档降级为 `110ms` 纯淡入，`off` 档或离屏态零动画直出。
+ * - 仅在同一组件实例内 `text` 真正发生变化时触发 Web Animations API 瞬态高斯模糊切换
+ *   （半径经 {@link clampTransientBlurPx} 严格钳制在 `<= 3.5px`，时长 `<= 300ms`，不填充结束帧，零 `filter` 残留）；
+ * - 开启 `crossfade` 时，旧文案会在 `aria-hidden` 叠层上短暂虚化淡出（`blur(0px) → blur(3.5px)`），
+ *   同时新文案从虚焦清晰浮现（`blur(3.5px) → none`），完成后立即卸载旧叠层；
+ * - 历史快照首帧挂载、虚拟滚动回收重挂载或通过 `key` 切换会话实例时绝不误播；
+ * - 严格遵守三级无障碍降级：`reduced` 档降级为 `<= 120ms` 纯淡入淡出，`off` 档或离屏态零动画直出。
  */
 
 import * as React from 'react';
 import {
   clampTransientBlurPx,
+  clampTransientDurationMs,
   EASE_OUT_EXPO,
+  REDUCED_FADE_MAX_MS,
   resolveEffectiveMotionMode,
 } from '@/lib/motion';
+import { cn } from '@/lib/utils';
 import { useUiStore } from '@/stores/ui.store';
 
 // ==============================
@@ -24,8 +29,74 @@ import { useUiStore } from '@/stores/ui.store';
 export interface BlurSwapTextProps {
   /** 待展示的当前文本；仅在同实例发生值变化时触发模糊切换。 */
   readonly text: string;
-  /** 追加至 `<span>` 的样式类名。 */
+  /** 追加至外层 `<span>` 的样式类名。 */
   readonly className?: string;
+  /** 是否在文本变化时启用旧文案虚化淡出 + 新文案聚焦浮现的双层交叉高斯模糊替换（默认 `false`）。 */
+  readonly crossfade?: boolean;
+  /** `full` 档高斯模糊半径（单位 `px`，内部经 `clampTransientBlurPx` 钳制，默认 `2.4`，`crossfade` 默认 `3.5`）。 */
+  readonly blurPx?: number;
+  /** 多行折行场景设为 `true`（禁用 `crossfade` 内层单行 `truncate`）。 */
+  readonly multiline?: boolean;
+  /** 可选自定义 `data-slot` 标识（默认 `'blur-swap-text'`）。 */
+  readonly dataSlot?: string;
+}
+
+/** 单次高斯模糊文本切换的入场/退场 Web Animations API 配置。 */
+export interface BlurSwapMotionConfig {
+  readonly incomingKeyframes: Keyframe[];
+  readonly incomingDurationMs: number;
+  readonly outgoingKeyframes: Keyframe[];
+  readonly outgoingDurationMs: number;
+}
+
+/**
+ * 按当前有效动效档位构造 {@link BlurSwapText} 的入场与退场帧配置（`off` 档返回 `null`）。
+ */
+export function buildBlurSwapMotionConfig(
+  effectiveMode: ReturnType<typeof resolveEffectiveMotionMode>,
+  crossfade: boolean,
+  blurPx?: number,
+): BlurSwapMotionConfig | null {
+  if (effectiveMode === 'off') {
+    return null;
+  }
+  const resolvedBlurPx = clampTransientBlurPx(blurPx ?? (crossfade ? 3.5 : 2.4));
+  if (effectiveMode === 'reduced') {
+    return {
+      incomingKeyframes: [{ opacity: crossfade ? 0.2 : 0.35 }, { opacity: 1 }],
+      incomingDurationMs: Math.min(110, REDUCED_FADE_MAX_MS),
+      outgoingKeyframes: [{ opacity: 1 }, { opacity: 0 }],
+      outgoingDurationMs: Math.min(100, REDUCED_FADE_MAX_MS),
+    };
+  }
+  return {
+    incomingKeyframes: [
+      {
+        filter: `blur(${resolvedBlurPx}px)`,
+        opacity: crossfade ? 0.08 : 0.25,
+        transform: crossfade ? 'translate3d(0, 1.5px, 0)' : 'translate3d(0, 2px, 0)',
+      },
+      {
+        filter: 'none',
+        opacity: 1,
+        transform: 'translate3d(0, 0, 0)',
+      },
+    ],
+    incomingDurationMs: clampTransientDurationMs(crossfade ? 280 : 220),
+    outgoingKeyframes: [
+      {
+        filter: 'blur(0px)',
+        opacity: 1,
+        transform: 'translate3d(0, 0, 0)',
+      },
+      {
+        filter: `blur(${resolvedBlurPx}px)`,
+        opacity: 0,
+        transform: 'translate3d(0, -1px, 0)',
+      },
+    ],
+    outgoingDurationMs: clampTransientDurationMs(180),
+  };
 }
 
 /**
@@ -34,47 +105,119 @@ export interface BlurSwapTextProps {
 export const BlurSwapText: React.FC<BlurSwapTextProps> = React.memo(function BlurSwapText({
   text,
   className,
+  crossfade = false,
+  blurPx,
+  multiline = false,
+  dataSlot = 'blur-swap-text',
 }) {
-  const ref = React.useRef<HTMLSpanElement | null>(null);
+  const incomingRef = React.useRef<HTMLSpanElement | null>(null);
+  const outgoingRef = React.useRef<HTMLSpanElement | null>(null);
   const prevTextRef = React.useRef(text);
+  const swapGenRef = React.useRef(0);
+  const [outgoingText, setOutgoingText] = React.useState<string | null>(null);
+  const [outgoingGen, setOutgoingGen] = React.useState(0);
+
   const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
   const isWindowVisible = useUiStore((s) => s.isWindowVisible);
   const effectiveMode = resolveEffectiveMotionMode(resolvedMotionMode, isWindowVisible);
 
   React.useLayoutEffect(() => {
-    const changed = prevTextRef.current !== text;
+    const previous = prevTextRef.current;
+    const changed = previous !== text;
     prevTextRef.current = text;
-    const el = ref.current;
-    if (!changed || !el || effectiveMode === 'off' || typeof el.animate !== 'function') {
+    if (!changed) {
       return;
     }
 
-    const keyframes: Keyframe[] =
-      effectiveMode === 'reduced'
-        ? [{ opacity: 0.35 }, { opacity: 1 }]
-        : [
-            {
-              filter: `blur(${clampTransientBlurPx(2.4)}px)`,
-              opacity: 0.25,
-              transform: 'translate3d(0, 2px, 0)',
-            },
-            {
-              filter: 'none',
-              opacity: 1,
-              transform: 'translate3d(0, 0, 0)',
-            },
-          ];
+    const gen = ++swapGenRef.current;
+    const el = incomingRef.current;
+    const motionConfig = buildBlurSwapMotionConfig(effectiveMode, crossfade, blurPx);
+    if (!el || !motionConfig || typeof el.animate !== 'function') {
+      setOutgoingText(null);
+      return;
+    }
 
-    const animation = el.animate(keyframes, {
-      duration: effectiveMode === 'reduced' ? 110 : 220,
+    if (crossfade && previous) {
+      setOutgoingText(previous);
+      setOutgoingGen(gen);
+    } else {
+      setOutgoingText(null);
+    }
+
+    const animation = el.animate(motionConfig.incomingKeyframes, {
+      duration: motionConfig.incomingDurationMs,
       easing: `cubic-bezier(${EASE_OUT_EXPO.join(',')})`,
     });
     return () => animation.cancel();
-  }, [text, effectiveMode]);
+  }, [blurPx, crossfade, effectiveMode, text]);
+
+  React.useLayoutEffect(() => {
+    if (!crossfade || outgoingText === null) {
+      return;
+    }
+    const el = outgoingRef.current;
+    const motionConfig = buildBlurSwapMotionConfig(effectiveMode, crossfade, blurPx);
+    if (!el || !motionConfig || typeof el.animate !== 'function') {
+      setOutgoingText(null);
+      return;
+    }
+
+    const gen = outgoingGen;
+    const animation = el.animate(motionConfig.outgoingKeyframes, {
+      duration: motionConfig.outgoingDurationMs,
+      easing: `cubic-bezier(${EASE_OUT_EXPO.join(',')})`,
+      fill: 'forwards',
+    });
+
+    const clearIfCurrent = () => {
+      if (swapGenRef.current === gen) {
+        setOutgoingText(null);
+      }
+    };
+
+    const timer = window.setTimeout(clearIfCurrent, motionConfig.outgoingDurationMs + 40);
+    if (animation.finished && typeof animation.finished.then === 'function') {
+      void animation.finished.then(clearIfCurrent, () => undefined);
+    }
+
+    return () => {
+      window.clearTimeout(timer);
+      animation.cancel();
+    };
+  }, [blurPx, crossfade, effectiveMode, outgoingGen, outgoingText]);
+
+  if (!crossfade) {
+    return (
+      <span ref={incomingRef} data-slot={dataSlot} className={className}>
+        {text}
+      </span>
+    );
+  }
 
   return (
-    <span ref={ref} data-slot="blur-swap-text" className={className}>
-      {text}
+    <span
+      data-slot={dataSlot}
+      className={cn('relative block min-w-0 max-w-full', className)}
+    >
+      <span
+        ref={incomingRef}
+        className={cn('block min-w-0', multiline ? 'break-words' : 'truncate')}
+      >
+        {text}
+      </span>
+      {outgoingText !== null ? (
+        <span
+          ref={outgoingRef}
+          aria-hidden="true"
+          data-slot="blur-swap-outgoing"
+          className={cn(
+            'pointer-events-none absolute inset-0 block min-w-0',
+            multiline ? 'break-words' : 'truncate',
+          )}
+        >
+          {outgoingText}
+        </span>
+      ) : null}
     </span>
   );
 });

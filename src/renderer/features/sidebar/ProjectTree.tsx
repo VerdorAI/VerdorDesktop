@@ -19,6 +19,7 @@ import { useArchiveActions } from '@/features/archive/ArchiveProvider';
 import { useArchiveStore } from '@/stores/archive.store';
 import type { SessionSummary__Output } from '@shared/types/index';
 import { HarnessBrandIcon } from '@/components/icons';
+import { BlurSwapText } from '@/components/ui/blur-swap-text';
 import { StatusMicroBadge, StatusSpine } from '@/components/ui/status-badge';
 import { cn } from '@/lib/utils';
 import {
@@ -711,16 +712,17 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
                                       variant="color"
                                     />
                                   </span>
-                                  <span
+                                  <BlurSwapText
+                                    text={displayTitle}
+                                    crossfade
+                                    dataSlot="sidebar-session-title"
                                     className={cn(
                                       'min-w-0 flex-1 truncate text-[13px] leading-[19px]',
                                       isEmphasized
                                         ? 'font-medium text-foreground'
                                         : 'font-normal text-sidebar-foreground',
                                     )}
-                                  >
-                                    {displayTitle}
-                                  </span>
+                                  />
                                 </div>
 
                                 {isArchiving ? (

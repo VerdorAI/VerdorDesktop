@@ -7,6 +7,7 @@ import { useLocation, useNavigate } from '@tanstack/react-router';
 import { m, type Transition } from 'motion/react';
 import { ArrowLeft, FolderOpen, PanelLeftOpen, PanelRightClose, PanelRightOpen } from 'lucide-react';
 import { SessionSkillsPopover } from '@/components/layout/SessionSkillsPopover';
+import { BlurSwapText } from '@/components/ui/blur-swap-text';
 import { ProjectMountCapsule } from '@/features/project-library';
 import { extractProjectName } from '@/lib/format';
 import { isMacPlatform } from '@/lib/keybindings';
@@ -210,9 +211,13 @@ export const TitleBar: React.FC<TitleBarProps> = ({
                   ) : null}
                 </button>
               ) : null}
-              <span className="truncate text-[14px] font-medium text-foreground">
-                {sessionLabel}
-              </span>
+              <BlurSwapText
+                key={session?.sessionId || 'active-session'}
+                text={sessionLabel}
+                crossfade
+                dataSlot="title-bar-session-title"
+                className="min-w-0 truncate text-[14px] font-medium text-foreground"
+              />
               {session?.projectId ? (
                 <ProjectMountCapsule mode="session" />
               ) : (
