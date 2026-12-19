@@ -7,8 +7,8 @@
   "author": "VerdorAI <release@verdor.dev>",
   "homepage": "https://verdor.dev",
   "verdor": {
-    "daemonVersion": "0.2.3-rc.6",
-    "minRequiredDaemonVersion": "0.2.3-rc.6",
+    "daemonVersion": "0.2.3-rc.7",
+    "minRequiredDaemonVersion": "0.2.3-rc.7",
     "minCoreProtocol": 1
   },
   "scripts": {
