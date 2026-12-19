@@ -1416,11 +1416,9 @@ const DraftComposer = React.memo(function DraftComposer({
     runningMode,
     steerSupported,
     isLocalQueueMode,
-    setRunningMode,
     canSendRunning,
     interrupting,
     sendingCommand,
-    handleToggleRunningMode,
     handleInterrupt,
     handleSubmit,
   } = useComposerSubmit({
@@ -2366,8 +2364,6 @@ const DraftComposer = React.memo(function DraftComposer({
               runningMode={runningMode}
               steerSupported={steerSupported}
               isLocalQueueMode={isLocalQueueMode}
-              onSelectRunningMode={setRunningMode}
-              onToggleRunningMode={handleToggleRunningMode}
               capabilitySummary={capabilitySummary}
               activeProvider={activeProvider}
               providers={providerCatalog}

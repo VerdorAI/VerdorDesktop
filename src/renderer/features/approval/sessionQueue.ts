@@ -39,31 +39,45 @@ export function turnAttachmentsToExternalFiles(
   if (!attachments?.length) return [];
   return attachments.map((att, idx) => {
     const kind: 'image' | 'file' = att.kind === 'ATTACHMENT_KIND_IMAGE' ? 'image' : 'file';
-    const rawBytes = att.data ? new Uint8Array(att.data) : null;
-    const byteLength = rawBytes?.byteLength ?? att.sizeBytes ?? 0;
+    const rawBytes = att.data
+      ? new Uint8Array(att.data)
+      : att.thumbnailData
+        ? new Uint8Array(att.thumbnailData)
+        : null;
+    const byteLength = att.data?.byteLength ?? att.sizeBytes ?? rawBytes?.byteLength ?? 0;
+    const name = att.name || `附件 ${idx + 1}`;
+    const ext = name.includes('.') ? name.slice(name.lastIndexOf('.') + 1).toUpperCase() : undefined;
     let file: File | undefined;
-    if (rawBytes && typeof File === 'function') {
+    if (att.data && typeof File === 'function') {
       try {
-        file = new File([rawBytes], att.name || `attachment-${idx + 1}`, {
-          type: att.mimeType || 'application/octet-stream',
+        file = new File([new Uint8Array(att.data)], att.name || `attachment-${idx + 1}`, {
+          type: att.mimeType || (kind === 'image' ? 'image/png' : 'application/octet-stream'),
         });
       } catch {
         file = undefined;
       }
     }
     let previewUrl: string | undefined;
-    if (kind === 'image' && file && typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
-      try {
-        previewUrl = URL.createObjectURL(file);
-      } catch {
-        previewUrl = undefined;
+    if (kind === 'image' && typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
+      const previewSource =
+        file ??
+        (rawBytes && typeof Blob === 'function'
+          ? new Blob([rawBytes], { type: att.mimeType || 'image/png' })
+          : undefined);
+      if (previewSource) {
+        try {
+          previewUrl = URL.createObjectURL(previewSource);
+        } catch {
+          previewUrl = undefined;
+        }
       }
     }
     return {
       id: `qatt-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
       kind,
-      name: att.name || `附件 ${idx + 1}`,
+      name,
       sizeLabel: formatAttachmentBytes(byteLength),
+      metaLabel: kind === 'image' ? ext || 'IMG' : ext || 'FILE',
       ...(previewUrl ? { previewUrl } : {}),
       ...(att.localPath ? { localPath: att.localPath } : {}),
       ...(file ? { file } : {}),

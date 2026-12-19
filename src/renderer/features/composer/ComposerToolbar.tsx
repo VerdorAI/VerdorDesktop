@@ -57,14 +57,10 @@ export interface ComposerToolbarProps {
   isTurnRunning: boolean;
   /** 当前选择的运行态提交模式（`'steer'` 或 `'follow_up'`，由设置直接决定）。 */
   runningMode?: RunningSubmitMode;
-  /** 当前会话是否支持运行中无中断同轮插入（BUG 0138）。 */
+  /** 当前会话是否支持运行中无中断同轮插入（BUG 0138，仅用于发送按钮提示文案，不在工具栏渲染模式切换）。 */
   steerSupported?: boolean;
   /** 是否处于旧版无服务端队列的本机暂存兜底模式。 */
   isLocalQueueMode?: boolean;
-  /** 兼容保留：切换运行态提交模式回调（不再在输入栏直接呈现切换按钮）。 */
-  onSelectRunningMode?: (mode: RunningSubmitMode) => void;
-  /** 兼容保留：交替切换 Steer/FollowUp。 */
-  onToggleRunningMode?: () => void;
   /** 当前 Harness 能力汇总。 */
   capabilitySummary: HarnessCapabilitySummary;
   /** 当前选定或会话绑定的具名 Provider。 */
@@ -146,8 +142,9 @@ type PlusMenuView = 'root' | 'mention' | 'hash' | 'slash';
  * @remarks
  * - **左侧**：**`+`** `@base-ui/react/popover` 聚合按钮（外部附件、`@` Daemon 引用、`#` 插件实体与 `/` 指令/技能）
  *   紧邻独立的 {@link PermissionModePopover} 执行权限切换胶囊；
- * - **右侧**：严格遵循 `design/0019` 认知顺序排布：
- *   **`ModelConfigPopover`（智能体与模型/思考/速度合一胶囊）→ 运行态队列指示 → 单槽位主动作按钮（空闲/可排队发送时为发送按钮，运行且无待发内容时原地切换为中断按钮）**。
+ * - **右侧**：严格遵循 `design/0019` §5.6 与 `design/0054` 认知顺序排布：
+ *   **`ModelConfigPopover`（智能体与模型/思考/速度合一胶囊）→ 单槽位主动作按钮（空闲/可排队发送时为发送按钮，运行且无待发内容时原地切换为中断按钮）**。
+ *   严禁在输入栏底部操作行渲染「插入 / 排队」模式切换开关（唯一持久配置入口为「设置 → 对话与隐私」，运行中仅以 `⌘/Ctrl + Enter` 单次临时反转）。
  */
 export function ComposerToolbar({
   mode,
@@ -158,7 +155,6 @@ export function ComposerToolbar({
   runningMode = 'steer',
   steerSupported = false,
   isLocalQueueMode = false,
-  onSelectRunningMode,
   activeProvider,
   providers,
   canSwitchProvider,
@@ -240,11 +236,8 @@ export function ComposerToolbar({
         : '排队等待本轮结束后发送 (Enter · ⌘/Ctrl+Enter 改为插入)'
       : '发送消息 (Enter)';
 
-  // 对话运行中在主动作按钮左侧展示轻量的「插入 / 排队」模式指示与切换器（仅做意图展示与偏好切换，裁决全归后端）。
-  const showRunningModeSwitch =
-    mode === 'chat' && isTurnRunning && !hasPendingContinuation && !isLocalQueueMode;
-
   // 对话运行中且无法发送排队内容（如输入框为空）时，在原发送按钮槽位原地切换为停止按钮，避免并排出现两个按钮。
+  // 注（design/0019 §5.6 / design/0054 / BUG 0045）：严禁在输入栏渲染「插入 / 排队」模式切换控件，统一由设置页控制。
   const showInterruptInPlace =
     !hasPendingContinuation &&
     mode === 'chat' &&
@@ -653,54 +646,6 @@ export function ComposerToolbar({
           onChangeOption={onChangeConfigOption}
           disabled={isDisconnected || isSubmitting}
         />
-
-        {showRunningModeSwitch ? (
-          <div
-            role="group"
-            aria-label="运行中发送方式"
-            data-slot="composer-running-mode-switch"
-            data-running-mode={runningMode}
-            data-steer-supported={steerSupported ? 'true' : 'false'}
-            className="inline-flex h-7 shrink-0 items-center rounded-md border border-border/80 bg-muted/45 p-0.5 text-[11px] select-none"
-          >
-            <button
-              type="button"
-              data-slot="composer-mode-steer"
-              aria-pressed={runningMode === 'steer'}
-              disabled={isDisconnected || isSubmitting}
-              title={
-                steerSupported
-                  ? '插入当前轮：在当前步骤完成后直接补充，不中断任务（Enter）'
-                  : '当前助手暂未声明支持运行中插入，发送后由服务端校验并保留草稿'
-              }
-              onClick={() => onSelectRunningMode?.('steer')}
-              className={cn(
-                'inline-flex h-6 cursor-pointer items-center rounded-sm px-2 font-medium tx-fast disabled:pointer-events-none disabled:opacity-50',
-                runningMode === 'steer'
-                  ? 'bg-card text-foreground shadow-xs'
-                  : 'text-muted-foreground hover:text-foreground',
-              )}
-            >
-              插入
-            </button>
-            <button
-              type="button"
-              data-slot="composer-mode-follow-up"
-              aria-pressed={runningMode === 'follow_up'}
-              disabled={isDisconnected || isSubmitting}
-              title="排队发送：等待当前整轮正常结束后按顺序发送（Enter）"
-              onClick={() => onSelectRunningMode?.('follow_up')}
-              className={cn(
-                'inline-flex h-6 cursor-pointer items-center rounded-sm px-2 font-medium tx-fast disabled:pointer-events-none disabled:opacity-50',
-                runningMode === 'follow_up'
-                  ? 'bg-card text-foreground shadow-xs'
-                  : 'text-muted-foreground hover:text-foreground',
-              )}
-            >
-              排队
-            </button>
-          </div>
-        ) : null}
 
         {showInterruptInPlace ? (
           <PromptInputAction tooltip="中断当前轮次 (Esc)">

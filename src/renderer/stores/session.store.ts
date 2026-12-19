@@ -1691,17 +1691,41 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
     }
   },
 
+  rememberDeliveryDraft: (sessionId, id, draft) => {
+    if (!id || get().activeSessionId !== sessionId) return;
+    const view = get().view;
+    const deliveryDrafts = new Map(view.deliveryDrafts);
+    const existing = deliveryDrafts.get(id);
+    const nextAttachments = draft.attachments?.length ? draft.attachments : existing?.attachments;
+    const nextMarkup = draft.markup !== undefined ? draft.markup : existing?.markup;
+    deliveryDrafts.set(id, {
+      ...existing,
+      text: draft.text,
+      ...(nextMarkup !== undefined ? { markup: nextMarkup } : {}),
+      ...(nextAttachments?.length ? { attachments: nextAttachments } : {}),
+    });
+    set({ view: { ...view, deliveryDrafts } });
+  },
+
   sendCommand: async (req) => {
-    // 先于 RPC 登记原文：queueUpdated 可能先于 ACK 到达，不能被迟到的 ACK 覆盖。
+    // 先于 RPC 登记原文与附件：queueUpdated 可能先于 ACK 到达，不能被迟到的 ACK 覆盖。
     const command = req.steer ?? req.followUp;
     const deliverText = req.deliverTurn?.content?.prompt;
+    const draftAttachments =
+      req.deliverTurn?.content?.attachments ?? req.steer?.attachments ?? req.followUp?.attachments;
     const id = req.clientCmdId;
     if (id && get().activeSessionId === req.sessionId) {
       const draftText = command?.expectedTurnId ? command.text : deliverText;
-      if (draftText !== undefined) {
+      if (draftText !== undefined || draftAttachments?.length) {
         const view = get().view;
         const deliveryDrafts = new Map(view.deliveryDrafts);
-        deliveryDrafts.set(id, { text: draftText });
+        const existing = deliveryDrafts.get(id);
+        const mergedAttachments = draftAttachments?.length ? draftAttachments : existing?.attachments;
+        deliveryDrafts.set(id, {
+          ...existing,
+          text: draftText ?? existing?.text ?? '',
+          ...(mergedAttachments?.length ? { attachments: mergedAttachments } : {}),
+        });
         set({ view: { ...view, deliveryDrafts } });
       }
     }
@@ -1887,8 +1911,12 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
     }
     if (action === 'acknowledge') return '';
     const texts = [...res.clearedSteering, ...res.clearedFollowUp];
-    if (texts.length !== 1 || !texts[0]) throw new Error('未取回消息，请核对发送状态');
-    return texts[0];
+    const cachedDraft = get().view.deliveryDrafts?.get(id);
+    if (texts.length !== 1) throw new Error('未取回消息，请核对发送状态');
+    if (!texts[0] && !cachedDraft?.attachments?.length) {
+      throw new Error('未取回消息，请核对发送状态');
+    }
+    return texts[0] ?? '';
   },
 
   resumeRemoteQueue: async (targetSessionId) => {

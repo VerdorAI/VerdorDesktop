@@ -180,8 +180,8 @@ describe('BUG 0138 · 运行中同轮插入、反转快捷键与设置精简', (
     },
   );
 
-  it('Antigravity 原生插入按用户意图透传 DELIVERY_INTENT_INSERT，由后端无缝接棒', async () => {
-    const { hook, send } = mountComposer({
+  it('Antigravity 原生插入与排队受理按用户意图透传且不弹 Toast 通知', async () => {
+    const { hook, send, pushToast } = mountComposer({
       kind: 'HARNESS_KIND_ANTIGRAVITY',
       runningSendMode: 'steer',
       supportsSteer: true,
@@ -197,6 +197,16 @@ describe('BUG 0138 · 运行中同轮插入、反转快捷键与设置精简', (
         }),
       }),
     );
+    expect(pushToast).not.toHaveBeenCalled();
+
+    const followUp = mountComposer({
+      kind: 'HARNESS_KIND_ANTIGRAVITY',
+      runningSendMode: 'follow_up',
+      supportsSteer: true,
+      tier: 'STEER_CAPABILITY_NATIVE_STEER',
+    });
+    expect(await followUp.hook.handleSubmit()).toBe('queued');
+    expect(followUp.pushToast).not.toHaveBeenCalled();
   });
 
   it('空闲时正常直发，不走队列', async () => {
@@ -276,16 +286,14 @@ describe('BUG 0138 · 运行中同轮插入、反转快捷键与设置精简', (
     );
   });
 
-  it('ComposerToolbar 仅在对话运行中渲染可见的「插入 / 排队」双态切换器，空闲态隐藏', () => {
+  it('ComposerToolbar 在运行中与空闲态均严禁渲染「插入 / 排队」模式切换器（design/0019 §5.6 / BUG 0045 防回归）', () => {
     const baseProps = {
       mode: 'chat' as const,
       sessionId: 'sess-0138',
       isDisconnected: false,
       isSubmitting: false,
-      runningMode: 'steer' as const,
       steerSupported: true,
       isLocalQueueMode: false,
-      onSelectRunningMode: vi.fn(),
       capabilitySummary: evaluateHarnessCapabilities(null, null),
       activeProvider: {
         providerId: 'antigravity',
@@ -307,20 +315,20 @@ describe('BUG 0138 · 运行中同轮插入、反转快捷键与设置精简', (
       onSubmit: vi.fn(),
     };
 
-    const runningHtml = renderToStaticMarkup(
-      React.createElement(ComposerToolbar, { ...baseProps, isTurnRunning: true }),
-    );
-    expect(runningHtml).toContain('data-slot="composer-running-mode-switch"');
-    expect(runningHtml).toContain('data-slot="composer-mode-steer"');
-    expect(runningHtml).toContain('data-slot="composer-mode-follow-up"');
-    expect(runningHtml).toContain('>插入<');
-    expect(runningHtml).toContain('>排队<');
-    expect(runningHtml).toContain('aria-pressed="true"');
-
-    const idleHtml = renderToStaticMarkup(
-      React.createElement(ComposerToolbar, { ...baseProps, isTurnRunning: false }),
-    );
-    expect(idleHtml).not.toContain('data-slot="composer-running-mode-switch"');
+    for (const runningMode of ['steer', 'follow_up'] as const) {
+      for (const isTurnRunning of [true, false]) {
+        const html = renderToStaticMarkup(
+          React.createElement(ComposerToolbar, {
+            ...baseProps,
+            runningMode,
+            isTurnRunning,
+          }),
+        );
+        expect(html).not.toContain('data-slot="composer-running-mode-switch"');
+        expect(html).not.toContain('data-slot="composer-mode-steer"');
+        expect(html).not.toContain('data-slot="composer-mode-follow-up"');
+      }
+    }
   });
 
   it('insertRemoteDeliveryNow 通过 ManageDelivery.insertNowDeliveryId 原子发起不中断同轮插入', async () => {
@@ -387,6 +395,7 @@ describe('BUG 0138 · 运行中同轮插入、反转快捷键与设置精简', (
         steeringIds: ['s1'],
         followUp: ['排队任务 C'],
         followUpIds: ['f1'],
+        attachmentSummaryById: new Map([['f1', '1 张图片']]),
         onQueueAction: vi.fn(),
         onRecoverDraft: vi.fn(),
         renderItemActions: (id, canPromote, canInsertInTurn) => {
@@ -405,6 +414,11 @@ describe('BUG 0138 · 运行中同轮插入、反转快捷键与设置精简', (
 
     expect(html).toContain('aria-expanded="true"');
     expect(html).not.toContain('remote-queue-stack-layer');
+    expect(html).toContain('>插入<');
+    expect(html).not.toContain('>待插入<');
+    expect(html).not.toContain('>插入中<');
+    expect(html).toContain('>排队<');
+    expect(html).toContain('1 张图片 ·');
     expect(html).toContain('已在插入');
     expect(html).toContain('排队任务 C');
     expect(calls).toEqual([
@@ -477,13 +491,27 @@ describe('BUG 0138 · 运行中同轮插入、反转快捷键与设置精简', (
     for (const props of [
       { paused: true },
       { supportsInTurnSteer: true, paused: true },
-      { supportsInTurnSteer: true, canInsertInTurn: false },
       { supportsInTurnSteer: true, hasPendingAskQuestion: true },
     ]) {
       const blocked = renderToStaticMarkup(renderQueueAction(props));
       expect(blocked).not.toContain('dispatch-now-delivery');
       expect(blocked).toMatch(/<button[^>]*disabled=""/);
     }
+
+    // 运行中的插入消息（canInsertInTurn=false）不渲染发送按钮，仅保留可点击的「编辑」与「删除」按钮。
+    const steeringHtml = renderToStaticMarkup(
+      renderQueueAction({ supportsInTurnSteer: true, canInsertInTurn: false }),
+    );
+    const steeringButtons = steeringHtml.match(/<button\b[^>]*>[\s\S]*?<\/button>/g) ?? [];
+    expect(steeringButtons).toHaveLength(2);
+    expect(steeringHtml).not.toContain('insert-now-delivery');
+    expect(steeringHtml).not.toContain('dispatch-now-delivery');
+    expect(steeringHtml).not.toContain('promote-delivery');
+    expect(steeringHtml).toContain('data-slot="withdraw-delivery"');
+    expect(steeringHtml).toContain('data-slot="delete-delivery"');
+    expect(steeringButtons[0]).not.toContain('disabled=""');
+    expect(steeringButtons[1]).not.toContain('disabled=""');
+
     const idle = renderToStaticMarkup(renderQueueAction({ isTurnRunning: false }));
     expect(idle).toContain('data-slot="dispatch-now-delivery"');
     expect(idle).toContain('aria-label="立即发送"');

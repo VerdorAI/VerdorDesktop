@@ -17,6 +17,7 @@ import {
   isSubSessionSummary,
   resolveEffectiveSessionControlMode,
   type PendingApproval__Output,
+  type TurnAttachmentInput,
 } from '@shared/types/index';
 import { resolveAcpRunningMode } from '@/entities/harness/capabilities';
 import type { TimelineTurn, TimelineTurnStatus } from '@/entities/timeline/index';
@@ -924,15 +925,23 @@ export function SessionChatPage({
     [localQueue, composerProps],
   );
 
-  const appendRecovered = (text: string) => {
-    const existing = isControlledDraft ? latestLocalDraftRef.current : readDraft(draftKey).markup;
-    const next = existing ? `${existing}\n\n${text}` : text;
-    latestLocalDraftRef.current = next;
-    if (!isControlledDraft) {
-      setLocalDraftMarkup(next);
-      setLocalSyncVersion((v) => v + 1);
-    }
-    onDraftMarkupChangeRef.current?.(next);
+  const appendRecovered = (
+    text: string,
+    attachments?: readonly TurnAttachmentInput[],
+  ) => {
+    const currentDraft = readDraft(draftKey);
+    const existing = isControlledDraft ? latestLocalDraftRef.current : currentDraft.markup;
+    const trimmedText = text.trim();
+    const next = existing && trimmedText
+      ? `${existing}\n\n${text}`
+      : trimmedText
+        ? text
+        : existing;
+    const restoredFiles = turnAttachmentsToExternalFiles(attachments);
+    const mergedFiles =
+      restoredFiles.length > 0 ? [...currentDraft.files, ...restoredFiles] : undefined;
+    syncDraftToComposer(next, mergedFiles);
+    focusComposerEditor();
     pushToast('已追加到输入框，未发送');
   };
 
@@ -988,9 +997,6 @@ export function SessionChatPage({
       }
       if (action === 'insert_now') {
         await insertRemoteDeliveryNow(targetSessionId, id);
-        if (!mountedRef.current || activeSessionIdRef.current !== targetSessionId ||
-            remoteQueueClearGenRef.current !== myGen) return;
-        pushToast('已受理插入，将在当前步骤完成后生效');
         return;
       }
       if (action === 'dispatch_now') {
@@ -1007,18 +1013,42 @@ export function SessionChatPage({
         pushToast('已删除待发消息');
         return;
       }
+      let recoveredAttachments: readonly TurnAttachmentInput[] | undefined;
+      let savedDraftMarkup: string | undefined;
       if (action === 'all') {
+        const liveView = useSessionStore.getState().view;
+        const queuedIds = [
+          ...(liveView.remoteQueue?.steeringIds ?? []),
+          ...(liveView.remoteQueue?.followUpIds ?? []),
+        ];
+        const collectedAttachments: TurnAttachmentInput[] = [];
+        for (const itemId of queuedIds) {
+          const cached = liveView.deliveryDrafts?.get(itemId);
+          if (cached?.attachments?.length) {
+            collectedAttachments.push(...cached.attachments);
+          }
+        }
+        if (collectedAttachments.length > 0) {
+          recoveredAttachments = collectedAttachments;
+        }
         const cleared = await clearRemoteQueue(targetSessionId);
         if (!cleared) return;
         text = [...cleared.steering, ...cleared.followUp].filter(Boolean).join('\n\n');
       } else {
+        const cachedDraft =
+          action === 'withdraw'
+            ? useSessionStore.getState().view.deliveryDrafts?.get(id)
+            : undefined;
+        savedDraftMarkup = cachedDraft?.markup;
+        recoveredAttachments = cachedDraft?.attachments;
         text = await resolveDelivery(targetSessionId, id, action);
       }
       if (!mountedRef.current || activeSessionIdRef.current !== targetSessionId ||
           remoteQueueClearGenRef.current !== myGen) return;
       if (action === 'acknowledge') pushToast('已确认，不会重新发送');
-      else if (text) appendRecovered(text);
-      else pushToast('没有可取回的消息，请核对发送状态');
+      else if (savedDraftMarkup || text || recoveredAttachments?.length) {
+        appendRecovered(savedDraftMarkup || text, recoveredAttachments);
+      } else pushToast('没有可取回的消息，请核对发送状态');
     } catch (err) {
       if (
         mountedRef.current &&
@@ -1560,6 +1590,18 @@ export function SessionChatPage({
   const hasLocalQueue = localQueue.items.length > 0;
   const remoteSteering = remoteQueue?.steering ?? [];
   const remoteFollowUp = remoteQueue?.followUp ?? [];
+  const remoteAttachmentSummaryById = React.useMemo(() => {
+    const map = new Map<string, string>();
+    if (!deliveryDrafts) return map;
+    for (const [id, draft] of deliveryDrafts) {
+      const files = draft.attachments;
+      if (!files?.length) continue;
+      const allImages = files.every((file) => file.kind === 'ATTACHMENT_KIND_IMAGE');
+      map.set(id, allImages ? `${files.length} 张图片` : `${files.length} 个附件`);
+    }
+    return map;
+  }, [deliveryDrafts]);
+
   const recoverable = Array.from(deliveryDrafts ?? []).filter(([, draft]) => draft.state);
   const hasPendingRemote = remoteSteering.length > 0 || remoteFollowUp.length > 0;
   const canRetrieve = hasPendingRemote || (!remoteQueue?.issuesComplete && remoteQueue?.paused);
@@ -1653,13 +1695,6 @@ export function SessionChatPage({
     ],
   );
 
-  const lastAcceptedRef = React.useRef('');
-  React.useEffect(() => {
-    if (remoteQueue?.deliveryState !== 'accepted' || !remoteQueue.deliveryId) return;
-    if (lastAcceptedRef.current === remoteQueue.deliveryId) return;
-    lastAcceptedRef.current = remoteQueue.deliveryId;
-    pushToast('消息已投递');
-  }, [remoteQueue, pushToast]);
   const sessionRedoCount = Number(sessionSummary?.redoCount ?? 0) || 0;
   const supportsAnyRollback = Boolean(
     sessionSummary?.harnessCapabilities?.supportsConversationRollback ||
@@ -1814,11 +1849,13 @@ export function SessionChatPage({
                   state: draft.state,
                   reason: draft.reason,
                   text: draft.text,
+                  attachments: draft.attachments,
                 }))}
                 steering={remoteSteering}
                 steeringIds={remoteQueue?.steeringIds}
                 followUp={remoteFollowUp}
                 followUpIds={remoteQueue?.followUpIds}
+                attachmentSummaryById={remoteAttachmentSummaryById}
                 onQueueAction={(action, id) => void handleQueueAction(action, id)}
                 onRecoverDraft={appendRecovered}
                 renderItemActions={remoteItemActions}

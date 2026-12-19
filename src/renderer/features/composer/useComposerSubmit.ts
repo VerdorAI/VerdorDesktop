@@ -856,6 +856,12 @@ export function useComposerSubmit({
         deliveryIntent === 'DELIVERY_INTENT_INSERT' || deliveryIntent === 'DELIVERY_INTENT_ENQUEUE';
 
       try {
+        // 预先缓存本条命令的原始 markup 与附件载荷，确保排队/插入后点击编辑撤回时图片与 @file 芯片无损还原。
+        useSessionStore.getState().rememberDeliveryDraft?.(effectiveSessionId, clientCmdId, {
+          text: finalPrompt,
+          markup: rawMarkup,
+          ...(preparedAttachments.length > 0 ? { attachments: preparedAttachments } : {}),
+        });
         // 直发消息提前登记一次性 macOS Genie 飞行目标，保证无论流式帧还是乐观气泡先落位均只播放一次飞行。
         if (!isQueuedIntent) {
           markPendingGenieMessage(effectiveSessionId, finalPrompt);
@@ -904,9 +910,6 @@ export function useComposerSubmit({
           });
         }
         if (queuedDisposition) {
-          if (daemonFollowUp) {
-            pushToast('请求已受理，投递结果以会话事件为准');
-          }
           return 'queued';
         }
         return 'sent';
@@ -949,7 +952,9 @@ export function useComposerSubmit({
               mentions,
             });
           }
-          pushToast('服务端已确认受理该消息');
+          if (!isReconciledQueued) {
+            pushToast('服务端已确认受理该消息');
+          }
           return isReconciledQueued ? 'queued' : 'sent';
         }
         if (

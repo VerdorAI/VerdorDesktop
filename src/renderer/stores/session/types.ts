@@ -21,6 +21,7 @@ import type {
   SessionSummary__Output,
   SessionTagDefinition__Output,
   StreamErrorEvent,
+  TurnAttachmentInput,
   UpdateSessionMetadataInput,
   UpsertTagDefinitionInput,
 } from '@shared/types/index';
@@ -328,6 +329,16 @@ export interface SessionStoreState {
     decision: ApprovalDecisionKind,
     options?: { updatedInputJson?: string; reason?: string; selectedValue?: string },
   ) => Promise<SendSessionCommandResponse__Output | null>;
+  /** 登记排队/插入消息的本窗口草稿快照（保留行内芯片 markup 与附件载荷，供撤回编辑无损还原）。 */
+  rememberDeliveryDraft: (
+    sessionId: string,
+    id: string,
+    draft: {
+      readonly text: string;
+      readonly markup?: string;
+      readonly attachments?: readonly TurnAttachmentInput[];
+    },
+  ) => void;
   /** 单项消息管理动作（撤回 / 确认已知晓），权威校验由 Daemon 裁决。 */
   resolveDelivery: (sessionId: string, id: string, action: 'acknowledge' | 'withdraw') => Promise<string>;
   /** 恢复已暂停的远端服务端待发队列（BUG 0096）。 */

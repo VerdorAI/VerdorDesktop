@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { applySessionFrame } from '@/entities/timeline/reducer';
 import { hydrateSessionSnapshot } from '@/entities/timeline/snapshot';
+import { turnAttachmentsToExternalFiles } from '@/features/approval/sessionQueue';
 import { normalizeConnectSessionSnapshot, sendSessionCommandViaConnect } from '@/platform/web/service-rpc';
 import { normalizeSessionServerFrame } from '@/platform/web/streams';
 import { getVerdorClient } from '@/platform/runtime';
@@ -90,4 +91,88 @@ it('单项命令直接交由 Daemon 权威校验与裁决，取回只读回执�
   await expect(resolve('s', 'c', 'withdraw')).resolves.toBe('跟进原文');
   await expect(resolve('s', 'u', 'acknowledge')).resolves.toBe('');
   expect(send).toHaveBeenCalledTimes(6);
+});
+
+it('排队/插入消息携带图片时：queueUpdated 不覆盖本地附件缓存，纯图片撤回编辑也能无损还原', async () => {
+  const pngBytes = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
+  const attachment = {
+    name: 'screenshot.png',
+    mimeType: 'image/png',
+    kind: 'ATTACHMENT_KIND_IMAGE' as const,
+    data: pngBytes,
+    sizeBytes: pngBytes.byteLength,
+  };
+
+  useSessionStore.setState({
+    activeSessionId: 's-img',
+    view: cold(),
+  });
+
+  // 1. 提交流程提前登记原始 markup 与图片附件
+  useSessionStore.getState().rememberDeliveryDraft('s-img', 'cmd-img-1', {
+    text: '请看这张截图',
+    markup: '请看这张截图 {{ref:file:src/app.ts}}',
+    attachments: [attachment],
+  });
+  useSessionStore.getState().rememberDeliveryDraft('s-img', 'cmd-img-only', {
+    text: '',
+    markup: '',
+    attachments: [attachment],
+  });
+
+  // 2. 服务端推送多轮完整 queueUpdated（仅含纯文本与 ID）：绝不能抹掉缓存的图片与 markup
+  const afterQueue = applySessionFrame(
+    useSessionStore.getState().view,
+    normalizeSessionServerFrame({
+      seq: '10',
+      queueUpdated: {
+        issuesComplete: true,
+        steering: ['请看这张截图'],
+        steeringIds: ['cmd-img-1'],
+        followUp: ['screenshot.png'],
+        followUpIds: ['cmd-img-only'],
+      },
+    }),
+  );
+
+  expect(afterQueue.deliveryDrafts?.get('cmd-img-1')).toMatchObject({
+    text: '请看这张截图',
+    markup: '请看这张截图 {{ref:file:src/app.ts}}',
+    attachments: [attachment],
+  });
+  expect(afterQueue.deliveryDrafts?.get('cmd-img-only')).toMatchObject({
+    text: 'screenshot.png',
+    markup: '',
+    attachments: [attachment],
+  });
+
+  // 3. 撤回纯图片消息（Daemon 返回空字符串）：因本地存在图片附件，resolveDelivery 合法通过不误报
+  useSessionStore.setState({ activeSessionId: 's-img', view: afterQueue });
+  vi.spyOn(getVerdorClient(), 'sendSessionCommand').mockResolvedValue({
+    status: 'COMMAND_ACK_STATUS_ACCEPTED',
+    seq: '11',
+    turnId: '',
+    message: 'withdrawn',
+    clearedSteering: [],
+    clearedFollowUp: [''],
+    deliveryId: 'cmd-img-only',
+    disposition: 'DELIVERY_DISPOSITION_UNSPECIFIED',
+    operationState: 'COMMAND_OPERATION_STATE_COMPLETED',
+    stateRevision: '2',
+    clientCmdId: 'w-1',
+    resolvedByClientId: '',
+    operationId: '',
+    approvalExecution: null,
+  });
+  await expect(useSessionStore.getState().resolveDelivery('s-img', 'cmd-img-only', 'withdraw')).resolves.toBe('');
+
+  // 4. 还原为输入舱 ExternalAttachmentItem：保留图片类型、扩展名标签与 File 载体
+  const restored = turnAttachmentsToExternalFiles(afterQueue.deliveryDrafts?.get('cmd-img-1')?.attachments);
+  expect(restored).toHaveLength(1);
+  expect(restored[0]).toMatchObject({
+    kind: 'image',
+    name: 'screenshot.png',
+    metaLabel: 'PNG',
+  });
+  expect(restored[0]?.file?.size).toBe(pngBytes.byteLength);
 });

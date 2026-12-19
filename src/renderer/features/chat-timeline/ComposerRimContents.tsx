@@ -8,6 +8,7 @@
  */
 
 import * as React from 'react';
+import type { TurnAttachmentInput } from '@shared/types/index';
 import {
   ArrowUpToLine, ChevronDown, ChevronUp, Loader2, MessageCircleQuestion, Pause, Pencil, Play,
   SendHorizontal, ShieldAlert, Trash2, Undo2,
@@ -188,6 +189,7 @@ export interface RecoverableDeliveryEntry {
   readonly state?: string;
   readonly reason?: string;
   readonly text: string;
+  readonly attachments?: readonly TurnAttachmentInput[];
 }
 
 /**
@@ -233,17 +235,17 @@ export const RemoteQueueItemActions: React.FC<RemoteQueueItemActionsProps> = Rea
     onAction,
   }) {
     if (!issuesComplete) return null;
-    // dispatch_now 会强制中断活跃轮。没有原生插入能力时只能调整排队顺序，不能借用立即发送。
+    // 运行中的插入消息本就处于等待 Daemon 受理态，仅保留「编辑」与「删除」按钮，不渲染无意义的发送按钮；
+    // 排队消息或非运行态则保留发送 / 插入当前轮 / 置顶按钮（dispatch_now 仅用于空闲态，不借用强停活跃轮）。
+    const showSendAction = !isTurnRunning || canInsertInTurn;
     const send = !isTurnRunning
       ? { action: 'dispatch_now', slot: 'dispatch-now-delivery', label: '立即发送', title: '立即发送' } as const
       : supportsInTurnSteer
         ? { action: 'insert_now', slot: 'insert-now-delivery', label: '插入当前轮', title: '不中断当前任务，在当前步骤完成后插入' } as const
         : { action: 'promote', slot: 'promote-delivery', label: '本轮结束后优先发送', title: '当前引擎不支持同轮插入，本轮正常结束后优先发送' } as const;
-    const sendDisabled = busy || (isTurnRunning && (!canInsertInTurn || paused)) ||
+    const sendDisabled = busy || (isTurnRunning && paused) ||
       (send.action === 'insert_now' ? hasPendingAskQuestion : hasBlockingGate);
-    const sendTitle = isTurnRunning && !canInsertInTurn
-      ? '已在等待插入'
-      : isTurnRunning && paused ? '请先恢复发送' : send.title;
+    const sendTitle = isTurnRunning && paused ? '请先恢复发送' : send.title;
     const SendIcon = send.action === 'promote' ? ArrowUpToLine : SendHorizontal;
 
     return (
@@ -251,17 +253,19 @@ export const RemoteQueueItemActions: React.FC<RemoteQueueItemActionsProps> = Rea
         data-slot="remote-queue-item-actions"
         className="ml-auto flex shrink-0 items-center gap-0.5 text-muted-foreground select-none"
       >
-        <button
-          type="button"
-          data-slot={send.slot}
-          aria-label={send.label}
-          title={sendTitle}
-          disabled={sendDisabled}
-          onClick={() => onAction(send.action, deliveryId)}
-          className="flex size-6 items-center justify-center rounded-md tx-fast cursor-pointer hover:bg-primary/14 hover:text-primary disabled:pointer-events-none disabled:opacity-40"
-        >
-          <SendIcon className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-        </button>
+        {showSendAction ? (
+          <button
+            type="button"
+            data-slot={send.slot}
+            aria-label={send.label}
+            title={sendTitle}
+            disabled={sendDisabled}
+            onClick={() => onAction(send.action, deliveryId)}
+            className="flex size-6 items-center justify-center rounded-md tx-fast cursor-pointer hover:bg-primary/14 hover:text-primary disabled:pointer-events-none disabled:opacity-40"
+          >
+            <SendIcon className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+          </button>
+        ) : null}
         <button
           type="button"
           data-slot="withdraw-delivery"
@@ -277,7 +281,7 @@ export const RemoteQueueItemActions: React.FC<RemoteQueueItemActionsProps> = Rea
           type="button"
           data-slot="delete-delivery"
           aria-label="删除此消息"
-          title="删除此排队消息"
+          title={canInsertInTurn ? '删除此排队消息' : '删除此插入消息'}
           disabled={busy}
           onClick={() => onAction('delete', deliveryId)}
           className="flex size-6 items-center justify-center rounded-md tx-fast cursor-pointer hover:bg-destructive/10 hover:text-destructive disabled:pointer-events-none disabled:opacity-40"
@@ -322,10 +326,12 @@ export interface RemoteQueueRimContentProps {
   readonly followUp: readonly string[];
   /** 对应排队发送条目的稳定 ID 列表。 */
   readonly followUpIds?: readonly string[];
+  /** 可选：按投递 ID 映射的本窗口附件摘要（如 `1 张图片`），用于在队列行内提示携带的图片/附件。 */
+  readonly attachmentSummaryById?: ReadonlyMap<string, string>;
   /** 队列动作回调（`resume` / `pause` / `all` / `acknowledge`）。 */
   readonly onQueueAction: (action: 'resume' | 'pause' | 'all' | 'acknowledge', itemId: string) => void;
-  /** 将待核对草稿取回至当前输入框的回调。 */
-  readonly onRecoverDraft: (text: string) => void;
+  /** 将待核对草稿（含可选附件）取回至当前输入框的回调。 */
+  readonly onRecoverDraft: (text: string, attachments?: readonly TurnAttachmentInput[]) => void;
   /** 渲染单条远端队列行动作控件的回调。 */
   readonly renderItemActions: (
     itemId: string | undefined,
@@ -354,6 +360,7 @@ export const RemoteQueueRimContent: React.FC<RemoteQueueRimContentProps> = React
     steeringIds,
     followUp,
     followUpIds,
+    attachmentSummaryById,
     onQueueAction,
     onRecoverDraft,
     renderItemActions,
@@ -384,6 +391,7 @@ export const RemoteQueueRimContent: React.FC<RemoteQueueRimContentProps> = React
       const offset = isSteering ? index : index - steering.length;
       const text = isSteering ? steering[offset] : followUp[offset];
       const id = isSteering ? steeringIds?.[offset] : followUpIds?.[offset];
+      const attachmentSummary = id ? attachmentSummaryById?.get(id) : undefined;
       return (
         <div
           key={id || `queue-${index}`}
@@ -393,11 +401,16 @@ export const RemoteQueueRimContent: React.FC<RemoteQueueRimContentProps> = React
           className="flex min-w-0 items-center gap-1.5 rounded-lg bg-background/80 px-2.5 py-1"
         >
           {isSteering ? (
-            <span className="shrink-0 rounded bg-amber/12 px-1 py-0.5 text-[10px] font-medium text-amber">待插入</span>
+            <span className="shrink-0 rounded bg-amber/12 px-1 py-0.5 text-[10px] font-medium text-amber">插入</span>
           ) : (
             <span className="shrink-0 rounded bg-primary/12 px-1 py-0.5 text-[10px] font-medium text-primary">排队</span>
           )}
-          <span className="min-w-0 flex-1 truncate text-foreground/85 select-text">{text}</span>
+          <span className="min-w-0 flex-1 truncate text-foreground/85 select-text">
+            {attachmentSummary ? (
+              <span className="mr-1 text-muted-foreground">{attachmentSummary} ·</span>
+            ) : null}
+            {text}
+          </span>
           {stacked && index === 0 ? (
             <button
               type="button"
@@ -508,7 +521,11 @@ export const RemoteQueueRimContent: React.FC<RemoteQueueRimContentProps> = React
               {draft.state === 'unknown' ? '结果未知，请勿重复发送' : '未发送'}
               {draft.reason ? `（${draft.reason}）` : ''}：{draft.text}
               <div className="flex gap-3 text-primary select-none">
-                <button type="button" disabled={busy} onClick={() => onRecoverDraft(draft.text)}>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => onRecoverDraft(draft.text, draft.attachments)}
+                >
                   取回到草稿
                 </button>
                 {issuesComplete ? (

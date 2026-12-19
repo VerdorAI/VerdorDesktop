@@ -1,25 +1,46 @@
-import type { QueueUpdatedEvent__Output } from '@shared/types/index';
+import type { QueueUpdatedEvent__Output, TurnAttachmentInput } from '@shared/types/index';
 import type { SessionViewState } from './types';
 
-/** 仅用于取回原文，不参与派发。队列和命令结果都以 Daemon 为准。 */
+/** 仅用于取回原文与本窗口内已附加图片/芯片载荷，不参与派发。队列和命令结果都以 Daemon 为准。 */
 export interface DeliveryDraft {
   readonly text: string;
+  readonly markup?: string;
+  readonly attachments?: readonly TurnAttachmentInput[];
   readonly state?: 'unknown' | 'rejected';
   readonly reason?: string;
 }
 
 type DeliveryView = Pick<SessionViewState, 'remoteQueue' | 'deliveryDrafts'>;
 
+function preserveLocalPayload(
+  prev: DeliveryDraft | undefined,
+  next: DeliveryDraft,
+): DeliveryDraft {
+  if (!prev) return next;
+  const markup = next.markup ?? prev.markup;
+  const attachments = next.attachments ?? prev.attachments;
+  return {
+    ...next,
+    ...(markup !== undefined ? { markup } : {}),
+    ...(attachments?.length ? { attachments } : {}),
+  };
+}
+
 export function applyDeliveryQueue(prev: DeliveryView, queue: QueueUpdatedEvent__Output): DeliveryView {
   const { deliveryId, deliveryState, reason, followUpIds = [] } = queue;
-  const drafts = new Map<string, DeliveryDraft>(queue.issuesComplete ? undefined : prev.deliveryDrafts);
+  const prevDrafts = prev.deliveryDrafts;
+  const drafts = new Map<string, DeliveryDraft>(queue.issuesComplete ? undefined : prevDrafts);
   const followUp = queue.followUp ?? [];
   const steering = queue.steering ?? [];
   queue.steeringIds?.forEach((id, index) => {
-    if (id && steering[index] != null) drafts.set(id, { text: steering[index] });
+    if (id && steering[index] != null) {
+      drafts.set(id, preserveLocalPayload(prevDrafts?.get(id), { text: steering[index] }));
+    }
   });
   followUpIds.forEach((id, index) => {
-    if (id && followUp[index] != null && !drafts.has(id)) drafts.set(id, { text: followUp[index] });
+    if (id && followUp[index] != null && !drafts.has(id)) {
+      drafts.set(id, preserveLocalPayload(prevDrafts?.get(id), { text: followUp[index] }));
+    }
   });
   if (!queue.issuesComplete && deliveryId) {
     const draft = drafts.get(deliveryId);
@@ -29,12 +50,19 @@ export function applyDeliveryQueue(prev: DeliveryView, queue: QueueUpdatedEvent_
     } else if (draft && (deliveryState === 'unknown' || deliveryState === 'rejected')) {
       drafts.set(deliveryId, { ...draft, state: deliveryState, reason });
     } else if (draft && (deliveryState === 'pending' || deliveryState === 'dispatching')) {
-      drafts.set(deliveryId, { text: draft.text });
+      drafts.set(deliveryId, preserveLocalPayload(draft, { text: draft.text }));
     }
   }
   for (const { deliveryId: id, text, state } of queue.issues ?? []) {
     if (!id || (state !== 'unknown' && state !== 'rejected')) continue;
-    drafts.set(id, { text, state, ...(id === deliveryId && reason ? { reason } : {}) });
+    drafts.set(
+      id,
+      preserveLocalPayload(prevDrafts?.get(id), {
+        text,
+        state,
+        ...(id === deliveryId && reason ? { reason } : {}),
+      }),
+    );
   }
   return {
     remoteQueue: { ...queue, steering, followUp },
