@@ -120,6 +120,44 @@ describe('BUG 0125: 编辑文件 Diff 相对路径定位、悬浮聚焦 Diff、M
     expect(useProjectStore.getState().activeMountIdBySession['sess-1']).toBe('mount-b');
   });
 
+  it('openRightSideForDiff 在 Sheet 模式下应弹出 Git Diff Sheet，在宽屏内嵌模式下保持双栏定位', () => {
+    // 1. Sheet 模式（rightBaseWidth < 640）：点击编辑文件必须弹出覆盖式 Sheet
+    useUiStore.setState((prev) => ({
+      ...prev,
+      rightOpen: true,
+      rightBaseWidth: 380,
+      panes: [
+        { ...prev.panes[0], activeTab: 'git', openTabs: ['git'], sheetOpen: false, selectedItemPath: null },
+        prev.panes[1],
+      ],
+    }));
+
+    useWorkspaceStore.getState().openRightSideForDiff('/tmp/repo-a/src/demo.ts', 0);
+
+    expect(useUiStore.getState().panes[0].activeTab).toBe('git');
+    expect(useUiStore.getState().panes[0].sheetOpen).toBe(true);
+    expect(useUiStore.getState().panes[0].selectedItemPath).toBe('src/demo.ts');
+    expect(useWorkspaceStore.getState().selectedFilePath).toBe('src/demo.ts');
+
+    // 2. 非 Sheet 模式（宽屏内嵌直显 rightBaseWidth >= 640）：保持 sheetOpen=false 并定位目标 Diff
+    useUiStore.setState((prev) => ({
+      ...prev,
+      rightOpen: true,
+      rightBaseWidth: 720,
+      panes: [
+        { ...prev.panes[0], activeTab: 'git', openTabs: ['git'], sheetOpen: false, selectedItemPath: null },
+        prev.panes[1],
+      ],
+    }));
+
+    useWorkspaceStore.getState().openRightSideForDiff('/tmp/repo-a/src/other.ts', 0);
+
+    expect(useUiStore.getState().panes[0].activeTab).toBe('git');
+    expect(useUiStore.getState().panes[0].sheetOpen).toBe(false);
+    expect(useUiStore.getState().panes[0].selectedItemPath).toBe('src/other.ts');
+    expect(useWorkspaceStore.getState().selectedFilePath).toBe('src/other.ts');
+  });
+
   it('openRightSideForDiff 遇到仓库外绝对路径时应回退右侧文件预览，不写入绝对路径到 Git 列表', () => {
     useWorkspaceStore.getState().openRightSideForDiff('/tmp/external/notes.md', 0);
 

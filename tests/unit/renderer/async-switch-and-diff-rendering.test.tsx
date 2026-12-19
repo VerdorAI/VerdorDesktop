@@ -240,6 +240,13 @@ describe('异步让帧、渐进挂载与会话切换防卡顿契约', () => {
     expect((tail.rerender() as React.ReactElement<{ 'data-start': number }>).props['data-start']).toBe(16);
     activeRaf.flushNextFrame();
     expect((tail.rerender() as React.ReactElement<{ 'data-start': number }>).props['data-start']).toBe(0);
+    // 同一会话全量解锁后，后续新对话提交追加块不回退裁剪顶部 DOM（避免估算 Spacer 塌陷引发视口上跳）
+    expect((tail.rerender({ total: 58, resetKey: 'sess-a' }) as React.ReactElement<{ 'data-start': number }>).props['data-start']).toBe(0);
+    // 切到短会话（<= initialTail）并随后对话增长越过 initialTail，同样保持 0 不卸载顶部
+    expect((tail.rerender({ total: 10, resetKey: 'sess-short' }) as React.ReactElement<{ 'data-start': number }>).props['data-start']).toBe(0);
+    expect((tail.rerender({ total: 22, resetKey: 'sess-short' }) as React.ReactElement<{ 'data-start': number }>).props['data-start']).toBe(0);
+    // 切换到全新长会话时重新启用尾部优先渐进挂载
+    expect((tail.rerender({ total: 50, resetKey: 'sess-long' }) as React.ReactElement<{ 'data-start': number }>).props['data-start']).toBe(36);
     tail.unmount();
   });
 

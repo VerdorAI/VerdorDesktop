@@ -13,7 +13,7 @@
  */
 
 import * as React from 'react';
-import { CorridorColumn } from '@/app/layout/CorridorMotion';
+import { CorridorColumn, useCorridorWidthAnimation } from '@/app/layout/CorridorMotion';
 import { isBrowserAsyncRenderRuntime, useProgressiveTailStart } from '@/lib/asyncRender';
 import { cn } from '@/lib/utils';
 import {
@@ -147,6 +147,7 @@ export function FlowTimelineViewport<T>({
 }: FlowTimelineViewportProps<T>): React.ReactElement {
   const scrollRef = React.useRef<HTMLDivElement | null>(null);
   const listHostRef = React.useRef<HTMLDivElement | null>(null);
+  const corridorWidthAnim = useCorridorWidthAnimation();
 
   const isVirtualized = blocks.length > virtualThreshold;
   const keys = React.useMemo(() => blocks.map(getKey), [blocks, getKey]);
@@ -231,6 +232,15 @@ export function FlowTimelineViewport<T>({
     // 容器隐藏/最小化时高度为 0，冻结高度写入并保留既有 Spacer（design/0052 §4）
     if (scrollEl.clientHeight <= 0 || hostEl.clientWidth <= 0) return;
 
+    // 走廊列宽弹簧动画期间冻结全量高度缓存清空与 React 重渲染，杜绝 60fps 强制同步布局抖动；
+    // 吸底态顺手轻贴底缘，待动画落稳后由订阅回调一次性触发权威重测。
+    if (corridorWidthAnim.isAnimating()) {
+      if (Boolean(isAtBottomRef?.current) && scrollEl.dataset.timelinePositioning !== 'true') {
+        scrollEl.scrollTop = scrollEl.scrollHeight;
+      }
+      return;
+    }
+
     const index = heightIndexRef.current;
     const widthSignature = String(Math.round(hostEl.clientWidth));
     const widthChanged =
@@ -280,19 +290,20 @@ export function FlowTimelineViewport<T>({
       heightIndexRef.current = nextIndex;
       setMeasuredHeights(nextMap);
 
-      // 仅在非吸底态且非定位态下对锚点上方高度变动做单帧一次性 scrollTop 补偿（design/0052 §2.4B）
+      // 非吸底态下对锚点上方高度变动做单帧一次性 scrollTop 补偿（design/0052 §2.4B）；
+      // 吸底态下同步压紧底部，避免虚拟块实测高度回写后在下一帧前短暂脱离最底端。
       const atBottomNow = Boolean(isAtBottomRef?.current);
-      if (
-        delta !== 0 &&
-        !atBottomNow &&
-        scrollEl.dataset.timelinePositioning !== 'true'
-      ) {
-        scrollEl.scrollTop += delta;
+      if (delta !== 0 && scrollEl.dataset.timelinePositioning !== 'true') {
+        if (atBottomNow) {
+          scrollEl.scrollTop = scrollEl.scrollHeight;
+        } else {
+          scrollEl.scrollTop += delta;
+        }
       }
     }
 
     syncRange();
-  }, [estimatedByIndex, isAtBottomRef, isVirtualized, syncRange]);
+  }, [corridorWidthAnim, estimatedByIndex, isAtBottomRef, isVirtualized, syncRange]);
 
   const scheduleMeasure = React.useCallback(() => {
     if (!isVirtualized || measureRafRef.current !== null) return;
@@ -342,10 +353,17 @@ export function FlowTimelineViewport<T>({
     const onWindowResize = () => scheduleMeasure();
     window.addEventListener('resize', onWindowResize);
     document.fonts?.addEventListener('loadingdone', scheduleMeasure);
+    const unsubscribeCorridorWidth = corridorWidthAnim.subscribe((animating) => {
+      if (!animating) {
+        invalidatedRef.current = true;
+        scheduleMeasure();
+      }
+    });
 
     return () => {
       window.removeEventListener('resize', onWindowResize);
       document.fonts?.removeEventListener('loadingdone', scheduleMeasure);
+      unsubscribeCorridorWidth();
       observer.disconnect();
       observerRef.current = null;
       observedSetRef.current.clear();
@@ -358,7 +376,7 @@ export function FlowTimelineViewport<T>({
         measureRafRef.current = null;
       }
     };
-  }, [isVirtualized, scheduleMeasure]);
+  }, [corridorWidthAnim, isVirtualized, scheduleMeasure]);
 
   // 同步观测当前已挂载的可见块并完成待定键盘聚焦
   React.useLayoutEffect(() => {

@@ -132,6 +132,57 @@ describe('BUG 0118: 对话时间轴吸底阈值与状态转移纯逻辑', () => 
     expect(backNearBottom.shouldReassertBottom).toBe(false);
     expect(backNearBottom.distancePx).toBe(120);
   });
+
+  it('轮次结算布局过渡窗口内，浏览器因高度先缩后涨被动 clamp scrollTop 时维持吸底并补齐置底；用户显式上滑仍立刻让出控制权', () => {
+    // 典型场景：流式 ActiveTurnTail 卸载并移交历史块期间，scrollTop 先被浏览器 clamp 从 3200 降至 2300，
+    // 随后已提交块与底部卡片展开至 3600，距底 700px > 160px 且 scrollTop 较上帧减小。
+    const prev: ScrollViewportMetrics = {
+      scrollTop: 3200,
+      scrollHeight: 3800,
+      clientHeight: 600,
+    };
+    const clampedThenExpanded: ScrollViewportMetrics = {
+      scrollTop: 2300,
+      scrollHeight: 3600,
+      clientHeight: 600,
+    };
+
+    const settledResult = evaluateAtBottomTransition({
+      prevAtBottom: true,
+      prevMetrics: prev,
+      nextMetrics: clampedThenExpanded,
+      isLayoutTransitioning: true,
+    });
+    expect(settledResult).toEqual({
+      atBottom: true,
+      shouldReassertBottom: true,
+      distancePx: 700,
+    });
+
+    // 若用户在该窗口内显式向上滚轮/触控，必须立刻解除吸底。
+    const userOverride = evaluateAtBottomTransition({
+      prevAtBottom: true,
+      prevMetrics: prev,
+      nextMetrics: clampedThenExpanded,
+      isLayoutTransitioning: true,
+      userScrollUpIntent: true,
+    });
+    expect(userOverride).toEqual({
+      atBottom: false,
+      shouldReassertBottom: false,
+      distancePx: 700,
+    });
+
+    // 若用户本就停留在上方回看历史，轮次结算窗口也不会强行拉回底部。
+    const awayResult = evaluateAtBottomTransition({
+      prevAtBottom: false,
+      prevMetrics: { scrollTop: 600, scrollHeight: 3800, clientHeight: 600 },
+      nextMetrics: { scrollTop: 600, scrollHeight: 3600, clientHeight: 600 },
+      isLayoutTransitioning: true,
+    });
+    expect(awayResult.atBottom).toBe(false);
+    expect(awayResult.shouldReassertBottom).toBe(false);
+  });
 });
 
 describe('BUG 0118: SessionStore 发信强制置底触发信号', () => {

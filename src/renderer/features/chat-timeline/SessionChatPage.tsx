@@ -1999,27 +1999,16 @@ export function SessionChatPage({
   }
 
   const effectiveColumnBoardReservePx = embeddedInWorkspace ? 0 : floatingBoardColumnReservePx;
-  const effectiveOnOpenDiff = React.useCallback(
-    (filePath?: string) => {
-      if (onOpenDiff) {
-        onOpenDiff(filePath);
-        return;
-      }
-      if (embeddedInWorkspace) {
-        return;
-      }
-    },
+  // 仅工作区画板内嵌直聊且未传入外部回调时屏蔽右侧面板拉起；常规对话页必须透传 undefined，
+  // 以便 TimelineStep / DiffFlipCounter / MessageTurnParts 走默认 openRightSideForDiff（含 Sheet 弹出）与 openRightSideForCheckpoint。
+  const effectiveOnOpenDiff = React.useMemo<((filePath?: string) => void) | undefined>(
+    () => onOpenDiff ?? (embeddedInWorkspace ? () => {} : undefined),
     [embeddedInWorkspace, onOpenDiff],
   );
-  const effectiveOnOpenCheckpoints = React.useCallback(() => {
-    if (onOpenCheckpoints) {
-      onOpenCheckpoints();
-      return;
-    }
-    if (embeddedInWorkspace) {
-      return;
-    }
-  }, [embeddedInWorkspace, onOpenCheckpoints]);
+  const effectiveOnOpenCheckpoints = React.useMemo<(() => void) | undefined>(
+    () => onOpenCheckpoints ?? (embeddedInWorkspace ? () => {} : undefined),
+    [embeddedInWorkspace, onOpenCheckpoints],
+  );
 
   const composerReserveStyle = React.useMemo<React.CSSProperties | undefined>(
     () =>

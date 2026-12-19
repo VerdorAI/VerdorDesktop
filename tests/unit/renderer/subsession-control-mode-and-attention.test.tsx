@@ -68,6 +68,7 @@ import { selectLiveOverviewSnapshot } from '@/entities/live-overview';
 import { createEmptySessionViewState } from '@/entities/timeline/index';
 import { ElicitationDock, type ElicitationDockProps } from '@/features/approval';
 import { ApprovalItem } from '@/features/approval/ApprovalItem';
+import { ChatTimeline } from '@/features/chat-timeline/ChatTimeline';
 import { SessionChatPage } from '@/features/chat-timeline/SessionChatPage';
 import {
   SubSessionManagedBar,
@@ -982,5 +983,48 @@ describe('Plan 0041 / Design 0044: SubSession 控制权状态机与主对话单�
     await Promise.resolve();
     expect(getSessionSnapshot).toHaveBeenCalledWith('new-sess-2', 200);
     expect(useSessionStore.getState().activeSessionId).toBe('new-sess-2');
+  });
+
+  it('SessionChatPage 在常规对话页透传 undefined 给 ChatTimeline 以保留默认 Diff Sheet 弹出与检查点跳转，仅在 embeddedInWorkspace 屏蔽', () => {
+    const main = makeSession({
+      sessionId: 'main-diff-1',
+      title: '常规对话',
+    });
+    useSessionStore.setState({
+      activeSessionId: 'main-diff-1',
+      sessions: [main],
+      view: { ...createEmptySessionViewState(), session: main },
+    });
+
+    const normalHarness = mountHookHarness(hookBridge, SessionChatPage, {
+      sessionId: 'main-diff-1',
+    });
+    try {
+      const timelineEl = findElementDeep(
+        normalHarness.getTree(),
+        (el) => el.type === ChatTimeline,
+      );
+      expect(timelineEl).not.toBeNull();
+      expect(timelineEl!.props.onOpenDiff).toBeUndefined();
+      expect(timelineEl!.props.onOpenCheckpoints).toBeUndefined();
+    } finally {
+      normalHarness.unmount();
+    }
+
+    const embeddedHarness = mountHookHarness(hookBridge, SessionChatPage, {
+      sessionId: 'main-diff-1',
+      embeddedInWorkspace: true,
+    });
+    try {
+      const timelineEl = findElementDeep(
+        embeddedHarness.getTree(),
+        (el) => el.type === ChatTimeline,
+      );
+      expect(timelineEl).not.toBeNull();
+      expect(typeof timelineEl!.props.onOpenDiff).toBe('function');
+      expect(typeof timelineEl!.props.onOpenCheckpoints).toBe('function');
+    } finally {
+      embeddedHarness.unmount();
+    }
   });
 });

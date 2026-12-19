@@ -38,6 +38,12 @@ export interface EvaluateAtBottomParams {
   readonly thresholdPx?: number;
   /** 当前滚动事件是否处于用户显式向上滚轮/触控拖拽意图窗口内。 */
   readonly userScrollUpIntent?: boolean;
+  /**
+   * 当前是否处于轮次结算等短暂布局过渡窗口内（如活跃尾部卸载移交历史块、步骤自动折叠或底部卡片挂载）。
+   * 仅在 `prevAtBottom` 为真且无 `userScrollUpIntent` 时生效，避免浏览器因单帧 DOM 缩水被动 clamp `scrollTop`
+   * 而被误判为用户主动上滑。
+   */
+  readonly isLayoutTransitioning?: boolean;
 }
 
 /**
@@ -84,7 +90,10 @@ export function distanceFromBottom(metrics: ScrollViewportMetrics): number {
  * 1. 当 `distancePx <= thresholdPx` 时，视口位于底部容差内，维持 `atBottom = true`；
  * 2. 当 `distancePx > thresholdPx` 且此前已脱离底部时，继续保持 `atBottom = false`；
  * 3. 当 `distancePx > thresholdPx` 且此前处于吸底态时：
- *    - 若检测到用户主动上滑（`userScrollUpIntent` 或 `scrollTop` 较上帧减小超过 `2px`）或内容/视口尺寸未扩展，
+ *    - 若检测到用户显式向上滚轮/触控意图（`userScrollUpIntent`），立即切为 `atBottom = false`；
+ *    - 若无 `userScrollUpIntent` 且正处于 `isLayoutTransitioning` 轮次结算布局过渡窗口内，
+ *      则视作单帧 DOM 收缩-回弹引起的浏览器被动 `scrollTop` 钳制，保持 `atBottom = true` 并请求补齐滚底；
+ *    - 其余常规帧中，若 `scrollTop` 较上帧减小超过 `2px` 或内容/视口尺寸未扩展，
  *      则判定为用户主动回看历史，立刻切为 `atBottom = false`；
  *    - 若 `scrollTop` 未向上回退且仅因 `scrollHeight` 增高或 `clientHeight` 变矮导致距底变大，
  *      则保持 `atBottom = true` 并返回 `shouldReassertBottom = true`，提醒容器补齐滚到底部。
@@ -95,6 +104,7 @@ export function evaluateAtBottomTransition({
   nextMetrics,
   thresholdPx = CHAT_TIMELINE_BOTTOM_THRESHOLD_PX,
   userScrollUpIntent = false,
+  isLayoutTransitioning = false,
 }: EvaluateAtBottomParams): AtBottomTransitionResult {
   const distancePx = distanceFromBottom(nextMetrics);
   if (distancePx <= thresholdPx) {
@@ -113,6 +123,22 @@ export function evaluateAtBottomTransition({
     };
   }
 
+  if (userScrollUpIntent) {
+    return {
+      atBottom: false,
+      shouldReassertBottom: false,
+      distancePx,
+    };
+  }
+
+  if (isLayoutTransitioning) {
+    return {
+      atBottom: true,
+      shouldReassertBottom: true,
+      distancePx,
+    };
+  }
+
   const scrolledUp =
     prevMetrics !== null && nextMetrics.scrollTop < prevMetrics.scrollTop - SCROLL_UP_JITTER_PX;
   const layoutExpanded =
@@ -120,7 +146,7 @@ export function evaluateAtBottomTransition({
     (nextMetrics.scrollHeight > prevMetrics.scrollHeight + LAYOUT_DELTA_EPSILON_PX ||
       nextMetrics.clientHeight < prevMetrics.clientHeight - LAYOUT_DELTA_EPSILON_PX);
 
-  if (userScrollUpIntent || scrolledUp || !layoutExpanded) {
+  if (scrolledUp || !layoutExpanded) {
     return {
       atBottom: false,
       shouldReassertBottom: false,

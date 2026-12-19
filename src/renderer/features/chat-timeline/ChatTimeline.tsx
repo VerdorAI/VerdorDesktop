@@ -3,7 +3,7 @@ import { useShallow } from 'zustand/react/shallow';
 import { ErrorMessage } from '@/components/common/ErrorMessage';
 import { ScrollEdgeBlurFade } from '@/components/common/ScrollEdgeBlurFade';
 import { AlertTriangle, ArrowDown, Loader2, RefreshCw, X } from 'lucide-react';
-import { CorridorColumn } from '@/app/layout/CorridorMotion';
+import { CorridorColumn, useCorridorWidthAnimation } from '@/app/layout/CorridorMotion';
 import { useChatStageWidth } from '@/app/layout/chatStageWidth';
 import { VerdorBrandIcon } from '@/components/icons/index';
 import { Button } from '@/components/ui/button';
@@ -143,15 +143,30 @@ export const ChatTimeline = React.memo(function ChatTimeline({
   className,
 }: ChatTimelineProps) {
   const activeSessionId = useSessionStore((s) => s.activeSessionId);
+  const corridorWidthAnim = useCorridorWidthAnimation();
   const firstMessage = useSessionStore((s) =>
     s.activeSessionId ? s.firstMessageBySession[s.activeSessionId] : undefined,
   );
   const userSendScrollNonce = useSessionStore((s) => s.userSendScrollNonce);
   const committedTurns = useSessionStore((s) => s.committedTurns);
-  // 切会话或快照水合期间将历史轮次拍平与挂载降级为可中断并发值，避免长对话同步阻塞整体切换。
+  // 切会话或大批量快照水合期间将历史轮次拍平与挂载降级为可中断并发值，避免长对话同步阻塞整体切换；
+  // 同会话下对话结束增量追加（1~2 轮）时同步直通，确保与 ActiveTurnTail 卸载在同一提交帧完成交接，
+  // 杜绝单帧内容塌陷引发浏览器 clamp scrollTop 导致视口上跳。
   const deferredCommittedTurns = useSafeDeferredValue(committedTurns);
-  const timelineCache = useTimelineDisplayCache(activeSessionId, deferredCommittedTurns);
   const loadingSnapshot = useSessionStore((s) => s.loadingSnapshot);
+  const prevCommittedSessionIdRef = React.useRef(activeSessionId);
+  const isSameCommittedSession = prevCommittedSessionIdRef.current === activeSessionId;
+  React.useLayoutEffect(() => {
+    prevCommittedSessionIdRef.current = activeSessionId;
+  }, [activeSessionId]);
+  const effectiveCommittedTurns =
+    isSameCommittedSession &&
+    !loadingSnapshot &&
+    committedTurns.length >= deferredCommittedTurns.length &&
+    committedTurns.length - deferredCommittedTurns.length <= 2
+      ? committedTurns
+      : deferredCommittedTurns;
+  const timelineCache = useTimelineDisplayCache(activeSessionId, effectiveCommittedTurns);
   // 从其他画布跳回较长历史会话（>4 轮）时，先让出首帧完成路由与壳层绘制，再经 rAF + startTransition 异步加载时间线；短对话直出零闪烁。
   const timelineMountReady = useDeferredMount(activeSessionId, {
     immediate: loadingSnapshot || Boolean(firstMessage) || committedTurns.length <= 4,
@@ -417,6 +432,7 @@ export const ChatTimeline = React.memo(function ChatTimeline({
   const pendingScrollAnchorRef = React.useRef<{ prevHeight: number; prevTop: number } | null>(null);
   const prevViewportMetricsRef = React.useRef<ScrollViewportMetrics | null>(null);
   const userScrollUpUntilRef = React.useRef(0);
+  const layoutTransitionUntilRef = React.useRef(0);
   const lastTouchYRef = React.useRef<number | null>(null);
   const settleRafRef = React.useRef<number | null>(null);
   const pendingScrollArrivalCleanupRef = React.useRef<(() => void) | null>(null);
@@ -515,8 +531,9 @@ export const ChatTimeline = React.memo(function ChatTimeline({
   // 多帧沉降置底调度器：用户发送消息或切换会话时用 force=true 强制恢复吸底并覆盖后续布局帧；
   // 若沉降期间用户主动向上滚动或触发锚点定位，立即中止以免抢占用户视角。
   const scheduleSettleBottom = React.useCallback(
-    (options?: { force?: boolean; passes?: number }) => {
+    (options?: { force?: boolean; passes?: number; immediate?: boolean }) => {
       const force = Boolean(options?.force);
+      const immediate = force || Boolean(options?.immediate);
       const passes = Math.max(1, options?.passes ?? 1);
       if (!force && !atBottomRef.current) return;
 
@@ -525,6 +542,10 @@ export const ChatTimeline = React.memo(function ChatTimeline({
       const applyBottom = () => {
         const viewport = viewportRef.current?.getScrollElement();
         if (!viewport || viewport.dataset.timelinePositioning) return false;
+        layoutTransitionUntilRef.current = Math.max(
+          layoutTransitionUntilRef.current,
+          performance.now() + 180,
+        );
         viewportRef.current?.scrollToBottom('auto');
         prevViewportMetricsRef.current = readScrollViewportMetrics(viewport);
         if (!atBottomRef.current) {
@@ -540,6 +561,9 @@ export const ChatTimeline = React.memo(function ChatTimeline({
           atBottomRef.current = true;
           setAtBottom(true);
         }
+      }
+
+      if (immediate && (force || performance.now() > userScrollUpUntilRef.current)) {
         applyBottom();
       }
 
@@ -562,6 +586,7 @@ export const ChatTimeline = React.memo(function ChatTimeline({
   // 切换会话或完成初始快照与异步挂载解锁后重置滚动位置与度量基线至底部。
   React.useEffect(() => {
     prevViewportMetricsRef.current = null;
+    layoutTransitionUntilRef.current = 0;
     if (!activeSessionId || loadingSnapshot || !timelineMountReady) return;
     scheduleSettleBottom({ force: true, passes: 3 });
     return () => cancelScheduledSettle();
@@ -578,12 +603,6 @@ export const ChatTimeline = React.memo(function ChatTimeline({
     if (!firstMessage) return;
     scheduleSettleBottom({ force: true, passes: 3 });
   }, [firstMessage, scheduleSettleBottom]);
-
-  // 当视图仍停留在底部阈值内时，跟随新提交轮次自动下滚。
-  React.useEffect(() => {
-    if (!atBottomRef.current) return;
-    scheduleSettleBottom({ passes: 2 });
-  }, [committedTurns.length, scheduleSettleBottom]);
 
   // 传递引用稳定的尾流通知回调：流式输出增长时仅驱动滚动定位而不触发 ChatTimeline 重渲染；
   // 新轮次启动或轮次内新增用户发言时携带 force=true 强制恢复吸底并沉降置底。
@@ -604,8 +623,9 @@ export const ChatTimeline = React.memo(function ChatTimeline({
   }, []);
 
   // BUG 0118：轻量监听唯一滚动容器与内容列高度变化，在吸底态且无用户上滑意图时自动压底。
+  // 必须依赖 timelineMountReady：>4 轮会话首帧处于异步占位态，待 FlowTimelineViewport 挂载后再挂接观察器。
   React.useEffect(() => {
-    if (typeof ResizeObserver === 'undefined') return;
+    if (!timelineMountReady || loadingSnapshot || typeof ResizeObserver === 'undefined') return;
     const viewport = getActiveScrollElement();
     if (!viewport) return;
     const contentEl = viewport.querySelector<HTMLElement>('[data-slot="chat-timeline-column"]');
@@ -613,14 +633,25 @@ export const ChatTimeline = React.memo(function ChatTimeline({
     const observer = new ResizeObserver(() => {
       if (!atBottomRef.current || viewport.dataset.timelinePositioning) return;
       if (performance.now() <= userScrollUpUntilRef.current) return;
-      scheduleSettleBottom({ passes: 1 });
+      if (corridorWidthAnim.isAnimating()) {
+        viewport.scrollTop = viewport.scrollHeight;
+        return;
+      }
+      scheduleSettleBottom({ immediate: true, passes: 1 });
     });
     observer.observe(viewport);
     if (contentEl) {
       observer.observe(contentEl);
     }
     return () => observer.disconnect();
-  }, [activeSessionId, loadingSnapshot, getActiveScrollElement, scheduleSettleBottom]);
+  }, [
+    activeSessionId,
+    corridorWidthAnim,
+    getActiveScrollElement,
+    loadingSnapshot,
+    scheduleSettleBottom,
+    timelineMountReady,
+  ]);
 
   // 切换展示偏好时以变更前的正文或轮次为锚点，不因较早步骤变高而跳到下一轮。
   React.useLayoutEffect(() => {
@@ -704,6 +735,7 @@ export const ChatTimeline = React.memo(function ChatTimeline({
       if (scrollLocked) return;
       if (event.deltaY < 0) {
         userScrollUpUntilRef.current = performance.now() + 260;
+        layoutTransitionUntilRef.current = 0;
         cancelScheduledSettle();
       } else if (event.deltaY > 0) {
         userScrollUpUntilRef.current = 0;
@@ -725,9 +757,46 @@ export const ChatTimeline = React.memo(function ChatTimeline({
       if (lastTouchYRef.current !== null && nextY > lastTouchYRef.current + 2) {
         cancelPendingScrollArrival();
         userScrollUpUntilRef.current = performance.now() + 260;
+        layoutTransitionUntilRef.current = 0;
         cancelScheduledSettle();
       }
       lastTouchYRef.current = nextY;
+    },
+    [cancelPendingScrollArrival, cancelScheduledSettle, scrollLocked],
+  );
+
+  const handleTimelinePointerDownCapture = React.useCallback(
+    (event: React.PointerEvent<HTMLDivElement>) => {
+      if (scrollLocked) return;
+      const el = getActiveScrollElement();
+      if (!el) return;
+      const rect = el.getBoundingClientRect();
+      // 命中右侧滚动条轨道区域时立刻撤除布局过渡护栏，确保手动拖拽滚动条随时拥有最高优先级。
+      if (event.clientX >= rect.right - 16 && event.clientX <= rect.right) {
+        layoutTransitionUntilRef.current = 0;
+        cancelScheduledSettle();
+      }
+    },
+    [cancelScheduledSettle, getActiveScrollElement, scrollLocked],
+  );
+
+  const handleTimelineKeyDownCapture = React.useCallback(
+    (event: React.KeyboardEvent<HTMLDivElement>) => {
+      if (scrollLocked) return;
+      if (event.key !== 'ArrowUp' && event.key !== 'PageUp' && event.key !== 'Home') return;
+      const target = event.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      cancelPendingScrollArrival();
+      userScrollUpUntilRef.current = performance.now() + 260;
+      layoutTransitionUntilRef.current = 0;
+      cancelScheduledSettle();
     },
     [cancelPendingScrollArrival, cancelScheduledSettle, scrollLocked],
   );
@@ -736,12 +805,16 @@ export const ChatTimeline = React.memo(function ChatTimeline({
     (el: HTMLDivElement) => {
       const nextMetrics = readScrollViewportMetrics(el);
       const userScrollUpIntent = performance.now() <= userScrollUpUntilRef.current;
+      const isLayoutTransitioning =
+        !userScrollUpIntent &&
+        (corridorWidthAnim.isAnimating() || performance.now() <= layoutTransitionUntilRef.current);
       const transition = evaluateAtBottomTransition({
         prevAtBottom: atBottomRef.current,
         prevMetrics: prevViewportMetricsRef.current,
         nextMetrics,
         thresholdPx: CHAT_TIMELINE_BOTTOM_THRESHOLD_PX,
         userScrollUpIntent,
+        isLayoutTransitioning,
       });
 
       if (transition.shouldReassertBottom && !el.dataset.timelinePositioning) {
@@ -767,12 +840,32 @@ export const ChatTimeline = React.memo(function ChatTimeline({
         triggerLoadOlderMessages();
       }
     },
-    [completePendingScrollArrival, olderMessagesError, triggerLoadOlderMessages],
+    [completePendingScrollArrival, corridorWidthAnim, olderMessagesError, triggerLoadOlderMessages],
   );
 
+  // 走廊宽度动画落稳后，若仍处于吸底态则一次性紧贴底缘，避免收起变宽内容变短后产生底部留白。
+  React.useEffect(() => {
+    return corridorWidthAnim.subscribe((animating) => {
+      if (animating) {
+        layoutTransitionUntilRef.current = Math.max(
+          layoutTransitionUntilRef.current,
+          performance.now() + 450,
+        );
+        return;
+      }
+      if (atBottomRef.current && !scrollLocked) {
+        const viewport = getActiveScrollElement();
+        if (viewport) {
+          viewportRef.current?.scrollToBottom('auto');
+          prevViewportMetricsRef.current = readScrollViewportMetrics(viewport);
+        }
+      }
+    });
+  }, [corridorWidthAnim, getActiveScrollElement, scrollLocked]);
+
   const lastCommittedTurnId =
-    deferredCommittedTurns.length > 0
-      ? deferredCommittedTurns[deferredCommittedTurns.length - 1]?.turnId ?? null
+    effectiveCommittedTurns.length > 0
+      ? effectiveCommittedTurns[effectiveCommittedTurns.length - 1]?.turnId ?? null
       : null;
   const blockedQuestionToolIds = React.useMemo(() => {
     const ids = new Set<string>();
@@ -850,17 +943,17 @@ export const ChatTimeline = React.memo(function ChatTimeline({
   );
   const turnIdsFollowedByAskReply = React.useMemo(() => {
     const set = new Set<string>();
-    for (let i = 0; i < deferredCommittedTurns.length; i += 1) {
-      if (i + 1 < deferredCommittedTurns.length) {
-        if (turnStartsWithAskQuestionReply(deferredCommittedTurns[i + 1]!)) {
-          set.add(deferredCommittedTurns[i]!.turnId);
+    for (let i = 0; i < effectiveCommittedTurns.length; i += 1) {
+      if (i + 1 < effectiveCommittedTurns.length) {
+        if (turnStartsWithAskQuestionReply(effectiveCommittedTurns[i + 1]!)) {
+          set.add(effectiveCommittedTurns[i]!.turnId);
         }
       } else if (activeTurnStartsWithAskReply) {
-        set.add(deferredCommittedTurns[i]!.turnId);
+        set.add(effectiveCommittedTurns[i]!.turnId);
       }
     }
     return set;
-  }, [activeTurnStartsWithAskReply, deferredCommittedTurns]);
+  }, [activeTurnStartsWithAskReply, effectiveCommittedTurns]);
 
   const ensureTurnDisplay = React.useCallback(
     (turnId: string): TurnDisplay => {
@@ -928,7 +1021,7 @@ export const ChatTimeline = React.memo(function ChatTimeline({
       };
     }
     let pendingLeadingTone: SemanticRailTone | null = null;
-    for (const turn of deferredCommittedTurns) {
+    for (const turn of effectiveCommittedTurns) {
       const isLatestTurn = !hasActiveTurn && turn.turnId === lastCommittedTurnId;
       const entry = timelineCache.get(turn.turnId);
       const followedByAsk = turnIdsFollowedByAskReply.has(turn.turnId);
@@ -963,8 +1056,8 @@ export const ChatTimeline = React.memo(function ChatTimeline({
   }, [
     activeTurnStartsWithAskReply,
     blockedQuestionToolIds,
-    deferredCommittedTurns,
     displayRevision,
+    effectiveCommittedTurns,
     hasActiveTurn,
     lastCommittedTurnId,
     markerByFirstTurnId,
@@ -973,6 +1066,57 @@ export const ChatTimeline = React.memo(function ChatTimeline({
     timelineMountReady,
     timelineRecentCount,
     turnIdsFollowedByAskReply,
+  ]);
+
+  const prevSettleStateRef = React.useRef<{
+    sessionId: string | null;
+    hasActiveTurn: boolean;
+    committedCount: number;
+    blockCount: number;
+  }>({
+    sessionId: activeSessionId,
+    hasActiveTurn,
+    committedCount: effectiveCommittedTurns.length,
+    blockCount: committedBlocks.length,
+  });
+
+  // 同会话轮次结算（activeTurn -> null）、已提交轮次追加或扁平块数变动时，
+  // 在绘制前同步压底并开启短暂布局过渡护栏，防止活动尾部卸载或步骤自动折叠导致浏览器 clamp scrollTop 后视口上跳。
+  React.useLayoutEffect(() => {
+    const prev = prevSettleStateRef.current;
+    const sameSession = prev.sessionId === activeSessionId;
+    const turnJustSettled = sameSession && prev.hasActiveTurn && !hasActiveTurn;
+    const committedGrew = sameSession && effectiveCommittedTurns.length > prev.committedCount;
+    const blocksChanged = sameSession && committedBlocks.length !== prev.blockCount;
+    prevSettleStateRef.current = {
+      sessionId: activeSessionId,
+      hasActiveTurn,
+      committedCount: effectiveCommittedTurns.length,
+      blockCount: committedBlocks.length,
+    };
+
+    if (!timelineMountReady || loadingSnapshot || pendingScrollAnchorRef.current) return;
+    if (!turnJustSettled && !committedGrew && !blocksChanged) return;
+    if (!atBottomRef.current || performance.now() <= userScrollUpUntilRef.current) return;
+
+    const viewport = viewportRef.current?.getScrollElement();
+    if (!viewport || viewport.dataset.timelinePositioning) return;
+
+    layoutTransitionUntilRef.current = Math.max(
+      layoutTransitionUntilRef.current,
+      performance.now() + TURN_SETTLE_LAYOUT_WINDOW_MS,
+    );
+    viewportRef.current?.scrollToBottom('auto');
+    prevViewportMetricsRef.current = readScrollViewportMetrics(viewport);
+    scheduleSettleBottom({ passes: turnJustSettled ? 4 : 2 });
+  }, [
+    activeSessionId,
+    committedBlocks.length,
+    effectiveCommittedTurns.length,
+    hasActiveTurn,
+    loadingSnapshot,
+    scheduleSettleBottom,
+    timelineMountReady,
   ]);
 
   const handleJumpToMarkerSourceResolved = React.useCallback(
@@ -1166,6 +1310,8 @@ export const ChatTimeline = React.memo(function ChatTimeline({
     <div
       data-slot="chat-timeline"
       data-scroll-locked={scrollLocked ? 'true' : undefined}
+      onPointerDownCapture={handleTimelinePointerDownCapture}
+      onKeyDownCapture={handleTimelineKeyDownCapture}
       className={cn('contain-panel isolate relative flex min-h-0 flex-1 flex-col pr-2', className)}
     >
       {loadingSnapshot && firstMessage ? (
@@ -1277,29 +1423,31 @@ export const ChatTimeline = React.memo(function ChatTimeline({
                 'transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]',
             )}
           >
-            <div
-              className={cn(
-                'transition-[opacity,transform] duration-150 ease-[cubic-bezier(0.2,0,0,1)]',
-                atBottom || scrollLocked ? 'translate-y-2 opacity-0' : 'translate-y-0 opacity-100',
-              )}
-            >
-              <button
-                type="button"
-                tabIndex={atBottom || scrollLocked ? -1 : 0}
-                onClick={handleScrollToBottomButtonClick}
-                aria-label="回到底部"
-                data-slot="scroll-to-bottom-btn"
+            <CorridorColumn>
+              <div
                 className={cn(
-                  'inline-flex h-8 items-center gap-1.5 rounded-full border border-border bg-card px-3 text-[12.5px] font-medium text-foreground shadow-sm tx-fast hover:bg-accent',
-                  atBottom || scrollLocked
-                    ? 'pointer-events-none'
-                    : 'pointer-events-auto cursor-pointer',
+                  'transition-[opacity,transform] duration-150 ease-[cubic-bezier(0.2,0,0,1)]',
+                  atBottom || scrollLocked ? 'translate-y-2 opacity-0' : 'translate-y-0 opacity-100',
                 )}
               >
-                <ArrowDown className="size-3.5 text-muted-foreground" strokeWidth={1.75} />
-                <span>回到底部</span>
-              </button>
-            </div>
+                <button
+                  type="button"
+                  tabIndex={atBottom || scrollLocked ? -1 : 0}
+                  onClick={handleScrollToBottomButtonClick}
+                  aria-label="回到底部"
+                  data-slot="scroll-to-bottom-btn"
+                  className={cn(
+                    'inline-flex h-8 items-center gap-1.5 rounded-full border border-border bg-card px-3 text-[12.5px] font-medium text-foreground shadow-sm tx-fast hover:bg-accent',
+                    atBottom || scrollLocked
+                      ? 'pointer-events-none'
+                      : 'pointer-events-auto cursor-pointer',
+                  )}
+                >
+                  <ArrowDown className="size-3.5 text-muted-foreground" strokeWidth={1.75} />
+                  <span>回到底部</span>
+                </button>
+              </div>
+            </CorridorColumn>
           </div>
         );
       })()}
@@ -1358,6 +1506,7 @@ export const ChatTimeline = React.memo(function ChatTimeline({
 // ==============================
 
 const TOP_LAZY_LOAD_THRESHOLD_PX = 120; // 向上滚动接近顶部时自动触发历史懒加载的像素阈值
+const TURN_SETTLE_LAYOUT_WINDOW_MS = 320; // 轮次结算时吸收单帧 DOM 高度收缩-回弹的短暂过渡护栏（ms）
 
 // 当会话既无已提交轮次又无进行中轮次与待审批请求时展示的居中空状态提示。
 const EmptySessionPlaceholder = React.memo(function EmptySessionPlaceholder() {

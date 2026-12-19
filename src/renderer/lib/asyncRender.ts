@@ -233,41 +233,72 @@ export function useProgressiveTailStart(
   const [state, setState] = React.useState<{
     readonly key: string | number;
     readonly unlockedTail: number;
+    readonly fullyUnlocked: boolean;
   }>(() => ({
     key: resetKey,
     unlockedTail: bypass ? safeTotal : Math.min(safeTotal, initialTail),
+    fullyUnlocked: bypass,
   }));
 
-  const unlockedTail = bypass
-    ? safeTotal
-    : state.key === resetKey
-      ? Math.min(safeTotal, Math.max(initialTail, state.unlockedTail))
-      : Math.min(safeTotal, initialTail);
+  // 同作用域一旦完成全量解锁，后续新块追加（如一轮对话提交落入历史区）不再将顶部已挂载块回退成估算 Spacer，
+  // 防止顶部高度瞬间塌陷引发视口向上跳滚。
+  const alreadyUnlocked = state.key === resetKey && state.fullyUnlocked;
+  const unlockedTail =
+    bypass || alreadyUnlocked
+      ? safeTotal
+      : state.key === resetKey
+        ? Math.min(safeTotal, Math.max(initialTail, state.unlockedTail))
+        : Math.min(safeTotal, initialTail);
 
   React.useEffect(() => {
-    if (bypass) {
-      if (state.key !== resetKey || state.unlockedTail !== safeTotal) {
-        setState({ key: resetKey, unlockedTail: safeTotal });
+    if (bypass || alreadyUnlocked) {
+      if (state.key !== resetKey || state.unlockedTail !== safeTotal || !state.fullyUnlocked) {
+        setState({ key: resetKey, unlockedTail: safeTotal, fullyUnlocked: true });
       }
       return;
     }
     if (state.key !== resetKey) {
-      setState({ key: resetKey, unlockedTail: Math.min(safeTotal, initialTail) });
+      setState({
+        key: resetKey,
+        unlockedTail: Math.min(safeTotal, initialTail),
+        fullyUnlocked: false,
+      });
       return;
     }
     if (unlockedTail >= safeTotal) {
+      if (!state.fullyUnlocked) {
+        setState({ key: resetKey, unlockedTail: safeTotal, fullyUnlocked: true });
+      }
       return;
     }
     return scheduleAfterPaintTransition(() => {
       setState((prev) => {
         if (prev.key !== resetKey) {
-          return { key: resetKey, unlockedTail: Math.min(safeTotal, initialTail) };
+          return {
+            key: resetKey,
+            unlockedTail: Math.min(safeTotal, initialTail),
+            fullyUnlocked: false,
+          };
         }
         const nextTail = Math.min(safeTotal, prev.unlockedTail + stepBatch);
-        return nextTail === prev.unlockedTail ? prev : { key: resetKey, unlockedTail: nextTail };
+        const nextFullyUnlocked = nextTail >= safeTotal;
+        return nextTail === prev.unlockedTail && nextFullyUnlocked === prev.fullyUnlocked
+          ? prev
+          : { key: resetKey, unlockedTail: nextTail, fullyUnlocked: nextFullyUnlocked };
       });
     }, 1);
-  }, [bypass, initialTail, resetKey, safeTotal, state.key, state.unlockedTail, stepBatch, unlockedTail]);
+  }, [
+    alreadyUnlocked,
+    bypass,
+    initialTail,
+    resetKey,
+    safeTotal,
+    state.fullyUnlocked,
+    state.key,
+    state.unlockedTail,
+    stepBatch,
+    unlockedTail,
+  ]);
 
   return Math.max(0, safeTotal - unlockedTail);
 }
