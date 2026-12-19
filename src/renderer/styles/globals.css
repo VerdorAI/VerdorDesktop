@@ -1014,6 +1014,41 @@ html[data-motion="off"] .verdor-spine-running {
   color: var(--verdor-plum);
 }
 
+/* 侧栏多标签紧凑堆叠模式：不透明实底防叠片透色，保持 54px 行高与双主题清爽层次（design/0067） */
+.verdor-tag-stack-front.verdor-tag-neutral,
+.verdor-tag-stack-layer.verdor-tag-neutral {
+  background: color-mix(in srgb, var(--foreground) 7%, var(--card));
+}
+
+.verdor-tag-stack-front.verdor-tag-bamboo,
+.verdor-tag-stack-layer.verdor-tag-bamboo {
+  background: color-mix(in srgb, var(--primary) 15%, var(--card));
+}
+
+.verdor-tag-stack-front.verdor-tag-lapis,
+.verdor-tag-stack-layer.verdor-tag-lapis {
+  background: color-mix(in srgb, var(--verdor-lapis) 16%, var(--card));
+}
+
+.verdor-tag-stack-front.verdor-tag-amber,
+.verdor-tag-stack-layer.verdor-tag-amber {
+  background: color-mix(in srgb, var(--verdor-amber) 15%, var(--card));
+}
+
+.verdor-tag-stack-front.verdor-tag-vermilion,
+.verdor-tag-stack-layer.verdor-tag-vermilion {
+  background: color-mix(in srgb, var(--destructive) 15%, var(--card));
+}
+
+.verdor-tag-stack-front.verdor-tag-plum,
+.verdor-tag-stack-layer.verdor-tag-plum {
+  background: color-mix(in srgb, var(--verdor-plum) 15%, var(--card));
+}
+
+.verdor-tag-stack-layer {
+  border-left-width: 0;
+}
+
 /* ============================================================================
  * 0019 纯对话主区实时工作态矢量动效与背景氛围层（100% 语义令牌，遵循 data-motion）
  * ========================================================================== */

@@ -953,22 +953,48 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
                                 执行中
                               </StatusMicroBadge>
                             ) : primaryTag && PrimaryTagIcon && primaryTagColor ? (
-                              <span className="flex shrink-0 items-center gap-1">
-                                <span
-                                  data-slot="session-sidebar-tag"
-                                  className={cn(
-                                    'inline-flex h-[17px] max-w-[88px] items-center gap-1 truncate rounded-sm px-1.5 text-[10.5px] leading-none',
-                                    primaryTagColor.pillClassName,
-                                  )}
-                                >
-                                  <PrimaryTagIcon
-                                    className="size-[10px] shrink-0 opacity-90"
-                                    strokeWidth={1.85}
-                                  />
-                                  <span className="truncate">{primaryTag.name}</span>
+                              <span
+                                data-slot={tags.length > 1 ? 'session-sidebar-tag-stack' : 'session-sidebar-tag-wrap'}
+                                data-tag-count={tags.length}
+                                className="flex shrink-0 items-center"
+                              >
+                                <span className="relative inline-flex items-center">
+                                  <span
+                                    data-slot="session-sidebar-tag"
+                                    className={cn(
+                                      'relative z-[3] inline-flex h-[17px] max-w-[88px] items-center gap-1 truncate rounded-sm px-1.5 text-[10.5px] leading-none',
+                                      primaryTagColor.pillClassName,
+                                      tags.length > 1 && 'verdor-tag-stack-front',
+                                    )}
+                                  >
+                                    <PrimaryTagIcon
+                                      className="size-[10px] shrink-0 opacity-90"
+                                      strokeWidth={1.85}
+                                    />
+                                    <span className="truncate">{primaryTag.name}</span>
+                                  </span>
+                                  {tags.slice(1, 3).map((extraTag, stackIdx) => {
+                                    const extraColor = resolveTagColorOption(extraTag.colorToken);
+                                    return (
+                                      <span
+                                        key={extraTag.tagId || `${extraTag.name}-${stackIdx}`}
+                                        aria-hidden="true"
+                                        data-slot="session-sidebar-tag-stack-layer"
+                                        className={cn(
+                                          'relative -ml-[4px] inline-block h-[17px] w-[8px] shrink-0 rounded-r-sm',
+                                          stackIdx === 0 ? 'z-[2]' : 'z-[1] opacity-85',
+                                          extraColor.pillClassName,
+                                          'verdor-tag-stack-layer',
+                                        )}
+                                      />
+                                    );
+                                  })}
                                 </span>
                                 {tags.length > 1 ? (
-                                  <span className="font-mono text-[9.5px] text-muted-foreground/80 tabular">
+                                  <span
+                                    data-slot="session-sidebar-tag-stack-count"
+                                    className="ml-1 font-mono text-[9.5px] text-muted-foreground/85 tabular"
+                                  >
                                     +{tags.length - 1}
                                   </span>
                                 ) : null}

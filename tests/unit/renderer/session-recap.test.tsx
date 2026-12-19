@@ -12,7 +12,7 @@ import { useSessionStore } from '@/stores/session.store';
 
 const recap: SessionRecap = {
   throughTurnId: 'turn-1', throughSeq: '9007199254740993', generatedUnixMs: '1700000000000',
-  partial: true, done: ['<b>已验证</b>'], next: ['准备上线'], blockers: [],
+  partial: true, done: ['<b>已验证</b>'], next: ['准备上线'], blockers: [], nextActions: [], appliedTagChanges: [],
 };
 const snapshot = normalizeConnectSessionSnapshot({ recap });
 
@@ -26,15 +26,16 @@ function install(getSessionSnapshot: ReturnType<typeof vi.fn>, clearSessionRecap
 afterEach(() => resetVerdorClientForTests());
 
 describe('Bamboo 对话回顾', () => {
-  it('只显示当前状况与下一步两栏、忽略旧阻塞字段，模型输出按纯文本呈现', () => {
+  it('只显示精简进展要点、移除下一步与小标题、忽略旧阻塞字段，模型输出按纯文本呈现', () => {
     const html = renderToStaticMarkup(
       <RecapContent recap={{ ...recap, blockers: ['不应展示的历史阻塞'] }} />,
     );
     expect(html).toContain('最近几轮');
     expect(html).toContain('2023-11-14T22:13:20.000Z');
-    expect(html).toContain('当前状况');
+    expect(html).not.toContain('当前状况');
     expect(html).toContain('&lt;b&gt;已验证&lt;/b&gt;');
-    expect(html).toContain('下一步');
+    expect(html).not.toContain('下一步');
+    expect(html).not.toContain('准备上线');
     expect(html).not.toContain('阻碍');
     expect(html).not.toContain('阻塞');
     expect(html).not.toContain('不应展示的历史阻塞');

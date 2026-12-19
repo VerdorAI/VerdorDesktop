@@ -17,27 +17,23 @@ import { useSessionStore } from '@/stores/session.store';
 // 导出回顾正文与悬浮预览组件
 // ==============================
 
-const groups = [['done', '当前状况'], ['next', '下一步']] as const;
-
-/** 仅呈现有内容的分组，不解析模型返回的标记。 */
+/** 仅呈现对话进展要点（无「下一步」列、无冗余小标题），不解析模型返回的标记。 */
 export function RecapContent({ recap }: { recap: SessionRecap }) {
   const generated = new Date(Number(recap.generatedUnixMs));
+  const doneItems = Array.isArray(recap.done) ? recap.done : [];
   return (
-    <div className="select-text space-y-2 break-words">
+    <div className="select-text space-y-1.5 break-words">
       <p className="text-muted-foreground">
         {recap.partial ? '最近几轮' : '截至来源回合'}
         {generated.getTime() > 0 && (
           <time dateTime={generated.toISOString()}> · {generated.toLocaleString()} 生成</time>
         )}
       </p>
-      {groups.map(([key, label]) => recap[key].length > 0 && (
-        <div key={key}>
-          <p className="font-medium">{label}</p>
-          <ul className="list-disc pl-4">
-            {recap[key].map((item, index) => <li key={index}>{item}</li>)}
-          </ul>
-        </div>
-      ))}
+      {doneItems.length > 0 && (
+        <ul className="list-disc space-y-0.5 pl-4">
+          {doneItems.map((item, index) => <li key={index}>{item}</li>)}
+        </ul>
+      )}
     </div>
   );
 }
@@ -85,7 +81,7 @@ function VisibleRecap({ sessionId, preview }: { sessionId: string; preview: bool
   }), [sessionId]);
 
   const recap = model?.recap;
-  if (!recap || !groups.some(([key]) => recap[key].length)) return null;
+  if (!recap || !Array.isArray(recap.done) || recap.done.length === 0) return null;
   const source = turnIndex >= 0 ? `第 ${turnIndex + 1} 轮` : '来源回合';
   return (
     <details

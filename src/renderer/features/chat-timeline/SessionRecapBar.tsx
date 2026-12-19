@@ -1,24 +1,32 @@
 /**
- * `[Renderer]` 挂载于对话时间轴底部的两栏虚线框会话回顾组件（`design/0067`）。
+ * `[Renderer]` 挂载于对话时间轴底部的单栏虚线框会话回顾、标签变更轻反馈与「下一步推荐」直发按钮组件（`design/0067`）。
  *
  * @remarks
  * - 面向全部顶层非归档主会话（不限于 Bamboo），与侧栏悬浮详情共用 `stores/session-recap` 资源；
- * - 仅呈现「当前状况（`done`）」与「下一步（`next`）」两栏，不显示阻塞/风险栏；
- * - 生成完成后在时间轴最下方以温和虚线框呈现两栏要点；一旦用户发送下一句内容或新轮次启动，
- *   虚线框立即消失，且在为新轮次生成新回顾前绝不回闪旧轮次回顾；
- * - 严格遵守 `spec/0007`（面向用户自然中文文案）与 `spec/0008`（100% 语义 Token、无左竖线、
+ * - 对话回顾仅呈现精简要点列表（无「下一步」列、无冗余分组标题）；
+ * - 若本轮结束存在已有标签自动增删，在回顾框内部底部以无边框、无底色行直接呈现并支持一键撤回
+ *   （当关闭自动回顾而无外框包裹时，则以轻虚线外框独立承托）；
+ * - 若开启「下一步推荐」，在回顾虚线框正下方渲染 2–3 枚可点击快捷按钮，点击后直接作为用户消息发送
+ *   （不清空输入舱正在编写的草稿），同时立即隐匿旧回顾与推荐按钮；
+ * - 严格遵守 `spec/0007`（仅面向用户感知，零底层机制外露）与 `spec/0008`（100% 语义 Token、无左竖线、
  *   正文 `select-text` 与交互控件 `select-none`、无 `transition-all` / `ease-in`、`m.*` 动效）。
  */
 
 import * as React from 'react';
 import { m } from 'motion/react';
 import {
+  ArrowRight,
   ChevronDown,
+  CornerDownRight,
   FileText,
   Loader2,
   RefreshCw,
+  RotateCcw,
+  Tags,
   Trash2,
 } from 'lucide-react';
+import type { SessionRecapTagChange__Output } from '@shared/types/index';
+import { resolveTagColorOption } from '@/features/sidebar/tagRegistry';
 import { formatRelativeTime } from '@/lib/format';
 import { resolveVelvetTransition, SPRING_VELVET_CARD } from '@/lib/motion';
 import { cn } from '@/lib/utils';
@@ -34,24 +42,28 @@ import { useSessionStore } from '@/stores/session.store';
 import { useUiStore } from '@/stores/ui.store';
 
 // ==============================
-// 导出属性契约与纯显隐判定辅助
+// 导出属性契约与纯显隐/还原辅助
 // ==============================
 
 /** {@link SessionRecapBar} 组件输入属性。 */
 export interface SessionRecapBarProps {
   /** 目标顶层主会话 ID。 */
   readonly sessionId: string;
-  /** 回顾框当前是否可见（非 `null`）时的状态回调，供父级同步隐藏空态触发入口。 */
+  /** 回顾或推荐区当前是否可见时的状态回调，供父级同步隐藏空态触发入口。 */
   readonly onVisibilityChange?: (visible: boolean) => void;
-  /** 初始是否展开两栏正文，默认 `true`（生成后直接在虚线框内完整呈现当前状况与下一步）。 */
+  /** 点击「下一步推荐」按钮时直接作为用户消息发送的回调；返回 `true` 表示已受理发出。 */
+  readonly onSendSuggestedPrompt?: (prompt: string) => Promise<boolean> | boolean;
+  /** 外部阻断态下（如断线、审批阻塞或待确认接续）禁用推荐按钮直发。 */
+  readonly sendSuggestedPromptDisabled?: boolean;
+  /** 初始是否展开回顾正文，默认 `true`。 */
   readonly defaultExpanded?: boolean;
   /** 外层附加类名。 */
   readonly className?: string;
 }
 
-/** 时间轴底部虚线回顾框的纯显隐判定输入。 */
+/** 时间轴底部回顾与推荐区的纯显隐判定输入。 */
 export interface TimelineSessionRecapVisibilityInput {
-  /** 当前最新回顾正文。 */
+  /** 当前最新回顾与推荐载荷。 */
   readonly recap: SessionRecap | null | undefined;
   /** 服务端回顾调度与生成状态。 */
   readonly status: SessionRecapStatus | null | undefined;
@@ -67,22 +79,27 @@ export interface TimelineSessionRecapVisibilityInput {
   readonly dismissedRecapKey: string | null;
 }
 
-/** 时间轴底部虚线回顾框的显隐裁决结果。 */
+/** 时间轴底部回顾与推荐区的显隐裁决结果。 */
 export interface TimelineSessionRecapVisibility {
-  /** 是否渲染虚线回顾框。 */
+  /** 是否渲染整体区块。 */
   readonly visible: boolean;
-  /** 是否展示回顾正文（「当前状况」与「下一步」）。 */
+  /** 是否展示回顾、标签轻反馈或下一步推荐正文。 */
   readonly showRecapContent: boolean;
-  /** 是否展示刷新/生成中状态。 */
+  /** 是否展示手动刷新中的过渡状态。 */
   readonly showGenerating: boolean;
-  /** 是否展示失败提示与重试入口。 */
+  /** 是否展示失败提示与重试入口（保持静默恒为 `false`）。 */
   readonly showFailed: boolean;
 }
 
-/** 判断回顾对象是否包含可展示的「当前状况」或「下一步」要点（不包含阻塞栏）。 */
+/** 判断回顾对象是否包含可展示的进展要点、下一步推荐或本轮标签变更。 */
 export function hasSessionRecapContent(recap: SessionRecap | null | undefined): boolean {
   if (!recap) return false;
-  return recap.done.length > 0 || recap.next.length > 0;
+  const doneCount = Array.isArray(recap.done) ? recap.done.length : 0;
+  const nextActionsCount = Array.isArray(recap.nextActions) ? recap.nextActions.length : 0;
+  const tagChangesCount = Array.isArray(recap.appliedTagChanges)
+    ? recap.appliedTagChanges.length
+    : 0;
+  return doneCount > 0 || nextActionsCount > 0 || tagChangesCount > 0;
 }
 
 /** 为单版回顾构造稳定版本标识键，用于区分旧回顾与新一轮刚生成的回顾。 */
@@ -92,14 +109,35 @@ export function buildSessionRecapIdentityKey(recap: SessionRecap | null | undefi
 }
 
 /**
- * 裁决时间轴底部虚线回顾框的可见性与展示子态。
+ * 基于会话当前标签 ID 集合与本轮 AI 变更记录，计算点击「撤回此次标签变更」后的目标标签 ID 集合。
+ */
+export function computeRevertedTagIds(
+  currentTagIds: readonly string[],
+  appliedTagChanges: readonly SessionRecapTagChange__Output[],
+): string[] {
+  const next = new Set(currentTagIds.map((id) => id.trim()).filter(Boolean));
+  for (const change of appliedTagChanges) {
+    const tagId = (change.tagId ?? '').trim();
+    if (!tagId) continue;
+    const action = (change.action ?? '').trim().toLowerCase();
+    if (action === 'add') {
+      next.delete(tagId);
+    } else if (action === 'remove') {
+      next.add(tagId);
+    }
+  }
+  return Array.from(next);
+}
+
+/**
+ * 裁决时间轴底部回顾与下一步推荐区的可见性与展示子态。
  *
  * @remarks
  * - 发送下一句后（`isTurnRunning` 为真或当前回顾键命中 `dismissedRecapKey`）立即隐藏；
  * - 若已有新轮次落入 `committedTurns`（`lastCommittedTurnId !== recap.throughTurnId`），
- *   旧轮次回顾保持隐藏，绝不在新轮次完成后的静默等待期内回闪；
- * - 后台静默排期（`SCHEDULED`）、自动生成期以及任何生成失败态均保持静默（仅写日志，不展示错误框或重试按钮），
- *   仅在生成成功且包含正文时展示虚线框，用户手动刷新（`refreshing === true`）时保留过渡反馈。
+ *   旧轮次回顾与推荐保持隐藏，绝不在新轮次完成后的静默等待期内回闪；
+ * - 后台静默排期（`SCHEDULED`）、自动生成期以及任何生成失败态均保持静默（仅写日志），
+ *   仅在生成成功且包含可呈现内容时展示，用户手动刷新（`refreshing === true`）时保留过渡反馈。
  */
 export function shouldShowTimelineSessionRecap(
   input: TimelineSessionRecapVisibilityInput,
@@ -123,12 +161,12 @@ export function shouldShowTimelineSessionRecap(
   );
   const dismissedCurrent = Boolean(
     input.dismissedRecapKey !== null &&
-      (currentKey === input.dismissedRecapKey || (!currentKey && input.dismissedRecapKey === '__idle_send__')),
+      (currentKey === input.dismissedRecapKey ||
+        (!currentKey && input.dismissedRecapKey === '__idle_send__')),
   );
 
   const showRecapContent = hasContent && !isStaleForLatestTurn && !dismissedCurrent;
   const showGenerating = Boolean(input.refreshing);
-  // 生成失败保持完全静默（仅记录日志），不向界面弹出失败条、角标或重试按钮。
   const showFailed = false;
 
   return {
@@ -140,37 +178,87 @@ export function shouldShowTimelineSessionRecap(
 }
 
 // ==============================
-// 私有两栏定义与资源快照类型
+// 私有类型与标签变更行辅助组件
 // ==============================
-
-const RECAP_COLUMNS = [
-  {
-    key: 'done',
-    label: '当前状况',
-    dotClass: 'bg-primary',
-    titleClass: 'text-foreground',
-  },
-  {
-    key: 'next',
-    label: '下一步',
-    dotClass: 'bg-[var(--verdor-lapis)]',
-    titleClass: 'text-foreground',
-  },
-] as const;
 
 type RecapModelSnapshot = ReturnType<Resource['getState']> &
   Pick<Resource, 'refreshNow' | 'clear'>;
 
+interface TagChangeStripProps {
+  readonly changes: readonly SessionRecapTagChange__Output[];
+  readonly undoing: boolean;
+  readonly standalone: boolean;
+  readonly onUndo: () => void;
+}
+
+const TagChangeStrip: React.FC<TagChangeStripProps> = ({
+  changes,
+  undoing,
+  standalone,
+  onUndo,
+}) => {
+  return (
+    <div
+      data-slot="session-recap-tag-changes"
+      data-standalone={standalone ? 'true' : 'false'}
+      className={cn(
+        'flex flex-wrap items-center gap-1.5 text-[11.5px] text-muted-foreground',
+        standalone
+          ? 'w-full rounded-xl border border-dashed border-border/80 bg-secondary/20 px-3.5 py-2'
+          : 'pt-1',
+      )}
+    >
+      <Tags className="size-3.5 shrink-0 text-muted-foreground/85" strokeWidth={1.75} aria-hidden="true" />
+      <span className="shrink-0">会话标签已同步</span>
+      {changes.map((ch, idx) => {
+        const isRemove = (ch.action ?? '').trim().toLowerCase() === 'remove';
+        const colorOpt = resolveTagColorOption(ch.colorToken);
+        return (
+          <span
+            key={`${ch.tagId || ch.name}-${ch.action}-${idx}`}
+            data-slot="session-recap-tag-change-pill"
+            data-action={isRemove ? 'remove' : 'add'}
+            className={cn(
+              'inline-flex h-[18px] items-center gap-0.5 rounded-sm px-1.5 text-[10.5px] font-medium leading-none',
+              colorOpt.pillClassName,
+              isRemove && 'line-through opacity-75',
+            )}
+          >
+            <span aria-hidden="true">{isRemove ? '−' : '+'}</span>
+            <span>{ch.name}</span>
+          </span>
+        );
+      })}
+      <button
+        type="button"
+        data-slot="session-recap-undo-tags-btn"
+        disabled={undoing}
+        onClick={onUndo}
+        className="ml-auto inline-flex h-5.5 shrink-0 cursor-pointer items-center gap-1 rounded-md px-1.5 text-[11px] text-muted-foreground tx-fast hover:bg-accent hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
+      >
+        {undoing ? (
+          <Loader2 className="size-3 animate-spin" strokeWidth={1.75} aria-hidden="true" />
+        ) : (
+          <RotateCcw className="size-3" strokeWidth={1.75} aria-hidden="true" />
+        )}
+        <span>{undoing ? '正在撤回…' : '撤回此次标签变更'}</span>
+      </button>
+    </div>
+  );
+};
+
 // ==============================
-// 导出时间轴底部虚线回顾框组件
+// 导出时间轴底部回顾与推荐组件
 // ==============================
 
 /**
- * `[Renderer]` 挂载于主对话时间轴最底部的两栏虚线框会话回顾组件。
+ * `[Renderer]` 挂载于主对话时间轴最底部的精简单栏虚线回顾框、标签变更轻反馈与「下一步推荐」直发按钮组件。
  */
 export const SessionRecapBar: React.FC<SessionRecapBarProps> = ({
   sessionId,
   onVisibilityChange,
+  onSendSuggestedPrompt,
+  sendSuggestedPromptDisabled = false,
   defaultExpanded = true,
   className,
 }) => {
@@ -194,19 +282,34 @@ export const SessionRecapBar: React.FC<SessionRecapBarProps> = ({
   const [model, setModel] = React.useState<RecapModelSnapshot | null>(null);
   const [expanded, setExpanded] = React.useState(defaultExpanded);
   const [dismissedRecapKey, setDismissedRecapKey] = React.useState<string | null>(null);
+  const [undoneTagKey, setUndoneTagKey] = React.useState<string | null>(null);
+  const [undoingTags, setUndoingTags] = React.useState(false);
+  const [sendingActionIndex, setSendingActionIndex] = React.useState<number | null>(null);
 
   const prevSessionIdRef = React.useRef(sessionId);
   const prevSendNonceRef = React.useRef(userSendScrollNonce);
   const latestRecapKeyRef = React.useRef('');
+  const mountedRef = React.useRef(true);
+
+  React.useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   React.useEffect(() => {
     setExpanded(defaultExpanded);
     setDismissedRecapKey(null);
+    setUndoneTagKey(null);
+    setUndoingTags(false);
+    setSendingActionIndex(null);
     setModel(null);
     prevSessionIdRef.current = sessionId;
-    prevSendNonceRef.current = useSessionStore.getState().activeSessionId === sessionId
-      ? useSessionStore.getState().userSendScrollNonce
-      : 0;
+    prevSendNonceRef.current =
+      useSessionStore.getState().activeSessionId === sessionId
+        ? useSessionStore.getState().userSendScrollNonce
+        : 0;
     return observeRecap(sessionId, (resource) => {
       setModel({
         ...resource.getState(),
@@ -230,7 +333,7 @@ export const SessionRecapBar: React.FC<SessionRecapBarProps> = ({
         ? null
         : dismissedRecapKey;
 
-  // 用户在当前会话发送下一句内容时，立即隐匿当前回顾虚线框，不等后端流帧往返。
+  // 用户在当前会话发送下一句内容时，立即隐匿当前回顾与推荐按钮，不等后端流帧往返。
   React.useEffect(() => {
     if (prevSessionIdRef.current === sessionId && userSendScrollNonce > prevSendNonceRef.current) {
       setDismissedRecapKey(latestRecapKeyRef.current || '__idle_send__');
@@ -260,7 +363,19 @@ export const SessionRecapBar: React.FC<SessionRecapBarProps> = ({
     dismissedRecapKey: effectiveDismissedRecapKey,
   });
 
-  const visible = Boolean(model && visibility.visible);
+  const doneItems = showableArray(recap?.done);
+  const nextActions = showableArray(recap?.nextActions);
+  const rawTagChanges = Array.isArray(recap?.appliedTagChanges) ? recap!.appliedTagChanges : [];
+  const activeTagChanges =
+    undoneTagKey && undoneTagKey === currentRecapKey ? [] : rawTagChanges;
+
+  const hasRecapBox = visibility.showGenerating || (visibility.showRecapContent && doneItems.length > 0);
+  const hasVisibleNextActions = visibility.showRecapContent && nextActions.length > 0;
+  const hasVisibleTagChanges = visibility.showRecapContent && activeTagChanges.length > 0;
+
+  const visible = Boolean(
+    model && visibility.visible && (hasRecapBox || hasVisibleNextActions || hasVisibleTagChanges),
+  );
 
   React.useEffect(() => {
     onVisibilityChange?.(visible);
@@ -271,11 +386,12 @@ export const SessionRecapBar: React.FC<SessionRecapBarProps> = ({
   }
 
   const { showRecapContent, showGenerating } = visibility;
-  const previewText = showRecapContent
-    ? recap!.done[0] || recap!.next[0] || ''
-    : showGenerating
-      ? '正在整理对话回顾…'
-      : '';
+  const previewText =
+    showRecapContent && doneItems.length > 0
+      ? doneItems[0]!
+      : showGenerating
+        ? '正在整理对话回顾…'
+        : '';
 
   const generatedUnixMs = Number(recap?.generatedUnixMs ?? 0);
   const generatedDate =
@@ -291,7 +407,7 @@ export const SessionRecapBar: React.FC<SessionRecapBarProps> = ({
   const cardTransition = resolveVelvetTransition(resolvedMotionMode, SPRING_VELVET_CARD);
 
   const handleToggleExpand = () => {
-    if (!showRecapContent) return;
+    if (!showRecapContent || doneItems.length === 0) return;
     setExpanded((prev) => !prev);
   };
 
@@ -300,212 +416,301 @@ export const SessionRecapBar: React.FC<SessionRecapBarProps> = ({
     void model.refreshNow();
   };
 
+  const handleUndoTagChanges = async () => {
+    if (undoingTags || activeTagChanges.length === 0) return;
+    setUndoingTags(true);
+    try {
+      const store = useSessionStore.getState();
+      const summary =
+        store.sessions.find((s) => s.sessionId === sessionId) ??
+        (store.view.session?.sessionId === sessionId ? store.view.session : null);
+      const currentTagIds = (summary?.tags ?? [])
+        .map((t) => t.tagId)
+        .filter((id): id is string => Boolean(id));
+      const revertedTagIds = computeRevertedTagIds(currentTagIds, activeTagChanges);
+      await store.updateSessionMetadata({
+        sessionId,
+        updateTags: true,
+        tagIds: revertedTagIds,
+      });
+      if (!mountedRef.current) return;
+      setUndoneTagKey(currentRecapKey || '__undone__');
+      useUiStore.getState().pushToast('已撤回本次标签变更');
+    } catch (err) {
+      if (!mountedRef.current) return;
+      useUiStore
+        .getState()
+        .pushToast(err instanceof Error ? err.message : '撤回标签变更失败，请重试', 'error');
+    } finally {
+      if (mountedRef.current) {
+        setUndoingTags(false);
+      }
+    }
+  };
+
+  const handleClickNextAction = async (text: string, index: number) => {
+    const trimmed = text.trim();
+    if (!trimmed || !onSendSuggestedPrompt || sendSuggestedPromptDisabled || sendingActionIndex !== null) {
+      return;
+    }
+    setSendingActionIndex(index);
+    try {
+      const sent = await onSendSuggestedPrompt(trimmed);
+      if (mountedRef.current && sent) {
+        setDismissedRecapKey(currentRecapKey || '__idle_send__');
+      }
+    } finally {
+      if (mountedRef.current) {
+        setSendingActionIndex(null);
+      }
+    }
+  };
+
   return (
     <m.div
       data-slot="session-recap-bar"
       data-presentation="timeline-footer-dashed"
       data-recap-state={
-        showGenerating
-          ? 'generating'
-          : showRecapContent
-            ? 'ready'
-            : 'idle'
+        showGenerating ? 'generating' : showRecapContent ? 'ready' : 'idle'
       }
       initial={resolvedMotionMode === 'full' ? { opacity: 0, y: 6 } : false}
       animate={{ opacity: 1, y: 0 }}
       transition={cardTransition}
-      className={cn('mt-4 mb-1 w-full select-none', className)}
+      className={cn('mt-4 mb-1 w-full space-y-2 select-none', className)}
     >
-      <div
-        data-slot="session-recap-dashed-frame"
-        className="w-full rounded-xl border border-dashed border-border/80 bg-secondary/25 px-3.5 py-2.5"
-      >
-        {/* 顶行：标题、元信息与轻量操作 */}
+      {/* 1. 单栏虚线对话回顾框（仅当存在回顾要点或手动刷新中时渲染） */}
+      {hasRecapBox ? (
         <div
-          data-slot="session-recap-summary-row"
-          className="flex min-h-6 items-center justify-between gap-2"
+          data-slot="session-recap-dashed-frame"
+          className="w-full rounded-xl border border-dashed border-border/80 bg-secondary/25 px-3.5 py-2.5"
         >
-          <div className="flex min-w-0 flex-1 items-center gap-2">
-            {showGenerating ? (
-              <Loader2
-                className="size-3.5 shrink-0 animate-spin text-primary"
-                strokeWidth={1.75}
-                aria-hidden="true"
-              />
-            ) : (
-              <FileText
-                className="size-3.5 shrink-0 text-primary"
-                strokeWidth={1.75}
-                aria-hidden="true"
-              />
-            )}
-
-            <span className="shrink-0 text-[12px] font-medium text-foreground">对话回顾</span>
-
-            {!showRecapContent || !expanded ? (
-              previewText ? (
-                <span
-                  data-slot="session-recap-preview-text"
-                  className="min-w-0 flex-1 truncate text-[12px] text-muted-foreground"
-                >
-                  {previewText}
-                </span>
-              ) : null
-            ) : (
-              <div className="flex min-w-0 items-center gap-1.5 text-[11px] text-muted-foreground">
-                {recap!.partial ? <span className="shrink-0">最近几轮</span> : null}
-                {generatedDate ? (
-                  <time
-                    dateTime={generatedDate.toISOString()}
-                    className="truncate tabular-nums"
-                  >
-                    {recap!.partial ? '· ' : ''}
-                    {formatRelativeTime(generatedUnixMs)} 更新
-                  </time>
-                ) : null}
-              </div>
-            )}
-
-            {showRecapContent && !expanded ? (
-              <span
-                data-slot="session-recap-counts"
-                className="hidden shrink-0 items-center gap-1 font-mono text-[11px] text-muted-foreground tabular-nums sm:inline-flex"
-              >
-                <span>当前状况 {recap!.done.length}</span>
-                <span aria-hidden="true">·</span>
-                <span>下一步 {recap!.next.length}</span>
-              </span>
-            ) : null}
-
-            {showRecapContent && showGenerating ? (
-              <span
-                data-slot="session-recap-inline-status"
-                className="shrink-0 rounded-sm bg-primary/12 px-1.5 py-0.5 text-[10.5px] font-medium text-primary"
-              >
-                正在更新…
-              </span>
-            ) : null}
-          </div>
-
-          <div className="flex shrink-0 items-center gap-1">
-            {showRecapContent ? (
-              <>
-                <button
-                  type="button"
-                  data-slot="session-recap-refresh-btn"
-                  aria-label="刷新对话回顾"
-                  disabled={showGenerating || model.clearing}
-                  onClick={handleRefreshNow}
-                  className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-md px-2 text-[11.5px] text-muted-foreground tx-fast hover:bg-accent hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
-                >
-                  <RefreshCw
-                    className={cn('size-3', showGenerating && 'animate-spin')}
-                    strokeWidth={1.75}
-                    aria-hidden="true"
-                  />
-                  <span>刷新</span>
-                </button>
-
-                <button
-                  type="button"
-                  data-slot="session-recap-clear-btn"
-                  aria-label="清除对话回顾"
-                  disabled={model.clearing}
-                  onClick={() => void model.clear()}
-                  className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-md px-2 text-[11.5px] text-muted-foreground tx-fast hover:bg-destructive/10 hover:text-destructive disabled:cursor-not-allowed disabled:opacity-50"
-                >
-                  <Trash2 className="size-3" strokeWidth={1.75} aria-hidden="true" />
-                  <span>{model.clearing ? '清除中…' : '清除'}</span>
-                </button>
-
-                <button
-                  type="button"
-                  data-slot="session-recap-toggle-btn"
-                  aria-expanded={expanded}
-                  onClick={handleToggleExpand}
-                  className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-md px-1.5 text-[11.5px] font-medium text-muted-foreground tx-fast hover:bg-accent hover:text-foreground"
-                >
-                  <span>{expanded ? '收起' : '展开'}</span>
-                  <ChevronDown
-                    className={cn(
-                      'size-3.5 transition-transform duration-150 ease-out',
-                      expanded && 'rotate-180',
-                    )}
-                    strokeWidth={1.75}
-                    aria-hidden="true"
-                  />
-                </button>
-              </>
-            ) : null}
-          </div>
-        </div>
-
-        {/* 两栏主体：当前状况 + 下一步（默认展开，支持零弹跳 CSS Grid 0fr <-> 1fr 收起） */}
-        {showRecapContent ? (
           <div
-            data-slot="session-recap-collapse"
-            data-expanded={expanded ? 'true' : 'false'}
-            aria-hidden={!expanded}
-            className={cn(
-              'grid',
-              collapseMotionClass,
-              expanded ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0',
-            )}
+            data-slot="session-recap-summary-row"
+            className="flex min-h-6 items-center justify-between gap-2"
           >
-            <div className="overflow-hidden">
-              <div data-slot="session-recap-body" className="space-y-2 pt-2.5">
-                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                  {RECAP_COLUMNS.map((col) => {
-                    const items = recap![col.key];
-                    return (
-                      <div
-                        key={col.key}
-                        data-slot={`session-recap-col-${col.key}`}
-                        className="min-w-0 rounded-lg bg-background/60 px-3 py-2"
-                      >
-                        <div className="mb-1.5 flex items-center gap-1.5 text-[11.5px] font-medium">
-                          <span
-                            aria-hidden="true"
-                            className={cn('size-1.5 shrink-0 rounded-full', col.dotClass)}
-                          />
-                          <span className={col.titleClass}>{col.label}</span>
-                          <span className="font-mono text-[10.5px] font-normal text-muted-foreground tabular-nums">
-                            {items.length}
-                          </span>
-                        </div>
-                        {items.length > 0 ? (
-                          <ul className="select-text space-y-1 text-[12px] leading-relaxed text-foreground/90">
-                            {items.map((item, idx) => (
-                              <li key={idx} className="break-words pl-2.5 -indent-2.5">
-                                <span
-                                  aria-hidden="true"
-                                  className="mr-1.5 text-muted-foreground/75"
-                                >
-                                  •
-                                </span>
-                                {item}
-                              </li>
-                            ))}
-                          </ul>
-                        ) : (
-                          <p className="text-[11.5px] text-muted-foreground/75">暂无</p>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
+            <div className="flex min-w-0 flex-1 items-center gap-2">
+              {showGenerating ? (
+                <Loader2
+                  className="size-3.5 shrink-0 animate-spin text-primary"
+                  strokeWidth={1.75}
+                  aria-hidden="true"
+                />
+              ) : (
+                <FileText
+                  className="size-3.5 shrink-0 text-primary"
+                  strokeWidth={1.75}
+                  aria-hidden="true"
+                />
+              )}
 
-                {model.failed ? (
-                  <p role="alert" className="text-[11.5px] text-destructive">
-                    未能清除回顾，请重试。
-                  </p>
-                ) : null}
-              </div>
+              <span className="shrink-0 text-[12px] font-medium text-foreground">对话回顾</span>
+
+              {!showRecapContent || doneItems.length === 0 || !expanded ? (
+                previewText ? (
+                  <span
+                    data-slot="session-recap-preview-text"
+                    className="min-w-0 flex-1 truncate text-[12px] text-muted-foreground"
+                  >
+                    {previewText}
+                  </span>
+                ) : null
+              ) : (
+                <div className="flex min-w-0 items-center gap-1.5 text-[11px] text-muted-foreground">
+                  {recap?.partial ? <span className="shrink-0">最近几轮</span> : null}
+                  {generatedDate ? (
+                    <time
+                      dateTime={generatedDate.toISOString()}
+                      className="truncate tabular-nums"
+                    >
+                      {recap?.partial ? '· ' : ''}
+                      {formatRelativeTime(generatedUnixMs)} 更新
+                    </time>
+                  ) : null}
+                </div>
+              )}
+
+              {showRecapContent && doneItems.length > 0 && showGenerating ? (
+                <span
+                  data-slot="session-recap-inline-status"
+                  className="shrink-0 rounded-sm bg-primary/12 px-1.5 py-0.5 text-[10.5px] font-medium text-primary"
+                >
+                  正在更新…
+                </span>
+              ) : null}
+            </div>
+
+            <div className="flex shrink-0 items-center gap-1">
+              {showRecapContent && doneItems.length > 0 ? (
+                <>
+                  <button
+                    type="button"
+                    data-slot="session-recap-refresh-btn"
+                    aria-label="刷新对话回顾"
+                    disabled={showGenerating || model.clearing}
+                    onClick={handleRefreshNow}
+                    className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-md px-2 text-[11.5px] text-muted-foreground tx-fast hover:bg-accent hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    <RefreshCw
+                      className={cn('size-3', showGenerating && 'animate-spin')}
+                      strokeWidth={1.75}
+                      aria-hidden="true"
+                    />
+                    <span>刷新</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    data-slot="session-recap-clear-btn"
+                    aria-label="清除对话回顾"
+                    disabled={model.clearing}
+                    onClick={() => void model.clear()}
+                    className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-md px-2 text-[11.5px] text-muted-foreground tx-fast hover:bg-destructive/10 hover:text-destructive disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    <Trash2 className="size-3" strokeWidth={1.75} aria-hidden="true" />
+                    <span>{model.clearing ? '清除中…' : '清除'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    data-slot="session-recap-toggle-btn"
+                    aria-expanded={expanded}
+                    onClick={handleToggleExpand}
+                    className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-md px-1.5 text-[11.5px] font-medium text-muted-foreground tx-fast hover:bg-accent hover:text-foreground"
+                  >
+                    <span>{expanded ? '收起' : '展开'}</span>
+                    <ChevronDown
+                      className={cn(
+                        'size-3.5 transition-transform duration-150 ease-out',
+                        expanded && 'rotate-180',
+                      )}
+                      strokeWidth={1.75}
+                      aria-hidden="true"
+                    />
+                  </button>
+                </>
+              ) : null}
             </div>
           </div>
-        ) : null}
-      </div>
+
+          {showRecapContent && doneItems.length > 0 ? (
+            <div
+              data-slot="session-recap-collapse"
+              data-expanded={expanded ? 'true' : 'false'}
+              aria-hidden={!expanded}
+              className={cn(
+                'grid',
+                collapseMotionClass,
+                expanded ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0',
+              )}
+            >
+              <div className="overflow-hidden">
+                <div data-slot="session-recap-body" className="space-y-2 pt-2">
+                  <ul
+                    data-slot="session-recap-done-list"
+                    className="select-text space-y-1 text-[12px] leading-relaxed text-foreground/90"
+                  >
+                    {doneItems.map((item, idx) => (
+                      <li key={idx} className="break-words pl-2.5 -indent-2.5">
+                        <span
+                          aria-hidden="true"
+                          className="mr-1.5 text-muted-foreground/75"
+                        >
+                          •
+                        </span>
+                        {item}
+                      </li>
+                    ))}
+                  </ul>
+
+                  {/* 回顾框内部包裹时：无 border、无底色直接呈现本轮标签变更轻反馈 */}
+                  {hasVisibleTagChanges ? (
+                    <TagChangeStrip
+                      changes={activeTagChanges}
+                      undoing={undoingTags}
+                      standalone={false}
+                      onUndo={() => void handleUndoTagChanges()}
+                    />
+                  ) : null}
+
+                  {model.failed ? (
+                    <p role="alert" className="text-[11.5px] text-destructive">
+                      未能清除回顾，请重试。
+                    </p>
+                  ) : null}
+                </div>
+              </div>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+
+      {/* 2. 独立标签变更轻反馈（仅当未开启自动回顾而上方无外框包裹时使用轻虚线框承托） */}
+      {!hasRecapBox && hasVisibleTagChanges ? (
+        <TagChangeStrip
+          changes={activeTagChanges}
+          undoing={undoingTags}
+          standalone
+          onUndo={() => void handleUndoTagChanges()}
+        />
+      ) : null}
+
+      {/* 3. 对话回顾下方的「下一步推荐」快捷直发按钮组 */}
+      {hasVisibleNextActions ? (
+        <div
+          data-slot="session-next-actions"
+          role="group"
+          aria-label="下一步推荐"
+          className="flex flex-wrap items-center gap-2"
+        >
+          {nextActions.map((action, idx) => {
+            const isSendingThis = sendingActionIndex === idx;
+            const disabled =
+              sendSuggestedPromptDisabled ||
+              !onSendSuggestedPrompt ||
+              sendingActionIndex !== null;
+            return (
+              <button
+                key={`${action}-${idx}`}
+                type="button"
+                data-slot="session-next-action-btn"
+                disabled={disabled}
+                onClick={() => void handleClickNextAction(action, idx)}
+                className="group/na inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-lg border border-border/85 bg-card/90 px-3 py-1.5 text-left text-[12px] text-foreground shadow-2xs tx-fast hover:border-primary/45 hover:bg-accent/55 disabled:cursor-not-allowed disabled:opacity-55"
+              >
+                {isSendingThis ? (
+                  <Loader2
+                    className="size-3.5 shrink-0 animate-spin text-primary"
+                    strokeWidth={1.75}
+                    aria-hidden="true"
+                  />
+                ) : (
+                  <CornerDownRight
+                    className="size-3.5 shrink-0 text-primary/80"
+                    strokeWidth={1.75}
+                    aria-hidden="true"
+                  />
+                )}
+                <span className="min-w-0 break-words leading-snug">{action}</span>
+                <ArrowRight
+                  className="size-3 shrink-0 text-muted-foreground/70 transition-transform duration-150 ease-out group-hover/na:translate-x-0.5 group-hover/na:text-primary"
+                  strokeWidth={1.75}
+                  aria-hidden="true"
+                />
+              </button>
+            );
+          })}
+        </div>
+      ) : null}
     </m.div>
   );
 };
 SessionRecapBar.displayName = 'SessionRecapBar';
+
+// ==============================
+// 私有字符串数组清洗辅助
+// ==============================
+
+function showableArray(raw: readonly string[] | null | undefined): string[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.map((item) => item.trim()).filter(Boolean);
+}

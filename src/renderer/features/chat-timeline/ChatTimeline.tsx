@@ -95,10 +95,14 @@ export interface ChatTimelineProps {
   onScrollToBottomClick?: () => void;
   /** 用户点击「回到底部」并抵达底部后触发（用于避免平滑滚动中途被 `scrollLocked` 截断）。 */
   onScrollToBottomSettled?: () => void;
-  /** 是否在时间轴最底部展示当前主对话的虚线回顾框（顶层非归档主会话为 `true`）。 */
+  /** 是否在时间轴最底部展示当前主对话的虚线回顾框与下一步推荐（顶层非归档主会话为 `true`）。 */
   showSessionRecap?: boolean;
   /** 时间轴底部虚线回顾框显隐变化回调（供父级控制空态手动触发按钮）。 */
   onRecapVisibilityChange?: (visible: boolean) => void;
+  /** 点击「下一步推荐」按钮时直接作为用户消息发送的回调（不触碰输入舱草稿）。 */
+  onSendSuggestedPrompt?: (prompt: string) => Promise<boolean> | boolean;
+  /** 当前是否禁用「下一步推荐」直发按钮（如断线、待审批或待确认跨渠道接续）。 */
+  sendSuggestedPromptDisabled?: boolean;
   /** 附加到最外层滚动容器的自定义样式类名。 */
   className?: string;
 }
@@ -134,6 +138,8 @@ export const ChatTimeline = React.memo(function ChatTimeline({
   onScrollToBottomSettled,
   showSessionRecap = false,
   onRecapVisibilityChange,
+  onSendSuggestedPrompt,
+  sendSuggestedPromptDisabled = false,
   className,
 }: ChatTimelineProps) {
   const activeSessionId = useSessionStore((s) => s.activeSessionId);
@@ -1224,6 +1230,8 @@ export const ChatTimeline = React.memo(function ChatTimeline({
                   key={`recap:${activeSessionId}`}
                   sessionId={activeSessionId}
                   onVisibilityChange={onRecapVisibilityChange}
+                  onSendSuggestedPrompt={onSendSuggestedPrompt}
+                  sendSuggestedPromptDisabled={sendSuggestedPromptDisabled}
                 />
               ) : null}
               {!firstMessage && !isPendingInitialReveal && committedTurns.length === 0 ? (

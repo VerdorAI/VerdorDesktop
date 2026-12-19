@@ -476,7 +476,12 @@ export class ConfigRpcService {
               ? res.supportedFeatures
               : [],
             recentActivities: Array.isArray(res?.recentActivities)
-              ? res.recentActivities
+              ? res.recentActivities.map((entry) => ({
+                  ...entry,
+                  includedFeatures: Array.isArray(entry?.includedFeatures)
+                    ? entry.includedFeatures
+                    : [],
+                }))
               : [],
           });
         },

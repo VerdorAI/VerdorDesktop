@@ -1022,6 +1022,9 @@ export const BambooControlCard: React.FC<BambooControlCardProps> = ({
                             const timeLabel = formatRelativeTime(
                               Number(entry.timestampUnixMs ?? 0),
                             );
+                            const includedFeatures = Array.isArray(entry.includedFeatures)
+                              ? entry.includedFeatures.filter((item) => item.trim().length > 0)
+                              : [];
                             return (
                               <li
                                 key={entry.id || `${entry.feature}-${entry.timestampUnixMs}-${idx}`}
@@ -1042,6 +1045,21 @@ export const BambooControlCard: React.FC<BambooControlCardProps> = ({
                                     <span className="text-[11px] text-muted-foreground">
                                       {formatPlatformActivityTriggerLabel(entry.trigger)}
                                     </span>
+                                    {includedFeatures.length > 0 ? (
+                                      <span
+                                        data-slot="bamboo-capability-activity-subfeatures"
+                                        className="flex flex-wrap items-center gap-1"
+                                      >
+                                        {includedFeatures.map((subKey) => (
+                                          <span
+                                            key={subKey}
+                                            className="rounded-sm bg-background/80 px-1.5 py-0.5 text-[10px] text-muted-foreground"
+                                          >
+                                            {formatPlatformCapabilityLabel(subKey)}
+                                          </span>
+                                        ))}
+                                      </span>
+                                    ) : null}
                                   </div>
                                   <span className="shrink-0 font-mono text-[10.5px] text-muted-foreground tabular-nums">
                                     {timeLabel}

@@ -728,6 +728,7 @@ describe('BambooControlCard 双角色总控与搜索/目录联动', () => {
           errorCode: '',
           message: '',
           timestampUnixMs: String(Date.now() - 30_000),
+          includedFeatures: [],
         },
         {
           id: 'act-2',
@@ -742,6 +743,7 @@ describe('BambooControlCard 双角色总控与搜索/目录联动', () => {
           errorCode: 'timeout',
           message: '高阶能力模型响应超时',
           timestampUnixMs: String(Date.now() - 120_000),
+          includedFeatures: [],
         },
       ],
     };

@@ -27,10 +27,11 @@ export type BambooThinkingLevel = (typeof BAMBOO_THINKING_OPTIONS)[number]['valu
 /** 旧版守护进程增量探测的三项辅助能力键名。 */
 export type BambooAssistanceKey = 'project_rename' | 'project_description' | 'session_recap';
 
-/** 全部 7 项平台内置高阶能力键名联合类型（`design/0067`）。 */
+/** 全部 8 项平台内置高阶能力键名联合类型（`design/0067`）。 */
 export type BambooCapabilityFeatureKey =
   | 'auto_title'
   | 'session_recap'
+  | 'next_action_suggestions'
   | 'auto_tag'
   | 'context_summary'
   | 'commit_assist'
@@ -45,7 +46,7 @@ export interface BambooCapabilityFeatureItem {
 }
 
 /**
- * 全部 7 项平台内置高阶能力的权威展示清单（按统一展示顺序排列，覆盖全部主对话，`design/0067`）。
+ * 全部 8 项平台内置高阶能力的权威展示清单（按 2×4 对称网格顺序排列，覆盖全部主对话，`design/0067`）。
  */
 export const PLATFORM_CAPABILITY_FEATURES: readonly BambooCapabilityFeatureItem[] = [
   {
@@ -56,12 +57,17 @@ export const PLATFORM_CAPABILITY_FEATURES: readonly BambooCapabilityFeatureItem[
   {
     key: 'session_recap',
     label: '自动回顾',
-    description: '所有主对话完成并停顿片刻后发送上次回顾与近期可见问答，整理当前状况与下一步，随时可刷新或清除。',
+    description: '所有主对话完成并停顿片刻后整理当前进展与已确认结论，随时可刷新或清除。',
+  },
+  {
+    key: 'next_action_suggestions',
+    label: '下一步推荐',
+    description: '对话结束后在回顾下方提供 2–3 个可直接点击发送的后续建议，快速承接下一步操作。',
   },
   {
     key: 'auto_tag',
     label: '智能标签建议',
-    description: '所有主对话首轮完成后或按需仅从已有标签中推荐添加或移除会话标签，不会自动新建、修改或删除标签。',
+    description: '对话结束后可从已有标签中自动添加或移除会话标签，也可按需推荐；不会自动新建、修改或删除全局标签定义。',
   },
   {
     key: 'context_summary',
@@ -128,11 +134,12 @@ export function resolveSupportedPlatformCapabilityFeatures(
   return BAMBOO_CAPABILITY_FEATURES;
 }
 
-/** 将后台调用记录中的能力键名映射为自然中文标签（严禁向界面裸露内部键名）。 */
+/** 将后台调用记录中的能力键名映射为自然中文标签（严禁向界面裸露内部键名或底层机制词）。 */
 export function formatPlatformCapabilityLabel(feature?: string | null): string {
   const key = (feature ?? '').trim();
   const matched = FEATURE_BY_KEY.get(key as BambooCapabilityFeatureKey);
   if (matched) return matched.label;
+  if (key === 'post_turn_bundle') return '对话整理';
   if (key === 'capability_test') return '模型测试调用';
   if (key === 'diagnostic_assist') return '异常原因辅助分析';
   return '平台高阶能力';

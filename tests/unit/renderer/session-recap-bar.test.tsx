@@ -52,6 +52,7 @@ import type { TimelineTurn } from '@/entities/timeline/index';
 import {
   SessionRecapBar,
   buildSessionRecapIdentityKey,
+  computeRevertedTagIds,
   hasSessionRecapContent,
   shouldShowTimelineSessionRecap,
 } from '@/features/chat-timeline/SessionRecapBar';
@@ -69,8 +70,27 @@ const SAMPLE_RECAP: SessionRecap = {
   generatedUnixMs: '1734500000000',
   partial: false,
   done: ['完成底座参数净化', '打通 <b>自动标题</b>'],
-  next: ['验证时间轴底部虚线回顾框'],
+  next: ['历史废弃下一步字段不应显示'],
   blockers: ['不应展示的历史阻塞项'],
+  nextActions: ['补充后端单次合并单测', '双主题复核侧栏堆叠'],
+  appliedTagChanges: [
+    {
+      tagId: 'tag-opt',
+      name: '进阶优化',
+      icon: 'sparkles',
+      colorToken: 'bamboo',
+      action: 'add',
+      reason: '涉及架构优化',
+    },
+    {
+      tagId: 'tag-bug',
+      name: '缺陷排查',
+      icon: 'bug',
+      colorToken: 'vermilion',
+      action: 'remove',
+      reason: '已转为优化阶段',
+    },
+  ],
 };
 
 function makeCommittedTurn(turnId: string): TimelineTurn {
@@ -152,16 +172,22 @@ afterEach(() => {
   useSessionStore.getState().reset();
 });
 
-describe('SessionRecapBar 时间轴底部两栏虚线回顾框与发送自动消失策略', () => {
-  it('纯判定：忽略仅含 blockers 的旧回顾，支持发送隐匿、运行态隐藏与跨轮防回闪', () => {
+describe('SessionRecapBar 单栏虚线回顾框、无边框标签轻反馈与下一步推荐直发按钮', () => {
+  it('纯判定：忽略仅含废弃 next/blockers 的旧回顾，支持发送隐匿、运行态隐藏、跨轮防回闪与标签撤回还原', () => {
     expect(
       hasSessionRecapContent({
         ...SAMPLE_RECAP,
         done: [],
-        next: [],
+        next: ['旧版废弃下一步'],
         blockers: ['旧阻塞'],
+        nextActions: [],
+        appliedTagChanges: [],
       }),
     ).toBe(false);
+
+    expect(
+      computeRevertedTagIds(['tag-opt', 'tag-keep'], SAMPLE_RECAP.appliedTagChanges),
+    ).toEqual(['tag-keep', 'tag-bug']);
 
     const readyKey = buildSessionRecapIdentityKey(SAMPLE_RECAP);
 
@@ -282,12 +308,13 @@ describe('SessionRecapBar 时间轴底部两栏虚线回顾框与发送自动消
     harness.unmount();
   });
 
-  it('生成后默认展开两栏虚线框（仅当前状况与下一步，零阻塞），支持收起、刷新与清除', async () => {
+  it('生成后默认展开精简单栏回顾框（无下一步列、无当前状况小标题、框内无边框标签变更与下方直发按钮），支持收起、刷新、撤回标签、直发与清除', async () => {
     const refreshSessionRecap = vi.fn(async () => ({
       recap: {
         ...SAMPLE_RECAP,
         generatedUnixMs: '1734500100000',
-        next: ['已完成全量回归'],
+        done: ['已完成全量回归'],
+        nextActions: ['启动实机验收'],
       },
       status: {
         state: 'SESSION_RECAP_STATE_READY' as const,
@@ -297,13 +324,49 @@ describe('SessionRecapBar 时间轴底部两栏虚线回顾框与发送自动消
       },
     }));
     const clearSessionRecap = vi.fn(async () => undefined);
+    const updateSessionMetadata = vi.fn(async () =>
+      makeSessionSummary({
+        sessionId: 'sess-ready',
+        tags: [],
+      }),
+    );
+    const onSendSuggestedPrompt = vi.fn(async () => true);
+
     setVerdorClientForTests({
       getSessionSnapshot: vi.fn(async () => makeSnapshot(SAMPLE_RECAP, null)),
       refreshSessionRecap,
       clearSessionRecap,
+      updateSessionMetadata,
     } as unknown as VerdorClient);
     useSessionStore.setState({
       activeSessionId: 'sess-ready',
+      sessions: [
+        makeSessionSummary({
+          sessionId: 'sess-ready',
+          tags: [
+            {
+              tagId: 'tag-opt',
+              name: '进阶优化',
+              icon: 'sparkles',
+              colorToken: 'bamboo',
+              origin: 'TAG_ORIGIN_AI',
+              taggedByModel: 'openai/gpt-4o-mini',
+              reason: '优化',
+              createdUnixMs: '1',
+            },
+            {
+              tagId: 'tag-keep',
+              name: '架构',
+              icon: 'layers',
+              colorToken: 'lapis',
+              origin: 'TAG_ORIGIN_USER',
+              taggedByModel: '',
+              reason: '',
+              createdUnixMs: '1',
+            },
+          ],
+        }),
+      ],
       committedTurns: [makeCommittedTurn('turn-3')],
       activeTurn: null,
       userSendScrollNonce: 0,
@@ -319,6 +382,7 @@ describe('SessionRecapBar 时间轴底部两栏虚线回顾框与发送自动消
     const harness = mountHookHarness(hookBridge, SessionRecapBar, {
       sessionId: 'sess-ready',
       onVisibilityChange,
+      onSendSuggestedPrompt,
     });
     const expandedHtml = renderToStaticMarkup(harness.rerender() as React.ReactElement);
 
@@ -328,11 +392,10 @@ describe('SessionRecapBar 时间轴底部两栏虚线回顾框与发送自动消
     expect(expandedHtml).toContain('border-dashed');
     expect(expandedHtml).toContain('data-expanded="true"');
     expect(expandedHtml).toContain('grid-rows-[1fr]');
-    expect(expandedHtml).toContain('当前状况');
-    expect(expandedHtml).toContain('下一步');
-    expect(expandedHtml).toContain('data-slot="session-recap-col-done"');
-    expect(expandedHtml).toContain('data-slot="session-recap-col-next"');
-    expect(expandedHtml).not.toContain('data-slot="session-recap-col-blockers"');
+    expect(expandedHtml).toContain('data-slot="session-recap-done-list"');
+    expect(expandedHtml).not.toContain('当前状况');
+    expect(expandedHtml).not.toContain('data-slot="session-recap-col-next"');
+    expect(expandedHtml).not.toContain('历史废弃下一步字段不应显示');
     expect(expandedHtml).not.toContain('阻塞');
     expect(expandedHtml).not.toContain('不应展示的历史阻塞项');
     expect(expandedHtml).toContain('&lt;b&gt;自动标题&lt;/b&gt;');
@@ -340,7 +403,19 @@ describe('SessionRecapBar 时间轴底部两栏虚线回顾框与发送自动消
     expect(expandedHtml).not.toContain('transition-all');
     expect(expandedHtml).not.toContain('ease-in');
 
-    // 点击收起 -> CSS Grid 1fr -> 0fr，顶行显示单行预览与两栏计数
+    // 回顾框内包裹的标签轻反馈无外层 border/bg
+    expect(expandedHtml).toContain('data-slot="session-recap-tag-changes"');
+    expect(expandedHtml).toContain('data-standalone="false"');
+    expect(expandedHtml).toContain('会话标签已同步');
+    expect(expandedHtml).toContain('进阶优化');
+    expect(expandedHtml).toContain('缺陷排查');
+
+    // 下方渲染「下一步推荐」快捷直发按钮
+    expect(expandedHtml).toContain('data-slot="session-next-actions"');
+    expect(expandedHtml).toContain('补充后端单次合并单测');
+    expect(expandedHtml).toContain('双主题复核侧栏堆叠');
+
+    // 点击收起 -> CSS Grid 1fr -> 0fr，顶行仅显示首条预览，无计数
     const toggleBtn = findElement(
       harness.getTree(),
       (el) => el.props['data-slot'] === 'session-recap-toggle-btn',
@@ -350,11 +425,34 @@ describe('SessionRecapBar 时间轴底部两栏虚线回顾框与发送自动消
     const collapsedHtml = renderToStaticMarkup(harness.rerender() as React.ReactElement);
     expect(collapsedHtml).toContain('data-expanded="false"');
     expect(collapsedHtml).toContain('grid-rows-[0fr]');
-    expect(collapsedHtml).toContain('当前状况 2');
-    expect(collapsedHtml).toContain('下一步 1');
-    expect(collapsedHtml).not.toContain('阻塞');
+    expect(collapsedHtml).not.toContain('当前状况');
 
-    // 点击刷新 -> 调 refreshSessionRecap 并更新摘要
+    // 点击撤回标签变更 -> 调用 updateSessionMetadata 原子还原标签并隐匿提示行
+    const tagStripEl = findElement(
+      harness.getTree(),
+      (el) => typeof el.type === 'function' && typeof el.props.onUndo === 'function',
+    );
+    expect(tagStripEl).not.toBeNull();
+    const renderedTagStrip = (
+      tagStripEl!.type as (props: Record<string, unknown>) => React.ReactNode
+    )(tagStripEl!.props);
+    const undoTagsBtn = findElement(
+      renderedTagStrip,
+      (el) => el.props['data-slot'] === 'session-recap-undo-tags-btn',
+    );
+    expect(undoTagsBtn).not.toBeNull();
+    (undoTagsBtn!.props.onClick as () => void)();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(updateSessionMetadata).toHaveBeenCalledWith({
+      sessionId: 'sess-ready',
+      updateTags: true,
+      tagIds: ['tag-keep', 'tag-bug'],
+    });
+    const afterUndoHtml = renderToStaticMarkup(harness.rerender() as React.ReactElement);
+    expect(afterUndoHtml).not.toContain('data-slot="session-recap-tag-changes"');
+
+    // 点击刷新 -> 调 refreshSessionRecap 并更新摘要与推荐按钮
     const refreshBtn = findElement(
       harness.getTree(),
       (el) => el.props['data-slot'] === 'session-recap-refresh-btn',
@@ -363,6 +461,7 @@ describe('SessionRecapBar 时间轴底部两栏虚线回顾框与发送自动消
     const refreshedHtml = renderToStaticMarkup(harness.rerender() as React.ReactElement);
     expect(refreshSessionRecap).toHaveBeenCalledWith('sess-ready');
     expect(refreshedHtml).toContain('已完成全量回归');
+    expect(refreshedHtml).toContain('启动实机验收');
 
     // 点击清除 -> 调 clearSessionRecap 并回到 null 零占位态
     const clearBtn = findElement(
@@ -373,6 +472,84 @@ describe('SessionRecapBar 时间轴底部两栏虚线回顾框与发送自动消
     expect(clearSessionRecap).toHaveBeenCalledWith('sess-ready');
     expect(harness.rerender()).toBeNull();
 
+    harness.unmount();
+
+    // 独立验证点击「下一步推荐」按钮 -> 直接发送并立刻隐匿旧回顾与推荐按钮
+    beginRecapSelection('sess-ready-send')(SAMPLE_RECAP, {
+      state: 'SESSION_RECAP_STATE_READY',
+      updatedUnixMs: '1734500000000',
+      errorCode: '',
+      errorMessage: '',
+    });
+    useSessionStore.setState({
+      activeSessionId: 'sess-ready-send',
+      committedTurns: [makeCommittedTurn('turn-3')],
+      activeTurn: null,
+      userSendScrollNonce: 0,
+    });
+    const sendHarness = mountHookHarness(hookBridge, SessionRecapBar, {
+      sessionId: 'sess-ready-send',
+      onSendSuggestedPrompt,
+    });
+    sendHarness.rerender();
+    const nextActionBtn = findElement(
+      sendHarness.getTree(),
+      (el) => el.props['data-slot'] === 'session-next-action-btn',
+    );
+    expect(nextActionBtn).not.toBeNull();
+    await (nextActionBtn!.props.onClick as () => Promise<void>)();
+    expect(onSendSuggestedPrompt).toHaveBeenCalledWith('补充后端单次合并单测');
+    expect(sendHarness.rerender()).toBeNull();
+    sendHarness.unmount();
+  });
+
+  it('关闭自动回顾时支持独立展示下一步推荐按钮与带轻虚线外框的标签变更轻反馈', () => {
+    const standaloneRecap: SessionRecap = {
+      throughTurnId: 'turn-5',
+      throughSeq: '50',
+      generatedUnixMs: '1734500500000',
+      partial: false,
+      done: [],
+      next: [],
+      blockers: [],
+      nextActions: ['只开下一步推荐时的直发按钮'],
+      appliedTagChanges: [
+        {
+          tagId: 'tag-opt',
+          name: '进阶优化',
+          icon: 'sparkles',
+          colorToken: 'bamboo',
+          action: 'add',
+          reason: '',
+        },
+      ],
+    };
+    setVerdorClientForTests({
+      getSessionSnapshot: vi.fn(async () => makeSnapshot(standaloneRecap, null)),
+    } as unknown as VerdorClient);
+    useSessionStore.setState({
+      activeSessionId: 'sess-standalone',
+      committedTurns: [makeCommittedTurn('turn-5')],
+      activeTurn: null,
+      userSendScrollNonce: 0,
+    });
+    beginRecapSelection('sess-standalone')(standaloneRecap, {
+      state: 'SESSION_RECAP_STATE_READY',
+      updatedUnixMs: '1734500500000',
+      errorCode: '',
+      errorMessage: '',
+    });
+
+    const harness = mountHookHarness(hookBridge, SessionRecapBar, {
+      sessionId: 'sess-standalone',
+      onSendSuggestedPrompt: vi.fn(async () => true),
+    });
+    const html = renderToStaticMarkup(harness.rerender() as React.ReactElement);
+    expect(html).not.toContain('data-slot="session-recap-dashed-frame"');
+    expect(html).toContain('data-slot="session-recap-tag-changes"');
+    expect(html).toContain('data-standalone="true"');
+    expect(html).toContain('border-dashed');
+    expect(html).toContain('只开下一步推荐时的直发按钮');
     harness.unmount();
   });
 
@@ -436,7 +613,7 @@ describe('SessionRecapBar 时间轴底部两栏虚线回顾框与发送自动消
     const reappearedHtml = renderToStaticMarkup(reappeared as React.ReactElement);
     expect(reappearedHtml).toContain('border-dashed');
     expect(reappearedHtml).toContain('已完成 turn-4 验证');
-    expect(reappearedHtml).toContain('准备双主题实机复核');
+    expect(reappearedHtml).not.toContain('准备双主题实机复核');
 
     harness.unmount();
   });
@@ -489,7 +666,7 @@ describe('SessionRecapBar 时间轴底部两栏虚线回顾框与发送自动消
     });
     const failedHtml = renderToStaticMarkup(harness.rerender() as React.ReactElement);
     expect(failedHtml).toContain('data-recap-state="ready"');
-    expect(failedHtml).toContain('验证时间轴底部虚线回顾框');
+    expect(failedHtml).toContain('完成底座参数净化');
     expect(failedHtml).not.toContain('更新失败');
     expect(failedHtml).not.toContain('模型响应超时');
     expect(failedHtml).not.toContain('data-slot="session-recap-retry-btn"');
@@ -502,7 +679,7 @@ describe('SessionRecapBar 时间轴底部两栏虚线回顾框与发送自动消
     const afterRefreshHtml = renderToStaticMarkup(harness.rerender() as React.ReactElement);
 
     expect(refreshSessionRecap).toHaveBeenCalledWith('sess-fail');
-    expect(afterRefreshHtml).toContain('验证时间轴底部虚线回顾框');
+    expect(afterRefreshHtml).toContain('完成底座参数净化');
     expect(afterRefreshHtml).not.toContain('暂不支持手动生成回顾');
     expect(afterRefreshHtml).not.toContain('更新失败');
     expect(warnSpy).toHaveBeenCalledWith(
@@ -512,7 +689,7 @@ describe('SessionRecapBar 时间轴底部两栏虚线回顾框与发送自动消
     harness.unmount();
   });
 
-  it('侧栏悬浮回顾卡同步仅渲染当前状况与下一步两栏，子会话保持隐藏', () => {
+  it('侧栏悬浮回顾卡同步仅渲染精简要点列表（无下一步与当前状况小标题），子会话保持隐藏', () => {
     setVerdorClientForTests({
       getSessionSnapshot: vi.fn(async () => makeSnapshot(SAMPLE_RECAP, null)),
     } as unknown as VerdorClient);
@@ -531,8 +708,8 @@ describe('SessionRecapBar 时间轴底部两栏虚线回顾框与发送自动消
     );
     const claudeHtml = renderToStaticMarkup(visibleRecapHarness.rerender() as React.ReactElement);
     expect(claudeHtml).toContain('data-slot="session-recap"');
-    expect(claudeHtml).toContain('当前状况');
-    expect(claudeHtml).toContain('下一步');
+    expect(claudeHtml).not.toContain('当前状况');
+    expect(claudeHtml).not.toContain('下一步');
     expect(claudeHtml).toContain('完成底座参数净化');
     expect(claudeHtml).not.toContain('阻碍');
     expect(claudeHtml).not.toContain('不应展示的历史阻塞项');
