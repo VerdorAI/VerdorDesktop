@@ -98,6 +98,8 @@ export class WebStreamHub {
     string,
     { generation: number; retryTimer: ReturnType<typeof setTimeout> | null }
   >();
+  // 跨重建流保留连续退避步数，仅在新流真正收到首帧或显式取消订阅时清零（BUG 0165）。
+  private readonly sessionReconnectStep = new Map<string, number>();
   private sessionRecoverySeq = 0;
   private sessionSnapshotFetcher:
     | ((sessionId: string) => Promise<GetSessionSnapshotResponse__Output>)
@@ -315,6 +317,16 @@ export class WebStreamHub {
     afterSeq: string | number,
     endpoint: ConnectEndpointConfig,
   ): { watching: boolean } {
+    this.sessionReconnectStep.delete(sessionId);
+    return this.openSessionStream(sessionId, afterSeq, endpoint, false);
+  }
+
+  private openSessionStream(
+    sessionId: string,
+    afterSeq: string | number,
+    endpoint: ConnectEndpointConfig,
+    isRecovery: boolean,
+  ): { watching: boolean } {
     const existing = this.sessionStreams.get(sessionId);
     if (existing) existing.abort();
 
@@ -323,7 +335,13 @@ export class WebStreamHub {
 
     // Connect-Web 服务端流入口（连接未建立或服务端关闭流时安全结束）
     if (endpoint.baseUrl) {
-      void this.consumeSessionStream(sessionId, String(afterSeq), endpoint, controller.signal);
+      void this.consumeSessionStream(
+        sessionId,
+        String(afterSeq),
+        endpoint,
+        controller.signal,
+        isRecovery,
+      );
     }
 
     return { watching: true };
@@ -331,6 +349,7 @@ export class WebStreamHub {
 
   /** 停止并移除指定会话的流订阅控制器与挂起恢复定时器。 */
   unwatchSession(sessionId: string): void {
+    this.sessionReconnectStep.delete(sessionId);
     this.cancelSessionRecovery(sessionId);
     const ctrl = this.sessionStreams.get(sessionId);
     if (ctrl) {
@@ -672,6 +691,7 @@ export class WebStreamHub {
     for (const sid of Array.from(this.sessionRecoveryBySession.keys())) {
       this.cancelSessionRecovery(sid);
     }
+    this.sessionReconnectStep.clear();
     for (const ctrl of this.sessionStreams.values()) {
       ctrl.abort();
     }
@@ -1489,10 +1509,20 @@ export class WebStreamHub {
     this.sessionRecoveryBySession.delete(sessionId);
   }
 
+  private nextSessionReconnectDelayMs(
+    sessionId: string,
+    delays: readonly number[],
+  ): number {
+    const step = this.sessionReconnectStep.get(sessionId) ?? 0;
+    this.sessionReconnectStep.set(sessionId, step + 1);
+    return delays[Math.min(step, delays.length - 1)];
+  }
+
   private beginSessionRecovery(
     sessionId: string,
     endpoint: ConnectEndpointConfig,
     reason: 'stream_gap' | 'reconnect',
+    initialDelayMs = 0,
   ): void {
     if (!this.sessionSnapshotFetcher || !endpoint.baseUrl) return;
     if (this.sessionRecoveryBySession.has(sessionId)) return;
@@ -1502,7 +1532,17 @@ export class WebStreamHub {
       this.sessionStreams.delete(sessionId);
     }
     const generation = ++this.sessionRecoverySeq;
-    this.sessionRecoveryBySession.set(sessionId, { generation, retryTimer: null });
+    const state = { generation, retryTimer: null as ReturnType<typeof setTimeout> | null };
+    this.sessionRecoveryBySession.set(sessionId, state);
+    if (initialDelayMs > 0) {
+      state.retryTimer = setTimeout(() => {
+        const cur = this.sessionRecoveryBySession.get(sessionId);
+        if (!cur || cur.generation !== generation) return;
+        cur.retryTimer = null;
+        void this.runSessionRecovery(sessionId, endpoint, reason, generation, 0);
+      }, initialDelayMs);
+      return;
+    }
     void this.runSessionRecovery(sessionId, endpoint, reason, generation, 0);
   }
 
@@ -1529,7 +1569,11 @@ export class WebStreamHub {
       for (const listener of this.snapshotRefreshListeners) {
         listener(payload);
       }
-      this.watchSession(sessionId, snapshot.latestSeq || '0', endpoint);
+      if (Number(snapshot.session?.archivedUnixMs ?? 0) > 0) {
+        this.sessionReconnectStep.delete(sessionId);
+        return;
+      }
+      this.openSessionStream(sessionId, snapshot.latestSeq || '0', endpoint, true);
     } catch (err) {
       const latest = this.sessionRecoveryBySession.get(sessionId);
       if (!latest || latest.generation !== generation) return;
@@ -1557,12 +1601,16 @@ export class WebStreamHub {
     afterSeq: string,
     endpoint: ConnectEndpointConfig,
     signal: AbortSignal,
+    isRecovery = false,
   ): Promise<void> {
     if (!endpoint.baseUrl) return;
 
     const url = `${endpoint.baseUrl}/verdor.core.v1.SessionService/WatchSession`;
     const bodyJson = JSON.stringify({ sessionId, afterSeq });
     let sawStreamGap = false;
+    let receivedAnyFrame = false;
+    const abortedBackoff = [500, 1_000, 2_000, 4_000, 8_000] as const;
+    const quickReconnectBackoff = [250, 500, 1_000, 2_000, 4_000, 8_000] as const;
 
     try {
       const fetcher = resolveEndpointFetcher(endpoint, url);
@@ -1588,13 +1636,21 @@ export class WebStreamHub {
 
       if (!response.ok || !response.body) {
         if (!signal.aborted) {
-          this.emitStreamError({
-            stream: 'session',
-            key: sessionId,
-            error: `WatchSession HTTP ${response.status}`,
-          });
+          const isLifecycleLockAborted = response.status === 409;
+          if (!isLifecycleLockAborted) {
+            this.emitStreamError({
+              stream: 'session',
+              key: sessionId,
+              error: `WatchSession HTTP ${response.status}`,
+            });
+          }
           if (this.sessionSnapshotFetcher) {
-            this.beginSessionRecovery(sessionId, endpoint, 'reconnect');
+            const delayMs = isLifecycleLockAborted
+              ? this.nextSessionReconnectDelayMs(sessionId, abortedBackoff)
+              : isRecovery
+                ? this.nextSessionReconnectDelayMs(sessionId, quickReconnectBackoff)
+                : 0;
+            this.beginSessionRecovery(sessionId, endpoint, 'reconnect', delayMs);
           }
         }
         return;
@@ -1609,6 +1665,10 @@ export class WebStreamHub {
       const decoder = new TextDecoder();
       const contentType = response.headers.get('Content-Type');
       const handleParsedFrame = (rawFrame: SessionServerFrame__Output) => {
+        if (!receivedAnyFrame) {
+          receivedAnyFrame = true;
+          this.sessionReconnectStep.delete(sessionId);
+        }
         const normalized = normalizeSessionServerFrame(rawFrame);
         this.frameBatcher.push(normalized);
         if (normalized.event === 'streamGap' && normalized.streamGap) {
@@ -1704,17 +1764,31 @@ export class WebStreamHub {
         this.frameBatcher.flush();
       }
       if (!signal.aborted && !sawStreamGap && this.sessionSnapshotFetcher) {
-        this.beginSessionRecovery(sessionId, endpoint, 'reconnect');
+        const delayMs =
+          isRecovery && !receivedAnyFrame
+            ? this.nextSessionReconnectDelayMs(sessionId, quickReconnectBackoff)
+            : 0;
+        this.beginSessionRecovery(sessionId, endpoint, 'reconnect', delayMs);
       }
     } catch (err) {
       if (!signal.aborted && !sawStreamGap) {
-        this.emitStreamError({
-          stream: 'session',
-          key: sessionId,
-          error: err instanceof Error ? err.message : String(err),
-        });
+        const msg = err instanceof Error ? err.message : String(err);
+        const isLifecycleLockAborted =
+          /\baborted\b|session lifecycle operation in progress/i.test(msg);
+        if (!isLifecycleLockAborted) {
+          this.emitStreamError({
+            stream: 'session',
+            key: sessionId,
+            error: msg,
+          });
+        }
         if (this.sessionSnapshotFetcher) {
-          this.beginSessionRecovery(sessionId, endpoint, 'reconnect');
+          const delayMs = isLifecycleLockAborted
+            ? this.nextSessionReconnectDelayMs(sessionId, abortedBackoff)
+            : isRecovery && !receivedAnyFrame
+              ? this.nextSessionReconnectDelayMs(sessionId, quickReconnectBackoff)
+              : 0;
+          this.beginSessionRecovery(sessionId, endpoint, 'reconnect', delayMs);
         }
       }
     }

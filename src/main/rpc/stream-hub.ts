@@ -115,6 +115,8 @@ interface SessionStreamEntry {
   stream: grpc.ClientReadableStream<SessionServerFrame__Output>; // 底层 gRPC 只读服务端流句柄
   lastSeq: bigint;                                               // 当前已观察到的最大帧序号
   nodeId: string;                                                // 订阅所在节点的 pool 键名
+  receivedData: boolean;                                         // 是否已收到至少一帧有效服务端推送
+  isRecovery: boolean;                                           // 是否为断流恢复自动重建的流
 }
 
 // ==============================
@@ -135,6 +137,7 @@ interface SessionStreamEntry {
  * 断开连接或退出应用时应调用 {@link stopAll}，幂等取消全部底层 gRPC 流并清理合并器定时器。
  */
 const STREAM_GAP_RETRY_DELAYS_MS = [500, 1_000, 2_000, 4_000, 8_000] as const;
+const QUICK_RECONNECT_RETRY_DELAYS_MS = [250, 500, 1_000, 2_000, 4_000, 8_000] as const;
 
 interface GapRecoveryState {
   generation: number;
@@ -146,6 +149,8 @@ export class RpcStreamHub extends EventEmitter {
   private readonly fetchSessionSnapshot: RpcStreamHubOptions['fetchSessionSnapshot'];
   private readonly coalescer: SessionStreamCoalescer;
   private readonly gapRecoveryBySession = new Map<string, GapRecoveryState>();
+  // 跨重建流保留连续退避步数，仅在新流真正收到首帧或显式取消订阅时清零，避免遇 ABORTED 独占锁零退避风暴（BUG 0165）。
+  private readonly sessionReconnectStep = new Map<string, number>();
   private gapRecoverySeq = 0;
 
   private noticesStream: grpc.ClientReadableStream<NoticeFrame__Output> | null = null;
@@ -377,18 +382,61 @@ export class RpcStreamHub extends EventEmitter {
     afterSeq: string | number = 0,
     nodeId?: string,
   ): void {
+    this.sessionReconnectStep.delete(sessionId);
+    this.openSessionWatchStream(sessionId, afterSeq, nodeId, false);
+  }
+
+  private detachSessionStream(sessionId: string): void {
+    this.cancelGapRecovery(sessionId);
+    this.coalescer.clear(sessionId);
+    const existing = this.sessionStreams.get(sessionId);
+    if (existing) {
+      this.sessionStreams.delete(sessionId);
+      try {
+        existing.stream.cancel();
+      } catch {
+        // 忽略取消底层流时可能出现的并发关闭异常
+      }
+    }
+  }
+
+  private nextSessionReconnectDelayMs(
+    sessionId: string,
+    delays: readonly number[],
+  ): number {
+    const step = this.sessionReconnectStep.get(sessionId) ?? 0;
+    this.sessionReconnectStep.set(sessionId, step + 1);
+    return delays[Math.min(step, delays.length - 1)];
+  }
+
+  private openSessionWatchStream(
+    sessionId: string,
+    afterSeq: string | number,
+    nodeId: string | undefined,
+    isRecovery: boolean,
+  ): void {
     const conn = this.pool.require('SessionService', nodeId);
-    this.unwatchSession(sessionId);
+    this.detachSessionStream(sessionId);
 
     const initialSeq = BigInt(afterSeq || 0);
     const stream = conn.session.watchSession(
       { sessionId, afterSeq: initialSeq.toString() },
       conn.buildMetadata(),
     );
-    const entry: SessionStreamEntry = { stream, lastSeq: initialSeq, nodeId: conn.nodeId };
+    const entry: SessionStreamEntry = {
+      stream,
+      lastSeq: initialSeq,
+      nodeId: conn.nodeId,
+      receivedData: false,
+      isRecovery,
+    };
     this.sessionStreams.set(sessionId, entry);
 
     stream.on('data', (frame: SessionServerFrame__Output) => {
+      if (!entry.receivedData) {
+        entry.receivedData = true;
+        this.sessionReconnectStep.delete(sessionId);
+      }
       const seqNum = BigInt(frame.seq || '0');
       if (seqNum > entry.lastSeq) {
         entry.lastSeq = seqNum;
@@ -416,18 +464,27 @@ export class RpcStreamHub extends EventEmitter {
       ) {
         return;
       }
-      this.emit('streamError', {
-        stream: 'session',
-        key: sessionId,
-        error: formatGrpcError(err).message,
-      });
-      // BUG 0109: 非 CANCELLED 的普通断流（UNAVAILABLE / INTERNAL 等）自动走快照重同步与指数退避重连，
-      // 严禁仅删流后永久失聪。
+      const isLifecycleLockAborted = err.code === grpc.status.ABORTED;
+      if (!isLifecycleLockAborted) {
+        this.emit('streamError', {
+          stream: 'session',
+          key: sessionId,
+          error: formatGrpcError(err).message,
+        });
+      }
+      // BUG 0109 / BUG 0165: 非 CANCELLED 的普通断流自动走快照重同步与重连；
+      // 遇 ABORTED（归档/删除生命周期独占锁）或恢复流未收首帧即连续断开时强制施加指数退避，
+      // 杜绝因只读 GetSessionSnapshot 立即成功而清零退避形成的 150ms 高频重连风暴。
       const active = this.sessionStreams.get(sessionId);
       if (active?.stream === stream) {
         this.sessionStreams.delete(sessionId);
         if (!this.gapRecoveryBySession.has(sessionId) && this.pool.has(entry.nodeId)) {
-          this.beginStreamGapRecovery(sessionId, entry.nodeId, 'reconnect');
+          const delayMs = isLifecycleLockAborted
+            ? this.nextSessionReconnectDelayMs(sessionId, STREAM_GAP_RETRY_DELAYS_MS)
+            : entry.isRecovery && !entry.receivedData
+              ? this.nextSessionReconnectDelayMs(sessionId, QUICK_RECONNECT_RETRY_DELAYS_MS)
+              : 0;
+          this.beginStreamGapRecovery(sessionId, entry.nodeId, 'reconnect', delayMs);
         }
       }
     });
@@ -438,7 +495,11 @@ export class RpcStreamHub extends EventEmitter {
       if (active?.stream === stream) {
         this.sessionStreams.delete(sessionId);
         if (!this.gapRecoveryBySession.has(sessionId) && this.pool.has(entry.nodeId)) {
-          this.beginStreamGapRecovery(sessionId, entry.nodeId, 'reconnect');
+          const delayMs =
+            entry.isRecovery && !entry.receivedData
+              ? this.nextSessionReconnectDelayMs(sessionId, QUICK_RECONNECT_RETRY_DELAYS_MS)
+              : 0;
+          this.beginStreamGapRecovery(sessionId, entry.nodeId, 'reconnect', delayMs);
         }
       }
     });
@@ -450,17 +511,8 @@ export class RpcStreamHub extends EventEmitter {
    * @param sessionId - 目标会话 ID
    */
   public unwatchSession(sessionId: string): void {
-    this.cancelGapRecovery(sessionId);
-    this.coalescer.clear(sessionId);
-    const existing = this.sessionStreams.get(sessionId);
-    if (existing) {
-      this.sessionStreams.delete(sessionId);
-      try {
-        existing.stream.cancel();
-      } catch {
-        // 忽略取消底层流时可能出现的并发关闭异常
-      }
-    }
+    this.sessionReconnectStep.delete(sessionId);
+    this.detachSessionStream(sessionId);
   }
 
   /**
@@ -544,6 +596,7 @@ export class RpcStreamHub extends EventEmitter {
     for (const [sid] of this.gapRecoveryBySession) {
       this.cancelGapRecovery(sid);
     }
+    this.sessionReconnectStep.clear();
     this.sessionStreams.clear();
 
     for (const [, stream] of this.backgroundStreams) {
@@ -568,10 +621,21 @@ export class RpcStreamHub extends EventEmitter {
     sessionId: string,
     nodeId: string,
     reason: 'stream_gap' | 'reconnect' = 'stream_gap',
+    initialDelayMs = 0,
   ): void {
     this.cancelGapRecovery(sessionId);
     const generation = ++this.gapRecoverySeq;
-    this.gapRecoveryBySession.set(sessionId, { generation, retryTimer: null });
+    const state: GapRecoveryState = { generation, retryTimer: null };
+    this.gapRecoveryBySession.set(sessionId, state);
+    if (initialDelayMs > 0) {
+      state.retryTimer = setTimeout(() => {
+        const current = this.gapRecoveryBySession.get(sessionId);
+        if (!current || current.generation !== generation) return;
+        current.retryTimer = null;
+        void this.recoverSessionFromStreamGap(sessionId, nodeId, generation, 0, reason);
+      }, initialDelayMs);
+      return;
+    }
     void this.recoverSessionFromStreamGap(sessionId, nodeId, generation, 0, reason);
   }
 
@@ -601,8 +665,13 @@ export class RpcStreamHub extends EventEmitter {
         reason,
       };
       this.emit('sessionSnapshotRefresh', payload);
+      // 若快照显示会话已完成归档，停止重连实时流，避免对只读归档会话空转订阅（BUG 0165）。
+      if (Number(snapshot.session?.archivedUnixMs ?? 0) > 0) {
+        this.sessionReconnectStep.delete(sessionId);
+        return;
+      }
       if (this.pool.has(nodeId)) {
-        this.watchSession(sessionId, snapshot.latestSeq || '0', nodeId);
+        this.openSessionWatchStream(sessionId, snapshot.latestSeq || '0', nodeId, true);
       }
     } catch (err) {
       const latest = this.gapRecoveryBySession.get(sessionId);

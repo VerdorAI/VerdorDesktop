@@ -67,6 +67,8 @@ function formatStructuredReasonHint(
       return `保存工作区快照失败：${mount}的未提交改动超出 16 MiB 上限，请先提交或清理部分改动后重试`;
     case 'ARCHIVE_SNAPSHOT_TIMEOUT':
       return `保存工作区快照超时：${mount}响应过慢，请稍后重试或减少大改动`;
+    case 'ARCHIVE_BATCH_TIMEOUT':
+      return '归档耗时过长已超时，请稍后重试';
     case 'ARCHIVE_SNAPSHOT_MISSING_DIR':
       return `保存工作区快照失败：找不到${mount}的本地目录，请确认目录仍存在后重试`;
     case 'ARCHIVE_SNAPSHOT_FAILED':

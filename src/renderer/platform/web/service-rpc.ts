@@ -757,11 +757,17 @@ function normalizeArchiveSnapshot(snapshot?: SessionArchiveSnapshot__Output | nu
   };
 }
 
+/** 归档、恢复与工作树回收等涉及多仓库 Git 快照的 Connect RPC 超时预算（120s，BUG 0165）。 */
+export const ARCHIVE_CONNECT_RPC_TIMEOUT_MS = 120_000;
+/** 读取归档快照元数据与补丁内容（上限 16 MiB）的 Connect RPC 超时预算（60s，BUG 0165）。 */
+export const ARCHIVE_SNAPSHOT_READ_CONNECT_TIMEOUT_MS = 60_000;
+
 export async function archiveSessionViaConnect(
   endpoint: ConnectEndpointConfig, req: ArchiveRequest['archive'],
 ): Promise<ArchiveResponse['archive']> {
   const res = await invokeConnectUnary<typeof req, Partial<ArchiveResponse['archive']>>(
     endpoint, 'verdor.core.v1.SessionService', 'ArchiveSession', req,
+    { timeoutMs: ARCHIVE_CONNECT_RPC_TIMEOUT_MS },
   );
   return {
     session: res.session ? normalizeSessionSummary(res.session) : null,
@@ -776,6 +782,7 @@ export async function unarchiveSessionViaConnect(
 ): Promise<ArchiveResponse['unarchive']> {
   const res = await invokeConnectUnary<typeof req, Partial<ArchiveResponse['unarchive']>>(
     endpoint, 'verdor.core.v1.SessionService', 'UnarchiveSession', req,
+    { timeoutMs: ARCHIVE_CONNECT_RPC_TIMEOUT_MS },
   );
   return {
     session: res.session ? normalizeSessionSummary(res.session) : null,
@@ -790,6 +797,7 @@ export async function getSessionArchiveSnapshotViaConnect(
 ): Promise<ArchiveResponse['snapshot']> {
   const res = await invokeConnectUnary<typeof req, Partial<ArchiveResponse['snapshot']>>(
     endpoint, 'verdor.core.v1.SessionService', 'GetSessionArchiveSnapshot', req,
+    { timeoutMs: ARCHIVE_SNAPSHOT_READ_CONNECT_TIMEOUT_MS },
   );
   return {
     snapshot: normalizeArchiveSnapshot(res.snapshot),
@@ -804,6 +812,7 @@ export async function reclaimArchivedWorktreeViaConnect(
 ): Promise<ArchiveResponse['reclaim']> {
   const res = await invokeConnectUnary<typeof req, Partial<ArchiveResponse['reclaim']>>(
     endpoint, 'verdor.core.v1.SessionService', 'ReclaimArchivedWorktree', req,
+    { timeoutMs: ARCHIVE_CONNECT_RPC_TIMEOUT_MS },
   );
   return {
     session: res.session ? normalizeSessionSummary(res.session) : null,

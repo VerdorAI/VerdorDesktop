@@ -353,12 +353,22 @@ export class SessionRpcService {
     });
   }
 
+  /** 归档、恢复与工作树回收等涉及多仓库 Git 快照的 RPC 超时预算（120s，BUG 0165）。 */
+  private static readonly ARCHIVE_RPC_TIMEOUT_MS = 120_000;
+  /** 读取归档快照元数据与补丁内容（上限 16 MiB）的 RPC 超时预算（60s，BUG 0165）。 */
+  private static readonly ARCHIVE_SNAPSHOT_READ_TIMEOUT_MS = 60_000;
+
   public archiveSession(req: ArchiveRequest['archive'], nodeId?: string) {
     const conn = this.pool.require('SessionService', nodeId);
     return this.invokeArchive<ArchiveResponse['archive']>(
       { op: 'archiveSession', sessionId: req.sessionId, force: req.force },
       (done) =>
-        conn.session.archiveSession(req, conn.buildMetadata(), conn.buildCallOptions(), done),
+        conn.session.archiveSession(
+          req,
+          conn.buildMetadata(),
+          conn.buildCallOptions(SessionRpcService.ARCHIVE_RPC_TIMEOUT_MS),
+          done,
+        ),
     );
   }
 
@@ -367,7 +377,12 @@ export class SessionRpcService {
     return this.invokeArchive<ArchiveResponse['unarchive']>(
       { op: 'unarchiveSession', sessionId: req.sessionId },
       (done) =>
-        conn.session.unarchiveSession(req, conn.buildMetadata(), conn.buildCallOptions(), done),
+        conn.session.unarchiveSession(
+          req,
+          conn.buildMetadata(),
+          conn.buildCallOptions(SessionRpcService.ARCHIVE_RPC_TIMEOUT_MS),
+          done,
+        ),
     );
   }
 
@@ -376,7 +391,12 @@ export class SessionRpcService {
     return this.invokeArchive<ArchiveResponse['snapshot']>(
       { op: 'getSessionArchiveSnapshot', sessionId: req.sessionId },
       (done) =>
-        conn.session.getSessionArchiveSnapshot(req, conn.buildMetadata(), conn.buildCallOptions(), done),
+        conn.session.getSessionArchiveSnapshot(
+          req,
+          conn.buildMetadata(),
+          conn.buildCallOptions(SessionRpcService.ARCHIVE_SNAPSHOT_READ_TIMEOUT_MS),
+          done,
+        ),
     );
   }
 
@@ -385,7 +405,12 @@ export class SessionRpcService {
     return this.invokeArchive<ArchiveResponse['reclaim']>(
       { op: 'reclaimArchivedWorktree', sessionId: req.sessionId },
       (done) =>
-        conn.session.reclaimArchivedWorktree(req, conn.buildMetadata(), conn.buildCallOptions(), done),
+        conn.session.reclaimArchivedWorktree(
+          req,
+          conn.buildMetadata(),
+          conn.buildCallOptions(SessionRpcService.ARCHIVE_RPC_TIMEOUT_MS),
+          done,
+        ),
     );
   }
 
