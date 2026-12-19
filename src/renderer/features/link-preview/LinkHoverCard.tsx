@@ -3,10 +3,6 @@ import { PreviewCard } from '@base-ui/react/preview-card';
 import { Folder, Globe, PanelRightOpen, ShieldOff } from 'lucide-react';
 import type { LinkCardData, PreviewLinkSourceKind } from '@shared/types/index';
 import {
-  CustomHoverSurfaceProvider,
-  useSuppressNativeTitleDomGuard,
-} from '@/components/ui/custom-hover-context';
-import {
   HoverCardOverlayContent,
   useHoverCardOverlayBridge,
 } from '@/components/ui/OverlayPortalHoverSurface';
@@ -365,27 +361,20 @@ export function LinkHoverCard({
     [],
   );
 
-  const nativeTitleGuard = useSuppressNativeTitleDomGuard(!hoverDisabled);
-
   const handleMouseEnter = React.useCallback(
     (e: React.MouseEvent<HTMLAnchorElement>) => {
       pointerRef.current = { x: e.clientX, y: e.clientY };
       overlayBridge.onTriggerEnter();
       if (!hoverDisabled) {
-        nativeTitleGuard.suppressTarget(e.currentTarget);
         onHoverStart?.();
       }
     },
-    [hoverDisabled, nativeTitleGuard, onHoverStart, overlayBridge],
+    [hoverDisabled, onHoverStart, overlayBridge],
   );
 
-  const handleMouseLeave = React.useCallback(
-    (e: React.MouseEvent<HTMLAnchorElement>) => {
-      overlayBridge.onTriggerLeave();
-      nativeTitleGuard.handleMouseLeave(e);
-    },
-    [nativeTitleGuard, overlayBridge],
-  );
+  const handleMouseLeave = React.useCallback(() => {
+    overlayBridge.onTriggerLeave();
+  }, [overlayBridge]);
 
   const handleOpenInRightSideResolved = React.useCallback(() => {
     setHoverOpen(false);
@@ -512,7 +501,7 @@ export function LinkHoverCard({
           onClick={handleEffectiveLinkClick}
           className={linkClassName}
         >
-          <CustomHoverSurfaceProvider active>{children}</CustomHoverSurfaceProvider>
+          {children}
         </PreviewCard.Trigger>
 
         <PreviewCard.Portal>

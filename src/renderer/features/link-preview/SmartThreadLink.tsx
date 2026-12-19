@@ -410,7 +410,6 @@ function ResolvedSmartThreadLink({
         presentation={labelPresentation}
         draggablePayload={draggablePayload}
         className={morphFromIncomplete ? 'verdor-label-morph' : undefined}
-        title={null}
       >
         {displayContent}
       </InlineLabel>
@@ -508,7 +507,7 @@ export function SmartThreadLink({
           style={style}
           className={cn('inline-flex max-w-full align-baseline', className)}
         >
-          <InlineLabel presentation={predictedIncompletePresentation} title={null}>
+          <InlineLabel presentation={predictedIncompletePresentation}>
             {children}
           </InlineLabel>
         </span>

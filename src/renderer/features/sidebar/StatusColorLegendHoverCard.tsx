@@ -12,10 +12,6 @@
 import * as React from 'react';
 import { PreviewCard } from '@base-ui/react/preview-card';
 import {
-  CustomHoverSurfaceProvider,
-  useSuppressNativeTitleDomGuard,
-} from '@/components/ui/custom-hover-context';
-import {
   HoverCardOverlayContent,
   useHoverCardOverlayBridge,
 } from '@/components/ui/OverlayPortalHoverSurface';
@@ -74,7 +70,6 @@ export const StatusColorLegendHoverCard: React.FC<StatusColorLegendHoverCardProp
   const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
   const editSessionModalId = useUiStore((s) => s.editSessionModalId);
   const blocked = Boolean(editSessionModalId);
-  const nativeTitleGuard = useSuppressNativeTitleDomGuard(!blocked);
 
   const syncHoverOcclusion = React.useCallback((nextOpen: boolean) => {
     if (wasOpenRef.current !== nextOpen) {
@@ -133,21 +128,13 @@ export const StatusColorLegendHoverCard: React.FC<StatusColorLegendHoverCardProp
     [blocked, overlayBridge, syncHoverOcclusion],
   );
 
-  const handleTriggerMouseEnter = React.useCallback(
-    (event: React.MouseEvent<HTMLElement>) => {
-      overlayBridge.onTriggerEnter();
-      nativeTitleGuard.handleMouseEnter(event);
-    },
-    [nativeTitleGuard, overlayBridge],
-  );
+  const handleTriggerMouseEnter = React.useCallback(() => {
+    overlayBridge.onTriggerEnter();
+  }, [overlayBridge]);
 
-  const handleTriggerMouseLeave = React.useCallback(
-    (event: React.MouseEvent<HTMLElement>) => {
-      overlayBridge.onTriggerLeave();
-      nativeTitleGuard.handleMouseLeave(event);
-    },
-    [nativeTitleGuard, overlayBridge],
-  );
+  const handleTriggerMouseLeave = React.useCallback(() => {
+    overlayBridge.onTriggerLeave();
+  }, [overlayBridge]);
 
   const rows = React.useMemo<readonly LegendRowSpec[]>(() => {
     if (scope === 'unread') {
@@ -206,7 +193,7 @@ export const StatusColorLegendHoverCard: React.FC<StatusColorLegendHoverCardProp
         onMouseLeave={handleTriggerMouseLeave}
         render={<span ref={triggerNodeRef} className="inline-flex items-center" />}
       >
-        <CustomHoverSurfaceProvider active={!blocked}>{children}</CustomHoverSurfaceProvider>
+        {children}
       </PreviewCard.Trigger>
 
       <PreviewCard.Portal>

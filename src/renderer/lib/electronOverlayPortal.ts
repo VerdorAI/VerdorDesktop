@@ -15,6 +15,7 @@ import {
   type OverlayPortalBounds,
   type OverlayPortalSyncResult,
 } from '@shared/types/browser';
+import { installGlobalNativeTooltipSuppressor } from '@/components/ui/custom-hover-context';
 import { getNativeBrowserBridge } from '@/features/right-side/browser/browserSurface';
 
 // ==============================
@@ -365,6 +366,7 @@ function ensurePortalRuntime(): PortalRuntimeState | null {
   }
 
   const cleanupStyles = mirrorPortalDocumentStyles(document, portalDoc);
+  const cleanupTooltipSuppressor = installGlobalNativeTooltipSuppressor(portalDoc);
 
   let slotElement = portalDoc.getElementById('verdor-overlay-portal-root');
   if (!slotElement) {
@@ -388,7 +390,10 @@ function ensurePortalRuntime(): PortalRuntimeState | null {
   runtimeState = {
     portalWindow,
     slotElement,
-    cleanupStyles,
+    cleanupStyles: () => {
+      cleanupTooltipSuppressor();
+      cleanupStyles();
+    },
     cleanupBeforeUnload: () => {
       if (typeof window !== 'undefined') {
         window.removeEventListener('beforeunload', handleBeforeUnload);

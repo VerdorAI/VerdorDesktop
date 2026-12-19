@@ -15,10 +15,6 @@ import { Cpu, FolderGit2, GitBranch, MessageSquare, Pencil } from 'lucide-react'
 import type { SessionSummary__Output } from '@shared/types/index';
 import { BlurSwapText } from '@/components/ui/blur-swap-text';
 import {
-  CustomHoverSurfaceProvider,
-  useSuppressNativeTitleDomGuard,
-} from '@/components/ui/custom-hover-context';
-import {
   HoverCardOverlayContent,
   useHoverCardOverlayBridge,
 } from '@/components/ui/OverlayPortalHoverSurface';
@@ -170,7 +166,6 @@ export const SessionDetailHoverCard: React.FC<
   }, [session?.forkedFromSessionId, sessions]);
 
   const isBlocked = Boolean(disabled || editSessionModalId);
-  const nativeTitleGuard = useSuppressNativeTitleDomGuard(!isBlocked);
 
   const syncHoverOcclusion = React.useCallback((nextOpen: boolean) => {
     if (wasOpenRef.current !== nextOpen) {
@@ -212,13 +207,11 @@ export const SessionDetailHoverCard: React.FC<
     externalHover: hover ? { hold: hover.hold, leave: hover.leave } : undefined,
   });
 
-  const { suppressTarget } = nativeTitleGuard;
   React.useEffect(() => {
     if (anchor && !isBlocked) {
-      suppressTarget(anchor);
       syncHoverOcclusion(true);
     }
-  }, [anchor, isBlocked, suppressTarget, syncHoverOcclusion]);
+  }, [anchor, isBlocked, syncHoverOcclusion]);
 
   const handleOpenChange = React.useCallback(
     (
@@ -240,21 +233,13 @@ export const SessionDetailHoverCard: React.FC<
     [hover, isBlocked, overlayBridge, syncHoverOcclusion],
   );
 
-  const handleTriggerMouseEnter = React.useCallback(
-    (event: React.MouseEvent<HTMLElement>) => {
-      overlayBridge.onTriggerEnter();
-      nativeTitleGuard.handleMouseEnter(event);
-    },
-    [nativeTitleGuard, overlayBridge],
-  );
+  const handleTriggerMouseEnter = React.useCallback(() => {
+    overlayBridge.onTriggerEnter();
+  }, [overlayBridge]);
 
-  const handleTriggerMouseLeave = React.useCallback(
-    (event: React.MouseEvent<HTMLElement>) => {
-      overlayBridge.onTriggerLeave();
-      nativeTitleGuard.handleMouseLeave(event);
-    },
-    [nativeTitleGuard, overlayBridge],
-  );
+  const handleTriggerMouseLeave = React.useCallback(() => {
+    overlayBridge.onTriggerLeave();
+  }, [overlayBridge]);
 
   const handleTriggerContextMenu = React.useCallback(() => {
     if (open || wasOpenRef.current) {
@@ -300,7 +285,7 @@ export const SessionDetailHoverCard: React.FC<
           onContextMenu={handleTriggerContextMenu}
           render={<div ref={triggerNodeRef} className="w-full" />}
         >
-          <CustomHoverSurfaceProvider active={!isBlocked}>{children}</CustomHoverSurfaceProvider>
+          {children}
         </PreviewCard.Trigger>
       ) : null}
 

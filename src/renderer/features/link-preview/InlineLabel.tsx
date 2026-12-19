@@ -32,7 +32,6 @@ import {
   useIsLabelDragSource,
   type DraggableLabelChipPayload,
 } from '@/components/label-drag';
-import { resolveNativeTitle, useSuppressNativeTitle } from '@/components/ui/custom-hover-context';
 import { cn } from '@/lib/utils';
 import { enforceInlineLabelTrailingPolicy } from './resolveLabelPresentation';
 import { getLinkCardToneStyle } from './UniversalLinkCard';
@@ -60,7 +59,7 @@ export interface InlineLabelProps {
   readonly style?: React.CSSProperties;
   /** 流式高斯模糊揭示标记。 */
   readonly 'data-sd-animate'?: boolean | string;
-  /** 原生提示。嵌入自定义预览触发器时传 null，避免路径重复弹出。 */
+  /** 可选原生提示属性（默认不自动注入目标路径，避免冗余 tooltip）。 */
   readonly title?: string | null;
   /** 可选物理随风摇曳拖拽载荷；传入时允许按住整个 Label 拖入对话输入舱并禁用原生 HTML 拖拽。 */
   readonly draggablePayload?: DraggableLabelChipPayload | null;
@@ -220,9 +219,7 @@ export const InlineLabel = React.memo(function InlineLabel({
     e.preventDefault();
   }, []);
 
-  const suppressNativeTitle = useSuppressNativeTitle();
-  const resolvedTitleText = title === null ? undefined : (title ?? presentation.targetKey);
-  const effectiveNativeTitle = resolveNativeTitle(resolvedTitleText, suppressNativeTitle);
+  const resolvedTitle = title === null ? undefined : title;
 
   return (
     <span
@@ -237,8 +234,7 @@ export const InlineLabel = React.memo(function InlineLabel({
       draggable={isDragEnabled ? false : undefined}
       onDragStart={isDragEnabled ? handleNativeDragStart : undefined}
       onPointerDown={isDragEnabled ? handlePointerDown : undefined}
-      title={effectiveNativeTitle}
-      aria-description={suppressNativeTitle ? resolvedTitleText : undefined}
+      title={resolvedTitle}
       className={cn(
         'verdor-inline-label',
         toneClass,

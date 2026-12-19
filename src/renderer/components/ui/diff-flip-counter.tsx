@@ -3,7 +3,6 @@ import { AnimatePresence, m } from 'motion/react';
 import { clearInlineMotionFilter, createDiffFlipPreset } from '@/lib/motion';
 import { cn } from '@/lib/utils';
 import { useUiStore, type ResolvedMotionMode } from '@/stores/ui.store';
-import { resolveNativeTitle, useSuppressNativeTitle } from './custom-hover-context';
 
 // ==============================
 // 导出属性契约与纯 UI 翻页计数原语
@@ -73,8 +72,6 @@ export const DiffFlipStat = React.memo(function DiffFlipStat({
 }: DiffFlipStatProps) {
   const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
   const isWindowVisible = useUiStore((s) => s.isWindowVisible);
-  const suppressNativeTitle = useSuppressNativeTitle();
-  const effectiveTitle = resolveNativeTitle(title, suppressNativeTitle);
 
   const safeAdded = Math.max(0, Math.round(added));
   const safeRemoved = Math.max(0, Math.round(removed));
@@ -129,9 +126,8 @@ export const DiffFlipStat = React.memo(function DiffFlipStat({
       <span
         data-slot={dataSlot}
         data-open-diff={openDiffAttr}
-        title={effectiveTitle}
+        title={title}
         aria-label={ariaLabel}
-        aria-description={suppressNativeTitle && title ? title : undefined}
         className={sharedClassName}
       >
         {content}
@@ -145,9 +141,8 @@ export const DiffFlipStat = React.memo(function DiffFlipStat({
       data-slot={dataSlot}
       data-open-diff={openDiffAttr}
       onClick={handleClick}
-      title={effectiveTitle}
+      title={title}
       aria-label={ariaLabel}
-      aria-description={suppressNativeTitle && title ? title : undefined}
       className={sharedClassName}
     >
       {content}

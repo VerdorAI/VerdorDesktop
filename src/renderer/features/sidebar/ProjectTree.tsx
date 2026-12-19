@@ -64,7 +64,6 @@ import {
   type SessionContextMenuAnchor,
 } from './SessionContextMenu';
 import { SessionHoverLayer } from './SessionDetailHoverCard';
-import { CustomHoverSurfaceProvider } from '@/components/ui/custom-hover-context';
 import { useHoverPlate } from '@/components/ui/useHoverPlate';
 import { StatusColorLegendHoverCard } from './StatusColorLegendHoverCard';
 import { resolveTagColorOption, resolveTagIcon } from './tagRegistry';
@@ -980,18 +979,18 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
                       );
 
                       return (
-                        <CustomHoverSurfaceProvider key={session.sessionId} active={!hoverCardDisabled}>
-                          <div
-                            data-slot="sidebar-session-row"
-                            data-hover-session-id={isArchiving || isEditing ? undefined : session.sessionId}
-                            className="session-row group/s relative z-[1]"
-                            onMouseEnter={(event) => {
-                              if (!isArchiving && !isEditing) {
-                                hoverPlate.moveTo(event.currentTarget);
-                              }
-                            }}
-                            onContextMenu={(event) => handleRowContextMenu(event, session)}
-                          >
+                        <div
+                          key={session.sessionId}
+                          data-slot="sidebar-session-row"
+                          data-hover-session-id={isArchiving || isEditing ? undefined : session.sessionId}
+                          className="session-row group/s relative z-[1]"
+                          onMouseEnter={(event) => {
+                            if (!isArchiving && !isEditing) {
+                              hoverPlate.moveTo(event.currentTarget);
+                            }
+                          }}
+                          onContextMenu={(event) => handleRowContextMenu(event, session)}
+                        >
                             {isEditing ? (
                               <div
                                 role="group"
@@ -1089,8 +1088,7 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
                               </button>
                             </div>
                             ) : null}
-                          </div>
-                        </CustomHoverSurfaceProvider>
+                        </div>
                       );
                     })}
                   </div>

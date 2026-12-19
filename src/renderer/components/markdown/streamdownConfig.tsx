@@ -370,7 +370,6 @@ export function InlineRefChipLink({
         presentation={presentation}
         draggablePayload={draggablePayload}
         compact
-        title={null}
       />
     </LinkHoverCard>
   );
