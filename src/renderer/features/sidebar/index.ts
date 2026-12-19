@@ -10,8 +10,8 @@
  *
  * ## 核心布局与侧栏分组排序规则
  *
- * - **五段式固定悬浮结构**：{@link SidebarPanel} 固定悬浮于 `top-2.5 left-2.5 bottom-2.5`（窄屏下切换为左滑抽屉），
- *   顶栏包含 Electron macOS 红绿灯留白（`pl-[68px]`）与窗口拖拽区，仅中部 {@link ProjectTree} 使用隐藏滚动条（`no-scrollbar`）承载滚动；
+ * - **四段式固定悬浮结构**：{@link SidebarPanel} 固定悬浮于 `top-2.5 left-2.5 bottom-2.5`（窄屏下切换为左滑抽屉），
+ *   顶栏包含 Electron macOS 红绿灯留白（`pl-[68px]`）、窗口拖拽区与右侧「新对话」图标按钮，仅中部 {@link ProjectTree} 使用隐藏滚动条（`no-scrollbar`）承载滚动；
  * - **折叠左缘悬停预览**：桌面端收起主侧栏后挂载 {@link SidebarHoverPeek}，仅在精确指针设备上激活 `10px` 触发热区
  *   （`120ms` 防抖滑入、`220ms` 宽限滑出），且在菜单/弹窗/节点切换器打开时自动锁定挂起收起；
  * - **四级状态流与置顶排序**：{@link ProjectTree} 当前默认通过 {@link buildSidebarStatusSections} 按

@@ -207,7 +207,7 @@ describe('Wave 4 E2E · SOP-5 Real Chromium Sidebar v2, Tags, EditSessionModal &
     }
   });
 
-  it('verifies Allura offline wordmark, 54px equal-height rows, 3-tier grouping, zero AI text on sidebar, and kind filter', async () => {
+  it('verifies Allura offline wordmark, 54px equal-height rows, 3-tier grouping, zero AI text on sidebar, and new-chat header placement', async () => {
     const metrics = await browser.page.evalJs<{
       brandFontFamily: string;
       alluraLoaded: boolean;
@@ -215,7 +215,8 @@ describe('Wave 4 E2E · SOP-5 Real Chromium Sidebar v2, Tags, EditSessionModal &
       rowHeights: number[];
       sidebarText: string;
       hasMarkAllRead: boolean;
-      kindTabsCount: number;
+      hasLegacyFilterBar: boolean;
+      newChatInHeader: boolean;
     }>(`
       const brand = document.querySelector('.verdor-brand-script');
       const sections = [...document.querySelectorAll('[data-slot="sidebar-status-section"]')].map(
@@ -225,7 +226,12 @@ describe('Wave 4 E2E · SOP-5 Real Chromium Sidebar v2, Tags, EditSessionModal &
       const rowHeights = rows.map((el) => Math.round(el.getBoundingClientRect().height));
       const treeText = document.querySelector('[data-slot="project-tree"]')?.innerText || '';
       const hasMarkAllRead = Boolean(document.querySelector('[data-slot="sidebar-mark-all-read"]'));
-      const kindTabs = document.querySelectorAll('[data-slot="sidebar-kind-filter"] button').length;
+      const hasLegacyFilterBar = Boolean(
+        document.querySelector('[data-slot="sidebar-shortcuts"], [data-slot="sidebar-kind-filter"], [data-slot="sidebar-repo-filter"]')
+      );
+      const newChatInHeader = Boolean(
+        document.querySelector('[data-slot="sidebar-header"] [data-slot="sidebar-new-chat"]')
+      );
       return {
         brandFontFamily: brand ? getComputedStyle(brand).fontFamily : '',
         alluraLoaded: document.fonts ? document.fonts.check('21px "Verdor Brand Script"', 'Verdor') : false,
@@ -233,7 +239,8 @@ describe('Wave 4 E2E · SOP-5 Real Chromium Sidebar v2, Tags, EditSessionModal &
         rowHeights,
         sidebarText: treeText,
         hasMarkAllRead,
-        kindTabsCount: kindTabs,
+        hasLegacyFilterBar,
+        newChatInHeader,
       };
     `);
 
@@ -243,7 +250,8 @@ describe('Wave 4 E2E · SOP-5 Real Chromium Sidebar v2, Tags, EditSessionModal &
     // 所有项目/自由对话卡片严格等高 54px
     expect(metrics.rowHeights).toEqual([54, 54, 54]);
     expect(metrics.hasMarkAllRead).toBe(true);
-    expect(metrics.kindTabsCount).toBe(3);
+    expect(metrics.hasLegacyFilterBar).toBe(false);
+    expect(metrics.newChatInHeader).toBe(true);
 
     // 红线：Sidebar 卡片绝不出现 AI 字样或星光符号
     // 运行项优先展示状态，空闲置顶项展示标签名，但不在行内展示 AI 来源。
@@ -252,47 +260,6 @@ describe('Wave 4 E2E · SOP-5 Real Chromium Sidebar v2, Tags, EditSessionModal &
     expect(metrics.sidebarText).not.toContain('AI 标注');
     expect(metrics.sidebarText).not.toContain('✦');
     expect(metrics.sidebarText).not.toMatch(/\bAI\b/);
-
-    // 点击「自由对话」过滤只剩 2 条，点击「项目」只剩 1 条，切回「全部」恢复 3 条
-    await browser.page.evalJs(`
-      const btns = [...document.querySelectorAll('[data-slot="sidebar-kind-filter"] button')];
-      btns.find((b) => (b.textContent || '').includes('自由对话'))?.click();
-    `);
-    await waitFor(
-      () =>
-        browser.page.evalJs<boolean>(
-          `return document.querySelectorAll('[data-slot="sidebar-session-row"]').length === 2;`,
-        ),
-      5_000,
-      50,
-      'free kind filter',
-    );
-    await browser.page.evalJs(`
-      const btns = [...document.querySelectorAll('[data-slot="sidebar-kind-filter"] button')];
-      btns.find((b) => (b.textContent || '').includes('项目'))?.click();
-    `);
-    await waitFor(
-      () =>
-        browser.page.evalJs<boolean>(
-          `return document.querySelectorAll('[data-slot="sidebar-session-row"]').length === 1;`,
-        ),
-      5_000,
-      50,
-      'project kind filter',
-    );
-    await browser.page.evalJs(`
-      const btns = [...document.querySelectorAll('[data-slot="sidebar-kind-filter"] button')];
-      btns.find((b) => (b.textContent || '').includes('全部'))?.click();
-    `);
-    await waitFor(
-      () =>
-        browser.page.evalJs<boolean>(
-          `return document.querySelectorAll('[data-slot="sidebar-session-row"]').length === 3;`,
-        ),
-      5_000,
-      50,
-      'restore all kind filter',
-    );
   });
 
   it('opens 5-item context menu -> EditSessionModal, creates custom tag inline, saves, and verifies Dark & Light dual themes', async () => {

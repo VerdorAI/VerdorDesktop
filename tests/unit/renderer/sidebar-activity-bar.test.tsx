@@ -5,29 +5,36 @@ import { ActivityBar, SidebarPanel } from '@/features/sidebar';
 import { useConnectionStore } from '@/stores/connection.store';
 import { ACTIVITY_BAR_WIDTH, useUiStore } from '@/stores/ui.store';
 import { useProjectStore } from '@/stores/project.store';
+import { useSessionStore } from '@/stores/session.store';
 import { useUsageStore } from '@/stores/usage.store';
 import { findElement } from './helpers/settings-test-harness';
 
 const navigate = vi.hoisted(() => vi.fn());
+const mockPathname = vi.hoisted(() => ({ value: '/nodes/demo' }));
 vi.mock('@tanstack/react-router', async (original) => ({
   ...await original<typeof import('@tanstack/react-router')>(),
   useNavigate: () => navigate,
-  useLocation: () => '/nodes/demo',
+  useLocation: () => mockPathname.value,
   useRouter: () => undefined,
 }));
 
-function clickInSettings(action: string) {
-  useUiStore.setState({ settingsModalOpen: true });
+function clickActivity(action: string, settings: boolean) {
+  useUiStore.setState({ settingsModalOpen: settings });
   let button: React.ReactElement<Record<string, unknown>> | null = null;
   function Capture() {
-    const tree = ActivityBar({ settings: true });
+    const tree = ActivityBar({ settings });
     button = findElement(tree, (el) => el.props['data-slot'] === `activity-${action}`);
     return tree;
   }
   renderToStaticMarkup(<Capture />);
+  expect(button).not.toBeNull();
   const click = (button as React.ReactElement | null)?.props as { onClick: () => void };
   click.onClick();
-  expect(useUiStore.getState().settingsModalOpen).toBe(action === 'theme');
+  expect(useUiStore.getState().settingsModalOpen).toBe(settings && action === 'theme');
+}
+
+function clickInSettings(action: string) {
+  clickActivity(action, true);
 }
 
 // SSR 测试按客户端方式读取 Zustand 的当前快照。
@@ -43,7 +50,9 @@ vi.mock('@/stores/usage.store', async (original) => {
 afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+  mockPathname.value = '/nodes/demo';
   useProjectStore.setState(useProjectStore.getInitialState(), true);
+  useSessionStore.setState(useSessionStore.getInitialState(), true);
   navigate.mockReset();
   useUiStore.setState(useUiStore.getInitialState(), true);
   useConnectionStore.setState(useConnectionStore.getInitialState(), true);
@@ -73,13 +82,47 @@ describe('桌面活动栏与会话栏', () => {
     expect(navigate).not.toHaveBeenCalled();
   });
 
-  it('从项目返回对话时取消类型与仓库筛选', () => {
-    vi.stubGlobal('requestAnimationFrame', vi.fn());
-    useUiStore.setState({ sidebarOpen: true, sidebarKindFilter: 'project', sidebarRepoFilter: 'demo' });
+  it('移除独立对话图标，左侧依次为首页、项目管理、市场、用量', () => {
+    const bar = renderToStaticMarkup(<ActivityBar settings={false} />);
+    const slots = [...bar.matchAll(/data-slot="(activity-(?:home|chats|projects|market|usage))"/g)].map((m) => m[1]);
+    expect(slots).toEqual(['activity-home', 'activity-projects', 'activity-market', 'activity-usage']);
+    expect(bar).not.toContain('activity-chats');
+    expect(bar).toContain('aria-label="项目管理"');
+
+    // 活跃会话下高亮仍归属首页（Home）
+    useSessionStore.setState({ activeSessionId: 's-1' });
+    useUiStore.setState({ sidebarOpen: true, sidebarKindFilter: 'all' });
+    const activeBar = renderToStaticMarkup(<ActivityBar settings={false} />);
+    expect(activeBar).toMatch(/data-slot="activity-home"[^>]*aria-current="page"/);
+  });
+
+  it('点击首页显示全部对话，离开独立画布时回到活跃会话或欢迎页', () => {
+    useConnectionStore.setState({ activeNodeId: 'demo' });
+    useUiStore.setState({ sidebarOpen: false, sidebarKindFilter: 'project', sidebarRepoFilter: 'demo' });
     useProjectStore.setState({ selectedFilterRepoId: 'demo' });
-    clickInSettings('chats');
-    expect(useUiStore.getState()).toMatchObject({ sidebarKindFilter: 'all', sidebarRepoFilter: null });
+    clickActivity('home', false);
+    expect(useUiStore.getState()).toMatchObject({
+      sidebarOpen: true,
+      sidebarKindFilter: 'all',
+      sidebarRepoFilter: null,
+    });
     expect(useProjectStore.getState().selectedFilterRepoId).toBeNull();
+    expect(navigate).not.toHaveBeenCalled();
+
+    mockPathname.value = '/nodes/demo/market';
+    useSessionStore.setState({ activeSessionId: 's-42' });
+    clickActivity('home', false);
+    expect(navigate).toHaveBeenLastCalledWith({
+      to: '/nodes/$nodeId/sessions/$sessionId',
+      params: { nodeId: 'demo', sessionId: 's-42' },
+    });
+
+    useSessionStore.setState({ activeSessionId: null });
+    clickActivity('home', false);
+    expect(navigate).toHaveBeenLastCalledWith({
+      to: '/nodes/$nodeId',
+      params: { nodeId: 'demo' },
+    });
   });
 
   it('项目入口清空搜索并切换筛选', () => {
@@ -88,15 +131,19 @@ describe('桌面活动栏与会话栏', () => {
     expect(useUiStore.getState()).toMatchObject({ sidebarKindFilter: 'project', sidebarQuery: '' });
   });
 
-  it('桌面不重复全局入口，抽屉与预览保留入口，额度优先展示严重预警', () => {
+  it('新对话按钮位于顶栏 Logo 右侧，筛选条已移除，抽屉与预览保留全局入口', () => {
     const base = { windowId: 'day', resetsAtUnixMs: 0, displayName: '', accountId: 'default', accountLabel: '' };
     useUsageStore.setState({ quotaAlertsByProvider: {
       a: { ...base, providerId: 'a', level: 'warning', usedPercent: 99 },
       b: { ...base, providerId: 'b', level: 'critical', usedPercent: 95 },
     } });
     const panel = renderToStaticMarkup(<SidebarPanel integrated />);
+    const headerSlice = panel.slice(panel.indexOf('data-slot="sidebar-header"'), panel.indexOf('data-slot="sidebar-search"'));
+    const searchSlice = panel.slice(panel.indexOf('data-slot="sidebar-search"'), panel.indexOf('data-slot="project-tree"'));
+    expect(headerSlice).toContain('data-slot="sidebar-new-chat"');
+    expect(searchSlice).not.toContain('data-slot="sidebar-new-chat"');
+    expect(panel).not.toMatch(/sidebar-shortcuts|sidebar-kind-filter|sidebar-repo-filter|全部项目|自由对话/);
     expect(panel).toContain('node-switcher-trigger');
-    expect(panel).toContain('sidebar-new-chat');
     expect(panel).toContain('data-sidebar-resize="true"');
     expect(panel).not.toMatch(/sidebar-market-nav|sidebar-usage-nav|切换明暗主题|偏好与系统设置/);
     const bar = renderToStaticMarkup(<ActivityBar settings />);

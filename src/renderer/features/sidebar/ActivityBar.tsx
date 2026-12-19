@@ -1,5 +1,5 @@
 import { useLocation, useNavigate } from '@tanstack/react-router';
-import { Folders, Gauge, House, LayoutGrid, MessagesSquare, Moon, Settings, Sun } from 'lucide-react';
+import { Folders, Gauge, House, LayoutGrid, Moon, Settings, Sun } from 'lucide-react';
 import { useHoverPlate, type HoverPlateHandle } from '@/components/ui/useHoverPlate';
 import { cn } from '@/lib/utils';
 import { useArchiveStore } from '@/stores/archive.store';
@@ -17,16 +17,16 @@ export function ActivityBar({ settings }: ActivityBarProps) {
   const navigate = useNavigate();
   const pathname = useLocation({ select: (location) => location.pathname });
   const nodeId = useConnectionStore((s) => s.activeNodeId);
-  const sessionId = useSessionStore((s) => s.activeSessionId);
   const dark = useUiStore((s) => s.resolvedTheme === 'dark');
   const projects = useUiStore((s) => s.sidebarOpen && s.sidebarKindFilter === 'project');
   const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
   const topHoverPlate = useHoverPlate();
   const footerHoverPlate = useHoverPlate();
+  // Home 统一承载全部对话与首页入口；独立「对话」图标已合并移除。
   const active = settings ? 'settings'
     : pathname.endsWith('/market') ? 'market'
     : pathname.endsWith('/usage') ? 'usage'
-    : projects ? 'projects' : sessionId ? 'chats' : 'home';
+    : projects ? 'projects' : 'home';
 
   function showConversations(projectOnly: boolean) {
     const ui = useUiStore.getState();
@@ -36,13 +36,9 @@ export function ActivityBar({ settings }: ActivityBarProps) {
       ui.setSidebarKindFilter('project');
       ui.setSidebarQuery('');
     } else {
-      if (ui.sidebarKindFilter === 'project') ui.setSidebarKindFilter('all');
+      if (ui.sidebarKindFilter !== 'all') ui.setSidebarKindFilter('all');
       ui.setSidebarRepoFilter(null);
       useProjectStore.getState().setSelectedFilterRepoId(null);
-      // 等设置页卸载、折叠侧栏重新挂载后再聚焦。
-      requestAnimationFrame(() => {
-        document.querySelector<HTMLInputElement>('[data-integrated="true"] [data-slot="sidebar-search"] input')?.focus();
-      });
     }
   }
 
@@ -53,14 +49,30 @@ export function ActivityBar({ settings }: ActivityBarProps) {
       ui.closeSettingsModal();
       if (id === 'home' || id === 'settings') return;
     }
-    if (id === 'chats' || id === 'projects') return showConversations(id === 'projects');
+    // 独立项目管理（工作区级管控）画布尚未建设，暂保留项目对话筛选过渡。
+    if (id === 'projects') return showConversations(true);
+    if (id === 'home') {
+      showConversations(false);
+      if (!nodeId) return void navigate({ to: '/connect' });
+      const leavingStandaloneCanvas =
+        pathname.endsWith('/market') ||
+        pathname.endsWith('/usage') ||
+        pathname.endsWith('/workspace');
+      if (leavingStandaloneCanvas) {
+        const activeSessionId = useSessionStore.getState().activeSessionId;
+        if (activeSessionId) {
+          void navigate({
+            to: '/nodes/$nodeId/sessions/$sessionId',
+            params: { nodeId, sessionId: activeSessionId },
+          });
+        } else {
+          void navigate({ to: '/nodes/$nodeId', params: { nodeId } });
+        }
+      }
+      return;
+    }
     if (!nodeId) return void navigate({ to: '/connect' });
     switch (id) {
-      case 'home':
-        useSessionStore.getState().openNewSessionDraft('');
-        useProjectStore.getState().setDraftRepoIds([]);
-        void navigate({ to: '/nodes/$nodeId', params: { nodeId } });
-        break;
       case 'market':
         void navigate({ to: '/nodes/$nodeId/market', params: { nodeId } });
         break;
@@ -75,8 +87,7 @@ export function ActivityBar({ settings }: ActivityBarProps) {
 
   const navigation = [
     { id: 'home', label: settings ? '返回工作台' : '首页', Icon: House },
-    { id: 'chats', label: '对话', Icon: MessagesSquare },
-    { id: 'projects', label: '项目对话', Icon: Folders },
+    { id: 'projects', label: '项目管理', Icon: Folders },
     { id: 'market', label: '市场', Icon: LayoutGrid, badge: <MarketBadge /> },
     { id: 'usage', label: '用量', Icon: Gauge, badge: <UsageBadge /> },
   ];
