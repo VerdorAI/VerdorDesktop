@@ -241,36 +241,48 @@ describe('startup onboarding, default ephemeral runtime & launch mode switching'
 
   it('renders draggable top bar and welcome onboarding card on first launch, and hides onboarding after saved', () => {
     setSimulatedRuntimeOverride('electron');
+    const prevNavigator = globalThis.navigator;
+    try {
+      vi.stubGlobal('navigator', { platform: 'MacIntel' });
+      const firstLaunchHtml = renderWithRouter(React.createElement(ConnectionPage), '/connect');
+      expect(firstLaunchHtml).toContain('data-slot="connection-page"');
+      expect(firstLaunchHtml).toContain('data-slot="connect-title-bar"');
+      expect(firstLaunchHtml).toContain('app-region:drag');
+      expect(firstLaunchHtml).toContain('pl-[92px]');
+      expect(firstLaunchHtml).not.toContain('data-slot="window-controls"');
+      expect(firstLaunchHtml).toContain('data-slot="welcome-onboarding-card"');
+      expect(firstLaunchHtml).toContain('data-slot="onboarding-probe-status"');
+      expect(firstLaunchHtml).toContain('data-slot="onboarding-mode-ephemeral"');
+      expect(firstLaunchHtml).toContain('data-slot="onboarding-mode-persistent"');
+      expect(firstLaunchHtml).toContain('data-slot="onboarding-save-enter-btn"');
+      expect(firstLaunchHtml).toContain('随应用启动与退出');
+      expect(firstLaunchHtml).toContain('后台常驻运行');
+      expect(firstLaunchHtml).toContain('请选择偏好的启动方式');
+      expect(firstLaunchHtml).toContain('风过竹林幽处静');
+      expect(firstLaunchHtml).toContain('id="manual-nodes-section"');
+      expect(firstLaunchHtml).toContain('data-slot="local-daemon-persistent-card"');
+      expect(firstLaunchHtml).toContain('data-slot="local-daemon-ephemeral-card"');
+      expect(firstLaunchHtml).toContain('本机服务');
 
-    const firstLaunchHtml = renderWithRouter(React.createElement(ConnectionPage), '/connect');
-    expect(firstLaunchHtml).toContain('data-slot="connection-page"');
-    expect(firstLaunchHtml).toContain('data-slot="connect-title-bar"');
-    expect(firstLaunchHtml).toContain('app-region:drag');
-    expect(firstLaunchHtml).toContain('pl-[92px]');
-    expect(firstLaunchHtml).toContain('data-slot="welcome-onboarding-card"');
-    expect(firstLaunchHtml).toContain('data-slot="onboarding-probe-status"');
-    expect(firstLaunchHtml).toContain('data-slot="onboarding-mode-ephemeral"');
-    expect(firstLaunchHtml).toContain('data-slot="onboarding-mode-persistent"');
-    expect(firstLaunchHtml).toContain('data-slot="onboarding-save-enter-btn"');
-    expect(firstLaunchHtml).toContain('随应用启动与退出');
-    expect(firstLaunchHtml).toContain('后台常驻运行');
-    expect(firstLaunchHtml).toContain('请选择偏好的启动方式');
-    expect(firstLaunchHtml).toContain('风过竹林幽处静');
-    expect(firstLaunchHtml).toContain('id="manual-nodes-section"');
-    expect(firstLaunchHtml).toContain('data-slot="local-daemon-persistent-card"');
-    expect(firstLaunchHtml).toContain('data-slot="local-daemon-ephemeral-card"');
-    expect(firstLaunchHtml).toContain('本机服务');
+      // Linux / Windows 无红绿灯安全区，右上角渲染自绘窗口控制三键
+      vi.stubGlobal('navigator', { platform: 'Linux x86_64' });
+      const linuxLaunchHtml = renderWithRouter(React.createElement(ConnectionPage), '/connect');
+      expect(linuxLaunchHtml).not.toContain('pl-[92px]');
+      expect(linuxLaunchHtml).toContain('data-slot="window-controls"');
 
-    useUiStore.setState({ onboardingCompleted: true });
-    const savedLaunchHtml = renderWithRouter(React.createElement(ConnectionPage), '/connect');
-    expect(savedLaunchHtml).toContain('data-slot="connect-title-bar"');
-    expect(savedLaunchHtml).not.toContain('data-slot="welcome-onboarding-card"');
-    expect(savedLaunchHtml).not.toContain('纸墨轩 · 首次启卷');
+      useUiStore.setState({ onboardingCompleted: true });
+      const savedLaunchHtml = renderWithRouter(React.createElement(ConnectionPage), '/connect');
+      expect(savedLaunchHtml).toContain('data-slot="connect-title-bar"');
+      expect(savedLaunchHtml).not.toContain('data-slot="welcome-onboarding-card"');
+      expect(savedLaunchHtml).not.toContain('纸墨轩 · 首次启卷');
 
-    useConnectionStore.setState({ startupAutoConnecting: true });
-    const autoConnectHtml = renderWithRouter(React.createElement(ConnectionPage), '/connect');
-    expect(autoConnectHtml).toContain('data-slot="connect-title-bar"');
-    expect(autoConnectHtml).toContain('data-slot="startup-autoconnect-card"');
+      useConnectionStore.setState({ startupAutoConnecting: true });
+      const autoConnectHtml = renderWithRouter(React.createElement(ConnectionPage), '/connect');
+      expect(autoConnectHtml).toContain('data-slot="connect-title-bar"');
+      expect(autoConnectHtml).toContain('data-slot="startup-autoconnect-card"');
+    } finally {
+      vi.stubGlobal('navigator', prevNavigator);
+    }
   });
 
   it('renders launch mode switcher in About section and removes prototype toggles / resident diagnostics tab', () => {
