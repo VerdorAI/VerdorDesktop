@@ -169,7 +169,7 @@ describe('Settings Modal 状态流转、快捷键与跨 7 域搜索', () => {
     ['full', 560, false, 52],
     ['reduced', 90, true, 292],
     ['off', 0, true, 292],
-  ] as const)('冷启动 %s：延后 %i ms 整体显示导航，侧栏展开=%s', (mode, delay, sidebarOpen, width) => {
+  ] as const)('冷启动 %s：延后 %i ms 同步推入导航与圆角补片，侧栏展开=%s', (mode, delay, sidebarOpen, width) => {
     vi.useFakeTimers();
     vi.stubGlobal('window', Object.assign(new EventTarget(), { innerWidth: 1528, setTimeout, clearTimeout }));
     useUiStore.setState({ startupIntroPending: true, resolvedMotionMode: mode, isWindowVisible: true, sidebarOpen, sidebarWidth: 240 });
@@ -180,6 +180,7 @@ describe('Settings Modal 状态流转、快捷键与跨 7 域搜索', () => {
         vi.advanceTimersByTime(delay - 1);
         shell.rerender();
         expect(slot('workbench-navigation')).toBeNull();
+        expect(slot('navigation-corners')).toBeNull();
         expect(slot('content-corridor')?.props.style).toEqual({ marginLeft: 0, marginRight: 0 });
         vi.advanceTimersByTime(1);
         shell.rerender();
@@ -190,6 +191,10 @@ describe('Settings Modal 状态流转、快捷键与跨 7 域搜索', () => {
       expect(slot('workbench-navigation')?.props.initial).toEqual(
         mode === 'off' ? false : { x: mode === 'full' ? -width : 0, opacity: 0 },
       );
+      expect(slot('navigation-corners')?.props.initial).toEqual(
+        mode === 'off' ? false : mode === 'full' ? { x: 0, opacity: 0 } : { opacity: 0 },
+      );
+      expect(slot('navigation-corners')?.props.animate).toEqual({ x: width, opacity: 1 });
     } finally {
       shell.unmount();
       vi.useRealTimers();
@@ -208,12 +213,12 @@ describe('Settings Modal 状态流转、快捷键与跨 7 域搜索', () => {
       expect(toggle?.props['aria-expanded']).toBe(false);
       expect(slot('workbench-shell')?.props['data-mac-workbench']).toBe(true);
       expect(slot('left-side')?.props.className).toContain('w-full');
-      expect(slot('navigation-corners')?.props.animate).toEqual({ x: 52 });
+      expect(slot('navigation-corners')?.props.animate).toEqual({ x: 52, opacity: 1 });
       expect(slot('content-corridor')?.props.style).toEqual({ marginLeft: 52, marginRight: 0 });
       (toggle!.props.onClick as () => void)();
       shell.rerender();
       expect(slot('workbench-shell')?.props['data-mac-workbench']).toBe(true);
-      expect(slot('navigation-corners')?.props.animate).toEqual({ x: 292 });
+      expect(slot('navigation-corners')?.props.animate).toEqual({ x: 292, opacity: 1 });
       expect(slot('workbench-sidebar-toggle')?.props['aria-expanded']).toBe(true);
       expect(slot('content-corridor')?.props.style).toEqual({ marginLeft: 292, marginRight: 0 });
     } finally {

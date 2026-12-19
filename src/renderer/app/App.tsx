@@ -3,24 +3,25 @@
  */
 
 import React from 'react';
-import { LayoutGroup } from 'motion/react';
 import { RouterProvider } from '@tanstack/react-router';
 import { QuitGuardHud } from '@/components/common/QuitGuardHud';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { ErrorBoundary } from '@/app/ErrorBoundary';
 import { NotificationsCoordinator } from '@/app/NotificationsCoordinator';
 import { Providers } from '@/app/Providers';
-import { WorkbenchShell, WelcomeStage } from '@/app/layout';
-import { createVerdorRouter, validateProjectsSearch } from '@/app/routes';
+import { RootAmbientCanvasProvider, WorkbenchShell, WelcomeStage } from '@/app/layout';
+import {
+  createVerdorRouter,
+  validateAutomationsSearch,
+  validateProjectsSearch,
+} from '@/app/routes';
 import { SessionChatPage } from '@/features/chat-timeline';
 import { ConnectionPage, DeepLinkCoordinator } from '@/features/connection';
 import { WorkspacePage } from '@/features/workspace-inspector';
 import {
-  CHOREO_SPLASH_EXIT_FADE_MS,
-  CHOREO_SPLASH_SETTLE_HOLD_MS,
-  CHOREO_SPLASH_SETTLE_HOLD_REDUCED_MS,
-  resolveEffectiveMotionMode,
-} from '@/lib/motion';
+  clearLaunchEmblemSnapshot,
+  deferNavigationUntilSplashExit,
+} from '@/lib/launchHandoff';
 import { useConnectionStore } from '@/stores/connection.store';
 import { useSessionStore } from '@/stores/session.store';
 import { useUiStore } from '@/stores/ui.store';
@@ -42,11 +43,11 @@ export const App: React.FC = () => (
   <ErrorBoundary>
     <TooltipProvider>
       <Providers>
-        <LayoutGroup id="verdor-app-launch">
-          <NotificationsCoordinator />
+        <RootAmbientCanvasProvider>
           <AppRouterHost />
-        </LayoutGroup>
+        </RootAmbientCanvasProvider>
         <DeepLinkCoordinator router={appRouter} />
+        <NotificationsCoordinator router={appRouter} />
         <QuitGuardHud />
       </Providers>
     </TooltipProvider>
@@ -144,20 +145,24 @@ const AppRouterHost: React.FC = () => {
     typeof window !== 'undefined' ? window.location.hash : '',
   );
   const startupSyncDoneRef = React.useRef(false);
-  const sawStartupSplashRef = React.useRef(false);
 
   const isBundledSyncBlocking =
     bundledDaemonSync?.syncStatus === 'syncing' ||
     (bundledDaemonSync?.syncStatus === 'blocked_busy' && !bundledSyncDismissedBusy);
 
-  // 若冷启动阶段发生过自动连接或随包服务同步更新，则在首跳进入工作台时保留一次性 Act II 三拍入场编排标志。
+  // 若冷启动阶段经过启卷屏（水合预判、自动连接或随包服务同步更新），在首跳进入工作台时保留一次性 Act II 一镜到底编排标志。
   const startupAutoConnecting = useConnectionStore((s) => s.startupAutoConnecting);
+  const startupHydrating = useConnectionStore((s) => s.startupHydrating);
+  const startupSplashHint = useConnectionStore((s) => s.startupSplashHint);
   React.useEffect(() => {
-    if (startupAutoConnecting || isBundledSyncBlocking) {
-      sawStartupSplashRef.current = true;
+    if (
+      startupAutoConnecting ||
+      isBundledSyncBlocking ||
+      (startupHydrating && startupSplashHint)
+    ) {
       useUiStore.getState().markStartupIntroPending();
     }
-  }, [isBundledSyncBlocking, startupAutoConnecting]);
+  }, [isBundledSyncBlocking, startupAutoConnecting, startupHydrating, startupSplashHint]);
 
   React.useEffect(() => {
     if (startupSyncDoneRef.current) return;
@@ -179,103 +184,126 @@ const AppRouterHost: React.FC = () => {
     }
 
     if (connectionStatus === 'connected' && activeNodeId) {
-      startupSyncDoneRef.current = true;
-      const marketMatch = /^#\/nodes\/[^/?]+\/market(?:\?([^#]*))?/.exec(initialHash);
-      if (marketMatch) {
-        const searchParams = new URLSearchParams(marketMatch[1] ?? '');
-        const view = searchParams.get('view') ?? undefined;
-        const tab = searchParams.get('tab') ?? undefined;
-        const section = searchParams.get('section') ?? undefined;
-        const item = searchParams.get('item') ?? undefined;
-        void appRouter.navigate({
-          to: '/nodes/$nodeId/market',
-          params: { nodeId: activeNodeId },
-          search: {
-            ...(view === 'discover' || view === 'installed' || view === 'sources' ? { view } : {}),
-            ...(tab === 'plugins' || tab === 'mcp' || tab === 'skills' ? { tab } : {}),
-            ...(section === 'plugins' || section === 'mcp_skills' ? { section } : {}),
-            ...(item ? { item } : {}),
-          },
-          replace: true,
-        });
-        return;
-      }
+      const executeStartupNavigation = () => {
+        startupSyncDoneRef.current = true;
+        const marketMatch = /^#\/nodes\/[^/?]+\/market(?:\?([^#]*))?/.exec(initialHash);
+        if (marketMatch) {
+          clearLaunchEmblemSnapshot();
+          const searchParams = new URLSearchParams(marketMatch[1] ?? '');
+          const view = searchParams.get('view') ?? undefined;
+          const tab = searchParams.get('tab') ?? undefined;
+          const section = searchParams.get('section') ?? undefined;
+          const item = searchParams.get('item') ?? undefined;
+          void appRouter.navigate({
+            to: '/nodes/$nodeId/market',
+            params: { nodeId: activeNodeId },
+            search: {
+              ...(view === 'discover' || view === 'installed' || view === 'sources' ? { view } : {}),
+              ...(tab === 'plugins' || tab === 'mcp' || tab === 'skills' ? { tab } : {}),
+              ...(section === 'plugins' || section === 'mcp_skills' ? { section } : {}),
+              ...(item ? { item } : {}),
+            },
+            replace: true,
+          });
+          return;
+        }
 
-      const usageMatch = /^#\/nodes\/[^/?]+\/usage(?:\?([^#]*))?/.exec(initialHash);
-      if (usageMatch) {
-        const searchParams = new URLSearchParams(usageMatch[1] ?? '');
-        const range = searchParams.get('range') ?? undefined;
-        const provider = searchParams.get('provider')?.trim() ?? undefined;
-        void appRouter.navigate({
-          to: '/nodes/$nodeId/usage',
-          params: { nodeId: activeNodeId },
-          search: {
-            ...(range === '7d' || range === '30d' || range === 'all' ? { range } : {}),
-            ...(provider && provider.length <= 128 ? { provider } : {}),
-          },
-          replace: true,
-        });
-        return;
-      }
+        const usageMatch = /^#\/nodes\/[^/?]+\/usage(?:\?([^#]*))?/.exec(initialHash);
+        if (usageMatch) {
+          clearLaunchEmblemSnapshot();
+          const searchParams = new URLSearchParams(usageMatch[1] ?? '');
+          const range = searchParams.get('range') ?? undefined;
+          const provider = searchParams.get('provider')?.trim() ?? undefined;
+          void appRouter.navigate({
+            to: '/nodes/$nodeId/usage',
+            params: { nodeId: activeNodeId },
+            search: {
+              ...(range === '7d' || range === '30d' || range === 'all' ? { range } : {}),
+              ...(provider && provider.length <= 128 ? { provider } : {}),
+            },
+            replace: true,
+          });
+          return;
+        }
 
-      const projectsMatch = /^#\/nodes\/[^/?]+\/projects(?:\?([^#]*))?/.exec(initialHash);
-      if (projectsMatch) {
-        const searchParams = new URLSearchParams(projectsMatch[1] ?? '');
-        const search = validateProjectsSearch({
-          ws: searchParams.get('ws') ?? undefined,
-          repo: searchParams.get('repo') ?? undefined,
-          tab: searchParams.get('tab') ?? undefined,
-          mode: searchParams.get('mode') ?? undefined,
-          session: searchParams.get('session') ?? undefined,
-        });
-        void appRouter.navigate({
-          to: '/nodes/$nodeId/projects',
-          params: { nodeId: activeNodeId },
-          search,
-          replace: true,
-        });
-        return;
-      }
+        const projectsMatch = /^#\/nodes\/[^/?]+\/projects(?:\?([^#]*))?/.exec(initialHash);
+        if (projectsMatch) {
+          clearLaunchEmblemSnapshot();
+          const searchParams = new URLSearchParams(projectsMatch[1] ?? '');
+          const search = validateProjectsSearch({
+            ws: searchParams.get('ws') ?? undefined,
+            repo: searchParams.get('repo') ?? undefined,
+            tab: searchParams.get('tab') ?? undefined,
+            mode: searchParams.get('mode') ?? undefined,
+            session: searchParams.get('session') ?? undefined,
+          });
+          void appRouter.navigate({
+            to: '/nodes/$nodeId/projects',
+            params: { nodeId: activeNodeId },
+            search,
+            replace: true,
+          });
+          return;
+        }
 
-      const settingsMatch = /^#\/nodes\/[^/?]+\/settings(?:\?([^#]*))?/.exec(initialHash);
-      if (settingsMatch) {
-        const searchParams = new URLSearchParams(settingsMatch[1] ?? '');
-        const sectionParam = searchParams.get('section') ?? undefined;
-        const validSections = new Set([
-          'appearance',
-          'typography',
-          'fonts',
-          'shortcuts',
-          'projects',
-          'conversations',
-          'browser',
-          'computer',
-          'agents',
-          'advanced',
-          'harnesses',
-          'models',
-          'instructions',
-          'extensions',
-          'devices',
-          'about',
-          'diagnostics',
-        ]);
-        void appRouter.navigate({
-          to: '/nodes/$nodeId/settings',
-          params: { nodeId: activeNodeId },
-          search: sectionParam && validSections.has(sectionParam)
-            ? { section: sectionParam as never }
-            : {},
-          replace: true,
-        });
-        return;
-      }
+        const automationsMatch = /^#\/nodes\/[^/?]+\/automations(?:\?([^#]*))?/.exec(initialHash);
+        if (automationsMatch) {
+          clearLaunchEmblemSnapshot();
+          const searchParams = new URLSearchParams(automationsMatch[1] ?? '');
+          const search = validateAutomationsSearch({
+            schedule: searchParams.get('schedule') ?? undefined,
+            tab: searchParams.get('tab') ?? undefined,
+            create: searchParams.get('create') ?? undefined,
+          });
+          void appRouter.navigate({
+            to: '/nodes/$nodeId/automations',
+            params: { nodeId: activeNodeId },
+            search,
+            replace: true,
+          });
+          return;
+        }
 
-      const currentPath = appRouter.state.location.pathname;
-      if (currentPath === '/' || currentPath === '/connect') {
-        const navigateToEntry = () => {
-          startupSyncDoneRef.current = true;
+        const settingsMatch = /^#\/nodes\/[^/?]+\/settings(?:\?([^#]*))?/.exec(initialHash);
+        if (settingsMatch) {
+          clearLaunchEmblemSnapshot();
+          const searchParams = new URLSearchParams(settingsMatch[1] ?? '');
+          const sectionParam = searchParams.get('section') ?? undefined;
+          const validSections = new Set([
+            'appearance',
+            'typography',
+            'fonts',
+            'shortcuts',
+            'notifications',
+            'projects',
+            'conversations',
+            'browser',
+            'computer',
+            'agents',
+            'advanced',
+            'harnesses',
+            'models',
+            'instructions',
+            'extensions',
+            'devices',
+            'about',
+            'diagnostics',
+          ]);
+          void appRouter.navigate({
+            to: '/nodes/$nodeId/settings',
+            params: { nodeId: activeNodeId },
+            search: sectionParam && validSections.has(sectionParam)
+              ? { section: sectionParam as never }
+              : {},
+            replace: true,
+          });
+          return;
+        }
+
+        const currentPath = appRouter.state.location.pathname;
+        if (currentPath === '/' || currentPath === '/connect') {
           if (activeSessionId) {
+            clearLaunchEmblemSnapshot();
             void appRouter.navigate({
               to: '/nodes/$nodeId/sessions/$sessionId',
               params: { nodeId: activeNodeId, sessionId: activeSessionId },
@@ -288,31 +316,17 @@ const AppRouterHost: React.FC = () => {
               replace: true,
             });
           }
-        };
-
-        // 经过启卷冷启动屏且将进入欢迎舞台时，保留 160ms 满轨确认礼仪 + 150ms 文案/光环柔和上隐，
-        // 使 LaunchSplash 与 WelcomeStage 在同一 React 批次无缝交接纯净的 layoutId="verdor-launch-emblem"。
-        if (sawStartupSplashRef.current && !activeSessionId) {
-          const uiState = useUiStore.getState();
-          const effectiveMotion = resolveEffectiveMotionMode(
-            uiState.resolvedMotionMode,
-            uiState.isWindowVisible,
-          );
-          const handoffDelayMs =
-            effectiveMotion === 'off'
-              ? 0
-              : effectiveMotion === 'reduced'
-                ? CHOREO_SPLASH_SETTLE_HOLD_REDUCED_MS
-                : CHOREO_SPLASH_SETTLE_HOLD_MS + CHOREO_SPLASH_EXIT_FADE_MS;
-          if (handoffDelayMs > 0) {
-            // 延后置位 startupSyncDoneRef，防止等待窗口内依赖变更触发 cleanup 吞掉首跳导航
-            startupSyncDoneRef.current = false;
-            const timer = window.setTimeout(navigateToEntry, handoffDelayMs);
-            return () => window.clearTimeout(timer);
-          }
         }
-        navigateToEntry();
+      };
+
+      // 若启卷冷启动屏当前正处于活跃态，由单一启卷状态机完成满轨礼仪与柔和退场并捕获品牌印记坐标后
+      // 在同一同步批次回调执行首跳，杜绝双定时器竞态或秒连硬切。
+      const cancelDeferred = deferNavigationUntilSplashExit(executeStartupNavigation);
+      if (cancelDeferred) {
+        return cancelDeferred;
       }
+
+      executeStartupNavigation();
     }
   }, [connectionStatus, activeNodeId, activeSessionId, suppressStartupRedirect, isBundledSyncBlocking]);
 

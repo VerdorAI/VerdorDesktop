@@ -4,6 +4,7 @@
 
 import * as React from 'react';
 import { m } from 'motion/react';
+import { useHasRootAmbientCanvas } from '@/app/layout/WorkbenchAmbientCanvas';
 import { Laptop, Loader2, RefreshCw } from 'lucide-react';
 import type { BundledDaemonInfo } from '@shared/contracts/apis/updater';
 import type { LocalRuntimeLaunchMode } from '@shared/types/index';
@@ -56,6 +57,8 @@ export interface LaunchSplashProps {
   readonly onSkipBusyBundledSync?: () => void;
   /** 是否正在提交强制更新动作。 */
   readonly forceSyncPending?: boolean;
+  /** 可选品牌徽标节点引用，供启卷退场瞬间同步测量屏幕矩形完成一次性 FLIP 交接。 */
+  readonly emblemRef?: React.RefObject<HTMLDivElement | null>;
   /** 可选追加至根容器的自定义类名。 */
   readonly className?: string;
 }
@@ -83,8 +86,9 @@ const UPDATE_SYNC_STEPS = [
  *   均衡节能 / 减弱 / 关闭 / 离屏自动零消耗停帧；
  * - **随包本机服务启动期更新门控**：当随包内置服务触发强制升级时，直接停留在启卷屏内以自然语言
  *   分段呈现「更新本机服务 → 重启并连接 → 进入工作台」进度，更新就绪后再满轨礼仪展开工作台；
- * - **共享元素与礼仪收束**：品牌徽标绑定 `layoutId="verdor-launch-emblem"`，就绪时先推满进度轨至 `100%`
- *   并以瞬态柔焦切换文案，随后光环与文案在 150ms 内柔和上隐，唯留纯净印记垂直飞渡至欢迎舞台正中。
+ * - **一次性精准交接与礼仪收束**：就绪时先推满进度轨至 `100%` 并以瞬态柔焦切换文案，
+ *   随后光环与文案在 150ms 内柔和上隐，唯留纯净印记在退场瞬间捕获视口矩形，交接至欢迎舞台
+ *   纯垂直单段落位并在 T+560ms 随侧栏刚体同步右移，彻底杜绝永久 `layoutId` 引发的二次偏移闪跳。
  */
 export const LaunchSplash: React.FC<LaunchSplashProps> = ({
   launchMode,
@@ -95,8 +99,10 @@ export const LaunchSplash: React.FC<LaunchSplashProps> = ({
   onForceBundledSync,
   onSkipBusyBundledSync,
   forceSyncPending = false,
+  emblemRef,
   className,
 }) => {
+  const hasRootAmbient = useHasRootAmbientCanvas();
   const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
   const renderFrameRateMode = useUiStore((s) => s.renderFrameRateMode);
   const ambientBackgroundMode = useUiStore((s) => s.ambientBackgroundMode);
@@ -279,12 +285,13 @@ export const LaunchSplash: React.FC<LaunchSplashProps> = ({
       data-splash-phase={phase}
       data-splash-state={splashDataState}
       className={cn(
-        'relative flex h-full w-full flex-1 flex-col items-center justify-center overflow-hidden bg-background text-foreground select-none',
+        'relative flex h-full w-full flex-1 flex-col items-center justify-center overflow-hidden text-foreground select-none',
+        hasRootAmbient ? 'bg-transparent' : 'bg-background',
         className,
       )}
     >
-      {/* 0. 全视口无缝昼夜氛围画布（与 WorkbenchAmbientCanvas 同源定位与轻澜层，切页零跳变） */}
-      {ambientBackgroundMode !== 'off' ? (
+      {/* 0. 全视口无缝昼夜氛围画布：根壳层已常驻时透出唯一画布零重挂载，独立挂载时本地自包含兜底 */}
+      {!hasRootAmbient && ambientBackgroundMode !== 'off' ? (
         <div
           aria-hidden="true"
           data-slot="launch-splash-ambient"
@@ -367,7 +374,7 @@ export const LaunchSplash: React.FC<LaunchSplashProps> = ({
           </m.div>
 
           <m.div
-            layoutId="verdor-launch-emblem"
+            ref={emblemRef}
             data-slot="launch-splash-emblem"
             initial={effectiveMotion === 'full' ? { opacity: 0, scale: 0.88, y: 10 } : false}
             animate={{ opacity: 1, scale: 1, y: 0 }}

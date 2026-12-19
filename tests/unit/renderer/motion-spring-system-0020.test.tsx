@@ -24,6 +24,7 @@ import {
   CHOREO_BOARD_FULL_EXPAND_WAIT_REDUCED_MS,
   CHOREO_DELAY_BOARD_AUTO_REVEAL_SEC,
   CHOREO_DELAY_COMPOSER_SEC,
+  CHOREO_DELAY_SIDEBAR_REDUCED_MS,
   CHOREO_DELAY_SIDEBAR_SEC,
   CHOREO_DELAY_WELCOME_HERO_SEC,
   CHOREO_SPLASH_EXIT_FADE_MS,
@@ -40,6 +41,20 @@ import {
   computeStaggerDelaySec,
   resolveVelvetTransition,
 } from '@/lib/motion';
+import {
+  LAUNCH_EMBLEM_SNAPSHOT_TTL_MS,
+  cancelStartupSplashHandoff,
+  captureLaunchEmblemSnapshot,
+  completeStartupSplashHandoff,
+  computeLaunchEmblemFlipDelta,
+  consumeLaunchEmblemSnapshot,
+  deferNavigationUntilSplashExit,
+  isStartupSplashActive,
+  peekLaunchEmblemSnapshot,
+  registerStartupSplashHost,
+  resetLaunchHandoffForTests,
+} from '@/lib/launchHandoff';
+import { RootAmbientCanvasProvider } from '@/app/layout/WorkbenchAmbientCanvas';
 import {
   MagicSendGenieOverlay,
   consumePendingGenieMessage,
@@ -61,6 +76,7 @@ describe('spec/0020 幽篁丝绒弹簧体系与三幕入场编排', () => {
   beforeEach(() => {
     useUiStore.getState().reset();
     resetMagicSendGenieState();
+    resetLaunchHandoffForTests();
   });
 
   it('六档丝绒弹簧的物理阻尼比严格落在 spec/0020 准临界阻尼与轻过阻尼区间', () => {
@@ -129,13 +145,15 @@ describe('spec/0020 幽篁丝绒弹簧体系与三幕入场编排', () => {
     expect(computeStaggerDelaySec(20, 0.07)).toBe(CHOREO_STAGGER_MAX_SPAN_SEC);
   });
 
-  it('Act II / Act III 编排常量严格遵守先落印展卷后侧栏右移、折叠+看板完全展开后再发消息的时序顺序', () => {
+  it('Act II / Act III 编排常量严格遵守先落印展卷后侧栏刚体右移、折叠+看板完全展开后再发消息的时序顺序', () => {
     expect(CHOREO_SPLASH_SETTLE_HOLD_MS).toBeGreaterThanOrEqual(140);
     expect(CHOREO_SPLASH_SETTLE_HOLD_MS).toBeLessThanOrEqual(180);
     expect(CHOREO_SPLASH_EXIT_FADE_MS).toBeGreaterThanOrEqual(120);
     expect(CHOREO_SPLASH_EXIT_FADE_MS).toBeLessThanOrEqual(200);
+    // Act II 两段式一镜到底：先正中垂直落印展卷，再延后 560ms 推入侧栏带动整个舞台刚体右移
     expect(CHOREO_DELAY_WELCOME_HERO_SEC).toBeLessThan(CHOREO_DELAY_COMPOSER_SEC);
     expect(CHOREO_DELAY_COMPOSER_SEC).toBeLessThan(CHOREO_DELAY_SIDEBAR_SEC);
+    expect(CHOREO_DELAY_SIDEBAR_REDUCED_MS).toBeGreaterThan(0);
     // Act III 看板随初始化折叠同步展开（0s 延迟），首条消息须等待折叠与面板完全展开落稳（>= 420ms）后再发射
     expect(CHOREO_DELAY_BOARD_AUTO_REVEAL_SEC).toBe(0);
     expect(CHOREO_BOARD_FULL_EXPAND_WAIT_MS).toBeGreaterThanOrEqual(420);
@@ -144,6 +162,88 @@ describe('spec/0020 幽篁丝绒弹簧体系与三幕入场编排', () => {
     expect(computeStaggerDelaySec(3, CHOREO_STAGGER_WELCOME_PILL_SEC)).toBeLessThanOrEqual(
       CHOREO_STAGGER_MAX_SPAN_SEC,
     );
+  });
+
+  it('launchHandoff 协调器实现单一启卷门控、一次性精确 FLIP 偏移计算与超时过期清理', () => {
+    // 无活跃启卷屏时直接放行，不挂起导航
+    expect(isStartupSplashActive()).toBe(false);
+    expect(deferNavigationUntilSplashExit(() => {})).toBeNull();
+
+    // 兼容 StrictMode 双次注册与幂等注销
+    const releaseA = registerStartupSplashHost();
+    const releaseB = registerStartupSplashHost();
+    expect(isStartupSplashActive()).toBe(true);
+    releaseA();
+    releaseA(); // 重复注销幂等
+    expect(isStartupSplashActive()).toBe(true);
+
+    const events: string[] = [];
+    const cancel = deferNavigationUntilSplashExit(() => {
+      const snap = peekLaunchEmblemSnapshot();
+      events.push(snap ? `nav:${snap.width}` : 'nav:none');
+    });
+    expect(cancel).not.toBeNull();
+
+    // 启卷退场收官瞬间先同步捕获 68×68 品牌徽标视口矩形，再在同一同步批次触发唯一一次首跳导航
+    const fakeSplashEmblem = {
+      getBoundingClientRect: () => ({
+        left: 686,
+        top: 260,
+        width: 68,
+        height: 68,
+      }),
+    } as unknown as Element;
+    const fallbackNav = vi.fn();
+    completeStartupSplashHandoff(fakeSplashEmblem, fallbackNav);
+    expect(events).toEqual(['nav:68']);
+    expect(fallbackNav).not.toHaveBeenCalled();
+
+    // WelcomeStage 首帧消费一次即清空，计算中心对齐偏移与等比缩放系数
+    const consumed = consumeLaunchEmblemSnapshot();
+    expect(consumed).not.toBeNull();
+    expect(consumeLaunchEmblemSnapshot()).toBeNull();
+    const delta = computeLaunchEmblemFlipDelta(consumed!, {
+      left: 842,
+      top: 196,
+      width: 48,
+      height: 48,
+    });
+    // fromCenter = (720, 294), toCenter = (866, 220) => delta = (-146, +74), scale = 68/48
+    expect(delta.deltaX).toBeCloseTo(-146, 5);
+    expect(delta.deltaY).toBeCloseTo(74, 5);
+    expect(delta.scale).toBeCloseTo(68 / 48, 5);
+
+    // 超时过期快照与主动取消均安全清空
+    captureLaunchEmblemSnapshot(fakeSplashEmblem, 1000);
+    expect(consumeLaunchEmblemSnapshot(1000 + LAUNCH_EMBLEM_SNAPSHOT_TTL_MS + 1)).toBeNull();
+
+    const cancelledNav = vi.fn();
+    deferNavigationUntilSplashExit(cancelledNav);
+    cancelStartupSplashHandoff();
+    completeStartupSplashHandoff(null, fallbackNav);
+    expect(cancelledNav).not.toHaveBeenCalled();
+    expect(fallbackNav).toHaveBeenCalledTimes(1);
+
+    releaseB();
+    expect(isStartupSplashActive()).toBe(false);
+  });
+
+  it('RootAmbientCanvasProvider 在根层常驻唯一氛围画布时，LaunchSplash 透出同根底布且不重复挂载', () => {
+    useUiStore.setState({
+      resolvedMotionMode: 'full',
+      renderFrameRateMode: 'native',
+      isWindowVisible: true,
+      ambientBackgroundMode: 'dynamic',
+    });
+    const html = renderToStaticMarkup(
+      <MotionFeatureBoundary>
+        <RootAmbientCanvasProvider>
+          <LaunchSplash launchMode="ephemeral" isElectron onSwitchOtherDevice={() => {}} />
+        </RootAmbientCanvasProvider>
+      </MotionFeatureBoundary>,
+    );
+    expect(html).toContain('data-slot="workbench-ambient-canvas"');
+    expect(html).not.toContain('data-slot="launch-splash-ambient"');
   });
 
   it('LaunchSplash 渲染自然中文启卷加载页、支持就绪礼仪阶段并响应降级档位且零工程黑话', () => {

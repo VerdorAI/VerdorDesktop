@@ -22,6 +22,7 @@ import { AutomationSidebarPanel } from '@/features/automation/AutomationSidebarP
 import { ActivityBar, EditSessionModal, SidebarHoverPeek, SidebarPanel } from '@/features/sidebar';
 import { dismissTopmostEscapeLayer, isMacPlatform, registerKeybindings } from '@/lib/keybindings';
 import { detectRuntime, getVerdorClient } from '@/platform/runtime';
+import { clearLaunchEmblemSnapshot } from '@/lib/launchHandoff';
 import {
   CHOREO_DELAY_SIDEBAR_REDUCED_MS,
   CHOREO_DELAY_SIDEBAR_SEC,
@@ -46,7 +47,7 @@ import {
 import { activeBoardPane } from '@/stores/ui/boardVisibility';
 import { StatusBar } from './StatusBar';
 import { TitleBar } from './TitleBar';
-import { WorkbenchAmbientCanvas } from './WorkbenchAmbientCanvas';
+import { WorkbenchAmbientCanvas, useHasRootAmbientCanvas } from './WorkbenchAmbientCanvas';
 import { CorridorMotion } from './CorridorMotion';
 import { WorkbenchCorridorContext } from './corridorContext';
 
@@ -112,11 +113,13 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
   const toggleBoard = useUiStore((s) => s.toggleBoardVisibility);
   const boardPlacement = useUiStore((s) => s.boardPlacement);
   const floatingBoardWidthPx = useUiStore((s) => s.floatingBoardWidthPx);
-  // 捕获一次性的冷启动 Act II 入场标志；编排结束后自动清空，日常切换路由不重播（spec/0020 条款 6）。
+  // 捕获一次性的冷启动 Act II 两段式一镜到底入场标志；编排结束后自动清空，日常切换路由不重播（spec/0020 条款 5–6）。
   const [playStartupIntro] = React.useState(() => useUiStore.getState().startupIntroPending);
+  const hasRootAmbient = useHasRootAmbientCanvas();
   const effectiveMotionMode = resolveEffectiveMotionMode(resolvedMotionMode, isWindowVisible);
-  // Act II 三拍刚体编排：冷启动首进时同时隐藏图标栏和会话栏，主画布不预留左侧空间，
-  // 让品牌印记垂直归位并使问候语与居中对话框在全屏正中显示完毕，随后在 T+560ms 推入 Sidebar 并整体刚体向右平移。
+  // Act II 两段刚体编排：前 560ms 左侧导航、圆角补片与顶栏色带保持待命，主画布不预留左侧空间，
+  // 让品牌印记沿全屏中轴纯垂直一次性 FLIP 落印、问候语与输入舱在正中完整展卷；随后 T+560ms 推入 Sidebar，
+  // 整个欢迎舞台（不含永久 layoutId）作为一块单一刚体由 CorridorMotion 同步丝滑右移零闪跳。
   const [startupSidebarRevealed, setStartupSidebarRevealed] = React.useState(() => {
     const ui = useUiStore.getState();
     const initialEffective = resolveEffectiveMotionMode(ui.resolvedMotionMode, ui.isWindowVisible);
@@ -143,10 +146,12 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
     if (!playStartupIntro) return undefined;
     const timer = window.setTimeout(() => {
       useUiStore.getState().clearStartupIntroPending();
+      clearLaunchEmblemSnapshot();
     }, STARTUP_INTRO_SETTLE_MS);
     return () => {
       window.clearTimeout(timer);
       useUiStore.getState().clearStartupIntroPending();
+      clearLaunchEmblemSnapshot();
     };
   }, [playStartupIntro]);
   const [floatingBoardDraftWidthPx, setFloatingBoardDraftWidthPx] = React.useState<number | null>(
@@ -403,6 +408,8 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
   const showRightSide = rightOpen && rightSideRouteVisible;
   // 走廊只认本次布局，绝不依赖浮层退场回调释放占位（BUG 0153 / 0154）。
   const holdSidebarForWelcomeIntro = playStartupIntro && !startupSidebarRevealed && !isSessionRoute;
+  const animateStartupNavigationReveal =
+    playStartupIntro && !isSessionRoute && effectiveMotionMode !== 'off';
   const effectiveSidebarOpen = sidebarOpen && !holdSidebarForWelcomeIntro;
   const animateNavigation = effectiveMotionMode === 'full' && !isNarrowViewport && !sidebarDragging;
   const floating = desktopBoardLayout && boardPlacement === 'floating';
@@ -460,7 +467,7 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
     ? (effectiveSidebarOpen ? SPRING_VELVET_PANEL : SPRING_VELVET_DISMISS)
     : TRANSITION_INSTANT;
 
-  // Sidebar 与 LeftSide 安全走廊严格同步启动（560ms 延后已由 startupSidebarRevealed 统一门控，绝不二次叠延迟）
+  // Sidebar、圆角补片与 CorridorMotion 安全走廊严格同步在 T+560ms 启动（由 startupSidebarRevealed 统一门控，绝不二次叠延迟）。
   const sidebarEnterTransition: Transition = resolveVelvetTransition(
     resolvedMotionMode,
     SPRING_VELVET_PANEL,
@@ -490,13 +497,23 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
       data-mac-workbench={macWorkbench || undefined}
       data-compact-navigation={(hasOwnTitleBar && navigationWidth === ACTIVITY_BAR_WIDTH) || undefined}
       className={cn(
-        'relative isolate h-screen w-screen overflow-hidden bg-background text-foreground',
+        'relative isolate h-screen w-screen overflow-hidden text-foreground',
+        hasRootAmbient ? 'bg-transparent' : 'bg-background',
         className,
       )}
     >
-      {/* 全窗底板始终不变，导航面板和 macOS 顶栏只覆盖它，不参与它的布局。 */}
-      <WorkbenchAmbientCanvas />
-      {macWorkbench ? <div aria-hidden="true" className="absolute inset-x-0 top-0 h-[52px] bg-sidebar" /> : null}
+      {/* 全窗底板始终不变：根壳层已常驻唯一画布时直接透出零重挂载，独立挂载时回退本地画布。 */}
+      {!hasRootAmbient ? <WorkbenchAmbientCanvas /> : null}
+      {macWorkbench ? (
+        <m.div
+          aria-hidden="true"
+          data-slot="mac-topbar-backdrop"
+          initial={false}
+          animate={{ opacity: holdSidebarForWelcomeIntro ? 0 : 1 }}
+          transition={titleBarTransition}
+          className="absolute inset-x-0 top-0 h-[52px] bg-sidebar"
+        />
+      ) : null}
       <main
         data-slot="left-side"
         className="contain-panel relative isolate flex h-full w-full flex-col overflow-hidden"
@@ -567,20 +584,26 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
           aria-hidden="true"
           data-slot="navigation-corners"
           className={cn('pointer-events-none absolute bottom-0 left-0', macWorkbench ? 'top-[52px]' : 'top-0')}
-          initial={false}
-          animate={{ x: navigationWidth }}
+          initial={
+            !animateStartupNavigationReveal
+              ? false
+              : effectiveMotionMode === 'full'
+                ? { x: 0, opacity: 0 }
+                : { opacity: 0 }
+          }
+          animate={{ x: navigationWidth, opacity: 1 }}
           transition={leftCorridorTransition}
         />
       ) : null}
 
-      {/* 冷启动只让外层入场，之后折叠/展开只移动二级导航，避免两重弹簧叠加。 */}
+      {/* 冷启动在 T+560ms 让外层与圆角补片同步入场，之后折叠/展开只移动二级导航，避免两重弹簧叠加。 */}
       {!isNarrowViewport && !holdSidebarForWelcomeIntro ? (
         <m.div
           data-slot="workbench-navigation"
           className="fixed inset-y-0 left-0 z-[var(--z-side-float)]"
           style={{ width: ACTIVITY_BAR_WIDTH }}
           initial={
-            !playStartupIntro || effectiveMotionMode === 'off'
+            !animateStartupNavigationReveal
               ? false
               : { x: effectiveMotionMode === 'full' ? -navigationWidth : 0, opacity: 0 }
           }

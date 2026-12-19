@@ -22,12 +22,14 @@
 
 export { WorkbenchShell, type WorkbenchShellProps } from './WorkbenchShell';
 export {
+  RootAmbientCanvasProvider,
   WorkbenchAmbientCanvas,
   AMBIENT_COMPLETED_SETTLE_MS,
   AMBIENT_STARTING_MIN_MS,
   AMBIENT_STREAM_STEP_MS,
   createAmbientOrbMotion,
   resolveAmbientLifecyclePhase,
+  useHasRootAmbientCanvas,
   type AmbientLifecycleInput,
   type AmbientLifecyclePhase,
   type AmbientOrbMotionSpec,

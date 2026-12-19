@@ -224,6 +224,34 @@ export interface WorkbenchAmbientCanvasProps {
   className?: string;
 }
 
+const RootAmbientCanvasContext = React.createContext(false);
+
+/**
+ * 查询当前组件树上方是否已由应用根层挂载唯一常驻的 {@link WorkbenchAmbientCanvas}。
+ *
+ * @remarks
+ * 当返回 `true` 时，`LaunchSplash` 与 `WorkbenchShell` 透出根层同一张氛围画布，
+ * 从启卷加载切入工作台全程零重挂载、零光晕相位跳变；在无根层包裹的独立单测中返回 `false`，
+ * 组件自动回退渲染本地画布以保持自包含。
+ */
+export function useHasRootAmbientCanvas(): boolean {
+  return React.useContext(RootAmbientCanvasContext);
+}
+
+/**
+ * `[Renderer]` 应用根级唯一常驻氛围底布宿主，横跨启卷冷启动与工作台全生命周期保持零重挂载。
+ */
+export const RootAmbientCanvasProvider: React.FC<{ readonly children: React.ReactNode }> = ({
+  children,
+}) => (
+  <RootAmbientCanvasContext.Provider value={true}>
+    <div className="relative isolate h-screen w-screen overflow-hidden bg-background text-foreground">
+      <WorkbenchAmbientCanvas />
+      <div className="relative z-[1] h-full w-full">{children}</div>
+    </div>
+  </RootAmbientCanvasContext.Provider>
+);
+
 /**
  * `[Renderer]` 幽篁工作台全视口统一环境画布层（`z-0` 底层，位于双侧悬浮面板与主内容走廊之后）。
  */

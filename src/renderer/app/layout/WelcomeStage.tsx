@@ -34,11 +34,17 @@ import {
 import { AcpAuthDialog } from '@/features/settings/index';
 import { extractProjectName } from '@/lib/format';
 import {
+  computeLaunchEmblemFlipDelta,
+  consumeLaunchEmblemSnapshot,
+  type LaunchEmblemSnapshot,
+} from '@/lib/launchHandoff';
+import {
   CHOREO_DELAY_COMPOSER_SEC,
   CHOREO_DELAY_WELCOME_HERO_SEC,
   CHOREO_STAGGER_ITEM_SEC,
   CHOREO_STAGGER_WELCOME_PILL_SEC,
   EASE_MICRO,
+  REDUCED_FADE_MAX_MS,
   SPRING_VELVET_CARD,
   SPRING_VELVET_COMPOSER,
   SPRING_VELVET_DOCK,
@@ -199,6 +205,9 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
   });
 
   const heroMotionRef = React.useRef<HTMLDivElement | null>(null);
+  const emblemFlipRef = React.useRef<HTMLDivElement | null>(null);
+  const pendingEmblemSnapshotRef = React.useRef<LaunchEmblemSnapshot | null>(null);
+  const emblemFlipDoneRef = React.useRef(false);
   const headingBlurRef = React.useRef<HTMLHeadingElement | null>(null);
   const subtitleBlurRef = React.useRef<HTMLParagraphElement | null>(null);
   const suggestionsMotionRef = React.useRef<HTMLDivElement | null>(null);
@@ -378,6 +387,117 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
 
   const isWaitingSend = bootstrapPhase === 'bootstrapping' || bootstrapPhase === 'dispatching';
   const isEnteringChatLayout = bootstrapPhase === 'entering';
+
+  // Act I → Act II 一次性精确 FLIP：消费启卷屏退场瞬间捕获的品牌印记视口矩形，
+  // 沿全屏正中轴纯垂直单段丝绒落位并立即释放内联变换，确保 T+560ms 侧栏推入与后续开关侧栏时
+  // 随 CorridorColumn 刚体同步平移零闪跳（彻底杜绝永久 layoutId 二次偏移叠加）。
+  React.useLayoutEffect(() => {
+    if (!playStartupIntro || emblemFlipDoneRef.current || isEnteringChatLayout) {
+      return undefined;
+    }
+    if (!pendingEmblemSnapshotRef.current) {
+      pendingEmblemSnapshotRef.current = consumeLaunchEmblemSnapshot();
+    }
+    const snapshot = pendingEmblemSnapshotRef.current;
+    const el = emblemFlipRef.current;
+    if (!snapshot || !el) {
+      return undefined;
+    }
+
+    if (effectiveMotionMode === 'off') {
+      pendingEmblemSnapshotRef.current = null;
+      emblemFlipDoneRef.current = true;
+      return undefined;
+    }
+
+    if (effectiveMotionMode === 'reduced') {
+      el.style.opacity = '0';
+      const finishReduced = () => {
+        el.style.opacity = '';
+        pendingEmblemSnapshotRef.current = null;
+        emblemFlipDoneRef.current = true;
+      };
+      let controls: { stop: () => void } | null = null;
+      const fallbackTimer = window.setTimeout(finishReduced, REDUCED_FADE_MAX_MS + 80);
+      try {
+        controls = animate(
+          el,
+          { opacity: [0, 1] },
+          {
+            duration: REDUCED_FADE_MAX_MS / 1000,
+            ease: 'easeOut',
+            onComplete: () => {
+              window.clearTimeout(fallbackTimer);
+              finishReduced();
+            },
+          },
+        );
+      } catch {
+        window.clearTimeout(fallbackTimer);
+        finishReduced();
+      }
+      return () => {
+        window.clearTimeout(fallbackTimer);
+        controls?.stop();
+        el.style.opacity = '';
+      };
+    }
+
+    const targetRect = el.getBoundingClientRect();
+    const { deltaX, deltaY, scale } = computeLaunchEmblemFlipDelta(snapshot, targetRect);
+    if (
+      Math.abs(deltaX) < 0.5 &&
+      Math.abs(deltaY) < 0.5 &&
+      Math.abs(scale - 1) < 0.01
+    ) {
+      pendingEmblemSnapshotRef.current = null;
+      emblemFlipDoneRef.current = true;
+      return undefined;
+    }
+
+    // 首帧绘制前同步定锚至 LaunchSplash 品牌印记的最后像素坐标，确保视觉零闪烁一镜到底衔接。
+    el.style.transformOrigin = 'center center';
+    el.style.willChange = 'transform';
+    el.style.transform = `translate3d(${deltaX}px, ${deltaY}px, 0) scale(${scale})`;
+
+    const finish = () => {
+      el.style.transform = '';
+      el.style.transformOrigin = '';
+      el.style.willChange = '';
+      pendingEmblemSnapshotRef.current = null;
+      emblemFlipDoneRef.current = true;
+    };
+
+    let controls: { stop: () => void } | null = null;
+    const fallbackTimer = window.setTimeout(finish, 620);
+
+    try {
+      controls = animate(
+        el,
+        { x: [deltaX, 0], y: [deltaY, 0], scale: [scale, 1] },
+        {
+          ...logoSpringTransition,
+          restDelta: 0.4,
+          restSpeed: 8,
+          onComplete: () => {
+            window.clearTimeout(fallbackTimer);
+            finish();
+          },
+        },
+      );
+    } catch {
+      window.clearTimeout(fallbackTimer);
+      finish();
+    }
+
+    return () => {
+      window.clearTimeout(fallbackTimer);
+      controls?.stop();
+      el.style.transform = '';
+      el.style.transformOrigin = '';
+      el.style.willChange = '';
+    };
+  }, [effectiveMotionMode, isEnteringChatLayout, logoSpringTransition, playStartupIntro]);
 
   const settleSubmitOutcome = React.useCallback((outcome: ComposerSubmitOutcome) => {
     const resolver = pendingOutcomeResolveRef.current;
@@ -1052,7 +1172,7 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
               exit={heroExitAnim}
               className="flex flex-col items-center select-none"
             >
-              {/* 共享品牌印记锚点：从 LaunchSplash 以 SPRING_VELVET_HERO 沿全屏中轴垂直飞渡落位，触位扩散一次落印轻漪 */}
+              {/* 一次性精准 FLIP 品牌印记锚点：从 LaunchSplash 沿全屏中轴纯垂直单段落位，落稳即释放并随 CorridorColumn 刚体右移 */}
               <div className="relative mb-3.5 flex size-12 items-center justify-center">
                 {playStartupIntro && effectiveMotionMode === 'full' ? (
                   <span
@@ -1061,16 +1181,13 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
                     className="verdor-emblem-settle-ripple pointer-events-none absolute -inset-1.5 rounded-2xl border"
                   />
                 ) : null}
-                <m.div
-                  layoutId="verdor-launch-emblem"
+                <div
+                  ref={emblemFlipRef}
                   data-slot="welcome-brand-emblem"
-                  initial={false}
-                  animate={{ opacity: 1, scale: 1, y: 0 }}
-                  transition={logoSpringTransition}
                   className="relative flex size-12 items-center justify-center rounded-xl shadow-xs"
                 >
                   <VerdorBrandIcon size={48} />
-                </m.div>
+                </div>
               </div>
 
               <div className="flex flex-col items-center">
