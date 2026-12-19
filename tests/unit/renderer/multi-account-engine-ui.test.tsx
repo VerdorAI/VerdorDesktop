@@ -233,6 +233,63 @@ describe('design/0068 多账号核心契约与 UI 渲染守卫', () => {
     expect(dualHtml).toContain('迁移配置并移除托管版');
   });
 
+  it('当后端明确声明 Antigravity 不支持多账号隔离时隐藏添加账号但保留遗留副号可删', () => {
+    const unsupportedHtml = renderToStaticMarkup(
+      <EngineDetailView
+        harness={makeMultiAccountHarness({
+          multiAccountSupport: 'HARNESS_MULTI_ACCOUNT_SUPPORT_UNSUPPORTED',
+          accounts: [
+            {
+              accountId: 'default',
+              providerId: 'antigravity',
+              label: '本机默认账号',
+              kind: 'HARNESS_ACCOUNT_KIND_HOST_DEFAULT',
+              enabled: true,
+              isDefault: true,
+              authState: 'HARNESS_AUTH_STATE_AUTHENTICATED',
+              maskedIdentity: '',
+              planLabel: '',
+              authMode: 'oauth',
+              authMethods: [],
+              supportsLogout: false,
+              envKeys: [],
+              authHint: '',
+              createdUnixMs: '0',
+              lastUsedUnixMs: '0',
+            },
+            {
+              accountId: 'acct_secondary',
+              providerId: 'antigravity',
+              label: '我的副号',
+              kind: 'HARNESS_ACCOUNT_KIND_MANAGED_ISOLATED',
+              enabled: true,
+              isDefault: false,
+              authState: 'HARNESS_AUTH_STATE_REQUIRED',
+              maskedIdentity: '',
+              planLabel: '',
+              authMode: 'oauth',
+              authMethods: [],
+              supportsLogout: false,
+              envKeys: [],
+              authHint: '',
+              createdUnixMs: '0',
+              lastUsedUnixMs: '0',
+            },
+          ],
+        })}
+        configEntry={null}
+        onBack={() => {}}
+        onOpenAuth={() => {}}
+        onMutated={() => {}}
+      />,
+    );
+    expect(unsupportedHtml).not.toContain('engine-detail-add-account-btn');
+    expect(unsupportedHtml).toContain('engine-antigravity-single-account-note');
+    expect(unsupportedHtml).toContain('engine-account-auth-btn-default');
+    expect(unsupportedHtml).not.toContain('engine-account-auth-btn-acct_secondary');
+    expect(unsupportedHtml).toContain('engine-account-delete-acct_secondary');
+  });
+
   it('同引擎跨账号续接标记渲染清晰的「已切换账号」标题', () => {
     const html = renderToStaticMarkup(
       <ContinuationMarkerRow

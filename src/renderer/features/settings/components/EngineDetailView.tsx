@@ -185,6 +185,14 @@ function supportsMultiAccountEngine(harness: HarnessInfo__Output): boolean {
   if (harness.multiAccountSupport === 'HARNESS_MULTI_ACCOUNT_SUPPORT_NATIVE_ISOLATED_DIR') {
     return true;
   }
+  // 严格尊重后端明确返回的 UNSUPPORTED / ENV_OVERRIDE（如 macOS 上 agy 固定共享系统钥匙串），
+  // 仅在旧版 Daemon 未填枚举（UNSPECIFIED / 缺失）时回退默认四引擎集合。
+  if (
+    harness.multiAccountSupport &&
+    harness.multiAccountSupport !== 'HARNESS_MULTI_ACCOUNT_SUPPORT_UNSPECIFIED'
+  ) {
+    return false;
+  }
   const pid = harness.id.trim().toLowerCase();
   return pid === 'antigravity' || pid === 'codex' || pid === 'claude-code' || pid === 'pi';
 }
@@ -1229,7 +1237,9 @@ export const EngineDetailView: React.FC<EngineDetailViewProps> = ({
                     </Button>
                   ) : null}
 
-                  {canUseUnifiedAuth && account.kind !== 'HARNESS_ACCOUNT_KIND_ENV_PROFILE' ? (
+                  {canUseUnifiedAuth &&
+                  account.kind !== 'HARNESS_ACCOUNT_KIND_ENV_PROFILE' &&
+                  (isMultiAccount || isHostDefault) ? (
                     <Button
                       type="button"
                       size="sm"
@@ -1290,7 +1300,7 @@ export const EngineDetailView: React.FC<EngineDetailViewProps> = ({
                     </Button>
                   ) : null}
 
-                  {isMultiAccount && !isHostDefault ? (
+                  {!isHostDefault ? (
                     <Button
                       type="button"
                       size="icon-sm"
@@ -1308,6 +1318,17 @@ export const EngineDetailView: React.FC<EngineDetailViewProps> = ({
             );
           })}
         </div>
+        {providerId === 'antigravity' && !isMultiAccount ? (
+          <p
+            data-slot="engine-antigravity-single-account-note"
+            className="mt-2.5 rounded-lg border border-border/75 bg-muted/35 px-3 py-2 text-[12px] leading-relaxed text-muted-foreground"
+          >
+            当前系统上的 Google Antigravity 会统一使用本机登录态，暂不支持同时登录多个独立 Google 账号；请使用「本机默认账号」。
+            {effectiveAccounts.length > 1
+              ? '上方已创建的独立账号可随时移除，不影响本机默认账号。'
+              : ''}
+          </p>
+        ) : null}
       </SettingsGroupCard>
 
       <SettingsSectionDivider />
