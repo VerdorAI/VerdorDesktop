@@ -144,6 +144,7 @@ function makeMultiMountSession(): SessionSummary__Output {
     continuationState: 'CONTINUATION_PHASE_UNSPECIFIED',
     accountId: 'default',
     accountLabel: '',
+    workspaceId: '',
   };
 }
 

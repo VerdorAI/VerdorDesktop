@@ -243,7 +243,7 @@ function getUnavailableCopy(
  *   （`components/code-editor/CodeSourcePreview.tsx` 与 `components/common/DiffViewer.tsx`），无 DOM 环境下平滑回退至轻量视图；
  * - **实时自动换行**：源码与 Diff 模式顶栏提供自动换行切换按钮（`wrap` / `scroll`），默认绑定 `useUiStore.codeWrap` 与
  *   `toggleCodeWrap`，并支持通过 `syncGlobalWrap={false}` 或 `codeWrap` / `onCodeWrapChange` 局部覆写；
- * - **行号高亮与居中定位**：预览窗口默认上限 `1,000` 行 / `100,000` 字符；当 `target.startLine` 存在时保留前置 120 行上下文并高亮目标行区间；
+ * - **行号高亮与居中定位**：预览窗口默认上限 `999` 行 / `100,000` 字符（保持首窗 3 位行号宽度）；当 `target.startLine` 存在时保留前置 120 行上下文并高亮目标行区间；
  * - **Hook 顺序合规**：全部 React Hook 均声明在组件顶层，无条件执行（遵循 `incidents/0004`）。
  */
 export function FileHoverCard({

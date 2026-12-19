@@ -108,6 +108,7 @@ function makeVirtualSession(
     continuationState: 'CONTINUATION_PHASE_UNSPECIFIED',
     accountId: 'default',
     accountLabel: '',
+    workspaceId: '',
     ...overrides,
   };
 }

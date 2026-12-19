@@ -161,7 +161,7 @@ describe('LinkPreview v2 (design/0015 rfc)', () => {
       expect(mdHtml).toContain('data-slot="file-hover-markdown-scroll"');
       expect(mdHtml).toContain('Markdown 文档');
       expect(mdHtml).not.toContain('VerdorMarkdown');
-      expect(mdHtml).toContain('已渲染第 1–1000 行 / 共 1054 行');
+      expect(mdHtml).toContain('已渲染第 1–999 行 / 共 1054 行');
       expect(mdHtml).toContain('设计总览');
       expect(mdHtml).not.toContain('data-slot="file-hover-wrap-toggle"');
       expect(mdHtml).not.toContain('data-slot="file-hover-pierre-host"');

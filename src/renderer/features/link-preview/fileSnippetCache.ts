@@ -17,8 +17,8 @@ import type { FileLinkTarget } from './linkRouter';
 // 导出文件预览预算与缓存容量常量
 // ==============================
 
-/** 单个文件预览窗口允许渲染的最大行数（`design/0015 §3`）。 */
-export const FILE_PREVIEW_MAX_LINES = 1000;
+/** 单个文件预览窗口允许渲染的最大行数（`design/0015 §3`；上限 999 行以保持首窗行号 3 位数，避免千位行号槽多占一格）。 */
+export const FILE_PREVIEW_MAX_LINES = 999;
 /** 单个文件预览窗口允许携带的最大总字符数（含换行符）。 */
 export const FILE_PREVIEW_MAX_CHARS = 100_000;
 /** 单个代码行展示的最大字符宽度，超出部分以省略号截断。 */
@@ -184,9 +184,9 @@ export interface SliceFilePreviewOptions {
  * `[Renderer]` 按 `design/0015 §3` 内存与长度上限约束将文件全文裁剪为预览窗口。
  *
  * @remarks
- * 统一 `\r\n` 并移除末尾空尾行后，默认保留目标行前 120 行上下文，最多截取 1,000 行与 100,000 总字符，
+ * 统一 `\r\n` 并移除末尾空尾行后，默认保留目标行前 120 行上下文，最多截取 999 行与 100,000 总字符，
  * 单行超出 2,000 字符时截断并附带 `…`（首行即超限则保留首行截断片段）；
- * 若传入 `preserveFromStartWithinMaxLines: true` 且目标行号在首个 1,000 行窗口内，则固定从第 1 行起截取。
+ * 若传入 `preserveFromStartWithinMaxLines: true` 且目标行号在首个 999 行窗口内，则固定从第 1 行起截取。
  *
  * @param content - 原始文件全文字符串
  * @param targetLine - 可选链接定位起始行号（1 基；非正数或 `NaN` 视作无定位）

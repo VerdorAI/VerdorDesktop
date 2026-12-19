@@ -142,13 +142,20 @@ describe('HoverCard / LinkCard (design/0015) rendering & full-stack previewLink'
       }
     });
 
-    it('enforces 1000 lines, 120 leading context lines, 2000-char line cap, 100,000-char total cap & MD fence closure', () => {
-      expect(FILE_PREVIEW_MAX_LINES).toBe(1000);
+    it('enforces 999 lines, 120 leading context lines, 2000-char line cap, 100,000-char total cap & MD fence closure', () => {
+      expect(FILE_PREVIEW_MAX_LINES).toBe(999);
       expect(FILE_PREVIEW_MAX_CHARS).toBe(100_000);
 
       const longFile = Array.from({ length: 1400 }, (_, i) => `const line_${i + 1} = ${i + 1};`).join(
         '\n',
       );
+      // 默认首窗最多截取至第 999 行，避免 4 位千位行号槽多占一格
+      const defaultWin = sliceFilePreviewWindow(longFile);
+      expect(defaultWin.startLine).toBe(1);
+      expect(defaultWin.endLine).toBe(999);
+      expect(defaultWin.lines).toHaveLength(999);
+      expect(defaultWin.truncatedByLines).toBe(true);
+
       const win = sliceFilePreviewWindow(longFile, 300, 305);
       expect(win.startLine).toBe(300 - FILE_PREVIEW_CONTEXT_BEFORE_LINES);
       expect(win.lines).toHaveLength(FILE_PREVIEW_MAX_LINES);
@@ -157,12 +164,12 @@ describe('HoverCard / LinkCard (design/0015) rendering & full-stack previewLink'
         300, 301, 302, 303, 304, 305,
       ]);
 
-      // Markdown 首窗保留：targetLine <= 1000 时从第 1 行起截取
+      // Markdown 首窗保留：targetLine <= 999 时从第 1 行起截取
       const mdWin = sliceFilePreviewWindow(longFile, 300, 305, {
         preserveFromStartWithinMaxLines: true,
       });
       expect(mdWin.startLine).toBe(1);
-      expect(mdWin.endLine).toBe(1000);
+      expect(mdWin.endLine).toBe(999);
 
       // 截断末尾未闭合围栏自动补齐闭合，已闭合内容原样返回
       expect(closeDanglingMarkdownFences('# 标题\n```ts\nconst a = 1;')).toBe(
