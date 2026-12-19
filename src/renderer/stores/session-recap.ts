@@ -113,9 +113,20 @@ export function createRecapResource(
     listeners.forEach((listener) => listener());
   };
 
+  function logRecapFailure(reason: string, errorCode?: string) {
+    console.warn('[session-recap] 对话回顾生成失败', {
+      sessionId,
+      errorCode: errorCode || 'failed',
+      reason,
+    });
+  }
+
   function applySnapshot(recap: SessionRecap | null, status: SessionRecapStatus | null) {
     if (state.clearing) return;
     snapshotRev += 1;
+    if (status?.state === 'SESSION_RECAP_STATE_FAILED') {
+      logRecapFailure(status.errorMessage || 'unknown', status.errorCode);
+    }
     publish({
       ...state,
       recap,
@@ -140,6 +151,9 @@ export function createRecapResource(
       const snapshot = await getVerdorClient().getSessionSnapshot(sessionId, 1, 1);
       if (snapshotRev === request && clearRev === epoch) {
         const nextStatus = snapshot.recapStatus ?? null;
+        if (nextStatus?.state === 'SESSION_RECAP_STATE_FAILED') {
+          logRecapFailure(nextStatus.errorMessage || 'unknown', nextStatus.errorCode);
+        }
         publish({
           ...empty,
           recap: snapshot.recap ?? null,
@@ -166,6 +180,7 @@ export function createRecapResource(
     const client = getVerdorClient();
     if (typeof client.refreshSessionRecap !== 'function') {
       if (clearRev === epoch && refreshNowRev === request) {
+        logRecapFailure(LEGACY_REFRESH_UNSUPPORTED_MESSAGE, 'unimplemented');
         publish({
           ...state,
           refreshing: false,
@@ -187,6 +202,10 @@ export function createRecapResource(
       snapshotRev += 1;
       const nextStatus = resp?.status ?? null;
       const isFailed = nextStatus?.state === 'SESSION_RECAP_STATE_FAILED';
+      const failMessage = isFailed ? nextStatus?.errorMessage || '未能生成对话回顾，请稍后重试' : null;
+      if (isFailed) {
+        logRecapFailure(failMessage!, nextStatus?.errorCode);
+      }
       const nextRecap = resp?.recap ?? state.recap;
       publish({
         ...state,
@@ -194,7 +213,7 @@ export function createRecapResource(
         status: nextStatus,
         refreshing: false,
         failed: false,
-        refreshError: isFailed ? nextStatus?.errorMessage || '未能生成对话回顾，请稍后重试' : null,
+        refreshError: failMessage,
       });
     } catch (err) {
       if (clearRev !== epoch || refreshNowRev !== request) return;
@@ -202,6 +221,7 @@ export function createRecapResource(
       const message = unimplemented
         ? LEGACY_REFRESH_UNSUPPORTED_MESSAGE
         : presentError(err).message || '未能生成对话回顾，请稍后重试';
+      logRecapFailure(message, unimplemented ? 'unimplemented' : 'failed');
       publish({
         ...state,
         refreshing: false,

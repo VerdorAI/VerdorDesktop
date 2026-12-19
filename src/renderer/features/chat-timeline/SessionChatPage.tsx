@@ -12,7 +12,7 @@ import {
   type LocalQueueDispatchOutcome,
   type LocalQueueItem,
 } from '../approval/sessionQueue';
-import { ArrowUpRight, RotateCw, Sparkles } from 'lucide-react';
+import { ArrowUpRight, RotateCw } from 'lucide-react';
 import {
   isSubSessionSummary,
   resolveEffectiveSessionControlMode,
@@ -60,7 +60,6 @@ import {
   useProjectStore,
 } from '@/stores/project.store';
 import { useSessionStore } from '@/stores/session.store';
-import { triggerSessionRecapRefresh } from '@/stores/session-recap';
 import { useUiStore } from '@/stores/ui.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 import { ArchiveSnapshotBanner, useArchivedSession } from '@/features/archive/ArchiveSnapshotBanner';
@@ -406,7 +405,6 @@ export function SessionChatPage({
   const consumeForkDraftPrompt = useSessionStore((s) => s.consumeForkDraftPrompt);
   const redoSessionAction = useSessionStore((s) => s.redoSession);
   const [redoingRollback, setRedoingRollback] = React.useState(false);
-  const [recapBarVisible, setRecapBarVisible] = React.useState(false);
   const harnesses = useConnectionStore((s) => s.connection.harnesses);
   const projectsById = useProjectStore((s) => s.projectsById);
   const activeMountIdBySession = useProjectStore((s) => s.activeMountIdBySession);
@@ -417,10 +415,6 @@ export function SessionChatPage({
   const effectiveSessionId = sessionId ?? activeSessionId;
   const archived = useArchivedSession(effectiveSessionId, sessionSummary);
   const sessionKey = (effectiveSessionId || '').trim();
-
-  React.useEffect(() => {
-    setRecapBarVisible(false);
-  }, [sessionKey]);
   const subSessionsForCurrent = useSessionStore((s) =>
     sessionKey ? s.subSessionsByParentId[sessionKey] : undefined,
   );
@@ -2002,28 +1996,6 @@ export function SessionChatPage({
           {!archived && effectiveSessionId && !isViewingSubSession ? (
             <RepoRenameProposal key={effectiveSessionId} sessionId={effectiveSessionId} />
           ) : null}
-          {!archived && effectiveSessionId && !isViewingSubSession && !isTurnRunning && committedTurns.length > 0 && !recapBarVisible ? (
-            <div
-              data-slot="session-recap-empty-trigger"
-              style={{
-                right:
-                  floatingBoardColumnReservePx > 0
-                    ? `${floatingBoardColumnReservePx + 20}px`
-                    : '16px',
-              }}
-              className="pointer-events-none absolute top-2 z-[var(--z-local-float)] flex justify-end select-none"
-            >
-              <button
-                type="button"
-                data-slot="session-recap-generate-btn"
-                onClick={() => void triggerSessionRecapRefresh(effectiveSessionId)}
-                className="pointer-events-auto inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full border border-border/75 bg-card/85 px-2.5 text-[11.5px] font-medium text-muted-foreground shadow-2xs tx-fast hover:border-primary/40 hover:bg-card hover:text-foreground"
-              >
-                <Sparkles className="size-3 shrink-0 text-primary" strokeWidth={1.75} aria-hidden="true" />
-                <span>生成对话回顾</span>
-              </button>
-            </div>
-          ) : null}
           <ChatTimeline
             hasFloatingPlan={false}
             scrollLocked={isAskFloatingVisible}
@@ -2033,7 +2005,6 @@ export function SessionChatPage({
             onScrollToBottomClick={handleScrollToBottomClick}
             onScrollToBottomSettled={handleScrollToBottomSettled}
             showSessionRecap={!archived && Boolean(effectiveSessionId) && !isViewingSubSession}
-            onRecapVisibilityChange={setRecapBarVisible}
             onOpenDiff={archived ? undefined : onOpenDiff}
             onOpenCheckpoints={archived ? undefined : onOpenCheckpoints}
             onRecoverFailedTurn={archived ? undefined : handleRecoverFailedTurn}

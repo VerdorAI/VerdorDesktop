@@ -13,7 +13,6 @@
 import * as React from 'react';
 import { m } from 'motion/react';
 import {
-  AlertTriangle,
   ChevronDown,
   FileText,
   Loader2,
@@ -99,8 +98,8 @@ export function buildSessionRecapIdentityKey(recap: SessionRecap | null | undefi
  * - 发送下一句后（`isTurnRunning` 为真或当前回顾键命中 `dismissedRecapKey`）立即隐藏；
  * - 若已有新轮次落入 `committedTurns`（`lastCommittedTurnId !== recap.throughTurnId`），
  *   旧轮次回顾保持隐藏，绝不在新轮次完成后的静默等待期内回闪；
- * - 后台静默排期（`SCHEDULED`）与后台自动生成期不提前弹出空框，待生成完成后再直接渲染虚线框；
- * - 用户手动触发刷新（`refreshing === true`）或明确失败时保留即时反馈与重试入口。
+ * - 后台静默排期（`SCHEDULED`）、自动生成期以及任何生成失败态均保持静默（仅写日志，不展示错误框或重试按钮），
+ *   仅在生成成功且包含正文时展示虚线框，用户手动刷新（`refreshing === true`）时保留过渡反馈。
  */
 export function shouldShowTimelineSessionRecap(
   input: TimelineSessionRecapVisibilityInput,
@@ -128,15 +127,12 @@ export function shouldShowTimelineSessionRecap(
   );
 
   const showRecapContent = hasContent && !isStaleForLatestTurn && !dismissedCurrent;
-  const recapState = input.status?.state ?? 'SESSION_RECAP_STATE_UNSPECIFIED';
   const showGenerating = Boolean(input.refreshing);
-  const statusFailed = recapState === 'SESSION_RECAP_STATE_FAILED';
-  const showFailed =
-    !showGenerating &&
-    (Boolean(input.refreshError) || (statusFailed && !dismissedCurrent && !isStaleForLatestTurn));
+  // 生成失败保持完全静默（仅记录日志），不向界面弹出失败条、角标或重试按钮。
+  const showFailed = false;
 
   return {
-    visible: showRecapContent || showGenerating || showFailed,
+    visible: showRecapContent || showGenerating,
     showRecapContent,
     showGenerating,
     showFailed,
@@ -274,14 +270,12 @@ export const SessionRecapBar: React.FC<SessionRecapBarProps> = ({
     return null;
   }
 
-  const { showRecapContent, showGenerating, showFailed } = visibility;
-  const failureMessage =
-    model.refreshError || model.status?.errorMessage || '对话回顾生成失败，请稍后重试';
+  const { showRecapContent, showGenerating } = visibility;
   const previewText = showRecapContent
     ? recap!.done[0] || recap!.next[0] || ''
     : showGenerating
       ? '正在整理对话回顾…'
-      : failureMessage;
+      : '';
 
   const generatedUnixMs = Number(recap?.generatedUnixMs ?? 0);
   const generatedDate =
@@ -313,11 +307,9 @@ export const SessionRecapBar: React.FC<SessionRecapBarProps> = ({
       data-recap-state={
         showGenerating
           ? 'generating'
-          : showFailed
-            ? 'failed'
-            : showRecapContent
-              ? 'ready'
-              : 'idle'
+          : showRecapContent
+            ? 'ready'
+            : 'idle'
       }
       initial={resolvedMotionMode === 'full' ? { opacity: 0, y: 6 } : false}
       animate={{ opacity: 1, y: 0 }}
@@ -340,12 +332,6 @@ export const SessionRecapBar: React.FC<SessionRecapBarProps> = ({
                 strokeWidth={1.75}
                 aria-hidden="true"
               />
-            ) : showFailed && !showRecapContent ? (
-              <AlertTriangle
-                className="size-3.5 shrink-0 text-destructive"
-                strokeWidth={1.75}
-                aria-hidden="true"
-              />
             ) : (
               <FileText
                 className="size-3.5 shrink-0 text-primary"
@@ -360,10 +346,7 @@ export const SessionRecapBar: React.FC<SessionRecapBarProps> = ({
               previewText ? (
                 <span
                   data-slot="session-recap-preview-text"
-                  className={cn(
-                    'min-w-0 flex-1 truncate text-[12px]',
-                    showFailed && !showRecapContent ? 'text-destructive' : 'text-muted-foreground',
-                  )}
+                  className="min-w-0 flex-1 truncate text-[12px] text-muted-foreground"
                 >
                   {previewText}
                 </span>
@@ -401,48 +384,28 @@ export const SessionRecapBar: React.FC<SessionRecapBarProps> = ({
               >
                 正在更新…
               </span>
-            ) : showRecapContent && showFailed ? (
-              <span
-                data-slot="session-recap-inline-status"
-                className="shrink-0 rounded-sm bg-destructive/12 px-1.5 py-0.5 text-[10.5px] font-medium text-destructive"
-              >
-                更新失败
-              </span>
             ) : null}
           </div>
 
           <div className="flex shrink-0 items-center gap-1">
-            {showFailed ? (
-              <button
-                type="button"
-                data-slot="session-recap-retry-btn"
-                disabled={showGenerating || model.clearing}
-                onClick={handleRefreshNow}
-                className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-md px-2 text-[11.5px] font-medium text-destructive tx-fast hover:bg-destructive/10 disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                <RefreshCw className="size-3" strokeWidth={1.75} aria-hidden="true" />
-                <span>重试</span>
-              </button>
-            ) : (
-              <button
-                type="button"
-                data-slot="session-recap-refresh-btn"
-                aria-label="刷新对话回顾"
-                disabled={showGenerating || model.clearing}
-                onClick={handleRefreshNow}
-                className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-md px-2 text-[11.5px] text-muted-foreground tx-fast hover:bg-accent hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                <RefreshCw
-                  className={cn('size-3', showGenerating && 'animate-spin')}
-                  strokeWidth={1.75}
-                  aria-hidden="true"
-                />
-                <span>刷新</span>
-              </button>
-            )}
-
             {showRecapContent ? (
               <>
+                <button
+                  type="button"
+                  data-slot="session-recap-refresh-btn"
+                  aria-label="刷新对话回顾"
+                  disabled={showGenerating || model.clearing}
+                  onClick={handleRefreshNow}
+                  className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-md px-2 text-[11.5px] text-muted-foreground tx-fast hover:bg-accent hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <RefreshCw
+                    className={cn('size-3', showGenerating && 'animate-spin')}
+                    strokeWidth={1.75}
+                    aria-hidden="true"
+                  />
+                  <span>刷新</span>
+                </button>
+
                 <button
                   type="button"
                   data-slot="session-recap-clear-btn"
@@ -531,12 +494,6 @@ export const SessionRecapBar: React.FC<SessionRecapBarProps> = ({
                     );
                   })}
                 </div>
-
-                {showFailed ? (
-                  <p role="alert" className="text-[11.5px] text-destructive">
-                    {failureMessage}
-                  </p>
-                ) : null}
 
                 {model.failed ? (
                   <p role="alert" className="text-[11.5px] text-destructive">

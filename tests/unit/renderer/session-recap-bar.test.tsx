@@ -441,14 +441,36 @@ describe('SessionRecapBar 时间轴底部两栏虚线回顾框与发送自动消
     harness.unmount();
   });
 
-  it('FAILED 态保留当轮旧回顾并展示错误提示与重试按钮；旧版服务 UNIMPLEMENTED 优雅降级', async () => {
+  it('FAILED 态静默仅写日志：无回顾返回 null，有旧回顾保留旧内容且不渲染更新失败角标、错误文本或重试按钮', async () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const refreshSessionRecap = vi.fn(async () => {
       throw Object.assign(new Error('[gRPC UNIMPLEMENTED] RefreshSessionRecap'), { grpcCode: 12 });
     });
     setVerdorClientForTests({
-      getSessionSnapshot: vi.fn(async () => makeSnapshot(SAMPLE_RECAP, null)),
+      getSessionSnapshot: vi.fn(async () => makeSnapshot(null, null)),
       refreshSessionRecap,
     } as unknown as VerdorClient);
+    useSessionStore.setState({
+      activeSessionId: 'sess-fail-empty',
+      committedTurns: [makeCommittedTurn('turn-3')],
+      activeTurn: null,
+      userSendScrollNonce: 0,
+    });
+    beginRecapSelection('sess-fail-empty')(null, {
+      state: 'SESSION_RECAP_STATE_FAILED',
+      updatedUnixMs: '1734500000000',
+      errorCode: 'timeout',
+      errorMessage: '模型响应超时，请稍后重试',
+    });
+
+    // 1. 无回顾且服务端 FAILED：严格返回 null，界面完全静默
+    const emptyHarness = mountHookHarness(hookBridge, SessionRecapBar, {
+      sessionId: 'sess-fail-empty',
+    });
+    expect(emptyHarness.rerender()).toBeNull();
+    emptyHarness.unmount();
+
+    // 2. 有旧回顾且 FAILED（及手动刷新遇 UNIMPLEMENTED）：保留旧回顾、静默写日志，不渲染红条/重试按钮
     useSessionStore.setState({
       activeSessionId: 'sess-fail',
       committedTurns: [makeCommittedTurn('turn-3')],
@@ -466,21 +488,27 @@ describe('SessionRecapBar 时间轴底部两栏虚线回顾框与发送自动消
       sessionId: 'sess-fail',
     });
     const failedHtml = renderToStaticMarkup(harness.rerender() as React.ReactElement);
-    expect(failedHtml).toContain('data-recap-state="failed"');
-    expect(failedHtml).toContain('更新失败');
+    expect(failedHtml).toContain('data-recap-state="ready"');
     expect(failedHtml).toContain('验证时间轴底部虚线回顾框');
-    expect(failedHtml).toContain('data-slot="session-recap-retry-btn"');
+    expect(failedHtml).not.toContain('更新失败');
+    expect(failedHtml).not.toContain('模型响应超时');
+    expect(failedHtml).not.toContain('data-slot="session-recap-retry-btn"');
 
-    const retryBtn = findElement(
+    const refreshBtn = findElement(
       harness.getTree(),
-      (el) => el.props['data-slot'] === 'session-recap-retry-btn',
+      (el) => el.props['data-slot'] === 'session-recap-refresh-btn',
     );
-    await (retryBtn!.props.onClick as () => Promise<void>)();
-    const afterRetryHtml = renderToStaticMarkup(harness.rerender() as React.ReactElement);
+    await (refreshBtn!.props.onClick as () => Promise<void>)();
+    const afterRefreshHtml = renderToStaticMarkup(harness.rerender() as React.ReactElement);
 
     expect(refreshSessionRecap).toHaveBeenCalledWith('sess-fail');
-    expect(afterRetryHtml).toContain('验证时间轴底部虚线回顾框');
-    expect(afterRetryHtml).toContain('暂不支持手动生成回顾');
+    expect(afterRefreshHtml).toContain('验证时间轴底部虚线回顾框');
+    expect(afterRefreshHtml).not.toContain('暂不支持手动生成回顾');
+    expect(afterRefreshHtml).not.toContain('更新失败');
+    expect(warnSpy).toHaveBeenCalledWith(
+      '[session-recap] 对话回顾生成失败',
+      expect.objectContaining({ sessionId: 'sess-fail', errorCode: 'unimplemented' }),
+    );
     harness.unmount();
   });
 
