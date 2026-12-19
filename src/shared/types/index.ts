@@ -12,7 +12,7 @@
  *
  * - 连接与探活（`./connection`）：{@link ConnectionConfig}、{@link ConnectionState}、{@link LocalDaemonProbeResult}；
  * - 会话与指令（`./session`）：{@link CreateSessionInput}、{@link SendSessionCommandInput}、{@link SessionSnapshotRefreshEvent}；
- * - 工作区与 Git（`./workspace`）：{@link GetGitStatusResponse__Output}、{@link WorktreeInfo__Output}、{@link MentionCandidate__Output}；
+ * - 工作区与 Git（`./workspace`）：{@link GetGitStatusResponse__Output}、{@link WorktreeInfo__Output}、{@link MentionCandidate__Output}、{@link ListGitCommitsResponse__Output}、{@link GetGitCommitDetailResponse__Output}；
  * - 虚拟项目与项目库（`./project`）：{@link RegisteredRepo__Output}、{@link ProjectSummary__Output}、{@link ProjectMount__Output}；
  * - 内置浏览器桥接（`./browser`）：{@link BrowserTabDto}、{@link BrowserStateSnapshot}、{@link BrowserBoundsRect}（`design/0013`）；
  * - 后台任务与 PTY（`./background`）：{@link SerializedBackgroundFrame}、{@link BackgroundTaskSummary__Output}；

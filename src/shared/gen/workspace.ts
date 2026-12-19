@@ -24,9 +24,16 @@ export interface ProtoGrpcType {
         DiscardWorkspaceFilesResponse: MessageTypeDefinition
         GetFileDiffRequest: MessageTypeDefinition
         GetFileDiffResponse: MessageTypeDefinition
+        GetGitCommitDetailRequest: MessageTypeDefinition
+        GetGitCommitDetailResponse: MessageTypeDefinition
+        GetGitCommitFileDiffRequest: MessageTypeDefinition
         GetGitStatusRequest: MessageTypeDefinition
         GetGitStatusResponse: MessageTypeDefinition
+        GitCommitFileChange: MessageTypeDefinition
+        GitCommitSortOrder: EnumTypeDefinition
+        GitCommitSummary: MessageTypeDefinition
         GitFileChange: MessageTypeDefinition
+        GitRefDecoration: MessageTypeDefinition
         GitUnpushedCommit: MessageTypeDefinition
         HarnessAccountKind: EnumTypeDefinition
         HarnessAccountSummary: MessageTypeDefinition
@@ -50,6 +57,8 @@ export interface ProtoGrpcType {
         ListCommandsResponse: MessageTypeDefinition
         ListDirectoryRequest: MessageTypeDefinition
         ListDirectoryResponse: MessageTypeDefinition
+        ListGitCommitsRequest: MessageTypeDefinition
+        ListGitCommitsResponse: MessageTypeDefinition
         ListSkillsRequest: MessageTypeDefinition
         ListSkillsResponse: MessageTypeDefinition
         ListWorktreesRequest: MessageTypeDefinition

@@ -35,6 +35,9 @@ import type {
   GetDiagnosticsResponse__Output,
   GetFileDiffInput,
   GetFileDiffResponse__Output,
+  GetGitCommitDetailInput,
+  GetGitCommitDetailResponse__Output,
+  GetGitCommitFileDiffInput,
   GetGitStatusResponse__Output,
   GetHarnessThirdPartyModelsInput,
   GetHarnessThirdPartyModelsResponse__Output,
@@ -45,6 +48,8 @@ import type {
   ImportSkillResult,
   ListDirectoryInput,
   ListDirectoryResponse__Output,
+  ListGitCommitsInput,
+  ListGitCommitsResponse__Output,
   ListHarnessAccountsInput,
   ListHarnessAccountsResponse__Output,
   ListSkillsInput,
@@ -177,6 +182,15 @@ export interface WorkspaceDirectBridge {
 
   /** 拉取指定文件的 Unified Diff（含已暂存、未暂存及未跟踪新文件）。 */
   getFileDiff(req: GetFileDiffInput): Promise<GetFileDiffResponse__Output>;
+
+  /** 分页查询指定工作区 Git 只读提交历史与可选引用候选（`design/0070`）。 */
+  listGitCommits?(req: ListGitCommitsInput): Promise<ListGitCommitsResponse__Output>;
+
+  /** 查询指定提交的完整元信息与变更文件清单（`design/0070`）。 */
+  getGitCommitDetail?(req: GetGitCommitDetailInput): Promise<GetGitCommitDetailResponse__Output>;
+
+  /** 拉取指定提交中单个文件的 Unified Diff（`design/0070`）。 */
+  getGitCommitFileDiff?(req: GetGitCommitFileDiffInput): Promise<GetFileDiffResponse__Output>;
 
   /** 暂存或取消暂存指定工作区文件并返回最新 Git 状态。 */
   stageWorkspaceFiles(req: StageWorkspaceFilesInput): Promise<StageWorkspaceFilesResponse__Output>;

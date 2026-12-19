@@ -172,7 +172,7 @@ describe('BUG 0127: Diff 回调增量同步、激活查看态门控与温和渐�
       listActive: false,
       sheetActive: false,
     });
-    expect(computeDiffViewActivity({ ...base, subView: 'worktrees' })).toEqual({
+    expect(computeDiffViewActivity({ ...base, subView: 'history' })).toEqual({
       listActive: false,
       sheetActive: false,
     });

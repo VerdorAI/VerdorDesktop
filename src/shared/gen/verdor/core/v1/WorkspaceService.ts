@@ -12,6 +12,9 @@ import type { DiscardWorkspaceFilesRequest as _verdor_core_v1_DiscardWorkspaceFi
 import type { DiscardWorkspaceFilesResponse as _verdor_core_v1_DiscardWorkspaceFilesResponse, DiscardWorkspaceFilesResponse__Output as _verdor_core_v1_DiscardWorkspaceFilesResponse__Output } from '../../../verdor/core/v1/DiscardWorkspaceFilesResponse';
 import type { GetFileDiffRequest as _verdor_core_v1_GetFileDiffRequest, GetFileDiffRequest__Output as _verdor_core_v1_GetFileDiffRequest__Output } from '../../../verdor/core/v1/GetFileDiffRequest';
 import type { GetFileDiffResponse as _verdor_core_v1_GetFileDiffResponse, GetFileDiffResponse__Output as _verdor_core_v1_GetFileDiffResponse__Output } from '../../../verdor/core/v1/GetFileDiffResponse';
+import type { GetGitCommitDetailRequest as _verdor_core_v1_GetGitCommitDetailRequest, GetGitCommitDetailRequest__Output as _verdor_core_v1_GetGitCommitDetailRequest__Output } from '../../../verdor/core/v1/GetGitCommitDetailRequest';
+import type { GetGitCommitDetailResponse as _verdor_core_v1_GetGitCommitDetailResponse, GetGitCommitDetailResponse__Output as _verdor_core_v1_GetGitCommitDetailResponse__Output } from '../../../verdor/core/v1/GetGitCommitDetailResponse';
+import type { GetGitCommitFileDiffRequest as _verdor_core_v1_GetGitCommitFileDiffRequest, GetGitCommitFileDiffRequest__Output as _verdor_core_v1_GetGitCommitFileDiffRequest__Output } from '../../../verdor/core/v1/GetGitCommitFileDiffRequest';
 import type { GetGitStatusRequest as _verdor_core_v1_GetGitStatusRequest, GetGitStatusRequest__Output as _verdor_core_v1_GetGitStatusRequest__Output } from '../../../verdor/core/v1/GetGitStatusRequest';
 import type { GetGitStatusResponse as _verdor_core_v1_GetGitStatusResponse, GetGitStatusResponse__Output as _verdor_core_v1_GetGitStatusResponse__Output } from '../../../verdor/core/v1/GetGitStatusResponse';
 import type { ImportSkillRequest as _verdor_core_v1_ImportSkillRequest, ImportSkillRequest__Output as _verdor_core_v1_ImportSkillRequest__Output } from '../../../verdor/core/v1/ImportSkillRequest';
@@ -20,6 +23,8 @@ import type { ListCommandsRequest as _verdor_core_v1_ListCommandsRequest, ListCo
 import type { ListCommandsResponse as _verdor_core_v1_ListCommandsResponse, ListCommandsResponse__Output as _verdor_core_v1_ListCommandsResponse__Output } from '../../../verdor/core/v1/ListCommandsResponse';
 import type { ListDirectoryRequest as _verdor_core_v1_ListDirectoryRequest, ListDirectoryRequest__Output as _verdor_core_v1_ListDirectoryRequest__Output } from '../../../verdor/core/v1/ListDirectoryRequest';
 import type { ListDirectoryResponse as _verdor_core_v1_ListDirectoryResponse, ListDirectoryResponse__Output as _verdor_core_v1_ListDirectoryResponse__Output } from '../../../verdor/core/v1/ListDirectoryResponse';
+import type { ListGitCommitsRequest as _verdor_core_v1_ListGitCommitsRequest, ListGitCommitsRequest__Output as _verdor_core_v1_ListGitCommitsRequest__Output } from '../../../verdor/core/v1/ListGitCommitsRequest';
+import type { ListGitCommitsResponse as _verdor_core_v1_ListGitCommitsResponse, ListGitCommitsResponse__Output as _verdor_core_v1_ListGitCommitsResponse__Output } from '../../../verdor/core/v1/ListGitCommitsResponse';
 import type { ListSkillsRequest as _verdor_core_v1_ListSkillsRequest, ListSkillsRequest__Output as _verdor_core_v1_ListSkillsRequest__Output } from '../../../verdor/core/v1/ListSkillsRequest';
 import type { ListSkillsResponse as _verdor_core_v1_ListSkillsResponse, ListSkillsResponse__Output as _verdor_core_v1_ListSkillsResponse__Output } from '../../../verdor/core/v1/ListSkillsResponse';
 import type { ListWorktreesRequest as _verdor_core_v1_ListWorktreesRequest, ListWorktreesRequest__Output as _verdor_core_v1_ListWorktreesRequest__Output } from '../../../verdor/core/v1/ListWorktreesRequest';
@@ -91,6 +96,24 @@ export interface WorkspaceServiceClient extends grpc.Client {
   getFileDiff(argument: _verdor_core_v1_GetFileDiffRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_GetFileDiffResponse__Output>): grpc.ClientUnaryCall;
   getFileDiff(argument: _verdor_core_v1_GetFileDiffRequest, callback: grpc.requestCallback<_verdor_core_v1_GetFileDiffResponse__Output>): grpc.ClientUnaryCall;
   
+  GetGitCommitDetail(argument: _verdor_core_v1_GetGitCommitDetailRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_GetGitCommitDetailResponse__Output>): grpc.ClientUnaryCall;
+  GetGitCommitDetail(argument: _verdor_core_v1_GetGitCommitDetailRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_GetGitCommitDetailResponse__Output>): grpc.ClientUnaryCall;
+  GetGitCommitDetail(argument: _verdor_core_v1_GetGitCommitDetailRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_GetGitCommitDetailResponse__Output>): grpc.ClientUnaryCall;
+  GetGitCommitDetail(argument: _verdor_core_v1_GetGitCommitDetailRequest, callback: grpc.requestCallback<_verdor_core_v1_GetGitCommitDetailResponse__Output>): grpc.ClientUnaryCall;
+  getGitCommitDetail(argument: _verdor_core_v1_GetGitCommitDetailRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_GetGitCommitDetailResponse__Output>): grpc.ClientUnaryCall;
+  getGitCommitDetail(argument: _verdor_core_v1_GetGitCommitDetailRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_GetGitCommitDetailResponse__Output>): grpc.ClientUnaryCall;
+  getGitCommitDetail(argument: _verdor_core_v1_GetGitCommitDetailRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_GetGitCommitDetailResponse__Output>): grpc.ClientUnaryCall;
+  getGitCommitDetail(argument: _verdor_core_v1_GetGitCommitDetailRequest, callback: grpc.requestCallback<_verdor_core_v1_GetGitCommitDetailResponse__Output>): grpc.ClientUnaryCall;
+  
+  GetGitCommitFileDiff(argument: _verdor_core_v1_GetGitCommitFileDiffRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_GetFileDiffResponse__Output>): grpc.ClientUnaryCall;
+  GetGitCommitFileDiff(argument: _verdor_core_v1_GetGitCommitFileDiffRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_GetFileDiffResponse__Output>): grpc.ClientUnaryCall;
+  GetGitCommitFileDiff(argument: _verdor_core_v1_GetGitCommitFileDiffRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_GetFileDiffResponse__Output>): grpc.ClientUnaryCall;
+  GetGitCommitFileDiff(argument: _verdor_core_v1_GetGitCommitFileDiffRequest, callback: grpc.requestCallback<_verdor_core_v1_GetFileDiffResponse__Output>): grpc.ClientUnaryCall;
+  getGitCommitFileDiff(argument: _verdor_core_v1_GetGitCommitFileDiffRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_GetFileDiffResponse__Output>): grpc.ClientUnaryCall;
+  getGitCommitFileDiff(argument: _verdor_core_v1_GetGitCommitFileDiffRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_GetFileDiffResponse__Output>): grpc.ClientUnaryCall;
+  getGitCommitFileDiff(argument: _verdor_core_v1_GetGitCommitFileDiffRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_GetFileDiffResponse__Output>): grpc.ClientUnaryCall;
+  getGitCommitFileDiff(argument: _verdor_core_v1_GetGitCommitFileDiffRequest, callback: grpc.requestCallback<_verdor_core_v1_GetFileDiffResponse__Output>): grpc.ClientUnaryCall;
+  
   GetGitStatus(argument: _verdor_core_v1_GetGitStatusRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_GetGitStatusResponse__Output>): grpc.ClientUnaryCall;
   GetGitStatus(argument: _verdor_core_v1_GetGitStatusRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_GetGitStatusResponse__Output>): grpc.ClientUnaryCall;
   GetGitStatus(argument: _verdor_core_v1_GetGitStatusRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_GetGitStatusResponse__Output>): grpc.ClientUnaryCall;
@@ -126,6 +149,15 @@ export interface WorkspaceServiceClient extends grpc.Client {
   listDirectory(argument: _verdor_core_v1_ListDirectoryRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_ListDirectoryResponse__Output>): grpc.ClientUnaryCall;
   listDirectory(argument: _verdor_core_v1_ListDirectoryRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_ListDirectoryResponse__Output>): grpc.ClientUnaryCall;
   listDirectory(argument: _verdor_core_v1_ListDirectoryRequest, callback: grpc.requestCallback<_verdor_core_v1_ListDirectoryResponse__Output>): grpc.ClientUnaryCall;
+  
+  ListGitCommits(argument: _verdor_core_v1_ListGitCommitsRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_ListGitCommitsResponse__Output>): grpc.ClientUnaryCall;
+  ListGitCommits(argument: _verdor_core_v1_ListGitCommitsRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_ListGitCommitsResponse__Output>): grpc.ClientUnaryCall;
+  ListGitCommits(argument: _verdor_core_v1_ListGitCommitsRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_ListGitCommitsResponse__Output>): grpc.ClientUnaryCall;
+  ListGitCommits(argument: _verdor_core_v1_ListGitCommitsRequest, callback: grpc.requestCallback<_verdor_core_v1_ListGitCommitsResponse__Output>): grpc.ClientUnaryCall;
+  listGitCommits(argument: _verdor_core_v1_ListGitCommitsRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_ListGitCommitsResponse__Output>): grpc.ClientUnaryCall;
+  listGitCommits(argument: _verdor_core_v1_ListGitCommitsRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_ListGitCommitsResponse__Output>): grpc.ClientUnaryCall;
+  listGitCommits(argument: _verdor_core_v1_ListGitCommitsRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_ListGitCommitsResponse__Output>): grpc.ClientUnaryCall;
+  listGitCommits(argument: _verdor_core_v1_ListGitCommitsRequest, callback: grpc.requestCallback<_verdor_core_v1_ListGitCommitsResponse__Output>): grpc.ClientUnaryCall;
   
   ListSkills(argument: _verdor_core_v1_ListSkillsRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_ListSkillsResponse__Output>): grpc.ClientUnaryCall;
   ListSkills(argument: _verdor_core_v1_ListSkillsRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_ListSkillsResponse__Output>): grpc.ClientUnaryCall;
@@ -248,6 +280,10 @@ export interface WorkspaceServiceHandlers extends grpc.UntypedServiceImplementat
   
   GetFileDiff: grpc.handleUnaryCall<_verdor_core_v1_GetFileDiffRequest__Output, _verdor_core_v1_GetFileDiffResponse>;
   
+  GetGitCommitDetail: grpc.handleUnaryCall<_verdor_core_v1_GetGitCommitDetailRequest__Output, _verdor_core_v1_GetGitCommitDetailResponse>;
+  
+  GetGitCommitFileDiff: grpc.handleUnaryCall<_verdor_core_v1_GetGitCommitFileDiffRequest__Output, _verdor_core_v1_GetFileDiffResponse>;
+  
   GetGitStatus: grpc.handleUnaryCall<_verdor_core_v1_GetGitStatusRequest__Output, _verdor_core_v1_GetGitStatusResponse>;
   
   ImportSkill: grpc.handleUnaryCall<_verdor_core_v1_ImportSkillRequest__Output, _verdor_core_v1_ImportSkillResponse>;
@@ -255,6 +291,8 @@ export interface WorkspaceServiceHandlers extends grpc.UntypedServiceImplementat
   ListCommands: grpc.handleUnaryCall<_verdor_core_v1_ListCommandsRequest__Output, _verdor_core_v1_ListCommandsResponse>;
   
   ListDirectory: grpc.handleUnaryCall<_verdor_core_v1_ListDirectoryRequest__Output, _verdor_core_v1_ListDirectoryResponse>;
+  
+  ListGitCommits: grpc.handleUnaryCall<_verdor_core_v1_ListGitCommitsRequest__Output, _verdor_core_v1_ListGitCommitsResponse>;
   
   ListSkills: grpc.handleUnaryCall<_verdor_core_v1_ListSkillsRequest__Output, _verdor_core_v1_ListSkillsResponse>;
   
@@ -288,10 +326,13 @@ export interface WorkspaceServiceDefinition extends grpc.ServiceDefinition {
   CreateWorktree: MethodDefinition<_verdor_core_v1_CreateWorktreeRequest, _verdor_core_v1_CreateWorktreeResponse, _verdor_core_v1_CreateWorktreeRequest__Output, _verdor_core_v1_CreateWorktreeResponse__Output>
   DiscardWorkspaceFiles: MethodDefinition<_verdor_core_v1_DiscardWorkspaceFilesRequest, _verdor_core_v1_DiscardWorkspaceFilesResponse, _verdor_core_v1_DiscardWorkspaceFilesRequest__Output, _verdor_core_v1_DiscardWorkspaceFilesResponse__Output>
   GetFileDiff: MethodDefinition<_verdor_core_v1_GetFileDiffRequest, _verdor_core_v1_GetFileDiffResponse, _verdor_core_v1_GetFileDiffRequest__Output, _verdor_core_v1_GetFileDiffResponse__Output>
+  GetGitCommitDetail: MethodDefinition<_verdor_core_v1_GetGitCommitDetailRequest, _verdor_core_v1_GetGitCommitDetailResponse, _verdor_core_v1_GetGitCommitDetailRequest__Output, _verdor_core_v1_GetGitCommitDetailResponse__Output>
+  GetGitCommitFileDiff: MethodDefinition<_verdor_core_v1_GetGitCommitFileDiffRequest, _verdor_core_v1_GetFileDiffResponse, _verdor_core_v1_GetGitCommitFileDiffRequest__Output, _verdor_core_v1_GetFileDiffResponse__Output>
   GetGitStatus: MethodDefinition<_verdor_core_v1_GetGitStatusRequest, _verdor_core_v1_GetGitStatusResponse, _verdor_core_v1_GetGitStatusRequest__Output, _verdor_core_v1_GetGitStatusResponse__Output>
   ImportSkill: MethodDefinition<_verdor_core_v1_ImportSkillRequest, _verdor_core_v1_ImportSkillResponse, _verdor_core_v1_ImportSkillRequest__Output, _verdor_core_v1_ImportSkillResponse__Output>
   ListCommands: MethodDefinition<_verdor_core_v1_ListCommandsRequest, _verdor_core_v1_ListCommandsResponse, _verdor_core_v1_ListCommandsRequest__Output, _verdor_core_v1_ListCommandsResponse__Output>
   ListDirectory: MethodDefinition<_verdor_core_v1_ListDirectoryRequest, _verdor_core_v1_ListDirectoryResponse, _verdor_core_v1_ListDirectoryRequest__Output, _verdor_core_v1_ListDirectoryResponse__Output>
+  ListGitCommits: MethodDefinition<_verdor_core_v1_ListGitCommitsRequest, _verdor_core_v1_ListGitCommitsResponse, _verdor_core_v1_ListGitCommitsRequest__Output, _verdor_core_v1_ListGitCommitsResponse__Output>
   ListSkills: MethodDefinition<_verdor_core_v1_ListSkillsRequest, _verdor_core_v1_ListSkillsResponse, _verdor_core_v1_ListSkillsRequest__Output, _verdor_core_v1_ListSkillsResponse__Output>
   ListWorktrees: MethodDefinition<_verdor_core_v1_ListWorktreesRequest, _verdor_core_v1_ListWorktreesResponse, _verdor_core_v1_ListWorktreesRequest__Output, _verdor_core_v1_ListWorktreesResponse__Output>
   ReadExternalFile: MethodDefinition<_verdor_core_v1_ReadExternalFileRequest, _verdor_core_v1_ReadExternalFileResponse, _verdor_core_v1_ReadExternalFileRequest__Output, _verdor_core_v1_ReadExternalFileResponse__Output>

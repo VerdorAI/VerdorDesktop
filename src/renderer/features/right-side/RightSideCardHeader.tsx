@@ -217,12 +217,28 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
           (!pane.selectedItemRoot || tab.root === pane.selectedItemRoot),
       ) ?? visibleFileTabs.find((tab) => tab.path === pane.selectedItemPath) ?? null
     : null;
+  const isHistorySplitActive =
+    !activePluginSlot &&
+    effectiveActiveTab === 'git' &&
+    pane.selectedItemPath === 'commit:history';
+  const isCommitSelected =
+    !activePluginSlot &&
+    effectiveActiveTab === 'git' &&
+    !isHistorySplitActive &&
+    Boolean(pane.selectedItemPath?.startsWith('commit:'));
+  const commitShortHash = isCommitSelected
+    ? pane.selectedItemPath!.slice('commit:'.length).trim()
+    : '';
   const splitItem = splitSheetItemPath(pane.selectedItemPath);
   const sheetFileName = isBrowserTabActive
     ? browserActiveTab?.navState?.title || browserActiveTab?.title || browserActiveTab?.url || '新标签页'
     : isTerminalTabActive
       ? activeTerminalTask?.title || activeTerminalTask?.command || '终端'
-      : splitItem.fileName;
+      : isCommitSelected
+        ? commitShortHash
+          ? `提交 ${commitShortHash}`
+          : '提交详情'
+        : splitItem.fileName;
   const sheetDirPath = isBrowserTabActive
     ? browserActiveTab?.url && browserActiveTab.url !== sheetFileName
       ? browserActiveTab.url
@@ -231,9 +247,11 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
       ? activeTerminalTask?.command && activeTerminalTask.command !== sheetFileName
         ? activeTerminalTask.command
         : ''
-      : activeFileTab?.isExternal
-        ? splitItem.dirPath ? `外部只读 · ${splitItem.dirPath}` : '外部只读'
-        : splitItem.dirPath;
+      : isCommitSelected
+        ? ''
+        : activeFileTab?.isExternal
+          ? splitItem.dirPath ? `外部只读 · ${splitItem.dirPath}` : '外部只读'
+          : splitItem.dirPath;
   const sheetTitleFallback = activePluginSlot
     ? activePluginSlot.title
     : pane.activeTab
@@ -254,6 +272,7 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
   const showDesktopDetailTitleBar =
     !isMobileViewport &&
     !showDesktopFilesTabsBar &&
+    !isHistorySplitActive &&
     (isOverlaySheet ||
       (inlineDetail &&
         (allowPluginDetail ||

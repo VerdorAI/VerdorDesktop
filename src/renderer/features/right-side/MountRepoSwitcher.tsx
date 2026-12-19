@@ -28,6 +28,10 @@ export interface MountRepoSwitcherProps {
   readonly activeMountId: string | null;
   /** 切换聚焦挂载点回调。 */
   readonly onSelectMount: (mountId: string) => void;
+  /** 可选明确禁用的挂载点 ID 集合（如目录不可用），渲染为置灰不可点击态。 */
+  readonly disabledMountIds?: ReadonlySet<string>;
+  /** 可选已知非 Git 仓库的挂载点 ID 集合，置灰禁用并提示「非 Git 仓库」。 */
+  readonly nonGitMountIds?: ReadonlySet<string>;
   /** 可选附加类名。 */
   readonly className?: string;
 }
@@ -39,6 +43,8 @@ export const MountRepoSwitcher: React.FC<MountRepoSwitcherProps> = ({
   mounts,
   activeMountId,
   onSelectMount,
+  disabledMountIds,
+  nonGitMountIds,
   className,
 }) => {
   if (mounts.length < 2) {
@@ -58,20 +64,37 @@ export const MountRepoSwitcher: React.FC<MountRepoSwitcherProps> = ({
       {mounts.map((mount) => {
         const isActive = mount.mountId === activeMountId;
         const isMissing = mount.status === 'missing';
+        const isNonGit = Boolean(nonGitMountIds?.has(mount.mountId));
+        const isExplicitDisabled = Boolean(disabledMountIds?.has(mount.mountId));
+        const isDisabled = isMissing || isNonGit || isExplicitDisabled;
+        const pillTitle = isNonGit
+          ? '非 Git 仓库'
+          : isMissing || isExplicitDisabled
+            ? '目录不可用'
+            : mount.activeTargetPath || mount.originRootPath;
         return (
           <button
             key={mount.mountId}
             type="button"
             role="tab"
-            aria-selected={isActive}
+            aria-selected={isActive && !isDisabled}
+            aria-disabled={isDisabled || undefined}
+            disabled={isDisabled}
             data-mount-id={mount.mountId}
-            title={mount.activeTargetPath || mount.originRootPath}
-            onClick={() => onSelectMount(mount.mountId)}
+            data-mount-disabled={isDisabled ? 'true' : undefined}
+            title={pillTitle}
+            onClick={() => {
+              if (!isDisabled) {
+                onSelectMount(mount.mountId);
+              }
+            }}
             className={cn(
-              'inline-flex max-w-[180px] shrink-0 items-center gap-1 rounded-md px-2 py-1 text-[11.5px] tx-fast cursor-pointer',
-              isActive
-                ? 'bg-primary/14 font-medium text-primary'
-                : 'bg-muted/50 text-muted-foreground hover:bg-accent hover:text-foreground',
+              'inline-flex max-w-[180px] shrink-0 items-center gap-1 rounded-md px-2 py-1 text-[11.5px] tx-fast',
+              isDisabled
+                ? 'cursor-not-allowed bg-muted/40 text-muted-foreground opacity-55'
+                : isActive
+                  ? 'cursor-pointer bg-primary/14 font-medium text-primary'
+                  : 'cursor-pointer bg-muted/50 text-muted-foreground hover:bg-accent hover:text-foreground',
               isMissing && !isActive && 'text-amber',
             )}
           >
@@ -82,7 +105,7 @@ export const MountRepoSwitcher: React.FC<MountRepoSwitcherProps> = ({
             )}
             <span className="truncate font-mono">{mount.mountAlias}</span>
             {mount.activeWorktreeBranch ? (
-              <span className="inline-flex max-w-[68px] items-center gap-0.5 truncate rounded bg-background/70 px-1 py-0.2 font-mono text-[10px] opacity-85">
+              <span className="inline-flex max-w-[68px] items-center gap-0.5 truncate rounded-sm bg-background/70 px-1 py-0.2 font-mono text-[10px] opacity-85">
                 <GitBranch className="size-2.5 shrink-0" strokeWidth={1.75} />
                 <span className="truncate">{mount.activeWorktreeBranch}</span>
               </span>

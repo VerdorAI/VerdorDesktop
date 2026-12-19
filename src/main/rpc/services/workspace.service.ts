@@ -18,11 +18,20 @@ import type { WatchWorkspaceDirsRequest } from '../../../shared/gen/verdor/core/
 import type { UpdateSessionSkillsRequest } from '../../../shared/gen/verdor/core/v1/UpdateSessionSkillsRequest';
 import type { UpdateSessionSkillsResponse__Output } from '../../../shared/gen/verdor/core/v1/UpdateSessionSkillsResponse';
 import type { WorkspaceServiceClient } from '../../../shared/gen/verdor/core/v1/WorkspaceService';
+import type { GetGitCommitDetailRequest } from '../../../shared/gen/verdor/core/v1/GetGitCommitDetailRequest';
+import type { GetGitCommitDetailResponse__Output } from '../../../shared/gen/verdor/core/v1/GetGitCommitDetailResponse';
+import type { GetGitCommitFileDiffRequest } from '../../../shared/gen/verdor/core/v1/GetGitCommitFileDiffRequest';
+import type { ListGitCommitsRequest } from '../../../shared/gen/verdor/core/v1/ListGitCommitsRequest';
+import type { ListGitCommitsResponse__Output } from '../../../shared/gen/verdor/core/v1/ListGitCommitsResponse';
 import {
+  normalizeGetFileDiffResponse,
+  normalizeGetGitCommitDetailResponse,
   normalizeImportSkillResponse,
+  normalizeListGitCommitsResponse,
   normalizeReadSkillContentResponse,
   normalizeScanLocalSkillsResponse,
   normalizeSkillList,
+  toProtoGitCommitSortOrder,
   type CommitWorkspaceChangesInput,
   type CommitWorkspaceChangesResponse__Output,
   type CreateWorktreeInput,
@@ -30,10 +39,13 @@ import {
   type DiscardWorkspaceFilesResponse__Output,
   type GetFileDiffInput,
   type GetFileDiffResponse__Output,
+  type GetGitCommitDetailInput,
+  type GetGitCommitFileDiffInput,
   type ImportSkillInput,
   type ImportSkillResult,
   type ListDirectoryInput,
   type ListDirectoryResponse__Output,
+  type ListGitCommitsInput,
   type ListSkillsInput,
   type ReadExternalFileInput,
   type ReadExternalFileResult,
@@ -274,6 +286,64 @@ export class WorkspaceRpcService {
     return this.invoke<GetFileDiffInput, GetFileDiffResponse__Output>(
       (workspace) => workspace.getFileDiff, req, nodeId,
     );
+  }
+
+  /** 分页查询指定工作区的 Git 只读提交历史与可选引用候选（`design/0070`）。 */
+  public async listGitCommits(
+    req: ListGitCommitsInput,
+    nodeId?: string,
+  ): Promise<ListGitCommitsResponse__Output> {
+    const response = await this.invoke<ListGitCommitsRequest, ListGitCommitsResponse__Output>(
+      (workspace) => workspace.listGitCommits,
+      {
+        workspaceRoot: req.workspaceRoot,
+        refFilter: req.refFilter ?? '',
+        searchQuery: req.searchQuery ?? '',
+        pageSize: req.pageSize ?? 80,
+        skip: req.skip ?? 0,
+        sortOrder: toProtoGitCommitSortOrder(req.sortOrder),
+      },
+      nodeId,
+    );
+    return normalizeListGitCommitsResponse(response);
+  }
+
+  /** 查询指定提交的完整元信息与变更文件清单（`design/0070`）。 */
+  public async getGitCommitDetail(
+    req: GetGitCommitDetailInput,
+    nodeId?: string,
+  ): Promise<GetGitCommitDetailResponse__Output> {
+    const response = await this.invoke<GetGitCommitDetailRequest, GetGitCommitDetailResponse__Output>(
+      (workspace) => workspace.getGitCommitDetail,
+      {
+        workspaceRoot: req.workspaceRoot,
+        commitHash: req.commitHash,
+        parentIndex: req.parentIndex ?? 0,
+      },
+      nodeId,
+    );
+    return normalizeGetGitCommitDetailResponse(response);
+  }
+
+  /** 读取指定提交内单个文件的 Unified Diff（`design/0070`）。 */
+  public async getGitCommitFileDiff(
+    req: GetGitCommitFileDiffInput,
+    nodeId?: string,
+  ): Promise<GetFileDiffResponse__Output> {
+    const response = await this.invoke<GetGitCommitFileDiffRequest, GetFileDiffResponse__Output>(
+      (workspace) => workspace.getGitCommitFileDiff,
+      {
+        workspaceRoot: req.workspaceRoot,
+        commitHash: req.commitHash,
+        relativePath: req.relativePath,
+        parentIndex: req.parentIndex ?? 0,
+        contextLines: req.contextLines ?? 3,
+        maxBytes: req.maxBytes ?? 0,
+        oldRelativePath: req.oldRelativePath ?? '',
+      },
+      nodeId,
+    );
+    return normalizeGetFileDiffResponse(response);
   }
 
   /** 暂存或取消暂存工作区文件。 */

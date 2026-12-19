@@ -3,6 +3,7 @@ import type { DesktopBrowserBridge } from '@shared/contracts/apis/browser';
 import type { VerdorClient } from '@shared/contracts/desktop-api';
 import {
   SESSION_RIGHT_SIDE_SCHEMA_VERSION,
+  parseSessionRightSideStatePayload,
   type PersistedSessionRightPaneState,
   type SessionRightSideRecordDto,
   type SessionRightSideStatePayload,
@@ -122,7 +123,7 @@ describe('会话级 Right Side 持久化、净化与协调器', () => {
         }),
         makePane({ open_tabs: ['terminal'], active_tab: 'terminal' }),
       ],
-      git: { sub_view: 'worktrees', diff_filter: 'staged', diff_view_mode: 'split' },
+      git: { sub_view: 'history', diff_filter: 'staged', diff_view_mode: 'split' },
       terminal: { active_task_id: 'task-a' },
       workspace_context: { active_mount_id: 'mnt-a1' },
       browser: {
@@ -176,7 +177,7 @@ describe('会话级 Right Side 持久化、净化与协调器', () => {
     expect(useUiStore.getState().rightBaseWidth).toBe(460);
     expect(useUiStore.getState().rightSplit).toBe(true);
     expect(useUiStore.getState().panes[0].selectedItemPath).toBe('src/a.ts');
-    expect(useWorkspaceStore.getState().gitSubView).toBe('worktrees');
+    expect(useWorkspaceStore.getState().gitSubView).toBe('history');
     expect(useTerminalStore.getState().activeTaskId).toBe('task-a');
     expect(useProjectStore.getState().activeMountIdBySession['sess-A']).toBe('mnt-a1');
     expect(useBrowserStore.getState().byPane['pane-0'].tabs.map((t) => t.id)).toEqual(['tab-a1', 'tab-a2']);
@@ -234,6 +235,36 @@ describe('会话级 Right Side 持久化、净化与协调器', () => {
     expect(freeRes.payload.panes[0].open_file_tabs).toEqual([]);
     expect(freeRes.payload.panes[0].selected_item_path).toBe('');
     expect(freeRes.payload.panes[0].sheet_open).toBe(false);
+
+    // 历史持久化 JSON 残留的 worktrees 子视图与 commit: 前缀选中态必须安全净化回落
+    const legacyRaw: SessionRightSideStatePayload = {
+      ...createDefaultSessionRightSide({ hasWorkspaceOrMounts: true, boardPlacement: 'embedded' }),
+      panes: [
+        makePane({
+          open_tabs: ['git'],
+          active_tab: 'git',
+          sheet_open: true,
+          selected_item_path: 'commit:abc1234',
+          selected_item_root: '/repo/p1',
+        }),
+        makePane(),
+      ],
+      git: { sub_view: 'worktrees' as unknown as 'changes', diff_filter: 'all', diff_view_mode: 'auto' },
+    };
+    const legacyParsed = parseSessionRightSideStatePayload(JSON.stringify(legacyRaw));
+    expect(legacyParsed?.git.sub_view).toBe('changes');
+    const legacySanitized = sanitizeSessionRightSide(legacyParsed!, makeCtx());
+    expect(legacySanitized.payload.git.sub_view).toBe('changes');
+    expect(legacySanitized.payload.panes[0].selected_item_path).toBe('');
+    expect(legacySanitized.payload.panes[0].selected_item_root).toBe('');
+    expect(legacySanitized.payload.panes[0].sheet_open).toBe(false);
+
+    const legacyDirect = sanitizeSessionRightSide(legacyRaw, makeCtx());
+    expect(legacyDirect.changed).toBe(true);
+    expect(legacyDirect.payload.git.sub_view).toBe('changes');
+    expect(legacyDirect.payload.panes[0].selected_item_path).toBe('');
+    expect(legacyDirect.payload.panes[0].selected_item_root).toBe('');
+    expect(legacyDirect.payload.panes[0].sheet_open).toBe(false);
   });
 
   it('小屏视口钳制绝不覆写大屏 storedRightBaseWidth，仅主动拖拽才触发写回', async () => {

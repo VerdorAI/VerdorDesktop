@@ -24,7 +24,10 @@ import {
   DEFAULT_PROVIDER_PRESETS,
   createUnimplementedResolveModelMetadataResponse,
   deserializeStructuredIpcError,
+  normalizeGetFileDiffResponse,
+  normalizeGetGitCommitDetailResponse,
   normalizeImportSkillResponse,
+  normalizeListGitCommitsResponse,
   normalizeProviderUsageDetail,
   normalizeRefreshProviderQuota,
   normalizeScanLocalSkillsResponse,
@@ -158,6 +161,9 @@ import {
   GetDiagnosticsResponse__Output,
   GetFileDiffInput,
   GetFileDiffResponse__Output,
+  GetGitCommitDetailInput,
+  GetGitCommitDetailResponse__Output,
+  GetGitCommitFileDiffInput,
   GetGitStatusResponse__Output,
   GetIdentityResponse__Output,
   GetPluginViewInput,
@@ -169,6 +175,8 @@ import {
   InvokePluginActionResult,
   ListDirectoryInput,
   ListDirectoryResponse__Output,
+  ListGitCommitsInput,
+  ListGitCommitsResponse__Output,
   ListPluginsInput,
   ListPluginsResult,
   ListSessionForkPointsResponse__Output,
@@ -1010,6 +1018,37 @@ export class ElectronIpcAdapter implements VerdorClient {
       return Promise.reject(new Error('UNIMPLEMENTED: WorkspaceService.GetFileDiff'));
     }
     return this.bridge.getFileDiff(req);
+  }
+
+  /** 分页查询指定工作区 Git 只读提交历史与可选引用候选（`design/0070`）。 */
+  async listGitCommits(req: ListGitCommitsInput): Promise<ListGitCommitsResponse__Output> {
+    if (typeof this.bridge.listGitCommits !== 'function') {
+      return Promise.reject(new Error('UNIMPLEMENTED: WorkspaceService.ListGitCommits'));
+    }
+    const res = await this.bridge.listGitCommits(req);
+    return normalizeListGitCommitsResponse(res);
+  }
+
+  /** 查询指定提交的完整元信息与变更文件清单（`design/0070`）。 */
+  async getGitCommitDetail(
+    req: GetGitCommitDetailInput,
+  ): Promise<GetGitCommitDetailResponse__Output> {
+    if (typeof this.bridge.getGitCommitDetail !== 'function') {
+      return Promise.reject(new Error('UNIMPLEMENTED: WorkspaceService.GetGitCommitDetail'));
+    }
+    const res = await this.bridge.getGitCommitDetail(req);
+    return normalizeGetGitCommitDetailResponse(res);
+  }
+
+  /** 拉取指定提交内单个文件的 Unified Diff（`design/0070`）。 */
+  async getGitCommitFileDiff(
+    req: GetGitCommitFileDiffInput,
+  ): Promise<GetFileDiffResponse__Output> {
+    if (typeof this.bridge.getGitCommitFileDiff !== 'function') {
+      return Promise.reject(new Error('UNIMPLEMENTED: WorkspaceService.GetGitCommitFileDiff'));
+    }
+    const res = await this.bridge.getGitCommitFileDiff(req);
+    return normalizeGetFileDiffResponse(res);
   }
 
   /** 暂存或取消暂存指定工作区文件。 */

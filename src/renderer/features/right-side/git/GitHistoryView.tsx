@@ -1,0 +1,1749 @@
+/**
+ * `[Renderer]` Git 只读提交历史与镜像双栏泳道图虚拟列表视图（`design/0070`）。
+ *
+ * @remarks
+ * 承接 `design/0070`、`design/0016`、`spec/0007` 与 `spec/0008`：
+ * - 宽屏展开态（`mode="split"`）采用紧凑 `28px` 行高与反向左表布局：
+ *   左侧 `flex-1` 依次展示「时间 · 作者 · 提交信息 · 分支/标签」（分支徽章紧贴中缝），
+ *   右侧 `280px` 仅展示「提交图 SVG · 短哈希」；
+ *   顶栏、列头与单个 `@tanstack/react-virtual` 滚动容器共享水平底线与行高，保证 1:1 像素持平；
+ * - 无论展开态还是折叠态（`mode="compact"`），均通过行锚定 `@base-ui/react/preview-card`
+ *   在 **Hover 时直接显示完整提交信息与全部快捷操作**（复用 {@link GitCommitInfoCard}，零文件列表、零 Diff）；
+ * - 桌面端折叠态（`mode="compact"` 且提供 `onExpandSplit`）下 **点击提交行直接弹出宽屏双栏 Sheet**
+ *   并选中/定位至该提交；移动端无 Hover 时点击弹出轻量模态信息卡。
+ * - 多挂载会话下仅在本子视图按需挂载 {@link MountRepoSwitcher}（不影响「变更」视图的纵向分组列表）；
+ * - 泳道颜色全部消费双主题语义令牌 `--git-lane-0` 至 `--git-lane-7`，渲染层零硬编码 Hex。
+ */
+
+import * as React from 'react';
+import { ContextMenu } from '@base-ui/react/context-menu';
+import { Dialog } from '@base-ui/react/dialog';
+import { Popover } from '@base-ui/react/popover';
+import { PreviewCard } from '@base-ui/react/preview-card';
+import { useVirtualizer } from '@tanstack/react-virtual';
+import {
+  Check,
+  ChevronDown,
+  ChevronsLeft,
+  ChevronsRight,
+  Copy,
+  GitBranch,
+  GitCommitHorizontal,
+  Info,
+  MessageSquarePlus,
+  RefreshCw,
+  Search,
+  Tag,
+  X,
+} from 'lucide-react';
+import type {
+  GetGitStatusResponse__Output,
+  GitCommitSummary__Output,
+  GitRefDecoration__Output,
+  ProjectMount__Output,
+} from '@shared/types/index';
+import { SegmentedControl } from '@/components/ui/segmented-control';
+import { StatusMicroBadge } from '@/components/ui/status-badge';
+import { useHoverPlate } from '@/components/ui/useHoverPlate';
+import { readDraft, sessionDraftKey, updateDraft, welcomeDraftKey } from '@/features/composer/composerDraft';
+import { cn } from '@/lib/utils';
+import { useConnectionStore } from '@/stores/connection.store';
+import { sanitizeWorkspaceRpcRoot } from '@/stores/project.store';
+import { useSessionStore } from '@/stores/session.store';
+import { useUiStore } from '@/stores/ui.store';
+import {
+  useWorkspaceStore,
+  type GitHistoryBucket,
+  type GitSubView,
+  type SelectedGitCommitRef,
+} from '@/stores/workspace.store';
+import { MountRepoSwitcher } from '../MountRepoSwitcher';
+import { GitCommitInfoCard } from './GitCommitInfoCard';
+import {
+  LANE_WIDTH,
+  MAX_RENDERED_LANES,
+  ROW_HEIGHT,
+  clampLane,
+  type CommitGraphRowLayout,
+  type GraphCurveSegment,
+} from './commitGraphLayout';
+
+// ==============================
+// 导出公共类型与挂载解析纯函数
+// ==============================
+
+/**
+ * 镜像双栏模式下右侧 `280px` 栏头部配置（与「变更」「检查」页签位置像素级对齐）。
+ */
+export interface GitHistorySplitHeaderProps {
+  /** 右侧栏分支/仓库标题。 */
+  readonly branchLabel: string;
+  /** 悬停完整提示文本（单仓路径或多仓列表）。 */
+  readonly branchTitle: string;
+  /** 领先远端提交数。 */
+  readonly ahead: number;
+  /** 落后远端提交数。 */
+  readonly behind: number;
+  /** 当前子视图标识。 */
+  readonly subView: GitSubView;
+  /** 子视图页签选项列表。 */
+  readonly tabs: readonly [GitSubView, string][];
+  /** 切换子视图回调。 */
+  readonly onChangeSubView: (tab: GitSubView) => void;
+  /** 可选独立工作目录提示标签（`gitTarget` 非空时显示）。 */
+  readonly worktreeLabel?: string | null;
+  /** 返回主仓回调。 */
+  readonly onExitWorktree?: () => void;
+  /** 收起宽屏镜像视图回调（仅覆盖式 Sheet 态提供）。 */
+  readonly onCollapseSplit?: () => void;
+}
+
+/**
+ * {@link GitHistoryView} 组件属性。
+ */
+export interface GitHistoryViewProps {
+  /** 单仓模式下的仓库根路径（或已选中的工作目录覆写路径）。 */
+  readonly root: string;
+  /** 当前会话全部非 `detached` 挂载集合。 */
+  readonly mounts: readonly ProjectMount__Output[];
+  /** 是否在历史视图顶部显示 {@link MountRepoSwitcher}（严格仅 `mounts.length >= 2 && !gitTarget` 时为 `true`）。 */
+  readonly showMountSwitcher: boolean;
+  /** 当前聚焦的挂载点 ID。 */
+  readonly focusedMountId: string | null;
+  /** 当前实际查询提交历史的规范物理根路径。 */
+  readonly activeHistoryRoot: string;
+  /** 当前已选中的提交引用（用于列表行高亮）。 */
+  readonly selectedCommit: SelectedGitCommitRef | null;
+  /** 移动端无 Hover 场景下是否打开轻量提交详情弹层。 */
+  readonly infoCardOpen?: boolean;
+  /** 是否处于移动窄屏断点（无 Hover，点击弹出详情 Sheet 弹层）。 */
+  readonly isMobileViewport?: boolean;
+  /** 渲染模式：`split` 为紧凑宽屏镜像双栏，`compact` 为窄栏/移动端单列。 */
+  readonly mode?: 'split' | 'compact';
+  /** `split` 模式下右侧 `280px` 栏头部配置。 */
+  readonly splitHeader?: GitHistorySplitHeaderProps;
+  /** `compact` 模式下点击提交行或展开按钮弹出宽屏镜像 Sheet 的回调。 */
+  readonly onExpandSplit?: () => void;
+  /** 外部触发的滚动定位请求（如点击父提交胶囊后定位至对应行）。 */
+  readonly scrollToCommitRequest?: { readonly hash: string; readonly nonce: number } | null;
+  /** 用户主动点击切换器胶囊时的回调。 */
+  readonly onSelectMount: (mountId: string) => void;
+  /** 点击提交行选中（桌面折叠态同时弹出宽屏 Sheet）。 */
+  readonly onSelectCommit: (root: string, commit: GitCommitSummary__Output) => void;
+  /** 点击父提交短哈希胶囊跳转的回调。 */
+  readonly onSelectParentCommit?: (parentHash: string) => void;
+  /** 关闭移动端详情弹层回调。 */
+  readonly onCloseInfoCard?: () => void;
+  /** 可选附加容器类名。 */
+  readonly className?: string;
+}
+
+/**
+ * 多挂载仓库在提交历史视图中的可用性判定快照。
+ */
+export interface HistoryMountAvailability {
+  /** 目录缺失或不可用的挂载点 ID 集合。 */
+  readonly disabledMountIds: Set<string>;
+  /** 已明确探测为非 Git 仓库的挂载点 ID 集合（冷启动 `undefined` 绝不误置灰）。 */
+  readonly nonGitMountIds: Set<string>;
+  /** 可参与默认聚焦与切换的挂载点列表。 */
+  readonly availableMounts: ProjectMount__Output[];
+}
+
+/**
+ * 根据已知 Git 状态与历史缓存判定多挂载仓库可用性。
+ *
+ * @remarks
+ * 严格遵守冷启动保护：仅当 `gitStatusByRoot[root]?.isGitRepo === false` 或
+ * `historyByRoot[root]?.isGitRepo === false` 时才判定为非 Git 仓库并置灰禁用。
+ */
+export function resolveHistoryMountAvailability(
+  mounts: readonly ProjectMount__Output[],
+  gitStatusByRoot: Readonly<Record<string, GetGitStatusResponse__Output | undefined>>,
+  historyByRoot: Readonly<Record<string, GitHistoryBucket | undefined>>,
+): HistoryMountAvailability {
+  const disabledMountIds = new Set<string>();
+  const nonGitMountIds = new Set<string>();
+  const availableMounts: ProjectMount__Output[] = [];
+
+  for (const mount of mounts) {
+    const rawRoot = mount.activeTargetPath || mount.originRootPath || '';
+    const mRoot = sanitizeWorkspaceRpcRoot(rawRoot);
+    const isMissing = mount.status === 'missing' || !mRoot;
+    if (isMissing) {
+      disabledMountIds.add(mount.mountId);
+      continue;
+    }
+    const statusKnownNonGit =
+      gitStatusByRoot[mRoot]?.isGitRepo === false ||
+      (rawRoot !== mRoot && gitStatusByRoot[rawRoot]?.isGitRepo === false);
+    const historyKnownNonGit =
+      historyByRoot[mRoot]?.isGitRepo === false ||
+      (rawRoot !== mRoot && historyByRoot[rawRoot]?.isGitRepo === false);
+    if (statusKnownNonGit || historyKnownNonGit) {
+      nonGitMountIds.add(mount.mountId);
+      continue;
+    }
+    availableMounts.push(mount);
+  }
+
+  return { disabledMountIds, nonGitMountIds, availableMounts };
+}
+
+/**
+ * 解析提交历史视图的默认聚焦挂载点 ID（绝不产生跨 Store 写副作用）。
+ *
+ * @remarks
+ * 优先沿用调用方偏好的挂载点 ID（若可用），否则回落至首个可用仓库；全部不可用时返回 `null`。
+ */
+export function resolveDefaultHistoryMountId(
+  mounts: readonly ProjectMount__Output[],
+  preferredMountId: string | null,
+  gitStatusByRoot: Readonly<Record<string, GetGitStatusResponse__Output | undefined>>,
+  historyByRoot: Readonly<Record<string, GitHistoryBucket | undefined>>,
+): string | null {
+  const { availableMounts } = resolveHistoryMountAvailability(
+    mounts,
+    gitStatusByRoot,
+    historyByRoot,
+  );
+  if (preferredMountId && availableMounts.some((m) => m.mountId === preferredMountId)) {
+    return preferredMountId;
+  }
+  return availableMounts[0]?.mountId ?? null;
+}
+
+// ==============================
+// 私有常量、格式化与 SVG 几何辅助
+// ==============================
+
+/** 宽屏单行镜像列表紧凑行高（px），贴近 VS Code Git Graph 密度。 */
+const SPLIT_ROW_HEIGHT = 28;
+/** 窄栏/移动端双行紧凑列表行高（px），复用布局算法基线。 */
+const COMPACT_ROW_HEIGHT = ROW_HEIGHT;
+const GRAPH_PADDING_X = 4;
+const LOAD_MORE_THRESHOLD = 15;
+const SEARCH_DEBOUNCE_MS = 250;
+const MAX_VISIBLE_REF_BADGES = 2;
+const HOVER_PREVIEW_OPEN_DELAY_MS = 600;
+const HOVER_PREVIEW_CLOSE_DELAY_MS = 180;
+
+const EMPTY_BUCKET: GitHistoryBucket = {
+  commits: [],
+  layouts: [],
+  cursor: { activeLanes: [], laneColors: [], nextColorSlot: 0 },
+  availableRefs: [],
+  refFilter: '',
+  searchQuery: '',
+  sortOrder: 'topo',
+  headCommit: '',
+  latestHeadHint: null,
+  isGitRepo: true,
+  isShallow: false,
+  hasMore: false,
+  nextSkip: 0,
+  loading: false,
+  loadingMore: false,
+  error: null,
+  unimplemented: false,
+};
+
+type NormalizedRefKind = 'head' | 'local' | 'remote' | 'tag';
+
+function laneColorVar(colorSlot: number): string {
+  const normalized = ((Math.trunc(colorSlot) % MAX_RENDERED_LANES) + MAX_RENDERED_LANES) % MAX_RENDERED_LANES;
+  return `var(--git-lane-${normalized})`;
+}
+
+function laneCenterX(lane: number): number {
+  return clampLane(lane) * LANE_WIDTH + LANE_WIDTH / 2 + GRAPH_PADDING_X;
+}
+
+function buildSegmentPath(seg: GraphCurveSegment, rowHeight: number): string {
+  const fromX = laneCenterX(seg.fromLane);
+  const toX = laneCenterX(seg.toLane);
+  const half = rowHeight / 2;
+
+  switch (seg.kind) {
+    case 'pass':
+      return `M ${fromX} 0 L ${fromX} ${rowHeight}`;
+    case 'incoming':
+    case 'merge-in': {
+      if (fromX === toX) {
+        return `M ${toX} 0 L ${toX} ${half}`;
+      }
+      const c1y = Math.round(half * 0.55 * 10) / 10;
+      const c2y = Math.round(half * 0.45 * 10) / 10;
+      return `M ${fromX} 0 C ${fromX} ${c1y}, ${toX} ${c2y}, ${toX} ${half}`;
+    }
+    case 'outgoing':
+    case 'fork-out': {
+      if (fromX === toX) {
+        return `M ${fromX} ${half} L ${fromX} ${rowHeight}`;
+      }
+      const c1y = Math.round((half + half * 0.55) * 10) / 10;
+      const c2y = Math.round((half + half * 0.45) * 10) / 10;
+      return `M ${fromX} ${half} C ${fromX} ${c1y}, ${toX} ${c2y}, ${toX} ${rowHeight}`;
+    }
+  }
+}
+
+function classifyRefKind(ref: GitRefDecoration__Output): NormalizedRefKind {
+  const kind = (ref.kind || '').toLowerCase();
+  const full = ref.fullRef || '';
+  if (kind === 'head' || ref.name === 'HEAD' || full === 'HEAD') {
+    return 'head';
+  }
+  if (kind === 'remote' || full.startsWith('refs/remotes/')) {
+    return 'remote';
+  }
+  if (kind === 'tag' || full.startsWith('refs/tags/')) {
+    return 'tag';
+  }
+  return 'local';
+}
+
+function getRefBadgeClass(ref: GitRefDecoration__Output): string {
+  const kind = classifyRefKind(ref);
+  if (kind === 'head' || ref.isCurrent) {
+    return 'border-primary/40 bg-primary/14 text-primary';
+  }
+  if (kind === 'tag') {
+    return 'border-[var(--verdor-amber)]/35 bg-[var(--verdor-amber)]/12 text-[var(--verdor-amber)]';
+  }
+  if (kind === 'remote') {
+    return 'border-border bg-muted/60 text-muted-foreground';
+  }
+  return 'border-[var(--verdor-lapis)]/35 bg-[var(--verdor-lapis)]/12 text-[var(--verdor-lapis)]';
+}
+
+function formatRelativeTime(unixRaw: string | number | undefined): string {
+  const sec = Number(unixRaw);
+  if (!Number.isFinite(sec) || sec <= 0) return '';
+  const diffSec = Math.max(0, Math.floor(Date.now() / 1000 - sec));
+  if (diffSec < 60) return '刚刚';
+  if (diffSec < 3600) return `${Math.floor(diffSec / 60)} 分钟前`;
+  if (diffSec < 86400) return `${Math.floor(diffSec / 3600)} 小时前`;
+  if (diffSec < 30 * 86400) return `${Math.floor(diffSec / 86400)} 天前`;
+  if (diffSec < 365 * 86400) return `${Math.floor(diffSec / (30 * 86400))} 个月前`;
+  return `${Math.floor(diffSec / (365 * 86400))} 年前`;
+}
+
+async function copyTextSafe(text: string): Promise<boolean> {
+  if (!text) return false;
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function appendCommitReferenceToComposerDraft(commit: GitCommitSummary__Output): void {
+  const conn = useConnectionStore.getState();
+  const node = conn.activeNodeId || conn.connection.endpointAddress || 'default';
+  const sessionId = useSessionStore.getState().activeSessionId;
+  const draftKey = sessionId ? sessionDraftKey(node, sessionId) : welcomeDraftKey(node);
+  const shortHash = commit.shortHash || commit.hash.slice(0, 7);
+  const snippet = `[commit ${shortHash}] ${commit.subject}`.trim();
+  const current = readDraft(draftKey);
+  const nextMarkup = current.markup
+    ? `${current.markup}${/\s$/.test(current.markup) ? '' : ' '}${snippet}`
+    : snippet;
+  updateDraft(draftKey, {
+    markup: nextMarkup,
+    hydratedVersion: (current.hydratedVersion ?? 0) + 1,
+  });
+
+  if (typeof document !== 'undefined') {
+    const focusEditor = () => {
+      const editor = document.querySelector<HTMLElement>('[data-slot="composer-inline-editor"]');
+      if (!editor) return;
+      editor.focus();
+      if (typeof window !== 'undefined' && typeof window.getSelection === 'function') {
+        const range = document.createRange();
+        range.selectNodeContents(editor);
+        range.collapse(false);
+        const sel = window.getSelection();
+        if (sel) {
+          sel.removeAllRanges();
+          sel.addRange(range);
+        }
+      }
+    };
+    if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
+      window.requestAnimationFrame(focusEditor);
+    } else {
+      focusEditor();
+    }
+  }
+  useUiStore.getState().pushToast('已引用到对话输入框');
+}
+
+function priorityOrderForRef(ref: GitRefDecoration__Output): number {
+  const kind = classifyRefKind(ref);
+  if (kind === 'head') return 0;
+  if (ref.isCurrent) return 1;
+  if (kind === 'local') return 2;
+  if (kind === 'tag') return 3;
+  return 4;
+}
+
+// ==============================
+// 私有泳道图与行组件
+// ==============================
+
+interface CommitGraphSvgProps {
+  readonly layout: CommitGraphRowLayout;
+  readonly width: number;
+  readonly rowHeight: number;
+  readonly isHead: boolean;
+}
+
+const CommitGraphSvg = React.memo(function CommitGraphSvg({
+  layout,
+  width,
+  rowHeight,
+  isHead,
+}: CommitGraphSvgProps) {
+  const dotX = laneCenterX(layout.lane);
+  const dotY = rowHeight / 2;
+  const dotColor = laneColorVar(layout.colorSlot);
+
+  return (
+    <svg
+      data-slot="git-history-graph-svg"
+      width={width}
+      height={rowHeight}
+      viewBox={`0 0 ${width} ${rowHeight}`}
+      aria-hidden="true"
+      className="block shrink-0"
+    >
+      {layout.segments.map((seg, idx) => (
+        <path
+          key={idx}
+          d={buildSegmentPath(seg, rowHeight)}
+          fill="none"
+          stroke={laneColorVar(seg.colorSlot)}
+          strokeWidth={1.5}
+          strokeLinecap="round"
+        />
+      ))}
+      {layout.isTruncatedParent ? (
+        <line
+          x1={dotX}
+          y1={dotY + 4}
+          x2={dotX}
+          y2={rowHeight}
+          stroke={dotColor}
+          strokeWidth={1.4}
+          strokeDasharray="2 2.5"
+          opacity={0.78}
+        />
+      ) : null}
+      {isHead ? (
+        <>
+          <circle
+            cx={dotX}
+            cy={dotY}
+            r={5.75}
+            fill="none"
+            stroke={dotColor}
+            strokeOpacity={0.35}
+            strokeWidth={1.75}
+          />
+          <circle
+            cx={dotX}
+            cy={dotY}
+            r={3.2}
+            fill={dotColor}
+            stroke="var(--card)"
+            strokeWidth={1.4}
+          />
+        </>
+      ) : layout.isMerge ? (
+        <>
+          <circle
+            cx={dotX}
+            cy={dotY}
+            r={3.9}
+            fill="var(--card)"
+            stroke={dotColor}
+            strokeWidth={1.65}
+          />
+          <circle cx={dotX} cy={dotY} r={1.6} fill={dotColor} />
+        </>
+      ) : (
+        <circle
+          cx={dotX}
+          cy={dotY}
+          r={2.9}
+          fill={dotColor}
+          stroke="var(--card)"
+          strokeWidth={1.2}
+        />
+      )}
+    </svg>
+  );
+});
+
+interface CommitRefBadgesProps {
+  readonly refs: readonly GitRefDecoration__Output[];
+  readonly maxBadgeWidthClass?: string;
+}
+
+const CommitRefBadges = React.memo(function CommitRefBadges({
+  refs,
+  maxBadgeWidthClass = 'max-w-[116px]',
+}: CommitRefBadgesProps) {
+  const isOpenRef = React.useRef(false);
+  const handleOpenChange = React.useCallback((open: boolean) => {
+    if (isOpenRef.current !== open) {
+      isOpenRef.current = open;
+      useUiStore.getState().adjustPopoverOpenCount(open ? 1 : -1);
+    }
+  }, []);
+
+  React.useEffect(() => {
+    return () => {
+      if (isOpenRef.current) {
+        isOpenRef.current = false;
+        useUiStore.getState().adjustPopoverOpenCount(-1);
+      }
+    };
+  }, []);
+
+  if (!refs.length) return null;
+
+  const sorted = [...refs].sort((a, b) => priorityOrderForRef(a) - priorityOrderForRef(b));
+  const visible = sorted.slice(0, MAX_VISIBLE_REF_BADGES);
+  const overflow = sorted.slice(MAX_VISIBLE_REF_BADGES);
+
+  return (
+    <span className="inline-flex shrink-0 items-center gap-1 select-none">
+      {visible.map((ref) => {
+        const kind = classifyRefKind(ref);
+        return (
+          <span
+            key={ref.fullRef || `${kind}:${ref.name}`}
+            title={ref.fullRef || ref.name}
+            className={cn(
+              'inline-flex shrink-0 items-center gap-0.5 rounded-sm border px-1 py-px text-[10px] font-medium leading-tight',
+              maxBadgeWidthClass,
+              getRefBadgeClass(ref),
+            )}
+          >
+            {kind === 'tag' ? (
+              <Tag className="size-2.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+            ) : null}
+            <span className="truncate font-mono">{ref.name || ref.fullRef}</span>
+          </span>
+        );
+      })}
+      {overflow.length > 0 ? (
+        <PreviewCard.Root onOpenChange={handleOpenChange}>
+          <PreviewCard.Trigger
+            render={
+              <button
+                type="button"
+                data-slot="git-history-ref-overflow"
+                onClick={(event) => event.stopPropagation()}
+                onPointerDown={(event) => event.stopPropagation()}
+                className="inline-flex shrink-0 cursor-pointer items-center rounded-sm border border-border bg-muted/70 px-1 py-px font-mono text-[10px] font-medium leading-tight text-muted-foreground tx-fast hover:bg-accent hover:text-foreground"
+              />
+            }
+          >
+            +{overflow.length}
+          </PreviewCard.Trigger>
+          <PreviewCard.Portal>
+            <PreviewCard.Positioner
+              side="top"
+              sideOffset={6}
+              collisionPadding={8}
+              className="z-[var(--z-popover)] outline-none"
+            >
+              <PreviewCard.Popup className="popover-glass verdor-baseui-popup max-w-[260px] rounded-lg border border-border p-2 text-popover-foreground shadow-[var(--shadow-popover)] outline-none select-none">
+                <div className="mb-1 text-[10.5px] font-medium text-muted-foreground">全部引用</div>
+                <div className="flex flex-wrap gap-1">
+                  {sorted.map((ref) => {
+                    const kind = classifyRefKind(ref);
+                    return (
+                      <span
+                        key={ref.fullRef || `${kind}:${ref.name}`}
+                        title={ref.fullRef || ref.name}
+                        className={cn(
+                          'inline-flex max-w-full items-center gap-1 rounded-sm border px-1.5 py-0.5 font-mono text-[10.5px] leading-tight',
+                          getRefBadgeClass(ref),
+                        )}
+                      >
+                        {kind === 'tag' ? (
+                          <Tag className="size-2.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                        ) : (
+                          <GitBranch className="size-2.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                        )}
+                        <span className="truncate">{ref.name || ref.fullRef}</span>
+                      </span>
+                    );
+                  })}
+                </div>
+              </PreviewCard.Popup>
+            </PreviewCard.Positioner>
+          </PreviewCard.Portal>
+        </PreviewCard.Root>
+      ) : null}
+    </span>
+  );
+});
+
+interface GitHistoryRowProps {
+  readonly root: string;
+  readonly commit: GitCommitSummary__Output;
+  readonly layout: CommitGraphRowLayout;
+  readonly graphWidth: number;
+  readonly rowHeight: number;
+  readonly selected: boolean;
+  readonly mode: 'split' | 'compact';
+  readonly onHoverRow?: (target: HTMLElement) => void;
+  readonly onSelect: () => void;
+  readonly onSelectParentCommit?: (parentHash: string) => void;
+}
+
+const GitHistoryRow = React.memo(function GitHistoryRow({
+  root,
+  commit,
+  layout,
+  graphWidth,
+  rowHeight,
+  selected,
+  mode,
+  onHoverRow,
+  onSelect,
+  onSelectParentCommit,
+}: GitHistoryRowProps) {
+  const rowRef = React.useRef<HTMLDivElement | null>(null);
+  const anchorOffsetXRef = React.useRef<number | null>(null);
+  const [hoverOpen, setHoverOpen] = React.useState(false);
+  const [menuOpen, setMenuOpen] = React.useState(false);
+
+  const hoverCountRef = React.useRef(false);
+  const menuCountRef = React.useRef(false);
+
+  const recordPointerOffset = React.useCallback((clientX: number | undefined) => {
+    const el = rowRef.current;
+    if (!el || typeof clientX !== 'number' || !Number.isFinite(clientX)) return;
+    const rect = el.getBoundingClientRect();
+    if (rect.width <= 0) return;
+    anchorOffsetXRef.current = Math.max(12, Math.min(rect.width - 12, clientX - rect.left));
+  }, []);
+
+  const virtualAnchor = React.useMemo(
+    () => ({
+      getBoundingClientRect: () => {
+        const el = rowRef.current;
+        if (!el) return new DOMRect(0, 0, 0, 0);
+        const rect = el.getBoundingClientRect();
+        const offsetX = anchorOffsetXRef.current;
+        if (mode === 'compact' || offsetX === null) {
+          return rect;
+        }
+        const x = Math.max(rect.left + 12, Math.min(rect.right - 12, rect.left + offsetX));
+        return new DOMRect(x, rect.top, 0, rect.height);
+      },
+    }),
+    [mode],
+  );
+
+  const syncCount = React.useCallback((ref: React.MutableRefObject<boolean>, open: boolean) => {
+    if (ref.current !== open) {
+      ref.current = open;
+      useUiStore.getState().adjustPopoverOpenCount(open ? 1 : -1);
+    }
+  }, []);
+
+  const handleHoverOpenChange = React.useCallback(
+    (open: boolean) => {
+      const next = open && !menuOpen;
+      setHoverOpen(next);
+      syncCount(hoverCountRef, next);
+    },
+    [menuOpen, syncCount],
+  );
+
+  const handleMenuOpenChange = React.useCallback(
+    (open: boolean) => {
+      setMenuOpen(open);
+      syncCount(menuCountRef, open);
+      if (open) {
+        setHoverOpen(false);
+        syncCount(hoverCountRef, false);
+      }
+    },
+    [syncCount],
+  );
+
+  React.useEffect(() => {
+    return () => {
+      syncCount(hoverCountRef, false);
+      syncCount(menuCountRef, false);
+    };
+  }, [syncCount]);
+
+  const shortHash = commit.shortHash || commit.hash.slice(0, 7);
+  const relativeTime = formatRelativeTime(commit.authorTimeUnix);
+  const floatingSide = mode === 'compact' ? 'left' : 'bottom';
+  const floatingAlign = mode === 'compact' ? 'start' : 'center';
+
+  return (
+    <ContextMenu.Root onOpenChange={handleMenuOpenChange}>
+      <PreviewCard.Root
+        open={menuOpen ? false : hoverOpen}
+        onOpenChange={handleHoverOpenChange}
+      >
+        <PreviewCard.Trigger
+          delay={HOVER_PREVIEW_OPEN_DELAY_MS}
+          closeDelay={HOVER_PREVIEW_CLOSE_DELAY_MS}
+          render={
+            <ContextMenu.Trigger
+              render={
+                <div
+                  ref={rowRef}
+                  role="button"
+                  tabIndex={0}
+                  data-slot="git-history-row"
+                  data-row-mode={mode}
+                  data-commit-hash={commit.hash}
+                  data-lane={layout.lane}
+                  data-is-head={commit.isHead ? 'true' : undefined}
+                  data-is-merge={layout.isMerge ? 'true' : undefined}
+                  data-truncated-parent={layout.isTruncatedParent ? 'true' : undefined}
+                  aria-pressed={selected}
+                  onPointerEnter={(event) => {
+                    onHoverRow?.(event.currentTarget);
+                    if (!hoverOpen) {
+                      recordPointerOffset(event.clientX);
+                    }
+                  }}
+                  onPointerMove={(event) => {
+                    if (!hoverOpen) {
+                      recordPointerOffset(event.clientX);
+                    }
+                  }}
+                  onContextMenu={(event) => recordPointerOffset(event.clientX)}
+                  onClick={() => {
+                    setHoverOpen(false);
+                    syncCount(hoverCountRef, false);
+                    onSelect();
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter' || event.key === ' ') {
+                      event.preventDefault();
+                      setHoverOpen(false);
+                      syncCount(hoverCountRef, false);
+                      onSelect();
+                    }
+                  }}
+                  className={cn(
+                    'flex h-full w-full cursor-pointer items-stretch text-left tx-fast select-none outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring',
+                    selected && 'bg-primary/12 text-foreground',
+                  )}
+                />
+              }
+            />
+          }
+        >
+          {mode === 'split' ? (
+            <>
+              {/* 左侧信息表单元格（已按需求反向排列）：时间 · 作者 · 提交信息 · 分支/标签 */}
+              <div
+                data-slot="git-history-row-info"
+                className="flex min-w-0 flex-1 items-center gap-2.5 px-3"
+              >
+                <span className="w-[64px] shrink-0 truncate text-[11px] leading-tight tabular-nums text-muted-foreground">
+                  {relativeTime || '—'}
+                </span>
+                <span
+                  className="w-[100px] shrink-0 truncate text-[11px] leading-tight text-muted-foreground select-text"
+                  title={commit.authorName}
+                >
+                  {commit.authorName || '—'}
+                </span>
+                <div className="flex min-w-0 flex-1 items-center justify-end gap-1.5 leading-tight">
+                  <span
+                    className={cn(
+                      'min-w-0 truncate text-right text-[12px] leading-tight select-text',
+                      selected || commit.isHead ? 'font-medium text-foreground' : 'text-foreground/92',
+                    )}
+                    title={commit.subject}
+                  >
+                    {commit.subject || '（无提交说明）'}
+                  </span>
+                  <CommitRefBadges refs={commit.refs} maxBadgeWidthClass="max-w-[120px]" />
+                </div>
+              </div>
+
+              {/* 右侧镜像泳道单元格：仅提交图 SVG + 等宽短哈希 */}
+              <div
+                data-slot="git-history-row-graph"
+                className="flex w-[280px] shrink-0 items-center justify-between gap-2 border-l border-border/50 px-2"
+              >
+                <div className="min-w-0 flex-1 overflow-hidden">
+                  <CommitGraphSvg
+                    layout={layout}
+                    width={graphWidth}
+                    rowHeight={rowHeight}
+                    isHead={commit.isHead}
+                  />
+                </div>
+                <span className="w-[64px] shrink-0 text-right font-mono text-[11px] leading-tight tabular-nums text-foreground/80 select-text">
+                  {shortHash}
+                </span>
+              </div>
+            </>
+          ) : (
+            <div className="flex min-w-0 flex-1 items-center gap-1.5 px-2">
+              <CommitGraphSvg
+                layout={layout}
+                width={graphWidth}
+                rowHeight={rowHeight}
+                isHead={commit.isHead}
+              />
+              <div className="min-w-0 flex-1 overflow-hidden">
+                <div className="flex min-w-0 items-center gap-1.5 leading-tight">
+                  <CommitRefBadges refs={commit.refs} maxBadgeWidthClass="max-w-[92px]" />
+                  <span
+                    className={cn(
+                      'min-w-0 flex-1 truncate text-[12px] leading-tight select-text',
+                      selected || commit.isHead ? 'font-medium text-foreground' : 'text-foreground/92',
+                    )}
+                    title={commit.subject}
+                  >
+                    {commit.subject || '（无提交说明）'}
+                  </span>
+                </div>
+                <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[10.5px] leading-tight text-muted-foreground">
+                  <span className="shrink-0 font-mono tabular-nums text-foreground/75 select-text">
+                    {shortHash}
+                  </span>
+                  {commit.authorName ? (
+                    <>
+                      <span aria-hidden="true" className="opacity-50">·</span>
+                      <span className="min-w-0 truncate select-text">{commit.authorName}</span>
+                    </>
+                  ) : null}
+                  {relativeTime ? (
+                    <>
+                      <span aria-hidden="true" className="opacity-50">·</span>
+                      <span className="shrink-0 tabular-nums">{relativeTime}</span>
+                    </>
+                  ) : null}
+                </div>
+              </div>
+            </div>
+          )}
+        </PreviewCard.Trigger>
+
+        <PreviewCard.Portal>
+          <PreviewCard.Positioner
+            anchor={virtualAnchor}
+            positionMethod="fixed"
+            side={floatingSide}
+            align={floatingAlign}
+            sideOffset={6}
+            collisionPadding={10}
+            className="z-[var(--z-popover)] outline-none"
+          >
+            <PreviewCard.Popup
+              data-slot="git-commit-hover-popup"
+              className="popover-glass verdor-baseui-popup overflow-hidden rounded-xl border border-border shadow-[var(--shadow-popover)] outline-none select-none"
+            >
+              <GitCommitInfoCard
+                embedded
+                root={root}
+                commitHash={commit.hash}
+                summaryHint={commit}
+                onClose={() => handleHoverOpenChange(false)}
+                onSelectParentCommit={(parentHash) => {
+                  handleHoverOpenChange(false);
+                  onSelectParentCommit?.(parentHash);
+                }}
+                onQuoteToComposer={appendCommitReferenceToComposerDraft}
+              />
+            </PreviewCard.Popup>
+          </PreviewCard.Positioner>
+        </PreviewCard.Portal>
+      </PreviewCard.Root>
+
+      <ContextMenu.Portal>
+        <ContextMenu.Positioner
+          sideOffset={4}
+          collisionPadding={10}
+          className="z-[var(--z-popover)] outline-none"
+        >
+          <ContextMenu.Popup
+            data-slot="git-history-context-menu"
+            className="popover-glass verdor-baseui-popup min-w-[168px] rounded-lg border border-border p-1 text-[12px] text-popover-foreground shadow-[var(--shadow-menu)] outline-none select-none"
+          >
+            <ContextMenu.Item
+              onClick={onSelect}
+              className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-foreground outline-none data-[highlighted]:bg-accent data-[highlighted]:text-accent-foreground"
+            >
+              <Info className="size-3.5 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
+              <span>{mode === 'compact' ? '展开提交历史视图' : '选中此提交'}</span>
+            </ContextMenu.Item>
+            <ContextMenu.Item
+              onClick={() => {
+                void copyTextSafe(commit.hash).then((ok) => {
+                  if (ok) useUiStore.getState().pushToast('已复制提交哈希');
+                });
+              }}
+              className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-foreground outline-none data-[highlighted]:bg-accent data-[highlighted]:text-accent-foreground"
+            >
+              <Copy className="size-3.5 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
+              <span>复制完整哈希</span>
+            </ContextMenu.Item>
+            <ContextMenu.Item
+              onClick={() => {
+                void copyTextSafe(commit.subject).then((ok) => {
+                  if (ok) useUiStore.getState().pushToast('已复制提交说明');
+                });
+              }}
+              className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-foreground outline-none data-[highlighted]:bg-accent data-[highlighted]:text-accent-foreground"
+            >
+              <Copy className="size-3.5 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
+              <span>复制提交说明</span>
+            </ContextMenu.Item>
+            <ContextMenu.Separator className="my-1 h-px bg-border/80" />
+            <ContextMenu.Item
+              onClick={() => appendCommitReferenceToComposerDraft(commit)}
+              className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-foreground outline-none data-[highlighted]:bg-accent data-[highlighted]:text-accent-foreground"
+            >
+              <MessageSquarePlus className="size-3.5 text-primary" strokeWidth={1.75} aria-hidden="true" />
+              <span>引用到对话</span>
+            </ContextMenu.Item>
+          </ContextMenu.Popup>
+        </ContextMenu.Positioner>
+      </ContextMenu.Portal>
+    </ContextMenu.Root>
+  );
+});
+
+// ==============================
+// 导出提交历史主视图组件
+// ==============================
+
+/**
+ * `[Renderer]` Git 只读提交历史视图组件。
+ *
+ * @param props - 组件属性 {@link GitHistoryViewProps}
+ * @returns 紧凑镜像双栏或单列的提交历史视图（行内锚定 Hover 预览与点击 Popover）
+ */
+export const GitHistoryView: React.FC<GitHistoryViewProps> = ({
+  root,
+  mounts,
+  showMountSwitcher,
+  focusedMountId,
+  activeHistoryRoot,
+  selectedCommit,
+  infoCardOpen = false,
+  isMobileViewport = false,
+  mode = 'compact',
+  splitHeader,
+  onExpandSplit,
+  scrollToCommitRequest,
+  onSelectMount,
+  onSelectCommit,
+  onSelectParentCommit,
+  onCloseInfoCard,
+  className,
+}) => {
+  const isSplit = mode === 'split';
+  const rowHeight = isSplit ? SPLIT_ROW_HEIGHT : COMPACT_ROW_HEIGHT;
+  const safeActiveRoot = sanitizeWorkspaceRpcRoot(activeHistoryRoot || root);
+  const gitStatusByRoot = useWorkspaceStore((state) => state.gitStatusByRoot);
+  const historyByRoot = useWorkspaceStore((state) => state.historyByRoot);
+  const bucket = safeActiveRoot ? (historyByRoot[safeActiveRoot] ?? EMPTY_BUCKET) : EMPTY_BUCKET;
+
+  const { disabledMountIds, nonGitMountIds } = React.useMemo(
+    () => resolveHistoryMountAvailability(mounts, gitStatusByRoot, historyByRoot),
+    [gitStatusByRoot, historyByRoot, mounts],
+  );
+
+  const [refMenuOpen, setRefMenuOpen] = React.useState(false);
+  const refMenuOpenRef = React.useRef(false);
+  const [searchInput, setSearchInput] = React.useState(bucket.searchQuery);
+  const debounceTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const loadMoreTriggeredKeyRef = React.useRef<string>('');
+  const scrollContainerRef = React.useRef<HTMLDivElement | null>(null);
+  const historyHoverPlate = useHoverPlate({ coalesce: true });
+
+  React.useEffect(() => {
+    historyHoverPlate.hide();
+  }, [
+    bucket.commits.length,
+    bucket.refFilter,
+    bucket.searchQuery,
+    bucket.sortOrder,
+    historyHoverPlate.hide,
+    mode,
+    safeActiveRoot,
+  ]);
+
+  const handleRefMenuOpenChange = React.useCallback((open: boolean) => {
+    setRefMenuOpen(open);
+    if (refMenuOpenRef.current !== open) {
+      refMenuOpenRef.current = open;
+      useUiStore.getState().adjustPopoverOpenCount(open ? 1 : -1);
+    }
+  }, []);
+
+  React.useEffect(() => {
+    return () => {
+      if (refMenuOpenRef.current) {
+        refMenuOpenRef.current = false;
+        useUiStore.getState().adjustPopoverOpenCount(-1);
+      }
+      if (debounceTimerRef.current !== null) {
+        clearTimeout(debounceTimerRef.current);
+      }
+    };
+  }, []);
+
+  // 切换活跃历史根时立即重置本地搜索草稿并清理未触发防抖，防止跨仓误查询。
+  React.useEffect(() => {
+    if (debounceTimerRef.current !== null) {
+      clearTimeout(debounceTimerRef.current);
+      debounceTimerRef.current = null;
+    }
+    const curBucket = safeActiveRoot
+      ? useWorkspaceStore.getState().historyByRoot[safeActiveRoot]
+      : undefined;
+    setSearchInput(curBucket?.searchQuery ?? '');
+    loadMoreTriggeredKeyRef.current = '';
+  }, [safeActiveRoot]);
+
+  // 初次进入或切换仓库根时拉取历史首页（Store 内置幂等去重与请求序号取消）。
+  React.useEffect(() => {
+    if (!safeActiveRoot) return;
+    void useWorkspaceStore.getState().loadGitHistory(safeActiveRoot);
+  }, [safeActiveRoot]);
+
+  const handleSearchChange = (nextValue: string) => {
+    setSearchInput(nextValue);
+    if (debounceTimerRef.current !== null) {
+      clearTimeout(debounceTimerRef.current);
+    }
+    const targetRoot = safeActiveRoot;
+    if (!targetRoot) return;
+    debounceTimerRef.current = setTimeout(() => {
+      debounceTimerRef.current = null;
+      void useWorkspaceStore.getState().setGitHistoryQuery(targetRoot, {
+        searchQuery: nextValue,
+      });
+    }, SEARCH_DEBOUNCE_MS);
+  };
+
+  const handleClearSearch = () => {
+    if (debounceTimerRef.current !== null) {
+      clearTimeout(debounceTimerRef.current);
+      debounceTimerRef.current = null;
+    }
+    setSearchInput('');
+    if (!safeActiveRoot) return;
+    void useWorkspaceStore.getState().setGitHistoryQuery(safeActiveRoot, {
+      searchQuery: '',
+    });
+  };
+
+  const handleSelectRefFilter = (fullRef: string) => {
+    handleRefMenuOpenChange(false);
+    if (!safeActiveRoot) return;
+    void useWorkspaceStore.getState().setGitHistoryQuery(safeActiveRoot, {
+      refFilter: fullRef,
+    });
+  };
+
+  const handleChangeSort = (sortOrder: 'topo' | 'date') => {
+    if (!safeActiveRoot || bucket.sortOrder === sortOrder) return;
+    void useWorkspaceStore.getState().setGitHistoryQuery(safeActiveRoot, {
+      sortOrder,
+    });
+  };
+
+  const handleRefresh = () => {
+    if (!safeActiveRoot) return;
+    loadMoreTriggeredKeyRef.current = '';
+    void useWorkspaceStore.getState().loadGitHistory(safeActiveRoot, {
+      forceRefresh: true,
+    });
+  };
+
+  const groupedRefs = React.useMemo(() => {
+    const local: GitRefDecoration__Output[] = [];
+    const remote: GitRefDecoration__Output[] = [];
+    const tags: GitRefDecoration__Output[] = [];
+    for (const ref of bucket.availableRefs) {
+      const kind = classifyRefKind(ref);
+      if (kind === 'head') continue;
+      if (kind === 'remote') remote.push(ref);
+      else if (kind === 'tag') tags.push(ref);
+      else local.push(ref);
+    }
+    return { local, remote, tags };
+  }, [bucket.availableRefs]);
+
+  const activeRefLabel = React.useMemo(() => {
+    if (!bucket.refFilter) return '全部分支';
+    const matched = bucket.availableRefs.find((r) => r.fullRef === bucket.refFilter);
+    return matched?.name || bucket.refFilter.replace(/^refs\/(heads|remotes|tags)\//, '');
+  }, [bucket.availableRefs, bucket.refFilter]);
+
+  const maxLaneSeen = React.useMemo(() => {
+    let max = 0;
+    for (const layout of bucket.layouts) {
+      if (layout.maxLane > max) max = layout.maxLane;
+    }
+    return max;
+  }, [bucket.layouts]);
+
+  const graphWidth =
+    (Math.min(Math.max(maxLaneSeen, 0), MAX_RENDERED_LANES - 1) + 1) * LANE_WIDTH + 8;
+
+  const virtualizer = useVirtualizer({
+    count: bucket.commits.length,
+    getScrollElement: () => scrollContainerRef.current,
+    estimateSize: () => rowHeight,
+    overscan: 10,
+    initialRect: { width: isSplit ? 880 : 320, height: 520 },
+    getItemKey: (index) => bucket.commits[index]?.hash ?? index,
+  });
+
+  // 切换展开/折叠模式时同步重新测量虚拟列表行高（28px ↔ 44px）。
+  React.useEffect(() => {
+    virtualizer.measure();
+  }, [rowHeight, virtualizer]);
+
+  const virtualItems = virtualizer.getVirtualItems();
+  const lastVirtualIndex =
+    virtualItems.length > 0 ? virtualItems[virtualItems.length - 1]!.index : -1;
+
+  // 距末尾 <= 15 行时防重入触发下一页加载。
+  React.useEffect(() => {
+    if (
+      !safeActiveRoot ||
+      !bucket.hasMore ||
+      bucket.loading ||
+      bucket.loadingMore ||
+      bucket.unimplemented ||
+      bucket.commits.length === 0 ||
+      lastVirtualIndex < 0
+    ) {
+      return;
+    }
+    if (lastVirtualIndex >= bucket.commits.length - LOAD_MORE_THRESHOLD) {
+      const triggerKey = `${safeActiveRoot}::${bucket.commits.length}`;
+      if (loadMoreTriggeredKeyRef.current === triggerKey) return;
+      loadMoreTriggeredKeyRef.current = triggerKey;
+      void useWorkspaceStore.getState().loadMoreGitHistory(safeActiveRoot);
+    }
+  }, [
+    bucket.commits.length,
+    bucket.hasMore,
+    bucket.loading,
+    bucket.loadingMore,
+    bucket.unimplemented,
+    lastVirtualIndex,
+    safeActiveRoot,
+  ]);
+
+  // 外部父提交定位请求：当目标哈希位于已加载序列时平滑滚动至视口中央。
+  React.useEffect(() => {
+    if (!scrollToCommitRequest?.hash) return;
+    const targetIdx = bucket.commits.findIndex((c) => c.hash === scrollToCommitRequest.hash);
+    if (targetIdx >= 0) {
+      virtualizer.scrollToIndex(targetIdx, { align: 'center' });
+    }
+  }, [bucket.commits, scrollToCommitRequest, virtualizer]);
+
+  const noAvailableRepo = mounts.length > 0 && !safeActiveRoot;
+  const selectedCommitMatchesRoot = Boolean(
+    selectedCommit &&
+      safeActiveRoot &&
+      sanitizeWorkspaceRpcRoot(selectedCommit.root) === safeActiveRoot,
+  );
+  const selectedCommitSummaryHint = React.useMemo<GitCommitSummary__Output | null>(() => {
+    if (!selectedCommitMatchesRoot || !selectedCommit) return null;
+    return bucket.commits.find((item) => item.hash === selectedCommit.hash) ?? null;
+  }, [bucket.commits, selectedCommit, selectedCommitMatchesRoot]);
+  const showMobileDialog = Boolean(
+    isMobileViewport && infoCardOpen && selectedCommitMatchesRoot && selectedCommit && onCloseInfoCard,
+  );
+
+  const filterControls = (
+    <div className="flex min-w-0 items-center gap-1.5">
+      <Popover.Root open={refMenuOpen} onOpenChange={handleRefMenuOpenChange}>
+        <Popover.Trigger
+          render={
+            <button
+              type="button"
+              data-slot="git-history-ref-filter-trigger"
+              aria-label="筛选分支或标签"
+              title={bucket.refFilter || '全部分支'}
+              className={cn(
+                'inline-flex h-6 min-w-0 cursor-pointer items-center justify-between gap-1 rounded-md border border-border/80 bg-background px-1.5 text-[11px] text-foreground tx-fast hover:bg-accent',
+                isSplit ? 'max-w-[196px] flex-1' : 'flex-1',
+              )}
+            />
+          }
+        >
+          <span className="flex min-w-0 items-center gap-1">
+            <GitBranch className="size-3 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
+            <span className="truncate font-mono">{activeRefLabel}</span>
+          </span>
+          <ChevronDown className="size-3 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
+        </Popover.Trigger>
+        <Popover.Portal>
+          <Popover.Positioner
+            align="start"
+            sideOffset={4}
+            collisionPadding={8}
+            className="z-[var(--z-popover)] outline-none"
+          >
+            <Popover.Popup
+              data-slot="git-history-ref-filter-menu"
+              role="listbox"
+              aria-label="选择分支或标签"
+              className="popover-glass verdor-baseui-popup max-h-[300px] w-[224px] overflow-y-auto rounded-xl border border-border p-1 text-[11.5px] text-popover-foreground shadow-[var(--shadow-popover)] outline-none select-none"
+            >
+              <button
+                type="button"
+                role="option"
+                aria-selected={!bucket.refFilter}
+                onClick={() => handleSelectRefFilter('')}
+                className={cn(
+                  'flex w-full cursor-pointer items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left tx-fast hover:bg-accent',
+                  !bucket.refFilter && 'bg-primary/10 font-medium text-primary',
+                )}
+              >
+                <span className="truncate">全部分支</span>
+                {!bucket.refFilter ? <Check className="size-3 shrink-0" strokeWidth={2} /> : null}
+              </button>
+
+              {groupedRefs.local.length > 0 ? (
+                <div className="mt-1">
+                  <div className="px-2 py-0.5 text-[10px] font-medium text-muted-foreground">本地分支</div>
+                  {groupedRefs.local.map((ref) => {
+                    const selected = bucket.refFilter === ref.fullRef;
+                    return (
+                      <button
+                        key={ref.fullRef}
+                        type="button"
+                        role="option"
+                        aria-selected={selected}
+                        title={ref.fullRef}
+                        onClick={() => handleSelectRefFilter(ref.fullRef)}
+                        className={cn(
+                          'flex w-full cursor-pointer items-center justify-between gap-2 rounded-md px-2 py-1 text-left tx-fast hover:bg-accent',
+                          selected && 'bg-primary/10 font-medium text-primary',
+                        )}
+                      >
+                        <span className="flex min-w-0 items-center gap-1.5">
+                          <GitBranch className="size-3 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
+                          <span className="truncate font-mono">{ref.name || ref.fullRef}</span>
+                        </span>
+                        {selected ? <Check className="size-3 shrink-0" strokeWidth={2} /> : null}
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : null}
+
+              {groupedRefs.remote.length > 0 ? (
+                <div className="mt-1">
+                  <div className="px-2 py-0.5 text-[10px] font-medium text-muted-foreground">远程分支</div>
+                  {groupedRefs.remote.map((ref) => {
+                    const selected = bucket.refFilter === ref.fullRef;
+                    return (
+                      <button
+                        key={ref.fullRef}
+                        type="button"
+                        role="option"
+                        aria-selected={selected}
+                        title={ref.fullRef}
+                        onClick={() => handleSelectRefFilter(ref.fullRef)}
+                        className={cn(
+                          'flex w-full cursor-pointer items-center justify-between gap-2 rounded-md px-2 py-1 text-left tx-fast hover:bg-accent',
+                          selected && 'bg-primary/10 font-medium text-primary',
+                        )}
+                      >
+                        <span className="flex min-w-0 items-center gap-1.5">
+                          <GitBranch className="size-3 shrink-0 text-muted-foreground/75" strokeWidth={1.75} aria-hidden="true" />
+                          <span className="truncate font-mono">{ref.name || ref.fullRef}</span>
+                        </span>
+                        {selected ? <Check className="size-3 shrink-0" strokeWidth={2} /> : null}
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : null}
+
+              {groupedRefs.tags.length > 0 ? (
+                <div className="mt-1">
+                  <div className="px-2 py-0.5 text-[10px] font-medium text-muted-foreground">标签</div>
+                  {groupedRefs.tags.map((ref) => {
+                    const selected = bucket.refFilter === ref.fullRef;
+                    return (
+                      <button
+                        key={ref.fullRef}
+                        type="button"
+                        role="option"
+                        aria-selected={selected}
+                        title={ref.fullRef}
+                        onClick={() => handleSelectRefFilter(ref.fullRef)}
+                        className={cn(
+                          'flex w-full cursor-pointer items-center justify-between gap-2 rounded-md px-2 py-1 text-left tx-fast hover:bg-accent',
+                          selected && 'bg-primary/10 font-medium text-primary',
+                        )}
+                      >
+                        <span className="flex min-w-0 items-center gap-1.5">
+                          <Tag className="size-3 shrink-0 text-[var(--verdor-amber)]" strokeWidth={1.75} aria-hidden="true" />
+                          <span className="truncate font-mono">{ref.name || ref.fullRef}</span>
+                        </span>
+                        {selected ? <Check className="size-3 shrink-0" strokeWidth={2} /> : null}
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : null}
+            </Popover.Popup>
+          </Popover.Positioner>
+        </Popover.Portal>
+      </Popover.Root>
+
+      <div
+        role="group"
+        aria-label="提交排序方式"
+        className="inline-flex h-6 shrink-0 items-center rounded-md bg-muted/65 p-0.5 text-[10.5px]"
+      >
+        <button
+          type="button"
+          data-slot="git-history-sort-topo"
+          aria-pressed={bucket.sortOrder === 'topo'}
+          onClick={() => handleChangeSort('topo')}
+          className={cn(
+            'h-5 cursor-pointer rounded-sm px-1.5 font-medium tx-fast',
+            bucket.sortOrder === 'topo'
+              ? 'bg-card text-foreground shadow-2xs'
+              : 'text-muted-foreground hover:text-foreground',
+          )}
+        >
+          拓扑顺序
+        </button>
+        <button
+          type="button"
+          data-slot="git-history-sort-date"
+          aria-pressed={bucket.sortOrder === 'date'}
+          onClick={() => handleChangeSort('date')}
+          className={cn(
+            'h-5 cursor-pointer rounded-sm px-1.5 font-medium tx-fast',
+            bucket.sortOrder === 'date'
+              ? 'bg-card text-foreground shadow-2xs'
+              : 'text-muted-foreground hover:text-foreground',
+          )}
+        >
+          按时间
+        </button>
+      </div>
+
+      <button
+        type="button"
+        data-slot="git-history-refresh-btn"
+        disabled={!safeActiveRoot || bucket.loading}
+        aria-label="刷新提交历史"
+        title="刷新提交历史"
+        onClick={handleRefresh}
+        className="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground tx-fast hover:bg-accent hover:text-foreground disabled:opacity-40"
+      >
+        <RefreshCw
+          className={cn('size-3.5', bucket.loading && 'animate-spin')}
+          strokeWidth={1.75}
+          aria-hidden="true"
+        />
+      </button>
+
+      {!isSplit && onExpandSplit ? (
+        <button
+          type="button"
+          data-slot="git-history-expand-split"
+          aria-label="展开双栏历史视图"
+          title="展开双栏历史视图"
+          onClick={onExpandSplit}
+          className="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground tx-fast hover:bg-accent hover:text-foreground"
+        >
+          <ChevronsLeft className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+        </button>
+      ) : null}
+    </div>
+  );
+
+  const searchBox = (
+    <div className="relative flex min-w-0 flex-1 items-center">
+      <Search
+        className="pointer-events-none absolute left-2 size-3 text-muted-foreground"
+        strokeWidth={1.75}
+        aria-hidden="true"
+      />
+      <input
+        type="text"
+        data-slot="git-history-search-input"
+        aria-label="搜索提交历史"
+        placeholder="搜索标题、作者或哈希…"
+        value={searchInput}
+        onChange={(event) => handleSearchChange(event.target.value)}
+        className="h-6 w-full rounded-md bg-muted/55 pl-6.5 pr-6 text-[11px] text-foreground placeholder:text-muted-foreground outline-none select-text tx-fast focus:bg-muted/80 focus:ring-1 focus:ring-ring/50"
+      />
+      {searchInput ? (
+        <button
+          type="button"
+          data-slot="git-history-search-clear"
+          aria-label="清空搜索"
+          title="清空搜索"
+          onClick={handleClearSearch}
+          className="absolute right-1 flex size-4 cursor-pointer items-center justify-center rounded-sm text-muted-foreground tx-fast hover:bg-accent hover:text-foreground"
+        >
+          <X className="size-3" strokeWidth={1.75} aria-hidden="true" />
+        </button>
+      ) : null}
+    </div>
+  );
+
+  return (
+    <div
+      data-slot="git-history-view"
+      data-history-mode={mode}
+      data-row-height={rowHeight}
+      className={cn(
+        'relative flex min-h-0 flex-1 flex-col overflow-hidden select-none',
+        className,
+      )}
+    >
+      {/* 顶部控制带：宽屏镜像态将左右顶栏置于同一 Flex 行与底线内，保证 100% 持平 */}
+      {isSplit ? (
+        <div
+          data-slot="git-history-split-header"
+          className="flex shrink-0 items-stretch border-b border-border bg-card"
+        >
+          <div
+            data-slot="git-history-toolbar"
+            className="flex min-w-0 flex-1 flex-col justify-between gap-1 px-3 py-1"
+          >
+            {showMountSwitcher && mounts.length >= 2 ? (
+              <MountRepoSwitcher
+                mounts={mounts}
+                activeMountId={focusedMountId}
+                disabledMountIds={disabledMountIds}
+                nonGitMountIds={nonGitMountIds}
+                onSelectMount={onSelectMount}
+                className="border-b-0 px-0 py-0"
+              />
+            ) : null}
+            <div className="flex min-w-0 items-center justify-between gap-2">
+              {filterControls}
+              {splitHeader?.worktreeLabel && splitHeader.onExitWorktree ? (
+                <div className="inline-flex shrink-0 items-center gap-1 rounded-md border border-border/70 bg-muted/45 px-2 py-0.5 text-[10.5px] text-muted-foreground">
+                  <span className="max-w-[140px] truncate">{splitHeader.worktreeLabel}</span>
+                  <button
+                    type="button"
+                    onClick={splitHeader.onExitWorktree}
+                    className="cursor-pointer font-medium text-foreground hover:text-primary"
+                  >
+                    返回主仓
+                  </button>
+                </div>
+              ) : null}
+            </div>
+            <div className="flex min-w-0 items-center gap-2">{searchBox}</div>
+          </div>
+
+          {splitHeader ? (
+            <div
+              data-slot="git-history-split-right-header"
+              className="flex w-[280px] shrink-0 flex-col justify-between gap-1 border-l border-border px-2 py-1"
+            >
+              <div className="flex h-6 items-center gap-1.5 text-xs">
+                <GitBranch className="size-3.5 shrink-0 text-primary" strokeWidth={1.75} aria-hidden="true" />
+                <span
+                  className="min-w-0 flex-1 truncate font-mono text-[length:var(--code-font-size)]"
+                  title={splitHeader.branchTitle}
+                >
+                  {splitHeader.branchLabel}
+                </span>
+                {splitHeader.ahead > 0 || splitHeader.behind > 0 ? (
+                  <StatusMicroBadge
+                    tone={splitHeader.ahead > 0 ? 'primary' : 'amber'}
+                    className="font-mono tabular"
+                  >
+                    {splitHeader.ahead > 0 ? `↑${splitHeader.ahead}` : ''}
+                    {splitHeader.ahead > 0 && splitHeader.behind > 0 ? ' ' : ''}
+                    {splitHeader.behind > 0 ? `↓${splitHeader.behind}` : ''}
+                  </StatusMicroBadge>
+                ) : null}
+                {splitHeader.onCollapseSplit ? (
+                  <button
+                    type="button"
+                    data-slot="git-history-collapse-split"
+                    aria-label="收起宽屏视图"
+                    title="收起宽屏视图"
+                    onClick={splitHeader.onCollapseSplit}
+                    className="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground tx-fast hover:bg-accent hover:text-foreground"
+                  >
+                    <ChevronsRight className="size-4" strokeWidth={1.75} aria-hidden="true" />
+                  </button>
+                ) : null}
+              </div>
+              <nav aria-label="变更子视图" className="shrink-0">
+                <SegmentedControl
+                  role="group"
+                  layout="grid"
+                  ariaLabel="变更子视图"
+                  value={splitHeader.subView}
+                  onChange={splitHeader.onChangeSubView}
+                  className="grid-cols-3 gap-0.5 bg-muted/60 text-xs"
+                  itemClassName="h-6 min-h-0 px-1.5 py-0 text-[11.5px] font-medium"
+                  options={splitHeader.tabs.map(([id, label]) => ({
+                    value: id,
+                    label,
+                  }))}
+                />
+              </nav>
+            </div>
+          ) : null}
+        </div>
+      ) : (
+        <>
+          {showMountSwitcher && mounts.length >= 2 ? (
+            <MountRepoSwitcher
+              mounts={mounts}
+              activeMountId={focusedMountId}
+              disabledMountIds={disabledMountIds}
+              nonGitMountIds={nonGitMountIds}
+              onSelectMount={onSelectMount}
+            />
+          ) : null}
+          {!noAvailableRepo ? (
+            <div
+              data-slot="git-history-toolbar"
+              className="flex shrink-0 flex-col gap-1 border-b border-border/70 px-2 py-1"
+            >
+              {filterControls}
+              {searchBox}
+            </div>
+          ) : null}
+        </>
+      )}
+
+      {noAvailableRepo ? (
+        <div
+          data-slot="git-history-no-available-repo"
+          className="flex flex-1 flex-col items-center justify-center gap-2 px-4 py-8 text-center text-xs text-muted-foreground"
+        >
+          <GitCommitHorizontal className="size-5 opacity-60" strokeWidth={1.75} aria-hidden="true" />
+          <p>暂无可查看历史的 Git 仓库</p>
+        </div>
+      ) : (
+        <>
+          {/* 顶部全宽状态条（跨越左右两栏，确保下方行 1:1 持平） */}
+          {bucket.latestHeadHint ? (
+            <button
+              type="button"
+              data-slot="git-history-stale-banner"
+              onClick={handleRefresh}
+              className="flex shrink-0 cursor-pointer items-center justify-center gap-1.5 border-b border-primary/20 bg-primary/8 px-2 py-0.5 text-[11px] font-medium text-primary tx-fast hover:bg-primary/14"
+            >
+              <RefreshCw className="size-3" strokeWidth={1.75} aria-hidden="true" />
+              <span>提交记录已更新 · 刷新</span>
+            </button>
+          ) : null}
+          {bucket.isShallow && bucket.commits.length > 0 ? (
+            <div
+              data-slot="git-history-shallow-banner"
+              className="shrink-0 border-b border-border/60 bg-muted/40 px-3 py-0.5 text-[10.5px] text-muted-foreground"
+            >
+              仅显示已拉取的历史记录
+            </div>
+          ) : null}
+
+          {/* 镜像双栏共享列头行（左表反向：时间 · 作者 · 提交信息 / 分支） */}
+          {isSplit ? (
+            <div
+              data-slot="git-history-column-header"
+              className="flex h-6 shrink-0 items-stretch border-b border-border/70 bg-muted/25 text-[10.5px] font-medium text-muted-foreground select-none"
+            >
+              <div className="flex min-w-0 flex-1 items-center gap-2.5 px-3">
+                <span className="w-[64px] shrink-0 truncate">时间</span>
+                <span className="w-[100px] shrink-0 truncate">作者</span>
+                <span className="min-w-0 flex-1 truncate text-right">提交信息 / 分支</span>
+              </div>
+              <div className="flex w-[280px] shrink-0 items-center justify-between gap-2 border-l border-border/60 px-2">
+                <span className="min-w-0 flex-1 truncate">提交图</span>
+                <span className="w-[64px] shrink-0 truncate text-right">哈希</span>
+              </div>
+            </div>
+          ) : null}
+
+          {/* 主体列表与降级空态 */}
+          {bucket.unimplemented ? (
+            <div
+              data-slot="git-history-unimplemented"
+              className="flex flex-1 flex-col items-center justify-center gap-2 px-4 py-8 text-center text-xs text-muted-foreground"
+            >
+              <GitCommitHorizontal className="size-5 opacity-60" strokeWidth={1.75} aria-hidden="true" />
+              <p>当前守护进程版本暂不支持提交历史，更新后可用</p>
+            </div>
+          ) : !bucket.isGitRepo ? (
+            <div
+              data-slot="git-history-non-repo"
+              className="flex flex-1 flex-col items-center justify-center gap-2 px-4 py-8 text-center text-xs text-muted-foreground"
+            >
+              <GitCommitHorizontal className="size-5 opacity-60" strokeWidth={1.75} aria-hidden="true" />
+              <p>当前目录不是 Git 仓库</p>
+            </div>
+          ) : bucket.loading && bucket.commits.length === 0 ? (
+            <div
+              data-slot="git-history-loading"
+              role="status"
+              aria-live="polite"
+              className="flex flex-1 items-center justify-center px-4 py-8 text-xs text-muted-foreground"
+            >
+              正在读取提交历史…
+            </div>
+          ) : bucket.error && bucket.commits.length === 0 ? (
+            <div
+              data-slot="git-history-error"
+              role="alert"
+              className="flex flex-1 flex-col items-center justify-center gap-2 px-4 py-8 text-center text-xs text-muted-foreground"
+            >
+              <p className="text-foreground">未能读取提交历史</p>
+              <p className="max-w-[240px] text-[11px]">{bucket.error}</p>
+              <button
+                type="button"
+                onClick={handleRefresh}
+                className="mt-1 inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border border-border bg-card px-2.5 text-[11.5px] text-foreground tx-fast hover:bg-accent"
+              >
+                <RefreshCw className="size-3" strokeWidth={1.75} aria-hidden="true" />
+                <span>重试</span>
+              </button>
+            </div>
+          ) : bucket.commits.length === 0 ? (
+            <div
+              data-slot="git-history-empty"
+              className="flex flex-1 flex-col items-center justify-center gap-2 px-4 py-8 text-center text-xs text-muted-foreground"
+            >
+              <GitCommitHorizontal className="size-5 opacity-60" strokeWidth={1.75} aria-hidden="true" />
+              <p>
+                {bucket.searchQuery || bucket.refFilter
+                  ? '没有符合当前筛选条件的提交记录'
+                  : '当前仓库还没有提交记录'}
+              </p>
+            </div>
+          ) : (
+            <div
+              ref={scrollContainerRef}
+              onMouseLeave={historyHoverPlate.hide}
+              data-slot="git-history-scroll"
+              aria-label="提交历史列表"
+              className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden"
+            >
+              <div
+                ref={historyHoverPlate.containerRef}
+                style={{
+                  height: `${virtualizer.getTotalSize()}px`,
+                  width: '100%',
+                  position: 'relative',
+                }}
+              >
+                <div
+                  ref={historyHoverPlate.plateRef}
+                  data-slot="git-history-hover-plate"
+                  aria-hidden="true"
+                  className="pointer-events-none absolute top-0 left-0 bg-accent/55 opacity-0 transition-[transform,height,width,opacity] duration-150 ease-out"
+                />
+                {virtualItems.map((virtualRow) => {
+                  const commit = bucket.commits[virtualRow.index];
+                  const layout = bucket.layouts[virtualRow.index];
+                  if (!commit || !layout) return null;
+                  const isSelected = Boolean(
+                    selectedCommit &&
+                      sanitizeWorkspaceRpcRoot(selectedCommit.root) === safeActiveRoot &&
+                      selectedCommit.hash === commit.hash,
+                  );
+                  return (
+                    <div
+                      key={virtualRow.key}
+                      style={{
+                        position: 'absolute',
+                        top: 0,
+                        left: 0,
+                        width: '100%',
+                        height: `${rowHeight}px`,
+                        transform: `translateY(${virtualRow.start}px)`,
+                      }}
+                    >
+                      <GitHistoryRow
+                        root={safeActiveRoot}
+                        commit={commit}
+                        layout={layout}
+                        graphWidth={graphWidth}
+                        rowHeight={rowHeight}
+                        selected={isSelected}
+                        mode={mode}
+                        onHoverRow={historyHoverPlate.moveTo}
+                        onSelect={() => onSelectCommit(safeActiveRoot, commit)}
+                        onSelectParentCommit={onSelectParentCommit}
+                      />
+                    </div>
+                  );
+                })}
+              </div>
+              {bucket.loadingMore ? (
+                <div
+                  data-slot="git-history-loading-more"
+                  className="py-2 text-center text-[11px] text-muted-foreground"
+                >
+                  正在加载更多提交…
+                </div>
+              ) : null}
+            </div>
+          )}
+        </>
+      )}
+      {showMobileDialog && selectedCommit ? (
+        <Dialog.Root
+          open
+          onOpenChange={(nextOpen) => {
+            if (!nextOpen) onCloseInfoCard?.();
+          }}
+        >
+          <Dialog.Portal>
+            <Dialog.Backdrop className="fixed inset-0 z-[var(--z-modal)] bg-background/60 backdrop-blur-[2px]" />
+            <Dialog.Popup
+              data-slot="git-commit-mobile-sheet"
+              className="popover-glass verdor-baseui-popup fixed inset-x-3 bottom-3 z-[var(--z-modal)] overflow-hidden rounded-xl border border-border shadow-[var(--shadow-popover)] outline-none select-none"
+            >
+              <GitCommitInfoCard
+                embedded
+                root={safeActiveRoot}
+                commitHash={selectedCommit.hash}
+                summaryHint={selectedCommitSummaryHint}
+                onClose={() => onCloseInfoCard?.()}
+                onSelectParentCommit={(parentHash) => onSelectParentCommit?.(parentHash)}
+                onQuoteToComposer={appendCommitReferenceToComposerDraft}
+                className="w-full"
+              />
+            </Dialog.Popup>
+          </Dialog.Portal>
+        </Dialog.Root>
+      ) : null}
+    </div>
+  );
+};
+GitHistoryView.displayName = 'GitHistoryView';

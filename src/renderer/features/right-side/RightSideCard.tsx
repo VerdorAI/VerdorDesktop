@@ -761,7 +761,12 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
               inlineDetail={isInlineDetail}
             />
           ) : effectiveActiveTab === 'git' ? (
-            <RightGitPane paneIdx={paneIdx} pane={pane} inlineDetail={isInlineDetail} />
+            <RightGitPane
+              paneIdx={paneIdx}
+              pane={pane}
+              inlineDetail={isInlineDetail}
+              isMobileViewport={isMobileViewport}
+            />
           ) : effectiveActiveTab === 'files' ? (
             <RightFilesPane paneIdx={paneIdx} pane={pane} inlineDetail={isInlineDetail} />
           ) : null}

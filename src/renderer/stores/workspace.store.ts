@@ -8,12 +8,19 @@
 
 import { create } from 'zustand';
 import {
+  normalizeGetFileDiffResponse,
+  normalizeGetGitCommitDetailResponse,
+  normalizeListGitCommitsResponse,
   normalizeSkillList,
   type CallbackFrame__Output,
   type CommitWorkspaceChangesResponse__Output,
   type CreateWorktreeInput,
   type DirectoryEntry__Output,
   type DiscardWorkspaceFilesResponse__Output,
+  type GetFileDiffResponse__Output,
+  type GetGitCommitDetailResponse__Output,
+  type GitCommitSummary__Output,
+  type GitRefDecoration__Output,
   type ListSkillsInput,
   type RemoveWorktreeInput,
   type StageWorkspaceFilesResponse__Output,
@@ -23,6 +30,12 @@ import {
   type SlashCommandInfo__Output,
   type WorktreeInfo__Output,
 } from '@shared/types/index';
+import {
+  appendCommitsToGraphLayout,
+  createInitialGraphCursor,
+  type CommitGraphRowLayout,
+  type GraphCursorState,
+} from '@/features/right-side/git/commitGraphLayout';
 import { getVerdorClient } from '@/platform/runtime';
 import { useConnectionStore } from './connection.store';
 import { isRightBaseInlineDetail, setFileTabLeaveGuard, useUiStore } from './ui.store';
@@ -112,8 +125,80 @@ export interface RevealFileTreeRequest {
  */
 export type InspectorTab = 'diff' | 'worktrees' | 'checkpoints';
 
-/** Git 右侧模块的三合一子视图标识（`design/0009`）。 */
-export type GitSubView = 'changes' | 'worktrees' | 'checkpoints';
+/** Git 右侧模块的三合一子视图标识（`design/0009`、`design/0070`）。 */
+export type GitSubView = 'changes' | 'history' | 'checkpoints';
+
+/** 提交详情与提交内文件 Diff 内存 LRU 缓存上限条数。 */
+export const GIT_COMMIT_CACHE_MAX_ENTRIES = 64;
+
+/** 按物理仓库根 `root` 分桶隔离的 Git 只读提交历史与筛选状态（`design/0070`）。 */
+export interface GitHistoryBucket {
+  readonly commits: readonly GitCommitSummary__Output[];
+  readonly layouts: readonly CommitGraphRowLayout[];
+  readonly cursor: GraphCursorState;
+  readonly availableRefs: readonly GitRefDecoration__Output[];
+  readonly refFilter: string;
+  readonly searchQuery: string;
+  readonly sortOrder: 'topo' | 'date';
+  readonly headCommit: string;
+  readonly latestHeadHint: string | null;
+  readonly isGitRepo: boolean;
+  readonly isShallow: boolean;
+  readonly hasMore: boolean;
+  readonly nextSkip: number;
+  readonly loading: boolean;
+  readonly loadingMore: boolean;
+  readonly error: string | null;
+  readonly unimplemented: boolean;
+}
+
+/** 当前选中的提交详情引用（强绑定物理仓库根，防多仓切换错查）。 */
+export interface SelectedGitCommitRef {
+  readonly root: string;
+  readonly hash: string;
+}
+
+/** 构造提交详情 LRU 缓存键（绑定规范根、提交哈希与父提交索引）。 */
+export function commitDetailKey(root: string, hash: string, parentIndex = 0): string {
+  const safeRoot = sanitizeWorkspaceRpcRoot(root) || root;
+  const pIdx = Math.max(0, Math.trunc(parentIndex));
+  return `${safeRoot}::commit::${hash}::p${pIdx}`;
+}
+
+/** 构造提交内单文件 Diff LRU 缓存键（绑定规范根、提交哈希、父提交索引及新旧路径）。 */
+export function commitFileDiffKey(
+  root: string,
+  hash: string,
+  path: string,
+  oldPath = '',
+  parentIndex = 0,
+): string {
+  const safeRoot = sanitizeWorkspaceRpcRoot(root) || root;
+  const pIdx = Math.max(0, Math.trunc(parentIndex));
+  return `${safeRoot}::commit-diff::${hash}::p${pIdx}::${oldPath}::${path}`;
+}
+
+function createEmptyGitHistoryBucket(): GitHistoryBucket {
+  return {
+    commits: [],
+    layouts: [],
+    cursor: createInitialGraphCursor(),
+    availableRefs: [],
+    refFilter: '',
+    searchQuery: '',
+    sortOrder: 'topo',
+    headCommit: '',
+    latestHeadHint: null,
+    isGitRepo: true,
+    isShallow: false,
+    hasMore: false,
+    nextSkip: 0,
+    loading: false,
+    loadingMore: false,
+    error: null,
+    unimplemented: false,
+  };
+}
 
 /** Git 变更列表筛选模式。 */
 export type GitDiffFilter = 'all' | 'staged' | 'unstaged';
@@ -381,9 +466,17 @@ export interface WorkspaceStoreState {
   /** 最近一次加载工作区 Git 信息失败的错误描述；无错误时为 `null`。 */
   lastError: string | null;
 
-  /** Git 右侧模块扩展状态（`design/0009`、`design/0043`）。 */
+  /** Git 右侧模块扩展状态（`design/0009`、`design/0043`、`design/0070`）。 */
   gitSubView: GitSubView;
   gitTargetRoot: string | null;
+  /** 按物理仓库根 `root` 分桶隔离的只读提交历史缓存。 */
+  historyByRoot: Record<string, GitHistoryBucket>;
+  /** 当前选中的提交详情引用（强绑定 `{ root, hash }`，防多仓切换串查）。 */
+  selectedGitCommit: SelectedGitCommitRef | null;
+  /** 提交详情有界 LRU 缓存（上限 64 条）。 */
+  gitCommitDetails: Record<string, GetGitCommitDetailResponse__Output>;
+  /** 提交内单文件 Diff 有界 LRU 缓存（上限 64 条）。 */
+  gitCommitFileDiffs: Record<string, GetFileDiffResponse__Output>;
   selectedCheckpointTurnId: string | null;
   checkpointRevision: number;
   diffFilter: GitDiffFilter;
@@ -548,10 +641,45 @@ export interface WorkspaceStoreState {
   ) => void;
   /** 展开目标路径全部祖先目录并触发文件树滚动定位高亮。 */
   revealFileInTree: (workspaceRoot: string, relativePath: string) => void;
-  /** 切换 Git 子视图（`changes` / `worktrees` / `checkpoints`）。 */
+  /** 切换 Git 子视图（`changes` / `history` / `checkpoints`）。 */
   setGitSubView: (view: GitSubView) => void;
   /** 切换 Git 审阅目标工作区根路径（`null` 表示跟随当前会话 `effectiveCwd`）。 */
   setGitTargetRoot: (root: string | null) => void;
+  /** 加载或刷新指定仓库根的只读提交历史首页（带请求序号防乱序与 `UNIMPLEMENTED` 降级）。 */
+  loadGitHistory: (
+    root: string,
+    opts?: {
+      refFilter?: string;
+      searchQuery?: string;
+      sortOrder?: 'topo' | 'date';
+      forceRefresh?: boolean;
+    },
+  ) => Promise<void>;
+  /** 在 `hasMore` 为真时续拉下一页并衔接既有泳道游标（带防重入锁与 HEAD 漂移提示）。 */
+  loadMoreGitHistory: (root: string) => Promise<void>;
+  /** 更新指定仓库的提交历史筛选/搜索/排序条件并重置分页拉取首页。 */
+  setGitHistoryQuery: (
+    root: string,
+    patch: Partial<Pick<GitHistoryBucket, 'refFilter' | 'searchQuery' | 'sortOrder'>>,
+  ) => Promise<void>;
+  /** 设置或清空当前选中的提交详情引用（强绑定 `{ root, hash }`）。 */
+  selectGitCommit: (ref: SelectedGitCommitRef | null) => void;
+  /** 按有界 LRU（64）读取指定提交的完整元信息与变更文件清单。 */
+  loadGitCommitDetail: (
+    root: string,
+    hash: string,
+    parentIndex?: number,
+  ) => Promise<GetGitCommitDetailResponse__Output | null>;
+  /** 按有界 LRU（64）读取指定提交内单个文件的 Unified Diff。 */
+  loadGitCommitFileDiff: (
+    root: string,
+    hash: string,
+    path: string,
+    oldPath?: string,
+    parentIndex?: number,
+  ) => Promise<GetFileDiffResponse__Output | null>;
+  /** 复用规范根↔挂载根映射将对应提交历史桶标脏，提示顶部温和刷新条。 */
+  markGitHistoryStale: (root: string) => void;
   /** 切换 Git 变更筛选模式。 */
   setDiffFilter: (filter: GitDiffFilter) => void;
   /** 切换 Git Diff 布局模式。 */
@@ -749,6 +877,11 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
   let revealMarkdownNonce = 0;
   let revealSourceLineNonce = 0;
   const draftSaveInFlight = new Map<string, Promise<SaveFileDraftResult>>();
+  const historyRequestSeq = new Map<string, number>();
+  const historyLoadMoreInFlight = new Set<string>();
+  const loadedGitHistoryRoots = new Set<string>();
+  const commitDetailInFlight = new Map<string, Promise<GetGitCommitDetailResponse__Output | null>>();
+  const commitFileDiffInFlight = new Map<string, Promise<GetFileDiffResponse__Output | null>>();
 
   const withDrafts = (nextDrafts: Record<string, FileDraftEntry>) => ({
     fileDrafts: nextDrafts,
@@ -1413,6 +1546,10 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
     lastError: null,
     gitSubView: 'changes',
     gitTargetRoot: null,
+    historyByRoot: {},
+    selectedGitCommit: null,
+    gitCommitDetails: {},
+    gitCommitFileDiffs: {},
     selectedCheckpointTurnId: null,
     checkpointRevision: 0,
     diffFilter: 'all',
@@ -2251,6 +2388,449 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
 
     setGitTargetRoot: (gitTargetRoot) => {
       set({ gitTargetRoot });
+    },
+
+    loadGitHistory: async (root, opts) => {
+      const safeRoot = sanitizeWorkspaceRpcRoot(root);
+      if (!safeRoot) return;
+      const prevBucket = get().historyByRoot[safeRoot] ?? createEmptyGitHistoryBucket();
+      const refFilter = opts?.refFilter !== undefined ? opts.refFilter : prevBucket.refFilter;
+      const searchQuery = opts?.searchQuery !== undefined ? opts.searchQuery : prevBucket.searchQuery;
+      const sortOrder = opts?.sortOrder !== undefined ? opts.sortOrder : prevBucket.sortOrder;
+      const queryChanged =
+        refFilter !== prevBucket.refFilter ||
+        searchQuery !== prevBucket.searchQuery ||
+        sortOrder !== prevBucket.sortOrder;
+
+      if (
+        !opts?.forceRefresh &&
+        !queryChanged &&
+        loadedGitHistoryRoots.has(safeRoot) &&
+        !prevBucket.error &&
+        !prevBucket.loading
+      ) {
+        return;
+      }
+
+      const epoch = generation;
+      const seq = (historyRequestSeq.get(safeRoot) ?? 0) + 1;
+      historyRequestSeq.set(safeRoot, seq);
+      historyLoadMoreInFlight.delete(safeRoot);
+      const isCurrent = () =>
+        generation === epoch && historyRequestSeq.get(safeRoot) === seq;
+
+      set((prev) => {
+        const cur = prev.historyByRoot[safeRoot] ?? createEmptyGitHistoryBucket();
+        return {
+          historyByRoot: {
+            ...prev.historyByRoot,
+            [safeRoot]: {
+              ...cur,
+              ...(queryChanged
+                ? {
+                    commits: [],
+                    layouts: [],
+                    cursor: createInitialGraphCursor(),
+                    hasMore: false,
+                    nextSkip: 0,
+                    latestHeadHint: null,
+                  }
+                : {
+                    latestHeadHint: null,
+                  }),
+              refFilter,
+              searchQuery,
+              sortOrder,
+              loading: true,
+              loadingMore: false,
+              error: null,
+              unimplemented: false,
+            },
+          },
+        };
+      });
+
+      const client = getVerdorClient();
+      if (typeof client.listGitCommits !== 'function') {
+        if (!isCurrent()) return;
+        set((prev) => {
+          const cur = prev.historyByRoot[safeRoot] ?? createEmptyGitHistoryBucket();
+          return {
+            historyByRoot: {
+              ...prev.historyByRoot,
+              [safeRoot]: {
+                ...cur,
+                loading: false,
+                loadingMore: false,
+                error: null,
+                unimplemented: true,
+              },
+            },
+          };
+        });
+        return;
+      }
+
+      try {
+        const raw = await client.listGitCommits({
+          workspaceRoot: safeRoot,
+          refFilter,
+          searchQuery,
+          pageSize: 80,
+          skip: 0,
+          sortOrder,
+        });
+        if (!isCurrent()) return;
+        const res = normalizeListGitCommitsResponse(raw);
+        const linearMode = searchQuery.trim().length > 0;
+        const { layouts, cursor } = appendCommitsToGraphLayout(
+          createInitialGraphCursor(),
+          res.commits,
+          { hasMore: res.hasMore, linearMode },
+        );
+        loadedGitHistoryRoots.add(safeRoot);
+        set((prev) => ({
+          historyByRoot: {
+            ...prev.historyByRoot,
+            [safeRoot]: {
+              commits: res.commits,
+              layouts,
+              cursor,
+              availableRefs: res.availableRefs,
+              refFilter,
+              searchQuery,
+              sortOrder,
+              headCommit: res.headCommit,
+              latestHeadHint: null,
+              isGitRepo: res.isGitRepo,
+              isShallow: res.isShallow,
+              hasMore: res.hasMore,
+              nextSkip: res.nextSkip || res.commits.length,
+              loading: false,
+              loadingMore: false,
+              error: null,
+              unimplemented: false,
+            },
+          },
+        }));
+      } catch (error) {
+        if (!isCurrent()) return;
+        const unimplemented = isUnimplemented(error);
+        set((prev) => {
+          const cur = prev.historyByRoot[safeRoot] ?? createEmptyGitHistoryBucket();
+          return {
+            historyByRoot: {
+              ...prev.historyByRoot,
+              [safeRoot]: {
+                ...cur,
+                loading: false,
+                loadingMore: false,
+                unimplemented,
+                error: unimplemented
+                  ? null
+                  : error instanceof Error
+                    ? error.message
+                    : String(error),
+              },
+            },
+          };
+        });
+      }
+    },
+
+    loadMoreGitHistory: async (root) => {
+      const safeRoot = sanitizeWorkspaceRpcRoot(root);
+      if (!safeRoot) return;
+      const bucket = get().historyByRoot[safeRoot];
+      if (
+        !bucket ||
+        !bucket.hasMore ||
+        bucket.loading ||
+        bucket.loadingMore ||
+        bucket.unimplemented ||
+        historyLoadMoreInFlight.has(safeRoot)
+      ) {
+        return;
+      }
+
+      const client = getVerdorClient();
+      if (typeof client.listGitCommits !== 'function') {
+        set((prev) => {
+          const cur = prev.historyByRoot[safeRoot];
+          if (!cur) return prev;
+          return {
+            historyByRoot: {
+              ...prev.historyByRoot,
+              [safeRoot]: { ...cur, loadingMore: false, unimplemented: true },
+            },
+          };
+        });
+        return;
+      }
+
+      const epoch = generation;
+      const seq = historyRequestSeq.get(safeRoot) ?? 0;
+      const skip = bucket.nextSkip;
+      const linearMode = bucket.searchQuery.trim().length > 0;
+      const isCurrent = () =>
+        generation === epoch && (historyRequestSeq.get(safeRoot) ?? 0) === seq;
+
+      historyLoadMoreInFlight.add(safeRoot);
+      set((prev) => {
+        const cur = prev.historyByRoot[safeRoot];
+        if (!cur) return prev;
+        return {
+          historyByRoot: {
+            ...prev.historyByRoot,
+            [safeRoot]: { ...cur, loadingMore: true, error: null },
+          },
+        };
+      });
+
+      try {
+        const raw = await client.listGitCommits({
+          workspaceRoot: safeRoot,
+          refFilter: bucket.refFilter,
+          searchQuery: bucket.searchQuery,
+          pageSize: 80,
+          skip,
+          sortOrder: bucket.sortOrder,
+        });
+        if (!isCurrent()) return;
+        const res = normalizeListGitCommitsResponse(raw);
+        set((prev) => {
+          const latest = prev.historyByRoot[safeRoot];
+          if (!latest) return prev;
+          const existingHashes = new Set(latest.commits.map((c) => c.hash));
+          const freshCommits = res.commits.filter((c) => c.hash && !existingHashes.has(c.hash));
+          const nextGraph = appendCommitsToGraphLayout(latest.cursor, freshCommits, {
+            hasMore: res.hasMore,
+            linearMode,
+          });
+          const headDrifted = Boolean(
+            latest.headCommit && res.headCommit && res.headCommit !== latest.headCommit,
+          );
+          return {
+            historyByRoot: {
+              ...prev.historyByRoot,
+              [safeRoot]: {
+                ...latest,
+                commits: [...latest.commits, ...freshCommits],
+                layouts: [...latest.layouts, ...nextGraph.layouts],
+                cursor: nextGraph.cursor,
+                // 分页期间若 HEAD 漂移，仅记录顶部提示而不强跳覆盖既有基准。
+                latestHeadHint: headDrifted ? res.headCommit : latest.latestHeadHint,
+                isShallow: latest.isShallow || res.isShallow,
+                hasMore: res.hasMore,
+                nextSkip: res.nextSkip || skip + res.commits.length,
+                loadingMore: false,
+                error: null,
+              },
+            },
+          };
+        });
+      } catch (error) {
+        if (!isCurrent()) return;
+        const unimplemented = isUnimplemented(error);
+        set((prev) => {
+          const cur = prev.historyByRoot[safeRoot];
+          if (!cur) return prev;
+          return {
+            historyByRoot: {
+              ...prev.historyByRoot,
+              [safeRoot]: {
+                ...cur,
+                loadingMore: false,
+                unimplemented: unimplemented || cur.unimplemented,
+                error: unimplemented
+                  ? null
+                  : error instanceof Error
+                    ? error.message
+                    : String(error),
+              },
+            },
+          };
+        });
+      } finally {
+        historyLoadMoreInFlight.delete(safeRoot);
+      }
+    },
+
+    setGitHistoryQuery: async (root, patch) => {
+      const safeRoot = sanitizeWorkspaceRpcRoot(root);
+      if (!safeRoot) return;
+      const cur = get().historyByRoot[safeRoot] ?? createEmptyGitHistoryBucket();
+      const nextRef = patch.refFilter !== undefined ? patch.refFilter : cur.refFilter;
+      const nextSearch = patch.searchQuery !== undefined ? patch.searchQuery : cur.searchQuery;
+      const nextSort = patch.sortOrder !== undefined ? patch.sortOrder : cur.sortOrder;
+      const changed =
+        nextRef !== cur.refFilter ||
+        nextSearch !== cur.searchQuery ||
+        nextSort !== cur.sortOrder;
+      if (!changed && loadedGitHistoryRoots.has(safeRoot) && !cur.error) {
+        return;
+      }
+      await get().loadGitHistory(safeRoot, {
+        refFilter: nextRef,
+        searchQuery: nextSearch,
+        sortOrder: nextSort,
+        forceRefresh: true,
+      });
+    },
+
+    selectGitCommit: (ref) => {
+      if (!ref) {
+        set({ selectedGitCommit: null });
+        return;
+      }
+      const safeRoot = sanitizeWorkspaceRpcRoot(ref.root) || ref.root.trim();
+      const hash = ref.hash.trim();
+      if (!safeRoot || !hash) {
+        set({ selectedGitCommit: null });
+        return;
+      }
+      set({ selectedGitCommit: { root: safeRoot, hash } });
+    },
+
+    loadGitCommitDetail: async (root, hash, parentIndex = 0) => {
+      const safeRoot = sanitizeWorkspaceRpcRoot(root);
+      const cleanHash = hash.trim();
+      if (!safeRoot || !cleanHash) return null;
+      const pIdx = Math.max(0, Math.trunc(parentIndex));
+      const key = commitDetailKey(safeRoot, cleanHash, pIdx);
+      const cached = get().gitCommitDetails[key];
+      if (cached) {
+        set((prev) => ({
+          gitCommitDetails: putWithLruLimit(
+            prev.gitCommitDetails,
+            key,
+            cached,
+            GIT_COMMIT_CACHE_MAX_ENTRIES,
+          ),
+        }));
+        return cached;
+      }
+      const pending = commitDetailInFlight.get(key);
+      if (pending) return pending;
+
+      const client = getVerdorClient();
+      const fetchCommitDetail = client.getGitCommitDetail?.bind(client);
+      if (!fetchCommitDetail) {
+        throw new Error('UNIMPLEMENTED: WorkspaceService.GetGitCommitDetail');
+      }
+      const epoch = generation;
+      const task = (async () => {
+        const raw = await fetchCommitDetail({
+          workspaceRoot: safeRoot,
+          commitHash: cleanHash,
+          parentIndex: pIdx,
+        });
+        const detail = normalizeGetGitCommitDetailResponse(raw);
+        if (generation === epoch) {
+          set((prev) => ({
+            gitCommitDetails: putWithLruLimit(
+              prev.gitCommitDetails,
+              key,
+              detail,
+              GIT_COMMIT_CACHE_MAX_ENTRIES,
+            ),
+          }));
+        }
+        return detail;
+      })().finally(() => {
+        if (commitDetailInFlight.get(key) === task) {
+          commitDetailInFlight.delete(key);
+        }
+      });
+      commitDetailInFlight.set(key, task);
+      return task;
+    },
+
+    loadGitCommitFileDiff: async (root, hash, path, oldPath, parentIndex = 0) => {
+      const safeRoot = sanitizeWorkspaceRpcRoot(root);
+      const cleanHash = hash.trim();
+      const cleanPath = path.trim();
+      if (!safeRoot || !cleanHash || !cleanPath) return null;
+      const cleanOldPath = oldPath?.trim() ?? '';
+      const pIdx = Math.max(0, Math.trunc(parentIndex));
+      const key = commitFileDiffKey(safeRoot, cleanHash, cleanPath, cleanOldPath, pIdx);
+      const cached = get().gitCommitFileDiffs[key];
+      if (cached) {
+        set((prev) => ({
+          gitCommitFileDiffs: putWithLruLimit(
+            prev.gitCommitFileDiffs,
+            key,
+            cached,
+            GIT_COMMIT_CACHE_MAX_ENTRIES,
+          ),
+        }));
+        return cached;
+      }
+      const pending = commitFileDiffInFlight.get(key);
+      if (pending) return pending;
+
+      const client = getVerdorClient();
+      const fetchCommitFileDiff = client.getGitCommitFileDiff?.bind(client);
+      if (!fetchCommitFileDiff) {
+        throw new Error('UNIMPLEMENTED: WorkspaceService.GetGitCommitFileDiff');
+      }
+      const epoch = generation;
+      const task = (async () => {
+        const raw = await fetchCommitFileDiff({
+          workspaceRoot: safeRoot,
+          commitHash: cleanHash,
+          relativePath: cleanPath,
+          parentIndex: pIdx,
+          oldRelativePath: cleanOldPath || undefined,
+        });
+        const diff = normalizeGetFileDiffResponse(raw);
+        if (generation === epoch) {
+          set((prev) => ({
+            gitCommitFileDiffs: putWithLruLimit(
+              prev.gitCommitFileDiffs,
+              key,
+              diff,
+              GIT_COMMIT_CACHE_MAX_ENTRIES,
+            ),
+          }));
+        }
+        return diff;
+      })().finally(() => {
+        if (commitFileDiffInFlight.get(key) === task) {
+          commitFileDiffInFlight.delete(key);
+        }
+      });
+      commitFileDiffInFlight.set(key, task);
+      return task;
+    },
+
+    markGitHistoryStale: (root) => {
+      const rawRoot = sanitizeWorkspaceRpcRoot(root);
+      if (!rawRoot) return;
+      const state = get();
+      const canonical = state.canonicalRoots[rawRoot];
+      const aliases = Object.entries(state.canonicalRoots)
+        .filter(([alias, target]) => alias !== rawRoot && (target === rawRoot || (canonical && target === canonical)))
+        .map(([alias]) => alias);
+      const targetRoots = [...new Set([rawRoot, ...(canonical ? [canonical] : []), ...aliases])];
+      set((prev) => {
+        let nextHistory = prev.historyByRoot;
+        for (const target of targetRoots) {
+          const bucket = prev.historyByRoot[target];
+          if (!bucket || !bucket.isGitRepo || bucket.latestHeadHint) continue;
+          if (nextHistory === prev.historyByRoot) {
+            nextHistory = { ...prev.historyByRoot };
+          }
+          nextHistory[target] = {
+            ...bucket,
+            latestHeadHint: bucket.headCommit || 'stale',
+          };
+        }
+        if (nextHistory === prev.historyByRoot) {
+          return prev;
+        }
+        return { historyByRoot: nextHistory };
+      });
     },
 
     setDiffFilter: (diffFilter) => {
@@ -3701,6 +4281,8 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
         });
         scheduleFilePreviewEviction();
         if (gitChanged) {
+          // 同步将对应提交历史桶标记为待刷新，由顶部温和提示条驱动手动刷新（不强跳打断阅读，design/0070）。
+          get().markGitHistoryStale(root);
           // BUG 0127：严禁在收到粗粒度 WorkspaceFsChangedNotice 时无差别清空整仓 fileDiffCache（杜绝全局闪屏重拉）。
           // - 支持 CallbackService Diff 回调时，由 WorkspaceDiffChangedCallback 按单文件粒度原地更新；
           // - 兼容旧版 Daemon 或非激活查看态时，仅标记轻量脏态并在 SWR Git 刷新返回后按差集精准剔除/局部补拉。
@@ -4030,6 +4612,11 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
       revealNonce = 0;
       revealMarkdownNonce = 0;
       revealSourceLineNonce = 0;
+      historyRequestSeq.clear();
+      historyLoadMoreInFlight.clear();
+      loadedGitHistoryRoots.clear();
+      commitDetailInFlight.clear();
+      commitFileDiffInFlight.clear();
       for (const preview of Object.values(get().filePreviewCache)) {
         if (preview.binaryObjectUrl) URL.revokeObjectURL(preview.binaryObjectUrl);
       }
@@ -4050,6 +4637,10 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
         lastError: null,
         gitSubView: 'changes',
         gitTargetRoot: null,
+        historyByRoot: {},
+        selectedGitCommit: null,
+        gitCommitDetails: {},
+        gitCommitFileDiffs: {},
         selectedCheckpointTurnId: null,
         checkpointRevision: 0,
         diffFilter: 'all',

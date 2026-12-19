@@ -54,6 +54,16 @@ html[data-theme="light"],
   --diff-del-bg: rgba(184, 68, 68, 0.08);
   --diff-del-fg: #9f3333;
 
+  /* Git 提交历史泳道语义色板（日和竹影 · 宣纸浅底高辨识度低饱和东方色系，design/0070） */
+  --git-lane-0: #1e4d3b;
+  --git-lane-1: #1d4e89;
+  --git-lane-2: #a96e1a;
+  --git-lane-3: #6f4c7a;
+  --git-lane-4: #1b6b70;
+  --git-lane-5: #b84444;
+  --git-lane-6: #556b2f;
+  --git-lane-7: #6b6962;
+
   /* 行内标签（Inline Label）语义色板（确保在页面/卡片/悬停底色均满足 WCAG AA >= 4.5:1） */
   --label-file: var(--verdor-lapis);
   --label-folder: #1d5e63;

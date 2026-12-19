@@ -343,9 +343,9 @@ describe('Right Git workspace contracts', () => {
     // 2. 用户主动点击文件展开 Sheet 后：列表背景预拉立刻让路给高优目标 Diff 与步进窗口
     expect(shouldPrefetchGitListDiffs({ ...base, sheetOpen: true })).toBe(false);
 
-    // 3. 收起右侧栏、切去 Worktree/检查点、非 Git 仓或无变更时均不触发预拉
+    // 3. 收起右侧栏、切去历史/检查点、非 Git 仓或无变更时均不触发预拉
     expect(shouldPrefetchGitListDiffs({ ...base, rightOpen: false })).toBe(false);
-    expect(shouldPrefetchGitListDiffs({ ...base, subView: 'worktrees' })).toBe(false);
+    expect(shouldPrefetchGitListDiffs({ ...base, subView: 'history' })).toBe(false);
     expect(shouldPrefetchGitListDiffs({ ...base, isGitRepo: false })).toBe(false);
     expect(shouldPrefetchGitListDiffs({ ...base, fileCount: 0 })).toBe(false);
   });

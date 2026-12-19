@@ -143,7 +143,7 @@ export interface GitListPrefetchInput {
   readonly isWindowVisible?: boolean;
   readonly rightOpen: boolean;
   readonly root: string;
-  readonly subView: 'changes' | 'worktrees' | 'checkpoints';
+  readonly subView: 'changes' | 'history' | 'checkpoints';
   readonly sheetOpen: boolean;
   readonly isGitRepo: boolean;
   readonly fileCount: number;

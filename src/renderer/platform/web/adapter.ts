@@ -110,6 +110,9 @@ import type {
   GetDiagnosticsResponse__Output,
   GetFileDiffInput,
   GetFileDiffResponse__Output,
+  GetGitCommitDetailInput,
+  GetGitCommitDetailResponse__Output,
+  GetGitCommitFileDiffInput,
   GetGitStatusResponse__Output,
   GetIdentityResponse__Output,
   GetPluginViewInput,
@@ -125,6 +128,8 @@ import type {
   InvokePluginSlashCommandResult,
   ListDirectoryInput,
   ListDirectoryResponse__Output,
+  ListGitCommitsInput,
+  ListGitCommitsResponse__Output,
   ListPendingPluginApprovalsInput,
   ListPendingPluginApprovalsResult,
   ListPluginSlashCommandsInput,
@@ -1061,6 +1066,25 @@ export class WebConnectAdapter implements VerdorClient {
   /** 拉取指定文件的 Unified Diff。 */
   getFileDiff(req: GetFileDiffInput): Promise<GetFileDiffResponse__Output> {
     return serviceRpc.getFileDiffViaConnect(this.getEndpointConfig(), req);
+  }
+
+  /** 分页查询远端工作区 Git 只读提交历史与可选引用候选（`design/0070`）。 */
+  listGitCommits(req: ListGitCommitsInput): Promise<ListGitCommitsResponse__Output> {
+    return serviceRpc.listGitCommitsViaConnect(this.getEndpointConfig(), req);
+  }
+
+  /** 查询远端提交的完整元信息与变更文件清单（`design/0070`）。 */
+  getGitCommitDetail(
+    req: GetGitCommitDetailInput,
+  ): Promise<GetGitCommitDetailResponse__Output> {
+    return serviceRpc.getGitCommitDetailViaConnect(this.getEndpointConfig(), req);
+  }
+
+  /** 拉取远端提交内单个文件的 Unified Diff（`design/0070`）。 */
+  getGitCommitFileDiff(
+    req: GetGitCommitFileDiffInput,
+  ): Promise<GetFileDiffResponse__Output> {
+    return serviceRpc.getGitCommitFileDiffViaConnect(this.getEndpointConfig(), req);
   }
 
   /** 暂存或取消暂存远端工作区文件。 */

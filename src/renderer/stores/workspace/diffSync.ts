@@ -45,7 +45,7 @@ export interface DiffViewActivityState {
  * 统一判定当前是否处于「激活态用户实际查看 Diff」状态。
  *
  * @remarks
- * 窗口不可见、右侧栏关闭、切换至 `worktrees`/`checkpoints` 或非 Git 仓库时一律返回 `false`，
+ * 窗口不可见、右侧栏关闭、切换至 `history`/`checkpoints` 或非 Git 仓库时一律返回 `false`，
  * 避免后台无谓发起 Diff 请求或重型渲染。
  */
 export function computeDiffViewActivity(input: DiffViewActivityInput): DiffViewActivityState {

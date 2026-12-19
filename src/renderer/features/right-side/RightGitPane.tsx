@@ -1,12 +1,12 @@
 /**
- * `[Renderer]` 右侧协作面板 Git 变更、Worktree 与检查点子视图容器。
+ * `[Renderer]` 右侧协作面板 Git 变更、提交历史与检查子视图容器。
  *
  * @remarks
- * 对应设计与规范见 `design/0008`、`design/0010`、`design/0016`、`design/0067`、`spec/0007` 与 `spec/0008`。
+ * 对应设计与规范见 `design/0008`、`design/0010`、`design/0016`、`design/0067`、`design/0070`、`spec/0007` 与 `spec/0008`。
  */
 
 import * as React from 'react';
-import type { GetConfigSummaryResponse__Output } from '@shared/types/index';
+import type { GetConfigSummaryResponse__Output, GitCommitSummary__Output } from '@shared/types/index';
 import { ErrorMessage } from '@/components/common/ErrorMessage';
 import type { TimelineItem } from '@/entities/timeline';
 import { ChevronDown, ChevronRight, FolderGit2, GitBranch, Minus, Plus, RefreshCw, RotateCcw, Sparkles, X } from 'lucide-react';
@@ -57,7 +57,7 @@ import { GitChangeRow, GitChangesEmptyState } from './git/GitChangeRow';
 import { GitDiffSheet } from './git/GitDiffSheet';
 import { gitFileId, gitGroup, gitGroups, isGitConflict, orderedGitFiles } from './git/gitChanges';
 import { shouldPrefetchGitListDiffs } from './git/gitDiffWindow';
-import { GitWorktrees } from './git/GitWorktrees';
+import { GitHistoryView, resolveDefaultHistoryMountId } from './git/GitHistoryView';
 import {
   clearPendingGitCommentJump,
   consumePendingGitCommentJump,
@@ -153,11 +153,14 @@ export interface RightGitPaneProps {
   pane: RightPaneState;
   /** 是否处于大屏基础宽度内嵌直显双栏态。 */
   inlineDetail?: boolean;
+  /** 是否处于移动窄屏断点（禁用自动宽屏展开，保持单列紧凑视图）。 */
+  isMobileViewport?: boolean;
   className?: string;
 }
 
+const HISTORY_SPLIT_SENTINEL = 'commit:history';
 const action = 'rounded px-1.5 py-1 text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-40';
-const tabs: readonly [GitSubView, string][] = [['changes', '变更'], ['worktrees', '独立工作目录'], ['checkpoints', '检查点']];
+const tabs: readonly [GitSubView, string][] = [['changes', '变更'], ['history', '历史'], ['checkpoints', '检查']];
 const filters: readonly [GitDiffFilter, string][] = [['all', '全部'], ['staged', '已暂存'], ['unstaged', '未暂存']];
 
 /** 单行细粒度订阅自身 Diff 统计，消除整表订阅 `fileDiffCache` 导致的 N 次全量重渲染。 */
@@ -235,6 +238,7 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
   paneIdx,
   pane,
   inlineDetail = false,
+  isMobileViewport = false,
   className,
 }) => {
   const gitTarget = useWorkspaceStore((state) => state.gitTargetRoot);
@@ -318,6 +322,8 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
     };
   }, [activeGitScope]);
   const gitStatusByRoot = useWorkspaceStore((state) => state.gitStatusByRoot);
+  const historyByRoot = useWorkspaceStore((state) => state.historyByRoot);
+  const selectedGitCommit = useWorkspaceStore((state) => state.selectedGitCommit);
   const gitStatus = useWorkspaceStore((state) => state.gitStatusByRoot[root] ??
     (state.gitStatusRoot === root || !state.gitStatusRoot ? state.gitStatus : null));
   const loading = useWorkspaceStore((state) => state.loadingGit && state.gitStatusRoot === root);
@@ -339,6 +345,48 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
     return out;
   }, [mounts]);
   const isMultiMount = mountRepos.length >= 2 && !gitTarget;
+  const mountsForHistory = React.useMemo(() => {
+    const allowedIds = new Set(mountRepos.map((m) => m.mountId));
+    return mounts.filter((m) => allowedIds.has(m.mountId));
+  }, [mountRepos, mounts]);
+  const [manualHistoryMountId, setManualHistoryMountId] = React.useState<string | null>(null);
+  const [infoCardOpen, setInfoCardOpen] = React.useState(false);
+  const [scrollToCommitRequest, setScrollToCommitRequest] = React.useState<{
+    readonly hash: string;
+    readonly nonce: number;
+  } | null>(null);
+  const hasAutoExpandedHistoryRef = React.useRef(false);
+  React.useEffect(() => {
+    setManualHistoryMountId(null);
+    setInfoCardOpen(false);
+    setScrollToCommitRequest(null);
+  }, [session?.sessionId]);
+  const showHistoryMountSwitcher = mountRepos.length >= 2 && !gitTarget;
+  const focusedHistoryMountId = React.useMemo(() => {
+    if (!showHistoryMountSwitcher) return activeMount?.mountId ?? null;
+    return resolveDefaultHistoryMountId(
+      mountsForHistory,
+      manualHistoryMountId ?? activeMount?.mountId ?? null,
+      gitStatusByRoot,
+      historyByRoot,
+    );
+  }, [
+    activeMount?.mountId,
+    gitStatusByRoot,
+    historyByRoot,
+    manualHistoryMountId,
+    mountsForHistory,
+    showHistoryMountSwitcher,
+  ]);
+  const activeHistoryRoot = React.useMemo(() => {
+    if (!showHistoryMountSwitcher) {
+      return sanitizeWorkspaceRpcRoot(root);
+    }
+    const matched = mountsForHistory.find((m) => m.mountId === focusedHistoryMountId);
+    return matched
+      ? sanitizeWorkspaceRpcRoot(matched.activeTargetPath || matched.originRootPath || '')
+      : '';
+  }, [focusedHistoryMountId, mountsForHistory, root, showHistoryMountSwitcher]);
   const mountRootsKey = mountRepos.map((m) => m.root).join('\n');
   const [collapsedMountIds, setCollapsedMountIds] = React.useState<Set<string>>(() => new Set());
   const ws = useWorkspaceStore.getState;
@@ -367,6 +415,9 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
   }, [collapsedMountIds, filter, gitHoverPlate.hide, isMultiMount, root, subView]);
   const isOverlaySheet = pane.sheetOpen && !inlineDetail;
   const sheetOpen = (isOverlaySheet || inlineDetail) && subView === 'changes';
+  const historySplitOpen =
+    Boolean(root) && subView === 'history' && !isMobileViewport && (isOverlaySheet || inlineDetail);
+  const anySheetOpen = sheetOpen || historySplitOpen;
   const diffActivity = computeDiffViewActivity({
     isWindowVisible,
     rightOpen,
@@ -576,13 +627,28 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
     };
   }, [gitStatus?.isGitRepo, isWindowVisible, rightOpen, root, sheetOpen, subView, visible, ws]);
 
-  // 若从其他支持展开详情的标签页保持展开态切回 Git，而上次停留在「独立工作目录 / 检查点」，
-  // 自动切回「变更」子视图以无缝承接详情区域（在 Git 内主动切离变更时 changeTab 已先收起详情，互不冲突）。
+  // 若从其他支持展开详情的标签页保持展开态切回 Git，而上次停留在「检查」，
+  // 自动切回「变更」子视图以无缝承接详情区域（在 Git 内主动切离变更/历史时 changeTab 已先收起详情，互不冲突）。
   React.useEffect(() => {
-    if (pane.sheetOpen && subView !== 'changes') {
+    if (pane.sheetOpen && subView !== 'changes' && subView !== 'history') {
       ws().setGitSubView('changes');
     }
   }, [pane.sheetOpen, subView, ws]);
+
+  // 进入「历史」子视图时（桌面非移动断点且有项目根）自动展开宽屏镜像双栏视图（每次切入仅自动展开一次，不与用户手动收起冲突）。
+  React.useEffect(() => {
+    if (subView !== 'history') {
+      hasAutoExpandedHistoryRef.current = false;
+      setInfoCardOpen(false);
+      return;
+    }
+    if (!root || isMobileViewport || inlineDetail) return;
+    if (hasAutoExpandedHistoryRef.current) return;
+    hasAutoExpandedHistoryRef.current = true;
+    if (!pane.sheetOpen || pane.selectedItemPath !== HISTORY_SPLIT_SENTINEL) {
+      ui().selectItemForSheet(paneIdx, HISTORY_SPLIT_SENTINEL);
+    }
+  }, [inlineDetail, isMobileViewport, pane.selectedItemPath, pane.sheetOpen, paneIdx, root, subView, ui]);
 
   React.useEffect(
     () =>
@@ -693,8 +759,66 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
   };
 
   const changeTab = (tab: GitSubView) => {
-    if (tab !== 'changes') ui().collapsePaneSheet(paneIdx);
+    if (tab === subView) return;
+    setInfoCardOpen(false);
+    if (tab === 'history') {
+      ws().setGitSubView('history');
+      if (root && !isMobileViewport && !inlineDetail) {
+        hasAutoExpandedHistoryRef.current = true;
+        ui().selectItemForSheet(paneIdx, HISTORY_SPLIT_SENTINEL);
+      } else {
+        ui().collapsePaneSheet(paneIdx);
+      }
+      return;
+    }
+    ui().collapsePaneSheet(paneIdx);
+    ws().selectGitCommit(null);
     ws().setGitSubView(tab);
+  };
+
+  const handleSelectHistoryMount = (mountId: string) => {
+    setManualHistoryMountId(mountId);
+    setInfoCardOpen(false);
+    setScrollToCommitRequest(null);
+    ws().selectGitCommit(null);
+    if (session?.sessionId) {
+      setActiveMountForSession(session.sessionId, mountId);
+    }
+  };
+
+  const handleSelectCommit = (
+    commitRoot: string,
+    commit: Pick<GitCommitSummary__Output, 'hash'> & { readonly shortHash?: string },
+  ) => {
+    const safeRoot = sanitizeWorkspaceRpcRoot(commitRoot) || commitRoot;
+    ws().selectGitCommit({ root: safeRoot, hash: commit.hash });
+    if (isMobileViewport) {
+      setInfoCardOpen(true);
+    } else if (!historySplitOpen && !inlineDetail) {
+      // 折叠态点击提交行：直接弹出宽屏双栏 Sheet 并定位至该提交。
+      hasAutoExpandedHistoryRef.current = true;
+      ui().selectItemForSheet(paneIdx, HISTORY_SPLIT_SENTINEL);
+      setScrollToCommitRequest((prev) => ({ hash: commit.hash, nonce: (prev?.nonce ?? 0) + 1 }));
+    }
+    void ws().loadGitCommitDetail(safeRoot, commit.hash, 0).catch(() => {});
+  };
+
+  const handleSelectParentCommit = (parentHash: string) => {
+    if (!activeHistoryRoot || !parentHash) return;
+    const loadedCommits = ws().historyByRoot[activeHistoryRoot]?.commits ?? [];
+    const matched = loadedCommits.find((item) => item.hash === parentHash);
+    if (matched) {
+      handleSelectCommit(activeHistoryRoot, matched);
+      setScrollToCommitRequest((prev) => ({ hash: parentHash, nonce: (prev?.nonce ?? 0) + 1 }));
+      return;
+    }
+    handleSelectCommit(activeHistoryRoot, { hash: parentHash, shortHash: parentHash.slice(0, 7) });
+  };
+
+  const handleExpandHistorySplit = () => {
+    if (!root || isMobileViewport) return;
+    hasAutoExpandedHistoryRef.current = true;
+    ui().selectItemForSheet(paneIdx, HISTORY_SPLIT_SENTINEL);
   };
 
   const endSelection = () => { setMulti(false); setSelected(new Set()); anchor.current = null; };
@@ -906,34 +1030,76 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
     />
   );
 
+  const branchLabel = !root
+    ? '未关联项目'
+    : isMultiMount
+      ? `Git 仓库 · ${mountRepos.length}`
+      : gitStatus?.branch || (gitStatus?.isGitRepo === false ? '非 Git 仓库' : loading ? '正在读取分支…' : '未加载分支');
+  const branchTitle = isMultiMount ? mountRepos.map((m) => m.root).join('\n') : root;
+
   return (
     <div
       data-slot="right-git-pane"
       data-inline-detail={inlineDetail ? 'true' : 'false'}
       className={cn('flex min-h-0 flex-1 overflow-hidden', className)}
       onKeyDown={(event) => {
-        if (event.key === 'Escape' && (multi || confirmDiscard)) {
-          event.stopPropagation(); endSelection(); setConfirmDiscard(null);
+        if (event.key === 'Escape' && (multi || confirmDiscard || infoCardOpen)) {
+          event.stopPropagation();
+          if (infoCardOpen) setInfoCardOpen(false);
+          endSelection();
+          setConfirmDiscard(null);
         }
       }}>
+      {historySplitOpen ? (
+        <GitHistoryView
+          mode="split"
+          root={root}
+          mounts={mountsForHistory}
+          showMountSwitcher={showHistoryMountSwitcher}
+          focusedMountId={focusedHistoryMountId}
+          activeHistoryRoot={activeHistoryRoot}
+          selectedCommit={selectedGitCommit}
+          infoCardOpen={infoCardOpen}
+          scrollToCommitRequest={scrollToCommitRequest}
+          onSelectMount={handleSelectHistoryMount}
+          onSelectCommit={handleSelectCommit}
+          onSelectParentCommit={handleSelectParentCommit}
+          onCloseInfoCard={() => setInfoCardOpen(false)}
+          splitHeader={{
+            branchLabel,
+            branchTitle,
+            ahead: isMultiMount ? 0 : (gitStatus?.ahead ?? 0),
+            behind: isMultiMount ? 0 : (gitStatus?.behind ?? 0),
+            subView,
+            tabs,
+            onChangeSubView: changeTab,
+            worktreeLabel: gitTarget ? `独立工作目录 · ${getFileBasename(gitTarget)}` : null,
+            onExitWorktree: gitTarget
+              ? () => {
+                  setInfoCardOpen(false);
+                  ui().collapsePaneSheet(paneIdx);
+                  ws().setGitTargetRoot(null);
+                }
+              : undefined,
+            onCollapseSplit: isOverlaySheet ? () => ui().collapsePaneSheet(paneIdx) : undefined,
+          }}
+        />
+      ) : (
+        <>
       {sheetOpen && <GitDiffSheet key={root} root={root} files={files} active={activeId} moveTo={moveTo}
         activeViewing={diffActivity.sheetActive}
         comments={diffLineComments} onActive={activate} onNavigate={jump} onComment={jumpReview} writable={writable && !busy}
         onClose={isOverlaySheet ? () => ui().collapsePaneSheet(paneIdx) : undefined}
         onStage={(file) => stage([file.path], file.staged)} pendingReview={review} />}
       <div data-slot="right-git-list" className={cn('flex min-w-0 flex-col overflow-hidden',
-        sheetOpen ? 'w-[280px] shrink-0 border-l border-border' : 'flex-1')}>
+        anySheetOpen ? 'w-[280px] shrink-0 border-l border-border' : 'flex-1')}>
         <div className="flex h-9 shrink-0 items-center gap-1.5 px-2 text-xs select-none">
           <GitBranch className="size-3.5 shrink-0 text-primary" strokeWidth={1.75} />
           <span
             className="min-w-0 flex-1 truncate font-mono text-[length:var(--code-font-size)]"
-            title={isMultiMount ? mountRepos.map((m) => m.root).join('\n') : root}
+            title={branchTitle}
           >
-            {!root
-              ? '未关联项目'
-              : isMultiMount
-                ? `Git 仓库 · ${mountRepos.length}`
-                : gitStatus?.branch || (gitStatus?.isGitRepo === false ? '非 Git 仓库' : loading ? '正在读取分支…' : '未加载分支')}
+            {branchLabel}
           </span>
           {!isMultiMount && gitStatus && (gitStatus.ahead > 0 || gitStatus.behind > 0) && (
             <StatusMicroBadge tone={gitStatus.ahead > 0 ? 'primary' : 'amber'} className="font-mono tabular">
@@ -945,24 +1111,26 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
           {subView === 'changes' && headerAggregateEntries.length > 0 ? (
             <GitAggregateDiffBadge entries={headerAggregateEntries} />
           ) : null}
-          <button
-            type="button"
-            className={action}
-            disabled={!root || loading}
-            aria-label="刷新变更状态"
-            title="刷新变更状态"
-            onClick={() => {
-              if (isMultiMount) {
-                for (const m of mountRepos) {
-                  ws().invalidateDirectories(m.root, [], true);
+          {subView !== 'history' && (
+            <button
+              type="button"
+              className={action}
+              disabled={!root || loading}
+              aria-label="刷新变更状态"
+              title="刷新变更状态"
+              onClick={() => {
+                if (isMultiMount) {
+                  for (const m of mountRepos) {
+                    ws().invalidateDirectories(m.root, [], true);
+                  }
+                } else {
+                  ws().invalidateDirectories(root, [], true);
                 }
-              } else {
-                ws().invalidateDirectories(root, [], true);
-              }
-            }}
-          >
-            <RefreshCw className="size-3.5" strokeWidth={1.75} />
-          </button>
+              }}
+            >
+              <RefreshCw className="size-3.5" strokeWidth={1.75} />
+            </button>
+          )}
         </div>
         {!root ? (
           <UnmountedWorkspaceEmptyState moduleLabel="代码变更与分支提交" />
@@ -987,45 +1155,25 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
             }))}
           />
         </nav>
-        {gitError && <p role="alert" className="px-2 py-1 text-xs text-destructive"><ErrorMessage error={gitError} action="读取 Git 状态失败" /></p>}
-        {subView === 'worktrees' && (
-          isMultiMount ? (
-            <div className="min-h-0 flex-1 overflow-auto">
-              {mountRepos.map((m) => {
-                const mStatus = gitStatusByRoot[m.root];
-                return (
-                  <section key={m.mountId} data-slot="git-worktrees-mount-section" className="border-b border-border/50 pb-2 last:border-b-0">
-                    <div className="flex h-7 items-center gap-1.5 px-2 text-xs font-medium text-foreground select-none">
-                      <FolderGit2 className="size-3.5 shrink-0 text-primary" strokeWidth={1.75} />
-                      <span className="min-w-0 flex-1 truncate font-mono">{m.label}</span>
-                      {mStatus?.branch ? (
-                        <span className="truncate font-mono text-[10.5px] text-muted-foreground">{mStatus.branch}</span>
-                      ) : null}
-                    </div>
-                    {mStatus?.isGitRepo ? (
-                      <GitWorktrees
-                        root={m.root}
-                        onInspect={(path) => {
-                          if (session?.sessionId) setActiveMountForSession(session.sessionId, m.mountId);
-                          ws().setGitTargetRoot(path === m.root ? null : path);
-                          changeTab('changes');
-                        }}
-                      />
-                    ) : (
-                      <p className="px-3 py-1.5 text-xs text-muted-foreground">非 Git 仓库或暂无独立工作目录</p>
-                    )}
-                  </section>
-                );
-              })}
-            </div>
-          ) : gitStatus?.isGitRepo ? (
-            <GitWorktrees root={root} onInspect={(path) => {
-              ws().setGitTargetRoot(path === home ? null : path);
-              changeTab('changes');
-            }} />
-          ) : (
-            <p className="p-3 text-xs text-muted-foreground">当前工作区暂无可用的独立工作目录</p>
-          )
+        {subView === 'changes' && gitError && <p role="alert" className="px-2 py-1 text-xs text-destructive"><ErrorMessage error={gitError} action="读取 Git 状态失败" /></p>}
+        {subView === 'history' && (
+          <GitHistoryView
+            mode="compact"
+            root={root}
+            mounts={mountsForHistory}
+            showMountSwitcher={showHistoryMountSwitcher}
+            focusedMountId={focusedHistoryMountId}
+            activeHistoryRoot={activeHistoryRoot}
+            selectedCommit={selectedGitCommit}
+            infoCardOpen={infoCardOpen}
+            isMobileViewport={isMobileViewport}
+            onExpandSplit={!isMobileViewport && !inlineDetail ? handleExpandHistorySplit : undefined}
+            scrollToCommitRequest={scrollToCommitRequest}
+            onSelectMount={handleSelectHistoryMount}
+            onSelectCommit={handleSelectCommit}
+            onSelectParentCommit={handleSelectParentCommit}
+            onCloseInfoCard={() => setInfoCardOpen(false)}
+          />
         )}
         {subView === 'checkpoints' && <CheckpointsTab className="min-h-0 flex-1 overflow-auto" />}
         {subView === 'changes' && (
@@ -1493,7 +1641,7 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
             )}
           </>
         )}
-        {!sheetOpen && review && <div className="px-2 pb-2">{review}</div>}
+        {!anySheetOpen && review && <div className="px-2 pb-2">{review}</div>}
         {subView === 'changes' && writable && gitStatus?.isGitRepo && (
           <form className="shrink-0 border-t border-border px-2 py-1.5 text-xs" onSubmit={(event) => { event.preventDefault(); submit(); }}
             onKeyDown={(event) => {
@@ -1534,6 +1682,8 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
           </>
         )}
       </div>
+        </>
+      )}
     </div>
   );
 };

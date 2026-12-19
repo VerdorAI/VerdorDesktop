@@ -211,8 +211,13 @@ import type {
   DiscardWorkspaceFilesResponse__Output,
   GetFileDiffInput,
   GetFileDiffResponse__Output,
+  GetGitCommitDetailInput,
+  GetGitCommitDetailResponse__Output,
+  GetGitCommitFileDiffInput,
   ListDirectoryInput,
   ListDirectoryResponse__Output,
+  ListGitCommitsInput,
+  ListGitCommitsResponse__Output,
   ReadExternalFileInput,
   ReadExternalFileResult,
   ReadWorkspaceFileInput,
@@ -1061,6 +1066,30 @@ export class VerdorRpcFacade extends EventEmitter {
   /** 读取指定文件的 Unified Diff，详见 {@link WorkspaceRpcService.getFileDiff}。 */
   public getFileDiff(req: GetFileDiffInput, nodeId?: string): Promise<GetFileDiffResponse__Output> {
     return this.workspaceService.getFileDiff(req, nodeId);
+  }
+
+  /** 分页查询 Git 只读提交历史与可选引用候选，详见 {@link WorkspaceRpcService.listGitCommits}。 */
+  public listGitCommits(
+    req: ListGitCommitsInput,
+    nodeId?: string,
+  ): Promise<ListGitCommitsResponse__Output> {
+    return this.workspaceService.listGitCommits(req, nodeId);
+  }
+
+  /** 查询单个提交的完整元信息与变更文件清单，详见 {@link WorkspaceRpcService.getGitCommitDetail}。 */
+  public getGitCommitDetail(
+    req: GetGitCommitDetailInput,
+    nodeId?: string,
+  ): Promise<GetGitCommitDetailResponse__Output> {
+    return this.workspaceService.getGitCommitDetail(req, nodeId);
+  }
+
+  /** 读取指定提交内单个文件的 Unified Diff，详见 {@link WorkspaceRpcService.getGitCommitFileDiff}。 */
+  public getGitCommitFileDiff(
+    req: GetGitCommitFileDiffInput,
+    nodeId?: string,
+  ): Promise<GetFileDiffResponse__Output> {
+    return this.workspaceService.getGitCommitFileDiff(req, nodeId);
   }
 
   /** 暂存或取消暂存工作区文件，详见 {@link WorkspaceRpcService.stageWorkspaceFiles}。 */

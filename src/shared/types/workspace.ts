@@ -11,10 +11,16 @@ import type { CommitWorkspaceChangesResponse__Output } from '../gen/verdor/core/
 import type { DirectoryEntry__Output } from '../gen/verdor/core/v1/DirectoryEntry';
 import type { DiscardWorkspaceFilesResponse__Output } from '../gen/verdor/core/v1/DiscardWorkspaceFilesResponse';
 import type { GetFileDiffResponse__Output } from '../gen/verdor/core/v1/GetFileDiffResponse';
+import type { GetGitCommitDetailResponse__Output } from '../gen/verdor/core/v1/GetGitCommitDetailResponse';
 import type { GetGitStatusResponse__Output } from '../gen/verdor/core/v1/GetGitStatusResponse';
+import type { GitCommitFileChange__Output } from '../gen/verdor/core/v1/GitCommitFileChange';
+import type { GitCommitSortOrder, GitCommitSortOrder__Output } from '../gen/verdor/core/v1/GitCommitSortOrder';
+import type { GitCommitSummary__Output } from '../gen/verdor/core/v1/GitCommitSummary';
 import type { GitFileChange__Output } from '../gen/verdor/core/v1/GitFileChange';
+import type { GitRefDecoration__Output } from '../gen/verdor/core/v1/GitRefDecoration';
 import type { ImportSkillResponse__Output } from '../gen/verdor/core/v1/ImportSkillResponse';
 import type { ListDirectoryResponse__Output } from '../gen/verdor/core/v1/ListDirectoryResponse';
+import type { ListGitCommitsResponse__Output } from '../gen/verdor/core/v1/ListGitCommitsResponse';
 import type { LocalSkillCandidate, LocalSkillCandidate__Output } from '../gen/verdor/core/v1/LocalSkillCandidate';
 import type { MentionCandidate__Output } from '../gen/verdor/core/v1/MentionCandidate';
 import type { ReadExternalFileResponse__Output } from '../gen/verdor/core/v1/ReadExternalFileResponse';
@@ -40,10 +46,17 @@ export type {
   DirectoryEntry__Output,
   DiscardWorkspaceFilesResponse__Output,
   GetFileDiffResponse__Output,
+  GetGitCommitDetailResponse__Output,
   GetGitStatusResponse__Output,
+  GitCommitFileChange__Output,
+  GitCommitSortOrder,
+  GitCommitSortOrder__Output,
+  GitCommitSummary__Output,
   GitFileChange__Output,
+  GitRefDecoration__Output,
   ImportSkillResponse__Output,
   ListDirectoryResponse__Output,
+  ListGitCommitsResponse__Output,
   LocalSkillCandidate,
   LocalSkillCandidate__Output,
   MentionCandidate__Output,
@@ -101,6 +114,50 @@ export interface GetFileDiffInput {
   readonly contextLines?: number;
   /** 最大返回字节数，上限 `524288`（512 KiB）。 */
   readonly maxBytes?: number;
+}
+
+/** 分页查询 Git 只读提交历史的请求参数（`design/0070`）。 */
+export interface ListGitCommitsInput {
+  /** 工作区根目录绝对路径。 */
+  readonly workspaceRoot: string;
+  /** 可选分支/标签/引用过滤条件（留空时遍历全部分支与标签，并排除 `refs/verdor/*`）。 */
+  readonly refFilter?: string;
+  /** 可选搜索关键词（标题、作者或短哈希前缀，上限 128 字符）。 */
+  readonly searchQuery?: string;
+  /** 每页提交条数（默认 `80`，上限 `200`）。 */
+  readonly pageSize?: number;
+  /** 分页跳过条数（默认 `0`，上限 `100000`）。 */
+  readonly skip?: number;
+  /** 排序策略：`'topo'`（拓扑顺序，默认）或 `'date'`（按时间顺序），也兼容 Proto 枚举值。 */
+  readonly sortOrder?: 'topo' | 'date' | GitCommitSortOrder;
+}
+
+/** 查询单个 Git 提交元信息与变更文件清单的请求参数（`design/0070`）。 */
+export interface GetGitCommitDetailInput {
+  /** 工作区根目录绝对路径。 */
+  readonly workspaceRoot: string;
+  /** 目标提交哈希（7–64 位十六进制）。 */
+  readonly commitHash: string;
+  /** 对比基准父提交索引（默认 `0`，即第一父提交）。 */
+  readonly parentIndex?: number;
+}
+
+/** 查询单个 Git 提交内指定文件 Unified Diff 的请求参数（`design/0070`）。 */
+export interface GetGitCommitFileDiffInput {
+  /** 工作区根目录绝对路径。 */
+  readonly workspaceRoot: string;
+  /** 目标提交哈希（7–64 位十六进制）。 */
+  readonly commitHash: string;
+  /** 目标文件相对仓库根路径（纯词法校验，允许历史已删文件）。 */
+  readonly relativePath: string;
+  /** 对比基准父提交索引（默认 `0`，即第一父提交）。 */
+  readonly parentIndex?: number;
+  /** 上下文行数，默认 `3`。 */
+  readonly contextLines?: number;
+  /** 最大返回字节数，上限 `524288`（512 KiB）。 */
+  readonly maxBytes?: number;
+  /** 重命名/复制文件的旧相对路径（非空时传 `-M -- <old> <new>`）。 */
+  readonly oldRelativePath?: string;
 }
 
 /** 暂存或取消暂存工作区文件的请求参数。 */
@@ -467,5 +524,191 @@ export function normalizeImportSkillResponse(
     skill: r.skill && typeof r.skill === 'object' ? normalizeSkillInfo(r.skill as Partial<SkillInfo>) : null,
     installedPath: typeof r.installedPath === 'string' ? r.installedPath : '',
     overwritten: Boolean(r.overwritten),
+  };
+}
+
+// ==============================
+// Git 只读提交历史 Proto3 JSON 归一化（design/0070）
+// ==============================
+
+function toNonNegInt(raw: unknown): number {
+  const n = typeof raw === 'number' ? raw : Number(raw);
+  if (!Number.isFinite(n) || n <= 0) return 0;
+  return Math.trunc(n);
+}
+
+function toInt64String(raw: unknown): string {
+  if (typeof raw === 'string') return raw.trim() || '0';
+  if (typeof raw === 'number' && Number.isFinite(raw)) return String(Math.trunc(raw));
+  return '0';
+}
+
+/**
+ * 将排序偏好或 Proto 枚举值编码为标准 {@link GitCommitSortOrder__Output} 字符串。
+ */
+export function toProtoGitCommitSortOrder(
+  sortOrder?: ListGitCommitsInput['sortOrder'],
+): GitCommitSortOrder__Output {
+  if (
+    sortOrder === 'date' ||
+    sortOrder === 2 ||
+    sortOrder === 'GIT_COMMIT_SORT_ORDER_DATE'
+  ) {
+    return 'GIT_COMMIT_SORT_ORDER_DATE';
+  }
+  if (sortOrder === 0 || sortOrder === 'GIT_COMMIT_SORT_ORDER_UNSPECIFIED') {
+    return 'GIT_COMMIT_SORT_ORDER_UNSPECIFIED';
+  }
+  return 'GIT_COMMIT_SORT_ORDER_TOPO';
+}
+
+/**
+ * 归一化单条 `GitRefDecoration`（兼容 Connect-Web Proto3 JSON 默认值省略与 snake_case 键名）。
+ */
+export function normalizeGitRefDecoration(
+  raw?: Partial<GitRefDecoration__Output> | Record<string, unknown> | null,
+): GitRefDecoration__Output {
+  const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  return {
+    name: typeof r.name === 'string' ? r.name : '',
+    fullRef: typeof r.fullRef === 'string' ? r.fullRef : typeof r.full_ref === 'string' ? r.full_ref : '',
+    kind: typeof r.kind === 'string' ? r.kind : '',
+    isCurrent: Boolean(r.isCurrent ?? r.is_current),
+  };
+}
+
+/**
+ * 归一化单条 `GitCommitSummary`（兜底省略的 `parentHashes`、`refs` 与标量默认值）。
+ */
+export function normalizeGitCommitSummary(
+  raw?: Partial<GitCommitSummary__Output> | Record<string, unknown> | null,
+): GitCommitSummary__Output {
+  const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const rawParents = r.parentHashes ?? r.parent_hashes;
+  const rawRefs = r.refs;
+  return {
+    hash: typeof r.hash === 'string' ? r.hash : '',
+    shortHash:
+      typeof r.shortHash === 'string' ? r.shortHash : typeof r.short_hash === 'string' ? r.short_hash : '',
+    parentHashes: Array.isArray(rawParents)
+      ? rawParents.filter((item): item is string => typeof item === 'string' && item.length > 0)
+      : [],
+    subject: typeof r.subject === 'string' ? r.subject : '',
+    authorName:
+      typeof r.authorName === 'string' ? r.authorName : typeof r.author_name === 'string' ? r.author_name : '',
+    authorEmail:
+      typeof r.authorEmail === 'string'
+        ? r.authorEmail
+        : typeof r.author_email === 'string'
+          ? r.author_email
+          : '',
+    authorTimeUnix: toInt64String(r.authorTimeUnix ?? r.author_time_unix),
+    refs: Array.isArray(rawRefs) ? rawRefs.map((item) => normalizeGitRefDecoration(item as Record<string, unknown>)) : [],
+    isHead: Boolean(r.isHead ?? r.is_head),
+  };
+}
+
+/**
+ * 归一化单条 `GitCommitFileChange`（兜底省略的 `oldPath`、统计数字与布尔标志）。
+ */
+export function normalizeGitCommitFileChange(
+  raw?: Partial<GitCommitFileChange__Output> | Record<string, unknown> | null,
+): GitCommitFileChange__Output {
+  const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  return {
+    path: typeof r.path === 'string' ? r.path : '',
+    oldPath: typeof r.oldPath === 'string' ? r.oldPath : typeof r.old_path === 'string' ? r.old_path : '',
+    status: typeof r.status === 'string' ? r.status : '',
+    additions: toNonNegInt(r.additions),
+    deletions: toNonNegInt(r.deletions),
+    hasStats: Boolean(r.hasStats ?? r.has_stats),
+    isBinary: Boolean(r.isBinary ?? r.is_binary),
+  };
+}
+
+/**
+ * 归一化 `ListGitCommitsResponse`（兜底 Connect-Web Proto3 JSON 省略的 `commits`、`availableRefs` 与标量默认值）。
+ */
+export function normalizeListGitCommitsResponse(
+  raw?: Partial<ListGitCommitsResponse__Output> | Record<string, unknown> | null,
+): ListGitCommitsResponse__Output {
+  const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const rawCommits = r.commits;
+  const rawAvailableRefs = r.availableRefs ?? r.available_refs;
+  return {
+    isGitRepo: Boolean(r.isGitRepo ?? r.is_git_repo),
+    headCommit:
+      typeof r.headCommit === 'string' ? r.headCommit : typeof r.head_commit === 'string' ? r.head_commit : '',
+    currentBranch:
+      typeof r.currentBranch === 'string'
+        ? r.currentBranch
+        : typeof r.current_branch === 'string'
+          ? r.current_branch
+          : '',
+    commits: Array.isArray(rawCommits)
+      ? rawCommits.map((item) => normalizeGitCommitSummary(item as Record<string, unknown>))
+      : [],
+    hasMore: Boolean(r.hasMore ?? r.has_more),
+    nextSkip: toNonNegInt(r.nextSkip ?? r.next_skip),
+    isShallow: Boolean(r.isShallow ?? r.is_shallow),
+    availableRefs: Array.isArray(rawAvailableRefs)
+      ? rawAvailableRefs.map((item) => normalizeGitRefDecoration(item as Record<string, unknown>))
+      : [],
+  };
+}
+
+/**
+ * 归一化 `GetGitCommitDetailResponse`（兜底 Connect-Web Proto3 JSON 省略的 `files`、`commit` 与标量默认值）。
+ */
+export function normalizeGetGitCommitDetailResponse(
+  raw?: Partial<GetGitCommitDetailResponse__Output> | Record<string, unknown> | null,
+): GetGitCommitDetailResponse__Output {
+  const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const rawFiles = r.files;
+  return {
+    commit:
+      r.commit && typeof r.commit === 'object'
+        ? normalizeGitCommitSummary(r.commit as Record<string, unknown>)
+        : null,
+    body: typeof r.body === 'string' ? r.body : '',
+    committerName:
+      typeof r.committerName === 'string'
+        ? r.committerName
+        : typeof r.committer_name === 'string'
+          ? r.committer_name
+          : '',
+    committerEmail:
+      typeof r.committerEmail === 'string'
+        ? r.committerEmail
+        : typeof r.committer_email === 'string'
+          ? r.committer_email
+          : '',
+    committerTimeUnix: toInt64String(r.committerTimeUnix ?? r.committer_time_unix),
+    files: Array.isArray(rawFiles)
+      ? rawFiles.map((item) => normalizeGitCommitFileChange(item as Record<string, unknown>))
+      : [],
+    filesTruncated: Boolean(r.filesTruncated ?? r.files_truncated),
+  };
+}
+
+/**
+ * 归一化 `GetFileDiffResponse`（兼容 Connect-Web Proto3 JSON 省略的空字符串、计数与布尔值）。
+ */
+export function normalizeGetFileDiffResponse(
+  raw?: Partial<GetFileDiffResponse__Output> | Record<string, unknown> | null,
+): GetFileDiffResponse__Output {
+  const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  return {
+    unifiedDiff:
+      typeof r.unifiedDiff === 'string'
+        ? r.unifiedDiff
+        : typeof r.unified_diff === 'string'
+          ? r.unified_diff
+          : '',
+    additions: toNonNegInt(r.additions),
+    deletions: toNonNegInt(r.deletions),
+    hunkCount: toNonNegInt(r.hunkCount ?? r.hunk_count),
+    isBinary: Boolean(r.isBinary ?? r.is_binary),
+    truncated: Boolean(r.truncated),
   };
 }

@@ -252,7 +252,7 @@ export function sanitizeSessionRightSide(
     panes: [pane0, pane1],
     git: {
       sub_view:
-        raw.git?.sub_view === 'worktrees' || raw.git?.sub_view === 'checkpoints'
+        raw.git?.sub_view === 'history' || raw.git?.sub_view === 'checkpoints'
           ? raw.git.sub_view
           : 'changes',
       diff_filter:
@@ -391,6 +391,12 @@ function sanitizePane(
   let sheetOpen = Boolean(source.sheet_open);
   let selectedItemPath = typeof source.selected_item_path === 'string' ? source.selected_item_path : '';
   let selectedItemRoot = typeof source.selected_item_root === 'string' ? source.selected_item_root : '';
+  // 提交历史选中态仅驻留内存，严禁以 `commit:` 前缀落盘或在恢复后撑开空壳 Sheet（design/0070）。
+  if (selectedItemPath.startsWith('commit:')) {
+    selectedItemPath = '';
+    selectedItemRoot = '';
+    sheetOpen = false;
+  }
 
   if (activePluginTabId) {
     const validPlugin =

@@ -31,12 +31,15 @@ import {
   normalizeExternalSubagentSnapshots,
   normalizeFetchProviderModelsResponse,
   normalizeGetContinuationResponse,
+  normalizeGetFileDiffResponse,
+  normalizeGetGitCommitDetailResponse,
   normalizeGetSessionCommandResultResponse,
   normalizeHarnessCapabilities,
   normalizeHarnessConfigSummary,
   normalizeHarnessInfo,
   normalizeHarnessIsolationMode,
   normalizeImportSkillResponse,
+  normalizeListGitCommitsResponse,
   normalizeLogoutHarnessResponse,
   normalizeMcpServerSummary,
   normalizeModelProviderSummary,
@@ -63,6 +66,7 @@ import {
   normalizeUninstallHarnessResponse,
   normalizeUsageOverview,
   normalizeWarmupHarnessResponse,
+  toProtoGitCommitSortOrder,
   toProtoHarnessIsolationMode,
   toProtoUsageTimeRange,
   type AttachProjectMountInput,
@@ -111,6 +115,9 @@ import {
   type GetDiagnosticsResponse__Output,
   type GetFileDiffInput,
   type GetFileDiffResponse__Output,
+  type GetGitCommitDetailInput,
+  type GetGitCommitDetailResponse__Output,
+  type GetGitCommitFileDiffInput,
   type GetGitStatusResponse__Output,
   type GetIdentityResponse__Output,
   type GetProviderUsageDetailInput,
@@ -128,6 +135,8 @@ import {
   type ImportSkillResult,
   type ListDirectoryInput,
   type ListDirectoryResponse__Output,
+  type ListGitCommitsInput,
+  type ListGitCommitsResponse__Output,
   type ListProjectsInput,
   type ListProjectsResult,
   type ListSessionForkPointsResponse__Output,
@@ -1836,6 +1845,67 @@ export async function getFileDiffViaConnect(
     'GetFileDiff',
     req,
   );
+}
+
+/** 分页查询远端工作区 Git 只读提交历史与可选引用候选（`design/0070`）。 @internal */
+export async function listGitCommitsViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req: ListGitCommitsInput,
+): Promise<ListGitCommitsResponse__Output> {
+  const res = await invokeConnectUnary<Record<string, unknown>, Record<string, unknown>>(
+    endpoint,
+    'verdor.core.v1.WorkspaceService',
+    'ListGitCommits',
+    {
+      workspaceRoot: req.workspaceRoot,
+      refFilter: req.refFilter ?? '',
+      searchQuery: req.searchQuery ?? '',
+      pageSize: req.pageSize ?? 80,
+      skip: req.skip ?? 0,
+      sortOrder: toProtoGitCommitSortOrder(req.sortOrder),
+    },
+  );
+  return normalizeListGitCommitsResponse(res);
+}
+
+/** 查询远端提交的完整元信息与变更文件清单（`design/0070`）。 @internal */
+export async function getGitCommitDetailViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req: GetGitCommitDetailInput,
+): Promise<GetGitCommitDetailResponse__Output> {
+  const res = await invokeConnectUnary<Record<string, unknown>, Record<string, unknown>>(
+    endpoint,
+    'verdor.core.v1.WorkspaceService',
+    'GetGitCommitDetail',
+    {
+      workspaceRoot: req.workspaceRoot,
+      commitHash: req.commitHash,
+      parentIndex: req.parentIndex ?? 0,
+    },
+  );
+  return normalizeGetGitCommitDetailResponse(res);
+}
+
+/** 获取远端提交内单个文件的 Unified Diff（`design/0070`）。 @internal */
+export async function getGitCommitFileDiffViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req: GetGitCommitFileDiffInput,
+): Promise<GetFileDiffResponse__Output> {
+  const res = await invokeConnectUnary<Record<string, unknown>, Record<string, unknown>>(
+    endpoint,
+    'verdor.core.v1.WorkspaceService',
+    'GetGitCommitFileDiff',
+    {
+      workspaceRoot: req.workspaceRoot,
+      commitHash: req.commitHash,
+      relativePath: req.relativePath,
+      parentIndex: req.parentIndex ?? 0,
+      contextLines: req.contextLines ?? 3,
+      maxBytes: req.maxBytes ?? 0,
+      oldRelativePath: req.oldRelativePath ?? '',
+    },
+  );
+  return normalizeGetFileDiffResponse(res);
 }
 
 /** 暂存或取消暂存工作区文件。 @internal */

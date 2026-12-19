@@ -78,8 +78,8 @@ export interface PersistedSessionRightPaneState {
 
 /** Git 模块局部视图持久化状态。 */
 export interface PersistedGitViewState {
-  /** 当前激活的 Git 子视图。 */
-  readonly sub_view: 'changes' | 'worktrees' | 'checkpoints';
+  /** 当前激活的 Git 子视图（历史残留 `'worktrees'` 将在解析与净化阶段回落 `'changes'`）。 */
+  readonly sub_view: 'changes' | 'history' | 'checkpoints';
   /** 变更列表筛选模式。 */
   readonly diff_filter: 'all' | 'staged' | 'unstaged';
   /** Diff 阅读模式。 */
@@ -246,7 +246,7 @@ export function parseSessionRightSideStatePayload(rawJson: string): SessionRight
 
   const rawGit = (obj.git && typeof obj.git === 'object' ? obj.git : {}) as Record<string, unknown>;
   const subView =
-    rawGit.sub_view === 'worktrees' || rawGit.sub_view === 'checkpoints' ? rawGit.sub_view : 'changes';
+    rawGit.sub_view === 'history' || rawGit.sub_view === 'checkpoints' ? rawGit.sub_view : 'changes';
   const diffFilter =
     rawGit.diff_filter === 'staged' || rawGit.diff_filter === 'unstaged' ? rawGit.diff_filter : 'all';
   const diffViewMode =

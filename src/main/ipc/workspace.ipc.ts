@@ -5,8 +5,11 @@ import type {
   CreateWorktreeInput,
   DiscardWorkspaceFilesInput,
   GetFileDiffInput,
+  GetGitCommitDetailInput,
+  GetGitCommitFileDiffInput,
   ImportSkillInput,
   ListDirectoryInput,
+  ListGitCommitsInput,
   ListSkillsInput,
   ReadExternalFileInput,
   ReadSkillContentInput,
@@ -80,6 +83,16 @@ export function registerWorkspaceIpc(manager: ConnectionManager): string[] {
   ipcMain.handle(IPC_INVOKE.workspaceGetFileDiff, (_evt, req: GetFileDiffInput) =>
     bridge.getFileDiff(req),
   );
+  ipcMain.handle(IPC_INVOKE.workspaceListGitCommits, (_evt, req: ListGitCommitsInput) =>
+    bridge.listGitCommits(req),
+  );
+  ipcMain.handle(IPC_INVOKE.workspaceGetGitCommitDetail, (_evt, req: GetGitCommitDetailInput) =>
+    bridge.getGitCommitDetail(req),
+  );
+  ipcMain.handle(
+    IPC_INVOKE.workspaceGetGitCommitFileDiff,
+    (_evt, req: GetGitCommitFileDiffInput) => bridge.getGitCommitFileDiff(req),
+  );
   ipcMain.handle(IPC_INVOKE.workspaceStageFiles, (_evt, req: StageWorkspaceFilesInput) =>
     bridge.stageWorkspaceFiles(req),
   );
@@ -122,6 +135,9 @@ export function registerWorkspaceIpc(manager: ConnectionManager): string[] {
     IPC_INVOKE.workspaceCreateWorktree,
     IPC_INVOKE.workspaceRemoveWorktree,
     IPC_INVOKE.workspaceGetFileDiff,
+    IPC_INVOKE.workspaceListGitCommits,
+    IPC_INVOKE.workspaceGetGitCommitDetail,
+    IPC_INVOKE.workspaceGetGitCommitFileDiff,
     IPC_INVOKE.workspaceStageFiles,
     IPC_INVOKE.workspaceDiscardFiles,
     IPC_INVOKE.workspaceCommitChanges,

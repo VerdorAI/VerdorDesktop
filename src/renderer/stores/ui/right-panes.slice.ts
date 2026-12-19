@@ -191,7 +191,8 @@ function isExternalSelectedItem(
  *
  * @remarks
  * 仅在同一页签内或同属工作区文件路径语义域（`git` ↔ `files`）切换时保留选中路径；
- * 若当前选中的是仓库外外部临时文件，跨模块切出 `'files'`（包括切向 `'git'`）必须清空路径防污染 Git 面板。
+ * 若当前选中的是仓库外外部临时文件，或带有 `commit:` 前缀的提交历史选中标识，
+ * 跨模块切出（尤其是切向 `'files'`）必须清空路径防污染。
  */
 function preservesSelectedItemAcrossSwitch(
   prevTab: RightSideTabId | null,
@@ -201,6 +202,9 @@ function preservesSelectedItemAcrossSwitch(
   if (!prevTab || !nextTab) return false;
   if (prevTab === nextTab) return true;
   if (pane && isExternalSelectedItem(pane)) {
+    return false;
+  }
+  if (pane?.selectedItemPath?.startsWith('commit:')) {
     return false;
   }
   const isFileDomain = (tab: RightSideTabId) => tab === 'git' || tab === 'files';

@@ -54,6 +54,16 @@ html[data-theme="dark"],
   --diff-del-bg: rgba(212, 98, 98, 0.14);
   --diff-del-fg: #eda0a0;
 
+  /* Git 提交历史泳道语义色板（墨竹夜露 · 玄墨深底清晰对比色系，design/0070） */
+  --git-lane-0: #55b088;
+  --git-lane-1: #6c9be0;
+  --git-lane-2: #e0a64b;
+  --git-lane-3: #c298d1;
+  --git-lane-4: #5fc2c7;
+  --git-lane-5: #e07676;
+  --git-lane-6: #9ec26a;
+  --git-lane-7: #93969e;
+
   /* 行内标签（Inline Label）语义色板（确保在玄墨页面/卡片/悬停底色均满足 WCAG AA >= 4.5:1） */
   --label-file: #8fb5ee;
   --label-folder: #6ec4c9;
