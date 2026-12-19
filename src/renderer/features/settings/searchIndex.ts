@@ -6,6 +6,7 @@
  * `design/0040`、`design/0042` 与 `spec/0007`。
  */
 
+import { isMacPlatform } from '@/lib/keybindings';
 import type { PlatformCapabilities } from '@/platform/capabilities';
 import type { SettingsSectionId } from '@/stores/ui.store';
 import type { SettingsNavSectionMeta, SettingsSearchItem } from './types';
@@ -43,6 +44,15 @@ export const SETTINGS_NAV_SECTIONS: readonly SettingsNavSectionMeta[] = Object.f
     title: '快捷键',
     subtitle: '点击任意键帽录制自定义组合键，自动检测冲突并支持一键还原',
     icon: 'keyboard',
+  },
+  {
+    id: 'notifications',
+    group: 'preferences',
+    groupLabel: '偏好与视觉',
+    scope: 'app',
+    title: '通知',
+    subtitle: '管理待确认操作、对话完成与后台任务提醒方式及隐私保护',
+    icon: 'bell',
   },
 
   // 2. 模型与能力（设备专属）
@@ -336,6 +346,42 @@ export const SETTINGS_SEARCH_INDEX: readonly SettingsSearchItem[] = Object.freez
       'ctrl',
       'esc',
     ],
+  },
+
+  // 03b. 通知
+  {
+    id: 'notifications-enabled',
+    sectionId: 'notifications',
+    rowId: 'settings-row-notifications-enabled',
+    title: '开启通知与系统提醒',
+    description: '控制待确认操作、对话完成、后台任务与自动化结果的桌面或浏览器通知',
+    keywords: ['通知', '提醒', '系统通知', '勿扰', '静音', 'notification', 'notifications', 'alert'],
+  },
+  {
+    id: 'notifications-macos-notch',
+    sectionId: 'notifications',
+    rowId: 'settings-row-notifications-macos-style',
+    title: '刘海灵动岛提醒',
+    description: '在 macOS 屏幕顶部刘海区域以灵动岛展示实时提醒与后台进行中任务',
+    keywords: ['刘海', '灵动岛', '顶部提醒', '不占用菜单栏', 'notch', 'island', 'dynamic island', 'macos'],
+    requiresCapability: 'macosNotch',
+  },
+  {
+    id: 'notifications-privacy',
+    sectionId: 'notifications',
+    rowId: 'settings-row-notifications-lockscreen',
+    title: '提醒提示音、消息摘要与锁屏隐私',
+    description: '配置提示音开关、回复首句摘要预览与电脑锁屏时自动隐藏对话内容',
+    keywords: ['提示音', '声音', '锁屏', '隐藏内容', '消息摘要', '隐私', 'sound', 'preview', 'lockscreen'],
+  },
+  {
+    id: 'notifications-badge',
+    sectionId: 'notifications',
+    rowId: 'settings-row-notifications-badge',
+    title: '应用图标未读标记',
+    description: '存在待确认操作时在桌面应用图标上显示未读角标',
+    keywords: ['未读角标', '角标', '红点', '图标标记', 'dock', 'badge'],
+    requiresCapability: 'nativeNotifications',
   },
 
   // 04. 模型与服务商
@@ -823,6 +869,10 @@ export function isSettingsItemSupported(
       return capabilities.canEmbedNativeBrowser;
     case 'computerControl':
       return capabilities.canUseComputerControl;
+    case 'nativeNotifications':
+      return capabilities.canUseNativeNotifications;
+    case 'macosNotch':
+      return capabilities.canUseNativeNotifications && isMacPlatform();
     default:
       return true;
   }

@@ -29,6 +29,10 @@ import {
   UI_FONT_SIZE_MIN,
   VALID_CODE_FONT_SCALES,
 } from '@shared/font-sanitize';
+import {
+  DEFAULT_NOTIFICATION_PREFERENCES,
+  sanitizeNotificationPreferences,
+} from '@shared/types/notifications';
 import { resolveFontState, syncDocumentFonts } from '@/lib/fonts';
 import { getVerdorClient } from '@/platform/runtime';
 import { isSessionRecentlyDeleted } from '../session/helpers';
@@ -127,6 +131,7 @@ const VALID_SETTINGS_SECTIONS = new Set<SettingsSectionId>([
   'appearance',
   'typography',
   'shortcuts',
+  'notifications',
   'models',
   'agents',
   'advanced',
@@ -236,6 +241,7 @@ type PreferencesSidebarActions = Pick<
   | 'resetFontPreferences'
   | 'setOnboardingCompleted'
   | 'setLocalLaunchMode'
+  | 'updateNotificationPreferences'
   | 'setSidebarOpen'
   | 'toggleSidebar'
   | 'setSidebarWidth'
@@ -373,6 +379,10 @@ export const createPreferencesSidebarSlice: StateCreator<
         resolvedFonts,
         onboardingCompleted: Boolean(prefs.onboardingCompleted),
         localLaunchMode,
+        notifications: sanitizeNotificationPreferences(
+          prefs.notifications,
+          DEFAULT_NOTIFICATION_PREFERENCES,
+        ),
         sidebarOpen: prefs.sidebarOpen ?? true,
         sidebarWidth: clamp(
           prefs.sidebarWidth || SIDEBAR_WIDTH_DEFAULT,
@@ -727,6 +737,14 @@ export const createPreferencesSidebarSlice: StateCreator<
     set({ localLaunchMode });
     void getVerdorClient()
       .updatePreferences({ localLaunchMode, lastMode: localLaunchMode })
+      .catch(() => {});
+  },
+
+  updateNotificationPreferences: (patch) => {
+    const next = sanitizeNotificationPreferences(patch, get().notifications);
+    set({ notifications: next });
+    void getVerdorClient()
+      .updatePreferences({ notifications: next })
       .catch(() => {});
   },
 

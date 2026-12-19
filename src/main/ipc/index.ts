@@ -55,6 +55,7 @@ import { registerConfigIpc } from './config.ipc';
 import { registerConnectionIpc } from './connection.ipc';
 import { registerDeepLinkIpc } from './deep-link.ipc';
 import { registerHubIpc } from './hub.ipc';
+import { registerNotificationsIpc } from './notifications.ipc';
 import { registerPluginIpc } from './plugin.ipc';
 import { registerProjectIpc } from './project.ipc';
 import { registerSessionIpc } from './session.ipc';
@@ -62,6 +63,7 @@ import { registerUpdaterIpc } from './updater.ipc';
 import { registerUsageIpc } from './usage.ipc';
 import { registerWorkspaceIpc } from './workspace.ipc';
 import type { DeepLinkController } from '../protocol/deep-link';
+import type { NotificationOrchestrator } from '../notifications';
 import type { DesktopUpdaterService } from '../updater';
 
 // ==============================
@@ -110,6 +112,7 @@ export function registerVerdorIpc(
   deepLinks?: DeepLinkController,
   browserAutomation?: BrowserAutomationController,
   computerController?: ComputerController,
+  notifications?: NotificationOrchestrator,
 ): () => void {
   const onStateChanged = (state: unknown) => broadcastToWindows(IPC_EVENTS.connectionState, state);
   const onNotice = (frame: unknown) => broadcastToWindows(IPC_EVENTS.noticeFrame, frame);
@@ -133,7 +136,11 @@ export function registerVerdorIpc(
   updater?.on('stateChanged', onUpdaterStateChanged);
 
   const registeredChannels = [
-    ...registerConnectionIpc(manager),
+    ...registerConnectionIpc(manager, {
+      onPreferencesUpdated: () => {
+        void notifications?.handlePreferencesUpdated();
+      },
+    }),
     ...registerSessionIpc(manager),
     ...registerBackgroundIpc(manager),
     ...registerBrowserIpc(browserSurfaces, windows, browserAutomation, manager),
@@ -147,6 +154,7 @@ export function registerVerdorIpc(
     ...registerAutomationIpc(manager),
     ...(updater ? registerUpdaterIpc(updater) : []),
     ...(deepLinks ? registerDeepLinkIpc(deepLinks) : []),
+    ...(notifications ? registerNotificationsIpc(notifications) : []),
   ];
 
   let disposed = false;

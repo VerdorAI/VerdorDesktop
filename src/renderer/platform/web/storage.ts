@@ -14,6 +14,10 @@ import {
   resolveTimelinePreferences,
 } from '@shared/types/preferences';
 import { sanitizeFontPreferences } from '@shared/font-sanitize';
+import {
+  DEFAULT_NOTIFICATION_PREFERENCES,
+  sanitizeNotificationPreferences,
+} from '@shared/types/notifications';
 import type { DesktopPreferences, RemoteNodeProfile } from '@shared/types/index';
 
 // ==============================
@@ -81,6 +85,7 @@ function createDefaultPreferences(): DesktopPreferences {
     sourceAutoSave: false,
     renderFrameRateMode: 'native',
     ambientBackgroundMode: 'dynamic',
+    notifications: sanitizeNotificationPreferences(DEFAULT_NOTIFICATION_PREFERENCES),
     ...DEFAULT_TIMELINE_PREFERENCES,
   };
 }
@@ -205,6 +210,10 @@ export function readPreferencesFromStorage(): DesktopPreferences {
       ambientBackgroundMode: isAmbientBackgroundMode(candidate.ambientBackgroundMode)
         ? candidate.ambientBackgroundMode
         : (fallback.ambientBackgroundMode ?? 'dynamic'),
+      notifications: sanitizeNotificationPreferences(
+        candidate.notifications,
+        DEFAULT_NOTIFICATION_PREFERENCES,
+      ),
       realtimeDeliveryEnabled: candidate.realtimeDeliveryEnabled !== false,
       runningSendMode:
         candidate.runningSendMode === 'steer' || candidate.runningSendMode === 'follow_up'
@@ -402,6 +411,12 @@ export function patchPreferencesInStorage(
     } else {
       delete merged.runningSendMode;
     }
+  }
+  if ('notifications' in patch) {
+    merged.notifications = sanitizeNotificationPreferences(
+      patch.notifications,
+      sanitizeNotificationPreferences(current.notifications, DEFAULT_NOTIFICATION_PREFERENCES),
+    );
   }
   writePreferencesToStorage(merged);
   return merged;

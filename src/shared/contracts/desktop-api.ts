@@ -13,6 +13,7 @@
 import type { AutomationAPI, DesktopAutomationBridge } from './apis/automation';
 import type { DesktopBrowserBridge } from './apis/browser';
 import type { DesktopComputerBridge } from './apis/computer';
+import type { DesktopNotificationsBridge } from './apis/notifications';
 import type { ConnectionDesktopApi, HarnessLifecycleBridge } from './apis/connection';
 import type { DesktopDeepLinkBridge, VerdorDeepLinkEvent } from './apis/deep-link';
 import type {
@@ -97,6 +98,7 @@ export type {
   DesktopDeepLinkBridge,
   DesktopEventSubscriptions,
   DesktopHubBridge,
+  DesktopNotificationsBridge,
   DesktopPackageUpdateStatus,
   DesktopProjectBridge,
   DesktopQuitGuardBridge,
@@ -183,7 +185,10 @@ export interface VerdorDesktopApi
   readonly deepLink?: DesktopDeepLinkBridge;
   /** 智能体订阅配额与本地 SQLite 用量聚合双栖桥接（连接旧版守护进程或旧版 Preload 时可缺省）。 */
   readonly usage?: DesktopUsageBridge;
+  /** 常驻后台自动化计划与运行记录管理双栖桥接（连接旧版守护进程或旧版 Preload 时可缺省）。 */
   readonly automation?: DesktopAutomationBridge;
+  /** 跨平台系统通知与 macOS 刘海灵动岛双栖桥接（`design/0073`）。 */
+  readonly notifications?: DesktopNotificationsBridge;
 }
 
 /**

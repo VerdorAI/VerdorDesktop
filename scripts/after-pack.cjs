@@ -88,6 +88,7 @@ exports.default = async function afterPack(context, options = {}) {
   const { computeFileSha256, verifyPackagedHelperAgainstManifest } = await import(
     './build-computer-helper.mjs'
   );
+  const { verifyPackagedNotchHelperAgainstManifest } = await import('./build-notch-helper.mjs');
 
   const platformName = context.electronPlatformName;
   const targetArch = resolveTargetArch(context.arch);
@@ -129,6 +130,26 @@ exports.default = async function afterPack(context, options = {}) {
     return;
   }
 
+  const notchHelperPath = path.join(appPath, 'Contents', 'Helpers', 'verdor-notch-helper');
+  const notchManifestPath = path.join(
+    appPath,
+    'Contents',
+    'Resources',
+    'notch-helper',
+    'notch-helper-manifest.json',
+  );
+  const hasNotchHelper = fs.existsSync(notchHelperPath) && fs.existsSync(notchManifestPath);
+  if (hasNotchHelper) {
+    const verifiedNotch = verifyPackagedNotchHelperAgainstManifest({
+      helperPath: notchHelperPath,
+      manifestPath: notchManifestPath,
+      arch: targetArch,
+    });
+    console.log(
+      `[afterPack] Verified macOS Notch helper ${verifiedNotch.targetKey} (sha256=${verifiedNotch.sha256.slice(0, 12)}...)`,
+    );
+  }
+
   const hasCscLink = Boolean(process.env.CSC_LINK && process.env.CSC_LINK.trim() !== '');
   if (hasCscLink) {
     const { identity, keychainFile } = options.signingContext ?? (await resolveDarwinSigningContext(context));
@@ -148,6 +169,23 @@ exports.default = async function afterPack(context, options = {}) {
     console.log(
       `[afterPack] Synced post-sign manifest digest for ${verified.targetKey} (sha256=${synced.sha256.slice(0, 12)}...)`,
     );
+    if (hasNotchHelper) {
+      console.log(`[afterPack] Signing macOS Notch helper with identity (${identity}) and hardened runtime`);
+      execFn(
+        'codesign',
+        ['--force', '--sign', identity, '--options', 'runtime', '--timestamp', ...keychainArgs, notchHelperPath],
+        { stdio: 'inherit' },
+      );
+      const syncedNotch = syncPackagedManifestDigest(
+        notchManifestPath,
+        verified.targetKey,
+        notchHelperPath,
+        computeFileSha256,
+      );
+      console.log(
+        `[afterPack] Synced post-sign notch manifest digest for ${verified.targetKey} (sha256=${syncedNotch.sha256.slice(0, 12)}...)`,
+      );
+    }
     console.log(`[afterPack] Sealing outer macOS app bundle (${appPath})`);
     execFn(
       'codesign',
@@ -160,6 +198,13 @@ exports.default = async function afterPack(context, options = {}) {
       platform: helperPlatform,
       arch: targetArch,
     });
+    if (hasNotchHelper) {
+      verifyPackagedNotchHelperAgainstManifest({
+        helperPath: notchHelperPath,
+        manifestPath: notchManifestPath,
+        arch: targetArch,
+      });
+    }
     return;
   }
 
@@ -179,6 +224,20 @@ exports.default = async function afterPack(context, options = {}) {
     `[afterPack] Synced post-sign manifest digest for ${verified.targetKey} (sha256=${synced.sha256.slice(0, 12)}...)`,
   );
 
+  if (hasNotchHelper) {
+    console.log(`[afterPack] Ad-hoc signing macOS Notch helper (${notchHelperPath})`);
+    execFn('codesign', ['--force', '--sign', '-', notchHelperPath], { stdio: 'inherit' });
+    const syncedNotch = syncPackagedManifestDigest(
+      notchManifestPath,
+      verified.targetKey,
+      notchHelperPath,
+      computeFileSha256,
+    );
+    console.log(
+      `[afterPack] Synced post-sign notch manifest digest for ${verified.targetKey} (sha256=${syncedNotch.sha256.slice(0, 12)}...)`,
+    );
+  }
+
   console.log(`[afterPack] Sealing outer macOS app bundle (${appPath})`);
   execFn('codesign', ['--force', '--sign', '-', appPath], { stdio: 'inherit' });
 
@@ -188,4 +247,11 @@ exports.default = async function afterPack(context, options = {}) {
     platform: helperPlatform,
     arch: targetArch,
   });
+  if (hasNotchHelper) {
+    verifyPackagedNotchHelperAgainstManifest({
+      helperPath: notchHelperPath,
+      manifestPath: notchManifestPath,
+      arch: targetArch,
+    });
+  }
 };

@@ -123,6 +123,7 @@ export class ComputerControlWindowManager {
   private creating = false;
   private focused = false;
   private currentFocusable = false;
+  private topInsetOffsetPx = 0;
   private latestState: ComputerControlWindowState = DEFAULT_CONTROL_WINDOW_STATE;
   private ipcRegistered = false;
   private disposed = false;
@@ -181,6 +182,16 @@ export class ComputerControlWindowManager {
 
     if (!this.win.isVisible() && typeof this.win.showInactive === 'function') {
       this.win.showInactive();
+    }
+  }
+
+  /** 设置顶部避让偏移量（例如 macOS 刘海灵动岛展开高度），防止双顶部浮窗叠压。 */
+  public setTopInsetOffset(offsetPx: number): void {
+    const safe = Number.isFinite(offsetPx) ? Math.max(0, Math.round(offsetPx)) : 0;
+    if (this.topInsetOffsetPx === safe) return;
+    this.topInsetOffsetPx = safe;
+    if (this.win && !this.win.isDestroyed() && this.latestState.visible) {
+      this.syncBoundsForState();
     }
   }
 
@@ -399,9 +410,15 @@ export class ComputerControlWindowManager {
     const height = hasConfirm ? (hasPreviewImage ? 360 : 250) : 58;
     const clampedWidth = Math.min(width, Math.max(260, workArea.width - 24));
     const clampedHeight = Math.min(height, Math.max(58, workArea.height - 24));
+    const baseTop = workArea.y + 18;
+    const minTopForNotch = this.topInsetOffsetPx > 0 ? this.topInsetOffsetPx + 10 : 0;
+    const clampedTop = Math.min(
+      Math.max(baseTop, minTopForNotch),
+      Math.max(baseTop, workArea.y + workArea.height - clampedHeight - 12),
+    );
     return {
       x: Math.round(workArea.x + (workArea.width - clampedWidth) / 2),
-      y: Math.round(workArea.y + 18),
+      y: Math.round(clampedTop),
       width: clampedWidth,
       height: clampedHeight,
     };

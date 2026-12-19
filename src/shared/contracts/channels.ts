@@ -501,6 +501,17 @@ export const IPC_INVOKE = {
   computerOpenPermissions: 'verdor:computer:open-permissions',
   /** ComputerService：主窗口输入舱 DockedRim 提交本地一次一确认动作或单帧画面裁决。 */
   computerRespondConfirmation: 'verdor:computer:respond-confirmation',
+
+  /** Notifications：查询跨平台系统通知与 macOS 灵动岛运行态状态。 */
+  notificationsGetStatus: 'verdor:notifications:get-status',
+  /** Notifications：发送一条本地无副作用测试通知或灵动岛预览提醒。 */
+  notificationsSendTest: 'verdor:notifications:send-test',
+  /** Notifications：打开本机操作系统通知设置页（macOS / Windows）。 */
+  notificationsOpenOsSettings: 'verdor:notifications:open-os-settings',
+  /** Notifications：设置或清除临时暂停提醒截止时间。 */
+  notificationsSetMuteUntil: 'verdor:notifications:set-mute-until',
+  /** Notifications：上报渲染层当前聚焦会话与后台实况摘要。 */
+  notificationsReportContext: 'verdor:notifications:report-context',
 } as const;
 
 // ==============================
@@ -559,6 +570,10 @@ export const IPC_EVENTS = {
   computerStateChanged: 'verdor:event:computer-state',
   /** 本机电脑控制人工接管与 120 秒交还提醒横幅状态推送事件。 */
   computerHandbackHintChanged: 'verdor:event:computer-handback-hint',
+  /** 跨平台系统通知与 macOS 刘海灵动岛运行态状态变更推送事件。 */
+  notificationsStatusChanged: 'verdor:event:notifications-status',
+  /** 用户点击系统通知或灵动岛条目后主进程派发的会话/审批定位导航事件。 */
+  notificationsNavigate: 'verdor:event:notifications-navigate',
 } as const;
 
 // ==============================

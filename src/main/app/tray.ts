@@ -45,6 +45,9 @@ export interface TrayManagerOptions {
 
   /** 用户通过托盘菜单触发立即终止电脑控制时的回调。 */
   onComputerStop?: () => void;
+
+  /** 用户通过托盘菜单切换「暂停提醒 1 小时 / 恢复提醒」时的回调。 */
+  onToggleNotificationMute?: () => void;
 }
 
 const TRAY_STATUS_LABELS: Record<TrayConnectionStatus, string> = {
@@ -66,6 +69,7 @@ const TRAY_STATUS_LABELS: Record<TrayConnectionStatus, string> = {
 export class TrayManager {
   private status: TrayConnectionStatus = 'disconnected';
   private computerStatus: ComputerTrayStatus | null = null;
+  private notificationsMuted = false;
   private initialized = false;
   private tray: Tray | null = null;
 
@@ -163,6 +167,14 @@ export class TrayManager {
     this.syncTrayPresentation();
   }
 
+  /** 同步更新托盘中的通知静音状态标记。 */
+  public setNotificationsMuted(mutedUntilUnixMs: number | null): void {
+    const next = typeof mutedUntilUnixMs === 'number' && mutedUntilUnixMs > Date.now();
+    if (this.notificationsMuted === next) return;
+    this.notificationsMuted = next;
+    this.syncTrayPresentation();
+  }
+
   /**
    * 幂等销毁原生托盘句柄并重置初始化状态标记。
    */
@@ -230,6 +242,16 @@ export class TrayManager {
           this.options.onActivateMainWindow?.();
         },
       },
+      ...(this.options.onToggleNotificationMute
+        ? [
+            {
+              label: this.notificationsMuted ? '恢复提醒' : '暂停提醒 1 小时',
+              click: () => {
+                this.options.onToggleNotificationMute?.();
+              },
+            },
+          ]
+        : []),
       { type: 'separator' },
       {
         label: '退出幽篁',

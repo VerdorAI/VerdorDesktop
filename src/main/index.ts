@@ -33,7 +33,7 @@
  * @packageDocumentation
  */
 
-import { app, nativeImage, safeStorage, shell } from 'electron';
+import { app, nativeImage, nativeTheme, powerMonitor, safeStorage, shell } from 'electron';
 import {
   acquireSingleInstanceLock,
   initDesktopMainLogger,
@@ -63,6 +63,13 @@ import {
   ComputerHelperClient,
 } from './computer';
 import { broadcastToWindows, registerVerdorIpc } from './ipc';
+import {
+  isNotchHelperAvailable,
+  NotchHelperClient,
+  NotchIslandChannel,
+  NotificationOrchestrator,
+  SystemNotificationChannel,
+} from './notifications';
 import { IPC_EVENTS } from '../shared/contracts/channels';
 import {
   DeepLinkController,
@@ -99,7 +106,10 @@ if (runtimeCtx.electronUserDataOverride) {
   app.setPath('userData', runtimeCtx.electronUserDataOverride);
 }
 
-// 3. 在 app.whenReady() 之前注册进程内特权协议（verdor-plugin://）与 Chromium 后台节流关闭开关
+// 3. 在 app.whenReady() 之前注册进程内特权协议（verdor-plugin://）、Windows AUMID 与 Chromium 后台节流关闭开关
+if (process.platform === 'win32' && typeof app.setAppUserModelId === 'function') {
+  app.setAppUserModelId('dev.verdor.desktop');
+}
 registerPluginProtocolScheme();
 
 // 禁止 Chromium 在窗口失焦、被遮挡或切到后台时节流定时器与 rAF/帧绘制，确保离开界面仍保持流畅持续更新
@@ -226,6 +236,7 @@ if (hasSingleInstanceLock) {
     connectionManager.attachBrowserAutomation(browserAutomation);
 
     let trayManager: TrayManager | null = null;
+    let notificationOrchestrator: NotificationOrchestrator | null = null;
     const computerOverlay = new ExternalWindowDofOverlayManager();
     let computerController: ComputerController;
     const computerControlWindow = new ComputerControlWindowManager({
@@ -264,6 +275,7 @@ if (hasSingleInstanceLock) {
       },
       onMainWindowForegroundChanged: (foreground) => {
         computerController.setMainWindowForeground(foreground);
+        notificationOrchestrator?.handleMainWindowForegroundChanged(foreground);
       },
     });
     deepLinkController.setFocusWindowHandler(() => {
@@ -287,6 +299,103 @@ if (hasSingleInstanceLock) {
     deepLinkController.setHubPairHandler((hubUrl, pairingCode, clientName) =>
       connectionManager.getHubService().pairWithLink(pairingCode, clientName, hubUrl),
     );
+    const systemNotificationChannel = new SystemNotificationChannel({
+      getMainWindow: () => windowManager?.getMainWindow() ?? null,
+      onInteraction: (event) => {
+        void notificationOrchestrator?.handleInteraction(event);
+      },
+      onFailure: () => {
+        if (notificationOrchestrator) {
+          broadcastToWindows(
+            IPC_EVENTS.notificationsStatusChanged,
+            notificationOrchestrator.getStatus(),
+          );
+        }
+      },
+    });
+    const notchIslandChannel =
+      process.platform === 'darwin'
+        ? new NotchIslandChannel({
+            desktopVersion: app.getVersion(),
+            transport: new NotchHelperClient(),
+            isAvailable: () => isNotchHelperAvailable(),
+            onAction: (event) => {
+              void notificationOrchestrator?.handleInteraction({
+                actionId: event.actionId,
+                notificationKey: event.notificationKey,
+                sessionId: event.sessionId,
+                approvalId: event.approvalId,
+              });
+            },
+            onStateChanged: () => {
+              if (notificationOrchestrator) {
+                broadcastToWindows(
+                  IPC_EVENTS.notificationsStatusChanged,
+                  notificationOrchestrator.getStatus(),
+                );
+              }
+            },
+            onReservedBottomChanged: (reservedBottomPt) => {
+              computerControlWindow.setTopInsetOffset(reservedBottomPt);
+            },
+          })
+        : null;
+    notificationOrchestrator = new NotificationOrchestrator({
+      loadPreferences: () => connectionManager.getStore().loadPreferences(),
+      isMainWindowForeground: () => windowManager?.isMainWindowForeground() ?? false,
+      focusMainWindow: () => {
+        windowManager?.focusOrCreateMainWindow();
+      },
+      getActiveNodeId: () => connectionManager.getState().handshake?.daemonId ?? null,
+      systemChannel: systemNotificationChannel,
+      notchChannel: notchIslandChannel,
+      submitQuickApproval: async ({ sessionId, approvalId, allowOnce }) => {
+        await connectionManager.getBridge().sendSessionCommand({
+          sessionId,
+          resolveApproval: {
+            approvalId,
+            decision: allowOnce
+              ? 'APPROVAL_DECISION_KIND_ALLOW'
+              : 'APPROVAL_DECISION_KIND_DENY',
+          },
+        });
+      },
+      onNavigate: (event) => {
+        broadcastToWindows(IPC_EVENTS.notificationsNavigate, event);
+      },
+      onStatusChanged: (status) => {
+        broadcastToWindows(IPC_EVENTS.notificationsStatusChanged, status);
+      },
+      onMuteStateChanged: (mutedUntil) => {
+        trayManager?.setNotificationsMuted(mutedUntil);
+      },
+    });
+
+    const onNoticeForNotifications = (frame: unknown) => {
+      void notificationOrchestrator?.handleNoticeFrame(frame as never);
+    };
+    const onConnStateForNotifications = (state: { status?: string }) => {
+      if (state?.status) {
+        notificationOrchestrator?.handleConnectionStatusChanged(state.status);
+      }
+    };
+    const onUpdaterForNotifications = (snapshot: unknown) => {
+      void notificationOrchestrator?.handleUpdaterSnapshot(snapshot as never);
+    };
+    const onPowerLock = () => notificationOrchestrator?.handleScreenLockChanged(true);
+    const onPowerUnlock = () => notificationOrchestrator?.handleScreenLockChanged(false);
+    const onNativeThemeUpdated = () => {
+      void notificationOrchestrator?.handlePreferencesUpdated();
+    };
+
+    connectionManager.on('notice', onNoticeForNotifications);
+    connectionManager.on('stateChanged', onConnStateForNotifications);
+    updaterService.on('stateChanged', onUpdaterForNotifications);
+    powerMonitor?.on?.('lock-screen', onPowerLock);
+    powerMonitor?.on?.('unlock-screen', onPowerUnlock);
+    nativeTheme?.on?.('updated', onNativeThemeUpdated);
+    void notificationOrchestrator.init();
+
     const uninstallSessionPermissions = installAppSessionPermissions({
       getMainWebContents: () => windowManager?.getMainWindow()?.webContents ?? null,
     });
@@ -298,6 +407,7 @@ if (hasSingleInstanceLock) {
       deepLinkController,
       browserAutomation,
       computerController,
+      notificationOrchestrator,
     );
     const unregisterPluginProtocol = registerPluginProtocolHandler(connectionManager);
 
@@ -315,6 +425,11 @@ if (hasSingleInstanceLock) {
       },
       onComputerStop: () => {
         void computerController.stop();
+      },
+      onToggleNotificationMute: () => {
+        if (!notificationOrchestrator) return;
+        const currentMuted = notificationOrchestrator.getStatus().mutedUntilUnixMs;
+        notificationOrchestrator.setMuteUntil(currentMuted ? null : Date.now() + 60 * 60 * 1000);
       },
     });
     trayManager.init();
@@ -346,7 +461,14 @@ if (hasSingleInstanceLock) {
       windowManager,
       trayManager,
       disposeComputerUse: () => computerController.dispose('app_shutdown'),
+      disposeNotifications: () => notificationOrchestrator?.dispose(),
       unregisterIpc: () => {
+        connectionManager.off('notice', onNoticeForNotifications);
+        connectionManager.off('stateChanged', onConnStateForNotifications);
+        updaterService.off('stateChanged', onUpdaterForNotifications);
+        powerMonitor?.off?.('lock-screen', onPowerLock);
+        powerMonitor?.off?.('unlock-screen', onPowerUnlock);
+        nativeTheme?.off?.('updated', onNativeThemeUpdated);
         browserAutomation.revokeAll('app_shutdown');
         deepLinkController.dispose();
         uninstallQuitGuard();

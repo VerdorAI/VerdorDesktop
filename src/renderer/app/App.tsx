@@ -8,6 +8,7 @@ import { RouterProvider } from '@tanstack/react-router';
 import { QuitGuardHud } from '@/components/common/QuitGuardHud';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { ErrorBoundary } from '@/app/ErrorBoundary';
+import { NotificationsCoordinator } from '@/app/NotificationsCoordinator';
 import { Providers } from '@/app/Providers';
 import { WorkbenchShell, WelcomeStage } from '@/app/layout';
 import { createVerdorRouter, validateProjectsSearch } from '@/app/routes';
@@ -42,6 +43,7 @@ export const App: React.FC = () => (
     <TooltipProvider>
       <Providers>
         <LayoutGroup id="verdor-app-launch">
+          <NotificationsCoordinator />
           <AppRouterHost />
         </LayoutGroup>
         <DeepLinkCoordinator router={appRouter} />

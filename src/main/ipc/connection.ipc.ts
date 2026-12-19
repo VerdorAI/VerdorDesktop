@@ -35,7 +35,10 @@ import type { ConnectionManager } from '../connection-manager';
  * @param manager - 主进程 {@link ConnectionManager} 实例
  * @returns 本模块注册的所有 `ipcMain.handle` 通道名称列表，供统一卸载清理使用
  */
-export function registerConnectionIpc(manager: ConnectionManager): string[] {
+export function registerConnectionIpc(
+  manager: ConnectionManager,
+  options?: { readonly onPreferencesUpdated?: () => void },
+): string[] {
   const store = manager.getStore();
   const activeInstallStreams = new Map<string, () => void>();
   const activeAuthStreams = new Map<string, () => void>();
@@ -55,9 +58,11 @@ export function registerConnectionIpc(manager: ConnectionManager): string[] {
   );
   ipcMain.handle(IPC_INVOKE.profilesDelete, (_evt, id: string) => store.deleteProfile(id));
   ipcMain.handle(IPC_INVOKE.preferencesGet, () => store.loadPreferences());
-  ipcMain.handle(IPC_INVOKE.preferencesUpdate, (_evt, patch: Partial<DesktopPreferences>) =>
-    store.updatePreferences(patch),
-  );
+  ipcMain.handle(IPC_INVOKE.preferencesUpdate, (_evt, patch: Partial<DesktopPreferences>) => {
+    const updated = store.updatePreferences(patch);
+    options?.onPreferencesUpdated?.();
+    return updated;
+  });
   const openSinglePathDialog = async (
     properties: Array<'openDirectory' | 'createDirectory' | 'openFile'>,
   ): Promise<string | null> => {

@@ -58,6 +58,8 @@ export interface PlatformCapabilities {
   readonly canAttachPty: boolean;
   /** 是否允许无需浏览器权限弹窗直接静默枚举本机已安装字体（Electron 为 `true`，纯 Web 为 `false`）。 */
   readonly canAutoEnumerateLocalFonts: boolean;
+  /** 是否支持通过操作系统原生通知中心与桌面级角标投递提醒（Electron 为 `true`，纯 Web 使用浏览器通知并设为 `false`）。 */
+  readonly canUseNativeNotifications: boolean;
   /** 当前运行时允许选用的传输协议只读列表。 */
   readonly supportedTransports: readonly SupportedTransport[];
 }
@@ -154,6 +156,7 @@ export function createPlatformCapabilities(runtime: RuntimeKind): PlatformCapabi
       canUseComputerControl: true,
       canAttachPty: true,
       canAutoEnumerateLocalFonts: true,
+      canUseNativeNotifications: true,
       supportedTransports: ELECTRON_TRANSPORTS,
     });
   }
@@ -168,6 +171,7 @@ export function createPlatformCapabilities(runtime: RuntimeKind): PlatformCapabi
     canUseComputerControl: false,
     canAttachPty: true,
     canAutoEnumerateLocalFonts: false,
+    canUseNativeNotifications: false,
     supportedTransports: WEB_TRANSPORTS,
   });
 }

@@ -5,6 +5,10 @@ import {
   isAmbientBackgroundMode,
   resolveTimelinePreferences,
 } from '../../shared/types/preferences';
+import {
+  DEFAULT_NOTIFICATION_PREFERENCES,
+  sanitizeNotificationPreferences,
+} from '../../shared/types/notifications';
 import { sanitizeFontPreferences } from '../../shared/font-sanitize';
 import type {
   DesktopPreferences,
@@ -86,6 +90,7 @@ export class DesktopStore {
       sourceAutoSave: false,
       renderFrameRateMode: 'native',
       ambientBackgroundMode: 'dynamic',
+      notifications: sanitizeNotificationPreferences(DEFAULT_NOTIFICATION_PREFERENCES),
       clientId: `desktop-${crypto.randomUUID()}`,
     };
   }
@@ -173,6 +178,12 @@ export class DesktopStore {
       merged.ambientBackgroundMode = isAmbientBackgroundMode(patch.ambientBackgroundMode)
         ? patch.ambientBackgroundMode
         : (current.ambientBackgroundMode ?? 'dynamic');
+    }
+    if ('notifications' in patch) {
+      merged.notifications = sanitizeNotificationPreferences(
+        patch.notifications,
+        sanitizeNotificationPreferences(current.notifications, DEFAULT_NOTIFICATION_PREFERENCES),
+      );
     }
     if ('fonts' in patch) {
       if (patch.fonts === undefined) {

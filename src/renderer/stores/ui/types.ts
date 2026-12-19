@@ -13,6 +13,8 @@ import type {
   FontPreferenceValue,
   LocalRuntimeLaunchMode,
   MarkdownReadingScale,
+  NotificationPreferences,
+  NotificationPreferencesPatch,
   PersistedRightPaneState,
   RightSideFsViewMode,
   RightSideModuleId,
@@ -84,6 +86,7 @@ export type SettingsSectionId =
   | 'appearance'
   | 'typography'
   | 'shortcuts'
+  | 'notifications'
   | 'models'
   | 'agents'
   | 'advanced'
@@ -409,6 +412,8 @@ export interface UiStoreState {
   onboardingCompleted: boolean;
   /** 本机守护进程运行时默认启动方式：`'ephemeral'`（直接启动）或 `'persistent'`（后台运行）。 */
   localLaunchMode: LocalRuntimeLaunchMode;
+  /** 跨平台系统通知与 macOS 刘海灵动岛偏好配置（`design/0073`）。 */
+  notifications: NotificationPreferences;
 
   /** 与 `rightOpen` 同步维护的 v1 检查器开关兼容镜像。 */
   inspectorOpen: boolean;
@@ -479,6 +484,8 @@ export interface UiStoreState {
   setOnboardingCompleted: (completed: boolean) => void;
   /** 切换本机运行时默认启动方式（`'ephemeral'` 直接启动 / `'persistent'` 后台运行）并异步持久化。 */
   setLocalLaunchMode: (mode: LocalRuntimeLaunchMode) => void;
+  /** 按局部补丁更新并持久化通知偏好配置（自动通过白名单清洗并热刷新主进程通知通道）。 */
+  updateNotificationPreferences: (patch: NotificationPreferencesPatch) => void;
 
   /** 展开或收起左侧固定边栏（展开时自动关闭 Hover Peek）并异步持久化。 */
   setSidebarOpen: (open: boolean) => void;

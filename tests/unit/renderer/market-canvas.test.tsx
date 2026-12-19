@@ -103,9 +103,10 @@ describe('Market 路由参数、偏好清洗与设置迁移基线', () => {
     );
   });
 
-  it('Settings 保持 4 组 × 13 项，extensions 迁出且保留全局指令、高阶能力、电脑操作与市场直达搜索项', () => {
-    expect(SETTINGS_NAV_SECTIONS).toHaveLength(13);
+  it('Settings 保持 4 组 × 14 项，extensions 迁出且保留通知、全局指令、高阶能力、电脑操作与市场直达搜索项', () => {
+    expect(SETTINGS_NAV_SECTIONS).toHaveLength(14);
     const ids = SETTINGS_NAV_SECTIONS.map((s) => s.id);
+    expect(ids).toContain('notifications');
     expect(ids).toContain('instructions');
     expect(ids).toContain('advanced');
     expect(ids).toContain('computer');

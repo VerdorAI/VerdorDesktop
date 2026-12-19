@@ -313,6 +313,10 @@ jobs:
               --arch="${EB_ARCH}"
           fi
           test -s "resources/computer-helper/computer-helper-manifest.json"
+          if [ "${EB_PLATFORM}" = "mac" ]; then
+            node scripts/build-notch-helper.mjs --arch="${EB_ARCH}"
+            test -s "resources/notch-helper/notch-helper-manifest.json"
+          fi
 
       - name: Package Desktop installer (${{ matrix.eb_platform }}/${{ matrix.eb_arch }})
         working-directory: VerdorDesktop

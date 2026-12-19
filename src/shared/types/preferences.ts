@@ -8,6 +8,7 @@
  */
 
 import type { BoardCardId } from '../board-preferences';
+import type { NotificationPreferences } from './notifications';
 import type { BambooCapabilitiesConfig__Output } from '../gen/verdor/core/v1/BambooCapabilitiesConfig';
 import type { CustomAcpProviderSummary, CustomAcpProviderSummary__Output } from '../gen/verdor/core/v1/CustomAcpProviderSummary';
 import type { DeleteCustomAcpProviderResponse__Output } from '../gen/verdor/core/v1/DeleteCustomAcpProviderResponse';
@@ -657,6 +658,30 @@ export function normalizeConfigSummaryResponse(
         raw?.supportedPlatformCapabilities ?? rawRecord?.supported_platform_capabilities;
       return Array.isArray(rawSupported) ? rawSupported.map((item) => String(item)) : [];
     })(),
+    ...(raw?.automationEnabled !== undefined || rawRecord?.automation_enabled !== undefined
+      ? { automationEnabled: Boolean(raw?.automationEnabled ?? rawRecord?.automation_enabled) }
+      : {}),
+    ...(raw?.automationWebhookEnabled !== undefined || rawRecord?.automation_webhook_enabled !== undefined
+      ? {
+          automationWebhookEnabled: Boolean(
+            raw?.automationWebhookEnabled ?? rawRecord?.automation_webhook_enabled,
+          ),
+        }
+      : {}),
+    ...(raw?.automationWebhookListenAddr !== undefined || rawRecord?.automation_webhook_listen_addr !== undefined
+      ? {
+          automationWebhookListenAddr: String(
+            raw?.automationWebhookListenAddr ?? rawRecord?.automation_webhook_listen_addr ?? '',
+          ),
+        }
+      : {}),
+    ...(raw?.automationMaxConcurrentRuns !== undefined || rawRecord?.automation_max_concurrent_runs !== undefined
+      ? {
+          automationMaxConcurrentRuns: Number(
+            raw?.automationMaxConcurrentRuns ?? rawRecord?.automation_max_concurrent_runs ?? 2,
+          ),
+        }
+      : {}),
   };
 }
 
@@ -1132,6 +1157,8 @@ export interface DesktopPreferences {
   customDaemonBinPath?: string;
   /** 市场画布右侧详情悬浮面板（`Market RSide`）的持久化基础宽度（像素，最小 360，见 `design/0037`）。 */
   marketDetailWidthPx?: number;
+  /** 跨平台系统通知与 macOS 刘海灵动岛非密偏好配置（`design/0073`）。 */
+  notifications?: NotificationPreferences;
 }
 
 // ==============================

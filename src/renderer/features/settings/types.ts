@@ -16,7 +16,9 @@ export type SettingsCapabilityGate =
   | 'localDaemonControl'
   | 'sshTunnel'
   | 'computerControl'
-  | 'nativeBrowser';
+  | 'nativeBrowser'
+  | 'nativeNotifications'
+  | 'macosNotch';
 
 // ==============================
 // 导出导览元数据与检索条目接口

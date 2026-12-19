@@ -34,6 +34,10 @@ extraResources:
     to: computer-helper
     filter:
       - "computer-helper-manifest.json"
+  - from: resources/notch-helper
+    to: notch-helper
+    filter:
+      - "notch-helper-manifest.json"
 
 afterPack: scripts/after-pack.cjs
 
@@ -44,13 +48,20 @@ publish:
 mac:
   icon: resources/icons/icon.icns
   category: public.app-category.developer-tools
+  extendInfo:
+    NSUserNotificationAlertStyle: banner
   signIgnore:
     - "Contents/Helpers/verdor-computer-helper$"
+    - "Contents/Helpers/verdor-notch-helper$"
   extraFiles:
     - from: resources/computer-helper/mac-${arch}
       to: Helpers
       filter:
         - "verdor-computer-helper"
+    - from: resources/notch-helper/mac-${arch}
+      to: Helpers
+      filter:
+        - "verdor-notch-helper"
   target:
     - dmg
     - zip
@@ -77,6 +88,8 @@ linux:
   icon: resources/icons/icon.png
   category: Development
   maintainer: VerdorAI <release@verdor.dev>
+  desktop:
+    StartupWMClass: verdor-desktop
   extraResources:
     - from: resources/computer-helper/linux-${arch}
       to: computer-helper

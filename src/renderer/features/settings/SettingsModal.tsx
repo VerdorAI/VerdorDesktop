@@ -44,6 +44,7 @@ import { ConversationsPrivacySection } from './sections/ConversationsPrivacySect
 import { DevicesConnectionSection } from './sections/DevicesConnectionSection';
 import { GlobalInstructionsSection } from './sections/GlobalInstructionsSection';
 import { ModelsProvidersSection } from './sections/ModelsProvidersSection';
+import { NotificationsSection } from './sections/NotificationsSection';
 import { ProjectsSection } from './sections/ProjectsSection';
 import { ShortcutsAboutSection } from './sections/ShortcutsAboutSection';
 import { ShortcutsSection } from './sections/ShortcutsSection';
@@ -112,6 +113,7 @@ const SETTINGS_VISUAL_ORDER = new Map<SettingsSectionId, number>(
       'appearance',
       'typography',
       'shortcuts',
+      'notifications',
       'devices',
       'models',
       'agents',
@@ -614,6 +616,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ activityBar, class
         return <TypographySection focusRowId={highlightedRowId} />;
       case 'shortcuts':
         return <ShortcutsSection focusRowId={highlightedRowId} />;
+      case 'notifications':
+        return <NotificationsSection focusRowId={highlightedRowId} />;
       case 'models':
         return <ModelsProvidersSection focusRowId={highlightedRowId} />;
       case 'agents':

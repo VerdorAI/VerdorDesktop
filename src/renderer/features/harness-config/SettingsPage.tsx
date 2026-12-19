@@ -114,6 +114,7 @@ const SETTINGS_SECTION_SET: ReadonlySet<string> = new Set<SettingsSectionId>([
   'appearance',
   'typography',
   'shortcuts',
+  'notifications',
   'models',
   'agents',
   'advanced',

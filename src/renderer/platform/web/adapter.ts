@@ -11,6 +11,7 @@ import type { Transport } from '@connectrpc/connect';
 import { normalizeUpdateChannel } from '@shared/contracts/apis/updater';
 import type {
   AutomationAPI,
+  DesktopNotificationsBridge,
   DesktopProjectBridge,
   DesktopUpdaterBridge,
   DesktopUsageBridge,
@@ -231,10 +232,15 @@ import type {
   WorktreeInfo__Output,
 } from '@shared/types/index';
 import type { BinaryTransport, TofuStore, YamuxClientOptions } from '@shared/relay';
+import {
+  DEFAULT_NOTIFICATION_PREFERENCES,
+  sanitizeNotificationPreferences,
+} from '@shared/types/notifications';
 import { UnsupportedInWebRuntimeError } from '../capabilities';
 import { establishWebConnection } from './connection';
 import { WebHubClient } from './hub-client';
 import type { BrowserHubRelaySession, BrowserWebSocketFactory } from './hub-relay-fetch';
+import { WebNotificationsBridge } from './notifications';
 import * as pluginRpc from './plugin-rpc';
 import { isVirtualRelayUrl, type ConnectEndpointConfig } from './rpc';
 import * as serviceRpc from './service-rpc';
@@ -324,6 +330,9 @@ export class WebConnectAdapter implements VerdorClient {
   /** 纯 Web SPA 已连设备服务版本检测、频道持久化与已授权远端升级桥接。 */
   readonly updater: DesktopUpdaterBridge;
 
+  /** 纯 Web SPA 浏览器原生通知桥接（零自动弹窗索权，仅在用户手势下申请权限）。 */
+  readonly notifications: DesktopNotificationsBridge;
+
   /** 纯静态 Web 运行时不接管操作系统 `verdor://` 自定义协议，诚实降级为 `undefined`。 */
   readonly deepLink: undefined = undefined;
 
@@ -338,6 +347,7 @@ export class WebConnectAdapter implements VerdorClient {
   readonly browser: undefined = undefined;
 
   private readonly updaterBridge: WebUpdaterBridge;
+  private readonly notificationsBridge: WebNotificationsBridge;
   private lastConnectConfig: ConnectionConfig | null = null;
   private connectionState: ConnectionState;
   private connectTransport: Transport | null = null;
@@ -489,10 +499,23 @@ export class WebConnectAdapter implements VerdorClient {
       now: options.now,
     });
     this.updater = this.updaterBridge;
+    this.notificationsBridge = new WebNotificationsBridge({
+      readPreferences: () =>
+        sanitizeNotificationPreferences(
+          this.memoryPreferences.notifications,
+          DEFAULT_NOTIFICATION_PREFERENCES,
+        ),
+      now: options.now,
+    });
+    this.notifications = this.notificationsBridge;
     this.streamHub.setInternalNoticeObserver((frame) => {
       if (frame.daemonUpdate) {
         this.updaterBridge.handleNoticeFrame(frame);
       }
+      this.notificationsBridge.handleNoticeFrame(
+        frame,
+        this.connectionState.handshake?.daemonId || undefined,
+      );
     });
   }
 
@@ -1652,6 +1675,7 @@ export class WebConnectAdapter implements VerdorClient {
       void activeRelay.close().catch(() => undefined);
     }
     this.updaterBridge.dispose();
+    this.notificationsBridge.dispose();
     this.hubClient.dispose();
     this.streamHub.dispose();
   }

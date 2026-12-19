@@ -10,6 +10,7 @@
 
 import * as React from 'react';
 import {
+  Bell,
   Bot,
   ChevronRight,
   FileText,
@@ -455,6 +456,8 @@ function renderNavIcon(iconName: string): React.ReactNode {
       return <Type className={cls} strokeWidth={1.75} />;
     case 'keyboard':
       return <Keyboard className={cls} strokeWidth={1.75} />;
+    case 'bell':
+      return <Bell className={cls} strokeWidth={1.75} />;
     case 'key-round':
       return <KeyRound className={cls} strokeWidth={1.75} />;
     case 'bot':

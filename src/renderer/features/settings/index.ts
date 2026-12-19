@@ -142,6 +142,10 @@ export {
   type ShortcutsSectionProps,
 } from './sections/ShortcutsSection';
 export {
+  NotificationsSection,
+  type NotificationsSectionProps,
+} from './sections/NotificationsSection';
+export {
   ShortcutsAboutSection,
   type ShortcutsAboutSectionProps,
 } from './sections/ShortcutsAboutSection';

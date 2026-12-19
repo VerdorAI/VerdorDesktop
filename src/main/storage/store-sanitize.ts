@@ -15,6 +15,10 @@ import type {
   RightSideModuleId,
 } from '../../shared/types';
 import { isAmbientBackgroundMode, resolveTimelinePreferences } from '../../shared/types/preferences';
+import {
+  DEFAULT_NOTIFICATION_PREFERENCES,
+  sanitizeNotificationPreferences,
+} from '../../shared/types/notifications';
 import { normalizeBoardLimit, normalizeBoardOrder } from '../../shared/board-preferences';
 import { sanitizeFontPreferences } from '../../shared/font-sanitize';
 
@@ -428,6 +432,12 @@ export function sanitizePreferences(
     sanitized.marketDetailWidthPx = Math.max(
       360,
       Math.min(1200, Math.round(input.marketDetailWidthPx)),
+    );
+  }
+  if (input.notifications !== undefined || defaults.notifications !== undefined) {
+    sanitized.notifications = sanitizeNotificationPreferences(
+      input.notifications,
+      defaults.notifications ?? DEFAULT_NOTIFICATION_PREFERENCES,
     );
   }
   const sanitizedFonts = sanitizeFontPreferences(input.fonts);

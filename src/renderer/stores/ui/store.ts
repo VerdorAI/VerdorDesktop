@@ -4,6 +4,10 @@
 
 import { create } from 'zustand';
 import { BOARD_CARD_ORDER, BOARD_STATUS_MIN } from '@shared/board-preferences';
+import {
+  DEFAULT_NOTIFICATION_PREFERENCES,
+  sanitizeNotificationPreferences,
+} from '@shared/types/notifications';
 import { resolveFontState, syncDocumentFonts } from '@/lib/fonts';
 import {
   INITIAL_AMBIENT_BACKGROUND_MODE,
@@ -123,6 +127,7 @@ export const useUiStore = create<UiStoreState>((set, get, api) => ({
   inspectorOpen: false,
   inspectorWidth: RIGHT_BASE_WIDTH_DEFAULT,
 
+  notifications: sanitizeNotificationPreferences(DEFAULT_NOTIFICATION_PREFERENCES),
   isWindowVisible: true,
   toasts: [],
 
@@ -211,6 +216,7 @@ export const useUiStore = create<UiStoreState>((set, get, api) => ({
       resolvedFonts,
       onboardingCompleted: false,
       localLaunchMode: INITIAL_LOCAL_LAUNCH_MODE,
+      notifications: sanitizeNotificationPreferences(DEFAULT_NOTIFICATION_PREFERENCES),
       isWindowVisible: true,
       toasts: [],
     });
