@@ -355,7 +355,6 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
     readonly hash: string;
     readonly nonce: number;
   } | null>(null);
-  const hasAutoExpandedHistoryRef = React.useRef(false);
   React.useEffect(() => {
     setManualHistoryMountId(null);
     setInfoCardOpen(false);
@@ -635,17 +634,15 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
     }
   }, [pane.sheetOpen, subView, ws]);
 
-  // 进入「历史」子视图时（桌面非移动断点且有项目根）自动展开宽屏镜像双栏视图（每次切入仅自动展开一次，不与用户手动收起冲突）。
+  // 仅同步「已展开」Sheet 下的哨兵路径：默认未打开 Sheet 时切至「历史」严禁自动弹出宽屏视图；
+  // 仅当 Sheet 本身已打开（例如从「变更」或「文件」保持展开态切入）时才切换至 `commit:history` 以隐藏重复标题条。
   React.useEffect(() => {
     if (subView !== 'history') {
-      hasAutoExpandedHistoryRef.current = false;
       setInfoCardOpen(false);
       return;
     }
-    if (!root || isMobileViewport || inlineDetail) return;
-    if (hasAutoExpandedHistoryRef.current) return;
-    hasAutoExpandedHistoryRef.current = true;
-    if (!pane.sheetOpen || pane.selectedItemPath !== HISTORY_SPLIT_SENTINEL) {
+    if (!pane.sheetOpen || !root || isMobileViewport || inlineDetail) return;
+    if (pane.selectedItemPath !== HISTORY_SPLIT_SENTINEL) {
       ui().selectItemForSheet(paneIdx, HISTORY_SPLIT_SENTINEL);
     }
   }, [inlineDetail, isMobileViewport, pane.selectedItemPath, pane.sheetOpen, paneIdx, root, subView, ui]);
@@ -763,11 +760,9 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
     setInfoCardOpen(false);
     if (tab === 'history') {
       ws().setGitSubView('history');
-      if (root && !isMobileViewport && !inlineDetail) {
-        hasAutoExpandedHistoryRef.current = true;
+      // 严格尊重当前 Sheet 开合状态：已打开则无缝切至历史双栏哨兵，未打开则保持紧凑单列不突然弹出。
+      if (pane.sheetOpen && root && !isMobileViewport && !inlineDetail) {
         ui().selectItemForSheet(paneIdx, HISTORY_SPLIT_SENTINEL);
-      } else {
-        ui().collapsePaneSheet(paneIdx);
       }
       return;
     }
@@ -796,7 +791,6 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
       setInfoCardOpen(true);
     } else if (!historySplitOpen && !inlineDetail) {
       // 折叠态点击提交行：直接弹出宽屏双栏 Sheet 并定位至该提交。
-      hasAutoExpandedHistoryRef.current = true;
       ui().selectItemForSheet(paneIdx, HISTORY_SPLIT_SENTINEL);
       setScrollToCommitRequest((prev) => ({ hash: commit.hash, nonce: (prev?.nonce ?? 0) + 1 }));
     }
@@ -817,7 +811,6 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
 
   const handleExpandHistorySplit = () => {
     if (!root || isMobileViewport) return;
-    hasAutoExpandedHistoryRef.current = true;
     ui().selectItemForSheet(paneIdx, HISTORY_SPLIT_SENTINEL);
   };
 
