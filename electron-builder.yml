@@ -89,7 +89,8 @@ linux:
   category: Development
   maintainer: VerdorAI <release@verdor.dev>
   desktop:
-    StartupWMClass: verdor-desktop
+    entry:
+      StartupWMClass: verdor-desktop
   extraResources:
     - from: resources/computer-helper/linux-${arch}
       to: computer-helper
