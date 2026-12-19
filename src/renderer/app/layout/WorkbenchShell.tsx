@@ -17,6 +17,7 @@ import { DiagnosticsModal } from '@/features/harness-config';
 import { FloatingBoardOverlay, RightSideStack } from '@/features/right-side';
 import { resolveFloatingBoardMetrics } from '@/features/right-side/board/boardPlacement';
 import { SettingsModal } from '@/features/settings';
+import { WorkspaceSidebarPanel } from '@/features/projects';
 import { ActivityBar, EditSessionModal, SidebarHoverPeek, SidebarPanel } from '@/features/sidebar';
 import { dismissTopmostEscapeLayer, isMacPlatform, registerKeybindings } from '@/lib/keybindings';
 import { detectRuntime, getVerdorClient } from '@/platform/runtime';
@@ -250,6 +251,10 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
         description: '展开 / 收起右侧面板',
         allowInInput: true,
         handler: () => {
+          if (pathnameRef.current.endsWith('/projects')) {
+            useUiStore.getState().pushToast('当前画板仅支持直接对话，右侧面板请在首页对话中使用');
+            return;
+          }
           if (!pathnameRef.current.includes('/sessions/')) {
             useUiStore.getState().pushToast('开启对话后可使用右侧协作面板');
             return;
@@ -366,7 +371,8 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
 
   const isMarketRoute = location.pathname.endsWith('/market');
   const isUsageRoute = location.pathname.endsWith('/usage');
-  const hasOwnTitleBar = isMarketRoute || isUsageRoute;
+  const isProjectsRoute = location.pathname.endsWith('/projects');
+  const hasOwnTitleBar = isMarketRoute || isUsageRoute || isProjectsRoute;
   const isSessionRoute = location.pathname.includes('/sessions/');
   // 未开启对话（欢迎空态/新对话草稿页）及独立全屏页/市场/用量画布禁止展示与挂载右侧协作面板。
   // Act III 丝绒同步编排（对齐 0061 v7）：新建会话进入路由瞬间即与 BootstrapTimeline 折叠动画同步展开
@@ -597,7 +603,15 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
                   transition: sidebarExitTransition,
                 }}
               >
-                <SidebarPanel integrated onCollapse={() => setSidebarOpen(false)} className="h-full" />
+                {isProjectsRoute ? (
+                  <WorkspaceSidebarPanel
+                    integrated
+                    onCollapse={() => setSidebarOpen(false)}
+                    className="h-full"
+                  />
+                ) : (
+                  <SidebarPanel integrated onCollapse={() => setSidebarOpen(false)} className="h-full" />
+                )}
               </m.div>
             ) : null}
           </AnimatePresence>
@@ -608,7 +622,22 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
       ) : null}
 
       {!isNarrowViewport && !holdSidebarForWelcomeIntro && !sidebarOpen ? (
-        <SidebarHoverPeek enabled onPinSidebar={() => setSidebarOpen(true)} />
+        <SidebarHoverPeek
+          enabled
+          onPinSidebar={() => setSidebarOpen(true)}
+          renderContent={
+            isProjectsRoute
+              ? ({ onPinSidebar, onOverlayLockChange }) => (
+                  <WorkspaceSidebarPanel
+                    isPeek
+                    onPinSidebar={onPinSidebar}
+                    onOverlayLockChange={onOverlayLockChange}
+                    onNavigateDone={() => useUiStore.getState().setSidebarPeekOpen(false)}
+                  />
+                )
+              : undefined
+          }
+        />
       ) : null}
 
       {macWorkbench && !holdSidebarForWelcomeIntro ? (
@@ -629,11 +658,19 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
         <Drawer open={mobileSidebarOpen} onOpenChange={setMobileSidebarOpen}>
           <DrawerContent side="left" showCloseButton={false} className="p-0">
             <DrawerTitle className="sr-only">幽篁导航侧边栏</DrawerTitle>
-            <SidebarPanel
-              inDrawer
-              onCollapse={() => setMobileSidebarOpen(false)}
-              onNavigateDone={() => setMobileSidebarOpen(false)}
-            />
+            {isProjectsRoute ? (
+              <WorkspaceSidebarPanel
+                inDrawer
+                onCollapse={() => setMobileSidebarOpen(false)}
+                onNavigateDone={() => setMobileSidebarOpen(false)}
+              />
+            ) : (
+              <SidebarPanel
+                inDrawer
+                onCollapse={() => setMobileSidebarOpen(false)}
+                onNavigateDone={() => setMobileSidebarOpen(false)}
+              />
+            )}
           </DrawerContent>
         </Drawer>
       ) : null}
@@ -664,7 +701,7 @@ WorkbenchShell.displayName = 'WorkbenchShell';
 // 私有视口读取与路径解析辅助
 // ==============================
 
-/** 判断当前路由是否允许展示并挂载右侧协作面板（显式排除用量、市场、工作区、设置、连接页及欢迎/归档查看态）。 */
+/** 判断当前路由是否允许展示并挂载右侧协作面板（显式排除用量、市场、项目管理、工作区、设置、连接页及欢迎/归档查看态）。 */
 export function isRightSideRouteVisible(pathname: string, viewingHistory: boolean): boolean {
   return (
     pathname.includes('/sessions/') &&
@@ -673,6 +710,7 @@ export function isRightSideRouteVisible(pathname: string, viewingHistory: boolea
     !pathname.endsWith('/settings') &&
     !pathname.endsWith('/market') &&
     !pathname.endsWith('/usage') &&
+    !pathname.endsWith('/projects') &&
     pathname !== '/connect'
   );
 }

@@ -61,6 +61,7 @@ import {
   type RollbackSessionResponse__Output,
   type SendSessionCommandInput,
   type SendSessionCommandResponse__Output,
+  type SessionRecapTagChange__Output,
   type SessionRightSideRecordDto,
   type SessionSummary__Output,
   type SessionTagDefinition__Output,
@@ -74,6 +75,32 @@ import {
 import { logMainWarn } from '../../app/logger';
 import { formatGrpcError, type GrpcClientPool } from '../client-pool';
 import type { RpcStreamHub } from '../stream-hub';
+
+function normalizeSessionRecap(
+  raw?: GetSessionSnapshotResponse__Output['recap'] | null,
+): GetSessionSnapshotResponse__Output['recap'] {
+  if (!raw) return null;
+  const rawChanges = Array.isArray(raw.appliedTagChanges) ? raw.appliedTagChanges : [];
+  const appliedTagChanges: SessionRecapTagChange__Output[] = rawChanges.map((item) => ({
+    tagId: String(item?.tagId ?? ''),
+    name: String(item?.name ?? ''),
+    icon: String(item?.icon ?? ''),
+    colorToken: String(item?.colorToken ?? ''),
+    action: String(item?.action ?? ''),
+    reason: String(item?.reason ?? ''),
+  }));
+  return {
+    throughTurnId: String(raw.throughTurnId ?? ''),
+    throughSeq: String(raw.throughSeq ?? '0'),
+    generatedUnixMs: String(raw.generatedUnixMs ?? '0'),
+    partial: raw.partial === true,
+    done: Array.isArray(raw.done) ? raw.done : [],
+    next: Array.isArray(raw.next) ? raw.next : [],
+    blockers: Array.isArray(raw.blockers) ? raw.blockers : [],
+    nextActions: Array.isArray(raw.nextActions) ? raw.nextActions : [],
+    appliedTagChanges,
+  };
+}
 
 function normalizeSessionRightSideState(
   raw?: SessionRightSideState__Output | null,
@@ -113,6 +140,7 @@ function buildCreateSessionPayload(req: CreateSessionInput) {
     spawnPurpose: req.spawnPurpose ?? '',
     ...(req.providerId ? { providerId: req.providerId } : {}),
     ...(req.accountId ? { accountId: req.accountId } : {}),
+    ...(req.workspaceId ? { workspaceId: req.workspaceId } : {}),
   };
 }
 
@@ -406,7 +434,7 @@ export class SessionRpcService {
             oldestMessageSeq: res.oldestMessageSeq || '0',
             externalSubagents: res.externalSubagents ?? [],
             availableCommands: res.availableCommands ?? [],
-            recap: res.recap ?? null,
+            recap: normalizeSessionRecap(res.recap),
             recapStatus: res.recapStatus ?? null,
             continuationMarkers: Array.isArray(res.continuationMarkers)
               ? res.continuationMarkers.map((item) => normalizeContinuationMarkerProto(item))
@@ -450,7 +478,7 @@ export class SessionRpcService {
           err
             ? reject(formatGrpcError(err))
             : resolve({
-                recap: res?.recap ?? null,
+                recap: normalizeSessionRecap(res?.recap),
                 status: res?.status ?? null,
               }),
       );

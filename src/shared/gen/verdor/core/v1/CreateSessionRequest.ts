@@ -23,6 +23,7 @@ export interface CreateSessionRequest {
   'providerId'?: (string);
   'titleIsPreview'?: (boolean);
   'accountId'?: (string);
+  'workspaceId'?: (string);
 }
 
 export interface CreateSessionRequest__Output {
@@ -44,4 +45,5 @@ export interface CreateSessionRequest__Output {
   'providerId': (string);
   'titleIsPreview': (boolean);
   'accountId': (string);
+  'workspaceId': (string);
 }

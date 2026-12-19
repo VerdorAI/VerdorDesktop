@@ -9,6 +9,8 @@ export interface WorkspacePreset {
   'revision'?: (number | string | Long);
   'createdUnixMs'?: (number | string | Long);
   'updatedUnixMs'?: (number | string | Long);
+  'description'?: (string);
+  'pinned'?: (boolean);
 }
 
 export interface WorkspacePreset__Output {
@@ -18,4 +20,6 @@ export interface WorkspacePreset__Output {
   'revision': (string);
   'createdUnixMs': (string);
   'updatedUnixMs': (string);
+  'description': (string);
+  'pinned': (boolean);
 }

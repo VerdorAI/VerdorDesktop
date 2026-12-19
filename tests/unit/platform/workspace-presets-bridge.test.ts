@@ -2,9 +2,11 @@ import { describe, expect, it, vi } from 'vitest';
 import { registerProjectIpc } from '../../../src/main/ipc/project.ipc';
 import { VerdorRpcFacade } from '../../../src/main/rpc/facade';
 import { ProjectRpcService } from '../../../src/main/rpc/services/project.service';
+import { SessionRpcService } from '../../../src/main/rpc/services/session.service';
 import { projectApi } from '../../../src/preload/namespaces/project.api';
 import { WebConnectAdapter } from '../../../src/renderer/platform/web/adapter';
 import type { DesktopProjectBridge } from '../../../src/shared/contracts/apis/project.api';
+import { normalizeSessionSummary } from '../../../src/shared/types/session';
 
 const handlers = vi.hoisted(() => new Map<string, (event: object, req: unknown) => unknown>());
 vi.mock('electron', () => ({
@@ -13,9 +15,18 @@ vi.mock('electron', () => ({
 }));
 
 const version = { workspaceId: 'w', expectedRevision: '9007199254740993' };
-const save = { ...version, name: 'Demo', repoIds: ['z', 'b', 'a', 'c'] };
+const save = { ...version, name: 'Demo', description: '跨仓联调', pinned: true, repoIds: ['z', 'b', 'a', 'c'] };
 const add = { ...version, sessionId: 's', expectedProjectId: 'p' };
-const preset = { workspaceId: 'w', revision: '9007199254740994', name: save.name, repoIds: save.repoIds };
+const preset = {
+  workspaceId: 'w',
+  revision: '9007199254740994',
+  name: save.name,
+  description: save.description,
+  pinned: save.pinned,
+  repoIds: save.repoIds,
+  createdUnixMs: '100',
+  updatedUnixMs: '200',
+};
 const project = { projectId: 'p' };
 const result = { project, addedRepoIds: ['z', 'a'], existingRepoIds: ['b', 'c'] };
 
@@ -81,9 +92,22 @@ describe.each(['Electron', 'Web'])('%s 工作区桥接', (runtime) => {
 
   it('补齐默认数组与布尔值', async () => {
     const { api } = setup(runtime, {
-      ListWorkspacePresets: {}, DeleteWorkspacePreset: {}, AddWorkspaceToSession: { project },
+      ListWorkspacePresets: { presets: [{ workspaceId: 'draft', name: 'Draft', revision: '1' }] },
+      DeleteWorkspacePreset: {},
+      AddWorkspaceToSession: { project },
     });
-    await expect(api.listWorkspacePresets()).resolves.toEqual([]);
+    await expect(api.listWorkspacePresets()).resolves.toEqual([
+      {
+        workspaceId: 'draft',
+        name: 'Draft',
+        description: '',
+        pinned: false,
+        repoIds: [],
+        revision: '1',
+        createdUnixMs: '0',
+        updatedUnixMs: '0',
+      },
+    ]);
     await expect(api.deleteWorkspacePreset(version)).resolves.toBe(false);
     await expect(api.addWorkspaceToSession(add)).resolves.toEqual({ project, addedRepoIds: [], existingRepoIds: [] });
   });
@@ -97,5 +121,53 @@ describe.each(['Electron', 'Web'])('%s 工作区桥接', (runtime) => {
   it('旧节点错误不冒充空清单', async () => {
     const { api } = setup(runtime, { ListWorkspacePresets: new Error('unsupported') });
     await expect(api.listWorkspacePresets()).rejects.toThrow(/unimplemented/i);
+  });
+});
+
+describe('CreateSession workspaceId 双运行时透传与归一化', () => {
+  it('Electron 主进程 RPC 与 Web Connect-Web 均透传 workspaceId 并归一化返回', async () => {
+    const req = {
+      harnessKind: 'HARNESS_KIND_BAMBOO' as const,
+      title: '工作区新会话',
+      repoIds: ['repo-1'],
+      workspaceId: 'ws-canvas-1',
+    };
+
+    // 1. Electron Main SessionRpcService
+    const grpcCalls: unknown[] = [];
+    const sessionSvc = new SessionRpcService({
+      require: () => ({
+        session: {
+          createSession: (
+            payload: unknown,
+            _meta: unknown,
+            _opts: unknown,
+            done: (err: unknown, res?: object) => void,
+          ) => {
+            grpcCalls.push(payload);
+            done(null, { session: { sessionId: 's-1', workspaceId: 'ws-canvas-1' } });
+          },
+        },
+        buildMetadata: () => ({}),
+        buildCallOptions: () => ({}),
+      }),
+    } as unknown as ConstructorParameters<typeof SessionRpcService>[0]);
+    const electronRes = await sessionSvc.createSession(req);
+    expect(grpcCalls[0]).toMatchObject({ workspaceId: 'ws-canvas-1' });
+    expect(electronRes.workspaceId).toBe('ws-canvas-1');
+
+    // 2. Web Connect-Web adapter
+    const webBodies: unknown[] = [];
+    const adapter = new WebConnectAdapter({
+      fetchImpl: async (_url, init) => {
+        webBodies.push(JSON.parse(String(init?.body)));
+        return Response.json({ session: { session_id: 's-2', workspace_id: 'ws-canvas-1' } });
+      },
+    });
+    Object.assign(adapter, { connectBaseUrl: 'https://node' });
+    const webRes = await adapter.createSession(req);
+    expect(webBodies[0]).toMatchObject({ workspaceId: 'ws-canvas-1' });
+    expect(webRes.workspaceId).toBe('ws-canvas-1');
+    expect(normalizeSessionSummary({ sessionId: 's-3' }).workspaceId).toBe('');
   });
 });

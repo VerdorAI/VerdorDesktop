@@ -1038,6 +1038,7 @@ export class WebStreamHub {
       spawnPurpose: req.spawnPurpose ?? '',
       ...(req.providerId ? { providerId: req.providerId } : {}),
       ...(req.accountId ? { accountId: req.accountId } : {}),
+      ...(req.workspaceId ? { workspaceId: req.workspaceId } : {}),
     });
 
     try {

@@ -7,6 +7,8 @@ export interface SaveWorkspacePresetRequest {
   'expectedRevision'?: (number | string | Long);
   'name'?: (string);
   'repoIds'?: (string)[];
+  'description'?: (string);
+  'pinned'?: (boolean);
 }
 
 export interface SaveWorkspacePresetRequest__Output {
@@ -14,4 +16,6 @@ export interface SaveWorkspacePresetRequest__Output {
   'expectedRevision': (string);
   'name': (string);
   'repoIds': (string)[];
+  'description': (string);
+  'pinned': (boolean);
 }

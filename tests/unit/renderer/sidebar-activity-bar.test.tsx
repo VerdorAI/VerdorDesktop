@@ -2,6 +2,7 @@ import * as React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ActivityBar, SidebarPanel } from '@/features/sidebar';
+import { useArchiveStore } from '@/stores/archive.store';
 import { useConnectionStore } from '@/stores/connection.store';
 import { ACTIVITY_BAR_WIDTH, useUiStore } from '@/stores/ui.store';
 import { useProjectStore } from '@/stores/project.store';
@@ -51,6 +52,7 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   mockPathname.value = '/nodes/demo';
+  useArchiveStore.setState(useArchiveStore.getInitialState(), true);
   useProjectStore.setState(useProjectStore.getInitialState(), true);
   useSessionStore.setState(useSessionStore.getInitialState(), true);
   navigate.mockReset();
@@ -67,7 +69,7 @@ describe('桌面活动栏与会话栏', () => {
     expect(useUiStore.getState().sidebarQuery).toBe('原筛选');
   });
 
-  it.each(['market', 'usage'])('先关闭设置再打开 %s', (action) => {
+  it.each(['projects', 'market', 'usage'])('先关闭设置再打开 %s', (action) => {
     useConnectionStore.setState({ activeNodeId: 'demo' });
     navigate.mockImplementation(() => expect(useUiStore.getState().settingsModalOpen).toBe(false));
     clickInSettings(action);
@@ -123,12 +125,30 @@ describe('桌面活动栏与会话栏', () => {
       to: '/nodes/$nodeId',
       params: { nodeId: 'demo' },
     });
+
+    mockPathname.value = '/nodes/demo/projects';
+    useSessionStore.setState({ activeSessionId: 's-99' });
+    clickActivity('home', false);
+    expect(navigate).toHaveBeenLastCalledWith({
+      to: '/nodes/$nodeId/sessions/$sessionId',
+      params: { nodeId: 'demo', sessionId: 's-99' },
+    });
   });
 
-  it('项目入口清空搜索并切换筛选', () => {
-    useUiStore.setState({ sidebarOpen: true, sidebarQuery: '原筛选', sidebarKindFilter: 'free' });
-    clickInSettings('projects');
-    expect(useUiStore.getState()).toMatchObject({ sidebarKindFilter: 'project', sidebarQuery: '' });
+  it('项目管理入口关闭归档视图并跳转至 /nodes/$nodeId/projects，路由匹配时高亮', () => {
+    useConnectionStore.setState({ activeNodeId: 'demo' });
+    useArchiveStore.setState({ viewing: true });
+    clickActivity('projects', false);
+    expect(useArchiveStore.getState().viewing).toBe(false);
+    expect(navigate).toHaveBeenCalledWith({
+      to: '/nodes/$nodeId/projects',
+      params: { nodeId: 'demo' },
+    });
+
+    mockPathname.value = '/nodes/demo/projects';
+    const projectsBar = renderToStaticMarkup(<ActivityBar settings={false} />);
+    expect(projectsBar).toMatch(/data-slot="activity-projects"[^>]*aria-current="page"/);
+    expect(projectsBar).not.toMatch(/data-slot="activity-home"[^>]*aria-current="page"/);
   });
 
   it('新对话按钮位于顶栏 Logo 右侧，筛选条已移除，抽屉与预览保留全局入口', () => {

@@ -1,0 +1,606 @@
+/**
+ * `[Renderer]` 项目管理画板专属 240px 左侧虚拟工作区导航栏组件（对应 `/nodes/$nodeId/projects`）。
+ *
+ * @remarks
+ * 与 {@link @/features/sidebar#SidebarPanel} 共享同一套 `WorkbenchShell` 240px 槽位、
+ * macOS 红绿灯安全留白、`ResizeHandle` 拖拽调宽与 `NodeSwitcher` 底部收口，
+ * 中部按「已置顶 / 全部工作区 / 草稿」三段组织虚拟工作区，每行固定 `54px` 恒高并挂载 `StatusSpine`。
+ */
+
+import * as React from 'react';
+import { useLocation, useNavigate } from '@tanstack/react-router';
+import {
+  Moon,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Pin,
+  Plus,
+  Search,
+  Settings,
+  Sun,
+} from 'lucide-react';
+import type { RegisteredRepo__Output, WorkspacePreset__Output } from '@shared/types/index';
+import { Button } from '@/components/ui/button';
+import { floatingShellVariants } from '@/components/ui/floating-panel';
+import { ResizeHandle } from '@/components/ui/resize-handle';
+import { StatusSpine } from '@/components/ui/status-badge';
+import { useHoverPlate } from '@/components/ui/useHoverPlate';
+import { NodeSwitcher } from '@/features/sidebar';
+import { formatRelativeTime } from '@/lib/format';
+import { isMacPlatform } from '@/lib/keybindings';
+import { cn } from '@/lib/utils';
+import { getPlatformCapabilities } from '@/platform/runtime';
+import { useConnectionStore } from '@/stores/connection.store';
+import { useProjectStore } from '@/stores/project.store';
+import { useSessionStore } from '@/stores/session.store';
+import {
+  ACTIVITY_BAR_WIDTH,
+  SIDEBAR_WIDTH_MAX,
+  SIDEBAR_WIDTH_MIN,
+  useUiStore,
+} from '@/stores/ui.store';
+import { useWorkspaceCanvasStore } from '@/stores/workspace-canvas.store';
+import type { WorkspaceSidebarPanelProps } from './types';
+import {
+  deriveWorkspaceActivityState,
+  groupWorkspaces,
+  resolveWorkspaceMeta,
+  resolveWorkspaceSessions,
+  type WorkspaceActivityState,
+} from './workspaceCanvasHelpers';
+import { CreateWorkspaceDialog } from './WorkspaceModals';
+
+// ==============================
+// 私有状态映射辅助
+// ==============================
+
+function spineToneForActivity(
+  state: WorkspaceActivityState,
+): 'primary' | 'amber' | 'lapis' | 'none' {
+  if (state === 'running') return 'primary';
+  if (state === 'attention') return 'amber';
+  if (state === 'unread') return 'lapis';
+  return 'none';
+}
+
+// ==============================
+// 导出工作区侧栏组件
+// ==============================
+
+/**
+ * `[Renderer]` 项目管理画板专属 240px 左侧虚拟工作区列表栏。
+ */
+export const WorkspaceSidebarPanel: React.FC<WorkspaceSidebarPanelProps> = ({
+  integrated = false,
+  inDrawer = false,
+  isPeek = false,
+  onCollapse,
+  onNavigateDone,
+  onPinSidebar,
+  onOverlayLockChange,
+  className,
+}) => {
+  const navigate = useNavigate();
+  const location = useLocation();
+
+  const resolvedTheme = useUiStore((s) => s.resolvedTheme);
+  const setTheme = useUiStore((s) => s.setTheme);
+  const toggleSidebar = useUiStore((s) => s.toggleSidebar);
+  const sidebarWidth = useUiStore((s) => s.sidebarWidth);
+  const setSidebarWidth = useUiStore((s) => s.setSidebarWidth);
+  const setCommandPaletteOpen = useUiStore((s) => s.setCommandPaletteOpen);
+  const settingsModalOpen = useUiStore((s) => s.settingsModalOpen);
+  const sessionReadSeq = useUiStore((s) => s.sessionReadSeq);
+  const pushToast = useUiStore((s) => s.pushToast);
+
+  const activeNodeId = useConnectionStore((s) => s.activeNodeId);
+  const nodeKey = activeNodeId || 'default';
+
+  const workspacePresets = useProjectStore((s) => s.workspacePresets);
+  const registeredRepos = useProjectStore((s) => s.registeredRepos);
+  const projectsById = useProjectStore((s) => s.projectsById);
+  const loadingPresets = useProjectStore((s) => s.loadingPresets);
+  const loadWorkspacePresets = useProjectStore((s) => s.loadWorkspacePresets);
+  const loadRegisteredRepos = useProjectStore((s) => s.loadRegisteredRepos);
+  const saveWorkspacePreset = useProjectStore((s) => s.saveWorkspacePreset);
+
+  const sessions = useSessionStore((s) => s.sessions);
+  const pendingApprovalBySession = useSessionStore((s) => s.pendingApprovalBySession);
+
+  const localMetaByWorkspaceId = useWorkspaceCanvasStore(
+    (s) => s.localMetaByNode[nodeKey],
+  );
+  const setLocalWorkspaceMeta = useWorkspaceCanvasStore((s) => s.setLocalWorkspaceMeta);
+
+  const [query, setQuery] = React.useState('');
+  const [createOpen, setCreateOpen] = React.useState(false);
+  const [nodeSwitcherLocked, setNodeSwitcherLocked] = React.useState(false);
+  const listHoverPlate = useHoverPlate();
+
+  React.useEffect(() => {
+    void loadRegisteredRepos();
+    void loadWorkspacePresets();
+  }, [activeNodeId, loadRegisteredRepos, loadWorkspacePresets]);
+
+  React.useEffect(() => {
+    onOverlayLockChange?.(createOpen || nodeSwitcherLocked);
+  }, [createOpen, nodeSwitcherLocked, onOverlayLockChange]);
+
+  React.useEffect(() => {
+    return () => {
+      onOverlayLockChange?.(false);
+    };
+  }, [onOverlayLockChange]);
+
+  // 组件卸载时清理拖拽监听
+  const resizeCleanupRef = React.useRef<(() => void) | null>(null);
+  React.useEffect(() => {
+    return () => {
+      resizeCleanupRef.current?.();
+      resizeCleanupRef.current = null;
+    };
+  }, []);
+
+  const searchObj = (location.search ?? {}) as {
+    ws?: string;
+    tab?: 'overview' | 'changes' | 'board';
+  };
+
+  const reposById = React.useMemo<Record<string, RegisteredRepo__Output>>(() => {
+    const map: Record<string, RegisteredRepo__Output> = {};
+    for (const repo of registeredRepos) {
+      map[repo.repoId] = repo;
+    }
+    return map;
+  }, [registeredRepos]);
+
+  const grouped = React.useMemo(
+    () => groupWorkspaces(workspacePresets, query, reposById, localMetaByWorkspaceId),
+    [localMetaByWorkspaceId, query, reposById, workspacePresets],
+  );
+
+  const defaultSelectedWsId =
+    grouped.pinned[0]?.workspaceId ??
+    grouped.active[0]?.workspaceId ??
+    grouped.drafts[0]?.workspaceId ??
+    workspacePresets[0]?.workspaceId ??
+    '';
+
+  const activeWsId =
+    searchObj.ws && workspacePresets.some((w) => w.workspaceId === searchObj.ws)
+      ? searchObj.ws
+      : defaultSelectedWsId;
+
+  const capabilities = getPlatformCapabilities();
+  const isElectron = capabilities.runtime === 'electron';
+  const commandPaletteHint = React.useMemo(
+    () => (isMacPlatform() ? '⌘K' : 'Ctrl+K'),
+    [],
+  );
+  const showTrafficLightSpacer = isElectron && !integrated;
+  const enableHeaderDragRegion = isElectron && !inDrawer && !isPeek;
+  const canResize = integrated && !inDrawer && !isPeek;
+
+  const handleStartResize = React.useCallback(
+    (event: React.MouseEvent<HTMLDivElement>) => {
+      if (!canResize) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (typeof document === 'undefined' || typeof window === 'undefined') return;
+
+      document.body.classList.add('resizing-col');
+      useUiStore.getState().setSidebarDragging(true);
+
+      const handleMove = (moveEvent: MouseEvent) => {
+        const nextWidth = Math.max(
+          SIDEBAR_WIDTH_MIN,
+          Math.min(SIDEBAR_WIDTH_MAX, Math.round(moveEvent.clientX - ACTIVITY_BAR_WIDTH)),
+        );
+        setSidebarWidth(nextWidth);
+      };
+
+      const cleanup = () => {
+        document.body.classList.remove('resizing-col');
+        useUiStore.getState().setSidebarDragging(false);
+        window.removeEventListener('mousemove', handleMove);
+        window.removeEventListener('mouseup', cleanup);
+        window.removeEventListener('blur', cleanup);
+        if (resizeCleanupRef.current === cleanup) {
+          resizeCleanupRef.current = null;
+        }
+      };
+
+      resizeCleanupRef.current?.();
+      resizeCleanupRef.current = cleanup;
+      window.addEventListener('mousemove', handleMove);
+      window.addEventListener('mouseup', cleanup);
+      window.addEventListener('blur', cleanup);
+    },
+    [canResize, setSidebarWidth],
+  );
+
+  const handleSelectWorkspace = React.useCallback(
+    (workspaceId: string) => {
+      if (!activeNodeId) return;
+      void navigate({
+        to: '/nodes/$nodeId/projects',
+        params: { nodeId: activeNodeId },
+        search: {
+          ws: workspaceId,
+          ...(searchObj.tab ? { tab: searchObj.tab } : {}),
+        },
+      });
+      onNavigateDone?.();
+    },
+    [activeNodeId, navigate, onNavigateDone, searchObj.tab],
+  );
+
+  const handleCreateWorkspace = React.useCallback(
+    async (payload: { readonly name: string; readonly description: string; readonly repoIds: string[] }) => {
+      const saved = await saveWorkspacePreset({
+        workspaceId: '',
+        expectedRevision: '0',
+        name: payload.name,
+        repoIds: payload.repoIds,
+        description: payload.description,
+        pinned: false,
+      });
+      // 若旧版守护进程忽略了 description 字段，自动回落至本地兜底元数据
+      if (payload.description && !(saved.description ?? '').trim()) {
+        setLocalWorkspaceMeta(nodeKey, saved.workspaceId, {
+          description: payload.description,
+        });
+      }
+      pushToast(`已创建工作区「${saved.name}」`);
+      handleSelectWorkspace(saved.workspaceId);
+    },
+    [handleSelectWorkspace, nodeKey, pushToast, saveWorkspacePreset, setLocalWorkspaceMeta],
+  );
+
+  const handleOpenNodes = React.useCallback(() => {
+    if (activeNodeId) {
+      useUiStore.getState().openSettingsModal('devices');
+    } else {
+      void navigate({ to: '/connect' });
+    }
+    onNavigateDone?.();
+  }, [activeNodeId, navigate, onNavigateDone]);
+
+  const handleOpenSettings = React.useCallback(() => {
+    if (activeNodeId) {
+      useUiStore.getState().openSettingsModal('appearance');
+    } else {
+      void navigate({ to: '/connect' });
+    }
+    onNavigateDone?.();
+  }, [activeNodeId, navigate, onNavigateDone]);
+
+  const renderGroup = (
+    label: string,
+    items: readonly WorkspacePreset__Output[],
+    isDraftGroup = false,
+  ) => {
+    if (items.length === 0) return null;
+    return (
+      <div key={label} className="space-y-0.5">
+        <div className="flex items-center justify-between px-2 pt-3 pb-1 text-[11px] font-medium text-muted-foreground first:pt-1.5">
+          <span>{label}</span>
+          <span className="inline-flex items-center gap-1.5 font-mono text-[10.5px] opacity-80">
+            {isDraftGroup ? (
+              <span
+                aria-hidden="true"
+                className="size-1.5 rounded-full bg-muted-foreground/45"
+              />
+            ) : null}
+            <span>{items.length}</span>
+          </span>
+        </div>
+
+        {items.map((ws) => {
+          const meta = resolveWorkspaceMeta(ws, localMetaByWorkspaceId?.[ws.workspaceId]);
+          const related = resolveWorkspaceSessions(ws, sessions, projectsById);
+          const activity = deriveWorkspaceActivityState(
+            related,
+            pendingApprovalBySession,
+            sessionReadSeq,
+          );
+          const runningCnt = related.filter(
+            (s) => s.turnStatus === 'TURN_STATUS_RUNNING',
+          ).length;
+          const attnCnt = related.filter(
+            (s) =>
+              (pendingApprovalBySession[s.sessionId] ?? 0) > 0 ||
+              s.turnStatus === 'TURN_STATUS_FAILED',
+          ).length;
+
+          const metaParts = [
+            ws.repoIds.length > 0 ? `${ws.repoIds.length} 个项目` : '未关联项目',
+          ];
+          if (runningCnt > 0) metaParts.push(`${runningCnt} 进行中`);
+          else if (attnCnt > 0) metaParts.push(`${attnCnt} 待处理`);
+
+          const updatedMs =
+            Number.parseInt(String(ws.updatedUnixMs || ws.createdUnixMs || '0'), 10) || 0;
+          const isSelected = ws.workspaceId === activeWsId;
+
+          return (
+            <button
+              key={ws.workspaceId}
+              type="button"
+              data-slot="workspace-sidebar-row"
+              data-workspace-id={ws.workspaceId}
+              aria-current={isSelected ? 'page' : undefined}
+              onClick={() => handleSelectWorkspace(ws.workspaceId)}
+              onMouseEnter={(event) => listHoverPlate.moveTo(event.currentTarget)}
+              onFocus={(event) => listHoverPlate.moveTo(event.currentTarget)}
+              className={cn(
+                'relative z-[1] flex h-[54px] w-full cursor-pointer flex-col justify-center gap-0.5 rounded-lg pr-2.5 pl-3 text-left tx-fast',
+                isSelected && 'bg-sidebar-accent',
+              )}
+            >
+              <StatusSpine
+                tone={spineToneForActivity(activity)}
+                pulse={activity === 'running'}
+                className="top-2.5 bottom-2.5"
+              />
+              <div className="flex min-w-0 items-center gap-1.5">
+                <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-foreground">
+                  {ws.name}
+                </span>
+                <span className="shrink-0 font-mono text-[10.5px] text-muted-foreground">
+                  {formatRelativeTime(updatedMs)}
+                </span>
+              </div>
+              <div className="flex min-w-0 items-center gap-1.5 text-[11px] text-muted-foreground">
+                <span className="min-w-0 flex-1 truncate">{metaParts.join(' · ')}</span>
+                {meta.pinned ? (
+                  <Pin
+                    className="size-3 shrink-0 text-muted-foreground/70"
+                    strokeWidth={1.75}
+                    aria-hidden="true"
+                  />
+                ) : null}
+              </div>
+            </button>
+          );
+        })}
+      </div>
+    );
+  };
+
+  const hasAnyMatches =
+    grouped.pinned.length > 0 || grouped.active.length > 0 || grouped.drafts.length > 0;
+
+  return (
+    <aside
+      data-slot="workspace-sidebar-panel"
+      data-integrated={integrated ? 'true' : 'false'}
+      data-in-drawer={inDrawer ? 'true' : 'false'}
+      data-peek={isPeek ? 'true' : 'false'}
+      aria-label="虚拟工作区列表"
+      style={!inDrawer && !integrated ? { width: sidebarWidth } : undefined}
+      className={cn(
+        'contain-panel flex flex-col overflow-hidden bg-sidebar text-sidebar-foreground select-none',
+        isPeek
+          ? cn(
+              floatingShellVariants({ surface: 'sidebar' }),
+              'h-full w-full',
+            )
+          : integrated
+            ? 'relative h-full min-w-0 w-full'
+            : inDrawer
+              ? 'h-full w-full'
+              : 'h-full shrink-0 border-r border-sidebar-border',
+        className,
+      )}
+    >
+      {integrated ? (
+        <div aria-hidden="true" className="verdor-drag-region h-[52px] shrink-0" />
+      ) : null}
+
+      {/* 1. 顶栏：纯净 Verdor 字标 + 新建工作区按钮 */}
+      <div
+        data-slot="workspace-sidebar-header"
+        className={cn(
+          'flex shrink-0 items-center justify-between px-3',
+          enableHeaderDragRegion && 'verdor-drag-region',
+          integrated ? 'mb-2 h-8' : showTrafficLightSpacer ? 'h-[52px] pt-2.5' : 'h-12',
+        )}
+        style={
+          enableHeaderDragRegion
+            ? ({ WebkitAppRegion: 'drag' } as React.CSSProperties)
+            : undefined
+        }
+      >
+        <div
+          className={cn(
+            'flex items-center px-1 py-1 select-none',
+            showTrafficLightSpacer && 'pl-[80px]',
+          )}
+        >
+          <span className="verdor-brand-script text-foreground">Verdor</span>
+        </div>
+
+        <div
+          className="flex shrink-0 items-center gap-1"
+          style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
+        >
+          <button
+            type="button"
+            data-slot="workspace-new-btn"
+            onClick={() => setCreateOpen(true)}
+            className="flex size-7 cursor-pointer items-center justify-center rounded-md text-foreground/80 tx-fast hover:bg-sidebar-accent hover:text-foreground"
+            aria-label="新建工作区"
+            title="新建工作区"
+          >
+            <Plus className="size-4" strokeWidth={1.75} />
+          </button>
+
+          {isPeek ? (
+            <button
+              type="button"
+              onClick={() => onPinSidebar?.()}
+              className="flex size-7 cursor-pointer items-center justify-center rounded-md text-primary tx-fast hover:bg-sidebar-accent"
+              aria-label="固定侧栏"
+              title="固定侧栏"
+            >
+              <PanelLeftOpen className="size-4" strokeWidth={1.75} />
+            </button>
+          ) : integrated && isElectron && isMacPlatform() ? null : (
+            <button
+              type="button"
+              onClick={onCollapse ?? toggleSidebar}
+              className="flex size-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground tx-fast hover:bg-sidebar-accent hover:text-foreground"
+              aria-label="折叠侧边栏"
+              title="折叠侧边栏 (⌘\)"
+            >
+              <PanelLeftClose className="size-4" strokeWidth={1.75} />
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* 2. 搜索框 */}
+      <div className={integrated ? 'shrink-0 px-2 pb-1.5' : 'shrink-0 px-2.5 pb-2'}>
+        <div className="relative flex items-center">
+          <Search
+            className="pointer-events-none absolute left-2.5 size-3.5 text-muted-foreground"
+            strokeWidth={1.75}
+          />
+          <input
+            type="text"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Escape' && query) {
+                event.stopPropagation();
+                setQuery('');
+              }
+            }}
+            placeholder="搜索工作区或项目…"
+            aria-label="搜索工作区或项目"
+            className={cn(
+              'h-8 w-full select-text border border-sidebar-border pl-8 pr-12 text-[12.5px] text-foreground placeholder:text-muted-foreground tx-fast focus:border-primary focus-visible:outline-none',
+              integrated ? 'rounded-lg bg-transparent' : 'rounded-md bg-background',
+            )}
+          />
+          <button
+            type="button"
+            onClick={() => setCommandPaletteOpen(true)}
+            className="absolute right-2.5 cursor-pointer font-mono text-[10.5px] font-medium text-muted-foreground/80 tx-fast hover:text-foreground"
+            title={`打开全局命令面板 (${commandPaletteHint})`}
+            aria-label="打开全局命令面板"
+          >
+            {commandPaletteHint}
+          </button>
+        </div>
+      </div>
+
+      {/* 3. 中部唯一滚动区：虚拟工作区三段分组 */}
+      <div className="min-h-0 flex-1 overflow-y-auto no-scrollbar px-2 py-1">
+        {loadingPresets && workspacePresets.length === 0 ? (
+          <div className="px-2.5 py-6 text-[12px] text-muted-foreground">正在载入工作区…</div>
+        ) : hasAnyMatches ? (
+          <div
+            ref={listHoverPlate.containerRef}
+            onMouseLeave={listHoverPlate.hide}
+            className="relative space-y-1"
+          >
+            <div
+              ref={listHoverPlate.plateRef}
+              aria-hidden="true"
+              className="pointer-events-none absolute top-0 left-0 rounded-lg bg-sidebar-accent/70 opacity-0 transition-[transform,height,width,opacity] duration-150 ease-out"
+            />
+            {renderGroup('已置顶', grouped.pinned)}
+            {renderGroup('全部工作区', grouped.active)}
+            {renderGroup('草稿', grouped.drafts, true)}
+          </div>
+        ) : query.trim() ? (
+          <div className="px-2.5 py-6 text-[12px] text-muted-foreground">
+            未匹配到「{query.trim()}」
+          </div>
+        ) : (
+          <div className="space-y-2.5 px-2.5 py-6 text-center">
+            <p className="text-[12px] leading-relaxed text-muted-foreground">
+              还没有虚拟工作区，创建一个开始统筹多个项目。
+            </p>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setCreateOpen(true)}
+            >
+              新建工作区
+            </Button>
+          </div>
+        )}
+      </div>
+
+      {/* 4. 固定底部收口区 */}
+      <div
+        className={
+          integrated
+            ? 'shrink-0 px-2 pt-2.5 pb-3'
+            : 'shrink-0 border-t border-sidebar-border p-2.5'
+        }
+      >
+        <div className="flex items-center justify-between gap-1 rounded-lg px-1 py-0.5">
+          <NodeSwitcher
+            onOpenNodes={handleOpenNodes}
+            onOpenChange={setNodeSwitcherLocked}
+          />
+          {!integrated ? (
+            <div className="flex shrink-0 items-center gap-0.5">
+              <button
+                type="button"
+                onClick={() => setTheme(resolvedTheme === 'dark' ? 'light' : 'dark')}
+                className="flex size-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground tx-fast hover:bg-sidebar-accent hover:text-foreground"
+                aria-label="切换明暗主题"
+                title="切换明暗主题"
+              >
+                {resolvedTheme === 'dark' ? (
+                  <Sun className="size-[15px]" strokeWidth={1.75} />
+                ) : (
+                  <Moon className="size-[15px]" strokeWidth={1.75} />
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={handleOpenSettings}
+                className={cn(
+                  'flex size-7 cursor-pointer items-center justify-center rounded-md tx-fast hover:bg-sidebar-accent hover:text-foreground',
+                  settingsModalOpen
+                    ? 'bg-sidebar-accent text-foreground'
+                    : 'text-muted-foreground',
+                )}
+                aria-label="偏好与系统设置"
+                title="偏好与系统设置"
+              >
+                <Settings className="size-[15px]" strokeWidth={1.75} />
+              </button>
+            </div>
+          ) : null}
+        </div>
+      </div>
+
+      {canResize ? (
+        <ResizeHandle
+          orientation="vertical"
+          data-sidebar-resize="true"
+          aria-label="拖拽调整侧边栏宽度"
+          title="拖拽调整侧边栏宽度"
+          onMouseDown={handleStartResize}
+          className="absolute top-[52px] right-0 bottom-3 z-[var(--z-local-float)] w-[6px] justify-end pr-[1px]"
+        />
+      ) : null}
+
+      <CreateWorkspaceDialog
+        open={createOpen}
+        onOpenChange={setCreateOpen}
+        registeredRepos={registeredRepos}
+        onSubmit={handleCreateWorkspace}
+      />
+    </aside>
+  );
+};
+WorkspaceSidebarPanel.displayName = 'WorkspaceSidebarPanel';

@@ -1,0 +1,951 @@
+/**
+ * `[Renderer]` 幽篁「项目管理」（工作区级管控 · Beta）独立画板主视图（对应 `/nodes/$nodeId/projects`）。
+ *
+ * @remarks
+ * - 顶栏为单层 `52px` 无硬底线 L 型顶栏，标题紧邻低饱和琥珀色 `Beta` 标识；
+ * - 内部左侧 `244px` 素净项目列（顶部「总览」+ 透明平铺关联项目行 + 底部「从项目库添加」）；
+ * - 内部右侧支持「概览 / 变更 / 关系画板」三视图切换，以及原地复用输入舱直聊（严格禁 RightSide）。
+ */
+
+import * as React from 'react';
+import { useLocation, useNavigate } from '@tanstack/react-router';
+import { PanelLeftOpen, Pencil, Pin, Plus } from 'lucide-react';
+import type { RegisteredRepo__Output } from '@shared/types/index';
+import type { ProjectsCanvasMode, ProjectsCanvasTab, ProjectsSearch } from '@/app/routes';
+import { Button } from '@/components/ui/button';
+import { SegmentedControl } from '@/components/ui/segmented-control';
+import { isMacPlatform } from '@/lib/keybindings';
+import { presentError } from '@/lib/presentError';
+import { cn } from '@/lib/utils';
+import { getPlatformCapabilities } from '@/platform/runtime';
+import { useConnectionStore } from '@/stores/connection.store';
+import { useProjectStore } from '@/stores/project.store';
+import { useSessionStore } from '@/stores/session.store';
+import { useUiStore } from '@/stores/ui.store';
+import {
+  buildWorkdirSelectionKey,
+  useWorkspaceCanvasStore,
+} from '@/stores/workspace-canvas.store';
+import {
+  aggregateWorkspaceStats,
+  groupWorkspaces,
+  resolveWorkspaceMeta,
+  resolveWorkspaceSessions,
+} from './workspaceCanvasHelpers';
+import { WorkspaceChangesView } from './WorkspaceChangesView';
+import { WorkspaceInlineChatPane } from './WorkspaceInlineChatPane';
+import {
+  CreateWorkdirDialog,
+  CreateWorkspaceDialog,
+  EditWorkspaceDialog,
+  ManageWorkspaceReposDialog,
+} from './WorkspaceModals';
+import { WorkspaceOverviewView } from './WorkspaceOverviewView';
+import { WorkspaceRelationBoard } from './WorkspaceRelationBoard';
+
+// ==============================
+// 私有分段常量
+// ==============================
+
+const TAB_OPTIONS: ReadonlyArray<{
+  readonly value: ProjectsCanvasTab;
+  readonly label: string;
+}> = [
+  { value: 'overview', label: '概览' },
+  { value: 'changes', label: '变更' },
+  { value: 'board', label: '关系画板' },
+];
+
+// ==============================
+// 导出工作区画板主组件
+// ==============================
+
+/**
+ * `[Renderer]` `/nodes/$nodeId/projects` 路由挂载的项目管理独立画板组件。
+ */
+export const ProjectsCanvas: React.FC = () => {
+  const location = useLocation();
+  const navigate = useNavigate();
+
+  const activeNodeId = useConnectionStore((s) => s.activeNodeId);
+  const nodeKey = activeNodeId || 'default';
+
+  const sidebarOpen = useUiStore((s) => s.sidebarOpen);
+  const toggleSidebar = useUiStore((s) => s.toggleSidebar);
+  const sessionReadSeq = useUiStore((s) => s.sessionReadSeq);
+  const pushToast = useUiStore((s) => s.pushToast);
+
+  const workspacePresets = useProjectStore((s) => s.workspacePresets);
+  const registeredRepos = useProjectStore((s) => s.registeredRepos);
+  const projectsById = useProjectStore((s) => s.projectsById);
+  const loadWorkspacePresets = useProjectStore((s) => s.loadWorkspacePresets);
+  const loadRegisteredRepos = useProjectStore((s) => s.loadRegisteredRepos);
+  const saveWorkspacePreset = useProjectStore((s) => s.saveWorkspacePreset);
+  const deleteWorkspacePreset = useProjectStore((s) => s.deleteWorkspacePreset);
+
+  const sessions = useSessionStore((s) => s.sessions);
+  const pendingApprovalBySession = useSessionStore((s) => s.pendingApprovalBySession);
+
+  const repoGitByPath = useWorkspaceCanvasStore((s) => s.repoGitByPath);
+  const repoWorktreesByPath = useWorkspaceCanvasStore((s) => s.repoWorktreesByPath);
+  const selectedWorkdirByKey = useWorkspaceCanvasStore((s) => s.selectedWorkdirByKey);
+  const localMetaByWorkspaceId = useWorkspaceCanvasStore(
+    (s) => s.localMetaByNode[nodeKey],
+  );
+  const refreshRepoPaths = useWorkspaceCanvasStore((s) => s.refreshRepoPaths);
+  const setSelectedWorkdir = useWorkspaceCanvasStore((s) => s.setSelectedWorkdir);
+  const createWorktreeForRepo = useWorkspaceCanvasStore((s) => s.createWorktreeForRepo);
+  const setLocalWorkspaceMeta = useWorkspaceCanvasStore((s) => s.setLocalWorkspaceMeta);
+  const clearLocalWorkspaceMeta = useWorkspaceCanvasStore((s) => s.clearLocalWorkspaceMeta);
+
+  const [createWsOpen, setCreateWsOpen] = React.useState(false);
+  const [manageReposOpen, setManageReposOpen] = React.useState(false);
+  const [editWsOpen, setEditWsOpen] = React.useState(false);
+  const [createWorkdirOpen, setCreateWorkdirOpen] = React.useState(false);
+  const [refreshingGit, setRefreshingGit] = React.useState(false);
+
+  const search = (location.search ?? {}) as ProjectsSearch;
+  const activeTab: ProjectsCanvasTab =
+    search.tab === 'changes' || search.tab === 'board' ? search.tab : 'overview';
+  const activeMode: ProjectsCanvasMode = search.mode === 'chat' ? 'chat' : 'board';
+  const activeChatSessionId = activeMode === 'chat' ? search.session ?? null : null;
+
+  React.useEffect(() => {
+    void loadRegisteredRepos();
+    void loadWorkspacePresets();
+  }, [activeNodeId, loadRegisteredRepos, loadWorkspacePresets]);
+
+  const reposById = React.useMemo<Record<string, RegisteredRepo__Output>>(() => {
+    const map: Record<string, RegisteredRepo__Output> = {};
+    for (const repo of registeredRepos) {
+      map[repo.repoId] = repo;
+    }
+    return map;
+  }, [registeredRepos]);
+
+  const grouped = React.useMemo(
+    () => groupWorkspaces(workspacePresets, '', reposById, localMetaByWorkspaceId),
+    [localMetaByWorkspaceId, reposById, workspacePresets],
+  );
+
+  const defaultWs =
+    grouped.pinned[0] ?? grouped.active[0] ?? grouped.drafts[0] ?? workspacePresets[0] ?? null;
+
+  const activeWorkspace = React.useMemo(() => {
+    if (search.ws) {
+      const matched = workspacePresets.find((w) => w.workspaceId === search.ws);
+      if (matched) return matched;
+    }
+    return defaultWs;
+  }, [defaultWs, search.ws, workspacePresets]);
+
+  const activeMeta = React.useMemo(
+    () =>
+      activeWorkspace
+        ? resolveWorkspaceMeta(
+            activeWorkspace,
+            localMetaByWorkspaceId?.[activeWorkspace.workspaceId],
+          )
+        : { description: '', pinned: false },
+    [activeWorkspace, localMetaByWorkspaceId],
+  );
+
+  const resolvedRepos = React.useMemo<RegisteredRepo__Output[]>(() => {
+    if (!activeWorkspace) return [];
+    const list: RegisteredRepo__Output[] = [];
+    for (const repoId of activeWorkspace.repoIds) {
+      const repo = reposById[repoId];
+      if (repo) list.push(repo);
+    }
+    return list;
+  }, [activeWorkspace, reposById]);
+
+  const missingRepoIds = React.useMemo<string[]>(() => {
+    if (!activeWorkspace) return [];
+    return activeWorkspace.repoIds.filter((repoId) => !reposById[repoId]);
+  }, [activeWorkspace, reposById]);
+
+  const focusRepoId = React.useMemo(() => {
+    if (!activeWorkspace || !search.repo || search.repo === 'all') return null;
+    return activeWorkspace.repoIds.includes(search.repo) && reposById[search.repo]
+      ? search.repo
+      : null;
+  }, [activeWorkspace, reposById, search.repo]);
+
+  const selectedRepo = focusRepoId ? reposById[focusRepoId] ?? null : null;
+
+  // 按需拉取当前工作区所有关联项目的 Git 与工作目录状态
+  const activeRepoPaths = React.useMemo(() => {
+    if (!activeWorkspace) return [];
+    const paths = new Set<string>();
+    for (const repo of resolvedRepos) {
+      if (repo.originRootPath) paths.add(repo.originRootPath);
+      const selectedDir =
+        selectedWorkdirByKey[buildWorkdirSelectionKey(activeWorkspace.workspaceId, repo.repoId)];
+      if (selectedDir) paths.add(selectedDir);
+    }
+    return Array.from(paths);
+  }, [activeWorkspace, resolvedRepos, selectedWorkdirByKey]);
+
+  React.useEffect(() => {
+    if (activeRepoPaths.length === 0) return;
+    void refreshRepoPaths(activeRepoPaths);
+  }, [activeRepoPaths, refreshRepoPaths]);
+
+  const updateSearch = React.useCallback(
+    (patch: Partial<ProjectsSearch>) => {
+      if (!activeNodeId) return;
+      const next: ProjectsSearch = {
+        ...(activeWorkspace ? { ws: activeWorkspace.workspaceId } : {}),
+        ...(search.repo ? { repo: search.repo } : {}),
+        ...(search.tab ? { tab: search.tab } : {}),
+        ...(search.mode ? { mode: search.mode } : {}),
+        ...(search.session ? { session: search.session } : {}),
+        ...patch,
+      };
+      // 清除 undefined 键，保持 URL 简洁
+      const cleaned: ProjectsSearch = {};
+      if (next.ws) cleaned.ws = next.ws;
+      if (next.repo && next.repo !== 'all') cleaned.repo = next.repo;
+      if (next.tab && next.tab !== 'overview') cleaned.tab = next.tab;
+      if (next.mode === 'chat') cleaned.mode = 'chat';
+      if (next.mode === 'chat' && next.session) cleaned.session = next.session;
+
+      void navigate({
+        to: '/nodes/$nodeId/projects',
+        params: { nodeId: activeNodeId },
+        search: cleaned,
+      });
+    },
+    [activeNodeId, activeWorkspace, navigate, search.mode, search.repo, search.session, search.tab],
+  );
+
+  const allWorkspaceSessions = React.useMemo(
+    () =>
+      activeWorkspace
+        ? resolveWorkspaceSessions(activeWorkspace, sessions, projectsById, null)
+        : [],
+    [activeWorkspace, projectsById, sessions],
+  );
+
+  const scopedSessions = React.useMemo(
+    () =>
+      activeWorkspace
+        ? resolveWorkspaceSessions(activeWorkspace, sessions, projectsById, focusRepoId)
+        : [],
+    [activeWorkspace, focusRepoId, projectsById, sessions],
+  );
+
+  const allStats = React.useMemo(
+    () =>
+      activeWorkspace
+        ? aggregateWorkspaceStats(
+            resolvedRepos,
+            repoGitByPath,
+            repoWorktreesByPath,
+            selectedWorkdirByKey,
+            activeWorkspace.workspaceId,
+          )
+        : { totalChanged: 0, totalPlus: 0, totalMinus: 0, totalWorkdirs: 0, diffItems: [] },
+    [activeWorkspace, repoGitByPath, repoWorktreesByPath, resolvedRepos, selectedWorkdirByKey],
+  );
+
+  const scopedStats = React.useMemo(() => {
+    if (!activeWorkspace) return allStats;
+    if (!selectedRepo) return allStats;
+    return aggregateWorkspaceStats(
+      [selectedRepo],
+      repoGitByPath,
+      repoWorktreesByPath,
+      selectedWorkdirByKey,
+      activeWorkspace.workspaceId,
+    );
+  }, [
+    activeWorkspace,
+    allStats,
+    repoGitByPath,
+    repoWorktreesByPath,
+    selectedRepo,
+    selectedWorkdirByKey,
+  ]);
+
+  const runningCount = allWorkspaceSessions.filter(
+    (s) => s.turnStatus === 'TURN_STATUS_RUNNING',
+  ).length;
+
+  const isElectron = getPlatformCapabilities().runtime === 'electron';
+  const isMacElectron = isElectron && isMacPlatform();
+
+  // ---- 工作区操作处理 ----
+
+  const handleTogglePin = React.useCallback(async () => {
+    if (!activeWorkspace) return;
+    const nextPinned = !activeMeta.pinned;
+    try {
+      const saved = await saveWorkspacePreset({
+        workspaceId: activeWorkspace.workspaceId,
+        expectedRevision: activeWorkspace.revision,
+        name: activeWorkspace.name,
+        repoIds: [...activeWorkspace.repoIds],
+        description: activeMeta.description,
+        pinned: nextPinned,
+      });
+      if (Boolean(saved.pinned) !== nextPinned) {
+        setLocalWorkspaceMeta(nodeKey, activeWorkspace.workspaceId, { pinned: nextPinned });
+      } else {
+        setLocalWorkspaceMeta(nodeKey, activeWorkspace.workspaceId, { pinned: undefined });
+      }
+      pushToast(nextPinned ? `已置顶「${activeWorkspace.name}」` : '已取消置顶');
+    } catch (err) {
+      // 旧版 Daemon 拒绝空成员更新时仅在本地兜底置顶状态
+      setLocalWorkspaceMeta(nodeKey, activeWorkspace.workspaceId, { pinned: nextPinned });
+      pushToast(
+        /repo_ids is required/i.test(presentError(err).message)
+          ? nextPinned
+            ? `已置顶「${activeWorkspace.name}」`
+            : '已取消置顶'
+          : presentError(err).message || '更新置顶状态失败',
+      );
+    }
+  }, [
+    activeMeta.description,
+    activeMeta.pinned,
+    activeWorkspace,
+    nodeKey,
+    pushToast,
+    saveWorkspacePreset,
+    setLocalWorkspaceMeta,
+  ]);
+
+  const handleSaveRepos = React.useCallback(
+    async (nextRepoIds: string[]) => {
+      if (!activeWorkspace) return;
+      await saveWorkspacePreset({
+        workspaceId: activeWorkspace.workspaceId,
+        expectedRevision: activeWorkspace.revision,
+        name: activeWorkspace.name,
+        repoIds: nextRepoIds,
+        description: activeMeta.description,
+        pinned: activeMeta.pinned,
+      });
+      if (focusRepoId && !nextRepoIds.includes(focusRepoId)) {
+        updateSearch({ repo: undefined });
+      }
+      pushToast(`已保存 ${nextRepoIds.length} 个项目`);
+    },
+    [
+      activeMeta.description,
+      activeMeta.pinned,
+      activeWorkspace,
+      focusRepoId,
+      pushToast,
+      saveWorkspacePreset,
+      updateSearch,
+    ],
+  );
+
+  const handleQuickAttachRepo = React.useCallback(
+    (repoId: string) => {
+      if (!activeWorkspace || activeWorkspace.repoIds.includes(repoId)) return;
+      void handleSaveRepos([...activeWorkspace.repoIds, repoId]).catch((err) => {
+        pushToast(presentError(err).message || '添加项目失败');
+      });
+    },
+    [activeWorkspace, handleSaveRepos, pushToast],
+  );
+
+  const handleDetachSingleRepo = React.useCallback(
+    (repoId: string, label: string) => {
+      if (!activeWorkspace) return;
+      const nextIds = activeWorkspace.repoIds.filter((id) => id !== repoId);
+      void handleSaveRepos(nextIds)
+        .then(() => {
+          pushToast(`已将「${label}」移出工作区（本机文件夹保留）`);
+        })
+        .catch((err) => {
+          const msg = presentError(err).message;
+          pushToast(
+            /repo_ids is required/i.test(msg)
+              ? '当前连接的服务版本暂不支持空工作区，请保留至少 1 个项目'
+              : msg || '移出项目失败',
+          );
+        });
+    },
+    [activeWorkspace, handleSaveRepos, pushToast],
+  );
+
+  const handleCreateWorkspace = React.useCallback(
+    async (payload: { readonly name: string; readonly description: string; readonly repoIds: string[] }) => {
+      const saved = await saveWorkspacePreset({
+        workspaceId: '',
+        expectedRevision: '0',
+        name: payload.name,
+        repoIds: payload.repoIds,
+        description: payload.description,
+        pinned: false,
+      });
+      if (payload.description && !(saved.description ?? '').trim()) {
+        setLocalWorkspaceMeta(nodeKey, saved.workspaceId, { description: payload.description });
+      }
+      pushToast(`已创建工作区「${saved.name}」`);
+      updateSearch({ ws: saved.workspaceId, repo: undefined, mode: undefined, session: undefined });
+    },
+    [nodeKey, pushToast, saveWorkspacePreset, setLocalWorkspaceMeta, updateSearch],
+  );
+
+  const handleEditWorkspace = React.useCallback(
+    async (payload: { readonly name: string; readonly description: string }) => {
+      if (!activeWorkspace) return;
+      const saved = await saveWorkspacePreset({
+        workspaceId: activeWorkspace.workspaceId,
+        expectedRevision: activeWorkspace.revision,
+        name: payload.name,
+        repoIds: [...activeWorkspace.repoIds],
+        description: payload.description,
+        pinned: activeMeta.pinned,
+      });
+      if (payload.description && !(saved.description ?? '').trim()) {
+        setLocalWorkspaceMeta(nodeKey, saved.workspaceId, { description: payload.description });
+      } else {
+        setLocalWorkspaceMeta(nodeKey, saved.workspaceId, { description: undefined });
+      }
+      pushToast('已更新工作区信息');
+    },
+    [
+      activeMeta.pinned,
+      activeWorkspace,
+      nodeKey,
+      pushToast,
+      saveWorkspacePreset,
+      setLocalWorkspaceMeta,
+    ],
+  );
+
+  const handleDeleteWorkspace = React.useCallback(async () => {
+    if (!activeWorkspace) return;
+    await deleteWorkspacePreset({
+      workspaceId: activeWorkspace.workspaceId,
+      expectedRevision: activeWorkspace.revision,
+    });
+    clearLocalWorkspaceMeta(nodeKey, activeWorkspace.workspaceId);
+    pushToast(`已删除工作区「${activeWorkspace.name}」`);
+    updateSearch({ ws: undefined, repo: undefined, mode: undefined, session: undefined });
+  }, [
+    activeWorkspace,
+    clearLocalWorkspaceMeta,
+    deleteWorkspacePreset,
+    nodeKey,
+    pushToast,
+    updateSearch,
+  ]);
+
+  const handleCreateWorkdir = React.useCallback(
+    async (payload: { readonly branch: string; readonly baseRef?: string }) => {
+      if (!activeWorkspace || !selectedRepo) return;
+      const created = await createWorktreeForRepo(
+        selectedRepo.originRootPath,
+        payload.branch,
+        payload.baseRef,
+      );
+      if (created.path) {
+        setSelectedWorkdir(activeWorkspace.workspaceId, selectedRepo.repoId, created.path);
+      }
+      pushToast(`已为「${selectedRepo.displayName}」新建独立目录 ${payload.branch}`);
+    },
+    [activeWorkspace, createWorktreeForRepo, pushToast, selectedRepo, setSelectedWorkdir],
+  );
+
+  const handleManualRefreshGit = React.useCallback(async () => {
+    if (activeRepoPaths.length === 0) return;
+    setRefreshingGit(true);
+    try {
+      await refreshRepoPaths(activeRepoPaths, { force: true });
+    } finally {
+      setRefreshingGit(false);
+    }
+  }, [activeRepoPaths, refreshRepoPaths]);
+
+  // 无任何工作区时的极简引导态
+  if (!activeWorkspace) {
+    return (
+      <section
+        data-slot="projects-canvas"
+        aria-label="项目管理"
+        className="flex h-full min-h-0 flex-1 flex-col bg-background text-foreground select-none"
+      >
+        <header
+          data-slot="projects-topbar"
+          style={isElectron ? ({ WebkitAppRegion: 'drag' } as React.CSSProperties) : undefined}
+          className={cn(
+            'flex h-[52px] shrink-0 items-center justify-between gap-3 bg-sidebar px-4',
+            isElectron && 'verdor-drag-region pt-2.5',
+            isMacElectron && !sidebarOpen && 'pl-[136px]',
+          )}
+        >
+          <div className="flex min-w-0 items-center gap-2.5">
+            {!sidebarOpen && !isMacElectron ? (
+              <button
+                type="button"
+                onClick={toggleSidebar}
+                aria-label="展开侧边栏"
+                title="展开侧边栏 (⌘\)"
+                style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
+                className="flex size-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground tx-fast hover:bg-sidebar-accent hover:text-foreground"
+              >
+                <PanelLeftOpen className="size-4" strokeWidth={1.75} />
+              </button>
+            ) : null}
+            <h1 className="truncate text-[15px] font-medium text-foreground">项目管理</h1>
+            <span
+              data-slot="projects-beta-label"
+              aria-label="测试版功能"
+              title="工作区画板目前为 Beta 测试版，尚未正式发布"
+              className="inline-flex h-[18px] shrink-0 items-center rounded-sm border border-amber/35 bg-amber/12 px-1.5 font-mono text-[10px] font-medium tracking-wider uppercase text-amber"
+            >
+              Beta
+            </span>
+          </div>
+          <div style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}>
+            <Button type="button" size="sm" onClick={() => setCreateWsOpen(true)}>
+              新建工作区
+            </Button>
+          </div>
+        </header>
+
+        <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 rounded-tl-xl bg-background px-6 text-center">
+          <h2 className="text-[17px] font-medium text-foreground">还没有虚拟工作区</h2>
+          <p className="max-w-[380px] text-[13px] leading-relaxed text-muted-foreground">
+            把经常一起联调的本机项目归到一个工作区里，统一查看改动、切换工作目录并直接发起对话。
+          </p>
+          <Button type="button" size="sm" onClick={() => setCreateWsOpen(true)}>
+            新建工作区
+          </Button>
+        </div>
+
+        <CreateWorkspaceDialog
+          open={createWsOpen}
+          onOpenChange={setCreateWsOpen}
+          registeredRepos={registeredRepos}
+          onSubmit={handleCreateWorkspace}
+        />
+      </section>
+    );
+  }
+
+  return (
+    <section
+      data-slot="projects-canvas"
+      aria-label={activeWorkspace.name}
+      className="flex h-full min-h-0 min-w-0 flex-1 flex-col bg-sidebar text-foreground select-none"
+    >
+      {/* 1. 单层 52px 无硬底线顶栏（带显性 Beta 标识） */}
+      <header
+        data-slot="projects-topbar"
+        style={isElectron ? ({ WebkitAppRegion: 'drag' } as React.CSSProperties) : undefined}
+        className={cn(
+          'flex h-[52px] shrink-0 items-center justify-between gap-3 bg-sidebar pr-4.5 pl-4',
+          isElectron && 'verdor-drag-region pt-2.5',
+          isMacElectron && !sidebarOpen && 'pl-[136px]',
+        )}
+      >
+        <div className="flex min-w-0 items-center gap-2.5">
+          {!sidebarOpen && !isMacElectron ? (
+            <button
+              type="button"
+              onClick={toggleSidebar}
+              aria-label="展开侧边栏"
+              title="展开侧边栏 (⌘\)"
+              style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
+              className="flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground tx-fast hover:bg-sidebar-accent hover:text-foreground"
+            >
+              <PanelLeftOpen className="size-4" strokeWidth={1.75} />
+            </button>
+          ) : null}
+
+          <h1 className="truncate text-[15px] font-medium text-foreground">
+            {activeWorkspace.name}
+          </h1>
+
+          <span
+            data-slot="projects-beta-label"
+            aria-label="测试版功能"
+            title="工作区画板目前为 Beta 测试版，尚未正式发布"
+            className="inline-flex h-[18px] shrink-0 items-center rounded-sm border border-amber/35 bg-amber/12 px-1.5 font-mono text-[10px] font-medium tracking-wider uppercase text-amber"
+          >
+            Beta
+          </span>
+
+          <span className="hidden shrink-0 text-[12px] text-muted-foreground sm:inline">
+            {resolvedRepos.length} 个项目{runningCount > 0 ? ` · ${runningCount} 进行中` : ''}
+          </span>
+        </div>
+
+        <div
+          className="flex shrink-0 items-center gap-2"
+          style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
+        >
+          <button
+            type="button"
+            data-slot="projects-pin-btn"
+            onClick={() => void handleTogglePin()}
+            aria-label={activeMeta.pinned ? '取消置顶' : '置顶工作区'}
+            title={activeMeta.pinned ? '取消置顶' : '置顶工作区'}
+            className={cn(
+              'flex size-7 cursor-pointer items-center justify-center rounded-md tx-fast hover:bg-sidebar-accent',
+              activeMeta.pinned ? 'text-primary' : 'text-muted-foreground hover:text-foreground',
+            )}
+          >
+            <Pin className="size-3.5" strokeWidth={1.75} />
+          </button>
+
+          <button
+            type="button"
+            data-slot="projects-edit-btn"
+            onClick={() => setEditWsOpen(true)}
+            aria-label="编辑工作区"
+            title="编辑或删除工作区"
+            className="flex size-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground tx-fast hover:bg-sidebar-accent hover:text-foreground"
+          >
+            <Pencil className="size-3.5" strokeWidth={1.75} />
+          </button>
+
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            data-slot="projects-manage-repos-btn"
+            onClick={() => setManageReposOpen(true)}
+            className="h-[29px] bg-background text-[12.5px]"
+          >
+            添加项目
+          </Button>
+
+          <Button
+            type="button"
+            size="sm"
+            data-slot="projects-new-chat-btn"
+            onClick={() => updateSearch({ mode: 'chat', session: undefined })}
+            className="h-[29px] text-[12.5px]"
+          >
+            新建对话
+          </Button>
+        </div>
+      </header>
+
+      {/* 2. 圆角无缝主画板（内部左侧 244px 项目列 + 右侧主区） */}
+      <div
+        className={cn(
+          'grid min-h-0 min-w-0 flex-1 grid-cols-1 overflow-hidden bg-background md:grid-cols-[244px_minmax(0,1fr)]',
+          sidebarOpen && 'rounded-tl-xl',
+        )}
+      >
+        {/* 内部左侧：素净项目列 */}
+        <section
+          data-slot="projects-inner-list"
+          aria-label="工作区内项目"
+          className="flex max-h-[210px] min-h-0 flex-col border-b border-border/55 md:max-h-none md:border-r md:border-b-0"
+        >
+          <div className="flex h-[46px] shrink-0 items-center justify-between pr-2.5 pl-4">
+            <div className="flex items-center gap-1.5 text-[12px] font-medium text-muted-foreground">
+              <span>项目</span>
+              <span className="font-mono text-[11px] opacity-75">{resolvedRepos.length}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setManageReposOpen(true)}
+              aria-label="从项目库添加"
+              title="从项目库添加"
+              className="flex size-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground tx-fast hover:bg-accent hover:text-foreground"
+            >
+              <Plus className="size-3.5" strokeWidth={1.75} />
+            </button>
+          </div>
+
+          <div className="min-h-0 flex-1 space-y-0.5 overflow-y-auto no-scrollbar px-2 pb-2.5">
+            {/* 固定首项：总览 */}
+            <button
+              type="button"
+              data-slot="projects-inner-overview-row"
+              aria-current={!focusRepoId && activeMode !== 'chat' ? 'page' : undefined}
+              onClick={() => updateSearch({ repo: undefined, mode: undefined, session: undefined })}
+              className={cn(
+                'relative flex min-h-[48px] w-full cursor-pointer flex-col justify-center gap-0.5 rounded-lg py-1.5 pr-2.5 pl-3 text-left tx-fast',
+                !focusRepoId ? 'bg-accent' : 'hover:bg-accent/55',
+              )}
+            >
+              <span
+                aria-hidden="true"
+                className={cn(
+                  'pointer-events-none absolute top-2.5 bottom-2.5 left-0 w-[2.5px] rounded-full',
+                  !focusRepoId ? 'bg-primary' : 'bg-transparent',
+                )}
+              />
+              <div className="flex items-center justify-between gap-2">
+                <span className="truncate text-[13px] font-medium text-foreground">总览</span>
+                {allStats.totalChanged > 0 ? (
+                  <span className="shrink-0 font-mono text-[11px] text-amber">
+                    {allStats.totalChanged} 改动
+                  </span>
+                ) : null}
+              </div>
+              <div className="truncate text-[11px] text-muted-foreground">
+                {resolvedRepos.length > 0
+                  ? `${resolvedRepos.length} 个项目 · ${allWorkspaceSessions.length} 对话`
+                  : '尚未关联项目'}
+              </div>
+            </button>
+
+            {resolvedRepos.length > 0 || missingRepoIds.length > 0 ? (
+              <div className="mx-2 my-1.5 h-px bg-border/55" />
+            ) : null}
+
+            {resolvedRepos.map((repo) => {
+              const isSelected = focusRepoId === repo.repoId;
+              const wdPath =
+                selectedWorkdirByKey[
+                  buildWorkdirSelectionKey(activeWorkspace.workspaceId, repo.repoId)
+                ] || repo.originRootPath;
+              const gitStatus = repoGitByPath[wdPath]?.status;
+              const changedCount = gitStatus?.changes?.length ?? 0;
+              const worktreeCount = repoWorktreesByPath[repo.originRootPath]?.items?.length ?? 0;
+              const extraDirs = Math.max(0, worktreeCount - 1);
+
+              return (
+                <button
+                  key={repo.repoId}
+                  type="button"
+                  data-slot="projects-inner-repo-row"
+                  data-repo-id={repo.repoId}
+                  aria-current={isSelected ? 'page' : undefined}
+                  onClick={() =>
+                    updateSearch({ repo: repo.repoId, mode: undefined, session: undefined })
+                  }
+                  className={cn(
+                    'relative flex min-h-[48px] w-full cursor-pointer flex-col justify-center gap-0.5 rounded-lg py-1.5 pr-2.5 pl-3 text-left tx-fast',
+                    isSelected ? 'bg-accent' : 'hover:bg-accent/55',
+                  )}
+                >
+                  <span
+                    aria-hidden="true"
+                    className={cn(
+                      'pointer-events-none absolute top-2.5 bottom-2.5 left-0 w-[2.5px] rounded-full',
+                      isSelected ? 'bg-primary' : 'bg-transparent',
+                    )}
+                  />
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-foreground">
+                      {repo.displayName}
+                    </span>
+                    {changedCount > 0 ? (
+                      <span className="shrink-0 font-mono text-[11px] text-amber">
+                        {changedCount} 改动
+                      </span>
+                    ) : null}
+                  </div>
+                  <div className="truncate font-mono text-[11px] text-muted-foreground">
+                    {gitStatus?.branch || '本地目录'}
+                    {extraDirs > 0 ? ` · +${extraDirs} 目录` : ''}
+                  </div>
+                </button>
+              );
+            })}
+
+            {missingRepoIds.map((missingId) => (
+              <div
+                key={missingId}
+                className="flex items-center justify-between gap-2 rounded-lg px-3 py-2 text-[11.5px] text-muted-foreground"
+              >
+                <span className="truncate">目录不可用（已移出项目库）</span>
+                <button
+                  type="button"
+                  onClick={() => handleDetachSingleRepo(missingId, '失效项目')}
+                  className="shrink-0 cursor-pointer text-destructive hover:underline"
+                >
+                  移出
+                </button>
+              </div>
+            ))}
+
+            {resolvedRepos.length === 0 && missingRepoIds.length === 0 ? (
+              <div className="px-2.5 py-4 text-[12px] leading-relaxed text-muted-foreground">
+                还没有项目，可从下方添加。
+              </div>
+            ) : null}
+          </div>
+
+          <div className="shrink-0 border-t border-border/55 px-2.5 py-2.5">
+            <button
+              type="button"
+              onClick={() => setManageReposOpen(true)}
+              className="flex h-[30px] w-full cursor-pointer items-center gap-1.5 rounded-md px-2 text-[12px] text-muted-foreground tx-fast hover:bg-accent hover:text-foreground"
+            >
+              <Plus className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+              <span>从项目库添加</span>
+            </button>
+          </div>
+        </section>
+
+        {/* 内部右侧：三视图或原地直聊（严格禁 RightSide） */}
+        <section
+          aria-label="工作区详情"
+          className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+        >
+          {activeMode === 'chat' ? (
+            <WorkspaceInlineChatPane
+              workspace={activeWorkspace}
+              repos={resolvedRepos}
+              focusRepoId={focusRepoId}
+              sessionId={activeChatSessionId}
+              onExitChat={() => updateSearch({ mode: undefined, session: undefined })}
+              onSessionCreated={(newSessionId) =>
+                updateSearch({ mode: 'chat', session: newSessionId })
+              }
+              onOpenChangesTab={() =>
+                updateSearch({ mode: undefined, session: undefined, tab: 'changes' })
+              }
+            />
+          ) : (
+            <>
+              {/* 画板右侧子栏 */}
+              <div className="flex min-h-[52px] shrink-0 items-center justify-between gap-3 border-b border-border/55 px-6 py-2.5">
+                <div className="min-w-0">
+                  <div className="truncate text-[15px] font-medium text-foreground">
+                    {selectedRepo ? selectedRepo.displayName : '总览'}
+                  </div>
+                  <div
+                    className={cn(
+                      'mt-0.5 truncate text-muted-foreground',
+                      selectedRepo ? 'select-text font-mono text-[11px]' : 'text-[12px]',
+                    )}
+                  >
+                    {selectedRepo
+                      ? selectedRepo.originRootPath
+                      : activeMeta.description || '工作区跨项目视图'}
+                  </div>
+                </div>
+
+                <div className="flex shrink-0 items-center gap-2">
+                  <SegmentedControl
+                    role="tablist"
+                    tone="default"
+                    ariaLabel="工作区视图切换"
+                    dataSlot="projects-view-tabs"
+                    value={activeTab}
+                    onChange={(nextTab) => updateSearch({ tab: nextTab })}
+                    className="h-[30px]"
+                    itemClassName="h-[26px] min-h-0 py-0 text-[12px]"
+                    options={TAB_OPTIONS.map((opt) => ({
+                      value: opt.value,
+                      label: opt.label,
+                      dataSlot: `projects-tab-${opt.value}`,
+                    }))}
+                  />
+
+                  {selectedRepo ? (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      data-slot="projects-detach-single-btn"
+                      onClick={() =>
+                        handleDetachSingleRepo(selectedRepo.repoId, selectedRepo.displayName)
+                      }
+                      className="h-[29px] px-2.5 text-[12.5px] text-destructive hover:bg-destructive/10 hover:text-destructive"
+                    >
+                      移出
+                    </Button>
+                  ) : null}
+                </div>
+              </div>
+
+              {activeTab === 'overview' ? (
+                <WorkspaceOverviewView
+                  workspace={activeWorkspace}
+                  repos={resolvedRepos}
+                  allRegisteredRepos={registeredRepos}
+                  selectedRepo={selectedRepo}
+                  stats={scopedStats}
+                  sessions={scopedSessions}
+                  pendingApprovalBySession={pendingApprovalBySession}
+                  sessionReadSeq={sessionReadSeq}
+                  repoGitByPath={repoGitByPath}
+                  repoWorktreesByPath={repoWorktreesByPath}
+                  selectedWorkdirByKey={selectedWorkdirByKey}
+                  reposById={reposById}
+                  onQuickAttachRepo={handleQuickAttachRepo}
+                  onOpenManageRepos={() => setManageReposOpen(true)}
+                  onFocusRepo={(repoId) => updateSearch({ repo: repoId })}
+                  onSwitchWorkdir={(repoId, dirPath) => {
+                    setSelectedWorkdir(activeWorkspace.workspaceId, repoId, dirPath);
+                    pushToast('已切换当前工作目录');
+                  }}
+                  onOpenCreateWorkdir={() => setCreateWorkdirOpen(true)}
+                  onOpenNewChat={() => updateSearch({ mode: 'chat', session: undefined })}
+                  onOpenSession={(sessionId) =>
+                    updateSearch({ mode: 'chat', session: sessionId })
+                  }
+                />
+              ) : activeTab === 'changes' ? (
+                <WorkspaceChangesView
+                  selectedRepo={selectedRepo}
+                  diffItems={scopedStats.diffItems}
+                  refreshing={refreshingGit}
+                  onRefresh={() => void handleManualRefreshGit()}
+                />
+              ) : (
+                <WorkspaceRelationBoard
+                  workspace={activeWorkspace}
+                  description={activeMeta.description}
+                  repos={resolvedRepos}
+                  selectedRepo={selectedRepo}
+                  sessions={allWorkspaceSessions}
+                  pendingApprovalBySession={pendingApprovalBySession}
+                  sessionReadSeq={sessionReadSeq}
+                  repoGitByPath={repoGitByPath}
+                  selectedWorkdirByKey={selectedWorkdirByKey}
+                  onSelectRepo={(repoId) => updateSearch({ repo: repoId })}
+                  onOpenSession={(sessionId) =>
+                    updateSearch({ mode: 'chat', session: sessionId })
+                  }
+                />
+              )}
+            </>
+          )}
+        </section>
+      </div>
+
+      {/* 弹窗集合 */}
+      <CreateWorkspaceDialog
+        open={createWsOpen}
+        onOpenChange={setCreateWsOpen}
+        registeredRepos={registeredRepos}
+        onSubmit={handleCreateWorkspace}
+      />
+
+      <ManageWorkspaceReposDialog
+        open={manageReposOpen}
+        onOpenChange={setManageReposOpen}
+        workspace={activeWorkspace}
+        registeredRepos={registeredRepos}
+        onSubmit={handleSaveRepos}
+      />
+
+      <EditWorkspaceDialog
+        open={editWsOpen}
+        onOpenChange={setEditWsOpen}
+        workspace={activeWorkspace}
+        initialDescription={activeMeta.description}
+        onSave={handleEditWorkspace}
+        onDelete={handleDeleteWorkspace}
+      />
+
+      <CreateWorkdirDialog
+        open={createWorkdirOpen}
+        onOpenChange={setCreateWorkdirOpen}
+        repo={selectedRepo}
+        onSubmit={handleCreateWorkdir}
+      />
+    </section>
+  );
+};
+ProjectsCanvas.displayName = 'ProjectsCanvas';

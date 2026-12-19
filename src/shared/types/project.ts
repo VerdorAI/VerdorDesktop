@@ -15,12 +15,13 @@ import type {
 } from '../gen/verdor/core/v1/ProjectTopologyChangedNotice';
 import type { RegisteredRepo, RegisteredRepo__Output } from '../gen/verdor/core/v1/RegisteredRepo';
 import type { TranslatedPathEntry, TranslatedPathEntry__Output } from '../gen/verdor/core/v1/TranslatedPathEntry';
+import type { WorkspacePreset__Output } from '../gen/verdor/core/v1/WorkspacePreset';
 
 // ==============================
 // Proto 虚拟项目领域类型重导出
 // ==============================
 
-export type { WorkspacePreset__Output } from '../gen/verdor/core/v1/WorkspacePreset';
+export type { WorkspacePreset__Output };
 
 /** 新建时 workspaceId 为空串、expectedRevision 为 '0'；编辑时传回原版本。 */
 export interface SaveWorkspacePresetInput {
@@ -28,6 +29,30 @@ export interface SaveWorkspacePresetInput {
   expectedRevision: string;
   name: string;
   repoIds: string[];
+  /** 可选工作区说明（最多 200 Unicode 码点，不含控制字符）。 */
+  description?: string;
+  /** 是否置顶显示该工作区。 */
+  pinned?: boolean;
+}
+
+/**
+ * 归一化单条 `WorkspacePreset`（补齐 Connect-Web Proto3 JSON 可能省略的空数组、空描述与布尔默认值）。
+ */
+export function normalizeWorkspacePreset(
+  raw: Partial<WorkspacePreset__Output> | Record<string, unknown> | null | undefined,
+): WorkspacePreset__Output {
+  const rec = (raw ?? {}) as Record<string, unknown>;
+  const rawRepoIds = rec.repoIds ?? rec.repo_ids;
+  return {
+    workspaceId: String(rec.workspaceId ?? rec.workspace_id ?? ''),
+    name: String(rec.name ?? ''),
+    description: String(rec.description ?? ''),
+    pinned: Boolean(rec.pinned),
+    repoIds: Array.isArray(rawRepoIds) ? rawRepoIds.map((id) => String(id)) : [],
+    revision: String(rec.revision ?? '0'),
+    createdUnixMs: String(rec.createdUnixMs ?? rec.created_unix_ms ?? '0'),
+    updatedUnixMs: String(rec.updatedUnixMs ?? rec.updated_unix_ms ?? '0'),
+  };
 }
 
 /** 仅删除指定版本的工作区，不改变已有挂载。 */

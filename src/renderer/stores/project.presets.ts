@@ -188,9 +188,12 @@ export function createPresetSlice(
 
     addWorkspaceToDraft: (preset) => {
       const current = requireRevision({ workspaceId: preset.workspaceId, expectedRevision: preset.revision });
+      if (!current.repoIds.length) {
+        throw new Error('该工作区尚未添加任何项目，无法加入当前对话');
+      }
       const registered = new Set(get().registeredRepos.map((repo) => repo.repoId));
       const missing = current.repoIds.filter((id) => !registered.has(id));
-      if (missing.length || !current.repoIds.length) {
+      if (missing.length) {
         throw new Error(`项目不可用，本次未加入：${missing.join('、')}`);
       }
       set((state) => ({ draftRepoIds: [...new Set([...state.draftRepoIds, ...current.repoIds])] }));

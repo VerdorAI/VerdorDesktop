@@ -84,6 +84,7 @@ import type { SessionConfigOption, SessionConfigOption__Output } from '../gen/ve
 import type { SessionForkPoint, SessionForkPoint__Output } from '../gen/verdor/core/v1/SessionForkPoint';
 import type { SessionRecapState, SessionRecapState__Output } from '../gen/verdor/core/v1/SessionRecapState';
 import type { SessionRecapStatus, SessionRecapStatus__Output } from '../gen/verdor/core/v1/SessionRecapStatus';
+import type { SessionRecapTagChange, SessionRecapTagChange__Output } from '../gen/verdor/core/v1/SessionRecapTagChange';
 import type { SessionRedoneEvent, SessionRedoneEvent__Output } from '../gen/verdor/core/v1/SessionRedoneEvent';
 import type { SessionRightSideChangedNotice, SessionRightSideChangedNotice__Output } from '../gen/verdor/core/v1/SessionRightSideChangedNotice';
 import type { SessionRightSideState, SessionRightSideState__Output } from '../gen/verdor/core/v1/SessionRightSideState';
@@ -212,6 +213,8 @@ export type {
   SessionRecapState__Output,
   SessionRecapStatus,
   SessionRecapStatus__Output,
+  SessionRecapTagChange,
+  SessionRecapTagChange__Output,
   SessionTagSuggestion,
   SessionTagSuggestion__Output,
   SuggestSessionTagsResponse__Output,
@@ -338,6 +341,8 @@ export interface CreateSessionInput {
   providerId?: string;
   /** 可选目标外部智能体账号 ID（`design/0068`，省略时由守护进程按引擎默认账号解析）。 */
   accountId?: string;
+  /** 可选来源工作区 ID（仅归属快照，删除工作区不级联删除会话）。 */
+  workspaceId?: string;
 }
 
 /**
@@ -950,6 +955,7 @@ export function normalizeSessionSummary(
     providerId: String(rec.providerId ?? rec.provider_id ?? ''),
     accountId: String(rec.accountId ?? rec.account_id ?? 'default') || 'default',
     accountLabel: String(rec.accountLabel ?? rec.account_label ?? ''),
+    workspaceId: String(rec.workspaceId ?? rec.workspace_id ?? ''),
     controlMode: (rec.controlMode ??
       rec.control_mode ??
       'SESSION_CONTROL_MODE_UNSPECIFIED') as SessionSummary__Output['controlMode'],

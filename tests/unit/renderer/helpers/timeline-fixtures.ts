@@ -73,6 +73,7 @@ export function makeSessionSummary(
     continuationState: overrides.continuationState ?? 'CONTINUATION_PHASE_UNSPECIFIED',
     accountId: overrides.accountId ?? 'default',
     accountLabel: overrides.accountLabel ?? '',
+    workspaceId: overrides.workspaceId ?? '',
     ...overrides,
   };
 }

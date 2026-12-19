@@ -38,31 +38,32 @@ import type { SuggestRepoDescriptionRequest } from '../../../shared/gen/verdor/c
 import type { SuggestRepoNameRequest } from '../../../shared/gen/verdor/core/v1/SuggestRepoNameRequest';
 import type { UpdateRegisteredRepoRequest } from '../../../shared/gen/verdor/core/v1/UpdateRegisteredRepoRequest';
 import type { UpdateRegisteredRepoResponse__Output } from '../../../shared/gen/verdor/core/v1/UpdateRegisteredRepoResponse';
-import type {
-  AttachProjectMountInput,
-  AttachProjectMountResult,
-  CreateProjectInput,
-  DeleteProjectInput,
-  DetachProjectMountInput,
-  ListProjectsInput,
-  ListProjectsResult,
-  ProjectSummary__Output,
-  RegisteredRepo__Output,
-  ApplyRepoNameInput,
-  AddWorkspaceToSessionInput,
-  AddWorkspaceToSessionResult,
-  DeleteWorkspacePresetInput,
-  SaveWorkspacePresetInput,
-  WorkspacePreset__Output,
-  RegisterRepoInput,
-  RegisterRepoResult,
-  RepoDescriptionSuggestion,
-  RepoNameSuggestion,
-  SwitchMountWorktreeInput,
-  SwitchMountWorktreeResult,
-  TranslatedPathEntry__Output,
-  TranslateProjectPathsInput,
-  UpdateRegisteredRepoInput,
+import {
+  normalizeWorkspacePreset,
+  type AttachProjectMountInput,
+  type AttachProjectMountResult,
+  type CreateProjectInput,
+  type DeleteProjectInput,
+  type DetachProjectMountInput,
+  type ListProjectsInput,
+  type ListProjectsResult,
+  type ProjectSummary__Output,
+  type RegisteredRepo__Output,
+  type ApplyRepoNameInput,
+  type AddWorkspaceToSessionInput,
+  type AddWorkspaceToSessionResult,
+  type DeleteWorkspacePresetInput,
+  type SaveWorkspacePresetInput,
+  type WorkspacePreset__Output,
+  type RegisterRepoInput,
+  type RegisterRepoResult,
+  type RepoDescriptionSuggestion,
+  type RepoNameSuggestion,
+  type SwitchMountWorktreeInput,
+  type SwitchMountWorktreeResult,
+  type TranslatedPathEntry__Output,
+  type TranslateProjectPathsInput,
+  type UpdateRegisteredRepoInput,
 } from '../../../shared/types';
 import { formatGrpcError, type GrpcClientPool } from '../client-pool';
 
@@ -202,21 +203,29 @@ export class ProjectRpcService {
       {},
       nodeId,
     );
-    return res.presets ?? [];
+    return (res.presets ?? []).map(normalizeWorkspacePreset);
   }
 
-  /** 原样传递十进制版本，避免 uint64 精度丢失。 */
+  /** 原样传递十进制版本、描述与置顶态，避免 uint64 精度丢失。 */
   public async saveWorkspacePreset(
     req: SaveWorkspacePresetInput,
     nodeId?: string,
   ): Promise<WorkspacePreset__Output> {
+    const payload: SaveWorkspacePresetRequest = {
+      workspaceId: req.workspaceId,
+      expectedRevision: req.expectedRevision,
+      name: req.name,
+      repoIds: req.repoIds ? [...req.repoIds] : [],
+      ...(req.description !== undefined ? { description: req.description } : {}),
+      ...(req.pinned !== undefined ? { pinned: req.pinned } : {}),
+    };
     const res = await this.invoke<SaveWorkspacePresetRequest, SaveWorkspacePresetResponse__Output>(
       (project) => project.saveWorkspacePreset,
-      req,
+      payload,
       nodeId,
     );
     if (!res.preset) throw new Error('SaveWorkspacePreset 返回空工作区');
-    return res.preset;
+    return normalizeWorkspacePreset(res.preset);
   }
 
   /** 已不存在的工作区返回 false。 */

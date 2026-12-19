@@ -66,6 +66,7 @@ import {
   normalizeUninstallHarnessResponse,
   normalizeUsageOverview,
   normalizeWarmupHarnessResponse,
+  normalizeWorkspacePreset,
   toProtoGitCommitSortOrder,
   toProtoHarnessIsolationMode,
   toProtoUsageTimeRange,
@@ -341,6 +342,38 @@ export function normalizeConnectSessionSummary(
   return normalizeSessionSummary(raw);
 }
 
+function normalizeConnectSessionRecap(
+  raw: unknown,
+): GetSessionSnapshotResponse__Output['recap'] {
+  if (!raw || typeof raw !== 'object') return null;
+  const rec = raw as Record<string, unknown>;
+  const rawNextActions = rec.nextActions ?? rec.next_actions;
+  const rawTagChanges = rec.appliedTagChanges ?? rec.applied_tag_changes;
+  return {
+    throughTurnId: String(rec.throughTurnId ?? rec.through_turn_id ?? ''),
+    throughSeq: String(rec.throughSeq ?? rec.through_seq ?? '0'),
+    generatedUnixMs: String(rec.generatedUnixMs ?? rec.generated_unix_ms ?? '0'),
+    partial: rec.partial === true,
+    done: Array.isArray(rec.done) ? (rec.done as string[]) : [],
+    next: Array.isArray(rec.next) ? (rec.next as string[]) : [],
+    blockers: Array.isArray(rec.blockers) ? (rec.blockers as string[]) : [],
+    nextActions: Array.isArray(rawNextActions) ? (rawNextActions as string[]) : [],
+    appliedTagChanges: Array.isArray(rawTagChanges)
+      ? (rawTagChanges as unknown[]).map((item) => {
+          const c = (item && typeof item === 'object' ? item : {}) as Record<string, unknown>;
+          return {
+            tagId: String(c.tagId ?? c.tag_id ?? ''),
+            name: String(c.name ?? ''),
+            icon: String(c.icon ?? ''),
+            colorToken: String(c.colorToken ?? c.color_token ?? ''),
+            action: String(c.action ?? ''),
+            reason: String(c.reason ?? ''),
+          };
+        })
+      : [],
+  };
+}
+
 /**
  * 归一化 Connect-Web `GetSessionSnapshotResponse`，补齐全部 `repeated` 字段与 `PendingApproval`。
  */
@@ -354,15 +387,7 @@ export function normalizeConnectSessionSnapshot(
   const rawMarkers = res.continuationMarkers ?? rec.continuation_markers;
   const rawActiveContinuation = res.activeContinuation ?? rec.active_continuation;
   return {
-    recap: recap ? {
-      throughTurnId: recap.throughTurnId ?? '',
-      throughSeq: String(recap.throughSeq ?? '0'),
-      generatedUnixMs: String(recap.generatedUnixMs ?? '0'),
-      partial: recap.partial === true,
-      done: recap.done ?? [],
-      next: recap.next ?? [],
-      blockers: recap.blockers ?? [],
-    } : null,
+    recap: normalizeConnectSessionRecap(recap),
     recapStatus: normalizeConnectSessionRecapStatus(rawRecapStatus),
     session: res.session ? normalizeConnectSessionSummary(res.session) : null,
     messages: Array.isArray(res.messages) ? res.messages.map((msg) => normalizeStoredMessage(msg)) : [],
@@ -442,6 +467,9 @@ function normalizeConnectPlatformAIActivity(raw: unknown): PlatformAIActivityEnt
     errorCode: String(rec.errorCode ?? rec.error_code ?? ''),
     message: String(rec.message ?? ''),
     timestampUnixMs: String(rec.timestampUnixMs ?? rec.timestamp_unix_ms ?? '0'),
+    includedFeatures: Array.isArray(rec.includedFeatures ?? rec.included_features)
+      ? ((rec.includedFeatures ?? rec.included_features) as unknown[]).map((item) => String(item))
+      : [],
   };
 }
 
@@ -634,6 +662,7 @@ export async function createSessionViaConnect(
     ...(req.spawnPurpose ? { spawnPurpose: req.spawnPurpose } : {}),
     ...(req.providerId ? { providerId: req.providerId } : {}),
     ...(req.accountId ? { accountId: req.accountId } : {}),
+    ...(req.workspaceId ? { workspaceId: req.workspaceId } : {}),
   };
   const res = await invokeConnectUnary<
     Record<string, unknown>,
@@ -820,19 +849,8 @@ export async function refreshSessionRecapViaConnect(
     { sessionId: string },
     Record<string, unknown>
   >(endpoint, 'verdor.core.v1.SessionService', 'RefreshSessionRecap', { sessionId });
-  const rawRecap = (res?.recap ?? null) as Record<string, unknown> | null;
   return {
-    recap: rawRecap
-      ? {
-          throughTurnId: String(rawRecap.throughTurnId ?? rawRecap.through_turn_id ?? ''),
-          throughSeq: String(rawRecap.throughSeq ?? rawRecap.through_seq ?? '0'),
-          generatedUnixMs: String(rawRecap.generatedUnixMs ?? rawRecap.generated_unix_ms ?? '0'),
-          partial: rawRecap.partial === true,
-          done: Array.isArray(rawRecap.done) ? (rawRecap.done as string[]) : [],
-          next: Array.isArray(rawRecap.next) ? (rawRecap.next as string[]) : [],
-          blockers: Array.isArray(rawRecap.blockers) ? (rawRecap.blockers as string[]) : [],
-        }
-      : null,
+    recap: normalizeConnectSessionRecap(res?.recap),
     status: normalizeConnectSessionRecapStatus(res?.status),
   };
 }
@@ -2869,28 +2887,36 @@ export async function applyRepoNameViaConnect(
 export async function listWorkspacePresetsViaConnect(
   endpoint: ConnectEndpointConfig,
 ): Promise<WorkspacePreset__Output[]> {
-  const res = await invokeConnectUnary<Record<string, never>, { presets?: WorkspacePreset__Output[] }>(
+  const res = await invokeConnectUnary<Record<string, never>, { presets?: Partial<WorkspacePreset__Output>[] }>(
     endpoint,
     'verdor.core.v1.ProjectService',
     'ListWorkspacePresets',
     {},
   );
-  return res.presets ?? [];
+  return Array.isArray(res.presets) ? res.presets.map(normalizeWorkspacePreset) : [];
 }
 
-/** 按十进制字符串版本写入工作区。 @internal */
+/** 按十进制字符串版本写入工作区（透传可选描述与置顶态）。 @internal */
 export async function saveWorkspacePresetViaConnect(
   endpoint: ConnectEndpointConfig,
   req: SaveWorkspacePresetInput,
 ): Promise<WorkspacePreset__Output> {
-  const res = await invokeConnectUnary<SaveWorkspacePresetInput, { preset?: WorkspacePreset__Output }>(
+  const payload: SaveWorkspacePresetInput = {
+    workspaceId: req.workspaceId,
+    expectedRevision: req.expectedRevision,
+    name: req.name,
+    repoIds: req.repoIds ? [...req.repoIds] : [],
+    ...(req.description !== undefined ? { description: req.description } : {}),
+    ...(req.pinned !== undefined ? { pinned: req.pinned } : {}),
+  };
+  const res = await invokeConnectUnary<SaveWorkspacePresetInput, { preset?: Partial<WorkspacePreset__Output> }>(
     endpoint,
     'verdor.core.v1.ProjectService',
     'SaveWorkspacePreset',
-    req,
+    payload,
   );
   if (!res.preset) throw new Error('SaveWorkspacePreset 返回空工作区');
-  return res.preset;
+  return normalizeWorkspacePreset(res.preset);
 }
 
 /** 按版本删除工作区。 @internal */

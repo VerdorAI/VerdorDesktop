@@ -15,7 +15,7 @@ import { useWorkspaceStore } from '@/stores/workspace.store';
 
 const state = useProjectStore.getState;
 const first: WorkspacePreset__Output = {
-  workspaceId: 'one', name: 'One', revision: '9007199254740993', repoIds: ['A', 'B'],
+  workspaceId: 'one', name: 'One', description: '', pinned: false, revision: '9007199254740993', repoIds: ['A', 'B'],
   createdUnixMs: '1', updatedUnixMs: '2',
 };
 const second = { ...first, workspaceId: 'two', name: 'Two', repoIds: ['B', 'C'] };
@@ -103,6 +103,11 @@ describe('工作区清单与草稿', () => {
     useProjectStore.setState({ registeredRepos: repos.filter((repo) => repo.repoId !== 'B') });
     expect(() => state().addWorkspaceToDraft(second)).toThrow('B');
     expect(() => state().addWorkspaceToDraft({ ...first, revision: '1' })).toThrow('工作区已变更，请刷新后重试');
+    const emptyDraft: WorkspacePreset__Output = {
+      ...first, workspaceId: 'empty', name: 'EmptyDraft', description: '草稿说明', pinned: true, repoIds: [],
+    };
+    useProjectStore.setState({ workspacePresets: [first, second, emptyDraft] });
+    expect(() => state().addWorkspaceToDraft(emptyDraft)).toThrow('尚未添加任何项目');
     expect(state().draftRepoIds).toEqual(['X']);
     expect(attachProjectMount).not.toHaveBeenCalled();
   });

@@ -200,6 +200,7 @@ function makeSession(overrides: Partial<SessionSummary__Output> = {}): SessionSu
     continuationState: 'CONTINUATION_PHASE_UNSPECIFIED',
     accountId: 'default',
     accountLabel: '',
+    workspaceId: '',
     ...overrides,
   };
 }

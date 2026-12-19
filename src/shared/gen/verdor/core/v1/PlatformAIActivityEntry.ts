@@ -15,6 +15,7 @@ export interface PlatformAIActivityEntry {
   'errorCode'?: (string);
   'message'?: (string);
   'timestampUnixMs'?: (number | string | Long);
+  'includedFeatures'?: (string)[];
 }
 
 export interface PlatformAIActivityEntry__Output {
@@ -30,4 +31,5 @@ export interface PlatformAIActivityEntry__Output {
   'errorCode': (string);
   'message': (string);
   'timestampUnixMs': (string);
+  'includedFeatures': (string)[];
 }

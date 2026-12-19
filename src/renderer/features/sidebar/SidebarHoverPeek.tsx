@@ -1,4 +1,6 @@
 import * as React from 'react';
+import { floatingShellVariants } from '@/components/ui/floating-panel';
+import { cn } from '@/lib/utils';
 import { ACTIVITY_BAR_WIDTH, useUiStore } from '@/stores/ui.store';
 import { SidebarPanel } from './SidebarPanel';
 
@@ -18,6 +20,14 @@ export interface SidebarHoverPeekProps {
 
   /** 完成导航跳转后的可选清理通知回调。 */
   onNavigateDone?: () => void;
+
+  /**
+   * 可选自定义悬浮预览内容渲染器（缺省回退渲染默认 {@link SidebarPanel}）。
+   */
+  renderContent?: (props: {
+    onPinSidebar: () => void;
+    onOverlayLockChange: (locked: boolean) => void;
+  }) => React.ReactNode;
 }
 
 // ==============================
@@ -75,10 +85,12 @@ export const SidebarHoverPeek: React.FC<SidebarHoverPeekProps> = ({
   enabled,
   onPinSidebar,
   onNavigateDone,
+  renderContent,
 }) => {
   const supportsFineHover = useSupportsFineHover();
   const sidebarPeekOpen = useUiStore((s) => s.sidebarPeekOpen);
   const setSidebarPeekOpen = useUiStore((s) => s.setSidebarPeekOpen);
+  const sidebarWidth = useUiStore((s) => s.sidebarWidth);
 
   const fullMotion = useUiStore((s) => s.resolvedMotionMode === 'full');
   const [overlayLocked, setOverlayLocked] = React.useState(false);
@@ -269,20 +281,38 @@ export const SidebarHoverPeek: React.FC<SidebarHoverPeekProps> = ({
         onMouseEnter={handleDrawerEnter}
         onMouseLeave={handleDrawerLeave}
       >
-        {(isVisible || retainPanel) && (
-          <SidebarPanel
-            floating
-            isPeek
-            onPinSidebar={handlePin}
-            onNavigateDone={handleNavigateDone}
-            onOverlayLockChange={handleOverlayLockChange}
-            className={
-              isVisible
-                ? `starting:opacity-0 pointer-events-auto ${slide}`
-                : `opacity-0 pointer-events-none ${slideOut}`
-            }
-          />
-        )}
+        {(isVisible || retainPanel) &&
+          (renderContent ? (
+            <div
+              data-slot="sidebar-peek-custom-card"
+              style={{ width: sidebarWidth }}
+              className={cn(
+                floatingShellVariants({ surface: 'sidebar' }),
+                'fixed top-2.5 left-2.5 bottom-2.5 z-[var(--z-side-float)] flex flex-col overflow-hidden bg-sidebar text-sidebar-foreground tx-panel',
+                isVisible
+                  ? `starting:opacity-0 pointer-events-auto ${slide}`
+                  : `opacity-0 pointer-events-none ${slideOut}`,
+              )}
+            >
+              {renderContent({
+                onPinSidebar: handlePin,
+                onOverlayLockChange: handleOverlayLockChange,
+              })}
+            </div>
+          ) : (
+            <SidebarPanel
+              floating
+              isPeek
+              onPinSidebar={handlePin}
+              onNavigateDone={handleNavigateDone}
+              onOverlayLockChange={handleOverlayLockChange}
+              className={
+                isVisible
+                  ? `starting:opacity-0 pointer-events-auto ${slide}`
+                  : `opacity-0 pointer-events-none ${slideOut}`
+              }
+            />
+          ))}
       </div>
     </>
   );

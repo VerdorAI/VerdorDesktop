@@ -214,6 +214,7 @@ export interface ProtoGrpcType {
         SessionRecap: MessageTypeDefinition
         SessionRecapState: EnumTypeDefinition
         SessionRecapStatus: MessageTypeDefinition
+        SessionRecapTagChange: MessageTypeDefinition
         SessionRedoneEvent: MessageTypeDefinition
         SessionRightSideState: MessageTypeDefinition
         SessionRolledBackEvent: MessageTypeDefinition

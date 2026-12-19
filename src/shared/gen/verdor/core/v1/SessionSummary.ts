@@ -58,6 +58,7 @@ export interface SessionSummary {
   'continuationState'?: (_verdor_core_v1_ContinuationPhase);
   'accountId'?: (string);
   'accountLabel'?: (string);
+  'workspaceId'?: (string);
 }
 
 export interface SessionSummary__Output {
@@ -106,4 +107,5 @@ export interface SessionSummary__Output {
   'continuationState': (_verdor_core_v1_ContinuationPhase__Output);
   'accountId': (string);
   'accountLabel': (string);
+  'workspaceId': (string);
 }

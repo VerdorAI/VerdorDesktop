@@ -943,6 +943,7 @@ describe('SessionSkillsPopover (Wave 2A)', () => {
           continuationState: 'CONTINUATION_PHASE_UNSPECIFIED',
           accountId: 'default',
           accountLabel: '',
+          workspaceId: '',
         },
       },
     });

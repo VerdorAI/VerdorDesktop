@@ -10,7 +10,7 @@ import { TooltipProvider } from '@/components/ui/tooltip';
 import { ErrorBoundary } from '@/app/ErrorBoundary';
 import { Providers } from '@/app/Providers';
 import { WorkbenchShell, WelcomeStage } from '@/app/layout';
-import { createVerdorRouter } from '@/app/routes';
+import { createVerdorRouter, validateProjectsSearch } from '@/app/routes';
 import { SessionChatPage } from '@/features/chat-timeline';
 import { ConnectionPage, DeepLinkCoordinator } from '@/features/connection';
 import { WorkspacePage } from '@/features/workspace-inspector';
@@ -95,6 +95,10 @@ const LazyUsageView = createLazyRouteView(() =>
   import('@/features/usage').then((mod) => ({ default: mod.UsageCanvas })),
 );
 
+const LazyProjectsView = createLazyRouteView(() =>
+  import('@/features/projects').then((mod) => ({ default: mod.ProjectsCanvas })),
+);
+
 const SessionRouteView: React.FC = () => {
   const handleOpenProjectSettings = React.useCallback(() => {
     useUiStore.getState().openSettingsModal('projects');
@@ -117,6 +121,7 @@ const appRouter = createVerdorRouter({
   SettingsView: LazySettingsView,
   MarketView: LazyMarketView,
   UsageView: LazyUsageView,
+  ProjectsView: LazyProjectsView,
 });
 
 // 挂载集中式路由器，并在应用首屏连接态水合完成后执行一次性的默认入口自动导航。
@@ -201,6 +206,25 @@ const AppRouterHost: React.FC = () => {
             ...(range === '7d' || range === '30d' || range === 'all' ? { range } : {}),
             ...(provider && provider.length <= 128 ? { provider } : {}),
           },
+          replace: true,
+        });
+        return;
+      }
+
+      const projectsMatch = /^#\/nodes\/[^/?]+\/projects(?:\?([^#]*))?/.exec(initialHash);
+      if (projectsMatch) {
+        const searchParams = new URLSearchParams(projectsMatch[1] ?? '');
+        const search = validateProjectsSearch({
+          ws: searchParams.get('ws') ?? undefined,
+          repo: searchParams.get('repo') ?? undefined,
+          tab: searchParams.get('tab') ?? undefined,
+          mode: searchParams.get('mode') ?? undefined,
+          session: searchParams.get('session') ?? undefined,
+        });
+        void appRouter.navigate({
+          to: '/nodes/$nodeId/projects',
+          params: { nodeId: activeNodeId },
+          search,
           replace: true,
         });
         return;

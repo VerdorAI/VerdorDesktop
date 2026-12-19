@@ -106,6 +106,7 @@ function makeParentSession(overrides: Partial<SessionSummary__Output> = {}): Ses
     continuationState: 'CONTINUATION_PHASE_UNSPECIFIED',
     accountId: 'default',
     accountLabel: '',
+    workspaceId: '',
     ...overrides,
   };
 }

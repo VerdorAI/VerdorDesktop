@@ -40,6 +40,7 @@ import type { ExternalAttachmentItem } from '@/features/composer/ComposerAttachm
 import {
   ComposerBar,
   extractMentionsFromMarkup,
+  isAuthRequiredError,
   markupToPlainPrompt,
   type ComposerBarProps,
   DOCKED_RIM_PRIORITY,
@@ -47,6 +48,10 @@ import {
   type ContinuationTargetSelection,
   type LocalQueueEnqueuePayload,
 } from '@/features/composer/index';
+import {
+  consumePendingGenieMessage,
+  markPendingGenieMessage,
+} from '@/components/ui/magic-send-genie';
 import { cn } from '@/lib/utils';
 import { ChatStageResizeHandles, useChatStageWidth } from '@/app/layout/chatStageWidth';
 import { useWorkbenchCorridor } from '@/app/layout/corridorContext';
@@ -149,6 +154,11 @@ export interface SessionChatPageProps {
   onViewReconcileTargetHistory?: (operationId: string) => void;
   /** 透传给底部 {@link ComposerBar} 的部分覆盖属性。 */
   composerProps?: Partial<ComposerBarProps>;
+  /**
+   * 是否嵌入在「项目管理」工作区画板右侧直聊区运行（`design/0072`）。
+   * 为 `true` 时严禁拉起或预留右侧协作面板，仅执行纯直接对话。
+   */
+  embeddedInWorkspace?: boolean;
   /** 附加到 `<section>` 根容器的样式类名。 */
   className?: string;
 }
@@ -349,6 +359,7 @@ export function SessionChatPage({
   onAbandonReconcileContinuation,
   onViewReconcileTargetHistory,
   composerProps,
+  embeddedInWorkspace = false,
   className,
 }: SessionChatPageProps) {
   const activeSessionId = useSessionStore((s) => s.activeSessionId);
@@ -385,6 +396,7 @@ export function SessionChatPage({
   const continuationMarkers = useSessionStore((s) => s.view.continuationMarkers);
   const daemonCapabilities = useConnectionStore((s) => s.connection.handshake?.capabilities);
   const connectionMode = useConnectionStore((s) => s.connection.mode);
+  const connectionStatus = useConnectionStore((s) => s.connection.status);
   const supportsDaemonFollowUp = useSessionStore((s) =>
     (s.view.capabilities ?? s.view.session?.harnessCapabilities)?.daemonFollowUp === true,
   );
@@ -492,6 +504,7 @@ export function SessionChatPage({
   const activeSessionIdRef = React.useRef(effectiveSessionId);
   const resumeGenRef = React.useRef(0);
   const remoteQueueClearGenRef = React.useRef(0);
+  const sendingSuggestedPromptRef = React.useRef(false);
   const mountedRef = React.useRef(true);
   const onDraftMarkupChangeRef = React.useRef(composerProps?.onDraftMarkupChange);
   onDraftMarkupChangeRef.current = composerProps?.onDraftMarkupChange;
@@ -1037,7 +1050,7 @@ export function SessionChatPage({
     ) : null;
 
   const handleAuthRequired = React.useCallback(
-    (error: unknown) => {
+    (error: unknown, overridePrompt?: string) => {
       const targetSessionId = activeSessionIdRef.current || '';
       const providerName = resolveSessionProviderDisplayName(
         sessionSummary?.harnessKind,
@@ -1045,7 +1058,14 @@ export function SessionChatPage({
       );
       const reason = error instanceof Error ? error.message : String(error ?? '');
       // H12：冻结捕获当前触发失败的完整待发快照，确保授权完成后精确重发该份快照
-      const snapshot = buildPendingAuthSnapshot(targetSessionId, latestLocalDraftRef.current);
+      const snapshot = overridePrompt
+        ? {
+            sessionId: targetSessionId,
+            prompt: overridePrompt,
+            markup: '',
+            mentions: [],
+          }
+        : buildPendingAuthSnapshot(targetSessionId, latestLocalDraftRef.current);
       setLocalAuthPrompt({
         providerName,
         reason: reason || undefined,
@@ -1102,8 +1122,8 @@ export function SessionChatPage({
         ) {
           return;
         }
-        // 仅当当前编辑区草稿仍与已成功续发的快照一致时才清稿，不误删用户新编写的文本
-        if (latestLocalDraftRef.current === snapshot.markup) {
+        // 仅当当前编辑区草稿仍与已成功续发的快照一致（且快照非空草稿直发）时才清稿，不误删用户新编写的文本
+        if (snapshot.markup && latestLocalDraftRef.current === snapshot.markup) {
           if (!isControlledDraft) {
             latestLocalDraftRef.current = '';
             setLocalDraftMarkup('');
@@ -1941,27 +1961,141 @@ export function SessionChatPage({
     }
   }
 
+  const effectiveColumnBoardReservePx = embeddedInWorkspace ? 0 : floatingBoardColumnReservePx;
+  const effectiveOnOpenDiff = React.useCallback(
+    (filePath?: string) => {
+      if (onOpenDiff) {
+        onOpenDiff(filePath);
+        return;
+      }
+      if (embeddedInWorkspace) {
+        return;
+      }
+    },
+    [embeddedInWorkspace, onOpenDiff],
+  );
+  const effectiveOnOpenCheckpoints = React.useCallback(() => {
+    if (onOpenCheckpoints) {
+      onOpenCheckpoints();
+      return;
+    }
+    if (embeddedInWorkspace) {
+      return;
+    }
+  }, [embeddedInWorkspace, onOpenCheckpoints]);
+
   const composerReserveStyle = React.useMemo<React.CSSProperties | undefined>(
     () =>
-      floatingBoardColumnReservePx > 0
+      effectiveColumnBoardReservePx > 0
         ? {
             ...composerProps?.style,
-            paddingRight: `${floatingBoardColumnReservePx + 24}px`,
+            paddingRight: `${effectiveColumnBoardReservePx + 24}px`,
           }
         : composerProps?.style,
-    [composerProps?.style, floatingBoardColumnReservePx],
+    [composerProps?.style, effectiveColumnBoardReservePx],
   );
   const telemetryReserveStyle = React.useMemo<React.CSSProperties | undefined>(
     () =>
-      floatingBoardColumnReservePx > 0
-        ? { paddingRight: `${floatingBoardColumnReservePx + 16}px` }
+      effectiveColumnBoardReservePx > 0
+        ? { paddingRight: `${effectiveColumnBoardReservePx + 16}px` }
         : undefined,
-    [floatingBoardColumnReservePx],
+    [effectiveColumnBoardReservePx],
+  );
+
+  const suggestedPromptDisabled = Boolean(
+    archived ||
+      isViewingSubSession ||
+      isAiManagedMode ||
+      isTurnRunning ||
+      hasBlockingGate ||
+      hasPendingAskQuestion ||
+      connectionStatus !== 'connected' ||
+      continuation.pendingContinuationTarget ||
+      composerProps?.pendingContinuationTarget ||
+      effectiveContinuationDockProps,
+  );
+
+  const handleSendSuggestedPrompt = React.useCallback(
+    async (rawPrompt: string): Promise<boolean> => {
+      const prompt = rawPrompt.trim();
+      const targetSessionId = activeSessionIdRef.current;
+      if (!prompt || !targetSessionId || suggestedPromptDisabled || sendingSuggestedPromptRef.current) {
+        return false;
+      }
+      sendingSuggestedPromptRef.current = true;
+      const clientCmdId =
+        typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+          ? crypto.randomUUID()
+          : `next-action-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+      const contentPayload = { prompt, mentions: [] as string[] };
+
+      try {
+        markPendingGenieMessage(targetSessionId, prompt);
+        let ack;
+        try {
+          ack = await sendCommand({
+            sessionId: targetSessionId,
+            clientCmdId,
+            deliverTurn: {
+              content: contentPayload,
+              intent: 'DELIVERY_INTENT_AUTO',
+            },
+          });
+        } catch (deliverErr) {
+          const msg = deliverErr instanceof Error ? deliverErr.message : String(deliverErr ?? '');
+          if (!/\bunimplemented\b|command payload is required|unknown field.*deliver_?turn/i.test(msg)) {
+            throw deliverErr;
+          }
+          // 兼容旧版未实现 deliverTurn 的守护进程：复用同一 clientCmdId 回退 submitTurn。
+          ack = await sendCommand({
+            sessionId: targetSessionId,
+            clientCmdId,
+            submitTurn: contentPayload,
+          });
+        }
+
+        if (ack?.status === 'COMMAND_ACK_STATUS_REJECTED') {
+          consumePendingGenieMessage(targetSessionId, prompt);
+          pushToast(ack.message || '发送失败，请重试', 'error');
+          return false;
+        }
+        const queuedDisposition =
+          ack?.disposition === 'DELIVERY_DISPOSITION_QUEUED' ||
+          ack?.disposition === 'DELIVERY_DISPOSITION_STEERING' ||
+          ack?.disposition === 'DELIVERY_DISPOSITION_WAITING_BOUNDARY' ||
+          ack?.disposition === 'DELIVERY_DISPOSITION_WAITING_APPROVAL' ||
+          ack?.disposition === 'DELIVERY_DISPOSITION_INTERRUPTING';
+        if (queuedDisposition) {
+          consumePendingGenieMessage(targetSessionId, prompt);
+        } else if (ack?.turnId) {
+          useSessionStore.getState().recordOptimisticUserTurn({
+            sessionId: targetSessionId,
+            turnId: ack.turnId,
+            clientCmdId,
+            prompt,
+            mentions: [],
+          });
+        }
+        return true;
+      } catch (err) {
+        consumePendingGenieMessage(targetSessionId, prompt);
+        if (isAuthRequiredError(err)) {
+          handleAuthRequired(err, prompt);
+          return false;
+        }
+        pushToast(err instanceof Error ? err.message : '发送失败，请重试', 'error');
+        return false;
+      } finally {
+        sendingSuggestedPromptRef.current = false;
+      }
+    },
+    [handleAuthRequired, pushToast, sendCommand, suggestedPromptDisabled],
   );
 
   return (
     <section
       data-slot="session-chat-page"
+      data-embedded-workspace={embeddedInWorkspace ? 'true' : undefined}
       className={cn(
         'relative flex h-full min-h-0 flex-1 flex-col',
         className,
@@ -1970,8 +2104,8 @@ export function SessionChatPage({
       {activeSubagentId ? (
         <SubagentConversationView
           subagentId={activeSubagentId}
-          columnBoardReservePx={floatingBoardColumnReservePx}
-          onOpenDiff={onOpenDiff}
+          columnBoardReservePx={effectiveColumnBoardReservePx}
+          onOpenDiff={archived ? undefined : effectiveOnOpenDiff}
           onBack={() => focusExternalSubagent(null)}
         />
       ) : (
@@ -1999,14 +2133,16 @@ export function SessionChatPage({
           <ChatTimeline
             hasFloatingPlan={false}
             scrollLocked={isAskFloatingVisible}
-            columnBoardReservePx={floatingBoardColumnReservePx}
+            columnBoardReservePx={effectiveColumnBoardReservePx}
             bottomFloatingRimOffsetPx={floatingRimBottomOffsetPx}
             onUserWheelScroll={handleTimelineWheelScroll}
             onScrollToBottomClick={handleScrollToBottomClick}
             onScrollToBottomSettled={handleScrollToBottomSettled}
             showSessionRecap={!archived && Boolean(effectiveSessionId) && !isViewingSubSession}
-            onOpenDiff={archived ? undefined : onOpenDiff}
-            onOpenCheckpoints={archived ? undefined : onOpenCheckpoints}
+            onSendSuggestedPrompt={archived ? undefined : handleSendSuggestedPrompt}
+            sendSuggestedPromptDisabled={suggestedPromptDisabled}
+            onOpenDiff={archived ? undefined : effectiveOnOpenDiff}
+            onOpenCheckpoints={archived ? undefined : effectiveOnOpenCheckpoints}
             onRecoverFailedTurn={archived ? undefined : handleRecoverFailedTurn}
           />
 

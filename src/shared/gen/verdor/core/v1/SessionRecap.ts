@@ -1,5 +1,6 @@
 // Original file: proto/verdor/core/v1/session.proto
 
+import type { SessionRecapTagChange as _verdor_core_v1_SessionRecapTagChange, SessionRecapTagChange__Output as _verdor_core_v1_SessionRecapTagChange__Output } from '../../../verdor/core/v1/SessionRecapTagChange';
 import type { Long } from '@grpc/proto-loader';
 
 export interface SessionRecap {
@@ -10,6 +11,8 @@ export interface SessionRecap {
   'done'?: (string)[];
   'next'?: (string)[];
   'blockers'?: (string)[];
+  'nextActions'?: (string)[];
+  'appliedTagChanges'?: (_verdor_core_v1_SessionRecapTagChange)[];
 }
 
 export interface SessionRecap__Output {
@@ -20,4 +23,6 @@ export interface SessionRecap__Output {
   'done': (string)[];
   'next': (string)[];
   'blockers': (string)[];
+  'nextActions': (string)[];
+  'appliedTagChanges': (_verdor_core_v1_SessionRecapTagChange__Output)[];
 }

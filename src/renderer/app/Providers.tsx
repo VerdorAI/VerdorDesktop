@@ -25,6 +25,7 @@ import { useSessionStore } from '@/stores/session.store';
 import { useTerminalStore } from '@/stores/terminal.store';
 import { useUiStore } from '@/stores/ui.store';
 import { useUsageStore } from '@/stores/usage.store';
+import { useWorkspaceCanvasStore } from '@/stores/workspace-canvas.store';
 import { EXTERNAL_WORKSPACE_ROOT, useWorkspaceStore } from '@/stores/workspace.store';
 import { ErrorBoundary } from './ErrorBoundary';
 import { LabelDragOverlay } from '@/components/label-drag';
@@ -407,6 +408,7 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
         useSessionStore.getState().reset();
         useProjectStore.getState().reset();
         useWorkspaceStore.getState().reset();
+        useWorkspaceCanvasStore.getState().reset();
         useTerminalStore.getState().reset();
         usePluginStore.getState().reset();
         useBrowserStore.getState().reset();

@@ -18,7 +18,6 @@ export function ActivityBar({ settings }: ActivityBarProps) {
   const pathname = useLocation({ select: (location) => location.pathname });
   const nodeId = useConnectionStore((s) => s.activeNodeId);
   const dark = useUiStore((s) => s.resolvedTheme === 'dark');
-  const projects = useUiStore((s) => s.sidebarOpen && s.sidebarKindFilter === 'project');
   const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
   const topHoverPlate = useHoverPlate();
   const footerHoverPlate = useHoverPlate();
@@ -26,20 +25,15 @@ export function ActivityBar({ settings }: ActivityBarProps) {
   const active = settings ? 'settings'
     : pathname.endsWith('/market') ? 'market'
     : pathname.endsWith('/usage') ? 'usage'
-    : projects ? 'projects' : 'home';
+    : pathname.endsWith('/projects') ? 'projects' : 'home';
 
-  function showConversations(projectOnly: boolean) {
+  function showConversations() {
     const ui = useUiStore.getState();
     useArchiveStore.getState().setViewing(false);
     if (!ui.sidebarOpen) ui.setSidebarOpen(true);
-    if (projectOnly) {
-      ui.setSidebarKindFilter('project');
-      ui.setSidebarQuery('');
-    } else {
-      if (ui.sidebarKindFilter !== 'all') ui.setSidebarKindFilter('all');
-      ui.setSidebarRepoFilter(null);
-      useProjectStore.getState().setSelectedFilterRepoId(null);
-    }
+    if (ui.sidebarKindFilter !== 'all') ui.setSidebarKindFilter('all');
+    ui.setSidebarRepoFilter(null);
+    useProjectStore.getState().setSelectedFilterRepoId(null);
   }
 
   function activate(id: string) {
@@ -49,15 +43,20 @@ export function ActivityBar({ settings }: ActivityBarProps) {
       ui.closeSettingsModal();
       if (id === 'home' || id === 'settings') return;
     }
-    // 独立项目管理（工作区级管控）画布尚未建设，暂保留项目对话筛选过渡。
-    if (id === 'projects') return showConversations(true);
+    if (id === 'projects') {
+      useArchiveStore.getState().setViewing(false);
+      if (!nodeId) return void navigate({ to: '/connect' });
+      void navigate({ to: '/nodes/$nodeId/projects', params: { nodeId } });
+      return;
+    }
     if (id === 'home') {
-      showConversations(false);
+      showConversations();
       if (!nodeId) return void navigate({ to: '/connect' });
       const leavingStandaloneCanvas =
         pathname.endsWith('/market') ||
         pathname.endsWith('/usage') ||
-        pathname.endsWith('/workspace');
+        pathname.endsWith('/workspace') ||
+        pathname.endsWith('/projects');
       if (leavingStandaloneCanvas) {
         const activeSessionId = useSessionStore.getState().activeSessionId;
         if (activeSessionId) {

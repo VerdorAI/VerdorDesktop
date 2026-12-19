@@ -85,6 +85,26 @@ export interface UsageSearch {
   provider?: string;
 }
 
+/** 项目管理画板路由的主视图页签枚举。 */
+export type ProjectsCanvasTab = 'overview' | 'changes' | 'board';
+
+/** 项目管理画板路由的交互模式枚举（画板模式 / 内嵌直接对话模式）。 */
+export type ProjectsCanvasMode = 'board' | 'chat';
+
+/** `/nodes/$nodeId/projects` 路由的 URL Search 参数结构。 */
+export interface ProjectsSearch {
+  /** 当前选中的工作区 ID。 */
+  ws?: string;
+  /** 当前聚焦的已登记项目 ID（或 `'all'`）。 */
+  repo?: string;
+  /** 画板主视图页签（总览 / 变更 / 看板）。 */
+  tab?: ProjectsCanvasTab;
+  /** 画板或内嵌对话模式。 */
+  mode?: ProjectsCanvasMode;
+  /** 内嵌直接对话模式下的目标会话 ID。 */
+  session?: string;
+}
+
 /** `/connect` 路由的 URL Search 参数结构。 */
 export interface ConnectSearch {
   /** 指定连接引导向导默认定位的模式页签。 */
@@ -223,6 +243,40 @@ export function validateUsageSearch(search: Record<string, unknown>): UsageSearc
   return result;
 }
 
+const PROJECTS_SEARCH_MAX_ID_LEN = 128;
+
+/**
+ * 校验并清洗 `/nodes/$nodeId/projects` 路由的原始 URL Search 参数（严格白名单与长度限流）。
+ */
+export function validateProjectsSearch(search: Record<string, unknown>): ProjectsSearch {
+  const result: ProjectsSearch = {};
+  if (typeof search.ws === 'string') {
+    const trimmed = search.ws.trim();
+    if (trimmed.length > 0 && trimmed.length <= PROJECTS_SEARCH_MAX_ID_LEN) {
+      result.ws = trimmed;
+    }
+  }
+  if (typeof search.repo === 'string') {
+    const trimmed = search.repo.trim();
+    if (trimmed.length > 0 && trimmed.length <= PROJECTS_SEARCH_MAX_ID_LEN) {
+      result.repo = trimmed;
+    }
+  }
+  if (search.tab === 'overview' || search.tab === 'changes' || search.tab === 'board') {
+    result.tab = search.tab;
+  }
+  if (search.mode === 'board' || search.mode === 'chat') {
+    result.mode = search.mode;
+  }
+  if (typeof search.session === 'string') {
+    const trimmed = search.session.trim();
+    if (trimmed.length > 0 && trimmed.length <= PROJECTS_SEARCH_MAX_ID_LEN) {
+      result.session = trimmed;
+    }
+  }
+  return result;
+}
+
 // ==============================
 // 导出视图注入契约与路由器工厂
 // ==============================
@@ -254,6 +308,8 @@ export interface VerdorRouteViews {
   MarketView: React.ComponentType;
   /** `/nodes/$nodeId/usage` 独立用量与订阅额度画布视图（Usage LSide + Usage RSide）。 */
   UsageView: React.ComponentType;
+  /** `/nodes/$nodeId/projects` 独立项目管理工作区画板视图。 */
+  ProjectsView: React.ComponentType;
 }
 
 /**
@@ -269,6 +325,7 @@ export const DEFAULT_ROUTE_VIEWS: VerdorRouteViews = {
   SettingsView: createPlaceholderSlot('settings'),
   MarketView: createPlaceholderSlot('market'),
   UsageView: createPlaceholderSlot('usage'),
+  ProjectsView: createPlaceholderSlot('projects'),
 };
 
 /**
@@ -472,6 +529,17 @@ export function createVerdorRouter(
     },
   });
 
+  // 9. `/nodes/$nodeId/projects` — 独立「项目管理」工作区画板与内嵌对话视图
+  const projectsRoute = createRoute({
+    getParentRoute: () => nodeLayoutRoute,
+    path: '/projects',
+    validateSearch: validateProjectsSearch,
+    component: () => {
+      const ProjectsComponent = views.ProjectsView;
+      return <ProjectsComponent />;
+    },
+  });
+
   const routeTree = rootRoute.addChildren([
     indexRoute,
     connectRoute,
@@ -482,6 +550,7 @@ export function createVerdorRouter(
       settingsRoute,
       marketRoute,
       usageRoute,
+      projectsRoute,
     ]),
   ]);
 
