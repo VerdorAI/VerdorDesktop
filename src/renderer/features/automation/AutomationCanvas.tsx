@@ -1,0 +1,974 @@
+/**
+ * `[Renderer]` 幽篁「自动化管理」独立双栏工作台画布（`design/0065`、`spec/0007`、`spec/0008`）。
+ *
+ * @remarks
+ * - 顶栏展示节点级总控状态（自动执行开关态、外部回调状态、活跃运行数/上限）、设备切换胶囊与快捷新建入口；
+ * - 左侧计划列表支持按触发类型（全部 / 定时 / 手动 / 分支 / 回调）筛选，右侧展示选中计划的「配置详情 / 运行记录」双标签页；
+ * - 遇到旧版后台服务 `UNIMPLEMENTED` 时进入温和只读降级提示，绝不在前端伪造定时器；
+ * - 响应 `AutomationChangedNotice` 实时刷新，支持 URL 深链 `?schedule=&tab=config|runs&create=true`。
+ */
+
+import * as React from 'react';
+import { useLocation, useNavigate } from '@tanstack/react-router';
+import { m } from 'motion/react';
+import {
+  AlertCircle,
+  ArrowUpCircle,
+  CalendarClock,
+  Check,
+  Copy,
+  GitBranch,
+  KeyRound,
+  PanelLeftOpen,
+  PauseCircle,
+  Pencil,
+  Play,
+  Plus,
+  RefreshCw,
+  Trash2,
+  Webhook,
+} from 'lucide-react';
+import type {
+  AutomationScheduleDto,
+  AutomationTriggerKindDto,
+} from '@shared/types/index';
+import { ContextualDeviceScopePill } from '@/components/common/ContextualDeviceScopePill';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
+import { SegmentedControl } from '@/components/ui/segmented-control';
+import { SPRING_VELVET_CARD, resolveVelvetTransition } from '@/lib/motion';
+import { isMacPlatform } from '@/lib/keybindings';
+import { cn } from '@/lib/utils';
+import { getPlatformCapabilities } from '@/platform/runtime';
+import { useAutomationStore } from '@/stores/automation.store';
+import { useConnectionStore } from '@/stores/connection.store';
+import { useProjectStore } from '@/stores/project.store';
+import { useSessionStore } from '@/stores/session.store';
+import { MOBILE_BREAKPOINT_PX, useUiStore } from '@/stores/ui.store';
+import { AutomationFormModal } from './AutomationFormModal';
+import {
+  TRIGGER_KIND_LABEL,
+  formatAutomationTimestamp,
+  summarizeScheduleTrigger,
+} from './automationHelpers';
+import { AutomationRunHistoryList } from './AutomationRunHistoryList';
+import { WebhookSecretModal } from './WebhookSecretModal';
+
+type DetailTab = 'config' | 'runs';
+
+const NARROW_SIDEBAR_BREAKPOINT = 1024;
+
+const DETAIL_TAB_OPTIONS: ReadonlyArray<{
+  readonly value: DetailTab;
+  readonly label: string;
+}> = [
+  { value: 'config', label: '配置详情' },
+  { value: 'runs', label: '运行记录' },
+];
+
+function TriggerIcon({
+  kind,
+  className,
+}: {
+  readonly kind: AutomationTriggerKindDto;
+  readonly className?: string;
+}) {
+  switch (kind) {
+    case 'time':
+      return <CalendarClock className={className} strokeWidth={1.75} aria-hidden="true" />;
+    case 'manual':
+      return <Play className={className} strokeWidth={1.75} aria-hidden="true" />;
+    case 'git':
+      return <GitBranch className={className} strokeWidth={1.75} aria-hidden="true" />;
+    case 'webhook':
+      return <Webhook className={className} strokeWidth={1.75} aria-hidden="true" />;
+  }
+}
+
+/**
+ * `[Renderer]` `/nodes/$nodeId/automations` 路由挂载的「自动化」双栏画布。
+ */
+export const AutomationCanvas: React.FC = () => {
+  const location = useLocation();
+  const navigate = useNavigate();
+
+  const activeNodeId = useConnectionStore((s) => s.activeNodeId);
+  const endpointAddress = useConnectionStore((s) => s.connection.endpointAddress);
+  const connectionMode = useConnectionStore((s) => s.connection.mode);
+  const handshakeEphemeral = useConnectionStore((s) => s.connection.handshake?.ephemeral ?? false);
+  const harnesses = useConnectionStore((s) => s.connection.harnesses);
+  const isEphemeralRuntime = connectionMode === 'ephemeral' || handshakeEphemeral;
+  const registeredRepos = useProjectStore((s) => s.registeredRepos);
+  const sessions = useSessionStore((s) => s.sessions);
+
+  const sidebarOpen = useUiStore((s) => s.sidebarOpen);
+  const toggleSidebar = useUiStore((s) => s.toggleSidebar);
+  const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
+  const openSettingsModal = useUiStore((s) => s.openSettingsModal);
+  const pushToast = useUiStore((s) => s.pushToast);
+
+  const schedules = useAutomationStore((s) => s.schedules);
+  const automationEnabled = useAutomationStore((s) => s.automationEnabled);
+  const webhookEnabled = useAutomationStore((s) => s.webhookEnabled);
+  const webhookListenAddr = useAutomationStore((s) => s.webhookListenAddr);
+  const activeRunCount = useAutomationStore((s) => s.activeRunCount);
+  const maxConcurrentRuns = useAutomationStore((s) => s.maxConcurrentRuns);
+  const selectedScheduleId = useAutomationStore((s) => s.selectedScheduleId);
+  const runsByScheduleId = useAutomationStore((s) => s.runsByScheduleId);
+  const nextCursorByScheduleId = useAutomationStore((s) => s.nextCursorByScheduleId);
+  const runDetailById = useAutomationStore((s) => s.runDetailById);
+  const loading = useAutomationStore((s) => s.loading);
+  const runsLoadingScheduleId = useAutomationStore((s) => s.runsLoadingScheduleId);
+  const runDetailLoadingId = useAutomationStore((s) => s.runDetailLoadingId);
+  const mutating = useAutomationStore((s) => s.mutating);
+  const error = useAutomationStore((s) => s.error);
+  const unsupportedByOldDaemon = useAutomationStore((s) => s.unsupportedByOldDaemon);
+
+  const selectSchedule = useAutomationStore((s) => s.selectSchedule);
+  const loadAutomations = useAutomationStore((s) => s.loadAutomations);
+  const loadRuns = useAutomationStore((s) => s.loadRuns);
+  const loadRunDetail = useAutomationStore((s) => s.loadRunDetail);
+  const toggleEnabled = useAutomationStore((s) => s.toggleEnabled);
+  const deleteAutomation = useAutomationStore((s) => s.deleteAutomation);
+  const runNow = useAutomationStore((s) => s.runNow);
+  const rotateWebhookSecret = useAutomationStore((s) => s.rotateWebhookSecret);
+
+  const search = (location.search ?? {}) as {
+    schedule?: string;
+    tab?: string;
+    create?: boolean;
+  };
+
+  const [detailTab, setDetailTab] = React.useState<DetailTab>(
+    search.tab === 'runs' ? 'runs' : 'config',
+  );
+  const [formOpen, setFormOpen] = React.useState(false);
+  const [editingSchedule, setEditingSchedule] = React.useState<AutomationScheduleDto | null>(null);
+  const [deleteTarget, setDeleteTarget] = React.useState<AutomationScheduleDto | null>(null);
+  const [secretModal, setSecretModal] = React.useState<{
+    readonly open: boolean;
+    readonly scheduleTitle: string;
+    readonly webhookSecret: string;
+    readonly endpointPath: string;
+    readonly isRotation: boolean;
+  }>({
+    open: false,
+    scheduleTitle: '',
+    webhookSecret: '',
+    endpointPath: '',
+    isRotation: false,
+  });
+  const [copiedEndpoint, setCopiedEndpoint] = React.useState(false);
+  const [viewportWidth, setViewportWidth] = React.useState<number>(() =>
+    typeof window !== 'undefined' && window.innerWidth > 0 ? window.innerWidth : 1440,
+  );
+
+  React.useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onResize = () => setViewportWidth(window.innerWidth || 1440);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
+  const nodeKey = activeNodeId || endpointAddress || 'default';
+
+  React.useEffect(() => {
+    void loadAutomations();
+  }, [loadAutomations, nodeKey]);
+
+  // 同步外部深链参数 `?schedule=` / `?tab=` / `?create=true`
+  React.useEffect(() => {
+    if (typeof search.schedule === 'string' && search.schedule.trim()) {
+      selectSchedule(search.schedule.trim());
+    }
+    if (search.tab === 'config' || search.tab === 'runs') {
+      setDetailTab(search.tab);
+    }
+    if (search.create === true && !unsupportedByOldDaemon) {
+      setEditingSchedule(null);
+      setFormOpen(true);
+    }
+  }, [search.create, search.schedule, search.tab, selectSchedule, unsupportedByOldDaemon]);
+
+  const updateRouteSearch = React.useCallback(
+    (patch: { schedule?: string | null; tab?: DetailTab; create?: boolean }) => {
+      if (!activeNodeId) return;
+      const nextSchedule =
+        patch.schedule !== undefined ? patch.schedule : selectedScheduleId;
+      const nextTab = patch.tab ?? detailTab;
+      void navigate({
+        to: '/nodes/$nodeId/automations' as never,
+        params: { nodeId: activeNodeId } as never,
+        search: {
+          ...(nextSchedule ? { schedule: nextSchedule } : {}),
+          tab: nextTab,
+          ...(patch.create ? { create: true } : {}),
+        } as never,
+        replace: true,
+      });
+    },
+    [activeNodeId, detailTab, navigate, selectedScheduleId],
+  );
+
+  const selectedSchedule = React.useMemo(() => {
+    if (!selectedScheduleId) return schedules[0] ?? null;
+    return (
+      schedules.find((item) => item.scheduleId === selectedScheduleId) ??
+      schedules[0] ??
+      null
+    );
+  }, [schedules, selectedScheduleId]);
+
+  // 选中计划变更或切换到「运行记录」时自动加载运行历史
+  React.useEffect(() => {
+    if (!selectedSchedule || unsupportedByOldDaemon) return;
+    if (detailTab === 'runs' || !runsByScheduleId[selectedSchedule.scheduleId]) {
+      void loadRuns(selectedSchedule.scheduleId, {
+        silent: Boolean(runsByScheduleId[selectedSchedule.scheduleId]),
+      });
+    }
+  }, [detailTab, loadRuns, runsByScheduleId, selectedSchedule, unsupportedByOldDaemon]);
+
+  const handleChangeTab = React.useCallback(
+    (nextTab: DetailTab) => {
+      setDetailTab(nextTab);
+      updateRouteSearch({ tab: nextTab });
+    },
+    [updateRouteSearch],
+  );
+
+  const handleOpenCreate = React.useCallback(() => {
+    setEditingSchedule(null);
+    setFormOpen(true);
+  }, []);
+
+  const handleOpenEdit = React.useCallback((schedule: AutomationScheduleDto) => {
+    setEditingSchedule(schedule);
+    setFormOpen(true);
+  }, []);
+
+  const handleCloseForm = React.useCallback(() => {
+    setFormOpen(false);
+    setEditingSchedule(null);
+    if (search.create) {
+      updateRouteSearch({ create: false });
+    }
+  }, [search.create, updateRouteSearch]);
+
+  const handleFormSaved = React.useCallback(
+    ({
+      schedule,
+      webhookSecret,
+    }: {
+      readonly schedule: AutomationScheduleDto;
+      readonly webhookSecret?: string;
+    }) => {
+      setFormOpen(false);
+      setEditingSchedule(null);
+      selectSchedule(schedule.scheduleId);
+      updateRouteSearch({ schedule: schedule.scheduleId, create: false });
+      pushToast(editingSchedule ? '已保存自动化计划修改' : '已创建自动化计划');
+      if (webhookSecret) {
+        setSecretModal({
+          open: true,
+          scheduleTitle: schedule.title,
+          webhookSecret,
+          endpointPath: schedule.webhookTrigger?.endpointPath ?? '',
+          isRotation: false,
+        });
+      }
+    },
+    [editingSchedule, pushToast, selectSchedule, updateRouteSearch],
+  );
+
+  const handleToggleEnabled = React.useCallback(
+    async (schedule: AutomationScheduleDto) => {
+      try {
+        const updated = await toggleEnabled(schedule, !schedule.enabled);
+        pushToast(updated.enabled ? `已启用「${updated.title}」` : `已暂停「${updated.title}」`);
+      } catch (err) {
+        pushToast(err instanceof Error ? err.message : '切换计划状态失败', 'warning');
+      }
+    },
+    [pushToast, toggleEnabled],
+  );
+
+  const handleRunNow = React.useCallback(
+    async (schedule: AutomationScheduleDto) => {
+      try {
+        const res = await runNow(schedule);
+        setDetailTab('runs');
+        updateRouteSearch({ schedule: schedule.scheduleId, tab: 'runs' });
+        pushToast(res.deduplicated ? '该触发请求已提交，正在处理中' : `已触发「${schedule.title}」`);
+      } catch (err) {
+        pushToast(err instanceof Error ? err.message : '立即运行失败', 'warning');
+      }
+    },
+    [pushToast, runNow, updateRouteSearch],
+  );
+
+  const handleConfirmDelete = React.useCallback(async () => {
+    if (!deleteTarget) return;
+    const target = deleteTarget;
+    try {
+      await deleteAutomation(target);
+      setDeleteTarget(null);
+      pushToast(`已删除计划「${target.title}」`);
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : '删除计划失败', 'warning');
+    }
+  }, [deleteAutomation, deleteTarget, pushToast]);
+
+  const handleRotateSecret = React.useCallback(
+    async (schedule: AutomationScheduleDto) => {
+      try {
+        const res = await rotateWebhookSecret(schedule);
+        setSecretModal({
+          open: true,
+          scheduleTitle: res.schedule.title,
+          webhookSecret: res.webhookSecret,
+          endpointPath: res.schedule.webhookTrigger?.endpointPath ?? '',
+          isRotation: true,
+        });
+      } catch (err) {
+        pushToast(err instanceof Error ? err.message : '轮换密钥失败', 'warning');
+      }
+    },
+    [pushToast, rotateWebhookSecret],
+  );
+
+  const handleOpenSession = React.useCallback(
+    (sessionId: string) => {
+      if (!activeNodeId || !sessionId) return;
+      void navigate({
+        to: '/nodes/$nodeId/sessions/$sessionId' as never,
+        params: { nodeId: activeNodeId, sessionId } as never,
+      });
+    },
+    [activeNodeId, navigate],
+  );
+
+  const handleCopyEndpoint = React.useCallback(async (path: string) => {
+    if (!path) return;
+    try {
+      await navigator.clipboard.writeText(path);
+      setCopiedEndpoint(true);
+      window.setTimeout(() => setCopiedEndpoint(false), 1800);
+    } catch {
+      // 允许用户手动选中复制
+    }
+  }, []);
+
+  const capabilities = getPlatformCapabilities();
+  const isElectron = capabilities.runtime === 'electron';
+  const isNarrowViewport = viewportWidth < NARROW_SIDEBAR_BREAKPOINT;
+  const isMobileViewport = viewportWidth < MOBILE_BREAKPOINT_PX;
+  const showExpandSidebarBtn =
+    isNarrowViewport || (!sidebarOpen && !(isElectron && isMacPlatform()));
+  const needsTrafficLightOffset = isElectron && isMacPlatform() && showExpandSidebarBtn;
+
+  const selectedRuns = selectedSchedule
+    ? runsByScheduleId[selectedSchedule.scheduleId] ?? []
+    : [];
+  const selectedNextCursor = selectedSchedule
+    ? nextCursorByScheduleId[selectedSchedule.scheduleId] ?? ''
+    : '';
+  const isSelectedRunsLoading = Boolean(
+    selectedSchedule && runsLoadingScheduleId === selectedSchedule.scheduleId,
+  );
+
+  const resolvedRepoLabel = React.useMemo(() => {
+    if (!selectedSchedule?.gitTrigger?.repoId) return '';
+    const repo = registeredRepos.find((r) => r.repoId === selectedSchedule.gitTrigger?.repoId);
+    return repo ? `${repo.displayName || repo.originRootPath}` : selectedSchedule.gitTrigger.repoId;
+  }, [registeredRepos, selectedSchedule?.gitTrigger?.repoId]);
+
+  const resolvedSessionTitle = React.useMemo(() => {
+    if (!selectedSchedule?.targetSessionId) return '';
+    const sess = sessions.find((s) => s.sessionId === selectedSchedule.targetSessionId);
+    return sess?.title || selectedSchedule.targetSessionId;
+  }, [selectedSchedule?.targetSessionId, sessions]);
+
+  const resolvedEngineLabel = React.useMemo(() => {
+    if (!selectedSchedule?.harnessKind && !selectedSchedule?.providerId) return '跟随节点默认';
+    const match = harnesses.find(
+      (h) =>
+        (selectedSchedule.providerId && h.id === selectedSchedule.providerId) ||
+        h.kind === selectedSchedule.harnessKind,
+    );
+    return match?.displayName || selectedSchedule.providerId || selectedSchedule.harnessKind;
+  }, [harnesses, selectedSchedule?.harnessKind, selectedSchedule?.providerId]);
+
+  const cardTransition = resolveVelvetTransition(resolvedMotionMode, SPRING_VELVET_CARD);
+
+  return (
+    <div
+      data-slot="automation-canvas"
+      className="relative flex h-full min-h-0 w-full flex-col overflow-hidden select-none"
+    >
+      {/* 顶部栏：节点总控状态 + 快捷操作 */}
+      <header
+        data-slot="automation-topbar"
+        style={isElectron ? ({ WebkitAppRegion: 'drag' } as React.CSSProperties) : undefined}
+        className={cn(
+          'flex shrink-0 items-center justify-between gap-3 border-b border-border/70 bg-background/82 px-6 backdrop-blur-sm',
+          isElectron ? 'verdor-drag-region h-[52px]' : 'h-12',
+          needsTrafficLightOffset && (isNarrowViewport ? 'pl-[92px]' : 'pl-10'),
+        )}
+      >
+        <div className="flex min-w-0 items-center gap-3">
+          {showExpandSidebarBtn ? (
+            <button
+              type="button"
+              onClick={toggleSidebar}
+              aria-label="展开侧边栏"
+              title="展开侧边栏"
+              style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
+              className="flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+            >
+              <PanelLeftOpen className="size-4" strokeWidth={1.75} />
+            </button>
+          ) : null}
+
+          <h1 className="shrink-0 whitespace-nowrap text-[15px] font-medium text-foreground">
+            自动化
+          </h1>
+
+          {!unsupportedByOldDaemon ? (
+            <div className="hidden min-w-0 items-center gap-1.5 md:flex">
+              <Badge
+                variant={automationEnabled ? 'default' : 'amber'}
+                data-slot="automation-global-status"
+              >
+                {automationEnabled ? '自动执行已开启' : '自动执行已暂停'}
+              </Badge>
+              <Badge variant={webhookEnabled ? 'secondary' : 'muted'}>
+                {webhookEnabled ? '外部回调已启用' : '外部回调未开启'}
+              </Badge>
+              <Badge variant="outline">
+                运行中 {activeRunCount} / {maxConcurrentRuns}
+              </Badge>
+            </div>
+          ) : null}
+        </div>
+
+        <div
+          className="flex shrink-0 items-center gap-2"
+          style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
+        >
+          <ContextualDeviceScopePill
+            compact={isMobileViewport}
+            popoverTitle="当前管理自动化的设备"
+            switchToastPrefix="已切换自动化目标设备至"
+          />
+
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            data-slot="automation-refresh-btn"
+            disabled={loading}
+            onClick={() => void loadAutomations()}
+          >
+            <RefreshCw
+              className={cn('size-3.5', loading && 'animate-spin')}
+              strokeWidth={1.75}
+              aria-hidden="true"
+            />
+            <span className="hidden sm:inline">刷新</span>
+          </Button>
+
+          <Button
+            type="button"
+            variant="default"
+            size="sm"
+            data-slot="automation-create-btn"
+            disabled={unsupportedByOldDaemon}
+            onClick={handleOpenCreate}
+          >
+            <Plus className="size-3.5" strokeWidth={2} aria-hidden="true" />
+            <span>新建计划</span>
+          </Button>
+        </div>
+      </header>
+
+      {/* 随应用启停（非后台服务）温和提示条 */}
+      {!unsupportedByOldDaemon && isEphemeralRuntime ? (
+        <div
+          data-slot="automation-ephemeral-banner"
+          className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-warning/25 bg-warning/5 px-6 py-2 text-[12px] text-foreground"
+        >
+          <div className="flex min-w-0 items-center gap-2">
+            <AlertCircle
+              className="size-3.5 shrink-0 text-warning"
+              strokeWidth={1.75}
+              aria-hidden="true"
+            />
+            <span className="text-muted-foreground">
+              当前为随应用启停模式，自动化任务可正常运行，但
+              <strong className="font-medium text-foreground">请保持桌面端处于开启状态</strong>
+              ；关闭桌面端后定时与触发监听将暂停。
+            </span>
+          </div>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="h-6 px-2 text-[11.5px] text-foreground hover:bg-warning/10"
+            onClick={() => openSettingsModal('devices')}
+          >
+            切换为后台服务
+          </Button>
+        </div>
+      ) : null}
+
+      {/* 主体内容区 */}
+      {unsupportedByOldDaemon ? (
+        <div className="flex min-h-0 flex-1 items-center justify-center p-6">
+          <section
+            data-slot="automation-unsupported-card"
+            className="flex max-w-md flex-col items-center justify-center rounded-2xl border border-border/75 bg-card px-6 py-10 text-center shadow-2xs"
+          >
+            <span
+              aria-hidden="true"
+              className="inline-flex size-11 items-center justify-center rounded-lg bg-secondary text-muted-foreground"
+            >
+              <ArrowUpCircle className="size-5" strokeWidth={1.75} />
+            </span>
+            <h2 className="mt-3 text-[15px] font-medium text-foreground">
+              当前连接的后台服务暂不支持自动化功能，请升级后台服务后使用
+            </h2>
+            <p className="mt-1.5 text-[12.5px] leading-relaxed text-muted-foreground">
+              自动化计划由后台服务持久调度与可靠记录。升级当前连接的后台服务或切换至新版设备后，即可创建与管理定时、分支及外部回调计划。
+            </p>
+            <div className="mt-4">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => openSettingsModal('devices')}
+              >
+                查看设备与版本
+              </Button>
+            </div>
+          </section>
+        </div>
+      ) : (
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+          {error ? (
+            <div className="mx-6 mt-4 flex shrink-0 items-start gap-2 rounded-lg border border-destructive/30 bg-destructive/10 px-3.5 py-2.5 text-[12px] text-destructive">
+              <AlertCircle className="mt-0.5 size-3.5 shrink-0" strokeWidth={1.75} />
+              <span className="min-w-0 flex-1">{error}</span>
+            </div>
+          ) : null}
+
+          {/* 完整主工作区（计划列表已原生复用左侧 240px 导航槽位） */}
+          <main
+            data-slot="automation-detail-pane"
+            className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+          >
+            {selectedSchedule ? (
+              <m.div
+                key={selectedSchedule.scheduleId}
+                initial={{ opacity: 0.7 }}
+                animate={{ opacity: 1 }}
+                transition={cardTransition}
+                className="flex min-h-0 flex-1 flex-col overflow-hidden"
+              >
+                {/* 详情头部 */}
+                <div className="shrink-0 border-b border-border/70 px-6 py-4">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h2 className="truncate text-[16px] font-medium text-foreground">
+                          {selectedSchedule.title || '未命名计划'}
+                        </h2>
+                        <Badge variant={selectedSchedule.enabled ? 'default' : 'muted'}>
+                          {selectedSchedule.enabled ? '已启用' : '已暂停'}
+                        </Badge>
+                        <Badge variant="outline">
+                          <TriggerIcon kind={selectedSchedule.triggerKind} className="size-3" />
+                          <span>{TRIGGER_KIND_LABEL[selectedSchedule.triggerKind]}</span>
+                        </Badge>
+                      </div>
+                      <p className="text-[12.5px] text-muted-foreground">
+                        {summarizeScheduleTrigger(selectedSchedule)}
+                      </p>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Button
+                        type="button"
+                        variant="default"
+                        size="sm"
+                        data-slot="automation-run-now-btn"
+                        disabled={mutating}
+                        onClick={() => void handleRunNow(selectedSchedule)}
+                      >
+                        <Play className="size-3.5" strokeWidth={1.75} />
+                        <span>立即运行</span>
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        data-slot="automation-toggle-btn"
+                        disabled={mutating}
+                        onClick={() => void handleToggleEnabled(selectedSchedule)}
+                      >
+                        <PauseCircle className="size-3.5" strokeWidth={1.75} />
+                        <span>{selectedSchedule.enabled ? '暂停' : '启用'}</span>
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        data-slot="automation-edit-btn"
+                        disabled={mutating}
+                        onClick={() => handleOpenEdit(selectedSchedule)}
+                      >
+                        <Pencil className="size-3.5" strokeWidth={1.75} />
+                        <span>编辑</span>
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        data-slot="automation-delete-btn"
+                        disabled={mutating}
+                        onClick={() => setDeleteTarget(selectedSchedule)}
+                        className="text-destructive hover:bg-destructive/10 hover:text-destructive"
+                      >
+                        <Trash2 className="size-3.5" strokeWidth={1.75} />
+                        <span>删除</span>
+                      </Button>
+                    </div>
+                  </div>
+
+                  <div className="mt-3.5">
+                    <SegmentedControl
+                      role="tablist"
+                      ariaLabel="切换配置详情与运行记录"
+                      dataSlot="automation-detail-tabs"
+                      value={detailTab}
+                      onChange={handleChangeTab}
+                      options={DETAIL_TAB_OPTIONS}
+                    />
+                  </div>
+                </div>
+
+                {/* 双标签页滚动主体 */}
+                <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
+                  <div className="mx-auto w-full max-w-[820px] space-y-5">
+                    {detailTab === 'config' ? (
+                      <>
+                        {/* 触发规则详情卡 */}
+                        <section className="rounded-xl border border-border/75 bg-card p-4 shadow-2xs">
+                          <h3 className="text-[13px] font-medium text-foreground">触发配置</h3>
+                          <div className="mt-3 grid grid-cols-1 gap-3 text-[12.5px] sm:grid-cols-2">
+                            <div>
+                              <div className="text-[11.5px] text-muted-foreground">触发方式</div>
+                              <div className="mt-0.5 text-foreground">
+                                {TRIGGER_KIND_LABEL[selectedSchedule.triggerKind]}
+                              </div>
+                            </div>
+
+                            {selectedSchedule.triggerKind === 'time' ? (
+                              <>
+                                <div>
+                                  <div className="text-[11.5px] text-muted-foreground">执行时区</div>
+                                  <div className="mt-0.5 text-foreground">
+                                    {selectedSchedule.timeRule?.timezone || '系统默认时区'}
+                                  </div>
+                                </div>
+                                <div className="sm:col-span-2">
+                                  <div className="text-[11.5px] text-muted-foreground">
+                                    即将运行时间
+                                  </div>
+                                  {selectedSchedule.upcomingUnixMs.length > 0 ? (
+                                    <div className="mt-1 flex flex-wrap gap-2">
+                                      {selectedSchedule.upcomingUnixMs.slice(0, 3).map((ts, idx) => (
+                                        <span
+                                          key={`${ts}-${idx}`}
+                                          className="rounded-md bg-muted px-2 py-1 font-mono text-[11.5px] text-foreground select-text"
+                                        >
+                                          {formatAutomationTimestamp(
+                                            ts,
+                                            selectedSchedule.timeRule?.timezone || undefined,
+                                          )}
+                                        </span>
+                                      ))}
+                                    </div>
+                                  ) : (
+                                    <div className="mt-0.5 text-muted-foreground">
+                                      {selectedSchedule.enabled ? '暂无待触发时间' : '计划已暂停'}
+                                    </div>
+                                  )}
+                                </div>
+                              </>
+                            ) : null}
+
+                            {selectedSchedule.triggerKind === 'git' ? (
+                              <>
+                                <div>
+                                  <div className="text-[11.5px] text-muted-foreground">监听仓库</div>
+                                  <div className="mt-0.5 text-foreground select-text">
+                                    {resolvedRepoLabel || '未指定'}
+                                  </div>
+                                </div>
+                                <div>
+                                  <div className="text-[11.5px] text-muted-foreground">监听分支</div>
+                                  <div className="mt-0.5 font-mono text-foreground select-text">
+                                    {selectedSchedule.gitTrigger?.branch || '未指定'}
+                                  </div>
+                                </div>
+                              </>
+                            ) : null}
+
+                            {selectedSchedule.triggerKind === 'webhook' ? (
+                              <div className="space-y-2.5 sm:col-span-2">
+                                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/70 bg-muted/30 px-3 py-2">
+                                  <div className="min-w-0">
+                                    <div className="text-[11.5px] text-muted-foreground">
+                                      回调端点路径
+                                      {webhookListenAddr ? `（监听地址：${webhookListenAddr}）` : ''}
+                                    </div>
+                                    <code className="mt-0.5 block break-all font-mono text-[12px] text-foreground select-text">
+                                      {selectedSchedule.webhookTrigger?.endpointPath || '未生成'}
+                                    </code>
+                                  </div>
+                                  {selectedSchedule.webhookTrigger?.endpointPath ? (
+                                    <Button
+                                      type="button"
+                                      variant="ghost"
+                                      size="sm"
+                                      onClick={() =>
+                                        void handleCopyEndpoint(
+                                          selectedSchedule.webhookTrigger?.endpointPath ?? '',
+                                        )
+                                      }
+                                    >
+                                      {copiedEndpoint ? (
+                                        <Check className="size-3.5 text-primary" strokeWidth={2} />
+                                      ) : (
+                                        <Copy className="size-3.5" strokeWidth={1.75} />
+                                      )}
+                                      <span>{copiedEndpoint ? '已复制' : '复制路径'}</span>
+                                    </Button>
+                                  ) : null}
+                                </div>
+
+                                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/70 bg-muted/30 px-3 py-2">
+                                  <div>
+                                    <div className="text-[11.5px] text-muted-foreground">
+                                      密钥状态（仅展示尾号，明文永不二次回显）
+                                    </div>
+                                    <div className="mt-0.5 text-[12.5px] text-foreground">
+                                      {selectedSchedule.webhookTrigger?.secretConfigured
+                                        ? `已签发 · 尾号 ****${selectedSchedule.webhookTrigger.secretHint}`
+                                        : '尚未配置密钥'}
+                                    </div>
+                                  </div>
+                                  <Button
+                                    type="button"
+                                    variant="outline"
+                                    size="sm"
+                                    data-slot="automation-rotate-secret-btn"
+                                    disabled={mutating}
+                                    onClick={() => void handleRotateSecret(selectedSchedule)}
+                                  >
+                                    <KeyRound className="size-3.5" strokeWidth={1.75} />
+                                    <span>轮换密钥</span>
+                                  </Button>
+                                </div>
+                              </div>
+                            ) : null}
+                          </div>
+                        </section>
+
+                        {/* 对话与模型路由卡片 */}
+                        <section className="rounded-xl border border-border/75 bg-card p-4 shadow-2xs">
+                          <h3 className="text-[13px] font-medium text-foreground">对话与执行配置</h3>
+                          <div className="mt-3 grid grid-cols-1 gap-3 text-[12.5px] sm:grid-cols-2">
+                            <div>
+                              <div className="text-[11.5px] text-muted-foreground">对话方式</div>
+                              <div className="mt-0.5 text-foreground">
+                                {selectedSchedule.sessionMode === 'existing_session'
+                                  ? '追加到已有对话（对话忙碌时自动跳过）'
+                                  : '每次新建独立对话'}
+                              </div>
+                            </div>
+
+                            {selectedSchedule.sessionMode === 'existing_session' ? (
+                              <div>
+                                <div className="text-[11.5px] text-muted-foreground">目标对话</div>
+                                <div className="mt-0.5 flex items-center gap-2">
+                                  <span className="truncate text-foreground">
+                                    {resolvedSessionTitle || '未指定'}
+                                  </span>
+                                  {selectedSchedule.targetSessionId ? (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        handleOpenSession(selectedSchedule.targetSessionId)
+                                      }
+                                      className="shrink-0 text-[12px] text-primary hover:underline cursor-pointer"
+                                    >
+                                      前往
+                                    </button>
+                                  ) : null}
+                                </div>
+                              </div>
+                            ) : null}
+
+                            <div>
+                              <div className="text-[11.5px] text-muted-foreground">工作目录</div>
+                              <div className="mt-0.5 truncate text-foreground select-text">
+                                {selectedSchedule.workspaceRoot || '跟随节点默认'}
+                              </div>
+                            </div>
+
+                            <div>
+                              <div className="text-[11.5px] text-muted-foreground">
+                                执行引擎与模型
+                              </div>
+                              <div className="mt-0.5 text-foreground">
+                                {resolvedEngineLabel}
+                                {selectedSchedule.modelId ? ` · ${selectedSchedule.modelId}` : ''}
+                              </div>
+                            </div>
+
+                            <div>
+                              <div className="text-[11.5px] text-muted-foreground">失败重试次数</div>
+                              <div className="mt-0.5 text-foreground">
+                                {selectedSchedule.maxRetries > 0
+                                  ? `最多重试 ${selectedSchedule.maxRetries} 次`
+                                  : '不自动重试'}
+                              </div>
+                            </div>
+
+                            <div>
+                              <div className="text-[11.5px] text-muted-foreground">最近更新</div>
+                              <div className="mt-0.5 text-foreground">
+                                {formatAutomationTimestamp(selectedSchedule.updatedUnixMs)}
+                              </div>
+                            </div>
+                          </div>
+                        </section>
+
+                        {/* 任务指令内容卡片 */}
+                        <section className="rounded-xl border border-border/75 bg-card p-4 shadow-2xs">
+                          <h3 className="text-[13px] font-medium text-foreground">任务指令</h3>
+                          <pre className="mt-2.5 whitespace-pre-wrap break-words rounded-lg bg-muted/40 p-3 font-sans text-[13px] leading-relaxed text-foreground select-text">
+                            {selectedSchedule.instructionText || '（未填写指令）'}
+                          </pre>
+                        </section>
+                      </>
+                    ) : (
+                      <AutomationRunHistoryList
+                        runs={selectedRuns}
+                        loading={isSelectedRunsLoading}
+                        hasMore={Boolean(selectedNextCursor)}
+                        runDetailById={runDetailById}
+                        runDetailLoadingId={runDetailLoadingId}
+                        onLoadDetail={(runId) => void loadRunDetail(runId)}
+                        onLoadMore={() =>
+                          void loadRuns(selectedSchedule.scheduleId, {
+                            cursor: selectedNextCursor,
+                            append: true,
+                          })
+                        }
+                        onOpenSession={handleOpenSession}
+                      />
+                    )}
+                  </div>
+                </div>
+              </m.div>
+            ) : (
+              <div className="flex min-h-0 flex-1 flex-col items-center justify-center p-8 text-center">
+                <CalendarClock
+                  className="size-10 text-muted-foreground/60"
+                  strokeWidth={1.5}
+                  aria-hidden="true"
+                />
+                <h2 className="mt-3 text-[15px] font-medium text-foreground">
+                  选择或新建一条自动化计划
+                </h2>
+                <p className="mt-1 max-w-sm text-[12.5px] leading-relaxed text-muted-foreground">
+                  您可以按固定周期、定时规则、代码分支推送或外部回调触发助手自动完成日常巡检与协作任务。
+                </p>
+                <div className="mt-4">
+                  <Button type="button" variant="default" size="sm" onClick={handleOpenCreate}>
+                    <Plus className="size-3.5" strokeWidth={2} />
+                    <span>新建计划</span>
+                  </Button>
+                </div>
+              </div>
+            )}
+          </main>
+        </div>
+      )}
+
+      {/* 新建 / 编辑弹窗 */}
+      <AutomationFormModal
+        open={formOpen}
+        editingSchedule={editingSchedule}
+        onClose={handleCloseForm}
+        onSaved={handleFormSaved}
+      />
+
+      {/* 一次性外部回调明文密钥弹窗 */}
+      <WebhookSecretModal
+        open={secretModal.open}
+        scheduleTitle={secretModal.scheduleTitle}
+        webhookSecret={secretModal.webhookSecret}
+        endpointPath={secretModal.endpointPath}
+        isRotation={secretModal.isRotation}
+        onClose={() =>
+          setSecretModal({
+            open: false,
+            scheduleTitle: '',
+            webhookSecret: '',
+            endpointPath: '',
+            isRotation: false,
+          })
+        }
+      />
+
+      {/* 删除确认弹窗 */}
+      <Dialog open={Boolean(deleteTarget)} onOpenChange={(next) => !next && setDeleteTarget(null)}>
+        <DialogContent className="max-w-sm select-none">
+          <DialogHeader>
+            <DialogTitle>确认删除自动化计划</DialogTitle>
+            <DialogDescription>
+              删除「{deleteTarget?.title || '未命名计划'}」后，该计划将不再触发执行。已有对话内容不受影响。
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button type="button" variant="ghost" size="sm" onClick={() => setDeleteTarget(null)}>
+              取消
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              size="sm"
+              disabled={mutating}
+              onClick={() => void handleConfirmDelete()}
+            >
+              确认删除
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+};
+AutomationCanvas.displayName = 'AutomationCanvas';

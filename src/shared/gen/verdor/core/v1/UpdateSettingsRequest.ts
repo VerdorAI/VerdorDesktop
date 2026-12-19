@@ -27,6 +27,10 @@ export interface UpdateSettingsRequest {
   'computerUseEnabled'?: (boolean);
   'computerUseImagesEnabled'?: (boolean);
   'computerUseAllowedApps'?: (_verdor_core_v1_ComputerAllowedApps | null);
+  'automationEnabled'?: (boolean);
+  'automationWebhookEnabled'?: (boolean);
+  'automationWebhookListenAddr'?: (string);
+  'automationMaxConcurrentRuns'?: (number);
   '_defaultProvider'?: "defaultProvider";
   '_defaultModel'?: "defaultModel";
   '_defaultThinkingLevel'?: "defaultThinkingLevel";
@@ -46,6 +50,10 @@ export interface UpdateSettingsRequest {
   '_enableFullCdpAccess'?: "enableFullCdpAccess";
   '_computerUseEnabled'?: "computerUseEnabled";
   '_computerUseImagesEnabled'?: "computerUseImagesEnabled";
+  '_automationEnabled'?: "automationEnabled";
+  '_automationWebhookEnabled'?: "automationWebhookEnabled";
+  '_automationWebhookListenAddr'?: "automationWebhookListenAddr";
+  '_automationMaxConcurrentRuns'?: "automationMaxConcurrentRuns";
 }
 
 export interface UpdateSettingsRequest__Output {
@@ -71,6 +79,10 @@ export interface UpdateSettingsRequest__Output {
   'computerUseEnabled'?: (boolean);
   'computerUseImagesEnabled'?: (boolean);
   'computerUseAllowedApps': (_verdor_core_v1_ComputerAllowedApps__Output | null);
+  'automationEnabled'?: (boolean);
+  'automationWebhookEnabled'?: (boolean);
+  'automationWebhookListenAddr'?: (string);
+  'automationMaxConcurrentRuns'?: (number);
   '_defaultProvider'?: "defaultProvider";
   '_defaultModel'?: "defaultModel";
   '_defaultThinkingLevel'?: "defaultThinkingLevel";
@@ -90,4 +102,8 @@ export interface UpdateSettingsRequest__Output {
   '_enableFullCdpAccess'?: "enableFullCdpAccess";
   '_computerUseEnabled'?: "computerUseEnabled";
   '_computerUseImagesEnabled'?: "computerUseImagesEnabled";
+  '_automationEnabled'?: "automationEnabled";
+  '_automationWebhookEnabled'?: "automationWebhookEnabled";
+  '_automationWebhookListenAddr'?: "automationWebhookListenAddr";
+  '_automationMaxConcurrentRuns'?: "automationMaxConcurrentRuns";
 }

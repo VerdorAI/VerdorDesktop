@@ -39,6 +39,7 @@ export interface ProtoGrpcType {
         AttachProjectMountResponse: MessageTypeDefinition
         AttachmentContentBlock: MessageTypeDefinition
         AttachmentKind: EnumTypeDefinition
+        AutomationChangedNotice: MessageTypeDefinition
         AvailableCommandsUpdatedEvent: MessageTypeDefinition
         BackgroundTaskNotice: MessageTypeDefinition
         BootstrapAuthRequiredEvent: MessageTypeDefinition

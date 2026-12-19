@@ -953,6 +953,8 @@ describe('Plan 0041 / Design 0044: SubSession 控制权状态机与主对话单�
         turnStatus: 'TURN_STATUS_COMPLETED',
         latestSeq: '1',
         spawnedBySessionId: 'main-1',
+        previewSummary: '',
+        errorSummary: '',
       },
     });
 

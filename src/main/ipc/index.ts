@@ -49,6 +49,7 @@ import { isAuxiliaryComputerWindow } from '../computer/control-window';
 import { registerBrowserIpc } from './browser.ipc';
 import { registerComputerIpc } from './computer.ipc';
 import type { ConnectionManager } from '../connection-manager';
+import { registerAutomationIpc } from './automation.ipc';
 import { registerBackgroundIpc } from './background.ipc';
 import { registerConfigIpc } from './config.ipc';
 import { registerConnectionIpc } from './connection.ipc';
@@ -143,6 +144,7 @@ export function registerVerdorIpc(
     ...registerPluginIpc(manager),
     ...registerProjectIpc(manager),
     ...registerUsageIpc(manager),
+    ...registerAutomationIpc(manager),
     ...(updater ? registerUpdaterIpc(updater) : []),
     ...(deepLinks ? registerDeepLinkIpc(deepLinks) : []),
   ];

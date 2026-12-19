@@ -458,6 +458,27 @@ export const IPC_INVOKE = {
   /** UsageService：获取指定助手的完整配额窗口、模型消耗分布与高消耗会话明细。 */
   usageGetProviderDetail: 'verdor:usage:get-provider-detail',
 
+  /** AutomationService：列出当前节点全部自动化计划与节点总控状态。 */
+  automationList: 'verdor:automation:list',
+  /** AutomationService：读取单条自动化计划详情。 */
+  automationGet: 'verdor:automation:get',
+  /** AutomationService：创建自动化计划（Webhook 计划仅此次返回明文密钥）。 */
+  automationCreate: 'verdor:automation:create',
+  /** AutomationService：更新自动化计划配置。 */
+  automationUpdate: 'verdor:automation:update',
+  /** AutomationService：删除指定自动化计划。 */
+  automationDelete: 'verdor:automation:delete',
+  /** AutomationService：权威预览定时规则的未来触发时间与时区偏移。 */
+  automationPreviewSchedule: 'verdor:automation:preview-schedule',
+  /** AutomationService：手动立即触发一次自动化计划。 */
+  automationRun: 'verdor:automation:run',
+  /** AutomationService：分页列举指定自动化计划的运行历史。 */
+  automationListRuns: 'verdor:automation:list-runs',
+  /** AutomationService：读取单次运行的完整尝试明细。 */
+  automationGetRun: 'verdor:automation:get-run',
+  /** AutomationService：轮换外部回调计划的一次性密钥。 */
+  automationRotateWebhookSecret: 'verdor:automation:rotate-webhook-secret',
+
   /** ComputerService：读取当前桌面端本地电脑控制能力、开启状态与活跃租约状态。 */
   computerGetStatus: 'verdor:computer:get-status',
   /** ComputerService：列举当前可在本轮授权读取/操作的本机应用窗口列表。 */

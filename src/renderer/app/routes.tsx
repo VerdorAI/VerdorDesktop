@@ -39,6 +39,7 @@ export type SettingsRouteSection =
   | 'typography'
   | 'fonts'
   | 'shortcuts'
+  | 'notifications'
   | 'models'
   | 'agents'
   | 'advanced'
@@ -83,6 +84,19 @@ export interface UsageSearch {
   range?: UsageRouteRange;
   /** 深链展开右侧详情抽屉的目标智能体/服务商 ID。 */
   provider?: string;
+}
+
+/** 自动化画布路由详情页签枚举。 */
+export type AutomationsRouteTab = 'config' | 'runs';
+
+/** `/nodes/$nodeId/automations` 路由的 URL Search 参数结构。 */
+export interface AutomationsSearch {
+  /** 深链选中的自动化计划 ID。 */
+  schedule?: string;
+  /** 详情页签（配置详情 / 运行记录）。 */
+  tab?: AutomationsRouteTab;
+  /** 是否在进入页面后立即弹出新建自动化计划表单。 */
+  create?: boolean;
 }
 
 /** 项目管理画板路由的主视图页签枚举。 */
@@ -174,6 +188,7 @@ const VALID_SETTINGS_ROUTE_SECTIONS: ReadonlySet<string> = new Set<SettingsRoute
   'typography',
   'fonts',
   'shortcuts',
+  'notifications',
   'models',
   'agents',
   'advanced',
@@ -239,6 +254,28 @@ export function validateUsageSearch(search: Record<string, unknown>): UsageSearc
     search.provider.length <= 128
   ) {
     result.provider = search.provider.trim();
+  }
+  return result;
+}
+
+/**
+ * 校验并清洗 `/nodes/$nodeId/automations` 路由的原始 URL Search 参数。
+ */
+export function validateAutomationsSearch(search: Record<string, unknown>): AutomationsSearch {
+  const result: AutomationsSearch = {};
+  if (typeof search.schedule === 'string') {
+    const trimmed = search.schedule.trim();
+    if (trimmed.length > 0 && trimmed.length <= 128) {
+      result.schedule = trimmed;
+    }
+  }
+  if (search.tab === 'config' || search.tab === 'runs') {
+    result.tab = search.tab;
+  }
+  if (typeof search.create === 'boolean') {
+    result.create = search.create;
+  } else if (search.create === 'true' || search.create === '1') {
+    result.create = true;
   }
   return result;
 }
@@ -310,6 +347,8 @@ export interface VerdorRouteViews {
   UsageView: React.ComponentType;
   /** `/nodes/$nodeId/projects` 独立项目管理工作区画板视图。 */
   ProjectsView: React.ComponentType;
+  /** `/nodes/$nodeId/automations` 独立自动化计划与运行历史视图。 */
+  AutomationsView: React.ComponentType;
 }
 
 /**
@@ -326,6 +365,7 @@ export const DEFAULT_ROUTE_VIEWS: VerdorRouteViews = {
   MarketView: createPlaceholderSlot('market'),
   UsageView: createPlaceholderSlot('usage'),
   ProjectsView: createPlaceholderSlot('projects'),
+  AutomationsView: createPlaceholderSlot('automations'),
 };
 
 /**
@@ -540,6 +580,17 @@ export function createVerdorRouter(
     },
   });
 
+  // 10. `/nodes/$nodeId/automations` — 独立「自动化管理」双栏画布
+  const automationsRoute = createRoute({
+    getParentRoute: () => nodeLayoutRoute,
+    path: '/automations',
+    validateSearch: validateAutomationsSearch,
+    component: () => {
+      const AutomationsComponent = views.AutomationsView;
+      return <AutomationsComponent />;
+    },
+  });
+
   const routeTree = rootRoute.addChildren([
     indexRoute,
     connectRoute,
@@ -551,6 +602,7 @@ export function createVerdorRouter(
       marketRoute,
       usageRoute,
       projectsRoute,
+      automationsRoute,
     ]),
   ]);
 

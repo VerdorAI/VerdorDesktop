@@ -40,4 +40,5 @@ export * from './right-side';
 export * from './project';
 export * from './usage';
 export * from './computer';
+export * from './automation';
 export * from './error-info';

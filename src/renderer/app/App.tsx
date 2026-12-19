@@ -99,6 +99,10 @@ const LazyProjectsView = createLazyRouteView(() =>
   import('@/features/projects').then((mod) => ({ default: mod.ProjectsCanvas })),
 );
 
+const LazyAutomationsView = createLazyRouteView(() =>
+  import('@/features/automation').then((mod) => ({ default: mod.AutomationCanvas })),
+);
+
 const SessionRouteView: React.FC = () => {
   const handleOpenProjectSettings = React.useCallback(() => {
     useUiStore.getState().openSettingsModal('projects');
@@ -122,6 +126,7 @@ const appRouter = createVerdorRouter({
   MarketView: LazyMarketView,
   UsageView: LazyUsageView,
   ProjectsView: LazyProjectsView,
+  AutomationsView: LazyAutomationsView,
 });
 
 // 挂载集中式路由器，并在应用首屏连接态水合完成后执行一次性的默认入口自动导航。

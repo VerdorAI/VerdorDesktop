@@ -6,6 +6,7 @@ import {
   PROTO_LOADER_OPTIONS,
   VERDOR_CORE_PROTO_FILES,
 } from '../../shared/proto-loader';
+import type { ProtoGrpcType as AutomationProtoGrpcType } from '../../shared/gen/automation';
 import type { ProtoGrpcType as BackgroundProtoGrpcType } from '../../shared/gen/background';
 import type { ProtoGrpcType as BrowserProtoGrpcType } from '../../shared/gen/browser';
 import type { ProtoGrpcType as CallbackProtoGrpcType } from '../../shared/gen/callback';
@@ -47,7 +48,8 @@ export interface VerdorCoreGrpcPackage {
         ProjectProtoGrpcType['verdor']['core']['v1'] &
         UsageProtoGrpcType['verdor']['core']['v1'] &
         BrowserProtoGrpcType['verdor']['core']['v1'] &
-        ComputerProtoGrpcType['verdor']['core']['v1'];
+        ComputerProtoGrpcType['verdor']['core']['v1'] &
+        AutomationProtoGrpcType['verdor']['core']['v1'];
     };
   };
 }
@@ -74,6 +76,9 @@ const RUNTIME_PROTO_FILES: readonly string[] = [
   ...((VERDOR_CORE_PROTO_FILES as readonly string[]).includes('verdor/core/v1/computer.proto')
     ? []
     : ['verdor/core/v1/computer.proto']),
+  ...((VERDOR_CORE_PROTO_FILES as readonly string[]).includes('verdor/core/v1/automation.proto')
+    ? []
+    : ['verdor/core/v1/automation.proto']),
 ];
 
 // ==============================

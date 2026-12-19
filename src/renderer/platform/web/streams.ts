@@ -1859,6 +1859,7 @@ const NOTICE_PAYLOAD_MAPPINGS: ReadonlyArray<
   ['configChanged', 'config_changed'],
   ['harnessCatalogChanged', 'harness_catalog_changed'],
   ['repoLibraryChanged', 'repo_library_changed'],
+  ['automationChanged', 'automation_changed'],
 ];
 
 const SESSION_EVENT_MAPPINGS: ReadonlyArray<
@@ -2316,6 +2317,15 @@ export function normalizeNoticeFrame(
         normalized.repoLibraryChanged = {
           repoId: String(rc.repoId ?? rc.repo_id ?? ''),
           action: String(rc.action ?? ''),
+        };
+      } else if (camelKey === 'automationChanged') {
+        const ac = val as Record<string, unknown>;
+        normalized.automationChanged = {
+          scheduleId: String(ac.scheduleId ?? ac.schedule_id ?? ''),
+          runId: String(ac.runId ?? ac.run_id ?? ''),
+          action: String(ac.action ?? ''),
+          revision: String(ac.revision ?? '0'),
+          state: String(ac.state ?? ''),
         };
       } else {
         normalized[camelKey] = val;

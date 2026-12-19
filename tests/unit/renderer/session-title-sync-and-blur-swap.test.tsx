@@ -86,6 +86,8 @@ describe('会话标题同步刷新与高斯模糊替换', () => {
         turnStatus: 'TURN_STATUS_RUNNING',
         latestSeq: '3',
         spawnedBySessionId: '',
+        previewSummary: '',
+        errorSummary: '',
       },
     };
 

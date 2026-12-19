@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { useNavigate, useRouter } from '@tanstack/react-router';
 import {
+  CalendarClock,
   Gauge,
   Moon,
   PanelLeftClose,
@@ -128,6 +129,7 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
   const activeNodeId = useConnectionStore((s) => s.activeNodeId);
   const isMarketActive = currentPathname.endsWith('/market');
   const isUsageActive = currentPathname.endsWith('/usage');
+  const isAutomationsActive = currentPathname.endsWith('/automations');
 
   const openNewSessionDraft = useSessionStore((s) => s.openNewSessionDraft);
   const selectedFilterRepoId = useProjectStore((s) => s.selectedFilterRepoId);
@@ -217,6 +219,20 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
       if (activeNodeId) {
         void navigate({
           to: '/nodes/$nodeId/usage' as never,
+          params: { nodeId: activeNodeId } as never,
+        });
+      } else {
+        void navigate({ to: '/connect' });
+      }
+    });
+    onNavigateDone?.();
+  }, [activeNodeId, navigate, onNavigateDone]);
+
+  const handleOpenAutomations = React.useCallback(() => {
+    React.startTransition(() => {
+      if (activeNodeId) {
+        void navigate({
+          to: '/nodes/$nodeId/automations' as never,
           params: { nodeId: activeNodeId } as never,
         });
       } else {
@@ -426,6 +442,36 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
               aria-hidden="true"
               className="pointer-events-none absolute top-0 left-0 rounded-md bg-sidebar-accent/70 opacity-0 transition-[transform,height,width,opacity] duration-150 ease-out"
             />
+
+            <button
+              type="button"
+              data-slot="sidebar-automations-nav"
+              aria-current={isAutomationsActive ? 'page' : undefined}
+              onClick={handleOpenAutomations}
+              onMouseEnter={(event) => navHoverPlate.moveTo(event.currentTarget)}
+              onFocus={(event) => navHoverPlate.moveTo(event.currentTarget)}
+              className={cn(
+                'relative z-[1] flex h-8 w-full items-center justify-between overflow-hidden rounded-md pl-3 pr-2.5 text-[13px] tx-fast cursor-pointer',
+                isAutomationsActive
+                  ? 'bg-card font-medium text-foreground shadow-2xs'
+                  : 'font-normal text-muted-foreground hover:text-foreground',
+              )}
+            >
+              <StatusSpine
+                tone={isAutomationsActive ? 'primary' : 'none'}
+                className="top-1.5 bottom-1.5"
+              />
+              <span className="flex min-w-0 items-center gap-2">
+                <CalendarClock
+                  className={cn(
+                    'size-4 shrink-0',
+                    isAutomationsActive ? 'text-primary' : 'text-muted-foreground',
+                  )}
+                  strokeWidth={1.75}
+                />
+                <span className="truncate">自动化</span>
+              </span>
+            </button>
 
             <button
               type="button"

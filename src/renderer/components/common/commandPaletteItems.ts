@@ -1,6 +1,7 @@
 import type * as React from 'react';
 import {
   Activity,
+  CalendarClock,
   CircleOff,
   FolderTree,
   Gauge,
@@ -363,6 +364,26 @@ export function buildCommandPaletteActionGroups(
   ];
 
   const workbenchItems: CommandActionItem[] = [
+    {
+      key: 'open-automations',
+      value: '自动化 定时任务 调度 分支触发 外部回调 automation schedule cron webhook',
+      label: '打开自动化管理',
+      icon: CalendarClock,
+      iconClassName: 'text-primary',
+      dataSlot: 'command-item-automations',
+      onSelect: () =>
+        input.runAndClose(() => {
+          if (input.effectiveNodeId) {
+            input.navigateTo({
+              to: '/nodes/$nodeId/automations',
+              params: { nodeId: input.effectiveNodeId },
+            });
+          } else {
+            input.pushToast('请先连接设备后再管理自动化', 'warning');
+            input.navigateTo({ to: '/connect' });
+          }
+        }),
+    },
     {
       key: 'open-usage',
       value: '用量 额度 订阅额度 剩余配额 消耗统计 usage quota tokens cost',

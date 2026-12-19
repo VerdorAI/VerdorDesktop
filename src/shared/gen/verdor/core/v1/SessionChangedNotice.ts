@@ -10,6 +10,8 @@ export interface SessionChangedNotice {
   'turnStatus'?: (_verdor_core_v1_TurnStatus);
   'latestSeq'?: (number | string | Long);
   'spawnedBySessionId'?: (string);
+  'previewSummary'?: (string);
+  'errorSummary'?: (string);
 }
 
 export interface SessionChangedNotice__Output {
@@ -19,4 +21,6 @@ export interface SessionChangedNotice__Output {
   'turnStatus': (_verdor_core_v1_TurnStatus__Output);
   'latestSeq': (string);
   'spawnedBySessionId': (string);
+  'previewSummary': (string);
+  'errorSummary': (string);
 }

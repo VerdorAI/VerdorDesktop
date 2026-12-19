@@ -8,6 +8,8 @@
  */
 
 import type {
+  AutomationAPI,
+  DesktopAutomationBridge,
   DesktopBrowserBridge,
   DesktopComputerBridge,
   DesktopDeepLinkBridge,
@@ -24,16 +26,27 @@ import {
   DEFAULT_PROVIDER_PRESETS,
   createUnimplementedResolveModelMetadataResponse,
   deserializeStructuredIpcError,
+  normalizeAutomationRunDetail,
+  normalizeAutomationSchedule,
+  normalizeCreateAutomationResult,
   normalizeGetFileDiffResponse,
   normalizeGetGitCommitDetailResponse,
   normalizeImportSkillResponse,
+  normalizeListAutomationRunsResult,
+  normalizeListAutomationsResult,
   normalizeListGitCommitsResponse,
+  normalizePreviewAutomationScheduleResult,
   normalizeProviderUsageDetail,
   normalizeRefreshProviderQuota,
+  normalizeRotateAutomationWebhookSecretResult,
+  normalizeRunAutomationResult,
   normalizeScanLocalSkillsResponse,
   normalizeSkillList,
   normalizeUsageOverview,
   normalizeWarmupHarnessResponse,
+  type AutomationRunDetailDto,
+  type AutomationScheduleDto,
+  type AutomationScheduleInputDto,
   type BackgroundTaskSummary__Output,
   type CallbackFrame__Output,
   type CancelContinuationInput,
@@ -52,6 +65,9 @@ import {
   type CustomAcpProviderSummary__Output,
   type DaemonBrowserCookieEntry,
   type DaemonBrowserImportCookiesResult,
+  type CreateAutomationResultDto,
+  type DeleteAutomationInputDto,
+  type DeleteAutomationResultDto,
   type DeleteCustomAcpProviderInput,
   type DeleteCustomAcpProviderResponse__Output,
   type DeleteMcpServerInput,
@@ -135,6 +151,10 @@ import {
   type InstallExternalPluginResult,
   type InstallMarketItemInput,
   type InstallMarketItemResult,
+  type ListAutomationRunsInputDto,
+  type ListAutomationRunsResultDto,
+  type ListAutomationsInputDto,
+  type ListAutomationsResultDto,
   type ListMarketSourcesInput,
   type ListMarketSourcesResult,
   type MarketInspectionDto,
@@ -232,7 +252,14 @@ import {
   UpdateHarnessConfigInput,
   UpdateSessionSkillsInput,
   UpdateSessionSkillsResult,
-  UpdateSettingsInput,
+  type PreviewAutomationScheduleInputDto,
+  type PreviewAutomationScheduleResultDto,
+  type RotateAutomationWebhookSecretInputDto,
+  type RotateAutomationWebhookSecretResultDto,
+  type RunAutomationInputDto,
+  type RunAutomationResultDto,
+  type UpdateAutomationInputDto,
+  type UpdateSettingsInput,
   UsageOverviewDto,
   WatchWorkspaceDirsInput,
   WatchWorkspaceDirsResponse__Output,
@@ -359,6 +386,11 @@ export class ElectronIpcAdapter implements VerdorClient {
   /** 智能体订阅配额与本地用量桥接（透传 `window.verdor.usage`）。 */
   get usage(): DesktopUsageBridge | undefined {
     return this.bridge.usage;
+  }
+
+  /** 常驻自动化计划与运行历史桥接（透传 `window.verdor.automation`）。 */
+  get automation(): DesktopAutomationBridge | undefined {
+    return this.bridge.automation;
   }
 
   /** 获取当前守护进程连接状态快照。 */
@@ -1704,6 +1736,102 @@ export class ElectronIpcAdapter implements VerdorClient {
       throw new Error('UNIMPLEMENTED: UsageService.GetProviderUsageDetail');
     }
     return normalizeProviderUsageDetail(await this.bridge.usage.getProviderDetail(req));
+  }
+
+  /** 列出当前节点已配置的自动化计划与总控状态。 */
+  async listAutomations(req?: ListAutomationsInputDto): Promise<ListAutomationsResultDto> {
+    const api: AutomationAPI | undefined = this.bridge.automation;
+    if (typeof api?.listAutomations !== 'function') {
+      throw new Error('UNIMPLEMENTED: AutomationService.ListAutomations');
+    }
+    return normalizeListAutomationsResult(await api.listAutomations(req));
+  }
+
+  /** 按计划标识读取单条自动化计划详情。 */
+  async getAutomation(scheduleId: string): Promise<AutomationScheduleDto> {
+    const api = this.bridge.automation;
+    if (typeof api?.getAutomation !== 'function') {
+      throw new Error('UNIMPLEMENTED: AutomationService.GetAutomation');
+    }
+    return normalizeAutomationSchedule(await api.getAutomation(scheduleId));
+  }
+
+  /** 新建自动化计划。 */
+  async createAutomation(input: AutomationScheduleInputDto): Promise<CreateAutomationResultDto> {
+    const api = this.bridge.automation;
+    if (typeof api?.createAutomation !== 'function') {
+      throw new Error('UNIMPLEMENTED: AutomationService.CreateAutomation');
+    }
+    return normalizeCreateAutomationResult(await api.createAutomation(input));
+  }
+
+  /** 更新已有自动化计划配置。 */
+  async updateAutomation(req: UpdateAutomationInputDto): Promise<AutomationScheduleDto> {
+    const api = this.bridge.automation;
+    if (typeof api?.updateAutomation !== 'function') {
+      throw new Error('UNIMPLEMENTED: AutomationService.UpdateAutomation');
+    }
+    return normalizeAutomationSchedule(await api.updateAutomation(req));
+  }
+
+  /** 删除指定自动化计划。 */
+  async deleteAutomation(req: DeleteAutomationInputDto): Promise<DeleteAutomationResultDto> {
+    const api = this.bridge.automation;
+    if (typeof api?.deleteAutomation !== 'function') {
+      throw new Error('UNIMPLEMENTED: AutomationService.DeleteAutomation');
+    }
+    return api.deleteAutomation(req);
+  }
+
+  /** 服务端权威预览定时规则的未来运行时间与时区偏移。 */
+  async previewAutomationSchedule(
+    req: PreviewAutomationScheduleInputDto,
+  ): Promise<PreviewAutomationScheduleResultDto> {
+    const api = this.bridge.automation;
+    if (typeof api?.previewAutomationSchedule !== 'function') {
+      throw new Error('UNIMPLEMENTED: AutomationService.PreviewAutomationSchedule');
+    }
+    return normalizePreviewAutomationScheduleResult(await api.previewAutomationSchedule(req));
+  }
+
+  /** 立即手动触发一次自动化计划。 */
+  async runAutomation(req: RunAutomationInputDto): Promise<RunAutomationResultDto> {
+    const api = this.bridge.automation;
+    if (typeof api?.runAutomation !== 'function') {
+      throw new Error('UNIMPLEMENTED: AutomationService.RunAutomation');
+    }
+    return normalizeRunAutomationResult(await api.runAutomation(req));
+  }
+
+  /** 分页列举指定自动化计划的历史运行记录。 */
+  async listAutomationRuns(req: ListAutomationRunsInputDto): Promise<ListAutomationRunsResultDto> {
+    const api = this.bridge.automation;
+    if (typeof api?.listAutomationRuns !== 'function') {
+      throw new Error('UNIMPLEMENTED: AutomationService.ListAutomationRuns');
+    }
+    return normalizeListAutomationRunsResult(await api.listAutomationRuns(req));
+  }
+
+  /** 读取单次自动化运行详情与尝试明细。 */
+  async getAutomationRun(runId: string): Promise<AutomationRunDetailDto> {
+    const api = this.bridge.automation;
+    if (typeof api?.getAutomationRun !== 'function') {
+      throw new Error('UNIMPLEMENTED: AutomationService.GetAutomationRun');
+    }
+    return normalizeAutomationRunDetail(await api.getAutomationRun(runId));
+  }
+
+  /** 轮换外部回调计划的一次性密钥。 */
+  async rotateAutomationWebhookSecret(
+    req: RotateAutomationWebhookSecretInputDto,
+  ): Promise<RotateAutomationWebhookSecretResultDto> {
+    const api = this.bridge.automation;
+    if (typeof api?.rotateAutomationWebhookSecret !== 'function') {
+      throw new Error('UNIMPLEMENTED: AutomationService.RotateAutomationWebhookSecret');
+    }
+    return normalizeRotateAutomationWebhookSecretResult(
+      await api.rotateAutomationWebhookSecret(req),
+    );
   }
 
   /** 订阅连接状态变更广播，返回幂等注销函数。 */

@@ -10,6 +10,7 @@
 import type { Transport } from '@connectrpc/connect';
 import { normalizeUpdateChannel } from '@shared/contracts/apis/updater';
 import type {
+  AutomationAPI,
   DesktopProjectBridge,
   DesktopUpdaterBridge,
   DesktopUsageBridge,
@@ -17,6 +18,9 @@ import type {
   VerdorClient,
 } from '@shared/contracts/desktop-api';
 import type {
+  AutomationRunDetailDto,
+  AutomationScheduleDto,
+  AutomationScheduleInputDto,
   BackgroundTaskSummary__Output,
   CallbackFrame__Output,
   CancelContinuationInput,
@@ -37,9 +41,12 @@ import type {
   ConnectionConfig,
   ConnectionState,
   ControlBackgroundResponse__Output,
+  CreateAutomationResultDto,
   CreateSessionInput,
   CreateSessionStreamEnvelope,
   CreateWorktreeInput,
+  DeleteAutomationInputDto,
+  DeleteAutomationResultDto,
   DeleteMcpServerInput,
   DeleteMcpServerResult,
   DeleteModelProviderInput,
@@ -126,6 +133,10 @@ import type {
   InvokePluginActionResult,
   InvokePluginSlashCommandInput,
   InvokePluginSlashCommandResult,
+  ListAutomationRunsInputDto,
+  ListAutomationRunsResultDto,
+  ListAutomationsInputDto,
+  ListAutomationsResultDto,
   ListDirectoryInput,
   ListDirectoryResponse__Output,
   ListGitCommitsInput,
@@ -149,6 +160,8 @@ import type {
   PluginInfoDto,
   PrepareContinuationInput,
   PrepareContinuationResponse__Output,
+  PreviewAutomationScheduleInputDto,
+  PreviewAutomationScheduleResultDto,
   PreviewLinkInput,
   PreviewLinkResult,
   ProviderPreset__Output,
@@ -180,6 +193,10 @@ import type {
   RemoveWorktreeInput,
   ResolveModelMetadataInput,
   ResolveModelMetadataResponse__Output,
+  RotateAutomationWebhookSecretInputDto,
+  RotateAutomationWebhookSecretResultDto,
+  RunAutomationInputDto,
+  RunAutomationResultDto,
   SendSessionCommandInput,
   SendSessionCommandResponse__Output,
   SerializedBackgroundFrame,
@@ -204,6 +221,7 @@ import type {
   TaskScope,
   TestProviderConnectionInput,
   TestProviderConnectionResponse__Output,
+  UpdateAutomationInputDto,
   UpdateHarnessConfigInput,
   UpdateSessionSkillsInput,
   UpdateSessionSkillsResult,
@@ -297,6 +315,9 @@ export class WebConnectAdapter implements VerdorClient {
   /** 智能体订阅配额与本地用量 Connect-Web 桥接。 */
   readonly usage: DesktopUsageBridge;
 
+  /** 常驻自动化计划与运行记录 Connect-Web 桥接。 */
+  readonly automation: AutomationAPI;
+
   /** 纯浏览器 VerdorHub 客户端配对、IndexedDB TOFU 与 E2EE 零知识中继客户端。 */
   readonly hub: HubApi;
 
@@ -361,6 +382,26 @@ export class WebConnectAdapter implements VerdorClient {
         serviceRpc.refreshProviderQuotaViaConnect(this.getEndpointConfig(), req),
       getProviderDetail: (req) =>
         serviceRpc.getProviderUsageDetailViaConnect(this.getEndpointConfig(), req),
+    };
+    this.automation = {
+      listAutomations: (req) => serviceRpc.listAutomationsViaConnect(this.getEndpointConfig(), req),
+      getAutomation: (scheduleId) =>
+        serviceRpc.getAutomationViaConnect(this.getEndpointConfig(), scheduleId),
+      createAutomation: (input) =>
+        serviceRpc.createAutomationViaConnect(this.getEndpointConfig(), input),
+      updateAutomation: (req) =>
+        serviceRpc.updateAutomationViaConnect(this.getEndpointConfig(), req),
+      deleteAutomation: (req) =>
+        serviceRpc.deleteAutomationViaConnect(this.getEndpointConfig(), req),
+      previewAutomationSchedule: (req) =>
+        serviceRpc.previewAutomationScheduleViaConnect(this.getEndpointConfig(), req),
+      runAutomation: (req) => serviceRpc.runAutomationViaConnect(this.getEndpointConfig(), req),
+      listAutomationRuns: (req) =>
+        serviceRpc.listAutomationRunsViaConnect(this.getEndpointConfig(), req),
+      getAutomationRun: (runId) =>
+        serviceRpc.getAutomationRunViaConnect(this.getEndpointConfig(), runId),
+      rotateAutomationWebhookSecret: (req) =>
+        serviceRpc.rotateAutomationWebhookSecretViaConnect(this.getEndpointConfig(), req),
     };
     this.project = {
       registerRepo: (req) => serviceRpc.registerRepoViaConnect(this.getEndpointConfig(), req),
@@ -1481,6 +1522,60 @@ export class WebConnectAdapter implements VerdorClient {
   /** 获取远端节点单个助手的完整配额窗口、模型分布与高消耗会话明细。 */
   getProviderUsageDetail(req: GetProviderUsageDetailInput): Promise<ProviderUsageDetailDto> {
     return this.usage.getProviderDetail(req);
+  }
+
+  /** 列出远端节点的自动化计划与节点级总控状态。 */
+  listAutomations(req?: ListAutomationsInputDto): Promise<ListAutomationsResultDto> {
+    return this.automation.listAutomations(req);
+  }
+
+  /** 按计划标识读取单条自动化计划详情。 */
+  getAutomation(scheduleId: string): Promise<AutomationScheduleDto> {
+    return this.automation.getAutomation(scheduleId);
+  }
+
+  /** 新建自动化计划。 */
+  createAutomation(input: AutomationScheduleInputDto): Promise<CreateAutomationResultDto> {
+    return this.automation.createAutomation(input);
+  }
+
+  /** 按乐观并发版本更新自动化计划。 */
+  updateAutomation(req: UpdateAutomationInputDto): Promise<AutomationScheduleDto> {
+    return this.automation.updateAutomation(req);
+  }
+
+  /** 删除指定自动化计划。 */
+  deleteAutomation(req: DeleteAutomationInputDto): Promise<DeleteAutomationResultDto> {
+    return this.automation.deleteAutomation(req);
+  }
+
+  /** 预览定时规则未来触发时间与时区偏移。 */
+  previewAutomationSchedule(
+    req: PreviewAutomationScheduleInputDto,
+  ): Promise<PreviewAutomationScheduleResultDto> {
+    return this.automation.previewAutomationSchedule(req);
+  }
+
+  /** 立即手动触发一次自动化计划。 */
+  runAutomation(req: RunAutomationInputDto): Promise<RunAutomationResultDto> {
+    return this.automation.runAutomation(req);
+  }
+
+  /** 分页列举指定自动化计划的历史运行记录。 */
+  listAutomationRuns(req: ListAutomationRunsInputDto): Promise<ListAutomationRunsResultDto> {
+    return this.automation.listAutomationRuns(req);
+  }
+
+  /** 读取单次自动化运行详情与尝试明细。 */
+  getAutomationRun(runId: string): Promise<AutomationRunDetailDto> {
+    return this.automation.getAutomationRun(runId);
+  }
+
+  /** 轮换外部回调计划的一次性密钥。 */
+  rotateAutomationWebhookSecret(
+    req: RotateAutomationWebhookSecretInputDto,
+  ): Promise<RotateAutomationWebhookSecretResultDto> {
+    return this.automation.rotateAutomationWebhookSecret(req);
   }
 
   /** 订阅连接状态变更通知，返回幂等注销函数。 */

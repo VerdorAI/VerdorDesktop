@@ -10,6 +10,7 @@
  * Connect-Web 适配器）共同实现 {@link VerdorClient}。
  */
 
+import type { AutomationAPI, DesktopAutomationBridge } from './apis/automation';
 import type { DesktopBrowserBridge } from './apis/browser';
 import type { DesktopComputerBridge } from './apis/computer';
 import type { ConnectionDesktopApi, HarnessLifecycleBridge } from './apis/connection';
@@ -79,6 +80,7 @@ import type {
 // ==============================
 
 export type {
+  AutomationAPI,
   BackgroundDesktopApi,
   BootstrapLocalDaemonRequest,
   BundledDaemonInfo,
@@ -89,6 +91,7 @@ export type {
   DaemonBootstrapState,
   DaemonBootstrapStatus,
   DaemonInstallKind,
+  DesktopAutomationBridge,
   DesktopBrowserBridge,
   DesktopComputerBridge,
   DesktopDeepLinkBridge,
@@ -180,6 +183,7 @@ export interface VerdorDesktopApi
   readonly deepLink?: DesktopDeepLinkBridge;
   /** 智能体订阅配额与本地 SQLite 用量聚合双栖桥接（连接旧版守护进程或旧版 Preload 时可缺省）。 */
   readonly usage?: DesktopUsageBridge;
+  readonly automation?: DesktopAutomationBridge;
 }
 
 /**
@@ -197,7 +201,8 @@ export type VerdorClient =
     SessionBootstrapBridge &
     SessionContinuationBridge &
     SessionForkBridge &
-    UsageDesktopApi & {
+    UsageDesktopApi &
+    AutomationAPI & {
       /** VerdorHub 账号认证、MFA、中继令牌与零知识中继节点连接双栖接口。 */
       readonly hub: HubApi;
     };

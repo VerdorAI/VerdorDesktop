@@ -2,6 +2,9 @@ import { EventEmitter } from 'node:events';
 import type {
   AttachProjectMountInput,
   AttachProjectMountResult,
+  AutomationRunDetailDto,
+  AutomationScheduleDto,
+  AutomationScheduleInputDto,
   BackgroundTaskSummary__Output,
   CallbackFrame__Output,
   CancelContinuationInput,
@@ -19,12 +22,15 @@ import type {
   ComposerDraft__Output,
   ContinuationSummaryStreamEnvelope,
   ControlBackgroundResponse__Output,
+  CreateAutomationResultDto,
   CreateProjectInput,
   CreateSessionInput,
   CreateSessionStreamEnvelope,
   CustomAcpProviderSummary__Output,
   DaemonBrowserCookieEntry,
   DaemonBrowserImportCookiesResult,
+  DeleteAutomationInputDto,
+  DeleteAutomationResultDto,
   DeleteCustomAcpProviderInput,
   DeleteCustomAcpProviderResponse__Output,
   DeleteMcpServerInput,
@@ -84,6 +90,10 @@ import type {
   InvokePluginActionResult,
   InvokePluginSlashCommandInput,
   InvokePluginSlashCommandResult,
+  ListAutomationRunsInputDto,
+  ListAutomationRunsResultDto,
+  ListAutomationsInputDto,
+  ListAutomationsResultDto,
   ListMarketSourcesInput,
   ListMarketSourcesResult,
   ListPendingPluginApprovalsInput,
@@ -112,6 +122,8 @@ import type {
   PluginInfoDto,
   PrepareContinuationInput,
   PrepareContinuationResponse__Output,
+  PreviewAutomationScheduleInputDto,
+  PreviewAutomationScheduleResultDto,
   PreviewLinkInput,
   PreviewLinkResult,
   ProjectSummary__Output,
@@ -157,6 +169,10 @@ import type {
   ResolveModelMetadataResponse__Output,
   RollbackSessionInput,
   RollbackSessionResponse__Output,
+  RotateAutomationWebhookSecretInputDto,
+  RotateAutomationWebhookSecretResultDto,
+  RunAutomationInputDto,
+  RunAutomationResultDto,
   ScanLocalExternalPluginsInput,
   ScanLocalExternalPluginsResult,
   ScanLocalSkillsInput,
@@ -188,6 +204,7 @@ import type {
   UpdateImportedPluginInput,
   UpdateImportedPluginResult,
   TranslateProjectPathsInput,
+  UpdateAutomationInputDto,
   UpdateDaemonResponse__Output,
   UpdateSessionMetadataInput,
   UpdateSettingsInput,
@@ -237,6 +254,7 @@ import {
   type GrpcClientPoolOptions,
 } from './client-pool';
 import {
+  AutomationRpcService,
   BackgroundRpcService,
   BrowserBridgeService,
   ComputerBridgeService,
@@ -346,6 +364,8 @@ export class VerdorRpcFacade extends EventEmitter {
 
   /** `UsageService` 领域服务实例。 */
   public readonly usageService: UsageRpcService;
+  /** `AutomationService` 领域服务实例。 */
+  public readonly automationService: AutomationRpcService;
   public readonly browserBridgeService: BrowserBridgeService;
   public readonly computerBridgeService: ComputerBridgeService;
 
@@ -370,6 +390,7 @@ export class VerdorRpcFacade extends EventEmitter {
     this.pluginService = new PluginRpcService(this.pool);
     this.projectService = new ProjectRpcService(this.pool);
     this.usageService = new UsageRpcService(this.pool);
+    this.automationService = new AutomationRpcService(this.pool);
     this.browserBridgeService = new BrowserBridgeService(this.pool);
     this.computerBridgeService = new ComputerBridgeService(this.pool);
 
@@ -1726,5 +1747,79 @@ export class VerdorRpcFacade extends EventEmitter {
     nodeId?: string,
   ): Promise<ProviderUsageDetailDto> {
     return this.usageService.getProviderUsageDetail(req, nodeId);
+  }
+
+  /** 列出当前节点自动化计划与总控状态，详见 {@link AutomationRpcService.listAutomations}。 */
+  public listAutomations(
+    req?: ListAutomationsInputDto,
+    nodeId?: string,
+  ): Promise<ListAutomationsResultDto> {
+    return this.automationService.listAutomations(req, nodeId);
+  }
+
+  /** 获取单条自动化计划详情，详见 {@link AutomationRpcService.getAutomation}。 */
+  public getAutomation(scheduleId: string, nodeId?: string): Promise<AutomationScheduleDto> {
+    return this.automationService.getAutomation(scheduleId, nodeId);
+  }
+
+  /** 新建自动化计划，详见 {@link AutomationRpcService.createAutomation}。 */
+  public createAutomation(
+    input: AutomationScheduleInputDto,
+    nodeId?: string,
+  ): Promise<CreateAutomationResultDto> {
+    return this.automationService.createAutomation(input, nodeId);
+  }
+
+  /** 更新已有自动化计划，详见 {@link AutomationRpcService.updateAutomation}。 */
+  public updateAutomation(
+    req: UpdateAutomationInputDto,
+    nodeId?: string,
+  ): Promise<AutomationScheduleDto> {
+    return this.automationService.updateAutomation(req, nodeId);
+  }
+
+  /** 删除指定自动化计划，详见 {@link AutomationRpcService.deleteAutomation}。 */
+  public deleteAutomation(
+    req: DeleteAutomationInputDto,
+    nodeId?: string,
+  ): Promise<DeleteAutomationResultDto> {
+    return this.automationService.deleteAutomation(req, nodeId);
+  }
+
+  /** 预览定时规则未来触发时间，详见 {@link AutomationRpcService.previewAutomationSchedule}。 */
+  public previewAutomationSchedule(
+    req: PreviewAutomationScheduleInputDto,
+    nodeId?: string,
+  ): Promise<PreviewAutomationScheduleResultDto> {
+    return this.automationService.previewAutomationSchedule(req, nodeId);
+  }
+
+  /** 立即手动触发一次自动化计划，详见 {@link AutomationRpcService.runAutomation}。 */
+  public runAutomation(
+    req: RunAutomationInputDto,
+    nodeId?: string,
+  ): Promise<RunAutomationResultDto> {
+    return this.automationService.runAutomation(req, nodeId);
+  }
+
+  /** 分页列举指定自动化计划的运行记录，详见 {@link AutomationRpcService.listAutomationRuns}。 */
+  public listAutomationRuns(
+    req: ListAutomationRunsInputDto,
+    nodeId?: string,
+  ): Promise<ListAutomationRunsResultDto> {
+    return this.automationService.listAutomationRuns(req, nodeId);
+  }
+
+  /** 读取单次自动化运行详情与尝试明细，详见 {@link AutomationRpcService.getAutomationRun}。 */
+  public getAutomationRun(runId: string, nodeId?: string): Promise<AutomationRunDetailDto> {
+    return this.automationService.getAutomationRun(runId, nodeId);
+  }
+
+  /** 轮换外部回调计划的一次性密钥，详见 {@link AutomationRpcService.rotateAutomationWebhookSecret}。 */
+  public rotateAutomationWebhookSecret(
+    req: RotateAutomationWebhookSecretInputDto,
+    nodeId?: string,
+  ): Promise<RotateAutomationWebhookSecretResultDto> {
+    return this.automationService.rotateAutomationWebhookSecret(req, nodeId);
   }
 }

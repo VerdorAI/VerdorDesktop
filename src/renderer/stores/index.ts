@@ -58,3 +58,4 @@ export * from './right-side-sanitizer';
 export * from './right-side-session.coordinator';
 export * from './computer.store';
 export * from './usage.store';
+export * from './automation.store';

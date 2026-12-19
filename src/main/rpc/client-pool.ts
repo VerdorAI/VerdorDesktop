@@ -1,4 +1,5 @@
 import * as grpc from '@grpc/grpc-js';
+import type { AutomationServiceClient } from '../../shared/gen/verdor/core/v1/AutomationService';
 import type { BrowserServiceClient } from '../../shared/gen/verdor/core/v1/BrowserService';
 import type { ComputerServiceClient } from '../../shared/gen/verdor/core/v1/ComputerService';
 import type { PluginServiceClient } from '../../shared/gen/verdor/core/v1/PluginService';
@@ -114,6 +115,9 @@ export interface NodeRpcConnection {
 
   /** `ComputerService` gRPC 客户端 Stub（仅限本机 UDS / Named Pipe 的 Computer Use 控制流）。 */
   readonly computer: ComputerServiceClient;
+
+  /** `AutomationService` gRPC 客户端 Stub（常驻 Daemon 自动化计划与运行记录管理）。 */
+  readonly automation: AutomationServiceClient;
 
   /**
    * 构造带有 `x-verdor-client-kind` 与 `x-verdor-client-id` 标识的请求元数据。
@@ -385,6 +389,7 @@ export class GrpcClientPool {
         const usage = new v1.UsageService(dialTarget, credentials, channelOptions);
         const browser = new v1.BrowserService(dialTarget, credentials, channelOptions);
         const computer = new v1.ComputerService(dialTarget, credentials, channelOptions);
+        const automation = new v1.AutomationService(dialTarget, credentials, channelOptions);
 
         let closed = false;
         const connection: NodeRpcConnection = {
@@ -402,6 +407,7 @@ export class GrpcClientPool {
           usage,
           browser,
           computer,
+          automation,
           buildMetadata: () => {
             const md = new grpc.Metadata();
             md.set(VERDOR_METADATA_KEYS.clientKind, 'desktop');
@@ -429,6 +435,7 @@ export class GrpcClientPool {
               usage,
               browser,
               computer,
+              automation,
             ]) {
               try {
                 client.close();

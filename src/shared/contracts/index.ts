@@ -23,9 +23,11 @@
 
 export { IPC_EVENTS, IPC_INVOKE } from './channels';
 export type {
+  AutomationAPI,
   BackgroundDesktopApi,
   ConfigDesktopApi,
   ConnectionDesktopApi,
+  DesktopAutomationBridge,
   DesktopDeepLinkBridge,
   DesktopEventSubscriptions,
   DesktopHubBridge,

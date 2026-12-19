@@ -1408,6 +1408,8 @@ describe('Plan 0009 Neon Audit Fixes: P1-A / P1-B / P2-A / P2-B regressions', ()
         turnStatus: 'TURN_STATUS_COMPLETED',
         latestSeq: '1',
         spawnedBySessionId: '',
+        previewSummary: '',
+        errorSummary: '',
       },
     });
     expect(useSessionStore.getState().activeSessionId).toBeNull();

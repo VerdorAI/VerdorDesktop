@@ -30,6 +30,7 @@
  * @packageDocumentation
  */
 
+export { automationApi } from './automation.api';
 export { browserApi } from './browser.api';
 export { backgroundApi, type BackgroundPreloadApi } from './background.api';
 export { computerApi } from './computer.api';

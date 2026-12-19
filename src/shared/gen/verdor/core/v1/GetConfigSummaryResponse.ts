@@ -42,10 +42,18 @@ export interface GetConfigSummaryResponse {
   'computerUseImagesEnabled'?: (boolean);
   'computerUseAllowedApps'?: (_verdor_core_v1_ComputerAllowedApps | null);
   'supportedPlatformCapabilities'?: (string)[];
+  'automationEnabled'?: (boolean);
+  'automationWebhookEnabled'?: (boolean);
+  'automationWebhookListenAddr'?: (string);
+  'automationMaxConcurrentRuns'?: (number);
   '_browserUseEnabled'?: "browserUseEnabled";
   '_enableFullCdpAccess'?: "enableFullCdpAccess";
   '_computerUseEnabled'?: "computerUseEnabled";
   '_computerUseImagesEnabled'?: "computerUseImagesEnabled";
+  '_automationEnabled'?: "automationEnabled";
+  '_automationWebhookEnabled'?: "automationWebhookEnabled";
+  '_automationWebhookListenAddr'?: "automationWebhookListenAddr";
+  '_automationMaxConcurrentRuns'?: "automationMaxConcurrentRuns";
 }
 
 export interface GetConfigSummaryResponse__Output {
@@ -82,8 +90,16 @@ export interface GetConfigSummaryResponse__Output {
   'computerUseImagesEnabled'?: (boolean);
   'computerUseAllowedApps': (_verdor_core_v1_ComputerAllowedApps__Output | null);
   'supportedPlatformCapabilities': (string)[];
+  'automationEnabled'?: (boolean);
+  'automationWebhookEnabled'?: (boolean);
+  'automationWebhookListenAddr'?: (string);
+  'automationMaxConcurrentRuns'?: (number);
   '_browserUseEnabled'?: "browserUseEnabled";
   '_enableFullCdpAccess'?: "enableFullCdpAccess";
   '_computerUseEnabled'?: "computerUseEnabled";
   '_computerUseImagesEnabled'?: "computerUseImagesEnabled";
+  '_automationEnabled'?: "automationEnabled";
+  '_automationWebhookEnabled'?: "automationWebhookEnabled";
+  '_automationWebhookListenAddr'?: "automationWebhookListenAddr";
+  '_automationMaxConcurrentRuns'?: "automationMaxConcurrentRuns";
 }

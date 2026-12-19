@@ -71,6 +71,8 @@ describe('BUG 0095: refreshSessions singleflight coalescing & read_seq_updated e
         turnStatus: 'TURN_STATUS_COMPLETED',
         latestSeq: '11',
         spawnedBySessionId: '',
+        previewSummary: '',
+        errorSummary: '',
       },
     });
 
@@ -103,6 +105,8 @@ describe('BUG 0095: refreshSessions singleflight coalescing & read_seq_updated e
           turnStatus: 'TURN_STATUS_COMPLETED',
           latestSeq: String(10 + i),
           spawnedBySessionId: '',
+          previewSummary: '',
+          errorSummary: '',
         },
       });
     }

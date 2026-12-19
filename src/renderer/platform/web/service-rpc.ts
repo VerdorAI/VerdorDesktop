@@ -18,11 +18,14 @@ import {
   type SessionArchiveSnapshot__Output,
   type TurnAttachmentInput,
   normalizeApprovalExecution,
+  normalizeAutomationRunDetail,
+  normalizeAutomationSchedule,
   normalizeCancelContinuationResponse,
   normalizeCommitContinuationResponse,
   normalizeConfigSummaryResponse,
   normalizeContinuationMarkerProto,
   normalizeContinuationOperationProto,
+  normalizeCreateAutomationResult,
   normalizeCustomAcpProviderSummary,
   normalizeDeleteCustomAcpProviderResponse,
   normalizeDeleteModelProviderResponse,
@@ -39,18 +42,23 @@ import {
   normalizeHarnessInfo,
   normalizeHarnessIsolationMode,
   normalizeImportSkillResponse,
+  normalizeListAutomationRunsResult,
+  normalizeListAutomationsResult,
   normalizeListGitCommitsResponse,
   normalizeLogoutHarnessResponse,
   normalizeMcpServerSummary,
   normalizeModelProviderSummary,
   normalizePendingApproval,
   normalizePrepareContinuationResponse,
+  normalizePreviewAutomationScheduleResult,
   normalizeProviderPresetList,
   normalizeProviderUsageDetail,
   normalizeReadContinuationPreviewResponse,
   normalizeReadSkillContentResponse,
   normalizeRefreshProviderQuota,
   normalizeResolveModelMetadataResponse,
+  normalizeRotateAutomationWebhookSecretResult,
+  normalizeRunAutomationResult,
   normalizeScanLocalSkillsResponse,
   normalizeSendSessionCommandResponse,
   normalizeSessionForkPoint,
@@ -67,12 +75,18 @@ import {
   normalizeUsageOverview,
   normalizeWarmupHarnessResponse,
   normalizeWorkspacePreset,
+  toProtoAutomationScheduleInput,
+  toProtoAutomationTimeRule,
+  toProtoAutomationTriggerKind,
   toProtoGitCommitSortOrder,
   toProtoHarnessIsolationMode,
   toProtoUsageTimeRange,
   type AttachProjectMountInput,
   type AttachProjectMountResult,
   type AttachmentContentBlock__Output,
+  type AutomationRunDetailDto,
+  type AutomationScheduleDto,
+  type AutomationScheduleInputDto,
   type BackgroundTaskSummary__Output,
   type CancelContinuationInput,
   type CancelContinuationResponse__Output,
@@ -85,10 +99,13 @@ import {
   type CommitWorkspaceChangesInput,
   type CommitWorkspaceChangesResponse__Output,
   type ControlBackgroundResponse__Output,
+  type CreateAutomationResultDto,
   type CreateProjectInput,
   type CreateSessionInput,
   type CreateWorktreeInput,
   type CustomAcpProviderSummary__Output,
+  type DeleteAutomationInputDto,
+  type DeleteAutomationResultDto,
   type DeleteCustomAcpProviderInput,
   type DeleteCustomAcpProviderResponse__Output,
   type DeleteMcpServerInput,
@@ -134,6 +151,10 @@ import {
   type HarnessIsolationMode,
   type ImportSkillInput,
   type ImportSkillResult,
+  type ListAutomationRunsInputDto,
+  type ListAutomationRunsResultDto,
+  type ListAutomationsInputDto,
+  type ListAutomationsResultDto,
   type ListDirectoryInput,
   type ListDirectoryResponse__Output,
   type ListGitCommitsInput,
@@ -156,6 +177,8 @@ import {
   type PendingApproval__Output,
   type PrepareContinuationInput,
   type PrepareContinuationResponse__Output,
+  type PreviewAutomationScheduleInputDto,
+  type PreviewAutomationScheduleResultDto,
   type ProjectMount__Output,
   type ProjectSummary__Output,
   type ProviderPreset__Output,
@@ -187,6 +210,10 @@ import {
   type RemoveWorktreeInput,
   type ResolveModelMetadataInput,
   type ResolveModelMetadataResponse__Output,
+  type RotateAutomationWebhookSecretInputDto,
+  type RotateAutomationWebhookSecretResultDto,
+  type RunAutomationInputDto,
+  type RunAutomationResultDto,
   type ScanLocalSkillsInput,
   type ScanLocalSkillsResult,
   type SendSessionCommandInput,
@@ -226,6 +253,7 @@ import {
   type TranslateProjectPathsInput,
   type UninstallHarnessInput,
   type UninstallHarnessResponse__Output,
+  type UpdateAutomationInputDto,
   type UpdateHarnessConfigInput,
   type UpdateRegisteredRepoInput,
   type UpdateSessionMetadataInput,
@@ -3191,4 +3219,189 @@ export async function getProviderUsageDetailViaConnect(
     tzOffsetMinutes: req.tzOffsetMinutes ?? -new Date().getTimezoneOffset(),
   });
   return normalizeProviderUsageDetail(res);
+}
+
+// ==============================
+// AutomationService（常驻自动化调度与运行记录）Connect-Web RPC
+// ==============================
+
+/** 列出远端节点的全部自动化计划与节点级总控状态。 @internal */
+export async function listAutomationsViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req?: ListAutomationsInputDto,
+): Promise<ListAutomationsResultDto> {
+  const res = await invokeConnectUnary<Record<string, unknown>, Record<string, unknown>>(
+    endpoint,
+    'verdor.core.v1.AutomationService',
+    'ListAutomations',
+    {
+      projectId: req?.projectId?.trim() ?? '',
+      ...(req?.triggerKind
+        ? { triggerKind: toProtoAutomationTriggerKind(req.triggerKind) }
+        : {}),
+    },
+  );
+  return normalizeListAutomationsResult(res);
+}
+
+/** 按计划标识读取单条自动化计划详情。 @internal */
+export async function getAutomationViaConnect(
+  endpoint: ConnectEndpointConfig,
+  scheduleId: string,
+): Promise<AutomationScheduleDto> {
+  const res = await invokeConnectUnary<{ scheduleId: string }, { schedule?: unknown }>(
+    endpoint,
+    'verdor.core.v1.AutomationService',
+    'GetAutomation',
+    { scheduleId: scheduleId.trim() },
+  );
+  if (!res.schedule) {
+    throw new Error('GetAutomation 返回空计划详情');
+  }
+  return normalizeAutomationSchedule(res.schedule);
+}
+
+/** 在远端节点新建自动化计划（Webhook 计划仅此次返回明文密钥）。 @internal */
+export async function createAutomationViaConnect(
+  endpoint: ConnectEndpointConfig,
+  input: AutomationScheduleInputDto,
+): Promise<CreateAutomationResultDto> {
+  const res = await invokeConnectUnary<Record<string, unknown>, Record<string, unknown>>(
+    endpoint,
+    'verdor.core.v1.AutomationService',
+    'CreateAutomation',
+    {
+      input: toProtoAutomationScheduleInput(input),
+    },
+  );
+  if (!res.schedule) {
+    throw new Error('CreateAutomation 返回空计划结果');
+  }
+  return normalizeCreateAutomationResult(res);
+}
+
+/** 按乐观并发版本更新远端节点已有自动化计划。 @internal */
+export async function updateAutomationViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req: UpdateAutomationInputDto,
+): Promise<AutomationScheduleDto> {
+  const res = await invokeConnectUnary<Record<string, unknown>, { schedule?: unknown }>(
+    endpoint,
+    'verdor.core.v1.AutomationService',
+    'UpdateAutomation',
+    {
+      scheduleId: req.scheduleId.trim(),
+      expectedRevision: String(req.expectedRevision ?? 0),
+      input: toProtoAutomationScheduleInput(req.input),
+    },
+  );
+  if (!res.schedule) {
+    throw new Error('UpdateAutomation 返回空计划结果');
+  }
+  return normalizeAutomationSchedule(res.schedule);
+}
+
+/** 删除远端节点指定自动化计划。 @internal */
+export async function deleteAutomationViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req: DeleteAutomationInputDto,
+): Promise<DeleteAutomationResultDto> {
+  const res = await invokeConnectUnary<
+    Record<string, unknown>,
+    { deleted?: boolean; scheduleId?: string; schedule_id?: string }
+  >(endpoint, 'verdor.core.v1.AutomationService', 'DeleteAutomation', {
+    scheduleId: req.scheduleId.trim(),
+    expectedRevision: String(req.expectedRevision ?? 0),
+  });
+  return {
+    deleted: Boolean(res.deleted),
+    scheduleId: String(res.scheduleId ?? res.schedule_id ?? req.scheduleId),
+  };
+}
+
+/** 由远端节点权威校验定时规则并预览未来 N 次触发时间。 @internal */
+export async function previewAutomationScheduleViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req: PreviewAutomationScheduleInputDto,
+): Promise<PreviewAutomationScheduleResultDto> {
+  const res = await invokeConnectUnary<Record<string, unknown>, Record<string, unknown>>(
+    endpoint,
+    'verdor.core.v1.AutomationService',
+    'PreviewAutomationSchedule',
+    {
+      timeRule: toProtoAutomationTimeRule(req.timeRule),
+      count: Math.max(1, Math.min(10, Math.round(req.count ?? 3))),
+    },
+  );
+  return normalizePreviewAutomationScheduleResult(res);
+}
+
+/** 在远端节点立即手动触发一次自动化计划。 @internal */
+export async function runAutomationViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req: RunAutomationInputDto,
+): Promise<RunAutomationResultDto> {
+  const res = await invokeConnectUnary<Record<string, unknown>, Record<string, unknown>>(
+    endpoint,
+    'verdor.core.v1.AutomationService',
+    'RunAutomation',
+    {
+      scheduleId: req.scheduleId.trim(),
+      requestId: req.requestId.trim(),
+      expectedRevision: String(req.expectedRevision ?? 0),
+    },
+  );
+  return normalizeRunAutomationResult(res);
+}
+
+/** 分页查询远端节点指定自动化计划的历史运行记录。 @internal */
+export async function listAutomationRunsViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req: ListAutomationRunsInputDto,
+): Promise<ListAutomationRunsResultDto> {
+  const res = await invokeConnectUnary<Record<string, unknown>, Record<string, unknown>>(
+    endpoint,
+    'verdor.core.v1.AutomationService',
+    'ListAutomationRuns',
+    {
+      scheduleId: req.scheduleId.trim(),
+      limit: Math.max(1, Math.min(100, Math.round(req.limit ?? 30))),
+      cursor: req.cursor?.trim() ?? '',
+    },
+  );
+  return normalizeListAutomationRunsResult(res);
+}
+
+/** 读取远端节点单次自动化运行的完整尝试明细。 @internal */
+export async function getAutomationRunViaConnect(
+  endpoint: ConnectEndpointConfig,
+  runId: string,
+): Promise<AutomationRunDetailDto> {
+  const res = await invokeConnectUnary<{ runId: string }, Record<string, unknown>>(
+    endpoint,
+    'verdor.core.v1.AutomationService',
+    'GetAutomationRun',
+    { runId: runId.trim() },
+  );
+  return normalizeAutomationRunDetail(res);
+}
+
+/** 轮换远端节点外部回调计划的一次性密钥。 @internal */
+export async function rotateAutomationWebhookSecretViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req: RotateAutomationWebhookSecretInputDto,
+): Promise<RotateAutomationWebhookSecretResultDto> {
+  const res = await invokeConnectUnary<Record<string, unknown>, Record<string, unknown>>(
+    endpoint,
+    'verdor.core.v1.AutomationService',
+    'RotateAutomationWebhookSecret',
+    {
+      scheduleId: req.scheduleId.trim(),
+      expectedRevision: String(req.expectedRevision ?? 0),
+    },
+  );
+  if (!res.schedule) {
+    throw new Error('RotateAutomationWebhookSecret 返回空计划结果');
+  }
+  return normalizeRotateAutomationWebhookSecretResult(res);
 }

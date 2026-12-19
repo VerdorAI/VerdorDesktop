@@ -12,6 +12,7 @@ import { useConnectionStore } from '@/stores/connection.store';
 import { usePluginStore } from '@/stores/plugin.store';
 import { sanitizeWorkspaceRpcRoot, useProjectStore } from '@/stores/project.store';
 import { useArchiveStore } from '@/stores/archive.store';
+import { useAutomationStore } from '@/stores/automation.store';
 import {
   buildSessionRightSideSanitizeContext,
   handleRightSideChangedNotice,
@@ -413,6 +414,7 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
         usePluginStore.getState().reset();
         useBrowserStore.getState().reset();
         useComputerStore.getState().reset();
+        useAutomationStore.getState().reset();
       }
     });
 
@@ -536,6 +538,7 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
       }
       useProjectStore.getState().handleNotice(frame);
       usePluginStore.getState().handleNotice(frame);
+      useAutomationStore.getState().handleNotice(frame);
       if (
         frame.payload === 'projectTopologyChanged' ||
         frame.payload === 'pluginStateChanged'

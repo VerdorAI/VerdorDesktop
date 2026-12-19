@@ -18,6 +18,7 @@ import { FloatingBoardOverlay, RightSideStack } from '@/features/right-side';
 import { resolveFloatingBoardMetrics } from '@/features/right-side/board/boardPlacement';
 import { SettingsModal } from '@/features/settings';
 import { WorkspaceSidebarPanel } from '@/features/projects';
+import { AutomationSidebarPanel } from '@/features/automation/AutomationSidebarPanel';
 import { ActivityBar, EditSessionModal, SidebarHoverPeek, SidebarPanel } from '@/features/sidebar';
 import { dismissTopmostEscapeLayer, isMacPlatform, registerKeybindings } from '@/lib/keybindings';
 import { detectRuntime, getVerdorClient } from '@/platform/runtime';
@@ -372,7 +373,8 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
   const isMarketRoute = location.pathname.endsWith('/market');
   const isUsageRoute = location.pathname.endsWith('/usage');
   const isProjectsRoute = location.pathname.endsWith('/projects');
-  const hasOwnTitleBar = isMarketRoute || isUsageRoute || isProjectsRoute;
+  const isAutomationsRoute = location.pathname.endsWith('/automations');
+  const hasOwnTitleBar = isMarketRoute || isUsageRoute || isProjectsRoute || isAutomationsRoute;
   const isSessionRoute = location.pathname.includes('/sessions/');
   // 未开启对话（欢迎空态/新对话草稿页）及独立全屏页/市场/用量画布禁止展示与挂载右侧协作面板。
   // Act III 丝绒同步编排（对齐 0061 v7）：新建会话进入路由瞬间即与 BootstrapTimeline 折叠动画同步展开
@@ -609,6 +611,12 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
                     onCollapse={() => setSidebarOpen(false)}
                     className="h-full"
                   />
+                ) : isAutomationsRoute ? (
+                  <AutomationSidebarPanel
+                    integrated
+                    onCollapse={() => setSidebarOpen(false)}
+                    className="h-full"
+                  />
                 ) : (
                   <SidebarPanel integrated onCollapse={() => setSidebarOpen(false)} className="h-full" />
                 )}
@@ -635,6 +643,15 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
                     onNavigateDone={() => useUiStore.getState().setSidebarPeekOpen(false)}
                   />
                 )
+              : isAutomationsRoute
+                ? ({ onPinSidebar, onOverlayLockChange }) => (
+                    <AutomationSidebarPanel
+                      isPeek
+                      onPinSidebar={onPinSidebar}
+                      onOverlayLockChange={onOverlayLockChange}
+                      onNavigateDone={() => useUiStore.getState().setSidebarPeekOpen(false)}
+                    />
+                  )
               : undefined
           }
         />
@@ -660,6 +677,12 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
             <DrawerTitle className="sr-only">幽篁导航侧边栏</DrawerTitle>
             {isProjectsRoute ? (
               <WorkspaceSidebarPanel
+                inDrawer
+                onCollapse={() => setMobileSidebarOpen(false)}
+                onNavigateDone={() => setMobileSidebarOpen(false)}
+              />
+            ) : isAutomationsRoute ? (
+              <AutomationSidebarPanel
                 inDrawer
                 onCollapse={() => setMobileSidebarOpen(false)}
                 onNavigateDone={() => setMobileSidebarOpen(false)}
@@ -711,6 +734,7 @@ export function isRightSideRouteVisible(pathname: string, viewingHistory: boolea
     !pathname.endsWith('/market') &&
     !pathname.endsWith('/usage') &&
     !pathname.endsWith('/projects') &&
+    !pathname.endsWith('/automations') &&
     pathname !== '/connect'
   );
 }

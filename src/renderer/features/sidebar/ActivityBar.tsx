@@ -1,5 +1,5 @@
 import { useLocation, useNavigate } from '@tanstack/react-router';
-import { Folders, Gauge, House, LayoutGrid, Moon, Settings, Sun } from 'lucide-react';
+import { CalendarClock, Folders, Gauge, House, LayoutGrid, Moon, Settings, Sun } from 'lucide-react';
 import { useHoverPlate, type HoverPlateHandle } from '@/components/ui/useHoverPlate';
 import { cn } from '@/lib/utils';
 import { useArchiveStore } from '@/stores/archive.store';
@@ -25,7 +25,8 @@ export function ActivityBar({ settings }: ActivityBarProps) {
   const active = settings ? 'settings'
     : pathname.endsWith('/market') ? 'market'
     : pathname.endsWith('/usage') ? 'usage'
-    : pathname.endsWith('/projects') ? 'projects' : 'home';
+    : pathname.endsWith('/projects') ? 'projects'
+    : pathname.endsWith('/automations') ? 'automations' : 'home';
 
   function showConversations() {
     const ui = useUiStore.getState();
@@ -56,7 +57,8 @@ export function ActivityBar({ settings }: ActivityBarProps) {
         pathname.endsWith('/market') ||
         pathname.endsWith('/usage') ||
         pathname.endsWith('/workspace') ||
-        pathname.endsWith('/projects');
+        pathname.endsWith('/projects') ||
+        pathname.endsWith('/automations');
       if (leavingStandaloneCanvas) {
         const activeSessionId = useSessionStore.getState().activeSessionId;
         if (activeSessionId) {
@@ -78,6 +80,9 @@ export function ActivityBar({ settings }: ActivityBarProps) {
       case 'usage':
         void navigate({ to: '/nodes/$nodeId/usage', params: { nodeId } });
         break;
+      case 'automations':
+        void navigate({ to: '/nodes/$nodeId/automations', params: { nodeId } });
+        break;
       case 'settings':
         ui.openSettingsModal('appearance');
         break;
@@ -87,6 +92,7 @@ export function ActivityBar({ settings }: ActivityBarProps) {
   const navigation = [
     { id: 'home', label: settings ? '返回工作台' : '首页', Icon: House },
     { id: 'projects', label: '项目管理', Icon: Folders },
+    { id: 'automations', label: '自动化', Icon: CalendarClock },
     { id: 'market', label: '市场', Icon: LayoutGrid, badge: <MarketBadge /> },
     { id: 'usage', label: '用量', Icon: Gauge, badge: <UsageBadge /> },
   ];

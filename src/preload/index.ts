@@ -25,6 +25,7 @@
 import { contextBridge } from 'electron';
 import type { VerdorDesktopApi } from '../shared/contracts/desktop-api';
 import {
+  automationApi,
   backgroundApi,
   browserApi,
   computerApi,
@@ -56,6 +57,7 @@ const verdorApi: VerdorDesktopApi = {
   hub: hubApi,
   deepLink: deepLinkApi,
   usage: usageApi,
+  automation: automationApi,
   ...workspaceApi,
   ...configApi,
   ...pluginApi,

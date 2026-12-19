@@ -1,0 +1,150 @@
+/**
+ * `[Renderer]` 自动化管理表单专用无头下拉选择器（基于 `@base-ui/react/popover`，严禁原生 `<select>`）。
+ */
+
+import * as React from 'react';
+import { Check, ChevronDown } from 'lucide-react';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { cn } from '@/lib/utils';
+
+export interface AutomationSelectOption {
+  readonly value: string;
+  readonly label: string;
+  readonly description?: string;
+  readonly disabled?: boolean;
+}
+
+export interface AutomationSelectProps {
+  readonly value: string;
+  readonly onValueChange: (nextValue: string) => void;
+  readonly options: readonly AutomationSelectOption[];
+  readonly placeholder?: string;
+  readonly ariaLabel: string;
+  readonly disabled?: boolean;
+  readonly dataSlot?: string;
+  readonly className?: string;
+  readonly contentClassName?: string;
+}
+
+/**
+ * `[Renderer]` 基于 `@base-ui/react/popover` 的轻量语义下拉选择器，自动适配模态层层级与双主题。
+ */
+export const AutomationSelect: React.FC<AutomationSelectProps> = ({
+  value,
+  onValueChange,
+  options,
+  placeholder = '请选择…',
+  ariaLabel,
+  disabled = false,
+  dataSlot,
+  className,
+  contentClassName,
+}) => {
+  const [open, setOpen] = React.useState(false);
+
+  const selected = React.useMemo(
+    () => options.find((item) => item.value === value) ?? null,
+    [options, value],
+  );
+
+  const handleSelect = React.useCallback(
+    (option: AutomationSelectOption) => {
+      if (option.disabled) return;
+      onValueChange(option.value);
+      setOpen(false);
+    },
+    [onValueChange],
+  );
+
+  return (
+    <Popover open={open} onOpenChange={(next) => !disabled && setOpen(next)}>
+      <PopoverTrigger
+        type="button"
+        role="combobox"
+        aria-label={ariaLabel}
+        aria-expanded={open}
+        aria-haspopup="listbox"
+        disabled={disabled}
+        data-slot={dataSlot}
+        className={cn(
+          'inline-flex h-8.5 w-full items-center justify-between gap-2 rounded-md border border-input bg-background px-2.5 text-[12.5px] text-foreground tx-fast cursor-pointer select-none',
+          'hover:bg-accent/55 focus-visible:border-primary/65 focus-visible:outline-none',
+          'disabled:cursor-not-allowed disabled:opacity-55',
+          open && 'border-primary/60 bg-accent/40',
+          className,
+        )}
+      >
+        <span className={cn('truncate text-left', !selected && 'text-muted-foreground')}>
+          {selected ? selected.label : placeholder}
+        </span>
+        <ChevronDown
+          className={cn(
+            'size-3.5 shrink-0 text-muted-foreground transition-transform duration-150',
+            open && 'rotate-180 text-foreground',
+          )}
+          strokeWidth={1.75}
+          aria-hidden="true"
+        />
+      </PopoverTrigger>
+
+      <PopoverContent
+        align="start"
+        sideOffset={6}
+        data-slot={dataSlot ? `${dataSlot}-popover` : 'automation-select-popover'}
+        className={cn(
+          'popover-glass w-[var(--anchor-width,240px)] min-w-[200px] max-w-[380px] p-1.5 select-none',
+          contentClassName,
+        )}
+      >
+        <div
+          role="listbox"
+          aria-label={ariaLabel}
+          className="max-h-[260px] space-y-0.5 overflow-y-auto"
+        >
+          {options.length === 0 ? (
+            <div className="px-2.5 py-4 text-center text-[12px] text-muted-foreground">
+              暂无可选项
+            </div>
+          ) : (
+            options.map((opt) => {
+              const isSelected = opt.value === value;
+              return (
+                <button
+                  key={opt.value || '__empty__'}
+                  type="button"
+                  role="option"
+                  aria-selected={isSelected}
+                  disabled={opt.disabled}
+                  onClick={() => handleSelect(opt)}
+                  className={cn(
+                    'flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-[12.5px] tx-fast cursor-pointer disabled:pointer-events-none disabled:opacity-45',
+                    isSelected
+                      ? 'bg-accent font-medium text-foreground'
+                      : 'text-foreground hover:bg-accent/65',
+                  )}
+                >
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate leading-5">{opt.label}</span>
+                    {opt.description ? (
+                      <span className="block truncate text-[11px] font-normal text-muted-foreground">
+                        {opt.description}
+                      </span>
+                    ) : null}
+                  </span>
+                  {isSelected ? (
+                    <Check
+                      className="size-3.5 shrink-0 text-primary"
+                      strokeWidth={2}
+                      aria-hidden="true"
+                    />
+                  ) : null}
+                </button>
+              );
+            })
+          )}
+        </div>
+      </PopoverContent>
+    </Popover>
+  );
+};
+AutomationSelect.displayName = 'AutomationSelect';
