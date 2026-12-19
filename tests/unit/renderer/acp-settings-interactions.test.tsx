@@ -64,6 +64,11 @@ const mockClient = vi.hoisted(() => {
     ),
     startHarnessAuthStreamCancel: vi.fn(async (_requestId: string) => undefined),
     claimViewport: vi.fn(),
+    writePtyInput: vi.fn(async (_taskId: string, _data: string | Uint8Array) => ({
+      ok: true,
+      message: '',
+      task: null,
+    })),
     emitAuthFrame(envelope: StartHarnessAuthStreamEnvelope) {
       authListener?.(envelope);
     },
@@ -77,6 +82,8 @@ const mockClient = vi.hoisted(() => {
       this.startHarnessAuthStreamCancel.mockReset();
       this.startHarnessAuthStreamCancel.mockResolvedValue(undefined);
       this.claimViewport.mockReset();
+      this.writePtyInput.mockReset();
+      this.writePtyInput.mockResolvedValue({ ok: true, message: '', task: null });
     },
   };
 });
@@ -85,7 +92,12 @@ vi.mock('@/platform/runtime', () => ({
   getVerdorClient: () => mockClient,
 }));
 
-import { AcpAuthDialog } from '@/features/settings/components/AcpAuthDialog';
+import {
+  AcpAuthDialog,
+  detectPtyPasteCodePrompt,
+  extractAuthUrlFromPtyText,
+  selectDefaultAuthMethodId,
+} from '@/features/settings/components/AcpAuthDialog';
 import { AcpProviderCard } from '@/features/settings/components/AcpProviderCard';
 import {
   CUSTOM_ACP_SLUG_PATTERN,
@@ -518,6 +530,161 @@ describe('Astra 6.2 终检 7 项交互与契约回归测试', () => {
       enabled: true,
     });
     expect(onSaved).toHaveBeenCalledTimes(1);
+    mounted.unmount();
+  });
+
+  it('Antigravity 默认预选 terminal-login 并跳过 oauth-personal', async () => {
+    const agyMethods = [
+      {
+        id: 'oauth-personal',
+        name: 'Continue with Google',
+        description: 'Log in with your Google account',
+        type: 'agent',
+      },
+      {
+        id: 'gemini-api-key',
+        name: 'Gemini API key',
+        description: 'Use an API key',
+        type: 'agent',
+      },
+      {
+        id: 'terminal-login',
+        name: 'Log in from the terminal',
+        description: 'Paste a code in a terminal',
+        type: 'terminal',
+      },
+    ];
+
+    expect(selectDefaultAuthMethodId('antigravity', agyMethods)).toBe('terminal-login');
+    expect(
+      selectDefaultAuthMethodId('antigravity', [
+        { id: 'oauth-personal', name: 'Google', description: '', type: 'agent' },
+        { id: 'terminal-login', name: 'Terminal', description: '', type: '' },
+      ]),
+    ).toBe('terminal-login');
+    expect(selectDefaultAuthMethodId('opencode', agyMethods)).toBe('oauth-personal');
+
+    const mounted = mountHookHarness(hookBridge, AcpAuthDialog, {
+      open: true,
+      onOpenChange: vi.fn(),
+      providerId: 'antigravity',
+      displayName: 'Antigravity',
+      authMethods: agyMethods,
+    });
+
+    const tree = mounted.rerender();
+    const startBtn = findElement(
+      tree,
+      (el) =>
+        el.type !== 'div' &&
+        typeof el.props.onClick === 'function' &&
+        Array.isArray(el.props.children) &&
+        el.props.children[1] === '开始登录认证',
+    );
+    expect(startBtn).not.toBeNull();
+    (startBtn!.props.onClick as () => void)();
+    await Promise.resolve();
+
+    expect(mockClient.startHarnessAuthStreamStart).toHaveBeenCalledTimes(1);
+    expect(mockClient.startHarnessAuthStreamStart.mock.calls[0]?.[0]).toEqual({
+      providerId: 'antigravity',
+      methodId: 'terminal-login',
+    });
+    mounted.unmount();
+  });
+
+  it('Antigravity 引导登录解析授权链接并通过输入框粘贴授权码回写终端完成登录', async () => {
+    const samplePtyOutput =
+      '\u001b[32mOpen this link in a browser to log in with Google:\u001b[0m\r\n\r\n' +
+      '  https://accounts.google.com/o/oauth2/auth?client_id=abc&redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback&state=xyz\r\n\r\n' +
+      'Then paste the authorization code, or the full URL of the page you land on, and press Enter:\r\n';
+
+    expect(extractAuthUrlFromPtyText(samplePtyOutput)).toBe(
+      'https://accounts.google.com/o/oauth2/auth?client_id=abc&redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback&state=xyz',
+    );
+    expect(detectPtyPasteCodePrompt(samplePtyOutput)).toBe(true);
+
+    mockClient.claimViewport.mockResolvedValueOnce({
+      ok: true,
+      message: '',
+      task: null,
+    } satisfies ControlBackgroundResponse__Output);
+
+    const mounted = mountHookHarness(hookBridge, AcpAuthDialog, {
+      open: true,
+      onOpenChange: vi.fn(),
+      providerId: 'antigravity',
+      displayName: 'Google Antigravity',
+      accountId: 'acct_test',
+      accountLabel: '测试',
+    });
+
+    const activeReqId = mockClient.startHarnessAuthStreamStart.mock.calls[0]?.[1] ?? '';
+    mockClient.emitAuthFrame({
+      requestId: activeReqId,
+      done: false,
+      frame: {
+        providerId: 'antigravity',
+        accountId: 'acct_test',
+        methodType: 'terminal',
+        stage: 'HARNESS_AUTH_STAGE_TERMINAL_REQUIRED',
+        message: '请在认证终端中完成登录操作',
+        authUrl: '',
+        ptyTaskId: 'pty-agy-1',
+        completed: false,
+        errorCode: '',
+        maskedIdentity: '',
+        planLabel: '',
+        duplicateOfAccountLabel: '',
+      },
+    });
+    await Promise.resolve();
+    mounted.rerender();
+
+    // 推送模拟的终端输出帧，确认自动提取出授权链接并展示原生输入框（默认隐藏裸终端）
+    const encodedOutput = new TextEncoder().encode(samplePtyOutput);
+    useTerminalStore.getState().applyBackgroundFrame({
+      taskId: 'pty-agy-1',
+      offset: String(encodedOutput.byteLength),
+      timestampUnixMs: String(Date.now()),
+      event: 'ptyOutput',
+      ptyOutput: { data: encodedOutput },
+    });
+
+    let tree = mounted.rerender();
+    const detectedUrlEl = findElement(
+      tree,
+      (el) => el.props['data-slot'] === 'acp-auth-detected-url',
+    );
+    expect(detectedUrlEl).not.toBeNull();
+    expect(detectedUrlEl!.props.children).toBe(
+      'https://accounts.google.com/o/oauth2/auth?client_id=abc&redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback&state=xyz',
+    );
+    expect(
+      findElement(tree, (el) => el.props['data-slot'] === 'acp-auth-xterm-container'),
+    ).toBeNull();
+
+    // 粘贴带换行的授权回调并提交 -> 自动清理换行并以 \r 写入 PTY
+    const codeInput = findElement(
+      tree,
+      (el) => el.props['data-slot'] === 'acp-auth-code-input',
+    );
+    expect(codeInput).not.toBeNull();
+    (codeInput!.props.onChange as (e: { target: { value: string } }) => void)({
+      target: { value: '  4/0AQSTgQG-sample-code\n  ' },
+    });
+
+    tree = mounted.rerender();
+    const formEl = findElement(tree, (el) => el.type === 'form');
+    expect(formEl).not.toBeNull();
+    await (formEl!.props.onSubmit as (e: { preventDefault: () => void }) => Promise<void>)({
+      preventDefault: vi.fn(),
+    });
+
+    expect(mockClient.writePtyInput).toHaveBeenCalledWith(
+      'pty-agy-1',
+      '4/0AQSTgQG-sample-code\r',
+    );
     mounted.unmount();
   });
 });

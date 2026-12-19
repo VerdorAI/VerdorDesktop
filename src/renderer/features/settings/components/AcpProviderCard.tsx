@@ -219,6 +219,8 @@ export const AcpProviderCard: React.FC<AcpProviderCardProps> = ({
     harness.installState === 'HARNESS_INSTALL_STATE_SYSTEM_INSTALLED' ||
     harness.installState === 'HARNESS_INSTALL_STATE_MANAGED_INSTALLED' ||
     harness.installState === 'HARNESS_INSTALL_STATE_ON_DEMAND_ENABLED';
+  const isPiEngine =
+    (harness.id || '').trim().toLowerCase() === 'pi' || harness.kind === 'HARNESS_KIND_PI';
   const canUseUnifiedAuth = supportsUnifiedAcpAuth(harness);
   const canSwitchSource = Boolean(harness.hasSystemBinary && hasManagedCopy);
 
@@ -630,7 +632,7 @@ export const AcpProviderCard: React.FC<AcpProviderCardProps> = ({
                   {sourceBadge.label}
                 </span>
 
-                {isInstalled && harness.authState === 'HARNESS_AUTH_STATE_AUTHENTICATED' ? (
+                {isInstalled && !isPiEngine && harness.authState === 'HARNESS_AUTH_STATE_AUTHENTICATED' ? (
                   <>
                     <span aria-hidden="true">·</span>
                     <span
@@ -641,7 +643,7 @@ export const AcpProviderCard: React.FC<AcpProviderCardProps> = ({
                       已登录
                     </span>
                   </>
-                ) : isInstalled && harness.authState === 'HARNESS_AUTH_STATE_REQUIRED' ? (
+                ) : isInstalled && !isPiEngine && harness.authState === 'HARNESS_AUTH_STATE_REQUIRED' ? (
                   <>
                     <span aria-hidden="true">·</span>
                     <span
@@ -770,7 +772,7 @@ export const AcpProviderCard: React.FC<AcpProviderCardProps> = ({
                   {sourceBadge.label}
                 </span>
 
-                {isInstalled && harness.authState === 'HARNESS_AUTH_STATE_AUTHENTICATED' ? (
+                {isInstalled && !isPiEngine && harness.authState === 'HARNESS_AUTH_STATE_AUTHENTICATED' ? (
                   <>
                     <span aria-hidden="true">·</span>
                     <span
@@ -781,7 +783,7 @@ export const AcpProviderCard: React.FC<AcpProviderCardProps> = ({
                       已登录
                     </span>
                   </>
-                ) : isInstalled && harness.authState === 'HARNESS_AUTH_STATE_REQUIRED' ? (
+                ) : isInstalled && !isPiEngine && harness.authState === 'HARNESS_AUTH_STATE_REQUIRED' ? (
                   <>
                     <span aria-hidden="true">·</span>
                     <span

@@ -182,19 +182,23 @@ function resolveIsolationMode(entry: HarnessConfigSummary__Output | null): Harne
 }
 
 function supportsMultiAccountEngine(harness: HarnessInfo__Output): boolean {
+  const pid = harness.id.trim().toLowerCase();
+  // Pi 直接读取本机配置与模型列表，不设计登录与多账号隔离。
+  if (pid === 'pi' || harness.kind === 'HARNESS_KIND_PI') {
+    return false;
+  }
   if (harness.multiAccountSupport === 'HARNESS_MULTI_ACCOUNT_SUPPORT_NATIVE_ISOLATED_DIR') {
     return true;
   }
-  // 严格尊重后端明确返回的 UNSUPPORTED / ENV_OVERRIDE（如 macOS 上 agy 固定共享系统钥匙串），
-  // 仅在旧版 Daemon 未填枚举（UNSPECIFIED / 缺失）时回退默认四引擎集合。
+  // 严格尊重后端明确返回的 UNSUPPORTED / ENV_OVERRIDE，
+  // 仅在旧版 Daemon 未填枚举（UNSPECIFIED / 缺失）时回退默认多账号引擎集合。
   if (
     harness.multiAccountSupport &&
     harness.multiAccountSupport !== 'HARNESS_MULTI_ACCOUNT_SUPPORT_UNSPECIFIED'
   ) {
     return false;
   }
-  const pid = harness.id.trim().toLowerCase();
-  return pid === 'antigravity' || pid === 'codex' || pid === 'claude-code' || pid === 'pi';
+  return pid === 'antigravity' || pid === 'codex' || pid === 'claude-code';
 }
 
 // ==============================
@@ -567,7 +571,16 @@ export const EngineDetailView: React.FC<EngineDetailViewProps> = ({
   }, [harness.authMethods, harness.authState, harness.id, harness.supportsLogout, liveAccounts]);
 
   const isRefreshingProvider = refreshingIds.includes(providerId);
-  const canUseUnifiedAuth = supportsUnifiedAcpAuth(harness) || isMultiAccount;
+  const isPiEngine = providerId === 'pi' || harness.kind === 'HARNESS_KIND_PI';
+  const canUseUnifiedAuth = !isPiEngine && (supportsUnifiedAcpAuth(harness) || isMultiAccount);
+  const legacyNonDefaultAccounts = React.useMemo(
+    () =>
+      effectiveAccounts.filter(
+        (account) => normalizeAccountId(account.accountId) !== DEFAULT_HARNESS_ACCOUNT_ID,
+      ),
+    [effectiveAccounts],
+  );
+  const showAccountsSection = !isPiEngine || legacyNonDefaultAccounts.length > 0;
   const normalizedRunner = (harness.onDemandRunner || '').trim().toLowerCase();
   const configuredLaunchMode = currentOptions.launch_mode;
   const onDemandEnabled =
@@ -1023,7 +1036,9 @@ export const EngineDetailView: React.FC<EngineDetailViewProps> = ({
                 ) : null}
               </div>
               <p className="mt-1 text-[13px] text-muted-foreground">
-                管理该引擎的账号、专属运行参数、隔离接管模式与程序路径。
+                {isPiEngine
+                  ? '直接读取本机 Pi 模型与配置列表，无需在幽篁内登录；可管理专属运行参数、隔离接管模式与程序路径。'
+                  : '管理该引擎的账号、专属运行参数、隔离接管模式与程序路径。'}
               </p>
             </div>
           </div>
@@ -1087,50 +1102,60 @@ export const EngineDetailView: React.FC<EngineDetailViewProps> = ({
         </div>
       ) : null}
 
-      {/* 分区 1：账号与额度 */}
-      <SettingsGroupCard
-        title={isMultiAccount ? `账号与额度 · ${effectiveAccounts.length}` : '账号与登录'}
-        description={
-          isMultiAccount
-            ? '可按需添加多个独立账号；额度批量刷新自动错峰执行，避免触发上游限流。'
-            : '管理该助手的登录认证状态。'
-        }
-        dataSlot="engine-detail-accounts-section"
-        headerRight={
-          isMultiAccount ? (
-            <div className="flex items-center gap-2">
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                disabled={isRefreshingProvider || accountsLoading}
-                data-slot="engine-detail-refresh-quota-btn"
-                onClick={() => void refreshQuota(providerId, true)}
-              >
-                <RefreshCw
-                  className={cn('size-3.5', isRefreshingProvider && 'spin-slow')}
-                  strokeWidth={1.75}
-                />
-                <span>{isRefreshingProvider ? '错峰刷新中…' : '错峰刷新额度'}</span>
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                data-slot="engine-detail-add-account-btn"
-                onClick={() => setAddAccountOpen(true)}
-              >
-                <Plus className="size-3.5" strokeWidth={1.75} />
-                添加账号
-              </Button>
-            </div>
-          ) : undefined
-        }
-      >
-        <div
-          data-slot="engine-detail-accounts-list"
-          className="overflow-hidden rounded-xl border border-border/80 bg-card/60 divide-y divide-border/60"
-        >
-          {effectiveAccounts.map((account) => {
+      {/* 分区 1：账号与额度（Pi 直接读取本机列表，不展示登录面板；仅当存在历史遗留独立条目时允许清理） */}
+      {showAccountsSection ? (
+        <>
+          <SettingsGroupCard
+            title={
+              isPiEngine
+                ? '已移除的历史账号记录'
+                : isMultiAccount
+                  ? `账号与额度 · ${effectiveAccounts.length}`
+                  : '账号与登录'
+            }
+            description={
+              isPiEngine
+                ? 'Pi 直接读取本机配置与模型列表，不再使用独立登录账号；以下历史记录可随时移除。'
+                : isMultiAccount
+                  ? '可按需添加多个独立账号；额度批量刷新自动错峰执行，避免触发上游限流。'
+                  : '管理该助手的登录认证状态。'
+            }
+            dataSlot="engine-detail-accounts-section"
+            headerRight={
+              isMultiAccount ? (
+                <div className="flex items-center gap-2">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={isRefreshingProvider || accountsLoading}
+                    data-slot="engine-detail-refresh-quota-btn"
+                    onClick={() => void refreshQuota(providerId, true)}
+                  >
+                    <RefreshCw
+                      className={cn('size-3.5', isRefreshingProvider && 'spin-slow')}
+                      strokeWidth={1.75}
+                    />
+                    <span>{isRefreshingProvider ? '错峰刷新中…' : '错峰刷新额度'}</span>
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    data-slot="engine-detail-add-account-btn"
+                    onClick={() => setAddAccountOpen(true)}
+                  >
+                    <Plus className="size-3.5" strokeWidth={1.75} />
+                    添加账号
+                  </Button>
+                </div>
+              ) : undefined
+            }
+          >
+            <div
+              data-slot="engine-detail-accounts-list"
+              className="overflow-hidden rounded-xl border border-border/80 bg-card/60 divide-y divide-border/60"
+            >
+              {(isPiEngine ? legacyNonDefaultAccounts : effectiveAccounts).map((account) => {
             const aid = normalizeAccountId(account.accountId);
             const isDefaultAccount = aid === liveDefaultAccountId || account.isDefault;
             const isHostDefault = aid === DEFAULT_HARNESS_ACCOUNT_ID;
@@ -1165,16 +1190,18 @@ export const EngineDetailView: React.FC<EngineDetailViewProps> = ({
                         已停用
                       </span>
                     ) : null}
-                    <span
-                      className={cn(
-                        'rounded-md border px-1.5 py-0.5 text-[10.5px]',
-                        isAuth
-                          ? 'border-primary/25 bg-primary/8 text-primary'
-                          : 'border-amber/30 bg-amber/10 text-amber',
-                      )}
-                    >
-                      {isAuth ? '已登录' : account.kind === 'HARNESS_ACCOUNT_KIND_ENV_PROFILE' ? '密钥凭据' : '待登录'}
-                    </span>
+                    {!isPiEngine ? (
+                      <span
+                        className={cn(
+                          'rounded-md border px-1.5 py-0.5 text-[10.5px]',
+                          isAuth
+                            ? 'border-primary/25 bg-primary/8 text-primary'
+                            : 'border-amber/30 bg-amber/10 text-amber',
+                        )}
+                      >
+                        {isAuth ? '已登录' : account.kind === 'HARNESS_ACCOUNT_KIND_ENV_PROFILE' ? '密钥凭据' : '待登录'}
+                      </span>
+                    ) : null}
                     {account.planLabel || quotaSnap?.planLabel ? (
                       <span className="rounded-md bg-muted/70 px-1.5 py-0.5 text-[10.5px] text-muted-foreground">
                         {account.planLabel || quotaSnap?.planLabel}
@@ -1287,7 +1314,7 @@ export const EngineDetailView: React.FC<EngineDetailViewProps> = ({
                     </Button>
                   ) : null}
 
-                  {isAuth && account.supportsLogout ? (
+                  {!isPiEngine && isAuth && account.supportsLogout ? (
                     <Button
                       type="button"
                       size="icon-sm"
@@ -1317,21 +1344,23 @@ export const EngineDetailView: React.FC<EngineDetailViewProps> = ({
               </div>
             );
           })}
-        </div>
-        {providerId === 'antigravity' && !isMultiAccount ? (
-          <p
-            data-slot="engine-antigravity-single-account-note"
-            className="mt-2.5 rounded-lg border border-border/75 bg-muted/35 px-3 py-2 text-[12px] leading-relaxed text-muted-foreground"
-          >
-            当前系统上的 Google Antigravity 会统一使用本机登录态，暂不支持同时登录多个独立 Google 账号；请使用「本机默认账号」。
-            {effectiveAccounts.length > 1
-              ? '上方已创建的独立账号可随时移除，不影响本机默认账号。'
-              : ''}
-          </p>
-        ) : null}
-      </SettingsGroupCard>
+            </div>
+            {providerId === 'antigravity' && !isMultiAccount ? (
+              <p
+                data-slot="engine-antigravity-single-account-note"
+                className="mt-2.5 rounded-lg border border-border/75 bg-muted/35 px-3 py-2 text-[12px] leading-relaxed text-muted-foreground"
+              >
+                当前系统上的 Google Antigravity 会统一使用本机登录态，暂不支持同时登录多个独立 Google 账号；请使用「本机默认账号」。
+                {effectiveAccounts.length > 1
+                  ? '上方已创建的独立账号可随时移除，不影响本机默认账号。'
+                  : ''}
+              </p>
+            ) : null}
+          </SettingsGroupCard>
 
-      <SettingsSectionDivider />
+          <SettingsSectionDivider />
+        </>
+      ) : null}
 
       {/* 分区 1.5：第三方模型与接口配置（Codex / Claude Code 默认自动读取并支持双向同步编辑，BUG 0160） */}
       {supportsEngineThirdPartyModels(providerId) ? (

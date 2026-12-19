@@ -195,7 +195,32 @@ describe('design/0068 多账号核心契约与 UI 渲染守卫', () => {
         kind: 'HARNESS_KIND_CLAUDE_CODE',
         displayName: 'Claude Code',
       }),
-      makeMultiAccountHarness({ id: 'pi', kind: 'HARNESS_KIND_PI', displayName: 'Pi' }),
+      makeMultiAccountHarness({
+        id: 'pi',
+        kind: 'HARNESS_KIND_PI',
+        displayName: 'Pi',
+        multiAccountSupport: 'HARNESS_MULTI_ACCOUNT_SUPPORT_UNSUPPORTED',
+        accounts: [
+          {
+            accountId: 'default',
+            providerId: 'pi',
+            label: '本机默认账号',
+            kind: 'HARNESS_ACCOUNT_KIND_HOST_DEFAULT',
+            enabled: true,
+            isDefault: true,
+            authState: 'HARNESS_AUTH_STATE_UNKNOWN',
+            maskedIdentity: '',
+            planLabel: '',
+            authMode: 'oauth',
+            authMethods: [],
+            supportsLogout: false,
+            envKeys: [],
+            authHint: '',
+            createdUnixMs: '0',
+            lastUsedUnixMs: '0',
+          },
+        ],
+      }),
     ];
 
     for (const h of engines) {
@@ -218,7 +243,30 @@ describe('design/0068 多账号核心契约与 UI 渲染守卫', () => {
         expect(html).not.toContain('启用内置沙箱');
         expect(html).not.toContain('默认子代理');
       }
+      if (h.id === 'pi') {
+        // Pi 直接读取本机配置与模型列表，严禁展示登录与账号添加面板
+        expect(html).not.toContain('engine-detail-accounts-section');
+        expect(html).not.toContain('engine-detail-add-account-btn');
+        expect(html).not.toContain('engine-account-auth-btn-default');
+      }
     }
+
+    const piCardHtml = renderToStaticMarkup(
+      <AcpProviderCard
+        harness={makeMultiAccountHarness({
+          id: 'pi',
+          kind: 'HARNESS_KIND_PI',
+          displayName: 'Pi',
+          authState: 'HARNESS_AUTH_STATE_REQUIRED',
+          multiAccountSupport: 'HARNESS_MULTI_ACCOUNT_SUPPORT_UNSUPPORTED',
+        })}
+        onOpenAuth={() => {}}
+        onOpenDetail={() => {}}
+        onMutated={() => {}}
+      />,
+    );
+    expect(piCardHtml).not.toContain('acp-provider-auth-badge');
+    expect(piCardHtml).not.toContain('acp-provider-auth-btn');
 
     const dualHtml = renderToStaticMarkup(
       <EngineDetailView

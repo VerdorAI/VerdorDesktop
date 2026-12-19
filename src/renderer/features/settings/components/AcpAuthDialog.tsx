@@ -14,7 +14,10 @@ import {
   AlertCircle,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Copy,
+  CornerDownLeft,
   ExternalLink,
   KeyRound,
   Loader2,
@@ -73,6 +76,85 @@ export interface AcpAuthDialogProps {
 }
 
 /**
+ * 解析流式认证弹窗的默认认证方式 ID。
+ *
+ * @remarks
+ * Antigravity（`agy` v1.6.1）的 `oauth-personal` 会拉起本地 `127.0.0.1/onboarding`
+ * 引导页且不回传 URL Elicitation，因此默认优先选择 `terminal` 类型（如 `terminal-login`），
+ * 其余引擎维持服务端返回的首项。
+ */
+export function selectDefaultAuthMethodId(
+  providerId: string,
+  methods: readonly HarnessAuthMethod__Output[],
+): string {
+  if (methods.length === 0) return '';
+  if ((providerId || '').trim().toLowerCase() === 'antigravity') {
+    const terminalMethod = methods.find(
+      (method) => (method.type || '').trim().toLowerCase() === 'terminal',
+    );
+    if (terminalMethod?.id) return terminalMethod.id;
+    const terminalById = methods.find(
+      (method) => (method.id || '').trim().toLowerCase() === 'terminal-login',
+    );
+    if (terminalById?.id) return terminalById.id;
+  }
+  return methods[0]?.id ?? '';
+}
+
+const ANSI_OSC_REGEX = /\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)/g;
+const ANSI_CSI_REGEX = /\u001b\[[0-9;?]*[ -/]*[@-~]/g;
+const ANSI_ESC_REGEX = /\u001b[@-Z\\-_]/g;
+const MAX_PTY_AUTH_BUFFER_CHARS = 32 * 1024;
+
+function stripAnsiForAuthParse(raw: string): string {
+  return raw
+    .replace(ANSI_OSC_REGEX, '')
+    .replace(ANSI_CSI_REGEX, '')
+    .replace(ANSI_ESC_REGEX, '')
+    .replace(/\r\n?/g, '\n');
+}
+
+/**
+ * 从认证终端输出文本中提取干净的外部浏览器授权链接（优先 `https:`，自动剥离 ANSI 控制符与尾随标点）。
+ */
+export function extractAuthUrlFromPtyText(raw: string): string {
+  const cleaned = stripAnsiForAuthParse(raw);
+  if (!cleaned) return '';
+
+  const pickBest = (pattern: RegExp): string => {
+    let fallbackHttp = '';
+    for (const match of cleaned.matchAll(pattern)) {
+      const candidate = (match[1] ?? match[0] ?? '').replace(/[.,;:!?]+$/, '');
+      if (!candidate) continue;
+      try {
+        const parsed = new URL(candidate);
+        const proto = parsed.protocol.toLowerCase();
+        if (proto === 'https:') return parsed.toString();
+        if (proto === 'http:' && !fallbackHttp) fallbackHttp = parsed.toString();
+      } catch {
+        // 忽略无效片段
+      }
+    }
+    return fallbackHttp;
+  };
+
+  return (
+    pickBest(/(https?:\/\/[^\s"'<>`)\]]+)(?=\s)/gi) ||
+    pickBest(/https?:\/\/[^\s"'<>`)\]]+/gi)
+  );
+}
+
+/**
+ * 判断终端认证输出是否包含粘贴授权码或回调链接的提示语。
+ */
+export function detectPtyPasteCodePrompt(raw: string): boolean {
+  const cleaned = stripAnsiForAuthParse(raw);
+  return /(?:paste\s+(?:the\s+)?authorization\s+code|paste.*full\s+url|enter\s+(?:the\s+)?(?:authorization|verification)\s+code|粘贴.*(?:授权码|回调))/i.test(
+    cleaned,
+  );
+}
+
+/**
  * `[Renderer]` 外部编码助手统一认证对话框。
  */
 export const AcpAuthDialog: React.FC<AcpAuthDialogProps> = ({
@@ -102,6 +184,13 @@ export const AcpAuthDialog: React.FC<AcpAuthDialogProps> = ({
   const [observedIdentity, setObservedIdentity] = React.useState<string>('');
   const [copiedUrl, setCopiedUrl] = React.useState(false);
   const [streamRunning, setStreamRunning] = React.useState(false);
+  const [detectedPtyUrl, setDetectedPtyUrl] = React.useState<string>('');
+  const [detectedPastePrompt, setDetectedPastePrompt] = React.useState(false);
+  const [authCodeInput, setAuthCodeInput] = React.useState<string>('');
+  const [submittingCode, setSubmittingCode] = React.useState(false);
+  const [codeSubmitted, setCodeSubmitted] = React.useState(false);
+  const [codeSubmitError, setCodeSubmitError] = React.useState<string>('');
+  const [showRawTerminal, setShowRawTerminal] = React.useState(false);
 
   const requestIdRef = React.useRef<string | null>(null);
   const unsubRef = React.useRef<(() => void) | null>(null);
@@ -200,6 +289,13 @@ export const AcpAuthDialog: React.FC<AcpAuthDialogProps> = ({
       setDuplicateAccountLabel('');
       setObservedIdentity('');
       setCopiedUrl(false);
+      setDetectedPtyUrl('');
+      setDetectedPastePrompt(false);
+      setAuthCodeInput('');
+      setSubmittingCode(false);
+      setCodeSubmitted(false);
+      setCodeSubmitError('');
+      setShowRawTerminal(false);
       setStreamRunning(true);
 
       const client = getVerdorClient();
@@ -334,11 +430,18 @@ export const AcpAuthDialog: React.FC<AcpAuthDialogProps> = ({
       setDuplicateAccountLabel('');
       setObservedIdentity('');
       setStatusMessage('');
+      setDetectedPtyUrl('');
+      setDetectedPastePrompt(false);
+      setAuthCodeInput('');
+      setSubmittingCode(false);
+      setCodeSubmitted(false);
+      setCodeSubmitError('');
+      setShowRawTerminal(false);
       return;
     }
 
     const currentMethods = authMethodsRef.current;
-    const defaultMethod = currentMethods[0]?.id ?? '';
+    const defaultMethod = selectDefaultAuthMethodId(providerId, currentMethods);
     setSelectedMethodId(defaultMethod);
     if (currentMethods.length <= 1) {
       void startAuthFlow(defaultMethod || undefined);
@@ -349,14 +452,55 @@ export const AcpAuthDialog: React.FC<AcpAuthDialogProps> = ({
     };
   }, [accountId, open, providerId, startAuthFlow, stopActiveStream]);
 
-  // 等待用户选择认证方式期间，若列表异步补齐了认证方法，自动预选首项但不中断流
+  // 等待用户选择认证方式期间，若列表异步补齐了认证方法，自动预选默认项但不中断流
   React.useEffect(() => {
     if (!open || selectedMethodId) return;
-    const firstId = authMethods[0]?.id ?? '';
-    if (firstId) {
-      setSelectedMethodId(firstId);
+    const preferredId = selectDefaultAuthMethodId(providerId, authMethods);
+    if (preferredId) {
+      setSelectedMethodId(preferredId);
     }
-  }, [authMethods, open, selectedMethodId]);
+  }, [authMethods, open, providerId, selectedMethodId]);
+
+  // 订阅认证终端实时输出，自动提取浏览器授权链接与粘贴授权码提示，支持原生表单直填提交
+  React.useEffect(() => {
+    if (!open || !ptyTaskId) return;
+    const store = useTerminalStore.getState();
+    const decoder = new TextDecoder('utf-8');
+    let accumulated = '';
+
+    const handleChunk = (chunk: Uint8Array) => {
+      if (!mountedRef.current || activePtyTaskIdRef.current !== ptyTaskId) return;
+      accumulated += decoder.decode(chunk, { stream: true });
+      if (accumulated.length > MAX_PTY_AUTH_BUFFER_CHARS) {
+        accumulated = accumulated.slice(-MAX_PTY_AUTH_BUFFER_CHARS);
+      }
+      const nextUrl = extractAuthUrlFromPtyText(accumulated);
+      if (nextUrl) {
+        setDetectedPtyUrl((prev) => (prev === nextUrl ? prev : nextUrl));
+      }
+      if (detectPtyPasteCodePrompt(accumulated)) {
+        setDetectedPastePrompt(true);
+      }
+    };
+
+    const unsub =
+      typeof store.subscribeTaskOutput === 'function'
+        ? store.subscribeTaskOutput(ptyTaskId, handleChunk, true)
+        : null;
+
+    const client = getVerdorClient();
+    const canWatch = typeof client.watchBackground === 'function';
+    if (canWatch && typeof store.ensureWatchTask === 'function') {
+      void store.ensureWatchTask(ptyTaskId);
+    }
+
+    return () => {
+      unsub?.();
+      if (canWatch && typeof store.releaseWatchTask === 'function') {
+        void store.releaseWatchTask(ptyTaskId);
+      }
+    };
+  }, [open, ptyTaskId]);
 
   const terminalTask = React.useMemo<BackgroundTaskSummary__Output | null>(() => {
     if (!ptyTaskId) return null;
@@ -381,9 +525,10 @@ export const AcpAuthDialog: React.FC<AcpAuthDialogProps> = ({
     };
   }, [claimedOwnerClientId, displayName, ptyTaskId, stage]);
 
-  const handleCopyUrl = React.useCallback(() => {
-    if (!authUrl) return;
-    void navigator.clipboard?.writeText(authUrl).then(() => {
+  const handleCopyUrl = React.useCallback((targetUrl?: string) => {
+    const value = targetUrl || authUrl;
+    if (!value) return;
+    void navigator.clipboard?.writeText(value).then(() => {
       setCopiedUrl(true);
       setTimeout(() => {
         if (mountedRef.current) setCopiedUrl(false);
@@ -391,22 +536,55 @@ export const AcpAuthDialog: React.FC<AcpAuthDialogProps> = ({
     });
   }, [authUrl]);
 
+  const handleSubmitAuthCode = React.useCallback(
+    async (e?: React.FormEvent) => {
+      e?.preventDefault();
+      const cleaned = authCodeInput.replace(/[\r\n]+/g, '').trim();
+      if (!cleaned || !ptyTaskId || submittingCode) return;
+      setSubmittingCode(true);
+      setCodeSubmitError('');
+      try {
+        const res = await useTerminalStore.getState().writeInput(ptyTaskId, `${cleaned}\r`);
+        if (!mountedRef.current) return;
+        if (res && res.ok === false) {
+          setCodeSubmitError(res.message || '提交授权信息失败，请重试。');
+          return;
+        }
+        setCodeSubmitted(true);
+        setAuthCodeInput('');
+      } catch (err) {
+        if (!mountedRef.current) return;
+        setCodeSubmitError(err instanceof Error ? err.message : '提交授权信息失败，请重试。');
+      } finally {
+        if (mountedRef.current) {
+          setSubmittingCode(false);
+        }
+      }
+    },
+    [authCodeInput, ptyTaskId, submittingCode],
+  );
+
   const isCompleted = stage === 'HARNESS_AUTH_STAGE_COMPLETED';
   const isFailed = stage === 'HARNESS_AUTH_STAGE_FAILED';
   const isWaitingSelection =
     authMethods.length > 1 && stage === 'HARNESS_AUTH_STAGE_UNSPECIFIED' && !streamRunning;
+  const isGuidedCodeAuth =
+    providerId.trim().toLowerCase() === 'antigravity' || detectedPastePrompt;
+  const shouldShowXterm = !isGuidedCodeAuth || showRawTerminal;
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         data-slot="acp-auth-dialog"
         className={cn(
-          'max-w-lg',
-          stage === 'HARNESS_AUTH_STAGE_TERMINAL_REQUIRED' && ptyTaskId && 'max-w-2xl',
+          'grid-cols-1 max-w-lg overflow-hidden',
+          stage === 'HARNESS_AUTH_STAGE_TERMINAL_REQUIRED' &&
+            ptyTaskId &&
+            (shouldShowXterm ? 'max-w-2xl' : 'max-w-xl'),
         )}
       >
-        <DialogHeader>
-          <DialogTitle className="flex items-center gap-2">
+        <DialogHeader className="min-w-0">
+          <DialogTitle className="flex min-w-0 items-center gap-2">
             <HarnessBrandIcon
               kind={String(harnessKind)}
               providerId={providerId}
@@ -414,7 +592,7 @@ export const AcpAuthDialog: React.FC<AcpAuthDialogProps> = ({
               size={18}
               framed
             />
-            <span>
+            <span className="truncate">
               登录 {displayName}
               {accountLabel ? ` · ${accountLabel}` : ''}
             </span>
@@ -424,7 +602,7 @@ export const AcpAuthDialog: React.FC<AcpAuthDialogProps> = ({
           </DialogDescription>
         </DialogHeader>
 
-        <div className="space-y-3.5 py-1">
+        <div className="min-w-0 space-y-3.5 py-1">
           {/* 多认证方式选择器 */}
           {authMethods.length > 1 ? (
             <div data-slot="acp-auth-methods" className="space-y-1.5">
@@ -492,20 +670,21 @@ export const AcpAuthDialog: React.FC<AcpAuthDialogProps> = ({
           {stage === 'HARNESS_AUTH_STAGE_URL_REQUIRED' && authUrl ? (
             <div
               data-slot="acp-auth-url-panel"
-              className="space-y-3 rounded-lg border border-primary/30 bg-primary/5 p-3.5"
+              className="min-w-0 space-y-3 overflow-hidden rounded-lg border border-primary/30 bg-primary/5 p-3.5"
             >
               <div className="text-[12.5px] font-medium text-foreground">
                 {statusMessage || '请在系统浏览器中打开下方授权链接完成登录'}
               </div>
-              <div className="flex items-center gap-2 rounded-md border border-border bg-background px-2.5 py-1.5">
-                <code className="min-w-0 flex-1 truncate font-mono text-[11.5px] text-foreground select-text">
+              <div className="flex w-full min-w-0 items-center gap-2 rounded-md border border-border bg-background px-2.5 py-1.5">
+                <code className="block min-w-0 flex-1 truncate font-mono text-[11.5px] text-foreground select-text">
                   {authUrl}
                 </code>
                 <Button
                   type="button"
                   variant="ghost"
                   size="sm"
-                  onClick={handleCopyUrl}
+                  className="shrink-0"
+                  onClick={() => handleCopyUrl(authUrl)}
                   aria-label="复制授权链接"
                 >
                   {copiedUrl ? (
@@ -534,21 +713,172 @@ export const AcpAuthDialog: React.FC<AcpAuthDialogProps> = ({
 
           {/* 交互式终端登录阶段 */}
           {stage === 'HARNESS_AUTH_STAGE_TERMINAL_REQUIRED' && terminalTask ? (
-            <div data-slot="acp-auth-terminal-panel" className="space-y-2">
-              <div className="flex items-center justify-between gap-2 text-[12px] text-muted-foreground">
-                <span>{statusMessage || '请在下方终端窗口中按照提示完成登录认证：'}</span>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  disabled={claimingViewport}
-                  data-slot="acp-auth-viewport-claim-btn"
-                  onClick={() => void claimAuthViewport(terminalTask.taskId)}
-                >
-                  {claimingViewport ? '接管中…' : '接管输入焦点'}
-                </Button>
-              </div>
-              {viewportClaimError ? (
+            <div data-slot="acp-auth-terminal-panel" className="min-w-0 space-y-3">
+              {isGuidedCodeAuth ? (
+                <div data-slot="acp-auth-guided-code-panel" className="min-w-0 space-y-3">
+                  {/* 第 1 步：打开授权链接 */}
+                  <div className="min-w-0 space-y-2.5 overflow-hidden rounded-lg border border-primary/30 bg-primary/5 p-3.5">
+                    <div className="text-[12.5px] font-medium text-foreground">
+                      第 1 步 · 在浏览器中完成账号授权
+                    </div>
+                    {detectedPtyUrl ? (
+                      <>
+                        <div className="flex w-full min-w-0 items-center gap-2 rounded-md border border-border bg-background px-2.5 py-1.5">
+                          <code
+                            data-slot="acp-auth-detected-url"
+                            className="block min-w-0 flex-1 truncate font-mono text-[11.5px] text-foreground select-text"
+                          >
+                            {detectedPtyUrl}
+                          </code>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            className="shrink-0"
+                            data-slot="acp-auth-copy-detected-url-btn"
+                            onClick={() => handleCopyUrl(detectedPtyUrl)}
+                            aria-label="复制授权链接"
+                          >
+                            {copiedUrl ? (
+                              <Check className="size-3.5 text-primary" strokeWidth={2} />
+                            ) : (
+                              <Copy className="size-3.5" strokeWidth={1.75} />
+                            )}
+                            <span>{copiedUrl ? '已复制' : '复制'}</span>
+                          </Button>
+                        </div>
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="min-w-0 flex-1 text-[11.5px] text-muted-foreground">
+                            授权成功后，复制页面展示的授权码或完整回调链接。
+                          </span>
+                          <Button
+                            type="button"
+                            size="sm"
+                            className="shrink-0"
+                            data-slot="acp-auth-open-detected-url-btn"
+                            onClick={() => openExternalBrowserUrl(detectedPtyUrl)}
+                          >
+                            <ExternalLink className="size-3.5" strokeWidth={1.75} />
+                            前往系统浏览器授权
+                          </Button>
+                        </div>
+                      </>
+                    ) : (
+                      <div className="flex items-center gap-2 text-[12px] text-muted-foreground">
+                        <Loader2 className="size-3.5 shrink-0 text-primary spin-slow" strokeWidth={1.75} />
+                        <span>正在获取授权链接…</span>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* 第 2 步：粘贴授权码或完整回调链接并提交 */}
+                  <form
+                    onSubmit={(e) => void handleSubmitAuthCode(e)}
+                    className="min-w-0 space-y-2 overflow-hidden rounded-lg border border-border bg-card/60 p-3.5"
+                  >
+                    <label
+                      htmlFor="acp-auth-code-input"
+                      className="block text-[12.5px] font-medium text-foreground"
+                    >
+                      第 2 步 · 粘贴授权码或回调链接
+                    </label>
+                    <div className="flex w-full min-w-0 items-center gap-2">
+                      <input
+                        id="acp-auth-code-input"
+                        type="text"
+                        value={authCodeInput}
+                        disabled={submittingCode}
+                        onChange={(e) => {
+                          setAuthCodeInput(e.target.value);
+                          if (codeSubmitError) setCodeSubmitError('');
+                          if (codeSubmitted) setCodeSubmitted(false);
+                        }}
+                        placeholder="粘贴浏览器显示的授权码，或跳转后的完整页面链接"
+                        data-slot="acp-auth-code-input"
+                        className="h-9 min-w-0 flex-1 rounded-md border border-input bg-background px-3 font-mono text-[12px] text-foreground select-text focus:outline-none focus:ring-1 focus:ring-primary/45 disabled:opacity-60"
+                      />
+                      <Button
+                        type="submit"
+                        size="sm"
+                        disabled={!authCodeInput.trim() || submittingCode}
+                        data-slot="acp-auth-code-submit-btn"
+                        className="h-9 shrink-0 px-3"
+                      >
+                        {submittingCode ? (
+                          <Loader2 className="size-3.5 spin-slow" strokeWidth={1.75} />
+                        ) : (
+                          <CornerDownLeft className="size-3.5" strokeWidth={1.75} />
+                        )}
+                        <span>{submittingCode ? '提交中…' : '完成登录'}</span>
+                      </Button>
+                    </div>
+                    {codeSubmitted ? (
+                      <div
+                        data-slot="acp-auth-code-submitted"
+                        className="flex items-center gap-2 text-[12px] text-primary"
+                      >
+                        <Loader2 className="size-3.5 shrink-0 spin-slow" strokeWidth={1.75} />
+                        <span>已提交授权信息，正在完成登录验证…</span>
+                      </div>
+                    ) : null}
+                    {codeSubmitError ? (
+                      <div
+                        role="alert"
+                        data-slot="acp-auth-code-submit-error"
+                        className="flex items-center gap-1.5 text-[12px] text-destructive"
+                      >
+                        <AlertCircle className="size-3.5 shrink-0" strokeWidth={1.75} />
+                        <span>{presentError(codeSubmitError).message}</span>
+                      </div>
+                    ) : null}
+                  </form>
+
+                  {/* 折叠的原始认证输出入口 */}
+                  <div className="flex items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      data-slot="acp-auth-toggle-raw-terminal-btn"
+                      onClick={() => setShowRawTerminal((prev) => !prev)}
+                      className="inline-flex items-center gap-1 text-[11.5px] text-muted-foreground tx-fast hover:text-foreground cursor-pointer"
+                    >
+                      {showRawTerminal ? (
+                        <ChevronUp className="size-3.5" strokeWidth={1.75} />
+                      ) : (
+                        <ChevronDown className="size-3.5" strokeWidth={1.75} />
+                      )}
+                      <span>{showRawTerminal ? '收起详细输出' : '展开详细输出'}</span>
+                    </button>
+                    {showRawTerminal ? (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        disabled={claimingViewport}
+                        data-slot="acp-auth-viewport-claim-btn"
+                        onClick={() => void claimAuthViewport(terminalTask.taskId)}
+                      >
+                        {claimingViewport ? '接管中…' : '接管输入焦点'}
+                      </Button>
+                    ) : null}
+                  </div>
+                </div>
+              ) : (
+                <div className="flex items-center justify-between gap-2 text-[12px] text-muted-foreground">
+                  <span>{statusMessage || '请在下方终端窗口中按照提示完成登录认证：'}</span>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    disabled={claimingViewport}
+                    data-slot="acp-auth-viewport-claim-btn"
+                    onClick={() => void claimAuthViewport(terminalTask.taskId)}
+                  >
+                    {claimingViewport ? '接管中…' : '接管输入焦点'}
+                  </Button>
+                </div>
+              )}
+
+              {shouldShowXterm && viewportClaimError ? (
                 <div
                   role="alert"
                   data-slot="acp-auth-viewport-claim-error"
@@ -571,12 +901,14 @@ export const AcpAuthDialog: React.FC<AcpAuthDialogProps> = ({
                   </Button>
                 </div>
               ) : null}
-              <div
-                data-slot="acp-auth-xterm-container"
-                className="h-[280px] overflow-hidden rounded-lg border border-border select-text"
-              >
-                <XtermViewport task={terminalTask} visible={open} canAttach={true} />
-              </div>
+              {shouldShowXterm ? (
+                <div
+                  data-slot="acp-auth-xterm-container"
+                  className="h-[280px] overflow-hidden rounded-lg border border-border select-text"
+                >
+                  <XtermViewport task={terminalTask} visible={open} canAttach={true} />
+                </div>
+              ) : null}
             </div>
           ) : null}
 
