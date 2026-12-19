@@ -129,8 +129,9 @@ export interface RightSideStackProps {
   isMobileViewport?: boolean;
 
   /**
-   * 桌面展开时与对话区裁切右界共用的只读位移真源（由 `CorridorMotion` 独占驱动，
-   * 本组件仅只读镜像而不交由自身 `initial`/`animate` 接管，避免两个弹簧错帧或回退劫持）。
+   * 桌面端与对话区裁切右界共用的只读双向位移真源（由 `CorridorMotion` 独占驱动：
+   * 展开态 `> 0 -> 0`、收起态 `< 0 -> 0`；本组件仅只读镜像而不交由自身 `initial`/`animate` 接管，
+   * 避免两个弹簧错帧、收起撕裂或回退劫持）。
    */
   openingX?: MotionValue<number>;
 
@@ -513,7 +514,7 @@ export const RightSideStack: React.FC<RightSideStackProps> = ({
   });
   const effectiveMotionMode = resolveEffectiveMotionMode(resolvedMotionMode, isWindowVisible);
   const closedOffsetX = isMobileViewport ? effectiveViewportWidth + 24 : effectiveRightWidth + 24;
-  const sharedOpeningX = effectiveMotionMode === 'full' && rightOpen ? openingX : undefined;
+  const sharedEdgeX = effectiveMotionMode === 'full' ? openingX : undefined;
 
   // 独立持有面板横向位移 MotionValue：禁止把共享 openingX（rightEdgeX）直接绑到本组件的
   // motion initial/animate 上，避免 motion-dom 移除 animate.x 时触发回退动画劫持 rightEdgeX
@@ -540,11 +541,12 @@ export const RightSideStack: React.FC<RightSideStackProps> = ({
     }
 
     if (rightOpen) {
-      if (sharedOpeningX) {
-        // 桌面展开态只读镜像 CorridorMotion 的共享 rightEdgeX，保持滚动条与面板左缘零缝同步。
-        panelX.jump(sharedOpeningX.get());
-        return sharedOpeningX.on('change', (latest) => {
-          panelX.set(latest);
+      if (sharedEdgeX) {
+        // 桌面展开态只读镜像 CorridorMotion 的共享 rightEdgeX（截断负值确保展开态下右缘贴边不漏缝），
+        // 保持滚动条、顶栏按钮、悬浮看板与面板左缘同源零缝同步。
+        panelX.jump(Math.max(0, sharedEdgeX.get()));
+        return sharedEdgeX.on('change', (latest) => {
+          panelX.set(Math.max(0, latest));
         });
       }
 
@@ -571,6 +573,20 @@ export const RightSideStack: React.FC<RightSideStackProps> = ({
     // 关闭态：仅在可见且刚由展开切向关闭时播放退场滑出；首挂关闭或已关闭状态宽变直接落位。
     const justClosed = Boolean(prev?.visible && prev.rightOpen);
     if (justClosed && !rightDragging) {
+      const startEdge = sharedEdgeX ? sharedEdgeX.get() : 0;
+      if (sharedEdgeX && startEdge < -0.5) {
+        // 桌面收起态同样只读派生自共享 rightEdgeX（startEdge < 0 -> 0），
+        // 保持面板左缘与退场中的滚动条、顶栏按钮、悬浮看板 100% 同源单弹簧零穿模同步。
+        const startPanelX = panelX.get();
+        const endPanelX = closedOffsetX;
+        const syncClosingPanelX = (latestEdge: number) => {
+          const progress = Math.max(0, Math.min(1, 1 - latestEdge / startEdge));
+          panelX.set(startPanelX + (endPanelX - startPanelX) * progress);
+        };
+        syncClosingPanelX(startEdge);
+        return sharedEdgeX.on('change', syncClosingPanelX);
+      }
+
       const controls = animate(panelX, closedOffsetX, {
         ...SPRING_VELVET_DISMISS,
         restDelta: 0.5,
@@ -587,7 +603,7 @@ export const RightSideStack: React.FC<RightSideStackProps> = ({
     visible,
     rightOpen,
     effectiveMotionMode,
-    sharedOpeningX,
+    sharedEdgeX,
     rightDragging,
     shouldPlayAutoReveal,
     // 展开态屏蔽 closedOffsetX 依赖，避免拖拽改宽或侧栏联动钳制宽时重复触发。

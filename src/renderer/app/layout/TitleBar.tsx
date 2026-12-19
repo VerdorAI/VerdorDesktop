@@ -4,7 +4,7 @@
 
 import * as React from 'react';
 import { useLocation, useNavigate } from '@tanstack/react-router';
-import { m, type Transition } from 'motion/react';
+import { m, type MotionValue, type Transition } from 'motion/react';
 import { ArrowLeft, FolderOpen, PanelLeftOpen, PanelRightClose, PanelRightOpen } from 'lucide-react';
 import { SessionSkillsPopover } from '@/components/layout/SessionSkillsPopover';
 import {
@@ -46,6 +46,8 @@ export interface TitleBarProps {
   isNarrowViewport?: boolean;
   /** 标题跟随导航平移；独立保留其排版宽度，右侧操作按钮不参与平移。 */
   navigation?: { width: number; transition: Transition };
+  /** 右侧操作按钮组跟随 RSide 开合同步位移的只读 MotionValue（由 WorkbenchShell 驱动，避免瞬移或穿模）。 */
+  rightActionsX?: MotionValue<number>;
   /** 对话页独立看板入口；不跟随右侧面板卸载。 */
   board?: { expanded: boolean; controls?: string; onToggle: () => void };
   /** 点击左侧展开边栏按钮时的回调；未传入时默认回退调用 `useUiStore.toggleSidebar`。 */
@@ -81,6 +83,7 @@ export interface TitleBarProps {
 export const TitleBar: React.FC<TitleBarProps> = ({
   isNarrowViewport = false,
   navigation,
+  rightActionsX,
   board,
   onOpenSidebar,
   rightExtra,
@@ -387,80 +390,86 @@ export const TitleBar: React.FC<TitleBarProps> = ({
         className="flex shrink-0 items-center gap-1"
         style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
       >
-        {rightExtra}
+        <m.div
+          data-slot="title-bar-actions"
+          style={rightActionsX ? { x: rightActionsX } : undefined}
+          className="flex shrink-0 items-center gap-1"
+        >
+          {rightExtra}
 
-        {showRightActions ? (
-          <>
-            {board && isSessionRoute ? (
+          {showRightActions ? (
+            <>
+              {board && isSessionRoute ? (
+                <button
+                  type="button"
+                  data-slot="toggle-board"
+                  aria-expanded={board.expanded}
+                  aria-controls={board.controls}
+                  aria-label={boardLabel}
+                  title={boardLabel}
+                  onClick={board.onToggle}
+                  className={cn(
+                    'flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-md tx-fast hover:ring-1 hover:ring-primary/40',
+                    board.expanded ? 'bg-primary/10 text-primary' : 'bg-muted text-muted-foreground',
+                  )}
+                >
+                  <svg className="size-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true">
+                    <rect x="3" y="4" width="18" height="16" rx="3" />
+                    <path d="M15 4v16" />
+                    <path fill="currentColor" stroke="none" opacity=".24" d="M15 4h5v16h-5z" />
+                  </svg>
+                </button>
+              ) : null}
               <button
                 type="button"
-                data-slot="toggle-board"
-                aria-expanded={board.expanded}
-                aria-controls={board.controls}
-                aria-label={boardLabel}
-                title={boardLabel}
-                onClick={board.onToggle}
+                data-open-file="true"
+                disabled={rightActionsDisabled}
+                aria-disabled={rightActionsDisabled}
+                onClick={handleOpenFiles}
+                aria-label="打开文件"
+                title={rightActionsDisabled ? '开启对话后可用' : '打开文件'}
                 className={cn(
-                  'flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-md tx-fast hover:ring-1 hover:ring-primary/40',
-                  board.expanded ? 'bg-primary/10 text-primary' : 'bg-muted text-muted-foreground',
+                  'flex size-8 items-center justify-center rounded-md text-muted-foreground tx-fast',
+                  rightActionsDisabled
+                    ? 'cursor-not-allowed opacity-40'
+                    : 'cursor-pointer hover:bg-accent hover:text-foreground',
                 )}
               >
-                <svg className="size-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true">
-                  <rect x="3" y="4" width="18" height="16" rx="3" />
-                  <path d="M15 4v16" />
-                  <path fill="currentColor" stroke="none" opacity=".24" d="M15 4h5v16h-5z" />
-                </svg>
+                <FolderOpen className="size-4" strokeWidth={1.75} />
               </button>
-            ) : null}
-            <button
-              type="button"
-              data-open-file="true"
-              disabled={rightActionsDisabled}
-              aria-disabled={rightActionsDisabled}
-              onClick={handleOpenFiles}
-              aria-label="打开文件"
-              title={rightActionsDisabled ? '开启对话后可用' : '打开文件'}
-              className={cn(
-                'flex size-8 items-center justify-center rounded-md text-muted-foreground tx-fast',
-                rightActionsDisabled
-                  ? 'cursor-not-allowed opacity-40'
-                  : 'cursor-pointer hover:bg-accent hover:text-foreground',
-              )}
-            >
-              <FolderOpen className="size-4" strokeWidth={1.75} />
-            </button>
 
-            <button
-              type="button"
-              disabled={rightActionsDisabled}
-              aria-disabled={rightActionsDisabled}
-              onClick={handleToggleRight}
-              aria-pressed={!rightActionsDisabled && rightOpen}
-              aria-label={rightOpen && !rightActionsDisabled ? '收起右侧面板' : '展开右侧面板'}
-              title={
-                rightActionsDisabled
-                  ? '开启对话后可用'
-                  : rightOpen
-                    ? '收起右侧面板 (⌘.)'
-                    : '展开右侧面板 (⌘.)'
-              }
-              className={cn(
-                'flex size-8 items-center justify-center rounded-md tx-fast',
-                rightActionsDisabled
-                  ? 'cursor-not-allowed text-muted-foreground opacity-40'
-                  : rightOpen
-                    ? 'cursor-pointer bg-accent/70 text-foreground hover:bg-accent'
-                    : 'cursor-pointer text-muted-foreground hover:bg-accent hover:text-foreground',
-              )}
-            >
-              {rightOpen && !rightActionsDisabled ? (
-                <PanelRightClose className="size-4" strokeWidth={1.75} />
-              ) : (
-                <PanelRightOpen className="size-4" strokeWidth={1.75} />
-              )}
-            </button>
-          </>
-        ) : null}
+              <button
+                type="button"
+                disabled={rightActionsDisabled}
+                aria-disabled={rightActionsDisabled}
+                onClick={handleToggleRight}
+                aria-pressed={!rightActionsDisabled && rightOpen}
+                aria-label={rightOpen && !rightActionsDisabled ? '收起右侧面板' : '展开右侧面板'}
+                title={
+                  rightActionsDisabled
+                    ? '开启对话后可用'
+                    : rightOpen
+                      ? '收起右侧面板 (⌘.)'
+                      : '展开右侧面板 (⌘.)'
+                }
+                className={cn(
+                  'flex size-8 items-center justify-center rounded-md tx-fast',
+                  rightActionsDisabled
+                    ? 'cursor-not-allowed text-muted-foreground opacity-40'
+                    : rightOpen
+                      ? 'cursor-pointer bg-accent/70 text-foreground hover:bg-accent'
+                      : 'cursor-pointer text-muted-foreground hover:bg-accent hover:text-foreground',
+                )}
+              >
+                {rightOpen && !rightActionsDisabled ? (
+                  <PanelRightClose className="size-4" strokeWidth={1.75} />
+                ) : (
+                  <PanelRightOpen className="size-4" strokeWidth={1.75} />
+                )}
+              </button>
+            </>
+          ) : null}
+        </m.div>
 
         {hasCustomWindowControls ? (
           <WindowControls

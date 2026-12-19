@@ -496,17 +496,26 @@ describe('BUG 0158 · 真实 motion/react 下 CorridorMotion 与 RightSideStack 
 
   async function mountHarness(viewportWidth: number) {
     domEnv.setInnerWidth(viewportWidth);
-    const { motionValue } = motionMod;
+    const { m, motionValue } = motionMod;
     const { MotionFeatureBoundary } = libMotionMod;
-    const { CorridorMotion } = corridorMod;
+    const { CorridorColumn, CorridorMotion, useCorridorWidthAnimation } = corridorMod;
     const { RightSideStack } = rightStackMod;
-    const { computeCorridorInsets, useUiStore } = uiStoreMod;
+    const { computeCorridorInsets, resolveEffectiveChatContentWidth, useUiStore } = uiStoreMod;
 
     const rightEdgeX: MotionValue<number> = motionValue(0);
     const edgeSamples: number[] = [];
+    const widthAnimEvents: boolean[] = [];
     const unsubscribeEdge = rightEdgeX.on('change', (v) => {
       edgeSamples.push(v);
     });
+
+    const WidthAnimProbe: React.FC = () => {
+      const lifecycle = useCorridorWidthAnimation();
+      React.useEffect(() => lifecycle.subscribe((active) => {
+        widthAnimEvents.push(active);
+      }), [lifecycle]);
+      return null;
+    };
 
     interface HarnessProps {
       visible: boolean;
@@ -519,6 +528,7 @@ describe('BUG 0158 · 真实 motion/react 下 CorridorMotion 与 RightSideStack 
       const sidebarWidth = useUiStore((s) => s.sidebarWidth);
       const rightOpen = useUiStore((s) => s.rightOpen);
       const rightBaseWidth = useUiStore((s) => s.rightBaseWidth);
+      const rightDragging = useUiStore((s) => s.rightDragging);
       const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
       const isWindowVisible = useUiStore((s) => s.isWindowVisible);
       const isNarrowViewport = vw < 1024;
@@ -531,25 +541,46 @@ describe('BUG 0158 · 真实 motion/react 下 CorridorMotion 与 RightSideStack 
         rightBaseWidth,
         viewportWidth: vw,
       });
+      const motionEnabled =
+        resolvedMotionMode === 'full' && isWindowVisible && !isNarrowViewport && !rightDragging;
+
+      const chatAvailWidth = Math.max(0, vw - target.left - target.right);
+      const chatWidth = resolveEffectiveChatContentWidth({
+        persistedWidthPx: null,
+        chatAvailWidth,
+      });
 
       return (
         <MotionFeatureBoundary>
           <div data-slot="workbench-shell">
+            <div data-slot="title-bar-wrap" style={{ marginRight: target.right }}>
+              <m.div data-slot="title-bar-actions" style={{ x: rightEdgeX }} />
+            </div>
             <CorridorMotion
               viewportWidth={vw}
               left={target.left}
               right={target.right}
               rightInset={target.right}
               edgeX={rightEdgeX}
-              enabled={resolvedMotionMode === 'full' && isWindowVisible && !isNarrowViewport}
+              enabled={motionEnabled}
             >
+              <WidthAnimProbe />
               <div
                 data-slot="content-corridor"
                 style={{ marginLeft: target.left, marginRight: target.right }}
-              />
+              >
+                <CorridorColumn
+                  data-slot="chat-timeline-column"
+                  style={{ maxWidth: `${chatWidth.effectiveWidthPx}px` }}
+                />
+              </div>
             </CorridorMotion>
+            <m.aside
+              data-slot="floating-board-overlay"
+              style={{ marginRight: target.right, x: rightEdgeX }}
+            />
             <RightSideStack
-              openingX={target.right ? rightEdgeX : undefined}
+              openingX={!isNarrowViewport ? rightEdgeX : undefined}
               visible={visible}
               viewportWidth={vw}
               isNarrowViewport={isNarrowViewport}
@@ -577,14 +608,27 @@ describe('BUG 0158 · 真实 motion/react 下 CorridorMotion 与 RightSideStack 
     const getRightStackEl = () =>
       domEnv.container.querySelector('[data-slot="right-side-stack"]');
 
+    const getTitleBarActionsEl = () =>
+      domEnv.container.querySelector('[data-slot="title-bar-actions"]');
+
+    const getFloatingBoardEl = () =>
+      domEnv.container.querySelector('[data-slot="floating-board-overlay"]');
+
+    const getTimelineColumnEl = () =>
+      domEnv.container.querySelector('[data-slot="chat-timeline-column"]');
+
     return {
       useUiStore,
       rightEdgeX,
       edgeSamples,
+      widthAnimEvents,
       render,
       advanceFrames: (count: number, stepMs = 16) => domEnv.advanceFrames(count, stepMs),
       getCorridorMotionEl,
       getRightStackEl,
+      getTitleBarActionsEl,
+      getFloatingBoardEl,
+      getTimelineColumnEl,
       dispose: () => unsubscribeEdge(),
     };
   }
@@ -702,14 +746,15 @@ describe('BUG 0158 · 真实 motion/react 下 CorridorMotion 与 RightSideStack 
       expect(parseTranslateX(h.getRightStackEl())).toBe(0);
       expect(Number(h.getRightStackEl()?.style.getPropertyValue('opacity') || '0')).toBeCloseTo(1, 2);
 
-      // 3. 连续收起/展开 3 次，每次均无回退劫持与错位残留
+      // 3. 连续收起/展开 3 次，收起首帧精确为 -rightInset（滚动条同步随面板右推），每次均零残留
       for (let cycle = 0; cycle < 3; cycle += 1) {
         await React.act(async () => {
           h.useUiStore.getState().setRightOpen(false);
         });
-        expect(h.rightEdgeX.get()).toBe(0);
+        expect(h.rightEdgeX.get()).toBe(-350);
         await h.advanceFrames(80, 16);
         expect(h.rightEdgeX.get()).toBe(0);
+        expect(parseTranslateX(h.getCorridorMotionEl())).toBe(0);
         expect(parseTranslateX(h.getRightStackEl())).toBeCloseTo(364, 0);
 
         await React.act(async () => {
@@ -753,13 +798,19 @@ describe('BUG 0158 · 真实 motion/react 下 CorridorMotion 与 RightSideStack 
       await React.act(async () => {
         h.useUiStore.getState().setRightOpen(false);
       });
+      // 中途打断关闭：共享 rightEdgeX 从 midOpenX - 410 无缝负向折返，零瞬移跳回 0
+      const reverseCloseStartEdge = h.rightEdgeX.get();
+      expect(reverseCloseStartEdge).toBeCloseTo(midOpenX - 410, 1);
       await h.advanceFrames(4, 16);
-      expect(h.rightEdgeX.get()).toBe(0);
+      const midCloseEdge = h.rightEdgeX.get();
+      expect(midCloseEdge).toBeGreaterThan(reverseCloseStartEdge);
+      expect(midCloseEdge).toBeLessThan(0);
 
       await React.act(async () => {
         h.useUiStore.getState().setRightOpen(true);
       });
-      expect(h.rightEdgeX.get()).toBe(410);
+      // 收起中途再次展开：共享 rightEdgeX 从 midCloseEdge + 410 无缝折返滑入
+      expect(h.rightEdgeX.get()).toBeCloseTo(midCloseEdge + 410, 1);
       await h.advanceFrames(90, 16);
       expect(h.rightEdgeX.get()).toBe(0);
       expect(parseTranslateX(h.getCorridorMotionEl())).toBe(0);
@@ -799,6 +850,171 @@ describe('BUG 0158 · 真实 motion/react 下 CorridorMotion 与 RightSideStack 
       await h.advanceFrames(4, 16);
       expect(h.rightEdgeX.get()).toBe(0);
       expect(parseTranslateX(h.getRightStackEl())).toBe(0);
+    } finally {
+      h.dispose();
+    }
+  });
+
+  it('TitleBar、悬浮看板、滚动条走廊与 RSide 四者共用单一 rightEdgeX 双向同步：展开被推左、收起同步推回零穿模', async () => {
+    const h = await mountHarness(1440);
+    try {
+      h.useUiStore.setState({
+        sidebarOpen: true,
+        sidebarWidth: 240,
+        rightOpen: false,
+        rightBaseWidth: 400,
+        boardPlacement: 'floating',
+        resolvedMotionMode: 'full',
+        isWindowVisible: true,
+      });
+      await h.render({ visible: true, viewportWidth: 1440 });
+      await h.advanceFrames(2, 16);
+      expect(parseTranslateX(h.getTitleBarActionsEl())).toBe(0);
+      expect(parseTranslateX(h.getFloatingBoardEl())).toBe(0);
+      expect(parseTranslateX(h.getCorridorMotionEl())).toBe(0);
+
+      // 1. 展开 RSide（rightInset: 0 -> 410）：四者共享 rightEdgeX，逐帧严丝合缝被推向左
+      await React.act(async () => {
+        h.useUiStore.getState().setRightOpen(true);
+      });
+      for (let i = 0; i < 90; i += 1) {
+        await h.advanceFrames(1, 16);
+        const actionsX = parseTranslateX(h.getTitleBarActionsEl());
+        const boardX = parseTranslateX(h.getFloatingBoardEl());
+        const corridorX = parseTranslateX(h.getCorridorMotionEl());
+        const stackX = parseTranslateX(h.getRightStackEl());
+        expect(Math.abs(actionsX - stackX)).toBeLessThanOrEqual(0.01);
+        expect(Math.abs(boardX - stackX)).toBeLessThanOrEqual(0.01);
+        expect(Math.abs(corridorX - stackX)).toBeLessThanOrEqual(0.01);
+      }
+      expect(parseTranslateX(h.getTitleBarActionsEl())).toBe(0);
+      expect(parseTranslateX(h.getFloatingBoardEl())).toBe(0);
+      expect(parseTranslateX(h.getCorridorMotionEl())).toBe(0);
+
+      // 2. 收起 RSide（rightInset: 410 -> 0）：首帧走廊与顶栏/看板均停在 -410（滚动条绝不瞬移），
+      //    逐帧同源推回 0 且 RSide 左缘始终位于滚动条/顶栏右侧零穿模
+      await React.act(async () => {
+        h.useUiStore.getState().setRightOpen(false);
+      });
+      expect(h.rightEdgeX.get()).toBe(-410);
+      await h.advanceFrames(1, 16);
+      const firstCloseCorridorX = parseTranslateX(h.getCorridorMotionEl());
+      expect(firstCloseCorridorX).toBeLessThan(-300);
+
+      for (let i = 0; i < 90; i += 1) {
+        await h.advanceFrames(1, 16);
+        const actionsX = parseTranslateX(h.getTitleBarActionsEl());
+        const boardX = parseTranslateX(h.getFloatingBoardEl());
+        const corridorX = parseTranslateX(h.getCorridorMotionEl());
+        const stackX = parseTranslateX(h.getRightStackEl());
+        // 顶栏按钮、悬浮看板与内容走廊右界（滚动条）三者 0.00px 同源锁死
+        expect(Math.abs(actionsX - corridorX)).toBeLessThanOrEqual(0.01);
+        expect(Math.abs(boardX - corridorX)).toBeLessThanOrEqual(0.01);
+        // 走廊右缘距窗口右缘 = -corridorX；退场中 RSide 左缘距窗口右缘 = max(0, 410 - stackX)
+        const corridorDistFromRight = -corridorX;
+        const rsideLeftFromRight = Math.max(0, 410 - stackX);
+        expect(corridorDistFromRight + 0.5).toBeGreaterThanOrEqual(rsideLeftFromRight);
+      }
+      expect(parseTranslateX(h.getTitleBarActionsEl())).toBe(0);
+      expect(parseTranslateX(h.getFloatingBoardEl())).toBe(0);
+      expect(parseTranslateX(h.getCorridorMotionEl())).toBe(0);
+      expect(parseTranslateX(h.getRightStackEl())).toBeCloseTo(424, 0);
+
+      // 3. 打开到一半立即反向关闭：视觉位置（rightInset - x）跨帧 0 跳变连续折返，最终平滑归零
+      await React.act(async () => {
+        h.useUiStore.getState().setRightOpen(true);
+      });
+      await h.advanceFrames(6, 16);
+      const distBeforeReverse = 410 - parseTranslateX(h.getTitleBarActionsEl());
+      expect(distBeforeReverse).toBeGreaterThan(50);
+      expect(distBeforeReverse).toBeLessThan(380);
+
+      await React.act(async () => {
+        h.useUiStore.getState().setRightOpen(false);
+      });
+      const exactDistAtReverse = -h.rightEdgeX.get();
+      expect(Math.abs(exactDistAtReverse - distBeforeReverse)).toBeLessThanOrEqual(0.5);
+      await h.advanceFrames(90, 16);
+      expect(parseTranslateX(h.getTitleBarActionsEl())).toBe(0);
+      expect(parseTranslateX(h.getCorridorMotionEl())).toBe(0);
+    } finally {
+      h.dispose();
+    }
+  });
+
+  it('Timeline 与对话框内部宽度（CorridorColumn）随 RSide 压窄与释放平滑弹簧过渡，并广播动画生命周期保障零缓存雪崩', async () => {
+    // 1280px 视口 + 292px 左导航 + 410px 右面板 -> 走廊可用 578px，对话列 maxWidth 从 740px 压窄至 530px
+    const h = await mountHarness(1280);
+    const readMaxWidth = () =>
+      Number.parseFloat(h.getTimelineColumnEl()?.style.getPropertyValue('max-width') || '0');
+
+    try {
+      h.useUiStore.setState({
+        sidebarOpen: true,
+        sidebarWidth: 240,
+        rightOpen: false,
+        rightBaseWidth: 400,
+        boardPlacement: 'floating',
+        resolvedMotionMode: 'full',
+        isWindowVisible: true,
+      });
+      await h.render({ visible: true, viewportWidth: 1280 });
+      await h.advanceFrames(2, 16);
+      expect(readMaxWidth()).toBe(740);
+      expect(h.widthAnimEvents).toEqual([]);
+
+      // 1. 展开 RSide：宽度从 740px 平滑收缩向 530px，动画期广播 true 并在落稳时广播 false
+      await React.act(async () => {
+        h.useUiStore.getState().setRightOpen(true);
+      });
+      expect(h.widthAnimEvents).toEqual([true]);
+      await h.advanceFrames(4, 16);
+      const midShrinkWidth = readMaxWidth();
+      expect(midShrinkWidth).toBeLessThan(740);
+      expect(midShrinkWidth).toBeGreaterThan(560);
+
+      await h.advanceFrames(90, 16);
+      expect(readMaxWidth()).toBe(530);
+      expect(h.widthAnimEvents).toEqual([true, false]);
+      expect(h.getTimelineColumnEl()?.style.getPropertyValue('width')).toBe('');
+      expect(h.getTimelineColumnEl()?.style.getPropertyValue('margin-left')).toBe('');
+      expect(h.getTimelineColumnEl()?.style.getPropertyValue('contain')).toBe('');
+
+      // 2. 收起 RSide：宽度从 530px 平滑舒展回 740px，同时走廊右界同步从 -410 推回 0
+      h.widthAnimEvents.length = 0;
+      await React.act(async () => {
+        h.useUiStore.getState().setRightOpen(false);
+      });
+      expect(h.rightEdgeX.get()).toBe(-410);
+      expect(h.widthAnimEvents).toEqual([true]);
+      await h.advanceFrames(4, 16);
+      const midExpandWidth = readMaxWidth();
+      expect(midExpandWidth).toBeGreaterThan(530);
+      expect(midExpandWidth).toBeLessThan(710);
+
+      await h.advanceFrames(90, 16);
+      expect(readMaxWidth()).toBe(740);
+      expect(h.rightEdgeX.get()).toBe(0);
+      expect(h.widthAnimEvents).toEqual([true, false]);
+      expect(h.getTimelineColumnEl()?.style.getPropertyValue('width')).toBe('');
+      expect(h.getTimelineColumnEl()?.style.getPropertyValue('margin-left')).toBe('');
+      expect(h.getTimelineColumnEl()?.style.getPropertyValue('contain')).toBe('');
+
+      // 3. 大屏宽走廊（1800px，maxWidth 恒为 740px 不变）：开关 RSide 绝不触发宽度动画，严格纯 GPU 零重排
+      await h.render({ visible: true, viewportWidth: 1800 });
+      await h.advanceFrames(2, 16);
+      h.widthAnimEvents.length = 0;
+
+      await React.act(async () => {
+        h.useUiStore.getState().setRightOpen(true);
+      });
+      await h.advanceFrames(90, 16);
+      await React.act(async () => {
+        h.useUiStore.getState().setRightOpen(false);
+      });
+      await h.advanceFrames(90, 16);
+      expect(h.widthAnimEvents).toEqual([]);
+      expect(readMaxWidth()).toBe(740);
     } finally {
       h.dispose();
     }

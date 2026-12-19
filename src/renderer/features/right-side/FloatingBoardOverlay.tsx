@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { m, type MotionValue } from 'motion/react';
 import { useUiStore } from '@/stores/ui.store';
 import { BoardCardsStack } from './board/BoardCardsStack';
 import {
@@ -15,6 +16,7 @@ import {
 export function FloatingBoardOverlay({
   chatAvailWidth,
   rightInset = 0,
+  rightX,
   desktop: desktopOverride,
   placement: placementOverride,
   onDraftWidthChange,
@@ -22,6 +24,8 @@ export function FloatingBoardOverlay({
   chatAvailWidth: number;
   /** 右侧面板占位；浮动看板不随正文一起平移。 */
   rightInset?: number;
+  /** 与顶栏右侧按钮组及 RSide 开合双向同步的只读横向位移 MotionValue（展开被推左、收起平滑推回零穿模）。 */
+  rightX?: MotionValue<number>;
   desktop?: boolean;
   placement?: 'embedded' | 'floating';
   onDraftWidthChange?: (widthPx: number | null) => void;
@@ -105,7 +109,7 @@ export function FloatingBoardOverlay({
   if (layout === 'embedded') return null;
 
   return (
-    <aside
+    <m.aside
       id="floating-board"
       inert={!visible}
       aria-hidden={!visible}
@@ -118,6 +122,7 @@ export function FloatingBoardOverlay({
       style={{
         width: `${activeWidthPx}px`,
         marginRight: rightInset,
+        ...(rightX ? { x: rightX } : {}),
         ...(covered ? { height: `${heightPct}%`, minHeight: '172px', maxHeight: 'calc(100% - 140px)' } : {}),
       }}
     >
@@ -143,6 +148,6 @@ export function FloatingBoardOverlay({
           onFloatingWidthPointerCancel={handleWidthPointerCancel}
         />
       </div>
-    </aside>
+    </m.aside>
   );
 }

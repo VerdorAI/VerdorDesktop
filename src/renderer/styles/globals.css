@@ -258,15 +258,18 @@ html:is([data-ui-scale="sm"], [data-ui-scale="lg"]) .text-\[26px\]:not(.verdor-m
   padding-left: 80px;
 }
 
-/* 两块圆角补片随导航移动，不对整张环境光底板或时间线做动态裁剪。 */
+/* 两块圆角补片随导航移动，不对整张环境光底板或时间线做动态裁剪；左缘 1px 实底重叠封住高分屏亚像素接缝。 */
 [data-slot="navigation-corners"] {
   --corner-size: var(--verdor-radius-xl);
-  width: var(--corner-size);
+  margin-left: -1px;
+  width: calc(var(--corner-size) + 1px);
   background:
+    linear-gradient(var(--sidebar), var(--sidebar))
+      left / 1px 100% no-repeat,
     radial-gradient(circle at top right, transparent calc(var(--corner-size) - 0.5px), var(--sidebar) var(--corner-size))
-      bottom / 100% var(--corner-size) no-repeat,
+      bottom right / var(--corner-size) var(--corner-size) no-repeat,
     radial-gradient(circle at bottom right, transparent calc(var(--corner-size) - 0.5px), var(--sidebar) var(--corner-size))
-      top / 100% var(--corner-size) no-repeat;
+      top right / var(--corner-size) var(--corner-size) no-repeat;
 }
 
 [data-mac-workbench] :is([data-slot="sidebar-peek-hotspot"], [data-slot="sidebar-hover-peek"]) {

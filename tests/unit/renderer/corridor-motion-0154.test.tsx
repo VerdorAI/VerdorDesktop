@@ -56,7 +56,7 @@ describe('BUG 0154 · 面板开合的首帧连续性', () => {
     }
   });
 
-  it('RSide 滑入时裁切右界走全程，正文走半程；快速反向后无残留', () => {
+  it('RSide 开合时裁切右界双向走全程，正文走半程；快速反向后零瞬移无缝接续', () => {
     const edge = motionValue(0);
     const column = motionValue(0);
     const shell = mountMotion(column, edge);
@@ -68,8 +68,10 @@ describe('BUG 0154 · 面板开合的首帧连续性', () => {
       edge.jump(200);
       column.jump(-100);
       shell.rerender(initial);
-      expect(edge.get()).toBe(0);
-      expect(column.get()).toBe(-255);
+      // 双向同步：收起反向首帧保留上一帧真实右界（200 - 710 = -510），滚动条与正文合成中心均零跳变
+      expect(edge.get()).toBe(-510);
+      expect(column.get()).toBe(255);
+      expect(edge.get() + column.get()).toBe(-255);
     } finally {
       shell.unmount();
     }
@@ -86,6 +88,41 @@ describe('BUG 0154 · 面板开合的首帧连续性', () => {
       shell.rerender({ ...initial, viewportWidth: 1100, right: 350 });
       expect(x.get()).toBe(0);
       expect(animate).toHaveBeenCalledTimes(2);
+    } finally {
+      shell.unmount();
+    }
+  });
+
+  it('收起 RSide 同时触发悬浮看板由 overlay 切回 column（right 增大）时，仍按收起方向驱动双向 edgeX 与 SPRING_VELVET_DISMISS', () => {
+    const edge = motionValue(0);
+    const column = motionValue(0);
+    const openState = {
+      viewportWidth: 1440,
+      left: 292,
+      right: 350,
+      rightInset: 350,
+      enabled: true,
+      children: null,
+    };
+    vi.mocked(useMotionValue<number>).mockReturnValue(column);
+    const shell = mountHookHarness(
+      hooks,
+      (props: typeof openState) => CorridorMotion({ ...props, edgeX: edge }),
+      openState,
+    );
+    try {
+      // 收起 RSide（rightInset: 350 -> 0），看板跨 960px 切回占列（right: 350 -> 380）
+      shell.rerender({ ...openState, right: 380, rightInset: 0 });
+      expect(edge.get()).toBe(-350);
+      expect(column.get()).toBe(365);
+      expect(edge.get() + column.get()).toBe(15);
+      // 确认 animate 使用的是 SPRING_VELVET_DISMISS（stiffness: 330），而非误判为展开（stiffness: 245）
+      const calls = vi.mocked(animate).mock.calls;
+      expect(calls.length).toBeGreaterThanOrEqual(2);
+      for (const call of calls) {
+        const opts = call[2] as { stiffness?: number } | undefined;
+        expect(opts?.stiffness).toBe(330);
+      }
     } finally {
       shell.unmount();
     }

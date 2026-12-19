@@ -106,6 +106,7 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
   const rightOpen = useUiStore((s) => s.rightOpen);
   const rightBaseWidth = useUiStore((s) => s.rightBaseWidth);
   const rightDragging = useUiStore((s) => s.rightDragging);
+  const chatWidthDragging = useUiStore((s) => s.chatContentWidthDraftPx !== null);
   const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
   const isWindowVisible = useUiStore((s) => s.isWindowVisible);
   const isWindowFullscreen = useUiStore((s) => s.isWindowFullscreen);
@@ -539,6 +540,7 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
           >
             <TitleBar
               navigation={{ width: navigationWidth, transition: leftCorridorTransition }}
+              rightActionsX={rightEdgeX}
               board={rightSideRouteVisible ? {
                 expanded: boardExpanded,
                 controls: floating ? 'floating-board' : boardPane !== null ? `right-board-${boardPane}` : undefined,
@@ -559,7 +561,12 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
               right={rightInset + floatingBoardColumnReservePx}
               rightInset={rightInset}
               edgeX={rightEdgeX}
-              enabled={animateNavigation && !rightDragging && floatingBoardDraftWidthPx === null}
+              enabled={
+                animateNavigation &&
+                !rightDragging &&
+                !chatWidthDragging &&
+                floatingBoardDraftWidthPx === null
+              }
             >
               <div
                 data-slot="content-corridor"
@@ -570,14 +577,15 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
                   {children ?? <Outlet />}
                 </div>
               </div>
-              {rightSideRouteVisible ? (
-                <FloatingBoardOverlay
-                  rightInset={rightInset}
-                  chatAvailWidth={chatAvailWidth}
-                  onDraftWidthChange={setFloatingBoardDraftWidthPx}
-                />
-              ) : null}
             </CorridorMotion>
+            {rightSideRouteVisible ? (
+              <FloatingBoardOverlay
+                rightInset={rightInset}
+                rightX={rightEdgeX}
+                chatAvailWidth={chatAvailWidth}
+                onDraftWidthChange={setFloatingBoardDraftWidthPx}
+              />
+            ) : null}
           </WorkbenchCorridorContext.Provider>
         </div>
 
@@ -624,34 +632,48 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
               <m.div
                 key="sidebar-spring"
                 data-slot="floating-sidebar-motion"
-                className="absolute inset-y-0 left-full"
+                className="absolute inset-y-0 left-full bg-sidebar"
                 style={{ width: sidebarWidth }}
-                initial={effectiveMotionMode === 'off' ? false : {
-                  x: effectiveMotionMode === 'full' ? sidebarSlideOffset : 0,
-                  opacity: 0,
-                }}
+                initial={
+                  effectiveMotionMode === 'off'
+                    ? false
+                    : effectiveMotionMode === 'full'
+                      ? { x: sidebarSlideOffset }
+                      : { x: 0, opacity: 0 }
+                }
                 animate={{ x: 0, opacity: 1, transition: sidebarEnterTransition }}
-                exit={{
-                  x: effectiveMotionMode === 'full' ? sidebarSlideOffset : 0,
-                  opacity: 0,
-                  transition: sidebarExitTransition,
-                }}
+                exit={
+                  effectiveMotionMode === 'full'
+                    ? { x: sidebarSlideOffset, transition: sidebarExitTransition }
+                    : { x: 0, opacity: 0, transition: sidebarExitTransition }
+                }
               >
-                {isProjectsRoute ? (
-                  <WorkspaceSidebarPanel
-                    integrated
-                    onCollapse={() => setSidebarOpen(false)}
-                    className="h-full"
-                  />
-                ) : isAutomationsRoute ? (
-                  <AutomationSidebarPanel
-                    integrated
-                    onCollapse={() => setSidebarOpen(false)}
-                    className="h-full"
-                  />
-                ) : (
-                  <SidebarPanel integrated onCollapse={() => setSidebarOpen(false)} className="h-full" />
-                )}
+                <m.div
+                  className="h-full w-full"
+                  initial={effectiveMotionMode === 'full' ? { opacity: 0.25 } : false}
+                  animate={{ opacity: 1, transition: sidebarEnterTransition }}
+                  exit={
+                    effectiveMotionMode === 'full'
+                      ? { opacity: 0.25, transition: sidebarExitTransition }
+                      : undefined
+                  }
+                >
+                  {isProjectsRoute ? (
+                    <WorkspaceSidebarPanel
+                      integrated
+                      onCollapse={() => setSidebarOpen(false)}
+                      className="h-full"
+                    />
+                  ) : isAutomationsRoute ? (
+                    <AutomationSidebarPanel
+                      integrated
+                      onCollapse={() => setSidebarOpen(false)}
+                      className="h-full"
+                    />
+                  ) : (
+                    <SidebarPanel integrated onCollapse={() => setSidebarOpen(false)} className="h-full" />
+                  )}
+                </m.div>
               </m.div>
             ) : null}
           </AnimatePresence>
@@ -740,7 +762,7 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
 
       {/* 3. 右侧全高浮动双分栏与 Keep-Alive 容器 */}
       <RightSideStack
-        openingX={rightInset ? rightEdgeX : undefined}
+        openingX={!isNarrowViewport ? rightEdgeX : undefined}
         visible={rightSideRouteVisible}
         viewportWidth={viewportWidth}
         isNarrowViewport={isNarrowViewport}

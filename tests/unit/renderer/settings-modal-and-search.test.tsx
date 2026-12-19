@@ -222,6 +222,11 @@ describe('Settings Modal 状态流转、快捷键与跨 7 域搜索', () => {
       expect(slot('navigation-corners')?.props.animate).toEqual({ x: 292, opacity: 1 });
       expect(slot('workbench-sidebar-toggle')?.props['aria-expanded']).toBe(true);
       expect(slot('content-corridor')?.props.style).toEqual({ marginLeft: 292, marginRight: 0 });
+      // full 动效档外层侧栏壳体必须保持不透明实底（bg-sidebar），禁止退场降透明透出底层主画布与圆角补片断层
+      const sidebarMotion = slot('floating-sidebar-motion');
+      expect(sidebarMotion?.props.className).toContain('bg-sidebar');
+      expect(sidebarMotion?.props.exit).not.toHaveProperty('opacity');
+      expect(sidebarMotion?.props.initial).not.toHaveProperty('opacity');
     } finally {
       shell.unmount();
       setSimulatedRuntimeOverride(null);
