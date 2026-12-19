@@ -2,6 +2,7 @@ import { useLocation, useNavigate } from '@tanstack/react-router';
 import { CalendarClock, Folders, Gauge, House, LayoutGrid, Moon, Settings, Sun } from 'lucide-react';
 import { useHoverPlate, type HoverPlateHandle } from '@/components/ui/useHoverPlate';
 import { cn } from '@/lib/utils';
+import { getPlatformCapabilities } from '@/platform/runtime';
 import { useArchiveStore } from '@/stores/archive.store';
 import { useConnectionStore } from '@/stores/connection.store';
 import { useProjectStore } from '@/stores/project.store';
@@ -19,6 +20,7 @@ export function ActivityBar({ settings }: ActivityBarProps) {
   const nodeId = useConnectionStore((s) => s.activeNodeId);
   const dark = useUiStore((s) => s.resolvedTheme === 'dark');
   const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
+  const isElectron = getPlatformCapabilities().runtime === 'electron';
   const topHoverPlate = useHoverPlate();
   const footerHoverPlate = useHoverPlate();
   // Home 统一承载全部对话与首页入口；独立「对话」图标已合并移除。
@@ -139,7 +141,10 @@ export function ActivityBar({ settings }: ActivityBarProps) {
       style={{ width: ACTIVITY_BAR_WIDTH }}
       className="flex h-screen shrink-0 flex-col items-center bg-sidebar pb-3 text-muted-foreground select-none"
     >
-      <div aria-hidden="true" className="verdor-drag-region h-[52px] w-full shrink-0" />
+      <div
+        aria-hidden="true"
+        className={cn('verdor-drag-region w-full shrink-0', isElectron ? 'h-[52px]' : 'h-12')}
+      />
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto no-scrollbar">
         <div
           ref={topHoverPlate.containerRef}

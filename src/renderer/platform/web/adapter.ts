@@ -1666,6 +1666,37 @@ export class WebConnectAdapter implements VerdorClient {
     return () => {};
   }
 
+  /** 纯 Web 运行时无 Electron 原生窗口全屏态，默认返回 `false`。 */
+  async getWindowFullscreen(): Promise<boolean> {
+    return false;
+  }
+
+  /** 纯 Web 运行时无 Electron 原生窗口全屏态事件，返回幂等空注销函数。 */
+  onWindowFullscreen(): () => void {
+    return () => {};
+  }
+
+  /** 纯 Web 运行时无桌面窗口最大化态，默认返回 `false`。 */
+  async getWindowMaximized(): Promise<boolean> {
+    return false;
+  }
+
+  /** 纯 Web 运行时无桌面窗口最大化事件，返回幂等空注销函数。 */
+  onWindowMaximized(): () => void {
+    return () => {};
+  }
+
+  /** 纯 Web 运行时不执行桌面窗口最小化。 */
+  async minimizeWindow(): Promise<void> {}
+
+  /** 纯 Web 运行时不执行桌面窗口最大化切换。 */
+  async toggleMaximizeWindow(): Promise<boolean> {
+    return false;
+  }
+
+  /** 纯 Web 运行时不执行桌面窗口关闭隐藏。 */
+  async closeWindow(): Promise<void> {}
+
   /** 释放微批定时器、关闭中继加密隧道、清理 Hub 监听器并中止全部活动会话与后台流订阅（幂等）。 */
   dispose(): void {
     this.connectGeneration += 1;

@@ -481,6 +481,22 @@ export interface WindowVisibilityEvent {
 }
 
 /**
+ * 主进程广播的主窗口原生全屏态变更事件载荷。
+ */
+export interface WindowFullscreenEvent {
+  /** 窗口当前是否处于系统原生全屏模式。 */
+  readonly fullscreen: boolean;
+}
+
+/**
+ * 主进程广播的主窗口最大化/还原态变更事件载荷。
+ */
+export interface WindowMaximizedEvent {
+  /** 窗口当前是否处于最大化状态。 */
+  readonly maximized: boolean;
+}
+
+/**
  * 渲染层订阅主进程单向广播事件的回调注册接口集合。
  *
  * @remarks
@@ -559,4 +575,45 @@ export interface DesktopEventSubscriptions {
    * @returns 幂等的取消订阅函数；重复调用安全
    */
   onWindowVisibility?(cb: (event: WindowVisibilityEvent) => void): () => void;
+
+  /**
+   * 查询当前窗口是否处于系统原生全屏态。
+   *
+   * @remarks 对应通道 {@link IPC_INVOKE.windowGetFullscreen}；旧版 Preload 或纯 Web 端可缺省。
+   */
+  getWindowFullscreen?(): Promise<boolean>;
+
+  /**
+   * 订阅主窗口原生全屏态进入/退出事件。
+   *
+   * @remarks 对应通道 {@link IPC_EVENTS.windowFullscreen}；旧版 Preload 或纯 Web 端可缺省。
+   * @param cb - 收到全屏态变更时的回调函数
+   * @returns 幂等的取消订阅函数；重复调用安全
+   */
+  onWindowFullscreen?(cb: (event: WindowFullscreenEvent) => void): () => void;
+
+  /**
+   * 查询当前主窗口是否处于最大化态。
+   *
+   * @remarks 对应通道 {@link IPC_INVOKE.windowGetMaximized}；旧版 Preload 或纯 Web 端可缺省。
+   */
+  getWindowMaximized?(): Promise<boolean>;
+
+  /**
+   * 订阅主窗口最大化/还原态变更事件。
+   *
+   * @remarks 对应通道 {@link IPC_EVENTS.windowMaximized}；旧版 Preload 或纯 Web 端可缺省。
+   * @param cb - 收到最大化态变更时的回调函数
+   * @returns 幂等的取消订阅函数；重复调用安全
+   */
+  onWindowMaximized?(cb: (event: WindowMaximizedEvent) => void): () => void;
+
+  /** 最小化当前桌面主窗口至任务栏（Windows / Linux 自绘窗口控制键）。 */
+  minimizeWindow?(): Promise<void>;
+
+  /** 切换当前桌面主窗口最大化/还原态（Windows / Linux 自绘窗口控制键）。 */
+  toggleMaximizeWindow?(): Promise<boolean>;
+
+  /** 请求关闭当前桌面主窗口（Windows / Linux 下触发隐藏至托盘或降级最小化，非直接退出）。 */
+  closeWindow?(): Promise<void>;
 }

@@ -7,6 +7,10 @@ import { useLocation, useNavigate } from '@tanstack/react-router';
 import { m, type Transition } from 'motion/react';
 import { ArrowLeft, FolderOpen, PanelLeftOpen, PanelRightClose, PanelRightOpen } from 'lucide-react';
 import { SessionSkillsPopover } from '@/components/layout/SessionSkillsPopover';
+import {
+  WindowControls,
+  shouldRenderCustomWindowControls,
+} from '@/components/layout/WindowControls';
 import { BlurSwapText } from '@/components/ui/blur-swap-text';
 import { InlineTitleEditor } from '@/components/ui/inline-title-editor';
 import { ProjectMountCapsule } from '@/features/project-library';
@@ -48,6 +52,13 @@ export interface TitleBarProps {
   onOpenSidebar?: () => void;
   /** 可选右侧扩展操作插槽（遵循极简视觉约束，仅放置轻量图标控件）。 */
   rightExtra?: React.ReactNode;
+  /**
+   * Windows / Linux 无边框桌面端是否在顶栏最右侧渲染自绘窗口控制三键；
+   * 当全高 RSide 展开占据窗口右上角时置为 `false`，交由 RSide 卡片顶栏承接。
+   *
+   * @defaultValue true
+   */
+  showWindowControls?: boolean;
   /** 可选追加至标题栏 `<header>` 容器的自定义类名。 */
   className?: string;
 }
@@ -73,6 +84,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({
   board,
   onOpenSidebar,
   rightExtra,
+  showWindowControls = true,
   className,
 }) => {
   const location = useLocation();
@@ -83,6 +95,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({
   const toggleRight = useUiStore((s) => s.toggleRight);
   const localSessionAliases = useUiStore((s) => s.localSessionAliases);
   const editSessionModalId = useUiStore((s) => s.editSessionModalId);
+  const isWindowFullscreen = useUiStore((s) => s.isWindowFullscreen);
 
   const archivingSessionIds = useArchiveStore((s) => s.archivingSessionIds);
   const activeNodeId = useConnectionStore((s) => s.activeNodeId);
@@ -95,7 +108,9 @@ export const TitleBar: React.FC<TitleBarProps> = ({
 
   const isElectron = capabilities.runtime === 'electron';
   const macWindow = isElectron && isMacPlatform();
-  const showExpandButton = isNarrowViewport || (!macWindow && !sidebarOpen);
+  const hasMacTrafficLights = macWindow && !isWindowFullscreen;
+  // 宽屏下全平台均由 WorkbenchShell 左上角固定折叠键接管；仅窄屏抽屉模式在顶栏内渲染展开键。
+  const showExpandButton = isNarrowViewport;
 
   const pathname = location.pathname;
   const isSettingsRoute = pathname.endsWith('/settings');
@@ -216,9 +231,11 @@ export const TitleBar: React.FC<TitleBarProps> = ({
   const showRightActions = !isWorkspaceRoute && !isSettingsRoute && !isConnectRoute;
   const boardLabel = board?.expanded ? '隐藏看板' : '显示看板';
   const rightActionsDisabled = !isSessionRoute;
+  const hasCustomWindowControls = showWindowControls && shouldRenderCustomWindowControls();
 
-  // macOS 固定折叠键到 x=124，留 8px 间隔，扣除 header 自带的 16px 左内边距。
-  const minimumOffset = macWindow && !isNarrowViewport ? 116 : 0;
+  // 仅 macOS 非全屏存在左上角红绿灯时，固定折叠键位于 x=92..124，留 8px 间隔并扣除 header 自带 16px 左内边距。
+  // macOS 全屏与 Windows/Linux/Web 下固定折叠键居中于 52px ActivityBar（left=10..42），无需额外避让。
+  const minimumOffset = hasMacTrafficLights && !isNarrowViewport ? 116 : 0;
   const titleX = Math.max(minimumOffset, navigation?.width ?? 0);
   const headerStyle: React.CSSProperties = isElectron
     ? ({
@@ -232,11 +249,11 @@ export const TitleBar: React.FC<TitleBarProps> = ({
       data-slot="title-bar"
       style={headerStyle}
       className={cn(
-        'relative flex shrink-0 items-center justify-between gap-3 pl-4 pr-6 select-none',
+        'relative flex shrink-0 items-center justify-between gap-3 pl-4 select-none',
+        hasCustomWindowControls ? 'pr-3' : 'pr-6',
+        // Electron 下 52px 顶栏内容直接垂直居中（中线 y=26px），与 macOS 原生红绿灯（y=19、高 14px）对齐。
         isElectron ? 'verdor-drag-region h-[52px]' : 'h-12',
-        // 原生红绿灯 y=24、高 14px；52px 顶栏上内边距 10px 后中线同为 y=31。
-        macWindow && 'pt-2.5',
-        macWindow && isNarrowViewport && 'pl-[92px]',
+        hasMacTrafficLights && isNarrowViewport && 'pl-[92px]',
         className,
       )}
     >
@@ -443,6 +460,13 @@ export const TitleBar: React.FC<TitleBarProps> = ({
               )}
             </button>
           </>
+        ) : null}
+
+        {hasCustomWindowControls ? (
+          <WindowControls
+            size="topbar"
+            withDivider={showRightActions || Boolean(rightExtra)}
+          />
         ) : null}
       </div>
     </header>

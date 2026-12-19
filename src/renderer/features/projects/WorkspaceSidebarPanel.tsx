@@ -173,11 +173,13 @@ export const WorkspaceSidebarPanel: React.FC<WorkspaceSidebarPanelProps> = ({
 
   const capabilities = getPlatformCapabilities();
   const isElectron = capabilities.runtime === 'electron';
+  const isWindowFullscreen = useUiStore((s) => s.isWindowFullscreen);
   const commandPaletteHint = React.useMemo(
     () => (isMacPlatform() ? '⌘K' : 'Ctrl+K'),
     [],
   );
-  const showTrafficLightSpacer = isElectron && !integrated;
+  const showTrafficLightSpacer =
+    isElectron && isMacPlatform() && !isWindowFullscreen && !integrated;
   const enableHeaderDragRegion = isElectron && !inDrawer && !isPeek;
   const canResize = integrated && !inDrawer && !isPeek;
 
@@ -395,16 +397,19 @@ export const WorkspaceSidebarPanel: React.FC<WorkspaceSidebarPanelProps> = ({
       )}
     >
       {integrated ? (
-        <div aria-hidden="true" className="verdor-drag-region h-[52px] shrink-0" />
+        <div
+          aria-hidden="true"
+          className={cn('verdor-drag-region shrink-0', isElectron ? 'h-[52px]' : 'h-12')}
+        />
       ) : null}
 
       {/* 1. 顶栏：纯净 Verdor 字标 + 新建工作区按钮 */}
       <div
         data-slot="workspace-sidebar-header"
         className={cn(
-          'flex shrink-0 items-center justify-between px-3',
+          'flex shrink-0 items-center justify-between',
           enableHeaderDragRegion && 'verdor-drag-region',
-          integrated ? 'mb-2 h-8' : showTrafficLightSpacer ? 'h-[52px] pt-2.5' : 'h-12',
+          integrated ? 'mb-2 h-8 pl-1 pr-2.5' : showTrafficLightSpacer ? 'h-[52px] px-3' : 'h-12 px-3',
         )}
         style={
           enableHeaderDragRegion
@@ -414,7 +419,8 @@ export const WorkspaceSidebarPanel: React.FC<WorkspaceSidebarPanelProps> = ({
       >
         <div
           className={cn(
-            'flex items-center px-1 py-1 select-none',
+            'flex items-center py-1 select-none',
+            !integrated && 'px-1',
             showTrafficLightSpacer && 'pl-[80px]',
           )}
         >
@@ -446,7 +452,7 @@ export const WorkspaceSidebarPanel: React.FC<WorkspaceSidebarPanelProps> = ({
             >
               <PanelLeftOpen className="size-4" strokeWidth={1.75} />
             </button>
-          ) : integrated && isElectron && isMacPlatform() ? null : (
+          ) : integrated ? null : (
             <button
               type="button"
               onClick={onCollapse ?? toggleSidebar}
@@ -461,7 +467,7 @@ export const WorkspaceSidebarPanel: React.FC<WorkspaceSidebarPanelProps> = ({
       </div>
 
       {/* 2. 搜索框 */}
-      <div className={integrated ? 'shrink-0 px-2 pb-1.5' : 'shrink-0 px-2.5 pb-2'}>
+      <div className={integrated ? 'shrink-0 pl-1 pr-2 pb-1.5' : 'shrink-0 px-2.5 pb-2'}>
         <div className="relative flex items-center">
           <Search
             className="pointer-events-none absolute left-2.5 size-3.5 text-muted-foreground"
@@ -497,7 +503,7 @@ export const WorkspaceSidebarPanel: React.FC<WorkspaceSidebarPanelProps> = ({
       </div>
 
       {/* 3. 中部唯一滚动区：虚拟工作区三段分组 */}
-      <div className="min-h-0 flex-1 overflow-y-auto no-scrollbar px-2 py-1">
+      <div className={cn('min-h-0 flex-1 overflow-y-auto no-scrollbar py-1', integrated ? 'pl-1 pr-2' : 'px-2')}>
         {loadingPresets && workspacePresets.length === 0 ? (
           <div className="px-2.5 py-6 text-[12px] text-muted-foreground">正在载入工作区…</div>
         ) : hasAnyMatches ? (
@@ -540,7 +546,7 @@ export const WorkspaceSidebarPanel: React.FC<WorkspaceSidebarPanelProps> = ({
       <div
         className={
           integrated
-            ? 'shrink-0 px-2 pt-2.5 pb-3'
+            ? 'shrink-0 pl-1 pr-2 pt-2.5 pb-3'
             : 'shrink-0 border-t border-sidebar-border p-2.5'
         }
       >

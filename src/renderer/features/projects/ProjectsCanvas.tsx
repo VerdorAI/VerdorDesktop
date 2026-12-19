@@ -12,6 +12,7 @@ import { useLocation, useNavigate } from '@tanstack/react-router';
 import { PanelLeftOpen, Pencil, Pin, Plus } from 'lucide-react';
 import type { RegisteredRepo__Output } from '@shared/types/index';
 import type { ProjectsCanvasMode, ProjectsCanvasTab, ProjectsSearch } from '@/app/routes';
+import { WindowControls } from '@/components/layout/WindowControls';
 import { Button } from '@/components/ui/button';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { isMacPlatform } from '@/lib/keybindings';
@@ -46,6 +47,18 @@ import { WorkspaceRelationBoard } from './WorkspaceRelationBoard';
 // ==============================
 // 私有分段常量
 // ==============================
+
+const NARROW_SIDEBAR_BREAKPOINT = 1024;
+
+function readViewportWidth(): number {
+  return typeof window === 'undefined' ? 1440 : window.innerWidth;
+}
+
+function subscribeViewportWidth(onResize: () => void): () => void {
+  if (typeof window === 'undefined') return () => {};
+  window.addEventListener('resize', onResize);
+  return () => window.removeEventListener('resize', onResize);
+}
 
 const TAB_OPTIONS: ReadonlyArray<{
   readonly value: ProjectsCanvasTab;
@@ -273,8 +286,17 @@ export const ProjectsCanvas: React.FC = () => {
     (s) => s.turnStatus === 'TURN_STATUS_RUNNING',
   ).length;
 
+  const viewportWidth = React.useSyncExternalStore(
+    subscribeViewportWidth,
+    readViewportWidth,
+    readViewportWidth,
+  );
   const isElectron = getPlatformCapabilities().runtime === 'electron';
-  const isMacElectron = isElectron && isMacPlatform();
+  const isWindowFullscreen = useUiStore((s) => s.isWindowFullscreen);
+  const hasMacTrafficLights = isElectron && isMacPlatform() && !isWindowFullscreen;
+  const isNarrowViewport = viewportWidth < NARROW_SIDEBAR_BREAKPOINT;
+  // 宽屏下全平台由 WorkbenchShell 左上角固定折叠键接管；仅窄屏抽屉模式在顶栏内渲染展开键。
+  const showExpandSidebarBtn = isNarrowViewport;
 
   // ---- 工作区操作处理 ----
 
@@ -477,20 +499,20 @@ export const ProjectsCanvas: React.FC = () => {
           data-slot="projects-topbar"
           style={isElectron ? ({ WebkitAppRegion: 'drag' } as React.CSSProperties) : undefined}
           className={cn(
-            'flex h-[52px] shrink-0 items-center justify-between gap-3 bg-sidebar px-4',
-            isElectron && 'verdor-drag-region pt-2.5',
-            isMacElectron && !sidebarOpen && 'pl-[136px]',
+            'flex shrink-0 items-center justify-between gap-3 bg-sidebar px-4',
+            isElectron ? 'verdor-drag-region h-[52px]' : 'h-12',
+            hasMacTrafficLights && isNarrowViewport && 'pl-[92px]',
           )}
         >
           <div className="flex min-w-0 items-center gap-2.5">
-            {!sidebarOpen && !isMacElectron ? (
+            {showExpandSidebarBtn ? (
               <button
                 type="button"
                 onClick={toggleSidebar}
                 aria-label="展开侧边栏"
                 title="展开侧边栏 (⌘\)"
                 style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
-                className="flex size-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground tx-fast hover:bg-sidebar-accent hover:text-foreground"
+                className="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground tx-fast hover:bg-sidebar-accent hover:text-foreground"
               >
                 <PanelLeftOpen className="size-4" strokeWidth={1.75} />
               </button>
@@ -505,10 +527,14 @@ export const ProjectsCanvas: React.FC = () => {
               Beta
             </span>
           </div>
-          <div style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}>
+          <div
+            className="flex shrink-0 items-center gap-1"
+            style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
+          >
             <Button type="button" size="sm" onClick={() => setCreateWsOpen(true)}>
               新建工作区
             </Button>
+            <WindowControls size="topbar" withDivider />
           </div>
         </header>
 
@@ -538,25 +564,25 @@ export const ProjectsCanvas: React.FC = () => {
       aria-label={activeWorkspace.name}
       className="flex h-full min-h-0 min-w-0 flex-1 flex-col bg-sidebar text-foreground select-none"
     >
-      {/* 1. 单层 52px 无硬底线顶栏（带显性 Beta 标识） */}
+      {/* 1. 单层无硬底线顶栏（带显性 Beta 标识） */}
       <header
         data-slot="projects-topbar"
         style={isElectron ? ({ WebkitAppRegion: 'drag' } as React.CSSProperties) : undefined}
         className={cn(
-          'flex h-[52px] shrink-0 items-center justify-between gap-3 bg-sidebar pr-4.5 pl-4',
-          isElectron && 'verdor-drag-region pt-2.5',
-          isMacElectron && !sidebarOpen && 'pl-[136px]',
+          'flex shrink-0 items-center justify-between gap-3 bg-sidebar pr-4.5 pl-4',
+          isElectron ? 'verdor-drag-region h-[52px]' : 'h-12',
+          hasMacTrafficLights && isNarrowViewport && 'pl-[92px]',
         )}
       >
         <div className="flex min-w-0 items-center gap-2.5">
-          {!sidebarOpen && !isMacElectron ? (
+          {showExpandSidebarBtn ? (
             <button
               type="button"
               onClick={toggleSidebar}
               aria-label="展开侧边栏"
               title="展开侧边栏 (⌘\)"
               style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
-              className="flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground tx-fast hover:bg-sidebar-accent hover:text-foreground"
+              className="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground tx-fast hover:bg-sidebar-accent hover:text-foreground"
             >
               <PanelLeftOpen className="size-4" strokeWidth={1.75} />
             </button>
@@ -629,6 +655,7 @@ export const ProjectsCanvas: React.FC = () => {
           >
             新建对话
           </Button>
+          <WindowControls size="topbar" withDivider />
         </div>
       </header>
 

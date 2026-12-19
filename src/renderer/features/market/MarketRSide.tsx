@@ -49,6 +49,10 @@ import { VerdorMarkdown } from '@/components/markdown';
 import { Button } from '@/components/ui/button';
 import { PluginTrustCard } from '@/features/plugins';
 import { SheetContentLoading } from '@/features/right-side/SheetContentLoading';
+import {
+  WindowControls,
+  shouldRenderCustomWindowControls,
+} from '@/components/layout/WindowControls';
 import { cn } from '@/lib/utils';
 import {
   buildMarketItemKey,
@@ -84,6 +88,7 @@ export interface MarketRSideProps {
   readonly workspaceRoot: string;
   readonly wideRead: boolean;
   readonly isMobile: boolean;
+  readonly showWindowControls?: boolean;
   readonly onToggleWideRead: () => void;
   readonly onClose: () => void;
   readonly onSelect: (next: MarketSelection | null) => void;
@@ -97,6 +102,7 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
   workspaceRoot,
   wideRead,
   isMobile,
+  showWindowControls = false,
   onToggleWideRead,
   onClose,
   onSelect,
@@ -1417,6 +1423,8 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
     );
   };
 
+  const hasCustomWindowControls = showWindowControls && shouldRenderCustomWindowControls();
+
   return (
     <div
       data-slot="market-rside"
@@ -1424,7 +1432,17 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
       className="flex h-full min-h-0 flex-col overflow-hidden bg-card text-foreground select-none"
     >
       {/* 详情卡顶部固定栏 */}
-      <header className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border/80 px-4">
+      <header
+        style={
+          hasCustomWindowControls
+            ? ({ WebkitAppRegion: 'drag' } as React.CSSProperties)
+            : undefined
+        }
+        className={cn(
+          'flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border/80 px-4',
+          hasCustomWindowControls && 'verdor-drag-region pr-2.5',
+        )}
+      >
         <div className="flex min-w-0 items-center gap-2">
           {isMobile ? (
             <button
@@ -1476,6 +1494,7 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
           >
             <X className="size-4" strokeWidth={1.75} />
           </button>
+          {hasCustomWindowControls ? <WindowControls size="card" withDivider /> : null}
         </div>
       </header>
 

@@ -8,6 +8,10 @@ import {
   startPendingLabelDrag,
   useActiveLabelDrag,
 } from '@/components/label-drag';
+import {
+  WindowControls,
+  shouldRenderCustomWindowControls,
+} from '@/components/layout/WindowControls';
 import { cn } from '@/lib/utils';
 import { useBrowserStore } from '@/stores/browser.store';
 import {
@@ -71,6 +75,12 @@ export interface RightSideCardHeaderProps {
   /** 是否处于宽屏基础宽度内嵌直显双栏态。 */
   inlineDetail?: boolean;
 
+  /**
+   * Windows / Linux 无边框桌面端是否在本卡片右上角渲染窗口控制三键
+   * （全高 RSide 展开时由占据窗口右上角的卡片承接）。
+   */
+  showWindowControls?: boolean;
+
   /** 绑定至 Sheet 分层标题区域 DOM 的 Ref，供 `RightSideCard` 原地驱动命令式局部模糊动效。 */
   headerTitleRef: React.RefObject<HTMLDivElement | null>;
 }
@@ -104,6 +114,7 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
   isMobileViewport,
   isMobileFullscreenSheet,
   inlineDetail = false,
+  showWindowControls = false,
   headerTitleRef,
 }) => {
   const rightSidePluginSlots = useUiStore((s) => s.rightSidePluginSlots);
@@ -279,6 +290,7 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
           (effectiveActiveTab === 'git' && Boolean(pane.selectedItemPath)) ||
           (effectiveActiveTab === 'browser' && Boolean(browserActiveTab)))));
   const activeLabelDrag = useActiveLabelDrag();
+  const hasCustomWindowControls = showWindowControls && shouldRenderCustomWindowControls();
 
   return (
     <>
@@ -329,7 +341,15 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
       ) : (
         <header
           data-pane-header={paneIdx}
-          className="relative flex h-11 shrink-0 items-center justify-between gap-1.5 border-b border-border px-2.5 select-none"
+          style={
+            hasCustomWindowControls
+              ? ({ WebkitAppRegion: 'drag' } as React.CSSProperties)
+              : undefined
+          }
+          className={cn(
+            'relative flex h-11 shrink-0 items-center justify-between gap-1.5 border-b border-border px-2.5 select-none',
+            hasCustomWindowControls && 'verdor-drag-region',
+          )}
         >
           {/* 可横向滚动的可关闭与可拖拽分栏模块/插件标签列表 */}
           <div
@@ -538,6 +558,8 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
                 <X className="size-4" strokeWidth={1.75} aria-hidden="true" />
               </button>
             ) : null}
+
+            {hasCustomWindowControls ? <WindowControls size="card" withDivider /> : null}
           </div>
         </header>
       )}

@@ -45,6 +45,16 @@ export const IPC_INVOKE = {
   dialogSelectDirectory: 'verdor:dialog:select-directory',
   /** 桌面配置与档案：打开原生系统单文件选择对话框并返回所选文件路径（用于临时查看外部文件）。 */
   dialogSelectFile: 'verdor:dialog:select-file',
+  /** 窗口状态：查询当前主窗口是否处于系统原生全屏态（用于 macOS 全屏隐藏红绿灯后的顶栏重排）。 */
+  windowGetFullscreen: 'verdor:window:get-fullscreen',
+  /** 窗口状态：查询当前主窗口是否处于最大化态（用于 Windows/Linux 自绘最大化/还原图标同步）。 */
+  windowGetMaximized: 'verdor:window:get-maximized',
+  /** 窗口控制：最小化当前主窗口至任务栏。 */
+  windowMinimize: 'verdor:window:minimize',
+  /** 窗口控制：切换当前主窗口最大化/还原态。 */
+  windowToggleMaximize: 'verdor:window:toggle-maximize',
+  /** 窗口控制：请求关闭当前主窗口（Windows/Linux 下依托盘可用性隐藏至系统托盘或降级最小化）。 */
+  windowClose: 'verdor:window:close',
 
   /** NodeService：列出或强制重新探测当前节点可用的 Agent Harness 列表。 */
   nodeListHarnesses: 'verdor:node:list-harnesses',
@@ -566,6 +576,10 @@ export const IPC_EVENTS = {
   deepLinkReceived: 'verdor:event:deep-link',
   /** 主窗口可靠可见性生命周期变更事件（仅响应最小化/隐藏/恢复/展示，绝不将失焦视作不可见，BUG 0087）。 */
   windowVisibility: 'verdor:event:window-visibility',
+  /** 主窗口原生全屏态进入/退出变更事件（用于 macOS 全屏隐藏红绿灯后的顶栏控件归位）。 */
+  windowFullscreen: 'verdor:event:window-fullscreen',
+  /** 主窗口最大化/还原态变更事件（用于 Windows/Linux 自绘窗口控制按钮图标实时同步）。 */
+  windowMaximized: 'verdor:event:window-maximized',
   /** 本机电脑控制租约状态与能力变更推送事件。 */
   computerStateChanged: 'verdor:event:computer-state',
   /** 本机电脑控制人工接管与 120 秒交还提醒横幅状态推送事件。 */

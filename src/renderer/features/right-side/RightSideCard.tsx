@@ -221,6 +221,7 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
   className,
 }) => {
   const pane = useUiStore((s) => s.panes[paneIdx]);
+  const siblingPaneSheetOpen = useUiStore((s) => Boolean(s.panes[paneIdx === 0 ? 1 : 0]?.sheetOpen));
   const activeSessionId = useSessionStore((s) => s.activeSessionId);
   const rightBaseWidth = useUiStore((s) => s.rightBaseWidth);
   const rightSplit = useUiStore((s) => s.rightSplit);
@@ -282,6 +283,11 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
   const isInlineDetail =
     !isMobileViewport && isRightInlineDetailWidth(effectiveBaseWidth, effectiveViewportWidth);
   const isOverlaySheet = pane.sheetOpen && !isInlineDetail;
+  const siblingOverlaySheetOpen = Boolean(rightSplit && siblingPaneSheetOpen && !isInlineDetail);
+  // Windows / Linux 无边框桌面态下，RSide 全高悬浮卡占据窗口右上角：
+  // 常规与 1:2 分屏由 pane 0 承载窗口控制三键；若 pane 1 展开全高覆盖式 Sheet 遮挡 pane 0，则自动接力至 pane 1。
+  const ownsWindowControls =
+    !isMobileViewport && (paneIdx === 0 ? !siblingOverlaySheetOpen : isOverlaySheet);
 
   const sheetExpand = useSheetExpandPhase({
     cardRef,
@@ -687,6 +693,7 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
         isMobileViewport={isMobileViewport}
         isMobileFullscreenSheet={isMobileFullscreenSheet}
         inlineDetail={isInlineDetail}
+        showWindowControls={ownsWindowControls}
         headerTitleRef={headerTitleRef}
       />
 

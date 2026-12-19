@@ -80,6 +80,38 @@ export function registerConnectionIpc(
     openSinglePathDialog(['openDirectory', 'createDirectory']),
   );
   ipcMain.handle(IPC_INVOKE.dialogSelectFile, () => openSinglePathDialog(['openFile']));
+  ipcMain.handle(IPC_INVOKE.windowGetFullscreen, (evt) => {
+    const win = BrowserWindow.fromWebContents(evt.sender);
+    return Boolean(win && !win.isDestroyed() && win.isFullScreen());
+  });
+  ipcMain.handle(IPC_INVOKE.windowGetMaximized, (evt) => {
+    const win = BrowserWindow.fromWebContents(evt.sender);
+    return Boolean(win && !win.isDestroyed() && win.isMaximized());
+  });
+  ipcMain.handle(IPC_INVOKE.windowMinimize, (evt) => {
+    const win = BrowserWindow.fromWebContents(evt.sender);
+    if (win && !win.isDestroyed()) {
+      win.minimize();
+    }
+  });
+  ipcMain.handle(IPC_INVOKE.windowToggleMaximize, (evt) => {
+    const win = BrowserWindow.fromWebContents(evt.sender);
+    if (!win || win.isDestroyed()) {
+      return false;
+    }
+    if (win.isMaximized()) {
+      win.unmaximize();
+      return false;
+    }
+    win.maximize();
+    return true;
+  });
+  ipcMain.handle(IPC_INVOKE.windowClose, (evt) => {
+    const win = BrowserWindow.fromWebContents(evt.sender);
+    if (win && !win.isDestroyed()) {
+      win.close();
+    }
+  });
 
   // NodeService 能力探测、预热、托管安装与流式认证
   ipcMain.handle(IPC_INVOKE.nodeListHarnesses, (_evt, forceProbe?: boolean) =>
@@ -197,6 +229,11 @@ export function registerConnectionIpc(
     IPC_INVOKE.preferencesUpdate,
     IPC_INVOKE.dialogSelectDirectory,
     IPC_INVOKE.dialogSelectFile,
+    IPC_INVOKE.windowGetFullscreen,
+    IPC_INVOKE.windowGetMaximized,
+    IPC_INVOKE.windowMinimize,
+    IPC_INVOKE.windowToggleMaximize,
+    IPC_INVOKE.windowClose,
     IPC_INVOKE.nodeListHarnesses,
     IPC_INVOKE.nodeWarmupHarness,
     IPC_INVOKE.nodeInstallHarnessStart,

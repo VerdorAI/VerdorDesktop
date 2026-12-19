@@ -14,6 +14,8 @@ import { IPC_EVENTS, IPC_INVOKE } from '../../shared/contracts/channels';
 import type {
   QuitGuardState,
   VerdorDesktopApi,
+  WindowFullscreenEvent,
+  WindowMaximizedEvent,
   WindowVisibilityEvent,
 } from '../../shared/contracts/desktop-api';
 import type {
@@ -98,6 +100,13 @@ export type ConnectionPreloadApi = Pick<
   | 'onStreamError'
   | 'onQuitGuardState'
   | 'onWindowVisibility'
+  | 'getWindowFullscreen'
+  | 'onWindowFullscreen'
+  | 'getWindowMaximized'
+  | 'onWindowMaximized'
+  | 'minimizeWindow'
+  | 'toggleMaximizeWindow'
+  | 'closeWindow'
 >;
 
 /**
@@ -154,4 +163,13 @@ export const connectionApi: ConnectionPreloadApi = {
   onQuitGuardState: (cb) => subscribeIpcEvent<QuitGuardState>(IPC_EVENTS.quitGuardState, cb),
   onWindowVisibility: (cb) =>
     subscribeIpcEvent<WindowVisibilityEvent>(IPC_EVENTS.windowVisibility, cb),
+  getWindowFullscreen: () => ipcRenderer.invoke(IPC_INVOKE.windowGetFullscreen),
+  onWindowFullscreen: (cb) =>
+    subscribeIpcEvent<WindowFullscreenEvent>(IPC_EVENTS.windowFullscreen, cb),
+  getWindowMaximized: () => ipcRenderer.invoke(IPC_INVOKE.windowGetMaximized),
+  onWindowMaximized: (cb) =>
+    subscribeIpcEvent<WindowMaximizedEvent>(IPC_EVENTS.windowMaximized, cb),
+  minimizeWindow: () => ipcRenderer.invoke(IPC_INVOKE.windowMinimize),
+  toggleMaximizeWindow: () => ipcRenderer.invoke(IPC_INVOKE.windowToggleMaximize),
+  closeWindow: () => ipcRenderer.invoke(IPC_INVOKE.windowClose),
 };

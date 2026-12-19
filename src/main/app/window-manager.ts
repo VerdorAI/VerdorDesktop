@@ -15,7 +15,11 @@ import {
 } from 'electron';
 import path from 'node:path';
 import { IPC_EVENTS } from '../../shared/contracts/channels';
-import type { WindowVisibilityEvent } from '../../shared/contracts/desktop-api';
+import type {
+  WindowFullscreenEvent,
+  WindowMaximizedEvent,
+  WindowVisibilityEvent,
+} from '../../shared/contracts/desktop-api';
 import type { BrowserSurfaceManager } from '../browser';
 import { OverlayPortalManager } from '../browser/overlay-portal-manager';
 import { OVERLAY_PORTAL_WINDOW_NAME } from '../../shared/types/browser';
@@ -76,6 +80,14 @@ export interface WindowManagerOptions {
    * 用于联动 Computer Use 外部悬浮胶囊显隐（前台时由主窗口 DockedRim 承接，后台/最小化时才显示顶部浮窗）。
    */
   onMainWindowForegroundChanged?: (foreground: boolean) => void;
+
+  /**
+   * 可选回调：判定用户关闭主窗口（点击关闭按钮或 `Alt+F4`）时的处置策略：
+   * - `'hide'`：隐藏窗口至系统托盘后台常驻（不退出进程）；
+   * - `'minimize'`：无托盘环境降级为最小化至任务栏（防窗口失踪）；
+   * - `'close'`：正常关闭窗口（如显式退出或 macOS）。
+   */
+  resolveCloseBehavior?: () => 'hide' | 'minimize' | 'close';
 }
 
 /**
@@ -104,6 +116,8 @@ export class WindowManager {
   private readonly overlayPortal: OverlayPortalManager;
   private readonly onMainWindowDetached?: () => void;
   private readonly onMainWindowForegroundChanged?: (foreground: boolean) => void;
+  private readonly resolveCloseBehavior?: () => 'hide' | 'minimize' | 'close';
+  private forceClosing = false;
   private mainWindow: BrowserWindow | null = null;
   private saveBoundsTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -118,6 +132,7 @@ export class WindowManager {
     this.overlayPortal = options.overlayPortal ?? new OverlayPortalManager();
     this.onMainWindowDetached = options.onMainWindowDetached;
     this.onMainWindowForegroundChanged = options.onMainWindowForegroundChanged;
+    this.resolveCloseBehavior = options.resolveCloseBehavior;
     this.preloadPath = options.preloadPath ?? path.join(__dirname, '../preload/index.cjs');
     this.rendererIndexPath =
       options.rendererIndexPath ?? path.join(__dirname, '../renderer/index.html');
@@ -259,6 +274,7 @@ export class WindowManager {
     const usePosition = saved && isBoundsVisibleOnAnyDisplay(saved);
 
     const isMac = process.platform === 'darwin';
+    const isLinux = process.platform === 'linux';
     const initialBgColor = this.resolveInitialBackgroundColor();
     const win = new BrowserWindow({
       width: saved?.width ?? DEFAULT_MAIN_WIDTH,
@@ -270,10 +286,13 @@ export class WindowManager {
       title: '幽篁 · Verdor',
       icon: this.windowIconPath,
       backgroundColor: initialBgColor,
-      // macOS 使用 hiddenInset 保留顶部拖拽栏并为左上角红绿灯留白（中心与顶栏内容同为 y≈31px）；
-      // Windows/Linux 保留系统标题栏但默认自动隐藏窗口内原生菜单栏（按 Alt 可临时呼出且完整保留快捷键，bugs/0094）。
-      titleBarStyle: isMac ? 'hiddenInset' : 'default',
-      trafficLightPosition: isMac ? { x: 20, y: 24 } : undefined,
+      // 跨平台无系统原生大标题栏策略：
+      // - macOS：`hiddenInset` 保留原生圆角与左上角红绿灯（中心与 52px 顶栏同为 y=26px）；
+      // - Windows：`titleBarStyle: 'hidden'` 去掉系统标题栏横条，同时保留 Win11 原生圆角、阴影与边缘缩放；
+      // - Linux：`frame: false` 在 X11 / Wayland 下彻底去除系统原生标题栏装饰条，由渲染层自绘右上角窗口控制三键。
+      frame: !isLinux,
+      titleBarStyle: isMac ? 'hiddenInset' : isLinux ? undefined : 'hidden',
+      trafficLightPosition: isMac ? { x: 20, y: 19 } : undefined,
       autoHideMenuBar: !isMac,
       webPreferences: this.createStrictWebPreferences(),
     });
@@ -328,6 +347,30 @@ export class WindowManager {
       win.webContents.send(IPC_EVENTS.windowVisibility, payload);
     };
 
+    const emitWindowFullscreen = (fullscreen: boolean): void => {
+      if (win.isDestroyed()) return;
+      if (typeof win.webContents?.send !== 'function') return;
+      const payload: WindowFullscreenEvent = { fullscreen };
+      win.webContents.send(IPC_EVENTS.windowFullscreen, payload);
+    };
+
+    const resolveWindowFullscreen = (): boolean => {
+      if (win.isDestroyed()) return false;
+      return typeof win.isFullScreen === 'function' ? win.isFullScreen() : false;
+    };
+
+    const emitWindowMaximized = (maximized: boolean): void => {
+      if (win.isDestroyed()) return;
+      if (typeof win.webContents?.send !== 'function') return;
+      const payload: WindowMaximizedEvent = { maximized };
+      win.webContents.send(IPC_EVENTS.windowMaximized, payload);
+    };
+
+    const resolveWindowMaximized = (): boolean => {
+      if (win.isDestroyed()) return false;
+      return typeof win.isMaximized === 'function' ? win.isMaximized() : false;
+    };
+
     const resolveWindowVisible = (): boolean => {
       if (win.isDestroyed()) return false;
       const minimized = typeof win.isMinimized === 'function' ? win.isMinimized() : false;
@@ -344,6 +387,8 @@ export class WindowManager {
       });
       win.webContents.on('did-finish-load', () => {
         emitWindowVisibility(resolveWindowVisible(), 'ready');
+        emitWindowFullscreen(resolveWindowFullscreen());
+        emitWindowMaximized(resolveWindowMaximized());
       });
       // BUG 0099: 监听渲染进程崩溃与无响应，落盘结构化诊断日志并提供带冷却保护的受控恢复。
       let lastCrashReloadMs = 0;
@@ -408,17 +453,51 @@ export class WindowManager {
       emitWindowVisibility(resolveWindowVisible(), 'show');
       emitForegroundChanged();
     });
+    win.on('enter-full-screen', () => {
+      emitWindowFullscreen(true);
+      emitWindowMaximized(false);
+    });
+    win.on('leave-full-screen', () => {
+      emitWindowFullscreen(false);
+      emitWindowMaximized(resolveWindowMaximized());
+    });
+    win.on('maximize', () => {
+      emitWindowMaximized(true);
+    });
+    win.on('unmaximize', () => {
+      emitWindowMaximized(false);
+    });
     win.on('focus', () => emitForegroundChanged());
     win.on('blur', () => emitForegroundChanged());
 
     win.on('resize', () => this.schedulePersistBounds(win));
     win.on('move', () => this.schedulePersistBounds(win));
-    win.on('close', () => {
+    win.on('close', (event) => {
       if (this.saveBoundsTimer) {
         clearTimeout(this.saveBoundsTimer);
         this.saveBoundsTimer = null;
       }
       this.persistBoundsNow(win);
+
+      if (this.forceClosing) {
+        return;
+      }
+      const behavior = this.resolveCloseBehavior?.() ?? 'close';
+      if (behavior === 'hide') {
+        event.preventDefault();
+        emitWindowVisibility(false, 'hide');
+        if (typeof win.hide === 'function') {
+          win.hide();
+        }
+        emitForegroundChanged();
+        return;
+      }
+      if (behavior === 'minimize') {
+        event.preventDefault();
+        if (typeof win.minimize === 'function') {
+          win.minimize();
+        }
+      }
     });
     win.on('closed', () => {
       if (this.mainWindow === win) {
@@ -459,7 +538,12 @@ export class WindowManager {
     }
     const main = this.getMainWindow();
     if (main) {
-      main.close();
+      this.forceClosing = true;
+      try {
+        main.close();
+      } finally {
+        this.forceClosing = false;
+      }
       this.mainWindow = null;
     }
   }

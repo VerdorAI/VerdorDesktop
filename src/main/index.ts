@@ -39,8 +39,10 @@ import {
   initDesktopMainLogger,
   installAppSessionPermissions,
   installQuitGuardHandlers,
+  isAppQuitting,
   logMainError,
   logMainInfo,
+  markAppQuitting,
   QuitGuardController,
   registerAppLifecycle,
   resolveAppResourceIconPath,
@@ -277,6 +279,12 @@ if (hasSingleInstanceLock) {
         computerController.setMainWindowForeground(foreground);
         notificationOrchestrator?.handleMainWindowForegroundChanged(foreground);
       },
+      resolveCloseBehavior: () => {
+        if (process.platform === 'darwin' || isAppQuitting()) {
+          return 'close';
+        }
+        return trayManager?.hasNativeTray() ? 'hide' : 'minimize';
+      },
     });
     deepLinkController.setFocusWindowHandler(() => {
       windowManager?.focusOrCreateMainWindow();
@@ -419,7 +427,10 @@ if (hasSingleInstanceLock) {
             : 'Dev Isolated'
           : undefined,
       onActivateMainWindow: () => windowManager?.focusOrCreateMainWindow(),
-      onQuitRequested: () => app.quit(),
+      onQuitRequested: () => {
+        markAppQuitting();
+        app.quit();
+      },
       onComputerTakeover: () => {
         void computerController.takeover();
       },
@@ -446,6 +457,7 @@ if (hasSingleInstanceLock) {
         broadcastToWindows(IPC_EVENTS.quitGuardState, state);
       },
       onConfirmQuit: () => {
+        markAppQuitting();
         app.quit();
       },
     });

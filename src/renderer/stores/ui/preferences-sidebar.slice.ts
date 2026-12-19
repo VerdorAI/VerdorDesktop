@@ -274,6 +274,8 @@ type PreferencesSidebarActions = Pick<
   | 'setRightDragging'
   | 'setHoverCardOpen'
   | 'setWindowVisible'
+  | 'setWindowFullscreen'
+  | 'setWindowMaximized'
   | 'syncSystemMediaQueries'
   | 'pushToast'
   | 'dismissToast'
@@ -1038,6 +1040,16 @@ export const createPreferencesSidebarSlice: StateCreator<
       resolvedMotionMode: get().resolvedMotionMode,
       isWindowVisible,
     });
+  },
+
+  setWindowFullscreen: (isWindowFullscreen) => {
+    if (get().isWindowFullscreen === isWindowFullscreen) return;
+    set({ isWindowFullscreen });
+  },
+
+  setWindowMaximized: (isWindowMaximized) => {
+    if (get().isWindowMaximized === isWindowMaximized) return;
+    set({ isWindowMaximized });
   },
 
   syncSystemMediaQueries: () => {

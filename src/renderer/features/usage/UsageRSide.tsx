@@ -34,6 +34,10 @@ import {
 import { SheetContentLoading } from '@/features/right-side/SheetContentLoading';
 import { useDeferredMount } from '@/lib/asyncRender';
 import { resolveEffectiveMotionMode } from '@/lib/motion';
+import {
+  WindowControls,
+  shouldRenderCustomWindowControls,
+} from '@/components/layout/WindowControls';
 import { cn } from '@/lib/utils';
 import { useUiStore } from '@/stores/ui.store';
 import { parseUsageScopeKey } from '@/stores/usage.store';
@@ -76,6 +80,7 @@ export interface UsageRSideProps {
   readonly error: string | null;
   readonly refreshing: boolean;
   readonly nowMs?: number;
+  readonly showWindowControls?: boolean;
   readonly onClose: () => void;
   readonly onRefreshProvider: (providerId: string) => void;
   readonly onOpenSession: (sessionId: string) => void;
@@ -133,6 +138,7 @@ export const UsageRSide: React.FC<UsageRSideProps> = ({
   error,
   refreshing,
   nowMs = Date.now(),
+  showWindowControls = false,
   onClose,
   onRefreshProvider,
   onOpenSession,
@@ -202,6 +208,8 @@ export const UsageRSide: React.FC<UsageRSideProps> = ({
   );
   const hasProviderTrend = providerTrendPoints.length > 0 && providerTrendTotal > 0;
 
+  const hasCustomWindowControls = showWindowControls && shouldRenderCustomWindowControls();
+
   return (
     <div
       data-slot="usage-rside"
@@ -209,7 +217,17 @@ export const UsageRSide: React.FC<UsageRSideProps> = ({
       className="flex h-full min-h-0 flex-col bg-card text-foreground select-none"
     >
       {/* 顶栏：去机械横线，品牌标 + 名称 + 套餐铭牌 + 脱敏账号与来源 */}
-      <header className="flex shrink-0 items-start justify-between gap-2.5 px-4.5 pt-4 pb-3">
+      <header
+        style={
+          hasCustomWindowControls
+            ? ({ WebkitAppRegion: 'drag' } as React.CSSProperties)
+            : undefined
+        }
+        className={cn(
+          'flex shrink-0 items-start justify-between gap-2.5 px-4.5 pt-4 pb-3',
+          hasCustomWindowControls && 'verdor-drag-region pr-2.5',
+        )}
+      >
         <div className="flex min-w-0 items-center gap-2.5">
           <AiBrandIcon
             brand={iconKey}
@@ -246,15 +264,18 @@ export const UsageRSide: React.FC<UsageRSideProps> = ({
           </div>
         </div>
 
-        <button
-          type="button"
-          data-slot="usage-rside-close-btn"
-          aria-label="关闭助手用量详情"
-          onClick={onClose}
-          className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground tx-fast hover:bg-accent hover:text-foreground cursor-pointer"
-        >
-          <X className="size-4" strokeWidth={1.75} />
-        </button>
+        <div className="flex shrink-0 items-center gap-0.5">
+          <button
+            type="button"
+            data-slot="usage-rside-close-btn"
+            aria-label="关闭助手用量详情"
+            onClick={onClose}
+            className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground tx-fast hover:bg-accent hover:text-foreground cursor-pointer"
+          >
+            <X className="size-4" strokeWidth={1.75} />
+          </button>
+          {hasCustomWindowControls ? <WindowControls size="card" withDivider /> : null}
+        </div>
       </header>
 
       {/* 主体滚动区 */}

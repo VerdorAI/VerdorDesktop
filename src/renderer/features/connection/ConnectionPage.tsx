@@ -13,7 +13,15 @@ import type { DaemonBootstrapState } from '@shared/contracts/desktop-api';
 import type { LocalRuntimeLaunchMode } from '@shared/types/index';
 import { AsyncActionButton, StatusIndicator } from '@/components/common';
 import { VerdorBrandIcon } from '@/components/icons';
+import { WindowControls } from '@/components/layout/WindowControls';
 import { Button } from '@/components/ui/button';
+import { useHasRootAmbientCanvas } from '@/app/layout/WorkbenchAmbientCanvas';
+import { isMacPlatform } from '@/lib/keybindings';
+import {
+  cancelStartupSplashHandoff,
+  completeStartupSplashHandoff,
+  registerStartupSplashHost,
+} from '@/lib/launchHandoff';
 import {
   CHOREO_SPLASH_EXIT_FADE_MS,
   CHOREO_SPLASH_SETTLE_HOLD_MS,
@@ -166,7 +174,9 @@ export const ConnectionPage: React.FC<ConnectionPageProps> = ({ onConnected, cla
   const [selectBinaryError, setSelectBinaryError] = React.useState<string | null>(null);
   const [forceBundledSyncPending, setForceBundledSyncPending] = React.useState(false);
   const manualNodesRef = React.useRef<HTMLElement | null>(null);
+  const splashEmblemRef = React.useRef<HTMLDivElement | null>(null);
   const splashPhaseRef = React.useRef<LaunchSplashPhase | null>(null);
+  const hasRootAmbient = useHasRootAmbientCanvas();
   const autoProbedRef = React.useRef(false);
   const autoBootstrapAttemptedRef = React.useRef(false);
 
@@ -427,6 +437,8 @@ export const ConnectionPage: React.FC<ConnectionPageProps> = ({ onConnected, cla
   }, [pendingDeepLinkDraft]);
 
   const isElectron = capabilities.runtime === 'electron';
+  const isWindowFullscreen = useUiStore((s) => s.isWindowFullscreen);
+  const hasMacTrafficLights = isElectron && isMacPlatform() && !isWindowFullscreen;
   const isWebRuntime = capabilities.runtime === 'web';
   const isConnected = connection.status === 'connected' && Boolean(activeNodeId);
   const canUseLocalRuntime = capabilities.canProbeLocalDaemon || capabilities.canSpawnSidecar;
@@ -441,46 +453,42 @@ export const ConnectionPage: React.FC<ConnectionPageProps> = ({ onConnected, cla
     (startupAutoConnecting && !isConnected) ||
     isBundledSyncActiveGate;
 
-  // 维护启卷接力态：一旦进入冷启动自动连接或随包服务同步更新，在就绪并完成满轨礼仪与柔和退场前
-  // 始终保持 LaunchSplash 挂载，杜绝闪现常规连接页导致 layoutId="verdor-launch-emblem" 共享元素断裂（spec/0020 条款 5–6）。
+  // 维护单一启卷接力状态机：在就绪并完成满轨礼仪（settling）与柔和退场（exiting）前
+  // 始终保持 LaunchSplash 挂载，并在退场完成瞬间同步捕获品牌印记坐标触发唯一一次路由交接（spec/0020 条款 5–6）。
   const [splashPhase, setSplashPhase] = React.useState<LaunchSplashPhase | null>(() =>
     isSplashWaiting ? 'connecting' : null,
   );
   splashPhaseRef.current = splashPhase;
 
+  const showAutoConnectSplash =
+    (!manualSelectOpen || isBundledSyncUpdating) &&
+    (isSplashWaiting || (isConnected && splashPhase !== null));
+
+  // 在 useLayoutEffect 中同步注册活跃启卷宿主，早于父级 AppRouterHost 的 useEffect，确保秒连也完整走完礼仪与 FLIP 交接。
+  React.useLayoutEffect(() => {
+    if (!showAutoConnectSplash) return undefined;
+    useUiStore.getState().markStartupIntroPending();
+    return registerStartupSplashHost();
+  }, [showAutoConnectSplash]);
+
+  // 1. 纯状态迁移：不在此 effect 中持有跨阶段定时器，避免 splashPhase 变更触发 cleanup 提前取消 settling 倒计时。
   React.useEffect(() => {
     if (manualSelectOpen && !isBundledSyncUpdating) {
       setSplashPhase(null);
-      return undefined;
+      return;
     }
     if (isSplashWaiting) {
       setSplashPhase('connecting');
-      useUiStore.getState().markStartupIntroPending();
-      return undefined;
+      return;
     }
     if (isConnected && splashPhase === 'connecting') {
       setSplashPhase('settling');
-      const holdMs =
-        effectiveMotion === 'off'
-          ? 0
-          : effectiveMotion === 'reduced'
-            ? CHOREO_SPLASH_SETTLE_HOLD_REDUCED_MS
-            : CHOREO_SPLASH_SETTLE_HOLD_MS;
-      if (holdMs === 0) {
-        setSplashPhase('exiting');
-        return undefined;
-      }
-      const exitTimer = window.setTimeout(() => {
-        setSplashPhase('exiting');
-      }, holdMs);
-      return () => window.clearTimeout(exitTimer);
+      return;
     }
     if (!isSplashWaiting && !isConnected && splashPhase !== null) {
       setSplashPhase(null);
     }
-    return undefined;
   }, [
-    effectiveMotion,
     isBundledSyncUpdating,
     isConnected,
     isSplashWaiting,
@@ -488,8 +496,28 @@ export const ConnectionPage: React.FC<ConnectionPageProps> = ({ onConnected, cla
     splashPhase,
   ]);
 
-  // 启卷退场兜底导航：覆盖从 /connect 手动重连本机并触发随包更新或忙碌确认后的收束场景，
-  // 待文案与光环完成柔和退场后若根路由尚未接管跳转，可靠推进至工作台避免停留退出态。
+  // 2. 满轨礼仪定时推进：仅在 settling 态计时，完整走完 160ms（reduced 80ms / off 0ms）后进入 exiting 柔和上隐。
+  React.useEffect(() => {
+    if (splashPhase !== 'settling' || !isConnected || isBundledSyncActiveGate) {
+      return undefined;
+    }
+    const holdMs =
+      effectiveMotion === 'off'
+        ? 0
+        : effectiveMotion === 'reduced'
+          ? CHOREO_SPLASH_SETTLE_HOLD_REDUCED_MS
+          : CHOREO_SPLASH_SETTLE_HOLD_MS;
+    if (holdMs === 0) {
+      setSplashPhase('exiting');
+      return undefined;
+    }
+    const exitTimer = window.setTimeout(() => {
+      setSplashPhase('exiting');
+    }, holdMs);
+    return () => window.clearTimeout(exitTimer);
+  }, [effectiveMotion, isBundledSyncActiveGate, isConnected, splashPhase]);
+
+  // 3. 退场收束唯一交接出口：文案与光环完成柔和上隐后，同步拍下品牌印记坐标并一次性切入目标工作台。
   React.useEffect(() => {
     if (splashPhase !== 'exiting' || !isConnected || !activeNodeId || isBundledSyncActiveGate) {
       return undefined;
@@ -501,14 +529,16 @@ export const ConnectionPage: React.FC<ConnectionPageProps> = ({ onConnected, cla
           ? CHOREO_SPLASH_SETTLE_HOLD_REDUCED_MS
           : CHOREO_SPLASH_EXIT_FADE_MS;
     const finishNavigation = () => {
-      if (onConnected) {
-        onConnected(activeNodeId);
-        return;
-      }
-      void navigate({
-        to: '/nodes/$nodeId',
-        params: { nodeId: activeNodeId },
-        replace: true,
+      completeStartupSplashHandoff(splashEmblemRef.current, () => {
+        if (onConnected) {
+          onConnected(activeNodeId);
+          return;
+        }
+        void navigate({
+          to: '/nodes/$nodeId',
+          params: { nodeId: activeNodeId },
+          replace: true,
+        });
       });
     };
     if (exitDelayMs === 0) {
@@ -552,10 +582,6 @@ export const ConnectionPage: React.FC<ConnectionPageProps> = ({ onConnected, cla
     dismissBundledSyncBusyGate();
   }, [dismissBundledSyncBusyGate]);
 
-  const showAutoConnectSplash =
-    (!manualSelectOpen || isBundledSyncUpdating) &&
-    (isSplashWaiting || (isConnected && splashPhase !== null));
-
   const dragBarStyle: React.CSSProperties | undefined = isElectron
     ? ({ WebkitAppRegion: 'drag' } as React.CSSProperties)
     : undefined;
@@ -570,16 +596,18 @@ export const ConnectionPage: React.FC<ConnectionPageProps> = ({ onConnected, cla
         data-slot="connection-page"
         data-startup-hydrating="true"
         className={cn(
-          'contain-panel relative flex h-full w-full flex-col overflow-hidden bg-background text-foreground select-none',
+          'contain-panel relative flex h-full w-full flex-col overflow-hidden text-foreground select-none',
+          hasRootAmbient ? 'bg-transparent' : 'bg-background',
           className,
         )}
       >
         <header
-          aria-hidden="true"
           data-slot="connect-title-bar"
           style={dragBarStyle}
-          className="absolute inset-x-0 top-0 z-[1] h-[52px]"
-        />
+          className="verdor-drag-region absolute inset-x-0 top-0 z-[1] flex h-[52px] items-center justify-end pr-3"
+        >
+          <WindowControls size="topbar" withDivider={false} />
+        </header>
       </div>
     );
   }
@@ -589,7 +617,8 @@ export const ConnectionPage: React.FC<ConnectionPageProps> = ({ onConnected, cla
       <div
         data-slot="connection-page"
         className={cn(
-          'contain-panel flex h-full w-full flex-col overflow-hidden bg-background text-foreground',
+          'contain-panel flex h-full w-full flex-col overflow-hidden text-foreground',
+          hasRootAmbient ? 'bg-transparent' : 'bg-background',
           className,
         )}
       >
@@ -597,11 +626,13 @@ export const ConnectionPage: React.FC<ConnectionPageProps> = ({ onConnected, cla
           launchMode={storedLaunchMode}
           isElectron={isElectron}
           phase={splashPhase ?? 'connecting'}
+          emblemRef={splashEmblemRef}
           bundledSync={bundledDaemonSync}
           onForceBundledSync={updater ? handleForceBundledSync : undefined}
           onSkipBusyBundledSync={handleSkipBusyBundledSync}
           forceSyncPending={forceBundledSyncPending}
           onSwitchOtherDevice={() => {
+            cancelStartupSplashHandoff();
             dismissBundledSyncBusyGate();
             setSplashPhase(null);
             setManualSelectOpen(true);
@@ -625,7 +656,8 @@ export const ConnectionPage: React.FC<ConnectionPageProps> = ({ onConnected, cla
         style={dragBarStyle}
         className={cn(
           'relative flex shrink-0 items-center justify-between gap-3 border-b border-border/60 bg-background px-4 text-foreground select-none',
-          isElectron ? 'h-[52px] pt-2.5 pl-[92px]' : 'h-12',
+          isElectron ? 'h-[52px]' : 'h-12',
+          hasMacTrafficLights && 'pl-[92px]',
         )}
       >
         <div className="flex min-w-0 items-center gap-2">
@@ -635,29 +667,32 @@ export const ConnectionPage: React.FC<ConnectionPageProps> = ({ onConnected, cla
           </span>
         </div>
 
-        {isConnected ? (
-          <div className="flex shrink-0 items-center gap-2" style={noDragStyle}>
-            <Button variant="outline" size="sm" onClick={handleReturnToWorkbench}>
-              <ArrowLeft className="size-3.5" strokeWidth={1.75} />
-              返回工作台
-            </Button>
-            <AsyncActionButton
-              variant="ghost"
-              size="sm"
-              loadingText="断开中…"
-              onClick={async () => {
-                await disconnect();
-              }}
-            >
-              <Unplug className="size-3.5" strokeWidth={1.75} />
-              断开
-            </AsyncActionButton>
-          </div>
-        ) : showWelcomeGuide ? (
-          <span className="hidden font-serif text-[12px] tracking-[0.14em] text-muted-foreground sm:inline">
-            纸墨轩 · 日和竹影
-          </span>
-        ) : null}
+        <div className="flex shrink-0 items-center gap-2" style={noDragStyle}>
+          {isConnected ? (
+            <>
+              <Button variant="outline" size="sm" onClick={handleReturnToWorkbench}>
+                <ArrowLeft className="size-3.5" strokeWidth={1.75} />
+                返回工作台
+              </Button>
+              <AsyncActionButton
+                variant="ghost"
+                size="sm"
+                loadingText="断开中…"
+                onClick={async () => {
+                  await disconnect();
+                }}
+              >
+                <Unplug className="size-3.5" strokeWidth={1.75} />
+                断开
+              </AsyncActionButton>
+            </>
+          ) : showWelcomeGuide ? (
+            <span className="hidden font-serif text-[12px] tracking-[0.14em] text-muted-foreground sm:inline">
+              纸墨轩 · 日和竹影
+            </span>
+          ) : null}
+          <WindowControls size="topbar" withDivider={isConnected || showWelcomeGuide} />
+        </div>
       </header>
 
       {showWelcomeGuide ? (

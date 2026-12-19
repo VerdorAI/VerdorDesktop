@@ -33,9 +33,12 @@
 
 export {
   acquireSingleInstanceLock,
+  isAppQuitting,
   isPreparedForUpdateQuit,
+  markAppQuitting,
   markPreparedForUpdateQuit,
   registerAppLifecycle,
+  resetAppQuittingForTest,
   resetPreparedForUpdateQuitForTest,
   type AppLifecycleDependencies,
 } from './lifecycle';

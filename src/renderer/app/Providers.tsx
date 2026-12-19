@@ -672,6 +672,46 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
           })
         : () => {};
 
+    const unsubWindowFullscreen =
+      typeof client.onWindowFullscreen === 'function'
+        ? client.onWindowFullscreen((event) => {
+            useUiStore.getState().setWindowFullscreen(Boolean(event.fullscreen));
+          })
+        : () => {};
+
+    const unsubWindowMaximized =
+      typeof client.onWindowMaximized === 'function'
+        ? client.onWindowMaximized((event) => {
+            useUiStore.getState().setWindowMaximized(Boolean(event.maximized));
+          })
+        : () => {};
+
+    if (isElectronRuntime && typeof client.getWindowFullscreen === 'function') {
+      void client
+        .getWindowFullscreen()
+        .then((fullscreen) => {
+          if (!cancelled) {
+            useUiStore.getState().setWindowFullscreen(Boolean(fullscreen));
+          }
+        })
+        .catch(() => {});
+    } else {
+      useUiStore.getState().setWindowFullscreen(false);
+    }
+
+    if (isElectronRuntime && typeof client.getWindowMaximized === 'function') {
+      void client
+        .getWindowMaximized()
+        .then((maximized) => {
+          if (!cancelled) {
+            useUiStore.getState().setWindowMaximized(Boolean(maximized));
+          }
+        })
+        .catch(() => {});
+    } else {
+      useUiStore.getState().setWindowMaximized(false);
+    }
+
     if (typeof document !== 'undefined') {
       document.addEventListener('visibilitychange', handleVisibilityChange);
     }
@@ -708,6 +748,8 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
       unsubRightSideBeforeUnload();
       unsubSessionFocus();
       unsubWindowVisibility();
+      unsubWindowFullscreen();
+      unsubWindowMaximized();
 
       if (focusRefreshTimer !== null) {
         clearTimeout(focusRefreshTimer);

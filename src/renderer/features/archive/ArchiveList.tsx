@@ -8,12 +8,12 @@ import { useConnectionStore } from '@/stores/connection.store';
 import { useSessionStore } from '@/stores/session.store';
 import { useUiStore } from '@/stores/ui.store';
 
-export function ArchiveToggle() {
+export function ArchiveToggle({ integrated = false }: { integrated?: boolean } = {}) {
   const { supported, viewing, setViewing, items, load } = useArchiveStore();
   const Icon = viewing ? ArrowLeft : Archive;
   return <button type="button" aria-pressed={viewing} disabled={!supported}
     title={supported ? undefined : '当前设备暂不支持归档'}
-    className="mx-2 flex shrink-0 cursor-pointer items-center gap-2 rounded-lg px-3 py-2 text-xs text-muted-foreground hover:bg-sidebar-accent disabled:opacity-50"
+    className={`${integrated ? 'ml-1 mr-2' : 'mx-2'} flex shrink-0 cursor-pointer items-center gap-2 rounded-lg px-3 py-2 text-xs text-muted-foreground hover:bg-sidebar-accent disabled:opacity-50`}
     onClick={() => {
       setViewing(!viewing);
       if (!viewing) void load().catch((error) => useUiStore.getState().pushToast(presentError(error).message, 'error'));
@@ -23,7 +23,13 @@ export function ArchiveToggle() {
   </button>;
 }
 
-export function ArchiveList({ onNavigateDone }: { onNavigateDone?: () => void }) {
+export function ArchiveList({
+  onNavigateDone,
+  integrated = false,
+}: {
+  onNavigateDone?: () => void;
+  integrated?: boolean;
+}) {
   const { items, loading } = useArchiveStore();
   const nodeId = useConnectionStore((s) => s.activeNodeId);
   const activeId = useSessionStore((s) => s.activeSessionId);
@@ -36,7 +42,7 @@ export function ArchiveList({ onNavigateDone }: { onNavigateDone?: () => void })
   React.useEffect(() => {
     hoverPlate.hide();
   }, [hoverPlate.hide, query, rows.length]);
-  return <section aria-label="归档箱" className="min-h-0 flex-1 overflow-y-auto px-2 no-scrollbar">
+  return <section aria-label="归档箱" className={`min-h-0 flex-1 overflow-y-auto no-scrollbar ${integrated ? 'pl-1 pr-2' : 'px-2'}`}>
     <h3 className="px-3 py-2 text-xs text-muted-foreground">归档箱 · {rows.length}</h3>
     {!rows.length && <p className="p-3 text-xs text-muted-foreground">{loading ? '加载中…' : query ? '没有匹配的归档对话' : '暂无归档对话'}</p>}
     {rows.length > 0 ? (

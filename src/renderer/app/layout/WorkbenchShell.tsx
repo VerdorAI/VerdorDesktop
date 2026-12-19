@@ -108,6 +108,7 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
   const rightDragging = useUiStore((s) => s.rightDragging);
   const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
   const isWindowVisible = useUiStore((s) => s.isWindowVisible);
+  const isWindowFullscreen = useUiStore((s) => s.isWindowFullscreen);
   const boardPane = useUiStore(activeBoardPane);
   const floatingVisible = useUiStore((s) => s.floatingBoardVisible);
   const toggleBoard = useUiStore((s) => s.toggleBoardVisibility);
@@ -425,7 +426,11 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
   const rightInset = target.right;
   const [rightEdgeX] = React.useState(() => motionValue(0));
   // 顶栏是窗口的一部分，不随会话栏的开关换底色或改变高度。
-  const macWorkbench = !isNarrowViewport && detectRuntime() === 'electron' && isMacPlatform();
+  const isElectron = detectRuntime() === 'electron';
+  const isMacElectron = isElectron && isMacPlatform();
+  const hasMacTrafficLights = isMacElectron && !isWindowFullscreen;
+  const macWorkbench = !isNarrowViewport && isMacElectron;
+  const showFixedSidebarToggle = !isNarrowViewport && !holdSidebarForWelcomeIntro;
   const sidebarToggleLabel = sidebarOpen ? '折叠侧边栏' : '展开侧边栏';
   const SidebarToggleIcon = sidebarOpen ? PanelLeftClose : PanelLeftOpen;
   const chatAvailWidth = Math.max(0, viewportWidth - navigationWidth - rightInset);
@@ -495,7 +500,10 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
       data-slot="workbench-shell"
       data-mobile-viewport={isMobileViewport ? 'true' : 'false'}
       data-mac-workbench={macWorkbench || undefined}
-      data-compact-navigation={(hasOwnTitleBar && navigationWidth === ACTIVITY_BAR_WIDTH) || undefined}
+      data-compact-navigation={
+        (hasMacTrafficLights && hasOwnTitleBar && navigationWidth === ACTIVITY_BAR_WIDTH) ||
+        undefined
+      }
       className={cn(
         'relative isolate h-screen w-screen overflow-hidden text-foreground',
         hasRootAmbient ? 'bg-transparent' : 'bg-background',
@@ -536,6 +544,7 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
                 controls: floating ? 'floating-board' : boardPane !== null ? `right-board-${boardPane}` : undefined,
                 onToggle: () => toggleBoard(floating),
               } : undefined}
+              showWindowControls={!showRightSide}
               isNarrowViewport={isNarrowViewport}
               onOpenSidebar={handleOpenSidebar}
             />
@@ -675,23 +684,31 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
                       onNavigateDone={() => useUiStore.getState().setSidebarPeekOpen(false)}
                     />
                   )
-              : undefined
+                : undefined
           }
         />
       ) : null}
 
-      {macWorkbench && !holdSidebarForWelcomeIntro ? (
-        <button
+      {showFixedSidebarToggle ? (
+        <m.button
           type="button"
           data-slot="workbench-sidebar-toggle"
+          data-placement={hasMacTrafficLights ? 'after-traffic-lights' : 'activity-bar'}
           aria-label={sidebarToggleLabel}
           aria-expanded={sidebarOpen}
           title={`${sidebarToggleLabel} (⌘\\)`}
+          initial={!animateStartupNavigationReveal ? false : { opacity: 0 }}
+          animate={{ opacity: 1 }}
+          transition={titleBarTransition}
           onClick={() => setSidebarOpen(!sidebarOpen)}
-          className="fixed top-[15px] left-[92px] z-[var(--z-side-float)] flex size-8 cursor-pointer items-center justify-center rounded-md text-muted-foreground tx-fast hover:bg-sidebar-accent hover:text-foreground [-webkit-app-region:no-drag]"
+          className={cn(
+            'fixed z-[var(--z-side-float)] flex size-8 cursor-pointer items-center justify-center rounded-md text-muted-foreground tx-fast hover:bg-sidebar-accent hover:text-foreground [-webkit-app-region:no-drag]',
+            isElectron ? 'top-[10px]' : 'top-[8px]',
+            hasMacTrafficLights ? 'left-[92px]' : 'left-[10px]',
+          )}
         >
           <SidebarToggleIcon className="size-4" strokeWidth={1.75} aria-hidden />
-        </button>
+        </m.button>
       ) : null}
 
       {isNarrowViewport ? (

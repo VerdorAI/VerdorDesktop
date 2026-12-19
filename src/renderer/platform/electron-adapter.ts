@@ -21,6 +21,8 @@ import type {
   QuitGuardState,
   VerdorClient,
   VerdorDesktopApi,
+  WindowFullscreenEvent,
+  WindowMaximizedEvent,
   WindowVisibilityEvent,
 } from '@shared/contracts/desktop-api';
 import {
@@ -1939,6 +1941,60 @@ export class ElectronIpcAdapter implements VerdorClient {
       return this.bridge.onWindowVisibility(cb);
     }
     return () => {};
+  }
+
+  /** 查询当前桌面窗口是否处于系统原生全屏模式。 */
+  async getWindowFullscreen(): Promise<boolean> {
+    if (typeof this.bridge.getWindowFullscreen === 'function') {
+      return Boolean(await this.bridge.getWindowFullscreen());
+    }
+    return false;
+  }
+
+  /** 订阅主窗口原生全屏态进入/退出事件，返回幂等注销函数。 */
+  onWindowFullscreen(cb: (event: WindowFullscreenEvent) => void): () => void {
+    if (typeof this.bridge.onWindowFullscreen === 'function') {
+      return this.bridge.onWindowFullscreen(cb);
+    }
+    return () => {};
+  }
+
+  /** 查询当前桌面窗口是否处于最大化态。 */
+  async getWindowMaximized(): Promise<boolean> {
+    if (typeof this.bridge.getWindowMaximized === 'function') {
+      return Boolean(await this.bridge.getWindowMaximized());
+    }
+    return false;
+  }
+
+  /** 订阅主窗口最大化/还原态变更事件，返回幂等注销函数。 */
+  onWindowMaximized(cb: (event: WindowMaximizedEvent) => void): () => void {
+    if (typeof this.bridge.onWindowMaximized === 'function') {
+      return this.bridge.onWindowMaximized(cb);
+    }
+    return () => {};
+  }
+
+  /** 最小化当前桌面主窗口至任务栏。 */
+  async minimizeWindow(): Promise<void> {
+    if (typeof this.bridge.minimizeWindow === 'function') {
+      await this.bridge.minimizeWindow();
+    }
+  }
+
+  /** 切换当前桌面主窗口最大化/还原态，返回切换后的最大化布尔值。 */
+  async toggleMaximizeWindow(): Promise<boolean> {
+    if (typeof this.bridge.toggleMaximizeWindow === 'function') {
+      return Boolean(await this.bridge.toggleMaximizeWindow());
+    }
+    return false;
+  }
+
+  /** 请求关闭当前桌面主窗口（Windows/Linux 下依托盘可用性隐藏至系统托盘或降级最小化）。 */
+  async closeWindow(): Promise<void> {
+    if (typeof this.bridge.closeWindow === 'function') {
+      await this.bridge.closeWindow();
+    }
   }
 }
 

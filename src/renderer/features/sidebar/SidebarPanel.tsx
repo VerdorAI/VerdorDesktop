@@ -160,6 +160,7 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
 
   const capabilities = getPlatformCapabilities();
   const isElectron = capabilities.runtime === 'electron';
+  const isWindowFullscreen = useUiStore((s) => s.isWindowFullscreen);
   const commandPaletteHint = React.useMemo(
     () => (isMacPlatform() ? '⌘K' : 'Ctrl+K'),
     [],
@@ -168,8 +169,8 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
     () => (isMacPlatform() ? '⌘N' : 'Ctrl+N'),
     [],
   );
-  // Electron macOS 红绿灯固定位于窗口左上角 (x=20, y=24，垂直中心 y≈31px)，无论是常驻浮动、Hover Peek 还是窄屏 Drawer 都需让位
-  const showTrafficLightSpacer = isElectron && !integrated;
+  // 仅 Electron macOS 非全屏窗口左上角存在原生红绿灯 (x=20, y=19，垂直中心 y=26px)，非集成态侧栏需为其让位
+  const showTrafficLightSpacer = isElectron && isMacPlatform() && !isWindowFullscreen && !integrated;
   const enableHeaderDragRegion = isElectron && !inDrawer && !isPeek;
 
   const handleOpenNewChat = React.useCallback(() => {
@@ -324,14 +325,19 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
         className,
       )}
     >
-      {integrated && <div aria-hidden="true" className="verdor-drag-region h-[52px] shrink-0" />}
+      {integrated && (
+        <div
+          aria-hidden="true"
+          className={cn('verdor-drag-region shrink-0', isElectron ? 'h-[52px]' : 'h-12')}
+        />
+      )}
       {/* 1. 固定顶栏（strict shrink-0） */}
       <div
         data-slot="sidebar-header"
         className={cn(
-          'flex shrink-0 items-center justify-between px-3',
+          'flex shrink-0 items-center justify-between',
           enableHeaderDragRegion && 'verdor-drag-region',
-          integrated ? 'h-8 mb-2' : isFloatingCard ? 'h-10' : showTrafficLightSpacer ? 'h-[52px] pt-2.5' : 'h-12',
+          integrated ? 'h-8 mb-2 pl-1 pr-2.5' : isFloatingCard ? 'h-10 px-3' : showTrafficLightSpacer ? 'h-[52px] px-3' : 'h-12 px-3',
         )}
         style={
           enableHeaderDragRegion
@@ -346,7 +352,7 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
             showTrafficLightSpacer && (isFloatingCard ? 'pl-[68px]' : 'pl-[80px]'),
           )}
         >
-          <div className="flex items-center px-1 py-1 select-none">
+          <div className={cn('flex items-center py-1 select-none', !integrated && 'px-1')}>
             <span
               data-slot="sidebar-brand-title"
               className="verdor-brand-script text-foreground"
@@ -381,7 +387,7 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
             >
               <PanelLeftOpen className="size-4" strokeWidth={1.75} />
             </button>
-          ) : integrated && isElectron && isMacPlatform() ? null : (
+          ) : integrated ? null : (
             <button
               type="button"
               onClick={onCollapse ?? toggleSidebar}
@@ -396,7 +402,7 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
       </div>
 
       {/* 2. 固定搜索框（非桌面集成模式保留市场与用量入口，strict shrink-0） */}
-      <div data-slot="sidebar-search" className={integrated ? 'shrink-0 px-2 pb-1.5' : 'shrink-0 space-y-1.5 px-2.5 pb-2'}>
+      <div data-slot="sidebar-search" className={integrated ? 'shrink-0 pl-1 pr-2 pb-1.5' : 'shrink-0 space-y-1.5 px-2.5 pb-2'}>
         <div className="relative flex items-center">
           <Search
             className="pointer-events-none absolute left-2.5 size-3.5 text-muted-foreground"
@@ -540,14 +546,15 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
 
       {/* 3. 中部唯一滚动区：归档列表或全部对话列表（隐藏滚动条） */}
       {viewingArchive ? <>
-        {integrated && <ArchiveToggle />}
-        <ArchiveList onNavigateDone={onNavigateDone} />
+        {integrated && <ArchiveToggle integrated />}
+        <ArchiveList integrated={integrated} onNavigateDone={onNavigateDone} />
       </> : (
         <ProjectTree
           onSelectSession={() => onNavigateDone?.()}
           onNewSessionInProject={() => onNavigateDone?.()}
           onOverlayLockChange={setTreeOverlayLocked}
           deferSelectNotifyMs={isPeek ? 220 : 0}
+          className={integrated ? 'pl-1 pr-2.5' : undefined}
         />
       )}
       {!integrated && <ArchiveToggle />}
@@ -555,7 +562,7 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
       {/* 4. 固定底部收口区（strict shrink-0） */}
       <div
         data-slot="sidebar-footer"
-        className={integrated ? 'shrink-0 px-2 pt-2.5 pb-3' : 'shrink-0 space-y-1.5 border-t border-sidebar-border p-2.5'}
+        className={integrated ? 'shrink-0 pl-1 pr-2 pt-2.5 pb-3' : 'shrink-0 space-y-1.5 border-t border-sidebar-border p-2.5'}
       >
         <div className="flex items-center justify-between gap-1 rounded-lg px-1 py-0.5">
           <NodeSwitcher

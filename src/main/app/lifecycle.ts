@@ -9,6 +9,28 @@ import type { WindowManager } from './window-manager';
 // ==============================
 
 let preparedForUpdateQuit = false;
+let appQuitting = false;
+
+/**
+ * `[Main]` 查询应用是否已进入显式退出阶段（如托盘右键「退出幽篁」、QuitGuard 或更新重启）。
+ */
+export function isAppQuitting(): boolean {
+  return appQuitting || preparedForUpdateQuit;
+}
+
+/**
+ * `[Main]` 标记应用进入显式退出阶段，放行主窗口关闭不再拦截为隐藏到托盘。
+ */
+export function markAppQuitting(): void {
+  appQuitting = true;
+}
+
+/**
+ * `[Main]` 重置退出态标记（仅用于单元测试隔离）。
+ */
+export function resetAppQuittingForTest(): void {
+  appQuitting = false;
+}
 
 /**
  * `[Main]` 标记主进程已完成更新退出前的边车停机与资源清理，让 `before-quit` 直接放行
@@ -50,6 +72,9 @@ export interface AppLifecycleDependencies {
 
   /** 可选的电脑控制辅助进程与窗口协调器销毁钩子，在退出与更新重启时调用。 */
   disposeComputerUse?: () => Promise<void> | void;
+
+  /** 可选的通知编排中枢与 macOS 灵动岛辅助程序销毁钩子，在退出与更新重启时调用。 */
+  disposeNotifications?: () => Promise<void> | void;
 }
 
 /**
@@ -159,6 +184,7 @@ export function registerAppLifecycle(deps: AppLifecycleDependencies): void {
   });
 
   app.on('before-quit', (event) => {
+    appQuitting = true;
     if (isShuttingDown) {
       return;
     }
@@ -172,6 +198,11 @@ export function registerAppLifecycle(deps: AppLifecycleDependencies): void {
       destroyAuxiliaryComputerWindows();
       try {
         void deps.disposeComputerUse?.();
+      } catch {
+        // 忽略清理异常，保持同步放行
+      }
+      try {
+        void deps.disposeNotifications?.();
       } catch {
         // 忽略清理异常，保持同步放行
       }
@@ -211,6 +242,7 @@ export function registerAppLifecycle(deps: AppLifecycleDependencies): void {
 
     void Promise.all([
       Promise.resolve(deps.disposeComputerUse?.()).catch(() => {}),
+      Promise.resolve(deps.disposeNotifications?.()).catch(() => {}),
       deps.connectionManager.shutdown().catch(() => {
         // 忽略关机阶段的传输清理错误，避免阻塞应用退出
       }),

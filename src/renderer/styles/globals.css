@@ -248,13 +248,13 @@ html:is([data-ui-scale="sm"], [data-ui-scale="lg"]) .text-\[26px\]:not(.verdor-m
   margin-bottom: 8px;
 }
 
-[data-mac-workbench] :is([data-slot="market-topbar"], [data-slot="usage-topbar"]) {
+[data-mac-workbench] :is([data-slot="market-topbar"], [data-slot="usage-topbar"], [data-slot="projects-topbar"]) {
   padding-left: 16px;
   background-color: var(--sidebar);
   border-bottom: 0;
 }
 
-[data-mac-workbench][data-compact-navigation] :is([data-slot="market-topbar"], [data-slot="usage-topbar"]) {
+[data-mac-workbench][data-compact-navigation] :is([data-slot="market-topbar"], [data-slot="usage-topbar"], [data-slot="projects-topbar"]) {
   padding-left: 80px;
 }
 

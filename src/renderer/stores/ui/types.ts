@@ -422,6 +422,10 @@ export interface UiStoreState {
 
   /** 当前桌面窗口是否处于聚焦且屏幕可见态（用于离屏动效节能降频）。 */
   isWindowVisible: boolean;
+  /** 当前 Electron 主窗口是否处于系统原生全屏态（用于 macOS 全屏隐藏红绿灯后的顶栏重排）。 */
+  isWindowFullscreen: boolean;
+  /** 当前 Electron 主窗口是否处于最大化态（用于 Windows/Linux 自绘窗口最大化/还原图标同步）。 */
+  isWindowMaximized: boolean;
   /** 当前展示中的 Toast 轻提示队列（最多保留最近 3 条）。 */
   toasts: UiToast[];
 
@@ -685,6 +689,10 @@ export interface UiStoreState {
 
   /** 更新窗口可见/聚焦状态并同步刷新 `html[data-motion]` 节能标志。 */
   setWindowVisible: (visible: boolean) => void;
+  /** 更新主窗口原生全屏态标志。 */
+  setWindowFullscreen: (fullscreen: boolean) => void;
+  /** 更新主窗口最大化态标志。 */
+  setWindowMaximized: (maximized: boolean) => void;
   /** 响应系统深色模式或减弱动效媒体查询变化，重新解析并同步文档属性。 */
   syncSystemMediaQueries: () => void;
   /** 推送一条 Toast 通知（保留最多最近 3 条），返回生成的通知 ID。 */

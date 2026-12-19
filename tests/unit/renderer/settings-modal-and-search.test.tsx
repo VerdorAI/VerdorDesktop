@@ -61,6 +61,7 @@ vi.mock('zustand', async () => {
 });
 
 import type { RegisteredRepo__Output } from '@shared/types/index';
+import { TitleBar } from '@/app/layout/TitleBar';
 import { WorkbenchShell } from '@/app/layout/WorkbenchShell';
 import { validateSettingsSearch } from '@/app/routes';
 import { SettingsPage } from '@/features/harness-config';
@@ -223,6 +224,138 @@ describe('Settings Modal 状态流转、快捷键与跨 7 域搜索', () => {
       expect(slot('content-corridor')?.props.style).toEqual({ marginLeft: 292, marginRight: 0 });
     } finally {
       shell.unmount();
+      setSimulatedRuntimeOverride(null);
+    }
+  });
+
+  it('macOS 全屏与 Windows / Linux 下折叠键居左与 ActivityBar 竖线居中对齐且不再预留红绿灯位', () => {
+    vi.stubGlobal('window', Object.assign(new EventTarget(), { innerWidth: 1440 }));
+    setSimulatedRuntimeOverride('electron');
+    const scenarios = [
+      { label: 'macOS 非全屏', platform: 'MacIntel', fullscreen: false, expectLeft: 'left-[92px]', expectPlacement: 'after-traffic-lights', expectTitleX: 116 },
+      { label: 'macOS 全屏', platform: 'MacIntel', fullscreen: true, expectLeft: 'left-[10px]', expectPlacement: 'activity-bar', expectTitleX: 52 },
+      { label: 'Windows', platform: 'Win32', fullscreen: false, expectLeft: 'left-[10px]', expectPlacement: 'activity-bar', expectTitleX: 52 },
+      { label: 'Linux', platform: 'Linux x86_64', fullscreen: false, expectLeft: 'left-[10px]', expectPlacement: 'activity-bar', expectTitleX: 52 },
+    ] as const;
+
+    try {
+      for (const s of scenarios) {
+        vi.stubGlobal('navigator', { platform: s.platform });
+        useUiStore.setState({
+          sidebarOpen: false,
+          startupIntroPending: false,
+          isWindowFullscreen: s.fullscreen,
+        });
+        const shell = mountHookHarness(hookBridge, WorkbenchShell, {});
+        const titleBar = mountHookHarness(hookBridge, TitleBar, {
+          navigation: { width: 52, transition: { duration: 0 } },
+        });
+        const slot = (name: string) =>
+          findElement(shell.getTree(), (el) => el.props['data-slot'] === name);
+        const titleSlot = (name: string) =>
+          findElement(titleBar.getTree(), (el) => el.props['data-slot'] === name);
+        try {
+          const toggle = slot('workbench-sidebar-toggle');
+          expect(toggle, `${s.label} 应渲染固定折叠键`).toBeTruthy();
+          expect(toggle?.props['data-placement'], s.label).toBe(s.expectPlacement);
+          expect(toggle?.props.className, s.label).toContain(s.expectLeft);
+          expect(toggle?.props.className, s.label).toContain('top-[10px]');
+          const leading = titleSlot('title-bar-leading');
+          expect(leading?.props.animate, s.label).toEqual({ x: s.expectTitleX });
+          // 宽屏下顶栏内不应重复渲染第二个展开侧边栏按钮
+          expect(
+            findElement(titleBar.getTree(), (el) => el.props['aria-label'] === '展开侧边栏'),
+            s.label,
+          ).toBeNull();
+        } finally {
+          titleBar.unmount();
+          shell.unmount();
+        }
+      }
+    } finally {
+      useUiStore.setState({ isWindowFullscreen: false });
+      setSimulatedRuntimeOverride(null);
+    }
+  });
+
+  it('Windows / Linux 下窗口控制三键随 RSide 展开动态移入 RSide 卡片，macOS 与 Web 不渲染', () => {
+    vi.stubGlobal('window', Object.assign(new EventTarget(), { innerWidth: 1440 }));
+    const prevPath = routerState.pathname;
+    routerState.pathname = '/nodes/node-1/sessions/sess-1';
+    try {
+      // 1. Windows Electron + RSide 关闭：TitleBar 展示窗口三键
+      setSimulatedRuntimeOverride('electron');
+      vi.stubGlobal('navigator', { platform: 'Win32' });
+      useUiStore.setState({ rightOpen: false, startupIntroPending: false });
+      const winCollapsedShell = mountHookHarness(hookBridge, WorkbenchShell, {});
+      try {
+        const titleBarEl = findElement(winCollapsedShell.getTree(), (el) => el.type === TitleBar);
+        expect(titleBarEl?.props.showWindowControls).toBe(true);
+      } finally {
+        winCollapsedShell.unmount();
+      }
+      const winTitleBar = mountHookHarness(hookBridge, TitleBar, { showWindowControls: true });
+      try {
+        const wcEl = findElement(
+          winTitleBar.getTree(),
+          (el) => typeof el.type === 'function' && (el.type as { displayName?: string }).displayName === 'WindowControls',
+        );
+        expect(wcEl).not.toBeNull();
+      } finally {
+        winTitleBar.unmount();
+      }
+
+      // 2. Linux Electron + RSide 展开：TitleBar 隐藏窗口三键，移交 RSide 卡片顶栏承接
+      vi.stubGlobal('navigator', { platform: 'Linux x86_64' });
+      useUiStore.setState({ rightOpen: true, startupIntroPending: false });
+      const linuxExpandedShell = mountHookHarness(hookBridge, WorkbenchShell, {});
+      try {
+        const titleBarEl = findElement(linuxExpandedShell.getTree(), (el) => el.type === TitleBar);
+        expect(titleBarEl?.props.showWindowControls).toBe(false);
+      } finally {
+        linuxExpandedShell.unmount();
+      }
+      const linuxTitleBarHidden = mountHookHarness(hookBridge, TitleBar, {
+        showWindowControls: false,
+      });
+      try {
+        const wcEl = findElement(
+          linuxTitleBarHidden.getTree(),
+          (el) => typeof el.type === 'function' && (el.type as { displayName?: string }).displayName === 'WindowControls',
+        );
+        expect(wcEl).toBeNull();
+      } finally {
+        linuxTitleBarHidden.unmount();
+      }
+
+      // 3. macOS Electron 与纯 Web：均不渲染自绘窗口三键
+      vi.stubGlobal('navigator', { platform: 'MacIntel' });
+      const macTitleBar = mountHookHarness(hookBridge, TitleBar, { showWindowControls: true });
+      try {
+        const wcEl = findElement(
+          macTitleBar.getTree(),
+          (el) => typeof el.type === 'function' && (el.type as { displayName?: string }).displayName === 'WindowControls',
+        );
+        expect(wcEl).toBeNull();
+      } finally {
+        macTitleBar.unmount();
+      }
+
+      setSimulatedRuntimeOverride('web');
+      vi.stubGlobal('navigator', { platform: 'Win32' });
+      const webTitleBar = mountHookHarness(hookBridge, TitleBar, { showWindowControls: true });
+      try {
+        const wcEl = findElement(
+          webTitleBar.getTree(),
+          (el) => typeof el.type === 'function' && (el.type as { displayName?: string }).displayName === 'WindowControls',
+        );
+        expect(wcEl).toBeNull();
+      } finally {
+        webTitleBar.unmount();
+      }
+    } finally {
+      routerState.pathname = prevPath;
+      useUiStore.setState({ rightOpen: false });
       setSimulatedRuntimeOverride(null);
     }
   });

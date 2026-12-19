@@ -283,7 +283,8 @@ describe('main/app icons, WindowManager & TrayManager', () => {
         };
         expect(mockBrowserWindowCtor).toHaveBeenCalledWith(
           expect.objectContaining({
-            titleBarStyle: 'default',
+            frame: platform !== 'linux',
+            titleBarStyle: platform === 'linux' ? undefined : 'hidden',
             autoHideMenuBar: true,
           }),
         );

@@ -4,11 +4,12 @@
 
 import * as React from 'react';
 import { m } from 'motion/react';
-import { useHasRootAmbientCanvas } from '@/app/layout/WorkbenchAmbientCanvas';
 import { Laptop, Loader2, RefreshCw } from 'lucide-react';
 import type { BundledDaemonInfo } from '@shared/contracts/apis/updater';
 import type { LocalRuntimeLaunchMode } from '@shared/types/index';
+import { useHasRootAmbientCanvas } from '@/app/layout/WorkbenchAmbientCanvas';
 import { VerdorBrandIcon } from '@/components/icons';
+import { WindowControls } from '@/components/layout/WindowControls';
 import { Button } from '@/components/ui/button';
 import {
   CHOREO_SPLASH_EXIT_FADE_MS,
@@ -318,13 +319,14 @@ export const LaunchSplash: React.FC<LaunchSplashProps> = ({
         </div>
       ) : null}
 
-      {/* 顶部透明无边框拖拽区（与 macOS 红绿灯中心线自然对齐，并兼容连接页顶栏契约） */}
+      {/* 顶部透明无边框拖拽区（与 macOS 红绿灯中心线自然对齐，并在 Windows/Linux 右上角承载窗口控制三键） */}
       <header
-        aria-hidden="true"
         data-slot="connect-title-bar"
         style={dragBarStyle}
-        className="absolute inset-x-0 top-0 z-[1] h-[52px]"
-      />
+        className="verdor-drag-region absolute inset-x-0 top-0 z-[1] flex h-[52px] items-center justify-end pr-3"
+      >
+        <WindowControls size="topbar" withDivider={false} />
+      </header>
 
       {/* 1. 黄金视觉中心：柔光底座 + 同心双环强减速涟漪 + 幽篁印记 + 衬线字标 + 丝带进度轨 */}
       <div className="relative z-[1] flex -translate-y-6 flex-col items-center px-6 text-center">

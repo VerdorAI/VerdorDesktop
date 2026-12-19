@@ -28,6 +28,10 @@ import {
   TRANSITION_INSTANT,
   TRANSITION_REDUCED_FADE,
 } from '@/lib/motion';
+import {
+  WindowControls,
+  shouldRenderCustomWindowControls,
+} from '@/components/layout/WindowControls';
 import { cn } from '@/lib/utils';
 import { getPlatformCapabilities } from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
@@ -922,12 +926,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ activityBar, class
                   <>
                     {activityBar}
                     <div
-                      aria-hidden="true"
                       className={cn(
-                        'verdor-drag-region absolute top-0 right-0 h-[52px] z-[var(--z-local-float)]',
+                        'verdor-drag-region absolute top-0 right-0 flex h-[52px] items-center justify-end pr-3 z-[var(--z-local-float)]',
                         activityBar ? 'left-[52px]' : 'left-0',
                       )}
-                    />
+                      style={
+                        shouldRenderCustomWindowControls()
+                          ? ({ WebkitAppRegion: 'drag' } as React.CSSProperties)
+                          : undefined
+                      }
+                    >
+                      <WindowControls size="topbar" withDivider={false} />
+                    </div>
                     <SettingsNav
                       activeSection={activeSection}
                       onSelectSection={handleSelectSection}

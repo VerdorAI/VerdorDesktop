@@ -123,12 +123,14 @@ export const useUiStore = create<UiStoreState>((set, get, api) => ({
   resolvedFonts: resolveFontState(INITIAL_FONT_PREFERENCES),
   onboardingCompleted: false,
   localLaunchMode: INITIAL_LOCAL_LAUNCH_MODE,
+  notifications: sanitizeNotificationPreferences(DEFAULT_NOTIFICATION_PREFERENCES),
 
   inspectorOpen: false,
   inspectorWidth: RIGHT_BASE_WIDTH_DEFAULT,
 
-  notifications: sanitizeNotificationPreferences(DEFAULT_NOTIFICATION_PREFERENCES),
   isWindowVisible: true,
+  isWindowFullscreen: false,
+  isWindowMaximized: false,
   toasts: [],
 
   ...createPreferencesSidebarSlice(set, get, api),
@@ -218,6 +220,8 @@ export const useUiStore = create<UiStoreState>((set, get, api) => ({
       localLaunchMode: INITIAL_LOCAL_LAUNCH_MODE,
       notifications: sanitizeNotificationPreferences(DEFAULT_NOTIFICATION_PREFERENCES),
       isWindowVisible: true,
+      isWindowFullscreen: false,
+      isWindowMaximized: false,
       toasts: [],
     });
     syncDocumentThemeAndMotion({

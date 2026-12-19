@@ -23,6 +23,7 @@ import {
 } from 'lucide-react';
 import { accountScopeKey, type UsageTimeRangeKey } from '@shared/types/index';
 import { ContextualDeviceScopePill } from '@/components/common/ContextualDeviceScopePill';
+import { WindowControls } from '@/components/layout/WindowControls';
 import { Button } from '@/components/ui/button';
 import { floatingShellVariants } from '@/components/ui/floating-panel';
 import { ResizeHandle } from '@/components/ui/resize-handle';
@@ -346,11 +347,13 @@ export const UsageCanvas: React.FC = () => {
 
   const capabilities = getPlatformCapabilities();
   const isElectron = capabilities.runtime === 'electron';
+  const isWindowFullscreen = useUiStore((s) => s.isWindowFullscreen);
+  const hasMacTrafficLights = isElectron && isMacPlatform() && !isWindowFullscreen;
   const isNarrowViewport = viewportWidth < NARROW_SIDEBAR_BREAKPOINT;
   const isMobileViewport = viewportWidth < MOBILE_BREAKPOINT_PX;
-  const showExpandSidebarBtn =
-    isNarrowViewport || (!sidebarOpen && !(isElectron && isMacPlatform()));
-  const needsTrafficLightOffset = isElectron && showExpandSidebarBtn;
+  // 宽屏下全平台由 WorkbenchShell 左上角固定折叠键接管；仅窄屏抽屉模式在顶栏内渲染展开键。
+  const showExpandSidebarBtn = isNarrowViewport;
+  const needsTrafficLightOffset = hasMacTrafficLights && isNarrowViewport;
 
   const canvasAvailWidth = canvasRef.current?.clientWidth || viewportWidth;
   const dynamicMaxDetailWidth = Math.min(
@@ -458,8 +461,8 @@ export const UsageCanvas: React.FC = () => {
             scrolledTop
               ? 'border-border/70 bg-background/82 backdrop-blur-sm'
               : 'border-transparent bg-transparent',
-            isElectron ? 'verdor-drag-region h-[52px] pt-2.5' : 'h-12',
-            needsTrafficLightOffset && (isNarrowViewport ? 'pl-[92px]' : 'pl-10'),
+            isElectron ? 'verdor-drag-region h-[52px]' : 'h-12',
+            needsTrafficLightOffset && 'pl-[92px]',
           )}
         >
           <div className="flex min-w-0 items-center gap-3.5">
@@ -524,6 +527,9 @@ export const UsageCanvas: React.FC = () => {
                 {refreshingAll ? '刷新中…' : isSoftCooldown ? '刚刚更新' : '刷新额度'}
               </span>
             </Button>
+            {!(selectedProviderId && !isMobileViewport) ? (
+              <WindowControls size="topbar" withDivider />
+            ) : null}
           </div>
         </header>
 
@@ -831,6 +837,7 @@ export const UsageCanvas: React.FC = () => {
                   error={detailError}
                   refreshing={isSelectedRefreshing}
                   nowMs={nowMs}
+                  showWindowControls
                   onClose={handleCloseDetail}
                   onRefreshProvider={(id) => void handleRefreshProvider(id)}
                   onOpenSession={handleOpenSession}

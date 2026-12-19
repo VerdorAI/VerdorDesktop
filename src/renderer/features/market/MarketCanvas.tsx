@@ -15,6 +15,7 @@ import { useLocation, useNavigate } from '@tanstack/react-router';
 import { AnimatePresence, m, type Transition } from 'motion/react';
 import { Globe, PanelLeftOpen, Plus } from 'lucide-react';
 import { ContextualDeviceScopePill } from '@/components/common/ContextualDeviceScopePill';
+import { WindowControls } from '@/components/layout/WindowControls';
 import { Button } from '@/components/ui/button';
 import { floatingShellVariants } from '@/components/ui/floating-panel';
 import { ResizeHandle } from '@/components/ui/resize-handle';
@@ -334,10 +335,13 @@ export const MarketCanvas: React.FC = () => {
 
   const capabilities = getPlatformCapabilities();
   const isElectron = capabilities.runtime === 'electron';
+  const isWindowFullscreen = useUiStore((s) => s.isWindowFullscreen);
+  const hasMacTrafficLights = isElectron && isMacPlatform() && !isWindowFullscreen;
   const isNarrowViewport = viewportWidth < NARROW_SIDEBAR_BREAKPOINT;
   const isMobileViewport = viewportWidth < MOBILE_BREAKPOINT_PX;
-  const showExpandSidebarBtn = isNarrowViewport || (!sidebarOpen && !(isElectron && isMacPlatform()));
-  const needsTrafficLightOffset = isElectron && showExpandSidebarBtn;
+  // 宽屏下全平台由 WorkbenchShell 左上角固定折叠键接管；仅窄屏抽屉模式在顶栏内渲染展开键。
+  const showExpandSidebarBtn = isNarrowViewport;
+  const needsTrafficLightOffset = hasMacTrafficLights && isNarrowViewport;
 
   const hasUntrustedPlugins = React.useMemo(
     () => plugins.some((p) => isUntrustedPlugin(p)),
@@ -423,8 +427,8 @@ export const MarketCanvas: React.FC = () => {
           }
           className={cn(
             'flex shrink-0 items-center justify-between gap-3 border-b border-border/70 px-5',
-            isElectron ? 'verdor-drag-region h-[52px] pt-2.5' : 'h-12',
-            needsTrafficLightOffset && (isNarrowViewport ? 'pl-[92px]' : 'pl-10'),
+            isElectron ? 'verdor-drag-region h-[52px]' : 'h-12',
+            needsTrafficLightOffset && 'pl-[92px]',
           )}
         >
           <div className="flex min-w-0 items-center gap-2.5">
@@ -510,6 +514,9 @@ export const MarketCanvas: React.FC = () => {
               <Plus className="size-3.5" strokeWidth={1.75} />
               <span>{isMobileViewport ? '添加' : '添加 / 导入'}</span>
             </Button>
+            {!(selection && !isMobileViewport) ? (
+              <WindowControls size="topbar" withDivider />
+            ) : null}
           </div>
         </header>
 
@@ -594,15 +601,16 @@ export const MarketCanvas: React.FC = () => {
                 'fixed top-2.5 right-2.5 bottom-2.5 z-[var(--z-sheet)] overflow-hidden rounded-xl border border-border bg-card',
               )}
             >
-              <MarketRSide
-                selection={selection}
-                workspaceRoot={activeWorkspaceRoot}
-                wideRead
-                isMobile={false}
-                onToggleWideRead={() => setWideRead(false)}
-                onClose={handleCloseDetail}
-                onSelect={(next) => setSelection(next)}
-              />
+                <MarketRSide
+                  selection={selection}
+                  workspaceRoot={activeWorkspaceRoot}
+                  wideRead
+                  isMobile={false}
+                  showWindowControls
+                  onToggleWideRead={() => setWideRead(false)}
+                  onClose={handleCloseDetail}
+                  onSelect={(next) => setSelection(next)}
+                />
             </m.aside>
           ) : (
             <m.aside
@@ -645,6 +653,7 @@ export const MarketCanvas: React.FC = () => {
                   workspaceRoot={activeWorkspaceRoot}
                   wideRead={false}
                   isMobile={false}
+                  showWindowControls
                   onToggleWideRead={() => setWideRead(true)}
                   onClose={handleCloseDetail}
                   onSelect={(next) => setSelection(next)}
