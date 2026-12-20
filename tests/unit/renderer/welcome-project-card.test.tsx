@@ -2,6 +2,8 @@
  * `[Test]` 首页欢迎舞台「素笺双栏」快速工作区与项目选择卡及欢迎态顶栏收敛单元测试（`design/0074`）。
  */
 
+import fs from 'node:fs';
+import path from 'node:path';
 import * as React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { RouterContextProvider, createMemoryHistory } from '@tanstack/react-router';
@@ -100,6 +102,16 @@ const samplePresets: WorkspacePreset__Output[] = [
     updatedUnixMs: '1',
   },
   {
+    workspaceId: 'ws-cli-daemon',
+    name: '终端联调',
+    description: '',
+    pinned: false,
+    repoIds: ['r-cli', 'r-daemon'],
+    revision: '1',
+    createdUnixMs: '1',
+    updatedUnixMs: '1',
+  },
+  {
     workspaceId: 'ws-all',
     name: '幽篁全仓',
     description: '',
@@ -132,62 +144,76 @@ afterEach(() => {
 });
 
 describe('design/0074：欢迎舞台「素笺双栏」与欢迎态顶栏收敛', () => {
-  it('resolveWelcomeWorkspaceContext 正确区分基准工作区成员、额外项目与失效预设', () => {
-    const ctx = resolveWelcomeWorkspaceContext(
+  it('resolveWelcomeWorkspaceContext 支持同时命中多个虚拟工作区、区分部分命中与额外项目并隔离失效预设', () => {
+    // 1. 同时包含「桌面联调」与「终端联调」（也因此覆盖「幽篁全仓」），再额外多选 bamboo-base
+    const multiCtx = resolveWelcomeWorkspaceContext(
       ['r-desktop', 'r-daemon', 'r-doc', 'r-cli', 'r-bamboo'],
       samplePresets,
       sampleRepos,
-      'ws-desktop',
     );
-    expect(ctx.anchorPreset?.workspaceId).toBe('ws-desktop');
-    expect([...ctx.memberSet]).toEqual(['r-desktop', 'r-daemon', 'r-doc']);
-    expect(ctx.extraRepoIds).toEqual(['r-cli', 'r-bamboo']);
-    expect(ctx.missingCountByWorkspaceId['ws-broken']).toBe(1);
+    expect([...multiCtx.includedWorkspaceIds]).toEqual(['ws-desktop', 'ws-cli-daemon', 'ws-all']);
+    expect([...multiCtx.memberSet]).toEqual(['r-desktop', 'r-daemon', 'r-doc', 'r-cli']);
+    expect(multiCtx.extraRepoIds).toEqual(['r-bamboo']);
+    expect(multiCtx.missingCountByWorkspaceId['ws-broken']).toBe(1);
 
-    // 未显式指定基准时自动匹配被完整包含的精确工作区
-    const exactCtx = resolveWelcomeWorkspaceContext(
-      ['r-doc', 'r-desktop', 'r-daemon', 'r-cli'],
+    // 2. 仅选中「桌面联调」时，「终端联调」与「幽篁全仓」因共享项目呈部分命中
+    const partialCtx = resolveWelcomeWorkspaceContext(
+      ['r-desktop', 'r-daemon', 'r-doc'],
       samplePresets,
       sampleRepos,
     );
-    expect(exactCtx.anchorPreset?.workspaceId).toBe('ws-all');
-    expect(exactCtx.extraRepoIds).toEqual([]);
+    expect([...partialCtx.includedWorkspaceIds]).toEqual(['ws-desktop']);
+    expect(partialCtx.matchedCountByWorkspaceId['ws-cli-daemon']).toBe(1);
+    expect(partialCtx.matchedCountByWorkspaceId['ws-all']).toBe(3);
+    expect(partialCtx.extraRepoIds).toEqual([]);
   });
 
-  it('toggleWelcomeWorkspaceSelection 覆盖基准切换、精确取消与 Shift/⌘ 并集叠加', () => {
-    const wsDesktop = samplePresets[0];
-    const wsAll = samplePresets[1];
+  it('toggleWelcomeWorkspaceSelection 原生支持多选并集叠加、共享成员保护反选与超集/子集切换', () => {
+    const wsDesktop = samplePresets[0]!;
+    const wsCliDaemon = samplePresets[1]!;
+    const wsAll = samplePresets[2]!;
+    const validPresets = [wsDesktop, wsCliDaemon, wsAll];
 
-    // 普通点击切换到目标工作区
-    const switched = toggleWelcomeWorkspaceSelection(['r-bamboo'], wsDesktop, { additive: false });
-    expect(switched.nextRepoIds).toEqual(['r-desktop', 'r-daemon', 'r-doc']);
-    expect(switched.nextAnchorId).toBe('ws-desktop');
+    // 1. 已有手选项目时，直接点「桌面联调」按顺序并集追加（不清空既有选择）
+    const addedDesktop = toggleWelcomeWorkspaceSelection(['r-bamboo'], wsDesktop, validPresets);
+    expect(addedDesktop.nextRepoIds).toEqual(['r-bamboo', 'r-desktop', 'r-daemon', 'r-doc']);
+    expect(addedDesktop.addedCount).toBe(3);
 
-    // 再次普通点击已精确命中的工作区则清空
-    const cleared = toggleWelcomeWorkspaceSelection(
+    // 2. 继续直接点「终端联调」，与「桌面联调」多选叠加，共享的 r-daemon 去重不重复
+    const addedCli = toggleWelcomeWorkspaceSelection(
       ['r-desktop', 'r-daemon', 'r-doc'],
-      wsDesktop,
-      { additive: false },
+      wsCliDaemon,
+      [wsDesktop, wsCliDaemon],
     );
-    expect(cleared.nextRepoIds).toEqual([]);
-    expect(cleared.cleared).toBe(true);
+    expect(addedCli.nextRepoIds).toEqual(['r-desktop', 'r-daemon', 'r-doc', 'r-cli']);
+    expect(addedCli.addedCount).toBe(1);
 
-    // 叠加点击按顺序追加缺失成员
-    const merged = toggleWelcomeWorkspaceSelection(
-      ['r-desktop', 'r-daemon', 'r-doc'],
+    // 3. 再次点击「终端联调」取消：仅移除其独占成员 r-cli，保留仍归属「桌面联调」的共享成员 r-daemon
+    const removedCli = toggleWelcomeWorkspaceSelection(
+      ['r-desktop', 'r-daemon', 'r-doc', 'r-cli'],
+      wsCliDaemon,
+      [wsDesktop, wsCliDaemon],
+    );
+    expect(removedCli.nextRepoIds).toEqual(['r-desktop', 'r-daemon', 'r-doc']);
+    expect(removedCli.removedCount).toBe(1);
+
+    // 4. 点选超集「幽篁全仓」后再次点击它取消：不被被动命中的真子集卡住，直接清空整组（保留手选 r-bamboo）
+    const removedSuperset = toggleWelcomeWorkspaceSelection(
+      ['r-bamboo', 'r-desktop', 'r-daemon', 'r-doc', 'r-cli'],
       wsAll,
-      { additive: true },
+      validPresets,
     );
-    expect(merged.nextRepoIds).toEqual(['r-desktop', 'r-daemon', 'r-doc', 'r-cli']);
-    expect(merged.addedCount).toBe(1);
+    expect(removedSuperset.nextRepoIds).toEqual(['r-bamboo']);
+    expect(removedSuperset.removedCount).toBe(4);
 
-    // 叠加点击已完整包含的工作区则剔除其成员
-    const removed = toggleWelcomeWorkspaceSelection(
-      ['r-desktop', 'r-daemon', 'r-doc', 'r-bamboo'],
+    // 5. 超集选中时点击其真子集「桌面联调」：明确移除该子集的 3 个项目，绝不静默无响应
+    const removedSubset = toggleWelcomeWorkspaceSelection(
+      ['r-desktop', 'r-daemon', 'r-doc', 'r-cli'],
       wsDesktop,
-      { additive: true },
+      validPresets,
     );
-    expect(removed.nextRepoIds).toEqual(['r-bamboo']);
+    expect(removedSubset.nextRepoIds).toEqual(['r-cli']);
+    expect(removedSubset.removedCount).toBe(3);
   });
 
   it('TitleBar 在欢迎路由隐藏项目与技能胶囊，进入会话路由后恢复展示', async () => {
@@ -254,8 +280,8 @@ describe('design/0074：欢迎舞台「素笺双栏」与欢迎态顶栏收敛',
     expect(sessionHtml).toContain('data-slot="session-skills-popover"');
   });
 
-  it('WelcomeProjectCard 正确渲染左右分栏组合态、折叠单行条、空库、无预设与旧版降级态', () => {
-    // 1. 组合态：桌面联调（3 成员）+ 额外 2 项目（共 5 项）
+  it('WelcomeProjectCard 正确渲染多选工作区组合态、部分命中态、折叠单行条、空库、无预设与旧版降级态', () => {
+    // 1. 多选组合态：同时命中「桌面联调」「终端联调」「幽篁全仓」（4 成员）+ 额外 1 项目 bamboo-base（共 5 项）
     useProjectStore.setState({
       registeredRepos: sampleRepos,
       workspacePresets: samplePresets,
@@ -266,20 +292,32 @@ describe('design/0074：欢迎舞台「素笺双栏」与欢迎态顶栏收敛',
     const comboHtml = renderToStaticMarkup(React.createElement(WelcomeProjectCard));
     expect(comboHtml).toContain('data-slot="welcome-workspace-rail"');
     expect(comboHtml).toContain('data-slot="welcome-repo-roster"');
-    expect(comboHtml).toContain('data-state="included"');
-    expect(comboHtml).toContain('含 2 额外');
+    expect(comboHtml).toContain('data-workspace-id="ws-desktop" data-state="included" aria-pressed="true"');
+    expect(comboHtml).toContain('data-workspace-id="ws-cli-daemon" data-state="included" aria-pressed="true"');
+    expect(comboHtml).toContain('data-workspace-id="ws-all" data-state="included" aria-pressed="true"');
+    expect(comboHtml).toContain('含 1 额外');
     expect(comboHtml).toContain('data-repo-id="r-desktop" data-kind="member"');
-    expect(comboHtml).toContain('data-repo-id="r-cli" data-kind="extra"');
+    expect(comboHtml).toContain('data-repo-id="r-cli" data-kind="member"');
+    expect(comboHtml).toContain('data-repo-id="r-bamboo" data-kind="extra"');
     expect(comboHtml).toContain('data-slot="session-skills-popover"');
     expect(comboHtml).toContain('技能');
 
-    // 2. 折叠态：单行书签条保留工作区、+2 角标与计数
+    // 1b. 部分命中态：仅选「桌面联调」时，「终端联调」显示部分命中 1/2
+    useProjectStore.setState({ draftRepoIds: ['r-desktop', 'r-daemon', 'r-doc'] });
+    const partialHtml = renderToStaticMarkup(React.createElement(WelcomeProjectCard));
+    expect(partialHtml).toContain('data-workspace-id="ws-desktop" data-state="included" aria-pressed="true"');
+    expect(partialHtml).toContain('data-workspace-id="ws-cli-daemon" data-state="partial" aria-pressed="false"');
+    expect(partialHtml).toContain('1/2');
+
+    // 2. 折叠态：单行书签条同时高亮所有已选工作区并保留计数
+    useProjectStore.setState({ draftRepoIds: ['r-desktop', 'r-daemon', 'r-doc', 'r-cli', 'r-bamboo'] });
     const collapsedHtml = renderToStaticMarkup(
       React.createElement(WelcomeProjectCard, { defaultCollapsed: true }),
     );
     expect(collapsedHtml).toContain('data-collapsed="true"');
     expect(collapsedHtml).not.toContain('data-slot="welcome-repo-roster"');
-    expect(collapsedHtml).toContain('桌面联调');
+    expect(collapsedHtml).toContain('data-workspace-id="ws-desktop" data-state="included"');
+    expect(collapsedHtml).toContain('data-workspace-id="ws-cli-daemon" data-state="included"');
     expect(collapsedHtml).toContain('5 项');
 
     // 3. 空选态：显示温和提示「点选或直接提问」且无清空按钮
@@ -309,5 +347,47 @@ describe('design/0074：欢迎舞台「素笺双栏」与欢迎态顶栏收敛',
     );
     expect(legacyHtml).toContain('data-mode="legacy"');
     expect(legacyHtml).toContain('工作区：VerdorDesktop');
+  });
+
+  it('花名册滚动视口锁定 overflow-x-hidden、子项零负外边距，并启用容器查询与透明滚动条角落', () => {
+    useProjectStore.setState({
+      registeredRepos: sampleRepos,
+      workspacePresets: samplePresets,
+      draftRepoIds: ['r-desktop', 'r-daemon', 'r-doc'],
+      presetsUnsupported: false,
+      loadingRepos: false,
+    });
+    const html = renderToStaticMarkup(React.createElement(WelcomeProjectCard));
+
+    // 卡片与右侧花名册使用容器查询而非纯视口断点，且外框圆角与下方输入舱统一为 rounded-xl（12px）
+    expect(html).toContain('@container/welcome-card');
+    expect(html).toContain('@container/welcome-roster');
+    expect(html).toContain('rounded-xl');
+    expect(html).not.toContain('rounded-2xl');
+    expect(html).not.toContain('rounded-t-2xl');
+    expect(html).not.toContain('rounded-l-2xl');
+
+    // 花名册滚动容器显式禁用横向滚动条，避免负外边距或纵轴滚动条连锁触发横向滚动条
+    const rosterMatch = html.match(/<div[^>]*data-slot="welcome-repo-roster"[^>]*>/);
+    expect(rosterMatch?.[0]).toBeTruthy();
+    expect(rosterMatch?.[0]).toContain('overflow-x-hidden');
+    expect(rosterMatch?.[0]).toContain('overflow-y-auto');
+
+    // 花名册内部按钮严禁使用 -mx-* / -ml-* / -mr-* 负水平外边距（否则会被滚动视口裁切并触发横向溢出）
+    const repoButtons = html.match(/<button[^>]*data-slot="welcome-(?:repo-item|add-repo-btn)"[^>]*>/g) ?? [];
+    expect(repoButtons.length).toBe(sampleRepos.length + 1);
+    for (const btn of repoButtons) {
+      expect(btn).not.toMatch(/\b-m[xlr]-/);
+    }
+
+    // 全局样式须定义透明 ::-webkit-scrollbar-corner，防止双轴滚动交汇时在暗色模式下出现白块
+    const globalsCss = fs.readFileSync(
+      path.resolve(__dirname, '../../../src/renderer/styles/globals.css'),
+      'utf8',
+    );
+    expect(globalsCss).toMatch(/::-webkit-scrollbar-corner\s*\{[^}]*background:\s*transparent/);
+    expect(globalsCss).toMatch(
+      /\.verdor-floating-scrollbar::-webkit-scrollbar-corner\s*\{[^}]*background:\s*transparent/,
+    );
   });
 });

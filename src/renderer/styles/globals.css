@@ -322,6 +322,10 @@ html:is([data-ui-scale="sm"], [data-ui-scale="lg"]) .text-\[26px\]:not(.verdor-m
   background: transparent;
 }
 
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
 ::-webkit-scrollbar-thumb {
   background: var(--border);
   border-radius: 9999px;
@@ -340,6 +344,10 @@ html:is([data-ui-scale="sm"], [data-ui-scale="lg"]) .text-\[26px\]:not(.verdor-m
 .verdor-floating-scrollbar::-webkit-scrollbar-track {
   background: transparent;
   margin-block: 8px;
+}
+
+.verdor-floating-scrollbar::-webkit-scrollbar-corner {
+  background: transparent;
 }
 
 .verdor-floating-scrollbar::-webkit-scrollbar-thumb {
