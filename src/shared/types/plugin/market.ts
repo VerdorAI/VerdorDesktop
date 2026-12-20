@@ -6,7 +6,12 @@
  * 自动兼容 Proto3 JSON（Connect-Web）省略空数组与默认标量值的序列化行为（`incidents/0004`）。
  */
 
-import type { ExternalMcpServerPreviewDto, ImportEnvRequirementDto, PluginInfoDto } from './manifest';
+import type {
+  ExternalMcpServerPreviewDto,
+  ImportEnvRequirementDto,
+  PluginBundleComponentDto,
+  PluginInfoDto,
+} from './manifest';
 
 // ==============================
 // 导出市场领域 DTO 类型
@@ -25,14 +30,22 @@ export interface MarketPluginOriginDto {
   readonly installedAt: string;
 }
 
-/** 市场源适用能力体系分类（`"verdor_plugin"` | `"agent_hub"` | `"hybrid"`，默认 `"hybrid"`）。 */
-export type MarketSourceScope = 'verdor_plugin' | 'agent_hub' | 'hybrid';
+/** 市场源适用能力体系分类（`"verdor_plugin"` | `"agent_plugin"` | `"agent_hub"` | `"hybrid"`，默认 `"hybrid"`）。 */
+export type MarketSourceScope = 'verdor_plugin' | 'agent_plugin' | 'agent_hub' | 'hybrid';
+
+/** 市场源协议形态（支持 Verdor 标准市场源与 Claude Code / Codex Agent 市场源）。 */
+export type MarketSourceKind =
+  | 'http_api'
+  | 'static_index'
+  | 'agent_marketplace_git'
+  | 'agent_marketplace_url'
+  | 'agent_marketplace_local';
 
 /** 已订阅的市场源元数据摘要。 */
 export interface MarketSourceInfoDto {
   readonly id: string;
   readonly name: string;
-  readonly kind: 'http_api' | 'static_index';
+  readonly kind: MarketSourceKind;
   readonly url: string;
   readonly enabled: boolean;
   readonly builtin: boolean;
@@ -42,6 +55,8 @@ export interface MarketSourceInfoDto {
   readonly lastSyncedUnixMs: number;
   readonly lastError: string;
   readonly scope: MarketSourceScope;
+  readonly ecosystem: string;
+  readonly autoDiscovered: boolean;
 }
 
 /** 市场双区目录单条摘要（列表与卡片渲染载荷）。 */
@@ -69,6 +84,13 @@ export interface MarketListingSummaryDto {
   readonly updatedAt: string;
   readonly quickInstallable: boolean;
   readonly providesSummary: string;
+  readonly ecosystem?: string;
+  readonly marketplaceName?: string;
+  readonly skillCount?: number;
+  readonly mcpCount?: number;
+  readonly commandCount?: number;
+  readonly agentCount?: number;
+  readonly hookCount?: number;
 }
 
 /** 市场条目单个可分发资产规格。 */
@@ -107,6 +129,9 @@ export interface MarketListingDetailDto {
   readonly envRequirements: readonly ImportEnvRequirementDto[];
   readonly advisorySeverity: string;
   readonly advisoryReason: string;
+  readonly bundleComponents?: readonly PluginBundleComponentDto[];
+  readonly ecosystem?: string;
+  readonly marketplaceName?: string;
 }
 
 /** 安装前预审结果（目标平台选路、不可伪造风险等级与所需凭据）。 */
@@ -129,6 +154,8 @@ export interface MarketInspectionDto {
   readonly compatWarnings: readonly string[];
   readonly idConflict: boolean;
   readonly existingPluginId: string;
+  readonly bundleComponents?: readonly PluginBundleComponentDto[];
+  readonly ecosystem?: string;
 }
 
 /** 已安装市场包的更新与安全撤回（`yanked`）检查项。 */
@@ -160,7 +187,7 @@ export interface ListMarketSourcesResult {
 export interface UpsertMarketSourceInput {
   readonly id: string;
   readonly name: string;
-  readonly kind: 'http_api' | 'static_index';
+  readonly kind: MarketSourceKind;
   readonly url: string;
   readonly enabled: boolean;
   readonly pinnedPubkeys?: readonly string[];
@@ -306,17 +333,51 @@ export function normalizeMarketPluginOrigin(raw: unknown): MarketPluginOriginDto
  * @remarks
  * 兼容旧版守护进程缺省或空串字段，一律温和回退为 `'hybrid'`。
  */
+function normalizeBundleComponentsWire(raw: unknown): PluginBundleComponentDto[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.map((item) => {
+    const c = (item && typeof item === 'object' ? item : {}) as Record<string, unknown>;
+    return {
+      kind: asStr(c.kind),
+      name: asStr(c.name),
+      description: asStr(c.description),
+      relPath: asStr(c.relPath ?? c.rel_path),
+      supportMode: asStr(c.supportMode ?? c.support_mode),
+    };
+  });
+}
+
 export function normalizeMarketSourceScope(raw?: string): MarketSourceScope {
   const normalized = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
-  if (normalized === 'verdor_plugin' || normalized === 'agent_hub' || normalized === 'hybrid') {
+  if (
+    normalized === 'verdor_plugin' ||
+    normalized === 'agent_plugin' ||
+    normalized === 'agent_hub' ||
+    normalized === 'hybrid'
+  ) {
     return normalized;
   }
   return 'hybrid';
 }
 
+export function normalizeMarketSourceKind(raw?: unknown): MarketSourceKind {
+  switch (asStr(raw).trim().toLowerCase()) {
+    case 'static_index':
+      return 'static_index';
+    case 'agent_marketplace_git':
+      return 'agent_marketplace_git';
+    case 'agent_marketplace_url':
+      return 'agent_marketplace_url';
+    case 'agent_marketplace_local':
+      return 'agent_marketplace_local';
+    default:
+      return 'http_api';
+  }
+}
+
 export function normalizeMarketSourceInfo(raw: unknown): MarketSourceInfoDto {
   const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
-  const kind = asStr(r.kind) === 'static_index' ? 'static_index' : 'http_api';
+  const kind = normalizeMarketSourceKind(r.kind);
   return {
     id: asStr(r.id),
     name: asStr(r.name) || asStr(r.id),
@@ -330,6 +391,8 @@ export function normalizeMarketSourceInfo(raw: unknown): MarketSourceInfoDto {
     lastSyncedUnixMs: asNum(r.lastSyncedUnixMs),
     lastError: asStr(r.lastError),
     scope: normalizeMarketSourceScope(asStr(r.scope)),
+    ecosystem: asStr(r.ecosystem) || (kind.startsWith('agent_marketplace_') ? 'claude_code' : 'verdor'),
+    autoDiscovered: Boolean(r.autoDiscovered ?? r.auto_discovered),
   };
 }
 
@@ -359,6 +422,13 @@ export function normalizeMarketListingSummary(raw: unknown): MarketListingSummar
     updatedAt: asStr(r.updatedAt),
     quickInstallable: Boolean(r.quickInstallable),
     providesSummary: asStr(r.providesSummary),
+    ecosystem: asStr(r.ecosystem),
+    marketplaceName: asStr(r.marketplaceName ?? r.marketplace_name),
+    skillCount: asNum(r.skillCount ?? r.skill_count),
+    mcpCount: asNum(r.mcpCount ?? r.mcp_count),
+    commandCount: asNum(r.commandCount ?? r.command_count),
+    agentCount: asNum(r.agentCount ?? r.agent_count),
+    hookCount: asNum(r.hookCount ?? r.hook_count),
   };
 }
 
@@ -403,6 +473,9 @@ export function normalizeMarketListingDetail(raw: unknown): MarketListingDetailD
     envRequirements: normalizeEnvReqs(r.envRequirements),
     advisorySeverity: asStr(r.advisorySeverity),
     advisoryReason: asStr(r.advisoryReason),
+    bundleComponents: normalizeBundleComponentsWire(r.bundleComponents ?? r.bundle_components),
+    ecosystem: asStr(r.ecosystem),
+    marketplaceName: asStr(r.marketplaceName ?? r.marketplace_name),
   };
 }
 
@@ -429,6 +502,8 @@ export function normalizeMarketInspection(raw: unknown): MarketInspectionDto {
     compatWarnings: asStrList(r.compatWarnings),
     idConflict: Boolean(r.idConflict),
     existingPluginId: asStr(r.existingPluginId),
+    bundleComponents: normalizeBundleComponentsWire(r.bundleComponents ?? r.bundle_components),
+    ecosystem: asStr(r.ecosystem),
   };
 }
 

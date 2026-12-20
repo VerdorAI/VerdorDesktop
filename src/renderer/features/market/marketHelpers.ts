@@ -5,8 +5,11 @@
 import type {
   ExternalPluginEcosystemDto,
   MarketListingSummaryDto,
+  MarketSourceInfoDto,
+  MarketSourceKind,
   MarketSourceScope,
   McpServerSummaryDto,
+  PluginBundleComponentDto,
   PluginInfoDto,
   SkillInfo__Output,
 } from '@shared/types/index';
@@ -78,7 +81,7 @@ export interface MarketScopeMeta {
   readonly badgeClass: string;
 }
 
-/** 将市场源体系归属（`verdor_plugin` / `agent_hub` / `hybrid`）映射为双体系视觉徽标。 */
+/** 将市场源体系归属映射为双市场视觉徽标。 */
 export function getMarketScopeMeta(rawScope: string | undefined): MarketScopeMeta {
   switch ((rawScope ?? '').trim().toLowerCase()) {
     case 'verdor_plugin':
@@ -86,13 +89,21 @@ export function getMarketScopeMeta(rawScope: string | undefined): MarketScopeMet
         scope: 'verdor_plugin',
         label: 'Verdor 插件源',
         shortLabel: 'Verdor 插件',
-        description: '提供原生侧边面板、沙箱扩展与兼容转换插件套装。',
+        description: '提供幽篁原生侧边面板、沙箱扩展与工作台插件。',
         badgeClass: 'border-primary/35 bg-primary/10 text-primary',
+      };
+    case 'agent_plugin':
+      return {
+        scope: 'agent_plugin',
+        label: 'Claude / Codex 插件源',
+        shortLabel: 'Claude / Codex',
+        description: '订阅 Claude Code 或 Codex 格式的完整插件市场（marketplace.json）。',
+        badgeClass: 'border-[var(--verdor-lapis)]/35 bg-[var(--verdor-lapis)]/10 text-[var(--verdor-lapis)]',
       };
     case 'agent_hub':
       return {
         scope: 'agent_hub',
-        label: 'MCP / Skill 生态源',
+        label: 'MCP / 技能生态源',
         shortLabel: 'MCP & 技能',
         description: '提供跨智能体通用的标准 MCP 工具服务与技能文档包。',
         badgeClass: 'border-[var(--verdor-lapis)]/35 bg-[var(--verdor-lapis)]/10 text-[var(--verdor-lapis)]',
@@ -100,11 +111,151 @@ export function getMarketScopeMeta(rawScope: string | undefined): MarketScopeMet
     default:
       return {
         scope: 'hybrid',
-        label: '双区聚合源（插件 + MCP/Skill）',
-        shortLabel: '双区聚合源',
-        description: '同时收录 Verdor 插件体系与 Agent MCP/技能生态目录。',
-        badgeClass: 'border-[var(--verdor-amber)]/35 bg-[var(--verdor-amber)]/10 text-[var(--verdor-amber)]',
+        label: '官方聚合市场源',
+        shortLabel: '官方聚合源',
+        description: '同时提供 Verdor 插件扩展与通用 MCP / 技能目录。',
+        badgeClass: 'border-border bg-secondary text-muted-foreground',
       };
+  }
+}
+
+/** 判断市场源是否属于 Claude Code / Codex Agent 插件市场。 */
+export function isAgentMarketSource(source: Pick<MarketSourceInfoDto, 'kind' | 'scope'>): boolean {
+  return (
+    source.kind === 'agent_marketplace_git' ||
+    source.kind === 'agent_marketplace_url' ||
+    source.kind === 'agent_marketplace_local' ||
+    source.scope === 'agent_plugin'
+  );
+}
+
+/** 格式化市场源协议形态中文名。 */
+export function formatMarketSourceKindLabel(kind: MarketSourceKind | string | undefined): string {
+  switch ((kind ?? '').trim().toLowerCase()) {
+    case 'agent_marketplace_git':
+      return 'Git 市场仓库';
+    case 'agent_marketplace_url':
+      return '在线市场清单';
+    case 'agent_marketplace_local':
+      return '本地市场目录';
+    case 'static_index':
+      return '静态索引';
+    default:
+      return '标准目录服务';
+  }
+}
+
+/** 判断已安装插件是否属于 Claude Code / Codex Agent 完整插件。 */
+export function isAgentBundlePlugin(plugin: PluginInfoDto): boolean {
+  if (plugin.origin && plugin.origin.ecosystem !== 'unspecified') {
+    return true;
+  }
+  const sec = (plugin.marketOrigin?.section || '').trim().toLowerCase();
+  const kind = (plugin.marketOrigin?.kind || '').trim().toLowerCase();
+  return sec === 'agent_plugins' || kind === 'agent_plugin';
+}
+
+/** 格式化生态名称为面向用户的展示文案。 */
+export function formatEcosystemDisplayName(eco: string | undefined): string {
+  switch ((eco ?? '').trim().toLowerCase()) {
+    case 'claude_code':
+      return 'Claude Code';
+    case 'codex':
+      return 'Codex';
+    case 'manifestless':
+      return '外部插件';
+    case 'verdor':
+      return 'Verdor';
+    default:
+      return '扩展';
+  }
+}
+
+/** 将完整插件内含的组件数组归纳为简洁一行中文计数摘要（如「7 个技能 · 1 个命令」）。 */
+export function formatBundleComponentsSummary(
+  components: readonly PluginBundleComponentDto[] | undefined,
+): string {
+  if (!components || components.length === 0) return '';
+  let skills = 0;
+  let commands = 0;
+  let mcps = 0;
+  let agents = 0;
+  let hooks = 0;
+  for (const c of components) {
+    switch (c.kind) {
+      case 'skill':
+        skills += 1;
+        break;
+      case 'command':
+        commands += 1;
+        break;
+      case 'mcp':
+        mcps += 1;
+        break;
+      case 'agent':
+        agents += 1;
+        break;
+      case 'hook':
+        hooks += 1;
+        break;
+    }
+  }
+  const parts: string[] = [];
+  if (skills > 0) parts.push(`${skills} 个技能`);
+  if (commands > 0) parts.push(`${commands} 个命令`);
+  if (mcps > 0) parts.push(`${mcps} 个 MCP`);
+  if (agents > 0) parts.push(`${agents} 个子代理`);
+  if (hooks > 0) parts.push(`${hooks} 个钩子`);
+  return parts.join(' · ');
+}
+
+/** 格式化市场摘要卡片上的轻量能力组成文案（Codex 风格第三行纯文本提示）。 */
+export function formatListingBundleMeta(item: MarketListingSummaryDto): string {
+  const parts: string[] = [];
+  if ((item.skillCount ?? 0) > 0) parts.push(`${item.skillCount} 个技能`);
+  if ((item.commandCount ?? 0) > 0) parts.push(`${item.commandCount} 个命令`);
+  if ((item.mcpCount ?? 0) > 0) parts.push(`${item.mcpCount} 个 MCP`);
+  if ((item.agentCount ?? 0) > 0) parts.push(`${item.agentCount} 个子代理`);
+  if ((item.hookCount ?? 0) > 0) parts.push(`${item.hookCount} 个钩子`);
+  if (parts.length > 0) return parts.join(' · ');
+  return formatListingCapabilitySummary(item);
+}
+
+/** 格式化单个插件内部组件类型的中文分组标题。 */
+export function formatBundleComponentKindLabel(kind: string): string {
+  switch (kind.trim().toLowerCase()) {
+    case 'skill':
+      return '技能';
+    case 'command':
+      return '斜杠命令';
+    case 'mcp':
+      return 'MCP 服务';
+    case 'agent':
+      return '子智能体';
+    case 'hook':
+      return '生命周期钩子';
+    case 'lsp':
+      return '语言服务';
+    case 'app':
+      return '云端连接器';
+    default:
+      return '扩展能力';
+  }
+}
+
+/** 格式化插件内部组件的运行支持方式中文说明。 */
+export function formatSupportModeLabel(mode: string | undefined): string {
+  switch ((mode ?? '').trim().toLowerCase()) {
+    case 'native':
+      return '全引擎可用';
+    case 'bridged':
+      return '统一网关桥接';
+    case 'native_only':
+      return '原生引擎加载';
+    case 'unsupported':
+      return '暂未支持';
+    default:
+      return '随插件保留';
   }
 }
 
@@ -256,6 +407,8 @@ export function formatMarketKindLabel(kind: string | undefined): string {
       return '综合扩展';
     case 'verdor_plugin':
       return '幽篁插件';
+    case 'agent_plugin':
+      return 'Agent 插件';
     case 'mcp_server':
       return 'MCP 服务';
     case 'skill':

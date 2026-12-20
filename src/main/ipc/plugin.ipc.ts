@@ -18,6 +18,7 @@ import type {
   ListPluginsInput,
   PreviewLinkInput,
   ReadPluginAssetInput,
+  ReadPluginBundleFileInput,
   RemoveMarketSourceInput,
   ResolvePluginApprovalInput,
   ResolvePluginMentionInput,
@@ -55,6 +56,9 @@ export function registerPluginIpc(manager: ConnectionManager): string[] {
   );
   ipcMain.handle(IPC_INVOKE.pluginReadAsset, (_evt, req: ReadPluginAssetInput) =>
     bridge.readPluginAsset(req),
+  );
+  ipcMain.handle(IPC_INVOKE.pluginReadBundleFile, (_evt, req: ReadPluginBundleFileInput) =>
+    bridge.readPluginBundleFile(req),
   );
   ipcMain.handle(IPC_INVOKE.pluginGetView, (_evt, req: GetPluginViewInput) =>
     bridge.getPluginView(req),
@@ -138,6 +142,7 @@ export function registerPluginIpc(manager: ConnectionManager): string[] {
     IPC_INVOKE.pluginListPlugins,
     IPC_INVOKE.pluginSetTrust,
     IPC_INVOKE.pluginReadAsset,
+    IPC_INVOKE.pluginReadBundleFile,
     IPC_INVOKE.pluginGetView,
     IPC_INVOKE.pluginInvokeAction,
     IPC_INVOKE.pluginListBoardStatus,

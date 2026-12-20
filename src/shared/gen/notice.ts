@@ -281,6 +281,7 @@ export interface ProtoGrpcType {
         PluginActionApprovalNotice: MessageTypeDefinition
         PluginActionApprovalState: EnumTypeDefinition
         PluginBoardStatusItem: MessageTypeDefinition
+        PluginBundleComponent: MessageTypeDefinition
         PluginInfo: MessageTypeDefinition
         PluginLifecycleState: EnumTypeDefinition
         PluginLinkRuleInfo: MessageTypeDefinition
@@ -313,6 +314,8 @@ export interface ProtoGrpcType {
         ReadContinuationPreviewResponse: MessageTypeDefinition
         ReadPluginAssetRequest: MessageTypeDefinition
         ReadPluginAssetResponse: MessageTypeDefinition
+        ReadPluginBundleFileRequest: MessageTypeDefinition
+        ReadPluginBundleFileResponse: MessageTypeDefinition
         ReclaimArchivedWorktreeRequest: MessageTypeDefinition
         ReclaimArchivedWorktreeResponse: MessageTypeDefinition
         RedoSessionRequest: MessageTypeDefinition

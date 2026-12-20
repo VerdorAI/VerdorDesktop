@@ -11,6 +11,7 @@ import { presentError } from '@/lib/presentError';
 import { CheckCircle2, ClipboardPaste, Loader2, Plus, Trash2 } from 'lucide-react';
 import type {
   MarketSourceInfoDto,
+  MarketSourceKind,
   MarketSourceScope,
   McpServerSummaryDto,
   UpsertMarketSourceInput,
@@ -18,7 +19,7 @@ import type {
 } from '@shared/types/index';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
-import { getMarketScopeMeta, parseMcpServersJsonSnippet } from './marketHelpers';
+import { isAgentMarketSource, parseMcpServersJsonSnippet } from './marketHelpers';
 
 // ==============================
 // 自定义 MCP 服务新增/编辑表单
@@ -415,10 +416,18 @@ export const MarketSourceForm: React.FC<MarketSourceFormProps> = ({
   onCancel,
 }) => {
   const isEdit = Boolean(existing);
+  const initialIsAgent = existing ? isAgentMarketSource(existing) : true;
+  const [marketType, setMarketType] = React.useState<'agent' | 'verdor'>(
+    initialIsAgent ? 'agent' : 'verdor',
+  );
   const [id, setId] = React.useState(existing?.id ?? '');
   const [name, setName] = React.useState(existing?.name ?? '');
-  const [scope, setScope] = React.useState<MarketSourceScope>(existing?.scope ?? 'hybrid');
-  const [kind, setKind] = React.useState<'http_api' | 'static_index'>(existing?.kind ?? 'http_api');
+  const [scope, setScope] = React.useState<MarketSourceScope>(
+    existing?.scope ?? (initialIsAgent ? 'agent_plugin' : 'verdor_plugin'),
+  );
+  const [kind, setKind] = React.useState<MarketSourceKind>(
+    existing?.kind ?? (initialIsAgent ? 'agent_marketplace_git' : 'http_api'),
+  );
   const [url, setUrl] = React.useState(existing?.url ?? '');
   const [authToken, setAuthToken] = React.useState('');
   const [clearAuth, setClearAuth] = React.useState(false);
@@ -426,13 +435,35 @@ export const MarketSourceForm: React.FC<MarketSourceFormProps> = ({
   const [submitting, setSubmitting] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
 
+  const handleSelectMarketType = (nextType: 'agent' | 'verdor') => {
+    setMarketType(nextType);
+    if (nextType === 'agent') {
+      setScope('agent_plugin');
+      if (!kind.startsWith('agent_marketplace_')) {
+        setKind('agent_marketplace_git');
+      }
+    } else {
+      setScope('verdor_plugin');
+      if (kind.startsWith('agent_marketplace_')) {
+        setKind('http_api');
+      }
+    }
+    setError(null);
+  };
+
   const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
-    const trimmedId = id.trim();
     const trimmedName = name.trim();
     const trimmedUrl = url.trim();
+    const derivedId =
+      id.trim() ||
+      trimmedName
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '')
+        .slice(0, 48);
 
-    if (!trimmedId || !/^[a-z0-9][a-z0-9._-]{0,47}$/i.test(trimmedId)) {
+    if (!derivedId || !/^[a-z0-9][a-z0-9._-]{0,47}$/i.test(derivedId)) {
       setError('源标识仅支持字母、数字与短横线（1–48 位）');
       return;
     }
@@ -440,7 +471,17 @@ export const MarketSourceForm: React.FC<MarketSourceFormProps> = ({
       setError('请输入市场源显示名称');
       return;
     }
-    if (!/^https?:\/\//i.test(trimmedUrl)) {
+    if (kind === 'agent_marketplace_local') {
+      if (!trimmedUrl.startsWith('/') && !/^[a-zA-Z]:[\\/]/.test(trimmedUrl)) {
+        setError('本地市场目录需要填写绝对路径');
+        return;
+      }
+    } else if (kind === 'agent_marketplace_git') {
+      if (!trimmedUrl || trimmedUrl.startsWith('-')) {
+        setError('请输入 Git 仓库地址（支持 https://、git@ 或 owner/repo 简写）');
+        return;
+      }
+    } else if (!/^https?:\/\//i.test(trimmedUrl)) {
       setError('市场源地址需要以 https:// 或 http:// 开头');
       return;
     }
@@ -449,12 +490,12 @@ export const MarketSourceForm: React.FC<MarketSourceFormProps> = ({
     setError(null);
     try {
       await onSubmit({
-        id: trimmedId,
+        id: derivedId,
         name: trimmedName,
         kind,
         url: trimmedUrl,
         enabled,
-        scope,
+        scope: marketType === 'agent' ? 'agent_plugin' : scope,
         ...(authToken.trim() ? { authToken: authToken.trim() } : {}),
         ...(clearAuth ? { clearAuth: true } : {}),
       });
@@ -465,43 +506,55 @@ export const MarketSourceForm: React.FC<MarketSourceFormProps> = ({
     }
   };
 
+  const showAuthField = !existing?.builtin && kind !== 'agent_marketplace_local';
+
   return (
     <form
       data-slot="market-source-form"
       onSubmit={(e) => void handleSubmit(e)}
       className="space-y-4 text-[12.5px]"
     >
-      {/* 第一步：选择市场源所属能力体系（v2 按体系分管） */}
+      {/* 第一步：选择归属应用市场（Claude / Codex 市场 vs Verdor 市场） */}
       <div className="space-y-1.5">
-        <span className="block font-medium text-foreground">所属能力体系</span>
-        <div className="grid grid-cols-1 gap-1.5" data-slot="market-source-scope-selector">
-          {(['verdor_plugin', 'agent_hub', 'hybrid'] as const).map((opt) => {
-            const meta = getMarketScopeMeta(opt);
-            const active = scope === opt;
-            return (
-              <button
-                key={opt}
-                type="button"
-                disabled={existing?.builtin}
-                data-slot={`market-source-scope-${opt}`}
-                aria-pressed={active}
-                onClick={() => setScope(opt)}
-                className={cn(
-                  'flex flex-col items-start gap-0.5 rounded-lg border px-3 py-2 text-left tx-fast cursor-pointer disabled:opacity-60',
-                  active
-                    ? opt === 'agent_hub'
-                      ? 'border-[var(--verdor-lapis)]/50 bg-[var(--verdor-lapis)]/10 text-foreground'
-                      : opt === 'verdor_plugin'
-                        ? 'border-primary/50 bg-primary/10 text-foreground'
-                        : 'border-[var(--verdor-amber)]/50 bg-[var(--verdor-amber)]/10 text-foreground'
-                    : 'border-border bg-background text-muted-foreground hover:text-foreground',
-                )}
-              >
-                <span className="text-[12px] font-medium text-foreground">{meta.label}</span>
-                <span className="text-[11px] text-muted-foreground">{meta.description}</span>
-              </button>
-            );
-          })}
+        <span className="block font-medium text-foreground">所属插件市场</span>
+        <div className="grid grid-cols-2 gap-2" data-slot="market-source-scope-selector">
+          <button
+            type="button"
+            disabled={existing?.builtin}
+            data-slot="market-source-scope-agent_plugin"
+            aria-pressed={marketType === 'agent'}
+            onClick={() => handleSelectMarketType('agent')}
+            className={cn(
+              'flex flex-col items-start gap-0.5 rounded-lg border px-3 py-2 text-left tx-fast cursor-pointer disabled:opacity-60',
+              marketType === 'agent'
+                ? 'border-[var(--verdor-lapis)]/55 bg-[var(--verdor-lapis)]/10 text-foreground'
+                : 'border-border bg-background text-muted-foreground hover:text-foreground',
+            )}
+          >
+            <span className="text-[12px] font-medium text-foreground">Claude / Codex 市场</span>
+            <span className="text-[11px] text-muted-foreground">
+              订阅 marketplace.json 插件库
+            </span>
+          </button>
+
+          <button
+            type="button"
+            disabled={existing?.builtin}
+            data-slot="market-source-scope-verdor_plugin"
+            aria-pressed={marketType === 'verdor'}
+            onClick={() => handleSelectMarketType('verdor')}
+            className={cn(
+              'flex flex-col items-start gap-0.5 rounded-lg border px-3 py-2 text-left tx-fast cursor-pointer disabled:opacity-60',
+              marketType === 'verdor'
+                ? 'border-primary/55 bg-primary/10 text-foreground'
+                : 'border-border bg-background text-muted-foreground hover:text-foreground',
+            )}
+          >
+            <span className="text-[12px] font-medium text-foreground">Verdor 插件市场</span>
+            <span className="text-[11px] text-muted-foreground">
+              幽篁原生扩展目录或私有源
+            </span>
+          </button>
         </div>
       </div>
 
@@ -514,7 +567,7 @@ export const MarketSourceForm: React.FC<MarketSourceFormProps> = ({
           type="text"
           value={name}
           onChange={(e) => setName(e.target.value)}
-          placeholder="例如：公司内部扩展市场"
+          placeholder={marketType === 'agent' ? '例如：ai-marketplace 或团队插件库' : '例如：公司内部 Verdor 市场'}
           className="h-8 w-full rounded-md border border-border bg-background px-2.5 text-[12.5px] text-foreground placeholder:text-muted-foreground/70 select-text focus:border-primary/70 focus:outline-none"
         />
       </div>
@@ -529,58 +582,95 @@ export const MarketSourceForm: React.FC<MarketSourceFormProps> = ({
           value={id}
           disabled={isEdit}
           onChange={(e) => setId(e.target.value)}
-          placeholder="例如：acme-corp"
+          placeholder={marketType === 'agent' ? '例如：ai-marketplace' : '例如：acme-corp'}
           className="h-8 w-full rounded-md border border-border bg-background px-2.5 font-mono text-[12px] text-foreground placeholder:text-muted-foreground/70 select-text focus:border-primary/70 focus:outline-none disabled:opacity-60"
         />
       </div>
 
       <div className="space-y-1.5">
-        <span className="block font-medium text-foreground">源类型</span>
-        <div className="grid grid-cols-2 gap-1.5">
-          {(
-            [
-              { id: 'http_api', label: '标准目录服务' },
-              { id: 'static_index', label: '静态索引文件' },
-            ] as const
-          ).map((opt) => (
-            <button
-              key={opt.id}
-              type="button"
-              disabled={existing?.builtin}
-              onClick={() => setKind(opt.id)}
-              className={cn(
-                'h-8 rounded-md border px-2.5 text-[12px] tx-fast cursor-pointer disabled:opacity-60',
-                kind === opt.id
-                  ? 'border-primary/50 bg-primary/10 font-medium text-primary'
-                  : 'border-border bg-background text-muted-foreground hover:text-foreground',
-              )}
-            >
-              {opt.label}
-            </button>
-          ))}
-        </div>
+        <span className="block font-medium text-foreground">接入方式</span>
+        {marketType === 'agent' ? (
+          <div className="grid grid-cols-3 gap-1.5">
+            {(
+              [
+                { id: 'agent_marketplace_git', label: 'Git 仓库' },
+                { id: 'agent_marketplace_url', label: '清单链接' },
+                { id: 'agent_marketplace_local', label: '本地目录' },
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                disabled={existing?.builtin}
+                onClick={() => setKind(opt.id)}
+                className={cn(
+                  'h-8 rounded-md border px-2 text-[12px] tx-fast cursor-pointer disabled:opacity-60',
+                  kind === opt.id
+                    ? 'border-[var(--verdor-lapis)]/50 bg-[var(--verdor-lapis)]/10 font-medium text-[var(--verdor-lapis)]'
+                    : 'border-border bg-background text-muted-foreground hover:text-foreground',
+                )}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+        ) : (
+          <div className="grid grid-cols-2 gap-1.5">
+            {(
+              [
+                { id: 'http_api', label: '标准目录服务' },
+                { id: 'static_index', label: '静态索引文件' },
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                disabled={existing?.builtin}
+                onClick={() => setKind(opt.id)}
+                className={cn(
+                  'h-8 rounded-md border px-2.5 text-[12px] tx-fast cursor-pointer disabled:opacity-60',
+                  kind === opt.id
+                    ? 'border-primary/50 bg-primary/10 font-medium text-primary'
+                    : 'border-border bg-background text-muted-foreground hover:text-foreground',
+                )}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
 
       <div className="space-y-1.5">
         <label className="block font-medium text-foreground" htmlFor="market-source-url">
-          地址
+          {kind === 'agent_marketplace_local'
+            ? '本地市场目录路径'
+            : kind === 'agent_marketplace_git'
+              ? 'Git 仓库地址（支持 owner/repo）'
+              : '地址'}
         </label>
         <input
           id="market-source-url"
-          type="url"
+          type={kind === 'agent_marketplace_local' || kind === 'agent_marketplace_git' ? 'text' : 'url'}
           value={url}
           disabled={existing?.builtin}
           onChange={(e) => setUrl(e.target.value)}
           placeholder={
-            kind === 'static_index'
-              ? 'https://internal.example.com/verdor-index.json'
-              : 'https://plugins.internal.example.com'
+            kind === 'agent_marketplace_git'
+              ? '例如：xiaolfeng/ai-marketplace 或 https://github.com/org/plugins.git'
+              : kind === 'agent_marketplace_url'
+                ? 'https://example.com/api/v1/plugins/marketplace.json'
+                : kind === 'agent_marketplace_local'
+                  ? '/path/to/local-marketplace'
+                  : kind === 'static_index'
+                    ? 'https://internal.example.com/verdor-index.json'
+                    : 'https://plugins.internal.example.com'
           }
           className="h-8 w-full rounded-md border border-border bg-background px-2.5 font-mono text-[12px] text-foreground placeholder:text-muted-foreground/70 select-text focus:border-primary/70 focus:outline-none disabled:opacity-60"
         />
       </div>
 
-      {!existing?.builtin ? (
+      {showAuthField ? (
         <div className="space-y-1.5">
           <label className="block font-medium text-foreground" htmlFor="market-source-token">
             访问令牌（可选，仅私有源需要，安全写入不回显）

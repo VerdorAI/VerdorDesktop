@@ -54,14 +54,14 @@ export type SettingsRouteSection =
   | 'about'
   | 'diagnostics';
 
-/** 市场画布路由的主视图枚举。 */
-export type MarketRouteView = 'discover' | 'installed' | 'sources';
+/** 市场画布路由的主视图枚举（`verdor` = Verdor 插件市场、`agent` = Claude/Codex 插件市场、`installed` = 已安装；向后兼容 `discover` / `sources`）。 */
+export type MarketRouteView = 'verdor' | 'agent' | 'installed' | 'discover' | 'sources';
 
 /** 市场「已安装」子页签枚举。 */
-export type MarketRouteInstalledTab = 'all' | 'plugins' | 'mcp' | 'skills';
+export type MarketRouteInstalledTab = 'all' | 'plugins' | 'agent_plugins' | 'mcp' | 'skills';
 
 /** 市场「发现」分区过滤枚举。 */
-export type MarketRouteSection = 'plugins' | 'mcp_skills';
+export type MarketRouteSection = 'plugins' | 'agent_plugins' | 'mcp_skills';
 
 /** `/nodes/$nodeId/market` 路由的 URL Search 参数结构。 */
 export interface MarketSearch {
@@ -220,18 +220,29 @@ export function validateSettingsSearch(search: Record<string, unknown>): Setting
  */
 export function validateMarketSearch(search: Record<string, unknown>): MarketSearch {
   const result: MarketSearch = {};
-  if (search.view === 'discover' || search.view === 'installed' || search.view === 'sources') {
+  if (
+    search.view === 'verdor' ||
+    search.view === 'agent' ||
+    search.view === 'installed' ||
+    search.view === 'discover' ||
+    search.view === 'sources'
+  ) {
     result.view = search.view;
   }
   if (
     search.tab === 'all' ||
     search.tab === 'plugins' ||
+    search.tab === 'agent_plugins' ||
     search.tab === 'mcp' ||
     search.tab === 'skills'
   ) {
     result.tab = search.tab;
   }
-  if (search.section === 'plugins' || search.section === 'mcp_skills') {
+  if (
+    search.section === 'plugins' ||
+    search.section === 'agent_plugins' ||
+    search.section === 'mcp_skills'
+  ) {
     result.section = search.section;
   }
   if (typeof search.item === 'string' && search.item.trim().length > 0 && search.item.length <= 200) {

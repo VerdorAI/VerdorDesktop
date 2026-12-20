@@ -328,6 +328,7 @@ export const IPC_INVOKE = {
   pluginSetTrust: 'verdor:plugin:set-trust',
   /** PluginService：按插件声明目录安全读取静态 UI 资源并支持 ETag 协商。 */
   pluginReadAsset: 'verdor:plugin:read-asset',
+  pluginReadBundleFile: 'verdor:plugin:read-bundle-file',
   /** PluginService：拉取插件声明式 SDUI 视图文档或增量补丁。 */
   pluginGetView: 'verdor:plugin:get-view',
   /** PluginService：触发插件 SDUI 视图动作或分页数据加载。 */

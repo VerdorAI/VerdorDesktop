@@ -218,6 +218,8 @@ import {
   ProviderPreset__Output,
   ReadPluginAssetInput,
   ReadPluginAssetResult,
+  ReadPluginBundleFileInput,
+  ReadPluginBundleFileResult,
   ReadExternalFileInput,
   ReadExternalFileResult,
   ReadWorkspaceFileInput,
@@ -1520,6 +1522,16 @@ export class ElectronIpcAdapter implements VerdorClient {
       return Promise.reject(new Error('PluginService.ReadPluginAsset is unavailable'));
     }
     return this.bridge.readPluginAsset(req);
+  }
+
+  /**
+   * 安全只读预览已安装完整插件包内的文档文件；桥接方法缺失时拒绝 Promise。
+   */
+  readPluginBundleFile(req: ReadPluginBundleFileInput): Promise<ReadPluginBundleFileResult> {
+    if (typeof this.bridge.readPluginBundleFile !== 'function') {
+      return Promise.reject(new Error('PluginService.ReadPluginBundleFile is unavailable'));
+    }
+    return this.bridge.readPluginBundleFile(req);
   }
 
   /**

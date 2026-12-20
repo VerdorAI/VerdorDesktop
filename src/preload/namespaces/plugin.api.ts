@@ -27,6 +27,7 @@ import type {
   ListPluginsInput,
   PreviewLinkInput,
   ReadPluginAssetInput,
+  ReadPluginBundleFileInput,
   RemoveMarketSourceInput,
   ResolvePluginApprovalInput,
   ResolvePluginMentionInput,
@@ -60,6 +61,8 @@ export const pluginApi: PluginPreloadApi = {
     ipcRenderer.invoke(IPC_INVOKE.pluginSetTrust, req),
   readPluginAsset: (req: ReadPluginAssetInput) =>
     ipcRenderer.invoke(IPC_INVOKE.pluginReadAsset, req),
+  readPluginBundleFile: (req: ReadPluginBundleFileInput) =>
+    ipcRenderer.invoke(IPC_INVOKE.pluginReadBundleFile, req),
   getPluginView: (req: GetPluginViewInput) =>
     ipcRenderer.invoke(IPC_INVOKE.pluginGetView, req),
   invokePluginAction: (req: InvokePluginActionInput) =>

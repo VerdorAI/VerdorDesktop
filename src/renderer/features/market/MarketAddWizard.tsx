@@ -15,12 +15,15 @@ import { presentError } from '@/lib/presentError';
 import {
   AlertTriangle,
   Archive,
+  ArrowRight,
   BookOpen,
+  Boxes,
   CheckCircle2,
   Download,
   FolderGit2,
   FolderOpen,
   FolderSearch,
+  Globe,
   KeyRound,
   Loader2,
   Plug,
@@ -39,6 +42,7 @@ import type {
   ImportCompatibilityStatusDto,
   LocalSkillCandidateDto,
 } from '@shared/types/index';
+import { VerdorMarkdown } from '@/components/markdown';
 import { Button } from '@/components/ui/button';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { cn } from '@/lib/utils';
@@ -51,7 +55,12 @@ import {
 import { usePluginStore } from '@/stores/plugin.store';
 import { useUiStore } from '@/stores/ui.store';
 import { MarketMcpForm } from './MarketForms';
-import { formatMcpTransportLabel } from './marketHelpers';
+import {
+  formatBundleComponentKindLabel,
+  formatBundleComponentsSummary,
+  formatMcpTransportLabel,
+  formatSupportModeLabel,
+} from './marketHelpers';
 
 // ==============================
 // 导出属性契约与私有辅助
@@ -421,9 +430,33 @@ export const MarketAddWizard: React.FC<MarketAddWizardProps> = ({
 
   return (
     <div data-slot="market-add-wizard" className="space-y-4 text-[12.5px]">
+      {/* 快捷入口：订阅整个 Claude / Codex 或 Verdor 市场源 */}
+      <div className="flex items-center justify-between gap-3 rounded-lg border border-border/80 bg-secondary/35 px-3 py-2.5">
+        <div className="flex min-w-0 items-center gap-2">
+          <Globe className="size-4 shrink-0 text-primary" strokeWidth={1.75} />
+          <div className="min-w-0">
+            <div className="text-[12px] font-medium text-foreground">订阅整个插件市场</div>
+            <div className="truncate text-[11px] text-muted-foreground">
+              接入 Git 仓库（owner/repo）、marketplace.json 或 Verdor 源
+            </div>
+          </div>
+        </div>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          data-slot="market-add-goto-source-create"
+          onClick={() => onSelect({ kind: 'source_create' })}
+          className="shrink-0"
+        >
+          <span>添加市场源</span>
+          <ArrowRight className="size-3.5" strokeWidth={1.75} />
+        </Button>
+      </div>
+
       {/* 顶层双轨体系切换卡 */}
       <div className="space-y-1.5">
-        <div className="text-[11.5px] font-medium text-muted-foreground">选择要接入的能力体系</div>
+        <div className="text-[11.5px] font-medium text-muted-foreground">手动导入单个能力</div>
         <div className="grid grid-cols-2 gap-2" role="tablist" aria-label="添加或导入能力体系">
           <button
             type="button"
@@ -443,10 +476,10 @@ export const MarketAddWizard: React.FC<MarketAddWizardProps> = ({
           >
             <span className="inline-flex items-center gap-1.5 text-[12.5px] font-semibold text-foreground">
               <Puzzle className="size-3.5 text-primary" strokeWidth={1.75} />
-              <span>Verdor 插件体系</span>
+              <span>导入完整插件</span>
             </span>
             <span className="text-[11px] leading-snug text-muted-foreground">
-              扫描本机 Claude / Codex 插件，或从 Git 与本地目录导入
+              整包保留 Claude / Codex 或本地插件，包含全部技能、命令与钩子
             </span>
           </button>
 
@@ -465,10 +498,10 @@ export const MarketAddWizard: React.FC<MarketAddWizardProps> = ({
           >
             <span className="inline-flex items-center gap-1.5 text-[12.5px] font-semibold text-foreground">
               <Sparkles className="size-3.5 text-[var(--verdor-lapis)]" strokeWidth={1.75} />
-              <span>Agent MCP & 技能</span>
+              <span>独立 MCP & 技能</span>
             </span>
             <span className="text-[11px] leading-snug text-muted-foreground">
-              粘贴配置接入 MCP 工具服务，或导入通用技能说明包
+              直接接入独立 MCP 工具服务，或导入零散的 SKILL.md 技能目录
             </span>
           </button>
         </div>
@@ -633,41 +666,93 @@ export const MarketAddWizard: React.FC<MarketAddWizardProps> = ({
                     </div>
                   </div>
 
-                  {/* 兼容转换明细 */}
-                  <div className="space-y-1.5">
-                    <div className="text-[12px] font-medium text-foreground">
-                      兼容转换明细（{pluginInspection.compatibility.length} 项）
-                    </div>
-                    {pluginInspection.compatibility.length === 0 ? (
-                      <div className="rounded-lg border border-border px-3 py-2 text-[12px] text-muted-foreground">
-                        未在包内发现额外转换资产。
+                  {/* 完整插件内含能力清单（整包保留，非拆散成零散技能） */}
+                  {(pluginInspection.bundleComponents?.length ?? 0) > 0 ? (
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between gap-2 text-[12px] font-medium text-foreground">
+                        <span className="inline-flex items-center gap-1.5">
+                          <Boxes className="size-3.5 text-[var(--verdor-lapis)]" strokeWidth={1.75} />
+                          <span>插件内含能力（整包保留）</span>
+                        </span>
+                        <span className="text-[11px] font-normal text-muted-foreground">
+                          {formatBundleComponentsSummary(pluginInspection.bundleComponents)}
+                        </span>
                       </div>
-                    ) : (
-                      <div className="max-h-40 divide-y divide-border overflow-y-auto rounded-lg border border-border">
-                        {pluginInspection.compatibility.map((item, idx) => (
+                      <div className="max-h-44 divide-y divide-border overflow-y-auto rounded-lg border border-border">
+                        {(pluginInspection.bundleComponents ?? []).map((comp, idx) => (
                           <div
-                            key={`${item.assetKind}-${item.name}-${idx}`}
-                            className="flex items-start gap-2 px-3 py-2 text-[11.5px]"
+                            key={`${comp.kind}-${comp.name}-${idx}`}
+                            className="flex items-start justify-between gap-2 px-3 py-2 text-[11.5px]"
                           >
-                            {renderCompatIcon(item.status)}
                             <div className="min-w-0 flex-1">
                               <div className="flex flex-wrap items-center gap-1.5">
-                                <span className="font-medium text-foreground">{item.name}</span>
-                                <span className="rounded-sm bg-secondary px-1.5 py-0.5 text-[10.5px] text-muted-foreground">
-                                  {formatCompatLabel(item.status)}
+                                <span className="rounded-sm bg-secondary px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                                  {formatBundleComponentKindLabel(comp.kind)}
                                 </span>
+                                <span className="font-medium text-foreground">{comp.name}</span>
                               </div>
-                              {item.note ? (
-                                <div className="mt-0.5 text-[11px] text-muted-foreground">
-                                  {item.note}
+                              {comp.description ? (
+                                <div className="mt-0.5 line-clamp-2 text-[11px] text-muted-foreground">
+                                  {comp.description}
                                 </div>
                               ) : null}
                             </div>
+                            {comp.supportMode ? (
+                              <span className="shrink-0 rounded-sm bg-secondary/70 px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                                {formatSupportModeLabel(comp.supportMode)}
+                              </span>
+                            ) : null}
                           </div>
                         ))}
                       </div>
-                    )}
-                  </div>
+                    </div>
+                  ) : (
+                    <div className="space-y-1.5">
+                      <div className="text-[12px] font-medium text-foreground">
+                        兼容能力明细（{pluginInspection.compatibility.length} 项）
+                      </div>
+                      {pluginInspection.compatibility.length === 0 ? (
+                        <div className="rounded-lg border border-border px-3 py-2 text-[12px] text-muted-foreground">
+                          未在包内发现额外声明资产，将原样保留完整插件目录。
+                        </div>
+                      ) : (
+                        <div className="max-h-40 divide-y divide-border overflow-y-auto rounded-lg border border-border">
+                          {pluginInspection.compatibility.map((item, idx) => (
+                            <div
+                              key={`${item.assetKind}-${item.name}-${idx}`}
+                              className="flex items-start gap-2 px-3 py-2 text-[11.5px]"
+                            >
+                              {renderCompatIcon(item.status)}
+                              <div className="min-w-0 flex-1">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span className="font-medium text-foreground">{item.name}</span>
+                                  <span className="rounded-sm bg-secondary px-1.5 py-0.5 text-[10.5px] text-muted-foreground">
+                                    {formatCompatLabel(item.status)}
+                                  </span>
+                                </div>
+                                {item.note ? (
+                                  <div className="mt-0.5 text-[11px] text-muted-foreground">
+                                    {item.note}
+                                  </div>
+                                ) : null}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {pluginInspection.readmeMarkdown ? (
+                    <details className="rounded-lg border border-border bg-background/60 px-3 py-2 text-[12px]">
+                      <summary className="cursor-pointer font-medium text-foreground select-none">
+                        查看插件说明（README）
+                      </summary>
+                      <div className="mt-2 max-h-52 overflow-y-auto border-t border-border/70 pt-2 select-text text-[12.5px] leading-relaxed">
+                        <VerdorMarkdown content={pluginInspection.readmeMarkdown} profile="file-reader" />
+                      </div>
+                    </details>
+                  ) : null}
 
                   {/* 内置 MCP 工具服务 */}
                   {pluginInspection.mcpServers.length > 0 ? (

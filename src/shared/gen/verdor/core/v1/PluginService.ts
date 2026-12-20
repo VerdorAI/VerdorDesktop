@@ -38,6 +38,8 @@ import type { PreviewLinkRequest as _verdor_core_v1_PreviewLinkRequest, PreviewL
 import type { PreviewLinkResponse as _verdor_core_v1_PreviewLinkResponse, PreviewLinkResponse__Output as _verdor_core_v1_PreviewLinkResponse__Output } from '../../../verdor/core/v1/PreviewLinkResponse';
 import type { ReadPluginAssetRequest as _verdor_core_v1_ReadPluginAssetRequest, ReadPluginAssetRequest__Output as _verdor_core_v1_ReadPluginAssetRequest__Output } from '../../../verdor/core/v1/ReadPluginAssetRequest';
 import type { ReadPluginAssetResponse as _verdor_core_v1_ReadPluginAssetResponse, ReadPluginAssetResponse__Output as _verdor_core_v1_ReadPluginAssetResponse__Output } from '../../../verdor/core/v1/ReadPluginAssetResponse';
+import type { ReadPluginBundleFileRequest as _verdor_core_v1_ReadPluginBundleFileRequest, ReadPluginBundleFileRequest__Output as _verdor_core_v1_ReadPluginBundleFileRequest__Output } from '../../../verdor/core/v1/ReadPluginBundleFileRequest';
+import type { ReadPluginBundleFileResponse as _verdor_core_v1_ReadPluginBundleFileResponse, ReadPluginBundleFileResponse__Output as _verdor_core_v1_ReadPluginBundleFileResponse__Output } from '../../../verdor/core/v1/ReadPluginBundleFileResponse';
 import type { RemoveMarketSourceRequest as _verdor_core_v1_RemoveMarketSourceRequest, RemoveMarketSourceRequest__Output as _verdor_core_v1_RemoveMarketSourceRequest__Output } from '../../../verdor/core/v1/RemoveMarketSourceRequest';
 import type { RemoveMarketSourceResponse as _verdor_core_v1_RemoveMarketSourceResponse, RemoveMarketSourceResponse__Output as _verdor_core_v1_RemoveMarketSourceResponse__Output } from '../../../verdor/core/v1/RemoveMarketSourceResponse';
 import type { RenderPluginTuiRequest as _verdor_core_v1_RenderPluginTuiRequest, RenderPluginTuiRequest__Output as _verdor_core_v1_RenderPluginTuiRequest__Output } from '../../../verdor/core/v1/RenderPluginTuiRequest';
@@ -224,6 +226,15 @@ export interface PluginServiceClient extends grpc.Client {
   readPluginAsset(argument: _verdor_core_v1_ReadPluginAssetRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_ReadPluginAssetResponse__Output>): grpc.ClientUnaryCall;
   readPluginAsset(argument: _verdor_core_v1_ReadPluginAssetRequest, callback: grpc.requestCallback<_verdor_core_v1_ReadPluginAssetResponse__Output>): grpc.ClientUnaryCall;
   
+  ReadPluginBundleFile(argument: _verdor_core_v1_ReadPluginBundleFileRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_ReadPluginBundleFileResponse__Output>): grpc.ClientUnaryCall;
+  ReadPluginBundleFile(argument: _verdor_core_v1_ReadPluginBundleFileRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_ReadPluginBundleFileResponse__Output>): grpc.ClientUnaryCall;
+  ReadPluginBundleFile(argument: _verdor_core_v1_ReadPluginBundleFileRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_ReadPluginBundleFileResponse__Output>): grpc.ClientUnaryCall;
+  ReadPluginBundleFile(argument: _verdor_core_v1_ReadPluginBundleFileRequest, callback: grpc.requestCallback<_verdor_core_v1_ReadPluginBundleFileResponse__Output>): grpc.ClientUnaryCall;
+  readPluginBundleFile(argument: _verdor_core_v1_ReadPluginBundleFileRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_ReadPluginBundleFileResponse__Output>): grpc.ClientUnaryCall;
+  readPluginBundleFile(argument: _verdor_core_v1_ReadPluginBundleFileRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_ReadPluginBundleFileResponse__Output>): grpc.ClientUnaryCall;
+  readPluginBundleFile(argument: _verdor_core_v1_ReadPluginBundleFileRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_ReadPluginBundleFileResponse__Output>): grpc.ClientUnaryCall;
+  readPluginBundleFile(argument: _verdor_core_v1_ReadPluginBundleFileRequest, callback: grpc.requestCallback<_verdor_core_v1_ReadPluginBundleFileResponse__Output>): grpc.ClientUnaryCall;
+  
   RemoveMarketSource(argument: _verdor_core_v1_RemoveMarketSourceRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_RemoveMarketSourceResponse__Output>): grpc.ClientUnaryCall;
   RemoveMarketSource(argument: _verdor_core_v1_RemoveMarketSourceRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_RemoveMarketSourceResponse__Output>): grpc.ClientUnaryCall;
   RemoveMarketSource(argument: _verdor_core_v1_RemoveMarketSourceRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_RemoveMarketSourceResponse__Output>): grpc.ClientUnaryCall;
@@ -362,6 +373,8 @@ export interface PluginServiceHandlers extends grpc.UntypedServiceImplementation
   
   ReadPluginAsset: grpc.handleUnaryCall<_verdor_core_v1_ReadPluginAssetRequest__Output, _verdor_core_v1_ReadPluginAssetResponse>;
   
+  ReadPluginBundleFile: grpc.handleUnaryCall<_verdor_core_v1_ReadPluginBundleFileRequest__Output, _verdor_core_v1_ReadPluginBundleFileResponse>;
+  
   RemoveMarketSource: grpc.handleUnaryCall<_verdor_core_v1_RemoveMarketSourceRequest__Output, _verdor_core_v1_RemoveMarketSourceResponse>;
   
   RenderPluginTui: grpc.handleUnaryCall<_verdor_core_v1_RenderPluginTuiRequest__Output, _verdor_core_v1_RenderPluginTuiResponse>;
@@ -405,6 +418,7 @@ export interface PluginServiceDefinition extends grpc.ServiceDefinition {
   ListPlugins: MethodDefinition<_verdor_core_v1_ListPluginsRequest, _verdor_core_v1_ListPluginsResponse, _verdor_core_v1_ListPluginsRequest__Output, _verdor_core_v1_ListPluginsResponse__Output>
   PreviewLink: MethodDefinition<_verdor_core_v1_PreviewLinkRequest, _verdor_core_v1_PreviewLinkResponse, _verdor_core_v1_PreviewLinkRequest__Output, _verdor_core_v1_PreviewLinkResponse__Output>
   ReadPluginAsset: MethodDefinition<_verdor_core_v1_ReadPluginAssetRequest, _verdor_core_v1_ReadPluginAssetResponse, _verdor_core_v1_ReadPluginAssetRequest__Output, _verdor_core_v1_ReadPluginAssetResponse__Output>
+  ReadPluginBundleFile: MethodDefinition<_verdor_core_v1_ReadPluginBundleFileRequest, _verdor_core_v1_ReadPluginBundleFileResponse, _verdor_core_v1_ReadPluginBundleFileRequest__Output, _verdor_core_v1_ReadPluginBundleFileResponse__Output>
   RemoveMarketSource: MethodDefinition<_verdor_core_v1_RemoveMarketSourceRequest, _verdor_core_v1_RemoveMarketSourceResponse, _verdor_core_v1_RemoveMarketSourceRequest__Output, _verdor_core_v1_RemoveMarketSourceResponse__Output>
   RenderPluginTui: MethodDefinition<_verdor_core_v1_RenderPluginTuiRequest, _verdor_core_v1_RenderPluginTuiResponse, _verdor_core_v1_RenderPluginTuiRequest__Output, _verdor_core_v1_RenderPluginTuiResponse__Output>
   ResolvePluginApproval: MethodDefinition<_verdor_core_v1_ResolvePluginApprovalRequest, _verdor_core_v1_ResolvePluginApprovalResponse, _verdor_core_v1_ResolvePluginApprovalRequest__Output, _verdor_core_v1_ResolvePluginApprovalResponse__Output>

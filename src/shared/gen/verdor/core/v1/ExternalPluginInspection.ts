@@ -6,6 +6,7 @@ import type { ImportCompatibilityItem as _verdor_core_v1_ImportCompatibilityItem
 import type { ImportEnvRequirement as _verdor_core_v1_ImportEnvRequirement, ImportEnvRequirement__Output as _verdor_core_v1_ImportEnvRequirement__Output } from '../../../verdor/core/v1/ImportEnvRequirement';
 import type { ExternalMcpServerPreview as _verdor_core_v1_ExternalMcpServerPreview, ExternalMcpServerPreview__Output as _verdor_core_v1_ExternalMcpServerPreview__Output } from '../../../verdor/core/v1/ExternalMcpServerPreview';
 import type { ExternalPluginCandidate as _verdor_core_v1_ExternalPluginCandidate, ExternalPluginCandidate__Output as _verdor_core_v1_ExternalPluginCandidate__Output } from '../../../verdor/core/v1/ExternalPluginCandidate';
+import type { PluginBundleComponent as _verdor_core_v1_PluginBundleComponent, PluginBundleComponent__Output as _verdor_core_v1_PluginBundleComponent__Output } from '../../../verdor/core/v1/PluginBundleComponent';
 
 export interface ExternalPluginInspection {
   'ecosystem'?: (_verdor_core_v1_ExternalPluginEcosystem);
@@ -24,6 +25,8 @@ export interface ExternalPluginInspection {
   'requiresExecutionApproval'?: (boolean);
   'approvalSummary'?: (string);
   'marketplaceEntries'?: (_verdor_core_v1_ExternalPluginCandidate)[];
+  'bundleComponents'?: (_verdor_core_v1_PluginBundleComponent)[];
+  'readmeMarkdown'?: (string);
 }
 
 export interface ExternalPluginInspection__Output {
@@ -43,4 +46,6 @@ export interface ExternalPluginInspection__Output {
   'requiresExecutionApproval': (boolean);
   'approvalSummary': (string);
   'marketplaceEntries': (_verdor_core_v1_ExternalPluginCandidate__Output)[];
+  'bundleComponents': (_verdor_core_v1_PluginBundleComponent__Output)[];
+  'readmeMarkdown': (string);
 }

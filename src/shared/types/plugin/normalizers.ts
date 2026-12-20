@@ -18,6 +18,7 @@ import type {
   ImportedPluginOriginDto,
   PluginActionApprovalDto,
   PluginActionApprovalStateDto,
+  PluginBundleComponentDto,
   PluginInfoDto,
   PluginLifecycleStateDto,
   PluginMentionCandidateDto,
@@ -272,7 +273,27 @@ export function normalizePluginInfo(raw: unknown): PluginInfoDto {
     ...(r.marketOrigin && typeof r.marketOrigin === 'object'
       ? { marketOrigin: normalizeMarketPluginOrigin(r.marketOrigin) }
       : {}),
+    bundleComponents: normalizePluginBundleComponents(r.bundleComponents ?? r.bundle_components),
+    ...(asStr(r.readmeRelPath ?? r.readme_rel_path)
+      ? { readmeRelPath: asStr(r.readmeRelPath ?? r.readme_rel_path) }
+      : {}),
   };
+}
+
+export function normalizePluginBundleComponents(raw: unknown): PluginBundleComponentDto[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .map((item) => {
+      const c = (item && typeof item === 'object' ? item : {}) as Record<string, unknown>;
+      return {
+        kind: asStr(c.kind),
+        name: asStr(c.name),
+        description: asStr(c.description),
+        relPath: asStr(c.relPath ?? c.rel_path),
+        supportMode: asStr(c.supportMode ?? c.support_mode),
+      };
+    })
+    .filter((c) => Boolean(c.name));
 }
 
 export function normalizeImportedPluginOrigin(raw: unknown): ImportedPluginOriginDto {
@@ -370,6 +391,10 @@ export function normalizeExternalPluginInspection(raw: unknown): ExternalPluginI
     requiresExecutionApproval: Boolean(r.requiresExecutionApproval),
     approvalSummary: asStr(r.approvalSummary),
     marketplaceEntries,
+    bundleComponents: normalizePluginBundleComponents(r.bundleComponents ?? r.bundle_components),
+    ...(asStr(r.readmeMarkdown ?? r.readme_markdown)
+      ? { readmeMarkdown: asStr(r.readmeMarkdown ?? r.readme_markdown) }
+      : {}),
   };
 }
 

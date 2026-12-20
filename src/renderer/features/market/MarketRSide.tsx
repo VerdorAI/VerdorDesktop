@@ -25,7 +25,9 @@ import {
   ArrowRight,
   ArrowUpCircle,
   BookOpen,
+  Boxes,
   CheckCircle2,
+  ChevronRight,
   Download,
   ExternalLink,
   FileText,
@@ -44,7 +46,10 @@ import {
   Wrench,
   X,
 } from 'lucide-react';
-import { classifyPluginPermissionRisk } from '@shared/types/index';
+import {
+  classifyPluginPermissionRisk,
+  type PluginBundleComponentDto,
+} from '@shared/types/index';
 import { VerdorMarkdown } from '@/components/markdown';
 import { Button } from '@/components/ui/button';
 import { PluginTrustCard } from '@/features/plugins';
@@ -56,6 +61,7 @@ import {
 import { cn } from '@/lib/utils';
 import {
   buildMarketItemKey,
+  buildPluginBundleFileKey,
   buildSkillPreviewKey,
   useMarketStore,
   type MarketSelection,
@@ -66,18 +72,32 @@ import { MarketAddWizard } from './MarketAddWizard';
 import { MarketMcpForm, MarketSourceForm } from './MarketForms';
 import { MarketSourcesView } from './MarketSourcesView';
 import {
+  formatBundleComponentKindLabel,
+  formatBundleComponentsSummary,
+  formatEcosystemDisplayName,
   formatMarketKindLabel,
+  formatMarketSourceKindLabel,
   formatMcpTransportLabel,
   formatPermissionLabel,
   formatRuntimeKindLabel,
   formatSizeBytes,
+  formatSupportModeLabel,
   formatSyncTimestamp,
   getMarketScopeMeta,
   getMcpStatusMeta,
   getTrustTierMeta,
   getVerificationBadgeMeta,
+  isAgentBundlePlugin,
+  isAgentMarketSource,
   isUntrustedPlugin,
 } from './marketHelpers';
+
+const BUNDLE_COMPONENT_KIND_ORDER = ['skill', 'command', 'mcp', 'agent', 'hook', 'lsp', 'app'] as const;
+
+function isMarkdownRelPath(relPath: string): boolean {
+  const lower = relPath.trim().toLowerCase();
+  return lower.endsWith('.md') || lower.endsWith('.markdown') || lower.endsWith('.mdx');
+}
 
 // ==============================
 // 导出属性契约与组件实现
@@ -127,6 +147,9 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
   const skillContentByKey = useMarketStore((s) => s.skillContentByKey);
   const skillContentLoadingKey = useMarketStore((s) => s.skillContentLoadingKey);
   const skillContentError = useMarketStore((s) => s.skillContentError);
+  const bundleFileByKey = useMarketStore((s) => s.bundleFileByKey);
+  const bundleFileLoadingKey = useMarketStore((s) => s.bundleFileLoadingKey);
+  const bundleFileError = useMarketStore((s) => s.bundleFileError);
 
   const loadItemDetail = useMarketStore((s) => s.loadItemDetail);
   const inspectItem = useMarketStore((s) => s.inspectItem);
@@ -136,11 +159,12 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
   const deleteMcpServer = useMarketStore((s) => s.deleteMcpServer);
   const reconnectMcpServer = useMarketStore((s) => s.reconnectMcpServer);
   const loadSkillContent = useMarketStore((s) => s.loadSkillContent);
+  const loadPluginBundleFile = useMarketStore((s) => s.loadPluginBundleFile);
   const loadSources = useMarketStore((s) => s.loadSources);
   const upsertSource = useMarketStore((s) => s.upsertSource);
   const removeSource = useMarketStore((s) => s.removeSource);
 
-  // 内联安装预审、凭据输入与危险操作二次确认局部态
+  // 内联安装预审、凭据输入、包内文档预览与危险操作二次确认局部态
   const [envInputs, setEnvInputs] = React.useState<Record<string, string>>({});
   const [approveExec, setApproveExec] = React.useState(false);
   const [installError, setInstallError] = React.useState<string | null>(null);
@@ -149,6 +173,16 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
   const [pluginActionBusy, setPluginActionBusy] = React.useState(false);
   const [selectedSkillRefPath, setSelectedSkillRefPath] = React.useState<string>('');
   const [activeSkillRefContent, setActiveSkillRefContent] = React.useState<string | null>(null);
+  const [activeBundleRelPath, setActiveBundleRelPath] = React.useState<string>('');
+  const [activeBundleLabel, setActiveBundleLabel] = React.useState<string>('');
+
+  const selectedPlugin = React.useMemo(
+    () =>
+      selection.kind === 'plugin'
+        ? plugins.find((p) => p.pluginId === selection.pluginId) ?? null
+        : null,
+    [plugins, selection],
+  );
 
   // 切换选中条目时重置内联表单态，先让出首帧绘制抽屉壳体与标题，再错帧异步拉取详情、预审与 Markdown 正文。
   const selectionSignature = JSON.stringify(selection);
@@ -161,6 +195,8 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
     setDangerBusy(false);
     setSelectedSkillRefPath('');
     setActiveSkillRefContent(null);
+    setActiveBundleRelPath('');
+    setActiveBundleLabel('');
     clearInspection();
 
     const triggerFetch = () => {
@@ -187,6 +223,26 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
     }
     return scheduleAfterPaintTransition(triggerFetch, 1);
   }, [selectionSignature]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // 已安装插件附带 README 时自动读取其包内说明文档（零重复请求）
+  React.useEffect(() => {
+    if (selection.kind !== 'plugin' || !selectedPlugin?.readmeRelPath) return;
+    const key = buildPluginBundleFileKey(selectedPlugin.pluginId, selectedPlugin.readmeRelPath);
+    if (bundleFileByKey[key]) return;
+    void loadPluginBundleFile({
+      pluginId: selectedPlugin.pluginId,
+      workspaceRoot: selectedPlugin.workspaceRoot || workspaceRoot,
+      relPath: selectedPlugin.readmeRelPath,
+    });
+  }, [
+    bundleFileByKey,
+    loadPluginBundleFile,
+    selectedPlugin?.pluginId,
+    selectedPlugin?.readmeRelPath,
+    selectedPlugin?.workspaceRoot,
+    selection.kind,
+    workspaceRoot,
+  ]);
 
   // 计算页头标题与图标
   const headerMeta = React.useMemo(() => {
@@ -260,6 +316,118 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
         };
     }
   }, [detailByKey, plugins, selection, sources]);
+
+  // ------------------------------
+  // 公共：完整插件内含能力分组渲染（支持只读浏览或行内打开包内文档）
+  // ------------------------------
+  const renderBundleComponentsSection = (
+    components: readonly PluginBundleComponentDto[] | undefined,
+    options?: {
+      readonly onOpenFile?: (relPath: string, label: string) => void;
+    },
+  ) => {
+    if (!components || components.length === 0) return null;
+    const grouped = new Map<string, PluginBundleComponentDto[]>();
+    for (const comp of components) {
+      const k = (comp.kind || 'other').trim().toLowerCase();
+      const bucket = grouped.get(k) ?? [];
+      bucket.push(comp);
+      grouped.set(k, bucket);
+    }
+    const orderedKeys = [
+      ...BUNDLE_COMPONENT_KIND_ORDER.filter((k) => grouped.has(k)),
+      ...Array.from(grouped.keys()).filter(
+        (k) => !(BUNDLE_COMPONENT_KIND_ORDER as readonly string[]).includes(k),
+      ),
+    ];
+
+    return (
+      <section
+        data-slot="market-rside-bundle-components"
+        className="space-y-2.5 rounded-lg border border-border/80 bg-background/50 p-3.5"
+      >
+        <div className="flex items-center justify-between gap-2">
+          <div className="inline-flex items-center gap-1.5 text-[12px] font-semibold text-foreground">
+            <Boxes className="size-3.5 text-[var(--verdor-lapis)]" strokeWidth={1.75} />
+            <span>插件内含能力</span>
+          </div>
+          <span className="text-[11px] text-muted-foreground">
+            {formatBundleComponentsSummary(components) || `${components.length} 项`}
+          </span>
+        </div>
+
+        <div className="space-y-2.5">
+          {orderedKeys.map((kind) => {
+            const list = grouped.get(kind) ?? [];
+            return (
+              <div key={kind} className="space-y-1">
+                <div className="flex items-center justify-between text-[11px] font-medium text-muted-foreground">
+                  <span>{formatBundleComponentKindLabel(kind)}</span>
+                  <span className="tabular font-mono">{list.length}</span>
+                </div>
+                <div className="divide-y divide-border/70 overflow-hidden rounded-md border border-border/80 bg-card/80">
+                  {list.map((comp, idx) => {
+                    const canOpen = Boolean(options?.onOpenFile && comp.relPath);
+                    const content = (
+                      <div className="flex min-w-0 flex-1 items-start justify-between gap-2">
+                        <div className="min-w-0 flex-1 space-y-0.5">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="truncate text-[12px] font-medium text-foreground">
+                              {comp.name}
+                            </span>
+                            {comp.supportMode ? (
+                              <span className="rounded-sm bg-secondary px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                                {formatSupportModeLabel(comp.supportMode)}
+                              </span>
+                            ) : null}
+                          </div>
+                          {comp.description ? (
+                            <p className="line-clamp-2 text-[11px] leading-snug text-muted-foreground">
+                              {comp.description}
+                            </p>
+                          ) : null}
+                        </div>
+                        {canOpen ? (
+                          <ChevronRight
+                            className="mt-0.5 size-3.5 shrink-0 text-muted-foreground"
+                            strokeWidth={1.75}
+                          />
+                        ) : null}
+                      </div>
+                    );
+
+                    if (canOpen && options?.onOpenFile) {
+                      return (
+                        <button
+                          key={`${comp.kind}-${comp.name}-${idx}`}
+                          type="button"
+                          data-slot="market-rside-bundle-component-btn"
+                          onClick={() => options.onOpenFile?.(comp.relPath, comp.name)}
+                          className="flex w-full items-center px-2.5 py-2 text-left tx-fast cursor-pointer hover:bg-accent/55"
+                        >
+                          {content}
+                        </button>
+                      );
+                    }
+
+                    return (
+                      <div
+                        key={`${comp.kind}-${comp.name}-${idx}`}
+                        data-slot="market-rside-bundle-component-row"
+                        className="px-2.5 py-2"
+                      >
+                        {content}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </section>
+    );
+  };
 
   // ------------------------------
   // 1. 市场目录条目详情 + 一体化预审安装
@@ -372,20 +540,42 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
       }
     };
 
+    const isAgentListing =
+      summary.ecosystem === 'claude_code' ||
+      summary.ecosystem === 'codex' ||
+      summary.section === 'agent_plugins' ||
+      summary.kind === 'agent_plugin';
+    const catalogBundleComponents =
+      matchesCurrentInspection && inspection && (inspection.bundleComponents?.length ?? 0) > 0
+        ? inspection.bundleComponents
+        : detail.bundleComponents;
+
     return (
       <div data-slot="market-rside-catalog" className="space-y-5">
         {/* 头部元信息与外链 */}
         <div className="space-y-3">
           <div className="flex flex-wrap items-center gap-1.5">
-            <span
-              className={cn(
-                'inline-flex items-center gap-1 rounded-sm border px-2 py-0.5 text-[11px] font-medium',
-                badgeMeta.badgeClass,
-              )}
-            >
-              <ShieldCheck className="size-3" strokeWidth={1.75} />
-              <span>{badgeMeta.label}</span>
-            </span>
+            {isAgentListing ? (
+              <span className="inline-flex items-center gap-1 rounded-sm border border-[var(--verdor-lapis)]/35 bg-[var(--verdor-lapis)]/10 px-2 py-0.5 text-[11px] font-medium text-[var(--verdor-lapis)]">
+                <Boxes className="size-3" strokeWidth={1.75} />
+                <span>{formatEcosystemDisplayName(summary.ecosystem)} 插件</span>
+              </span>
+            ) : (
+              <>
+                <span
+                  className={cn(
+                    'inline-flex items-center gap-1 rounded-sm border px-2 py-0.5 text-[11px] font-medium',
+                    badgeMeta.badgeClass,
+                  )}
+                >
+                  <ShieldCheck className="size-3" strokeWidth={1.75} />
+                  <span>{badgeMeta.label}</span>
+                </span>
+                <span className="rounded-sm bg-secondary px-2 py-0.5 text-[11px] text-muted-foreground">
+                  {formatMarketKindLabel(summary.kind)}
+                </span>
+              </>
+            )}
             <span
               className={cn(
                 'inline-flex items-center rounded-sm border px-2 py-0.5 text-[11px] font-medium',
@@ -393,9 +583,6 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
               )}
             >
               {tierMeta.shortLabel}
-            </span>
-            <span className="rounded-sm bg-secondary px-2 py-0.5 text-[11px] text-muted-foreground">
-              {formatMarketKindLabel(summary.kind)}
             </span>
             {summary.latestVersion ? (
               <span className="font-mono text-[11px] text-muted-foreground">
@@ -412,7 +599,7 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
             <div className="flex flex-wrap items-center gap-2">
               <span>作者：{summary.author || '社区维护者'}</span>
               {detail.license ? <span>· 协议：{detail.license}</span> : null}
-              <span>· 来源：{summary.sourceId}</span>
+              <span>· 市场：{summary.marketplaceName || summary.sourceId}</span>
             </div>
             {detail.homepage ? (
               <a
@@ -624,6 +811,9 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
           <p className="mt-0.5 leading-relaxed">{tierMeta.description}</p>
         </div>
 
+        {/* 完整插件内含能力清单（Skills / Commands / MCP / Agents / Hooks） */}
+        {renderBundleComponentsSection(catalogBundleComponents)}
+
         {/* 权限与能力清单 */}
         {detail.permissions.length > 0 || detail.mcpServers.length > 0 ? (
           <section className="space-y-2 rounded-lg border border-border/80 bg-background/50 p-3.5">
@@ -691,6 +881,90 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
     const canUninstall = plugin.source !== 'builtin';
     const isMarketPlugin = Boolean(plugin.marketOrigin);
     const isImportedPlugin = Boolean(plugin.origin && plugin.origin.ecosystem !== 'unspecified');
+    const isAgentBundle = isAgentBundlePlugin(plugin);
+
+    const handleOpenBundleFile = (relPath: string, label: string) => {
+      setActiveBundleRelPath(relPath);
+      setActiveBundleLabel(label);
+      void loadPluginBundleFile({
+        pluginId: plugin.pluginId,
+        workspaceRoot: plugin.workspaceRoot || workspaceRoot,
+        relPath,
+      });
+    };
+
+    // 行内只读预览插件包内单个资产文档（SKILL.md / commands/*.md / agents/*.md / hooks.json）
+    if (activeBundleRelPath) {
+      const fileKey = buildPluginBundleFileKey(plugin.pluginId, activeBundleRelPath);
+      const fileDoc = bundleFileByKey[fileKey];
+      const fileLoading = bundleFileLoadingKey === fileKey;
+      const isMd = isMarkdownRelPath(fileDoc?.relPath || activeBundleRelPath);
+
+      return (
+        <div data-slot="market-rside-plugin-file" className="space-y-3 text-[12.5px]">
+          <div className="flex items-center justify-between gap-2">
+            <button
+              type="button"
+              data-slot="market-rside-plugin-file-back"
+              onClick={() => {
+                setActiveBundleRelPath('');
+                setActiveBundleLabel('');
+              }}
+              className="inline-flex items-center gap-1 text-[12px] text-muted-foreground tx-fast cursor-pointer hover:text-foreground"
+            >
+              <ArrowLeft className="size-3.5" strokeWidth={1.75} />
+              <span>返回插件详情</span>
+            </button>
+            <span className="truncate font-mono text-[11px] text-muted-foreground select-text">
+              {fileDoc?.relPath || activeBundleRelPath}
+            </span>
+          </div>
+
+          {activeBundleLabel ? (
+            <div className="text-[13px] font-semibold text-foreground">{activeBundleLabel}</div>
+          ) : null}
+
+          {fileLoading && !fileDoc ? (
+            <div className="flex items-center justify-center gap-2 py-12 text-[13px] text-muted-foreground">
+              <Loader2 className="size-4 animate-spin text-primary" strokeWidth={1.75} />
+              <span>正在读取插件内文档…</span>
+            </div>
+          ) : bundleFileError && !fileDoc ? (
+            <div
+              role="alert"
+              className="rounded-lg border border-destructive/30 bg-destructive/8 p-3 text-[12px] text-destructive"
+            >
+              无法读取该文件：{presentError(bundleFileError).message}
+            </div>
+          ) : fileDoc?.content ? (
+            <div className="space-y-2">
+              {fileDoc.truncated ? (
+                <div className="rounded-md border border-[var(--verdor-amber)]/35 bg-[var(--verdor-amber)]/10 px-3 py-1.5 text-[11.5px] text-foreground">
+                  文档体积较大，已按安全上限截断展示。
+                </div>
+              ) : null}
+              {isMd ? (
+                <div className="select-text text-[13px] leading-relaxed">
+                  <VerdorMarkdown content={fileDoc.content} profile="file-reader" />
+                </div>
+              ) : (
+                <pre className="max-h-[65vh] overflow-auto whitespace-pre-wrap break-all rounded-lg border border-border bg-background/80 p-3 font-mono text-[11.5px] leading-relaxed text-foreground select-text">
+                  {fileDoc.content}
+                </pre>
+              )}
+            </div>
+          ) : (
+            <p className="text-[12.5px] text-muted-foreground">该文件暂无可预览内容。</p>
+          )}
+        </div>
+      );
+    }
+
+    const readmeKey = plugin.readmeRelPath
+      ? buildPluginBundleFileKey(plugin.pluginId, plugin.readmeRelPath)
+      : '';
+    const readmeDoc = readmeKey ? bundleFileByKey[readmeKey] : undefined;
+    const readmeLoading = Boolean(readmeKey && bundleFileLoadingKey === readmeKey);
 
     const handleCheckOrUpdate = async () => {
       if (pluginActionBusy) return;
@@ -759,9 +1033,16 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
       <div data-slot="market-rside-plugin" className="space-y-4 text-[12.5px]">
         <div className="space-y-2">
           <div className="flex flex-wrap items-center gap-1.5">
-            <span className="rounded-sm bg-secondary px-2 py-0.5 text-[11px] text-muted-foreground">
-              {formatRuntimeKindLabel(plugin.runtimeKind)}
-            </span>
+            {isAgentBundle ? (
+              <span className="inline-flex items-center gap-1 rounded-sm border border-[var(--verdor-lapis)]/35 bg-[var(--verdor-lapis)]/10 px-2 py-0.5 text-[11px] font-medium text-[var(--verdor-lapis)]">
+                <Boxes className="size-3" strokeWidth={1.75} />
+                <span>{formatEcosystemDisplayName(plugin.origin?.ecosystem || 'claude_code')} 插件</span>
+              </span>
+            ) : (
+              <span className="rounded-sm bg-secondary px-2 py-0.5 text-[11px] text-muted-foreground">
+                {formatRuntimeKindLabel(plugin.runtimeKind)}
+              </span>
+            )}
             {plugin.version ? (
               <span className="font-mono text-[11px] text-muted-foreground">v{plugin.version}</span>
             ) : null}
@@ -790,7 +1071,7 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
           <div className="space-y-1 rounded-lg border border-border/80 bg-secondary/35 p-3 text-[12px]">
             <div className="font-medium text-foreground">市场安装来源</div>
             <div className="text-muted-foreground">
-              来源：{plugin.marketOrigin.sourceId} · 条目：{plugin.marketOrigin.listingId}
+              来源：{plugin.origin?.marketplaceName || plugin.marketOrigin.sourceId} · 条目：{plugin.marketOrigin.listingId}
             </div>
             {plugin.marketOrigin.installedVersion ? (
               <div className="font-mono text-[11.5px] text-muted-foreground">
@@ -798,7 +1079,25 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
               </div>
             ) : null}
           </div>
+        ) : plugin.origin && plugin.origin.ecosystem !== 'unspecified' ? (
+          <div className="space-y-1 rounded-lg border border-border/80 bg-secondary/35 p-3 text-[12px]">
+            <div className="font-medium text-foreground">整包导入来源</div>
+            <div className="text-muted-foreground">
+              生态：{formatEcosystemDisplayName(plugin.origin.ecosystem)}
+              {plugin.origin.marketplaceName ? ` · 市场：${plugin.origin.marketplaceName}` : ''}
+            </div>
+            {plugin.origin.sourceLocation ? (
+              <div className="truncate font-mono text-[11px] text-muted-foreground select-text">
+                {plugin.origin.sourceLocation}
+              </div>
+            ) : null}
+          </div>
         ) : null}
+
+        {/* 完整插件内含能力清单（点击任一资产可在当前抽屉内只读浏览原文） */}
+        {renderBundleComponentsSection(plugin.bundleComponents, {
+          onOpenFile: handleOpenBundleFile,
+        })}
 
         {updateEntry?.yanked ? (
           <div
@@ -909,6 +1208,31 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
               </Button>
             </div>
           </div>
+        ) : null}
+
+        {/* 插件随包附带的 README 说明 */}
+        {plugin.readmeRelPath ? (
+          <section
+            data-slot="market-rside-plugin-readme"
+            className="space-y-2 border-t border-border/75 pt-4"
+          >
+            <div className="flex items-center justify-between text-[12px] font-semibold text-foreground">
+              <span>插件说明</span>
+              <span className="font-mono text-[11px] font-normal text-muted-foreground">
+                {plugin.readmeRelPath}
+              </span>
+            </div>
+            {readmeLoading && !readmeDoc ? (
+              <div className="flex items-center gap-2 py-4 text-[12px] text-muted-foreground">
+                <Loader2 className="size-3.5 animate-spin text-primary" strokeWidth={1.75} />
+                <span>正在读取说明文档…</span>
+              </div>
+            ) : readmeDoc?.content ? (
+              <div className="select-text text-[13px] leading-relaxed">
+                <VerdorMarkdown content={readmeDoc.content} profile="file-reader" />
+              </div>
+            ) : null}
+          </section>
         ) : null}
       </div>
     );
@@ -1348,15 +1672,31 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
 
         <div className="space-y-1.5 rounded-lg border border-border/80 bg-secondary/35 p-3 text-[12px]">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <span
-              className={cn(
-                'inline-flex items-center rounded-sm border px-1.5 py-0.5 text-[10.5px] font-medium',
-                scopeMeta.badgeClass,
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span
+                className={cn(
+                  'inline-flex items-center rounded-sm border px-1.5 py-0.5 text-[10.5px] font-medium',
+                  scopeMeta.badgeClass,
+                )}
+              >
+                {scopeMeta.label}
+              </span>
+              {source.autoDiscovered ? (
+                <span className="rounded-sm border border-[var(--verdor-lapis)]/30 bg-[var(--verdor-lapis)]/10 px-1.5 py-0.5 text-[10.5px] font-medium text-[var(--verdor-lapis)]">
+                  本机已发现
+                </span>
+              ) : null}
+              {isAgentMarketSource(source) ? (
+                <span className="rounded-sm bg-secondary px-1.5 py-0.5 text-[10.5px] text-muted-foreground">
+                  {formatEcosystemDisplayName(source.ecosystem)} · {formatMarketSourceKindLabel(source.kind)}
+                </span>
+              ) : (
+                <span className="rounded-sm bg-secondary px-1.5 py-0.5 text-[10.5px] text-muted-foreground">
+                  {formatMarketSourceKindLabel(source.kind)}
+                </span>
               )}
-            >
-              {scopeMeta.label}
-            </span>
-            <span className="tabular text-muted-foreground">{source.itemCount} 项扩展</span>
+            </div>
+            <span className="tabular text-muted-foreground">{source.itemCount} 个插件</span>
           </div>
           <div className="text-muted-foreground">
             上次同步：{formatSyncTimestamp(source.lastSyncedUnixMs)}
@@ -1375,7 +1715,11 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
           onCancel={() => void loadSources(true)}
         />
 
-        {!source.builtin ? (
+        {source.autoDiscovered ? (
+          <p className="border-t border-border pt-3 text-[11.5px] text-muted-foreground">
+            此市场源自动发现自本机已配置的 Claude / Codex 插件目录；如需暂时隐藏，可直接关闭上方的启用开关。
+          </p>
+        ) : !source.builtin ? (
           <div className="border-t border-border pt-3">
             {!confirmDanger ? (
               <Button

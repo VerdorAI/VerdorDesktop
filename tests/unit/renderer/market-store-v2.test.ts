@@ -10,12 +10,13 @@ import {
   normalizeMarketListingSummary,
   normalizeMarketSourceInfo,
   normalizeMarketSourceScope,
+  normalizePluginBundleComponents,
   normalizeScanLocalSkillsResponse,
   type MarketInspectionDto,
   type PluginInfoDto,
 } from '@shared/types/index';
 import { setVerdorClientForTests } from '@/platform/runtime';
-import { useMarketStore } from '@/stores/market.store';
+import { buildPluginBundleFileKey, useMarketStore } from '@/stores/market.store';
 import { usePluginStore } from '@/stores/plugin.store';
 
 function makeInspection(overrides: Partial<MarketInspectionDto> = {}): MarketInspectionDto {
@@ -85,13 +86,37 @@ afterEach(() => {
 });
 
 describe('Market v2 共享类型与协议归一化', () => {
-  it('normalizeMarketSourceScope 对缺省、非法值温和回退为 hybrid', () => {
+  it('normalizeMarketSourceScope 放行双市场枚举并对缺省、非法值温和回退为 hybrid', () => {
     expect(normalizeMarketSourceScope('verdor_plugin')).toBe('verdor_plugin');
+    expect(normalizeMarketSourceScope('agent_plugin')).toBe('agent_plugin');
     expect(normalizeMarketSourceScope('AGENT_HUB')).toBe('agent_hub');
     expect(normalizeMarketSourceScope('hybrid')).toBe('hybrid');
     expect(normalizeMarketSourceScope('')).toBe('hybrid');
     expect(normalizeMarketSourceScope(undefined)).toBe('hybrid');
     expect(normalizeMarketSourceScope('unknown_value')).toBe('hybrid');
+  });
+
+  it('normalizePluginBundleComponents 过滤无效条目并保留完整资产元数据', () => {
+    expect(normalizePluginBundleComponents(undefined)).toEqual([]);
+    const list = normalizePluginBundleComponents([
+      {
+        kind: 'skill',
+        name: 'rust-doc',
+        description: 'Rustdoc 规范',
+        relPath: 'skills/rust-doc/SKILL.md',
+        supportMode: 'native',
+      },
+      { kind: 'command', name: '' },
+    ]);
+    expect(list).toEqual([
+      {
+        kind: 'skill',
+        name: 'rust-doc',
+        description: 'Rustdoc 规范',
+        relPath: 'skills/rust-doc/SKILL.md',
+        supportMode: 'native',
+      },
+    ]);
   });
 
   it('normalizeMarketSourceInfo 与 normalizeMarketListingSummary 兼容旧版守护进程省略新字段', () => {
@@ -151,6 +176,11 @@ describe('useMarketStore v2 状态与安全红线', () => {
     useMarketStore.getState().setEcosystem('verdor_plugin');
     expect(useMarketStore.getState().ecosystem).toBe('verdor_plugin');
     expect(useMarketStore.getState().filters.section).toBe('plugins');
+    expect(useMarketStore.getState().filters.kind).toBe('');
+
+    useMarketStore.getState().setEcosystem('agent_plugin');
+    expect(useMarketStore.getState().ecosystem).toBe('agent_plugin');
+    expect(useMarketStore.getState().filters.section).toBe('agent_plugins');
     expect(useMarketStore.getState().filters.kind).toBe('');
 
     useMarketStore.getState().setFilters({ kind: 'skill' });
@@ -435,5 +465,33 @@ describe('useMarketStore v2 状态与安全红线', () => {
     expect(scanAfterImport).toHaveBeenCalledWith({ workspaceRoot: '/repo' });
     expect(useMarketStore.getState().skills.map((s) => s.name)).toEqual(['imported-skill']);
     expect(useMarketStore.getState().importingSkill).toBe(false);
+  });
+
+  it('loadPluginBundleFile 支持只读缓存命中与按需读取插件包内文档', async () => {
+    const readPluginBundleFile = vi.fn(async () => ({
+      relPath: 'README.md',
+      content: '# Superpowers\n完整插件说明',
+      truncated: false,
+    }));
+    setVerdorClientForTests({ readPluginBundleFile } as unknown as VerdorClient);
+
+    const first = await useMarketStore.getState().loadPluginBundleFile({
+      pluginId: 'superpowers',
+      relPath: 'README.md',
+    });
+    expect(first?.content).toContain('完整插件说明');
+    expect(readPluginBundleFile).toHaveBeenCalledTimes(1);
+
+    // 二次读取命中缓存不再发 RPC
+    const cached = await useMarketStore.getState().loadPluginBundleFile({
+      pluginId: 'superpowers',
+      relPath: 'README.md',
+    });
+    expect(cached?.relPath).toBe('README.md');
+    expect(readPluginBundleFile).toHaveBeenCalledTimes(1);
+    expect(
+      useMarketStore.getState().bundleFileByKey[buildPluginBundleFileKey('superpowers', 'README.md')]
+        ?.content,
+    ).toContain('Superpowers');
   });
 });

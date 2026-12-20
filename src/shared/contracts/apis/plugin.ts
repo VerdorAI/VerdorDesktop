@@ -44,6 +44,8 @@ import type {
   PreviewLinkResult,
   ReadPluginAssetInput,
   ReadPluginAssetResult,
+  ReadPluginBundleFileInput,
+  ReadPluginBundleFileResult,
   RemoveMarketSourceInput,
   RemoveMarketSourceResult,
   ResolvePluginApprovalInput,
@@ -125,6 +127,9 @@ export interface PluginPreviewBridge {
    * @returns 资源字节内容、MIME 类型及缓存协商标识
    */
   readPluginAsset?(req: ReadPluginAssetInput): Promise<ReadPluginAssetResult>;
+
+  /** 安全只读预览已安装完整插件包内的文档（README.md / SKILL.md / commands/*.md / agents/*.md 等）。 */
+  readPluginBundleFile?(req: ReadPluginBundleFileInput): Promise<ReadPluginBundleFileResult>;
 
   /**
    * 获取插件声明式 SDUI 视图文档或基于 `(knownLayoutHash, knownDataRev)` 的增量补丁。

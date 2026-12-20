@@ -54,6 +54,8 @@ import {
   type PreviewLinkResult,
   type ReadPluginAssetInput,
   type ReadPluginAssetResult,
+  type ReadPluginBundleFileInput,
+  type ReadPluginBundleFileResult,
   type RemoveMarketSourceInput,
   type RemoveMarketSourceResult,
   type ResolvePluginApprovalInput,
@@ -357,6 +359,41 @@ export class PluginRpcService {
             contentType: res?.contentType ?? 'application/octet-stream',
             etag: res?.etag ?? '',
             content: bytes,
+          });
+        },
+      );
+    });
+  }
+
+  /**
+   * 安全只读预览已安装完整插件包内的文档文件（README.md / SKILL.md / commands/*.md / agents/*.md 等）。
+   */
+  public readPluginBundleFile(
+    req: ReadPluginBundleFileInput,
+    nodeId?: string,
+  ): Promise<ReadPluginBundleFileResult> {
+    const conn = this.pool.get(nodeId);
+    if (!conn) {
+      return Promise.reject(new Error('Not connected to VerdorDaemon'));
+    }
+    return new Promise((resolve, reject) => {
+      conn.plugin.readPluginBundleFile(
+        {
+          pluginId: req.pluginId,
+          workspaceRoot: req.workspaceRoot?.trim() ?? '',
+          relPath: req.relPath?.trim() ?? '',
+        },
+        conn.buildMetadata(),
+        conn.buildCallOptions(PLUGIN_RPC_TIMEOUT_MS),
+        (err, res) => {
+          if (err) {
+            reject(formatGrpcError(err));
+            return;
+          }
+          resolve({
+            relPath: res?.relPath ?? req.relPath ?? '',
+            content: res?.content ?? '',
+            truncated: Boolean(res?.truncated),
           });
         },
       );

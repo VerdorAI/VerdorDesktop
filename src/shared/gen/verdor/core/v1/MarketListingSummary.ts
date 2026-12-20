@@ -25,6 +25,13 @@ export interface MarketListingSummary {
   'updatedAt'?: (string);
   'quickInstallable'?: (boolean);
   'providesSummary'?: (string);
+  'ecosystem'?: (string);
+  'marketplaceName'?: (string);
+  'skillCount'?: (number);
+  'mcpCount'?: (number);
+  'commandCount'?: (number);
+  'agentCount'?: (number);
+  'hookCount'?: (number);
 }
 
 export interface MarketListingSummary__Output {
@@ -51,4 +58,11 @@ export interface MarketListingSummary__Output {
   'updatedAt': (string);
   'quickInstallable': (boolean);
   'providesSummary': (string);
+  'ecosystem': (string);
+  'marketplaceName': (string);
+  'skillCount': (number);
+  'mcpCount': (number);
+  'commandCount': (number);
+  'agentCount': (number);
+  'hookCount': (number);
 }

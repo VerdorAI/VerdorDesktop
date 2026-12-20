@@ -23,6 +23,8 @@ import {
   type MarketSourceInfoDto,
   type MarketUpdateEntryDto,
   type McpServerSummaryDto,
+  type ReadPluginBundleFileInput,
+  type ReadPluginBundleFileResult,
   type ReadSkillContentInput,
   type ReadSkillContentResponse__Output,
   type SearchMarketInput,
@@ -48,11 +50,16 @@ export function buildSkillPreviewKey(scope: string, name: string): string {
   return `${scope.trim() || 'any'}:${name.trim()}`;
 }
 
-/** 市场发现页双体系生态筛选枚举。 */
-export type MarketEcosystemFilter = 'all' | 'verdor_plugin' | 'agent_capability';
+/** 市场发现页双市场体系筛选枚举（`verdor_plugin` = Verdor 插件市场，`agent_plugin` = Claude/Codex 插件市场）。 */
+export type MarketEcosystemFilter = 'all' | 'verdor_plugin' | 'agent_plugin' | 'agent_capability';
 
-/** 统一「添加 / 导入」双轨向导轨道枚举。 */
+/** 统一「添加 / 导入」向导轨道枚举。 */
 export type MarketAddTrack = 'verdor_plugin' | 'agent_capability';
+
+/** 插件包内只读文档缓存键（`<pluginId>::<relPath>`）。 */
+export function buildPluginBundleFileKey(pluginId: string, relPath = ''): string {
+  return `${pluginId.trim()}::${relPath.trim()}`;
+}
 
 /** 卡片免配一键安装执行结果。 */
 export interface QuickInstallMarketItemOutcome {
@@ -70,11 +77,11 @@ export interface BatchUpdateMarketItemsOutcome {
   readonly needsConfig: number;
 }
 
-/** 市场主视图导航分区枚举。 */
-export type MarketPrimaryView = 'discover' | 'installed' | 'sources';
+/** 市场主视图导航分区枚举（`verdor` = Verdor 市场、`agent` = Claude/Codex 市场、`installed` = 已安装；向后兼容 `discover`/`sources`）。 */
+export type MarketPrimaryView = 'verdor' | 'agent' | 'installed' | 'discover' | 'sources';
 
-/** 市场「已安装」子页签枚举（默认 `all` 展示全部体系，同时兼容 `plugins` / `mcp` / `skills` 深链）。 */
-export type MarketInstalledTab = 'all' | 'plugins' | 'mcp' | 'skills';
+/** 市场「已安装」子页签枚举（清晰分离 Verdor 插件、Agent 完整插件、MCP 服务与独立技能）。 */
+export type MarketInstalledTab = 'all' | 'plugins' | 'agent_plugins' | 'mcp' | 'skills';
 
 /** 市场目录筛选条件快照。 */
 export interface MarketDiscoverFilters {
@@ -154,6 +161,11 @@ export interface MarketStoreState {
   readonly skillContentLoadingKey: string | null;
   readonly skillContentError: string | null;
 
+  // 已安装插件包内文档只读预览（README.md / SKILL.md / commands/*.md / agents/*.md）
+  readonly bundleFileByKey: Readonly<Record<string, ReadPluginBundleFileResult>>;
+  readonly bundleFileLoadingKey: string | null;
+  readonly bundleFileError: string | null;
+
   // 本机技能扫描与安全导入
   readonly localSkillCandidates: readonly LocalSkillCandidateDto[];
   readonly localSkillsScanning: boolean;
@@ -189,6 +201,10 @@ export interface MarketStoreState {
 
   loadSkills: (workspaceRoot?: string) => Promise<void>;
   loadSkillContent: (req: ReadSkillContentInput, force?: boolean) => Promise<ReadSkillContentResponse__Output | null>;
+  loadPluginBundleFile: (
+    req: ReadPluginBundleFileInput,
+    force?: boolean,
+  ) => Promise<ReadPluginBundleFileResult | null>;
   scanLocalSkills: (workspaceRoot?: string) => Promise<void>;
   importSkill: (input: ImportSkillInput) => Promise<ImportSkillResult>;
 
@@ -217,6 +233,7 @@ let updatesGen = 0;
 let mcpGen = 0;
 let skillsGen = 0;
 let skillContentGen = 0;
+let bundleFileGen = 0;
 let localSkillsGen = 0;
 let marketResetGen = 0;
 
@@ -289,6 +306,10 @@ export const useMarketStore = create<MarketStoreState>((set, get) => ({
   skillContentLoadingKey: null,
   skillContentError: null,
 
+  bundleFileByKey: {},
+  bundleFileLoadingKey: null,
+  bundleFileError: null,
+
   localSkillCandidates: [],
   localSkillsScanning: false,
   localSkillsError: null,
@@ -297,13 +318,20 @@ export const useMarketStore = create<MarketStoreState>((set, get) => ({
 
   setEcosystem: (eco) => {
     const nextSection =
-      eco === 'verdor_plugin' ? 'plugins' : eco === 'agent_capability' ? 'mcp_skills' : '';
+      eco === 'verdor_plugin'
+        ? 'plugins'
+        : eco === 'agent_plugin'
+          ? 'agent_plugins'
+          : eco === 'agent_capability'
+            ? 'mcp_skills'
+            : '';
     set((prev) => ({
       ecosystem: eco,
       filters: {
         ...prev.filters,
         section: nextSection,
         kind: '',
+        sourceId: '',
       },
     }));
   },
@@ -872,6 +900,40 @@ export const useMarketStore = create<MarketStoreState>((set, get) => ({
     }
   },
 
+  loadPluginBundleFile: async (req, force = false) => {
+    const key = buildPluginBundleFileKey(req.pluginId, req.relPath ?? '');
+    const existing = get().bundleFileByKey[key];
+    if (existing && !force) {
+      set({ bundleFileError: null });
+      return existing;
+    }
+    const client = getVerdorClient();
+    if (typeof client.readPluginBundleFile !== 'function') {
+      set({ bundleFileError: '当前连接的设备服务暂不支持预览插件包内文档' });
+      return null;
+    }
+    const gen = ++bundleFileGen;
+    const expectedNode = resolveNodeKey();
+    set({ bundleFileLoadingKey: key, bundleFileError: null });
+    try {
+      const res = await client.readPluginBundleFile(req);
+      if (gen !== bundleFileGen || resolveNodeKey() !== expectedNode) return null;
+      set((prev) => ({
+        bundleFileByKey: { ...prev.bundleFileByKey, [key]: res },
+        bundleFileLoadingKey: prev.bundleFileLoadingKey === key ? null : prev.bundleFileLoadingKey,
+        bundleFileError: null,
+      }));
+      return res;
+    } catch (err) {
+      if (gen !== bundleFileGen || resolveNodeKey() !== expectedNode) return null;
+      set((prev) => ({
+        bundleFileLoadingKey: prev.bundleFileLoadingKey === key ? null : prev.bundleFileLoadingKey,
+        bundleFileError: err instanceof Error ? err.message : String(err),
+      }));
+      return null;
+    }
+  },
+
   scanLocalSkills: async (workspaceRoot = '') => {
     const client = getVerdorClient();
     if (typeof client.scanLocalSkills !== 'function') {
@@ -944,6 +1006,7 @@ export const useMarketStore = create<MarketStoreState>((set, get) => ({
     mcpGen += 1;
     skillsGen += 1;
     skillContentGen += 1;
+    bundleFileGen += 1;
     localSkillsGen += 1;
     set({
       sources: [],
@@ -981,6 +1044,9 @@ export const useMarketStore = create<MarketStoreState>((set, get) => ({
       skillContentByKey: {},
       skillContentLoadingKey: null,
       skillContentError: null,
+      bundleFileByKey: {},
+      bundleFileLoadingKey: null,
+      bundleFileError: null,
       localSkillCandidates: [],
       localSkillsScanning: false,
       localSkillsError: null,

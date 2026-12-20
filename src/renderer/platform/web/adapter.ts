@@ -170,6 +170,8 @@ import type {
   ReadContinuationPreviewResponse__Output,
   ReadPluginAssetInput,
   ReadPluginAssetResult,
+  ReadPluginBundleFileInput,
+  ReadPluginBundleFileResult,
   ResolvePluginApprovalInput,
   ResolvePluginApprovalResult,
   ResolvePluginMentionInput,
@@ -1418,6 +1420,11 @@ export class WebConnectAdapter implements VerdorClient {
   /** 读取受信任插件沙盒内的静态资源。 */
   readPluginAsset(req: ReadPluginAssetInput): Promise<ReadPluginAssetResult> {
     return pluginRpc.readPluginAssetViaConnect(this.getEndpointConfig(), req);
+  }
+
+  /** 安全只读预览已安装完整插件包内的文档文件。 */
+  readPluginBundleFile(req: ReadPluginBundleFileInput): Promise<ReadPluginBundleFileResult> {
+    return pluginRpc.readPluginBundleFileViaConnect(this.getEndpointConfig(), req);
   }
 
   /** 获取插件声明式 SDUI 视图文档或增量补丁。 */

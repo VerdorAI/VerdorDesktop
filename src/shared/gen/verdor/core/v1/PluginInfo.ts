@@ -9,6 +9,7 @@ import type { PluginLinkRuleInfo as _verdor_core_v1_PluginLinkRuleInfo, PluginLi
 import type { ImportedPluginOrigin as _verdor_core_v1_ImportedPluginOrigin, ImportedPluginOrigin__Output as _verdor_core_v1_ImportedPluginOrigin__Output } from '../../../verdor/core/v1/ImportedPluginOrigin';
 import type { MarketPluginOrigin as _verdor_core_v1_MarketPluginOrigin, MarketPluginOrigin__Output as _verdor_core_v1_MarketPluginOrigin__Output } from '../../../verdor/core/v1/MarketPluginOrigin';
 import type { PluginSlashCommandDescriptor as _verdor_core_v1_PluginSlashCommandDescriptor, PluginSlashCommandDescriptor__Output as _verdor_core_v1_PluginSlashCommandDescriptor__Output } from '../../../verdor/core/v1/PluginSlashCommandDescriptor';
+import type { PluginBundleComponent as _verdor_core_v1_PluginBundleComponent, PluginBundleComponent__Output as _verdor_core_v1_PluginBundleComponent__Output } from '../../../verdor/core/v1/PluginBundleComponent';
 import type { Long } from '@grpc/proto-loader';
 
 export interface PluginInfo {
@@ -40,6 +41,8 @@ export interface PluginInfo {
   'slashCommands'?: (_verdor_core_v1_PluginSlashCommandDescriptor)[];
   'supportsMention'?: (boolean);
   'supportsCommitMessage'?: (boolean);
+  'bundleComponents'?: (_verdor_core_v1_PluginBundleComponent)[];
+  'readmeRelPath'?: (string);
 }
 
 export interface PluginInfo__Output {
@@ -71,4 +74,6 @@ export interface PluginInfo__Output {
   'slashCommands': (_verdor_core_v1_PluginSlashCommandDescriptor__Output)[];
   'supportsMention': (boolean);
   'supportsCommitMessage': (boolean);
+  'bundleComponents': (_verdor_core_v1_PluginBundleComponent__Output)[];
+  'readmeRelPath': (string);
 }

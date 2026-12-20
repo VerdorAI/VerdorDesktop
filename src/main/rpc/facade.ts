@@ -133,6 +133,8 @@ import type {
   ReadContinuationPreviewResponse__Output,
   ReadPluginAssetInput,
   ReadPluginAssetResult,
+  ReadPluginBundleFileInput,
+  ReadPluginBundleFileResult,
   ReadSkillContentInput,
   ReadSkillContentResponse__Output,
   ResolvePluginApprovalInput,
@@ -1431,6 +1433,14 @@ export class VerdorRpcFacade extends EventEmitter {
   /** 读取插件静态前端资产字节内容，详见 {@link PluginRpcService.readPluginAsset}。 */
   public readPluginAsset(req: ReadPluginAssetInput, nodeId?: string): Promise<ReadPluginAssetResult> {
     return this.pluginService.readPluginAsset(req, nodeId);
+  }
+
+  /** 安全只读预览已安装插件包内文档文件，详见 {@link PluginRpcService.readPluginBundleFile}。 */
+  public readPluginBundleFile(
+    req: ReadPluginBundleFileInput,
+    nodeId?: string,
+  ): Promise<ReadPluginBundleFileResult> {
+    return this.pluginService.readPluginBundleFile(req, nodeId);
   }
 
   /** 拉取插件声明式 UI 视图文档或补丁，详见 {@link PluginRpcService.getPluginView}。 */

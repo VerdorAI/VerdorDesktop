@@ -56,6 +56,20 @@ describe('Market 路由参数、偏好清洗与设置迁移基线', () => {
   it('validateMarketSearch 放行合法枚举（含 all 与旧深链 sources）并过滤脏值', () => {
     expect(
       validateMarketSearch({
+        view: 'agent',
+        tab: 'agent_plugins',
+        section: 'agent_plugins',
+        item: 'agent-ai-marketplace/superpowers',
+      }),
+    ).toEqual({
+      view: 'agent',
+      tab: 'agent_plugins',
+      section: 'agent_plugins',
+      item: 'agent-ai-marketplace/superpowers',
+    });
+
+    expect(
+      validateMarketSearch({
         view: 'installed',
         tab: 'mcp',
         section: 'mcp_skills',
@@ -66,6 +80,11 @@ describe('Market 路由参数、偏好清洗与设置迁移基线', () => {
       tab: 'mcp',
       section: 'mcp_skills',
       item: 'official/verdor/hello',
+    });
+
+    expect(validateMarketSearch({ view: 'verdor', tab: 'all' })).toEqual({
+      view: 'verdor',
+      tab: 'all',
     });
 
     expect(validateMarketSearch({ view: 'sources', tab: 'all' })).toEqual({
@@ -137,8 +156,9 @@ describe('Market v2 辅助语义映射、JSON 解析与 Store 行为', () => {
     }
 
     expect(getMarketScopeMeta('verdor_plugin').label).toBe('Verdor 插件源');
-    expect(getMarketScopeMeta('agent_hub').label).toBe('MCP / Skill 生态源');
-    expect(getMarketScopeMeta('hybrid').shortLabel).toBe('双区聚合源');
+    expect(getMarketScopeMeta('agent_plugin').label).toBe('Claude / Codex 插件源');
+    expect(getMarketScopeMeta('agent_hub').label).toBe('MCP / 技能生态源');
+    expect(getMarketScopeMeta('hybrid').shortLabel).toBe('官方聚合源');
 
     expect(
       getMcpStatusMeta({
@@ -242,6 +262,7 @@ describe('Market v2 辅助语义映射、JSON 解析与 Store 行为', () => {
 
     const html = renderToStaticMarkup(
       React.createElement(MarketDiscoverView, {
+        marketMode: 'verdor',
         selection: null,
         workspaceRoot: '',
         onSelectListing: vi.fn(),
@@ -253,7 +274,7 @@ describe('Market v2 辅助语义映射、JSON 解析与 Store 行为', () => {
     expect(html).toContain('data-slot="market-discover-unimplemented"');
   });
 
-  function renderInstalledTab(activeTab: 'all' | 'plugins' | 'mcp' | 'skills') {
+  function renderInstalledTab(activeTab: 'all' | 'plugins' | 'agent_plugins' | 'mcp' | 'skills') {
     return renderToStaticMarkup(
       React.createElement(MarketInstalledView, {
         activeTab,
@@ -272,11 +293,11 @@ describe('Market v2 辅助语义映射、JSON 解析与 Store 行为', () => {
       expect(html).toContain('data-slot="market-empty-add-mcp-btn"');
       expect(html).toContain('接入 MCP 服务');
     } else {
-      expect(html).toContain('导入 Agent 技能');
+      expect(html).toContain('导入独立技能');
     }
   });
 
-  it('MarketDiscoverView 渲染 3 卡双体系分流器、免配直装 vs 配置安装按钮与零 T0–T3 术语', () => {
+  it('MarketDiscoverView 采用 Codex 清爽网格样式，双市场独立分区并保持零 T0–T3 术语', () => {
     const quickItem = {
       sourceId: 'official',
       listingId: 'verdor/git-lens',
@@ -301,6 +322,13 @@ describe('Market v2 辅助语义映射、JSON 解析与 Store 行为', () => {
       updatedAt: '2026-12-12T00:00:00Z',
       quickInstallable: true,
       providesSummary: '右侧视图 · 2 个工具',
+      ecosystem: 'verdor',
+      marketplaceName: 'Verdor 官方市场',
+      skillCount: 0,
+      mcpCount: 0,
+      commandCount: 0,
+      agentCount: 0,
+      hookCount: 0,
     };
     const configItem = {
       ...quickItem,
@@ -310,6 +338,24 @@ describe('Market v2 辅助语义映射、JSON 解析与 Store 行为', () => {
       displayName: '本机 Docker MCP',
       trustTier: 'T3',
       verificationBadge: 'community',
+      quickInstallable: false,
+      providesSummary: '',
+    };
+    const agentBundleItem = {
+      ...quickItem,
+      sourceId: 'agent-ai-marketplace',
+      listingId: 'superpowers',
+      section: 'agent_plugins',
+      kind: 'agent_plugin',
+      displayName: 'Superpowers 工作流套件',
+      summary: '提供完整的计划、审查、调试与并行交付工作流插件',
+      ecosystem: 'claude_code',
+      marketplaceName: 'ai-marketplace',
+      skillCount: 5,
+      commandCount: 2,
+      mcpCount: 1,
+      agentCount: 1,
+      hookCount: 0,
       quickInstallable: false,
       providesSummary: '',
     };
@@ -331,14 +377,33 @@ describe('Market v2 辅助语义映射、JSON 解析与 Store 行为', () => {
           itemCount: 12,
           lastSyncedUnixMs: Date.now(),
           lastError: '',
-          scope: 'hybrid',
+          scope: 'verdor_plugin',
+          ecosystem: 'verdor',
+          autoDiscovered: false,
+        },
+        {
+          id: 'agent-ai-marketplace',
+          name: 'ai-marketplace',
+          kind: 'agent_marketplace_local',
+          url: '/Users/me/.claude/plugins/marketplaces/ai-marketplace',
+          enabled: true,
+          builtin: false,
+          pinnedPubkeys: [],
+          authConfigured: false,
+          itemCount: 4,
+          lastSyncedUnixMs: Date.now(),
+          lastError: '',
+          scope: 'agent_plugin',
+          ecosystem: 'claude_code',
+          autoDiscovered: true,
         },
       ],
-      items: [quickItem, configItem],
+      items: [quickItem, configItem, agentBundleItem],
     });
 
-    const discoverHtml = renderToStaticMarkup(
+    const verdorHtml = renderToStaticMarkup(
       React.createElement(MarketDiscoverView, {
+        marketMode: 'verdor',
         selection: null,
         workspaceRoot: '',
         onSelectListing: vi.fn(),
@@ -348,17 +413,95 @@ describe('Market v2 辅助语义映射、JSON 解析与 Store 行为', () => {
       }),
     );
 
-    expect(discoverHtml).toContain('data-slot="market-ecosystem-switcher"');
-    expect(discoverHtml).toContain('Verdor 插件体系');
-    expect(discoverHtml).toContain('Agent MCP &amp; 技能体系');
-    expect(discoverHtml).toContain('data-slot="market-card-quick-install"');
-    expect(discoverHtml).toContain('data-slot="market-card-configure-install"');
-    expect(discoverHtml).toContain('右侧视图 · 2 个工具');
-    expect(discoverHtml).toContain('本机运行命令');
-    expect(discoverHtml).not.toMatch(/T[0-3]\s*(文档|远程|沙箱|本机执行)/);
+    expect(verdorHtml).not.toContain('data-slot="market-ecosystem-switcher"');
+    expect(verdorHtml).toContain('data-market-mode="verdor"');
+    expect(verdorHtml).toContain('Verdor 插件');
+    expect(verdorHtml).toContain('data-slot="market-card-quick-install"');
+    expect(verdorHtml).toContain('data-slot="market-card-configure-install"');
+    expect(verdorHtml).toContain('右侧视图 · 2 个工具');
+    expect(verdorHtml).toContain('本机运行命令');
+    expect(verdorHtml).not.toContain('Superpowers 工作流套件');
+    expect(verdorHtml).not.toMatch(/T[0-3]\s*(文档|远程|沙箱|本机执行)/);
+
+    const agentHtml = renderToStaticMarkup(
+      React.createElement(MarketDiscoverView, {
+        marketMode: 'agent',
+        selection: null,
+        workspaceRoot: '',
+        onSelectListing: vi.fn(),
+        onGoInstalled: vi.fn(),
+        onOpenAddWizard: vi.fn(),
+        onOpenSources: vi.fn(),
+      }),
+    );
+
+    expect(agentHtml).toContain('data-market-mode="agent"');
+    expect(agentHtml).toContain('Claude / Codex 插件');
+    expect(agentHtml).toContain('ai-marketplace');
+    expect(agentHtml).toContain('Superpowers 工作流套件');
+    expect(agentHtml).toContain('5 个技能 · 2 个命令 · 1 个 MCP · 1 个子代理');
+    expect(agentHtml).not.toContain('Git 洞察扩展');
   });
 
-  it('MarketInstalledView、MarketSourcesView、MarketAddWizard 与 MarketRSide 伴生跳转渲染正确', () => {
+  it('MarketInstalledView、MarketSourcesView、MarketAddWizard 与 MarketRSide 完整插件详情渲染正确', () => {
+    usePluginStore.setState({
+      plugins: [
+        {
+          pluginId: 'superpowers',
+          displayName: 'Superpowers',
+          version: '2.1.0',
+          description: '完整工作流插件包',
+          source: 'global',
+          workspaceRoot: '',
+          runtimeKind: 'wasm',
+          state: 'ready',
+          trusted: true,
+          enabled: true,
+          manifestHash: 'hash-sp',
+          lastError: '',
+          abilitiesProvides: [],
+          abilitiesUses: [],
+          permissions: [],
+          grantedPermissions: [],
+          grantRevision: 1,
+          pendingSensitivePermissions: [],
+          requiresPermissionReview: false,
+          slashCommands: [],
+          supportsMention: false,
+          supportsCommitMessage: false,
+          tools: [],
+          links: [],
+          origin: {
+            ecosystem: 'claude_code',
+            sourceKind: 'local_path',
+            sourceLocation: '/Users/me/.claude/plugins/marketplaces/ai-marketplace',
+            marketplaceName: 'ai-marketplace',
+            externalKey: 'superpowers@ai-marketplace',
+            installedVersion: '2.1.0',
+            sourceRevision: '',
+            importedUnixMs: 1734652800000,
+          },
+          bundleComponents: [
+            {
+              kind: 'skill',
+              name: 'brainstorming',
+              description: '需求发散与设计收敛',
+              relPath: 'skills/brainstorming/SKILL.md',
+              supportMode: 'native',
+            },
+            {
+              kind: 'command',
+              name: 'write-plan',
+              description: '撰写结构化执行计划',
+              relPath: 'commands/write-plan.md',
+              supportMode: 'native_only',
+            },
+          ],
+          readmeRelPath: 'README.md',
+        },
+      ],
+    });
+
     useMarketStore.setState({
       sources: [
         {
@@ -374,6 +517,24 @@ describe('Market v2 辅助语义映射、JSON 解析与 Store 行为', () => {
           lastSyncedUnixMs: Date.now(),
           lastError: '',
           scope: 'verdor_plugin',
+          ecosystem: 'verdor',
+          autoDiscovered: false,
+        },
+        {
+          id: 'agent-local-claude',
+          name: 'claude-plugins-official',
+          kind: 'agent_marketplace_local',
+          url: '/Users/me/.claude/plugins/marketplaces/claude-plugins-official',
+          enabled: true,
+          builtin: false,
+          pinnedPubkeys: [],
+          authConfigured: false,
+          itemCount: 28,
+          lastSyncedUnixMs: Date.now(),
+          lastError: '',
+          scope: 'agent_plugin',
+          ecosystem: 'claude_code',
+          autoDiscovered: true,
         },
       ],
       updates: [
@@ -412,19 +573,38 @@ describe('Market v2 辅助语义映射、JSON 解析与 Store 行为', () => {
           path: '/plugins/doc/skills/go-doc/SKILL.md',
           enabled: true,
           hasReferences: true,
-          sourcePluginId: 'doc-pack',
-          sourceMarketId: 'official/verdor/doc-pack',
+          sourcePluginId: 'superpowers',
+          sourceMarketId: 'agent-local-claude/superpowers',
+        },
+        {
+          name: 'my-standalone-skill',
+          description: '独立导入技能',
+          scope: 'global',
+          path: '/Users/me/.agents/skills/my-standalone-skill/SKILL.md',
+          enabled: true,
+          hasReferences: false,
+          sourcePluginId: '',
+          sourceMarketId: '',
         },
       ],
     });
 
     const installedAllHtml = renderInstalledTab('all');
     expect(installedAllHtml).toContain('data-slot="market-installed-tab-all"');
+    expect(installedAllHtml).toContain('data-slot="market-installed-tab-agent_plugins"');
     expect(installedAllHtml).toContain('data-slot="market-update-all-btn"');
     expect(installedAllHtml).toContain('全部更新 (1)');
+    expect(installedAllHtml).toContain('Superpowers');
+    expect(installedAllHtml).toContain('1 个技能 · 1 个命令');
     expect(installedAllHtml).toContain('linear-mcp');
-    expect(installedAllHtml).toContain('由插件 linear-plugin 注入');
-    expect(installedAllHtml).toContain('go-doc');
+    expect(installedAllHtml).toContain('随插件「linear-plugin」托管');
+    expect(installedAllHtml).toContain('my-standalone-skill');
+
+    // 独立技能页默认将插件内含技能收纳到折叠提示条，避免把完整插件拆散刷屏
+    const skillsOnlyHtml = renderInstalledTab('skills');
+    expect(skillsOnlyHtml).toContain('my-standalone-skill');
+    expect(skillsOnlyHtml).toContain('data-slot="market-bundled-skills-summary"');
+    expect(skillsOnlyHtml).toContain('项技能由已安装完整插件自带托管');
 
     const sourcesHtml = renderToStaticMarkup(
       React.createElement(MarketSourcesView, {
@@ -432,8 +612,11 @@ describe('Market v2 辅助语义映射、JSON 解析与 Store 行为', () => {
         onSelect: vi.fn(),
       }),
     );
+    expect(sourcesHtml).toContain('data-slot="market-sources-group-agent"');
+    expect(sourcesHtml).toContain('data-slot="market-sources-group-verdor"');
     expect(sourcesHtml).toContain('Verdor 官方市场');
-    expect(sourcesHtml).toContain('Verdor 插件源');
+    expect(sourcesHtml).toContain('claude-plugins-official');
+    expect(sourcesHtml).toContain('本机已发现');
 
     const wizardHtml = renderToStaticMarkup(
       React.createElement(MarketAddWizard, {
@@ -444,10 +627,30 @@ describe('Market v2 辅助语义映射、JSON 解析与 Store 行为', () => {
         onClose: vi.fn(),
       }),
     );
+    expect(wizardHtml).toContain('data-slot="market-add-goto-source-create"');
     expect(wizardHtml).toContain('data-slot="market-add-track-verdor_plugin"');
     expect(wizardHtml).toContain('data-slot="market-add-track-agent_capability"');
     expect(wizardHtml).toContain('data-slot="market-mcp-json-paste-box"');
     expect(wizardHtml).toContain('粘贴 JSON 配置快速填充');
+
+    // MarketRSide 已安装完整插件详情展示内含能力清单与 README 区块
+    const pluginRsideHtml = renderToStaticMarkup(
+      React.createElement(MarketRSide, {
+        selection: { kind: 'plugin', pluginId: 'superpowers' },
+        workspaceRoot: '',
+        wideRead: false,
+        isMobile: false,
+        onToggleWideRead: vi.fn(),
+        onClose: vi.fn(),
+        onSelect: vi.fn(),
+      }),
+    );
+    expect(pluginRsideHtml).toContain('data-slot="market-rside-bundle-components"');
+    expect(pluginRsideHtml).toContain('brainstorming');
+    expect(pluginRsideHtml).toContain('write-plan');
+    expect(pluginRsideHtml).toContain('全引擎可用');
+    expect(pluginRsideHtml).toContain('原生引擎加载');
+    expect(pluginRsideHtml).toContain('data-slot="market-rside-plugin-readme"');
 
     const mcpRsideHtml = renderToStaticMarkup(
       React.createElement(MarketRSide, {

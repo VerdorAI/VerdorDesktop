@@ -62,6 +62,8 @@ import {
   type PreviewLinkResult,
   type ReadPluginAssetInput,
   type ReadPluginAssetResult,
+  type ReadPluginBundleFileInput,
+  type ReadPluginBundleFileResult,
   type RemoveMarketSourceInput,
   type RemoveMarketSourceResult,
   type ResolvePluginApprovalInput,
@@ -271,6 +273,30 @@ export async function readPluginAssetViaConnect(
     contentType: raw.contentType ?? 'application/octet-stream',
     etag: raw.etag ?? '',
     content: decoded,
+  };
+}
+
+/**
+ * 通过 Connect-Web 安全只读预览已安装插件包内的文档文件（README.md / SKILL.md / commands/*.md / agents/*.md）。
+ *
+ * @internal
+ */
+export async function readPluginBundleFileViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req: ReadPluginBundleFileInput,
+): Promise<ReadPluginBundleFileResult> {
+  const raw = await invokeConnectUnary<
+    Record<string, unknown>,
+    { relPath?: string; content?: string; truncated?: boolean }
+  >(endpoint, 'verdor.core.v1.PluginService', 'ReadPluginBundleFile', {
+    pluginId: req.pluginId,
+    workspaceRoot: req.workspaceRoot?.trim() ?? '',
+    relPath: req.relPath?.trim() ?? '',
+  });
+  return {
+    relPath: raw.relPath ?? req.relPath ?? '',
+    content: raw.content ?? '',
+    truncated: Boolean(raw.truncated),
   };
 }
 

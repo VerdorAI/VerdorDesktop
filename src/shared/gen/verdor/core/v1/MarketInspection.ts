@@ -3,6 +3,7 @@
 import type { MarketArtifactSpec as _verdor_core_v1_MarketArtifactSpec, MarketArtifactSpec__Output as _verdor_core_v1_MarketArtifactSpec__Output } from '../../../verdor/core/v1/MarketArtifactSpec';
 import type { ImportEnvRequirement as _verdor_core_v1_ImportEnvRequirement, ImportEnvRequirement__Output as _verdor_core_v1_ImportEnvRequirement__Output } from '../../../verdor/core/v1/ImportEnvRequirement';
 import type { ExternalMcpServerPreview as _verdor_core_v1_ExternalMcpServerPreview, ExternalMcpServerPreview__Output as _verdor_core_v1_ExternalMcpServerPreview__Output } from '../../../verdor/core/v1/ExternalMcpServerPreview';
+import type { PluginBundleComponent as _verdor_core_v1_PluginBundleComponent, PluginBundleComponent__Output as _verdor_core_v1_PluginBundleComponent__Output } from '../../../verdor/core/v1/PluginBundleComponent';
 
 export interface MarketInspection {
   'sourceId'?: (string);
@@ -23,6 +24,8 @@ export interface MarketInspection {
   'compatWarnings'?: (string)[];
   'idConflict'?: (boolean);
   'existingPluginId'?: (string);
+  'bundleComponents'?: (_verdor_core_v1_PluginBundleComponent)[];
+  'ecosystem'?: (string);
 }
 
 export interface MarketInspection__Output {
@@ -44,4 +47,6 @@ export interface MarketInspection__Output {
   'compatWarnings': (string)[];
   'idConflict': (boolean);
   'existingPluginId': (string);
+  'bundleComponents': (_verdor_core_v1_PluginBundleComponent__Output)[];
+  'ecosystem': (string);
 }

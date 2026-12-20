@@ -72,6 +72,7 @@ export interface ProtoGrpcType {
         PluginActionApprovalInfo: MessageTypeDefinition
         PluginActionApprovalState: EnumTypeDefinition
         PluginBoardStatusItem: MessageTypeDefinition
+        PluginBundleComponent: MessageTypeDefinition
         PluginInfo: MessageTypeDefinition
         PluginLifecycleState: EnumTypeDefinition
         PluginLinkRuleInfo: MessageTypeDefinition
@@ -91,6 +92,8 @@ export interface ProtoGrpcType {
         PreviewLinkSource: EnumTypeDefinition
         ReadPluginAssetRequest: MessageTypeDefinition
         ReadPluginAssetResponse: MessageTypeDefinition
+        ReadPluginBundleFileRequest: MessageTypeDefinition
+        ReadPluginBundleFileResponse: MessageTypeDefinition
         RemoveMarketSourceRequest: MessageTypeDefinition
         RemoveMarketSourceResponse: MessageTypeDefinition
         RenderPluginTuiRequest: MessageTypeDefinition

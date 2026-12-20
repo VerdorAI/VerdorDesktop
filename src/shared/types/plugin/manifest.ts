@@ -120,6 +120,15 @@ export interface PluginLinkRuleInfoDto {
   readonly icon: string;
 }
 
+/** 完整插件包内的单个能力模块描述（Skill / Command / Agent / MCP / Hook / LSP / App）。 */
+export interface PluginBundleComponentDto {
+  readonly kind: string;
+  readonly name: string;
+  readonly description: string;
+  readonly relPath: string;
+  readonly supportMode: string;
+}
+
 /**
  * 已发现插件的完整元信息、生命周期状态与信任权限快照。
  */
@@ -180,6 +189,10 @@ export interface PluginInfoDto {
   readonly origin?: ImportedPluginOriginDto;
   /** 可选：通过 VerdorPlugins 市场安装的来源锁摘要（`.verdor-market.json`）。 */
   readonly marketOrigin?: MarketPluginOriginDto;
+  /** 完整插件包内包含的全部能力模块清单（Skills / Commands / Agents / MCP / Hooks 等）。 */
+  readonly bundleComponents?: readonly PluginBundleComponentDto[];
+  /** 可选：插件包内 README.md / OVERVIEW.md 的相对路径。 */
+  readonly readmeRelPath?: string;
 }
 
 /** 外部导入插件的来源追踪信息。 */
@@ -258,6 +271,8 @@ export interface ExternalPluginInspectionDto {
   readonly requiresExecutionApproval: boolean;
   readonly approvalSummary: string;
   readonly marketplaceEntries: readonly ExternalPluginCandidateDto[];
+  readonly bundleComponents?: readonly PluginBundleComponentDto[];
+  readonly readmeMarkdown?: string;
 }
 
 export interface ScanLocalExternalPluginsInput {
@@ -387,6 +402,21 @@ export interface ReadPluginAssetResult {
   readonly etag: string;
   /** 静态资源二进制字节内容。 */
   readonly content: Uint8Array;
+}
+
+/** 只读预览已安装插件包内文档文件（README.md / SKILL.md / commands/*.md / agents/*.md 等）的请求参数。 */
+export interface ReadPluginBundleFileInput {
+  readonly pluginId: string;
+  readonly workspaceRoot?: string;
+  /** 相对插件根目录的文件路径；省略或为空时默认读取包内 README.md。 */
+  readonly relPath?: string;
+}
+
+/** 只读预览已安装插件包内文档文件的响应载荷。 */
+export interface ReadPluginBundleFileResult {
+  readonly relPath: string;
+  readonly content: string;
+  readonly truncated: boolean;
 }
 
 // ==============================

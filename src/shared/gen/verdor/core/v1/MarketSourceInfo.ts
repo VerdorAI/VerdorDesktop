@@ -15,6 +15,8 @@ export interface MarketSourceInfo {
   'lastSyncedUnixMs'?: (number | string | Long);
   'lastError'?: (string);
   'scope'?: (string);
+  'ecosystem'?: (string);
+  'autoDiscovered'?: (boolean);
 }
 
 export interface MarketSourceInfo__Output {
@@ -30,4 +32,6 @@ export interface MarketSourceInfo__Output {
   'lastSyncedUnixMs': (string);
   'lastError': (string);
   'scope': (string);
+  'ecosystem': (string);
+  'autoDiscovered': (boolean);
 }
