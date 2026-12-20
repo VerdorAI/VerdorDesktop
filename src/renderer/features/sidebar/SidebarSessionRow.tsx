@@ -1,0 +1,515 @@
+/**
+ * `[Renderer]` 侧边栏单条 54px 恒高会话卡片（`React.memo` 独立隔离单元）。
+ *
+ * @remarks
+ * 严格遵循 `design/0007`、`design/0026`、`design/0027`、`spec/0007`、`spec/0008` 与 `BUG 0167`：
+ * - **全标量 Props 浅比较隔离**：将 `mountBadgeLabel`、状态指示器、相对时间、编辑/归档/活跃标记全部展平为标量，
+ *   配合引用稳定的回调句柄，使切换活跃会话或单一会话状态变更时，其余兄弟行 100% 跳过 React diff；
+ * - **零重排纯合成层 Hover**：配合 `globals.css` `.session-row`（`contain: layout style`）与静态未读宽度预留，
+ *   在 120Hz 快速扫动期间避免高斯模糊重绘与 `min-width` 回流。
+ */
+
+import * as React from 'react';
+import {
+  AlertCircle,
+  Check,
+  Ellipsis,
+  FolderGit2,
+  GitBranch,
+  Globe,
+  Loader2,
+  MessageSquare,
+  Pin,
+  ShieldAlert,
+} from 'lucide-react';
+import type { HarnessInfo__Output, SessionSummary__Output } from '@shared/types/index';
+import { HarnessBrandIcon } from '@/components/icons';
+import { BlurSwapText } from '@/components/ui/blur-swap-text';
+import { InlineTitleEditor } from '@/components/ui/inline-title-editor';
+import { StatusMicroBadge, StatusSpine } from '@/components/ui/status-badge';
+import { cn } from '@/lib/utils';
+import type { resolveSessionBackgroundBrowserControlState } from '@/stores/browser.store';
+import { MAX_SESSION_TITLE_LENGTH } from '@/stores/session-title';
+import type { SidebarSessionIndicator } from '@/stores/ui.store';
+import { formatAgentDisplayLabel, type SidebarStatusGroup } from './projectTreeHelpers';
+import { resolveTagColorOption, resolveTagIcon } from './tagRegistry';
+
+/** 后台浏览器接管状态返回类型。 */
+export type SidebarBackgroundBrowserControlState = ReturnType<
+  typeof resolveSessionBackgroundBrowserControlState
+>;
+
+// ==============================
+// 导出组件 Props 接口
+// ==============================
+
+/**
+ * {@link SidebarSessionRow} 组件属性（全部展平为原始标量与稳定引用，以最大化 `React.memo` 命中率）。
+ */
+export interface SidebarSessionRowProps {
+  /** 原始会话摘要对象（直接引用自 `sessions` 列表，单行未变时保持引用一致）。 */
+  readonly session: SessionSummary__Output;
+  /** 所属四级优先级分组标识。 */
+  readonly sectionId: SidebarStatusGroup;
+  /** 解析后的展示标题。 */
+  readonly displayTitle: string;
+  /** 互斥状态指示器。 */
+  readonly indicator: SidebarSessionIndicator;
+  /** 是否为已置顶对话。 */
+  readonly isPinned: boolean;
+  /** 已挂载项目短标文案；自由对话时为 `null`。 */
+  readonly mountBadgeLabel: string | null;
+  /** 当前活跃派生子会话数。 */
+  readonly activeSubSessionCount: number;
+  /** 紧凑相对时间文案。 */
+  readonly relativeTimeLabel: string;
+  /** 是否为当前打开的活跃对话。 */
+  readonly isActive: boolean;
+  /** 当前是否处于归档进行中。 */
+  readonly isArchiving: boolean;
+  /** 当前是否处于行内标题编辑态。 */
+  readonly isEditing: boolean;
+  /** 行内编辑初始标题（仅 `isEditing === true` 时有效，其余恒为空串）。 */
+  readonly editingInitialTitle: string;
+  /** 行内标题保存提交中标记。 */
+  readonly isSavingRename: boolean;
+  /** 后台浏览器接管状态徽标（活跃会话恒为 `null`）。 */
+  readonly bgBrowserControlState: SidebarBackgroundBrowserControlState;
+  /** 是否禁用详情悬浮卡（用于控制原生 `title` 兜底显示）。 */
+  readonly hoverCardDisabled: boolean;
+  /** 当前节点已探测的智能体引擎列表（引用稳定）。 */
+  readonly harnesses: readonly HarnessInfo__Output[];
+  /** 将行间高亮滑板移动至目标 DOM 节点。 */
+  readonly onHoverTarget: (target: HTMLElement | null) => void;
+  /** 单击选中会话回调。 */
+  readonly onSelectSession: (session: SessionSummary__Output) => void;
+  /** 双击进入行内重命名回调。 */
+  readonly onStartInlineRename: (event: React.MouseEvent, session: SessionSummary__Output) => void;
+  /** 提交行内重命名回调。 */
+  readonly onCommitInlineRename: (
+    sessionId: string,
+    initialTitle: string,
+    nextTitle: string,
+  ) => Promise<void>;
+  /** 取消行内重命名回调。 */
+  readonly onCancelInlineRename: () => void;
+  /** 右键弹出上下文菜单回调。 */
+  readonly onRowContextMenu: (event: React.MouseEvent, session: SessionSummary__Output) => void;
+  /** 快捷标记已读按钮回调。 */
+  readonly onQuickMarkRead: (event: React.MouseEvent, session: SessionSummary__Output) => void;
+  /** 快捷置顶切换按钮回调。 */
+  readonly onQuickPinToggle: (event: React.MouseEvent, sessionId: string) => void;
+  /** 更多操作按钮弹出上下文菜单回调。 */
+  readonly onOpenContextMenuFromButton: (
+    event: React.MouseEvent<HTMLButtonElement>,
+    session: SessionSummary__Output,
+  ) => void;
+}
+
+// ==============================
+// 导出记忆化单行会话组件
+// ==============================
+
+/**
+ * `[Renderer]` 侧边栏单条会话卡片行，经 `React.memo` 隔离非目标行渲染开销。
+ */
+export const SidebarSessionRow = React.memo(function SidebarSessionRow({
+  session,
+  sectionId,
+  displayTitle,
+  indicator,
+  isPinned,
+  mountBadgeLabel,
+  activeSubSessionCount,
+  relativeTimeLabel,
+  isActive,
+  isArchiving,
+  isEditing,
+  editingInitialTitle,
+  isSavingRename,
+  bgBrowserControlState,
+  hoverCardDisabled,
+  harnesses,
+  onHoverTarget,
+  onSelectSession,
+  onStartInlineRename,
+  onCommitInlineRename,
+  onCancelInlineRename,
+  onRowContextMenu,
+  onQuickMarkRead,
+  onQuickPinToggle,
+  onOpenContextMenuFromButton,
+}: SidebarSessionRowProps) {
+  const spineTone =
+    indicator === 'approval_needed'
+      ? 'amber'
+      : indicator === 'failed'
+        ? 'destructive'
+        : indicator === 'running'
+          ? 'primary'
+          : indicator === 'unread'
+            ? 'lapis'
+            : 'none';
+  const tags = session.tags ?? [];
+  const primaryTag = tags[0] ?? null;
+  const PrimaryTagIcon = primaryTag ? resolveTagIcon(primaryTag.icon) : null;
+  const primaryTagColor = primaryTag ? resolveTagColorOption(primaryTag.colorToken) : null;
+  const sessionProviderId = (session.providerId || '').trim();
+  const matchedHarness =
+    (sessionProviderId
+      ? harnesses.find((h) => (h.id || '').trim().toLowerCase() === sessionProviderId.toLowerCase()) ??
+        null
+      : null) ??
+    (session.harnessKind &&
+    session.harnessKind !== 'HARNESS_KIND_ACP' &&
+    session.harnessKind !== 'HARNESS_KIND_UNSPECIFIED'
+      ? harnesses.find((h) => h.kind === session.harnessKind) ?? null
+      : null);
+  const agentLabel = formatAgentDisplayLabel(session.harnessKind, harnesses, sessionProviderId);
+  const isEmphasized =
+    isActive ||
+    indicator === 'approval_needed' ||
+    indicator === 'failed' ||
+    indicator === 'unread';
+
+  const cardContent = (
+    <>
+      {/* 左侧 2.5px 绝对定位语义书脊色（零布局挤压，左右视觉留白均衡） */}
+      <StatusSpine
+        data-slot="session-status-spine"
+        data-indicator={indicator}
+        tone={spineTone}
+        pulse={indicator === 'running'}
+      />
+
+      {/* 第 1 行：左上 Agent 品牌标 + 对话标题（编辑态展开整行输入） | 右上 归档中 Loading 或 置顶 Pin + 静默相对时间 */}
+      <div className="flex h-[19px] w-full items-center justify-between gap-1.5">
+        <div className="flex min-w-0 flex-1 items-center gap-1.5">
+          <span
+            data-slot="session-agent-badge"
+            data-harness-kind={session.harnessKind}
+            title={hoverCardDisabled ? agentLabel : undefined}
+            aria-label={agentLabel}
+            className="inline-flex shrink-0 items-center justify-center text-muted-foreground"
+          >
+            <HarnessBrandIcon
+              kind={session.harnessKind}
+              providerId={sessionProviderId || matchedHarness?.id}
+              iconKey={matchedHarness?.iconKey}
+              size={14}
+              variant="color"
+            />
+          </span>
+          {isEditing ? (
+            <InlineTitleEditor
+              key={session.sessionId}
+              initialValue={editingInitialTitle}
+              maxLength={MAX_SESSION_TITLE_LENGTH}
+              disabled={isSavingRename}
+              dataSlot="sidebar-session-title-input"
+              ariaLabel="编辑对话标题"
+              onCommit={(nextTitle) =>
+                onCommitInlineRename(session.sessionId, editingInitialTitle, nextTitle)
+              }
+              onCancel={onCancelInlineRename}
+              className="flex-1"
+              inputClassName="-my-[1.5px] h-[22px] rounded-sm px-1.5 py-0 text-[13px] font-medium leading-[19px]"
+            />
+          ) : (
+            <BlurSwapText
+              text={displayTitle}
+              crossfade
+              dataSlot="sidebar-session-title"
+              className={cn(
+                'min-w-0 flex-1 truncate text-[13px] leading-[19px]',
+                isEmphasized ? 'font-medium text-foreground' : 'font-normal text-sidebar-foreground',
+              )}
+            />
+          )}
+        </div>
+
+        {isEditing ? null : isArchiving ? (
+          <span
+            data-slot="session-archiving-indicator"
+            className="inline-flex shrink-0 items-center gap-1 text-[10.5px] font-medium text-primary"
+          >
+            <Loader2 className="size-3 animate-spin" strokeWidth={2} aria-hidden="true" />
+            <span>归档中…</span>
+          </span>
+        ) : (
+          <span
+            data-slot="session-meta-time"
+            className={cn(
+              'flex min-w-[42px] shrink-0 items-center justify-end gap-1',
+              indicator === 'unread' && 'session-row-meta-unread',
+            )}
+          >
+            <span className="session-row-time flex items-center gap-1">
+              {isPinned ? (
+                <span
+                  data-slot="session-pin-indicator"
+                  className="inline-flex shrink-0 items-center text-primary/85"
+                  title={hoverCardDisabled ? '已置顶对话' : undefined}
+                  aria-label="已置顶对话"
+                >
+                  <Pin className="size-3" strokeWidth={1.75} />
+                </span>
+              ) : null}
+
+              <span className="font-mono text-[10.5px] text-muted-foreground/75 tabular">
+                {relativeTimeLabel}
+              </span>
+            </span>
+          </span>
+        )}
+      </div>
+
+      {/* 第 2 行：左下项目胶囊或无底色自由对话（+ 子任务）| 右下纯净自选图标 Tag */}
+      <div className="flex h-[18px] w-full items-center justify-between gap-2">
+        <div className="flex min-w-0 flex-1 items-center gap-1.5">
+          {mountBadgeLabel ? (
+            <span
+              data-slot="session-mount-badge"
+              className="inline-flex h-[18px] min-w-0 max-w-[138px] items-center gap-1 truncate rounded-sm border border-sidebar-border/80 bg-foreground/[0.045] px-1.5 font-mono text-[10.5px] text-sidebar-foreground"
+            >
+              <FolderGit2 className="size-[11px] shrink-0 text-primary/90" strokeWidth={1.75} />
+              <span className="truncate">{mountBadgeLabel}</span>
+            </span>
+          ) : (
+            <span
+              data-slot="session-free-badge"
+              className="inline-flex h-[18px] items-center gap-1 whitespace-nowrap text-[11px] text-muted-foreground/75"
+            >
+              <MessageSquare className="size-[11px] shrink-0 opacity-75" strokeWidth={1.75} />
+              <span>自由对话</span>
+            </span>
+          )}
+
+          {activeSubSessionCount > 0 ? (
+            <span
+              data-slot="session-subsession-badge"
+              data-active-subsessions={activeSubSessionCount}
+              className="inline-flex h-4 shrink-0 items-center gap-0.5 rounded-full bg-muted px-1.5 font-mono text-[10px] leading-none text-muted-foreground tabular"
+              title={hoverCardDisabled ? `${activeSubSessionCount} 个活跃子会话` : undefined}
+              aria-label={`${activeSubSessionCount} 个活跃子会话`}
+            >
+              <GitBranch className="size-2.5 shrink-0 opacity-80" strokeWidth={1.75} />
+              <span>{activeSubSessionCount}</span>
+            </span>
+          ) : null}
+
+          {bgBrowserControlState ? (
+            <span
+              data-slot="session-browser-control-badge"
+              data-browser-control-state={bgBrowserControlState}
+              className={cn(
+                'inline-flex h-4 shrink-0 items-center gap-0.5 rounded-full px-1.5 text-[10px] font-medium leading-none',
+                bgBrowserControlState === 'paused_by_human'
+                  ? 'bg-[var(--verdor-amber)]/12 text-[var(--verdor-amber)]'
+                  : 'bg-primary/10 text-primary',
+              )}
+              title={
+                bgBrowserControlState === 'paused_by_human'
+                  ? '该对话的网页浏览已暂停，等待你的确认'
+                  : '该对话正在后台浏览网页'
+              }
+              aria-label={
+                bgBrowserControlState === 'paused_by_human' ? '网页浏览待接管' : '后台浏览中'
+              }
+            >
+              <Globe className="size-2.5 shrink-0" strokeWidth={1.85} aria-hidden="true" />
+              <span>{bgBrowserControlState === 'paused_by_human' ? '待接管' : '浏览中'}</span>
+            </span>
+          ) : null}
+        </div>
+
+        {indicator === 'approval_needed' ? (
+          <StatusMicroBadge
+            data-slot="session-status-badge"
+            data-status="approval_needed"
+            tone="amber"
+            icon={<ShieldAlert className="size-[10px]" strokeWidth={1.85} />}
+          >
+            待审批
+          </StatusMicroBadge>
+        ) : indicator === 'failed' ? (
+          <StatusMicroBadge
+            data-slot="session-status-badge"
+            data-status="failed"
+            tone="destructive"
+            icon={<AlertCircle className="size-[10px]" strokeWidth={1.85} />}
+          >
+            已失败
+          </StatusMicroBadge>
+        ) : indicator === 'running' ? (
+          <StatusMicroBadge
+            data-slot="session-status-badge"
+            data-status="running"
+            tone="primary"
+            appearance="ghost"
+            pulseDot
+          >
+            执行中
+          </StatusMicroBadge>
+        ) : primaryTag && PrimaryTagIcon && primaryTagColor ? (
+          <span
+            data-slot={tags.length > 1 ? 'session-sidebar-tag-stack' : 'session-sidebar-tag-wrap'}
+            data-tag-count={tags.length}
+            className="flex shrink-0 items-center"
+          >
+            <span className="relative inline-flex items-center">
+              <span
+                data-slot="session-sidebar-tag"
+                className={cn(
+                  'relative z-[3] inline-flex h-[17px] max-w-[88px] items-center gap-1 truncate rounded-sm px-1.5 text-[10.5px] leading-none',
+                  primaryTagColor.pillClassName,
+                  tags.length > 1 && 'verdor-tag-stack-front',
+                )}
+              >
+                <PrimaryTagIcon className="size-[10px] shrink-0 opacity-90" strokeWidth={1.85} />
+                <span className="truncate">{primaryTag.name}</span>
+              </span>
+              {tags.slice(1, 3).map((extraTag, stackIdx) => {
+                const extraColor = resolveTagColorOption(extraTag.colorToken);
+                return (
+                  <span
+                    key={extraTag.tagId || `${extraTag.name}-${stackIdx}`}
+                    aria-hidden="true"
+                    data-slot="session-sidebar-tag-stack-layer"
+                    className={cn(
+                      'relative -ml-[4px] inline-block h-[17px] w-[8px] shrink-0 rounded-r-sm',
+                      stackIdx === 0 ? 'z-[2]' : 'z-[1] opacity-85',
+                      extraColor.pillClassName,
+                      'verdor-tag-stack-layer',
+                    )}
+                  />
+                );
+              })}
+            </span>
+            {tags.length > 1 ? (
+              <span
+                data-slot="session-sidebar-tag-stack-count"
+                className="ml-1 font-mono text-[9.5px] text-muted-foreground/85 tabular"
+              >
+                +{tags.length - 1}
+              </span>
+            ) : null}
+          </span>
+        ) : null}
+      </div>
+    </>
+  );
+
+  return (
+    <div
+      data-slot="sidebar-session-row"
+      data-hover-session-id={isArchiving || isEditing ? undefined : session.sessionId}
+      className="session-row group/s relative z-[1]"
+      onMouseEnter={(event) => {
+        if (!isArchiving && !isEditing) {
+          onHoverTarget(event.currentTarget);
+        }
+      }}
+      onContextMenu={(event) => onRowContextMenu(event, session)}
+    >
+      {isEditing ? (
+        <div
+          role="group"
+          aria-label="编辑对话标题"
+          data-sid={session.sessionId}
+          data-status-group={sectionId}
+          data-indicator={indicator}
+          data-editing="true"
+          data-pinned={isPinned ? 'true' : 'false'}
+          data-active-subsessions={activeSubSessionCount}
+          className="relative flex h-[54px] w-full flex-col justify-between rounded-lg border border-primary/45 bg-card py-2 pl-2.5 pr-2 text-left text-foreground shadow-xs tx-fast"
+        >
+          {cardContent}
+        </div>
+      ) : (
+        <button
+          type="button"
+          disabled={isArchiving}
+          aria-busy={isArchiving || undefined}
+          onClick={(event) => {
+            if (event.detail >= 2) return;
+            onSelectSession(session);
+          }}
+          onDoubleClick={(event) => onStartInlineRename(event, session)}
+          onFocus={(event) => {
+            if (!isArchiving) {
+              onHoverTarget(event.currentTarget);
+            }
+          }}
+          data-sid={session.sessionId}
+          data-status-group={sectionId}
+          data-indicator={indicator}
+          data-archiving={isArchiving ? 'true' : undefined}
+          data-pinned={isPinned ? 'true' : 'false'}
+          data-active-subsessions={activeSubSessionCount}
+          className={cn(
+            'relative flex h-[54px] w-full flex-col justify-between rounded-lg border py-2 pl-2.5 pr-2 text-left tx-fast',
+            isArchiving
+              ? 'cursor-wait border-border/60 bg-muted/35 text-muted-foreground opacity-70'
+              : isActive
+                ? 'cursor-pointer border-border bg-card text-foreground shadow-xs'
+                : indicator === 'approval_needed'
+                  ? 'cursor-pointer border-[var(--verdor-amber)]/25 bg-[var(--verdor-amber)]/[0.06] text-foreground hover:bg-[var(--verdor-amber)]/[0.11]'
+                  : indicator === 'failed'
+                    ? 'cursor-pointer border-destructive/25 bg-destructive/[0.06] text-foreground hover:bg-destructive/[0.10]'
+                    : 'cursor-pointer border-transparent text-sidebar-foreground hover:text-foreground',
+          )}
+        >
+          {cardContent}
+        </button>
+      )}
+
+      {/* Hover / 键盘聚焦态右上角快捷已读（未读态）、置顶与更多按钮（纯合成层交叉淡换，归档或标题编辑进行中隐藏防遮挡） */}
+      {!isArchiving && !isEditing ? (
+        <div
+          data-slot="session-hover-actions"
+          onDoubleClick={(event) => event.stopPropagation()}
+          className="session-row-actions absolute right-2 top-[7px] flex items-center gap-0.5"
+        >
+          {indicator === 'unread' ? (
+            <button
+              type="button"
+              data-slot="session-quick-read"
+              onClick={(event) => onQuickMarkRead(event, session)}
+              className="flex size-5 items-center justify-center rounded text-muted-foreground tx-fast cursor-pointer hover:bg-background/85 hover:text-primary"
+              title="标记为已读"
+              aria-label="标记为已读"
+            >
+              <Check className="size-3" strokeWidth={1.85} />
+            </button>
+          ) : null}
+          <button
+            type="button"
+            onClick={(event) => onQuickPinToggle(event, session.sessionId)}
+            className={cn(
+              'flex size-5 items-center justify-center rounded tx-fast cursor-pointer',
+              isPinned
+                ? 'bg-background/85 text-primary hover:bg-background'
+                : 'text-muted-foreground hover:bg-background/85 hover:text-foreground',
+            )}
+            title={isPinned ? '取消置顶对话' : '置顶对话'}
+            aria-label={isPinned ? '取消置顶对话' : '置顶对话'}
+          >
+            <Pin className="size-3" strokeWidth={1.75} />
+          </button>
+
+          <button
+            type="button"
+            onClick={(event) => onOpenContextMenuFromButton(event, session)}
+            className="flex size-5 items-center justify-center rounded text-muted-foreground tx-fast cursor-pointer hover:bg-background/85 hover:text-foreground"
+            title="编辑对话与更多操作"
+            aria-label="编辑对话与更多操作"
+          >
+            <Ellipsis className="size-3.5" strokeWidth={1.75} />
+          </button>
+        </div>
+      ) : null}
+    </div>
+  );
+});
+SidebarSessionRow.displayName = 'SidebarSessionRow';

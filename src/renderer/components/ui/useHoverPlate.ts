@@ -2,17 +2,29 @@
  * `[Renderer]` 列表行间滑动高亮底板（Hover Plate）轻量控制器。
  *
  * @remarks
- * 复用与模型选择框（`ModelConfigPopover`）同源的 GPU 合成层滑板交互模型：
+ * 复用与模型选择框（`ModelConfigPopover`）同源的 GPU 合成层滑板交互模型（遵循 `spec/0008` 与 `BUG 0167`）：
  * - 鼠标从外部首次进入列表时，滑板瞬时锚定目标行后柔和淡入，杜绝从 `(0, 0)` 飞入的突兀感；
- * - 鼠标在行间移动时，通过 `transform: translate3d(...)` + `height` + `width` 丝滑跟随；
- * - 鼠标离开列表或列表结构折叠变化时柔和淡出隐藏，全程零 React 状态重渲染。
+ * - 缓存上次写入的 `width` / `height`，恒高恒宽列表连续滑过期间跳过非合成层宽高写入，纯走 GPU `translate3d(...)`；
+ * - 显隐期间按需挂载与回收 `will-change: transform, opacity`，离开列表淡出结束后及时释放合成层显存，全程零 React 重渲染。
  */
 
 import * as React from 'react';
 
 // ==============================
-// 导出行间滑板 Hook 返回契约与实现
+// 导出行间滑板 Hook 配置、返回契约与实现
 // ==============================
+
+/**
+ * {@link useHoverPlate} 可选配置项。
+ */
+export interface UseHoverPlateOptions {
+  /**
+   * 是否在同一动画帧内合并多次 `moveTo` 测量（默认 `false`，`mouseenter` 当帧即刻启动以实现零帧滞后跟手）。
+   *
+   * @defaultValue false
+   */
+  readonly coalesce?: boolean;
+}
 
 /**
  * {@link useHoverPlate} 返回的容器/滑板 Ref 与定位动作句柄。
@@ -28,79 +40,139 @@ export interface HoverPlateHandle {
   readonly hide: () => void;
 }
 
+// ==============================
+// 私有常量
+// ==============================
+
+/** 宽高缓存容差（px），用于吸收子像素浮点抖动并避免恒高行重复写入 `width` / `height`。 */
+const SIZE_EPSILON_PX = 0.25;
+/** 滑板淡出后回收 `will-change` 的等待时长（ms，略大于 `150ms` 淡出时长）。 */
+const WILL_CHANGE_RELEASE_DELAY_MS = 180;
+
 /**
- * `[Renderer]` 驱动侧边栏导航、对话列表与归档列表的丝滑行间滑板 hover 动效。
+ * `[Renderer]` 驱动侧边栏导航、对话列表、文件树与归档列表的丝滑行间滑板 hover 动效。
  */
-export function useHoverPlate({ coalesce = false }: { coalesce?: boolean } = {}): HoverPlateHandle {
+export function useHoverPlate({ coalesce = false }: UseHoverPlateOptions = {}): HoverPlateHandle {
   const containerRef = React.useRef<HTMLDivElement | null>(null);
   const plateRef = React.useRef<HTMLDivElement | null>(null);
   const visibleRef = React.useRef(false);
+  const lastWidthRef = React.useRef<number | null>(null);
+  const lastHeightRef = React.useRef<number | null>(null);
   const pending = React.useRef<HTMLElement | null>(null);
   const frame = React.useRef<number | null>(null);
+  const releaseWillChangeTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const cancelReleaseWillChange = React.useCallback(() => {
+    if (releaseWillChangeTimerRef.current !== null) {
+      clearTimeout(releaseWillChangeTimerRef.current);
+      releaseWillChangeTimerRef.current = null;
+    }
+  }, []);
+
   const cancelPending = React.useCallback(() => {
     if (frame.current !== null) cancelAnimationFrame(frame.current);
     frame.current = null;
     pending.current = null;
   }, []);
-  React.useEffect(() => cancelPending, [cancelPending]);
+
+  React.useEffect(
+    () => () => {
+      cancelPending();
+      cancelReleaseWillChange();
+    },
+    [cancelPending, cancelReleaseWillChange],
+  );
 
   const hide = React.useCallback(() => {
     cancelPending();
+    cancelReleaseWillChange();
     const plate = plateRef.current;
     visibleRef.current = false;
     if (!plate) return;
     plate.style.opacity = '0';
-  }, [cancelPending]);
+    releaseWillChangeTimerRef.current = setTimeout(() => {
+      releaseWillChangeTimerRef.current = null;
+      if (!visibleRef.current && plateRef.current) {
+        plateRef.current.style.willChange = '';
+      }
+    }, WILL_CHANGE_RELEASE_DELAY_MS);
+  }, [cancelPending, cancelReleaseWillChange]);
 
-  const position = React.useCallback((target: HTMLElement | null) => {
-    const container = containerRef.current;
-    const plate = plateRef.current;
-    if (!container || !plate || !target) {
-      hide();
-      return;
-    }
+  const position = React.useCallback(
+    (target: HTMLElement | null) => {
+      const container = containerRef.current;
+      const plate = plateRef.current;
+      if (!container || !plate || !target) {
+        hide();
+        return;
+      }
 
-    const containerRect = container.getBoundingClientRect();
-    const targetRect = target.getBoundingClientRect();
-    if (targetRect.width <= 0 || targetRect.height <= 0) {
-      hide();
-      return;
-    }
+      const containerRect = container.getBoundingClientRect();
+      const targetRect = target.getBoundingClientRect();
+      if (targetRect.width <= 0 || targetRect.height <= 0) {
+        hide();
+        return;
+      }
 
-    const x = targetRect.left - containerRect.left - container.clientLeft + container.scrollLeft;
-    const y = targetRect.top - containerRect.top - container.clientTop + container.scrollTop;
-    const applyGeometry = () => {
-      plate.style.width = `${targetRect.width}px`;
-      plate.style.height = `${targetRect.height}px`;
-      plate.style.transform = `translate3d(${x}px, ${y}px, 0)`;
-    };
+      cancelReleaseWillChange();
 
-    if (!visibleRef.current) {
-      // 首次进入列表时先瞬时落位再淡入，避免滑板从左上角或上次停留处长距离飞跃
-      plate.style.transition = 'none';
-      applyGeometry();
-      void plate.getBoundingClientRect();
-      plate.style.transition = '';
-    } else {
-      applyGeometry();
-    }
+      const x = targetRect.left - containerRect.left - container.clientLeft + container.scrollLeft;
+      const y = targetRect.top - containerRect.top - container.clientTop + container.scrollTop;
+      const width = targetRect.width;
+      const height = targetRect.height;
 
-    visibleRef.current = true;
-    plate.style.opacity = '1';
-  }, [hide]);
+      const applyGeometry = () => {
+        if (
+          lastWidthRef.current === null ||
+          Math.abs(width - lastWidthRef.current) > SIZE_EPSILON_PX
+        ) {
+          plate.style.width = `${width}px`;
+          lastWidthRef.current = width;
+        }
+        if (
+          lastHeightRef.current === null ||
+          Math.abs(height - lastHeightRef.current) > SIZE_EPSILON_PX
+        ) {
+          plate.style.height = `${height}px`;
+          lastHeightRef.current = height;
+        }
+        plate.style.transform = `translate3d(${x}px, ${y}px, 0)`;
+      };
 
-  // 同一帧快速跨过多行时只测量最后一行，不让前一行的样式写入触发下一行的同步布局。
-  const moveTo = React.useCallback((target: HTMLElement | null) => {
-    if (!coalesce || !target) return position(target);
-    pending.current = target;
-    if (frame.current !== null) return;
-    frame.current = requestAnimationFrame(() => {
-      const row = pending.current;
-      frame.current = null;
-      pending.current = null;
-      position(row && containerRef.current?.contains(row) ? row : null);
-    });
-  }, [coalesce, position]);
+      if (plate.style.willChange !== 'transform, opacity') {
+        plate.style.willChange = 'transform, opacity';
+      }
+
+      if (!visibleRef.current) {
+        // 首次进入列表时先瞬时落位再淡入，避免滑板从左上角或上次停留处长距离飞跃
+        plate.style.transition = 'none';
+        applyGeometry();
+        void plate.getBoundingClientRect();
+        plate.style.transition = '';
+      } else {
+        applyGeometry();
+      }
+
+      visibleRef.current = true;
+      plate.style.opacity = '1';
+    },
+    [cancelReleaseWillChange, hide],
+  );
+
+  const moveTo = React.useCallback(
+    (target: HTMLElement | null) => {
+      if (!coalesce || !target) return position(target);
+      pending.current = target;
+      if (frame.current !== null) return;
+      frame.current = requestAnimationFrame(() => {
+        const row = pending.current;
+        frame.current = null;
+        pending.current = null;
+        position(row && containerRef.current?.contains(row) ? row : null);
+      });
+    },
+    [coalesce, position],
+  );
 
   return { containerRef, plateRef, moveTo, hide };
 }

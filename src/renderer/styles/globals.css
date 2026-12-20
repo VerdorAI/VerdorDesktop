@@ -2467,56 +2467,66 @@ html[data-motion='off'] .verdor-live-ticker-in {
   animation: none;
 }
 
-/* 侧栏会话行右上角：相对时间 ↔ 快捷操作按钮原地高斯模糊交叉溶解 */
+/* 侧栏会话行布局隔离与右上角纯合成层交叉淡换（BUG 0167：零 filter: blur 动画、零 min-width 重排、零 :has() 样式失效） */
+.session-row {
+  contain: layout style;
+}
+
+[data-large-list='true'] .session-row {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 54px;
+}
+
 .session-row-time {
   opacity: 1;
-  filter: blur(0px);
-  transform: scale(1);
+  transform: translate3d(0, 0, 0) scale(1);
   transition:
-    opacity 180ms cubic-bezier(0.22, 1, 0.36, 1),
-    filter 180ms cubic-bezier(0.22, 1, 0.36, 1),
-    transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+    opacity 130ms cubic-bezier(0.2, 0, 0, 1),
+    transform 130ms cubic-bezier(0.2, 0, 0, 1);
 }
 
 .session-row-actions {
   opacity: 0;
-  filter: blur(4px);
-  transform: scale(0.95);
+  transform: translate3d(0, 0, 0) scale(0.96);
   pointer-events: none;
   transition:
-    opacity 200ms cubic-bezier(0.22, 1, 0.36, 1),
-    filter 200ms cubic-bezier(0.22, 1, 0.36, 1),
-    transform 200ms cubic-bezier(0.22, 1, 0.36, 1);
+    opacity 140ms cubic-bezier(0.2, 0, 0, 1),
+    transform 140ms cubic-bezier(0.2, 0, 0, 1);
 }
 
 .session-row:hover .session-row-time,
-.session-row:has(:focus-visible) .session-row-time {
+.session-row[data-kb-focus='true'] .session-row-time {
   opacity: 0;
-  filter: blur(4px);
-  transform: scale(0.95);
+  transform: translate3d(0, 0, 0) scale(0.96);
 }
 
 .session-row:hover .session-row-actions,
-.session-row:has(:focus-visible) .session-row-actions {
+.session-row[data-kb-focus='true'] .session-row-actions {
   opacity: 1;
-  filter: blur(0px);
-  transform: scale(1);
+  transform: translate3d(0, 0, 0) scale(1);
   pointer-events: auto;
 }
 
+/* 未读行静态预留三按钮宽度（已读 + 置顶 + 更多），Hover 期间零 min-width 重排 */
 .session-row-meta-unread {
-  min-width: 42px;
-  transition: min-width 180ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-.session-row:hover .session-row-meta-unread,
-.session-row:has(:focus-visible) .session-row-meta-unread {
   min-width: 64px;
 }
 
+html[data-motion='reduced'] .session-row-time,
+html[data-motion='reduced'] .session-row-actions {
+  transform: none;
+  transition: opacity 100ms ease-out;
+}
+
+html[data-motion='reduced'] .session-row:hover .session-row-time,
+html[data-motion='reduced'] .session-row[data-kb-focus='true'] .session-row-time,
+html[data-motion='reduced'] .session-row:hover .session-row-actions,
+html[data-motion='reduced'] .session-row[data-kb-focus='true'] .session-row-actions {
+  transform: none;
+}
+
 html[data-motion='off'] .session-row-time,
-html[data-motion='off'] .session-row-actions,
-html[data-motion='off'] .session-row-meta-unread {
+html[data-motion='off'] .session-row-actions {
   transition: none;
 }
 

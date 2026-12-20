@@ -66,6 +66,7 @@ vi.mock('@/features/archive/ArchiveProvider', () => ({
 import { TitleBar } from '@/app/layout/TitleBar';
 import { InlineTitleEditor } from '@/components/ui/inline-title-editor';
 import { ProjectTree } from '@/features/sidebar/ProjectTree';
+import { SidebarSessionRow } from '@/features/sidebar/SidebarSessionRow';
 import { resetVerdorClientForTests, setVerdorClientForTests } from '@/platform/runtime';
 import { useArchiveStore } from '@/stores/archive.store';
 import { useConnectionStore } from '@/stores/connection.store';
@@ -373,6 +374,18 @@ describe('TitleBar 顶部对话标题单击编辑与防 macOS 双击放大', () 
   });
 });
 
+function renderSessionRowTree(tree: React.ReactNode, sessionId: string): React.ReactNode {
+  const rowEl = findElement(
+    tree,
+    (el) =>
+      el.type === SidebarSessionRow &&
+      (el.props.session as { sessionId?: string } | undefined)?.sessionId === sessionId,
+  );
+  if (!rowEl) return null;
+  const memoInner = (SidebarSessionRow as unknown as { type: (p: Record<string, unknown>) => React.ReactNode }).type;
+  return memoInner(rowEl.props);
+}
+
 describe('ProjectTree 左侧边栏双击修改对话标题', () => {
   it('双击对话行切换为非 button 编辑容器、隐藏悬浮操作键、锁定 HoverPeek 并取消延迟关闭', async () => {
     vi.useFakeTimers();
@@ -400,8 +413,9 @@ describe('ProjectTree 左侧边栏双击修改对话标题', () => {
       deferSelectNotifyMs: 220,
     });
 
+    const rowTree = renderSessionRowTree(mounted.getTree(), 'sess-1');
     const rowBtn = findElement(
-      mounted.getTree(),
+      rowTree,
       (el) => el.type === 'button' && el.props['data-sid'] === 'sess-1',
     );
     expect(rowBtn).not.toBeNull();
@@ -419,17 +433,18 @@ describe('ProjectTree 左侧边栏双击修改对话标题', () => {
     expect(onOverlayLockChange).toHaveBeenLastCalledWith(true);
 
     // 编辑态不再嵌套于 <button> 内，且隐藏悬浮操作键与相对时间避免遮挡输入
+    const editingRowTree = renderSessionRowTree(mounted.getTree(), 'sess-1');
     const editGroup = findElement(
-      mounted.getTree(),
+      editingRowTree,
       (el) => el.type === 'div' && el.props['data-sid'] === 'sess-1' && el.props['data-editing'] === 'true',
     );
     expect(editGroup).not.toBeNull();
     expect(
-      findElement(mounted.getTree(), (el) => el.props['data-slot'] === 'session-hover-actions'),
+      findElement(editingRowTree, (el) => el.props['data-slot'] === 'session-hover-actions'),
     ).toBeNull();
 
     const editor = findElement(
-      mounted.getTree(),
+      editingRowTree,
       (el) => el.props.dataSlot === 'sidebar-session-title-input',
     );
     expect(editor).not.toBeNull();
@@ -456,8 +471,9 @@ describe('ProjectTree 左侧边栏双击修改对话标题', () => {
     useArchiveStore.setState({ archivingSessionIds: { 'sess-archiving': true } });
 
     const mounted = mountHookHarness(hookBridge, ProjectTree, {});
+    const rowTree = renderSessionRowTree(mounted.getTree(), 'sess-archiving');
     const rowBtn = findElement(
-      mounted.getTree(),
+      rowTree,
       (el) => el.type === 'button' && el.props['data-sid'] === 'sess-archiving',
     );
     expect(rowBtn).not.toBeNull();
@@ -467,8 +483,9 @@ describe('ProjectTree 左侧边栏双击修改对话标题', () => {
     });
     mounted.rerender();
 
+    const afterRowTree = renderSessionRowTree(mounted.getTree(), 'sess-archiving');
     expect(
-      findElement(mounted.getTree(), (el) => el.props.dataSlot === 'sidebar-session-title-input'),
+      findElement(afterRowTree, (el) => el.props.dataSlot === 'sidebar-session-title-input'),
     ).toBeNull();
     mounted.unmount();
   });

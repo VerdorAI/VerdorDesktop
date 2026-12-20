@@ -238,27 +238,33 @@ describe('Sidebar conversation pinning, filtering, indicator priority, and sourc
     ).toBe('idle');
   });
 
-  it('guarantees ProjectTree.tsx has no folder pin controls or star symbols, and renders status spine + trailing Pin + no-scrollbar', () => {
+  it('guarantees ProjectTree.tsx and SidebarSessionRow.tsx have no folder pin controls or star symbols, and render status spine + trailing Pin + no-scrollbar', () => {
     const projectTreePath = resolve(
       process.cwd(),
       'src/renderer/features/sidebar/ProjectTree.tsx',
     );
-    const source = readFileSync(projectTreePath, 'utf8');
+    const sessionRowPath = resolve(
+      process.cwd(),
+      'src/renderer/features/sidebar/SidebarSessionRow.tsx',
+    );
+    const treeSource = readFileSync(projectTreePath, 'utf8');
+    const rowSource = readFileSync(sessionRowPath, 'utf8');
+    const combinedSource = `${treeSource}\n${rowSource}`;
 
     // 回归红线：禁止出现星标符号及文件夹级别置顶开关
-    expect(source).not.toContain('★');
-    expect(source).not.toMatch(/pinnedProject|togglePinProject|pinFolder|data-pin-proj/i);
+    expect(combinedSource).not.toContain('★');
+    expect(combinedSource).not.toMatch(/pinnedProject|togglePinProject|pinFolder|data-pin-proj/i);
 
     // 内部列表滚动区必须使用隐藏滚动条样式类
-    expect(source).toContain('no-scrollbar');
+    expect(treeSource).toContain('no-scrollbar');
 
     // 必须渲染带 data-slot="session-pin-indicator" 的尾部置顶图标
-    expect(source).toContain('data-slot="session-pin-indicator"');
-    expect(source).toMatch(/<Pin\b[^>]*size-3[^>]*strokeWidth=\{1\.75\}/);
+    expect(rowSource).toContain('data-slot="session-pin-indicator"');
+    expect(rowSource).toMatch(/<Pin\b[^>]*size-3[^>]*strokeWidth=\{1\.75\}/);
 
     // 尾部置顶图标必须在会话行中位于左侧语义状态书脊 data-slot="session-status-spine" 之后
-    const spineIndex = source.indexOf('data-slot="session-status-spine"');
-    const pinSlotIndex = source.indexOf('data-slot="session-pin-indicator"');
+    const spineIndex = rowSource.indexOf('data-slot="session-status-spine"');
+    const pinSlotIndex = rowSource.indexOf('data-slot="session-pin-indicator"');
     expect(spineIndex).toBeGreaterThan(-1);
     expect(pinSlotIndex).toBeGreaterThan(spineIndex);
   });
