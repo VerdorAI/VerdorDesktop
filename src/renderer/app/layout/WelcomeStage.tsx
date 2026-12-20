@@ -59,6 +59,7 @@ import { cn } from '@/lib/utils';
 import { getPlatformCapabilities, getVerdorClient } from '@/platform/runtime';
 import { consumeDraft, loadDraftFromServer, readDraft, updateDraft, useComposerDraft, welcomeDraftKey, type ComposerDraft } from '@/features/composer/composerDraft';
 import { useConnectionStore } from '@/stores/connection.store';
+import { WelcomeProjectCard } from '@/features/project-library';
 import { orderedDraftRepos } from '@/features/project-library/workspaceSelection';
 import { sanitizeWorkspaceRpcRoot, useProjectStore } from '@/stores/project.store';
 import {
@@ -1237,6 +1238,34 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
           ) : null}
         </AnimatePresence>
 
+        {/* design/0074：居中「素笺双栏」快速工作区与项目选择卡（位于问候抬头与输入舱之间，确认消息发出时同步退场） */}
+        <AnimatePresence mode="popLayout" initial={playStartupIntro}>
+          {!isEnteringChatLayout ? (
+            <m.div
+              key="welcome-project-card-slot"
+              initial={
+                playStartupIntro && effectiveMotionMode !== 'off'
+                  ? effectiveMotionMode === 'reduced'
+                    ? { opacity: 0 }
+                    : { opacity: 0, y: 18, scale: 0.985 }
+                  : false
+              }
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={heroExitAnim}
+              transition={composerIntroTransition}
+              className="mt-7 w-full"
+            >
+              <WelcomeProjectCard
+                legacyDaemonMode={legacyDaemonMode}
+                legacyWorkspaceRoot={effectiveWorkspaceRoot}
+                onChooseLegacyWorkspace={() => void handleChooseWorkspace()}
+                disabled={isWaitingSend || bootstrapPhase === 'auth_required'}
+                onOpenProjectSettings={() => handleOpenSettings('projects')}
+              />
+            </m.div>
+          ) : null}
+        </AnimatePresence>
+
         {/* FLIP 与 Act II 底舱丝绒浮现容器：确认消息发出后再以 SPRING_VELVET_DOCK 沉底进入对话 */}
         <m.div
           ref={composerDockRef}
@@ -1252,7 +1281,7 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
           transition={composerIntroTransition}
           className={cn(
             'w-full',
-            !isEnteringChatLayout && 'mt-7',
+            !isEnteringChatLayout && 'mt-3',
             isEnteringChatLayout && 'pointer-events-none',
           )}
         >

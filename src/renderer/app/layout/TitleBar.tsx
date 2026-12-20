@@ -379,8 +379,6 @@ export const TitleBar: React.FC<TitleBarProps> = ({
                   {activeBootstrapHeader.providerName}
                 </span>
               ) : null}
-              <ProjectMountCapsule mode="draft" />
-              <SessionSkillsPopover mode="draft" />
             </>
           )}
         </div>

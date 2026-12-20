@@ -53,6 +53,10 @@ export interface SessionSkillsPopoverProps {
   initialSkills?: readonly SkillInfo__Output[];
   /** 可选初始只读降级态（常用于单测验证 `UNIMPLEMENTED` 降级渲染）。 */
   initialReadOnlyLegacy?: boolean;
+  /** 可选触发按钮文字标签（例如欢迎页选择卡右上角传 `'技能'`，缺省时保持纯图标紧凑样式）。 */
+  triggerLabel?: string;
+  /** 触发按钮视觉形态：`'capsule'`（默认圆角描边胶囊）或 `'ghost'`（无描边轻量文本按钮）。 */
+  triggerVariant?: 'capsule' | 'ghost';
   /** 可选追加至根容器的自定义类名。 */
   className?: string;
 }
@@ -199,6 +203,8 @@ export const SessionSkillsPopover: React.FC<SessionSkillsPopoverProps> = ({
   defaultOpen = false,
   initialSkills,
   initialReadOnlyLegacy = false,
+  triggerLabel,
+  triggerVariant = 'capsule',
   className,
 }) => {
   // 1. 严格遵守 incidents/0004 红线：所有 Store 订阅与 React Hook 必须无条件声明在任何早期 return 之前。
@@ -555,10 +561,20 @@ export const SessionSkillsPopover: React.FC<SessionSkillsPopoverProps> = ({
         title={triggerTitle}
         onClick={() => setOpen((prev) => !prev)}
         className={cn(
-          'inline-flex h-7 items-center gap-1 rounded-full border px-2 text-[12px] tx-fast cursor-pointer',
-          open || enabledCount > 0
-            ? 'border-border bg-card/85 text-foreground hover:bg-accent'
-            : 'border-transparent bg-transparent text-muted-foreground hover:border-border hover:bg-accent hover:text-foreground',
+          'inline-flex items-center gap-1 text-[12px] tx-fast cursor-pointer',
+          triggerVariant === 'ghost'
+            ? cn(
+                'h-[26px] rounded-md px-2',
+                open
+                  ? 'bg-accent text-foreground'
+                  : 'text-muted-foreground hover:bg-accent/70 hover:text-foreground',
+              )
+            : cn(
+                'h-7 rounded-full border px-2',
+                open || enabledCount > 0
+                  ? 'border-border bg-card/85 text-foreground hover:bg-accent'
+                  : 'border-transparent bg-transparent text-muted-foreground hover:border-border hover:bg-accent hover:text-foreground',
+              ),
         )}
       >
         <Sparkles
@@ -568,13 +584,25 @@ export const SessionSkillsPopover: React.FC<SessionSkillsPopoverProps> = ({
           )}
           strokeWidth={1.75}
         />
+        {triggerLabel ? <span>{triggerLabel}</span> : null}
         {skills.length > 0 ? (
-          <span
-            data-slot="session-skills-count"
-            className="rounded-full bg-primary/12 px-1.5 py-0.2 font-mono text-[10.5px] font-medium text-primary tabular"
-          >
-            {enabledCount}
-          </span>
+          triggerVariant === 'ghost' ? (
+            enabledCount > 0 ? (
+              <span
+                data-slot="session-skills-count"
+                className="font-mono text-[11px] font-medium text-primary tabular"
+              >
+                {enabledCount}
+              </span>
+            ) : null
+          ) : (
+            <span
+              data-slot="session-skills-count"
+              className="rounded-full bg-primary/12 px-1.5 py-0.2 font-mono text-[10.5px] font-medium text-primary tabular"
+            >
+              {enabledCount}
+            </span>
+          )
         ) : null}
       </button>
 

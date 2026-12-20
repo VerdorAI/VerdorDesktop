@@ -26,3 +26,10 @@ export {
   isActiveTurnWriteLockError,
   type ProjectMountCapsuleProps,
 } from './ProjectMountCapsule';
+export {
+  WelcomeProjectCard,
+  resolveWelcomeWorkspaceContext,
+  toggleWelcomeWorkspaceSelection,
+  type WelcomeProjectCardProps,
+  type WelcomeWorkspaceContext,
+} from './WelcomeProjectCard';
