@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { AnimatePresence, m } from 'motion/react';
 import { useShallow } from 'zustand/react/shallow';
 import { ErrorMessage } from '@/components/common/ErrorMessage';
 import { ScrollEdgeBlurFade } from '@/components/common/ScrollEdgeBlurFade';
@@ -19,7 +20,15 @@ import {
 import { evaluateHarnessFeature } from '@/entities/harness/capabilities';
 import type { TimelineContinuationMarker, TimelineTurn } from '@/entities/timeline/index';
 import type { RollbackMode, TurnCheckpointSummary__Output } from '@shared/types/index';
-import { useDeferredMount, useSafeDeferredValue } from '@/lib/asyncRender';
+import {
+  useDeferredMount,
+  useDelayedTransitionStage,
+  useSafeDeferredValue,
+} from '@/lib/asyncRender';
+import {
+  createViewSwitchMotionPreset,
+  resolveEffectiveMotionMode,
+} from '@/lib/motion';
 import { cn } from '@/lib/utils';
 import {
   CHAT_TIMELINE_BOTTOM_THRESHOLD_PX,
@@ -28,6 +37,7 @@ import {
   type ScrollViewportMetrics,
 } from '@/lib/autoScroll';
 import { isAskUserQuestionToolName, turnStartsWithAskQuestionReply } from '@/features/approval/index';
+import { SheetContentLoading } from '@/features/right-side/SheetContentLoading';
 import { getVerdorClient } from '@/platform';
 import { useConnectionStore } from '@/stores/connection.store';
 import { useArchivedSession } from '@/features/archive/ArchiveSnapshotBanner';
@@ -211,7 +221,44 @@ export const ChatTimeline = React.memo(function ChatTimeline({
   const timelineDisplayMode = useUiStore((s) => s.timelineDisplayMode);
   const timelineRecentCount = useUiStore((s) => s.timelineRecentCount);
   const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
+  const isWindowVisible = useUiStore((s) => s.isWindowVisible);
   const pushToast = useUiStore((s) => s.pushToast);
+
+  // BUG 0166：统一三段式切会话编排（先退场 -> < 1s 静默空白缓冲 / >= 1s 无转圈骨架屏 -> 入场），
+  // 冻结上一稳态会话已拍平块序列，供 110ms 退场阶段原地零重排淡出（保留原 scrollTop）。
+  const effectiveMotionMode = resolveEffectiveMotionMode(resolvedMotionMode, isWindowVisible);
+  const viewSwitchPreset = React.useMemo(
+    () => createViewSwitchMotionPreset(resolvedMotionMode, isWindowVisible),
+    [isWindowVisible, resolvedMotionMode],
+  );
+  const frozenExitSnapshotRef = React.useRef<{
+    readonly sessionId: string;
+    readonly blocks: readonly TimelineRenderBlock[];
+  } | null>(null);
+  const timelineDataReady = !loadingSnapshot && timelineMountReady;
+  const canExitPreviousTimeline = Boolean(
+    !firstMessage &&
+      frozenExitSnapshotRef.current &&
+      frozenExitSnapshotRef.current.blocks.length > 0 &&
+      frozenExitSnapshotRef.current.sessionId !== (activeSessionId ?? ''),
+  );
+  const timelineTransition = useDelayedTransitionStage(activeSessionId ?? 'none', {
+    ready: timelineDataReady,
+    motionMode: effectiveMotionMode,
+    enableExit: canExitPreviousTimeline,
+  });
+  const isTimelineExiting = timelineTransition.stage === 'exiting';
+  const isTimelineLiveVisible = timelineTransition.showContent && !isTimelineExiting;
+
+  React.useEffect(() => {
+    if (
+      !isTimelineExiting &&
+      frozenExitSnapshotRef.current &&
+      frozenExitSnapshotRef.current.sessionId !== (activeSessionId ?? '')
+    ) {
+      frozenExitSnapshotRef.current = null;
+    }
+  }, [activeSessionId, isTimelineExiting]);
   const [displayRevision, bumpDisplayRevision] = React.useReducer((v: number) => v + 1, 0);
   const checkpointRevision = useWorkspaceStore((s) => s.checkpointRevision);
 
@@ -587,10 +634,10 @@ export const ChatTimeline = React.memo(function ChatTimeline({
   React.useEffect(() => {
     prevViewportMetricsRef.current = null;
     layoutTransitionUntilRef.current = 0;
-    if (!activeSessionId || loadingSnapshot || !timelineMountReady) return;
+    if (!activeSessionId || !isTimelineLiveVisible) return;
     scheduleSettleBottom({ force: true, passes: 3 });
     return () => cancelScheduledSettle();
-  }, [activeSessionId, loadingSnapshot, timelineMountReady, scheduleSettleBottom, cancelScheduledSettle]);
+  }, [activeSessionId, isTimelineLiveVisible, scheduleSettleBottom, cancelScheduledSettle]);
 
   // BUG 0118：用户发送新消息（submitTurn / deliverTurn / steer / followUp）时无条件恢复吸底并多帧沉降置底。
   React.useEffect(() => {
@@ -623,9 +670,9 @@ export const ChatTimeline = React.memo(function ChatTimeline({
   }, []);
 
   // BUG 0118：轻量监听唯一滚动容器与内容列高度变化，在吸底态且无用户上滑意图时自动压底。
-  // 必须依赖 timelineMountReady：>4 轮会话首帧处于异步占位态，待 FlowTimelineViewport 挂载后再挂接观察器。
+  // 必须依赖 isTimelineLiveVisible：切换会话退场/等待期结束后待新 FlowTimelineViewport 挂载再挂接观察器。
   React.useEffect(() => {
-    if (!timelineMountReady || loadingSnapshot || typeof ResizeObserver === 'undefined') return;
+    if (!isTimelineLiveVisible || typeof ResizeObserver === 'undefined') return;
     const viewport = getActiveScrollElement();
     if (!viewport) return;
     const contentEl = viewport.querySelector<HTMLElement>('[data-slot="chat-timeline-column"]');
@@ -648,9 +695,8 @@ export const ChatTimeline = React.memo(function ChatTimeline({
     activeSessionId,
     corridorWidthAnim,
     getActiveScrollElement,
-    loadingSnapshot,
+    isTimelineLiveVisible,
     scheduleSettleBottom,
-    timelineMountReady,
   ]);
 
   // 切换展示偏好时以变更前的正文或轮次为锚点，不因较早步骤变高而跳到下一轮。
@@ -1068,6 +1114,14 @@ export const ChatTimeline = React.memo(function ChatTimeline({
     turnIdsFollowedByAskReply,
   ]);
 
+  // 仅在目标会话稳态可见时更新退场快照缓存，供下次切会话时原地淡出（零重排、不跳滚动条）。
+  if (isTimelineLiveVisible && activeSessionId && !firstMessage) {
+    frozenExitSnapshotRef.current = {
+      sessionId: activeSessionId,
+      blocks: committedBlocks,
+    };
+  }
+
   const prevSettleStateRef = React.useRef<{
     sessionId: string | null;
     hasActiveTurn: boolean;
@@ -1095,7 +1149,7 @@ export const ChatTimeline = React.memo(function ChatTimeline({
       blockCount: committedBlocks.length,
     };
 
-    if (!timelineMountReady || loadingSnapshot || pendingScrollAnchorRef.current) return;
+    if (!isTimelineLiveVisible || pendingScrollAnchorRef.current) return;
     if (!turnJustSettled && !committedGrew && !blocksChanged) return;
     if (!atBottomRef.current || performance.now() <= userScrollUpUntilRef.current) return;
 
@@ -1114,9 +1168,8 @@ export const ChatTimeline = React.memo(function ChatTimeline({
     committedBlocks.length,
     effectiveCommittedTurns.length,
     hasActiveTurn,
-    loadingSnapshot,
+    isTimelineLiveVisible,
     scheduleSettleBottom,
-    timelineMountReady,
   ]);
 
   const handleJumpToMarkerSourceResolved = React.useCallback(
@@ -1305,11 +1358,25 @@ export const ChatTimeline = React.memo(function ChatTimeline({
     [columnBoardReservePx],
   );
 
+  const displayBlocks = isTimelineExiting
+    ? (frozenExitSnapshotRef.current?.blocks ?? committedBlocks)
+    : committedBlocks;
+  const displaySessionKey = timelineTransition.renderedKey || (activeSessionId ?? 'none');
+  const stageAnimateTarget = isTimelineExiting
+    ? viewSwitchPreset.exit.animate
+    : viewSwitchPreset.enter.animate;
+  const stageTransition = isTimelineExiting
+    ? viewSwitchPreset.exit.transition
+    : timelineTransition.stage === 'entering'
+      ? viewSwitchPreset.enter.transition
+      : { duration: 0 };
+
   return (
     <TimelineDisplayContext.Provider value={timelineCache}>
     <div
       data-slot="chat-timeline"
       data-scroll-locked={scrollLocked ? 'true' : undefined}
+      data-transition-stage={loadingSnapshot && firstMessage ? 'first-message' : timelineTransition.stage}
       onPointerDownCapture={handleTimelinePointerDownCapture}
       onKeyDownCapture={handleTimelineKeyDownCapture}
       className={cn('contain-panel isolate relative flex min-h-0 flex-1 flex-col pr-2', className)}
@@ -1328,70 +1395,117 @@ export const ChatTimeline = React.memo(function ChatTimeline({
             <FirstMessage {...firstMessage} />
           </CorridorColumn>
         </div>
-      ) : loadingSnapshot || !timelineMountReady ? (
-        <div
-          data-slot="timeline-async-loading"
-          className="flex flex-1 items-center justify-center px-6"
-          style={chatCenterReserveStyle}
-        >
-          <div className="flex items-center gap-2.5 text-[13.5px] text-muted-foreground">
-            <Loader2 className="size-4 spin-slow text-primary" strokeWidth={1.75} />
-            <span>{loadingSnapshot ? '正在从节点同步会话快照…' : '正在准备对话内容…'}</span>
-          </div>
-        </div>
       ) : (
-        <FlowTimelineViewport
-          viewportRef={viewportRef}
-          resetKey={activeSessionId}
-          blocks={committedBlocks}
-          getKey={getBlockKey}
-          estimateHeight={estimateTimelineBlockHeight}
-          renderBlock={renderFlowBlock}
-          virtualThreshold={FLOW_VIRTUAL_THRESHOLD}
-          isAtBottomRef={atBottomRef}
-          scrollLocked={scrollLocked}
-          dataPlanPadded={hasFloatingPlan}
-          onScroll={handleViewportScroll}
-          onWheel={handleViewportWheel}
-          onTouchStart={handleViewportTouchStart}
-          onTouchMove={handleViewportTouchMove}
-          style={scrollRightPaddingStyle}
-          columnStyle={stageMaxWidthStyle}
-          className={cn(hasFloatingPlan ? 'pt-14' : 'pt-4')}
-          header={
-            gapBanner || errorBanner || olderHistoryBanner ? (
-              <CorridorColumn style={stageMaxWidthStyle} className="mx-auto w-full space-y-3 pb-3">
-                {gapBanner}
-                {errorBanner}
-                {olderHistoryBanner}
-              </CorridorColumn>
-            ) : null
-          }
-          footer={
-            <div className={cn('flex flex-col pb-2', !joinsHistoryRail && 'pt-1')}>
-              {firstMessage ? <FirstMessage {...firstMessage} /> : null}
-              {tailElement}
-              {showSessionRecap && activeSessionId ? (
-                <SessionRecapBar
-                  key={`recap:${activeSessionId}`}
-                  sessionId={activeSessionId}
-                  onVisibilityChange={onRecapVisibilityChange}
-                  onSendSuggestedPrompt={onSendSuggestedPrompt}
-                  sendSuggestedPromptDisabled={sendSuggestedPromptDisabled}
-                />
-              ) : null}
-              {!firstMessage && !isPendingInitialReveal && committedTurns.length === 0 ? (
-                <EmptySessionPlaceholder />
-              ) : null}
-            </div>
-          }
-        />
+        <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
+          {timelineTransition.showContent ? (
+            <m.div
+              key={`timeline-stage:${displaySessionKey}`}
+              data-slot="timeline-stage-motion"
+              data-stage={timelineTransition.stage}
+              initial={timelineTransition.stage === 'entering' ? viewSwitchPreset.enter.initial : false}
+              animate={stageAnimateTarget}
+              transition={stageTransition}
+              onAnimationComplete={() => {
+                if (timelineTransition.stage === 'entering') {
+                  timelineTransition.markEnterSettled();
+                }
+              }}
+              className={cn(
+                'flex min-h-0 flex-1 flex-col',
+                isTimelineExiting && 'pointer-events-none',
+              )}
+            >
+              <FlowTimelineViewport
+                viewportRef={viewportRef}
+                resetKey={displaySessionKey}
+                blocks={displayBlocks}
+                getKey={getBlockKey}
+                estimateHeight={estimateTimelineBlockHeight}
+                renderBlock={renderFlowBlock}
+                virtualThreshold={FLOW_VIRTUAL_THRESHOLD}
+                isAtBottomRef={atBottomRef}
+                scrollLocked={scrollLocked || isTimelineExiting}
+                dataPlanPadded={hasFloatingPlan}
+                onScroll={handleViewportScroll}
+                onWheel={handleViewportWheel}
+                onTouchStart={handleViewportTouchStart}
+                onTouchMove={handleViewportTouchMove}
+                style={scrollRightPaddingStyle}
+                columnStyle={stageMaxWidthStyle}
+                className={cn(hasFloatingPlan ? 'pt-14' : 'pt-4')}
+                header={
+                  !isTimelineExiting && (gapBanner || errorBanner || olderHistoryBanner) ? (
+                    <CorridorColumn style={stageMaxWidthStyle} className="mx-auto w-full space-y-3 pb-3">
+                      {gapBanner}
+                      {errorBanner}
+                      {olderHistoryBanner}
+                    </CorridorColumn>
+                  ) : null
+                }
+                footer={
+                  isTimelineExiting ? null : (
+                    <div className={cn('flex flex-col pb-2', !joinsHistoryRail && 'pt-1')}>
+                      {firstMessage ? <FirstMessage {...firstMessage} /> : null}
+                      {tailElement}
+                      {showSessionRecap && activeSessionId ? (
+                        <SessionRecapBar
+                          key={`recap:${activeSessionId}`}
+                          sessionId={activeSessionId}
+                          onVisibilityChange={onRecapVisibilityChange}
+                          onSendSuggestedPrompt={onSendSuggestedPrompt}
+                          sendSuggestedPromptDisabled={sendSuggestedPromptDisabled}
+                        />
+                      ) : null}
+                      {!firstMessage && !isPendingInitialReveal && committedTurns.length === 0 ? (
+                        <EmptySessionPlaceholder />
+                      ) : null}
+                    </div>
+                  )
+                }
+              />
+            </m.div>
+          ) : (
+            <div
+              data-slot="timeline-async-blank"
+              className="min-h-0 flex-1"
+              style={chatCenterReserveStyle}
+              aria-hidden="true"
+            />
+          )}
+
+          {/* 满 1s 仍未就绪时才柔和淡入结构化无转圈骨架屏；常规 < 1s 切换全程零闪烁（BUG 0166）。 */}
+          <AnimatePresence>
+            {timelineTransition.showSkeleton ? (
+              <m.div
+                key={`timeline-skeleton:${activeSessionId ?? 'none'}`}
+                data-slot="timeline-async-skeleton-layer"
+                initial={viewSwitchPreset.skeleton.initial}
+                animate={viewSwitchPreset.skeleton.animate}
+                exit={viewSwitchPreset.skeleton.exit}
+                transition={viewSwitchPreset.skeleton.transition}
+                style={scrollRightPaddingStyle}
+                className={cn(
+                  'pointer-events-none absolute inset-0 overflow-hidden pl-6 pr-4 pb-8',
+                  hasFloatingPlan ? 'pt-14' : 'pt-4',
+                )}
+              >
+                <CorridorColumn style={stageMaxWidthStyle} className="mx-auto flex w-full flex-col">
+                  <SheetContentLoading
+                    variant="timeline"
+                    dataSlot="timeline-async-skeleton"
+                    className="p-0"
+                  />
+                </CorridorColumn>
+              </m.div>
+            ) : null}
+          </AnimatePresence>
+        </div>
       )}
 
       {/* 仅对滚动视口上下沿施加平滑 Alpha 渐入渐出，无额外遮罩层与滤镜。 */}
       <ScrollEdgeBlurFade
         getScrollElement={getActiveScrollElement}
-        observeKey={`${activeSessionId ?? ''}:${loadingSnapshot ? 'loading' : 'ready'}:${committedTurns.length}`}
+        observeKey={`${activeSessionId ?? ''}:${timelineTransition.stage}:${committedTurns.length}`}
         topHeightPx={hasFloatingPlan ? 52 : 44}
       />
 

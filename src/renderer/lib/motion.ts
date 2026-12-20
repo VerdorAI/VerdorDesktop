@@ -1095,6 +1095,154 @@ export function createMarkdownBlockRevealPreset(
 }
 
 // ==============================
+// 会话与面板切换三段式过渡 Preset（BUG 0166 · spec/0008 · spec/0020）
+// ==============================
+
+/** 切换对话/面板时旧视图快速退场时长（`full` 档，单位：`ms`）。 */
+export const VIEW_SWITCH_EXIT_DURATION_MS = 110;
+
+/** `'reduced'` 减弱动效档下旧视图纯淡出退场时长（单位：`ms`，`<= 120ms`）。 */
+export const VIEW_SWITCH_EXIT_REDUCED_MS = 80;
+
+/** 切换对话/面板时新视图丝绒入场时长（`full` 档，单位：`ms`）。 */
+export const VIEW_SWITCH_ENTER_DURATION_MS = 180;
+
+/** `'reduced'` 减弱动效档下新视图纯淡入时长（单位：`ms`，`<= 120ms`）。 */
+export const VIEW_SWITCH_ENTER_REDUCED_MS = 110;
+
+/** 切换等待期保持静默空白、满阈值后才柔和显现无转圈骨架屏的延迟阈值（单位：`ms`）。 */
+export const VIEW_SWITCH_SKELETON_DELAY_MS = 1000;
+
+/** 延迟骨架屏柔顺淡入时长（`full` 档，单位：`ms`）。 */
+export const VIEW_SWITCH_SKELETON_FADE_MS = 180;
+
+/**
+ * {@link createViewSwitchMotionPreset} 返回的统一视图切换动效配置。
+ */
+export interface ViewSwitchMotionPreset {
+  /** 旧视图退场动画关键帧与过渡（纯合成层 `opacity` + 轻微上移）。 */
+  readonly exit: {
+    readonly animate: TargetAndTransition;
+    readonly transition: Transition;
+  };
+  /** 新视图入场动画关键帧与过渡（强减速 `EASE_OUT_EXPO`，零入场 `ease-in`）。 */
+  readonly enter: {
+    readonly initial: TargetAndTransition | false;
+    readonly animate: TargetAndTransition;
+    readonly transition: Transition;
+  };
+  /** 满 `1s` 等待阈值后显现的结构化骨架屏进/退场 Preset。 */
+  readonly skeleton: MotionPresencePreset;
+  /** 当前档位对应的退场等待时长（ms，`off` 档为 `0`）。 */
+  readonly exitDurationMs: number;
+  /** 当前档位对应的入场收敛时长（ms，`off` 档为 `0`）。 */
+  readonly enterDurationMs: number;
+  /** 当前是否启用切换过渡动效。 */
+  readonly enabled: boolean;
+  /** 结合窗口可见性解析后的有效动效档位。 */
+  readonly effectiveMode: ResolvedMotionMode;
+}
+
+/**
+ * 构造对话时间线与右侧面板切换共享的「退场 → 延迟骨架屏 → 入场」统一动效 Preset（`BUG 0166`）。
+ *
+ * @remarks
+ * 严格遵循 `spec/0008` 与 `spec/0020` 三档降级红线：
+ * - `'full'`：纯合成层 `opacity` + 轻微纵向位移（退场 `-6px / 110ms`，入场 `+8px → 0 / 180ms`）；
+ * - `'reduced'`：移除全部位移，收敛为 `<= 120ms` 纯透明度淡入淡出（骨架屏亦无位移、无脉冲）；
+ * - `'off'`（或窗口不可见）：全部退化为 `0ms` 瞬态切态（业务层仍保留 `1000ms` 延迟静态骨架防闪屏）。
+ *
+ * @param mode - Store 中解析后的动效档位
+ * @param isWindowVisible - 当前宿主窗口是否可见，默认 `true`
+ * @returns 视图切换三段式动效 Preset
+ */
+export function createViewSwitchMotionPreset(
+  mode: ResolvedMotionMode,
+  isWindowVisible = true,
+): ViewSwitchMotionPreset {
+  const effectiveMode = resolveEffectiveMotionMode(mode, isWindowVisible);
+
+  if (effectiveMode === 'off') {
+    return {
+      exit: {
+        animate: { opacity: 1, y: 0 },
+        transition: TRANSITION_INSTANT,
+      },
+      enter: {
+        initial: false,
+        animate: { opacity: 1, y: 0 },
+        transition: TRANSITION_INSTANT,
+      },
+      skeleton: {
+        initial: false,
+        animate: { opacity: 1, y: 0, filter: 'none' },
+        exit: { opacity: 1, y: 0, filter: 'none' },
+        transition: TRANSITION_INSTANT,
+        enabled: false,
+        effectiveMode,
+      },
+      exitDurationMs: 0,
+      enterDurationMs: 0,
+      enabled: false,
+      effectiveMode,
+    };
+  }
+
+  if (effectiveMode === 'reduced') {
+    const exitSec = VIEW_SWITCH_EXIT_REDUCED_MS / 1000;
+    const enterSec = VIEW_SWITCH_ENTER_REDUCED_MS / 1000;
+    const skelSec = Math.min(REDUCED_FADE_MAX_MS, 100) / 1000;
+    return {
+      exit: {
+        animate: { opacity: 0 },
+        transition: { duration: exitSec, ease: 'easeOut' },
+      },
+      enter: {
+        initial: { opacity: 0 },
+        animate: { opacity: 1 },
+        transition: { duration: enterSec, ease: 'easeOut' },
+      },
+      skeleton: {
+        initial: { opacity: 0 },
+        animate: { opacity: 1, filter: 'none' },
+        exit: { opacity: 0 },
+        transition: { duration: skelSec, ease: 'easeOut' },
+        enabled: true,
+        effectiveMode,
+      },
+      exitDurationMs: VIEW_SWITCH_EXIT_REDUCED_MS,
+      enterDurationMs: VIEW_SWITCH_ENTER_REDUCED_MS,
+      enabled: true,
+      effectiveMode,
+    };
+  }
+
+  return {
+    exit: {
+      animate: { opacity: 0, y: -6 },
+      transition: { duration: VIEW_SWITCH_EXIT_DURATION_MS / 1000, ease: EASE_MICRO },
+    },
+    enter: {
+      initial: { opacity: 0, y: 8 },
+      animate: { opacity: 1, y: 0 },
+      transition: { duration: VIEW_SWITCH_ENTER_DURATION_MS / 1000, ease: EASE_OUT_EXPO },
+    },
+    skeleton: {
+      initial: { opacity: 0, y: 4 },
+      animate: { opacity: 1, y: 0, filter: 'none' },
+      exit: { opacity: 0, transition: { duration: 0.12, ease: EASE_MICRO } },
+      transition: { duration: VIEW_SWITCH_SKELETON_FADE_MS / 1000, ease: EASE_OUT_EXPO },
+      enabled: true,
+      effectiveMode,
+    },
+    exitDurationMs: VIEW_SWITCH_EXIT_DURATION_MS,
+    enterDurationMs: VIEW_SWITCH_ENTER_DURATION_MS,
+    enabled: true,
+    effectiveMode,
+  };
+}
+
+// ==============================
 // 动效特性边界包装器（用于测试与独立子树）
 // ==============================
 

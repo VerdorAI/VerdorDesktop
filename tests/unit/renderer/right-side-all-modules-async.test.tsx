@@ -161,56 +161,68 @@ afterEach(() => {
 });
 
 describe('RSide 全模块异步刷新与按需懒保活契约', () => {
-  it('RightSideCard 全标签首帧异步让帧，且未曾激活的 board/terminal/browser 绝不提前挂载，激活后保持存活直至关闭', () => {
-    activeRaf = installFakeBrowserRaf();
-    useSessionStore.setState({ activeSessionId: 'sess-rside' });
-    const ui = useUiStore.getState();
-    ui.setRightOpen(true);
-    ui.openModuleInPane(0, 'board');
-    ui.openModuleInPane(0, 'terminal');
-    ui.openModuleInPane(0, 'browser');
-    ui.openModuleInPane(0, 'files');
-    ui.openModuleInPane(0, 'git');
+  it('RightSideCard 全标签首帧异步让帧且 1s 内零骨架闪烁，未曾激活的 board/terminal/browser 绝不提前挂载，激活后保持存活直至关闭', () => {
+    vi.useFakeTimers();
+    try {
+      activeRaf = installFakeBrowserRaf();
+      useSessionStore.setState({ activeSessionId: 'sess-rside' });
+      const ui = useUiStore.getState();
+      ui.setRightOpen(true);
+      ui.openModuleInPane(0, 'board');
+      ui.openModuleInPane(0, 'terminal');
+      ui.openModuleInPane(0, 'browser');
+      ui.openModuleInPane(0, 'files');
+      ui.openModuleInPane(0, 'git');
 
-    const card = mountHookHarness(bridge, RightSideCard, { paneIdx: 0, viewportWidth: 1440 });
-    // 首帧：仅展示加载占位，git 以及后台未访问的 board/terminal/browser 全部未挂载
-    expect(findElement(card.getTree(), (el) => el.type === SheetContentLoading)).not.toBeNull();
-    expect(findElement(card.getTree(), (el) => el.type === RightGitPane)).toBeNull();
-    expect(findElement(card.getTree(), (el) => el.type === RightSideBoardTab)).toBeNull();
-    expect(findElement(card.getTree(), (el) => el.type === RightSideTerminalTab)).toBeNull();
-    expect(findElement(card.getTree(), (el) => el.type === RightSideBrowserTab)).toBeNull();
+      const card = mountHookHarness(bridge, RightSideCard, { paneIdx: 0, viewportWidth: 1440 });
+      // 首帧（< 1s）：呈现静默空白占位（零 SheetContentLoading 闪烁），git 与未访问的 board/terminal/browser 全部未同步挂载
+      expect(findElement(card.getTree(), (el) => el.props?.['data-slot'] === 'right-pane-async-blank')).not.toBeNull();
+      expect(findElement(card.getTree(), (el) => el.type === SheetContentLoading)).toBeNull();
+      expect(findElement(card.getTree(), (el) => el.type === RightGitPane)).toBeNull();
+      expect(findElement(card.getTree(), (el) => el.type === RightSideBoardTab)).toBeNull();
+      expect(findElement(card.getTree(), (el) => el.type === RightSideTerminalTab)).toBeNull();
+      expect(findElement(card.getTree(), (el) => el.type === RightSideBrowserTab)).toBeNull();
 
-    // 放行一帧：当前激活的 git 挂载，未曾访问的 board/terminal/browser 依旧保持未挂载
-    activeRaf.flushNextFrame();
-    const afterGit = card.rerender();
-    expect(findElement(afterGit, (el) => el.type === RightGitPane)).not.toBeNull();
-    expect(findElement(afterGit, (el) => el.type === RightSideTerminalTab)).toBeNull();
+      // 放行一帧：当前激活的 git 挂载并进入入场态，未曾访问的 board/terminal/browser 依旧保持未挂载
+      activeRaf.flushNextFrame();
+      const afterGit = card.rerender();
+      expect(findElement(afterGit, (el) => el.type === RightGitPane)).not.toBeNull();
+      expect(findElement(afterGit, (el) => el.type === RightSideTerminalTab)).toBeNull();
+      vi.advanceTimersByTime(200);
+      card.rerender();
 
-    // 切到 terminal：首帧让出占位 -> 下一帧挂载并保活
-    useUiStore.getState().openModuleInPane(0, 'terminal');
-    const termFrame0 = card.rerender();
-    expect(findElement(termFrame0, (el) => el.type === SheetContentLoading)).not.toBeNull();
-    expect(findElement(termFrame0, (el) => el.type === RightSideTerminalTab)).toBeNull();
+      // 切到 terminal：旧非保活 git 先进入退场态，terminal 绝不抢先同步挂载，且零骨架屏闪烁
+      useUiStore.getState().openModuleInPane(0, 'terminal');
+      const termFrame0 = card.rerender();
+      expect(findElement(termFrame0, (el) => el.type === SheetContentLoading)).toBeNull();
+      expect(findElement(termFrame0, (el) => el.type === RightSideTerminalTab)).toBeNull();
 
-    activeRaf.flushNextFrame();
-    const termFrame1 = card.rerender();
-    expect(findElement(termFrame1, (el) => el.type === RightSideTerminalTab)?.props.visible).toBe(true);
+      activeRaf.flushNextFrame();
+      vi.advanceTimersByTime(120);
+      const termFrame1 = card.rerender();
+      expect(findElement(termFrame1, (el) => el.type === RightSideTerminalTab)?.props.visible).toBe(true);
+      vi.advanceTimersByTime(200);
+      card.rerender();
 
-    // 切到 files：terminal 继续保活（visible=false 不卸载），files 首帧占位下一帧挂载
-    useUiStore.getState().openModuleInPane(0, 'files');
-    const filesFrame0 = card.rerender();
-    expect(findElement(filesFrame0, (el) => el.type === RightSideTerminalTab)?.props.visible).toBe(false);
-    expect(findElement(filesFrame0, (el) => el.type === RightFilesPane)).toBeNull();
+      // 切到 files：terminal 继续保活（visible=false 不卸载），files 首帧静默空白不提前挂载，下一帧挂载
+      useUiStore.getState().openModuleInPane(0, 'files');
+      const filesFrame0 = card.rerender();
+      expect(findElement(filesFrame0, (el) => el.type === RightSideTerminalTab)?.props.visible).toBe(false);
+      expect(findElement(filesFrame0, (el) => el.type === RightFilesPane)).toBeNull();
+      expect(findElement(filesFrame0, (el) => el.type === SheetContentLoading)).toBeNull();
 
-    activeRaf.flushNextFrame();
-    const filesFrame1 = card.rerender();
-    expect(findElement(filesFrame1, (el) => el.type === RightFilesPane)).not.toBeNull();
-    expect(findElement(filesFrame1, (el) => el.type === RightSideTerminalTab)?.props.visible).toBe(false);
+      activeRaf.flushNextFrame();
+      const filesFrame1 = card.rerender();
+      expect(findElement(filesFrame1, (el) => el.type === RightFilesPane)).not.toBeNull();
+      expect(findElement(filesFrame1, (el) => el.type === RightSideTerminalTab)?.props.visible).toBe(false);
 
-    // 显式关闭 terminal 标签：保活实例立即回收卸载
-    useUiStore.getState().closeTabInPane(0, 'terminal');
-    expect(findElement(card.rerender(), (el) => el.type === RightSideTerminalTab)).toBeNull();
-    card.unmount();
+      // 显式关闭 terminal 标签：保活实例立即回收卸载
+      useUiStore.getState().closeTabInPane(0, 'terminal');
+      expect(findElement(card.rerender(), (el) => el.type === RightSideTerminalTab)).toBeNull();
+      card.unmount();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('RightSideTerminalTab 对多后台任务实行按需懒保活，首帧不批量实例化全部 XtermViewport', () => {

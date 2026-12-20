@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { animate } from 'motion/react';
+import { AnimatePresence, animate, m } from 'motion/react';
 import { floatingShellVariants } from '@/components/ui/floating-panel';
 import { ResizeHandle } from '@/components/ui/resize-handle';
 import {
@@ -8,6 +8,7 @@ import {
   cancelElementMotion,
   clampTransientBlurPx,
   clampTransientDurationMs,
+  createViewSwitchMotionPreset,
   resolveEffectiveMotionMode,
 } from '@/lib/motion';
 import {
@@ -15,7 +16,11 @@ import {
   shouldAutoCollapseOverlaySheetOnDrag,
   useActiveLabelDrag,
 } from '@/components/label-drag';
-import { isBrowserAsyncRenderRuntime, useDeferredMount } from '@/lib/asyncRender';
+import {
+  isBrowserAsyncRenderRuntime,
+  useDeferredMount,
+  useDelayedTransitionStage,
+} from '@/lib/asyncRender';
 import { cn } from '@/lib/utils';
 import { recordActiveDragGeometry } from '@/stores/right-side-session.coordinator';
 import { useSessionStore } from '@/stores/session.store';
@@ -249,6 +254,10 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
   const [isSheetBodyBlurAnimating, setIsSheetBodyBlurAnimating] = React.useState(false);
 
   const effectiveMotionMode = resolveEffectiveMotionMode(resolvedMotionMode, isWindowVisible);
+  const viewSwitchPreset = React.useMemo(
+    () => createViewSwitchMotionPreset(resolvedMotionMode, isWindowVisible),
+    [isWindowVisible, resolvedMotionMode],
+  );
   const effectiveActiveTab = getEffectiveActiveTab(pane);
 
   const registeredPluginSlots = React.useMemo(
@@ -309,10 +318,53 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
       (effectiveActiveTab === 'terminal' && mountedKeepAliveTabs.terminal) ||
       (effectiveActiveTab === 'browser' && mountedKeepAliveTabs.browser),
   );
-  const paneBodyReady = useDeferredMount(
-    `${activeSessionId ?? 'none'}::${effectiveActiveTab ?? 'launchpad'}::${activePluginSlot?.tabId ?? ''}`,
-    { immediate: effectiveActiveTab === null || isAlreadyMountedKeepAlive },
+  const paneTransitionKey = `${activeSessionId ?? 'none'}::${effectiveActiveTab ?? 'launchpad'}::${activePluginSlot?.tabId ?? ''}`;
+  const paneBodyReady = useDeferredMount(paneTransitionKey, {
+    immediate: effectiveActiveTab === null || isAlreadyMountedKeepAlive,
+  });
+
+  // BUG 0166：统一三段式切换状态机（旧非保活面板快速退场 -> < 1s 静默空白缓冲 / >= 1s 无转圈骨架屏 -> 新内容入场）；
+  // 严格保持对保活标签（board / terminal / browser）零销毁重建契约。
+  const isCurrentNonKeepAliveTab =
+    effectiveActiveTab !== null &&
+    (Boolean(activePluginSlot) || effectiveActiveTab === 'git' || effectiveActiveTab === 'files');
+  const frozenNonKeepAliveRef = React.useRef<{
+    readonly key: string;
+    readonly tab: 'git' | 'files' | 'plugin';
+    readonly pluginSlot: RightSidePluginSlot | null;
+  } | null>(null);
+  const canExitPreviousNonKeepAlive = Boolean(
+    frozenNonKeepAliveRef.current &&
+      frozenNonKeepAliveRef.current.key !== paneTransitionKey &&
+      !isAlreadyMountedKeepAlive,
   );
+  const paneTransition = useDelayedTransitionStage(paneTransitionKey, {
+    ready: paneBodyReady,
+    motionMode: effectiveMotionMode,
+    enableExit: canExitPreviousNonKeepAlive,
+    enableEnter: !isAlreadyMountedKeepAlive,
+  });
+  const isPaneExiting = paneTransition.stage === 'exiting';
+  const isPaneLiveVisible = paneTransition.showContent && !isPaneExiting;
+
+  if (isPaneLiveVisible && isCurrentNonKeepAliveTab) {
+    frozenNonKeepAliveRef.current = {
+      key: paneTransitionKey,
+      tab: activePluginSlot ? 'plugin' : effectiveActiveTab === 'git' ? 'git' : 'files',
+      pluginSlot: activePluginSlot,
+    };
+  }
+
+  React.useEffect(() => {
+    if (
+      !isPaneExiting &&
+      frozenNonKeepAliveRef.current &&
+      frozenNonKeepAliveRef.current.key !== paneTransitionKey
+    ) {
+      frozenNonKeepAliveRef.current = null;
+    }
+  }, [isPaneExiting, paneTransitionKey]);
+
   // 保活型标签（board / terminal / browser）在浏览器端实行「按需懒挂载 + 挂载后保活」：
   // 未曾激活过的标签绝不在首帧提前实例化 Xterm / 看板快照 / 浏览器宿主，一旦激活挂载后切离仅隐藏不卸载，关闭标签时才回收。
   const hasBoardOpen = pane.openTabs.includes('board');
@@ -337,6 +389,7 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
       }
       if (
         paneBodyReady &&
+        !isPaneExiting &&
         (effectiveActiveTab === 'board' ||
           effectiveActiveTab === 'terminal' ||
           effectiveActiveTab === 'browser') &&
@@ -347,34 +400,41 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
       }
       return changed ? next : prev;
     });
-  }, [browserRuntime, effectiveActiveTab, hasBoardOpen, hasBrowserOpen, hasTerminalOpen, paneBodyReady]);
+  }, [
+    browserRuntime,
+    effectiveActiveTab,
+    hasBoardOpen,
+    hasBrowserOpen,
+    hasTerminalOpen,
+    isPaneExiting,
+    paneBodyReady,
+  ]);
 
   const shouldMountBoard =
     hasBoardOpen &&
     (!browserRuntime ||
       Boolean(mountedKeepAliveTabs.board) ||
-      (effectiveActiveTab === 'board' && paneBodyReady));
+      (effectiveActiveTab === 'board' && paneBodyReady && !isPaneExiting));
   const shouldMountTerminal =
     hasTerminalOpen &&
     (!browserRuntime ||
       Boolean(mountedKeepAliveTabs.terminal) ||
-      (effectiveActiveTab === 'terminal' && paneBodyReady));
+      (effectiveActiveTab === 'terminal' && paneBodyReady && !isPaneExiting));
   const shouldMountBrowser =
     hasBrowserOpen &&
     (!browserRuntime ||
       Boolean(mountedKeepAliveTabs.browser) ||
-      (effectiveActiveTab === 'browser' && paneBodyReady));
-  const showActiveAsyncPlaceholder = effectiveActiveTab !== null && !paneBodyReady;
+      (effectiveActiveTab === 'browser' && paneBodyReady && !isPaneExiting));
 
   const effectiveSheetExpand = React.useMemo(
     () =>
-      paneBodyReady
+      paneBodyReady && !isPaneExiting
         ? sheetExpand
         : {
             ...sheetExpand,
             contentReady: false,
           },
-    [paneBodyReady, sheetExpand],
+    [isPaneExiting, paneBodyReady, sheetExpand],
   );
 
   const { cardWidth, sheetMax } = computeRightCardWidth({
@@ -490,8 +550,16 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
       Boolean(prevSnapshot.inlineDetail) === Boolean(currentSnapshot.inlineDetail) &&
       (currentSnapshot.sheetOpen || Boolean(currentSnapshot.inlineDetail));
 
+    const handledByPaneViewSwitch =
+      prevSnapshot !== null &&
+      prevSnapshot.activeTab !== currentSnapshot.activeTab &&
+      !isAlreadyMountedKeepAlive &&
+      currentSnapshot.activeTab !== null;
+
     const shouldWholeBlur =
-      !staysInFilesDetail && shouldTriggerBlurTransition(prevSnapshot, currentSnapshot);
+      !staysInFilesDetail &&
+      !handledByPaneViewSwitch &&
+      shouldTriggerBlurTransition(prevSnapshot, currentSnapshot);
     const shouldItemBlur =
       !staysInFilesDetail && shouldTriggerSheetItemContentBlur(prevSnapshot, currentSnapshot);
     prevSnapshotRef.current = currentSnapshot;
@@ -640,6 +708,48 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
   const isCrossPaneDropHighlight =
     dropTarget?.kind === 'move-pane' && dropTarget.targetPaneIdx === paneIdx;
 
+  const renderedNonKeepAlive = isPaneExiting
+    ? frozenNonKeepAliveRef.current
+    : isPaneLiveVisible && isCurrentNonKeepAliveTab
+      ? {
+          key: paneTransition.renderedKey || paneTransitionKey,
+          tab: activePluginSlot ? ('plugin' as const) : effectiveActiveTab === 'git' ? ('git' as const) : ('files' as const),
+          pluginSlot: activePluginSlot,
+        }
+      : null;
+
+  const nonKeepAliveAnimateTarget = isPaneExiting
+    ? viewSwitchPreset.exit.animate
+    : viewSwitchPreset.enter.animate;
+  const nonKeepAliveTransition = isPaneExiting
+    ? viewSwitchPreset.exit.transition
+    : paneTransition.stage === 'entering'
+      ? viewSwitchPreset.enter.transition
+      : { duration: 0 };
+
+  const activeSkeletonVariant =
+    effectiveActiveTab === 'git'
+      ? 'diff'
+      : effectiveActiveTab === 'files' || effectiveActiveTab === 'terminal'
+        ? 'code'
+        : effectiveActiveTab === 'board'
+          ? 'document'
+          : effectiveActiveTab === 'browser'
+            ? 'browser'
+            : 'plugin';
+  const activeSkeletonLabel =
+    effectiveActiveTab === 'git'
+      ? '正在加载变更列表…'
+      : effectiveActiveTab === 'files'
+        ? '正在加载文件树…'
+        : effectiveActiveTab === 'board'
+          ? '正在加载实况看板…'
+          : effectiveActiveTab === 'terminal'
+            ? '正在准备终端…'
+            : effectiveActiveTab === 'browser'
+              ? '正在准备浏览视图…'
+              : '正在准备内容…';
+
   return (
     <aside
       ref={cardRef}
@@ -703,17 +813,18 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
           ref={bodyRef}
           data-pane-body={paneIdx}
           data-pane-async-ready={paneBodyReady ? 'true' : 'false'}
+          data-pane-transition-stage={paneTransition.stage}
           data-sheet-item-blur={isSheetBodyBlurAnimating ? 'true' : 'false'}
           data-motion-settling={isBlurAnimating ? 'true' : undefined}
           className={cn(
-            'flex min-h-0 flex-1 flex-col overflow-hidden',
+            'relative flex min-h-0 flex-1 flex-col overflow-hidden',
             isMobileFullscreenSheet &&
               '[&_[data-slot=right-git-list]]:hidden [&_[data-slot=right-files-list]]:hidden [&_[data-slot=right-terminal-list]]:hidden [&_[data-slot=right-browser-list]]:hidden',
           )}
         >
           {shouldMountBoard ? (
             <React.Activity
-              mode={effectiveActiveTab === 'board' && paneBodyReady ? 'visible' : 'hidden'}
+              mode={effectiveActiveTab === 'board' && isPaneLiveVisible ? 'visible' : 'hidden'}
             >
               <RightSideBoardTab paneIdx={paneIdx} />
             </React.Activity>
@@ -721,62 +832,83 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
           {shouldMountTerminal ? (
             <RightSideTerminalTab
               paneIdx={paneIdx}
-              visible={effectiveActiveTab === 'terminal' && paneBodyReady}
+              visible={effectiveActiveTab === 'terminal' && isPaneLiveVisible}
               inlineDetail={isInlineDetail}
             />
           ) : null}
           {shouldMountBrowser ? (
             <RightSideBrowserTab
               paneIdx={paneIdx}
-              visible={effectiveActiveTab === 'browser' && paneBodyReady}
+              visible={effectiveActiveTab === 'browser' && isPaneLiveVisible}
               inlineDetail={isInlineDetail}
             />
           ) : null}
-          {effectiveActiveTab === null ? (
+          {effectiveActiveTab === null && !isPaneExiting ? (
             <RightModuleLaunchpad paneIdx={paneIdx} />
-          ) : showActiveAsyncPlaceholder ? (
-            <SheetContentLoading
-              variant={
-                effectiveActiveTab === 'git'
-                  ? 'diff'
-                  : effectiveActiveTab === 'files' || effectiveActiveTab === 'terminal'
-                    ? 'code'
-                    : effectiveActiveTab === 'board'
-                      ? 'document'
-                      : 'plugin'
-              }
-              label={
-                effectiveActiveTab === 'git'
-                  ? '正在加载变更列表…'
-                  : effectiveActiveTab === 'files'
-                    ? '正在加载文件树…'
-                    : effectiveActiveTab === 'board'
-                      ? '正在加载实况看板…'
-                      : effectiveActiveTab === 'terminal'
-                        ? '正在准备终端…'
-                        : effectiveActiveTab === 'browser'
-                          ? '正在准备浏览视图…'
-                          : '正在准备内容…'
-              }
+          ) : renderedNonKeepAlive ? (
+            <m.div
+              key={`right-pane-stage:${renderedNonKeepAlive.key}`}
+              data-slot="right-pane-stage-motion"
+              data-stage={paneTransition.stage}
+              initial={paneTransition.stage === 'entering' ? viewSwitchPreset.enter.initial : false}
+              animate={nonKeepAliveAnimateTarget}
+              transition={nonKeepAliveTransition}
+              onAnimationComplete={() => {
+                if (paneTransition.stage === 'entering') {
+                  paneTransition.markEnterSettled();
+                }
+              }}
+              className={cn(
+                'flex min-h-0 flex-1 flex-col overflow-hidden',
+                isPaneExiting && 'pointer-events-none',
+              )}
+            >
+              {renderedNonKeepAlive.tab === 'plugin' && renderedNonKeepAlive.pluginSlot ? (
+                <RightPluginSlotPane
+                  paneIdx={paneIdx}
+                  pane={pane}
+                  slot={renderedNonKeepAlive.pluginSlot}
+                  isMobileViewport={isMobileViewport}
+                  inlineDetail={isInlineDetail}
+                />
+              ) : renderedNonKeepAlive.tab === 'git' ? (
+                <RightGitPane
+                  paneIdx={paneIdx}
+                  pane={pane}
+                  inlineDetail={isInlineDetail}
+                  isMobileViewport={isMobileViewport}
+                />
+              ) : (
+                <RightFilesPane paneIdx={paneIdx} pane={pane} inlineDetail={isInlineDetail} />
+              )}
+            </m.div>
+          ) : effectiveActiveTab !== null && paneTransition.showBlank ? (
+            <div
+              data-slot="right-pane-async-blank"
+              className="min-h-0 flex-1"
+              aria-hidden="true"
             />
-          ) : activePluginSlot ? (
-            <RightPluginSlotPane
-              paneIdx={paneIdx}
-              pane={pane}
-              slot={activePluginSlot}
-              isMobileViewport={isMobileViewport}
-              inlineDetail={isInlineDetail}
-            />
-          ) : effectiveActiveTab === 'git' ? (
-            <RightGitPane
-              paneIdx={paneIdx}
-              pane={pane}
-              inlineDetail={isInlineDetail}
-              isMobileViewport={isMobileViewport}
-            />
-          ) : effectiveActiveTab === 'files' ? (
-            <RightFilesPane paneIdx={paneIdx} pane={pane} inlineDetail={isInlineDetail} />
           ) : null}
+
+          {/* 满 1s 仍未就绪时才柔和淡入结构化无转圈骨架屏；常规 < 1s 切换全程零 Loading 闪烁（BUG 0166）。 */}
+          <AnimatePresence>
+            {effectiveActiveTab !== null && paneTransition.showSkeleton ? (
+              <m.div
+                key={`right-pane-skeleton:${paneTransitionKey}`}
+                data-slot="right-pane-skeleton-layer"
+                initial={viewSwitchPreset.skeleton.initial}
+                animate={viewSwitchPreset.skeleton.animate}
+                exit={viewSwitchPreset.skeleton.exit}
+                transition={viewSwitchPreset.skeleton.transition}
+                className="pointer-events-none absolute inset-0 flex flex-col overflow-hidden bg-card"
+              >
+                <SheetContentLoading
+                  variant={activeSkeletonVariant}
+                  label={activeSkeletonLabel}
+                />
+              </m.div>
+            ) : null}
+          </AnimatePresence>
         </div>
       </SheetExpandContext.Provider>
     </aside>
