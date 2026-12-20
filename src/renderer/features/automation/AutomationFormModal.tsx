@@ -16,6 +16,7 @@ import {
   Loader2,
   Play,
   Webhook,
+  X,
 } from 'lucide-react';
 import type {
   AutomationScheduleDto,
@@ -31,12 +32,10 @@ import {
   Dialog,
   DialogContent,
   DialogDescription,
-  DialogFooter,
-  DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
 import { SegmentedControl } from '@/components/ui/segmented-control';
-import { cn } from '@/lib/utils';
+import { SettingsSwitch } from '@/features/settings/components/SettingRow';
 import { useAutomationStore } from '@/stores/automation.store';
 import { useConnectionStore } from '@/stores/connection.store';
 import { useProjectStore } from '@/stores/project.store';
@@ -529,94 +528,101 @@ export const AutomationFormModal: React.FC<AutomationFormModalProps> = ({
   return (
     <Dialog open={open} onOpenChange={(next) => !next && !submitting && onClose()}>
       <DialogContent
+        showCloseButton={false}
         data-slot="automation-form-modal"
-        className="max-h-[88vh] max-w-2xl overflow-hidden p-0 select-none"
+        className="max-h-[90vh] max-w-[600px] overflow-y-auto no-scrollbar p-5 select-none"
       >
-        <form onSubmit={(e) => void handleSubmit(e)} className="flex max-h-[88vh] flex-col">
-          <DialogHeader className="shrink-0 border-b border-border/70 px-5 py-4">
-            <DialogTitle>{editingSchedule ? '编辑自动化计划' : '新建自动化计划'}</DialogTitle>
-            <DialogDescription>
-              配置触发条件、任务指令与执行对话方式，由后台服务可靠托管并在到期或触发时自动运行。
+        <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
+          {/* 无硬切页眉：极简标题行直接融入单表面 */}
+          <div className="flex items-center justify-between gap-3">
+            <DialogTitle className="text-[16px] font-medium tracking-[-0.015em] text-foreground">
+              {editingSchedule ? '编辑自动化计划' : '新建自动化计划'}
+            </DialogTitle>
+            <DialogDescription className="sr-only">
+              配置自动化计划的触发方式、任务指令与执行环境
             </DialogDescription>
-          </DialogHeader>
 
-          <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4">
-            {/* 标题与启用开关 */}
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-[1fr_auto] sm:items-end">
-              <div className="space-y-1.5">
-                <label
-                  htmlFor="automation-title-input"
-                  className="text-[12px] font-medium text-foreground"
-                >
-                  计划标题
-                </label>
-                <input
-                  id="automation-title-input"
-                  type="text"
-                  value={title}
-                  onChange={(e) => setTitle(e.target.value)}
-                  placeholder="例如：每日晨间仓库巡检与依赖汇报"
-                  className="h-9 w-full rounded-md border border-input bg-background px-3 text-[13px] text-foreground placeholder:text-muted-foreground select-text tx-fast focus:border-primary focus-visible:outline-none"
+            <div className="flex shrink-0 items-center gap-2.5">
+              <div className="inline-flex items-center gap-2">
+                <span className="text-[12px] text-muted-foreground">
+                  {enabled ? '立即启用' : '暂存暂停'}
+                </span>
+                <SettingsSwitch
+                  checked={enabled}
+                  disabled={submitting}
+                  ariaLabel="创建后立即启用计划"
+                  dataSlot="automation-enabled-switch"
+                  onCheckedChange={setEnabled}
                 />
               </div>
 
               <button
                 type="button"
-                role="switch"
-                aria-checked={enabled}
-                data-slot="automation-enabled-switch"
-                onClick={() => setEnabled((prev) => !prev)}
-                className={cn(
-                  'inline-flex h-9 items-center gap-2 rounded-md border px-3 text-[12.5px] font-medium tx-fast cursor-pointer',
-                  enabled
-                    ? 'border-primary/40 bg-primary/10 text-primary'
-                    : 'border-border bg-muted/60 text-muted-foreground',
-                )}
+                disabled={submitting}
+                onClick={onClose}
+                aria-label="关闭弹窗"
+                className="flex size-7 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-45"
               >
-                <span
-                  aria-hidden="true"
-                  className={cn(
-                    'size-2 rounded-full',
-                    enabled ? 'bg-primary' : 'bg-muted-foreground/50',
-                  )}
-                />
-                <span>{enabled ? '创建后立即启用' : '暂存为已暂停'}</span>
+                <X className="size-4" strokeWidth={1.75} />
               </button>
             </div>
+          </div>
 
-            {/* 任务指令 */}
-            <div className="space-y-1.5">
+          {/* 1. 计划标题与任务指令：直接落在单表面上，零冗余装饰框 */}
+          <div className="space-y-3">
+            <div className="space-y-1">
+              <label
+                htmlFor="automation-title-input"
+                className="block text-[12px] font-medium text-muted-foreground"
+              >
+                计划标题
+              </label>
+              <input
+                id="automation-title-input"
+                type="text"
+                autoFocus
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+                placeholder="例如：每日晨间仓库巡检与依赖汇报"
+                className="h-9 w-full rounded-lg border border-input bg-background px-3 text-[13px] text-foreground placeholder:text-muted-foreground/75 select-text tx-fast focus:border-primary focus-visible:outline-none"
+              />
+            </div>
+
+            <div className="space-y-1">
               <label
                 htmlFor="automation-instruction-input"
-                className="text-[12px] font-medium text-foreground"
+                className="block text-[12px] font-medium text-muted-foreground"
               >
                 任务指令
               </label>
               <textarea
                 id="automation-instruction-input"
-                rows={4}
+                rows={2}
                 value={instructionText}
                 onChange={(e) => setInstructionText(e.target.value)}
                 placeholder="写清楚每次触发时希望助手执行的具体目标与输出要求…"
-                className="w-full resize-y rounded-md border border-input bg-background px-3 py-2 text-[13px] leading-relaxed text-foreground placeholder:text-muted-foreground select-text tx-fast focus:border-primary focus-visible:outline-none"
+                className="min-h-[64px] w-full resize-y rounded-lg border border-input bg-background px-3 py-2 text-[13px] leading-relaxed text-foreground placeholder:text-muted-foreground/75 select-text tx-fast focus:border-primary focus-visible:outline-none"
               />
             </div>
+          </div>
 
-            {/* 触发方式 */}
-            <div className="space-y-2.5 rounded-xl border border-border/75 bg-muted/25 p-3.5">
-              <div className="text-[12px] font-medium text-foreground">触发方式</div>
-              <SegmentedControl
-                role="radiogroup"
-                ariaLabel="选择自动化触发方式"
-                dataSlot="automation-trigger-kind-control"
-                value={triggerKind}
-                onChange={setTriggerKind}
-                options={TRIGGER_OPTIONS}
-                className="w-full"
-              />
+          {/* 2. 触发方式：等分弹簧分段器 + 单层无框柔底配置面（零边框套娃） */}
+          <div className="space-y-2.5">
+            <div className="text-[12px] font-medium text-muted-foreground">触发方式</div>
+            <SegmentedControl
+              role="radiogroup"
+              layout="grid"
+              ariaLabel="选择自动化触发方式"
+              dataSlot="automation-trigger-kind-control"
+              value={triggerKind}
+              onChange={setTriggerKind}
+              options={TRIGGER_OPTIONS}
+              className="w-full grid-cols-2 sm:grid-cols-4"
+            />
 
+            <div className="rounded-xl bg-muted/35 p-3.5">
               {triggerKind === 'time' ? (
-                <div className="space-y-3 pt-1">
+                <div className="space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <SegmentedControl
                       role="radiogroup"
@@ -626,7 +632,7 @@ export const AutomationFormModal: React.FC<AutomationFormModalProps> = ({
                       onChange={setTimeRuleKind}
                       options={TIME_RULE_OPTIONS}
                     />
-                    <div className="min-w-[200px] flex-1 sm:max-w-[260px]">
+                    <div className="min-w-[190px] flex-1 sm:max-w-[240px]">
                       <AutomationSelect
                         ariaLabel="选择执行时区"
                         dataSlot="automation-timezone-select"
@@ -650,13 +656,13 @@ export const AutomationFormModal: React.FC<AutomationFormModalProps> = ({
                         type="datetime-local"
                         value={atInput}
                         onChange={(e) => setAtInput(e.target.value)}
-                        className="h-8.5 w-full rounded-md border border-input bg-background px-2.5 text-[12.5px] text-foreground select-text tx-fast focus:border-primary focus-visible:outline-none"
+                        className="h-8.5 w-full rounded-lg border border-input bg-background px-2.5 text-[12.5px] text-foreground select-text tx-fast focus:border-primary focus-visible:outline-none"
                       />
                     </div>
                   ) : null}
 
                   {timeRuleKind === 'every' ? (
-                    <div className="grid grid-cols-[120px_140px] items-center gap-2">
+                    <div className="grid grid-cols-[110px_130px] items-center gap-2">
                       <input
                         type="number"
                         min={1}
@@ -664,7 +670,7 @@ export const AutomationFormModal: React.FC<AutomationFormModalProps> = ({
                         value={everyValue}
                         onChange={(e) => setEveryValue(e.target.value)}
                         aria-label="间隔数值"
-                        className="h-8.5 w-full rounded-md border border-input bg-background px-2.5 text-[12.5px] text-foreground select-text tx-fast focus:border-primary focus-visible:outline-none"
+                        className="h-8.5 w-full rounded-lg border border-input bg-background px-2.5 font-mono text-[12.5px] tabular-nums text-foreground select-text tx-fast focus:border-primary focus-visible:outline-none"
                       />
                       <AutomationSelect
                         ariaLabel="间隔单位"
@@ -689,18 +695,25 @@ export const AutomationFormModal: React.FC<AutomationFormModalProps> = ({
                         value={cronText}
                         onChange={(e) => setCronText(e.target.value)}
                         placeholder="0 9 * * 1-5"
-                        className="h-8.5 w-full rounded-md border border-input bg-background px-2.5 font-mono text-[12.5px] text-foreground select-text tx-fast focus:border-primary focus-visible:outline-none"
+                        className="h-8.5 w-full rounded-lg border border-input bg-background px-2.5 font-mono text-[12.5px] text-foreground select-text tx-fast focus:border-primary focus-visible:outline-none"
                       />
                     </div>
                   ) : null}
 
-                  {/* 服务端实时预览未来 3 次运行时间 */}
+                  {/* 服务端实时预览：无框横排微胶囊，与主画布视觉同源 */}
                   <div
                     data-slot="automation-schedule-preview"
-                    className="rounded-lg border border-border/70 bg-card px-3 py-2.5 text-[12px]"
+                    className="space-y-1.5 pt-0.5 text-[12px]"
                   >
-                    <div className="flex items-center justify-between gap-2 text-[11.5px] font-medium text-muted-foreground">
-                      <span>未来 3 次计划运行时间</span>
+                    <div className="flex items-center justify-between gap-2 text-[11.5px] text-muted-foreground">
+                      <span>
+                        未来 3 次计划运行时间
+                        {preview?.timezoneOffsets[0] ? (
+                          <span className="ml-1.5 font-mono text-[11px] opacity-80">
+                            ({preview.timezoneOffsets[0]})
+                          </span>
+                        ) : null}
+                      </span>
                       {previewLoading ? (
                         <span className="inline-flex items-center gap-1 text-primary">
                           <Loader2 className="size-3 animate-spin" strokeWidth={1.75} />
@@ -715,28 +728,24 @@ export const AutomationFormModal: React.FC<AutomationFormModalProps> = ({
                     </div>
 
                     {preview && !preview.valid ? (
-                      <div className="mt-1.5 flex items-start gap-1.5 text-destructive">
+                      <div className="flex items-start gap-1.5 text-destructive">
                         <AlertCircle className="mt-0.5 size-3.5 shrink-0" strokeWidth={1.75} />
                         <span>{preview.errorMessage || '定时规则无效，请检查后重试'}</span>
                       </div>
                     ) : preview && preview.upcomingUnixMs.length > 0 ? (
-                      <ul className="mt-1.5 space-y-1 text-foreground">
+                      <div className="flex flex-wrap gap-1.5">
                         {preview.upcomingUnixMs.slice(0, 3).map((ts, idx) => (
-                          <li key={`${ts}-${idx}`} className="flex items-center justify-between gap-2">
-                            <span className="font-mono text-[12px]">
-                              {formatAutomationTimestamp(ts, timezone)}
-                            </span>
-                            {preview.timezoneOffsets[idx] ? (
-                              <span className="text-[11px] text-muted-foreground">
-                                {preview.timezoneOffsets[idx]}
-                              </span>
-                            ) : null}
-                          </li>
+                          <span
+                            key={`${ts}-${idx}`}
+                            className="rounded-md bg-background/80 px-2 py-0.5 font-mono text-[11.5px] tabular-nums text-foreground"
+                          >
+                            {formatAutomationTimestamp(ts, timezone)}
+                          </span>
                         ))}
-                      </ul>
+                      </div>
                     ) : !previewLoading ? (
-                      <div className="mt-1 text-muted-foreground">
-                        输入或调整规则后将自动预览下次触发时间。
+                      <div className="text-[11.5px] text-muted-foreground">
+                        调整规则后自动预览下次触发时间。
                       </div>
                     ) : null}
                   </div>
@@ -750,7 +759,7 @@ export const AutomationFormModal: React.FC<AutomationFormModalProps> = ({
               ) : null}
 
               {triggerKind === 'git' ? (
-                <div className="grid grid-cols-1 gap-2.5 pt-1 sm:grid-cols-2">
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                   <div className="space-y-1">
                     <div className="text-[11.5px] text-muted-foreground">已登记代码仓库</div>
                     {repoOptions.length > 0 ? (
@@ -768,7 +777,7 @@ export const AutomationFormModal: React.FC<AutomationFormModalProps> = ({
                         value={gitRepoId}
                         onChange={(e) => setGitRepoId(e.target.value)}
                         placeholder="输入已登记仓库标识"
-                        className="h-8.5 w-full rounded-md border border-input bg-background px-2.5 text-[12.5px] text-foreground select-text"
+                        className="h-8.5 w-full rounded-lg border border-input bg-background px-2.5 text-[12.5px] text-foreground select-text"
                       />
                     )}
                   </div>
@@ -785,7 +794,7 @@ export const AutomationFormModal: React.FC<AutomationFormModalProps> = ({
                       value={gitBranch}
                       onChange={(e) => setGitBranch(e.target.value)}
                       placeholder="例如：main"
-                      className="h-8.5 w-full rounded-md border border-input bg-background px-2.5 font-mono text-[12.5px] text-foreground select-text tx-fast focus:border-primary focus-visible:outline-none"
+                      className="h-8.5 w-full rounded-lg border border-input bg-background px-2.5 font-mono text-[12.5px] text-foreground select-text tx-fast focus:border-primary focus-visible:outline-none"
                     />
                   </div>
                 </div>
@@ -799,44 +808,42 @@ export const AutomationFormModal: React.FC<AutomationFormModalProps> = ({
                 </p>
               ) : null}
             </div>
+          </div>
 
-            {/* 会话执行方式 */}
-            <div className="space-y-2.5 rounded-xl border border-border/75 bg-muted/25 p-3.5">
-              <div className="text-[12px] font-medium text-foreground">对话执行方式</div>
+          {/* 3. 对话方式与执行环境：无边框留白分区，一屏清晰可控 */}
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[12px] font-medium text-muted-foreground">对话执行方式</span>
               <SegmentedControl
                 role="radiogroup"
+                size="xs"
                 ariaLabel="选择对话执行方式"
                 dataSlot="automation-session-mode-control"
                 value={sessionMode}
                 onChange={setSessionMode}
                 options={SESSION_MODE_OPTIONS}
               />
-
-              {sessionMode === 'existing_session' ? (
-                <div className="space-y-1.5 pt-1">
-                  <AutomationSelect
-                    ariaLabel="选择目标对话"
-                    dataSlot="automation-target-session-select"
-                    value={targetSessionId}
-                    onValueChange={setTargetSessionId}
-                    options={sessionOptions}
-                    placeholder="选择已有对话…"
-                  />
-                  <p className="text-[11.5px] text-muted-foreground">
-                    提示：追加到已有对话时，若目标对话正处于忙碌状态，本次运行将自动跳过（对话忙碌时自动跳过）。
-                  </p>
-                </div>
-              ) : (
-                <p className="text-[11.5px] text-muted-foreground">
-                  每次触发都会创建一条全新独立对话，互不干扰。
-                </p>
-              )}
             </div>
 
-            {/* 工作目录与引擎/模型/重试 */}
+            {sessionMode === 'existing_session' ? (
+              <div className="space-y-1.5">
+                <AutomationSelect
+                  ariaLabel="选择目标对话"
+                  dataSlot="automation-target-session-select"
+                  value={targetSessionId}
+                  onValueChange={setTargetSessionId}
+                  options={sessionOptions}
+                  placeholder="选择已有对话…"
+                />
+                <p className="text-[11.5px] text-muted-foreground">
+                  目标对话正忙时，本次运行将自动跳过以保护当前上下文。
+                </p>
+              </div>
+            ) : null}
+
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div className="space-y-1">
-                <div className="text-[12px] font-medium text-foreground">关联项目目录</div>
+                <div className="text-[12px] font-medium text-muted-foreground">关联项目目录</div>
                 <AutomationSelect
                   ariaLabel="选择关联项目目录"
                   dataSlot="automation-workspace-select"
@@ -847,7 +854,7 @@ export const AutomationFormModal: React.FC<AutomationFormModalProps> = ({
               </div>
 
               <div className="space-y-1">
-                <div className="text-[12px] font-medium text-foreground">失败自动重试</div>
+                <div className="text-[12px] font-medium text-muted-foreground">失败自动重试</div>
                 <AutomationSelect
                   ariaLabel="选择最大重试次数"
                   dataSlot="automation-retries-select"
@@ -858,7 +865,7 @@ export const AutomationFormModal: React.FC<AutomationFormModalProps> = ({
               </div>
 
               <div className="space-y-1">
-                <div className="text-[12px] font-medium text-foreground">执行引擎</div>
+                <div className="text-[12px] font-medium text-muted-foreground">执行引擎</div>
                 <AutomationSelect
                   ariaLabel="选择执行引擎"
                   dataSlot="automation-engine-select"
@@ -869,7 +876,7 @@ export const AutomationFormModal: React.FC<AutomationFormModalProps> = ({
               </div>
 
               <div className="space-y-1">
-                <div className="text-[12px] font-medium text-foreground">模型路由</div>
+                <div className="text-[12px] font-medium text-muted-foreground">模型路由</div>
                 <AutomationSelect
                   ariaLabel="选择模型"
                   dataSlot="automation-model-select"
@@ -879,19 +886,20 @@ export const AutomationFormModal: React.FC<AutomationFormModalProps> = ({
                 />
               </div>
             </div>
-
-            {formError ? (
-              <div
-                role="alert"
-                className="flex items-start gap-2 rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-[12.5px] text-destructive"
-              >
-                <AlertCircle className="mt-0.5 size-4 shrink-0" strokeWidth={1.75} />
-                <span>{formError}</span>
-              </div>
-            ) : null}
           </div>
 
-          <DialogFooter className="shrink-0 border-t border-border/70 px-5 py-3.5">
+          {formError ? (
+            <div
+              role="alert"
+              className="flex items-start gap-2 rounded-lg bg-destructive/10 px-3 py-2 text-[12.5px] text-destructive"
+            >
+              <AlertCircle className="mt-0.5 size-4 shrink-0" strokeWidth={1.75} />
+              <span>{formError}</span>
+            </div>
+          ) : null}
+
+          {/* 无硬切脚栏：动作行直接自然收口于单表面末尾 */}
+          <div className="flex items-center justify-end gap-2 pt-1">
             <Button
               type="button"
               variant="ghost"
@@ -913,7 +921,7 @@ export const AutomationFormModal: React.FC<AutomationFormModalProps> = ({
               ) : null}
               <span>{editingSchedule ? '保存修改' : '创建计划'}</span>
             </Button>
-          </DialogFooter>
+          </div>
         </form>
       </DialogContent>
     </Dialog>

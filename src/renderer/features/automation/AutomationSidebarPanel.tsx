@@ -29,6 +29,7 @@ import type {
 import { Button } from '@/components/ui/button';
 import { floatingShellVariants } from '@/components/ui/floating-panel';
 import { ResizeHandle } from '@/components/ui/resize-handle';
+import { SegmentedControl } from '@/components/ui/segmented-control';
 import { StatusSpine } from '@/components/ui/status-badge';
 import { useHoverPlate } from '@/components/ui/useHoverPlate';
 import { NodeSwitcher } from '@/features/sidebar';
@@ -502,33 +503,18 @@ export const AutomationSidebarPanel: React.FC<AutomationSidebarPanelProps> = ({
           </button>
         </div>
 
-        <div
+        <SegmentedControl
           role="tablist"
-          aria-label="按触发类型筛选自动化计划"
-          data-slot="automation-filter-tabs"
-          className="flex items-center gap-0.5 rounded-lg bg-sidebar-accent/45 p-0.5"
-        >
-          {SIDEBAR_FILTER_ITEMS.map((item) => {
-            const active = triggerFilter === item.value;
-            return (
-              <button
-                key={item.value}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                onClick={() => setTriggerFilter(item.value)}
-                className={cn(
-                  'flex-1 cursor-pointer rounded-md py-1 text-center text-[11px] font-medium tx-fast',
-                  active
-                    ? 'bg-card text-foreground shadow-2xs'
-                    : 'text-muted-foreground hover:text-foreground',
-                )}
-              >
-                {item.label}
-              </button>
-            );
-          })}
-        </div>
+          layout="grid"
+          size="xs"
+          ariaLabel="按触发类型筛选自动化计划"
+          dataSlot="automation-filter-tabs"
+          value={triggerFilter}
+          onChange={setTriggerFilter}
+          options={SIDEBAR_FILTER_ITEMS}
+          className="w-full grid-cols-5 bg-sidebar-accent/45"
+          itemClassName="px-0 text-[11px]"
+        />
       </div>
 
       {/* 3. 中部唯一滚动区：已启用 / 已暂停自动化计划分组 */}

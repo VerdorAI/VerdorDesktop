@@ -20,7 +20,6 @@ import {
   GitBranch,
   KeyRound,
   PanelLeftOpen,
-  PauseCircle,
   Pencil,
   Play,
   Plus,
@@ -33,17 +32,16 @@ import type {
   AutomationTriggerKindDto,
 } from '@shared/types/index';
 import { ContextualDeviceScopePill } from '@/components/common/ContextualDeviceScopePill';
-import { Badge } from '@/components/ui/badge';
+import { WindowControls } from '@/components/layout/WindowControls';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
   DialogContent,
   DialogDescription,
-  DialogFooter,
-  DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
 import { SegmentedControl } from '@/components/ui/segmented-control';
+import { SettingsSwitch } from '@/features/settings/components/SettingRow';
 import { SPRING_VELVET_CARD, resolveVelvetTransition } from '@/lib/motion';
 import { isMacPlatform } from '@/lib/keybindings';
 import { cn } from '@/lib/utils';
@@ -167,6 +165,7 @@ export const AutomationCanvas: React.FC = () => {
     isRotation: false,
   });
   const [copiedEndpoint, setCopiedEndpoint] = React.useState(false);
+  const [scrolledTop, setScrolledTop] = React.useState(false);
   const [viewportWidth, setViewportWidth] = React.useState<number>(() =>
     typeof window !== 'undefined' && window.innerWidth > 0 ? window.innerWidth : 1440,
   );
@@ -226,6 +225,11 @@ export const AutomationCanvas: React.FC = () => {
       null
     );
   }, [schedules, selectedScheduleId]);
+
+  // 切换选中计划或标签时复位顶栏滚动发丝线状态
+  React.useEffect(() => {
+    setScrolledTop(false);
+  }, [detailTab, selectedSchedule?.scheduleId]);
 
   // 选中计划变更或切换到「运行记录」时自动加载运行历史
   React.useEffect(() => {
@@ -414,12 +418,15 @@ export const AutomationCanvas: React.FC = () => {
       data-slot="automation-canvas"
       className="relative flex h-full min-h-0 w-full flex-col overflow-hidden select-none"
     >
-      {/* 顶部栏：节点总控状态 + 快捷操作 */}
+      {/* 吸顶极简顶栏：静止零机械底线，内容向下滚动后渐显极轻发丝线与磨砂（spec/0008） */}
       <header
         data-slot="automation-topbar"
         style={isElectron ? ({ WebkitAppRegion: 'drag' } as React.CSSProperties) : undefined}
         className={cn(
-          'flex shrink-0 items-center justify-between gap-3 border-b border-border/70 bg-background/82 px-6 backdrop-blur-sm',
+          'flex shrink-0 items-center justify-between gap-3 border-b px-6 transition-[border-color,background-color] duration-150 ease-out',
+          scrolledTop
+            ? 'border-border/65 bg-background/82 backdrop-blur-sm'
+            : 'border-transparent bg-transparent',
           isElectron ? 'verdor-drag-region h-[52px]' : 'h-12',
           needsTrafficLightOffset && (isNarrowViewport ? 'pl-[92px]' : 'pl-10'),
         )}
@@ -443,19 +450,36 @@ export const AutomationCanvas: React.FC = () => {
           </h1>
 
           {!unsupportedByOldDaemon ? (
-            <div className="hidden min-w-0 items-center gap-1.5 md:flex">
-              <Badge
-                variant={automationEnabled ? 'default' : 'amber'}
-                data-slot="automation-global-status"
-              >
-                {automationEnabled ? '自动执行已开启' : '自动执行已暂停'}
-              </Badge>
-              <Badge variant={webhookEnabled ? 'secondary' : 'muted'}>
-                {webhookEnabled ? '外部回调已启用' : '外部回调未开启'}
-              </Badge>
-              <Badge variant="outline">
-                运行中 {activeRunCount} / {maxConcurrentRuns}
-              </Badge>
+            <div
+              data-slot="automation-global-status"
+              className="hidden min-w-0 items-center gap-2 text-[12px] text-muted-foreground md:flex"
+            >
+              <span className="inline-flex shrink-0 items-center gap-1.5">
+                <span
+                  aria-hidden="true"
+                  className={cn(
+                    'size-1.5 rounded-full',
+                    automationEnabled ? 'bg-primary' : 'bg-amber',
+                  )}
+                />
+                <span className={automationEnabled ? 'text-foreground/80' : 'text-amber'}>
+                  {automationEnabled ? '自动执行已开启' : '自动执行已暂停'}
+                </span>
+              </span>
+              <span aria-hidden="true" className="text-muted-foreground/45">
+                ·
+              </span>
+              <span className="shrink-0 font-mono text-[11.5px] tabular-nums">
+                运行中 {activeRunCount}/{maxConcurrentRuns}
+              </span>
+              {webhookEnabled ? (
+                <>
+                  <span aria-hidden="true" className="hidden text-muted-foreground/45 lg:inline">
+                    ·
+                  </span>
+                  <span className="hidden shrink-0 lg:inline">外部回调已启用</span>
+                </>
+              ) : null}
             </div>
           ) : null}
         </div>
@@ -472,18 +496,20 @@ export const AutomationCanvas: React.FC = () => {
 
           <Button
             type="button"
-            variant="outline"
+            variant="ghost"
             size="sm"
             data-slot="automation-refresh-btn"
             disabled={loading}
+            aria-label="刷新自动化计划"
+            title="刷新自动化计划"
             onClick={() => void loadAutomations()}
+            className="size-8 px-0 text-muted-foreground hover:text-foreground"
           >
             <RefreshCw
               className={cn('size-3.5', loading && 'animate-spin')}
               strokeWidth={1.75}
               aria-hidden="true"
             />
-            <span className="hidden sm:inline">刷新</span>
           </Button>
 
           <Button
@@ -497,6 +523,8 @@ export const AutomationCanvas: React.FC = () => {
             <Plus className="size-3.5" strokeWidth={2} aria-hidden="true" />
             <span>新建计划</span>
           </Button>
+
+          <WindowControls size="topbar" withDivider />
         </div>
       </header>
 
@@ -504,7 +532,7 @@ export const AutomationCanvas: React.FC = () => {
       {!unsupportedByOldDaemon && isEphemeralRuntime ? (
         <div
           data-slot="automation-ephemeral-banner"
-          className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-warning/25 bg-warning/5 px-6 py-2 text-[12px] text-foreground"
+          className="mx-6 mt-1 flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-xl bg-warning/8 px-3.5 py-2 text-[12px] text-foreground"
         >
           <div className="flex min-w-0 items-center gap-2">
             <AlertCircle
@@ -522,7 +550,7 @@ export const AutomationCanvas: React.FC = () => {
             type="button"
             variant="ghost"
             size="sm"
-            className="h-6 px-2 text-[11.5px] text-foreground hover:bg-warning/10"
+            className="h-6 px-2 text-[11.5px] text-foreground hover:bg-warning/15"
             onClick={() => openSettingsModal('devices')}
           >
             切换为后台服务
@@ -535,11 +563,11 @@ export const AutomationCanvas: React.FC = () => {
         <div className="flex min-h-0 flex-1 items-center justify-center p-6">
           <section
             data-slot="automation-unsupported-card"
-            className="flex max-w-md flex-col items-center justify-center rounded-2xl border border-border/75 bg-card px-6 py-10 text-center shadow-2xs"
+            className="flex max-w-md flex-col items-center justify-center rounded-2xl bg-muted/35 px-6 py-10 text-center"
           >
             <span
               aria-hidden="true"
-              className="inline-flex size-11 items-center justify-center rounded-lg bg-secondary text-muted-foreground"
+              className="inline-flex size-11 items-center justify-center rounded-xl bg-secondary text-muted-foreground"
             >
               <ArrowUpCircle className="size-5" strokeWidth={1.75} />
             </span>
@@ -564,96 +592,121 @@ export const AutomationCanvas: React.FC = () => {
       ) : (
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
           {error ? (
-            <div className="mx-6 mt-4 flex shrink-0 items-start gap-2 rounded-lg border border-destructive/30 bg-destructive/10 px-3.5 py-2.5 text-[12px] text-destructive">
+            <div className="mx-6 mt-3 flex shrink-0 items-start gap-2 rounded-xl bg-destructive/10 px-3.5 py-2.5 text-[12px] text-destructive">
               <AlertCircle className="mt-0.5 size-3.5 shrink-0" strokeWidth={1.75} />
               <span className="min-w-0 flex-1">{error}</span>
             </div>
           ) : null}
 
-          {/* 完整主工作区（计划列表已原生复用左侧 240px 导航槽位） */}
+          {/* 完整主工作区：宣纸无框排版，告别双层硬切线与重边框卡片堆叠 */}
           <main
             data-slot="automation-detail-pane"
             className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
           >
             {selectedSchedule ? (
-              <m.div
-                key={selectedSchedule.scheduleId}
-                initial={{ opacity: 0.7 }}
-                animate={{ opacity: 1 }}
-                transition={cardTransition}
-                className="flex min-h-0 flex-1 flex-col overflow-hidden"
+              <div
+                onScroll={(event) => setScrolledTop(event.currentTarget.scrollTop > 4)}
+                className="min-h-0 flex-1 overflow-y-auto px-6 pt-6 pb-10"
               >
-                {/* 详情头部 */}
-                <div className="shrink-0 border-b border-border/70 px-6 py-4">
-                  <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div className="min-w-0 space-y-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <h2 className="truncate text-[16px] font-medium text-foreground">
-                          {selectedSchedule.title || '未命名计划'}
-                        </h2>
-                        <Badge variant={selectedSchedule.enabled ? 'default' : 'muted'}>
-                          {selectedSchedule.enabled ? '已启用' : '已暂停'}
-                        </Badge>
-                        <Badge variant="outline">
-                          <TriggerIcon kind={selectedSchedule.triggerKind} className="size-3" />
-                          <span>{TRIGGER_KIND_LABEL[selectedSchedule.triggerKind]}</span>
-                        </Badge>
+                <m.div
+                  key={selectedSchedule.scheduleId}
+                  initial={{ opacity: 0.7 }}
+                  animate={{ opacity: 1 }}
+                  transition={cardTransition}
+                  className="mx-auto w-full max-w-[780px] space-y-7"
+                >
+                  {/* 书页式计划头：直接舒展在宣纸画布上，无硬切横线 */}
+                  <header className="space-y-4">
+                    <div className="flex flex-wrap items-start justify-between gap-4">
+                      <div className="min-w-0 flex-1 space-y-1.5">
+                        <div className="flex flex-wrap items-center gap-2.5">
+                          <h2 className="truncate text-[20px] font-medium tracking-[-0.02em] text-foreground">
+                            {selectedSchedule.title || '未命名计划'}
+                          </h2>
+                          <span
+                            className={cn(
+                              'inline-flex shrink-0 items-center gap-1.5 text-[12px]',
+                              selectedSchedule.enabled
+                                ? 'text-primary'
+                                : 'text-muted-foreground',
+                            )}
+                          >
+                            <span
+                              aria-hidden="true"
+                              className={cn(
+                                'size-1.5 rounded-full',
+                                selectedSchedule.enabled
+                                  ? 'bg-primary'
+                                  : 'bg-muted-foreground/50',
+                              )}
+                            />
+                            <span>{selectedSchedule.enabled ? '已启用' : '已暂停'}</span>
+                          </span>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2 text-[12.5px] text-muted-foreground">
+                          <span className="inline-flex items-center gap-1.5 text-foreground/75">
+                            <TriggerIcon kind={selectedSchedule.triggerKind} className="size-3.5" />
+                            <span>{TRIGGER_KIND_LABEL[selectedSchedule.triggerKind]}</span>
+                          </span>
+                          <span aria-hidden="true" className="text-muted-foreground/45">
+                            ·
+                          </span>
+                          <span>{summarizeScheduleTrigger(selectedSchedule)}</span>
+                        </div>
                       </div>
-                      <p className="text-[12.5px] text-muted-foreground">
-                        {summarizeScheduleTrigger(selectedSchedule)}
-                      </p>
+
+                      <div className="flex shrink-0 items-center gap-2">
+                        <div className="mr-1 inline-flex items-center gap-1.5">
+                          <SettingsSwitch
+                            checked={selectedSchedule.enabled}
+                            disabled={mutating}
+                            ariaLabel={selectedSchedule.enabled ? '暂停此计划' : '启用此计划'}
+                            dataSlot="automation-toggle-btn"
+                            onCheckedChange={() => void handleToggleEnabled(selectedSchedule)}
+                          />
+                        </div>
+
+                        <Button
+                          type="button"
+                          variant="default"
+                          size="sm"
+                          data-slot="automation-run-now-btn"
+                          disabled={mutating}
+                          onClick={() => void handleRunNow(selectedSchedule)}
+                        >
+                          <Play className="size-3.5" strokeWidth={1.75} />
+                          <span>立即运行</span>
+                        </Button>
+
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          data-slot="automation-edit-btn"
+                          disabled={mutating}
+                          onClick={() => handleOpenEdit(selectedSchedule)}
+                        >
+                          <Pencil className="size-3.5" strokeWidth={1.75} />
+                          <span>编辑</span>
+                        </Button>
+
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          data-slot="automation-delete-btn"
+                          disabled={mutating}
+                          aria-label="删除计划"
+                          title="删除计划"
+                          onClick={() => setDeleteTarget(selectedSchedule)}
+                          className="size-8 px-0 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                        >
+                          <Trash2 className="size-3.5" strokeWidth={1.75} />
+                        </Button>
+                      </div>
                     </div>
 
-                    <div className="flex flex-wrap items-center gap-2">
-                      <Button
-                        type="button"
-                        variant="default"
-                        size="sm"
-                        data-slot="automation-run-now-btn"
-                        disabled={mutating}
-                        onClick={() => void handleRunNow(selectedSchedule)}
-                      >
-                        <Play className="size-3.5" strokeWidth={1.75} />
-                        <span>立即运行</span>
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        data-slot="automation-toggle-btn"
-                        disabled={mutating}
-                        onClick={() => void handleToggleEnabled(selectedSchedule)}
-                      >
-                        <PauseCircle className="size-3.5" strokeWidth={1.75} />
-                        <span>{selectedSchedule.enabled ? '暂停' : '启用'}</span>
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        data-slot="automation-edit-btn"
-                        disabled={mutating}
-                        onClick={() => handleOpenEdit(selectedSchedule)}
-                      >
-                        <Pencil className="size-3.5" strokeWidth={1.75} />
-                        <span>编辑</span>
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        data-slot="automation-delete-btn"
-                        disabled={mutating}
-                        onClick={() => setDeleteTarget(selectedSchedule)}
-                        className="text-destructive hover:bg-destructive/10 hover:text-destructive"
-                      >
-                        <Trash2 className="size-3.5" strokeWidth={1.75} />
-                        <span>删除</span>
-                      </Button>
-                    </div>
-                  </div>
-
-                  <div className="mt-3.5">
                     <SegmentedControl
                       role="tablist"
                       ariaLabel="切换配置详情与运行记录"
@@ -662,240 +715,241 @@ export const AutomationCanvas: React.FC = () => {
                       onChange={handleChangeTab}
                       options={DETAIL_TAB_OPTIONS}
                     />
-                  </div>
-                </div>
+                  </header>
 
-                {/* 双标签页滚动主体 */}
-                <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
-                  <div className="mx-auto w-full max-w-[820px] space-y-5">
-                    {detailTab === 'config' ? (
-                      <>
-                        {/* 触发规则详情卡 */}
-                        <section className="rounded-xl border border-border/75 bg-card p-4 shadow-2xs">
-                          <h3 className="text-[13px] font-medium text-foreground">触发配置</h3>
-                          <div className="mt-3 grid grid-cols-1 gap-3 text-[12.5px] sm:grid-cols-2">
-                            <div>
-                              <div className="text-[11.5px] text-muted-foreground">触发方式</div>
-                              <div className="mt-0.5 text-foreground">
-                                {TRIGGER_KIND_LABEL[selectedSchedule.triggerKind]}
-                              </div>
+                  {/* 双标签页正文：宣纸无框留白分层 */}
+                  {detailTab === 'config' ? (
+                    <div className="space-y-7">
+                      {/* 1. 任务指令作为内容主角置于首位：素笺单层无框柔底 */}
+                      <section className="space-y-2">
+                        <h3 className="text-[12px] font-medium text-muted-foreground">任务指令</h3>
+                        <pre className="whitespace-pre-wrap break-words rounded-xl bg-muted/35 px-4 py-3.5 font-sans text-[13.5px] leading-[1.7] text-foreground select-text">
+                          {selectedSchedule.instructionText || '（未填写指令）'}
+                        </pre>
+                      </section>
+
+                      {/* 2. 触发配置：纯净无边框双列键值流 */}
+                      <section className="space-y-3">
+                        <h3 className="text-[12px] font-medium text-muted-foreground">触发配置</h3>
+                        <div className="grid grid-cols-1 gap-x-8 gap-y-4 text-[13px] sm:grid-cols-2">
+                          <div className="space-y-1">
+                            <div className="text-[11.5px] text-muted-foreground">触发方式</div>
+                            <div className="text-foreground">
+                              {TRIGGER_KIND_LABEL[selectedSchedule.triggerKind]}
                             </div>
+                          </div>
 
-                            {selectedSchedule.triggerKind === 'time' ? (
-                              <>
-                                <div>
-                                  <div className="text-[11.5px] text-muted-foreground">执行时区</div>
-                                  <div className="mt-0.5 text-foreground">
-                                    {selectedSchedule.timeRule?.timezone || '系统默认时区'}
-                                  </div>
+                          {selectedSchedule.triggerKind === 'time' ? (
+                            <>
+                              <div className="space-y-1">
+                                <div className="text-[11.5px] text-muted-foreground">执行时区</div>
+                                <div className="text-foreground">
+                                  {selectedSchedule.timeRule?.timezone || '系统默认时区'}
                                 </div>
-                                <div className="sm:col-span-2">
+                              </div>
+                              <div className="space-y-1.5 sm:col-span-2">
+                                <div className="text-[11.5px] text-muted-foreground">
+                                  即将运行时间
+                                </div>
+                                {selectedSchedule.upcomingUnixMs.length > 0 ? (
+                                  <div className="flex flex-wrap gap-2">
+                                    {selectedSchedule.upcomingUnixMs.slice(0, 3).map((ts, idx) => (
+                                      <span
+                                        key={`${ts}-${idx}`}
+                                        className="rounded-md bg-muted/55 px-2.5 py-1 font-mono text-[12px] tabular-nums text-foreground select-text"
+                                      >
+                                        {formatAutomationTimestamp(
+                                          ts,
+                                          selectedSchedule.timeRule?.timezone || undefined,
+                                        )}
+                                      </span>
+                                    ))}
+                                  </div>
+                                ) : (
+                                  <div className="text-[12.5px] text-muted-foreground">
+                                    {selectedSchedule.enabled ? '暂无待触发时间' : '计划已暂停'}
+                                  </div>
+                                )}
+                              </div>
+                            </>
+                          ) : null}
+
+                          {selectedSchedule.triggerKind === 'git' ? (
+                            <>
+                              <div className="space-y-1">
+                                <div className="text-[11.5px] text-muted-foreground">监听仓库</div>
+                                <div className="text-foreground select-text">
+                                  {resolvedRepoLabel || '未指定'}
+                                </div>
+                              </div>
+                              <div className="space-y-1">
+                                <div className="text-[11.5px] text-muted-foreground">监听分支</div>
+                                <div className="font-mono text-foreground select-text">
+                                  {selectedSchedule.gitTrigger?.branch || '未指定'}
+                                </div>
+                              </div>
+                            </>
+                          ) : null}
+
+                          {selectedSchedule.triggerKind === 'webhook' ? (
+                            <div className="space-y-2.5 sm:col-span-2">
+                              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-muted/35 px-3.5 py-2.5">
+                                <div className="min-w-0">
                                   <div className="text-[11.5px] text-muted-foreground">
-                                    即将运行时间
+                                    回调端点路径
+                                    {webhookListenAddr ? `（监听地址：${webhookListenAddr}）` : ''}
                                   </div>
-                                  {selectedSchedule.upcomingUnixMs.length > 0 ? (
-                                    <div className="mt-1 flex flex-wrap gap-2">
-                                      {selectedSchedule.upcomingUnixMs.slice(0, 3).map((ts, idx) => (
-                                        <span
-                                          key={`${ts}-${idx}`}
-                                          className="rounded-md bg-muted px-2 py-1 font-mono text-[11.5px] text-foreground select-text"
-                                        >
-                                          {formatAutomationTimestamp(
-                                            ts,
-                                            selectedSchedule.timeRule?.timezone || undefined,
-                                          )}
-                                        </span>
-                                      ))}
-                                    </div>
-                                  ) : (
-                                    <div className="mt-0.5 text-muted-foreground">
-                                      {selectedSchedule.enabled ? '暂无待触发时间' : '计划已暂停'}
-                                    </div>
-                                  )}
+                                  <code className="mt-0.5 block break-all font-mono text-[12px] text-foreground select-text">
+                                    {selectedSchedule.webhookTrigger?.endpointPath || '未生成'}
+                                  </code>
                                 </div>
-                              </>
-                            ) : null}
-
-                            {selectedSchedule.triggerKind === 'git' ? (
-                              <>
-                                <div>
-                                  <div className="text-[11.5px] text-muted-foreground">监听仓库</div>
-                                  <div className="mt-0.5 text-foreground select-text">
-                                    {resolvedRepoLabel || '未指定'}
-                                  </div>
-                                </div>
-                                <div>
-                                  <div className="text-[11.5px] text-muted-foreground">监听分支</div>
-                                  <div className="mt-0.5 font-mono text-foreground select-text">
-                                    {selectedSchedule.gitTrigger?.branch || '未指定'}
-                                  </div>
-                                </div>
-                              </>
-                            ) : null}
-
-                            {selectedSchedule.triggerKind === 'webhook' ? (
-                              <div className="space-y-2.5 sm:col-span-2">
-                                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/70 bg-muted/30 px-3 py-2">
-                                  <div className="min-w-0">
-                                    <div className="text-[11.5px] text-muted-foreground">
-                                      回调端点路径
-                                      {webhookListenAddr ? `（监听地址：${webhookListenAddr}）` : ''}
-                                    </div>
-                                    <code className="mt-0.5 block break-all font-mono text-[12px] text-foreground select-text">
-                                      {selectedSchedule.webhookTrigger?.endpointPath || '未生成'}
-                                    </code>
-                                  </div>
-                                  {selectedSchedule.webhookTrigger?.endpointPath ? (
-                                    <Button
-                                      type="button"
-                                      variant="ghost"
-                                      size="sm"
-                                      onClick={() =>
-                                        void handleCopyEndpoint(
-                                          selectedSchedule.webhookTrigger?.endpointPath ?? '',
-                                        )
-                                      }
-                                    >
-                                      {copiedEndpoint ? (
-                                        <Check className="size-3.5 text-primary" strokeWidth={2} />
-                                      ) : (
-                                        <Copy className="size-3.5" strokeWidth={1.75} />
-                                      )}
-                                      <span>{copiedEndpoint ? '已复制' : '复制路径'}</span>
-                                    </Button>
-                                  ) : null}
-                                </div>
-
-                                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/70 bg-muted/30 px-3 py-2">
-                                  <div>
-                                    <div className="text-[11.5px] text-muted-foreground">
-                                      密钥状态（仅展示尾号，明文永不二次回显）
-                                    </div>
-                                    <div className="mt-0.5 text-[12.5px] text-foreground">
-                                      {selectedSchedule.webhookTrigger?.secretConfigured
-                                        ? `已签发 · 尾号 ****${selectedSchedule.webhookTrigger.secretHint}`
-                                        : '尚未配置密钥'}
-                                    </div>
-                                  </div>
+                                {selectedSchedule.webhookTrigger?.endpointPath ? (
                                   <Button
                                     type="button"
-                                    variant="outline"
+                                    variant="ghost"
                                     size="sm"
-                                    data-slot="automation-rotate-secret-btn"
-                                    disabled={mutating}
-                                    onClick={() => void handleRotateSecret(selectedSchedule)}
+                                    onClick={() =>
+                                      void handleCopyEndpoint(
+                                        selectedSchedule.webhookTrigger?.endpointPath ?? '',
+                                      )
+                                    }
                                   >
-                                    <KeyRound className="size-3.5" strokeWidth={1.75} />
-                                    <span>轮换密钥</span>
+                                    {copiedEndpoint ? (
+                                      <Check className="size-3.5 text-primary" strokeWidth={2} />
+                                    ) : (
+                                      <Copy className="size-3.5" strokeWidth={1.75} />
+                                    )}
+                                    <span>{copiedEndpoint ? '已复制' : '复制路径'}</span>
                                   </Button>
+                                ) : null}
+                              </div>
+
+                              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-muted/35 px-3.5 py-2.5">
+                                <div>
+                                  <div className="text-[11.5px] text-muted-foreground">
+                                    密钥状态（仅展示尾号，明文永不二次回显）
+                                  </div>
+                                  <div className="mt-0.5 text-[12.5px] text-foreground">
+                                    {selectedSchedule.webhookTrigger?.secretConfigured
+                                      ? `已签发 · 尾号 ****${selectedSchedule.webhookTrigger.secretHint}`
+                                      : '尚未配置密钥'}
+                                  </div>
                                 </div>
-                              </div>
-                            ) : null}
-                          </div>
-                        </section>
-
-                        {/* 对话与模型路由卡片 */}
-                        <section className="rounded-xl border border-border/75 bg-card p-4 shadow-2xs">
-                          <h3 className="text-[13px] font-medium text-foreground">对话与执行配置</h3>
-                          <div className="mt-3 grid grid-cols-1 gap-3 text-[12.5px] sm:grid-cols-2">
-                            <div>
-                              <div className="text-[11.5px] text-muted-foreground">对话方式</div>
-                              <div className="mt-0.5 text-foreground">
-                                {selectedSchedule.sessionMode === 'existing_session'
-                                  ? '追加到已有对话（对话忙碌时自动跳过）'
-                                  : '每次新建独立对话'}
+                                <Button
+                                  type="button"
+                                  variant="outline"
+                                  size="sm"
+                                  data-slot="automation-rotate-secret-btn"
+                                  disabled={mutating}
+                                  onClick={() => void handleRotateSecret(selectedSchedule)}
+                                >
+                                  <KeyRound className="size-3.5" strokeWidth={1.75} />
+                                  <span>轮换密钥</span>
+                                </Button>
                               </div>
                             </div>
+                          ) : null}
+                        </div>
+                      </section>
 
-                            {selectedSchedule.sessionMode === 'existing_session' ? (
-                              <div>
-                                <div className="text-[11.5px] text-muted-foreground">目标对话</div>
-                                <div className="mt-0.5 flex items-center gap-2">
-                                  <span className="truncate text-foreground">
-                                    {resolvedSessionTitle || '未指定'}
-                                  </span>
-                                  {selectedSchedule.targetSessionId ? (
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        handleOpenSession(selectedSchedule.targetSessionId)
-                                      }
-                                      className="shrink-0 text-[12px] text-primary hover:underline cursor-pointer"
-                                    >
-                                      前往
-                                    </button>
-                                  ) : null}
-                                </div>
-                              </div>
-                            ) : null}
-
-                            <div>
-                              <div className="text-[11.5px] text-muted-foreground">工作目录</div>
-                              <div className="mt-0.5 truncate text-foreground select-text">
-                                {selectedSchedule.workspaceRoot || '跟随节点默认'}
-                              </div>
-                            </div>
-
-                            <div>
-                              <div className="text-[11.5px] text-muted-foreground">
-                                执行引擎与模型
-                              </div>
-                              <div className="mt-0.5 text-foreground">
-                                {resolvedEngineLabel}
-                                {selectedSchedule.modelId ? ` · ${selectedSchedule.modelId}` : ''}
-                              </div>
-                            </div>
-
-                            <div>
-                              <div className="text-[11.5px] text-muted-foreground">失败重试次数</div>
-                              <div className="mt-0.5 text-foreground">
-                                {selectedSchedule.maxRetries > 0
-                                  ? `最多重试 ${selectedSchedule.maxRetries} 次`
-                                  : '不自动重试'}
-                              </div>
-                            </div>
-
-                            <div>
-                              <div className="text-[11.5px] text-muted-foreground">最近更新</div>
-                              <div className="mt-0.5 text-foreground">
-                                {formatAutomationTimestamp(selectedSchedule.updatedUnixMs)}
-                              </div>
+                      {/* 3. 对话与执行配置：纯净无边框双列键值流 */}
+                      <section className="space-y-3">
+                        <h3 className="text-[12px] font-medium text-muted-foreground">
+                          对话与执行配置
+                        </h3>
+                        <div className="grid grid-cols-1 gap-x-8 gap-y-4 text-[13px] sm:grid-cols-2">
+                          <div className="space-y-1">
+                            <div className="text-[11.5px] text-muted-foreground">对话方式</div>
+                            <div className="text-foreground">
+                              {selectedSchedule.sessionMode === 'existing_session'
+                                ? '追加到已有对话（对话忙碌时自动跳过）'
+                                : '每次新建独立对话'}
                             </div>
                           </div>
-                        </section>
 
-                        {/* 任务指令内容卡片 */}
-                        <section className="rounded-xl border border-border/75 bg-card p-4 shadow-2xs">
-                          <h3 className="text-[13px] font-medium text-foreground">任务指令</h3>
-                          <pre className="mt-2.5 whitespace-pre-wrap break-words rounded-lg bg-muted/40 p-3 font-sans text-[13px] leading-relaxed text-foreground select-text">
-                            {selectedSchedule.instructionText || '（未填写指令）'}
-                          </pre>
-                        </section>
-                      </>
-                    ) : (
-                      <AutomationRunHistoryList
-                        runs={selectedRuns}
-                        loading={isSelectedRunsLoading}
-                        hasMore={Boolean(selectedNextCursor)}
-                        runDetailById={runDetailById}
-                        runDetailLoadingId={runDetailLoadingId}
-                        onLoadDetail={(runId) => void loadRunDetail(runId)}
-                        onLoadMore={() =>
-                          void loadRuns(selectedSchedule.scheduleId, {
-                            cursor: selectedNextCursor,
-                            append: true,
-                          })
-                        }
-                        onOpenSession={handleOpenSession}
-                      />
-                    )}
-                  </div>
-                </div>
-              </m.div>
+                          {selectedSchedule.sessionMode === 'existing_session' ? (
+                            <div className="space-y-1">
+                              <div className="text-[11.5px] text-muted-foreground">目标对话</div>
+                              <div className="flex items-center gap-2">
+                                <span className="truncate text-foreground">
+                                  {resolvedSessionTitle || '未指定'}
+                                </span>
+                                {selectedSchedule.targetSessionId ? (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      handleOpenSession(selectedSchedule.targetSessionId)
+                                    }
+                                    className="shrink-0 text-[12px] text-primary hover:underline cursor-pointer"
+                                  >
+                                    前往
+                                  </button>
+                                ) : null}
+                              </div>
+                            </div>
+                          ) : null}
+
+                          <div className="space-y-1">
+                            <div className="text-[11.5px] text-muted-foreground">工作目录</div>
+                            <div
+                              title={selectedSchedule.workspaceRoot || undefined}
+                              className="truncate text-foreground select-text"
+                            >
+                              {selectedSchedule.workspaceRoot || '跟随节点默认'}
+                            </div>
+                          </div>
+
+                          <div className="space-y-1">
+                            <div className="text-[11.5px] text-muted-foreground">
+                              执行引擎与模型
+                            </div>
+                            <div className="text-foreground">
+                              {resolvedEngineLabel}
+                              {selectedSchedule.modelId ? ` · ${selectedSchedule.modelId}` : ''}
+                            </div>
+                          </div>
+
+                          <div className="space-y-1">
+                            <div className="text-[11.5px] text-muted-foreground">失败重试次数</div>
+                            <div className="text-foreground">
+                              {selectedSchedule.maxRetries > 0
+                                ? `最多重试 ${selectedSchedule.maxRetries} 次`
+                                : '不自动重试'}
+                            </div>
+                          </div>
+
+                          <div className="space-y-1">
+                            <div className="text-[11.5px] text-muted-foreground">最近更新</div>
+                            <div className="font-mono text-[12.5px] tabular-nums text-foreground">
+                              {formatAutomationTimestamp(selectedSchedule.updatedUnixMs)}
+                            </div>
+                          </div>
+                        </div>
+                      </section>
+                    </div>
+                  ) : (
+                    <AutomationRunHistoryList
+                      runs={selectedRuns}
+                      loading={isSelectedRunsLoading}
+                      hasMore={Boolean(selectedNextCursor)}
+                      runDetailById={runDetailById}
+                      runDetailLoadingId={runDetailLoadingId}
+                      onLoadDetail={(runId) => void loadRunDetail(runId)}
+                      onLoadMore={() =>
+                        void loadRuns(selectedSchedule.scheduleId, {
+                          cursor: selectedNextCursor,
+                          append: true,
+                        })
+                      }
+                      onOpenSession={handleOpenSession}
+                    />
+                  )}
+                </m.div>
+              </div>
             ) : (
               <div className="flex min-h-0 flex-1 flex-col items-center justify-center p-8 text-center">
                 <CalendarClock
-                  className="size-10 text-muted-foreground/60"
+                  className="size-10 text-muted-foreground/50"
                   strokeWidth={1.5}
                   aria-hidden="true"
                 />
@@ -917,7 +971,7 @@ export const AutomationCanvas: React.FC = () => {
         </div>
       )}
 
-      {/* 新建 / 编辑弹窗 */}
+      {/* 新建 / 编辑弹窗（无 header/footer 一体式单表面） */}
       <AutomationFormModal
         open={formOpen}
         editingSchedule={editingSchedule}
@@ -943,16 +997,16 @@ export const AutomationCanvas: React.FC = () => {
         }
       />
 
-      {/* 删除确认弹窗 */}
+      {/* 删除确认弹窗（无 header/footer 一体式单表面） */}
       <Dialog open={Boolean(deleteTarget)} onOpenChange={(next) => !next && setDeleteTarget(null)}>
-        <DialogContent className="max-w-sm select-none">
-          <DialogHeader>
-            <DialogTitle>确认删除自动化计划</DialogTitle>
-            <DialogDescription>
+        <DialogContent className="max-w-sm gap-4 p-6 select-none">
+          <div className="space-y-1.5 pr-6">
+            <DialogTitle className="text-[15.5px] font-medium">确认删除自动化计划</DialogTitle>
+            <DialogDescription className="text-[12.5px] leading-relaxed text-muted-foreground">
               删除「{deleteTarget?.title || '未命名计划'}」后，该计划将不再触发执行。已有对话内容不受影响。
             </DialogDescription>
-          </DialogHeader>
-          <DialogFooter>
+          </div>
+          <div className="flex items-center justify-end gap-2 pt-1">
             <Button type="button" variant="ghost" size="sm" onClick={() => setDeleteTarget(null)}>
               取消
             </Button>
@@ -965,7 +1019,7 @@ export const AutomationCanvas: React.FC = () => {
             >
               确认删除
             </Button>
-          </DialogFooter>
+          </div>
         </DialogContent>
       </Dialog>
     </div>

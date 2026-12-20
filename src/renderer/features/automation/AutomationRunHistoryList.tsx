@@ -18,6 +18,7 @@ import type {
 } from '@shared/types/index';
 import { Button } from '@/components/ui/button';
 import { StatusMicroBadge } from '@/components/ui/status-badge';
+import { VelvetCollapse } from '@/components/ui/velvet-collapse';
 import { cn } from '@/lib/utils';
 import {
   TRIGGER_KIND_LABEL,
@@ -38,7 +39,7 @@ export interface AutomationRunHistoryListProps {
 }
 
 /**
- * `[Renderer]` 展示单条自动化计划的历史运行列表、状态徽章、尝试明细与关联对话跳转。
+ * `[Renderer]` 展示单条自动化计划的历史运行列表、状态徽章、丝绒折叠尝试明细与关联对话跳转。
  */
 export const AutomationRunHistoryList: React.FC<AutomationRunHistoryListProps> = ({
   runs,
@@ -88,7 +89,7 @@ export const AutomationRunHistoryList: React.FC<AutomationRunHistoryListProps> =
     return (
       <div
         data-slot="automation-runs-empty"
-        className="flex flex-col items-center justify-center rounded-xl border border-dashed border-border/80 bg-card/40 px-6 py-12 text-center"
+        className="flex flex-col items-center justify-center rounded-xl bg-muted/30 px-6 py-12 text-center"
       >
         <span
           aria-hidden="true"
@@ -105,7 +106,7 @@ export const AutomationRunHistoryList: React.FC<AutomationRunHistoryListProps> =
   }
 
   return (
-    <div data-slot="automation-run-history" className="space-y-2.5 select-none">
+    <div data-slot="automation-run-history" className="space-y-1.5 select-none">
       {runs.map((run) => {
         const status = getRunStatusPresentation(run.state);
         const expanded = expandedRunIds.has(run.runId);
@@ -117,7 +118,10 @@ export const AutomationRunHistoryList: React.FC<AutomationRunHistoryListProps> =
           <div
             key={run.runId}
             data-slot="automation-run-row"
-            className="overflow-hidden rounded-xl border border-border/80 bg-card tx-fast"
+            className={cn(
+              'rounded-xl tx-fast',
+              expanded ? 'bg-muted/35' : 'bg-muted/20 hover:bg-muted/40',
+            )}
           >
             <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5">
               <button
@@ -144,16 +148,16 @@ export const AutomationRunHistoryList: React.FC<AutomationRunHistoryListProps> =
                   {status.label}
                 </StatusMicroBadge>
 
-                <span className="rounded-sm bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground">
+                <span className="text-[11.5px] text-muted-foreground">
                   {TRIGGER_KIND_LABEL[run.source] ?? '自动触发'}
                 </span>
 
-                <span className="truncate text-[12.5px] text-foreground">
+                <span className="truncate font-mono text-[12px] tabular-nums text-foreground">
                   {formatAutomationTimestamp(triggerTime)}
                 </span>
 
                 {run.durationMs > 0 ? (
-                  <span className="inline-flex shrink-0 items-center gap-1 text-[11.5px] text-muted-foreground">
+                  <span className="inline-flex shrink-0 items-center gap-1 font-mono text-[11.5px] tabular-nums text-muted-foreground">
                     <Clock className="size-3" strokeWidth={1.75} aria-hidden="true" />
                     {formatAutomationDuration(run.durationMs)}
                   </span>
@@ -183,19 +187,19 @@ export const AutomationRunHistoryList: React.FC<AutomationRunHistoryListProps> =
             </div>
 
             {run.reasonMessage ? (
-              <div className="border-t border-border/50 bg-muted/25 px-3.5 py-2 text-[12px] leading-relaxed text-muted-foreground select-text">
+              <div className="px-9 pb-2.5 text-[12px] leading-relaxed text-muted-foreground select-text">
                 {run.reasonMessage}
               </div>
             ) : null}
 
             {run.state === 'retry_wait' && run.retryUnixMs > 0 ? (
-              <div className="border-t border-border/50 bg-amber/8 px-3.5 py-1.5 text-[11.5px] text-amber">
+              <div className="px-9 pb-2.5 text-[11.5px] text-amber">
                 预计于 {formatAutomationTimestamp(run.retryUnixMs)} 自动重试（已尝试 {run.attemptNo}/{run.maxRetries + 1} 次）
               </div>
             ) : null}
 
-            {expanded ? (
-              <div className="border-t border-border/60 bg-background/50 px-4 py-3">
+            <VelvetCollapse open={expanded} lazyMount>
+              <div className="px-9 pt-0.5 pb-3.5">
                 {loadingDetail && !detail ? (
                   <div className="flex items-center gap-2 text-[12px] text-muted-foreground">
                     <Loader2 className="size-3.5 animate-spin" strokeWidth={1.75} aria-hidden="true" />
@@ -212,7 +216,7 @@ export const AutomationRunHistoryList: React.FC<AutomationRunHistoryListProps> =
                         return (
                           <div
                             key={`${attempt.runId}-${attempt.attemptNo}`}
-                            className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/60 bg-card/80 px-3 py-2 text-[12px]"
+                            className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-background/70 px-3 py-2 text-[12px]"
                           >
                             <div className="flex min-w-0 items-center gap-2">
                               <span className="font-medium text-foreground">
@@ -221,13 +225,15 @@ export const AutomationRunHistoryList: React.FC<AutomationRunHistoryListProps> =
                               <StatusMicroBadge tone={attemptStatus.tone}>
                                 {attemptStatus.label}
                               </StatusMicroBadge>
-                              <span className="text-muted-foreground">
+                              <span className="font-mono text-[11.5px] tabular-nums text-muted-foreground">
                                 {formatAutomationTimestamp(attempt.startedUnixMs)}
                               </span>
                             </div>
                             <div className="flex items-center gap-3 text-[11.5px] text-muted-foreground">
                               {attempt.durationMs > 0 ? (
-                                <span>耗时 {formatAutomationDuration(attempt.durationMs)}</span>
+                                <span className="font-mono tabular-nums">
+                                  耗时 {formatAutomationDuration(attempt.durationMs)}
+                                </span>
                               ) : null}
                               {attempt.reasonMessage ? (
                                 <span
@@ -252,16 +258,16 @@ export const AutomationRunHistoryList: React.FC<AutomationRunHistoryListProps> =
                   </div>
                 )}
               </div>
-            ) : null}
+            </VelvetCollapse>
           </div>
         );
       })}
 
       {hasMore ? (
-        <div className="flex justify-center pt-1">
+        <div className="flex justify-center pt-1.5">
           <Button
             type="button"
-            variant="outline"
+            variant="ghost"
             size="sm"
             disabled={loading}
             onClick={onLoadMore}
