@@ -2216,6 +2216,10 @@ function serializeConnectModelDefinition(model: ModelDefinitionInput): Record<st
     inputLimit: model.inputLimit !== undefined ? String(model.inputLimit) : '0',
     status: model.status ?? '',
     canonicalId: model.canonicalId ?? '',
+    catalogRef: model.catalogRef ?? '',
+    matchSource: model.matchSource ?? '',
+    cachedContextWindow:
+      model.cachedContextWindow !== undefined ? String(model.cachedContextWindow) : '0',
   };
 }
 
@@ -2485,6 +2489,7 @@ export async function resolveModelMetadataViaConnect(
     .map((q) => ({
       providerId: q.providerId?.trim() ?? '',
       modelId: q.modelId.trim(),
+      accountId: q.accountId?.trim() ?? '',
     }));
   if (queries.length === 0 && !req?.refreshCatalog) {
     return normalizeResolveModelMetadataResponse(undefined);
@@ -2695,6 +2700,7 @@ export async function saveHarnessThirdPartyModelsViaConnect(
         isDefault: Boolean(m.isDefault),
         reasoningEffort: m.reasoningEffort ?? '',
         description: m.description ?? '',
+        contextWindow: m.contextWindow !== undefined ? String(m.contextWindow) : '0',
       })),
       ...(req.claudeSlots
         ? {
@@ -2714,6 +2720,81 @@ export async function saveHarnessThirdPartyModelsViaConnect(
   return {
     config: res.config ? normalizeHarnessThirdPartyModelsConfig(res.config) : null,
   };
+}
+
+/** 在远端节点标准模型目录缓存中检索与计算推荐映射候选（`design/0069`）。 @internal */
+export async function searchModelCatalogViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req: import('@shared/types/index').SearchModelCatalogInput,
+): Promise<import('@shared/types/index').SearchModelCatalogResponse__Output> {
+  const { normalizeSearchModelCatalogResponse } = await import('@shared/types/index');
+  const res = await invokeConnectUnary<Record<string, unknown>, Record<string, unknown>>(
+    endpoint,
+    'verdor.core.v1.ConfigService',
+    'SearchModelCatalog',
+    {
+      query: req?.query ?? '',
+      hintProviderId: req?.hintProviderId ?? '',
+      hintModelId: req?.hintModelId ?? '',
+      ...(req?.limit !== undefined ? { limit: req.limit } : {}),
+    },
+  );
+  return normalizeSearchModelCatalogResponse(res);
+}
+
+/** 聚合返回远端节点各引擎未识别上下文模型与已登记映射台账（`design/0069`）。 @internal */
+export async function listModelRegistryOverviewViaConnect(
+  endpoint: ConnectEndpointConfig,
+): Promise<import('@shared/types/index').ListModelRegistryOverviewResponse__Output> {
+  const { normalizeListModelRegistryOverviewResponse } = await import('@shared/types/index');
+  const res = await invokeConnectUnary<Record<string, unknown>, Record<string, unknown>>(
+    endpoint,
+    'verdor.core.v1.ConfigService',
+    'ListModelRegistryOverview',
+    {},
+  );
+  return normalizeListModelRegistryOverviewResponse(res);
+}
+
+/** 新增或更新远端节点模型上下文/标准目录映射绑定（`design/0069`）。 @internal */
+export async function upsertModelCatalogBindingViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req: import('@shared/types/index').UpsertModelCatalogBindingInput,
+): Promise<import('@shared/types/index').UpsertModelCatalogBindingResponse__Output> {
+  const { normalizeModelCatalogBinding } = await import('@shared/types/index');
+  const res = await invokeConnectUnary<Record<string, unknown>, { binding?: Record<string, unknown> }>(
+    endpoint,
+    'verdor.core.v1.ConfigService',
+    'UpsertModelCatalogBinding',
+    {
+      binding: {
+        bindingId: req.bindingId ?? '',
+        scopeProviderId: req.scopeProviderId ?? '',
+        accountId: req.accountId ?? '',
+        modelId: req.modelId,
+        displayName: req.displayName ?? '',
+        catalogRef: req.catalogRef ?? '',
+        contextWindow: req.contextWindow !== undefined ? String(req.contextWindow) : '0',
+      },
+    },
+  );
+  return {
+    binding: res.binding ? normalizeModelCatalogBinding(res.binding) : null,
+  };
+}
+
+/** 移除远端节点指定模型上下文/标准目录映射绑定（`design/0069`）。 @internal */
+export async function deleteModelCatalogBindingViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req: import('@shared/types/index').DeleteModelCatalogBindingInput,
+): Promise<import('@shared/types/index').DeleteModelCatalogBindingResponse__Output> {
+  const res = await invokeConnectUnary<Record<string, unknown>, { deleted?: boolean }>(
+    endpoint,
+    'verdor.core.v1.ConfigService',
+    'DeleteModelCatalogBinding',
+    { bindingId: req.bindingId },
+  );
+  return { deleted: Boolean(res?.deleted) };
 }
 
 /** 新增或更新远端节点自定义外部编码助手（脱敏仅回传 `envKeys`）。 @internal */

@@ -4,9 +4,11 @@
 export interface ModelMetadataQuery {
   'providerId'?: (string);
   'modelId'?: (string);
+  'accountId'?: (string);
 }
 
 export interface ModelMetadataQuery__Output {
   'providerId': (string);
   'modelId': (string);
+  'accountId': (string);
 }

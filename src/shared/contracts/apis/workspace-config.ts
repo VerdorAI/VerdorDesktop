@@ -23,6 +23,8 @@ import type {
   DeleteHarnessAccountResponse__Output,
   DeleteMcpServerInput,
   DeleteMcpServerResult,
+  DeleteModelCatalogBindingInput,
+  DeleteModelCatalogBindingResponse__Output,
   DeleteModelProviderInput,
   DeleteModelProviderResponse__Output,
   DeleteProviderAuthInput,
@@ -52,6 +54,7 @@ import type {
   ListGitCommitsResponse__Output,
   ListHarnessAccountsInput,
   ListHarnessAccountsResponse__Output,
+  ListModelRegistryOverviewResponse__Output,
   ListSkillsInput,
   McpServerSummaryDto,
   MentionCandidate__Output,
@@ -73,6 +76,8 @@ import type {
   SaveHarnessThirdPartyModelsResponse__Output,
   ScanLocalSkillsInput,
   ScanLocalSkillsResult,
+  SearchModelCatalogInput,
+  SearchModelCatalogResponse__Output,
   SerializedBackgroundFrame,
   SessionServerFrame__Output,
   SessionSnapshotRefreshEvent,
@@ -100,6 +105,8 @@ import type {
   UpdateSettingsInput,
   UpsertCustomAcpProviderInput,
   UpsertMcpServerInput,
+  UpsertModelCatalogBindingInput,
+  UpsertModelCatalogBindingResponse__Output,
   UpsertModelProviderInput,
   WatchWorkspaceDirsInput,
   WatchWorkspaceDirsResponse__Output,
@@ -325,6 +332,18 @@ export interface ConfigDesktopApi {
   saveHarnessThirdPartyModels?(
     req: SaveHarnessThirdPartyModelsInput,
   ): Promise<SaveHarnessThirdPartyModelsResponse__Output>;
+  /** 在本地标准模型目录缓存中检索与计算推荐映射候选（`design/0069`）。 */
+  searchModelCatalog?(req: SearchModelCatalogInput): Promise<SearchModelCatalogResponse__Output>;
+  /** 聚合返回各引擎未识别上下文模型与已登记映射台账（`design/0069`）。 */
+  listModelRegistryOverview?(): Promise<ListModelRegistryOverviewResponse__Output>;
+  /** 新增或更新模型上下文/标准目录映射绑定（`design/0069`）。 */
+  upsertModelCatalogBinding?(
+    req: UpsertModelCatalogBindingInput,
+  ): Promise<UpsertModelCatalogBindingResponse__Output>;
+  /** 移除指定模型上下文/标准目录映射绑定（`design/0069`）。 */
+  deleteModelCatalogBinding?(
+    req: DeleteModelCatalogBindingInput,
+  ): Promise<DeleteModelCatalogBindingResponse__Output>;
 
   /** 更新全局默认模型、思考深度与 Bamboo 平台内置高阶能力配置。 */
   updateSettings?(req: UpdateSettingsInput): Promise<GetConfigSummaryResponse__Output>;
@@ -416,6 +435,18 @@ export interface ConfigWriteBridge {
   saveHarnessThirdPartyModels?(
     req: SaveHarnessThirdPartyModelsInput,
   ): Promise<SaveHarnessThirdPartyModelsResponse__Output>;
+  /** 在本地标准模型目录缓存中检索与计算推荐映射候选（`design/0069`）。 */
+  searchModelCatalog?(req: SearchModelCatalogInput): Promise<SearchModelCatalogResponse__Output>;
+  /** 聚合返回各引擎未识别上下文模型与已登记映射台账（`design/0069`）。 */
+  listModelRegistryOverview?(): Promise<ListModelRegistryOverviewResponse__Output>;
+  /** 新增或更新模型上下文/标准目录映射绑定（`design/0069`）。 */
+  upsertModelCatalogBinding?(
+    req: UpsertModelCatalogBindingInput,
+  ): Promise<UpsertModelCatalogBindingResponse__Output>;
+  /** 移除指定模型上下文/标准目录映射绑定（`design/0069`）。 */
+  deleteModelCatalogBinding?(
+    req: DeleteModelCatalogBindingInput,
+  ): Promise<DeleteModelCatalogBindingResponse__Output>;
   /** 更新全局默认模型、思考深度与 Bamboo 平台内置高阶能力配置。 */
   updateSettings(req: UpdateSettingsInput): Promise<GetConfigSummaryResponse__Output>;
   /** 新增或更新模型服务商端点与模型列表配置。 */

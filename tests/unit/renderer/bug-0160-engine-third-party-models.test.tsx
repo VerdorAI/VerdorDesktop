@@ -110,6 +110,11 @@ describe('BUG 0160 · 引擎详情页第三方模型配置读取、编辑与 Wri
           provider_id: 'my_relay',
           is_default: true,
           reasoning_effort: 'high',
+          context_window: '131072',
+          catalog_ref: 'deepseek/deepseek-chat',
+          match_source: 'native_codex',
+          effective_context_window: '131072',
+          cached_display_name: 'DeepSeek Chat',
         },
       ],
       claude_slots: {
@@ -127,6 +132,11 @@ describe('BUG 0160 · 引擎详情页第三方模型配置读取、编辑与 Wri
     expect(normalized.providers[0].inlineTokenHint).toBe('sk-****9999');
     expect(normalized.providers[0].inlineToken).toBe('');
     expect(normalized.models[0].modelId).toBe('deepseek-chat');
+    expect(normalized.models[0].contextWindow).toBe('131072');
+    expect(normalized.models[0].catalogRef).toBe('deepseek/deepseek-chat');
+    expect(normalized.models[0].matchSource).toBe('native_codex');
+    expect(normalized.models[0].effectiveContextWindow).toBe('131072');
+    expect(normalized.models[0].cachedDisplayName).toBe('DeepSeek Chat');
     expect(normalized.claudeSlots?.sonnetModel).toBe('kimi-k2');
 
     const draft = hydrateThirdPartyModelsDraft(normalized);
@@ -134,6 +144,11 @@ describe('BUG 0160 · 引擎详情页第三方模型配置读取、编辑与 Wri
     expect(draft.defaultModel).toBe('deepseek-chat');
     expect(draft.providers[0].inlineToken).toBe('');
     expect(draft.providers[0].clearInlineToken).toBe(false);
+    expect(draft.models[0].contextWindow).toBe(131072);
+    expect(draft.models[0].catalogRef).toBe('deepseek/deepseek-chat');
+    expect(draft.models[0].matchSource).toBe('native_codex');
+    expect(draft.models[0].effectiveContextWindow).toBe(131072);
+    expect(draft.models[0].cachedDisplayName).toBe('DeepSeek Chat');
   });
 
   it('仅在 Codex 与 Claude Code 引擎详情页挂载第三方模型配置区块，保持 Antigravity/Pi 清爽', () => {
@@ -178,6 +193,25 @@ describe('BUG 0160 · 引擎详情页第三方模型配置读取、编辑与 Wri
     expect(claudeHtml).toContain('claude-slots-toggle');
     expect(claudeHtml).not.toContain('默认模型');
 
+    const piHtml = renderToStaticMarkup(
+      <EngineDetailView
+        harness={makeHarness({
+          id: 'pi',
+          kind: 'HARNESS_KIND_PI',
+          displayName: 'Pi',
+          multiAccountSupport: 'HARNESS_MULTI_ACCOUNT_SUPPORT_UNSUPPORTED',
+        })}
+        configEntry={null}
+        onBack={() => {}}
+        onOpenAuth={() => {}}
+        onMutated={() => {}}
+      />,
+    );
+    expect(piHtml).not.toContain('engine-third-party-models-');
+    expect(piHtml).toContain('pi-models-context-section');
+    expect(piHtml).toContain('本机模型与上下文映射');
+    expect(piHtml).not.toContain('默认模型');
+
     const agyHtml = renderToStaticMarkup(
       <EngineDetailView
         harness={makeHarness({
@@ -192,6 +226,7 @@ describe('BUG 0160 · 引擎详情页第三方模型配置读取、编辑与 Wri
       />,
     );
     expect(agyHtml).not.toContain('engine-third-party-models-');
+    expect(agyHtml).not.toContain('pi-models-context-section');
   });
 
   it('多账号模式下渲染账号切换选择器，单账号零额外噪音', () => {

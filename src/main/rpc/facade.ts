@@ -1374,6 +1374,37 @@ export class VerdorRpcFacade extends EventEmitter {
     return this.configService.saveHarnessThirdPartyModels(req, nodeId);
   }
 
+  /** 在本地标准模型目录缓存中检索与计算推荐候选，详见 {@link ConfigRpcService.searchModelCatalog}。 */
+  public searchModelCatalog(
+    req: import('../../shared/types').SearchModelCatalogInput,
+    nodeId?: string,
+  ): Promise<import('../../shared/types').SearchModelCatalogResponse__Output> {
+    return this.configService.searchModelCatalog(req, nodeId);
+  }
+
+  /** 聚合返回各引擎未识别上下文模型与已登记映射台账，详见 {@link ConfigRpcService.listModelRegistryOverview}。 */
+  public listModelRegistryOverview(
+    nodeId?: string,
+  ): Promise<import('../../shared/types').ListModelRegistryOverviewResponse__Output> {
+    return this.configService.listModelRegistryOverview(nodeId);
+  }
+
+  /** 新增或更新模型上下文/标准目录映射绑定，详见 {@link ConfigRpcService.upsertModelCatalogBinding}。 */
+  public upsertModelCatalogBinding(
+    req: import('../../shared/types').UpsertModelCatalogBindingInput,
+    nodeId?: string,
+  ): Promise<import('../../shared/types').UpsertModelCatalogBindingResponse__Output> {
+    return this.configService.upsertModelCatalogBinding(req, nodeId);
+  }
+
+  /** 移除指定模型上下文/标准目录映射绑定，详见 {@link ConfigRpcService.deleteModelCatalogBinding}。 */
+  public deleteModelCatalogBinding(
+    req: import('../../shared/types').DeleteModelCatalogBindingInput,
+    nodeId?: string,
+  ): Promise<import('../../shared/types').DeleteModelCatalogBindingResponse__Output> {
+    return this.configService.deleteModelCatalogBinding(req, nodeId);
+  }
+
   /** 获取节点身份标识，详见 {@link ConfigRpcService.getIdentity}。 */
   public getIdentity(nodeId?: string): Promise<GetIdentityResponse__Output> {
     return this.configService.getIdentity(nodeId);

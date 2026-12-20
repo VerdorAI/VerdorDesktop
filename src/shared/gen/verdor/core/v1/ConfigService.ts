@@ -10,6 +10,8 @@ import type { DeleteHarnessAccountRequest as _verdor_core_v1_DeleteHarnessAccoun
 import type { DeleteHarnessAccountResponse as _verdor_core_v1_DeleteHarnessAccountResponse, DeleteHarnessAccountResponse__Output as _verdor_core_v1_DeleteHarnessAccountResponse__Output } from '../../../verdor/core/v1/DeleteHarnessAccountResponse';
 import type { DeleteMcpServerRequest as _verdor_core_v1_DeleteMcpServerRequest, DeleteMcpServerRequest__Output as _verdor_core_v1_DeleteMcpServerRequest__Output } from '../../../verdor/core/v1/DeleteMcpServerRequest';
 import type { DeleteMcpServerResponse as _verdor_core_v1_DeleteMcpServerResponse, DeleteMcpServerResponse__Output as _verdor_core_v1_DeleteMcpServerResponse__Output } from '../../../verdor/core/v1/DeleteMcpServerResponse';
+import type { DeleteModelCatalogBindingRequest as _verdor_core_v1_DeleteModelCatalogBindingRequest, DeleteModelCatalogBindingRequest__Output as _verdor_core_v1_DeleteModelCatalogBindingRequest__Output } from '../../../verdor/core/v1/DeleteModelCatalogBindingRequest';
+import type { DeleteModelCatalogBindingResponse as _verdor_core_v1_DeleteModelCatalogBindingResponse, DeleteModelCatalogBindingResponse__Output as _verdor_core_v1_DeleteModelCatalogBindingResponse__Output } from '../../../verdor/core/v1/DeleteModelCatalogBindingResponse';
 import type { DeleteModelProviderRequest as _verdor_core_v1_DeleteModelProviderRequest, DeleteModelProviderRequest__Output as _verdor_core_v1_DeleteModelProviderRequest__Output } from '../../../verdor/core/v1/DeleteModelProviderRequest';
 import type { DeleteModelProviderResponse as _verdor_core_v1_DeleteModelProviderResponse, DeleteModelProviderResponse__Output as _verdor_core_v1_DeleteModelProviderResponse__Output } from '../../../verdor/core/v1/DeleteModelProviderResponse';
 import type { DeleteProviderAuthRequest as _verdor_core_v1_DeleteProviderAuthRequest, DeleteProviderAuthRequest__Output as _verdor_core_v1_DeleteProviderAuthRequest__Output } from '../../../verdor/core/v1/DeleteProviderAuthRequest';
@@ -32,6 +34,8 @@ import type { ListHarnessAccountsRequest as _verdor_core_v1_ListHarnessAccountsR
 import type { ListHarnessAccountsResponse as _verdor_core_v1_ListHarnessAccountsResponse, ListHarnessAccountsResponse__Output as _verdor_core_v1_ListHarnessAccountsResponse__Output } from '../../../verdor/core/v1/ListHarnessAccountsResponse';
 import type { ListMcpServersRequest as _verdor_core_v1_ListMcpServersRequest, ListMcpServersRequest__Output as _verdor_core_v1_ListMcpServersRequest__Output } from '../../../verdor/core/v1/ListMcpServersRequest';
 import type { ListMcpServersResponse as _verdor_core_v1_ListMcpServersResponse, ListMcpServersResponse__Output as _verdor_core_v1_ListMcpServersResponse__Output } from '../../../verdor/core/v1/ListMcpServersResponse';
+import type { ListModelRegistryOverviewRequest as _verdor_core_v1_ListModelRegistryOverviewRequest, ListModelRegistryOverviewRequest__Output as _verdor_core_v1_ListModelRegistryOverviewRequest__Output } from '../../../verdor/core/v1/ListModelRegistryOverviewRequest';
+import type { ListModelRegistryOverviewResponse as _verdor_core_v1_ListModelRegistryOverviewResponse, ListModelRegistryOverviewResponse__Output as _verdor_core_v1_ListModelRegistryOverviewResponse__Output } from '../../../verdor/core/v1/ListModelRegistryOverviewResponse';
 import type { ListProviderPresetsRequest as _verdor_core_v1_ListProviderPresetsRequest, ListProviderPresetsRequest__Output as _verdor_core_v1_ListProviderPresetsRequest__Output } from '../../../verdor/core/v1/ListProviderPresetsRequest';
 import type { ListProviderPresetsResponse as _verdor_core_v1_ListProviderPresetsResponse, ListProviderPresetsResponse__Output as _verdor_core_v1_ListProviderPresetsResponse__Output } from '../../../verdor/core/v1/ListProviderPresetsResponse';
 import type { ReconnectMcpServerRequest as _verdor_core_v1_ReconnectMcpServerRequest, ReconnectMcpServerRequest__Output as _verdor_core_v1_ReconnectMcpServerRequest__Output } from '../../../verdor/core/v1/ReconnectMcpServerRequest';
@@ -40,6 +44,8 @@ import type { ResolveModelMetadataRequest as _verdor_core_v1_ResolveModelMetadat
 import type { ResolveModelMetadataResponse as _verdor_core_v1_ResolveModelMetadataResponse, ResolveModelMetadataResponse__Output as _verdor_core_v1_ResolveModelMetadataResponse__Output } from '../../../verdor/core/v1/ResolveModelMetadataResponse';
 import type { SaveHarnessThirdPartyModelsRequest as _verdor_core_v1_SaveHarnessThirdPartyModelsRequest, SaveHarnessThirdPartyModelsRequest__Output as _verdor_core_v1_SaveHarnessThirdPartyModelsRequest__Output } from '../../../verdor/core/v1/SaveHarnessThirdPartyModelsRequest';
 import type { SaveHarnessThirdPartyModelsResponse as _verdor_core_v1_SaveHarnessThirdPartyModelsResponse, SaveHarnessThirdPartyModelsResponse__Output as _verdor_core_v1_SaveHarnessThirdPartyModelsResponse__Output } from '../../../verdor/core/v1/SaveHarnessThirdPartyModelsResponse';
+import type { SearchModelCatalogRequest as _verdor_core_v1_SearchModelCatalogRequest, SearchModelCatalogRequest__Output as _verdor_core_v1_SearchModelCatalogRequest__Output } from '../../../verdor/core/v1/SearchModelCatalogRequest';
+import type { SearchModelCatalogResponse as _verdor_core_v1_SearchModelCatalogResponse, SearchModelCatalogResponse__Output as _verdor_core_v1_SearchModelCatalogResponse__Output } from '../../../verdor/core/v1/SearchModelCatalogResponse';
 import type { SetDefaultHarnessAccountRequest as _verdor_core_v1_SetDefaultHarnessAccountRequest, SetDefaultHarnessAccountRequest__Output as _verdor_core_v1_SetDefaultHarnessAccountRequest__Output } from '../../../verdor/core/v1/SetDefaultHarnessAccountRequest';
 import type { SetDefaultHarnessAccountResponse as _verdor_core_v1_SetDefaultHarnessAccountResponse, SetDefaultHarnessAccountResponse__Output as _verdor_core_v1_SetDefaultHarnessAccountResponse__Output } from '../../../verdor/core/v1/SetDefaultHarnessAccountResponse';
 import type { SetHubRelayConfigRequest as _verdor_core_v1_SetHubRelayConfigRequest, SetHubRelayConfigRequest__Output as _verdor_core_v1_SetHubRelayConfigRequest__Output } from '../../../verdor/core/v1/SetHubRelayConfigRequest';
@@ -62,6 +68,8 @@ import type { UpsertCustomAcpProviderRequest as _verdor_core_v1_UpsertCustomAcpP
 import type { UpsertCustomAcpProviderResponse as _verdor_core_v1_UpsertCustomAcpProviderResponse, UpsertCustomAcpProviderResponse__Output as _verdor_core_v1_UpsertCustomAcpProviderResponse__Output } from '../../../verdor/core/v1/UpsertCustomAcpProviderResponse';
 import type { UpsertMcpServerRequest as _verdor_core_v1_UpsertMcpServerRequest, UpsertMcpServerRequest__Output as _verdor_core_v1_UpsertMcpServerRequest__Output } from '../../../verdor/core/v1/UpsertMcpServerRequest';
 import type { UpsertMcpServerResponse as _verdor_core_v1_UpsertMcpServerResponse, UpsertMcpServerResponse__Output as _verdor_core_v1_UpsertMcpServerResponse__Output } from '../../../verdor/core/v1/UpsertMcpServerResponse';
+import type { UpsertModelCatalogBindingRequest as _verdor_core_v1_UpsertModelCatalogBindingRequest, UpsertModelCatalogBindingRequest__Output as _verdor_core_v1_UpsertModelCatalogBindingRequest__Output } from '../../../verdor/core/v1/UpsertModelCatalogBindingRequest';
+import type { UpsertModelCatalogBindingResponse as _verdor_core_v1_UpsertModelCatalogBindingResponse, UpsertModelCatalogBindingResponse__Output as _verdor_core_v1_UpsertModelCatalogBindingResponse__Output } from '../../../verdor/core/v1/UpsertModelCatalogBindingResponse';
 import type { UpsertModelProviderRequest as _verdor_core_v1_UpsertModelProviderRequest, UpsertModelProviderRequest__Output as _verdor_core_v1_UpsertModelProviderRequest__Output } from '../../../verdor/core/v1/UpsertModelProviderRequest';
 import type { UpsertModelProviderResponse as _verdor_core_v1_UpsertModelProviderResponse, UpsertModelProviderResponse__Output as _verdor_core_v1_UpsertModelProviderResponse__Output } from '../../../verdor/core/v1/UpsertModelProviderResponse';
 
@@ -101,6 +109,15 @@ export interface ConfigServiceClient extends grpc.Client {
   deleteMcpServer(argument: _verdor_core_v1_DeleteMcpServerRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_DeleteMcpServerResponse__Output>): grpc.ClientUnaryCall;
   deleteMcpServer(argument: _verdor_core_v1_DeleteMcpServerRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_DeleteMcpServerResponse__Output>): grpc.ClientUnaryCall;
   deleteMcpServer(argument: _verdor_core_v1_DeleteMcpServerRequest, callback: grpc.requestCallback<_verdor_core_v1_DeleteMcpServerResponse__Output>): grpc.ClientUnaryCall;
+  
+  DeleteModelCatalogBinding(argument: _verdor_core_v1_DeleteModelCatalogBindingRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_DeleteModelCatalogBindingResponse__Output>): grpc.ClientUnaryCall;
+  DeleteModelCatalogBinding(argument: _verdor_core_v1_DeleteModelCatalogBindingRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_DeleteModelCatalogBindingResponse__Output>): grpc.ClientUnaryCall;
+  DeleteModelCatalogBinding(argument: _verdor_core_v1_DeleteModelCatalogBindingRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_DeleteModelCatalogBindingResponse__Output>): grpc.ClientUnaryCall;
+  DeleteModelCatalogBinding(argument: _verdor_core_v1_DeleteModelCatalogBindingRequest, callback: grpc.requestCallback<_verdor_core_v1_DeleteModelCatalogBindingResponse__Output>): grpc.ClientUnaryCall;
+  deleteModelCatalogBinding(argument: _verdor_core_v1_DeleteModelCatalogBindingRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_DeleteModelCatalogBindingResponse__Output>): grpc.ClientUnaryCall;
+  deleteModelCatalogBinding(argument: _verdor_core_v1_DeleteModelCatalogBindingRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_DeleteModelCatalogBindingResponse__Output>): grpc.ClientUnaryCall;
+  deleteModelCatalogBinding(argument: _verdor_core_v1_DeleteModelCatalogBindingRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_DeleteModelCatalogBindingResponse__Output>): grpc.ClientUnaryCall;
+  deleteModelCatalogBinding(argument: _verdor_core_v1_DeleteModelCatalogBindingRequest, callback: grpc.requestCallback<_verdor_core_v1_DeleteModelCatalogBindingResponse__Output>): grpc.ClientUnaryCall;
   
   DeleteModelProvider(argument: _verdor_core_v1_DeleteModelProviderRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_DeleteModelProviderResponse__Output>): grpc.ClientUnaryCall;
   DeleteModelProvider(argument: _verdor_core_v1_DeleteModelProviderRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_DeleteModelProviderResponse__Output>): grpc.ClientUnaryCall;
@@ -201,6 +218,15 @@ export interface ConfigServiceClient extends grpc.Client {
   listMcpServers(argument: _verdor_core_v1_ListMcpServersRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_ListMcpServersResponse__Output>): grpc.ClientUnaryCall;
   listMcpServers(argument: _verdor_core_v1_ListMcpServersRequest, callback: grpc.requestCallback<_verdor_core_v1_ListMcpServersResponse__Output>): grpc.ClientUnaryCall;
   
+  ListModelRegistryOverview(argument: _verdor_core_v1_ListModelRegistryOverviewRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_ListModelRegistryOverviewResponse__Output>): grpc.ClientUnaryCall;
+  ListModelRegistryOverview(argument: _verdor_core_v1_ListModelRegistryOverviewRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_ListModelRegistryOverviewResponse__Output>): grpc.ClientUnaryCall;
+  ListModelRegistryOverview(argument: _verdor_core_v1_ListModelRegistryOverviewRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_ListModelRegistryOverviewResponse__Output>): grpc.ClientUnaryCall;
+  ListModelRegistryOverview(argument: _verdor_core_v1_ListModelRegistryOverviewRequest, callback: grpc.requestCallback<_verdor_core_v1_ListModelRegistryOverviewResponse__Output>): grpc.ClientUnaryCall;
+  listModelRegistryOverview(argument: _verdor_core_v1_ListModelRegistryOverviewRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_ListModelRegistryOverviewResponse__Output>): grpc.ClientUnaryCall;
+  listModelRegistryOverview(argument: _verdor_core_v1_ListModelRegistryOverviewRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_ListModelRegistryOverviewResponse__Output>): grpc.ClientUnaryCall;
+  listModelRegistryOverview(argument: _verdor_core_v1_ListModelRegistryOverviewRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_ListModelRegistryOverviewResponse__Output>): grpc.ClientUnaryCall;
+  listModelRegistryOverview(argument: _verdor_core_v1_ListModelRegistryOverviewRequest, callback: grpc.requestCallback<_verdor_core_v1_ListModelRegistryOverviewResponse__Output>): grpc.ClientUnaryCall;
+  
   ListProviderPresets(argument: _verdor_core_v1_ListProviderPresetsRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_ListProviderPresetsResponse__Output>): grpc.ClientUnaryCall;
   ListProviderPresets(argument: _verdor_core_v1_ListProviderPresetsRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_ListProviderPresetsResponse__Output>): grpc.ClientUnaryCall;
   ListProviderPresets(argument: _verdor_core_v1_ListProviderPresetsRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_ListProviderPresetsResponse__Output>): grpc.ClientUnaryCall;
@@ -236,6 +262,15 @@ export interface ConfigServiceClient extends grpc.Client {
   saveHarnessThirdPartyModels(argument: _verdor_core_v1_SaveHarnessThirdPartyModelsRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_SaveHarnessThirdPartyModelsResponse__Output>): grpc.ClientUnaryCall;
   saveHarnessThirdPartyModels(argument: _verdor_core_v1_SaveHarnessThirdPartyModelsRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_SaveHarnessThirdPartyModelsResponse__Output>): grpc.ClientUnaryCall;
   saveHarnessThirdPartyModels(argument: _verdor_core_v1_SaveHarnessThirdPartyModelsRequest, callback: grpc.requestCallback<_verdor_core_v1_SaveHarnessThirdPartyModelsResponse__Output>): grpc.ClientUnaryCall;
+  
+  SearchModelCatalog(argument: _verdor_core_v1_SearchModelCatalogRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_SearchModelCatalogResponse__Output>): grpc.ClientUnaryCall;
+  SearchModelCatalog(argument: _verdor_core_v1_SearchModelCatalogRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_SearchModelCatalogResponse__Output>): grpc.ClientUnaryCall;
+  SearchModelCatalog(argument: _verdor_core_v1_SearchModelCatalogRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_SearchModelCatalogResponse__Output>): grpc.ClientUnaryCall;
+  SearchModelCatalog(argument: _verdor_core_v1_SearchModelCatalogRequest, callback: grpc.requestCallback<_verdor_core_v1_SearchModelCatalogResponse__Output>): grpc.ClientUnaryCall;
+  searchModelCatalog(argument: _verdor_core_v1_SearchModelCatalogRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_SearchModelCatalogResponse__Output>): grpc.ClientUnaryCall;
+  searchModelCatalog(argument: _verdor_core_v1_SearchModelCatalogRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_SearchModelCatalogResponse__Output>): grpc.ClientUnaryCall;
+  searchModelCatalog(argument: _verdor_core_v1_SearchModelCatalogRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_SearchModelCatalogResponse__Output>): grpc.ClientUnaryCall;
+  searchModelCatalog(argument: _verdor_core_v1_SearchModelCatalogRequest, callback: grpc.requestCallback<_verdor_core_v1_SearchModelCatalogResponse__Output>): grpc.ClientUnaryCall;
   
   SetDefaultHarnessAccount(argument: _verdor_core_v1_SetDefaultHarnessAccountRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_SetDefaultHarnessAccountResponse__Output>): grpc.ClientUnaryCall;
   SetDefaultHarnessAccount(argument: _verdor_core_v1_SetDefaultHarnessAccountRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_SetDefaultHarnessAccountResponse__Output>): grpc.ClientUnaryCall;
@@ -336,6 +371,15 @@ export interface ConfigServiceClient extends grpc.Client {
   upsertMcpServer(argument: _verdor_core_v1_UpsertMcpServerRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_UpsertMcpServerResponse__Output>): grpc.ClientUnaryCall;
   upsertMcpServer(argument: _verdor_core_v1_UpsertMcpServerRequest, callback: grpc.requestCallback<_verdor_core_v1_UpsertMcpServerResponse__Output>): grpc.ClientUnaryCall;
   
+  UpsertModelCatalogBinding(argument: _verdor_core_v1_UpsertModelCatalogBindingRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_UpsertModelCatalogBindingResponse__Output>): grpc.ClientUnaryCall;
+  UpsertModelCatalogBinding(argument: _verdor_core_v1_UpsertModelCatalogBindingRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_UpsertModelCatalogBindingResponse__Output>): grpc.ClientUnaryCall;
+  UpsertModelCatalogBinding(argument: _verdor_core_v1_UpsertModelCatalogBindingRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_UpsertModelCatalogBindingResponse__Output>): grpc.ClientUnaryCall;
+  UpsertModelCatalogBinding(argument: _verdor_core_v1_UpsertModelCatalogBindingRequest, callback: grpc.requestCallback<_verdor_core_v1_UpsertModelCatalogBindingResponse__Output>): grpc.ClientUnaryCall;
+  upsertModelCatalogBinding(argument: _verdor_core_v1_UpsertModelCatalogBindingRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_UpsertModelCatalogBindingResponse__Output>): grpc.ClientUnaryCall;
+  upsertModelCatalogBinding(argument: _verdor_core_v1_UpsertModelCatalogBindingRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_UpsertModelCatalogBindingResponse__Output>): grpc.ClientUnaryCall;
+  upsertModelCatalogBinding(argument: _verdor_core_v1_UpsertModelCatalogBindingRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_UpsertModelCatalogBindingResponse__Output>): grpc.ClientUnaryCall;
+  upsertModelCatalogBinding(argument: _verdor_core_v1_UpsertModelCatalogBindingRequest, callback: grpc.requestCallback<_verdor_core_v1_UpsertModelCatalogBindingResponse__Output>): grpc.ClientUnaryCall;
+  
   UpsertModelProvider(argument: _verdor_core_v1_UpsertModelProviderRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_UpsertModelProviderResponse__Output>): grpc.ClientUnaryCall;
   UpsertModelProvider(argument: _verdor_core_v1_UpsertModelProviderRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_UpsertModelProviderResponse__Output>): grpc.ClientUnaryCall;
   UpsertModelProvider(argument: _verdor_core_v1_UpsertModelProviderRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_UpsertModelProviderResponse__Output>): grpc.ClientUnaryCall;
@@ -355,6 +399,8 @@ export interface ConfigServiceHandlers extends grpc.UntypedServiceImplementation
   DeleteHarnessAccount: grpc.handleUnaryCall<_verdor_core_v1_DeleteHarnessAccountRequest__Output, _verdor_core_v1_DeleteHarnessAccountResponse>;
   
   DeleteMcpServer: grpc.handleUnaryCall<_verdor_core_v1_DeleteMcpServerRequest__Output, _verdor_core_v1_DeleteMcpServerResponse>;
+  
+  DeleteModelCatalogBinding: grpc.handleUnaryCall<_verdor_core_v1_DeleteModelCatalogBindingRequest__Output, _verdor_core_v1_DeleteModelCatalogBindingResponse>;
   
   DeleteModelProvider: grpc.handleUnaryCall<_verdor_core_v1_DeleteModelProviderRequest__Output, _verdor_core_v1_DeleteModelProviderResponse>;
   
@@ -378,6 +424,8 @@ export interface ConfigServiceHandlers extends grpc.UntypedServiceImplementation
   
   ListMcpServers: grpc.handleUnaryCall<_verdor_core_v1_ListMcpServersRequest__Output, _verdor_core_v1_ListMcpServersResponse>;
   
+  ListModelRegistryOverview: grpc.handleUnaryCall<_verdor_core_v1_ListModelRegistryOverviewRequest__Output, _verdor_core_v1_ListModelRegistryOverviewResponse>;
+  
   ListProviderPresets: grpc.handleUnaryCall<_verdor_core_v1_ListProviderPresetsRequest__Output, _verdor_core_v1_ListProviderPresetsResponse>;
   
   ReconnectMcpServer: grpc.handleUnaryCall<_verdor_core_v1_ReconnectMcpServerRequest__Output, _verdor_core_v1_ReconnectMcpServerResponse>;
@@ -385,6 +433,8 @@ export interface ConfigServiceHandlers extends grpc.UntypedServiceImplementation
   ResolveModelMetadata: grpc.handleUnaryCall<_verdor_core_v1_ResolveModelMetadataRequest__Output, _verdor_core_v1_ResolveModelMetadataResponse>;
   
   SaveHarnessThirdPartyModels: grpc.handleUnaryCall<_verdor_core_v1_SaveHarnessThirdPartyModelsRequest__Output, _verdor_core_v1_SaveHarnessThirdPartyModelsResponse>;
+  
+  SearchModelCatalog: grpc.handleUnaryCall<_verdor_core_v1_SearchModelCatalogRequest__Output, _verdor_core_v1_SearchModelCatalogResponse>;
   
   SetDefaultHarnessAccount: grpc.handleUnaryCall<_verdor_core_v1_SetDefaultHarnessAccountRequest__Output, _verdor_core_v1_SetDefaultHarnessAccountResponse>;
   
@@ -408,6 +458,8 @@ export interface ConfigServiceHandlers extends grpc.UntypedServiceImplementation
   
   UpsertMcpServer: grpc.handleUnaryCall<_verdor_core_v1_UpsertMcpServerRequest__Output, _verdor_core_v1_UpsertMcpServerResponse>;
   
+  UpsertModelCatalogBinding: grpc.handleUnaryCall<_verdor_core_v1_UpsertModelCatalogBindingRequest__Output, _verdor_core_v1_UpsertModelCatalogBindingResponse>;
+  
   UpsertModelProvider: grpc.handleUnaryCall<_verdor_core_v1_UpsertModelProviderRequest__Output, _verdor_core_v1_UpsertModelProviderResponse>;
   
 }
@@ -417,6 +469,7 @@ export interface ConfigServiceDefinition extends grpc.ServiceDefinition {
   DeleteCustomAcpProvider: MethodDefinition<_verdor_core_v1_DeleteCustomAcpProviderRequest, _verdor_core_v1_DeleteCustomAcpProviderResponse, _verdor_core_v1_DeleteCustomAcpProviderRequest__Output, _verdor_core_v1_DeleteCustomAcpProviderResponse__Output>
   DeleteHarnessAccount: MethodDefinition<_verdor_core_v1_DeleteHarnessAccountRequest, _verdor_core_v1_DeleteHarnessAccountResponse, _verdor_core_v1_DeleteHarnessAccountRequest__Output, _verdor_core_v1_DeleteHarnessAccountResponse__Output>
   DeleteMcpServer: MethodDefinition<_verdor_core_v1_DeleteMcpServerRequest, _verdor_core_v1_DeleteMcpServerResponse, _verdor_core_v1_DeleteMcpServerRequest__Output, _verdor_core_v1_DeleteMcpServerResponse__Output>
+  DeleteModelCatalogBinding: MethodDefinition<_verdor_core_v1_DeleteModelCatalogBindingRequest, _verdor_core_v1_DeleteModelCatalogBindingResponse, _verdor_core_v1_DeleteModelCatalogBindingRequest__Output, _verdor_core_v1_DeleteModelCatalogBindingResponse__Output>
   DeleteModelProvider: MethodDefinition<_verdor_core_v1_DeleteModelProviderRequest, _verdor_core_v1_DeleteModelProviderResponse, _verdor_core_v1_DeleteModelProviderRequest__Output, _verdor_core_v1_DeleteModelProviderResponse__Output>
   DeleteProviderAuth: MethodDefinition<_verdor_core_v1_DeleteProviderAuthRequest, _verdor_core_v1_DeleteProviderAuthResponse, _verdor_core_v1_DeleteProviderAuthRequest__Output, _verdor_core_v1_DeleteProviderAuthResponse__Output>
   FetchProviderModels: MethodDefinition<_verdor_core_v1_FetchProviderModelsRequest, _verdor_core_v1_FetchProviderModelsResponse, _verdor_core_v1_FetchProviderModelsRequest__Output, _verdor_core_v1_FetchProviderModelsResponse__Output>
@@ -428,10 +481,12 @@ export interface ConfigServiceDefinition extends grpc.ServiceDefinition {
   GetPlatformAICapabilityStatus: MethodDefinition<_verdor_core_v1_GetPlatformAICapabilityStatusRequest, _verdor_core_v1_GetPlatformAICapabilityStatusResponse, _verdor_core_v1_GetPlatformAICapabilityStatusRequest__Output, _verdor_core_v1_GetPlatformAICapabilityStatusResponse__Output>
   ListHarnessAccounts: MethodDefinition<_verdor_core_v1_ListHarnessAccountsRequest, _verdor_core_v1_ListHarnessAccountsResponse, _verdor_core_v1_ListHarnessAccountsRequest__Output, _verdor_core_v1_ListHarnessAccountsResponse__Output>
   ListMcpServers: MethodDefinition<_verdor_core_v1_ListMcpServersRequest, _verdor_core_v1_ListMcpServersResponse, _verdor_core_v1_ListMcpServersRequest__Output, _verdor_core_v1_ListMcpServersResponse__Output>
+  ListModelRegistryOverview: MethodDefinition<_verdor_core_v1_ListModelRegistryOverviewRequest, _verdor_core_v1_ListModelRegistryOverviewResponse, _verdor_core_v1_ListModelRegistryOverviewRequest__Output, _verdor_core_v1_ListModelRegistryOverviewResponse__Output>
   ListProviderPresets: MethodDefinition<_verdor_core_v1_ListProviderPresetsRequest, _verdor_core_v1_ListProviderPresetsResponse, _verdor_core_v1_ListProviderPresetsRequest__Output, _verdor_core_v1_ListProviderPresetsResponse__Output>
   ReconnectMcpServer: MethodDefinition<_verdor_core_v1_ReconnectMcpServerRequest, _verdor_core_v1_ReconnectMcpServerResponse, _verdor_core_v1_ReconnectMcpServerRequest__Output, _verdor_core_v1_ReconnectMcpServerResponse__Output>
   ResolveModelMetadata: MethodDefinition<_verdor_core_v1_ResolveModelMetadataRequest, _verdor_core_v1_ResolveModelMetadataResponse, _verdor_core_v1_ResolveModelMetadataRequest__Output, _verdor_core_v1_ResolveModelMetadataResponse__Output>
   SaveHarnessThirdPartyModels: MethodDefinition<_verdor_core_v1_SaveHarnessThirdPartyModelsRequest, _verdor_core_v1_SaveHarnessThirdPartyModelsResponse, _verdor_core_v1_SaveHarnessThirdPartyModelsRequest__Output, _verdor_core_v1_SaveHarnessThirdPartyModelsResponse__Output>
+  SearchModelCatalog: MethodDefinition<_verdor_core_v1_SearchModelCatalogRequest, _verdor_core_v1_SearchModelCatalogResponse, _verdor_core_v1_SearchModelCatalogRequest__Output, _verdor_core_v1_SearchModelCatalogResponse__Output>
   SetDefaultHarnessAccount: MethodDefinition<_verdor_core_v1_SetDefaultHarnessAccountRequest, _verdor_core_v1_SetDefaultHarnessAccountResponse, _verdor_core_v1_SetDefaultHarnessAccountRequest__Output, _verdor_core_v1_SetDefaultHarnessAccountResponse__Output>
   SetHubRelayConfig: MethodDefinition<_verdor_core_v1_SetHubRelayConfigRequest, _verdor_core_v1_SetHubRelayConfigResponse, _verdor_core_v1_SetHubRelayConfigRequest__Output, _verdor_core_v1_SetHubRelayConfigResponse__Output>
   SetMcpServerEnabled: MethodDefinition<_verdor_core_v1_SetMcpServerEnabledRequest, _verdor_core_v1_SetMcpServerEnabledResponse, _verdor_core_v1_SetMcpServerEnabledRequest__Output, _verdor_core_v1_SetMcpServerEnabledResponse__Output>
@@ -443,5 +498,6 @@ export interface ConfigServiceDefinition extends grpc.ServiceDefinition {
   UpdateSettings: MethodDefinition<_verdor_core_v1_UpdateSettingsRequest, _verdor_core_v1_UpdateSettingsResponse, _verdor_core_v1_UpdateSettingsRequest__Output, _verdor_core_v1_UpdateSettingsResponse__Output>
   UpsertCustomAcpProvider: MethodDefinition<_verdor_core_v1_UpsertCustomAcpProviderRequest, _verdor_core_v1_UpsertCustomAcpProviderResponse, _verdor_core_v1_UpsertCustomAcpProviderRequest__Output, _verdor_core_v1_UpsertCustomAcpProviderResponse__Output>
   UpsertMcpServer: MethodDefinition<_verdor_core_v1_UpsertMcpServerRequest, _verdor_core_v1_UpsertMcpServerResponse, _verdor_core_v1_UpsertMcpServerRequest__Output, _verdor_core_v1_UpsertMcpServerResponse__Output>
+  UpsertModelCatalogBinding: MethodDefinition<_verdor_core_v1_UpsertModelCatalogBindingRequest, _verdor_core_v1_UpsertModelCatalogBindingResponse, _verdor_core_v1_UpsertModelCatalogBindingRequest__Output, _verdor_core_v1_UpsertModelCatalogBindingResponse__Output>
   UpsertModelProvider: MethodDefinition<_verdor_core_v1_UpsertModelProviderRequest, _verdor_core_v1_UpsertModelProviderResponse, _verdor_core_v1_UpsertModelProviderRequest__Output, _verdor_core_v1_UpsertModelProviderResponse__Output>
 }

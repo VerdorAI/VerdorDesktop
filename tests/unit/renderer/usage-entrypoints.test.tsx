@@ -188,6 +188,26 @@ describe('剩余额度与极简对话底栏（design/0066 · plan/0069）', () =
     expect(chatHtml).not.toContain('>· 116k / 1M');
     expect(chatHtml).toContain('title="上下文 12% · 116k / 1M · 思考 7.0k"');
 
+    // 未识别上限态（maxTokens=0）：不伪造 200k 假分母与百分比圆环，仅显紧凑已用 Token
+    const unmatchedChatHtml = renderToStaticMarkup(
+      React.createElement(SessionContextStrip, {
+        mode: 'chat',
+        sessionId: 'sess-strip-unmatched',
+        providerId: 'codex',
+        modelId: 'grok-DeepSeekflash',
+        contextUsage: {
+          usedTokens: 12_400,
+          maxTokens: 0,
+          isUnmatched: true,
+        },
+      }),
+    );
+    expect(unmatchedChatHtml).toContain('data-slot="context-strip-window-used"');
+    expect(unmatchedChatHtml).toContain('>12.4k<');
+    expect(unmatchedChatHtml).not.toContain('200k');
+    expect(unmatchedChatHtml).not.toContain('data-slot="context-strip-window-percent"');
+    expect(unmatchedChatHtml).not.toContain('data-slot="context-strip-window-ring"');
+
     // Antigravity 分组未确认模型归属时显示「查看额度」而非跨组猜测
     const now = Date.now();
     useUsageStore.setState({

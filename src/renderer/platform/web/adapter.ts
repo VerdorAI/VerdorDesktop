@@ -1353,6 +1353,34 @@ export class WebConnectAdapter implements VerdorClient {
     return serviceRpc.saveHarnessThirdPartyModelsViaConnect(this.getEndpointConfig(), req);
   }
 
+  /** 在远端节点标准模型目录缓存中检索与计算推荐映射候选（`design/0069`）。 */
+  searchModelCatalog(
+    req: import('@shared/types/index').SearchModelCatalogInput,
+  ): Promise<import('@shared/types/index').SearchModelCatalogResponse__Output> {
+    return serviceRpc.searchModelCatalogViaConnect(this.getEndpointConfig(), req);
+  }
+
+  /** 聚合返回远端节点各引擎未识别上下文模型与已登记映射台账（`design/0069`）。 */
+  listModelRegistryOverview(): Promise<
+    import('@shared/types/index').ListModelRegistryOverviewResponse__Output
+  > {
+    return serviceRpc.listModelRegistryOverviewViaConnect(this.getEndpointConfig());
+  }
+
+  /** 新增或更新远端节点模型上下文/标准目录映射绑定（`design/0069`）。 */
+  upsertModelCatalogBinding(
+    req: import('@shared/types/index').UpsertModelCatalogBindingInput,
+  ): Promise<import('@shared/types/index').UpsertModelCatalogBindingResponse__Output> {
+    return serviceRpc.upsertModelCatalogBindingViaConnect(this.getEndpointConfig(), req);
+  }
+
+  /** 移除远端节点指定模型上下文/标准目录映射绑定（`design/0069`）。 */
+  deleteModelCatalogBinding(
+    req: import('@shared/types/index').DeleteModelCatalogBindingInput,
+  ): Promise<import('@shared/types/index').DeleteModelCatalogBindingResponse__Output> {
+    return serviceRpc.deleteModelCatalogBindingViaConnect(this.getEndpointConfig(), req);
+  }
+
   /** 新增或更新远端节点自定义外部编码助手（脱敏仅回传 envKeys）。 */
   upsertCustomAcpProvider(
     req: import('@shared/types/index').UpsertCustomAcpProviderInput,

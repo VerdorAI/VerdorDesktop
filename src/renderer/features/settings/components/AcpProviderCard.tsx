@@ -60,6 +60,8 @@ export interface AcpProviderCardProps {
   readonly customMeta?: CustomAcpProviderSummary__Output | null;
   /** 可选最新目录版本检查结果。 */
   readonly catalogUpdate?: HarnessCatalogVersionEntry__Output | null;
+  /** 可选：该引擎当前尚未识别上下文上限的模型数量（> 0 时展示温和琥珀微标，`design/0069`）。 */
+  readonly unmatchedModelCount?: number;
   /** 点击「登录」按钮时打开统一流式认证弹窗的回调。 */
   readonly onOpenAuth: (harness: HarnessInfo__Output) => void;
   /** 点击进入二级引擎详情设置页的回调（传入时卡片以纯粹的一级概览行渲染，零内联展开表单）。 */
@@ -160,6 +162,7 @@ export const AcpProviderCard: React.FC<AcpProviderCardProps> = ({
   configEntry,
   customMeta,
   catalogUpdate,
+  unmatchedModelCount = 0,
   onOpenAuth,
   onOpenDetail,
   onEditCustom,
@@ -608,6 +611,14 @@ export const AcpProviderCard: React.FC<AcpProviderCardProps> = ({
                     <span>可升级 {latestVersion}</span>
                   </span>
                 ) : null}
+                {unmatchedModelCount > 0 ? (
+                  <span
+                    data-slot="acp-provider-unmatched-models-badge"
+                    className="rounded-md border border-amber/35 bg-amber/10 px-1.5 py-0.5 text-[10.5px] font-medium text-amber"
+                  >
+                    {unmatchedModelCount} 个模型未识别上限
+                  </span>
+                ) : null}
               </div>
 
               <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11.5px] text-muted-foreground">
@@ -748,6 +759,14 @@ export const AcpProviderCard: React.FC<AcpProviderCardProps> = ({
                   >
                     <ExternalLink className="size-3" strokeWidth={1.75} />
                   </button>
+                ) : null}
+                {unmatchedModelCount > 0 ? (
+                  <span
+                    data-slot="acp-provider-unmatched-models-badge"
+                    className="rounded-md border border-amber/35 bg-amber/10 px-1.5 py-0.5 text-[10.5px] font-medium text-amber"
+                  >
+                    {unmatchedModelCount} 个模型未识别上限
+                  </span>
                 ) : null}
               </div>
 

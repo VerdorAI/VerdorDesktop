@@ -71,6 +71,7 @@ import {
   EngineThirdPartyModelsSection,
   supportsEngineThirdPartyModels,
 } from './EngineThirdPartyModelsSection';
+import { PiModelsContextSection } from './PiModelsContextSection';
 import {
   SettingsCheckbox,
   SettingsGroupCard,
@@ -90,6 +91,8 @@ export interface EngineDetailViewProps {
   readonly configEntry: HarnessConfigSummary__Output | null;
   readonly customMeta?: CustomAcpProviderSummary__Output | null;
   readonly catalogUpdate?: HarnessCatalogVersionEntry__Output | null;
+  /** 可选：来自底栏或外部深链定位的目标模型 ID（`design/0069`）。 */
+  readonly focusModelId?: string | null;
   readonly onBack: () => void;
   readonly onOpenAuth: (
     harness: HarnessInfo__Output,
@@ -213,6 +216,7 @@ export const EngineDetailView: React.FC<EngineDetailViewProps> = ({
   configEntry,
   customMeta,
   catalogUpdate,
+  focusModelId = null,
   onBack,
   onOpenAuth,
   onEditCustom,
@@ -1362,7 +1366,7 @@ export const EngineDetailView: React.FC<EngineDetailViewProps> = ({
         </>
       ) : null}
 
-      {/* 分区 1.5：第三方模型与接口配置（Codex / Claude Code 默认自动读取并支持双向同步编辑，BUG 0160） */}
+      {/* 分区 1.5：第三方模型与接口配置（Codex / Claude Code 双向同步编辑 + 上下文映射，BUG 0160 & design/0069） */}
       {supportsEngineThirdPartyModels(providerId) ? (
         <>
           <EngineThirdPartyModelsSection
@@ -1370,6 +1374,18 @@ export const EngineDetailView: React.FC<EngineDetailViewProps> = ({
             displayName={harness.displayName}
             accounts={effectiveAccounts}
             defaultAccountId={liveDefaultAccountId}
+            focusModelId={focusModelId}
+            onMutated={onMutated}
+          />
+          <SettingsSectionDivider />
+        </>
+      ) : null}
+
+      {/* 分区 1.6：Pi Coding Agent 只读「本机模型与上下文映射」区块（design/0069） */}
+      {isPiEngine ? (
+        <>
+          <PiModelsContextSection
+            focusModelId={focusModelId}
             onMutated={onMutated}
           />
           <SettingsSectionDivider />

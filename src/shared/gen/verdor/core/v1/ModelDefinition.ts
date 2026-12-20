@@ -21,6 +21,9 @@ export interface ModelDefinition {
   'inputLimit'?: (number | string | Long);
   'status'?: (string);
   'canonicalId'?: (string);
+  'catalogRef'?: (string);
+  'matchSource'?: (string);
+  'cachedContextWindow'?: (number | string | Long);
 }
 
 export interface ModelDefinition__Output {
@@ -41,4 +44,7 @@ export interface ModelDefinition__Output {
   'inputLimit': (string);
   'status': (string);
   'canonicalId': (string);
+  'catalogRef': (string);
+  'matchSource': (string);
+  'cachedContextWindow': (string);
 }

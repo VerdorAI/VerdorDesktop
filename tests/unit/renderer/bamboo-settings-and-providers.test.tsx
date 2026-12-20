@@ -47,6 +47,7 @@ import {
   DEFAULT_PROVIDER_PRESETS,
   type GetConfigSummaryResponse__Output,
   type GetPlatformAICapabilityStatusResponse__Output,
+  type ModelCatalogCandidate__Output,
   type ModelProviderSummary__Output,
   type TestCapabilityModelResponse__Output,
   type TestProviderConnectionResponse__Output,
@@ -60,6 +61,8 @@ import {
   SettingsCheckbox,
   searchSettingsItems,
 } from '@/features/settings';
+import { InlineContextWindowEditor } from '@/features/settings/components/InlineContextWindowEditor';
+import { ModelCatalogMatchPopover } from '@/features/settings/components/ModelCatalogMatchPopover';
 import { createPlatformCapabilities } from '@/platform/capabilities';
 import { resetVerdorClientForTests, setVerdorClientForTests } from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
@@ -100,6 +103,9 @@ function makeProvider(
         inputLimit: '0',
         status: '',
         canonicalId: '',
+        catalogRef: '',
+        matchSource: '',
+        cachedContextWindow: '0',
       },
     ],
   };
@@ -355,6 +361,235 @@ describe('ProviderEditorPanel Write-Only 安全边界与表单行为', () => {
       (el) => el.props['data-slot'] === 'fetch-models-feedback',
     );
     expect(String(feedback?.props.children)).toContain('手动添加模型 ID');
+
+    harness.unmount();
+  });
+
+  it('design/0069 防固化：catalog_auto 富化值保存不固化为 contextWindow，选择标准映射透传 catalogRef+cachedContextWindow+contextWindow:0', async () => {
+    const upsertModelProvider = vi.fn(async (req) =>
+      makeProvider({ providerId: req.providerId, displayName: req.displayName }),
+    );
+    const resolveModelMetadata = vi.fn(async () => ({
+      results: [
+        {
+          queryProviderId: 'my-relay',
+          queryModelId: 'gpt-4o',
+          matched: true,
+          matchedProvider: 'openai',
+          model: {
+            id: 'gpt-4o',
+            name: 'GPT-4o',
+            reasoning: false,
+            input: ['text', 'image'],
+            output: ['text'],
+            contextWindow: '128000',
+            maxTokens: '16384',
+            cost: null,
+            api: '',
+            baseUrl: '',
+            attachment: true,
+            toolCall: true,
+            structuredOutput: true,
+            reasoningEfforts: [],
+            inputLimit: '0',
+            status: '',
+            canonicalId: 'gpt-4o',
+            catalogRef: '',
+            matchSource: 'catalog_auto',
+            cachedContextWindow: '0',
+          },
+          matchSource: 'catalog_auto',
+          catalogRef: '',
+          candidates: [],
+        },
+      ],
+      catalogUpdatedUnixMs: '0',
+      catalogModelCount: 100,
+      catalogSource: 'local',
+    }));
+    setVerdorClientForTests({
+      upsertModelProvider,
+      resolveModelMetadata,
+    } as unknown as VerdorClient);
+
+    const existing = makeProvider({
+      providerId: 'my-relay',
+      displayName: '中转站',
+      presetId: 'custom_openai',
+      api: 'openai-completions',
+      baseUrl: 'https://relay.example.com/v1',
+      models: [
+        {
+          id: 'deepseek-chat',
+          name: 'DeepSeek Chat',
+          reasoning: false,
+          input: ['text'],
+          contextWindow: '128000',
+          maxTokens: '8192',
+          cost: null,
+          api: '',
+          baseUrl: '',
+          output: ['text'],
+          attachment: false,
+          toolCall: true,
+          structuredOutput: false,
+          reasoningEfforts: [],
+          inputLimit: '0',
+          status: '',
+          canonicalId: '',
+          catalogRef: '',
+          matchSource: 'catalog_auto',
+          cachedContextWindow: '0',
+        },
+        {
+          id: 'grok-DeepSeekflash',
+          name: 'Grok DeepSeek Flash',
+          reasoning: false,
+          input: ['text'],
+          contextWindow: '0',
+          maxTokens: '0',
+          cost: null,
+          api: '',
+          baseUrl: '',
+          output: ['text'],
+          attachment: false,
+          toolCall: false,
+          structuredOutput: false,
+          reasoningEfforts: [],
+          inputLimit: '0',
+          status: '',
+          canonicalId: '',
+          catalogRef: '',
+          matchSource: '',
+          cachedContextWindow: '0',
+        },
+      ],
+    });
+
+    const harness = mountHookHarness(hookBridge, ProviderEditorPanel, {
+      nodeKey: 'node-1',
+      editingProvider: existing,
+      existingProviderIds: new Set(['my-relay']),
+      onCancel: vi.fn(),
+      onSaved: vi.fn(),
+      onUnimplemented: vi.fn(),
+    });
+
+    // 1. 仅修改服务商名称并保存 -> catalog_auto 模型的持久化 contextWindow 必须保持 0（严禁固化为 128000）
+    const nameInput = findElement(
+      harness.getTree(),
+      (el) => el.props['data-slot'] === 'provider-name-input',
+    );
+    (nameInput!.props.onChange as (e: { target: { value: string } }) => void)({
+      target: { value: '中转站（已改名）' },
+    });
+    harness.rerender();
+
+    const saveBtn = findElement(
+      harness.getTree(),
+      (el) => el.props['data-slot'] === 'editor-save-btn',
+    );
+    await (saveBtn!.props.onClick as () => Promise<void>)();
+
+    expect(upsertModelProvider).toHaveBeenCalledTimes(1);
+    const firstSubmitModels = upsertModelProvider.mock.calls[0]?.[0]?.models as Array<
+      Record<string, unknown>
+    >;
+    const submittedDeepseek = firstSubmitModels.find((m) => m.id === 'deepseek-chat');
+    expect(submittedDeepseek?.contextWindow).toBe(0);
+    expect(submittedDeepseek?.matchSource).toBe('catalog_auto');
+
+    // 2. 为未识别模型选择标准目录映射 -> 透传 catalogRef + cachedContextWindow + contextWindow: 0
+    const unmatchedPopover = findElement(
+      harness.getTree(),
+      (el) => el.type === ModelCatalogMatchPopover && el.props.modelId === 'grok-DeepSeekflash',
+    );
+    expect(unmatchedPopover).not.toBeNull();
+    const candidate: ModelCatalogCandidate__Output = {
+      catalogRef: 'deepseek/deepseek-chat',
+      providerId: 'deepseek',
+      modelId: 'deepseek-chat',
+      displayName: 'DeepSeek Chat',
+      contextWindow: '131072',
+      maxTokens: '8192',
+      reasoning: false,
+      attachment: false,
+      input: ['text'],
+      canonicalId: 'deepseek-chat',
+      matchReason: 'recommended',
+    };
+    (unmatchedPopover!.props.onSelectCandidate as (c: ModelCatalogCandidate__Output) => void)(
+      candidate,
+    );
+    harness.rerender();
+
+    // 3. 手动添加新模型即时触发 resolveModelMetadata 探测且不固化持久化 contextWindow
+    const manualIdInput = findElement(
+      harness.getTree(),
+      (el) => el.props['data-slot'] === 'manual-model-id-input',
+    );
+    (manualIdInput!.props.onChange as (e: { target: { value: string } }) => void)({
+      target: { value: 'gpt-4o' },
+    });
+    harness.rerender();
+    const addBtn = findElement(
+      harness.getTree(),
+      (el) => el.props['data-slot'] === 'manual-add-model-btn',
+    );
+    (addBtn!.props.onClick as () => void)();
+    await new Promise((r) => setTimeout(r, 0));
+    harness.rerender();
+    expect(resolveModelMetadata).toHaveBeenCalledWith({
+      queries: [{ providerId: 'my-relay', modelId: 'gpt-4o' }],
+      refreshCatalog: true,
+    });
+
+    // 4. 为 deepseek-chat 行内手动填写上限 -> 提交 explicit 65536
+    const fillBtn = findElement(
+      harness.getTree(),
+      (el) => el.props['data-slot'] === 'model-fill-ctx-btn-deepseek-chat',
+    );
+    (fillBtn!.props.onClick as () => void)();
+    harness.rerender();
+    const inlineEditor = findElement(
+      harness.getTree(),
+      (el) => el.type === InlineContextWindowEditor,
+    );
+    expect(inlineEditor).not.toBeNull();
+    (inlineEditor!.props.onConfirm as (tokens: number) => void)(65_536);
+    harness.rerender();
+
+    const saveBtn2 = findElement(
+      harness.getTree(),
+      (el) => el.props['data-slot'] === 'editor-save-btn',
+    );
+    await (saveBtn2!.props.onClick as () => Promise<void>)();
+
+    const secondSubmitModels = upsertModelProvider.mock.calls[1]?.[0]?.models as Array<
+      Record<string, unknown>
+    >;
+    const mappedGrok = secondSubmitModels.find((m) => m.id === 'grok-DeepSeekflash');
+    expect(mappedGrok).toMatchObject({
+      id: 'grok-DeepSeekflash',
+      catalogRef: 'deepseek/deepseek-chat',
+      cachedContextWindow: 131_072,
+      contextWindow: 0,
+      matchSource: 'catalog_ref',
+    });
+    const explicitDeepseek = secondSubmitModels.find((m) => m.id === 'deepseek-chat');
+    expect(explicitDeepseek).toMatchObject({
+      id: 'deepseek-chat',
+      contextWindow: 65_536,
+      matchSource: 'explicit',
+      catalogRef: '',
+      cachedContextWindow: 0,
+    });
+    const autoDetectedGpt = secondSubmitModels.find((m) => m.id === 'gpt-4o');
+    expect(autoDetectedGpt).toMatchObject({
+      id: 'gpt-4o',
+      contextWindow: 0,
+      matchSource: 'catalog_auto',
+    });
 
     harness.unmount();
   });
@@ -916,6 +1151,9 @@ describe('BambooControlCard 双角色总控与搜索/目录联动', () => {
                 inputLimit: '0',
                 status: '',
                 canonicalId: '',
+                catalogRef: '',
+                matchSource: '',
+                cachedContextWindow: '0',
               },
             ],
           }),

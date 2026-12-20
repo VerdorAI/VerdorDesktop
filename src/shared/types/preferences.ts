@@ -24,11 +24,18 @@ import type { TestCapabilityModelResponse__Output } from '../gen/verdor/core/v1/
 import type { HarnessConfigSummary__Output } from '../gen/verdor/core/v1/HarnessConfigSummary';
 import type { HarnessIsolationMode__Output as ProtoHarnessIsolationMode__Output } from '../gen/verdor/core/v1/HarnessIsolationMode';
 import type { HarnessKind } from '../gen/verdor/core/v1/HarnessKind';
+import type { ModelCatalogBinding, ModelCatalogBinding__Output } from '../gen/verdor/core/v1/ModelCatalogBinding';
+import type { ModelCatalogCandidate, ModelCatalogCandidate__Output } from '../gen/verdor/core/v1/ModelCatalogCandidate';
 import type { ModelDefinition__Output } from '../gen/verdor/core/v1/ModelDefinition';
 import type { ModelProviderSummary__Output } from '../gen/verdor/core/v1/ModelProviderSummary';
 import type { ProviderPreset__Output } from '../gen/verdor/core/v1/ProviderPreset';
 import type { ResolvedModelMetadata__Output } from '../gen/verdor/core/v1/ResolvedModelMetadata';
 import type { ResolveModelMetadataResponse__Output } from '../gen/verdor/core/v1/ResolveModelMetadataResponse';
+import type { DeleteModelCatalogBindingResponse__Output } from '../gen/verdor/core/v1/DeleteModelCatalogBindingResponse';
+import type { ListModelRegistryOverviewResponse__Output } from '../gen/verdor/core/v1/ListModelRegistryOverviewResponse';
+import type { SearchModelCatalogResponse__Output } from '../gen/verdor/core/v1/SearchModelCatalogResponse';
+import type { UnregisteredModelEntry__Output } from '../gen/verdor/core/v1/UnregisteredModelEntry';
+import type { UpsertModelCatalogBindingResponse__Output } from '../gen/verdor/core/v1/UpsertModelCatalogBindingResponse';
 import type { SetProviderAuthResponse__Output } from '../gen/verdor/core/v1/SetProviderAuthResponse';
 import type { TestProviderConnectionResponse__Output } from '../gen/verdor/core/v1/TestProviderConnectionResponse';
 import type { UpdateChannel } from '../contracts/apis/updater';
@@ -53,11 +60,20 @@ export type {
   PlatformAIActivityEntry__Output,
   TestCapabilityModelResponse__Output,
   HarnessConfigSummary__Output,
+  ModelCatalogBinding,
+  ModelCatalogBinding__Output,
+  ModelCatalogCandidate,
+  ModelCatalogCandidate__Output,
   ModelDefinition__Output,
   ModelProviderSummary__Output,
   ProviderPreset__Output,
   ResolvedModelMetadata__Output,
   ResolveModelMetadataResponse__Output,
+  DeleteModelCatalogBindingResponse__Output,
+  ListModelRegistryOverviewResponse__Output,
+  SearchModelCatalogResponse__Output,
+  UnregisteredModelEntry__Output,
+  UpsertModelCatalogBindingResponse__Output,
   SetProviderAuthResponse__Output,
   TestProviderConnectionResponse__Output,
 };
@@ -154,6 +170,8 @@ export interface ModelMetadataQueryInput {
   readonly providerId?: string;
   /** 模型标识（支持 `'provider/model'`、日期后缀或别名）。 */
   readonly modelId: string;
+  /** 可选账号标识（多账号引擎按账号作用域解析，空串表示全账号通用）。 */
+  readonly accountId?: string;
 }
 
 /**
@@ -166,30 +184,169 @@ export interface ResolveModelMetadataInput {
   readonly refreshCatalog?: boolean;
 }
 
+/** 检索本地标准模型目录的请求参数（`ConfigService.SearchModelCatalog`）。 */
+export interface SearchModelCatalogInput {
+  readonly query?: string;
+  readonly hintProviderId?: string;
+  readonly hintModelId?: string;
+  readonly limit?: number;
+}
+
+/** 新增或更新模型上下文映射绑定的请求参数（`ConfigService.UpsertModelCatalogBinding`）。 */
+export interface UpsertModelCatalogBindingInput {
+  readonly bindingId?: string;
+  readonly scopeProviderId?: string;
+  readonly accountId?: string;
+  readonly modelId: string;
+  readonly displayName?: string;
+  readonly catalogRef?: string;
+  readonly contextWindow?: number | string;
+}
+
+/** 删除模型上下文映射绑定的请求参数（`ConfigService.DeleteModelCatalogBinding`）。 */
+export interface DeleteModelCatalogBindingInput {
+  readonly bindingId: string;
+}
+
+/**
+ * 归一化单条 `ModelCatalogCandidate`（兼容 gRPC 与 Connect-Web Proto3 JSON）。
+ */
+export function normalizeModelCatalogCandidate(
+  raw?: Partial<ModelCatalogCandidate__Output> | Record<string, unknown> | null,
+): ModelCatalogCandidate__Output {
+  const rec = (raw ?? {}) as Record<string, unknown>;
+  return {
+    catalogRef: String(rec.catalogRef ?? rec.catalog_ref ?? ''),
+    providerId: String(rec.providerId ?? rec.provider_id ?? ''),
+    modelId: String(rec.modelId ?? rec.model_id ?? ''),
+    displayName: String(rec.displayName ?? rec.display_name ?? ''),
+    contextWindow: String(rec.contextWindow ?? rec.context_window ?? '0'),
+    maxTokens: String(rec.maxTokens ?? rec.max_tokens ?? '0'),
+    reasoning: Boolean(rec.reasoning),
+    attachment: Boolean(rec.attachment),
+    input: Array.isArray(rec.input) ? rec.input.map((item) => String(item)) : [],
+    canonicalId: String(rec.canonicalId ?? rec.canonical_id ?? ''),
+    matchReason: String(rec.matchReason ?? rec.match_reason ?? ''),
+  };
+}
+
 /**
  * 归一化单条 `ModelDefinition`，补齐 Proto3 JSON 省略的空数组、默认值与数值字符串字段。
  */
 export function normalizeModelDefinition(
-  raw?: Partial<ModelDefinition__Output> | null,
+  raw?: Partial<ModelDefinition__Output> | Record<string, unknown> | null,
 ): ModelDefinition__Output {
+  const rec = (raw ?? {}) as Record<string, unknown>;
   return {
-    id: raw?.id ?? '',
-    name: raw?.name ?? '',
-    reasoning: Boolean(raw?.reasoning),
-    input: Array.isArray(raw?.input) ? raw.input : [],
-    contextWindow: String(raw?.contextWindow ?? '0'),
-    maxTokens: String(raw?.maxTokens ?? '0'),
-    cost: raw?.cost ?? null,
-    api: raw?.api ?? '',
-    baseUrl: raw?.baseUrl ?? '',
-    output: Array.isArray(raw?.output) ? raw.output : [],
-    attachment: Boolean(raw?.attachment),
-    toolCall: Boolean(raw?.toolCall),
-    structuredOutput: Boolean(raw?.structuredOutput),
-    reasoningEfforts: Array.isArray(raw?.reasoningEfforts) ? raw.reasoningEfforts : [],
-    inputLimit: String(raw?.inputLimit ?? '0'),
-    status: raw?.status ?? '',
-    canonicalId: raw?.canonicalId ?? '',
+    id: String(rec.id ?? ''),
+    name: String(rec.name ?? ''),
+    reasoning: Boolean(rec.reasoning),
+    input: Array.isArray(rec.input) ? rec.input.map((v) => String(v)) : [],
+    contextWindow: String(rec.contextWindow ?? rec.context_window ?? '0'),
+    maxTokens: String(rec.maxTokens ?? rec.max_tokens ?? '0'),
+    cost: (rec.cost as ModelDefinition__Output['cost']) ?? null,
+    api: String(rec.api ?? ''),
+    baseUrl: String(rec.baseUrl ?? rec.base_url ?? ''),
+    output: Array.isArray(rec.output) ? rec.output.map((v) => String(v)) : [],
+    attachment: Boolean(rec.attachment),
+    toolCall: Boolean(rec.toolCall ?? rec.tool_call),
+    structuredOutput: Boolean(rec.structuredOutput ?? rec.structured_output),
+    reasoningEfforts: Array.isArray(rec.reasoningEfforts ?? rec.reasoning_efforts)
+      ? ((rec.reasoningEfforts ?? rec.reasoning_efforts) as unknown[]).map((v) => String(v))
+      : [],
+    inputLimit: String(rec.inputLimit ?? rec.input_limit ?? '0'),
+    status: String(rec.status ?? ''),
+    canonicalId: String(rec.canonicalId ?? rec.canonical_id ?? ''),
+    catalogRef: String(rec.catalogRef ?? rec.catalog_ref ?? ''),
+    matchSource: String(rec.matchSource ?? rec.match_source ?? ''),
+    cachedContextWindow: String(rec.cachedContextWindow ?? rec.cached_context_window ?? '0'),
+  };
+}
+
+/**
+ * 归一化单条 `ModelCatalogBinding`（兼容 gRPC 与 Connect-Web Proto3 JSON）。
+ */
+export function normalizeModelCatalogBinding(
+  raw?: Partial<ModelCatalogBinding__Output> | Record<string, unknown> | null,
+): ModelCatalogBinding__Output {
+  const rec = (raw ?? {}) as Record<string, unknown>;
+  const previewRaw = rec.resolvedPreview ?? rec.resolved_preview;
+  return {
+    bindingId: String(rec.bindingId ?? rec.binding_id ?? ''),
+    scopeProviderId: String(rec.scopeProviderId ?? rec.scope_provider_id ?? ''),
+    accountId: String(rec.accountId ?? rec.account_id ?? ''),
+    modelId: String(rec.modelId ?? rec.model_id ?? ''),
+    displayName: String(rec.displayName ?? rec.display_name ?? ''),
+    catalogRef: String(rec.catalogRef ?? rec.catalog_ref ?? ''),
+    contextWindow: String(rec.contextWindow ?? rec.context_window ?? '0'),
+    cachedContextWindow: String(rec.cachedContextWindow ?? rec.cached_context_window ?? '0'),
+    cachedMaxTokens: String(rec.cachedMaxTokens ?? rec.cached_max_tokens ?? '0'),
+    cachedDisplayName: String(rec.cachedDisplayName ?? rec.cached_display_name ?? ''),
+    updatedUnixMs: String(rec.updatedUnixMs ?? rec.updated_unix_ms ?? '0'),
+    resolvedPreview: previewRaw && typeof previewRaw === 'object'
+      ? normalizeModelDefinition(previewRaw as Record<string, unknown>)
+      : null,
+  };
+}
+
+/**
+ * 归一化单条 `UnregisteredModelEntry`（兼容 gRPC 与 Connect-Web Proto3 JSON）。
+ */
+export function normalizeUnregisteredModelEntry(
+  raw?: Partial<UnregisteredModelEntry__Output> | Record<string, unknown> | null,
+): UnregisteredModelEntry__Output {
+  const rec = (raw ?? {}) as Record<string, unknown>;
+  const rawLabels = rec.sourceLabels ?? rec.source_labels;
+  const rawRecs = rec.recommended;
+  return {
+    modelId: String(rec.modelId ?? rec.model_id ?? ''),
+    scopeProviderId: String(rec.scopeProviderId ?? rec.scope_provider_id ?? ''),
+    accountId: String(rec.accountId ?? rec.account_id ?? ''),
+    sourceLabels: Array.isArray(rawLabels) ? rawLabels.map((v) => String(v)) : [],
+    recommended: Array.isArray(rawRecs)
+      ? rawRecs.map((c) => normalizeModelCatalogCandidate(c as Record<string, unknown>))
+      : [],
+    lastSeenUnixMs: String(rec.lastSeenUnixMs ?? rec.last_seen_unix_ms ?? '0'),
+  };
+}
+
+/**
+ * 归一化 `SearchModelCatalogResponse`（兼容 gRPC 与 Connect-Web Proto3 JSON）。
+ */
+export function normalizeSearchModelCatalogResponse(
+  raw?: Partial<SearchModelCatalogResponse__Output> | Record<string, unknown> | null,
+): SearchModelCatalogResponse__Output {
+  const rec = (raw ?? {}) as Record<string, unknown>;
+  return {
+    recommended: Array.isArray(rec.recommended)
+      ? rec.recommended.map((c) => normalizeModelCatalogCandidate(c as Record<string, unknown>))
+      : [],
+    items: Array.isArray(rec.items)
+      ? rec.items.map((c) => normalizeModelCatalogCandidate(c as Record<string, unknown>))
+      : [],
+    totalCatalogModels: Number(rec.totalCatalogModels ?? rec.total_catalog_models ?? 0) || 0,
+    catalogUpdatedUnixMs: String(rec.catalogUpdatedUnixMs ?? rec.catalog_updated_unix_ms ?? '0'),
+    catalogReady: Boolean(rec.catalogReady ?? rec.catalog_ready),
+  };
+}
+
+/**
+ * 归一化 `ListModelRegistryOverviewResponse`（兼容 gRPC 与 Connect-Web Proto3 JSON）。
+ */
+export function normalizeListModelRegistryOverviewResponse(
+  raw?: Partial<ListModelRegistryOverviewResponse__Output> | Record<string, unknown> | null,
+): ListModelRegistryOverviewResponse__Output {
+  const rec = (raw ?? {}) as Record<string, unknown>;
+  return {
+    unregistered: Array.isArray(rec.unregistered)
+      ? rec.unregistered.map((u) => normalizeUnregisteredModelEntry(u as Record<string, unknown>))
+      : [],
+    registered: Array.isArray(rec.registered)
+      ? rec.registered.map((b) => normalizeModelCatalogBinding(b as Record<string, unknown>))
+      : [],
+    totalCatalogModels: Number(rec.totalCatalogModels ?? rec.total_catalog_models ?? 0) || 0,
+    catalogUpdatedUnixMs: String(rec.catalogUpdatedUnixMs ?? rec.catalog_updated_unix_ms ?? '0'),
+    catalogReady: Boolean(rec.catalogReady ?? rec.catalog_ready),
   };
 }
 
@@ -197,21 +354,33 @@ export function normalizeModelDefinition(
  * 归一化 `ResolveModelMetadataResponse`，补齐 Proto3 JSON 省略的空结果数组与嵌套模型默认值。
  */
 export function normalizeResolveModelMetadataResponse(
-  raw?: Partial<ResolveModelMetadataResponse__Output> | null,
+  raw?: Partial<ResolveModelMetadataResponse__Output> | Record<string, unknown> | null,
 ): ResolveModelMetadataResponse__Output {
+  const rec = (raw ?? {}) as Record<string, unknown>;
+  const rawResults = rec.results;
   return {
-    results: Array.isArray(raw?.results)
-      ? raw.results.map((item) => ({
-          queryProviderId: item?.queryProviderId ?? '',
-          queryModelId: item?.queryModelId ?? '',
-          matched: Boolean(item?.matched),
-          matchedProvider: item?.matchedProvider ?? '',
-          model: item?.model ? normalizeModelDefinition(item.model) : null,
-        }))
+    results: Array.isArray(rawResults)
+      ? rawResults.map((entry) => {
+          const item = (entry ?? {}) as Record<string, unknown>;
+          return {
+            queryProviderId: String(item.queryProviderId ?? item.query_provider_id ?? ''),
+            queryModelId: String(item.queryModelId ?? item.query_model_id ?? ''),
+            matched: Boolean(item.matched),
+            matchedProvider: String(item.matchedProvider ?? item.matched_provider ?? ''),
+            model: item.model && typeof item.model === 'object'
+              ? normalizeModelDefinition(item.model as Record<string, unknown>)
+              : null,
+            matchSource: String(item.matchSource ?? item.match_source ?? ''),
+            catalogRef: String(item.catalogRef ?? item.catalog_ref ?? ''),
+            candidates: Array.isArray(item.candidates)
+              ? item.candidates.map((c) => normalizeModelCatalogCandidate(c as Record<string, unknown>))
+              : [],
+          };
+        })
       : [],
-    catalogUpdatedUnixMs: String(raw?.catalogUpdatedUnixMs ?? '0'),
-    catalogModelCount: Number(raw?.catalogModelCount ?? 0) || 0,
-    catalogSource: raw?.catalogSource ?? '',
+    catalogUpdatedUnixMs: String(rec.catalogUpdatedUnixMs ?? rec.catalog_updated_unix_ms ?? '0'),
+    catalogModelCount: Number(rec.catalogModelCount ?? rec.catalog_model_count ?? 0) || 0,
+    catalogSource: String(rec.catalogSource ?? rec.catalog_source ?? ''),
   };
 }
 
@@ -384,6 +553,9 @@ export interface ModelDefinitionInput {
   readonly inputLimit?: number | string;
   readonly status?: string;
   readonly canonicalId?: string;
+  readonly catalogRef?: string;
+  readonly matchSource?: string;
+  readonly cachedContextWindow?: number | string;
 }
 
 /**

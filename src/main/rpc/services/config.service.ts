@@ -23,10 +23,13 @@ import {
   normalizeHarnessConfigSummary,
   normalizeHarnessThirdPartyModelsConfig,
   normalizeListHarnessAccountsResponse,
+  normalizeListModelRegistryOverviewResponse,
   normalizeMcpServerSummary,
+  normalizeModelCatalogBinding,
   normalizeModelProviderSummary,
   normalizeProviderPresetList,
   normalizeResolveModelMetadataResponse,
+  normalizeSearchModelCatalogResponse,
   normalizeSetDefaultHarnessAccountResponse,
   normalizeSetProviderAuthResponse,
   normalizeTestProviderConnectionResponse,
@@ -40,6 +43,8 @@ import {
   type DeleteHarnessAccountResponse__Output,
   type DeleteMcpServerInput,
   type DeleteMcpServerResult,
+  type DeleteModelCatalogBindingInput,
+  type DeleteModelCatalogBindingResponse__Output,
   type DeleteModelProviderInput,
   type DeleteModelProviderResponse__Output,
   type DeleteProviderAuthInput,
@@ -55,6 +60,7 @@ import {
   type HarnessConfigSummary__Output,
   type ListHarnessAccountsInput,
   type ListHarnessAccountsResponse__Output,
+  type ListModelRegistryOverviewResponse__Output,
   type McpServerSummaryDto,
   type ModelDefinitionInput,
   type ModelProviderSummary__Output,
@@ -63,6 +69,8 @@ import {
   type ResolveModelMetadataResponse__Output,
   type SaveHarnessThirdPartyModelsInput,
   type SaveHarnessThirdPartyModelsResponse__Output,
+  type SearchModelCatalogInput,
+  type SearchModelCatalogResponse__Output,
   type SetDefaultHarnessAccountInput,
   type SetDefaultHarnessAccountResponse__Output,
   type SetMcpServerEnabledInput,
@@ -73,6 +81,8 @@ import {
   type TestProviderConnectionInput,
   type TestProviderConnectionResponse__Output,
   type UpdateHarnessAccountInput,
+  type UpsertModelCatalogBindingInput,
+  type UpsertModelCatalogBindingResponse__Output,
   type UpdateHarnessAccountResponse__Output,
   type UpdateHarnessConfigInput,
   type UpdateSettingsInput,
@@ -151,6 +161,10 @@ function toProtoModelDefinition(model: ModelDefinitionInput): ModelDefinition {
     inputLimit: model.inputLimit !== undefined ? String(model.inputLimit) : '0',
     status: model.status ?? '',
     canonicalId: model.canonicalId ?? '',
+    catalogRef: model.catalogRef ?? '',
+    matchSource: model.matchSource ?? '',
+    cachedContextWindow:
+      model.cachedContextWindow !== undefined ? String(model.cachedContextWindow) : '0',
   };
 }
 
@@ -596,6 +610,7 @@ export class ConfigRpcService {
       .map((q) => ({
         providerId: q.providerId?.trim() ?? '',
         modelId: q.modelId.trim(),
+        accountId: q.accountId?.trim() ?? '',
       }));
     if (queries.length === 0 && !req?.refreshCatalog) {
       return Promise.resolve(normalizeResolveModelMetadataResponse(undefined));
@@ -1174,6 +1189,7 @@ export class ConfigRpcService {
             isDefault: Boolean(m.isDefault),
             reasoningEffort: m.reasoningEffort ?? '',
             description: m.description ?? '',
+            contextWindow: m.contextWindow !== undefined ? String(m.contextWindow) : '0',
           })),
           ...(req.claudeSlots
             ? {
@@ -1199,6 +1215,110 @@ export class ConfigRpcService {
           resolve({
             config: res?.config ? normalizeHarnessThirdPartyModelsConfig(res.config) : null,
           });
+        },
+      );
+    });
+  }
+
+  /** 在本地标准模型目录缓存中检索与计算推荐映射候选（`design/0069`）。 */
+  public searchModelCatalog(
+    req: SearchModelCatalogInput,
+    nodeId?: string,
+  ): Promise<SearchModelCatalogResponse__Output> {
+    const conn = this.pool.require('ConfigService', nodeId);
+    return new Promise((resolve, reject) => {
+      conn.config.searchModelCatalog(
+        {
+          query: req?.query ?? '',
+          hintProviderId: req?.hintProviderId ?? '',
+          hintModelId: req?.hintModelId ?? '',
+          ...(req?.limit !== undefined ? { limit: req.limit } : {}),
+        },
+        conn.buildMetadata(),
+        conn.buildCallOptions(),
+        (err, res) => {
+          if (err) {
+            reject(formatGrpcError(err));
+            return;
+          }
+          resolve(normalizeSearchModelCatalogResponse(res));
+        },
+      );
+    });
+  }
+
+  /** 聚合返回各引擎未识别上下文模型与已登记映射台账（`design/0069`）。 */
+  public listModelRegistryOverview(
+    nodeId?: string,
+  ): Promise<ListModelRegistryOverviewResponse__Output> {
+    const conn = this.pool.require('ConfigService', nodeId);
+    return new Promise((resolve, reject) => {
+      conn.config.listModelRegistryOverview(
+        {},
+        conn.buildMetadata(),
+        conn.buildCallOptions(),
+        (err, res) => {
+          if (err) {
+            reject(formatGrpcError(err));
+            return;
+          }
+          resolve(normalizeListModelRegistryOverviewResponse(res));
+        },
+      );
+    });
+  }
+
+  /** 新增或更新模型上下文/标准目录映射绑定（`design/0069`）。 */
+  public upsertModelCatalogBinding(
+    req: UpsertModelCatalogBindingInput,
+    nodeId?: string,
+  ): Promise<UpsertModelCatalogBindingResponse__Output> {
+    const conn = this.pool.require('ConfigService', nodeId);
+    return new Promise((resolve, reject) => {
+      conn.config.upsertModelCatalogBinding(
+        {
+          binding: {
+            bindingId: req.bindingId ?? '',
+            scopeProviderId: req.scopeProviderId ?? '',
+            accountId: req.accountId ?? '',
+            modelId: req.modelId,
+            displayName: req.displayName ?? '',
+            catalogRef: req.catalogRef ?? '',
+            contextWindow: req.contextWindow !== undefined ? String(req.contextWindow) : '0',
+          },
+        },
+        conn.buildMetadata(),
+        conn.buildCallOptions(),
+        (err, res) => {
+          if (err) {
+            reject(formatGrpcError(err));
+            return;
+          }
+          resolve({
+            binding: res?.binding ? normalizeModelCatalogBinding(res.binding) : null,
+          });
+        },
+      );
+    });
+  }
+
+  /** 移除指定模型上下文/标准目录映射绑定（`design/0069`）。 */
+  public deleteModelCatalogBinding(
+    req: DeleteModelCatalogBindingInput,
+    nodeId?: string,
+  ): Promise<DeleteModelCatalogBindingResponse__Output> {
+    const conn = this.pool.require('ConfigService', nodeId);
+    return new Promise((resolve, reject) => {
+      conn.config.deleteModelCatalogBinding(
+        { bindingId: req.bindingId },
+        conn.buildMetadata(),
+        conn.buildCallOptions(),
+        (err, res) => {
+          if (err) {
+            reject(formatGrpcError(err));
+            return;
+          }
+          resolve({ deleted: Boolean(res?.deleted) });
         },
       );
     });

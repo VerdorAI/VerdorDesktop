@@ -301,6 +301,14 @@ export const IPC_INVOKE = {
   configGetHarnessThirdPartyModels: 'verdor:config:get-harness-third-party-models',
   /** ConfigService：双向同步写回外部引擎原生第三方模型配置（BUG 0160）。 */
   configSaveHarnessThirdPartyModels: 'verdor:config:save-harness-third-party-models',
+  /** ConfigService：在本地标准模型目录缓存中检索与计算推荐映射候选（design/0069）。 */
+  configSearchModelCatalog: 'verdor:config:search-model-catalog',
+  /** ConfigService：聚合返回全源未识别上下文模型与已登记映射台账（design/0069）。 */
+  configListModelRegistryOverview: 'verdor:config:list-model-registry-overview',
+  /** ConfigService：新增或更新一条模型上下文/标准目录映射绑定（design/0069）。 */
+  configUpsertModelCatalogBinding: 'verdor:config:upsert-model-catalog-binding',
+  /** ConfigService：移除指定模型上下文/标准目录映射绑定（design/0069）。 */
+  configDeleteModelCatalogBinding: 'verdor:config:delete-model-catalog-binding',
   /** ConfigService：新增或更新自定义外部编码助手（脱敏仅回传 envKeys）。 */
   configUpsertCustomAcpProvider: 'verdor:config:upsert-custom-acp-provider',
   /** ConfigService：删除指定自定义外部编码助手配置。 */

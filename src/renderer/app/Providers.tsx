@@ -28,6 +28,8 @@ import { useUiStore } from '@/stores/ui.store';
 import { useUsageStore } from '@/stores/usage.store';
 import { useWorkspaceCanvasStore } from '@/stores/workspace-canvas.store';
 import { EXTERNAL_WORKSPACE_ROOT, useWorkspaceStore } from '@/stores/workspace.store';
+import { invalidateModelMetadataCatalog } from '@/features/composer/useModelMetadataCatalog';
+import { invalidateModelRegistryOverview } from '@/features/settings/hooks/useModelRegistryOverview';
 import { ErrorBoundary } from './ErrorBoundary';
 import { LabelDragOverlay } from '@/components/label-drag';
 import { installGlobalNativeTooltipSuppressor } from '@/components/ui/custom-hover-context';
@@ -559,7 +561,13 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
         const { workspaceRoot, changedDirs, gitChanged } = frame.workspaceFsChanged;
         void useWorkspaceStore.getState().invalidateDirectories(workspaceRoot, changedDirs, gitChanged);
       } else if (frame.payload === 'configChanged') {
-        // BUG 0112：响应全局配置变更广播，多端/多窗实时同步脱敏配置摘要。
+        // BUG 0112 & design/0069：响应全局配置变更广播，实时同步脱敏配置摘要并作废模型元信息与未识别概览缓存。
+        const currentNodeKey =
+          useConnectionStore.getState().activeNodeId ||
+          useConnectionStore.getState().connection.endpointAddress ||
+          'default';
+        invalidateModelMetadataCatalog(currentNodeKey);
+        invalidateModelRegistryOverview(currentNodeKey);
         void useConnectionStore.getState().refreshConfigSummary().catch(() => {});
         if (
           getPlatformCapabilities().canUseComputerControl &&

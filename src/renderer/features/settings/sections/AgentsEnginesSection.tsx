@@ -31,6 +31,10 @@ import { AcpProviderCard } from '../components/AcpProviderCard';
 import { CustomAcpProviderDialog } from '../components/CustomAcpProviderDialog';
 import { EngineDetailView } from '../components/EngineDetailView';
 import { SettingsSectionDivider } from '../components/SettingRow';
+import {
+  parseEngineModelRowId,
+  useModelRegistryOverview,
+} from '../hooks/useModelRegistryOverview';
 import { useSettingsInnerEscape } from '../SettingsModal';
 
 // ==============================
@@ -48,6 +52,20 @@ export interface AgentsEnginesSectionProps {
 const NATIVE_PROVIDER_IDS = new Set(['bamboo', 'antigravity', 'pi', 'claude-code', 'claude_code', 'codex']);
 
 const EMPTY_AUTH_METHODS: readonly HarnessAuthMethod__Output[] = [];
+
+function normalizeEngineIdKey(id: string): string {
+  const clean = (id || '').trim().toLowerCase();
+  return clean === 'claude_code' ? 'claude-code' : clean;
+}
+
+function getUnmatchedModelCountForHarness(
+  counts: ReadonlyMap<string, number>,
+  providerId: string,
+): number {
+  const norm = normalizeEngineIdKey(providerId);
+  if (!norm) return 0;
+  return counts.get(norm) ?? (norm === 'claude-code' ? (counts.get('claude_code') ?? 0) : 0);
+}
 
 function isInstalledCatalogHarness(harness: HarnessInfo__Output): boolean {
   return (
@@ -89,6 +107,7 @@ interface CatalogGroupBucketProps {
   readonly items: readonly HarnessInfo__Output[];
   readonly configByProviderId: ReadonlyMap<string, HarnessConfigSummary__Output>;
   readonly updatesByProviderId: ReadonlyMap<string, HarnessCatalogVersionEntry__Output>;
+  readonly unregisteredCountByProvider: ReadonlyMap<string, number>;
   readonly onOpenAuth: (harness: HarnessInfo__Output) => void;
   readonly onOpenDetail: (harness: HarnessInfo__Output) => void;
   readonly onMutated: () => void;
@@ -103,6 +122,7 @@ const CatalogGroupBucket: React.FC<CatalogGroupBucketProps> = ({
   items,
   configByProviderId,
   updatesByProviderId,
+  unregisteredCountByProvider,
   onOpenAuth,
   onOpenDetail,
   onMutated,
@@ -163,6 +183,10 @@ const CatalogGroupBucket: React.FC<CatalogGroupBucketProps> = ({
               harness={harness}
               configEntry={configByProviderId.get(harness.id.toLowerCase()) ?? null}
               catalogUpdate={updatesByProviderId.get(harness.id.toLowerCase()) ?? null}
+              unmatchedModelCount={getUnmatchedModelCountForHarness(
+                unregisteredCountByProvider,
+                harness.id,
+              )}
               onOpenAuth={onOpenAuth}
               onOpenDetail={onOpenDetail}
               onMutated={onMutated}
@@ -202,6 +226,10 @@ const CatalogGroupBucket: React.FC<CatalogGroupBucketProps> = ({
                   harness={harness}
                   configEntry={configByProviderId.get(harness.id.toLowerCase()) ?? null}
                   catalogUpdate={updatesByProviderId.get(harness.id.toLowerCase()) ?? null}
+                  unmatchedModelCount={getUnmatchedModelCountForHarness(
+                    unregisteredCountByProvider,
+                    harness.id,
+                  )}
                   onOpenAuth={onOpenAuth}
                   onOpenDetail={onOpenDetail}
                   onMutated={onMutated}
@@ -233,6 +261,15 @@ export const AgentsEnginesSection: React.FC<AgentsEnginesSectionProps> = ({
   const refreshHarnesses = useConnectionStore((s) => s.refreshHarnesses);
   const nodeKey = activeNodeId || endpointAddress || 'default';
   const pushToast = useUiStore((s) => s.pushToast);
+  const storeFocusRowId = useUiStore((s) => s.settingsFocusRowId);
+
+  const { unregisteredCountByProvider } = useModelRegistryOverview(nodeKey);
+
+  const incomingFocusRowId = focusRowId || storeFocusRowId || null;
+  const parsedIncomingDeepLink = React.useMemo(
+    () => parseEngineModelRowId(incomingFocusRowId),
+    [incomingFocusRowId],
+  );
 
   const [summary, setSummary] = React.useState<GetConfigSummaryResponse__Output | null>(null);
   const [checkingUpdates, setCheckingUpdates] = React.useState(false);
@@ -240,7 +277,23 @@ export const AgentsEnginesSection: React.FC<AgentsEnginesSectionProps> = ({
     readonly HarnessCatalogVersionEntry__Output[]
   >([]);
 
-  const [activeEngineId, setActiveEngineId] = React.useState<string | null>(null);
+  const [activeEngineId, setActiveEngineId] = React.useState<string | null>(
+    () => parsedIncomingDeepLink?.engineId ?? null,
+  );
+  const [focusModelId, setFocusModelId] = React.useState<string | null>(
+    () => parsedIncomingDeepLink?.modelId ?? null,
+  );
+  const lastAppliedDeepLinkRef = React.useRef<string | null>(
+    parsedIncomingDeepLink ? incomingFocusRowId : null,
+  );
+
+  React.useEffect(() => {
+    if (!incomingFocusRowId || !parsedIncomingDeepLink) return;
+    if (lastAppliedDeepLinkRef.current === incomingFocusRowId) return;
+    lastAppliedDeepLinkRef.current = incomingFocusRowId;
+    setActiveEngineId(parsedIncomingDeepLink.engineId);
+    setFocusModelId(parsedIncomingDeepLink.modelId);
+  }, [incomingFocusRowId, parsedIncomingDeepLink]);
   const [authTarget, setAuthTarget] = React.useState<{
     readonly harness: HarnessInfo__Output;
     readonly accountId?: string;
@@ -260,6 +313,7 @@ export const AgentsEnginesSection: React.FC<AgentsEnginesSectionProps> = ({
 
   useSettingsInnerEscape(activeEngineId !== null, () => {
     setActiveEngineId(null);
+    setFocusModelId(null);
   });
 
   const summaryGenRef = React.useRef(0);
@@ -427,12 +481,18 @@ export const AgentsEnginesSection: React.FC<AgentsEnginesSectionProps> = ({
 
   const activeEngine = React.useMemo(() => {
     if (!activeEngineId) return null;
-    const targetLower = activeEngineId.toLowerCase();
-    return allDisplayHarnesses.find((h) => h.id.toLowerCase() === targetLower) ?? null;
+    const targetNorm = normalizeEngineIdKey(activeEngineId);
+    return allDisplayHarnesses.find((h) => normalizeEngineIdKey(h.id) === targetNorm) ?? null;
   }, [activeEngineId, allDisplayHarnesses]);
 
   const handleOpenDetail = React.useCallback((harness: HarnessInfo__Output) => {
     setActiveEngineId(harness.id);
+    setFocusModelId(null);
+  }, []);
+
+  const handleBackFromDetail = React.useCallback(() => {
+    setActiveEngineId(null);
+    setFocusModelId(null);
   }, []);
 
   const handleOpenAuth = React.useCallback(
@@ -485,7 +545,8 @@ export const AgentsEnginesSection: React.FC<AgentsEnginesSectionProps> = ({
           configEntry={configByProviderId.get(engineIdLower) ?? null}
           customMeta={customMetaByProviderId.get(engineIdLower) ?? null}
           catalogUpdate={updatesByProviderId.get(engineIdLower) ?? null}
-          onBack={() => setActiveEngineId(null)}
+          focusModelId={focusModelId}
+          onBack={handleBackFromDetail}
           onOpenAuth={handleOpenAuth}
           onEditCustom={handleOpenEditCustom}
           onMutated={handleAcpMutated}
@@ -605,6 +666,10 @@ export const AgentsEnginesSection: React.FC<AgentsEnginesSectionProps> = ({
                 harness={harness}
                 configEntry={configByProviderId.get(harness.id.toLowerCase()) ?? null}
                 catalogUpdate={updatesByProviderId.get(harness.id.toLowerCase()) ?? null}
+                unmatchedModelCount={getUnmatchedModelCountForHarness(
+                  unregisteredCountByProvider,
+                  harness.id,
+                )}
                 onOpenAuth={handleOpenAuth}
                 onOpenDetail={handleOpenDetail}
                 onMutated={handleAcpMutated}
@@ -627,6 +692,7 @@ export const AgentsEnginesSection: React.FC<AgentsEnginesSectionProps> = ({
         items={grouped.otherAssistants}
         configByProviderId={configByProviderId}
         updatesByProviderId={updatesByProviderId}
+        unregisteredCountByProvider={unregisteredCountByProvider}
         onOpenAuth={handleOpenAuth}
         onOpenDetail={handleOpenDetail}
         onMutated={handleAcpMutated}
@@ -681,6 +747,10 @@ export const AgentsEnginesSection: React.FC<AgentsEnginesSectionProps> = ({
                 harness={harness}
                 configEntry={configByProviderId.get(harness.id.toLowerCase()) ?? null}
                 customMeta={customMetaByProviderId.get(harness.id.toLowerCase()) ?? null}
+                unmatchedModelCount={getUnmatchedModelCountForHarness(
+                  unregisteredCountByProvider,
+                  harness.id,
+                )}
                 onOpenAuth={handleOpenAuth}
                 onOpenDetail={handleOpenDetail}
                 onEditCustom={handleOpenEditCustom}

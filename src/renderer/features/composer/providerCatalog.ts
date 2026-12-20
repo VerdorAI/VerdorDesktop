@@ -7,6 +7,7 @@ import type {
   HarnessInfo__Output,
   HarnessInstallState__Output,
   HarnessKind,
+  ModelCatalogCandidate__Output,
   ModelDefinition__Output,
   ModelMetadataQueryInput,
   ProviderAuthStatus,
@@ -16,6 +17,7 @@ import type {
   SessionConfigChoice__Output as ProtoSessionConfigChoice__Output,
   SessionConfigOption__Output as ProtoSessionConfigOption__Output,
 } from '@shared/types/index';
+import { buildScopedModelCacheKey } from './useModelMetadataCatalog';
 
 // ==============================
 // 导出具名 Provider 与配置选项契约
@@ -65,6 +67,10 @@ export interface SessionConfigChoice {
   readonly outputModalities?: readonly string[];
   /** models.dev 标准规范模型标识。 */
   readonly canonicalId?: string;
+  /** 可选上下文规格匹配来源（`design/0069`）。 */
+  readonly matchSource?: string;
+  /** 可选绑定的标准模型目录引用（如 `deepseek/deepseek-chat`）。 */
+  readonly catalogRef?: string;
 }
 
 /**
@@ -101,6 +107,14 @@ export interface ResolvedModelDisplayMeta {
   readonly canonicalId?: string;
   /** 实际命中的目录提供方键。 */
   readonly matchedProvider?: string;
+  /** 上下文规格匹配来源（如 `explicit` / `native_codex` / `catalog_ref` / `catalog_ref_cached` / `catalog_auto` / `''`）。 */
+  readonly matchSource?: string;
+  /** 已绑定的标准模型目录引用（如 `deepseek/deepseek-chat`）。 */
+  readonly catalogRef?: string;
+  /** 未命中或模糊匹配时服务端预计算的推荐标准模型候选列表。 */
+  readonly candidates?: readonly ModelCatalogCandidate__Output[];
+  /** 映射目标或自动命中标准模型的展示名称（含离线快照展示名）。 */
+  readonly cachedDisplayName?: string;
 }
 
 /**
@@ -1975,6 +1989,8 @@ function buildChoiceFromModelDef(params: {
     ...(inputModalities.length > 0 ? { inputModalities } : {}),
     ...(outputModalities.length > 0 ? { outputModalities } : {}),
     ...(model.canonicalId ? { canonicalId: model.canonicalId } : {}),
+    ...(model.matchSource ? { matchSource: model.matchSource } : {}),
+    ...(model.catalogRef ? { catalogRef: model.catalogRef } : {}),
   };
 }
 
@@ -1994,47 +2010,106 @@ export function buildModelLookupKey(
   return `${cleanProvider}::${cleanModel}`;
 }
 
+const AUTHORITATIVE_MATCH_SOURCES = new Set([
+  'explicit',
+  'native_codex',
+  'catalog_ref',
+  'catalog_ref_cached',
+]);
+
+function normalizeQueryAccountId(raw?: string | null): string {
+  const clean = (raw ?? '').trim();
+  if (!clean || clean.toLowerCase() === 'default') return '';
+  return clean;
+}
+
 function lookupResolvedMetadata(
   resolvedByKey: ReadonlyMap<string, ResolvedModelMetadata__Output> | undefined,
   providerId?: string | null,
   modelId?: string | null,
+  options?: {
+    readonly accountId?: string | null;
+    readonly includeUnmatched?: boolean;
+  },
 ): ResolvedModelMetadata__Output | undefined {
   if (!resolvedByKey || resolvedByKey.size === 0 || !modelId?.trim()) {
     return undefined;
   }
-  const exactKey = buildModelLookupKey(providerId, modelId);
-  if (exactKey && resolvedByKey.has(exactKey)) {
-    const exact = resolvedByKey.get(exactKey);
-    if (exact?.matched && exact.model) return exact;
+  const includeUnmatched = Boolean(options?.includeUnmatched);
+  const isAcceptable = (
+    entry: ResolvedModelMetadata__Output | undefined,
+  ): entry is ResolvedModelMetadata__Output => {
+    if (!entry) return false;
+    if (entry.matched && entry.model) return true;
+    return includeUnmatched;
+  };
+
+  // 1. 优先按带账号作用域的精确键查找，防止同引擎多账号缓存串台（design/0069）。
+  const scopedKey = buildScopedModelCacheKey(providerId, modelId, options?.accountId);
+  if (scopedKey && resolvedByKey.has(scopedKey)) {
+    const scoped = resolvedByKey.get(scopedKey);
+    if (isAcceptable(scoped)) return scoped;
   }
+
+  // 2. 其次按常规 provider::model 键查找。
+  const exactKey = buildModelLookupKey(providerId, modelId);
+  if (exactKey && exactKey !== scopedKey && resolvedByKey.has(exactKey)) {
+    const exact = resolvedByKey.get(exactKey);
+    if (isAcceptable(exact)) return exact;
+  }
+
+  // 3. 兼容未提供 provider 的全局键查找。
   const bareKey = buildModelLookupKey('', modelId);
   if (bareKey && resolvedByKey.has(bareKey)) {
     const bare = resolvedByKey.get(bareKey);
-    if (bare?.matched && bare.model) return bare;
+    if (isAcceptable(bare)) return bare;
   }
+
+  // 4. 按同 provider 或 matchedProvider 做受控回退，避免跨引擎误命中。
+  const targetBare = (splitCompositeModelValue(modelId).modelId ?? '').trim().toLowerCase();
+  const targetProvider = (providerId ?? '').trim().toLowerCase();
+  let unmatchedFallback: ResolvedModelMetadata__Output | undefined;
   for (const item of resolvedByKey.values()) {
-    if (!item.matched || !item.model) continue;
     const itemModelBare = (splitCompositeModelValue(item.queryModelId).modelId ?? '')
       .trim()
       .toLowerCase();
-    const targetBare = (splitCompositeModelValue(modelId).modelId ?? '').trim().toLowerCase();
-    if (itemModelBare && itemModelBare === targetBare) {
-      return item;
+    if (!itemModelBare || itemModelBare !== targetBare) continue;
+    const itemProvider = (item.queryProviderId || '').trim().toLowerCase();
+    const matchedProv = (item.matchedProvider || '').trim().toLowerCase();
+    if (item.matched && item.model) {
+      if (
+        !targetProvider ||
+        !itemProvider ||
+        itemProvider === targetProvider ||
+        matchedProv === targetProvider
+      ) {
+        return item;
+      }
+    } else if (includeUnmatched && !unmatchedFallback) {
+      if (!targetProvider || !itemProvider || itemProvider === targetProvider) {
+        unmatchedFallback = item;
+      }
     }
   }
-  return undefined;
+  return unmatchedFallback;
 }
 
 /**
- * 从当前配置项与会话模型标识中收集需要向服务端目录批量查询的模型清单。
+ * 从当前配置项与会话模型标识中收集需要向服务端目录批量查询的模型清单（支持携带多账号 `accountId` 作用域）。
  */
 export function collectModelMetadataQueries(
   options: readonly SessionConfigOption[],
   fallbackProviderId?: string | null,
-  extra?: { readonly providerId?: string | null; readonly modelId?: string | null } | null,
+  extra?: {
+    readonly providerId?: string | null;
+    readonly modelId?: string | null;
+    readonly accountId?: string | null;
+  } | null,
+  accountId?: string | null,
 ): ModelMetadataQueryInput[] {
   const seen = new Set<string>();
   const queries: ModelMetadataQueryInput[] = [];
+  const cleanAccountId = normalizeQueryAccountId(extra?.accountId ?? accountId);
 
   const pushQuery = (providerId?: string | null, modelId?: string | null) => {
     const rawModel = (modelId ?? '').trim();
@@ -2043,12 +2118,15 @@ export function collectModelMetadataQueries(
     const resolvedProvider = (providerId || split.modelProvider || fallbackProviderId || '').trim();
     const resolvedModel = (split.modelId ?? '').trim();
     if (!resolvedModel) return;
-    const dedupeKey = `${resolvedProvider.toLowerCase()}::${resolvedModel.toLowerCase()}`;
+    const dedupeKey = cleanAccountId
+      ? `${resolvedProvider.toLowerCase()}::${resolvedModel.toLowerCase()}@@${cleanAccountId.toLowerCase()}`
+      : `${resolvedProvider.toLowerCase()}::${resolvedModel.toLowerCase()}`;
     if (seen.has(dedupeKey)) return;
     seen.add(dedupeKey);
     queries.push({
       ...(resolvedProvider ? { providerId: resolvedProvider } : {}),
       modelId: resolvedModel,
+      ...(cleanAccountId ? { accountId: cleanAccountId } : {}),
     });
   };
 
@@ -2241,6 +2319,7 @@ export function enrichConfigOptionsWithResolvedMetadata(
   options: readonly SessionConfigOption[],
   resolvedByKey: ReadonlyMap<string, ResolvedModelMetadata__Output>,
   fallbackProviderId?: string | null,
+  accountId?: string | null,
 ): SessionConfigOption[] {
   if (options.length === 0 || resolvedByKey.size === 0) {
     return [...options];
@@ -2254,8 +2333,10 @@ export function enrichConfigOptionsWithResolvedMetadata(
     const nextChoices = opt.choices.map((choice) => {
       const split = splitCompositeModelValue(choice.value);
       const prov = choice.providerId || split.modelProvider || fallbackProviderId || '';
-      const resolved = lookupResolvedMetadata(resolvedByKey, prov, split.modelId || choice.value);
-      if (!resolved?.model) return choice;
+      const resolved = lookupResolvedMetadata(resolvedByKey, prov, split.modelId || choice.value, {
+        accountId,
+      });
+      if (!resolved?.matched || !resolved.model) return choice;
 
       const enriched = buildChoiceFromModelDef({
         value: choice.value,
@@ -2265,12 +2346,15 @@ export function enrichConfigOptionsWithResolvedMetadata(
         model: resolved.model,
       });
 
+      const resolvedMatchSource = resolved.matchSource || resolved.model.matchSource || '';
+      const resolvedCatalogRef = resolved.catalogRef || resolved.model.catalogRef || '';
       const mergedCtx = choice.contextWindow ?? enriched.contextWindow;
       const mergedMeta = choice.contextWindow ? choice.meta : enriched.meta ?? choice.meta;
       if (
         mergedCtx === choice.contextWindow &&
         mergedMeta === choice.meta &&
-        choice.reasoningEfforts?.length
+        choice.reasoningEfforts?.length &&
+        choice.matchSource === (choice.matchSource || resolvedMatchSource || undefined)
       ) {
         return choice;
       }
@@ -2290,6 +2374,12 @@ export function enrichConfigOptionsWithResolvedMetadata(
         inputModalities: choice.inputModalities ?? enriched.inputModalities,
         outputModalities: choice.outputModalities ?? enriched.outputModalities,
         canonicalId: choice.canonicalId ?? enriched.canonicalId,
+        ...(choice.matchSource || resolvedMatchSource
+          ? { matchSource: choice.matchSource || resolvedMatchSource }
+          : {}),
+        ...(choice.catalogRef || resolvedCatalogRef
+          ? { catalogRef: choice.catalogRef || resolvedCatalogRef }
+          : {}),
       };
     });
     if (!optChanged) return opt;
@@ -2314,13 +2404,14 @@ export function enrichConfigOptionsWithResolvedMetadata(
 }
 
 /**
- * 解析当前生效模型的上下文窗口上限与能力元信息（优先本地配置项选择，其次服务端目录匹配）。
+ * 解析当前生效模型的上下文窗口上限、来源标识、候选推荐与能力元信息（优先带账号作用域的精确键，保留未命中项供底栏引导选配）。
  */
 export function resolveActiveModelMetadata(params: {
   readonly configOptions?: readonly SessionConfigOption[];
   readonly modelProvider?: string | null;
   readonly modelId?: string | null;
   readonly fallbackProviderId?: string | null;
+  readonly accountId?: string | null;
   readonly resolvedByKey?: ReadonlyMap<string, ResolvedModelMetadata__Output>;
 }): ResolvedModelDisplayMeta | null {
   const modelOpt = params.configOptions?.find((o) => o.category === 'model');
@@ -2340,20 +2431,47 @@ export function resolveActiveModelMetadata(params: {
     undefined;
   const bareModelId = split.modelId || rawModelValue.trim();
 
-  const resolved = lookupResolvedMetadata(params.resolvedByKey, providerId, bareModelId);
-  const resolvedDef = resolved?.model ?? null;
+  const resolved =
+    lookupResolvedMetadata(params.resolvedByKey, providerId, bareModelId, {
+      accountId: params.accountId,
+      includeUnmatched: true,
+    }) ??
+    (params.fallbackProviderId &&
+    params.fallbackProviderId.trim().toLowerCase() !== (providerId ?? '').trim().toLowerCase()
+      ? lookupResolvedMetadata(params.resolvedByKey, params.fallbackProviderId, bareModelId, {
+          accountId: params.accountId,
+          includeUnmatched: true,
+        })
+      : undefined);
+
+  const resolvedDef = resolved?.matched ? (resolved.model ?? null) : null;
   const resolvedCtx = parseModelTokenCount(resolvedDef?.contextWindow);
-  const contextWindow = activeChoice?.contextWindow ?? resolvedCtx;
+  const matchSource = (
+    resolved?.matchSource ||
+    resolvedDef?.matchSource ||
+    activeChoice?.matchSource ||
+    ''
+  ).trim();
+  const catalogRef = (
+    resolved?.catalogRef ||
+    resolvedDef?.catalogRef ||
+    activeChoice?.catalogRef ||
+    ''
+  ).trim();
+  const candidates = resolved?.candidates ?? [];
+  const isAuthoritativeResolved =
+    Boolean(resolved?.matched) &&
+    resolvedCtx > 0 &&
+    AUTHORITATIVE_MATCH_SOURCES.has(matchSource);
+  const contextWindow = isAuthoritativeResolved
+    ? resolvedCtx
+    : (activeChoice?.contextWindow ?? resolvedCtx);
   const maxOutputTokens =
     activeChoice?.maxOutputTokens ?? (parseModelTokenCount(resolvedDef?.maxTokens) || undefined);
   const inputLimit =
     activeChoice?.inputLimit ?? (parseModelTokenCount(resolvedDef?.inputLimit) || undefined);
 
-  if (
-    contextWindow <= 0 &&
-    !activeChoice &&
-    !resolvedDef
-  ) {
+  if (contextWindow <= 0 && !activeChoice && !resolvedDef && !resolved) {
     return null;
   }
 
@@ -2373,5 +2491,9 @@ export function resolveActiveModelMetadata(params: {
     outputModalities: activeChoice?.outputModalities ?? resolvedDef?.output ?? [],
     canonicalId: activeChoice?.canonicalId || resolvedDef?.canonicalId || undefined,
     matchedProvider: resolved?.matchedProvider || providerId,
+    matchSource,
+    ...(catalogRef ? { catalogRef } : {}),
+    ...(candidates.length > 0 ? { candidates } : {}),
+    ...(resolvedDef?.name ? { cachedDisplayName: resolvedDef.name } : {}),
   };
 }

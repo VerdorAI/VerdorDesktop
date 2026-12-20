@@ -1,10 +1,11 @@
 /**
- * `[Renderer]` 对话输入舱底栏（`design/0066`）：左侧常驻当前助手套餐剩余额度与无头浮卡，右侧独立展示上下文窗口占用与一键压缩。
+ * `[Renderer]` 对话输入舱底栏（`design/0066`、`design/0069`）：左侧常驻当前助手套餐剩余额度与无头浮卡，右侧独立展示上下文窗口占用、未识别上限引导绑定与一键压缩。
  *
  * @remarks
  * - 项目挂载与 Skill（技能）管理已统一收口至顶部 {@link TitleBar}，本底栏零项目/技能重复入口；
  * - 左侧套餐剩余额度完全独立于 `effectiveContextUsage`，用户在首条消息前即可核对当前助手最紧窗口余量与重置倒计时；
- * - 额度浮卡基于 `@base-ui/react/popover` 与纯 CSS 进度条渲染，严禁引入 `recharts` 到对话首屏，并遵守 `spec/0007` 与 `spec/0008`。
+ * - 右侧彻底移除硬编码 `200k` 假分母，严格对齐五级上下文解析优先级：未识别上限时仅展示紧凑已用 Token，并在浮卡内提供原地标准模型匹配与直达引擎设置闭环；
+ * - 额度与上下文浮卡基于 `@base-ui/react/popover` 与纯 CSS 进度条渲染，严禁引入 `recharts` 到对话首屏，并遵守 `spec/0007` 与 `spec/0008`。
  */
 
 import * as React from 'react';
@@ -13,16 +14,25 @@ import {
   ArrowRight,
   Minimize2,
   RefreshCw,
+  Sparkles,
   X,
 } from 'lucide-react';
 import {
   accountScopeKey,
   normalizeAccountId,
   type HarnessAccountSummary__Output,
+  type ModelCatalogCandidate__Output,
   type ProviderQuotaSnapshotDto,
 } from '@shared/types/index';
 import type { ContextWindowSummary, SessionUsageSummary } from '@/entities/timeline';
 import { PopoverActionRow } from '@/components/ui/headless-popover';
+import { InlineContextWindowEditor } from '@/features/settings/components/InlineContextWindowEditor';
+import { ModelCatalogMatchPopover } from '@/features/settings/components/ModelCatalogMatchPopover';
+import { isConfigRpcUnimplemented } from '@/features/settings/components/modelProviderUtils';
+import {
+  buildEngineModelRowId,
+  invalidateModelRegistryOverview,
+} from '@/features/settings/hooks/useModelRegistryOverview';
 import {
   buildRateLimitNotice,
   computeRemainingPercent,
@@ -36,19 +46,25 @@ import {
   groupQuotaWindows,
   selectRepresentativeQuotaSummary,
 } from '@/features/usage/usageHelpers';
+import { presentError } from '@/lib/presentError';
 import { cn } from '@/lib/utils';
+import { getVerdorClient } from '@/platform';
 import { useConnectionStore } from '@/stores/connection.store';
 import { useSessionStore } from '@/stores/session.store';
-import { useUiStore } from '@/stores/ui.store';
+import { useUiStore, type SettingsSectionId } from '@/stores/ui.store';
 import { useUsageStore } from '@/stores/usage.store';
 import {
   collectModelMetadataQueries,
   formatContextBadgeText,
   protoConfigOptionsToSessionConfigOptions,
   resolveActiveModelMetadata,
+  splitCompositeModelValue,
   type ResolvedModelDisplayMeta,
 } from './providerCatalog';
-import { useResolvedModelsMetadata } from './useModelMetadataCatalog';
+import {
+  invalidateModelMetadataCatalog,
+  useResolvedModelsMetadata,
+} from './useModelMetadataCatalog';
 
 // ==============================
 // 导出会话底栏属性契约
@@ -76,8 +92,10 @@ export interface ContextWindowUsageInfo {
   readonly costUsd?: number;
   /** 当前模型显示名称（可选）。 */
   readonly modelDisplayName?: string;
-  /** 当前上下文上限是否为默认回退估算值（未命中配置或远端模型目录时为 `true`）。 */
+  /** 当前上下文上限是否为默认回退估算值（保留作历史调用方兼容，始终为 `false`）。 */
   readonly isEstimatedMax?: boolean;
+  /** 是否未识别到当前模型的有效上下文上限（`maxTokens <= 0`，`design/0069`）。 */
+  readonly isUnmatched?: boolean;
   /** 本次水位是否已由自动或手动上下文压缩重置校准。 */
   readonly compacted?: boolean;
 }
@@ -144,8 +162,21 @@ export function formatCompactTokenCount(tokens: number): string {
   return String(Math.round(tokens));
 }
 
+const AUTHORITATIVE_OVERRIDE_MATCH_SOURCES = new Set([
+  'explicit',
+  'native_codex',
+  'catalog_ref',
+  'catalog_ref_cached',
+]);
+
 /**
- * 统一计算当前会话真实生效的上下文窗口占用量（严格与全会话累计计费 `sessionUsage` 解耦）。
+ * 统一计算当前会话真实生效的上下文窗口占用量（严格与全会话累计计费 `sessionUsage` 解耦，并对齐 `design/0069` 五级解析优先级）。
+ *
+ * @remarks
+ * - 彻底取消硬编码 `200_000` 兜底：未识别到有效上限时诚实返回 `maxTokens = 0`、`isUnmatched = true`；
+ * - 当 `resolvedModelMeta.matchSource` 为高优用户权威来源（`explicit` / `native_codex` / `catalog_ref` /
+ *   `catalog_ref_cached`）且 `catalogMax > 0` 时，立即压过上一轮快照中可能残留的 `reportedMax`；
+ * - 当 `maxTokens === 0` 时绝不对 `usedTokens` 执行 `Math.min(..., 0)` 截断，保留真实已用 Token 数值。
  */
 export function deriveEffectiveContextWindowUsage(params: {
   readonly contextWindow?: ContextWindowSummary | null;
@@ -160,12 +191,21 @@ export function deriveEffectiveContextWindowUsage(params: {
     resolvedModelMeta && resolvedModelMeta.contextWindow > 0
       ? resolvedModelMeta.contextWindow
       : 0;
-  const matchedMax = reportedMax > 0 ? reportedMax : catalogMax;
-  const maxTokens = matchedMax > 0 ? matchedMax : 200_000;
+  const matchSource = (resolvedModelMeta?.matchSource ?? '').trim();
+  const isAuthoritativeOverride = AUTHORITATIVE_OVERRIDE_MATCH_SOURCES.has(matchSource);
+  const matchedMax =
+    isAuthoritativeOverride && catalogMax > 0
+      ? catalogMax
+      : reportedMax > 0
+        ? reportedMax
+        : catalogMax;
+  const maxTokens = matchedMax > 0 ? matchedMax : 0;
+  const isUnmatched = maxTokens <= 0;
   const costUsd = sessionUsage?.costUsd ?? latestTurnUsage?.costUsd;
 
   if (contextWindow) {
-    const usedTokens = Math.min(Math.max(0, contextWindow.usedTokens), maxTokens);
+    const rawUsed = Math.max(0, contextWindow.usedTokens);
+    const usedTokens = maxTokens > 0 ? Math.min(rawUsed, maxTokens) : rawUsed;
     const hasStepBreakdown =
       contextWindow.inputTokens > 0 ||
       contextWindow.outputTokens > 0 ||
@@ -211,7 +251,8 @@ export function deriveEffectiveContextWindowUsage(params: {
             : {}),
       costUsd,
       modelDisplayName: resolvedModelMeta?.displayName,
-      isEstimatedMax: matchedMax === 0,
+      isEstimatedMax: false,
+      isUnmatched,
       compacted: contextWindow.compacted,
     };
   }
@@ -225,7 +266,7 @@ export function deriveEffectiveContextWindowUsage(params: {
           (latestTurnUsage.cacheWriteTokens || 0),
       )
     : 0;
-  const usedTokens = Math.min(rawUsed, maxTokens);
+  const usedTokens = maxTokens > 0 ? Math.min(rawUsed, maxTokens) : rawUsed;
   return {
     usedTokens,
     maxTokens,
@@ -240,7 +281,8 @@ export function deriveEffectiveContextWindowUsage(params: {
       : {}),
     costUsd,
     modelDisplayName: resolvedModelMeta?.displayName,
-    isEstimatedMax: matchedMax === 0,
+    isEstimatedMax: false,
+    isUnmatched,
     compacted: false,
   };
 }
@@ -259,20 +301,58 @@ const LIVE_PLAN_CANDIDATE_PROVIDERS = new Set([
   'copilot',
 ]);
 
+function normalizeEngineProviderId(raw?: string | null): string {
+  const clean = (raw ?? '').trim().toLowerCase();
+  if (clean === 'claude_code') return 'claude-code';
+  return clean;
+}
+
 function resolveEffectiveProviderId(
   propProviderId: string | null | undefined,
   sessionProviderId: string | undefined,
   harnessKind: string | undefined,
 ): string {
-  const fromProp = (propProviderId ?? '').trim().toLowerCase();
+  const fromProp = normalizeEngineProviderId(propProviderId);
   if (fromProp) return fromProp;
-  const fromSession = (sessionProviderId ?? '').trim().toLowerCase();
+  const fromSession = normalizeEngineProviderId(sessionProviderId);
   if (fromSession) return fromSession;
   if (harnessKind === 'HARNESS_KIND_CLAUDE_CODE') return 'claude-code';
   if (harnessKind === 'HARNESS_KIND_CODEX') return 'codex';
+  if (harnessKind === 'HARNESS_KIND_PI') return 'pi';
   if (harnessKind === 'HARNESS_KIND_ANTIGRAVITY') return 'antigravity';
   if (harnessKind === 'HARNESS_KIND_BAMBOO') return 'bamboo';
   return '';
+}
+
+function resolveEngineSettingsNavigation(
+  effectiveProviderId: string,
+  modelId: string,
+  harnessDisplayName?: string,
+): {
+  readonly label: string;
+  readonly section: SettingsSectionId;
+  readonly focusRowId: string | null;
+} {
+  if (!effectiveProviderId || effectiveProviderId === 'bamboo') {
+    return {
+      label: '前往模型与服务商设置',
+      section: 'models',
+      focusRowId: 'settings-row-model-providers',
+    };
+  }
+  const displayName =
+    effectiveProviderId === 'codex'
+      ? 'Codex'
+      : effectiveProviderId === 'claude-code'
+        ? 'Claude Code'
+        : effectiveProviderId === 'pi'
+          ? 'Pi'
+          : (harnessDisplayName ?? '').trim() || effectiveProviderId;
+  return {
+    label: `前往 ${displayName} 设置`,
+    section: 'agents',
+    focusRowId: buildEngineModelRowId(effectiveProviderId, modelId) || null,
+  };
 }
 
 // ==============================
@@ -314,8 +394,13 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
 
   const [quotaOpen, setQuotaOpen] = React.useState(false);
   const [ctxOpen, setCtxOpen] = React.useState(false);
+  const [manualFillOpen, setManualFillOpen] = React.useState(false);
+  const [savingBinding, setSavingBinding] = React.useState(false);
+  const [bindingError, setBindingError] = React.useState<string | null>(null);
   const [nowMs, setNowMs] = React.useState<number>(() => Date.now());
   const prevTurnStatusRef = React.useRef<string | undefined>(sessionSummary?.turnStatus);
+  const mountedRef = React.useRef(true);
+  const activeNodeKeyRef = React.useRef('');
 
   const isWelcome = mode === 'welcome';
   const popSide = isWelcome ? 'bottom' : 'top';
@@ -527,6 +612,26 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
     return () => window.clearInterval(timer);
   }, [quotaOpen]);
 
+  // 节点切换或卸载时复位局部绑定表单状态，防在途回包串写。
+  React.useEffect(() => {
+    mountedRef.current = true;
+    activeNodeKeyRef.current = nodeKey;
+    setManualFillOpen(false);
+    setBindingError(null);
+    setSavingBinding(false);
+    return () => {
+      mountedRef.current = false;
+    };
+  }, [nodeKey]);
+
+  // 上下文浮卡关闭时收起内联手填表单与旧错误提示。
+  React.useEffect(() => {
+    if (!ctxOpen) {
+      setManualFillOpen(false);
+      setBindingError(null);
+    }
+  }, [ctxOpen]);
+
   const localConfigOptions = React.useMemo(
     () =>
       protoConfigOptionsToSessionConfigOptions(
@@ -534,67 +639,252 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
       ),
     [sessionSummary?.configOptions, viewConfigOptions],
   );
+  const queryAccountId =
+    effectiveProviderId === 'bamboo' || effectiveAccountId === 'default'
+      ? ''
+      : effectiveAccountId;
+  const queryScopeProviderId =
+    effectiveProviderId === 'bamboo'
+      ? (sessionSummary?.modelProvider ?? '').trim()
+      : effectiveProviderId || (sessionSummary?.modelProvider ?? '').trim();
+
   const fallbackQueries = React.useMemo(
     () =>
       propModelMetadata !== undefined || isWelcome
         ? []
-        : collectModelMetadataQueries(localConfigOptions, sessionSummary?.modelProvider, {
-            providerId: sessionSummary?.modelProvider,
-            modelId: sessionSummary?.modelId,
-          }),
+        : collectModelMetadataQueries(
+            localConfigOptions,
+            queryScopeProviderId,
+            {
+              providerId: queryScopeProviderId,
+              modelId: effectiveModelId || sessionSummary?.modelId,
+              accountId: queryAccountId,
+            },
+            queryAccountId,
+          ),
     [
+      effectiveModelId,
       isWelcome,
       localConfigOptions,
       propModelMetadata,
+      queryAccountId,
+      queryScopeProviderId,
       sessionSummary?.modelId,
-      sessionSummary?.modelProvider,
     ],
   );
-  const fallbackMetadataMap = useResolvedModelsMetadata(fallbackQueries);
+  const fallbackMetadataMap = useResolvedModelsMetadata(fallbackQueries, {
+    enabled: !isWelcome && propModelMetadata === undefined && connection.status === 'connected',
+    nodeKey,
+  });
   const resolvedModelMeta = React.useMemo(() => {
     if (propModelMetadata !== undefined) return propModelMetadata;
     if (isWelcome) return null;
     return resolveActiveModelMetadata({
       configOptions: localConfigOptions,
       resolvedByKey: fallbackMetadataMap,
-      modelProvider: sessionSummary?.modelProvider,
-      modelId: sessionSummary?.modelId,
+      modelProvider: queryScopeProviderId,
+      modelId: effectiveModelId || sessionSummary?.modelId,
+      fallbackProviderId: effectiveProviderId,
+      accountId: queryAccountId,
     });
   }, [
+    effectiveModelId,
+    effectiveProviderId,
     fallbackMetadataMap,
     isWelcome,
     localConfigOptions,
     propModelMetadata,
+    queryAccountId,
+    queryScopeProviderId,
     sessionSummary?.modelId,
-    sessionSummary?.modelProvider,
   ]);
 
   const effectiveContextUsage: ContextWindowUsageInfo | null = React.useMemo(() => {
     if (contextUsage !== undefined) return contextUsage;
     if (isWelcome) return null;
-    if (!contextWindow && !latestTurnUsage && !sessionUsage) return null;
+    if (!contextWindow && !latestTurnUsage && !sessionUsage) {
+      if (resolvedModelMeta && resolvedModelMeta.contextWindow <= 0 && effectiveModelId) {
+        return deriveEffectiveContextWindowUsage({
+          contextWindow: null,
+          latestTurnUsage: null,
+          sessionUsage: null,
+          resolvedModelMeta,
+        });
+      }
+      return null;
+    }
     return deriveEffectiveContextWindowUsage({
       contextWindow,
       latestTurnUsage,
       sessionUsage,
       resolvedModelMeta,
     });
-  }, [contextUsage, contextWindow, isWelcome, latestTurnUsage, resolvedModelMeta, sessionUsage]);
+  }, [
+    contextUsage,
+    contextWindow,
+    effectiveModelId,
+    isWelcome,
+    latestTurnUsage,
+    resolvedModelMeta,
+    sessionUsage,
+  ]);
 
-  const ctxPct = effectiveContextUsage
-    ? Math.min(
-        100,
-        Math.max(
-          0,
-          Math.round(
-            (effectiveContextUsage.usedTokens / Math.max(1, effectiveContextUsage.maxTokens)) * 100,
+  const isCtxUnmatched = Boolean(
+    effectiveContextUsage &&
+      (effectiveContextUsage.isUnmatched || effectiveContextUsage.maxTokens <= 0),
+  );
+  const ctxPct =
+    effectiveContextUsage && !isCtxUnmatched && effectiveContextUsage.maxTokens > 0
+      ? Math.min(
+          100,
+          Math.max(
+            0,
+            Math.round(
+              (effectiveContextUsage.usedTokens / effectiveContextUsage.maxTokens) * 100,
+            ),
           ),
-        ),
-      )
-    : 0;
-  const ctxNearLimit = ctxPct >= 80;
+        )
+      : 0;
+  const ctxNearLimit = !isCtxUnmatched && ctxPct >= 80;
   const circleCircumference = 2 * Math.PI * 7;
   const strokeDashoffset = circleCircumference * (1 - ctxPct / 100);
+
+  const rawBindingModelValue = (effectiveModelId || resolvedModelMeta?.modelId || '').trim();
+  const splitBindingModel = React.useMemo(
+    () => splitCompositeModelValue(rawBindingModelValue),
+    [rawBindingModelValue],
+  );
+  const bindingModelId = (splitBindingModel.modelId ?? rawBindingModelValue).trim();
+  const bindingScopeProviderId = React.useMemo(() => {
+    if (effectiveProviderId === 'bamboo') {
+      return (
+        splitBindingModel.modelProvider ||
+        (sessionSummary?.modelProvider ?? '').trim() ||
+        (resolvedModelMeta?.providerId ?? '').trim()
+      );
+    }
+    if (effectiveProviderId) {
+      return effectiveProviderId;
+    }
+    return (
+      splitBindingModel.modelProvider ||
+      (sessionSummary?.modelProvider ?? '').trim() ||
+      (resolvedModelMeta?.providerId ?? '').trim()
+    );
+  }, [
+    effectiveProviderId,
+    resolvedModelMeta?.providerId,
+    sessionSummary?.modelProvider,
+    splitBindingModel.modelProvider,
+  ]);
+  const bindingAccountId = queryAccountId;
+
+  const engineSettingsNavigation = React.useMemo(
+    () =>
+      resolveEngineSettingsNavigation(
+        effectiveProviderId,
+        bindingModelId,
+        currentHarness?.displayName,
+      ),
+    [bindingModelId, currentHarness?.displayName, effectiveProviderId],
+  );
+
+  const handleBindCatalogCandidate = React.useCallback(
+    async (candidate: ModelCatalogCandidate__Output) => {
+      if (!bindingModelId) return;
+      const client = getVerdorClient();
+      if (typeof client?.upsertModelCatalogBinding !== 'function') {
+        setBindingError('当前服务版本暂不支持绑定模型规格');
+        return;
+      }
+      const expectedNode = activeNodeKeyRef.current;
+      setSavingBinding(true);
+      setBindingError(null);
+      try {
+        await client.upsertModelCatalogBinding({
+          scopeProviderId: bindingScopeProviderId,
+          accountId: bindingAccountId,
+          modelId: bindingModelId,
+          catalogRef: candidate.catalogRef,
+          contextWindow: 0,
+        });
+        if (!mountedRef.current || activeNodeKeyRef.current !== expectedNode) return;
+        invalidateModelMetadataCatalog(nodeKey);
+        invalidateModelRegistryOverview(nodeKey);
+        setManualFillOpen(false);
+        useUiStore
+          .getState()
+          .pushToast(
+            `已将「${bindingModelId}」映射为「${candidate.displayName || candidate.modelId}」`,
+            'info',
+          );
+      } catch (err) {
+        if (!mountedRef.current || activeNodeKeyRef.current !== expectedNode) return;
+        if (isConfigRpcUnimplemented(err)) {
+          setBindingError('当前服务版本暂不支持绑定模型规格');
+        } else {
+          setBindingError(presentError(err).message);
+        }
+      } finally {
+        if (mountedRef.current && activeNodeKeyRef.current === expectedNode) {
+          setSavingBinding(false);
+        }
+      }
+    },
+    [bindingAccountId, bindingModelId, bindingScopeProviderId, nodeKey],
+  );
+
+  const handleSaveManualContextWindow = React.useCallback(
+    async (tokens: number) => {
+      if (!bindingModelId) return;
+      const client = getVerdorClient();
+      if (typeof client?.upsertModelCatalogBinding !== 'function') {
+        setBindingError('当前服务版本暂不支持保存上下文上限');
+        return;
+      }
+      const expectedNode = activeNodeKeyRef.current;
+      setSavingBinding(true);
+      setBindingError(null);
+      try {
+        await client.upsertModelCatalogBinding({
+          scopeProviderId: bindingScopeProviderId,
+          accountId: bindingAccountId,
+          modelId: bindingModelId,
+          catalogRef: '',
+          contextWindow: tokens,
+        });
+        if (!mountedRef.current || activeNodeKeyRef.current !== expectedNode) return;
+        invalidateModelMetadataCatalog(nodeKey);
+        invalidateModelRegistryOverview(nodeKey);
+        setManualFillOpen(false);
+        useUiStore
+          .getState()
+          .pushToast(
+            `已为「${bindingModelId}」设置上下文上限 ${formatContextBadgeText(tokens)}`,
+            'info',
+          );
+      } catch (err) {
+        if (!mountedRef.current || activeNodeKeyRef.current !== expectedNode) return;
+        if (isConfigRpcUnimplemented(err)) {
+          setBindingError('当前服务版本暂不支持保存上下文上限');
+        } else {
+          setBindingError(presentError(err).message);
+        }
+      } finally {
+        if (mountedRef.current && activeNodeKeyRef.current === expectedNode) {
+          setSavingBinding(false);
+        }
+      }
+    },
+    [bindingAccountId, bindingModelId, bindingScopeProviderId, nodeKey],
+  );
+
+  const handleOpenEngineSettings = React.useCallback(() => {
+    setCtxOpen(false);
+    useUiStore
+      .getState()
+      .openSettingsModal(engineSettingsNavigation.section, engineSettingsNavigation.focusRowId);
+  }, [engineSettingsNavigation.focusRowId, engineSettingsNavigation.section]);
 
   const quotaSummary = React.useMemo(
     () =>
@@ -1083,11 +1373,15 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
   };
 
   const ctxTitle = effectiveContextUsage
-    ? `上下文 ${ctxPct}% · ${formatCompactTokenCount(effectiveContextUsage.usedTokens)} / ${formatCompactTokenCount(effectiveContextUsage.maxTokens)}${
-        (effectiveContextUsage.thoughtTokens ?? 0) > 0
-          ? ` · 思考 ${formatCompactTokenCount(effectiveContextUsage.thoughtTokens ?? 0)}`
-          : ''
-      }`
+    ? isCtxUnmatched
+      ? effectiveContextUsage.usedTokens > 0
+        ? `已用 ${formatCompactTokenCount(effectiveContextUsage.usedTokens)} · 未识别上限，点击选择匹配模型`
+        : '未识别上限 · 点击选择匹配模型'
+      : `上下文 ${ctxPct}% · ${formatCompactTokenCount(effectiveContextUsage.usedTokens)} / ${formatCompactTokenCount(effectiveContextUsage.maxTokens)}${
+          (effectiveContextUsage.thoughtTokens ?? 0) > 0
+            ? ` · 思考 ${formatCompactTokenCount(effectiveContextUsage.thoughtTokens ?? 0)}`
+            : ''
+        }`
     : '';
 
   return (
@@ -1104,13 +1398,14 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
         {renderLeftQuotaTrigger()}
       </div>
 
-      {/* 底栏右侧：对话态最右端极简上下文占比与进度环（百分比居左、圆圈居右） */}
+      {/* 底栏右侧：对话态最右端极简上下文占比与进度环（未识别上限时仅展示紧凑已用 Token，不伪造百分比与圆环） */}
       {!isWelcome && effectiveContextUsage ? (
         <div data-slot="context-strip-right" className="ml-auto flex shrink-0 items-center gap-1">
           <Popover.Root open={ctxOpen} onOpenChange={setCtxOpen}>
             <Popover.Trigger
               type="button"
               data-slot="context-strip-window-trigger"
+              data-unmatched={isCtxUnmatched ? 'true' : undefined}
               aria-label={ctxTitle}
               title={ctxTitle}
               className={cn(
@@ -1120,34 +1415,51 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
                   : 'text-muted-foreground hover:text-foreground',
               )}
             >
-              <span data-slot="context-strip-window-percent">{ctxPct}%</span>
-              <svg
-                data-slot="context-strip-window-ring"
-                className="size-3.5 shrink-0 -rotate-90"
-                viewBox="0 0 20 20"
-                aria-hidden="true"
-              >
-                <circle
-                  cx="10"
-                  cy="10"
-                  r="7"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeOpacity="0.22"
-                  strokeWidth="2.8"
-                />
-                <circle
-                  cx="10"
-                  cy="10"
-                  r="7"
-                  fill="none"
-                  stroke={ctxNearLimit ? 'var(--verdor-amber)' : 'var(--primary)'}
-                  strokeWidth="2.8"
-                  strokeDasharray={String(circleCircumference)}
-                  strokeDashoffset={strokeDashoffset}
-                  strokeLinecap="round"
-                />
-              </svg>
+              {isCtxUnmatched ? (
+                effectiveContextUsage.usedTokens > 0 ? (
+                  <span data-slot="context-strip-window-used">
+                    {formatCompactTokenCount(effectiveContextUsage.usedTokens)}
+                  </span>
+                ) : (
+                  <span
+                    data-slot="context-strip-window-unmatched"
+                    className="font-sans text-[11px] text-[var(--verdor-amber)]"
+                  >
+                    未识别上限
+                  </span>
+                )
+              ) : (
+                <>
+                  <span data-slot="context-strip-window-percent">{ctxPct}%</span>
+                  <svg
+                    data-slot="context-strip-window-ring"
+                    className="size-3.5 shrink-0 -rotate-90"
+                    viewBox="0 0 20 20"
+                    aria-hidden="true"
+                  >
+                    <circle
+                      cx="10"
+                      cy="10"
+                      r="7"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeOpacity="0.22"
+                      strokeWidth="2.8"
+                    />
+                    <circle
+                      cx="10"
+                      cy="10"
+                      r="7"
+                      fill="none"
+                      stroke={ctxNearLimit ? 'var(--verdor-amber)' : 'var(--primary)'}
+                      strokeWidth="2.8"
+                      strokeDasharray={String(circleCircumference)}
+                      strokeDashoffset={strokeDashoffset}
+                      strokeLinecap="round"
+                    />
+                  </svg>
+                </>
+              )}
             </Popover.Trigger>
             <Popover.Portal>
               <Popover.Positioner
@@ -1159,7 +1471,12 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
               >
                 <Popover.Popup
                   data-slot="context-strip-window-popover"
-                  className="composer-baseui-popup popover-glass w-[min(296px,calc(100vw-24px))] overflow-hidden rounded-xl border border-[var(--popover-border)] p-3 text-[12px] text-popover-foreground outline-none select-none"
+                  className={cn(
+                    'composer-baseui-popup popover-glass overflow-hidden rounded-xl border border-[var(--popover-border)] p-3 text-[12px] text-popover-foreground outline-none select-none',
+                    manualFillOpen
+                      ? 'w-[min(348px,calc(100vw-24px))]'
+                      : 'w-[min(296px,calc(100vw-24px))]',
+                  )}
                 >
                   <div className="flex items-baseline justify-between gap-2">
                     <div className="flex min-w-0 items-center gap-1.5 text-[11.5px] text-muted-foreground">
@@ -1173,44 +1490,70 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
                         </span>
                       ) : null}
                     </div>
-                    <span
-                      className={cn(
-                        'shrink-0 font-mono text-[13px] font-semibold tabular',
-                        ctxNearLimit ? 'text-amber' : 'text-primary',
-                      )}
-                    >
-                      {ctxPct}%
-                    </span>
+                    {isCtxUnmatched ? (
+                      <span
+                        data-slot="context-strip-unmatched-badge"
+                        className="shrink-0 rounded-md bg-[var(--verdor-amber)]/14 px-1.5 py-0.5 text-[11px] font-medium text-[var(--verdor-amber)]"
+                      >
+                        未识别上限
+                      </span>
+                    ) : (
+                      <span
+                        className={cn(
+                          'shrink-0 font-mono text-[13px] font-semibold tabular',
+                          ctxNearLimit ? 'text-amber' : 'text-primary',
+                        )}
+                      >
+                        {ctxPct}%
+                      </span>
+                    )}
                   </div>
 
-                  <div className="mt-2 space-y-1.5">
-                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
-                      <div
-                        className={cn(
-                          'h-full rounded-full',
-                          ctxNearLimit ? 'bg-amber' : 'bg-primary',
-                        )}
-                        style={{ width: `${ctxPct}%` }}
-                      />
-                    </div>
-                    <div className="flex items-center justify-between font-mono text-[11px] text-muted-foreground tabular">
-                      <span>
-                        {effectiveContextUsage.usedTokens.toLocaleString()} /{' '}
-                        {effectiveContextUsage.maxTokens.toLocaleString()}
-                        {effectiveContextUsage.isEstimatedMax ? (
-                          <span className="ml-1 font-sans text-[10px] text-muted-foreground/75">
-                            估算
+                  {isCtxUnmatched ? (
+                    <div className="mt-2 space-y-1.5">
+                      <div className="flex items-center justify-between font-mono text-[11px] text-muted-foreground tabular">
+                        <span data-slot="context-strip-unmatched-used">
+                          已用 {effectiveContextUsage.usedTokens.toLocaleString()} Token
+                        </span>
+                        {typeof effectiveContextUsage.costUsd === 'number' &&
+                        effectiveContextUsage.costUsd > 0 ? (
+                          <span className="text-foreground/85">
+                            ${effectiveContextUsage.costUsd.toFixed(4)}
                           </span>
                         ) : null}
-                      </span>
-                      {typeof effectiveContextUsage.costUsd === 'number' &&
-                      effectiveContextUsage.costUsd > 0 ? (
-                        <span className="text-foreground/85">
-                          ${effectiveContextUsage.costUsd.toFixed(4)}
-                        </span>
-                      ) : null}
+                      </div>
+                      <p
+                        data-slot="context-strip-unmatched-guide"
+                        className="rounded-lg bg-muted/45 px-2.5 py-1.5 text-[11.5px] leading-snug text-muted-foreground"
+                      >
+                        未识别到当前模型的上下文长度，选择匹配的标准模型或手动填写上限后立即生效。
+                      </p>
                     </div>
-                  </div>
+                  ) : (
+                    <div className="mt-2 space-y-1.5">
+                      <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
+                        <div
+                          className={cn(
+                            'h-full rounded-full',
+                            ctxNearLimit ? 'bg-amber' : 'bg-primary',
+                          )}
+                          style={{ width: `${ctxPct}%` }}
+                        />
+                      </div>
+                      <div className="flex items-center justify-between font-mono text-[11px] text-muted-foreground tabular">
+                        <span>
+                          {effectiveContextUsage.usedTokens.toLocaleString()} /{' '}
+                          {effectiveContextUsage.maxTokens.toLocaleString()}
+                        </span>
+                        {typeof effectiveContextUsage.costUsd === 'number' &&
+                        effectiveContextUsage.costUsd > 0 ? (
+                          <span className="text-foreground/85">
+                            ${effectiveContextUsage.costUsd.toFixed(4)}
+                          </span>
+                        ) : null}
+                      </div>
+                    </div>
+                  )}
 
                   {(() => {
                     const metaParts: string[] = [];
@@ -1284,6 +1627,66 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
                           {(effectiveContextUsage.cacheReadTokens ?? 0).toLocaleString()}
                         </div>
                       </div>
+                    </div>
+                  ) : null}
+
+                  {isCtxUnmatched ? (
+                    <div data-slot="context-strip-unmatched-actions" className="mt-2.5 space-y-1.5">
+                      {bindingError ? (
+                        <div
+                          role="alert"
+                          data-slot="context-strip-binding-error"
+                          className="rounded-lg border border-destructive/30 bg-destructive/8 px-2.5 py-1.5 text-[11px] text-destructive"
+                        >
+                          {bindingError}
+                        </div>
+                      ) : null}
+
+                      {manualFillOpen && bindingModelId ? (
+                        <InlineContextWindowEditor
+                          initialContextWindow={0}
+                          saveModeHint="保存后当前对话立即按新上限计算"
+                          confirmLabel="保存上限"
+                          saving={savingBinding}
+                          onConfirm={handleSaveManualContextWindow}
+                          onCancel={() => setManualFillOpen(false)}
+                        />
+                      ) : null}
+
+                      {bindingModelId ? (
+                        <ModelCatalogMatchPopover
+                          modelId={bindingModelId}
+                          providerId={bindingScopeProviderId}
+                          currentCatalogRef={resolvedModelMeta?.catalogRef ?? ''}
+                          initialCandidates={resolvedModelMeta?.candidates}
+                          side="top"
+                          align="end"
+                          disabled={savingBinding}
+                          onSelectCandidate={handleBindCatalogCandidate}
+                          onRequestManualFill={() => setManualFillOpen(true)}
+                          trigger={
+                            <button
+                              type="button"
+                              data-slot="context-strip-match-model-btn"
+                              disabled={savingBinding}
+                              className="flex h-7.5 w-full items-center justify-between gap-2 rounded-lg bg-primary px-2.5 text-[11.5px] font-medium text-primary-foreground tx-fast cursor-pointer hover:bg-primary/90 disabled:opacity-50"
+                            >
+                              <span>{savingBinding ? '正在保存…' : '选择匹配模型'}</span>
+                              <Sparkles className="size-3.5 shrink-0" strokeWidth={1.8} />
+                            </button>
+                          }
+                        />
+                      ) : null}
+
+                      <button
+                        type="button"
+                        data-slot="context-strip-open-engine-settings-btn"
+                        onClick={handleOpenEngineSettings}
+                        className="flex h-7 w-full items-center justify-between gap-2 rounded-lg px-2 text-[11.5px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+                      >
+                        <span className="truncate">{engineSettingsNavigation.label}</span>
+                        <ArrowRight className="size-3.5 shrink-0" strokeWidth={1.8} />
+                      </button>
                     </div>
                   ) : null}
 

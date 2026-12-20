@@ -16,6 +16,8 @@ import {
   ChevronDown,
   FileCode2,
   KeyRound,
+  Link2,
+  Pencil,
   Plus,
   RefreshCw,
   Save,
@@ -29,13 +31,28 @@ import {
   normalizeAccountId,
   type HarnessAccountSummary__Output,
   type HarnessThirdPartyModelsConfig__Output,
+  type ModelCatalogBinding__Output,
+  type ModelCatalogCandidate__Output,
+  type UnregisteredModelEntry__Output,
 } from '@shared/types/index';
 import { Button } from '@/components/ui/button';
 import { SegmentedControl } from '@/components/ui/segmented-control';
+import { formatContextBadgeText } from '@/features/composer/providerCatalog';
+import { invalidateModelMetadataCatalog } from '@/features/composer/useModelMetadataCatalog';
 import { presentError } from '@/lib/presentError';
 import { cn } from '@/lib/utils';
 import { getVerdorClient } from '@/platform/runtime';
+import { useConnectionStore } from '@/stores/connection.store';
 import { useUiStore } from '@/stores/ui.store';
+import {
+  buildEngineModelRowId,
+  formatModelContextMatchSource,
+  invalidateModelRegistryOverview,
+  useModelRegistryOverview,
+} from '../hooks/useModelRegistryOverview';
+import { InlineContextWindowEditor } from './InlineContextWindowEditor';
+import { ModelCatalogMatchPopover } from './ModelCatalogMatchPopover';
+import { isConfigRpcUnimplemented } from './modelProviderUtils';
 import { SettingsCheckbox, SettingsGroupCard, SettingsRow } from './SettingRow';
 import { SettingsSelect } from './SettingsSelect';
 
@@ -53,6 +70,8 @@ export interface EngineThirdPartyModelsSectionProps {
   readonly accounts: readonly HarnessAccountSummary__Output[];
   /** 当前引擎默认账号 ID。 */
   readonly defaultAccountId: string;
+  /** 可选：来自底栏或外部深链定位的目标模型 ID（加载完成后自动滚动并柔和高亮，`design/0069`）。 */
+  readonly focusModelId?: string | null;
   /** 配置保存并同步成功后的回调（用于刷新引擎与模型选择器缓存）。 */
   readonly onMutated: () => void;
 }
@@ -88,6 +107,29 @@ export interface ThirdPartyModelDraft {
   readonly providerId: string;
   readonly profileName: string;
   readonly reasoningEffort: string;
+  /** 原生配置中声明的上下文长度（Codex 对应 `model_context_window`，保存时原位透传）。 */
+  readonly contextWindow: number;
+  /** 当前生效的标准目录映射引用（只读富化字段）。 */
+  readonly catalogRef: string;
+  /** 当前生效的上下文来源标识（`native_codex` / `explicit` / `catalog_ref` / `catalog_auto` 等）。 */
+  readonly matchSource: string;
+  /** 经五级优先级计算出的最终生效上下文上限（Token 数）。 */
+  readonly effectiveContextWindow: number;
+  /** 映射目标模型展示名或离线快照名。 */
+  readonly cachedDisplayName: string;
+}
+
+/** 近期会话观测到但未出现在引擎原生自定义列表中的模型展示条目（`design/0069`）。 */
+export interface ObservedEngineModelItem {
+  readonly modelId: string;
+  readonly displayName: string;
+  readonly effectiveContextWindow: number;
+  readonly catalogRef: string;
+  readonly matchSource: string;
+  readonly cachedDisplayName: string;
+  readonly bindingId: string;
+  readonly recommended: readonly ModelCatalogCandidate__Output[];
+  readonly sourceLabels: readonly string[];
 }
 
 export interface ThirdPartyClaudeSlotsDraft {
@@ -114,6 +156,144 @@ const CODEX_MODEL_EFFORT_OPTIONS = [
 
 function makeDraftKey(prefix: string, idx: number, seed: string): string {
   return `${prefix}-${idx}-${seed || 'item'}`;
+}
+
+function parsePositiveContextTokens(raw?: string | number | null): number {
+  const n = typeof raw === 'number' ? raw : Number(raw ?? 0);
+  return Number.isFinite(n) && n > 0 ? Math.trunc(n) : 0;
+}
+
+function normalizeScopeId(raw?: string | null): string {
+  const clean = (raw ?? '').trim().toLowerCase();
+  return clean === 'claude_code' ? 'claude-code' : clean;
+}
+
+/** 将账号 ID 归一化为 `ModelCatalogBinding` 维度（默认账号统一映射为空串 `''`）。 */
+export function normalizeBindingAccount(accountId?: string | null): string {
+  const clean = (accountId ?? '').trim().toLowerCase();
+  return !clean || clean === DEFAULT_HARNESS_ACCOUNT_ID ? '' : clean;
+}
+
+/** 从概览绑定的 `registered` 列表中按 `(scopeProviderId, accountId, modelId)` 精确查找绑定记录。 */
+export function findExactBindingForModel(
+  bindings: readonly ModelCatalogBinding__Output[] | undefined,
+  scopeProviderId: string,
+  accountId: string,
+  modelId: string,
+): ModelCatalogBinding__Output | null {
+  if (!bindings || bindings.length === 0) return null;
+  const normScope = normalizeScopeId(scopeProviderId);
+  const normAcct = normalizeBindingAccount(accountId);
+  const normModel = modelId.trim().toLowerCase();
+  if (!normScope || !normModel) return null;
+  for (const b of bindings) {
+    if (
+      normalizeScopeId(b.scopeProviderId) === normScope &&
+      normalizeBindingAccount(b.accountId) === normAcct &&
+      (b.modelId || '').trim().toLowerCase() === normModel
+    ) {
+      return b;
+    }
+  }
+  return null;
+}
+
+/**
+ * 从跨引擎概览中筛选属于当前引擎与账号、且未出现在原生自定义 `models` 列表中的近期会话模型，
+ * 以便在「近期会话使用」轻分组中原地完成标准映射或上下文上限补充（均落盘至幽篁配置）。
+ */
+export function deriveObservedEngineModels(
+  scopeProviderId: string,
+  selectedAccountId: string,
+  nativeModels: readonly Pick<ThirdPartyModelDraft, 'modelId'>[],
+  unregistered: readonly UnregisteredModelEntry__Output[],
+  registered: readonly ModelCatalogBinding__Output[],
+): readonly ObservedEngineModelItem[] {
+  const normScope = normalizeScopeId(scopeProviderId);
+  const normAcct = normalizeBindingAccount(selectedAccountId);
+  const nativeSet = new Set(
+    nativeModels.map((m) => m.modelId.trim().toLowerCase()).filter(Boolean),
+  );
+  const seen = new Set<string>();
+  const out: ObservedEngineModelItem[] = [];
+
+  for (const u of unregistered) {
+    const mid = (u.modelId || '').trim();
+    if (!mid) continue;
+    const low = mid.toLowerCase();
+    if (nativeSet.has(low) || seen.has(low)) continue;
+    const entryAcct = normalizeBindingAccount(u.accountId);
+    if (entryAcct !== '' && entryAcct !== normAcct) continue;
+
+    seen.add(low);
+    const binding = findExactBindingForModel(registered, normScope, normAcct, mid);
+    const effectiveCtx = binding
+      ? parsePositiveContextTokens(
+          binding.resolvedPreview?.contextWindow ??
+            binding.contextWindow ??
+            binding.cachedContextWindow,
+        )
+      : 0;
+    const matchSource = binding
+      ? (binding.resolvedPreview?.matchSource || '').trim() ||
+        (parsePositiveContextTokens(binding.contextWindow) > 0
+          ? 'explicit'
+          : binding.catalogRef
+            ? 'catalog_ref'
+            : '')
+      : '';
+
+    out.push({
+      modelId: mid,
+      displayName: (binding?.displayName || mid).trim(),
+      effectiveContextWindow: effectiveCtx,
+      catalogRef: (binding?.catalogRef || '').trim(),
+      matchSource,
+      cachedDisplayName: (
+        binding?.cachedDisplayName ||
+        binding?.resolvedPreview?.name ||
+        ''
+      ).trim(),
+      bindingId: binding?.bindingId || '',
+      recommended: u.recommended ?? [],
+      sourceLabels: u.sourceLabels ?? [],
+    });
+  }
+
+  for (const b of registered) {
+    if (normalizeScopeId(b.scopeProviderId) !== normScope) continue;
+    if (normalizeBindingAccount(b.accountId) !== normAcct) continue;
+    const mid = (b.modelId || '').trim();
+    if (!mid) continue;
+    const low = mid.toLowerCase();
+    if (nativeSet.has(low) || seen.has(low)) continue;
+
+    seen.add(low);
+    const effectiveCtx = parsePositiveContextTokens(
+      b.resolvedPreview?.contextWindow ?? b.contextWindow ?? b.cachedContextWindow,
+    );
+    const matchSource =
+      (b.resolvedPreview?.matchSource || '').trim() ||
+      (parsePositiveContextTokens(b.contextWindow) > 0
+        ? 'explicit'
+        : b.catalogRef
+          ? 'catalog_ref'
+          : '');
+
+    out.push({
+      modelId: mid,
+      displayName: (b.displayName || mid).trim(),
+      effectiveContextWindow: effectiveCtx,
+      catalogRef: (b.catalogRef || '').trim(),
+      matchSource,
+      cachedDisplayName: (b.cachedDisplayName || b.resolvedPreview?.name || '').trim(),
+      bindingId: b.bindingId || '',
+      recommended: [],
+      sourceLabels: ['已登记映射'],
+    });
+  }
+
+  return out;
 }
 
 /** 将守护进程返回的脱敏原生配置水合为页面编辑草稿（严守 Write-Only 零明文令牌）。 */
@@ -146,6 +326,11 @@ export function hydrateThirdPartyModelsDraft(cfg: HarnessThirdPartyModelsConfig_
     providerId: m.providerId,
     profileName: m.profileName,
     reasoningEffort: m.reasoningEffort,
+    contextWindow: parsePositiveContextTokens(m.contextWindow),
+    catalogRef: m.catalogRef || '',
+    matchSource: m.matchSource || '',
+    effectiveContextWindow: parsePositiveContextTokens(m.effectiveContextWindow),
+    cachedDisplayName: m.cachedDisplayName || '',
   }));
 
   const slots = cfg.claudeSlots;
@@ -181,14 +366,21 @@ export const EngineThirdPartyModelsSection: React.FC<EngineThirdPartyModelsSecti
   displayName,
   accounts,
   defaultAccountId,
+  focusModelId = null,
   onMutated,
 }) => {
+  const activeNodeId = useConnectionStore((s) => s.activeNodeId);
+  const endpointAddress = useConnectionStore((s) => s.connection.endpointAddress);
+  const nodeKey = activeNodeId || endpointAddress || 'default';
   const pushToast = useUiStore((s) => s.pushToast);
   const normProviderId = providerId.trim().toLowerCase() === 'claude_code'
     ? 'claude-code'
     : providerId.trim().toLowerCase();
   const isCodex = normProviderId === 'codex';
   const isClaude = normProviderId === 'claude-code';
+
+  const { overview, unregisteredByProvider, refresh: refreshOverview } =
+    useModelRegistryOverview(nodeKey);
 
   const [selectedAccountId, setSelectedAccountId] = React.useState<string>(() =>
     normalizeAccountId(defaultAccountId),
@@ -200,6 +392,10 @@ export const EngineThirdPartyModelsSection: React.FC<EngineThirdPartyModelsSecti
   const [saving, setSaving] = React.useState(false);
   const [loadError, setLoadError] = React.useState<string | null>(null);
   const [dirty, setDirty] = React.useState(false);
+  const [codexShadowHint, setCodexShadowHint] = React.useState<string | null>(null);
+  const [editingContextRowKey, setEditingContextRowKey] = React.useState<string | null>(null);
+  const [busyModelId, setBusyModelId] = React.useState<string | null>(null);
+  const [highlightedModelId, setHighlightedModelId] = React.useState<string | null>(null);
 
   // 表单草稿状态
   const [activeProviderId, setActiveProviderId] = React.useState('');
@@ -225,7 +421,11 @@ export const EngineThirdPartyModelsSection: React.FC<EngineThirdPartyModelsSecti
   const [newModelEffort, setNewModelEffort] = React.useState('');
   const [claudeSlotsOpen, setClaudeSlotsOpen] = React.useState(false);
 
+  const sectionRootRef = React.useRef<HTMLDivElement | null>(null);
   const reqGenRef = React.useRef(0);
+  const bindingActionSeqRef = React.useRef(0);
+  const activeNodeKeyRef = React.useRef(nodeKey);
+  const lastFocusedKeyRef = React.useRef<string | null>(null);
   const mountedRef = React.useRef(true);
 
   React.useEffect(() => {
@@ -233,6 +433,7 @@ export const EngineThirdPartyModelsSection: React.FC<EngineThirdPartyModelsSecti
     return () => {
       mountedRef.current = false;
       reqGenRef.current += 1;
+      bindingActionSeqRef.current += 1;
     };
   }, []);
 
@@ -245,36 +446,84 @@ export const EngineThirdPartyModelsSection: React.FC<EngineThirdPartyModelsSecti
     }
   }, [accounts, defaultAccountId, selectedAccountId]);
 
-  const applyConfigToDraft = React.useCallback((cfg: HarnessThirdPartyModelsConfig__Output) => {
-    const hydrated = hydrateThirdPartyModelsDraft(cfg);
-    setLoadedConfig(cfg);
-    setActiveProviderId(hydrated.activeProviderId);
-    setDefaultModel(hydrated.defaultModel);
-    setProviders(hydrated.providers);
-    setModels(hydrated.models);
-    setClaudeSlots(hydrated.claudeSlots);
-    setAuthTokenEnvKey(hydrated.authTokenEnvKey);
-    setNewModelProviderId(hydrated.activeProviderId || hydrated.providers[0]?.id || '');
-    setDirty(false);
-    // 若 Claude 已有别名映射值，自动展开以便直观查看
-    if (
-      hydrated.claudeSlots.sonnetModel ||
-      hydrated.claudeSlots.opusModel ||
-      hydrated.claudeSlots.haikuModel ||
-      hydrated.claudeSlots.smallFastModel
-    ) {
-      setClaudeSlotsOpen(true);
-    }
-  }, []);
+  const applyConfigToDraft = React.useCallback(
+    (
+      cfg: HarnessThirdPartyModelsConfig__Output,
+      options?: {
+        readonly preserveShadowClearedModelId?: string;
+        readonly shadowFallback?: {
+          readonly catalogRef: string;
+          readonly effectiveContextWindow: number;
+          readonly cachedDisplayName: string;
+        };
+      },
+    ) => {
+      const hydrated = hydrateThirdPartyModelsDraft(cfg);
+      setLoadedConfig(cfg);
+      setActiveProviderId(hydrated.activeProviderId);
+      setDefaultModel(hydrated.defaultModel);
+      setProviders(hydrated.providers);
+
+      const shadowModelLower = (options?.preserveShadowClearedModelId ?? '').trim().toLowerCase();
+      if (shadowModelLower) {
+        setModels(
+          hydrated.models.map((item) =>
+            item.modelId.trim().toLowerCase() === shadowModelLower
+              ? {
+                  ...item,
+                  contextWindow: 0,
+                  catalogRef: options?.shadowFallback?.catalogRef || item.catalogRef,
+                  matchSource: 'catalog_ref',
+                  effectiveContextWindow:
+                    options?.shadowFallback?.effectiveContextWindow || item.effectiveContextWindow,
+                  cachedDisplayName:
+                    options?.shadowFallback?.cachedDisplayName || item.cachedDisplayName,
+                }
+              : item,
+          ),
+        );
+        setDirty(true);
+      } else {
+        setModels(hydrated.models);
+        setDirty(false);
+        setCodexShadowHint(null);
+      }
+
+      setClaudeSlots(hydrated.claudeSlots);
+      setAuthTokenEnvKey(hydrated.authTokenEnvKey);
+      setNewModelProviderId(hydrated.activeProviderId || hydrated.providers[0]?.id || '');
+      // 若 Claude 已有别名映射值，自动展开以便直观查看
+      if (
+        hydrated.claudeSlots.sonnetModel ||
+        hydrated.claudeSlots.opusModel ||
+        hydrated.claudeSlots.haikuModel ||
+        hydrated.claudeSlots.smallFastModel
+      ) {
+        setClaudeSlotsOpen(true);
+      }
+    },
+    [],
+  );
 
   const fetchConfig = React.useCallback(
-    async (targetAccountId: string) => {
+    async (
+      targetAccountId: string,
+      options?: {
+        readonly preserveShadowClearedModelId?: string;
+        readonly shadowFallback?: {
+          readonly catalogRef: string;
+          readonly effectiveContextWindow: number;
+          readonly cachedDisplayName: string;
+        };
+      },
+    ) => {
       const client = getVerdorClient();
       if (typeof client.getHarnessThirdPartyModels !== 'function') {
-        setLoadError('当前守护进程版本暂不支持读取第三方模型配置，请先升级守护进程。');
+        setLoadError('当前后台服务版本暂不支持读取第三方模型配置，请先升级后台服务。');
         return;
       }
       const gen = ++reqGenRef.current;
+      const expectedNodeKey = activeNodeKeyRef.current;
       setLoading(true);
       setLoadError(null);
       try {
@@ -282,15 +531,31 @@ export const EngineThirdPartyModelsSection: React.FC<EngineThirdPartyModelsSecti
           providerId: normProviderId,
           accountId: targetAccountId,
         });
-        if (!mountedRef.current || reqGenRef.current !== gen) return;
+        if (
+          !mountedRef.current ||
+          reqGenRef.current !== gen ||
+          activeNodeKeyRef.current !== expectedNodeKey
+        ) {
+          return;
+        }
         if (res.config) {
-          applyConfigToDraft(res.config);
+          applyConfigToDraft(res.config, options);
         }
       } catch (err) {
-        if (!mountedRef.current || reqGenRef.current !== gen) return;
+        if (
+          !mountedRef.current ||
+          reqGenRef.current !== gen ||
+          activeNodeKeyRef.current !== expectedNodeKey
+        ) {
+          return;
+        }
         setLoadError(presentError(err, '读取第三方模型配置失败').message);
       } finally {
-        if (mountedRef.current && reqGenRef.current === gen) {
+        if (
+          mountedRef.current &&
+          reqGenRef.current === gen &&
+          activeNodeKeyRef.current === expectedNodeKey
+        ) {
           setLoading(false);
         }
       }
@@ -299,9 +564,15 @@ export const EngineThirdPartyModelsSection: React.FC<EngineThirdPartyModelsSecti
   );
 
   React.useEffect(() => {
+    activeNodeKeyRef.current = nodeKey;
+    reqGenRef.current += 1;
+    bindingActionSeqRef.current += 1;
+    setEditingContextRowKey(null);
+    setBusyModelId(null);
+    setCodexShadowHint(null);
     if (!supportsEngineThirdPartyModels(normProviderId)) return;
     void fetchConfig(selectedAccountId);
-  }, [fetchConfig, normProviderId, selectedAccountId]);
+  }, [fetchConfig, nodeKey, normProviderId, selectedAccountId]);
 
   const handleAddCodexProvider = React.useCallback(() => {
     const existingIds = new Set(providers.map((p) => p.id.toLowerCase()));
@@ -395,6 +666,11 @@ export const EngineThirdPartyModelsSection: React.FC<EngineThirdPartyModelsSecti
       providerId: targetProvider,
       profileName: '',
       reasoningEffort: isCodex ? newModelEffort : '',
+      contextWindow: 0,
+      catalogRef: '',
+      matchSource: '',
+      effectiveContextWindow: 0,
+      cachedDisplayName: '',
     };
     setModels((prev) => [...prev, nextItem]);
     if (!defaultModel) {
@@ -451,6 +727,7 @@ export const EngineThirdPartyModelsSection: React.FC<EngineThirdPartyModelsSecti
         }
       }
     }
+    const expectedNodeKey = activeNodeKeyRef.current;
     setSaving(true);
     setLoadError(null);
     try {
@@ -496,6 +773,7 @@ export const EngineThirdPartyModelsSection: React.FC<EngineThirdPartyModelsSecti
             defaultModel.trim() !== '' &&
             m.modelId.trim().toLowerCase() === defaultModel.trim().toLowerCase(),
           reasoningEffort: isCodex ? m.reasoningEffort.trim() : '',
+          contextWindow: m.contextWindow,
         })),
         ...(isClaude
           ? {
@@ -511,21 +789,24 @@ export const EngineThirdPartyModelsSection: React.FC<EngineThirdPartyModelsSecti
             }
           : {}),
       });
-      if (!mountedRef.current) return;
+      if (!mountedRef.current || activeNodeKeyRef.current !== expectedNodeKey) return;
+      setCodexShadowHint(null);
       if (res.config) {
         applyConfigToDraft(res.config);
       } else {
         setDirty(false);
       }
+      invalidateModelMetadataCatalog(expectedNodeKey);
+      invalidateModelRegistryOverview(expectedNodeKey);
       pushToast(`已同步写入 ${displayName} 配置文件并刷新模型列表`);
       onMutated();
     } catch (err) {
-      if (!mountedRef.current) return;
+      if (!mountedRef.current || activeNodeKeyRef.current !== expectedNodeKey) return;
       const msg = presentError(err, '保存第三方模型配置失败').message;
       setLoadError(msg);
       pushToast(msg, 'error');
     } finally {
-      if (mountedRef.current) {
+      if (mountedRef.current && activeNodeKeyRef.current === expectedNodeKey) {
         setSaving(false);
       }
     }
@@ -545,6 +826,337 @@ export const EngineThirdPartyModelsSection: React.FC<EngineThirdPartyModelsSecti
     pushToast,
     selectedAccountId,
   ]);
+
+  const observedModels = React.useMemo(
+    () =>
+      deriveObservedEngineModels(
+        normProviderId,
+        selectedAccountId,
+        models,
+        unregisteredByProvider.get(normProviderId) ?? [],
+        overview?.registered ?? [],
+      ),
+    [models, normProviderId, overview?.registered, selectedAccountId, unregisteredByProvider],
+  );
+
+  const recommendedByModel = React.useMemo(() => {
+    const map = new Map<string, readonly ModelCatalogCandidate__Output[]>();
+    for (const u of unregisteredByProvider.get(normProviderId) ?? []) {
+      const k = (u.modelId || '').trim().toLowerCase();
+      if (k && u.recommended.length > 0 && !map.has(k)) {
+        map.set(k, u.recommended);
+      }
+    }
+    return map;
+  }, [normProviderId, unregisteredByProvider]);
+
+  const loadedNativeCtxByModel = React.useMemo(() => {
+    const map = new Map<string, number>();
+    for (const m of loadedConfig?.models ?? []) {
+      const k = (m.modelId || '').trim().toLowerCase();
+      if (k) {
+        map.set(k, parsePositiveContextTokens(m.contextWindow));
+      }
+    }
+    return map;
+  }, [loadedConfig?.models]);
+
+  // 深链定位：异步加载完成后自动滚动至匹配模型行并附带约 2 秒柔和高亮
+  React.useEffect(() => {
+    lastFocusedKeyRef.current = null;
+  }, [focusModelId, nodeKey, selectedAccountId]);
+
+  React.useEffect(() => {
+    const target = (focusModelId ?? '').trim();
+    if (!target || loading) return;
+    const targetLower = target.toLowerCase();
+    const matchedNative = models.find((m) => m.modelId.trim().toLowerCase() === targetLower);
+    const matchedObserved = observedModels.find(
+      (m) => m.modelId.trim().toLowerCase() === targetLower,
+    );
+    const resolvedModelId = matchedNative?.modelId ?? matchedObserved?.modelId;
+    if (!resolvedModelId) return;
+
+    const focusKey = `${nodeKey}:${normProviderId}:${selectedAccountId}:${resolvedModelId.toLowerCase()}`;
+    if (lastFocusedKeyRef.current === focusKey) return;
+    lastFocusedKeyRef.current = focusKey;
+
+    setHighlightedModelId(resolvedModelId);
+    const rowId = buildEngineModelRowId(normProviderId, resolvedModelId);
+    const rafId =
+      typeof window !== 'undefined'
+        ? window.requestAnimationFrame(() => {
+            const escaped = rowId.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+            const el =
+              sectionRootRef.current?.querySelector<HTMLElement>(
+                `[data-settings-row-id="${escaped}"]`,
+              ) ??
+              (typeof document !== 'undefined'
+                ? document.querySelector<HTMLElement>(`[data-settings-row-id="${escaped}"]`)
+                : null);
+            if (el && typeof el.scrollIntoView === 'function') {
+              el.scrollIntoView({ block: 'center' });
+            }
+          })
+        : null;
+
+    const timer = setTimeout(() => {
+      setHighlightedModelId((cur) =>
+        cur?.toLowerCase() === resolvedModelId.toLowerCase() ? null : cur,
+      );
+    }, 2000);
+
+    return () => {
+      if (rafId !== null && typeof window !== 'undefined') {
+        window.cancelAnimationFrame(rafId);
+      }
+      clearTimeout(timer);
+    };
+  }, [focusModelId, loading, models, nodeKey, normProviderId, observedModels, selectedAccountId]);
+
+  const handleSelectCatalogCandidate = React.useCallback(
+    async (
+      modelId: string,
+      modelDisplayName: string,
+      candidate: ModelCatalogCandidate__Output,
+      options?: { readonly nativeRowKey?: string; readonly currentNativeContextWindow?: number },
+    ) => {
+      const client = getVerdorClient();
+      if (typeof client?.upsertModelCatalogBinding !== 'function') {
+        pushToast('当前后台服务版本暂不支持保存模型映射，请先升级后台服务', 'error');
+        return;
+      }
+      const expectedNodeKey = activeNodeKeyRef.current;
+      const seq = ++bindingActionSeqRef.current;
+      setBusyModelId(modelId);
+      try {
+        const existing = findExactBindingForModel(
+          overview?.registered,
+          normProviderId,
+          selectedAccountId,
+          modelId,
+        );
+        await client.upsertModelCatalogBinding({
+          ...(existing?.bindingId ? { bindingId: existing.bindingId } : {}),
+          scopeProviderId: normProviderId,
+          accountId: normalizeBindingAccount(selectedAccountId),
+          modelId,
+          displayName: modelDisplayName || modelId,
+          catalogRef: candidate.catalogRef,
+          contextWindow: 0,
+        });
+        if (
+          !mountedRef.current ||
+          activeNodeKeyRef.current !== expectedNodeKey ||
+          bindingActionSeqRef.current !== seq
+        ) {
+          return;
+        }
+        invalidateModelMetadataCatalog(expectedNodeKey);
+        invalidateModelRegistryOverview(expectedNodeKey);
+        setEditingContextRowKey(null);
+
+        const needsCodexShadowClear =
+          isCodex && Boolean(options?.nativeRowKey) && (options?.currentNativeContextWindow ?? 0) > 0;
+        if (needsCodexShadowClear) {
+          const candidateCtx = parsePositiveContextTokens(candidate.contextWindow);
+          await fetchConfig(selectedAccountId, {
+            preserveShadowClearedModelId: modelId,
+            shadowFallback: {
+              catalogRef: candidate.catalogRef,
+              effectiveContextWindow: candidateCtx,
+              cachedDisplayName: candidate.displayName || candidate.modelId,
+            },
+          });
+          if (!mountedRef.current || activeNodeKeyRef.current !== expectedNodeKey) return;
+          const hint =
+            '已关联标准模型；请点击保存并同步以清除 config.toml 中的旧手动上限，避免遮蔽映射';
+          setCodexShadowHint(hint);
+          pushToast(hint);
+        } else {
+          pushToast(`已将「${modelId}」映射至 ${candidate.displayName || candidate.modelId}`);
+          await fetchConfig(selectedAccountId);
+        }
+        onMutated();
+      } catch (err) {
+        if (!mountedRef.current || activeNodeKeyRef.current !== expectedNodeKey) return;
+        const msg = isConfigRpcUnimplemented(err)
+          ? '当前后台服务版本暂不支持保存模型映射，请先升级后台服务'
+          : presentError(err, '保存模型映射失败').message;
+        pushToast(msg, 'error');
+      } finally {
+        if (mountedRef.current && bindingActionSeqRef.current === seq) {
+          setBusyModelId(null);
+        }
+      }
+    },
+    [
+      fetchConfig,
+      isCodex,
+      normProviderId,
+      onMutated,
+      overview?.registered,
+      pushToast,
+      selectedAccountId,
+    ],
+  );
+
+  const handleSaveCodexNativeContextDraft = React.useCallback(
+    (rowKey: string, tokens: number) => {
+      setModels((prev) =>
+        prev.map((item) =>
+          item.key === rowKey
+            ? {
+                ...item,
+                contextWindow: tokens,
+                effectiveContextWindow: tokens,
+                matchSource: 'native_codex',
+              }
+            : item,
+        ),
+      );
+      setDirty(true);
+      setCodexShadowHint(null);
+      setEditingContextRowKey(null);
+    },
+    [],
+  );
+
+  const handleClearCodexNativeContextDraft = React.useCallback((rowKey: string) => {
+    setModels((prev) =>
+      prev.map((item) =>
+        item.key === rowKey
+          ? {
+              ...item,
+              contextWindow: 0,
+              effectiveContextWindow: 0,
+              matchSource: item.catalogRef ? 'catalog_ref' : '',
+            }
+          : item,
+      ),
+    );
+    setDirty(true);
+    setCodexShadowHint(null);
+    setEditingContextRowKey(null);
+  }, []);
+
+  const handleSaveManualContextViaBinding = React.useCallback(
+    async (modelId: string, modelDisplayName: string, tokens: number) => {
+      const client = getVerdorClient();
+      if (typeof client?.upsertModelCatalogBinding !== 'function') {
+        pushToast('当前后台服务版本暂不支持保存上下文上限，请先升级后台服务', 'error');
+        return;
+      }
+      const expectedNodeKey = activeNodeKeyRef.current;
+      const seq = ++bindingActionSeqRef.current;
+      setBusyModelId(modelId);
+      try {
+        const existing = findExactBindingForModel(
+          overview?.registered,
+          normProviderId,
+          selectedAccountId,
+          modelId,
+        );
+        await client.upsertModelCatalogBinding({
+          ...(existing?.bindingId ? { bindingId: existing.bindingId } : {}),
+          scopeProviderId: normProviderId,
+          accountId: normalizeBindingAccount(selectedAccountId),
+          modelId,
+          displayName: modelDisplayName || modelId,
+          catalogRef: '',
+          contextWindow: tokens,
+        });
+        if (
+          !mountedRef.current ||
+          activeNodeKeyRef.current !== expectedNodeKey ||
+          bindingActionSeqRef.current !== seq
+        ) {
+          return;
+        }
+        invalidateModelMetadataCatalog(expectedNodeKey);
+        invalidateModelRegistryOverview(expectedNodeKey);
+        setEditingContextRowKey(null);
+        pushToast(`已保存「${modelId}」的上下文上限（${formatContextBadgeText(tokens)}）`);
+        await fetchConfig(selectedAccountId);
+        onMutated();
+      } catch (err) {
+        if (!mountedRef.current || activeNodeKeyRef.current !== expectedNodeKey) return;
+        const msg = isConfigRpcUnimplemented(err)
+          ? '当前后台服务版本暂不支持保存上下文上限，请先升级后台服务'
+          : presentError(err, '保存上下文上限失败').message;
+        pushToast(msg, 'error');
+      } finally {
+        if (mountedRef.current && bindingActionSeqRef.current === seq) {
+          setBusyModelId(null);
+        }
+      }
+    },
+    [
+      fetchConfig,
+      normProviderId,
+      onMutated,
+      overview?.registered,
+      pushToast,
+      selectedAccountId,
+    ],
+  );
+
+  const handleClearModelBinding = React.useCallback(
+    async (modelId: string) => {
+      const existing = findExactBindingForModel(
+        overview?.registered,
+        normProviderId,
+        selectedAccountId,
+        modelId,
+      );
+      if (!existing?.bindingId) {
+        pushToast('当前模型暂无可清除的幽篁映射记录');
+        return;
+      }
+      const client = getVerdorClient();
+      if (typeof client?.deleteModelCatalogBinding !== 'function') {
+        pushToast('当前后台服务版本暂不支持清除模型映射，请先升级后台服务', 'error');
+        return;
+      }
+      const expectedNodeKey = activeNodeKeyRef.current;
+      const seq = ++bindingActionSeqRef.current;
+      setBusyModelId(modelId);
+      try {
+        await client.deleteModelCatalogBinding({ bindingId: existing.bindingId });
+        if (
+          !mountedRef.current ||
+          activeNodeKeyRef.current !== expectedNodeKey ||
+          bindingActionSeqRef.current !== seq
+        ) {
+          return;
+        }
+        invalidateModelMetadataCatalog(expectedNodeKey);
+        invalidateModelRegistryOverview(expectedNodeKey);
+        setEditingContextRowKey(null);
+        pushToast(`已清除「${modelId}」的模型映射，恢复自动识别`);
+        await fetchConfig(selectedAccountId);
+        onMutated();
+      } catch (err) {
+        if (!mountedRef.current || activeNodeKeyRef.current !== expectedNodeKey) return;
+        const msg = isConfigRpcUnimplemented(err)
+          ? '当前后台服务版本暂不支持清除模型映射，请先升级后台服务'
+          : presentError(err, '清除模型映射失败').message;
+        pushToast(msg, 'error');
+      } finally {
+        if (mountedRef.current && bindingActionSeqRef.current === seq) {
+          setBusyModelId(null);
+        }
+      }
+    },
+    [
+      fetchConfig,
+      normProviderId,
+      onMutated,
+      overview?.registered,
+      pushToast,
+      selectedAccountId,
+    ],
+  );
 
   if (!supportsEngineThirdPartyModels(normProviderId)) {
     return null;
@@ -595,8 +1207,342 @@ export const EngineThirdPartyModelsSection: React.FC<EngineThirdPartyModelsSecti
     setDirty(true);
   };
 
+  const renderNativeModelRow = (m: ThirdPartyModelDraft) => {
+    const isDef =
+      defaultModel.trim() !== '' &&
+      defaultModel.trim().toLowerCase() === m.modelId.trim().toLowerCase();
+    const rowEditorKey = `native:${m.key}`;
+    const isEditingCtx = editingContextRowKey === rowEditorKey;
+    const isBusy = busyModelId === m.modelId;
+    const isHighlighted =
+      highlightedModelId !== null &&
+      highlightedModelId.trim().toLowerCase() === m.modelId.trim().toLowerCase();
+    const effectiveCtx = m.effectiveContextWindow > 0 ? m.effectiveContextWindow : m.contextWindow;
+    const loadedNativeCtx = loadedNativeCtxByModel.get(m.modelId.trim().toLowerCase()) ?? 0;
+    const hasUnsavedCodexCtxDraft = isCodex && m.contextWindow !== loadedNativeCtx;
+    const existingBinding = findExactBindingForModel(
+      overview?.registered,
+      normProviderId,
+      selectedAccountId,
+      m.modelId,
+    );
+    const canClearBinding = Boolean(existingBinding?.bindingId);
+    const sourceText = hasUnsavedCodexCtxDraft
+      ? m.contextWindow > 0
+        ? '手动设定 · 待保存至 config.toml'
+        : '待保存至 config.toml 以清除旧手动上限'
+      : formatModelContextMatchSource(m.matchSource, m.cachedDisplayName);
+    const initialCandidates = recommendedByModel.get(m.modelId.trim().toLowerCase()) ?? [];
+
+    return (
+      <div
+        key={m.key}
+        data-slot={isCodex ? `codex-model-item-${m.modelId}` : `claude-model-item-${m.modelId}`}
+        data-settings-row-id={buildEngineModelRowId(normProviderId, m.modelId)}
+        className={cn(
+          'px-3.5 py-2.5 tx-fast',
+          isHighlighted && 'settings-row-focus-pulse bg-primary/5',
+        )}
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="min-w-0 flex-1 space-y-0.5">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="truncate font-mono text-[12.5px] font-medium text-foreground select-text">
+                {m.modelId}
+              </span>
+              {isDef ? (
+                <span className="inline-flex items-center gap-0.5 rounded-md border border-primary/30 bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium text-primary">
+                  <Check className="size-2.5" strokeWidth={2} />
+                  <span>首选</span>
+                </span>
+              ) : null}
+              {isCodex && m.providerId ? (
+                <span className="rounded-md border border-border/75 bg-muted/45 px-1.5 py-0.5 font-mono text-[10.5px] text-muted-foreground">
+                  {m.providerId}
+                </span>
+              ) : null}
+              {isCodex && m.reasoningEffort ? (
+                <span className="rounded-md bg-muted/45 px-1.5 py-0.5 text-[10.5px] text-muted-foreground">
+                  力度：{m.reasoningEffort}
+                </span>
+              ) : null}
+              {effectiveCtx > 0 ? (
+                <span
+                  data-slot={`${normProviderId}-model-context-badge-${m.modelId}`}
+                  className="rounded-md border border-primary/30 bg-primary/10 px-1.5 py-0.5 font-mono text-[10.5px] font-medium text-primary tabular"
+                >
+                  {formatContextBadgeText(effectiveCtx)}
+                </span>
+              ) : (
+                <span
+                  data-slot={`${normProviderId}-model-context-badge-${m.modelId}`}
+                  className="rounded-md border border-amber/35 bg-amber/10 px-1.5 py-0.5 text-[10.5px] font-medium text-amber"
+                >
+                  未识别上限
+                </span>
+              )}
+            </div>
+            <div
+              data-slot={`${normProviderId}-model-context-source-${m.modelId}`}
+              className="text-[11px] text-muted-foreground"
+            >
+              {effectiveCtx > 0 ? sourceText : '可从右侧选择标准模型映射或手动填写上下文上限'}
+            </div>
+          </div>
+
+          <div className="flex shrink-0 flex-wrap items-center gap-1">
+            <ModelCatalogMatchPopover
+              modelId={m.modelId}
+              providerId={normProviderId}
+              currentCatalogRef={m.catalogRef}
+              initialCandidates={initialCandidates}
+              canClear={canClearBinding}
+              disabled={saving || isBusy}
+              onSelectCandidate={(candidate) =>
+                handleSelectCatalogCandidate(m.modelId, m.displayName, candidate, {
+                  nativeRowKey: m.key,
+                  currentNativeContextWindow: m.contextWindow,
+                })
+              }
+              onRequestManualFill={
+                isCodex && isReadOnly ? undefined : () => setEditingContextRowKey(rowEditorKey)
+              }
+              onClearBinding={
+                canClearBinding ? () => handleClearModelBinding(m.modelId) : undefined
+              }
+              trigger={
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  className="h-7 px-2 text-[11.5px]"
+                  disabled={saving || isBusy}
+                  data-slot={`${normProviderId}-model-match-btn-${m.modelId}`}
+                >
+                  <Link2 className="size-3" strokeWidth={1.75} />
+                  <span>{m.catalogRef ? '改选映射' : '选择映射'}</span>
+                </Button>
+              }
+            />
+            <Button
+              type="button"
+              size="sm"
+              variant={isEditingCtx ? 'secondary' : 'ghost'}
+              className="h-7 px-2 text-[11.5px]"
+              disabled={saving || isBusy || (isCodex && isReadOnly)}
+              data-slot={`${normProviderId}-model-manual-btn-${m.modelId}`}
+              onClick={() =>
+                setEditingContextRowKey((cur) => (cur === rowEditorKey ? null : rowEditorKey))
+              }
+            >
+              <Pencil className="size-3" strokeWidth={1.75} />
+              <span>{effectiveCtx > 0 ? '调整上限' : '填写上限'}</span>
+            </Button>
+            {!isDef ? (
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                className="h-7 px-2 text-[11.5px]"
+                disabled={saving || isReadOnly}
+                onClick={() => handleSetDefaultModel(m)}
+              >
+                设为首选
+              </Button>
+            ) : null}
+            <Button
+              type="button"
+              size="icon-sm"
+              variant="ghost"
+              title="移除此模型"
+              disabled={saving || isReadOnly}
+              onClick={() => handleRemoveModel(m.key)}
+            >
+              <Trash2 className="size-3.5 text-destructive" strokeWidth={1.75} />
+            </Button>
+          </div>
+        </div>
+
+        {isEditingCtx ? (
+          isCodex ? (
+            <InlineContextWindowEditor
+              initialContextWindow={m.contextWindow > 0 ? m.contextWindow : effectiveCtx}
+              saveModeHint="随「保存并同步」原位写回 Codex 的 config.toml，不改动其他配置"
+              confirmLabel="应用到草稿"
+              canClear={m.contextWindow > 0}
+              saving={saving}
+              onConfirm={(tokens) => handleSaveCodexNativeContextDraft(m.key, tokens)}
+              onCancel={() => setEditingContextRowKey(null)}
+              onClear={
+                m.contextWindow > 0 ? () => handleClearCodexNativeContextDraft(m.key) : undefined
+              }
+            />
+          ) : (
+            <InlineContextWindowEditor
+              initialContextWindow={effectiveCtx}
+              saveModeHint="仅保存至幽篁配置并即时生效，不修改本机 Claude 配置文件"
+              confirmLabel="保存"
+              canClear={canClearBinding}
+              saving={isBusy}
+              onConfirm={(tokens) =>
+                handleSaveManualContextViaBinding(m.modelId, m.displayName, tokens)
+              }
+              onCancel={() => setEditingContextRowKey(null)}
+              onClear={canClearBinding ? () => handleClearModelBinding(m.modelId) : undefined}
+            />
+          )
+        ) : null}
+      </div>
+    );
+  };
+
+  const renderObservedModelsBlock = () => {
+    if (observedModels.length === 0) return null;
+    return (
+      <div
+        data-slot={`${normProviderId}-observed-models-section`}
+        className="space-y-2 pt-1"
+      >
+        <div className="flex items-center gap-1.5 text-[12.5px] font-medium text-foreground">
+          <span>近期会话使用</span>
+          <span className="font-mono text-[11px] text-muted-foreground tabular">
+            · {observedModels.length}
+          </span>
+        </div>
+        <div
+          data-slot={`${normProviderId}-observed-models-list`}
+          className="overflow-hidden rounded-xl border border-border/80 bg-card/60 divide-y divide-border/60"
+        >
+          {observedModels.map((item) => {
+            const rowEditorKey = `observed:${item.modelId}`;
+            const isEditingCtx = editingContextRowKey === rowEditorKey;
+            const isBusy = busyModelId === item.modelId;
+            const isHighlighted =
+              highlightedModelId !== null &&
+              highlightedModelId.trim().toLowerCase() === item.modelId.trim().toLowerCase();
+            const hasEffectiveCtx = item.effectiveContextWindow > 0;
+            const canClearBinding = Boolean(item.bindingId);
+            const sourceText = formatModelContextMatchSource(
+              item.matchSource,
+              item.cachedDisplayName,
+            );
+
+            return (
+              <div
+                key={item.modelId}
+                data-slot={`${normProviderId}-observed-model-item-${item.modelId}`}
+                data-settings-row-id={buildEngineModelRowId(normProviderId, item.modelId)}
+                className={cn(
+                  'px-3.5 py-2.5 tx-fast',
+                  isHighlighted && 'settings-row-focus-pulse bg-primary/5',
+                )}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="min-w-0 flex-1 space-y-0.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="truncate font-mono text-[12.5px] font-medium text-foreground select-text">
+                        {item.modelId}
+                      </span>
+                      {hasEffectiveCtx ? (
+                        <span
+                          data-slot={`${normProviderId}-observed-context-badge-${item.modelId}`}
+                          className="rounded-md border border-primary/30 bg-primary/10 px-1.5 py-0.5 font-mono text-[10.5px] font-medium text-primary tabular"
+                        >
+                          {formatContextBadgeText(item.effectiveContextWindow)}
+                        </span>
+                      ) : (
+                        <span
+                          data-slot={`${normProviderId}-observed-context-badge-${item.modelId}`}
+                          className="rounded-md border border-amber/35 bg-amber/10 px-1.5 py-0.5 text-[10.5px] font-medium text-amber"
+                        >
+                          未识别上限
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
+                      <span>{hasEffectiveCtx ? sourceText : '可从右侧选择映射或填写上限'}</span>
+                      {item.sourceLabels.length > 0 ? (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span>{item.sourceLabels.join(' / ')}</span>
+                        </>
+                      ) : null}
+                    </div>
+                  </div>
+
+                  <div className="flex shrink-0 flex-wrap items-center gap-1">
+                    <ModelCatalogMatchPopover
+                      modelId={item.modelId}
+                      providerId={normProviderId}
+                      currentCatalogRef={item.catalogRef}
+                      initialCandidates={item.recommended}
+                      canClear={canClearBinding}
+                      disabled={saving || isBusy}
+                      onSelectCandidate={(candidate) =>
+                        handleSelectCatalogCandidate(item.modelId, item.displayName, candidate)
+                      }
+                      onRequestManualFill={() => setEditingContextRowKey(rowEditorKey)}
+                      onClearBinding={
+                        canClearBinding ? () => handleClearModelBinding(item.modelId) : undefined
+                      }
+                      trigger={
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="ghost"
+                          className="h-7 px-2 text-[11.5px]"
+                          disabled={saving || isBusy}
+                          data-slot={`${normProviderId}-observed-match-btn-${item.modelId}`}
+                        >
+                          <Link2 className="size-3" strokeWidth={1.75} />
+                          <span>{item.catalogRef ? '改选映射' : '选择映射'}</span>
+                        </Button>
+                      }
+                    />
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant={isEditingCtx ? 'secondary' : 'ghost'}
+                      className="h-7 px-2 text-[11.5px]"
+                      disabled={saving || isBusy}
+                      data-slot={`${normProviderId}-observed-manual-btn-${item.modelId}`}
+                      onClick={() =>
+                        setEditingContextRowKey((cur) =>
+                          cur === rowEditorKey ? null : rowEditorKey,
+                        )
+                      }
+                    >
+                      <Pencil className="size-3" strokeWidth={1.75} />
+                      <span>{hasEffectiveCtx ? '调整上限' : '填写上限'}</span>
+                    </Button>
+                  </div>
+                </div>
+
+                {isEditingCtx ? (
+                  <InlineContextWindowEditor
+                    initialContextWindow={item.effectiveContextWindow}
+                    saveModeHint="仅保存至幽篁配置并即时生效，不改动引擎原生配置文件"
+                    confirmLabel="保存"
+                    canClear={canClearBinding}
+                    saving={isBusy}
+                    onConfirm={(tokens) =>
+                      handleSaveManualContextViaBinding(item.modelId, item.displayName, tokens)
+                    }
+                    onCancel={() => setEditingContextRowKey(null)}
+                    onClear={canClearBinding ? () => handleClearModelBinding(item.modelId) : undefined}
+                  />
+                ) : null}
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    );
+  };
+
   return (
-    <SettingsGroupCard
+    <div ref={sectionRootRef}>
+      <SettingsGroupCard
       title="第三方模型与接口配置"
       description={
         isCodex
@@ -622,7 +1568,10 @@ export const EngineThirdPartyModelsSection: React.FC<EngineThirdPartyModelsSecti
             variant="outline"
             disabled={loading || saving}
             data-slot="engine-third-party-reload-btn"
-            onClick={() => void fetchConfig(selectedAccountId)}
+            onClick={() => {
+              refreshOverview();
+              void fetchConfig(selectedAccountId);
+            }}
           >
             <RefreshCw className={cn('size-3.5', loading && 'spin-slow')} strokeWidth={1.75} />
             <span>重新读取</span>
@@ -691,6 +1640,17 @@ export const EngineThirdPartyModelsSection: React.FC<EngineThirdPartyModelsSecti
             className="rounded-lg border border-destructive/30 bg-destructive/8 px-3 py-2 text-[12px] text-destructive"
           >
             {loadError}
+          </div>
+        ) : null}
+
+        {codexShadowHint ? (
+          <div
+            role="status"
+            data-slot="codex-context-shadow-hint"
+            className="flex items-start gap-2 rounded-lg border border-amber/35 bg-amber/8 px-3 py-2 text-[12px] text-foreground"
+          >
+            <AlertTriangle className="mt-0.5 size-3.5 shrink-0 text-amber" strokeWidth={1.8} />
+            <span>{codexShadowHint}</span>
           </div>
         ) : null}
 
@@ -971,66 +1931,7 @@ export const EngineThirdPartyModelsSection: React.FC<EngineThirdPartyModelsSecti
                   data-slot="codex-models-list"
                   className="overflow-hidden rounded-xl border border-border/80 bg-card/60 divide-y divide-border/60"
                 >
-                  {models.map((m) => {
-                    const isDef =
-                      defaultModel.trim() !== '' &&
-                      defaultModel.trim().toLowerCase() === m.modelId.trim().toLowerCase();
-                    return (
-                      <div
-                        key={m.key}
-                        data-slot={`codex-model-item-${m.modelId}`}
-                        className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2"
-                      >
-                        <div className="min-w-0 flex-1">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="truncate font-mono text-[12.5px] font-medium text-foreground select-text">
-                              {m.modelId}
-                            </span>
-                            {isDef ? (
-                              <span className="inline-flex items-center gap-0.5 rounded-md border border-primary/30 bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium text-primary">
-                                <Check className="size-2.5" strokeWidth={2} />
-                                <span>首选</span>
-                              </span>
-                            ) : null}
-                            {m.providerId ? (
-                              <span className="rounded-md border border-border/75 bg-muted/45 px-1.5 py-0.5 font-mono text-[10.5px] text-muted-foreground">
-                                {m.providerId}
-                              </span>
-                            ) : null}
-                            {m.reasoningEffort ? (
-                              <span className="rounded-md bg-muted/45 px-1.5 py-0.5 text-[10.5px] text-muted-foreground">
-                                力度：{m.reasoningEffort}
-                              </span>
-                            ) : null}
-                          </div>
-                        </div>
-                        <div className="flex shrink-0 items-center gap-1">
-                          {!isDef ? (
-                            <Button
-                              type="button"
-                              size="sm"
-                              variant="ghost"
-                              className="h-7 px-2 text-[11.5px]"
-                              disabled={saving || isReadOnly}
-                              onClick={() => handleSetDefaultModel(m)}
-                            >
-                              设为首选
-                            </Button>
-                          ) : null}
-                          <Button
-                            type="button"
-                            size="icon-sm"
-                            variant="ghost"
-                            title="移除此模型"
-                            disabled={saving || isReadOnly}
-                            onClick={() => handleRemoveModel(m.key)}
-                          >
-                            <Trash2 className="size-3.5 text-destructive" strokeWidth={1.75} />
-                          </Button>
-                        </div>
-                      </div>
-                    );
-                  })}
+                  {models.map(renderNativeModelRow)}
                 </div>
               ) : null}
 
@@ -1078,6 +1979,8 @@ export const EngineThirdPartyModelsSection: React.FC<EngineThirdPartyModelsSecti
                   <span>添加模型</span>
                 </Button>
               </div>
+
+              {renderObservedModelsBlock()}
             </div>
           </div>
         ) : null}
@@ -1173,56 +2076,7 @@ export const EngineThirdPartyModelsSection: React.FC<EngineThirdPartyModelsSecti
                   data-slot="claude-models-list"
                   className="overflow-hidden rounded-xl border border-border/80 bg-card/60 divide-y divide-border/60"
                 >
-                  {models.map((m) => {
-                    const isDef =
-                      defaultModel.trim() !== '' &&
-                      defaultModel.trim().toLowerCase() === m.modelId.trim().toLowerCase();
-                    return (
-                      <div
-                        key={m.key}
-                        data-slot={`claude-model-item-${m.modelId}`}
-                        className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2"
-                      >
-                        <div className="min-w-0 flex-1">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="truncate font-mono text-[12.5px] font-medium text-foreground select-text">
-                              {m.modelId}
-                            </span>
-                            {isDef ? (
-                              <span className="inline-flex items-center gap-0.5 rounded-md border border-primary/30 bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium text-primary">
-                                <Check className="size-2.5" strokeWidth={2} />
-                                <span>首选</span>
-                              </span>
-                            ) : null}
-                          </div>
-                        </div>
-                        <div className="flex shrink-0 items-center gap-1">
-                          {!isDef ? (
-                            <Button
-                              type="button"
-                              size="sm"
-                              variant="ghost"
-                              className="h-7 px-2 text-[11.5px]"
-                              disabled={saving || isReadOnly}
-                              onClick={() => handleSetDefaultModel(m)}
-                            >
-                              设为首选
-                            </Button>
-                          ) : null}
-                          <Button
-                            type="button"
-                            size="icon-sm"
-                            variant="ghost"
-                            title="移除此模型"
-                            disabled={saving || isReadOnly}
-                            onClick={() => handleRemoveModel(m.key)}
-                          >
-                            <Trash2 className="size-3.5 text-destructive" strokeWidth={1.75} />
-                          </Button>
-                        </div>
-                      </div>
-                    );
-                  })}
+                  {models.map(renderNativeModelRow)}
                 </div>
               ) : null}
 
@@ -1254,6 +2108,8 @@ export const EngineThirdPartyModelsSection: React.FC<EngineThirdPartyModelsSecti
                   <span>添加模型</span>
                 </Button>
               </div>
+
+              {renderObservedModelsBlock()}
             </div>
 
             {/* 3. 可折叠模型别名映射 */}
@@ -1351,6 +2207,7 @@ export const EngineThirdPartyModelsSection: React.FC<EngineThirdPartyModelsSecti
         ) : null}
       </div>
     </SettingsGroupCard>
+    </div>
   );
 };
 EngineThirdPartyModelsSection.displayName = 'EngineThirdPartyModelsSection';

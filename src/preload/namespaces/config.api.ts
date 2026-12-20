@@ -53,6 +53,12 @@ export const configApi: ConfigPreloadApi = {
     ipcRenderer.invoke(IPC_INVOKE.configGetHarnessThirdPartyModels, req),
   saveHarnessThirdPartyModels: (req) =>
     ipcRenderer.invoke(IPC_INVOKE.configSaveHarnessThirdPartyModels, req),
+  searchModelCatalog: (req) => ipcRenderer.invoke(IPC_INVOKE.configSearchModelCatalog, req),
+  listModelRegistryOverview: () => ipcRenderer.invoke(IPC_INVOKE.configListModelRegistryOverview),
+  upsertModelCatalogBinding: (req) =>
+    ipcRenderer.invoke(IPC_INVOKE.configUpsertModelCatalogBinding, req),
+  deleteModelCatalogBinding: (req) =>
+    ipcRenderer.invoke(IPC_INVOKE.configDeleteModelCatalogBinding, req),
   upsertCustomAcpProvider: (req) =>
     ipcRenderer.invoke(IPC_INVOKE.configUpsertCustomAcpProvider, req),
   deleteCustomAcpProvider: (req) =>

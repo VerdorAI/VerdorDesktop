@@ -1053,22 +1053,33 @@ const DraftComposer = React.memo(function DraftComposer({
     sessionSummary?.modelProvider,
   ]);
 
+  const metadataAccountId = isBamboo ? '' : activeAccountId;
+  const metadataScopeProviderId = isBamboo
+    ? sessionSummary?.modelProvider
+    : activeProvider.providerId;
   const modelMetadataQueries = React.useMemo(
     () =>
-      collectModelMetadataQueries(baseActiveConfigOptions, activeProvider.providerId, {
-        providerId: sessionSummary?.modelProvider,
-        modelId: sessionSummary?.modelId,
-      }),
+      collectModelMetadataQueries(
+        baseActiveConfigOptions,
+        activeProvider.providerId,
+        {
+          providerId: metadataScopeProviderId,
+          modelId: sessionSummary?.modelId,
+          accountId: metadataAccountId,
+        },
+        metadataAccountId,
+      ),
     [
       activeProvider.providerId,
       baseActiveConfigOptions,
+      metadataAccountId,
+      metadataScopeProviderId,
       sessionSummary?.modelId,
-      sessionSummary?.modelProvider,
     ],
   );
   const resolvedModelCatalog = useResolvedModelsMetadata(modelMetadataQueries, {
     enabled: connectionStatus === 'connected',
-    nodeKey: activeNodeId || 'default',
+    nodeKey: warmupNodeKey,
   });
   const activeConfigOptions = React.useMemo<readonly SessionConfigOption[]>(
     () =>
@@ -1076,24 +1087,27 @@ const DraftComposer = React.memo(function DraftComposer({
         baseActiveConfigOptions,
         resolvedModelCatalog,
         activeProvider.providerId,
+        metadataAccountId,
       ),
-    [activeProvider.providerId, baseActiveConfigOptions, resolvedModelCatalog],
+    [activeProvider.providerId, baseActiveConfigOptions, metadataAccountId, resolvedModelCatalog],
   );
   const activeModelMetadata = React.useMemo(
     () =>
       resolveActiveModelMetadata({
         configOptions: activeConfigOptions,
-        modelProvider: sessionSummary?.modelProvider,
+        modelProvider: metadataScopeProviderId,
         modelId: sessionSummary?.modelId,
         fallbackProviderId: activeProvider.providerId,
+        accountId: metadataAccountId,
         resolvedByKey: resolvedModelCatalog,
       }),
     [
       activeConfigOptions,
       activeProvider.providerId,
+      metadataAccountId,
+      metadataScopeProviderId,
       resolvedModelCatalog,
       sessionSummary?.modelId,
-      sessionSummary?.modelProvider,
     ],
   );
 

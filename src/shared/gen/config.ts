@@ -28,6 +28,8 @@ export interface ProtoGrpcType {
         DeleteHarnessAccountResponse: MessageTypeDefinition
         DeleteMcpServerRequest: MessageTypeDefinition
         DeleteMcpServerResponse: MessageTypeDefinition
+        DeleteModelCatalogBindingRequest: MessageTypeDefinition
+        DeleteModelCatalogBindingResponse: MessageTypeDefinition
         DeleteModelProviderRequest: MessageTypeDefinition
         DeleteModelProviderResponse: MessageTypeDefinition
         DeleteProviderAuthRequest: MessageTypeDefinition
@@ -72,10 +74,14 @@ export interface ProtoGrpcType {
         ListHarnessAccountsResponse: MessageTypeDefinition
         ListMcpServersRequest: MessageTypeDefinition
         ListMcpServersResponse: MessageTypeDefinition
+        ListModelRegistryOverviewRequest: MessageTypeDefinition
+        ListModelRegistryOverviewResponse: MessageTypeDefinition
         ListProviderPresetsRequest: MessageTypeDefinition
         ListProviderPresetsResponse: MessageTypeDefinition
         McpServerSummary: MessageTypeDefinition
         McpToolSummary: MessageTypeDefinition
+        ModelCatalogBinding: MessageTypeDefinition
+        ModelCatalogCandidate: MessageTypeDefinition
         ModelCostConfig: MessageTypeDefinition
         ModelDefinition: MessageTypeDefinition
         ModelMetadataQuery: MessageTypeDefinition
@@ -90,6 +96,8 @@ export interface ProtoGrpcType {
         ResolvedModelMetadata: MessageTypeDefinition
         SaveHarnessThirdPartyModelsRequest: MessageTypeDefinition
         SaveHarnessThirdPartyModelsResponse: MessageTypeDefinition
+        SearchModelCatalogRequest: MessageTypeDefinition
+        SearchModelCatalogResponse: MessageTypeDefinition
         SessionConfigChoice: MessageTypeDefinition
         SessionConfigOption: MessageTypeDefinition
         SessionControlMode: EnumTypeDefinition
@@ -111,6 +119,7 @@ export interface ProtoGrpcType {
         TestProviderConnectionRequest: MessageTypeDefinition
         TestProviderConnectionResponse: MessageTypeDefinition
         TurnStatus: EnumTypeDefinition
+        UnregisteredModelEntry: MessageTypeDefinition
         UpdateHarnessAccountRequest: MessageTypeDefinition
         UpdateHarnessAccountResponse: MessageTypeDefinition
         UpdateHarnessConfigRequest: MessageTypeDefinition
@@ -121,6 +130,8 @@ export interface ProtoGrpcType {
         UpsertCustomAcpProviderResponse: MessageTypeDefinition
         UpsertMcpServerRequest: MessageTypeDefinition
         UpsertMcpServerResponse: MessageTypeDefinition
+        UpsertModelCatalogBindingRequest: MessageTypeDefinition
+        UpsertModelCatalogBindingResponse: MessageTypeDefinition
         UpsertModelProviderRequest: MessageTypeDefinition
         UpsertModelProviderResponse: MessageTypeDefinition
         UsageMetrics: MessageTypeDefinition

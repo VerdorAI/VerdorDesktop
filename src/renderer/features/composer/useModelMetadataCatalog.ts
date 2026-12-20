@@ -7,7 +7,7 @@ import { getVerdorClient } from '@/platform';
 import { buildModelLookupKey } from './providerCatalog';
 
 // ==============================
-// 模型元信息解析内存缓存与批量查询 Hook
+// 模型元信息解析内存缓存、失效总线与批量查询 Hook
 // ==============================
 
 interface CachedCatalogEntry {
@@ -21,6 +21,47 @@ const UNMATCHED_CACHE_TTL_MS = 2 * 60 * 1000;
 
 const cacheByNode = new Map<string, Map<string, CachedCatalogEntry>>();
 const EMPTY_RESOLVED_MAP: ReadonlyMap<string, ResolvedModelMetadata__Output> = new Map();
+
+let globalCatalogVersion = 0;
+const versionListeners = new Set<() => void>();
+
+function notifyCatalogVersionChanged(): void {
+  globalCatalogVersion += 1;
+  for (const listener of versionListeners) {
+    listener();
+  }
+}
+
+function subscribeCatalogVersion(listener: () => void): () => void {
+  versionListeners.add(listener);
+  return () => {
+    versionListeners.delete(listener);
+  };
+}
+
+function getCatalogVersionSnapshot(): number {
+  return globalCatalogVersion;
+}
+
+function normalizeAccountDimension(accountId?: string | null): string {
+  const clean = (accountId ?? '').trim().toLowerCase();
+  if (!clean || clean === 'default') return '';
+  return clean;
+}
+
+/**
+ * 构建包含可选账号维度的缓存键（兼容默认账号与既有 `provider::model` 键格式）。
+ */
+export function buildScopedModelCacheKey(
+  providerId?: string | null,
+  modelId?: string | null,
+  accountId?: string | null,
+): string {
+  const baseKey = buildModelLookupKey(providerId, modelId);
+  if (!baseKey) return '';
+  const acct = normalizeAccountDimension(accountId);
+  return acct ? `${baseKey}@@${acct}` : baseKey;
+}
 
 function getNodeCache(nodeKey: string): Map<string, CachedCatalogEntry> {
   let nodeMap = cacheByNode.get(nodeKey);
@@ -42,13 +83,18 @@ function buildSnapshotForQueries(
   }
   const snapshot = new Map<string, ResolvedModelMetadata__Output>();
   for (const q of queries) {
-    const exactKey = buildModelLookupKey(q.providerId, q.modelId);
-    const bareKey = buildModelLookupKey('', q.modelId);
-    for (const k of [exactKey, bareKey]) {
-      if (!k) continue;
-      const entry = nodeCache.get(k);
-      if (entry && entry.expiresAtMs > now && entry.result.matched) {
-        snapshot.set(k, entry.result);
+    const scopedKey = buildScopedModelCacheKey(q.providerId, q.modelId, q.accountId);
+    const plainKey = buildModelLookupKey(q.providerId, q.modelId);
+    const entry =
+      (scopedKey ? nodeCache.get(scopedKey) : undefined) ??
+      (plainKey ? nodeCache.get(plainKey) : undefined);
+    if (entry && entry.expiresAtMs > now) {
+      // 同时按带账号键与常规 provider::model 键暴露（不写入无引擎前缀的 bareKey 防跨引擎串台）。
+      if (scopedKey) {
+        snapshot.set(scopedKey, entry.result);
+      }
+      if (plainKey && !snapshot.has(plainKey)) {
+        snapshot.set(plainKey, entry.result);
       }
     }
   }
@@ -56,15 +102,29 @@ function buildSnapshotForQueries(
 }
 
 /**
+ * 立即作废指定节点（或全部节点）的客户端模型元信息缓存并通知所有活跃对话底栏重拉（`design/0069`）。
+ */
+export function invalidateModelMetadataCatalog(nodeKey?: string): void {
+  const cleanNode = (nodeKey ?? '').trim();
+  if (cleanNode) {
+    cacheByNode.delete(cleanNode);
+  } else {
+    cacheByNode.clear();
+  }
+  notifyCatalogVersionChanged();
+}
+
+/**
  * 清理模型元信息客户端内存缓存（仅用于单元测试隔离）。
  */
 export function resetModelMetadataCatalogCacheForTests(): void {
   cacheByNode.clear();
+  globalCatalogVersion = 0;
 }
 
 /**
- * 批量向 `ConfigService.ResolveModelMetadata` 解析当前可见模型列表与会话模型的上下文窗口及能力，
- * 自动按节点作用域去重缓存并兼容未升级守护进程。
+ * 批量向 `ConfigService.ResolveModelMetadata` 解析当前可见模型列表与会话模型的上下文窗口、
+ * 来源标识及未命中推荐候选，按 `(nodeKey, accountId)` 隔离缓存并响应 `ConfigChangedNotice` 即时失效。
  */
 export function useResolvedModelsMetadata(
   queries: readonly ModelMetadataQueryInput[],
@@ -75,11 +135,18 @@ export function useResolvedModelsMetadata(
 ): ReadonlyMap<string, ResolvedModelMetadata__Output> {
   const enabled = options.enabled ?? true;
   const nodeKey = (options.nodeKey || 'default').trim() || 'default';
+  const [catalogVersion, setCatalogVersion] = React.useState(getCatalogVersionSnapshot);
+  React.useEffect(() => {
+    setCatalogVersion(getCatalogVersionSnapshot());
+    return subscribeCatalogVersion(() => {
+      setCatalogVersion(getCatalogVersionSnapshot());
+    });
+  }, []);
 
   const normalizedKey = React.useMemo(
     () =>
       queries
-        .map((q) => buildModelLookupKey(q.providerId, q.modelId))
+        .map((q) => buildScopedModelCacheKey(q.providerId, q.modelId, q.accountId))
         .filter(Boolean)
         .sort()
         .join('|'),
@@ -108,7 +175,7 @@ export function useResolvedModelsMetadata(
     const nodeCache = getNodeCache(nodeKey);
     const pending: ModelMetadataQueryInput[] = [];
     for (const q of queries) {
-      const k = buildModelLookupKey(q.providerId, q.modelId);
+      const k = buildScopedModelCacheKey(q.providerId, q.modelId, q.accountId);
       if (!k) continue;
       const cached = nodeCache.get(k);
       if (cached && cached.expiresAtMs > now) continue;
@@ -128,20 +195,29 @@ export function useResolvedModelsMetadata(
         const catalogReady = (res.catalogModelCount ?? 0) > 0;
         const missTtl = catalogReady ? UNMATCHED_CACHE_TTL_MS : EMPTY_CATALOG_MISS_TTL_MS;
 
-        for (const item of res.results ?? []) {
+        // 建立请求位置到 accountId 的映射，确保服务端回包按相同账号维度落缓存。
+        const results = res.results ?? [];
+        for (let i = 0; i < results.length; i++) {
+          const item = results[i];
+          if (!item) continue;
+          const reqAccountId = pending[i]?.accountId;
           const ttl = item.matched ? MATCHED_CACHE_TTL_MS : missTtl;
           const entry: CachedCatalogEntry = {
             result: item,
             expiresAtMs: ts + ttl,
           };
-          const queryKey = buildModelLookupKey(item.queryProviderId, item.queryModelId);
-          if (queryKey) {
-            nodeCache.set(queryKey, entry);
+          const scopedKey = buildScopedModelCacheKey(
+            item.queryProviderId,
+            item.queryModelId,
+            reqAccountId,
+          );
+          if (scopedKey) {
+            nodeCache.set(scopedKey, entry);
           }
-          if (item.matched) {
-            const bareKey = buildModelLookupKey('', item.queryModelId);
-            if (bareKey && !nodeCache.has(bareKey)) {
-              nodeCache.set(bareKey, entry);
+          if (!normalizeAccountDimension(reqAccountId)) {
+            const plainKey = buildModelLookupKey(item.queryProviderId, item.queryModelId);
+            if (plainKey && plainKey !== scopedKey) {
+              nodeCache.set(plainKey, entry);
             }
           }
         }
@@ -154,9 +230,9 @@ export function useResolvedModelsMetadata(
     return () => {
       cancelled = true;
     };
-    // normalizedKey 完整表达 queries 内容指纹，避免父组件每次重渲染生成新数组引致重复请求。
+    // normalizedKey 与 catalogVersion 完整表达查询指纹与配置失效代次，避免重复发包。
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [enabled, nodeKey, normalizedKey]);
+  }, [enabled, nodeKey, normalizedKey, catalogVersion]);
 
   return resolvedMap;
 }

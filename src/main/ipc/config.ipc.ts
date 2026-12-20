@@ -5,6 +5,7 @@ import type {
   DeleteCustomAcpProviderInput,
   DeleteHarnessAccountInput,
   DeleteMcpServerInput,
+  DeleteModelCatalogBindingInput,
   DeleteModelProviderInput,
   DeleteProviderAuthInput,
   FetchProviderModelsInput,
@@ -12,6 +13,7 @@ import type {
   ListHarnessAccountsInput,
   ResolveModelMetadataInput,
   SaveHarnessThirdPartyModelsInput,
+  SearchModelCatalogInput,
   SetDefaultHarnessAccountInput,
   SetMcpServerEnabledInput,
   SetProviderAuthInput,
@@ -22,6 +24,7 @@ import type {
   UpdateSettingsInput,
   UpsertCustomAcpProviderInput,
   UpsertMcpServerInput,
+  UpsertModelCatalogBindingInput,
   UpsertModelProviderInput,
 } from '../../shared/types';
 import type { ConnectionManager } from '../connection-manager';
@@ -107,6 +110,20 @@ export function registerConfigIpc(manager: ConnectionManager): string[] {
     IPC_INVOKE.configSaveHarnessThirdPartyModels,
     (_evt, req: SaveHarnessThirdPartyModelsInput) => bridge.saveHarnessThirdPartyModels(req),
   );
+  ipcMain.handle(IPC_INVOKE.configSearchModelCatalog, (_evt, req: SearchModelCatalogInput) =>
+    bridge.searchModelCatalog(req),
+  );
+  ipcMain.handle(IPC_INVOKE.configListModelRegistryOverview, () =>
+    bridge.listModelRegistryOverview(),
+  );
+  ipcMain.handle(
+    IPC_INVOKE.configUpsertModelCatalogBinding,
+    (_evt, req: UpsertModelCatalogBindingInput) => bridge.upsertModelCatalogBinding(req),
+  );
+  ipcMain.handle(
+    IPC_INVOKE.configDeleteModelCatalogBinding,
+    (_evt, req: DeleteModelCatalogBindingInput) => bridge.deleteModelCatalogBinding(req),
+  );
   ipcMain.handle(
     IPC_INVOKE.configUpsertCustomAcpProvider,
     (_evt, req: UpsertCustomAcpProviderInput) => bridge.upsertCustomAcpProvider(req),
@@ -150,6 +167,12 @@ export function registerConfigIpc(manager: ConnectionManager): string[] {
     IPC_INVOKE.configUpdateHarnessAccount,
     IPC_INVOKE.configDeleteHarnessAccount,
     IPC_INVOKE.configSetDefaultHarnessAccount,
+    IPC_INVOKE.configGetHarnessThirdPartyModels,
+    IPC_INVOKE.configSaveHarnessThirdPartyModels,
+    IPC_INVOKE.configSearchModelCatalog,
+    IPC_INVOKE.configListModelRegistryOverview,
+    IPC_INVOKE.configUpsertModelCatalogBinding,
+    IPC_INVOKE.configDeleteModelCatalogBinding,
     IPC_INVOKE.configUpsertCustomAcpProvider,
     IPC_INVOKE.configDeleteCustomAcpProvider,
     IPC_INVOKE.configGetIdentity,

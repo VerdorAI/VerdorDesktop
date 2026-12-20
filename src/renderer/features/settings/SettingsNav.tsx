@@ -37,6 +37,7 @@ import { useConnectionStore } from '@/stores/connection.store';
 import { useProjectStore } from '@/stores/project.store';
 import { useUiStore, type SettingsSectionId } from '@/stores/ui.store';
 import { ContextualDeviceScopePill } from './components/ContextualDeviceScopePill';
+import { useModelRegistryOverview } from './hooks/useModelRegistryOverview';
 import { SETTINGS_NAV_SECTIONS } from './searchIndex';
 import type { SettingsCategoryGroupId, SettingsNavSectionMeta } from './types';
 
@@ -88,9 +89,13 @@ export const SettingsNav: React.FC<SettingsNavProps> = ({
   searchResultsNode,
   className,
 }) => {
+  const activeNodeId = useConnectionStore((s) => s.activeNodeId);
   const connection = useConnectionStore((s) => s.connection);
   const nodes = useConnectionStore((s) => s.nodes);
   const profiles = useConnectionStore((s) => s.profiles);
+  const nodeKey = activeNodeId || connection.endpointAddress || 'default';
+
+  const { externalHarnessUnregisteredTotal } = useModelRegistryOverview(nodeKey);
 
   const registeredRepoCount = useProjectStore((s) => s.registeredRepos.length);
   const customKeybindingsCount = useUiStore((s) => Object.keys(s.customKeybindings).length);
@@ -242,6 +247,16 @@ export const SettingsNav: React.FC<SettingsNavProps> = ({
               className="tabular inline-flex min-w-[18px] items-center justify-center rounded-full bg-background/70 px-1.5 py-0.5 text-[10.5px] font-medium leading-none text-muted-foreground"
             >
               {customKeybindingsCount}
+            </span>
+          ) : null}
+
+          {item.id === 'agents' && externalHarnessUnregisteredTotal > 0 ? (
+            <span
+              data-slot="settings-nav-agents-unmatched-badge"
+              title={`${externalHarnessUnregisteredTotal} 个模型未识别上下文上限`}
+              className="tabular inline-flex min-w-[18px] items-center justify-center rounded-full border border-amber/35 bg-amber/10 px-1.5 py-0.5 text-[10.5px] font-medium leading-none text-amber"
+            >
+              待配 {externalHarnessUnregisteredTotal}
             </span>
           ) : null}
 

@@ -310,6 +310,7 @@ export interface SaveHarnessThirdPartyModelInput {
   readonly isDefault?: boolean;
   readonly reasoningEffort?: string;
   readonly description?: string;
+  readonly contextWindow?: number | string;
 }
 
 /** Claude Code 别名槽位映射写回载荷（BUG 0160）。 */
@@ -561,6 +562,13 @@ export function normalizeHarnessThirdPartyModelsConfig(
         isDefault: Boolean(item.isDefault ?? item.is_default),
         reasoningEffort: String(item.reasoningEffort ?? item.reasoning_effort ?? ''),
         description: String(item.description ?? ''),
+        contextWindow: String(item.contextWindow ?? item.context_window ?? '0'),
+        catalogRef: String(item.catalogRef ?? item.catalog_ref ?? ''),
+        matchSource: String(item.matchSource ?? item.match_source ?? ''),
+        effectiveContextWindow: String(
+          item.effectiveContextWindow ?? item.effective_context_window ?? '0',
+        ),
+        cachedDisplayName: String(item.cachedDisplayName ?? item.cached_display_name ?? ''),
       })),
     claudeSlots: rawSlots && typeof rawSlots === 'object'
       ? {

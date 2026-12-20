@@ -210,10 +210,16 @@ describe('Model Catalog Resolution & Context Window Accuracy', () => {
             reasoningEfforts: ['low', 'medium', 'high'],
             status: '',
             canonicalId: 'claude-sonnet-4-6',
+            catalogRef: '',
+            matchSource: 'catalog_auto',
+            cachedContextWindow: '0',
             cost: null,
             api: '',
             baseUrl: '',
           },
+          matchSource: 'catalog_auto',
+          catalogRef: '',
+          candidates: [],
         },
       ],
       [
@@ -238,10 +244,16 @@ describe('Model Catalog Resolution & Context Window Accuracy', () => {
             reasoningEfforts: [],
             status: '',
             canonicalId: '',
+            catalogRef: '',
+            matchSource: 'explicit',
+            cachedContextWindow: '0',
             cost: null,
             api: '',
             baseUrl: '',
           },
+          matchSource: 'explicit',
+          catalogRef: '',
+          candidates: [],
         },
       ],
     ]);
@@ -430,7 +442,7 @@ describe('Model Catalog Resolution & Context Window Accuracy', () => {
     // 仅总水位无单步明细时，不拿累计缓存命中误导弹窗四格
     expect(effectiveAfterCompact.cacheReadTokens).toBeUndefined();
 
-    // 3. 当 contextWindow 与 latestTurnUsage 均为空时，绝不回退全会话累计 sessionUsage
+    // 3. 当 contextWindow 与 latestTurnUsage 均为空时，绝不回退全会话累计 sessionUsage，也不伪造 200k 假分母
     const noFallbackToCumulative = deriveEffectiveContextWindowUsage({
       contextWindow: null,
       latestTurnUsage: null,
@@ -444,6 +456,8 @@ describe('Model Catalog Resolution & Context Window Accuracy', () => {
       },
     });
     expect(noFallbackToCumulative.usedTokens).toBe(0);
+    expect(noFallbackToCumulative.maxTokens).toBe(0);
+    expect(noFallbackToCumulative.isUnmatched).toBe(true);
     expect(noFallbackToCumulative.costUsd).toBe(2.1);
 
     // 4. 兼容旧版守护进程多步叠加超过窗口上限时，夹紧至物理上限且不突破 1,048,576
@@ -507,5 +521,65 @@ describe('Model Catalog Resolution & Context Window Accuracy', () => {
         (derivedBreakdown.outputTokens ?? 0) +
         (derivedBreakdown.cacheReadTokens ?? 0),
     ).toBeLessThanOrEqual(277_699);
+  });
+
+  it('design/0069: collects account-scoped queries and retains unmatched candidates in resolveActiveModelMetadata', () => {
+    const queries = collectModelMetadataQueries(
+      [
+        {
+          id: 'model',
+          name: '模型',
+          category: 'model',
+          kind: 'select',
+          currentValue: 'grok-DeepSeekflash',
+          choices: [{ value: 'grok-DeepSeekflash', label: 'grok-DeepSeekflash' }],
+        },
+      ],
+      'codex',
+      { providerId: 'codex', modelId: 'grok-DeepSeekflash', accountId: 'acct-work' },
+    );
+    expect(queries).toEqual([
+      { providerId: 'codex', modelId: 'grok-DeepSeekflash', accountId: 'acct-work' },
+    ]);
+
+    const candidate = {
+      catalogRef: 'deepseek/deepseek-chat',
+      providerId: 'deepseek',
+      modelId: 'deepseek-chat',
+      displayName: 'DeepSeek Chat',
+      contextWindow: '131072',
+      maxTokens: '8192',
+      reasoning: false,
+      attachment: false,
+      input: ['text'],
+      canonicalId: 'deepseek-chat',
+      matchReason: 'recommended',
+    };
+    const resolvedByKey = new Map([
+      [
+        'codex::grok-deepseekflash@@acct-work',
+        {
+          queryProviderId: 'codex',
+          queryModelId: 'grok-DeepSeekflash',
+          matched: false,
+          matchedProvider: '',
+          model: null,
+          matchSource: '',
+          catalogRef: '',
+          candidates: [candidate],
+        },
+      ],
+    ]);
+
+    const unmatchedMeta = resolveActiveModelMetadata({
+      modelProvider: 'codex',
+      modelId: 'grok-DeepSeekflash',
+      accountId: 'acct-work',
+      resolvedByKey,
+    });
+    expect(unmatchedMeta).not.toBeNull();
+    expect(unmatchedMeta?.contextWindow).toBe(0);
+    expect(unmatchedMeta?.matchSource).toBe('');
+    expect(unmatchedMeta?.candidates).toEqual([candidate]);
   });
 });

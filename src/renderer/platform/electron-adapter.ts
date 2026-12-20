@@ -1408,6 +1408,46 @@ export class ElectronIpcAdapter implements VerdorClient {
     return this.bridge.saveHarnessThirdPartyModels(req);
   }
 
+  /** 在本地标准模型目录缓存中检索与计算推荐映射候选（`design/0069`）。 */
+  searchModelCatalog(
+    req: import('@shared/types/index').SearchModelCatalogInput,
+  ): Promise<import('@shared/types/index').SearchModelCatalogResponse__Output> {
+    if (typeof this.bridge.searchModelCatalog !== 'function') {
+      return Promise.reject(new Error('UNIMPLEMENTED: ConfigService.SearchModelCatalog'));
+    }
+    return this.bridge.searchModelCatalog(req);
+  }
+
+  /** 聚合返回各引擎未识别上下文模型与已登记映射台账（`design/0069`）。 */
+  listModelRegistryOverview(): Promise<
+    import('@shared/types/index').ListModelRegistryOverviewResponse__Output
+  > {
+    if (typeof this.bridge.listModelRegistryOverview !== 'function') {
+      return Promise.reject(new Error('UNIMPLEMENTED: ConfigService.ListModelRegistryOverview'));
+    }
+    return this.bridge.listModelRegistryOverview();
+  }
+
+  /** 新增或更新模型上下文/标准目录映射绑定（`design/0069`）。 */
+  upsertModelCatalogBinding(
+    req: import('@shared/types/index').UpsertModelCatalogBindingInput,
+  ): Promise<import('@shared/types/index').UpsertModelCatalogBindingResponse__Output> {
+    if (typeof this.bridge.upsertModelCatalogBinding !== 'function') {
+      return Promise.reject(new Error('UNIMPLEMENTED: ConfigService.UpsertModelCatalogBinding'));
+    }
+    return this.bridge.upsertModelCatalogBinding(req);
+  }
+
+  /** 移除指定模型上下文/标准目录映射绑定（`design/0069`）。 */
+  deleteModelCatalogBinding(
+    req: import('@shared/types/index').DeleteModelCatalogBindingInput,
+  ): Promise<import('@shared/types/index').DeleteModelCatalogBindingResponse__Output> {
+    if (typeof this.bridge.deleteModelCatalogBinding !== 'function') {
+      return Promise.reject(new Error('UNIMPLEMENTED: ConfigService.DeleteModelCatalogBinding'));
+    }
+    return this.bridge.deleteModelCatalogBinding(req);
+  }
+
   /** 新增或更新自定义外部编码助手（脱敏仅回传 envKeys）。 */
   upsertCustomAcpProvider(
     req: UpsertCustomAcpProviderInput,
