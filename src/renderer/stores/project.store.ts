@@ -43,6 +43,7 @@ import { useUiStore } from './ui.store';
 import { useWorkspaceStore } from './workspace.store';
 import {
   isVirtualProjectProjectionRoot,
+  joinWorkspacePathNormalized,
   sanitizeWorkspaceRpcRoot,
 } from './workspace/helpers';
 import { registerProjectPathContextProvider, resolveWorkspacePathTarget } from './workspace/pathResolver';
@@ -160,7 +161,7 @@ export function formatProjectPathDisplay(
   const { workspaceRoot, relativePath, mountAlias } = resolved;
   return {
     displayPath: relativePath || (mounts.length > 1 ? '.' : single?.mountAlias || trimmed),
-    fullPath: relativePath ? `${workspaceRoot.replace(/[\\/]+$/, '')}/${relativePath}` : workspaceRoot,
+    fullPath: relativePath ? joinWorkspacePathNormalized(workspaceRoot, relativePath) : workspaceRoot,
     mountAlias: mounts.length > 1 ? mountAlias : undefined,
   };
 }

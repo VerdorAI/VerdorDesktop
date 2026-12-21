@@ -253,9 +253,37 @@ export function MarkdownWysiwygEditor({
 
     const blocks = blockDoc.topBlocks;
     let targetBlock = revealRequest.startBlock;
+    let matchedExplicitly = false;
     if (revealRequest.blockTextHash) {
       const byHash = blocks.find((b) => b.textHash === revealRequest.blockTextHash);
-      if (byHash) targetBlock = byHash.blockIndex;
+      if (byHash) {
+        targetBlock = byHash.blockIndex;
+        matchedExplicitly = true;
+      }
+    }
+    // BUG 0176：已发送的历史审阅消息不携带 blockTextHash；当文档段落发生增删偏移时，优先按 quoteText 子串兜底寻路。
+    if (!matchedExplicitly && revealRequest.quoteText && blocks.length > 0) {
+      const normalizedQuote = revealRequest.quoteText.replace(/\s+/g, ' ').trim();
+      if (normalizedQuote.length >= 4) {
+        const needle = normalizedQuote.slice(0, 64);
+        const matchesBlock = (blockIndex: number): boolean => {
+          const meta = blocks[blockIndex - 1];
+          const rawBlock = blockDoc.blocks[blockIndex - 1];
+          const previewNorm = (meta?.previewText ?? '').replace(/\s+/g, ' ').trim();
+          const rawNorm = (rawBlock?.raw ?? '').replace(/\s+/g, ' ').trim();
+          return (
+            (previewNorm.length > 0 && (previewNorm.includes(needle) || needle.includes(previewNorm))) ||
+            (rawNorm.length > 0 && rawNorm.includes(needle))
+          );
+        };
+        const clampedInitial = Math.max(1, Math.min(blocks.length, targetBlock));
+        if (!matchesBlock(clampedInitial)) {
+          const matchedMeta = blocks.find((b) => matchesBlock(b.blockIndex));
+          if (matchedMeta) {
+            targetBlock = matchedMeta.blockIndex;
+          }
+        }
+      }
     }
     if (blocks.length > 0) {
       targetBlock = Math.max(1, Math.min(blocks.length, targetBlock));
@@ -275,7 +303,7 @@ export function MarkdownWysiwygEditor({
       setHighlightedBlock((prev) => (prev === targetBlock ? null : prev));
     }, 1800);
     return () => window.clearTimeout(timer);
-  }, [blockDoc.topBlocks, filePath, matchedComments.byBlockIndex, onRevealHandled, revealRequest, workspaceRoot]);
+  }, [blockDoc.blocks, blockDoc.topBlocks, filePath, matchedComments.byBlockIndex, onRevealHandled, revealRequest, workspaceRoot]);
 
   // 计算当前正在编辑块（或列表单项）提交后的最新整篇文档文本
   const buildCommittedMarkdown = React.useCallback((): string | null => {

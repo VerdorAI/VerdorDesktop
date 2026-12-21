@@ -360,18 +360,24 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
               dismiss: () => ui.setCommandPaletteOpen(false),
             },
             {
+              id: 'file-preview-maximized',
+              isActive: () => ui.popoverOpenCount === 0 && ui.filePreviewMaximizedPane !== null,
+              dismiss: () => ui.exitFilePreviewMaximize(),
+            },
+            {
               id: 'right-side-sheet',
-              isActive: () => ui.panes[0].sheetOpen || ui.panes[1].sheetOpen,
+              isActive: () =>
+                ui.popoverOpenCount === 0 && (ui.panes[0].sheetOpen || ui.panes[1].sheetOpen),
               dismiss: () => ui.collapseAllSheets(),
             },
             {
               id: 'sidebar-hover-peek',
-              isActive: () => ui.sidebarPeekOpen,
+              isActive: () => ui.popoverOpenCount === 0 && ui.sidebarPeekOpen,
               dismiss: () => ui.setSidebarPeekOpen(false),
             },
             {
               id: 'sidebar-search-query',
-              isActive: () => ui.sidebarQuery.trim().length > 0,
+              isActive: () => ui.popoverOpenCount === 0 && ui.sidebarQuery.trim().length > 0,
               dismiss: () => ui.setSidebarQuery(''),
             },
           ]);
@@ -396,6 +402,12 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
 
   const prevRightSideVisibleRef = React.useRef(rightSideRouteVisible);
   const prevSessionIdForRightSideRef = React.useRef<string | null>(null);
+  // 离开对话工作区或进入移动窄屏视口时自动退出应用内文件预览最大化（BUG 0178），避免状态悬空遮挡非对话页面。
+  React.useEffect(() => {
+    if (!rightSideRouteVisible || isMobileViewport) {
+      useUiStore.getState().exitFilePreviewMaximize();
+    }
+  }, [rightSideRouteVisible, isMobileViewport]);
   // 跨画布离开对话时（如切到「用量」「市场」「工作区」「设置」「连接页」或欢迎页），
   // 主动挂起该会话原生浏览器表面：手动视图隐藏零截帧，受控活跃表面迁入离屏宿主保活（BUG 0163）；
   // 同轮卸载的 useBrowserOcclusion useLayoutEffect cleanup 已在绘制前同步触发隐藏，确保零一帧残影。

@@ -83,6 +83,7 @@ function createDefaultPreferences(): DesktopPreferences {
     markdownScale: 'md',
     markdownAutoSave: true,
     sourceAutoSave: false,
+    filesTreeCollapsed: false,
     renderFrameRateMode: 'native',
     ambientBackgroundMode: 'dynamic',
     notifications: sanitizeNotificationPreferences(DEFAULT_NOTIFICATION_PREFERENCES),
@@ -203,6 +204,10 @@ export function readPreferencesFromStorage(): DesktopPreferences {
         typeof candidate.sourceAutoSave === 'boolean'
           ? candidate.sourceAutoSave
           : (fallback.sourceAutoSave ?? false),
+      filesTreeCollapsed:
+        typeof candidate.filesTreeCollapsed === 'boolean'
+          ? candidate.filesTreeCollapsed
+          : (fallback.filesTreeCollapsed ?? false),
       renderFrameRateMode:
         candidate.renderFrameRateMode === 'native' || candidate.renderFrameRateMode === 'balanced'
           ? candidate.renderFrameRateMode
@@ -392,6 +397,14 @@ export function patchPreferencesInStorage(
         ? patch.sourceAutoSave
         : typeof current.sourceAutoSave === 'boolean'
           ? current.sourceAutoSave
+          : false;
+  }
+  if ('filesTreeCollapsed' in patch) {
+    merged.filesTreeCollapsed =
+      typeof patch.filesTreeCollapsed === 'boolean'
+        ? patch.filesTreeCollapsed
+        : typeof current.filesTreeCollapsed === 'boolean'
+          ? current.filesTreeCollapsed
           : false;
   }
   if ('renderFrameRateMode' in patch) {

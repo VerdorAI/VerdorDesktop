@@ -12,7 +12,9 @@ import {
   WindowControls,
   shouldRenderCustomWindowControls,
 } from '@/components/layout/WindowControls';
+import { isMacPlatform } from '@/lib/keybindings';
 import { cn } from '@/lib/utils';
+import { detectRuntime } from '@/platform/runtime';
 import { useBrowserStore } from '@/stores/browser.store';
 import {
   resolveSessionFocusWorkspaceRoot,
@@ -75,6 +77,9 @@ export interface RightSideCardHeaderProps {
   /** 是否处于宽屏基础宽度内嵌直显双栏态。 */
   inlineDetail?: boolean;
 
+  /** 当前面板是否正处于应用内文件预览最大化（禅模式）全宽展示态（BUG 0178）。 */
+  isFilePreviewMaximized?: boolean;
+
   /**
    * Windows / Linux 无边框桌面端是否在本卡片右上角渲染窗口控制三键
    * （全高 RSide 展开时由占据窗口右上角的卡片承接）。
@@ -114,10 +119,12 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
   isMobileViewport,
   isMobileFullscreenSheet,
   inlineDetail = false,
+  isFilePreviewMaximized = false,
   showWindowControls = false,
   headerTitleRef,
 }) => {
   const rightSidePluginSlots = useUiStore((s) => s.rightSidePluginSlots);
+  const isWindowFullscreen = useUiStore((s) => s.isWindowFullscreen);
   const setRightOpen = useUiStore((s) => s.setRightOpen);
   const openModuleInPane = useUiStore((s) => s.openModuleInPane);
   const closeTabInPane = useUiStore((s) => s.closeTabInPane);
@@ -291,6 +298,15 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
           (effectiveActiveTab === 'browser' && Boolean(browserActiveTab)))));
   const activeLabelDrag = useActiveLabelDrag();
   const hasCustomWindowControls = showWindowControls && shouldRenderCustomWindowControls();
+  const isElectronRuntime = detectRuntime() === 'electron';
+  const hasMaximizedMacTrafficLights =
+    isFilePreviewMaximized &&
+    !isMobileViewport &&
+    isElectronRuntime &&
+    isMacPlatform() &&
+    !isWindowFullscreen;
+  const enableHeaderDrag =
+    hasCustomWindowControls || (isFilePreviewMaximized && !isMobileViewport && isElectronRuntime);
 
   return (
     <>
@@ -341,14 +357,16 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
       ) : (
         <header
           data-pane-header={paneIdx}
+          data-file-preview-maximized={isFilePreviewMaximized ? 'true' : undefined}
           style={
-            hasCustomWindowControls
+            enableHeaderDrag
               ? ({ WebkitAppRegion: 'drag' } as React.CSSProperties)
               : undefined
           }
           className={cn(
-            'relative flex h-11 shrink-0 items-center justify-between gap-1.5 border-b border-border px-2.5 select-none',
-            hasCustomWindowControls && 'verdor-drag-region',
+            'relative flex shrink-0 items-center justify-between gap-1.5 border-b border-border px-2.5 select-none',
+            hasMaximizedMacTrafficLights ? 'h-[52px] pl-[92px]' : 'h-11',
+            enableHeaderDrag && 'verdor-drag-region',
           )}
         >
           {/* 可横向滚动的可关闭与可拖拽分栏模块/插件标签列表 */}
@@ -521,7 +539,7 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
               registeredPluginSlots={registeredPluginSlots}
             />
 
-            {!isMobileViewport && isOverlaySheet ? (
+            {!isMobileViewport && isOverlaySheet && !isFilePreviewMaximized ? (
               <button
                 type="button"
                 onClick={() => collapsePaneSheet(paneIdx)}
@@ -533,7 +551,7 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
               </button>
             ) : null}
 
-            {!isMobileViewport && (paneIdx === 0 || isOverlaySheet) ? (
+            {!isMobileViewport && (paneIdx === 0 || isOverlaySheet || isFilePreviewMaximized) ? (
               <button
                 type="button"
                 data-right-close="true"

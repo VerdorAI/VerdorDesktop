@@ -181,6 +181,7 @@ export const RightSideStack: React.FC<RightSideStackProps> = ({
   const commandPaletteOpen = useUiStore((s) => s.commandPaletteOpen);
   const settingsModalOpen = useUiStore((s) => s.settingsModalOpen);
   const editSessionModalId = useUiStore((s) => s.editSessionModalId);
+  const filePreviewMaximizedPane = useUiStore((s) => s.filePreviewMaximizedPane);
   const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
   const isWindowVisible = useUiStore((s) => s.isWindowVisible);
   const sessionBoardRevealSeq = useUiStore((s) => s.sessionBoardRevealSeq);
@@ -203,12 +204,20 @@ export const RightSideStack: React.FC<RightSideStackProps> = ({
   const effectiveRightSplit = rightSplit && !isMobileViewport;
   const pane0SheetOpen = panes[0].sheetOpen;
   const pane1SheetOpen = panes[1].sheetOpen;
+  const effectiveMaximizedPane =
+    rightOpen &&
+    !isMobileViewport &&
+    filePreviewMaximizedPane !== null &&
+    (filePreviewMaximizedPane === 0 || effectiveRightSplit)
+      ? filePreviewMaximizedPane
+      : null;
 
   const occlusionSnapshot = React.useMemo(
     () => ({
       commandPaletteOpen,
       settingsModalOpen,
       editSessionModalId,
+      filePreviewMaximizedPane: effectiveMaximizedPane,
       popoverOpenCount,
       modalOpenCount,
       rightDragging,
@@ -220,6 +229,7 @@ export const RightSideStack: React.FC<RightSideStackProps> = ({
       commandPaletteOpen,
       settingsModalOpen,
       editSessionModalId,
+      effectiveMaximizedPane,
       popoverOpenCount,
       modalOpenCount,
       rightDragging,
@@ -661,10 +671,12 @@ export const RightSideStack: React.FC<RightSideStackProps> = ({
     window.addEventListener('blur', cleanup);
   };
 
+  const hasMaximizedFilePreview = effectiveMaximizedPane !== null;
   const isInlineDetail =
     !isMobileViewport && isRightInlineDetailWidth(effectiveRightWidth, effectiveViewportWidth);
-  // 仅在桌面端真正的覆盖式 Sheet 展开时挂载遮罩拦截层；宽屏内嵌双栏态（isInlineDetail）与移动端全屏态无需背后遮罩（BUG 0137）。
-  const hasOverlaySheetOpen = rightOpen && !isMobileViewport && !isInlineDetail && anySheetOpen;
+  // 仅在桌面端真正的覆盖式 Sheet 展开且未处于应用内最大化态时挂载背后遮罩层；最大化态本体铺满 inset-0（BUG 0137 / BUG 0178）。
+  const hasOverlaySheetOpen =
+    rightOpen && !isMobileViewport && !isInlineDetail && anySheetOpen && !hasMaximizedFilePreview;
   // 340ms 首条消息落稳等待已由 WorkbenchShell 门控统一计时，此处与 LeftSide paddingRight 同步 0ms 起步滑入。
   const rightTransition: Transition = resolveVelvetTransition(
     resolvedMotionMode,
@@ -731,6 +743,7 @@ export const RightSideStack: React.FC<RightSideStackProps> = ({
         data-right-open={rightOpen ? 'true' : 'false'}
         data-right-split={effectiveRightSplit ? 'true' : 'false'}
         data-mobile-viewport={isMobileViewport ? 'true' : 'false'}
+        data-file-preview-maximized={hasMaximizedFilePreview ? 'true' : 'false'}
         data-overlay-occluded={String(globalOccluded)}
         data-pane0-browser-occluded={String(pane0Occluded)}
         data-pane1-browser-occluded={String(pane1Occluded)}
@@ -749,14 +762,17 @@ export const RightSideStack: React.FC<RightSideStackProps> = ({
         }}
         className={cn(
           'fixed flex flex-col',
-          isMobileViewport ? 'inset-0' : 'top-2.5 right-2.5 bottom-2.5',
-          hasOverlaySheetOpen ? 'z-[var(--z-sheet-float)]' : 'z-[var(--z-side-float)]',
+          isMobileViewport || hasMaximizedFilePreview ? 'inset-0' : 'top-2.5 right-2.5 bottom-2.5',
+          hasOverlaySheetOpen || hasMaximizedFilePreview
+            ? 'z-[var(--z-sheet-float)]'
+            : 'z-[var(--z-side-float)]',
           rightOpen ? 'pointer-events-auto' : 'pointer-events-none',
           className,
         )}
         style={{
-          x: panelX,
-          width: isMobileViewport ? '100%' : `${effectiveRightWidth}px`,
+          x: hasMaximizedFilePreview ? 0 : panelX,
+          width:
+            isMobileViewport || hasMaximizedFilePreview ? '100%' : `${effectiveRightWidth}px`,
         }}
     >
       {/* 离屏 Keep-Alive 宿主：在标签切换期间保活终端 PTY 与已注册插件槽位身份 */}
@@ -780,7 +796,7 @@ export const RightSideStack: React.FC<RightSideStackProps> = ({
             isMobileViewport={isMobileViewport}
           />
 
-          {effectiveRightSplit && !anySheetOpen ? (
+          {effectiveRightSplit && !anySheetOpen && !hasMaximizedFilePreview ? (
             <ResizeHandle
               orientation="horizontal"
               idleVisible

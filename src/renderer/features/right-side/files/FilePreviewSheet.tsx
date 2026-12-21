@@ -7,7 +7,10 @@ import {
   ChevronsRight,
   ClipboardCopy,
   Copy,
+  Maximize2,
   MessageSquarePlus,
+  Minimize2,
+  PanelRightOpen,
   RotateCcw,
   Save,
   Search,
@@ -91,6 +94,14 @@ interface FilePreviewSheetProps {
   onQuote: () => void;
   /** 宽屏内嵌直显态隐藏覆盖型「收起预览」按钮。 */
   hideCollapseButton?: boolean;
+  /** 右侧文件树当前是否处于折叠收纳态（为真时在预览头部显示「展开文件树」按钮，`BUG 0178`）。 */
+  isTreeCollapsed?: boolean;
+  /** 点击「展开文件树」按钮回调。 */
+  onExpandTree?: () => void;
+  /** 当前文件预览是否处于应用内最大化聚焦浏览态（`BUG 0178`）。 */
+  isMaximized?: boolean;
+  /** 点击进入或退出应用内最大化浏览按钮回调（移动视口不传以自动隐藏）。 */
+  onToggleMaximize?: () => void;
 }
 
 /** `[Renderer]` 右侧栏多模态文件精读 Sheet（统一一体化代码编辑、Git Diff、Markdown 精读与安全图片预览）。 */
@@ -104,6 +115,10 @@ export function FilePreviewSheet({
   staged,
   onQuote,
   hideCollapseButton = false,
+  isTreeCollapsed = false,
+  onExpandTree,
+  isMaximized = false,
+  onToggleMaximize,
 }: FilePreviewSheetProps) {
   const { contentReady: expandContentReady } = useSheetExpandPhaseContext();
   const kind = getFilePreviewKind(path);
@@ -121,11 +136,26 @@ export function FilePreviewSheet({
     image,
     isExternal,
   );
-  const diff = useWorkspaceStore((state) =>
-    isExternal ? undefined : state.fileDiffCache[fileDiffKey(root, path, staged)],
+  const diffCacheKey = isExternal ? null : fileDiffKey(root, path, staged);
+  const storeDiff = useWorkspaceStore((state) =>
+    diffCacheKey ? state.fileDiffCache[diffCacheKey] : undefined,
   );
   const [diffAttempt, setDiffAttempt] = React.useState(0);
   const [diffError, setDiffError] = React.useState<string | null>(null);
+  // BUG 0175：同文件 Diff 视图在后台重拉期间保留最近一次有效 diff，杜绝单帧 undefined 卸载与滚动重置。
+  const lastValidDiffRef = React.useRef<{ readonly key: string; readonly diff: NonNullable<typeof storeDiff> } | null>(null);
+  if (!diffCacheKey || diffError !== null) {
+    lastValidDiffRef.current = null;
+  } else if (storeDiff) {
+    lastValidDiffRef.current = { key: diffCacheKey, diff: storeDiff };
+  } else if (lastValidDiffRef.current && lastValidDiffRef.current.key !== diffCacheKey) {
+    lastValidDiffRef.current = null;
+  }
+  const diff =
+    storeDiff ??
+    (diffError === null && diffCacheKey && lastValidDiffRef.current?.key === diffCacheKey
+      ? lastValidDiffRef.current.diff
+      : undefined);
   const [actualSize, setActualSize] = React.useState(false);
   const [dimensions, setDimensions] = React.useState('');
   const docKey = workspaceCacheKey(root, path);
@@ -430,7 +460,7 @@ export function FilePreviewSheet({
 
   React.useEffect(() => {
     setDiffError(null);
-    if (!root || isExternal || currentMode !== 'diff' || diff) return;
+    if (!root || isExternal || currentMode !== 'diff' || storeDiff) return;
     let cancelled = false;
     void useWorkspaceStore.getState().loadFileDiff(root, path, staged).catch((err: unknown) => {
       if (!cancelled) setDiffError(String(err));
@@ -438,7 +468,7 @@ export function FilePreviewSheet({
     return () => {
       cancelled = true;
     };
-  }, [root, path, staged, isExternal, currentMode, diff, diffAttempt]);
+  }, [root, path, staged, isExternal, currentMode, storeDiff, diffAttempt]);
 
   const matchingSourceRevealRequest = React.useMemo(() => {
     if (
@@ -837,7 +867,36 @@ export function FilePreviewSheet({
           dataSlot="file-preview-local-actions"
           buttonClassName={button}
         />
-        {!hideCollapseButton ? (
+        {onToggleMaximize ? (
+          <button
+            type="button"
+            data-slot="file-preview-maximize-btn"
+            aria-pressed={isMaximized}
+            className={cn(button, 'cursor-pointer tx-fast', isMaximized && 'bg-accent text-primary')}
+            title={isMaximized ? '退出最大化 (Esc)' : '应用内最大化浏览'}
+            aria-label={isMaximized ? '退出最大化' : '应用内最大化浏览'}
+            onClick={onToggleMaximize}
+          >
+            {isMaximized ? (
+              <Minimize2 className="size-3.5" strokeWidth={1.75} />
+            ) : (
+              <Maximize2 className="size-3.5" strokeWidth={1.75} />
+            )}
+          </button>
+        ) : null}
+        {isTreeCollapsed && onExpandTree ? (
+          <button
+            type="button"
+            data-slot="files-tree-expand-btn"
+            className={cn(button, 'cursor-pointer tx-fast')}
+            title="展开文件树"
+            aria-label="展开文件树"
+            onClick={onExpandTree}
+          >
+            <PanelRightOpen className="size-3.5" strokeWidth={1.75} />
+          </button>
+        ) : null}
+        {!hideCollapseButton && !isMaximized ? (
           <button
             type="button"
             className={button}
@@ -1062,6 +1121,14 @@ export function FilePreviewSheet({
                         (!revealMarkdownBlockRequest.workspaceRoot ||
                           revealMarkdownBlockRequest.workspaceRoot === root)
                           ? revealMarkdownBlockRequest.startBlock
+                          : null
+                      }
+                      highlightQuoteText={
+                        revealMarkdownBlockRequest &&
+                        revealMarkdownBlockRequest.filePath === path &&
+                        (!revealMarkdownBlockRequest.workspaceRoot ||
+                          revealMarkdownBlockRequest.workspaceRoot === root)
+                          ? (revealMarkdownBlockRequest.quoteText ?? null)
                           : null
                       }
                     />

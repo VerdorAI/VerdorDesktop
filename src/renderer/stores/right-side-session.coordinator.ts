@@ -525,6 +525,7 @@ export function enterSessionOptimistic(
 ): CachedSessionRightSide | null {
   const sid = nextSessionId?.trim() || null;
 
+  useUiStore.getState().exitFilePreviewMaximize();
   useBrowserStore.getState().setActiveSession(sid);
   void getVerdorClient().browser?.setActiveSession?.(sid)?.catch(() => {});
 
@@ -1049,6 +1050,7 @@ function toRuntimePane(persisted: PersistedSessionRightPaneState): RightPaneStat
 function collapseTransientSheetsForSwitch(): void {
   runWithBrowserUiSyncSuppressed(() => {
     useUiStore.setState((prev) => ({
+      filePreviewMaximizedPane: null,
       panes: [
         {
           ...prev.panes[0],
@@ -1069,28 +1071,92 @@ function collapseTransientSheetsForSwitch(): void {
   });
 }
 
+function isSameRuntimePaneState(a: RightPaneState, b: RightPaneState): boolean {
+  if (
+    a.activeTab !== b.activeTab ||
+    a.activePluginTabId !== b.activePluginTabId ||
+    a.sheetOpen !== b.sheetOpen ||
+    a.customSheetWidth !== b.customSheetWidth ||
+    a.selectedItemPath !== b.selectedItemPath ||
+    a.selectedItemRoot !== b.selectedItemRoot ||
+    a.fsViewMode !== b.fsViewMode ||
+    a.fsFilter !== b.fsFilter ||
+    a.openTabs.length !== b.openTabs.length ||
+    a.openPluginTabs.length !== b.openPluginTabs.length ||
+    a.openFileTabs.length !== b.openFileTabs.length
+  ) {
+    return false;
+  }
+  for (let i = 0; i < a.openTabs.length; i += 1) {
+    if (a.openTabs[i] !== b.openTabs[i]) return false;
+  }
+  for (let i = 0; i < a.openPluginTabs.length; i += 1) {
+    if (a.openPluginTabs[i] !== b.openPluginTabs[i]) return false;
+  }
+  for (let i = 0; i < a.openFileTabs.length; i += 1) {
+    const tabA = a.openFileTabs[i]!;
+    const tabB = b.openFileTabs[i]!;
+    if (
+      tabA.root !== tabB.root ||
+      tabA.path !== tabB.path ||
+      Boolean(tabA.pinned) !== Boolean(tabB.pinned) ||
+      tabA.mode !== tabB.mode ||
+      Boolean(tabA.isExternal) !== Boolean(tabB.isExternal)
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
 function projectPayloadToStores(
   sessionId: string,
   payload: SessionRightSideStatePayload,
 ): void {
   runWithBrowserUiSyncSuppressed(() => {
-    useUiStore.setState({
-      rightOpen: payload.right_open,
-      inspectorOpen: payload.right_open,
-      rightBaseWidth: payload.right_base_width,
-      inspectorWidth: payload.right_base_width,
-      rightSplit: payload.right_split,
-      splitRatio: payload.split_ratio,
-      panes: [toRuntimePane(payload.panes[0]), toRuntimePane(payload.panes[1])],
-    });
+    // BUG 0175：若前台 ui.store / workspace.store 已与待投影载荷完全一致，则跳过冗余 setState，
+    // 避免慢回包或本地净化投影创建新 panes 对象引用唤醒下游文件/Diff/浏览器订阅链路。
+    const nextPane0 = toRuntimePane(payload.panes[0]);
+    const nextPane1 = toRuntimePane(payload.panes[1]);
+    const curUi = useUiStore.getState();
+    const uiUnchanged =
+      curUi.rightOpen === payload.right_open &&
+      curUi.inspectorOpen === payload.right_open &&
+      curUi.rightBaseWidth === payload.right_base_width &&
+      curUi.inspectorWidth === payload.right_base_width &&
+      curUi.rightSplit === payload.right_split &&
+      curUi.splitRatio === payload.split_ratio &&
+      isSameRuntimePaneState(curUi.panes[0], nextPane0) &&
+      isSameRuntimePaneState(curUi.panes[1], nextPane1);
+    if (!uiUnchanged) {
+      useUiStore.setState({
+        rightOpen: payload.right_open,
+        inspectorOpen: payload.right_open,
+        rightBaseWidth: payload.right_base_width,
+        inspectorWidth: payload.right_base_width,
+        rightSplit: payload.right_split,
+        splitRatio: payload.split_ratio,
+        panes: [nextPane0, nextPane1],
+      });
+    }
 
-    useWorkspaceStore.setState({
-      gitSubView: payload.git.sub_view,
-      diffFilter: payload.git.diff_filter,
-      diffViewMode: payload.git.diff_view_mode,
-    });
+    const curWs = useWorkspaceStore.getState();
+    if (
+      curWs.gitSubView !== payload.git.sub_view ||
+      curWs.diffFilter !== payload.git.diff_filter ||
+      curWs.diffViewMode !== payload.git.diff_view_mode
+    ) {
+      useWorkspaceStore.setState({
+        gitSubView: payload.git.sub_view,
+        diffFilter: payload.git.diff_filter,
+        diffViewMode: payload.git.diff_view_mode,
+      });
+    }
 
-    useTerminalStore.getState().setActiveTask(payload.terminal.active_task_id || null);
+    const nextActiveTaskId = payload.terminal.active_task_id || null;
+    if (useTerminalStore.getState().activeTaskId !== nextActiveTaskId) {
+      useTerminalStore.getState().setActiveTask(nextActiveTaskId);
+    }
 
     const activeMountId = payload.workspace_context.active_mount_id || null;
     const currentMountId = useProjectStore.getState().activeMountIdBySession[sessionId] ?? null;

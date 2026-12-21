@@ -206,11 +206,14 @@ export function useWorkspaceFile(
   allowImage = false,
   isExternal = false,
 ) {
-  const preview = useWorkspaceStore((state) => {
-    if (!path) return undefined;
-    const key = isExternal ? externalFileCacheKey(path) : workspaceCacheKey(root, path);
-    return state.filePreviewCache[key];
-  });
+  const cacheKey = path
+    ? isExternal
+      ? externalFileCacheKey(path)
+      : workspaceCacheKey(root, path)
+    : null;
+  const storePreview = useWorkspaceStore((state) =>
+    cacheKey ? state.filePreviewCache[cacheKey] : undefined,
+  );
   const unsupported = useWorkspaceStore((state) => !isExternal && state.supportsFsRpc === false);
   const readWorkspace = useWorkspaceStore((state) => state.readWorkspaceFile);
   const readExternal = useWorkspaceStore((state) => state.readExternalFile);
@@ -219,11 +222,31 @@ export function useWorkspaceFile(
   const generation = React.useRef(0);
   const [appending, setAppending] = React.useState(false);
 
+  // BUG 0175 组件级防御兜底：为同 cacheKey 保留最近一次有效预览引用，避免缓存瞬态淘汰引发单帧 undefined 卸载与滚动重置；
+  // 切换文件（cacheKey 变化）或发生明确非追加错误（如文件已被删除）时立刻释放旧引用。
+  const lastValidRef = React.useRef<{ readonly key: string; readonly preview: NonNullable<typeof storePreview> } | null>(null);
+  if (cacheKey === null) {
+    lastValidRef.current = null;
+  } else if (storePreview) {
+    lastValidRef.current = { key: cacheKey, preview: storePreview };
+  } else if (lastValidRef.current && lastValidRef.current.key !== cacheKey) {
+    lastValidRef.current = null;
+  } else if (error && !error.append) {
+    lastValidRef.current = null;
+  }
+  const preview =
+    storePreview ??
+    (error && !error.append
+      ? undefined
+      : cacheKey && lastValidRef.current?.key === cacheKey
+        ? lastValidRef.current.preview
+        : undefined);
+
   React.useEffect(() => {
     generation.current++;
     setAppending(false);
     setError(null);
-    if ((!root && !isExternal) || !path || unsupported || (preview && (!allowImage || preview.requestedImage))) {
+    if ((!root && !isExternal) || !path || unsupported || (storePreview && (!allowImage || storePreview.requestedImage))) {
       return;
     }
     let disposed = false;
@@ -243,7 +266,7 @@ export function useWorkspaceFile(
     };
     void loadWithRetry(0);
     return () => { disposed = true; };
-  }, [root, path, preview, unsupported, readWorkspace, readExternal, allowImage, isExternal, attemptId]);
+  }, [root, path, storePreview, unsupported, readWorkspace, readExternal, allowImage, isExternal, attemptId]);
 
   const loadNext = async () => {
     if (!path || appending) return;

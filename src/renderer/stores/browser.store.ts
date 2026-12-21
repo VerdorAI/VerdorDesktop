@@ -719,6 +719,7 @@ export const useBrowserStore = create<BrowserStoreState>((set, get) => ({
         'pane-1': existingBucket.byPane['pane-1'],
       };
 
+      let anyPaneChanged = false;
       for (const paneKey of ['pane-0', 'pane-1'] as const) {
         const existingPane = existingBucket.byPane[paneKey];
         const persistedPane = persistedBrowser?.[paneKey];
@@ -744,7 +745,9 @@ export const useBrowserStore = create<BrowserStoreState>((set, get) => ({
             seenIds.add(id);
             manualCount += 1;
             const existingLive = liveById.get(id);
-            if (existingLive && !existingLive.hydratedLazy && existingLive.url === url) {
+            // BUG 0175：内存中已物化存活的手动标签（!hydratedLazy）严禁因站内跳转/重定向导致 URL 变化
+            // 而被服务端旧快照重置为 hydratedLazy:true 触发整页 loadURL 刷新与滚动回顶。
+            if (existingLive && !existingLive.hydratedLazy) {
               mergedTabs.push(existingLive);
             } else {
               mergedTabs.push({
@@ -766,12 +769,19 @@ export const useBrowserStore = create<BrowserStoreState>((set, get) => ({
           }
         }
 
-        // 若内存中当前激活的是受控标签则优先保持，否则还原持久化 active_tab_id
+        // BUG 0175：保留尚未冲刷落盘的本地存活手动标签，避免快照回包误删并触发 disposeView 销毁正在浏览的页面。
+        for (const tab of existingPane.tabs) {
+          if (seenIds.has(tab.id) || tab.hydratedLazy) continue;
+          seenIds.add(tab.id);
+          mergedTabs.push(tab);
+        }
+
+        // 若内存中当前激活的是任意已物化存活标签（受控或手动）则优先保持，否则还原持久化 active_tab_id
         const existingActive = existingPane.activeTabId
           ? mergedTabs.find((t) => t.id === existingPane.activeTabId)
           : undefined;
         let nextActiveId: string | null = null;
-        if (existingActive && isLiveControlledTab(existingActive)) {
+        if (existingActive && (isLiveControlledTab(existingActive) || !existingActive.hydratedLazy)) {
           nextActiveId = existingActive.id;
         } else if (persistedPane?.active_tab_id && seenIds.has(persistedPane.active_tab_id)) {
           nextActiveId = persistedPane.active_tab_id;
@@ -781,7 +791,19 @@ export const useBrowserStore = create<BrowserStoreState>((set, get) => ({
 
         const nextPreset: BrowserViewportPreset =
           persistedPane?.preset === 'mobile_390' ? 'mobile_390' : existingPane.preset;
-        nextByPane[paneKey] = buildPaneRecord(mergedTabs, nextActiveId, nextPreset);
+        const paneUnchanged =
+          existingPane.activeTabId === nextActiveId &&
+          existingPane.preset === nextPreset &&
+          existingPane.tabs.length === mergedTabs.length &&
+          existingPane.tabs.every((t, idx) => t === mergedTabs[idx]);
+        if (!paneUnchanged) {
+          anyPaneChanged = true;
+          nextByPane[paneKey] = buildPaneRecord(mergedTabs, nextActiveId, nextPreset);
+        }
+      }
+
+      if (!anyPaneChanged) {
+        return prev;
       }
 
       const nextBucket: SessionBrowserState = {

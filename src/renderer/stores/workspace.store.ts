@@ -44,7 +44,7 @@ import {
 } from '@/features/right-side/git/commitGraphLayout';
 import { getVerdorClient } from '@/platform/runtime';
 import { useConnectionStore } from './connection.store';
-import { isRightBaseInlineDetail, setFileTabLeaveGuard, useUiStore } from './ui.store';
+import { isRightBaseInlineDetail, setFileTabLeaveGuard, useUiStore, type RightSideFsViewMode } from './ui.store';
 import { useSessionStore } from './session.store';
 import { buildSessionEditMap } from '@/features/right-side/rightPaneUtils';
 import {
@@ -62,8 +62,8 @@ import {
 } from './workspace/diffSync';
 import {
   createPreviewUrl, EXTERNAL_WORKSPACE_ROOT, externalFileCacheKey, FILE_PAGE_BYTES, FILE_PREVIEW_IDLE_TTL_MS,
-  FILE_PREVIEW_LIMIT, fileDiffKey, formatPendingReviewForComposer,
-  isNotFoundError, isUnimplemented, mentionDirectoryEntries, parentDirectory, sanitizeWorkspaceRpcRoot, splitGitChanges,
+  FILE_PREVIEW_LIMIT, fileDiffKey, formatPendingReviewForComposer, joinWorkspacePathNormalized,
+  isNotFoundError, isUnimplemented, mentionDirectoryEntries, normalizeReviewPath, parentDirectory, sanitizeWorkspaceRpcRoot, splitGitChanges,
   workspaceCacheKey, workspaceRelativePath,
 } from './workspace/helpers';
 import {
@@ -91,6 +91,8 @@ export {
   fileDiffKey,
   formatPendingReviewForComposer,
   isNotFoundError,
+  joinWorkspacePathNormalized,
+  normalizeReviewPath,
   tryNormalizeWorkspaceRelativePath,
   workspaceCacheKey,
   workspaceRelativePath,
@@ -106,6 +108,21 @@ export interface OpenRightSideFileOptions {
   readonly workspaceRoot?: string;
   /** 显式指定目标是否为文件夹（省略时按路径词法形态或目录缓存自动判断）。 */
   readonly isDir?: boolean;
+  /** 可选指定打开文件时的初始视图模式（如 `'render'` 或 `'source'`）。 */
+  readonly mode?: RightSideFsViewMode;
+}
+
+/**
+ * 从对话审阅卡片点击位置徽章打开文件并定位段落/源码行的锚点参数（BUG 0176）。
+ */
+export interface OpenReviewAnchorTarget {
+  readonly filePath: string;
+  readonly anchorKind: 'paragraph' | 'line';
+  readonly startBlock?: number;
+  readonly endBlock?: number;
+  readonly startLine?: number;
+  readonly endLine?: number;
+  readonly quoteText?: string;
 }
 
 /**
@@ -348,29 +365,48 @@ export interface CachedFilePreview {
 }
 
 /**
- * 从右侧文件/代码视图回注到左侧对话输入框的代码或文件引用片段。
+ * 从右侧代码/终端/浏览器报错视图回注到左侧对话输入框的代码或日志摘录引用片段。
+ *
+ * @remarks
+ * 整文件引用已统一改为直接插入编辑器光标后的行内原子芯片（`composerFileRef.ts`），
+ * 不再挂载到输入框顶部托盘（`BUG 0174` 纠偏）。
  */
-export interface FileOrCodeComposerQuote {
+export interface CodeComposerQuote {
   /** 引用条目的本地唯一标识。 */
   readonly id: string;
-  /** 被引用文件相对或绝对路径。 */
+  /** 被引用文件、终端或页面路径标识。 */
   readonly filePath: string;
   /** 可选起始行号（1 基）。 */
   readonly startLine?: number;
   /** 可选结束行号（1 基）。 */
   readonly endLine?: number;
-  /** 可选截取的代码片段预览文本。 */
+  /** 可选截取的代码或日志片段预览文本。 */
   readonly snippet?: string;
   /** 在输入区展示的紧凑标签文案（如 `index.ts:L10-25`）。 */
   readonly label: string;
-  /** 引用类别：`'code'` 表示代码选区片段，`'file'` 表示整文件引用。 */
-  readonly kind: 'code' | 'file';
+  /** 引用类别：仅承接带摘录正文的代码选区、终端日志与浏览器报错片段。 */
+  readonly kind: 'code';
   /** 归属会话 ID（空串表示欢迎态，切会话严格隔离不串发，BUG 0174）。 */
   readonly sourceSessionId?: string;
-  /** 批量审阅引用以原始批注集合去重，避免覆盖同一文件的代码摘录。 */
+  /** 历史审阅引用兼容字段（新版已迁至 `ReviewCommentsComposerQuote`）。 */
   readonly reviewIds?: readonly string[];
-  /** 由审阅坞转入输入舱的结构化审阅批注明细，支持发送前展开原位二次编辑（BUG 0177）。 */
+  /** 历史审阅引用兼容字段（新版已迁至 `ReviewCommentsComposerQuote`）。 */
   readonly reviewItems?: readonly PendingReviewComment[];
+}
+
+/**
+ * 由审阅悬浮坞转入对话输入舱的专用结构化审阅意见引用（BUG 0176）：
+ * 与普通 `kind: 'code'` 代码摘录解耦，发送时不再被强制包入无语言围栏代码块。
+ */
+export interface ReviewCommentsComposerQuote {
+  readonly id: string;
+  readonly kind: 'review_comments';
+  readonly filePath: string;
+  readonly label: string;
+  readonly snippet: string;
+  readonly sourceSessionId?: string;
+  readonly reviewIds: readonly string[];
+  readonly reviewItems: readonly PendingReviewComment[];
 }
 
 /**
@@ -433,15 +469,36 @@ export interface PluginMentionQuote {
  * 左侧输入舱统一支持的可区分引用片段联合类型。
  */
 export type ComposerQuote =
-  | FileOrCodeComposerQuote
+  | CodeComposerQuote
+  | ReviewCommentsComposerQuote
   | BrowserAnnotationQuote
   | PluginMentionQuote;
 
 /** 入队引用片段载荷（自动分配 `id`）。 */
 export type EnqueueComposerQuoteInput =
-  | Omit<FileOrCodeComposerQuote, 'id'>
+  | Omit<CodeComposerQuote, 'id'>
+  | Omit<ReviewCommentsComposerQuote, 'id'>
   | Omit<BrowserAnnotationQuote, 'id'>
   | Omit<PluginMentionQuote, 'id'>;
+
+/** 历史落盘的 `kind: 'code'` 审阅批注兼容子类型（至少携带 `reviewIds` 或 `reviewItems`）。 */
+export type LegacyReviewCodeComposerQuote = CodeComposerQuote &
+  (
+    | { readonly reviewIds: readonly string[] }
+    | { readonly reviewItems: readonly PendingReviewComment[] }
+  );
+
+/**
+ * 判断给定输入舱引用是否为审阅意见批注引用（同时兼容新版 `review_comments` 与历史落盘的 `code + reviewItems/reviewIds`）。
+ */
+export function isReviewCommentsQuote(
+  quote: ComposerQuote,
+): quote is ReviewCommentsComposerQuote | LegacyReviewCodeComposerQuote {
+  return (
+    quote.kind === 'review_comments' ||
+    (quote.kind === 'code' && Boolean(quote.reviewIds?.length || quote.reviewItems?.length))
+  );
+}
 
 /**
  * 返回当前活跃会话 ID（空串表示欢迎态 / 新建对话），用于为新建引用与审阅批注绑定归属作用域（BUG 0174）。
@@ -473,19 +530,78 @@ export function filterPendingReviewsForSession(
 }
 
 /**
- * 根据更新后的结构化审阅批注列表重算审阅意见芯片的展示标签与发送正文（BUG 0177）。
+ * 将单条审阅批注的文件路径规范为无混合斜杠的干净 POSIX 路径（BUG 0176）：
+ * - 单仓场景优先输出工作区相对 POSIX 路径，绝不逐条重复本机物理根路径；
+ * - 多挂载场景输出 `<mountAlias>/<relativePath>` 消除跨仓歧义；
+ * - 外部路径规范为统一 `/` 分隔符。
+ */
+export function resolveReviewCommentPromptPath(item: PendingReviewComment): string {
+  const normFile = normalizeReviewPath(item.filePath);
+  if (!normFile) return '';
+  const normRoot = normalizeReviewPath(item.workspaceRoot ?? '');
+  const isAbsFile = normFile.startsWith('/') || /^[A-Za-z]:\//.test(normFile);
+  const fullCandidate =
+    normRoot && !isAbsFile ? joinWorkspacePathNormalized(normRoot, normFile) : normFile;
+
+  const session = useSessionStore.getState().view.session;
+  const ctx = getProjectPathContextSnapshot(session, normRoot);
+  if (ctx.mounts.length > 0 || ctx.focusWorkspaceRoot) {
+    const resolved = resolveWorkspacePathTarget({
+      rawPath: fullCandidate,
+      workspaceRoot: normRoot || ctx.focusWorkspaceRoot,
+      mounts: ctx.mounts,
+      activeMount: ctx.activeMount,
+      projectionDirs: ctx.projectionDirs,
+      registeredRepos: ctx.registeredRepos,
+    });
+    if (resolved.kind === 'resolved' && resolved.relativePath) {
+      return ctx.mounts.length > 1 && resolved.mountAlias
+        ? `${resolved.mountAlias}/${resolved.relativePath}`
+        : resolved.relativePath;
+    }
+  }
+
+  if (normRoot && isAbsFile) {
+    const rootWithSlash = normRoot.endsWith('/') ? normRoot : `${normRoot}/`;
+    const matchesPrefix = /^[A-Za-z]:\//.test(rootWithSlash)
+      ? normFile.toLowerCase().startsWith(rootWithSlash.toLowerCase())
+      : normFile.startsWith(rootWithSlash);
+    if (matchesPrefix) {
+      return normFile.slice(rootWithSlash.length);
+    }
+  }
+  return normFile;
+}
+
+/**
+ * 收集审阅批次内全部涉审文件的去重规范路径，用于填充 `mentions` 字段（BUG 0176）。
+ */
+export function collectReviewCommentMentionPaths(
+  items: readonly PendingReviewComment[],
+): string[] {
+  const out = new Set<string>();
+  for (const item of items) {
+    const p = resolveReviewCommentPromptPath(item);
+    if (p && !/^https?:\/\//i.test(p)) {
+      out.add(p);
+    }
+  }
+  return Array.from(out);
+}
+
+/**
+ * 根据更新后的结构化审阅批注列表重算审阅意见芯片的展示标签与发送正文（BUG 0176 / 0177）。
  */
 export function buildReviewQuoteUpdate(
   items: readonly PendingReviewComment[],
-): Pick<FileOrCodeComposerQuote, 'label' | 'snippet' | 'reviewIds' | 'reviewItems' | 'filePath'> {
-  const prompt = formatPendingReviewForComposer(
-    items.map((item) => ({
-      ...item,
-      filePath: item.workspaceRoot ? `${item.workspaceRoot}/${item.filePath}` : item.filePath,
-    })),
-  );
+): Pick<ReviewCommentsComposerQuote, 'label' | 'snippet' | 'reviewIds' | 'reviewItems' | 'filePath'> {
+  const normalizedItems = items.map((item) => ({
+    ...item,
+    filePath: resolveReviewCommentPromptPath(item),
+  }));
+  const prompt = formatPendingReviewForComposer(normalizedItems);
   return {
-    filePath: items[0]?.filePath ?? '',
+    filePath: normalizedItems[0]?.filePath ?? '',
     label: `审阅意见 · ${items.length} 条`,
     snippet: prompt,
     reviewIds: items.map((item) => item.id),
@@ -674,12 +790,13 @@ export interface WorkspaceStoreState {
    * 向输入区引用队列追加条目前先按同会话 `(sourceSessionId, filePath, startLine, endLine, kind)` 去重，返回生成 ID。
    */
   enqueueComposerQuote: (quote: EnqueueComposerQuoteInput) => string;
-  /** 按引用 ID 局部更新 `plugin_mention` 或 `file`/`code`（含审阅意见芯片）引用载荷。 */
+  /** 按引用 ID 局部更新 `plugin_mention`、`code` 或 `review_comments` 引用载荷。 */
   updateComposerQuote: (
     id: string,
     patch:
       | Partial<Omit<PluginMentionQuote, 'id' | 'kind'>>
-      | Partial<Omit<FileOrCodeComposerQuote, 'id' | 'kind'>>,
+      | Partial<Omit<CodeComposerQuote, 'id' | 'kind'>>
+      | Partial<Omit<ReviewCommentsComposerQuote, 'id' | 'kind'>>,
   ) => void;
   /** 按引用 ID 从队列移除对应条目。 */
   removeComposerQuote: (id: string) => void;
@@ -714,6 +831,13 @@ export interface WorkspaceStoreState {
     filePath?: string | null,
     paneIdx?: 0 | 1,
     options?: OpenRightSideFileOptions,
+  ) => void;
+  /**
+   * 跨侧联动：打开审阅卡片对应的文件并定位滚动高亮指定段落或源码行（BUG 0176）。
+   */
+  openRightSideForReviewAnchor: (
+    target: OpenReviewAnchorTarget,
+    paneIdx?: 0 | 1,
   ) => void;
   /**
    * 跨侧联动：在右侧栏目标分栏打开文件系统模块并选中定位指定文件夹（不打开文件预览 Sheet）。
@@ -1360,32 +1484,107 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
     }
   };
 
+  const collectRootAliases = (root: string): string[] => {
+    const safeRoot = sanitizeWorkspaceRpcRoot(root);
+    if (!safeRoot) return [];
+    const canonicalRoots = get().canonicalRoots;
+    const canonical = canonicalRoots[safeRoot] || safeRoot;
+    const roots = new Set<string>([safeRoot, canonical]);
+    for (const [alias, target] of Object.entries(canonicalRoots)) {
+      if (target === safeRoot || target === canonical) {
+        roots.add(alias);
+      }
+    }
+    return [...roots];
+  };
+
   const getActiveVisibleFilePreviewKeys = (): Set<string> => {
     const activeKeys = new Set<string>();
     const currentWorkspaceRoot = sanitizeWorkspaceRpcRoot(get().workspaceRoot);
-    for (const pane of useUiStore.getState().panes) {
-      if (!pane.sheetOpen || pane.activeTab !== 'files' || pane.activePluginTabId || !pane.selectedItemPath) {
+    const uiState = useUiStore.getState();
+    const inlineDetailActive = isRightBaseInlineDetail(uiState);
+    for (const pane of uiState.panes) {
+      if (
+        (!pane.sheetOpen && !inlineDetailActive) ||
+        pane.activeTab !== 'files' ||
+        pane.activePluginTabId ||
+        !pane.selectedItemPath
+      ) {
         continue;
       }
       const selectedPath = pane.selectedItemPath;
-      const matchedTab = pane.openFileTabs.find((tab) => tab.path === selectedPath);
-      if (matchedTab && (matchedTab.isExternal || matchedTab.root === EXTERNAL_WORKSPACE_ROOT)) {
+      const matchedTab =
+        pane.openFileTabs.find(
+          (tab) =>
+            tab.path === selectedPath &&
+            (!pane.selectedItemRoot || tab.root === pane.selectedItemRoot),
+        ) ?? pane.openFileTabs.find((tab) => tab.path === selectedPath);
+      if (
+        matchedTab &&
+        (matchedTab.isExternal || matchedTab.root === EXTERNAL_WORKSPACE_ROOT)
+      ) {
         activeKeys.add(externalFileCacheKey(selectedPath));
-        const alias = externalPathAliases.get(selectedPath);
-        if (alias) activeKeys.add(externalFileCacheKey(alias));
+        const forwardAlias = externalPathAliases.get(selectedPath);
+        if (forwardAlias) activeKeys.add(externalFileCacheKey(forwardAlias));
+        for (const [rawAlias, resolvedAlias] of externalPathAliases.entries()) {
+          if (resolvedAlias === selectedPath || (forwardAlias && resolvedAlias === forwardAlias)) {
+            activeKeys.add(externalFileCacheKey(rawAlias));
+          }
+        }
         continue;
       }
-      const tabRoot = sanitizeWorkspaceRpcRoot(matchedTab?.root || currentWorkspaceRoot);
+      const tabRoot = sanitizeWorkspaceRpcRoot(
+        matchedTab?.root || pane.selectedItemRoot || currentWorkspaceRoot,
+      );
       if (tabRoot) {
-        const norm = tryNormalizeWorkspaceRelativePath(tabRoot, selectedPath);
-        if (norm) {
-          activeKeys.add(workspaceCacheKey(tabRoot, norm));
+        for (const rootCandidate of collectRootAliases(tabRoot)) {
+          const norm = tryNormalizeWorkspaceRelativePath(rootCandidate, selectedPath);
+          if (norm) {
+            activeKeys.add(workspaceCacheKey(rootCandidate, norm));
+          }
         }
       }
     }
     for (const [key, draft] of Object.entries(get().fileDrafts)) {
       if (draft.inFlight || draft.saveState !== 'saved') {
         activeKeys.add(key);
+      }
+    }
+    return activeKeys;
+  };
+
+  const getActiveVisibleDiffKeys = (): Set<string> => {
+    const activeKeys = new Set<string>();
+    const currentWorkspaceRoot = sanitizeWorkspaceRpcRoot(get().workspaceRoot);
+    const uiState = useUiStore.getState();
+    const inlineDetailActive = isRightBaseInlineDetail(uiState);
+    for (const pane of uiState.panes) {
+      if ((!pane.sheetOpen && !inlineDetailActive) || pane.activePluginTabId || !pane.selectedItemPath) {
+        continue;
+      }
+      if (pane.activeTab === 'files' && pane.fsViewMode === 'diff') {
+        const selectedPath = pane.selectedItemPath;
+        const matchedTab =
+          pane.openFileTabs.find(
+            (tab) =>
+              tab.path === selectedPath &&
+              (!pane.selectedItemRoot || tab.root === pane.selectedItemRoot),
+          ) ?? pane.openFileTabs.find((tab) => tab.path === selectedPath);
+        if (matchedTab && (matchedTab.isExternal || matchedTab.root === EXTERNAL_WORKSPACE_ROOT)) {
+          continue;
+        }
+        const tabRoot = sanitizeWorkspaceRpcRoot(
+          matchedTab?.root || pane.selectedItemRoot || currentWorkspaceRoot,
+        );
+        if (tabRoot) {
+          for (const rootCandidate of collectRootAliases(tabRoot)) {
+            const norm = tryNormalizeWorkspaceRelativePath(rootCandidate, selectedPath);
+            if (norm) {
+              activeKeys.add(fileDiffKey(rootCandidate, norm, false));
+              activeKeys.add(fileDiffKey(rootCandidate, norm, true));
+            }
+          }
+        }
       }
     }
     return activeKeys;
@@ -1564,7 +1763,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
     ) {
       const touchNow = Date.now();
       filePreviewExpiresAt.set(cacheKey, touchNow + FILE_PREVIEW_IDLE_TTL_MS);
-      if (markWorkspaceFsRpc) set({ supportsFsRpc: true });
+      if (markWorkspaceFsRpc && get().supportsFsRpc !== true) set({ supportsFsRpc: true });
       scheduleFilePreviewEviction(touchNow);
       return cached;
     }
@@ -1883,6 +2082,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
             const slotDelta = diffGitStatusSlots(prevCached, nextStatus);
             const prefix = `${targetRoot}::`;
             const isActiveDiffRoot = prev.diffActiveRoots.includes(targetRoot);
+            const activeVisibleDiffKeys = getActiveVisibleDiffKeys();
             const supportsCallback = prev.gitCapabilities.supportsDiffCallback === true;
             const changedSlotKeys = new Set(
               slotDelta.changedSlots.map((slot) => `${slot.staged ? 'staged' : 'unstaged'}::${slot.path}`),
@@ -1903,8 +2103,8 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
                 continue;
               }
               if (changedSlotKeys.has(slotKey) && !supportsCallback) {
-                if (isActiveDiffRoot) {
-                  // 激活查看态下保留旧画面做 SWR 原地刷新，杜绝闪回「正在读取差异…」。
+                if (isActiveDiffRoot || activeVisibleDiffKeys.has(k)) {
+                  // 激活查看态（Git Diff 面板或文件预览 Diff 模式）下保留旧画面做 SWR 原地刷新，杜绝闪回「正在读取差异…」。
                   candidateCache[k] = entry;
                   swrRefreshSlots.push({ path: entry.filePath, staged: entry.staged });
                 } else {
@@ -2183,10 +2383,17 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
               item.mentionId === quote.mentionId
             );
           }
-          if (quote.reviewIds || item.reviewIds) {
+          if (
+            (quote.kind === 'review_comments' || quote.reviewIds) ||
+            (item.kind === 'review_comments' || item.reviewIds)
+          ) {
+            const qIds = quote.kind === 'review_comments' || quote.kind === 'code' ? quote.reviewIds : undefined;
+            const iIds = item.kind === 'review_comments' || item.kind === 'code' ? item.reviewIds : undefined;
             return (
-              quote.reviewIds?.length === item.reviewIds?.length &&
-              quote.reviewIds?.every((reviewId, index) => reviewId === item.reviewIds?.[index])
+              Boolean(qIds) &&
+              Boolean(iIds) &&
+              qIds!.length === iIds!.length &&
+              qIds!.every((reviewId, index) => reviewId === iIds![index])
             );
           }
           return (
@@ -2217,7 +2424,11 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
         let changed = false;
         const nextQuotes = prev.composerQuotes.map((item) => {
           if (item.id !== id) return item;
-          if (item.kind === 'plugin_mention' || item.kind === 'file' || item.kind === 'code') {
+          if (
+            item.kind === 'plugin_mention' ||
+            item.kind === 'code' ||
+            item.kind === 'review_comments'
+          ) {
             changed = true;
             affectedSessionId = (item.sourceSessionId ?? '').trim();
             return { ...item, ...patch } as ComposerQuote;
@@ -2397,6 +2608,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
           set({ selectedFilePath: canonicalExternal });
           ui.openFileTabInPane(paneIdx, EXTERNAL_WORKSPACE_ROOT, canonicalExternal, {
             isExternal: true,
+            ...(options?.mode ? { mode: options.mode } : {}),
           });
           return;
         }
@@ -2409,7 +2621,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
           isValidWorkspaceRelativePath(trimmedRel)
         ) {
           set({ selectedFilePath: trimmedRel });
-          ui.openFileTabInPane(paneIdx, '', trimmedRel);
+          ui.openFileTabInPane(paneIdx, '', trimmedRel, options?.mode ? { mode: options.mode } : undefined);
           return;
         }
         ui.pushToast(formatOutsideWorkspaceMessage(resolution), 'error');
@@ -2428,7 +2640,12 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
         set({ selectedFilePath: resolution.relativePath });
         // BUG 0049：打开工作区文件时自动展开祖先目录并定位滚动右侧目录树。
         expandAncestorsAndReveal(resolution.workspaceRoot, resolution.relativePath);
-        ui.openFileTabInPane(paneIdx, resolution.workspaceRoot, resolution.relativePath);
+        ui.openFileTabInPane(
+          paneIdx,
+          resolution.workspaceRoot,
+          resolution.relativePath,
+          options?.mode ? { mode: options.mode } : undefined,
+        );
         get().ensureWorkspaceWatch(resolution.workspaceRoot, { force: true });
       };
 
@@ -2467,6 +2684,42 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
       }
 
       commitFileOpen();
+    },
+
+    openRightSideForReviewAnchor: (target, paneIdx = 0) => {
+      const rawPath = (target.filePath || '').trim();
+      if (!rawPath) return;
+      const desiredMode: RightSideFsViewMode = target.anchorKind === 'paragraph' ? 'render' : 'source';
+      const { resolution } = resolveRightSideTarget(rawPath, undefined, true);
+      get().openRightSideForFile(rawPath, paneIdx, { mode: desiredMode });
+
+      let resolvedRoot = '';
+      let resolvedPath = normalizeReviewPath(rawPath);
+      if (resolution.kind === 'resolved' && resolution.relativePath) {
+        resolvedRoot = resolution.workspaceRoot;
+        resolvedPath = resolution.relativePath;
+      } else if (resolution.kind === 'outside_workspace' && resolution.externalPath) {
+        resolvedRoot = EXTERNAL_WORKSPACE_ROOT;
+        resolvedPath = externalPathAliases.get(resolution.externalPath) ?? resolution.externalPath;
+      }
+
+      if (target.anchorKind === 'paragraph') {
+        const startBlock = Math.max(1, Math.floor(target.startBlock ?? 1));
+        const endBlock = Math.max(startBlock, Math.floor(target.endBlock ?? startBlock));
+        get().requestRevealMarkdownBlock({
+          workspaceRoot: resolvedRoot,
+          filePath: resolvedPath,
+          startBlock,
+          endBlock,
+          ...(target.quoteText ? { quoteText: target.quoteText } : {}),
+        });
+      } else if (target.startLine && target.startLine > 0) {
+        get().requestRevealSourceLine({
+          workspaceRoot: resolvedRoot,
+          filePath: resolvedPath,
+          line: Math.max(1, Math.floor(target.startLine)),
+        });
+      }
     },
 
     openRightSideForFolder: (folderPath, paneIdx = 0, options) => {
@@ -4419,6 +4672,8 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
         }
         return false;
       };
+      const activeVisiblePreviewKeys = getActiveVisibleFilePreviewKeys();
+      const canonicalRoots = get().canonicalRoots;
       for (const root of [changedRoot, ...aliases]) {
         bump(readVersions, root);
         const inRoot = (key: string) => key.startsWith(`${root}::`);
@@ -4441,35 +4696,31 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
             }
           }
 
+          // BUG 0175：当前正在预览的文件严禁在目录变动通知到达时先同步删除 filePreviewCache，
+          // 保留旧缓存交由后段异步 force:true 校对复用 SHA-256 短路，杜绝编辑/阅读组件闪卸与滚顶。
+          const shouldKeepPreview = (key: string, entry: CachedFilePreview): boolean => {
+            if (!inRoot(key) || !affected(parentDirectory(entry.path))) return true;
+            if (activeVisiblePreviewKeys.has(key)) return true;
+            const draft = prev.fileDrafts[key];
+            if (
+              draft &&
+              (draft.inFlight ||
+                draft.saveState !== 'saved' ||
+                (Boolean(draft.lastWrittenSha256) && entry.sha256 === draft.lastWrittenSha256))
+            ) {
+              return true;
+            }
+            return false;
+          };
+
           let nextPreviewCache = prev.filePreviewCache;
           const hasPreviewMatch = Object.entries(prev.filePreviewCache).some(
-            ([key, entry]) => {
-              if (!inRoot(key) || !affected(parentDirectory(entry.path))) return false;
-              const draft = prev.fileDrafts[key];
-              if (
-                draft &&
-                (draft.inFlight ||
-                  draft.saveState !== 'saved' ||
-                  (Boolean(draft.lastWrittenSha256) && entry.sha256 === draft.lastWrittenSha256))
-              ) {
-                return false;
-              }
-              return true;
-            },
+            ([key, entry]) => !shouldKeepPreview(key, entry),
           );
           if (hasPreviewMatch) {
             nextPreviewCache = Object.fromEntries(
               Object.entries(prev.filePreviewCache).filter(([key, entry]) => {
-                if (!inRoot(key) || !affected(parentDirectory(entry.path))) return true;
-                const draft = prev.fileDrafts[key];
-                if (
-                  draft &&
-                  (draft.inFlight ||
-                    draft.saveState !== 'saved' ||
-                    (Boolean(draft.lastWrittenSha256) && entry.sha256 === draft.lastWrittenSha256))
-                ) {
-                  return true;
-                }
+                if (shouldKeepPreview(key, entry)) return true;
                 if (entry.binaryObjectUrl) URL.revokeObjectURL(entry.binaryObjectUrl);
                 filePreviewExpiresAt.delete(key);
                 return false;
@@ -4565,25 +4816,38 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
           const inlineDetailActive = isRightBaseInlineDetail(uiState);
           const refreshedPaths = new Set<string>();
           for (const pane of uiState.panes) {
-            const selectedIsExternal =
-              Boolean(pane.selectedItemPath) &&
-              pane.openFileTabs.some(
-                (tab) =>
-                  (tab.isExternal || tab.root === EXTERNAL_WORKSPACE_ROOT) &&
-                  tab.path === pane.selectedItemPath,
-              );
+            const matchedTab = pane.selectedItemPath
+              ? pane.openFileTabs.find(
+                  (tab) =>
+                    tab.path === pane.selectedItemPath &&
+                    (!pane.selectedItemRoot || tab.root === pane.selectedItemRoot),
+                ) ?? pane.openFileTabs.find((tab) => tab.path === pane.selectedItemPath)
+              : undefined;
+            const selectedIsExternal = Boolean(
+              matchedTab && (matchedTab.isExternal || matchedTab.root === EXTERNAL_WORKSPACE_ROOT),
+            );
+            const paneRoot = sanitizeWorkspaceRpcRoot(matchedTab?.root || pane.selectedItemRoot || '');
+            const matchesThisRoot =
+              !paneRoot ||
+              paneRoot === root ||
+              canonicalRoots[paneRoot] === root ||
+              canonicalRoots[root] === paneRoot;
             if (
               (pane.sheetOpen || inlineDetailActive) &&
               pane.activeTab === 'files' &&
+              !pane.activePluginTabId &&
               pane.selectedItemPath &&
-              !selectedIsExternal
+              !selectedIsExternal &&
+              matchesThisRoot
             ) {
               const norm = tryNormalizeWorkspaceRelativePath(root, pane.selectedItemPath);
               if (norm && affected(parentDirectory(norm))) {
                 const draft = get().fileDrafts[workspaceCacheKey(root, norm)];
                 if (draft?.inFlight) continue;
                 refreshedPaths.add(norm);
-                const isImage = /\.(?:svg|png|jpe?g|gif|webp|ico)$/i.test(norm);
+                const cachedEntry = get().filePreviewCache[workspaceCacheKey(root, norm)];
+                const isImage =
+                  cachedEntry?.requestedImage ?? /\.(?:svg|png|jpe?g|gif|webp|ico)$/i.test(norm);
                 void get().readWorkspaceFile(root, norm, { allowImage: isImage, force: true }).catch(() => {});
               }
             }
@@ -4658,6 +4922,18 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
               draft.draftContent !== draft.savedContent)
           ) {
             get().markFileDraftDeleted(safeRoot, path);
+          } else if (key in get().filePreviewCache) {
+            // 文件在外部被真实删除：淘汰保留在 SWR 中的旧预览，避免一直显示已删除文件的陈旧内容。
+            set((prev) => {
+              const existing = prev.filePreviewCache[key];
+              if (!existing) return prev;
+              if (existing.binaryObjectUrl) URL.revokeObjectURL(existing.binaryObjectUrl);
+              filePreviewExpiresAt.delete(key);
+              const nextCache = { ...prev.filePreviewCache };
+              delete nextCache[key];
+              return { filePreviewCache: nextCache };
+            });
+            scheduleFilePreviewEviction();
           }
         }
         throw error;
@@ -4698,18 +4974,38 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
       };
       const unstagedDiffKey = fileDiffKey(safeRoot, path, false);
       const stagedDiffKey = fileDiffKey(safeRoot, path, true);
+      const activeVisibleDiffKeys = getActiveVisibleDiffKeys();
+      const isDiffRootVisible = get().diffActiveRoots.includes(safeRoot);
+      const keepUnstagedSwr =
+        (isDiffRootVisible || activeVisibleDiffKeys.has(unstagedDiffKey)) &&
+        unstagedDiffKey in get().fileDiffCache;
+      const keepStagedSwr =
+        (isDiffRootVisible || activeVisibleDiffKeys.has(stagedDiffKey)) &&
+        stagedDiffKey in get().fileDiffCache;
       set((state) => {
-        const nextDiffCache = { ...state.fileDiffCache };
-        delete nextDiffCache[unstagedDiffKey];
-        delete nextDiffCache[stagedDiffKey];
+        let nextDiffCache = state.fileDiffCache;
+        if (
+          (!keepUnstagedSwr && unstagedDiffKey in state.fileDiffCache) ||
+          (!keepStagedSwr && stagedDiffKey in state.fileDiffCache)
+        ) {
+          nextDiffCache = { ...state.fileDiffCache };
+          if (!keepUnstagedSwr) delete nextDiffCache[unstagedDiffKey];
+          if (!keepStagedSwr) delete nextDiffCache[stagedDiffKey];
+        }
         return {
           filePreviewCache: {
             ...state.filePreviewCache,
             [key]: nextPreview,
           },
-          fileDiffCache: nextDiffCache,
+          ...(nextDiffCache !== state.fileDiffCache ? { fileDiffCache: nextDiffCache } : {}),
         };
       });
+      if (keepUnstagedSwr) {
+        void get().loadFileDiff(safeRoot, path, false, { priority: 'high', force: true }).catch(() => {});
+      }
+      if (keepStagedSwr) {
+        void get().loadFileDiff(safeRoot, path, true, { priority: 'high', force: true }).catch(() => {});
+      }
       void get().loadWorkspaceGit(safeRoot).catch(() => {});
       return nextPreview;
     },

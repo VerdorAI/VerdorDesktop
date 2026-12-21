@@ -119,7 +119,7 @@ export interface InlineRichEditorProps {
   onChipHoverChange?: (
     hovered: { readonly targetKey: string; readonly displayName: string; readonly element: HTMLElement } | null,
   ) => void;
-  /** 粘贴或拖拽真实外部文件/图片时的分流回调（交由上方 `ComposerAttachments` 托盘承接）。 */
+  /** 粘贴或拖拽真实外部文件/图片时的分流回调（交由右侧 `ComposerAttachments` 附件堆叠承接）。 */
   onExternalFiles?: (files: readonly File[]) => void;
   /** 可选自定义芯片元数据解析器（用于回填历史/插件标签时恢复图标与尾标）。 */
   resolveChipMeta?: (
@@ -332,6 +332,33 @@ export function insertChipIntoMarkupAtOffset(
     nextMarkup: `${prefix}${inserted}${suffix}`,
     nextCaret: prefix.length + inserted.length,
   };
+}
+
+/**
+ * 判断在指定折叠光标落点插入行内原子芯片前是否需要补齐一个前导空格，
+ * 避免紧贴正文非空白字符或相邻原子芯片粘连（同时兼容文本节点与容器元素落点）。
+ */
+export function shouldInsertLeadingSpaceBeforeRange(
+  range: Pick<Range, 'startContainer' | 'startOffset'>,
+): boolean {
+  if (range.startOffset <= 0) return false;
+  const TEXT_NODE_TYPE = 3;
+  const ELEMENT_NODE_TYPE = 1;
+  if (range.startContainer.nodeType === TEXT_NODE_TYPE) {
+    const prevChar = (range.startContainer.textContent || '')[range.startOffset - 1];
+    return Boolean(prevChar && !/\s/.test(prevChar));
+  }
+  if (range.startContainer.nodeType === ELEMENT_NODE_TYPE) {
+    const prevNode = range.startContainer.childNodes[range.startOffset - 1];
+    if (prevNode?.nodeType === TEXT_NODE_TYPE) {
+      const text = prevNode.textContent || '';
+      return text.length > 0 && !/\s$/.test(text);
+    }
+    if (isInlineChipNode(prevNode)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /**
@@ -661,15 +688,12 @@ export const InlineRichEditor = React.forwardRef<InlineRichEditorHandle, InlineR
       (el: HTMLDivElement, range: Range, payload: InlineChipInsertPayload) => {
         const sel = window.getSelection();
 
-        // 若光标前紧贴非空白字符，先补一个轻盈空格避免行内标签粘连。
-        if (range.startContainer.nodeType === Node.TEXT_NODE && range.startOffset > 0) {
-          const prevChar = (range.startContainer.textContent || '')[range.startOffset - 1];
-          if (prevChar && !/\s/.test(prevChar)) {
-            const leadSpace = document.createTextNode(' ');
-            range.insertNode(leadSpace);
-            range.setStartAfter(leadSpace);
-            range.collapse(true);
-          }
+        // 若光标前紧贴非空白字符或相邻原子芯片，先补一个轻盈空格避免行内标签粘连（兼容恢复草稿后落点在容器元素的场景）。
+        if (shouldInsertLeadingSpaceBeforeRange(range)) {
+          const leadSpace = document.createTextNode(' ');
+          range.insertNode(leadSpace);
+          range.setStartAfter(leadSpace);
+          range.collapse(true);
         }
 
         const presentation = payload.pluginMeta

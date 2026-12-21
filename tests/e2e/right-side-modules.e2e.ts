@@ -149,9 +149,23 @@ describe('Wave 3 · 真实 Electron + 隔离 Daemon 的 Right Side', () => {
     const fileSheet = '[data-slot="right-files-sheet"]';
     await waitInPage(app.page, 'document.querySelector(\'' + fileSheet + '\')?.textContent.includes("Wave 3 unstaged content")', '直接文件预览');
     await click(app.page, fileSheet + ' [aria-label="@引用"]');
-    await waitInPage(app.page, 'document.querySelector(\'[data-slot="composer-quote-chip"]\')?.textContent.includes("wave-three.txt")', '文件引用送达欢迎页 Composer');
-    await click(app.page, '[data-slot="composer-quote-chip"] button');
-    expect(await app.page.evalJs('return document.querySelector(\'[data-slot="composer-quote-chip"]\') === null;')).toBe(true);
+    await waitInPage(
+      app.page,
+      'document.querySelector(\'[data-slot="composer-inline-editor"] .composer-chip[data-ref-key="file:wave-three.txt"]\')?.textContent.includes("wave-three.txt")',
+      '文件引用直插欢迎页输入框光标后',
+    );
+    expect(
+      await app.page.evalJs('return document.querySelector(\'[data-slot="composer-quote-chip"]\') === null;'),
+    ).toBe(true);
+    await app.page.evalJs(
+      'const ed = document.querySelector(\'[data-slot="composer-inline-editor"]\'); ed?.focus();',
+    );
+    await app.page.evalJs(
+      'const ed = document.querySelector(\'[data-slot="composer-inline-editor"]\'); if (ed) { ed.innerHTML = ""; ed.dispatchEvent(new InputEvent("input", { bubbles: true })); }',
+    );
+    expect(
+      await app.page.evalJs('return document.querySelector(\'[data-slot="composer-inline-editor"] .composer-chip\') === null;'),
+    ).toBe(true);
 
     // 打开含 Mermaid 代码块的 Markdown 文件并切至「渲染」态，验证 Pele 离线动态加载 SVG
     await click(app.page, files + ' [role="treeitem"][title="diagram.md"]');

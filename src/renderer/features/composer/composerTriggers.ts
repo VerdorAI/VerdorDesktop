@@ -6,7 +6,11 @@ import type {
   InlineLabelTrailing,
 } from '@shared/types/index';
 import type { HarnessIconKind } from '@/components/icons/index';
-import type { ComposerQuote } from '@/stores/workspace.store';
+import {
+  collectReviewCommentMentionPaths,
+  isReviewCommentsQuote,
+  type ComposerQuote,
+} from '@/stores/workspace.store';
 
 // ==============================
 // 导出触发器类型、插件扩展接口与解析辅助
@@ -725,10 +729,10 @@ export function parseSlashCommandInput(
 }
 
 /**
- * 将已挂载的代码或文件引用片段注入最终提交提示词头部，并构造去重 `mentions` 合并器。
+ * 将已挂载的代码摘录、审阅批注、浏览器标注与扩展引用注入最终提交提示词头部，并构造去重 `mentions` 合并器。
  *
- * @param trimmedPrompt - 去除首尾空白后的用户输入正文
- * @param quotes - 当前附着于输入区顶部的引用条目列表
+ * @param trimmedPrompt - 去除首尾空白后的用户输入正文（整文件 `@` 引用已随行内芯片直接位于正文中）
+ * @param quotes - 当前附着于输入区顶部的结构化/摘录引用条目列表
  * @returns 包含拼接后 `finalPrompt` 与文件路径合并函数 `mergeMentions` 的结果对象
  */
 export function buildPromptWithQuotes(
@@ -768,6 +772,9 @@ export function buildPromptWithQuotes(
               const header = `[扩展引用 · ${q.pluginDisplayName || q.pluginId}: ${q.title || q.label}]`;
               return `${header}\n${contextBody}`;
             }
+            if (isReviewCommentsQuote(q)) {
+              return (q.snippet ?? '').trim();
+            }
             const loc =
               q.startLine !== undefined
                 ? `${q.filePath}:L${q.startLine}${q.endLine && q.endLine !== q.startLine ? `-${q.endLine}` : ''}`
@@ -783,6 +790,12 @@ export function buildPromptWithQuotes(
     const merged = new Set(base);
     for (const q of quotes) {
       if (q.kind === 'browser_annotation' || q.kind === 'plugin_mention') continue;
+      if (isReviewCommentsQuote(q) && q.reviewItems && q.reviewItems.length > 0) {
+        for (const p of collectReviewCommentMentionPaths(q.reviewItems)) {
+          merged.add(p);
+        }
+        continue;
+      }
       if (q.filePath && !/^https?:\/\//i.test(q.filePath)) merged.add(q.filePath);
     }
     return Array.from(merged);

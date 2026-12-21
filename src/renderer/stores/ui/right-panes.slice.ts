@@ -168,6 +168,9 @@ type RightPanesActions = Pick<
   | 'setPaneSheetWidth'
   | 'collapsePaneSheet'
   | 'collapseAllSheets'
+  | 'enterFilePreviewMaximize'
+  | 'exitFilePreviewMaximize'
+  | 'toggleFilePreviewMaximize'
   | 'setPaneFsViewMode'
   | 'setPaneFsFilter'
   | 'setInspectorOpen'
@@ -412,6 +415,7 @@ export const createRightPanesSlice: StateCreator<
     set((prev) => ({
       rightOpen,
       inspectorOpen: rightOpen,
+      ...(!rightOpen ? { filePreviewMaximizedPane: null } : {}),
       panes: rightOpen
         ? prev.panes
         : [
@@ -455,6 +459,7 @@ export const createRightPanesSlice: StateCreator<
   setRightSplit: (rightSplit) => {
     set((prev) => ({
       rightSplit,
+      filePreviewMaximizedPane: null,
       panes: [
         { ...prev.panes[0], sheetOpen: false },
         { ...prev.panes[1], sheetOpen: false },
@@ -513,6 +518,7 @@ export const createRightPanesSlice: StateCreator<
         rightOpen: true,
         inspectorOpen: true,
         rightSplit: true,
+        filePreviewMaximizedPane: null,
         panes: nextPanes,
         lastTabTransfer: {
           from: 0,
@@ -571,6 +577,7 @@ export const createRightPanesSlice: StateCreator<
       rightOpen: true,
       inspectorOpen: true,
       rightSplit: nextRightSplit,
+      filePreviewMaximizedPane: null,
       panes: nextPanes,
       lastTabTransfer: {
         from: fromPaneIdx,
@@ -748,6 +755,9 @@ export const createRightPanesSlice: StateCreator<
     set({
       rightOpen: true,
       inspectorOpen: true,
+      ...(prev.filePreviewMaximizedPane === paneIdx && moduleId !== 'files'
+        ? { filePreviewMaximizedPane: null }
+        : {}),
       panes: nextPanes,
     });
     persistRightSideFallbackPreferences({
@@ -790,9 +800,15 @@ export const createRightPanesSlice: StateCreator<
       ...sheetState,
     };
     const outcome = resolveCloseTabOutcome(prev, paneIdx, nextPane);
+    const keepMaximize =
+      prev.filePreviewMaximizedPane !== null &&
+      (prev.filePreviewMaximizedPane === 0 || outcome.rightSplit) &&
+      getEffectiveActiveTab(outcome.panes[prev.filePreviewMaximizedPane]) === 'files' &&
+      Boolean(outcome.panes[prev.filePreviewMaximizedPane].selectedItemPath);
 
     set({
       rightSplit: outcome.rightSplit,
+      filePreviewMaximizedPane: keepMaximize ? prev.filePreviewMaximizedPane : null,
       panes: outcome.panes,
       ...(outcome.lastTabTransfer ? { lastTabTransfer: outcome.lastTabTransfer } : {}),
     });
@@ -890,6 +906,7 @@ export const createRightPanesSlice: StateCreator<
     set({
       rightOpen: true,
       inspectorOpen: true,
+      ...(prev.filePreviewMaximizedPane === paneIdx ? { filePreviewMaximizedPane: null } : {}),
       panes: nextPanes,
     });
     return true;
@@ -932,9 +949,15 @@ export const createRightPanesSlice: StateCreator<
       ...sheetState,
     };
     const outcome = resolveCloseTabOutcome(prev, paneIdx, nextPane);
+    const keepMaximize =
+      prev.filePreviewMaximizedPane !== null &&
+      (prev.filePreviewMaximizedPane === 0 || outcome.rightSplit) &&
+      getEffectiveActiveTab(outcome.panes[prev.filePreviewMaximizedPane]) === 'files' &&
+      Boolean(outcome.panes[prev.filePreviewMaximizedPane].selectedItemPath);
 
     set({
       rightSplit: outcome.rightSplit,
+      filePreviewMaximizedPane: keepMaximize ? prev.filePreviewMaximizedPane : null,
       panes: outcome.panes,
       ...(outcome.lastTabTransfer ? { lastTabTransfer: outcome.lastTabTransfer } : {}),
     });
@@ -980,6 +1003,7 @@ export const createRightPanesSlice: StateCreator<
     set({
       rightOpen: true,
       inspectorOpen: true,
+      ...(prev.filePreviewMaximizedPane === paneIdx ? { filePreviewMaximizedPane: null } : {}),
       panes: nextPanes,
     });
     return true;
@@ -1035,6 +1059,7 @@ export const createRightPanesSlice: StateCreator<
     set({
       rightOpen: true,
       inspectorOpen: true,
+      ...(prev.filePreviewMaximizedPane === paneIdx ? { filePreviewMaximizedPane: null } : {}),
       panes: nextPanes,
     });
     persistRightSideFallbackPreferences({
@@ -1270,7 +1295,11 @@ export const createRightPanesSlice: StateCreator<
       };
       const panes: [RightPaneState, RightPaneState] =
         paneIdx === 0 ? [nextPane, prev.panes[1]] : [prev.panes[0], nextPane];
-      return { panes };
+      const shouldExitMax = prev.filePreviewMaximizedPane === paneIdx && !selectedItemPath;
+      return {
+        panes,
+        ...(shouldExitMax ? { filePreviewMaximizedPane: null } : {}),
+      };
     });
   },
 
@@ -1472,24 +1501,58 @@ export const createRightPanesSlice: StateCreator<
   collapsePaneSheet: (paneIdx) => {
     set((prev) => {
       const target = prev.panes[paneIdx];
-      if (!target.sheetOpen) return prev;
+      const exitMax = prev.filePreviewMaximizedPane === paneIdx;
+      if (!target.sheetOpen && !exitMax) return prev;
       const nextPane: RightPaneState = { ...target, sheetOpen: false };
       const panes: [RightPaneState, RightPaneState] =
         paneIdx === 0 ? [nextPane, prev.panes[1]] : [prev.panes[0], nextPane];
-      return { panes };
+      return {
+        panes,
+        ...(exitMax ? { filePreviewMaximizedPane: null } : {}),
+      };
     });
   },
 
   collapseAllSheets: () => {
     set((prev) => {
-      if (!prev.panes[0].sheetOpen && !prev.panes[1].sheetOpen) return prev;
+      if (
+        !prev.panes[0].sheetOpen &&
+        !prev.panes[1].sheetOpen &&
+        prev.filePreviewMaximizedPane === null
+      ) {
+        return prev;
+      }
       return {
+        filePreviewMaximizedPane: null,
         panes: [
           { ...prev.panes[0], sheetOpen: false },
           { ...prev.panes[1], sheetOpen: false },
         ],
       };
     });
+  },
+
+  enterFilePreviewMaximize: (paneIdx) => {
+    const prev = get();
+    if (!prev.rightOpen) return;
+    if (paneIdx === 1 && !prev.rightSplit) return;
+    const target = prev.panes[paneIdx];
+    if (getEffectiveActiveTab(target) !== 'files' || !target.selectedItemPath) return;
+    if (prev.filePreviewMaximizedPane === paneIdx) return;
+    set({ filePreviewMaximizedPane: paneIdx });
+  },
+
+  exitFilePreviewMaximize: () => {
+    if (get().filePreviewMaximizedPane === null) return;
+    set({ filePreviewMaximizedPane: null });
+  },
+
+  toggleFilePreviewMaximize: (paneIdx) => {
+    if (get().filePreviewMaximizedPane === paneIdx) {
+      get().exitFilePreviewMaximize();
+    } else {
+      get().enterFilePreviewMaximize(paneIdx);
+    }
   },
 
   setPaneFsViewMode: (paneIdx, mode) => {

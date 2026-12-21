@@ -215,7 +215,7 @@ describe('物理随风摇曳 Label 拖拽模块与文件引用图标一致性', 
       }
     });
 
-    it('renderFileTypeSymbolSvgHtml / renderFolderTypeSymbolSvgHtml 与 QuoteTray 文件引用图标对齐', () => {
+    it('renderFileTypeSymbolSvgHtml / renderFolderTypeSymbolSvgHtml 与 QuoteTray 代码摘录图标对齐', () => {
       const mdSvg = renderFileTypeSymbolSvgHtml('INITDEEP.md', 13);
       expect(mdSvg.symbolKey).toBe('markdown');
       expect(mdSvg.html).toContain('<svg');
@@ -230,9 +230,12 @@ describe('物理随风摇曳 Label 拖拽模块与文件引用图标一致性', 
           quotes={[
             {
               id: 'q1',
-              kind: 'file',
+              kind: 'code',
               filePath: 'VerdorDaemon/INITDEEP.md',
-              label: 'INITDEEP.md',
+              startLine: 1,
+              endLine: 5,
+              snippet: '# VerdorDaemon',
+              label: 'INITDEEP.md:L1–L5',
             },
           ]}
         />,

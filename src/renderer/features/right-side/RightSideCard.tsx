@@ -236,6 +236,7 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
   const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
   const isWindowVisible = useUiStore((s) => s.isWindowVisible);
   const rightSidePluginSlots = useUiStore((s) => s.rightSidePluginSlots);
+  const filePreviewMaximizedPane = useUiStore((s) => s.filePreviewMaximizedPane);
 
   const setRightBaseWidth = useUiStore((s) => s.setRightBaseWidth);
   const setPaneSheetWidth = useUiStore((s) => s.setPaneSheetWidth);
@@ -293,10 +294,20 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
     !isMobileViewport && isRightInlineDetailWidth(effectiveBaseWidth, effectiveViewportWidth);
   const isOverlaySheet = pane.sheetOpen && !isInlineDetail;
   const siblingOverlaySheetOpen = Boolean(rightSplit && siblingPaneSheetOpen && !isInlineDetail);
+  const isFilePreviewMaximized = !isMobileViewport && filePreviewMaximizedPane === paneIdx;
+  const isSiblingFilePreviewMaximized =
+    !isMobileViewport && filePreviewMaximizedPane !== null && filePreviewMaximizedPane !== paneIdx;
   // Windows / Linux 无边框桌面态下，RSide 全高悬浮卡占据窗口右上角：
-  // 常规与 1:2 分屏由 pane 0 承载窗口控制三键；若 pane 1 展开全高覆盖式 Sheet 遮挡 pane 0，则自动接力至 pane 1。
+  // 最大化时由最大化分栏独占窗口控制三键；常规与 1:2 分屏由 pane 0 承载，若 pane 1 展开全高覆盖式 Sheet 则自动接力至 pane 1。
   const ownsWindowControls =
-    !isMobileViewport && (paneIdx === 0 ? !siblingOverlaySheetOpen : isOverlaySheet);
+    !isMobileViewport &&
+    (isFilePreviewMaximized
+      ? true
+      : isSiblingFilePreviewMaximized
+        ? false
+        : paneIdx === 0
+          ? !siblingOverlaySheetOpen
+          : isOverlaySheet);
 
   const sheetExpand = useSheetExpandPhase({
     cardRef,
@@ -447,20 +458,22 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
     activePluginSlot,
   });
 
-  const verticalGeometry = isMobileViewport
-    ? { top: '0px', height: '100%', zIndex: isOverlaySheet ? 1 : 0 }
-    : computePaneVerticalGeometry({
-        paneIdx,
-        rightSplit,
-        splitRatio,
-        sheetOpen: isOverlaySheet,
-      });
-  const cardZIndex =
-    isOverlaySheet || (!isMobileViewport && verticalGeometry.zIndex >= 25)
+  const verticalGeometry =
+    isMobileViewport || isFilePreviewMaximized
+      ? { top: '0px', height: '100%', zIndex: isOverlaySheet || isFilePreviewMaximized ? 1 : 0 }
+      : computePaneVerticalGeometry({
+          paneIdx,
+          rightSplit,
+          splitRatio,
+          sheetOpen: isOverlaySheet,
+        });
+  const cardZIndex = isSiblingFilePreviewMaximized
+    ? 'var(--z-side-float)'
+    : isFilePreviewMaximized || isOverlaySheet || (!isMobileViewport && verticalGeometry.zIndex >= 25)
       ? 'var(--z-sheet-float)'
       : 'var(--z-side-float)';
 
-  // 稳定传给 useOutsideSheetCollapse 的收起回调，并在移动端全屏态与宽屏内嵌态自动停用外部点击收起
+  // 稳定传给 useOutsideSheetCollapse 的收起回调，并在移动端全屏态、宽屏内嵌态与文件预览最大化态自动停用外部点击收起
   const handleCollapse = React.useCallback(() => {
     collapsePaneSheet(paneIdx);
   }, [collapsePaneSheet, paneIdx]);
@@ -469,7 +482,7 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
     cardRef,
     sheetOpen: isOverlaySheet,
     onCollapse: handleCollapse,
-    disabled: isMobileViewport || isInlineDetail,
+    disabled: isMobileViewport || isInlineDetail || isFilePreviewMaximized,
   });
 
   // 覆盖式 Sheet 态发起物理 Label 拖拽时自动收起 Sheet 露出主对话输入舱（同时保留向已展开编辑器直接拖入的能力）。
@@ -481,7 +494,7 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
       autoCollapsedDragSessionRef.current = null;
       return;
     }
-    if (isMobileViewport || !isOverlaySheet) return;
+    if (isMobileViewport || !isOverlaySheet || isFilePreviewMaximized) return;
     if (autoCollapsedDragSessionRef.current === activeLabelDrag.sessionId) return;
 
     const cardRect = cardRef.current?.getBoundingClientRect() ?? null;
@@ -757,13 +770,14 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
       data-pane-card={paneIdx}
       data-sheet-open={isOverlaySheet ? 'true' : 'false'}
       data-inline-detail={isInlineDetail ? 'true' : 'false'}
+      data-file-preview-maximized={isFilePreviewMaximized ? 'true' : 'false'}
       data-sheet-phase={sheetExpand.phase}
       data-mobile-viewport={isMobileViewport ? 'true' : 'false'}
       data-mobile-sheet-fullscreen={isMobileFullscreenSheet ? 'true' : 'false'}
       data-drop-target={isCrossPaneDropHighlight ? 'true' : undefined}
       className={cn(
         'contain-panel tx-sheet absolute right-0 flex flex-col overflow-hidden bg-card text-card-foreground',
-        isMobileViewport
+        isMobileViewport || isFilePreviewMaximized
           ? 'inset-0 rounded-none border-0'
           : floatingShellVariants({ surface: 'card' }),
         isCrossPaneDropHighlight && 'ring-2 ring-primary/70 ring-inset',
@@ -772,17 +786,18 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
       style={{
         top: verticalGeometry.top,
         height: verticalGeometry.height,
-        width: isMobileViewport ? '100%' : `${cardWidth}px`,
+        width: isMobileViewport || isFilePreviewMaximized ? '100%' : `${cardWidth}px`,
         zIndex: cardZIndex,
-        boxShadow: isMobileViewport
-          ? 'none'
-          : isOverlaySheet
-            ? 'var(--shadow-sheet-panel)'
-            : 'var(--shadow-float-panel)',
+        boxShadow:
+          isMobileViewport || isFilePreviewMaximized
+            ? 'none'
+            : isOverlaySheet
+              ? 'var(--shadow-sheet-panel)'
+              : 'var(--shadow-float-panel)',
       }}
     >
-      {/* 桌面端左缘 6px 双模式调宽拖拽手柄 */}
-      {!isMobileViewport ? (
+      {/* 桌面端左缘 6px 双模式调宽拖拽手柄（应用内最大化时停用） */}
+      {!isMobileViewport && !isFilePreviewMaximized ? (
         <ResizeHandle
           orientation="vertical"
           data-pane-resize="true"
@@ -803,6 +818,7 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
         isMobileViewport={isMobileViewport}
         isMobileFullscreenSheet={isMobileFullscreenSheet}
         inlineDetail={isInlineDetail}
+        isFilePreviewMaximized={isFilePreviewMaximized}
         showWindowControls={ownsWindowControls}
         headerTitleRef={headerTitleRef}
       />
@@ -819,7 +835,7 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
           className={cn(
             'relative flex min-h-0 flex-1 flex-col overflow-hidden',
             isMobileFullscreenSheet &&
-              '[&_[data-slot=right-git-list]]:hidden [&_[data-slot=right-files-list]]:hidden [&_[data-slot=right-terminal-list]]:hidden [&_[data-slot=right-browser-list]]:hidden',
+              '[&_[data-slot=right-git-list]]:hidden [&_[data-slot=right-files-list-shell]]:hidden [&_[data-slot=right-files-list]]:hidden [&_[data-slot=right-terminal-list]]:hidden [&_[data-slot=right-browser-list]]:hidden',
           )}
         >
           {shouldMountBoard ? (
@@ -879,7 +895,12 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
                   isMobileViewport={isMobileViewport}
                 />
               ) : (
-                <RightFilesPane paneIdx={paneIdx} pane={pane} inlineDetail={isInlineDetail} />
+                <RightFilesPane
+                  paneIdx={paneIdx}
+                  pane={pane}
+                  inlineDetail={isInlineDetail}
+                  isMobileViewport={isMobileViewport}
+                />
               )}
             </m.div>
           ) : effectiveActiveTab !== null && paneTransition.showBlank ? (

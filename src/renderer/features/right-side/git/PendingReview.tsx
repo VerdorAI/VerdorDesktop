@@ -24,6 +24,7 @@ import { useSessionStore } from '@/stores/session.store';
 import { useUiStore, type RightSideFsViewMode } from '@/stores/ui.store';
 import {
   buildReviewQuoteUpdate,
+  collectReviewCommentMentionPaths,
   useWorkspaceStore,
   type PendingReviewComment,
 } from '@/stores/workspace.store';
@@ -359,6 +360,7 @@ export function PendingReview({
 
     const quotePayload = buildReviewQuoteUpdate(batch);
     const prompt = quotePayload.snippet ?? '';
+    const mentionPaths = collectReviewCommentMentionPaths(batch);
 
     ws.setPendingReviewSending?.(true);
     setLocalSending(true);
@@ -370,7 +372,7 @@ export function PendingReview({
         const response = await Promise.race([
           useSessionStore.getState().sendCommand({
             sessionId,
-            submitTurn: { prompt, mentions: [] },
+            submitTurn: { prompt, mentions: mentionPaths },
           }),
           new Promise<never>((_, reject) => {
             timeoutHandle = setTimeout(() => {
@@ -384,7 +386,7 @@ export function PendingReview({
       } else {
         ws.enqueueComposerQuote({
           ...quotePayload,
-          kind: 'code',
+          kind: 'review_comments',
           sourceSessionId: sessionId ?? '',
         });
       }

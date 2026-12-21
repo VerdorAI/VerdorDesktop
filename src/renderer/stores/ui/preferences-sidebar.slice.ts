@@ -41,6 +41,7 @@ import {
   CHAT_CONTENT_WIDTH_MIN,
   INITIAL_AMBIENT_BACKGROUND_MODE,
   INITIAL_CODE_WRAP,
+  INITIAL_FILES_TREE_COLLAPSED,
   INITIAL_FONT_PREFERENCES,
   INITIAL_LOCAL_LAUNCH_MODE,
   INITIAL_MARKDOWN_AUTO_SAVE,
@@ -220,6 +221,8 @@ type PreferencesSidebarActions = Pick<
   | 'setMarkdownScale'
   | 'setMarkdownAutoSave'
   | 'setSourceAutoSave'
+  | 'setFilesTreeCollapsed'
+  | 'toggleFilesTreeCollapsed'
   | 'setRenderFrameRateMode'
   | 'setAmbientBackgroundMode'
   | 'setTimelineDisplayMode'
@@ -333,6 +336,10 @@ export const createPreferencesSidebarSlice: StateCreator<
         typeof prefs.sourceAutoSave === 'boolean'
           ? prefs.sourceAutoSave
           : INITIAL_SOURCE_AUTO_SAVE;
+      const filesTreeCollapsed =
+        typeof prefs.filesTreeCollapsed === 'boolean'
+          ? prefs.filesTreeCollapsed
+          : INITIAL_FILES_TREE_COLLAPSED;
       const renderFrameRateMode =
         prefs.renderFrameRateMode === 'native' || prefs.renderFrameRateMode === 'balanced'
           ? prefs.renderFrameRateMode
@@ -358,6 +365,7 @@ export const createPreferencesSidebarSlice: StateCreator<
         markdownScale,
         markdownAutoSave,
         sourceAutoSave,
+        filesTreeCollapsed,
         renderFrameRateMode,
         ambientBackgroundMode,
         ...resolveTimelinePreferences(prefs),
@@ -538,6 +546,18 @@ export const createPreferencesSidebarSlice: StateCreator<
     void getVerdorClient()
       .updatePreferences({ sourceAutoSave: enabled })
       .catch(() => {});
+  },
+
+  setFilesTreeCollapsed: (collapsed) => {
+    if (typeof collapsed !== 'boolean') return;
+    set({ filesTreeCollapsed: collapsed });
+    void getVerdorClient()
+      .updatePreferences({ filesTreeCollapsed: collapsed })
+      .catch(() => {});
+  },
+
+  toggleFilesTreeCollapsed: () => {
+    get().setFilesTreeCollapsed(!get().filesTreeCollapsed);
   },
 
   setRenderFrameRateMode: (renderFrameRateMode) => {

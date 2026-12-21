@@ -1314,6 +1314,8 @@ export interface DesktopPreferences {
   markdownAutoSave?: boolean;
   /** 右侧文件面板可写普通源码编辑态是否开启 1000ms 停顿自动保存（`design/0059`，默认 `false`）。 */
   sourceAutoSave?: boolean;
+  /** 文件预览打开时右侧文件树是否默认折叠收纳（`BUG 0178`，默认 `false`）。 */
+  filesTreeCollapsed?: boolean;
   /** 渲染帧率与动效品质档位（BUG 0105）：`'native'`（原生高刷，默认）或 `'balanced'`（均衡节能）。 */
   renderFrameRateMode?: RenderFrameRateMode;
   /** 工作台背景光影模式：`'dynamic'`（动态光影，默认）、`'static'`（静态柔光）或 `'off'`（完全关闭）。 */

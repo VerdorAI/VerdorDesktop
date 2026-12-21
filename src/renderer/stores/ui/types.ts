@@ -260,6 +260,8 @@ export interface OverlayOcclusionSnapshot {
   readonly settingsModalOpen?: boolean;
   /** 编辑对话弹窗是否打开。 */
   readonly editSessionModalId?: string | null;
+  /** 文件预览应用内最大化聚焦浏览中的目标分栏索引（纯运行时态，`null` 表示未最大化）。 */
+  readonly filePreviewMaximizedPane?: 0 | 1 | null;
   /** 当前打开的 Popover 浮层引用计数。 */
   readonly popoverOpenCount: number;
   /** 当前打开的模态对话框引用计数。 */
@@ -364,6 +366,8 @@ export interface UiStoreState {
   editSessionModalId: string | null;
   /** 打开「编辑对话」弹窗时是否自动展开并聚焦「新建自定义标签」内联表单。 */
   editSessionModalFocusCreateTag: boolean;
+  /** 文件预览应用内最大化聚焦浏览中的目标分栏索引（纯运行时交互态，不持久化，`BUG 0178`）。 */
+  filePreviewMaximizedPane: 0 | 1 | null;
   /** 活跃 Popover 计数（用于原生嵌入式浏览器冻结遮挡判断）。 */
   popoverOpenCount: number;
   /** 活跃 Modal 对话框计数（用于原生嵌入式浏览器冻结遮挡判断）。 */
@@ -389,6 +393,8 @@ export interface UiStoreState {
   markdownAutoSave: boolean;
   /** 右侧文件面板可写普通源码编辑态是否开启 1000ms 停顿自动保存（对应 `design/0059`，默认 `false`）。 */
   sourceAutoSave: boolean;
+  /** 文件预览打开时右侧文件树是否折叠收纳（`BUG 0178`，默认 `false`，关闭最后文件标签时自动显出不改偏好）。 */
+  filesTreeCollapsed: boolean;
   /** 渲染帧率与动效品质档位（`'native'` 原生高刷 / `'balanced'` 均衡节能，见 BUG 0105）。 */
   renderFrameRateMode: import('@shared/types/index').RenderFrameRateMode;
   /** 工作台背景光影模式（`'dynamic'` 动态光影 / `'static'` 静态柔光 / `'off'` 完全关闭）。 */
@@ -454,6 +460,10 @@ export interface UiStoreState {
   setMarkdownAutoSave: (enabled: boolean) => void;
   /** 开启或关闭可写普通源码编辑态的 1000ms 停顿自动保存并异步持久化。 */
   setSourceAutoSave: (enabled: boolean) => void;
+  /** 设置文件预览打开时右侧文件树的折叠收纳偏好并异步持久化（`BUG 0178`）。 */
+  setFilesTreeCollapsed: (collapsed: boolean) => void;
+  /** 反转文件预览打开时右侧文件树的折叠收纳偏好并异步持久化。 */
+  toggleFilesTreeCollapsed: () => void;
   setTimelineDisplayMode: (mode: TimelineDisplayMode) => void;
   setTimelineRecentCount: (count: number) => void;
   /** 设置对话运行中提交新消息的默认方式（插入发送或排队发送）并异步持久化。 */
@@ -638,6 +648,12 @@ export interface UiStoreState {
   collapsePaneSheet: (paneIdx: 0 | 1) => void;
   /** 折叠右侧双分栏中全部展开的 Sheet。 */
   collapseAllSheets: () => void;
+  /** 进入指定分栏文件预览的应用内最大化聚焦浏览态（纯运行时态，需目标分栏处于 `'files'` 且已打开文件，`BUG 0178`）。 */
+  enterFilePreviewMaximize: (paneIdx: 0 | 1) => void;
+  /** 退出文件预览应用内最大化聚焦浏览态并原位还原多栏布局。 */
+  exitFilePreviewMaximize: () => void;
+  /** 切换指定分栏文件预览的应用内最大化聚焦浏览态。 */
+  toggleFilePreviewMaximize: (paneIdx: 0 | 1) => void;
   /** 切换指定分栏文件系统视图模式（`'source'` / `'diff'` / `'render'`，兼容旧值 `'content'`）并异步持久化。 */
   setPaneFsViewMode: (paneIdx: 0 | 1, mode: RightSideFsViewMode) => void;
   /** 更新指定分栏的变更/文件过滤关键字。 */

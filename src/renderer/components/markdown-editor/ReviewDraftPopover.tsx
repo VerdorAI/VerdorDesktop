@@ -62,6 +62,7 @@ export function ReviewDraftPopover({
       }}
       onKeyDown={(e) => {
         if (e.key === 'Escape') {
+          e.preventDefault();
           e.stopPropagation();
           onClose();
         }

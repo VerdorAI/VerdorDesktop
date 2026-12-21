@@ -36,13 +36,22 @@ import { useSessionStore } from '@/stores/session.store';
 import { useUiStore } from '@/stores/ui.store';
 import {
   filterComposerQuotesForSession,
+  isReviewCommentsQuote,
   tryNormalizeWorkspaceRelativePath,
   useWorkspaceStore,
 } from '@/stores/workspace.store';
 import { BrowserUseRimContent, selectActiveBrowserRimTarget } from './BrowserUseRimContent';
 import { ComposerAttachments, formatAttachmentBytes, type ExternalAttachmentItem } from './ComposerAttachments';
 import { ComputerUseRimContent, selectComputerConfirmation } from './ComputerUseRimContent';
-import { consumeDraft, readDraft, sessionDraftKey, updateDraft, useComposerDraft, welcomeDraftKey } from './composerDraft';
+import {
+  consumeDraft,
+  readDraft,
+  registerActiveInlineChipInserter,
+  sessionDraftKey,
+  updateDraft,
+  useComposerDraft,
+  welcomeDraftKey,
+} from './composerDraft';
 import {
   ComposerDockedRim,
   DOCKED_RIM_PRIORITY,
@@ -1798,6 +1807,10 @@ const DraftComposer = React.memo(function DraftComposer({
         openRightSideForFolder(targetKey.slice(4));
       } else if (targetKey.startsWith('file:') || targetKey.startsWith('diff:')) {
         openRightSideForFile(targetKey.slice(5));
+      } else if (targetKey.startsWith('img:')) {
+        openRightSideForFile(targetKey.slice(4));
+      } else if (targetKey.startsWith('image:')) {
+        openRightSideForFile(targetKey.slice(6));
       }
     },
     [openRightSideForFile, openRightSideForFolder],
@@ -1848,11 +1861,24 @@ const DraftComposer = React.memo(function DraftComposer({
       (q) =>
         q.kind === 'browser_annotation' ||
         (q.kind === 'plugin_mention' && q.status === 'ready') ||
-        (q.kind === 'code' && Boolean(q.reviewIds?.length || q.reviewItems?.length)),
+        isReviewCommentsQuote(q),
     );
   const isBusySubmitting = sendingCommand || externalSubmitting;
   const isStartupLocked = externalSubmitting;
   const isEditorDisabled = isDisconnected || isContinuationSending || isStartupLocked;
+  const isEditorDisabledRef = React.useRef(isEditorDisabled);
+  isEditorDisabledRef.current = isEditorDisabled;
+
+  // 注册当前草稿槽位的实时光标插入器，供右侧文件树/预览/产物卡等 `@引用` 直插行内芯片至光标之后（BUG 0174 纠偏）。
+  React.useLayoutEffect(() => {
+    return registerActiveInlineChipInserter(draftKey, (payload) => {
+      if (!editorRef.current || isEditorDisabledRef.current) {
+        return 'blocked';
+      }
+      editorRef.current.insertChipAtCaret(payload);
+      return 'inserted';
+    });
+  }, [draftKey]);
   const prevStartupLockedRef = React.useRef(isStartupLocked);
   React.useEffect(() => {
     if (prevStartupLockedRef.current === isStartupLocked) return;
@@ -2363,14 +2389,16 @@ const DraftComposer = React.memo(function DraftComposer({
               }}
             />
 
-            {/* 代码摘录保留在正文上方，等待发送期间保持只读可见，发送确认后再清空。 */}
-            <div className={cn(isStartupLocked && 'pointer-events-none select-none opacity-75')}>
-              <ComposerAttachments
-                quotes={visibleComposerQuotes}
-                onUpdateQuote={isStartupLocked ? undefined : updateComposerQuote}
-                onRemoveQuote={isStartupLocked ? undefined : removeComposerQuote}
-              />
-            </div>
+            {/* 代码摘录、审阅意见、浏览器标注与扩展预览保留在正文上方（严禁显示整文件引用），等待发送期间保持只读可见，发送确认后再清空。 */}
+            {visibleComposerQuotes.length > 0 ? (
+              <div className={cn(isStartupLocked && 'pointer-events-none select-none opacity-75')}>
+                <ComposerAttachments
+                  quotes={visibleComposerQuotes}
+                  onUpdateQuote={isStartupLocked ? undefined : updateComposerQuote}
+                  onRemoveQuote={isStartupLocked ? undefined : removeComposerQuote}
+                />
+              </div>
+            ) : null}
 
             <div
               data-slot="composer-writing-area"

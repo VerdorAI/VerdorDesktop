@@ -333,6 +333,7 @@ export function selectGlobalOverlayOccluded(state: OverlayOcclusionSnapshot): bo
     state.commandPaletteOpen ||
     Boolean(state.settingsModalOpen) ||
     Boolean(state.editSessionModalId) ||
+    state.filePreviewMaximizedPane != null ||
     state.popoverOpenCount > 0 ||
     state.modalOpenCount > 0 ||
     state.rightDragging

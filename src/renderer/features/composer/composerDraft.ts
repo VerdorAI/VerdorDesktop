@@ -40,6 +40,21 @@ export type DraftPayloadHydrator = (
   },
 ) => void;
 
+/**
+ * 向当前输入舱光标处直插行内原子芯片的载荷（与 `InlineRichEditor` 保持同构）。
+ */
+export interface InlineChipInsertRequest {
+  readonly targetKey: string;
+  readonly displayName?: string;
+}
+
+/** 实时编辑器直插回调返回态：`inserted` 已插入、`blocked` 当前编辑器锁定/禁用需跳过。 */
+export type ActiveInlineChipInsertOutcome = 'inserted' | 'blocked';
+
+export type ActiveInlineChipInserter = (
+  payload: InlineChipInsertRequest,
+) => ActiveInlineChipInsertOutcome;
+
 export function sessionDraftKey(node: string, sessionId: string) {
   return JSON.stringify([node, 'session', sessionId]);
 }
@@ -89,6 +104,7 @@ const persistTimers = new Map<string, ReturnType<typeof setTimeout>>();
 const pendingServerSyncKeys = new Set<string>();
 const empty: ComposerDraft = { markup: '', files: [] };
 const listeners = new Set<() => void>();
+const activeInlineChipInserters = new Map<string, ActiveInlineChipInserter>();
 let globalHydrationCounter = 0;
 let activeDraftNodeKey: string | null = null;
 let lifecycleFlushBound = false;
@@ -99,6 +115,63 @@ let draftPayloadHydrator: DraftPayloadHydrator | null = null;
  */
 export function registerDraftPayloadHydrator(hydrator: DraftPayloadHydrator | null): void {
   draftPayloadHydrator = hydrator;
+}
+
+/**
+ * 注册指定草稿槽位对应的活跃 {@link InlineRichEditor} 实时光标插入器（由 `ComposerBar` 挂载期绑定，卸载期解绑）。
+ */
+export function registerActiveInlineChipInserter(
+  key: string,
+  inserter: ActiveInlineChipInserter,
+): () => void {
+  activeInlineChipInserters.set(key, inserter);
+  return () => {
+    if (activeInlineChipInserters.get(key) === inserter) {
+      activeInlineChipInserters.delete(key);
+    }
+  };
+}
+
+function buildFallbackInlineRefToken(targetKey: string, displayName?: string): string {
+  const cleanKey = targetKey.trim().replace(/[|}]/g, '');
+  const cleanLabel = displayName?.trim().replace(/[}]/g, '');
+  if (!cleanLabel || cleanLabel === cleanKey) {
+    return `{{ref:${cleanKey}}}`;
+  }
+  return `{{ref:${cleanKey}|${cleanLabel}}}`;
+}
+
+/**
+ * 将行内原子芯片直接插入目标草稿槽位：
+ * - 若该槽位对应的输入舱正处于挂载态，直接调用 `InlineRichEditor.insertChipAtCaret` 精准插在当前光标之后；
+ * - 若该槽位已挂载但处于提交锁定/断连禁用态，返回 `false` 且绝不篡改在途草稿；
+ * - 若该槽位尚未挂载实时编辑器（如无 DOM 单测或切换瞬间），安全兜底追加至草稿 `markup` 并递增 `hydratedVersion`。
+ */
+export function insertInlineChipIntoDraft(
+  key: string,
+  payload: InlineChipInsertRequest,
+): boolean {
+  const targetKey = payload.targetKey.trim();
+  if (!targetKey) return false;
+  const normalized: InlineChipInsertRequest = {
+    targetKey,
+    ...(payload.displayName?.trim() ? { displayName: payload.displayName.trim() } : {}),
+  };
+
+  const liveInserter = activeInlineChipInserters.get(key);
+  if (liveInserter) {
+    return liveInserter(normalized) === 'inserted';
+  }
+
+  const current = readDraft(key);
+  const token = buildFallbackInlineRefToken(normalized.targetKey, normalized.displayName);
+  const needsLeadSpace = current.markup.length > 0 && !/\s$/.test(current.markup);
+  const nextMarkup = `${current.markup}${needsLeadSpace ? ' ' : ''}${token} `;
+  updateDraft(key, {
+    markup: nextMarkup,
+    hydratedVersion: (current.hydratedVersion ?? 0) + 1,
+  });
+  return true;
 }
 
 /**
@@ -292,9 +365,10 @@ export function deserializeDraftPayloadJson(
         if (typeof candidate.id !== 'string' || !candidate.id.trim()) continue;
         if (typeof candidate.filePath !== 'string' || typeof candidate.label !== 'string') continue;
         const kind = candidate.kind;
+        // 彻底丢弃历史遗留的顶部整文件引用（kind: 'file'），确保旧版 SQLite 草稿也不会把文件芯片复活到输入框顶部。
         if (
-          kind !== 'file' &&
           kind !== 'code' &&
+          kind !== 'review_comments' &&
           kind !== 'browser_annotation' &&
           kind !== 'plugin_mention'
         ) {
@@ -303,7 +377,7 @@ export function deserializeDraftPayloadJson(
         if (kind === 'plugin_mention' && candidate.status !== 'ready') {
           continue;
         }
-        if (kind === 'code' && Array.isArray(candidate.reviewItems)) {
+        if ((kind === 'code' || kind === 'review_comments') && Array.isArray(candidate.reviewItems)) {
           const normalizedReviewItems: PendingReviewComment[] = [];
           for (const entry of candidate.reviewItems) {
             const sanitized = sanitizePersistedReviewComment(entry, sessionId);
@@ -685,6 +759,7 @@ export function resetComposerDraftStoreForTests(): void {
     revokeRemovedPreviewUrls(draft.files, []);
   }
   drafts.clear();
+  activeInlineChipInserters.clear();
   localMutationVersion.clear();
   globalHydrationCounter = 0;
   activeDraftNodeKey = null;

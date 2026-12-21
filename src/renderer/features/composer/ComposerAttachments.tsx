@@ -20,9 +20,11 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { cn } from '@/lib/utils';
 import {
   buildReviewQuoteUpdate,
+  isReviewCommentsQuote,
+  type CodeComposerQuote,
   type ComposerQuote,
-  type FileOrCodeComposerQuote,
   type PendingReviewComment,
+  type ReviewCommentsComposerQuote,
 } from '@/stores/workspace.store';
 import { formatAttachmentBytes } from './composerDraft';
 
@@ -68,10 +70,12 @@ export interface ComposerAttachmentsProps {
   supportsMultimodalImage?: boolean;
   /** 从右侧工作区视图回注的代码选区片段（保留兼容，内部严禁绘制横向分割线）。 */
   quotes?: readonly ComposerQuote[];
-  /** 更新待发送审阅意见等结构化引用载荷时触发（BUG 0177）。 */
+  /** 更新待发送审阅意见等结构化引用载荷时触发（BUG 0176 / 0177）。 */
   onUpdateQuote?: (
     quoteId: string,
-    patch: Partial<Omit<FileOrCodeComposerQuote, 'id' | 'kind'>>,
+    patch:
+      | Partial<Omit<CodeComposerQuote, 'id' | 'kind'>>
+      | Partial<Omit<ReviewCommentsComposerQuote, 'id' | 'kind'>>,
   ) => void;
   /** 点击代码选区芯片移除按钮时触发。 */
   onRemoveQuote?: (quoteId: string) => void;
@@ -97,7 +101,8 @@ export function ComposerAttachments({
   onUpdateQuote,
   onRemoveQuote,
 }: ComposerAttachmentsProps) {
-  if (externalFiles.length === 0 && quotes.length === 0) {
+  const visibleQuotes = quotes.filter((quote) => (quote.kind as string) !== 'file');
+  if (externalFiles.length === 0 && visibleQuotes.length === 0) {
     return null;
   }
 
@@ -142,9 +147,9 @@ export function ComposerAttachments({
           </PopoverContent>
         </Popover>
       ) : null}
-      {quotes.length > 0 ? (
+      {visibleQuotes.length > 0 ? (
         <QuoteTray
-          quotes={quotes}
+          quotes={visibleQuotes}
           onUpdateQuote={onUpdateQuote}
           onRemoveQuote={onRemoveQuote}
         />
@@ -221,7 +226,7 @@ function QuoteTray({
   return (
     <div data-slot="composer-attachments-tray" className="flex flex-wrap items-start gap-2 px-3.5 pt-3.5 sm:px-4">
       {quotes.map((quote) => {
-        if (quote.kind === 'code' && quote.reviewItems && quote.reviewItems.length > 0) {
+        if (isReviewCommentsQuote(quote) && quote.reviewItems && quote.reviewItems.length > 0) {
           const expanded = expandedIds.has(quote.id);
           const items = quote.reviewItems;
           const handleUpdateReviewItem = (itemId: string, nextComment: string) => {

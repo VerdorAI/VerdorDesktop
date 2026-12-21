@@ -176,8 +176,8 @@ describe('BUG 0177 · P1 编辑状态边界守卫', () => {
       const quotes = useWorkspaceStore.getState().composerQuotes;
       expect(quotes).toHaveLength(1);
       expect(quotes[0]?.sourceSessionId).toBe('sess-guard');
-      expect(quotes[0]?.kind === 'code' ? quotes[0].reviewIds : []).toEqual([secondId]);
-      expect(quotes[0]?.kind === 'code' ? quotes[0].reviewItems?.[0]?.comment : '').toBe('保留的第二条批注');
+      expect(quotes[0]?.kind === 'review_comments' ? quotes[0].reviewIds : []).toEqual([secondId]);
+      expect(quotes[0]?.kind === 'review_comments' ? quotes[0].reviewItems[0]?.comment : '').toBe('保留的第二条批注');
     } finally {
       dock.unmount();
     }

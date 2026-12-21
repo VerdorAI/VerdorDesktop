@@ -237,13 +237,26 @@ export function GitDiffSheet(props: GitDiffSheetProps) {
     return () => observer.disconnect();
   }, [contentReady]);
 
+  const filesRef = React.useRef(files);
+  filesRef.current = files;
+  const lastHandledMoveToSeqRef = React.useRef<number | null>(null);
+  const hasMoveToTarget = Boolean(
+    moveTo && files.some((file) => gitFileId(file) === moveTo.id),
+  );
+
+  // BUG 0175：每个 moveTo.sequence 仅消费一次；后台 Git 刷新导致 files 数组引用更新时绝不重复触发
+  // setRenderWindow 与 section.scrollIntoView，杜绝静止浏览长 Diff 时被突然弹回顶部。
   React.useEffect(() => {
-    if (!moveTo || !contentReady) return;
-    const targetIdx = files.findIndex((file) => gitFileId(file) === moveTo.id);
-    if (targetIdx >= 0) {
-      // 点击目标文件直达：先将活跃窗口收敛至目标单文件（下一帧再由异步扩窗补齐邻近项），杜绝沿途加载风暴。
-      setRenderWindow(buildAnchorDiffWindow(files.length, targetIdx, isBrowserAsyncRenderRuntime() ? 0 : 1));
-    }
+    if (!moveTo || !contentReady || !hasMoveToTarget) return;
+    if (lastHandledMoveToSeqRef.current === moveTo.sequence) return;
+
+    const currentFiles = filesRef.current;
+    const targetIdx = currentFiles.findIndex((file) => gitFileId(file) === moveTo.id);
+    if (targetIdx < 0) return;
+
+    lastHandledMoveToSeqRef.current = moveTo.sequence;
+    // 点击目标文件直达：先将活跃窗口收敛至目标单文件（下一帧再由异步扩窗补齐邻近项），杜绝沿途加载风暴。
+    setRenderWindow(buildAnchorDiffWindow(currentFiles.length, targetIdx, isBrowserAsyncRenderRuntime() ? 0 : 1));
     setCollapsed((prev) => {
       if (!prev.has(moveTo.id)) return prev;
       const next = new Set(prev);
@@ -274,7 +287,7 @@ export function GitDiffSheet(props: GitDiffSheetProps) {
     };
     frame = requestAnimationFrame(locate);
     return () => cancelAnimationFrame(frame);
-  }, [contentReady, files, moveTo]);
+  }, [contentReady, hasMoveToTarget, moveTo]);
 
   const handleMeasureBodyHeight = React.useCallback((id: string, height: number) => {
     if (height > 24) {
@@ -575,7 +588,19 @@ const GitDiffSectionBody = React.memo(function GitDiffSectionBody({
   const [attempt, setAttempt] = React.useState(0);
   const [error, setError] = React.useState<string | null>(null);
   const key = fileDiffKey(root, file.path, file.staged);
-  const diff = useWorkspaceStore((state) => state.fileDiffCache[key]);
+  const storeDiff = useWorkspaceStore((state) => state.fileDiffCache[key]);
+  // BUG 0175：保留同文件最近一次有效 Diff 防止后台静默刷新时出现单帧 undefined 闪出加载占位并导致滚动高度塌缩。
+  const lastValidDiffRef = React.useRef<{ readonly key: string; readonly diff: NonNullable<typeof storeDiff> } | null>(null);
+  if (error !== null) {
+    lastValidDiffRef.current = null;
+  } else if (storeDiff) {
+    lastValidDiffRef.current = { key, diff: storeDiff };
+  } else if (lastValidDiffRef.current && lastValidDiffRef.current.key !== key) {
+    lastValidDiffRef.current = null;
+  }
+  const diff =
+    storeDiff ??
+    (error === null && lastValidDiffRef.current?.key === key ? lastValidDiffRef.current.diff : undefined);
   const { preview } = useWorkspaceFile(root, conflict ? file.path : null);
   const conflictText = preview && !preview.truncated && /^<<<<<<< /m.test(preview.textContent) ? preview.textContent : undefined;
   const filePath = file.path;
@@ -588,7 +613,7 @@ const GitDiffSectionBody = React.memo(function GitDiffSectionBody({
       return;
     }
     setError(null);
-    if (diff && diff.source !== 'session_fallback') return;
+    if (storeDiff && storeDiff.source !== 'session_fallback') return;
     let current = true;
     void useWorkspaceStore
       .getState()
@@ -601,7 +626,7 @@ const GitDiffSectionBody = React.memo(function GitDiffSectionBody({
       current = false;
       useWorkspaceStore.getState().cancelQueuedFileDiff(root, filePath, staged);
     };
-  }, [activeViewing, root, filePath, staged, isAnchor, diff?.source, file.diffPatch, attempt]);
+  }, [activeViewing, root, filePath, staged, isAnchor, storeDiff?.source, file.diffPatch, attempt]);
 
   // 记录已挂载正文高度，以便滚出活跃窗口卸载重型 DOM 时用精确占位高度防止滚动条跳动。
   React.useEffect(() => {

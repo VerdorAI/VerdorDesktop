@@ -121,6 +121,46 @@ export function mentionDirectoryEntries(
   return [...entries.values()];
 }
 
+/**
+ * 规范化审阅消息与路径拼接场景下的分隔符：统一转为 POSIX `/`，折叠多余斜杠并剔除前导 `./`（BUG 0176）。
+ */
+export function normalizeReviewPath(rawPath: string): string {
+  const trimmed = (rawPath || '').trim();
+  if (!trimmed) return '';
+  let normalized = trimmed.replace(/\\/g, '/');
+  if (normalized.startsWith('//')) {
+    normalized = `//${normalized.slice(2).replace(/\/{2,}/g, '/')}`;
+  } else {
+    normalized = normalized.replace(/\/{2,}/g, '/');
+  }
+  while (normalized.startsWith('./')) {
+    normalized = normalized.slice(2);
+  }
+  if (normalized.length > 1 && !/^[A-Za-z]:\/$/.test(normalized)) {
+    normalized = normalized.replace(/\/+$/, '');
+  }
+  return normalized;
+}
+
+/**
+ * 规范拼接工作区根路径与相对路径，确保绝不产生 Windows `\` 与 POSIX `/` 混用（BUG 0176）。
+ */
+export function joinWorkspacePathNormalized(
+  workspaceRoot: string | undefined,
+  filePath: string,
+): string {
+  const normFile = normalizeReviewPath(filePath);
+  if (!normFile) return normalizeReviewPath(workspaceRoot ?? '');
+  if (normFile.startsWith('/') || /^[A-Za-z]:\//.test(normFile)) {
+    return normFile;
+  }
+  const normRoot = normalizeReviewPath(workspaceRoot ?? '');
+  if (!normRoot) return normFile;
+  return normRoot === '/' || /^[A-Za-z]:\/$/.test(normRoot)
+    ? `${normRoot}${normFile}`
+    : `${normRoot}/${normFile}`;
+}
+
 export function formatPendingReviewForComposer(comments: readonly PendingReviewComment[]): string {
   if (!comments.length) return '';
   const hasParagraph = comments.some((item) => item.anchorKind === 'paragraph');
@@ -128,6 +168,7 @@ export function formatPendingReviewForComposer(comments: readonly PendingReviewC
   return [
     header,
     ...comments.map((item) => {
+      const displayPath = normalizeReviewPath(item.filePath);
       const body = item.comment.trim().replace(/\n/g, '\n  ');
       if (item.anchorKind === 'paragraph') {
         const startBlock = Math.max(1, Math.floor(item.startBlock ?? 1));
@@ -143,7 +184,7 @@ export function formatPendingReviewForComposer(comments: readonly PendingReviewC
               : ` · 约 L${item.startLine}–L${item.endLine}`
             : '';
         const quote = item.quoteText?.trim().replace(/\s+/g, ' ');
-        const lines = [`- ${item.filePath}:${blockLabel}${lineHint}`];
+        const lines = [`- ${displayPath}:${blockLabel}${lineHint}`];
         if (quote) {
           lines.push(`  原文：「${quote}」`);
         }
@@ -155,7 +196,7 @@ export function formatPendingReviewForComposer(comments: readonly PendingReviewC
           ? `L${item.startLine}`
           : `L${item.startLine}–L${item.endLine}`;
       const side = item.side === 'deletions' ? '（旧版）' : '';
-      return `- ${item.filePath}:${lineRange}${side}\n  ${body}`;
+      return `- ${displayPath}:${lineRange}${side}\n  ${body}`;
     }),
   ].join('\n');
 }

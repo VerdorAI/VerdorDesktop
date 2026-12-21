@@ -51,6 +51,8 @@ import { useSessionStore } from '@/stores/session.store';
 import { useUiStore } from '@/stores/ui.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 import { resolveContinuationChannelLabel } from './ContinuationMarkerRow';
+import { ReviewCommentsCard } from './ReviewCommentsCard';
+import { parseReviewCommentsMessage } from './reviewCommentsMessage';
 
 // ==============================
 // 导出前置上下文变更解析器与格式化辅助
@@ -184,13 +186,26 @@ export const UserMessageContent: React.FC<{
 }> = ({ text, attachments, mentions }) => {
   const [expanded, setExpanded] = React.useState(false);
   const parsed = React.useMemo(() => parseContextDeltaPrefix(text), [text]);
+  const bodyText = parsed ? parsed.body : text;
+  const parsedReview = React.useMemo(() => parseReviewCommentsMessage(bodyText), [bodyText]);
   const hasAttachments = Boolean(attachments && attachments.length > 0);
+
+  const renderedBody = parsedReview ? (
+    <div className={parsedReview.extraPrompt ? 'space-y-2' : undefined}>
+      <ReviewCommentsCard parsed={parsedReview} />
+      {parsedReview.extraPrompt ? (
+        <VerdorMarkdown profile="chat-user" content={parsedReview.extraPrompt} mentions={mentions} />
+      ) : null}
+    </div>
+  ) : bodyText.trim() ? (
+    <VerdorMarkdown profile="chat-user" content={bodyText} mentions={mentions} />
+  ) : null;
 
   if (!parsed) {
     return (
-      <div className={hasAttachments && text.trim() ? 'space-y-2' : undefined}>
+      <div className={hasAttachments && bodyText.trim() ? 'space-y-2' : undefined}>
         {hasAttachments && attachments ? <UserMessageAttachments attachments={attachments} /> : null}
-        {text.trim() ? <VerdorMarkdown profile="chat-user" content={text} mentions={mentions} /> : null}
+        {renderedBody}
       </div>
     );
   }
@@ -228,7 +243,7 @@ export const UserMessageContent: React.FC<{
         </VelvetCollapse>
       </div>
 
-      {parsed.body ? <VerdorMarkdown profile="chat-user" content={parsed.body} mentions={mentions} /> : null}
+      {renderedBody}
     </div>
   );
 };

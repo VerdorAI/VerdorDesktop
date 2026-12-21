@@ -255,6 +255,13 @@ export const INITIAL_MARKDOWN_AUTO_SAVE = true;
  */
 export const INITIAL_SOURCE_AUTO_SAVE = false;
 
+/**
+ * 文件预览打开时右侧文件树默认是否折叠收纳（`BUG 0178`），默认展开（`false`）。
+ *
+ * @internal
+ */
+export const INITIAL_FILES_TREE_COLLAPSED = false;
+
 /** 渲染帧率与动效品质默认档位（`'native'` 原生高刷，见 BUG 0105）。 */
 export const INITIAL_RENDER_FRAME_RATE_MODE: RenderFrameRateMode = 'native';
 

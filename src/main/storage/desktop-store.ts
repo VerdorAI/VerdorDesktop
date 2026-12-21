@@ -88,6 +88,7 @@ export class DesktopStore {
       terminalOpen: false,
       markdownAutoSave: true,
       sourceAutoSave: false,
+      filesTreeCollapsed: false,
       renderFrameRateMode: 'native',
       ambientBackgroundMode: 'dynamic',
       notifications: sanitizeNotificationPreferences(DEFAULT_NOTIFICATION_PREFERENCES),
@@ -166,6 +167,14 @@ export class DesktopStore {
           ? patch.sourceAutoSave
           : typeof current.sourceAutoSave === 'boolean'
             ? current.sourceAutoSave
+            : false;
+    }
+    if ('filesTreeCollapsed' in patch) {
+      merged.filesTreeCollapsed =
+        typeof patch.filesTreeCollapsed === 'boolean'
+          ? patch.filesTreeCollapsed
+          : typeof current.filesTreeCollapsed === 'boolean'
+            ? current.filesTreeCollapsed
             : false;
     }
     if ('renderFrameRateMode' in patch) {

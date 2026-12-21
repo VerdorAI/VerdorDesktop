@@ -252,6 +252,12 @@ export function sanitizePreferences(
         : typeof defaults.sourceAutoSave === 'boolean'
           ? defaults.sourceAutoSave
           : false,
+    filesTreeCollapsed:
+      typeof input.filesTreeCollapsed === 'boolean'
+        ? input.filesTreeCollapsed
+        : typeof defaults.filesTreeCollapsed === 'boolean'
+          ? defaults.filesTreeCollapsed
+          : false,
     renderFrameRateMode:
       input.renderFrameRateMode === 'native' || input.renderFrameRateMode === 'balanced'
         ? input.renderFrameRateMode

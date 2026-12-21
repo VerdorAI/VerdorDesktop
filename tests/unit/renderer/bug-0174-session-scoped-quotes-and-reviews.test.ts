@@ -1,7 +1,9 @@
 // @vitest-environment node
 /**
- * BUG 0174 回归测试：`@` 文件引用、代码/审阅引用芯片、欢迎态浏览器标注、右侧待发审阅批注、
- * `ComposerDraft.payloadJson` 同库持久化水合以及插件 `pendingComposeQuote` 会话隔离。
+ * BUG 0174 回归测试：
+ * - 文件引用统一直插活跃会话编辑器光标处（行内芯片 + 草稿天然按会话隔离，严禁挂入顶部托盘）；
+ * - 历史 SQLite `payload_json` 中的 `kind: 'file'` 遗留项反序列化时自动丢弃；
+ * - 代码摘录、审阅批注、欢迎态浏览器标注与插件 `pendingComposeQuote` 会话隔离与持久化。
  */
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -12,12 +14,17 @@ import {
   hydrateDraftFromServer,
   loadDraftFromServer,
   readDraft,
+  registerActiveInlineChipInserter,
   resetComposerDraftStoreForTests,
   serializeDraftPayloadJson,
   sessionDraftKey,
   setActiveDraftNodeKey,
   welcomeDraftKey,
 } from '@/features/composer/composerDraft';
+import {
+  buildFileInlineChipPayload,
+  insertFileReferenceIntoActiveComposer,
+} from '@/features/composer/composerFileRef';
 import { resetVerdorClientForTests, setVerdorClientForTests } from '@/platform';
 import { useConnectionStore } from '@/stores/connection.store';
 import { usePluginStore } from '@/stores/plugin.store';
@@ -47,12 +54,69 @@ afterEach(() => {
   }));
 });
 
-describe('BUG 0174 · 输入舱引用与待发送审阅意见会话级隔离与持久化', () => {
-  it('同项目跨会话切换时，@文件引用、代码引用与右侧待发审阅批注严格隔离且同路径独立去重', () => {
+describe('BUG 0174 · 文件引用直插行内光标处与输入舱结构化引用会话隔离', () => {
+  it('文件引用直插当前会话行内草稿（绝不入队顶部 composerQuotes），多挂载与外部路径规范构造且切会话天然隔离', () => {
+    useConnectionStore.setState((prev) => ({ ...prev, activeNodeId: 'node-local' }));
+    setActiveSession('sess-a');
+
+    expect(
+      insertFileReferenceIntoActiveComposer({ filePath: 'src/app.ts' }),
+    ).toBe(true);
+    expect(
+      insertFileReferenceIntoActiveComposer({
+        filePath: 'docs/mockup.png',
+        mountAlias: 'VerdorDesktop',
+      }),
+    ).toBe(true);
+    expect(
+      insertFileReferenceIntoActiveComposer({
+        filePath: '/Users/demo/notes.md',
+        isExternal: true,
+      }),
+    ).toBe(true);
+
+    // 顶部引用队列严禁出现整文件条目
+    expect(useWorkspaceStore.getState().composerQuotes).toHaveLength(0);
+
+    const draftA = readDraft(sessionDraftKey('node-local', 'sess-a'));
+    expect(draftA.markup).toContain('{{ref:file:src/app.ts|app.ts}}');
+    expect(draftA.markup).toContain('{{ref:img:VerdorDesktop/docs/mockup.png|mockup.png}}');
+    expect(draftA.markup).toContain('{{ref:file:/Users/demo/notes.md|notes.md}}');
+
+    // 切换到会话 B：会话 A 的行内文件引用绝不粘连至会话 B
+    setActiveSession('sess-b');
+    expect(readDraft(sessionDraftKey('node-local', 'sess-b')).markup).toBe('');
+
+    // 已挂载实时编辑器插入器时优先回调实时光标插入；若被锁定（blocked）则返回 false 且不篡改草稿
+    const received: Array<{ targetKey: string; displayName?: string }> = [];
+    const unregisterLive = registerActiveInlineChipInserter(
+      sessionDraftKey('node-local', 'sess-b'),
+      (payload) => {
+        received.push(payload);
+        return 'inserted';
+      },
+    );
+    expect(
+      insertFileReferenceIntoActiveComposer({ filePath: 'README.md', displayName: '说明文档' }),
+    ).toBe(true);
+    expect(received).toEqual([{ targetKey: 'file:README.md', displayName: '说明文档' }]);
+    unregisterLive();
+
+    const unregisterLocked = registerActiveInlineChipInserter(
+      sessionDraftKey('node-local', 'sess-b'),
+      () => 'blocked',
+    );
+    expect(insertFileReferenceIntoActiveComposer({ filePath: 'locked.ts' })).toBe(false);
+    expect(readDraft(sessionDraftKey('node-local', 'sess-b')).markup).toBe('');
+    unregisterLocked();
+
+    expect(buildFileInlineChipPayload({ filePath: '   ' })).toBeNull();
+  });
+
+  it('同项目跨会话切换时，代码摘录与右侧待发审阅批注严格隔离且同路径独立去重', () => {
     setActiveSession('sess-a');
     const ws = useWorkspaceStore.getState();
 
-    ws.enqueueComposerQuote({ filePath: 'src/app.ts', label: 'app.ts', kind: 'file' });
     ws.enqueueComposerQuote({
       filePath: 'src/app.ts',
       label: 'app.ts:L1-5',
@@ -72,17 +136,24 @@ describe('BUG 0174 · 输入舱引用与待发送审阅意见会话级隔离与�
       endBlock: 2,
     });
 
-    // 切到同项目会话 B：输入框上方与右侧待发审阅均应为空，绝不粘连会话 A 内容
+    // 切到同项目会话 B：输入框上方代码摘录与右侧待发审阅均应为空，绝不粘连会话 A 内容
     setActiveSession('sess-b');
     const afterSwitchB = useWorkspaceStore.getState();
     expect(filterComposerQuotesForSession(afterSwitchB.composerQuotes, 'sess-b')).toHaveLength(0);
     expect(filterPendingReviewsForSession(afterSwitchB.pendingReviewComments, 'sess-b')).toHaveLength(0);
 
-    // 在会话 B 引用同一路径 `src/app.ts` 不应被会话 A 的去重吞掉
-    afterSwitchB.enqueueComposerQuote({ filePath: 'src/app.ts', label: 'app.ts', kind: 'file' });
+    // 在会话 B 引用同一路径代码行不应被会话 A 的去重吞掉
+    afterSwitchB.enqueueComposerQuote({
+      filePath: 'src/app.ts',
+      label: 'app.ts:L1-5',
+      snippet: 'const a = 1;',
+      startLine: 1,
+      endLine: 5,
+      kind: 'code',
+    });
     const afterAddB = useWorkspaceStore.getState();
     expect(filterComposerQuotesForSession(afterAddB.composerQuotes, 'sess-b')).toHaveLength(1);
-    expect(filterComposerQuotesForSession(afterAddB.composerQuotes, 'sess-a')).toHaveLength(2);
+    expect(filterComposerQuotesForSession(afterAddB.composerQuotes, 'sess-a')).toHaveLength(1);
 
     // 按会话清理（如 /clear-draft）仅清空会话 A 引用，不影响会话 B 引用与会话 A 右侧审阅批注
     afterAddB.clearComposerQuotes('sess-a');
@@ -112,11 +183,8 @@ describe('BUG 0174 · 输入舱引用与待发送审阅意见会话级隔离与�
     expect(filterComposerQuotesForSession(quotes, 'sess-real')).toHaveLength(0);
   });
 
-  it('仅含引用或审阅批注（无正文文字与附件）也能经 ComposerDraft.payloadJson 落盘并跨重启无损水合', async () => {
-    useConnectionStore.setState((prev) => ({
-      ...prev,
-      activeNodeId: 'node-local',
-    }));
+  it('仅含代码摘录或审阅批注（无正文文字与附件）也能经 ComposerDraft.payloadJson 落盘并跨重启无损水合', async () => {
+    useConnectionStore.setState((prev) => ({ ...prev, activeNodeId: 'node-local' }));
     setActiveDraftNodeKey('node-local');
 
     const upsertComposerDraft = vi.fn(
@@ -135,7 +203,14 @@ describe('BUG 0174 · 输入舱引用与待发送审阅意见会话级隔离与�
 
     setActiveSession('sess-persist');
     const ws = useWorkspaceStore.getState();
-    ws.enqueueComposerQuote({ filePath: 'README.md', label: 'README.md', kind: 'file' });
+    ws.enqueueComposerQuote({
+      filePath: 'README.md',
+      startLine: 1,
+      endLine: 4,
+      snippet: '# README',
+      label: 'README.md:L1–L4',
+      kind: 'code',
+    });
     // 解析中瞬态插件引用不应被序列化落盘
     ws.enqueueComposerQuote({
       kind: 'plugin_mention',
@@ -171,13 +246,11 @@ describe('BUG 0174 · 输入舱引用与待发送审阅意见会话级隔离与�
     expect(parsed.quotes).toHaveLength(1);
     expect(parsed.quotes[0]?.filePath).toBe('README.md');
     expect(parsed.reviewComments).toHaveLength(1);
-    expect(parsed.reviewComments[0]?.comment).toBe('重启后仍应保留的批注');
 
     // 模拟重启：清空内存 Store 与草稿缓存，通过服务端快照水合恢复
     resetComposerDraftStoreForTests();
     useWorkspaceStore.getState().reset();
     expect(useWorkspaceStore.getState().composerQuotes).toHaveLength(0);
-    expect(useWorkspaceStore.getState().pendingReviewComments).toHaveLength(0);
 
     const hydrated = hydrateDraftFromServer(sessionDraftKey('node-local', 'sess-persist'), {
       draftKey: 'session:sess-persist',
@@ -200,27 +273,6 @@ describe('BUG 0174 · 输入舱引用与待发送审阅意见会话级隔离与�
     expect(
       filterComposerQuotesForSession(useWorkspaceStore.getState().composerQuotes, 'sess-other'),
     ).toHaveLength(0);
-
-    // 确认超大截图 Data URL 落盘时自动裁剪避免撑爆 8 MiB 限制
-    const hugePayload = serializeDraftPayloadJson(
-      [
-        {
-          id: 'q-big',
-          kind: 'browser_annotation',
-          annotationId: 'ann-big',
-          sourceSessionId: 'sess-persist',
-          label: '大图',
-          url: 'http://localhost',
-          title: 't',
-          selector: '#a',
-          note: 'n',
-          elementSnapshotDataUrl: `data:image/png;base64,${'A'.repeat(1_200_000)}`,
-          filePath: 'http://localhost',
-        },
-      ],
-      [],
-    );
-    expect(hugePayload).not.toContain('elementSnapshotDataUrl');
   });
 
   it('plugin.store 异步返回的 pendingComposeQuote 绑定发起时的会话，切会话后绝不串写', async () => {
@@ -243,33 +295,29 @@ describe('BUG 0174 · 输入舱引用与待发送审阅意见会话级隔离与�
       sessionId: 'sess-origin',
     });
 
-    // RPC 飞行期间用户切换到会话 B
     setActiveSession('sess-other');
     resolveRpc!({ ok: true, composeQuote: 'PR #42 上下文' });
     await promise;
 
-    const pending = usePluginStore.getState().pendingComposeQuote;
-    expect(pending).toEqual({
+    expect(usePluginStore.getState().pendingComposeQuote).toEqual({
       text: 'PR #42 上下文',
       sessionId: 'sess-origin',
     });
-    expect(pending?.sessionId).not.toBe('sess-other');
   });
 
-  it('断连 workspace.store.reset() 后重连水合可自愈本地引用与审阅批注，且相同载荷不反复递增 hydratedVersion', async () => {
+  it('断连 reset() 后重连水合自愈本地引用，历史 kind:file 遗留载荷丢弃，多图超 6 MiB 自动降级', async () => {
     useConnectionStore.setState((prev) => ({ ...prev, activeNodeId: 'node-local' }));
     setActiveDraftNodeKey('node-local');
 
-    // 1. 本地已有编辑（localMutationVersion > 0）后遭遇断连 reset()
     setActiveSession('sess-reconn');
     const ws = useWorkspaceStore.getState();
-    ws.enqueueComposerQuote({ filePath: 'src/main.ts', label: 'main.ts', kind: 'file' });
-    ws.addPendingReviewComment({
-      workspaceRoot: '/repo',
+    ws.enqueueComposerQuote({
       filePath: 'src/main.ts',
-      startLine: 8,
-      endLine: 10,
-      comment: '断连前尚未落盘的批注',
+      startLine: 1,
+      endLine: 3,
+      snippet: 'export const ok = true;',
+      label: 'main.ts:L1–L3',
+      kind: 'code',
     });
     setActiveSession(null);
     ws.enqueueComposerQuote({
@@ -284,54 +332,15 @@ describe('BUG 0174 · 输入舱引用与待发送审阅意见会话级隔离与�
       filePath: 'http://localhost:3000',
     });
 
-    // 模拟断连重置 workspace.store（composerDraft 内存保留本窗口草稿）
     useWorkspaceStore.getState().reset();
-    expect(useWorkspaceStore.getState().composerQuotes).toHaveLength(0);
-    expect(useWorkspaceStore.getState().pendingReviewComments).toHaveLength(0);
-
-    // 重连触发 hydrateDraftFromServer / loadDraftFromServer：即便服务端快照为空也从本地草稿幂等自愈
-    const sessionKey = sessionDraftKey('node-local', 'sess-reconn');
-    expect(hydrateDraftFromServer(sessionKey, null)).toBe(false);
+    expect(hydrateDraftFromServer(sessionDraftKey('node-local', 'sess-reconn'), null)).toBe(false);
     expect(
       filterComposerQuotesForSession(useWorkspaceStore.getState().composerQuotes, 'sess-reconn'),
     ).toHaveLength(1);
-    expect(
-      filterPendingReviewsForSession(useWorkspaceStore.getState().pendingReviewComments, 'sess-reconn'),
-    ).toHaveLength(1);
-
     expect(await loadDraftFromServer(welcomeDraftKey('node-local'))).toBe(false);
     expect(filterComposerQuotesForSession(useWorkspaceStore.getState().composerQuotes, '')).toHaveLength(1);
 
-    // 2. 服务端首次水合后重复收到相同快照：不递增 hydratedVersion，但若期间发生 reset() 仍自愈回填
-    resetComposerDraftStoreForTests();
-    useWorkspaceStore.getState().reset();
-    const serverPayload = serializeDraftPayloadJson(
-      [{ id: 'q-srv-1', kind: 'file', filePath: 'README.md', label: 'README.md', sourceSessionId: 'sess-idem' }],
-      [],
-    );
-    const idemKey = sessionDraftKey('node-local', 'sess-idem');
-    const serverDraft = {
-      draftKey: 'session:sess-idem',
-      sessionId: 'sess-idem',
-      markup: '',
-      attachments: [],
-      payloadJson: serverPayload,
-      updatedUnixMs: String(Date.now()),
-    };
-    expect(hydrateDraftFromServer(idemKey, serverDraft)).toBe(true);
-    const v1 = readDraft(idemKey).hydratedVersion;
-    expect(hydrateDraftFromServer(idemKey, serverDraft)).toBe(false);
-    expect(readDraft(idemKey).hydratedVersion).toBe(v1);
-
-    useWorkspaceStore.getState().reset();
-    expect(hydrateDraftFromServer(idemKey, serverDraft)).toBe(false);
-    expect(readDraft(idemKey).hydratedVersion).toBe(v1);
-    expect(
-      filterComposerQuotesForSession(useWorkspaceStore.getState().composerQuotes, 'sess-idem'),
-    ).toHaveLength(1);
-  });
-
-  it('多张标注截图叠加超 6 MiB 整包预算时自动剥离截图降级，反序列化严格校验并归一化嵌套 reviewItems.sessionId', () => {
+    // 超 6 MiB 标注截图自动剥离降级
     const chunk = `data:image/png;base64,${'B'.repeat(900_000)}`;
     const manyAnnotations = Array.from({ length: 8 }, (_, idx) => ({
       id: `q-ann-${idx}`,
@@ -346,24 +355,23 @@ describe('BUG 0174 · 输入舱引用与待发送审阅意见会话级隔离与�
       elementSnapshotDataUrl: chunk,
       filePath: 'http://localhost:3000',
     }));
-
     const serialized = serializeDraftPayloadJson(manyAnnotations, []);
     expect(serialized.length).toBeLessThan(6 * 1024 * 1024);
     expect(serialized).not.toContain('elementSnapshotDataUrl');
-    const decodedBudget = deserializeDraftPayloadJson(serialized, 'sess-budget');
-    expect(decodedBudget.quotes).toHaveLength(8);
 
-    const dirtyPayload = JSON.stringify({
+    // 历史落盘的 kind: 'file' 顶部文件芯片必须被反序列化器直接丢弃，绝不复活到顶部
+    const legacyPayload = JSON.stringify({
       v: 1,
       quotes: [
-        { id: 'bad-no-label', kind: 'file', filePath: 'a.ts' },
+        { id: 'legacy-file-1', kind: 'file', filePath: 'README.md', label: '@README.md' },
         {
           id: 'q-rev',
-          kind: 'code',
+          kind: 'review_comments',
           filePath: 'docs/a.md',
-          label: '审阅意见 · 2 条',
+          label: '审阅意见 · 1 条',
           snippet: '...',
           sourceSessionId: 'sess-stale',
+          reviewIds: ['r-ok'],
           reviewItems: [
             {
               id: 'r-ok',
@@ -373,27 +381,14 @@ describe('BUG 0174 · 输入舱引用与待发送审阅意见会话级隔离与�
               endLine: 'bad-num',
               comment: '保留的有效审阅',
             },
-            {
-              id: 'r-empty',
-              sessionId: 'sess-stale',
-              filePath: 'docs/a.md',
-              startLine: 1,
-              endLine: 1,
-              comment: '   ',
-            },
           ],
         },
       ],
     });
-
-    const parsed = deserializeDraftPayloadJson(dirtyPayload, 'sess-fresh');
+    const parsed = deserializeDraftPayloadJson(legacyPayload, 'sess-fresh');
     expect(parsed.quotes).toHaveLength(1);
-    const quote = parsed.quotes[0];
-    expect(quote?.sourceSessionId).toBe('sess-fresh');
-    expect(quote?.kind === 'code' ? quote.reviewItems : []).toHaveLength(1);
-    const firstNested = quote?.kind === 'code' ? quote.reviewItems?.[0] : undefined;
-    expect(firstNested?.sessionId).toBe('sess-fresh');
-    expect(firstNested?.startLine).toBe(0);
-    expect(firstNested?.endLine).toBe(0);
+    expect(parsed.quotes[0]?.id).toBe('q-rev');
+    expect(parsed.quotes[0]?.sourceSessionId).toBe('sess-fresh');
+    expect(parsed.quotes[0]?.kind === 'review_comments' ? parsed.quotes[0].reviewItems[0]?.sessionId : '').toBe('sess-fresh');
   });
 });

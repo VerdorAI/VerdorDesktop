@@ -21,6 +21,7 @@ import {
   FolderOpen,
   Link2,
   LocateFixed,
+  PanelRightClose,
   PanelRightOpen,
   RefreshCw,
   RotateCw,
@@ -41,6 +42,7 @@ import {
   type ContextMenuActionItem,
 } from '@/components/ui/local-file-actions-menu';
 import { useHoverPlate } from '@/components/ui/useHoverPlate';
+import { insertFileReferenceIntoActiveComposer } from '@/features/composer/composerFileRef';
 import {
   getRevealInFileManagerLabel,
   openLocalFileWithFeedback,
@@ -71,6 +73,7 @@ import {
   useProgressiveCount,
   useSafeDeferredValue,
 } from '@/lib/asyncRender';
+import { resolveEffectiveMotionMode } from '@/lib/motion';
 import { cn } from '@/lib/utils';
 import { FileGitStatusBadge, normalizeFileGitStatus } from './files/FileGitStatusBadge';
 import { FileLoadError } from './FileLoadError';
@@ -90,6 +93,8 @@ export interface RightFilesPaneProps {
   pane: RightPaneState;
   /** 是否处于大屏基础宽度内嵌直显双栏态。 */
   inlineDetail?: boolean;
+  /** 是否处于移动 Web 小屏模式（`< 768px`）。 */
+  isMobileViewport?: boolean;
   className?: string;
 }
 
@@ -205,6 +210,7 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
   paneIdx,
   pane,
   inlineDetail = false,
+  isMobileViewport = false,
   className,
 }) => {
   const session = useSessionStore((state) => state.view.session);
@@ -214,6 +220,17 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
   const rightOpen = useUiStore((state) => state.rightOpen);
   const isWindowVisible = useUiStore((state) => state.isWindowVisible);
   const rowHeight = useUiStore((state) => state.resolvedFonts.fileTreeRowHeightPx);
+  const resolvedMotionMode = useUiStore((state) => state.resolvedMotionMode);
+  const filesTreeCollapsed = useUiStore((state) => state.filesTreeCollapsed);
+  const filePreviewMaximizedPane = useUiStore((state) => state.filePreviewMaximizedPane);
+  const effectiveMotionMode = resolveEffectiveMotionMode(resolvedMotionMode, isWindowVisible);
+  const isPaneMaximized = !isMobileViewport && filePreviewMaximizedPane === paneIdx;
+  const [zenTreeOverrideOpen, setZenTreeOverrideOpen] = React.useState(false);
+
+  // 进入或退出最大化预览时重置禅模式临时文件树覆写态，确保退出后严格还原用户的持久化折叠偏好（BUG 0178）。
+  React.useEffect(() => {
+    setZenTreeOverrideOpen(false);
+  }, [isPaneMaximized]);
 
   const mounts = React.useMemo(
     () => resolveSessionMounts(session, projectsById),
@@ -764,10 +781,19 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
     isMultiMount ? multiGitStatusByPath : singleGitStatusByPath,
   );
 
-  const quote = (filePath: string, mountLabel?: string) => {
-    const label = mountLabel ? `@${mountLabel}/${filePath}` : `@${filePath}`;
-    ws().enqueueComposerQuote({ filePath, label, kind: 'file' });
-    ui().pushToast(`已引用 ${getFileBasename(filePath)}`);
+  const quote = (
+    filePath: string,
+    mountLabel?: string,
+    options?: { readonly isExternal?: boolean },
+  ) => {
+    const inserted = insertFileReferenceIntoActiveComposer({
+      filePath,
+      mountAlias: mountLabel,
+      isExternal: options?.isExternal,
+    });
+    if (inserted) {
+      ui().pushToast(`已引用 ${getFileBasename(filePath)}`);
+    }
   };
 
   const openFileInRoot = (
@@ -1312,6 +1338,32 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
 
   const isOverlaySheet = pane.sheetOpen && !inlineDetail;
   const showDetail = isOverlaySheet || inlineDetail;
+  const canCollapseFilesTree = !isMobileViewport && showDetail && Boolean(activeSheetPath);
+  const effectiveFilesTreeCollapsed =
+    canCollapseFilesTree && (isPaneMaximized ? !zenTreeOverrideOpen : filesTreeCollapsed);
+  const treeCollapseTransitionClass =
+    effectiveMotionMode === 'off' ? '' : 'transition-[width,opacity] duration-200 ease-out';
+
+  const handleCollapseFilesTree = React.useCallback(() => {
+    if (isPaneMaximized) {
+      setZenTreeOverrideOpen(false);
+      return;
+    }
+    ui().setFilesTreeCollapsed(true);
+  }, [isPaneMaximized, ui]);
+
+  const handleExpandFilesTree = React.useCallback(() => {
+    if (isPaneMaximized) {
+      setZenTreeOverrideOpen(true);
+      return;
+    }
+    ui().setFilesTreeCollapsed(false);
+  }, [isPaneMaximized, ui]);
+
+  const handleToggleMaximize = React.useCallback(() => {
+    ui().toggleFilePreviewMaximize(paneIdx);
+  }, [paneIdx, ui]);
+
   const hasWorkspace = activeRoots.length > 0;
   const activeLabelDrag = useActiveLabelDrag();
   const searchHoverPlate = useHoverPlate();
@@ -1325,6 +1377,8 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
     <div
       data-slot="right-files-pane"
       data-inline-detail={inlineDetail ? 'true' : 'false'}
+      data-files-tree-collapsed={effectiveFilesTreeCollapsed ? 'true' : 'false'}
+      data-file-preview-maximized={isPaneMaximized ? 'true' : 'false'}
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
@@ -1344,8 +1398,20 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
             mode={pane.fsViewMode}
             hasDiff={isExternalSheet ? false : hasSelectedDiff}
             staged={!isExternalSheet && selectedChanges.length > 0 && selectedChanges.every((change) => change.staged)}
-            onQuote={() => quote(activeSheetPath)}
-            hideCollapseButton={!isOverlaySheet}
+            onQuote={() =>
+              quote(
+                activeSheetPath,
+                !isExternalSheet && isMultiMount
+                  ? mountByRoot.get(activeSheetRoot)?.label
+                  : undefined,
+                { isExternal: isExternalSheet },
+              )
+            }
+            hideCollapseButton={!isOverlaySheet || isPaneMaximized}
+            isTreeCollapsed={effectiveFilesTreeCollapsed}
+            onExpandTree={canCollapseFilesTree ? handleExpandFilesTree : undefined}
+            isMaximized={isPaneMaximized}
+            onToggleMaximize={!isMobileViewport ? handleToggleMaximize : undefined}
           />
         ) : (
           <div data-slot="right-files-sheet-empty" className="flex min-w-0 flex-1 flex-col overflow-hidden bg-background">
@@ -1363,8 +1429,28 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
           </div>
         )
       )}
-      <div data-slot="right-files-list" className={cn('flex min-w-0 flex-col overflow-hidden',
-        showDetail ? 'w-[280px] shrink-0 border-l border-border' : 'flex-1')}>
+      <div
+        data-slot="right-files-list-shell"
+        data-collapsed={effectiveFilesTreeCollapsed ? 'true' : 'false'}
+        aria-hidden={effectiveFilesTreeCollapsed || undefined}
+        inert={effectiveFilesTreeCollapsed}
+        className={cn(
+          'flex min-h-0 overflow-hidden',
+          treeCollapseTransitionClass,
+          showDetail
+            ? effectiveFilesTreeCollapsed
+              ? 'w-0 shrink-0 border-l-0 opacity-0 pointer-events-none'
+              : 'w-[280px] shrink-0 border-l border-border opacity-100'
+            : 'min-w-0 flex-1 opacity-100',
+        )}
+      >
+      <div
+        data-slot="right-files-list"
+        className={cn(
+          'flex min-w-0 flex-col overflow-hidden',
+          showDetail ? 'w-[280px] shrink-0' : 'flex-1',
+        )}
+      >
         <div className="flex h-9 shrink-0 items-center justify-between gap-2 px-2 text-xs">
           <span
             className="truncate font-mono text-[length:var(--code-font-size)]"
@@ -1408,6 +1494,18 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
             >
               <ChevronsDownUp className="size-4" strokeWidth={1.75} />
             </button>
+            {canCollapseFilesTree ? (
+              <button
+                type="button"
+                data-slot="files-tree-collapse-btn"
+                className={action}
+                title="收起文件树"
+                aria-label="收起文件树"
+                onClick={handleCollapseFilesTree}
+              >
+                <PanelRightClose className="size-3.5" strokeWidth={1.75} />
+              </button>
+            ) : null}
           </div>
         </div>
         {!hasWorkspace ? (
@@ -1996,6 +2094,7 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
             })()}
           </>
         )}
+      </div>
       </div>
 
       <AnchoredContextMenu

@@ -19,7 +19,11 @@ import { useArchiveStore } from '@/stores/archive.store';
 import { usePluginStore } from '@/stores/plugin.store';
 import { useSessionStore } from '@/stores/session.store';
 import { useUiStore } from '@/stores/ui.store';
-import { filterComposerQuotesForSession, useWorkspaceStore } from '@/stores/workspace.store';
+import {
+  filterComposerQuotesForSession,
+  isReviewCommentsQuote,
+  useWorkspaceStore,
+} from '@/stores/workspace.store';
 import { resolveSlashCommandRoute } from './SlashCommandPopover';
 import type { ExternalAttachmentItem } from './ComposerAttachments';
 import {
@@ -394,9 +398,7 @@ export function useComposerSubmit({
     const hasReadyPluginMentions = sessionScopedQuotes.some(
       (q) => q.kind === 'plugin_mention' && q.status === 'ready',
     );
-    const hasReviewQuotes = sessionScopedQuotes.some(
-      (q) => q.kind === 'code' && Boolean(q.reviewIds?.length || q.reviewItems?.length),
-    );
+    const hasReviewQuotes = sessionScopedQuotes.some((q) => isReviewCommentsQuote(q));
     // H08：文字、外部附件与当前会话引用均为空，或命中提交并发锁时立即返回 'skipped'，严禁清空草稿！
     if (
       (!plainText && !hasExternalFiles && !hasBrowserAnnotations && !hasReadyPluginMentions && !hasReviewQuotes) ||

@@ -447,17 +447,6 @@ function countUnifiedDiffStatsQuick(diff: string): { additions: number; deletion
   return { additions, deletions };
 }
 
-function buildCompactDiffFingerprint(
-  filePath: string | undefined,
-  diff: string,
-  conflictContent: string | undefined,
-): string {
-  const payload = conflictContent ?? diff;
-  const head = payload.slice(0, 48);
-  const tail = payload.length > 48 ? payload.slice(-48) : '';
-  return `${filePath ?? ''}:${Boolean(conflictContent) ? 1 : 0}:${payload.length}:${head}:${tail}`;
-}
-
 function DiffViewerLoadingPlaceholder() {
   return (
     <div
@@ -1277,13 +1266,12 @@ export const DiffViewer = React.memo(function DiffViewer({
   const activeLangId = langMeta.id;
   const activeFamily = langMeta.family;
 
-  const compactDiffKey = React.useMemo(
-    () => buildCompactDiffFingerprint(filePath, diff, conflictContent),
-    [conflictContent, diff, filePath],
-  );
+  // BUG 0175：大补丁首帧让帧键仅绑定文件身份（filePath）与冲突模式切换，而非 diff 正文哈希；
+  // 同一文件就地更新差异内容时绝不重新卸载 <PierrePatch> 闪出骨架并导致滚动容器塌缩归零。
+  const diffMountIdentityKey = `${filePath ?? ''}::${hasConflictContent ? 'conflict' : 'diff'}`;
   const isLargePayload =
     (conflictContent ? conflictContent.length : diff.length) > LARGE_DIFF_DEFER_BYTES;
-  const diffMountReady = useDeferredMount(compactDiffKey, { immediate: !isLargePayload });
+  const diffMountReady = useDeferredMount(diffMountIdentityKey, { immediate: !isLargePayload });
 
   const conflictRegionsByIndex = React.useMemo(() => {
     const map = new Map<number, MergeConflictRegion>();
@@ -1495,7 +1483,7 @@ export const DiffViewer = React.memo(function DiffViewer({
           <DiffViewerLoadingPlaceholder />
         ) : canUsePierre && pierreElement ? (
           <PierreBoundary
-            key={compactDiffKey}
+            key={diffMountIdentityKey}
             fallback={fallbackElement}
           >
             <React.Suspense fallback={<DiffViewerLoadingPlaceholder />}>{pierreElement}</React.Suspense>

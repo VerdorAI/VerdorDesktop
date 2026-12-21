@@ -68,6 +68,12 @@ export {
 } from './ComposerAttachments';
 
 export {
+  buildFileInlineChipPayload,
+  insertFileReferenceIntoActiveComposer,
+  type ComposerFileChipInput,
+} from './composerFileRef';
+
+export {
   ProviderBrandBadge,
   ProviderSelectorPopover,
   type ProviderSelectorPopoverProps,

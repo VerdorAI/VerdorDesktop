@@ -679,6 +679,7 @@ function UnifiedCodeEditorInner({
       )}
       onKeyDownCapture={(ev) => {
         if (ev.key === 'Escape' && (reviewDraftRange || selectionBubble || editingComment)) {
+          ev.preventDefault();
           ev.stopPropagation();
           clearEditorSelectionAndPopups();
         }

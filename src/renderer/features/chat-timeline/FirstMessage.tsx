@@ -1,11 +1,10 @@
 import * as React from 'react';
 import { m } from 'motion/react';
-import { VerdorMarkdown } from '@/components/markdown';
 import { useMagicSendGenieTarget } from '@/components/ui/magic-send-genie';
 import { EASE_OUT_EXPO, resolveEffectiveMotionMode } from '@/lib/motion';
 import { useSessionStore } from '@/stores/session.store';
 import { useUiStore } from '@/stores/ui.store';
-import { userBubbleClassName } from './MessageTurnParts';
+import { UserMessageContent, userBubbleClassName } from './MessageTurnParts';
 
 /** 等待真实回合时渲染用户首条消息（保持 `@文件` 等行内 Label 与 Markdown 样式一致，不创建可回滚、分叉的虚拟回合）。 */
 export function FirstMessage({ text, failed }: { text: string; failed?: boolean }) {
@@ -22,7 +21,7 @@ export function FirstMessage({ text, failed }: { text: string; failed?: boolean 
       data-slot="user-message"
       className={`${userBubbleClassName()} select-text`}
     >
-      <VerdorMarkdown profile="chat-user" content={text} />
+      <UserMessageContent text={text} />
     </div>
   );
 

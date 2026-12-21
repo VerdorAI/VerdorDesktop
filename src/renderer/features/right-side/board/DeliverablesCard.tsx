@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { AtSign, FileImage, FileText, Globe, Package } from 'lucide-react';
 import type { LiveDeliverableItem } from '@/entities/live-overview';
+import { insertFileReferenceIntoActiveComposer } from '@/features/composer/composerFileRef';
 import { LinkHoverCard } from '@/features/link-preview/LinkHoverCard';
 import { classifyLinkTarget } from '@/features/link-preview/linkRouter';
 import { useWorkspaceStore } from '@/stores/workspace.store';
@@ -34,9 +35,12 @@ export function DeliverablesCard({ items, paneIdx, embedded = false, overlay = f
                 tail={[item.sizeLabel, item.createdAtLabel].filter(Boolean).join(' · ')} />
             </LinkHoverCard>
             <button type="button" aria-label={`引用 ${item.title}`} className={`${boardActionClass} shrink-0 hover:text-primary`}
-              onClick={() => useWorkspaceStore.getState().enqueueComposerQuote({
-                filePath: item.relativePath, label: item.title, kind: 'file',
-              })}>
+              onClick={() => {
+                insertFileReferenceIntoActiveComposer({
+                  filePath: item.relativePath,
+                  displayName: item.title,
+                });
+              }}>
               <AtSign size={13} aria-hidden />
             </button>
           </div>

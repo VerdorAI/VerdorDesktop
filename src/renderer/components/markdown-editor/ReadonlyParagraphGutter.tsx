@@ -35,6 +35,8 @@ export interface ReadonlyParagraphGutterProps {
   readonly onRemoveComment: (id: string) => void;
   readonly onMetaChange?: (meta: MarkdownDocumentMeta) => void;
   readonly highlightBlock?: number | null;
+  /** 可选待定位段落的原文摘录（已发送批注无底部卡片时用于在只读正文中精准回退定位，BUG 0176）。 */
+  readonly highlightQuoteText?: string | null;
 }
 
 interface ReadonlySelectionBadge {
@@ -56,6 +58,7 @@ export function ReadonlyParagraphGutter({
   onRemoveComment,
   onMetaChange,
   highlightBlock = null,
+  highlightQuoteText = null,
 }: ReadonlyParagraphGutterProps) {
   const containerRef = React.useRef<HTMLDivElement | null>(null);
   const [draftTarget, setDraftTarget] = React.useState<ParagraphReviewDraftTarget | null>(null);
@@ -65,17 +68,37 @@ export function ReadonlyParagraphGutter({
 
   const parsed = React.useMemo(() => parseMarkdownToEditorDoc(content), [content]);
 
-  const handleFocusComment = React.useCallback((blockIndex: number) => {
-    const el = containerRef.current?.querySelector(
-      `[data-slot="readonly-inline-comment-card"][data-block-index="${blockIndex}"]`,
-    ) as HTMLElement | null;
-    el?.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
-  }, []);
+  const handleFocusComment = React.useCallback(
+    (blockIndex: number, quoteText?: string | null) => {
+      const cardEl = containerRef.current?.querySelector(
+        `[data-slot="readonly-inline-comment-card"][data-block-index="${blockIndex}"]`,
+      ) as HTMLElement | null;
+      if (cardEl) {
+        cardEl.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+        return;
+      }
+      // 批注已发送清空后，只读回退态改按原文摘录或顶级块序号滚动正文对应区块（BUG 0176）。
+      const markdownRoot = containerRef.current?.querySelector('.verdor-markdown') as HTMLElement | null;
+      if (!markdownRoot) return;
+      const candidates = Array.from(
+        markdownRoot.querySelectorAll<HTMLElement>('h1, h2, h3, h4, h5, h6, p, pre, blockquote, ul, ol, table, hr'),
+      );
+      if (candidates.length === 0) return;
+      const needle = (quoteText ?? '').replace(/\s+/g, ' ').trim().slice(0, 64);
+      const byQuote =
+        needle.length >= 4
+          ? candidates.find((node) => (node.textContent ?? '').replace(/\s+/g, ' ').includes(needle))
+          : undefined;
+      const target = byQuote ?? candidates[Math.max(0, Math.min(candidates.length - 1, blockIndex - 1))];
+      target?.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+    },
+    [],
+  );
 
   React.useEffect(() => {
     if (!highlightBlock) return;
-    handleFocusComment(highlightBlock);
-  }, [highlightBlock, handleFocusComment]);
+    handleFocusComment(highlightBlock, highlightQuoteText);
+  }, [highlightBlock, highlightQuoteText, handleFocusComment]);
 
   const handleMouseUp = React.useCallback(() => {
     if (typeof window === 'undefined') return;
