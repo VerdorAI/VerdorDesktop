@@ -13,6 +13,15 @@
 import type { AutomationAPI, DesktopAutomationBridge } from './apis/automation';
 import type { DesktopBrowserBridge } from './apis/browser';
 import type { DesktopComputerBridge } from './apis/computer';
+import type {
+  DesktopDiagnosticsBridge,
+  DiagnosticSourceSummary,
+  DiagnosticTimeRange,
+  ExportDiagnosticLogsOptions,
+  ExportDiagnosticLogsResult,
+  RendererLogEntry,
+  RendererLogLevel,
+} from './apis/diagnostics';
 import type { DesktopNotificationsBridge } from './apis/notifications';
 import type { ConnectionDesktopApi, HarnessLifecycleBridge, HostPlatform } from './apis/connection';
 import type { DesktopDeepLinkBridge, VerdorDeepLinkEvent } from './apis/deep-link';
@@ -98,6 +107,7 @@ export type {
   DesktopBrowserBridge,
   DesktopComputerBridge,
   DesktopDeepLinkBridge,
+  DesktopDiagnosticsBridge,
   DesktopEventSubscriptions,
   DesktopHubBridge,
   DesktopNotificationsBridge,
@@ -110,7 +120,13 @@ export type {
   DesktopUpdaterSnapshot,
   DesktopUsageBridge,
   DesktopWorkspaceBridge,
+  DiagnosticSourceSummary,
+  DiagnosticTimeRange,
+  ExportDiagnosticLogsOptions,
+  ExportDiagnosticLogsResult,
   HarnessLifecycleBridge,
+  RendererLogEntry,
+  RendererLogLevel,
   HostPlatform,
   HubApi,
   HubAuthMode,
@@ -194,6 +210,8 @@ export interface VerdorDesktopApi
   readonly automation?: DesktopAutomationBridge;
   /** 跨平台系统通知与 macOS 刘海灵动岛双栖桥接（`design/0073`）。 */
   readonly notifications?: DesktopNotificationsBridge;
+  /** 设置「关于与更新」诊断日志脱敏导出与本机日志目录定位双栖桥接（`design/0077`）。 */
+  readonly diagnostics?: DesktopDiagnosticsBridge;
 }
 
 /**

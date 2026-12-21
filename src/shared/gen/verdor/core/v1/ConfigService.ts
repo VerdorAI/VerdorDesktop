@@ -16,6 +16,8 @@ import type { DeleteModelProviderRequest as _verdor_core_v1_DeleteModelProviderR
 import type { DeleteModelProviderResponse as _verdor_core_v1_DeleteModelProviderResponse, DeleteModelProviderResponse__Output as _verdor_core_v1_DeleteModelProviderResponse__Output } from '../../../verdor/core/v1/DeleteModelProviderResponse';
 import type { DeleteProviderAuthRequest as _verdor_core_v1_DeleteProviderAuthRequest, DeleteProviderAuthRequest__Output as _verdor_core_v1_DeleteProviderAuthRequest__Output } from '../../../verdor/core/v1/DeleteProviderAuthRequest';
 import type { DeleteProviderAuthResponse as _verdor_core_v1_DeleteProviderAuthResponse, DeleteProviderAuthResponse__Output as _verdor_core_v1_DeleteProviderAuthResponse__Output } from '../../../verdor/core/v1/DeleteProviderAuthResponse';
+import type { ExportDiagnosticLogsRequest as _verdor_core_v1_ExportDiagnosticLogsRequest, ExportDiagnosticLogsRequest__Output as _verdor_core_v1_ExportDiagnosticLogsRequest__Output } from '../../../verdor/core/v1/ExportDiagnosticLogsRequest';
+import type { ExportDiagnosticLogsResponse as _verdor_core_v1_ExportDiagnosticLogsResponse, ExportDiagnosticLogsResponse__Output as _verdor_core_v1_ExportDiagnosticLogsResponse__Output } from '../../../verdor/core/v1/ExportDiagnosticLogsResponse';
 import type { FetchProviderModelsRequest as _verdor_core_v1_FetchProviderModelsRequest, FetchProviderModelsRequest__Output as _verdor_core_v1_FetchProviderModelsRequest__Output } from '../../../verdor/core/v1/FetchProviderModelsRequest';
 import type { FetchProviderModelsResponse as _verdor_core_v1_FetchProviderModelsResponse, FetchProviderModelsResponse__Output as _verdor_core_v1_FetchProviderModelsResponse__Output } from '../../../verdor/core/v1/FetchProviderModelsResponse';
 import type { GetConfigSummaryRequest as _verdor_core_v1_GetConfigSummaryRequest, GetConfigSummaryRequest__Output as _verdor_core_v1_GetConfigSummaryRequest__Output } from '../../../verdor/core/v1/GetConfigSummaryRequest';
@@ -136,6 +138,15 @@ export interface ConfigServiceClient extends grpc.Client {
   deleteProviderAuth(argument: _verdor_core_v1_DeleteProviderAuthRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_DeleteProviderAuthResponse__Output>): grpc.ClientUnaryCall;
   deleteProviderAuth(argument: _verdor_core_v1_DeleteProviderAuthRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_DeleteProviderAuthResponse__Output>): grpc.ClientUnaryCall;
   deleteProviderAuth(argument: _verdor_core_v1_DeleteProviderAuthRequest, callback: grpc.requestCallback<_verdor_core_v1_DeleteProviderAuthResponse__Output>): grpc.ClientUnaryCall;
+  
+  ExportDiagnosticLogs(argument: _verdor_core_v1_ExportDiagnosticLogsRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_ExportDiagnosticLogsResponse__Output>): grpc.ClientUnaryCall;
+  ExportDiagnosticLogs(argument: _verdor_core_v1_ExportDiagnosticLogsRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_ExportDiagnosticLogsResponse__Output>): grpc.ClientUnaryCall;
+  ExportDiagnosticLogs(argument: _verdor_core_v1_ExportDiagnosticLogsRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_ExportDiagnosticLogsResponse__Output>): grpc.ClientUnaryCall;
+  ExportDiagnosticLogs(argument: _verdor_core_v1_ExportDiagnosticLogsRequest, callback: grpc.requestCallback<_verdor_core_v1_ExportDiagnosticLogsResponse__Output>): grpc.ClientUnaryCall;
+  exportDiagnosticLogs(argument: _verdor_core_v1_ExportDiagnosticLogsRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_ExportDiagnosticLogsResponse__Output>): grpc.ClientUnaryCall;
+  exportDiagnosticLogs(argument: _verdor_core_v1_ExportDiagnosticLogsRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_ExportDiagnosticLogsResponse__Output>): grpc.ClientUnaryCall;
+  exportDiagnosticLogs(argument: _verdor_core_v1_ExportDiagnosticLogsRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_ExportDiagnosticLogsResponse__Output>): grpc.ClientUnaryCall;
+  exportDiagnosticLogs(argument: _verdor_core_v1_ExportDiagnosticLogsRequest, callback: grpc.requestCallback<_verdor_core_v1_ExportDiagnosticLogsResponse__Output>): grpc.ClientUnaryCall;
   
   FetchProviderModels(argument: _verdor_core_v1_FetchProviderModelsRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_FetchProviderModelsResponse__Output>): grpc.ClientUnaryCall;
   FetchProviderModels(argument: _verdor_core_v1_FetchProviderModelsRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_FetchProviderModelsResponse__Output>): grpc.ClientUnaryCall;
@@ -406,6 +417,8 @@ export interface ConfigServiceHandlers extends grpc.UntypedServiceImplementation
   
   DeleteProviderAuth: grpc.handleUnaryCall<_verdor_core_v1_DeleteProviderAuthRequest__Output, _verdor_core_v1_DeleteProviderAuthResponse>;
   
+  ExportDiagnosticLogs: grpc.handleUnaryCall<_verdor_core_v1_ExportDiagnosticLogsRequest__Output, _verdor_core_v1_ExportDiagnosticLogsResponse>;
+  
   FetchProviderModels: grpc.handleUnaryCall<_verdor_core_v1_FetchProviderModelsRequest__Output, _verdor_core_v1_FetchProviderModelsResponse>;
   
   GetConfigSummary: grpc.handleUnaryCall<_verdor_core_v1_GetConfigSummaryRequest__Output, _verdor_core_v1_GetConfigSummaryResponse>;
@@ -472,6 +485,7 @@ export interface ConfigServiceDefinition extends grpc.ServiceDefinition {
   DeleteModelCatalogBinding: MethodDefinition<_verdor_core_v1_DeleteModelCatalogBindingRequest, _verdor_core_v1_DeleteModelCatalogBindingResponse, _verdor_core_v1_DeleteModelCatalogBindingRequest__Output, _verdor_core_v1_DeleteModelCatalogBindingResponse__Output>
   DeleteModelProvider: MethodDefinition<_verdor_core_v1_DeleteModelProviderRequest, _verdor_core_v1_DeleteModelProviderResponse, _verdor_core_v1_DeleteModelProviderRequest__Output, _verdor_core_v1_DeleteModelProviderResponse__Output>
   DeleteProviderAuth: MethodDefinition<_verdor_core_v1_DeleteProviderAuthRequest, _verdor_core_v1_DeleteProviderAuthResponse, _verdor_core_v1_DeleteProviderAuthRequest__Output, _verdor_core_v1_DeleteProviderAuthResponse__Output>
+  ExportDiagnosticLogs: MethodDefinition<_verdor_core_v1_ExportDiagnosticLogsRequest, _verdor_core_v1_ExportDiagnosticLogsResponse, _verdor_core_v1_ExportDiagnosticLogsRequest__Output, _verdor_core_v1_ExportDiagnosticLogsResponse__Output>
   FetchProviderModels: MethodDefinition<_verdor_core_v1_FetchProviderModelsRequest, _verdor_core_v1_FetchProviderModelsResponse, _verdor_core_v1_FetchProviderModelsRequest__Output, _verdor_core_v1_FetchProviderModelsResponse__Output>
   GetConfigSummary: MethodDefinition<_verdor_core_v1_GetConfigSummaryRequest, _verdor_core_v1_GetConfigSummaryResponse, _verdor_core_v1_GetConfigSummaryRequest__Output, _verdor_core_v1_GetConfigSummaryResponse__Output>
   GetDiagnostics: MethodDefinition<_verdor_core_v1_GetDiagnosticsRequest, _verdor_core_v1_GetDiagnosticsResponse, _verdor_core_v1_GetDiagnosticsRequest__Output, _verdor_core_v1_GetDiagnosticsResponse__Output>

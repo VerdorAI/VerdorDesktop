@@ -52,6 +52,8 @@ export interface PlatformCapabilities {
   readonly canSelectLocalDir: boolean;
   /** 是否允许调用操作系统默认应用打开或文件管理器定位本机文件（Electron 为 `true`，纯 Web 为 `false`）。 */
   readonly canOpenLocalPath: boolean;
+  /** 是否允许直接打开本机桌面日志目录并在文件管理器定位导出的压缩包（Electron 为 `true`，纯 Web 为 `false`）。 */
+  readonly canOpenLocalLogsDir: boolean;
   /** 是否支持嵌入 Electron 主进程原生 `WebContentsView` 浏览器预览视图。 */
   readonly canEmbedNativeBrowser: boolean;
   /** 是否支持本地连接下的单窗口电脑控制（Electron 为 `true`，纯 Web 为 `false`）。 */
@@ -155,6 +157,7 @@ export function createPlatformCapabilities(runtime: RuntimeKind): PlatformCapabi
       canUseSshTunnel: true,
       canSelectLocalDir: true,
       canOpenLocalPath: true,
+      canOpenLocalLogsDir: true,
       canEmbedNativeBrowser: true,
       canUseComputerControl: true,
       canAttachPty: true,
@@ -171,6 +174,7 @@ export function createPlatformCapabilities(runtime: RuntimeKind): PlatformCapabi
     canUseSshTunnel: false,
     canSelectLocalDir: false,
     canOpenLocalPath: false,
+    canOpenLocalLogsDir: false,
     canEmbedNativeBrowser: false,
     canUseComputerControl: false,
     canAttachPty: true,

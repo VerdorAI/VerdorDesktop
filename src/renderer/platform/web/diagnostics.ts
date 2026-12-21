@@ -1,0 +1,384 @@
+/**
+ * `[Renderer/Web]` 纯静态 Web SPA 诊断日志脱敏收集与浏览器原生 `.zip` 下载桥接（`design/0077`）。
+ *
+ * @remarks
+ * - 零新增第三方依赖：复用共享 {@link buildZipArchive}，优先调用浏览器原生
+ *   `CompressionStream('deflate-raw')` 执行 DEFLATE 压缩，受限环境自动降级为 STORE；
+ * - 已连远端节点时经 `verdor.core.v1.ConfigService/ExportDiagnosticLogs` 拉取脱敏服务与插件日志，
+ *   连接旧版或远端超时自动优雅降级为部分导出；
+ * - 桌面独占方法 `openLogsDir` / `revealLastExport` 显式抛出 {@link UnsupportedInWebRuntimeError}。
+ */
+
+import type {
+  DesktopDiagnosticsBridge,
+  DiagnosticSourceSummary,
+  ExportDiagnosticLogsOptions,
+  ExportDiagnosticLogsResult,
+  RendererLogEntry,
+} from '@shared/contracts/apis/diagnostics';
+import {
+  DIAGNOSTIC_LOG_TRUNCATED_BANNER,
+  buildDiagnosticArchiveFileName,
+  buildZipArchive,
+  resolveSinceUnixMs,
+  sanitizeDiagnosticText,
+  sanitizeDiagnosticValue,
+  tailTruncateUtf8OnLineBoundary,
+  type DiagnosticRedactionOptions,
+  type ZipEntryInput,
+} from '@shared/diagnostics';
+import type {
+  ConnectionState,
+  ExportDiagnosticLogsRequest,
+  ExportDiagnosticLogsResponse__Output,
+  GetDiagnosticsResponse__Output,
+  GetIdentityResponse__Output,
+} from '@shared/types/index';
+import { UnsupportedInWebRuntimeError } from '../capabilities';
+
+// ==============================
+// 导出纯 Web 诊断日志桥接依赖与实现
+// ==============================
+
+const MAX_WEB_DAEMON_TOTAL_BYTES = 4 * 1024 * 1024;
+const MAX_WEB_RENDERER_LOG_BYTES = 512 * 1024;
+
+/** {@link WebDiagnosticsBridge} 构造依赖。 */
+export interface WebDiagnosticsBridgeDeps {
+  readonly getConnectionState: () => ConnectionState;
+  readonly isConnected: () => boolean;
+  readonly exportDaemonLogsRpc: (
+    req: ExportDiagnosticLogsRequest,
+  ) => Promise<ExportDiagnosticLogsResponse__Output>;
+  readonly getDaemonDiagnosticsRpc: () => Promise<GetDiagnosticsResponse__Output>;
+  readonly getDaemonIdentityRpc: () => Promise<GetIdentityResponse__Output>;
+  readonly triggerDownload?: (fileName: string, bytes: Uint8Array) => void;
+  readonly now?: () => Date;
+}
+
+/**
+ * `[Renderer/Web]` 纯 Web 运行时诊断日志导出实现。
+ */
+export class WebDiagnosticsBridge implements DesktopDiagnosticsBridge {
+  private readonly deps: WebDiagnosticsBridgeDeps;
+
+  constructor(deps: WebDiagnosticsBridgeDeps) {
+    this.deps = deps;
+  }
+
+  public async exportLogs(
+    options: ExportDiagnosticLogsOptions,
+  ): Promise<ExportDiagnosticLogsResult> {
+    const nowDate = this.deps.now ? this.deps.now() : new Date();
+    const nowMs = nowDate.getTime();
+    const sinceUnixMs = resolveSinceUnixMs(options.timeRange, nowMs);
+    const redactOpts: DiagnosticRedactionOptions = {
+      maskHomeDir: Boolean(options.maskHomeDir),
+    };
+
+    const entries: ZipEntryInput[] = [];
+    const includedSources: DiagnosticSourceSummary[] = [];
+    const warnings: string[] = [];
+    let totalRedactionCount = 0;
+    let partial = false;
+    let daemonLogSource: 'rpc' | 'skipped' | 'unavailable' = 'skipped';
+
+    const pushTextEntry = (
+      archivePath: string,
+      content: string,
+      meta: {
+        originalBytes: number;
+        truncated: boolean;
+        redactionCount: number;
+        mtime?: number;
+      },
+    ) => {
+      const byteLength = new TextEncoder().encode(content).byteLength;
+      entries.push({ name: archivePath, data: content, mtime: meta.mtime ?? nowMs });
+      includedSources.push({
+        path: archivePath,
+        bytes: byteLength,
+        originalBytes: meta.originalBytes,
+        truncated: meta.truncated,
+        redactionCount: meta.redactionCount,
+      });
+      totalRedactionCount += meta.redactionCount;
+    };
+
+    // 1. 网页端渲染层近期日志。
+    if (options.includeAppLogs) {
+      const rendererSummary = formatWebRendererLogs(
+        options.rendererLogs ?? [],
+        sinceUnixMs,
+        redactOpts,
+      );
+      if (rendererSummary.content) {
+        pushTextEntry('web/renderer.log', rendererSummary.content, {
+          originalBytes: rendererSummary.originalBytes,
+          truncated: rendererSummary.truncated,
+          redactionCount: rendererSummary.redactionCount,
+        });
+      }
+    }
+
+    // 2. 已连远端节点时经 Connect-Web 拉取脱敏服务日志与插件日志。
+    const connected = this.deps.isConnected();
+    let daemonRpcResp: ExportDiagnosticLogsResponse__Output | null = null;
+    let fallbackDiagnostics: GetDiagnosticsResponse__Output | null = null;
+    let identityResp: GetIdentityResponse__Output | null = null;
+
+    if (
+      connected &&
+      (options.includeServiceLogs || options.includePluginLogs || options.includeDiagnostics)
+    ) {
+      const [rpcRes, identRes] = await Promise.allSettled([
+        options.includeServiceLogs || options.includePluginLogs
+          ? this.deps.exportDaemonLogsRpc({
+              sinceUnixMs,
+              maxTotalBytes: MAX_WEB_DAEMON_TOTAL_BYTES,
+              includePluginLogs: Boolean(options.includePluginLogs),
+              includeDiagnostics: Boolean(options.includeDiagnostics),
+              maskHomeDir: Boolean(options.maskHomeDir),
+            })
+          : Promise.resolve(null),
+        options.includeDiagnostics
+          ? this.deps.getDaemonIdentityRpc()
+          : Promise.resolve(null),
+      ]);
+
+      if (identRes.status === 'fulfilled') {
+        identityResp = identRes.value;
+      }
+
+      if (rpcRes.status === 'fulfilled' && rpcRes.value) {
+        daemonRpcResp = rpcRes.value;
+        daemonLogSource = 'rpc';
+        for (const w of daemonRpcResp.warnings ?? []) {
+          if (w) warnings.push(`daemon:${w}`);
+        }
+        const serverTotal = Number(daemonRpcResp.totalRedactionCount ?? 0);
+        for (const f of daemonRpcResp.files ?? []) {
+          const safeBase = sanitizeDaemonFileBase(f.name);
+          if (!safeBase || !f.content) continue;
+          const clientPass = sanitizeDiagnosticText(f.content, redactOpts);
+          const count = Number(f.redactionCount ?? 0) + clientPass.redactionCount;
+          pushTextEntry(`daemon/${safeBase}`, clientPass.text, {
+            originalBytes: Number(
+              f.originalBytes ?? new TextEncoder().encode(clientPass.text).byteLength,
+            ),
+            truncated: Boolean(f.truncated),
+            redactionCount: count,
+            mtime: Number(f.modifiedUnixMs ?? 0) || nowMs,
+          });
+        }
+        const filesServerHits = (daemonRpcResp.files ?? []).reduce(
+          (sum, f) => sum + Number(f.redactionCount ?? 0),
+          0,
+        );
+        if (serverTotal > filesServerHits) {
+          totalRedactionCount += serverTotal - filesServerHits;
+        }
+      } else if (rpcRes.status === 'rejected') {
+        daemonLogSource = 'unavailable';
+        partial = true;
+        const msg = rpcRes.reason instanceof Error ? rpcRes.reason.message : String(rpcRes.reason);
+        warnings.push(
+          /UNIMPLEMENTED/i.test(msg)
+            ? 'remote_daemon_export_unimplemented'
+            : 'remote_daemon_logs_unavailable',
+        );
+      }
+
+      if (options.includeDiagnostics && !daemonRpcResp?.diagnostics) {
+        try {
+          fallbackDiagnostics = await this.deps.getDaemonDiagnosticsRpc();
+        } catch {
+          warnings.push('daemon_diagnostics_unavailable');
+        }
+      }
+    } else if (options.includeServiceLogs || options.includePluginLogs) {
+      daemonLogSource = 'unavailable';
+      partial = true;
+      warnings.push('web_not_connected_daemon_logs_unavailable');
+    }
+
+    // 3. 脱敏环境与连接摘要。
+    if (options.includeDiagnostics) {
+      const conn = this.deps.getConnectionState();
+      const rawDoc = {
+        exportedAt: nowDate.toISOString(),
+        runtime: 'web',
+        browser: {
+          userAgent: typeof navigator !== 'undefined' ? navigator.userAgent : 'unknown',
+          language: typeof navigator !== 'undefined' ? navigator.language : 'unknown',
+          origin: typeof window !== 'undefined' ? window.location.origin : 'unknown',
+        },
+        connection: {
+          status: conn.status,
+          mode: conn.mode,
+          transportLabel: conn.transportLabel,
+          endpointAddress: conn.endpointAddress,
+          clientId: conn.clientId,
+          connectedAtUnixMs: conn.connectedAtUnixMs,
+          handshake: conn.handshake,
+          error: conn.error,
+        },
+        daemonLogSource,
+        daemonRuntime: daemonRpcResp
+          ? {
+              daemonId: daemonRpcResp.daemonId,
+              daemonVersion: daemonRpcResp.daemonVersion,
+              daemonEpoch: daemonRpcResp.daemonEpoch,
+              goos: daemonRpcResp.goos,
+              goarch: daemonRpcResp.goarch,
+            }
+          : null,
+        identity: identityResp,
+        diagnostics: daemonRpcResp?.diagnostics ?? fallbackDiagnostics,
+        uiPreferences: options.uiPreferences ?? null,
+      };
+      const sanitized = sanitizeDiagnosticValue(rawDoc, redactOpts);
+      const docText = `${JSON.stringify(sanitized.value, null, 2)}\n`;
+      pushTextEntry('diagnostics.json', docText, {
+        originalBytes: new TextEncoder().encode(docText).byteLength,
+        truncated: false,
+        redactionCount: sanitized.redactionCount,
+      });
+    }
+
+    const manifestObj = {
+      schemaVersion: 1,
+      exportedAt: nowDate.toISOString(),
+      runtime: 'web',
+      timeRange: options.timeRange,
+      sinceUnixMs,
+      maskHomeDir: Boolean(options.maskHomeDir),
+      daemonLogSource,
+      partial,
+      totalRedactionCount,
+      warnings,
+      sources: includedSources,
+    };
+    const manifestJson = `${JSON.stringify(manifestObj, null, 2)}\n`;
+    const finalEntries: ZipEntryInput[] = [
+      { name: 'manifest.json', data: manifestJson, mtime: nowMs },
+      ...entries,
+    ];
+
+    const deflateRaw = createBrowserRawDeflate();
+    const zipBytes = await buildZipArchive(finalEntries, deflateRaw ? { deflateRaw } : {});
+    const fileName = buildDiagnosticArchiveFileName(nowDate);
+    const downloadFn = this.deps.triggerDownload ?? triggerBrowserZipDownload;
+    downloadFn(fileName, zipBytes);
+
+    return {
+      status: 'exported',
+      fileName,
+      archiveBytes: zipBytes.byteLength,
+      fileCount: finalEntries.length,
+      totalRedactionCount,
+      partial,
+      warnings,
+      includedSources,
+      manifestPreviewJson: manifestJson.trimEnd(),
+    };
+  }
+
+  public async openLogsDir(): Promise<void> {
+    throw new UnsupportedInWebRuntimeError('diagnostics.openLogsDir');
+  }
+
+  public async revealLastExport(): Promise<void> {
+    throw new UnsupportedInWebRuntimeError('diagnostics.revealLastExport');
+  }
+}
+
+// ==============================
+// 私有浏览器压缩、下载与格式化辅助
+// ==============================
+
+function sanitizeDaemonFileBase(raw: string): string | null {
+  const base = raw.trim();
+  if (base === 'daemon.log' || base === 'daemon.1.log' || base === 'plugins.log') {
+    return base;
+  }
+  return null;
+}
+
+function formatWebRendererLogs(
+  entries: readonly RendererLogEntry[],
+  sinceUnixMs: number,
+  redactOpts: DiagnosticRedactionOptions,
+): {
+  readonly content: string | null;
+  readonly originalBytes: number;
+  readonly truncated: boolean;
+  readonly redactionCount: number;
+} {
+  if (!entries.length) {
+    return { content: null, originalBytes: 0, truncated: false, redactionCount: 0 };
+  }
+  const lines: string[] = [];
+  for (const item of entries) {
+    if (!item || typeof item.message !== 'string') continue;
+    const tsMs = Number.isFinite(item.timestampUnixMs) ? item.timestampUnixMs : 0;
+    if (sinceUnixMs > 0 && tsMs > 0 && tsMs < sinceUnixMs) continue;
+    const ts = tsMs > 0 ? new Date(tsMs).toISOString() : new Date().toISOString();
+    const level = (item.level || 'info').toUpperCase();
+    const scope = (item.scope || 'renderer').replace(/[\r\n]+/g, ' ').trim();
+    const msg = item.message.replace(/\r\n/g, '\n').trim();
+    if (!msg) continue;
+    lines.push(`[${ts}] [${level}] [${scope}] ${msg}`);
+  }
+  if (!lines.length) {
+    return { content: null, originalBytes: 0, truncated: false, redactionCount: 0 };
+  }
+  const raw = `${lines.join('\n')}\n`;
+  const trimmed = tailTruncateUtf8OnLineBoundary(raw, MAX_WEB_RENDERER_LOG_BYTES);
+  const cleaned = sanitizeDiagnosticText(trimmed.text, redactOpts);
+  const content = trimmed.truncated
+    ? `${DIAGNOSTIC_LOG_TRUNCATED_BANNER}${cleaned.text}`
+    : cleaned.text;
+  return {
+    content,
+    originalBytes: trimmed.originalBytes,
+    truncated: trimmed.truncated,
+    redactionCount: cleaned.redactionCount,
+  };
+}
+
+function createBrowserRawDeflate(): ((data: Uint8Array) => Promise<Uint8Array>) | undefined {
+  if (typeof CompressionStream === 'undefined') {
+    return undefined;
+  }
+  return async (data: Uint8Array) => {
+    const stream = new CompressionStream('deflate-raw');
+    const writer = stream.writable.getWriter();
+    const copy = new Uint8Array(data.byteLength);
+    copy.set(data);
+    void writer.write(copy).then(() => writer.close());
+    const resp = new Response(stream.readable);
+    const buf = await resp.arrayBuffer();
+    return new Uint8Array(buf);
+  };
+}
+
+function triggerBrowserZipDownload(fileName: string, bytes: Uint8Array): void {
+  if (typeof document === 'undefined' || typeof URL === 'undefined') {
+    return;
+  }
+  const copy = new Uint8Array(bytes.byteLength);
+  copy.set(bytes);
+  const blob = new Blob([copy], { type: 'application/zip' });
+  const objectUrl = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = objectUrl;
+  anchor.download = fileName;
+  anchor.style.display = 'none';
+  document.body.appendChild(anchor);
+  anchor.click();
+  document.body.removeChild(anchor);
+  window.setTimeout(() => {
+    URL.revokeObjectURL(objectUrl);
+  }, 5_000);
+}

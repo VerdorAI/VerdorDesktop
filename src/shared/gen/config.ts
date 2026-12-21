@@ -35,6 +35,9 @@ export interface ProtoGrpcType {
         DeleteProviderAuthRequest: MessageTypeDefinition
         DeleteProviderAuthResponse: MessageTypeDefinition
         DiagnosticCheck: MessageTypeDefinition
+        DiagnosticLogFile: MessageTypeDefinition
+        ExportDiagnosticLogsRequest: MessageTypeDefinition
+        ExportDiagnosticLogsResponse: MessageTypeDefinition
         FetchProviderModelsRequest: MessageTypeDefinition
         FetchProviderModelsResponse: MessageTypeDefinition
         GetConfigSummaryRequest: MessageTypeDefinition

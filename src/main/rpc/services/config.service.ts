@@ -49,6 +49,8 @@ import {
   type DeleteModelProviderResponse__Output,
   type DeleteProviderAuthInput,
   type DeleteProviderAuthResponse__Output,
+  type ExportDiagnosticLogsRequest,
+  type ExportDiagnosticLogsResponse__Output,
   type FetchProviderModelsInput,
   type FetchProviderModelsResponse__Output,
   type GetConfigSummaryResponse__Output,
@@ -792,6 +794,40 @@ export class ConfigRpcService {
           }
           if (!res) {
             reject(new Error('Empty GetDiagnosticsResponse'));
+            return;
+          }
+          resolve(res);
+        },
+      );
+    });
+  }
+
+  /**
+   * 拉取守护进程脱敏后的运行日志、近期插件日志与健康自检摘要（design/0077）。
+   */
+  public exportDiagnosticLogs(
+    req: ExportDiagnosticLogsRequest = {},
+    nodeId?: string,
+  ): Promise<ExportDiagnosticLogsResponse__Output> {
+    const conn = this.pool.require('ConfigService', nodeId);
+    return new Promise((resolve, reject) => {
+      conn.config.exportDiagnosticLogs(
+        {
+          sinceUnixMs: req.sinceUnixMs ?? 0,
+          maxTotalBytes: req.maxTotalBytes ?? 0,
+          includePluginLogs: Boolean(req.includePluginLogs),
+          includeDiagnostics: Boolean(req.includeDiagnostics),
+          maskHomeDir: Boolean(req.maskHomeDir),
+        },
+        conn.buildMetadata(),
+        conn.buildCallOptions(15_000),
+        (err, res) => {
+          if (err) {
+            reject(formatGrpcError(err));
+            return;
+          }
+          if (!res) {
+            reject(new Error('Empty ExportDiagnosticLogsResponse'));
             return;
           }
           resolve(res);

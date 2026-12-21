@@ -54,6 +54,7 @@ import { registerBackgroundIpc } from './background.ipc';
 import { registerConfigIpc } from './config.ipc';
 import { registerConnectionIpc } from './connection.ipc';
 import { registerDeepLinkIpc } from './deep-link.ipc';
+import { registerDiagnosticsIpc } from './diagnostics.ipc';
 import { registerHubIpc } from './hub.ipc';
 import { registerNotificationsIpc } from './notifications.ipc';
 import { registerPluginIpc } from './plugin.ipc';
@@ -154,6 +155,7 @@ export function registerVerdorIpc(
     ...registerProjectIpc(manager),
     ...registerUsageIpc(manager),
     ...registerAutomationIpc(manager),
+    ...registerDiagnosticsIpc(manager, updater),
     ...(updater ? registerUpdaterIpc(updater) : []),
     ...(deepLinks ? registerDeepLinkIpc(deepLinks) : []),
     ...(notifications ? registerNotificationsIpc(notifications) : []),

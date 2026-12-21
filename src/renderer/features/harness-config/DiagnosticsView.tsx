@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { presentError } from '@/lib/presentError';
-import { Check, CheckCircle2, Copy, RefreshCw, XCircle } from 'lucide-react';
+import { Check, CheckCircle2, Copy, Download, RefreshCw, XCircle } from 'lucide-react';
 import type {
   GetDiagnosticsResponse__Output,
   GetIdentityResponse__Output,
@@ -38,6 +38,8 @@ export const DiagnosticsView: React.FC<DiagnosticsViewProps> = ({ className }) =
   const connection = useConnectionStore((s) => s.connection);
   const theme = useUiStore((s) => s.theme);
   const motionMode = useUiStore((s) => s.motionMode);
+  const setDiagnosticsModalOpen = useUiStore((s) => s.setDiagnosticsModalOpen);
+  const setExportLogsModalOpen = useUiStore((s) => s.setExportLogsModalOpen);
 
   const [diagnostics, setDiagnostics] = React.useState<GetDiagnosticsResponse__Output | null>(null);
   const [identity, setIdentity] = React.useState<GetIdentityResponse__Output | null>(null);
@@ -165,6 +167,18 @@ export const DiagnosticsView: React.FC<DiagnosticsViewProps> = ({ className }) =
         </div>
 
         <div className="flex items-center gap-1.5">
+          <Button
+            variant="default"
+            size="sm"
+            data-slot="diagnostics-export-logs-btn"
+            onClick={() => {
+              setDiagnosticsModalOpen(false);
+              setExportLogsModalOpen(true);
+            }}
+          >
+            <Download className="size-3.5" strokeWidth={1.75} />
+            导出日志包
+          </Button>
           <Button
             variant="outline"
             size="sm"

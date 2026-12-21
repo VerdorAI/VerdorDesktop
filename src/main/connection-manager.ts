@@ -217,6 +217,18 @@ export interface LocalDaemonSyncGate {
   ) => Promise<LocalDaemonSyncAfterHandshakeResult>;
 }
 
+/** `[Main]` 临时边车意外退出时留存的诊断尾部摘要（供诊断日志导出附带）。 */
+export interface SidecarExitDiagnosticEntry {
+  readonly timestampUnixMs: number;
+  readonly pid: number | null;
+  readonly code: number | null;
+  readonly signal: NodeJS.Signals | null;
+  readonly stderrTail: string;
+}
+
+const MAX_RECENT_SIDECAR_EXITS = 5;
+const MAX_SIDECAR_EXIT_STDERR_CHARS = 8192;
+
 /**
  * `[Main]` 统一管理 VerdorDesktop 主进程连接状态机、本地探测、三模式切换与流事件转发。
  *
@@ -239,6 +251,7 @@ export class ConnectionManager extends EventEmitter {
   private readonly isolated: boolean;
   private readonly forbiddenLiveVerdorRoots: readonly string[];
   private readonly overrideHomeEnv: boolean;
+  private readonly recentSidecarExits: SidecarExitDiagnosticEntry[] = [];
 
   private state: ConnectionState;
   private activeRemoteTransport: string | null = null;
@@ -403,6 +416,13 @@ export class ConnectionManager extends EventEmitter {
    */
   public getForbiddenLiveVerdorRoots(): readonly string[] {
     return this.forbiddenLiveVerdorRoots;
+  }
+
+  /**
+   * 返回主进程近期捕获的临时边车意外退出 stderr 尾部只读记录（最多保留 5 条，供诊断日志导出）。
+   */
+  public getRecentSidecarExits(): readonly SidecarExitDiagnosticEntry[] {
+    return [...this.recentSidecarExits];
   }
 
   /**
@@ -838,6 +858,19 @@ export class ConnectionManager extends EventEmitter {
             signal: info.signal,
             stderrTail: info.stderrTail.slice(-512),
           });
+          this.recentSidecarExits.push({
+            timestampUnixMs: Date.now(),
+            pid: info.pid,
+            code: info.code,
+            signal: info.signal,
+            stderrTail: info.stderrTail.slice(-MAX_SIDECAR_EXIT_STDERR_CHARS),
+          });
+          if (this.recentSidecarExits.length > MAX_RECENT_SIDECAR_EXITS) {
+            this.recentSidecarExits.splice(
+              0,
+              this.recentSidecarExits.length - MAX_RECENT_SIDECAR_EXITS,
+            );
+          }
           this.rpc.disconnect();
           this.updateState({
             status: 'error',

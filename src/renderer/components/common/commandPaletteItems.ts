@@ -3,6 +3,7 @@ import {
   Activity,
   CalendarClock,
   CircleOff,
+  Download,
   FolderTree,
   Gauge,
   GitBranch,
@@ -209,6 +210,9 @@ export interface CommandPaletteBuildInput {
 
   /** 打开 L3 按需系统诊断与排障详情弹窗。 */
   openDiagnosticsModal: () => void;
+
+  /** 打开设置「关于与更新」诊断日志导出弹层（design/0077）。 */
+  openExportLogsModal?: () => void;
 
   /** 可选：打开居中悬浮设置大卡片（支持指定初始分类）。 */
   openSettingsModal?: (section?: SettingsSectionId) => void;
@@ -543,6 +547,21 @@ export function buildCommandPaletteActionGroups(
       icon: Activity,
       dataSlot: 'command-item-diagnostics',
       onSelect: () => input.runAndClose(input.openDiagnosticsModal),
+    },
+    {
+      key: 'open-export-logs-modal',
+      value: '导出日志 诊断日志 日志 日志包 报错 反馈 export logs zip',
+      label: '导出诊断日志',
+      icon: Download,
+      dataSlot: 'command-item-export-logs',
+      onSelect: () =>
+        input.runAndClose(() => {
+          if (input.openExportLogsModal) {
+            input.openExportLogsModal();
+          } else {
+            useUiStore.getState().setExportLogsModalOpen(true);
+          }
+        }),
     },
   ];
 

@@ -350,6 +350,8 @@ export interface UiStoreState {
   commandPaletteOpen: boolean;
   /** L3 按需系统诊断与排障详情弹窗打开状态（不持久化）。 */
   diagnosticsModalOpen: boolean;
+  /** 设置「关于与更新」诊断日志导出弹层打开状态（不持久化，`design/0077`）。 */
+  exportLogsModalOpen: boolean;
   /** 设置悬浮大卡片是否打开（纯运行时交互态，不持久化）。 */
   settingsModalOpen: boolean;
   /** 设置悬浮大卡片当前激活的一级分类（默认 `'appearance'`，不持久化）。 */
@@ -647,6 +649,8 @@ export interface UiStoreState {
   toggleCommandPalette: () => void;
   /** 设置 L3 按需系统诊断弹窗开关状态（不持久化）。 */
   setDiagnosticsModalOpen: (open: boolean) => void;
+  /** 设置诊断日志导出弹层开关状态（不持久化，`design/0077`）。 */
+  setExportLogsModalOpen: (open: boolean) => void;
   /** 用户自定义快捷键覆盖映射（键为快捷键动作 ID，值为标准化组合键字符串如 `mod+shift+k`）。 */
   customKeybindings: Record<string, string>;
 

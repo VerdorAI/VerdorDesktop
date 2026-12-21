@@ -33,6 +33,7 @@ import { invalidateModelRegistryOverview } from '@/features/settings/hooks/useMo
 import { ErrorBoundary } from './ErrorBoundary';
 import { LabelDragOverlay } from '@/components/label-drag';
 import { installGlobalNativeTooltipSuppressor } from '@/components/ui/custom-hover-context';
+import { installRendererLogCapture, recordRendererLog } from '@/lib/rendererLogBuffer';
 
 // ==============================
 // 导出 Props 契约与全局协调器
@@ -123,6 +124,7 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
 
   // 全局屏蔽整套系统自带的浏览器原生 hover / title Tooltip（含 Shadow DOM、禁用控件与 SVG <title>）。
   useEffect(() => installGlobalNativeTooltipSuppressor(document), []);
+  useEffect(() => installRendererLogCapture(), []);
 
   // Electron 桌面端采用原生 WebContentsView（60/120fps 硬件加速），
   // 仅当用户在设置中显式开启「允许使用内置浏览器 Cookie」时，将 persist:verdor-preview Cookie
@@ -446,6 +448,11 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
     });
 
     const unsubStreamError = client.onStreamError((info) => {
+      recordRendererLog(
+        'error',
+        'stream',
+        `${info.stream || 'unknown'}: ${info.error || 'stream error'}`,
+      );
       useSessionStore.getState().handleStreamError(info);
     });
 

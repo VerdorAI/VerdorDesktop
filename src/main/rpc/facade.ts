@@ -42,6 +42,8 @@ import type {
   DeleteProviderAuthResponse__Output,
   DeleteSessionResponse__Output,
   DetachProjectMountInput,
+  ExportDiagnosticLogsRequest,
+  ExportDiagnosticLogsResponse__Output,
   ExternalPluginInspectionDto,
   FetchProviderModelsInput,
   FetchProviderModelsResponse__Output,
@@ -1415,6 +1417,14 @@ export class VerdorRpcFacade extends EventEmitter {
   /** 获取守护进程运行诊断信息，详见 {@link ConfigRpcService.getDiagnostics}。 */
   public getDiagnostics(nodeId?: string): Promise<GetDiagnosticsResponse__Output> {
     return this.configService.getDiagnostics(nodeId);
+  }
+
+  /** 拉取守护进程脱敏运行日志与插件诊断记录，详见 {@link ConfigRpcService.exportDiagnosticLogs}。 */
+  public exportDiagnosticLogs(
+    req?: ExportDiagnosticLogsRequest,
+    nodeId?: string,
+  ): Promise<ExportDiagnosticLogsResponse__Output> {
+    return this.configService.exportDiagnosticLogs(req, nodeId);
   }
 
   /** 列举当前节点全部 MCP 服务器实时运行态，详见 {@link ConfigRpcService.listMcpServers}。 */

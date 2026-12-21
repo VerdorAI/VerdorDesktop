@@ -78,6 +78,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ className }) => 
   const open = useUiStore((s) => s.commandPaletteOpen);
   const setOpen = useUiStore((s) => s.setCommandPaletteOpen);
   const setDiagnosticsModalOpen = useUiStore((s) => s.setDiagnosticsModalOpen);
+  const setExportLogsModalOpen = useUiStore((s) => s.setExportLogsModalOpen);
   const openSettingsModal = useUiStore((s) => s.openSettingsModal);
   const resolvedTheme = useUiStore((s) => s.resolvedTheme);
   const setTheme = useUiStore((s) => s.setTheme);
@@ -238,6 +239,10 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ className }) => 
     setDiagnosticsModalOpen(true);
   }, [setDiagnosticsModalOpen]);
 
+  const openExportLogsModal = React.useCallback(() => {
+    setExportLogsModalOpen(true);
+  }, [setExportLogsModalOpen]);
+
   const { rightSideItems, workbenchItems, nodeItems } = React.useMemo(
     () =>
       buildCommandPaletteActionGroups({
@@ -265,6 +270,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ className }) => 
         setMotionMode,
         pushToast,
         openDiagnosticsModal,
+        openExportLogsModal,
         openSettingsModal,
         navigateTo: ({ to, params, search }) => {
           void navigate({ to: to as never, params: params as never, search: search as never });
@@ -296,6 +302,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ className }) => 
       setMotionMode,
       pushToast,
       openDiagnosticsModal,
+      openExportLogsModal,
       openSettingsModal,
       navigate,
     ],

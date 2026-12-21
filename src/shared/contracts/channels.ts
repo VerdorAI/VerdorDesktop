@@ -536,6 +536,13 @@ export const IPC_INVOKE = {
   notificationsSetMuteUntil: 'verdor:notifications:set-mute-until',
   /** Notifications：上报渲染层当前聚焦会话与后台实况摘要。 */
   notificationsReportContext: 'verdor:notifications:report-context',
+
+  /** Diagnostics：收集、脱敏并打包导出诊断日志 `.zip`（design/0077）。 */
+  diagnosticsExportLogs: 'verdor:diagnostics:export-logs',
+  /** Diagnostics：在系统文件管理器中打开本机桌面日志目录（仅 Electron）。 */
+  diagnosticsOpenLogsDir: 'verdor:diagnostics:open-logs-dir',
+  /** Diagnostics：在系统文件管理器中定位并高亮最近一次导出的诊断日志压缩包（仅 Electron）。 */
+  diagnosticsRevealLastExport: 'verdor:diagnostics:reveal-last-export',
 } as const;
 
 // ==============================

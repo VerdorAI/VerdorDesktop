@@ -261,7 +261,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ activityBar, class
       if (event.key !== 'Escape') return;
       const ui = useUiStore.getState();
       const hadPopover = ui.popoverOpenCount > 0;
-      const hadHigherDialog = ui.diagnosticsModalOpen || hasExternalDialogOpen(popupRef.current);
+      const hadHigherDialog =
+        ui.diagnosticsModalOpen ||
+        ui.exportLogsModalOpen ||
+        hasExternalDialogOpen(popupRef.current);
       const hadDomInnerEscape = Boolean(
         popupRef.current?.querySelector('[data-settings-inner-escape="true"]'),
       );
@@ -473,9 +476,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ activityBar, class
 
         const ui = useUiStore.getState();
 
-        // 1. 更高层诊断弹窗或嵌套确认弹窗打开时，彻底放行给更高层处理
+        // 1. 更高层诊断弹窗、日志导出弹窗或嵌套确认弹窗打开时，彻底放行给更高层处理
         if (
           ui.diagnosticsModalOpen ||
+          ui.exportLogsModalOpen ||
           guard?.hadHigherDialog ||
           hasExternalDialogOpen(popupRef.current)
         ) {
@@ -544,6 +548,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ activityBar, class
         eventDetails.reason === 'outside-press' &&
         (ui.popoverOpenCount > 0 ||
           ui.diagnosticsModalOpen ||
+          ui.exportLogsModalOpen ||
           hasExternalDialogOpen(popupRef.current))
       ) {
         eventDetails.cancel();

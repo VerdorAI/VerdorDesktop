@@ -11,6 +11,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { sanitizeDiagnosticText } from '../../shared/diagnostics/redact';
 import { ensurePrivateDir } from '../storage/store-sanitize';
 
 // ==============================
@@ -210,12 +211,11 @@ export function logMainError(
   globalMainLogger?.error(scope, message, details);
 }
 
-/** `[Main]` 格式化并脱敏日志文本，移除换行注入与常见凭据字段。 */
+/** `[Main]` 格式化并脱敏日志文本，移除换行注入与常见凭据字段（统一复用共享脱敏规则）。 */
 export function sanitizeLogText(input: string): string {
-  return input
-    .replace(/[\r\n]+/g, ' ')
-    .replace(SENSITIVE_TOKEN_RE, '[REDACTED]')
-    .trim();
+  const singleLine = input.replace(/[\r\n]+/g, ' ').trim();
+  const sharedCleaned = sanitizeDiagnosticText(singleLine).text;
+  return sharedCleaned.replace(SENSITIVE_TOKEN_RE, '[REDACTED]').trim();
 }
 
 function safeStringify(obj: Record<string, unknown>): string {

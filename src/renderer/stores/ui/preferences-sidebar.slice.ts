@@ -259,6 +259,7 @@ type PreferencesSidebarActions = Pick<
   | 'setCommandPaletteOpen'
   | 'toggleCommandPalette'
   | 'setDiagnosticsModalOpen'
+  | 'setExportLogsModalOpen'
   | 'openSettingsModal'
   | 'setSettingsSection'
   | 'setSettingsExtensionsTab'
@@ -922,6 +923,10 @@ export const createPreferencesSidebarSlice: StateCreator<
 
   setDiagnosticsModalOpen: (diagnosticsModalOpen) => {
     set({ diagnosticsModalOpen });
+  },
+
+  setExportLogsModalOpen: (exportLogsModalOpen) => {
+    set({ exportLogsModalOpen });
   },
 
   openSettingsModal: (section, focusRowId) => {

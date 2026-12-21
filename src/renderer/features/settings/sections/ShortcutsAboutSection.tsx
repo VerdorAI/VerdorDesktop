@@ -116,6 +116,7 @@ export const ShortcutsAboutSection: React.FC<ShortcutsAboutSectionProps> = ({ fo
   const localLaunchMode = useUiStore((s) => s.localLaunchMode);
   const setLocalLaunchMode = useUiStore((s) => s.setLocalLaunchMode);
   const setDiagnosticsModalOpen = useUiStore((s) => s.setDiagnosticsModalOpen);
+  const setExportLogsModalOpen = useUiStore((s) => s.setExportLogsModalOpen);
   const setSettingsSection = useUiStore((s) => s.setSettingsSection);
   const pushToast = useUiStore((s) => s.pushToast);
 
@@ -896,6 +897,30 @@ export const ShortcutsAboutSection: React.FC<ShortcutsAboutSectionProps> = ({ fo
               <Activity className="size-4 shrink-0 text-primary" strokeWidth={1.75} />
               <span className="truncate text-[13.5px] font-medium text-foreground">
                 系统诊断与连接自检
+              </span>
+            </span>
+            <ChevronRight className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.75} />
+          </button>
+
+          <button
+            type="button"
+            data-slot="settings-export-logs-btn"
+            data-settings-row-id="settings-row-export-logs"
+            onClick={() => setExportLogsModalOpen(true)}
+            className={cn(
+              '-mx-3 flex min-h-[48px] items-center justify-between gap-3 rounded-lg px-3 py-2.5 text-left tx-fast cursor-pointer hover:bg-accent/40',
+              focusRowId === 'settings-row-export-logs' && 'settings-row-focus-pulse',
+            )}
+          >
+            <span className="flex min-w-0 items-center gap-2.5">
+              <Download className="size-4 shrink-0 text-primary" strokeWidth={1.75} />
+              <span className="min-w-0">
+                <span className="block truncate text-[13.5px] font-medium text-foreground">
+                  导出诊断日志
+                </span>
+                <span className="mt-0.5 block truncate text-[12px] text-muted-foreground">
+                  打包脱敏后的应用与服务运行日志，便于排查问题
+                </span>
               </span>
             </span>
             <ChevronRight className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.75} />

@@ -16,6 +16,9 @@ import type { DeleteModelProviderResponse__Output } from '../gen/verdor/core/v1/
 import type { DeleteProviderAuthResponse__Output } from '../gen/verdor/core/v1/DeleteProviderAuthResponse';
 import type { FetchProviderModelsResponse__Output } from '../gen/verdor/core/v1/FetchProviderModelsResponse';
 import type { GetConfigSummaryResponse__Output } from '../gen/verdor/core/v1/GetConfigSummaryResponse';
+import type { DiagnosticLogFile__Output } from '../gen/verdor/core/v1/DiagnosticLogFile';
+import type { ExportDiagnosticLogsRequest } from '../gen/verdor/core/v1/ExportDiagnosticLogsRequest';
+import type { ExportDiagnosticLogsResponse__Output } from '../gen/verdor/core/v1/ExportDiagnosticLogsResponse';
 import type { GetDiagnosticsResponse__Output } from '../gen/verdor/core/v1/GetDiagnosticsResponse';
 import type { GetIdentityResponse__Output } from '../gen/verdor/core/v1/GetIdentityResponse';
 import type { GetPlatformAICapabilityStatusResponse__Output } from '../gen/verdor/core/v1/GetPlatformAICapabilityStatusResponse';
@@ -54,6 +57,9 @@ export type {
   DeleteProviderAuthResponse__Output,
   FetchProviderModelsResponse__Output,
   GetConfigSummaryResponse__Output,
+  DiagnosticLogFile__Output,
+  ExportDiagnosticLogsRequest,
+  ExportDiagnosticLogsResponse__Output,
   GetDiagnosticsResponse__Output,
   GetIdentityResponse__Output,
   GetPlatformAICapabilityStatusResponse__Output,

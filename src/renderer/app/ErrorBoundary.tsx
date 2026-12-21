@@ -3,6 +3,7 @@
  */
 
 import React from 'react';
+import { recordRendererLog } from '@/lib/rendererLogBuffer';
 import { detectRuntime } from '@/platform/runtime';
 
 // ==============================
@@ -50,6 +51,11 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
 
   /** 记录 React 组件调用栈并通知可选的外部 {@link ErrorBoundaryProps.onError} 回调。 */
   override componentDidCatch(error: Error, errorInfo: React.ErrorInfo): void {
+    recordRendererLog(
+      'error',
+      'error-boundary',
+      `${error.name || 'Error'}: ${error.message || 'Unknown rendering error'}`,
+    );
     this.setState({ componentStack: errorInfo.componentStack ?? '' });
     this.props.onError?.(error, errorInfo);
   }

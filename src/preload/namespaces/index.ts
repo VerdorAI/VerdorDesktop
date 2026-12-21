@@ -41,6 +41,7 @@ export {
   type ConnectionPreloadApi,
 } from './connection.api';
 export { deepLinkApi, type DeepLinkPreloadApi } from './deep-link.api';
+export { diagnosticsApi } from './diagnostics.api';
 export { hubApi, type HubPreloadApi } from './hub.api';
 export { notificationsApi } from './notifications.api';
 export { pluginApi, type PluginPreloadApi } from './plugin.api';

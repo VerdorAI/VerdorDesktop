@@ -13,6 +13,7 @@ import type {
   DesktopBrowserBridge,
   DesktopComputerBridge,
   DesktopDeepLinkBridge,
+  DesktopDiagnosticsBridge,
   DesktopNotificationsBridge,
   DesktopProjectBridge,
   DesktopUpdaterBridge,
@@ -401,6 +402,11 @@ export class ElectronIpcAdapter implements VerdorClient {
   /** 跨平台系统通知与 macOS 刘海灵动岛桥接（透传 `window.verdor.notifications`）。 */
   get notifications(): DesktopNotificationsBridge | undefined {
     return this.bridge.notifications;
+  }
+
+  /** 设置「关于与更新」诊断日志脱敏导出与本机日志目录定位桥接（透传 `window.verdor.diagnostics`）。 */
+  get diagnostics(): DesktopDiagnosticsBridge | undefined {
+    return this.bridge.diagnostics;
   }
 
   /** 获取当前守护进程连接状态快照。 */

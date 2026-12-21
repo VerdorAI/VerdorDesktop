@@ -11,6 +11,7 @@ import type { Transport } from '@connectrpc/connect';
 import { normalizeUpdateChannel } from '@shared/contracts/apis/updater';
 import type {
   AutomationAPI,
+  DesktopDiagnosticsBridge,
   DesktopNotificationsBridge,
   DesktopProjectBridge,
   DesktopUpdaterBridge,
@@ -243,6 +244,7 @@ import { establishWebConnection } from './connection';
 import { WebHubClient } from './hub-client';
 import type { BrowserHubRelaySession, BrowserWebSocketFactory } from './hub-relay-fetch';
 import { WebNotificationsBridge } from './notifications';
+import { WebDiagnosticsBridge } from './diagnostics';
 import * as pluginRpc from './plugin-rpc';
 import { isVirtualRelayUrl, type ConnectEndpointConfig } from './rpc';
 import * as serviceRpc from './service-rpc';
@@ -334,6 +336,9 @@ export class WebConnectAdapter implements VerdorClient {
 
   /** 纯 Web SPA 浏览器原生通知桥接（零自动弹窗索权，仅在用户手势下申请权限）。 */
   readonly notifications: DesktopNotificationsBridge;
+
+  /** 纯 Web SPA 诊断日志脱敏导出与浏览器原生 `.zip` 下载桥接（`design/0077`）。 */
+  readonly diagnostics: DesktopDiagnosticsBridge;
 
   /** 纯静态 Web 运行时不接管操作系统 `verdor://` 自定义协议，诚实降级为 `undefined`。 */
   readonly deepLink: undefined = undefined;
@@ -512,6 +517,20 @@ export class WebConnectAdapter implements VerdorClient {
       now: options.now,
     });
     this.notifications = this.notificationsBridge;
+    this.diagnostics = new WebDiagnosticsBridge({
+      getConnectionState: () => ({
+        ...this.connectionState,
+        harnesses: [...this.connectionState.harnesses],
+      }),
+      isConnected: () =>
+        this.connectionState.status === 'connected' && Boolean(this.connectBaseUrl),
+      exportDaemonLogsRpc: (req) =>
+        serviceRpc.exportDiagnosticLogsViaConnect(this.getEndpointConfig(), req),
+      getDaemonDiagnosticsRpc: () =>
+        serviceRpc.getDiagnosticsViaConnect(this.getEndpointConfig()),
+      getDaemonIdentityRpc: () => serviceRpc.getIdentityViaConnect(this.getEndpointConfig()),
+      now: options.now ? () => new Date(options.now!()) : undefined,
+    });
     this.streamHub.setInternalNoticeObserver((frame) => {
       if (frame.daemonUpdate) {
         this.updaterBridge.handleNoticeFrame(frame);

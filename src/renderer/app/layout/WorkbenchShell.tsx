@@ -16,7 +16,7 @@ import { serializeEditorToMarkup } from '@/features/composer';
 import { DiagnosticsModal } from '@/features/harness-config';
 import { FloatingBoardOverlay, RightSideStack } from '@/features/right-side';
 import { resolveFloatingBoardMetrics } from '@/features/right-side/board/boardPlacement';
-import { SettingsModal } from '@/features/settings';
+import { ExportLogsDialog, SettingsModal } from '@/features/settings';
 import { WorkspaceSidebarPanel } from '@/features/projects';
 import { AutomationSidebarPanel } from '@/features/automation/AutomationSidebarPanel';
 import { ActivityBar, EditSessionModal, SidebarHoverPeek, SidebarPanel } from '@/features/sidebar';
@@ -294,6 +294,7 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
           if (ui.settingsModalOpen) ui.closeSettingsModal();
           if (ui.editSessionModalId) ui.closeEditSessionModal();
           if (ui.diagnosticsModalOpen) ui.setDiagnosticsModalOpen(false);
+          if (ui.exportLogsModalOpen) ui.setExportLogsModalOpen(false);
 
           const focusedDraft = extractFocusedComposerDraft(event.target, pathnameRef.current);
           const sessionStore = useSessionStore.getState();
@@ -333,6 +334,11 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
         handler: (event) => {
           const ui = useUiStore.getState();
           const dismissed = dismissTopmostEscapeLayer([
+            {
+              id: 'export-logs-modal',
+              isActive: () => ui.exportLogsModalOpen,
+              dismiss: () => ui.setExportLogsModalOpen(false),
+            },
             {
               id: 'diagnostics-modal',
               isActive: () => ui.diagnosticsModalOpen,
@@ -775,6 +781,7 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
       <EditSessionModal />
       <SettingsModal activityBar={<ActivityBar settings />} />
       <DiagnosticsModal />
+      <ExportLogsDialog />
       <ToastViewport />
     </div>
     </ArchiveProvider>

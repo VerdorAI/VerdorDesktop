@@ -91,6 +91,7 @@ export const useUiStore = create<UiStoreState>((set, get, api) => ({
 
   commandPaletteOpen: false,
   diagnosticsModalOpen: false,
+  exportLogsModalOpen: false,
   settingsModalOpen: false,
   settingsActiveSection: 'appearance',
   settingsExtensionsTab: 'plugins',
@@ -187,6 +188,7 @@ export const useUiStore = create<UiStoreState>((set, get, api) => ({
       inspectorWidth: RIGHT_BASE_WIDTH_DEFAULT,
       commandPaletteOpen: false,
       diagnosticsModalOpen: false,
+      exportLogsModalOpen: false,
       settingsModalOpen: false,
       settingsActiveSection: 'appearance',
       settingsExtensionsTab: 'plugins',

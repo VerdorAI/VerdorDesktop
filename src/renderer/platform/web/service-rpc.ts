@@ -121,6 +121,8 @@ import {
   type DetachProjectMountInput,
   type DiscardWorkspaceFilesInput,
   type DiscardWorkspaceFilesResponse__Output,
+  type ExportDiagnosticLogsRequest,
+  type ExportDiagnosticLogsResponse__Output,
   type FetchProviderModelsInput,
   type FetchProviderModelsResponse__Output,
   type ForkSessionInput,
@@ -2940,6 +2942,20 @@ export async function getDiagnosticsViaConnect(
   endpoint: ConnectEndpointConfig,
 ): Promise<GetDiagnosticsResponse__Output> {
   return invokeConnectUnary(endpoint, 'verdor.core.v1.ConfigService', 'GetDiagnostics', {});
+}
+
+/** 拉取远端节点脱敏后的运行日志、近期插件日志与诊断摘要（design/0077）。 @internal */
+export async function exportDiagnosticLogsViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req: ExportDiagnosticLogsRequest = {},
+): Promise<ExportDiagnosticLogsResponse__Output> {
+  return invokeConnectUnary(endpoint, 'verdor.core.v1.ConfigService', 'ExportDiagnosticLogs', {
+    sinceUnixMs: String(req.sinceUnixMs ?? 0),
+    maxTotalBytes: req.maxTotalBytes ?? 0,
+    includePluginLogs: Boolean(req.includePluginLogs),
+    includeDiagnostics: Boolean(req.includeDiagnostics),
+    maskHomeDir: Boolean(req.maskHomeDir),
+  });
 }
 
 // ==============================

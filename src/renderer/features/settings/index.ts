@@ -17,6 +17,10 @@ export {
   useSettingsInnerEscape,
   type SettingsModalProps,
 } from './SettingsModal';
+export {
+  ExportLogsDialog,
+  type ExportLogsDialogProps,
+} from './components/ExportLogsDialog';
 export { SettingsNav, type SettingsNavProps } from './SettingsNav';
 export {
   LiveAtelierDeskPreview,

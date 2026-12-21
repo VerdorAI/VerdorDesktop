@@ -180,3 +180,15 @@ export type { ControlBackgroundRequest, ControlBackgroundRequest__Output } from 
 export type { GetConfigSummaryResponse, GetConfigSummaryResponse__Output } from './gen/verdor/core/v1/GetConfigSummaryResponse';
 export type { GetIdentityResponse, GetIdentityResponse__Output } from './gen/verdor/core/v1/GetIdentityResponse';
 export type { GetDiagnosticsResponse, GetDiagnosticsResponse__Output } from './gen/verdor/core/v1/GetDiagnosticsResponse';
+export type {
+  ExportDiagnosticLogsRequest,
+  ExportDiagnosticLogsRequest__Output,
+} from './gen/verdor/core/v1/ExportDiagnosticLogsRequest';
+export type {
+  DiagnosticLogFile,
+  DiagnosticLogFile__Output,
+} from './gen/verdor/core/v1/DiagnosticLogFile';
+export type {
+  ExportDiagnosticLogsResponse,
+  ExportDiagnosticLogsResponse__Output,
+} from './gen/verdor/core/v1/ExportDiagnosticLogsResponse';
