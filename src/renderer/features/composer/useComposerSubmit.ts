@@ -12,6 +12,7 @@ import {
   markPendingGenieMessage,
 } from '@/components/ui/magic-send-genie';
 import { getVerdorClient } from '@/platform/runtime';
+import { presentError } from '@/lib/presentError';
 import { useProjectStore } from '@/stores/project.store';
 import { useArchiveActions } from '@/features/archive/ArchiveProvider';
 import { useArchiveStore } from '@/stores/archive.store';
@@ -491,7 +492,7 @@ export function useComposerSubmit({
               }
               return 'sent';
             } catch (err) {
-              pushToast(err instanceof Error ? err.message : '扩展指令执行失败', 'error');
+              pushToast(presentError(err, '扩展指令执行失败').message, 'error');
               return 'failed';
             }
           }
@@ -645,7 +646,7 @@ export function useComposerSubmit({
             if (isAuthRequiredError(err)) {
               onAuthRequired?.(err);
             }
-            pushToast(err instanceof Error ? err.message : '发起新对话失败', 'error');
+            pushToast(presentError(err, '发起新对话失败').message, 'error');
             return 'failed';
           }
         }
@@ -699,7 +700,7 @@ export function useComposerSubmit({
           if (isAuthRequiredError(err)) {
             onAuthRequired?.(err);
           }
-          pushToast(err instanceof Error ? err.message : '创建会话失败', 'error');
+          pushToast(presentError(err, '创建会话失败').message, 'error');
           return 'failed';
         }
       }
@@ -729,7 +730,7 @@ export function useComposerSubmit({
           if (isAuthRequiredError(err)) {
             onAuthRequired?.(err);
           }
-          pushToast(err instanceof Error ? err.message : '执行斜杠命令失败', 'error');
+          pushToast(presentError(err, '执行斜杠命令失败').message, 'error');
           return 'failed';
         }
       }
@@ -932,7 +933,9 @@ export function useComposerSubmit({
           removeSentQuotes();
           clearSentExternalFiles();
           if (reconciled.operationState === 'COMMAND_OPERATION_STATE_FAILED') {
-            const detail = reconciled.message || (err instanceof Error ? err.message : String(err));
+            const detail = reconciled.message
+              ? presentError(reconciled.message).message
+              : presentError(err, '消息已保存，但执行启动失败').message;
             pushToast(detail || '消息已保存，但执行启动失败，请重试', 'error');
             return 'failed';
           }
@@ -967,9 +970,11 @@ export function useComposerSubmit({
         if (isAuthRequiredError(err) && (!hasExternalFiles || matchesDraft())) {
           onAuthRequired?.(err);
         }
-        const detail = err instanceof Error ? err.message : String(err);
+        const presented = presentError(err).message;
         pushToast(
-          isQueuedIntent ? `投递结果未知，草稿已保留，请先核对会话：${detail}` : detail || '发送消息失败',
+          isQueuedIntent
+            ? `投递结果未知，草稿已保留，请先核对会话：${presented}`
+            : presented || '发送消息失败',
           isQueuedIntent ? 'warning' : 'error',
         );
         if (!isQueuedIntent) {

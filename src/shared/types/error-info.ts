@@ -345,7 +345,19 @@ export function deserializeStructuredIpcError(err: unknown): Error {
  * 从任意错误实例提取 Daemon 权威挂载的完整结构化 `ErrorInfo`（兼容直接属性与 IPC 编码标记）。
  */
 export function extractStructuredErrorInfo(err: unknown): StructuredErrorInfo | undefined {
-  if (!err || typeof err !== 'object') return undefined;
+  if (!err) return undefined;
+  if (typeof err === 'string') {
+    const { envelope } = parseIpcErrorEnvelopeFromMessage(err);
+    if (envelope?.r) {
+      return {
+        reason: envelope.r,
+        domain: envelope.d ?? '',
+        ...(envelope.m ? { metadata: envelope.m } : {}),
+      };
+    }
+    return undefined;
+  }
+  if (typeof err !== 'object') return undefined;
   const fields = err as ErrorWithStructuredInfo;
   if (typeof fields.errorReason === 'string' && fields.errorReason.trim()) {
     const metadata = sanitizeErrorMetadata(fields.errorMetadata);

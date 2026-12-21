@@ -138,13 +138,13 @@ export function presentError(error: unknown, action?: string, streamCode?: strin
     };
   }
   // 将守护进程重启/关闭导致的中断码映射为自然中文提示，严禁裸工程下划线代号直出 L0–L2（BUG 0181 / spec/0007）。
-  if (lowerText === 'daemon_restarted_interrupted') {
+  if (lowerText.includes('daemon_restarted_interrupted')) {
     return {
       message: '上次回复因服务重启而中断，请重新发送或继续对话',
       detail: 'INTERRUPTED · daemon_restarted_interrupted',
     };
   }
-  if (lowerText === 'daemon_shutdown_interrupted') {
+  if (lowerText.includes('daemon_shutdown_interrupted')) {
     return {
       message: '上次回复因服务关闭而中断，请重新发送或继续对话',
       detail: 'INTERRUPTED · daemon_shutdown_interrupted',

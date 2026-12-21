@@ -68,6 +68,7 @@ import {
   type SuggestSessionTagsResponse__Output,
   type UpdateSessionMetadataInput,
   type ErrorWithStructuredInfo,
+  serializeStructuredIpcError,
   type UpsertSessionRightSideStateInput,
   type UpsertSessionRightSideStateResult,
   type UpsertTagDefinitionInput,
@@ -233,7 +234,7 @@ export class SessionRpcService {
         typeof grpcCode === 'number' ? String(grpc.status[grpcCode] ?? grpcCode) : undefined;
       finish({
         done: true,
-        error: wrapped.message,
+        error: serializeStructuredIpcError(wrapped).message,
         errorCode: codeName,
       });
     });
@@ -1399,7 +1400,7 @@ export class SessionRpcService {
         typeof grpcCode === 'number' ? String(grpc.status[grpcCode] ?? grpcCode) : undefined;
       finish({
         done: true,
-        error: wrapped.message,
+        error: serializeStructuredIpcError(wrapped).message,
         errorCode: codeName,
       });
     });

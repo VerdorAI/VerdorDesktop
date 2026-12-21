@@ -382,7 +382,44 @@ export function hydrateSessionSnapshot(
   // 若存在 recentEvents，按 BigInt seq 升序排序后幂等重放，还原尚未固化到 assistant 消息中的活跃轮工具与流式进度。
   if (snapshot.recentEvents && snapshot.recentEvents.length > 0) {
     const authoritativeSnapshotSeq = snapshot.latestSeq || snapshot.session?.latestSeq || '0';
-    const persistedTurnIds = new Set(committedTurns.map((turn) => turn.turnId));
+    // BUG 0181：若某条中断/失败轮次在崩溃前已将工具调用、思考或流式正文写入 events 表，
+    // 但尚未固化 assistant 消息到 messages 表，允许从 recentEvents 重放还原该轮的完整内容，
+    // 防止被 persistedTurnIds 吞掉后反向误报「消息未能送达」。
+    const streamContentTurnIds = new Set<string>();
+    for (const ev of snapshot.recentEvents) {
+      if (
+        ev.turnId &&
+        (ev.event === 'thinkingDelta' ||
+          ev.event === 'textDelta' ||
+          ev.event === 'toolCallStarted' ||
+          ev.event === 'toolCallDelta' ||
+          ev.event === 'toolCallCompleted' ||
+          ev.event === 'approvalRequested')
+      ) {
+        streamContentTurnIds.add(ev.turnId);
+      }
+    }
+    const rehydrateInterruptedTurnMeta = new Map<string, TimelineTurn>();
+    const persistedTurnIds = new Set<string>();
+    for (const turn of committedTurns) {
+      const hasNonUserContent = turn.items.some(
+        (item) =>
+          item.kind === 'assistant' ||
+          item.kind === 'thinking' ||
+          item.kind === 'tool_call' ||
+          item.kind === 'approval_resolved',
+      );
+      if (
+        !hasNonUserContent &&
+        (turn.status === 'failed' || turn.status === 'aborted') &&
+        streamContentTurnIds.has(turn.turnId)
+      ) {
+        rehydrateInterruptedTurnMeta.set(turn.turnId, turn);
+      } else {
+        persistedTurnIds.add(turn.turnId);
+      }
+    }
+    let activeRehydrateTurnId: string | null = null;
     const persistedMessageIds = new Set<string>();
     const persistedUserTurnIds = new Set<string>();
     let maxPersistedActiveTurnSeq = '0';
@@ -436,6 +473,7 @@ export function hydrateSessionSnapshot(
           isWithinAuthoritativeSnapshot &&
           Boolean(frameTurnId) &&
           !persistedTurnIds.has(frameTurnId) &&
+          !rehydrateInterruptedTurnMeta.has(frameTurnId) &&
           !(isLiveRunning && frameTurnId === sessionActiveTurnId);
 
         // 严格隔离早于当前持久化消息窗口（seq < oldestMessageSeq）或已在快照内被软归档的非活跃轮次事件：
@@ -673,6 +711,28 @@ export function hydrateSessionSnapshot(
         }
       }
 
+      if (
+        frameTurnId &&
+        rehydrateInterruptedTurnMeta.has(frameTurnId) &&
+        frame.event !== 'userTurnCommitted' &&
+        state.activeTurn?.turnId !== frameTurnId
+      ) {
+        const placeholderIdx = state.committedTurns.findIndex((t) => t.turnId === frameTurnId);
+        if (placeholderIdx >= 0) {
+          const placeholder = state.committedTurns[placeholderIdx]!;
+          state = {
+            ...state,
+            committedTurns: state.committedTurns.filter((_, idx) => idx !== placeholderIdx),
+            activeTurn: {
+              ...placeholder,
+              status: 'running',
+              settledUnixMs: undefined,
+            },
+          };
+          activeRehydrateTurnId = frameTurnId;
+        }
+      }
+
       if (frame.event === 'sessionRolledBack') {
         replayedRollbackInSnapshot = true;
       } else if (
@@ -683,6 +743,25 @@ export function hydrateSessionSnapshot(
         replayedRollbackInSnapshot = false;
       }
       state = applySessionFrame(state, frame, true);
+      if (frame.event === 'turnSettled' && frameTurnId && frameTurnId === activeRehydrateTurnId) {
+        activeRehydrateTurnId = null;
+      }
+    }
+    if (activeRehydrateTurnId && state.activeTurn?.turnId === activeRehydrateTurnId) {
+      const meta = rehydrateInterruptedTurnMeta.get(activeRehydrateTurnId);
+      const terminalStatus: 'failed' | 'aborted' = meta?.status === 'aborted' ? 'aborted' : 'failed';
+      const settledTurn: TimelineTurn = {
+        ...state.activeTurn,
+        status: terminalStatus,
+        items: settleRunningItemsForTerminalTurn(state.activeTurn.items, terminalStatus),
+        settledUnixMs: meta?.settledUnixMs ?? state.activeTurn.settledUnixMs,
+        ...(meta?.errorMessage ? { errorMessage: meta.errorMessage } : {}),
+      };
+      state = {
+        ...state,
+        committedTurns: [...state.committedTurns, settledTurn],
+        activeTurn: null,
+      };
     }
     if (state.activeTurn?.status === 'running' && state.lastFrameReceivedUnixMs === undefined) {
       state = {

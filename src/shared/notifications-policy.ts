@@ -257,10 +257,14 @@ export function buildNotificationFromNotice(
         (n as { previewSummary?: string }).previewSummary ?? '',
         120,
       );
-      const errSummary = truncateText(
-        (n as { errorSummary?: string }).errorSummary ?? '',
-        120,
-      );
+      const rawErrSummary = String((n as { errorSummary?: string }).errorSummary ?? '').trim();
+      const lowerErrSummary = rawErrSummary.toLowerCase();
+      const normalizedErrSummary = lowerErrSummary.includes('daemon_restarted_interrupted')
+        ? '上次回复因服务重启而中断，点击查看并重试'
+        : lowerErrSummary.includes('daemon_shutdown_interrupted')
+          ? '上次回复因服务关闭而中断，点击查看并重试'
+          : rawErrSummary;
+      const errSummary = truncateText(normalizedErrSummary, 120);
 
       if (isCompleted) {
         return {

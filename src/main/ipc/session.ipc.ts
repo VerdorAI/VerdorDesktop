@@ -56,7 +56,7 @@ export function registerSessionIpc(manager: ConnectionManager): string[] {
   const activeContinuationSummaryStreams = new Map<string, () => void>();
 
   ipcMain.handle(IPC_INVOKE.sessionCreate, (_evt, req: CreateSessionInput) =>
-    bridge.createSession(req),
+    withStructuredIpcError(bridge.createSession(req)),
   );
   ipcMain.handle(
     IPC_INVOKE.sessionCreateStreamStart,
@@ -189,7 +189,7 @@ export function registerSessionIpc(manager: ConnectionManager): string[] {
     bridge.unwatchSession(sessionId);
   });
   ipcMain.handle(IPC_INVOKE.sessionSendCommand, (_evt, req: SendSessionCommandInput) =>
-    bridge.sendSessionCommand(req),
+    withStructuredIpcError(bridge.sendSessionCommand(req)),
   );
   ipcMain.handle(IPC_INVOKE.sessionGetCommandResult, (_evt, req: GetSessionCommandResultInput) =>
     bridge.getSessionCommandResult(req),
@@ -208,7 +208,7 @@ export function registerSessionIpc(manager: ConnectionManager): string[] {
     bridge.listSessionForkPoints(sessionId),
   );
   ipcMain.handle(IPC_INVOKE.sessionFork, (_evt, req: ForkSessionInput) =>
-    bridge.forkSession(req),
+    withStructuredIpcError(bridge.forkSession(req)),
   );
   ipcMain.handle(IPC_INVOKE.sessionRollback, (_evt, req: RollbackSessionInput) =>
     withStructuredIpcError(bridge.rollbackSession(req)),
@@ -223,7 +223,7 @@ export function registerSessionIpc(manager: ConnectionManager): string[] {
     bridge.getTurnCheckpointDiff(req),
   );
   ipcMain.handle(IPC_INVOKE.sessionPrepareContinuation, (_evt, req: PrepareContinuationInput) =>
-    bridge.prepareContinuation(req),
+    withStructuredIpcError(bridge.prepareContinuation(req)),
   );
   ipcMain.handle(
     IPC_INVOKE.sessionReadContinuationPreview,
@@ -284,7 +284,7 @@ export function registerSessionIpc(manager: ConnectionManager): string[] {
     },
   );
   ipcMain.handle(IPC_INVOKE.sessionCommitContinuation, (_evt, req: CommitContinuationInput) =>
-    bridge.commitContinuation(req),
+    withStructuredIpcError(bridge.commitContinuation(req)),
   );
   ipcMain.handle(IPC_INVOKE.sessionGetContinuation, (_evt, req: GetContinuationInput) =>
     bridge.getContinuation(req),

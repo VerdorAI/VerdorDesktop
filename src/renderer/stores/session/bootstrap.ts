@@ -11,6 +11,7 @@
  */
 
 import {
+  deserializeStructuredIpcError,
   normalizeSessionSummary,
   type BootstrapAuthRequiredEvent__Output,
   type BootstrapStepEvent__Output,
@@ -254,7 +255,8 @@ export function runSessionBootstrapStream(
       }
       if (envelope.error && envelope.errorCode !== 'CANCELLED') {
         settled = true;
-        handlers.onError(Object.assign(new Error(envelope.error), { code: envelope.errorCode }));
+        const restored = deserializeStructuredIpcError(new Error(envelope.error));
+        handlers.onError(Object.assign(restored, { code: envelope.errorCode }));
       } else if (!settled && !cancelled) {
         settled = true;
         handlers.onError(new Error('会话引导流提前结束，未返回就绪确认'));

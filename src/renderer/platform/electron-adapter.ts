@@ -566,7 +566,9 @@ export class ElectronIpcAdapter implements VerdorClient {
 
   /** 在指定工作区创建新的 Agent 会话。 */
   createSession(req: CreateSessionInput): Promise<SessionSummary__Output> {
-    return this.bridge.createSession(req);
+    return this.bridge.createSession(req).catch((err) => {
+      throw deserializeStructuredIpcError(err);
+    });
   }
 
   /** 发起流式冷启动建会；旧版 Preload 缺少该桥接方法时发送 `UNIMPLEMENTED` 降级信号。 */
@@ -759,7 +761,9 @@ export class ElectronIpcAdapter implements VerdorClient {
 
   /** 向指定会话发送对话、插话、审批决策或斜杠命令。 */
   sendSessionCommand(req: SendSessionCommandInput): Promise<SendSessionCommandResponse__Output> {
-    return this.bridge.sendSessionCommand(req);
+    return this.bridge.sendSessionCommand(req).catch((err) => {
+      throw deserializeStructuredIpcError(err);
+    });
   }
 
   /** 按 clientCmdId 查询权威命令受理与执行状态（BUG 0106）。 */
@@ -815,7 +819,9 @@ export class ElectronIpcAdapter implements VerdorClient {
   /** 从指定历史锚点或分支末梢创建平行顶层分叉会话。 */
   forkSession(req: ForkSessionInput): Promise<ForkSessionResponse__Output> {
     if (typeof this.bridge.forkSession === 'function') {
-      return this.bridge.forkSession(req);
+      return this.bridge.forkSession(req).catch((err) => {
+        throw deserializeStructuredIpcError(err);
+      });
     }
     return Promise.reject(new Error('当前连接暂不支持从历史位置分叉对话'));
   }
@@ -867,7 +873,9 @@ export class ElectronIpcAdapter implements VerdorClient {
     req: PrepareContinuationInput,
   ): Promise<PrepareContinuationResponse__Output> {
     if (typeof this.bridge.prepareContinuation === 'function') {
-      return this.bridge.prepareContinuation(req);
+      return this.bridge.prepareContinuation(req).catch((err) => {
+        throw deserializeStructuredIpcError(err);
+      });
     }
     return Promise.reject(new Error('UNIMPLEMENTED: SessionService.PrepareContinuation'));
   }
@@ -921,7 +929,9 @@ export class ElectronIpcAdapter implements VerdorClient {
     req: CommitContinuationInput,
   ): Promise<CommitContinuationResponse__Output> {
     if (typeof this.bridge.commitContinuation === 'function') {
-      return this.bridge.commitContinuation(req);
+      return this.bridge.commitContinuation(req).catch((err) => {
+        throw deserializeStructuredIpcError(err);
+      });
     }
     return Promise.reject(new Error('UNIMPLEMENTED: SessionService.CommitContinuation'));
   }
