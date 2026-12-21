@@ -10,7 +10,8 @@
 import * as React from 'react';
 import { ChevronRight } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { parseYamlEntries, type ParsedEditorFrontmatter } from '../serializer';
+import { parseFrontmatterEntries } from '@/components/markdown/frontmatter';
+import type { ParsedEditorFrontmatter } from '../serializer';
 
 export interface FrontmatterEditorCardProps {
   readonly frontmatter: ParsedEditorFrontmatter;
@@ -57,15 +58,18 @@ export function FrontmatterEditorCard({
   const commitYaml = React.useCallback(
     (nextRaw: string) => {
       if (nextRaw === frontmatter.raw) return;
-      const parsed = parseYamlEntries(nextRaw.split('\n')) ?? frontmatter.entries;
+      const format = frontmatter.format ?? 'yaml';
+      const delimiter = format === 'toml' ? '+++' : '---';
+      const parsed = parseFrontmatterEntries(nextRaw, format) ?? frontmatter.entries;
       onChange({
-        rawBlock: `---\n${nextRaw.trimEnd()}\n---\n\n`,
+        rawBlock: `${delimiter}\n${nextRaw.trimEnd()}\n${delimiter}\n\n`,
         raw: nextRaw,
         entries: parsed,
+        format,
         modified: true,
       });
     },
-    [frontmatter.entries, frontmatter.raw, onChange],
+    [frontmatter.entries, frontmatter.format, frontmatter.raw, onChange],
   );
 
   if (frontmatter.entries.length === 0) return null;

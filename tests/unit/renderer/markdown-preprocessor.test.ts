@@ -47,6 +47,97 @@ describe('Markdown 预处理器（preprocessor）', () => {
     const nonYamlRes = preprocessMarkdown(nonYaml, fileReader);
     expect(nonYamlRes.meta.frontmatter).toBeNull();
     expect(nonYamlRes.markdown).toContain('这是一段普通文本不是 YAML');
+
+    // 仅含 Markdown 标题夹在两条分割线之间不得误判为注释空 Frontmatter 而吞掉标题
+    const hrHeading = '---\n# 这是被分割线夹住的一级标题\n---\n\n正文';
+    const hrHeadingRes = preprocessMarkdown(hrHeading, fileReader);
+    expect(hrHeadingRes.meta.frontmatter).toBeNull();
+    expect(hrHeadingRes.markdown).toContain('# 这是被分割线夹住的一级标题');
+  });
+
+  it('兼容对象数组、嵌套映射、多行块标量、零缩进列表、UTF-8 BOM、超过 40 行与 TOML +++（BUG 0171）', () => {
+    const complexYaml = [
+      '\uFEFF---  ',
+      'id: doc-0171',
+      'title: "知识库：复杂 Frontmatter 验证"',
+      '作者: 筱锋',
+      'tags:',
+      '- desktop',
+      '- hover-card',
+      'relations:',
+      '  - type: related_to',
+      '    target: docs/design/0015.md',
+      '    note: 悬浮预览设计',
+      '  - type: supersedes',
+      '    target: docs/design/0001.md',
+      'metadata:',
+      '  version: 2',
+      '  owner:',
+      '    team: core',
+      'description: |',
+      '  第一行说明文字',
+      '  第二行保留换行',
+      'summary: >-',
+      '  折叠段第一句',
+      '  折叠段第二句',
+      'keywords: [',
+      '  "markdown, yaml",',
+      '  "frontmatter"',
+      ']',
+      '...',
+      '',
+      '# 文档真正标题',
+      '',
+      '正文内容。',
+    ].join('\r\n');
+
+    const res = preprocessMarkdown(complexYaml, getMarkdownProfileConfig('file-hover'));
+    expect(res.meta.frontmatter).not.toBeNull();
+    expect(res.meta.frontmatter?.format).toBe('yaml');
+    const byKey = new Map(res.meta.frontmatter!.entries.map((e) => [e.key, e]));
+    expect(byKey.get('id')?.value).toBe('doc-0171');
+    expect(byKey.get('作者')?.value).toBe('筱锋');
+    expect(byKey.get('tags')?.value).toEqual(['desktop', 'hover-card']);
+    expect(byKey.get('relations')?.rawValue).toContain('type: related_to');
+    expect(byKey.get('relations')?.rawValue).toContain('target: docs/design/0015.md');
+    expect(byKey.get('metadata')?.rawValue).toContain('team: core');
+    expect(byKey.get('description')?.value).toBe('第一行说明文字\n第二行保留换行');
+    expect(byKey.get('summary')?.value).toBe('折叠段第一句 折叠段第二句');
+    expect(byKey.get('keywords')?.value).toEqual(['markdown, yaml', 'frontmatter']);
+    expect(res.markdown.trim()).toBe('# 文档真正标题\n\n正文内容。');
+
+    // 超过 40 行（如 55 行）的 Frontmatter 依然稳定识别
+    const largeLines = ['---'];
+    for (let idx = 1; idx <= 55; idx += 1) {
+      largeLines.push(`field_${idx}: value_${idx}`);
+    }
+    largeLines.push('---', '', '# 大属性文档');
+    const largeRes = preprocessMarkdown(largeLines.join('\n'), fileReader);
+    expect(largeRes.meta.frontmatter?.entries).toHaveLength(55);
+    expect(largeRes.markdown.trim()).toBe('# 大属性文档');
+
+    // TOML +++ Frontmatter 支持
+    const tomlDoc = [
+      '+++',
+      'title = "Hugo TOML 文档"',
+      'tags = ["toml", "preview"]',
+      '[extra]',
+      'toc = true',
+      '+++',
+      '',
+      '# TOML 正文',
+    ].join('\n');
+    const tomlRes = preprocessMarkdown(tomlDoc, fileReader);
+    expect(tomlRes.meta.frontmatter?.format).toBe('toml');
+    expect(tomlRes.meta.frontmatter?.entries.map((e) => e.key)).toEqual(['title', 'tags', 'extra']);
+    expect(tomlRes.markdown.trim()).toBe('# TOML 正文');
+
+    // 空 Frontmatter 块剥离且不残留 <hr>
+    const emptyFm = '---\n---\n\n# 空头文档';
+    const emptyRes = preprocessMarkdown(emptyFm, fileReader);
+    expect(emptyRes.meta.frontmatter).not.toBeNull();
+    expect(emptyRes.meta.frontmatter?.entries).toEqual([]);
+    expect(emptyRes.markdown.trim()).toBe('# 空头文档');
   });
 
   it('正确转译 5 类 GFM Alerts 与自定义标题，并严格隔离围栏代码块内部示例', () => {

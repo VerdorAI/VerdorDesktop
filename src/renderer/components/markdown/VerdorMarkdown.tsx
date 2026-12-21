@@ -87,6 +87,7 @@ export const VerdorMarkdown = React.memo(function VerdorMarkdown({
   scaleOverride,
   onQuoteCodeLines,
   onDocumentMetaChange,
+  inert = false,
   className,
 }: VerdorMarkdownProps) {
   const profile = getMarkdownProfileConfig(profileId);
@@ -319,7 +320,12 @@ export const VerdorMarkdown = React.memo(function VerdorMarkdown({
       )}
     >
       {preprocessed.meta.frontmatter ? (
-        <FrontmatterCard frontmatter={preprocessed.meta.frontmatter} className="mb-3.5" />
+        <FrontmatterCard
+          frontmatter={preprocessed.meta.frontmatter}
+          variant={profile.id === 'file-hover' ? 'compact' : 'default'}
+          inert={inert}
+          className={profile.id === 'file-hover' ? 'mb-2.5' : 'mb-3.5'}
+        />
       ) : null}
 
       <div ref={bodyRef} data-verdor-md-body="">

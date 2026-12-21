@@ -60,20 +60,30 @@ export interface MarkdownProfileConfig {
 // 导出预处理产物、元信息与组件 Props 契约
 // ==============================
 
-/** 解析后的 YAML Frontmatter 结构化元数据条目。 */
+/** Frontmatter 源格式标识（YAML `---` 或 TOML `+++`）。 */
+export type FrontmatterFormat = 'yaml' | 'toml';
+
+/** 解析后的 YAML / TOML Frontmatter 结构化元数据条目。 */
 export interface FrontmatterEntry {
-  /** 键名（已去首尾空白）。 */
+  /** 键名（已去首尾空白与成对引号）。 */
   readonly key: string;
   /** 标量字符串或字符串列表值。 */
   readonly value: string | readonly string[];
+  /**
+   * 可选保留原始缩进与换行的复杂值片段（如对象数组、嵌套映射、多行块标量或 TOML 子表）。
+   * 展开查看时优先以此保留原始结构展示，避免压平成单行文本。
+   */
+  readonly rawValue?: string;
 }
 
-/** 文档顶部合法 YAML Frontmatter 解析结果。 */
+/** 文档顶部合法 YAML / TOML Frontmatter 解析结果。 */
 export interface ParsedFrontmatter {
-  /** 原始 Frontmatter 文本（不含起止 `---` 分隔行）。 */
+  /** 原始 Frontmatter 文本（不含起止 `---` / `+++` 分隔行）。 */
   readonly raw: string;
   /** 解析出的键值列表。 */
   readonly entries: readonly FrontmatterEntry[];
+  /** 源格式标识（默认 `'yaml'`，支持 `'toml'`）。 */
+  readonly format?: FrontmatterFormat;
 }
 
 /** 供文件精读目录大纲（TOC）使用的标题节点。 */
@@ -126,6 +136,8 @@ export interface VerdorMarkdownProps {
   readonly onQuoteCodeLines?: (startLine: number, endLine: number, snippet: string) => void;
   /** 供外层获取抽取出的目录大纲与 Frontmatter 元数据。 */
   readonly onDocumentMetaChange?: (meta: MarkdownDocumentMeta) => void;
+  /** 是否处于只读惰性态（如右键菜单内置预览，禁用 Frontmatter 展开按钮等交互）。 */
+  readonly inert?: boolean;
   /** 容器补充样式类名。 */
   readonly className?: string;
 }

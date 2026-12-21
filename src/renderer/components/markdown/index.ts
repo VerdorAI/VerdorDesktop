@@ -25,6 +25,7 @@ export { MARKDOWN_PROFILES, getMarkdownProfileConfig } from './profiles';
 export type {
   CodeFenceMeta,
   FrontmatterEntry,
+  FrontmatterFormat,
   MarkdownAlertKind,
   MarkdownDocumentMeta,
   MarkdownProfileConfig,
@@ -39,6 +40,14 @@ export type {
 // 导出预处理、流速控制与独立块组件
 // ==============================
 
+export {
+  MAX_FRONTMATTER_SCAN_LINES,
+  extractFrontmatterDocument,
+  parseFrontmatterEntries,
+  parseTomlFrontmatterEntries,
+  parseYamlFrontmatterEntries,
+  type ExtractedFrontmatterDocument,
+} from './frontmatter';
 export {
   VERDOR_FENCE_META_DELIMITER,
   decodeFenceMetaPayload,
@@ -79,7 +88,11 @@ export {
   parseCodeFenceMeta,
   type FencedCodeRouterProps,
 } from './blocks/FencedCodeRouter';
-export { FrontmatterCard, type FrontmatterCardProps } from './blocks/FrontmatterCard';
+export {
+  FrontmatterCard,
+  type FrontmatterCardProps,
+  type FrontmatterCardVariant,
+} from './blocks/FrontmatterCard';
 export {
   SafeMarkdownImage,
   resolveSafeMarkdownImageTarget,

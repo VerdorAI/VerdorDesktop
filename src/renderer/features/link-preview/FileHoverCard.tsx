@@ -20,7 +20,7 @@ import {
 } from '@/components/code-editor/languages/detect';
 import { DiffViewer } from '@/components/common/DiffViewer';
 import { MountLabel } from '@/components/common/MountLabel';
-import { VerdorMarkdown } from '@/components/markdown';
+import { VerdorMarkdown, extractFrontmatterDocument } from '@/components/markdown';
 import { StatusMicroBadge } from '@/components/ui/status-badge';
 import { getFilePreviewKind } from '@/features/right-side/files/filePreview';
 import { cn } from '@/lib/utils';
@@ -538,6 +538,12 @@ export function FileHoverCard({
     if (!isMarkdownRender || !previewWindow || previewWindow.lines.length === 0) return '';
     return closeDanglingMarkdownFences(previewWindow.lines.map((line) => line.text).join('\n'));
   }, [isMarkdownRender, previewWindow]);
+
+  const hasCollapsedFrontmatter = React.useMemo(() => {
+    if (!isMarkdownRender || !renderedMarkdown) return false;
+    const extracted = extractFrontmatterDocument(renderedMarkdown);
+    return extracted !== null && extracted.frontmatter.entries.length > 0;
+  }, [isMarkdownRender, renderedMarkdown]);
 
   const markdownPathContext = React.useMemo(() => {
     if (!isMarkdownFile) return null;
@@ -1155,6 +1161,7 @@ export function FileHoverCard({
                       content={closeDanglingMarkdownFences(item.block.raw)}
                       workspaceRoot={markdownPathContext?.workspaceRoot}
                       baseDir={markdownPathContext?.baseDir}
+                      inert={inert}
                     />
                   </div>
                 );
@@ -1255,13 +1262,15 @@ export function FileHoverCard({
                 content={renderedMarkdown}
                 workspaceRoot={markdownPathContext?.workspaceRoot}
                 baseDir={markdownPathContext?.baseDir}
+                inert={inert}
               />
             </div>
             <div className="flex items-center justify-between gap-2 px-3 py-1.5 text-[11px] text-muted-foreground tabular">
-              <span>
+              <span className="truncate">
                 {previewWindow.truncatedByLines || previewWindow.truncatedByChars
                   ? `已渲染第 ${previewWindow.startLine}–${previewWindow.endLine} 行 / 共 ${previewWindow.totalLines} 行`
                   : `共 ${previewWindow.totalLines} 行 · 已直出排版`}
+                {hasCollapsedFrontmatter ? ' · 已收拢元数据' : ''}
               </span>
               <span className="shrink-0">Markdown 文档</span>
             </div>

@@ -145,4 +145,58 @@ describe('markdown-editor serializer (design/0055 / plan/0056)', () => {
     expect(matchedV3.orphaned).toHaveLength(1);
     expect(extractHeadingsFromDoc(parsedV3.doc)).toHaveLength(1);
   });
+
+  it('无损往返含对象数组、嵌套映射、块标量与 TOML +++ 的复杂 Frontmatter（BUG 0171）', () => {
+    const complexYamlDoc = [
+      '---',
+      'title: 知识图谱卡片',
+      'relations:',
+      '  - type: related_to',
+      '    target: docs/spec.md',
+      'metadata:',
+      '  version: 3',
+      'description: |-',
+      '  多行摘要第一行',
+      '  多行摘要第二行',
+      '---',
+      '',
+      '# 正文主标题',
+      '',
+      '第一段正文。',
+      '',
+    ].join('\n');
+
+    const parsedYaml = parseMarkdownToEditorDoc(complexYamlDoc);
+    expect(parsedYaml.frontmatter).not.toBeNull();
+    expect(parsedYaml.frontmatter?.entries.map((e) => e.key)).toEqual([
+      'title',
+      'relations',
+      'metadata',
+      'description',
+    ]);
+    expect(parsedYaml.headings).toEqual([{ id: '正文主标题', level: 1, text: '正文主标题' }]);
+    const yamlRoundTrip = serializeEditorDocToMarkdown(parsedYaml.doc, parsedYaml.frontmatter, {
+      trailingNewline: parsedYaml.trailingNewline,
+      lineEnding: parsedYaml.lineEnding,
+    });
+    expect(yamlRoundTrip).toBe(complexYamlDoc);
+
+    const tomlDoc = [
+      '+++',
+      'title = "TOML 笔记"',
+      'draft = false',
+      '+++',
+      '',
+      '# TOML 标题',
+      '',
+    ].join('\n');
+    const parsedToml = parseMarkdownToEditorDoc(tomlDoc);
+    expect(parsedToml.frontmatter?.format).toBe('toml');
+    expect(parsedToml.frontmatter?.entries.map((e) => e.key)).toEqual(['title', 'draft']);
+    const tomlRoundTrip = serializeEditorDocToMarkdown(parsedToml.doc, parsedToml.frontmatter, {
+      trailingNewline: parsedToml.trailingNewline,
+      lineEnding: parsedToml.lineEnding,
+    });
+    expect(tomlRoundTrip).toBe(tomlDoc);
+  });
 });

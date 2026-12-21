@@ -15,8 +15,8 @@ import {
   bindPlainAtMentionsToMarkup,
   parseMarkupSegments,
 } from '@/features/composer/composerTriggers';
+import { extractFrontmatterDocument } from './frontmatter';
 import type {
-  FrontmatterEntry,
   MarkdownAlertKind,
   MarkdownDocumentMeta,
   MarkdownProfileConfig,
@@ -57,12 +57,12 @@ export function preprocessMarkdown(
     };
   }
 
-  let working = rawInput.replace(/\r\n/g, '\n');
+  let working = rawInput.replace(/\r\n?/g, '\n');
   let frontmatter: ParsedFrontmatter | null = null;
 
-  // 1. 顶部合法 YAML Frontmatter 无损剥离（仅在闭合时生效）
+  // 1. 顶部合法 YAML / TOML Frontmatter 无损剥离（兼容 UTF-8 BOM、对象数组/嵌套映射/块标量与空块；未闭合原样回退）
   if (profile.parseFrontmatter) {
-    const extracted = extractFrontmatter(working);
+    const extracted = extractFrontmatterDocument(working);
     if (extracted) {
       frontmatter = extracted.frontmatter;
       working = extracted.body;
@@ -267,108 +267,6 @@ function encodeFenceHeaderMeta(fenceBlock: string): string {
   const safeLang = rawLang || 'text';
   const encoded = encodeFenceMetaPayload(rawMeta);
   return `${prefix}${safeLang}${VERDOR_FENCE_META_DELIMITER}${encoded}${rest}`;
-}
-
-/**
- * 仅剥离文档最顶部合法且完整闭合的 YAML Frontmatter（`---\n...\n---`）。
- */
-function extractFrontmatter(
-  input: string,
-): { readonly frontmatter: ParsedFrontmatter; readonly body: string } | null {
-  if (!input.startsWith('---\n')) return null;
-  const lines = input.split('\n');
-  let closeIdx = -1;
-  for (let i = 1; i < lines.length; i += 1) {
-    if (/^---\s*$/.test(lines[i])) {
-      closeIdx = i;
-      break;
-    }
-    // 防止在无 Frontmatter 的长文档里扫完整篇把普通 hr 误判为 Frontmatter
-    if (i > 40) return null;
-  }
-  if (closeIdx <= 1) return null;
-
-  const rawLines = lines.slice(1, closeIdx);
-  const entries = parseSimpleYamlFrontmatter(rawLines);
-  if (!entries || entries.length === 0) return null;
-
-  const body = lines.slice(closeIdx + 1).join('\n').replace(/^\n+/, '');
-  return {
-    frontmatter: {
-      raw: rawLines.join('\n'),
-      entries,
-    },
-    body,
-  };
-}
-
-function parseSimpleYamlFrontmatter(lines: readonly string[]): FrontmatterEntry[] | null {
-  const entries: FrontmatterEntry[] = [];
-  let i = 0;
-
-  while (i < lines.length) {
-    const line = lines[i];
-    const trimmed = line.trim();
-    if (!trimmed || trimmed.startsWith('#')) {
-      i += 1;
-      continue;
-    }
-
-    const kvMatch = /^([A-Za-z0-9_.-]+)\s*:\s*(.*)$/.exec(line);
-    if (!kvMatch) {
-      // 存在非法行（如 Markdown 正文段落），说明并非合法 Frontmatter，回退原文
-      return null;
-    }
-
-    const key = kvMatch[1].trim();
-    const rawVal = kvMatch[2].trim();
-
-    if (!rawVal) {
-      // 检查后续是否为缩进列表 `- item`
-      const listItems: string[] = [];
-      let j = i + 1;
-      while (j < lines.length) {
-        const listMatch = /^\s+-\s+(.+)$/.exec(lines[j]);
-        if (!listMatch) break;
-        listItems.push(unquoteYamlScalar(listMatch[1].trim()));
-        j += 1;
-      }
-      if (listItems.length > 0) {
-        entries.push({ key, value: listItems });
-        i = j;
-        continue;
-      }
-      entries.push({ key, value: '' });
-      i += 1;
-      continue;
-    }
-
-    // 行内数组 `[a, b, c]`
-    if (rawVal.startsWith('[') && rawVal.endsWith(']')) {
-      const inner = rawVal.slice(1, -1).trim();
-      const items = inner
-        ? inner.split(',').map((item) => unquoteYamlScalar(item.trim())).filter(Boolean)
-        : [];
-      entries.push({ key, value: items });
-      i += 1;
-      continue;
-    }
-
-    entries.push({ key, value: unquoteYamlScalar(rawVal) });
-    i += 1;
-  }
-
-  return entries;
-}
-
-function unquoteYamlScalar(value: string): string {
-  if (
-    (value.startsWith('"') && value.endsWith('"') && value.length >= 2) ||
-    (value.startsWith("'") && value.endsWith("'") && value.length >= 2)
-  ) {
-    return value.slice(1, -1);
-  }
-  return value;
 }
 
 const ALERT_START_RE = /^>\s*\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\](?:[ \t]+(.+))?\s*$/i;

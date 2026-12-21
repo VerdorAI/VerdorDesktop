@@ -13,8 +13,11 @@
 
 import type { JSONContent } from '@tiptap/core';
 import {
+  extractFrontmatterDocument,
+  parseYamlFrontmatterEntries,
   slugifyHeading,
   type FrontmatterEntry,
+  type FrontmatterFormat,
   type MarkdownAlertKind,
   type ParsedFrontmatter,
   type TocHeading,
@@ -26,12 +29,14 @@ import type { PendingReviewComment } from '@/stores/workspace.store';
 // ==============================
 
 export interface ParsedEditorFrontmatter {
-  /** 原始完整 Frontmatter 文本（含首尾 `---` 及紧随其后的分隔空行），用于未修改时字节级原样输出。 */
+  /** 原始完整 Frontmatter 文本（含首尾 `---` / `+++` 及紧随其后的分隔空行），用于未修改时字节级原样输出。 */
   readonly rawBlock: string;
-  /** 不含首尾 `---` 的原始 YAML 正文。 */
+  /** 不含首尾分隔行的原始 YAML / TOML 正文。 */
   readonly raw: string;
   /** 结构化键值条目（兼容 `FrontmatterCard` 展示与编辑）。 */
   readonly entries: readonly FrontmatterEntry[];
+  /** 源格式标识（默认 `'yaml'`，支持 `'toml'`）。 */
+  readonly format?: FrontmatterFormat;
   /** 用户是否在 UI 中编辑过 Frontmatter；未编辑时始终原样写回 `rawBlock`。 */
   readonly modified?: boolean;
 }
@@ -355,20 +360,21 @@ export function serializeEditorDocToMarkdown(
   return output;
 }
 
-/** 将结构化 Frontmatter 条目转换为标准 YAML 文本（未编辑时直接返回原始 `rawBlock`）。 */
+/** 将结构化 Frontmatter 条目转换为标准 YAML / TOML 文本（未编辑时直接返回原始 `rawBlock`）。 */
 export function serializeFrontmatterBlock(frontmatter: ParsedEditorFrontmatter): string {
   if (!frontmatter.modified && frontmatter.rawBlock) {
     return frontmatter.rawBlock;
   }
   const body = frontmatter.raw.trimEnd();
   if (!body) return '';
-  return `---\n${body}\n---\n\n`;
+  const delimiter = frontmatter.format === 'toml' ? '+++' : '---';
+  return `${delimiter}\n${body}\n${delimiter}\n\n`;
 }
 
 /** 将 `ParsedEditorFrontmatter` 转换为兼容只读 `FrontmatterCard` 的 `ParsedFrontmatter`。 */
 export function toReadonlyFrontmatter(fm: ParsedEditorFrontmatter | null): ParsedFrontmatter | null {
   if (!fm) return null;
-  return { raw: fm.raw, entries: fm.entries };
+  return { raw: fm.raw, entries: fm.entries, format: fm.format };
 }
 
 // ==============================
@@ -380,106 +386,25 @@ export function extractEditorFrontmatter(input: string): {
   readonly body: string;
   readonly bodyStartLineOffset: number;
 } | null {
-  if (!input.startsWith('---\n')) return null;
-  const lines = input.split('\n');
-  let closeIdx = -1;
-  for (let i = 1; i < lines.length; i += 1) {
-    if (/^---\s*$/.test(lines[i] ?? '')) {
-      closeIdx = i;
-      break;
-    }
-    if (i > 60) return null;
-  }
-  if (closeIdx <= 1) return null;
-
-  const rawLines = lines.slice(1, closeIdx);
-  const entries = parseYamlEntries(rawLines);
-  if (!entries || entries.length === 0) return null;
-
-  let bodyStartIdx = closeIdx + 1;
-  while (bodyStartIdx < lines.length && (lines[bodyStartIdx] ?? '') === '') {
-    bodyStartIdx += 1;
-  }
-
-  const rawBlock = lines.slice(0, bodyStartIdx).join('\n') + (bodyStartIdx < lines.length ? '\n' : '');
-  const body = lines.slice(bodyStartIdx).join('\n');
+  const extracted = extractFrontmatterDocument(input);
+  if (!extracted) return null;
 
   return {
     frontmatter: {
-      rawBlock,
-      raw: rawLines.join('\n'),
-      entries,
+      rawBlock: extracted.rawBlock,
+      raw: extracted.frontmatter.raw,
+      entries: extracted.frontmatter.entries,
+      format: extracted.frontmatter.format,
       modified: false,
     },
-    body,
-    bodyStartLineOffset: bodyStartIdx,
+    body: extracted.body,
+    bodyStartLineOffset: extracted.bodyStartLineOffset,
   };
 }
 
-/** 轻量 YAML 标量与列表解析（与 `components/markdown/preprocessor.ts` 口径一致）。 */
+/** 轻量 YAML 标量、列表与复杂嵌套结构解析（直接复用全仓共享解析真源 `components/markdown/frontmatter.ts`）。 */
 export function parseYamlEntries(lines: readonly string[]): FrontmatterEntry[] | null {
-  const entries: FrontmatterEntry[] = [];
-  let i = 0;
-
-  while (i < lines.length) {
-    const line = lines[i] ?? '';
-    const trimmed = line.trim();
-    if (!trimmed || trimmed.startsWith('#')) {
-      i += 1;
-      continue;
-    }
-    const kvMatch = /^([A-Za-z0-9_.-]+)\s*:\s*(.*)$/.exec(line);
-    if (!kvMatch) return null;
-    const key = kvMatch[1].trim();
-    const rawVal = kvMatch[2].trim();
-
-    if (!rawVal) {
-      const listItems: string[] = [];
-      let j = i + 1;
-      while (j < lines.length) {
-        const listMatch = /^\s+-\s+(.+)$/.exec(lines[j] ?? '');
-        if (!listMatch) break;
-        listItems.push(unquoteYaml(listMatch[1].trim()));
-        j += 1;
-      }
-      if (listItems.length > 0) {
-        entries.push({ key, value: listItems });
-        i = j;
-        continue;
-      }
-      entries.push({ key, value: '' });
-      i += 1;
-      continue;
-    }
-
-    if (rawVal.startsWith('[') && rawVal.endsWith(']')) {
-      const inner = rawVal.slice(1, -1).trim();
-      const items = inner
-        ? inner
-            .split(',')
-            .map((item) => unquoteYaml(item.trim()))
-            .filter(Boolean)
-        : [];
-      entries.push({ key, value: items });
-      i += 1;
-      continue;
-    }
-
-    entries.push({ key, value: unquoteYaml(rawVal) });
-    i += 1;
-  }
-
-  return entries;
-}
-
-function unquoteYaml(value: string): string {
-  if (
-    (value.startsWith('"') && value.endsWith('"') && value.length >= 2) ||
-    (value.startsWith("'") && value.endsWith("'") && value.length >= 2)
-  ) {
-    return value.slice(1, -1);
-  }
-  return value;
+  return parseYamlFrontmatterEntries(lines);
 }
 
 function segmentTopLevelBlocks(body: string, lineOffset: number): RawBlockSlice[] {

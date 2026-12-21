@@ -4,6 +4,7 @@
  * @packageDocumentation
  */
 
+import { extractFrontmatterDocument } from '@/components/markdown/frontmatter';
 import type { DraggableLabelChipPayload } from './types';
 import { getDragFileBasename, isDraggableImageFilePath } from './fileDragAdapter';
 
@@ -126,25 +127,22 @@ export function computeRelativeOrAbsoluteDropPath(params: {
 }
 
 /**
- * 从 Markdown 文档内容中提取首条标题（优先 YAML Frontmatter `title`，其次首个 `#` 标题或 Setext 一级标题）。
+ * 从 Markdown 文档内容中提取首条标题（优先 YAML / TOML Frontmatter `title`，其次首个 `#` 标题或 Setext 一级标题）。
  */
 export function extractMarkdownDocumentTitle(markdown: string | null | undefined): string | null {
   if (!markdown || !markdown.trim()) return null;
-  const normalized = markdown.replace(/\r\n/g, '\n');
-  let body = normalized;
+  let body = markdown.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
 
-  // 跳过并检查 YAML Frontmatter
-  if (normalized.startsWith('---\n')) {
-    const endIdx = normalized.indexOf('\n---', 4);
-    if (endIdx > 0) {
-      const fmBlock = normalized.slice(4, endIdx);
-      const titleMatch = fmBlock.match(/^\s*title\s*:\s*(.+?)\s*$/m);
-      if (titleMatch?.[1]) {
-        const cleaned = titleMatch[1].trim().replace(/^['"]|['"]$/g, '').trim();
-        if (cleaned) return cleaned;
-      }
-      body = normalized.slice(endIdx + 4);
+  // 复用唯一共享 Frontmatter 解析器，兼容 UTF-8 BOM、YAML/TOML 及复杂多行结构
+  const extracted = extractFrontmatterDocument(markdown);
+  if (extracted) {
+    const titleEntry = extracted.frontmatter.entries.find(
+      (entry) => entry.key.toLowerCase() === 'title',
+    );
+    if (titleEntry && typeof titleEntry.value === 'string' && titleEntry.value.trim()) {
+      return titleEntry.value.trim();
     }
+    body = extracted.body;
   }
 
   const lines = body.split('\n');
