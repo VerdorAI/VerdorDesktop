@@ -18,6 +18,8 @@ import type { DetachProjectMountRequest as _verdor_core_v1_DetachProjectMountReq
 import type { DetachProjectMountResponse as _verdor_core_v1_DetachProjectMountResponse, DetachProjectMountResponse__Output as _verdor_core_v1_DetachProjectMountResponse__Output } from '../../../verdor/core/v1/DetachProjectMountResponse';
 import type { GetProjectRequest as _verdor_core_v1_GetProjectRequest, GetProjectRequest__Output as _verdor_core_v1_GetProjectRequest__Output } from '../../../verdor/core/v1/GetProjectRequest';
 import type { GetProjectResponse as _verdor_core_v1_GetProjectResponse, GetProjectResponse__Output as _verdor_core_v1_GetProjectResponse__Output } from '../../../verdor/core/v1/GetProjectResponse';
+import type { InspectRegisteredRepoRequest as _verdor_core_v1_InspectRegisteredRepoRequest, InspectRegisteredRepoRequest__Output as _verdor_core_v1_InspectRegisteredRepoRequest__Output } from '../../../verdor/core/v1/InspectRegisteredRepoRequest';
+import type { InspectRegisteredRepoResponse as _verdor_core_v1_InspectRegisteredRepoResponse, InspectRegisteredRepoResponse__Output as _verdor_core_v1_InspectRegisteredRepoResponse__Output } from '../../../verdor/core/v1/InspectRegisteredRepoResponse';
 import type { ListProjectsRequest as _verdor_core_v1_ListProjectsRequest, ListProjectsRequest__Output as _verdor_core_v1_ListProjectsRequest__Output } from '../../../verdor/core/v1/ListProjectsRequest';
 import type { ListProjectsResponse as _verdor_core_v1_ListProjectsResponse, ListProjectsResponse__Output as _verdor_core_v1_ListProjectsResponse__Output } from '../../../verdor/core/v1/ListProjectsResponse';
 import type { ListRegisteredReposRequest as _verdor_core_v1_ListRegisteredReposRequest, ListRegisteredReposRequest__Output as _verdor_core_v1_ListRegisteredReposRequest__Output } from '../../../verdor/core/v1/ListRegisteredReposRequest';
@@ -115,6 +117,15 @@ export interface ProjectServiceClient extends grpc.Client {
   getProject(argument: _verdor_core_v1_GetProjectRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_GetProjectResponse__Output>): grpc.ClientUnaryCall;
   getProject(argument: _verdor_core_v1_GetProjectRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_GetProjectResponse__Output>): grpc.ClientUnaryCall;
   getProject(argument: _verdor_core_v1_GetProjectRequest, callback: grpc.requestCallback<_verdor_core_v1_GetProjectResponse__Output>): grpc.ClientUnaryCall;
+  
+  InspectRegisteredRepo(argument: _verdor_core_v1_InspectRegisteredRepoRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_InspectRegisteredRepoResponse__Output>): grpc.ClientUnaryCall;
+  InspectRegisteredRepo(argument: _verdor_core_v1_InspectRegisteredRepoRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_InspectRegisteredRepoResponse__Output>): grpc.ClientUnaryCall;
+  InspectRegisteredRepo(argument: _verdor_core_v1_InspectRegisteredRepoRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_InspectRegisteredRepoResponse__Output>): grpc.ClientUnaryCall;
+  InspectRegisteredRepo(argument: _verdor_core_v1_InspectRegisteredRepoRequest, callback: grpc.requestCallback<_verdor_core_v1_InspectRegisteredRepoResponse__Output>): grpc.ClientUnaryCall;
+  inspectRegisteredRepo(argument: _verdor_core_v1_InspectRegisteredRepoRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_InspectRegisteredRepoResponse__Output>): grpc.ClientUnaryCall;
+  inspectRegisteredRepo(argument: _verdor_core_v1_InspectRegisteredRepoRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_InspectRegisteredRepoResponse__Output>): grpc.ClientUnaryCall;
+  inspectRegisteredRepo(argument: _verdor_core_v1_InspectRegisteredRepoRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_InspectRegisteredRepoResponse__Output>): grpc.ClientUnaryCall;
+  inspectRegisteredRepo(argument: _verdor_core_v1_InspectRegisteredRepoRequest, callback: grpc.requestCallback<_verdor_core_v1_InspectRegisteredRepoResponse__Output>): grpc.ClientUnaryCall;
   
   ListProjects(argument: _verdor_core_v1_ListProjectsRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_ListProjectsResponse__Output>): grpc.ClientUnaryCall;
   ListProjects(argument: _verdor_core_v1_ListProjectsRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_ListProjectsResponse__Output>): grpc.ClientUnaryCall;
@@ -243,6 +254,8 @@ export interface ProjectServiceHandlers extends grpc.UntypedServiceImplementatio
   
   GetProject: grpc.handleUnaryCall<_verdor_core_v1_GetProjectRequest__Output, _verdor_core_v1_GetProjectResponse>;
   
+  InspectRegisteredRepo: grpc.handleUnaryCall<_verdor_core_v1_InspectRegisteredRepoRequest__Output, _verdor_core_v1_InspectRegisteredRepoResponse>;
+  
   ListProjects: grpc.handleUnaryCall<_verdor_core_v1_ListProjectsRequest__Output, _verdor_core_v1_ListProjectsResponse>;
   
   ListRegisteredRepos: grpc.handleUnaryCall<_verdor_core_v1_ListRegisteredReposRequest__Output, _verdor_core_v1_ListRegisteredReposResponse>;
@@ -278,6 +291,7 @@ export interface ProjectServiceDefinition extends grpc.ServiceDefinition {
   DeleteWorkspacePreset: MethodDefinition<_verdor_core_v1_DeleteWorkspacePresetRequest, _verdor_core_v1_DeleteWorkspacePresetResponse, _verdor_core_v1_DeleteWorkspacePresetRequest__Output, _verdor_core_v1_DeleteWorkspacePresetResponse__Output>
   DetachProjectMount: MethodDefinition<_verdor_core_v1_DetachProjectMountRequest, _verdor_core_v1_DetachProjectMountResponse, _verdor_core_v1_DetachProjectMountRequest__Output, _verdor_core_v1_DetachProjectMountResponse__Output>
   GetProject: MethodDefinition<_verdor_core_v1_GetProjectRequest, _verdor_core_v1_GetProjectResponse, _verdor_core_v1_GetProjectRequest__Output, _verdor_core_v1_GetProjectResponse__Output>
+  InspectRegisteredRepo: MethodDefinition<_verdor_core_v1_InspectRegisteredRepoRequest, _verdor_core_v1_InspectRegisteredRepoResponse, _verdor_core_v1_InspectRegisteredRepoRequest__Output, _verdor_core_v1_InspectRegisteredRepoResponse__Output>
   ListProjects: MethodDefinition<_verdor_core_v1_ListProjectsRequest, _verdor_core_v1_ListProjectsResponse, _verdor_core_v1_ListProjectsRequest__Output, _verdor_core_v1_ListProjectsResponse__Output>
   ListRegisteredRepos: MethodDefinition<_verdor_core_v1_ListRegisteredReposRequest, _verdor_core_v1_ListRegisteredReposResponse, _verdor_core_v1_ListRegisteredReposRequest__Output, _verdor_core_v1_ListRegisteredReposResponse__Output>
   ListWorkspacePresets: MethodDefinition<_verdor_core_v1_ListWorkspacePresetsRequest, _verdor_core_v1_ListWorkspacePresetsResponse, _verdor_core_v1_ListWorkspacePresetsRequest__Output, _verdor_core_v1_ListWorkspacePresetsResponse__Output>

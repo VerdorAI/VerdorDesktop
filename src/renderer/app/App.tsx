@@ -24,6 +24,7 @@ import {
 } from '@/lib/launchHandoff';
 import { useConnectionStore } from '@/stores/connection.store';
 import { useSessionStore } from '@/stores/session.store';
+import { useOpenProjectsHub } from '@/features/projects';
 import { useUiStore } from '@/stores/ui.store';
 
 // ==============================
@@ -107,9 +108,10 @@ const LazyAutomationsView = createLazyRouteView(() =>
 );
 
 const SessionRouteView: React.FC = () => {
+  const openProjectsHub = useOpenProjectsHub();
   const handleOpenProjectSettings = React.useCallback(() => {
-    useUiStore.getState().openSettingsModal('projects');
-  }, []);
+    openProjectsHub({ view: 'library' });
+  }, [openProjectsHub]);
   return (
     <SessionChatPage
       composerProps={{

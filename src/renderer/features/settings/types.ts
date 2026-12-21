@@ -63,4 +63,9 @@ export interface SettingsSearchItem {
     readonly view: 'discover' | 'installed' | 'sources';
     readonly tab?: 'plugins' | 'mcp' | 'skills';
   };
+  /** 可选：该搜索条目已迁至「项目」独立板块时，点击直接关闭设置并跳往目标项目视图（`design/0076`）。 */
+  readonly projectsTarget?: {
+    readonly view: 'library' | 'workspace';
+    readonly add?: boolean;
+  };
 }

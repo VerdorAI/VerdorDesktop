@@ -11,8 +11,8 @@ import * as React from 'react';
 import { AlertTriangle, FilePlus2, FolderGit2, FolderPlus, GitBranch, Settings } from 'lucide-react';
 import type { ProjectMount__Output } from '@shared/types/index';
 import { cn } from '@/lib/utils';
+import { useOpenProjectsHub } from '@/features/projects';
 import { useProjectStore } from '@/stores/project.store';
-import { useUiStore } from '@/stores/ui.store';
 
 // ==============================
 // 导出挂载仓切换器 Props 与组件
@@ -149,13 +149,14 @@ export const UnmountedWorkspaceEmptyState: React.FC<UnmountedWorkspaceEmptyState
   className,
 }) => {
   const requestOpenMountPopover = useProjectStore((s) => s.requestOpenMountPopover);
+  const openProjectsHub = useOpenProjectsHub();
 
   const handleOpenLibrary = () => {
     if (onOpenProjectLibrary) {
       onOpenProjectLibrary();
       return;
     }
-    useUiStore.getState().openSettingsModal('projects');
+    openProjectsHub({ view: 'library' });
   };
 
   return (

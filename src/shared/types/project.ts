@@ -13,7 +13,12 @@ import type {
   ProjectTopologyChangedNotice,
   ProjectTopologyChangedNotice__Output,
 } from '../gen/verdor/core/v1/ProjectTopologyChangedNotice';
-import type { RegisteredRepo, RegisteredRepo__Output } from '../gen/verdor/core/v1/RegisteredRepo';
+import type {
+  RegisteredRepo,
+  RegisteredRepo__Output as ProtoRegisteredRepo__Output,
+} from '../gen/verdor/core/v1/RegisteredRepo';
+import type { RepoContextFile, RepoContextFile__Output } from '../gen/verdor/core/v1/RepoContextFile';
+import type { RepoGitMeta, RepoGitMeta__Output } from '../gen/verdor/core/v1/RepoGitMeta';
 import type { TranslatedPathEntry, TranslatedPathEntry__Output } from '../gen/verdor/core/v1/TranslatedPathEntry';
 import type { WorkspacePreset__Output } from '../gen/verdor/core/v1/WorkspacePreset';
 
@@ -76,6 +81,18 @@ export interface AddWorkspaceToSessionResult {
   existingRepoIds: string[];
 }
 
+/**
+ * 已登记项目库条目输出契约（对 `design/0076` 新增的 `.git` 与图标缓存字段保留可选，兼容旧版 Daemon 响应）。
+ */
+export type RegisteredRepo__Output = Omit<
+  ProtoRegisteredRepo__Output,
+  'gitMeta' | 'iconDataUrl' | 'iconSource'
+> & {
+  gitMeta?: RepoGitMeta__Output | null;
+  iconDataUrl?: string;
+  iconSource?: string;
+};
+
 export type {
   PathTranslateDirection,
   PathTranslateDirection__Output,
@@ -86,7 +103,10 @@ export type {
   ProjectTopologyChangedNotice,
   ProjectTopologyChangedNotice__Output,
   RegisteredRepo,
-  RegisteredRepo__Output,
+  RepoContextFile,
+  RepoContextFile__Output,
+  RepoGitMeta,
+  RepoGitMeta__Output,
   TranslatedPathEntry,
   TranslatedPathEntry__Output,
 };
@@ -125,6 +145,22 @@ export type RegisterRepoResult = RegisteredRepo__Output & { descriptionPending?:
 
 /** 建议名与生成时读取的项目版本。 */
 export type { SuggestRepoNameResponse__Output as RepoNameSuggestion } from '../gen/verdor/core/v1/SuggestRepoNameResponse';
+
+/** 单项目实时探测请求参数（对应 `InspectRegisteredRepo`，`design/0076`）。 */
+export interface InspectRegisteredRepoInput {
+  /** 目标已登记项目库 ID。 */
+  repoId: string;
+  /** 为 `true` 时强制重扫 `.git` 并尝试重新拉取 GitHub 组织图标。 */
+  refreshIcon?: boolean;
+}
+
+/** 单项目实时探测结果（含 `.git`、路径可达性、规则文件与项目级技能）。 */
+export interface InspectRegisteredRepoResult {
+  repo: RegisteredRepo__Output;
+  pathExists: boolean;
+  ruleFiles: RepoContextFile__Output[];
+  projectSkills: string[];
+}
 
 /** 建议简介与生成时读取的项目版本（`design/0067`）。 */
 export type { SuggestRepoDescriptionResponse__Output as RepoDescriptionSuggestion } from '../gen/verdor/core/v1/SuggestRepoDescriptionResponse';

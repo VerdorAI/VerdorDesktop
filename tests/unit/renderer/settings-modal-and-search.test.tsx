@@ -145,9 +145,10 @@ describe('Settings Modal 状态流转、快捷键与跨 7 域搜索', () => {
     expect(useUiStore.getState().settingsActiveSection).toBe('instructions');
     expect(useUiStore.getState().settingsExtensionsTab).toBe('mcp');
 
+    // 历史 projects 分类已收口至独立「项目」板块，设置内归一化至「对话、回退与隐私」
     ui.setSettingsSection('projects');
     snap = useUiStore.getState();
-    expect(snap.settingsActiveSection).toBe('projects');
+    expect(snap.settingsActiveSection).toBe('conversations');
     expect(snap.settingsFocusRowId).toBeNull();
 
     ui.closeSettingsModal();
@@ -557,8 +558,9 @@ describe('Settings Modal 状态流转、快捷键与跨 7 域搜索', () => {
     { query: '隔离', expectedId: 'harnesses-isolation', expectedSection: 'advanced' },
     { query: '其他助手', expectedId: 'harnesses-agents-others', expectedSection: 'agents' },
     { query: '回退', expectedId: 'harnesses-rollback-retention', expectedSection: 'conversations' },
+    { query: '隔离工作区', expectedId: 'projects-worktree-retention', expectedSection: 'conversations' },
   ])(
-    'searchSettingsItems 支持跨 10 域检索词「$query」命中 $expectedId',
+    'searchSettingsItems 支持跨 13 域检索词「$query」命中 $expectedId',
     ({ query, expectedId, expectedSection }) => {
       const electronCaps = createPlatformCapabilities('electron');
       const hits = searchSettingsItems(query, electronCaps);
@@ -567,6 +569,16 @@ describe('Settings Modal 状态流转、快捷键与跨 7 域搜索', () => {
       );
     },
   );
+
+  it('searchSettingsItems 中项目与虚拟工作区检索项指向独立「项目」板块 projectsTarget', () => {
+    const electronCaps = createPlatformCapabilities('electron');
+    const addHits = searchSettingsItems('添加项目', electronCaps);
+    expect(addHits.some((item) => item.id === 'projects-add' && item.projectsTarget?.view === 'library' && item.projectsTarget?.add === true)).toBe(true);
+    const libHits = searchSettingsItems('项目库', electronCaps);
+    expect(libHits.some((item) => item.id === 'projects-library' && item.projectsTarget?.view === 'library')).toBe(true);
+    const wsHits = searchSettingsItems('虚拟工作区', electronCaps);
+    expect(wsHits.some((item) => item.id === 'projects-workspaces' && item.projectsTarget?.view === 'workspace')).toBe(true);
+  });
 
   it('searchSettingsItems 在纯 Web 能力下自动剔除 localDaemonControl / sshTunnel 条目', () => {
     const electronCaps = createPlatformCapabilities('electron');
@@ -658,13 +670,14 @@ describe('Settings Modal 状态流转、快捷键与跨 7 域搜索', () => {
     useConnectionStore.setState({ activeNodeId: 'node-alpha' });
     routerState.pathname = '/nodes/node-alpha/settings';
 
+    // 历史 ?section=projects 深链不打开设置弹窗，直接兼容重定向至 /nodes/$nodeId/projects?view=library
     routerState.search = { section: 'projects' };
     const projectsMount = mountHookHarness(hookBridge, SettingsPage, {});
-    expect(useUiStore.getState().settingsModalOpen).toBe(true);
-    expect(useUiStore.getState().settingsActiveSection).toBe('projects');
+    expect(useUiStore.getState().settingsModalOpen).toBe(false);
     expect(routerState.navigate).toHaveBeenCalledWith({
-      to: '/nodes/$nodeId',
+      to: '/nodes/$nodeId/projects',
       params: { nodeId: 'node-alpha' },
+      search: { view: 'library' },
       replace: true,
     });
     projectsMount.unmount();

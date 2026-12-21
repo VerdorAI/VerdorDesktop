@@ -13,6 +13,8 @@ import type {
   CreateProjectInput,
   DeleteProjectInput,
   DetachProjectMountInput,
+  InspectRegisteredRepoInput,
+  InspectRegisteredRepoResult,
   ListProjectsInput,
   ListProjectsResult,
   ProjectSummary__Output,
@@ -53,6 +55,9 @@ export interface DesktopProjectBridge {
 
   /** 生成候选简介，不写入项目（`design/0067`）。 */
   suggestRepoDescription?(repoId: string): Promise<RepoDescriptionSuggestion>;
+
+  /** 实时探测单项目的 `.git` 元数据、路径可达性、规则文件与项目级技能（`design/0076`）。 */
+  inspectRegisteredRepo?(req: InspectRegisteredRepoInput): Promise<InspectRegisteredRepoResult>;
 
   /** 按用户确认的版本应用名称。 */
   applyRepoName(req: ApplyRepoNameInput): Promise<RegisteredRepo__Output>;

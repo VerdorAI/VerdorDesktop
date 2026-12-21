@@ -58,6 +58,7 @@ import {
 import { cn } from '@/lib/utils';
 import { getPlatformCapabilities, getVerdorClient } from '@/platform/runtime';
 import { consumeDraft, loadDraftFromServer, readDraft, updateDraft, useComposerDraft, welcomeDraftKey, type ComposerDraft } from '@/features/composer/composerDraft';
+import { useOpenProjectsHub } from '@/features/projects';
 import { useConnectionStore } from '@/stores/connection.store';
 import { WelcomeProjectCard } from '@/features/project-library';
 import { orderedDraftRepos } from '@/features/project-library/workspaceSelection';
@@ -1058,11 +1059,17 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
     launchBootstrapStream(frozenTurn);
   }, [frozenTurn, handleCancelAndRestoreDraft, launchBootstrapStream, legacyDaemonMode]);
 
+  const openProjectsHub = useOpenProjectsHub();
+
   const handleOpenSettings = React.useCallback(
     (section: 'projects' | 'agents') => {
+      if (section === 'projects') {
+        openProjectsHub({ view: 'library' });
+        return;
+      }
       useUiStore.getState().openSettingsModal(section);
     },
-    [],
+    [openProjectsHub],
   );
 
   const handleOpenConnectNodes = React.useCallback(() => {

@@ -6,168 +6,31 @@ import * as React from 'react';
 import { Check, Minus, Plus } from 'lucide-react';
 import { m } from 'motion/react';
 import { SegmentedControl } from '@/components/ui/segmented-control';
+import {
+  SettingsGroupCard,
+  SettingsRow,
+  SettingsSectionDivider,
+  type SettingsGroupCardProps,
+  type SettingsRowProps,
+  type SettingsSectionDividerProps,
+} from '@/components/ui/setting-row';
 import { EASE_OUT_EXPO, REDUCED_FADE_MAX_MS, TRANSITION_INSTANT } from '@/lib/motion';
 import { cn } from '@/lib/utils';
 import { useUiStore } from '@/stores/ui.store';
 import { useSettingsInnerEscape } from '../SettingsModal';
 
 // ==============================
-// 导出分组卡片与设置行原语
+// 重导出通用分组容器、单行与分隔线原语（唯一真源位于 @/components/ui/setting-row）
 // ==============================
 
-/** {@link SettingsSectionDivider} 组件属性。 */
-export interface SettingsSectionDividerProps {
-  /** 可选额外样式类名。 */
-  readonly className?: string;
-  /** 可选稳定测试/定位标记（默认 `'settings-section-divider'`）。 */
-  readonly dataSlot?: string;
-}
-
-/**
- * `[Renderer]` 设置页面章节间纸墨发丝分隔线（语义 `<hr />`）。
- *
- * @remarks
- * 仅用于**章节与章节之间**的语义断层，绝不用于同类设置行之间（遵循 `spec/0008` 零逐行横线规范）；
- * 通过中段清晰、两端微敛的 1px 渐隐纸墨线区分不同主题板块，避免长页面内容混杂。
- */
-export const SettingsSectionDivider: React.FC<SettingsSectionDividerProps> = ({
-  className,
-  dataSlot = 'settings-section-divider',
-}) => (
-  <hr
-    data-slot={dataSlot}
-    className={cn(
-      'my-0 h-px w-full shrink-0 border-0 bg-gradient-to-r from-border/60 via-input/95 to-border/60 dark:from-input/50 dark:via-input dark:to-input/50',
-      className,
-    )}
-  />
-);
-SettingsSectionDivider.displayName = 'SettingsSectionDivider';
-
-/** {@link SettingsGroupCard} 组件属性。 */
-export interface SettingsGroupCardProps {
-  /** 可选卡片标题。 */
-  readonly title?: React.ReactNode;
-  /** 可选卡片副标题或说明。 */
-  readonly description?: React.ReactNode;
-  /** 可选标题栏右侧动作插槽。 */
-  readonly headerRight?: React.ReactNode;
-  /** 可选定位行标识，用于搜索跳转滚动与脉冲高亮。 */
-  readonly rowId?: string;
-  /** 是否处于搜索命中定位高亮态。 */
-  readonly focused?: boolean;
-  /** 卡片主体内容。 */
-  readonly children: React.ReactNode;
-  /** 可选额外样式类名。 */
-  readonly className?: string;
-  /** 可选稳定测试/定位标记。 */
-  readonly dataSlot?: string;
-}
-
-/**
- * `[Renderer]` 同心圆角 `12px` 设置分组容器卡片（遵循 `design/0045` 与 `bugs/archive/0083` 克制表面层次）。
- */
-export const SettingsGroupCard: React.FC<SettingsGroupCardProps> = ({
-  title,
-  description,
-  headerRight,
-  rowId,
-  focused = false,
-  children,
-  className,
-  dataSlot,
-}) => {
-  const hasHeader = Boolean(title || description || headerRight);
-  return (
-    <section
-      data-slot={dataSlot}
-      data-settings-row-id={rowId}
-      className={cn(
-        'min-w-0',
-        focused && 'settings-row-focus-pulse',
-        className,
-      )}
-    >
-      {hasHeader ? (
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
-          <div className="min-w-0 flex-1">
-            {title ? (
-              <div className="text-[15.5px] font-semibold leading-6 tracking-[-0.015em] text-foreground">
-                {title}
-              </div>
-            ) : null}
-            {description ? (
-              <div className="mt-1 text-[12.5px] leading-5 text-muted-foreground">
-                {description}
-              </div>
-            ) : null}
-          </div>
-          {headerRight ? <div className="shrink-0">{headerRight}</div> : null}
-        </div>
-      ) : null}
-      {children}
-    </section>
-  );
+export {
+  SettingsGroupCard,
+  SettingsRow,
+  SettingsSectionDivider,
+  type SettingsGroupCardProps,
+  type SettingsRowProps,
+  type SettingsSectionDividerProps,
 };
-SettingsGroupCard.displayName = 'SettingsGroupCard';
-
-/** {@link SettingsRow} 组件属性。 */
-export interface SettingsRowProps {
-  /** 用于跨 7 域搜索定位与脉冲高亮的稳定行标识。 */
-  readonly rowId?: string;
-  /** 是否处于搜索命中聚焦态。 */
-  readonly focused?: boolean;
-  /** 设置项主标题。 */
-  readonly title: React.ReactNode;
-  /** 设置项副标题或说明文案。 */
-  readonly description?: React.ReactNode;
-  /** 右侧（或垂直模式下方）交互控件。 */
-  readonly children?: React.ReactNode;
-  /** 是否使用纵向堆叠布局（适合长列表、说明卡或嵌入式子表单）。 */
-  readonly vertical?: boolean;
-  /** 可选额外样式类名。 */
-  readonly className?: string;
-  /** 可选稳定测试/定位标记。 */
-  readonly dataSlot?: string;
-}
-
-/**
- * `[Renderer]` 单条标准设置行，自动携带 `data-settings-row-id` 锚点与聚焦脉冲高亮。
- */
-export const SettingsRow: React.FC<SettingsRowProps> = ({
-  rowId,
-  focused = false,
-  title,
-  description,
-  children,
-  vertical = false,
-  className,
-  dataSlot,
-}) => (
-  <div
-    data-slot={dataSlot}
-    data-settings-row-id={rowId}
-    className={cn(
-      '-mx-3 min-h-[68px] rounded-lg px-3 py-3 tx-fast hover:bg-accent/40',
-      vertical ? 'space-y-3' : 'flex flex-wrap items-center justify-between gap-x-6 gap-y-3',
-      focused && 'settings-row-focus-pulse',
-      className,
-    )}
-  >
-    <div className="min-w-0 flex-1 basis-44">
-      <div className="text-[14px] font-medium leading-5 text-foreground">{title}</div>
-      {description ? (
-        <div className="mt-1 text-[13px] leading-5 text-muted-foreground">
-          {description}
-        </div>
-      ) : null}
-    </div>
-    {children ? (
-      <div className={cn('max-w-full', vertical ? 'w-full' : 'shrink-0')}>{children}</div>
-    ) : null}
-  </div>
-);
-SettingsRow.displayName = 'SettingsRow';
 
 // ==============================
 // 导出分段切换与语义开关原语

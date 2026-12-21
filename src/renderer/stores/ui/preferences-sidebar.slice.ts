@@ -136,7 +136,6 @@ const VALID_SETTINGS_SECTIONS = new Set<SettingsSectionId>([
   'agents',
   'advanced',
   'instructions',
-  'projects',
   'conversations',
   'browser',
   'computer',
@@ -163,6 +162,7 @@ export function normalizeSettingsSectionId(
   if (!section) return null;
   if (section === 'fonts') return 'typography';
   if (section === 'extensions') return 'instructions';
+  if (section === 'projects') return 'conversations';
   if (section === 'harnesses') {
     if (
       focusRowId === 'settings-row-providers' ||

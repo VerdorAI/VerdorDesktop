@@ -423,6 +423,8 @@ export class WebConnectAdapter implements VerdorClient {
         serviceRpc.suggestRepoNameViaConnect(this.getEndpointConfig(), repoId),
       suggestRepoDescription: (repoId) =>
         serviceRpc.suggestRepoDescriptionViaConnect(this.getEndpointConfig(), repoId),
+      inspectRegisteredRepo: (req) =>
+        serviceRpc.inspectRegisteredRepoViaConnect(this.getEndpointConfig(), req),
       applyRepoName: (req) =>
         serviceRpc.applyRepoNameViaConnect(this.getEndpointConfig(), req),
       updateRegisteredRepo: (req) =>

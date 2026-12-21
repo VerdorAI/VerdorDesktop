@@ -1,5 +1,6 @@
 // Original file: proto/verdor/core/v1/project.proto
 
+import type { RepoGitMeta as _verdor_core_v1_RepoGitMeta, RepoGitMeta__Output as _verdor_core_v1_RepoGitMeta__Output } from '../../../verdor/core/v1/RepoGitMeta';
 import type { Long } from '@grpc/proto-loader';
 
 export interface RegisteredRepo {
@@ -11,6 +12,9 @@ export interface RegisteredRepo {
   'createdUnixMs'?: (number | string | Long);
   'updatedUnixMs'?: (number | string | Long);
   'revision'?: (number | string | Long);
+  'gitMeta'?: (_verdor_core_v1_RepoGitMeta | null);
+  'iconDataUrl'?: (string);
+  'iconSource'?: (string);
 }
 
 export interface RegisteredRepo__Output {
@@ -22,4 +26,7 @@ export interface RegisteredRepo__Output {
   'createdUnixMs': (string);
   'updatedUnixMs': (string);
   'revision': (string);
+  'gitMeta': (_verdor_core_v1_RepoGitMeta__Output | null);
+  'iconDataUrl': (string);
+  'iconSource': (string);
 }

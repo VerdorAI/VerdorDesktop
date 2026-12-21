@@ -46,7 +46,7 @@ import type {
   RegisteredRepo__Output,
   RepoDescriptionSuggestion,
 } from '@shared/types/index';
-import { ProjectLibrarySettings } from '@/features/project-library/ProjectLibrarySettings';
+import { ProjectDetailView, type ProjectDetailViewProps } from '@/features/projects/ProjectDetailView';
 import { resetVerdorClientForTests, setVerdorClientForTests } from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
 import { useProjectStore } from '@/stores/project.store';
@@ -101,6 +101,12 @@ function configureCapabilities(features: Record<string, boolean>, enabled = true
 function makeProjectClient(overrides: Record<string, unknown> = {}) {
   const project = {
     listRegisteredRepos: vi.fn(async () => [REPO_A, REPO_B]),
+    inspectRegisteredRepo: vi.fn(async ({ repoId }: { repoId: string }) => ({
+      repo: repoId === REPO_B.repoId ? REPO_B : REPO_A,
+      pathExists: true,
+      ruleFiles: [],
+      projectSkills: [],
+    })),
     registerRepo: vi.fn(),
     updateRegisteredRepo: vi.fn(),
     unregisterRepo: vi.fn(),
@@ -114,9 +120,43 @@ function makeProjectClient(overrides: Record<string, unknown> = {}) {
   };
   setVerdorClientForTests({
     getConfigSummary: vi.fn(async () => useConnectionStore.getState().configSummary),
+    getGitStatus: vi.fn(async () => ({ isGitRepo: false, branch: '', changes: [] })),
+    listWorktrees: vi.fn(async () => []),
     project,
   } as unknown as VerdorClient);
   return project;
+}
+
+function makeProps(repo: RegisteredRepo__Output): ProjectDetailViewProps {
+  return {
+    repo,
+    existingTags: ['go', 'react'],
+    workspaces: [],
+    sessions: [],
+    projectsById: {},
+    sidebarOpen: true,
+    isElectron: true,
+    hasMacTrafficLights: false,
+    isNarrowViewport: false,
+    onExpandSidebar: vi.fn(),
+    onBackToLibrary: vi.fn(),
+    onStartChatWithRepo: vi.fn(),
+    onOpenSession: vi.fn(),
+    onCreateWorkspaceWithRepo: vi.fn(),
+    onOpenCreateWorkdir: vi.fn(),
+    onRequestRemove: vi.fn(),
+  };
+}
+
+function getGenDescBtn(tree: React.ReactNode) {
+  const descRow = findElement(
+    tree,
+    (el) => el.props.title === '项目简介' && Boolean(el.props.headerAction),
+  );
+  return descRow?.props.headerAction as React.ReactElement<{
+    disabled?: boolean;
+    onClick?: () => Promise<void>;
+  }> | null;
 }
 
 afterEach(() => {
@@ -128,108 +168,45 @@ afterEach(() => {
   useConnectionStore.getState().reset();
 });
 
-describe('ProjectLibrarySettings 编辑弹窗按需生成简介与建议名称（design/0067 Wave 4B）', () => {
-  it('启用 project_description 且模型就绪时，点击「自动生成」仅回填 editDesc 并不自动保存，替换旧草稿时推送温和提示', async () => {
+describe('ProjectDetailView 平台高阶能力、跨项目切换防死锁与旧服务降级', () => {
+  it('切换项目时丢弃在途迟到简介回包，且立即解除按钮禁用态防止永久死锁', async () => {
     configureCapabilities({ project_description: true });
-    useProjectStore.setState({ registeredRepos: [REPO_A, REPO_B] });
-    const project = makeProjectClient();
-
-    const harness = mountHookHarness(hookBridge, ProjectLibrarySettings, {});
-    const editBtn = findElement(
-      harness.getTree(),
-      (el) => el.props['aria-label'] === '编辑或重定位 VerdorDaemon',
-    );
-    expect(editBtn).not.toBeNull();
-    (editBtn!.props.onClick as () => void)();
-    harness.rerender();
-
-    const suggestDescBtn = findElement(
-      harness.getTree(),
-      (el) => el.props['data-slot'] === 'edit-repo-suggest-desc-btn',
-    );
-    expect(suggestDescBtn).not.toBeNull();
-
-    await (suggestDescBtn!.props.onClick as () => Promise<void>)();
-    harness.rerender();
-
-    expect(project.suggestRepoDescription).toHaveBeenCalledTimes(1);
-    expect(project.suggestRepoDescription).toHaveBeenCalledWith('repo-daemon');
-    expect(project.updateRegisteredRepo).not.toHaveBeenCalled();
-
-    const descInput = findElement(
-      harness.getTree(),
-      (el) => el.props['data-slot'] === 'edit-repo-desc-input',
-    );
-    expect(descInput?.props.value).toBe('负责会话调度、存储与插件托管的常驻核心服务。');
-
-    const hintEl = findElement(
-      harness.getTree(),
-      (el) => el.props['data-slot'] === 'edit-repo-desc-hint',
-    );
-    expect(hintEl).not.toBeNull();
-    expect(useUiStore.getState().toasts.some((t) => t.message === '已生成项目简介草稿，核对后点击保存')).toBe(
-      true,
-    );
-
-    harness.unmount();
-  });
-
-  it('未开启 project_description 时隐藏「自动生成」按钮；切换编辑项目后在途迟到简介回包被 descSuggestReqRef 拦截', async () => {
-    configureCapabilities({ project_description: false });
-    useProjectStore.setState({ registeredRepos: [REPO_A, REPO_B] });
     const deferred = createDeferred<RepoDescriptionSuggestion>();
     makeProjectClient({ suggestRepoDescription: vi.fn(() => deferred.promise) });
 
-    const harness = mountHookHarness(hookBridge, ProjectLibrarySettings, {});
-    const openRepoA = () =>
-      (
-        findElement(
-          harness.getTree(),
-          (el) => el.props['aria-label'] === '编辑或重定位 VerdorDaemon',
-        )!.props.onClick as () => void
-      )();
-    openRepoA();
-    harness.rerender();
-    expect(
-      findElement(harness.getTree(), (el) => el.props['data-slot'] === 'edit-repo-suggest-desc-btn'),
-    ).toBeNull();
+    const harness = mountHookHarness(hookBridge, ProjectDetailView, makeProps(REPO_A));
+    const genBtnA = getGenDescBtn(harness.getTree());
+    expect(genBtnA?.props.disabled).toBe(false);
 
-    // 开启能力后发起请求，在返回前切换为编辑 REPO_B
-    configureCapabilities({ project_description: true });
+    const inFlight = genBtnA!.props.onClick!();
     harness.rerender();
-    const suggestDescBtn = findElement(
-      harness.getTree(),
-      (el) => el.props['data-slot'] === 'edit-repo-suggest-desc-btn',
-    );
-    expect(suggestDescBtn).not.toBeNull();
+    expect(getGenDescBtn(harness.getTree())?.props.disabled).toBe(true);
 
-    const inFlight = (suggestDescBtn!.props.onClick as () => Promise<void>)();
+    // 请求未返回时直接切换至 REPO_B：useEffect 重置后必须立即恢复按钮可用
+    harness.rerender(makeProps(REPO_B));
     harness.rerender();
+    expect(getGenDescBtn(harness.getTree())?.props.disabled).toBe(false);
 
-    const openRepoB = findElement(
-      harness.getTree(),
-      (el) => el.props['aria-label'] === '编辑或重定位 VerdorDesktop',
-    );
-    (openRepoB!.props.onClick as () => void)();
-    harness.rerender();
-
+    // A 的迟到响应到达：既不覆盖 B 的简介草稿，也不卡死按钮
     deferred.resolve({ suggestedDescription: '属于 A 的迟到简介', revision: '3' });
     await inFlight;
-    harness.rerender();
+    harness.rerender(makeProps(REPO_B));
 
-    const descInput = findElement(
+    const textarea = findElement(
       harness.getTree(),
-      (el) => el.props['data-slot'] === 'edit-repo-desc-input',
+      (el) => el.type === 'textarea' && el.props['aria-label'] === '项目简介',
     );
-    expect(descInput?.props.value).toBe('桌面端壳体简介');
-
+    expect(textarea?.props.value).toBe('桌面端壳体简介');
+    expect(getGenDescBtn(harness.getTree())?.props.disabled).toBe(false);
     harness.unmount();
   });
 
-  it('生成简介无可用 README 失败或建议名称遇旧服务 UNIMPLEMENTED 时展示友好中文提示且不覆盖草稿', async () => {
+  it('生成简介缺 README、建议名称或 InspectRegisteredRepo 遇旧服务 UNIMPLEMENTED 时优雅中文降级', async () => {
     configureCapabilities({ project_description: true, project_rename: true });
-    useProjectStore.setState({ registeredRepos: [REPO_A] });
     makeProjectClient({
+      inspectRegisteredRepo: vi.fn(async () => {
+        throw new Error('UNIMPLEMENTED: ProjectService.InspectRegisteredRepo');
+      }),
       suggestRepoDescription: vi.fn(async () => {
         throw new Error('[gRPC FAILED_PRECONDITION] 未找到可用于总结的 README 或项目说明，请手动填写');
       }),
@@ -238,45 +215,45 @@ describe('ProjectLibrarySettings 编辑弹窗按需生成简介与建议名称�
       }),
     });
 
-    const harness = mountHookHarness(hookBridge, ProjectLibrarySettings, {});
-    const editBtn = findElement(
-      harness.getTree(),
-      (el) => el.props['aria-label'] === '编辑或重定位 VerdorDaemon',
-    );
-    (editBtn!.props.onClick as () => void)();
+    const harness = mountHookHarness(hookBridge, ProjectDetailView, makeProps(REPO_A));
+    await Promise.resolve();
+    await Promise.resolve();
     harness.rerender();
 
-    // 1. 生成简介无 README：展示清晰中文原因且保留旧草稿
-    const suggestDescBtn = findElement(
+    // 旧 Daemon InspectRegisteredRepo UNIMPLEMENTED：优雅展示升级提示而非崩溃
+    const fallbackRow = findElement(
       harness.getTree(),
-      (el) => el.props['data-slot'] === 'edit-repo-suggest-desc-btn',
+      (el) => el.props.title === '项目规则与自带技能探测',
     );
-    await (suggestDescBtn!.props.onClick as () => Promise<void>)();
+    expect(fallbackRow).not.toBeNull();
+
+    // 1. 缺 README：保留旧草稿并展示温和中文提示
+    await getGenDescBtn(harness.getTree())!.props.onClick!();
     harness.rerender();
-
-    const descInput = findElement(
+    const textarea = findElement(
       harness.getTree(),
-      (el) => el.props['data-slot'] === 'edit-repo-desc-input',
+      (el) => el.type === 'textarea' && el.props['aria-label'] === '项目简介',
     );
-    expect(descInput?.props.value).toBe('旧版手写简介');
-
+    expect(textarea?.props.value).toBe('旧版手写简介');
     const alertAfterDesc = findElement(harness.getTree(), (el) => el.props.role === 'alert');
-    const errorCompDesc = findElement(alertAfterDesc, (el) => typeof el.props.error === 'string');
-    expect(errorCompDesc?.props.error).toBe('未找到可用于总结的 README 或项目说明，请手动填写。');
+    expect(JSON.stringify(alertAfterDesc?.props.children)).toContain(
+      '未找到可用于总结的 README 或项目说明，请手动填写。',
+    );
 
-    // 2. 建议名称遇 UNIMPLEMENTED：展示友好中文升级提示（零工程黑话）
+    // 2. 建议名称遇 UNIMPLEMENTED：零工程黑话
+    const nameRow = findElement(harness.getTree(), (el) => el.props.title === '显示名称');
     const suggestNameBtn = findElement(
-      harness.getTree(),
-      (el) => el.props['data-slot'] === 'edit-repo-suggest-name-btn',
+      nameRow,
+      (el) => el.type !== 'input' && typeof el.props.onClick === 'function',
     );
     expect(suggestNameBtn).not.toBeNull();
     await (suggestNameBtn!.props.onClick as () => Promise<void>)();
     harness.rerender();
 
     const alertAfterName = findElement(harness.getTree(), (el) => el.props.role === 'alert');
-    const errorCompName = findElement(alertAfterName, (el) => typeof el.props.error === 'string');
-    expect(errorCompName?.props.error).toBe('当前服务版本暂不支持建议名称，请更新后重试。');
-    expect(String(errorCompName?.props.error)).not.toMatch(/gRPC|RPC|UNIMPLEMENTED|Proto/i);
+    const alertText = JSON.stringify(alertAfterName?.props.children);
+    expect(alertText).toContain('当前服务版本暂不支持建议名称，请更新后重试。');
+    expect(alertText).not.toMatch(/gRPC|RPC|UNIMPLEMENTED|Proto/i);
 
     harness.unmount();
   });

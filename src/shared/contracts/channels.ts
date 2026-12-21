@@ -398,6 +398,7 @@ export const IPC_INVOKE = {
   projectSuggestRepoName: 'verdor:project:suggest-repo-name',
   /** ProjectService：按需生成已有项目的用途简介建议，不直接写库（design/0067）。 */
   projectSuggestRepoDescription: 'verdor:project:suggest-repo-description',
+  projectInspectRegisteredRepo: 'verdor:project:inspect-registered-repo',
   /** ProjectService：确认并应用项目名。 */
   projectApplyRepoName: 'verdor:project:apply-repo-name',
   /** 设备工作区：读取、保存、删除和追加到已有会话。 */

@@ -17,11 +17,6 @@ export {
   type WorktreeCandidate,
 } from './ProjectCommandPopoverBody';
 export {
-  ProjectLibrarySettings,
-  parseRepoTagsInput,
-  type ProjectLibrarySettingsProps,
-} from './ProjectLibrarySettings';
-export {
   ProjectMountCapsule,
   isActiveTurnWriteLockError,
   type ProjectMountCapsuleProps,

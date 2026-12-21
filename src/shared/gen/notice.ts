@@ -209,6 +209,8 @@ export interface ProtoGrpcType {
         InspectExternalPluginResponse: MessageTypeDefinition
         InspectMarketItemRequest: MessageTypeDefinition
         InspectMarketItemResponse: MessageTypeDefinition
+        InspectRegisteredRepoRequest: MessageTypeDefinition
+        InspectRegisteredRepoResponse: MessageTypeDefinition
         InstallExternalPluginRequest: MessageTypeDefinition
         InstallExternalPluginResponse: MessageTypeDefinition
         InstallHarnessRequest: MessageTypeDefinition
@@ -332,7 +334,9 @@ export interface ProtoGrpcType {
         RemoveMarketSourceResponse: MessageTypeDefinition
         RenderPluginTuiRequest: MessageTypeDefinition
         RenderPluginTuiResponse: MessageTypeDefinition
+        RepoContextFile: MessageTypeDefinition
         RepoDescriptionNotice: MessageTypeDefinition
+        RepoGitMeta: MessageTypeDefinition
         RepoLibraryChangedNotice: MessageTypeDefinition
         RepoRenameProposalNotice: MessageTypeDefinition
         RequestedModel: MessageTypeDefinition

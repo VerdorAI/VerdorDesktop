@@ -18,6 +18,7 @@ import {
   type RepoWorktreesSnapshot,
 } from '@/stores/workspace-canvas.store';
 import type { WorkspaceAggregatedStats } from './workspaceCanvasHelpers';
+import { RepoAvatar } from './RepoAvatar';
 
 // ==============================
 // 导出属性契约
@@ -338,17 +339,20 @@ export const WorkspaceOverviewView: React.FC<WorkspaceOverviewViewProps> = ({
                         onClick={() => onFocusRepo(repo.repoId)}
                         className="flex w-full cursor-pointer items-center justify-between gap-3 px-4 py-3 text-left tx-fast hover:bg-accent/45"
                       >
-                        <div className="min-w-0 flex-1 space-y-0.5">
-                          <div className="flex items-center gap-2">
-                            <span className="truncate text-[13px] font-medium text-foreground">
-                              {repo.displayName}
-                            </span>
-                            <span className="truncate font-mono text-[11px] text-muted-foreground">
-                              {branchLabel}
-                            </span>
-                          </div>
-                          <div className="truncate text-[11.5px] text-muted-foreground">
-                            {repo.description || repo.originRootPath}
+                        <div className="flex min-w-0 flex-1 items-center gap-3">
+                          <RepoAvatar repo={repo} size="sm" />
+                          <div className="min-w-0 flex-1 space-y-0.5">
+                            <div className="flex items-center gap-2">
+                              <span className="truncate text-[13px] font-medium text-foreground">
+                                {repo.displayName}
+                              </span>
+                              <span className="truncate font-mono text-[11px] text-muted-foreground">
+                                {branchLabel}
+                              </span>
+                            </div>
+                            <div className="truncate text-[11.5px] text-muted-foreground">
+                              {repo.description || repo.originRootPath}
+                            </div>
                           </div>
                         </div>
                         <span

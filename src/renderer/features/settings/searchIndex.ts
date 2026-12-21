@@ -93,23 +93,14 @@ export const SETTINGS_NAV_SECTIONS: readonly SettingsNavSectionMeta[] = Object.f
     icon: 'file-text',
   },
 
-  // 3. 工作区与数据（设备专属）
-  {
-    id: 'projects',
-    group: 'workspace_data',
-    groupLabel: '工作区与数据',
-    scope: 'device',
-    title: '项目与工作树',
-    subtitle: '管理授权给智能体访问的本地项目目录，以及隔离工作树的自动回收配额',
-    icon: 'folder-git-2',
-  },
+  // 3. 工作区与数据（设备专属；原「项目与工作树」已收口至独立「项目」板块，见 design/0076）
   {
     id: 'conversations',
     group: 'workspace_data',
     groupLabel: '工作区与数据',
     scope: 'device',
     title: '对话、回退与隐私',
-    subtitle: '管理对话发送方式、回退记录与闲置自动归档。',
+    subtitle: '管理对话发送方式、回退记录、闲置自动归档与隔离工作区保留策略。',
     icon: 'history',
   },
   {
@@ -605,37 +596,40 @@ export const SETTINGS_SEARCH_INDEX: readonly SettingsSearchItem[] = Object.freez
     marketTarget: { view: 'installed', tab: 'skills' },
   },
 
-  // 07. 项目与工作树
+  // 07. 独立「项目」板块快捷引导与工作树回收策略（design/0076）
   {
     id: 'projects-library',
-    sectionId: 'projects',
-    rowId: 'settings-row-projects-library',
-    title: '项目库管理',
-    description: '查看、编辑别名或移出已授权给智能体访问的项目文件夹',
+    sectionId: 'conversations',
+    rowId: 'projects-hub-library',
+    title: '前往项目 · 全部项目',
+    description: '在左侧「项目」板块查看、管理与移出已授权的本地项目文件夹',
     keywords: ['项目库', '项目', '文件夹', '目录', '授权', '工作区', 'project', 'projects', 'repo'],
+    projectsTarget: { view: 'library' },
   },
   {
     id: 'projects-add',
-    sectionId: 'projects',
-    rowId: 'settings-row-projects-add',
+    sectionId: 'conversations',
+    rowId: 'projects-hub-add',
     title: '添加项目文件夹',
-    description: '授权新的本地项目目录供对话挂载使用',
+    description: '前往「项目」板块授权新的本地项目目录供对话挂载使用',
     keywords: ['添加项目', '新增项目', '授权目录', '选择文件夹', 'add project', 'register'],
+    projectsTarget: { view: 'library', add: true },
   },
   {
     id: 'projects-workspaces',
-    sectionId: 'projects',
-    rowId: 'settings-row-projects-workspaces',
-    title: '虚拟工作区',
-    description: '把常用项目存为一组，以后可以一起加入对话',
+    sectionId: 'conversations',
+    rowId: 'projects-hub-workspaces',
+    title: '前往项目 · 虚拟工作区',
+    description: '在左侧「项目」板块管理常用项目组合并统筹改动与直聊',
     keywords: ['工作区', '项目组合', '批量添加', 'workspace', 'presets'],
+    projectsTarget: { view: 'workspace' },
   },
   {
     id: 'projects-worktree-retention',
-    sectionId: 'projects',
+    sectionId: 'conversations',
     rowId: 'settings-row-worktree-retention',
     title: '独立工作树回收策略',
-    description: '设置已归档工作树的保留上限与自动清理周期',
+    description: '设置已归档隔离工作区的保留上限与自动清理周期',
     keywords: ['工作树', 'worktree', '回收', '清理', '配额', '磁盘', 'retention', 'ttl'],
   },
 

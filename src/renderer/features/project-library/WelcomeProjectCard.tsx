@@ -32,6 +32,7 @@ import { presentError } from '@/lib/presentError';
 import { cn } from '@/lib/utils';
 import { getPlatformCapabilities, getVerdorClient } from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
+import { useOpenProjectsHub } from '@/features/projects';
 import { useProjectStore } from '@/stores/project.store';
 import { useUiStore } from '@/stores/ui.store';
 import { formatShortDisplayPath } from './ProjectCommandPopoverBody';
@@ -59,7 +60,7 @@ export interface WelcomeProjectCardProps {
   disabled?: boolean;
   /** 可选受控初始折叠态（主要供单元测试覆盖单行书签条渲染）。 */
   defaultCollapsed?: boolean;
-  /** 可选打开「设置 → 项目与工作树」管理页回调。 */
+  /** 可选打开「项目 → 全部项目」管理画板的回调。 */
   onOpenProjectSettings?: () => void;
   /** 可选追加至根容器的自定义类名。 */
   className?: string;
@@ -426,19 +427,21 @@ export const WelcomeProjectCard: React.FC<WelcomeProjectCardProps> = ({
     });
   }, [collapsed]);
 
+  const openProjectsHub = useOpenProjectsHub();
+
   const handleOpenSettings = React.useCallback(
     (highlightRowId?: string) => {
-      if (highlightRowId) {
-        useUiStore.getState().openSettingsModal('projects', highlightRowId);
+      if (highlightRowId === 'settings-row-projects-workspaces') {
+        openProjectsHub({ view: 'workspace' });
         return;
       }
       if (onOpenProjectSettings) {
         onOpenProjectSettings();
         return;
       }
-      useUiStore.getState().openSettingsModal('projects');
+      openProjectsHub({ view: 'library' });
     },
-    [onOpenProjectSettings],
+    [onOpenProjectSettings, openProjectsHub],
   );
 
   const handleWorkspaceClick = React.useCallback(

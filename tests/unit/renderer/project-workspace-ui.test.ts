@@ -23,6 +23,21 @@ vi.mock('zustand', async () => {
   };
 });
 
+vi.mock('@/components/ui/dialog', () => ({
+  Dialog: ({ open, children }: { open?: boolean; children?: React.ReactNode }) =>
+    open ? React.createElement('div', { 'data-slot': 'mock-dialog' }, children) : null,
+  DialogContent: ({ children }: { children?: React.ReactNode }) =>
+    React.createElement('div', null, children),
+  DialogHeader: ({ children }: { children?: React.ReactNode }) =>
+    React.createElement('div', null, children),
+  DialogTitle: ({ children }: { children?: React.ReactNode }) =>
+    React.createElement('h2', null, children),
+  DialogDescription: ({ children }: { children?: React.ReactNode }) =>
+    React.createElement('p', null, children),
+  DialogFooter: ({ children }: { children?: React.ReactNode }) =>
+    React.createElement('div', null, children),
+}));
+
 import type { VerdorClient } from '@shared/contracts/desktop-api';
 import type {
   GetConfigSummaryResponse__Output,
@@ -38,12 +53,12 @@ import { parseProjectMountApproval } from '@/features/approval/approvalPreview';
 import {
   ProjectBranchPopoverCard,
   ProjectCommandPopoverBody,
-  ProjectLibrarySettings,
   ProjectMountCapsule,
   formatShortDisplayPath,
   isActiveTurnWriteLockError,
-  parseRepoTagsInput,
 } from '@/features/project-library';
+import { AddProjectDialog } from '@/features/projects/ProjectLibraryModals';
+import { ProjectsLibraryView } from '@/features/projects/ProjectsLibraryView';
 import {
   MountRepoSwitcher,
   UnmountedWorkspaceEmptyState,
@@ -134,7 +149,15 @@ describe('Virtual Project Workspace UI components & route guards', () => {
   it('自动描述仅在当前节点明确授权且模型可用时默认勾选，并告知发送材料和费用', () => {
     setSimulatedRuntimeOverride('web');
     useConnectionStore.setState({ activeNodeId: 'web-node' });
-    const render = () => renderToStaticMarkup(React.createElement(ProjectLibrarySettings));
+    const render = () =>
+      renderToStaticMarkup(
+        React.createElement(AddProjectDialog, {
+          open: true,
+          onOpenChange: () => {},
+          existingTags: [],
+          workspaces: [],
+        }),
+      );
     const configure = (enabled: boolean, features: Record<string, boolean>, modelId = 'pro') => {
       useConnectionStore.getState().setConfigSummary({
         providers: [{ providerId: 'p', displayName: '测试服务', authConfigured: true, models: [{ id: 'pro' }] }],
@@ -156,29 +179,58 @@ describe('Virtual Project Workspace UI components & route guards', () => {
     expect(render()).not.toContain('自动生成描述');
   });
 
-  it('ProjectLibrarySettings 在纯静态 Web 诚实隐藏原生选目录并渲染已登记清单与旧 Daemon 降级态', () => {
-    expect(parseRepoTagsInput('go, kernel，grpc\n go ')).toEqual(['go', 'kernel', 'grpc']);
-
+  it('AddProjectDialog 与 ProjectsLibraryView 在纯静态 Web 诚实隐藏原生选目录并渲染已登记清单与旧 Daemon 降级态', () => {
     useConnectionStore.setState({ activeNodeId: 'web-node' });
     useProjectStore.setState({ registeredRepos: sampleRepos });
     setSimulatedRuntimeOverride('web');
 
-    const webHtml = renderToStaticMarkup(React.createElement(ProjectLibrarySettings));
-    expect(webHtml).toContain('VerdorDaemon');
-    expect(webHtml).toContain('/Users/demo/Projects/VerdorDaemon');
-    expect(webHtml).toContain('网页端暂不支持本地浏览窗口');
-    expect(webHtml).not.toContain('选择目录');
+    const webDialogHtml = renderToStaticMarkup(
+      React.createElement(AddProjectDialog, {
+        open: true,
+        onOpenChange: () => {},
+        existingTags: ['go'],
+        workspaces: [],
+      }),
+    );
+    expect(webDialogHtml).toContain('网页端请直接输入目标设备上的文件夹绝对路径');
+    expect(webDialogHtml).not.toContain('选择目录');
 
     // Electron 运行态显示原生「选择目录」按钮
     setSimulatedRuntimeOverride('electron');
-    const electronHtml = renderToStaticMarkup(React.createElement(ProjectLibrarySettings));
-    expect(electronHtml).toContain('选择目录');
+    const electronDialogHtml = renderToStaticMarkup(
+      React.createElement(AddProjectDialog, {
+        open: true,
+        onOpenChange: () => {},
+        existingTags: ['go'],
+        workspaces: [],
+      }),
+    );
+    expect(electronDialogHtml).toContain('选择目录');
+
+    const libraryProps = {
+      repos: sampleRepos,
+      loading: false,
+      unsupported: false,
+      sidebarOpen: true,
+      isElectron: true,
+      hasMacTrafficLights: false,
+      isNarrowViewport: false,
+      onExpandSidebar: () => {},
+      onRefresh: () => {},
+      onOpenAddProject: () => {},
+      onOpenDetail: () => {},
+      onRequestRemove: () => {},
+    };
+    const listHtml = renderToStaticMarkup(React.createElement(ProjectsLibraryView, libraryProps));
+    expect(listHtml).toContain('VerdorDaemon');
+    expect(listHtml).toContain('/Users/demo/Projects/VerdorDaemon');
 
     // 旧版 Daemon 降级提示
-    useProjectStore.setState({ unsupportedByNode: { 'web-node': true } });
-    const legacyHtml = renderToStaticMarkup(React.createElement(ProjectLibrarySettings));
+    const legacyHtml = renderToStaticMarkup(
+      React.createElement(ProjectsLibraryView, { ...libraryProps, unsupported: true }),
+    );
     expect(legacyHtml).toContain('project-library-unsupported');
-    expect(legacyHtml).toContain('当前连接的服务版本暂不支持多项目关联');
+    expect(legacyHtml).toContain('当前连接的服务版本暂不支持项目库管理');
   });
 
   it('ApprovalItem 语义化渲染 request_project_mount 审批卡，展示原始路径且绝不泄露 p/<hash> 与禁止始终允许', () => {

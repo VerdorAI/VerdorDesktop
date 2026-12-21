@@ -36,6 +36,7 @@ import {
   useProjectStore,
 } from '@/stores/project.store';
 import { useSessionStore } from '@/stores/session.store';
+import { useOpenProjectsHub } from '@/features/projects';
 import { useUiStore } from '@/stores/ui.store';
 
 // ==============================
@@ -226,10 +227,17 @@ export const ProjectMountCapsule: React.FC<ProjectMountCapsuleProps> = ({
     };
   }, [open]);
 
-  const handleOpenSettingsLibrary = React.useCallback(() => {
-    setOpen(false);
-    useUiStore.getState().openSettingsModal('projects');
-  }, []);
+  const openProjectsHub = useOpenProjectsHub();
+
+  const handleOpenSettingsLibrary = React.useCallback(
+    (detailRepoId?: string) => {
+      setOpen(false);
+      openProjectsHub(
+        detailRepoId ? { view: 'library', detailRepo: detailRepoId } : { view: 'library' },
+      );
+    },
+    [openProjectsHub],
+  );
 
   const handleToggleRepoMount = async (repoId: string, existingMount?: ProjectMount__Output) => {
     if (!isSessionMode || !session?.projectId) {

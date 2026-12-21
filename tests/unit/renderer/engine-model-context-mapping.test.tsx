@@ -217,8 +217,8 @@ afterEach(() => {
 });
 
 describe('Wave 3A · 智能体引擎微标、深链直达与四引擎上下文映射闭环', () => {
-  it('SettingsNav 保持 14 项并展示外部引擎未识别微标，AcpProviderCard 按需展示琥珀微标', async () => {
-    expect(SETTINGS_NAV_SECTIONS).toHaveLength(14);
+  it('SettingsNav 保持 13 项并展示外部引擎未识别微标，AcpProviderCard 按需展示琥珀微标', async () => {
+    expect(SETTINGS_NAV_SECTIONS).toHaveLength(13);
     client.overview = normalizeListModelRegistryOverviewResponse({
       unregistered: [
         { model_id: 'grok-DeepSeekflash', scope_provider_id: 'codex', source_labels: ['Codex 本机配置'] },

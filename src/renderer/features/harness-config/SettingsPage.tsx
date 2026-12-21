@@ -76,6 +76,20 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ initialSection, clas
       return;
     }
 
+    if (rawSection === 'projects') {
+      if (targetNodeId) {
+        void navigate({
+          to: '/nodes/$nodeId/projects' as never,
+          params: { nodeId: targetNodeId } as never,
+          search: { view: 'library' } as never,
+          replace: true,
+        });
+      } else {
+        void navigate({ to: '/connect', replace: true });
+      }
+      return;
+    }
+
     if (rawSection === 'diagnostics') {
       ui.setDiagnosticsModalOpen(true);
     } else {
@@ -119,7 +133,6 @@ const SETTINGS_SECTION_SET: ReadonlySet<string> = new Set<SettingsSectionId>([
   'agents',
   'advanced',
   'instructions',
-  'projects',
   'conversations',
   'browser',
   'computer',

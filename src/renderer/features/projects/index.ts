@@ -9,6 +9,7 @@
 export { ProjectsCanvas } from './ProjectsCanvas';
 export { WorkspaceSidebarPanel } from './WorkspaceSidebarPanel';
 export { WorkspaceInlineChatPane } from './WorkspaceInlineChatPane';
+export { useOpenProjectsHub, type OpenProjectsHubTarget } from './navigation';
 export type {
   WorkspaceInlineChatPaneProps,
   WorkspaceSidebarPanelProps,

@@ -100,7 +100,6 @@ export {
 } from './sections/ConversationsPrivacySection';
 export { ComputerSection, type ComputerSectionProps } from './sections/ComputerSection';
 export { BrowserSection } from './sections/BrowserSection';
-export { ProjectsSection, type ProjectsSectionProps } from './sections/ProjectsSection';
 export {
   BambooControlCard,
   type BambooControlCardProps,

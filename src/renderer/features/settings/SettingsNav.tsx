@@ -34,7 +34,6 @@ import { cn } from '@/lib/utils';
 import { useHoverPlate } from '@/components/ui/useHoverPlate';
 import { getPlatformCapabilities, getVerdorClient } from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
-import { useProjectStore } from '@/stores/project.store';
 import { useUiStore, type SettingsSectionId } from '@/stores/ui.store';
 import { ContextualDeviceScopePill } from './components/ContextualDeviceScopePill';
 import { useModelRegistryOverview } from './hooks/useModelRegistryOverview';
@@ -97,7 +96,6 @@ export const SettingsNav: React.FC<SettingsNavProps> = ({
 
   const { externalHarnessUnregisteredTotal } = useModelRegistryOverview(nodeKey);
 
-  const registeredRepoCount = useProjectStore((s) => s.registeredRepos.length);
   const customKeybindingsCount = useUiStore((s) => Object.keys(s.customKeybindings).length);
   const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
   const navHoverPlate = useHoverPlate({ coalesce: true });
@@ -266,15 +264,6 @@ export const SettingsNav: React.FC<SettingsNavProps> = ({
               className="tabular inline-flex min-w-[18px] items-center justify-center rounded-full bg-background/70 px-1.5 py-0.5 text-[10.5px] font-medium leading-none text-muted-foreground"
             >
               {readyAgentsCount}
-            </span>
-          ) : null}
-
-          {item.id === 'projects' ? (
-            <span
-              data-slot="settings-nav-projects-badge"
-              className="tabular inline-flex min-w-[18px] items-center justify-center rounded-full bg-background/70 px-1.5 py-0.5 text-[10.5px] font-medium leading-none text-muted-foreground"
-            >
-              {registeredRepoCount}
             </span>
           ) : null}
 

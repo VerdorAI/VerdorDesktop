@@ -93,7 +93,7 @@ export function ActivityBar({ settings }: ActivityBarProps) {
 
   const navigation = [
     { id: 'home', label: settings ? '返回工作台' : '首页', Icon: House },
-    { id: 'projects', label: '项目管理', Icon: Folders },
+    { id: 'projects', label: '项目', Icon: Folders },
     { id: 'automations', label: '自动化', Icon: CalendarClock },
     { id: 'market', label: '市场', Icon: LayoutGrid, badge: <MarketBadge /> },
     { id: 'usage', label: '用量', Icon: Gauge, badge: <UsageBadge /> },

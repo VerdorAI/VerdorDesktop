@@ -37,6 +37,7 @@ import { truncatePath } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { getVerdorClient } from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
+import { useOpenProjectsHub } from '@/features/projects';
 import { resolveSessionMounts, useProjectStore } from '@/stores/project.store';
 import { useSessionStore } from '@/stores/session.store';
 import { useUiStore } from '@/stores/ui.store';
@@ -150,7 +151,7 @@ export function EditSessionModal(): React.JSX.Element | null {
   const closeEditSessionModal = useUiStore((s) => s.closeEditSessionModal);
   const localSessionAliases = useUiStore((s) => s.localSessionAliases);
   const setLocalSessionAlias = useUiStore((s) => s.setLocalSessionAlias);
-  const openSettingsModal = useUiStore((s) => s.openSettingsModal);
+  const openProjectsHub = useOpenProjectsHub();
   const pushToast = useUiStore((s) => s.pushToast);
 
   const sessions = useSessionStore((s) => s.sessions);
@@ -775,14 +776,14 @@ export function EditSessionModal(): React.JSX.Element | null {
                     ) : (
                       <div className="flex items-center justify-between gap-2 rounded-lg border border-border bg-muted/35 px-3 py-2.5 text-[12px] text-muted-foreground">
                         <span>
-                          {loadingRepos ? '正在加载项目库…' : '项目库暂无已登记项目，可前往设置添加。'}
+                          {loadingRepos ? '正在加载项目库…' : '项目库暂无已登记项目，可前往项目板块添加。'}
                         </span>
                         {!loadingRepos ? (
                           <button
                             type="button"
                             onClick={() => {
                               closeEditSessionModal();
-                              openSettingsModal('projects');
+                              openProjectsHub({ view: 'library' });
                             }}
                             className="shrink-0 rounded-md px-2 py-1 text-[11.5px] font-medium text-primary tx-fast cursor-pointer hover:bg-primary/10"
                           >

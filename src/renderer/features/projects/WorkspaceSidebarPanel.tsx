@@ -10,6 +10,7 @@
 import * as React from 'react';
 import { useLocation, useNavigate } from '@tanstack/react-router';
 import {
+  Folder,
   Moon,
   PanelLeftClose,
   PanelLeftOpen,
@@ -142,9 +143,12 @@ export const WorkspaceSidebarPanel: React.FC<WorkspaceSidebarPanelProps> = ({
   }, []);
 
   const searchObj = (location.search ?? {}) as {
+    view?: 'library' | 'workspace';
     ws?: string;
     tab?: 'overview' | 'changes' | 'board';
   };
+  const lastViewMemory = useWorkspaceCanvasStore((s) => s.lastViewByNode[nodeKey]);
+  const setLastProjectsView = useWorkspaceCanvasStore((s) => s.setLastProjectsView);
 
   const reposById = React.useMemo<Record<string, RegisteredRepo__Output>>(() => {
     const map: Record<string, RegisteredRepo__Output> = {};
@@ -166,10 +170,21 @@ export const WorkspaceSidebarPanel: React.FC<WorkspaceSidebarPanelProps> = ({
     workspacePresets[0]?.workspaceId ??
     '';
 
-  const activeWsId =
-    searchObj.ws && workspacePresets.some((w) => w.workspaceId === searchObj.ws)
+  const isLibraryActive =
+    searchObj.view === 'library' ||
+    (!searchObj.view &&
+      !searchObj.ws &&
+      (lastViewMemory?.view === 'library' || workspacePresets.length === 0));
+
+  const activeWsId = isLibraryActive
+    ? ''
+    : searchObj.ws && workspacePresets.some((w) => w.workspaceId === searchObj.ws)
       ? searchObj.ws
-      : defaultSelectedWsId;
+      : lastViewMemory?.view === 'workspace' &&
+          lastViewMemory.workspaceId &&
+          workspacePresets.some((w) => w.workspaceId === lastViewMemory.workspaceId)
+        ? lastViewMemory.workspaceId
+        : defaultSelectedWsId;
 
   const capabilities = getPlatformCapabilities();
   const isElectron = capabilities.runtime === 'electron';
@@ -221,9 +236,21 @@ export const WorkspaceSidebarPanel: React.FC<WorkspaceSidebarPanelProps> = ({
     [canResize, setSidebarWidth],
   );
 
+  const handleSelectLibrary = React.useCallback(() => {
+    if (!activeNodeId) return;
+    setLastProjectsView(nodeKey, { view: 'library' });
+    void navigate({
+      to: '/nodes/$nodeId/projects',
+      params: { nodeId: activeNodeId },
+      search: { view: 'library' },
+    });
+    onNavigateDone?.();
+  }, [activeNodeId, navigate, nodeKey, onNavigateDone, setLastProjectsView]);
+
   const handleSelectWorkspace = React.useCallback(
     (workspaceId: string) => {
       if (!activeNodeId) return;
+      setLastProjectsView(nodeKey, { view: 'workspace', workspaceId });
       void navigate({
         to: '/nodes/$nodeId/projects',
         params: { nodeId: activeNodeId },
@@ -234,7 +261,7 @@ export const WorkspaceSidebarPanel: React.FC<WorkspaceSidebarPanelProps> = ({
       });
       onNavigateDone?.();
     },
-    [activeNodeId, navigate, onNavigateDone, searchObj.tab],
+    [activeNodeId, navigate, nodeKey, onNavigateDone, searchObj.tab, setLastProjectsView],
   );
 
   const handleCreateWorkspace = React.useCallback(
@@ -500,6 +527,34 @@ export const WorkspaceSidebarPanel: React.FC<WorkspaceSidebarPanelProps> = ({
             {commandPaletteHint}
           </button>
         </div>
+      </div>
+
+      {/* 2.5 置顶固定一级入口：全部项目（正式能力，永不被工作区搜索隐藏） */}
+      <div className={integrated ? 'shrink-0 pl-1 pr-2 pb-1' : 'shrink-0 px-2.5 pb-1'}>
+        <button
+          type="button"
+          data-slot="projects-sidebar-library-row"
+          aria-current={isLibraryActive ? 'page' : undefined}
+          onClick={handleSelectLibrary}
+          className={cn(
+            'flex h-[38px] w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2.5 text-left text-[13px] tx-fast',
+            isLibraryActive
+              ? 'bg-sidebar-accent font-medium text-foreground'
+              : 'text-sidebar-foreground hover:bg-sidebar-accent/70 hover:text-foreground',
+          )}
+        >
+          <span className="flex min-w-0 items-center gap-2">
+            <Folder className="size-[15px] shrink-0 text-primary" strokeWidth={1.75} aria-hidden="true" />
+            <span className="truncate">全部项目</span>
+          </span>
+          <span
+            data-slot="projects-sidebar-library-count"
+            className="shrink-0 rounded-full bg-background/80 px-1.5 py-0.5 font-mono text-[10.5px] leading-none text-muted-foreground tabular-nums"
+          >
+            {registeredRepos.length}
+          </span>
+        </button>
+        <div className="mx-1.5 mt-2 h-px bg-sidebar-border" />
       </div>
 
       {/* 3. 中部唯一滚动区：虚拟工作区三段分组 */}

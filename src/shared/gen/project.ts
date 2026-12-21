@@ -27,6 +27,8 @@ export interface ProtoGrpcType {
         DetachProjectMountResponse: MessageTypeDefinition
         GetProjectRequest: MessageTypeDefinition
         GetProjectResponse: MessageTypeDefinition
+        InspectRegisteredRepoRequest: MessageTypeDefinition
+        InspectRegisteredRepoResponse: MessageTypeDefinition
         ListProjectsRequest: MessageTypeDefinition
         ListProjectsResponse: MessageTypeDefinition
         ListRegisteredReposRequest: MessageTypeDefinition
@@ -40,6 +42,8 @@ export interface ProtoGrpcType {
         RegisterRepoRequest: MessageTypeDefinition
         RegisterRepoResponse: MessageTypeDefinition
         RegisteredRepo: MessageTypeDefinition
+        RepoContextFile: MessageTypeDefinition
+        RepoGitMeta: MessageTypeDefinition
         SaveWorkspacePresetRequest: MessageTypeDefinition
         SaveWorkspacePresetResponse: MessageTypeDefinition
         SuggestRepoDescriptionRequest: MessageTypeDefinition

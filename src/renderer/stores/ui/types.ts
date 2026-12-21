@@ -81,7 +81,7 @@ export type SettingsScope = 'app' | 'device';
 /** 「插件、MCP 与指令」页内顶栏分段子页签标识。 */
 export type ExtensionsSubTabId = 'plugins' | 'mcp' | 'skills' | 'instructions';
 
-/** 设置中心的一级分类标识。 */
+/** 设置中心的一级分类标识（共 13 项；原 `'projects'` 已迁至独立「项目」板块，见 `design/0076`）。 */
 export type SettingsSectionId =
   | 'appearance'
   | 'typography'
@@ -91,15 +91,14 @@ export type SettingsSectionId =
   | 'agents'
   | 'advanced'
   | 'instructions'
-  | 'projects'
   | 'conversations'
   | 'browser'
   | 'computer'
   | 'devices'
   | 'about';
 
-/** 历史设置分类别名（向后兼容深链与外部入口：`fonts -> typography`、`harnesses -> agents`、`extensions -> instructions`）。 */
-export type LegacySettingsSectionAlias = 'fonts' | 'harnesses' | 'extensions';
+/** 历史设置分类别名（向后兼容深链与外部入口：`fonts -> typography`、`harnesses -> agents`、`extensions -> instructions`、`projects -> conversations`）。 */
+export type LegacySettingsSectionAlias = 'fonts' | 'harnesses' | 'extensions' | 'projects';
 
 /** 打开或切换设置大卡片时接受的分类标识（含历史兼容别名）。 */
 export type SettingsSectionInput = SettingsSectionId | LegacySettingsSectionAlias;

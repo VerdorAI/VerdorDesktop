@@ -34,6 +34,8 @@ import type { UnregisterRepoRequest } from '../../../shared/gen/verdor/core/v1/U
 import type { UnregisterRepoResponse__Output } from '../../../shared/gen/verdor/core/v1/UnregisterRepoResponse';
 import type { ApplyRepoNameRequest } from '../../../shared/gen/verdor/core/v1/ApplyRepoNameRequest';
 import type { ApplyRepoNameResponse__Output } from '../../../shared/gen/verdor/core/v1/ApplyRepoNameResponse';
+import type { InspectRegisteredRepoRequest } from '../../../shared/gen/verdor/core/v1/InspectRegisteredRepoRequest';
+import type { InspectRegisteredRepoResponse__Output } from '../../../shared/gen/verdor/core/v1/InspectRegisteredRepoResponse';
 import type { SuggestRepoDescriptionRequest } from '../../../shared/gen/verdor/core/v1/SuggestRepoDescriptionRequest';
 import type { SuggestRepoNameRequest } from '../../../shared/gen/verdor/core/v1/SuggestRepoNameRequest';
 import type { UpdateRegisteredRepoRequest } from '../../../shared/gen/verdor/core/v1/UpdateRegisteredRepoRequest';
@@ -45,6 +47,8 @@ import {
   type CreateProjectInput,
   type DeleteProjectInput,
   type DetachProjectMountInput,
+  type InspectRegisteredRepoInput,
+  type InspectRegisteredRepoResult,
   type ListProjectsInput,
   type ListProjectsResult,
   type ProjectSummary__Output,
@@ -132,6 +136,33 @@ export class ProjectRpcService {
       { repoId },
       nodeId,
     );
+  }
+
+  /** 实时探测单项目的 `.git` 元数据、路径可达性、规则文件与项目级技能（`design/0076`）。 */
+  public async inspectRegisteredRepo(
+    req: InspectRegisteredRepoInput,
+    nodeId?: string,
+  ): Promise<InspectRegisteredRepoResult> {
+    const res = await this.invoke<
+      InspectRegisteredRepoRequest,
+      InspectRegisteredRepoResponse__Output
+    >(
+      (project) => project.inspectRegisteredRepo,
+      {
+        repoId: req.repoId,
+        refreshIcon: Boolean(req.refreshIcon),
+      },
+      nodeId,
+    );
+    if (!res.repo) {
+      throw new Error('InspectRegisteredRepo returned empty repo');
+    }
+    return {
+      repo: res.repo,
+      pathExists: Boolean(res.pathExists),
+      ruleFiles: res.ruleFiles ?? [],
+      projectSkills: res.projectSkills ?? [],
+    };
   }
 
   /** 仅应用经确认的显示名称。 */

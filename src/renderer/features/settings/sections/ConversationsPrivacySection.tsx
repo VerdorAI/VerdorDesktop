@@ -17,6 +17,7 @@ import { useArchiveStore } from '@/stores/archive.store';
 import { useConnectionStore } from '@/stores/connection.store';
 import { useUiStore } from '@/stores/ui.store';
 import { RollbackRetentionCard } from '../components/RollbackRetentionCard';
+import { WorktreeRetentionCard } from '../components/WorktreeRetentionCard';
 import {
   SettingsGroupCard,
   SettingsRow,
@@ -261,6 +262,15 @@ export const ConversationsPrivacySection: React.FC<ConversationsPrivacySectionPr
           </button>
         </SettingsRow>
       </SettingsGroupCard>
+
+      <SettingsSectionDivider />
+
+      {/* 章节 4：隔离工作区保留策略（原「项目与工作树」归并至此，design/0076） */}
+      <WorktreeRetentionCard
+        key={`worktree-${nodeKey}`}
+        nodeKey={nodeKey}
+        focused={focusRowId === 'settings-row-worktree-retention'}
+      />
     </div>
   );
 };

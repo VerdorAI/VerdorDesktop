@@ -105,8 +105,8 @@ export interface ProjectCommandPopoverBodyProps {
   onConfirmForceConflict?: () => Promise<void> | void;
   /** 可选内联错误文本。 */
   errorText?: string | null;
-  /** 打开设置页项目库管理（兼添加本地文件夹）回调。 */
-  onOpenProjectSettings?: () => void;
+  /** 打开「项目」板块管理页或指定项目详情回调（兼添加本地文件夹）。 */
+  onOpenProjectSettings?: (detailRepoId?: string) => void;
   /** 请求关闭外层弹出层回调。 */
   onClose?: () => void;
 }
@@ -842,11 +842,11 @@ export const ProjectCommandPopoverBody: React.FC<ProjectCommandPopoverBodyProps>
                     type="button"
                     onClick={() => {
                       onClose?.();
-                      onOpenProjectSettings();
+                      onOpenProjectSettings(missingMounts[0]?.repoId || undefined);
                     }}
                     className="font-medium text-primary underline-offset-4 hover:underline cursor-pointer"
                   >
-                    前往设置重新定位
+                    前往项目详情查看
                   </button>
                 ) : null}
               </div>

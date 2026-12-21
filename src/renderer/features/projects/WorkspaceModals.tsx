@@ -6,7 +6,7 @@
  */
 
 import * as React from 'react';
-import { Check, Search } from 'lucide-react';
+import { Check, FolderOpen, FolderPlus, Loader2, Search } from 'lucide-react';
 import type {
   RegisteredRepo__Output,
   WorkspacePreset__Output,
@@ -22,6 +22,9 @@ import {
 } from '@/components/ui/dialog';
 import { cn } from '@/lib/utils';
 import { presentError } from '@/lib/presentError';
+import { getPlatformCapabilities, getVerdorClient } from '@/platform/runtime';
+import { useProjectStore } from '@/stores/project.store';
+import { useUiStore } from '@/stores/ui.store';
 
 // ==============================
 // 导出弹窗组件属性契约
@@ -32,6 +35,8 @@ export interface CreateWorkspaceDialogProps {
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
   readonly registeredRepos: readonly RegisteredRepo__Output[];
+  /** 可选预选项目 ID（如从单项目详情页点击「新建工作区并加入」时预勾选）。 */
+  readonly initialRepoIds?: readonly string[];
   readonly onSubmit: (payload: {
     readonly name: string;
     readonly description: string;
@@ -80,6 +85,8 @@ interface RepoMultiSelectListProps {
   readonly repos: readonly RegisteredRepo__Output[];
   readonly selectedIds: ReadonlySet<string>;
   readonly onToggle: (repoId: string) => void;
+  /** 原位登记新本地项目成功后的回调（自动勾选并置顶可见）。 */
+  readonly onRepoRegistered?: (repo: RegisteredRepo__Output) => void;
   readonly emptyText?: string;
 }
 
@@ -87,9 +94,19 @@ const RepoMultiSelectList: React.FC<RepoMultiSelectListProps> = ({
   repos,
   selectedIds,
   onToggle,
-  emptyText = '项目库暂无已登记目录，可先在「设置 → 项目与工作树」添加。',
+  onRepoRegistered,
+  emptyText = '还没有已授权项目文件夹，可直接点击上方「添加本地项目」原位入库。',
 }) => {
+  const registerRepo = useProjectStore((s) => s.registerRepo);
+  const pushToast = useUiStore((s) => s.pushToast);
+  const capabilities = getPlatformCapabilities();
+
   const [query, setQuery] = React.useState('');
+  const [inlineAddOpen, setInlineAddOpen] = React.useState(false);
+  const [inlinePath, setInlinePath] = React.useState('');
+  const [inlineName, setInlineName] = React.useState('');
+  const [inlineBusy, setInlineBusy] = React.useState(false);
+  const [inlineError, setInlineError] = React.useState<string | null>(null);
 
   const filtered = React.useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -102,82 +119,205 @@ const RepoMultiSelectList: React.FC<RepoMultiSelectListProps> = ({
     );
   }, [query, repos]);
 
-  if (repos.length === 0) {
-    return (
-      <div className="rounded-lg border border-border/70 bg-muted/30 px-3.5 py-5 text-center text-[12.5px] text-muted-foreground">
-        {emptyText}
-      </div>
-    );
-  }
+  const handlePickInlineDir = async () => {
+    setInlineError(null);
+    if (!capabilities.canSelectLocalDir) return;
+    try {
+      const picked = await getVerdorClient().selectDirectory();
+      if (picked) {
+        setInlinePath(picked);
+        if (!inlineName.trim()) {
+          const base = picked.replace(/[\\/]+$/, '').split(/[\\/]/).pop() ?? '';
+          if (base) setInlineName(base);
+        }
+      }
+    } catch (err) {
+      setInlineError(presentError(err).message || '选择目录失败');
+    }
+  };
+
+  const handleConfirmInlineAdd = async () => {
+    const trimmedPath = inlinePath.trim();
+    if (!trimmedPath || inlineBusy) return;
+    setInlineBusy(true);
+    setInlineError(null);
+    try {
+      const created = await registerRepo({
+        originRootPath: trimmedPath,
+        ...(inlineName.trim() ? { displayName: inlineName.trim() } : {}),
+      });
+      setInlinePath('');
+      setInlineName('');
+      setInlineAddOpen(false);
+      onRepoRegistered?.(created);
+      pushToast(`已添加「${created.displayName}」至项目库并自动勾选`);
+    } catch (err) {
+      setInlineError(presentError(err).message || '添加本地项目失败');
+    } finally {
+      setInlineBusy(false);
+    }
+  };
 
   return (
     <div className="space-y-2">
-      {repos.length > 5 ? (
-        <div className="relative flex items-center">
-          <Search
-            className="pointer-events-none absolute left-2.5 size-3.5 text-muted-foreground"
-            strokeWidth={1.75}
-            aria-hidden="true"
-          />
-          <input
-            type="text"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            placeholder="筛选已登记项目…"
-            aria-label="筛选已登记项目"
-            className="h-8 w-full select-text rounded-md border border-input bg-background pl-8 pr-3 text-[12.5px] text-foreground placeholder:text-muted-foreground tx-fast focus:border-primary focus-visible:outline-none"
-          />
+      <div className="flex items-center justify-between gap-2">
+        <span className="font-mono text-[11px] text-muted-foreground">
+          已选 {selectedIds.size} 项
+        </span>
+        <button
+          type="button"
+          data-slot="workspace-modal-inline-add-toggle"
+          onClick={() => {
+            setInlineAddOpen((v) => !v);
+            setInlineError(null);
+          }}
+          className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-md px-2 text-[12px] font-medium text-primary tx-fast hover:bg-primary/10"
+        >
+          <FolderPlus className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+          <span>{inlineAddOpen ? '收起添加' : '添加本地项目…'}</span>
+        </button>
+      </div>
+
+      {inlineAddOpen ? (
+        <div
+          data-slot="workspace-modal-inline-add-form"
+          className="space-y-2 rounded-lg border border-primary/40 bg-primary/6 p-3"
+        >
+          <div className="text-[12px] font-medium text-foreground">
+            原位授权新本地目录并自动勾选
+          </div>
+          <div className="flex items-center gap-1.5">
+            <input
+              type="text"
+              value={inlinePath}
+              disabled={inlineBusy}
+              onChange={(e) => {
+                setInlinePath(e.target.value);
+                if (inlineError) setInlineError(null);
+              }}
+              placeholder="/Users/you/Projects/NewRepo"
+              aria-label="新本地项目路径"
+              className="h-8 min-w-0 flex-1 select-text rounded-md border border-input bg-background px-2.5 font-mono text-[12px] text-foreground placeholder:text-muted-foreground/75 tx-fast focus:border-primary focus-visible:outline-none"
+            />
+            {capabilities.canSelectLocalDir ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={inlineBusy}
+                onClick={() => void handlePickInlineDir()}
+                className="h-8 shrink-0 bg-background px-2.5 text-[12px]"
+              >
+                <FolderOpen className="size-3.5" strokeWidth={1.75} />
+                <span>选择目录</span>
+              </Button>
+            ) : null}
+          </div>
+          <div className="flex items-center gap-1.5">
+            <input
+              type="text"
+              value={inlineName}
+              disabled={inlineBusy}
+              maxLength={48}
+              onChange={(e) => setInlineName(e.target.value)}
+              placeholder="显示名称（可选，留空取目录名）"
+              aria-label="新本地项目名称"
+              className="h-8 min-w-0 flex-1 select-text rounded-md border border-input bg-background px-2.5 text-[12.5px] text-foreground placeholder:text-muted-foreground/75 tx-fast focus:border-primary focus-visible:outline-none"
+            />
+            <Button
+              type="button"
+              size="sm"
+              data-slot="workspace-modal-inline-add-confirm"
+              disabled={!inlinePath.trim() || inlineBusy}
+              onClick={() => void handleConfirmInlineAdd()}
+              className="h-8 shrink-0 px-3 text-[12px]"
+            >
+              {inlineBusy ? <Loader2 className="size-3.5 spin-slow" strokeWidth={1.75} /> : null}
+              <span>{inlineBusy ? '入库中…' : '入库并勾选'}</span>
+            </Button>
+          </div>
+          {inlineError ? (
+            <p role="alert" className="text-[11.5px] text-destructive">
+              {inlineError}
+            </p>
+          ) : null}
         </div>
       ) : null}
 
-      <div className="max-h-[260px] space-y-1.5 overflow-y-auto pr-0.5">
-        {filtered.length === 0 ? (
-          <div className="py-5 text-center text-[12px] text-muted-foreground">
-            未匹配到相关项目
-          </div>
-        ) : (
-          filtered.map((repo) => {
-            const checked = selectedIds.has(repo.repoId);
-            return (
-              <button
-                key={repo.repoId}
-                type="button"
-                data-slot="workspace-repo-pick-row"
-                aria-pressed={checked}
-                onClick={() => onToggle(repo.repoId)}
-                className={cn(
-                  'flex w-full cursor-pointer items-center justify-between gap-3 rounded-lg border px-3 py-2 text-left tx-fast',
-                  checked
-                    ? 'border-primary/50 bg-primary/8'
-                    : 'border-border bg-card hover:bg-accent/60',
-                )}
-              >
-                <div className="flex min-w-0 items-center gap-2.5">
-                  <span
-                    aria-hidden="true"
+      {repos.length === 0 ? (
+        <div className="rounded-lg border border-border/70 bg-muted/30 px-3.5 py-5 text-center text-[12.5px] text-muted-foreground">
+          {emptyText}
+        </div>
+      ) : (
+        <>
+          {repos.length > 5 ? (
+            <div className="relative flex items-center">
+              <Search
+                className="pointer-events-none absolute left-2.5 size-3.5 text-muted-foreground"
+                strokeWidth={1.75}
+                aria-hidden="true"
+              />
+              <input
+                type="text"
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+                placeholder="筛选已登记项目…"
+                aria-label="筛选已登记项目"
+                className="h-8 w-full select-text rounded-md border border-input bg-background pl-8 pr-3 text-[12.5px] text-foreground placeholder:text-muted-foreground tx-fast focus:border-primary focus-visible:outline-none"
+              />
+            </div>
+          ) : null}
+
+          <div className="max-h-[260px] space-y-1.5 overflow-y-auto pr-0.5">
+            {filtered.length === 0 ? (
+              <div className="py-5 text-center text-[12px] text-muted-foreground">
+                未匹配到相关项目
+              </div>
+            ) : (
+              filtered.map((repo) => {
+                const checked = selectedIds.has(repo.repoId);
+                return (
+                  <button
+                    key={repo.repoId}
+                    type="button"
+                    data-slot="workspace-repo-pick-row"
+                    aria-pressed={checked}
+                    onClick={() => onToggle(repo.repoId)}
                     className={cn(
-                      'flex size-4 shrink-0 items-center justify-center rounded-sm border tx-fast',
+                      'flex w-full cursor-pointer items-center justify-between gap-3 rounded-lg border px-3 py-2 text-left tx-fast',
                       checked
-                        ? 'border-primary bg-primary text-primary-foreground'
-                        : 'border-input bg-background',
+                        ? 'border-primary/50 bg-primary/8'
+                        : 'border-border bg-card hover:bg-accent/60',
                     )}
                   >
-                    {checked ? <Check className="size-3" strokeWidth={2.5} /> : null}
-                  </span>
-                  <div className="min-w-0">
-                    <div className="truncate text-[13px] font-medium text-foreground">
-                      {repo.displayName}
+                    <div className="flex min-w-0 items-center gap-2.5">
+                      <span
+                        aria-hidden="true"
+                        className={cn(
+                          'flex size-4 shrink-0 items-center justify-center rounded-sm border tx-fast',
+                          checked
+                            ? 'border-primary bg-primary text-primary-foreground'
+                            : 'border-input bg-background',
+                        )}
+                      >
+                        {checked ? <Check className="size-3" strokeWidth={2.5} /> : null}
+                      </span>
+                      <div className="min-w-0">
+                        <div className="truncate text-[13px] font-medium text-foreground">
+                          {repo.displayName}
+                        </div>
+                        <div className="truncate font-mono text-[11px] text-muted-foreground">
+                          {repo.description || repo.originRootPath}
+                        </div>
+                      </div>
                     </div>
-                    <div className="truncate font-mono text-[11px] text-muted-foreground">
-                      {repo.description || repo.originRootPath}
-                    </div>
-                  </div>
-                </div>
-              </button>
-            );
-          })
-        )}
-      </div>
+                  </button>
+                );
+              })
+            )}
+          </div>
+        </>
+      )}
     </div>
   );
 };
@@ -193,6 +333,7 @@ export const CreateWorkspaceDialog: React.FC<CreateWorkspaceDialogProps> = ({
   open,
   onOpenChange,
   registeredRepos,
+  initialRepoIds,
   onSubmit,
 }) => {
   const [name, setName] = React.useState('');
@@ -200,16 +341,19 @@ export const CreateWorkspaceDialog: React.FC<CreateWorkspaceDialogProps> = ({
   const [selectedIds, setSelectedIds] = React.useState<Set<string>>(() => new Set());
   const [submitting, setSubmitting] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
+  const wasOpenRef = React.useRef(false);
 
+  // 仅在弹窗从关闭切至打开瞬间初始化草稿，避免打开期间父组件因原位登记重渲染而冲掉用户已勾选项目
   React.useEffect(() => {
-    if (open) {
+    if (open && !wasOpenRef.current) {
       setName('');
       setDescription('');
-      setSelectedIds(new Set());
+      setSelectedIds(new Set(initialRepoIds ?? []));
       setError(null);
       setSubmitting(false);
     }
-  }, [open]);
+    wasOpenRef.current = open;
+  }, [initialRepoIds, open]);
 
   const handleToggle = React.useCallback((repoId: string) => {
     setSelectedIds((prev) => {
@@ -233,6 +377,10 @@ export const CreateWorkspaceDialog: React.FC<CreateWorkspaceDialogProps> = ({
       const orderedIds = registeredRepos
         .filter((r) => selectedIds.has(r.repoId))
         .map((r) => r.repoId);
+      const orderedSet = new Set(orderedIds);
+      for (const id of selectedIds) {
+        if (!orderedSet.has(id)) orderedIds.push(id);
+      }
       await onSubmit({
         name: trimmedName,
         description: description.trim(),
@@ -301,16 +449,14 @@ export const CreateWorkspaceDialog: React.FC<CreateWorkspaceDialogProps> = ({
             </div>
 
             <div className="space-y-1.5">
-              <div className="flex items-center justify-between text-[12px]">
-                <span className="font-medium text-foreground">关联项目（可选）</span>
-                <span className="font-mono text-[11px] text-muted-foreground">
-                  已选 {selectedIds.size} 项
-                </span>
-              </div>
+              <span className="block text-[12px] font-medium text-foreground">关联项目（可选）</span>
               <RepoMultiSelectList
                 repos={registeredRepos}
                 selectedIds={selectedIds}
                 onToggle={handleToggle}
+                onRepoRegistered={(created) =>
+                  setSelectedIds((prev) => new Set([...prev, created.repoId]))
+                }
               />
             </div>
 
@@ -355,9 +501,16 @@ export const ManageWorkspaceReposDialog: React.FC<ManageWorkspaceReposDialogProp
   const [selectedIds, setSelectedIds] = React.useState<Set<string>>(() => new Set());
   const [submitting, setSubmitting] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
+  const initKeyRef = React.useRef<string | null>(null);
 
+  // 仅在弹窗打开或切换目标工作区时初始化勾选集，避免原位登记刷新期间重置未保存勾选
   React.useEffect(() => {
-    if (open && workspace) {
+    if (!open || !workspace) {
+      initKeyRef.current = null;
+      return;
+    }
+    if (initKeyRef.current !== workspace.workspaceId) {
+      initKeyRef.current = workspace.workspaceId;
       setSelectedIds(new Set(workspace.repoIds));
       setError(null);
       setSubmitting(false);
@@ -384,6 +537,12 @@ export const ManageWorkspaceReposDialog: React.FC<ManageWorkspaceReposDialogProp
       const added = registeredRepos
         .filter((r) => selectedIds.has(r.repoId) && !preservedSet.has(r.repoId))
         .map((r) => r.repoId);
+      const addedSet = new Set(added);
+      for (const id of selectedIds) {
+        if (!preservedSet.has(id) && !addedSet.has(id)) {
+          added.push(id);
+        }
+      }
       await onSubmit([...preserved, ...added]);
       onOpenChange(false);
     } catch (err) {
@@ -404,7 +563,7 @@ export const ManageWorkspaceReposDialog: React.FC<ManageWorkspaceReposDialogProp
         <DialogHeader>
           <DialogTitle>管理工作区项目</DialogTitle>
           <DialogDescription>
-            从「设置 → 项目与工作树」已登记的目录中勾选，增减不会改动本机文件。
+            从已有项目库勾选，或直接原位添加新的本地文件夹入库并加入；增减不会改动本机文件。
           </DialogDescription>
         </DialogHeader>
 
@@ -413,6 +572,9 @@ export const ManageWorkspaceReposDialog: React.FC<ManageWorkspaceReposDialogProp
             repos={registeredRepos}
             selectedIds={selectedIds}
             onToggle={handleToggle}
+            onRepoRegistered={(created) =>
+              setSelectedIds((prev) => new Set([...prev, created.repoId]))
+            }
           />
           {error ? (
             <p role="alert" className="text-[12px] text-destructive">

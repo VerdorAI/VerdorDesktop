@@ -113,6 +113,8 @@ import {
   type DeleteModelProviderInput,
   type DeleteModelProviderResponse__Output,
   type DeleteProjectInput,
+  type InspectRegisteredRepoInput,
+  type InspectRegisteredRepoResult,
   type DeleteProviderAuthInput,
   type DeleteProviderAuthResponse__Output,
   type DeleteSessionResponse__Output,
@@ -2944,6 +2946,36 @@ export async function getDiagnosticsViaConnect(
 // ProjectService 一元 RPC（@internal）
 // ==============================
 
+function normalizeConnectRegisteredRepo(
+  raw: Partial<RegisteredRepo__Output> | Record<string, unknown> | null | undefined,
+  fallbackRepoId = '',
+): RegisteredRepo__Output {
+  const rec = (raw ?? {}) as Record<string, unknown>;
+  const rawGit = (rec.gitMeta ?? rec.git_meta ?? null) as Record<string, unknown> | null;
+  return {
+    repoId: String(rec.repoId ?? rec.repo_id ?? fallbackRepoId),
+    displayName: String(rec.displayName ?? rec.display_name ?? ''),
+    originRootPath: String(rec.originRootPath ?? rec.origin_root_path ?? ''),
+    description: String(rec.description ?? ''),
+    tags: Array.isArray(rec.tags) ? rec.tags.map(String) : [],
+    createdUnixMs: String(rec.createdUnixMs ?? rec.created_unix_ms ?? '0'),
+    updatedUnixMs: String(rec.updatedUnixMs ?? rec.updated_unix_ms ?? '0'),
+    revision: String(rec.revision ?? '0'),
+    gitMeta: rawGit
+      ? {
+          isGitRepo: Boolean(rawGit.isGitRepo ?? rawGit.is_git_repo),
+          hostKind: String(rawGit.hostKind ?? rawGit.host_kind ?? ''),
+          remoteOwner: String(rawGit.remoteOwner ?? rawGit.remote_owner ?? ''),
+          remoteRepo: String(rawGit.remoteRepo ?? rawGit.remote_repo ?? ''),
+          remoteWebUrl: String(rawGit.remoteWebUrl ?? rawGit.remote_web_url ?? ''),
+          currentBranch: String(rawGit.currentBranch ?? rawGit.current_branch ?? ''),
+        }
+      : null,
+    iconDataUrl: String(rec.iconDataUrl ?? rec.icon_data_url ?? ''),
+    iconSource: String(rec.iconSource ?? rec.icon_source ?? ''),
+  };
+}
+
 /** 向远端节点项目库登记合法本地仓库目录。 @internal */
 export async function registerRepoViaConnect(
   endpoint: ConnectEndpointConfig,
@@ -2951,7 +2983,7 @@ export async function registerRepoViaConnect(
 ): Promise<RegisterRepoResult> {
   const res = await invokeConnectUnary<
     RegisterRepoInput,
-    { repo?: RegisteredRepo__Output; descriptionPending?: boolean }
+    { repo?: Partial<RegisteredRepo__Output>; descriptionPending?: boolean }
   >(
     endpoint,
     'verdor.core.v1.ProjectService',
@@ -2959,7 +2991,7 @@ export async function registerRepoViaConnect(
     req.description?.trim() ? { ...req, generateDescription: undefined } : req,
   );
   if (!res.repo) throw new Error('RegisterRepo 返回空仓库信息');
-  return { ...res.repo, descriptionPending: res.descriptionPending };
+  return { ...normalizeConnectRegisteredRepo(res.repo), descriptionPending: res.descriptionPending };
 }
 
 /** 请求项目名称建议，不写入。 @internal */
@@ -2989,16 +3021,53 @@ export async function suggestRepoDescriptionViaConnect(
   };
 }
 
+/** 实时探测单项目 `.git`、路径可达性、规则文件与项目级技能（`design/0076`）。 @internal */
+export async function inspectRegisteredRepoViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req: InspectRegisteredRepoInput,
+): Promise<InspectRegisteredRepoResult> {
+  const res = await invokeConnectUnary<
+    { repoId: string; refreshIcon?: boolean },
+    Record<string, unknown>
+  >(endpoint, 'verdor.core.v1.ProjectService', 'InspectRegisteredRepo', {
+    repoId: req.repoId,
+    refreshIcon: Boolean(req.refreshIcon),
+  });
+  const repo = normalizeConnectRegisteredRepo(
+    res?.repo as Record<string, unknown> | undefined,
+    req.repoId,
+  );
+  const rawRules = (res?.ruleFiles ?? res?.rule_files) as unknown;
+  const ruleFiles = Array.isArray(rawRules)
+    ? rawRules.map((item) => {
+        const rec = (item ?? {}) as Record<string, unknown>;
+        return {
+          name: String(rec.name ?? ''),
+          path: String(rec.path ?? ''),
+          sizeBytes: String(rec.sizeBytes ?? rec.size_bytes ?? '0'),
+        };
+      })
+    : [];
+  const rawSkills = (res?.projectSkills ?? res?.project_skills) as unknown;
+  const projectSkills = Array.isArray(rawSkills) ? rawSkills.map(String) : [];
+  return {
+    repo,
+    pathExists: Boolean(res?.pathExists ?? res?.path_exists),
+    ruleFiles,
+    projectSkills,
+  };
+}
+
 /** 只应用已确认的显示名称。 @internal */
 export async function applyRepoNameViaConnect(
   endpoint: ConnectEndpointConfig,
   req: ApplyRepoNameInput,
 ): Promise<RegisteredRepo__Output> {
-  const res = await invokeConnectUnary<ApplyRepoNameInput, { repo?: RegisteredRepo__Output }>(
+  const res = await invokeConnectUnary<ApplyRepoNameInput, { repo?: Partial<RegisteredRepo__Output> }>(
     endpoint, 'verdor.core.v1.ProjectService', 'ApplyRepoName', req,
   );
   if (!res.repo) throw new Error('ApplyRepoName 返回空仓库信息');
-  return res.repo;
+  return normalizeConnectRegisteredRepo(res.repo, req.repoId);
 }
 
 /** 列举远端节点的工作区。 @internal */
@@ -3077,22 +3146,24 @@ export async function listRegisteredReposViaConnect(
 ): Promise<RegisteredRepo__Output[]> {
   const res = await invokeConnectUnary<
     { query: string },
-    { repos?: RegisteredRepo__Output[] }
+    { repos?: Partial<RegisteredRepo__Output>[] }
   >(endpoint, 'verdor.core.v1.ProjectService', 'ListRegisteredRepos', { query });
-  return res.repos ?? [];
+  return Array.isArray(res.repos)
+    ? res.repos.map((item) => normalizeConnectRegisteredRepo(item))
+    : [];
 }
 
-/** 更新远端节点已登记项目库元信息或重定位物理目录。 @internal */
+/** 更新远端节点已登记项目库元信息（物理路径不可修改）。 @internal */
 export async function updateRegisteredRepoViaConnect(
   endpoint: ConnectEndpointConfig,
   req: UpdateRegisteredRepoInput,
 ): Promise<RegisteredRepo__Output> {
   const res = await invokeConnectUnary<
     UpdateRegisteredRepoInput,
-    { repo?: RegisteredRepo__Output }
+    { repo?: Partial<RegisteredRepo__Output> }
   >(endpoint, 'verdor.core.v1.ProjectService', 'UpdateRegisteredRepo', req);
   if (!res.repo) throw new Error('UpdateRegisteredRepo 返回空仓库信息');
-  return res.repo;
+  return normalizeConnectRegisteredRepo(res.repo, req.repoId);
 }
 
 /** 从远端节点项目库移除登记条目。 @internal */

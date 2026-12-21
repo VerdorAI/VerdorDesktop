@@ -59,6 +59,12 @@ export function buildWorkdirSelectionKey(workspaceId: string, repoId: string): s
   return `${workspaceId}::${repoId}`;
 }
 
+/** 单节点「项目」板块上次停留的一级视图记忆。 */
+export interface LastProjectsViewMemory {
+  readonly view: 'library' | 'workspace';
+  readonly workspaceId?: string;
+}
+
 /**
  * 项目管理画板聚合 Store 状态与动作契约（{@link useWorkspaceCanvasStore}）。
  */
@@ -71,6 +77,8 @@ export interface WorkspaceCanvasStoreState {
   selectedWorkdirByKey: Record<string, string>;
   /** 按 `nodeId` → `workspaceId` 分桶持久化的旧版 Daemon 本地元数据兜底表。 */
   localMetaByNode: Record<string, Record<string, LocalWorkspaceMeta>>;
+  /** 按 `nodeId` 隔离记录「项目」板块最近一次停留的视图（全部项目 / 某工作区）。 */
+  lastViewByNode: Record<string, LastProjectsViewMemory>;
 
   /**
    * 按并发上限 `4` 与软缓存 TTL `15_000ms` 批量刷新多个物理目录的 Git 状态与 Worktree 列表。
@@ -107,6 +115,11 @@ export interface WorkspaceCanvasStoreState {
    * 清除指定节点下工作区的本地兜底元数据，并同步更新 `localStorage`。
    */
   clearLocalWorkspaceMeta: (nodeId: string, workspaceId: string) => void;
+
+  /**
+   * 记忆指定节点在「项目」板块中最近停留的一级视图（全部项目或某虚拟工作区）。
+   */
+  setLastProjectsView: (nodeId: string, memory: LastProjectsViewMemory) => void;
 
   /**
    * 重置当前节点的运行态 Git/Worktree 与目录聚焦缓存并递增节点代次（保留跨节点本地兜底表）。
@@ -206,6 +219,7 @@ export const useWorkspaceCanvasStore = create<WorkspaceCanvasStoreState>((set, g
   repoWorktreesByPath: {},
   selectedWorkdirByKey: {},
   localMetaByNode: readLocalMetaStorage(),
+  lastViewByNode: {},
 
   refreshRepoPaths: async (paths, options) => {
     const force = Boolean(options?.force);
@@ -434,6 +448,22 @@ export const useWorkspaceCanvasStore = create<WorkspaceCanvasStoreState>((set, g
       }
       writeLocalMetaStorage(nextAll);
       return { localMetaByNode: nextAll };
+    });
+  },
+
+  setLastProjectsView: (nodeId, memory) => {
+    const safeNodeId = nodeId.trim() || 'default';
+    set((prev) => {
+      const cur = prev.lastViewByNode[safeNodeId];
+      if (cur && cur.view === memory.view && cur.workspaceId === memory.workspaceId) {
+        return prev;
+      }
+      return {
+        lastViewByNode: {
+          ...prev.lastViewByNode,
+          [safeNodeId]: memory,
+        },
+      };
     });
   },
 

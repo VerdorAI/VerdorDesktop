@@ -49,7 +49,6 @@ import { DevicesConnectionSection } from './sections/DevicesConnectionSection';
 import { GlobalInstructionsSection } from './sections/GlobalInstructionsSection';
 import { ModelsProvidersSection } from './sections/ModelsProvidersSection';
 import { NotificationsSection } from './sections/NotificationsSection';
-import { ProjectsSection } from './sections/ProjectsSection';
 import { ShortcutsAboutSection } from './sections/ShortcutsAboutSection';
 import { ShortcutsSection } from './sections/ShortcutsSection';
 import { TypographySection } from './sections/TypographySection';
@@ -123,7 +122,6 @@ const SETTINGS_VISUAL_ORDER = new Map<SettingsSectionId, number>(
       'agents',
       'advanced',
       'instructions',
-      'projects',
       'conversations',
       'browser',
       'computer',
@@ -414,6 +412,24 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ activityBar, class
         }
         return;
       }
+      if (item.projectsTarget) {
+        closeSettingsModal();
+        if (router) {
+          if (activeNodeId) {
+            void router.navigate({
+              to: '/nodes/$nodeId/projects' as never,
+              params: { nodeId: activeNodeId } as never,
+              search: {
+                view: item.projectsTarget.view,
+                ...(item.projectsTarget.add ? { add: true } : {}),
+              } as never,
+            });
+          } else {
+            void router.navigate({ to: '/connect' as never });
+          }
+        }
+        return;
+      }
       openSettingsModal(item.sectionId, item.rowId);
       if (isMobile) {
         setMobileStep('detail');
@@ -635,8 +651,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ activityBar, class
         return <AdvancedCapabilitiesSection focusRowId={highlightedRowId} />;
       case 'instructions':
         return <GlobalInstructionsSection focusRowId={highlightedRowId} />;
-      case 'projects':
-        return <ProjectsSection focusRowId={highlightedRowId} />;
       case 'conversations':
         return <ConversationsPrivacySection focusRowId={highlightedRowId} />;
       case 'browser':
@@ -704,7 +718,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ activityBar, class
                       {item.title}
                     </span>
                     <span className="shrink-0 rounded-sm bg-background/70 px-1.5 py-0.5 text-[10.5px] text-muted-foreground">
-                      {item.marketTarget ? '市场' : SECTION_META_BY_ID.get(item.sectionId)?.title}
+                      {item.marketTarget
+                        ? '市场'
+                        : item.projectsTarget
+                          ? '项目'
+                          : SECTION_META_BY_ID.get(item.sectionId)?.title}
                     </span>
                   </div>
                   <p className="mt-0.5 truncate text-[11.5px] leading-4 text-muted-foreground">
@@ -741,7 +759,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ activityBar, class
                   </div>
                   <div className="flex shrink-0 items-center gap-1.5">
                     <span className="rounded-sm border border-border bg-secondary px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
-                      {item.marketTarget ? '市场' : section.title}
+                      {item.marketTarget
+                        ? '市场'
+                        : item.projectsTarget
+                          ? '项目'
+                          : section.title}
                     </span>
                     <ChevronRight
                       className="size-3.5 text-muted-foreground"

@@ -99,14 +99,23 @@ export interface AutomationsSearch {
   create?: boolean;
 }
 
-/** 项目管理画板路由的主视图页签枚举。 */
+/** 「项目」板块一级视图枚举（全部项目库 / 虚拟工作区画板）。 */
+export type ProjectsCanvasView = 'library' | 'workspace';
+
+/** 「项目」板块工作区画板的主视图页签枚举。 */
 export type ProjectsCanvasTab = 'overview' | 'changes' | 'board';
 
-/** 项目管理画板路由的交互模式枚举（画板模式 / 内嵌直接对话模式）。 */
+/** 「项目」板块工作区画板的交互模式枚举（画板模式 / 内嵌直接对话模式）。 */
 export type ProjectsCanvasMode = 'board' | 'chat';
 
 /** `/nodes/$nodeId/projects` 路由的 URL Search 参数结构。 */
 export interface ProjectsSearch {
+  /** 一级视图：`'library'` 为「全部项目」正式画板；缺省或 `'workspace'` 为虚拟工作区画板。 */
+  view?: ProjectsCanvasView;
+  /** 进入「全部项目」时是否自动弹出「添加项目」弹窗。 */
+  add?: boolean;
+  /** 进入「全部项目」时下钻展示的目标单项目详情 ID。 */
+  detailRepo?: string;
   /** 当前选中的工作区 ID。 */
   ws?: string;
   /** 当前聚焦的已登记项目 ID（或 `'all'`）。 */
@@ -298,6 +307,18 @@ const PROJECTS_SEARCH_MAX_ID_LEN = 128;
  */
 export function validateProjectsSearch(search: Record<string, unknown>): ProjectsSearch {
   const result: ProjectsSearch = {};
+  if (search.view === 'library' || search.view === 'workspace') {
+    result.view = search.view;
+  }
+  if (search.add === true || search.add === 'true' || search.add === '1') {
+    result.add = true;
+  }
+  if (typeof search.detailRepo === 'string') {
+    const trimmed = search.detailRepo.trim();
+    if (trimmed.length > 0 && trimmed.length <= PROJECTS_SEARCH_MAX_ID_LEN) {
+      result.detailRepo = trimmed;
+    }
+  }
   if (typeof search.ws === 'string') {
     const trimmed = search.ws.trim();
     if (trimmed.length > 0 && trimmed.length <= PROJECTS_SEARCH_MAX_ID_LEN) {

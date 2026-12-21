@@ -1,8 +1,8 @@
 import * as React from 'react';
 import type { SessionSummary__Output, WorkspacePreset__Output } from '@shared/types/index';
+import { useOpenProjectsHub } from '@/features/projects';
 import { useProjectStore } from '@/stores/project.store';
 import { useSessionStore } from '@/stores/session.store';
-import { useUiStore } from '@/stores/ui.store';
 
 /** 两处入口共享加载和写入路径。历史会话不能降级为草稿写入。 */
 export function useWorkspaceSelector(
@@ -11,6 +11,7 @@ export function useWorkspaceSelector(
   draft: boolean,
   session?: SessionSummary__Output | null,
 ) {
+  const openProjectsHub = useOpenProjectsHub();
   const shared = useSessionStore((s) => !draft && s.sessions.some((other) =>
     other.sessionId !== session?.sessionId && other.projectId === session?.projectId));
   const enabled = draft || Boolean(session?.sessionId && session.projectId && !session.parentSessionId && !session.subsessionDepth && !shared);
@@ -32,7 +33,7 @@ export function useWorkspaceSelector(
   if (!enabled || unsupported) return undefined;
   return {
     presets, loading, error, busy, refresh,
-    manage: () => useUiStore.getState().openSettingsModal('projects', 'settings-row-projects-workspaces'),
+    manage: () => openProjectsHub({ view: 'workspace' }),
     async onAddWorkspace(preset: WorkspacePreset__Output) {
       const state = useProjectStore.getState();
       if (draft) {

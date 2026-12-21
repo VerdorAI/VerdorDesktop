@@ -129,6 +129,8 @@ export interface ProtoGrpcType {
         HarnessKind: EnumTypeDefinition
         HarnessMultiAccountSupport: EnumTypeDefinition
         HarnessRuntimeState: EnumTypeDefinition
+        InspectRegisteredRepoRequest: MessageTypeDefinition
+        InspectRegisteredRepoResponse: MessageTypeDefinition
         InstructionSnapshotMeta: MessageTypeDefinition
         InstructionSource: EnumTypeDefinition
         InterruptCommand: MessageTypeDefinition
@@ -172,6 +174,8 @@ export interface ProtoGrpcType {
         RegisterRepoResponse: MessageTypeDefinition
         RegisteredRepo: MessageTypeDefinition
         ReleaseSessionControlCommand: MessageTypeDefinition
+        RepoContextFile: MessageTypeDefinition
+        RepoGitMeta: MessageTypeDefinition
         RequestedModel: MessageTypeDefinition
         ResolveApprovalCommand: MessageTypeDefinition
         RollbackMode: EnumTypeDefinition

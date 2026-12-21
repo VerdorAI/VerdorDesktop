@@ -84,12 +84,12 @@ describe('桌面活动栏与会话栏', () => {
     expect(navigate).not.toHaveBeenCalled();
   });
 
-  it('移除独立对话图标，左侧依次为首页、项目管理、市场、用量', () => {
+  it('移除独立对话图标，左侧依次为首页、项目、市场、用量', () => {
     const bar = renderToStaticMarkup(<ActivityBar settings={false} />);
     const slots = [...bar.matchAll(/data-slot="(activity-(?:home|chats|projects|market|usage))"/g)].map((m) => m[1]);
     expect(slots).toEqual(['activity-home', 'activity-projects', 'activity-market', 'activity-usage']);
     expect(bar).not.toContain('activity-chats');
-    expect(bar).toContain('aria-label="项目管理"');
+    expect(bar).toContain('aria-label="项目"');
 
     // 活跃会话下高亮仍归属首页（Home）
     useSessionStore.setState({ activeSessionId: 's-1' });
@@ -135,7 +135,7 @@ describe('桌面活动栏与会话栏', () => {
     });
   });
 
-  it('项目管理入口关闭归档视图并跳转至 /nodes/$nodeId/projects，路由匹配时高亮', () => {
+  it('项目入口关闭归档视图并跳转至 /nodes/$nodeId/projects，路由匹配时高亮', () => {
     useConnectionStore.setState({ activeNodeId: 'demo' });
     useArchiveStore.setState({ viewing: true });
     clickActivity('projects', false);

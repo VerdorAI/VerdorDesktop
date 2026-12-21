@@ -82,6 +82,8 @@ import type {
   WarmupHarnessResponse__Output,
   InspectExternalPluginInput,
   InspectMarketItemInput,
+  InspectRegisteredRepoInput,
+  InspectRegisteredRepoResult,
   InstallExternalPluginInput,
   InstallExternalPluginResult,
   InstallMarketItemInput,
@@ -1664,6 +1666,14 @@ export class VerdorRpcFacade extends EventEmitter {
     nodeId?: string,
   ): Promise<RepoDescriptionSuggestion> {
     return this.projectService.suggestRepoDescription(repoId, nodeId);
+  }
+
+  /** 实时探测单项目 `.git`、规则文件与技能（`design/0076`）。 */
+  public inspectRegisteredRepo(
+    req: InspectRegisteredRepoInput,
+    nodeId?: string,
+  ): Promise<InspectRegisteredRepoResult> {
+    return this.projectService.inspectRegisteredRepo(req, nodeId);
   }
 
   /** 按用户确认的版本更新项目名称。 */

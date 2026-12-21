@@ -54,6 +54,7 @@ import {
   useSessionStore,
 } from '@/stores/session.store';
 import { useUiStore } from '@/stores/ui.store';
+import { useOpenProjectsHub } from './navigation';
 import type { WorkspaceInlineChatPaneProps } from './types';
 import { buildDefaultChatScopeRepoIds } from './workspaceCanvasHelpers';
 
@@ -143,6 +144,7 @@ export const WorkspaceInlineChatPane: React.FC<WorkspaceInlineChatPaneProps> = (
   const sendCommand = useSessionStore((s) => s.sendCommand);
 
   const openSettingsModal = useUiStore((s) => s.openSettingsModal);
+  const openProjectsHub = useOpenProjectsHub();
 
   const registeredRepoIds = React.useMemo(() => repos.map((r) => r.repoId), [repos]);
 
@@ -556,7 +558,7 @@ export const WorkspaceInlineChatPane: React.FC<WorkspaceInlineChatPaneProps> = (
           onOpenDiff={() => onOpenChangesTab()}
           onOpenCheckpoints={() => onOpenChangesTab()}
           composerProps={{
-            onOpenProjectSettings: () => openSettingsModal('projects'),
+            onOpenProjectSettings: () => openProjectsHub({ view: 'library' }),
           }}
           className="min-h-0 flex-1"
         />
@@ -603,7 +605,7 @@ export const WorkspaceInlineChatPane: React.FC<WorkspaceInlineChatPaneProps> = (
               showContextStrip={false}
               autoFocus
               placeholder="有什么可以帮你？输入 @ 引用文件，/ 使用指令…"
-              onOpenProjectSettings={() => openSettingsModal('projects')}
+              onOpenProjectSettings={() => openProjectsHub({ view: 'library' })}
               onOpenSettings={() => openSettingsModal('agents')}
               className="w-full"
             />

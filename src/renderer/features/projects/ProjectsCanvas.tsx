@@ -41,6 +41,9 @@ import {
   EditWorkspaceDialog,
   ManageWorkspaceReposDialog,
 } from './WorkspaceModals';
+import { AddProjectDialog, RemoveProjectDialog } from './ProjectLibraryModals';
+import { ProjectDetailView } from './ProjectDetailView';
+import { ProjectsLibraryView } from './ProjectsLibraryView';
 import { WorkspaceOverviewView } from './WorkspaceOverviewView';
 import { WorkspaceRelationBoard } from './WorkspaceRelationBoard';
 
@@ -90,11 +93,14 @@ export const ProjectsCanvas: React.FC = () => {
 
   const workspacePresets = useProjectStore((s) => s.workspacePresets);
   const registeredRepos = useProjectStore((s) => s.registeredRepos);
+  const loadingRepos = useProjectStore((s) => s.loadingRepos);
+  const unsupportedByNode = useProjectStore((s) => s.unsupportedByNode);
   const projectsById = useProjectStore((s) => s.projectsById);
   const loadWorkspacePresets = useProjectStore((s) => s.loadWorkspacePresets);
   const loadRegisteredRepos = useProjectStore((s) => s.loadRegisteredRepos);
   const saveWorkspacePreset = useProjectStore((s) => s.saveWorkspacePreset);
   const deleteWorkspacePreset = useProjectStore((s) => s.deleteWorkspacePreset);
+  const setDraftRepoIds = useProjectStore((s) => s.setDraftRepoIds);
 
   const sessions = useSessionStore((s) => s.sessions);
   const pendingApprovalBySession = useSessionStore((s) => s.pendingApprovalBySession);
@@ -105,6 +111,8 @@ export const ProjectsCanvas: React.FC = () => {
   const localMetaByWorkspaceId = useWorkspaceCanvasStore(
     (s) => s.localMetaByNode[nodeKey],
   );
+  const lastViewMemory = useWorkspaceCanvasStore((s) => s.lastViewByNode[nodeKey]);
+  const setLastProjectsView = useWorkspaceCanvasStore((s) => s.setLastProjectsView);
   const refreshRepoPaths = useWorkspaceCanvasStore((s) => s.refreshRepoPaths);
   const setSelectedWorkdir = useWorkspaceCanvasStore((s) => s.setSelectedWorkdir);
   const createWorktreeForRepo = useWorkspaceCanvasStore((s) => s.createWorktreeForRepo);
@@ -112,9 +120,14 @@ export const ProjectsCanvas: React.FC = () => {
   const clearLocalWorkspaceMeta = useWorkspaceCanvasStore((s) => s.clearLocalWorkspaceMeta);
 
   const [createWsOpen, setCreateWsOpen] = React.useState(false);
+  const [createWsInitialRepoIds, setCreateWsInitialRepoIds] = React.useState<string[]>([]);
+  const [addProjectOpen, setAddProjectOpen] = React.useState(false);
+  const [removingRepo, setRemovingRepo] = React.useState<RegisteredRepo__Output | null>(null);
   const [manageReposOpen, setManageReposOpen] = React.useState(false);
   const [editWsOpen, setEditWsOpen] = React.useState(false);
   const [createWorkdirOpen, setCreateWorkdirOpen] = React.useState(false);
+  const [createWorkdirTargetRepo, setCreateWorkdirTargetRepo] =
+    React.useState<RegisteredRepo__Output | null>(null);
   const [refreshingGit, setRefreshingGit] = React.useState(false);
 
   const search = (location.search ?? {}) as ProjectsSearch;
@@ -122,6 +135,23 @@ export const ProjectsCanvas: React.FC = () => {
     search.tab === 'changes' || search.tab === 'board' ? search.tab : 'overview';
   const activeMode: ProjectsCanvasMode = search.mode === 'chat' ? 'chat' : 'board';
   const activeChatSessionId = activeMode === 'chat' ? search.session ?? null : null;
+  const isLibraryView =
+    search.view === 'library' ||
+    (!search.view &&
+      !search.ws &&
+      (lastViewMemory?.view === 'library' || workspacePresets.length === 0));
+  const libraryUnsupported = Boolean(unsupportedByNode[nodeKey]);
+
+  const allExistingTags = React.useMemo(() => {
+    const set = new Set<string>();
+    for (const r of registeredRepos) {
+      for (const tag of r.tags ?? []) {
+        const trimmed = tag.trim();
+        if (trimmed) set.add(trimmed);
+      }
+    }
+    return Array.from(set);
+  }, [registeredRepos]);
 
   React.useEffect(() => {
     void loadRegisteredRepos();
@@ -149,8 +179,48 @@ export const ProjectsCanvas: React.FC = () => {
       const matched = workspacePresets.find((w) => w.workspaceId === search.ws);
       if (matched) return matched;
     }
+    if (lastViewMemory?.view === 'workspace' && lastViewMemory.workspaceId) {
+      const matched = workspacePresets.find((w) => w.workspaceId === lastViewMemory.workspaceId);
+      if (matched) return matched;
+    }
     return defaultWs;
-  }, [defaultWs, search.ws, workspacePresets]);
+  }, [defaultWs, lastViewMemory, search.ws, workspacePresets]);
+
+  const detailRepo = React.useMemo(() => {
+    if (!isLibraryView || !search.detailRepo) return null;
+    return reposById[search.detailRepo] ?? null;
+  }, [isLibraryView, reposById, search.detailRepo]);
+
+  // 记忆当前节点的最近一级视图，并在携带一次性 add=true 参数时自动拉起「添加项目」弹窗后清理 URL
+  React.useEffect(() => {
+    if (isLibraryView) {
+      setLastProjectsView(nodeKey, { view: 'library' });
+    } else if (activeWorkspace) {
+      setLastProjectsView(nodeKey, { view: 'workspace', workspaceId: activeWorkspace.workspaceId });
+    }
+  }, [activeWorkspace, isLibraryView, nodeKey, setLastProjectsView]);
+
+  React.useEffect(() => {
+    if (!search.add || !activeNodeId) return;
+    setAddProjectOpen(true);
+    void navigate({
+      to: '/nodes/$nodeId/projects',
+      params: { nodeId: activeNodeId },
+      search: { view: 'library' },
+      replace: true,
+    });
+  }, [activeNodeId, navigate, search.add]);
+
+  // 当项目库已加载完成但 URL 中的 detailRepo 已不存在时，自动静默清理悬空查询参数
+  React.useEffect(() => {
+    if (!isLibraryView || !search.detailRepo || loadingRepos || detailRepo || !activeNodeId) return;
+    void navigate({
+      to: '/nodes/$nodeId/projects',
+      params: { nodeId: activeNodeId },
+      search: { view: 'library' },
+      replace: true,
+    });
+  }, [activeNodeId, detailRepo, isLibraryView, loadingRepos, navigate, search.detailRepo]);
 
   const activeMeta = React.useMemo(
     () =>
@@ -463,18 +533,67 @@ export const ProjectsCanvas: React.FC = () => {
 
   const handleCreateWorkdir = React.useCallback(
     async (payload: { readonly branch: string; readonly baseRef?: string }) => {
-      if (!activeWorkspace || !selectedRepo) return;
+      const targetRepo = createWorkdirTargetRepo ?? selectedRepo;
+      if (!targetRepo) return;
       const created = await createWorktreeForRepo(
-        selectedRepo.originRootPath,
+        targetRepo.originRootPath,
         payload.branch,
         payload.baseRef,
       );
-      if (created.path) {
-        setSelectedWorkdir(activeWorkspace.workspaceId, selectedRepo.repoId, created.path);
+      if (activeWorkspace && created.path) {
+        setSelectedWorkdir(activeWorkspace.workspaceId, targetRepo.repoId, created.path);
       }
-      pushToast(`已为「${selectedRepo.displayName}」新建独立目录 ${payload.branch}`);
+      pushToast(`已为「${targetRepo.displayName}」新建独立目录 ${payload.branch}`);
     },
-    [activeWorkspace, createWorktreeForRepo, pushToast, selectedRepo, setSelectedWorkdir],
+    [
+      activeWorkspace,
+      createWorkdirTargetRepo,
+      createWorktreeForRepo,
+      pushToast,
+      selectedRepo,
+      setSelectedWorkdir,
+    ],
+  );
+
+  const handleOpenLibraryView = React.useCallback(
+    (detailRepoId?: string) => {
+      if (!activeNodeId) return;
+      setLastProjectsView(nodeKey, { view: 'library' });
+      void navigate({
+        to: '/nodes/$nodeId/projects',
+        params: { nodeId: activeNodeId },
+        search: detailRepoId ? { view: 'library', detailRepo: detailRepoId } : { view: 'library' },
+      });
+    },
+    [activeNodeId, navigate, nodeKey, setLastProjectsView],
+  );
+
+  const handleStartChatWithSingleRepo = React.useCallback(
+    (repoId: string) => {
+      if (!activeNodeId) return;
+      setDraftRepoIds([repoId]);
+      void navigate({ to: '/nodes/$nodeId', params: { nodeId: activeNodeId } });
+    },
+    [activeNodeId, navigate, setDraftRepoIds],
+  );
+
+  const handleOpenHomeSession = React.useCallback(
+    (sessionId: string) => {
+      if (!activeNodeId) return;
+      void navigate({
+        to: '/nodes/$nodeId/sessions/$sessionId',
+        params: { nodeId: activeNodeId, sessionId },
+      });
+    },
+    [activeNodeId, navigate],
+  );
+
+  const affectedWorkspacesForRemoving = React.useMemo(
+    () =>
+      removingRepo
+        ? workspacePresets.filter((w) => w.repoIds.includes(removingRepo.repoId))
+        : [],
+    [removingRepo, workspacePresets],
   );
 
   const handleManualRefreshGit = React.useCallback(async () => {
@@ -487,12 +606,106 @@ export const ProjectsCanvas: React.FC = () => {
     }
   }, [activeRepoPaths, refreshRepoPaths]);
 
+  // 视图 A：「全部项目」正式项目库画板 / 单项目设置式详情页（无 Beta 标识）
+  if (isLibraryView) {
+    return (
+      <>
+        {detailRepo ? (
+          <ProjectDetailView
+            key={detailRepo.repoId}
+            repo={detailRepo}
+            existingTags={allExistingTags}
+            workspaces={workspacePresets}
+            sessions={sessions}
+            projectsById={projectsById}
+            sidebarOpen={sidebarOpen}
+            isElectron={isElectron}
+            hasMacTrafficLights={hasMacTrafficLights}
+            isNarrowViewport={isNarrowViewport}
+            onExpandSidebar={toggleSidebar}
+            onBackToLibrary={() => handleOpenLibraryView()}
+            onStartChatWithRepo={handleStartChatWithSingleRepo}
+            onOpenSession={handleOpenHomeSession}
+            onCreateWorkspaceWithRepo={(repoId) => {
+              setCreateWsInitialRepoIds([repoId]);
+              setCreateWsOpen(true);
+            }}
+            onOpenCreateWorkdir={(targetRepo) => {
+              setCreateWorkdirTargetRepo(targetRepo);
+              setCreateWorkdirOpen(true);
+            }}
+            onRequestRemove={(targetRepo) => setRemovingRepo(targetRepo)}
+          />
+        ) : (
+          <ProjectsLibraryView
+            repos={registeredRepos}
+            loading={loadingRepos}
+            unsupported={libraryUnsupported}
+            sidebarOpen={sidebarOpen}
+            isElectron={isElectron}
+            hasMacTrafficLights={hasMacTrafficLights}
+            isNarrowViewport={isNarrowViewport}
+            onExpandSidebar={toggleSidebar}
+            onRefresh={() => {
+              void loadRegisteredRepos();
+              void loadWorkspacePresets();
+            }}
+            onOpenAddProject={() => setAddProjectOpen(true)}
+            onOpenDetail={(repoId) => handleOpenLibraryView(repoId)}
+            onRequestRemove={(targetRepo) => setRemovingRepo(targetRepo)}
+          />
+        )}
+
+        <AddProjectDialog
+          open={addProjectOpen}
+          onOpenChange={setAddProjectOpen}
+          existingTags={allExistingTags}
+          workspaces={workspacePresets}
+        />
+
+        <RemoveProjectDialog
+          repo={removingRepo}
+          affectedWorkspaces={affectedWorkspacesForRemoving}
+          onOpenChange={(open) => {
+            if (!open) setRemovingRepo(null);
+          }}
+          onRemoved={(removedId) => {
+            if (detailRepo?.repoId === removedId) {
+              handleOpenLibraryView();
+            }
+          }}
+        />
+
+        <CreateWorkspaceDialog
+          open={createWsOpen}
+          onOpenChange={(open) => {
+            setCreateWsOpen(open);
+            if (!open) setCreateWsInitialRepoIds([]);
+          }}
+          registeredRepos={registeredRepos}
+          initialRepoIds={createWsInitialRepoIds}
+          onSubmit={handleCreateWorkspace}
+        />
+
+        <CreateWorkdirDialog
+          open={createWorkdirOpen}
+          onOpenChange={(open) => {
+            setCreateWorkdirOpen(open);
+            if (!open) setCreateWorkdirTargetRepo(null);
+          }}
+          repo={createWorkdirTargetRepo}
+          onSubmit={handleCreateWorkdir}
+        />
+      </>
+    );
+  }
+
   // 无任何工作区时的极简引导态
   if (!activeWorkspace) {
     return (
       <section
         data-slot="projects-canvas"
-        aria-label="项目管理"
+        aria-label="项目"
         className="flex h-full min-h-0 flex-1 flex-col bg-background text-foreground select-none"
       >
         <header
@@ -517,7 +730,7 @@ export const ProjectsCanvas: React.FC = () => {
                 <PanelLeftOpen className="size-4" strokeWidth={1.75} />
               </button>
             ) : null}
-            <h1 className="truncate text-[15px] font-medium text-foreground">项目管理</h1>
+            <h1 className="truncate text-[15px] font-medium text-foreground">虚拟工作区</h1>
             <span
               data-slot="projects-beta-label"
               aria-label="测试版功能"
@@ -944,8 +1157,12 @@ export const ProjectsCanvas: React.FC = () => {
       {/* 弹窗集合 */}
       <CreateWorkspaceDialog
         open={createWsOpen}
-        onOpenChange={setCreateWsOpen}
+        onOpenChange={(open) => {
+          setCreateWsOpen(open);
+          if (!open) setCreateWsInitialRepoIds([]);
+        }}
         registeredRepos={registeredRepos}
+        initialRepoIds={createWsInitialRepoIds}
         onSubmit={handleCreateWorkspace}
       />
 
@@ -968,8 +1185,11 @@ export const ProjectsCanvas: React.FC = () => {
 
       <CreateWorkdirDialog
         open={createWorkdirOpen}
-        onOpenChange={setCreateWorkdirOpen}
-        repo={selectedRepo}
+        onOpenChange={(open) => {
+          setCreateWorkdirOpen(open);
+          if (!open) setCreateWorkdirTargetRepo(null);
+        }}
+        repo={createWorkdirTargetRepo ?? selectedRepo}
         onSubmit={handleCreateWorkdir}
       />
     </section>
