@@ -74,7 +74,11 @@ import {
   type InlineCaretTrigger,
   type InlineRichEditorHandle,
 } from './InlineRichEditor';
-import { MentionPopover, type MentionPopoverHandle } from './MentionPopover';
+import {
+  MentionPopover,
+  type MentionPopoverHandle,
+  type MentionWorkspaceTarget,
+} from './MentionPopover';
 import {
   applyPartialConfigOptionChange,
   bindSessionModelToConfigOptions,
@@ -445,6 +449,45 @@ const DraftComposer = React.memo(function DraftComposer({
     resolvedMode === 'welcome'
       ? explicitWorkspaceRoot
       : explicitWorkspaceRoot || (sessionSummary ? sessionFocusRoot : sanitizeWorkspaceRpcRoot(storeWorkspaceRoot || draftWorkspaceRoot));
+
+  // `@` 文件补全检索目标：多挂载会话覆盖全部非缺失挂载仓，欢迎态覆盖全部已选预建仓库（BUG 0173）。
+  const mentionWorkspaceTargets = React.useMemo<readonly MentionWorkspaceTarget[]>(() => {
+    if (resolvedMode === 'welcome') {
+      const draftTargets = orderedDraftRepos(draftRepoIds, registeredRepos)
+        .map((repo) => ({
+          root: sanitizeWorkspaceRpcRoot(repo.originRootPath),
+          mountId: repo.repoId,
+          mountAlias: draftRepoIds.length >= 2 ? repo.displayName || undefined : undefined,
+        }))
+        .filter((item) => Boolean(item.root));
+      if (draftTargets.length > 0) return draftTargets;
+      return effectiveWorkspaceRoot ? [{ root: effectiveWorkspaceRoot }] : [];
+    }
+    const mountTargets = sessionMounts
+      .filter((mount) => mount.status !== 'missing')
+      .map((mount) => ({
+        root: sanitizeWorkspaceRpcRoot(mount.activeTargetPath || mount.originRootPath),
+        mountId: mount.mountId,
+        mountAlias: sessionMounts.length >= 2 ? mount.mountAlias || undefined : undefined,
+      }))
+      .filter((item) => Boolean(item.root));
+    if (mountTargets.length > 0) return mountTargets;
+    return effectiveWorkspaceRoot
+      ? [
+          {
+            root: effectiveWorkspaceRoot,
+            mountAlias: sessionMounts.length >= 2 ? activeSessionMount?.mountAlias : undefined,
+          },
+        ]
+      : [];
+  }, [
+    activeSessionMount?.mountAlias,
+    draftRepoIds,
+    effectiveWorkspaceRoot,
+    registeredRepos,
+    resolvedMode,
+    sessionMounts,
+  ]);
 
   const isTurnRunning =
     Boolean(effectiveSessionId) &&
@@ -1488,13 +1531,15 @@ const DraftComposer = React.memo(function DraftComposer({
   }, [effectiveSessionId, handleSubmit, hasPendingContinuation]);
 
   const handleSelectMention = React.useCallback(
-    (candidate: MentionCandidate__Output) => {
+    (candidate: MentionCandidate__Output, meta?: { readonly mountAlias?: string }) => {
       const normalizedPath = candidate.path.replace(/\\/g, '/').replace(/^\/+/, '');
+      const resolvedAlias =
+        sessionMounts.length >= 2
+          ? (meta?.mountAlias || activeSessionMount?.mountAlias || '')
+          : '';
       const mentionPath =
-        sessionMounts.length >= 2 &&
-        activeSessionMount?.mountAlias &&
-        !normalizedPath.startsWith(`${activeSessionMount.mountAlias}/`)
-          ? `${activeSessionMount.mountAlias}/${normalizedPath}`
+        resolvedAlias && !normalizedPath.startsWith(`${resolvedAlias}/`)
+          ? `${resolvedAlias}/${normalizedPath}`
           : candidate.path;
       const isDir =
         candidate.kind === 'dir' ||
@@ -2269,6 +2314,7 @@ const DraftComposer = React.memo(function DraftComposer({
               ref={mentionPopoverRef}
               open={mentionOpen}
               workspaceRoot={effectiveWorkspaceRoot}
+              workspaceTargets={mentionWorkspaceTargets}
               mountAlias={sessionMounts.length >= 2 ? activeSessionMount?.mountAlias : undefined}
               currentSessionId={effectiveSessionId}
               query={mentionQuery}

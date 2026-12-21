@@ -2014,20 +2014,24 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
     completeMention: async (workspaceRoot, query, limit = 20) => {
       const safeRoot = sanitizeWorkspaceRpcRoot(workspaceRoot);
       if (!safeRoot) return [];
-      const cacheKey = `${safeRoot}::${query}::${limit}`;
+      const normalizedQuery = query.normalize('NFC');
+      const cacheKey = `${safeRoot}::${normalizedQuery}::${limit}`;
       const epoch = generation;
       const revision = version(readVersions, safeRoot);
       const cached = get().mentionsCache[cacheKey];
-      if (cached) return cached;
+      if (cached && cached.length > 0) return cached;
 
-      const candidates = await getVerdorClient().completeMention(safeRoot, query, limit);
+      const candidates = await getVerdorClient().completeMention(safeRoot, normalizedQuery, limit);
       if (generation !== epoch || revision !== version(readVersions, safeRoot)) return candidates;
-      set((prev) => ({
-        mentionsCache: {
-          ...prev.mentionsCache,
-          [cacheKey]: candidates,
-        },
-      }));
+      // BUG 0173：不永久缓存空结果 []，避免新建文件或未命中监听子目录导致后续重复搜索一直命中死空缓存。
+      if (candidates.length > 0) {
+        set((prev) => ({
+          mentionsCache: {
+            ...prev.mentionsCache,
+            [cacheKey]: candidates,
+          },
+        }));
+      }
       return candidates;
     },
 

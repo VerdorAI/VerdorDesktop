@@ -335,6 +335,37 @@ export function insertChipIntoMarkupAtOffset(
 }
 
 /**
+ * 从当前折叠选区解析光标所在的文本节点与偏移量（兼容光标紧贴芯片后落在外层 Element 的场景，BUG 0173）。
+ */
+export function resolveCaretTextPosition(
+  rootEl: HTMLElement,
+  range: Pick<Range, 'startContainer' | 'startOffset'>,
+): { readonly node: Text; readonly offset: number } | null {
+  if (!rootEl.contains(range.startContainer)) {
+    return null;
+  }
+  const TEXT_NODE_TYPE = 3;
+  const ELEMENT_NODE_TYPE = 1;
+  if (range.startContainer.nodeType === TEXT_NODE_TYPE) {
+    return { node: range.startContainer as Text, offset: range.startOffset };
+  }
+  if (
+    range.startContainer.nodeType === ELEMENT_NODE_TYPE &&
+    range.startOffset > 0 &&
+    !(range.startContainer as HTMLElement).closest?.('[data-inline-chip="true"]')
+  ) {
+    const prevNode = range.startContainer.childNodes[range.startOffset - 1];
+    if (prevNode && prevNode.nodeType === TEXT_NODE_TYPE) {
+      return {
+        node: prevNode as Text,
+        offset: (prevNode.textContent || '').length,
+      };
+    }
+  }
+  return null;
+}
+
+/**
  * 判断键盘事件是否处于中文/日文等 IME 输入法合成态（M08：兼容 `isComposing` 与 `keyCode === 229`）。
  */
 export function isImeComposingKeyEvent(
@@ -545,12 +576,13 @@ export const InlineRichEditor = React.forwardRef<InlineRichEditorHandle, InlineR
         return;
       }
       const range = sel.getRangeAt(0);
-      if (!el.contains(range.startContainer) || range.startContainer.nodeType !== Node.TEXT_NODE) {
+      const resolvedCaret = resolveCaretTextPosition(el, range);
+      if (!resolvedCaret) {
         onTriggerChange?.(null);
         return;
       }
-      const textNode = range.startContainer as Text;
-      const detected: ActiveTrigger = detectTrigger(textNode.textContent || '', range.startOffset);
+      const { node: textNode, offset: caretOffset } = resolvedCaret;
+      const detected: ActiveTrigger = detectTrigger(textNode.textContent || '', caretOffset);
       if (!detected) {
         onTriggerChange?.(null);
         return;

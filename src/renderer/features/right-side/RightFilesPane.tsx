@@ -533,10 +533,39 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
     ws,
   ]);
 
-  // 树形文件/目录搜索（支持跨所有已挂载仓库并行检索，保留目录独立命中，BUG 0139）。
-  React.useEffect(() => {
-    if (activeRoots.length === 0 || !rightOpen || !flat || (search && term !== pane.fsFilter.trim())) return;
+  // 树形文件/目录搜索（支持跨所有已挂载仓库并行检索，保留目录独立命中，BUG 0139 / BUG 0173）。
+  // 仅在已有非空缓存条目被外部驱逐（1 -> 0）时递增序号触发重拉，防止多仓检索中一仓回写缓存、另一仓为空时
+  // 意外触发 cleanup 取消在途 Promise.all 导致永久停留在加载态。
+  const normalizedSearchTerm = term.normalize('NFC');
+  const mentionEvictionSeqRef = React.useRef(0);
+  const prevSearchCacheStateRef = React.useRef<{ readonly sig: string; readonly mask: string } | null>(
+    null,
+  );
+  const currentSearchSig = `${activeRootsKey}::${normalizedSearchTerm}::${limit}::${searchAttempt}`;
+  const currentSearchCacheMask = activeRoots
+    .map((r) => (mentionsCache[`${r}::${normalizedSearchTerm}::${limit}`]?.length ? '1' : '0'))
+    .join('');
+  if (
+    prevSearchCacheStateRef.current &&
+    prevSearchCacheStateRef.current.sig === currentSearchSig &&
+    prevSearchCacheStateRef.current.mask.length === currentSearchCacheMask.length
+  ) {
+    for (let i = 0; i < currentSearchCacheMask.length; i += 1) {
+      if (prevSearchCacheStateRef.current.mask[i] === '1' && currentSearchCacheMask[i] === '0') {
+        mentionEvictionSeqRef.current += 1;
+        break;
+      }
+    }
+  }
+  prevSearchCacheStateRef.current = { sig: currentSearchSig, mask: currentSearchCacheMask };
+  const mentionEvictionSeq = mentionEvictionSeqRef.current;
 
+  React.useEffect(() => {
+    if (activeRoots.length === 0 || !rightOpen || !flat || (search && term !== pane.fsFilter.trim())) {
+      return;
+    }
+
+    const latestMentionsCache = ws().mentionsCache;
     const toSearchEntries = (
       targetRoot: string,
       candidates: readonly MentionCandidate__Output[],
@@ -544,7 +573,7 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
       const mount = mountByRoot.get(targetRoot);
       return collectSearchEntriesForRoot({
         root: targetRoot,
-        term,
+        term: normalizedSearchTerm,
         candidates,
         directoryCache,
         mountId: mount?.mountId,
@@ -552,10 +581,12 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
       });
     };
 
-    const allCached = activeRoots.every((r) => Boolean(mentionsCache[`${r}::${term}::${limit}`]));
+    const allCached = activeRoots.every((r) =>
+      Boolean(latestMentionsCache[`${r}::${normalizedSearchTerm}::${limit}`]?.length),
+    );
     if (allCached) {
       const merged = activeRoots.flatMap((r) =>
-        toSearchEntries(r, mentionsCache[`${r}::${term}::${limit}`] ?? []),
+        toSearchEntries(r, latestMentionsCache[`${r}::${normalizedSearchTerm}::${limit}`] ?? []),
       );
       setFoundEntries(merged);
       setSearching(false);
@@ -568,7 +599,7 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
     let active = true;
     void Promise.all(
       activeRoots.map(async (targetRoot) => {
-        const items = await ws().completeMention(targetRoot, term, limit);
+        const items = await ws().completeMention(targetRoot, normalizedSearchTerm, limit);
         return toSearchEntries(targetRoot, items);
       }),
     )
@@ -596,8 +627,9 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
     flat,
     isMultiMount,
     limit,
-    mentionsCache,
+    mentionEvictionSeq,
     mountByRoot,
+    normalizedSearchTerm,
     pane.fsFilter,
     rightOpen,
     search,

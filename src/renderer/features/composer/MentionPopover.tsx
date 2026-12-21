@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { AtSign, Image as ImageIcon, Loader2, MessageSquare, Puzzle } from 'lucide-react';
 import type {
+  DirectoryEntry__Output,
   MentionCandidate__Output,
   PluginMentionCandidateDto,
 } from '@shared/types/index';
@@ -14,7 +15,7 @@ import { presentError } from '@/lib/presentError';
 import { cn } from '@/lib/utils';
 import { usePluginStore } from '@/stores/plugin.store';
 import { useSessionStore } from '@/stores/session.store';
-import { useWorkspaceStore } from '@/stores/workspace.store';
+import { useWorkspaceStore, workspaceRelativePath } from '@/stores/workspace.store';
 
 // ==============================
 // 导出句柄接口、属性与补全弹窗
@@ -35,6 +36,20 @@ export interface MentionPopoverHandle {
   handleKeyDown: (event: React.KeyboardEvent<HTMLElement>) => boolean;
 }
 
+/** 多挂载场景下 `@` 检索目标仓库描述（BUG 0173）。 */
+export interface MentionWorkspaceTarget {
+  readonly root: string;
+  readonly mountId?: string;
+  readonly mountAlias?: string;
+}
+
+/** 带仓库归属的文件/目录补全候选项（支持多仓并排消歧与正确别名前缀回写）。 */
+export interface ScopedMentionCandidate {
+  readonly root: string;
+  readonly mountAlias?: string;
+  readonly candidate: MentionCandidate__Output;
+}
+
 /**
  * `@` Daemon 内置引用统一候选条目（覆盖工作区文件/图片与历史会话 `session:`）。
  */
@@ -44,6 +59,8 @@ export type DaemonMentionItem =
       readonly targetKey: string;
       readonly label: string;
       readonly subtitle: string;
+      readonly mountAlias?: string;
+      readonly sourceMountAlias?: string;
       readonly isDir: boolean;
       readonly isImage: boolean;
       readonly rawCandidate: MentionCandidate__Output;
@@ -72,14 +89,16 @@ export interface MentionPopoverProps {
   open: boolean;
   /** 用于查询工作区文件的根目录绝对路径；为空串时仅展示历史会话引用并提示挂载项目。 */
   workspaceRoot: string;
+  /** 多挂载场景下的全部活跃检索目标仓库（传入后并发检索全部挂载仓并按匹配度归并排序，BUG 0173）。 */
+  workspaceTargets?: readonly MentionWorkspaceTarget[];
   /** 多挂载时当前聚焦的仓库别名。 */
   mountAlias?: string;
   /** 当前活跃会话 ID（用于在历史会话候选中排除自身）。 */
   currentSessionId?: string | null;
   /** `@` 之后的当前过滤关键词文本。 */
   query: string;
-  /** 用户通过鼠标或键盘确认选择某个文件/目录候选项时的兼容回调。 */
-  onSelect: (candidate: MentionCandidate__Output) => void;
+  /** 用户通过鼠标或键盘确认选择某个文件/目录候选项时的回调（多仓时通过 `meta.mountAlias` 透传来源仓库别名）。 */
+  onSelect: (candidate: MentionCandidate__Output, meta?: { readonly mountAlias?: string }) => void;
   /** 用户选择历史对话（`session:`）引用时的回调。 */
   onSelectSession?: (session: { readonly sessionId: string; readonly title: string }) => void;
   /** 用户选择协议级扩展 `@` 引用候选项（`context.mention@v1`）时的回调。 */
@@ -91,6 +110,84 @@ export interface MentionPopoverProps {
 }
 
 const IMAGE_EXT_REGEX = /\.(?:png|jpe?g|gif|webp|svg|bmp|ico|avif)$/i;
+const EMPTY_DIRECTORY_CACHE: Readonly<Record<string, readonly DirectoryEntry__Output[]>> = {};
+
+/**
+ * 合并多挂载仓库的 `completeMention` RPC 结果与已浏览 `directoryCache` 兜底条目，按匹配分数与 Unicode 字符长度排序（BUG 0173）。
+ */
+export function mergeMentionCandidatesFromTargets(params: {
+  readonly targets: readonly MentionWorkspaceTarget[];
+  readonly query: string;
+  readonly rpcResultsByRoot: ReadonlyMap<string, readonly MentionCandidate__Output[]>;
+  readonly directoryCache: Readonly<Record<string, readonly DirectoryEntry__Output[]>>;
+  readonly activeMountAlias?: string;
+  readonly limit?: number;
+}): ScopedMentionCandidate[] {
+  const { targets, query, rpcResultsByRoot, directoryCache, activeMountAlias, limit = 20 } = params;
+  const normQuery = normalizeMentionQuery(query);
+  const merged: ScopedMentionCandidate[] = [];
+
+  for (const target of targets) {
+    const byPath = new Map<string, ScopedMentionCandidate>();
+    const rpcList = rpcResultsByRoot.get(target.root) ?? [];
+    for (const candidate of rpcList) {
+      const rel = normalizeTargetRelPath(target.root, candidate.path);
+      if (!rel || byPath.has(rel)) continue;
+      byPath.set(rel, {
+        root: target.root,
+        mountAlias: target.mountAlias,
+        candidate: {
+          ...candidate,
+          path: rel,
+        },
+      });
+    }
+
+    // 融合本地已展开的 directoryCache（仅非忽略条目），兜底右侧文件树已可见的文件与目录（BUG 0173）。
+    if (normQuery || rpcList.length === 0) {
+      const prefix = `${target.root}::`;
+      for (const [cacheKey, entries] of Object.entries(directoryCache)) {
+        if (!cacheKey.startsWith(prefix)) continue;
+        for (const entry of entries) {
+          if (entry.isIgnored) continue;
+          const rel = normalizeTargetRelPath(target.root, entry.path);
+          if (!rel || byPath.has(rel)) continue;
+          const score = scoreLocalDirectoryEntry(rel, entry.name, normQuery, entry.isDir);
+          if (score === null) continue;
+          byPath.set(rel, {
+            root: target.root,
+            mountAlias: target.mountAlias,
+            candidate: {
+              path: rel,
+              kind: entry.isDir ? 'dir' : 'file',
+              label: entry.name || splitPathParts(rel).fileName,
+              score,
+            },
+          });
+        }
+      }
+    }
+
+    for (const item of byPath.values()) {
+      merged.push(item);
+    }
+  }
+
+  merged.sort((a, b) => {
+    const scoreDiff = (b.candidate.score ?? 0) - (a.candidate.score ?? 0);
+    if (Math.abs(scoreDiff) > 1e-6) return scoreDiff;
+    const lenDiff = [...a.candidate.path].length - [...b.candidate.path].length;
+    if (lenDiff !== 0) return lenDiff;
+    if (activeMountAlias) {
+      const aFocused = a.mountAlias === activeMountAlias ? 1 : 0;
+      const bFocused = b.mountAlias === activeMountAlias ? 1 : 0;
+      if (aFocused !== bFocused) return bFocused - aFocused;
+    }
+    return a.candidate.path.localeCompare(b.candidate.path);
+  });
+
+  return merged.slice(0, limit);
+}
 
 /**
  * `[Renderer]` 键盘驱动的 `@`（Daemon 内置索引：工作区文件/图片 + 历史对话）补全浮层。
@@ -105,6 +202,7 @@ export const MentionPopover = React.forwardRef<MentionPopoverHandle, MentionPopo
     {
       open,
       workspaceRoot,
+      workspaceTargets,
       mountAlias,
       currentSessionId,
       query,
@@ -117,6 +215,7 @@ export const MentionPopover = React.forwardRef<MentionPopoverHandle, MentionPopo
     ref,
   ) {
     const completeMention = useWorkspaceStore((s) => s.completeMention);
+    const directoryCache = useWorkspaceStore((s) => (open ? s.directoryCache : EMPTY_DIRECTORY_CACHE));
     const completePluginMention = usePluginStore((s) => s.completePluginMention);
     const hasMentionPlugins = usePluginStore((s) =>
       s.plugins.some((p) => p.enabled && p.trusted && p.supportsMention),
@@ -124,9 +223,34 @@ export const MentionPopover = React.forwardRef<MentionPopoverHandle, MentionPopo
     const activeProjectId = useSessionStore((s) => s.view.session?.projectId ?? '');
     const sessions = useSessionStore((s) => s.sessions);
 
-    const [fileCandidates, setFileCandidates] = React.useState<readonly MentionCandidate__Output[]>(
-      [],
+    const effectiveTargets = React.useMemo<readonly MentionWorkspaceTarget[]>(() => {
+      const raw =
+        workspaceTargets && workspaceTargets.length > 0
+          ? workspaceTargets
+          : workspaceRoot
+            ? [{ root: workspaceRoot, mountAlias }]
+            : [];
+      const seen = new Set<string>();
+      const out: MentionWorkspaceTarget[] = [];
+      for (const target of raw) {
+        const cleanRoot = target.root.trim();
+        if (!cleanRoot || seen.has(cleanRoot)) continue;
+        seen.add(cleanRoot);
+        out.push({ ...target, root: cleanRoot });
+      }
+      return out;
+    }, [mountAlias, workspaceRoot, workspaceTargets]);
+    const isMultiTarget = effectiveTargets.length >= 2;
+    const targetsSig = React.useMemo(
+      () => effectiveTargets.map((t) => `${t.root}::${t.mountAlias ?? ''}`).join('|'),
+      [effectiveTargets],
     );
+    const effectiveTargetsRef = React.useRef(effectiveTargets);
+    effectiveTargetsRef.current = effectiveTargets;
+
+    const [rpcResultsByRoot, setRpcResultsByRoot] = React.useState<
+      ReadonlyMap<string, readonly MentionCandidate__Output[]>
+    >(() => new Map());
     const [pluginCandidates, setPluginCandidates] = React.useState<
       readonly PluginMentionCandidateDto[]
     >([]);
@@ -155,9 +279,11 @@ export const MentionPopover = React.forwardRef<MentionPopoverHandle, MentionPopo
         return;
       }
 
-      if (!workspaceRoot && !hasMentionPlugins) {
+      const currentTargets = effectiveTargetsRef.current;
+      const hasWorkspaceTargets = currentTargets.length > 0;
+      if (!hasWorkspaceTargets && !hasMentionPlugins) {
         requestSeqRef.current += 1;
-        setFileCandidates([]);
+        setRpcResultsByRoot(new Map());
         setPluginCandidates([]);
         setLoading(false);
         setErrorText(null);
@@ -165,7 +291,7 @@ export const MentionPopover = React.forwardRef<MentionPopoverHandle, MentionPopo
       }
 
       const seq = ++requestSeqRef.current;
-      let pendingTasks = (workspaceRoot ? 1 : 0) + (hasMentionPlugins ? 1 : 0);
+      let pendingTasks = (hasWorkspaceTargets ? 1 : 0) + (hasMentionPlugins ? 1 : 0);
       setLoading(pendingTasks > 0);
       setErrorText(null);
 
@@ -177,27 +303,41 @@ export const MentionPopover = React.forwardRef<MentionPopoverHandle, MentionPopo
       };
 
       const timer = window.setTimeout(() => {
-        // 文件补全与插件补全各自独立异步更新：慢插件绝不拖慢本地文件补全呈现。
-        if (workspaceRoot) {
-          void completeMention(workspaceRoot, query, 20)
-            .then((list) => {
+        // 文件补全与插件补全各自独立异步更新：多仓并发检索全部活跃挂载根，单仓异常不拖累其余健康仓库（BUG 0173）。
+        if (hasWorkspaceTargets) {
+          void Promise.allSettled(
+            currentTargets.map(async (target) => ({
+              root: target.root,
+              list: await completeMention(target.root, query, 20),
+            })),
+          )
+            .then((settled) => {
               if (requestSeqRef.current !== seq) return;
-              setFileCandidates(list);
+              const nextMap = new Map<string, readonly MentionCandidate__Output[]>();
+              let firstError: unknown = null;
+              for (const outcome of settled) {
+                if (outcome.status === 'fulfilled') {
+                  nextMap.set(outcome.value.root, outcome.value.list);
+                } else if (firstError === null) {
+                  firstError = outcome.reason;
+                }
+              }
+              setRpcResultsByRoot(nextMap);
+              if (nextMap.size === 0 && firstError !== null) {
+                setErrorText(presentError(firstError, '加载文件候选失败').message);
+              } else {
+                setErrorText(null);
+              }
               setActiveIndex(0);
-            })
-            .catch((err) => {
-              if (requestSeqRef.current !== seq) return;
-              setFileCandidates([]);
-              setErrorText(presentError(err, '加载文件候选失败').message);
             })
             .finally(finishOne);
         } else {
-          setFileCandidates([]);
+          setRpcResultsByRoot(new Map());
         }
 
         if (hasMentionPlugins) {
           void completePluginMention({
-            workspaceRoot,
+            workspaceRoot: workspaceRoot || currentTargets[0]?.root || '',
             projectId: activeProjectId,
             sessionId: currentSessionId ?? '',
             query,
@@ -223,6 +363,7 @@ export const MentionPopover = React.forwardRef<MentionPopoverHandle, MentionPopo
     }, [
       open,
       workspaceRoot,
+      targetsSig,
       query,
       completeMention,
       completePluginMention,
@@ -231,20 +372,39 @@ export const MentionPopover = React.forwardRef<MentionPopoverHandle, MentionPopo
       currentSessionId,
     ]);
 
+    const fileCandidates = React.useMemo(
+      () =>
+        mergeMentionCandidatesFromTargets({
+          targets: effectiveTargets,
+          query,
+          rpcResultsByRoot,
+          directoryCache,
+          activeMountAlias: mountAlias,
+          limit: 20,
+        }),
+      [directoryCache, effectiveTargets, mountAlias, query, rpcResultsByRoot],
+    );
+
     const mergedItems = React.useMemo<DaemonMentionItem[]>(() => {
-      const items: DaemonMentionItem[] = fileCandidates.map((candidate) => {
+      const items: DaemonMentionItem[] = fileCandidates.map(({ candidate, mountAlias: itemAlias }) => {
         const isDir = candidate.kind === 'dir' || candidate.kind === 'directory';
         const isImage = !isDir && IMAGE_EXT_REGEX.test(candidate.path);
         const { fileName, dirPath } = splitPathParts(candidate.path);
+        const scopedPath =
+          isMultiTarget && itemAlias && !candidate.path.startsWith(`${itemAlias}/`)
+            ? `${itemAlias}/${candidate.path}`
+            : candidate.path;
         return {
           group: 'file',
           targetKey: isDir
-            ? `folder:${candidate.path}`
+            ? `folder:${scopedPath}`
             : isImage
-              ? `img:${candidate.path}`
-              : `file:${candidate.path}`,
+              ? `img:${scopedPath}`
+              : `file:${scopedPath}`,
           label: candidate.label || fileName,
           subtitle: dirPath,
+          mountAlias: isMultiTarget ? itemAlias : undefined,
+          sourceMountAlias: itemAlias,
           isDir,
           isImage,
           rawCandidate: candidate,
@@ -283,7 +443,7 @@ export const MentionPopover = React.forwardRef<MentionPopoverHandle, MentionPopo
       }
 
       return items;
-    }, [currentSessionId, fileCandidates, pluginCandidates, query, sessions]);
+    }, [currentSessionId, fileCandidates, isMultiTarget, pluginCandidates, query, sessions]);
 
     React.useEffect(() => {
       setActiveIndex(0);
@@ -325,7 +485,10 @@ export const MentionPopover = React.forwardRef<MentionPopoverHandle, MentionPopo
           }
           return;
         }
-        onSelect(item.rawCandidate);
+        onSelect(
+          item.rawCandidate,
+          item.sourceMountAlias ? { mountAlias: item.sourceMountAlias } : undefined,
+        );
       },
       [onSelect, onSelectPluginMention, onSelectSession],
     );
@@ -388,7 +551,7 @@ export const MentionPopover = React.forwardRef<MentionPopoverHandle, MentionPopo
           <span className="flex min-w-0 flex-1 items-center gap-1.5 truncate text-foreground">
             <AtSign className="size-3.5 shrink-0 text-lapis" strokeWidth={1.85} />
             文件与对话
-            <MountLabel alias={mountAlias} />
+            {!isMultiTarget ? <MountLabel alias={mountAlias} /> : null}
             <span className="truncate">
               {query ? ` · "${query}"` : ' · 插入光标位置'}
             </span>
@@ -401,11 +564,11 @@ export const MentionPopover = React.forwardRef<MentionPopoverHandle, MentionPopo
         </div>
 
         <div ref={listRef} className="max-h-60 space-y-0.5 overflow-y-auto py-0.5">
-          {errorText ? (
+          {errorText && mergedItems.length === 0 ? (
             <div className="px-2.5 py-3 text-[12px] text-muted-foreground">{errorText}</div>
           ) : mergedItems.length === 0 && !loading ? (
             <div className="px-2.5 py-3 text-[12px] text-muted-foreground">
-              {workspaceRoot
+              {effectiveTargets.length > 0
                 ? '未找到匹配的工作区文件或历史对话'
                 : '关联项目文件夹后可引用工作区文件'}
             </div>
@@ -451,8 +614,13 @@ export const MentionPopover = React.forwardRef<MentionPopoverHandle, MentionPopo
                     />
                   )}
                   <div className="min-w-0 flex-1">
-                    <div className="truncate font-mono text-[12px] font-medium text-foreground">
-                      {item.label}
+                    <div className="flex min-w-0 items-center gap-1.5">
+                      <span className="truncate font-mono text-[12px] font-medium text-foreground">
+                        {item.label}
+                      </span>
+                      {item.group === 'file' && item.mountAlias ? (
+                        <MountLabel alias={item.mountAlias} />
+                      ) : null}
                     </div>
                     {item.subtitle ? (
                       <div className="truncate font-mono text-[10.5px] text-muted-foreground">
@@ -489,7 +657,7 @@ export const MentionPopover = React.forwardRef<MentionPopoverHandle, MentionPopo
 );
 
 // ==============================
-// 私有路径拆分辅助函数
+// 私有路径拆分与本地兜底匹配辅助
 // ==============================
 
 function splitPathParts(rawPath: string): { fileName: string; dirPath: string } {
@@ -500,4 +668,63 @@ function splitPathParts(rawPath: string): { fileName: string; dirPath: string } 
     fileName: normalized.slice(idx + 1),
     dirPath: normalized.slice(0, idx),
   };
+}
+
+function normalizeMentionQuery(rawQuery: string): string {
+  return rawQuery.trim().replace(/^@/, '').replace(/\\/g, '/').normalize('NFC').toLowerCase();
+}
+
+function normalizeTargetRelPath(root: string, rawPath: string): string {
+  const rel = workspaceRelativePath(root, rawPath).replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+  if (!rel || rel.split('/').includes('..')) return '';
+  return rel;
+}
+
+function scoreLocalDirectoryEntry(
+  relPath: string,
+  baseName: string,
+  normQuery: string,
+  isDir: boolean,
+): number | null {
+  if (!normQuery) {
+    const depth = relPath.split('/').length - 1;
+    return Math.max(1, 100 - depth * 5 - (isDir ? 2 : 0));
+  }
+  const lowRel = relPath.normalize('NFC').toLowerCase();
+  const lowBase = (baseName || splitPathParts(relPath).fileName).normalize('NFC').toLowerCase();
+  const queryLen = [...normQuery].length;
+
+  if (lowBase === normQuery || lowRel === normQuery) return 100;
+  if (lowBase.startsWith(normQuery)) return 90 - ([...lowBase].length - queryLen) * 0.05;
+  if (lowRel.startsWith(normQuery)) return 82 - ([...lowRel].length - queryLen) * 0.02;
+  const baseIdx = lowBase.indexOf(normQuery);
+  if (baseIdx >= 0) return 72 - [...lowBase.slice(0, baseIdx)].length * 0.1;
+  const relIdx = lowRel.indexOf(normQuery);
+  if (relIdx >= 0) return 60 - [...lowRel.slice(0, relIdx)].length * 0.05;
+
+  const textChars = [...lowRel];
+  const patternChars = [...normQuery];
+  let ti = 0;
+  let consecutive = 0;
+  let maxConsecutive = 0;
+  let firstMatch = -1;
+  for (let pi = 0; pi < patternChars.length; pi += 1) {
+    let found = false;
+    while (ti < textChars.length) {
+      if (textChars[ti] === patternChars[pi]) {
+        if (firstMatch < 0) firstMatch = ti;
+        consecutive += 1;
+        if (consecutive > maxConsecutive) maxConsecutive = consecutive;
+        ti += 1;
+        found = true;
+        break;
+      }
+      consecutive = 0;
+      ti += 1;
+    }
+    if (!found) return null;
+  }
+  const rawScore =
+    35 + maxConsecutive * 2.5 - firstMatch * 0.1 - (textChars.length - patternChars.length) * 0.05;
+  return Math.max(5, Math.min(55, rawScore));
 }
