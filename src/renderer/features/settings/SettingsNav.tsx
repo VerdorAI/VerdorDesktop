@@ -129,6 +129,7 @@ export const SettingsNav: React.FC<SettingsNavProps> = ({
   }, [isMobile]);
 
   const capabilities = getPlatformCapabilities();
+  const isElectron = capabilities.runtime === 'electron';
   const canUseLocalRuntime = capabilities.canProbeLocalDaemon || capabilities.canSpawnSidecar;
 
   // 计算可用设备节点数：合并本机设备、当前平台支持传输协议的远端档案与额外节点
@@ -304,7 +305,9 @@ export const SettingsNav: React.FC<SettingsNavProps> = ({
       data-slot="settings-nav"
       className={cn(
         'flex min-h-0 flex-col gap-3 bg-[var(--sidebar)] px-3.5 py-4 select-none',
-        isMobile ? 'w-full flex-1' : 'w-[240px] shrink-0 gap-0 pt-[52px] pr-3 pb-3 pl-2',
+        isMobile
+          ? 'w-full flex-1'
+          : cn('w-[240px] shrink-0 gap-0 pr-3 pb-3 pl-2', isElectron ? 'pt-[52px]' : 'pt-12'),
         className,
       )}
     >

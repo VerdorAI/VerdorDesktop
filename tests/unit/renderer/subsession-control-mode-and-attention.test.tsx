@@ -137,6 +137,7 @@ function makeSession(
     accountId: overrides.accountId ?? 'default',
     accountLabel: overrides.accountLabel ?? '',
     workspaceId: overrides.workspaceId ?? '',
+    waitingForDecision: overrides.waitingForDecision ?? false,
   };
 }
 
@@ -956,6 +957,7 @@ describe('Plan 0041 / Design 0044: SubSession 控制权状态机与主对话单�
         spawnedBySessionId: 'main-1',
         previewSummary: '',
         errorSummary: '',
+        waitingForDecision: false,
       },
     });
 

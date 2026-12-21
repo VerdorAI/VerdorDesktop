@@ -204,7 +204,20 @@ describe('SessionRecapBar 单栏虚线回顾框、无边框标签轻反馈与下
       }),
     ).toEqual({ visible: true, showRecapContent: true, showGenerating: false, showFailed: false });
 
-    // 2. 用户发送下一句（命中 dismissedRecapKey 或回合运行中）-> 立刻消失
+    // 2. 用户发送下一句（命中 dismissedRecapKey 或回合运行中）或处于 ask_question 等待决策中间态 -> 立刻消失
+    expect(
+      shouldShowTimelineSessionRecap({
+        recap: SAMPLE_RECAP,
+        status: { state: 'SESSION_RECAP_STATE_READY', updatedUnixMs: '1', errorCode: '', errorMessage: '' },
+        refreshing: false,
+        refreshError: null,
+        isTurnRunning: false,
+        waitingForDecision: true,
+        lastCommittedTurnId: 'turn-3',
+        dismissedRecapKey: null,
+      }),
+    ).toEqual({ visible: false, showRecapContent: false, showGenerating: false, showFailed: false });
+
     expect(
       shouldShowTimelineSessionRecap({
         recap: SAMPLE_RECAP,
@@ -720,5 +733,43 @@ describe('SessionRecapBar 单栏虚线回顾框、无边框标签轻反馈与下
       parentSessionId: 'sess-claude',
     });
     expect(SessionRecapCard({ session: subSession, preview: true })).toBeNull();
+  });
+
+  it('ask_question 等待用户回答的中间态下隐藏高阶总结与下一步推荐，答复清零后恢复展示', () => {
+    setVerdorClientForTests({
+      getSessionSnapshot: vi.fn(async () => makeSnapshot(SAMPLE_RECAP, null)),
+    } as unknown as VerdorClient);
+
+    useSessionStore.setState({
+      activeSessionId: 'sess-ask-hide',
+      committedTurns: [makeCommittedTurn('turn-3')],
+      activeTurn: null,
+      userSendScrollNonce: 0,
+      pendingDecisionBySession: { 'sess-ask-hide': 1 },
+    });
+    beginRecapSelection('sess-ask-hide')(SAMPLE_RECAP, {
+      state: 'SESSION_RECAP_STATE_READY',
+      updatedUnixMs: '1734500000000',
+      errorCode: '',
+      errorMessage: '',
+    });
+
+    const onVisibilityChange = vi.fn();
+    const harness = mountHookHarness(hookBridge, SessionRecapBar, {
+      sessionId: 'sess-ask-hide',
+      onVisibilityChange,
+    });
+    expect(harness.rerender()).toBeNull();
+    expect(onVisibilityChange).toHaveBeenLastCalledWith(false);
+
+    // 用户直接打字或选答完成并清零等待决策态后，恢复正常呈现
+    useSessionStore.setState({
+      pendingDecisionBySession: {},
+    });
+    const restoredHtml = renderToStaticMarkup(harness.rerender() as React.ReactElement);
+    expect(restoredHtml).toContain('data-slot="session-recap-bar"');
+    expect(restoredHtml).toContain('完成底座参数净化');
+    expect(restoredHtml).toContain('data-slot="session-next-actions"');
+    harness.unmount();
   });
 });

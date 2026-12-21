@@ -107,6 +107,7 @@ function makeParentSession(overrides: Partial<SessionSummary__Output> = {}): Ses
     accountId: 'default',
     accountLabel: '',
     workspaceId: '',
+    waitingForDecision: false,
     ...overrides,
   };
 }

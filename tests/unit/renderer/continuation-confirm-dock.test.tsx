@@ -1,9 +1,26 @@
 import * as React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
+
+vi.mock('react', async () => {
+  const actual = await vi.importActual<typeof import('react')>('react');
+  const wrapped = {
+    ...actual,
+    useImperativeHandle: ((ref: React.Ref<unknown> | undefined, init: () => unknown) => {
+      if (ref && typeof ref === 'object' && 'current' in ref) {
+        (ref as { current: unknown }).current = init();
+      }
+    }) as typeof actual.useImperativeHandle,
+  };
+  return { ...wrapped, default: wrapped };
+});
 import {
   ComposerBar,
   ContinuationConfirmDock,
+  DOCKED_RIM_PRIORITY,
+  resolveDockedRimLayers,
+  type ComposerDockedRimConfig,
+  type ContinuationConfirmDockHandle,
   type ContinuationConfirmDockProps,
 } from '@/features/composer/index';
 
@@ -127,45 +144,74 @@ function makeBaseProps(
   };
 }
 
-function renderDockInner(props: ContinuationConfirmDockProps) {
+function renderDockInner(
+  props: ContinuationConfirmDockProps,
+  ref: React.Ref<ContinuationConfirmDockHandle> = null,
+) {
   const DockRender = (ContinuationConfirmDock as unknown as {
-    render: (p: ContinuationConfirmDockProps, r: React.Ref<unknown>) => React.ReactNode;
+    render: (
+      p: ContinuationConfirmDockProps,
+      r: React.Ref<ContinuationConfirmDockHandle>,
+    ) => React.ReactNode;
   }).render;
-  return DockRender(props, null);
+  return DockRender(props, ref);
 }
 
-describe('ContinuationConfirmDock 交互与文案契约（design/0050 & spec/0007）', () => {
-  it('首次展开绝不预选方式，展示路由、接收方与默认禁用主按钮', () => {
-    const html = renderToStaticMarkup(<ContinuationConfirmDock {...makeBaseProps()} />);
+describe('ContinuationConfirmDock 极简单开关高权重 Rim 契约', () => {
+  it('默认仅渲染单行 Rim 且「总结」开关关闭（默认直接发送），不含旧双单选大卡片', () => {
+    const html = renderToStaticMarkup(<ContinuationConfirmDock {...makeBaseProps()} bare />);
     expect(html).toContain('data-slot="continuation-confirm-dock"');
-    expect(html).toContain('data-selected-mode="none"');
-    expect(html).toContain('即将切换渠道');
-    expect(html).toContain('取消切换');
-    expect(html).toContain('Codex · GPT-5');
+    expect(html).toContain('data-selected-mode="full"');
+    expect(html).toContain('data-slot="continuation-rim-row"');
+    expect(html).toContain('data-slot="continuation-summary-switch"');
+    expect(html).toContain('aria-checked="false"');
+    expect(html).toContain('切换至');
     expect(html).toContain('Pi · Claude Sonnet');
-    expect(html).toContain('接收方 Anthropic · 工作账号');
-    expect(html).toContain('直接发送，接续对话');
-    expect(html).toContain('总结当前轮次后继续');
-    expect(html).toContain('选择接续方式');
-
-    // 验证两张单选卡均未预选，主按钮初始禁用
-    function Probe() {
-      const tree = renderDockInner(makeBaseProps());
-      const slots = collectSlots(tree);
-      expect(slots.get('continuation-mode-radio-full')![0]!.checked).toBe(false);
-      expect(slots.get('continuation-mode-radio-summary')![0]!.checked).toBe(false);
-      expect(slots.get('continuation-primary-btn')![0]!.disabled).toBe(true);
-      expect(extractText(slots.get('continuation-primary-btn')![0]!.children)).toBe('选择接续方式');
-      return null;
-    }
-    renderToStaticMarkup(<Probe />);
+    expect(html).not.toContain('data-slot="continuation-mode-fieldset"');
+    expect(html).not.toContain('data-slot="docked-rim-body"');
   });
 
-  it('同渠道重建时显示模型接续抬头，超预算时禁用全文并显示精确差额提示', () => {
-    const html = renderToStaticMarkup(
+  it('开关关闭时 submitFromComposer 直接发送全文；打开开关后 submitFromComposer 触发生成摘要', () => {
+    const onCommitFull = vi.fn();
+    const onGenerateSummary = vi.fn();
+    const handleRef = React.createRef<ContinuationConfirmDockHandle>();
+
+    let step = 0;
+    function Probe() {
+      const tree = renderDockInner(
+        makeBaseProps({ onCommitFull, onGenerateSummary }),
+        handleRef,
+      );
+      const slots = collectSlots(tree);
+      if (step === 0) {
+        // 默认开关关闭：输入舱回车/发送直接走全文接续
+        expect(slots.get('continuation-summary-switch')![0]!['aria-checked']).toBe(false);
+        expect(handleRef.current?.submitFromComposer()).toBe(true);
+        // 打开「总结」开关
+        slots.get('continuation-summary-switch')![0]!.onClick();
+      } else if (step === 1) {
+        expect(slots.get('continuation-summary-switch')![0]!['aria-checked']).toBe(true);
+        expect(slots.has('continuation-primary-btn')).toBe(true);
+        expect(extractText(slots.get('continuation-primary-btn')![0]!.children)).toContain(
+          '生成摘要',
+        );
+        // 打开开关后从输入舱发送自动触发生成摘要
+        expect(handleRef.current?.submitFromComposer()).toBe(true);
+      }
+      step += 1;
+      return null;
+    }
+
+    renderToStaticMarkup(<Probe />);
+    expect(onCommitFull).toHaveBeenCalledWith({ selectedHistoryAttachmentKeys: [] });
+    expect(onGenerateSummary).toHaveBeenCalledTimes(1);
+  });
+
+  it('全文超预算时自动开启总结开关并展示紧凑超限说明；未配摘要模型时提供前往设置入口', () => {
+    const onOpenSettings = vi.fn();
+    const overflowHtml = renderToStaticMarkup(
       <ContinuationConfirmDock
         {...makeBaseProps({
-          reason: 'CONTINUATION_REASON_CONTEXT_RESET_REQUIRED',
           targetBudget: {
             known: true,
             contextWindowTokens: 32000,
@@ -175,19 +221,14 @@ describe('ContinuationConfirmDock 交互与文案契约（design/0050 & spec/000
             fitsFullTranscript: false,
             overflowTokens: 7000,
           },
+          summaryAvailable: true,
         })}
       />,
     );
-    expect(html).toContain('换用新模型后，如何接续对话？');
-    expect(html).toContain(
-      '全部对话超出Pi当前上下文上限（约超出 7,000 词元），请改用摘要接续或新开对话。',
-    );
-    expect(html).toContain('data-slot="continuation-mode-card-full" data-selected="false" data-disabled="true"');
-  });
+    expect(overflowHtml).toContain('data-selected-mode="summary"');
+    expect(overflowHtml).toContain('约超出 7,000 词元');
 
-  it('未配置摘要模型时禁用摘要选项并展示原因与前往设置按钮', () => {
-    const onOpenSettings = vi.fn();
-    function Probe() {
+    function UnconfiguredProbe() {
       const tree = renderDockInner(
         makeBaseProps({
           summaryAvailable: false,
@@ -196,19 +237,19 @@ describe('ContinuationConfirmDock 交互与文案契约（design/0050 & spec/000
         }),
       );
       const slots = collectSlots(tree);
-      expect(slots.get('continuation-mode-radio-summary')![0]!.disabled).toBe(true);
+      expect(slots.get('continuation-summary-switch')![0]!.disabled).toBe(true);
       const settingsBtn = slots.get('continuation-open-settings-btn')![0]!;
-      expect(extractText(settingsBtn.children)).toContain('前往设置');
-      settingsBtn.onClick({ preventDefault: vi.fn(), stopPropagation: vi.fn() });
+      settingsBtn.onClick();
       return null;
     }
-    renderToStaticMarkup(<Probe />);
+    renderToStaticMarkup(<UnconfiguredProbe />);
     expect(onOpenSettings).toHaveBeenCalledTimes(1);
   });
 
-  it('选择全文接续、展开预览勾选可用历史附件并显式确认发送', () => {
+  it('支持按需展开预览、勾选可用历史附件并随直接发送一并提交', () => {
     const onCommitFull = vi.fn();
     const onLoadPreview = vi.fn();
+    const handleRef = React.createRef<ContinuationConfirmDockHandle>();
     let step = 0;
 
     function Probe() {
@@ -218,22 +259,12 @@ describe('ContinuationConfirmDock 交互与文案契约（design/0050 & spec/000
           onLoadPreview,
           previewHasMore: true,
         }),
+        handleRef,
       );
       const slots = collectSlots(tree);
       if (step === 0) {
-        // 选中全文路径
-        slots.get('continuation-mode-radio-full')![0]!.onChange();
-      } else if (step === 1) {
-        expect(extractText(slots.get('continuation-primary-btn')![0]!.children)).toBe(
-          '发送全文并切换到 Pi',
-        );
-        expect(slots.get('continuation-primary-btn')![0]!.disabled).toBe(false);
-        expect(extractText(slots.get('continuation-preview-toggle')![0]!.children)).toContain(
-          '查看将发送的历史内容',
-        );
-        // 展开预览
         slots.get('continuation-preview-toggle')![0]!.onClick();
-      } else if (step === 2) {
+      } else if (step === 1) {
         expect(slots.has('continuation-preview-panel')).toBe(true);
         expect(slots.has('continuation-preview-interrupted')).toBe(true);
         expect(extractText(slots.get('continuation-exclusion-summary')![0]!.children)).toContain(
@@ -241,16 +272,14 @@ describe('ContinuationConfirmDock 交互与文案契约（design/0050 & spec/000
         );
         const attRows = slots.get('continuation-history-attachment-row')!;
         expect(attRows.map((row) => row['data-selectable'])).toEqual(['true', 'false', 'false']);
-        // 勾选第一条可用附件
         const checkboxes: Record<string, any>[] = [];
         visit(attRows[0]!.children, (p) => {
           if (p.type === 'checkbox') checkboxes.push(p);
         });
-        expect(checkboxes[0]!.disabled).toBe(false);
         checkboxes[0]!.onChange();
-      } else if (step === 3) {
+      } else if (step === 2) {
         slots.get('continuation-preview-load-more')![0]!.onClick();
-        slots.get('continuation-primary-btn')![0]!.onClick();
+        expect(handleRef.current?.submitFromComposer()).toBe(true);
       }
       step += 1;
       return null;
@@ -263,7 +292,7 @@ describe('ContinuationConfirmDock 交互与文案契约（design/0050 & spec/000
     });
   });
 
-  it('摘要路径支持流式进度、原位编辑与手改后重新生成二次确认', () => {
+  it('摘要路径支持流式进度、原位编辑、手改后重新生成二次确认与提交摘要', () => {
     const generatingHtml = renderToStaticMarkup(
       <ContinuationConfirmDock
         {...makeBaseProps({
@@ -273,7 +302,6 @@ describe('ContinuationConfirmDock 交互与文案契约（design/0050 & spec/000
       />,
     );
     expect(generatingHtml).toContain('正在总结第 2/3 批…');
-    expect(generatingHtml).toContain('正在总结…');
 
     const onGenerateSummary = vi.fn();
     const onCommitSummary = vi.fn();
@@ -293,16 +321,12 @@ describe('ContinuationConfirmDock 交互与文案契约（design/0050 & spec/000
       expect(editor.className).toContain('select-text');
 
       if (step === 0) {
-        // 未手改时点击重新生成直接触发
         slots.get('continuation-regenerate-btn')![0]!.onClick();
-        // 手改摘要
         editor.onChange({ target: { value: '用户手改后的精准摘要' } });
       } else if (step === 1) {
-        // 已手改后点击重新生成需二次确认，不立即触发
         slots.get('continuation-regenerate-btn')![0]!.onClick();
       } else if (step === 2) {
         expect(slots.has('continuation-regenerate-confirm')).toBe(true);
-        // 保留当前编辑后提交手改版摘要
         slots.get('continuation-regenerate-cancel-btn')![0]!.onClick();
       } else if (step === 3) {
         expect(slots.has('continuation-regenerate-confirm')).toBe(false);
@@ -320,44 +344,18 @@ describe('ContinuationConfirmDock 交互与文案契约（design/0050 & spec/000
     });
   });
 
-  it('空草稿时展示一键填入建议并禁用最终发送，填入后可继续操作', () => {
-    const onApplyEmptyDraftSuggestion = vi.fn();
-    function Probe() {
-      const tree = renderDockInner(
-        makeBaseProps({
-          draftText: '   ',
-          hasNewAttachments: false,
-          onApplyEmptyDraftSuggestion,
-        }),
-      );
-      const slots = collectSlots(tree);
-      expect(slots.has('continuation-empty-draft-suggestion')).toBe(true);
-      expect(extractText(slots.get('continuation-empty-draft-suggestion')![0]!.children)).toContain(
-        '请从上一轮停下的地方继续。',
-      );
-      slots.get('continuation-apply-suggestion-btn')![0]!.onClick();
-      return null;
-    }
-    renderToStaticMarkup(<Probe />);
-    expect(onApplyEmptyDraftSuggestion).toHaveBeenCalledWith('请从上一轮停下的地方继续。');
-  });
-
-  it('发送中进度条与 reconcile_required 核对卡展示规范文案与操作按钮', () => {
-    const prepHtml = renderToStaticMarkup(
-      <ContinuationConfirmDock {...makeBaseProps({ phase: 'sending_preparing' })} />,
+  it('waiting_idle 等待态温和提示且绝不渲染红色错误条，核对态展示规范核对卡', () => {
+    const waitingHtml = renderToStaticMarkup(
+      <ContinuationConfirmDock
+        {...makeBaseProps({
+          phase: 'waiting_idle',
+          errorText: null,
+        })}
+      />,
     );
-    expect(prepHtml).toContain('正在整理对话…');
-    expect(prepHtml).toContain('发送中…');
-
-    const openHtml = renderToStaticMarkup(
-      <ContinuationConfirmDock {...makeBaseProps({ phase: 'sending_opening' })} />,
-    );
-    expect(openHtml).toContain('正在连接 Pi…');
-
-    const dispatchHtml = renderToStaticMarkup(
-      <ContinuationConfirmDock {...makeBaseProps({ phase: 'sending_dispatching' })} />,
-    );
-    expect(dispatchHtml).toContain('正在发送给 Pi…');
+    expect(waitingHtml).toContain('等待当前回复完成后生效');
+    expect(waitingHtml).not.toContain('data-slot="continuation-error-banner"');
+    expect(waitingHtml).not.toContain('data-slot="docked-rim-body"');
 
     const onViewTargetHistory = vi.fn();
     const onAbandonReconcile = vi.fn();
@@ -387,7 +385,7 @@ describe('ContinuationConfirmDock 交互与文案契约（design/0050 & spec/000
     expect(onAbandonReconcile).toHaveBeenCalledTimes(1);
   });
 
-  it('Esc 逐层退出（预览折叠 → 关闭面板）且在 IME 组合态忽略快捷键', () => {
+  it('Esc 逐层退出（预览折叠 → 关闭切换）且在 IME 组合态忽略快捷键', () => {
     const onCancel = vi.fn();
     const onRestoreComposerFocus = vi.fn();
     let step = 0;
@@ -402,11 +400,9 @@ describe('ContinuationConfirmDock 交互与文案契约（design/0050 & spec/000
       const slots = collectSlots(tree);
       const dock = slots.get('continuation-confirm-dock')![0]!;
       if (step === 0) {
-        // 打开预览
         slots.get('continuation-preview-toggle')![0]!.onClick();
       } else if (step === 1) {
         expect(slots.has('continuation-preview-panel')).toBe(true);
-        // IME 组合态按 Esc 必须忽略
         dock.onKeyDown({
           key: 'Escape',
           keyCode: 229,
@@ -414,7 +410,6 @@ describe('ContinuationConfirmDock 交互与文案契约（design/0050 & spec/000
           preventDefault: vi.fn(),
           stopPropagation: vi.fn(),
         });
-        // 正常按 Esc 第一层先收起预览
         dock.onKeyDown({
           key: 'Escape',
           keyCode: 27,
@@ -425,7 +420,6 @@ describe('ContinuationConfirmDock 交互与文案契约（design/0050 & spec/000
       } else if (step === 2) {
         expect(slots.has('continuation-preview-panel')).toBe(false);
         expect(onCancel).not.toHaveBeenCalled();
-        // 第二次按 Esc 关闭确认面板并恢复编辑器焦点
         dock.onKeyDown({
           key: 'Escape',
           keyCode: 27,
@@ -443,11 +437,66 @@ describe('ContinuationConfirmDock 交互与文案契约（design/0050 & spec/000
     expect(onRestoreComposerFocus).toHaveBeenCalledTimes(1);
   });
 
-  it('ComposerBar 存在待切换接续面板时拦截发送按钮与回车，不向原渠道发送且取消后保留草稿', () => {
+  it('ComposerBar 直接复用既有 ComposerDockedRim 单一悬浮托盘（priority=45），不与队列/审批叠加', () => {
     const onSubmitDraft = vi.fn();
     const onCancel = vi.fn();
     const onDraftMarkupChange = vi.fn();
 
+    const queueRim: ComposerDockedRimConfig = {
+      key: 'queued-messages:sess-1',
+      priority: DOCKED_RIM_PRIORITY.QUEUE,
+      presentation: 'floating-glass',
+      floatingAnchor: 'stack-top',
+      dataSlot: 'queued-messages-rim-dock',
+      content: <div>已受理，等待发送 1 条</div>,
+    };
+    const approvalRim: ComposerDockedRimConfig = {
+      key: 'approval:sess-1',
+      priority: DOCKED_RIM_PRIORITY.APPROVAL,
+      presentation: 'docked',
+      dataSlot: 'approval-rim-dock',
+      content: <div>待审批</div>,
+    };
+    const continuationRim: ComposerDockedRimConfig = {
+      key: 'continuation-rim',
+      priority: DOCKED_RIM_PRIORITY.CONTINUATION,
+      presentation: 'floating-glass',
+      dataSlot: 'continuation-rim-dock',
+      content: <div>切换渠道</div>,
+    };
+    const askExpandedRim: ComposerDockedRimConfig = {
+      key: 'ask-turn:q-1',
+      priority: DOCKED_RIM_PRIORITY.ASK_FLOATING,
+      presentation: 'floating-glass',
+      dataSlot: 'ask-question-rim-dock',
+      collapsed: false,
+      collapsedContent: <div>已收起问答</div>,
+      content: <div>展开问答</div>,
+    };
+
+    // 1. 接续托盘激活时直接独占复用既有单一 Rim，队列与低优先级常驻托盘均不叠加
+    const layers = resolveDockedRimLayers([queueRim, approvalRim, continuationRim]);
+    expect(layers.floatingItem?.key).toBe('continuation-rim');
+    expect(layers.dockedItems).toEqual([]);
+    expect(layers.stackOverlay).toBeNull();
+
+    // 2. 阻塞型展开 Ask（priority=50）仍高于接续托盘（priority=45），同样保持单一 Rim 不叠加
+    const withExpandedAsk = resolveDockedRimLayers([queueRim, continuationRim, askExpandedRim]);
+    expect(withExpandedAsk.floatingItem?.key).toBe('ask-turn:q-1');
+    expect(withExpandedAsk.dockedItems).toEqual([]);
+    expect(withExpandedAsk.stackOverlay).toBeNull();
+
+    // 3. Ask 已收起时，展开态接续托盘接管单一 Rim
+    const withCollapsedAsk = resolveDockedRimLayers([
+      queueRim,
+      continuationRim,
+      { ...askExpandedRim, collapsed: true },
+    ]);
+    expect(withCollapsedAsk.floatingItem?.key).toBe('continuation-rim');
+    expect(withCollapsedAsk.dockedItems).toEqual([]);
+    expect(withCollapsedAsk.stackOverlay).toBeNull();
+
+    // 4. 真实渲染 ComposerBar 时仅复用既有单一 Rim，且不将队列叠加在上方
     const html = renderToStaticMarkup(
       <ComposerBar
         mode="chat"
@@ -455,6 +504,7 @@ describe('ContinuationConfirmDock 交互与文案契约（design/0050 & spec/000
         draftMarkup="保留的草稿正文"
         onDraftMarkupChange={onDraftMarkupChange}
         onSubmitDraft={onSubmitDraft}
+        dockedRim={[queueRim, approvalRim]}
         continuationEnabled
         continuationDockProps={{
           instanceKey: 'intercept-1',
@@ -468,9 +518,15 @@ describe('ContinuationConfirmDock 交互与文案契约（design/0050 & spec/000
       />,
     );
 
+    expect(html).toContain('data-slot="continuation-rim-dock"');
     expect(html).toContain('data-slot="continuation-confirm-dock"');
+    expect(html).toContain('data-rim-surface="glass"');
+    expect(html).toContain(`data-rim-priority="${DOCKED_RIM_PRIORITY.CONTINUATION}"`);
+    expect(html).not.toContain('data-ask-floating="true"');
+    expect(html).not.toContain('data-slot="queued-messages-rim-dock"');
+    expect(html).not.toContain('data-slot="approval-rim-dock"');
+    expect(html).not.toContain('data-slot="composer-top-dock-slot"');
     expect(html).toContain('data-continuation-intercept="true"');
-    expect(html).toContain('即将切换渠道');
     expect(onSubmitDraft).not.toHaveBeenCalled();
     expect(onDraftMarkupChange).not.toHaveBeenCalled();
   });

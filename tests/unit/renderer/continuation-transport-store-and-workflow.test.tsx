@@ -19,6 +19,7 @@ import { readDraft, sessionDraftKey, updateDraft } from '@/features/composer/com
 import { ContinuationConfirmDock, type ContinuationTargetSelection } from '@/features/composer/index';
 import { SessionChatPage } from '@/features/chat-timeline/SessionChatPage';
 import {
+  extractContinuationErrorCode,
   useSessionContinuation,
   type UseSessionContinuationOptions,
   type UseSessionContinuationResult,
@@ -1190,6 +1191,148 @@ describe('0050 双运行时传输、Store 联动与跨渠道接续工作流闭�
       );
       expect(pageHtml).toContain('data-slot="continuation-reconcile-card"');
       expect(pageHtml).toContain('结束核对，保留原渠道');
+    } finally {
+      harness.unmount();
+    }
+  });
+
+  it('精准解析后端 CONTINUATION_ERROR_CODE_*，忙碌/队列非空温和等待并空闲自愈，直发过期自动静默重刷', async () => {
+    expect(
+      extractContinuationErrorCode(
+        new Error(
+          '9 FAILED_PRECONDITION: CONTINUATION_ERROR_CODE_QUEUE_NON_EMPTY: 请先清空待发送队列或等待队列完成后再切换渠道',
+        ),
+      ),
+    ).toBe('CONTINUATION_ERROR_CODE_QUEUE_NON_EMPTY');
+
+    let prepareCalls = 0;
+    const clientMock = {
+      prepareContinuation: vi.fn(async () => {
+        prepareCalls += 1;
+        return makePrepareResponse({ previewId: `preview-${prepareCalls}` });
+      }),
+      readContinuationPreview: vi.fn(async () => ({
+        records: [],
+        nextCursor: '',
+        hasMore: false,
+        exclusions: null,
+      })),
+      generateContinuationSummaryStart: vi.fn(async () => ({ requestId: 'sum-x' })),
+      generateContinuationSummaryCancel: vi.fn(async () => {}),
+      onContinuationSummaryFrame: vi.fn(() => () => {}),
+      commitContinuation: vi.fn(async (req: { operationId: string }) => ({
+        operation: {
+          sessionId: 'sess-err-heal',
+          operationId: req.operationId,
+          sourceSegmentId: '1',
+          targetSegmentId: '2',
+          mode: 'CONTINUATION_MODE_FULL_TRANSCRIPT' as const,
+          phase: 'CONTINUATION_PHASE_COMMITTED' as const,
+          targetTurnId: 'turn-9',
+          errorCode: 'CONTINUATION_ERROR_CODE_UNSPECIFIED' as const,
+          errorMessage: '',
+          marker: null,
+          updatedUnixMs: '1765000099000',
+        },
+      })),
+      getContinuation: vi.fn(async () => ({ operation: null })),
+      cancelContinuation: vi.fn(async () => ({
+        phase: 'CONTINUATION_PHASE_CANCELLED' as const,
+        released: true,
+      })),
+    };
+    setVerdorClientForTests(clientMock as unknown as VerdorClient);
+
+    const draftKey = sessionDraftKey('node-heal', 'sess-err-heal');
+    updateDraft(draftKey, { markup: '直接发给目标渠道', files: [] });
+
+    const baseProps: UseSessionContinuationOptions = {
+      sessionId: 'sess-err-heal',
+      sessionSummary: makeSessionSummary({
+        sessionId: 'sess-err-heal',
+        providerId: 'antigravity',
+        harnessKind: 'HARNESS_KIND_ANTIGRAVITY',
+        modelId: 'gemini-4-neon',
+        activeSegmentId: '2',
+        controlMode: 'SESSION_CONTROL_MODE_USER_STANDARD',
+      }),
+      activeContinuation: null,
+      continuationMarkers: [],
+      committedTurnCount: 1,
+      archived: false,
+      daemonCapabilities: ['session_continuation.v1'],
+      nodeKey: 'node-heal',
+      workspaceRoot: '/repo',
+      isLocalDaemon: true,
+      draftKey,
+      draftMarkup: '直接发给目标渠道',
+      isControlledDraft: false,
+      onClearSubmittedDraft: vi.fn(),
+      isSessionBusy: true,
+    };
+
+    const harness = mountStrictHook<UseSessionContinuationOptions, UseSessionContinuationResult>(
+      useSessionContinuation,
+      baseProps,
+    );
+
+    try {
+      // 1. 会话忙碌/队列非空时点选切换：直接进入 waiting_idle，不发必败 RPC、不弹红框错误
+      harness.current.selectTarget(makeTargetSelection('antigravity', 'Google Antigravity', 'gemini-neon'));
+      harness.rerender();
+      expect(clientMock.prepareContinuation).not.toHaveBeenCalled();
+      expect(harness.current.continuationDockProps?.phase).toBe('waiting_idle');
+      expect(harness.current.continuationDockProps?.errorText).toBeNull();
+
+      // 2. 会话转为空闲后自动静默执行 prepareContinuation 并恢复为 choose 就绪态，且传 expectedSegmentId='0'
+      harness.rerender({ ...baseProps, isSessionBusy: false });
+      await new Promise((r) => setTimeout(r, 0));
+      harness.rerender({ ...baseProps, isSessionBusy: false });
+      expect(clientMock.prepareContinuation).toHaveBeenCalledTimes(1);
+      expect(clientMock.prepareContinuation).toHaveBeenCalledWith(
+        expect.objectContaining({ expectedSegmentId: '0' }),
+      );
+      expect(harness.current.continuationDockProps?.phase).toBe('choose');
+      expect(harness.current.continuationDockProps?.errorText).toBeNull();
+
+      // 3. 若并发窗口下 PrepareContinuation 偶遇 QUEUE_NON_EMPTY，温和回落 waiting_idle 而非通用 FAILED_PRECONDITION 报错
+      clientMock.prepareContinuation.mockRejectedValueOnce(
+        new Error(
+          '9 FAILED_PRECONDITION: CONTINUATION_ERROR_CODE_QUEUE_NON_EMPTY: 请先清空待发送队列',
+        ),
+      );
+      harness.current.selectTarget(makeTargetSelection('pi', 'Pi', 'claude-sonnet-4'));
+      await new Promise((r) => setTimeout(r, 0));
+      harness.rerender({ ...baseProps, isSessionBusy: false });
+      expect(harness.current.continuationDockProps?.phase).toBe('waiting_idle');
+      expect(harness.current.continuationDockProps?.errorText).toBeNull();
+
+      // 4. 若遇到真实业务阻塞（如 AUTH_REQUIRED），精准还原中文原因而不是「当前状态不允许此操作」
+      clientMock.prepareContinuation.mockRejectedValueOnce(
+        new Error('9 FAILED_PRECONDITION: CONTINUATION_ERROR_CODE_AUTH_REQUIRED: 目标渠道尚未登录'),
+      );
+      harness.current.selectTarget(makeTargetSelection('codex', 'Codex', 'gpt-5'));
+      await new Promise((r) => setTimeout(r, 0));
+      harness.rerender({ ...baseProps, isSessionBusy: false });
+      expect(harness.current.continuationDockProps?.phase).toBe('error');
+      expect(harness.current.continuationDockProps?.errorText).toContain('先完成登录');
+      expect(harness.current.continuationDockProps?.errorText).not.toContain('当前状态不允许此操作');
+
+      // 5. 直发模式若提交时命中 PREVIEW_EXPIRED，自动静默重刷一次 preview 并无缝完成提交
+      harness.current.selectTarget(makeTargetSelection('pi', 'Pi', 'claude-sonnet-4'));
+      await new Promise((r) => setTimeout(r, 0));
+      harness.rerender({ ...baseProps, isSessionBusy: false });
+      const preparesBeforeCommit = clientMock.prepareContinuation.mock.calls.length;
+      clientMock.commitContinuation.mockRejectedValueOnce(
+        new Error('9 FAILED_PRECONDITION: CONTINUATION_ERROR_CODE_PREVIEW_EXPIRED: 预览已失效'),
+      );
+      await harness.current.continuationDockProps?.onCommitFull?.({
+        selectedHistoryAttachmentKeys: [],
+      });
+      harness.rerender({ ...baseProps, isSessionBusy: false });
+      expect(clientMock.prepareContinuation.mock.calls.length).toBe(preparesBeforeCommit + 1);
+      expect(clientMock.commitContinuation).toHaveBeenCalledTimes(2);
+      expect(harness.current.continuationDockProps).toBeNull();
     } finally {
       harness.unmount();
     }

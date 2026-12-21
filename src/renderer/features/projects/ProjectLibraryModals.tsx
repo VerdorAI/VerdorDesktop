@@ -217,9 +217,9 @@ export const AddProjectDialog: React.FC<AddProjectDialogProps> = ({
 
   return (
     <Dialog open={open} onOpenChange={(next) => { if (!submitting) onOpenChange(next); }}>
-      <DialogContent className="max-w-[520px]">
-        <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
-          <DialogHeader>
+      <DialogContent className="max-h-[calc(100vh-2rem)] max-w-[520px] overflow-y-auto">
+        <form onSubmit={(e) => void handleSubmit(e)} className="min-w-0 space-y-4">
+          <DialogHeader className="pr-8">
             <DialogTitle>添加项目文件夹</DialogTitle>
             <DialogDescription>
               登记后物理路径将锁定不可修改；系统会自动识别 .git 并在命中 GitHub 时拉取项目图标。

@@ -2010,6 +2010,143 @@ export function buildModelLookupKey(
   return `${cleanProvider}::${cleanModel}`;
 }
 
+/**
+ * Google Antigravity 渠道对 Google/Gemini 系模型施加的实际上下文窗口上限（512K = `524,288` Token）。
+ *
+ * @remarks
+ * 底层 Gemini 模型原生上下文为 1M（`1,048,576`），但在 Antigravity 渠道下受平台约束上限为 512K；
+ * Claude 等非 Google 模型及其他直连渠道不受此约束。
+ */
+export const ANTIGRAVITY_GOOGLE_MAX_CONTEXT_WINDOW = 512 * 1024;
+
+const NON_GOOGLE_FAMILY_TOKENS = new Set([
+  'claude',
+  'anthropic',
+  'sonnet',
+  'opus',
+  'haiku',
+  'fable',
+  'gpt',
+  'chatgpt',
+  'o1',
+  'o3',
+  'o4',
+  'openai',
+  'grok',
+  'deepseek',
+  'qwen',
+  'qwq',
+  'llama',
+  'glm',
+  'chatglm',
+  'kimi',
+  'moonshot',
+  'minimax',
+  'abab',
+  'mistral',
+  'mixtral',
+  'codestral',
+  'pixtral',
+  'doubao',
+  'ernie',
+  'hunyuan',
+  'command',
+]);
+
+const ANTIGRAVITY_GOOGLE_TOKENS = new Set([
+  'gemini',
+  'gemma',
+  'google',
+  'orchestrator',
+  'neon',
+  'carbon',
+  'helium',
+  'hydrogen',
+  'argon',
+]);
+
+/**
+ * 判断 `(providerId, modelId, matchedProvider)` 是否属于 Antigravity 渠道下的 Google 模型
+ * （显式排除 Claude / Anthropic 及其他非 Google 模型）。
+ */
+export function isAntigravityGoogleModel(
+  providerId?: string | null,
+  modelId?: string | null,
+  matchedProvider?: string | null,
+): boolean {
+  if ((providerId ?? '').trim().toLowerCase() !== 'antigravity') {
+    return false;
+  }
+  let raw = (modelId ?? '').trim();
+  if (!raw) return false;
+  const sep = raw.indexOf('::');
+  if (sep > 0 && sep < raw.length - 2) {
+    raw = raw.slice(sep + 2).trim();
+  }
+  const low = raw.toLowerCase();
+  let vendorPrefix = '';
+  let modelPart = low;
+  const slash = low.indexOf('/');
+  if (slash > 0 && slash < low.length - 1) {
+    vendorPrefix = low.slice(0, slash).trim();
+    modelPart = low.slice(slash + 1).trim();
+  }
+  if (
+    vendorPrefix &&
+    !['google', 'google-vertex', 'google-ai', 'google_ai', 'vertex', 'antigravity', 'gemini'].includes(
+      vendorPrefix,
+    )
+  ) {
+    return false;
+  }
+  const tokens = modelPart.split(/[^a-z0-9]+/).filter(Boolean);
+  let hasGoogleToken = false;
+  for (const tok of tokens) {
+    if (NON_GOOGLE_FAMILY_TOKENS.has(tok)) {
+      return false;
+    }
+    if (ANTIGRAVITY_GOOGLE_TOKENS.has(tok)) {
+      hasGoogleToken = true;
+    }
+  }
+  if (hasGoogleToken) return true;
+  if (['google', 'google-vertex', 'google-ai', 'google_ai', 'vertex', 'gemini'].includes(vendorPrefix)) {
+    return true;
+  }
+  const normMatched = (matchedProvider ?? '').trim().toLowerCase();
+  return normMatched === 'google' || normMatched === 'google-vertex';
+}
+
+/**
+ * 对 Antigravity 渠道下的 Google 模型施加 512K 上限收敛（保留用户 `explicit` 手动覆写）。
+ */
+export function clampAntigravityGoogleContextWindow(
+  tokens: number,
+  options: {
+    readonly providerId?: string | null;
+    readonly modelId?: string | null;
+    readonly matchedProvider?: string | null;
+    readonly matchSource?: string | null;
+  },
+): number {
+  if (!Number.isFinite(tokens) || tokens <= ANTIGRAVITY_GOOGLE_MAX_CONTEXT_WINDOW) {
+    return tokens;
+  }
+  if ((options.matchSource ?? '').trim() === 'explicit') {
+    return tokens;
+  }
+  if (
+    isAntigravityGoogleModel(
+      options.providerId,
+      options.modelId,
+      options.matchedProvider,
+    )
+  ) {
+    return ANTIGRAVITY_GOOGLE_MAX_CONTEXT_WINDOW;
+  }
+  return tokens;
+}
+
 const AUTHORITATIVE_MATCH_SOURCES = new Set([
   'explicit',
   'native_codex',
@@ -2338,18 +2475,42 @@ export function enrichConfigOptionsWithResolvedMetadata(
       });
       if (!resolved?.matched || !resolved.model) return choice;
 
+      const resolvedMatchSource = resolved.matchSource || resolved.model.matchSource || '';
+      const resolvedCatalogRef = resolved.catalogRef || resolved.model.catalogRef || '';
+      const rawResolvedCtx = parseModelTokenCount(resolved.model.contextWindow);
+      const clampedResolvedCtx = clampAntigravityGoogleContextWindow(rawResolvedCtx, {
+        providerId: fallbackProviderId || prov,
+        modelId: split.modelId || choice.value,
+        matchedProvider: resolved.matchedProvider || prov,
+        matchSource: choice.matchSource || resolvedMatchSource,
+      });
+      const effectiveModel =
+        clampedResolvedCtx !== rawResolvedCtx
+          ? { ...resolved.model, contextWindow: String(clampedResolvedCtx) }
+          : resolved.model;
+
       const enriched = buildChoiceFromModelDef({
         value: choice.value,
         label: choice.label,
         providerId: choice.providerId || resolved.matchedProvider || undefined,
         existingMeta: choice.meta,
-        model: resolved.model,
+        model: effectiveModel,
       });
 
-      const resolvedMatchSource = resolved.matchSource || resolved.model.matchSource || '';
-      const resolvedCatalogRef = resolved.catalogRef || resolved.model.catalogRef || '';
-      const mergedCtx = choice.contextWindow ?? enriched.contextWindow;
-      const mergedMeta = choice.contextWindow ? choice.meta : enriched.meta ?? choice.meta;
+      const rawMergedCtx = choice.contextWindow ?? enriched.contextWindow;
+      const mergedCtx =
+        rawMergedCtx !== undefined
+          ? clampAntigravityGoogleContextWindow(rawMergedCtx, {
+              providerId: fallbackProviderId || prov,
+              modelId: split.modelId || choice.value,
+              matchedProvider: resolved.matchedProvider || prov,
+              matchSource: choice.matchSource || resolvedMatchSource,
+            })
+          : undefined;
+      const mergedMeta =
+        choice.contextWindow && mergedCtx === choice.contextWindow
+          ? choice.meta
+          : enriched.meta ?? choice.meta;
       if (
         mergedCtx === choice.contextWindow &&
         mergedMeta === choice.meta &&
@@ -2463,13 +2624,28 @@ export function resolveActiveModelMetadata(params: {
     Boolean(resolved?.matched) &&
     resolvedCtx > 0 &&
     AUTHORITATIVE_MATCH_SOURCES.has(matchSource);
-  const contextWindow = isAuthoritativeResolved
+  const rawContextWindow = isAuthoritativeResolved
     ? resolvedCtx
     : (activeChoice?.contextWindow ?? resolvedCtx);
+  const contextWindow = clampAntigravityGoogleContextWindow(rawContextWindow, {
+    providerId: params.fallbackProviderId || providerId,
+    modelId: bareModelId,
+    matchedProvider: resolved?.matchedProvider || providerId,
+    matchSource,
+  });
   const maxOutputTokens =
     activeChoice?.maxOutputTokens ?? (parseModelTokenCount(resolvedDef?.maxTokens) || undefined);
-  const inputLimit =
+  const rawInputLimit =
     activeChoice?.inputLimit ?? (parseModelTokenCount(resolvedDef?.inputLimit) || undefined);
+  const inputLimit =
+    rawInputLimit !== undefined
+      ? clampAntigravityGoogleContextWindow(rawInputLimit, {
+          providerId: params.fallbackProviderId || providerId,
+          modelId: bareModelId,
+          matchedProvider: resolved?.matchedProvider || providerId,
+          matchSource,
+        })
+      : undefined;
 
   if (contextWindow <= 0 && !activeChoice && !resolvedDef && !resolved) {
     return null;

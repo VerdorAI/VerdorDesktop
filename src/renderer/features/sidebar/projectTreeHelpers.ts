@@ -6,10 +6,14 @@ import {
   type PendingApproval__Output,
   type ProjectSummary__Output,
   type RegisteredRepo__Output,
+  type SessionRuntimeState__Output,
   type SessionSummary__Output,
 } from '@shared/types/index';
 import type { TimelineTurn } from '@/entities/timeline';
-import { isAskUserQuestionToolName, parseAskUserQuestionInput } from '@/features/approval/index';
+import {
+  hasPendingAskQuestionDecision,
+  isAskUserQuestionToolName,
+} from '@/features/approval/index';
 import { extractProjectName } from '@/lib/format';
 import { resolveSessionMounts } from '@/stores/project.store';
 import type { ProjectSessionGroup } from '@/stores/session.store';
@@ -321,36 +325,40 @@ export function formatAgentDisplayLabel(
 }
 
 /**
- * 检测会话最新回合中是否存在尚未完成的 `AskUserQuestion` / `ask_question` 交互式问答工具调用。
+ * 检测会话最新回合中是否存在尚未作答的 `AskUserQuestion` / `ask_question` 交互式问答工具调用。
  *
  * @remarks
- * 用于补齐非审批通道下直接通过时间线工具调用下发的待决策卡片，确保这类会话能稳定进入侧边栏「需处理」分组。
+ * 同时覆盖流式进行中与非阻塞式已暂停等待用户答复（`status === 'completed'` 且尚未作答，或服务端
+ * `SessionRuntimeState.waitingForDecision === true`）两类中间态，确保这类会话稳定进入侧边栏「需处理」分组。
  */
 export function hasPendingTimelineDecision(
   committedTurns: readonly TimelineTurn[],
   activeTurn: TimelineTurn | null,
   pendingApprovals?: readonly PendingApproval__Output[],
+  runtimeState?: Pick<
+    SessionRuntimeState__Output,
+    'waitingForDecision' | 'waitingDecisionTurnId'
+  > | null,
 ): boolean {
-  const latestTurn = activeTurn ?? committedTurns[committedTurns.length - 1] ?? null;
-  if (!latestTurn) return false;
-  for (let i = latestTurn.items.length - 1; i >= 0; i--) {
-    const item = latestTurn.items[i];
-    if (!item || item.kind !== 'tool_call') continue;
-    if (item.status === 'completed') continue;
-    if (!isAskUserQuestionToolName(item.toolName)) continue;
-    if (
-      pendingApprovals?.some(
-        (approval) =>
-          approval.toolCallId === item.toolCallId || isAskUserQuestionToolName(approval.toolName),
-      )
-    ) {
-      return true;
-    }
-    if (parseAskUserQuestionInput(item.toolName, item.inputJson)) {
-      return true;
-    }
+  if (
+    pendingApprovals?.some((approval) => isAskUserQuestionToolName(approval.toolName))
+  ) {
+    return true;
   }
-  return false;
+  if (runtimeState?.waitingForDecision === true) {
+    return true;
+  }
+  if (
+    runtimeState?.waitingForDecision === false &&
+    !activeTurn &&
+    committedTurns[committedTurns.length - 1]?.status === 'aborted'
+  ) {
+    return false;
+  }
+  return hasPendingAskQuestionDecision(committedTurns, activeTurn, {
+    runtimeWaitingForDecision: runtimeState?.waitingForDecision,
+    runtimeWaitingDecisionTurnId: runtimeState?.waitingDecisionTurnId,
+  });
 }
 
 /**
@@ -620,11 +628,15 @@ export function buildSidebarStatusSections(
       sessionReadSeq[session.sessionId] ?? 0,
       parseLastReadSeq(session),
     );
+    const effectivePendingDecisionCount = Math.max(
+      pendingDecisionBySession[session.sessionId] ?? 0,
+      session.waitingForDecision ? 1 : 0,
+    );
     const indicator = deriveSidebarSessionIndicator({
       sessionId: session.sessionId,
       activeSessionId,
       pendingApprovalCount: effectivePendingApprovalCount,
-      pendingDecisionCount: pendingDecisionBySession[session.sessionId] ?? 0,
+      pendingDecisionCount: effectivePendingDecisionCount,
       isStreaming,
       isFailed,
       latestSeq: parseLatestSeq(session),

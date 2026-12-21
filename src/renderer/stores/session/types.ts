@@ -179,6 +179,8 @@ export interface SessionStoreState {
   pendingApprovalBySession: Record<string, number>;
   /** 按会话 ID 追踪未决审批 `approvalId` 集合（用于双路通知幂等去重，防止重复扣减）。 */
   pendingApprovalIdsBySession: Record<string, string[]>;
+  /** 各会话 ID 对应的非审批通道待用户决策计数映射表（如未作答的 `ask_question` 中间态）。 */
+  pendingDecisionBySession: Record<string, number>;
   /** 按顶层父会话 ID 索引的单层派生 `SubSession` 列表映射表（保持侧栏安静收纳）。 */
   subSessionsByParentId: Record<string, SessionSummary__Output[]>;
   /** 按父会话 ID 索引的子会话列表加载态映射表。 */

@@ -6,6 +6,7 @@
  */
 
 import {
+  app,
   BrowserWindow,
   dialog,
   nativeTheme,
@@ -264,6 +265,9 @@ export class WindowManager {
     if (existing) {
       if (existing.isMinimized()) {
         existing.restore();
+      }
+      if (process.platform === 'darwin' && typeof app?.focus === 'function') {
+        app.focus({ steal: true });
       }
       existing.show();
       existing.focus();

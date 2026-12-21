@@ -722,6 +722,7 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
             : {}),
           title: frozen.title,
           titleIsPreview: true,
+          deferHarnessOpen: true,
         },
         {
           onStepsChange: () => {

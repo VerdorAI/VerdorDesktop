@@ -24,6 +24,7 @@ export interface CreateSessionRequest {
   'titleIsPreview'?: (boolean);
   'accountId'?: (string);
   'workspaceId'?: (string);
+  'deferHarnessOpen'?: (boolean);
 }
 
 export interface CreateSessionRequest__Output {
@@ -46,4 +47,5 @@ export interface CreateSessionRequest__Output {
   'titleIsPreview': (boolean);
   'accountId': (string);
   'workspaceId': (string);
+  'deferHarnessOpen': (boolean);
 }

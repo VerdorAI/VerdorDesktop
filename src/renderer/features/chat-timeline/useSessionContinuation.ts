@@ -95,6 +95,8 @@ export interface UseSessionContinuationOptions {
   readonly onViewReconcileTargetHistory?: (operationId: string) => void;
   /** 全局轻提示推送回调（可选）。 */
   readonly onPushToast?: (message: string, level?: 'info' | 'warning' | 'error') => void;
+  /** 当前会话是否处于回复进行中、存在待发队列或待处理审批（忙碌期间温和等待空闲，不弹红框报错）。 */
+  readonly isSessionBusy?: boolean;
   /** 外部显式覆写是否启用跨渠道对话接续入口（常用于单测或外层控制）。 */
   readonly continuationEnabledOverride?: boolean;
 }
@@ -241,6 +243,39 @@ function mapOperationPhaseToDockPhase(phase: string): ContinuationDockPhase | nu
   }
 }
 
+export function extractContinuationErrorCode(
+  rawError: unknown,
+): ContinuationErrorCode__Output | undefined {
+  const fields = rawError as { message?: unknown; errorCode?: unknown; code?: unknown } | null;
+  const direct = String(fields?.errorCode ?? '').trim();
+  if (
+    direct.startsWith('CONTINUATION_ERROR_CODE_') &&
+    direct !== 'CONTINUATION_ERROR_CODE_UNSPECIFIED'
+  ) {
+    return direct as ContinuationErrorCode__Output;
+  }
+  const text = String(fields?.message ?? rawError ?? '').trim();
+  const match = /\b(CONTINUATION_ERROR_CODE_[A-Z0-9_]+)\b/.exec(text);
+  if (match?.[1] && match[1] !== 'CONTINUATION_ERROR_CODE_UNSPECIFIED') {
+    return match[1] as ContinuationErrorCode__Output;
+  }
+  return undefined;
+}
+
+function isTransientBusyContinuationCode(code?: string): boolean {
+  return (
+    code === 'CONTINUATION_ERROR_CODE_SESSION_BUSY' ||
+    code === 'CONTINUATION_ERROR_CODE_QUEUE_NON_EMPTY'
+  );
+}
+
+function isDriftOrExpiredContinuationCode(code?: string): boolean {
+  return (
+    code === 'CONTINUATION_ERROR_CODE_PREVIEW_EXPIRED' ||
+    code === 'CONTINUATION_ERROR_CODE_HISTORY_DRIFT'
+  );
+}
+
 function presentContinuationError(
   errorCode: ContinuationErrorCode__Output | string | undefined,
   rawError: unknown,
@@ -249,7 +284,11 @@ function presentContinuationError(
   targetChannelLabel = '目标渠道',
 ): ContinuationErrorPresentation {
   const opPrefix = operationId?.trim() ? operationId.trim().slice(0, 8) : undefined;
-  const code = String(errorCode ?? 'CONTINUATION_ERROR_CODE_UNSPECIFIED').trim();
+  const rawCode = String(errorCode ?? 'CONTINUATION_ERROR_CODE_UNSPECIFIED').trim();
+  const code =
+    rawCode && rawCode !== 'CONTINUATION_ERROR_CODE_UNSPECIFIED'
+      ? rawCode
+      : (extractContinuationErrorCode(rawError) ?? 'CONTINUATION_ERROR_CODE_UNSPECIFIED');
 
   const buildDetail = (safeCode?: string): ContinuationDockTechnicalDetail | null => {
     const resolvedCode =
@@ -374,6 +413,7 @@ export function useSessionContinuation({
   onOpenSettings,
   onViewReconcileTargetHistory,
   onPushToast,
+  isSessionBusy = false,
   continuationEnabledOverride,
 }: UseSessionContinuationOptions): UseSessionContinuationResult {
   const [unsupportedNodes, setUnsupportedNodes] = React.useState<Readonly<Record<string, true>>>(
@@ -409,6 +449,8 @@ export function useSessionContinuation({
   const mountedRef = React.useRef(true);
   const activeSessionIdRef = React.useRef<string | null | undefined>(sessionId);
   activeSessionIdRef.current = sessionId;
+  const isSessionBusyRef = React.useRef(Boolean(isSessionBusy));
+  isSessionBusyRef.current = Boolean(isSessionBusy);
 
   const prepareGenRef = React.useRef(0);
   const previewGenRef = React.useRef(0);
@@ -614,7 +656,7 @@ export function useSessionContinuation({
       options?: { readonly silent?: boolean },
     ) => {
       const targetSessionId = activeSessionIdRef.current?.trim();
-      if (!targetSessionId) return;
+      if (!targetSessionId) return null;
       const myGen = ++prepareGenRef.current;
       const currentPlainLen = markupToPlainPrompt(draftMarkupRef.current).length;
       const currentFiles = readDraft(draftKey).files;
@@ -632,7 +674,8 @@ export function useSessionContinuation({
       try {
         const res = await getVerdorClient().prepareContinuation({
           sessionId: targetSessionId,
-          expectedSegmentId: sessionSummary?.activeSegmentId || '0',
+          // 只读预览始终按 Daemon 权威最新段创建，避免客户端摘要段号短暂滞后误报 HISTORY_DRIFT。
+          expectedSegmentId: '0',
           target: {
             providerId: target.provider.providerId,
             ...(target.accountId ? { accountId: target.accountId } : {}),
@@ -651,7 +694,7 @@ export function useSessionContinuation({
           activeSessionIdRef.current?.trim() !== targetSessionId ||
           prepareGenRef.current !== myGen
         ) {
-          return;
+          return null;
         }
 
         preparedDraftSigRef.current = currentSig;
@@ -659,36 +702,71 @@ export function useSessionContinuation({
         setPrepareResponse(res);
         setErrorState(null);
         setPhase((prev) =>
-          prev === 'preparing_preview' || prev === 'error' ? 'choose' : prev,
+          prev === 'preparing_preview' || prev === 'waiting_idle' || prev === 'error'
+            ? 'choose'
+            : prev,
         );
+        return res;
       } catch (err) {
         if (
           !mountedRef.current ||
           activeSessionIdRef.current?.trim() !== targetSessionId ||
           prepareGenRef.current !== myGen
         ) {
-          return;
+          return null;
         }
         if (isUnimplementedError(err)) {
           markNodeUnsupported();
-          return;
+          return null;
         }
-        if (!options?.silent) {
-          setPhase('error');
+        const extractedCode = extractContinuationErrorCode(err);
+        // 当前对话仍在回复中或待发队列未清空属于正常等待态，不弹红框报错，待空闲后自动准备就绪。
+        if (isTransientBusyContinuationCode(extractedCode)) {
+          setErrorState(null);
+          setPhase((prev) =>
+            prev === 'generating_summary' ||
+            prev === 'sending_preparing' ||
+            prev === 'sending_opening' ||
+            prev === 'sending_dispatching' ||
+            prev === 'reconcile_required'
+              ? prev
+              : 'waiting_idle',
+          );
+          return null;
         }
+        // 打字防抖触发的静默预算重算失败绝不向用户抛出突兀红框；若预览失效则交由后续或提交时自动刷新。
+        if (options?.silent) {
+          if (isDriftOrExpiredContinuationCode(extractedCode)) {
+            setPrepareResponse(null);
+          }
+          return null;
+        }
+        setPhase('error');
         setErrorState(
           presentContinuationError(
-            undefined,
+            extractedCode,
             err,
             'prepare',
             undefined,
             target.provider.displayName,
           ),
         );
+        return null;
       }
     },
-    [draftKey, markNodeUnsupported, sessionSummary?.activeSegmentId],
+    [draftKey, markNodeUnsupported],
   );
+
+  // 会话从忙碌转为空闲或完成新一轮消息后，自动将 waiting_idle 恢复为就绪预览态。
+  const idleRecoverySig = `${sessionKey}|${Boolean(isSessionBusy)}|${sessionSummary?.turnStatus ?? ''}|${sessionSummary?.latestSeq ?? ''}|${committedTurnCount}`;
+  const prevIdleRecoverySigRef = React.useRef(idleRecoverySig);
+  React.useEffect(() => {
+    const prevSig = prevIdleRecoverySigRef.current;
+    prevIdleRecoverySigRef.current = idleRecoverySig;
+    if (!selectedTarget || phase !== 'waiting_idle' || isSessionBusy) return;
+    if (prevSig === idleRecoverySig) return;
+    void runPrepare(selectedTarget, selectedAttachmentKeys, draftVersionRef.current);
+  }, [idleRecoverySig, isSessionBusy, phase, runPrepare, selectedAttachmentKeys, selectedTarget]);
 
   // 草稿长度或新附件体积变化时递增版本号，并在非发送/非摘要生成态防抖重算预算。
   React.useEffect(() => {
@@ -696,6 +774,7 @@ export function useSessionContinuation({
     if (!selectedTarget || !prepareResponse) return;
     if (
       phase === 'preparing_preview' ||
+      phase === 'waiting_idle' ||
       phase === 'generating_summary' ||
       phase === 'sending_preparing' ||
       phase === 'sending_opening' ||
@@ -757,6 +836,12 @@ export function useSessionContinuation({
       setSummaryFitsTargetBudget(true);
       setErrorState(null);
       setReconcileOpId(null);
+
+      // 会话正在回复或队列未清空时先挂入温和等待态，避免立刻触发必然被拒的 PrepareContinuation 报错。
+      if (isSessionBusyRef.current) {
+        setPhase('waiting_idle');
+        return;
+      }
 
       void runPrepare(target, [], draftVersionRef.current);
     },
@@ -827,9 +912,15 @@ export function useSessionContinuation({
         markNodeUnsupported();
         return;
       }
+      const extractedCode = extractContinuationErrorCode(err);
+      if (isTransientBusyContinuationCode(extractedCode)) {
+        setPhase('waiting_idle');
+        setErrorState(null);
+        return;
+      }
       setErrorState(
         presentContinuationError(
-          undefined,
+          extractedCode,
           err,
           'preview',
           undefined,
@@ -850,9 +941,18 @@ export function useSessionContinuation({
   ]);
 
   const handleGenerateSummary = React.useCallback(async () => {
-    const previewId = prepareResponse?.previewId?.trim();
     const targetSessionId = activeSessionIdRef.current?.trim();
-    if (!previewId || !targetSessionId || committingRef.current) return;
+    if (!targetSessionId || !selectedTarget || committingRef.current) return;
+    let activePrepare = prepareResponse;
+    if (!activePrepare?.previewId?.trim()) {
+      activePrepare = await runPrepare(
+        selectedTarget,
+        selectedAttachmentKeys,
+        draftVersionRef.current,
+      );
+    }
+    const previewId = activePrepare?.previewId?.trim();
+    if (!previewId) return;
 
     cleanupSummaryStream(true);
     const myGen = ++summaryGenRef.current;
@@ -997,7 +1097,7 @@ export function useSessionContinuation({
           previewId,
           summaryRequestId,
           confirmedSummaryRecipientFingerprint:
-            prepareResponse?.summaryRecipient?.recipientFingerprint ?? '',
+            activePrepare?.summaryRecipient?.recipientFingerprint ?? '',
         },
         summaryRequestId,
       );
@@ -1017,7 +1117,7 @@ export function useSessionContinuation({
       setPhase('choose');
       setErrorState(
         presentContinuationError(
-          undefined,
+          extractContinuationErrorCode(err),
           err,
           'summary',
           summaryRequestId,
@@ -1028,9 +1128,10 @@ export function useSessionContinuation({
   }, [
     cleanupSummaryStream,
     markNodeUnsupported,
-    prepareResponse?.previewId,
-    prepareResponse?.summaryRecipient?.recipientFingerprint,
-    selectedTarget?.provider.displayName,
+    prepareResponse,
+    runPrepare,
+    selectedAttachmentKeys,
+    selectedTarget,
   ]);
 
   const executeCommit = React.useCallback(
@@ -1041,7 +1142,7 @@ export function useSessionContinuation({
     ) => {
       if (committingRef.current) return;
       const targetSessionId = activeSessionIdRef.current?.trim();
-      if (!targetSessionId || !selectedTarget || !prepareResponse?.previewId) return;
+      if (!targetSessionId || !selectedTarget) return;
 
       const submittedDraftSnapshot = readDraft(draftKey);
       const submittedMarkup = draftMarkupRef.current;
@@ -1054,6 +1155,27 @@ export function useSessionContinuation({
       }
       if (mode === 'summary' && !confirmedSummaryText.trim()) {
         return;
+      }
+
+      let activePrepare = prepareResponse;
+      if (!activePrepare?.previewId) {
+        if (mode !== 'full') return;
+        const refreshed = await runPrepare(selectedTarget, attachmentKeys, submittedDraftVersion);
+        if (!refreshed?.previewId) return;
+        if (!refreshed.fullTranscriptAvailable) {
+          setPhase('choose');
+          setErrorState(
+            presentContinuationError(
+              'CONTINUATION_ERROR_CODE_BUDGET_EXCEEDED',
+              refreshed.fullTranscriptBlockedReason || undefined,
+              'prepare',
+              undefined,
+              selectedTarget.provider.displayName,
+            ),
+          );
+          return;
+        }
+        activePrepare = refreshed;
       }
 
       const preparedAtts =
@@ -1083,154 +1205,194 @@ export function useSessionContinuation({
           ? 'CONTINUATION_MODE_SUMMARY'
           : 'CONTINUATION_MODE_FULL_TRANSCRIPT';
 
-      const reuseKey = JSON.stringify([
-        targetSessionId,
-        prepareResponse.previewId,
-        protoMode,
-        submittedDraftVersion,
-        prompt,
-        confirmedSummaryText.trim(),
-        [...attachmentKeys].sort(),
-      ]);
-      const operationId =
-        idempotencyKeyRef.current?.key === reuseKey
-          ? idempotencyKeyRef.current.operationId
-          : createClientUuid();
-      idempotencyKeyRef.current = { key: reuseKey, operationId };
-
-      committingRef.current = true;
-      clearCommitStallTimer();
-      inFlightCommitRef.current = {
-        sessionId: targetSessionId,
-        operationId,
-        mode,
-        submittedMarkup,
-        submittedDraftSnapshot,
-        submittedDraftVersion,
-        targetProviderId: selectedTarget?.provider.providerId,
-        targetModelValue: selectedTarget?.modelValue || selectedTarget?.modelId,
-        startedAtMs: Date.now(),
-      };
-      setPhase('sending_preparing');
-      setErrorState(null);
-
-      try {
-        const res = await getVerdorClient().commitContinuation({
-          sessionId: targetSessionId,
-          previewId: prepareResponse.previewId,
-          operationId,
-          mode: protoMode,
-          confirmedHistoryVersion: prepareResponse.historyVersion,
-          confirmedPurifiedContentSha256: prepareResponse.purifiedContentSha256,
-          confirmedTargetRecipientFingerprint:
-            prepareResponse.targetRecipient?.recipientFingerprint ?? '',
-          selectedHistoryAttachmentKeys: attachmentKeys,
-          confirmedSummaryText: mode === 'summary' ? confirmedSummaryText.trim() : '',
-          draftVersion: submittedDraftVersion,
+      const submitWithPrepare = async (
+        prep: PrepareContinuationResponse__Output,
+        allowAutoRefresh: boolean,
+      ): Promise<void> => {
+        const reuseKey = JSON.stringify([
+          targetSessionId,
+          prep.previewId,
+          protoMode,
+          submittedDraftVersion,
           prompt,
-          mentions: mergedMentions,
-          attachments: preparedAtts.attachments,
-        });
+          confirmedSummaryText.trim(),
+          [...attachmentKeys].sort(),
+        ]);
+        const operationId =
+          idempotencyKeyRef.current?.key === reuseKey
+            ? idempotencyKeyRef.current.operationId
+            : createClientUuid();
+        idempotencyKeyRef.current = { key: reuseKey, operationId };
 
-        if (!mountedRef.current || activeSessionIdRef.current?.trim() !== targetSessionId) {
-          committingRef.current = false;
-          inFlightCommitRef.current = null;
-          return;
-        }
-
-        const op: ContinuationOperation__Output | null = res.operation ?? null;
-        if (!op || op.phase === 'CONTINUATION_PHASE_COMMITTED') {
-          finalizeCommitted(operationId);
-          return;
-        }
-
-        if (op.phase === 'CONTINUATION_PHASE_RECONCILE_REQUIRED') {
-          committingRef.current = false;
-          inFlightCommitRef.current = null;
-          setReconcileOpId(op.operationId || operationId);
-          setPhase('reconcile_required');
-          setErrorState(
-            op.errorMessage
-              ? presentContinuationError(
-                  op.errorCode,
-                  op.errorMessage,
-                  'reconcile_required',
-                  op.operationId || operationId,
-                  selectedTarget.provider.displayName,
-                )
-              : null,
-          );
-          return;
-        }
-
-        if (
-          op.phase === 'CONTINUATION_PHASE_FAILED' ||
-          op.phase === 'CONTINUATION_PHASE_CANCELLED'
-        ) {
-          committingRef.current = false;
-          inFlightCommitRef.current = null;
-          setPhase(mode === 'summary' ? 'review_summary' : 'choose');
-          setErrorState(
-            presentContinuationError(
-              op.errorCode,
-              op.errorMessage || '切换渠道未完成，请重试。',
-              op.phase,
-              op.operationId || operationId,
-              selectedTarget.provider.displayName,
-            ),
-          );
-          return;
-        }
-
-        const mapped = mapOperationPhaseToDockPhase(op.phase);
-        if (mapped) {
-          setPhase(mapped);
-        }
-        // BUG 0110：非终态返回后挂接超时对账守卫，防止 WatchSession 丢帧导致 committingRef 永久锁死。
+        committingRef.current = true;
         clearCommitStallTimer();
-        const opIdForWatch = op.operationId || operationId;
-        commitStallTimerRef.current = setTimeout(() => {
-          commitStallTimerRef.current = null;
-          const activeCommit = inFlightCommitRef.current;
-          if (!mountedRef.current || !activeCommit || activeCommit.operationId !== operationId) {
+        inFlightCommitRef.current = {
+          sessionId: targetSessionId,
+          operationId,
+          mode,
+          submittedMarkup,
+          submittedDraftSnapshot,
+          submittedDraftVersion,
+          targetProviderId: selectedTarget?.provider.providerId,
+          targetModelValue: selectedTarget?.modelValue || selectedTarget?.modelId,
+          startedAtMs: Date.now(),
+        };
+        setPhase('sending_preparing');
+        setErrorState(null);
+
+        try {
+          const res = await getVerdorClient().commitContinuation({
+            sessionId: targetSessionId,
+            previewId: prep.previewId,
+            operationId,
+            mode: protoMode,
+            confirmedHistoryVersion: prep.historyVersion,
+            confirmedPurifiedContentSha256: prep.purifiedContentSha256,
+            confirmedTargetRecipientFingerprint:
+              prep.targetRecipient?.recipientFingerprint ?? '',
+            selectedHistoryAttachmentKeys: attachmentKeys,
+            confirmedSummaryText: mode === 'summary' ? confirmedSummaryText.trim() : '',
+            draftVersion: submittedDraftVersion,
+            prompt,
+            mentions: mergedMentions,
+            attachments: preparedAtts.attachments,
+          });
+
+          if (!mountedRef.current || activeSessionIdRef.current?.trim() !== targetSessionId) {
+            committingRef.current = false;
+            inFlightCommitRef.current = null;
+            return;
+          }
+
+          const op: ContinuationOperation__Output | null = res.operation ?? null;
+          if (!op || op.phase === 'CONTINUATION_PHASE_COMMITTED') {
+            finalizeCommitted(operationId);
+            return;
+          }
+
+          if (op.phase === 'CONTINUATION_PHASE_RECONCILE_REQUIRED') {
+            committingRef.current = false;
+            inFlightCommitRef.current = null;
+            setReconcileOpId(op.operationId || operationId);
+            setPhase('reconcile_required');
+            setErrorState(
+              op.errorMessage
+                ? presentContinuationError(
+                    op.errorCode,
+                    op.errorMessage,
+                    'reconcile_required',
+                    op.operationId || operationId,
+                    selectedTarget.provider.displayName,
+                  )
+                : null,
+            );
+            return;
+          }
+
+          if (
+            op.phase === 'CONTINUATION_PHASE_FAILED' ||
+            op.phase === 'CONTINUATION_PHASE_CANCELLED'
+          ) {
+            committingRef.current = false;
+            inFlightCommitRef.current = null;
+            setPhase(mode === 'summary' ? 'review_summary' : 'choose');
+            setErrorState(
+              presentContinuationError(
+                op.errorCode,
+                op.errorMessage || '切换渠道未完成，请重试。',
+                op.phase,
+                op.operationId || operationId,
+                selectedTarget.provider.displayName,
+              ),
+            );
+            return;
+          }
+
+          const mapped = mapOperationPhaseToDockPhase(op.phase);
+          if (mapped) {
+            setPhase(mapped);
+          }
+          // BUG 0110：非终态返回后挂接超时对账守卫，防止 WatchSession 丢帧导致 committingRef 永久锁死。
+          clearCommitStallTimer();
+          const opIdForWatch = op.operationId || operationId;
+          commitStallTimerRef.current = setTimeout(() => {
+            commitStallTimerRef.current = null;
+            const activeCommit = inFlightCommitRef.current;
+            if (!mountedRef.current || !activeCommit || activeCommit.operationId !== operationId) {
+              return;
+            }
+            committingRef.current = false;
+            inFlightCommitRef.current = null;
+            setReconcileOpId(opIdForWatch);
+            setPhase('reconcile_required');
+            setErrorState({
+              message: '渠道切换进度同步超时，请刷新确认远端结果或结束核对后重试。',
+              technicalDetail: {
+                operationPrefix: opIdForWatch.slice(0, 8),
+                stage: 'commit_sync_timeout',
+              },
+            });
+            void onRefreshSession?.(targetSessionId);
+          }, CONTINUATION_COMMIT_STALL_TIMEOUT_MS);
+        } catch (err) {
+          if (!mountedRef.current || activeSessionIdRef.current?.trim() !== targetSessionId) {
+            committingRef.current = false;
+            inFlightCommitRef.current = null;
             return;
           }
           committingRef.current = false;
           inFlightCommitRef.current = null;
-          setReconcileOpId(opIdForWatch);
-          setPhase('reconcile_required');
-          setErrorState({
-            message: '渠道切换进度同步超时，请刷新确认远端结果或结束核对后重试。',
-            technicalDetail: {
-              operationPrefix: opIdForWatch.slice(0, 8),
-              stage: 'commit_sync_timeout',
-            },
-          });
-          void onRefreshSession?.(targetSessionId);
-        }, CONTINUATION_COMMIT_STALL_TIMEOUT_MS);
-      } catch (err) {
-        if (!mountedRef.current || activeSessionIdRef.current?.trim() !== targetSessionId) {
-          committingRef.current = false;
-          inFlightCommitRef.current = null;
-          return;
+          if (isUnimplementedError(err)) {
+            markNodeUnsupported();
+            return;
+          }
+          const extractedCode = extractContinuationErrorCode(err);
+          // 直接发送模式下若预览过期或历史轻微推进，静默重算一次预览并无缝重发，不打断用户。
+          if (
+            allowAutoRefresh &&
+            mode === 'full' &&
+            isDriftOrExpiredContinuationCode(extractedCode)
+          ) {
+            const refreshed = await runPrepare(selectedTarget, attachmentKeys, submittedDraftVersion, {
+              silent: true,
+            });
+            if (refreshed?.previewId && refreshed.fullTranscriptAvailable) {
+              await submitWithPrepare(refreshed, false);
+              return;
+            }
+            if (refreshed && !refreshed.fullTranscriptAvailable) {
+              setPhase('choose');
+              setErrorState(
+                presentContinuationError(
+                  'CONTINUATION_ERROR_CODE_BUDGET_EXCEEDED',
+                  refreshed.fullTranscriptBlockedReason || undefined,
+                  'commit',
+                  operationId,
+                  selectedTarget.provider.displayName,
+                ),
+              );
+              return;
+            }
+          }
+          if (isTransientBusyContinuationCode(extractedCode)) {
+            setPhase('waiting_idle');
+            setErrorState(null);
+            return;
+          }
+          setPhase(mode === 'summary' ? 'review_summary' : 'choose');
+          setErrorState(
+            presentContinuationError(
+              extractedCode,
+              err,
+              'commit',
+              operationId,
+              selectedTarget.provider.displayName,
+            ),
+          );
         }
-        committingRef.current = false;
-        inFlightCommitRef.current = null;
-        if (isUnimplementedError(err)) {
-          markNodeUnsupported();
-          return;
-        }
-        setPhase(mode === 'summary' ? 'review_summary' : 'choose');
-        setErrorState(
-          presentContinuationError(
-            undefined,
-            err,
-            'commit',
-            operationId,
-            selectedTarget.provider.displayName,
-          ),
-        );
-      }
+      };
+
+      await submitWithPrepare(activePrepare, true);
     },
     [
       clearCommitStallTimer,
@@ -1241,6 +1403,7 @@ export function useSessionContinuation({
       onPushToast,
       onRefreshSession,
       prepareResponse,
+      runPrepare,
       selectedTarget,
       workspaceRoot,
     ],

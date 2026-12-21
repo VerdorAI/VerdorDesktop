@@ -48,9 +48,13 @@ import { CompactLocalUsageCard, QuotaRingCard } from './QuotaRingCard';
 import { UsageRankings } from './UsageRankings';
 import { UsageRSide } from './UsageRSide';
 import {
+  formatCooldownRemaining,
   formatFreshness,
   formatUsageRangeLabel,
   partitionProviderSnapshots,
+  QUOTA_AUTO_POLL_INTERVAL_MS,
+  QUOTA_MANUAL_REFRESH_COOLDOWN_MS,
+  resolveManualRefreshCooldownMs,
 } from './usageHelpers';
 
 // ==============================
@@ -62,7 +66,6 @@ const DETAIL_MARGIN_GAP = 10;
 const USAGE_RSIDE_WIDTH_MIN = 380;
 const USAGE_RSIDE_WIDTH_DEFAULT = 440;
 const USAGE_RSIDE_WIDTH_MAX = 520;
-const REFRESH_ALL_SOFT_COOLDOWN_MS = 30_000;
 
 const RANGE_OPTIONS: ReadonlyArray<{
   readonly id: UsageTimeRangeKey;
@@ -140,10 +143,8 @@ export const UsageCanvas: React.FC = () => {
     if (typeof window === 'undefined') return;
     const onResize = () => setViewportWidth(window.innerWidth || 1440);
     window.addEventListener('resize', onResize);
-    const timer = window.setInterval(() => setNowMs(Date.now()), 30_000);
     return () => {
       window.removeEventListener('resize', onResize);
-      window.clearInterval(timer);
       resizeCleanupRef.current?.();
     };
   }, []);
@@ -163,6 +164,17 @@ export const UsageCanvas: React.FC = () => {
     const targetRange = routeRange ?? useUsageStore.getState().activeRange;
     void loadOverview(targetRange);
   }, [nodeKey, routeRange, loadOverview]);
+
+  // 停留在用量画布期间每 30 分钟自动同步一次用量与实时订阅额度
+  React.useEffect(() => {
+    if (typeof window === 'undefined' || unsupportedByOldDaemon) return;
+    const timer = window.setInterval(() => {
+      if (useConnectionStore.getState().connection.status !== 'connected') return;
+      const targetRange = useUsageStore.getState().activeRange;
+      void loadOverview(targetRange);
+    }, QUOTA_AUTO_POLL_INTERVAL_MS);
+    return () => window.clearInterval(timer);
+  }, [loadOverview, nodeKey, unsupportedByOldDaemon]);
 
   React.useEffect(() => {
     if (!routeProvider) return;
@@ -252,7 +264,7 @@ export const UsageCanvas: React.FC = () => {
   const handleRefreshAll = React.useCallback(async () => {
     if (refreshingAll) return;
     setLastManualRefreshMs(Date.now());
-    const result = await refreshQuota();
+    const result = await refreshQuota(undefined, true);
     setNowMs(Date.now());
     if (!result) return;
     if (result.refreshedCount > 0) {
@@ -264,7 +276,7 @@ export const UsageCanvas: React.FC = () => {
 
   const handleRefreshProvider = React.useCallback(
     async (providerId: string) => {
-      const result = await refreshQuota(providerId);
+      const result = await refreshQuota(providerId, true);
       setNowMs(Date.now());
       if (!result) return;
       if (result.refreshedCount > 0) {
@@ -408,10 +420,44 @@ export const UsageCanvas: React.FC = () => {
     return latest || overview?.generatedAtUnixMs || 0;
   }, [overview?.generatedAtUnixMs, providers]);
 
-  const isSoftCooldown =
-    !refreshingAll &&
-    lastManualRefreshMs > 0 &&
-    nowMs - lastManualRefreshMs < REFRESH_ALL_SOFT_COOLDOWN_MS;
+  const manualClickCooldownMs =
+    lastManualRefreshMs > 0
+      ? Math.max(0, lastManualRefreshMs + QUOTA_MANUAL_REFRESH_COOLDOWN_MS - nowMs)
+      : 0;
+  const allLiveCooldownMs = React.useMemo(() => {
+    if (livePlan.length === 0) return 0;
+    let minRem = Number.POSITIVE_INFINITY;
+    for (const p of livePlan) {
+      const rem = resolveManualRefreshCooldownMs(p, nowMs);
+      if (rem <= 0) return 0;
+      if (rem < minRem) minRem = rem;
+    }
+    return Number.isFinite(minRem) ? minRem : 0;
+  }, [livePlan, nowMs]);
+  const refreshAllCooldownMs = refreshingAll
+    ? 0
+    : Math.max(manualClickCooldownMs, allLiveCooldownMs);
+  const isSoftCooldown = !refreshingAll && refreshAllCooldownMs > 0;
+  const refreshAllCooldownLabel = formatCooldownRemaining(refreshAllCooldownMs, true);
+
+  const selectedSnapshotCooldownMs = React.useMemo(() => {
+    if (!selectedProviderId) return 0;
+    const snap =
+      providers.find(
+        (p) => accountScopeKey(p.providerId, p.accountId) === selectedProviderId.toLowerCase(),
+      ) ??
+      providers.find((p) => p.providerId === selectedProviderId) ??
+      null;
+    return resolveManualRefreshCooldownMs(snap, nowMs);
+  }, [nowMs, providers, selectedProviderId]);
+
+  // 存在 1 分钟人工刷新倒计时时按秒推进时钟，否则 30 秒低频更新新鲜度文案
+  React.useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const hasActiveCountdown = refreshAllCooldownMs > 0 || selectedSnapshotCooldownMs > 0;
+    const timer = window.setInterval(() => setNowMs(Date.now()), hasActiveCountdown ? 1_000 : 30_000);
+    return () => window.clearInterval(timer);
+  }, [refreshAllCooldownMs, selectedSnapshotCooldownMs]);
 
   const providerAccountCounts = React.useMemo(() => {
     const counts = new Map<string, number>();
@@ -516,7 +562,11 @@ export const UsageCanvas: React.FC = () => {
               data-slot="usage-refresh-all-btn"
               disabled={refreshingAll || unsupportedByOldDaemon || isSoftCooldown}
               onClick={() => void handleRefreshAll()}
-              title={isSoftCooldown ? '刚刚更新过，请稍后再试' : '刷新已登录助手的实时订阅额度'}
+              title={
+                isSoftCooldown
+                  ? `冷却中，约 ${formatCooldownRemaining(refreshAllCooldownMs)}后可再次刷新`
+                  : '刷新已登录助手的实时订阅额度'
+              }
             >
               <RefreshCw
                 className={cn('size-3.5', refreshingAll && 'animate-spin')}
@@ -524,7 +574,11 @@ export const UsageCanvas: React.FC = () => {
                 aria-hidden="true"
               />
               <span>
-                {refreshingAll ? '刷新中…' : isSoftCooldown ? '刚刚更新' : '刷新额度'}
+                {refreshingAll
+                  ? '刷新中…'
+                  : isSoftCooldown
+                    ? `${refreshAllCooldownLabel} 后可刷新`
+                    : '刷新额度'}
               </span>
             </Button>
             {!(selectedProviderId && !isMobileViewport) ? (

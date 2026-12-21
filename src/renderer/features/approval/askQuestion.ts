@@ -759,7 +759,11 @@ function isCompletedNonBlockingQuestionStillPending(
   const output = (item.output ?? '').trim();
   if (!output) return true;
   if (parseAskUserQuestionReplyMessage(output)) return false;
-  if (/\b(user\s+answered|selected_value|selectedValue|answer[s]?\s*[:=]|用户已回答|已选择)\b/i.test(output)) {
+  if (
+    /(?:\b(?:user\s+answered|selected_value|selectedValue)|"answers?"\s*:|\banswers?\s*[:=]|\ba1\s*:|用户已回答|用户回答|已选择)/i.test(
+      output,
+    )
+  ) {
     return false;
   }
   return true;

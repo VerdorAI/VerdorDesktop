@@ -46,7 +46,7 @@ import {
   buildTokenComposition,
   computeRemainingPercent,
   computeWindowExpectedRemainingPercent,
-  formatCooldownMinutes,
+  formatCooldownRemaining,
   formatDataSourceLabel,
   formatDayKeyFull,
   formatDayKeyShort,
@@ -64,6 +64,7 @@ import {
   getQuotaSeverityMeta,
   getRemainingStatusText,
   groupQuotaWindows,
+  resolveManualRefreshCooldownMs,
   sumUsageTokens,
 } from './usageHelpers';
 
@@ -161,8 +162,9 @@ export const UsageRSide: React.FC<UsageRSideProps> = ({
       Boolean(snapshot && snapshot.accountId && snapshot.accountId !== 'default'));
   const iconKey = snapshot?.iconKey || rawProviderId;
   const planLabel = snapshot?.planLabel || '';
-  const cooldownMins = snapshot ? formatCooldownMinutes(snapshot.cooldownUntilUnixMs, nowMs) : 0;
-  const isCoolingDown = cooldownMins > 0;
+  const cooldownRemainingMs = resolveManualRefreshCooldownMs(snapshot, nowMs);
+  const isCoolingDown = cooldownRemainingMs > 0;
+  const cooldownLabel = formatCooldownRemaining(cooldownRemainingMs, false);
 
   const isLivePlan = snapshot?.supportKind === 'live_plan';
   const isPayg = snapshot?.supportKind === 'pay_as_you_go';
@@ -366,7 +368,7 @@ export const UsageRSide: React.FC<UsageRSideProps> = ({
                         {refreshing
                           ? '刷新中…'
                           : isCoolingDown
-                            ? `${cooldownMins} 分钟后可重试`
+                            ? `${cooldownLabel}后可重试`
                             : '重试'}
                       </Button>
                     )}
@@ -752,7 +754,7 @@ export const UsageRSide: React.FC<UsageRSideProps> = ({
             !isLivePlan
               ? '该助手暂不提供实时订阅额度刷新'
               : isCoolingDown
-                ? `冷却中，${cooldownMins} 分钟后可再次刷新`
+                ? `冷却中，${cooldownLabel}后可再次刷新`
                 : '刷新此助手额度'
           }
         >
@@ -765,7 +767,7 @@ export const UsageRSide: React.FC<UsageRSideProps> = ({
             {refreshing
               ? '刷新中…'
               : isCoolingDown
-                ? `${cooldownMins} 分钟后可刷新`
+                ? `${cooldownLabel}后可刷新`
                 : '刷新此助手额度'}
           </span>
         </Button>

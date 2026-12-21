@@ -287,6 +287,7 @@ export const WorkspaceInlineChatPane: React.FC<WorkspaceInlineChatPaneProps> = (
             : {}),
           title: frozen.title,
           titleIsPreview: true,
+          deferHarnessOpen: true,
         },
         {
           onStepsChange: () => {},

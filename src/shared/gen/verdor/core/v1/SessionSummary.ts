@@ -59,6 +59,7 @@ export interface SessionSummary {
   'accountId'?: (string);
   'accountLabel'?: (string);
   'workspaceId'?: (string);
+  'waitingForDecision'?: (boolean);
 }
 
 export interface SessionSummary__Output {
@@ -108,4 +109,5 @@ export interface SessionSummary__Output {
   'accountId': (string);
   'accountLabel': (string);
   'workspaceId': (string);
+  'waitingForDecision': (boolean);
 }

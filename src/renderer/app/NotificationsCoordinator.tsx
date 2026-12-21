@@ -45,12 +45,19 @@ function collectFocusContext(router: AnyRouter): NotificationFocusContext {
       totalPendingApprovals += count;
     }
   }
+  for (const [sid, count] of Object.entries(sess.pendingDecisionBySession)) {
+    if (typeof count === 'number' && count > 0 && (sess.pendingApprovalBySession[sid] ?? 0) <= 0) {
+      totalPendingApprovals += count;
+    }
+  }
 
-  // 1. 优先采集带待审批的会话，确保灵动岛展开列表首位即可直达待处理项
+  // 1. 优先采集带待审批或待回答（ask_question）的会话，确保灵动岛展开列表首位即可直达待处理项
   const includedSessionIds = new Set<string>();
   for (const s of sess.sessions) {
     if (s.spawnedBySessionId) continue;
     const pendingCount = sess.pendingApprovalBySession[s.sessionId] ?? 0;
+    const waitingDecision =
+      (sess.pendingDecisionBySession[s.sessionId] ?? 0) > 0 || Boolean(s.waitingForDecision);
     if (pendingCount > 0) {
       includedSessionIds.add(s.sessionId);
       const firstApprovalId = sess.pendingApprovalIdsBySession[s.sessionId]?.[0];
@@ -61,6 +68,15 @@ function collectFocusContext(router: AnyRouter): NotificationFocusContext {
         subtitle: pendingCount > 1 ? `${pendingCount} 项操作等待确认` : '等待你的确认',
         sessionId: s.sessionId,
         approvalId: firstApprovalId,
+      });
+    } else if (waitingDecision) {
+      includedSessionIds.add(s.sessionId);
+      items.push({
+        id: `decision-session:${s.sessionId}`,
+        kind: 'approval_pending',
+        title: s.title || '等待回复',
+        subtitle: '等待你的回答',
+        sessionId: s.sessionId,
       });
     }
   }

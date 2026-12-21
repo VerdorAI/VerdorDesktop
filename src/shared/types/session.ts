@@ -343,6 +343,8 @@ export interface CreateSessionInput {
   accountId?: string;
   /** 可选来源工作区 ID（仅归属快照，删除工作区不级联删除会话）。 */
   workspaceId?: string;
+  /** 是否延迟首次引擎激活至首条消息发送后在后台异步唤醒（乐观落库建会，零等待进入对话）。 */
+  deferHarnessOpen?: boolean;
 }
 
 /**
@@ -972,6 +974,7 @@ export function normalizeSessionSummary(
     continuationState: normalizeContinuationPhase(
       rec.continuationState ?? rec.continuation_state,
     ),
+    waitingForDecision: Boolean(rec.waitingForDecision ?? rec.waiting_for_decision),
   };
 }
 

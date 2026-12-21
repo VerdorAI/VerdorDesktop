@@ -145,6 +145,7 @@ function makeMultiMountSession(): SessionSummary__Output {
     accountId: 'default',
     accountLabel: '',
     workspaceId: '',
+    waitingForDecision: false,
   };
 }
 

@@ -53,6 +53,7 @@ import {
   consumePendingGenieMessage,
   markPendingGenieMessage,
 } from '@/components/ui/magic-send-genie';
+import { AcpAuthDialog } from '@/features/settings/index';
 import { cn } from '@/lib/utils';
 import { ChatStageResizeHandles, useChatStageWidth } from '@/app/layout/chatStageWidth';
 import { useWorkbenchCorridor } from '@/app/layout/corridorContext';
@@ -500,6 +501,7 @@ export function SessionChatPage({
 
   const [localSyncVersion, setLocalSyncVersion] = React.useState(0);
   const [localAuthPrompt, setLocalAuthPrompt] = React.useState<SessionAuthPromptState | null>(null);
+  const [authDialogOpen, setAuthDialogOpen] = React.useState(false);
   const [resumingAuth, setResumingAuth] = React.useState(false);
 
   const activeSessionIdRef = React.useRef(effectiveSessionId);
@@ -561,6 +563,7 @@ export function SessionChatPage({
     setClearingRemoteQueue(false);
     setCollapsedAskKey('');
     setLocalAuthPrompt(null);
+    setAuthDialogOpen(false);
     setResumingAuth(false);
   }, [effectiveSessionId, sessionKey, isControlledDraft, consumeForkDraftPrompt, pendingDraftPrompt, setLocalDraftMarkup]);
 
@@ -1213,6 +1216,57 @@ export function SessionChatPage({
     [derivedElicitationPairs, elicitationRequests],
   );
 
+  // 监测延迟激活或休眠唤醒在后台失败触发的 AUTH_REQUIRED 轮次结算，自动在主对话原地弹出纯 GUI 授权引导卡。
+  const promptedAuthTurnKeysRef = React.useRef<Set<string>>(new Set());
+  const prevAuthTurnScanSessionRef = React.useRef<string>('');
+  React.useEffect(() => {
+    if (!sessionKey || loadingSnapshot) return;
+    const isFreshSession = prevAuthTurnScanSessionRef.current !== sessionKey;
+    prevAuthTurnScanSessionRef.current = sessionKey;
+    const latestTurn =
+      committedTurns.length > 0 ? committedTurns[committedTurns.length - 1] : null;
+    if (isFreshSession) {
+      const now = Date.now();
+      for (const turn of committedTurns) {
+        if (turn.status !== 'failed') continue;
+        const turnTs = turn.settledUnixMs ?? turn.startedUnixMs ?? 0;
+        const isJustFailedLatest = turn === latestTurn && turnTs > 0 && now - turnTs < 10_000;
+        if (!isJustFailedLatest) {
+          promptedAuthTurnKeysRef.current.add(`${sessionKey}:${turn.turnId}`);
+        }
+      }
+    }
+    if (!latestTurn || latestTurn.status !== 'failed' || !latestTurn.errorMessage) return;
+    if (!isAuthRequiredError(latestTurn.errorMessage)) return;
+    const dedupeKey = `${sessionKey}:${latestTurn.turnId}`;
+    if (promptedAuthTurnKeysRef.current.has(dedupeKey)) return;
+    promptedAuthTurnKeysRef.current.add(dedupeKey);
+    const userParts: string[] = [];
+    for (const item of latestTurn.items) {
+      if (item.kind !== 'user') continue;
+      const trimmed = item.text.trim();
+      if (trimmed) userParts.push(trimmed);
+    }
+    const userText = userParts.join('\n\n');
+    handleAuthRequired(new Error(latestTurn.errorMessage), userText || undefined);
+  }, [committedTurns, handleAuthRequired, loadingSnapshot, sessionKey]);
+
+  const interactiveAuthHarness = React.useMemo(() => {
+    const pid = (sessionSummary?.providerId || '').trim().toLowerCase();
+    const matched =
+      (pid
+        ? harnesses.find(
+            (h) =>
+              (h.id || '').trim().toLowerCase() === pid ||
+              (h.displayName || '').trim().toLowerCase() === pid,
+          )
+        : undefined) ?? harnesses.find((h) => h.kind === sessionSummary?.harnessKind);
+    if (!matched || !matched.id || !(matched.authMethods && matched.authMethods.length > 0)) {
+      return null;
+    }
+    return matched;
+  }, [harnesses, sessionSummary?.harnessKind, sessionSummary?.providerId]);
+
   // 监测主对话时间线中由跨引擎协作任务冒泡上来的 AUTH_REQUIRED 系统提示，自动在主对话原地弹出授权引导卡。
   const seenAuthNoticeIdRef = React.useRef<string>('');
   React.useEffect(() => {
@@ -1310,6 +1364,16 @@ export function SessionChatPage({
     useUiStore.getState().openSettingsModal('models');
   }, [composerProps]);
 
+  const hasUnsettledQueueForContinuation =
+    localQueue.items.length > 0 ||
+    (remoteQueue?.steering?.length ?? 0) > 0 ||
+    (remoteQueue?.followUp?.length ?? 0) > 0 ||
+    remoteQueue?.deliveryState === 'pending' ||
+    remoteQueue?.deliveryState === 'dispatching' ||
+    remoteQueue?.deliveryState === 'unknown';
+  const isSessionBusyForContinuation =
+    isTurnRunning || hasUnsettledQueueForContinuation || ownPendingApprovals.length > 0;
+
   const continuation = useSessionContinuation({
     sessionId: effectiveSessionId,
     sessionSummary,
@@ -1329,6 +1393,7 @@ export function SessionChatPage({
     onOpenSettings: handleOpenContinuationSettings,
     onViewReconcileTargetHistory,
     onPushToast: pushToast,
+    isSessionBusy: isSessionBusyForContinuation,
     continuationEnabledOverride: propContinuationEnabled ?? composerProps?.continuationEnabled,
   });
 
@@ -1574,6 +1639,9 @@ export function SessionChatPage({
       authUrl={activeAuthPrompt.authUrl}
       busy={resumingAuth}
       onOpenExternalUrl={onOpenExternalUrl}
+      onStartInteractiveAuth={
+        interactiveAuthHarness ? () => setAuthDialogOpen(true) : undefined
+      }
       onResumeSubmit={handleResumeAfterAuth}
       onDismiss={handleDismissAuth}
     />
@@ -2164,7 +2232,13 @@ export function SessionChatPage({
             onUserWheelScroll={handleTimelineWheelScroll}
             onScrollToBottomClick={handleScrollToBottomClick}
             onScrollToBottomSettled={handleScrollToBottomSettled}
-            showSessionRecap={!archived && Boolean(effectiveSessionId) && !isViewingSubSession}
+            showSessionRecap={
+              !archived &&
+              Boolean(effectiveSessionId) &&
+              !isViewingSubSession &&
+              !hasPendingAskQuestion &&
+              !hasRimAskApproval
+            }
             onSendSuggestedPrompt={archived ? undefined : handleSendSuggestedPrompt}
             sendSuggestedPromptDisabled={suggestedPromptDisabled}
             onOpenDiff={archived ? undefined : effectiveOnOpenDiff}
@@ -2227,6 +2301,23 @@ export function SessionChatPage({
           <ChatStageResizeHandles columnBoardReservePx={floatingBoardColumnReservePx} />
         </>
       )}
+      {interactiveAuthHarness ? (
+        <AcpAuthDialog
+          open={authDialogOpen}
+          onOpenChange={setAuthDialogOpen}
+          providerId={interactiveAuthHarness.id}
+          displayName={
+            activeAuthPrompt?.providerName ||
+            interactiveAuthHarness.displayName ||
+            interactiveAuthHarness.id
+          }
+          authMethods={interactiveAuthHarness.authMethods ?? []}
+          onAuthCompleted={() => {
+            setAuthDialogOpen(false);
+            void handleResumeAfterAuth();
+          }}
+        />
+      ) : null}
     </section>
   );
 }

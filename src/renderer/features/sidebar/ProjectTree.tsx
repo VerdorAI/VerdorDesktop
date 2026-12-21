@@ -140,14 +140,15 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
     }
     return s.activeTurn?.status === 'running';
   });
-  const hasActivePendingDecision = useSessionStore((s) => {
+  const activePendingDecisionState = useSessionStore((s): boolean | null => {
     if (!s.activeSessionId || s.loadingSnapshot || s.view.session?.sessionId !== s.activeSessionId) {
-      return false;
+      return null;
     }
     return hasPendingTimelineDecision(
       s.view.committedTurns,
       s.activeTurn,
       s.view.pendingApprovals,
+      s.view.runtimeState,
     );
   });
   const syncedActivePendingApprovals = useSessionStore((s) =>
@@ -156,6 +157,7 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
       : EMPTY_PENDING_APPROVALS,
   );
   const pendingApprovalBySession = useSessionStore((s) => s.pendingApprovalBySession);
+  const storePendingDecisionBySession = useSessionStore((s) => s.pendingDecisionBySession);
   const subSessionsByParentId = useSessionStore((s) => s.subSessionsByParentId);
 
   const activeNodeId = useConnectionStore((s) => s.activeNodeId);
@@ -215,9 +217,25 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
   );
 
   const pendingDecisionBySession = React.useMemo<Readonly<Record<string, number>>>(() => {
-    if (!activeSessionId || !hasActivePendingDecision) return EMPTY_PENDING_DECISIONS;
-    return { [activeSessionId]: 1 };
-  }, [activeSessionId, hasActivePendingDecision]);
+    const hasStoreEntries = Object.keys(storePendingDecisionBySession).length > 0;
+    if (!hasStoreEntries && (!activeSessionId || activePendingDecisionState !== true)) {
+      return EMPTY_PENDING_DECISIONS;
+    }
+    if (!activeSessionId || activePendingDecisionState === null) {
+      return storePendingDecisionBySession;
+    }
+    const storeActiveWaiting = (storePendingDecisionBySession[activeSessionId] ?? 0) > 0;
+    if (storeActiveWaiting === activePendingDecisionState) {
+      return storePendingDecisionBySession;
+    }
+    const merged: Record<string, number> = { ...storePendingDecisionBySession };
+    if (activePendingDecisionState) {
+      merged[activeSessionId] = 1;
+    } else {
+      delete merged[activeSessionId];
+    }
+    return merged;
+  }, [activePendingDecisionState, activeSessionId, storePendingDecisionBySession]);
 
   const sections = React.useMemo(
     () =>

@@ -476,7 +476,12 @@ export const ChatTimeline = React.memo(function ChatTimeline({
   const [atBottom, setAtBottom] = React.useState(true);
   const atBottomRef = React.useRef(true);
   const viewportRef = React.useRef<FlowTimelineViewportHandle | null>(null);
-  const pendingScrollAnchorRef = React.useRef<{ prevHeight: number; prevTop: number } | null>(null);
+  const pendingScrollAnchorRef = React.useRef<{
+    prevHeight: number;
+    prevTop: number;
+    prevMaxScroll: number;
+  } | null>(null);
+  const justRestoredOlderAnchorRef = React.useRef(false);
   const prevViewportMetricsRef = React.useRef<ScrollViewportMetrics | null>(null);
   const userScrollUpUntilRef = React.useRef(0);
   const layoutTransitionUntilRef = React.useRef(0);
@@ -731,12 +736,20 @@ export const ChatTimeline = React.memo(function ChatTimeline({
   }, [getActiveScrollElement, activeSessionId]);
 
   const triggerLoadOlderMessages = React.useCallback(() => {
-    if (loadingSnapshot || loadingOlderMessages || !hasMoreMessages) return;
+    if (
+      loadingSnapshot ||
+      loadingOlderMessages ||
+      useSessionStore.getState().loadingOlderMessages ||
+      !hasMoreMessages
+    ) {
+      return;
+    }
     const el = getActiveScrollElement();
     if (el) {
       pendingScrollAnchorRef.current = {
         prevHeight: el.scrollHeight,
         prevTop: el.scrollTop,
+        prevMaxScroll: Math.max(0, el.scrollHeight - el.clientHeight),
       };
     }
     void loadOlderMessages();
@@ -744,6 +757,7 @@ export const ChatTimeline = React.memo(function ChatTimeline({
 
   React.useEffect(() => {
     pendingScrollAnchorRef.current = null;
+    justRestoredOlderAnchorRef.current = false;
   }, [activeSessionId]);
 
   React.useLayoutEffect(() => {
@@ -754,9 +768,24 @@ export const ChatTimeline = React.memo(function ChatTimeline({
     if (!el) return;
     const delta = el.scrollHeight - anchor.prevHeight;
     if (delta > 0) {
-      el.scrollTop = anchor.prevTop + delta;
+      justRestoredOlderAnchorRef.current = true;
+      cancelScheduledSettle();
+      const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
+      let nextTop = anchor.prevTop + delta;
+      // 当原先视口本身短于/贴合屏高无法向上滚动时，向上轻推露出新加载的早期历史并脱离吸底态，
+      // 避免被浏览器钳位在最底端导致「已加载却未上移」或被进行中的流式回复拽回底部。
+      if (anchor.prevMaxScroll <= CHAT_TIMELINE_BOTTOM_THRESHOLD_PX && maxScroll > 0) {
+        const revealPx = Math.min(delta, TOP_REVEAL_ON_UNSCROLLABLE_LOAD_PX);
+        nextTop = Math.max(0, Math.min(maxScroll, nextTop) - revealPx);
+        if (atBottomRef.current) {
+          atBottomRef.current = false;
+          setAtBottom(false);
+        }
+      }
+      el.scrollTop = nextTop;
+      prevViewportMetricsRef.current = readScrollViewportMetrics(el);
     }
-  }, [committedTurns, getActiveScrollElement, loadingOlderMessages]);
+  }, [cancelScheduledSettle, committedTurns, getActiveScrollElement, loadingOlderMessages]);
 
   const handleViewportWheel = React.useCallback(
     (event: React.WheelEvent<HTMLDivElement>) => {
@@ -783,11 +812,27 @@ export const ChatTimeline = React.memo(function ChatTimeline({
         userScrollUpUntilRef.current = performance.now() + 260;
         layoutTransitionUntilRef.current = 0;
         cancelScheduledSettle();
+        // 当内容短于视口（无法产生 scroll 事件）或已贴顶时，响应纵向向上滚轮直接加载更早历史。
+        if (
+          !olderMessagesError &&
+          Math.abs(event.deltaY) >= Math.abs(event.deltaX) &&
+          el.scrollTop <= TOP_LAZY_LOAD_THRESHOLD_PX &&
+          !hasScrollableAncestorWithUpwardRoom(event.target, el)
+        ) {
+          triggerLoadOlderMessages();
+        }
       } else if (event.deltaY > 0) {
         userScrollUpUntilRef.current = 0;
       }
     },
-    [cancelPendingScrollArrival, cancelScheduledSettle, onUserWheelScroll, scrollLocked],
+    [
+      cancelPendingScrollArrival,
+      cancelScheduledSettle,
+      olderMessagesError,
+      onUserWheelScroll,
+      scrollLocked,
+      triggerLoadOlderMessages,
+    ],
   );
 
   const handleViewportTouchStart = React.useCallback((event: React.TouchEvent<HTMLDivElement>) => {
@@ -805,10 +850,24 @@ export const ChatTimeline = React.memo(function ChatTimeline({
         userScrollUpUntilRef.current = performance.now() + 260;
         layoutTransitionUntilRef.current = 0;
         cancelScheduledSettle();
+        const el = event.currentTarget;
+        if (
+          !olderMessagesError &&
+          el.scrollTop <= TOP_LAZY_LOAD_THRESHOLD_PX &&
+          !hasScrollableAncestorWithUpwardRoom(event.target, el)
+        ) {
+          triggerLoadOlderMessages();
+        }
       }
       lastTouchYRef.current = nextY;
     },
-    [cancelPendingScrollArrival, cancelScheduledSettle, scrollLocked],
+    [
+      cancelPendingScrollArrival,
+      cancelScheduledSettle,
+      olderMessagesError,
+      scrollLocked,
+      triggerLoadOlderMessages,
+    ],
   );
 
   const handleTimelinePointerDownCapture = React.useCallback(
@@ -843,8 +902,19 @@ export const ChatTimeline = React.memo(function ChatTimeline({
       userScrollUpUntilRef.current = performance.now() + 260;
       layoutTransitionUntilRef.current = 0;
       cancelScheduledSettle();
+      const el = getActiveScrollElement();
+      if (el && !olderMessagesError && el.scrollTop <= TOP_LAZY_LOAD_THRESHOLD_PX) {
+        triggerLoadOlderMessages();
+      }
     },
-    [cancelPendingScrollArrival, cancelScheduledSettle, scrollLocked],
+    [
+      cancelPendingScrollArrival,
+      cancelScheduledSettle,
+      getActiveScrollElement,
+      olderMessagesError,
+      scrollLocked,
+      triggerLoadOlderMessages,
+    ],
   );
 
   const handleViewportScroll = React.useCallback(
@@ -882,7 +952,11 @@ export const ChatTimeline = React.memo(function ChatTimeline({
         atBottomRef.current = nextAtBottom;
         setAtBottom(nextAtBottom);
       }
-      if (!nextAtBottom && !olderMessagesError && el.scrollTop <= TOP_LAZY_LOAD_THRESHOLD_PX) {
+      if (
+        (!nextAtBottom || userScrollUpIntent) &&
+        !olderMessagesError &&
+        el.scrollTop <= TOP_LAZY_LOAD_THRESHOLD_PX
+      ) {
         triggerLoadOlderMessages();
       }
     },
@@ -1149,6 +1223,10 @@ export const ChatTimeline = React.memo(function ChatTimeline({
       blockCount: committedBlocks.length,
     };
 
+    if (justRestoredOlderAnchorRef.current) {
+      justRestoredOlderAnchorRef.current = false;
+      return;
+    }
     if (!isTimelineLiveVisible || pendingScrollAnchorRef.current) return;
     if (!turnJustSettled && !committedGrew && !blocksChanged) return;
     if (!atBottomRef.current || performance.now() <= userScrollUpUntilRef.current) return;
@@ -1620,7 +1698,43 @@ export const ChatTimeline = React.memo(function ChatTimeline({
 // ==============================
 
 const TOP_LAZY_LOAD_THRESHOLD_PX = 120; // 向上滚动接近顶部时自动触发历史懒加载的像素阈值
+const TOP_REVEAL_ON_UNSCROLLABLE_LOAD_PX = 96; // 不可滚动视口加载更早历史后向上轻推露出的像素高度
 const TURN_SETTLE_LAYOUT_WINDOW_MS = 320; // 轮次结算时吸收单帧 DOM 高度收缩-回弹的短暂过渡护栏（ms）
+
+/** 判断滚轮/触摸目标是否位于仍有向上滚动余量的内部可滚容器内，防止误触主时间轴加载更早历史。 */
+function hasScrollableAncestorWithUpwardRoom(
+  target: EventTarget | null,
+  boundary: HTMLElement,
+): boolean {
+  let node: HTMLElement | null = null;
+  if (target && typeof target === 'object') {
+    const candidate = target as Partial<HTMLElement> & { parentElement?: HTMLElement | null };
+    if (typeof candidate.scrollTop === 'number' && typeof candidate.scrollHeight === 'number') {
+      node = candidate as HTMLElement;
+    } else if (candidate.parentElement) {
+      node = candidate.parentElement;
+    }
+  }
+  while (node && node !== boundary) {
+    if (
+      typeof node.scrollTop === 'number' &&
+      typeof node.scrollHeight === 'number' &&
+      typeof node.clientHeight === 'number' &&
+      node.scrollTop > 0 &&
+      node.scrollHeight > node.clientHeight + 1
+    ) {
+      const overflowY =
+        typeof window !== 'undefined' && typeof window.getComputedStyle === 'function'
+          ? window.getComputedStyle(node).overflowY
+          : node.style?.overflowY;
+      if (overflowY === 'auto' || overflowY === 'scroll' || overflowY === 'overlay') {
+        return true;
+      }
+    }
+    node = node.parentElement ?? null;
+  }
+  return false;
+}
 
 // 当会话既无已提交轮次又无进行中轮次与待审批请求时展示的居中空状态提示。
 const EmptySessionPlaceholder = React.memo(function EmptySessionPlaceholder() {

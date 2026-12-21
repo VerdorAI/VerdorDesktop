@@ -73,6 +73,7 @@ describe('BUG 0095: refreshSessions singleflight coalescing & read_seq_updated e
         spawnedBySessionId: '',
         previewSummary: '',
         errorSummary: '',
+        waitingForDecision: false,
       },
     });
 
@@ -107,6 +108,7 @@ describe('BUG 0095: refreshSessions singleflight coalescing & read_seq_updated e
           spawnedBySessionId: '',
           previewSummary: '',
           errorSummary: '',
+          waitingForDecision: false,
         },
       });
     }

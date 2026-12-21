@@ -137,7 +137,7 @@ describe('notifications-policy · NoticeFrame 归一化与脱敏规则', () => {
     expect(masked?.body).not.toContain('src/app.ts');
   });
 
-  it('对话完成通知遵循 showMessagePreview 偏好，且抑制纯派生子会话结算', () => {
+  it('对话完成通知遵循 showMessagePreview 偏好，且抑制纯派生子会话结算；waitingForDecision 中间态不得误报已完成', () => {
     const frame: NoticeFrame__Output = {
       noticeId: 'n-turn-1',
       timestampUnixMs: '1700000001000',
@@ -151,6 +151,7 @@ describe('notifications-policy · NoticeFrame 归一化与脱敏规则', () => {
         spawnedBySessionId: '',
         previewSummary: '已完成全部单元测试，所有门禁通过。',
         errorSummary: '',
+        waitingForDecision: false,
       },
     };
 
@@ -168,6 +169,33 @@ describe('notifications-policy · NoticeFrame 归一化与脱敏规则', () => {
       isLocked: false,
     });
     expect(withoutPreview?.body).toBe('点击打开对话查看完整回复');
+
+    const waitingQuestionFrame: NoticeFrame__Output = {
+      ...frame,
+      sessionChanged: {
+        ...frame.sessionChanged!,
+        previewSummary: '请选择发布环境',
+        waitingForDecision: true,
+      },
+    };
+    const waitingNotice = buildNotificationFromNotice(waitingQuestionFrame, {
+      nodeId: 'node-1',
+      prefs: {
+        ...DEFAULT_NOTIFICATION_PREFERENCES,
+        categories: {
+          ...DEFAULT_NOTIFICATION_PREFERENCES.categories,
+          turnCompleted: false,
+          approvalPending: true,
+        },
+      },
+      isLocked: false,
+    });
+    expect(waitingNotice).not.toBeNull();
+    expect(waitingNotice?.category).toBe('approvalPending');
+    expect(waitingNotice?.level).toBe('warning');
+    expect(waitingNotice?.title).toBe('等待你的回答 · 重构通知模块');
+    expect(waitingNotice?.title).not.toContain('已完成');
+    expect(waitingNotice?.body).toBe('请选择发布环境');
 
     const subSessionFrame: NoticeFrame__Output = {
       ...frame,
@@ -294,6 +322,7 @@ describe('notifications-policy · 前后台门控、防洪合并与偏好清洗'
           spawnedBySessionId: '',
           previewSummary: 'done',
           errorSummary: '',
+          waitingForDecision: false,
         },
       },
       { prefs: DEFAULT_NOTIFICATION_PREFERENCES, isLocked: false },
@@ -341,6 +370,7 @@ describe('notifications-policy · 前后台门控、防洪合并与偏好清洗'
           spawnedBySessionId: '',
           previewSummary: 'ok',
           errorSummary: '',
+          waitingForDecision: false,
         },
       },
       { prefs: DEFAULT_NOTIFICATION_PREFERENCES, isLocked: false },

@@ -84,40 +84,46 @@ it('0052/0053: separates the read-only preview from the current model and effort
       defaultOpen: true, onChangeOption,
     });
     const slots = new Map<string, Record<string, any>[]>();
-    let effortSeg: Record<string, any> | undefined;
     visit(tree as React.ReactNode, (props) => {
       const key = props['data-slot'];
       if (key) slots.set(key, [...(slots.get(key) ?? []), props]);
-      if (props.ariaLabel === '思考深度' && Array.isArray(props.options)) {
-        effortSeg = props;
-      }
     });
     const rows = slots.get('model-choice-row')!;
-    const buttons = (effortSeg?.options as Array<Record<string, any>> | undefined) ?? [];
+    const effortTrigger = slots.get('effort-cycle-trigger')?.[0];
+    const effortButtons = slots.get('effort-choice-btn') ?? [];
     const rail = slots.get('provider-option')!;
-    if (step === 0 || step === 2) {
+    if (step === 0) {
       expect(rows.map((row) => row['data-selected'])).toEqual(['true', 'false']);
-      expect(buttons).toHaveLength(7);
-      expect(effortSeg?.value).toBe(buttons[1]!.value);
-      expect(effortSeg?.activeIndicatorClassName).toContain('bg-primary');
-      expect(buttons[6]!.label).toBe('Persistent');
-      expect(effortSeg?.itemClassName ?? '').not.toMatch(/truncate|flex-1/);
-      if (step === 0) rail.find((p) => p['data-provider-id'] === 'pi')!.onClick();
-    } else {
+      expect(effortTrigger).toBeDefined();
+      expect(effortTrigger?.['aria-label']).toContain('Medium');
+      expect(effortButtons).toHaveLength(0);
+      effortTrigger!.onClick();
+    } else if (step === 1) {
+      expect(effortButtons).toHaveLength(7);
+      expect(effortButtons[1]!['data-selected']).toBe('true');
+      expect(effortButtons[1]!.className).toContain('bg-primary');
+      expect(effortButtons[6]!.children).toBe('Persistent');
+      expect(effortButtons[6]!.className ?? '').not.toMatch(/truncate|flex-1/);
+      rail.find((p) => p['data-provider-id'] === 'pi')!.onClick();
+    } else if (step === 2) {
       expect(slots.has('provider-readonly-card')).toBe(true);
-      expect(buttons).toHaveLength(0);
+      expect(effortTrigger).toBeUndefined();
+      expect(effortButtons).toHaveLength(0);
       expect(rows.every((row) => row.disabled && row['data-selected'] === 'false')).toBe(true);
       const ids: string[] = [];
       visit(rows[1]!.children, (props) => { if (props.modelId) ids.push(props.modelId); });
       expect(ids).toEqual(['P2']);
       rows[1]!.onClick();
       rail.find((p) => p['data-provider-id'] === 'codex')!.onClick();
+    } else {
+      expect(rows.map((row) => row['data-selected'])).toEqual(['true', 'false']);
+      expect(effortTrigger).toBeDefined();
     }
     step++;
     return null;
   }
   renderToStaticMarkup(<Probe />);
-  expect(step).toBe(3);
+  expect(step).toBe(4);
   expect(onChangeOption).not.toHaveBeenCalled();
 });
 

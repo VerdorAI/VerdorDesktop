@@ -120,6 +120,7 @@ function makeSession(overrides: Partial<SessionSummary__Output> = {}): SessionSu
     accountId: '',
     accountLabel: '',
     workspaceId: '',
+    waitingForDecision: false,
     ...overrides,
   };
 }

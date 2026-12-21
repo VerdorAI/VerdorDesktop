@@ -695,6 +695,7 @@ export async function createSessionViaConnect(
     ...(req.providerId ? { providerId: req.providerId } : {}),
     ...(req.accountId ? { accountId: req.accountId } : {}),
     ...(req.workspaceId ? { workspaceId: req.workspaceId } : {}),
+    ...(req.deferHarnessOpen ? { deferHarnessOpen: true } : {}),
   };
   const res = await invokeConnectUnary<
     Record<string, unknown>,

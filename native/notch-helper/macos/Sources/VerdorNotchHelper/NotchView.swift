@@ -11,46 +11,76 @@ enum IslandDisplayState: Equatable {
     case liveExpanded
 }
 
-/// 顶沿带左右平滑凹弧耳廓的连续曲率刘海形状（与物理黑域及无刘海顶沿无缝融接）。
-struct NotchOutlineShape: Shape {
+/// 顶沿带左右平滑凹弧耳廓、严格以画布水平中线 `rect.midX` 对称展开的连续曲率刘海形状。
+///
+/// 通过将 `islandWidth`、`islandHeight`、`topEarRadius`、`bottomCornerRadius` 全部纳入
+/// `animatableData` 并在固定居中的画布坐标系中按 `rect.midX ± totalW / 2` 绘制，
+/// 从数学上确保任何展开/收起都由顶部正中向左右两侧与下方对称扩散，杜绝左对齐向右拉伸。
+struct CenteredNotchShape: Shape {
+    var islandWidth: CGFloat
+    var islandHeight: CGFloat
     var topEarRadius: CGFloat
     var bottomCornerRadius: CGFloat
 
-    var animatableData: AnimatablePair<CGFloat, CGFloat> {
-        get { AnimatablePair(topEarRadius, bottomCornerRadius) }
+    var animatableData: AnimatablePair<
+        AnimatablePair<CGFloat, CGFloat>,
+        AnimatablePair<CGFloat, CGFloat>
+    > {
+        get {
+            AnimatablePair(
+                AnimatablePair(islandWidth, islandHeight),
+                AnimatablePair(topEarRadius, bottomCornerRadius)
+            )
+        }
         set {
-            topEarRadius = newValue.first
-            bottomCornerRadius = newValue.second
+            islandWidth = newValue.first.first
+            islandHeight = newValue.first.second
+            topEarRadius = newValue.second.first
+            bottomCornerRadius = newValue.second.second
         }
     }
 
     func path(in rect: CGRect) -> Path {
-        let ear = min(topEarRadius, rect.width * 0.12, rect.height * 0.45)
-        let br = min(bottomCornerRadius, (rect.width - ear * 2) * 0.45, rect.height * 0.85)
+        let clampedEar = max(0, topEarRadius)
+        let totalW = min(rect.width, max(clampedEar * 2 + 4, islandWidth + clampedEar * 2))
+        let h = min(rect.height, max(2, islandHeight))
+
+        let left = rect.midX - totalW / 2
+        let right = rect.midX + totalW / 2
+        let top = rect.minY
+        let bottom = rect.minY + h
+
+        let ear = min(clampedEar, totalW * 0.14, h * 0.45)
+        let br = min(
+            max(0, bottomCornerRadius),
+            max(0, (totalW - ear * 2) * 0.45),
+            max(0, h * 0.85)
+        )
+
         var p = Path()
-        p.move(to: CGPoint(x: rect.minX, y: rect.minY))
+        p.move(to: CGPoint(x: left, y: top))
         // 左上凹弧耳廓
         p.addQuadCurve(
-            to: CGPoint(x: rect.minX + ear, y: rect.minY + ear),
-            control: CGPoint(x: rect.minX + ear, y: rect.minY)
+            to: CGPoint(x: left + ear, y: top + ear),
+            control: CGPoint(x: left + ear, y: top)
         )
         // 左侧竖边至左下圆角
-        p.addLine(to: CGPoint(x: rect.minX + ear, y: rect.maxY - br))
+        p.addLine(to: CGPoint(x: left + ear, y: bottom - br))
         p.addQuadCurve(
-            to: CGPoint(x: rect.minX + ear + br, y: rect.maxY),
-            control: CGPoint(x: rect.minX + ear, y: rect.maxY)
+            to: CGPoint(x: left + ear + br, y: bottom),
+            control: CGPoint(x: left + ear, y: bottom)
         )
         // 底部平边至右下圆角
-        p.addLine(to: CGPoint(x: rect.maxX - ear - br, y: rect.maxY))
+        p.addLine(to: CGPoint(x: right - ear - br, y: bottom))
         p.addQuadCurve(
-            to: CGPoint(x: rect.maxX - ear, y: rect.maxY - br),
-            control: CGPoint(x: rect.maxX - ear, y: rect.maxY)
+            to: CGPoint(x: right - ear, y: bottom - br),
+            control: CGPoint(x: right - ear, y: bottom)
         )
         // 右侧竖边至右上凹弧耳廓
-        p.addLine(to: CGPoint(x: rect.maxX - ear, y: rect.minY + ear))
+        p.addLine(to: CGPoint(x: right - ear, y: top + ear))
         p.addQuadCurve(
-            to: CGPoint(x: rect.maxX, y: rect.minY),
-            control: CGPoint(x: rect.maxX - ear, y: rect.minY)
+            to: CGPoint(x: right, y: top),
+            control: CGPoint(x: right - ear, y: top)
         )
         p.closeSubpath()
         return p
@@ -89,14 +119,18 @@ final class NotchViewModel: ObservableObject {
         return "\(running) 个对话进行中"
     }
 
-    /// 计算当前状态下灵动岛内容主体（不含两侧 10pt 凹弧耳廓）的精确目标宽高。
-    var targetBodySize: CGSize {
+    /// 计算指定状态下灵动岛内容主体（不含两侧凹弧耳廓）的目标宽高。
+    func bodySize(for state: IslandDisplayState) -> CGSize {
         let baseH = geometry.hasPhysicalNotch ? geometry.notchHeightPt : geometry.menuBarHeightPt
         let baseW = geometry.hasPhysicalNotch ? geometry.notchWidthPt : 220
 
-        switch displayState {
+        switch state {
         case .dormant:
-            return CGSize(width: baseW, height: baseH)
+            if geometry.hasPhysicalNotch {
+                return CGSize(width: baseW, height: baseH)
+            }
+            // 无刘海屏收起/初始种子：位于顶部正中 y = 0 的极薄小胶囊，展开时从顶沿正中向两侧对称扩散
+            return CGSize(width: 96, height: 8)
         case .liveCompact:
             if geometry.hasPhysicalNotch {
                 if prefs.avoidMenuBarSides {
@@ -121,14 +155,28 @@ final class NotchViewModel: ObservableObject {
         }
     }
 
-    var activeAnimation: Animation? {
+    /// 当前状态的灵动岛内容主体目标宽高。
+    var targetBodySize: CGSize {
+        bodySize(for: displayState)
+    }
+
+    /// 展开态画布最大尺寸（确保 `toastPeek` 与 `liveExpanded` 在完全静止的居中画布中对称展开/收起）。
+    var expandedCanvasBodySize: CGSize {
+        let baseH = geometry.hasPhysicalNotch ? geometry.notchHeightPt : geometry.menuBarHeightPt
+        let topPad: CGFloat = geometry.hasPhysicalNotch ? baseH : 10
+        let maxW = max(404, geometry.hasPhysicalNotch ? geometry.notchWidthPt + 120 : 404)
+        let maxH = topPad + 44 + 3 * 48 + 16
+        return CGSize(width: maxW, height: maxH)
+    }
+
+    func animation(for state: IslandDisplayState) -> Animation? {
         switch prefs.motionMode {
         case "off":
             return nil
         case "reduced":
-            return .easeOut(duration: 0.12)
+            return .easeOut(duration: 0.14)
         default:
-            switch displayState {
+            switch state {
             case .dormant:
                 // spec/0020 SPRING_VELVET_DISMISS (330 / 36 / 0.85)
                 return .interpolatingSpring(mass: 0.85, stiffness: 330, damping: 36)
@@ -141,70 +189,100 @@ final class NotchViewModel: ObservableObject {
             }
         }
     }
+
+    var activeAnimation: Animation? {
+        animation(for: displayState)
+    }
 }
 
 struct NotchRootView: View {
     @ObservedObject var model: NotchViewModel
-    private let earRadius: CGFloat = 9
 
     private let verdorGreen = Color(red: 74 / 255, green: 153 / 255, blue: 118 / 255)
     private let verdorAmber = Color(red: 212 / 255, green: 155 / 255, blue: 62 / 255)
     private let verdorRed = Color(red: 212 / 255, green: 98 / 255, blue: 98 / 255)
 
     var body: some View {
+        let isDormant = model.displayState == .dormant
+        let isCompact = model.displayState == .liveCompact
         let size = model.targetBodySize
-        let totalW = size.width + earRadius * 2
-        let bottomR: CGFloat = model.displayState == .liveCompact ? 14 : 22
+        let earRadius: CGFloat = isDormant ? (model.geometry.hasPhysicalNotch ? 6 : 5) : 9
+        let bottomR: CGFloat = isDormant ? 8 : (isCompact ? 14 : 22)
+        let shellOpacity: Double = (isDormant && !model.geometry.hasPhysicalNotch) ? 0 : 1
+        let outlineShape = CenteredNotchShape(
+            islandWidth: size.width,
+            islandHeight: size.height,
+            topEarRadius: earRadius,
+            bottomCornerRadius: bottomR
+        )
 
-        VStack(spacing: 0) {
+        ZStack(alignment: .top) {
+            // 1. 全画布严格居中对称轮廓：仅沿 rect.midX 向左右两侧与下方扩散
+            outlineShape
+                .fill(Color.black)
+                .overlay(
+                    outlineShape
+                        .stroke(
+                            Color.white.opacity(isDormant ? 0 : (isCompact ? 0.04 : 0.10)),
+                            lineWidth: 0.8
+                        )
+                )
+                .shadow(
+                    color: Color.black.opacity(isDormant ? 0 : (isCompact ? 0.22 : 0.48)),
+                    radius: isCompact ? 8 : 20,
+                    y: 6
+                )
+                .opacity(shellOpacity)
+                .allowsHitTesting(false)
+
+            // 2. 内容层共享完全一致的全画布 outlineShape 裁切蒙版，从顶部正中平滑显现，零左对齐拉伸
             ZStack(alignment: .top) {
-                NotchOutlineShape(topEarRadius: earRadius, bottomCornerRadius: bottomR)
-                    .fill(Color.black)
-                    .overlay(
-                        NotchOutlineShape(topEarRadius: earRadius, bottomCornerRadius: bottomR)
-                            .stroke(Color.white.opacity(model.displayState == .liveCompact ? 0.04 : 0.10), lineWidth: 0.8)
-                    )
-                    .shadow(
-                        color: Color.black.opacity(model.displayState == .liveCompact ? 0.22 : 0.48),
-                        radius: model.displayState == .liveCompact ? 8 : 20,
-                        y: 6
-                    )
-
-                contentLayer(bodyWidth: size.width)
-                    .frame(width: size.width, height: size.height, alignment: .top)
+                contentLayer
+                    .contentShape(Rectangle())
+                    .onHover { hovering in
+                        model.onHoverChange?(hovering)
+                    }
+                    .onTapGesture {
+                        if model.displayState == .liveCompact {
+                            model.onCompactTap?()
+                        }
+                    }
             }
-            .frame(width: totalW, height: size.height, alignment: .top)
-            .contentShape(Rectangle())
-            .onHover { hovering in
-                model.onHoverChange?(hovering)
-            }
-            .onTapGesture {
-                if model.displayState == .liveCompact {
-                    model.onCompactTap?()
-                }
-            }
-            .animation(model.activeAnimation, value: model.displayState)
-            .animation(model.activeAnimation, value: model.prefs.avoidMenuBarSides)
-            .animation(model.activeAnimation, value: model.activeToast?.toastId)
-            .animation(model.activeAnimation, value: model.liveItems.count)
-
-            Spacer(minLength: 0)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .scaleEffect(x: isDormant ? 0.88 : 1.0, y: isDormant ? 0.72 : 1.0, anchor: .top)
+            .opacity(isDormant ? 0 : 1)
+            .clipShape(outlineShape)
+            .allowsHitTesting(!isDormant)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(Color.clear)
+        .animation(model.activeAnimation, value: model.prefs.avoidMenuBarSides)
+        .animation(model.activeAnimation, value: model.activeToast?.toastId)
+        .animation(model.activeAnimation, value: model.liveItems.count)
     }
 
     @ViewBuilder
-    private func contentLayer(bodyWidth: CGFloat) -> some View {
+    private var contentLayer: some View {
         switch model.displayState {
         case .dormant:
-            EmptyView()
+            if model.activeToast != nil {
+                toastView
+                    .frame(width: model.bodySize(for: .toastPeek).width, alignment: .top)
+            } else {
+                EmptyView()
+            }
         case .liveCompact:
-            compactView(bodyWidth: bodyWidth)
+            let compactSize = model.bodySize(for: .liveCompact)
+            compactView(bodyWidth: compactSize.width)
+                .frame(width: compactSize.width, height: compactSize.height, alignment: .top)
         case .toastPeek:
+            let toastSize = model.bodySize(for: .toastPeek)
             toastView
+                .frame(width: toastSize.width, height: toastSize.height, alignment: .top)
         case .liveExpanded:
+            let expandedSize = model.bodySize(for: .liveExpanded)
             expandedView
+                .frame(width: expandedSize.width, height: expandedSize.height, alignment: .top)
         }
     }
 

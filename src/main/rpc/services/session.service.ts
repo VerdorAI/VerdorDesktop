@@ -142,6 +142,7 @@ function buildCreateSessionPayload(req: CreateSessionInput) {
     ...(req.providerId ? { providerId: req.providerId } : {}),
     ...(req.accountId ? { accountId: req.accountId } : {}),
     ...(req.workspaceId ? { workspaceId: req.workspaceId } : {}),
+    ...(req.deferHarnessOpen ? { deferHarnessOpen: true } : {}),
   };
 }
 

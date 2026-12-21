@@ -36,7 +36,7 @@ import {
 import {
   buildRateLimitNotice,
   computeRemainingPercent,
-  formatCooldownMinutes,
+  formatCooldownRemaining,
   formatFreshness,
   formatQuotaWindowLabel,
   formatRemainingPercent,
@@ -44,6 +44,9 @@ import {
   getQuotaSeverityMeta,
   getRemainingStatusText,
   groupQuotaWindows,
+  QUOTA_AUTO_POLL_INTERVAL_MS,
+  QUOTA_OPEN_AUTO_REFRESH_AGE_MS,
+  resolveManualRefreshCooldownMs,
   selectRepresentativeQuotaSummary,
 } from '@/features/usage/usageHelpers';
 import { presentError } from '@/lib/presentError';
@@ -54,6 +57,7 @@ import { useSessionStore } from '@/stores/session.store';
 import { useUiStore, type SettingsSectionId } from '@/stores/ui.store';
 import { useUsageStore } from '@/stores/usage.store';
 import {
+  clampAntigravityGoogleContextWindow,
   collectModelMetadataQueries,
   formatContextBadgeText,
   protoConfigOptionsToSessionConfigOptions,
@@ -183,15 +187,31 @@ export function deriveEffectiveContextWindowUsage(params: {
   readonly latestTurnUsage?: SessionUsageSummary | null;
   readonly sessionUsage?: SessionUsageSummary | null;
   readonly resolvedModelMeta?: ResolvedModelDisplayMeta | null;
+  readonly providerId?: string | null;
+  readonly modelId?: string | null;
 }): ContextWindowUsageInfo {
   const { contextWindow, latestTurnUsage, sessionUsage, resolvedModelMeta } = params;
-  const reportedMax =
+  const effectiveProviderId = params.providerId ?? resolvedModelMeta?.providerId;
+  const effectiveModelId = params.modelId ?? resolvedModelMeta?.modelId;
+  const matchSource = (resolvedModelMeta?.matchSource ?? '').trim();
+  const rawReportedMax =
     contextWindow && contextWindow.maxTokens > 0 ? contextWindow.maxTokens : 0;
-  const catalogMax =
+  const reportedMax = clampAntigravityGoogleContextWindow(rawReportedMax, {
+    providerId: effectiveProviderId,
+    modelId: effectiveModelId,
+    matchedProvider: resolvedModelMeta?.matchedProvider,
+    matchSource,
+  });
+  const rawCatalogMax =
     resolvedModelMeta && resolvedModelMeta.contextWindow > 0
       ? resolvedModelMeta.contextWindow
       : 0;
-  const matchSource = (resolvedModelMeta?.matchSource ?? '').trim();
+  const catalogMax = clampAntigravityGoogleContextWindow(rawCatalogMax, {
+    providerId: effectiveProviderId,
+    modelId: effectiveModelId,
+    matchedProvider: resolvedModelMeta?.matchedProvider,
+    matchSource,
+  });
   const isAuthoritativeOverride = AUTHORITATIVE_OVERRIDE_MATCH_SOURCES.has(matchSource);
   const matchedMax =
     isAuthoritativeOverride && catalogMax > 0
@@ -448,7 +468,23 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
     sessionSummary?.accountLabel,
   ]);
 
-  const effectiveModelId = (propModelId ?? sessionSummary?.modelId ?? '').trim();
+  const configModelOptionValue = React.useMemo(() => {
+    const opts =
+      viewConfigOptions.length > 0 ? viewConfigOptions : sessionSummary?.configOptions ?? [];
+    const modelOpt = opts.find(
+      (opt) =>
+        (opt.category || '').trim().toLowerCase() === 'model' ||
+        (opt.id || '').trim().toLowerCase() === 'model',
+    );
+    return (modelOpt?.currentValue || '').trim();
+  }, [sessionSummary?.configOptions, viewConfigOptions]);
+
+  const effectiveModelId = (
+    propModelId ||
+    sessionSummary?.modelId ||
+    configModelOptionValue ||
+    ''
+  ).trim();
   const isLiveCandidate = LIVE_PLAN_CANDIDATE_PROVIDERS.has(effectiveProviderId);
 
   const providerSnapshot = React.useMemo(() => {
@@ -502,12 +538,14 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
           scopeKey: key,
           remainingPercent: computeTightest(snap),
           refreshing: refreshingIds.includes(key),
+          cooldownRemainingMs: resolveManualRefreshCooldownMs(snap, nowMs),
         };
       });
   }, [
     effectiveAccountId,
     effectiveProviderId,
     enabledEngineAccounts,
+    nowMs,
     refreshingIds,
     snapshotsByProvider,
     usageOverview?.providers,
@@ -523,14 +561,46 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
     };
   }, [anyLocalPopoverOpen]);
 
-  // 选定助手、切节点或打开浮卡时受控单账号刷新（不拉全量总览，不阻塞输入）
+  // 选定助手或切节点时受控单账号检查（缺失或超过 5 分钟时自动同步）
   React.useEffect(() => {
     if (!effectiveProviderId || !isLiveCandidate || usageUnsupported) return;
     if (connection.status !== 'connected') return;
     void ensureProviderQuota(effectiveProviderId, {
       accountId: effectiveAccountId,
       force: false,
+      maxAgeMs: QUOTA_OPEN_AUTO_REFRESH_AGE_MS,
     });
+  }, [
+    connection.status,
+    effectiveAccountId,
+    effectiveProviderId,
+    ensureProviderQuota,
+    isLiveCandidate,
+    nodeKey,
+    usageUnsupported,
+  ]);
+
+  // 每 30 分钟自动同步一次当前助手剩余额度（遵循单飞、冷却与 429 退避）
+  React.useEffect(() => {
+    if (
+      typeof window === 'undefined' ||
+      !effectiveProviderId ||
+      !isLiveCandidate ||
+      usageUnsupported ||
+      connection.status !== 'connected'
+    ) {
+      return;
+    }
+    const timer = window.setInterval(() => {
+      if (useConnectionStore.getState().connection.status !== 'connected') return;
+      setNowMs(Date.now());
+      void ensureProviderQuota(effectiveProviderId, {
+        accountId: effectiveAccountId,
+        force: false,
+        maxAgeMs: QUOTA_AUTO_POLL_INTERVAL_MS,
+      });
+    }, QUOTA_AUTO_POLL_INTERVAL_MS);
+    return () => window.clearInterval(timer);
   }, [
     connection.status,
     effectiveAccountId,
@@ -604,13 +674,31 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
     return () => window.clearTimeout(timer);
   }, [effectiveAccountId, effectiveProviderId, ensureProviderQuota, providerSnapshot]);
 
-  // 浮卡打开时低频校准同步时间与倒计时显示
+  // 点击打开「查看额度」浮卡时：若上次同步已超过 5 分钟（或尚未同步）立即自动刷新
   React.useEffect(() => {
-    if (!quotaOpen || typeof window === 'undefined') return;
+    if (!quotaOpen) return;
     setNowMs(Date.now());
-    const timer = window.setInterval(() => setNowMs(Date.now()), 30_000);
-    return () => window.clearInterval(timer);
-  }, [quotaOpen]);
+    if (
+      effectiveProviderId &&
+      isLiveCandidate &&
+      !usageUnsupported &&
+      connection.status === 'connected'
+    ) {
+      void ensureProviderQuota(effectiveProviderId, {
+        accountId: effectiveAccountId,
+        force: false,
+        maxAgeMs: QUOTA_OPEN_AUTO_REFRESH_AGE_MS,
+      });
+    }
+  }, [
+    connection.status,
+    effectiveAccountId,
+    effectiveProviderId,
+    ensureProviderQuota,
+    isLiveCandidate,
+    quotaOpen,
+    usageUnsupported,
+  ]);
 
   // 节点切换或卸载时复位局部绑定表单状态，防在途回包串写。
   React.useEffect(() => {
@@ -709,6 +797,8 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
           latestTurnUsage: null,
           sessionUsage: null,
           resolvedModelMeta,
+          providerId: effectiveProviderId,
+          modelId: effectiveModelId || sessionSummary?.modelId,
         });
       }
       return null;
@@ -718,14 +808,18 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
       latestTurnUsage,
       sessionUsage,
       resolvedModelMeta,
+      providerId: effectiveProviderId,
+      modelId: effectiveModelId || sessionSummary?.modelId,
     });
   }, [
     contextUsage,
     contextWindow,
     effectiveModelId,
+    effectiveProviderId,
     isWelcome,
     latestTurnUsage,
     resolvedModelMeta,
+    sessionSummary?.modelId,
     sessionUsage,
   ]);
 
@@ -901,10 +995,19 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
     [providerSnapshot],
   );
 
-  const cooldownMins = providerSnapshot
-    ? formatCooldownMinutes(providerSnapshot.cooldownUntilUnixMs, nowMs)
-    : 0;
-  const isCoolingDown = cooldownMins > 0;
+  const cooldownRemainingMs = resolveManualRefreshCooldownMs(providerSnapshot, nowMs);
+  const isCoolingDown = cooldownRemainingMs > 0;
+  const compactCooldownText = formatCooldownRemaining(cooldownRemainingMs, true);
+  const fullCooldownText = formatCooldownRemaining(cooldownRemainingMs, false);
+  const hasAnyOtherCoolingDown = otherCachedAccounts.some((o) => o.cooldownRemainingMs > 0);
+
+  // 浮卡打开期间维护时钟：存在手动刷新 1 分钟冷却时按秒刷新倒计时，否则 30 秒低频刷新
+  React.useEffect(() => {
+    if (!quotaOpen || typeof window === 'undefined') return;
+    const tickMs = isCoolingDown || hasAnyOtherCoolingDown ? 1_000 : 30_000;
+    const timer = window.setInterval(() => setNowMs(Date.now()), tickMs);
+    return () => window.clearInterval(timer);
+  }, [hasAnyOtherCoolingDown, isCoolingDown, quotaOpen]);
 
   const handleOpenUsageForProvider = React.useCallback(() => {
     setQuotaOpen(false);
@@ -1291,8 +1394,12 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
                             </span>
                             <button
                               type="button"
-                              title={`刷新「${other.label}」额度`}
-                              disabled={other.refreshing}
+                              title={
+                                other.cooldownRemainingMs > 0
+                                  ? `冷却中，${formatCooldownRemaining(other.cooldownRemainingMs)}后可再次刷新`
+                                  : `刷新「${other.label}」额度`
+                              }
+                              disabled={other.refreshing || other.cooldownRemainingMs > 0}
                               onClick={() =>
                                 void refreshQuota(effectiveProviderId, true, other.accountId)
                               }
@@ -1342,7 +1449,7 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
                       disabled={isRefreshingProvider || isCoolingDown}
                       onClick={handleManualRefreshQuota}
                       title={
-                        isCoolingDown ? `冷却中，约 ${cooldownMins} 分钟后可再次刷新` : '刷新当前助手额度'
+                        isCoolingDown ? `冷却中，约 ${fullCooldownText}后可再次刷新` : '刷新当前助手额度'
                       }
                       className="inline-flex h-6 items-center gap-1 rounded-md px-2 text-[11px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-45"
                     >
@@ -1350,7 +1457,7 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
                         className={cn('size-3', isRefreshingProvider && 'spin-slow')}
                         strokeWidth={1.8}
                       />
-                      <span>{isCoolingDown ? `${cooldownMins}m` : '刷新'}</span>
+                      <span>{isCoolingDown ? compactCooldownText : '刷新'}</span>
                     </button>
                   ) : null}
                   {activeNodeId ? (

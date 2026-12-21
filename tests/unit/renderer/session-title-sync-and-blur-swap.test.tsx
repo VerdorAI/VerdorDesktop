@@ -88,6 +88,7 @@ describe('会话标题同步刷新与高斯模糊替换', () => {
         spawnedBySessionId: '',
         previewSummary: '',
         errorSummary: '',
+        waitingForDecision: false,
       },
     };
 

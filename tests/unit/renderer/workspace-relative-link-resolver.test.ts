@@ -109,6 +109,7 @@ function makeVirtualSession(
     accountId: 'default',
     accountLabel: '',
     workspaceId: '',
+    waitingForDecision: false,
     ...overrides,
   };
 }

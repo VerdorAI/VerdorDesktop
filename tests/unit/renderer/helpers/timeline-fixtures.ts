@@ -74,6 +74,7 @@ export function makeSessionSummary(
     accountId: overrides.accountId ?? 'default',
     accountLabel: overrides.accountLabel ?? '',
     workspaceId: overrides.workspaceId ?? '',
+    waitingForDecision: overrides.waitingForDecision ?? false,
     ...overrides,
   };
 }

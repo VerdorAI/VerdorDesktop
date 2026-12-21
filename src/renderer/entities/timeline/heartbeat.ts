@@ -9,7 +9,7 @@
  * - 纯函数零副作用，由局部 1 秒时钟 Hook 驱动，不向全局 Store 写入高频心跳状态。
  */
 
-import type { PendingApproval__Output } from '@shared/types/index';
+import type { HarnessRuntimeState, PendingApproval__Output } from '@shared/types/index';
 import type {
   ActivityVerbKind,
   SessionUsageSummary,
@@ -56,6 +56,8 @@ export interface DeriveLiveActivityInput {
   readonly lastFrameReceivedUnixMs?: number;
   /** 当前回合最近上报的真实 Token 用量（消费 `view.latestTurnUsage`，无数据时省略）。 */
   readonly latestTurnUsage?: SessionUsageSummary | null;
+  /** 可选当前会话引擎实时运行态（用于乐观发送后后台唤醒期间展示「正在连接智能体」）。 */
+  readonly harnessState?: HarnessRuntimeState | null;
   /** 当前时钟时间戳（Unix 毫秒），默认取 `Date.now()`。 */
   readonly nowMs?: number;
 }
@@ -144,7 +146,8 @@ export function deriveLiveActivitySnapshot(
   input: DeriveLiveActivityInput,
 ): LiveActivitySnapshot {
   const nowMs = input.nowMs ?? Date.now();
-  const { activeTurn, pendingApprovals, lastFrameReceivedUnixMs, latestTurnUsage } = input;
+  const { activeTurn, pendingApprovals, lastFrameReceivedUnixMs, latestTurnUsage, harnessState } =
+    input;
   const turnTotalTokens = resolveTurnTotalTokens(latestTurnUsage);
 
   if (!activeTurn || activeTurn.status !== 'running') {
@@ -280,6 +283,30 @@ export function deriveLiveActivitySnapshot(
       phase: 'writing',
       stageLabel: '正在生成回复',
       detail: '正在整理并输出回复内容',
+      elapsedSec,
+      lastFrameAgeSec,
+      completedSteps,
+      totalSteps,
+      ...usageField,
+      isRunning: true,
+      isStalled: false,
+    };
+  }
+
+  // 4.5 乐观发送后后台正在唤醒或重连智能体，且尚未产出任何工具/思考/正文进展
+  const isWaitingForAgentWake =
+    (harnessState === 'HARNESS_RUNTIME_STATE_WAKING' ||
+      harnessState === 'HARNESS_RUNTIME_STATE_DORMANT' ||
+      harnessState === 'HARNESS_RUNTIME_STATE_REOPENING') &&
+    !hasThinkingItem &&
+    !hasAssistantText &&
+    toolItems.length === 0;
+
+  if (isWaitingForAgentWake) {
+    return {
+      phase: 'thinking',
+      stageLabel: '正在连接智能体',
+      detail: '正在准备对话环境，随后继续处理',
       elapsedSec,
       lastFrameAgeSec,
       completedSteps,

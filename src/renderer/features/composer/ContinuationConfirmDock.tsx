@@ -1,20 +1,21 @@
 /**
- * `[Renderer]` 跨渠道对话接续贴附式双路径确认面板（挂载于 `ComposerBar.topDockSlot`）。
+ * `[Renderer]` 跨渠道模型切换接续顶沿托盘内容组件（收编于高权重 {@link ComposerDockedRim}）。
  *
  * @remarks
- * 严格遵循 `design/0050 §2.2`、`§2.3`（`spec/0007` 双栏文案隔离）、`spec/0008` 与 `spec/0015`：
- * - 首次展开绝不预选接续方式，不记忆跨渠道外发授权；
- * - 100% 语义 Token、同心圆角（无 `<hr>` 硬割裂线）、容器宽度 `< 560px` 自动纵排；
+ * 严格遵循 `spec/0007`（L0–L2 自然中文零工程黑话）与 `spec/0008`（100% 语义 Token、同心圆角、无硬分割线）：
+ * - 极简单开关交互：默认关闭「总结」开关，用户在下方输入消息按回车或点发送即可直接发送并切换；
+ *   打开「总结」开关后改为先生成可编辑摘要、确认后再发送；
+ * - 常规态仅占单行静谧顶沿轨（不叠压队列/审批托盘），仅在预览历史、审阅摘要、核对态或阻塞错误时
+ *   按需向上展开紧凑内容区；
+ * - 会话忙碌/队列未清空时展示温和等待提示（`waiting_idle`），不弹出红色错误条，空闲后自动恢复就绪；
  * - 所有 Hook 置于顶层（`incidents/0004`），输入法组合态（`isComposing`）屏蔽快捷键，
- *   `Esc` 按「二次确认 → 预览折叠 → 摘要审阅退回选择 → 关闭面板」逐层退出。
+ *   `Esc` 按「二次确认 → 预览折叠 → 摘要审阅收起 → 取消切换」逐层退出。
  */
 
 import * as React from 'react';
 import {
   AlertTriangle,
-  ArrowRight,
-  ChevronDown,
-  ChevronRight,
+  ArrowRightLeft,
   ExternalLink,
   FileText,
   Loader2,
@@ -25,6 +26,7 @@ import {
   Sparkles,
   X,
 } from 'lucide-react';
+import { DockedRim, DockedRimBody, DockedRimRow } from '@/components/ui/docked-rim';
 import { cn } from '@/lib/utils';
 
 // ==============================
@@ -43,6 +45,7 @@ export type ContinuationDockReason =
   | string;
 
 export type ContinuationDockPhase =
+  | 'waiting_idle'
   | 'preparing_preview'
   | 'choose'
   | 'generating_summary'
@@ -114,14 +117,21 @@ export interface ContinuationDockTechnicalDetail {
 }
 
 export interface ContinuationConfirmDockHandle {
-  /** 将焦点引导至接续确认面板的当前首要交互控件（供输入栏拦截回车/发送时调用）。 */
+  /** 将焦点引导至接续托盘当前首要交互控件。 */
   readonly focusPrimaryControl: () => void;
+  /**
+   * 响应下方输入舱回车/点击发送：
+   * - 开关关闭（默认）：直接发送全文并切换；
+   * - 开关打开：未生成摘要时自动生成摘要，已在审阅态时发送摘要并切换；
+   * 返回 `true` 表示已触发动作，`false` 表示当前需用户补全草稿或等待就绪。
+   */
+  readonly submitFromComposer: () => boolean;
 }
 
 export interface ContinuationConfirmDockProps {
-  /** 面板实例键（如 `previewId` 或目标变更序号）；变化时强制重置方式选择，严禁预选或沿用上次授权。 */
+  /** 实例键（目标变更时重置开关为默认直发与局部展开状态）。 */
   readonly instanceKey?: string;
-  /** 触发接续确认的原因类型。 */
+  /** 触发接续的原因类型。 */
   readonly reason?: ContinuationDockReason;
   /** 源渠道显示名（如 `Codex`）。 */
   readonly sourceChannelLabel: string;
@@ -131,7 +141,7 @@ export interface ContinuationConfirmDockProps {
   readonly targetChannelLabel: string;
   /** 目标模型显示名（如 `Claude Sonnet`）。 */
   readonly targetModelLabel: string;
-  /** 目标接收方脱敏披露信息（服务商与账号别名）。 */
+  /** 目标接收方脱敏披露信息（用于悬停提示与预览说明）。 */
   readonly targetRecipient?: ContinuationDockRecipient | null;
   /** 将纳入接续范围的有效对话轮数。 */
   readonly includedTurnCount: number;
@@ -165,11 +175,11 @@ export interface ContinuationConfirmDockProps {
   readonly previewHasMore?: boolean;
   /** 展开预览或加载下一页时触发。 */
   readonly onLoadPreview?: () => Promise<void> | void;
-  /** 当前面板阶段（缺省 `'choose'`）。 */
+  /** 当前阶段（缺省 `'choose'`）。 */
   readonly phase?: ContinuationDockPhase;
   /** 摘要生成中的流式分片进度。 */
   readonly summaryProgress?: ContinuationDockSummaryProgress | null;
-  /** 服务端生成的原始摘要草案（用于检测用户手改并在重新生成前二次确认）。 */
+  /** 服务端生成的原始摘要草案（用于检测手改并在重新生成前二次确认）。 */
   readonly generatedSummaryText?: string;
   /** 受控当前摘要正文；省略时内部跟随 `generatedSummaryText` 同步并允许编辑。 */
   readonly summaryText?: string;
@@ -187,25 +197,25 @@ export interface ContinuationConfirmDockProps {
   readonly emptyDraftSuggestion?: string;
   /** 点击一键填入空草稿建议时回调。 */
   readonly onApplyEmptyDraftSuggestion?: (suggestion: string) => void;
-  /** 面向用户的脱敏错误或状态提示。 */
+  /** 面向用户的脱敏错误提示。 */
   readonly errorText?: string | null;
-  /** 错误态附带的快捷恢复动作文案（如「重新核对」）。 */
+  /** 错误态附带的快捷恢复动作文案（如「重新核对」「前往设置」）。 */
   readonly errorActionLabel?: string;
   /** 点击错误态快捷恢复动作回调。 */
   readonly onErrorAction?: () => void;
-  /** L3 折叠区可选脱敏技术详情（仅安全分类码、短前缀与阶段名）。 */
+  /** L3 折叠区可选脱敏技术详情（仅未知异常时呈现）。 */
   readonly technicalDetail?: ContinuationDockTechnicalDetail | null;
-  /** 点击取消切换或按 Esc 关闭面板时回调。 */
+  /** 点击取消切换或按 Esc 关闭时回调。 */
   readonly onCancel: (info: { readonly hadGeneratedSummary: boolean }) => void;
-  /** 从摘要审阅阶段返回方式选择时回调（可选）。 */
+  /** 从摘要审阅阶段切回常规态时回调（可选）。 */
   readonly onBackToChoose?: () => void;
   /** 点击「生成摘要」或确认「重新生成」时回调。 */
   readonly onGenerateSummary?: () => Promise<void> | void;
-  /** 点击「发送全文并切换到〔目标〕」时回调。 */
+  /** 触发全文直接发送并切换时回调。 */
   readonly onCommitFull?: (payload: {
     readonly selectedHistoryAttachmentKeys: readonly string[];
   }) => Promise<void> | void;
-  /** 点击「发送摘要并切换到〔目标〕」时回调。 */
+  /** 触发摘要发送并切换时回调。 */
   readonly onCommitSummary?: (payload: {
     readonly summaryText: string;
     readonly selectedHistoryAttachmentKeys: readonly string[];
@@ -216,12 +226,14 @@ export interface ContinuationConfirmDockProps {
   readonly onViewTargetHistory?: () => void;
   /** 核对态点击「结束核对，保留原渠道」回调。 */
   readonly onAbandonReconcile?: () => Promise<void> | void;
-  /** 选择方式变更通知（可选）。 */
+  /** 模式开关切换通知（`'full'` / `'summary'`）。 */
   readonly onSelectionChange?: (mode: ContinuationDockModeChoice) => void;
-  /** 取消面板后请求恢复下方编辑器焦点回调。 */
+  /** 取消后请求恢复下方编辑器焦点回调。 */
   readonly onRestoreComposerFocus?: () => void;
-  /** 外部拦截提交时的提示文案（如在输入区按回车但未确认）。 */
+  /** 外部拦截提交时的短提示文案（如草稿为空或等待空闲）。 */
   readonly submitInterceptHint?: string | null;
+  /** 是否由外层 {@link ComposerDockedRim} 提供壳体（为 `true` 时不自包边框圆角）。 */
+  readonly bare?: boolean;
   /** 自定义外层类名。 */
   readonly className?: string;
 }
@@ -231,13 +243,6 @@ export interface ContinuationConfirmDockProps {
 // ==============================
 
 const DEFAULT_EMPTY_DRAFT_SUGGESTION = '请从上一轮停下的地方继续。';
-
-function isContextResetReason(reason?: ContinuationDockReason): boolean {
-  return (
-    reason === 'context_reset_required' ||
-    reason === 'CONTINUATION_REASON_CONTEXT_RESET_REQUIRED'
-  );
-}
 
 function isSendingPhase(phase: ContinuationDockPhase): boolean {
   return (
@@ -284,7 +289,7 @@ function buildExclusionParts(exclusions?: ContinuationDockExclusionSummary | nul
 }
 
 // ==============================
-// 导出贴附式双路径接续确认面板组件
+// 导出单开关顶沿托盘接续组件
 // ==============================
 
 export const ContinuationConfirmDock = React.forwardRef<
@@ -293,7 +298,6 @@ export const ContinuationConfirmDock = React.forwardRef<
 >(function ContinuationConfirmDock(
   {
     instanceKey = 'default',
-    reason = 'cross_provider',
     sourceChannelLabel,
     sourceModelLabel,
     targetChannelLabel,
@@ -341,12 +345,27 @@ export const ContinuationConfirmDock = React.forwardRef<
     onSelectionChange,
     onRestoreComposerFocus,
     submitInterceptHint = null,
+    bare = false,
     className,
   },
   ref,
 ) {
-  // 首次展开绝不预选；instanceKey 变更时重置本地状态，严禁跨次记忆授权。
-  const [selectedMode, setSelectedMode] = React.useState<ContinuationDockModeChoice>(null);
+  const budgetExceedsFull = Boolean(
+    targetBudget && targetBudget.known && !targetBudget.fitsFullTranscript,
+  );
+  const isFullAllowed =
+    fullTranscriptAvailable !== undefined
+      ? fullTranscriptAvailable && !budgetExceedsFull
+      : !budgetExceedsFull;
+  const isSummaryAllowed = summaryAvailable !== false;
+
+  // 默认关闭（直接发送）；打开后改为先总结再发送。若全文超预算或已处于摘要阶段，默认处于总结态。
+  const [summarizeBeforeSend, setSummarizeBeforeSend] = React.useState<boolean>(
+    () =>
+      phase === 'review_summary' ||
+      phase === 'generating_summary' ||
+      (!isFullAllowed && isSummaryAllowed),
+  );
   const [previewOpen, setPreviewOpen] = React.useState(false);
   const [previewRequested, setPreviewRequested] = React.useState(false);
   const [internalAttachmentKeys, setInternalAttachmentKeys] = React.useState<readonly string[]>([]);
@@ -354,20 +373,27 @@ export const ContinuationConfirmDock = React.forwardRef<
   const [localReviewDismissed, setLocalReviewDismissed] = React.useState(false);
   const [confirmingRegenerate, setConfirmingRegenerate] = React.useState(false);
   const [abandoningReconcile, setAbandoningReconcile] = React.useState(false);
+  const [localDraftHint, setLocalDraftHint] = React.useState<string | null>(null);
 
-  const fullRadioRef = React.useRef<HTMLInputElement | null>(null);
-  const summaryRadioRef = React.useRef<HTMLInputElement | null>(null);
+  const summarySwitchRef = React.useRef<HTMLButtonElement | null>(null);
   const summaryEditorRef = React.useRef<HTMLTextAreaElement | null>(null);
   const primaryButtonRef = React.useRef<HTMLButtonElement | null>(null);
 
   React.useEffect(() => {
-    setSelectedMode(null);
+    setSummarizeBeforeSend(!isFullAllowed && isSummaryAllowed);
     setPreviewOpen(false);
     setPreviewRequested(false);
     setInternalAttachmentKeys([]);
     setConfirmingRegenerate(false);
     setLocalReviewDismissed(false);
+    setLocalDraftHint(null);
   }, [instanceKey]);
+
+  React.useEffect(() => {
+    if (!isFullAllowed && isSummaryAllowed) {
+      setSummarizeBeforeSend(true);
+    }
+  }, [isFullAllowed, isSummaryAllowed]);
 
   React.useEffect(() => {
     if (controlledSummaryText === undefined) {
@@ -379,9 +405,9 @@ export const ContinuationConfirmDock = React.forwardRef<
   React.useEffect(() => {
     if (phase === 'review_summary') {
       setLocalReviewDismissed(false);
-      setSelectedMode('summary');
+      setSummarizeBeforeSend(true);
     } else if (phase === 'generating_summary') {
-      setSelectedMode('summary');
+      setSummarizeBeforeSend(true);
       setLocalReviewDismissed(false);
       setConfirmingRegenerate(false);
     }
@@ -401,21 +427,21 @@ export const ContinuationConfirmDock = React.forwardRef<
     [selectedAttachmentKeys],
   );
 
-  const budgetExceedsFull = Boolean(
-    targetBudget && targetBudget.known && !targetBudget.fitsFullTranscript,
-  );
-  const isFullAllowed =
-    fullTranscriptAvailable !== undefined ? fullTranscriptAvailable && !budgetExceedsFull : !budgetExceedsFull;
-  const isSummaryAllowed = summaryAvailable !== false;
-
   const hasDraftOrAttachment = Boolean(draftText.trim()) || hasNewAttachments;
   const suggestionText = (emptyDraftSuggestion || DEFAULT_EMPTY_DRAFT_SUGGESTION).trim();
+  const isWaitingIdle = effectivePhase === 'waiting_idle';
+  const isPreparingPreview = effectivePhase === 'preparing_preview';
   const isSending = isSendingPhase(effectivePhase);
   const isReconciling = effectivePhase === 'reconcile_required';
   const isGenerating = effectivePhase === 'generating_summary';
   const isReviewing = effectivePhase === 'review_summary';
-  const isPreparingPreview = effectivePhase === 'preparing_preview';
-  const isChoosing = effectivePhase === 'choose' || effectivePhase === 'error';
+  const selectedMode: 'full' | 'summary' = summarizeBeforeSend ? 'summary' : 'full';
+
+  React.useEffect(() => {
+    if (hasDraftOrAttachment && localDraftHint) {
+      setLocalDraftHint(null);
+    }
+  }, [hasDraftOrAttachment, localDraftHint]);
 
   const hasEditedSummary =
     Boolean(generatedSummaryText.trim()) &&
@@ -423,39 +449,38 @@ export const ContinuationConfirmDock = React.forwardRef<
 
   const hadGeneratedSummary = Boolean(generatedSummaryText.trim() || effectiveSummaryText.trim());
 
-  React.useImperativeHandle(
-    ref,
-    () => ({
-      focusPrimaryControl: () => {
-        if (isReviewing && summaryEditorRef.current) {
-          summaryEditorRef.current.focus();
-          return;
-        }
-        if (selectedMode === null) {
-          if (isFullAllowed && fullRadioRef.current) {
-            fullRadioRef.current.focus();
-            return;
-          }
-          if (isSummaryAllowed && summaryRadioRef.current) {
-            summaryRadioRef.current.focus();
-            return;
-          }
-        }
-        primaryButtonRef.current?.focus();
-      },
-    }),
-    [isFullAllowed, isReviewing, isSummaryAllowed, selectedMode],
-  );
-
-  const handleSelectMode = React.useCallback(
-    (next: 'full' | 'summary') => {
-      if (next === 'full' && !isFullAllowed) return;
-      if (next === 'summary' && !isSummaryAllowed) return;
-      setSelectedMode(next);
-      onSelectionChange?.(next);
-    },
-    [isFullAllowed, isSummaryAllowed, onSelectionChange],
-  );
+  const handleToggleSummarySwitch = React.useCallback(() => {
+    if (isSending || isGenerating || isReconciling) return;
+    setLocalDraftHint(null);
+    setSummarizeBeforeSend((prev) => {
+      const next = !prev;
+      if (!next && !isFullAllowed) {
+        return prev;
+      }
+      if (next && !isSummaryAllowed) {
+        return prev;
+      }
+      if (!next && isReviewing) {
+        setLocalReviewDismissed(true);
+        onBackToChoose?.();
+      } else if (next && effectiveSummaryText.trim() && localReviewDismissed) {
+        setLocalReviewDismissed(false);
+      }
+      onSelectionChange?.(next ? 'summary' : 'full');
+      return next;
+    });
+  }, [
+    effectiveSummaryText,
+    isFullAllowed,
+    isGenerating,
+    isReconciling,
+    isReviewing,
+    isSending,
+    isSummaryAllowed,
+    localReviewDismissed,
+    onBackToChoose,
+    onSelectionChange,
+  ]);
 
   const handleTogglePreview = React.useCallback(() => {
     setPreviewOpen((prev) => {
@@ -497,9 +522,10 @@ export const ContinuationConfirmDock = React.forwardRef<
   const handleBackToChoose = React.useCallback(() => {
     setConfirmingRegenerate(false);
     setLocalReviewDismissed(true);
-    setSelectedMode('summary');
+    setSummarizeBeforeSend(false);
     onBackToChoose?.();
-  }, [onBackToChoose]);
+    onSelectionChange?.('full');
+  }, [onBackToChoose, onSelectionChange]);
 
   const handleRequestRegenerate = React.useCallback(() => {
     if (hasEditedSummary) {
@@ -522,31 +548,63 @@ export const ContinuationConfirmDock = React.forwardRef<
     onRestoreComposerFocus?.();
   }, [hadGeneratedSummary, isReconciling, isSending, onCancel, onRestoreComposerFocus]);
 
-  const handlePrimaryAction = React.useCallback(() => {
-    if (isSending || isGenerating || isPreparingPreview || isReconciling) return;
+  const submitFromComposer = React.useCallback((): boolean => {
+    if (isSending || isGenerating || isReconciling) {
+      return false;
+    }
+    if (isWaitingIdle) {
+      setLocalDraftHint('当前回复或队列完成后即可发送');
+      return false;
+    }
+    if (isPreparingPreview) {
+      setLocalDraftHint('正在准备切换，请稍候');
+      return false;
+    }
+
+    // 已处于摘要审阅态时优先提交已确认摘要，避免首帧状态同步滞后。
     if (isReviewing) {
-      if (!effectiveSummaryText.trim() || !hasDraftOrAttachment || !summaryFitsTargetBudget) return;
+      if (!effectiveSummaryText.trim() || !summaryFitsTargetBudget) return false;
+      if (!hasDraftOrAttachment) {
+        setLocalDraftHint('请先输入新消息后再发送');
+        return false;
+      }
+      setLocalDraftHint(null);
       void onCommitSummary?.({
         summaryText: effectiveSummaryText,
         selectedHistoryAttachmentKeys: selectedAttachmentKeys,
       });
-      return;
+      return true;
     }
-    if (selectedMode === 'full') {
-      if (!isFullAllowed || !hasDraftOrAttachment) return;
-      void onCommitFull?.({
-        selectedHistoryAttachmentKeys: selectedAttachmentKeys,
-      });
-      return;
-    }
-    if (selectedMode === 'summary') {
-      if (!isSummaryAllowed) return;
+
+    // 摘要模式：开启总结开关且尚未生成摘要时，触发流式生成摘要。
+    if (summarizeBeforeSend) {
+      if (!isSummaryAllowed) {
+        setLocalDraftHint(summaryBlockedReason?.trim() || '尚未设置摘要模型');
+        return false;
+      }
       if (effectiveSummaryText.trim() && localReviewDismissed) {
         setLocalReviewDismissed(false);
-        return;
+        return true;
       }
+      setLocalDraftHint(null);
       void onGenerateSummary?.();
+      return true;
     }
+
+    // 直接发送模式（默认开关关闭）：直接携带全文发往目标渠道。
+    if (!isFullAllowed) {
+      setLocalDraftHint('超出目标上下文上限，请开启总结');
+      return false;
+    }
+    if (!hasDraftOrAttachment) {
+      setLocalDraftHint('请先输入新消息后再发送');
+      return false;
+    }
+    setLocalDraftHint(null);
+    void onCommitFull?.({
+      selectedHistoryAttachmentKeys: selectedAttachmentKeys,
+    });
+    return true;
   }, [
     effectiveSummaryText,
     hasDraftOrAttachment,
@@ -557,14 +615,35 @@ export const ContinuationConfirmDock = React.forwardRef<
     isReviewing,
     isSending,
     isSummaryAllowed,
+    isWaitingIdle,
     localReviewDismissed,
     onCommitFull,
     onCommitSummary,
     onGenerateSummary,
     selectedAttachmentKeys,
-    selectedMode,
+    summarizeBeforeSend,
+    summaryBlockedReason,
     summaryFitsTargetBudget,
   ]);
+
+  React.useImperativeHandle(
+    ref,
+    () => ({
+      focusPrimaryControl: () => {
+        if (isReviewing && summaryEditorRef.current) {
+          summaryEditorRef.current.focus();
+          return;
+        }
+        if (primaryButtonRef.current && !primaryButtonRef.current.disabled) {
+          primaryButtonRef.current.focus();
+          return;
+        }
+        summarySwitchRef.current?.focus();
+      },
+      submitFromComposer,
+    }),
+    [isReviewing, submitFromComposer],
+  );
 
   const handleAbandonReconcile = React.useCallback(async () => {
     if (abandoningReconcile || !onAbandonReconcile) return;
@@ -613,11 +692,6 @@ export const ContinuationConfirmDock = React.forwardRef<
     ],
   );
 
-  // 派生文案（严格对齐 design/0050 §2.3 左栏）
-  const headingText = isContextResetReason(reason)
-    ? '换用新模型后，如何接续对话？'
-    : '即将切换渠道';
-
   const fullOverflowNotice = React.useMemo(() => {
     if (isFullAllowed) return null;
     if (fullTranscriptBlockedReason && fullTranscriptBlockedReason.trim()) {
@@ -625,38 +699,10 @@ export const ContinuationConfirmDock = React.forwardRef<
     }
     const overflow = targetBudget?.overflowTokens ?? 0;
     if (overflow > 0) {
-      return `全部对话超出${targetChannelLabel}当前上下文上限（约超出 ${formatTokenCount(overflow)} 词元），请改用摘要接续或新开对话。`;
+      return `全部对话超出${targetChannelLabel}当前上下文上限（约超出 ${formatTokenCount(overflow)} 词元），请改用总结或新开对话。`;
     }
-    return `全部对话超出${targetChannelLabel}当前上下文上限，请改用摘要接续或新开对话。`;
+    return `全部对话超出${targetChannelLabel}当前上下文上限，请改用总结或新开对话。`;
   }, [fullTranscriptBlockedReason, isFullAllowed, targetBudget?.overflowTokens, targetChannelLabel]);
-
-  const fullCardSubtitle = React.useMemo(() => {
-    const turnCount = Math.max(0, includedTurnCount);
-    if (targetBudget && targetBudget.known) {
-      const totalTokens =
-        (targetBudget.estimatedFullTokens || 0) + (targetBudget.estimatedDraftTokens || 0);
-      return `携带全部 ${turnCount} 轮对话原文和新消息 · 约 ${formatTokenCount(totalTokens)} 词元`;
-    }
-    return `携带全部 ${turnCount} 轮对话原文和新消息 · 上下文上限未知`;
-  }, [includedTurnCount, targetBudget]);
-
-  const disclosureNotice = React.useMemo(() => {
-    if (selectedMode === 'full') {
-      return `${targetChannelLabel}将收到这 ${Math.max(0, includedTurnCount)} 轮对话的全部正文和新消息。`;
-    }
-    if (selectedMode === 'summary') {
-      const summaryLabel = summaryRecipient?.displayLabel?.trim() || '已配置的摘要模型';
-      const base = `摘要服务「${summaryLabel}」将读取截至本轮的对话原文。新消息不会参与总结。`;
-      return summarySameAsTarget ? `${base}该服务生成摘要时也会收到原文。` : base;
-    }
-    return null;
-  }, [
-    includedTurnCount,
-    selectedMode,
-    summaryRecipient?.displayLabel,
-    summarySameAsTarget,
-    targetChannelLabel,
-  ]);
 
   const sendingStatusText = React.useMemo(() => {
     if (effectivePhase === 'sending_preparing') return '正在整理对话…';
@@ -680,672 +726,663 @@ export const ContinuationConfirmDock = React.forwardRef<
     return `正在总结第 1–${Math.max(1, includedTurnCount)} 轮…`;
   }, [includedTurnCount, isGenerating, summaryProgress]);
 
-  const primaryButtonLabel = React.useMemo(() => {
-    if (isPreparingPreview) return '正在准备…';
-    if (isSending) return '发送中…';
-    if (isGenerating) return '正在总结…';
-    if (isReviewing) return `发送摘要并切换到 ${targetChannelLabel}`;
-    if (selectedMode === 'full') return `发送全文并切换到 ${targetChannelLabel}`;
-    if (selectedMode === 'summary') return '生成摘要';
-    return '选择接续方式';
-  }, [isGenerating, isPreparingPreview, isReviewing, isSending, selectedMode, targetChannelLabel]);
-
-  const primaryButtonDisabled = React.useMemo(() => {
-    if (isPreparingPreview || isSending || isGenerating || isReconciling) return true;
-    if (isReviewing) {
-      return !effectiveSummaryText.trim() || !hasDraftOrAttachment || !summaryFitsTargetBudget;
-    }
-    if (selectedMode === 'full') {
-      return !isFullAllowed || !hasDraftOrAttachment;
-    }
-    if (selectedMode === 'summary') {
-      return !isSummaryAllowed;
-    }
-    return true;
-  }, [
-    effectiveSummaryText,
-    hasDraftOrAttachment,
-    isFullAllowed,
-    isGenerating,
-    isPreparingPreview,
-    isReconciling,
-    isReviewing,
-    isSending,
-    isSummaryAllowed,
-    selectedMode,
-    summaryFitsTargetBudget,
-  ]);
-
   const exclusionParts = React.useMemo(() => buildExclusionParts(exclusions), [exclusions]);
 
-  const liveAnnouncement =
-    errorText ||
-    sendingStatusText ||
-    generatingStatusText ||
-    (isReconciling
-      ? `正在确认 ${targetChannelLabel} 是否已收到消息，暂勿重复发送`
-      : submitInterceptHint || '');
+  const routeTooltip = React.useMemo(() => {
+    const base = `${sourceChannelLabel} · ${sourceModelLabel} → ${targetChannelLabel} · ${targetModelLabel}`;
+    return targetRecipient?.displayLabel ? `${base}（接收方：${targetRecipient.displayLabel}）` : base;
+  }, [sourceChannelLabel, sourceModelLabel, targetChannelLabel, targetModelLabel, targetRecipient?.displayLabel]);
 
-  return (
-    <section
+  const compactMetaLabel = React.useMemo(() => {
+    if (isWaitingIdle) return '等待当前回复完成后生效';
+    if (isPreparingPreview) return '正在准备…';
+    if (localDraftHint) return localDraftHint;
+    if (submitInterceptHint) return submitInterceptHint;
+    if (!isFullAllowed && !isSummaryAllowed) return '超出上下文上限且未设置摘要模型';
+    if (!isFullAllowed) return '已自动开启总结';
+    if (includedTurnCount > 0) {
+      if (targetBudget?.known && targetBudget.estimatedFullTokens > 0) {
+        return `${includedTurnCount} 轮 · 约 ${formatTokenCount(targetBudget.estimatedFullTokens)}`;
+      }
+      return `${includedTurnCount} 轮`;
+    }
+    return null;
+  }, [
+    includedTurnCount,
+    isFullAllowed,
+    isPreparingPreview,
+    isSummaryAllowed,
+    isWaitingIdle,
+    localDraftHint,
+    submitInterceptHint,
+    targetBudget,
+  ]);
+
+  const showOverflowBanner = !isFullAllowed && !isReconciling && !isSending && !isReviewing;
+  const showErrorBanner = Boolean(errorText) && !isWaitingIdle && !isSending;
+  const showTopBody =
+    isReconciling || isReviewing || previewOpen || showErrorBanner || showOverflowBanner;
+
+  const canCommitReviewSummary =
+    isReviewing &&
+    Boolean(effectiveSummaryText.trim()) &&
+    hasDraftOrAttachment &&
+    summaryFitsTargetBudget;
+
+  const dockContent = (
+    <div
       data-slot="continuation-confirm-dock"
       data-phase={effectivePhase}
-      data-selected-mode={selectedMode ?? 'none'}
-      aria-label={headingText}
+      data-selected-mode={selectedMode}
+      data-bare={bare ? 'true' : 'false'}
       onKeyDown={handleKeyDown}
-      className={cn(
-        '@container w-full rounded-xl border border-border/90 bg-card/95 p-3.5 text-[12.5px] text-foreground shadow-sm select-none',
-        className,
-      )}
+      className={cn('w-full text-[12px] text-foreground select-none', bare && className)}
     >
-      {/* 1. 抬头与取消切换 */}
-      <div className="flex items-start justify-between gap-2">
-        <div className="min-w-0 space-y-1">
-          <h2
-            data-slot="continuation-heading"
-            className="text-[14px] font-semibold leading-snug text-foreground"
-          >
-            {headingText}
-          </h2>
-          <div
-            data-slot="continuation-route"
-            className="flex flex-wrap items-center gap-1.5 text-[12.5px] leading-snug"
-          >
-            <span className="text-muted-foreground">
-              {sourceChannelLabel} · {sourceModelLabel}
-            </span>
-            <ArrowRight className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-            <span className="font-medium text-primary">
-              {targetChannelLabel} · {targetModelLabel}
-            </span>
-          </div>
-          {targetRecipient?.displayLabel ? (
-            <div
-              data-slot="continuation-recipient"
-              className="text-[11.5px] text-muted-foreground"
-            >
-              接收方 {targetRecipient.displayLabel}
+      {/* 1. 按需上展内容区（默认收起，仅在核对态、审阅摘要、手动预览或真正阻塞错误时展开） */}
+      {showTopBody ? (
+        <DockedRimBody className="max-h-[280px] space-y-2.5 border-border/50 bg-transparent px-3.5 py-2.5 text-[12px]">
+          {/* 1a. 投递状态未知核对卡 */}
+          {isReconciling ? (
+            <div data-slot="continuation-reconcile-card" className="space-y-2">
+              <div className="flex items-start gap-2">
+                <ShieldAlert className="mt-0.5 size-4 shrink-0 text-amber" strokeWidth={1.8} />
+                <div className="min-w-0 space-y-0.5">
+                  <p role="status" className="text-[12px] font-medium text-foreground">
+                    正在确认 {targetChannelLabel} 是否已收到消息，暂勿重复发送
+                  </p>
+                  <p className="text-[11.5px] leading-relaxed text-muted-foreground">
+                    目标可能已收到本次消息，重复发送可能产生额外消耗。
+                  </p>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {onViewTargetHistory ? (
+                  <button
+                    type="button"
+                    data-slot="continuation-reconcile-view-btn"
+                    onClick={onViewTargetHistory}
+                    className="inline-flex h-6.5 items-center gap-1 rounded-md border border-border bg-card px-2 text-[11.5px] font-medium text-foreground tx-fast cursor-pointer hover:bg-accent"
+                  >
+                    <ExternalLink className="size-3" strokeWidth={1.75} aria-hidden="true" />
+                    <span>查看目标记录</span>
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  data-slot="continuation-reconcile-abandon-btn"
+                  disabled={abandoningReconcile || !onAbandonReconcile}
+                  onClick={() => void handleAbandonReconcile()}
+                  className="inline-flex h-6.5 items-center gap-1 rounded-md bg-muted px-2 text-[11.5px] font-medium text-foreground tx-fast cursor-pointer hover:bg-accent disabled:pointer-events-none disabled:opacity-50"
+                >
+                  {abandoningReconcile ? (
+                    <Loader2 className="size-3 spin-slow" aria-hidden="true" />
+                  ) : null}
+                  <span>结束核对，保留原渠道</span>
+                </button>
+              </div>
             </div>
           ) : null}
-        </div>
 
-        {!isReconciling ? (
-          <button
-            type="button"
-            data-slot="continuation-cancel-btn"
-            disabled={isSending}
-            onClick={handleCancel}
-            className="inline-flex h-7 shrink-0 items-center gap-1 rounded-md px-2 text-[12px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-45"
-          >
-            <span>取消切换</span>
-            <X className="size-3.5" strokeWidth={1.8} aria-hidden="true" />
-          </button>
-        ) : null}
-      </div>
+          {/* 1b. 摘要审阅与原位编辑 */}
+          {isReviewing ? (
+            <div data-slot="continuation-summary-review" className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex min-w-0 items-center gap-2">
+                  <span className="text-[12px] font-medium text-foreground">确认摘要</span>
+                  {estimatedSummaryTokens && estimatedSummaryTokens > 0 ? (
+                    <span className="text-[11px] text-muted-foreground tabular">
+                      约 {formatTokenCount(estimatedSummaryTokens)} 词元
+                    </span>
+                  ) : null}
+                </div>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  <button
+                    type="button"
+                    data-slot="continuation-regenerate-btn"
+                    onClick={handleRequestRegenerate}
+                    className="inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-[11px] font-medium text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+                  >
+                    <RefreshCw className="size-3" strokeWidth={1.75} aria-hidden="true" />
+                    <span>重新生成</span>
+                  </button>
+                  <button
+                    type="button"
+                    data-slot="continuation-back-to-choose-btn"
+                    onClick={handleBackToChoose}
+                    className="inline-flex h-6 items-center rounded-md px-1.5 text-[11px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+                  >
+                    改为直发
+                  </button>
+                </div>
+              </div>
 
-      {/* 2. 投递状态未知核对卡（reconcile_required） */}
-      {isReconciling ? (
-        <div
-          data-slot="continuation-reconcile-card"
-          className="mt-3 space-y-2.5 rounded-lg border border-amber/35 bg-amber/10 p-3"
-        >
-          <div className="flex items-start gap-2">
-            <ShieldAlert className="mt-0.5 size-4 shrink-0 text-amber" strokeWidth={1.8} />
-            <div className="min-w-0 space-y-1">
-              <p role="status" className="text-[12.5px] font-medium text-foreground">
-                正在确认 {targetChannelLabel} 是否已收到消息，暂勿重复发送
-              </p>
-              <p className="text-[11.5px] leading-relaxed text-muted-foreground">
-                目标可能已收到本次消息，重复发送可能产生额外消耗。
-              </p>
-            </div>
-          </div>
-          <div className="flex flex-wrap items-center gap-2 pt-0.5">
-            {onViewTargetHistory ? (
-              <button
-                type="button"
-                data-slot="continuation-reconcile-view-btn"
-                onClick={onViewTargetHistory}
-                className="inline-flex h-7 items-center gap-1 rounded-md border border-border bg-card px-2.5 text-[12px] font-medium text-foreground tx-fast cursor-pointer hover:bg-accent"
-              >
-                <ExternalLink className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-                <span>查看目标记录</span>
-              </button>
-            ) : null}
-            <button
-              type="button"
-              data-slot="continuation-reconcile-abandon-btn"
-              disabled={abandoningReconcile || !onAbandonReconcile}
-              onClick={() => void handleAbandonReconcile()}
-              className="inline-flex h-7 items-center gap-1 rounded-md bg-muted px-2.5 text-[12px] font-medium text-foreground tx-fast cursor-pointer hover:bg-accent disabled:pointer-events-none disabled:opacity-50"
-            >
-              {abandoningReconcile ? (
-                <Loader2 className="size-3.5 spin-slow" aria-hidden="true" />
+              <textarea
+                ref={summaryEditorRef}
+                data-slot="continuation-summary-editor"
+                aria-label="编辑接续摘要"
+                rows={4}
+                value={effectiveSummaryText}
+                onChange={(e) => handleSummaryChange(e.target.value)}
+                placeholder="请确认或编辑将发送给目标渠道的对话摘要…"
+                className="w-full resize-y rounded-lg border border-border/80 bg-background/80 px-2.5 py-2 text-[12px] leading-relaxed text-foreground outline-none select-text focus:border-primary"
+              />
+
+              {!summaryFitsTargetBudget ? (
+                <p
+                  role="alert"
+                  data-slot="continuation-summary-budget-warning"
+                  className="text-[11.5px] text-destructive"
+                >
+                  摘要内容超出{targetChannelLabel}当前上下文上限，请精简编辑后再发送。
+                </p>
               ) : null}
-              <span>结束核对，保留原渠道</span>
-            </button>
-          </div>
-        </div>
-      ) : null}
 
-      {/* 3. 准备预览中 */}
-      {isPreparingPreview ? (
-        <div
-          data-slot="continuation-preparing-preview"
-          role="status"
-          className="mt-3 flex items-center gap-2 rounded-lg bg-muted/55 px-3 py-2.5 text-[12px] text-muted-foreground"
-        >
-          <Loader2 className="size-3.5 shrink-0 spin-slow text-primary" aria-hidden="true" />
-          <span>正在整理对话范围与预算…</span>
-        </div>
-      ) : null}
+              {confirmingRegenerate ? (
+                <div
+                  data-slot="continuation-regenerate-confirm"
+                  role="alert"
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber/35 bg-amber/10 px-2.5 py-1.5 text-[11.5px]"
+                >
+                  <span className="text-foreground">重新生成将覆盖已编辑内容，是否继续？</span>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      data-slot="continuation-regenerate-cancel-btn"
+                      onClick={() => setConfirmingRegenerate(false)}
+                      className="rounded-md px-2 py-0.5 text-[11px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+                    >
+                      保留当前编辑
+                    </button>
+                    <button
+                      type="button"
+                      data-slot="continuation-regenerate-confirm-btn"
+                      onClick={handleConfirmRegenerate}
+                      className="rounded-md bg-primary px-2 py-0.5 text-[11px] font-medium text-primary-foreground tx-fast cursor-pointer hover:opacity-90"
+                    >
+                      确认重新生成
+                    </button>
+                  </div>
+                </div>
+              ) : null}
 
-      {/* 4. 双路径单选卡（容器 < 560px 自动纵排，首次展开绝不预选） */}
-      {isChoosing ? (
-        <div className="mt-3 space-y-2.5">
-          <fieldset
-            data-slot="continuation-mode-fieldset"
-            aria-label="选择接续方式"
-            className="grid grid-cols-1 gap-2.5 @[560px]:grid-cols-2"
-          >
-            {/* 选项一：直接发送，接续对话 */}
-            <label
-              data-slot="continuation-mode-card-full"
-              data-selected={selectedMode === 'full' ? 'true' : 'false'}
-              data-disabled={!isFullAllowed ? 'true' : 'false'}
-              className={cn(
-                'flex items-start gap-2.5 rounded-lg border p-3 transition-colors duration-150',
-                !isFullAllowed
-                  ? 'cursor-not-allowed border-border/60 bg-muted/35 opacity-75'
-                  : selectedMode === 'full'
-                    ? 'cursor-pointer border-primary bg-primary/10'
-                    : 'cursor-pointer border-border/80 bg-muted/30 hover:border-primary/50 hover:bg-muted/50',
-              )}
-            >
-              <input
-                ref={fullRadioRef}
-                type="radio"
-                name={`continuation-mode-${instanceKey}`}
-                value="full"
-                data-slot="continuation-mode-radio-full"
-                checked={selectedMode === 'full'}
-                disabled={!isFullAllowed}
-                onChange={() => handleSelectMode('full')}
-                className="mt-0.5 size-4 shrink-0 accent-primary"
-              />
-              <span className="min-w-0 flex-1 space-y-1">
-                <span className="block text-[13px] font-medium text-foreground">
-                  直接发送，接续对话
-                </span>
-                <span className="block text-[11.5px] leading-relaxed text-muted-foreground">
-                  {fullCardSubtitle}
-                </span>
-                {fullOverflowNotice ? (
-                  <span
-                    data-slot="continuation-budget-overflow"
-                    className="block text-[11.5px] leading-relaxed text-destructive"
-                  >
-                    {fullOverflowNotice}
+              {!hasDraftOrAttachment && onApplyEmptyDraftSuggestion ? (
+                <div
+                  data-slot="continuation-empty-draft-suggestion"
+                  className="flex items-center justify-between gap-2 rounded-md bg-muted/50 px-2.5 py-1.5 text-[11px] text-muted-foreground"
+                >
+                  <span className="flex min-w-0 items-center gap-1.5 truncate">
+                    <Sparkles className="size-3 shrink-0 text-primary" strokeWidth={1.75} />
+                    <span className="truncate">新消息为空，可填入：「{suggestionText}」</span>
                   </span>
-                ) : null}
-              </span>
-            </label>
-
-            {/* 选项二：总结当前轮次后继续 */}
-            <label
-              data-slot="continuation-mode-card-summary"
-              data-selected={selectedMode === 'summary' ? 'true' : 'false'}
-              data-disabled={!isSummaryAllowed ? 'true' : 'false'}
-              className={cn(
-                'flex items-start gap-2.5 rounded-lg border p-3 transition-colors duration-150',
-                !isSummaryAllowed
-                  ? 'cursor-not-allowed border-border/60 bg-muted/35 opacity-80'
-                  : selectedMode === 'summary'
-                    ? 'cursor-pointer border-primary bg-primary/10'
-                    : 'cursor-pointer border-border/80 bg-muted/30 hover:border-primary/50 hover:bg-muted/50',
-              )}
-            >
-              <input
-                ref={summaryRadioRef}
-                type="radio"
-                name={`continuation-mode-${instanceKey}`}
-                value="summary"
-                data-slot="continuation-mode-radio-summary"
-                checked={selectedMode === 'summary'}
-                disabled={!isSummaryAllowed}
-                onChange={() => handleSelectMode('summary')}
-                className="mt-0.5 size-4 shrink-0 accent-primary"
-              />
-              <span className="min-w-0 flex-1 space-y-1">
-                <span className="block text-[13px] font-medium text-foreground">
-                  总结当前轮次后继续
-                </span>
-                <span className="block text-[11.5px] leading-relaxed text-muted-foreground">
-                  先生成摘要，确认后再发送给 {targetChannelLabel}
-                </span>
-                {!isSummaryAllowed ? (
-                  <span
-                    data-slot="continuation-summary-unconfigured"
-                    className="flex flex-wrap items-center gap-2 pt-0.5 text-[11.5px] text-amber"
+                  <button
+                    type="button"
+                    data-slot="continuation-apply-suggestion-btn"
+                    onClick={() => onApplyEmptyDraftSuggestion(suggestionText)}
+                    className="shrink-0 rounded bg-primary/12 px-1.5 py-0.5 text-[11px] font-medium text-primary tx-fast cursor-pointer hover:bg-primary/20"
                   >
-                    <span>{summaryBlockedReason?.trim() || '尚未设置摘要模型'}</span>
-                    {onOpenSettings ? (
+                    填入
+                  </button>
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+
+          {/* 1c. 手动展开的历史正文预览与附件勾选 */}
+          {previewOpen ? (
+            <div data-slot="continuation-preview-panel" className="space-y-2">
+              <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
+                <span className="truncate">
+                  {summarizeBeforeSend
+                    ? `将交给摘要模型（${summaryRecipient?.displayLabel?.trim() || '已配置摘要模型'}）的原文${summarySameAsTarget ? '（与目标同源）' : ''}`
+                    : `将发往 ${targetChannelLabel} · ${targetModelLabel} 的历史正文`}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setPreviewOpen(false)}
+                  className="shrink-0 cursor-pointer text-[11px] text-muted-foreground hover:text-foreground"
+                >
+                  收起
+                </button>
+              </div>
+
+              {previewLoading && previewRecords.length === 0 ? (
+                <div className="flex items-center gap-2 py-1.5 text-[11.5px] text-muted-foreground">
+                  <Loader2 className="size-3.5 spin-slow text-primary" aria-hidden="true" />
+                  <span>正在加载历史正文预览…</span>
+                </div>
+              ) : previewRecords.length > 0 ? (
+                <div className="max-h-44 space-y-1.5 overflow-y-auto pr-1">
+                  {previewRecords.map((record) => (
+                    <div
+                      key={record.messageId || `${record.turnNumber}-${record.role}`}
+                      data-slot="continuation-preview-record"
+                      className="rounded-md bg-muted/45 px-2.5 py-1.5 text-[11.5px]"
+                    >
+                      <div className="mb-0.5 flex flex-wrap items-center gap-1.5 text-[10.5px] text-muted-foreground">
+                        <span className="font-medium text-foreground">
+                          第 {record.turnNumber} 轮 · {record.authorLabel}
+                        </span>
+                        {record.interrupted ? (
+                          <span
+                            data-slot="continuation-preview-interrupted"
+                            className="rounded-sm bg-amber/15 px-1 py-0.5 text-[10px] font-medium text-amber"
+                          >
+                            [本轮回答已中断]
+                          </span>
+                        ) : null}
+                      </div>
+                      <p className="select-text whitespace-pre-wrap break-words leading-relaxed text-foreground/90">
+                        {record.purifiedText}
+                      </p>
+                      {record.toolSummaries && record.toolSummaries.length > 0 ? (
+                        <div className="mt-0.5 space-y-0.5 text-[10.5px] text-muted-foreground select-text">
+                          {record.toolSummaries.map((summary, i) => (
+                            <div key={i} className="truncate">
+                              · {summary}
+                            </div>
+                          ))}
+                        </div>
+                      ) : null}
+                      {record.omittedAttachments && record.omittedAttachments.length > 0 ? (
+                        <div className="mt-0.5 text-[10.5px] text-muted-foreground">
+                          未携带附件：{record.omittedAttachments.join('、')}
+                        </div>
+                      ) : null}
+                    </div>
+                  ))}
+                  {previewHasMore && onLoadPreview ? (
+                    <div className="flex justify-center pt-0.5">
                       <button
                         type="button"
-                        data-slot="continuation-open-settings-btn"
-                        onClick={(e) => {
-                          e.preventDefault();
-                          e.stopPropagation();
-                          onOpenSettings();
-                        }}
-                        className="inline-flex items-center gap-1 rounded-sm bg-primary/12 px-1.5 py-0.5 text-[11px] font-medium text-primary tx-fast cursor-pointer hover:bg-primary/20"
+                        data-slot="continuation-preview-load-more"
+                        disabled={previewLoading}
+                        onClick={() => void onLoadPreview()}
+                        className="inline-flex h-6 items-center gap-1 rounded-md bg-muted px-2 text-[11px] font-medium text-primary tx-fast cursor-pointer hover:bg-accent disabled:opacity-50"
                       >
-                        <Settings className="size-3" strokeWidth={1.8} aria-hidden="true" />
-                        <span>前往设置</span>
+                        {previewLoading ? (
+                          <Loader2 className="size-3 spin-slow" aria-hidden="true" />
+                        ) : null}
+                        <span>加载更多</span>
                       </button>
-                    ) : null}
-                  </span>
-                ) : null}
-              </span>
-            </label>
-          </fieldset>
-
-          {/* 隐私与接收方披露说明 */}
-          {disclosureNotice ? (
-            <p
-              data-slot="continuation-disclosure-notice"
-              className="text-[11.5px] leading-relaxed text-muted-foreground"
-            >
-              {disclosureNotice}
-            </p>
-          ) : null}
-
-          {/* 可折叠全文分页预览 + 历史附件清单 + 脱敏统计 */}
-          <div className="space-y-2">
-            <button
-              type="button"
-              data-slot="continuation-preview-toggle"
-              aria-expanded={previewOpen}
-              onClick={handleTogglePreview}
-              className="inline-flex items-center gap-1 rounded-md px-1 py-0.5 text-[12px] font-medium text-primary tx-fast cursor-pointer hover:bg-primary/10"
-            >
-              {previewOpen ? (
-                <ChevronDown className="size-3.5" strokeWidth={1.8} aria-hidden="true" />
-              ) : (
-                <ChevronRight className="size-3.5" strokeWidth={1.8} aria-hidden="true" />
-              )}
-              <span>
-                {selectedMode === 'summary'
-                  ? '查看将交给摘要服务的原文'
-                  : '查看将发送的历史内容'}
-              </span>
-            </button>
-
-            {previewOpen ? (
-              <div
-                data-slot="continuation-preview-panel"
-                className="space-y-2.5 rounded-lg border border-border/75 bg-muted/35 p-3"
-              >
-                {previewLoading && previewRecords.length === 0 ? (
-                  <div className="flex items-center gap-2 py-2 text-[12px] text-muted-foreground">
-                    <Loader2 className="size-3.5 spin-slow text-primary" aria-hidden="true" />
-                    <span>正在加载历史正文预览…</span>
-                  </div>
-                ) : previewRecords.length > 0 ? (
-                  <div className="max-h-52 space-y-2 overflow-y-auto pr-1">
-                    {previewRecords.map((record) => (
-                      <div
-                        key={record.messageId || `${record.turnNumber}-${record.role}`}
-                        data-slot="continuation-preview-record"
-                        className="rounded-md bg-card/85 px-2.5 py-2 text-[12px]"
-                      >
-                        <div className="mb-1 flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
-                          <span className="font-medium text-foreground">
-                            第 {record.turnNumber} 轮 · {record.authorLabel}
-                          </span>
-                          {record.interrupted ? (
-                            <span
-                              data-slot="continuation-preview-interrupted"
-                              className="rounded-sm bg-amber/15 px-1.5 py-0.5 text-[10.5px] font-medium text-amber"
-                            >
-                              [本轮回答已中断]
-                            </span>
-                          ) : null}
-                        </div>
-                        <p className="select-text whitespace-pre-wrap break-words leading-relaxed text-foreground/90">
-                          {record.purifiedText}
-                        </p>
-                        {record.toolSummaries && record.toolSummaries.length > 0 ? (
-                          <div className="mt-1 space-y-0.5 text-[11px] text-muted-foreground select-text">
-                            {record.toolSummaries.map((summary, i) => (
-                              <div key={i} className="truncate">
-                                · {summary}
-                              </div>
-                            ))}
-                          </div>
-                        ) : null}
-                        {record.omittedAttachments && record.omittedAttachments.length > 0 ? (
-                          <div className="mt-1 text-[11px] text-muted-foreground">
-                            未携带附件：{record.omittedAttachments.join('、')}
-                          </div>
-                        ) : null}
-                      </div>
-                    ))}
-                    {previewHasMore && onLoadPreview ? (
-                      <div className="flex justify-center pt-1">
-                        <button
-                          type="button"
-                          data-slot="continuation-preview-load-more"
-                          disabled={previewLoading}
-                          onClick={() => void onLoadPreview()}
-                          className="inline-flex h-6 items-center gap-1 rounded-md bg-card px-2.5 text-[11.5px] font-medium text-primary tx-fast cursor-pointer hover:bg-accent disabled:opacity-50"
-                        >
-                          {previewLoading ? (
-                            <Loader2 className="size-3 spin-slow" aria-hidden="true" />
-                          ) : null}
-                          <span>加载更多历史内容</span>
-                        </button>
-                      </div>
-                    ) : null}
-                  </div>
-                ) : (
-                  <p className="text-[11.5px] text-muted-foreground">
-                    将包含截至本轮的有效对话正文，另附下方新消息。
-                  </p>
-                )}
-
-                {/* 历史附件候选清单（默认未携带，仅本机可用且目标支持时开放勾选） */}
-                {historyAttachments.length > 0 ? (
-                  <div
-                    data-slot="continuation-history-attachments"
-                    className="space-y-1.5 rounded-md bg-card/70 p-2.5"
-                  >
-                    <div className="flex items-center gap-1.5 text-[11.5px] font-medium text-foreground">
-                      <Paperclip className="size-3.5 text-muted-foreground" strokeWidth={1.75} />
-                      <span>历史附件默认未携带</span>
                     </div>
-                    <div className="space-y-1">
-                      {historyAttachments.map((att) => {
-                        const canCheck = att.availableLocally && att.supportedByTarget;
-                        const checked = canCheck && selectedAttachmentSet.has(att.attachmentKey);
-                        const reasonText = !canCheck
-                          ? att.unavailableReason?.trim() ||
-                            (!att.availableLocally
-                              ? '本机文件已不可用'
-                              : `${targetChannelLabel}不支持此类附件`)
-                          : null;
-                        return (
-                          <label
-                            key={att.attachmentKey}
-                            data-slot="continuation-history-attachment-row"
-                            data-selectable={canCheck ? 'true' : 'false'}
-                            className={cn(
-                              'flex items-center justify-between gap-2 rounded-sm px-1.5 py-1 text-[11.5px]',
-                              canCheck
-                                ? 'cursor-pointer hover:bg-muted/60'
-                                : 'cursor-not-allowed opacity-60',
-                            )}
-                          >
-                            <span className="flex min-w-0 items-center gap-2">
-                              <input
-                                type="checkbox"
-                                checked={checked}
-                                disabled={!canCheck}
-                                onChange={() => handleToggleAttachment(att)}
-                                className="size-3.5 shrink-0 accent-primary"
-                              />
-                              <FileText
-                                className="size-3.5 shrink-0 text-muted-foreground"
-                                strokeWidth={1.75}
-                                aria-hidden="true"
-                              />
-                              <span className="truncate text-foreground">{att.name}</span>
-                              {att.sizeBytes ? (
-                                <span className="shrink-0 font-mono text-[10.5px] text-muted-foreground tabular">
-                                  {formatBytesShort(att.sizeBytes)}
-                                </span>
-                              ) : null}
-                            </span>
-                            {reasonText ? (
-                              <span className="shrink-0 text-[10.5px] text-muted-foreground">
-                                {reasonText}
+                  ) : null}
+                </div>
+              ) : (
+                <p className="text-[11.5px] text-muted-foreground">
+                  将携带截至本轮的有效对话正文，另附下方新消息。
+                </p>
+              )}
+
+              {historyAttachments.length > 0 ? (
+                <div
+                  data-slot="continuation-history-attachments"
+                  className="space-y-1 rounded-md bg-muted/40 p-2"
+                >
+                  <div className="flex items-center gap-1.5 text-[11px] font-medium text-foreground">
+                    <Paperclip className="size-3 text-muted-foreground" strokeWidth={1.75} />
+                    <span>历史附件（默认不携带，可按需勾选）</span>
+                  </div>
+                  <div className="space-y-0.5">
+                    {historyAttachments.map((att) => {
+                      const canCheck = att.availableLocally && att.supportedByTarget;
+                      const checked = canCheck && selectedAttachmentSet.has(att.attachmentKey);
+                      const reasonText = !canCheck
+                        ? att.unavailableReason?.trim() ||
+                          (!att.availableLocally
+                            ? '本机文件已不可用'
+                            : `${targetChannelLabel}不支持此类附件`)
+                        : null;
+                      return (
+                        <label
+                          key={att.attachmentKey}
+                          data-slot="continuation-history-attachment-row"
+                          data-selectable={canCheck ? 'true' : 'false'}
+                          className={cn(
+                            'flex items-center justify-between gap-2 rounded-sm px-1.5 py-0.5 text-[11px]',
+                            canCheck
+                              ? 'cursor-pointer hover:bg-muted/70'
+                              : 'cursor-not-allowed opacity-60',
+                          )}
+                        >
+                          <span className="flex min-w-0 items-center gap-1.5">
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              disabled={!canCheck}
+                              onChange={() => handleToggleAttachment(att)}
+                              className="size-3.5 shrink-0 accent-primary"
+                            />
+                            <FileText
+                              className="size-3 shrink-0 text-muted-foreground"
+                              strokeWidth={1.75}
+                              aria-hidden="true"
+                            />
+                            <span className="truncate text-foreground">{att.name}</span>
+                            {att.sizeBytes ? (
+                              <span className="shrink-0 font-mono text-[10px] text-muted-foreground tabular">
+                                {formatBytesShort(att.sizeBytes)}
                               </span>
                             ) : null}
-                          </label>
-                        );
-                      })}
-                    </div>
+                          </span>
+                          {reasonText ? (
+                            <span className="shrink-0 text-[10px] text-muted-foreground">
+                              {reasonText}
+                            </span>
+                          ) : null}
+                        </label>
+                      );
+                    })}
                   </div>
-                ) : null}
+                </div>
+              ) : null}
 
-                {/* 脱敏与排除统计 */}
-                {exclusionParts.length > 0 ? (
-                  <div
-                    data-slot="continuation-exclusion-summary"
-                    className="text-[11px] leading-relaxed text-muted-foreground"
-                  >
-                    净化说明：{exclusionParts.join(' · ')}
-                  </div>
-                ) : null}
-              </div>
-            ) : null}
-          </div>
-        </div>
-      ) : null}
-
-      {/* 5. 摘要生成流式进度 */}
-      {isGenerating ? (
-        <div
-          data-slot="continuation-summary-progress"
-          role="status"
-          aria-live="polite"
-          className="mt-3 flex items-center gap-2 rounded-lg bg-muted/55 px-3 py-2.5 text-[12px] text-primary"
-        >
-          <Loader2 className="size-3.5 shrink-0 spin-slow" aria-hidden="true" />
-          <span>{generatingStatusText}</span>
-        </div>
-      ) : null}
-
-      {/* 6. 摘要审阅与原位编辑阶段 */}
-      {isReviewing ? (
-        <div data-slot="continuation-summary-review" className="mt-3 space-y-2">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-[12.5px] font-medium text-foreground">确认摘要</span>
-            <button
-              type="button"
-              data-slot="continuation-back-to-choose-btn"
-              onClick={handleBackToChoose}
-              className="rounded-md px-2 py-0.5 text-[11.5px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
-            >
-              返回选择
-            </button>
-          </div>
-
-          <textarea
-            ref={summaryEditorRef}
-            data-slot="continuation-summary-editor"
-            aria-label="编辑接续摘要"
-            rows={5}
-            value={effectiveSummaryText}
-            onChange={(e) => handleSummaryChange(e.target.value)}
-            placeholder="请确认或编辑将发送给目标渠道的对话摘要…"
-            className="w-full resize-y rounded-lg border border-border/80 bg-background/70 px-3 py-2 text-[12.5px] leading-relaxed text-foreground outline-none select-text focus:border-primary"
-          />
-
-          {!summaryFitsTargetBudget ? (
-            <p
-              role="alert"
-              data-slot="continuation-summary-budget-warning"
-              className="text-[11.5px] text-destructive"
-            >
-              摘要内容超出{targetChannelLabel}当前上下文上限，请精简编辑后再发送。
-            </p>
+              {exclusionParts.length > 0 ? (
+                <div
+                  data-slot="continuation-exclusion-summary"
+                  className="text-[10.5px] leading-relaxed text-muted-foreground"
+                >
+                  净化说明：{exclusionParts.join(' · ')}
+                </div>
+              ) : null}
+            </div>
           ) : null}
 
-          <div className="flex flex-wrap items-center justify-between gap-2 text-[11.5px] text-muted-foreground">
-            <span>
-              {targetChannelLabel}将收到这份摘要和下方新消息
-              {estimatedSummaryTokens && estimatedSummaryTokens > 0
-                ? ` · 约 ${formatTokenCount(estimatedSummaryTokens)} 词元`
-                : '。'}
-            </span>
-            <button
-              type="button"
-              data-slot="continuation-regenerate-btn"
-              onClick={handleRequestRegenerate}
-              className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11.5px] font-medium text-foreground/85 tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
-            >
-              <RefreshCw className="size-3" strokeWidth={1.75} aria-hidden="true" />
-              <span>重新生成</span>
-            </button>
-          </div>
-
-          {confirmingRegenerate ? (
+          {/* 1d. 全文超预算提醒（仅超预算时精简呈现） */}
+          {showOverflowBanner && fullOverflowNotice ? (
             <div
-              data-slot="continuation-regenerate-confirm"
-              role="alert"
-              className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber/35 bg-amber/10 px-3 py-2 text-[11.5px]"
+              data-slot="continuation-budget-overflow"
+              className="flex flex-wrap items-center justify-between gap-2 text-[11.5px] text-amber"
             >
-              <span className="text-foreground">
-                重新生成将覆盖已编辑内容，是否继续？
-              </span>
-              <div className="flex items-center gap-1.5">
+              <span className="min-w-0 flex-1 break-words">{fullOverflowNotice}</span>
+              {!isSummaryAllowed && onOpenSettings ? (
                 <button
                   type="button"
-                  data-slot="continuation-regenerate-cancel-btn"
-                  onClick={() => setConfirmingRegenerate(false)}
-                  className="rounded-md px-2 py-1 text-[11.5px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+                  data-slot="continuation-open-settings-btn"
+                  onClick={onOpenSettings}
+                  className="inline-flex shrink-0 items-center gap-1 rounded-md bg-primary/12 px-2 py-0.5 text-[11px] font-medium text-primary tx-fast cursor-pointer hover:bg-primary/20"
                 >
-                  保留当前编辑
+                  <Settings className="size-3" strokeWidth={1.8} aria-hidden="true" />
+                  <span>前往设置</span>
                 </button>
-                <button
-                  type="button"
-                  data-slot="continuation-regenerate-confirm-btn"
-                  onClick={handleConfirmRegenerate}
-                  className="rounded-md bg-primary px-2.5 py-1 text-[11.5px] font-medium text-primary-foreground tx-fast cursor-pointer hover:opacity-90"
-                >
-                  确认重新生成
-                </button>
-              </div>
+              ) : null}
             </div>
           ) : null}
-        </div>
+
+          {/* 1e. 仅真实阻塞性错误才呈现紧凑提示行 */}
+          {showErrorBanner && errorText ? (
+            <div
+              role="alert"
+              data-slot="continuation-error-banner"
+              className="space-y-1 text-[11.5px] text-destructive"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex min-w-0 items-center gap-1.5">
+                  <AlertTriangle className="size-3.5 shrink-0" strokeWidth={1.8} aria-hidden="true" />
+                  <span className="break-words">{errorText}</span>
+                </div>
+                {errorActionLabel && onErrorAction ? (
+                  <button
+                    type="button"
+                    data-slot="continuation-error-action-btn"
+                    onClick={onErrorAction}
+                    className="shrink-0 rounded-md bg-muted px-2 py-0.5 text-[11px] font-medium text-foreground tx-fast cursor-pointer hover:bg-accent"
+                  >
+                    {errorActionLabel}
+                  </button>
+                ) : null}
+              </div>
+              {technicalDetail &&
+              (technicalDetail.code || technicalDetail.operationPrefix || technicalDetail.stage) ? (
+                <details
+                  data-slot="continuation-technical-details"
+                  className="text-[10.5px] text-muted-foreground"
+                >
+                  <summary className="cursor-pointer select-none hover:text-foreground">
+                    技术详情
+                  </summary>
+                  <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 font-mono text-[10px] select-text">
+                    {technicalDetail.code ? <span>分类码：{technicalDetail.code}</span> : null}
+                    {technicalDetail.operationPrefix ? (
+                      <span>操作：{technicalDetail.operationPrefix}</span>
+                    ) : null}
+                    {technicalDetail.stage ? <span>阶段：{technicalDetail.stage}</span> : null}
+                  </div>
+                </details>
+              ) : null}
+            </div>
+          ) : null}
+        </DockedRimBody>
       ) : null}
 
-      {/* 7. 发送中阶段进度提示 */}
-      {isSending ? (
+      {/* 2. 常驻单行极简顶沿轨：目标模型 + 单开关（关=直接发送 / 开=总结后继续） + 取消 */}
+      <DockedRimRow
+        data-slot="continuation-rim-row"
+        className="min-w-0 gap-2 py-2"
+      >
         <div
-          data-slot="continuation-sending-status"
-          role="status"
-          aria-live="polite"
-          className="mt-3 flex items-center gap-2 rounded-lg bg-primary/10 px-3 py-2 text-[12px] font-medium text-primary"
+          data-slot="continuation-route"
+          title={routeTooltip}
+          className="flex min-w-0 flex-1 items-center gap-2"
         >
-          <Loader2 className="size-3.5 shrink-0 spin-slow" aria-hidden="true" />
-          <span>{sendingStatusText}</span>
-        </div>
-      ) : null}
+          {isSending || isGenerating || isPreparingPreview ? (
+            <Loader2
+              className="size-3.5 shrink-0 spin-slow text-primary"
+              strokeWidth={1.9}
+              aria-hidden="true"
+            />
+          ) : isReconciling ? (
+            <ShieldAlert
+              className="size-3.5 shrink-0 text-amber"
+              strokeWidth={1.9}
+              aria-hidden="true"
+            />
+          ) : showErrorBanner ? (
+            <AlertTriangle
+              className="size-3.5 shrink-0 text-destructive"
+              strokeWidth={1.9}
+              aria-hidden="true"
+            />
+          ) : (
+            <ArrowRightLeft
+              className="size-3.5 shrink-0 text-primary"
+              strokeWidth={1.9}
+              aria-hidden="true"
+            />
+          )}
 
-      {/* 8. 空草稿一键填入建议条 */}
-      {!hasDraftOrAttachment && !isSending && !isReconciling && !isPreparingPreview ? (
-        <div
-          data-slot="continuation-empty-draft-suggestion"
-          className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-muted/45 px-3 py-2 text-[11.5px]"
-        >
-          <div className="flex min-w-0 items-center gap-1.5 text-muted-foreground">
-            <Sparkles className="size-3.5 shrink-0 text-primary" strokeWidth={1.75} aria-hidden="true" />
-            <span className="truncate">
-              下方新消息为空，可使用建议：「{suggestionText}」
+          {isSending ? (
+            <span
+              data-slot="continuation-sending-status"
+              role="status"
+              aria-live="polite"
+              className="truncate font-medium text-primary"
+            >
+              {sendingStatusText}
             </span>
-          </div>
-          {onApplyEmptyDraftSuggestion ? (
+          ) : isGenerating ? (
+            <span
+              data-slot="continuation-summary-progress"
+              role="status"
+              aria-live="polite"
+              className="truncate font-medium text-primary"
+            >
+              {generatingStatusText}
+            </span>
+          ) : (
+            <div className="flex min-w-0 items-center gap-1.5">
+              <span className="shrink-0 text-muted-foreground">切换至</span>
+              <span className="truncate font-medium text-foreground">
+                {targetChannelLabel} · {targetModelLabel}
+              </span>
+              {compactMetaLabel ? (
+                <span
+                  data-slot="continuation-live-region"
+                  role="status"
+                  aria-live="polite"
+                  className={cn(
+                    'hidden truncate text-[11px] sm:inline',
+                    localDraftHint || submitInterceptHint
+                      ? 'text-amber'
+                      : 'text-muted-foreground',
+                  )}
+                >
+                  · {compactMetaLabel}
+                </span>
+              ) : null}
+            </div>
+          )}
+        </div>
+
+        {/* 右侧极简操作组：按需轻动作 + 单开关（关=直发 / 开=总结） + 低调预览 + 取消 */}
+        <div className="flex shrink-0 items-center gap-2">
+          {!isSending && !isGenerating && !isReconciling ? (
+            <>
+              {isReviewing ? (
+                <button
+                  ref={primaryButtonRef}
+                  type="button"
+                  data-slot="continuation-primary-btn"
+                  disabled={!canCommitReviewSummary}
+                  onClick={() => void submitFromComposer()}
+                  className="inline-flex h-6 items-center rounded-md bg-primary px-2.5 text-[11.5px] font-medium text-primary-foreground tx-fast cursor-pointer hover:opacity-90 disabled:pointer-events-none disabled:opacity-45"
+                >
+                  发送摘要
+                </button>
+              ) : summarizeBeforeSend && isSummaryAllowed && !isWaitingIdle && !isPreparingPreview ? (
+                <button
+                  ref={primaryButtonRef}
+                  type="button"
+                  data-slot="continuation-primary-btn"
+                  onClick={() => void onGenerateSummary?.()}
+                  className="inline-flex h-6 items-center gap-1 rounded-md bg-primary/12 px-2 text-[11.5px] font-medium text-primary tx-fast cursor-pointer hover:bg-primary/20"
+                >
+                  <Sparkles className="size-3" strokeWidth={1.8} aria-hidden="true" />
+                  <span>生成摘要</span>
+                </button>
+              ) : null}
+
+              {!isSummaryAllowed && onOpenSettings && !showOverflowBanner ? (
+                <button
+                  type="button"
+                  data-slot="continuation-open-settings-btn"
+                  onClick={onOpenSettings}
+                  title={summaryBlockedReason?.trim() || '尚未设置摘要模型'}
+                  className="inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-[11px] font-medium text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+                >
+                  <Settings className="size-3" strokeWidth={1.75} aria-hidden="true" />
+                  <span>配摘要</span>
+                </button>
+              ) : null}
+
+              {/* 核心单开关：关=默认直接发送，开=总结后继续 */}
+              <div
+                className={cn(
+                  'inline-flex items-center gap-1.5',
+                  (!isSummaryAllowed && !summarizeBeforeSend) && 'opacity-50',
+                )}
+                title={
+                  !isSummaryAllowed
+                    ? summaryBlockedReason?.trim() || '尚未设置摘要模型'
+                    : summarizeBeforeSend
+                      ? '已开启：发送前先总结当前对话'
+                      : '默认关闭：直接发送并切换渠道；打开后先总结再发送'
+                }
+              >
+                <button
+                  ref={summarySwitchRef}
+                  type="button"
+                  role="switch"
+                  aria-checked={summarizeBeforeSend}
+                  aria-label="总结后继续"
+                  data-slot="continuation-summary-switch"
+                  disabled={
+                    (!isSummaryAllowed && !summarizeBeforeSend) ||
+                    (!isFullAllowed && summarizeBeforeSend)
+                  }
+                  onClick={handleToggleSummarySwitch}
+                  className={cn(
+                    'relative inline-flex h-4 w-7 shrink-0 items-center rounded-full border p-0.5 tx-fast cursor-pointer disabled:cursor-not-allowed disabled:opacity-55',
+                    summarizeBeforeSend
+                      ? 'border-primary bg-primary'
+                      : 'border-input bg-background/70',
+                  )}
+                >
+                  <span
+                    className={cn(
+                      'block size-2.5 rounded-full shadow-2xs transition-transform duration-150',
+                      summarizeBeforeSend
+                        ? 'translate-x-3 bg-primary-foreground'
+                        : 'translate-x-0 bg-muted-foreground/80',
+                    )}
+                  />
+                </button>
+                <span
+                  onClick={handleToggleSummarySwitch}
+                  className={cn(
+                    'text-[11.5px] leading-none tx-fast',
+                    (!isSummaryAllowed && !summarizeBeforeSend)
+                      ? 'cursor-not-allowed text-muted-foreground'
+                      : summarizeBeforeSend
+                        ? 'cursor-pointer font-medium text-primary'
+                        : 'cursor-pointer text-muted-foreground hover:text-foreground',
+                  )}
+                >
+                  总结
+                </span>
+              </div>
+
+              {/* 低调按需查看历史正文与附件 */}
+              {!isWaitingIdle ? (
+                <button
+                  type="button"
+                  data-slot="continuation-preview-toggle"
+                  aria-expanded={previewOpen}
+                  aria-label="查看将发送的历史内容"
+                  title="查看将发送的历史内容与附件"
+                  onClick={handleTogglePreview}
+                  className={cn(
+                    'inline-flex size-6 items-center justify-center rounded-md tx-fast cursor-pointer',
+                    previewOpen
+                      ? 'bg-primary/12 text-primary'
+                      : 'text-muted-foreground hover:bg-accent hover:text-foreground',
+                  )}
+                >
+                  <FileText className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+                </button>
+              ) : null}
+            </>
+          ) : null}
+
+          {!isReconciling ? (
             <button
               type="button"
-              data-slot="continuation-apply-suggestion-btn"
-              onClick={() => onApplyEmptyDraftSuggestion(suggestionText)}
-              className="shrink-0 rounded-md bg-primary/12 px-2 py-0.5 text-[11.5px] font-medium text-primary tx-fast cursor-pointer hover:bg-primary/20"
+              data-slot="continuation-cancel-btn"
+              disabled={isSending}
+              aria-label="取消切换"
+              title="取消切换"
+              onClick={handleCancel}
+              className="inline-flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-45"
             >
-              填入建议
+              <X className="size-3.5" strokeWidth={1.85} aria-hidden="true" />
             </button>
           ) : null}
         </div>
-      ) : null}
+      </DockedRimRow>
+    </div>
+  );
 
-      {/* 9. 脱敏错误与 L3 技术详情折叠区 */}
-      {errorText ? (
-        <div
-          role="alert"
-          data-slot="continuation-error-banner"
-          className="mt-2.5 space-y-1.5 rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-[12px] text-destructive"
-        >
-          <div className="flex items-start justify-between gap-2">
-            <div className="flex min-w-0 items-start gap-2">
-              <AlertTriangle className="mt-0.5 size-3.5 shrink-0" strokeWidth={1.8} aria-hidden="true" />
-              <span className="break-words">{errorText}</span>
-            </div>
-            {errorActionLabel && onErrorAction ? (
-              <button
-                type="button"
-                data-slot="continuation-error-action-btn"
-                onClick={onErrorAction}
-                className="shrink-0 rounded-md bg-card px-2 py-0.5 text-[11.5px] font-medium text-foreground tx-fast cursor-pointer hover:bg-accent"
-              >
-                {errorActionLabel}
-              </button>
-            ) : null}
-          </div>
-          {technicalDetail &&
-          (technicalDetail.code || technicalDetail.operationPrefix || technicalDetail.stage) ? (
-            <details
-              data-slot="continuation-technical-details"
-              className="text-[11px] text-muted-foreground"
-            >
-              <summary className="cursor-pointer select-none hover:text-foreground">
-                技术详情
-              </summary>
-              <div className="mt-1 space-y-0.5 font-mono text-[10.5px] select-text">
-                {technicalDetail.code ? <div>分类码：{technicalDetail.code}</div> : null}
-                {technicalDetail.operationPrefix ? (
-                  <div>操作前缀：{technicalDetail.operationPrefix}</div>
-                ) : null}
-                {technicalDetail.stage ? <div>阶段：{technicalDetail.stage}</div> : null}
-              </div>
-            </details>
-          ) : null}
-        </div>
-      ) : null}
+  if (bare) {
+    return dockContent;
+  }
 
-      {/* 10. 底部显式确认主动作行 */}
-      {!isReconciling ? (
-        <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
-          <p
-            data-slot="continuation-live-region"
-            role="status"
-            aria-live="polite"
-            className="min-w-0 flex-1 text-[11.5px] text-muted-foreground"
-          >
-            {submitInterceptHint ||
-              (selectedMode === null && isChoosing
-                ? '请先在上方选择接续方式后再发送。'
-                : !hasDraftOrAttachment && (selectedMode === 'full' || isReviewing)
-                  ? '请先在下方输入新消息或填入建议后再发送。'
-                  : liveAnnouncement)}
-          </p>
-          <button
-            ref={primaryButtonRef}
-            type="button"
-            data-slot="continuation-primary-btn"
-            disabled={primaryButtonDisabled}
-            onClick={handlePrimaryAction}
-            className="inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-lg bg-primary px-3.5 text-[12.5px] font-semibold text-primary-foreground tx-fast cursor-pointer hover:opacity-90 disabled:pointer-events-none disabled:opacity-45"
-          >
-            {isSending || isGenerating || isPreparingPreview ? (
-              <Loader2 className="size-3.5 spin-slow" aria-hidden="true" />
-            ) : null}
-            <span>{primaryButtonLabel}</span>
-          </button>
-        </div>
-      ) : null}
-    </section>
+  return (
+    <DockedRim
+      surface="glass"
+      tone={isReconciling ? 'amber' : showErrorBanner ? 'destructive' : 'default'}
+      className={className}
+    >
+      {dockContent}
+    </DockedRim>
   );
 });
 ContinuationConfirmDock.displayName = 'ContinuationConfirmDock';

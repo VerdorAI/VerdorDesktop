@@ -201,6 +201,7 @@ function makeSession(overrides: Partial<SessionSummary__Output> = {}): SessionSu
     accountId: 'default',
     accountLabel: '',
     workspaceId: '',
+    waitingForDecision: false,
     ...overrides,
   };
 }
@@ -885,7 +886,11 @@ describe('DESIGN.md §8 workbench UI refinements', () => {
       />,
     );
 
-    expect(html).toContain('data-layout="compact-headless"');
+    expect(html).toContain('data-layout="rail-dual-pane"');
+    expect(html).toContain('data-slot="provider-rail-active-bar"');
+    expect(html).toContain('data-slot="model-config-header"');
+    expect(html).toContain('data-slot="effort-cycle-trigger"');
+    expect(html).toContain('data-slot="model-config-footer-bar"');
     expect(html).toContain('data-slot="status-micro-badge"');
     expect(html).toContain('已就绪');
     expect(html).toContain('data-slot="speed-choice-btn"');

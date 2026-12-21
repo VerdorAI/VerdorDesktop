@@ -73,6 +73,8 @@ export interface TimelineSessionRecapVisibilityInput {
   readonly refreshError: string | null | undefined;
   /** 当前会话是否存在运行中回合或首条发送占位。 */
   readonly isTurnRunning: boolean;
+  /** 当前会话是否正处于等待用户回答（如 `ask_question`）的中间态。 */
+  readonly waitingForDecision?: boolean;
   /** 当前已提交时间线的最末回合 ID（用于屏蔽落后于最新轮次的旧回顾回闪）。 */
   readonly lastCommittedTurnId: string;
   /** 用户发送下一句后记录的已隐匿回顾标识键；当新回顾到达或手动刷新时自动解除。 */
@@ -142,7 +144,7 @@ export function computeRevertedTagIds(
 export function shouldShowTimelineSessionRecap(
   input: TimelineSessionRecapVisibilityInput,
 ): TimelineSessionRecapVisibility {
-  if (input.isTurnRunning) {
+  if (input.isTurnRunning || input.waitingForDecision) {
     return {
       visible: false,
       showRecapContent: false,
@@ -270,6 +272,13 @@ export const SessionRecapBar: React.FC<SessionRecapBarProps> = ({
       s.view.turnStatus === 'TURN_STATUS_RUNNING' ||
       Boolean(s.firstMessageBySession[sessionId])),
   );
+  const isWaitingForDecision = useSessionStore(
+    (s) =>
+      (s.pendingDecisionBySession[sessionId] ?? 0) > 0 ||
+      (s.activeSessionId === sessionId &&
+        (s.view.runtimeState?.waitingForDecision === true ||
+          s.view.session?.waitingForDecision === true)),
+  );
   const lastCommittedTurnId = useSessionStore((s) =>
     s.activeSessionId === sessionId && s.committedTurns.length > 0
       ? s.committedTurns[s.committedTurns.length - 1]!.turnId
@@ -359,6 +368,7 @@ export const SessionRecapBar: React.FC<SessionRecapBarProps> = ({
     refreshing: Boolean(model?.refreshing),
     refreshError: model?.refreshError ?? null,
     isTurnRunning,
+    waitingForDecision: isWaitingForDecision,
     lastCommittedTurnId,
     dismissedRecapKey: effectiveDismissedRecapKey,
   });

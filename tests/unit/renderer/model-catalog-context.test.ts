@@ -33,9 +33,11 @@ import {
   type SessionViewState,
 } from '@/entities/timeline';
 import {
+  ANTIGRAVITY_GOOGLE_MAX_CONTEXT_WINDOW,
   collectModelMetadataQueries,
   enrichConfigOptionsWithResolvedMetadata,
   formatContextBadgeText,
+  isAntigravityGoogleModel,
   resolveActiveModelMetadata,
   type SessionConfigOption,
 } from '@/features/composer/providerCatalog';
@@ -581,5 +583,143 @@ describe('Model Catalog Resolution & Context Window Accuracy', () => {
     expect(unmatchedMeta?.contextWindow).toBe(0);
     expect(unmatchedMeta?.matchSource).toBe('');
     expect(unmatchedMeta?.candidates).toEqual([candidate]);
+  });
+
+  it('caps Antigravity Google models to 512K (524,288) while keeping Claude and direct Google at 1M', () => {
+    expect(isAntigravityGoogleModel('antigravity', 'gemini-4-neon', 'google')).toBe(true);
+    expect(isAntigravityGoogleModel('antigravity', 'Orchestrator (Neon)', '')).toBe(true);
+    expect(isAntigravityGoogleModel('antigravity', 'claude-sonnet-4-6', 'anthropic')).toBe(false);
+    expect(isAntigravityGoogleModel('antigravity', 'claude-sonnet-5@default', 'google-vertex')).toBe(false);
+    expect(isAntigravityGoogleModel('google', 'gemini-4-neon', 'google')).toBe(false);
+
+    // 1. 历史快照残留 1,048,576 时，Antigravity Google 模型立即可收敛为 524,288
+    const agyGoogleUsage = deriveEffectiveContextWindowUsage({
+      providerId: 'antigravity',
+      modelId: 'gemini-4-neon',
+      contextWindow: {
+        usedTokens: 128_848,
+        maxTokens: 1_048_576,
+        inputTokens: 27_056,
+        outputTokens: 2_713,
+        thoughtTokens: 2_070,
+        cacheReadTokens: 99_079,
+        cacheWriteTokens: 0,
+        compacted: false,
+      },
+      resolvedModelMeta: {
+        providerId: 'antigravity',
+        modelId: 'gemini-4-neon',
+        displayName: 'Gemini Neon',
+        contextWindow: 1_048_576,
+        maxOutputTokens: 65_536,
+        reasoning: true,
+        reasoningEfforts: ['low', 'medium', 'high'],
+        attachment: true,
+        toolCall: true,
+        structuredOutput: true,
+        inputModalities: ['text', 'image'],
+        outputModalities: ['text'],
+        matchedProvider: 'google',
+        matchSource: 'catalog_auto',
+      },
+    });
+    expect(agyGoogleUsage.maxTokens).toBe(ANTIGRAVITY_GOOGLE_MAX_CONTEXT_WINDOW);
+    expect(agyGoogleUsage.usedTokens).toBe(128_848);
+
+    // 2. Antigravity 下的 Claude 保持 1M 不被 512K 误限
+    const agyClaudeUsage = deriveEffectiveContextWindowUsage({
+      providerId: 'antigravity',
+      modelId: 'claude-sonnet-4-6',
+      contextWindow: {
+        usedTokens: 128_848,
+        maxTokens: 1_000_000,
+        inputTokens: 27_056,
+        outputTokens: 2_713,
+        thoughtTokens: 0,
+        cacheReadTokens: 99_079,
+        cacheWriteTokens: 0,
+        compacted: false,
+      },
+      resolvedModelMeta: {
+        providerId: 'antigravity',
+        modelId: 'claude-sonnet-4-6',
+        displayName: 'Claude Sonnet 4.6',
+        contextWindow: 1_000_000,
+        maxOutputTokens: 64_000,
+        reasoning: true,
+        reasoningEfforts: ['low', 'medium', 'high'],
+        attachment: true,
+        toolCall: true,
+        structuredOutput: true,
+        inputModalities: ['text', 'image'],
+        outputModalities: ['text'],
+        matchedProvider: 'anthropic',
+        matchSource: 'catalog_auto',
+      },
+    });
+    expect(agyClaudeUsage.maxTokens).toBe(1_000_000);
+
+    // 3. enrichConfigOptionsWithResolvedMetadata 与 resolveActiveModelMetadata 同步收敛 Antigravity Google 为 524,288
+    const resolvedByKey = new Map([
+      [
+        'antigravity::gemini-4-neon',
+        {
+          queryProviderId: 'antigravity',
+          queryModelId: 'gemini-4-neon',
+          matched: true,
+          matchedProvider: 'google',
+          matchSource: 'catalog_auto',
+          catalogRef: 'google/gemini-4-neon',
+          candidates: [],
+          model: {
+            id: 'gemini-4-neon',
+            name: 'Gemini Neon',
+            contextWindow: '1048576',
+            maxTokens: '65536',
+            inputLimit: '1048576',
+            reasoning: true,
+            reasoningEfforts: ['low', 'medium', 'high'],
+            attachment: true,
+            toolCall: true,
+            structuredOutput: true,
+            input: ['text', 'image'],
+            output: ['text'],
+            canonicalId: 'google/gemini-4-neon',
+            api: '',
+            baseUrl: '',
+            cost: null,
+            catalogRef: 'google/gemini-4-neon',
+            matchSource: 'catalog_auto',
+            cachedContextWindow: '0',
+            status: '',
+          },
+        },
+      ],
+    ]);
+    const enrichedOpts = enrichConfigOptionsWithResolvedMetadata(
+      [
+        {
+          id: 'model',
+          name: '模型',
+          category: 'model',
+          kind: 'select',
+          currentValue: 'gemini-4-neon',
+          choices: [{ value: 'gemini-4-neon', label: 'Gemini Neon' }],
+        },
+      ],
+      resolvedByKey,
+      'antigravity',
+    );
+    expect(enrichedOpts[0]?.choices?.[0]?.contextWindow).toBe(ANTIGRAVITY_GOOGLE_MAX_CONTEXT_WINDOW);
+    expect(enrichedOpts[0]?.choices?.[0]?.meta).not.toContain('1M');
+
+    const activeMeta = resolveActiveModelMetadata({
+      configOptions: enrichedOpts,
+      fallbackProviderId: 'antigravity',
+      modelId: 'gemini-4-neon',
+      resolvedByKey,
+    });
+    expect(activeMeta?.contextWindow).toBe(ANTIGRAVITY_GOOGLE_MAX_CONTEXT_WINDOW);
+    expect(activeMeta?.inputLimit).toBe(ANTIGRAVITY_GOOGLE_MAX_CONTEXT_WINDOW);
   });
 });

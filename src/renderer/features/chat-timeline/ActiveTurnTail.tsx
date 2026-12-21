@@ -57,6 +57,7 @@ export const ActiveTurnTail = React.memo(function ActiveTurnTail({
   const capabilities = useSessionStore((s) => s.view.capabilities);
   const lastFrameReceivedUnixMs = useSessionStore((s) => s.view.lastFrameReceivedUnixMs);
   const latestTurnUsage = useSessionStore((s) => s.view.latestTurnUsage);
+  const harnessState = useSessionStore((s) => s.view.runtimeState?.harnessState ?? null);
 
   const blockedQuestionToolIds = React.useMemo(() => {
     const ids = new Set<string>();
@@ -80,9 +81,10 @@ export const ActiveTurnTail = React.memo(function ActiveTurnTail({
         pendingApprovals,
         lastFrameReceivedUnixMs,
         latestTurnUsage,
+        harnessState,
         nowMs,
       }),
-    [activeTurn, lastFrameReceivedUnixMs, latestTurnUsage, nowMs, pendingApprovals],
+    [activeTurn, harnessState, lastFrameReceivedUnixMs, latestTurnUsage, nowMs, pendingApprovals],
   );
 
   // 追踪最近一次观测到的活跃轮次 ID 与轮次内用户消息数：新轮次落盘或轮次内 steer 注入用户话语时强制置底。

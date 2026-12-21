@@ -357,6 +357,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ activityBar, class
   ]);
 
   const capabilities = getPlatformCapabilities();
+  const isElectron = capabilities.runtime === 'electron';
   const trimmedSearch = searchQuery.trim();
   const isSearching = trimmedSearch.length > 0;
 
@@ -954,7 +955,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ activityBar, class
                     {activityBar}
                     <div
                       className={cn(
-                        'verdor-drag-region absolute top-0 right-0 flex h-[52px] items-center justify-end pr-3 z-[var(--z-local-float)]',
+                        'verdor-drag-region absolute top-0 right-0 flex items-center justify-end pr-3 z-[var(--z-local-float)]',
+                        isElectron ? 'h-[52px]' : 'h-12',
                         activityBar ? 'left-[52px]' : 'left-0',
                       )}
                       style={

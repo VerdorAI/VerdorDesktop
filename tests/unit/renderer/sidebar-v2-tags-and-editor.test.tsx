@@ -93,6 +93,7 @@ function makeSession(overrides: Partial<SessionSummary__Output> = {}): SessionSu
     accountId: 'default',
     accountLabel: '',
     workspaceId: '',
+    waitingForDecision: false,
     ...overrides,
   };
 }
@@ -209,7 +210,7 @@ describe('Sidebar v2 (design/0007 + design/0027): 3-tier grouping, readSeq persi
     expect(sections[3].items.map((i) => i.session.sessionId)).toEqual(['s-week']);
     expect(sections[4].items.map((i) => i.session.sessionId)).toEqual(['s-earlier']);
 
-    // 非审批通道时间线未完成 ask_question 工具调用可稳定识别为待决策
+    // 非审批通道时间线 ask_question 工具调用（包含流式运行中与非阻塞已暂停未作答两种中间态）均稳定识别为待决策
     const askTurn: TimelineTurn = {
       turnId: 'turn-ask',
       status: 'running',
@@ -237,18 +238,58 @@ describe('Sidebar v2 (design/0007 + design/0027): 3-tier grouping, readSeq persi
       ],
     };
     expect(hasPendingTimelineDecision([], askTurn)).toBe(true);
+    // 非阻塞 ask_question 回合暂停（status='completed' 但 output 为空未作答）仍属于等待用户处理的中间态
     expect(
       hasPendingTimelineDecision(
         [
           {
             ...askTurn,
             status: 'completed',
-            items: [{ ...askTurn.items[0]!, status: 'completed' } as never],
+            items: [{ ...askTurn.items[0]!, status: 'completed', output: '' } as never],
+          },
+        ],
+        null,
+      ),
+    ).toBe(true);
+    // 一旦 output 包含已作答回执，则解除待决策态
+    expect(
+      hasPendingTimelineDecision(
+        [
+          {
+            ...askTurn,
+            status: 'completed',
+            items: [
+              {
+                ...askTurn.items[0]!,
+                status: 'completed',
+                output: JSON.stringify({ answers: { '是否继续部署？': '继续' } }),
+              } as never,
+            ],
           },
         ],
         null,
       ),
     ).toBe(false);
+
+    // 后台会话摘要携带 waitingForDecision=true（即使 turnStatus=TURN_STATUS_COMPLETED 且已读）仍必须进入「需处理」并亮黄色指示器
+    const bgAskSections = buildSidebarStatusSections({
+      sessions: [
+        makeSession({
+          sessionId: 's-bg-ask',
+          title: '后台等待问答会话',
+          turnStatus: 'TURN_STATUS_COMPLETED',
+          latestSeq: '15',
+          waitingForDecision: true,
+          updatedUnixMs: String(nowMs - 30_000),
+        }),
+      ],
+      activeSessionId: 's-other',
+      sessionReadSeq: { 's-bg-ask': 15 },
+      nowUnixMs: nowMs,
+    });
+    expect(bgAskSections).toHaveLength(1);
+    expect(bgAskSections[0].id).toBe('attention');
+    expect(bgAskSections[0].items[0].indicator).toBe('approval_needed');
   });
 
   it('keeps read state stable across restarts via remote lastReadSeq and batch mark-all-read', () => {
@@ -716,5 +757,97 @@ describe('Sidebar v2 (design/0007 + design/0027): 3-tier grouping, readSeq persi
     }));
     useSessionStore.getState().openNewSessionDraft();
     expect(useUiStore.getState().sessionReadSeq['s-b']).toBe(24);
+  });
+
+  it('tracks background ask_question waitingForDecision via sessionChanged notices without being cleared by title updates', () => {
+    const nowMs = Date.now();
+    const bgSession = makeSession({
+      sessionId: 's-bg-question',
+      title: '部署确认会话',
+      turnStatus: 'TURN_STATUS_RUNNING',
+      latestSeq: '10',
+      updatedUnixMs: String(nowMs - 5_000),
+    });
+
+    setVerdorClientForTests({
+      listSessions: vi.fn(async () => [
+        { ...bgSession, turnStatus: 'TURN_STATUS_COMPLETED', latestSeq: '12', waitingForDecision: true },
+      ]),
+    } as unknown as VerdorClient);
+
+    useSessionStore.setState({
+      sessions: [bgSession],
+      activeSessionId: 's-other',
+    });
+
+    // 1. 后台会话触发非阻塞 ask_question 并结算：立刻亮起黄色「需处理」
+    useSessionStore.getState().handleNotice({
+      noticeId: 'n-ask-1',
+      timestampUnixMs: String(nowMs),
+      payload: 'sessionChanged',
+      sessionChanged: {
+        sessionId: 's-bg-question',
+        action: 'turn_settled',
+        title: '部署确认会话',
+        turnStatus: 'TURN_STATUS_COMPLETED',
+        latestSeq: '12',
+        spawnedBySessionId: '',
+        previewSummary: '请选择目标环境',
+        errorSummary: '',
+        waitingForDecision: true,
+      },
+    });
+    expect(useSessionStore.getState().pendingDecisionBySession['s-bg-question']).toBe(1);
+    expect(useSessionStore.getState().sessions[0]?.waitingForDecision).toBe(true);
+
+    const attentionSections = buildSidebarStatusSections({
+      sessions: useSessionStore.getState().sessions,
+      activeSessionId: 's-other',
+      pendingDecisionBySession: useSessionStore.getState().pendingDecisionBySession,
+      sessionReadSeq: { 's-bg-question': 12 },
+      nowUnixMs: nowMs,
+    });
+    expect(attentionSections[0]?.id).toBe('attention');
+    expect(attentionSections[0]?.items[0]?.indicator).toBe('approval_needed');
+
+    // 2. 重命名广播 updated(waitingForDecision=false) 绝不可误清待回答状态
+    useSessionStore.getState().handleNotice({
+      noticeId: 'n-rename-1',
+      timestampUnixMs: String(nowMs + 100),
+      payload: 'sessionChanged',
+      sessionChanged: {
+        sessionId: 's-bg-question',
+        action: 'updated',
+        title: '生产部署确认',
+        turnStatus: 'TURN_STATUS_COMPLETED',
+        latestSeq: '12',
+        spawnedBySessionId: '',
+        previewSummary: '',
+        errorSummary: '',
+        waitingForDecision: false,
+      },
+    });
+    expect(useSessionStore.getState().sessions[0]?.title).toBe('生产部署确认');
+    expect(useSessionStore.getState().pendingDecisionBySession['s-bg-question']).toBe(1);
+
+    // 3. 用户直接打字回复开启新回合（turn_started）：立刻清零等待态
+    useSessionStore.getState().handleNotice({
+      noticeId: 'n-reply-1',
+      timestampUnixMs: String(nowMs + 200),
+      payload: 'sessionChanged',
+      sessionChanged: {
+        sessionId: 's-bg-question',
+        action: 'turn_started',
+        title: '生产部署确认',
+        turnStatus: 'TURN_STATUS_RUNNING',
+        latestSeq: '13',
+        spawnedBySessionId: '',
+        previewSummary: '',
+        errorSummary: '',
+        waitingForDecision: false,
+      },
+    });
+    expect(useSessionStore.getState().pendingDecisionBySession['s-bg-question']).toBeUndefined();
+    expect(useSessionStore.getState().sessions[0]?.waitingForDecision).toBe(false);
   });
 });

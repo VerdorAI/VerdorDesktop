@@ -14,6 +14,17 @@ import type {
   UsageMetricsDto,
   UsageTimeRangeKey,
 } from '@shared/types/index';
+import {
+  QUOTA_AUTO_POLL_INTERVAL_MS,
+  QUOTA_MANUAL_REFRESH_COOLDOWN_MS,
+  QUOTA_OPEN_AUTO_REFRESH_AGE_MS,
+} from '@/stores/usage.store';
+
+export {
+  QUOTA_AUTO_POLL_INTERVAL_MS,
+  QUOTA_MANUAL_REFRESH_COOLDOWN_MS,
+  QUOTA_OPEN_AUTO_REFRESH_AGE_MS,
+};
 
 // ==============================
 // 导出语义元数据类型
@@ -440,13 +451,33 @@ export function selectRepresentativeQuotaSummary(params: {
     }
   }
 
-  const matchedGrouped = normModel
+  let matchedGrouped = normModel
     ? groupedWindows.filter((w) =>
         w.applicableModelIds.some((id) => id.trim().toLowerCase() === normModel),
       )
     : [];
 
-  // 存在模型分组且当前模型未精确命中任何分组时，绝不按名称子串猜测，回落「查看额度」。
+  // Antigravity 分组匹配规则：若服务端未返回精确 applicableModelIds（或未精确命中），
+  // 只要当前模型匹配 Claude 就归入 Claude 额度组，否则一律归入 Gemini 额度组。
+  const isAntigravity =
+    snapshot.providerId.trim().toLowerCase() === 'antigravity' ||
+    snapshot.harnessKind === 'HARNESS_KIND_ANTIGRAVITY';
+  if (isAntigravity && groupedWindows.length > 0 && matchedGrouped.length === 0) {
+    const isClaudeGroup = (w: QuotaWindowDto) =>
+      `${w.groupId} ${w.scopeModel} ${w.label}`.toLowerCase().includes('claude');
+    const isGeminiGroup = (w: QuotaWindowDto) =>
+      `${w.groupId} ${w.scopeModel} ${w.label}`.toLowerCase().includes('gemini');
+    const hasExplicitModelMap = groupedWindows.some((w) => w.applicableModelIds.length > 0);
+    if (normModel) {
+      matchedGrouped = normModel.includes('claude')
+        ? groupedWindows.filter(isClaudeGroup)
+        : groupedWindows.filter(isGeminiGroup);
+    } else if (!hasExplicitModelMap) {
+      matchedGrouped = groupedWindows.filter(isGeminiGroup);
+    }
+  }
+
+  // 存在模型分组且当前模型未命中任何分组时，绝不按无依据子串猜组，回落「查看额度」。
   if (groupedWindows.length > 0 && matchedGrouped.length === 0 && publicWindows.length === 0) {
     return { kind: 'inspect_groups', label: '查看额度', planLabel };
   }
@@ -545,6 +576,43 @@ export function formatFreshness(fetchedAtUnixMs: number, nowMs = Date.now()): st
 export function formatCooldownMinutes(cooldownUntilUnixMs: number, nowMs = Date.now()): number {
   if (!Number.isFinite(cooldownUntilUnixMs) || cooldownUntilUnixMs <= nowMs) return 0;
   return Math.max(1, Math.ceil((cooldownUntilUnixMs - nowMs) / 60_000));
+}
+
+/**
+ * 计算单个助手距离下次允许手动点击刷新的剩余毫秒数：
+ * 同时遵守 1 分钟人工刷新间隔与服务端下发的硬冷却/429 退避截止时间（取较晚者）。
+ */
+export function resolveManualRefreshCooldownMs(
+  snapshot:
+    | Pick<ProviderQuotaSnapshotDto, 'fetchedAtUnixMs' | 'cooldownUntilUnixMs'>
+    | null
+    | undefined,
+  nowMs = Date.now(),
+): number {
+  if (!snapshot) return 0;
+  const minManualUntil =
+    Number.isFinite(snapshot.fetchedAtUnixMs) && snapshot.fetchedAtUnixMs > 0
+      ? snapshot.fetchedAtUnixMs + QUOTA_MANUAL_REFRESH_COOLDOWN_MS
+      : 0;
+  const serverUntil =
+    Number.isFinite(snapshot.cooldownUntilUnixMs) && snapshot.cooldownUntilUnixMs > 0
+      ? snapshot.cooldownUntilUnixMs
+      : 0;
+  const effectiveUntil = Math.max(minManualUntil, serverUntil);
+  return effectiveUntil > nowMs ? effectiveUntil - nowMs : 0;
+}
+
+/**
+ * 将剩余冷却毫秒数格式化为紧凑或完整中文倒计时（`< 60s` 按秒展示，`>= 60s` 按分钟向上取整）。
+ */
+export function formatCooldownRemaining(remainingMs: number, compact = false): string {
+  if (!Number.isFinite(remainingMs) || remainingMs <= 0) return '';
+  if (remainingMs < 60_000) {
+    const secs = Math.max(1, Math.ceil(remainingMs / 1000));
+    return compact ? `${secs}s` : `${secs} 秒`;
+  }
+  const mins = Math.max(1, Math.ceil(remainingMs / 60_000));
+  return compact ? `${mins}m` : `${mins} 分钟`;
 }
 
 /**

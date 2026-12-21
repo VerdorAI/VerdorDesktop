@@ -789,6 +789,7 @@ describe('Composer V2 (design/0019 · Wave 1C)', () => {
             accountId: 'default',
             accountLabel: '',
             workspaceId: '',
+            waitingForDecision: false,
           },
           turnStatus: 'TURN_STATUS_RUNNING',
           contextWindow: {

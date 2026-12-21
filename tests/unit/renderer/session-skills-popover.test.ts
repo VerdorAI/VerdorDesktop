@@ -944,6 +944,7 @@ describe('SessionSkillsPopover (Wave 2A)', () => {
           accountId: 'default',
           accountLabel: '',
           workspaceId: '',
+          waitingForDecision: false,
         },
       },
     });

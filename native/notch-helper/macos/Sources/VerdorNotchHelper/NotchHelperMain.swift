@@ -9,6 +9,10 @@ import Foundation
 enum VerdorNotchHelperMain {
     @MainActor
     private static var screenObserver: NSObjectProtocol?
+    @MainActor
+    private static var spaceObserver: NSObjectProtocol?
+    @MainActor
+    private static var activateAppObserver: NSObjectProtocol?
 
     @MainActor
     static func main() {
@@ -24,7 +28,27 @@ enum VerdorNotchHelperMain {
             queue: .main
         ) { _ in
             Task { @MainActor in
-                controller.refreshGeometry(notifyHost: true)
+                controller.handleScreenParametersChanged()
+            }
+        }
+
+        spaceObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.activeSpaceDidChangeNotification,
+            object: nil,
+            queue: .main
+        ) { _ in
+            Task { @MainActor in
+                controller.handleActiveSpaceChanged()
+            }
+        }
+
+        activateAppObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification,
+            object: nil,
+            queue: .main
+        ) { _ in
+            Task { @MainActor in
+                controller.handleActiveApplicationChanged()
             }
         }
 
@@ -45,10 +69,7 @@ enum VerdorNotchHelperMain {
             }
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
-                    if let observer = screenObserver {
-                        NotificationCenter.default.removeObserver(observer)
-                        screenObserver = nil
-                    }
+                    removeObservers()
                     controller.teardown()
                     NSApplication.shared.terminate(nil)
                 }
@@ -56,6 +77,22 @@ enum VerdorNotchHelperMain {
         }
 
         app.run()
+    }
+
+    @MainActor
+    private static func removeObservers() {
+        if let observer = screenObserver {
+            NotificationCenter.default.removeObserver(observer)
+            screenObserver = nil
+        }
+        if let observer = spaceObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(observer)
+            spaceObserver = nil
+        }
+        if let observer = activateAppObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(observer)
+            activateAppObserver = nil
+        }
     }
 
     @MainActor

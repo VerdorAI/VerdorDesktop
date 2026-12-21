@@ -208,7 +208,7 @@ describe('剩余额度与极简对话底栏（design/0066 · plan/0069）', () =
     expect(unmatchedChatHtml).not.toContain('data-slot="context-strip-window-percent"');
     expect(unmatchedChatHtml).not.toContain('data-slot="context-strip-window-ring"');
 
-    // Antigravity 分组未确认模型归属时显示「查看额度」而非跨组猜测
+    // Antigravity 分组按「匹配 Claude 归 Claude，其余一律归 Gemini」精准归属额度组
     const now = Date.now();
     useUsageStore.setState({
       snapshotsByProvider: {
@@ -253,15 +253,26 @@ describe('剩余额度与极简对话底栏（design/0066 · plan/0069）', () =
         }),
       },
     });
-    const agyHtml = renderToStaticMarkup(
+    const agyGeminiHtml = renderToStaticMarkup(
       React.createElement(SessionContextStrip, {
         mode: 'welcome',
         providerId: 'antigravity',
-        modelId: 'gemini-2.5-pro',
+        modelId: 'gemini-4-neon',
       }),
     );
-    expect(agyHtml).toContain('查看额度');
-    expect(agyHtml).not.toContain('剩余 4%');
+    expect(agyGeminiHtml).toContain('72%');
+    expect(agyGeminiHtml).not.toContain('查看额度');
+    expect(agyGeminiHtml).not.toContain('剩余 4%');
+
+    const agyClaudeHtml = renderToStaticMarkup(
+      React.createElement(SessionContextStrip, {
+        mode: 'welcome',
+        providerId: 'antigravity',
+        modelId: 'claude-opus-4-6',
+      }),
+    );
+    expect(agyClaudeHtml).toContain('4%');
+    expect(agyClaudeHtml).not.toContain('查看额度');
 
     // 旧版 Daemon 降级时隐藏入口
     useUsageStore.setState({ unsupportedByOldDaemon: true });

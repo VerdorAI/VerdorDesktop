@@ -1059,6 +1059,7 @@ export class WebStreamHub {
       ...(req.providerId ? { providerId: req.providerId } : {}),
       ...(req.accountId ? { accountId: req.accountId } : {}),
       ...(req.workspaceId ? { workspaceId: req.workspaceId } : {}),
+      ...(req.deferHarnessOpen ? { deferHarnessOpen: true } : {}),
     });
 
     try {
@@ -2212,6 +2213,11 @@ export function normalizeNoticeFrame(
           ...changed,
           sessionId: String(changed.sessionId ?? changed.session_id ?? ''),
           spawnedBySessionId: String(changed.spawnedBySessionId ?? changed.spawned_by_session_id ?? ''),
+          turnStatus: changed.turnStatus ?? changed.turn_status ?? 'TURN_STATUS_UNSPECIFIED',
+          latestSeq: String(changed.latestSeq ?? changed.latest_seq ?? '0'),
+          previewSummary: String(changed.previewSummary ?? changed.preview_summary ?? ''),
+          errorSummary: String(changed.errorSummary ?? changed.error_summary ?? ''),
+          waitingForDecision: Boolean(changed.waitingForDecision ?? changed.waiting_for_decision),
         };
       } else if (camelKey === 'subSessionChanged') {
         const sub = val as Record<string, unknown>;

@@ -12,9 +12,14 @@ import {
 } from '@shared/types/index';
 import {
   computeRemainingPercent,
+  formatCooldownRemaining,
   formatQuotaWindowLabel,
   formatRemainingPercent,
   groupQuotaWindows,
+  QUOTA_AUTO_POLL_INTERVAL_MS,
+  QUOTA_MANUAL_REFRESH_COOLDOWN_MS,
+  QUOTA_OPEN_AUTO_REFRESH_AGE_MS,
+  resolveManualRefreshCooldownMs,
   selectRepresentativeQuotaSummary,
 } from '@/features/usage/usageHelpers';
 import { setVerdorClientForTests } from '@/platform/runtime';
@@ -239,6 +244,88 @@ describe('Usage 剩余额度契约归一化与边界格式化（plan/0069）', (
       label: '查看额度',
     });
   });
+
+  it('Antigravity 无 applicableModelIds 时：匹配 Claude 走 Claude 额度组，其余一律走 Gemini 额度组', () => {
+    const unmappedWindows: QuotaWindowDto[] = [
+      makeWindow({
+        windowId: 'gemini_models:7d',
+        label: '7 天',
+        scopeModel: 'Gemini Models',
+        groupId: 'gemini_models',
+        usedPercent: 49,
+        windowDurationMins: 10080,
+        applicableModelIds: [],
+      }),
+      makeWindow({
+        windowId: 'gemini_models:5h',
+        label: '5 小时',
+        scopeModel: 'Gemini Models',
+        groupId: 'gemini_models',
+        usedPercent: 0,
+        windowDurationMins: 300,
+        applicableModelIds: [],
+      }),
+      makeWindow({
+        windowId: 'claude_and_gpt_models:7d',
+        label: '7 天',
+        scopeModel: 'Claude and GPT models',
+        groupId: 'claude_and_gpt_models',
+        usedPercent: 15,
+        windowDurationMins: 10080,
+        applicableModelIds: [],
+      }),
+      makeWindow({
+        windowId: 'claude_and_gpt_models:5h',
+        label: '5 小时',
+        scopeModel: 'Claude and GPT models',
+        groupId: 'claude_and_gpt_models',
+        usedPercent: 0,
+        windowDurationMins: 300,
+        applicableModelIds: [],
+      }),
+    ];
+    const agySnap = makeSnapshot({
+      providerId: 'antigravity',
+      harnessKind: 'HARNESS_KIND_ANTIGRAVITY',
+      displayName: 'Google Antigravity',
+      planLabel: 'Google AI Ultra',
+      windows: unmappedWindows,
+    });
+
+    // 1. Gemini Neon / 非 Claude 模型 -> 命中 Gemini Models 组最紧窗口（7 天剩余 51%）
+    const neonSummary = selectRepresentativeQuotaSummary({
+      snapshot: agySnap,
+      modelId: 'Gemini Neon',
+    });
+    expect(neonSummary.kind).toBe('window');
+    if (neonSummary.kind === 'window') {
+      expect(neonSummary.window.windowId).toBe('gemini_models:7d');
+      expect(neonSummary.remainingPercent).toBe(51);
+      expect(neonSummary.windowLabel).toBe('7 天');
+    }
+
+    // 2. 匹配 Claude -> 命中 Claude and GPT models 组最紧窗口（7 天剩余 85%）
+    const claudeSummary = selectRepresentativeQuotaSummary({
+      snapshot: agySnap,
+      modelId: 'claude-opus-4-6',
+    });
+    expect(claudeSummary.kind).toBe('window');
+    if (claudeSummary.kind === 'window') {
+      expect(claudeSummary.window.windowId).toBe('claude_and_gpt_models:7d');
+      expect(claudeSummary.remainingPercent).toBe(85);
+    }
+
+    // 3. 未知模型名称（非 Claude）或未传 modelId -> 兜底 Gemini Models 组
+    const fallbackSummary = selectRepresentativeQuotaSummary({
+      snapshot: agySnap,
+      modelId: 'orchestrator-neon',
+    });
+    expect(fallbackSummary.kind).toBe('window');
+    if (fallbackSummary.kind === 'window') {
+      expect(fallbackSummary.window.windowId).toBe('gemini_models:7d');
+      expect(fallbackSummary.remainingPercent).toBe(51);
+    }
+  });
 });
 
 describe('useUsageStore 首条消息前按需拉取与账号变更立即失效（plan/0069）', () => {
@@ -357,5 +444,76 @@ describe('useUsageStore 首条消息前按需拉取与账号变更立即失效�
     expect(state.snapshotsByProvider['codex']).toBeUndefined();
     expect(state.quotaAlertsByProvider['codex']).toBeUndefined();
     expect(state.snapshotsByProvider['antigravity']?.providerId).toBe('antigravity');
+  });
+
+  it('缓存超过 5 分钟后 ensureProviderQuota 自动刷新，5 分钟内直接命中缓存；1 分钟手动刷新冷却与 429 退避准确生效', async () => {
+    setActiveNode('node-a');
+    expect(QUOTA_AUTO_POLL_INTERVAL_MS).toBe(30 * 60 * 1000);
+    expect(QUOTA_OPEN_AUTO_REFRESH_AGE_MS).toBe(5 * 60 * 1000);
+    expect(QUOTA_MANUAL_REFRESH_COOLDOWN_MS).toBe(60 * 1000);
+
+    const now = Date.now();
+    // 1. 距上次拉取 3 分钟（未满 5 分钟，且无冷却）：自动检查命中缓存，不发 RPC
+    const freshSnap = makeSnapshot({
+      providerId: 'antigravity',
+      fetchedAtUnixMs: now - 3 * 60_000,
+      cooldownUntilUnixMs: now - 2 * 60_000,
+    });
+    useUsageStore.setState({ snapshotsByProvider: { antigravity: freshSnap } });
+
+    const refreshProviderQuota = vi.fn(async () => ({
+      providers: [
+        makeSnapshot({
+          providerId: 'antigravity',
+          fetchedAtUnixMs: now,
+          cooldownUntilUnixMs: now + 60_000,
+          windows: [makeWindow({ usedPercent: 18, resetsAtUnixMs: now + 3_600_000 })],
+        }),
+      ],
+      refreshedCount: 1,
+      skippedCooldownCount: 0,
+    }));
+    setVerdorClientForTests({ refreshProviderQuota } as unknown as VerdorClient);
+
+    await useUsageStore.getState().ensureProviderQuota('antigravity');
+    expect(refreshProviderQuota).toHaveBeenCalledTimes(0);
+
+    // 2. 距上次拉取超过 5 分钟：打开浮卡或页面时自动触发非强制刷新
+    const staleSnap = makeSnapshot({
+      providerId: 'antigravity',
+      fetchedAtUnixMs: now - 5 * 60_000 - 1_000,
+      cooldownUntilUnixMs: now - 4 * 60_000,
+    });
+    useUsageStore.setState({ snapshotsByProvider: { antigravity: staleSnap } });
+
+    const updated = await useUsageStore.getState().ensureProviderQuota('antigravity');
+    expect(refreshProviderQuota).toHaveBeenCalledTimes(1);
+    expect(refreshProviderQuota).toHaveBeenCalledWith({ providerId: 'antigravity', force: false });
+    expect(updated?.windows[0]?.usedPercent).toBe(18);
+
+    // 3. 1 分钟内禁止手动刷新并给出秒级倒计时；超过 1 分钟且无 429 退避立即解锁
+    const rem30s = resolveManualRefreshCooldownMs(
+      { fetchedAtUnixMs: now - 30_000, cooldownUntilUnixMs: now - 10_000 },
+      now,
+    );
+    expect(rem30s).toBe(30_000);
+    expect(formatCooldownRemaining(rem30s, true)).toBe('30s');
+    expect(formatCooldownRemaining(rem30s, false)).toBe('30 秒');
+
+    expect(
+      resolveManualRefreshCooldownMs(
+        { fetchedAtUnixMs: now - 61_000, cooldownUntilUnixMs: now - 1_000 },
+        now,
+      ),
+    ).toBe(0);
+
+    // 4. 服务端 429 退避（5 分钟）优先于 1 分钟手动冷却
+    const rem429 = resolveManualRefreshCooldownMs(
+      { fetchedAtUnixMs: now - 90_000, cooldownUntilUnixMs: now + 4 * 60_000 },
+      now,
+    );
+    expect(rem429).toBe(4 * 60_000);
+    expect(formatCooldownRemaining(rem429, true)).toBe('4m');
+    expect(formatCooldownRemaining(rem429, false)).toBe('4 分钟');
   });
 });

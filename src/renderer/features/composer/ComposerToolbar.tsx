@@ -225,7 +225,7 @@ export function ComposerToolbar({
   const supportsImage = activeProvider.capabilities.supportsMultimodalImage;
 
   const sendTooltip = hasPendingContinuation
-    ? '请先在上方接续面板确认后再发送'
+    ? '切换渠道并发送 (Enter)'
     : isTurnRunning
       ? runningMode === 'steer'
         ? isLocalQueueMode
@@ -666,7 +666,7 @@ export function ComposerToolbar({
               type="button"
               onClick={onSubmit}
               disabled={submitDisabled && !hasPendingContinuation}
-              aria-label={hasPendingContinuation ? '请在上方确认切换渠道后发送' : '发送'}
+              aria-label={hasPendingContinuation ? '切换渠道并发送' : '发送'}
               data-slot="composer-send-btn"
               data-continuation-intercept={hasPendingContinuation ? 'true' : undefined}
               className={cn(

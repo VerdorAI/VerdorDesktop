@@ -159,8 +159,8 @@ const RepoMultiSelectList: React.FC<RepoMultiSelectListProps> = ({
   };
 
   return (
-    <div className="space-y-2">
-      <div className="flex items-center justify-between gap-2">
+    <div className="min-w-0 space-y-2">
+      <div className="flex min-w-0 items-center justify-between gap-2">
         <span className="font-mono text-[11px] text-muted-foreground">
           已选 {selectedIds.size} 项
         </span>
@@ -171,7 +171,7 @@ const RepoMultiSelectList: React.FC<RepoMultiSelectListProps> = ({
             setInlineAddOpen((v) => !v);
             setInlineError(null);
           }}
-          className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-md px-2 text-[12px] font-medium text-primary tx-fast hover:bg-primary/10"
+          className="inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-md px-2 text-[12px] font-medium text-primary tx-fast hover:bg-primary/10"
         >
           <FolderPlus className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
           <span>{inlineAddOpen ? '收起添加' : '添加本地项目…'}</span>
@@ -181,7 +181,7 @@ const RepoMultiSelectList: React.FC<RepoMultiSelectListProps> = ({
       {inlineAddOpen ? (
         <div
           data-slot="workspace-modal-inline-add-form"
-          className="space-y-2 rounded-lg border border-primary/40 bg-primary/6 p-3"
+          className="min-w-0 space-y-2 rounded-lg border border-primary/40 bg-primary/6 p-3"
         >
           <div className="text-[12px] font-medium text-foreground">
             原位授权新本地目录并自动勾选
@@ -268,7 +268,7 @@ const RepoMultiSelectList: React.FC<RepoMultiSelectListProps> = ({
             </div>
           ) : null}
 
-          <div className="max-h-[260px] space-y-1.5 overflow-y-auto pr-0.5">
+          <div className="max-h-[260px] min-w-0 space-y-1.5 overflow-x-hidden overflow-y-auto pr-0.5">
             {filtered.length === 0 ? (
               <div className="py-5 text-center text-[12px] text-muted-foreground">
                 未匹配到相关项目
@@ -284,13 +284,13 @@ const RepoMultiSelectList: React.FC<RepoMultiSelectListProps> = ({
                     aria-pressed={checked}
                     onClick={() => onToggle(repo.repoId)}
                     className={cn(
-                      'flex w-full cursor-pointer items-center justify-between gap-3 rounded-lg border px-3 py-2 text-left tx-fast',
+                      'flex w-full min-w-0 cursor-pointer items-center justify-between gap-3 rounded-lg border px-3 py-2 text-left tx-fast',
                       checked
                         ? 'border-primary/50 bg-primary/8'
                         : 'border-border bg-card hover:bg-accent/60',
                     )}
                   >
-                    <div className="flex min-w-0 items-center gap-2.5">
+                    <div className="flex min-w-0 flex-1 items-center gap-2.5">
                       <span
                         aria-hidden="true"
                         className={cn(
@@ -302,7 +302,7 @@ const RepoMultiSelectList: React.FC<RepoMultiSelectListProps> = ({
                       >
                         {checked ? <Check className="size-3" strokeWidth={2.5} /> : null}
                       </span>
-                      <div className="min-w-0">
+                      <div className="min-w-0 flex-1">
                         <div className="truncate text-[13px] font-medium text-foreground">
                           {repo.displayName}
                         </div>
@@ -401,16 +401,16 @@ export const CreateWorkspaceDialog: React.FC<CreateWorkspaceDialogProps> = ({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-[480px]">
-        <form onSubmit={(e) => void handleConfirm(e)} className="space-y-4">
-          <DialogHeader>
+      <DialogContent className="max-h-[calc(100vh-2rem)] max-w-[480px] overflow-y-auto">
+        <form onSubmit={(e) => void handleConfirm(e)} className="min-w-0 space-y-4">
+          <DialogHeader className="pr-8">
             <DialogTitle>新建工作区</DialogTitle>
             <DialogDescription>
               可先建空草稿工作区，随时在画板内增减项目。
             </DialogDescription>
           </DialogHeader>
 
-          <div className="space-y-3">
+          <div className="min-w-0 space-y-3">
             <div className="space-y-1.5">
               <label
                 htmlFor="create-ws-name"
@@ -559,15 +559,15 @@ export const ManageWorkspaceReposDialog: React.FC<ManageWorkspaceReposDialogProp
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-[480px]">
-        <DialogHeader>
+      <DialogContent className="max-h-[calc(100vh-2rem)] max-w-[480px] overflow-y-auto">
+        <DialogHeader className="pr-8">
           <DialogTitle>管理工作区项目</DialogTitle>
           <DialogDescription>
             从已有项目库勾选，或直接原位添加新的本地文件夹入库并加入；增减不会改动本机文件。
           </DialogDescription>
         </DialogHeader>
 
-        <div className="space-y-3 py-1">
+        <div className="min-w-0 space-y-3 py-1">
           <RepoMultiSelectList
             repos={registeredRepos}
             selectedIds={selectedIds}
@@ -664,14 +664,14 @@ export const EditWorkspaceDialog: React.FC<EditWorkspaceDialogProps> = ({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-[440px]">
-        <form onSubmit={(e) => void handleSave(e)} className="space-y-4">
-          <DialogHeader>
+      <DialogContent className="max-h-[calc(100vh-2rem)] max-w-[440px] overflow-y-auto">
+        <form onSubmit={(e) => void handleSave(e)} className="min-w-0 space-y-4">
+          <DialogHeader className="pr-8">
             <DialogTitle>编辑工作区</DialogTitle>
             <DialogDescription>修改名称或备注，不影响既有对话与本机文件夹。</DialogDescription>
           </DialogHeader>
 
-          <div className="space-y-3">
+          <div className="min-w-0 space-y-3">
             <div className="space-y-1.5">
               <label
                 htmlFor="edit-ws-name"
@@ -825,16 +825,16 @@ export const CreateWorkdirDialog: React.FC<CreateWorkdirDialogProps> = ({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-[420px]">
-        <form onSubmit={(e) => void handleConfirm(e)} className="space-y-4">
-          <DialogHeader>
+      <DialogContent className="max-h-[calc(100vh-2rem)] max-w-[420px] overflow-y-auto">
+        <form onSubmit={(e) => void handleConfirm(e)} className="min-w-0 space-y-4">
+          <DialogHeader className="pr-8">
             <DialogTitle>新建独立工作目录</DialogTitle>
             <DialogDescription>
               为「{repo?.displayName}」创建独立分支目录，可与主目录并行开发、免重启切换。
             </DialogDescription>
           </DialogHeader>
 
-          <div className="space-y-3">
+          <div className="min-w-0 space-y-3">
             <div className="space-y-1.5">
               <label
                 htmlFor="create-wd-branch"

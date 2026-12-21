@@ -109,6 +109,7 @@ function makeSession(
     accountId: overrides.accountId ?? 'default',
     accountLabel: overrides.accountLabel ?? '',
     workspaceId: overrides.workspaceId ?? '',
+    waitingForDecision: overrides.waitingForDecision ?? false,
   };
 }
 
@@ -1410,6 +1411,7 @@ describe('Plan 0009 Neon Audit Fixes: P1-A / P1-B / P2-A / P2-B regressions', ()
         spawnedBySessionId: '',
         previewSummary: '',
         errorSummary: '',
+        waitingForDecision: false,
       },
     });
     expect(useSessionStore.getState().activeSessionId).toBeNull();

@@ -217,6 +217,7 @@ export interface DialogContentProps
  * @remarks
  * `ref` 透传至 Base UI `DialogPrimitive.Popup` 面板 DOM；通过 `Dialog.Viewport`（`pointer-events-none`）
  * 居中承载弹窗，确保点击弹窗外区域稳定命中下层 `Dialog.Backdrop` 关闭弹窗；
+ * 面板默认采用 `grid-cols-1 min-w-0`（`minmax(0, 1fr)`）锁定单列轨道宽度，防止内部长文本或 `truncate` 子项撑破弹窗边框；
  * 内部默认要求存在 {@link DialogTitle}（视觉上需隐藏时可添加 `className="sr-only"`）。
  *
  * @defaultValue `showCloseButton = true`
@@ -246,7 +247,7 @@ const DialogContent = React.forwardRef<
           ref={ref}
           data-slot="dialog-content"
           className={cn(
-            'verdor-modal-popup pointer-events-auto relative grid w-full max-w-lg gap-4 rounded-2xl border border-border bg-card p-5 text-card-foreground shadow-lg focus:outline-none',
+            'verdor-modal-popup pointer-events-auto relative grid min-w-0 w-full max-w-lg grid-cols-1 gap-4 rounded-2xl border border-border bg-card p-5 text-card-foreground shadow-lg focus:outline-none',
             className,
           )}
           {...props}
@@ -275,7 +276,7 @@ DialogContent.displayName = 'DialogContent';
 const DialogHeader = ({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) => (
   <div
     data-slot="dialog-header"
-    className={cn('flex flex-col gap-1.5 text-left', className)}
+    className={cn('flex min-w-0 flex-col gap-1.5 text-left', className)}
     {...props}
   />
 );
@@ -287,7 +288,7 @@ DialogHeader.displayName = 'DialogHeader';
 const DialogFooter = ({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) => (
   <div
     data-slot="dialog-footer"
-    className={cn('flex flex-col-reverse gap-2 sm:flex-row sm:justify-end', className)}
+    className={cn('flex min-w-0 flex-col-reverse gap-2 sm:flex-row sm:justify-end', className)}
     {...props}
   />
 );

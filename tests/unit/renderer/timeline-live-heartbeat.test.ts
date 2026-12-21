@@ -236,6 +236,85 @@ describe('deriveLiveActivitySnapshot & applySessionFrame heartbeat tracking', ()
     expect(approvalExempt.stageLabel).toBe('等待确认');
   });
 
+  it('shows waking agent label while harnessState is WAKING/DORMANT/REOPENING before model output arrives, then transitions cleanly', () => {
+    const optimisticTurn = makeTurn({
+      startedUnixMs: 1_000_000,
+      items: [
+        {
+          id: 'u-1',
+          kind: 'user',
+          turnId: 'turn-1',
+          text: '请帮我分析一下构建日志',
+          timestampUnixMs: 1_000_000,
+        },
+      ],
+    });
+
+    for (const harnessState of [
+      'HARNESS_RUNTIME_STATE_WAKING',
+      'HARNESS_RUNTIME_STATE_DORMANT',
+      'HARNESS_RUNTIME_STATE_REOPENING',
+    ] as const) {
+      const snap = deriveLiveActivitySnapshot({
+        activeTurn: optimisticTurn,
+        pendingApprovals: [],
+        harnessState,
+        lastFrameReceivedUnixMs: 1_000_000,
+        nowMs: 1_002_000,
+      });
+      expect(snap.phase).toBe('thinking');
+      expect(snap.stageLabel).toBe('正在连接智能体');
+      expect(snap.isRunning).toBe(true);
+      expect(snap.isStalled).toBe(false);
+    }
+
+    // 激活完成切换为 ACTIVE 后立即无缝转为「正在思考」
+    const activeSnap = deriveLiveActivitySnapshot({
+      activeTurn: optimisticTurn,
+      pendingApprovals: [],
+      harnessState: 'HARNESS_RUNTIME_STATE_ACTIVE',
+      lastFrameReceivedUnixMs: 1_002_500,
+      nowMs: 1_003_000,
+    });
+    expect(activeSnap.phase).toBe('thinking');
+    expect(activeSnap.stageLabel).toBe('正在思考');
+
+    // 若已开始流式正文输出，即使状态帧尚未追平也不回退为「正在连接智能体」
+    const writingTurn = makeTurn({
+      startedUnixMs: 1_000_000,
+      items: [
+        ...optimisticTurn.items,
+        {
+          id: 'a-1',
+          kind: 'assistant',
+          turnId: 'turn-1',
+          text: '好的，我先看一下日志。',
+          timestampUnixMs: 1_002_800,
+        },
+      ],
+    });
+    const writingSnap = deriveLiveActivitySnapshot({
+      activeTurn: writingTurn,
+      pendingApprovals: [],
+      harnessState: 'HARNESS_RUNTIME_STATE_WAKING',
+      lastFrameReceivedUnixMs: 1_002_800,
+      nowMs: 1_003_000,
+    });
+    expect(writingSnap.phase).toBe('writing');
+    expect(writingSnap.stageLabel).toBe('正在生成回复');
+
+    // 唤醒卡死超过 30 秒仍诚实触发停滞提醒
+    const stalledWake = deriveLiveActivitySnapshot({
+      activeTurn: optimisticTurn,
+      pendingApprovals: [],
+      harnessState: 'HARNESS_RUNTIME_STATE_WAKING',
+      lastFrameReceivedUnixMs: 1_000_000,
+      nowMs: 1_000_000 + LIVE_STALL_THRESHOLD_MS,
+    });
+    expect(stalledWake.phase).toBe('stalled');
+    expect(stalledWake.isStalled).toBe(true);
+  });
+
   it('tracks and clears lastFrameReceivedUnixMs in applySessionFrame while keeping committedTurns immutable', () => {
     const base = createEmptySessionViewState();
     const committedBefore = base.committedTurns;

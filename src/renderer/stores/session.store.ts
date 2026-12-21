@@ -40,6 +40,7 @@ import {
 } from '@/components/ui/magic-send-genie';
 import { isBrowserAsyncRenderRuntime, scheduleAfterPaintTransition } from '@/lib/asyncRender';
 import { getVerdorClient } from '@/platform/runtime';
+import { hasPendingAskQuestionDecision } from '@/features/approval/askQuestion';
 import {
   flushPendingDraftPersistence,
   hydrateDraftFromServer,
@@ -238,6 +239,38 @@ function syncSessionApprovalsInMap(
   return nextIds;
 }
 
+function setSessionPendingDecision(
+  prevMap: Readonly<Record<string, number>>,
+  sessionId: string,
+  waiting: boolean,
+): Record<string, number> {
+  if (!sessionId) return prevMap as Record<string, number>;
+  const currentlyWaiting = (prevMap[sessionId] ?? 0) > 0;
+  if (currentlyWaiting === waiting) return prevMap as Record<string, number>;
+  const next = { ...prevMap };
+  if (waiting) {
+    next[sessionId] = 1;
+  } else {
+    delete next[sessionId];
+  }
+  return next;
+}
+
+function isViewWaitingForDecision(view: SessionViewState): boolean {
+  if (view.runtimeState?.waitingForDecision === true) return true;
+  if (
+    view.runtimeState?.waitingForDecision === false &&
+    view.turnStatus === 'TURN_STATUS_ABORTED'
+  ) {
+    return false;
+  }
+  if (view.session?.waitingForDecision === true) return true;
+  return hasPendingAskQuestionDecision(view.committedTurns, view.activeTurn, {
+    runtimeWaitingForDecision: view.runtimeState?.waitingForDecision,
+    runtimeWaitingDecisionTurnId: view.runtimeState?.waitingDecisionTurnId,
+  });
+}
+
 function derivePendingCounts(
   idsMap: Readonly<Record<string, string[]>>,
   prevCounts: Readonly<Record<string, number>>,
@@ -379,6 +412,7 @@ export function mergeSessionSummaryMonotonic(
       activeTurnId: existing.activeTurnId,
       undoCount: existing.undoCount,
       redoCount: existing.redoCount,
+      waitingForDecision: existing.waitingForDecision,
       latestSeq: bestLatestSeq,
       lastReadSeq: bestLastReadSeq,
       updatedUnixMs: bestUpdatedUnixMs,
@@ -477,6 +511,9 @@ function buildDeletedSessionCachePatch(
   const nextPending = { ...prev.pendingApprovalBySession };
   delete nextPending[deletedSessionId];
 
+  const nextDecision = { ...prev.pendingDecisionBySession };
+  delete nextDecision[deletedSessionId];
+
   const nextIdsMap = { ...prev.pendingApprovalIdsBySession };
   const removedChildIds = nextIdsMap[deletedSessionId] ?? [];
   delete nextIdsMap[deletedSessionId];
@@ -507,6 +544,7 @@ function buildDeletedSessionCachePatch(
     sessions: prev.sessions.filter((item) => item.sessionId !== deletedSessionId),
     pendingApprovalBySession: nextPending,
     pendingApprovalIdsBySession: nextIdsMap,
+    pendingDecisionBySession: nextDecision,
     subSessionsByParentId: nextSubMap,
     firstMessageBySession: nextMessages,
     bootstrapRecordBySessionId: nextBootstrap,
@@ -564,6 +602,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
   streamGapNotice: null,
   pendingApprovalBySession: {},
   pendingApprovalIdsBySession: {},
+  pendingDecisionBySession: {},
   subSessionsByParentId: {},
   loadingSubSessionsByParentId: {},
   firstMessageBySession: {},
@@ -705,6 +744,20 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
             }
           }
           const nextSessions = mergeTopLevelWithPrev(prev.sessions);
+          let nextDecisionMap = prev.pendingDecisionBySession;
+          const activeSyncedId =
+            prev.activeSessionId &&
+            !prev.loadingSnapshot &&
+            prev.view.session?.sessionId === prev.activeSessionId
+              ? prev.activeSessionId
+              : null;
+          const activeLocalWaiting = activeSyncedId ? isViewWaitingForDecision(prev.view) : false;
+          for (const item of nextSessions) {
+            const shouldWait =
+              Boolean(item.waitingForDecision) ||
+              (item.sessionId === activeSyncedId && activeLocalWaiting);
+            nextDecisionMap = setSessionPendingDecision(nextDecisionMap, item.sessionId, shouldWait);
+          }
           let nextView = prev.view;
           if (prev.view.session) {
             const curViewSession = prev.view.session;
@@ -756,6 +809,9 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
           return {
             sessions: nextSessions,
             subSessionsByParentId: nextSubMap,
+            ...(nextDecisionMap !== prev.pendingDecisionBySession
+              ? { pendingDecisionBySession: nextDecisionMap }
+              : {}),
             ...(nextView !== prev.view ? { view: nextView } : {}),
             loadingSessions: false,
           };
@@ -1298,6 +1354,12 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
             parentId,
           );
           const nextPending = derivePendingCounts(nextIdsMap, prev.pendingApprovalBySession);
+          const hydratedWaiting = isViewWaitingForDecision(hydrated);
+          const nextDecisionMap = setSessionPendingDecision(
+            prev.pendingDecisionBySession,
+            sessionId,
+            hydratedWaiting,
+          );
           let nextSessions = prev.sessions;
           if (hydrated.session) {
             const target = hydrated.session;
@@ -1332,6 +1394,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
                 updatedUnixMs: target.updatedUnixMs || cur.updatedUnixMs,
                 undoCount: target.undoCount,
                 redoCount: target.redoCount,
+                waitingForDecision: hydratedWaiting,
               });
               if (
                 cur.title !== mergedSummary.title ||
@@ -1349,7 +1412,8 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
                 cur.modelProvider !== mergedSummary.modelProvider ||
                 cur.modelId !== mergedSummary.modelId ||
                 cur.undoCount !== mergedSummary.undoCount ||
-                cur.redoCount !== mergedSummary.redoCount
+                cur.redoCount !== mergedSummary.redoCount ||
+                cur.waitingForDecision !== mergedSummary.waitingForDecision
               ) {
                 nextSessions = prev.sessions.slice();
                 nextSessions[idx] = mergedSummary;
@@ -1365,6 +1429,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
             loadingSnapshot: false,
             pendingApprovalIdsBySession: nextIdsMap,
             pendingApprovalBySession: nextPending,
+            pendingDecisionBySession: nextDecisionMap,
           };
         });
       };
@@ -2415,6 +2480,32 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
         }
       }
 
+      const nextWaitingForDecision = isViewWaitingForDecision(nextView);
+      const nextDecisionMap = setSessionPendingDecision(
+        prev.pendingDecisionBySession,
+        activeId,
+        nextWaitingForDecision,
+      );
+
+      if (nextSessions !== prev.sessions) {
+        const idx = nextSessions.findIndex((item) => item.sessionId === activeId);
+        if (idx >= 0 && nextSessions[idx].waitingForDecision !== nextWaitingForDecision) {
+          nextSessions[idx] = {
+            ...nextSessions[idx],
+            waitingForDecision: nextWaitingForDecision,
+          };
+        }
+      } else {
+        const idx = prev.sessions.findIndex((item) => item.sessionId === activeId);
+        if (idx >= 0 && prev.sessions[idx].waitingForDecision !== nextWaitingForDecision) {
+          nextSessions = prev.sessions.slice();
+          nextSessions[idx] = {
+            ...prev.sessions[idx],
+            waitingForDecision: nextWaitingForDecision,
+          };
+        }
+      }
+
       const isNowStreaming =
         nextView.activeTurn?.status === 'running' ||
         nextView.session?.turnStatus === 'TURN_STATUS_RUNNING';
@@ -2452,6 +2543,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
         activeTurn: nextView.activeTurn,
         pendingApprovalIdsBySession: nextIdsMap,
         pendingApprovalBySession: nextPendingMap,
+        pendingDecisionBySession: nextDecisionMap,
         pendingForkDraftBySession: nextDrafts,
         ...(hasHistoryMutationFrame
           ? { loadingOlderMessages: false, olderMessagesError: null }
@@ -2761,6 +2853,55 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
             return {
               ...(sessionsChanged ? { sessions: nextSessions } : {}),
               ...(subsChanged ? { subSessionsByParentId: nextSubMap } : {}),
+              ...(nextViewSession !== prev.view.session
+                ? { view: { ...prev.view, session: nextViewSession } }
+                : {}),
+            };
+          });
+        }
+      }
+      // 同步全会话维度的等待用户决策状态（如后台会话发起 ask_question 暂停或用户直接回复清零），
+      // 保障左侧栏无需切入该会话即可实时高亮黄色「需处理」，且绝不被改名 updated 通知误清。
+      if (changed?.sessionId) {
+        const targetSid = changed.sessionId.trim();
+        const noticeWaiting = Boolean(changed.waitingForDecision);
+        const shouldSetDecisionTrue =
+          (changed.action === 'turn_settled' || changed.action === 'updated') && noticeWaiting;
+        const shouldClearDecision =
+          changed.action === 'turn_started' ||
+          changed.action === 'turn_aborted' ||
+          (changed.action === 'turn_settled' && !noticeWaiting);
+        if (targetSid && (shouldSetDecisionTrue || shouldClearDecision)) {
+          const nextWait = shouldSetDecisionTrue;
+          set((prev) => {
+            const nextDecisionMap = setSessionPendingDecision(
+              prev.pendingDecisionBySession,
+              targetSid,
+              nextWait,
+            );
+            let sessionsChanged = false;
+            const nextSessions = prev.sessions.map((item) => {
+              if (item.sessionId !== targetSid || item.waitingForDecision === nextWait) {
+                return item;
+              }
+              sessionsChanged = true;
+              return { ...item, waitingForDecision: nextWait };
+            });
+            const nextViewSession =
+              prev.view.session?.sessionId === targetSid &&
+              prev.view.session.waitingForDecision !== nextWait
+                ? { ...prev.view.session, waitingForDecision: nextWait }
+                : prev.view.session;
+            if (
+              nextDecisionMap === prev.pendingDecisionBySession &&
+              !sessionsChanged &&
+              nextViewSession === prev.view.session
+            ) {
+              return prev;
+            }
+            return {
+              ...(sessionsChanged ? { sessions: nextSessions } : {}),
+              pendingDecisionBySession: nextDecisionMap,
               ...(nextViewSession !== prev.view.session
                 ? { view: { ...prev.view, session: nextViewSession } }
                 : {}),
@@ -3141,6 +3282,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
       streamGapNotice: null,
       pendingApprovalBySession: {},
       pendingApprovalIdsBySession: {},
+      pendingDecisionBySession: {},
       subSessionsByParentId: {},
       loadingSubSessionsByParentId: {},
       firstMessageBySession: {},

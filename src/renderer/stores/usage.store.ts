@@ -34,6 +34,15 @@ import { useConnectionStore } from './connection.store';
 // 导出类型定义与纯水位推导辅助
 // ==============================
 
+/** 后台周期性自动查询剩余额度的默认间隔（30 分钟）。 */
+export const QUOTA_AUTO_POLL_INTERVAL_MS = 30 * 60 * 1000;
+
+/** 点击打开用量界面或查看额度浮卡时触发自动刷新的缓存过期阈值（5 分钟）。 */
+export const QUOTA_OPEN_AUTO_REFRESH_AGE_MS = 5 * 60 * 1000;
+
+/** 手动点击刷新额度的最小冷却间隔（1 分钟；遇上游 429 退避时以服务端更长冷却为准）。 */
+export const QUOTA_MANUAL_REFRESH_COOLDOWN_MS = 60 * 1000;
+
 /** 每日趋势图指标切换键。 */
 export type UsageChartMetric = 'tokens' | 'cost';
 
@@ -534,8 +543,12 @@ export const useUsageStore = create<UsageStoreState>((set, get) => ({
       if (!hasResetWindow && existing.cooldownUntilUnixMs > now) {
         return existing;
       }
-      // 缓存优先：未点击刷新且未跨过重置时间、也未显式传 maxAgeMs===0（如实时阈值推送）时，直接展示缓存避免闪烁。
-      if (!hasResetWindow && options?.maxAgeMs !== 0) {
+      const maxAgeMs = options?.maxAgeMs ?? QUOTA_OPEN_AUTO_REFRESH_AGE_MS;
+      const isStaleByAge =
+        maxAgeMs <= 0 ||
+        existing.fetchedAtUnixMs <= 0 ||
+        now - existing.fetchedAtUnixMs >= maxAgeMs;
+      if (!hasResetWindow && !isStaleByAge) {
         return existing;
       }
     }

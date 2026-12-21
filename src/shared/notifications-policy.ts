@@ -249,14 +249,41 @@ export function buildNotificationFromNotice(
       const isFailed = status === 'TURN_STATUS_FAILED' || status === '4';
       if (!isCompleted && !isFailed) return null;
 
-      if (isCompleted && !prefs.categories.turnCompleted) return null;
-      if (isFailed && !prefs.categories.turnFailed) return null;
-
+      const waitingForDecision = Boolean(
+        (n as { waitingForDecision?: boolean }).waitingForDecision,
+      );
       const sessionTitle = truncateText(n.title || '当前对话', 42);
       const preview = truncateText(
         (n as { previewSummary?: string }).previewSummary ?? '',
         120,
       );
+
+      // 非阻塞式问答（如 ask_question）暂停等待用户答复属于中间态，不可误报为「已完成」。
+      if (isCompleted && waitingForDecision) {
+        if (!prefs.categories.approvalPending) return null;
+        return {
+          notificationKey: `decisionWaiting:${nodeId ?? 'local'}:${n.sessionId}`,
+          category: 'approvalPending',
+          priority: 'high',
+          level: 'warning',
+          title: maskForLock ? '有一个问题等待回复' : `等待你的回答 · ${sessionTitle}`,
+          body: maskForLock
+            ? '解锁屏幕后查看问题详情'
+            : showPreview && preview
+              ? preview
+              : '点击打开对话回复问题',
+          groupId: n.sessionId ? `session:${n.sessionId}` : 'verdor:approvals',
+          nodeId,
+          sessionId: n.sessionId || undefined,
+          canQuickApprove: false,
+          actions: [{ id: 'open', label: '前往回复', style: 'primary' }],
+          maskedForLockScreen: maskForLock,
+        };
+      }
+
+      if (isCompleted && !prefs.categories.turnCompleted) return null;
+      if (isFailed && !prefs.categories.turnFailed) return null;
+
       const rawErrSummary = String((n as { errorSummary?: string }).errorSummary ?? '').trim();
       const lowerErrSummary = rawErrSummary.toLowerCase();
       const normalizedErrSummary = lowerErrSummary.includes('daemon_restarted_interrupted')

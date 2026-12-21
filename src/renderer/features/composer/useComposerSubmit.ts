@@ -669,6 +669,7 @@ export function useComposerSubmit({
             ...(hasHarnessOptions ? { harnessOptions: selectedHarnessOptions } : {}),
             title: fallbackTitle,
             titleIsPreview: true,
+            deferHarnessOpen: true,
           }, finalPrompt || preparedAttachments.map((file) => file.name).join('\n'));
           await applyDraftSkillSelection(
             created.sessionId,

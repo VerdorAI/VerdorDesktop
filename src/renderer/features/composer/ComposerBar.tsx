@@ -1528,8 +1528,10 @@ const DraftComposer = React.memo(function DraftComposer({
 
   const handleSubmitWithDraftReset = React.useCallback((intent?: 'alternate') => {
     if (hasPendingContinuation) {
-      setContinuationInterceptHint('请先在上方接续面板确认后再发送。');
-      continuationDockRef.current?.focusPrimaryControl();
+      const handled = continuationDockRef.current?.submitFromComposer();
+      if (!handled) {
+        continuationDockRef.current?.focusPrimaryControl();
+      }
       return;
     }
     void handleSubmit(intent).then((outcome) => {
@@ -1918,39 +1920,68 @@ const DraftComposer = React.memo(function DraftComposer({
   const canSwitchProvider = resolvedMode === 'welcome' && providerCatalog.length > 0;
   const { maxWidthStyle: composerMaxWidthStyle } = useChatStageWidth();
 
-  const renderedContinuationDock = continuationDockProps ? (
-    <ContinuationConfirmDock
-      ref={continuationDockRef}
-      {...continuationDockProps}
-      draftText={continuationDockProps.draftText ?? markupToPlainPrompt(draftMarkup)}
-      hasNewAttachments={continuationDockProps.hasNewAttachments ?? externalFiles.length > 0}
-      submitInterceptHint={
-        continuationDockProps.submitInterceptHint ?? continuationInterceptHint
-      }
-      onApplyEmptyDraftSuggestion={(suggestion) => {
-        setContinuationInterceptHint(null);
-        if (continuationDockProps.onApplyEmptyDraftSuggestion) {
-          continuationDockProps.onApplyEmptyDraftSuggestion(suggestion);
-        } else {
-          setDraftWithSync(suggestion);
-          editorRef.current?.focus();
-        }
-      }}
-      onSelectionChange={(nextMode) => {
-        setContinuationInterceptHint(null);
-        continuationDockProps.onSelectionChange?.(nextMode);
-      }}
-      onCancel={(info) => {
-        setContinuationInterceptHint(null);
-        continuationDockProps.onCancel(info);
-        editorRef.current?.focus();
-      }}
-      onRestoreComposerFocus={() => {
-        continuationDockProps.onRestoreComposerFocus?.();
-        editorRef.current?.focus();
-      }}
-    />
-  ) : null;
+  const continuationDockedRimConfig = React.useMemo<ComposerDockedRimConfig | null>(() => {
+    if (!continuationDockProps) return null;
+    const tone: ComposerDockedRimConfig['tone'] =
+      continuationDockProps.phase === 'reconcile_required'
+        ? 'amber'
+        : Boolean(continuationDockProps.errorText) &&
+            continuationDockProps.phase !== 'waiting_idle' &&
+            !isContinuationSending
+          ? 'destructive'
+          : 'default';
+
+    return {
+      key: 'continuation-rim',
+      priority: DOCKED_RIM_PRIORITY.CONTINUATION,
+      presentation: 'floating-glass',
+      tone,
+      role: 'region',
+      ariaLabel: `切换渠道至 ${continuationDockProps.targetChannelLabel}`,
+      dataSlot: 'continuation-rim-dock',
+      content: (
+        <ContinuationConfirmDock
+          ref={continuationDockRef}
+          {...continuationDockProps}
+          bare
+          draftText={continuationDockProps.draftText ?? markupToPlainPrompt(draftMarkup)}
+          hasNewAttachments={continuationDockProps.hasNewAttachments ?? externalFiles.length > 0}
+          submitInterceptHint={
+            continuationDockProps.submitInterceptHint ?? continuationInterceptHint
+          }
+          onApplyEmptyDraftSuggestion={(suggestion) => {
+            setContinuationInterceptHint(null);
+            if (continuationDockProps.onApplyEmptyDraftSuggestion) {
+              continuationDockProps.onApplyEmptyDraftSuggestion(suggestion);
+            } else {
+              setDraftWithSync(suggestion);
+              editorRef.current?.focus();
+            }
+          }}
+          onSelectionChange={(nextMode) => {
+            setContinuationInterceptHint(null);
+            continuationDockProps.onSelectionChange?.(nextMode);
+          }}
+          onCancel={(info) => {
+            setContinuationInterceptHint(null);
+            continuationDockProps.onCancel(info);
+            editorRef.current?.focus();
+          }}
+          onRestoreComposerFocus={() => {
+            continuationDockProps.onRestoreComposerFocus?.();
+            editorRef.current?.focus();
+          }}
+        />
+      ),
+    };
+  }, [
+    continuationDockProps,
+    continuationInterceptHint,
+    draftMarkup,
+    externalFiles.length,
+    isContinuationSending,
+    setDraftWithSync,
+  ]);
 
   // 前台可见时，将本会话相关的本地电脑控制状态、一次一确认卡片与 120 秒交还条统一收口至输入舱 DockedRim，
   // 彻底消除“顶部外部胶囊 + 输入舱重复胶囊”的双轨重复呈现。
@@ -2117,6 +2148,7 @@ const DraftComposer = React.memo(function DraftComposer({
     const extras: ComposerDockedRimConfig[] = [];
     if (browserDockedRimConfig) extras.push(browserDockedRimConfig);
     if (computerDockedRimConfig) extras.push(computerDockedRimConfig);
+    if (continuationDockedRimConfig) extras.push(continuationDockedRimConfig);
     if (extras.length === 0) {
       return dockedRim;
     }
@@ -2124,7 +2156,12 @@ const DraftComposer = React.memo(function DraftComposer({
       return extras;
     }
     return Array.isArray(dockedRim) ? [...dockedRim, ...extras] : [dockedRim, ...extras];
-  }, [browserDockedRimConfig, computerDockedRimConfig, dockedRim]);
+  }, [
+    browserDockedRimConfig,
+    computerDockedRimConfig,
+    continuationDockedRimConfig,
+    dockedRim,
+  ]);
 
   const composerBarRef = React.useRef<HTMLDivElement | null>(null);
   const onFloatingRimOverhangChangeRef = React.useRef(onFloatingRimOverhangChange);
@@ -2238,10 +2275,9 @@ const DraftComposer = React.memo(function DraftComposer({
         style={composerMaxWidthStyle}
         className="relative mx-auto w-full space-y-2.5"
       >
-        {topDockSlot || renderedContinuationDock ? (
+        {topDockSlot ? (
           <div data-slot="composer-top-dock-slot" className="w-full space-y-2">
             {topDockSlot}
-            {renderedContinuationDock}
           </div>
         ) : null}
 

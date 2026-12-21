@@ -57,7 +57,10 @@ vi.mock('@/components/ui/dialog', () => ({
 }));
 
 import type { RegisteredRepo__Output, WorkspacePreset__Output } from '@shared/types/index';
-import { CreateWorkspaceDialog } from '@/features/projects/WorkspaceModals';
+import {
+  CreateWorkspaceDialog,
+  ManageWorkspaceReposDialog,
+} from '@/features/projects/WorkspaceModals';
 import { WorkspaceOverviewView } from '@/features/projects/WorkspaceOverviewView';
 import { useProjectStore } from '@/stores/project.store';
 import { useUiStore } from '@/stores/ui.store';
@@ -205,5 +208,32 @@ describe('工作区弹窗原位入库与概览项目图标（design/0076）', ()
     });
 
     harness.unmount();
+  });
+
+  it('ManageWorkspaceReposDialog 渲染超长描述项目时列表容器与行节点具备防溢出约束', () => {
+    const longDescRepo: RegisteredRepo__Output = {
+      ...GITHUB_REPO,
+      repoId: 'repo-long-desc',
+      displayName: 'bamboo-base',
+      description:
+        'Bamboo Base Go 是面向 Web HTTP API 与 gRPC 服务的基础组件库，提供统一启动、生命周期编排、错误处理、日志、配置与上下文注入，并以14个独立模块涵盖应用内核、缓存、数据库、调度等能力。',
+    };
+
+    const html = renderToStaticMarkup(
+      React.createElement(ManageWorkspaceReposDialog, {
+        open: true,
+        onOpenChange: () => {},
+        workspace: WORKSPACE,
+        registeredRepos: [GITHUB_REPO, longDescRepo],
+        onSubmit: async () => {},
+      }),
+    );
+
+    expect(html).toContain('管理工作区项目');
+    expect(html).toContain('overflow-x-hidden overflow-y-auto');
+    expect(html).toContain('data-slot="workspace-repo-pick-row"');
+    expect(html).toContain('flex w-full min-w-0');
+    expect(html).toContain('flex min-w-0 flex-1 items-center gap-2.5');
+    expect(html).toContain('min-w-0 flex-1');
   });
 });

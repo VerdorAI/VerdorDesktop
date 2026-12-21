@@ -226,6 +226,58 @@ describe('Wave 2 · @base-ui/react 基础原语封装契约', () => {
       );
       expect(scrollHtml).toContain('data-slot="scroll-area"');
       expect(scrollHtml).toContain('滚动内容');
+
+      const headerHtml = renderToStaticMarkup(
+        React.createElement(DialogHeader, null, '标题'),
+      );
+      expect(headerHtml).toContain('data-slot="dialog-header"');
+      expect(headerHtml).toContain('min-w-0');
+
+      const footerHtml = renderToStaticMarkup(
+        React.createElement(DialogFooter, null, '操作'),
+      );
+      expect(footerHtml).toContain('data-slot="dialog-footer"');
+      expect(footerHtml).toContain('min-w-0');
+    });
+
+    it('DialogContent 默认采用 grid-cols-1 min-w-0 锁定单列宽度防止长内容破框溢出', () => {
+      const renderFn = (
+        DialogContent as unknown as {
+          render: (
+            props: React.ComponentProps<typeof DialogContent>,
+            ref: React.Ref<HTMLDivElement>,
+          ) => React.ReactElement;
+        }
+      ).render;
+
+      const findPopupClassName = (node: React.ReactNode): string | null => {
+        if (!React.isValidElement(node)) return null;
+        const props = node.props as {
+          'data-slot'?: string;
+          className?: string;
+          children?: React.ReactNode;
+        };
+        if (props['data-slot'] === 'dialog-content' && typeof props.className === 'string') {
+          return props.className;
+        }
+        let found: string | null = null;
+        React.Children.forEach(props.children, (child) => {
+          if (!found) found = findPopupClassName(child);
+        });
+        return found;
+      };
+
+      // 绕过 useContext/useEffect Hook 依赖，仅在 SSR renderToStaticMarkup 外核验默认样式装配
+      const rendered = renderToStaticMarkup(
+        React.createElement(() => {
+          const tree = renderFn({ className: 'max-w-[480px]' }, null);
+          const popupClass = findPopupClassName(tree) ?? '';
+          return React.createElement('span', { 'data-popup-class': popupClass });
+        }),
+      );
+      expect(rendered).toContain('grid-cols-1');
+      expect(rendered).toContain('min-w-0');
+      expect(rendered).toContain('max-w-[480px]');
     });
   });
 

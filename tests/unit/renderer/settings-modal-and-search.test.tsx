@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import * as React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -38,7 +40,12 @@ vi.mock('@tanstack/react-router', async () => {
   );
   return {
     ...actual,
-    useLocation: () => ({ pathname: routerState.pathname, search: routerState.search }),
+    useLocation: (opts?: {
+      select?: (loc: { pathname: string; search: Record<string, unknown> }) => unknown;
+    }) => {
+      const loc = { pathname: routerState.pathname, search: routerState.search };
+      return opts?.select ? opts.select(loc) : loc;
+    },
     useNavigate: () => routerState.navigate,
   };
 });
@@ -66,6 +73,8 @@ import { WorkbenchShell } from '@/app/layout/WorkbenchShell';
 import { validateSettingsSearch } from '@/app/routes';
 import { SettingsPage } from '@/features/harness-config';
 import { LiveAtelierDeskPreview, searchSettingsItems } from '@/features/settings';
+import { SettingsNav } from '@/features/settings/SettingsNav';
+import { ActivityBar } from '@/features/sidebar/ActivityBar';
 import { setSimulatedRuntimeOverride } from '@/platform/runtime';
 import { isMacPlatform } from '@/lib/keybindings';
 import { createPlatformCapabilities } from '@/platform/capabilities';
@@ -280,6 +289,51 @@ describe('Settings Modal 状态流转、快捷键与跨 7 域搜索', () => {
       }
     } finally {
       useUiStore.setState({ isWindowFullscreen: false });
+      setSimulatedRuntimeOverride(null);
+    }
+  });
+
+  it('工作台与设置页的 ActivityBar 与 SettingsNav 顶部占位基线在 Electron（52px）与 Web（48px）下完全一致', () => {
+    const globalsCss = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/renderer/styles/globals.css'),
+      'utf8',
+    );
+    expect(globalsCss).not.toMatch(
+      /\[data-mac-workbench\]\s+\[data-slot="activity-bar"\]\s*>\s*\.verdor-drag-region/,
+    );
+
+    const cases = [
+      { runtime: 'electron' as const, barClass: 'h-[52px]', navClass: 'pt-[52px]' },
+      { runtime: 'web' as const, barClass: 'h-12', navClass: 'pt-12' },
+    ];
+
+    try {
+      for (const c of cases) {
+        setSimulatedRuntimeOverride(c.runtime);
+        const workbenchBarHtml = renderToStaticMarkup(
+          React.createElement(ActivityBar, { settings: false }),
+        );
+        const settingsBarHtml = renderToStaticMarkup(
+          React.createElement(ActivityBar, { settings: true }),
+        );
+        const settingsNavHtml = renderToStaticMarkup(
+          React.createElement(SettingsNav, {
+            activeSection: 'appearance',
+            onSelectSection: () => {},
+            searchQuery: '',
+            onSearchQueryChange: () => {},
+          }),
+        );
+
+        expect(workbenchBarHtml, `${c.runtime} 工作台活动栏占位`).toContain(
+          `verdor-drag-region w-full shrink-0 ${c.barClass}`,
+        );
+        expect(settingsBarHtml, `${c.runtime} 设置页活动栏占位`).toContain(
+          `verdor-drag-region w-full shrink-0 ${c.barClass}`,
+        );
+        expect(settingsNavHtml, `${c.runtime} 设置侧栏顶部内边距`).toContain(c.navClass);
+      }
+    } finally {
       setSimulatedRuntimeOverride(null);
     }
   });

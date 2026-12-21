@@ -456,6 +456,7 @@ describe('Virtual Project Workspace UI components & route guards', () => {
           accountId: 'default',
           accountLabel: '',
           workspaceId: '',
+          waitingForDecision: false,
         },
       },
     });

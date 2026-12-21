@@ -12,6 +12,7 @@ export interface SessionChangedNotice {
   'spawnedBySessionId'?: (string);
   'previewSummary'?: (string);
   'errorSummary'?: (string);
+  'waitingForDecision'?: (boolean);
 }
 
 export interface SessionChangedNotice__Output {
@@ -23,4 +24,5 @@ export interface SessionChangedNotice__Output {
   'spawnedBySessionId': (string);
   'previewSummary': (string);
   'errorSummary': (string);
+  'waitingForDecision': (boolean);
 }

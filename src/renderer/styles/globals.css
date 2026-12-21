@@ -243,11 +243,7 @@ html:is([data-ui-scale="sm"], [data-ui-scale="lg"]) .text-\[26px\]:not(.verdor-m
   contain: layout style;
 }
 
-/* macOS 桌面：整条标题栏与图标栏始终同色，两态保持图标、品牌和正文的纵向位置。 */
-[data-mac-workbench] [data-slot="activity-bar"] > .verdor-drag-region {
-  margin-bottom: 8px;
-}
-
+/* macOS 桌面：整条标题栏与图标栏始终同色，顶部统一沿用 52px 顶栏基线（活动栏不再附加额外 margin-bottom，确保与设置页、品牌行及正文圆角顶边零跳动对齐）。 */
 [data-mac-workbench] :is([data-slot="market-topbar"], [data-slot="usage-topbar"], [data-slot="projects-topbar"]) {
   padding-left: 16px;
   background-color: var(--sidebar);

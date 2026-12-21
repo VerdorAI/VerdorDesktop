@@ -51,6 +51,8 @@ export const DOCKED_RIM_PRIORITY = {
   COMPUTER_CONTROL: 35,
   /** 已收起的 Ask 交互确认摘要条。 */
   ASK_COLLAPSED: 40,
+  /** 跨渠道模型切换接续托盘（高权重独占复用单一顶沿托盘，高于计划/队列/审批与设备控制，仅次于阻塞型 Ask 浮层）。 */
+  CONTINUATION: 45,
   /** Ask 交互确认展开态悬浮磨砂毛玻璃（最高优先级，紧贴输入舱顶沿向上覆盖时间轴）。 */
   ASK_FLOATING: 50,
 } as const;
@@ -209,10 +211,13 @@ export function resolveDockedRimLayers(input: ComposerDockedRimInput): {
     .map((entry) => entry.item);
 
   const floatingList = sorted.filter((item) => item.presentation === 'floating-glass');
-  const floatingItem = floatingList.filter((item) => item.floatingAnchor !== 'stack-top').at(-1) ?? null;
+  const composerFloatingList = floatingList.filter((item) => item.floatingAnchor !== 'stack-top');
+  const expandedFloating = composerFloatingList.filter((item) => !item.collapsed);
+  const floatingItem = expandedFloating.at(-1) ?? composerFloatingList.at(-1) ?? null;
 
-  // 若存在展开态最高优先级悬浮毛玻璃层，常驻叠栈暂时退让收起，防止与半透明毛玻璃叠穿干扰视线；
-  // 若该悬浮层已收起为单行摘要条，则允许其余低优先级常驻托盘在其上方继续按阶梯景深叠放（总计 <= 3 层）。
+  // 若存在展开态高优先级悬浮毛玻璃层（如 Ask 提问或跨渠道切换接续），
+  // 直接独占复用单一顶沿托盘，常驻叠栈与队列暂避退让，彻底避免多层 Rim 叠加；
+  // 若仅剩已收起为单行摘要条的悬浮层，则允许其余低优先级常驻托盘在其上方继续按阶梯景深叠放（总计 <= 3 层）。
   if (floatingItem && !floatingItem.collapsed) {
     return { dockedItems: [], floatingItem, stackOverlay: null };
   }
@@ -379,6 +384,11 @@ function FloatingRimLayer({ floatingItem, motionMode, stackDepth, aboveSummary }
   aboveSummary?: boolean;
 }) {
   const isFloatingCollapsed = Boolean(floatingItem?.collapsed && floatingItem.collapsedContent);
+  const isAskFloatingItem =
+    stackDepth === undefined &&
+    floatingItem !== null &&
+    (floatingItem.priority === undefined ||
+      floatingItem.priority === DOCKED_RIM_PRIORITY.ASK_FLOATING);
   const enterPanelTransition = resolveVelvetTransition(motionMode, SPRING_VELVET_PANEL);
   const dismissTransition = resolveVelvetTransition(motionMode, SPRING_VELVET_DISMISS);
   return (
@@ -405,7 +415,7 @@ function FloatingRimLayer({ floatingItem, motionMode, stackDepth, aboveSummary }
             data-rim-surface={isFloatingCollapsed ? 'default' : 'glass'}
             data-rim-priority={String(floatingItem.priority ?? DOCKED_RIM_PRIORITY.ASK_FLOATING)}
             data-rim-sheet-collapsed={isFloatingCollapsed ? 'true' : 'false'}
-            data-ask-floating={stackDepth === undefined ? (isFloatingCollapsed ? 'false' : 'true') : undefined}
+            data-ask-floating={isAskFloatingItem ? (isFloatingCollapsed ? 'false' : 'true') : undefined}
             {...buildExtraDataAttrs(floatingItem.dataAttributes)}
             initial={
               motionMode === 'off'
