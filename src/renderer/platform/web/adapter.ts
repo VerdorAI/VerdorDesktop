@@ -725,6 +725,25 @@ export class WebConnectAdapter implements VerdorClient {
     );
   }
 
+  /** 纯浏览器环境无 Electron 宿主平台注入。 */
+  readonly hostPlatform = undefined;
+
+  /** 纯浏览器环境无法使用系统默认应用打开本机文件，恒抛出 {@link UnsupportedInWebRuntimeError}。 */
+  async openPath(_targetPath: string): Promise<void> {
+    throw new UnsupportedInWebRuntimeError(
+      'openPath',
+      '纯浏览器环境无法调用操作系统默认应用打开本地文件',
+    );
+  }
+
+  /** 纯浏览器环境无法调起本机文件管理器，恒抛出 {@link UnsupportedInWebRuntimeError}。 */
+  async showItemInFolder(_targetPath: string): Promise<void> {
+    throw new UnsupportedInWebRuntimeError(
+      'showItemInFolder',
+      '纯浏览器环境无法在系统文件管理器中显示本地文件',
+    );
+  }
+
   /** 查询远端节点的可用 Agent Harness 列表。 */
   listHarnesses(forceProbe = false): Promise<HarnessInfo__Output[]> {
     return serviceRpc.listHarnessesViaConnect(this.getEndpointConfig(), forceProbe);

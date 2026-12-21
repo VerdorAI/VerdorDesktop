@@ -8,8 +8,10 @@ import {
   shouldSuppressLabelDragClick,
   startPendingLabelDrag,
 } from '@/components/label-drag';
+import { LocalFileActionsMenuButton } from '@/components/ui/local-file-actions-menu';
 import { StatusMicroBadge } from '@/components/ui/status-badge';
 import { DiffFlipCounter } from '@/features/chat-timeline/DiffFlipCounter';
+import { resolvePhysicalLocalPath } from '@/lib/localFileActions';
 import { useUiStore } from '@/stores/ui.store';
 import {
   DiffLoadCancelledError,
@@ -811,6 +813,15 @@ const GitDiffSection = React.memo(function GitDiffSection({ id, root, file, mode
             onClick={() => { if (collapsed) onToggleSection(id); onSelect({ file, range: { start: 1, end: 1 } }); }}>
             <MessageSquarePlus className="size-3.5" />
           </button>}
+        <LocalFileActionsMenuButton
+          physicalPath={
+            gitStatusLetter(file.status) === 'D'
+              ? null
+              : resolvePhysicalLocalPath({ filePath: file.path, workspaceRoot: root })
+          }
+          dataSlot="git-diff-local-actions"
+          buttonClassName={iconButton}
+        />
       </header>
       {!collapsed && (
         !mountedInWindow ? (

@@ -59,6 +59,7 @@ import { registerNotificationsIpc } from './notifications.ipc';
 import { registerPluginIpc } from './plugin.ipc';
 import { registerProjectIpc } from './project.ipc';
 import { registerSessionIpc } from './session.ipc';
+import { registerShellIpc } from './shell.ipc';
 import { registerUpdaterIpc } from './updater.ipc';
 import { registerUsageIpc } from './usage.ipc';
 import { registerWorkspaceIpc } from './workspace.ipc';
@@ -141,6 +142,7 @@ export function registerVerdorIpc(
         void notifications?.handlePreferencesUpdated();
       },
     }),
+    ...registerShellIpc(manager),
     ...registerSessionIpc(manager),
     ...registerBackgroundIpc(manager),
     ...registerBrowserIpc(browserSurfaces, windows, browserAutomation, manager),

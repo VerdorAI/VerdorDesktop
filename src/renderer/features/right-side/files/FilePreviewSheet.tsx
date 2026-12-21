@@ -34,6 +34,8 @@ import {
 } from '@/components/markdown';
 import { ReadonlyParagraphGutter } from '@/components/markdown-editor/ReadonlyParagraphGutter';
 import type { ParagraphReviewDraftTarget } from '@/components/markdown-editor/ReviewDraftPopover';
+import { LocalFileActionsMenuButton } from '@/components/ui/local-file-actions-menu';
+import { resolvePhysicalLocalPath } from '@/lib/localFileActions';
 import {
   EASE_OUT_EXPO,
   TRANSITION_REDUCED_FADE,
@@ -816,6 +818,14 @@ export function FilePreviewSheet({
         >
           <Copy className="size-3.5" />
         </button>
+        <LocalFileActionsMenuButton
+          physicalPath={resolvePhysicalLocalPath({
+            filePath: path,
+            workspaceRoot: isExternal ? undefined : root,
+          })}
+          dataSlot="file-preview-local-actions"
+          buttonClassName={button}
+        />
         {!hideCollapseButton ? (
           <button
             type="button"

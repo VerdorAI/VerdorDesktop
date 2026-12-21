@@ -228,6 +228,11 @@ export interface FileTreeProps {
     event: React.PointerEvent<HTMLElement>,
     entry: DirectoryEntry__Output,
   ) => void;
+  /** 可选：文件/目录行右键上下文菜单回调（由外层单实例浮层承接，严禁逐行包裹 DOM）。 */
+  onEntryContextMenu?: (
+    event: React.MouseEvent<HTMLElement>,
+    entry: DirectoryEntry__Output,
+  ) => void;
   /** 可选：当前正被物理拎起拖拽的条目路径（用于原位淡化占位）。 */
   draggingEntryPath?: string | null;
 }
@@ -292,6 +297,7 @@ export function FileTree({
   scrollContainerRef,
   preserveRootOrder = false,
   onEntryPointerDown,
+  onEntryContextMenu,
   draggingEntryPath,
 }: FileTreeProps) {
   const scrollRef = React.useRef<HTMLDivElement>(null);
@@ -1041,6 +1047,13 @@ export function FileTree({
                         return;
                       }
                       onEntryPointerDown(event, entry);
+                    }
+                  : undefined
+              }
+              onContextMenu={
+                onEntryContextMenu
+                  ? (event) => {
+                      onEntryContextMenu(event, entry);
                     }
                   : undefined
               }

@@ -42,6 +42,7 @@ import { SegmentedControl } from '@/components/ui/segmented-control';
 import { ExternalPluginImportDialog, PluginTrustCard } from '@/features/plugins';
 import { cn } from '@/lib/utils';
 import { getPlatformCapabilities, getVerdorClient } from '@/platform/runtime';
+import { formatLocalFileActionError, useCanOpenLocalFiles } from '@/lib/localFileActions';
 import { useConnectionStore } from '@/stores/connection.store';
 import { usePluginStore } from '@/stores/plugin.store';
 import { useSessionStore } from '@/stores/session.store';
@@ -608,20 +609,19 @@ export const ExtensionsSection: React.FC<ExtensionsSectionProps> = ({ focusRowId
     [loadMcpServers, pushToast],
   );
 
+  const canOpenLocalFiles = useCanOpenLocalFiles();
+
   const handleOpenInstructionPath = React.useCallback(async () => {
     const targetPath = globalInstruction?.path?.trim();
     if (!targetPath) return;
     const client = getVerdorClient() as ReturnType<typeof getVerdorClient> &
       OptionalExtensionsClient;
-    if (typeof client.openPath === 'function') {
+    if (canOpenLocalFiles && typeof client.openPath === 'function') {
       try {
         await client.openPath(targetPath);
         return;
       } catch (err) {
-        pushToast(
-          `打开文件失败：${err instanceof Error ? err.message : String(err)}`,
-          'error',
-        );
+        pushToast(formatLocalFileActionError(err, 'open'), 'error');
         return;
       }
     }
@@ -635,7 +635,7 @@ export const ExtensionsSection: React.FC<ExtensionsSectionProps> = ({ focusRowId
         pushToast('未能自动复制路径，请手动选中下方路径文本', 'warning');
       }
     }
-  }, [globalInstruction?.path, pushToast]);
+  }, [canOpenLocalFiles, globalInstruction?.path, pushToast]);
 
   const untrustedPlugins = React.useMemo(
     () => plugins.filter((p) => isUntrustedPlugin(p)),
@@ -649,7 +649,9 @@ export const ExtensionsSection: React.FC<ExtensionsSectionProps> = ({ focusRowId
   const runtimeClient = getVerdorClient() as ReturnType<typeof getVerdorClient> &
     OptionalExtensionsClient;
   const canOpenSystemPath =
-    capabilities.runtime === 'electron' && typeof runtimeClient.openPath === 'function';
+    canOpenLocalFiles &&
+    capabilities.runtime === 'electron' &&
+    typeof runtimeClient.openPath === 'function';
 
   const subTabs: ReadonlyArray<{
     readonly id: ExtensionsSubTabId;

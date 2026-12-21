@@ -6,16 +6,27 @@ import {
   FileCode2,
   FileText,
   Folder,
+  FolderOpen,
   Globe,
   Hash,
   PanelRightOpen,
 } from 'lucide-react';
 import type { LinkCardData, PreviewLinkSourceKind } from '@shared/types/index';
 import { useIsInsideModal } from '@/components/ui/modal-layer-context';
+import {
+  getRevealInFileManagerLabel,
+  openLocalFileWithFeedback,
+  resolvePhysicalLocalPath,
+  revealLocalPathWithFeedback,
+  useCanOpenLocalFiles,
+} from '@/lib/localFileActions';
 import { cn } from '@/lib/utils';
 import { useBrowserStore } from '@/stores/browser.store';
+import { resolveSessionMounts, useProjectStore } from '@/stores/project.store';
+import { useSessionStore } from '@/stores/session.store';
 import { useUiStore } from '@/stores/ui.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
+import { sanitizeWorkspaceRpcRoot } from '@/stores/workspace/helpers';
 import { formatFileReference } from './FileHoverCard';
 import type { ClassifiedLinkTarget } from './linkRouter';
 import { UniversalLinkCard } from './UniversalLinkCard';
@@ -46,6 +57,10 @@ export interface LinkContextMenuProps {
   readonly onOpenInRightSide?: () => void;
   /** 目标路径是否为当前仓库之外的外部文件夹（用于显示准确的非工作区提示）。 */
   readonly isExternalFolder?: boolean;
+  /** 可选所属工作区物理根目录（用于解析文件/文件夹真实本机路径，BUG 0172）。 */
+  readonly workspaceRoot?: string;
+  /** 可选文档基准目录（用于解析相对文件/文件夹真实本机路径，BUG 0172）。 */
+  readonly baseDir?: string;
   /** 被菜单触发器包裹的链接节点（通常为 `PreviewCard.Trigger`）。 */
   /** 可选自定义右键菜单触发包装类名（默认 `'inline'`；Flex 收缩截断场景可传 `'block min-w-0 max-w-full overflow-hidden'`）。 */
   readonly triggerClassName?: string;
@@ -123,11 +138,17 @@ export function LinkContextMenu({
   onOpenChange,
   onOpenInRightSide,
   isExternalFolder = false,
+  workspaceRoot,
+  baseDir,
   triggerClassName = 'inline',
   children,
 }: LinkContextMenuProps) {
   const isOpenRef = React.useRef(false);
   const insideModal = useIsInsideModal();
+  const canOpenLocal = useCanOpenLocalFiles();
+  const storeWorkspaceRoot = useWorkspaceStore((s) => s.workspaceRoot);
+  const currentSession = useSessionStore((s) => s.view.session);
+  const projectsById = useProjectStore((s) => s.projectsById);
 
   const handleOpenChange = React.useCallback(
     (open: boolean) => {
@@ -152,6 +173,21 @@ export function LinkContextMenu({
   const isHttpLink = /^https?:\/\//i.test(href);
   const markdownLabel = (linkText || card?.title || route.displayHost || href).trim();
   const citationText = deriveLinkCitationText(route);
+  const revealLabel = getRevealInFileManagerLabel();
+
+  const physicalLocalPath = React.useMemo(() => {
+    if (route.kind !== 'file' && route.kind !== 'folder') return null;
+    const rawTarget = route.kind === 'file' ? route.file.filePath : route.folder.folderPath;
+    const resolvedRoot =
+      sanitizeWorkspaceRpcRoot(workspaceRoot) || sanitizeWorkspaceRpcRoot(storeWorkspaceRoot);
+    const mounts = resolveSessionMounts(currentSession, projectsById);
+    return resolvePhysicalLocalPath({
+      filePath: rawTarget,
+      workspaceRoot: resolvedRoot,
+      baseDir,
+      mounts,
+    });
+  }, [baseDir, currentSession, projectsById, route, storeWorkspaceRoot, workspaceRoot]);
 
   const handleOpenRightSide = React.useCallback(() => {
     if (isHttpLink) {
@@ -276,6 +312,28 @@ export function LinkContextMenu({
                 >
                   <ExternalLink className="size-3.5 text-muted-foreground" strokeWidth={1.75} />
                   <span>在外部浏览器打开</span>
+                </ContextMenu.Item>
+              ) : null}
+
+              {canOpenLocal && physicalLocalPath && route.kind === 'file' ? (
+                <ContextMenu.Item
+                  data-slot="link-context-open-default"
+                  onClick={() => void openLocalFileWithFeedback(physicalLocalPath)}
+                  className="flex cursor-pointer items-center gap-2 rounded-md px-2.5 py-1.5 text-foreground outline-none data-[highlighted]:bg-accent data-[highlighted]:text-accent-foreground"
+                >
+                  <ExternalLink className="size-3.5 text-muted-foreground" strokeWidth={1.75} />
+                  <span>使用系统默认应用打开</span>
+                </ContextMenu.Item>
+              ) : null}
+
+              {canOpenLocal && physicalLocalPath && (route.kind === 'file' || route.kind === 'folder') ? (
+                <ContextMenu.Item
+                  data-slot="link-context-reveal-in-folder"
+                  onClick={() => void revealLocalPathWithFeedback(physicalLocalPath)}
+                  className="flex cursor-pointer items-center gap-2 rounded-md px-2.5 py-1.5 text-foreground outline-none data-[highlighted]:bg-accent data-[highlighted]:text-accent-foreground"
+                >
+                  <FolderOpen className="size-3.5 text-muted-foreground" strokeWidth={1.75} />
+                  <span>{revealLabel}</span>
                 </ContextMenu.Item>
               ) : null}
 

@@ -259,6 +259,7 @@ export function LinkHoverCard({
 
   const [hoverOpen, setHoverOpen] = React.useState(false);
   const [contextMenuOpen, setContextMenuOpen] = React.useState(false);
+  const childMenuOpenRef = React.useRef(false);
 
   const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
   const hoverDisabled = useHoverCardDisabled();
@@ -329,7 +330,7 @@ export function LinkHoverCard({
       nextOpen: boolean,
       eventDetails?: { readonly reason?: string; cancel?: () => void },
     ) => {
-      if (!nextOpen && overlayBridge.shouldSuppressClose(eventDetails)) {
+      if (!nextOpen && (childMenuOpenRef.current || overlayBridge.shouldSuppressClose(eventDetails))) {
         return;
       }
       if (hoverDisabled || isLabelDragging || (contextMenuOpen && nextOpen)) {
@@ -342,6 +343,10 @@ export function LinkHoverCard({
     },
     [hoverDisabled, isLabelDragging, contextMenuOpen, overlayBridge, syncHoverOcclusion],
   );
+
+  const handleChildMenuOpenChange = React.useCallback((open: boolean) => {
+    childMenuOpenRef.current = open;
+  }, []);
 
   const handleContextMenuOpenChange = React.useCallback(
     (open: boolean) => {
@@ -472,6 +477,8 @@ export function LinkHoverCard({
       source={source}
       pluginId={pluginId}
       isExternalFolder={isExternalFolder}
+      workspaceRoot={workspaceRoot}
+      baseDir={baseDir}
       triggerClassName={triggerWrapperClassName}
       onOpenChange={handleContextMenuOpenChange}
       onOpenInRightSide={handleOpenInRightSideResolved}
@@ -549,6 +556,7 @@ export function LinkHoverCard({
                     workspaceRoot={workspaceRoot}
                     baseDir={baseDir}
                     snippetSource={fileSnippetSource}
+                    onChildMenuOpenChange={handleChildMenuOpenChange}
                     onOpenInRightSide={handleOpenInRightSideResolved}
                   />
                 ) : hasRichCard && card ? (

@@ -14,9 +14,14 @@ import {
   ChevronRight,
   ChevronsDownUp,
   ChevronsRight,
+  Copy,
+  ExternalLink,
   FilePlus2,
   FolderGit2,
+  FolderOpen,
+  Link2,
   LocateFixed,
+  PanelRightOpen,
   RefreshCw,
   RotateCw,
   X,
@@ -31,7 +36,18 @@ import {
   useActiveLabelDrag,
 } from '@/components/label-drag';
 import { FileTree, FileTreeEntryLeading } from '@/components/ui/file-tree';
+import {
+  AnchoredContextMenu,
+  type ContextMenuActionItem,
+} from '@/components/ui/local-file-actions-menu';
 import { useHoverPlate } from '@/components/ui/useHoverPlate';
+import {
+  getRevealInFileManagerLabel,
+  openLocalFileWithFeedback,
+  resolvePhysicalLocalPath,
+  revealLocalPathWithFeedback,
+  useCanOpenLocalFiles,
+} from '@/lib/localFileActions';
 import { getPlatformCapabilities, getVerdorClient } from '@/platform/runtime';
 import { useSessionStore } from '@/stores/session.store';
 import {
@@ -974,6 +990,174 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
     }
   };
 
+  // 单实例受控右键菜单状态（顶层唯一挂载，不包裹 FileTree 任何行，零抽屉动画回归，BUG 0172）
+  const canOpenLocalFiles = useCanOpenLocalFiles();
+  const [treeContextMenu, setTreeContextMenu] = React.useState<{
+    readonly x: number;
+    readonly y: number;
+    readonly targetRoot: string;
+    readonly relPath: string;
+    readonly mountLabel?: string;
+    readonly isDir: boolean;
+    readonly entryPath: string;
+    readonly inSearchTree: boolean;
+  } | null>(null);
+
+  const openTreeRowContextMenu = React.useCallback(
+    (
+      event: React.MouseEvent<HTMLElement>,
+      entry: { readonly path: string; readonly isDir: boolean },
+      inSearchTree: boolean,
+    ) => {
+      event.preventDefault();
+      event.stopPropagation();
+      const target = resolveEntryTarget(entry.path);
+      setTreeContextMenu({
+        x: event.clientX,
+        y: event.clientY,
+        targetRoot: target.targetRoot,
+        relPath: target.relPath,
+        mountLabel: target.mountLabel,
+        isDir: entry.isDir,
+        entryPath: entry.path,
+        inSearchTree,
+      });
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [isMultiMount, mountById, root],
+  );
+
+  const treeContextMenuItems = React.useMemo<readonly ContextMenuActionItem[]>(() => {
+    if (!treeContextMenu) return [];
+    const { targetRoot, relPath, mountLabel, isDir, entryPath, inSearchTree } = treeContextMenu;
+    const physicalPath = resolvePhysicalLocalPath({
+      filePath: relPath || targetRoot,
+      workspaceRoot: relPath ? targetRoot : undefined,
+    });
+    const displayRelPath = mountLabel && relPath ? `${mountLabel}/${relPath}` : relPath;
+    const items: ContextMenuActionItem[] = [];
+
+    if (!isDir && relPath) {
+      items.push({
+        kind: 'item',
+        id: 'open-preview',
+        label: '在右侧预览打开',
+        dataSlot: 'file-tree-ctx-open-preview',
+        icon: <PanelRightOpen className="size-3.5" strokeWidth={1.75} />,
+        onSelect: () => openFileInRoot(targetRoot, relPath, 'auto', false, true),
+      });
+    } else if (isDir && !inSearchTree) {
+      const activeExpanded = isMultiMount ? multiExpanded : expanded;
+      const isCurrentlyExpanded = activeExpanded.includes(entryPath);
+      items.push({
+        kind: 'item',
+        id: 'toggle-folder',
+        label: isCurrentlyExpanded ? '收起目录' : '展开目录',
+        dataSlot: 'file-tree-ctx-toggle-folder',
+        icon: <ChevronRight className="size-3.5" strokeWidth={1.75} />,
+        onSelect: () => {
+          const next = isCurrentlyExpanded
+            ? activeExpanded.filter((id) => id !== entryPath)
+            : [...activeExpanded, entryPath];
+          if (isMultiMount) {
+            handleMultiExpandedChange(next);
+          } else {
+            ws().setExpandedDirs(root, next);
+          }
+        },
+      });
+    }
+
+    if (canOpenLocalFiles && physicalPath) {
+      if (!isDir) {
+        items.push({
+          kind: 'item',
+          id: 'open-default-app',
+          label: '使用系统默认应用打开',
+          dataSlot: 'file-tree-ctx-open-default',
+          icon: <ExternalLink className="size-3.5" strokeWidth={1.75} />,
+          onSelect: () => {
+            void openLocalFileWithFeedback(physicalPath);
+          },
+        });
+      }
+      items.push({
+        kind: 'item',
+        id: 'reveal-in-folder',
+        label: getRevealInFileManagerLabel(),
+        dataSlot: 'file-tree-ctx-reveal',
+        icon: <FolderOpen className="size-3.5" strokeWidth={1.75} />,
+        onSelect: () => {
+          void revealLocalPathWithFeedback(physicalPath);
+        },
+      });
+    }
+
+    const tailItems: ContextMenuActionItem[] = [];
+    if (!isDir && relPath) {
+      tailItems.push({
+        kind: 'item',
+        id: 'quote-in-chat',
+        label: '引用到对话',
+        dataSlot: 'file-tree-ctx-quote',
+        icon: <AtSign className="size-3.5" strokeWidth={1.75} />,
+        onSelect: () => quote(relPath, mountLabel),
+      });
+    }
+    if (displayRelPath) {
+      tailItems.push({
+        kind: 'item',
+        id: 'copy-rel-path',
+        label: '复制相对路径',
+        dataSlot: 'file-tree-ctx-copy-rel',
+        icon: <Copy className="size-3.5" strokeWidth={1.75} />,
+        onSelect: () => {
+          void navigator.clipboard
+            ?.writeText(displayRelPath)
+            .then(
+              () => ui().pushToast('已复制路径'),
+              () => ui().pushToast('复制路径失败', 'error'),
+            );
+        },
+      });
+    }
+    if (physicalPath) {
+      tailItems.push({
+        kind: 'item',
+        id: 'copy-full-path',
+        label: '复制完整路径',
+        dataSlot: 'file-tree-ctx-copy-full',
+        icon: <Link2 className="size-3.5" strokeWidth={1.75} />,
+        onSelect: () => {
+          void navigator.clipboard
+            ?.writeText(physicalPath)
+            .then(
+              () => ui().pushToast('已复制完整路径'),
+              () => ui().pushToast('复制路径失败', 'error'),
+            );
+        },
+      });
+    }
+
+    if (items.length > 0 && tailItems.length > 0) {
+      items.push({ kind: 'separator', id: 'sep-local-copy' });
+    }
+    items.push(...tailItems);
+    return items;
+  }, [
+    canOpenLocalFiles,
+    expanded,
+    handleMultiExpandedChange,
+    isMultiMount,
+    multiExpanded,
+    openFileInRoot,
+    quote,
+    root,
+    treeContextMenu,
+    ui,
+    ws,
+  ]);
+
   // 搜索结果树模型与独立展开状态（清空搜索后不污染原树展开状态并恢复滚动位置，BUG 0139）。
   const isSearchTreeMode = search && !unsupported;
   const activeSearchAdded = React.useMemo(
@@ -1347,6 +1531,7 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
                       });
                       startPendingLabelDrag(event, descriptor);
                     }}
+                    onEntryContextMenu={(event, entry) => openTreeRowContextMenu(event, entry, true)}
                     onOpenDiff={(entry) => {
                       const target = resolveEntryTarget(entry.path);
                       if (target.relPath) {
@@ -1457,6 +1642,20 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
                       data-slot="right-files-search-row"
                       data-entry-path={item.path}
                       onMouseEnter={(event) => searchHoverPlate.moveTo(event.currentTarget)}
+                      onContextMenu={(event) => {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        setTreeContextMenu({
+                          x: event.clientX,
+                          y: event.clientY,
+                          targetRoot: item.root,
+                          relPath: item.path,
+                          mountLabel: item.mountLabel,
+                          isDir: false,
+                          entryPath: item.path,
+                          inSearchTree: true,
+                        });
+                      }}
                       className={cn(
                         'group relative flex items-center gap-1.5 rounded-md px-2 text-xs',
                         isRowSelected && 'bg-accent',
@@ -1716,6 +1915,7 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
                     });
                     startPendingLabelDrag(event, descriptor);
                   }}
+                  onEntryContextMenu={(event, entry) => openTreeRowContextMenu(event, entry, false)}
                   onOpenDiff={(entry) => {
                     const target = resolveEntryTarget(entry.path);
                     if (target.relPath) {
@@ -1765,6 +1965,24 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
           </>
         )}
       </div>
+
+      <AnchoredContextMenu
+        open={treeContextMenu !== null}
+        anchorPoint={treeContextMenu ? { x: treeContextMenu.x, y: treeContextMenu.y } : null}
+        caption={
+          treeContextMenu
+            ? treeContextMenu.relPath
+              ? getFileBasename(treeContextMenu.relPath)
+              : treeContextMenu.mountLabel || getFileBasename(treeContextMenu.targetRoot)
+            : undefined
+        }
+        items={treeContextMenuItems}
+        onOpenChange={(nextOpen) => {
+          if (!nextOpen) {
+            setTreeContextMenu(null);
+          }
+        }}
+      />
     </div>
   );
 };

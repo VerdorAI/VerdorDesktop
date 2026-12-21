@@ -21,10 +21,16 @@ import {
 import { DiffViewer } from '@/components/common/DiffViewer';
 import { MountLabel } from '@/components/common/MountLabel';
 import { VerdorMarkdown, extractFrontmatterDocument } from '@/components/markdown';
+import { LocalFileActionsMenuButton } from '@/components/ui/local-file-actions-menu';
 import { StatusMicroBadge } from '@/components/ui/status-badge';
 import { getFilePreviewKind } from '@/features/right-side/files/filePreview';
+import { resolvePhysicalLocalPath } from '@/lib/localFileActions';
 import { cn } from '@/lib/utils';
-import { formatProjectPathDisplay, useProjectStore } from '@/stores/project.store';
+import {
+  formatProjectPathDisplay,
+  resolveSessionMounts,
+  useProjectStore,
+} from '@/stores/project.store';
 import { useSessionStore } from '@/stores/session.store';
 import { useUiStore } from '@/stores/ui.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
@@ -127,6 +133,8 @@ export interface FileHoverCardProps {
   readonly onCodeWrapChange?: (wrap: boolean) => void;
   /** 是否以只读惰性态渲染（用于右键菜单内嵌预览）。 @defaultValue `false` */
   readonly inert?: boolean;
+  /** 内部子操作菜单开关通知（供外层 `LinkHoverCard` 在 `...` 菜单展开期间保持悬浮卡不提前关闭）。 */
+  readonly onChildMenuOpenChange?: (open: boolean) => void;
   /** 点击「在 Right Side 打开」时的回调；省略时自动调用 `useWorkspaceStore.getState().openRightSideForFile`。 */
   readonly onOpenInRightSide?: (filePath: string) => void;
   /** 追加至卡片根容器的自定义 CSS 类名。 */
@@ -258,6 +266,7 @@ export function FileHoverCard({
   syncGlobalWrap = true,
   onCodeWrapChange,
   inert = false,
+  onChildMenuOpenChange,
   onOpenInRightSide,
   className,
 }: FileHoverCardProps) {
@@ -363,6 +372,37 @@ export function FileHoverCard({
     ...target,
     filePath: pathDisplay.fullPath || effectiveDisplayTarget,
   });
+  const physicalLocalPath = React.useMemo(() => {
+    const mounts = resolveSessionMounts(currentSession, projectsById);
+    if (resolvedSnippetTarget?.kind === 'external') {
+      return resolvePhysicalLocalPath({
+        filePath: snippet?.resolvedPath || resolvedSnippetTarget.externalPath,
+        mounts,
+      });
+    }
+    if (resolvedSnippetTarget?.kind === 'workspace') {
+      return resolvePhysicalLocalPath({
+        filePath: snippet?.resolvedPath || resolvedSnippetTarget.relativePath,
+        workspaceRoot: resolvedSnippetTarget.workspaceRoot,
+        mounts,
+      });
+    }
+    return resolvePhysicalLocalPath({
+      filePath: snippet?.resolvedPath || pathDisplay.fullPath || target.filePath,
+      workspaceRoot: resolvedRoot,
+      baseDir,
+      mounts,
+    });
+  }, [
+    baseDir,
+    currentSession,
+    pathDisplay.fullPath,
+    projectsById,
+    resolvedRoot,
+    resolvedSnippetTarget,
+    snippet?.resolvedPath,
+    target.filePath,
+  ]);
 
   React.useEffect(() => {
     if (!needsFileSnippet) {
@@ -1044,6 +1084,12 @@ export function FileHoverCard({
                   </>
                 )}
               </button>
+              <LocalFileActionsMenuButton
+                physicalPath={physicalLocalPath}
+                dataSlot="file-hover-local-actions"
+                onOpenChange={onChildMenuOpenChange}
+                onActionTriggered={() => onChildMenuOpenChange?.(false)}
+              />
               <button
                 type="button"
                 onClick={handleOpenRightSide}

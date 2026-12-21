@@ -24,6 +24,7 @@ import {
 import type { GetConfigSummaryResponse__Output } from '@shared/types/index';
 import { AsyncActionButton, EmptyState } from '@/components/common';
 import { Button } from '@/components/ui/button';
+import { formatLocalFileActionError, useCanOpenLocalFiles } from '@/lib/localFileActions';
 import { cn } from '@/lib/utils';
 import { getPlatformCapabilities, getVerdorClient } from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
@@ -167,19 +168,18 @@ export const GlobalInstructionsSection: React.FC<GlobalInstructionsSectionProps>
     };
   }, [nodeKey, loadGlobalInstruction]);
 
+  const canOpenLocalFiles = useCanOpenLocalFiles();
+
   const handleOpenInstructionPath = React.useCallback(async () => {
     const targetPath = globalInstruction?.path?.trim();
     if (!targetPath) return;
     const client = getVerdorClient() as ReturnType<typeof getVerdorClient> & OptionalPathOpener;
-    if (typeof client.openPath === 'function') {
+    if (canOpenLocalFiles && typeof client.openPath === 'function') {
       try {
         await client.openPath(targetPath);
         return;
       } catch (err) {
-        pushToast(
-          `打开文件失败：${err instanceof Error ? err.message : String(err)}`,
-          'error',
-        );
+        pushToast(formatLocalFileActionError(err, 'open'), 'error');
         return;
       }
     }
@@ -193,7 +193,7 @@ export const GlobalInstructionsSection: React.FC<GlobalInstructionsSectionProps>
         pushToast('未能自动复制路径，请手动选中下方路径文本', 'warning');
       }
     }
-  }, [globalInstruction?.path, pushToast]);
+  }, [canOpenLocalFiles, globalInstruction?.path, pushToast]);
 
   const handleOpenMarketInstalled = React.useCallback(() => {
     closeSettingsModal();
@@ -208,7 +208,9 @@ export const GlobalInstructionsSection: React.FC<GlobalInstructionsSectionProps>
 
   const runtimeClient = getVerdorClient() as ReturnType<typeof getVerdorClient> & OptionalPathOpener;
   const canOpenSystemPath =
-    capabilities.runtime === 'electron' && typeof runtimeClient.openPath === 'function';
+    canOpenLocalFiles &&
+    capabilities.runtime === 'electron' &&
+    typeof runtimeClient.openPath === 'function';
 
   const instructionPreviewContent = React.useMemo(() => {
     const ext = globalInstruction as

@@ -12,6 +12,7 @@
 import { ipcRenderer, type IpcRendererEvent } from 'electron';
 import { IPC_EVENTS, IPC_INVOKE } from '../../shared/contracts/channels';
 import type {
+  HostPlatform,
   QuitGuardState,
   VerdorDesktopApi,
   WindowFullscreenEvent,
@@ -83,6 +84,9 @@ export type ConnectionPreloadApi = Pick<
   | 'updatePreferences'
   | 'selectDirectory'
   | 'selectFile'
+  | 'hostPlatform'
+  | 'openPath'
+  | 'showItemInFolder'
   | 'listHarnesses'
   | 'warmupHarness'
   | 'installHarnessStreamStart'
@@ -109,6 +113,14 @@ export type ConnectionPreloadApi = Pick<
   | 'closeWindow'
 >;
 
+function detectPreloadHostPlatform(): HostPlatform {
+  const raw = typeof process !== 'undefined' ? process.platform : '';
+  if (raw === 'darwin' || raw === 'win32' || raw === 'linux') {
+    return raw;
+  }
+  return 'unknown';
+}
+
 /**
  * `[Preload]` 挂载到 `window.verdor` 的连接管理、配置存储与全局通知桥接实现。
  *
@@ -132,6 +144,10 @@ export const connectionApi: ConnectionPreloadApi = {
     ipcRenderer.invoke(IPC_INVOKE.preferencesUpdate, patch),
   selectDirectory: () => ipcRenderer.invoke(IPC_INVOKE.dialogSelectDirectory),
   selectFile: () => ipcRenderer.invoke(IPC_INVOKE.dialogSelectFile),
+  hostPlatform: detectPreloadHostPlatform(),
+  openPath: (targetPath: string) => ipcRenderer.invoke(IPC_INVOKE.shellOpenPath, targetPath),
+  showItemInFolder: (targetPath: string) =>
+    ipcRenderer.invoke(IPC_INVOKE.shellShowItemInFolder, targetPath),
 
   listHarnesses: (forceProbe?: boolean) =>
     ipcRenderer.invoke(IPC_INVOKE.nodeListHarnesses, forceProbe),

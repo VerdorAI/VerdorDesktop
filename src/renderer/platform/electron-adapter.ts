@@ -461,6 +461,27 @@ export class ElectronIpcAdapter implements VerdorClient {
     return this.bridge.selectFile();
   }
 
+  /** Electron 宿主操作系统平台标识（供渲染层精准渲染文件管理器文案）。 */
+  get hostPlatform() {
+    return this.bridge.hostPlatform;
+  }
+
+  /** 使用操作系统默认关联应用打开指定本机物理文件（BUG 0172）。 */
+  openPath(targetPath: string): Promise<void> {
+    if (typeof this.bridge.openPath !== 'function') {
+      return Promise.reject(new Error('UNIMPLEMENTED: shellOpenPath'));
+    }
+    return this.bridge.openPath(targetPath);
+  }
+
+  /** 在系统文件管理器中定位并高亮指定本机物理路径（BUG 0172）。 */
+  showItemInFolder(targetPath: string): Promise<void> {
+    if (typeof this.bridge.showItemInFolder !== 'function') {
+      return Promise.reject(new Error('UNIMPLEMENTED: shellShowItemInFolder'));
+    }
+    return this.bridge.showItemInFolder(targetPath);
+  }
+
   /** 列出当前节点可用的 Agent Harness；`forceProbe` 为 `true` 时强制重新探测。 */
   listHarnesses(forceProbe?: boolean): Promise<HarnessInfo__Output[]> {
     return this.bridge.listHarnesses(forceProbe);

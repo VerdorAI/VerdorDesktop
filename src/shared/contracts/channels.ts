@@ -45,6 +45,10 @@ export const IPC_INVOKE = {
   dialogSelectDirectory: 'verdor:dialog:select-directory',
   /** 桌面配置与档案：打开原生系统单文件选择对话框并返回所选文件路径（用于临时查看外部文件）。 */
   dialogSelectFile: 'verdor:dialog:select-file',
+  /** 本地系统外壳：使用操作系统默认关联应用打开指定本机物理文件（BUG 0172）。 */
+  shellOpenPath: 'verdor:shell:open-path',
+  /** 本地系统外壳：在系统文件管理器中定位并高亮指定本机物理文件或文件夹（BUG 0172）。 */
+  shellShowItemInFolder: 'verdor:shell:show-item-in-folder',
   /** 窗口状态：查询当前主窗口是否处于系统原生全屏态（用于 macOS 全屏隐藏红绿灯后的顶栏重排）。 */
   windowGetFullscreen: 'verdor:window:get-fullscreen',
   /** 窗口状态：查询当前主窗口是否处于最大化态（用于 Windows/Linux 自绘最大化/还原图标同步）。 */

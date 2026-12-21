@@ -31,6 +31,9 @@ import type {
 // 连接管理、本地偏好与节点发现接口
 // ==============================
 
+/** 桌面宿主操作系统平台标识（由 Preload 同步暴露，用于精准渲染本地文件管理器名称）。 */
+export type HostPlatform = 'darwin' | 'win32' | 'linux' | 'unknown';
+
 /**
  * 守护进程连接控制、桌面本地非敏感配置存储与 Harness 发现接口。
  */
@@ -142,6 +145,25 @@ export interface ConnectionDesktopApi {
    * @returns 选定的绝对文件路径；取消时返回 `null`
    */
   selectFile?(): Promise<string | null>;
+
+  /** Electron 宿主操作系统平台标识（纯静态 Web 运行时缺省）。 */
+  readonly hostPlatform?: HostPlatform;
+
+  /**
+   * 使用操作系统默认关联应用打开指定本机物理文件（BUG 0172）。
+   *
+   * @remarks
+   * 对应通道 {@link IPC_INVOKE.shellOpenPath}；仅 Electron 本机直连可用。
+   */
+  openPath?(targetPath: string): Promise<void>;
+
+  /**
+   * 在系统文件管理器（Finder / 文件资源管理器 / 文件管理器）中显示并定位指定本机物理路径（BUG 0172）。
+   *
+   * @remarks
+   * 对应通道 {@link IPC_INVOKE.shellShowItemInFolder}；仅 Electron 本机直连可用。
+   */
+  showItemInFolder?(targetPath: string): Promise<void>;
 
   /**
    * 列出当前连接的守护进程节点可用 Agent Harness 列表。

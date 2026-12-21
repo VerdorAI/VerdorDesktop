@@ -14,7 +14,7 @@ import type { AutomationAPI, DesktopAutomationBridge } from './apis/automation';
 import type { DesktopBrowserBridge } from './apis/browser';
 import type { DesktopComputerBridge } from './apis/computer';
 import type { DesktopNotificationsBridge } from './apis/notifications';
-import type { ConnectionDesktopApi, HarnessLifecycleBridge } from './apis/connection';
+import type { ConnectionDesktopApi, HarnessLifecycleBridge, HostPlatform } from './apis/connection';
 import type { DesktopDeepLinkBridge, VerdorDeepLinkEvent } from './apis/deep-link';
 import type {
   DesktopHubBridge,
@@ -111,6 +111,7 @@ export type {
   DesktopUsageBridge,
   DesktopWorkspaceBridge,
   HarnessLifecycleBridge,
+  HostPlatform,
   HubApi,
   HubAuthMode,
   HubConnectNodeOptions,
