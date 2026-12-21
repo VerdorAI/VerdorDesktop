@@ -27,6 +27,7 @@ export const setRevealLineEffect = StateEffect.define<number | null>();
 export interface ReviewGutterCallbacks {
   readonly canAddPendingReview: boolean;
   readonly onOpenDraftForLine: (line: number) => void;
+  readonly onEditComment?: (comment: PendingReviewComment) => void;
   readonly onRemoveComment: (id: string) => void;
 }
 
@@ -34,6 +35,7 @@ class InlineCommentCardWidget extends WidgetType {
   constructor(
     private readonly comment: PendingReviewComment,
     private readonly onRemove: (id: string) => void,
+    private readonly onEdit?: (comment: PendingReviewComment) => void,
   ) {
     super();
   }
@@ -43,7 +45,8 @@ class InlineCommentCardWidget extends WidgetType {
       this.comment.id === other.comment.id &&
       this.comment.comment === other.comment.comment &&
       this.comment.startLine === other.comment.startLine &&
-      this.comment.endLine === other.comment.endLine
+      this.comment.endLine === other.comment.endLine &&
+      Boolean(this.onEdit) === Boolean(other.onEdit)
     );
   }
 
@@ -68,6 +71,24 @@ class InlineCommentCardWidget extends WidgetType {
     badge.textContent = `审阅批注 · ${rangeLabel} · 待发送`;
     head.appendChild(badge);
 
+    const actions = document.createElement('div');
+    actions.className = 'verdor-cm-inline-comment-actions';
+
+    if (this.onEdit) {
+      const editBtn = document.createElement('button');
+      editBtn.type = 'button';
+      editBtn.className = 'verdor-cm-inline-comment-edit';
+      editBtn.dataset.slot = 'source-inline-comment-edit-btn';
+      editBtn.textContent = '编辑';
+      editBtn.setAttribute('aria-label', '编辑批注');
+      editBtn.addEventListener('click', (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        this.onEdit?.(this.comment);
+      });
+      actions.appendChild(editBtn);
+    }
+
     const delBtn = document.createElement('button');
     delBtn.type = 'button';
     delBtn.className = 'verdor-cm-inline-comment-del';
@@ -78,11 +99,21 @@ class InlineCommentCardWidget extends WidgetType {
       ev.stopPropagation();
       this.onRemove(this.comment.id);
     });
-    head.appendChild(delBtn);
+    actions.appendChild(delBtn);
+    head.appendChild(actions);
 
     const body = document.createElement('div');
     body.className = 'verdor-cm-inline-comment-body';
     body.textContent = this.comment.comment;
+    if (this.onEdit) {
+      body.title = '点击编辑批注';
+      body.addEventListener('click', (ev) => {
+        const sel = typeof window !== 'undefined' ? window.getSelection() : null;
+        if (sel && !sel.isCollapsed) return;
+        ev.stopPropagation();
+        this.onEdit?.(this.comment);
+      });
+    }
 
     card.appendChild(head);
     card.appendChild(body);
@@ -229,7 +260,13 @@ export function createReviewGutterExtension(callbacksRef: {
           pos: lineObj.to,
           order: 2,
           dec: Decoration.widget({
-            widget: new InlineCommentCardWidget(item, (id) => callbacksRef.current.onRemoveComment(id)),
+            widget: new InlineCommentCardWidget(
+              item,
+              (id) => callbacksRef.current.onRemoveComment(id),
+              callbacksRef.current.onEditComment
+                ? (target) => callbacksRef.current.onEditComment?.(target)
+                : undefined,
+            ),
             block: true,
             side: 1,
           }),

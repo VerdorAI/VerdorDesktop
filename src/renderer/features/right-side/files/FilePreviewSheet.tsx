@@ -43,6 +43,7 @@ import {
 } from '@/lib/motion';
 import { useDeferredMount } from '@/lib/asyncRender';
 import { cn } from '@/lib/utils';
+import { useSessionStore } from '@/stores/session.store';
 import {
   useUiStore,
   type ResolvedMotionMode,
@@ -50,6 +51,7 @@ import {
 } from '@/stores/ui.store';
 import {
   fileDiffKey,
+  filterPendingReviewsForSession,
   useWorkspaceStore,
   workspaceCacheKey,
 } from '@/stores/workspace.store';
@@ -161,14 +163,19 @@ export function FilePreviewSheet({
     (state) => state.settingsModalOpen || state.commandPaletteOpen || state.diagnosticsModalOpen,
   );
 
+  const activeSessionId = useSessionStore((state) => state.activeSessionId);
   const allPendingReviews = useWorkspaceStore((state) => state.pendingReviewComments);
+  const sessionPendingReviews = React.useMemo(
+    () => filterPendingReviewsForSession(allPendingReviews, activeSessionId),
+    [allPendingReviews, activeSessionId],
+  );
   const filePendingReviews = React.useMemo(
-    () => allPendingReviews.filter((c) => c.workspaceRoot === root && c.filePath === path),
-    [allPendingReviews, root, path],
+    () => sessionPendingReviews.filter((c) => c.workspaceRoot === root && c.filePath === path),
+    [sessionPendingReviews, root, path],
   );
   const rootPendingReviews = React.useMemo(
-    () => allPendingReviews.filter((c) => c.workspaceRoot === root),
-    [allPendingReviews, root],
+    () => sessionPendingReviews.filter((c) => c.workspaceRoot === root),
+    [sessionPendingReviews, root],
   );
 
   const isMarkdownFile = kind === 'markdown';
@@ -348,6 +355,10 @@ export function FilePreviewSheet({
     },
     [path, root, ui],
   );
+
+  const handleUpdateSourceComment = React.useCallback((id: string, comment: string) => {
+    useWorkspaceStore.getState().updatePendingReviewComment(id, comment);
+  }, []);
 
   const handleRemoveSourceComment = React.useCallback((id: string) => {
     useWorkspaceStore.getState().removePendingReviewComment(id);
@@ -1022,6 +1033,7 @@ export function FilePreviewSheet({
                       onChange={handleDraftChange}
                       onSave={() => void handleSaveFile()}
                       onAddComment={handleAddParagraphComment}
+                      onUpdateComment={handleUpdateSourceComment}
                       onRemoveComment={handleRemoveSourceComment}
                       onMetaChange={handleDocumentMetaChange}
                       revealRequest={revealMarkdownBlockRequest}
@@ -1041,6 +1053,7 @@ export function FilePreviewSheet({
                       scale={markdownScale}
                       comments={filePendingReviews}
                       onAddComment={handleAddParagraphComment}
+                      onUpdateComment={handleUpdateSourceComment}
                       onRemoveComment={handleRemoveSourceComment}
                       onMetaChange={handleDocumentMetaChange}
                       highlightBlock={
@@ -1088,6 +1101,7 @@ export function FilePreviewSheet({
                       onChange={canWrite ? handleDraftChange : undefined}
                       onSave={canWrite ? () => void handleSaveFile() : undefined}
                       onAddComment={!isExternal ? handleAddSourceComment : undefined}
+                      onUpdateComment={!isExternal ? handleUpdateSourceComment : undefined}
                       onQuoteLines={handleQuoteCodeLines}
                       onRemoveComment={handleRemoveSourceComment}
                       revealLineRequest={matchingSourceRevealRequest}

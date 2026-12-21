@@ -5,14 +5,28 @@ import {
   ChevronRight,
   Image as ImageIcon,
   Loader2,
+  MessageSquareQuote,
   MousePointerClick,
+  Pencil,
   Puzzle,
   X,
 } from 'lucide-react';
 import { FileTypeColorIcon } from '@/components/icons';
+import {
+  InlineReviewCommentEditor,
+  shouldEnterInlineEditOnBodyClick,
+} from '@/components/ui/inline-review-comment-editor';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { cn } from '@/lib/utils';
-import type { ComposerQuote } from '@/stores/workspace.store';
+import {
+  buildReviewQuoteUpdate,
+  type ComposerQuote,
+  type FileOrCodeComposerQuote,
+  type PendingReviewComment,
+} from '@/stores/workspace.store';
+import { formatAttachmentBytes } from './composerDraft';
+
+export { formatAttachmentBytes };
 
 // ==============================
 // 导出外部附件与托盘属性契约
@@ -54,18 +68,13 @@ export interface ComposerAttachmentsProps {
   supportsMultimodalImage?: boolean;
   /** 从右侧工作区视图回注的代码选区片段（保留兼容，内部严禁绘制横向分割线）。 */
   quotes?: readonly ComposerQuote[];
+  /** 更新待发送审阅意见等结构化引用载荷时触发（BUG 0177）。 */
+  onUpdateQuote?: (
+    quoteId: string,
+    patch: Partial<Omit<FileOrCodeComposerQuote, 'id' | 'kind'>>,
+  ) => void;
   /** 点击代码选区芯片移除按钮时触发。 */
   onRemoveQuote?: (quoteId: string) => void;
-}
-
-/**
- * 将字节数格式化为紧凑人类可读体积文本。
- */
-export function formatAttachmentBytes(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
-  if (bytes < 1024) return `${Math.round(bytes)} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(bytes < 10240 ? 1 : 0)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
 function AttachmentIcon({ attachment }: { attachment: ExternalAttachmentItem }) {
@@ -85,6 +94,7 @@ export function ComposerAttachments({
   onRemoveExternalFile,
   supportsMultimodalImage = true,
   quotes = [],
+  onUpdateQuote,
   onRemoveQuote,
 }: ComposerAttachmentsProps) {
   if (externalFiles.length === 0 && quotes.length === 0) {
@@ -132,7 +142,13 @@ export function ComposerAttachments({
           </PopoverContent>
         </Popover>
       ) : null}
-      {quotes.length > 0 ? <QuoteTray quotes={quotes} onRemoveQuote={onRemoveQuote} /> : null}
+      {quotes.length > 0 ? (
+        <QuoteTray
+          quotes={quotes}
+          onUpdateQuote={onUpdateQuote}
+          onRemoveQuote={onRemoveQuote}
+        />
+      ) : null}
     </>
   );
 }
@@ -174,8 +190,25 @@ function AttachmentRow({ att, imageUnsupported, onRemoveExternalFile }: {
   );
 }
 
-function QuoteTray({ quotes = [], onRemoveQuote }: Pick<ComposerAttachmentsProps, 'quotes' | 'onRemoveQuote'>) {
+function formatQuoteReviewLocation(item: PendingReviewComment): string {
+  if (item.anchorKind === 'paragraph') {
+    const startBlock = Math.max(1, item.startBlock ?? 1);
+    const endBlock = Math.max(startBlock, item.endBlock ?? startBlock);
+    const blockLabel = endBlock > startBlock ? `§${startBlock}–§${endBlock}` : `§${startBlock}`;
+    return `${item.filePath} · ${blockLabel}`;
+  }
+  const lineLabel =
+    item.endLine > item.startLine ? `L${item.startLine}–L${item.endLine}` : `L${item.startLine}`;
+  return `${item.filePath}:${lineLabel}`;
+}
+
+function QuoteTray({
+  quotes = [],
+  onUpdateQuote,
+  onRemoveQuote,
+}: Pick<ComposerAttachmentsProps, 'quotes' | 'onUpdateQuote' | 'onRemoveQuote'>) {
   const [expandedIds, setExpandedIds] = React.useState<ReadonlySet<string>>(() => new Set());
+  const [editingReviewKey, setEditingReviewKey] = React.useState<string | null>(null);
   const toggleExpanded = React.useCallback((id: string) => {
     setExpandedIds((prev) => {
       const next = new Set(prev);
@@ -188,6 +221,157 @@ function QuoteTray({ quotes = [], onRemoveQuote }: Pick<ComposerAttachmentsProps
   return (
     <div data-slot="composer-attachments-tray" className="flex flex-wrap items-start gap-2 px-3.5 pt-3.5 sm:px-4">
       {quotes.map((quote) => {
+        if (quote.kind === 'code' && quote.reviewItems && quote.reviewItems.length > 0) {
+          const expanded = expandedIds.has(quote.id);
+          const items = quote.reviewItems;
+          const handleUpdateReviewItem = (itemId: string, nextComment: string) => {
+            if (!onUpdateQuote) return;
+            const nextItems = items.map((entry) =>
+              entry.id === itemId ? { ...entry, comment: nextComment } : entry,
+            );
+            onUpdateQuote(quote.id, buildReviewQuoteUpdate(nextItems));
+          };
+          const handleRemoveReviewItem = (itemId: string) => {
+            const nextItems = items.filter((entry) => entry.id !== itemId);
+            if (nextItems.length === 0) {
+              onRemoveQuote?.(quote.id);
+              return;
+            }
+            onUpdateQuote?.(quote.id, buildReviewQuoteUpdate(nextItems));
+          };
+
+          return (
+            <div
+              key={quote.id}
+              data-slot="composer-review-quote-card"
+              data-expanded={expanded ? 'true' : 'false'}
+              className="flex max-w-full flex-col gap-1.5 rounded-lg border border-[var(--verdor-lapis)]/35 bg-[var(--verdor-lapis)]/8 px-2.5 py-1.5 text-[11.5px] text-foreground"
+            >
+              <div className="flex items-center gap-1.5 leading-none">
+                <MessageSquareQuote
+                  className="size-3.5 shrink-0 text-[var(--verdor-lapis)]"
+                  strokeWidth={1.8}
+                  aria-hidden="true"
+                />
+                <span className="max-w-[220px] truncate font-medium leading-[1.35]">
+                  {quote.label}
+                </span>
+                <button
+                  type="button"
+                  data-slot="composer-review-quote-toggle"
+                  aria-expanded={expanded}
+                  onClick={() => toggleExpanded(quote.id)}
+                  className="inline-flex items-center gap-0.5 rounded px-1 py-0.5 text-[10.5px] text-[var(--verdor-lapis)] tx-fast cursor-pointer hover:bg-accent"
+                >
+                  {expanded ? (
+                    <ChevronDown className="size-3" aria-hidden="true" />
+                  ) : (
+                    <ChevronRight className="size-3" aria-hidden="true" />
+                  )}
+                  <span>{expanded ? '收起' : '查看与编辑'}</span>
+                </button>
+                {onRemoveQuote ? (
+                  <button
+                    type="button"
+                    onClick={() => onRemoveQuote(quote.id)}
+                    aria-label={`移除引用 ${quote.label}`}
+                    title="移除全部审阅意见"
+                    className="ml-auto flex size-4 shrink-0 items-center justify-center rounded text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+                  >
+                    <X className="size-3" strokeWidth={1.75} />
+                  </button>
+                ) : null}
+              </div>
+
+              {expanded ? (
+                <ul
+                  data-slot="composer-review-quote-list"
+                  className="max-h-48 w-[min(420px,calc(100vw-64px))] space-y-1.5 overflow-y-auto pt-1"
+                >
+                  {items.map((item) => {
+                    const rowKey = `${quote.id}::${item.id}`;
+                    const isEditing = editingReviewKey === rowKey;
+                    const loc = formatQuoteReviewLocation(item);
+                    return (
+                      <li
+                        key={item.id}
+                        data-slot="composer-review-quote-item"
+                        className="rounded-md border border-border/70 bg-card/90 px-2 py-1.5"
+                      >
+                        <div className="mb-0.5 flex items-center justify-between gap-2">
+                          <span
+                            className="truncate font-mono text-[10.5px] text-[var(--verdor-lapis)]"
+                            title={loc}
+                          >
+                            {loc}
+                          </span>
+                          {!isEditing ? (
+                            <div className="flex shrink-0 items-center gap-0.5">
+                              {onUpdateQuote ? (
+                                <button
+                                  type="button"
+                                  data-slot="review-comment-edit-btn"
+                                  aria-label="编辑批注"
+                                  title="编辑批注"
+                                  onClick={() => setEditingReviewKey(rowKey)}
+                                  className="rounded p-0.5 text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+                                >
+                                  <Pencil className="size-3" strokeWidth={1.75} />
+                                </button>
+                              ) : null}
+                              {onRemoveQuote || onUpdateQuote ? (
+                                <button
+                                  type="button"
+                                  aria-label="移除该条批注"
+                                  title="移除该条批注"
+                                  onClick={() => handleRemoveReviewItem(item.id)}
+                                  className="rounded p-0.5 text-muted-foreground tx-fast cursor-pointer hover:text-destructive"
+                                >
+                                  <X className="size-3" strokeWidth={1.75} />
+                                </button>
+                              ) : null}
+                            </div>
+                          ) : null}
+                        </div>
+                        {isEditing && onUpdateQuote ? (
+                          <InlineReviewCommentEditor
+                            initialValue={item.comment}
+                            compact
+                            onSave={(nextText) => {
+                              handleUpdateReviewItem(item.id, nextText);
+                              setEditingReviewKey(null);
+                            }}
+                            onCancel={() => setEditingReviewKey(null)}
+                            onRemove={() => {
+                              handleRemoveReviewItem(item.id);
+                              setEditingReviewKey(null);
+                            }}
+                          />
+                        ) : (
+                          <p
+                            title={onUpdateQuote ? '点击编辑批注' : undefined}
+                            onClick={() => {
+                              if (onUpdateQuote && shouldEnterInlineEditOnBodyClick()) {
+                                setEditingReviewKey(rowKey);
+                              }
+                            }}
+                            className={cn(
+                              'select-text whitespace-pre-wrap break-words text-[11.5px] leading-relaxed text-foreground/90',
+                              onUpdateQuote && 'cursor-text',
+                            )}
+                          >
+                            {item.comment}
+                          </p>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+              ) : null}
+            </div>
+          );
+        }
+
         if (quote.kind === 'plugin_mention') {
           const previewText = (quote.previewMarkdown || quote.resolvedContext || '').trim();
           const expanded = expandedIds.has(quote.id);

@@ -31,6 +31,12 @@ import {
   type WorktreeInfo__Output,
 } from '@shared/types/index';
 import {
+  registerDraftPayloadHydrator,
+  sessionDraftKey,
+  updateDraftSessionPayload,
+  welcomeDraftKey,
+} from '@/features/composer/composerDraft';
+import {
   appendCommitsToGraphLayout,
   createInitialGraphCursor,
   type CommitGraphRowLayout,
@@ -220,9 +226,11 @@ export interface FileDiffData {
   readonly source: 'daemon_rpc' | 'session_fallback';
 }
 
-/** Git 连续多文件审阅流及 Markdown 段落审阅共用的 Pending Review 批注模型（`design/0009`、`design/0055`）。 */
+/** Git 连续多文件审阅流及 Markdown 段落审阅共用的 Pending Review 批注模型（`design/0009`、`design/0055`、`BUG 0174`）。 */
 export interface PendingReviewComment {
   readonly id: string;
+  /** 归属会话 ID（空串表示欢迎态；同项目不同会话严格隔离，BUG 0174）。 */
+  readonly sessionId?: string;
   readonly filePath: string;
   readonly startLine: number;
   readonly endLine: number;
@@ -357,8 +365,12 @@ export interface FileOrCodeComposerQuote {
   readonly label: string;
   /** 引用类别：`'code'` 表示代码选区片段，`'file'` 表示整文件引用。 */
   readonly kind: 'code' | 'file';
+  /** 归属会话 ID（空串表示欢迎态，切会话严格隔离不串发，BUG 0174）。 */
+  readonly sourceSessionId?: string;
   /** 批量审阅引用以原始批注集合去重，避免覆盖同一文件的代码摘录。 */
   readonly reviewIds?: readonly string[];
+  /** 由审阅坞转入输入舱的结构化审阅批注明细，支持发送前展开原位二次编辑（BUG 0177）。 */
+  readonly reviewItems?: readonly PendingReviewComment[];
 }
 
 /**
@@ -430,6 +442,80 @@ export type EnqueueComposerQuoteInput =
   | Omit<FileOrCodeComposerQuote, 'id'>
   | Omit<BrowserAnnotationQuote, 'id'>
   | Omit<PluginMentionQuote, 'id'>;
+
+/**
+ * 返回当前活跃会话 ID（空串表示欢迎态 / 新建对话），用于为新建引用与审阅批注绑定归属作用域（BUG 0174）。
+ */
+export function resolveActiveWorkspaceSessionId(): string {
+  return (useSessionStore.getState().activeSessionId ?? '').trim();
+}
+
+/**
+ * 按会话 ID 严格过滤输入框上方待发引用芯片（空串仅匹配欢迎态，彻底消除跨会话与欢迎态通配泄漏，BUG 0174）。
+ */
+export function filterComposerQuotesForSession(
+  quotes: readonly ComposerQuote[],
+  sessionId: string | null | undefined,
+): ComposerQuote[] {
+  const target = (sessionId ?? '').trim();
+  return quotes.filter((q) => (q.sourceSessionId ?? '').trim() === target);
+}
+
+/**
+ * 按会话 ID 严格过滤右侧待发送审阅批注（同项目跨会话完全隔离，BUG 0174）。
+ */
+export function filterPendingReviewsForSession(
+  comments: readonly PendingReviewComment[],
+  sessionId: string | null | undefined,
+): PendingReviewComment[] {
+  const target = (sessionId ?? '').trim();
+  return comments.filter((item) => (item.sessionId ?? '').trim() === target);
+}
+
+/**
+ * 根据更新后的结构化审阅批注列表重算审阅意见芯片的展示标签与发送正文（BUG 0177）。
+ */
+export function buildReviewQuoteUpdate(
+  items: readonly PendingReviewComment[],
+): Pick<FileOrCodeComposerQuote, 'label' | 'snippet' | 'reviewIds' | 'reviewItems' | 'filePath'> {
+  const prompt = formatPendingReviewForComposer(
+    items.map((item) => ({
+      ...item,
+      filePath: item.workspaceRoot ? `${item.workspaceRoot}/${item.filePath}` : item.filePath,
+    })),
+  );
+  return {
+    filePath: items[0]?.filePath ?? '',
+    label: `审阅意见 · ${items.length} 条`,
+    snippet: prompt,
+    reviewIds: items.map((item) => item.id),
+    reviewItems: items,
+  };
+}
+
+function resolveWorkspaceDraftKeyForSession(sessionId: string): string {
+  const conn = useConnectionStore.getState();
+  const nodeKey = conn.activeNodeId || conn.connection.endpointAddress || 'default';
+  const normalized = sessionId.trim();
+  return normalized ? sessionDraftKey(nodeKey, normalized) : welcomeDraftKey(nodeKey);
+}
+
+function syncWorkspaceDraftPayloadForSessions(
+  state: Pick<WorkspaceStoreState, 'composerQuotes' | 'pendingReviewComments'>,
+  sessionIds: Iterable<string>,
+): void {
+  const seen = new Set<string>();
+  for (const rawId of sessionIds) {
+    const sid = (rawId ?? '').trim();
+    if (seen.has(sid)) continue;
+    seen.add(sid);
+    const key = resolveWorkspaceDraftKeyForSession(sid);
+    updateDraftSessionPayload(key, {
+      quotes: filterComposerQuotesForSession(state.composerQuotes, sid),
+      reviewComments: filterPendingReviewsForSession(state.pendingReviewComments, sid),
+    });
+  }
+}
 
 // ==============================
 // 导出 Store 契约与实例
@@ -585,18 +671,20 @@ export interface WorkspaceStoreState {
    */
   selectFile: (filePath: string | null) => void;
   /**
-   * 向输入区引用队列追加条目前先按 `(filePath, startLine, endLine, kind)` 去重，返回生成 ID。
+   * 向输入区引用队列追加条目前先按同会话 `(sourceSessionId, filePath, startLine, endLine, kind)` 去重，返回生成 ID。
    */
   enqueueComposerQuote: (quote: EnqueueComposerQuoteInput) => string;
-  /** 按引用 ID 局部更新异步解析中的 `plugin_mention` 引用载荷。 */
+  /** 按引用 ID 局部更新 `plugin_mention` 或 `file`/`code`（含审阅意见芯片）引用载荷。 */
   updateComposerQuote: (
     id: string,
-    patch: Partial<Omit<PluginMentionQuote, 'id' | 'kind'>>,
+    patch:
+      | Partial<Omit<PluginMentionQuote, 'id' | 'kind'>>
+      | Partial<Omit<FileOrCodeComposerQuote, 'id' | 'kind'>>,
   ) => void;
   /** 按引用 ID 从队列移除对应条目。 */
   removeComposerQuote: (id: string) => void;
-  /** 清空全部待发送的代码/文件引用条目。 */
-  clearComposerQuotes: () => void;
+  /** 清空待发送引用条目；传入 `sessionId` 时仅清空目标会话，省略时清空全部。 */
+  clearComposerQuotes: (sessionId?: string | null) => void;
   /**
    * 跨侧联动：在右侧栏目标分栏打开 Git 模块；若提供 `filePath` 则同时展开 Diff 预览 Sheet。
    *
@@ -684,16 +772,18 @@ export interface WorkspaceStoreState {
   setDiffFilter: (filter: GitDiffFilter) => void;
   /** 切换 Git Diff 布局模式。 */
   setDiffViewMode: (mode: GitDiffViewMode) => void;
-  /** 新增一条 Pending Review 批注并返回生成 ID。 */
+  /** 新增一条 Pending Review 批注并返回生成 ID（未传 `sessionId` 时自动绑定当前活跃会话）。 */
   addPendingReviewComment: (item: Omit<PendingReviewComment, 'id'>) => string;
+  /** 原地更新指定 ID 的 Pending Review 批注正文并保留全部原始锚点字段；空串或未命中返回 `false`（BUG 0177）。 */
+  updatePendingReviewComment: (id: string, comment: string) => boolean;
   /** 移除指定 ID 的 Pending Review 批注。 */
   removePendingReviewComment: (id: string) => void;
   /** 精准移除本次已提交的批注 ID 集合，保留发送期间新追加的批注。 */
   removePendingReviewComments: (ids: readonly string[]) => void;
   /** 更新跨分栏 `<PendingReview />` 共享发送互斥锁状态。 */
   setPendingReviewSending: (sending: boolean) => void;
-  /** 清空全部 Pending Review 批注。 */
-  clearPendingReviewComments: () => void;
+  /** 清空 Pending Review 批注；传入 `sessionId` 时仅清空目标会话，省略时清空全部。 */
+  clearPendingReviewComments: (sessionId?: string | null) => void;
   /** 触发 Markdown 渲染视图滚动定位并高亮目标段落。 */
   requestRevealMarkdownBlock: (req: Omit<RevealMarkdownBlockRequest, 'nonce'>) => void;
   /** 清除已消费的 Markdown 段落定位请求（传入 `nonce` 时仅在序号匹配时清除）。 */
@@ -2063,8 +2153,17 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
 
     enqueueComposerQuote: (quote) => {
       const id = `quote-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      const resolvedSessionId = (
+        quote.sourceSessionId !== undefined
+          ? quote.sourceSessionId
+          : resolveActiveWorkspaceSessionId()
+      ).trim();
+      let inserted = false;
       set((prev) => {
         const exists = prev.composerQuotes.some((item) => {
+          if ((item.sourceSessionId ?? '').trim() !== resolvedSessionId) {
+            return false;
+          }
           if (quote.kind === 'browser_annotation' || item.kind === 'browser_annotation') {
             return (
               quote.kind === 'browser_annotation' &&
@@ -2077,45 +2176,92 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
               quote.kind === 'plugin_mention' &&
               item.kind === 'plugin_mention' &&
               item.pluginId === quote.pluginId &&
-              item.mentionId === quote.mentionId &&
-              item.sourceSessionId === quote.sourceSessionId
+              item.mentionId === quote.mentionId
             );
           }
           if (quote.reviewIds || item.reviewIds) {
-            return quote.reviewIds?.length === item.reviewIds?.length &&
-              quote.reviewIds?.every((reviewId, index) => reviewId === item.reviewIds?.[index]);
+            return (
+              quote.reviewIds?.length === item.reviewIds?.length &&
+              quote.reviewIds?.every((reviewId, index) => reviewId === item.reviewIds?.[index])
+            );
           }
-          return item.filePath === quote.filePath &&
+          return (
+            item.filePath === quote.filePath &&
             item.startLine === quote.startLine &&
             item.endLine === quote.endLine &&
-            item.kind === quote.kind;
+            item.kind === quote.kind
+          );
         });
         if (exists) return prev;
+        inserted = true;
         return {
-          composerQuotes: [...prev.composerQuotes, { ...quote, id } as ComposerQuote],
+          composerQuotes: [
+            ...prev.composerQuotes,
+            { ...quote, id, sourceSessionId: resolvedSessionId } as ComposerQuote,
+          ],
         };
       });
+      if (inserted) {
+        syncWorkspaceDraftPayloadForSessions(get(), [resolvedSessionId]);
+      }
       return id;
     },
 
     updateComposerQuote: (id, patch) => {
-      set((prev) => ({
-        composerQuotes: prev.composerQuotes.map((item) =>
-          item.id === id && item.kind === 'plugin_mention'
-            ? { ...item, ...patch }
-            : item,
-        ),
-      }));
+      let affectedSessionId: string | null = null;
+      set((prev) => {
+        let changed = false;
+        const nextQuotes = prev.composerQuotes.map((item) => {
+          if (item.id !== id) return item;
+          if (item.kind === 'plugin_mention' || item.kind === 'file' || item.kind === 'code') {
+            changed = true;
+            affectedSessionId = (item.sourceSessionId ?? '').trim();
+            return { ...item, ...patch } as ComposerQuote;
+          }
+          return item;
+        });
+        return changed ? { composerQuotes: nextQuotes } : prev;
+      });
+      if (affectedSessionId !== null) {
+        syncWorkspaceDraftPayloadForSessions(get(), [affectedSessionId]);
+      }
     },
 
     removeComposerQuote: (id) => {
-      set((prev) => ({
-        composerQuotes: prev.composerQuotes.filter((item) => item.id !== id),
-      }));
+      let affectedSessionId: string | null = null;
+      set((prev) => {
+        const target = prev.composerQuotes.find((item) => item.id === id);
+        if (!target) return prev;
+        affectedSessionId = (target.sourceSessionId ?? '').trim();
+        return {
+          composerQuotes: prev.composerQuotes.filter((item) => item.id !== id),
+        };
+      });
+      if (affectedSessionId !== null) {
+        syncWorkspaceDraftPayloadForSessions(get(), [affectedSessionId]);
+      }
     },
 
-    clearComposerQuotes: () => {
-      set({ composerQuotes: [] });
+    clearComposerQuotes: (sessionId) => {
+      if (sessionId === undefined) {
+        const affected = get().composerQuotes.map((item) => (item.sourceSessionId ?? '').trim());
+        set({ composerQuotes: [] });
+        if (affected.length > 0) {
+          syncWorkspaceDraftPayloadForSessions(get(), affected);
+        }
+        return;
+      }
+      const target = (sessionId ?? '').trim();
+      let changed = false;
+      set((prev) => {
+        const next = prev.composerQuotes.filter((item) => (item.sourceSessionId ?? '').trim() !== target);
+        if (next.length === prev.composerQuotes.length) return prev;
+        changed = true;
+        return { composerQuotes: next };
+      });
+      if (changed) {
+        syncWorkspaceDraftPayloadForSessions(get(), [target]);
+      }
     },
 
     openRightSideForDiff: (filePath, paneIdx = 0, options) => {
@@ -2843,34 +2989,103 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
 
     addPendingReviewComment: (item) => {
       const id = `review-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      const resolvedSessionId = (
+        item.sessionId !== undefined ? item.sessionId : resolveActiveWorkspaceSessionId()
+      ).trim();
       set((prev) => ({
-        pendingReviewComments: [...prev.pendingReviewComments, { ...item, id }],
+        pendingReviewComments: [
+          ...prev.pendingReviewComments,
+          { ...item, id, sessionId: resolvedSessionId },
+        ],
       }));
+      syncWorkspaceDraftPayloadForSessions(get(), [resolvedSessionId]);
       return id;
     },
 
+    updatePendingReviewComment: (id, comment) => {
+      const trimmed = comment.trim();
+      if (!trimmed) return false;
+      let affectedSessionId: string | null = null;
+      let updated = false;
+      set((prev) => {
+        const index = prev.pendingReviewComments.findIndex((item) => item.id === id);
+        if (index < 0) return prev;
+        const target = prev.pendingReviewComments[index]!;
+        if (target.comment === trimmed) return prev;
+        updated = true;
+        affectedSessionId = (target.sessionId ?? '').trim();
+        const next = [...prev.pendingReviewComments];
+        next[index] = {
+          ...target,
+          comment: trimmed,
+        };
+        return { pendingReviewComments: next };
+      });
+      if (updated && affectedSessionId !== null) {
+        syncWorkspaceDraftPayloadForSessions(get(), [affectedSessionId]);
+      }
+      return updated;
+    },
+
     removePendingReviewComment: (id) => {
-      set((prev) => ({
-        pendingReviewComments: prev.pendingReviewComments.filter((item) => item.id !== id),
-      }));
+      let affectedSessionId: string | null = null;
+      set((prev) => {
+        const target = prev.pendingReviewComments.find((item) => item.id === id);
+        if (!target) return prev;
+        affectedSessionId = (target.sessionId ?? '').trim();
+        return {
+          pendingReviewComments: prev.pendingReviewComments.filter((item) => item.id !== id),
+        };
+      });
+      if (affectedSessionId !== null) {
+        syncWorkspaceDraftPayloadForSessions(get(), [affectedSessionId]);
+      }
     },
 
     removePendingReviewComments: (ids) => {
       if (!ids.length) return;
       const idSet = new Set(ids);
+      const affected = new Set<string>();
       set((prev) => {
-        const next = prev.pendingReviewComments.filter((item) => !idSet.has(item.id));
+        const next = prev.pendingReviewComments.filter((item) => {
+          if (idSet.has(item.id)) {
+            affected.add((item.sessionId ?? '').trim());
+            return false;
+          }
+          return true;
+        });
         if (next.length === prev.pendingReviewComments.length) return prev;
         return { pendingReviewComments: next };
       });
+      if (affected.size > 0) {
+        syncWorkspaceDraftPayloadForSessions(get(), affected);
+      }
     },
 
     setPendingReviewSending: (pendingReviewSending) => {
       set({ pendingReviewSending });
     },
 
-    clearPendingReviewComments: () => {
-      set({ pendingReviewComments: [] });
+    clearPendingReviewComments: (sessionId) => {
+      if (sessionId === undefined) {
+        const affected = get().pendingReviewComments.map((item) => (item.sessionId ?? '').trim());
+        set({ pendingReviewComments: [] });
+        if (affected.length > 0) {
+          syncWorkspaceDraftPayloadForSessions(get(), affected);
+        }
+        return;
+      }
+      const target = (sessionId ?? '').trim();
+      let changed = false;
+      set((prev) => {
+        const next = prev.pendingReviewComments.filter((item) => (item.sessionId ?? '').trim() !== target);
+        if (next.length === prev.pendingReviewComments.length) return prev;
+        changed = true;
+        return { pendingReviewComments: next };
+      });
+      if (changed) {
+        syncWorkspaceDraftPayloadForSessions(get(), [target]);
+      }
     },
 
     requestRevealMarkdownBlock: (req) => {
@@ -4720,4 +4935,33 @@ setFileTabLeaveGuard((root, path, reason = 'close') => {
     });
   }
   return false;
+});
+
+// 注册草稿 payload_json 水合器：从 Daemon SQLite 恢复会话级引用芯片与待发送审阅批注（BUG 0174）。
+registerDraftPayloadHydrator((sessionId, payload) => {
+  const targetSessionId = sessionId.trim();
+  if (payload.quotes.length === 0 && payload.reviewComments.length === 0) return;
+  useWorkspaceStore.setState((prev) => {
+    const existingQuoteIds = new Set(prev.composerQuotes.map((item) => item.id));
+    const incomingQuotes = payload.quotes
+      .filter((item) => !existingQuoteIds.has(item.id))
+      .map((item) => ({ ...item, sourceSessionId: targetSessionId }) as ComposerQuote);
+
+    const existingReviewIds = new Set(prev.pendingReviewComments.map((item) => item.id));
+    const incomingReviews = payload.reviewComments
+      .filter((item) => !existingReviewIds.has(item.id))
+      .map((item) => ({ ...item, sessionId: targetSessionId }));
+
+    if (incomingQuotes.length === 0 && incomingReviews.length === 0) {
+      return prev;
+    }
+    return {
+      ...(incomingQuotes.length > 0
+        ? { composerQuotes: [...prev.composerQuotes, ...incomingQuotes] }
+        : {}),
+      ...(incomingReviews.length > 0
+        ? { pendingReviewComments: [...prev.pendingReviewComments, ...incomingReviews] }
+        : {}),
+    };
+  });
 });

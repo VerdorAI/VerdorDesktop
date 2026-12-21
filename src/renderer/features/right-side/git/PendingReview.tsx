@@ -8,7 +8,11 @@
  */
 
 import * as React from 'react';
-import { MessageSquareQuote, Send, X } from 'lucide-react';
+import { MessageSquareQuote, Pencil, Send, X } from 'lucide-react';
+import {
+  InlineReviewCommentEditor,
+  shouldEnterInlineEditOnBodyClick,
+} from '@/components/ui/inline-review-comment-editor';
 import { StatusMicroBadge } from '@/components/ui/status-badge';
 import {
   resolveActiveMountForSession,
@@ -19,7 +23,7 @@ import {
 import { useSessionStore } from '@/stores/session.store';
 import { useUiStore, type RightSideFsViewMode } from '@/stores/ui.store';
 import {
-  formatPendingReviewForComposer,
+  buildReviewQuoteUpdate,
   useWorkspaceStore,
   type PendingReviewComment,
 } from '@/stores/workspace.store';
@@ -317,6 +321,7 @@ export function PendingReview({
     (state) => (state as PendingReviewWorkspaceStore).pendingReviewSending ?? false,
   );
   const [localSending, setLocalSending] = React.useState(false);
+  const [editingId, setEditingId] = React.useState<string | null>(null);
   const mountedRef = React.useRef(true);
   React.useEffect(() => {
     mountedRef.current = true;
@@ -324,14 +329,27 @@ export function PendingReview({
       mountedRef.current = false;
     };
   }, []);
+
+  // 收起抽屉或正在编辑的批注已被外部移除时自动复位编辑态，避免重开残留或锁死底部发送（BUG 0177）。
+  React.useEffect(() => {
+    if (!open) {
+      setEditingId(null);
+      return;
+    }
+    if (editingId !== null && !comments.some((item) => item.id === editingId)) {
+      setEditingId(null);
+    }
+  }, [comments, editingId, open]);
+
   const effectiveSending = Boolean(sending) || localSending || globalSending;
+  const hasActiveEdit = open && editingId !== null && comments.some((item) => item.id === editingId);
 
   if (!comments.length) return null;
 
   const submit = async (direct: boolean) => {
     const ws = useWorkspaceStore.getState() as PendingReviewWorkspaceStore;
     // BUG 0110：废除脱离节点生命周期的模块级全局布尔锁，仅使用受 workspace.store.reset() 管理的 pendingReviewSending。
-    if (effectiveSending || ws.pendingReviewSending) return;
+    if (effectiveSending || hasActiveEdit || ws.pendingReviewSending) return;
     if (direct && !sessionId) return;
 
     // 在异步发送前固化本次批次及 ID，避免发送期间新增的批注被连带误删。
@@ -339,12 +357,8 @@ export function PendingReview({
     const batchIds = batch.map(({ id }) => id);
     if (batchIds.length === 0) return;
 
-    const prompt = formatPendingReviewForComposer(
-      batch.map((item) => ({
-        ...item,
-        filePath: item.workspaceRoot ? `${item.workspaceRoot}/${item.filePath}` : item.filePath,
-      })),
-    );
+    const quotePayload = buildReviewQuoteUpdate(batch);
+    const prompt = quotePayload.snippet ?? '';
 
     ws.setPendingReviewSending?.(true);
     setLocalSending(true);
@@ -369,11 +383,9 @@ export function PendingReview({
         }
       } else {
         ws.enqueueComposerQuote({
-          filePath: batch[0].filePath,
-          label: `审阅意见 · ${batch.length} 条`,
-          snippet: prompt,
+          ...quotePayload,
           kind: 'code',
-          reviewIds: batchIds,
+          sourceSessionId: sessionId ?? '',
         });
       }
       const latestWs = useWorkspaceStore.getState() as PendingReviewWorkspaceStore;
@@ -410,42 +422,90 @@ export function PendingReview({
               item.anchorKind === 'paragraph'
                 ? (item.quoteText ?? '').replace(/\s+/g, ' ').trim()
                 : '';
+            const isEditing = editingId === item.id;
             return (
               <li
                 key={item.id}
-                className="flex items-start gap-1.5 rounded-md px-1.5 py-1 hover:bg-accent/65"
+                data-slot="pending-review-item"
+                className="flex flex-col gap-1.5 rounded-md px-1.5 py-1 hover:bg-accent/65"
               >
-                <button
-                  type="button"
-                  className="min-w-0 flex-1 text-left cursor-pointer"
-                  onClick={() => onJump(item)}
-                >
-                  <span
-                    className="block truncate font-mono text-[length:var(--code-font-size)] text-[var(--verdor-lapis)]"
-                    title={locationLabel}
-                  >
-                    {locationLabel}
-                  </span>
-                  {quoteExcerpt ? (
-                    <span
-                      className="block truncate text-[11px] text-muted-foreground"
-                      title={quoteExcerpt}
+                <div className="flex items-start gap-1.5">
+                  <div className="min-w-0 flex-1">
+                    <button
+                      type="button"
+                      className="block max-w-full text-left cursor-pointer"
+                      onClick={() => onJump(item)}
                     >
-                      「{quoteExcerpt}」
-                    </span>
+                      <span
+                        className="block truncate font-mono text-[length:var(--code-font-size)] text-[var(--verdor-lapis)]"
+                        title={locationLabel}
+                      >
+                        {locationLabel}
+                      </span>
+                      {quoteExcerpt ? (
+                        <span
+                          className="block truncate text-[11px] text-muted-foreground"
+                          title={quoteExcerpt}
+                        >
+                          「{quoteExcerpt}」
+                        </span>
+                      ) : null}
+                    </button>
+                    {!isEditing ? (
+                      <p
+                        data-slot="pending-review-item-comment"
+                        title="点击编辑批注"
+                        onClick={() => {
+                          if (shouldEnterInlineEditOnBodyClick()) {
+                            setEditingId(item.id);
+                          }
+                        }}
+                        className="mt-0.5 cursor-text select-text whitespace-pre-wrap break-words text-foreground/85"
+                      >
+                        {item.comment}
+                      </p>
+                    ) : null}
+                  </div>
+                  {!isEditing ? (
+                    <div className="flex shrink-0 items-center gap-0.5">
+                      <button
+                        type="button"
+                        data-slot="review-comment-edit-btn"
+                        className="rounded p-1 text-muted-foreground tx-fast hover:bg-accent hover:text-foreground cursor-pointer"
+                        aria-label="编辑批注"
+                        title="编辑批注"
+                        onClick={() => setEditingId(item.id)}
+                      >
+                        <Pencil className="size-3" strokeWidth={1.75} />
+                      </button>
+                      <button
+                        type="button"
+                        className="rounded p-1 text-muted-foreground tx-fast hover:text-destructive cursor-pointer"
+                        aria-label="删除批注"
+                        title="移除批注"
+                        onClick={() => useWorkspaceStore.getState().removePendingReviewComment(item.id)}
+                      >
+                        <X className="size-3.5" />
+                      </button>
+                    </div>
                   ) : null}
-                  <span className="block truncate text-foreground/85" title={item.comment}>
-                    {item.comment}
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  className="rounded p-1 text-muted-foreground hover:text-destructive cursor-pointer"
-                  aria-label="删除批注"
-                  onClick={() => useWorkspaceStore.getState().removePendingReviewComment(item.id)}
-                >
-                  <X className="size-3.5" />
-                </button>
+                </div>
+
+                {isEditing ? (
+                  <InlineReviewCommentEditor
+                    initialValue={item.comment}
+                    compact
+                    onSave={(nextText) => {
+                      useWorkspaceStore.getState().updatePendingReviewComment(item.id, nextText);
+                      setEditingId(null);
+                    }}
+                    onCancel={() => setEditingId(null)}
+                    onRemove={() => {
+                      useWorkspaceStore.getState().removePendingReviewComment(item.id);
+                      setEditingId(null);
+                    }}
+                  />
+                ) : null}
               </li>
             );
           })}
@@ -471,16 +531,20 @@ export function PendingReview({
         </button>
         <button
           type="button"
-          disabled={effectiveSending}
-          className="h-7 rounded-md border border-border bg-secondary px-2.5 text-[11.5px] font-medium text-foreground tx-fast cursor-pointer hover:bg-accent disabled:opacity-50"
+          data-slot="pending-review-send-to-composer-btn"
+          disabled={effectiveSending || hasActiveEdit}
+          title={hasActiveEdit ? '请先保存或取消正在编辑的批注' : undefined}
+          className="h-7 rounded-md border border-border bg-secondary px-2.5 text-[11.5px] font-medium text-foreground tx-fast cursor-pointer hover:bg-accent disabled:cursor-not-allowed disabled:opacity-50"
           onClick={() => void submit(false)}
         >
           发给对话框
         </button>
         <button
           type="button"
-          disabled={!sessionId || effectiveSending}
-          className="inline-flex h-7 items-center gap-1 rounded-md bg-primary px-2.5 text-[11.5px] font-medium text-primary-foreground tx-fast cursor-pointer hover:opacity-90 disabled:opacity-50"
+          data-slot="pending-review-send-direct-btn"
+          disabled={!sessionId || effectiveSending || hasActiveEdit}
+          title={hasActiveEdit ? '请先保存或取消正在编辑的批注' : undefined}
+          className="inline-flex h-7 items-center gap-1 rounded-md bg-primary px-2.5 text-[11.5px] font-medium text-primary-foreground tx-fast cursor-pointer hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
           onClick={() => void submit(true)}
         >
           <Send className="size-3" />

@@ -45,6 +45,7 @@ import {
   hydrateDraftFromServer,
   sessionDraftKey,
 } from '@/features/composer/composerDraft';
+import { registerActiveSessionIdGetter } from './activeSessionBridge';
 import { useConnectionStore } from './connection.store';
 import {
   beforeLeaveSession,
@@ -3153,3 +3154,5 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
     });
   },
 }));
+
+registerActiveSessionIdGetter(() => useSessionStore.getState().activeSessionId);

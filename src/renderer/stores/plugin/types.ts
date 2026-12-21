@@ -38,6 +38,14 @@ import type { CachedPluginViewEntry } from '@/features/plugins/sdui/viewCache';
 // 导出 Store 状态与动作契约
 // ==============================
 
+/** 插件动作或斜杠命令注入到输入舱的待消费引用载荷（绑定发起时的会话作用域，防异步串话，BUG 0174）。 */
+export interface PendingPluginComposeQuote {
+  /** 待插入输入框的文本内容。 */
+  readonly text: string;
+  /** 发起插件操作时的活跃会话 ID（空串表示欢迎态）。 */
+  readonly sessionId: string;
+}
+
 /**
  * 插件状态库（`usePluginStore`）的状态字段与操作契约。
  */
@@ -63,9 +71,9 @@ export interface PluginStoreState {
    */
   refreshNonceByPlugin: Record<string, number>;
   /**
-   * 由插件动作或内嵌 Iframe 注入至左侧对话输入框的待消费引用文本；无待消费内容时为 `null`。
+   * 由插件动作或内嵌 Iframe 注入至左侧对话输入框的待消费引用载荷（按发起会话严格隔离）；无待消费内容时为 `null`。
    */
-  pendingComposeQuote: string | null;
+  pendingComposeQuote: PendingPluginComposeQuote | null;
   /** 待用户显式批准或拒绝的插件高风险写操作审批请求列表。 */
   pendingApprovals: PluginActionApprovalDto[];
   /** 当前工作区已启用插件注册的协议级斜杠命令列表。 */
@@ -142,8 +150,8 @@ export interface PluginStoreState {
    * 消费守护进程推送的插件相关通知帧（`pluginStateChanged`、`pluginUiEffect`、`pluginViewPatched`）。
    */
   handleNotice: (frame: NoticeFrame__Output) => void;
-  /** 设置或清除注入左侧输入框的待消费引用字符串。 */
-  setPendingComposeQuote: (quote: string | null) => void;
+  /** 设置或清除注入左侧输入框的待消费引用载荷（兼容传入纯字符串自动绑定当前活跃会话）。 */
+  setPendingComposeQuote: (quote: PendingPluginComposeQuote | string | null) => void;
   /** 注销全部插件在右侧栏的注册槽位，并重置插件列表、视图缓存与通知状态。 */
   reset: () => void;
   /** 扫描本机已安装的 Claude Code 与 Codex 插件缓存。 */

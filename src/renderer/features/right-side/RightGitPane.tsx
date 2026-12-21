@@ -49,7 +49,7 @@ import { usePluginStore } from '@/stores/plugin.store';
 import { useSessionStore } from '@/stores/session.store';
 import { useUiStore, type RightPaneState } from '@/stores/ui.store';
 import {
-  fileDiffKey, useWorkspaceStore, workspaceRelativePath,
+  fileDiffKey, filterPendingReviewsForSession, useWorkspaceStore, workspaceRelativePath,
   type GitDiffFilter, type GitSubView, type PendingReviewComment,
 } from '@/stores/workspace.store';
 import { UnmountedWorkspaceEmptyState } from './MountRepoSwitcher';
@@ -248,6 +248,7 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
   const writable = useWorkspaceStore((state) => state.gitCapabilities.supportsStageCommitRpc !== false);
   const rightOpen = useUiStore((state) => state.rightOpen);
   const isWindowVisible = useUiStore((state) => state.isWindowVisible);
+  const activeSessionId = useSessionStore((state) => state.activeSessionId);
   const session = useSessionStore((state) => state.view.session);
   const hasBuiltinCommitAssist = useConnectionStore((state) => {
     const nodeKey =
@@ -459,9 +460,13 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
       summary: item.summary || '',
     }));
   }, [gitStatus?.ahead, gitStatus?.isGitRepo, gitStatus?.unpushedCommits]);
+  const sessionReviewQueue = React.useMemo(
+    () => filterPendingReviewsForSession(reviewQueue, activeSessionId),
+    [reviewQueue, activeSessionId],
+  );
   const rootComments = React.useMemo(
-    () => reviewQueue.filter((item) => !item.workspaceRoot || item.workspaceRoot === root),
-    [reviewQueue, root],
+    () => sessionReviewQueue.filter((item) => !item.workspaceRoot || item.workspaceRoot === root),
+    [sessionReviewQueue, root],
   );
   // Diff 行内批注仅挂载当前仓库的行级批注，避免将 Markdown 段落批注（startLine 可能为 0）误绘为行内锚点。
   const diffLineComments = React.useMemo(
@@ -473,13 +478,13 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
       ),
     [rootComments],
   );
-  // 底部悬浮审阅坞汇总当前工作区（或多挂载项目全部仓库）的全部待发批注（含 Git 行级与 Markdown 段落）。
+  // 底部悬浮审阅坞汇总当前会话在当前工作区（或多挂载项目全部仓库）的全部待发批注（含 Git 行级与 Markdown 段落）。
   const dockComments = React.useMemo(() => {
     if (!isMultiMount) return rootComments;
     const projectRoots = new Set(mountRepos.map((m) => m.root));
     if (root) projectRoots.add(root);
-    return reviewQueue.filter((item) => !item.workspaceRoot || projectRoots.has(item.workspaceRoot));
-  }, [isMultiMount, mountRepos, reviewQueue, root, rootComments]);
+    return sessionReviewQueue.filter((item) => !item.workspaceRoot || projectRoots.has(item.workspaceRoot));
+  }, [isMultiMount, mountRepos, sessionReviewQueue, root, rootComments]);
   const allFiles = React.useMemo(() => {
     if (!gitStatus?.isGitRepo) return [];
     const edits = root === home ? buildSessionEditMap(deferredTimeline) : new Map();

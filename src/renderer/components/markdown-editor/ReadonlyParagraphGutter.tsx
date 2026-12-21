@@ -14,7 +14,12 @@ import {
   type MarkdownDocumentMeta,
   type MarkdownReadingScale,
 } from '@/components/markdown';
+import {
+  InlineReviewCommentEditor,
+  shouldEnterInlineEditOnBodyClick,
+} from '@/components/ui/inline-review-comment-editor';
 import { StatusMicroBadge } from '@/components/ui/status-badge';
+import { cn } from '@/lib/utils';
 import type { PendingReviewComment } from '@/stores/workspace.store';
 import { ReviewDraftPopover, type ParagraphReviewDraftTarget } from './ReviewDraftPopover';
 import { parseMarkdownToEditorDoc } from './serializer';
@@ -26,6 +31,7 @@ export interface ReadonlyParagraphGutterProps {
   readonly scale: MarkdownReadingScale;
   readonly comments: readonly PendingReviewComment[];
   readonly onAddComment: (target: ParagraphReviewDraftTarget, comment: string) => void;
+  readonly onUpdateComment?: (id: string, comment: string) => void;
   readonly onRemoveComment: (id: string) => void;
   readonly onMetaChange?: (meta: MarkdownDocumentMeta) => void;
   readonly highlightBlock?: number | null;
@@ -46,6 +52,7 @@ export function ReadonlyParagraphGutter({
   scale,
   comments,
   onAddComment,
+  onUpdateComment,
   onRemoveComment,
   onMetaChange,
   highlightBlock = null,
@@ -54,6 +61,7 @@ export function ReadonlyParagraphGutter({
   const [draftTarget, setDraftTarget] = React.useState<ParagraphReviewDraftTarget | null>(null);
   const [draftAnchorTop, setDraftAnchorTop] = React.useState<number>(8);
   const [selectionBadge, setSelectionBadge] = React.useState<ReadonlySelectionBadge | null>(null);
+  const [editingCommentId, setEditingCommentId] = React.useState<string | null>(null);
 
   const parsed = React.useMemo(() => parseMarkdownToEditorDoc(content), [content]);
 
@@ -186,6 +194,7 @@ export function ReadonlyParagraphGutter({
             const start = item.startBlock ?? 1;
             const end = item.endBlock ?? start;
             const label = start === end ? `§${start}` : `§${start}–§${end}`;
+            const isEditing = editingCommentId === item.id;
             return (
               <div
                 key={item.id}
@@ -206,23 +215,65 @@ export function ReadonlyParagraphGutter({
                       <StatusMicroBadge tone="lapis" className="font-mono tabular">{label}</StatusMicroBadge>
                       <StatusMicroBadge tone="primary">待发送</StatusMicroBadge>
                     </div>
-                    <button
-                      type="button"
-                      aria-label="删除批注"
-                      onClick={() => onRemoveComment(item.id)}
-                      className="rounded px-1.5 py-0.5 text-[11px] text-muted-foreground tx-fast cursor-pointer hover:bg-destructive/10 hover:text-destructive"
-                    >
-                      移除
-                    </button>
+                    {!isEditing ? (
+                      <div className="flex items-center gap-1">
+                        {onUpdateComment ? (
+                          <button
+                            type="button"
+                            data-slot="review-comment-edit-btn"
+                            aria-label="编辑批注"
+                            onClick={() => setEditingCommentId(item.id)}
+                            className="rounded px-1.5 py-0.5 text-[11px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+                          >
+                            编辑
+                          </button>
+                        ) : null}
+                        <button
+                          type="button"
+                          aria-label="删除批注"
+                          onClick={() => onRemoveComment(item.id)}
+                          className="rounded px-1.5 py-0.5 text-[11px] text-muted-foreground tx-fast cursor-pointer hover:bg-destructive/10 hover:text-destructive"
+                        >
+                          移除
+                        </button>
+                      </div>
+                    ) : null}
                   </div>
                   {item.quoteText?.trim() ? (
                     <div className="mb-1 truncate text-[11px] text-muted-foreground">
                       「{item.quoteText.trim().replace(/\s+/g, ' ')}」
                     </div>
                   ) : null}
-                  <p className="select-text whitespace-pre-wrap break-words text-[12px] leading-relaxed text-foreground/90">
-                    {item.comment}
-                  </p>
+                  {isEditing && onUpdateComment ? (
+                    <InlineReviewCommentEditor
+                      initialValue={item.comment}
+                      compact
+                      onSave={(nextText) => {
+                        onUpdateComment(item.id, nextText);
+                        setEditingCommentId(null);
+                      }}
+                      onCancel={() => setEditingCommentId(null)}
+                      onRemove={() => {
+                        onRemoveComment(item.id);
+                        setEditingCommentId(null);
+                      }}
+                    />
+                  ) : (
+                    <p
+                      title={onUpdateComment ? '点击编辑批注' : undefined}
+                      onClick={() => {
+                        if (onUpdateComment && shouldEnterInlineEditOnBodyClick()) {
+                          setEditingCommentId(item.id);
+                        }
+                      }}
+                      className={cn(
+                        'select-text whitespace-pre-wrap break-words text-[12px] leading-relaxed text-foreground/90',
+                        onUpdateComment && 'cursor-text',
+                      )}
+                    >
+                      {item.comment}
+                    </p>
+                  )}
                 </div>
               </div>
             );

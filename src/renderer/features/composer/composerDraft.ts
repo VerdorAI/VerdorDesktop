@@ -1,14 +1,44 @@
 import * as React from 'react';
 import type { ComposerDraft__Output, TurnAttachmentInput } from '@shared/types/index';
 import { getVerdorClient } from '@/platform';
-import { formatAttachmentBytes, type ExternalAttachmentItem } from './ComposerAttachments';
+import type { ComposerQuote, PendingReviewComment } from '@/stores/workspace.store';
+import type { ExternalAttachmentItem } from './ComposerAttachments';
+
+/**
+ * 将字节数格式化为紧凑人类可读体积文本（置于零 UI 依赖模块，供 `composerDraft` 与 `ComposerAttachments` 共用，杜绝循环导入）。
+ */
+export function formatAttachmentBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
+  if (bytes < 1024) return `${Math.round(bytes)} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(bytes < 10240 ? 1 : 0)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
 
 export interface ComposerDraft {
   readonly markup: string;
   readonly files: readonly ExternalAttachmentItem[];
+  /** 当前草稿槽位关联的输入舱上方待发引用芯片（按 draftKey 严格会话隔离，随 payloadJson 持久化，BUG 0174）。 */
+  readonly quotes?: readonly ComposerQuote[];
+  /** 当前草稿槽位关联的右侧待发审阅批注（按 draftKey 严格会话隔离，随 payloadJson 持久化，BUG 0174）。 */
+  readonly reviewComments?: readonly PendingReviewComment[];
   /** 仅当从 Daemon SQLite 异步水合出远端草稿时递增，驱动 `InlineRichEditor` 同步重建可见 DOM。 */
   readonly hydratedVersion?: number;
 }
+
+/** 序列化写入 Daemon SQLite `session_drafts.payload_json` 的结构化草稿载荷（BUG 0174）。 */
+export interface PersistedDraftPayload {
+  readonly v: 1;
+  readonly quotes?: readonly ComposerQuote[];
+  readonly reviewComments?: readonly PendingReviewComment[];
+}
+
+export type DraftPayloadHydrator = (
+  sessionId: string,
+  payload: {
+    readonly quotes: readonly ComposerQuote[];
+    readonly reviewComments: readonly PendingReviewComment[];
+  },
+) => void;
 
 export function sessionDraftKey(node: string, sessionId: string) {
   return JSON.stringify([node, 'session', sessionId]);
@@ -47,6 +77,10 @@ export function parseDraftKeyToServerTarget(key: string): ParsedServerDraftTarge
 const DRAFT_PERSIST_DEBOUNCE_MS = 350;
 const MAX_DRAFT_INLINE_IMAGE_BYTES = 4 * 1024 * 1024;
 const MAX_DRAFT_INLINE_FILE_BYTES = 256 * 1024;
+/** 单条浏览器元素标注截图 Data URL 落盘体积上限（1 MiB），防止单条超大截图占用过多存储。 */
+const MAX_DRAFT_ANNOTATION_SNAPSHOT_CHARS = 1024 * 1024;
+/** 整份 `payload_json` 落盘安全上限（6 MiB），预留余量严防多张截图叠加突破 Daemon 8 MiB 上限。 */
+const MAX_DRAFT_PAYLOAD_JSON_CHARS = 6 * 1024 * 1024;
 
 // 内存中同步持有当前窗口的草稿（含原始 File 与 blob 预览 URL），并防抖落盘到 Daemon SQLite `session_drafts`。
 const drafts = new Map<string, ComposerDraft>();
@@ -58,6 +92,14 @@ const listeners = new Set<() => void>();
 let globalHydrationCounter = 0;
 let activeDraftNodeKey: string | null = null;
 let lifecycleFlushBound = false;
+let draftPayloadHydrator: DraftPayloadHydrator | null = null;
+
+/**
+ * 注册 `payload_json` 水合回调（由 `workspace.store.ts` 初始化时注入，避免 Store 循环依赖）。
+ */
+export function registerDraftPayloadHydrator(hydrator: DraftPayloadHydrator | null): void {
+  draftPayloadHydrator = hydrator;
+}
 
 /**
  * 同步当前活跃连接节点标识，用于防止防抖草稿在切节点窗口期内跨节点串写到另一台 Daemon SQLite（BUG 0133）。
@@ -114,7 +156,9 @@ function ensureLifecycleFlushListeners(): void {
 
 function subscribe(notify: () => void) {
   listeners.add(notify);
-  return () => { listeners.delete(notify); };
+  return () => {
+    listeners.delete(notify);
+  };
 }
 
 function notifyAll() {
@@ -130,6 +174,170 @@ function revokeRemovedPreviewUrls(
     if (!nextFiles.includes(item) && item.previewUrl?.startsWith('blob:')) {
       URL.revokeObjectURL(item.previewUrl);
     }
+  }
+}
+
+function sanitizePersistedReviewComment(
+  item: unknown,
+  sessionId: string,
+): PendingReviewComment | null {
+  if (!item || typeof item !== 'object') return null;
+  const candidate = item as Record<string, unknown>;
+  if (
+    typeof candidate.id !== 'string' ||
+    !candidate.id.trim() ||
+    typeof candidate.filePath !== 'string' ||
+    !candidate.filePath.trim() ||
+    typeof candidate.comment !== 'string' ||
+    !candidate.comment.trim()
+  ) {
+    return null;
+  }
+  const startLine =
+    typeof candidate.startLine === 'number' && Number.isFinite(candidate.startLine)
+      ? candidate.startLine
+      : 0;
+  const endLine =
+    typeof candidate.endLine === 'number' && Number.isFinite(candidate.endLine)
+      ? candidate.endLine
+      : startLine;
+  return {
+    ...(candidate as unknown as PendingReviewComment),
+    startLine,
+    endLine,
+    sessionId,
+  };
+}
+
+/**
+ * 将当前会话的引用芯片与未发送审阅批注编码为版本化 `payload_json`（自动过滤瞬态解析中/失败插件项与超大截图）。
+ */
+export function serializeDraftPayloadJson(
+  quotes: readonly ComposerQuote[] | undefined,
+  reviewComments: readonly PendingReviewComment[] | undefined,
+): string {
+  const sanitizedQuotes: ComposerQuote[] = [];
+  if (quotes && quotes.length > 0) {
+    for (const q of quotes) {
+      if (q.kind === 'plugin_mention' && q.status !== 'ready') {
+        continue;
+      }
+      if (
+        q.kind === 'browser_annotation' &&
+        q.elementSnapshotDataUrl &&
+        q.elementSnapshotDataUrl.length > MAX_DRAFT_ANNOTATION_SNAPSHOT_CHARS
+      ) {
+        const { elementSnapshotDataUrl: _dropped, ...rest } = q;
+        sanitizedQuotes.push(rest);
+        continue;
+      }
+      sanitizedQuotes.push(q);
+    }
+  }
+
+  const sanitizedReviews = reviewComments ? [...reviewComments] : [];
+  if (sanitizedQuotes.length === 0 && sanitizedReviews.length === 0) {
+    return '';
+  }
+
+  const payload: PersistedDraftPayload = {
+    v: 1,
+    ...(sanitizedQuotes.length > 0 ? { quotes: sanitizedQuotes } : {}),
+    ...(sanitizedReviews.length > 0 ? { reviewComments: sanitizedReviews } : {}),
+  };
+  let serialized = JSON.stringify(payload);
+  // 多张浏览器标注截图叠加超出整包安全预算时，统一剥离截图 Data URL 降级保留纯文本元素上下文，确保整条草稿可稳定落盘。
+  if (serialized.length > MAX_DRAFT_PAYLOAD_JSON_CHARS && sanitizedQuotes.length > 0) {
+    const strippedQuotes = sanitizedQuotes.map((q) => {
+      if (q.kind === 'browser_annotation' && q.elementSnapshotDataUrl) {
+        const { elementSnapshotDataUrl: _dropped, ...rest } = q;
+        return rest;
+      }
+      return q;
+    });
+    const downgradedPayload: PersistedDraftPayload = {
+      v: 1,
+      ...(strippedQuotes.length > 0 ? { quotes: strippedQuotes } : {}),
+      ...(sanitizedReviews.length > 0 ? { reviewComments: sanitizedReviews } : {}),
+    };
+    serialized = JSON.stringify(downgradedPayload);
+  }
+  return serialized;
+}
+
+/**
+ * 从 Daemon SQLite `session_drafts.payload_json` 安全反序列化引用与审阅批注，并强制绑定目标 `sessionId`。
+ */
+export function deserializeDraftPayloadJson(
+  payloadJson: string | null | undefined,
+  sessionId: string,
+): {
+  readonly quotes: readonly ComposerQuote[];
+  readonly reviewComments: readonly PendingReviewComment[];
+} {
+  if (!payloadJson || !payloadJson.trim()) {
+    return { quotes: [], reviewComments: [] };
+  }
+  try {
+    const raw = JSON.parse(payloadJson) as unknown;
+    if (!raw || typeof raw !== 'object') {
+      return { quotes: [], reviewComments: [] };
+    }
+    const obj = raw as Record<string, unknown>;
+    const quotes: ComposerQuote[] = [];
+    if (Array.isArray(obj.quotes)) {
+      for (const item of obj.quotes) {
+        if (!item || typeof item !== 'object') continue;
+        const candidate = item as Record<string, unknown>;
+        if (typeof candidate.id !== 'string' || !candidate.id.trim()) continue;
+        if (typeof candidate.filePath !== 'string' || typeof candidate.label !== 'string') continue;
+        const kind = candidate.kind;
+        if (
+          kind !== 'file' &&
+          kind !== 'code' &&
+          kind !== 'browser_annotation' &&
+          kind !== 'plugin_mention'
+        ) {
+          continue;
+        }
+        if (kind === 'plugin_mention' && candidate.status !== 'ready') {
+          continue;
+        }
+        if (kind === 'code' && Array.isArray(candidate.reviewItems)) {
+          const normalizedReviewItems: PendingReviewComment[] = [];
+          for (const entry of candidate.reviewItems) {
+            const sanitized = sanitizePersistedReviewComment(entry, sessionId);
+            if (sanitized) normalizedReviewItems.push(sanitized);
+          }
+          quotes.push({
+            ...(candidate as unknown as ComposerQuote),
+            sourceSessionId: sessionId,
+            ...(normalizedReviewItems.length > 0
+              ? { reviewItems: normalizedReviewItems }
+              : { reviewItems: undefined }),
+          } as ComposerQuote);
+          continue;
+        }
+        quotes.push({
+          ...(candidate as unknown as ComposerQuote),
+          sourceSessionId: sessionId,
+        } as ComposerQuote);
+      }
+    }
+
+    const reviewComments: PendingReviewComment[] = [];
+    if (Array.isArray(obj.reviewComments)) {
+      for (const item of obj.reviewComments) {
+        const sanitized = sanitizePersistedReviewComment(item, sessionId);
+        if (sanitized) {
+          reviewComments.push(sanitized);
+        }
+      }
+    }
+
+    return { quotes, reviewComments };
+  } catch {
+    return { quotes: [], reviewComments: [] };
   }
 }
 
@@ -215,6 +423,12 @@ function deserializeDraftAttachments(
   });
 }
 
+function hasAnyPersistedDraftContent(draft: ComposerDraft): boolean {
+  if (draft.markup.trim() || draft.files.length > 0) return true;
+  if (serializeDraftPayloadJson(draft.quotes, draft.reviewComments).length > 0) return true;
+  return false;
+}
+
 async function persistDraftNow(key: string): Promise<void> {
   const target = parseDraftKeyToServerTarget(key);
   if (!target) return;
@@ -232,7 +446,8 @@ async function persistDraftNow(key: string): Promise<void> {
 
   const current = readDraft(key);
   const expectedVersion = localMutationVersion.get(key) ?? 0;
-  const hasContent = Boolean(current.markup.trim() || current.files.length > 0);
+  const payloadJson = serializeDraftPayloadJson(current.quotes, current.reviewComments);
+  const hasContent = Boolean(current.markup.trim() || current.files.length > 0 || payloadJson);
   try {
     if (!hasContent) {
       if (typeof client.deleteComposerDraft === 'function') {
@@ -251,6 +466,7 @@ async function persistDraftNow(key: string): Promise<void> {
       sessionId: target.sessionId,
       markup: current.markup,
       ...(attachments.length ? { attachments } : {}),
+      ...(payloadJson ? { payloadJson } : {}),
       updatedUnixMs: Date.now(),
     });
   } catch {
@@ -295,47 +511,110 @@ export function useComposerDraft(key: string) {
 export function updateDraft(key: string, patch: Partial<ComposerDraft>) {
   const previous = readDraft(key);
   const next: ComposerDraft = { ...previous, ...patch };
-  if (previous.markup === next.markup && previous.files === next.files) return;
-  const isNowEmpty = !next.markup && !next.files.length;
+  if (
+    previous.markup === next.markup &&
+    previous.files === next.files &&
+    previous.quotes === next.quotes &&
+    previous.reviewComments === next.reviewComments
+  ) {
+    return;
+  }
+  const isNowEmpty =
+    !next.markup &&
+    !next.files.length &&
+    !(next.quotes?.length) &&
+    !(next.reviewComments?.length);
   if (!isNowEmpty) drafts.set(key, next);
   else drafts.delete(key);
   revokeRemovedPreviewUrls(previous.files, next.files);
   localMutationVersion.set(key, (localMutationVersion.get(key) ?? 0) + 1);
   notifyAll();
   // 清空草稿立即向数据库删除，常规输入走防抖落盘。
-  schedulePersistDraft(key, isNowEmpty || !next.markup.trim() && !next.files.length);
+  schedulePersistDraft(key, isNowEmpty || !hasAnyPersistedDraftContent(next));
 }
 
-// 回执可能晚于路由切换、删除或再次编辑。只消费本次实际发送的内容。
+/**
+ * 同步会话级引用芯片与待发送审阅批注到指定草稿槽位并调度 `payload_json` 落盘（BUG 0174）。
+ */
+export function updateDraftSessionPayload(
+  key: string,
+  payload: {
+    readonly quotes?: readonly ComposerQuote[];
+    readonly reviewComments?: readonly PendingReviewComment[];
+  },
+): void {
+  const previous = readDraft(key);
+  const nextQuotes = payload.quotes !== undefined ? payload.quotes : previous.quotes;
+  const nextReviews =
+    payload.reviewComments !== undefined ? payload.reviewComments : previous.reviewComments;
+  updateDraft(key, {
+    quotes: nextQuotes && nextQuotes.length > 0 ? nextQuotes : undefined,
+    reviewComments: nextReviews && nextReviews.length > 0 ? nextReviews : undefined,
+  });
+}
+
+// 回执可能晚于路由切换、删除或再次编辑。只消费本次实际发送的草稿文字与附件（不误删右侧未发送审阅批注）。
 export function consumeDraft(key: string, submitted: ComposerDraft) {
   const current = readDraft(key);
   if (current === submitted) {
-    updateDraft(key, empty);
+    updateDraft(key, { markup: '', files: [] });
   } else if (submitted.files.length) {
     const files = current.files.filter((item) => !submitted.files.includes(item));
     if (files.length !== current.files.length) updateDraft(key, { files });
   }
 }
 
+function rehydrateLocalDraftPayload(key: string): void {
+  const target = parseDraftKeyToServerTarget(key);
+  if (!target) return;
+  const local = readDraft(key);
+  const quotes = local.quotes ?? [];
+  const reviewComments = local.reviewComments ?? [];
+  if (quotes.length === 0 && reviewComments.length === 0) return;
+  draftPayloadHydrator?.(target.sessionId, { quotes, reviewComments });
+}
+
 /**
- * 将 Daemon SQLite 返回的持久化草稿无损水合进内存缓存，供 `InlineRichEditor` 自动回显（BUG 0133）。
+ * 将 Daemon SQLite 返回的持久化草稿（含 `payload_json` 会话引用与审阅批注）无损水合进内存缓存（BUG 0133 / 0174）。
  *
  * @remarks
- * 若本窗口内该 `key` 已有用户本地编辑（`localMutationVersion > 0`），绝不用较早的服务端快照覆盖用户输入。
+ * 若本窗口内该 `key` 已有用户本地编辑（`localMutationVersion > 0`），绝不用较早的服务端快照覆盖用户输入，
+ * 但仍会将本窗口缓存的引用/批注幂等回填至 `workspace.store`，防止断连 `reset()` 后丢失待发上下文。
  */
 export function hydrateDraftFromServer(
   key: string,
   serverDraft: ComposerDraft__Output | null | undefined,
 ): boolean {
+  if ((localMutationVersion.get(key) ?? 0) > 0) {
+    rehydrateLocalDraftPayload(key);
+    return false;
+  }
   if (!serverDraft) return false;
-  if ((localMutationVersion.get(key) ?? 0) > 0) return false;
 
+  const target = parseDraftKeyToServerTarget(key);
+  const targetSessionId = target?.sessionId ?? '';
   const markup = serverDraft.markup ?? '';
   const files = deserializeDraftAttachments(serverDraft.attachments);
-  if (!markup && files.length === 0) return false;
+  const { quotes, reviewComments } = deserializeDraftPayloadJson(
+    serverDraft.payloadJson,
+    targetSessionId,
+  );
+  if (!markup && files.length === 0 && quotes.length === 0 && reviewComments.length === 0) {
+    return false;
+  }
 
   const previous = readDraft(key);
-  if (previous.markup === markup && previous.files.length === 0 && files.length === 0) {
+  const prevPayloadSig = serializeDraftPayloadJson(previous.quotes, previous.reviewComments);
+  const nextPayloadSig = serializeDraftPayloadJson(quotes, reviewComments);
+  if (
+    previous.markup === markup &&
+    previous.files.length === 0 &&
+    files.length === 0 &&
+    prevPayloadSig === nextPayloadSig
+  ) {
+    if (quotes.length > 0 || reviewComments.length > 0) {
+      draftPayloadHydrator?.(targetSessionId, { quotes, reviewComments });
+    }
     return false;
   }
 
@@ -343,17 +622,25 @@ export function hydrateDraftFromServer(
   const next: ComposerDraft = {
     markup,
     files,
+    ...(quotes.length > 0 ? { quotes } : {}),
+    ...(reviewComments.length > 0 ? { reviewComments } : {}),
     hydratedVersion: globalHydrationCounter,
   };
   drafts.set(key, next);
   revokeRemovedPreviewUrls(previous.files, next.files);
+  if (quotes.length > 0 || reviewComments.length > 0) {
+    draftPayloadHydrator?.(targetSessionId, { quotes, reviewComments });
+  }
   notifyAll();
   return true;
 }
 
 /** 主动从 Daemon SQLite 拉取并水合指定键的草稿（用于欢迎页草稿或独立恢复）。 */
 export async function loadDraftFromServer(key: string): Promise<boolean> {
-  if ((localMutationVersion.get(key) ?? 0) > 0) return false;
+  if ((localMutationVersion.get(key) ?? 0) > 0) {
+    rehydrateLocalDraftPayload(key);
+    return false;
+  }
   const target = parseDraftKeyToServerTarget(key);
   if (!target || !matchesActiveNode(target)) return false;
   let client: ReturnType<typeof getVerdorClient> | null = null;

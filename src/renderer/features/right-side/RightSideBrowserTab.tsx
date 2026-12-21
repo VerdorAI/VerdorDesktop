@@ -343,7 +343,7 @@ export const RightSideBrowserTab: React.FC<{
     useWorkspaceStore.getState().enqueueComposerQuote({
       kind: 'browser_annotation',
       annotationId: activePendingAnnotation.annotationId,
-      sourceSessionId: activeSessionId ?? undefined,
+      sourceSessionId: activeSessionId ?? '',
       label: note ? `${shortLabel}（${note.slice(0, 18)}）` : shortLabel,
       url: activePendingAnnotation.url,
       title: activePendingAnnotation.title,

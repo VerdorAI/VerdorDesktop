@@ -105,6 +105,7 @@ export interface UnifiedCodeEditorProps {
   readonly onChange?: (nextValue: string) => void;
   readonly onSave?: () => void;
   readonly onAddComment?: (range: SourceLineRange, comment: string) => void;
+  readonly onUpdateComment?: (id: string, comment: string) => void;
   readonly onQuoteLines?: (startLine: number, endLine: number, snippet: string) => void;
   readonly onRemoveComment?: (id: string) => void;
   readonly revealLineRequest?: { readonly line: number; readonly nonce: number } | null;
@@ -159,6 +160,7 @@ function UnifiedCodeEditorInner({
   onChange,
   onSave,
   onAddComment,
+  onUpdateComment,
   onQuoteLines,
   onRemoveComment,
   revealLineRequest = null,
@@ -191,6 +193,7 @@ function UnifiedCodeEditorInner({
     onChange,
     onSave,
     onAddComment,
+    onUpdateComment,
     onQuoteLines,
     onRemoveComment,
     onSelectionHasRangeChange,
@@ -200,6 +203,7 @@ function UnifiedCodeEditorInner({
     onChange,
     onSave,
     onAddComment,
+    onUpdateComment,
     onQuoteLines,
     onRemoveComment,
     onSelectionHasRangeChange,
@@ -211,7 +215,23 @@ function UnifiedCodeEditorInner({
     null,
   );
   const [reviewDraftRange, setReviewDraftRange] = React.useState<SourceLineRange | null>(null);
+  const [editingCommentId, setEditingCommentId] = React.useState<string | null>(null);
+  const editingComment = React.useMemo(
+    () => (editingCommentId ? (comments.find((item) => item.id === editingCommentId) ?? null) : null),
+    [comments, editingCommentId],
+  );
   const [copiedAction, setCopiedAction] = React.useState<'code' | 'ref' | null>(null);
+
+  // 切换文件或目标批注被切会话/底部审阅坞移除时自动收起编辑弹层，避免陈旧快照错改其他条目（BUG 0177）。
+  React.useEffect(() => {
+    setEditingCommentId(null);
+  }, [filePath]);
+
+  React.useEffect(() => {
+    if (editingCommentId && !editingComment) {
+      setEditingCommentId(null);
+    }
+  }, [editingComment, editingCommentId]);
   const copyTimerRef = React.useRef<number | null>(null);
   const dropZoneId = React.useId();
 
@@ -273,6 +293,7 @@ function UnifiedCodeEditorInner({
 
   const clearEditorSelectionAndPopups = React.useCallback(() => {
     setReviewDraftRange(null);
+    setEditingCommentId(null);
     setSelectionBubble(null);
     const view = viewRef.current;
     if (view && !view.state.selection.main.empty) {
@@ -293,6 +314,7 @@ function UnifiedCodeEditorInner({
         return (
           slot === 'code-editor-selection-bubble' ||
           slot === 'code-editor-review-dialog-wrap' ||
+          slot === 'source-review-draft' ||
           slot === 'source-review-draft-dialog'
         );
       });
@@ -345,9 +367,17 @@ function UnifiedCodeEditorInner({
     canAddPendingReview,
     onOpenDraftForLine: (line) => {
       setSelectionBubble(null);
+      setEditingCommentId(null);
       setReviewDraftRange({ startLine: line, endLine: line });
     },
+    onEditComment: (comment) => {
+      if (!callbacksRef.current.onUpdateComment) return;
+      setSelectionBubble(null);
+      setReviewDraftRange(null);
+      setEditingCommentId(comment.id);
+    },
     onRemoveComment: (id) => {
+      setEditingCommentId((prev) => (prev === id ? null : prev));
       callbacksRef.current.onRemoveComment?.(id);
     },
   });
@@ -355,9 +385,18 @@ function UnifiedCodeEditorInner({
     canAddPendingReview,
     onOpenDraftForLine: (line) => {
       setSelectionBubble(null);
+      setEditingCommentId(null);
       setReviewDraftRange({ startLine: line, endLine: line });
     },
+    onEditComment: callbacksRef.current.onUpdateComment
+      ? (comment) => {
+          setSelectionBubble(null);
+          setReviewDraftRange(null);
+          setEditingCommentId(comment.id);
+        }
+      : undefined,
     onRemoveComment: (id) => {
+      setEditingCommentId((prev) => (prev === id ? null : prev));
       callbacksRef.current.onRemoveComment?.(id);
     },
   };
@@ -605,6 +644,7 @@ function UnifiedCodeEditorInner({
   React.useEffect(() => {
     if (openCommentRequest === lastCommentReqRef.current) return;
     lastCommentReqRef.current = openCommentRequest;
+    setEditingCommentId(null);
     const view = viewRef.current;
     if (view) {
       const sel = view.state.selection.main;
@@ -638,7 +678,7 @@ function UnifiedCodeEditorInner({
         isLabelDropHovered && 'ring-1 ring-inset ring-primary/50',
       )}
       onKeyDownCapture={(ev) => {
-        if (ev.key === 'Escape' && (reviewDraftRange || selectionBubble)) {
+        if (ev.key === 'Escape' && (reviewDraftRange || selectionBubble || editingComment)) {
           ev.stopPropagation();
           clearEditorSelectionAndPopups();
         }
@@ -783,6 +823,30 @@ function UnifiedCodeEditorInner({
               setReviewDraftRange(null);
             }}
             onClose={() => setReviewDraftRange(null)}
+          />
+        </div>
+      ) : editingComment && onUpdateComment ? (
+        <div
+          data-slot="code-editor-review-dialog-wrap"
+          className="absolute right-3 top-3 z-[var(--z-local-float)] w-[min(420px,calc(100%-24px))] select-none"
+        >
+          <SourceReviewDraftDialog
+            key={editingComment.id}
+            mode="edit"
+            filePath={filePath}
+            startLine={editingComment.startLine}
+            endLine={editingComment.endLine}
+            initialComment={editingComment.comment}
+            canAddPendingReview
+            onSubmitComment={(nextText) => {
+              onUpdateComment(editingComment.id, nextText);
+              setEditingCommentId(null);
+            }}
+            onRemoveComment={() => {
+              onRemoveComment?.(editingComment.id);
+              setEditingCommentId(null);
+            }}
+            onClose={() => setEditingCommentId(null)}
           />
         </div>
       ) : null}

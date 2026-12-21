@@ -8,6 +8,10 @@ import {
   shouldSuppressLabelDragClick,
   startPendingLabelDrag,
 } from '@/components/label-drag';
+import {
+  InlineReviewCommentEditor,
+  shouldEnterInlineEditOnBodyClick,
+} from '@/components/ui/inline-review-comment-editor';
 import { LocalFileActionsMenuButton } from '@/components/ui/local-file-actions-menu';
 import { StatusMicroBadge } from '@/components/ui/status-badge';
 import { DiffFlipCounter } from '@/features/chat-timeline/DiffFlipCounter';
@@ -674,53 +678,102 @@ const GitDiffSectionBody = React.memo(function GitDiffSectionBody({
               }}
               renderAnnotation={({ metadata }) => {
                 const item = metadata as PendingReviewComment;
-                return (
-                  <div
-                    data-slot="git-inline-comment-slot"
-                    className="flex items-start gap-2.5 border-y border-border bg-muted/35 px-3 py-2 text-xs select-none"
-                  >
-                    <span
-                      aria-hidden="true"
-                      className="mt-0.5 inline-flex size-5 shrink-0 items-center justify-center rounded-md border border-[var(--verdor-lapis)]/35 bg-[var(--verdor-lapis)]/12 text-[var(--verdor-lapis)]"
-                    >
-                      <MessageSquareQuote className="size-3" strokeWidth={1.75} />
-                    </span>
-                    <div
-                      data-slot="git-inline-comment-card"
-                      className="min-w-0 flex-1 rounded-lg border border-[var(--verdor-lapis)]/40 bg-card px-3 py-2 shadow-xs"
-                    >
-                      <div className="mb-1 flex items-center justify-between gap-2">
-                        <button
-                          type="button"
-                          className="inline-flex min-w-0 items-center gap-1.5 text-left cursor-pointer"
-                          onClick={() => onComment(item)}
-                        >
-                          <span className="text-[11.5px] font-semibold text-foreground">审阅批注</span>
-                          <StatusMicroBadge tone="lapis" className="font-mono tabular">
-                            L{item.startLine}–L{item.endLine}
-                          </StatusMicroBadge>
-                          <StatusMicroBadge tone="primary">待发送</StatusMicroBadge>
-                        </button>
-                        <button
-                          type="button"
-                          aria-label="删除批注"
-                          className="rounded px-1.5 py-0.5 text-[11px] text-muted-foreground tx-fast cursor-pointer hover:bg-destructive/10 hover:text-destructive"
-                          onClick={() => useWorkspaceStore.getState().removePendingReviewComment(item.id)}
-                        >
-                          移除
-                        </button>
-                      </div>
-                      <p className="select-text whitespace-pre-wrap break-words text-[12px] leading-relaxed text-foreground/90">
-                        {item.comment}
-                      </p>
-                    </div>
-                  </div>
-                );
+                return <GitInlineCommentCard key={item.id} item={item} onJump={onComment} />;
               }} />
             {diff?.source === 'session_fallback' && <p className="px-3 pb-2 text-xs text-muted-foreground">会话补丁 · 升级 Daemon 可读取工作区完整差异</p>}
             {diff?.truncated && <p className="px-3 pb-2 text-xs text-muted-foreground">差异已截断</p>}
           </>
         ) : <p className="min-h-16 p-3 text-xs text-muted-foreground">正在读取差异…</p>}
+    </div>
+  );
+});
+
+const GitInlineCommentCard = React.memo(function GitInlineCommentCard({
+  item,
+  onJump,
+}: {
+  readonly item: PendingReviewComment;
+  readonly onJump: (comment: PendingReviewComment) => void;
+}) {
+  const [editing, setEditing] = React.useState(false);
+
+  return (
+    <div
+      data-slot="git-inline-comment-slot"
+      className="flex items-start gap-2.5 border-y border-border bg-muted/35 px-3 py-2 text-xs select-none"
+    >
+      <span
+        aria-hidden="true"
+        className="mt-0.5 inline-flex size-5 shrink-0 items-center justify-center rounded-md border border-[var(--verdor-lapis)]/35 bg-[var(--verdor-lapis)]/12 text-[var(--verdor-lapis)]"
+      >
+        <MessageSquareQuote className="size-3" strokeWidth={1.75} />
+      </span>
+      <div
+        data-slot="git-inline-comment-card"
+        className="min-w-0 flex-1 rounded-lg border border-[var(--verdor-lapis)]/40 bg-card px-3 py-2 shadow-xs"
+      >
+        <div className="mb-1 flex items-center justify-between gap-2">
+          <button
+            type="button"
+            className="inline-flex min-w-0 items-center gap-1.5 text-left cursor-pointer"
+            onClick={() => onJump(item)}
+          >
+            <span className="text-[11.5px] font-semibold text-foreground">审阅批注</span>
+            <StatusMicroBadge tone="lapis" className="font-mono tabular">
+              L{item.startLine}–L{item.endLine}
+            </StatusMicroBadge>
+            <StatusMicroBadge tone="primary">待发送</StatusMicroBadge>
+          </button>
+          {!editing ? (
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                data-slot="review-comment-edit-btn"
+                aria-label="编辑批注"
+                className="rounded px-1.5 py-0.5 text-[11px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+                onClick={() => setEditing(true)}
+              >
+                编辑
+              </button>
+              <button
+                type="button"
+                aria-label="删除批注"
+                className="rounded px-1.5 py-0.5 text-[11px] text-muted-foreground tx-fast cursor-pointer hover:bg-destructive/10 hover:text-destructive"
+                onClick={() => useWorkspaceStore.getState().removePendingReviewComment(item.id)}
+              >
+                移除
+              </button>
+            </div>
+          ) : null}
+        </div>
+        {editing ? (
+          <InlineReviewCommentEditor
+            initialValue={item.comment}
+            compact
+            onSave={(nextText) => {
+              useWorkspaceStore.getState().updatePendingReviewComment(item.id, nextText);
+              setEditing(false);
+            }}
+            onCancel={() => setEditing(false)}
+            onRemove={() => {
+              useWorkspaceStore.getState().removePendingReviewComment(item.id);
+              setEditing(false);
+            }}
+          />
+        ) : (
+          <p
+            title="点击编辑批注"
+            onClick={() => {
+              if (shouldEnterInlineEditOnBodyClick()) {
+                setEditing(true);
+              }
+            }}
+            className="cursor-text select-text whitespace-pre-wrap break-words text-[12px] leading-relaxed text-foreground/90"
+          >
+            {item.comment}
+          </p>
+        )}
+      </div>
     </div>
   );
 });

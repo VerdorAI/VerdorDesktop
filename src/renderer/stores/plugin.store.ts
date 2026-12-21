@@ -15,16 +15,17 @@ import {
   type CachedPluginViewEntry,
 } from '@/features/plugins/sdui/viewCache';
 import { getVerdorClient } from '@/platform/runtime';
+import { readActiveSessionIdFromBridge } from './activeSessionBridge';
 import { useConnectionStore } from './connection.store';
 import { useUiStore, type PluginTabId } from './ui.store';
 import { dispatchPluginNoticeFrame, syncRightSideSlots } from './plugin/helpers';
-import type { PluginStoreState } from './plugin/types';
+import type { PendingPluginComposeQuote, PluginStoreState } from './plugin/types';
 
 // ==============================
 // 导出类型重导出
 // ==============================
 
-export type { PluginStoreState } from './plugin/types';
+export type { PendingPluginComposeQuote, PluginStoreState } from './plugin/types';
 
 // ==============================
 // 私有代次与节点守卫辅助
@@ -270,6 +271,7 @@ export const usePluginStore = create<PluginStoreState>((set, get) => ({
     if (typeof client.invokePluginAction !== 'function') {
       return null;
     }
+    const originSessionId = (sessionId || readActiveSessionIdFromBridge()).trim();
     const key = buildPluginViewCacheKey(pluginId, viewId, slot);
     const existing = get().views[key];
     const res = await client.invokePluginAction({
@@ -306,7 +308,12 @@ export const usePluginStore = create<PluginStoreState>((set, get) => ({
     }
 
     if (res.ok && res.composeQuote) {
-      set({ pendingComposeQuote: res.composeQuote });
+      set({
+        pendingComposeQuote: {
+          text: res.composeQuote,
+          sessionId: originSessionId,
+        },
+      });
     }
     if (res.openSheet) {
       const tabId: PluginTabId = `plugin:${pluginId}`;
@@ -325,7 +332,18 @@ export const usePluginStore = create<PluginStoreState>((set, get) => ({
     });
   },
 
-  setPendingComposeQuote: (quote) => set({ pendingComposeQuote: quote }),
+  setPendingComposeQuote: (quote) => {
+    if (quote === null) {
+      set({ pendingComposeQuote: null });
+      return;
+    }
+    if (typeof quote === 'string') {
+      const originSessionId = readActiveSessionIdFromBridge();
+      set({ pendingComposeQuote: { text: quote, sessionId: originSessionId } });
+      return;
+    }
+    set({ pendingComposeQuote: quote });
+  },
 
   reset: () => {
     refreshPluginsGen += 1;
@@ -480,9 +498,15 @@ export const usePluginStore = create<PluginStoreState>((set, get) => ({
       return null;
     }
     const expectedNodeKey = resolvePluginNodeKey();
+    const originSessionId = (req.sessionId || readActiveSessionIdFromBridge()).trim();
     const res = await client.invokePluginSlashCommand(req);
     if (res.ok && res.composeQuote && resolvePluginNodeKey() === expectedNodeKey) {
-      set({ pendingComposeQuote: res.composeQuote });
+      set({
+        pendingComposeQuote: {
+          text: res.composeQuote,
+          sessionId: originSessionId,
+        },
+      });
     }
     return res;
   },

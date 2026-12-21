@@ -34,7 +34,11 @@ import {
 import { orderedDraftRepos } from '@/features/project-library/workspaceSelection';
 import { useSessionStore } from '@/stores/session.store';
 import { useUiStore } from '@/stores/ui.store';
-import { tryNormalizeWorkspaceRelativePath, useWorkspaceStore } from '@/stores/workspace.store';
+import {
+  filterComposerQuotesForSession,
+  tryNormalizeWorkspaceRelativePath,
+  useWorkspaceStore,
+} from '@/stores/workspace.store';
 import { BrowserUseRimContent, selectActiveBrowserRimTarget } from './BrowserUseRimContent';
 import { ComposerAttachments, formatAttachmentBytes, type ExternalAttachmentItem } from './ComposerAttachments';
 import { ComputerUseRimContent, selectComputerConfirmation } from './ComputerUseRimContent';
@@ -1423,8 +1427,9 @@ const DraftComposer = React.memo(function DraftComposer({
   const handleClearDraft = React.useCallback(() => {
     setDraftWithSync('');
     handleClearExternalFiles();
+    useWorkspaceStore.getState().clearComposerQuotes(effectiveSessionId ?? '');
     closePopovers();
-  }, [closePopovers, handleClearExternalFiles, setDraftWithSync]);
+  }, [closePopovers, effectiveSessionId, handleClearExternalFiles, setDraftWithSync]);
 
   const {
     runningMode,
@@ -1635,15 +1640,17 @@ const DraftComposer = React.memo(function DraftComposer({
     ],
   );
 
-  // 消费插件动作或斜杠命令注入的待填入引用文本（严格校验编辑器存活且作用域匹配，插入后再清除）。
+  // 消费插件动作或斜杠命令注入的待填入引用文本（严格校验发起会话匹配，切会话绝不串写，BUG 0174）。
   React.useEffect(() => {
     if (!pendingPluginComposeQuote) return;
     if (!editorRef.current) return;
-    const text = pendingPluginComposeQuote;
+    const expectedSessionId = (effectiveSessionId ?? '').trim();
+    if (pendingPluginComposeQuote.sessionId !== expectedSessionId) return;
+    const text = pendingPluginComposeQuote.text;
     editorRef.current.insertTextAtCaret(text);
     editorRef.current.focus();
     setPendingPluginComposeQuote(null);
-  }, [pendingPluginComposeQuote, setPendingPluginComposeQuote]);
+  }, [effectiveSessionId, pendingPluginComposeQuote, setPendingPluginComposeQuote]);
 
   const handleCompactContext = React.useCallback(() => {
     if (!effectiveSessionId || sendingCommand) return;
@@ -1783,16 +1790,7 @@ const DraftComposer = React.memo(function DraftComposer({
     },
   });
   const visibleComposerQuotes = React.useMemo(
-    () =>
-      composerQuotes.filter((q) => {
-        if (q.kind === 'browser_annotation') {
-          return !q.sourceSessionId || q.sourceSessionId === effectiveSessionId;
-        }
-        if (q.kind === 'plugin_mention') {
-          return q.sourceSessionId === (effectiveSessionId ?? '');
-        }
-        return true;
-      }),
+    () => filterComposerQuotesForSession(composerQuotes, effectiveSessionId),
     [composerQuotes, effectiveSessionId],
   );
   const hasResolvingPluginMention = visibleComposerQuotes.some(
@@ -1804,7 +1802,8 @@ const DraftComposer = React.memo(function DraftComposer({
     visibleComposerQuotes.some(
       (q) =>
         q.kind === 'browser_annotation' ||
-        (q.kind === 'plugin_mention' && q.status === 'ready'),
+        (q.kind === 'plugin_mention' && q.status === 'ready') ||
+        (q.kind === 'code' && Boolean(q.reviewIds?.length || q.reviewItems?.length)),
     );
   const isBusySubmitting = sendingCommand || externalSubmitting;
   const isStartupLocked = externalSubmitting;
@@ -2322,6 +2321,7 @@ const DraftComposer = React.memo(function DraftComposer({
             <div className={cn(isStartupLocked && 'pointer-events-none select-none opacity-75')}>
               <ComposerAttachments
                 quotes={visibleComposerQuotes}
+                onUpdateQuote={isStartupLocked ? undefined : updateComposerQuote}
                 onRemoveQuote={isStartupLocked ? undefined : removeComposerQuote}
               />
             </div>

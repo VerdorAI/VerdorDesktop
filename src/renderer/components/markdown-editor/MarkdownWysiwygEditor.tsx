@@ -30,6 +30,10 @@ import {
   resolveEditorDropText,
   useLabelDropZone,
 } from '@/components/label-drag';
+import {
+  InlineReviewCommentEditor,
+  shouldEnterInlineEditOnBodyClick,
+} from '@/components/ui/inline-review-comment-editor';
 import { StatusMicroBadge } from '@/components/ui/status-badge';
 import { cn } from '@/lib/utils';
 import type { PendingReviewComment, RevealMarkdownBlockRequest } from '@/stores/workspace.store';
@@ -69,6 +73,8 @@ export interface MarkdownWysiwygEditorProps {
   readonly onSave: () => void;
   /** 提交段落或划选批注回调。 */
   readonly onAddComment: (target: ParagraphReviewDraftTarget, comment: string) => void;
+  /** 原位更新某条待发审阅批注正文回调（BUG 0177）。 */
+  readonly onUpdateComment?: (id: string, comment: string) => void;
   /** 移除某条待发审阅批注回调。 */
   readonly onRemoveComment: (id: string) => void;
   /** 同步文档大纲与 Frontmatter 元数据给顶栏 `DocumentTocPopover`。 */
@@ -148,6 +154,7 @@ export function MarkdownWysiwygEditor({
   onChange,
   onSave,
   onAddComment,
+  onUpdateComment,
   onRemoveComment,
   onMetaChange,
   revealRequest = null,
@@ -164,6 +171,7 @@ export function MarkdownWysiwygEditor({
   const [editingRaw, setEditingRaw] = React.useState<string>('');
   const [draftTarget, setDraftTarget] = React.useState<ParagraphReviewDraftTarget | null>(null);
   const [openCommentsBlock, setOpenCommentsBlock] = React.useState<number | null>(null);
+  const [editingCommentId, setEditingCommentId] = React.useState<string | null>(null);
   const [selectionBadge, setSelectionBadge] = React.useState<SelectionCommentBadge | null>(null);
   const [highlightedBlock, setHighlightedBlock] = React.useState<number | null>(null);
 
@@ -719,6 +727,7 @@ export function MarkdownWysiwygEditor({
                 const start = item.startBlock ?? openCommentsBlock;
                 const end = item.endBlock ?? start;
                 const rangeLabel = start === end ? `§${start}` : `§${start}–§${end}`;
+                const isEditing = editingCommentId === item.id;
                 return (
                   <div
                     key={item.id}
@@ -732,23 +741,65 @@ export function MarkdownWysiwygEditor({
                         </StatusMicroBadge>
                         <StatusMicroBadge tone="primary">待发送</StatusMicroBadge>
                       </div>
-                      <button
-                        type="button"
-                        aria-label="删除批注"
-                        onClick={() => onRemoveComment(item.id)}
-                        className="rounded px-1.5 py-0.5 text-[11px] text-muted-foreground tx-fast cursor-pointer hover:bg-destructive/10 hover:text-destructive"
-                      >
-                        移除
-                      </button>
+                      {!isEditing ? (
+                        <div className="flex items-center gap-1">
+                          {onUpdateComment ? (
+                            <button
+                              type="button"
+                              data-slot="review-comment-edit-btn"
+                              aria-label="编辑批注"
+                              onClick={() => setEditingCommentId(item.id)}
+                              className="rounded px-1.5 py-0.5 text-[11px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+                            >
+                              编辑
+                            </button>
+                          ) : null}
+                          <button
+                            type="button"
+                            aria-label="删除批注"
+                            onClick={() => onRemoveComment(item.id)}
+                            className="rounded px-1.5 py-0.5 text-[11px] text-muted-foreground tx-fast cursor-pointer hover:bg-destructive/10 hover:text-destructive"
+                          >
+                            移除
+                          </button>
+                        </div>
+                      ) : null}
                     </div>
                     {item.quoteText?.trim() ? (
                       <div className="mb-1 truncate text-[11px] text-muted-foreground">
                         「{item.quoteText.trim().replace(/\s+/g, ' ')}」
                       </div>
                     ) : null}
-                    <p className="select-text whitespace-pre-wrap break-words text-[12px] leading-relaxed text-foreground/90">
-                      {item.comment}
-                    </p>
+                    {isEditing && onUpdateComment ? (
+                      <InlineReviewCommentEditor
+                        initialValue={item.comment}
+                        compact
+                        onSave={(nextText) => {
+                          onUpdateComment(item.id, nextText);
+                          setEditingCommentId(null);
+                        }}
+                        onCancel={() => setEditingCommentId(null)}
+                        onRemove={() => {
+                          onRemoveComment(item.id);
+                          setEditingCommentId(null);
+                        }}
+                      />
+                    ) : (
+                      <p
+                        title={onUpdateComment ? '点击编辑批注' : undefined}
+                        onClick={() => {
+                          if (onUpdateComment && shouldEnterInlineEditOnBodyClick()) {
+                            setEditingCommentId(item.id);
+                          }
+                        }}
+                        className={cn(
+                          'select-text whitespace-pre-wrap break-words text-[12px] leading-relaxed text-foreground/90',
+                          onUpdateComment && 'cursor-text',
+                        )}
+                      >
+                        {item.comment}
+                      </p>
+                    )}
                   </div>
                 );
               })}
