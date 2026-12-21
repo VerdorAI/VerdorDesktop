@@ -99,6 +99,8 @@ function formatStructuredReasonHint(
       return '归档差异包含非文本编码内容，无法直接预览';
     case 'ARCHIVE_MOUNT_NOT_FOUND':
       return '找不到对应的归档工作区快照';
+    case 'HARNESS_ISOLATION_PROFILE_CONFLICT':
+      return '引擎隔离目录存在冲突文件，请检查本机配置目录或重启服务后重试';
     default:
       return undefined;
   }
@@ -133,6 +135,19 @@ export function presentError(error: unknown, action?: string, streamCode?: strin
     return {
       message: '当前仍有待确认的提问或授权，请先完成后再继续发送',
       detail: 'FAILED_PRECONDITION · waiting_for_answer',
+    };
+  }
+  // 将守护进程重启/关闭导致的中断码映射为自然中文提示，严禁裸工程下划线代号直出 L0–L2（BUG 0181 / spec/0007）。
+  if (lowerText === 'daemon_restarted_interrupted') {
+    return {
+      message: '上次回复因服务重启而中断，请重新发送或继续对话',
+      detail: 'INTERRUPTED · daemon_restarted_interrupted',
+    };
+  }
+  if (lowerText === 'daemon_shutdown_interrupted') {
+    return {
+      message: '上次回复因服务关闭而中断，请重新发送或继续对话',
+      detail: 'INTERRUPTED · daemon_shutdown_interrupted',
     };
   }
   const grpc = /\[gRPC\s+([\w-]+)\]|rpc error: code = (\w+)|\b\d{1,2} ([A-Z_]+):/i.exec(text);
