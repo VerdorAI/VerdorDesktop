@@ -14,7 +14,8 @@ import {
 } from '@/components/ui/magic-send-genie';
 import { getVerdorClient } from '@/platform/runtime';
 import { presentError } from '@/lib/presentError';
-import { useProjectStore } from '@/stores/project.store';
+import { sanitizeWorkspaceRpcRoot, useProjectStore } from '@/stores/project.store';
+import { orderedDraftRepos } from '@/features/project-library/workspaceSelection';
 import { useArchiveActions } from '@/features/archive/ArchiveProvider';
 import { useArchiveStore } from '@/stores/archive.store';
 import { usePluginStore } from '@/stores/plugin.store';
@@ -84,6 +85,8 @@ export interface UseComposerSubmitOptions {
   effectiveSessionId: string | null | undefined;
   /** 当前有效工作区根目录路径，旧版 Daemon 降级时必填。 */
   effectiveWorkspaceRoot: string;
+  /** 欢迎态无显式工作区根目录时的回退目录（如用户预选的第一个仓库根目录）。 */
+  fallbackWorkspaceRoot?: string;
   /** 当前选定或绑定的 Harness 引擎类型。 */
   effectiveHarnessKind: HarnessKind;
   /** 当前选定或绑定的规范助手标识（如 `'gemini'`、`'kimi-code'`、`'custom:my-agent'`）。 */
@@ -268,6 +271,7 @@ export function useComposerSubmit({
   setDraftWithSync,
   effectiveSessionId,
   effectiveWorkspaceRoot,
+  fallbackWorkspaceRoot = '',
   effectiveHarnessKind,
   effectiveProviderId,
   effectiveAccountId,
@@ -479,12 +483,24 @@ export function useComposerSubmit({
               slashRoute.name.toLowerCase(),
         );
         if (matchedPluginCmd) {
-          const sessionProjectId = liveSessionView.session?.projectId ?? '';
+          const matchedSessionProjectId =
+            submitSessionId && liveSessionView.session?.sessionId === submitSessionId
+              ? (liveSessionView.session.projectId || '')
+              : '';
+          const projectState = useProjectStore.getState();
+          const firstDraftRoot = !submitSessionId
+            ? sanitizeWorkspaceRpcRoot(
+                orderedDraftRepos(projectState.draftRepoIds, projectState.registeredRepos)[0]
+                  ?.originRootPath,
+              )
+            : '';
+          const pluginCommandWorkspaceRoot =
+            effectiveWorkspaceRoot || fallbackWorkspaceRoot || firstDraftRoot || '';
           try {
             const res = await pluginStore.invokePluginSlashCommand({
               pluginId: matchedPluginCmd.pluginId,
-              workspaceRoot: effectiveWorkspaceRoot,
-              projectId: sessionProjectId,
+              workspaceRoot: pluginCommandWorkspaceRoot,
+              projectId: matchedSessionProjectId,
               sessionId: submitSessionId ?? '',
               command: matchedPluginCmd.qualifiedCommand || `/${matchedPluginCmd.name}`,
               arguments: parsedSlash.rawArgs,
@@ -1035,6 +1051,7 @@ export function useComposerSubmit({
     selectedSkillNames,
     availableSkillNames,
     effectiveWorkspaceRoot,
+    fallbackWorkspaceRoot,
     createSession,
     sendCommand,
     onAuthRequired,

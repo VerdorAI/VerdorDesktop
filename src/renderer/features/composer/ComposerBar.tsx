@@ -665,6 +665,8 @@ const DraftComposer = React.memo(function DraftComposer({
     effectiveSessionId && sessionSummary?.sessionId === effectiveSessionId && !sessionSummary.projectId
       ? sanitizeWorkspaceRpcRoot(sessionSummary.workspaceRoot || sessionSummary.effectiveCwd) || undefined
       : undefined;
+  const pluginContextWorkspaceRoot =
+    effectiveWorkspaceRoot || mentionWorkspaceTargets[0]?.root || '';
 
   React.useEffect(() => {
     if (effectiveSessionId) {
@@ -696,7 +698,7 @@ const DraftComposer = React.memo(function DraftComposer({
   React.useEffect(() => {
     let active = true;
     void queryPluginMentionItems('', {
-      workspaceRoot: effectiveWorkspaceRoot,
+      workspaceRoot: pluginContextWorkspaceRoot,
       sessionId: effectiveSessionId,
       extraItems: extraPluginMentionItems,
     })
@@ -722,6 +724,7 @@ const DraftComposer = React.memo(function DraftComposer({
     effectiveSessionId,
     effectiveWorkspaceRoot,
     extraPluginMentionItems,
+    pluginContextWorkspaceRoot,
   ]);
 
   // 构建彻底过滤裸 ACP 后的具名 Provider 目录。
@@ -1529,6 +1532,7 @@ const DraftComposer = React.memo(function DraftComposer({
     setDraftWithSync,
     effectiveSessionId,
     effectiveWorkspaceRoot,
+    fallbackWorkspaceRoot: mentionWorkspaceTargets[0]?.root ?? '',
     effectiveHarnessKind,
     effectiveProviderId: activeProvider.providerId,
     effectiveAccountId: activeAccountId,
@@ -1648,9 +1652,9 @@ const DraftComposer = React.memo(function DraftComposer({
     [caretTrigger, closePopovers],
   );
 
-  // 协议级扩展 @-引用（context.mention@v1）：先入队独立 resolving 占位卡片，异步解析完成后展示可见预览，
-  // 预览与最终上下文严格分离且按会话与节点隔离，绝不静默注入隐藏上下文或串会话。
-  const handleSelectAtPluginMention = React.useCallback(
+  // 协议级扩展 `#` 引用（context.mention@v1）：清除 `#query` 触发文本并入队 resolving 占位卡片，
+  // 异步解析完成后展示可见预览，预览与最终上下文严格分离且按会话与节点隔离，绝不静默注入隐藏上下文或串会话。
+  const handleSelectHashPluginCandidate = React.useCallback(
     (candidate: PluginMentionCandidateDto) => {
       const token = candidate.insertToken || `plugin:${candidate.pluginId}:${candidate.id}`;
       const targetSessionId = effectiveSessionId ?? '';
@@ -1658,6 +1662,10 @@ const DraftComposer = React.memo(function DraftComposer({
         useConnectionStore.getState().activeNodeId ||
         useConnectionStore.getState().connection.endpointAddress ||
         'default';
+
+      if (caretTrigger?.kind === 'hash') {
+        editorRef.current?.insertTextAtCaret('', caretTrigger);
+      }
 
       const quoteId = enqueueComposerQuote({
         kind: 'plugin_mention',
@@ -1677,8 +1685,8 @@ const DraftComposer = React.memo(function DraftComposer({
 
       void resolvePluginMention({
         pluginId: candidate.pluginId,
-        workspaceRoot: effectiveWorkspaceRoot,
-        projectId: sessionSummary?.projectId ?? '',
+        workspaceRoot: pluginContextWorkspaceRoot,
+        projectId: matchedSessionProjectId ?? '',
         sessionId: targetSessionId,
         mentionId: candidate.id,
         insertToken: candidate.insertToken,
@@ -1718,13 +1726,14 @@ const DraftComposer = React.memo(function DraftComposer({
         });
     },
     [
+      caretTrigger,
       closePopovers,
       effectiveSessionId,
-      effectiveWorkspaceRoot,
       enqueueComposerQuote,
+      matchedSessionProjectId,
+      pluginContextWorkspaceRoot,
       pushToast,
       resolvePluginMention,
-      sessionSummary?.projectId,
       updateComposerQuote,
     ],
   );
@@ -2415,7 +2424,6 @@ const DraftComposer = React.memo(function DraftComposer({
               query={mentionQuery}
               onSelect={handleSelectMention}
               onSelectSession={handleSelectMentionSession}
-              onSelectPluginMention={handleSelectAtPluginMention}
               onClose={closePopovers}
             />
 
@@ -2423,10 +2431,12 @@ const DraftComposer = React.memo(function DraftComposer({
               ref={hashPopoverRef}
               open={hashOpen}
               query={hashQuery}
-              workspaceRoot={effectiveWorkspaceRoot}
+              workspaceRoot={pluginContextWorkspaceRoot}
+              projectId={matchedSessionProjectId ?? ''}
               sessionId={effectiveSessionId}
               extraItems={extraPluginMentionItems}
               onSelect={handleSelectPluginMention}
+              onSelectPluginCandidate={handleSelectHashPluginCandidate}
               onClose={closePopovers}
             />
 

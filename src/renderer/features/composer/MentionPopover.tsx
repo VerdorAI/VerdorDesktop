@@ -1,9 +1,8 @@
 import * as React from 'react';
-import { AtSign, Image as ImageIcon, Loader2, MessageSquare, Puzzle } from 'lucide-react';
+import { AtSign, Image as ImageIcon, Loader2, MessageSquare } from 'lucide-react';
 import type {
   DirectoryEntry__Output,
   MentionCandidate__Output,
-  PluginMentionCandidateDto,
 } from '@shared/types/index';
 import { MountLabel } from '@/components/common/MountLabel';
 import { FileTypeColorIcon, FolderTypeColorIcon } from '@/components/icons/index';
@@ -13,7 +12,6 @@ import {
 } from '@/components/ui/anchored-portal';
 import { presentError } from '@/lib/presentError';
 import { cn } from '@/lib/utils';
-import { usePluginStore } from '@/stores/plugin.store';
 import { useSessionStore } from '@/stores/session.store';
 import { useWorkspaceStore, workspaceRelativePath } from '@/stores/workspace.store';
 
@@ -71,14 +69,6 @@ export type DaemonMentionItem =
       readonly sessionId: string;
       readonly label: string;
       readonly subtitle: string;
-    }
-  | {
-      readonly group: 'plugin';
-      readonly targetKey: string;
-      readonly label: string;
-      readonly subtitle: string;
-      readonly pluginDisplayName: string;
-      readonly rawPluginCandidate: PluginMentionCandidateDto;
     };
 
 /**
@@ -101,8 +91,6 @@ export interface MentionPopoverProps {
   onSelect: (candidate: MentionCandidate__Output, meta?: { readonly mountAlias?: string }) => void;
   /** 用户选择历史对话（`session:`）引用时的回调。 */
   onSelectSession?: (session: { readonly sessionId: string; readonly title: string }) => void;
-  /** 用户选择协议级扩展 `@` 引用候选项（`context.mention@v1`）时的回调。 */
-  onSelectPluginMention?: (candidate: PluginMentionCandidateDto) => void;
   /** 请求关闭弹窗的回调（如按下 `Escape`）。 */
   onClose: () => void;
   /** 附加到弹窗 `role="listbox"` 容器的自定义样式类名。 */
@@ -208,7 +196,6 @@ export const MentionPopover = React.forwardRef<MentionPopoverHandle, MentionPopo
       query,
       onSelect,
       onSelectSession,
-      onSelectPluginMention,
       onClose,
       className,
     },
@@ -216,11 +203,6 @@ export const MentionPopover = React.forwardRef<MentionPopoverHandle, MentionPopo
   ) {
     const completeMention = useWorkspaceStore((s) => s.completeMention);
     const directoryCache = useWorkspaceStore((s) => (open ? s.directoryCache : EMPTY_DIRECTORY_CACHE));
-    const completePluginMention = usePluginStore((s) => s.completePluginMention);
-    const hasMentionPlugins = usePluginStore((s) =>
-      s.plugins.some((p) => p.enabled && p.trusted && p.supportsMention),
-    );
-    const activeProjectId = useSessionStore((s) => s.view.session?.projectId ?? '');
     const sessions = useSessionStore((s) => s.sessions);
 
     const effectiveTargets = React.useMemo<readonly MentionWorkspaceTarget[]>(() => {
@@ -251,9 +233,6 @@ export const MentionPopover = React.forwardRef<MentionPopoverHandle, MentionPopo
     const [rpcResultsByRoot, setRpcResultsByRoot] = React.useState<
       ReadonlyMap<string, readonly MentionCandidate__Output[]>
     >(() => new Map());
-    const [pluginCandidates, setPluginCandidates] = React.useState<
-      readonly PluginMentionCandidateDto[]
-    >([]);
     const [loading, setLoading] = React.useState(false);
     const [errorText, setErrorText] = React.useState<string | null>(null);
     const [activeIndex, setActiveIndex] = React.useState(0);
@@ -281,96 +260,56 @@ export const MentionPopover = React.forwardRef<MentionPopoverHandle, MentionPopo
 
       const currentTargets = effectiveTargetsRef.current;
       const hasWorkspaceTargets = currentTargets.length > 0;
-      if (!hasWorkspaceTargets && !hasMentionPlugins) {
+      if (!hasWorkspaceTargets) {
         requestSeqRef.current += 1;
         setRpcResultsByRoot(new Map());
-        setPluginCandidates([]);
         setLoading(false);
         setErrorText(null);
         return;
       }
 
       const seq = ++requestSeqRef.current;
-      let pendingTasks = (hasWorkspaceTargets ? 1 : 0) + (hasMentionPlugins ? 1 : 0);
-      setLoading(pendingTasks > 0);
+      setLoading(true);
       setErrorText(null);
 
-      const finishOne = () => {
-        pendingTasks -= 1;
-        if (requestSeqRef.current === seq && pendingTasks <= 0) {
-          setLoading(false);
-        }
-      };
-
       const timer = window.setTimeout(() => {
-        // 文件补全与插件补全各自独立异步更新：多仓并发检索全部活跃挂载根，单仓异常不拖累其余健康仓库（BUG 0173）。
-        if (hasWorkspaceTargets) {
-          void Promise.allSettled(
-            currentTargets.map(async (target) => ({
-              root: target.root,
-              list: await completeMention(target.root, query, 20),
-            })),
-          )
-            .then((settled) => {
-              if (requestSeqRef.current !== seq) return;
-              const nextMap = new Map<string, readonly MentionCandidate__Output[]>();
-              let firstError: unknown = null;
-              for (const outcome of settled) {
-                if (outcome.status === 'fulfilled') {
-                  nextMap.set(outcome.value.root, outcome.value.list);
-                } else if (firstError === null) {
-                  firstError = outcome.reason;
-                }
+        // 多仓并发检索全部活跃挂载根，单仓异常不拖累其余健康仓库（BUG 0173）。
+        void Promise.allSettled(
+          currentTargets.map(async (target) => ({
+            root: target.root,
+            list: await completeMention(target.root, query, 20),
+          })),
+        )
+          .then((settled) => {
+            if (requestSeqRef.current !== seq) return;
+            const nextMap = new Map<string, readonly MentionCandidate__Output[]>();
+            let firstError: unknown = null;
+            for (const outcome of settled) {
+              if (outcome.status === 'fulfilled') {
+                nextMap.set(outcome.value.root, outcome.value.list);
+              } else if (firstError === null) {
+                firstError = outcome.reason;
               }
-              setRpcResultsByRoot(nextMap);
-              if (nextMap.size === 0 && firstError !== null) {
-                setErrorText(presentError(firstError, '加载文件候选失败').message);
-              } else {
-                setErrorText(null);
-              }
-              setActiveIndex(0);
-            })
-            .finally(finishOne);
-        } else {
-          setRpcResultsByRoot(new Map());
-        }
-
-        if (hasMentionPlugins) {
-          void completePluginMention({
-            workspaceRoot: workspaceRoot || currentTargets[0]?.root || '',
-            projectId: activeProjectId,
-            sessionId: currentSessionId ?? '',
-            query,
-            limit: 8,
+            }
+            setRpcResultsByRoot(nextMap);
+            if (nextMap.size === 0 && firstError !== null) {
+              setErrorText(presentError(firstError, '加载文件候选失败').message);
+            } else {
+              setErrorText(null);
+            }
+            setActiveIndex(0);
           })
-            .then((res) => {
-              if (requestSeqRef.current !== seq) return;
-              setPluginCandidates(res.candidates);
-            })
-            .catch(() => {
-              if (requestSeqRef.current !== seq) return;
-              setPluginCandidates([]);
-            })
-            .finally(finishOne);
-        } else {
-          setPluginCandidates([]);
-        }
+          .finally(() => {
+            if (requestSeqRef.current === seq) {
+              setLoading(false);
+            }
+          });
       }, 65);
 
       return () => {
         window.clearTimeout(timer);
       };
-    }, [
-      open,
-      workspaceRoot,
-      targetsSig,
-      query,
-      completeMention,
-      completePluginMention,
-      hasMentionPlugins,
-      activeProjectId,
-      currentSessionId,
-    ]);
+    }, [open, targetsSig, query, completeMention]);
 
     const fileCandidates = React.useMemo(
       () =>
@@ -431,19 +370,8 @@ export const MentionPopover = React.forwardRef<MentionPopoverHandle, MentionPopo
         });
       }
 
-      for (const pc of pluginCandidates) {
-        items.push({
-          group: 'plugin',
-          targetKey: pc.insertToken || `plugin:${pc.pluginId}:${pc.id}`,
-          label: pc.label || pc.id,
-          subtitle: pc.subtitle || pc.insertToken,
-          pluginDisplayName: pc.pluginDisplayName || pc.pluginId,
-          rawPluginCandidate: pc,
-        });
-      }
-
       return items;
-    }, [currentSessionId, fileCandidates, isMultiTarget, pluginCandidates, query, sessions]);
+    }, [currentSessionId, fileCandidates, isMultiTarget, query, sessions]);
 
     React.useEffect(() => {
       setActiveIndex(0);
@@ -472,25 +400,12 @@ export const MentionPopover = React.forwardRef<MentionPopoverHandle, MentionPopo
           }
           return;
         }
-        if (item.group === 'plugin') {
-          if (onSelectPluginMention) {
-            onSelectPluginMention(item.rawPluginCandidate);
-          } else {
-            onSelect({
-              path: item.rawPluginCandidate.insertToken || item.targetKey,
-              label: item.label,
-              kind: 'plugin',
-              score: 1,
-            });
-          }
-          return;
-        }
         onSelect(
           item.rawCandidate,
           item.sourceMountAlias ? { mountAlias: item.sourceMountAlias } : undefined,
         );
       },
-      [onSelect, onSelectPluginMention, onSelectSession],
+      [onSelect, onSelectSession],
     );
 
     React.useImperativeHandle(
@@ -596,8 +511,6 @@ export const MentionPopover = React.forwardRef<MentionPopoverHandle, MentionPopo
                 >
                   {item.group === 'session' ? (
                     <MessageSquare className="size-4 shrink-0 text-amber" strokeWidth={1.75} />
-                  ) : item.group === 'plugin' ? (
-                    <Puzzle className="size-4 shrink-0 text-primary" strokeWidth={1.75} />
                   ) : item.isDir ? (
                     <FolderTypeColorIcon
                       folderPath={item.rawCandidate.path}
@@ -631,13 +544,11 @@ export const MentionPopover = React.forwardRef<MentionPopoverHandle, MentionPopo
                   <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
                     {item.group === 'session'
                       ? '对话'
-                      : item.group === 'plugin'
-                        ? item.pluginDisplayName
-                        : item.isDir
-                          ? '目录'
-                          : item.isImage
-                            ? '图片'
-                            : '文件'}
+                      : item.isDir
+                        ? '目录'
+                        : item.isImage
+                          ? '图片'
+                          : '文件'}
                   </span>
                 </button>
               );
