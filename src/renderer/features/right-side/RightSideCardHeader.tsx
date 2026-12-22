@@ -102,8 +102,8 @@ export interface RightSideCardHeaderProps {
  * @remarks
  * 根据运行视口与 Sheet 展开状态渲染两套标题结构：
  * - **移动全屏 Sheet 模式**：渲染含「返回列表」、文件名/目录双行标题及「关闭回对话」按钮的推进式顶栏；
- * - **标准桌面/移动列表模式**：渲染包含 `role="tablist"` 可横向滚动且支持桌面拖拽分栏/重排的标签栏（支持内置模块与插件扩展标签）、
- *   {@link RightModulePickerPopover} 模块选择器、桌面端收起 Sheet 按钮与右上角关闭右侧面板按钮（`PanelRightClose`），或移动端关闭面板按钮；
+ * - **标准桌面/移动列表模式**：渲染包含 `role="tablist"` 可横向滚动且支持桌面拖拽分栏/重排的标签栏（支持内置模块与插件扩展标签，有可见标签时末尾紧跟行内 {@link RightModulePickerPopover} 加号）、
+ *   右侧固定工具组中的 {@link RightModulePickerPopover} 模块选择器、桌面端收起 Sheet 按钮与右上角关闭右侧面板按钮（`PanelRightClose`），或移动端关闭面板按钮；
  * - **桌面 Sheet 分层副标题栏**：当桌面端展开 Sheet 时追加展示文件基名与父级目录路径条，在切换条目时通过
  *   `headerTitleRef` 独立播放 `<= 2.5px` 命令式瞬态模糊过渡。
  *
@@ -307,6 +307,9 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
     !isWindowFullscreen;
   const enableHeaderDrag =
     hasCustomWindowControls || (isFilePreviewMaximized && !isMobileViewport && isElectronRuntime);
+  const hasVisibleTabs =
+    pane.openTabs.length > 0 ||
+    pane.openPluginTabs.some((pluginTabId) => Boolean(rightSidePluginSlots[pluginTabId]?.register));
 
   return (
     <>
@@ -528,15 +531,28 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
                 </div>
               );
             })}
+
+            {hasVisibleTabs ? (
+              <RightModulePickerPopover
+                paneIdx={paneIdx}
+                pane={pane}
+                effectiveActiveTab={effectiveActiveTab}
+                registeredPluginSlots={registeredPluginSlots}
+                align="start"
+                placement="inline"
+              />
+            ) : null}
           </div>
 
-          {/* 右侧控制按钮组：添加模块弹出菜单 + 收起 Sheet + 关闭右侧面板 / 移动端关闭 */}
+          {/* 右侧控制按钮组：常驻添加模块弹出菜单 + 收起 Sheet + 关闭右侧面板 / 移动端关闭 */}
           <div className="flex shrink-0 items-center gap-0.5">
             <RightModulePickerPopover
               paneIdx={paneIdx}
               pane={pane}
               effectiveActiveTab={effectiveActiveTab}
               registeredPluginSlots={registeredPluginSlots}
+              align="end"
+              placement="trailing"
             />
 
             {!isMobileViewport && isOverlaySheet && !isFilePreviewMaximized ? (

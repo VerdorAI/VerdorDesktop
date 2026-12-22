@@ -34,6 +34,23 @@ export interface RightModulePickerPopoverProps {
 
   /** 当前已注册且允许展示在界面中的插件槽位列表。 */
   registeredPluginSlots: readonly RightSidePluginSlot[];
+
+  /**
+   * 弹出菜单相对触发按钮的水平对齐方式。
+   *
+   * @defaultValue 'end'
+   */
+  align?: 'start' | 'center' | 'end';
+
+  /**
+   * 触发按钮在顶栏中的摆放槽位：`'inline'` 为紧跟标签末尾的快捷加号，`'trailing'` 为顶栏最右侧常驻加号。
+   *
+   * @defaultValue 'trailing'
+   */
+  placement?: 'inline' | 'trailing';
+
+  /** 可选附加到触发按钮上的自定义类名。 */
+  triggerClassName?: string;
 }
 
 // ==============================
@@ -58,6 +75,9 @@ export const RightModulePickerPopover: React.FC<RightModulePickerPopoverProps> =
   pane,
   effectiveActiveTab,
   registeredPluginSlots,
+  align = 'end',
+  placement = 'trailing',
+  triggerClassName,
 }) => {
   const openModuleInPane = useUiStore((s) => s.openModuleInPane);
   const openPluginInPane = useUiStore((s) => s.openPluginInPane);
@@ -110,18 +130,27 @@ export const RightModulePickerPopover: React.FC<RightModulePickerPopoverProps> =
         render={
           <button
             type="button"
+            data-slot={
+              placement === 'inline'
+                ? 'right-side-tab-add-btn'
+                : 'right-side-toolbar-add-btn'
+            }
+            data-picker-placement={placement}
             aria-label="添加或切换模块"
             aria-haspopup="menu"
             aria-expanded={pickerOpen}
             title="打开协作模块"
-            className="flex size-7 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+            className={cn(
+              'flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground',
+              triggerClassName,
+            )}
           />
         }
       >
         <Plus className="size-4" strokeWidth={1.75} aria-hidden="true" />
       </PopoverTrigger>
       <PopoverContent
-        align="end"
+        align={align}
         sideOffset={6}
         role="menu"
         aria-label="选择右侧模块"
