@@ -108,6 +108,8 @@ export const PluginTrustCard: React.FC<PluginTrustCardProps> = ({ plugin }) => {
 
   const runtimeKindLabel = (() => {
     switch (plugin.runtimeKind) {
+      case 'builtin':
+        return '内置';
       case 'grpc':
         return '原生扩展进程';
       case 'wasm':

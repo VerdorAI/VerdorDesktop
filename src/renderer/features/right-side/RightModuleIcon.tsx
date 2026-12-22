@@ -2,12 +2,16 @@ import * as React from 'react';
 import {
   Activity,
   Box,
+  CircleDot,
   Code,
   Cpu,
   Database,
   FileCode,
   FolderTree,
   GitBranch,
+  GitCommitHorizontal,
+  GitMerge,
+  GitPullRequest,
   Globe,
   Kanban,
   Layers,
@@ -69,9 +73,13 @@ const PLUGIN_ICON_REGISTRY: Readonly<Record<string, LucideIcon>> = {
   box: Box,                       // 沙箱 / 模块容器图标
   sparkles: Sparkles,             // AI / 智能增强图标
   puzzle: Puzzle,                 // 通用扩展兜底图标
-  globe: Globe,                   // 网络 / 浏览器预览图标
-  gitbranch: GitBranch,           // Git 分支与变更图标
-  foldertree: FolderTree,         // 目录文件树图标
+  globe: Globe,                             // 网络 / 浏览器预览图标
+  gitbranch: GitBranch,                     // Git 分支与变更图标
+  gitpullrequest: GitPullRequest,           // PR / 拉取请求图标
+  gitmerge: GitMerge,                       // PR 合并图标
+  gitcommithorizontal: GitCommitHorizontal, // Git 提交图标
+  circledot: CircleDot,                     // Issue / 问题追踪图标
+  foldertree: FolderTree,                   // 目录文件树图标
   squareterminal: SquareTerminal, // 终端框图标
   terminal: SquareTerminal,       // 终端别名图标
   code: Code,                     // 代码片段图标

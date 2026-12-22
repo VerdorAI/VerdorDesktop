@@ -2,16 +2,17 @@
  * `[Renderer]` 市场画布格式化、信任分级标签、MCP 状态解析与技能分组纯辅助模块（`design/0037`、`spec/0007`）。
  */
 
-import type {
-  ExternalPluginEcosystemDto,
-  MarketListingSummaryDto,
-  MarketSourceInfoDto,
-  MarketSourceKind,
-  MarketSourceScope,
-  McpServerSummaryDto,
-  PluginBundleComponentDto,
-  PluginInfoDto,
-  SkillInfo__Output,
+import {
+  describePluginPermission,
+  type ExternalPluginEcosystemDto,
+  type MarketListingSummaryDto,
+  type MarketSourceInfoDto,
+  type MarketSourceKind,
+  type MarketSourceScope,
+  type McpServerSummaryDto,
+  type PluginBundleComponentDto,
+  type PluginInfoDto,
+  type SkillInfo__Output,
 } from '@shared/types/index';
 
 // ==============================
@@ -424,7 +425,7 @@ export function formatMarketKindLabel(kind: string | undefined): string {
 export function formatRuntimeKindLabel(runtimeKind: string | undefined): string {
   switch ((runtimeKind ?? '').trim().toLowerCase()) {
     case 'builtin':
-      return '内置扩展';
+      return '内置';
     case 'go_rpc':
     case 'grpc':
       return '原生扩展';
@@ -457,7 +458,7 @@ export function formatExternalEcosystemLabel(ecosystem: ExternalPluginEcosystemD
   }
 }
 
-/** 将内部权限键翻译为可读中文说明。 */
+/** 将内部权限键翻译为可读中文说明（遵守 `spec/0007`）。 */
 export function formatPermissionLabel(perm: string): string {
   const key = perm.trim().toLowerCase();
   if (key.startsWith('net:')) return `网络访问（${perm.slice(4)}）`;
@@ -465,9 +466,87 @@ export function formatPermissionLabel(perm: string): string {
   if (key.startsWith('fs:write')) return '修改工作区文件';
   if (key.startsWith('exec:')) return '运行本机命令';
   if (key.startsWith('env:')) return `读取环境变量（${perm.slice(4)}）`;
-  if (key.startsWith('mcp:')) return '接入 MCP 工具服务';
-  if (key.startsWith('ui:')) return '扩展侧边面板界面';
+  if (key.startsWith('secret:')) {
+    return `读取扩展专属凭据（${formatPluginSecretKeyLabel(perm.slice(7))}）`;
+  }
+  if (key === 'mcp:' || key.startsWith('mcp:server')) return '接入 MCP 工具服务';
+  const described = describePluginPermission(perm);
+  if (described.label) return described.label;
   return perm;
+}
+
+/** 从插件声明的权限清单中提取去重后的 `secret:<key>` 凭据键列表。 */
+export function extractPluginSecretKeys(permissions: readonly string[] | undefined): string[] {
+  if (!permissions || permissions.length === 0) return [];
+  const seen = new Set<string>();
+  const keys: string[] = [];
+  for (const perm of permissions) {
+    const trimmed = perm.trim();
+    if (!/^secret:/i.test(trimmed)) continue;
+    const key = trimmed.slice(7).trim();
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    keys.push(key);
+  }
+  return keys;
+}
+
+const WELL_KNOWN_SECRET_LABELS: Readonly<Record<string, string>> = {
+  github_token: 'GitHub 访问令牌',
+  gitlab_token: 'GitLab 访问令牌',
+  linear_api_key: 'Linear 接口密钥',
+  jira_api_token: 'Jira 访问令牌',
+  slack_bot_token: 'Slack 机器人令牌',
+  notion_api_key: 'Notion 接口密钥',
+  openai_api_key: 'OpenAI 接口密钥',
+  anthropic_api_key: 'Anthropic 接口密钥',
+  token: '访问令牌',
+  api_key: '接口密钥',
+  secret: '访问密钥',
+};
+
+function formatSecretProviderPrefix(rawPrefix: string): string {
+  const parts = rawPrefix
+    .split(/[-_\s]+/)
+    .map((p) => p.trim())
+    .filter(Boolean);
+  if (parts.length === 0) return '';
+  return parts
+    .map((part) => {
+      const lower = part.toLowerCase();
+      if (lower === 'github') return 'GitHub';
+      if (lower === 'gitlab') return 'GitLab';
+      if (lower === 'api') return 'API';
+      if (lower === 'oauth') return 'OAuth';
+      if (lower === 'ssh') return 'SSH';
+      if (lower === 'mcp') return 'MCP';
+      if (lower === 'ai') return 'AI';
+      return lower.charAt(0).toUpperCase() + lower.slice(1);
+    })
+    .join(' ');
+}
+
+/** 将插件凭据键名格式化为面向用户的自然中文标注（遵守 `spec/0007`）。 */
+export function formatPluginSecretKeyLabel(secretKey: string): string {
+  const key = secretKey.trim();
+  const lower = key.toLowerCase();
+  if (!lower) return '扩展凭据';
+  const known = WELL_KNOWN_SECRET_LABELS[lower];
+  if (known) return known;
+  if (lower.endsWith('_api_key')) {
+    const prefix = formatSecretProviderPrefix(lower.slice(0, -'_api_key'.length));
+    return prefix ? `${prefix} 接口密钥` : '接口密钥';
+  }
+  if (lower.endsWith('_token')) {
+    const prefix = formatSecretProviderPrefix(lower.slice(0, -'_token'.length));
+    return prefix ? `${prefix} 访问令牌` : '访问令牌';
+  }
+  if (lower.endsWith('_secret')) {
+    const prefix = formatSecretProviderPrefix(lower.slice(0, -'_secret'.length));
+    return prefix ? `${prefix} 访问密钥` : '访问密钥';
+  }
+  const readable = formatSecretProviderPrefix(lower);
+  return readable ? `${readable} 凭据` : '扩展凭据';
 }
 
 /** 判断插件是否处于待确认信任状态。 */

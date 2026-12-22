@@ -71,6 +71,7 @@ import { useUiStore } from '@/stores/ui.store';
 import { MarketAddWizard } from './MarketAddWizard';
 import { MarketMcpForm, MarketSourceForm } from './MarketForms';
 import { MarketSourcesView } from './MarketSourcesView';
+import { PluginSecretsSection } from './PluginSecretsSection';
 import {
   formatBundleComponentKindLabel,
   formatBundleComponentsSummary,
@@ -130,6 +131,7 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
   const pushToast = useUiStore((s) => s.pushToast);
 
   const plugins = usePluginStore((s) => s.plugins);
+  const setPluginTrust = usePluginStore((s) => s.setPluginTrust);
   const updateImportedPlugin = usePluginStore((s) => s.updateImportedPlugin);
   const uninstallPlugin = usePluginStore((s) => s.uninstallPlugin);
 
@@ -171,6 +173,12 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
   const [confirmDanger, setConfirmDanger] = React.useState(false);
   const [dangerBusy, setDangerBusy] = React.useState(false);
   const [pluginActionBusy, setPluginActionBusy] = React.useState(false);
+  const [togglingPluginEnabled, setTogglingPluginEnabled] = React.useState(false);
+  const [savingPluginPermissions, setSavingPluginPermissions] = React.useState(false);
+  const [permissionDraft, setPermissionDraft] = React.useState<{
+    readonly signature: string;
+    readonly permissions: readonly string[];
+  } | null>(null);
   const [selectedSkillRefPath, setSelectedSkillRefPath] = React.useState<string>('');
   const [activeSkillRefContent, setActiveSkillRefContent] = React.useState<string | null>(null);
   const [activeBundleRelPath, setActiveBundleRelPath] = React.useState<string>('');
@@ -193,6 +201,7 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
     setInstallError(null);
     setConfirmDanger(false);
     setDangerBusy(false);
+    setPermissionDraft(null);
     setSelectedSkillRefPath('');
     setActiveSkillRefContent(null);
     setActiveBundleRelPath('');
@@ -1029,6 +1038,80 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
       }
     };
 
+    const permissionSignature = `${plugin.pluginId}:${plugin.workspaceRoot}:${plugin.grantRevision}:${plugin.grantedPermissions.join('\0')}`;
+    const selectedPermissions =
+      permissionDraft && permissionDraft.signature === permissionSignature
+        ? permissionDraft.permissions
+        : plugin.grantedPermissions;
+    const selectedPermissionSet = new Set(selectedPermissions);
+    const grantedPermissionSet = new Set(plugin.grantedPermissions);
+    const permissionsDirty =
+      !untrusted &&
+      plugin.permissions.some((perm) => selectedPermissionSet.has(perm) !== grantedPermissionSet.has(perm));
+
+    const handleToggleEnabled = async () => {
+      if (togglingPluginEnabled || pluginActionBusy) return;
+      const nextEnabled = !plugin.enabled;
+      setTogglingPluginEnabled(true);
+      try {
+        await setPluginTrust({
+          pluginId: plugin.pluginId,
+          workspaceRoot: plugin.workspaceRoot,
+          manifestHash: plugin.manifestHash,
+          trusted: true,
+          enabled: nextEnabled,
+          grantedPermissions: [...plugin.grantedPermissions],
+        });
+        pushToast(
+          nextEnabled
+            ? `已启用「${plugin.displayName || plugin.pluginId}」`
+            : `已停用「${plugin.displayName || plugin.pluginId}」`,
+        );
+      } catch (err) {
+        pushToast(presentError(err, '切换扩展状态失败').message, 'error');
+      } finally {
+        setTogglingPluginEnabled(false);
+      }
+    };
+
+    const handleTogglePermission = (perm: string) => {
+      const nextSet = new Set(selectedPermissions);
+      if (nextSet.has(perm)) {
+        nextSet.delete(perm);
+      } else {
+        nextSet.add(perm);
+      }
+      setPermissionDraft({
+        signature: permissionSignature,
+        permissions: plugin.permissions.filter((p) => nextSet.has(p)),
+      });
+    };
+
+    const handleSavePermissions = async () => {
+      if (savingPluginPermissions || !permissionsDirty) return;
+      const nextGranted = plugin.permissions.filter((p) => selectedPermissionSet.has(p));
+      setSavingPluginPermissions(true);
+      try {
+        await setPluginTrust({
+          pluginId: plugin.pluginId,
+          workspaceRoot: plugin.workspaceRoot,
+          manifestHash: plugin.manifestHash,
+          trusted: true,
+          enabled: plugin.enabled,
+          grantedPermissions: nextGranted,
+        });
+        setPermissionDraft(null);
+        pushToast(`已保存「${plugin.displayName || plugin.pluginId}」的权限设置`);
+      } catch (err) {
+        pushToast(presentError(err, '保存权限设置失败').message, 'error');
+      } finally {
+        setSavingPluginPermissions(false);
+      }
+    };
+
+    const hasBottomActions =
+      isMarketPlugin || isImportedPlugin || (canUninstall && !confirmDanger);
+
     return (
       <div data-slot="market-rside-plugin" className="space-y-4 text-[12.5px]">
         <div className="space-y-2">
@@ -1058,6 +1141,24 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
             >
               {untrusted ? '待确认信任' : plugin.enabled ? '已启用' : '已停用'}
             </span>
+            {!untrusted ? (
+              <Button
+                type="button"
+                variant={plugin.enabled ? 'outline' : 'default'}
+                size="sm"
+                disabled={togglingPluginEnabled || pluginActionBusy}
+                data-slot="market-plugin-toggle-enabled"
+                data-enabled={plugin.enabled ? 'true' : 'false'}
+                aria-pressed={plugin.enabled}
+                onClick={() => void handleToggleEnabled()}
+                className="ml-auto h-7 px-2.5 text-[11.5px]"
+              >
+                {togglingPluginEnabled ? (
+                  <Loader2 className="size-3 animate-spin" strokeWidth={1.75} />
+                ) : null}
+                <span>{plugin.enabled ? '停用扩展' : '启用扩展'}</span>
+              </Button>
+            ) : null}
           </div>
 
           {plugin.description ? (
@@ -1112,20 +1213,99 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
           </div>
         ) : null}
 
+        {/* 通用隔离凭据配置区（当插件声明了 secret:<key> 权限时自动呈现，Write-Only 不回显明文） */}
+        <PluginSecretsSection
+          key={`${plugin.pluginId}:${plugin.workspaceRoot}`}
+          plugin={plugin}
+          workspaceRoot={workspaceRoot}
+        />
+
         {plugin.permissions.length > 0 ? (
-          <div className="space-y-1.5 rounded-lg border border-border/80 bg-background/50 p-3">
-            <div className="text-[12px] font-medium text-foreground">已声明权限</div>
-            <div className="flex flex-wrap gap-1.5">
-              {plugin.permissions.map((perm) => (
-                <span
-                  key={perm}
-                  className="rounded-sm border border-border bg-card px-2 py-0.5 text-[11px] text-muted-foreground"
-                >
-                  {formatPermissionLabel(perm)}
-                </span>
-              ))}
+          untrusted ? (
+            <div className="space-y-1.5 rounded-lg border border-border/80 bg-background/50 p-3">
+              <div className="text-[12px] font-medium text-foreground">已声明权限</div>
+              <div className="flex flex-wrap gap-1.5">
+                {plugin.permissions.map((perm) => (
+                  <span
+                    key={perm}
+                    className="rounded-sm border border-border bg-card px-2 py-0.5 text-[11px] text-muted-foreground"
+                  >
+                    {formatPermissionLabel(perm)}
+                  </span>
+                ))}
+              </div>
             </div>
-          </div>
+          ) : (
+            <section
+              data-slot="market-plugin-permissions"
+              className="space-y-2.5 rounded-lg border border-border/80 bg-background/50 p-3"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="text-[12px] font-medium text-foreground">已声明权限</div>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={permissionsDirty ? 'default' : 'outline'}
+                  disabled={!permissionsDirty || savingPluginPermissions}
+                  data-slot="market-plugin-permissions-save"
+                  onClick={() => void handleSavePermissions()}
+                  className="h-7 px-2.5 text-[11.5px]"
+                >
+                  {savingPluginPermissions ? (
+                    <Loader2 className="size-3 animate-spin" strokeWidth={1.75} />
+                  ) : null}
+                  <span>保存权限</span>
+                </Button>
+              </div>
+              <div className="space-y-1.5">
+                {plugin.permissions.map((perm) => {
+                  const checked = selectedPermissionSet.has(perm);
+                  const risk = classifyPluginPermissionRisk(perm);
+                  const riskText =
+                    risk === 'high_risk'
+                      ? '需逐次确认'
+                      : risk === 'sensitive'
+                        ? '敏感权限'
+                        : '基础权限';
+                  return (
+                    <label
+                      key={perm}
+                      data-slot="market-plugin-permission-item"
+                      data-permission={perm}
+                      className="flex cursor-pointer items-center justify-between gap-2 rounded-md border border-border/80 bg-card/80 px-2.5 py-1.5 text-[11.5px]"
+                    >
+                      <span className="flex min-w-0 items-center gap-2">
+                        <input
+                          type="checkbox"
+                          data-slot="market-plugin-permission-checkbox"
+                          data-permission={perm}
+                          checked={checked}
+                          disabled={savingPluginPermissions}
+                          onChange={() => handleTogglePermission(perm)}
+                          className="size-3.5 shrink-0 accent-primary"
+                        />
+                        <span className="break-words text-foreground">
+                          {formatPermissionLabel(perm)}
+                        </span>
+                      </span>
+                      <span
+                        className={cn(
+                          'shrink-0 rounded-sm px-1.5 py-0.5 text-[10px] font-medium',
+                          risk === 'high_risk'
+                            ? 'bg-destructive/15 text-destructive'
+                            : risk === 'sensitive'
+                              ? 'bg-[var(--verdor-amber)]/15 text-[var(--verdor-amber)]'
+                              : 'bg-muted text-muted-foreground',
+                        )}
+                      >
+                        {riskText}
+                      </span>
+                    </label>
+                  );
+                })}
+              </div>
+            </section>
+          )
         ) : null}
 
         {plugin.lastError ? (
@@ -1139,40 +1319,45 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
           </details>
         ) : null}
 
-        <div className="flex flex-wrap items-center gap-2 border-t border-border pt-3">
-          {isMarketPlugin || isImportedPlugin ? (
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              disabled={pluginActionBusy}
-              onClick={() => void handleCheckOrUpdate()}
-            >
-              <ArrowUpCircle className="size-3.5" strokeWidth={1.75} />
-              <span>
-                {updateEntry?.updateAvailable
-                  ? `更新至 v${updateEntry.latestVersion}`
-                  : isMarketPlugin
-                    ? '查看市场页 / 更新'
-                    : '检查更新'}
-              </span>
-            </Button>
-          ) : null}
+        {hasBottomActions ? (
+          <div
+            data-slot="market-plugin-bottom-actions"
+            className="flex flex-wrap items-center gap-2 border-t border-border pt-3"
+          >
+            {isMarketPlugin || isImportedPlugin ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={pluginActionBusy}
+                onClick={() => void handleCheckOrUpdate()}
+              >
+                <ArrowUpCircle className="size-3.5" strokeWidth={1.75} />
+                <span>
+                  {updateEntry?.updateAvailable
+                    ? `更新至 v${updateEntry.latestVersion}`
+                    : isMarketPlugin
+                      ? '查看市场页 / 更新'
+                      : '检查更新'}
+                </span>
+              </Button>
+            ) : null}
 
-          {canUninstall && !confirmDanger ? (
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              data-slot="market-plugin-uninstall-trigger"
-              onClick={() => setConfirmDanger(true)}
-              className="text-destructive hover:border-destructive/40 hover:bg-destructive/10 hover:text-destructive"
-            >
-              <Trash2 className="size-3.5" strokeWidth={1.75} />
-              <span>卸载扩展</span>
-            </Button>
-          ) : null}
-        </div>
+            {canUninstall && !confirmDanger ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                data-slot="market-plugin-uninstall-trigger"
+                onClick={() => setConfirmDanger(true)}
+                className="text-destructive hover:border-destructive/40 hover:bg-destructive/10 hover:text-destructive"
+              >
+                <Trash2 className="size-3.5" strokeWidth={1.75} />
+                <span>卸载扩展</span>
+              </Button>
+            ) : null}
+          </div>
+        ) : null}
 
         {/* 行内二次确认卸载 */}
         {confirmDanger ? (
@@ -1210,18 +1395,13 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
           </div>
         ) : null}
 
-        {/* 插件随包附带的 README 说明 */}
+        {/* 插件随包附带的说明文档 */}
         {plugin.readmeRelPath ? (
           <section
             data-slot="market-rside-plugin-readme"
             className="space-y-2 border-t border-border/75 pt-4"
           >
-            <div className="flex items-center justify-between text-[12px] font-semibold text-foreground">
-              <span>插件说明</span>
-              <span className="font-mono text-[11px] font-normal text-muted-foreground">
-                {plugin.readmeRelPath}
-              </span>
-            </div>
+            <div className="text-[12px] font-semibold text-foreground">插件说明</div>
             {readmeLoading && !readmeDoc ? (
               <div className="flex items-center gap-2 py-4 text-[12px] text-muted-foreground">
                 <Loader2 className="size-3.5 animate-spin text-primary" strokeWidth={1.75} />

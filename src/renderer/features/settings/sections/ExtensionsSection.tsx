@@ -99,7 +99,7 @@ function isUnimplementedError(error: unknown): boolean {
 function formatRuntimeKindLabel(runtimeKind: string): string {
   switch (runtimeKind) {
     case 'builtin':
-      return '内置插件';
+      return '内置';
     case 'go_rpc':
     case 'grpc':
       return '原生扩展';
