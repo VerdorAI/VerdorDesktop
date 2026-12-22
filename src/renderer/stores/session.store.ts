@@ -16,11 +16,14 @@ import {
   normalizeQuotaThresholdNotice,
   normalizeSessionSummary,
   normalizeSessionTagDefinition,
+  turnAttachmentOutputToInput,
   type PendingApproval__Output,
   type SessionSummary__Output,
   type SessionTagDefinition__Output,
   type StreamErrorEvent,
+  type TurnAttachmentInput,
 } from '@shared/types/index';
+import type { DeliveryDraft } from '@/entities/timeline/session-delivery';
 import {
   applySessionFrames,
   applyToolEditProgressCallback,
@@ -188,6 +191,133 @@ function removeApprovalIdFromMap(
     changed = true;
   }
   return { nextIds: changed ? nextIds : (prevIds as Record<string, string[]>), changed };
+}
+
+const deliveryLocalPayloadBySession = new Map<string, Map<string, DeliveryDraft>>();
+
+function saveDeliveryLocalPayload(
+  sessionId: string,
+  id: string,
+  draft: {
+    readonly text: string;
+    readonly markup?: string;
+    readonly attachments?: readonly TurnAttachmentInput[];
+    readonly inFlightLocal?: boolean;
+  },
+): DeliveryDraft {
+  let map = deliveryLocalPayloadBySession.get(sessionId);
+  if (!map) {
+    map = new Map();
+    deliveryLocalPayloadBySession.set(sessionId, map);
+  }
+  const existing = map.get(id);
+  const markup = draft.markup !== undefined ? draft.markup : existing?.markup;
+  const attachments = draft.attachments?.length ? draft.attachments : existing?.attachments;
+  const inFlightLocal =
+    draft.inFlightLocal !== undefined ? draft.inFlightLocal : existing?.inFlightLocal;
+  const next: DeliveryDraft = {
+    ...existing,
+    text: draft.text,
+    ...(markup !== undefined ? { markup } : {}),
+    ...(attachments?.length ? { attachments } : {}),
+    ...(inFlightLocal ? { inFlightLocal: true } : {}),
+  };
+  map.set(id, next);
+  return next;
+}
+
+function getDeliveryLocalPayload(sessionId: string, id: string): DeliveryDraft | undefined {
+  return deliveryLocalPayloadBySession.get(sessionId)?.get(id);
+}
+
+function deleteDeliveryLocalPayload(sessionId: string, id: string): void {
+  const map = deliveryLocalPayloadBySession.get(sessionId);
+  if (!map) return;
+  map.delete(id);
+  if (map.size === 0) {
+    deliveryLocalPayloadBySession.delete(sessionId);
+  }
+}
+
+function clearSessionDeliveryLocalPayloads(sessionId: string): void {
+  deliveryLocalPayloadBySession.delete(sessionId);
+}
+
+function seedDeliveryDraftsForSession(
+  sessionId: string,
+  liveDrafts?: ReadonlyMap<string, DeliveryDraft>,
+): ReadonlyMap<string, DeliveryDraft> | undefined {
+  const cached = deliveryLocalPayloadBySession.get(sessionId);
+  if ((!cached || cached.size === 0) && (!liveDrafts || liveDrafts.size === 0)) {
+    return undefined;
+  }
+  const merged = new Map<string, DeliveryDraft>();
+  if (cached) {
+    for (const [id, entry] of cached) {
+      merged.set(id, entry);
+    }
+  }
+  if (liveDrafts) {
+    for (const [id, entry] of liveDrafts) {
+      const prev = merged.get(id);
+      if (!prev) {
+        merged.set(id, entry);
+      } else {
+        const markup = entry.markup ?? prev.markup;
+        const attachments = entry.attachments?.length ? entry.attachments : prev.attachments;
+        merged.set(id, {
+          ...entry,
+          ...(markup !== undefined ? { markup } : {}),
+          ...(attachments?.length ? { attachments } : {}),
+          ...(entry.inFlightLocal || prev.inFlightLocal ? { inFlightLocal: true } : {}),
+        });
+      }
+    }
+  }
+  return merged;
+}
+
+function reconcileSessionDeliveryLocalPayloads(
+  sessionId: string,
+  queue: SessionViewState['remoteQueue'] | undefined,
+  finalDrafts: ReadonlyMap<string, DeliveryDraft> | undefined,
+): void {
+  const map = deliveryLocalPayloadBySession.get(sessionId);
+  if (!map || map.size === 0 || !queue) return;
+  if (queue.deliveryState === 'cleared') {
+    deliveryLocalPayloadBySession.delete(sessionId);
+    return;
+  }
+  const terminalState =
+    queue.deliveryState === 'accepted' ||
+    queue.deliveryState === 'acknowledged' ||
+    queue.deliveryState === 'withdrawn';
+  if (terminalState && queue.deliveryId) {
+    map.delete(queue.deliveryId);
+  }
+  const confirmedIds = new Set<string>([
+    ...(queue.steeringIds ?? []),
+    ...(queue.followUpIds ?? []),
+    ...(queue.issues ?? []).map((item) => item.deliveryId),
+  ]);
+  for (const id of confirmedIds) {
+    const entry = map.get(id);
+    if (entry?.inFlightLocal) {
+      const { inFlightLocal: _cleared, ...rest } = entry;
+      map.set(id, rest);
+    }
+  }
+  if (queue.issuesComplete) {
+    for (const [id, entry] of [...map]) {
+      if (entry.inFlightLocal) continue;
+      if (!finalDrafts?.has(id)) {
+        map.delete(id);
+      }
+    }
+  }
+  if (map.size === 0) {
+    deliveryLocalPayloadBySession.delete(sessionId);
+  }
 }
 
 function syncSessionApprovalsInMap(
@@ -1327,7 +1457,11 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
       const acceptRecap = beginRecapSelection(sessionId);
       const snapshot = await client.getSessionSnapshot(sessionId, 200);
       clearSessionRecentlyDeleted(sessionId);
-      const hydrated = hydrateSessionSnapshot(snapshot);
+      const seededDrafts = seedDeliveryDraftsForSession(sessionId);
+      const hydrated = hydrateSessionSnapshot(snapshot, seededDrafts);
+      if (snapshot.deliveryQueue) {
+        reconcileSessionDeliveryLocalPayloads(sessionId, hydrated.remoteQueue, hydrated.deliveryDrafts);
+      }
       const isCurrentActive = selectSessionGen === gen && get().activeSessionId === sessionId;
       const rightSideSanitizeCtx = buildSessionRightSideSanitizeContext(
         hydrated.session ?? findSessionSummaryInStore(sessionId, get()),
@@ -1722,6 +1856,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
 
     markSessionRecentlyDeleted(req.sessionId);
     handleSessionDeleted(req.sessionId);
+    clearSessionDeliveryLocalPayloads(req.sessionId);
 
     // 删除成功后立刻退出该激活会话态，防止 refreshSessions 等待期间残留旧会话内容或触发 NOT_FOUND 请求。
     if (get().activeSessionId === req.sessionId) {
@@ -1759,19 +1894,25 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
   },
 
   rememberDeliveryDraft: (sessionId, id, draft) => {
-    if (!id || get().activeSessionId !== sessionId) return;
-    const view = get().view;
-    const deliveryDrafts = new Map(view.deliveryDrafts);
+    if (!sessionId || !id) return;
+    const liveView = get().activeSessionId === sessionId ? get().view : null;
+    const alreadyKnownOnServer = Boolean(
+      liveView?.remoteQueue?.steeringIds?.includes(id) ||
+        liveView?.remoteQueue?.followUpIds?.includes(id) ||
+        liveView?.remoteQueue?.issues?.some((issue) => issue.deliveryId === id),
+    );
+    const saved = saveDeliveryLocalPayload(sessionId, id, {
+      ...draft,
+      inFlightLocal: !alreadyKnownOnServer,
+    });
+    if (!liveView) return;
+    const deliveryDrafts = new Map(liveView.deliveryDrafts);
     const existing = deliveryDrafts.get(id);
-    const nextAttachments = draft.attachments?.length ? draft.attachments : existing?.attachments;
-    const nextMarkup = draft.markup !== undefined ? draft.markup : existing?.markup;
     deliveryDrafts.set(id, {
       ...existing,
-      text: draft.text,
-      ...(nextMarkup !== undefined ? { markup: nextMarkup } : {}),
-      ...(nextAttachments?.length ? { attachments: nextAttachments } : {}),
+      ...saved,
     });
-    set({ view: { ...view, deliveryDrafts } });
+    set({ view: { ...liveView, deliveryDrafts } });
   },
 
   sendCommand: async (req) => {
@@ -1781,19 +1922,35 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
     const draftAttachments =
       req.deliverTurn?.content?.attachments ?? req.steer?.attachments ?? req.followUp?.attachments;
     const id = req.clientCmdId;
-    if (id && get().activeSessionId === req.sessionId) {
+    const isDeliveryCommand = Boolean(req.deliverTurn || command);
+    if (id && isDeliveryCommand) {
       const draftText = command?.expectedTurnId ? command.text : deliverText;
       if (draftText !== undefined || draftAttachments?.length) {
-        const view = get().view;
-        const deliveryDrafts = new Map(view.deliveryDrafts);
-        const existing = deliveryDrafts.get(id);
-        const mergedAttachments = draftAttachments?.length ? draftAttachments : existing?.attachments;
-        deliveryDrafts.set(id, {
-          ...existing,
+        const liveView = get().activeSessionId === req.sessionId ? get().view : null;
+        const existing = liveView?.deliveryDrafts?.get(id) ?? getDeliveryLocalPayload(req.sessionId, id);
+        const alreadyKnownOnServer = Boolean(
+          liveView?.remoteQueue?.steeringIds?.includes(id) ||
+            liveView?.remoteQueue?.followUpIds?.includes(id) ||
+            liveView?.remoteQueue?.issues?.some((issue) => issue.deliveryId === id),
+        );
+        const saved = saveDeliveryLocalPayload(req.sessionId, id, {
           text: draftText ?? existing?.text ?? '',
-          ...(mergedAttachments?.length ? { attachments: mergedAttachments } : {}),
+          ...(existing?.markup !== undefined ? { markup: existing.markup } : {}),
+          ...(draftAttachments?.length
+            ? { attachments: draftAttachments }
+            : existing?.attachments?.length
+              ? { attachments: existing.attachments }
+              : {}),
+          inFlightLocal: !alreadyKnownOnServer,
         });
-        set({ view: { ...view, deliveryDrafts } });
+        if (liveView) {
+          const deliveryDrafts = new Map(liveView.deliveryDrafts);
+          deliveryDrafts.set(id, {
+            ...existing,
+            ...saved,
+          });
+          set({ view: { ...liveView, deliveryDrafts } });
+        }
       }
     }
     const { sessionId, submitTurn, deliverTurn } = req;
@@ -1867,6 +2024,9 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
         : req;
     try {
       const response = await getVerdorClient().sendSessionCommand(commandReq);
+      if (id && isDeliveryCommand && response.status === 'COMMAND_ACK_STATUS_REJECTED') {
+        deleteDeliveryLocalPayload(sessionId, id);
+      }
       if (pending && response.status === 'COMMAND_ACK_STATUS_REJECTED') {
         throw new Error(response.message || '消息发送失败');
       }
@@ -1956,19 +2116,27 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
     return response;
   },
 
-  resolveDelivery: async (sessionId, id, action) => {
-    // BUG 0106: 不再在前端依据可能陈旧的本地 remoteQueue 预校验拒绝，
-    // 直接将带 deliveryId 的指令交给 Daemon 权威裁决并同步队列事件。
+  withdrawDelivery: async (sessionId, id) => {
     if (!sessionId || !id.trim()) {
       throw new Error('缺少会话或消息标识');
     }
-    // 独立命令不可回退为清空全部；队列只由服务端事件更新。
+    // 必须在发起 RPC 前捕获本地缓存的 markup 与附件：服务端广播的 withdrawn queueUpdated 帧可能先于 RPC 响应抵达并删除 view.deliveryDrafts[id]。
+    const liveCached = get().activeSessionId === sessionId ? get().view.deliveryDrafts?.get(id) : undefined;
+    const sessionCached = getDeliveryLocalPayload(sessionId, id);
+    const cachedMarkup = liveCached?.markup ?? sessionCached?.markup;
+    const cachedAttachments =
+      liveCached?.attachments?.length
+        ? liveCached.attachments
+        : sessionCached?.attachments?.length
+          ? sessionCached.attachments
+          : undefined;
+
     const expectedSegmentId = resolveExpectedSegmentId(sessionId, get());
     const res = await getVerdorClient().sendSessionCommand({
       sessionId,
       clientCmdId: crypto.randomUUID(),
       ...(expectedSegmentId !== undefined ? { expectedSegmentId } : {}),
-      manageDelivery: action === 'acknowledge' ? { acknowledgeDeliveryId: id } : { withdrawDeliveryId: id },
+      manageDelivery: { withdrawDeliveryId: id },
     });
     if (
       res.status !== 'COMMAND_ACK_STATUS_ACCEPTED' &&
@@ -1976,14 +2144,48 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
     ) {
       throw new Error(res.message || '请重新核对消息状态');
     }
-    if (action === 'acknowledge') return '';
     const texts = [...res.clearedSteering, ...res.clearedFollowUp];
-    const cachedDraft = get().view.deliveryDrafts?.get(id);
+    const daemonAttachments = (res.restoredAttachments ?? []).map(turnAttachmentOutputToInput);
+    const attachments = cachedAttachments?.length ? [...cachedAttachments] : daemonAttachments;
     if (texts.length !== 1) throw new Error('未取回消息，请核对发送状态');
-    if (!texts[0] && !cachedDraft?.attachments?.length) {
+    const text = texts[0] ?? '';
+    if (!text && attachments.length === 0) {
       throw new Error('未取回消息，请核对发送状态');
     }
-    return texts[0] ?? '';
+    deleteDeliveryLocalPayload(sessionId, id);
+    return {
+      text,
+      ...(cachedMarkup !== undefined ? { markup: cachedMarkup } : {}),
+      attachments,
+    };
+  },
+
+  resolveDelivery: async (sessionId, id, action) => {
+    // BUG 0106: 不再在前端依据可能陈旧的本地 remoteQueue 预校验拒绝，
+    // 直接将带 deliveryId 的指令交给 Daemon 权威裁决并同步队列事件。
+    if (!sessionId || !id.trim()) {
+      throw new Error('缺少会话或消息标识');
+    }
+    if (action === 'withdraw') {
+      const withdrawn = await get().withdrawDelivery(sessionId, id);
+      return withdrawn.text;
+    }
+    // 独立命令不可回退为清空全部；队列只由服务端事件更新。
+    const expectedSegmentId = resolveExpectedSegmentId(sessionId, get());
+    const res = await getVerdorClient().sendSessionCommand({
+      sessionId,
+      clientCmdId: crypto.randomUUID(),
+      ...(expectedSegmentId !== undefined ? { expectedSegmentId } : {}),
+      manageDelivery: { acknowledgeDeliveryId: id },
+    });
+    if (
+      res.status !== 'COMMAND_ACK_STATUS_ACCEPTED' &&
+      res.status !== 'COMMAND_ACK_STATUS_DUPLICATE'
+    ) {
+      throw new Error(res.message || '请重新核对消息状态');
+    }
+    deleteDeliveryLocalPayload(sessionId, id);
+    return '';
   },
 
   resumeRemoteQueue: async (targetSessionId) => {
@@ -2159,7 +2361,19 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
   clearRemoteQueue: async (targetSessionId) => {
     const sessionId = targetSessionId ?? get().activeSessionId;
     if (!sessionId) return null;
-    const before = get().view.remoteQueue;
+    const beforeView = get().activeSessionId === sessionId ? get().view : null;
+    const before = beforeView?.remoteQueue;
+    const queuedIds = [
+      ...(before?.steeringIds ?? []),
+      ...(before?.followUpIds ?? []),
+    ];
+    const localCollectedAttachments: TurnAttachmentInput[] = [];
+    for (const itemId of queuedIds) {
+      const cached = beforeView?.deliveryDrafts?.get(itemId) ?? getDeliveryLocalPayload(sessionId, itemId);
+      if (cached?.attachments?.length) {
+        localCollectedAttachments.push(...cached.attachments);
+      }
+    }
     const expectedSegmentId = resolveExpectedSegmentId(sessionId, get());
     const res = await getVerdorClient().sendSessionCommand({
       sessionId,
@@ -2171,9 +2385,13 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
     }
     const steering = Array.isArray(res.clearedSteering) ? [...res.clearedSteering] : [];
     const followUp = Array.isArray(res.clearedFollowUp) ? [...res.clearedFollowUp] : [];
+    const daemonAttachments = (res.restoredAttachments ?? []).map(turnAttachmentOutputToInput);
+    const attachments =
+      daemonAttachments.length > 0 ? daemonAttachments : localCollectedAttachments;
+    clearSessionDeliveryLocalPayloads(sessionId);
     set((prev) => {
       if (prev.activeSessionId !== sessionId || prev.view.remoteQueue !== before ||
-          before.issuesComplete || prev.view.capabilities?.daemonFollowUp) return prev;
+          before?.issuesComplete || prev.view.capabilities?.daemonFollowUp) return prev;
       return {
         view: {
           ...prev.view,
@@ -2181,7 +2399,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
         },
       };
     });
-    return { steering, followUp };
+    return { steering, followUp, attachments };
   },
 
   forkFromSession: async (req) => {
@@ -2535,6 +2753,19 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
       if (hasHistoryMutationFrame) {
         historyWindowEpoch += 1;
       }
+      for (const frame of relevant) {
+        if (frame.event === 'userTurnCommitted' && frame.userTurnCommitted?.sourceDeliveryIds?.length) {
+          for (const committedId of frame.userTurnCommitted.sourceDeliveryIds) {
+            deleteDeliveryLocalPayload(activeId, committedId);
+          }
+        } else if (frame.event === 'steerCommitted' && frame.steerCommitted?.clientCmdId) {
+          deleteDeliveryLocalPayload(activeId, frame.steerCommitted.clientCmdId);
+        } else if (frame.event === 'queueUpdated' && frame.queueUpdated) {
+          reconcileSessionDeliveryLocalPayloads(activeId, nextView.remoteQueue, nextView.deliveryDrafts);
+        } else if (frame.event === 'watchAttached' && frame.watchAttached?.deliveryQueue) {
+          reconcileSessionDeliveryLocalPayloads(activeId, nextView.remoteQueue, nextView.deliveryDrafts);
+        }
+      }
 
       return {
         sessions: nextSessions,
@@ -2616,7 +2847,15 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
     // 递增历史窗口代次，作废此前在途的 loadOlderMessages 过期回包（BUG 0148）。
     historyWindowEpoch += 1;
     refreshVisibleRecap(payload.sessionId);
-    const hydrated = hydrateSessionSnapshot(payload.snapshot, get().view.deliveryDrafts);
+    const seededDrafts = seedDeliveryDraftsForSession(payload.sessionId, get().view.deliveryDrafts);
+    const hydrated = hydrateSessionSnapshot(payload.snapshot, seededDrafts);
+    if (payload.snapshot.deliveryQueue) {
+      reconcileSessionDeliveryLocalPayloads(
+        payload.sessionId,
+        hydrated.remoteQueue,
+        hydrated.deliveryDrafts,
+      );
+    }
     const message =
       payload.reason === 'stream_gap'
         ? '连接曾发生丢帧，已从快照同步最新状态'
@@ -3279,6 +3518,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
     subSessionLoadGenByParent.clear();
     clearRefreshCoordinators();
     resolvedApprovalNoticeIds.clear();
+    deliveryLocalPayloadBySession.clear();
     clearAllRecentlyDeletedSessions();
     resetSessionBatcherForTests();
     const empty = createEmptySessionViewState();

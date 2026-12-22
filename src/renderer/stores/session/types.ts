@@ -343,6 +343,15 @@ export interface SessionStoreState {
   ) => void;
   /** 单项消息管理动作（撤回 / 确认已知晓），权威校验由 Daemon 裁决。 */
   resolveDelivery: (sessionId: string, id: string, action: 'acknowledge' | 'withdraw') => Promise<string>;
+  /** 撤回单条待发消息并一并返回原文、本窗口保留的富文本 markup 与后端返还的完整附件载荷。 */
+  withdrawDelivery: (
+    sessionId: string,
+    id: string,
+  ) => Promise<{
+    readonly text: string;
+    readonly markup?: string;
+    readonly attachments: readonly TurnAttachmentInput[];
+  }>;
   /** 恢复已暂停的远端服务端待发队列（BUG 0096）。 */
   resumeRemoteQueue: (sessionId?: string) => Promise<void>;
   /** 暂停远端服务端待发队列（BUG 0106）。 */
@@ -369,10 +378,10 @@ export interface SessionStoreState {
     readonly prompt: string;
     readonly mentions?: readonly string[];
   }) => void;
-  /** 显式清空全部待发消息并返回被移除的文本。 */
+  /** 显式清空全部待发消息并返回被移除的文本与后端返还的原始附件载荷。 */
   clearRemoteQueue: (
     sessionId?: string,
-  ) => Promise<{ steering: string[]; followUp: string[] } | null>;
+  ) => Promise<{ steering: string[]; followUp: string[]; attachments: TurnAttachmentInput[] } | null>;
   /** 从指定历史位置分叉平行顶层对话，并自动切换激活至新分叉会话。 */
   forkFromSession: (req: ForkSessionInput) => Promise<ForkSessionResponse__Output>;
   /** 原位无损回退指定会话轮次（Inclusive），自动将撤回轮用户输入写入待消费草稿槽位。 */

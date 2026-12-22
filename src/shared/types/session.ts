@@ -101,6 +101,7 @@ import type { SlashCommandInfo__Output } from '../gen/verdor/core/v1/SlashComman
 import type { StoredMessage, StoredMessage__Output } from '../gen/verdor/core/v1/StoredMessage';
 import type { SubSessionChangedNotice, SubSessionChangedNotice__Output } from '../gen/verdor/core/v1/SubSessionChangedNotice';
 import type { TagOrigin, TagOrigin__Output } from '../gen/verdor/core/v1/TagOrigin';
+import type { TurnAttachment, TurnAttachment__Output } from '../gen/verdor/core/v1/TurnAttachment';
 import type { TurnCheckpointSummary, TurnCheckpointSummary__Output } from '../gen/verdor/core/v1/TurnCheckpointSummary';
 import type { WorktreeMode } from '../gen/verdor/core/v1/WorktreeMode';
 
@@ -192,6 +193,8 @@ export type {
   ListTurnCheckpointsRequest,
   ListTurnCheckpointsResponse,
   ListTurnCheckpointsResponse__Output,
+  TurnAttachment,
+  TurnAttachment__Output,
   TurnCheckpointSummary,
   TurnCheckpointSummary__Output,
   SetSessionConfigOptionCommand,
@@ -1039,13 +1042,125 @@ export function normalizeApprovalExecution(raw: unknown): ApprovalExecution__Out
   };
 }
 
-/** 归一化 `SendSessionCommandResponse`（确保 `clearedSteering` 与 `clearedFollowUp` 始终为字符串数组）。 */
+const ATTACHMENT_KIND_MAP: Record<string, AttachmentKind__Output> = {
+  '0': 'ATTACHMENT_KIND_UNSPECIFIED',
+  '1': 'ATTACHMENT_KIND_IMAGE',
+  '2': 'ATTACHMENT_KIND_FILE_LINK',
+  '3': 'ATTACHMENT_KIND_INLINE_FILE',
+  ATTACHMENT_KIND_UNSPECIFIED: 'ATTACHMENT_KIND_UNSPECIFIED',
+  ATTACHMENT_KIND_IMAGE: 'ATTACHMENT_KIND_IMAGE',
+  ATTACHMENT_KIND_FILE_LINK: 'ATTACHMENT_KIND_FILE_LINK',
+  ATTACHMENT_KIND_INLINE_FILE: 'ATTACHMENT_KIND_INLINE_FILE',
+};
+
+const BASE64_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+
+function decodeBase64Pure(encoded: string): Uint8Array {
+  const clean = encoded.replace(/-/g, '+').replace(/_/g, '/').replace(/\s+/g, '');
+  if (!clean) return new Uint8Array(0);
+  const padded = clean.padEnd(clean.length + ((4 - (clean.length % 4)) % 4), '=');
+  if (typeof atob === 'function') {
+    try {
+      const bin = atob(padded);
+      const out = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i += 1) {
+        out[i] = bin.charCodeAt(i);
+      }
+      return out;
+    } catch {
+      return new Uint8Array(0);
+    }
+  }
+  let padding = 0;
+  if (padded.endsWith('==')) padding = 2;
+  else if (padded.endsWith('=')) padding = 1;
+  const outLen = Math.max(0, (padded.length / 4) * 3 - padding);
+  const out = new Uint8Array(outLen);
+  let outOffset = 0;
+  for (let i = 0; i < padded.length; i += 4) {
+    const c0 = BASE64_ALPHABET.indexOf(padded[i] ?? '');
+    const c1 = BASE64_ALPHABET.indexOf(padded[i + 1] ?? '');
+    const c2 = padded[i + 2] === '=' ? 0 : BASE64_ALPHABET.indexOf(padded[i + 2] ?? '');
+    const c3 = padded[i + 3] === '=' ? 0 : BASE64_ALPHABET.indexOf(padded[i + 3] ?? '');
+    if (c0 < 0 || c1 < 0 || c2 < 0 || c3 < 0) return new Uint8Array(0);
+    const triple = (c0 << 18) | (c1 << 12) | (c2 << 6) | c3;
+    if (outOffset < outLen) out[outOffset++] = (triple >> 16) & 0xff;
+    if (outOffset < outLen) out[outOffset++] = (triple >> 8) & 0xff;
+    if (outOffset < outLen) out[outOffset++] = triple & 0xff;
+  }
+  return out;
+}
+
+/**
+ * 将 gRPC-JS `Buffer`、`Uint8Array`、`ArrayBuffer` 或 Connect-Web Proto3 JSON Base64 字符串解码为独立 `Uint8Array`。
+ */
+export function decodeAttachmentBytes(raw: unknown): Uint8Array {
+  if (raw instanceof Uint8Array) {
+    return raw.byteLength > 0
+      ? new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength).slice()
+      : new Uint8Array(0);
+  }
+  if (raw instanceof ArrayBuffer) {
+    return raw.byteLength > 0 ? new Uint8Array(raw).slice() : new Uint8Array(0);
+  }
+  if (ArrayBuffer.isView(raw)) {
+    return raw.byteLength > 0
+      ? new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength).slice()
+      : new Uint8Array(0);
+  }
+  if (typeof raw === 'string') {
+    return decodeBase64Pure(raw);
+  }
+  return new Uint8Array(0);
+}
+
+/**
+ * 归一化单条 `TurnAttachment`（兼容 gRPC-JS `Buffer` 与 Connect-Web camelCase/snake_case Base64 载荷）。
+ */
+export function normalizeTurnAttachmentOutput(raw: unknown): TurnAttachment__Output {
+  const rec = (raw ?? {}) as Record<string, unknown>;
+  const data = decodeAttachmentBytes(rec.data);
+  const thumbnailData = decodeAttachmentBytes(rec.thumbnailData ?? rec.thumbnail_data);
+  const rawKind = String(rec.kind ?? 'ATTACHMENT_KIND_UNSPECIFIED').trim();
+  return {
+    name: String(rec.name ?? ''),
+    mimeType: String(rec.mimeType ?? rec.mime_type ?? ''),
+    kind: ATTACHMENT_KIND_MAP[rawKind] ?? 'ATTACHMENT_KIND_UNSPECIFIED',
+    data: data as unknown as TurnAttachment__Output['data'],
+    localPath: String(rec.localPath ?? rec.local_path ?? ''),
+    sizeBytes: String(rec.sizeBytes ?? rec.size_bytes ?? (data.byteLength > 0 ? data.byteLength : '0')),
+    thumbnailData: thumbnailData as unknown as TurnAttachment__Output['thumbnailData'],
+  };
+}
+
+/**
+ * 将服务端返回的 `TurnAttachment__Output` 转为渲染层输入舱与队列可复用的 `TurnAttachmentInput`。
+ */
+export function turnAttachmentOutputToInput(att: TurnAttachment__Output): TurnAttachmentInput {
+  const data = decodeAttachmentBytes(att.data);
+  const thumbnailData = decodeAttachmentBytes(att.thumbnailData);
+  const parsedSize = Number(att.sizeBytes);
+  const sizeBytes =
+    Number.isFinite(parsedSize) && parsedSize > 0 ? parsedSize : data.byteLength;
+  return {
+    name: att.name,
+    ...(att.mimeType ? { mimeType: att.mimeType } : {}),
+    kind: att.kind,
+    ...(data.byteLength > 0 ? { data } : {}),
+    ...(att.localPath ? { localPath: att.localPath } : {}),
+    ...(sizeBytes > 0 ? { sizeBytes } : {}),
+    ...(thumbnailData.byteLength > 0 ? { thumbnailData } : {}),
+  };
+}
+
+/** 归一化 `SendSessionCommandResponse`（确保 `clearedSteering`、`clearedFollowUp` 与 `restoredAttachments` 始终为规范数组）。 */
 export function normalizeSendSessionCommandResponse(
   raw: Partial<SendSessionCommandResponse> | Partial<SendSessionCommandResponse__Output> | Record<string, unknown> | null | undefined,
 ): SendSessionCommandResponse__Output {
   const rec = (raw ?? {}) as Record<string, unknown>;
   const rawSteer = rec.clearedSteering ?? rec.cleared_steering;
   const rawFollow = rec.clearedFollowUp ?? rec.cleared_follow_up;
+  const rawRestored = rec.restoredAttachments ?? rec.restored_attachments;
   return {
     status: (rec.status ?? 'COMMAND_ACK_STATUS_UNSPECIFIED') as SendSessionCommandResponse__Output['status'],
     seq: String(rec.seq ?? '0'),
@@ -1061,6 +1176,11 @@ export function normalizeSendSessionCommandResponse(
     stateRevision: String(rec.stateRevision ?? rec.state_revision ?? '0'),
     clientCmdId: String(rec.clientCmdId ?? rec.client_cmd_id ?? ''),
     approvalExecution: normalizeApprovalExecution(rec.approvalExecution ?? rec.approval_execution),
+    restoredAttachments: Array.isArray(rawRestored)
+      ? rawRestored
+          .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
+          .map(normalizeTurnAttachmentOutput)
+      : [],
   };
 }
 

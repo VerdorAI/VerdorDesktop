@@ -32,6 +32,35 @@ export function queuedTurn(item: LocalQueueItem, extract: (markup: string) => st
   };
 }
 
+function toAttachmentBytes(raw: unknown): Uint8Array | null {
+  if (raw instanceof Uint8Array) {
+    return raw.byteLength > 0 ? new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength).slice() : null;
+  }
+  if (raw instanceof ArrayBuffer) {
+    return raw.byteLength > 0 ? new Uint8Array(raw).slice() : null;
+  }
+  if (ArrayBuffer.isView(raw)) {
+    return raw.byteLength > 0 ? new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength).slice() : null;
+  }
+  if (typeof raw === 'string') {
+    const clean = raw.replace(/-/g, '+').replace(/_/g, '/').trim();
+    if (!clean) return null;
+    const padded = clean.padEnd(clean.length + ((4 - (clean.length % 4)) % 4), '=');
+    try {
+      if (typeof atob === 'function') {
+        const bin = atob(padded);
+        if (!bin.length) return null;
+        const out = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i += 1) out[i] = bin.charCodeAt(i);
+        return out;
+      }
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
 /** 将队列条目中的 `TurnAttachmentInput` 还原为输入舱可直接预览与再次发送的 `ExternalAttachmentItem`。 */
 export function turnAttachmentsToExternalFiles(
   attachments?: readonly TurnAttachmentInput[],
@@ -39,18 +68,16 @@ export function turnAttachmentsToExternalFiles(
   if (!attachments?.length) return [];
   return attachments.map((att, idx) => {
     const kind: 'image' | 'file' = att.kind === 'ATTACHMENT_KIND_IMAGE' ? 'image' : 'file';
-    const rawBytes = att.data
-      ? new Uint8Array(att.data)
-      : att.thumbnailData
-        ? new Uint8Array(att.thumbnailData)
-        : null;
-    const byteLength = att.data?.byteLength ?? att.sizeBytes ?? rawBytes?.byteLength ?? 0;
+    const dataBytes = toAttachmentBytes(att.data);
+    const thumbBytes = toAttachmentBytes(att.thumbnailData);
+    const rawBytes = dataBytes ?? thumbBytes;
+    const byteLength = dataBytes?.byteLength ?? att.sizeBytes ?? rawBytes?.byteLength ?? 0;
     const name = att.name || `附件 ${idx + 1}`;
     const ext = name.includes('.') ? name.slice(name.lastIndexOf('.') + 1).toUpperCase() : undefined;
     let file: File | undefined;
-    if (att.data && typeof File === 'function') {
+    if (rawBytes && typeof File === 'function') {
       try {
-        file = new File([new Uint8Array(att.data)], att.name || `attachment-${idx + 1}`, {
+        file = new File([rawBytes as unknown as BlobPart], att.name || `attachment-${idx + 1}`, {
           type: att.mimeType || (kind === 'image' ? 'image/png' : 'application/octet-stream'),
         });
       } catch {
@@ -62,7 +89,7 @@ export function turnAttachmentsToExternalFiles(
       const previewSource =
         file ??
         (rawBytes && typeof Blob === 'function'
-          ? new Blob([rawBytes], { type: att.mimeType || 'image/png' })
+          ? new Blob([rawBytes as unknown as BlobPart], { type: att.mimeType || 'image/png' })
           : undefined);
       if (previewSource) {
         try {

@@ -251,6 +251,7 @@ function makeCommandAck(seq = '11', turnId = 'turn-1'): SendSessionCommandRespon
     stateRevision: '0',
     clientCmdId: '',
     approvalExecution: null,
+    restoredAttachments: [],
   };
 }
 

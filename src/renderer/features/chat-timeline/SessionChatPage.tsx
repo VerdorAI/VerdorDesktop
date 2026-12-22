@@ -410,6 +410,7 @@ export function SessionChatPage({
   // BUG 0138: 服务端权威投递默认常开，不再受实验开关门控。
   const daemonFollowUp = supportsDaemonFollowUp;
   const resolveDelivery = useSessionStore((s) => s.resolveDelivery);
+  const withdrawDelivery = useSessionStore((s) => s.withdrawDelivery);
   const resumeRemoteQueue = useSessionStore((s) => s.resumeRemoteQueue);
   const pauseRemoteQueue = useSessionStore((s) => s.pauseRemoteQueue);
   const promoteRemoteDelivery = useSessionStore((s) => s.promoteRemoteDelivery);
@@ -1014,7 +1015,7 @@ export function SessionChatPage({
         return;
       }
       if (action === 'delete') {
-        await resolveDelivery(targetSessionId, id, 'withdraw');
+        await withdrawDelivery(targetSessionId, id);
         if (!mountedRef.current || activeSessionIdRef.current !== targetSessionId ||
             remoteQueueClearGenRef.current !== myGen) return;
         pushToast('已删除待发消息');
@@ -1023,31 +1024,18 @@ export function SessionChatPage({
       let recoveredAttachments: readonly TurnAttachmentInput[] | undefined;
       let savedDraftMarkup: string | undefined;
       if (action === 'all') {
-        const liveView = useSessionStore.getState().view;
-        const queuedIds = [
-          ...(liveView.remoteQueue?.steeringIds ?? []),
-          ...(liveView.remoteQueue?.followUpIds ?? []),
-        ];
-        const collectedAttachments: TurnAttachmentInput[] = [];
-        for (const itemId of queuedIds) {
-          const cached = liveView.deliveryDrafts?.get(itemId);
-          if (cached?.attachments?.length) {
-            collectedAttachments.push(...cached.attachments);
-          }
-        }
-        if (collectedAttachments.length > 0) {
-          recoveredAttachments = collectedAttachments;
-        }
         const cleared = await clearRemoteQueue(targetSessionId);
         if (!cleared) return;
         text = [...cleared.steering, ...cleared.followUp].filter(Boolean).join('\n\n');
+        if (cleared.attachments.length > 0) {
+          recoveredAttachments = cleared.attachments;
+        }
+      } else if (action === 'withdraw') {
+        const withdrawn = await withdrawDelivery(targetSessionId, id);
+        savedDraftMarkup = withdrawn.markup;
+        recoveredAttachments = withdrawn.attachments;
+        text = withdrawn.text;
       } else {
-        const cachedDraft =
-          action === 'withdraw'
-            ? useSessionStore.getState().view.deliveryDrafts?.get(id)
-            : undefined;
-        savedDraftMarkup = cachedDraft?.markup;
-        recoveredAttachments = cachedDraft?.attachments;
         text = await resolveDelivery(targetSessionId, id, action);
       }
       if (!mountedRef.current || activeSessionIdRef.current !== targetSessionId ||

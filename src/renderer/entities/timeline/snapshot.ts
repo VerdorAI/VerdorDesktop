@@ -788,10 +788,40 @@ export function hydrateSessionSnapshot(
     }
   }
 
-  // 最新队列快照优先于 recentEvents 中较早的增量帧（包括显式空队列）。
-  return snapshot.deliveryQueue
-    ? { ...state, ...applyDeliveryQueue(state, snapshot.deliveryQueue) }
-    : state;
+  // 最新队列快照优先于 recentEvents 中较早的增量帧（包括显式空队列）；
+  // 同时并回初始传入的会话级 deliveryDrafts（如本窗口附件与 markup），避免 recentEvents 中较早的 issuesComplete 帧在回放中途将其抹除。
+  if (!snapshot.deliveryQueue) {
+    return state;
+  }
+  let mergedDrafts = state.deliveryDrafts;
+  if (deliveryDrafts && deliveryDrafts.size > 0) {
+    const combined = new Map(deliveryDrafts);
+    if (state.deliveryDrafts) {
+      for (const [id, cur] of state.deliveryDrafts) {
+        const seeded = combined.get(id);
+        if (!seeded) {
+          combined.set(id, cur);
+        } else {
+          const markup = cur.markup ?? seeded.markup;
+          const attachments = cur.attachments?.length ? cur.attachments : seeded.attachments;
+          combined.set(id, {
+            ...cur,
+            ...(markup !== undefined ? { markup } : {}),
+            ...(attachments?.length ? { attachments } : {}),
+            ...(cur.inFlightLocal ? { inFlightLocal: true } : {}),
+          });
+        }
+      }
+    }
+    mergedDrafts = combined;
+  }
+  return {
+    ...state,
+    ...applyDeliveryQueue(
+      { remoteQueue: state.remoteQueue, deliveryDrafts: mergedDrafts },
+      snapshot.deliveryQueue,
+    ),
+  };
 }
 
 /**

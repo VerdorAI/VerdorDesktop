@@ -163,6 +163,7 @@ it('排队/插入消息携带图片时：queueUpdated 不覆盖本地附件缓�
     resolvedByClientId: '',
     operationId: '',
     approvalExecution: null,
+    restoredAttachments: [],
   });
   await expect(useSessionStore.getState().resolveDelivery('s-img', 'cmd-img-only', 'withdraw')).resolves.toBe('');
 

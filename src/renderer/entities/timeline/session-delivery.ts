@@ -8,6 +8,8 @@ export interface DeliveryDraft {
   readonly attachments?: readonly TurnAttachmentInput[];
   readonly state?: 'unknown' | 'rejected';
   readonly reason?: string;
+  /** 标识该条目为刚由本窗口提交、尚未被服务端队列快照收录的在途本地缓存，防止被先行 `issuesComplete` 帧提前抹除。 */
+  readonly inFlightLocal?: boolean;
 }
 
 type DeliveryView = Pick<SessionViewState, 'remoteQueue' | 'deliveryDrafts'>;
@@ -42,13 +44,17 @@ export function applyDeliveryQueue(prev: DeliveryView, queue: QueueUpdatedEvent_
       drafts.set(id, preserveLocalPayload(prevDrafts?.get(id), { text: followUp[index] }));
     }
   });
+  const isTerminalForDelivery =
+    deliveryState === 'cleared' ||
+    deliveryState === 'accepted' ||
+    deliveryState === 'acknowledged' ||
+    deliveryState === 'withdrawn';
   if (!queue.issuesComplete && deliveryId) {
     const draft = drafts.get(deliveryId);
-    if (deliveryState === 'cleared' || deliveryState === 'accepted' ||
-        deliveryState === 'acknowledged' || deliveryState === 'withdrawn') {
+    if (isTerminalForDelivery) {
       drafts.delete(deliveryId);
     } else if (draft && (deliveryState === 'unknown' || deliveryState === 'rejected')) {
-      drafts.set(deliveryId, { ...draft, state: deliveryState, reason });
+      drafts.set(deliveryId, { ...draft, state: deliveryState, reason, inFlightLocal: undefined });
     } else if (draft && (deliveryState === 'pending' || deliveryState === 'dispatching')) {
       drafts.set(deliveryId, preserveLocalPayload(draft, { text: draft.text }));
     }
@@ -63,6 +69,14 @@ export function applyDeliveryQueue(prev: DeliveryView, queue: QueueUpdatedEvent_
         ...(id === deliveryId && reason ? { reason } : {}),
       }),
     );
+  }
+  // 保护刚由本窗口提交、服务端排队事件尚未回环到达的在途附件与 markup，避免被先行完整快照帧提前抹除。
+  if (queue.issuesComplete && prevDrafts && deliveryState !== 'cleared') {
+    for (const [id, entry] of prevDrafts) {
+      if (!entry.inFlightLocal || drafts.has(id)) continue;
+      if (id === deliveryId && isTerminalForDelivery) continue;
+      drafts.set(id, entry);
+    }
   }
   return {
     remoteQueue: { ...queue, steering, followUp },
