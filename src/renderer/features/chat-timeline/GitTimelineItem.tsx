@@ -170,40 +170,57 @@ export const GitTimelineItem = React.memo(function GitTimelineItem({
           </div>
 
           {hasBody ? (
-            <div className="mt-1.5 space-y-2 pl-0.5 text-[12px] text-muted-foreground">
+            <div className="mt-1.5 space-y-1.5 pl-0.5 text-[12px] text-muted-foreground">
               {batchEntries ? (
-                <div data-slot="git-multi-repo-commits" className="space-y-1.5">
+                <div data-slot="git-multi-repo-commits" className="space-y-1">
                   {batchEntries.map((entry, idx) => (
                     <div
                       key={`${entry.repo ?? 'repo'}-${entry.shortHash || idx}`}
                       data-slot="git-multi-repo-commit-row"
-                      className="space-y-1 rounded-md border border-border/70 bg-card/55 px-2.5 py-2"
+                      className="space-y-0.5 py-0.5"
                     >
-                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                      <div className="flex min-w-0 items-center gap-x-2">
                         {entry.repo ? (
-                          <span className="inline-flex items-center gap-1 rounded-sm bg-secondary/75 px-1.5 py-0.5 font-mono text-[11px] font-medium text-foreground">
+                          <span className="inline-flex shrink-0 items-center gap-1">
                             <FolderGit2 className="size-3 shrink-0 text-muted-foreground/80" strokeWidth={1.75} />
-                            <span>{entry.repo}</span>
+                            <span className="font-mono font-medium text-foreground">{entry.repo}</span>
                           </span>
                         ) : null}
                         {entry.shortHash ? (
-                          <span className="rounded-sm bg-muted px-1.5 py-0.5 font-mono text-[11px] leading-none text-muted-foreground">
-                            {entry.shortHash}
+                          <>
+                            {entry.repo ? (
+                              <span className="shrink-0 text-muted-foreground/50" aria-hidden="true">
+                                ·
+                              </span>
+                            ) : null}
+                            <span className="shrink-0 font-mono text-[11.5px] text-muted-foreground tabular">
+                              {entry.shortHash}
+                            </span>
+                          </>
+                        ) : null}
+                        {entry.summary ? (
+                          <span
+                            className="min-w-0 flex-1 truncate text-[12px] text-foreground/85"
+                            title={entry.summary}
+                          >
+                            {entry.summary}
                           </span>
                         ) : null}
-                        <span className="min-w-0 flex-1 truncate text-[12.5px] text-foreground/90" title={entry.summary}>
-                          {entry.summary}
-                        </span>
+                        {entry.filesChanged !== undefined ? (
+                          <span className="shrink-0 text-[11.5px] text-muted-foreground tabular">
+                            {entry.filesChanged} 个文件
+                          </span>
+                        ) : null}
                         {entry.insertions !== undefined || entry.deletions !== undefined ? (
                           <DiffFlipCounter
                             added={entry.insertions ?? 0}
                             removed={entry.deletions ?? 0}
-                            className="text-[11px]"
+                            className="shrink-0 text-[11.5px]"
                           />
                         ) : null}
                       </div>
                       {entry.inlinePush ? (
-                        <div className="flex flex-wrap items-center gap-2 text-[11.5px] text-muted-foreground">
+                        <div className="flex flex-wrap items-center gap-2 pl-4 text-[11.5px] text-muted-foreground">
                           <span className="font-mono">
                             {formatPushTargetPhrase(
                               entry.inlinePush.refKind ?? 'commit',
@@ -222,9 +239,6 @@ export const GitTimelineItem = React.memo(function GitTimelineItem({
                       ) : null}
                     </div>
                   ))}
-                  {cleanedOutput ? (
-                    <GitCommitDetails {...disclosure} output={cleanedOutput} isError={item.isError} />
-                  ) : null}
                 </div>
               ) : null}
 
@@ -273,7 +287,7 @@ export const GitTimelineItem = React.memo(function GitTimelineItem({
                 <GitChangedFilesList {...disclosure} files={commit.changedFiles} />
               ) : null}
 
-              {commit.inlinePush ? (
+              {hasInlinePush && commit.inlinePush ? (
                 <GitTransferProgressCard
                   {...disclosure}
                   isRunning={isRunning}
@@ -420,29 +434,34 @@ export const GitTimelineItem = React.memo(function GitTimelineItem({
           </div>
 
           {pushEntries ? (
-            <div data-slot="git-multi-repo-pushes" className="mt-2 space-y-1.5">
+            <div data-slot="git-multi-repo-pushes" className="mt-1.5 space-y-1 pl-0.5 text-[12px] text-muted-foreground">
               {pushEntries.map((entry, idx) => (
                 <div
                   key={`${entry.repo ?? 'repo'}-${entry.branch}-${idx}`}
                   data-slot="git-multi-repo-push-row"
-                  className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border/70 bg-card/55 px-2.5 py-1.5 text-[12px]"
+                  className="flex min-w-0 items-center justify-between gap-2 py-0.5"
                 >
-                  <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                  <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
                     {entry.repo ? (
-                      <span className="inline-flex shrink-0 items-center gap-1 rounded-sm bg-secondary/75 px-1.5 py-0.5 font-mono text-[11px] font-medium text-foreground">
+                      <span className="inline-flex shrink-0 items-center gap-1">
                         <FolderGit2 className="size-3 shrink-0 text-muted-foreground/80" strokeWidth={1.75} />
-                        <span>{entry.repo}</span>
+                        <span className="font-mono font-medium text-foreground">{entry.repo}</span>
                       </span>
                     ) : null}
-                    <span className="text-foreground/90">
+                    {entry.repo ? (
+                      <span className="shrink-0 text-muted-foreground/50" aria-hidden="true">
+                        ·
+                      </span>
+                    ) : null}
+                    <span className="truncate text-foreground/85">
                       {formatPushTargetPhrase(entry.refKind, entry.remote, entry.branch, entry.commitCount)}
                     </span>
                     {entry.refRange ? (
-                      <span className="font-mono text-[11px] text-muted-foreground">{entry.refRange}</span>
+                      <span className="shrink-0 font-mono text-[11.5px] text-muted-foreground">{entry.refRange}</span>
                     ) : null}
                   </div>
                   {entry.transferSummary ? (
-                    <span className="shrink-0 font-mono text-[11px] text-muted-foreground tabular">
+                    <span className="shrink-0 font-mono text-[11.5px] text-muted-foreground tabular">
                       {entry.transferSummary}
                     </span>
                   ) : null}
