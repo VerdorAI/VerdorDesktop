@@ -12,6 +12,7 @@ import type {
   MentionCandidate__Output,
   PluginMentionCandidateDto,
   SessionConfigOption__Output as ProtoSessionConfigOption__Output,
+  SlashCommandInfo__Output,
   TurnAttachmentInput,
 } from '@shared/types/index';
 import { CorridorColumn } from '@/app/layout/CorridorMotion';
@@ -118,6 +119,7 @@ import {
 } from './SessionContextStrip';
 import {
   buildMergedSlashCommands,
+  mergeRemoteSlashCommands,
   SlashCommandPopover,
   type SlashCommandEntry,
   type SlashCommandPopoverHandle,
@@ -292,6 +294,7 @@ const IMAGE_MIME_OR_EXT = /^image\/|\.(?:png|jpe?g|gif|webp|svg|bmp|ico|avif)$/i
  *   以及右侧对话态上下文占比（百分比居左、圆环居右）与一键 `/compact` 压缩。
  */
 const EMPTY_PROTO_CONFIG_OPTIONS: readonly ProtoSessionConfigOption__Output[] = [];
+const EMPTY_PROTO_AVAILABLE_COMMANDS: readonly SlashCommandInfo__Output[] = [];
 
 export const ComposerBar = React.memo(function ComposerBar(props: ComposerBarProps) {
   const node = useConnectionStore((s) => s.activeNodeId || s.connection.endpointAddress || 'default');
@@ -351,6 +354,9 @@ const DraftComposer = React.memo(function DraftComposer({
   const viewConfigOptions = useSessionStore(
     (s) => s.view?.configOptions ?? EMPTY_PROTO_CONFIG_OPTIONS,
   );
+  const viewAvailableCommands = useSessionStore(
+    (s) => s.view?.availableCommands ?? EMPTY_PROTO_AVAILABLE_COMMANDS,
+  );
   const isHarnessModeReopening = useSessionStore(
     (s) =>
       s.view?.runtimeState?.harnessState === 'HARNESS_RUNTIME_STATE_REOPENING' ||
@@ -398,6 +404,7 @@ const DraftComposer = React.memo(function DraftComposer({
 
   const storeWorkspaceRoot = useWorkspaceStore((s) => s.workspaceRoot);
   const slashCommands = useWorkspaceStore((s) => s.slashCommands);
+  const slashCommandsSessionId = useWorkspaceStore((s) => s.slashCommandsSessionId);
   const workspaceSkills = useWorkspaceStore((s) => s.skills);
   const loadSlashCommands = useWorkspaceStore((s) => s.loadSlashCommands);
   const loadSessionSkills = useWorkspaceStore((s) => s.loadSessionSkills);
@@ -1210,15 +1217,40 @@ const DraftComposer = React.memo(function DraftComposer({
     resolvedMode,
   ]);
 
+  const effectiveRemoteSlashCommands = React.useMemo(() => {
+    const loadedForSession =
+      !effectiveSessionId || !slashCommandsSessionId || slashCommandsSessionId === effectiveSessionId
+        ? slashCommands
+        : EMPTY_PROTO_AVAILABLE_COMMANDS;
+    const liveForSession =
+      effectiveSessionId && sessionSummary?.sessionId === effectiveSessionId
+        ? viewAvailableCommands
+        : EMPTY_PROTO_AVAILABLE_COMMANDS;
+    return mergeRemoteSlashCommands(loadedForSession, liveForSession);
+  }, [
+    effectiveSessionId,
+    sessionSummary?.sessionId,
+    slashCommands,
+    slashCommandsSessionId,
+    viewAvailableCommands,
+  ]);
+
   const mergedSlashCommands = React.useMemo(
     () =>
       buildMergedSlashCommands(
-        slashCommands,
+        effectiveRemoteSlashCommands,
         activeHarnessInfo,
         sessionCaps,
         workspaceSkills,
+        pluginSlashCommands,
       ),
-    [activeHarnessInfo, sessionCaps, slashCommands, workspaceSkills],
+    [
+      activeHarnessInfo,
+      effectiveRemoteSlashCommands,
+      pluginSlashCommands,
+      sessionCaps,
+      workspaceSkills,
+    ],
   );
 
   const handleChangeConfigOption = React.useCallback(
@@ -1511,6 +1543,7 @@ const DraftComposer = React.memo(function DraftComposer({
     availableSkillNames: workspaceSkills.map((item) => item.name).filter(Boolean),
     isTurnRunning,
     capabilitySummary,
+    activeHarness: activeHarnessInfo,
     closePopovers,
     externalFiles,
     isDraftCurrent: () => mountedRef.current && readDraft(draftKey) === snapshot,
@@ -2401,7 +2434,7 @@ const DraftComposer = React.memo(function DraftComposer({
               ref={slashPopoverRef}
               open={slashOpen}
               query={slashQuery}
-              commands={slashCommands}
+              commands={effectiveRemoteSlashCommands}
               skills={workspaceSkills}
               pluginCommands={pluginSlashCommands}
               harness={activeHarnessInfo}

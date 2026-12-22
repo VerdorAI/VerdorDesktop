@@ -20,6 +20,15 @@ import { cn } from '@/lib/utils';
 // ==============================
 
 /**
+ * 斜杠命令提交时的权威派发归属：
+ * - `'local'`：前端本地直接处理（如 `/clear-draft`）；
+ * - `'plugin'`：经 `pluginStore.invokePluginSlashCommand` 执行的 `command.slash@v1` 协议级扩展；
+ * - `'daemon_slash'`：经 `sendCommand({ slashCommand })` 发往 Daemon / 底层引擎执行的权威命令；
+ * - `'turn_prompt'`：仅来自工作区技能目录（`ListSkills`）的快捷调用，未在引擎斜杠表声明，须走普通对话消息以免触发 `unknown slash command`。
+ */
+export type SlashCommandDispatchKind = 'local' | 'plugin' | 'daemon_slash' | 'turn_prompt';
+
+/**
  * 合并内置命令、节点远端命令与动态 Skill 兼容指令后的斜杠命令条目。
  */
 export interface SlashCommandEntry {
@@ -39,6 +48,32 @@ export interface SlashCommandEntry {
   readonly sourceLabel?: string;
   /** 可选：来自 `command.slash@v1` 协议级扩展的所属扩展 ID。 */
   readonly pluginId?: string;
+  /** 提交路由派发方式，区分本机指令、插件指令、后端斜杠指令与工作区技能对话触发（BUG 0182）。 */
+  readonly dispatchKind?: SlashCommandDispatchKind;
+}
+
+/**
+ * 合并 RPC 拉取的会话斜杠命令列表与实时事件流上报的动态引擎命令列表（后者覆盖同名旧项，按小写命令名去重）。
+ */
+export function mergeRemoteSlashCommands(
+  loadedCommands: readonly SlashCommandInfo__Output[],
+  liveAvailableCommands?: readonly SlashCommandInfo__Output[],
+): SlashCommandInfo__Output[] {
+  if (!liveAvailableCommands || liveAvailableCommands.length === 0) {
+    return [...loadedCommands];
+  }
+  const byName = new Map<string, SlashCommandInfo__Output>();
+  for (const cmd of loadedCommands) {
+    const key = normalizeCommandName(cmd.name).toLowerCase();
+    if (!key) continue;
+    byName.set(key, cmd);
+  }
+  for (const cmd of liveAvailableCommands) {
+    const key = normalizeCommandName(cmd.name).toLowerCase();
+    if (!key) continue;
+    byName.set(key, cmd);
+  }
+  return Array.from(byName.values());
 }
 
 /**
@@ -126,6 +161,7 @@ export function buildMergedSlashCommands(
       unavailableReason,
       sourceGroup: 'builtin',
       sourceLabel: builtin.localOnly ? '内建' : '会话',
+      dispatchKind: builtin.localOnly ? 'local' : 'daemon_slash',
     });
   }
 
@@ -163,10 +199,13 @@ export function buildMergedSlashCommands(
       available,
       unavailableReason,
       ...mappedSource,
+      dispatchKind: 'daemon_slash',
     });
   }
 
-  // 合入动态 Skill 快捷调用（如 `/ui-ux-pro-max`），同名系统指令优先不被覆盖。
+  // 合入动态 Skill 快捷调用（如 `/ui-ux-pro-max`），同名系统/引擎指令优先不被覆盖；
+  // 仅来自工作区技能目录而未在远端引擎斜杠表声明的技能标记为 `turn_prompt`，发送时走普通对话消息由模型触发技能，
+  // 避免在 Bamboo / Codex / ACP 等未注册对应 slash RPC 的引擎上误报 `unknown slash command`（BUG 0182）。
   for (const skill of skills ?? []) {
     const cleanName = normalizeCommandName(skill.name);
     if (!cleanName || map.has(cleanName)) continue;
@@ -178,6 +217,7 @@ export function buildMergedSlashCommands(
       unavailableReason: null,
       sourceGroup: 'skill',
       sourceLabel: '技能',
+      dispatchKind: 'turn_prompt',
     });
   }
 
@@ -195,6 +235,7 @@ export function buildMergedSlashCommands(
       sourceGroup: 'extension',
       sourceLabel: pcmd.pluginDisplayName || '扩展',
       pluginId: pcmd.pluginId,
+      dispatchKind: 'plugin',
     });
   }
 
@@ -222,7 +263,24 @@ export function resolveSlashCommandRoute(
     skills,
     pluginCommands,
   );
-  return merged.find((entry) => entry.name.toLowerCase() === cleanName) ?? null;
+  const directMatch = merged.find((entry) => entry.name.toLowerCase() === cleanName);
+  if (directMatch) return directMatch;
+
+  // 若 ListCommands 尚未返回，仍兜底识别 Daemon 固定内置的 Verdor 会话斜杠命令（/help /status /cost /clear）。
+  const verdorFallback = VERDOR_DAEMON_BUILTIN_FALLBACKS[cleanName];
+  if (verdorFallback) {
+    return {
+      name: cleanName,
+      description: verdorFallback.description,
+      usage: verdorFallback.usage,
+      available: true,
+      unavailableReason: null,
+      sourceGroup: 'verdor',
+      sourceLabel: '常用',
+      dispatchKind: 'daemon_slash',
+    };
+  }
+  return null;
 }
 
 /**
@@ -608,6 +666,15 @@ const BUILTIN_SLASH_COMMANDS: readonly BuiltinSlashCommandDef[] = [
     requiresCheckpoint: true,
   },
 ];
+
+const VERDOR_DAEMON_BUILTIN_FALLBACKS: Readonly<
+  Record<string, { readonly description: string; readonly usage: string }>
+> = {
+  help: { description: '显示当前可用命令清单', usage: '/help' },
+  status: { description: '查看当前会话运行状态', usage: '/status' },
+  cost: { description: '查看当前会话累计用量与费用', usage: '/cost' },
+  clear: { description: '清空当前对话视图', usage: '/clear' },
+};
 
 function normalizeCommandName(raw: string): string {
   return raw.trim().replace(/^\/+/, '');

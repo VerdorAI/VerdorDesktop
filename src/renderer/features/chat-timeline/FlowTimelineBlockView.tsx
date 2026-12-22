@@ -832,6 +832,7 @@ export const FlowTimelineBlockView: React.FC<FlowTimelineBlockViewProps> = React
     }
 
     if (block.kind === 'slash_output') {
+      const normalizedSlashCmd = (block.item.command || '').trim().replace(/^\/+/, '');
       const slashNode = (
         <div
           data-slot="slash-output"
@@ -839,7 +840,7 @@ export const FlowTimelineBlockView: React.FC<FlowTimelineBlockViewProps> = React
         >
           <div className="flex items-center gap-1.5 font-mono text-[12px] font-medium text-foreground">
             <Terminal className="size-3.5 text-muted-foreground" strokeWidth={1.75} />
-            <span>/{block.item.command || 'command'}</span>
+            <span>/{normalizedSlashCmd || 'command'}</span>
             {block.item.isError ? <span className="text-destructive">执行失败</span> : null}
           </div>
           {block.item.text ? (

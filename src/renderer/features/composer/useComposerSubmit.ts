@@ -1,6 +1,7 @@
 import * as React from 'react';
 import type {
   DeliveryIntent,
+  HarnessInfo__Output,
   HarnessKind,
   SendSessionCommandInput,
   SendSessionCommandResponse__Output,
@@ -24,7 +25,11 @@ import {
   isReviewCommentsQuote,
   useWorkspaceStore,
 } from '@/stores/workspace.store';
-import { resolveSlashCommandRoute } from './SlashCommandPopover';
+import {
+  mergeRemoteSlashCommands,
+  resolveSlashCommandRoute,
+  type SlashCommandEntry,
+} from './SlashCommandPopover';
 import type { ExternalAttachmentItem } from './ComposerAttachments';
 import {
   buildBrowserAnnotationAttachments,
@@ -107,6 +112,8 @@ export interface UseComposerSubmitOptions {
   isTurnRunning: boolean;
   /** 当前活跃 Harness 的能力评估汇总。 */
   capabilitySummary: HarnessCapabilitySummary;
+  /** 可选：当前活跃 Harness 描述信息，供权威斜杠命令路由评估能力。 */
+  activeHarness?: HarnessInfo__Output | null;
   /** 关闭所有补全浮层的稳定回调。 */
   closePopovers: () => void;
   /** 输入栏上方托盘中待随本轮发送的外部图片与文件列表。 */
@@ -274,6 +281,7 @@ export function useComposerSubmit({
   availableSkillNames,
   isTurnRunning,
   capabilitySummary,
+  activeHarness = null,
   closePopovers,
   externalFiles = [],
   isDraftCurrent,
@@ -293,6 +301,10 @@ export function useComposerSubmit({
   const sessionCaps = useSessionStore(
     (s) => s.view.capabilities ?? s.view.session?.harnessCapabilities ?? null,
   );
+  const viewAvailableCommands = useSessionStore((s) => s.view.availableCommands);
+  const wsSlashCommands = useWorkspaceStore((s) => s.slashCommands);
+  const wsSlashCommandsSessionId = useWorkspaceStore((s) => s.slashCommandsSessionId);
+  const pluginSlashCommands = usePluginStore((s) => s.slashCommands);
   // BUG 0110：按当前会话 ID 读取在途命令状态，彻底消除跨会话互锁。
   const sendingCommand =
     useSessionStore((s) =>
@@ -429,9 +441,24 @@ export function useComposerSubmit({
     };
 
     try {
-      // 0. 本机内建指令 `/clear-draft`：无需发往后端，直接清空草稿与附件。
-      const parsedSlash = plainText ? parseSlashCommandInput(plainText) : null;
-      if (parsedSlash?.name === 'clear-draft') {
+      // 0. 权威斜杠命令识别与路由（BUG 0182）：
+      //    - 显式排除绝对路径/路由路径（如 `/home/user/Downloads/example.log`、`//share`），
+      //      除非首段精确命中远端引擎或插件的显式注册表；
+      //    - 仅当命中权威斜杠命令表（本机内建 / 协议级扩展 / Daemon 及引擎动态声明命令）时走斜杠通道；
+      //    - 仅来自工作区技能目录（`dispatchKind === 'turn_prompt'`）或未注册的 `/` 开头文本一律走普通对话消息。
+      const liveSessionView = useSessionStore.getState().view;
+      const effectiveSessionCaps =
+        liveSessionView.capabilities ?? liveSessionView.session?.harnessCapabilities ?? sessionCaps;
+      const { parsedSlash, slashRoute } = resolveAuthoritativeSlashInput(
+        plainText,
+        effectiveSessionId,
+        activeHarness,
+        effectiveSessionCaps,
+      );
+      const pluginStore = usePluginStore.getState();
+
+      // 0.0 本机内建指令 `/clear-draft`：无需发往后端，直接清空草稿与附件。
+      if (slashRoute?.dispatchKind === 'local' && slashRoute.name === 'clear-draft') {
         if (onClearDraft) {
           onClearDraft();
         } else {
@@ -444,57 +471,51 @@ export function useComposerSubmit({
 
       // 0.1 协议级扩展斜杠命令（command.slash@v1）：与 SlashCommandPopover 共用权威路由表，
       // 宿主内建/远端/技能命令绝对优先；仅在服务端确认 ok=true 后才清空草稿，且透传原始参数空白。
-      if (parsedSlash) {
-        const wsState = useWorkspaceStore.getState();
-        const pluginStore = usePluginStore.getState();
-        const route = resolveSlashCommandRoute(
-          parsedSlash.name,
-          wsState.slashCommands,
-          wsState.skills,
-          pluginStore.slashCommands,
+      if (parsedSlash && slashRoute?.dispatchKind === 'plugin' && slashRoute.pluginId) {
+        const matchedPluginCmd = pluginStore.slashCommands.find(
+          (cmd) =>
+            cmd.pluginId === slashRoute.pluginId &&
+            (cmd.qualifiedCommand || cmd.name).trim().replace(/^\/+/, '').toLowerCase() ===
+              slashRoute.name.toLowerCase(),
         );
-        if (route?.sourceGroup === 'extension' && route.pluginId) {
-          const matchedPluginCmd = pluginStore.slashCommands.find(
-            (cmd) =>
-              cmd.pluginId === route.pluginId &&
-              (cmd.qualifiedCommand || cmd.name).trim().replace(/^\/+/, '').toLowerCase() ===
-                route.name.toLowerCase(),
-          );
-          if (matchedPluginCmd) {
-            const sessionProjectId = useSessionStore.getState().view.session?.projectId ?? '';
-            try {
-              const res = await pluginStore.invokePluginSlashCommand({
-                pluginId: matchedPluginCmd.pluginId,
-                workspaceRoot: effectiveWorkspaceRoot,
-                projectId: sessionProjectId,
-                sessionId: submitSessionId ?? '',
-                command: matchedPluginCmd.qualifiedCommand || `/${matchedPluginCmd.name}`,
-                arguments: parsedSlash.rawArgs,
-              });
-              if (!res) {
-                pushToast('当前设备暂不支持执行扩展斜杠指令', 'warning');
-                return 'failed';
-              }
-              if (!res.ok) {
-                pushToast(res.errorMessage || '扩展指令执行失败', 'error');
-                return 'failed';
-              }
-              clearSubmittedDraftAfterAck();
-              if (res.outputMarkdown.trim()) {
-                const lines = res.outputMarkdown.trim().split('\n');
-                const preview = lines.slice(0, 3).join(' · ').slice(0, 200);
-                pushToast(preview || '扩展指令已完成', 'info');
-              } else if (!res.composeQuote) {
-                pushToast(`已执行扩展指令 /${route.name}`, 'info');
-              }
-              return 'sent';
-            } catch (err) {
-              pushToast(presentError(err, '扩展指令执行失败').message, 'error');
+        if (matchedPluginCmd) {
+          const sessionProjectId = liveSessionView.session?.projectId ?? '';
+          try {
+            const res = await pluginStore.invokePluginSlashCommand({
+              pluginId: matchedPluginCmd.pluginId,
+              workspaceRoot: effectiveWorkspaceRoot,
+              projectId: sessionProjectId,
+              sessionId: submitSessionId ?? '',
+              command: matchedPluginCmd.qualifiedCommand || `/${matchedPluginCmd.name}`,
+              arguments: parsedSlash.rawArgs,
+            });
+            if (!res) {
+              pushToast('当前设备暂不支持执行扩展斜杠指令', 'warning');
               return 'failed';
             }
+            if (!res.ok) {
+              pushToast(res.errorMessage || '扩展指令执行失败', 'error');
+              return 'failed';
+            }
+            clearSubmittedDraftAfterAck();
+            if (res.outputMarkdown.trim()) {
+              const lines = res.outputMarkdown.trim().split('\n');
+              const preview = lines.slice(0, 3).join(' · ').slice(0, 200);
+              pushToast(preview || '扩展指令已完成', 'info');
+            } else if (!res.composeQuote) {
+              pushToast(`已执行扩展指令 /${slashRoute.name}`, 'info');
+            }
+            return 'sent';
+          } catch (err) {
+            pushToast(presentError(err, '扩展指令执行失败').message, 'error');
+            return 'failed';
           }
         }
       }
+
+      const shouldDispatchDaemonSlash = Boolean(
+        effectiveSessionId && parsedSlash && slashRoute?.dispatchKind === 'daemon_slash',
+      );
 
       // 保留原草稿与附件直到恢复成功；切换会话或编辑过草稿则不再发送。
       if (submitSessionId) {
@@ -522,7 +543,7 @@ export function useComposerSubmit({
       let preparedAttachments: TurnAttachmentInput[] = [];
       let extraWorkspaceMentions: string[] = [];
       if (hasExternalFiles) {
-        if (parsedSlash) {
+        if (shouldDispatchDaemonSlash) {
           pushToast('斜杠命令暂不支持同时附带外部图片或文件，请移除附件或直接发送消息', 'warning');
           return 'skipped';
         }
@@ -703,13 +724,14 @@ export function useComposerSubmit({
         }
       }
 
-      // 2. 斜杠命令路由分支：执行前按能力位图对称核查 /undo 与 /redo 可用性。
-      if (parsedSlash) {
+      // 2. 斜杠命令路由分支：仅对命中权威命令表的 Daemon/引擎斜杠命令执行，并按能力位图对称核查 /undo 与 /redo 可用性。
+      if (shouldDispatchDaemonSlash && parsedSlash && slashRoute) {
+        const normalizedSlashName = slashRoute.name.toLowerCase();
         const undoRedoSupported =
           capabilitySummary.features.checkpointUndo.supported ||
-          Boolean(sessionCaps?.supportsCheckpointUndo) ||
-          Boolean(sessionCaps?.supportsConversationRollback);
-        if ((parsedSlash.name === 'undo' || parsedSlash.name === 'redo') && !undoRedoSupported) {
+          Boolean(effectiveSessionCaps?.supportsCheckpointUndo) ||
+          Boolean(effectiveSessionCaps?.supportsConversationRollback);
+        if ((normalizedSlashName === 'undo' || normalizedSlashName === 'redo') && !undoRedoSupported) {
           pushToast('当前对话暂不支持撤销与重做', 'warning');
           return 'skipped';
         }
@@ -1017,6 +1039,7 @@ export function useComposerSubmit({
     sendCommand,
     onAuthRequired,
     capabilitySummary.features.checkpointUndo,
+    activeHarness,
     runningMode,
     steerSupported,
     activeTurnId,
@@ -1033,11 +1056,35 @@ export function useComposerSubmit({
   ]);
 
   const plainTrimmed = markupToPlainPrompt(draftMarkup).trim();
+  const isAuthoritativeSlashDraft = React.useMemo(() => {
+    if (!plainTrimmed.startsWith('/')) return false;
+    const { slashRoute } = resolveAuthoritativeSlashInput(
+      plainTrimmed,
+      effectiveSessionId,
+      activeHarness,
+      sessionCaps,
+    );
+    return Boolean(
+      slashRoute &&
+        (slashRoute.dispatchKind === 'local' ||
+          slashRoute.dispatchKind === 'plugin' ||
+          slashRoute.dispatchKind === 'daemon_slash'),
+    );
+  }, [
+    activeHarness,
+    effectiveSessionId,
+    plainTrimmed,
+    pluginSlashCommands,
+    sessionCaps,
+    viewAvailableCommands,
+    wsSlashCommands,
+    wsSlashCommandsSessionId,
+  ]);
   const canSendRunning =
     !isTurnRunning ||
     followUpSupported ||
     isLocalQueueMode ||
-    plainTrimmed.startsWith('/');
+    isAuthoritativeSlashDraft;
 
   return {
     runningMode,
@@ -1052,4 +1099,52 @@ export function useComposerSubmit({
     handleInterrupt,
     handleSubmit,
   };
+}
+
+function resolveAuthoritativeSlashInput(
+  plainText: string,
+  effectiveSessionId: string | null | undefined,
+  activeHarness: HarnessInfo__Output | null,
+  sessionCaps: ReturnType<typeof useSessionStore.getState>['view']['capabilities'],
+): {
+  readonly parsedSlash: ReturnType<typeof parseSlashCommandInput>;
+  readonly slashRoute: SlashCommandEntry | null;
+} {
+  if (!plainText) {
+    return { parsedSlash: null, slashRoute: null };
+  }
+  const wsState = useWorkspaceStore.getState();
+  const pluginStore = usePluginStore.getState();
+  const liveSessionView = useSessionStore.getState().view;
+  const loadedSessionSlashCommands =
+    !effectiveSessionId ||
+    !wsState.slashCommandsSessionId ||
+    wsState.slashCommandsSessionId === effectiveSessionId
+      ? wsState.slashCommands
+      : [];
+  const effectiveRemoteSlashCommands = mergeRemoteSlashCommands(
+    loadedSessionSlashCommands,
+    effectiveSessionId && liveSessionView.session?.sessionId === effectiveSessionId
+      ? liveSessionView.availableCommands
+      : undefined,
+  );
+  const registeredSlashCommandNames = [
+    ...effectiveRemoteSlashCommands.map((cmd) => cmd.name),
+    ...pluginStore.slashCommands.map((cmd) => cmd.qualifiedCommand || cmd.name),
+  ];
+  const parsedSlash = parseSlashCommandInput(plainText, {
+    registeredCommandNames: registeredSlashCommandNames,
+  });
+  if (!parsedSlash) {
+    return { parsedSlash: null, slashRoute: null };
+  }
+  const slashRoute = resolveSlashCommandRoute(
+    parsedSlash.name,
+    effectiveRemoteSlashCommands,
+    wsState.skills,
+    pluginStore.slashCommands,
+    activeHarness,
+    sessionCaps,
+  );
+  return { parsedSlash, slashRoute };
 }

@@ -129,6 +129,9 @@ export {
 export {
   SlashCommandPopover,
   buildMergedSlashCommands,
+  mergeRemoteSlashCommands,
+  resolveSlashCommandRoute,
+  type SlashCommandDispatchKind,
   type SlashCommandEntry,
   type SlashCommandPopoverHandle,
   type SlashCommandPopoverProps,
@@ -189,6 +192,7 @@ export {
   resolveInlineChipPresentation,
   toHarnessIconKind,
   type ActiveTrigger,
+  type ParseSlashCommandOptions,
   type ParsedMarkupSegment,
   type PluginMentionItem,
   type PluginMentionProvider,

@@ -132,6 +132,9 @@ export function dispatchSessionFrameEvent(
         capabilities: ev.harnessCapabilities ?? prev.capabilities,
         pendingApprovals: mergePendingApprovals(prev.pendingApprovals, incomingApprovals, prev),
         configOptions: nextConfigOptions,
+        ...(ev.availableCommands && ev.availableCommands.length > 0
+          ? { availableCommands: [...ev.availableCommands] }
+          : {}),
         externalSubagents: nextExternalSubagents,
         ...(ev.runtimeState ? { runtimeState: ev.runtimeState } : {}),
       };
@@ -270,6 +273,15 @@ export function dispatchSessionFrameEvent(
     case 'turnAborted': {
       const ev = frame.turnAborted;
       if (!ev) return prev;
+      // 空闲态且无 turnId 的孤立 turnAborted：仅推进序号与收敛状态，绝不伪造或污染既有独立回合（BUG 0182）。
+      if (!turnId && !prev.activeTurn) {
+        return {
+          ...prev,
+          latestSeq: nextLatestSeq,
+          activeTurnId: '',
+          turnStatus: 'TURN_STATUS_ABORTED',
+        };
+      }
       const { committedTurns, activeTurn } = ensureActiveTurn(prev, turnId, ts);
       const settledItems = settleRunningItemsForTerminalTurn(activeTurn.items, 'aborted');
       const abortedTurn: TimelineTurn = {
@@ -533,8 +545,8 @@ export function dispatchSessionFrameEvent(
     case 'slashCommandOutput': {
       const ev = frame.slashCommandOutput;
       if (!ev) return prev;
-      const isCompactSucceeded =
-        !ev.isError && (ev.command || '').trim().toLowerCase() === '/compact';
+      const normalizedCmd = (ev.command || '').trim().replace(/^\/+/, '').toLowerCase();
+      const isCompactSucceeded = !ev.isError && normalizedCmd === 'compact';
       const nextBase =
         isCompactSucceeded && !prev.contextWindow?.compacted
           ? {
@@ -551,7 +563,7 @@ export function dispatchSessionFrameEvent(
               },
             }
           : prev;
-      return appendActiveTurnItem(nextBase, turnId, ts, nextLatestSeq, (resolvedTurnId) => ({
+      const buildSlashItem = (resolvedTurnId: string): MessageTimelineItem => ({
         id: `slash-${seq}`,
         kind: 'slash',
         turnId: resolvedTurnId,
@@ -559,7 +571,50 @@ export function dispatchSessionFrameEvent(
         text: ev.output,
         isError: ev.isError,
         timestampUnixMs: ts,
-      }));
+      });
+
+      // 1. 活跃回合运行中且归属匹配：挂载至当前 activeTurn，不改变其运行态。
+      if (nextBase.activeTurn && (!turnId || nextBase.activeTurn.turnId === turnId)) {
+        const item = buildSlashItem(nextBase.activeTurn.turnId);
+        return withUpdatedActiveTurn(
+          nextBase,
+          nextBase.committedTurns,
+          { ...nextBase.activeTurn, items: [...nextBase.activeTurn.items, item] },
+          { latestSeq: nextLatestSeq },
+        );
+      }
+
+      // 2. 空闲态（无 turnId 且无 activeTurn）：严禁调用 ensureActiveTurn 伪造 status: 'running' 活跃回合（BUG 0182），
+      //    直接作为独立已终结条目落入 committedTurns 并保持 activeTurn === null。
+      if (!turnId && !nextBase.activeTurn) {
+        const settledTurnId = `slash-turn-${seq}`;
+        const settledTurn: TimelineTurn = {
+          turnId: settledTurnId,
+          status: ev.isError ? 'failed' : 'completed',
+          items: [buildSlashItem(settledTurnId)],
+          startedUnixMs: ts,
+          settledUnixMs: ts,
+        };
+        return withUpdatedActiveTurn(
+          nextBase,
+          [...nextBase.committedTurns, settledTurn],
+          null,
+          { latestSeq: nextLatestSeq },
+        );
+      }
+
+      // 3. 命中已提交的历史回合：直接原地追加到该历史回合，绝不重新拉起运行态。
+      if (turnId && nextBase.committedTurns.some((t) => t.turnId === turnId)) {
+        const item = buildSlashItem(turnId);
+        const nextCommitted = nextBase.committedTurns.map((t) =>
+          t.turnId === turnId ? { ...t, items: [...t.items, item] } : t,
+        );
+        return withUpdatedActiveTurn(nextBase, nextCommitted, nextBase.activeTurn, {
+          latestSeq: nextLatestSeq,
+        });
+      }
+
+      return appendActiveTurnItem(nextBase, turnId, ts, nextLatestSeq, buildSlashItem);
     }
 
     case 'systemNotice': {
@@ -676,6 +731,16 @@ export function dispatchSessionFrameEvent(
         latestSeq: nextLatestSeq,
         session: nextSession,
         configOptions: nextConfigOptions,
+      };
+    }
+
+    case 'availableCommandsUpdated': {
+      const ev = frame.availableCommandsUpdated;
+      if (!ev) return { ...prev, latestSeq: nextLatestSeq };
+      return {
+        ...prev,
+        latestSeq: nextLatestSeq,
+        availableCommands: [...(ev.commands ?? [])],
       };
     }
 

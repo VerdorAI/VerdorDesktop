@@ -657,6 +657,8 @@ export interface WorkspaceStoreState {
   skillsLoading: boolean;
   /** 当前活跃会话支持的 Slash 指令列表。 */
   slashCommands: SlashCommandInfo__Output[];
+  /** `slashCommands` 对应的所属会话 ID，用于防止快速切会话时的旧命令串扰。 */
+  slashCommandsSessionId: string;
   /** 工作区检查器当前激活的子页签。 */
   inspectorTab: InspectorTab;
   /** 当前选中待预览或审阅的文件路径；无选中时为 `null`。 */
@@ -1087,6 +1089,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
   let filePreviewEvictionTimer: ReturnType<typeof setTimeout> | null = null;
   let filePreviewScheduledAt: number | null = null;
   let skillsRequestSeq = 0;
+  let slashCommandsRequestSeq = 0;
   let revealNonce = 0;
   let revealMarkdownNonce = 0;
   let revealSourceLineNonce = 0;
@@ -1828,6 +1831,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
     skills: [],
     skillsLoading: false,
     slashCommands: [],
+    slashCommandsSessionId: '',
     inspectorTab: 'diff',
     selectedFilePath: null,
     composerQuotes: [],
@@ -2331,13 +2335,21 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
     },
 
     loadSlashCommands: async (sessionId) => {
-      if (!sessionId) {
-        set({ slashCommands: [] });
+      const normalizedSessionId = sessionId.trim();
+      const epoch = generation;
+      const reqSeq = ++slashCommandsRequestSeq;
+      if (!normalizedSessionId) {
+        set({ slashCommands: [], slashCommandsSessionId: '' });
         return [];
       }
+      if (get().slashCommandsSessionId && get().slashCommandsSessionId !== normalizedSessionId) {
+        set({ slashCommands: [], slashCommandsSessionId: normalizedSessionId });
+      }
       try {
-        const slashCommands = await getVerdorClient().listCommands(sessionId);
-        set({ slashCommands });
+        const slashCommands = await getVerdorClient().listCommands(normalizedSessionId);
+        if (generation === epoch && slashCommandsRequestSeq === reqSeq) {
+          set({ slashCommands, slashCommandsSessionId: normalizedSessionId });
+        }
         return slashCommands;
       } catch {
         return get().slashCommands;
@@ -5112,6 +5124,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
       filePreviewExpiresAt.clear();
       clearFilePreviewEvictionTimer();
       skillsRequestSeq += 1;
+      slashCommandsRequestSeq += 1;
       for (const timer of watches.values()) clearTimeout(timer);
       watches.clear();
       for (const timer of gitRefreshTimers.values()) clearTimeout(timer);
@@ -5145,6 +5158,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
         skills: [],
         skillsLoading: false,
         slashCommands: [],
+        slashCommandsSessionId: '',
         inspectorTab: 'diff',
         selectedFilePath: null,
         composerQuotes: [],

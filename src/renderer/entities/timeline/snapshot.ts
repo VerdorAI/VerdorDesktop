@@ -367,6 +367,7 @@ export function hydrateSessionSnapshot(
     subSessionCompletions,
     currentRepoContext: repoContext,
     configOptions: snapshot.session?.configOptions ?? [],
+    availableCommands: snapshot.availableCommands ?? [],
     deliveryDrafts,
     remoteQueue: { steering: [], followUp: [] },
     lastFrameReceivedUnixMs: isLiveRunning ? Date.now() : undefined,
@@ -505,6 +506,7 @@ export function hydrateSessionSnapshot(
                 (!frame.systemNotice?.code && completedSubSessionId(frame.systemNotice?.message ?? '')))) ||
             frame.event === 'usageUpdated' ||
             frame.event === 'configOptionsUpdated' ||
+            frame.event === 'availableCommandsUpdated' ||
             frame.event === 'continuationUpdated' ||
             frame.event === 'continuationCommitted' ||
             isExternalSubagentFrame(frame)

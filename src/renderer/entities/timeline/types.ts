@@ -16,6 +16,7 @@ import type {
   PendingApproval__Output,
   SessionConfigOption__Output,
   SessionSummary__Output,
+  SlashCommandInfo__Output,
 } from '@shared/types/index';
 
 // ==============================
@@ -961,6 +962,8 @@ export interface SessionViewState {
   readonly currentRepoContext: RepoContext | null;
   /** 当前会话的动态配置选项列表（如 ACP/Bamboo 暴露的 `model` / `thought_level` / `mode` 等）。 */
   readonly configOptions: readonly SessionConfigOption__Output[];
+  /** 当前会话通过快照或实时流上报的引擎动态可用斜杠命令列表（如 ACP `available_commands_update`）。 */
+  readonly availableCommands?: readonly SlashCommandInfo__Output[];
   /** 引擎侧挂起等待投递的远端队列摘要（`steering` / `followUp`）。 */
   readonly deliveryDrafts?: ReadonlyMap<string, import('./session-delivery').DeliveryDraft>;
   readonly remoteQueue: {
@@ -1018,6 +1021,7 @@ export function createEmptySessionViewState(): SessionViewState {
     contextWindow: null,
     currentRepoContext: null,
     configOptions: [],
+    availableCommands: [],
     remoteQueue: { steering: [], followUp: [] },
     lastFrameReceivedUnixMs: undefined,
     hasMoreMessages: false,

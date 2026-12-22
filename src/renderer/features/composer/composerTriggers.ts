@@ -704,24 +704,58 @@ export function toHarnessIconKind(kind: HarnessKind | string | undefined): Harne
 }
 
 /**
+ * {@link parseSlashCommandInput} 的可选解析上下文。
+ */
+export interface ParseSlashCommandOptions {
+  /**
+   * 可选的已注册权威斜杠命令名称集合（允许带或不带前导 `/`）。
+   *
+   * @remarks
+   * 默认情况下，凡在首段命令名中包含额外 `/` 的文本（例如 `/home/user/Downloads/example.log`、
+   * `/api/v1/users`）一律视作文件系统绝对路径或路由路径而拒绝解析；
+   * 若存在确实包含 `/` 的显式已注册命令，仅在精确命中本集合时予以放行。
+   */
+  readonly registeredCommandNames?: readonly string[];
+}
+
+/**
  * 解析以 `/` 开头的斜杠命令输入文本，拆分为命令名与空白分隔的参数数组。
  *
+ * @remarks
+ * 严格排除绝对路径、双斜杠前缀（`//...`）、`/` 后紧跟空白（`/ path`）及 Windows 路径分隔符 `\`，
+ * 避免 Unix 绝对路径（如 `/home/user/Downloads/example.log`）或普通路由文本被误判为斜杠命令（BUG 0182）。
+ * 同时完整兼容命名空间命令语法（如 `/skill:name`、`plugin:cmd`）以及显式注册的特殊命令。
+ *
  * @param raw - 输入框文本
- * @returns 若属于合法非空斜杠命令则返回 `{ name, args }`，否则返回 `null`
+ * @param options - 可选注册表白名单参数 {@link ParseSlashCommandOptions}
+ * @returns 若属于合法非空斜杠命令形态则返回 `{ name, args, rawArgs }`，否则返回 `null`
  */
 export function parseSlashCommandInput(
   raw: string,
+  options?: ParseSlashCommandOptions,
 ): { name: string; args: string[]; rawArgs: string } | null {
   const trimmed = raw.trim();
-  if (!trimmed.startsWith('/')) return null;
-  const body = trimmed.slice(1).trim();
-  if (!body) return null;
+  if (!trimmed.startsWith('/') || trimmed.startsWith('//')) return null;
+  const body = trimmed.slice(1);
+  // `/` 单独出现或紧跟空白（如 `/ foo`）属于普通文本，绝非斜杠命令。
+  if (!body || /^\s/.test(body)) return null;
+
   const firstSpaceIdx = body.search(/\s/);
-  if (firstSpaceIdx < 0) {
-    return { name: body, args: [], rawArgs: '' };
-  }
-  const name = body.slice(0, firstSpaceIdx);
+  const name = firstSpaceIdx < 0 ? body : body.slice(0, firstSpaceIdx);
   if (!name) return null;
+
+  if (name.includes('\\')) return null;
+  if (name.includes('/')) {
+    const normalizedName = name.toLowerCase();
+    const isExplicitlyRegistered = (options?.registeredCommandNames ?? []).some(
+      (entry) => entry.trim().replace(/^\/+/, '').toLowerCase() === normalizedName,
+    );
+    if (!isExplicitlyRegistered) return null;
+  }
+
+  if (firstSpaceIdx < 0) {
+    return { name, args: [], rawArgs: '' };
+  }
   // 保留命令名后单个分隔空白之外的原始参数尾串（保留多行与内部连续空白），同时保持兼容 args 分词数组。
   const afterName = body.slice(firstSpaceIdx + 1);
   const args = afterName.trim() ? afterName.trim().split(/\s+/) : [];

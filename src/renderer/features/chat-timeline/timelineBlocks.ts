@@ -1228,7 +1228,9 @@ export function flattenTurnToBlocks(
     });
   }
 
-  if (!options.isActiveTurn && turn.status === 'failed') {
+  const isStandaloneSlashTurn =
+    turn.items.length > 0 && turn.items.every((item) => item.kind === 'slash');
+  if (!options.isActiveTurn && turn.status === 'failed' && !isStandaloneSlashTurn) {
     rawBlocks.push({
       kind: 'turn_failed_notice',
       key: `turn-failed:${turn.turnId}`,
