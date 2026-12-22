@@ -948,23 +948,27 @@ export function SessionChatPage({
     pushToast('已追加到输入框，未发送');
   };
 
+  const extractRecoverableTurnPrompt = React.useCallback((turn: TimelineTurn): string => {
+    const parts: string[] = [];
+    for (const item of turn.items) {
+      if (item.kind !== 'user') continue;
+      const cleaned = item.text
+        .replace(/^[ \t]*【本轮上下文变更[：:]\s*[^】]+】(?:[ \t]*\r?\n+)?/, '')
+        .trim();
+      if (cleaned) parts.push(cleaned);
+    }
+    return parts.join('\n\n');
+  }, []);
+
   const handleRecoverFailedTurn = React.useCallback(
     (turn: TimelineTurn) => {
-      const parts: string[] = [];
-      for (const item of turn.items) {
-        if (item.kind !== 'user') continue;
-        const cleaned = item.text
-          .replace(/^[ \t]*【本轮上下文变更[：:]\s*[^】]+】(?:[ \t]*\r?\n+)?/, '')
-          .trim();
-        if (cleaned) parts.push(cleaned);
-      }
-      const text = parts.join('\n\n');
+      const text = extractRecoverableTurnPrompt(turn);
       if (!text) return;
       appendRecovered(text);
     },
     // appendRecovered 仅依赖 ref 与稳定 setter
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [draftKey, isControlledDraft],
+    [draftKey, extractRecoverableTurnPrompt, isControlledDraft],
   );
 
   const handleQueueAction = async (
@@ -2186,6 +2190,19 @@ export function SessionChatPage({
     [handleAuthRequired, pushToast, sendCommand, suggestedPromptDisabled],
   );
 
+  const handleRetryFailedTurn = React.useCallback(
+    async (turn: TimelineTurn): Promise<boolean> => {
+      const text = extractRecoverableTurnPrompt(turn);
+      if (!text) return false;
+      const sent = await handleSendSuggestedPrompt(text);
+      if (sent) {
+        useSessionStore.getState().dismissLastError();
+      }
+      return sent;
+    },
+    [extractRecoverableTurnPrompt, handleSendSuggestedPrompt],
+  );
+
   return (
     <section
       data-slot="session-chat-page"
@@ -2244,6 +2261,7 @@ export function SessionChatPage({
             onOpenDiff={archived ? undefined : effectiveOnOpenDiff}
             onOpenCheckpoints={archived ? undefined : effectiveOnOpenCheckpoints}
             onRecoverFailedTurn={archived ? undefined : handleRecoverFailedTurn}
+            onRetryFailedTurn={archived ? undefined : handleRetryFailedTurn}
           />
 
           {isAiManagedMode ? (

@@ -1,9 +1,8 @@
 import * as React from 'react';
 import { AnimatePresence, m } from 'motion/react';
 import { useShallow } from 'zustand/react/shallow';
-import { ErrorMessage } from '@/components/common/ErrorMessage';
 import { ScrollEdgeBlurFade } from '@/components/common/ScrollEdgeBlurFade';
-import { AlertTriangle, ArrowDown, Loader2, RefreshCw, X } from 'lucide-react';
+import { ArrowDown, Loader2, RefreshCw, X } from 'lucide-react';
 import { CorridorColumn, useCorridorWidthAnimation } from '@/app/layout/CorridorMotion';
 import { useChatStageWidth } from '@/app/layout/chatStageWidth';
 import { VerdorBrandIcon } from '@/components/icons/index';
@@ -61,6 +60,7 @@ import {
   type TimelineRenderBlock,
 } from './timelineBlocks';
 import { FlowTimelineBlockView } from './FlowTimelineBlockView';
+import { TimelineErrorCard } from './TimelineErrorCard';
 import {
   FlowTimelineViewport,
   type FlowTimelineViewportHandle,
@@ -91,6 +91,8 @@ export interface ChatTimelineProps {
   onOpenCheckpoints?: () => void;
   /** 点击失败/未送达轮次提示中的「填入输入框重试」按钮回调（BUG 0159）。 */
   onRecoverFailedTurn?: (turn: TimelineTurn) => void;
+  /** 点击失败或意外中断轮次提示中的「直接重试」一键重发回调。 */
+  onRetryFailedTurn?: (turn: TimelineTurn) => Promise<boolean> | boolean;
   /** 是否存在顶部悬浮执行计划胶囊；为 `true` 时自动为滚动容器预留顶部安全留白。 */
   hasFloatingPlan?: boolean;
   /** 是否锁定底层时间轴滚动（例如 Ask 交互提问悬浮层展开期间防止误滑与滚动穿透）。 */
@@ -139,6 +141,7 @@ export const ChatTimeline = React.memo(function ChatTimeline({
   onOpenDiff,
   onOpenCheckpoints,
   onRecoverFailedTurn,
+  onRetryFailedTurn,
   hasFloatingPlan = false,
   scrollLocked = false,
   columnBoardReservePx = 0,
@@ -187,6 +190,8 @@ export const ChatTimeline = React.memo(function ChatTimeline({
   const loadOlderMessages = useSessionStore((s) => s.loadOlderMessages);
   const streamGapNotice = useSessionStore((s) => s.streamGapNotice);
   const dismissStreamGapNotice = useSessionStore((s) => s.dismissStreamGapNotice);
+  const dismissLastError = useSessionStore((s) => s.dismissLastError);
+  const selectSession = useSessionStore((s) => s.selectSession);
   const lastError = useSessionStore((s) => s.view.lastError);
   const capabilities = useSessionStore((s) => s.view.capabilities);
   // 收窄对 view.session 的订阅粒度，仅选取时间轴真实消费的低频元数据字段（BUG 0087）。
@@ -1298,6 +1303,8 @@ export const ChatTimeline = React.memo(function ChatTimeline({
           checkpointSummary={checkpointByTurnId.get(block.turnId) ?? null}
           onRollbackToTurn={archived ? undefined : handleRollbackToTurn}
           onRecoverFailedTurn={archived ? undefined : onRecoverFailedTurn}
+          onRetryFailedTurn={archived ? undefined : onRetryFailedTurn}
+          retryFailedTurnDisabled={sendSuggestedPromptDisabled}
           onOpenDiff={onOpenDiff}
           onOpenCheckpoints={onOpenCheckpoints}
           insideRecentConveyor={timelineDisplayMode === 'recent' && block.kind === 'activity_step'}
@@ -1326,7 +1333,9 @@ export const ChatTimeline = React.memo(function ChatTimeline({
       onOpenCheckpoints,
       onOpenDiff,
       onRecoverFailedTurn,
+      onRetryFailedTurn,
       providerDisplayNames,
+      sendSuggestedPromptDisabled,
       timelineDisplayMode,
     ],
   );
@@ -1353,16 +1362,53 @@ export const ChatTimeline = React.memo(function ChatTimeline({
     </div>
   ) : null;
 
-  const errorBanner = lastError ? (
-    <div
-      role="alert"
-      data-slot="timeline-error-notice"
-      style={stageMaxWidthStyle}
-      className="mx-auto mb-3 flex w-full items-center gap-2 rounded-lg border border-destructive/30 bg-card px-3.5 py-2 text-[12.5px] text-destructive"
-    >
-      <AlertTriangle className="size-3.5 shrink-0" strokeWidth={1.75} />
-      <ErrorMessage error={lastError} action="对话更新失败" />
-    </div>
+  const handleResyncAfterError = React.useCallback(async () => {
+    if (!activeSessionId) return;
+    dismissLastError();
+    await selectSession(activeSessionId);
+  }, [activeSessionId, dismissLastError, selectSession]);
+
+  const lastCommittedTurn =
+    effectiveCommittedTurns.length > 0
+      ? effectiveCommittedTurns[effectiveCommittedTurns.length - 1]
+      : null;
+  const lastCommittedTurnHasUserText = Boolean(
+    lastCommittedTurn?.items.some((item) => item.kind === 'user' && item.text.trim().length > 0),
+  );
+  const lastBlockIsFailedNotice =
+    committedBlocks.length > 0 &&
+    committedBlocks[committedBlocks.length - 1]?.kind === 'turn_failed_notice';
+  const isDisconnectLikeError = Boolean(
+    lastError &&
+      /disconnect|stream|unavailable|reset|eof|closed|timeout|deadline|network|fetch|断连|断开|连接|同步/i.test(
+        lastError,
+      ),
+  );
+
+  const bottomErrorCard = lastError ? (
+    <TimelineErrorCard
+      dataSlot="timeline-error-notice"
+      title={isDisconnectLikeError ? '对话连接已中断' : '对话更新异常'}
+      errorAction={isDisconnectLikeError ? '连接或同步失败' : '对话更新失败'}
+      errorMessage={lastError}
+      tone="destructive"
+      icon={isDisconnectLikeError ? 'disconnect' : 'error'}
+      onResync={activeSessionId ? handleResyncAfterError : undefined}
+      onRetryDirect={
+        !archived &&
+        !hasActiveTurn &&
+        !lastBlockIsFailedNotice &&
+        lastCommittedTurn &&
+        lastCommittedTurnHasUserText &&
+        onRetryFailedTurn
+          ? () => onRetryFailedTurn(lastCommittedTurn)
+          : undefined
+      }
+      retryDirectLabel="直接重试上一条"
+      retryDirectDisabled={sendSuggestedPromptDisabled}
+      onDismiss={dismissLastError}
+      className="mt-4 mb-1"
+    />
   ) : null;
 
   const olderHistoryBanner = hasMoreMessages ? (
@@ -1512,10 +1558,9 @@ export const ChatTimeline = React.memo(function ChatTimeline({
                 columnStyle={stageMaxWidthStyle}
                 className={cn(hasFloatingPlan ? 'pt-14' : 'pt-4')}
                 header={
-                  !isTimelineExiting && (gapBanner || errorBanner || olderHistoryBanner) ? (
+                  !isTimelineExiting && (gapBanner || olderHistoryBanner) ? (
                     <CorridorColumn style={stageMaxWidthStyle} className="mx-auto w-full space-y-3 pb-3">
                       {gapBanner}
-                      {errorBanner}
                       {olderHistoryBanner}
                     </CorridorColumn>
                   ) : null
@@ -1525,6 +1570,7 @@ export const ChatTimeline = React.memo(function ChatTimeline({
                     <div className={cn('flex flex-col pb-2', !joinsHistoryRail && 'pt-1')}>
                       {firstMessage ? <FirstMessage {...firstMessage} /> : null}
                       {tailElement}
+                      {bottomErrorCard}
                       {showSessionRecap && activeSessionId ? (
                         <SessionRecapBar
                           key={`recap:${activeSessionId}`}

@@ -11,6 +11,7 @@ import type {
   SerializedBackgroundFrame,
   SessionSnapshotRefreshEvent,
 } from '../../shared/types';
+import { logMainWarn } from '../app/logger';
 import { formatGrpcError, type GrpcClientPool } from './client-pool';
 import {
   DEFAULT_COALESCE_MAX_BYTES,
@@ -259,12 +260,23 @@ export class RpcStreamHub extends EventEmitter {
       if (this.noticesStream === stream) {
         this.noticesStream = null;
       }
-      this.emit('streamError', { stream: 'notices', error: formatGrpcError(err).message });
+      const message = formatGrpcError(err).message;
+      logMainWarn('stream-hub', 'Notice stream error, scheduling reconnect', {
+        nodeId: conn.nodeId,
+        code: err.code,
+        attempt,
+        error: message,
+      });
+      this.emit('streamError', { stream: 'notices', error: message });
       scheduleNoticeReconnect();
     });
     stream.on('end', () => {
       if (this.noticesStream === stream) {
         this.noticesStream = null;
+        logMainWarn('stream-hub', 'Notice stream ended unexpectedly, scheduling reconnect', {
+          nodeId: conn.nodeId,
+          attempt,
+        });
         scheduleNoticeReconnect();
       }
     });
@@ -335,11 +347,21 @@ export class RpcStreamHub extends EventEmitter {
         // 兼容未实现 CallbackService 的旧版 Daemon：静默停用回调流，不干扰主连接。
         return;
       }
+      logMainWarn('stream-hub', 'Callback stream error, scheduling reconnect', {
+        nodeId: conn.nodeId,
+        code: err.code,
+        attempt,
+        error: formatGrpcError(err).message,
+      });
       scheduleCallbackReconnect();
     });
     stream.on('end', () => {
       if (this.callbacksStream === stream) {
         this.callbacksStream = null;
+        logMainWarn('stream-hub', 'Callback stream ended unexpectedly, scheduling reconnect', {
+          nodeId: conn.nodeId,
+          attempt,
+        });
         scheduleCallbackReconnect();
       }
     });
@@ -447,6 +469,11 @@ export class RpcStreamHub extends EventEmitter {
 
       // 服务端触发 STREAM_GAP 时拉取全量快照并基于最新序号重建流订阅。
       if (frame.event === 'streamGap' && frame.streamGap) {
+        logMainWarn('stream-hub', 'Session stream gap detected, starting snapshot recovery', {
+          sessionId,
+          nodeId: entry.nodeId,
+          lastSeq: entry.lastSeq.toString(),
+        });
         this.beginStreamGapRecovery(sessionId, entry.nodeId);
       }
     });
@@ -465,11 +492,22 @@ export class RpcStreamHub extends EventEmitter {
         return;
       }
       const isLifecycleLockAborted = err.code === grpc.status.ABORTED;
+      const message = formatGrpcError(err).message;
+      logMainWarn('stream-hub', 'Session watch stream error', {
+        sessionId,
+        nodeId: entry.nodeId,
+        code: err.code,
+        lastSeq: entry.lastSeq.toString(),
+        isRecovery: entry.isRecovery,
+        receivedData: entry.receivedData,
+        lifecycleLockAborted: isLifecycleLockAborted,
+        error: message,
+      });
       if (!isLifecycleLockAborted) {
         this.emit('streamError', {
           stream: 'session',
           key: sessionId,
-          error: formatGrpcError(err).message,
+          error: message,
         });
       }
       // BUG 0109 / BUG 0165: 非 CANCELLED 的普通断流自动走快照重同步与重连；
@@ -494,6 +532,13 @@ export class RpcStreamHub extends EventEmitter {
       const active = this.sessionStreams.get(sessionId);
       if (active?.stream === stream) {
         this.sessionStreams.delete(sessionId);
+        logMainWarn('stream-hub', 'Session watch stream ended unexpectedly, scheduling recovery', {
+          sessionId,
+          nodeId: entry.nodeId,
+          lastSeq: entry.lastSeq.toString(),
+          isRecovery: entry.isRecovery,
+          receivedData: entry.receivedData,
+        });
         if (!this.gapRecoveryBySession.has(sessionId) && this.pool.has(entry.nodeId)) {
           const delayMs =
             entry.isRecovery && !entry.receivedData
@@ -548,10 +593,17 @@ export class RpcStreamHub extends EventEmitter {
       if (err.code === grpc.status.CANCELLED) {
         return;
       }
+      const message = formatGrpcError(err).message;
+      logMainWarn('stream-hub', 'Background watch stream error', {
+        taskId,
+        nodeId: conn.nodeId,
+        code: err.code,
+        error: message,
+      });
       this.emit('streamError', {
         stream: 'background',
         key: taskId,
-        error: formatGrpcError(err).message,
+        error: message,
       });
     });
     stream.on('end', () => {
@@ -678,6 +730,15 @@ export class RpcStreamHub extends EventEmitter {
       if (!latest || latest.generation !== generation || !this.pool.has(nodeId)) {
         return;
       }
+      const errMessage = err instanceof Error ? err.message : String(err);
+      logMainWarn('stream-hub', 'Session stream recovery snapshot attempt failed', {
+        sessionId,
+        nodeId,
+        reason,
+        attempt: attempt + 1,
+        maxAttempts: STREAM_GAP_RETRY_DELAYS_MS.length,
+        error: errMessage,
+      });
       if (attempt < STREAM_GAP_RETRY_DELAYS_MS.length) {
         const delayMs = STREAM_GAP_RETRY_DELAYS_MS[attempt];
         latest.retryTimer = setTimeout(() => {
@@ -692,7 +753,7 @@ export class RpcStreamHub extends EventEmitter {
       this.emit('streamError', {
         stream: 'session',
         key: sessionId,
-        error: `Stream recovery (${reason}) failed after ${attempt + 1} attempts: ${(err as Error).message}`,
+        error: `Stream recovery (${reason}) failed after ${attempt + 1} attempts: ${errMessage}`,
       });
     }
   }

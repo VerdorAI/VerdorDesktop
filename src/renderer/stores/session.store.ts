@@ -39,6 +39,7 @@ import {
   rememberDeliveryGenieOrigin,
 } from '@/components/ui/magic-send-genie';
 import { isBrowserAsyncRenderRuntime, scheduleAfterPaintTransition } from '@/lib/asyncRender';
+import { recordRendererLog } from '@/lib/rendererLogBuffer';
 import { getVerdorClient } from '@/platform/runtime';
 import { hasPendingAskQuestionDecision } from '@/features/approval/askQuestion';
 import {
@@ -3240,6 +3241,11 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
     if (info.stream === 'session' && info.key && isSessionRecentlyDeleted(info.key)) {
       return;
     }
+    recordRendererLog(
+      'error',
+      `stream:${info.stream || 'unknown'}`,
+      info.key ? `[${info.key}] ${info.error}` : info.error,
+    );
     if (info.stream === 'session' && info.key && info.key === get().activeSessionId) {
       set((prev) => ({
         view: {
@@ -3248,6 +3254,18 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
         },
       }));
     }
+  },
+
+  dismissLastError: () => {
+    set((prev) => {
+      if (!prev.view.lastError) return prev;
+      return {
+        view: {
+          ...prev.view,
+          lastError: null,
+        },
+      };
+    });
   },
 
   reset: () => {

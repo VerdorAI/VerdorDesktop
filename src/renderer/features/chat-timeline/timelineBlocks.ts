@@ -202,6 +202,7 @@ export type TimelineRenderBlock =
       readonly turn: TimelineTurn;
       readonly errorMessage: string;
       readonly undelivered: boolean;
+      readonly interrupted?: boolean;
     }
   | {
       readonly kind: 'turn_footer_actions';
@@ -1230,15 +1231,30 @@ export function flattenTurnToBlocks(
 
   const isStandaloneSlashTurn =
     turn.items.length > 0 && turn.items.every((item) => item.kind === 'slash');
-  if (!options.isActiveTurn && turn.status === 'failed' && !isStandaloneSlashTurn) {
-    rawBlocks.push({
-      kind: 'turn_failed_notice',
-      key: `turn-failed:${turn.turnId}`,
-      turnId: turn.turnId,
-      turn,
-      errorMessage: turn.errorMessage?.trim() ?? '',
-      undelivered: isUndeliveredFailedTurn(turn),
-    });
+  if (!options.isActiveTurn && !isStandaloneSlashTurn) {
+    if (turn.status === 'failed') {
+      rawBlocks.push({
+        kind: 'turn_failed_notice',
+        key: `turn-failed:${turn.turnId}`,
+        turnId: turn.turnId,
+        turn,
+        errorMessage: turn.errorMessage?.trim() ?? '',
+        undelivered: isUndeliveredFailedTurn(turn),
+      });
+    } else if (turn.status === 'aborted') {
+      const unexpectedAbortReason = extractUnexpectedAbortErrorMessage(turn);
+      if (unexpectedAbortReason !== null) {
+        rawBlocks.push({
+          kind: 'turn_failed_notice',
+          key: `turn-failed:${turn.turnId}`,
+          turnId: turn.turnId,
+          turn,
+          errorMessage: unexpectedAbortReason,
+          undelivered: isUndeliveredFailedTurn(turn),
+          interrupted: true,
+        });
+      }
+    }
   }
 
   const assistantPlainText = assistantTexts.join('\n\n').trim();
@@ -1269,6 +1285,40 @@ export function flattenTurnToBlocks(
   }
   perTurn.set(cacheKey, attached);
   return attached;
+}
+
+function extractUnexpectedAbortErrorMessage(turn: TimelineTurn): string | null {
+  const direct = (turn.errorMessage ?? '').trim();
+  let candidate = direct;
+  if (!candidate) {
+    for (let i = turn.items.length - 1; i >= 0; i -= 1) {
+      const item = turn.items[i];
+      if (item.kind !== 'system') continue;
+      const text = item.text.trim();
+      if (item.isError && text) {
+        candidate = text;
+        break;
+      }
+      const match = /^轮次已中断\s*[（(]([^）)]+)[）)]/.exec(text);
+      if (match?.[1]?.trim()) {
+        candidate = match[1].trim();
+        break;
+      }
+    }
+  }
+  if (!candidate) {
+    return null;
+  }
+  // 用户主动停止/取消回合属于正常操作，不弹出异常重试卡片。
+  if (
+    /^(?:user_requested|user_abort|user_cancel|cancelled_by_user|canceled_by_user|manual|client_abort|stop_requested)$/i.test(
+      candidate,
+    ) ||
+    /用户主动|用户取消|用户中止|手动停止|手动中断/.test(candidate)
+  ) {
+    return null;
+  }
+  return candidate;
 }
 
 /**

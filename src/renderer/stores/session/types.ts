@@ -407,6 +407,8 @@ export interface SessionStoreState {
    * 处理主进程或 Web 流中心转发的非取消类流异常事件；若作用于当前激活会话则同步更新 `view.lastError`。
    */
   handleStreamError: (info: StreamErrorEvent) => void;
+  /** 主动关闭或清除当前激活会话视图中的瞬时连接/同步错误提示（`view.lastError`）。 */
+  dismissLastError: () => void;
   /** 销毁流式批处理器并将所有会话列表、视图与计数状态重置为初始空值。 */
   reset: () => void;
 }
