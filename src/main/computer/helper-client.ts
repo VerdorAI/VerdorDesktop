@@ -145,6 +145,7 @@ export interface HelperPollWindowStateResult {
   readonly frontmost: boolean;
   readonly boundsDip: ComputerWindowBoundsDip | null;
   readonly screenLocked: boolean;
+  readonly uacActive?: boolean;
   readonly userIntervened: boolean;
   readonly interventionReason: string;
   readonly isMinimized?: boolean;
@@ -157,6 +158,7 @@ export interface HelperPollWindowStateResult {
 export interface ComputerHelperTransport {
   handshake(): Promise<HelperHandshakeResult>;
   listWindows(): Promise<HelperWindowEntry[]>;
+  hasElevatedApp?(name: string): boolean;
   bindWindow(params: HelperBindWindowParams): Promise<HelperBindWindowResult>;
   observe(params: HelperObserveParams): Promise<HelperObserveResult>;
   act(params: HelperActParams): Promise<HelperActResult>;
@@ -526,8 +528,21 @@ export class ComputerHelperClient implements ComputerHelperTransport {
     return parseHandshakeResult(raw);
   }
 
+  private elevatedApps = new Set<string>();
+
+  public hasElevatedApp(name: string): boolean {
+    const normalized = normalizeElevatedExeName(name);
+    return normalized.length > 0 && this.elevatedApps.has(normalized);
+  }
+
   public async listWindows(): Promise<HelperWindowEntry[]> {
-    const raw = (await this.callRpc('list_windows', {})) as { windows?: unknown[] };
+    const raw = (await this.callRpc('list_windows', {})) as { windows?: unknown[]; elevated_apps?: unknown[] };
+    this.elevatedApps = new Set(
+      (Array.isArray(raw.elevated_apps) ? raw.elevated_apps : [])
+        .filter((id): id is string => typeof id === 'string')
+        .map(normalizeElevatedExeName)
+        .filter(Boolean),
+    );
     const list = Array.isArray(raw?.windows) ? raw.windows : [];
     return list.map(parseWindowEntry).filter((item): item is HelperWindowEntry => item !== null);
   }
@@ -647,6 +662,7 @@ export class ComputerHelperClient implements ComputerHelperTransport {
       frontmost: Boolean(raw.frontmost),
       boundsDip: parseBoundsDip(raw.bounds_dip),
       screenLocked: Boolean(raw.screen_locked),
+      uacActive: raw.uac_active === true || raw.intervention_reason === 'uac_elevation_prompt',
       userIntervened: Boolean(raw.user_intervened),
       interventionReason:
         typeof raw.intervention_reason === 'string' ? raw.intervention_reason : '',
@@ -1013,8 +1029,19 @@ function normalizeDelivery(raw: unknown): HelperDeliveryOutcome {
   return 'not_dispatched';
 }
 
+/** @internal 归一化 Windows 可执行文件名或 StartApps 路径式 AppID（`{GUID}\vendor\app.exe` -> `app`）。 */
+export function normalizeElevatedExeName(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  const base = /[\\/]/.test(trimmed)
+    ? path.win32.basename(trimmed.replace(/\//g, '\\'))
+    : trimmed;
+  return base.toLowerCase().replace(/\.exe$/i, '');
+}
+
 function inferErrorCode(message: string): string {
   const tokens = [
+    'awaiting_elevation',
     'screen_locked',
     'session_unavailable',
     'denied_target',

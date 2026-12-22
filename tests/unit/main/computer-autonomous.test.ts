@@ -325,6 +325,15 @@ describe('Autonomous Computer Use & App Launcher', () => {
     expect(selData.newly_authorized_app_id).toBe('com.apple.notes');
     allowedAppsOnDaemon.push('com.apple.notes');
 
+    vi.mocked(helper.pollWindowState).mockResolvedValueOnce({
+      alive: false, boundsDip: null, screenLocked: false, uacActive: true, userIntervened: false,
+      interventionReason: 'uac_elevation_prompt', frontmost: false, occluded: true, isMinimized: false,
+    });
+    const wait = await controller.handleDaemonCommand(makeCmd({ requestId: 'uac', operation: 'observe' }));
+    expect(wait.errorCode).toBe('awaiting_elevation');
+    expect(helper.release).not.toHaveBeenCalled();
+    expect((await controller.getStatus()).activeLease?.reason).toBe('awaiting_elevation');
+
     // 3. 后续 observe（含单帧图）与 act 均免逐次确认直接完成
     const obsResp = await controller.handleDaemonCommand(
       makeCmd({ requestId: 'req_obs_1', operation: 'observe', includeImage: true }),
@@ -465,6 +474,15 @@ describe('Autonomous Computer Use & App Launcher', () => {
     });
 
     // 1. 黑名单软件拒绝启动
+    vi.mocked(appLauncher.findInstalledApp).mockResolvedValueOnce({ ...installedApp, requiresElevation: true });
+    const preview = await controller.handleDaemonCommand(makeCmd({
+      requestId: 'preview', operation: 'open_app', payloadJson: JSON.stringify({ app_name: installedApp.displayName }),
+    }));
+    expect(JSON.parse(preview.resultJson || '{}')).toMatchObject({
+      launched: false, bound: false, requires_elevation: true,
+    });
+    expect(appLauncher.launchApp).not.toHaveBeenCalled();
+
     const deniedResp = await controller.handleDaemonCommand(
       makeCmd({
         requestId: 'req_open_denied',

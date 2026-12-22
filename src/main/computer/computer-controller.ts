@@ -146,6 +146,7 @@ interface ActiveLeaseRecord {
   targetAlive: boolean;
   bounds: ComputerWindowBoundsDip | null;
   reason?: string;
+  awaitingElevation?: boolean;
   latestSnapshotId: string;
   nodesByRef: Map<string, HelperObserveNode>;
 }
@@ -841,6 +842,7 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
       }
 
       const poll = await this.helperClient.pollWindowState({ leaseId: helperLeaseId });
+      if (poll.uacActive) throw new ComputerHelperRpcError('awaiting_elevation', 'awaiting_elevation');
       const liveBounds = poll.boundsDip ?? bindRes.boundsDip;
       const positioningSupported =
         Boolean(hs.capabilities.overlayPositioning) &&
@@ -1282,6 +1284,30 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
       windowTitle: parsed.window_title,
     });
     if (!target) {
+      let elevated = Boolean(this.helperClient.hasElevatedApp?.(parsed.app_id || parsed.app_name || ''));
+      if (!elevated && (parsed.app_id || parsed.app_name)) {
+        const matchedApp = await this.appLauncher
+          .findInstalledApp({ appId: parsed.app_id, appName: parsed.app_name })
+          .catch(() => null);
+        if (
+          matchedApp &&
+          (this.helperClient.hasElevatedApp?.(matchedApp.appId) ||
+            (matchedApp.shortcutTarget && this.helperClient.hasElevatedApp?.(matchedApp.shortcutTarget)))
+        ) {
+          elevated = true;
+        }
+      }
+      if (elevated) {
+        return this.failControlNotDispatched(
+          requestId,
+          leaseId,
+          epoch,
+          'elevated_target',
+          mapFriendlyHelperError('elevated_target', ''),
+        );
+      }
+    }
+    if (!target) {
       return this.failControlNotDispatched(
         requestId,
         leaseId,
@@ -1353,7 +1379,7 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
       return this.failControlNotDispatched(requestId, leaseId, epoch, 'screen_locked', '当前屏幕已锁定，无法启动软件');
     }
 
-    let parsed: { app_id?: string; app_name?: string };
+    let parsed: { app_id?: string; app_name?: string; elevation_notice_ack?: boolean };
     try {
       parsed = JSON.parse(req.payloadJson || '{}') as typeof parsed;
     } catch {
@@ -1367,6 +1393,9 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
         appId: parsed.app_id,
         appName: parsed.app_name,
       });
+      if (!existing && this.helperClient.hasElevatedApp?.(parsed.app_id || parsed.app_name || '')) {
+        return this.failControlNotDispatched(requestId, leaseId, epoch, 'elevated_target', mapFriendlyHelperError('elevated_target', ''));
+      }
       if (existing && !existing.isMinimized) {
         const existingAppId = deriveWindowAppId({ appId: existing.appId, appName: existing.appName });
         if (!existingAppId || isDeniedComputerApp(existingAppId, existing.appName)) {
@@ -1396,8 +1425,11 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
           alreadyOpen: true,
         });
       }
-    } catch {
-      // 列举已打开窗口失败不阻断应用目录发现
+    } catch (err) {
+      if (err instanceof ComputerHelperRpcError || process.platform === 'win32') {
+        const code = err instanceof ComputerHelperRpcError ? err.errorCode : 'list_windows_failed';
+        return this.failControlNotDispatched(requestId, leaseId, epoch, code, mapFriendlyHelperError(code, '暂时无法检查桌面状态'));
+      }
     }
 
     // 2. 检索本机已安装桌面应用目录并执行安全黑名单过滤。
@@ -1417,17 +1449,35 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
         '未在本机已安装桌面应用中找到匹配的软件',
       );
     }
+    if (
+      this.helperClient.hasElevatedApp?.(app.appId) ||
+      (app.shortcutTarget && this.helperClient.hasElevatedApp?.(app.shortcutTarget))
+    ) {
+      return this.failControlNotDispatched(requestId, leaseId, epoch, 'elevated_target', mapFriendlyHelperError('elevated_target', ''));
+    }
     if (isDeniedComputerApp(app.appId, app.displayName)) {
       return this.failControlNotDispatched(requestId, leaseId, epoch, 'denied_target', '该软件受系统安全保护，禁止自动启动或操作');
     }
 
-    // 3. 首次访问该软件时请求一次性永久授权。
+    if (app.requiresElevation && parsed.elevation_notice_ack !== true) {
+      return {
+        requestId, leaseId, controlEpoch: epoch, ok: true,
+        delivery: 'COMPUTER_DELIVERY_OUTCOME_NOT_DISPATCHED',
+        resultJson: JSON.stringify({
+          launched: false, bound: false, requires_elevation: true, app_id: app.appId,
+          message: '尚未启动。请先告知用户：Windows 将请求管理员权限，需在本机确认或取消，管理员窗口无法自动操作。告知后如仍需启动，使用原参数并添加 elevation_notice_ack: true。',
+        }),
+      };
+    }
+    // 提权启动始终要求本机明确授权，不能仅凭同名应用的历史授权启动。
     let newlyAuthorizedAppId = '';
-    if (!this.isAppAllowed(app.appId)) {
+    if (app.requiresElevation || !this.isAppAllowed(app.appId)) {
       const decision = await this.requestAppAuthorization(req, {
         appId: app.appId,
         appName: app.displayName,
-        actionLabel: '首次授权幽篁启动并操作此软件（之后免重复确认，可随时在设置中撤销）',
+        actionLabel: app.requiresElevation
+          ? '启动时请在 Windows 中确认或取消管理员权限请求。幽篁无法操作管理员窗口。'
+          : '首次授权幽篁启动并操作此软件（之后免重复确认，可随时在设置中撤销）',
       });
       if (decision !== 'allow_once') {
         const code = decision === 'canceled' ? 'canceled' : 'denied';
@@ -1437,14 +1487,20 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
             : `你拒绝了启动并操作「${app.displayName}」的授权请求`;
         return this.failControlNotDispatched(requestId, leaseId, epoch, code, message);
       }
-      this.allowedApps.add(app.appId);
-      newlyAuthorizedAppId = app.appId;
+      if (!app.requiresElevation) {
+        this.allowedApps.add(app.appId);
+        newlyAuthorizedAppId = app.appId;
+      }
     }
 
     // 4. 安全无 Shell 注入拉起应用，并轮询等待首个可用窗口出现。
     try {
+      if (process.platform === 'win32') await this.listWindows();
       await this.appLauncher.launchApp(app);
     } catch (err) {
+      if (err instanceof ComputerHelperRpcError) {
+        return this.failControlNotDispatched(requestId, leaseId, epoch, err.errorCode, mapFriendlyHelperError(err.errorCode, err.message));
+      }
       return this.failControlNotDispatched(
         requestId,
         leaseId,
@@ -1463,6 +1519,13 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
           appId: app.appId,
           appName: app.displayName,
         });
+        if (
+          this.helperClient.hasElevatedApp?.(app.appId) ||
+          (app.shortcutTarget && this.helperClient.hasElevatedApp?.(app.shortcutTarget))
+        ) {
+          return this.failControlNotDispatched(requestId, leaseId, epoch, 'elevated_target', mapFriendlyHelperError('elevated_target', ''));
+        }
+        if (app.shortcutTarget && found && normalizeComputerAppId(found.appId) !== app.appId) continue;
         if (found && !found.isMinimized) {
           const matchedAppId = deriveWindowAppId({ appId: found.appId, appName: found.appName }) || app.appId;
           // 若运行后窗口实际暴露的 appId 与清单 appId 略有差异，同步记入白名单防被误撤。
@@ -1477,8 +1540,10 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
             { launched: true },
           );
         }
-      } catch {
-        // 等待窗口就绪期间忽略单次列举异常
+      } catch (err) {
+        if (err instanceof ComputerHelperRpcError && ['awaiting_elevation', 'screen_locked'].includes(err.errorCode)) {
+          return this.failControlNotDispatched(requestId, leaseId, epoch, err.errorCode, mapFriendlyHelperError(err.errorCode, err.message));
+        }
       }
     }
 
@@ -1494,7 +1559,10 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
         app_id: app.appId,
         app_name: app.displayName,
         ...(newlyAuthorizedAppId ? { newly_authorized_app_id: newlyAuthorizedAppId } : {}),
-        message: '应用已启动但窗口尚未完全就绪，可稍后调用 verdor_computer_list_windows 与 verdor_computer_select_window 绑定',
+        requires_elevation: Boolean(app.requiresElevation),
+        message: app.requiresElevation
+          ? '该应用请求管理员权限，请在本机确认或取消。无法自动操作管理员窗口，请勿重复启动。'
+          : '应用已启动但窗口尚未完全就绪，可稍后调用 verdor_computer_list_windows 与 verdor_computer_select_window 绑定',
       }),
     };
   }
@@ -1567,6 +1635,7 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
       }
 
       const poll = await this.helperClient.pollWindowState({ leaseId: helperLeaseId });
+      if (poll.uacActive) throw new ComputerHelperRpcError('awaiting_elevation', 'awaiting_elevation');
       const liveBounds = poll.boundsDip ?? bindRes.boundsDip ?? target.bounds ?? null;
       if (poll.screenLocked) {
         await cleanup();
@@ -1753,13 +1822,19 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
     try {
       const poll = await this.helperClient.pollWindowState({ leaseId: lease.helperLeaseId });
       const bounds = poll.boundsDip ?? lease.bounds;
+      if (poll.uacActive && !poll.screenLocked) {
+        this.setElevationWait(lease, true);
+        return this.failNotDispatched(lease, requestId, 'awaiting_elevation', mapFriendlyHelperError('awaiting_elevation', ''));
+      }
+      if (poll.alive && !poll.screenLocked) this.setElevationWait(lease, false);
       if (poll.screenLocked) {
         await this.pauseLeaseForHuman(lease, 'screen_locked', true, true);
         return this.failNotDispatched(lease, requestId, 'screen_locked', '屏幕已锁定，已暂停操作');
       }
       if (!poll.alive) {
-        await this.teardownActiveLease('target_lost', 'stopped', true);
-        return this.failNotDispatched(lease, requestId, 'target_lost', '授权窗口已关闭');
+        const lostReason = poll.interventionReason === 'elevated_target' ? 'elevated_target' : 'target_lost';
+        await this.teardownActiveLease(lostReason, 'stopped', true);
+        return this.failNotDispatched(lease, requestId, lostReason, mapFriendlyHelperError(lostReason, '授权窗口已关闭'));
       }
       const shouldHideOverlay =
         Boolean(poll.isMinimized) ||
@@ -1875,8 +1950,10 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
     } catch (err) {
       const code = err instanceof ComputerHelperRpcError ? err.errorCode : 'observe_failed';
       const msg = err instanceof Error ? err.message : '读取窗口内容失败';
-      if (code === 'target_lost') {
-        await this.teardownActiveLease('target_lost', 'stopped', true);
+      if (code === 'awaiting_elevation') {
+        this.setElevationWait(lease, true);
+      } else if (code === 'target_lost' || code === 'elevated_target') {
+        await this.teardownActiveLease(code, 'stopped', true);
       } else if (code === 'screen_locked') {
         await this.pauseLeaseForHuman(lease, code, true, true);
       }
@@ -1917,6 +1994,34 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
 
     if (!snapshotId || (!isSemanticAction && !isUniversalAction)) {
       return this.failNotDispatched(lease, requestId, 'invalid_argument', '缺少必要快照标识或动作类型');
+    }
+    if (lease.awaitingElevation) {
+      try {
+        const probe = await this.helperClient.pollWindowState({ leaseId: lease.helperLeaseId });
+        if (probe.screenLocked) {
+          await this.pauseLeaseForHuman(lease, 'screen_locked', true, true);
+          return this.failNotDispatched(lease, requestId, 'screen_locked', mapFriendlyHelperError('screen_locked', ''));
+        }
+        if (probe.uacActive) {
+          this.setElevationWait(lease, true);
+          return this.failNotDispatched(lease, requestId, 'awaiting_elevation', mapFriendlyHelperError('awaiting_elevation', ''));
+        }
+        if (!probe.alive) {
+          const lostReason = probe.interventionReason === 'elevated_target' ? 'elevated_target' : 'target_lost';
+          await this.teardownActiveLease(lostReason, 'stopped', true);
+          return this.failNotDispatched(lease, requestId, lostReason, mapFriendlyHelperError(lostReason, '授权窗口已关闭'));
+        }
+        // UAC 刚结束，立即解除等待态；旧快照已在进入等待态时清空，后续将返回 stale_snapshot 引导重新 observe。
+        this.setElevationWait(lease, false);
+      } catch (err) {
+        const code = err instanceof ComputerHelperRpcError ? err.errorCode : 'awaiting_elevation';
+        if (code === 'screen_locked') {
+          await this.pauseLeaseForHuman(lease, 'screen_locked', true, true);
+        } else if (code === 'target_lost' || code === 'elevated_target') {
+          await this.teardownActiveLease(code, 'stopped', true);
+        }
+        return this.failNotDispatched(lease, requestId, code, mapFriendlyHelperError(code, ''));
+      }
     }
     if (snapshotId !== lease.latestSnapshotId) {
       return this.failNotDispatched(lease, requestId, 'stale_snapshot', '窗口画面已变化，请先重新读取');
@@ -1962,11 +2067,19 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
         prepareOnly: true,
       });
       if (!prep.ok) {
+        const prepCode = prep.errorCode || 'precheck_failed';
+        if (prepCode === 'awaiting_elevation') {
+          this.setElevationWait(lease, true);
+        } else if (prepCode === 'target_lost' || prepCode === 'elevated_target') {
+          await this.teardownActiveLease(prepCode, 'stopped', true);
+        } else if (prepCode === 'screen_locked') {
+          await this.pauseLeaseForHuman(lease, prepCode, true, true);
+        }
         return this.failNotDispatched(
           lease,
           requestId,
-          prep.errorCode || 'precheck_failed',
-          mapFriendlyHelperError(prep.errorCode || '', prep.errorMessage || '窗口状态已变更'),
+          prepCode,
+          mapFriendlyHelperError(prepCode, prep.errorMessage || '窗口状态已变更'),
         );
       }
 
@@ -2015,8 +2128,10 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
       }
 
       if (!res.ok) {
-        if (res.errorCode === 'target_lost') {
-          await this.teardownActiveLease('target_lost', 'stopped', true);
+        if (res.errorCode === 'awaiting_elevation') {
+          this.setElevationWait(lease, true);
+        } else if (res.errorCode === 'target_lost' || res.errorCode === 'elevated_target') {
+          await this.teardownActiveLease(res.errorCode, 'stopped', true);
         } else if (res.errorCode === 'screen_locked') {
           await this.pauseLeaseForHuman(lease, res.errorCode, true, true);
         }
@@ -2051,6 +2166,13 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
     } catch (err) {
       const code = err instanceof ComputerHelperRpcError ? err.errorCode : 'act_failed';
       const msg = err instanceof Error ? err.message : '窗口操作失败';
+      if (code === 'awaiting_elevation') {
+        this.setElevationWait(lease, true);
+      } else if (code === 'target_lost' || code === 'elevated_target') {
+        await this.teardownActiveLease(code, 'stopped', true);
+      } else if (code === 'screen_locked') {
+        await this.pauseLeaseForHuman(lease, code, true, true);
+      }
       return this.failNotDispatched(lease, requestId, code, mapFriendlyHelperError(code, msg));
     }
   }
@@ -2112,6 +2234,19 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
     }
   }
 
+  private setElevationWait(lease: ActiveLeaseRecord, waiting: boolean): void {
+    if (this.activeLease !== lease || Boolean(lease.awaitingElevation) === waiting) return;
+    lease.awaitingElevation = waiting;
+    lease.latestSnapshotId = '';
+    lease.nodesByRef.clear();
+    if (waiting && lease.overlayEnabled) {
+      lease.overlayOccluded = true;
+      this.overlayManager.setExternalOccluded?.(lease.overlaySlotKey, true);
+    }
+    this.syncControlWindowFromRuntime();
+    this.emitAllState();
+  }
+
   private async pollActiveWindowOnce(): Promise<void> {
     if (this.disposed || this.pollingInFlight || !this.activeLease) return;
     const lease = this.activeLease;
@@ -2126,10 +2261,16 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
         await this.pauseLeaseForHuman(lease, 'screen_locked', true, true);
         return;
       }
-      if (!poll.alive) {
-        await this.teardownActiveLease('target_lost', 'stopped', true);
+      if (poll.uacActive) {
+        this.setElevationWait(lease, true);
         return;
       }
+      if (!poll.alive) {
+        const lostReason = poll.interventionReason === 'elevated_target' ? 'elevated_target' : 'target_lost';
+        await this.teardownActiveLease(lostReason, 'stopped', true);
+        return;
+      }
+      this.setElevationWait(lease, false);
 
       const bounds = poll.boundsDip ?? lease.bounds;
       const shouldHideOverlay =
@@ -2371,7 +2512,7 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
       appName: lease.appName,
       windowTitle: lease.windowTitle || undefined,
       targetAlive: lease.targetAlive,
-      reason: lease.reason,
+      reason: lease.awaitingElevation ? 'awaiting_elevation' : lease.reason,
       startedAt: lease.startedAt,
     };
   }
@@ -2416,7 +2557,9 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
 
     if (lease) {
       let statusText = `正在操作「${lease.appName}」`;
-      if (lease.state === 'awaiting_confirmation') {
+      if (lease.awaitingElevation) {
+        statusText = mapFriendlyHelperError('awaiting_elevation', '');
+      } else if (lease.state === 'awaiting_confirmation') {
         statusText = `等待你的确认 ·「${lease.appName}」`;
       } else if (lease.state === 'unknown') {
         statusText = `状态待核对 · 请先查看「${lease.appName}」`;
@@ -2633,6 +2776,8 @@ function toProtoDelivery(outcome: 'not_dispatched' | 'dispatched' | 'unknown'): 
 
 function mapFriendlyHelperError(code: string, fallback: string): string {
   switch (code) {
+    case 'awaiting_elevation':
+      return 'Windows 正在请求管理员权限，请在本机确认或取消后继续';
     case 'screen_locked':
       return '当前屏幕已锁定，请解锁后重试';
     case 'lock_busy':

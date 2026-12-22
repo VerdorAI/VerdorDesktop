@@ -648,9 +648,14 @@ struct UIAEngine::Impl {
       err_msg = "Graphical session no longer active console";
       return false;
     }
+    if (sec.uac_active) {
+      err_code = "awaiting_elevation";
+      err_msg = "Windows administrator confirmation required";
+      return false;
+    }
     if (sec.screen_locked) {
       err_code = "screen_locked";
-      err_msg = "Screen locked or UAC desktop active";
+      err_msg = "Screen locked";
       return false;
     }
     if (!IsWindow(bound->hwnd)) {
@@ -1196,7 +1201,7 @@ json::Object UIAEngine::handshake() const {
   if (!impl_->automation) {
     missing.push_back("uiautomation_unavailable");
   }
-  bool semantic_ready = sec.active_console && !sec.screen_locked && static_cast<bool>(impl_->automation);
+  bool semantic_ready = sec.active_console && !sec.screen_locked && !sec.uac_active && static_cast<bool>(impl_->automation);
   json::Array missing_arr;
   for (const auto& m : missing) missing_arr.emplace_back(m);
 
@@ -1210,7 +1215,7 @@ json::Object UIAEngine::handshake() const {
       {"semantic_read", semantic_ready},
       {"semantic_write", semantic_ready},
       {"single_window_image", false},
-      {"overlay_positioning", sec.active_console && !sec.screen_locked},
+      {"overlay_positioning", sec.active_console && !sec.screen_locked && !sec.uac_active},
       {"independent_stop_ready", true},
       {"human_input_detection", semantic_ready},
       {"missing_requirements", std::move(missing_arr)},
@@ -1235,9 +1240,9 @@ bool UIAEngine::list_windows(json::Object& out_result, std::string& err_code, st
     err_msg = "No active local console graphical session";
     return false;
   }
-  if (sec.screen_locked) {
-    err_code = "screen_locked";
-    err_msg = "Workstation is locked or UAC secure desktop is active";
+  if (sec.screen_locked || sec.uac_active) {
+    err_code = sec.uac_active ? "awaiting_elevation" : "screen_locked";
+    err_msg = sec.uac_active ? "Windows administrator confirmation required" : "Screen locked";
     return false;
   }
 
@@ -1245,12 +1250,19 @@ bool UIAEngine::list_windows(json::Object& out_result, std::string& err_code, st
     DWORD self_pid;
     DWORD self_session;
     HWND foreground;
+    const std::unordered_map<DWORD, ProcessSnapshotEntry>* proc_snapshot;
+    std::unordered_set<std::string> elevated_seen;
     json::Array windows;
+    json::Array elevated_apps;
   } ctx;
+
+  std::unordered_map<DWORD, ProcessSnapshotEntry> proc_snapshot;
+  snapshot_system_processes(proc_snapshot);
 
   ctx.self_pid = impl_->self_pid;
   ProcessIdToSessionId(impl_->self_pid, &ctx.self_session);
   ctx.foreground = GetForegroundWindow();
+  ctx.proc_snapshot = &proc_snapshot;
 
   EnumWindows(
       [](HWND hwnd, LPARAM lparam) -> BOOL {
@@ -1272,11 +1284,30 @@ bool UIAEngine::list_windows(json::Object& out_result, std::string& err_code, st
         if (pid == 0 || pid == c->self_pid) return TRUE;
 
         DWORD win_session = 0xFFFFFFFF;
-        if (!ProcessIdToSessionId(pid, &win_session) || win_session != c->self_session) {
+        if (!ProcessIdToSessionId(pid, &win_session)) {
+          auto it = c->proc_snapshot->find(pid);
+          if (it == c->proc_snapshot->end()) return TRUE;
+          win_session = it->second.session_id;
+        }
+        if (win_session != c->self_session) {
           return TRUE;
         }
 
         if (is_process_elevated_or_high_il(pid)) {
+          // Diagnostic only: never issue a fingerprint, title or handle for this window.
+          std::string exe = query_process_exe_basename(pid);
+          if (exe.empty()) {
+            auto it = c->proc_snapshot->find(pid);
+            if (it != c->proc_snapshot->end() && !it->second.image_name.empty()) {
+              const auto& img = it->second.image_name;
+              const size_t pos = img.find_last_of(L"\\/");
+              const std::wstring base = (pos == std::wstring::npos) ? img : img.substr(pos + 1);
+              exe = to_lower_ascii(wide_to_utf8(base));
+            }
+          }
+          if (!exe.empty() && !is_denied_app(exe, "") && c->elevated_seen.insert(exe).second) {
+            c->elevated_apps.emplace_back(exe);
+          }
           return TRUE;
         }
 
@@ -1321,7 +1352,7 @@ bool UIAEngine::list_windows(json::Object& out_result, std::string& err_code, st
       },
       reinterpret_cast<LPARAM>(&ctx));
 
-  out_result = json::Object{{"windows", std::move(ctx.windows)}};
+  out_result = json::Object{{"windows", std::move(ctx.windows)}, {"elevated_apps", std::move(ctx.elevated_apps)}};
   return true;
 }
 
@@ -1333,9 +1364,9 @@ bool UIAEngine::bind_window(const std::string& fingerprint, const std::string& l
     err_msg = "No active console graphical session";
     return false;
   }
-  if (sec.screen_locked) {
-    err_code = "screen_locked";
-    err_msg = "Workstation locked or UAC desktop active";
+  if (sec.screen_locked || sec.uac_active) {
+    err_code = sec.uac_active ? "awaiting_elevation" : "screen_locked";
+    err_msg = sec.uac_active ? "Windows administrator confirmation required" : "Screen locked";
     return false;
   }
   if (!impl_->automation) {
@@ -1800,11 +1831,46 @@ json::Object UIAEngine::act(const protocol::ActParams& params,
         {"action_point_dip", action_point.to_json()},
     };
   }
+  char hex[16]{};
+  std::snprintf(hex, sizeof(hex), "0x%08lX", static_cast<unsigned long>(hr));
+  std::string diagnostic = std::string("UIA action failed, HRESULT=") + hex;
   if (hr == static_cast<HRESULT>(UIA_E_TIMEOUT)) {
     impl_->registry.mark_unknown(params.request_id);
-    return Impl::act_err("unknown", "post_dispatch_unknown", "UIA action timed out after crossing dispatch point");
+    return Impl::act_err("unknown", "post_dispatch_unknown", diagnostic);
   }
-  return Impl::act_err("dispatched", "os_action_failed", "UIA action returned HRESULT failure");
+  if (ct == UIA_ListItemControlTypeId && impl_->bound->app_name == "explorer.exe") {
+    auto is_desktop_syslistview = [&]() -> bool {
+      wchar_t root_cls[64]{};
+      if (GetClassNameW(impl_->bound->hwnd, root_cls, static_cast<int>(std::size(root_cls))) > 0 &&
+          (_wcsicmp(root_cls, L"Progman") == 0 || _wcsicmp(root_cls, L"WorkerW") == 0)) {
+        return true;
+      }
+      auto matches_syslistview = [](IUIAutomationElement* target) -> bool {
+        if (!target) return false;
+        BSTR cls_b = nullptr;
+        bool matched = false;
+        if (SUCCEEDED(target->get_CurrentClassName(&cls_b)) && cls_b) {
+          matched = (_wcsicmp(cls_b, L"SysListView32") == 0);
+          SysFreeString(cls_b);
+        }
+        return matched;
+      };
+      if (matches_syslistview(entry.element.get())) return true;
+      ComPtr<IUIAutomationTreeWalker> walker;
+      if (impl_->automation && SUCCEEDED(impl_->automation->get_ControlViewWalker(walker.put())) && walker) {
+        ComPtr<IUIAutomationElement> parent;
+        if (SUCCEEDED(walker->GetParentElement(entry.element.get(), parent.put())) && parent &&
+            matches_syslistview(parent.get())) {
+          return true;
+        }
+      }
+      return false;
+    };
+    if (is_desktop_syslistview()) {
+      diagnostic += "; Explorer SysListView32: verify the icon is unchanged, then use click(clicks: 2) at its coordinates";
+    }
+  }
+  return Impl::act_err("not_dispatched", "os_action_failed", diagnostic);
 }
 
 bool UIAEngine::poll_window_state(const std::string& lease_id, json::Object& out_result,
@@ -1816,7 +1882,13 @@ bool UIAEngine::poll_window_state(const std::string& lease_id, json::Object& out
   }
 
   auto sec = inspect_session_security(impl_->wgc_probe.supported);
-  if (sec.screen_locked) {
+  auto report_uac = [&]() {
+    out_result = json::Object{{"alive", false}, {"screen_locked", false}, {"uac_active", true},
+                              {"user_intervened", false}, {"intervention_reason", "uac_elevation_prompt"},
+                              {"occluded", true}};
+    return true;
+  };
+  auto report_screen_locked = [&]() {
     out_result = json::Object{
         {"alive", false},
         {"frontmost", false},
@@ -1830,11 +1902,15 @@ bool UIAEngine::poll_window_state(const std::string& lease_id, json::Object& out
         {"human_click_point_dip", nullptr},
     };
     return true;
-  }
+  };
+  if (sec.uac_active) return report_uac();
+  if (sec.screen_locked) return report_screen_locked();
 
   WindowVerifyInfo v_info{};
   std::string v_code, v_msg;
   if (!impl_->verify_bound_window(v_info, v_code, v_msg)) {
+    if (v_code == "awaiting_elevation") return report_uac();
+    if (v_code == "screen_locked") return report_screen_locked();
     out_result = json::Object{
         {"alive", false},
         {"frontmost", false},

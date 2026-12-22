@@ -244,13 +244,16 @@ export const ComputerUseRimContent: React.FC<ComputerUseRimContentProps> = ({
     );
   }
 
-  // 2. 活跃控制中（含状态待核对）
+  // 2. 活跃控制中（含状态待核对与 Windows 管理员权限等待）
   if (activeLease) {
     const isUnknown = activeLease.state === 'unknown';
+    const isAwaitingElevation = activeLease.reason === 'awaiting_elevation' && !isUnknown;
     const targetName = activeLease.windowTitle
       ? `${activeLease.appName} · ${activeLease.windowTitle}`
       : activeLease.appName;
-    const statusText = isUnknown
+    const statusText = isAwaitingElevation
+      ? 'Windows 正在请求管理员权限，请在本机确认或取消后继续'
+      : isUnknown
       ? `状态待核对 · 请先查看「${targetName}」`
       : `正在操作「${targetName}」· 切走焦点不暂停，双击窗口可接管`;
 
@@ -265,13 +268,13 @@ export const ComputerUseRimContent: React.FC<ComputerUseRimContentProps> = ({
             aria-hidden="true"
             className={cn(
               'size-2 shrink-0 rounded-full',
-              isUnknown ? 'bg-destructive' : 'bg-primary',
+              isUnknown ? 'bg-destructive' : isAwaitingElevation ? 'bg-amber' : 'bg-primary',
             )}
           />
           <Laptop
             className={cn(
               'size-3.5 shrink-0',
-              isUnknown ? 'text-destructive' : 'text-primary',
+              isUnknown ? 'text-destructive' : isAwaitingElevation ? 'text-amber' : 'text-primary',
             )}
             strokeWidth={1.8}
             aria-hidden="true"

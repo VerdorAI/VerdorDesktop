@@ -1,13 +1,17 @@
 #pragma once
 
 #include <windows.h>
+#include <winternl.h>
 #include <wtsapi32.h>
+#include <tlhelp32.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <cstdint>
 #include <mutex>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace verdor::win {
@@ -15,6 +19,7 @@ namespace verdor::win {
 struct SessionSecurityInfo {
   bool active_console = false;
   bool screen_locked = false;
+  bool uac_active = false;
   bool self_elevated = false;
   std::string session_type = "headless";
   std::string signing_subject = "unsigned";
@@ -88,6 +93,130 @@ inline bool is_process_elevated_or_high_il(DWORD pid) {
   return elevated;
 }
 
+struct ProcessSnapshotEntry {
+  DWORD session_id = 0xFFFFFFFF;
+  std::wstring image_name;
+};
+
+// 通过 NtQuerySystemInformation(SystemProcessInformation) 直接从内核进程表读取 PID -> (SessionId, ImageName)。
+// 不依赖 OpenProcess / ProcessIdToSessionId，在非提权 Medium IL 下也能准确识别 SYSTEM 权限的 consent.exe / LogonUI.exe 及高 IL 提权应用。
+inline bool snapshot_system_processes(std::unordered_map<DWORD, ProcessSnapshotEntry>& out) {
+  out.clear();
+  HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
+  if (!ntdll) return false;
+  using NtQuerySystemInformationFn = NTSTATUS(NTAPI*)(SYSTEM_INFORMATION_CLASS, PVOID, ULONG, PULONG);
+  auto query_fn = reinterpret_cast<NtQuerySystemInformationFn>(
+      reinterpret_cast<void*>(GetProcAddress(ntdll, "NtQuerySystemInformation")));
+  if (!query_fn) return false;
+
+  constexpr NTSTATUS kStatusInfoLengthMismatch = static_cast<NTSTATUS>(0xC0000004L);
+  constexpr size_t kMaxBufferBytes = 64ULL * 1024ULL * 1024ULL;
+  size_t buf_size = 256ULL * 1024ULL;
+  std::vector<uint8_t> buf;
+
+  NTSTATUS status = kStatusInfoLengthMismatch;
+  for (int attempt = 0; attempt < 6; ++attempt) {
+    buf.resize(buf_size);
+    ULONG returned = 0;
+    status = query_fn(SystemProcessInformation, buf.data(), static_cast<ULONG>(buf.size()), &returned);
+    if (NT_SUCCESS(status)) {
+      break;
+    }
+    if (status != kStatusInfoLengthMismatch) {
+      return false;
+    }
+    size_t next_size = std::max(buf_size * 2ULL, static_cast<size_t>(returned) + 65536ULL);
+    if (next_size > kMaxBufferBytes) {
+      return false;
+    }
+    buf_size = next_size;
+  }
+  if (!NT_SUCCESS(status)) return false;
+
+  size_t offset = 0;
+  while (offset + sizeof(SYSTEM_PROCESS_INFORMATION) <= buf.size()) {
+    const auto* spi = reinterpret_cast<const SYSTEM_PROCESS_INFORMATION*>(buf.data() + offset);
+    const DWORD pid = static_cast<DWORD>(reinterpret_cast<uintptr_t>(spi->UniqueProcessId));
+    if (pid != 0) {
+      ProcessSnapshotEntry item;
+      item.session_id = static_cast<DWORD>(spi->SessionId);
+      if (spi->ImageName.Buffer && spi->ImageName.Length > 0) {
+        const size_t wchar_len = static_cast<size_t>(spi->ImageName.Length) / sizeof(wchar_t);
+        item.image_name.assign(spi->ImageName.Buffer, wchar_len);
+      }
+      out.emplace(pid, std::move(item));
+    }
+    if (spi->NextEntryOffset == 0) break;
+    if (static_cast<size_t>(spi->NextEntryOffset) > buf.size() - offset) break;
+    offset += static_cast<size_t>(spi->NextEntryOffset);
+  }
+  return !out.empty();
+}
+
+inline bool is_session_unlocked_wts(DWORD session) {
+  LPWSTR raw = nullptr;
+  DWORD bytes = 0;
+  if (!WTSQuerySessionInformationW(WTS_CURRENT_SERVER_HANDLE, session, WTSSessionInfoEx, &raw, &bytes)) {
+    return false;
+  }
+  const auto* info = reinterpret_cast<const WTSINFOEXW*>(raw);
+  const bool unlocked = info && bytes >= sizeof(WTSINFOEXW) && info->Level == 1 &&
+      info->Data.WTSInfoExLevel1.SessionFlags == WTS_SESSIONSTATE_UNLOCK;
+  WTSFreeMemory(raw);
+  return unlocked;
+}
+
+struct PromptProcessEvidence {
+  bool consent = false;
+  bool logon = false;
+  bool reliable = false;
+};
+
+inline PromptProcessEvidence probe_session_prompt_processes(DWORD session) {
+  PromptProcessEvidence ev;
+  std::unordered_map<DWORD, ProcessSnapshotEntry> procs;
+  if (snapshot_system_processes(procs)) {
+    ev.reliable = true;
+    for (const auto& [pid, entry] : procs) {
+      (void)pid;
+      if (entry.session_id != session || entry.image_name.empty()) continue;
+      if (_wcsicmp(entry.image_name.c_str(), L"consent.exe") == 0) {
+        ev.consent = true;
+      } else if (_wcsicmp(entry.image_name.c_str(), L"LogonUI.exe") == 0) {
+        ev.logon = true;
+      }
+    }
+    return ev;
+  }
+
+  // 回退路径：若 NtQuerySystemInformation 异常不可用，使用 Toolhelp；任何无法确认归属的 LogonUI.exe 一律 fail-closed。
+  HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+  if (snapshot == INVALID_HANDLE_VALUE) return ev;
+  ev.reliable = true;
+  PROCESSENTRY32W entry{};
+  entry.dwSize = sizeof(entry);
+  for (BOOL ok = Process32FirstW(snapshot, &entry); ok; ok = Process32NextW(snapshot, &entry)) {
+    const bool prompt = _wcsicmp(entry.szExeFile, L"consent.exe") == 0;
+    const bool logon_ui = !prompt && _wcsicmp(entry.szExeFile, L"LogonUI.exe") == 0;
+    if (!prompt && !logon_ui) continue;
+    DWORD owner = 0;
+    if (!ProcessIdToSessionId(entry.th32ProcessID, &owner)) {
+      if (logon_ui) ev.logon = true;  // Fail closed: 绝不跳过无法查会话的 LogonUI.exe
+      continue;
+    }
+    if (owner != session) continue;
+    if (prompt) ev.consent = true;
+    else ev.logon = true;
+  }
+  CloseHandle(snapshot);
+  return ev;
+}
+
+inline std::atomic<uint64_t>& last_uac_consent_seen_ms() {
+  static std::atomic<uint64_t> ts{0};
+  return ts;
+}
+
 inline bool is_input_desktop_locked_or_uac() {
   HDESK desk = OpenInputDesktop(0, FALSE, DESKTOP_READOBJECTS);
   if (!desk) {
@@ -104,6 +233,57 @@ inline bool is_input_desktop_locked_or_uac() {
   }
   CloseDesktop(desk);
   return locked;
+}
+
+enum class InaccessibleDesktopKind {
+  Normal,
+  UacActive,
+  ScreenLocked,
+};
+
+// 仅凭同会话 WTS_SESSIONSTATE_UNLOCK + consent.exe（且无 LogonUI.exe）正向证据判定 UAC；
+// 并用 1500ms 退出宽限期与 60ms 进入重采样消除 consent.exe 启停与 SwitchDesktop(Default) 之间的时间差竞态。
+inline InaccessibleDesktopKind classify_inaccessible_desktop(DWORD session) {
+  constexpr uint64_t kUacDismissGraceMs = 1500ULL;
+  if (!is_session_unlocked_wts(session)) {
+    last_uac_consent_seen_ms().store(0, std::memory_order_relaxed);
+    return InaccessibleDesktopKind::ScreenLocked;
+  }
+
+  const auto ev = probe_session_prompt_processes(session);
+  if (!ev.reliable || ev.logon) {
+    last_uac_consent_seen_ms().store(0, std::memory_order_relaxed);
+    return InaccessibleDesktopKind::ScreenLocked;
+  }
+  const uint64_t now = GetTickCount64();
+  if (ev.consent) {
+    last_uac_consent_seen_ms().store(now, std::memory_order_relaxed);
+    return InaccessibleDesktopKind::UacActive;
+  }
+
+  // UAC 刚关闭：consent.exe 常比 appinfo SwitchDesktop(Default) 早退出 20-200ms。
+  const uint64_t prev = last_uac_consent_seen_ms().load(std::memory_order_relaxed);
+  if (prev != 0 && now >= prev && (now - prev) <= kUacDismissGraceMs) {
+    return InaccessibleDesktopKind::UacActive;
+  }
+
+  // UAC 刚弹出瞬间：先切换安全桌面再拉起 consent.exe，短等 60ms 重采样一次后再 fail-closed。
+  Sleep(60);
+  if (!is_input_desktop_locked_or_uac()) {
+    last_uac_consent_seen_ms().store(0, std::memory_order_relaxed);
+    return InaccessibleDesktopKind::Normal;
+  }
+  if (!is_session_unlocked_wts(session)) {
+    last_uac_consent_seen_ms().store(0, std::memory_order_relaxed);
+    return InaccessibleDesktopKind::ScreenLocked;
+  }
+  const auto ev_retry = probe_session_prompt_processes(session);
+  if (ev_retry.reliable && ev_retry.consent && !ev_retry.logon) {
+    last_uac_consent_seen_ms().store(GetTickCount64(), std::memory_order_relaxed);
+    return InaccessibleDesktopKind::UacActive;
+  }
+  last_uac_consent_seen_ms().store(0, std::memory_order_relaxed);
+  return InaccessibleDesktopKind::ScreenLocked;
 }
 
 inline SessionSecurityInfo inspect_session_security(bool wgc_supported) {
@@ -133,14 +313,29 @@ inline SessionSecurityInfo inspect_session_security(bool wgc_supported) {
     info.session_type = "headless";
   }
 
-  info.screen_locked = is_input_desktop_locked_or_uac();
+  if (is_input_desktop_locked_or_uac()) {
+    if (!info.active_console) {
+      last_uac_consent_seen_ms().store(0, std::memory_order_relaxed);
+      info.screen_locked = true;
+    } else {
+      const auto kind = classify_inaccessible_desktop(self_session);
+      if (kind == InaccessibleDesktopKind::UacActive) {
+        info.uac_active = true;
+        info.missing_requirements.push_back("awaiting_elevation");
+      } else if (kind == InaccessibleDesktopKind::ScreenLocked) {
+        info.screen_locked = true;
+      }
+    }
+  } else {
+    last_uac_consent_seen_ms().store(0, std::memory_order_relaxed);
+  }
   info.self_elevated = is_process_elevated_or_high_il(GetCurrentProcessId());
 
   if (!info.active_console) {
     info.missing_requirements.push_back("active_console_session");
   }
   if (info.screen_locked) {
-    info.missing_requirements.push_back("screen_locked_or_uac_desktop");
+    info.missing_requirements.push_back("screen_locked");
   }
   if (!wgc_supported) {
     info.missing_requirements.push_back("windows_graphics_capture_unavailable");

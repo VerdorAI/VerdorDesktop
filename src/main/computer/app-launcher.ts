@@ -31,6 +31,8 @@ export interface InstalledDesktopApp {
   readonly aliases: readonly string[];
   /** 平台原生拉起目标（macOS `.app` 路径、Linux `.desktop` 路径或 ID、Windows AppUserModelID）。 */
   readonly launchTarget: string;
+  readonly shortcutTarget?: string;
+  readonly requiresElevation?: boolean;
   /** 发现该应用的操作系统平台。 */
   readonly platform: NodeJS.Platform;
 }
@@ -99,6 +101,13 @@ const DENIED_EXACT_OR_PREFIX_IDS: readonly string[] = [
   'control',
   'ms-settings',
   'windows.immersivecontrolpanel',
+  'consent',
+  'credentialuibroker',
+  'regsvr32',
+  'msiexec',
+  'certutil',
+  'bitsadmin',
+  'schtasks',
   // 终端与 Shell（命令执行必须走受审批工作区工具，绝不绕过终端窗口）
   'com.apple.terminal',
   'com.googlecode.iterm2',
@@ -124,12 +133,20 @@ const DENIED_EXACT_OR_PREFIX_IDS: readonly string[] = [
   'microsoft.windowsterminal',
   'windowsterminal',
   'wt',
+  'conhost',
   'cmd',
   'powershell',
   'pwsh',
   'bash',
   'zsh',
   'fish',
+  'wsl',
+  'wslhost',
+  'git-bash',
+  'git-cmd',
+  'mintty',
+  'cygwin',
+  'msys2',
   // 浏览器（网页交互由受控 Browser Use 负责）
   'com.google.chrome',
   'google-chrome',
@@ -308,6 +325,38 @@ export class DesktopAppLauncher implements ComputerAppLauncher {
     }
 
     if (this.platform === 'win32') {
+      if (app.shortcutTarget) {
+        // 同步校验静态路径形态与安全黑名单，随后在单个 PowerShell 进程内原子完成
+        // SafePath / .lnk 头与 LinkCLSID / RunAsUser / 目标一致性复验并传入安全工作目录，消除两进程 TOCTOU。
+        const validated = parseDesktopShortcut({
+          Link: app.launchTarget,
+          Target: app.shortcutTarget,
+          Flags: app.requiresElevation ? 0x2000 : 0,
+        });
+        if (!validated || validated.appId !== app.appId || validated.shortcutTarget !== app.shortcutTarget) {
+          throw new Error('快捷方式目标无效或受系统安全保护，已拒绝启动');
+        }
+        const child = spawn(windowsPowerShell(), ['-NoProfile', '-NonInteractive', '-Command', desktopLaunchScript], {
+          env: {
+            ...process.env,
+            VERDOR_LNK: app.launchTarget,
+            VERDOR_APP: app.shortcutTarget,
+            VERDOR_RUNAS: app.requiresElevation ? '1' : '0',
+          },
+          shell: false,
+          windowsHide: true,
+          stdio: 'ignore',
+          detached: true,
+        });
+        await new Promise<void>((resolve, reject) => {
+          child.once('error', reject);
+          child.once('spawn', () => {
+            child.unref();
+            resolve();
+          });
+        });
+        return;
+      }
       const target = app.launchTarget.trim();
       if (!target || /[\r\n\0"<>|&;]/.test(target)) {
         throw new Error('无效的 Windows 应用启动标识');
@@ -340,7 +389,7 @@ export class DesktopAppLauncher implements ComputerAppLauncher {
     } else if (this.platform === 'linux') {
       discovered = scanLinuxDesktopEntries();
     } else if (this.platform === 'win32') {
-      discovered = await scanWindowsStartApps();
+      discovered = (await Promise.all([scanWindowsStartApps(), scanDesktopShortcuts()])).flat();
     }
     this.cachedApps = discovered;
     this.cachedAt = now;
@@ -398,7 +447,12 @@ export function matchInstalledApp(
       }
     }
 
-    if (score > 0 && (!best || score > best.score)) {
+    if (
+      score > 0 &&
+      (!best ||
+        score > best.score ||
+        (score === best.score && Boolean(app.requiresElevation) && !best.app.requiresElevation))
+    ) {
       best = { app, score };
     }
   }
@@ -618,10 +672,129 @@ function parseDesktopEntryFile(content: string): {
   return { type, name, localizedName, genericName, startupWmClass, noDisplay, hidden };
 }
 
+function windowsPowerShell(): string {
+  return path.win32.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+}
+
+const POWERSHELL_SAFE_PATH_FN = String.raw`
+function SafePath([string]$p) {
+  if ([string]::IsNullOrWhiteSpace($p) -or $p -notmatch '^[A-Za-z]:\\' -or $p.Substring(2).Contains(':')) { return $false }
+  $full = [IO.Path]::GetFullPath($p)
+  if ($full -ne $p -or [IO.DriveInfo]::new($full.Substring(0,3)).DriveType -ne 'Fixed') { return $false }
+  $part = $full.Substring(0,3)
+  foreach ($leaf in $full.Substring(3).Split('\')) {
+    if ([string]::IsNullOrEmpty($leaf)) { continue }
+    $part = [IO.Path]::Combine($part,$leaf)
+    if (![IO.File]::Exists($part) -and ![IO.Directory]::Exists($part)) { return $false }
+    if ([IO.File]::GetAttributes($part) -band [IO.FileAttributes]::ReparsePoint) { return $false }
+  }
+  return $true
+}
+$expectedLinkClsid = [Guid]'00021401-0000-0000-C000-000000000046'`;
+
+// 固定脚本零插值：校验 [MS-SHLLINK] 魔数与 LinkCLSID、去重 Known Folder 桌面目录、规范化 8.3 短路径并逐级拒绝重解析点。
+const desktopLinksScript = String.raw`
+$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+${POWERSHELL_SAFE_PATH_FN}
+$shell = New-Object -ComObject WScript.Shell
+$dirs = @(
+  [Environment]::GetFolderPath('Desktop'),
+  [Environment]::GetFolderPath('CommonDesktopDirectory'),
+  [IO.Path]::Combine($env:USERPROFILE,'Desktop'),
+  [IO.Path]::Combine($env:PUBLIC,'Desktop')
+) | Where-Object { ![string]::IsNullOrWhiteSpace($_) } | Select-Object -Unique
+$items = foreach ($dir in $dirs) {
+  try {
+    if (!(SafePath $dir)) { continue }
+    foreach ($file in Get-ChildItem -LiteralPath $dir -File -Filter '*.lnk' | Select-Object -First 512) {
+      try {
+        if ($file.Extension -ne '.lnk' -or !(SafePath $file.FullName) -or $file.Length -gt 1048576) { continue }
+        $bytes = [IO.File]::ReadAllBytes($file.FullName)
+        if ($bytes.Length -lt 76 -or [BitConverter]::ToUInt32($bytes,0) -ne 76) { continue }
+        if ([Guid]::new([byte[]]$bytes[4..19]) -ne $expectedLinkClsid) { continue }
+        $link = $shell.CreateShortcut($file.FullName)
+        $exe = $link.TargetPath
+        if ($link.Arguments -or [string]::IsNullOrWhiteSpace($exe) -or $exe -notmatch '\.exe$' -or $exe -notmatch '^[A-Za-z]:\\' -or $exe.Substring(2).Contains(':') -or $exe.Contains('..') -or ![IO.File]::Exists($exe)) { continue }
+        $canonExe = (Get-Item -LiteralPath $exe).FullName
+        if (!(SafePath $canonExe)) { continue }
+        [pscustomobject]@{ Link=$file.FullName; Target=$canonExe; Flags=[BitConverter]::ToUInt32($bytes,20) }
+      } catch { continue }
+    }
+  } catch { continue }
+}
+ConvertTo-Json -InputObject @($items) -Compress`;
+
+// 单进程原子复验与启动脚本：绝不直接执行 .lnk，亦不继承 .lnk 的不可信 WorkingDirectory 或 Verdor 当前目录。
+const desktopLaunchScript = String.raw`
+$ErrorActionPreference = 'Stop'
+${POWERSHELL_SAFE_PATH_FN}
+$lnk = $env:VERDOR_LNK
+$expectedExe = $env:VERDOR_APP
+$expectRunAs = ($env:VERDOR_RUNAS -eq '1')
+if (!(SafePath $lnk) -or ![IO.File]::Exists($lnk)) { exit 2 }
+$fi = Get-Item -LiteralPath $lnk
+if ($fi.Extension -ne '.lnk' -or $fi.Length -gt 1048576) { exit 2 }
+$bytes = [IO.File]::ReadAllBytes($lnk)
+if ($bytes.Length -lt 76 -or [BitConverter]::ToUInt32($bytes,0) -ne 76) { exit 2 }
+if ([Guid]::new([byte[]]$bytes[4..19]) -ne $expectedLinkClsid) { exit 2 }
+$runAs = (([BitConverter]::ToUInt32($bytes,20) -band 0x2000) -ne 0)
+if ($runAs -ne $expectRunAs) { exit 3 }
+$shell = New-Object -ComObject WScript.Shell
+$link = $shell.CreateShortcut($lnk)
+$exe = $link.TargetPath
+if ($link.Arguments -or [string]::IsNullOrWhiteSpace($exe) -or $exe -notmatch '\.exe$' -or $exe -notmatch '^[A-Za-z]:\\' -or $exe.Substring(2).Contains(':') -or $exe.Contains('..') -or ![IO.File]::Exists($exe)) { exit 3 }
+$canonExe = (Get-Item -LiteralPath $exe).FullName
+if (!(SafePath $canonExe) -or $canonExe -ne $expectedExe) { exit 3 }
+$workDir = Split-Path -Parent $canonExe
+if (!(SafePath $workDir)) { exit 3 }
+if ($expectRunAs) {
+  Start-Process -FilePath $canonExe -WorkingDirectory $workDir -Verb RunAs -ErrorAction Stop
+} else {
+  Start-Process -FilePath $canonExe -WorkingDirectory $workDir -ErrorAction Stop
+}`;
+
+export function parseDesktopShortcut(raw: unknown): InstalledDesktopApp | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const { Link, Target, Flags } = raw as Record<string, unknown>;
+  if (typeof Link !== 'string' || typeof Target !== 'string' || typeof Flags !== 'number' ||
+      !Number.isInteger(Flags) || Flags < 0 || Flags > 0xffffffff || !/\.lnk$/i.test(Link) || !/\.exe$/i.test(Target)) return null;
+  for (const value of [Link, Target]) {
+    if (!/^[a-z]:\\/i.test(value) || path.win32.normalize(value) !== value || /[:~]|[. ]\\/.test(value.slice(2))) return null;
+  }
+  const name = path.win32.basename(Link).slice(0, -4);
+  const exe = path.win32.basename(Target);
+  const appId = normalizeComputerAppId(exe);
+  if (
+    !name ||
+    !appId ||
+    isDeniedComputerApp(exe, name) ||
+    /^(cmd|conhost|powershell|powershell_ise|pwsh|wscript|cscript|mshta|rundll32|regsvr32|msiexec|certutil|bitsadmin|schtasks|wsl|wslhost|git-bash|git-cmd|mintty|cygwin|msys2|consent|credentialuibroker)\.exe$/i.test(
+      exe,
+    )
+  ) {
+    return null;
+  }
+  return { appId, displayName: name, aliases: [name, exe], platform: 'win32', launchTarget: Link,
+    shortcutTarget: Target, requiresElevation: (Flags & 0x2000) !== 0 };
+}
+
+async function scanDesktopShortcuts(): Promise<InstalledDesktopApp[]> {
+  try {
+    const { stdout } = await execFileAsync(windowsPowerShell(),
+      ['-NoProfile', '-NonInteractive', '-Command', desktopLinksScript],
+      { timeout: 5_000, windowsHide: true, maxBuffer: 2 * 1024 * 1024 });
+    const rows: unknown = JSON.parse(stdout);
+    return Array.isArray(rows) ? rows.map(parseDesktopShortcut).filter((app): app is InstalledDesktopApp => !!app) : [];
+  } catch {
+    return [];
+  }
+}
+
 async function scanWindowsStartApps(): Promise<InstalledDesktopApp[]> {
   try {
     const { stdout } = await execFileAsync(
-      'powershell.exe',
+      windowsPowerShell(),
       ['-NoProfile', '-NonInteractive', '-Command', 'Get-StartApps | ConvertTo-Json -Compress'],
       { timeout: 5_000, maxBuffer: 2 * 1024 * 1024, windowsHide: true },
     );

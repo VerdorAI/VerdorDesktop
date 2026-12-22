@@ -350,6 +350,32 @@ describe('Track 2B Computer Use UI, Contracts & Approval Guards', () => {
     expect(activeHtml).toContain('data-slot="computer-rim-takeover"');
     expect(activeHtml).toContain('data-slot="computer-rim-stop"');
 
+    const uacWaitHtml = renderToStaticMarkup(
+      React.createElement(ComputerUseRimContent, {
+        activeLease: {
+          leaseId: 'lease-rim-uac',
+          sessionId: 'sess-1',
+          turnId: 'turn-1',
+          controlEpoch: 1,
+          state: 'active',
+          reason: 'awaiting_elevation',
+          targetAlias: '工具 #1',
+          appName: '工具',
+          targetAlive: true,
+        },
+        pendingConfirm: null,
+        handbackHint: null,
+        onRespondConfirmation: () => {},
+        onTakeover: () => {},
+        onStop: () => {},
+        onConfirmHandback: () => {},
+        onDismissHandback: () => {},
+      }),
+    );
+    expect(uacWaitHtml).toContain('Windows 正在请求管理员权限，请在本机确认或取消后继续');
+    expect(uacWaitHtml).toContain('bg-amber');
+    expect(uacWaitHtml).toContain('text-amber');
+
     const authRequest = {
       confirmId: 'cfm-app-1',
       leaseId: 'lease-auto-1',
