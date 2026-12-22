@@ -371,6 +371,56 @@ export const ProjectMountCapsule: React.FC<ProjectMountCapsuleProps> = ({
     }
   };
 
+  const handleAttachWorktree = async (
+    mount: ProjectMount__Output,
+    opts: { targetWorktreePath?: string; worktreeBranch?: string; createBranch?: string },
+  ) => {
+    if (!session?.projectId || !mount.repoId) return;
+    setErrorText(null);
+    setForceConflict(null);
+    setBusyKey(`wt:${mount.mountId}`);
+    const originRoot = mount.originRootPath || mount.activeTargetPath;
+    let createdWorktreePath = '';
+    try {
+      let targetPath = opts.targetWorktreePath?.trim() || '';
+      let targetBranch = opts.worktreeBranch?.trim() || '';
+      if (opts.createBranch?.trim()) {
+        const branchName = opts.createBranch.trim();
+        const created = await getVerdorClient().createWorktree({
+          workspaceRoot: originRoot,
+          branch: branchName,
+        });
+        targetPath = created.path;
+        targetBranch = created.branch || branchName;
+        createdWorktreePath = created.path;
+      }
+      if (!targetPath) {
+        return;
+      }
+      const res = await attachMount({
+        projectId: session.projectId,
+        repoId: mount.repoId,
+        worktreePath: targetPath,
+        worktreeBranch: targetBranch || undefined,
+      });
+      createdWorktreePath = '';
+      pushToast(`已并列挂载「${res.mount?.mountAlias || targetBranch || '独立工作目录'}」`);
+    } catch (err) {
+      if (createdWorktreePath && originRoot) {
+        void getVerdorClient()
+          .removeWorktree({
+            workspaceRoot: originRoot,
+            worktreePath: createdWorktreePath,
+            force: true,
+          })
+          .catch(() => {});
+      }
+      setErrorText(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
   const handleForceConfirm = async () => {
     if (!forceConflict) return;
     const { action } = forceConflict;
@@ -537,6 +587,7 @@ export const ProjectMountCapsule: React.FC<ProjectMountCapsuleProps> = ({
                 onToggleWorktree={handleToggleWorktreeDrawer}
                 onCloseWorktree={handleCloseWorktreeDrawer}
                 onSwitchWorktree={handleSwitchWorktree}
+                onAttachWorktree={isSessionMode ? handleAttachWorktree : undefined}
                 allowCreateBranch={isSessionMode}
                 missingMounts={missingMounts}
                 forceConflict={forceConflict}

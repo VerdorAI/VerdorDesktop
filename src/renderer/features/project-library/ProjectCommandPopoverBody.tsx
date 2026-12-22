@@ -54,6 +54,13 @@ export interface ProjectBranchPopoverCardProps {
     mount: ProjectMount__Output,
     opts: { targetWorktreePath?: string; createBranch?: string; resetToOrigin?: boolean },
   ) => Promise<void> | void;
+  /** 可选：将已有分支目录或新建分支目录并列挂入当前虚拟项目（不替换现有主目录/其他挂载）。 */
+  onAttachWorktree?: (
+    mount: ProjectMount__Output,
+    opts: { targetWorktreePath?: string; worktreeBranch?: string; createBranch?: string },
+  ) => Promise<void> | void;
+  /** 当前虚拟项目中已并列挂载的全部目录路径（用于标记「已并列」并避免重复并列添加）。 */
+  mountedTargetPaths?: readonly string[];
   /** 请求关闭当前二级分支卡片回调。 */
   onClose?: () => void;
 }
@@ -92,6 +99,11 @@ export interface ProjectCommandPopoverBodyProps {
   onSwitchWorktree: (
     mount: ProjectMount__Output,
     opts: { targetWorktreePath?: string; createBranch?: string; resetToOrigin?: boolean },
+  ) => Promise<void> | void;
+  /** 可选：并列挂入已有或新建分支的独立工作目录（与主目录/其他工作目录共存）。 */
+  onAttachWorktree?: (
+    mount: ProjectMount__Output,
+    opts: { targetWorktreePath?: string; worktreeBranch?: string; createBranch?: string },
   ) => Promise<void> | void;
   /** 是否在二级分支卡片底部允许原地输入新建分支目录。 */
   allowCreateBranch?: boolean;
@@ -154,6 +166,7 @@ interface CommandRepoRow {
   readonly checked: boolean;
   readonly matchedMount?: ProjectMount__Output;
   readonly branchLabel?: string;
+  readonly isCoexistingMount?: boolean;
   readonly isMissing: boolean;
 }
 
@@ -167,6 +180,7 @@ interface CommandRepoRowItemProps {
   wtList: readonly WorktreeCandidate[];
   loadingWt: boolean;
   allowCreateBranch: boolean;
+  mountedTargetPaths: readonly string[];
   onHover: (index: number) => void;
   onToggleRepo: (repoId: string, matchedMount?: ProjectMount__Output) => Promise<void> | void;
   onToggleWorktree: (mount: ProjectMount__Output) => Promise<void> | void;
@@ -174,6 +188,10 @@ interface CommandRepoRowItemProps {
   onSwitchWorktree: (
     mount: ProjectMount__Output,
     opts: { targetWorktreePath?: string; createBranch?: string; resetToOrigin?: boolean },
+  ) => Promise<void> | void;
+  onAttachWorktree?: (
+    mount: ProjectMount__Output,
+    opts: { targetWorktreePath?: string; worktreeBranch?: string; createBranch?: string },
   ) => Promise<void> | void;
   onOpenProjectSettings?: () => void;
   onCloseMain?: () => void;
@@ -189,11 +207,13 @@ const CommandRepoRowItem: React.FC<CommandRepoRowItemProps> = ({
   wtList,
   loadingWt,
   allowCreateBranch,
+  mountedTargetPaths,
   onHover,
   onToggleRepo,
   onToggleWorktree,
   onCloseBranchPopover,
   onSwitchWorktree,
+  onAttachWorktree,
   onOpenProjectSettings,
   onCloseMain,
 }) => {
@@ -223,6 +243,7 @@ const CommandRepoRowItem: React.FC<CommandRepoRowItemProps> = ({
         disabled={anyBusy}
         data-slot="repo-mount-option"
         data-repo-id={row.repoId}
+        data-mount-id={row.matchedMount?.mountId}
         aria-pressed={row.checked}
         onClick={() => {
           if (isExpanded && row.matchedMount) {
@@ -252,6 +273,14 @@ const CommandRepoRowItem: React.FC<CommandRepoRowItemProps> = ({
             <span className="truncate text-[12.5px] font-medium text-foreground">
               {row.displayName}
             </span>
+            {row.isCoexistingMount ? (
+              <span
+                data-slot="coexisting-mount-badge"
+                className="shrink-0 rounded-sm bg-muted px-1.5 py-0.5 text-[9.5px] font-medium leading-none text-muted-foreground"
+              >
+                {row.matchedMount?.isWorktree ? '并列分支' : '主目录'}
+              </span>
+            ) : null}
             {row.isMissing ? (
               <span className="shrink-0 rounded bg-amber/15 px-1.5 py-0.5 text-[10px] font-medium text-amber">
                 目录缺失
@@ -342,6 +371,8 @@ const CommandRepoRowItem: React.FC<CommandRepoRowItemProps> = ({
                     busy={anyBusy}
                     allowCreateBranch={allowCreateBranch}
                     onSwitchWorktree={onSwitchWorktree}
+                    onAttachWorktree={onAttachWorktree}
+                    mountedTargetPaths={mountedTargetPaths}
                     onClose={() => onCloseBranchPopover(row.matchedMount)}
                   />
                 </Popover.Popup>
@@ -372,6 +403,8 @@ export const ProjectBranchPopoverCard: React.FC<ProjectBranchPopoverCardProps> =
   busy,
   allowCreateBranch = true,
   onSwitchWorktree,
+  onAttachWorktree,
+  mountedTargetPaths = [],
   onClose,
 }) => {
   const [branchQuery, setBranchQuery] = React.useState('');
@@ -471,26 +504,31 @@ export const ProjectBranchPopoverCard: React.FC<ProjectBranchPopoverCardProps> =
             {filteredWorktrees.map((wt) => {
               const isCurrent = isSameNormalizedPath(wt.path, mount.activeTargetPath);
               const isOrigin = isSameNormalizedPath(wt.path, mount.originRootPath);
+              const alreadyMountedElsewhere =
+                !isCurrent &&
+                mountedTargetPaths.some((mountedPath) => isSameNormalizedPath(mountedPath, wt.path));
               const branchTitle = wt.branch || formatShortDisplayPath(wt.path);
               return (
-                <button
+                <div
                   key={wt.path}
-                  type="button"
-                  data-slot="branch-option-row"
-                  data-current={isCurrent ? 'true' : 'false'}
-                  disabled={busy || isCurrent}
-                  onClick={async () => {
-                    await onSwitchWorktree(mount, { targetWorktreePath: wt.path });
-                    onClose?.();
-                  }}
                   className={cn(
-                    'group flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left tx-fast cursor-pointer disabled:cursor-default',
+                    'group flex w-full items-center gap-1 rounded-md px-1.5 py-1 tx-fast',
                     isCurrent
                       ? 'bg-primary/10 text-primary'
                       : 'text-foreground/90 hover:bg-accent/70',
                   )}
                 >
-                  <div className="flex min-w-0 flex-1 items-start gap-2">
+                  <button
+                    type="button"
+                    data-slot="branch-option-row"
+                    data-current={isCurrent ? 'true' : 'false'}
+                    disabled={busy || isCurrent}
+                    onClick={async () => {
+                      await onSwitchWorktree(mount, { targetWorktreePath: wt.path });
+                      onClose?.();
+                    }}
+                    className="flex min-w-0 flex-1 items-start gap-2 rounded-sm px-1 py-0.5 text-left cursor-pointer disabled:cursor-default"
+                  >
                     <GitBranch
                       className={cn(
                         'mt-0.5 size-3.5 shrink-0',
@@ -518,20 +556,45 @@ export const ProjectBranchPopoverCard: React.FC<ProjectBranchPopoverCardProps> =
                         {formatShortDisplayPath(wt.path)}
                       </div>
                     </div>
-                  </div>
+                  </button>
                   {isCurrent ? (
-                    <span className="inline-flex shrink-0 items-center text-primary">
+                    <span className="inline-flex shrink-0 items-center px-1 text-primary">
                       <Check className="size-3.5" strokeWidth={2.2} />
                     </span>
+                  ) : alreadyMountedElsewhere ? (
+                    <span
+                      data-slot="branch-already-mounted-badge"
+                      className="shrink-0 rounded-sm bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground"
+                    >
+                      已并列
+                    </span>
+                  ) : onAttachWorktree ? (
+                    <button
+                      type="button"
+                      data-slot="branch-parallel-attach-btn"
+                      disabled={busy}
+                      title="与当前目录并列挂载，不替换已有目录"
+                      onClick={async () => {
+                        await onAttachWorktree(mount, {
+                          targetWorktreePath: wt.path,
+                          worktreeBranch: wt.branch,
+                        });
+                        onClose?.();
+                      }}
+                      className="inline-flex h-6 shrink-0 items-center gap-0.5 rounded-sm border border-border/80 bg-card/85 px-1.5 text-[10.5px] font-medium text-muted-foreground tx-fast cursor-pointer hover:border-primary/40 hover:bg-primary/10 hover:text-primary disabled:opacity-50"
+                    >
+                      <Plus className="size-2.5" strokeWidth={2} />
+                      <span>并列</span>
+                    </button>
                   ) : null}
-                </button>
+                </div>
               );
             })}
           </div>
         )}
       </div>
 
-      {/* 3. 末行紧凑内联新建条（零横线、零脚栏底色） */}
+      {/* 3. 末行紧凑内联新建条（支持原地切换新建或并列挂载新建分支目录） */}
       {allowCreateBranch ? (
         <form
           onSubmit={async (e) => {
@@ -553,9 +616,34 @@ export const ProjectBranchPopoverCard: React.FC<ProjectBranchPopoverCardProps> =
             disabled={busy}
             className="h-6 min-w-0 flex-1 select-text bg-transparent font-mono text-[11px] text-foreground placeholder:text-muted-foreground/75 focus:outline-none"
           />
+          {onAttachWorktree ? (
+            <button
+              type="button"
+              data-slot="branch-parallel-create-btn"
+              disabled={busy || !newBranchName.trim()}
+              title="新建分支目录并与现有目录并列挂载"
+              onClick={async () => {
+                const branch = newBranchName.trim();
+                if (!branch || busy) return;
+                await onAttachWorktree(mount, { createBranch: branch });
+                setNewBranchName('');
+                onClose?.();
+              }}
+              className={cn(
+                'inline-flex h-6 shrink-0 items-center gap-0.5 rounded-sm px-1.5 text-[11px] font-medium tx-fast cursor-pointer disabled:pointer-events-none disabled:opacity-45',
+                newBranchName.trim()
+                  ? 'border border-primary/30 bg-card text-primary hover:bg-primary/10'
+                  : 'text-muted-foreground',
+              )}
+            >
+              <Plus className="size-3" strokeWidth={1.9} />
+              <span>并列</span>
+            </button>
+          ) : null}
           <button
             type="submit"
             disabled={busy || !newBranchName.trim()}
+            title="新建分支目录并切换当前挂载"
             className={cn(
               'inline-flex h-6 shrink-0 items-center gap-1 rounded-sm px-2 text-[11px] font-medium tx-fast cursor-pointer disabled:pointer-events-none disabled:opacity-45',
               newBranchName.trim()
@@ -609,6 +697,7 @@ export const ProjectCommandPopoverBody: React.FC<ProjectCommandPopoverBodyProps>
   onToggleWorktree,
   onCloseWorktree,
   onSwitchWorktree,
+  onAttachWorktree,
   allowCreateBranch = true,
   missingMounts = [],
   forceConflict = null,
@@ -633,20 +722,41 @@ export const ProjectCommandPopoverBody: React.FC<ProjectCommandPopoverBodyProps>
     () => projectSelection(registeredRepos, draftRepoIds, isSessionMode ? mounts : null),
     [draftRepoIds, isSessionMode, mounts, registeredRepos],
   );
+  const mountedTargetPaths = React.useMemo(
+    () =>
+      mounts
+        .filter((m) => m.status !== 'detached')
+        .map((m) => m.activeTargetPath || m.originRootPath)
+        .filter(Boolean),
+    [mounts],
+  );
   const allRows = React.useMemo<CommandRepoRow[]>(() => {
     const rows: CommandRepoRow[] = [];
+    const linkedCountByRepo = new Map<string, number>();
+    if (selection.linked) {
+      for (const { repoId } of selection.linked) {
+        if (!repoId) continue;
+        linkedCountByRepo.set(repoId, (linkedCountByRepo.get(repoId) ?? 0) + 1);
+      }
+    }
     function append(repoId: string, checked: boolean, matchedMount?: ProjectMount__Output) {
       const repo = selection.byId.get(repoId);
       if (!repo && !matchedMount) return;
       const rawPath = matchedMount?.activeTargetPath || matchedMount?.originRootPath || repo?.originRootPath || '';
+      const isCoexistingMount = Boolean(
+        matchedMount && repoId && (linkedCountByRepo.get(repoId) ?? 0) > 1,
+      );
       rows.push({
         repoId,
-        displayName: repo?.displayName || matchedMount?.mountAlias || '',
+        displayName: isCoexistingMount
+          ? matchedMount?.mountAlias || repo?.displayName || ''
+          : repo?.displayName || matchedMount?.mountAlias || '',
         rawPath,
         shortPath: formatShortDisplayPath(rawPath),
         checked,
         matchedMount,
         branchLabel: matchedMount?.activeWorktreeBranch || undefined,
+        isCoexistingMount,
         isMissing: matchedMount?.status === 'missing',
       });
     }
@@ -790,11 +900,13 @@ export const ProjectCommandPopoverBody: React.FC<ProjectCommandPopoverBodyProps>
         wtList={wtList}
         loadingWt={Boolean(row.matchedMount && loadingWtMountId === row.matchedMount.mountId)}
         allowCreateBranch={allowCreateBranch}
+        mountedTargetPaths={mountedTargetPaths}
         onHover={setFocusedIndex}
         onToggleRepo={onToggleRepo}
         onToggleWorktree={onToggleWorktree}
         onCloseBranchPopover={closeBranchPopover}
         onSwitchWorktree={onSwitchWorktree}
+        onAttachWorktree={onAttachWorktree}
         onOpenProjectSettings={onOpenProjectSettings}
         onCloseMain={onClose}
       />

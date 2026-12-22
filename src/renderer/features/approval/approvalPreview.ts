@@ -19,19 +19,57 @@ export interface ApprovalPreview {
 }
 
 /**
+ * `request_project_mount` 审批请求中的单条受影响项目/工作目录明细。
+ */
+export interface ProjectMountApprovalItem {
+  /** 关联的已登记仓库 ID（若有）。 */
+  readonly repoId?: string;
+  /** 关联的活跃挂载点 ID（卸载场景提供）。 */
+  readonly mountId?: string;
+  /** 展示名称（仓库名或挂载别名）。 */
+  readonly displayName: string;
+  /** 脱敏后的原始物理路径（绝不暴露内部 `p/<hash>` 投影路径）。 */
+  readonly originRootPath: string;
+  /** 新建并行独立工作目录时的目标分支名。 */
+  readonly createBranch?: string;
+  /** 指定的已有独立工作目录路径（已脱敏）。 */
+  readonly targetWorktreePath?: string;
+  /** 现有独立工作目录所处分支名。 */
+  readonly activeWorktreeBranch?: string;
+  /** 是否指向独立工作目录。 */
+  readonly isWorktree?: boolean;
+}
+
+/**
  * `request_project_mount` 审批请求的语义化解析结果。
  */
 export interface ProjectMountApprovalMeta {
-  /** 挂载操作类型：`attach` / `detach` / `switch_worktree`。 */
-  readonly action: 'attach' | 'detach' | 'switch_worktree' | 'unknown';
-  /** 中文动作标题（如「AI 申请挂载项目」「AI 申请切换 Worktree」「AI 申请移出挂载」）。 */
+  /** 挂载操作类型。 */
+  readonly action:
+    | 'attach'
+    | 'batch_attach'
+    | 'attach_workspace'
+    | 'detach'
+    | 'batch_detach'
+    | 'detach_workspace'
+    | 'switch_worktree'
+    | 'unknown';
+  /** 中文动作标题（严格遵循 `spec/0007` L1 自然语言口径）。 */
   readonly actionTitle: string;
-  /** 目标仓库显示名称或挂载别名。 */
+  /** 目标仓库、工作区或批量摘要展示名称。 */
   readonly repoDisplayName: string;
-  /** 目标仓库的原始物理路径（绝不暴露内部 `p/<hash>` 投影路径）。 */
+  /** 单项操作时的原始物理路径（绝不暴露内部 `p/<hash>` 投影路径）。 */
   readonly originRootPath: string;
-  /** 切换或新建 Worktree 时的目标分支或路径说明。 */
+  /** 切换或新建独立工作目录时的目标分支或路径说明。 */
   readonly worktreeDetail: string;
+  /** 批量/工作区挂载或卸载场景下的受影响明细列表（所有路径均已脱敏）。 */
+  readonly items: readonly ProjectMountApprovalItem[];
+  /** 工作区预设名称（若涉及虚拟工作区）。 */
+  readonly workspaceName: string;
+  /** 是否为清空当前虚拟项目全部挂载。 */
+  readonly clearAll: boolean;
+  /** 因已挂载而自动幂等跳过的已有仓库数量。 */
+  readonly skippedExistingCount: number;
   /** AI 提供的申请理由。 */
   readonly reason: string;
   /** 脱敏后的格式化 JSON 预览（已剥离任何内部 `p/<hash>` 路径）。 */
@@ -40,10 +78,74 @@ export interface ProjectMountApprovalMeta {
 
 const VIRTUAL_PROJECTION_PATTERN = /[^\s"'`]*[\\/]\.verdor[\\/]daemon[\\/]p[\\/][a-f0-9]+(?:[\\/][^\s"'`]*)?/gi;
 
+const KNOWN_MOUNT_ACTIONS = new Set<ProjectMountApprovalMeta['action']>([
+  'attach',
+  'batch_attach',
+  'attach_workspace',
+  'detach',
+  'batch_detach',
+  'detach_workspace',
+  'switch_worktree',
+]);
+
 // 绝不向用户直接暴露内部 `p/<hash>` 投影路径。
 function sanitizeProjectionPath(raw: string): string {
   if (!raw) return '';
   return raw.replace(VIRTUAL_PROJECTION_PATTERN, '[虚拟项目空间]');
+}
+
+function parseMountApprovalItems(
+  rawItems: unknown,
+  registeredRepos: readonly RegisteredRepo__Output[],
+  mounts: readonly ProjectMount__Output[],
+): ProjectMountApprovalItem[] {
+  if (!Array.isArray(rawItems)) return [];
+  const out: ProjectMountApprovalItem[] = [];
+  for (const entry of rawItems) {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+    const rec = entry as Record<string, unknown>;
+    const repoId = String(rec.repo_id ?? rec.repoId ?? '').trim();
+    const mountId = String(rec.mount_id ?? rec.mountId ?? '').trim();
+    const matchedMount = mountId ? mounts.find((m) => m.mountId === mountId) : undefined;
+    const effectiveRepoId = repoId || matchedMount?.repoId || '';
+    const matchedRepo = effectiveRepoId
+      ? registeredRepos.find((r) => r.repoId === effectiveRepoId)
+      : undefined;
+
+    const displayName =
+      String(rec.display_name ?? rec.displayName ?? rec.mount_alias ?? rec.mountAlias ?? '').trim() ||
+      matchedRepo?.displayName ||
+      matchedMount?.mountAlias ||
+      (effectiveRepoId ? `项目 ${effectiveRepoId.slice(0, 8)}` : mountId || '目标项目');
+    const originRootPath = sanitizeProjectionPath(
+      String(rec.origin_root_path ?? rec.originRootPath ?? '').trim() ||
+        matchedRepo?.originRootPath ||
+        matchedMount?.originRootPath ||
+        '',
+    );
+    const createBranch = String(rec.create_branch ?? rec.createBranch ?? '').trim();
+    const targetWorktreePath = sanitizeProjectionPath(
+      String(rec.target_worktree_path ?? rec.targetWorktreePath ?? '').trim(),
+    );
+    const activeWorktreeBranch = String(
+      rec.active_worktree_branch ?? rec.activeWorktreeBranch ?? matchedMount?.activeWorktreeBranch ?? '',
+    ).trim();
+    const isWorktree = Boolean(
+      rec.is_worktree ?? rec.isWorktree ?? matchedMount?.isWorktree ?? createBranch ?? targetWorktreePath,
+    );
+
+    out.push({
+      ...(effectiveRepoId ? { repoId: effectiveRepoId } : {}),
+      ...(mountId ? { mountId } : {}),
+      displayName,
+      originRootPath,
+      ...(createBranch ? { createBranch } : {}),
+      ...(targetWorktreePath ? { targetWorktreePath } : {}),
+      ...(activeWorktreeBranch ? { activeWorktreeBranch } : {}),
+      ...(isWorktree ? { isWorktree: true } : {}),
+    });
+  }
+  return out;
 }
 
 /**
@@ -51,7 +153,8 @@ function sanitizeProjectionPath(raw: string): string {
  *
  * @remarks
  * 关联 `registeredRepos` 与当前项目 `mounts` 解析仓库展示名和原始物理路径，
- * 确保绝不向用户展示内部 `~/.verdor/daemon/p/<hash>` 投影路径。
+ * 支持单仓、批量挂载/卸载、虚拟工作区一键挂载/移出/清空以及同仓并列新建分支目录审批，
+ * 并确保绝不向用户展示内部 `~/.verdor/daemon/p/<hash>` 投影路径。
  */
 export function parseProjectMountApproval(
   approval: PendingApproval__Output,
@@ -75,11 +178,10 @@ export function parseProjectMountApproval(
     }
   }
 
-  const rawAction = String(rec.action ?? '').trim().toLowerCase();
-  const action: ProjectMountApprovalMeta['action'] =
-    rawAction === 'attach' || rawAction === 'detach' || rawAction === 'switch_worktree'
-      ? rawAction
-      : 'unknown';
+  const rawAction = String(rec.action ?? '').trim().toLowerCase() as ProjectMountApprovalMeta['action'];
+  const action: ProjectMountApprovalMeta['action'] = KNOWN_MOUNT_ACTIONS.has(rawAction)
+    ? rawAction
+    : 'unknown';
 
   const repoId = String(rec.repo_id ?? rec.repoId ?? '').trim();
   const mountId = String(rec.mount_id ?? rec.mountId ?? '').trim();
@@ -88,9 +190,16 @@ export function parseProjectMountApproval(
   ).trim();
   const createBranch = String(rec.create_branch ?? rec.createBranch ?? '').trim();
   const resetToOrigin = Boolean(rec.reset_to_origin ?? rec.resetToOrigin);
+  const workspaceName = String(rec.workspace_name ?? rec.workspaceName ?? '').trim();
+  const clearAll = Boolean(rec.clear_all ?? rec.clearAll);
+  const rawSkipped = Number(rec.skipped_existing_count ?? rec.skippedExistingCount ?? 0);
+  const skippedExistingCount = Number.isFinite(rawSkipped) && rawSkipped > 0 ? Math.floor(rawSkipped) : 0;
   const reason = sanitizeProjectionPath(
     String(rec.reason ?? '').trim() || (approval.reason || '').trim(),
   );
+
+  const items = parseMountApprovalItems(rec.items, registeredRepos, mounts);
+  const hasItemCreateBranch = items.some((it) => Boolean(it.createBranch));
 
   const matchedMount = mountId ? mounts.find((m) => m.mountId === mountId) : undefined;
   const effectiveRepoId = repoId || matchedMount?.repoId || '';
@@ -98,22 +207,70 @@ export function parseProjectMountApproval(
     ? registeredRepos.find((r) => r.repoId === effectiveRepoId)
     : undefined;
 
-  const repoDisplayName =
+  const singleDisplayName =
+    String(rec.display_name ?? rec.displayName ?? rec.mount_alias ?? rec.mountAlias ?? '').trim() ||
     matchedRepo?.displayName ||
     matchedMount?.mountAlias ||
     (effectiveRepoId ? `项目 ${effectiveRepoId.slice(0, 8)}` : mountId || '目标项目');
 
-  const originRootPath = sanitizeProjectionPath(
-    matchedRepo?.originRootPath || matchedMount?.originRootPath || '',
-  );
+  let repoDisplayName = singleDisplayName;
+  if (action === 'attach_workspace') {
+    repoDisplayName = workspaceName
+      ? `${workspaceName}${items.length > 0 ? `（${items.length} 项）` : ''}`
+      : items.length > 0
+        ? `虚拟工作区（${items.length} 项）`
+        : '虚拟工作区';
+  } else if (action === 'detach_workspace') {
+    if (clearAll) {
+      repoDisplayName = items.length > 0 ? `全部 ${items.length} 个已关联项目` : '全部已关联项目';
+    } else {
+      repoDisplayName = workspaceName
+        ? `${workspaceName}${items.length > 0 ? `（${items.length} 项）` : ''}`
+        : items.length > 0
+          ? `虚拟工作区（${items.length} 项）`
+          : '虚拟工作区';
+    }
+  } else if ((action === 'batch_attach' || action === 'batch_detach') && items.length > 0) {
+    repoDisplayName =
+      items.length === 1
+        ? items[0]!.displayName
+        : `${items[0]!.displayName} 等 ${items.length} 项`;
+  }
+
+  const originRootPath =
+    items.length > 1
+      ? ''
+      : sanitizeProjectionPath(
+          String(rec.origin_root_path ?? rec.originRootPath ?? '').trim() ||
+            matchedRepo?.originRootPath ||
+            matchedMount?.originRootPath ||
+            items[0]?.originRootPath ||
+            '',
+        );
 
   let actionTitle = 'AI 申请变更项目挂载';
   if (action === 'attach') {
-    actionTitle = 'AI 申请挂载项目';
+    actionTitle = createBranch
+      ? 'AI 申请新建分支工作目录并挂载'
+      : targetWorktreePath
+        ? 'AI 申请挂载独立工作目录'
+        : 'AI 申请挂载项目';
+  } else if (action === 'batch_attach') {
+    actionTitle = hasItemCreateBranch || createBranch
+      ? 'AI 申请批量创建分支目录并挂载'
+      : 'AI 申请批量挂载项目';
+  } else if (action === 'attach_workspace') {
+    actionTitle = createBranch
+      ? 'AI 申请按工作区并行新建分支目录'
+      : 'AI 申请挂载虚拟工作区';
   } else if (action === 'switch_worktree') {
     actionTitle = 'AI 申请切换独立工作目录';
   } else if (action === 'detach') {
     actionTitle = 'AI 申请移出挂载';
+  } else if (action === 'batch_detach') {
+    actionTitle = 'AI 申请批量移出挂载';
+  } else if (action === 'detach_workspace') {
+    actionTitle = clearAll ? 'AI 申请清空全部项目挂载' : 'AI 申请移出虚拟工作区';
   }
 
   let worktreeDetail = '';
@@ -125,10 +282,18 @@ export function parseProjectMountApproval(
     } else if (targetWorktreePath) {
       worktreeDetail = `切换至独立工作目录：${sanitizeProjectionPath(targetWorktreePath)}`;
     }
+  } else if (action === 'attach' || action === 'attach_workspace') {
+    if (createBranch) {
+      worktreeDetail = `并列新建分支目录：${createBranch}`;
+    } else if (targetWorktreePath) {
+      worktreeDetail = `并列挂载独立目录：${sanitizeProjectionPath(targetWorktreePath)}`;
+    }
   }
 
   const sanitizedObj: Record<string, unknown> = {
     action: rawAction || 'unknown',
+    ...(workspaceName ? { workspace_name: workspaceName } : {}),
+    ...(clearAll ? { clear_all: true } : {}),
     ...(repoDisplayName ? { repository: repoDisplayName } : {}),
     ...(originRootPath ? { origin_root_path: originRootPath } : {}),
     ...(createBranch ? { create_branch: createBranch } : {}),
@@ -136,6 +301,17 @@ export function parseProjectMountApproval(
       ? { target_worktree_path: sanitizeProjectionPath(targetWorktreePath) }
       : {}),
     ...(resetToOrigin ? { reset_to_origin: true } : {}),
+    ...(items.length > 0
+      ? {
+          items: items.map((it) => ({
+            repository: it.displayName,
+            ...(it.createBranch ? { create_branch: it.createBranch } : {}),
+            ...(it.activeWorktreeBranch ? { branch: it.activeWorktreeBranch } : {}),
+            ...(it.originRootPath ? { origin_root_path: it.originRootPath } : {}),
+          })),
+        }
+      : {}),
+    ...(skippedExistingCount > 0 ? { skipped_existing_count: skippedExistingCount } : {}),
     ...(reason ? { reason } : {}),
   };
   const sanitizedPretty = JSON.stringify(sanitizedObj, null, 2);
@@ -146,6 +322,10 @@ export function parseProjectMountApproval(
     repoDisplayName,
     originRootPath,
     worktreeDetail,
+    items,
+    workspaceName,
+    clearAll,
+    skippedExistingCount,
     reason,
     sanitizedPrettyInput:
       sanitizedPretty.length <= 600 ? sanitizedPretty : `${sanitizedPretty.slice(0, 600)}\n…`,

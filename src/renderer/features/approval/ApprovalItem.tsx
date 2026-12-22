@@ -379,6 +379,30 @@ export function ApprovalItem({
   const isCollapsing = converging?.phase === 'collapsing';
   const isRim = variant === 'rim';
 
+  const isDetachMountAction =
+    mountApproval?.action === 'detach' ||
+    mountApproval?.action === 'batch_detach' ||
+    mountApproval?.action === 'detach_workspace';
+  const isWorkspaceMountAction =
+    mountApproval?.action === 'attach_workspace' ||
+    mountApproval?.action === 'detach_workspace';
+  const isWorktreeMountAction =
+    mountApproval?.action === 'switch_worktree' ||
+    Boolean(mountApproval?.worktreeDetail);
+  const showMountItemsList = Boolean(
+    mountApproval &&
+      (mountApproval.items.length > 1 ||
+        mountApproval.action === 'batch_attach' ||
+        mountApproval.action === 'attach_workspace' ||
+        mountApproval.action === 'batch_detach' ||
+        mountApproval.action === 'detach_workspace') &&
+      mountApproval.items.length > 0,
+  );
+  const visibleMountItems = showMountItemsList ? mountApproval!.items.slice(0, 6) : [];
+  const overflowMountItemsCount = showMountItemsList
+    ? Math.max(0, mountApproval!.items.length - visibleMountItems.length)
+    : 0;
+
   const actionBodyContent = askQuestionMeta ? (
     <AskUserQuestionCard
       parsed={askQuestionMeta}
@@ -408,21 +432,23 @@ export function ApprovalItem({
                   aria-hidden="true"
                   className={cn(
                     'inline-flex size-6 shrink-0 items-center justify-center rounded-md',
-                    mountApproval.action === 'detach' || expandsParentScope
+                    isDetachMountAction || expandsParentScope
                       ? 'bg-amber/12 text-amber'
                       : 'bg-primary/12 text-primary',
                   )}
                 >
-                  {mountApproval.action === 'switch_worktree' ? (
-                    <GitBranch className="size-3.5" strokeWidth={1.75} />
-                  ) : mountApproval.action === 'detach' ? (
+                  {isDetachMountAction ? (
                     <FolderMinus className="size-3.5" strokeWidth={1.75} />
+                  ) : isWorkspaceMountAction ? (
+                    <Layers className="size-3.5" strokeWidth={1.75} />
+                  ) : isWorktreeMountAction ? (
+                    <GitBranch className="size-3.5" strokeWidth={1.75} />
                   ) : (
                     <FolderPlus className="size-3.5" strokeWidth={1.75} />
                   )}
                 </span>
                 <span>{headerTitle}</span>
-                <StatusMicroBadge tone={expandsParentScope ? 'amber' : 'primary'}>
+                <StatusMicroBadge tone={expandsParentScope || isDetachMountAction ? 'amber' : 'primary'}>
                   {mountApproval.repoDisplayName}
                 </StatusMicroBadge>
                 {mountApproval.worktreeDetail ? (
@@ -433,7 +459,7 @@ export function ApprovalItem({
               </div>
             ) : (
               <div className="flex flex-wrap items-center gap-1.5 text-[12px]">
-                <StatusMicroBadge tone={expandsParentScope ? 'amber' : 'primary'}>
+                <StatusMicroBadge tone={expandsParentScope || isDetachMountAction ? 'amber' : 'primary'}>
                   {mountApproval.repoDisplayName}
                 </StatusMicroBadge>
                 {mountApproval.worktreeDetail ? (
@@ -443,7 +469,53 @@ export function ApprovalItem({
                 ) : null}
               </div>
             )}
-            {mountApproval.originRootPath ? (
+            {showMountItemsList ? (
+              <ul
+                data-slot="approval-mount-items"
+                className={cn(
+                  'space-y-1 text-[11.5px]',
+                  !isRim && 'rounded-lg border border-border bg-muted/35 px-2.5 py-2',
+                )}
+              >
+                {visibleMountItems.map((item, idx) => {
+                  const branchTag = item.createBranch || item.activeWorktreeBranch || '';
+                  return (
+                    <li
+                      key={`${item.mountId || item.repoId || item.displayName}-${branchTag}-${idx}`}
+                      data-slot="approval-mount-item-row"
+                      className="flex min-w-0 items-center justify-between gap-2"
+                    >
+                      <div className="flex min-w-0 items-center gap-1.5">
+                        <span className="truncate font-medium text-foreground">
+                          {item.displayName}
+                        </span>
+                        {branchTag ? (
+                          <span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-muted px-1.5 py-0.5 font-mono text-[10.5px] text-muted-foreground">
+                            <GitBranch className="size-2.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                            <span className="max-w-[120px] truncate">
+                              {item.createBranch ? `新建 ${item.createBranch}` : branchTag}
+                            </span>
+                          </span>
+                        ) : null}
+                      </div>
+                      {item.originRootPath ? (
+                        <span
+                          className="min-w-0 max-w-[46%] truncate font-mono text-[10.5px] text-muted-foreground select-text"
+                          title={item.originRootPath}
+                        >
+                          {item.originRootPath}
+                        </span>
+                      ) : null}
+                    </li>
+                  );
+                })}
+                {overflowMountItemsCount > 0 ? (
+                  <li className="text-[11px] text-muted-foreground">
+                    另有 {overflowMountItemsCount} 个项目未展开
+                  </li>
+                ) : null}
+              </ul>
+            ) : mountApproval.originRootPath ? (
               <div
                 data-slot="approval-origin-path"
                 className={cn(
@@ -454,6 +526,11 @@ export function ApprovalItem({
               >
                 {mountApproval.originRootPath}
               </div>
+            ) : null}
+            {mountApproval.skippedExistingCount > 0 ? (
+              <p className="text-[11px] text-muted-foreground">
+                另有 {mountApproval.skippedExistingCount} 个已关联项目将自动跳过。
+              </p>
             ) : null}
             <p className="text-[12px] leading-relaxed text-muted-foreground">
               {mountApproval.reason || 'AI 申请调整当前对话关联的项目文件夹，确认后将立即生效。'}
@@ -730,10 +807,12 @@ export function ApprovalItem({
           <DockedRimRow className="shrink-0 py-1.5 text-[11.5px]">
           <div className="flex min-w-0 flex-wrap items-center gap-1.5">
             {mountApproval ? (
-              mountApproval.action === 'switch_worktree' ? (
-                <GitBranch className="size-3.5 shrink-0 text-primary" strokeWidth={1.8} aria-hidden="true" />
-              ) : mountApproval.action === 'detach' ? (
+              isDetachMountAction ? (
                 <FolderMinus className="size-3.5 shrink-0 text-amber" strokeWidth={1.8} aria-hidden="true" />
+              ) : isWorkspaceMountAction ? (
+                <Layers className="size-3.5 shrink-0 text-primary" strokeWidth={1.8} aria-hidden="true" />
+              ) : isWorktreeMountAction ? (
+                <GitBranch className="size-3.5 shrink-0 text-primary" strokeWidth={1.8} aria-hidden="true" />
               ) : (
                 <FolderPlus className="size-3.5 shrink-0 text-primary" strokeWidth={1.8} aria-hidden="true" />
               )
