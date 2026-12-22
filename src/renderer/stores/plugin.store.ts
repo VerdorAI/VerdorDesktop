@@ -538,4 +538,20 @@ export const usePluginStore = create<PluginStoreState>((set, get) => ({
     }
     return client.suggestPluginCommitMessage(req);
   },
+
+  getPluginSecretStatus: async (req) => {
+    const client = getVerdorClient();
+    if (typeof client.getPluginSecretStatus !== 'function') {
+      return { keys: [], unimplemented: true };
+    }
+    return client.getPluginSecretStatus(req);
+  },
+
+  setPluginSecrets: async (req) => {
+    const client = getVerdorClient();
+    if (typeof client.setPluginSecrets !== 'function') {
+      throw new Error('当前连接的设备服务暂不支持扩展凭据配置');
+    }
+    return client.setPluginSecrets(req);
+  },
 }));

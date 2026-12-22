@@ -19,6 +19,7 @@ import {
   normalizePluginActionApproval,
   normalizePluginInfo,
   normalizePluginMentionCandidate,
+  normalizePluginSecretKeyStatus,
   normalizePluginSlashCommandDescriptor,
   normalizePluginTone,
   normalizePluginViewDocument,
@@ -32,6 +33,8 @@ import {
   type DaemonBrowserImportCookiesResult,
   type ExternalPluginInspectionDto,
   type GetMarketItemInput,
+  type GetPluginSecretStatusInput,
+  type GetPluginSecretStatusResult,
   type GetPluginViewInput,
   type GetPluginViewResult,
   type InspectExternalPluginInput,
@@ -74,6 +77,8 @@ import {
   type ScanLocalExternalPluginsResult,
   type SearchMarketInput,
   type SearchMarketResult,
+  type SetPluginSecretsInput,
+  type SetPluginSecretsResult,
   type SetPluginTrustInput,
   type SuggestPluginCommitMessageInput,
   type SuggestPluginCommitMessageResult,
@@ -915,5 +920,49 @@ export async function suggestPluginCommitMessageViaConnect(
     subject: raw.subject ?? '',
     body: raw.body ?? '',
     errorMessage: raw.errorMessage ?? '',
+  };
+}
+
+/** 查询插件声明的 `secret:<key>` 隔离凭据配置状态（绝不返回明文）。 @internal */
+export async function getPluginSecretStatusViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req: GetPluginSecretStatusInput,
+): Promise<GetPluginSecretStatusResult> {
+  if (!endpoint.baseUrl) return { keys: [] };
+  try {
+    const raw = await invokeConnectUnary<
+      { pluginId: string; workspaceRoot: string },
+      { keys?: unknown[] }
+    >(endpoint, 'verdor.core.v1.PluginService', 'GetPluginSecretStatus', {
+      pluginId: req.pluginId.trim(),
+      workspaceRoot: req.workspaceRoot?.trim() ?? '',
+    });
+    return {
+      keys: Array.isArray(raw.keys) ? raw.keys.map(normalizePluginSecretKeyStatus) : [],
+    };
+  } catch (err) {
+    if (isUnimplementedConnectError(err)) {
+      return { keys: [], unimplemented: true };
+    }
+    throw err;
+  }
+}
+
+/** 原子写入或清除插件声明的 `secret:<key>` 隔离凭据（Write-Only）。 @internal */
+export async function setPluginSecretsViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req: SetPluginSecretsInput,
+): Promise<SetPluginSecretsResult> {
+  const raw = await invokeConnectUnary<
+    Record<string, unknown>,
+    { keys?: unknown[] }
+  >(endpoint, 'verdor.core.v1.PluginService', 'SetPluginSecrets', {
+    pluginId: req.pluginId.trim(),
+    workspaceRoot: req.workspaceRoot?.trim() ?? '',
+    setValues: req.setValues ? { ...req.setValues } : {},
+    deleteKeys: req.deleteKeys ? [...req.deleteKeys] : [],
+  });
+  return {
+    keys: Array.isArray(raw.keys) ? raw.keys.map(normalizePluginSecretKeyStatus) : [],
   };
 }

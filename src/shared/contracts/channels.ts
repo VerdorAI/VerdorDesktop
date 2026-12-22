@@ -389,6 +389,10 @@ export const IPC_INVOKE = {
   pluginResolveMention: 'verdor:plugin:resolve-mention',
   /** PluginService：请求插件基于受限暂存区 Diff 生成提交说明草稿。 */
   pluginSuggestCommitMessage: 'verdor:plugin:suggest-commit-message',
+  /** PluginService：查询指定插件声明的 `secret:<key>` 凭据配置状态（绝不返回明文）。 */
+  pluginGetSecretStatus: 'verdor:plugin:get-secret-status',
+  /** PluginService：原子写入或清除指定插件声明的 `secret:<key>` 隔离凭据。 */
+  pluginSetSecrets: 'verdor:plugin:set-secrets',
 
   /** ProjectService：向「设置 → 项目库」登记合法本地仓库目录。 */
   projectRegisterRepo: 'verdor:project:register-repo',

@@ -12,6 +12,7 @@ import {
   normalizePluginActionApproval,
   normalizePluginInfo,
   normalizePluginMentionCandidate,
+  normalizePluginSecretKeyStatus,
   normalizePluginSlashCommandDescriptor,
   normalizePluginTone,
   normalizePluginViewDocument,
@@ -25,6 +26,8 @@ import {
   type DaemonBrowserImportCookiesResult,
   type ExternalPluginInspectionDto,
   type GetMarketItemInput,
+  type GetPluginSecretStatusInput,
+  type GetPluginSecretStatusResult,
   type GetPluginViewInput,
   type GetPluginViewResult,
   type InspectExternalPluginInput,
@@ -66,6 +69,8 @@ import {
   type ScanLocalExternalPluginsResult,
   type SearchMarketInput,
   type SearchMarketResult,
+  type SetPluginSecretsInput,
+  type SetPluginSecretsResult,
   type SetPluginTrustInput,
   type SuggestPluginCommitMessageInput,
   type SuggestPluginCommitMessageResult,
@@ -1234,6 +1239,76 @@ export class PluginRpcService {
             subject: res?.subject ?? '',
             body: res?.body ?? '',
             errorMessage: res?.errorMessage ?? '',
+          });
+        },
+      );
+    });
+  }
+
+  /**
+   * 查询指定插件声明的 `secret:<key>` 隔离凭据配置状态（绝不返回明文）。
+   */
+  public getPluginSecretStatus(
+    req: GetPluginSecretStatusInput,
+    nodeId?: string,
+  ): Promise<GetPluginSecretStatusResult> {
+    const conn = this.pool.get(nodeId);
+    if (!conn) {
+      return Promise.resolve({ keys: [] });
+    }
+    return new Promise((resolve, reject) => {
+      conn.plugin.getPluginSecretStatus(
+        {
+          pluginId: req.pluginId.trim(),
+          workspaceRoot: req.workspaceRoot?.trim() ?? '',
+        },
+        conn.buildMetadata(),
+        conn.buildCallOptions(PLUGIN_RPC_TIMEOUT_MS),
+        (err, res) => {
+          if (err) {
+            if (err.code === grpc.status.UNIMPLEMENTED) {
+              resolve({ keys: [], unimplemented: true });
+              return;
+            }
+            reject(formatGrpcError(err));
+            return;
+          }
+          resolve({
+            keys: (res?.keys ?? []).map(normalizePluginSecretKeyStatus),
+          });
+        },
+      );
+    });
+  }
+
+  /**
+   * 原子写入或清除指定插件声明的 `secret:<key>` 隔离凭据（Write-Only，绝不回传明文）。
+   */
+  public setPluginSecrets(
+    req: SetPluginSecretsInput,
+    nodeId?: string,
+  ): Promise<SetPluginSecretsResult> {
+    const conn = this.pool.get(nodeId);
+    if (!conn) {
+      return Promise.reject(new Error('Not connected to VerdorDaemon'));
+    }
+    return new Promise((resolve, reject) => {
+      conn.plugin.setPluginSecrets(
+        {
+          pluginId: req.pluginId.trim(),
+          workspaceRoot: req.workspaceRoot?.trim() ?? '',
+          setValues: req.setValues ? { ...req.setValues } : {},
+          deleteKeys: req.deleteKeys ? [...req.deleteKeys] : [],
+        },
+        conn.buildMetadata(),
+        conn.buildCallOptions(PLUGIN_RPC_TIMEOUT_MS),
+        (err, res) => {
+          if (err) {
+            reject(formatGrpcError(err));
+            return;
+          }
+          resolve({
+            keys: (res?.keys ?? []).map(normalizePluginSecretKeyStatus),
           });
         },
       );

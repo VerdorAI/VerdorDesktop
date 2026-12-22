@@ -14,6 +14,7 @@ import type {
   CompletePluginMentionInput,
   DaemonBrowserCookieEntry,
   GetMarketItemInput,
+  GetPluginSecretStatusInput,
   GetPluginViewInput,
   InspectExternalPluginInput,
   InspectMarketItemInput,
@@ -33,6 +34,7 @@ import type {
   ResolvePluginMentionInput,
   ScanLocalExternalPluginsInput,
   SearchMarketInput,
+  SetPluginSecretsInput,
   SetPluginTrustInput,
   SuggestPluginCommitMessageInput,
   UninstallPluginInput,
@@ -111,4 +113,8 @@ export const pluginApi: PluginPreloadApi = {
     ipcRenderer.invoke(IPC_INVOKE.pluginResolveMention, req),
   suggestPluginCommitMessage: (req: SuggestPluginCommitMessageInput) =>
     ipcRenderer.invoke(IPC_INVOKE.pluginSuggestCommitMessage, req),
+  getPluginSecretStatus: (req: GetPluginSecretStatusInput) =>
+    ipcRenderer.invoke(IPC_INVOKE.pluginGetSecretStatus, req),
+  setPluginSecrets: (req: SetPluginSecretsInput) =>
+    ipcRenderer.invoke(IPC_INVOKE.pluginSetSecrets, req),
 };

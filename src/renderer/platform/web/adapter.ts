@@ -124,6 +124,8 @@ import type {
   GetGitCommitFileDiffInput,
   GetGitStatusResponse__Output,
   GetIdentityResponse__Output,
+  GetPluginSecretStatusInput,
+  GetPluginSecretStatusResult,
   GetPluginViewInput,
   GetPluginViewResult,
   GetSessionSnapshotResponse__Output,
@@ -214,6 +216,8 @@ import type {
   UpsertSessionRightSideStateInput,
   UpsertSessionRightSideStateResult,
   UpsertTagDefinitionInput,
+  SetPluginSecretsInput,
+  SetPluginSecretsResult,
   SetPluginTrustInput,
   SetProviderAuthInput,
   SetProviderAuthResponse__Output,
@@ -1605,6 +1609,14 @@ export class WebConnectAdapter implements VerdorClient {
     req: SuggestPluginCommitMessageInput,
   ): Promise<SuggestPluginCommitMessageResult> {
     return pluginRpc.suggestPluginCommitMessageViaConnect(this.getEndpointConfig(), req);
+  }
+
+  getPluginSecretStatus(req: GetPluginSecretStatusInput): Promise<GetPluginSecretStatusResult> {
+    return pluginRpc.getPluginSecretStatusViaConnect(this.getEndpointConfig(), req);
+  }
+
+  setPluginSecrets(req: SetPluginSecretsInput): Promise<SetPluginSecretsResult> {
+    return pluginRpc.setPluginSecretsViaConnect(this.getEndpointConfig(), req);
   }
 
   /** 获取远端节点已登录助手的订阅配额与本地用量总览。 */

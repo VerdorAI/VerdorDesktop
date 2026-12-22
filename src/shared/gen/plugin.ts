@@ -25,6 +25,8 @@ export interface ProtoGrpcType {
         ExternalPluginSourceKind: EnumTypeDefinition
         GetMarketItemRequest: MessageTypeDefinition
         GetMarketItemResponse: MessageTypeDefinition
+        GetPluginSecretStatusRequest: MessageTypeDefinition
+        GetPluginSecretStatusResponse: MessageTypeDefinition
         GetPluginViewRequest: MessageTypeDefinition
         GetPluginViewResponse: MessageTypeDefinition
         ImportCompatibilityItem: MessageTypeDefinition
@@ -79,6 +81,7 @@ export interface ProtoGrpcType {
         PluginMentionCandidateItem: MessageTypeDefinition
         PluginRightSideInfo: MessageTypeDefinition
         PluginRuntimeKind: EnumTypeDefinition
+        PluginSecretKeyStatus: MessageTypeDefinition
         PluginService: SubtypeConstructor<typeof grpc.Client, _verdor_core_v1_PluginServiceClient> & { service: _verdor_core_v1_PluginServiceDefinition }
         PluginSlashCommandDescriptor: MessageTypeDefinition
         PluginSourceKind: EnumTypeDefinition
@@ -106,6 +109,8 @@ export interface ProtoGrpcType {
         ScanLocalExternalPluginsResponse: MessageTypeDefinition
         SearchMarketRequest: MessageTypeDefinition
         SearchMarketResponse: MessageTypeDefinition
+        SetPluginSecretsRequest: MessageTypeDefinition
+        SetPluginSecretsResponse: MessageTypeDefinition
         SetPluginTrustRequest: MessageTypeDefinition
         SetPluginTrustResponse: MessageTypeDefinition
         SuggestPluginCommitMessageRequest: MessageTypeDefinition

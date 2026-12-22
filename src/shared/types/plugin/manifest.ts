@@ -14,7 +14,7 @@ import type { MarketPluginOriginDto } from './market';
 /**
  * 插件宿主运行时协议类型。
  */
-export type PluginRuntimeKindDto = 'grpc' | 'wasm' | 'mcp' | 'assets' | 'unspecified';
+export type PluginRuntimeKindDto = 'grpc' | 'wasm' | 'mcp' | 'assets' | 'builtin' | 'unspecified';
 
 /** 外部插件所属生态标识。 */
 export type ExternalPluginEcosystemDto = 'claude_code' | 'codex' | 'manifestless' | 'unspecified';
@@ -566,4 +566,40 @@ export interface SuggestPluginCommitMessageResult {
   readonly subject: string;
   readonly body: string;
   readonly errorMessage: string;
+}
+
+// ==============================
+// 通用插件隔离凭据状态与写入 DTO（design/0078）
+// ==============================
+
+/** 单个插件声明的 `secret:<key>` 凭据配置状态（永不包含明文）。 */
+export interface PluginSecretKeyStatusDto {
+  readonly key: string;
+  readonly configured: boolean;
+  readonly updatedUnixMs: number;
+}
+
+/** 查询插件隔离凭据配置状态的请求参数。 */
+export interface GetPluginSecretStatusInput {
+  readonly pluginId: string;
+  readonly workspaceRoot?: string;
+}
+
+/** 查询插件隔离凭据配置状态的响应载荷。 */
+export interface GetPluginSecretStatusResult {
+  readonly keys: readonly PluginSecretKeyStatusDto[];
+  readonly unimplemented?: boolean;
+}
+
+/** 原子写入或清除插件声明的 `secret:<key>` 凭据请求参数（Write-Only）。 */
+export interface SetPluginSecretsInput {
+  readonly pluginId: string;
+  readonly workspaceRoot?: string;
+  readonly setValues?: Readonly<Record<string, string>>;
+  readonly deleteKeys?: readonly string[];
+}
+
+/** 更新插件隔离凭据后返回的最新配置状态（永不回传明文）。 */
+export interface SetPluginSecretsResult {
+  readonly keys: readonly PluginSecretKeyStatusDto[];
 }

@@ -25,6 +25,7 @@ import type {
   PluginPermissionRiskTier,
   PluginRightSideInfoDto,
   PluginRuntimeKindDto,
+  PluginSecretKeyStatusDto,
   PluginSemanticSurface,
   PluginSemanticTone,
   PluginSlashCommandDescriptorDto,
@@ -81,6 +82,7 @@ export function normalizePluginRuntimeKind(raw: unknown): PluginRuntimeKindDto {
   if (s === 'PLUGIN_RUNTIME_KIND_WASM' || s === 'WASM' || raw === 2) return 'wasm';
   if (s === 'PLUGIN_RUNTIME_KIND_MCP' || s === 'MCP' || raw === 3) return 'mcp';
   if (s === 'PLUGIN_RUNTIME_KIND_ASSETS' || s === 'ASSETS' || raw === 4) return 'assets';
+  if (s === 'PLUGIN_RUNTIME_KIND_BUILTIN' || s === 'BUILTIN' || raw === 5) return 'builtin';
   return 'unspecified';
 }
 
@@ -707,6 +709,18 @@ export function normalizePluginMentionCandidate(raw: unknown): PluginMentionCand
     subtitle: asStr(r.subtitle),
     insertToken: asStr(r.insertToken ?? r.insert_token),
     icon: asStr(r.icon),
+  };
+}
+
+/**
+ * 将原始插件凭据键状态对象安全归一化为 {@link PluginSecretKeyStatusDto}（绝不包含明文）。
+ */
+export function normalizePluginSecretKeyStatus(raw: unknown): PluginSecretKeyStatusDto {
+  const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  return {
+    key: asStr(r.key),
+    configured: Boolean(r.configured),
+    updatedUnixMs: asNum(r.updatedUnixMs ?? r.updated_unix_ms),
   };
 }
 

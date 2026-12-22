@@ -5,6 +5,7 @@ import type {
   CompletePluginMentionInput,
   DaemonBrowserCookieEntry,
   GetMarketItemInput,
+  GetPluginSecretStatusInput,
   GetPluginViewInput,
   InspectExternalPluginInput,
   InspectMarketItemInput,
@@ -24,6 +25,7 @@ import type {
   ResolvePluginMentionInput,
   ScanLocalExternalPluginsInput,
   SearchMarketInput,
+  SetPluginSecretsInput,
   SetPluginTrustInput,
   SuggestPluginCommitMessageInput,
   UninstallPluginInput,
@@ -136,6 +138,12 @@ export function registerPluginIpc(manager: ConnectionManager): string[] {
     IPC_INVOKE.pluginSuggestCommitMessage,
     (_evt, req: SuggestPluginCommitMessageInput) => bridge.suggestPluginCommitMessage(req),
   );
+  ipcMain.handle(IPC_INVOKE.pluginGetSecretStatus, (_evt, req: GetPluginSecretStatusInput) =>
+    bridge.getPluginSecretStatus(req),
+  );
+  ipcMain.handle(IPC_INVOKE.pluginSetSecrets, (_evt, req: SetPluginSecretsInput) =>
+    bridge.setPluginSecrets(req),
+  );
 
   return [
     IPC_INVOKE.pluginPreviewLink,
@@ -167,5 +175,7 @@ export function registerPluginIpc(manager: ConnectionManager): string[] {
     IPC_INVOKE.pluginCompleteMention,
     IPC_INVOKE.pluginResolveMention,
     IPC_INVOKE.pluginSuggestCommitMessage,
+    IPC_INVOKE.pluginGetSecretStatus,
+    IPC_INVOKE.pluginSetSecrets,
   ];
 }

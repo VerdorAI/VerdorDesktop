@@ -57,6 +57,8 @@ import type {
   GetGitStatusResponse__Output,
   GetIdentityResponse__Output,
   GetMarketItemInput,
+  GetPluginSecretStatusInput,
+  GetPluginSecretStatusResult,
   GetPluginViewInput,
   GetPluginViewResult,
   GetProviderUsageDetailInput,
@@ -194,6 +196,8 @@ import type {
   SessionSummary__Output,
   SessionTagDefinition__Output,
   SetMcpServerEnabledInput,
+  SetPluginSecretsInput,
+  SetPluginSecretsResult,
   SetPluginTrustInput,
   SetProviderAuthInput,
   SetProviderAuthResponse__Output,
@@ -1653,6 +1657,22 @@ export class VerdorRpcFacade extends EventEmitter {
     nodeId?: string,
   ): Promise<SuggestPluginCommitMessageResult> {
     return this.pluginService.suggestPluginCommitMessage(req, nodeId);
+  }
+
+  /** 查询插件声明的 `secret:<key>` 隔离凭据配置状态，详见 {@link PluginRpcService.getPluginSecretStatus}。 */
+  public getPluginSecretStatus(
+    req: GetPluginSecretStatusInput,
+    nodeId?: string,
+  ): Promise<GetPluginSecretStatusResult> {
+    return this.pluginService.getPluginSecretStatus(req, nodeId);
+  }
+
+  /** 原子写入或清除插件隔离凭据，详见 {@link PluginRpcService.setPluginSecrets}。 */
+  public setPluginSecrets(
+    req: SetPluginSecretsInput,
+    nodeId?: string,
+  ): Promise<SetPluginSecretsResult> {
+    return this.pluginService.setPluginSecrets(req, nodeId);
   }
 
   /** 向项目库登记本机目录，详见 {@link ProjectRpcService.registerRepo}。 */

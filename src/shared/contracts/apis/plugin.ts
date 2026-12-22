@@ -15,6 +15,8 @@ import type {
   DaemonBrowserImportCookiesResult,
   ExternalPluginInspectionDto,
   GetMarketItemInput,
+  GetPluginSecretStatusInput,
+  GetPluginSecretStatusResult,
   GetPluginViewInput,
   GetPluginViewResult,
   InspectExternalPluginInput,
@@ -56,6 +58,8 @@ import type {
   ScanLocalExternalPluginsResult,
   SearchMarketInput,
   SearchMarketResult,
+  SetPluginSecretsInput,
+  SetPluginSecretsResult,
   SetPluginTrustInput,
   SuggestPluginCommitMessageInput,
   SuggestPluginCommitMessageResult,
@@ -240,4 +244,10 @@ export interface PluginPreviewBridge {
   suggestPluginCommitMessage?(
     req: SuggestPluginCommitMessageInput,
   ): Promise<SuggestPluginCommitMessageResult>;
+  /** 查询指定插件声明的 `secret:<key>` 隔离凭据配置状态（永不回传明文）。 */
+  getPluginSecretStatus?(
+    req: GetPluginSecretStatusInput,
+  ): Promise<GetPluginSecretStatusResult>;
+  /** 原子写入或清除指定插件声明的 `secret:<key>` 隔离凭据（Write-Only）。 */
+  setPluginSecrets?(req: SetPluginSecretsInput): Promise<SetPluginSecretsResult>;
 }

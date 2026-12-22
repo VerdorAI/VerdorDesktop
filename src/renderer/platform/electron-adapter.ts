@@ -190,6 +190,8 @@ import {
   GetGitCommitFileDiffInput,
   GetGitStatusResponse__Output,
   GetIdentityResponse__Output,
+  GetPluginSecretStatusInput,
+  GetPluginSecretStatusResult,
   GetPluginViewInput,
   GetPluginViewResult,
   GetSessionSnapshotResponse__Output,
@@ -244,6 +246,8 @@ import {
   SessionServerFrame__Output,
   SessionSnapshotRefreshEvent,
   SessionSummary__Output,
+  SetPluginSecretsInput,
+  SetPluginSecretsResult,
   SetPluginTrustInput,
   SetProviderAuthInput,
   SetProviderAuthResponse__Output,
@@ -1805,6 +1809,20 @@ export class ElectronIpcAdapter implements VerdorClient {
       return Promise.reject(new Error('UNIMPLEMENTED: PluginService.SuggestPluginCommitMessage'));
     }
     return this.bridge.suggestPluginCommitMessage(req);
+  }
+
+  getPluginSecretStatus(req: GetPluginSecretStatusInput): Promise<GetPluginSecretStatusResult> {
+    if (typeof this.bridge.getPluginSecretStatus !== 'function') {
+      return Promise.resolve({ keys: [], unimplemented: true });
+    }
+    return this.bridge.getPluginSecretStatus(req);
+  }
+
+  setPluginSecrets(req: SetPluginSecretsInput): Promise<SetPluginSecretsResult> {
+    if (typeof this.bridge.setPluginSecrets !== 'function') {
+      return Promise.reject(new Error('UNIMPLEMENTED: PluginService.SetPluginSecrets'));
+    }
+    return this.bridge.setPluginSecrets(req);
   }
 
   /** 获取已登录智能体的订阅配额与本地用量总览。 */

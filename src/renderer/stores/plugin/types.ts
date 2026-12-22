@@ -6,6 +6,8 @@ import type {
   CompletePluginMentionInput,
   CompletePluginMentionResult,
   ExternalPluginInspectionDto,
+  GetPluginSecretStatusInput,
+  GetPluginSecretStatusResult,
   InspectExternalPluginInput,
   InstallExternalPluginInput,
   InstallExternalPluginResult,
@@ -25,6 +27,8 @@ import type {
   ResolvePluginMentionResult,
   ScanLocalExternalPluginsInput,
   ScanLocalExternalPluginsResult,
+  SetPluginSecretsInput,
+  SetPluginSecretsResult,
   SuggestPluginCommitMessageInput,
   SuggestPluginCommitMessageResult,
   UninstallPluginInput,
@@ -188,4 +192,10 @@ export interface PluginStoreState {
   suggestPluginCommitMessage: (
     req: SuggestPluginCommitMessageInput,
   ) => Promise<SuggestPluginCommitMessageResult | null>;
+  /** 查询插件声明的 `secret:<key>` 隔离凭据配置状态（绝不返回明文）。 */
+  getPluginSecretStatus: (
+    req: GetPluginSecretStatusInput,
+  ) => Promise<GetPluginSecretStatusResult>;
+  /** 原子写入或清除插件声明的 `secret:<key>` 隔离凭据（Write-Only）。 */
+  setPluginSecrets: (req: SetPluginSecretsInput) => Promise<SetPluginSecretsResult>;
 }
