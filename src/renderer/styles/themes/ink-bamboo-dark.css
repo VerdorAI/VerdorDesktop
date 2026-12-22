@@ -70,8 +70,8 @@ html[data-theme="dark"],
   --label-image: #b49ef6;
   --label-session: var(--verdor-amber);
   --label-link: #6dc09b;
-  --label-plugin: #6dc09b;
-  --label-plugin-indigo: #8fb5ee;
+  --label-plugin: #a5b4fc;
+  --label-plugin-indigo: #a5b4fc;
 
   /* 全局统一环境画布与对话动态光晕（墨竹夜露 · 副色青金石冷蓝，严禁绿色底光，对齐 0061 原型与 DESIGN.md §16） */
   --verdor-ambient-orb-primary: radial-gradient(

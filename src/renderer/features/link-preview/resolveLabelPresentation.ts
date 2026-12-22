@@ -89,9 +89,110 @@ export function shouldRenderExternalLinkBaseline(params: {
   return true;
 }
 
+/**
+ * `[Renderer]` 判断链接的 Markdown 文本是否属于「无显式自定义别名的裸 URL」（`design/0078 §5.3`）。
+ *
+ * @remarks
+ * 当满足任一条件时返回 `true`（允许插件按两阶段自动转义为紧凑语义名）：
+ * - 文本为空或仅空白；
+ * - 文本（剥离可选尖括号 `<...>` 后）与 `href` 规范等价（忽略协议大小写、主机大小写、默认端口与尾随斜杠）；
+ * - 文本自身即为一条无空白的 `http://` 或 `https://` 裸 URL；
+ * - 文本等于剥离协议头后的 `href`（如 `[github.com/a/b/pull/1](https://github.com/a/b/pull/1)`）。
+ *
+ * 显式自定义别名（如 `计价重构 PR`、`VER-91`、`PR #251`）恒返回 `false`，确保按原文保留。
+ */
+export function isBareUrlLabelText(
+  markdownText: string | undefined | null,
+  href: string,
+): boolean {
+  const raw = (markdownText ?? '').trim();
+  if (!raw) return true;
+  const candidate = raw.startsWith('<') && raw.endsWith('>') ? raw.slice(1, -1).trim() : raw;
+  if (!candidate) return true;
+
+  const trimmedHref = href.trim();
+  if (candidate === trimmedHref) return true;
+  if (/^https?:\/\/\S+$/i.test(candidate)) return true;
+
+  const normCandidate = normalizeComparableUrl(candidate);
+  const normHref = normalizeComparableUrl(trimmedHref);
+  if (normCandidate && normHref && normCandidate === normHref) {
+    return true;
+  }
+
+  const strippedHref = trimmedHref.replace(/^https?:\/\//i, '').replace(/\/+$/, '');
+  const strippedCandidate = candidate.replace(/\/+$/, '');
+  if (strippedHref && strippedCandidate.toLowerCase() === strippedHref.toLowerCase()) {
+    return true;
+  }
+
+  return false;
+}
+
 // ==============================
-// 私有文件名格式化辅助
+// 私有文件名与插件语义名格式化辅助
 // ==============================
+
+function normalizeComparableUrl(raw: string): string | null {
+  try {
+    const parsed = new URL(raw);
+    const protocol = parsed.protocol.toLowerCase();
+    if (protocol !== 'http:' && protocol !== 'https:') return null;
+    const host = parsed.hostname.toLowerCase();
+    const port =
+      (protocol === 'https:' && parsed.port === '443') ||
+      (protocol === 'http:' && parsed.port === '80')
+        ? ''
+        : parsed.port;
+    const pathname = parsed.pathname.replace(/\/+$/, '') || '/';
+    return `${protocol}//${host}${port ? `:${port}` : ''}${pathname}${parsed.search}`;
+  } catch {
+    return null;
+  }
+}
+
+function formatPluginCardDisplayName(card: LinkCardData | null | undefined): string {
+  if (!card) return '';
+  const label = card.label?.trim() ?? '';
+  const end = card.end?.trim() ?? '';
+  if (label && end) {
+    return `${label} ${end}`;
+  }
+  const title = card.title?.trim() ?? '';
+  if (title) return title;
+  if (label) return label;
+  if (end) return end;
+  return '';
+}
+
+function formatPluginParamsDisplayName(
+  params: Readonly<Record<string, string>> | undefined,
+): string {
+  if (!params) return '';
+  const owner = params.owner?.trim() ?? '';
+  const repo = params.repo?.trim() ?? '';
+  const num = (params.number ?? params.num ?? '').trim();
+  const sha = (params.sha ?? params.commit ?? '').trim();
+
+  if (owner && repo && num) {
+    return `${owner}/${repo} #${num.replace(/^#/, '')}`;
+  }
+  if (owner && repo && sha) {
+    return `${owner}/${repo} @${sha.slice(0, 7)}`;
+  }
+  if (owner && repo) {
+    return `${owner}/${repo}`;
+  }
+
+  const values: string[] = [];
+  for (const rawVal of Object.values(params)) {
+    const v = rawVal.trim();
+    if (!v) continue;
+    values.push(v.length > 24 ? `${v.slice(0, 12)}…` : v);
+    if (values.length >= 3) break;
+  }
+  return values.join(' / ');
+}
 
 function formatShortFileDisplayName(file: FileLinkTarget): string {
   const normalized = file.filePath.replace(/\\/g, '/');
@@ -200,29 +301,13 @@ export function resolveLabelPresentation(
           tone: 'session',
           targetKey: route.normalizedUrl,
         };
-      } else if (builtin.kind === 'artifact') {
+      } else {
         base = {
           kind: 'plugin',
           leadingIcon: 'layers',
           displayName: explicitMarkdownName || card?.title || builtin.refLabel,
           trailing: { kind: 'icon', icon: 'arrow-up-right' },
           tone: 'plugin-indigo',
-          targetKey: route.normalizedUrl,
-        };
-      } else {
-        const leadingIcon =
-          builtin.kind === 'github_pr' ? 'git-pull-request' : 'circle-dot';
-        const firstBadge = card?.badges[0];
-        const trailing: InlineLabelTrailing = firstBadge
-          ? { kind: 'badge', text: firstBadge.text, tone: firstBadge.tone }
-          : { kind: 'icon', icon: 'external-link' };
-
-        base = {
-          kind: 'plugin',
-          leadingIcon,
-          displayName: explicitMarkdownName || builtin.refLabel,
-          trailing,
-          tone: 'plugin',
           targetKey: route.normalizedUrl,
         };
       }
@@ -234,12 +319,19 @@ export function resolveLabelPresentation(
       const trailing: InlineLabelTrailing = firstBadge
         ? { kind: 'badge', text: firstBadge.text, tone: firstBadge.tone }
         : { kind: 'icon', icon: 'arrow-up-right' };
+      const hasExplicitAlias =
+        Boolean(explicitMarkdownName) && !isBareUrlLabelText(explicitMarkdownName, route.href);
+      const displayName = hasExplicitAlias
+        ? explicitMarkdownName
+        : formatPluginCardDisplayName(card) ||
+          formatPluginParamsDisplayName(route.plugin.params) ||
+          route.displayHost ||
+          route.href;
 
       base = {
         kind: 'plugin',
         leadingIcon: route.plugin.icon || 'puzzle',
-        displayName:
-          explicitMarkdownName || card?.title || route.displayHost || route.href,
+        displayName,
         trailing,
         tone: 'plugin-indigo',
         targetKey: route.normalizedUrl,
@@ -274,9 +366,13 @@ export function resolveLabelPresentation(
   const finalKind = pluginOverride.kind ?? base.kind;
   const finalTone = pluginOverride.tone ?? (pluginOverride.kind ? defaultToneForKind(finalKind) : base.tone);
   const finalLeading = pluginOverride.leadingIcon?.trim() || base.leadingIcon;
-  // 遵循 Markdown 显式别名优先规则；无显式 Markdown 文案时允许插件自定义显示名
+  const effectiveAlias =
+    route.kind === 'plugin' && isBareUrlLabelText(explicitMarkdownName, route.href)
+      ? ''
+      : explicitMarkdownName;
+  // 遵循 Markdown 显式别名优先规则；无显式 Markdown 别名（含裸 URL）时允许插件自定义显示名
   const finalDisplayName =
-    explicitMarkdownName || pluginOverride.displayName?.trim() || base.displayName;
+    effectiveAlias || pluginOverride.displayName?.trim() || base.displayName;
   const candidateTrailing =
     pluginOverride.trailing !== undefined ? pluginOverride.trailing : base.trailing;
 

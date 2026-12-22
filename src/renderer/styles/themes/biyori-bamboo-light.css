@@ -70,8 +70,8 @@ html[data-theme="light"],
   --label-image: #6648ad;
   --label-session: #7d4f0a;
   --label-link: var(--primary);
-  --label-plugin: var(--primary);
-  --label-plugin-indigo: var(--verdor-lapis);
+  --label-plugin: #4355b9;
+  --label-plugin-indigo: #4355b9;
 
   /* 全局统一环境画布与对话动态光晕（日和竹影 · 极轻清竹亮绿，对齐 0061 原型与 DESIGN.md §16） */
   --verdor-ambient-orb-primary: radial-gradient(

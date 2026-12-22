@@ -1,7 +1,9 @@
 import * as React from 'react';
 import {
   ArrowUpRight,
+  CircleDot,
   FileText,
+  GitCommitHorizontal,
   GitMerge,
   GitPullRequest,
   Globe,
@@ -42,6 +44,8 @@ export interface UniversalLinkCardProps {
   readonly card: LinkCardData;
   /** 链接解析来源类别，用于在无领先徽章时选择顶部来源图标。 */
   readonly source?: PreviewLinkSourceKind;
+  /** 可选来源图标提示（如插件规则声明的 `GitPullRequest` / `CircleDot` / `git-commit-horizontal`）。 */
+  readonly iconHint?: string;
   /** 由插件解析产生卡片时关联的插件标识（也用于构造 `verdor-plugin://` 安全画布源）。 */
   readonly pluginId?: string;
   /**
@@ -243,13 +247,36 @@ export function buildSafePluginCanvasIframeSrc(
 // 私有图标选择、分块元信息与双轨画布渲染子组件
 // ==============================
 
+function normalizeIconHint(iconHint: string | undefined): string {
+  if (!iconHint) return '';
+  return iconHint.trim().toLowerCase().replace(/[-_\s]+/g, '');
+}
+
 function renderSourceIcon(source?: PreviewLinkSourceKind, iconHint?: string): React.ReactNode {
   const cls = 'size-3.5 shrink-0 text-muted-foreground';
-  if (iconHint === 'git-pull-request') return <GitPullRequest className={cls} strokeWidth={1.75} />;
-  if (iconHint === 'git-merge') return <GitMerge className={cls} strokeWidth={1.75} />;
-  if (iconHint === 'file') return <FileText className={cls} strokeWidth={1.75} />;
-  if (iconHint === 'artifact') return <Layers className={cls} strokeWidth={1.75} />;
-  if (iconHint === 'hash') return <Hash className={cls} strokeWidth={1.75} />;
+  switch (normalizeIconHint(iconHint)) {
+    case 'gitpullrequest':
+    case 'pr':
+      return <GitPullRequest className={cls} strokeWidth={1.75} />;
+    case 'gitmerge':
+      return <GitMerge className={cls} strokeWidth={1.75} />;
+    case 'gitcommithorizontal':
+    case 'gitcommit':
+      return <GitCommitHorizontal className={cls} strokeWidth={1.75} />;
+    case 'circledot':
+    case 'issue':
+      return <CircleDot className={cls} strokeWidth={1.75} />;
+    case 'file':
+    case 'filetext':
+      return <FileText className={cls} strokeWidth={1.75} />;
+    case 'artifact':
+    case 'layers':
+      return <Layers className={cls} strokeWidth={1.75} />;
+    case 'hash':
+      return <Hash className={cls} strokeWidth={1.75} />;
+    default:
+      break;
+  }
 
   switch (source) {
     case 'plugin':
@@ -263,8 +290,28 @@ function renderSourceIcon(source?: PreviewLinkSourceKind, iconHint?: string): Re
   }
 }
 
+function renderBadgeIcon(iconHint?: string): React.ReactNode {
+  const cls = 'size-3 shrink-0';
+  switch (normalizeIconHint(iconHint)) {
+    case 'gitpullrequest':
+    case 'pr':
+      return <GitPullRequest className={cls} strokeWidth={1.75} aria-hidden="true" />;
+    case 'gitmerge':
+      return <GitMerge className={cls} strokeWidth={1.75} aria-hidden="true" />;
+    case 'gitcommithorizontal':
+    case 'gitcommit':
+      return <GitCommitHorizontal className={cls} strokeWidth={1.75} aria-hidden="true" />;
+    case 'circledot':
+    case 'issue':
+      return <CircleDot className={cls} strokeWidth={1.75} aria-hidden="true" />;
+    default:
+      return null;
+  }
+}
+
 function ToneBadge({ badge }: { readonly badge: LinkCardBadgeData }) {
   const toneStyle = getLinkCardToneStyle(badge.tone);
+  const badgeIcon = renderBadgeIcon(badge.icon);
   return (
     <span
       data-slot="link-card-badge"
@@ -272,6 +319,7 @@ function ToneBadge({ badge }: { readonly badge: LinkCardBadgeData }) {
       style={{ color: toneStyle.color, backgroundColor: toneStyle.backgroundColor }}
       className="inline-flex h-[18px] max-w-full items-center gap-1 rounded-sm px-1.5 text-[10.5px] font-medium leading-none select-none"
     >
+      {badgeIcon}
       <span className="truncate">{badge.text}</span>
     </span>
   );
@@ -709,11 +757,13 @@ function TopMetaBar({
   label,
   end,
   source,
+  iconHint,
   leadingBadge,
 }: {
   readonly label: string;
   readonly end: string;
   readonly source?: PreviewLinkSourceKind;
+  readonly iconHint?: string;
   readonly leadingBadge?: LinkCardBadgeData;
 }) {
   if (!label && !end && !leadingBadge) return null;
@@ -723,7 +773,7 @@ function TopMetaBar({
         {leadingBadge ? (
           <ToneBadge badge={leadingBadge} />
         ) : (
-          renderSourceIcon(source)
+          renderSourceIcon(source, iconHint)
         )}
         {label ? <span className="truncate font-medium text-muted-foreground">{label}</span> : null}
       </div>
@@ -753,12 +803,14 @@ function TopMetaBar({
 export const UniversalLinkCard = React.memo(function UniversalLinkCard({
   card,
   source,
+  iconHint,
   pluginId,
   inert = false,
   onOpenPlugin,
   onOpenInRightSide,
   className,
 }: UniversalLinkCardProps) {
+  const resolvedIconHint = iconHint || card.badges[0]?.icon;
   const hasUsableCanvas = Boolean(
     card.canvasSlot &&
       (card.canvasSlot.sduiViewJson ||
@@ -811,7 +863,7 @@ export const UniversalLinkCard = React.memo(function UniversalLinkCard({
             </div>
           </div>
           <div className="space-y-1.5 p-3">
-            <TopMetaBar label={card.label} end={card.end} source={source} />
+            <TopMetaBar label={card.label} end={card.end} source={source} iconHint={resolvedIconHint} />
             {card.title ? (
               <div className="line-clamp-2 text-[13.5px] font-medium leading-[1.4] text-foreground">
                 {card.title}
@@ -845,7 +897,7 @@ export const UniversalLinkCard = React.memo(function UniversalLinkCard({
         <div>
           <div className="flex items-start gap-3 p-3">
             <div className="min-w-0 flex-1 space-y-1">
-              <TopMetaBar label={card.label} end={card.end} source={source} />
+              <TopMetaBar label={card.label} end={card.end} source={source} iconHint={resolvedIconHint} />
               {card.title ? (
                 <div className="line-clamp-2 text-[13.5px] font-medium leading-[1.4] text-foreground">
                   {card.title}
@@ -889,6 +941,7 @@ export const UniversalLinkCard = React.memo(function UniversalLinkCard({
               label={card.label}
               end={card.end}
               source={source}
+              iconHint={resolvedIconHint}
               leadingBadge={card.badges[0]}
             />
             {card.title ? (
@@ -931,6 +984,7 @@ export const UniversalLinkCard = React.memo(function UniversalLinkCard({
               label={card.label}
               end={card.end}
               source={source}
+              iconHint={resolvedIconHint}
               leadingBadge={card.badges[0]}
             />
             {card.title ? (
@@ -985,7 +1039,7 @@ export const UniversalLinkCard = React.memo(function UniversalLinkCard({
         /* 默认回退分支：`summary` 摘要模板 */
         <div>
           <div className="space-y-1.5 p-3">
-            <TopMetaBar label={card.label} end={card.end} source={source} />
+            <TopMetaBar label={card.label} end={card.end} source={source} iconHint={resolvedIconHint} />
             {card.title ? (
               <div className="line-clamp-2 text-[13.5px] font-medium leading-[1.4] text-foreground">
                 {card.title}

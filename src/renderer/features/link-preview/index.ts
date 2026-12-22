@@ -152,6 +152,7 @@ export {
 export {
   createInlineLabelPresentation,
   enforceInlineLabelTrailingPolicy,
+  isBareUrlLabelText,
   resolveLabelPresentation,
   shouldRenderExternalLinkBaseline,
   type ResolveLabelPresentationInput,

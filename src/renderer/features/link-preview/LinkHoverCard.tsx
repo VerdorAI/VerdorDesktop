@@ -563,6 +563,7 @@ export function LinkHoverCard({
                   <UniversalLinkCard
                     card={card}
                     source={source}
+                    iconHint={route.kind === 'plugin' ? route.plugin.icon : undefined}
                     pluginId={pluginId}
                     onOpenPlugin={onOpenPlugin}
                     onOpenInRightSide={isHttpLink ? handleOpenInRightSideResolved : undefined}

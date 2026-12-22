@@ -230,6 +230,7 @@ export function LinkContextMenu({
                 <UniversalLinkCard
                   card={card}
                   source={source}
+                  iconHint={route.kind === 'plugin' ? route.plugin.icon : undefined}
                   pluginId={pluginId}
                   inert
                   className="w-full max-w-none rounded-lg border-border/70 shadow-none"

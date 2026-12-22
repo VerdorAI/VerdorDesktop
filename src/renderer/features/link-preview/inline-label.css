@@ -219,11 +219,16 @@ html[data-theme="dark"] .verdor-inline-label--plugin-indigo {
   opacity: 0.8;
 }
 
+.verdor-inline-label__trailing[data-trailing-kind="badge"] {
+  opacity: 1;
+}
+
 .verdor-inline-label__badge {
   display: inline-flex;
   align-items: center;
   border-radius: 9999px;
-  border: 1px solid currentColor;
+  border: 1px solid color-mix(in srgb, currentColor 22%, transparent);
+  background-color: color-mix(in srgb, currentColor 11%, transparent);
   padding: 0 5px;
   font-size: 10px;
   font-weight: 600;

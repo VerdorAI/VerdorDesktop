@@ -12,6 +12,7 @@ import { InlineLabel } from './InlineLabel';
 import { LinkHoverCard, type HoverCardAlign, type HoverCardSide } from './LinkHoverCard';
 import { classifyLinkTarget } from './linkRouter';
 import {
+  isBareUrlLabelText,
   resolveLabelPresentation,
   shouldRenderExternalLinkBaseline,
 } from './resolveLabelPresentation';
@@ -89,6 +90,19 @@ function extractPlainChildrenText(children: React.ReactNode): string {
     return extractPlainChildrenText(children.props.children);
   }
   return '';
+}
+
+function isPlainTextChildren(children: React.ReactNode): boolean {
+  if (children === undefined || children === null || typeof children === 'boolean') {
+    return true;
+  }
+  if (typeof children === 'string' || typeof children === 'number') {
+    return true;
+  }
+  if (Array.isArray(children)) {
+    return children.every(isPlainTextChildren);
+  }
+  return false;
 }
 
 function buildDraggableChipPayload(params: {
@@ -357,8 +371,15 @@ function ResolvedSmartThreadLink({
     [labelPresentation, rawFilePath, route, useExternalUnderlineBaseline],
   );
   const isHttpHref = /^https?:\/\//i.test(route.href);
+  // 插件命中的裸 URL 自动使用两阶段转义后的语义名，防止原始裸 URL 文本覆盖胶囊显示名（design/0078 §5.3）。
+  const shouldUseEscapedPluginDisplayName =
+    route.kind === 'plugin' &&
+    isPlainTextChildren(children) &&
+    isBareUrlLabelText(linkText, href);
   const displayContent =
-    children !== undefined && children !== null ? children : labelPresentation.displayName;
+    shouldUseEscapedPluginDisplayName || children === undefined || children === null
+      ? labelPresentation.displayName
+      : children;
 
   return (
     <LinkHoverCard

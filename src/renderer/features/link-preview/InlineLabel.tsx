@@ -8,6 +8,7 @@ import {
   FileText,
   Folder,
   FolderOpen,
+  GitCommitHorizontal,
   GitMerge,
   GitPullRequest,
   Globe,
@@ -109,10 +110,19 @@ function renderIconByName(iconName: string, className: string): React.ReactNode 
     case 'plugin':
       return <Puzzle className={className} strokeWidth={1.8} />;
     case 'git-pull-request':
+    case 'gitpullrequest':
+    case 'pr':
       return <GitPullRequest className={className} strokeWidth={1.8} />;
     case 'git-merge':
+    case 'gitmerge':
       return <GitMerge className={className} strokeWidth={1.8} />;
+    case 'git-commit-horizontal':
+    case 'gitcommithorizontal':
+    case 'git-commit':
+      return <GitCommitHorizontal className={className} strokeWidth={1.8} />;
     case 'circle-dot':
+    case 'circledot':
+    case 'issue':
       return <CircleDot className={className} strokeWidth={1.8} />;
     case 'layers':
     case 'artifact':

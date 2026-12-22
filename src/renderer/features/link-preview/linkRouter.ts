@@ -59,19 +59,13 @@ export interface FolderLinkTarget {
 }
 
 /**
- * 内置高价值实体链接目标（GitHub PR/Issue 或应用内部协议对象）。
+ * 内置高价值实体链接目标（仅应用内部协议对象 `verdor://session/*` 与 `verdor://artifact/*`）。
  */
 export interface BuiltinLinkTarget {
   /** 内置实体子分类。 */
-  readonly kind: 'github_pr' | 'github_issue' | 'session' | 'artifact';
-  /** 标准化短引用标签（如 `owner/repo#142` 或 `session:sess-01`）。 */
+  readonly kind: 'session' | 'artifact';
+  /** 标准化短引用标签（如 `session:sess-01` 或 `artifact:art-99`）。 */
   readonly refLabel: string;
-  /** GitHub 仓库所属组织或用户名称。 */
-  readonly owner?: string;
-  /** GitHub 仓库名称。 */
-  readonly repo?: string;
-  /** GitHub PR 或 Issue 编号（正整数）。 */
-  readonly number?: number;
   /** 内部 `session` 或 `artifact` 实体 ID。 */
   readonly entityId?: string;
 }
@@ -83,7 +77,7 @@ export interface BuiltinLinkTarget {
  * - `'incomplete'`：Streamdown 未闭合流式链接或空串，禁止发起任何 RPC 与弹层挂载；
  * - `'file'`：工作区文件及行号范围引用，路由至文件片段悬浮预览卡片；
  * - `'plugin'`：命中已启用插件声明规则，附带参数映射并触发卡片预取；
- * - `'builtin'`：命中 GitHub PR/Issue 或内部会话/制品链接，触发内置解析预取；
+ * - `'builtin'`：命中内部会话或制品协议链接，触发内置解析预取；
  * - `'web_og'`：通过 SSRF 预检且开启网页预览的公网链接，触发 Open Graph 卡片预取；
  * - `'fallback_tooltip'`：内网/关闭网页预览/非支持协议降级为 500ms 纯文本 Tooltip（附带 `reason`）。
  */
@@ -397,12 +391,11 @@ export function parseLocalFolderHref(href: string): FolderLinkTarget | null {
 }
 
 /**
- * `[Renderer]` 识别内置高价值实体链接。
+ * `[Renderer]` 识别应用内部协议实体链接（`verdor://session/{id}` 与 `verdor://artifact/{id}`）。
  *
  * @remarks
- * 支持识别以下两类内置目标：
- * - 内部协议实体：`verdor://session/{id}`、`verdor://artifact/{id}`；
- * - GitHub 仓库 PR / Issue：`https://github.com/{owner}/{repo}/pull/{num}` 或 `/issues/{num}`（拒绝携带 userinfo 或非默认端口的 URL）。
+ * GitHub PR / Issue 等第三方平台链接由对应插件（如 `verdor-github`）通过 `pluginLinkRules`
+ * 按需识别，不再硬编码在 `builtin` 路由中（`design/0078 §5.3`）。
  *
  * @param href - 原始链接字符串
  * @returns 识别成功的 {@link BuiltinLinkTarget}；未命中时返回 `null`
@@ -411,7 +404,7 @@ export function matchBuiltinEntityHref(href: string): BuiltinLinkTarget | null {
   const trimmed = href.trim();
   if (!trimmed) return null;
 
-  // 1. 匹配内部 verdor:// 会话与制品协议链接
+  // 匹配内部 verdor:// 会话与制品协议链接
   const internalMatch = trimmed.match(/^verdor:\/\/(session|artifact)\/([^/?#]+)/i);
   if (internalMatch) {
     const entityKind = internalMatch[1].toLowerCase() as 'session' | 'artifact';
@@ -421,43 +414,6 @@ export function matchBuiltinEntityHref(href: string): BuiltinLinkTarget | null {
       entityId,
       refLabel: `${entityKind}:${entityId}`,
     };
-  }
-
-  // 2. 匹配 GitHub PR / Issue 链接
-  try {
-    const parsed = new URL(trimmed);
-    const protocol = parsed.protocol.toLowerCase();
-    const host = parsed.hostname.toLowerCase();
-    if (
-      (protocol === 'https:' || protocol === 'http:') &&
-      (host === 'github.com' || host === 'www.github.com') &&
-      !parsed.username &&
-      !parsed.password &&
-      (parsed.port === '' ||
-        (protocol === 'https:' && parsed.port === '443') ||
-        (protocol === 'http:' && parsed.port === '80'))
-    ) {
-      const ghMatch = parsed.pathname.match(
-        /^\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)\/(pull|issues)\/(\d+)(?:\/.*)?$/i,
-      );
-      if (ghMatch) {
-        const owner = ghMatch[1];
-        const repo = ghMatch[2];
-        const segment = ghMatch[3].toLowerCase();
-        const num = Number.parseInt(ghMatch[4], 10);
-        if (Number.isFinite(num) && num > 0) {
-          return {
-            kind: segment === 'pull' ? 'github_pr' : 'github_issue',
-            owner,
-            repo,
-            number: num,
-            refLabel: `${owner}/${repo}#${num}`,
-          };
-        }
-      }
-    }
-  } catch {
-    return null;
   }
 
   return null;
@@ -535,7 +491,7 @@ export function classifyLinkTarget(
     };
   }
 
-  // 路由 3：内置 GitHub PR/Issue 或应用内部 Verdor 会话与制品链接
+  // 路由 3：应用内部 Verdor 会话与制品链接
   const builtinMatch = matchBuiltinEntityHref(trimmed);
   if (builtinMatch) {
     return {

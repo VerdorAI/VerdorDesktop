@@ -115,19 +115,50 @@ describe('HoverCard / LinkCard (design/0015) router, anchor & LRU cache', () => 
       expect(routed.kind).toBe('plugin');
     });
 
-    it('routes built-in GitHub PR/Issue and verdor session/artifact links', () => {
-      const pr = classifyLinkTarget('https://github.com/verdor-dev/desktop/pull/142/files');
-      expect(pr.kind).toBe('builtin');
-      if (pr.kind === 'builtin') {
-        expect(pr.builtin.kind).toBe('github_pr');
-        expect(pr.builtin.refLabel).toBe('verdor-dev/desktop#142');
-      }
+    it('routes built-in verdor session/artifact links and leaves GitHub URLs to plugins (design/0078)', () => {
+      // 未启用 GitHub 插件规则时，GitHub PR/Issue 不再硬编码为 builtin，退回普通公网 web_og
+      const prWithoutPlugin = classifyLinkTarget('https://github.com/verdor-dev/desktop/pull/142/files');
+      expect(prWithoutPlugin.kind).toBe('web_og');
 
-      const issue = classifyLinkTarget('https://github.com/verdor-dev/daemon/issues/88');
-      expect(issue.kind).toBe('builtin');
-      if (issue.kind === 'builtin') {
-        expect(issue.builtin.kind).toBe('github_issue');
-        expect(issue.builtin.refLabel).toBe('verdor-dev/daemon#88');
+      const issueWithoutPlugin = classifyLinkTarget('https://github.com/verdor-dev/daemon/issues/88');
+      expect(issueWithoutPlugin.kind).toBe('web_og');
+
+      // 启用 verdor-github 插件规则后，经声明式 pluginLinkRules 路由为 plugin
+      const githubRules: PluginLinkPatternRule[] = [
+        {
+          pluginId: 'verdor-github',
+          ruleId: 'verdor-github-pr',
+          patterns: [
+            'https://github.com/{owner}/{repo}/pull/{number}',
+            'https://github.com/{owner}/{repo}/pull/{number}/*',
+            'http://github.com/{owner}/{repo}/pull/{number}',
+            'http://github.com/{owner}/{repo}/pull/{number}/*',
+          ],
+          icon: 'GitPullRequest',
+        },
+        {
+          pluginId: 'verdor-github',
+          ruleId: 'verdor-github-issue',
+          patterns: ['https://github.com/{owner}/{repo}/issues/{number}'],
+          icon: 'CircleDot',
+        },
+      ];
+      for (const prHref of [
+        'https://github.com/verdor-dev/desktop/pull/142',
+        'https://github.com/verdor-dev/desktop/pull/142/files',
+        'http://github.com/verdor-dev/desktop/pull/142',
+        'https://github.com/verdor-dev/desktop/pull/142#issuecomment-9001',
+      ]) {
+        const prWithPlugin = classifyLinkTarget(prHref, { pluginLinkRules: githubRules });
+        expect(prWithPlugin.kind).toBe('plugin');
+        if (prWithPlugin.kind === 'plugin') {
+          expect(prWithPlugin.plugin.pluginId).toBe('verdor-github');
+          expect(prWithPlugin.plugin.params).toEqual({
+            owner: 'verdor-dev',
+            repo: 'desktop',
+            number: '142',
+          });
+        }
       }
 
       const session = classifyLinkTarget('verdor://session/sess-01');

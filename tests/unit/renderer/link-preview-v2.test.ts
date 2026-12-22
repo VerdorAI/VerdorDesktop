@@ -379,13 +379,22 @@ describe('LinkPreview v2 (design/0015 rfc)', () => {
       const imgRoute = classifyLinkTarget('assets/composer-sketch.png');
       const webRoute = classifyLinkTarget('https://verdor.dev/docs');
       const sessionRoute = classifyLinkTarget('verdor://session/sess-42');
-      const prRoute = classifyLinkTarget('https://github.com/VerdorAI/VerdorDesktop/pull/142');
+      const prRoute = classifyLinkTarget('https://github.com/VerdorAI/VerdorDesktop/pull/142', {
+        pluginLinkRules: [
+          {
+            pluginId: 'verdor-github',
+            ruleId: 'verdor-github-pr',
+            patterns: ['https://github.com/{owner}/{repo}/pull/{number}'],
+            icon: 'GitPullRequest',
+          },
+        ],
+      });
 
       expect(fileRoute.kind).toBe('file');
       expect(imgRoute.kind).toBe('file');
       expect(webRoute.kind).toBe('web_og');
       expect(sessionRoute.kind).toBe('builtin');
-      expect(prRoute.kind).toBe('builtin');
+      expect(prRoute.kind).toBe('plugin');
 
       if (
         fileRoute.kind === 'incomplete' ||
@@ -453,7 +462,7 @@ describe('LinkPreview v2 (design/0015 rfc)', () => {
       expect(webHtml).toContain('data-slot="inline-label-trailing"');
       expect(webHtml).toContain('ACP Session Config Options');
 
-      // 5. 跨会话：琥珀砂 + 跳转箭头；PR 实体：翠绿 + 状态徽标
+      // 5. 跨会话：琥珀砂 + 跳转箭头；插件 PR 实体：霁蓝紫 + 状态徽标
       const sessionPres = resolveLabelPresentation({ route: sessionRoute });
       expect(sessionPres.kind).toBe('session');
       expect(sessionPres.tone).toBe('session');
@@ -464,7 +473,7 @@ describe('LinkPreview v2 (design/0015 rfc)', () => {
         card: makeCard({ badges: [{ text: 'Open', tone: 'primary' }] }),
       });
       expect(prPres.kind).toBe('plugin');
-      expect(prPres.tone).toBe('plugin');
+      expect(prPres.tone).toBe('plugin-indigo');
       expect(prPres.trailing).toEqual({ kind: 'badge', text: 'Open', tone: 'primary' });
 
       const prHtml = renderToStaticMarkup(
@@ -540,17 +549,28 @@ describe('LinkPreview v2 (design/0015 rfc)', () => {
       expect(overrideLinkHtml).toContain('data-slot="inline-label"');
       expect(overrideLinkHtml).not.toContain('data-slot="external-link-inline"');
 
-      // 内置 GitHub PR 适配实体仍保留专属胶囊 InlineLabel
-      const builtinPrHtml = renderToStaticMarkup(
+      // 未启用插件规则的 GitHub PR 链接退回普通下划线外链基线；启用 verdor-github 规则后升级为胶囊 InlineLabel
+      const unconfiguredGithubHtml = renderToStaticMarkup(
         React.createElement(
           SmartThreadLink,
           { href: 'https://github.com/VerdorAI/VerdorDesktop/pull/142' },
           'VerdorDesktop#142',
         ),
       );
-      expect(builtinPrHtml).toContain('data-slot="inline-label"');
-      expect(builtinPrHtml).toContain('data-label-kind="plugin"');
-      expect(builtinPrHtml).not.toContain('data-slot="external-link-inline"');
+      expect(unconfiguredGithubHtml).toContain('data-slot="external-link-inline"');
+      expect(unconfiguredGithubHtml).not.toContain('data-slot="inline-label"');
+
+      // 内置 verdor://session 实体仍保留专属胶囊 InlineLabel
+      const builtinSessionHtml = renderToStaticMarkup(
+        React.createElement(
+          SmartThreadLink,
+          { href: 'verdor://session/sess-142' },
+          '历史对话',
+        ),
+      );
+      expect(builtinSessionHtml).toContain('data-slot="inline-label"');
+      expect(builtinSessionHtml).toContain('data-label-kind="session"');
+      expect(builtinSessionHtml).not.toContain('data-slot="external-link-inline"');
 
       const incompleteHtml = renderToStaticMarkup(
         React.createElement(SmartThreadLink, { href: 'streamdown:incomplete-link' }, 'loading…'),
