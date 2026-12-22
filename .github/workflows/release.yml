@@ -426,6 +426,10 @@ jobs:
     needs: [resolve-metadata, build-matrix]
     if: needs.resolve-metadata.outputs.should_release == 'true'
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      issues: read
+      pull-requests: read
     steps:
       - name: Checkout full git history for release notes
         uses: actions/checkout@v4
@@ -547,7 +551,7 @@ jobs:
           echo "Verified ${checked} distributable Desktop assets and 4 multi-arch latest*.yml manifests."
 
       - name: Publish Release with Kataribe
-        uses: bamboo-services/kataribe-action@v0.1.0-rc.3
+        uses: bamboo-services/kataribe-action@v0.1.0-rc.4
         with:
           llm_api_key: ${{ secrets.BAMBOO_LLM_API_KEY }}
           llm_base_url: ${{ vars.BAMBOO_LLM_BASE_URL }}
