@@ -365,4 +365,34 @@ describe('BUG 0170 · Linux browser embedded overlay', () => {
     controller.revokeAll();
     manager.disposeAll();
   });
+
+  it('Linux 下缺少 executeJavaScriptInIsolatedWorld 时直通截帧并保持两阶段同步触发', async () => {
+    vi.stubGlobal('process', Object.create(process, { platform: { value: 'linux' } }));
+    let captureInvokedSync = false;
+    const minimalContents = Object.assign(new EventEmitter(), {
+      getURL: () => 'https://example.test/minimal', getTitle: () => 'Minimal',
+      isLoading: () => false, isDestroyed: () => false,
+      navigationHistory: { canGoBack: () => false, canGoForward: () => false },
+      close: vi.fn(), setWindowOpenHandler: vi.fn(), setBackgroundThrottling: vi.fn(),
+      capturePage: vi.fn(() => {
+        captureInvokedSync = true;
+        return Promise.resolve({ isEmpty: () => false, toDataURL: () => 'data:image/png;base64,b2s=' });
+      }),
+    });
+    await expect(captureWithoutEmbeddedDof(minimalContents as unknown as Electron.WebContents, async () => 'ok')).resolves.toBe('ok');
+
+    const parent = { isDestroyed: () => false, contentView: { addChildView: vi.fn(), removeChildView: vi.fn() } };
+    const view = { webContents: minimalContents, setVisible: vi.fn(), setBounds: vi.fn() };
+    const manager = new BrowserSurfaceManager(() => parent as unknown as Electron.BrowserWindow, vi.fn(), {
+      createView: () => view as unknown as Electron.WebContentsView,
+      installContextMenu: () => () => {},
+      openExternal: vi.fn(),
+    });
+    manager.setActiveSession('s');
+    manager.ensureIsolatedSurface('pane-0', 's', { x: 0, y: 0, width: 300, height: 200 });
+    const freezePromise = manager.setOccluded('pane-0', true, { deferHide: true });
+    expect(captureInvokedSync).toBe(true);
+    await expect(freezePromise).resolves.toMatchObject({ snapshotDataUrl: 'data:image/png;base64,b2s=' });
+    manager.disposeAll();
+  });
 });

@@ -965,7 +965,11 @@ export async function captureWithoutEmbeddedDof<T>(
   capture: () => Promise<T>,
 ): Promise<T> {
   if (process.platform !== 'linux') return capture();
-  const canScript = () => !contents.isDestroyed() && /^https?:\/\//i.test(contents.getURL());
+  const canScript = () =>
+    !contents.isDestroyed() &&
+    typeof contents.executeJavaScriptInIsolatedWorld === 'function' &&
+    typeof contents.getURL === 'function' &&
+    /^https?:\/\//i.test(contents.getURL());
   const hideScript = `(() => {
     window.__verdorDofHideDepth = (window.__verdorDofHideDepth || 0) + 1;
     const host = window.__verdorDof?.host;
@@ -2034,7 +2038,14 @@ class EmbeddedDofOverlay {
 
   private async execute(body: string): Promise<boolean> {
     try {
-      if (this.contents.isDestroyed() || !/^https?:\/\//i.test(this.contents.getURL())) return false;
+      if (
+        this.contents.isDestroyed() ||
+        typeof this.contents.executeJavaScriptInIsolatedWorld !== 'function' ||
+        typeof this.contents.getURL !== 'function' ||
+        !/^https?:\/\//i.test(this.contents.getURL())
+      ) {
+        return false;
+      }
       const code = `(() => { try { ${body} } catch { ${REMOVE_EMBEDDED} return false; } })()`;
       const result = await this.contents.executeJavaScriptInIsolatedWorld(DOF_WORLD_ID, [{ code }]);
       return result === true;
