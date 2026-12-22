@@ -209,11 +209,12 @@ describe('main/app icons, WindowManager & TrayManager', () => {
     expect(mockBrowserWindowCtor).toHaveBeenCalledTimes(1);
     const ctorOptions = mockBrowserWindowCtor.mock.calls[0]?.[0] as {
       icon?: string;
-      webPreferences?: { backgroundThrottling?: boolean };
+      webPreferences?: { backgroundThrottling?: boolean; spellcheck?: boolean };
     };
     expect(ctorOptions.icon).toBeTruthy();
     expect(ctorOptions.icon?.endsWith(path.join('resources', 'icons', 'icon.png'))).toBe(true);
     expect(ctorOptions.webPreferences?.backgroundThrottling).toBe(false);
+    expect(ctorOptions.webPreferences?.spellcheck).toBe(false);
   });
 
   it('emits window visibility events only on minimize/hide/restore/show and never on blur (BUG 0087 / BUG 0025)', () => {

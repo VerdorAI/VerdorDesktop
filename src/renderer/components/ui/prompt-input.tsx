@@ -245,6 +245,7 @@ const PromptInputTextarea = React.forwardRef<HTMLTextAreaElement, PromptInputTex
       disabled: localDisabled,
       value: localValue,
       rows = 2,
+      spellCheck = false,
       ...props
     },
     forwardedRef,
@@ -287,6 +288,7 @@ const PromptInputTextarea = React.forwardRef<HTMLTextAreaElement, PromptInputTex
         ref={mergedRef}
         data-slot="prompt-input-textarea"
         rows={rows}
+        spellCheck={spellCheck}
         value={effectiveValue}
         disabled={effectiveDisabled}
         onChange={(e) => {

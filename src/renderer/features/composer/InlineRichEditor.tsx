@@ -1105,6 +1105,9 @@ export const InlineRichEditor = React.forwardRef<InlineRichEditorHandle, InlineR
         data-composer-mode={mode}
         contentEditable={!disabled}
         suppressContentEditableWarning
+        spellCheck={false}
+        autoCorrect="off"
+        autoCapitalize="off"
         role="textbox"
         aria-multiline="true"
         aria-disabled={disabled ? 'true' : undefined}
