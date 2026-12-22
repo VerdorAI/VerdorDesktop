@@ -14,6 +14,7 @@
 export interface CdpAXNode {
   readonly nodeId: string;
   readonly ignored?: boolean;
+  readonly ignoredReasons?: ReadonlyArray<{ readonly name: string }>;
   readonly role?: { readonly value?: string };
   readonly name?: { readonly value?: string };
   readonly value?: { readonly value?: string };
@@ -150,6 +151,15 @@ export function compileAXTreeNodes(
     visited.add(nodeId);
     const node = byId.get(nodeId);
     if (!node) return;
+
+    // CDP 不携带 DOM data 属性。光幕宿主声明了 inert = true（对应 inertElement / inertSubtree），
+    // 严格仅剪除 inert 忽略子树，避免误杀旧站点 aria-hidden 容器下 Blink 焦点恢复的可交互控件。
+    if (
+      node.ignored &&
+      node.ignoredReasons?.some(({ name }) => name === 'inertElement' || name === 'inertSubtree')
+    ) {
+      return;
+    }
 
     const role = String(node.role?.value ?? '').trim();
     const rawName = sanitizeInlineText(String(node.name?.value ?? ''), 140);

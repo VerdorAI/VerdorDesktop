@@ -319,7 +319,9 @@ describe('BrowserSurfaceManager', () => {
     expect(created[1].webContents.isDestroyed()).toBe(true);
   });
 
-  it('支持会话命名空间表面键、挂起受控表面至离屏宿主、拦截跨会话景深光幕并在切回时无损迁回', async () => {
+  it('支持会话命名空间表面键、挂起受控表面至离屏宿主、拦截跨会话景深光幕并在切回时无损迁回', async ({ onTestFinished }) => {
+    vi.stubGlobal('process', Object.create(process, { platform: { value: 'darwin' } }));
+    onTestFinished(() => { vi.unstubAllGlobals(); });
     const busyKeys = new Set<BrowserSurfaceKey>();
     const disposedLog: Array<{ key: BrowserSurfaceKey; reason: BrowserSurfaceDisposeReason }> = [];
     const { manager, attached, offscreenAttached, offscreenHosts, created } = createHarness({

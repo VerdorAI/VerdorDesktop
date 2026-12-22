@@ -6,6 +6,7 @@
  * 不依赖 `webContents.debugger`，因此既不与 DevTools 互斥，也绝不向智能体授予页面控制权。
  */
 
+import { captureWithoutEmbeddedDof } from './dof-overlay-injector';
 import type { WebContents } from 'electron';
 import { randomUUID } from 'node:crypto';
 import type { BrowserElementAnnotation, BrowserSurfaceKey } from '../../shared/types/browser';
@@ -60,7 +61,7 @@ export async function runElementAnnotationPicker(
       width: Math.max(1, Math.min(1200, Math.ceil(raw.boundingBox.width))),
       height: Math.max(1, Math.min(1200, Math.ceil(raw.boundingBox.height))),
     };
-    const img = await contents.capturePage(rect);
+    const img = await captureWithoutEmbeddedDof(contents, () => contents.capturePage(rect));
     if (!img.isEmpty()) {
       const png = img.toPNG();
       if (png.byteLength > 0 && png.byteLength <= MAX_ELEMENT_CROP_PNG_BYTES) {
@@ -180,6 +181,8 @@ const PICKER_INJECTION_SCRIPT = `(() => {
       return parts.join(' > ');
     };
 
+    const internal = '[data-verdor-internal-overlay="dof"], [data-verdor-annotation-host]';
+    const isInternal = (el) => Boolean(el?.closest?.(internal));
     let hovered = null;
     let finished = false;
 
@@ -201,7 +204,11 @@ const PICKER_INJECTION_SCRIPT = `(() => {
 
     const onMove = (e) => {
       const target = document.elementFromPoint(e.clientX, e.clientY);
-      if (!target || target === host) return;
+      if (!target || isInternal(target)) {
+        hovered = null;
+        box.style.display = badge.style.display = 'none';
+        return;
+      }
       hovered = target;
       const rect = target.getBoundingClientRect();
       box.style.display = 'block';
@@ -219,7 +226,7 @@ const PICKER_INJECTION_SCRIPT = `(() => {
       e.preventDefault();
       e.stopPropagation();
       const el = hovered || e.target;
-      if (!el || el.nodeType !== 1) {
+      if (!el || el.nodeType !== 1 || isInternal(el) || isInternal(e.target) || el === document.documentElement) {
         cleanup(true);
         return;
       }

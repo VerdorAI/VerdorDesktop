@@ -147,6 +147,7 @@ afterEach(() => {
   hoisted.ipcHandlers.clear();
   hoisted.trayTemplates.length = 0;
   hoisted.trayTooltips.length = 0;
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 
@@ -156,7 +157,20 @@ describe('Shared DOF Overlay Core & Auxiliary Control Window', () => {
     expect(isExternalWindowFullyExpanded(rect)).toBe(true);
     expect(isExternalWindowFullyExpanded(rect, { minimized: true })).toBe(false);
   });
-  it('reuses single OVERLAY_SHELL_HTML with configurable corner radius and isolates Native vs External instances', async () => {
+  it('BUG 0170: Linux never creates a browser overlay window even without a page', () => {
+    vi.stubGlobal('process', Object.create(process, { platform: { value: 'linux' } }));
+    const manager = new NativeDofOverlayManager();
+    const parent = createMockParentWindow();
+    const rect = { x: 0, y: 0, width: 800, height: 600 };
+    for (const mode of ['agent_controlled', 'paused_by_human', 'paused_by_devtools', 'annotating'] as const) {
+      manager.setMode('pane-0', parent, mode, rect, false);
+      manager.syncBounds('pane-0', rect);
+    }
+    expect(hoisted.createdWindows).toHaveLength(0);
+    manager.disposeAll();
+  });
+  it.each(['darwin', 'win32'])('reuses OVERLAY_SHELL_HTML and isolates Native vs External on %s', async (platform) => {
+    vi.stubGlobal('process', Object.create(process, { platform: { value: platform } }));
     const nativeMgr = new NativeDofOverlayManager();
     const externalMgr = new ExternalWindowDofOverlayManager();
     const parent = createMockParentWindow();

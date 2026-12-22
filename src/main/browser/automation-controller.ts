@@ -26,7 +26,7 @@ import {
   cancelElementAnnotationPicker,
   runElementAnnotationPicker,
 } from './annotation-injector';
-import type { InwardDofOverlayMode } from './dof-overlay-injector';
+import { captureWithoutEmbeddedDof, type InwardDofOverlayMode } from './dof-overlay-injector';
 import {
   compileAXTreeNodes,
   parseRefEpoch,
@@ -756,11 +756,12 @@ export class BrowserAutomationController {
         const target = this.resolveRef(entry, ref);
         clip = await this.resolveElementClip(contents, target.backendDOMNodeId);
       }
-      // 仅在前台可视化节律开启时触发透明覆盖层海浪光波扫屏（后台离屏直接跳过，避免穿透）。
-      if (this.isSurfaceVisualPacingEnabled(entry.surfaceKey)) {
+      // 原生窗不进入网页截图；页内光幕则先隐藏，取帧后再播放扫光。
+      const visualPacing = this.isSurfaceVisualPacingEnabled(entry.surfaceKey);
+      if (visualPacing && process.platform !== 'linux') {
         this.deps.surfaces.triggerScreenshotWave?.(entry.surfaceKey);
       }
-      const shot = await withLocalTimeout(
+      const capture = () => withLocalTimeout(
         contents.debugger.sendCommand('Page.captureScreenshot', {
           format: 'png',
           fromSurface: true,
@@ -772,6 +773,10 @@ export class BrowserAutomationController {
           '当前标签页视口暂不可渲染截图（请确认浏览器面板已展开或稍后重试）',
         ),
       );
+      const shot = await captureWithoutEmbeddedDof(contents, capture);
+      if (visualPacing && process.platform === 'linux' && this.isSurfaceVisualPacingEnabled(entry.surfaceKey)) {
+        this.deps.surfaces.triggerScreenshotWave?.(entry.surfaceKey);
+      }
       const rawBase64 = shot?.data ?? '';
       if (!rawBase64) {
         throw new BrowserActionError('SURFACE_NOT_RENDERABLE', '页面未返回有效 PNG 帧');
@@ -991,14 +996,15 @@ export class BrowserAutomationController {
         let ready = true;
         if (selector) {
           const selRes = (await contents.debugger.sendCommand('Runtime.evaluate', {
-            expression: `Boolean(document.querySelector(${JSON.stringify(selector)}))`,
+            expression: `Array.from(document.querySelectorAll(${JSON.stringify(selector)})).some(el => !el.closest('[data-verdor-internal-overlay="dof"], [data-verdor-annotation-host]'))`,
             returnByValue: true,
           })) as { result?: { value?: boolean } };
           ready = ready && selRes.result?.value === true;
         }
         if (ready && text) {
           const txtRes = (await contents.debugger.sendCommand('Runtime.evaluate', {
-            expression: `Boolean(document.body && document.body.innerText && document.body.innerText.includes(${JSON.stringify(text)}))`,
+            // 光幕是 body 的兄弟节点，提示文本仅存在于 Closed Shadow DOM 内。
+            expression: `Boolean(document.body && !document.body.closest('[data-verdor-internal-overlay="dof"], [data-verdor-annotation-host]') && typeof document.body.innerText === 'string' && document.body.innerText.includes(${JSON.stringify(text)}))`,
             returnByValue: true,
           })) as { result?: { value?: boolean } };
           ready = ready && txtRes.result?.value === true;

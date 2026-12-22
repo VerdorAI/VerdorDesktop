@@ -7,7 +7,7 @@
  * 本模块在主进程维护透明、不可聚焦、完全鼠标穿透（`setIgnoreMouseEvents(true)`）的独立覆盖窗口，
  * 通过 `BaseDofOverlayManager` 与 `DofOverlayHostAdapter` 复用同一套 `OVERLAY_SHELL_HTML` 与 `PALETTES`，
  * 同时驱动两套彼此完全隔离的覆盖层管理器：
- * - `NativeDofOverlayManager`：绑定父 `BrowserWindow` 的内置浏览器表面景深光幕；
+ * - `NativeDofOverlayManager`：Linux 在页面内合成，其他平台绑定父 `BrowserWindow`；
  * - `ExternalWindowDofOverlayManager`：按屏幕绝对 DIP 坐标追踪外部应用窗口，不挂父窗口、支持能力开关与自定义圆角。
  */
 
@@ -76,6 +76,7 @@ interface BaseOverlaySlot<TContext> {
 }
 
 interface DofOverlayHostAdapter<K extends string, TContext> {
+  embedded?(context: TContext): EmbeddedDofOverlay | undefined;
   canCreateOverlay(context: TContext): boolean;
   isHostVisible(context: TContext): boolean;
   resolveScreenRect(context: TContext): Electron.Rectangle | null;
@@ -168,7 +169,7 @@ class BaseDofOverlayManager<K extends string, TContext> {
   public isVisualPacingActive(key: K): boolean {
     const slot = this.slots.get(key);
     if (!slot || slot.occluded || slot.mode !== 'agent_controlled') return false;
-    return this.adapter.canCreateOverlay(slot.context);
+    return this.adapter.embedded?.(slot.context)?.ready ?? this.adapter.canCreateOverlay(slot.context);
   }
 
   public getVirtualCursorPosition(key: K): { x: number; y: number } | null {
@@ -299,6 +300,11 @@ class BaseDofOverlayManager<K extends string, TContext> {
   }
 
   public syncSlot(key: K, slot: BaseOverlaySlot<TContext>): void {
+    const embedded = this.adapter.embedded?.(slot.context);
+    if (embedded) {
+      embedded.sync(slot.occluded ? 'idle' : slot.mode);
+      return;
+    }
     if (!this.adapter.canCreateOverlay(slot.context)) {
       if (slot.window) {
         this.destroySlotWindow(slot);
@@ -342,6 +348,7 @@ class BaseDofOverlayManager<K extends string, TContext> {
     this.slots.delete(key);
     slot.pendingScripts.length = 0;
     this.destroySlotWindow(slot);
+    this.adapter.embedded?.(slot.context)?.dispose();
     this.adapter.onSlotDisposed?.(key, slot.context);
   }
 
@@ -353,6 +360,11 @@ class BaseDofOverlayManager<K extends string, TContext> {
   }
 
   private runOverlayScript(slot: BaseOverlaySlot<TContext>, script: string): void {
+    const embedded = this.adapter.embedded?.(slot.context);
+    if (embedded) {
+      embedded.run(script);
+      return;
+    }
     if (slot.ready && slot.window && !slot.window.isDestroyed()) {
       void slot.window.webContents.executeJavaScript(script).catch(() => {});
       return;
@@ -449,6 +461,7 @@ class BaseDofOverlayManager<K extends string, TContext> {
 // ==============================
 
 interface NativeOverlayContext {
+  readonly embedded?: EmbeddedDofOverlay;
   readonly parent: BrowserWindow;
   bounds?: BrowserViewportBounds;
 }
@@ -460,9 +473,14 @@ export class NativeDofOverlayManager {
   private readonly boundParents = new Map<BrowserWindow, () => void>();
   private readonly core: BaseDofOverlayManager<BrowserSurfaceKey, NativeOverlayContext>;
 
+  // Wayland 不保证全局定位；X11 的 transient 关系也不保证几何跟随（尤其平铺 WM）。
+  private readonly useEmbedded = process.platform === 'linux';
+
   public constructor() {
     this.core = new BaseDofOverlayManager<BrowserSurfaceKey, NativeOverlayContext>({
+      embedded: (context) => context.embedded,
       canCreateOverlay: (context) =>
+        !this.useEmbedded &&
         typeof BrowserWindow === 'function' &&
         !context.parent.isDestroyed() &&
         typeof context.parent.getContentBounds === 'function',
@@ -528,8 +546,22 @@ export class NativeDofOverlayManager {
     mode: InwardDofOverlayMode,
     bounds: BrowserViewportBounds | undefined,
     occluded: boolean,
+    contents?: Electron.WebContents,
   ): void {
     const existing = this.core.getSlot(paneKey);
+    if (this.useEmbedded) {
+      if (!contents || contents.isDestroyed() || mode === 'idle') {
+        this.dispose(paneKey);
+        return;
+      }
+      let embedded = existing?.context.embedded;
+      if (embedded?.contents !== contents) {
+        this.dispose(paneKey);
+        embedded = new EmbeddedDofOverlay(contents);
+      }
+      this.core.setSlotState(paneKey, { parent, bounds, embedded }, mode, occluded);
+      return;
+    }
     if (existing && existing.context.parent !== parent) {
       this.core.dispose(paneKey);
     }
@@ -917,6 +949,75 @@ export class ExternalWindowDofOverlayManager {
 }
 
 // ==============================
+// 导出页内光幕截图隔离与壳体常量
+// ==============================
+
+/**
+ * 在 Linux 页内光幕模式下，临时以引用计数隐藏受控页面的内嵌光幕并等待一帧合成提交后执行截图，
+ * 结束后幂等恢复光幕显示（非 Linux 平台零开销直通执行）。
+ *
+ * @param contents - 目标内置浏览器 `WebContents`
+ * @param capture - 实际执行截图的异步回调
+ * @returns 原样透传 `capture` 的返回值
+ */
+export async function captureWithoutEmbeddedDof<T>(
+  contents: Electron.WebContents,
+  capture: () => Promise<T>,
+): Promise<T> {
+  if (process.platform !== 'linux') return capture();
+  const canScript = () => !contents.isDestroyed() && /^https?:\/\//i.test(contents.getURL());
+  const hideScript = `(() => {
+    window.__verdorDofHideDepth = (window.__verdorDofHideDepth || 0) + 1;
+    const host = window.__verdorDof?.host;
+    const needsFlush = Boolean(host || window.__verdorDofNeedsFrameFlush);
+    window.__verdorDofNeedsFrameFlush = false;
+    if (host) {
+      host.style.setProperty('opacity', '0', 'important');
+    }
+    if (!needsFlush) return false;
+    if (typeof requestAnimationFrame === 'function') {
+      return new Promise((resolve) => requestAnimationFrame(() => resolve(true)));
+    }
+    return true;
+  })()`;
+  const restoreScript = `(() => {
+    window.__verdorDofHideDepth = Math.max(0, (window.__verdorDofHideDepth || 1) - 1);
+    if (window.__verdorDofHideDepth === 0) {
+      window.__verdorDof?.host?.style.setProperty('opacity', '1', 'important');
+    }
+    return true;
+  })()`;
+
+  let hiddenRequested = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    if (canScript()) {
+      hiddenRequested = true;
+      const hidePromise = contents
+        .executeJavaScriptInIsolatedWorld(DOF_WORLD_ID, [{ code: hideScript }])
+        .catch(() => false);
+      await Promise.race([
+        hidePromise,
+        new Promise<void>((resolve) => {
+          timer = setTimeout(resolve, 80);
+        }),
+      ]);
+    }
+    return await capture();
+  } finally {
+    clearTimeout(timer);
+    if (hiddenRequested && canScript()) {
+      void contents
+        .executeJavaScriptInIsolatedWorld(DOF_WORLD_ID, [{ code: restoreScript }])
+        .catch(() => {});
+    }
+  }
+}
+
+/** 原生透明覆盖窗使用的静态光学壳体 HTML（在私有视觉常量初始化后导出，见文件底部导出区）。 */
+// （captureWithoutEmbeddedDof 位于此公开导出区）
+
+// ==============================
 // 私有光学调色板与覆盖层骨架 HTML
 // ==============================
 
@@ -1014,12 +1115,8 @@ const PALETTES: Record<Exclude<InwardDofOverlayMode, 'idle'>, DofPalette> = {
   },
 };
 
-export const OVERLAY_SHELL_HTML = `<!doctype html>
-<html>
-<head>
-<meta charset="utf-8" />
-<style>
-  :root {
+const OVERLAY_CSS = `
+  :root, :host {
     --verdor-overlay-radius: 8px;
   }
   html, body {
@@ -1205,9 +1302,9 @@ export const OVERLAY_SHELL_HTML = `<!doctype html>
       transition: none;
     }
   }
-</style>
-</head>
-<body>
+`;
+
+const OVERLAY_BODY = `
   <div id="recess" class="layer"></div>
   <div id="glow" class="layer"></div>
   <div id="border-surge" class="layer"></div>
@@ -1244,7 +1341,9 @@ export const OVERLAY_SHELL_HTML = `<!doctype html>
     <span id="takeover-hint-text"></span>
   </div>
 
-  <script>
+`;
+
+const OVERLAY_SCRIPT = `
     let currentBreathAnim = null;
     let cursorRafId = null;
     let waveRafId = null;
@@ -1684,6 +1783,264 @@ export const OVERLAY_SHELL_HTML = `<!doctype html>
 
       waveRafId = requestAnimationFrame(render);
     };
-  </script>
+`;
+
+// ==============================
+// 导出原生壳体 HTML 常量（供单测与原生覆盖窗复用）
+// ==============================
+
+/** 原生透明覆盖窗使用的静态光学壳体 HTML。 */
+export const OVERLAY_SHELL_HTML = buildOverlayShellHtml();
+
+function buildOverlayShellHtml(): string {
+  return `<!doctype html>
+<html>
+<head>
+<meta charset="utf-8" />
+<style>${OVERLAY_CSS}</style>
+</head>
+<body>${OVERLAY_BODY}  <script>${OVERLAY_SCRIPT}  </script>
 </body>
 </html>`;
+}
+
+// 与标注器使用不同的隔离世界。仅共享 DOM，不向站点 window 发布控制函数或 ShadowRoot。
+const DOF_WORLD_ID = 19_422;
+const NAVIGATION_EVENTS = ['did-navigate', 'did-navigate-in-page', 'dom-ready', 'did-finish-load'] as const;
+const REMOVE_EMBEDDED = 'if (window.__verdorDof) { window.__verdorDof.dispose(); window.__verdorDofNeedsFrameFlush = true; }';
+
+/**
+ * 原生光幕脚本：
+ * - 纯 DOM API 组装节点（零 innerHTML / insertAdjacentHTML），彻底免疫 Trusted Types；
+ * - 仅在本地 document 门面上查询 Shadow DOM 节点，避免与网页同名 id 串扰。
+ */
+const INSTALL_EMBEDDED = `((mode, palette) => {
+  const previous = window.__verdorDof;
+  if (!['http:', 'https:'].includes(location.protocol) || document.contentType !== 'text/html' ||
+      !document.documentElement || document.querySelector('body > embed[type="application/pdf"]:only-child')) {
+    previous?.dispose();
+    return false;
+  }
+  if (previous?.host.isConnected) return previous.update(mode, palette);
+  previous?.dispose();
+  const host = document.createElement('div');
+  host.setAttribute('data-verdor-internal-overlay', 'dof');
+  host.setAttribute('aria-hidden', 'true');
+  host.inert = true;
+  host.style.cssText = 'all:initial!important;display:block!important;position:fixed!important;inset:0!important;z-index:2147483647!important;pointer-events:none!important;user-select:none!important;contain:strict!important;';
+  if ((window.__verdorDofHideDepth || 0) > 0) {
+    host.style.setProperty('opacity', '0', 'important');
+  }
+  const shadow = host.attachShadow({ mode: 'closed' });
+  const cssText = ${JSON.stringify(OVERLAY_CSS)};
+  let styled = false;
+  try {
+    const sheet = new CSSStyleSheet();
+    sheet.replaceSync(cssText);
+    shadow.adoptedStyleSheets = [sheet];
+    styled = true;
+  } catch {
+    const styleEl = document.createElement('style');
+    styleEl.textContent = cssText;
+    shadow.appendChild(styleEl);
+    styled = true;
+  }
+  if (!styled) return false;
+
+  const mk = (tag, id, cls) => {
+    const el = document.createElement(tag);
+    if (id) el.setAttribute('id', id);
+    if (cls) el.setAttribute('class', cls);
+    return el;
+  };
+  shadow.appendChild(mk('div', 'recess', 'layer'));
+  shadow.appendChild(mk('div', 'glow', 'layer'));
+  shadow.appendChild(mk('div', 'border-surge', 'layer'));
+  shadow.appendChild(mk('div', 'rim', 'layer'));
+  shadow.appendChild(mk('div', 'spec-top'));
+  shadow.appendChild(mk('div', 'spec-bottom'));
+
+  const scanStage = mk('div', 'scan-stage');
+  scanStage.appendChild(mk('canvas', 'scan-wave-canvas'));
+  shadow.appendChild(scanStage);
+
+  const cursorStage = mk('div', 'cursor-stage');
+  const aiCursor = mk('div', 'ai-cursor');
+  const aiCursorSway = mk('div', 'ai-cursor-sway');
+  const aiCursorInner = mk('div', 'ai-cursor-inner');
+  const svgNS = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(svgNS, 'svg');
+  svg.setAttribute('width', '24');
+  svg.setAttribute('height', '24');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('fill', 'none');
+  const cursorPath = document.createElementNS(svgNS, 'path');
+  cursorPath.setAttribute('id', 'cursor-shape');
+  cursorPath.setAttribute('d', 'M4.2 5.4 C3.7 3.7 5.4 2.4 7.0 3.2 L19.4 9.5 C21.1 10.4 20.9 12.9 19.0 13.5 L14.4 14.9 C13.8 15.1 13.3 15.5 13.0 16.1 L10.9 19.9 C9.9 21.6 7.4 21.2 6.9 19.3 L4.2 5.4 Z');
+  cursorPath.setAttribute('fill', 'rgba(36, 166, 118, 0.72)');
+  cursorPath.setAttribute('stroke', 'rgba(255,255,255,0.88)');
+  cursorPath.setAttribute('stroke-width', '1.35');
+  cursorPath.setAttribute('stroke-linecap', 'round');
+  cursorPath.setAttribute('stroke-linejoin', 'round');
+  svg.appendChild(cursorPath);
+  aiCursorInner.appendChild(svg);
+  aiCursorSway.appendChild(aiCursorInner);
+  aiCursor.appendChild(aiCursorSway);
+  cursorStage.appendChild(aiCursor);
+  shadow.appendChild(cursorStage);
+
+  const hintBox = mk('div', 'takeover-hint');
+  hintBox.setAttribute('aria-hidden', 'true');
+  hintBox.appendChild(mk('span', 'takeover-hint-dot'));
+  hintBox.appendChild(mk('span', 'takeover-hint-text'));
+  shadow.appendChild(hintBox);
+
+  const api = {
+    get innerWidth() { return window.innerWidth; },
+    get innerHeight() { return window.innerHeight; },
+    get devicePixelRatio() { return window.devicePixelRatio; },
+    matchMedia: window.matchMedia?.bind(window),
+  };
+  const cancel = ((window, document) => {
+    ${OVERLAY_SCRIPT}
+    return () => {
+      window.__verdorHideCursor();
+      if (waveRafId !== null) cancelAnimationFrame(waveRafId);
+      if (takeoverHintTimer !== null) clearTimeout(takeoverHintTimer);
+      currentBreathAnim?.cancel();
+    };
+  })(api, {
+    getElementById: shadow.getElementById.bind(shadow),
+    createElement: document.createElement.bind(document),
+    documentElement: host,
+  });
+  const dispose = () => {
+    window.removeEventListener('pagehide', dispose);
+    delete window.__verdorDof;
+    host.remove();
+    cancel();
+    shadow.getAnimations?.().forEach(animation => animation.cancel());
+  };
+  let currentMode;
+  const update = (next, colors) => {
+    if (next !== currentMode) {
+      shadow.getElementById('takeover-hint')?.classList.remove('is-visible');
+      if (next !== 'agent_controlled') {
+        api.__verdorHideCursor();
+      }
+      api.__verdorSetDof(colors);
+      currentMode = next;
+    }
+    return true;
+  };
+  window.__verdorDof = { host, api, update, dispose };
+  window.addEventListener('pagehide', dispose);
+  document.documentElement.appendChild(host);
+  return update(mode, palette);
+})`;
+
+/** 单个受控页面的视觉通道。注入永不加入自动化指令队列，迟到回执不得重新点亮旧模式。 */
+class EmbeddedDofOverlay {
+  public ready = false;
+  private mode: InwardDofOverlayMode = 'idle';
+  private revision = 0;
+  private readonly pendingScripts: string[] = [];
+  private readonly navHandlers = new Map<(typeof NAVIGATION_EVENTS)[number], () => void>();
+
+  constructor(public readonly contents: Electron.WebContents) {
+    const events: NodeJS.EventEmitter = contents;
+    for (const event of NAVIGATION_EVENTS) {
+      const handler = () => {
+        if (event === 'did-navigate') {
+          this.pendingScripts.length = 0;
+          this.restore(true);
+        } else {
+          // did-navigate-in-page / dom-ready / did-finish-load 保持已有 ready 态避免 SPA 导航抖动丢脚本
+          this.restore(false);
+        }
+      };
+      this.navHandlers.set(event, handler);
+      events.on(event, handler);
+    }
+    contents.once('destroyed', this.dispose);
+  }
+
+  public sync(mode: InwardDofOverlayMode): void {
+    if (this.mode === mode) return;
+    this.mode = mode;
+    if (mode === 'idle') {
+      this.pendingScripts.length = 0;
+    }
+    this.restore(mode === 'idle');
+  }
+
+  public run(script: string): void {
+    if (this.mode === 'idle') return;
+    if (!this.ready) {
+      if (this.pendingScripts.length >= 12) {
+        this.pendingScripts.shift();
+      }
+      this.pendingScripts.push(script);
+      return;
+    }
+    this.dispatchScript(script);
+  }
+
+  public readonly dispose = (): void => {
+    const events: NodeJS.EventEmitter = this.contents;
+    for (const [event, handler] of this.navHandlers) {
+      events.removeListener(event, handler);
+    }
+    this.navHandlers.clear();
+    this.contents.removeListener('destroyed', this.dispose);
+    this.sync('idle');
+  };
+
+  private dispatchScript(script: string): void {
+    const revision = this.revision;
+    const code = `const dof = window.__verdorDof; if (!dof) return false; if (!dof.host.isConnected) { if (!document.documentElement) return false; document.documentElement.appendChild(dof.host); } ((window) => { ${script} })(dof.api); return true;`;
+    void this.execute(code).then((ok) => {
+      if (!ok && revision === this.revision) this.ready = false;
+    });
+  }
+
+  private flushPendingScripts(): void {
+    if (!this.ready || this.mode === 'idle' || this.pendingScripts.length === 0) return;
+    const batch = this.pendingScripts.splice(0, this.pendingScripts.length);
+    for (const script of batch) {
+      this.dispatchScript(script);
+    }
+  }
+
+  private restore(resetReady: boolean): void {
+    const revision = ++this.revision;
+    if (resetReady) {
+      this.ready = false;
+    }
+    if (this.mode === 'idle') {
+      this.ready = false;
+      void this.execute(REMOVE_EMBEDDED);
+      return;
+    }
+    const args = `${JSON.stringify(this.mode)}, ${JSON.stringify(PALETTES[this.mode])}`;
+    void this.execute(`return ${INSTALL_EMBEDDED}(${args});`).then((ok) => {
+      if (revision !== this.revision) return;
+      this.ready = ok;
+      if (ok) {
+        this.flushPendingScripts();
+      }
+    });
+  }
+
+  private async execute(body: string): Promise<boolean> {
+    try {
+      if (this.contents.isDestroyed() || !/^https?:\/\//i.test(this.contents.getURL())) return false;
+      const code = `(() => { try { ${body} } catch { ${REMOVE_EMBEDDED} return false; } })()`;
+      const result = await this.contents.executeJavaScriptInIsolatedWorld(DOF_WORLD_ID, [{ code }]);
+      return result === true;
+    } catch {
+      // 文档切换、CSP 或特殊页面不可注入：仅保留 BrowserDepthFrame，不回退独立窗口。
+      return false;
+    }
+  }
+}

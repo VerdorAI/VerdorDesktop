@@ -28,6 +28,7 @@ import {
 } from '../../shared/types/browser';
 import {
   NativeDofOverlayManager,
+  captureWithoutEmbeddedDof,
   type InwardDofOverlayMode,
 } from './dof-overlay-injector';
 
@@ -204,7 +205,7 @@ export class BrowserSurfaceManager {
     return this.surfaces.get(paneKey)?.hostKind === 'offscreen';
   }
 
-  /** 同步指定表面的穿透式向内光学景深光幕模式（覆盖包含原生滚动条在内的完整视图区域）。 */
+  /** 同步穿透式景深光幕；Linux 的原生滚动条槽位由外围景深框包围。 */
   public setSurfaceDofMode(paneKey: BrowserSurfaceKey, mode: InwardDofOverlayMode): void {
     const surface = this.surfaces.get(paneKey);
     if (!surface || surface.view.webContents.isDestroyed()) {
@@ -260,7 +261,10 @@ export class BrowserSurfaceManager {
     x?: number,
     y?: number,
   ): void {
-    if (!this.isSurfaceVisualPacingEnabled(paneKey)) return;
+    const surface = this.surfaces.get(paneKey);
+    if (!surface || surface.view.webContents.isDestroyed()) return;
+    if (this.occludedPanes.has(paneKey) || surface.hostKind !== 'main') return;
+    if (!this.isSurfaceBelongingToActiveSession(paneKey, surface)) return;
     this.dofOverlays.showTakeoverHint(paneKey, message, x, y);
   }
 
@@ -540,7 +544,9 @@ export class BrowserSurfaceManager {
         }, BrowserSurfaceManager.DEFERRED_HIDE_TIMEOUT_MS);
 
         surface.snapshot = BrowserSurfaceManager.withTimeout(
-          surface.view.webContents.capturePage(undefined, { stayHidden: true }),
+          captureWithoutEmbeddedDof(surface.view.webContents, () =>
+            surface.view.webContents.capturePage(undefined, { stayHidden: true }),
+          ),
           BrowserSurfaceManager.CAPTURE_TIMEOUT_MS,
           '页面截图超时',
         ).then(
@@ -579,7 +585,9 @@ export class BrowserSurfaceManager {
       } else {
         this.clearPendingFreeze(surface);
         surface.snapshot = BrowserSurfaceManager.withTimeout(
-          surface.view.webContents.capturePage(undefined, { stayHidden: true }),
+          captureWithoutEmbeddedDof(surface.view.webContents, () =>
+            surface.view.webContents.capturePage(undefined, { stayHidden: true }),
+          ),
           BrowserSurfaceManager.CAPTURE_TIMEOUT_MS,
           '页面截图超时',
         ).then(
@@ -802,7 +810,7 @@ export class BrowserSurfaceManager {
       this.dofOverlays.dispose(paneKey);
       return;
     }
-    this.dofOverlays.setMode(paneKey, surface.window, desired, surface.bounds, false);
+    this.dofOverlays.setMode(paneKey, surface.window, desired, surface.bounds, false, surface.view.webContents);
   }
 
   private ensureOffscreenHost(): OffscreenSurfaceHost | null {
