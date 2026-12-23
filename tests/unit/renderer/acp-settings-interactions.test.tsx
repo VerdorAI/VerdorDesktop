@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  normalizeBackgroundTaskSummary,
   normalizeHarnessInfo,
   type BackgroundTaskSummary__Output,
   type ControlBackgroundResponse__Output,
@@ -325,7 +326,7 @@ describe('Astra 6.2 终检 7 项交互与契约回归测试', () => {
   });
 
   it('P1-13(Dialog): claimViewport 失败时展示错误提示与重试按钮，且按服务端确认结果更新视口 owner', async () => {
-    const confirmedTask: BackgroundTaskSummary__Output = {
+    const confirmedTask: BackgroundTaskSummary__Output = normalizeBackgroundTaskSummary({
       taskId: 'pty-auth-1',
       sessionId: '',
       workspaceRoot: '',
@@ -340,7 +341,7 @@ describe('Astra 6.2 终检 7 项交互与契约回归测试', () => {
       viewportOwnerClientId: 'web_session_test_1',
       createdUnixMs: '0',
       updatedUnixMs: '0',
-    };
+    });
 
     mockClient.claimViewport
       .mockResolvedValueOnce({

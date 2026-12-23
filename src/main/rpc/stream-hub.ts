@@ -6,10 +6,11 @@ import type {
   NoticeFrame__Output,
   SessionServerFrame__Output,
 } from '../../shared/proto-types';
-import type {
-  GetSessionSnapshotResponse__Output,
-  SerializedBackgroundFrame,
-  SessionSnapshotRefreshEvent,
+import {
+  normalizeTaskTimelineEvent,
+  type GetSessionSnapshotResponse__Output,
+  type SerializedBackgroundFrame,
+  type SessionSnapshotRefreshEvent,
 } from '../../shared/types';
 import { logMainWarn } from '../app/logger';
 import {
@@ -75,6 +76,9 @@ export function serializeBackgroundFrame(
     taskStateChanged: frame.taskStateChanged ?? null,
     viewportOwnerChanged: frame.viewportOwnerChanged ?? null,
     heartbeat: frame.heartbeat ?? null,
+    taskTimelineEvent: frame.taskTimelineEvent
+      ? normalizeTaskTimelineEvent(frame.taskTimelineEvent)
+      : null,
   };
 }
 

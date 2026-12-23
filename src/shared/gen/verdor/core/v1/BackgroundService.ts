@@ -7,6 +7,10 @@ import type { ControlBackgroundRequest as _verdor_core_v1_ControlBackgroundReque
 import type { ControlBackgroundResponse as _verdor_core_v1_ControlBackgroundResponse, ControlBackgroundResponse__Output as _verdor_core_v1_ControlBackgroundResponse__Output } from '../../../verdor/core/v1/ControlBackgroundResponse';
 import type { CreateUserTerminalRequest as _verdor_core_v1_CreateUserTerminalRequest, CreateUserTerminalRequest__Output as _verdor_core_v1_CreateUserTerminalRequest__Output } from '../../../verdor/core/v1/CreateUserTerminalRequest';
 import type { CreateUserTerminalResponse as _verdor_core_v1_CreateUserTerminalResponse, CreateUserTerminalResponse__Output as _verdor_core_v1_CreateUserTerminalResponse__Output } from '../../../verdor/core/v1/CreateUserTerminalResponse';
+import type { DeleteBackgroundTaskHistoryRequest as _verdor_core_v1_DeleteBackgroundTaskHistoryRequest, DeleteBackgroundTaskHistoryRequest__Output as _verdor_core_v1_DeleteBackgroundTaskHistoryRequest__Output } from '../../../verdor/core/v1/DeleteBackgroundTaskHistoryRequest';
+import type { DeleteBackgroundTaskHistoryResponse as _verdor_core_v1_DeleteBackgroundTaskHistoryResponse, DeleteBackgroundTaskHistoryResponse__Output as _verdor_core_v1_DeleteBackgroundTaskHistoryResponse__Output } from '../../../verdor/core/v1/DeleteBackgroundTaskHistoryResponse';
+import type { GetBackgroundTaskHistoryRequest as _verdor_core_v1_GetBackgroundTaskHistoryRequest, GetBackgroundTaskHistoryRequest__Output as _verdor_core_v1_GetBackgroundTaskHistoryRequest__Output } from '../../../verdor/core/v1/GetBackgroundTaskHistoryRequest';
+import type { GetBackgroundTaskHistoryResponse as _verdor_core_v1_GetBackgroundTaskHistoryResponse, GetBackgroundTaskHistoryResponse__Output as _verdor_core_v1_GetBackgroundTaskHistoryResponse__Output } from '../../../verdor/core/v1/GetBackgroundTaskHistoryResponse';
 import type { ListBackgroundTasksRequest as _verdor_core_v1_ListBackgroundTasksRequest, ListBackgroundTasksRequest__Output as _verdor_core_v1_ListBackgroundTasksRequest__Output } from '../../../verdor/core/v1/ListBackgroundTasksRequest';
 import type { ListBackgroundTasksResponse as _verdor_core_v1_ListBackgroundTasksResponse, ListBackgroundTasksResponse__Output as _verdor_core_v1_ListBackgroundTasksResponse__Output } from '../../../verdor/core/v1/ListBackgroundTasksResponse';
 import type { WatchBackgroundRequest as _verdor_core_v1_WatchBackgroundRequest, WatchBackgroundRequest__Output as _verdor_core_v1_WatchBackgroundRequest__Output } from '../../../verdor/core/v1/WatchBackgroundRequest';
@@ -30,6 +34,24 @@ export interface BackgroundServiceClient extends grpc.Client {
   createUserTerminal(argument: _verdor_core_v1_CreateUserTerminalRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_CreateUserTerminalResponse__Output>): grpc.ClientUnaryCall;
   createUserTerminal(argument: _verdor_core_v1_CreateUserTerminalRequest, callback: grpc.requestCallback<_verdor_core_v1_CreateUserTerminalResponse__Output>): grpc.ClientUnaryCall;
   
+  DeleteBackgroundTaskHistory(argument: _verdor_core_v1_DeleteBackgroundTaskHistoryRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_DeleteBackgroundTaskHistoryResponse__Output>): grpc.ClientUnaryCall;
+  DeleteBackgroundTaskHistory(argument: _verdor_core_v1_DeleteBackgroundTaskHistoryRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_DeleteBackgroundTaskHistoryResponse__Output>): grpc.ClientUnaryCall;
+  DeleteBackgroundTaskHistory(argument: _verdor_core_v1_DeleteBackgroundTaskHistoryRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_DeleteBackgroundTaskHistoryResponse__Output>): grpc.ClientUnaryCall;
+  DeleteBackgroundTaskHistory(argument: _verdor_core_v1_DeleteBackgroundTaskHistoryRequest, callback: grpc.requestCallback<_verdor_core_v1_DeleteBackgroundTaskHistoryResponse__Output>): grpc.ClientUnaryCall;
+  deleteBackgroundTaskHistory(argument: _verdor_core_v1_DeleteBackgroundTaskHistoryRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_DeleteBackgroundTaskHistoryResponse__Output>): grpc.ClientUnaryCall;
+  deleteBackgroundTaskHistory(argument: _verdor_core_v1_DeleteBackgroundTaskHistoryRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_DeleteBackgroundTaskHistoryResponse__Output>): grpc.ClientUnaryCall;
+  deleteBackgroundTaskHistory(argument: _verdor_core_v1_DeleteBackgroundTaskHistoryRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_DeleteBackgroundTaskHistoryResponse__Output>): grpc.ClientUnaryCall;
+  deleteBackgroundTaskHistory(argument: _verdor_core_v1_DeleteBackgroundTaskHistoryRequest, callback: grpc.requestCallback<_verdor_core_v1_DeleteBackgroundTaskHistoryResponse__Output>): grpc.ClientUnaryCall;
+  
+  GetBackgroundTaskHistory(argument: _verdor_core_v1_GetBackgroundTaskHistoryRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_GetBackgroundTaskHistoryResponse__Output>): grpc.ClientUnaryCall;
+  GetBackgroundTaskHistory(argument: _verdor_core_v1_GetBackgroundTaskHistoryRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_GetBackgroundTaskHistoryResponse__Output>): grpc.ClientUnaryCall;
+  GetBackgroundTaskHistory(argument: _verdor_core_v1_GetBackgroundTaskHistoryRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_GetBackgroundTaskHistoryResponse__Output>): grpc.ClientUnaryCall;
+  GetBackgroundTaskHistory(argument: _verdor_core_v1_GetBackgroundTaskHistoryRequest, callback: grpc.requestCallback<_verdor_core_v1_GetBackgroundTaskHistoryResponse__Output>): grpc.ClientUnaryCall;
+  getBackgroundTaskHistory(argument: _verdor_core_v1_GetBackgroundTaskHistoryRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_GetBackgroundTaskHistoryResponse__Output>): grpc.ClientUnaryCall;
+  getBackgroundTaskHistory(argument: _verdor_core_v1_GetBackgroundTaskHistoryRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_GetBackgroundTaskHistoryResponse__Output>): grpc.ClientUnaryCall;
+  getBackgroundTaskHistory(argument: _verdor_core_v1_GetBackgroundTaskHistoryRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_GetBackgroundTaskHistoryResponse__Output>): grpc.ClientUnaryCall;
+  getBackgroundTaskHistory(argument: _verdor_core_v1_GetBackgroundTaskHistoryRequest, callback: grpc.requestCallback<_verdor_core_v1_GetBackgroundTaskHistoryResponse__Output>): grpc.ClientUnaryCall;
+  
   ListBackgroundTasks(argument: _verdor_core_v1_ListBackgroundTasksRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_ListBackgroundTasksResponse__Output>): grpc.ClientUnaryCall;
   ListBackgroundTasks(argument: _verdor_core_v1_ListBackgroundTasksRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_ListBackgroundTasksResponse__Output>): grpc.ClientUnaryCall;
   ListBackgroundTasks(argument: _verdor_core_v1_ListBackgroundTasksRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_ListBackgroundTasksResponse__Output>): grpc.ClientUnaryCall;
@@ -51,6 +73,10 @@ export interface BackgroundServiceHandlers extends grpc.UntypedServiceImplementa
   
   CreateUserTerminal: grpc.handleUnaryCall<_verdor_core_v1_CreateUserTerminalRequest__Output, _verdor_core_v1_CreateUserTerminalResponse>;
   
+  DeleteBackgroundTaskHistory: grpc.handleUnaryCall<_verdor_core_v1_DeleteBackgroundTaskHistoryRequest__Output, _verdor_core_v1_DeleteBackgroundTaskHistoryResponse>;
+  
+  GetBackgroundTaskHistory: grpc.handleUnaryCall<_verdor_core_v1_GetBackgroundTaskHistoryRequest__Output, _verdor_core_v1_GetBackgroundTaskHistoryResponse>;
+  
   ListBackgroundTasks: grpc.handleUnaryCall<_verdor_core_v1_ListBackgroundTasksRequest__Output, _verdor_core_v1_ListBackgroundTasksResponse>;
   
   WatchBackground: grpc.handleServerStreamingCall<_verdor_core_v1_WatchBackgroundRequest__Output, _verdor_core_v1_BackgroundServerFrame>;
@@ -60,6 +86,8 @@ export interface BackgroundServiceHandlers extends grpc.UntypedServiceImplementa
 export interface BackgroundServiceDefinition extends grpc.ServiceDefinition {
   ControlBackground: MethodDefinition<_verdor_core_v1_ControlBackgroundRequest, _verdor_core_v1_ControlBackgroundResponse, _verdor_core_v1_ControlBackgroundRequest__Output, _verdor_core_v1_ControlBackgroundResponse__Output>
   CreateUserTerminal: MethodDefinition<_verdor_core_v1_CreateUserTerminalRequest, _verdor_core_v1_CreateUserTerminalResponse, _verdor_core_v1_CreateUserTerminalRequest__Output, _verdor_core_v1_CreateUserTerminalResponse__Output>
+  DeleteBackgroundTaskHistory: MethodDefinition<_verdor_core_v1_DeleteBackgroundTaskHistoryRequest, _verdor_core_v1_DeleteBackgroundTaskHistoryResponse, _verdor_core_v1_DeleteBackgroundTaskHistoryRequest__Output, _verdor_core_v1_DeleteBackgroundTaskHistoryResponse__Output>
+  GetBackgroundTaskHistory: MethodDefinition<_verdor_core_v1_GetBackgroundTaskHistoryRequest, _verdor_core_v1_GetBackgroundTaskHistoryResponse, _verdor_core_v1_GetBackgroundTaskHistoryRequest__Output, _verdor_core_v1_GetBackgroundTaskHistoryResponse__Output>
   ListBackgroundTasks: MethodDefinition<_verdor_core_v1_ListBackgroundTasksRequest, _verdor_core_v1_ListBackgroundTasksResponse, _verdor_core_v1_ListBackgroundTasksRequest__Output, _verdor_core_v1_ListBackgroundTasksResponse__Output>
   WatchBackground: MethodDefinition<_verdor_core_v1_WatchBackgroundRequest, _verdor_core_v1_BackgroundServerFrame, _verdor_core_v1_WatchBackgroundRequest__Output, _verdor_core_v1_BackgroundServerFrame__Output>
 }

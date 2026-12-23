@@ -51,6 +51,7 @@ import {
   type AutomationRunDetailDto,
   type AutomationScheduleDto,
   type AutomationScheduleInputDto,
+  type BackgroundTaskHistoryQuery,
   type BackgroundTaskSummary__Output,
   type CallbackFrame__Output,
   type CancelContinuationInput,
@@ -72,6 +73,7 @@ import {
   type CreateAutomationResultDto,
   type DeleteAutomationInputDto,
   type DeleteAutomationResultDto,
+  type DeleteBackgroundTaskHistoryResponse__Output,
   type DeleteCustomAcpProviderInput,
   type DeleteCustomAcpProviderResponse__Output,
   type DeleteMcpServerInput,
@@ -236,6 +238,7 @@ import {
   SendSessionCommandInput,
   SendSessionCommandResponse__Output,
   SerializedBackgroundFrame,
+  SerializedBackgroundTaskHistory,
   SessionRightSideRecordDto,
   SessionTagDefinition__Output,
   UpdateSessionMetadataInput,
@@ -1022,8 +1025,32 @@ export class ElectronIpcAdapter implements VerdorClient {
     sessionId?: string;
     workspaceRoot?: string;
     scope?: TaskScope;
+    includeHistorical?: boolean;
+    includeAutomations?: boolean;
   }): Promise<BackgroundTaskSummary__Output[]> {
     return this.bridge.listBackgroundTasks(req);
+  }
+
+  /** 读取指定后台任务的历史日志分片与结构化时间线事件。 */
+  getBackgroundTaskHistory(
+    req: BackgroundTaskHistoryQuery,
+  ): Promise<SerializedBackgroundTaskHistory> {
+    if (typeof this.bridge.getBackgroundTaskHistory !== 'function') {
+      return Promise.reject(new Error('UNIMPLEMENTED: BackgroundService.GetBackgroundTaskHistory'));
+    }
+    return this.bridge.getBackgroundTaskHistory(req);
+  }
+
+  /** 删除指定已结束后台任务的历史持久化记录与本地日志。 */
+  deleteBackgroundTaskHistory(
+    taskId: string,
+  ): Promise<DeleteBackgroundTaskHistoryResponse__Output> {
+    if (typeof this.bridge.deleteBackgroundTaskHistory !== 'function') {
+      return Promise.reject(
+        new Error('UNIMPLEMENTED: BackgroundService.DeleteBackgroundTaskHistory'),
+      );
+    }
+    return this.bridge.deleteBackgroundTaskHistory(taskId);
   }
 
   /** 订阅指定后台任务或 PTY 终端的输出字节流。 */

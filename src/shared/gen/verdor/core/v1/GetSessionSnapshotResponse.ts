@@ -15,6 +15,7 @@ import type { SessionRuntimeState as _verdor_core_v1_SessionRuntimeState, Sessio
 import type { ComposerDraft as _verdor_core_v1_ComposerDraft, ComposerDraft__Output as _verdor_core_v1_ComposerDraft__Output } from '../../../verdor/core/v1/ComposerDraft';
 import type { SessionRightSideState as _verdor_core_v1_SessionRightSideState, SessionRightSideState__Output as _verdor_core_v1_SessionRightSideState__Output } from '../../../verdor/core/v1/SessionRightSideState';
 import type { SessionRecapStatus as _verdor_core_v1_SessionRecapStatus, SessionRecapStatus__Output as _verdor_core_v1_SessionRecapStatus__Output } from '../../../verdor/core/v1/SessionRecapStatus';
+import type { BackgroundTaskSummary as _verdor_core_v1_BackgroundTaskSummary, BackgroundTaskSummary__Output as _verdor_core_v1_BackgroundTaskSummary__Output } from '../../../verdor/core/v1/BackgroundTaskSummary';
 import type { Long } from '@grpc/proto-loader';
 
 export interface GetSessionSnapshotResponse {
@@ -36,6 +37,7 @@ export interface GetSessionSnapshotResponse {
   'composerDraft'?: (_verdor_core_v1_ComposerDraft | null);
   'rightSideState'?: (_verdor_core_v1_SessionRightSideState | null);
   'recapStatus'?: (_verdor_core_v1_SessionRecapStatus | null);
+  'sessionTasks'?: (_verdor_core_v1_BackgroundTaskSummary)[];
 }
 
 export interface GetSessionSnapshotResponse__Output {
@@ -57,4 +59,5 @@ export interface GetSessionSnapshotResponse__Output {
   'composerDraft': (_verdor_core_v1_ComposerDraft__Output | null);
   'rightSideState': (_verdor_core_v1_SessionRightSideState__Output | null);
   'recapStatus': (_verdor_core_v1_SessionRecapStatus__Output | null);
+  'sessionTasks': (_verdor_core_v1_BackgroundTaskSummary__Output)[];
 }

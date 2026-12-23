@@ -65,6 +65,7 @@ export interface AutomationStoreState {
 
   setTriggerFilter: (filter: AutomationTriggerFilter) => void;
   selectSchedule: (scheduleId: string | null) => void;
+  upsertSchedule: (schedule: AutomationScheduleDto) => void;
   loadAutomations: (options?: {
     readonly silent?: boolean;
     readonly projectId?: string;
@@ -139,10 +140,25 @@ function generateRunRequestId(): string {
 
 function resolveAutomationApi() {
   const client = getVerdorClient();
-  if (typeof client.listAutomations === 'function') {
+  if (
+    typeof client.listAutomations === 'function' ||
+    typeof client.updateAutomation === 'function' ||
+    typeof client.getAutomation === 'function'
+  ) {
     return client;
   }
   return client.automation ?? null;
+}
+
+function upsertScheduleInList(
+  schedules: readonly AutomationScheduleDto[],
+  schedule: AutomationScheduleDto,
+): AutomationScheduleDto[] {
+  const exists = schedules.some((item) => item.scheduleId === schedule.scheduleId);
+  if (!exists) {
+    return [schedule, ...schedules];
+  }
+  return schedules.map((item) => (item.scheduleId === schedule.scheduleId ? schedule : item));
 }
 
 function scheduleToInput(
@@ -202,6 +218,15 @@ export const useAutomationStore = create<AutomationStoreState>((set, get) => ({
   selectSchedule: (scheduleId) => {
     const trimmed = scheduleId?.trim() || null;
     set({ selectedScheduleId: trimmed });
+  },
+
+  upsertSchedule: (schedule) => {
+    const normalized = normalizeAutomationSchedule(schedule);
+    if (!normalized.scheduleId) return;
+    set((prev) => ({
+      schedules: upsertScheduleInList(prev.schedules, normalized),
+      unsupportedByOldDaemon: false,
+    }));
   },
 
   loadAutomations: async (options) => {
@@ -440,9 +465,7 @@ export const useAutomationStore = create<AutomationStoreState>((set, get) => ({
       const updated = normalizeAutomationSchedule(await api.updateAutomation(req));
       if (resolveNodeKey() === expectedNode) {
         set((prev) => ({
-          schedules: prev.schedules.map((item) =>
-            item.scheduleId === updated.scheduleId ? updated : item,
-          ),
+          schedules: upsertScheduleInList(prev.schedules, updated),
           mutating: false,
           unsupportedByOldDaemon: false,
         }));

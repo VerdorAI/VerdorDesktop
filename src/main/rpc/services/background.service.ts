@@ -1,7 +1,12 @@
-import type {
-  BackgroundTaskSummary__Output,
-  ControlBackgroundResponse__Output,
-  TaskScope,
+import {
+  normalizeBackgroundTaskSummary,
+  normalizeTaskTimelineEvent,
+  type BackgroundTaskHistoryQuery,
+  type BackgroundTaskSummary__Output,
+  type ControlBackgroundResponse__Output,
+  type DeleteBackgroundTaskHistoryResponse__Output,
+  type SerializedBackgroundTaskHistory,
+  type TaskScope,
 } from '../../../shared/types';
 import { formatGrpcError, type GrpcClientPool } from '../client-pool';
 import type { RpcStreamHub } from '../stream-hub';
@@ -65,7 +70,7 @@ export class BackgroundRpcService {
             reject(new Error('CreateUserTerminal returned empty task'));
             return;
           }
-          resolve(res.task);
+          resolve(normalizeBackgroundTaskSummary(res.task));
         },
       );
     });
@@ -84,6 +89,8 @@ export class BackgroundRpcService {
       sessionId?: string;
       workspaceRoot?: string;
       scope?: TaskScope;
+      includeHistorical?: boolean;
+      includeAutomations?: boolean;
     },
     nodeId?: string,
   ): Promise<BackgroundTaskSummary__Output[]> {
@@ -94,6 +101,8 @@ export class BackgroundRpcService {
           sessionId: req?.sessionId ?? '',
           workspaceRoot: req?.workspaceRoot ?? '',
           scope: req?.scope ?? 'TASK_SCOPE_UNSPECIFIED',
+          includeHistorical: Boolean(req?.includeHistorical),
+          includeAutomations: Boolean(req?.includeAutomations),
         },
         conn.buildMetadata(),
         conn.buildCallOptions(),
@@ -102,7 +111,98 @@ export class BackgroundRpcService {
             reject(formatGrpcError(err));
             return;
           }
-          resolve(res?.tasks ?? []);
+          resolve((res?.tasks ?? []).map((task) => normalizeBackgroundTaskSummary(task)));
+        },
+      );
+    });
+  }
+
+  /**
+   * 读取指定后台任务或定时计划的历史日志分片与结构化时间线事件。
+   *
+   * @param req - 历史查询参数（`taskId` 及可选偏移窗口与事件条数上限）
+   * @param nodeId - 目标节点标识，省略时使用连接池当前活跃节点
+   * @returns 经独立字节数组拷贝隔离的历史响应对象
+   * @throws Error 未连接节点同步抛错；gRPC 失败时异步拒绝
+   */
+  public getBackgroundTaskHistory(
+    req: BackgroundTaskHistoryQuery,
+    nodeId?: string,
+  ): Promise<SerializedBackgroundTaskHistory> {
+    const conn = this.pool.require('BackgroundService', nodeId);
+    return new Promise((resolve, reject) => {
+      conn.background.getBackgroundTaskHistory(
+        {
+          taskId: req.taskId,
+          ...(req.tailBytes !== undefined ? { tailBytes: String(req.tailBytes) } : {}),
+          ...(req.beforeOffset !== undefined ? { beforeOffset: String(req.beforeOffset) } : {}),
+          ...(req.afterOffset !== undefined ? { afterOffset: String(req.afterOffset) } : {}),
+          ...(req.eventLimit !== undefined ? { eventLimit: req.eventLimit } : {}),
+        },
+        conn.buildMetadata(),
+        conn.buildCallOptions(),
+        (err, res) => {
+          if (err) {
+            reject(formatGrpcError(err));
+            return;
+          }
+          const rawChunk: unknown = res?.logChunk;
+          let logChunk: Uint8Array;
+          if (rawChunk instanceof Uint8Array && rawChunk.byteLength > 0) {
+            // 拷贝隔离至独立 Uint8Array，防止共享 Node Buffer 池经 IPC 结构化克隆越界。
+            logChunk = new Uint8Array(rawChunk.byteLength);
+            logChunk.set(rawChunk);
+          } else if (typeof rawChunk === 'string' && rawChunk.length > 0) {
+            const buf = Buffer.from(rawChunk, 'base64');
+            logChunk = new Uint8Array(buf.byteLength);
+            logChunk.set(buf);
+          } else {
+            logChunk = new Uint8Array(0);
+          }
+          resolve({
+            task: res?.task ? normalizeBackgroundTaskSummary(res.task) : null,
+            logChunk,
+            startOffset: String(res?.startOffset ?? '0'),
+            endOffset: String(res?.endOffset ?? '0'),
+            earliestAvailableOffset: String(res?.earliestAvailableOffset ?? '0'),
+            hasMoreBefore: Boolean(res?.hasMoreBefore),
+            events: Array.isArray(res?.events)
+              ? res.events.map((ev) => normalizeTaskTimelineEvent(ev))
+              : [],
+          });
+        },
+      );
+    });
+  }
+
+  /**
+   * 删除指定已结束后台任务的历史持久化记录与本地日志，并先期注销其流订阅。
+   *
+   * @param taskId - 后台任务 ID
+   * @param nodeId - 目标节点标识，省略时使用连接池当前活跃节点
+   * @returns 删除响应
+   * @throws Error 未连接节点同步抛错；gRPC 失败时异步拒绝
+   */
+  public deleteBackgroundTaskHistory(
+    taskId: string,
+    nodeId?: string,
+  ): Promise<DeleteBackgroundTaskHistoryResponse__Output> {
+    const conn = this.pool.require('BackgroundService', nodeId);
+    this.streamHub?.unwatchBackground(taskId);
+    return new Promise((resolve, reject) => {
+      conn.background.deleteBackgroundTaskHistory(
+        { taskId },
+        conn.buildMetadata(),
+        conn.buildCallOptions(),
+        (err, res) => {
+          if (err) {
+            reject(formatGrpcError(err));
+            return;
+          }
+          resolve({
+            deleted: Boolean(res?.deleted),
+            taskId: res?.taskId || taskId,
+          });
         },
       );
     });

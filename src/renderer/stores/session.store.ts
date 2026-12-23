@@ -74,6 +74,7 @@ import {
   cancelRecapSelection,
   refreshVisibleRecap,
 } from './session-recap';
+import { useTerminalStore } from './terminal.store';
 import { useUiStore } from './ui.store';
 import { useUsageStore } from './usage.store';
 import { useWorkspaceStore } from './workspace.store';
@@ -1608,6 +1609,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
         return hydrated;
       }
       acceptRecap(snapshot.recap, snapshot.recapStatus ?? null);
+      useTerminalStore.getState().hydrateSessionTasks(sessionId, snapshot.sessionTasks ?? []);
       const connState = useConnectionStore.getState();
       const draftNodeKey =
         connState.activeNodeId || connState.connection.endpointAddress || 'default';
@@ -2884,6 +2886,13 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
     if (!activeId || (frame.sessionId && frame.sessionId !== activeId)) {
       return;
     }
+    if (frame.event === 'watchAttached' && Array.isArray(frame.watchAttached?.sessionTasks)) {
+      useTerminalStore
+        .getState()
+        .hydrateSessionTasks(frame.sessionId || activeId, frame.watchAttached.sessionTasks);
+    } else if (frame.event === 'backgroundTaskUpdated' && frame.backgroundTaskUpdated) {
+      useTerminalStore.getState().upsertSessionTask(frame.backgroundTaskUpdated);
+    }
     const batcher = getOrCreateSessionBatcher((frames) => {
       get().applyBatchedFrames(frames);
     });
@@ -3247,6 +3256,9 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
     refreshVisibleRecap(payload.sessionId);
     const seededDrafts = seedDeliveryDraftsForSession(payload.sessionId, get().view.deliveryDrafts);
     const hydrated = hydrateSessionSnapshot(payload.snapshot, seededDrafts);
+    useTerminalStore
+      .getState()
+      .hydrateSessionTasks(payload.sessionId, payload.snapshot.sessionTasks ?? []);
     if (payload.snapshot.deliveryQueue) {
       reconcileSessionDeliveryLocalPayloads(
         payload.sessionId,

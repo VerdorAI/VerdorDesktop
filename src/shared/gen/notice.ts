@@ -1,6 +1,7 @@
 import type * as grpc from '@grpc/grpc-js';
 import type { EnumTypeDefinition, MessageTypeDefinition } from '@grpc/proto-loader';
 
+import type { BackgroundServiceClient as _verdor_core_v1_BackgroundServiceClient, BackgroundServiceDefinition as _verdor_core_v1_BackgroundServiceDefinition } from './verdor/core/v1/BackgroundService';
 import type { BrowserServiceClient as _verdor_core_v1_BrowserServiceClient, BrowserServiceDefinition as _verdor_core_v1_BrowserServiceDefinition } from './verdor/core/v1/BrowserService';
 import type { ComputerServiceClient as _verdor_core_v1_ComputerServiceClient, ComputerServiceDefinition as _verdor_core_v1_ComputerServiceDefinition } from './verdor/core/v1/ComputerService';
 import type { NodeServiceClient as _verdor_core_v1_NodeServiceClient, NodeServiceDefinition as _verdor_core_v1_NodeServiceDefinition } from './verdor/core/v1/NodeService';
@@ -41,7 +42,11 @@ export interface ProtoGrpcType {
         AttachmentKind: EnumTypeDefinition
         AutomationChangedNotice: MessageTypeDefinition
         AvailableCommandsUpdatedEvent: MessageTypeDefinition
+        BackgroundHeartbeatEvent: MessageTypeDefinition
+        BackgroundServerFrame: MessageTypeDefinition
+        BackgroundService: SubtypeConstructor<typeof grpc.Client, _verdor_core_v1_BackgroundServiceClient> & { service: _verdor_core_v1_BackgroundServiceDefinition }
         BackgroundTaskNotice: MessageTypeDefinition
+        BackgroundTaskSummary: MessageTypeDefinition
         BootstrapAuthRequiredEvent: MessageTypeDefinition
         BootstrapReadyEvent: MessageTypeDefinition
         BootstrapStepEvent: MessageTypeDefinition
@@ -70,6 +75,7 @@ export interface ProtoGrpcType {
         CheckMarketUpdatesRequest: MessageTypeDefinition
         CheckMarketUpdatesResponse: MessageTypeDefinition
         CheckpointFileChange: MessageTypeDefinition
+        ClaimViewportAction: MessageTypeDefinition
         ClearQueueCommand: MessageTypeDefinition
         ClearSessionRecapRequest: MessageTypeDefinition
         ClearSessionRecapResponse: MessageTypeDefinition
@@ -119,15 +125,21 @@ export interface ProtoGrpcType {
         ContinuationSummaryFrame: MessageTypeDefinition
         ContinuationTargetRef: MessageTypeDefinition
         ContinuationUpdatedEvent: MessageTypeDefinition
+        ControlBackgroundRequest: MessageTypeDefinition
+        ControlBackgroundResponse: MessageTypeDefinition
         CreateProjectRequest: MessageTypeDefinition
         CreateProjectResponse: MessageTypeDefinition
         CreateSessionRequest: MessageTypeDefinition
         CreateSessionResponse: MessageTypeDefinition
         CreateSessionStreamFrame: MessageTypeDefinition
+        CreateUserTerminalRequest: MessageTypeDefinition
+        CreateUserTerminalResponse: MessageTypeDefinition
         DaemonInstallKind: EnumTypeDefinition
         DaemonStatusNotice: MessageTypeDefinition
         DaemonUpdateNotice: MessageTypeDefinition
         DaemonUpdateStage: EnumTypeDefinition
+        DeleteBackgroundTaskHistoryRequest: MessageTypeDefinition
+        DeleteBackgroundTaskHistoryResponse: MessageTypeDefinition
         DeleteComposerDraftRequest: MessageTypeDefinition
         DeleteComposerDraftResponse: MessageTypeDefinition
         DeleteProjectRequest: MessageTypeDefinition
@@ -158,6 +170,8 @@ export interface ProtoGrpcType {
         ForkSessionRequest: MessageTypeDefinition
         ForkSessionResponse: MessageTypeDefinition
         GenerateContinuationSummaryRequest: MessageTypeDefinition
+        GetBackgroundTaskHistoryRequest: MessageTypeDefinition
+        GetBackgroundTaskHistoryResponse: MessageTypeDefinition
         GetBrowserControlStatusRequest: MessageTypeDefinition
         GetBrowserControlStatusResponse: MessageTypeDefinition
         GetComposerDraftRequest: MessageTypeDefinition
@@ -226,6 +240,7 @@ export interface ProtoGrpcType {
         InvokePluginActionResponse: MessageTypeDefinition
         InvokePluginSlashCommandRequest: MessageTypeDefinition
         InvokePluginSlashCommandResponse: MessageTypeDefinition
+        KillTaskAction: MessageTypeDefinition
         LinkCard: MessageTypeDefinition
         LinkCardAuthor: MessageTypeDefinition
         LinkCardBadge: MessageTypeDefinition
@@ -234,6 +249,8 @@ export interface ProtoGrpcType {
         LinkCardField: MessageTypeDefinition
         LinkCardTemplate: EnumTypeDefinition
         LinkCardTone: EnumTypeDefinition
+        ListBackgroundTasksRequest: MessageTypeDefinition
+        ListBackgroundTasksResponse: MessageTypeDefinition
         ListHarnessesRequest: MessageTypeDefinition
         ListHarnessesResponse: MessageTypeDefinition
         ListMarketSourcesRequest: MessageTypeDefinition
@@ -313,6 +330,8 @@ export interface ProtoGrpcType {
         ProjectService: SubtypeConstructor<typeof grpc.Client, _verdor_core_v1_ProjectServiceClient> & { service: _verdor_core_v1_ProjectServiceDefinition }
         ProjectSummary: MessageTypeDefinition
         ProjectTopologyChangedNotice: MessageTypeDefinition
+        PtyOutputEvent: MessageTypeDefinition
+        PtyResizedEvent: MessageTypeDefinition
         QueueUpdatedEvent: MessageTypeDefinition
         QuotaThresholdNotice: MessageTypeDefinition
         ReadContinuationPreviewRequest: MessageTypeDefinition
@@ -343,6 +362,7 @@ export interface ProtoGrpcType {
         RepoLibraryChangedNotice: MessageTypeDefinition
         RepoRenameProposalNotice: MessageTypeDefinition
         RequestedModel: MessageTypeDefinition
+        ResizePtyAction: MessageTypeDefinition
         ResolveApprovalCommand: MessageTypeDefinition
         ResolvePluginApprovalRequest: MessageTypeDefinition
         ResolvePluginApprovalResponse: MessageTypeDefinition
@@ -417,8 +437,14 @@ export interface ProtoGrpcType {
         SystemNoticeEvent: MessageTypeDefinition
         TagOrigin: EnumTypeDefinition
         TakeoverSessionCommand: MessageTypeDefinition
+        TaskCapabilities: MessageTypeDefinition
+        TaskCategory: EnumTypeDefinition
+        TaskLogFormat: EnumTypeDefinition
+        TaskScheduleMeta: MessageTypeDefinition
         TaskScope: EnumTypeDefinition
+        TaskStateChangedEvent: MessageTypeDefinition
         TaskStatus: EnumTypeDefinition
+        TaskTimelineEvent: MessageTypeDefinition
         TextContentBlock: MessageTypeDefinition
         TextDeltaEvent: MessageTypeDefinition
         ThinkingContentBlock: MessageTypeDefinition
@@ -467,14 +493,17 @@ export interface ProtoGrpcType {
         UsageMetrics: MessageTypeDefinition
         UsageUpdatedEvent: MessageTypeDefinition
         UserTurnCommittedEvent: MessageTypeDefinition
+        ViewportOwnerChangedEvent: MessageTypeDefinition
         WarmupHarnessRequest: MessageTypeDefinition
         WarmupHarnessResponse: MessageTypeDefinition
         WatchAttachedEvent: MessageTypeDefinition
+        WatchBackgroundRequest: MessageTypeDefinition
         WatchNoticesRequest: MessageTypeDefinition
         WatchSessionRequest: MessageTypeDefinition
         WorkspaceFsChangedNotice: MessageTypeDefinition
         WorkspacePreset: MessageTypeDefinition
         WorktreeMode: EnumTypeDefinition
+        WritePtyInputAction: MessageTypeDefinition
       }
     }
   }

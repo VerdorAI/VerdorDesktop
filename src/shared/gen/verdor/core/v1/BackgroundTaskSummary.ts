@@ -2,6 +2,10 @@
 
 import type { TaskScope as _verdor_core_v1_TaskScope, TaskScope__Output as _verdor_core_v1_TaskScope__Output } from '../../../verdor/core/v1/TaskScope';
 import type { TaskStatus as _verdor_core_v1_TaskStatus, TaskStatus__Output as _verdor_core_v1_TaskStatus__Output } from '../../../verdor/core/v1/TaskStatus';
+import type { TaskCategory as _verdor_core_v1_TaskCategory, TaskCategory__Output as _verdor_core_v1_TaskCategory__Output } from '../../../verdor/core/v1/TaskCategory';
+import type { TaskLogFormat as _verdor_core_v1_TaskLogFormat, TaskLogFormat__Output as _verdor_core_v1_TaskLogFormat__Output } from '../../../verdor/core/v1/TaskLogFormat';
+import type { TaskCapabilities as _verdor_core_v1_TaskCapabilities, TaskCapabilities__Output as _verdor_core_v1_TaskCapabilities__Output } from '../../../verdor/core/v1/TaskCapabilities';
+import type { TaskScheduleMeta as _verdor_core_v1_TaskScheduleMeta, TaskScheduleMeta__Output as _verdor_core_v1_TaskScheduleMeta__Output } from '../../../verdor/core/v1/TaskScheduleMeta';
 import type { Long } from '@grpc/proto-loader';
 
 export interface BackgroundTaskSummary {
@@ -19,6 +23,20 @@ export interface BackgroundTaskSummary {
   'viewportOwnerClientId'?: (string);
   'createdUnixMs'?: (number | string | Long);
   'updatedUnixMs'?: (number | string | Long);
+  'category'?: (_verdor_core_v1_TaskCategory);
+  'logFormat'?: (_verdor_core_v1_TaskLogFormat);
+  'capabilities'?: (_verdor_core_v1_TaskCapabilities | null);
+  'sourceEngine'?: (string);
+  'externalTaskId'?: (string);
+  'toolCallId'?: (string);
+  'subagentId'?: (string);
+  'detectedLocalUrl'?: (string);
+  'scheduleMeta'?: (_verdor_core_v1_TaskScheduleMeta | null);
+  'hasExitCode'?: (boolean);
+  'logTruncated'?: (boolean);
+  'logSizeBytes'?: (number | string | Long);
+  'finishedUnixMs'?: (number | string | Long);
+  'statusReason'?: (string);
 }
 
 export interface BackgroundTaskSummary__Output {
@@ -36,4 +54,18 @@ export interface BackgroundTaskSummary__Output {
   'viewportOwnerClientId': (string);
   'createdUnixMs': (string);
   'updatedUnixMs': (string);
+  'category': (_verdor_core_v1_TaskCategory__Output);
+  'logFormat': (_verdor_core_v1_TaskLogFormat__Output);
+  'capabilities': (_verdor_core_v1_TaskCapabilities__Output | null);
+  'sourceEngine': (string);
+  'externalTaskId': (string);
+  'toolCallId': (string);
+  'subagentId': (string);
+  'detectedLocalUrl': (string);
+  'scheduleMeta': (_verdor_core_v1_TaskScheduleMeta__Output | null);
+  'hasExitCode': (boolean);
+  'logTruncated': (boolean);
+  'logSizeBytes': (string);
+  'finishedUnixMs': (string);
+  'statusReason': (string);
 }

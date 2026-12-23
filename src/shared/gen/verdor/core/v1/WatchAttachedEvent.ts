@@ -11,6 +11,7 @@ import type { SessionControlMode as _verdor_core_v1_SessionControlMode, SessionC
 import type { QueueUpdatedEvent as _verdor_core_v1_QueueUpdatedEvent, QueueUpdatedEvent__Output as _verdor_core_v1_QueueUpdatedEvent__Output } from '../../../verdor/core/v1/QueueUpdatedEvent';
 import type { StreamRecoveryInfo as _verdor_core_v1_StreamRecoveryInfo, StreamRecoveryInfo__Output as _verdor_core_v1_StreamRecoveryInfo__Output } from '../../../verdor/core/v1/StreamRecoveryInfo';
 import type { SessionRuntimeState as _verdor_core_v1_SessionRuntimeState, SessionRuntimeState__Output as _verdor_core_v1_SessionRuntimeState__Output } from '../../../verdor/core/v1/SessionRuntimeState';
+import type { BackgroundTaskSummary as _verdor_core_v1_BackgroundTaskSummary, BackgroundTaskSummary__Output as _verdor_core_v1_BackgroundTaskSummary__Output } from '../../../verdor/core/v1/BackgroundTaskSummary';
 import type { Long } from '@grpc/proto-loader';
 
 export interface WatchAttachedEvent {
@@ -32,6 +33,7 @@ export interface WatchAttachedEvent {
   'runtimeState'?: (_verdor_core_v1_SessionRuntimeState | null);
   'accountId'?: (string);
   'accountLabel'?: (string);
+  'sessionTasks'?: (_verdor_core_v1_BackgroundTaskSummary)[];
 }
 
 export interface WatchAttachedEvent__Output {
@@ -53,4 +55,5 @@ export interface WatchAttachedEvent__Output {
   'runtimeState': (_verdor_core_v1_SessionRuntimeState__Output | null);
   'accountId': (string);
   'accountLabel': (string);
+  'sessionTasks': (_verdor_core_v1_BackgroundTaskSummary__Output)[];
 }

@@ -196,6 +196,7 @@ function makeSnapshot(
     runtimeState: null,
     composerDraft: null,
     rightSideState: null,
+    sessionTasks: [],
   };
 }
 

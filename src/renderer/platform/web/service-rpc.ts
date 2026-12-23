@@ -20,6 +20,7 @@ import {
   normalizeApprovalExecution,
   normalizeAutomationRunDetail,
   normalizeAutomationSchedule,
+  normalizeBackgroundTaskSummary,
   normalizeCancelContinuationResponse,
   normalizeCommitContinuationResponse,
   normalizeConfigSummaryResponse,
@@ -69,6 +70,7 @@ import {
   normalizeSkillList,
   normalizeSlashCommands,
   normalizeStoredMessage,
+  normalizeTaskTimelineEvent,
   normalizeTestProviderConnectionResponse,
   normalizeTurnCheckpointSummary,
   normalizeUninstallHarnessResponse,
@@ -87,6 +89,7 @@ import {
   type AutomationRunDetailDto,
   type AutomationScheduleDto,
   type AutomationScheduleInputDto,
+  type BackgroundTaskHistoryQuery,
   type BackgroundTaskSummary__Output,
   type CancelContinuationInput,
   type CancelContinuationResponse__Output,
@@ -106,6 +109,7 @@ import {
   type CustomAcpProviderSummary__Output,
   type DeleteAutomationInputDto,
   type DeleteAutomationResultDto,
+  type DeleteBackgroundTaskHistoryResponse__Output,
   type DeleteCustomAcpProviderInput,
   type DeleteCustomAcpProviderResponse__Output,
   type DeleteMcpServerInput,
@@ -222,6 +226,7 @@ import {
   type ScanLocalSkillsResult,
   type SendSessionCommandInput,
   type SendSessionCommandResponse__Output,
+  type SerializedBackgroundTaskHistory,
   type RefreshSessionRecapResponse__Output,
   type RegenerateSessionTitleResponse__Output,
   type SessionRecapState__Output,
@@ -455,6 +460,11 @@ export function normalizeConnectSessionSnapshot(
     rightSideState: normalizeConnectSessionRightSideProto(
       rec.rightSideState ?? rec.right_side_state,
     ),
+    sessionTasks: Array.isArray(rec.sessionTasks ?? rec.session_tasks)
+      ? ((rec.sessionTasks ?? rec.session_tasks) as unknown[]).map((item) =>
+          normalizeBackgroundTaskSummary(item),
+        )
+      : [],
   };
 }
 
@@ -1614,19 +1624,88 @@ export async function createUserTerminalViaConnect(
     'CreateUserTerminal',
     req,
   );
-  return res.task;
+  return normalizeBackgroundTaskSummary(res.task);
 }
 
-/** 列出符合条件的受管后台任务与 PTY 终端。 @internal */
+/** 列出符合条件的受管后台任务与 PTY 终端（支持历史与自动化过滤）。 @internal */
 export async function listBackgroundTasksViaConnect(
   endpoint: ConnectEndpointConfig,
-  req?: { sessionId?: string; workspaceRoot?: string; scope?: TaskScope },
+  req?: {
+    sessionId?: string;
+    workspaceRoot?: string;
+    scope?: TaskScope;
+    includeHistorical?: boolean;
+    includeAutomations?: boolean;
+  },
 ): Promise<BackgroundTaskSummary__Output[]> {
+  const body: Record<string, unknown> = {
+    ...(req?.sessionId ? { sessionId: req.sessionId } : {}),
+    ...(req?.workspaceRoot ? { workspaceRoot: req.workspaceRoot } : {}),
+    ...(req?.scope ? { scope: req.scope } : {}),
+    ...(req?.includeHistorical !== undefined ? { includeHistorical: Boolean(req.includeHistorical) } : {}),
+    ...(req?.includeAutomations !== undefined ? { includeAutomations: Boolean(req.includeAutomations) } : {}),
+  };
   const res = await invokeConnectUnary<
     Record<string, unknown>,
-    { tasks?: BackgroundTaskSummary__Output[] }
-  >(endpoint, 'verdor.core.v1.BackgroundService', 'ListBackgroundTasks', req ?? {});
-  return res.tasks ?? [];
+    { tasks?: unknown[] }
+  >(endpoint, 'verdor.core.v1.BackgroundService', 'ListBackgroundTasks', body);
+  return Array.isArray(res.tasks)
+    ? res.tasks.map((task) => normalizeBackgroundTaskSummary(task))
+    : [];
+}
+
+/** 读取指定远端后台任务的历史日志分片与结构化时间线事件。 @internal */
+export async function getBackgroundTaskHistoryViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req: BackgroundTaskHistoryQuery,
+): Promise<SerializedBackgroundTaskHistory> {
+  const body: Record<string, unknown> = {
+    taskId: req.taskId,
+    ...(req.tailBytes !== undefined ? { tailBytes: String(req.tailBytes) } : {}),
+    ...(req.beforeOffset !== undefined ? { beforeOffset: String(req.beforeOffset) } : {}),
+    ...(req.afterOffset !== undefined ? { afterOffset: String(req.afterOffset) } : {}),
+    ...(req.eventLimit !== undefined ? { eventLimit: req.eventLimit } : {}),
+  };
+  const res = await invokeConnectUnary<Record<string, unknown>, Record<string, unknown>>(
+    endpoint,
+    'verdor.core.v1.BackgroundService',
+    'GetBackgroundTaskHistory',
+    body,
+  );
+  const decoded = decodeConnectBytes(res.logChunk ?? res.log_chunk);
+  const logChunk = new Uint8Array(decoded.byteLength);
+  if (decoded.byteLength > 0) {
+    logChunk.set(decoded);
+  }
+  const rawEvents = res.events;
+  return {
+    task: res.task ? normalizeBackgroundTaskSummary(res.task) : null,
+    logChunk,
+    startOffset: String(res.startOffset ?? res.start_offset ?? '0'),
+    endOffset: String(res.endOffset ?? res.end_offset ?? '0'),
+    earliestAvailableOffset: String(
+      res.earliestAvailableOffset ?? res.earliest_available_offset ?? '0',
+    ),
+    hasMoreBefore: Boolean(res.hasMoreBefore ?? res.has_more_before),
+    events: Array.isArray(rawEvents)
+      ? rawEvents.map((ev) => normalizeTaskTimelineEvent(ev))
+      : [],
+  };
+}
+
+/** 删除指定远端已结束后台任务的历史持久化记录与本地日志。 @internal */
+export async function deleteBackgroundTaskHistoryViaConnect(
+  endpoint: ConnectEndpointConfig,
+  taskId: string,
+): Promise<DeleteBackgroundTaskHistoryResponse__Output> {
+  const res = await invokeConnectUnary<
+    { taskId: string },
+    { deleted?: boolean; taskId?: string; task_id?: string }
+  >(endpoint, 'verdor.core.v1.BackgroundService', 'DeleteBackgroundTaskHistory', { taskId });
+  return {
+    deleted: Boolean(res.deleted),
+    taskId: String(res.taskId ?? res.task_id ?? taskId),
+  };
 }
 
 /** 向远端 PTY 终端写入标准输入数据（UTF-8 文本或原始字节按 Proto JSON 编码）。 @internal */

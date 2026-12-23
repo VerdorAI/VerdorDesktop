@@ -1,6 +1,7 @@
 import type * as grpc from '@grpc/grpc-js';
 import type { EnumTypeDefinition, MessageTypeDefinition } from '@grpc/proto-loader';
 
+import type { BackgroundServiceClient as _verdor_core_v1_BackgroundServiceClient, BackgroundServiceDefinition as _verdor_core_v1_BackgroundServiceDefinition } from './verdor/core/v1/BackgroundService';
 import type { ComputerServiceClient as _verdor_core_v1_ComputerServiceClient, ComputerServiceDefinition as _verdor_core_v1_ComputerServiceDefinition } from './verdor/core/v1/ComputerService';
 import type { ProjectServiceClient as _verdor_core_v1_ProjectServiceClient, ProjectServiceDefinition as _verdor_core_v1_ProjectServiceDefinition } from './verdor/core/v1/ProjectService';
 import type { SessionServiceClient as _verdor_core_v1_SessionServiceClient, SessionServiceDefinition as _verdor_core_v1_SessionServiceDefinition } from './verdor/core/v1/SessionService';
@@ -34,6 +35,10 @@ export interface ProtoGrpcType {
         AttachmentContentBlock: MessageTypeDefinition
         AttachmentKind: EnumTypeDefinition
         AvailableCommandsUpdatedEvent: MessageTypeDefinition
+        BackgroundHeartbeatEvent: MessageTypeDefinition
+        BackgroundServerFrame: MessageTypeDefinition
+        BackgroundService: SubtypeConstructor<typeof grpc.Client, _verdor_core_v1_BackgroundServiceClient> & { service: _verdor_core_v1_BackgroundServiceDefinition }
+        BackgroundTaskSummary: MessageTypeDefinition
         BootstrapAuthRequiredEvent: MessageTypeDefinition
         BootstrapReadyEvent: MessageTypeDefinition
         BootstrapStepEvent: MessageTypeDefinition
@@ -42,6 +47,7 @@ export interface ProtoGrpcType {
         CancelContinuationResponse: MessageTypeDefinition
         CancelSubagentCommand: MessageTypeDefinition
         CheckpointFileChange: MessageTypeDefinition
+        ClaimViewportAction: MessageTypeDefinition
         ClearQueueCommand: MessageTypeDefinition
         ClearSessionRecapRequest: MessageTypeDefinition
         ClearSessionRecapResponse: MessageTypeDefinition
@@ -87,11 +93,17 @@ export interface ProtoGrpcType {
         ContinuationSummaryFrame: MessageTypeDefinition
         ContinuationTargetRef: MessageTypeDefinition
         ContinuationUpdatedEvent: MessageTypeDefinition
+        ControlBackgroundRequest: MessageTypeDefinition
+        ControlBackgroundResponse: MessageTypeDefinition
         CreateProjectRequest: MessageTypeDefinition
         CreateProjectResponse: MessageTypeDefinition
         CreateSessionRequest: MessageTypeDefinition
         CreateSessionResponse: MessageTypeDefinition
         CreateSessionStreamFrame: MessageTypeDefinition
+        CreateUserTerminalRequest: MessageTypeDefinition
+        CreateUserTerminalResponse: MessageTypeDefinition
+        DeleteBackgroundTaskHistoryRequest: MessageTypeDefinition
+        DeleteBackgroundTaskHistoryResponse: MessageTypeDefinition
         DeleteComposerDraftRequest: MessageTypeDefinition
         DeleteComposerDraftResponse: MessageTypeDefinition
         DeleteProjectRequest: MessageTypeDefinition
@@ -117,6 +129,8 @@ export interface ProtoGrpcType {
         ForkSessionRequest: MessageTypeDefinition
         ForkSessionResponse: MessageTypeDefinition
         GenerateContinuationSummaryRequest: MessageTypeDefinition
+        GetBackgroundTaskHistoryRequest: MessageTypeDefinition
+        GetBackgroundTaskHistoryResponse: MessageTypeDefinition
         GetComposerDraftRequest: MessageTypeDefinition
         GetComposerDraftResponse: MessageTypeDefinition
         GetComputerControlStatusRequest: MessageTypeDefinition
@@ -155,6 +169,9 @@ export interface ProtoGrpcType {
         InstructionSnapshotMeta: MessageTypeDefinition
         InstructionSource: EnumTypeDefinition
         InterruptCommand: MessageTypeDefinition
+        KillTaskAction: MessageTypeDefinition
+        ListBackgroundTasksRequest: MessageTypeDefinition
+        ListBackgroundTasksResponse: MessageTypeDefinition
         ListProjectsRequest: MessageTypeDefinition
         ListProjectsResponse: MessageTypeDefinition
         ListRegisteredReposRequest: MessageTypeDefinition
@@ -180,6 +197,8 @@ export interface ProtoGrpcType {
         ProjectMount: MessageTypeDefinition
         ProjectService: SubtypeConstructor<typeof grpc.Client, _verdor_core_v1_ProjectServiceClient> & { service: _verdor_core_v1_ProjectServiceDefinition }
         ProjectSummary: MessageTypeDefinition
+        PtyOutputEvent: MessageTypeDefinition
+        PtyResizedEvent: MessageTypeDefinition
         QueueUpdatedEvent: MessageTypeDefinition
         ReadContinuationPreviewRequest: MessageTypeDefinition
         ReadContinuationPreviewResponse: MessageTypeDefinition
@@ -198,6 +217,7 @@ export interface ProtoGrpcType {
         RepoContextFile: MessageTypeDefinition
         RepoGitMeta: MessageTypeDefinition
         RequestedModel: MessageTypeDefinition
+        ResizePtyAction: MessageTypeDefinition
         ResolveApprovalCommand: MessageTypeDefinition
         RollbackMode: EnumTypeDefinition
         RollbackSessionRequest: MessageTypeDefinition
@@ -253,8 +273,14 @@ export interface ProtoGrpcType {
         SystemNoticeEvent: MessageTypeDefinition
         TagOrigin: EnumTypeDefinition
         TakeoverSessionCommand: MessageTypeDefinition
+        TaskCapabilities: MessageTypeDefinition
+        TaskCategory: EnumTypeDefinition
+        TaskLogFormat: EnumTypeDefinition
+        TaskScheduleMeta: MessageTypeDefinition
         TaskScope: EnumTypeDefinition
+        TaskStateChangedEvent: MessageTypeDefinition
         TaskStatus: EnumTypeDefinition
+        TaskTimelineEvent: MessageTypeDefinition
         TextContentBlock: MessageTypeDefinition
         TextDeltaEvent: MessageTypeDefinition
         ThinkingContentBlock: MessageTypeDefinition
@@ -291,10 +317,13 @@ export interface ProtoGrpcType {
         UsageMetrics: MessageTypeDefinition
         UsageUpdatedEvent: MessageTypeDefinition
         UserTurnCommittedEvent: MessageTypeDefinition
+        ViewportOwnerChangedEvent: MessageTypeDefinition
         WatchAttachedEvent: MessageTypeDefinition
+        WatchBackgroundRequest: MessageTypeDefinition
         WatchSessionRequest: MessageTypeDefinition
         WorkspacePreset: MessageTypeDefinition
         WorktreeMode: EnumTypeDefinition
+        WritePtyInputAction: MessageTypeDefinition
       }
     }
   }

@@ -1,6 +1,6 @@
 import { ipcMain } from 'electron';
 import { IPC_INVOKE } from '../../shared/contracts/channels';
-import type { TaskScope } from '../../shared/types';
+import type { BackgroundTaskHistoryQuery, TaskScope } from '../../shared/types';
 import type { ConnectionManager } from '../connection-manager';
 
 // ==============================
@@ -12,7 +12,8 @@ import type { ConnectionManager } from '../connection-manager';
  *
  * @remarks
  * 保持 100% 向后兼容的通道契约：
- * - 创建交互式用户终端、按会话/工作区/作用域查询后台任务列表；
+ * - 创建交互式用户终端、按会话/工作区/作用域查询后台任务列表（支持历史与自动化过滤）；
+ * - 读取历史日志分片与结构化事件、删除已结束任务的历史记录；
  * - 启动与取消后台流监听（`afterOffset` 缺省回退为 `0`，启动后返回 `{ watching: true }`）；
  * - 写入 PTY 键盘输入、调整终端行列数、声明当前客户端视口所有权及终止后台任务（`force` 缺省 `false`）。
  *
@@ -31,8 +32,23 @@ export function registerBackgroundIpc(manager: ConnectionManager): string[] {
   );
   ipcMain.handle(
     IPC_INVOKE.backgroundList,
-    (_evt, req?: { sessionId?: string; workspaceRoot?: string; scope?: TaskScope }) =>
-      bridge.listBackgroundTasks(req),
+    (
+      _evt,
+      req?: {
+        sessionId?: string;
+        workspaceRoot?: string;
+        scope?: TaskScope;
+        includeHistorical?: boolean;
+        includeAutomations?: boolean;
+      },
+    ) => bridge.listBackgroundTasks(req),
+  );
+  ipcMain.handle(
+    IPC_INVOKE.backgroundGetHistory,
+    (_evt, req: BackgroundTaskHistoryQuery) => bridge.getBackgroundTaskHistory(req),
+  );
+  ipcMain.handle(IPC_INVOKE.backgroundDeleteHistory, (_evt, taskId: string) =>
+    bridge.deleteBackgroundTaskHistory(taskId),
   );
   ipcMain.handle(
     IPC_INVOKE.backgroundWatch,
@@ -64,6 +80,8 @@ export function registerBackgroundIpc(manager: ConnectionManager): string[] {
   return [
     IPC_INVOKE.backgroundCreateTerminal,
     IPC_INVOKE.backgroundList,
+    IPC_INVOKE.backgroundGetHistory,
+    IPC_INVOKE.backgroundDeleteHistory,
     IPC_INVOKE.backgroundWatch,
     IPC_INVOKE.backgroundUnwatch,
     IPC_INVOKE.backgroundWriteInput,

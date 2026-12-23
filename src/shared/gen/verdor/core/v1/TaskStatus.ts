@@ -6,6 +6,9 @@ export const TaskStatus = {
   TASK_STATUS_EXITED: 'TASK_STATUS_EXITED',
   TASK_STATUS_KILLED: 'TASK_STATUS_KILLED',
   TASK_STATUS_FAILED: 'TASK_STATUS_FAILED',
+  TASK_STATUS_SCHEDULED: 'TASK_STATUS_SCHEDULED',
+  TASK_STATUS_CANCELLED: 'TASK_STATUS_CANCELLED',
+  TASK_STATUS_UNKNOWN: 'TASK_STATUS_UNKNOWN',
 } as const;
 
 export type TaskStatus =
@@ -19,5 +22,11 @@ export type TaskStatus =
   | 3
   | 'TASK_STATUS_FAILED'
   | 4
+  | 'TASK_STATUS_SCHEDULED'
+  | 5
+  | 'TASK_STATUS_CANCELLED'
+  | 6
+  | 'TASK_STATUS_UNKNOWN'
+  | 7
 
 export type TaskStatus__Output = typeof TaskStatus[keyof typeof TaskStatus]

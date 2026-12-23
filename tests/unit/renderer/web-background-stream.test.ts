@@ -1,8 +1,9 @@
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { SerializedBackgroundFrame } from '@shared/types';
+import type { SerializedBackgroundFrame, StreamErrorEvent } from '@shared/types';
 import { WebConnectAdapter } from '@/platform/web/adapter';
+import { decodeBackgroundFrame } from '@/platform/web/background-stream';
 
 // ==============================
 // Connect 网关测试夹具
@@ -238,6 +239,107 @@ describe('WebConnectAdapter 后台任务 RPC', () => {
       adapter.dispose();
       server.closeAllConnections();
       await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  it('decodeBackgroundFrame 兼容数值枚举 status 与 snake_case exit_code / owner_client_id', () => {
+    const exited = decodeBackgroundFrame(JSON.stringify({
+      task_id: taskId,
+      offset: '128',
+      timestamp_unix_ms: '1700000000128',
+      task_state_changed: { status: 2, exit_code: 137, message: 'sigkill' },
+    }));
+    expect(exited).toEqual({
+      taskId,
+      offset: '128',
+      timestampUnixMs: '1700000000128',
+      event: 'taskStateChanged',
+      ptyOutput: null,
+      ptyResized: null,
+      taskStateChanged: { status: 'TASK_STATUS_EXITED', exitCode: 137, message: 'sigkill' },
+      viewportOwnerChanged: null,
+      heartbeat: null,
+      taskTimelineEvent: null,
+    });
+
+    const failed = decodeBackgroundFrame(JSON.stringify({
+      taskId,
+      offset: 256,
+      taskStateChanged: { status: 4, exitCode: 1, message: 'boom' },
+    }));
+    expect(failed?.taskStateChanged).toEqual({
+      status: 'TASK_STATUS_FAILED',
+      exitCode: 1,
+      message: 'boom',
+    });
+
+    const resized = decodeBackgroundFrame(JSON.stringify({
+      task_id: taskId,
+      offset: '300',
+      pty_resized: { cols: 120, rows: 40, owner_client_id: 'web-client-9' },
+    }));
+    expect(resized?.ptyResized).toEqual({ cols: 120, rows: 40, ownerClientId: 'web-client-9' });
+  });
+
+  it('Connect EndStream 错误与非 2xx HTTP 响应均经 onStreamError 上报 background 流异常', async () => {
+    const errors: StreamErrorEvent[] = [];
+    const frames: SerializedBackgroundFrame[] = [];
+    let watchCall = 0;
+
+    const adapter = new WebConnectAdapter({
+      fetchImpl: async (input, init) => {
+        const request = new Request(input, init);
+        const path = new URL(request.url).pathname;
+        const node = nodeResponse(path);
+        if (node) return Response.json(node);
+        watchCall += 1;
+        if (watchCall === 1) {
+          const body = new ReadableStream<Uint8Array>({
+            start(controller) {
+              controller.enqueue(envelope({ taskId, offset: '5', ptyOutput: { data: 'QQ==' } }));
+              controller.enqueue(
+                envelope({ error: { code: 'not_found', message: 'background task not found' } }, 2),
+              );
+              controller.close();
+            },
+          });
+          return new Response(body, {
+            status: 200,
+            headers: { 'Content-Type': 'application/connect+json' },
+          });
+        }
+        return new Response(
+          JSON.stringify({ code: 'not_found', message: 'task missing on gateway' }),
+          { status: 404, headers: { 'Content-Type': 'application/json' } },
+        );
+      },
+    });
+
+    const unsubFrames = adapter.onBackgroundFrame((frame) => frames.push(frame));
+    const unsubErr = adapter.onStreamError((info) => errors.push(info));
+    try {
+      await connect(adapter);
+      await adapter.watchBackground(taskId, '0');
+      await vi.waitFor(() => expect(errors).toHaveLength(1));
+      expect(frames).toHaveLength(1);
+      expect(frames[0]?.ptyOutput?.data).toEqual(Uint8Array.of(65));
+      expect(errors[0]).toEqual({
+        stream: 'background',
+        key: taskId,
+        error: '[not_found] background task not found',
+      });
+
+      await adapter.watchBackground(taskId, '5');
+      await vi.waitFor(() => expect(errors).toHaveLength(2));
+      expect(errors[1]).toEqual({
+        stream: 'background',
+        key: taskId,
+        error: '[not_found] task missing on gateway',
+      });
+    } finally {
+      unsubFrames();
+      unsubErr();
+      adapter.dispose();
     }
   });
 });

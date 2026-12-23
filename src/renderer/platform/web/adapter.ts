@@ -23,6 +23,7 @@ import type {
   AutomationRunDetailDto,
   AutomationScheduleDto,
   AutomationScheduleInputDto,
+  BackgroundTaskHistoryQuery,
   BackgroundTaskSummary__Output,
   CallbackFrame__Output,
   CancelContinuationInput,
@@ -49,6 +50,7 @@ import type {
   CreateWorktreeInput,
   DeleteAutomationInputDto,
   DeleteAutomationResultDto,
+  DeleteBackgroundTaskHistoryResponse__Output,
   DeleteMcpServerInput,
   DeleteMcpServerResult,
   DeleteModelProviderInput,
@@ -206,6 +208,7 @@ import type {
   SendSessionCommandInput,
   SendSessionCommandResponse__Output,
   SerializedBackgroundFrame,
+  SerializedBackgroundTaskHistory,
   SessionRightSideRecordDto,
   SessionServerFrame__Output,
   SessionSnapshotRefreshEvent,
@@ -1104,8 +1107,29 @@ export class WebConnectAdapter implements VerdorClient {
   }
 
   /** 列出符合条件的受管后台任务与 PTY 终端。 */
-  listBackgroundTasks(req?: { sessionId?: string; workspaceRoot?: string; scope?: TaskScope }): Promise<BackgroundTaskSummary__Output[]> {
+  listBackgroundTasks(req?: {
+    sessionId?: string;
+    workspaceRoot?: string;
+    scope?: TaskScope;
+    includeHistorical?: boolean;
+    includeAutomations?: boolean;
+  }): Promise<BackgroundTaskSummary__Output[]> {
     return serviceRpc.listBackgroundTasksViaConnect(this.getEndpointConfig(), req);
+  }
+
+  /** 读取指定远端后台任务的历史日志分片与结构化时间线事件。 */
+  getBackgroundTaskHistory(
+    req: BackgroundTaskHistoryQuery,
+  ): Promise<SerializedBackgroundTaskHistory> {
+    return serviceRpc.getBackgroundTaskHistoryViaConnect(this.getEndpointConfig(), req);
+  }
+
+  /** 删除指定远端已结束后台任务的历史持久化记录与本地日志。 */
+  deleteBackgroundTaskHistory(
+    taskId: string,
+  ): Promise<DeleteBackgroundTaskHistoryResponse__Output> {
+    this.streamHub.unwatchBackground(taskId);
+    return serviceRpc.deleteBackgroundTaskHistoryViaConnect(this.getEndpointConfig(), taskId);
   }
 
   /** 注册指定后台任务流的中止控制句柄。 */

@@ -7,6 +7,7 @@
 
 import type { IPC_INVOKE } from '../channels';
 import type {
+  BackgroundTaskHistoryQuery,
   BackgroundTaskSummary__Output,
   CancelContinuationInput,
   CancelContinuationResponse__Output,
@@ -18,6 +19,7 @@ import type {
   ControlBackgroundResponse__Output,
   CreateSessionInput,
   CreateSessionStreamEnvelope,
+  DeleteBackgroundTaskHistoryResponse__Output,
   DeleteSessionResponse__Output,
   ForkSessionInput,
   ForkSessionResponse__Output,
@@ -48,6 +50,7 @@ import type {
   RollbackSessionResponse__Output,
   SendSessionCommandInput,
   SendSessionCommandResponse__Output,
+  SerializedBackgroundTaskHistory,
   SessionRightSideRecordDto,
   SessionSummary__Output,
   SessionTagDefinition__Output,
@@ -363,7 +366,29 @@ export interface BackgroundDesktopApi {
     workspaceRoot?: string;
     /** 按任务作用域过滤（会话级或工作区级）。 */
     scope?: TaskScope;
+    /** 是否包含已结束或历史持久化的任务记录。 */
+    includeHistorical?: boolean;
+    /** 是否包含与当前会话关联的自动化计划投影。 */
+    includeAutomations?: boolean;
   }): Promise<BackgroundTaskSummary__Output[]>;
+
+  /**
+   * 读取指定后台任务或定时计划的历史日志分片与结构化时间线事件。
+   *
+   * @remarks 对应通道 {@link IPC_INVOKE.backgroundGetHistory}；兼容旧版预加载与守护进程缺省场景。
+   */
+  getBackgroundTaskHistory?(
+    req: BackgroundTaskHistoryQuery,
+  ): Promise<SerializedBackgroundTaskHistory>;
+
+  /**
+   * 删除指定已结束后台任务的历史持久化记录与日志文件。
+   *
+   * @remarks 对应通道 {@link IPC_INVOKE.backgroundDeleteHistory}；删除前会先停止流监听。
+   */
+  deleteBackgroundTaskHistory?(
+    taskId: string,
+  ): Promise<DeleteBackgroundTaskHistoryResponse__Output>;
 
   /**
    * 订阅指定后台任务或 PTY 终端的增量输出与状态流。

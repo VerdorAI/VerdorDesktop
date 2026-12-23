@@ -22,6 +22,10 @@ export interface ProtoGrpcType {
         ControlBackgroundResponse: MessageTypeDefinition
         CreateUserTerminalRequest: MessageTypeDefinition
         CreateUserTerminalResponse: MessageTypeDefinition
+        DeleteBackgroundTaskHistoryRequest: MessageTypeDefinition
+        DeleteBackgroundTaskHistoryResponse: MessageTypeDefinition
+        GetBackgroundTaskHistoryRequest: MessageTypeDefinition
+        GetBackgroundTaskHistoryResponse: MessageTypeDefinition
         HarnessAccountKind: EnumTypeDefinition
         HarnessAccountSummary: MessageTypeDefinition
         HarnessAuthMethod: MessageTypeDefinition
@@ -50,9 +54,14 @@ export interface ProtoGrpcType {
         SlashCommandInfo: MessageTypeDefinition
         SteerCapability: EnumTypeDefinition
         StreamRecoveryInfo: MessageTypeDefinition
+        TaskCapabilities: MessageTypeDefinition
+        TaskCategory: EnumTypeDefinition
+        TaskLogFormat: EnumTypeDefinition
+        TaskScheduleMeta: MessageTypeDefinition
         TaskScope: EnumTypeDefinition
         TaskStateChangedEvent: MessageTypeDefinition
         TaskStatus: EnumTypeDefinition
+        TaskTimelineEvent: MessageTypeDefinition
         TurnStatus: EnumTypeDefinition
         UsageMetrics: MessageTypeDefinition
         ViewportOwnerChangedEvent: MessageTypeDefinition

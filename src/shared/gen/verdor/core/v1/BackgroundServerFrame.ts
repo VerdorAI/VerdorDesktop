@@ -5,6 +5,7 @@ import type { PtyResizedEvent as _verdor_core_v1_PtyResizedEvent, PtyResizedEven
 import type { TaskStateChangedEvent as _verdor_core_v1_TaskStateChangedEvent, TaskStateChangedEvent__Output as _verdor_core_v1_TaskStateChangedEvent__Output } from '../../../verdor/core/v1/TaskStateChangedEvent';
 import type { ViewportOwnerChangedEvent as _verdor_core_v1_ViewportOwnerChangedEvent, ViewportOwnerChangedEvent__Output as _verdor_core_v1_ViewportOwnerChangedEvent__Output } from '../../../verdor/core/v1/ViewportOwnerChangedEvent';
 import type { BackgroundHeartbeatEvent as _verdor_core_v1_BackgroundHeartbeatEvent, BackgroundHeartbeatEvent__Output as _verdor_core_v1_BackgroundHeartbeatEvent__Output } from '../../../verdor/core/v1/BackgroundHeartbeatEvent';
+import type { TaskTimelineEvent as _verdor_core_v1_TaskTimelineEvent, TaskTimelineEvent__Output as _verdor_core_v1_TaskTimelineEvent__Output } from '../../../verdor/core/v1/TaskTimelineEvent';
 import type { Long } from '@grpc/proto-loader';
 
 export interface BackgroundServerFrame {
@@ -16,7 +17,8 @@ export interface BackgroundServerFrame {
   'taskStateChanged'?: (_verdor_core_v1_TaskStateChangedEvent | null);
   'viewportOwnerChanged'?: (_verdor_core_v1_ViewportOwnerChangedEvent | null);
   'heartbeat'?: (_verdor_core_v1_BackgroundHeartbeatEvent | null);
-  'event'?: "ptyOutput"|"ptyResized"|"taskStateChanged"|"viewportOwnerChanged"|"heartbeat";
+  'taskTimelineEvent'?: (_verdor_core_v1_TaskTimelineEvent | null);
+  'event'?: "ptyOutput"|"ptyResized"|"taskStateChanged"|"viewportOwnerChanged"|"heartbeat"|"taskTimelineEvent";
 }
 
 export interface BackgroundServerFrame__Output {
@@ -28,5 +30,6 @@ export interface BackgroundServerFrame__Output {
   'taskStateChanged'?: (_verdor_core_v1_TaskStateChangedEvent__Output | null);
   'viewportOwnerChanged'?: (_verdor_core_v1_ViewportOwnerChangedEvent__Output | null);
   'heartbeat'?: (_verdor_core_v1_BackgroundHeartbeatEvent__Output | null);
-  'event'?: "ptyOutput"|"ptyResized"|"taskStateChanged"|"viewportOwnerChanged"|"heartbeat";
+  'taskTimelineEvent'?: (_verdor_core_v1_TaskTimelineEvent__Output | null);
+  'event'?: "ptyOutput"|"ptyResized"|"taskStateChanged"|"viewportOwnerChanged"|"heartbeat"|"taskTimelineEvent";
 }

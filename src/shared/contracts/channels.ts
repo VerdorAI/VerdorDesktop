@@ -176,6 +176,10 @@ export const IPC_INVOKE = {
   backgroundClaimViewport: 'verdor:background:claim-viewport',
   /** BackgroundService：终止指定后台任务或交互式 PTY 终端进程。 */
   backgroundKill: 'verdor:background:kill',
+  /** BackgroundService：读取指定后台任务的历史日志分片与结构化时间线事件。 */
+  backgroundGetHistory: 'verdor:background:getHistory',
+  /** BackgroundService：删除指定已结束后台任务的历史持久化记录与本地日志。 */
+  backgroundDeleteHistory: 'verdor:background:deleteHistory',
 
   /** WorkspaceService：在指定工作区内检索并补全 `@` 文件/目录引用候选。 */
   workspaceCompleteMention: 'verdor:workspace:complete-mention',

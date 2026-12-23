@@ -5,6 +5,7 @@ import type {
   AutomationRunDetailDto,
   AutomationScheduleDto,
   AutomationScheduleInputDto,
+  BackgroundTaskHistoryQuery,
   BackgroundTaskSummary__Output,
   CallbackFrame__Output,
   CancelContinuationInput,
@@ -31,6 +32,7 @@ import type {
   DaemonBrowserImportCookiesResult,
   DeleteAutomationInputDto,
   DeleteAutomationResultDto,
+  DeleteBackgroundTaskHistoryResponse__Output,
   DeleteCustomAcpProviderInput,
   DeleteCustomAcpProviderResponse__Output,
   DeleteMcpServerInput,
@@ -190,6 +192,7 @@ import type {
   SendSessionCommandInput,
   SendSessionCommandResponse__Output,
   SerializedBackgroundFrame,
+  SerializedBackgroundTaskHistory,
   SessionRightSideRecordDto,
   SessionServerFrame__Output,
   SessionSnapshotRefreshEvent,
@@ -1015,10 +1018,28 @@ export class VerdorRpcFacade extends EventEmitter {
       sessionId?: string;
       workspaceRoot?: string;
       scope?: TaskScope;
+      includeHistorical?: boolean;
+      includeAutomations?: boolean;
     },
     nodeId?: string,
   ): Promise<BackgroundTaskSummary__Output[]> {
     return this.backgroundService.listBackgroundTasks(req, nodeId);
+  }
+
+  /** 读取指定后台任务的历史日志分片与结构化事件，详见 {@link BackgroundRpcService.getBackgroundTaskHistory}。 */
+  public getBackgroundTaskHistory(
+    req: BackgroundTaskHistoryQuery,
+    nodeId?: string,
+  ): Promise<SerializedBackgroundTaskHistory> {
+    return this.backgroundService.getBackgroundTaskHistory(req, nodeId);
+  }
+
+  /** 删除指定已结束后台任务的历史持久化记录，详见 {@link BackgroundRpcService.deleteBackgroundTaskHistory}。 */
+  public deleteBackgroundTaskHistory(
+    taskId: string,
+    nodeId?: string,
+  ): Promise<DeleteBackgroundTaskHistoryResponse__Output> {
+    return this.backgroundService.deleteBackgroundTaskHistory(taskId, nodeId);
   }
 
   /** 订阅指定后台任务输出流（`afterOffset` 默认 `0`），详见 {@link RpcStreamHub.watchBackground}。 */

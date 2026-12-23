@@ -121,6 +121,7 @@ function makeSnapshot(
     runtimeState: null,
     composerDraft: null,
     rightSideState: null,
+    sessionTasks: [],
     deliveryQueue: null,
     recap: null,
     recapStatus: null,

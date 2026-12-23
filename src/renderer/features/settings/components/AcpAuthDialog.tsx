@@ -541,6 +541,29 @@ export const AcpAuthDialog: React.FC<AcpAuthDialogProps> = ({
       viewportOwnerClientId: claimedOwnerClientId,
       createdUnixMs: '0',
       updatedUnixMs: '0',
+      category: 'TASK_CATEGORY_USER_PTY',
+      logFormat: 'TASK_LOG_FORMAT_ANSI_STREAM',
+      capabilities: {
+        canWriteInput:
+          stage !== 'HARNESS_AUTH_STAGE_COMPLETED' && stage !== 'HARNESS_AUTH_STAGE_FAILED',
+        canResizeViewport:
+          stage !== 'HARNESS_AUTH_STAGE_COMPLETED' && stage !== 'HARNESS_AUTH_STAGE_FAILED',
+        canStopDirectly:
+          stage !== 'HARNESS_AUTH_STAGE_COMPLETED' && stage !== 'HARNESS_AUTH_STAGE_FAILED',
+        canRequestAgentStop: false,
+      },
+      sourceEngine: 'verdor',
+      externalTaskId: '',
+      toolCallId: '',
+      subagentId: '',
+      detectedLocalUrl: '',
+      scheduleMeta: null,
+      hasExitCode:
+        stage === 'HARNESS_AUTH_STAGE_COMPLETED' || stage === 'HARNESS_AUTH_STAGE_FAILED',
+      logTruncated: false,
+      logSizeBytes: '0',
+      finishedUnixMs: '0',
+      statusReason: '',
     };
   }, [claimedOwnerClientId, displayName, ptyTaskId, stage, t]);
 

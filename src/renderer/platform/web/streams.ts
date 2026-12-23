@@ -13,6 +13,7 @@ import { encodeEnvelope, transformSplitEnvelope } from '@connectrpc/connect/prot
 import { endStreamFlag } from '@connectrpc/connect/protocol-connect';
 import {
   normalizeApprovalExecution,
+  normalizeBackgroundTaskSummary,
   normalizeContinuationMarkerProto,
   normalizeContinuationOperationProto,
   normalizeContinuationSummaryFrame,
@@ -27,6 +28,8 @@ import {
   normalizeSessionSummary,
   normalizeSlashCommands,
   normalizeStartHarnessAuthResponse,
+  normalizeTaskScope,
+  normalizeTaskStatus,
   parseConnectJsonErrorDetails,
   serializeStructuredIpcError,
   type CallbackFrame__Output,
@@ -373,12 +376,26 @@ export class WebStreamHub {
 
     const controller = new AbortController();
     this.backgroundStreams.set(taskId, controller);
-    void consumeBackgroundStream(taskId, String(afterOffset), endpoint, controller.signal, (frame) => {
-      for (const listener of this.backgroundFrameListeners) {
-        if (controller.signal.aborted) break;
-        listener(frame);
-      }
-    }).finally(() => {
+    void consumeBackgroundStream(
+      taskId,
+      String(afterOffset),
+      endpoint,
+      controller.signal,
+      (frame) => {
+        for (const listener of this.backgroundFrameListeners) {
+          if (controller.signal.aborted) break;
+          listener(frame);
+        }
+      },
+      (error) => {
+        if (controller.signal.aborted) return;
+        this.emitStreamError({
+          stream: 'background',
+          key: taskId,
+          error,
+        });
+      },
+    ).finally(() => {
       if (this.backgroundStreams.get(taskId) === controller) this.backgroundStreams.delete(taskId);
     });
     return { watching: true };
@@ -1927,6 +1944,7 @@ const SESSION_EVENT_MAPPINGS: ReadonlyArray<
   ['continuationCommitted', 'continuation_committed'],
   ['approvalExecutionChanged', 'approval_execution_changed'],
   ['runtimeStateChanged', 'runtime_state_changed'],
+  ['backgroundTaskUpdated', 'background_task_updated'],
 ];
 
 /**
@@ -1997,7 +2015,14 @@ export function normalizeSessionServerFrame(
           ),
           controlMode: wa.controlMode ?? wa.control_mode ?? 'SESSION_CONTROL_MODE_UNSPECIFIED',
           providerId: String(wa.providerId ?? wa.provider_id ?? ''),
+          sessionTasks: Array.isArray(wa.sessionTasks ?? wa.session_tasks)
+            ? ((wa.sessionTasks ?? wa.session_tasks) as unknown[]).map((item) =>
+                normalizeBackgroundTaskSummary(item),
+              )
+            : [],
         };
+      } else if (camelKey === 'backgroundTaskUpdated') {
+        normalized.backgroundTaskUpdated = normalizeBackgroundTaskSummary(val);
       } else if (camelKey === 'subagentUpdated') {
         const su = val as Record<string, unknown>;
         normalized.subagentUpdated = {
@@ -2420,6 +2445,16 @@ export function normalizeNoticeFrame(
         normalized.repoLibraryChanged = {
           repoId: String(rc.repoId ?? rc.repo_id ?? ''),
           action: String(rc.action ?? ''),
+        };
+      } else if (camelKey === 'backgroundTask') {
+        const bt = val as Record<string, unknown>;
+        normalized.backgroundTask = {
+          taskId: String(bt.taskId ?? bt.task_id ?? ''),
+          sessionId: String(bt.sessionId ?? bt.session_id ?? ''),
+          workspaceRoot: String(bt.workspaceRoot ?? bt.workspace_root ?? ''),
+          scope: normalizeTaskScope(bt.scope),
+          status: normalizeTaskStatus(bt.status),
+          title: String(bt.title ?? ''),
         };
       } else if (camelKey === 'automationChanged') {
         const ac = val as Record<string, unknown>;

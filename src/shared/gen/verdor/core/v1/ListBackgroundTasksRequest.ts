@@ -6,10 +6,14 @@ export interface ListBackgroundTasksRequest {
   'sessionId'?: (string);
   'workspaceRoot'?: (string);
   'scope'?: (_verdor_core_v1_TaskScope);
+  'includeHistorical'?: (boolean);
+  'includeAutomations'?: (boolean);
 }
 
 export interface ListBackgroundTasksRequest__Output {
   'sessionId': (string);
   'workspaceRoot': (string);
   'scope': (_verdor_core_v1_TaskScope__Output);
+  'includeHistorical': (boolean);
+  'includeAutomations': (boolean);
 }

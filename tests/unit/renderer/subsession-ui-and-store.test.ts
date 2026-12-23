@@ -136,6 +136,7 @@ function makeSnapshot(
     runtimeState: null,
     composerDraft: null,
     rightSideState: null,
+    sessionTasks: [],
   };
 }
 
@@ -964,6 +965,7 @@ describe('Plan 0009 Neon Audit Fixes: P1-A / P1-B / P2-A / P2-B regressions', ()
         runtimeState: null,
         accountId: 'default',
         accountLabel: '',
+        sessionTasks: [],
       },
     });
     expect(view.pendingApprovals.map((a) => a.approvalId)).toEqual(['appr-parent-1']);

@@ -11,7 +11,11 @@
 import { ipcRenderer } from 'electron';
 import { IPC_EVENTS, IPC_INVOKE } from '../../shared/contracts/channels';
 import type { VerdorDesktopApi } from '../../shared/contracts/desktop-api';
-import type { SerializedBackgroundFrame, TaskScope } from '../../shared/types';
+import type {
+  BackgroundTaskHistoryQuery,
+  SerializedBackgroundFrame,
+  TaskScope,
+} from '../../shared/types';
 import { subscribeIpcEvent } from './connection.api';
 
 // ==============================
@@ -19,12 +23,14 @@ import { subscribeIpcEvent } from './connection.api';
 // ==============================
 
 /**
- * `[Preload]` 后台任务列表、PTY 终端创建/读写/缩放及输出流订阅接口子集。
+ * `[Preload]` 后台任务列表、历史日志与时间线查询、PTY 终端创建/读写/缩放及输出流订阅接口子集。
  */
 export type BackgroundPreloadApi = Pick<
   VerdorDesktopApi,
   | 'createUserTerminal'
   | 'listBackgroundTasks'
+  | 'getBackgroundTaskHistory'
+  | 'deleteBackgroundTaskHistory'
   | 'watchBackground'
   | 'unwatchBackground'
   | 'writePtyInput'
@@ -47,7 +53,13 @@ export const backgroundApi: BackgroundPreloadApi = {
     sessionId?: string;
     workspaceRoot?: string;
     scope?: TaskScope;
+    includeHistorical?: boolean;
+    includeAutomations?: boolean;
   }) => ipcRenderer.invoke(IPC_INVOKE.backgroundList, req),
+  getBackgroundTaskHistory: (req: BackgroundTaskHistoryQuery) =>
+    ipcRenderer.invoke(IPC_INVOKE.backgroundGetHistory, req),
+  deleteBackgroundTaskHistory: (taskId: string) =>
+    ipcRenderer.invoke(IPC_INVOKE.backgroundDeleteHistory, taskId),
   watchBackground: (taskId: string, afterOffset?: string | number) =>
     ipcRenderer.invoke(IPC_INVOKE.backgroundWatch, taskId, afterOffset),
   unwatchBackground: (taskId: string) =>

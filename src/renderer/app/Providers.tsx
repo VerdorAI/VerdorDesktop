@@ -357,8 +357,20 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
         if (state.status === 'connected') {
           void useProjectStore.getState().loadRegisteredRepos();
           void useSessionStore.getState().refreshSessions();
-          void useTerminalStore.getState().refreshTasks();
           const activeWsRoot = useWorkspaceStore.getState().workspaceRoot;
+          const activeSid = useSessionStore.getState().activeSessionId;
+          const terminalStore = useTerminalStore.getState();
+          if (activeWsRoot) {
+            void terminalStore.refreshWorkspaceTasks(activeWsRoot);
+          } else {
+            void terminalStore.refreshTasks({
+              scope: 'TASK_SCOPE_WORKSPACE',
+              includeHistorical: true,
+            });
+          }
+          if (activeSid) {
+            void terminalStore.refreshSessionTasks(activeSid);
+          }
           void usePluginStore.getState().refreshPlugins(activeWsRoot);
           useWorkspaceStore.getState().rearmWorkspaceWatches();
           if (activeWsRoot) {
@@ -412,8 +424,20 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
         }
         void useProjectStore.getState().loadRegisteredRepos();
         void useSessionStore.getState().refreshSessions();
-        void useTerminalStore.getState().refreshTasks();
         const activeWsRoot = useWorkspaceStore.getState().workspaceRoot;
+        const activeSid = useSessionStore.getState().activeSessionId;
+        const terminalStore = useTerminalStore.getState();
+        if (activeWsRoot) {
+          void terminalStore.refreshWorkspaceTasks(activeWsRoot);
+        } else {
+          void terminalStore.refreshTasks({
+            scope: 'TASK_SCOPE_WORKSPACE',
+            includeHistorical: true,
+          });
+        }
+        if (activeSid) {
+          void terminalStore.refreshSessionTasks(activeSid);
+        }
         void usePluginStore.getState().refreshPlugins(activeWsRoot);
         useWorkspaceStore.getState().rearmWorkspaceWatches();
         if (activeWsRoot) {
@@ -466,6 +490,9 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
         `${info.stream || 'unknown'}: ${info.error || 'stream error'}`,
       );
       useSessionStore.getState().handleStreamError(info);
+      if (info.stream === 'background' && info.key) {
+        useTerminalStore.getState().handleBackgroundStreamError(info.key, info.error);
+      }
     });
 
     const unsubCallbackFrame = client.onCallbackFrame?.((frame) => {
@@ -568,6 +595,12 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
       useProjectStore.getState().handleNotice(frame);
       usePluginStore.getState().handleNotice(frame);
       useAutomationStore.getState().handleNotice(frame);
+      if (frame.payload === 'automationChanged') {
+        const activeSid = useSessionStore.getState().activeSessionId;
+        if (activeSid) {
+          void useTerminalStore.getState().refreshSessionTasks(activeSid);
+        }
+      }
       if (
         frame.payload === 'projectTopologyChanged' ||
         frame.payload === 'pluginStateChanged'
@@ -583,7 +616,38 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
         }
       }
       if (frame.payload === 'backgroundTask') {
-        void useTerminalStore.getState().refreshTasks();
+        const notice = frame.backgroundTask;
+        const terminalStore = useTerminalStore.getState();
+        const activeSid = useSessionStore.getState().activeSessionId;
+        const wsState = useWorkspaceStore.getState();
+        const activeWsRoot = wsState.workspaceRoot;
+        const canonicalActiveWsRoot = activeWsRoot
+          ? (wsState.canonicalRoots[activeWsRoot] ?? activeWsRoot)
+          : '';
+        const noticeSid = notice?.sessionId?.trim() ?? '';
+        const noticeRoot = notice?.workspaceRoot?.trim() ?? '';
+        if (noticeSid) {
+          if (activeSid && noticeSid === activeSid) {
+            void terminalStore.refreshSessionTasks(activeSid);
+          }
+        } else if (notice?.scope === 'TASK_SCOPE_WORKSPACE' || noticeRoot) {
+          const matchesActiveWs =
+            !activeWsRoot ||
+            !noticeRoot ||
+            noticeRoot === activeWsRoot ||
+            noticeRoot === canonicalActiveWsRoot;
+          const targetRoot = noticeRoot || activeWsRoot;
+          if (matchesActiveWs && targetRoot) {
+            void terminalStore.refreshWorkspaceTasks(targetRoot);
+          }
+        } else {
+          if (activeWsRoot) {
+            void terminalStore.refreshWorkspaceTasks(activeWsRoot);
+          }
+          if (activeSid) {
+            void terminalStore.refreshSessionTasks(activeSid);
+          }
+        }
       } else if (frame.payload === 'workspaceFsChanged' && frame.workspaceFsChanged) {
         const { workspaceRoot, changedDirs, gitChanged } = frame.workspaceFsChanged;
         void useWorkspaceStore.getState().invalidateDirectories(workspaceRoot, changedDirs, gitChanged);
@@ -613,8 +677,9 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
       }
     });
 
-    // 3. 事件驱动同步活跃会话虚拟项目聚焦。
+    // 3. 事件驱动同步活跃会话虚拟项目聚焦与会话级后台任务兜底拉取。
     let lastSyncedSessionKey = '';
+    let lastSyncedSessionId = '';
     const unsubSessionFocus = useSessionStore.subscribe((state) => {
       const session = state.view.session;
       const key = session ? `${session.sessionId}::${session.projectId || ''}::${session.workspaceRoot || ''}` : '';
@@ -624,6 +689,13 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
           void useProjectStore.getState().loadProject(session.projectId);
         }
         useProjectStore.getState().syncActiveSessionFocus();
+      }
+      const nextSessionId = session?.sessionId ?? '';
+      if (nextSessionId !== lastSyncedSessionId) {
+        lastSyncedSessionId = nextSessionId;
+        if (nextSessionId && useConnectionStore.getState().connection.status === 'connected') {
+          void useTerminalStore.getState().refreshSessionTasks(nextSessionId);
+        }
       }
     });
 

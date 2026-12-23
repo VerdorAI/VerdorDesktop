@@ -100,6 +100,7 @@ describe('双轨三模态对话与工作区文件回退归约（design/0040 & de
       runtimeState: null,
       composerDraft: null,
       rightSideState: null,
+      sessionTasks: [],
     });
 
     expect(initial.committedTurns.map((t) => t.turnId)).toEqual(['turn-1', 'turn-2']);
@@ -246,6 +247,7 @@ describe('双轨三模态对话与工作区文件回退归约（design/0040 & de
       runtimeState: null,
       composerDraft: null,
       rightSideState: null,
+      sessionTasks: [],
     });
 
     const filesOnlyFrame: SessionServerFrame__Output = {
