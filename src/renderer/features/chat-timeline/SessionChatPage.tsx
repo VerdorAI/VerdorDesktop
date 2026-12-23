@@ -1659,8 +1659,14 @@ export function SessionChatPage({
   );
 
   const hasLocalQueue = localQueue.items.length > 0;
-  const remoteSteering = remoteQueue?.steering ?? [];
-  const remoteFollowUp = remoteQueue?.followUp ?? [];
+  const remoteSteering = React.useMemo(
+    () => remoteQueue?.steering ?? [],
+    [remoteQueue?.steering],
+  );
+  const remoteFollowUp = React.useMemo(
+    () => remoteQueue?.followUp ?? [],
+    [remoteQueue?.followUp],
+  );
   const remoteAttachmentSummaryById = React.useMemo(() => {
     const map = new Map<string, string>();
     if (!deliveryDrafts) return map;
@@ -1678,7 +1684,10 @@ export function SessionChatPage({
     return map;
   }, [deliveryDrafts, t]);
 
-  const recoverable = Array.from(deliveryDrafts ?? []).filter(([, draft]) => draft.state);
+  const recoverable = React.useMemo(
+    () => Array.from(deliveryDrafts ?? []).filter(([, draft]) => draft.state),
+    [deliveryDrafts],
+  );
   const hasPendingRemote = remoteSteering.length > 0 || remoteFollowUp.length > 0;
   const canRetrieve = hasPendingRemote || (!remoteQueue?.issuesComplete && remoteQueue?.paused);
   const deliveryLabel: Record<string, string> = {
@@ -1865,12 +1874,40 @@ export function SessionChatPage({
   // 统一收编进 ComposerBar 一体化「顶沿托盘（DockedRim）」优先级叠栈壳体（BUG 0129）：
   // 业务侧按声明式数组注入各项托盘与 priority，由 ComposerDockedRim 自动按「越靠下优先级越高」
   // 阶梯叠放并从输入舱卡片背面自下而上丝绒弹出/向下收回，彻底告别互斥三元互相吞掉与多处手写外壳。
+  // 必须使用 useMemo 保持数组引用稳定，避免输入打字或悬浮高度测量触发 ComposerDockedRim 穿透重渲染。
   const localQueuePaused = localQueue.items.some((item) => Boolean(item.pausedReason));
-  const composerDockedRims: ComposerDockedRimConfig[] = [];
-  if (!archived) {
+  const rimCallbacksRef = React.useRef({
+    handleQueueAction,
+    appendRecovered,
+    remoteItemActions,
+    resumeLocalQueue: localQueue.resume,
+    sendNowLocalQueue: localQueue.sendNow,
+    moveUpLocalQueue: localQueue.moveUp,
+    clearLocalQueue: localQueue.clear,
+    handleEditLocalQueueItem,
+    handleCancelEditLocalQueueItem,
+    handleWithdrawLocalQueueItem,
+  });
+  rimCallbacksRef.current = {
+    handleQueueAction,
+    appendRecovered,
+    remoteItemActions,
+    resumeLocalQueue: localQueue.resume,
+    sendNowLocalQueue: localQueue.sendNow,
+    moveUpLocalQueue: localQueue.moveUp,
+    clearLocalQueue: localQueue.clear,
+    handleEditLocalQueueItem,
+    handleCancelEditLocalQueueItem,
+    handleWithdrawLocalQueueItem,
+  };
+
+  const composerDockedRims = React.useMemo<ComposerDockedRimConfig[]>(() => {
+    const rims: ComposerDockedRimConfig[] = [];
+    if (archived) return rims;
+
     // 10 · 执行计划轨（背景参考，排在叠栈较上方）
     if (hasPlanEntries) {
-      composerDockedRims.push({
+      rims.push({
         key: 'docked-plan',
         priority: DOCKED_RIM_PRIORITY.PLAN,
         presentation: 'docked',
@@ -1892,7 +1929,7 @@ export function SessionChatPage({
       const totalQueueCount =
         remoteSteering.length + remoteFollowUp.length + localQueue.items.length;
       const isQueuePaused = hasRemoteQueue ? Boolean(remoteQueue?.paused) : localQueuePaused;
-      composerDockedRims.push({
+      rims.push({
         key: `queued-messages:${sessionKey}`,
         priority: DOCKED_RIM_PRIORITY.QUEUE,
         presentation: 'floating-glass',
@@ -1936,9 +1973,13 @@ export function SessionChatPage({
                 followUp={remoteFollowUp}
                 followUpIds={remoteQueue?.followUpIds}
                 attachmentSummaryById={remoteAttachmentSummaryById}
-                onQueueAction={(action, id) => void handleQueueAction(action, id)}
-                onRecoverDraft={appendRecovered}
-                renderItemActions={remoteItemActions}
+                onQueueAction={(action, id) => void rimCallbacksRef.current.handleQueueAction(action, id)}
+                onRecoverDraft={(text, attachments) =>
+                  rimCallbacksRef.current.appendRecovered(text, attachments)
+                }
+                renderItemActions={(id, showPromote, canInsertInTurn) =>
+                  rimCallbacksRef.current.remoteItemActions(id, showPromote, canInsertInTurn)
+                }
                 onCollapse={() => setCollapsedQueueSessionKey(queueCollapseScopeKey)}
               />
             ) : null}
@@ -1948,14 +1989,18 @@ export function SessionChatPage({
                 bare
                 items={localQueue.items}
                 isTurnRunning={isTurnRunning}
-                onResume={localQueue.resume}
-                onSendNowItem={isTurnRunning && acpRunningMode !== null ? undefined : (id) => void localQueue.sendNow(id)}
+                onResume={() => rimCallbacksRef.current.resumeLocalQueue()}
+                onSendNowItem={
+                  isTurnRunning && acpRunningMode !== null
+                    ? undefined
+                    : (id) => void rimCallbacksRef.current.sendNowLocalQueue(id)
+                }
                 sendNowDisabled={hasBlockingGate}
-                onEditItem={handleEditLocalQueueItem}
-                onCancelEditItem={handleCancelEditLocalQueueItem}
-                onMoveUpItem={localQueue.moveUp}
-                onRemoveItem={handleWithdrawLocalQueueItem}
-                onClearAll={localQueue.clear}
+                onEditItem={(id) => rimCallbacksRef.current.handleEditLocalQueueItem(id)}
+                onCancelEditItem={(id) => rimCallbacksRef.current.handleCancelEditLocalQueueItem(id)}
+                onMoveUpItem={(id) => rimCallbacksRef.current.moveUpLocalQueue(id)}
+                onRemoveItem={(id) => rimCallbacksRef.current.handleWithdrawLocalQueueItem(id)}
+                onClearAll={() => rimCallbacksRef.current.clearLocalQueue()}
                 onCollapse={
                   !hasRemoteQueue
                     ? () => setCollapsedQueueSessionKey(queueCollapseScopeKey)
@@ -1970,7 +2015,7 @@ export function SessionChatPage({
 
     // 30 · 权限审批 / 子会话审批汇聚提示
     if (pluginPendingApprovals.length > 0) {
-      composerDockedRims.push({
+      rims.push({
         key: `plugin-approval:${pluginPendingApprovals[0]?.approvalId ?? pluginPendingApprovals.length}`,
         priority: DOCKED_RIM_PRIORITY.APPROVAL,
         presentation: 'docked',
@@ -1984,7 +2029,7 @@ export function SessionChatPage({
       });
     }
     if (rimPendingApprovals.length > 0 && !hasRimAskApproval) {
-      composerDockedRims.push({
+      rims.push({
         // 队首切换时复用同一外壳，避免上一张退场与下一张入场同时占位。
         key: `approval:${sessionKey}`,
         priority: DOCKED_RIM_PRIORITY.APPROVAL,
@@ -1997,7 +2042,7 @@ export function SessionChatPage({
         content: <ApprovalDock approvals={rimPendingApprovals} variant="rim" bare />,
       });
     } else if (subSessionRedirectApprovalCount > 0) {
-      composerDockedRims.push({
+      rims.push({
         key: 'subsession-approval-redirect',
         priority: DOCKED_RIM_PRIORITY.APPROVAL,
         presentation: 'docked',
@@ -2026,7 +2071,7 @@ export function SessionChatPage({
         />
       );
       if (hasRimAskApproval) {
-        composerDockedRims.push({
+        rims.push({
           key: `ask-approval:${activeAskKey}`,
           priority: DOCKED_RIM_PRIORITY.ASK_FLOATING,
           presentation: 'floating-glass',
@@ -2050,7 +2095,7 @@ export function SessionChatPage({
           ),
         });
       } else if (pendingTurnQuestion) {
-        composerDockedRims.push({
+        rims.push({
           key: `ask-turn:${activeAskKey}`,
           priority: DOCKED_RIM_PRIORITY.ASK_FLOATING,
           presentation: 'floating-glass',
@@ -2076,7 +2121,50 @@ export function SessionChatPage({
         });
       }
     }
-  }
+
+    return rims;
+  }, [
+    acpRunningMode,
+    activeAskKey,
+    activeAskQuestionCount,
+    archived,
+    canRetrieve,
+    clearingRemoteQueue,
+    effectiveSessionId,
+    handlePlanRimOpenChange,
+    handleSubmitPendingTurnQuestion,
+    hasAnyQueue,
+    hasBlockingGate,
+    hasLocalQueue,
+    hasPendingAskQuestion,
+    hasPendingRemote,
+    hasPlanEntries,
+    hasRemoteQueue,
+    hasRimAskApproval,
+    isAskCollapsed,
+    isAskFloatingVisible,
+    isQueueCollapsed,
+    isTurnRunning,
+    localQueue.items,
+    localQueuePaused,
+    parentSessionId,
+    pendingTurnQuestion,
+    planRimOpen,
+    pluginPendingApprovals,
+    queueCollapseScopeKey,
+    recoverable,
+    remoteAttachmentSummaryById,
+    remoteFollowUp,
+    remoteQueue,
+    remoteSteering,
+    resolvedPlanEntries,
+    rimPendingApprovals,
+    sessionKey,
+    statusLabel,
+    subSessionRedirectApprovalCount,
+    supportsInTurnSteer,
+    t,
+  ]);
 
   const effectiveColumnBoardReservePx = embeddedInWorkspace ? 0 : floatingBoardColumnReservePx;
   // 仅工作区画板内嵌直聊且未传入外部回调时屏蔽右侧面板拉起；常规对话页必须透传 undefined，

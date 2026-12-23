@@ -402,7 +402,7 @@ export function SubagentConversationView({
         </div>
         <ScrollEdgeBlurFade
           scrollRef={scrollRef}
-          observeKey={`${view.session?.sessionId ?? ''}:${effectiveSubagentId}:${subTurn.items.length}:${isLive ? 'live' : 'done'}`}
+          observeKey={`${view.session?.sessionId ?? ''}:${effectiveSubagentId}`}
           rightInsetPx={10}
         />
       </div>

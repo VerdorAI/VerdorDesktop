@@ -2244,14 +2244,34 @@ const DraftComposer = React.memo(function DraftComposer({
   const lastReportedOverhangRef = React.useRef<number | null | undefined>(undefined);
   const hasOverhangListener = Boolean(onFloatingRimOverhangChange);
 
-  const hasFloatingRimLayer = React.useMemo(() => {
-    if (floatingRimSlot) return true;
+  const { hasFloatingRimLayer, floatingRimStructureKey } = React.useMemo(() => {
     const layers = resolveDockedRimLayers(effectiveDockedRim);
-    return Boolean(layers.floatingItem || layers.stackOverlay);
+    const hasFloating = Boolean(floatingRimSlot || layers.floatingItem || layers.stackOverlay);
+    const key = [
+      floatingRimSlot ? 'slot:1' : 'slot:0',
+      layers.floatingItem
+        ? `f:${layers.floatingItem.key}:${layers.floatingItem.collapsed ? '1' : '0'}`
+        : 'f:',
+      layers.stackOverlay
+        ? `s:${layers.stackOverlay.key}:${layers.stackOverlay.collapsed ? '1' : '0'}`
+        : 's:',
+    ].join('|');
+    return { hasFloatingRimLayer: hasFloating, floatingRimStructureKey: key };
   }, [effectiveDockedRim, floatingRimSlot]);
 
   React.useLayoutEffect(() => {
     if (!hasOverhangListener) return;
+    let rafId: number | null = null;
+
+    const cancelPendingMeasure = () => {
+      if (rafId !== null) {
+        if (typeof window !== 'undefined' && typeof window.cancelAnimationFrame === 'function') {
+          window.cancelAnimationFrame(rafId);
+        }
+        rafId = null;
+      }
+    };
+
     const report = (next: number | null) => {
       if (lastReportedOverhangRef.current === next) return;
       lastReportedOverhangRef.current = next;
@@ -2266,14 +2286,29 @@ const DraftComposer = React.memo(function DraftComposer({
     const barEl = composerBarRef.current;
     if (!barEl) return;
 
-    const measure = () => {
+    const measureNow = () => {
+      cancelPendingMeasure();
       report(measureFloatingRimOverhangPx(barEl));
     };
 
-    measure();
+    // 将同一帧内的 ResizeObserver / MutationObserver 多次回调合并为单次 rAF，既保持「回到底部」按钮实时跟手，又避免同帧重复同步布局读取。
+    const scheduleMeasure = () => {
+      if (rafId !== null) return;
+      const run = () => {
+        rafId = null;
+        report(measureFloatingRimOverhangPx(barEl));
+      };
+      if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
+        rafId = window.requestAnimationFrame(run);
+      } else {
+        run();
+      }
+    };
+
+    measureNow();
 
     const resizeObserver =
-      typeof ResizeObserver !== 'undefined' ? new ResizeObserver(measure) : null;
+      typeof ResizeObserver !== 'undefined' ? new ResizeObserver(scheduleMeasure) : null;
     const observedEls = new Set<Element>();
 
     const syncResizeTargets = () => {
@@ -2310,7 +2345,7 @@ const DraftComposer = React.memo(function DraftComposer({
       typeof MutationObserver !== 'undefined' && floatingSlots.length > 0
         ? new MutationObserver(() => {
             syncResizeTargets();
-            measure();
+            scheduleMeasure();
           })
         : null;
     for (const slotEl of floatingSlots) {
@@ -2320,17 +2355,18 @@ const DraftComposer = React.memo(function DraftComposer({
         attributes: true,
         attributeFilter: ['data-open', 'data-rim-sheet-collapsed'],
       });
-      slotEl.addEventListener('transitionend', measure);
+      slotEl.addEventListener('transitionend', measureNow);
     }
 
     return () => {
+      cancelPendingMeasure();
       resizeObserver?.disconnect();
       mutationObserver?.disconnect();
       for (const slotEl of floatingSlots) {
-        slotEl.removeEventListener('transitionend', measure);
+        slotEl.removeEventListener('transitionend', measureNow);
       }
     };
-  }, [effectiveDockedRim, floatingRimSlot, hasFloatingRimLayer, hasOverhangListener]);
+  }, [floatingRimStructureKey, hasFloatingRimLayer, hasOverhangListener]);
 
   return (
     <div

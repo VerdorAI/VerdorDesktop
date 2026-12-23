@@ -641,14 +641,14 @@ export const ContinuationConfirmDock = React.forwardRef<
     () => ({
       focusPrimaryControl: () => {
         if (isReviewing && summaryEditorRef.current) {
-          summaryEditorRef.current.focus();
+          summaryEditorRef.current.focus({ preventScroll: true });
           return;
         }
         if (primaryButtonRef.current && !primaryButtonRef.current.disabled) {
-          primaryButtonRef.current.focus();
+          primaryButtonRef.current.focus({ preventScroll: true });
           return;
         }
-        summarySwitchRef.current?.focus();
+        summarySwitchRef.current?.focus({ preventScroll: true });
       },
       submitFromComposer,
     }),

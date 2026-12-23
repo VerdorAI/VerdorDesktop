@@ -355,6 +355,11 @@ html:is([data-ui-scale="sm"], [data-ui-scale="lg"]) .text-\[26px\]:not(.verdor-m
   background: color-mix(in srgb, var(--muted-foreground) 46%, transparent);
 }
 
+/* 锁定滚动（如 Ask 浮层弹出切换 overflow-y-hidden）或短对话首次溢出时稳住 6px 滚动条槽位，杜绝整列横向 ±3px 跳动与窄窗虚拟高度缓存误清空。 */
+[data-timeline-scroll] {
+  scrollbar-gutter: stable;
+}
+
 /* 侧栏项目对话树：内部平滑滚动且完全隐藏滚动条 */
 .no-scrollbar {
   scrollbar-width: none;

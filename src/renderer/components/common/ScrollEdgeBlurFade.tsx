@@ -69,30 +69,90 @@ export const ScrollEdgeBlurFade = React.memo(function ScrollEdgeBlurFade({
   bottomHeightPx = DEFAULT_SCROLL_EDGE_HEIGHT_PX,
   thresholdPx = DEFAULT_SCROLL_EDGE_THRESHOLD_PX,
 }: ScrollEdgeBlurFadeProps) {
+  const boundRef = React.useRef<{
+    el: HTMLElement;
+    top: number;
+    bottom: number;
+    active: boolean;
+  } | null>(null);
+
+  const clearElement = React.useCallback((el: HTMLElement) => {
+    delete el.dataset.scrollEdgeViewport;
+    el.style.removeProperty('--verdor-edge-top');
+    el.style.removeProperty('--verdor-edge-bottom');
+  }, []);
+
+  const syncElement = React.useCallback(
+    (el: HTMLElement) => {
+      const prev = boundRef.current;
+      if (prev && prev.el !== el) {
+        clearElement(prev.el);
+      }
+      const state =
+        prev && prev.el === el
+          ? prev
+          : { el, top: -1, bottom: -1, active: false };
+      boundRef.current = state;
+
+      const { top, bottom } = computeScrollEdgeHeights(
+        el,
+        thresholdPx,
+        topHeightPx,
+        bottomHeightPx,
+      );
+      // 写入 CSS 变量前做整数像素量化，规避 2× Retina 半像素 scrollTop 引发 0.5px ↔ 0px 遮罩震荡。
+      const nextTop = Math.round(top);
+      const nextBottom = Math.round(bottom);
+      const nextActive = nextTop > 0 || nextBottom > 0;
+
+      if (nextActive !== state.active) {
+        if (nextActive) el.dataset.scrollEdgeViewport = '';
+        else delete el.dataset.scrollEdgeViewport;
+        state.active = nextActive;
+      }
+      if (nextTop !== state.top) {
+        el.style.setProperty('--verdor-edge-top', `${nextTop}px`);
+        state.top = nextTop;
+      }
+      if (nextBottom !== state.bottom) {
+        el.style.setProperty('--verdor-edge-bottom', `${nextBottom}px`);
+        state.bottom = nextBottom;
+      }
+    },
+    [bottomHeightPx, clearElement, thresholdPx, topHeightPx],
+  );
+
+  // 首帧绘制前仅同步初始羽化变量；同节点 observeKey 变更时严禁拆装属性，避免强制同步重排与全视口遮罩重光栅化。
   React.useLayoutEffect(() => {
+    const el = scrollRef?.current ?? getScrollElement?.();
+    if (!el) {
+      if (boundRef.current) {
+        clearElement(boundRef.current.el);
+        boundRef.current = null;
+      }
+      return;
+    }
+    syncElement(el);
+  }, [clearElement, getScrollElement, observeKey, scrollRef, syncElement]);
+
+  // 仅在组件真正卸载时回收视口上的遮罩属性与内联 CSS 变量。
+  React.useLayoutEffect(
+    () => () => {
+      if (boundRef.current) {
+        clearElement(boundRef.current.el);
+        boundRef.current = null;
+      }
+    },
+    [clearElement],
+  );
+
+  // 故意在 passive useEffect 中注册 ResizeObserver：严格晚于父组件 ChatTimeline 的 useLayoutEffect
+  // 自动吸底 ResizeObserver，保证流式增高或视口缩放时先压底再算边缘羽化，杜绝 Frame N 底部黑闪。
+  React.useEffect(() => {
     const el = scrollRef?.current ?? getScrollElement?.();
     if (!el) return;
 
-    let previousTop = -1;
-    let previousBottom = -1;
-    let active = false;
-    const sync = () => {
-      const { top, bottom } = computeScrollEdgeHeights(el, thresholdPx, topHeightPx, bottomHeightPx);
-      const nextActive = top > 0 || bottom > 0;
-      if (nextActive !== active) {
-        if (nextActive) el.dataset.scrollEdgeViewport = '';
-        else delete el.dataset.scrollEdgeViewport;
-        active = nextActive;
-      }
-      if (top !== previousTop) {
-        el.style.setProperty('--verdor-edge-top', `${top}px`);
-        previousTop = top;
-      }
-      if (bottom !== previousBottom) {
-        el.style.setProperty('--verdor-edge-bottom', `${bottom}px`);
-        previousBottom = bottom;
-      }
-    };
+    const sync = () => syncElement(el);
     sync();
     el.addEventListener('scroll', sync, { passive: true });
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(sync);
@@ -102,11 +162,8 @@ export const ScrollEdgeBlurFade = React.memo(function ScrollEdgeBlurFade({
     return () => {
       el.removeEventListener('scroll', sync);
       observer?.disconnect();
-      delete el.dataset.scrollEdgeViewport;
-      el.style.removeProperty('--verdor-edge-top');
-      el.style.removeProperty('--verdor-edge-bottom');
     };
-  }, [getScrollElement, observeKey, scrollRef, thresholdPx, topHeightPx, bottomHeightPx]);
+  }, [getScrollElement, observeKey, scrollRef, syncElement]);
 
   return null;
 });

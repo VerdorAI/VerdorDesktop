@@ -259,7 +259,7 @@ export function AskUserQuestionCard({
         };
       });
       if (enabling) {
-        requestAnimationFrame(() => customInputRef.current?.focus());
+        requestAnimationFrame(() => customInputRef.current?.focus({ preventScroll: true }));
       }
     },
     [isLocked],

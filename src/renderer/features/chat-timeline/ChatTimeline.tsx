@@ -674,7 +674,7 @@ export const ChatTimeline = React.memo(function ChatTimeline({
         return;
       }
       if (!atBottomRef.current) return;
-      scheduleSettleBottom({ passes: 1 });
+      scheduleSettleBottom({ immediate: true, passes: 1 });
     },
     [scheduleSettleBottom],
   );
@@ -684,8 +684,9 @@ export const ChatTimeline = React.memo(function ChatTimeline({
   }, []);
 
   // BUG 0118：轻量监听唯一滚动容器与内容列高度变化，在吸底态且无用户上滑意图时自动压底。
-  // 必须依赖 isTimelineLiveVisible：切换会话退场/等待期结束后待新 FlowTimelineViewport 挂载再挂接观察器。
-  React.useEffect(() => {
+  // 必须使用 useLayoutEffect（且依赖 isTimelineLiveVisible）：确保本观察器严格早于子组件
+  // ScrollEdgeBlurFade（useEffect）创建，防止边缘 mask-image 抢在压底前读到旧 scrollTop 引发帧闪。
+  React.useLayoutEffect(() => {
     if (!isTimelineLiveVisible || typeof ResizeObserver === 'undefined') return;
     const viewport = getActiveScrollElement();
     if (!viewport) return;
@@ -1513,6 +1514,7 @@ export const ChatTimeline = React.memo(function ChatTimeline({
     >
       {loadingSnapshot && firstMessage ? (
         <div
+          data-timeline-scroll=""
           onWheel={handleViewportWheel}
           style={scrollRightPaddingStyle}
           className={cn(
@@ -1635,7 +1637,7 @@ export const ChatTimeline = React.memo(function ChatTimeline({
       {/* 仅对滚动视口上下沿施加平滑 Alpha 渐入渐出，无额外遮罩层与滤镜。 */}
       <ScrollEdgeBlurFade
         getScrollElement={getActiveScrollElement}
-        observeKey={`${activeSessionId ?? ''}:${timelineTransition.stage}:${committedTurns.length}`}
+        observeKey={`${activeSessionId ?? ''}:${timelineTransition.stage}`}
         topHeightPx={hasFloatingPlan ? 52 : 44}
       />
 
