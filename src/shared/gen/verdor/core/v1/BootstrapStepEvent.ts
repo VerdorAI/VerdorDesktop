@@ -10,6 +10,8 @@ export interface BootstrapStepEvent {
   'detail'?: (string);
   'durationMs'?: (number | string | Long);
   'errorMessage'?: (string);
+  'errorReason'?: (string);
+  'errorMetadata'?: ({[key: string]: string});
 }
 
 export interface BootstrapStepEvent__Output {
@@ -19,4 +21,6 @@ export interface BootstrapStepEvent__Output {
   'detail': (string);
   'durationMs': (string);
   'errorMessage': (string);
+  'errorReason': (string);
+  'errorMetadata': ({[key: string]: string});
 }

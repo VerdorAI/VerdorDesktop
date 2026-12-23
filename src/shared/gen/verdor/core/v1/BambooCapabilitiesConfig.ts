@@ -7,6 +7,7 @@ export interface BambooCapabilitiesConfig {
   'modelId'?: (string);
   'thinkingLevel'?: (string);
   'features'?: ({[key: string]: boolean});
+  'outputLocale'?: (string);
 }
 
 export interface BambooCapabilitiesConfig__Output {
@@ -15,4 +16,5 @@ export interface BambooCapabilitiesConfig__Output {
   'modelId': (string);
   'thinkingLevel': (string);
   'features': ({[key: string]: boolean});
+  'outputLocale': (string);
 }

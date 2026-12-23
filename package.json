@@ -22,6 +22,7 @@
     "dev:renderer": "vite",
     "start": "pnpm run build && electron .",
     "test": "vitest run",
+    "check:i18n": "node scripts/check-i18n.mjs",
     "check:ui-sop": "node scripts/check-ui-sop.mjs"
   },
   "dependencies": {
@@ -84,12 +85,14 @@
     "cmdk": "^1.1.1",
     "electron-context-menu": "^5.1.0",
     "electron-updater": "^6.8.11",
+    "i18next": "^27.2.16",
     "katex": "^0.19.1",
     "lucide-react": "^1.84.0",
     "motion": "^14.14.0",
     "pele": "^1.13.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
+    "react-i18next": "^18.0.4",
     "react-resizable-panels": "^4.27.0",
     "recharts": "^3.11.3",
     "streamdown": "^2.8.1",

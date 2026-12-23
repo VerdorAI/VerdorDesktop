@@ -6,6 +6,8 @@ export interface InvokePluginSlashCommandResponse {
   'outputMarkdown'?: (string);
   'composeQuote'?: (string);
   'errorMessage'?: (string);
+  'errorReason'?: (string);
+  'errorMetadata'?: ({[key: string]: string});
 }
 
 export interface InvokePluginSlashCommandResponse__Output {
@@ -13,4 +15,6 @@ export interface InvokePluginSlashCommandResponse__Output {
   'outputMarkdown': (string);
   'composeQuote': (string);
   'errorMessage': (string);
+  'errorReason': (string);
+  'errorMetadata': ({[key: string]: string});
 }

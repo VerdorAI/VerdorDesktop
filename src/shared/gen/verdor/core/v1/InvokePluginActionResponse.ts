@@ -13,6 +13,8 @@ export interface InvokePluginActionResponse {
   'openSheet'?: (boolean);
   'closeSheet'?: (boolean);
   'focusItemId'?: (string);
+  'errorReason'?: (string);
+  'errorMetadata'?: ({[key: string]: string});
 }
 
 export interface InvokePluginActionResponse__Output {
@@ -25,4 +27,6 @@ export interface InvokePluginActionResponse__Output {
   'openSheet': (boolean);
   'closeSheet': (boolean);
   'focusItemId': (string);
+  'errorReason': (string);
+  'errorMetadata': ({[key: string]: string});
 }

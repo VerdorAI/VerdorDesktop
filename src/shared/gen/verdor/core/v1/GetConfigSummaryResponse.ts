@@ -46,6 +46,7 @@ export interface GetConfigSummaryResponse {
   'automationWebhookEnabled'?: (boolean);
   'automationWebhookListenAddr'?: (string);
   'automationMaxConcurrentRuns'?: (number);
+  'locale'?: (string);
   '_browserUseEnabled'?: "browserUseEnabled";
   '_enableFullCdpAccess'?: "enableFullCdpAccess";
   '_computerUseEnabled'?: "computerUseEnabled";
@@ -94,6 +95,7 @@ export interface GetConfigSummaryResponse__Output {
   'automationWebhookEnabled'?: (boolean);
   'automationWebhookListenAddr'?: (string);
   'automationMaxConcurrentRuns'?: (number);
+  'locale': (string);
   '_browserUseEnabled'?: "browserUseEnabled";
   '_enableFullCdpAccess'?: "enableFullCdpAccess";
   '_computerUseEnabled'?: "computerUseEnabled";

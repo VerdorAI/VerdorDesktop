@@ -10,6 +10,8 @@ export interface TurnSettledEvent {
   'turnUsage'?: (_verdor_core_v1_UsageMetrics | null);
   'undoCount'?: (number);
   'contextWindow'?: (_verdor_core_v1_ContextWindowMetrics | null);
+  'errorReason'?: (string);
+  'errorMetadata'?: ({[key: string]: string});
 }
 
 export interface TurnSettledEvent__Output {
@@ -18,4 +20,6 @@ export interface TurnSettledEvent__Output {
   'turnUsage': (_verdor_core_v1_UsageMetrics__Output | null);
   'undoCount': (number);
   'contextWindow': (_verdor_core_v1_ContextWindowMetrics__Output | null);
+  'errorReason': (string);
+  'errorMetadata': ({[key: string]: string});
 }

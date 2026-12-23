@@ -140,7 +140,7 @@ const RULE_A_LITERAL_TERMS = [
   '0fps',
 ].sort((a, b) => b.length - a.length);
 
-/** 仅在 JSX 文本节点或面向用户的可见属性（aria-label/title/placeholder）中禁止的内部代号 */
+/** 仅在 JSX 文本节点、面向用户的可见属性或双语 JSON 词典中禁止的内部代号 */
 const RULE_A_UI_VISIBLE_CODES = [
   'ephemeral-sidecar',
   'sheet-on-select',
@@ -149,6 +149,22 @@ const RULE_A_UI_VISIBLE_CODES = [
   'local_uds',
   'local-uds',
 ];
+
+/** 规则 A 英文 Spec-Speak / 工程黑话词表（扫描双语 JSON 叶子值时无需汉字前置门控） */
+const RULE_A_ENGLISH_JARGON = [
+  'honest degradation',
+  'First-Decision-Wins',
+  'Plugin Mention API',
+  'ACP ConfigOptions',
+  'models.json',
+  '--ephemeral',
+  'Noise NK',
+  'd-*.sock',
+  'Hub E2EE',
+];
+
+const I18N_LOCALES_DIR = path.join(ROOT_DIR, 'src/shared/i18n/locales');
+const RULE_A_EXEMPT_I18N_NAMESPACES = new Set(['diagnostics.json']);
 
 // ==============================
 // 文件枚举与路径标准化工具
@@ -765,11 +781,14 @@ function scanRuleA(tsFiles) {
       ].map((m) => m[1] ?? m[2] ?? '');
 
       for (const code of RULE_A_UI_VISIBLE_CODES) {
-        if (matchedTerms.some((t) => t.includes(code))) continue;
-        const inJsx = lineJsxTexts.some((frag) => frag.includes(code));
-        const inVisibleAttr = visibleAttrMatches.some((attr) => attr.includes(code));
+        const lowerCode = code.toLowerCase();
+        if (matchedTerms.some((t) => t.toLowerCase().includes(lowerCode))) continue;
+        const inJsx = lineJsxTexts.some((frag) => frag.toLowerCase().includes(lowerCode));
+        const inVisibleAttr = visibleAttrMatches.some((attr) =>
+          attr.toLowerCase().includes(lowerCode),
+        );
         const inChineseStr = lineStrings.some(
-          (frag) => frag.includes(code) && HAN_CHAR_REGEX.test(frag),
+          (frag) => frag.toLowerCase().includes(lowerCode) && HAN_CHAR_REGEX.test(frag),
         );
         if (inJsx || inVisibleAttr || inChineseStr) {
           matchedTerms.push(`${code} (UI 文案)`);
@@ -832,6 +851,93 @@ function scanRuleA(tsFiles) {
 
         if (lineText.includes(';')) {
           inTransportAssignment = false;
+        }
+      }
+    }
+  }
+
+  // 额外检查双语 JSON 词典（JSON.parse 仅扫描非豁免叶子 Value，严禁正则误杀 JSON 键名；
+  // diagnostics.json 为 L3 诊断隔离命名空间享受豁免；en-US 移除 HAN_CHAR_REGEX 前置门控防内部代号漏检）
+  if (fs.existsSync(I18N_LOCALES_DIR)) {
+    const jsonFiles = walkFiles(I18N_LOCALES_DIR, new Set(['.json']));
+    for (const absJson of jsonFiles) {
+      const fileName = path.basename(absJson);
+      if (RULE_A_EXEMPT_I18N_NAMESPACES.has(fileName)) continue;
+
+      const relJson = toPosixRelative(absJson);
+      const isZhLocale = relJson.includes('/zh-CN/');
+      let parsed;
+      try {
+        parsed = JSON.parse(fs.readFileSync(absJson, 'utf8'));
+      } catch {
+        continue;
+      }
+
+      const stack = [[parsed, '']];
+      while (stack.length > 0) {
+        const [node, keyPath] = stack.pop();
+        if (typeof node === 'string') {
+          const matchedTerms = [];
+          const lowerNode = node.toLowerCase();
+          for (const term of RULE_A_LITERAL_TERMS) {
+            if (!node.includes(term)) continue;
+            if (term === '--ephemeral' && !/(?<![a-zA-Z0-9_-])--ephemeral(?![a-zA-Z0-9_-])/.test(node)) {
+              continue;
+            }
+            if (matchedTerms.some((existing) => existing.includes(term))) continue;
+            matchedTerms.push(term);
+          }
+          if (lowerNode.includes('--foreground')) {
+            const withoutCssVar = node
+              .replace(/var\(\s*--foreground(?:\s*,[^)]+)?\)/gi, '')
+              .replace(/--foreground\s*:/gi, '');
+            if (/(?<![a-zA-Z0-9_-])--foreground(?![a-zA-Z0-9_-])/i.test(withoutCssVar)) {
+              matchedTerms.push('--foreground (i18n 文案)');
+            }
+          }
+          for (const code of RULE_A_UI_VISIBLE_CODES) {
+            const lowerCode = code.toLowerCase();
+            if (
+              lowerNode.includes(lowerCode) &&
+              !matchedTerms.some((t) => t.toLowerCase().includes(lowerCode))
+            ) {
+              matchedTerms.push(`${code} (i18n 文案)`);
+            }
+          }
+          for (const enTerm of RULE_A_ENGLISH_JARGON) {
+            const lowerEnTerm = enTerm.toLowerCase();
+            if (
+              lowerNode.includes(lowerEnTerm) &&
+              !matchedTerms.some((t) => t.toLowerCase().includes(lowerEnTerm))
+            ) {
+              matchedTerms.push(`${enTerm} (en-US 黑话)`);
+            }
+          }
+          if (/\bhydration\b/i.test(node)) {
+            matchedTerms.push('hydration (en-US 黑话)');
+          }
+          if (isZhLocale && /\bWorktrees?\b/.test(node)) {
+            matchedTerms.push('Worktree (zh-CN UI 文案)');
+          }
+          if (matchedTerms.length > 0) {
+            violations.push({
+              rule: 'A',
+              file: relJson,
+              line: 1,
+              detail: `i18n 键 "${keyPath}" 命中 L0–L2 禁用工程词 [${matchedTerms.join(', ')}]`,
+              snippet: `${keyPath}: ${node.slice(0, 120)}`,
+            });
+          }
+        } else if (Array.isArray(node)) {
+          for (let i = node.length - 1; i >= 0; i -= 1) {
+            stack.push([node[i], `${keyPath}[${i}]`]);
+          }
+        } else if (node && typeof node === 'object') {
+          const entries = Object.entries(node);
+          for (let i = entries.length - 1; i >= 0; i -= 1) {
+            const [k, v] = entries[i];
+            stack.push([v, keyPath ? `${keyPath}.${k}` : k]);
+          }
         }
       }
     }
@@ -1070,6 +1176,9 @@ function scanRuleE(allSrcTsFiles) {
         const isCodeMirrorOutOfBounds =
           (specifier.startsWith('@codemirror/') || specifier.startsWith('@lezer/')) &&
           !relPath.startsWith(CODE_EDITOR_DIR_PREFIX);
+        const isReactI18nextOutOfBounds =
+          (specifier === 'react-i18next' || specifier.startsWith('react-i18next/')) &&
+          !relPath.startsWith('src/renderer/');
 
         if (
           !isFramerMotion &&
@@ -1081,7 +1190,8 @@ function scanRuleE(allSrcTsFiles) {
           !isReactSymbolsOutOfBounds &&
           !isForbiddenEditorPkg &&
           !isPierreDiffsOutOfBounds &&
-          !isCodeMirrorOutOfBounds
+          !isCodeMirrorOutOfBounds &&
+          !isReactI18nextOutOfBounds
         ) {
           continue;
         }
@@ -1188,6 +1298,17 @@ function scanRuleE(allSrcTsFiles) {
             file: relPath,
             line: lineNo,
             detail: `严禁在 ${CODE_EDITOR_DIR_PREFIX} 之外直接导入 [${specifier}]，请经 React.lazy 异步入口消费`,
+            snippet,
+          });
+          continue;
+        }
+
+        if (isReactI18nextOutOfBounds) {
+          violations.push({
+            rule: 'E',
+            file: relPath,
+            line: lineNo,
+            detail: `严禁在 src/renderer/ 之外导入 [${specifier}]（违反 spec/0011 进程隔离红线），主进程请使用 src/main/i18n`,
             snippet,
           });
         }

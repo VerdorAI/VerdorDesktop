@@ -6,6 +6,8 @@ export interface CompactionUpdatedEvent {
   'status'?: (string);
   'summary'?: (string);
   'errorMessage'?: (string);
+  'errorReason'?: (string);
+  'errorMetadata'?: ({[key: string]: string});
 }
 
 export interface CompactionUpdatedEvent__Output {
@@ -13,4 +15,6 @@ export interface CompactionUpdatedEvent__Output {
   'status': (string);
   'summary': (string);
   'errorMessage': (string);
+  'errorReason': (string);
+  'errorMetadata': ({[key: string]: string});
 }

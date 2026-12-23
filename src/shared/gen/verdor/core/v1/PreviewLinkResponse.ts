@@ -9,6 +9,8 @@ export interface PreviewLinkResponse {
   'pluginId'?: (string);
   'card'?: (_verdor_core_v1_LinkCard | null);
   'failureReason'?: (string);
+  'errorReason'?: (string);
+  'errorMetadata'?: ({[key: string]: string});
 }
 
 export interface PreviewLinkResponse__Output {
@@ -17,4 +19,6 @@ export interface PreviewLinkResponse__Output {
   'pluginId': (string);
   'card': (_verdor_core_v1_LinkCard__Output | null);
   'failureReason': (string);
+  'errorReason': (string);
+  'errorMetadata': ({[key: string]: string});
 }
