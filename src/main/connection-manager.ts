@@ -31,6 +31,7 @@ import path from 'node:path';
 
 import type { BrowserAutomationController } from './browser';
 import type { ComputerController } from './computer';
+import { tMain } from './i18n';
 import type { BrowserControlStateEvent } from '../shared/types/browser';
 import type { GetHubRelayStatusResponse__Output } from '../shared/gen/verdor/core/v1/GetHubRelayStatusResponse';
 import type {
@@ -404,6 +405,11 @@ export class ConnectionManager extends EventEmitter {
     return this.paths;
   }
 
+  /** 动态更新底层 gRPC 连接池全部出站请求的 `x-verdor-locale` 语言头。 */
+  public setClientLocale(rawLocale: string): string {
+    return this.rpc.setClientLocale(rawLocale);
+  }
+
   /**
    * 返回当前连接管理器是否运行在非打包开发/测试隔离态。
    */
@@ -572,7 +578,9 @@ export class ConnectionManager extends EventEmitter {
       return {
         ...base,
         alive: false,
-        error: `开发/测试隔离态拒绝探测指向宿主机线上 ~/.verdor 的端点: ${endpoint.address}`,
+        error: tMain('notifications:connection.errors.isolatedLiveProbeBlocked', {
+          address: endpoint.address,
+        }),
       };
     }
 
@@ -735,10 +743,10 @@ export class ConnectionManager extends EventEmitter {
 
       if (config.mode === 'persistent') {
         handshake = await dialPersistentDaemon(ctx, config);
-        transportLabel = '本机后台运行';
+        transportLabel = tMain('notifications:connection.transport.persistent');
       } else if (config.mode === 'ephemeral') {
         handshake = await dialEphemeralSidecar(ctx, config);
-        transportLabel = '本机随应用运行';
+        transportLabel = tMain('notifications:connection.transport.ephemeral');
         nextResolvedDaemonBinPath = candidateSidecar?.getBinaryPath() ?? null;
       } else {
         handshake = await dialRemoteNode(ctx, config);
@@ -749,12 +757,12 @@ export class ConnectionManager extends EventEmitter {
             : null;
         transportLabel =
           config.remote.transport === 'direct_tcp'
-            ? 'TLS 直连'
+            ? tMain('notifications:connection.transport.directTls')
             : config.remote.transport === 'connect_https'
-              ? 'HTTPS 直连'
+              ? tMain('notifications:connection.transport.directHttps')
               : config.remote.transport === 'ssh_tunnel'
-                ? 'SSH 连接'
-                : '中继加密连接';
+                ? tMain('notifications:connection.transport.ssh')
+                : tMain('notifications:connection.transport.relay');
       }
 
       if (dialGen !== this.sessionGeneration) {
@@ -780,7 +788,7 @@ export class ConnectionManager extends EventEmitter {
           releaseStagedForSync: discardStagedResources,
           redialAfterSync: async () => {
             if (dialGen !== this.sessionGeneration) {
-              throw new Error('连接已取消');
+              throw new Error(tMain('notifications:connection.errors.cancelled'));
             }
             if (config.mode === 'ephemeral') {
               if (candidateSidecar) {
@@ -874,7 +882,10 @@ export class ConnectionManager extends EventEmitter {
           this.rpc.disconnect();
           this.updateState({
             status: 'error',
-            error: `本机临时服务意外退出（code=${info.code ?? 'null'}, signal=${info.signal ?? 'null'}），请点击重新连接`,
+            error: tMain('notifications:connection.errors.sidecarExited', {
+              code: String(info.code ?? 'null'),
+              signal: String(info.signal ?? 'null'),
+            }),
           });
         });
         await previousSidecar.stop().catch(() => {});
@@ -1017,7 +1028,7 @@ export class ConnectionManager extends EventEmitter {
   ): Promise<HubConnectNodeResult> {
     const trimmedDaemonId = daemonId.trim();
     if (!trimmedDaemonId) {
-      return { ok: false, error: '目标设备 ID 不能为空' };
+      return { ok: false, error: tMain('notifications:connection.errors.deviceIdEmpty') };
     }
 
     const hubGen = this.hubService.getSessionGeneration();
@@ -1040,7 +1051,7 @@ export class ConnectionManager extends EventEmitter {
       if (hubGen !== this.hubService.getSessionGeneration() || dialSeq !== this.sessionGeneration) {
         return {
           ok: false,
-          error: '连接已取消：账号已退出或会话已切换',
+          error: tMain('notifications:connection.errors.cancelledAccountSwitched'),
         };
       }
 
@@ -1061,7 +1072,7 @@ export class ConnectionManager extends EventEmitter {
         if (!canonicalExpected || canonicalExpected !== ticket.daemonStaticPubKeyB64) {
           return {
             ok: false,
-            error: '确认信任的公钥与本次设备实际返回的公钥不一致，已中止操作，请重新核对指纹。',
+            error: tMain('notifications:connection.errors.pubkeyMismatch'),
           };
         }
         this.knownDaemons.trustPubKey(
@@ -1105,7 +1116,7 @@ export class ConnectionManager extends EventEmitter {
       if (hubGen !== this.hubService.getSessionGeneration() || dialSeq !== this.sessionGeneration) {
         return {
           ok: false,
-          error: '连接已取消：账号已退出或会话已切换',
+          error: tMain('notifications:connection.errors.cancelledAccountSwitched'),
         };
       }
 
@@ -1129,14 +1140,15 @@ export class ConnectionManager extends EventEmitter {
         await this.disconnect();
         return {
           ok: false,
-          error: '连接已中止：账号状态在建连期间已变更',
+          error: tMain('notifications:connection.errors.abortedAccountChanged'),
         };
       }
 
       if (connectionState.status !== 'connected' || connectionState.error) {
         return {
           ok: false,
-          error: connectionState.error || '无法通过中继加密隧道连接到目标设备',
+          error:
+            connectionState.error || tMain('notifications:connection.errors.relayConnectFailed'),
         };
       }
 
@@ -1306,7 +1318,7 @@ export class ConnectionManager extends EventEmitter {
 
     const endpoint = readEndpointRecord(this.paths.endpointFile);
     if (!endpoint) {
-      throw new Error('未找到本机后台服务通信端点文件（endpoint.json）');
+      throw new Error(tMain('notifications:connection.errors.endpointNotFound'));
     }
 
     const tmpRpc = new VerdorRpcFacade({
@@ -1319,7 +1331,7 @@ export class ConnectionManager extends EventEmitter {
         socketPath: endpoint.address,
       });
       if (hs.ephemeral) {
-        throw new Error('临时随用进程不支持绑定长期 Hub 节点配置');
+        throw new Error(tMain('notifications:connection.errors.ephemeralNoHubBind'));
       }
       await tmpRpc.configService.setHubRelayConfig({
         hubEndpoint: cfg.hubEndpoint,
@@ -1369,7 +1381,7 @@ export class ConnectionManager extends EventEmitter {
     }
     if (!endpoint) {
       if (strict) {
-        throw new Error('未找到本机后台服务通信端点文件（endpoint.json）');
+        throw new Error(tMain('notifications:connection.errors.endpointNotFound'));
       }
       return [];
     }
@@ -1385,7 +1397,7 @@ export class ConnectionManager extends EventEmitter {
       });
       if (hs.ephemeral) {
         if (strict) {
-          throw new Error('临时随用进程不支持绑定长期 Hub 节点配置');
+          throw new Error(tMain('notifications:connection.errors.ephemeralNoHubBind'));
         }
         return [];
       }

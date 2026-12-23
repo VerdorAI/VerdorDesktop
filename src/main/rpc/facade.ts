@@ -453,6 +453,11 @@ export class VerdorRpcFacade extends EventEmitter {
     return this.pool.getClientId();
   }
 
+  /** 动态更新底层连接池全部出站 gRPC 请求的 `x-verdor-locale` 语言头。 */
+  public setClientLocale(rawLocale: string): string {
+    return this.pool.setClientLocale(rawLocale);
+  }
+
   /**
    * 断开既有连接后拨号新传输目标并执行节点协议握手。
    *

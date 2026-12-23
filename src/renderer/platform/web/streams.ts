@@ -27,11 +27,14 @@ import {
   normalizeSessionSummary,
   normalizeSlashCommands,
   normalizeStartHarnessAuthResponse,
+  parseConnectJsonErrorDetails,
+  serializeStructuredIpcError,
   type CallbackFrame__Output,
   type ConnectionState,
   type ContinuationSummaryStreamEnvelope,
   type CreateSessionInput,
   type CreateSessionStreamEnvelope,
+  type ErrorWithStructuredInfo,
   type GenerateContinuationSummaryInput,
   type GetSessionSnapshotResponse__Output,
   type InstallHarnessInput,
@@ -48,6 +51,7 @@ import {
   createRendererStreamBatcher,
   type RendererStreamBatcher,
 } from '@/entities/timeline/batcher';
+import { getRuntimeProfile } from '../runtime';
 import { consumeBackgroundStream } from './background-stream';
 import {
   buildConnectBaseHeaders,
@@ -942,10 +946,16 @@ export class WebStreamHub {
                     };
                     if (parsedEnd.error) {
                       const errCode = parsedEnd.error.code?.trim().toUpperCase();
+                      const endErr = parseConnectEndStreamError(endRaw, '流式调用失败');
+                      const serializedMsg = endErr
+                        ? serializeStructuredIpcError(endErr, {
+                            includeRedactedDetail: getRuntimeProfile() === 'isolated',
+                          }).message
+                        : parsedEnd.error.message || '流式调用失败';
                       onDone({
                         done: true,
                         errorCode: errCode || undefined,
-                        error: parsedEnd.error.message || '流式调用失败',
+                        error: serializedMsg,
                       });
                       return;
                     }
@@ -1165,11 +1175,17 @@ export class WebStreamHub {
                     };
                     if (parsedEnd.error) {
                       const errCode = parsedEnd.error.code?.trim().toUpperCase();
+                      const endErr = parseConnectEndStreamError(endRaw, 'CreateSessionStream failed');
+                      const serializedMsg = endErr
+                        ? serializeStructuredIpcError(endErr, {
+                            includeRedactedDetail: getRuntimeProfile() === 'isolated',
+                          }).message
+                        : parsedEnd.error.message || 'CreateSessionStream failed';
                       this.emitBootstrapEnvelope({
                         requestId,
                         done: true,
                         errorCode: errCode || undefined,
-                        error: parsedEnd.error.message || 'CreateSessionStream failed',
+                        error: serializedMsg,
                       });
                       return;
                     }
@@ -1375,7 +1391,9 @@ export class WebStreamHub {
       if (!signal.aborted) {
         this.emitStreamError({
           stream: 'notices',
-          error: err instanceof Error ? err.message : String(err),
+          error: serializeStructuredIpcError(err, {
+            includeRedactedDetail: getRuntimeProfile() === 'isolated',
+          }).message,
         });
         return true;
       }
@@ -1773,7 +1791,9 @@ export class WebStreamHub {
       }
     } catch (err) {
       if (!signal.aborted && !sawStreamGap) {
-        const msg = err instanceof Error ? err.message : String(err);
+        const msg = serializeStructuredIpcError(err, {
+          includeRedactedDetail: getRuntimeProfile() === 'isolated',
+        }).message;
         const isLifecycleLockAborted =
           /\baborted\b|session lifecycle operation in progress/i.test(msg);
         if (!isLifecycleLockAborted) {
@@ -1833,7 +1853,17 @@ export function parseConnectEndStreamError(endRaw: string, fallbackMessage: stri
     typeof parsed.error.message === 'string' && parsed.error.message.trim()
       ? parsed.error.message.trim()
       : fallbackMessage;
-  return new Error(code ? `[${code}] ${message}` : message);
+  const err = new Error(code ? `[${code}] ${message}` : message) as ErrorWithStructuredInfo;
+  const details = parseConnectJsonErrorDetails(trimmed);
+  if (details) {
+    if (details.reason) err.errorReason = details.reason;
+    if (details.domain) err.errorDomain = details.domain;
+    if (details.metadata) err.errorMetadata = details.metadata;
+    if (details.localizedMessage) err.localizedMessage = details.localizedMessage;
+    if (details.localizedLocale) err.localizedLocale = details.localizedLocale;
+    if (details.fieldViolations) err.fieldViolations = details.fieldViolations;
+  }
+  return err;
 }
 
 const NOTICE_PAYLOAD_MAPPINGS: ReadonlyArray<
@@ -1982,13 +2012,63 @@ export function normalizeSessionServerFrame(
           content: String(sm.content ?? ''),
           isChunk: Boolean(sm.isChunk ?? sm.is_chunk),
         };
+      } else if (camelKey === 'turnSettled') {
+        const ts = val as Record<string, unknown>;
+        const rawMeta = ts.errorMetadata ?? ts.error_metadata;
+        normalized.turnSettled = {
+          ...ts,
+          status: ts.status ?? 'TURN_STATUS_UNSPECIFIED',
+          errorMessage: String(ts.errorMessage ?? ts.error_message ?? ''),
+          turnUsage: ts.turnUsage ?? ts.turn_usage ?? null,
+          undoCount: Number(ts.undoCount ?? ts.undo_count ?? 0) || 0,
+          contextWindow: ts.contextWindow ?? ts.context_window ?? null,
+          errorReason: String(ts.errorReason ?? ts.error_reason ?? ''),
+          errorMetadata:
+            rawMeta && typeof rawMeta === 'object' && !Array.isArray(rawMeta)
+              ? Object.fromEntries(
+                  Object.entries(rawMeta as Record<string, unknown>).filter(
+                    (entry): entry is [string, string] => typeof entry[1] === 'string',
+                  ),
+                )
+              : {},
+        };
+      } else if (camelKey === 'systemNotice') {
+        const sn = val as Record<string, unknown>;
+        const rawParams = sn.params;
+        normalized.systemNotice = {
+          level: String(sn.level ?? ''),
+          code: String(sn.code ?? ''),
+          message: String(sn.message ?? ''),
+          params:
+            rawParams && typeof rawParams === 'object' && !Array.isArray(rawParams)
+              ? Object.fromEntries(
+                  Object.entries(rawParams as Record<string, unknown>).filter(
+                    (entry): entry is [string, string] => typeof entry[1] === 'string',
+                  ),
+                )
+              : {},
+        };
       } else if (camelKey === 'compactionUpdated') {
         const cu = val as Record<string, unknown>;
+        const rawReason = String(cu.errorReason ?? cu.error_reason ?? '').trim();
+        const rawMeta = cu.errorMetadata ?? cu.error_metadata;
+        const parsedMeta =
+          rawMeta && typeof rawMeta === 'object' && !Array.isArray(rawMeta)
+            ? Object.fromEntries(
+                Object.entries(rawMeta as Record<string, unknown>).filter(
+                  (entry): entry is [string, string] => typeof entry[1] === 'string',
+                ),
+              )
+            : undefined;
         normalized.compactionUpdated = {
           compactionId: String(cu.compactionId ?? cu.compaction_id ?? ''),
           status: String(cu.status ?? ''),
           summary: String(cu.summary ?? ''),
           errorMessage: String(cu.errorMessage ?? cu.error_message ?? ''),
+          ...(rawReason ? { errorReason: rawReason } : {}),
+          ...(parsedMeta && Object.keys(parsedMeta).length > 0
+            ? { errorMetadata: parsedMeta }
+            : {}),
         };
       } else if (camelKey === 'availableCommandsUpdated') {
         const acu = val as Record<string, unknown>;
@@ -2176,7 +2256,24 @@ export function normalizeNoticeFrame(
   for (const [camelKey, snakeKey] of NOTICE_PAYLOAD_MAPPINGS) {
     const val = rec[camelKey] ?? rec[snakeKey];
     if (val && typeof val === 'object') {
-      if (camelKey === 'repoRenameProposal') {
+      if (camelKey === 'daemonStatus') {
+        const ds = val as Record<string, unknown>;
+        const rawMeta = ds.errorMetadata ?? ds.error_metadata;
+        normalized.daemonStatus = {
+          daemonEpoch: String(ds.daemonEpoch ?? ds.daemon_epoch ?? ''),
+          level: String(ds.level ?? ''),
+          message: String(ds.message ?? ''),
+          errorReason: String(ds.errorReason ?? ds.error_reason ?? ''),
+          errorMetadata:
+            rawMeta && typeof rawMeta === 'object' && !Array.isArray(rawMeta)
+              ? Object.fromEntries(
+                  Object.entries(rawMeta as Record<string, unknown>).filter(
+                    (entry): entry is [string, string] => typeof entry[1] === 'string',
+                  ),
+                )
+              : {},
+        };
+      } else if (camelKey === 'repoRenameProposal') {
         const proposal = val as Record<string, unknown>;
         normalized.repoRenameProposal = {
           sessionId: String(proposal.sessionId ?? proposal.session_id ?? ''),

@@ -34,6 +34,11 @@ import type {
   GetDiagnosticsResponse__Output,
   GetIdentityResponse__Output,
 } from '@shared/types/index';
+import {
+  getActiveRendererLocale,
+  initRendererI18n,
+  rendererI18n,
+} from '@/i18n';
 import { UnsupportedInWebRuntimeError } from '../capabilities';
 
 // ==============================
@@ -246,10 +251,27 @@ export class WebDiagnosticsBridge implements DesktopDiagnosticsBridge {
       });
     }
 
+    const activeLocale = getActiveRendererLocale();
+    if (!rendererI18n.isInitialized || !rendererI18n.hasResourceBundle(activeLocale, 'diagnostics')) {
+      await initRendererI18n({ preference: activeLocale });
+    }
+    const summaryText = buildWebLocalizedDiagnosticSummary({
+      exportedAt: nowDate.toISOString(),
+      locale: activeLocale,
+      timeRange: options.timeRange,
+      daemonLogSource,
+      partial,
+      totalRedactionCount,
+      maskHomeDir: Boolean(options.maskHomeDir),
+      warnings,
+      sources: includedSources,
+    });
+
     const manifestObj = {
       schemaVersion: 1,
       exportedAt: nowDate.toISOString(),
       runtime: 'web',
+      locale: activeLocale,
       timeRange: options.timeRange,
       sinceUnixMs,
       maskHomeDir: Boolean(options.maskHomeDir),
@@ -262,6 +284,7 @@ export class WebDiagnosticsBridge implements DesktopDiagnosticsBridge {
     const manifestJson = `${JSON.stringify(manifestObj, null, 2)}\n`;
     const finalEntries: ZipEntryInput[] = [
       { name: 'manifest.json', data: manifestJson, mtime: nowMs },
+      { name: 'SUMMARY.txt', data: summaryText, mtime: nowMs },
       ...entries,
     ];
 
@@ -361,6 +384,57 @@ function createBrowserRawDeflate(): ((data: Uint8Array) => Promise<Uint8Array>) 
     const buf = await resp.arrayBuffer();
     return new Uint8Array(buf);
   };
+}
+
+function buildWebLocalizedDiagnosticSummary(input: {
+  readonly exportedAt: string;
+  readonly locale: string;
+  readonly timeRange: string;
+  readonly daemonLogSource: 'rpc' | 'skipped' | 'unavailable';
+  readonly partial: boolean;
+  readonly totalRedactionCount: number;
+  readonly maskHomeDir: boolean;
+  readonly warnings: readonly string[];
+  readonly sources: readonly DiagnosticSourceSummary[];
+}): string {
+  const t = (key: string, params?: Record<string, unknown>) =>
+    rendererI18n.t(key, { lng: input.locale, ...(params ?? {}) });
+  const header = t('diagnostics:export.summaryHeader');
+  const intro = t('diagnostics:export.summaryIntro');
+  const lines: string[] = [
+    header,
+    '='.repeat(Math.max(header.length, 32)),
+    intro,
+    '',
+    `- ${t('diagnostics:export.fieldExportedAt')}: ${input.exportedAt}`,
+    `- ${t('diagnostics:export.fieldRuntime')}: ${t('diagnostics:export.runtimeWeb')}`,
+    `- ${t('diagnostics:export.fieldLocale')}: ${input.locale}`,
+    `- ${t('diagnostics:export.fieldTimeRange')}: ${input.timeRange}`,
+    `- ${t('diagnostics:export.fieldDaemonLogSource')}: ${t(`diagnostics:export.daemonSource.${input.daemonLogSource}`)}`,
+    `- ${t('diagnostics:export.fieldPartial')}: ${t(input.partial ? 'diagnostics:export.statusPartial' : 'diagnostics:export.statusComplete')}`,
+    `- ${t('diagnostics:export.fieldRedactionCount')}: ${input.totalRedactionCount}`,
+    `- ${t('diagnostics:export.fieldMaskHomeDir')}: ${t(input.maskHomeDir ? 'diagnostics:export.yes' : 'diagnostics:export.no')}`,
+    `- ${t('diagnostics:export.fieldWarnings')}: ${input.warnings.length > 0 ? input.warnings.join(', ') : t('diagnostics:export.none')}`,
+    '',
+    `${t('diagnostics:export.fieldIncludedFiles')} (${input.sources.length}):`,
+  ];
+
+  if (input.sources.length === 0) {
+    lines.push(`  - ${t('diagnostics:export.none')}`);
+  } else {
+    for (const src of input.sources) {
+      const tags: string[] = [`${src.bytes} B`];
+      if (src.truncated) {
+        tags.push(t('diagnostics:export.truncatedTag'));
+      }
+      if (src.redactionCount > 0) {
+        tags.push(t('diagnostics:export.redactionsInline', { count: src.redactionCount }));
+      }
+      lines.push(`  - ${src.path} (${tags.join(', ')})`);
+    }
+  }
+
+  return `${lines.join('\n')}\n`;
 }
 
 function triggerBrowserZipDownload(fileName: string, bytes: Uint8Array): void {

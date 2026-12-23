@@ -6,6 +6,7 @@
  * （Connect-Web JSON），将外部不确定或缺失字段安全收敛为严格类型的内部 DTO。
  */
 
+import { resolveLocale, type SupportedLocale } from '../../i18n/index';
 import type {
   ExternalMcpServerPreviewDto,
   ExternalPluginCandidateDto,
@@ -528,127 +529,165 @@ export function classifyPluginPermissionRisk(permission: string): PluginPermissi
   return 'standard';
 }
 
+const PLUGIN_PERMISSION_LABELS: Record<SupportedLocale, Record<string, string>> = {
+  'zh-CN': {
+    'workspace:list': '浏览当前项目目录结构',
+    'workspace:read': '读取当前项目文件内容',
+    'workspace:mention': '检索项目文件引用候选',
+    'workspace:write': '提议并修改项目文件（每次需您确认）',
+    'workspace:create': '提议新建项目文件（每次需您确认）',
+    'git:status': '查看代码变更与分支状态',
+    'git:diff': '查看文件差异内容',
+    'git:worktrees': '查看独立工作目录列表',
+    'git:stage': '暂存代码变更（每次需您确认）',
+    'git:commit': '创建代码提交（每次需您确认）',
+    'git:worktree_create': '创建独立工作目录（每次需您确认）',
+    'session:context': '查看当前对话基本信息',
+    'session:state': '查看当前对话运行状态',
+    'session:list': '浏览当前项目下的对话列表',
+    'session:recap': '查看对话摘要回顾',
+    'session:commands': '查看当前对话可用指令',
+    'subsession:read': '查看协作子对话状态',
+    'session:send': '向当前对话发送内容',
+    'session:deliver': '向对话排队发送内容',
+    'session:delivery_read': '查看自身发送任务的执行状态',
+    'session:queue_read': '查看当前对话待发队列摘要',
+    'project:read': '查看当前项目挂载结构',
+    'usage:project': '查看当前项目用量摘要',
+    'usage:global': '查看全局用量统计摘要',
+    'quota:read': '查看订阅额度余量',
+    'quota:refresh': '按需刷新订阅额度信息',
+    'catalog:read': '查看可用模型目录',
+    'skills:list': '浏览可用技能列表',
+    'skills:read': '读取技能说明文档',
+    'mcp:catalog': '查看已接入工具服务摘要',
+    'background:status': '查看后台任务运行状态',
+    'storage:own': '保存扩展自身配置',
+    'ui:toast': '显示界面提示通知',
+    'ui:open_tab': '切换右侧扩展面板',
+    'ui:open_sheet': '展开扩展详情视图',
+    'ui:compose_quote': '向输入框填入引用内容',
+    'events:session': '接收对话变更通知',
+    'events:runtime': '接收对话运行状态通知',
+    'events:turn': '接收回复进度与完成通知',
+    'events:delivery': '接收排队发送状态通知',
+    'events:subsession': '接收协作子对话状态通知',
+    'events:workspace': '接收项目文件变更通知',
+    'events:project': '接收项目结构变更通知',
+    'events:quota': '接收额度阈值提醒通知',
+    'events:catalog': '接收模型与目录更新通知',
+    'events:background': '接收后台任务状态通知',
+    'events:approval': '接收审批状态变更通知',
+  },
+  'en-US': {
+    'workspace:list': 'Browse current project folder structure',
+    'workspace:read': 'Read files in the current project',
+    'workspace:mention': 'Search project file reference candidates',
+    'workspace:write': 'Propose and edit project files (requires your confirmation each time)',
+    'workspace:create': 'Propose creating project files (requires your confirmation each time)',
+    'git:status': 'View code changes and branch status',
+    'git:diff': 'View file diffs',
+    'git:worktrees': 'View isolated working directories',
+    'git:stage': 'Stage code changes (requires your confirmation each time)',
+    'git:commit': 'Create code commits (requires your confirmation each time)',
+    'git:worktree_create': 'Create isolated working directories (requires your confirmation each time)',
+    'session:context': 'View basic info of the current conversation',
+    'session:state': 'View running status of the current conversation',
+    'session:list': 'Browse conversations in the current project',
+    'session:recap': 'View conversation summary recap',
+    'session:commands': 'View available commands for the current conversation',
+    'subsession:read': 'View collaborative sub-conversation status',
+    'session:send': 'Send content to the current conversation',
+    'session:deliver': 'Queue content to send to conversations',
+    'session:delivery_read': 'View status of its own send tasks',
+    'session:queue_read': 'View pending queue summary of the current conversation',
+    'project:read': 'View current project folder structure',
+    'usage:project': 'View usage summary for the current project',
+    'usage:global': 'View global usage summary',
+    'quota:read': 'View remaining subscription quota',
+    'quota:refresh': 'Refresh subscription quota on demand',
+    'catalog:read': 'View available model catalog',
+    'skills:list': 'Browse available skills',
+    'skills:read': 'Read skill documentation',
+    'mcp:catalog': 'View connected tool services summary',
+    'background:status': 'View background task status',
+    'storage:own': 'Save extension settings',
+    'ui:toast': 'Show in-app toast notifications',
+    'ui:open_tab': 'Switch right-side extension panel',
+    'ui:open_sheet': 'Open extension detail view',
+    'ui:compose_quote': 'Insert quoted content into the composer',
+    'events:session': 'Receive conversation update events',
+    'events:runtime': 'Receive conversation runtime status events',
+    'events:turn': 'Receive reply progress and completion events',
+    'events:delivery': 'Receive queued delivery status events',
+    'events:subsession': 'Receive collaborative sub-conversation events',
+    'events:workspace': 'Receive project file change events',
+    'events:project': 'Receive project structure change events',
+    'events:quota': 'Receive quota threshold alert events',
+    'events:catalog': 'Receive model and catalog update events',
+    'events:background': 'Receive background task status events',
+    'events:approval': 'Receive approval status change events',
+  },
+};
+
 /**
- * 将插件权限标识转换为面向用户的可读中文说明（遵守 `spec/0007` L0-L2 文案规范）。
+ * 将插件权限标识转换为面向用户的可读说明（遵守 `spec/0007` L0-L2 文案规范，支持按 `locale` 输出中英文，默认 `'zh-CN'`）。
  */
-export function describePluginPermission(permission: string): {
+export function describePluginPermission(
+  permission: string,
+  locale?: SupportedLocale | string,
+): {
   readonly label: string;
   readonly risk: PluginPermissionRiskTier;
 } {
   const perm = permission.trim();
   const lower = perm.toLowerCase();
   const risk = classifyPluginPermissionRisk(perm);
+  const resolvedLocale: SupportedLocale = locale ? resolveLocale(locale) : 'zh-CN';
+  const isEn = resolvedLocale === 'en-US';
+
   if (lower.startsWith('network:')) {
-    return { label: `访问外部网络地址（${perm.slice(8)}）`, risk };
+    const target = perm.slice(8);
+    return {
+      label: isEn
+        ? `Access external network (${target})`
+        : `访问外部网络地址（${target}）`,
+      risk,
+    };
   }
   if (lower.startsWith('secret:')) {
-    return { label: `读取扩展专属凭据（${perm.slice(7)}）`, risk };
+    const key = perm.slice(7);
+    return {
+      label: isEn
+        ? `Read extension credential (${key})`
+        : `读取扩展专属凭据（${key}）`,
+      risk,
+    };
   }
-  switch (lower) {
-    case 'workspace:list':
-      return { label: '浏览当前项目目录结构', risk };
-    case 'workspace:read':
-      return { label: '读取当前项目文件内容', risk };
-    case 'workspace:mention':
-      return { label: '检索项目文件引用候选', risk };
-    case 'workspace:write':
-      return { label: '提议并修改项目文件（每次需您确认）', risk };
-    case 'workspace:create':
-      return { label: '提议新建项目文件（每次需您确认）', risk };
-    case 'git:status':
-      return { label: '查看代码变更与分支状态', risk };
-    case 'git:diff':
-      return { label: '查看文件差异内容', risk };
-    case 'git:worktrees':
-      return { label: '查看独立工作目录列表', risk };
-    case 'git:stage':
-      return { label: '暂存代码变更（每次需您确认）', risk };
-    case 'git:commit':
-      return { label: '创建代码提交（每次需您确认）', risk };
-    case 'git:worktree_create':
-      return { label: '创建独立工作目录（每次需您确认）', risk };
-    case 'session:context':
-      return { label: '查看当前对话基本信息', risk };
-    case 'session:state':
-      return { label: '查看当前对话运行状态', risk };
-    case 'session:list':
-      return { label: '浏览当前项目下的对话列表', risk };
-    case 'session:recap':
-      return { label: '查看对话摘要回顾', risk };
-    case 'session:commands':
-      return { label: '查看当前对话可用指令', risk };
-    case 'subsession:read':
-      return { label: '查看协作子对话状态', risk };
-    case 'session:send':
-      return { label: '向当前对话发送内容', risk };
-    case 'session:deliver':
-      return { label: '向对话排队发送内容', risk };
-    case 'session:delivery_read':
-      return { label: '查看自身发送任务的执行状态', risk };
-    case 'session:queue_read':
-      return { label: '查看当前对话待发队列摘要', risk };
-    case 'project:read':
-      return { label: '查看当前项目挂载结构', risk };
-    case 'usage:project':
-      return { label: '查看当前项目用量摘要', risk };
-    case 'usage:global':
-      return { label: '查看全局用量统计摘要', risk };
-    case 'quota:read':
-      return { label: '查看订阅额度余量', risk };
-    case 'quota:refresh':
-      return { label: '按需刷新订阅额度信息', risk };
-    case 'catalog:read':
-      return { label: '查看可用模型目录', risk };
-    case 'skills:list':
-      return { label: '浏览可用技能列表', risk };
-    case 'skills:read':
-      return { label: '读取技能说明文档', risk };
-    case 'mcp:catalog':
-      return { label: '查看已接入工具服务摘要', risk };
-    case 'background:status':
-      return { label: '查看后台任务运行状态', risk };
-    case 'storage:own':
-      return { label: '保存扩展自身配置', risk };
-    case 'ui:toast':
-      return { label: '显示界面提示通知', risk };
-    case 'ui:open_tab':
-      return { label: '切换右侧扩展面板', risk };
-    case 'ui:open_sheet':
-      return { label: '展开扩展详情视图', risk };
-    case 'ui:compose_quote':
-      return { label: '向输入框填入引用内容', risk };
-    case 'events:session':
-      return { label: '接收对话变更通知', risk };
-    case 'events:runtime':
-      return { label: '接收对话运行状态通知', risk };
-    case 'events:turn':
-      return { label: '接收回复进度与完成通知', risk };
-    case 'events:delivery':
-      return { label: '接收排队发送状态通知', risk };
-    case 'events:subsession':
-      return { label: '接收协作子对话状态通知', risk };
-    case 'events:workspace':
-      return { label: '接收项目文件变更通知', risk };
-    case 'events:project':
-      return { label: '接收项目结构变更通知', risk };
-    case 'events:quota':
-      return { label: '接收额度阈值提醒通知', risk };
-    case 'events:catalog':
-      return { label: '接收模型与目录更新通知', risk };
-    case 'events:background':
-      return { label: '接收后台任务状态通知', risk };
-    case 'events:approval':
-      return { label: '接收审批状态变更通知', risk };
-    default:
-      return {
-        label: lower.startsWith('events:')
-          ? '接收扩展事件通知'
-          : risk === 'high_risk'
-            ? '执行受保护操作（需您确认）'
-            : '访问扩展所需业务能力',
-        risk,
-      };
+
+  const exact = PLUGIN_PERMISSION_LABELS[resolvedLocale][lower];
+  if (exact) {
+    return { label: exact, risk };
   }
+
+  if (lower.startsWith('events:')) {
+    return {
+      label: isEn ? 'Receive extension event notifications' : '接收扩展事件通知',
+      risk,
+    };
+  }
+  if (risk === 'high_risk') {
+    return {
+      label: isEn
+        ? 'Run protected action (requires your confirmation)'
+        : '执行受保护操作（需您确认）',
+      risk,
+    };
+  }
+  return {
+    label: isEn ? 'Access required extension capabilities' : '访问扩展所需业务能力',
+    risk,
+  };
 }
 
 export function normalizePluginActionApprovalState(raw: unknown): PluginActionApprovalStateDto {

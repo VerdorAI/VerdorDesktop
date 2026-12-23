@@ -1437,6 +1437,13 @@ export function normalizeCreateSessionStreamFrame(
         detail: String(rawStep.detail ?? ''),
         durationMs: String(rawStep.durationMs ?? rawStep.duration_ms ?? '0'),
         errorMessage: String(rawStep.errorMessage ?? rawStep.error_message ?? ''),
+        errorReason: String(rawStep.errorReason ?? rawStep.error_reason ?? ''),
+        errorMetadata:
+          rawStep.errorMetadata && typeof rawStep.errorMetadata === 'object'
+            ? ({ ...(rawStep.errorMetadata as Record<string, string>) })
+            : rawStep.error_metadata && typeof rawStep.error_metadata === 'object'
+              ? ({ ...(rawStep.error_metadata as Record<string, string>) })
+              : {},
       },
       authRequired: null,
       ready: null,

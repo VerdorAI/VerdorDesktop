@@ -43,3 +43,4 @@ export * from './computer';
 export * from './automation';
 export * from './notifications';
 export * from './error-info';
+export * from './error-reasons';

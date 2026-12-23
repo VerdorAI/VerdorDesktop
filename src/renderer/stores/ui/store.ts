@@ -8,6 +8,7 @@ import {
   DEFAULT_NOTIFICATION_PREFERENCES,
   sanitizeNotificationPreferences,
 } from '@shared/types/notifications';
+import { getActiveRendererLocale } from '@/i18n';
 import { resolveFontState, syncDocumentFonts } from '@/lib/fonts';
 import {
   INITIAL_AMBIENT_BACKGROUND_MODE,
@@ -23,6 +24,7 @@ import {
   INITIAL_RUNNING_SEND_MODE,
   INITIAL_SOURCE_AUTO_SAVE,
   INITIAL_THEME_MODE,
+  INITIAL_UI_LANGUAGE,
   INITIAL_WEB_PREVIEW_ENABLED,
   MARKET_DETAIL_WIDTH_DEFAULT,
   RIGHT_BASE_WIDTH_DEFAULT,
@@ -59,6 +61,9 @@ import type { UiStoreState } from './types';
 export const useUiStore = create<UiStoreState>((set, get, api) => ({
   theme: INITIAL_THEME_MODE,
   resolvedTheme: resolveTheme(INITIAL_THEME_MODE),
+  uiLanguage: INITIAL_UI_LANGUAGE,
+  resolvedLocale: getActiveRendererLocale(),
+  localeChangeSeq: 0,
   motionMode: INITIAL_MOTION_MODE,
   resolvedMotionMode: resolveMotionMode(INITIAL_MOTION_MODE),
 
@@ -160,6 +165,9 @@ export const useUiStore = create<UiStoreState>((set, get, api) => ({
     set({
       theme: INITIAL_THEME_MODE,
       resolvedTheme,
+      uiLanguage: INITIAL_UI_LANGUAGE,
+      resolvedLocale: getActiveRendererLocale(),
+      localeChangeSeq: 0,
       motionMode: INITIAL_MOTION_MODE,
       resolvedMotionMode,
       sidebarOpen: true,

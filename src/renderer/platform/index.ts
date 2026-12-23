@@ -63,9 +63,11 @@ export { WebConnectAdapter, createWebAdapter, type WebAdapterOptions } from './w
 export {
   detectRuntime,
   getPlatformCapabilities,
+  getRuntimeProfile,
   getSimulatedRuntimeOverride,
   getVerdorClient,
   resetVerdorClientForTests,
+  setRuntimeProfileForTests,
   setSimulatedRuntimeOverride,
   setVerdorClientForTests,
 } from './runtime';

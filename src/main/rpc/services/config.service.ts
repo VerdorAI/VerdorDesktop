@@ -233,6 +233,7 @@ export class ConfigRpcService {
       ...(req.defaultThinkingLevel !== undefined
         ? { defaultThinkingLevel: req.defaultThinkingLevel }
         : {}),
+      ...(req.locale !== undefined ? { locale: req.locale } : {}),
       ...(req.directListenAddr !== undefined ? { directListenAddr: req.directListenAddr } : {}),
       ...(req.directEnabled !== undefined ? { directEnabled: req.directEnabled } : {}),
       ...(req.hubEndpoint !== undefined ? { hubEndpoint: req.hubEndpoint } : {}),
@@ -274,6 +275,9 @@ export class ConfigRpcService {
               features: req.bambooCapabilities.features
                 ? { ...req.bambooCapabilities.features }
                 : {},
+              ...(req.bambooCapabilities.outputLocale !== undefined
+                ? { outputLocale: req.bambooCapabilities.outputLocale }
+                : {}),
             },
           }
         : {}),

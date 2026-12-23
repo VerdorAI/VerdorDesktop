@@ -5,6 +5,7 @@ import {
   isAmbientBackgroundMode,
   resolveTimelinePreferences,
 } from '../../shared/types/preferences';
+import { isUiLanguagePreference } from '../../shared/i18n/index';
 import {
   DEFAULT_NOTIFICATION_PREFERENCES,
   sanitizeNotificationPreferences,
@@ -91,6 +92,7 @@ export class DesktopStore {
       filesTreeCollapsed: false,
       renderFrameRateMode: 'native',
       ambientBackgroundMode: 'dynamic',
+      uiLanguage: 'system',
       notifications: sanitizeNotificationPreferences(DEFAULT_NOTIFICATION_PREFERENCES),
       clientId: `desktop-${crypto.randomUUID()}`,
     };
@@ -187,6 +189,11 @@ export class DesktopStore {
       merged.ambientBackgroundMode = isAmbientBackgroundMode(patch.ambientBackgroundMode)
         ? patch.ambientBackgroundMode
         : (current.ambientBackgroundMode ?? 'dynamic');
+    }
+    if ('uiLanguage' in patch) {
+      merged.uiLanguage = isUiLanguagePreference(patch.uiLanguage)
+        ? patch.uiLanguage
+        : (current.uiLanguage ?? 'system');
     }
     if ('notifications' in patch) {
       merged.notifications = sanitizeNotificationPreferences(

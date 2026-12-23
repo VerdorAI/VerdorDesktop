@@ -7,6 +7,7 @@
  */
 
 import { DEFAULT_FONT_PREFERENCES } from '@shared/font-sanitize';
+import type { UiLanguagePreference } from '@shared/i18n/index';
 import type {
   AmbientBackgroundMode,
   DesktopFontPreferences,
@@ -205,6 +206,13 @@ export const MODULE_META_MAP: Record<RightSideModuleId, RightSideModuleMeta> = {
  * @internal
  */
 export const INITIAL_THEME_MODE: ThemeMode = 'dark';
+
+/**
+ * 渲染层首次启动及重置时采用的默认界面语言偏好（跟随系统），仅供同目录 Store 初始化使用。
+ *
+ * @internal
+ */
+export const INITIAL_UI_LANGUAGE: UiLanguagePreference = 'system';
 
 /**
  * 渲染层首次启动及重置时采用的基础动效配置，仅供同目录 Store 初始化使用。

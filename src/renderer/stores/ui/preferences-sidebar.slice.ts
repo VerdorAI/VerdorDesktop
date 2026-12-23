@@ -33,8 +33,11 @@ import {
   DEFAULT_NOTIFICATION_PREFERENCES,
   sanitizeNotificationPreferences,
 } from '@shared/types/notifications';
+import { isUiLanguagePreference } from '@shared/i18n/index';
+import { changeRendererLanguage, getActiveRendererLocale, rendererI18n } from '@/i18n';
 import { resolveFontState, syncDocumentFonts } from '@/lib/fonts';
 import { getVerdorClient } from '@/platform/runtime';
+import { useConnectionStore } from '../connection.store';
 import { isSessionRecentlyDeleted } from '../session/helpers';
 import {
   CHAT_CONTENT_WIDTH_MAX,
@@ -49,6 +52,7 @@ import {
   INITIAL_RENDER_FRAME_RATE_MODE,
   INITIAL_RUNNING_SEND_MODE,
   INITIAL_SOURCE_AUTO_SAVE,
+  INITIAL_UI_LANGUAGE,
   INITIAL_WEB_PREVIEW_ENABLED,
   MARKET_DETAIL_WIDTH_DEFAULT,
   MARKET_DETAIL_WIDTH_MAX,
@@ -204,7 +208,14 @@ function persistTimelinePreferences(state: UiStoreState): void {
     try {
       await getVerdorClient().updatePreferences({ timelineDisplayMode, timelineRecentCount });
     } catch {
-      pushToast('本次已生效，未能保存到本机', 'warning');
+      pushToast(
+        String(
+          rendererI18n.t('notifications:toast.timelineSaveFailed', {
+            lng: getActiveRendererLocale(),
+          }),
+        ),
+        'warning',
+      );
     }
   });
 }
@@ -213,6 +224,7 @@ type PreferencesSidebarActions = Pick<
   UiStoreState,
   | 'hydrateFromPreferences'
   | 'setTheme'
+  | 'setUiLanguage'
   | 'setMotionMode'
   | 'setCodeWrap'
   | 'toggleCodeWrap'
@@ -300,9 +312,22 @@ export const createPreferencesSidebarSlice: StateCreator<
     try {
       const prefs = await getVerdorClient().getPreferences();
       const theme: ThemeMode = prefs.theme ?? get().theme;
+      const uiLanguage = isUiLanguagePreference(prefs.uiLanguage)
+        ? prefs.uiLanguage
+        : INITIAL_UI_LANGUAGE;
       const motionMode: MotionMode = prefs.motionMode ?? get().motionMode;
       const resolvedTheme = resolveTheme(theme);
       const resolvedMotionMode = resolveMotionMode(motionMode);
+      const client = getVerdorClient();
+      const systemLocale =
+        uiLanguage === 'system'
+          ? await client.getSystemLocale?.().catch(() => undefined)
+          : undefined;
+      const resolvedLocale = await changeRendererLanguage(
+        uiLanguage,
+        systemLocale && systemLocale.trim() ? systemLocale : undefined,
+      );
+      void client.setAppLocale?.(resolvedLocale).catch(() => {});
 
       const rightOpen = prefs.rightOpen ?? prefs.inspectorOpen ?? false;
       const rawRightWidth =
@@ -357,6 +382,8 @@ export const createPreferencesSidebarSlice: StateCreator<
       const nextState = {
         theme,
         resolvedTheme,
+        uiLanguage,
+        resolvedLocale,
         motionMode,
         resolvedMotionMode,
         codeWrap: prefs.codeWrap ?? INITIAL_CODE_WRAP,
@@ -469,6 +496,40 @@ export const createPreferencesSidebarSlice: StateCreator<
     void getVerdorClient()
       .updatePreferences({ theme })
       .catch(() => {});
+  },
+
+  setUiLanguage: async (next) => {
+    if (!isUiLanguagePreference(next)) return;
+    set({ uiLanguage: next });
+    const client = getVerdorClient();
+    void client.updatePreferences({ uiLanguage: next }).catch(() => {});
+
+    const systemLocale =
+      next === 'system'
+        ? await client.getSystemLocale?.().catch(() => undefined)
+        : undefined;
+    const resolvedLocale = await changeRendererLanguage(
+      next,
+      systemLocale && systemLocale.trim() ? systemLocale : undefined,
+    );
+
+    set((state) => ({
+      uiLanguage: next,
+      resolvedLocale,
+      localeChangeSeq: state.localeChangeSeq + 1,
+    }));
+
+    await client.setAppLocale?.(resolvedLocale).catch(() => {});
+
+    // 作用域隔离铁律（design/0080 §3.1）：仅当连接本机受管服务（persistent / ephemeral）时
+    // 异步写回 Daemon settings.locale，远端共享节点绝不越界篡改其全局设置。
+    const conn = useConnectionStore.getState().connection;
+    if (
+      conn.status === 'connected' &&
+      (conn.mode === 'persistent' || conn.mode === 'ephemeral')
+    ) {
+      void client.updateSettings({ locale: next }).catch(() => {});
+    }
   },
 
   setMotionMode: (motionMode) => {

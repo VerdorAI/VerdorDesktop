@@ -1860,6 +1860,19 @@ export class WebConnectAdapter implements VerdorClient {
     });
   }
 
+  /** 纯 Web 运行时同步更新客户端语言标识（无主进程菜单，直接返回规范语言）。 */
+  setAppLocale(locale: string): Promise<string> {
+    return Promise.resolve(locale);
+  }
+
+  /** 读取浏览器当前系统语言标识。 */
+  getSystemLocale(): Promise<string> {
+    if (typeof navigator !== 'undefined') {
+      return Promise.resolve(navigator.languages?.[0] ?? navigator.language ?? '');
+    }
+    return Promise.resolve('');
+  }
+
   private emitConnectionState(next: ConnectionState): void {
     this.connectionState = next;
     this.streamHub.emitConnectionState(next);

@@ -1,23 +1,90 @@
 /**
- * `[Shared]` 零外部依赖的 `google.rpc.ErrorInfo` 结构化业务错误码解析与提取工具（BUG 0112）。
+ * `[Shared]` 零外部依赖的 `google.rpc.Status` 全量 `details` 解码与跨 IPC/Connect 结构化错误信封工具（`design/0079`）。
  *
  * @remarks
  * 运行于 `[Shared]` 层，零 Node/Electron/DOM 依赖，供 Electron 主进程（`grpc-status-details-bin`）
- * 与 Web 渲染层（Connect JSON `details`）共享解析逻辑。
+ * 与 Web 渲染层（Connect JSON Unary & Streaming EndStream `details[]`）共享解析逻辑。
+ * 支持完整遍历并聚合以下三种标准 Google RPC 错误详情：
+ * - `google.rpc.ErrorInfo`（`reason` / `domain` / `metadata`）；
+ * - `google.rpc.LocalizedMessage`（`locale` / `message`）；
+ * - `google.rpc.BadRequest`（`field_violations[]`，裁剪上限 `<= 8` 条，单条描述 `<= 200` 字符）。
+ *
+ * @packageDocumentation
  */
 
+// ==============================
+// 导出结构化错误类型定义
+// ==============================
+
+/** 单条请求字段校验失败详情（对应 `google.rpc.BadRequest.FieldViolation`）。 */
+export interface StructuredFieldViolation {
+  readonly field: string;
+  readonly description: string;
+}
+
+/** 聚合自 gRPC / Connect 标准错误详情的结构化业务错误元数据。 */
 export interface StructuredErrorInfo {
   readonly reason: string;
   readonly domain: string;
   readonly metadata?: Readonly<Record<string, string>>;
+  readonly localizedMessage?: string;
+  readonly localizedLocale?: string;
+  readonly fieldViolations?: readonly StructuredFieldViolation[];
+  /** 仅开发/测试隔离态由主进程或 Web DEV 模式写入的脱敏工程摘要；正式态严禁下发。 */
+  readonly redactedDetail?: string;
 }
 
+/** 附加结构化错误属性的扩展 `Error` 接口。 */
 export interface ErrorWithStructuredInfo extends Error {
   grpcCode?: number;
   errorReason?: string;
   errorDomain?: string;
   errorMetadata?: Readonly<Record<string, string>>;
+  localizedMessage?: string;
+  localizedLocale?: string;
+  fieldViolations?: readonly StructuredFieldViolation[];
+  redactedDetail?: string;
 }
+
+/** 跨 Electron IPC 序列化的紧凑信封载荷。 */
+export interface SerializedIpcErrorEnvelope {
+  c?: number;
+  r?: string;
+  d?: string;
+  m?: Record<string, string>;
+  lm?: string;
+  lml?: string;
+  fv?: Array<{ f: string; d: string }>;
+  rd?: string;
+}
+
+/** `serializeStructuredIpcError` 可选脱敏摘要控制参数。 */
+export interface SerializeIpcErrorOptions {
+  /** 仅在 `runtimeProfile === 'isolated'` 时允许传 `true` 写入脱敏 `rd`；正式态必须为 `false` 或省略。 */
+  readonly includeRedactedDetail?: boolean;
+  /** 显式覆盖写入的脱敏摘要（将再次经过统一脱敏清洗与 300 字符截断）。 */
+  readonly redactedDetail?: string;
+}
+
+// ==============================
+// 私有常量与 Protobuf Wire 解码辅助
+// ==============================
+
+const MAX_IPC_ERROR_METADATA_KEYS = 12;
+const MAX_IPC_ERROR_METADATA_VAL_LEN = 256;
+const MAX_LOCALIZED_MESSAGE_LEN = 300;
+const MAX_LOCALIZED_LOCALE_LEN = 32;
+const MAX_FIELD_VIOLATIONS = 8;
+const MAX_FIELD_NAME_LEN = 96;
+const MAX_FIELD_DESCRIPTION_LEN = 200;
+const MAX_REDACTED_DETAIL_LEN = 300;
+
+const IPC_ERROR_INFO_MARKER_START = '[[verdor-err:';
+const IPC_ERROR_INFO_MARKER_END = ']]';
+const IPC_ERROR_INFO_MARKER_RE = /\s*\[\[verdor-err:([A-Za-z0-9_.!~*'()%-]+)\]\]/;
+const SENSITIVE_META_KEY_RE = /(token|password|secret|authorization|cookie|ticket|credential)/i;
+
+const utf8Decoder = new TextDecoder();
 
 function readVarint(bytes: Uint8Array, start: number): { value: number; next: number } | null {
   let result = 0;
@@ -49,9 +116,83 @@ function skipField(bytes: Uint8Array, offset: number, wireType: number): number 
   return null;
 }
 
-const utf8Decoder = new TextDecoder();
+function stripControlChars(text: string): string {
+  return text.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, ' ').trim();
+}
 
-function decodeErrorInfoMessage(bytes: Uint8Array): StructuredErrorInfo | null {
+function sanitizeBoundedText(raw: unknown, maxLen: number): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const cleaned = stripControlChars(raw);
+  if (!cleaned) return undefined;
+  return cleaned.length > maxLen ? cleaned.slice(0, maxLen) : cleaned;
+}
+
+function sanitizeErrorMetadata(input: unknown): Record<string, string> | undefined {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return undefined;
+  const out: Record<string, string> = {};
+  let count = 0;
+  for (const [rawKey, rawVal] of Object.entries(input as Record<string, unknown>)) {
+    if (count >= MAX_IPC_ERROR_METADATA_KEYS) break;
+    const key = rawKey.trim();
+    if (!key || key.length > 64 || SENSITIVE_META_KEY_RE.test(key)) continue;
+    if (typeof rawVal !== 'string') continue;
+    const cleaned = stripControlChars(rawVal);
+    out[key] =
+      cleaned.length > MAX_IPC_ERROR_METADATA_VAL_LEN
+        ? cleaned.slice(0, MAX_IPC_ERROR_METADATA_VAL_LEN)
+        : cleaned;
+    count++;
+  }
+  return count > 0 ? out : undefined;
+}
+
+function sanitizeFieldViolations(
+  input: unknown,
+): StructuredFieldViolation[] | undefined {
+  if (!Array.isArray(input) || input.length === 0) return undefined;
+  const out: StructuredFieldViolation[] = [];
+  for (const raw of input) {
+    if (out.length >= MAX_FIELD_VIOLATIONS) break;
+    if (!raw || typeof raw !== 'object') continue;
+    const rec = raw as Record<string, unknown>;
+    const field = sanitizeBoundedText(rec.field ?? rec.f, MAX_FIELD_NAME_LEN);
+    const description = sanitizeBoundedText(rec.description ?? rec.d, MAX_FIELD_DESCRIPTION_LEN);
+    if (!field || !description) continue;
+    out.push({ field, description });
+  }
+  return out.length > 0 ? out : undefined;
+}
+
+/**
+ * 脱敏清洗用于开发/测试隔离态 L3 诊断展示的工程错误摘要（剥离凭据、Token、URL 账号与宿主机用户路径）。
+ */
+export function redactErrorDetailSummary(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  let text = stripControlChars(raw.replace(IPC_ERROR_INFO_MARKER_RE, ''));
+  if (!text) return undefined;
+  // 去除 Electron IPC 包装前缀与常见敏感凭据模式
+  text = text
+    .replace(/^Error invoking remote method '[^']+':\s*(?:Error:\s*)?/i, '')
+    .replace(/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]+/gi, '$1 [REDACTED]')
+    .replace(/\b(Authorization|Cookie|Set-Cookie)\s*:\s*[^;\r\n,]+/gi, '$1: [REDACTED]')
+    .replace(/([?&](?:token|access_token|refresh_token|api_key|apikey|password|secret|key|auth)=)[^&\s]+/gi, '$1[REDACTED]')
+    .replace(/\b(https?:\/\/)([^:@/\s]+):([^@/\s]+)@/gi, '$1[REDACTED]@')
+    .replace(/\b(gh[pousr]_[A-Za-z0-9_]{12,}|sk-[A-Za-z0-9_-]{12,}|vhub_[A-Za-z0-9_-]{8,})\b/g, '[REDACTED]')
+    .replace(/\/(?:Users|home)\/[^/\s"'`]+/g, '~')
+    .replace(/[A-Za-z]:\\Users\\[^\\\s"'`]+/g, '~')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!text) return undefined;
+  return text.length > MAX_REDACTED_DETAIL_LEN
+    ? `${text.slice(0, MAX_REDACTED_DETAIL_LEN - 1)}…`
+    : text;
+}
+
+function decodeErrorInfoMessage(bytes: Uint8Array): {
+  reason: string;
+  domain: string;
+  metadata?: Record<string, string>;
+} | null {
   let offset = 0;
   let reason = '';
   let domain = '';
@@ -73,7 +214,6 @@ function decodeErrorInfoMessage(bytes: Uint8Array): StructuredErrorInfo | null {
       } else if (fieldNumber === 2) {
         domain = utf8Decoder.decode(slice);
       } else if (fieldNumber === 3) {
-        // map<string, string> entry: field 1 = key, field 2 = value
         let mOff = 0;
         let k = '';
         let v = '';
@@ -106,18 +246,146 @@ function decodeErrorInfoMessage(bytes: Uint8Array): StructuredErrorInfo | null {
   }
 
   if (!reason) return null;
+  const safeMeta = sanitizeErrorMetadata(metadata);
   return {
-    reason,
-    domain,
-    ...(Object.keys(metadata).length > 0 ? { metadata } : {}),
+    reason: reason.trim().slice(0, 128),
+    domain: domain.trim().slice(0, 128),
+    ...(safeMeta ? { metadata: safeMeta } : {}),
   };
 }
 
-/**
- * 解析 gRPC `grpc-status-details-bin` 二进制载荷中的首个 `google.rpc.ErrorInfo`。
- */
-export function decodeGrpcStatusErrorInfo(statusBytes: Uint8Array): StructuredErrorInfo | null {
+function decodeLocalizedMessage(bytes: Uint8Array): {
+  locale?: string;
+  message?: string;
+} | null {
   let offset = 0;
+  let locale = '';
+  let message = '';
+
+  while (offset < bytes.length) {
+    const tag = readVarint(bytes, offset);
+    if (!tag) break;
+    offset = tag.next;
+    const fieldNumber = tag.value >>> 3;
+    const wireType = tag.value & 0x07;
+    if (wireType === 2) {
+      const len = readVarint(bytes, offset);
+      if (!len || len.next + len.value > bytes.length) break;
+      const slice = bytes.subarray(len.next, len.next + len.value);
+      offset = len.next + len.value;
+      if (fieldNumber === 1) {
+        locale = utf8Decoder.decode(slice);
+      } else if (fieldNumber === 2) {
+        message = utf8Decoder.decode(slice);
+      }
+    } else {
+      const next = skipField(bytes, offset, wireType);
+      if (next === null) break;
+      offset = next;
+    }
+  }
+
+  const safeMsg = sanitizeBoundedText(message, MAX_LOCALIZED_MESSAGE_LEN);
+  const safeLocale = sanitizeBoundedText(locale, MAX_LOCALIZED_LOCALE_LEN);
+  if (!safeMsg) return null;
+  return {
+    ...(safeLocale ? { locale: safeLocale } : {}),
+    message: safeMsg,
+  };
+}
+
+function decodeBadRequestFieldViolation(bytes: Uint8Array): StructuredFieldViolation | null {
+  let offset = 0;
+  let field = '';
+  let description = '';
+
+  while (offset < bytes.length) {
+    const tag = readVarint(bytes, offset);
+    if (!tag) break;
+    offset = tag.next;
+    const fieldNumber = tag.value >>> 3;
+    const wireType = tag.value & 0x07;
+    if (wireType === 2) {
+      const len = readVarint(bytes, offset);
+      if (!len || len.next + len.value > bytes.length) break;
+      const slice = bytes.subarray(len.next, len.next + len.value);
+      offset = len.next + len.value;
+      if (fieldNumber === 1) field = utf8Decoder.decode(slice);
+      else if (fieldNumber === 2) description = utf8Decoder.decode(slice);
+    } else {
+      const next = skipField(bytes, offset, wireType);
+      if (next === null) break;
+      offset = next;
+    }
+  }
+
+  const safeField = sanitizeBoundedText(field, MAX_FIELD_NAME_LEN);
+  const safeDesc = sanitizeBoundedText(description, MAX_FIELD_DESCRIPTION_LEN);
+  if (!safeField || !safeDesc) return null;
+  return { field: safeField, description: safeDesc };
+}
+
+function decodeBadRequestMessage(bytes: Uint8Array): StructuredFieldViolation[] {
+  let offset = 0;
+  const violations: StructuredFieldViolation[] = [];
+
+  while (offset < bytes.length && violations.length < MAX_FIELD_VIOLATIONS) {
+    const tag = readVarint(bytes, offset);
+    if (!tag) break;
+    offset = tag.next;
+    const fieldNumber = tag.value >>> 3;
+    const wireType = tag.value & 0x07;
+    if (fieldNumber === 1 && wireType === 2) {
+      const len = readVarint(bytes, offset);
+      if (!len || len.next + len.value > bytes.length) break;
+      const slice = bytes.subarray(len.next, len.next + len.value);
+      offset = len.next + len.value;
+      const violation = decodeBadRequestFieldViolation(slice);
+      if (violation) violations.push(violation);
+    } else {
+      const next = skipField(bytes, offset, wireType);
+      if (next === null) break;
+      offset = next;
+    }
+  }
+
+  return violations;
+}
+
+function decodeBase64ToBytes(b64: string): Uint8Array | null {
+  const clean = b64.replace(/-/g, '+').replace(/_/g, '/').trim();
+  if (!clean) return null;
+  const padded = clean.padEnd(clean.length + ((4 - (clean.length % 4)) % 4), '=');
+  try {
+    if (typeof atob === 'function') {
+      const bin = atob(padded);
+      const out = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+      return out;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+// ==============================
+// 导出全量 gRPC / Connect 错误详情解码函数
+// ==============================
+
+/**
+ * 完整遍历 `grpc-status-details-bin` 中的全部 `fieldNumber === 3`（`google.protobuf.Any`）条目，
+ * 聚合 `google.rpc.ErrorInfo`、`google.rpc.LocalizedMessage` 与 `google.rpc.BadRequest`。
+ */
+export function decodeGrpcStatusDetails(statusBytes: Uint8Array): StructuredErrorInfo | null {
+  let offset = 0;
+  let reason = '';
+  let domain = '';
+  let metadata: Record<string, string> | undefined;
+  let localizedMessage: string | undefined;
+  let localizedLocale: string | undefined;
+  const fieldViolations: StructuredFieldViolation[] = [];
+
   while (offset < statusBytes.length) {
     const tag = readVarint(statusBytes, offset);
     if (!tag) break;
@@ -125,7 +393,6 @@ export function decodeGrpcStatusErrorInfo(statusBytes: Uint8Array): StructuredEr
     const fieldNumber = tag.value >>> 3;
     const wireType = tag.value & 0x07;
     if (fieldNumber === 3 && wireType === 2) {
-      // google.protobuf.Any: field 1 = type_url, field 2 = value
       const len = readVarint(statusBytes, offset);
       if (!len || len.next + len.value > statusBytes.length) break;
       const anyBytes = statusBytes.subarray(len.next, len.next + len.value);
@@ -153,9 +420,31 @@ export function decodeGrpcStatusErrorInfo(statusBytes: Uint8Array): StructuredEr
           aOff = next;
         }
       }
-      if (typeUrl.endsWith('google.rpc.ErrorInfo') && valueBytes) {
+
+      if (!valueBytes) continue;
+
+      if (typeUrl.endsWith('google.rpc.ErrorInfo') && !reason) {
         const parsed = decodeErrorInfoMessage(valueBytes);
-        if (parsed) return parsed;
+        if (parsed) {
+          reason = parsed.reason;
+          domain = parsed.domain;
+          metadata = parsed.metadata;
+        }
+      } else if (typeUrl.endsWith('google.rpc.LocalizedMessage') && !localizedMessage) {
+        const parsed = decodeLocalizedMessage(valueBytes);
+        if (parsed?.message) {
+          localizedMessage = parsed.message;
+          localizedLocale = parsed.locale;
+        }
+      } else if (
+        typeUrl.endsWith('google.rpc.BadRequest') &&
+        fieldViolations.length < MAX_FIELD_VIOLATIONS
+      ) {
+        const parsed = decodeBadRequestMessage(valueBytes);
+        for (const item of parsed) {
+          if (fieldViolations.length >= MAX_FIELD_VIOLATIONS) break;
+          fieldViolations.push(item);
+        }
       }
     } else {
       const next = skipField(statusBytes, offset, wireType);
@@ -163,95 +452,145 @@ export function decodeGrpcStatusErrorInfo(statusBytes: Uint8Array): StructuredEr
       offset = next;
     }
   }
-  return null;
-}
 
-function decodeBase64ToBytes(b64: string): Uint8Array | null {
-  const clean = b64.replace(/-/g, '+').replace(/_/g, '/').trim();
-  if (!clean) return null;
-  const padded = clean.padEnd(clean.length + ((4 - (clean.length % 4)) % 4), '=');
-  try {
-    if (typeof atob === 'function') {
-      const bin = atob(padded);
-      const out = new Uint8Array(bin.length);
-      for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
-      return out;
-    }
-  } catch {
+  if (!reason && !localizedMessage && fieldViolations.length === 0) {
     return null;
   }
-  return null;
+
+  return {
+    reason,
+    domain,
+    ...(metadata ? { metadata } : {}),
+    ...(localizedMessage ? { localizedMessage } : {}),
+    ...(localizedLocale ? { localizedLocale } : {}),
+    ...(fieldViolations.length > 0 ? { fieldViolations } : {}),
+  };
 }
 
 /**
- * 解析 Connect Protocol v1 JSON 错误响应体中的首个 `google.rpc.ErrorInfo`。
+ * {@link decodeGrpcStatusDetails} 的向后兼容别名导出。
  */
-export function parseConnectJsonErrorInfo(rawBody: string): StructuredErrorInfo | null {
+export const decodeGrpcStatusErrorInfo = decodeGrpcStatusDetails;
+
+interface ConnectJsonDetailItem {
+  type?: string;
+  value?: string;
+  debug?: Record<string, unknown>;
+}
+
+/**
+ * 完整遍历 Connect Protocol v1 JSON 响应体（同时兼容顶层 `{ details }` 与流结束帧
+ * `{ error: { code, message, details } }`），聚合 `ErrorInfo`、`LocalizedMessage` 与 `BadRequest`。
+ */
+export function parseConnectJsonErrorDetails(rawBody: string): StructuredErrorInfo | null {
   if (!rawBody) return null;
   try {
     const parsed = JSON.parse(rawBody) as {
-      details?: Array<{
-        type?: string;
-        value?: string;
-        debug?: { reason?: string; domain?: string; metadata?: Record<string, string> };
-      }>;
+      details?: ConnectJsonDetailItem[];
+      error?: { details?: ConnectJsonDetailItem[] };
     };
-    if (!Array.isArray(parsed?.details)) return null;
-    for (const detail of parsed.details) {
-      if (!detail?.type?.endsWith('google.rpc.ErrorInfo')) continue;
-      if (detail.debug?.reason) {
-        return {
-          reason: String(detail.debug.reason),
-          domain: String(detail.debug.domain ?? ''),
-          ...(detail.debug.metadata ? { metadata: detail.debug.metadata } : {}),
-        };
-      }
-      if (typeof detail.value === 'string') {
-        const bytes = decodeBase64ToBytes(detail.value);
-        if (bytes) {
-          const decoded = decodeErrorInfoMessage(bytes);
-          if (decoded) return decoded;
+    const details = Array.isArray(parsed?.details)
+      ? parsed.details
+      : Array.isArray(parsed?.error?.details)
+        ? parsed.error.details
+        : null;
+    if (!details || details.length === 0) return null;
+
+    let reason = '';
+    let domain = '';
+    let metadata: Record<string, string> | undefined;
+    let localizedMessage: string | undefined;
+    let localizedLocale: string | undefined;
+    const fieldViolations: StructuredFieldViolation[] = [];
+
+    for (const detail of details) {
+      const typeName = typeof detail?.type === 'string' ? detail.type : '';
+      if (!typeName) continue;
+
+      if (typeName.endsWith('google.rpc.ErrorInfo') && !reason) {
+        if (detail.debug && typeof detail.debug.reason === 'string' && detail.debug.reason.trim()) {
+          reason = detail.debug.reason.trim().slice(0, 128);
+          domain =
+            typeof detail.debug.domain === 'string' ? detail.debug.domain.trim().slice(0, 128) : '';
+          metadata = sanitizeErrorMetadata(detail.debug.metadata);
+          continue;
+        }
+        if (typeof detail.value === 'string') {
+          const bytes = decodeBase64ToBytes(detail.value);
+          const decoded = bytes ? decodeErrorInfoMessage(bytes) : null;
+          if (decoded) {
+            reason = decoded.reason;
+            domain = decoded.domain;
+            metadata = decoded.metadata;
+          }
+        }
+      } else if (typeName.endsWith('google.rpc.LocalizedMessage') && !localizedMessage) {
+        if (detail.debug && typeof detail.debug.message === 'string') {
+          const safeMsg = sanitizeBoundedText(detail.debug.message, MAX_LOCALIZED_MESSAGE_LEN);
+          const safeLocale = sanitizeBoundedText(detail.debug.locale, MAX_LOCALIZED_LOCALE_LEN);
+          if (safeMsg) {
+            localizedMessage = safeMsg;
+            localizedLocale = safeLocale;
+            continue;
+          }
+        }
+        if (typeof detail.value === 'string') {
+          const bytes = decodeBase64ToBytes(detail.value);
+          const decoded = bytes ? decodeLocalizedMessage(bytes) : null;
+          if (decoded?.message) {
+            localizedMessage = decoded.message;
+            localizedLocale = decoded.locale;
+          }
+        }
+      } else if (
+        typeName.endsWith('google.rpc.BadRequest') &&
+        fieldViolations.length < MAX_FIELD_VIOLATIONS
+      ) {
+        const rawViolations = detail.debug?.fieldViolations ?? detail.debug?.field_violations;
+        const fromDebug = sanitizeFieldViolations(rawViolations);
+        if (fromDebug) {
+          for (const item of fromDebug) {
+            if (fieldViolations.length >= MAX_FIELD_VIOLATIONS) break;
+            fieldViolations.push(item);
+          }
+          continue;
+        }
+        if (typeof detail.value === 'string') {
+          const bytes = decodeBase64ToBytes(detail.value);
+          const decoded = bytes ? decodeBadRequestMessage(bytes) : [];
+          for (const item of decoded) {
+            if (fieldViolations.length >= MAX_FIELD_VIOLATIONS) break;
+            fieldViolations.push(item);
+          }
         }
       }
     }
+
+    if (!reason && !localizedMessage && fieldViolations.length === 0) {
+      return null;
+    }
+
+    return {
+      reason,
+      domain,
+      ...(metadata ? { metadata } : {}),
+      ...(localizedMessage ? { localizedMessage } : {}),
+      ...(localizedLocale ? { localizedLocale } : {}),
+      ...(fieldViolations.length > 0 ? { fieldViolations } : {}),
+    };
   } catch {
-    // 非 JSON 响应忽略
+    return null;
   }
-  return null;
 }
 
-const IPC_ERROR_INFO_MARKER_START = '[[verdor-err:';
-const IPC_ERROR_INFO_MARKER_END = ']]';
-const IPC_ERROR_INFO_MARKER_RE = /\s*\[\[verdor-err:([A-Za-z0-9_.!~*'()%-]+)\]\]/;
-const SENSITIVE_META_KEY_RE = /(token|password|secret|authorization|cookie|ticket|credential)/i;
-const MAX_IPC_ERROR_METADATA_KEYS = 12;
-const MAX_IPC_ERROR_METADATA_VAL_LEN = 256;
+/**
+ * {@link parseConnectJsonErrorDetails} 的向后兼容别名导出。
+ */
+export const parseConnectJsonErrorInfo = parseConnectJsonErrorDetails;
 
-interface SerializedIpcErrorEnvelope {
-  c?: number;
-  r?: string;
-  d?: string;
-  m?: Record<string, string>;
-}
-
-function sanitizeErrorMetadata(
-  input: unknown,
-): Record<string, string> | undefined {
-  if (!input || typeof input !== 'object' || Array.isArray(input)) return undefined;
-  const out: Record<string, string> = {};
-  let count = 0;
-  for (const [rawKey, rawVal] of Object.entries(input as Record<string, unknown>)) {
-    if (count >= MAX_IPC_ERROR_METADATA_KEYS) break;
-    const key = rawKey.trim();
-    if (!key || key.length > 64 || SENSITIVE_META_KEY_RE.test(key)) continue;
-    if (typeof rawVal !== 'string') continue;
-    out[key] = rawVal.length > MAX_IPC_ERROR_METADATA_VAL_LEN
-      ? rawVal.slice(0, MAX_IPC_ERROR_METADATA_VAL_LEN)
-      : rawVal;
-    count++;
-  }
-  return count > 0 ? out : undefined;
-}
+// ==============================
+// 导出跨 IPC 结构化错误信封编解码函数
+// ==============================
 
 function parseIpcErrorEnvelopeFromMessage(message: string): {
   cleanMessage: string;
@@ -278,6 +617,16 @@ function parseIpcErrorEnvelopeFromMessage(message: string): {
     }
     const meta = sanitizeErrorMetadata(obj.m);
     if (meta) envelope.m = meta;
+    const lm = sanitizeBoundedText(obj.lm, MAX_LOCALIZED_MESSAGE_LEN);
+    if (lm) envelope.lm = lm;
+    const lml = sanitizeBoundedText(obj.lml, MAX_LOCALIZED_LOCALE_LEN);
+    if (lml) envelope.lml = lml;
+    const fv = sanitizeFieldViolations(obj.fv);
+    if (fv) {
+      envelope.fv = fv.map((item) => ({ f: item.field, d: item.description }));
+    }
+    const rd = redactErrorDetailSummary(obj.rd);
+    if (rd) envelope.rd = rd;
     return { cleanMessage, envelope };
   } catch {
     return { cleanMessage };
@@ -285,27 +634,73 @@ function parseIpcErrorEnvelopeFromMessage(message: string): {
 }
 
 /**
- * 将主进程错误实例上的结构化 gRPC / `ErrorInfo` 属性编码为可穿越 Electron IPC 与 `contextBridge` 的受控标记（BUG 0162）。
+ * 将主进程错误实例上的结构化 gRPC / `ErrorInfo` / `LocalizedMessage` / `BadRequest` 属性
+ * 编码为可穿越 Electron IPC 与 `contextBridge` 的受控标记（`design/0079`）。
+ *
+ * @remarks
+ * 脱敏摘要字段 `rd` **仅在 `options.includeRedactedDetail === true` 时写入**（主进程开发/测试隔离态），
+ * 正式态下会自动剥离，绝不下发至渲染层。
  */
-export function serializeStructuredIpcError(err: unknown): Error {
+export function serializeStructuredIpcError(
+  err: unknown,
+  options?: SerializeIpcErrorOptions,
+): Error {
   const base = err instanceof Error ? err : new Error(String(err ?? 'Unknown error'));
   const fields = base as ErrorWithStructuredInfo;
+  const { cleanMessage, envelope: existing } = parseIpcErrorEnvelopeFromMessage(base.message);
+
   const envelope: SerializedIpcErrorEnvelope = {};
-  if (typeof fields.grpcCode === 'number' && Number.isInteger(fields.grpcCode)) {
-    envelope.c = fields.grpcCode;
-  }
-  if (typeof fields.errorReason === 'string' && fields.errorReason.trim()) {
-    envelope.r = fields.errorReason.trim().slice(0, 128);
-  }
-  if (typeof fields.errorDomain === 'string' && fields.errorDomain.trim()) {
-    envelope.d = fields.errorDomain.trim().slice(0, 128);
-  }
-  const meta = sanitizeErrorMetadata(fields.errorMetadata);
+  const grpcCode =
+    typeof fields.grpcCode === 'number' && Number.isInteger(fields.grpcCode)
+      ? fields.grpcCode
+      : existing?.c;
+  if (grpcCode !== undefined) envelope.c = grpcCode;
+
+  const reason =
+    (typeof fields.errorReason === 'string' && fields.errorReason.trim()
+      ? fields.errorReason.trim().slice(0, 128)
+      : undefined) ?? existing?.r;
+  if (reason) envelope.r = reason;
+
+  const domain =
+    (typeof fields.errorDomain === 'string' && fields.errorDomain.trim()
+      ? fields.errorDomain.trim().slice(0, 128)
+      : undefined) ?? existing?.d;
+  if (domain) envelope.d = domain;
+
+  const meta = sanitizeErrorMetadata(fields.errorMetadata) ?? existing?.m;
   if (meta) envelope.m = meta;
-  if (envelope.c === undefined && !envelope.r) {
+
+  const lm = sanitizeBoundedText(fields.localizedMessage, MAX_LOCALIZED_MESSAGE_LEN) ?? existing?.lm;
+  if (lm) envelope.lm = lm;
+
+  const lml =
+    sanitizeBoundedText(fields.localizedLocale, MAX_LOCALIZED_LOCALE_LEN) ?? existing?.lml;
+  if (lml) envelope.lml = lml;
+
+  const fv =
+    sanitizeFieldViolations(fields.fieldViolations) ?? sanitizeFieldViolations(existing?.fv);
+  if (fv) {
+    envelope.fv = fv.map((item) => ({ f: item.field, d: item.description }));
+  }
+
+  // 严格遵守 design/0079 安全红线：仅在显式隔离态开关开启时写入脱敏 rd，正式态绝不写入。
+  const rd =
+    options?.includeRedactedDetail === true
+      ? redactErrorDetailSummary(options.redactedDetail ?? fields.redactedDetail ?? existing?.rd)
+      : undefined;
+  if (rd) envelope.rd = rd;
+
+  if (
+    envelope.c === undefined &&
+    !envelope.r &&
+    !envelope.lm &&
+    !envelope.fv &&
+    !envelope.rd
+  ) {
     return base;
   }
-  const { cleanMessage } = parseIpcErrorEnvelopeFromMessage(base.message);
+
   const token = encodeURIComponent(JSON.stringify(envelope));
   const encoded = new Error(
     `${cleanMessage} ${IPC_ERROR_INFO_MARKER_START}${token}${IPC_ERROR_INFO_MARKER_END}`,
@@ -315,11 +710,15 @@ export function serializeStructuredIpcError(err: unknown): Error {
   if (envelope.r) encoded.errorReason = envelope.r;
   if (envelope.d) encoded.errorDomain = envelope.d;
   if (meta) encoded.errorMetadata = meta;
+  if (lm) encoded.localizedMessage = lm;
+  if (lml) encoded.localizedLocale = lml;
+  if (fv) encoded.fieldViolations = fv;
+  if (rd) encoded.redactedDetail = rd;
   return encoded;
 }
 
 /**
- * 在渲染进程还原经 Electron IPC / `contextBridge` 序列化的结构化错误属性，并剥离内部编码标记（BUG 0162）。
+ * 在渲染进程还原经 Electron IPC / `contextBridge` 序列化的结构化错误属性，并剥离内部编码标记。
  */
 export function deserializeStructuredIpcError(err: unknown): Error {
   const base = err instanceof Error ? err : new Error(String(err ?? 'Unknown error'));
@@ -334,55 +733,90 @@ export function deserializeStructuredIpcError(err: unknown): Error {
   const restored = new Error(cleanMessage) as ErrorWithStructuredInfo;
   restored.name = base.name;
   restored.grpcCode = envelope.c ?? fields.grpcCode;
-  restored.errorReason = envelope.r ?? fields.errorReason;
-  restored.errorDomain = envelope.d ?? fields.errorDomain;
+  if (envelope.r ?? fields.errorReason) restored.errorReason = envelope.r ?? fields.errorReason;
+  if (envelope.d ?? fields.errorDomain) restored.errorDomain = envelope.d ?? fields.errorDomain;
   const meta = envelope.m ?? sanitizeErrorMetadata(fields.errorMetadata);
   if (meta) restored.errorMetadata = meta;
+  const lm = envelope.lm ?? sanitizeBoundedText(fields.localizedMessage, MAX_LOCALIZED_MESSAGE_LEN);
+  if (lm) restored.localizedMessage = lm;
+  const lml =
+    envelope.lml ?? sanitizeBoundedText(fields.localizedLocale, MAX_LOCALIZED_LOCALE_LEN);
+  if (lml) restored.localizedLocale = lml;
+  const fv =
+    sanitizeFieldViolations(envelope.fv) ?? sanitizeFieldViolations(fields.fieldViolations);
+  if (fv) restored.fieldViolations = fv;
+  const rd = envelope.rd ?? redactErrorDetailSummary(fields.redactedDetail);
+  if (rd) restored.redactedDetail = rd;
   return restored;
 }
 
 /**
- * 从任意错误实例提取 Daemon 权威挂载的完整结构化 `ErrorInfo`（兼容直接属性与 IPC 编码标记）。
+ * 从任意错误实例提取 Daemon 权威挂载的完整结构化错误详情（兼容直接属性与 IPC 编码标记）。
  */
 export function extractStructuredErrorInfo(err: unknown): StructuredErrorInfo | undefined {
   if (!err) return undefined;
   if (typeof err === 'string') {
     const { envelope } = parseIpcErrorEnvelopeFromMessage(err);
-    if (envelope?.r) {
-      return {
-        reason: envelope.r,
-        domain: envelope.d ?? '',
-        ...(envelope.m ? { metadata: envelope.m } : {}),
-      };
-    }
-    return undefined;
+    if (!envelope) return undefined;
+    const fv = sanitizeFieldViolations(envelope.fv);
+    if (!envelope.r && !envelope.lm && !fv && !envelope.rd) return undefined;
+    return {
+      reason: envelope.r ?? '',
+      domain: envelope.d ?? '',
+      ...(envelope.m ? { metadata: envelope.m } : {}),
+      ...(envelope.lm ? { localizedMessage: envelope.lm } : {}),
+      ...(envelope.lml ? { localizedLocale: envelope.lml } : {}),
+      ...(fv ? { fieldViolations: fv } : {}),
+      ...(envelope.rd ? { redactedDetail: envelope.rd } : {}),
+    };
   }
   if (typeof err !== 'object') return undefined;
   const fields = err as ErrorWithStructuredInfo;
-  if (typeof fields.errorReason === 'string' && fields.errorReason.trim()) {
-    const metadata = sanitizeErrorMetadata(fields.errorMetadata);
-    return {
-      reason: fields.errorReason.trim(),
-      domain: typeof fields.errorDomain === 'string' ? fields.errorDomain.trim() : '',
-      ...(metadata ? { metadata } : {}),
-    };
+  const fromMessage =
+    typeof fields.message === 'string'
+      ? parseIpcErrorEnvelopeFromMessage(fields.message).envelope
+      : undefined;
+
+  const reason =
+    (typeof fields.errorReason === 'string' && fields.errorReason.trim()
+      ? fields.errorReason.trim()
+      : undefined) ??
+    fromMessage?.r ??
+    '';
+  const domain =
+    (typeof fields.errorDomain === 'string' && fields.errorDomain.trim()
+      ? fields.errorDomain.trim()
+      : undefined) ??
+    fromMessage?.d ??
+    '';
+  const metadata = sanitizeErrorMetadata(fields.errorMetadata) ?? fromMessage?.m;
+  const localizedMessage =
+    sanitizeBoundedText(fields.localizedMessage, MAX_LOCALIZED_MESSAGE_LEN) ?? fromMessage?.lm;
+  const localizedLocale =
+    sanitizeBoundedText(fields.localizedLocale, MAX_LOCALIZED_LOCALE_LEN) ?? fromMessage?.lml;
+  const fieldViolations =
+    sanitizeFieldViolations(fields.fieldViolations) ?? sanitizeFieldViolations(fromMessage?.fv);
+  const redactedDetail = redactErrorDetailSummary(fields.redactedDetail) ?? fromMessage?.rd;
+
+  if (!reason && !localizedMessage && !fieldViolations && !redactedDetail) {
+    return undefined;
   }
-  if (typeof fields.message === 'string') {
-    const { envelope } = parseIpcErrorEnvelopeFromMessage(fields.message);
-    if (envelope?.r) {
-      return {
-        reason: envelope.r,
-        domain: envelope.d ?? '',
-        ...(envelope.m ? { metadata: envelope.m } : {}),
-      };
-    }
-  }
-  return undefined;
+
+  return {
+    reason,
+    domain,
+    ...(metadata ? { metadata } : {}),
+    ...(localizedMessage ? { localizedMessage } : {}),
+    ...(localizedLocale ? { localizedLocale } : {}),
+    ...(fieldViolations ? { fieldViolations } : {}),
+    ...(redactedDetail ? { redactedDetail } : {}),
+  };
 }
 
 /**
  * 从任意错误实例提取 Daemon 权威挂载的结构化 `ErrorInfo.reason`。
  */
 export function extractStructuredErrorReason(err: unknown): string | undefined {
-  return extractStructuredErrorInfo(err)?.reason;
+  const reason = extractStructuredErrorInfo(err)?.reason;
+  return reason || undefined;
 }

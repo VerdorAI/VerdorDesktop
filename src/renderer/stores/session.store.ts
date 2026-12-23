@@ -31,10 +31,16 @@ import {
   createEmptySessionViewState,
   flattenTurns,
   hydrateSessionSnapshot,
+  isOptimisticTurnId,
+  makeOptimisticTurnId,
   mergePendingApprovals,
   mergeRefreshedSessionSnapshot,
   prependOlderSessionMessages,
+  turnAttachmentInputsToTimelineAttachments,
   type SessionViewState,
+  type TimelineAttachment,
+  type TimelineItem,
+  type TimelineTurn,
 } from '@/entities/timeline/index';
 import {
   captureDeliveryGenieOrigin,
@@ -42,6 +48,7 @@ import {
   rememberDeliveryGenieOrigin,
 } from '@/components/ui/magic-send-genie';
 import { isBrowserAsyncRenderRuntime, scheduleAfterPaintTransition } from '@/lib/asyncRender';
+import { formatDaemonStatusNoticeMessage, resolveSystemNoticeMessage } from '@/lib/presentError';
 import { recordRendererLog } from '@/lib/rendererLogBuffer';
 import { getVerdorClient } from '@/platform/runtime';
 import { hasPendingAskQuestionDecision } from '@/features/approval/askQuestion';
@@ -194,6 +201,132 @@ function removeApprovalIdFromMap(
 }
 
 const deliveryLocalPayloadBySession = new Map<string, Map<string, DeliveryDraft>>();
+
+interface PendingOptimisticUserTurn {
+  readonly sessionId: string;
+  readonly turnId: string;
+  readonly clientCmdId: string;
+  readonly prompt: string;
+  readonly mentions?: readonly string[];
+  readonly attachments?: readonly TimelineAttachment[];
+  readonly startedUnixMs: number;
+}
+
+/**
+ * 尚未被服务端权威帧或快照接管的本地异步乐观发送记录（按 sessionId 索引）。
+ * 用于在切换会话往返、新建会话首帧快照尚未落盘或断流快照刷新期间，无缝保全用户刚发出的乐观气泡。
+ */
+const pendingOptimisticTurnsBySession = new Map<string, PendingOptimisticUserTurn>();
+
+function findCommittedUserTurnMatch(
+  view: SessionViewState,
+  pending: PendingOptimisticUserTurn,
+): boolean {
+  const matchesItem = (item: TimelineItem): boolean =>
+    item.kind === 'user' &&
+    item.optimistic !== true &&
+    ((Boolean(pending.clientCmdId) && item.clientCmdId === pending.clientCmdId) ||
+      (!isOptimisticTurnId(pending.turnId) && item.turnId === pending.turnId));
+  if (view.activeTurn?.items.some(matchesItem)) return true;
+  return view.committedTurns.some(
+    (turn) =>
+      (!isOptimisticTurnId(pending.turnId) && turn.turnId === pending.turnId) ||
+      turn.items.some(matchesItem),
+  );
+}
+
+function mergePendingOptimisticTurnIntoView(
+  sessionId: string,
+  baseView: SessionViewState,
+): SessionViewState {
+  const pending = pendingOptimisticTurnsBySession.get(sessionId);
+  if (!pending) return baseView;
+
+  if (findCommittedUserTurnMatch(baseView, pending)) {
+    pendingOptimisticTurnsBySession.delete(sessionId);
+    return baseView;
+  }
+
+  if (
+    baseView.activeTurn?.items.some(
+      (item) =>
+        item.kind === 'user' &&
+        item.optimistic === true &&
+        item.clientCmdId === pending.clientCmdId,
+    )
+  ) {
+    return baseView;
+  }
+
+  // 兼容未透传 clientCmdId 的旧快照：若快照中已存在真实运行中的用户回合且原文一致，直接收敛。
+  if (
+    baseView.activeTurn &&
+    !isOptimisticTurnId(baseView.activeTurn.turnId) &&
+    baseView.activeTurn.items.some(
+      (item) =>
+        item.kind === 'user' &&
+        item.optimistic !== true &&
+        item.text.trim() === pending.prompt.trim(),
+    )
+  ) {
+    pendingOptimisticTurnsBySession.delete(sessionId);
+    return baseView;
+  }
+
+  // 若服务端快照的远端队列已收录该幂等命令（说明 Daemon 将其判入排队/插入），不应再伪造主气泡。
+  if (
+    baseView.remoteQueue.steeringIds?.includes(pending.clientCmdId) ||
+    baseView.remoteQueue.followUpIds?.includes(pending.clientCmdId) ||
+    baseView.remoteQueue.issues?.some((issue) => issue.deliveryId === pending.clientCmdId)
+  ) {
+    pendingOptimisticTurnsBySession.delete(sessionId);
+    return baseView;
+  }
+
+  const optimisticTurn: TimelineTurn = {
+    turnId: pending.turnId,
+    status: 'running',
+    startedUnixMs: pending.startedUnixMs,
+    items: [
+      {
+        id: `optimistic-${pending.clientCmdId}`,
+        kind: 'user',
+        turnId: pending.turnId,
+        text: pending.prompt,
+        clientCmdId: pending.clientCmdId,
+        optimistic: true,
+        ...(pending.mentions && pending.mentions.length > 0
+          ? { mentions: [...pending.mentions] }
+          : {}),
+        ...(pending.attachments && pending.attachments.length > 0
+          ? { attachments: [...pending.attachments] }
+          : {}),
+        timestampUnixMs: pending.startedUnixMs,
+      },
+    ],
+  };
+  const committedTurns = baseView.activeTurn
+    ? [...baseView.committedTurns, { ...baseView.activeTurn, status: 'completed' as const }]
+    : baseView.committedTurns;
+  const nextSession = baseView.session
+    ? {
+        ...baseView.session,
+        activeTurnId: pending.turnId,
+        turnStatus: 'TURN_STATUS_RUNNING' as const,
+        redoCount: 0,
+      }
+    : baseView.session;
+  return {
+    ...baseView,
+    committedTurns,
+    activeTurn: optimisticTurn,
+    items: flattenTurns(committedTurns, optimisticTurn),
+    activeTurnId: pending.turnId,
+    turnStatus: 'TURN_STATUS_RUNNING',
+    lastFrameReceivedUnixMs: Math.max(baseView.lastFrameReceivedUnixMs ?? 0, pending.startedUnixMs),
+    ...(nextSession !== baseView.session ? { session: nextSession } : {}),
+  };
+}
 
 function saveDeliveryLocalPayload(
   sessionId: string,
@@ -1413,16 +1546,17 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
           }
         }
       }
-      // 切换至另一会话时立即释放旧会话重型时间线，并预填目标会话摘要，避免旧历史在等待期间继续占位重渲染。
+      // 切换至另一会话时立即释放旧会话重型时间线，并预填目标会话摘要（若存在在途异步乐观发送则同步保全），
+      // 避免旧历史在等待期间继续占位重渲染。
       const clearedView = switchingSession
-        ? {
+        ? mergePendingOptimisticTurnIntoView(sessionId, {
             ...createEmptySessionViewState(),
             session: findSessionSummaryInStore(sessionId, {
               sessions: nextSessions,
               subSessionsByParentId: prev.subSessionsByParentId,
               view: prev.view,
             }),
-          }
+          })
         : null;
       return {
         sessions: nextSessions,
@@ -1481,33 +1615,34 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
 
       const commitHydratedState = () => {
         set((prev) => {
-          const parentId = hydrated.session?.parentSessionId?.trim() ?? '';
+          const finalHydrated = mergePendingOptimisticTurnIntoView(sessionId, hydrated);
+          const parentId = finalHydrated.session?.parentSessionId?.trim() ?? '';
           const nextIdsMap = syncSessionApprovalsInMap(
             prev.pendingApprovalIdsBySession,
             sessionId,
-            hydrated.pendingApprovals,
+            finalHydrated.pendingApprovals,
             parentId,
           );
           const nextPending = derivePendingCounts(nextIdsMap, prev.pendingApprovalBySession);
-          const hydratedWaiting = isViewWaitingForDecision(hydrated);
+          const hydratedWaiting = isViewWaitingForDecision(finalHydrated);
           const nextDecisionMap = setSessionPendingDecision(
             prev.pendingDecisionBySession,
             sessionId,
             hydratedWaiting,
           );
           let nextSessions = prev.sessions;
-          if (hydrated.session) {
-            const target = hydrated.session;
+          if (finalHydrated.session) {
+            const target = finalHydrated.session;
             const idx = prev.sessions.findIndex((item) => item.sessionId === target.sessionId);
             if (idx >= 0) {
               const cur = prev.sessions[idx];
               const authoritativeTurnStatus = resolveAuthoritativeTurnStatus(
-                hydrated.turnStatus,
+                finalHydrated.turnStatus,
                 target.turnStatus,
               );
               const authoritativeLatestSeq =
-                parseSeqNumber(hydrated.latestSeq) > parseSeqNumber(target.latestSeq)
-                  ? hydrated.latestSeq
+                parseSeqNumber(finalHydrated.latestSeq) > parseSeqNumber(target.latestSeq)
+                  ? finalHydrated.latestSeq
                   : target.latestSeq;
               const mergedSummary = mergeSessionSummaryMonotonic(cur, {
                 ...cur,
@@ -1557,10 +1692,10 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
           }
           return {
             sessions: nextSessions,
-            firstMessageBySession: reconcileFirstMessage(prev, sessionId, hydrated),
-            view: hydrated,
-            committedTurns: hydrated.committedTurns,
-            activeTurn: hydrated.activeTurn,
+            firstMessageBySession: reconcileFirstMessage(prev, sessionId, finalHydrated),
+            view: finalHydrated,
+            committedTurns: finalHydrated.committedTurns,
+            activeTurn: finalHydrated.activeTurn,
             loadingSnapshot: false,
             pendingApprovalIdsBySession: nextIdsMap,
             pendingApprovalBySession: nextPending,
@@ -1857,6 +1992,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
     markSessionRecentlyDeleted(req.sessionId);
     handleSessionDeleted(req.sessionId);
     clearSessionDeliveryLocalPayloads(req.sessionId);
+    pendingOptimisticTurnsBySession.delete(req.sessionId);
 
     // 删除成功后立刻退出该激活会话态，防止 refreshSessions 等待期间残留旧会话内容或触发 NOT_FOUND 请求。
     if (get().activeSessionId === req.sessionId) {
@@ -1915,7 +2051,14 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
     set({ view: { ...liveView, deliveryDrafts } });
   },
 
-  sendCommand: async (req) => {
+  sendCommand: async (req, options) => {
+    const pendingOptForSession = pendingOptimisticTurnsBySession.get(req.sessionId);
+    const isMatchedPendingOptimistic = Boolean(
+      req.clientCmdId &&
+        pendingOptForSession &&
+        pendingOptForSession.clientCmdId === req.clientCmdId,
+    );
+    const optimisticAsync = options?.optimisticAsync === true || isMatchedPendingOptimistic;
     // 先于 RPC 登记原文与附件：queueUpdated 可能先于 ACK 到达，不能被迟到的 ACK 覆盖。
     const command = req.steer ?? req.followUp;
     const deliverText = req.deliverTurn?.content?.prompt;
@@ -1958,17 +2101,21 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
     const isEmpty =
       state.activeSessionId === sessionId && !state.activeTurn && !state.committedTurns.length;
     const contentSource = submitTurn ?? deliverTurn?.content;
-    const pending = contentSource && (isEmpty || state.firstMessageBySession[sessionId])
-      ? {
-          text: contentSource.prompt || contentSource.attachments?.map((file) => file.name).join('\n') || '',
-          failed: false,
-        }
-      : null;
+    const pending =
+      !optimisticAsync && contentSource && (isEmpty || state.firstMessageBySession[sessionId])
+        ? {
+            text:
+              contentSource.prompt ||
+              contentSource.attachments?.map((file) => file.name).join('\n') ||
+              '',
+            failed: false,
+          }
+        : null;
     const isUserMessageCommand = Boolean(
       req.submitTurn || req.deliverTurn || req.steer || req.followUp,
     );
-    // setConfigOption 属于异步后台配置变更（权限切换可能触发引擎重启），不得锁死发送按钮与输入框。
-    const tracksSendingState = !req.setConfigOption;
+    // setConfigOption 与前端已立即乐观落盘的异步直发命令（optimisticAsync）均不得锁死发送按钮与输入框。
+    const tracksSendingState = !req.setConfigOption && !optimisticAsync;
     if (tracksSendingState || pending) {
       set((prev) => {
         const nextCount = tracksSendingState
@@ -1986,7 +2133,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
                 ),
               }
             : {}),
-          ...(isUserMessageCommand && prev.activeSessionId === sessionId
+          ...(isUserMessageCommand && !optimisticAsync && prev.activeSessionId === sessionId
             ? { userSendScrollNonce: prev.userSendScrollNonce + 1 }
             : {}),
           ...(pending && {
@@ -2292,42 +2439,140 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
     }
   },
 
-  recordOptimisticUserTurn: ({ sessionId, turnId, clientCmdId, prompt, mentions }) => {
-    const cleanTurnId = turnId.trim();
+  recordOptimisticUserTurn: ({ sessionId, turnId, clientCmdId, prompt, mentions, attachments }) => {
+    const cleanSessionId = sessionId.trim();
     const cleanCmdId = clientCmdId.trim();
-    if (!sessionId || !cleanTurnId || !cleanCmdId) return;
-    set((prev) => {
-      if (prev.activeSessionId !== sessionId) return prev;
-      const alreadyPresent =
-        prev.view.committedTurns.some(
-          (t) =>
-            t.turnId === cleanTurnId ||
-            t.items.some((item) => item.kind === 'user' && item.clientCmdId === cleanCmdId),
-        ) ||
-        (prev.view.activeTurn !== null &&
-          (prev.view.activeTurn.turnId === cleanTurnId ||
-            prev.view.activeTurn.items.some(
-              (item) => item.kind === 'user' && item.clientCmdId === cleanCmdId,
-            )));
-      if (alreadyPresent) return prev;
+    if (!cleanSessionId || !cleanCmdId) return;
+    const explicitTurnId = turnId?.trim() ?? '';
+    const existingPending = pendingOptimisticTurnsBySession.get(cleanSessionId);
+    const isSamePending = existingPending?.clientCmdId === cleanCmdId;
+    const now = isSamePending ? existingPending.startedUnixMs : Date.now();
+    const resolvedTurnId =
+      explicitTurnId ||
+      (isSamePending && !isOptimisticTurnId(existingPending.turnId)
+        ? existingPending.turnId
+        : makeOptimisticTurnId(cleanCmdId));
+    const timelineAttachments = turnAttachmentInputsToTimelineAttachments(attachments);
+    const resolvedMentions =
+      mentions && mentions.length > 0
+        ? [...mentions]
+        : isSamePending && existingPending.mentions?.length
+          ? existingPending.mentions
+          : undefined;
+    const resolvedAttachments =
+      timelineAttachments.length > 0
+        ? timelineAttachments
+        : isSamePending && existingPending.attachments?.length
+          ? existingPending.attachments
+          : undefined;
+    const nextPending: PendingOptimisticUserTurn = {
+      sessionId: cleanSessionId,
+      turnId: resolvedTurnId,
+      clientCmdId: cleanCmdId,
+      prompt,
+      ...(resolvedMentions ? { mentions: resolvedMentions } : {}),
+      ...(resolvedAttachments ? { attachments: resolvedAttachments } : {}),
+      startedUnixMs: now,
+    };
+    pendingOptimisticTurnsBySession.set(cleanSessionId, nextPending);
 
-      const now = Date.now();
+    set((prev) => {
+      if (prev.activeSessionId !== cleanSessionId) {
+        const summaryIdx = prev.sessions.findIndex((s) => s.sessionId === cleanSessionId);
+        if (
+          summaryIdx >= 0 &&
+          (prev.sessions[summaryIdx].turnStatus !== 'TURN_STATUS_RUNNING' ||
+            prev.sessions[summaryIdx].activeTurnId !== resolvedTurnId)
+        ) {
+          const nextSessions = prev.sessions.slice();
+          nextSessions[summaryIdx] = {
+            ...prev.sessions[summaryIdx],
+            activeTurnId: resolvedTurnId,
+            turnStatus: 'TURN_STATUS_RUNNING',
+          };
+          return { sessions: nextSessions };
+        }
+        return prev;
+      }
+
+      if (findCommittedUserTurnMatch(prev.view, nextPending)) {
+        pendingOptimisticTurnsBySession.delete(cleanSessionId);
+        return prev;
+      }
+
+      // 若 activeTurn 中已有同 clientCmdId 的乐观条目，仅在收到 Daemon 真实 turnId 时原位升级，绝不重复插入或二次触发滚动。
+      if (prev.view.activeTurn) {
+        const existingOptIdx = prev.view.activeTurn.items.findIndex(
+          (item) =>
+            item.kind === 'user' &&
+            item.optimistic === true &&
+            item.clientCmdId === cleanCmdId,
+        );
+        if (existingOptIdx >= 0) {
+          if (!explicitTurnId || prev.view.activeTurn.turnId === explicitTurnId) {
+            return prev;
+          }
+          const upgradedTurn: TimelineTurn = {
+            ...prev.view.activeTurn,
+            turnId: explicitTurnId,
+            items: prev.view.activeTurn.items.map((item, idx) =>
+              idx === existingOptIdx ? { ...item, turnId: explicitTurnId } : item,
+            ),
+          };
+          const nextSession = prev.view.session
+            ? {
+                ...prev.view.session,
+                activeTurnId: explicitTurnId,
+                turnStatus: 'TURN_STATUS_RUNNING' as const,
+              }
+            : prev.view.session;
+          const nextView: SessionViewState = {
+            ...prev.view,
+            activeTurn: upgradedTurn,
+            items: flattenTurns(prev.view.committedTurns, upgradedTurn),
+            activeTurnId: explicitTurnId,
+            turnStatus: 'TURN_STATUS_RUNNING' as const,
+            ...(nextSession !== prev.view.session ? { session: nextSession } : {}),
+          };
+          let nextSessions = prev.sessions;
+          const summaryIdx = prev.sessions.findIndex((s) => s.sessionId === cleanSessionId);
+          if (summaryIdx >= 0 && prev.sessions[summaryIdx].activeTurnId !== explicitTurnId) {
+            nextSessions = prev.sessions.slice();
+            nextSessions[summaryIdx] = {
+              ...prev.sessions[summaryIdx],
+              activeTurnId: explicitTurnId,
+              turnStatus: 'TURN_STATUS_RUNNING',
+            };
+          }
+          return {
+            ...(nextSessions !== prev.sessions ? { sessions: nextSessions } : {}),
+            view: nextView,
+            activeTurn: upgradedTurn,
+          };
+        }
+      }
+
       const committedTurns = prev.view.activeTurn
         ? [...prev.view.committedTurns, { ...prev.view.activeTurn, status: 'completed' as const }]
         : prev.view.committedTurns;
-      const optimisticTurn = {
-        turnId: cleanTurnId,
-        status: 'running' as const,
+      const optimisticTurn: TimelineTurn = {
+        turnId: resolvedTurnId,
+        status: 'running',
         startedUnixMs: now,
         items: [
           {
             id: `optimistic-${cleanCmdId}`,
-            kind: 'user' as const,
-            turnId: cleanTurnId,
+            kind: 'user',
+            turnId: resolvedTurnId,
             text: prompt,
             clientCmdId: cleanCmdId,
             optimistic: true,
-            ...(mentions && mentions.length > 0 ? { mentions: [...mentions] } : {}),
+            ...(resolvedMentions && resolvedMentions.length > 0
+              ? { mentions: [...resolvedMentions] }
+              : {}),
+            ...(resolvedAttachments && resolvedAttachments.length > 0
+              ? { attachments: [...resolvedAttachments] }
+              : {}),
             timestampUnixMs: now,
           },
         ],
@@ -2335,25 +2580,144 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
       const nextSession = prev.view.session
         ? {
             ...prev.view.session,
-            activeTurnId: cleanTurnId,
+            activeTurnId: resolvedTurnId,
             turnStatus: 'TURN_STATUS_RUNNING' as const,
             redoCount: 0,
           }
         : prev.view.session;
-      const nextView = {
+      const nextView: SessionViewState = {
         ...prev.view,
         committedTurns,
         activeTurn: optimisticTurn,
         items: flattenTurns(committedTurns, optimisticTurn),
-        activeTurnId: cleanTurnId,
+        activeTurnId: resolvedTurnId,
         turnStatus: 'TURN_STATUS_RUNNING' as const,
+        lastFrameReceivedUnixMs: Math.max(prev.view.lastFrameReceivedUnixMs ?? 0, now),
+        lastError: null,
         ...(nextSession !== prev.view.session ? { session: nextSession } : {}),
       };
+      let nextSessions = prev.sessions;
+      const summaryIdx = prev.sessions.findIndex((s) => s.sessionId === cleanSessionId);
+      if (
+        summaryIdx >= 0 &&
+        (prev.sessions[summaryIdx].turnStatus !== 'TURN_STATUS_RUNNING' ||
+          prev.sessions[summaryIdx].activeTurnId !== resolvedTurnId)
+      ) {
+        nextSessions = prev.sessions.slice();
+        nextSessions[summaryIdx] = {
+          ...prev.sessions[summaryIdx],
+          activeTurnId: resolvedTurnId,
+          turnStatus: 'TURN_STATUS_RUNNING',
+        };
+      }
       return {
-        firstMessageBySession: reconcileFirstMessage(prev, sessionId, nextView),
+        ...(nextSessions !== prev.sessions ? { sessions: nextSessions } : {}),
+        firstMessageBySession: reconcileFirstMessage(prev, cleanSessionId, nextView),
         view: nextView,
         committedTurns,
         activeTurn: optimisticTurn,
+        userSendScrollNonce: prev.userSendScrollNonce + 1,
+      };
+    });
+  },
+
+  rollbackOptimisticUserTurn: (sessionId, clientCmdId) => {
+    const cleanSessionId = sessionId.trim();
+    const cleanCmdId = clientCmdId.trim();
+    if (!cleanSessionId || !cleanCmdId) return;
+    const pending = pendingOptimisticTurnsBySession.get(cleanSessionId);
+    if (pending && pending.clientCmdId === cleanCmdId) {
+      pendingOptimisticTurnsBySession.delete(cleanSessionId);
+    }
+    deleteDeliveryLocalPayload(cleanSessionId, cleanCmdId);
+
+    set((prev) => {
+      let nextSessions = prev.sessions;
+      const syncSummaryToFallback = (fallbackStatus: SessionSummary__Output['turnStatus']) => {
+        const idx = prev.sessions.findIndex((item) => item.sessionId === cleanSessionId);
+        if (idx >= 0) {
+          const cur = prev.sessions[idx];
+          if (
+            cur.turnStatus === 'TURN_STATUS_RUNNING' &&
+            (isOptimisticTurnId(cur.activeTurnId) ||
+              (pending && cur.activeTurnId === pending.turnId))
+          ) {
+            nextSessions = prev.sessions.slice();
+            nextSessions[idx] = {
+              ...cur,
+              activeTurnId: '',
+              turnStatus: fallbackStatus,
+            };
+          }
+        }
+      };
+
+      if (prev.activeSessionId !== cleanSessionId) {
+        syncSummaryToFallback('TURN_STATUS_UNSPECIFIED');
+        return nextSessions !== prev.sessions ? { sessions: nextSessions } : prev;
+      }
+
+      const active = prev.view.activeTurn;
+      const fallbackTurnStatus: SessionSummary__Output['turnStatus'] =
+        prev.view.committedTurns.length > 0 ? 'TURN_STATUS_COMPLETED' : 'TURN_STATUS_UNSPECIFIED';
+      if (!active) {
+        syncSummaryToFallback(fallbackTurnStatus);
+        return nextSessions !== prev.sessions ? { sessions: nextSessions } : prev;
+      }
+
+      const targetIdx = active.items.findIndex(
+        (item) =>
+          item.kind === 'user' &&
+          item.optimistic === true &&
+          item.clientCmdId === cleanCmdId,
+      );
+      if (targetIdx < 0) {
+        return prev;
+      }
+
+      const remainingItems = active.items.filter((_, idx) => idx !== targetIdx);
+      if (remainingItems.length === 0) {
+        syncSummaryToFallback(fallbackTurnStatus);
+        const nextSession = prev.view.session
+          ? {
+              ...prev.view.session,
+              activeTurnId: '',
+              turnStatus: fallbackTurnStatus,
+            }
+          : prev.view.session;
+        const nextView: SessionViewState = {
+          ...prev.view,
+          activeTurn: null,
+          items: flattenTurns(prev.view.committedTurns, null),
+          activeTurnId: '',
+          turnStatus: fallbackTurnStatus,
+          ...(nextSession !== prev.view.session ? { session: nextSession } : {}),
+        };
+        let nextFirstMessages = prev.firstMessageBySession;
+        if (cleanSessionId in prev.firstMessageBySession) {
+          nextFirstMessages = { ...prev.firstMessageBySession };
+          delete nextFirstMessages[cleanSessionId];
+        }
+        return {
+          ...(nextSessions !== prev.sessions ? { sessions: nextSessions } : {}),
+          firstMessageBySession: nextFirstMessages,
+          view: nextView,
+          activeTurn: null,
+        };
+      }
+
+      const nextActive: TimelineTurn = {
+        ...active,
+        items: remainingItems,
+      };
+      const nextView: SessionViewState = {
+        ...prev.view,
+        activeTurn: nextActive,
+        items: flattenTurns(prev.view.committedTurns, nextActive),
+      };
+      return {
+        view: nextView,
+        activeTurn: nextActive,
       };
     });
   },
@@ -2601,7 +2965,11 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
           code === 'permission_mode_switch_failed' ||
           code === 'permission_mode_resume_failed'
         ) {
-          const message = frame.systemNotice.message?.trim();
+          const message = resolveSystemNoticeMessage({
+            code,
+            params: frame.systemNotice.params,
+            fallbackMessage: frame.systemNotice.message,
+          });
           if (message) {
             const level =
               frame.systemNotice.level === 'error'
@@ -2616,6 +2984,30 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
 
       const nextView = applySessionFrames(prev.view, relevant);
       if (nextView === prev.view) return prev;
+
+      const pendingOptimistic = pendingOptimisticTurnsBySession.get(activeId);
+      if (pendingOptimistic) {
+        const stillOptimistic = Boolean(
+          nextView.activeTurn?.items.some(
+            (item) =>
+              item.kind === 'user' &&
+              item.optimistic === true &&
+              item.clientCmdId === pendingOptimistic.clientCmdId,
+          ),
+        );
+        if (
+          !stillOptimistic ||
+          findCommittedUserTurnMatch(nextView, pendingOptimistic) ||
+          relevant.some(
+            (frame) =>
+              frame.event === 'sessionRolledBack' ||
+              frame.event === 'turnAborted' ||
+              (frame.event === 'turnSettled' && nextView.activeTurn === null),
+          )
+        ) {
+          pendingOptimisticTurnsBySession.delete(activeId);
+        }
+      }
 
       let nextDrafts = prev.pendingForkDraftBySession;
       for (const frame of relevant) {
@@ -2862,8 +3254,12 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
         : '连接已恢复，已从快照同步最新状态';
     set((prev) => {
       if (prev.activeSessionId !== payload.sessionId) return prev;
-      // 若此前已向上翻页且新快照与现有窗口存在连续重叠锚点，安全保留较早历史前缀并绝不复活已回退轮次（BUG 0148）。
-      const mergedView = mergeRefreshedSessionSnapshot(prev.view, hydrated);
+      // 若此前已向上翻页且新快照与现有窗口存在连续重叠锚点，安全保留较早历史前缀并绝不复活已回退轮次（BUG 0148）；
+      // 若存在尚未落盘的在途异步乐观发送，一并保全避免快照刷新瞬间把刚发出的用户气泡抹掉。
+      const mergedView = mergePendingOptimisticTurnIntoView(
+        payload.sessionId,
+        mergeRefreshedSessionSnapshot(prev.view, hydrated),
+      );
       const parentId = mergedView.session?.parentSessionId?.trim() ?? '';
       const nextIdsMap = syncSessionApprovalsInMap(
         prev.pendingApprovalIdsBySession,
@@ -2975,6 +3371,24 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
   },
 
   handleNotice: (frame) => {
+    if (frame.payload === 'daemonStatus' && frame.daemonStatus) {
+      const ds = frame.daemonStatus;
+      const text = formatDaemonStatusNoticeMessage({
+        errorReason: ds.errorReason,
+        errorMetadata: ds.errorMetadata,
+        message: ds.message,
+      });
+      if (text) {
+        const level =
+          ds.level === 'error'
+            ? 'error'
+            : ds.level === 'warn' || ds.level === 'warning'
+              ? 'warning'
+              : 'info';
+        useUiStore.getState().pushToast(text, level);
+      }
+      return;
+    }
     if (frame.payload === 'sessionChanged') {
       const changed = frame.sessionChanged;
       if (changed?.action === 'recap_updated') {
@@ -2990,6 +3404,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
         const deletedId = changed.sessionId;
         markSessionRecentlyDeleted(deletedId);
         handleSessionDeleted(deletedId);
+        pendingOptimisticTurnsBySession.delete(deletedId);
         const currentState = get();
         const deletedSummary = findSessionSummaryInStore(deletedId, currentState);
         const deletedParentId = findParentSessionIdForSub(deletedId, currentState);
@@ -3497,11 +3912,13 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
 
   dismissLastError: () => {
     set((prev) => {
-      if (!prev.view.lastError) return prev;
+      if (!prev.view.lastError && !prev.view.lastErrorReason) return prev;
       return {
         view: {
           ...prev.view,
           lastError: null,
+          lastErrorReason: null,
+          lastErrorMetadata: null,
         },
       };
     });
@@ -3519,6 +3936,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
     clearRefreshCoordinators();
     resolvedApprovalNoticeIds.clear();
     deliveryLocalPayloadBySession.clear();
+    pendingOptimisticTurnsBySession.clear();
     clearAllRecentlyDeletedSessions();
     resetSessionBatcherForTests();
     const empty = createEmptySessionViewState();

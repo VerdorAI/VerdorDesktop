@@ -16,9 +16,14 @@ import {
   type WorkspaceServiceClient,
 } from '../../shared/proto-types';
 import {
-  decodeGrpcStatusErrorInfo,
+  decodeGrpcStatusDetails,
+  redactErrorDetailSummary,
+  serializeStructuredIpcError,
   type ErrorWithStructuredInfo,
 } from '../../shared/types/error-info';
+import { resolveLocale, type SupportedLocale } from '../../shared/i18n/index';
+import type { DesktopRuntimeProfile } from '../app/runtime-isolation';
+import { getMainLocale } from '../i18n';
 import { resolveProtoRootDir } from '../daemon/locator';
 import { dialDirectTlsTransport } from '../transport/direct-tls';
 import { dialHubE2eeTransport, type HubE2eeDialDeps } from '../transport/hub-e2ee';
@@ -40,15 +45,28 @@ export const DEFAULT_RPC_TIMEOUT_MS = 15_000;
 /** 节点协议握手（`NodeService.Handshake`）默认超时时间（毫秒）。 */
 export const HANDSHAKE_TIMEOUT_MS = 5_000;
 
+let mainRuntimeProfile: DesktopRuntimeProfile = 'production';
+
+/** `[Main]` 冻结或更新主进程当前运行态档位（决定错误信封是否附带脱敏 `rd` 摘要）。 */
+export function setMainRuntimeProfile(profile: DesktopRuntimeProfile): void {
+  mainRuntimeProfile = profile === 'isolated' ? 'isolated' : 'production';
+}
+
+/** `[Main]` 读取主进程当前运行态档位。 */
+export function getMainRuntimeProfile(): DesktopRuntimeProfile {
+  return mainRuntimeProfile;
+}
+
 /**
- * `[Main]` 将底层 gRPC `ServiceError` 格式化为附带可读状态前缀的标准 `Error`。
+ * `[Main]` 将底层 gRPC `ServiceError` 格式化为附带可读状态前缀与完整结构化信封的标准 `Error`。
  *
  * @remarks
- * 当入参包含数字型 `code` 属性时，返回错误消息格式为 `[gRPC <STATUS>] <details>`，
- * 并在返回实例上附加 `grpcCode` 数值属性以保留原始 gRPC 状态码；普通 `Error` 则原样返回。
+ * - 完整解码 `grpc-status-details-bin` 中的 `ErrorInfo`、`LocalizedMessage` 与 `BadRequest`；
+ * - 单点调用 {@link serializeStructuredIpcError} 编码跨 IPC 信封，确保全部 18 个 IPC 模块无损透传；
+ * - 仅在主进程 `runtimeProfile === 'isolated'` 时写入经脱敏的 `rd` 工程摘要，正式态绝不写入。
  *
  * @param err - gRPC 回调错误对象或标准 `Error` 实例
- * @returns 格式化后的 `Error` 实例（保留可选 `grpcCode` 属性）
+ * @returns 格式化并编码结构化信封后的 `Error` 实例
  */
 export function formatGrpcError(err: grpc.ServiceError | Error): Error {
   if ('code' in err && typeof err.code === 'number') {
@@ -58,14 +76,21 @@ export function formatGrpcError(err: grpc.ServiceError | Error): Error {
     const binValues = err.metadata?.get('grpc-status-details-bin');
     const firstBin = Array.isArray(binValues) ? binValues[0] : undefined;
     if (firstBin instanceof Uint8Array) {
-      const info = decodeGrpcStatusErrorInfo(firstBin);
+      const info = decodeGrpcStatusDetails(firstBin);
       if (info) {
-        wrapped.errorReason = info.reason;
-        wrapped.errorDomain = info.domain;
+        if (info.reason) wrapped.errorReason = info.reason;
+        if (info.domain) wrapped.errorDomain = info.domain;
         if (info.metadata) wrapped.errorMetadata = info.metadata;
+        if (info.localizedMessage) wrapped.localizedMessage = info.localizedMessage;
+        if (info.localizedLocale) wrapped.localizedLocale = info.localizedLocale;
+        if (info.fieldViolations) wrapped.fieldViolations = info.fieldViolations;
       }
     }
-    return wrapped;
+    const isIsolated = mainRuntimeProfile === 'isolated';
+    return serializeStructuredIpcError(wrapped, {
+      includeRedactedDetail: isIsolated,
+      redactedDetail: isIsolated ? redactErrorDetailSummary(details) : undefined,
+    });
   }
   return err;
 }
@@ -207,6 +232,7 @@ export class GrpcClientPool {
   private readonly connections = new Map<string, NodeRpcConnection>();
   private readonly pendingOps = new Map<string, Promise<unknown>>();
   private activeNodeId: string = DEFAULT_NODE_ID;
+  private clientLocale: SupportedLocale | null = null;
 
   /**
    * 创建 gRPC 连接池并同步加载 `verdor.core.v1` 协议包定义。
@@ -230,6 +256,18 @@ export class GrpcClientPool {
   /** 获取握手时上报的桌面端版本号。 */
   public getClientVersion(): string {
     return this.clientVersion;
+  }
+
+  /** 更新全部出站 gRPC 请求动态附加的 `x-verdor-locale` 语言头。 */
+  public setClientLocale(rawLocale: string): SupportedLocale {
+    const next = resolveLocale(rawLocale);
+    this.clientLocale = next;
+    return next;
+  }
+
+  /** 读取当前出站 gRPC 请求生效的 `x-verdor-locale` 语言头（未显式设置时回落主进程当前语言）。 */
+  public getClientLocale(): SupportedLocale {
+    return this.clientLocale ?? getMainLocale();
   }
 
   /** 获取当前默认活跃节点标识。 */
@@ -412,6 +450,7 @@ export class GrpcClientPool {
             const md = new grpc.Metadata();
             md.set(VERDOR_METADATA_KEYS.clientKind, 'desktop');
             md.set(VERDOR_METADATA_KEYS.clientId, this.clientId);
+            md.set(VERDOR_METADATA_KEYS.clientLocale, this.getClientLocale());
             return md;
           },
           buildCallOptions: (timeoutMs = DEFAULT_RPC_TIMEOUT_MS) => ({

@@ -115,6 +115,7 @@ export function registerVerdorIpc(
   browserAutomation?: BrowserAutomationController,
   computerController?: ComputerController,
   notifications?: NotificationOrchestrator,
+  options?: { readonly onLocaleChanged?: (locale: string) => void },
 ): () => void {
   const onStateChanged = (state: unknown) => broadcastToWindows(IPC_EVENTS.connectionState, state);
   const onNotice = (frame: unknown) => broadcastToWindows(IPC_EVENTS.noticeFrame, frame);
@@ -142,6 +143,7 @@ export function registerVerdorIpc(
       onPreferencesUpdated: () => {
         void notifications?.handlePreferencesUpdated();
       },
+      onLocaleChanged: options?.onLocaleChanged,
     }),
     ...registerShellIpc(manager),
     ...registerSessionIpc(manager),

@@ -8,6 +8,7 @@
 
 import type { ApprovalPendingNotice__Output } from './gen/verdor/core/v1/ApprovalPendingNotice';
 import type { NoticeFrame__Output } from './gen/verdor/core/v1/NoticeFrame';
+import { resolveLocale, type SupportedLocale } from './i18n/index';
 import type {
   NotificationCategoryKey,
   NotificationFocusContext,
@@ -61,6 +62,8 @@ export interface NormalizedNotificationPayload {
   readonly actions: readonly NotificationActionButton[];
   /** 是否在锁屏隐私保护态下生成。 */
   readonly maskedForLockScreen: boolean;
+  /** 可选生成该载荷时使用的规范语言（供防洪摘要复用同语种）。 */
+  readonly locale?: SupportedLocale;
 }
 
 /** 同会话或同键通知防抖合并时间窗口（毫秒）。 */
@@ -140,10 +143,229 @@ export function isQuickApprovalAllowed(
 // 导出 NoticeFrame 归一化与脱敏构造
 // ==============================
 
+/** 通知策略文案键（与 `notifications.json` 中 `policy.*` 叶子键一一对应）。 */
+export type NotificationPolicyMessageKey =
+  | 'approval.titleElicitation'
+  | 'approval.titleExpandsScope'
+  | 'approval.titleWithTool'
+  | 'approval.titleDefault'
+  | 'approval.titleLocked'
+  | 'approval.summaryFallback'
+  | 'approval.bodyLocked'
+  | 'approval.bodyHidden'
+  | 'approval.actionDeny'
+  | 'approval.actionOpen'
+  | 'approval.actionApproveOnce'
+  | 'pluginApproval.titleLocked'
+  | 'pluginApproval.titleWithPlugin'
+  | 'pluginApproval.pluginFallback'
+  | 'pluginApproval.summaryFallback'
+  | 'pluginApproval.bodyLocked'
+  | 'pluginApproval.bodyHidden'
+  | 'decision.sessionFallback'
+  | 'decision.titleLocked'
+  | 'decision.titleWaiting'
+  | 'decision.bodyLocked'
+  | 'decision.bodyHidden'
+  | 'decision.actionReply'
+  | 'turn.interruptedRestart'
+  | 'turn.interruptedShutdown'
+  | 'turn.completedTitleLocked'
+  | 'turn.completedTitle'
+  | 'turn.completedBodyLocked'
+  | 'turn.completedBodyHidden'
+  | 'turn.completedAction'
+  | 'turn.failedTitleLocked'
+  | 'turn.failedTitle'
+  | 'turn.failedBodyLocked'
+  | 'turn.failedBodyHidden'
+  | 'backgroundTask.titleFallback'
+  | 'backgroundTask.titleLocked'
+  | 'backgroundTask.titleFailed'
+  | 'backgroundTask.titleDone'
+  | 'backgroundTask.bodyLocked'
+  | 'backgroundTask.bodyFailed'
+  | 'backgroundTask.bodyDone'
+  | 'automation.titleFallback'
+  | 'automation.titleLocked'
+  | 'automation.titleFailed'
+  | 'automation.titleDone'
+  | 'automation.bodyLocked'
+  | 'automation.bodyFailed'
+  | 'automation.bodyDone'
+  | 'quota.agentFallback'
+  | 'quota.labelWithAccount'
+  | 'quota.titleLocked'
+  | 'quota.titleCritical'
+  | 'quota.titleWarning'
+  | 'quota.bodyLocked'
+  | 'quota.bodyUsage'
+  | 'quota.actionUsage'
+  | 'burst.title'
+  | 'burst.bodyLocked'
+  | 'burst.bodyNormal'
+  | 'burst.actionOpen';
+
+/** 可选外部词典翻译回调（主进程/渲染层可透传 `notifications:policy.*` 词典解析）。 */
+export type NotificationPolicyTranslator = (
+  key: NotificationPolicyMessageKey,
+  params?: Record<string, string | number>,
+) => string;
+
+const POLICY_MESSAGES: Record<
+  SupportedLocale,
+  Record<NotificationPolicyMessageKey, string>
+> = {
+  'zh-CN': {
+    'approval.titleElicitation': '需要你补充信息',
+    'approval.titleExpandsScope': '需要主窗口审阅 · 扩展项目访问范围',
+    'approval.titleWithTool': '需要你的确认 · {{toolName}}',
+    'approval.titleDefault': '需要你的确认',
+    'approval.titleLocked': '有一项操作等待确认',
+    'approval.summaryFallback': '有一项待处理操作',
+    'approval.bodyLocked': '解锁屏幕后查看对话与操作详情',
+    'approval.bodyHidden': '点击查看待确认操作详情',
+    'approval.actionDeny': '拒绝',
+    'approval.actionOpen': '查看详情',
+    'approval.actionApproveOnce': '允许一次',
+    'pluginApproval.titleLocked': '有一项操作等待确认',
+    'pluginApproval.titleWithPlugin': '需要你的确认 · {{pluginName}}',
+    'pluginApproval.pluginFallback': '插件操作',
+    'pluginApproval.summaryFallback': '插件请求执行受控操作',
+    'pluginApproval.bodyLocked': '解锁屏幕后查看操作详情',
+    'pluginApproval.bodyHidden': '点击查看插件待确认详情',
+    'decision.sessionFallback': '当前对话',
+    'decision.titleLocked': '有一个问题等待回复',
+    'decision.titleWaiting': '等待你的回答 · {{sessionTitle}}',
+    'decision.bodyLocked': '解锁屏幕后查看问题详情',
+    'decision.bodyHidden': '点击打开对话回复问题',
+    'decision.actionReply': '前往回复',
+    'turn.interruptedRestart': '上次回复因服务重启而中断，点击查看并重试',
+    'turn.interruptedShutdown': '上次回复因服务关闭而中断，点击查看并重试',
+    'turn.completedTitleLocked': '幽篁有新动态',
+    'turn.completedTitle': '{{sessionTitle}} · 已完成',
+    'turn.completedBodyLocked': '解锁屏幕后查看完整回复',
+    'turn.completedBodyHidden': '点击打开对话查看完整回复',
+    'turn.completedAction': '查看对话',
+    'turn.failedTitleLocked': '幽篁有异常提醒',
+    'turn.failedTitle': '{{sessionTitle}} · 执行出错',
+    'turn.failedBodyLocked': '解锁屏幕后查看运行详情',
+    'turn.failedBodyHidden': '对话运行中断，点击查看详情并重试',
+    'backgroundTask.titleFallback': '后台任务',
+    'backgroundTask.titleLocked': '幽篁有新动态',
+    'backgroundTask.titleFailed': '{{taskTitle}} · 执行失败',
+    'backgroundTask.titleDone': '{{taskTitle}} · 已完成',
+    'backgroundTask.bodyLocked': '解锁屏幕后查看任务结果',
+    'backgroundTask.bodyFailed': '后台命令异常退出，点击查看终端输出',
+    'backgroundTask.bodyDone': '后台命令已运行结束，点击查看结果',
+    'automation.titleFallback': '定时任务',
+    'automation.titleLocked': '幽篁有新动态',
+    'automation.titleFailed': '{{scheduleTitle}} · 运行失败',
+    'automation.titleDone': '{{scheduleTitle}} · 已运行完成',
+    'automation.bodyLocked': '解锁屏幕后查看定时任务结果',
+    'automation.bodyFailed': '自动化计划未能正常完成，点击查看执行记录',
+    'automation.bodyDone': '自动化计划已完成本次运行，点击查看结果',
+    'quota.agentFallback': '智能体',
+    'quota.labelWithAccount': '{{name}}（{{account}}）',
+    'quota.titleLocked': '幽篁有额度提醒',
+    'quota.titleCritical': '{{label}} · 额度即将耗尽',
+    'quota.titleWarning': '{{label}} · 额度接近上限',
+    'quota.bodyLocked': '解锁屏幕后查看剩余额度详情',
+    'quota.bodyUsage': '当前周期已使用 {{pct}}%，点击查看用量与重置时间',
+    'quota.actionUsage': '查看用量',
+    'burst.title': '幽篁有 {{count}} 条新的动态',
+    'burst.bodyLocked': '解锁屏幕后查看最新对话与任务进度',
+    'burst.bodyNormal': '近期有多个后台任务或对话状态更新，点击返回幽篁集中查看',
+    'burst.actionOpen': '打开幽篁',
+  },
+  'en-US': {
+    'approval.titleElicitation': 'More information needed',
+    'approval.titleExpandsScope': 'Main window review required · Expanded project access',
+    'approval.titleWithTool': 'Confirmation needed · {{toolName}}',
+    'approval.titleDefault': 'Confirmation needed',
+    'approval.titleLocked': 'An action is awaiting confirmation',
+    'approval.summaryFallback': 'There is a pending action',
+    'approval.bodyLocked': 'Unlock your screen to view conversation and action details',
+    'approval.bodyHidden': 'Click to view pending confirmation details',
+    'approval.actionDeny': 'Deny',
+    'approval.actionOpen': 'View Details',
+    'approval.actionApproveOnce': 'Allow Once',
+    'pluginApproval.titleLocked': 'An action is awaiting confirmation',
+    'pluginApproval.titleWithPlugin': 'Confirmation needed · {{pluginName}}',
+    'pluginApproval.pluginFallback': 'Plugin Action',
+    'pluginApproval.summaryFallback': 'Plugin requested to run a controlled action',
+    'pluginApproval.bodyLocked': 'Unlock your screen to view action details',
+    'pluginApproval.bodyHidden': 'Click to view plugin confirmation details',
+    'decision.sessionFallback': 'Current Conversation',
+    'decision.titleLocked': 'A question is waiting for your reply',
+    'decision.titleWaiting': 'Waiting for your reply · {{sessionTitle}}',
+    'decision.bodyLocked': 'Unlock your screen to view question details',
+    'decision.bodyHidden': 'Click to open the conversation and reply',
+    'decision.actionReply': 'Reply',
+    'turn.interruptedRestart': 'Previous reply was interrupted by a service restart. Click to view and retry',
+    'turn.interruptedShutdown': 'Previous reply was interrupted by a service shutdown. Click to view and retry',
+    'turn.completedTitleLocked': 'New activity in Verdor',
+    'turn.completedTitle': '{{sessionTitle}} · Completed',
+    'turn.completedBodyLocked': 'Unlock your screen to view the full reply',
+    'turn.completedBodyHidden': 'Click to open the conversation and view the full reply',
+    'turn.completedAction': 'View Conversation',
+    'turn.failedTitleLocked': 'Alert from Verdor',
+    'turn.failedTitle': '{{sessionTitle}} · Failed',
+    'turn.failedBodyLocked': 'Unlock your screen to view run details',
+    'turn.failedBodyHidden': 'Conversation run interrupted. Click to view details and retry',
+    'backgroundTask.titleFallback': 'Background Task',
+    'backgroundTask.titleLocked': 'New activity in Verdor',
+    'backgroundTask.titleFailed': '{{taskTitle}} · Failed',
+    'backgroundTask.titleDone': '{{taskTitle}} · Completed',
+    'backgroundTask.bodyLocked': 'Unlock your screen to view task results',
+    'backgroundTask.bodyFailed': 'Background command exited with an error. Click to view terminal output',
+    'backgroundTask.bodyDone': 'Background command finished. Click to view results',
+    'automation.titleFallback': 'Scheduled Task',
+    'automation.titleLocked': 'New activity in Verdor',
+    'automation.titleFailed': '{{scheduleTitle}} · Run Failed',
+    'automation.titleDone': '{{scheduleTitle}} · Run Completed',
+    'automation.bodyLocked': 'Unlock your screen to view scheduled task results',
+    'automation.bodyFailed': 'Automation schedule did not finish normally. Click to view run history',
+    'automation.bodyDone': 'Automation schedule finished this run. Click to view results',
+    'quota.agentFallback': 'Assistant',
+    'quota.labelWithAccount': '{{name}} ({{account}})',
+    'quota.titleLocked': 'Quota alert from Verdor',
+    'quota.titleCritical': '{{label}} · Quota almost exhausted',
+    'quota.titleWarning': '{{label}} · Approaching quota limit',
+    'quota.bodyLocked': 'Unlock your screen to view remaining quota details',
+    'quota.bodyUsage': '{{pct}}% used in current window. Click to view usage and reset time',
+    'quota.actionUsage': 'View Usage',
+    'burst.title': '{{count}} new updates in Verdor',
+    'burst.bodyLocked': 'Unlock your screen to view recent conversations and task progress',
+    'burst.bodyNormal': 'Multiple background tasks or conversations were updated recently. Click to open Verdor',
+    'burst.actionOpen': 'Open Verdor',
+  },
+};
+
+function renderPolicyText(
+  locale: SupportedLocale,
+  key: NotificationPolicyMessageKey,
+  params?: Record<string, string | number>,
+  translate?: NotificationPolicyTranslator,
+): string {
+  if (translate) {
+    return translate(key, params);
+  }
+  const template = POLICY_MESSAGES[locale][key];
+  if (!params) return template;
+  return template.replace(/\{\{\s*([a-zA-Z0-9_.-]+)\s*\}\}/g, (_, name: string) =>
+    params[name] !== undefined ? String(params[name]) : '',
+  );
+}
+
 export interface BuildNoticeContext {
   readonly nodeId?: string;
   readonly prefs: NotificationPreferences;
   readonly isLocked: boolean;
+  /** 可选目标输出语言，默认 `'zh-CN'` 保持向后兼容。 */
+  readonly locale?: SupportedLocale | string;
+  /** 可选外部翻译函数（优先从 `notifications:policy.*` 读取）。 */
+  readonly translate?: NotificationPolicyTranslator;
   /** 可选查询后台任务启动时间戳（用于过滤 `< 5s` 的瞬时正常命令结束）。 */
   readonly getBackgroundTaskStartedMs?: (taskId: string) => number | undefined;
   /** 可选当前时间戳（单测注入用）。 */
@@ -160,6 +382,10 @@ export function buildNotificationFromNotice(
   const { prefs, isLocked } = ctx;
   if (!prefs.enabled) return null;
 
+  const locale: SupportedLocale = ctx.locale ? resolveLocale(ctx.locale) : 'zh-CN';
+  const msg = (key: NotificationPolicyMessageKey, params?: Record<string, string | number>) =>
+    renderPolicyText(locale, key, params, ctx.translate);
+
   const maskForLock = isLocked && prefs.hideContentWhenLocked;
   const showPreview = !maskForLock && prefs.showMessagePreview;
   const nodeId = ctx.nodeId || undefined;
@@ -172,19 +398,22 @@ export function buildNotificationFromNotice(
       const canQuick = !maskForLock && isQuickApprovalAllowed(n);
       const isElicitation = (n.interactionKind ?? '').trim().toLowerCase() === 'elicitation';
       const titleBase = isElicitation
-        ? '需要你补充信息'
+        ? msg('approval.titleElicitation')
         : n.expandsParentScope
-          ? '需要主窗口审阅 · 扩展项目访问范围'
+          ? msg('approval.titleExpandsScope')
           : n.toolName
-            ? `需要你的确认 · ${truncateText(n.toolName, 36)}`
-            : '需要你的确认';
-      const rawSummary = truncateText(n.summary || n.originTitle || '有一项待处理操作', 120);
-      const title = maskForLock ? '有一项操作等待确认' : titleBase;
+            ? msg('approval.titleWithTool', { toolName: truncateText(n.toolName, 36) })
+            : msg('approval.titleDefault');
+      const rawSummary = truncateText(
+        n.summary || n.originTitle || msg('approval.summaryFallback'),
+        120,
+      );
+      const title = maskForLock ? msg('approval.titleLocked') : titleBase;
       const body = maskForLock
-        ? '解锁屏幕后查看对话与操作详情'
+        ? msg('approval.bodyLocked')
         : showPreview
           ? rawSummary
-          : '点击查看待确认操作详情';
+          : msg('approval.bodyHidden');
 
       return {
         notificationKey: `approval:${n.approvalId}`,
@@ -200,12 +429,13 @@ export function buildNotificationFromNotice(
         canQuickApprove: canQuick,
         actions: canQuick
           ? [
-              { id: 'deny', label: '拒绝', style: 'danger' },
-              { id: 'open', label: '查看详情', style: 'default' },
-              { id: 'approve_once', label: '允许一次', style: 'primary' },
+              { id: 'deny', label: msg('approval.actionDeny'), style: 'danger' },
+              { id: 'open', label: msg('approval.actionOpen'), style: 'default' },
+              { id: 'approve_once', label: msg('approval.actionApproveOnce'), style: 'primary' },
             ]
-          : [{ id: 'open', label: '查看详情', style: 'primary' }],
+          : [{ id: 'open', label: msg('approval.actionOpen'), style: 'primary' }],
         maskedForLockScreen: maskForLock,
+        locale,
       };
     }
 
@@ -213,16 +443,26 @@ export function buildNotificationFromNotice(
       const approval = frame.pluginActionApproval?.approval;
       if (!approval || !prefs.categories.approvalPending || !approval.approvalId) return null;
       const title = maskForLock
-        ? '有一项操作等待确认'
-        : `需要你的确认 · ${truncateText(approval.pluginDisplayName || approval.pluginId || '插件操作', 36)}`;
+        ? msg('pluginApproval.titleLocked')
+        : msg('pluginApproval.titleWithPlugin', {
+            pluginName: truncateText(
+              approval.pluginDisplayName ||
+                approval.pluginId ||
+                msg('pluginApproval.pluginFallback'),
+              36,
+            ),
+          });
       const body = maskForLock
-        ? '解锁屏幕后查看操作详情'
+        ? msg('pluginApproval.bodyLocked')
         : showPreview
           ? truncateText(
-              approval.targetSummary || approval.reason || approval.actionKind || '插件请求执行受控操作',
+              approval.targetSummary ||
+                approval.reason ||
+                approval.actionKind ||
+                msg('pluginApproval.summaryFallback'),
               120,
             )
-          : '点击查看插件待确认详情';
+          : msg('pluginApproval.bodyHidden');
       return {
         notificationKey: `plugin-approval:${approval.approvalId}`,
         category: 'approvalPending',
@@ -233,8 +473,9 @@ export function buildNotificationFromNotice(
         groupId: 'verdor:approvals',
         nodeId,
         canQuickApprove: false,
-        actions: [{ id: 'open', label: '查看详情', style: 'primary' }],
+        actions: [{ id: 'open', label: msg('approval.actionOpen'), style: 'primary' }],
         maskedForLockScreen: maskForLock,
+        locale,
       };
     }
 
@@ -252,7 +493,7 @@ export function buildNotificationFromNotice(
       const waitingForDecision = Boolean(
         (n as { waitingForDecision?: boolean }).waitingForDecision,
       );
-      const sessionTitle = truncateText(n.title || '当前对话', 42);
+      const sessionTitle = truncateText(n.title || msg('decision.sessionFallback'), 42);
       const preview = truncateText(
         (n as { previewSummary?: string }).previewSummary ?? '',
         120,
@@ -266,18 +507,21 @@ export function buildNotificationFromNotice(
           category: 'approvalPending',
           priority: 'high',
           level: 'warning',
-          title: maskForLock ? '有一个问题等待回复' : `等待你的回答 · ${sessionTitle}`,
+          title: maskForLock
+            ? msg('decision.titleLocked')
+            : msg('decision.titleWaiting', { sessionTitle }),
           body: maskForLock
-            ? '解锁屏幕后查看问题详情'
+            ? msg('decision.bodyLocked')
             : showPreview && preview
               ? preview
-              : '点击打开对话回复问题',
+              : msg('decision.bodyHidden'),
           groupId: n.sessionId ? `session:${n.sessionId}` : 'verdor:approvals',
           nodeId,
           sessionId: n.sessionId || undefined,
           canQuickApprove: false,
-          actions: [{ id: 'open', label: '前往回复', style: 'primary' }],
+          actions: [{ id: 'open', label: msg('decision.actionReply'), style: 'primary' }],
           maskedForLockScreen: maskForLock,
+          locale,
         };
       }
 
@@ -287,9 +531,9 @@ export function buildNotificationFromNotice(
       const rawErrSummary = String((n as { errorSummary?: string }).errorSummary ?? '').trim();
       const lowerErrSummary = rawErrSummary.toLowerCase();
       const normalizedErrSummary = lowerErrSummary.includes('daemon_restarted_interrupted')
-        ? '上次回复因服务重启而中断，点击查看并重试'
+        ? msg('turn.interruptedRestart')
         : lowerErrSummary.includes('daemon_shutdown_interrupted')
-          ? '上次回复因服务关闭而中断，点击查看并重试'
+          ? msg('turn.interruptedShutdown')
           : rawErrSummary;
       const errSummary = truncateText(normalizedErrSummary, 120);
 
@@ -299,18 +543,21 @@ export function buildNotificationFromNotice(
           category: 'turnCompleted',
           priority: 'normal',
           level: 'success',
-          title: maskForLock ? '幽篁有新动态' : `${sessionTitle} · 已完成`,
+          title: maskForLock
+            ? msg('turn.completedTitleLocked')
+            : msg('turn.completedTitle', { sessionTitle }),
           body: maskForLock
-            ? '解锁屏幕后查看完整回复'
+            ? msg('turn.completedBodyLocked')
             : showPreview && preview
               ? preview
-              : '点击打开对话查看完整回复',
+              : msg('turn.completedBodyHidden'),
           groupId: n.sessionId ? `session:${n.sessionId}` : 'verdor:sessions',
           nodeId,
           sessionId: n.sessionId || undefined,
           canQuickApprove: false,
-          actions: [{ id: 'open', label: '查看对话', style: 'primary' }],
+          actions: [{ id: 'open', label: msg('turn.completedAction'), style: 'primary' }],
           maskedForLockScreen: maskForLock,
+          locale,
         };
       }
 
@@ -319,18 +566,21 @@ export function buildNotificationFromNotice(
         category: 'turnFailed',
         priority: 'high',
         level: 'error',
-        title: maskForLock ? '幽篁有异常提醒' : `${sessionTitle} · 执行出错`,
+        title: maskForLock
+          ? msg('turn.failedTitleLocked')
+          : msg('turn.failedTitle', { sessionTitle }),
         body: maskForLock
-          ? '解锁屏幕后查看运行详情'
+          ? msg('turn.failedBodyLocked')
           : showPreview && errSummary
             ? errSummary
-            : '对话运行中断，点击查看详情并重试',
+            : msg('turn.failedBodyHidden'),
         groupId: n.sessionId ? `session:${n.sessionId}` : 'verdor:sessions',
         nodeId,
         sessionId: n.sessionId || undefined,
         canQuickApprove: false,
-        actions: [{ id: 'open', label: '查看详情', style: 'primary' }],
+        actions: [{ id: 'open', label: msg('approval.actionOpen'), style: 'primary' }],
         maskedForLockScreen: maskForLock,
+        locale,
       };
     }
 
@@ -349,28 +599,29 @@ export function buildNotificationFromNotice(
         }
       }
 
-      const taskTitle = truncateText(n.title || '后台任务', 42);
+      const taskTitle = truncateText(n.title || msg('backgroundTask.titleFallback'), 42);
       return {
         notificationKey: `backgroundTask:${nodeId ?? 'local'}:${n.taskId}`,
         category: 'backgroundTask',
         priority: isFailed ? 'high' : 'normal',
         level: isFailed ? 'error' : 'success',
         title: maskForLock
-          ? '幽篁有新动态'
+          ? msg('backgroundTask.titleLocked')
           : isFailed
-            ? `${taskTitle} · 执行失败`
-            : `${taskTitle} · 已完成`,
+            ? msg('backgroundTask.titleFailed', { taskTitle })
+            : msg('backgroundTask.titleDone', { taskTitle }),
         body: maskForLock
-          ? '解锁屏幕后查看任务结果'
+          ? msg('backgroundTask.bodyLocked')
           : isFailed
-            ? '后台命令异常退出，点击查看终端输出'
-            : '后台命令已运行结束，点击查看结果',
+            ? msg('backgroundTask.bodyFailed')
+            : msg('backgroundTask.bodyDone'),
         groupId: n.sessionId ? `session:${n.sessionId}` : 'verdor:tasks',
         nodeId,
         sessionId: n.sessionId || undefined,
         canQuickApprove: false,
-        actions: [{ id: 'open', label: '查看详情', style: 'primary' }],
+        actions: [{ id: 'open', label: msg('approval.actionOpen'), style: 'primary' }],
         maskedForLockScreen: maskForLock,
+        locale,
       };
     }
 
@@ -383,7 +634,7 @@ export function buildNotificationFromNotice(
       if (!isSucceeded && !isFailed) return null;
 
       const scheduleTitle = truncateText(
-        (n as { scheduleTitle?: string }).scheduleTitle || '定时任务',
+        (n as { scheduleTitle?: string }).scheduleTitle || msg('automation.titleFallback'),
         42,
       );
       const sessionId = ((n as { sessionId?: string }).sessionId ?? '').trim() || undefined;
@@ -393,21 +644,22 @@ export function buildNotificationFromNotice(
         priority: isFailed ? 'high' : 'normal',
         level: isFailed ? 'error' : 'info',
         title: maskForLock
-          ? '幽篁有新动态'
+          ? msg('automation.titleLocked')
           : isFailed
-            ? `${scheduleTitle} · 运行失败`
-            : `${scheduleTitle} · 已运行完成`,
+            ? msg('automation.titleFailed', { scheduleTitle })
+            : msg('automation.titleDone', { scheduleTitle }),
         body: maskForLock
-          ? '解锁屏幕后查看定时任务结果'
+          ? msg('automation.bodyLocked')
           : isFailed
-            ? '自动化计划未能正常完成，点击查看执行记录'
-            : '自动化计划已完成本次运行，点击查看结果',
+            ? msg('automation.bodyFailed')
+            : msg('automation.bodyDone'),
         groupId: 'verdor:automation',
         nodeId,
         sessionId,
         canQuickApprove: false,
-        actions: [{ id: 'open', label: '查看详情', style: 'primary' }],
+        actions: [{ id: 'open', label: msg('approval.actionOpen'), style: 'primary' }],
         maskedForLockScreen: maskForLock,
+        locale,
       };
     }
 
@@ -418,8 +670,11 @@ export function buildNotificationFromNotice(
       const pct = Math.max(0, Math.min(100, Math.round(n.usedPercent || 0)));
       const label = truncateText(
         n.accountLabel
-          ? `${n.displayName || n.providerId}（${n.accountLabel}）`
-          : n.displayName || n.providerId || '智能体',
+          ? msg('quota.labelWithAccount', {
+              name: n.displayName || n.providerId,
+              account: n.accountLabel,
+            })
+          : n.displayName || n.providerId || msg('quota.agentFallback'),
         48,
       );
       return {
@@ -428,19 +683,20 @@ export function buildNotificationFromNotice(
         priority: isCritical ? 'high' : 'normal',
         level: isCritical ? 'error' : 'warning',
         title: maskForLock
-          ? '幽篁有额度提醒'
+          ? msg('quota.titleLocked')
           : isCritical
-            ? `${label} · 额度即将耗尽`
-            : `${label} · 额度接近上限`,
+            ? msg('quota.titleCritical', { label })
+            : msg('quota.titleWarning', { label }),
         body: maskForLock
-          ? '解锁屏幕后查看剩余额度详情'
-          : `当前周期已使用 ${pct}%，点击查看用量与重置时间`,
+          ? msg('quota.bodyLocked')
+          : msg('quota.bodyUsage', { pct }),
         groupId: 'verdor:quota',
         nodeId,
         route: nodeId ? `/nodes/${encodeURIComponent(nodeId)}/usage` : '/usage',
         canQuickApprove: false,
-        actions: [{ id: 'open', label: '查看用量', style: 'primary' }],
+        actions: [{ id: 'open', label: msg('quota.actionUsage'), style: 'primary' }],
         maskedForLockScreen: maskForLock,
+        locale,
       };
     }
 
@@ -494,6 +750,10 @@ export class NotificationFloodGuard {
   public evaluate(
     payload: NormalizedNotificationPayload,
     nowMs = Date.now(),
+    options?: {
+      readonly locale?: SupportedLocale | string;
+      readonly translate?: NotificationPolicyTranslator;
+    },
   ): FloodDecision {
     // 审批类不参与突发折叠，但保留按键去重覆写语义
     if (payload.category === 'approvalPending') {
@@ -524,20 +784,26 @@ export class NotificationFloodGuard {
 
     if (this.nonApprovalTimestamps.length >= NOTIFICATION_BURST_LIMIT) {
       this.collapsedOverflowCount += 1;
+      const locale: SupportedLocale = options?.locale
+        ? resolveLocale(options.locale)
+        : payload.locale ?? 'zh-CN';
+      const msg = (key: NotificationPolicyMessageKey, params?: Record<string, string | number>) =>
+        renderPolicyText(locale, key, params, options?.translate);
       const summaryPayload: NormalizedNotificationPayload = {
         notificationKey: 'burst:summary',
         category: payload.category,
         priority: 'normal',
         level: 'info',
-        title: `幽篁有 ${this.collapsedOverflowCount} 条新的动态`,
+        title: msg('burst.title', { count: this.collapsedOverflowCount }),
         body: payload.maskedForLockScreen
-          ? '解锁屏幕后查看最新对话与任务进度'
-          : '近期有多个后台任务或对话状态更新，点击返回幽篁集中查看',
+          ? msg('burst.bodyLocked')
+          : msg('burst.bodyNormal'),
         groupId: 'verdor:summary',
         nodeId: payload.nodeId,
         canQuickApprove: false,
-        actions: [{ id: 'open', label: '打开幽篁', style: 'primary' }],
+        actions: [{ id: 'open', label: msg('burst.actionOpen'), style: 'primary' }],
         maskedForLockScreen: payload.maskedForLockScreen,
+        locale,
       };
       return { action: 'collapse_summary', payload: summaryPayload };
     }

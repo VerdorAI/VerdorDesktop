@@ -35,6 +35,8 @@ export const VERDOR_METADATA_KEYS = {
   clientKind: 'x-verdor-client-kind',
   /** 客户端持久化唯一标识请求头键名（对应 `DesktopPreferences.clientId`）。 */
   clientId: 'x-verdor-client-id',
+  /** 客户端当前生效界面语言标识请求头键名（BCP-47，如 `'zh-CN'` / `'en-US'`）。 */
+  clientLocale: 'x-verdor-locale',
 } as const;
 
 /**

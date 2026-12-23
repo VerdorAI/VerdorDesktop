@@ -198,4 +198,6 @@ export interface PluginStoreState {
   ) => Promise<GetPluginSecretStatusResult>;
   /** 原子写入或清除插件声明的 `secret:<key>` 隔离凭据（Write-Only）。 */
   setPluginSecrets: (req: SetPluginSecretsInput) => Promise<SetPluginSecretsResult>;
+  /** 界面语言热切换后清空 SDUI 视图缓存并递增插件刷新序号。 */
+  invalidateViewsForLocaleChange?: () => void;
 }

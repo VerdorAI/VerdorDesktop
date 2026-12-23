@@ -41,6 +41,10 @@ export const IPC_INVOKE = {
   preferencesGet: 'verdor:preferences:get',
   /** 桌面配置与档案：增量更新并持久化桌面本地 UI 偏好配置。 */
   preferencesUpdate: 'verdor:preferences:update',
+  /** 应用国际化：切换主进程语言、重建原生菜单/托盘并更新出站 `x-verdor-locale` 请求头。 */
+  appSetLocale: 'verdor:app:set-locale',
+  /** 应用国际化：读取操作系统当前语言（Electron `app.getLocale()`）。 */
+  appGetSystemLocale: 'verdor:app:get-system-locale',
   /** 桌面配置与档案：打开原生系统目录选择对话框并返回所选路径。 */
   dialogSelectDirectory: 'verdor:dialog:select-directory',
   /** 桌面配置与档案：打开原生系统单文件选择对话框并返回所选文件路径（用于临时查看外部文件）。 */

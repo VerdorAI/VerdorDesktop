@@ -1,0 +1,416 @@
+{
+  "app": {
+    "name": "幽篁",
+    "windowTitle": "幽篁 · Verdor"
+  },
+  "actions": {
+    "save": "保存",
+    "cancel": "取消",
+    "delete": "删除",
+    "retry": "重试",
+    "refresh": "刷新",
+    "close": "关闭",
+    "confirm": "确认",
+    "reset": "复位",
+    "copy": "复制",
+    "copied": "已复制",
+    "clear": "清空",
+    "add": "添加",
+    "expand": "展开",
+    "collapse": "收起",
+    "expandAll": "展开全部",
+    "open": "打开",
+    "edit": "编辑",
+    "remove": "移除",
+    "create": "新建",
+    "search": "搜索",
+    "searchPlaceholder": "搜索…",
+    "clearSearch": "清空搜索",
+    "clearFilter": "清空筛选",
+    "closeDialog": "关闭弹窗",
+    "closeDrawer": "关闭抽屉"
+  },
+  "states": {
+    "loading": "加载中…",
+    "empty": "暂无内容",
+    "noData": "暂无数据",
+    "ready": "已就绪",
+    "disabled": "已停用"
+  },
+  "codeBlock": {
+    "lineCount": "{{count}} 行",
+    "generating": "生成中…",
+    "wrapLines": "自动换行",
+    "enableWrap": "开启自动换行",
+    "disableWrap": "取消自动换行",
+    "copyCode": "复制代码",
+    "collapseRestoreScroll": "收起代码（恢复滚动）",
+    "expandAllLines": "展开全部（共 {{count}} 行）",
+    "collapseLongBlock": "收起长代码块",
+    "expandRemainingLines": "展开剩余 {{hidden}} 行（共 {{total}} 行）",
+    "quoteLinesToChat": "引用 L{{start}}–L{{end}} 到对话"
+  },
+  "diff": {
+    "defaultTitle": "变更差异",
+    "preparingView": "正在准备差异视图…",
+    "emptyDiff": "暂无可展示的代码差异",
+    "viewModeGroup": "差异视图模式",
+    "unifiedView": "统一视图",
+    "splitView": "双栏对比",
+    "conflictHeader": "冲突 #{{index}} · L{{start}}–L{{end}}（{{current}} ↔ {{incoming}}）",
+    "acceptCurrent": "采用当前变更",
+    "acceptIncoming": "采用传入变更",
+    "acceptBoth": "保留双方变更",
+    "annotateAction": "{{label}} · 批注",
+    "flipStatAria": "新增 {{added}} 行，删除 {{removed}} 行，点击查看差异",
+    "pierre": {
+      "unmodifiedLines": "展开 {count} 行未改动代码",
+      "unknownUnmodifiedLines": "此处可能有更多未改动代码",
+      "loadingUnchangedLines": "正在加载未改动代码…",
+      "failedToLoadUnchangedLines": "加载未改动代码失败",
+      "expandAll": "全部展开",
+      "expandLine": "展开整行",
+      "noNewlineAtEndOfFile": "文件末尾没有换行符",
+      "acceptCurrentChange": "采用当前变更",
+      "acceptIncomingChange": "采用传入变更",
+      "acceptBoth": "保留双方变更"
+    }
+  },
+  "mermaid": {
+    "emptyError": "Mermaid 图表内容为空",
+    "invalidSvgError": "Pele 返回了非法的 SVG 片段",
+    "drawing": "绘制中…",
+    "waitingSyntaxClose": "（等待语法闭合…）",
+    "diagramTab": "图表",
+    "sourceTab": "源码",
+    "fullscreenAria": "全屏查看图表",
+    "fullscreenTitle": "全屏查看",
+    "exportSvg": "导出 SVG",
+    "copySourceAria": "复制 Mermaid 源码",
+    "copySourceTitle": "复制源码",
+    "parseFallback": "Mermaid 图表暂无法解析，已回退展示源码：{{message}}",
+    "drawingDiagram": "正在绘制图表…",
+    "renderingOffline": "正在离线渲染图表…",
+    "previewTitle": "Mermaid 图表预览",
+    "zoomOutAria": "缩小图表",
+    "zoomOut": "缩小",
+    "zoomInAria": "放大图表",
+    "zoomIn": "放大",
+    "resetViewAria": "重置视图",
+    "resetViewTitle": "重置缩放与位置",
+    "closeFullscreenAria": "关闭全屏预览"
+  },
+  "deviceScope": {
+    "defaultPopoverTitle": "当前正在配置的设备",
+    "defaultSwitchToastPrefix": "已切换配置对象至",
+    "disconnected": "未连接设备",
+    "localDevice": "本机设备",
+    "remoteDevice": "远端设备",
+    "roleLocal": "本机",
+    "roleRemote": "远端",
+    "switchedLocalToast": "{{prefix}}本机设备",
+    "switchedRemoteToast": "{{prefix}}「{{name}}」",
+    "connectLocalFailed": "未能连接本机服务，请前往「设备与连接」检查状态",
+    "connectRemoteFailed": "无法连接「{{name}}」，请前往「设备与连接」检查配置",
+    "finishConnectInDevices": "请在「设备与连接」中完成「{{name}}」连接",
+    "triggerAria": "当前配置设备：{{label}}{{roleSuffix}}，点击切换",
+    "triggerRoleSuffix": "（{{role}}）",
+    "localServicePersistent": "本机服务 · 后台常驻",
+    "localServiceEphemeral": "本机服务 · 随应用运行",
+    "noOtherDevices": "暂无其他可切换的设备",
+    "manageOrAdd": "管理或添加设备…",
+    "transportSsh": "远端 · SSH 隧道",
+    "transportHttps": "远端 · HTTPS 直连",
+    "transportRelay": "远端 · 加密中继"
+  },
+  "keyValue": {
+    "copyFieldValue": "复制该字段值"
+  },
+  "quitGuard": {
+    "quittingTitle": "正在退出幽篁…",
+    "confirmTitle": "再次按下或长按退出幽篁",
+    "quittingSubtitle": "即将安全关闭",
+    "confirmSubtitle": "长按蓄满或再按一次确认 · Esc 取消"
+  },
+  "statusIndicator": {
+    "connected": "已连接",
+    "connecting": "连接中",
+    "warning": "需要注意",
+    "error": "异常",
+    "idle": "空闲"
+  },
+  "toast": {
+    "dismiss": "关闭通知",
+    "regionAria": "系统通知"
+  },
+  "ui": {
+    "chart": {
+      "total": "合计",
+      "turnCount": "{{count}} 轮"
+    },
+    "command": {
+      "title": "命令面板",
+      "description": "搜索会话、文件或快捷命令"
+    },
+    "fileTree": {
+      "workspaceFilesAria": "工作区文件"
+    },
+    "reviewEditor": {
+      "ariaLabel": "编辑审阅批注",
+      "placeholder": "输入审阅批注内容…（⌘/Ctrl + Enter 保存）",
+      "emptyError": "批注内容不能为空，可继续修改或直接移除",
+      "removeThis": "移除此批注"
+    },
+    "inlineTitle": {
+      "placeholder": "输入对话标题",
+      "ariaLabel": "编辑对话标题"
+    },
+    "localFileMenu": {
+      "moreActions": "更多本地打开方式",
+      "openWithDefaultApp": "使用系统默认应用打开"
+    },
+    "reasoning": {
+      "thinking": "思考中",
+      "thought": "已思考"
+    },
+    "tagChips": {
+      "placeholder": "+ 添加标签后按 Enter…",
+      "ariaLabel": "添加标签",
+      "removeTagAria": "移除标签 {{tag}}",
+      "confirmAddAria": "确认添加标签",
+      "quickAddPrefix": "快速添加："
+    },
+    "timelineRail": {
+      "toggleStepsAria": "{{action}}过程步骤"
+    }
+  },
+  "streamdown": {
+    "close": "关闭",
+    "copied": "已复制",
+    "copyCode": "复制代码",
+    "copyLink": "复制链接",
+    "copyTable": "复制表格",
+    "copyTableAsCsv": "复制为 CSV",
+    "copyTableAsMarkdown": "复制为 Markdown",
+    "copyTableAsTsv": "复制为 TSV",
+    "downloadFile": "下载文件",
+    "downloadImage": "下载图片",
+    "downloadTable": "导出表格",
+    "downloadTableAsCsv": "导出为 CSV",
+    "downloadTableAsMarkdown": "导出为 Markdown",
+    "exitFullscreen": "退出全屏",
+    "externalLinkWarning": "即将打开外部链接",
+    "imageNotAvailable": "图片暂不可用",
+    "openExternalLink": "打开外部链接",
+    "openLink": "打开链接",
+    "viewFullscreen": "全屏查看",
+    "copyHeadingAnchor": "复制章节锚点"
+  },
+  "findBar": {
+    "regionAria": "当前文件查找与替换",
+    "regexInvalid": "正则无效",
+    "noResults": "无结果",
+    "collapseReplace": "收起替换",
+    "expandReplace": "展开替换",
+    "findInputAria": "查找内容",
+    "findPlaceholder": "查找…",
+    "caseSensitive": "区分大小写",
+    "wholeWord": "全词匹配",
+    "regex": "使用正则表达式",
+    "searchInSelection": "仅在选区中查找",
+    "disableSelectionScope": "关闭选区范围限制",
+    "enableSelectionScope": "仅在当前选区中查找",
+    "selectTextFirst": "请先在编辑器中选中一段内容",
+    "prevMatchAria": "上一个匹配",
+    "prevMatchTitle": "上一个匹配 (Shift+Enter)",
+    "nextMatchAria": "下一个匹配",
+    "nextMatchTitle": "下一个匹配 (Enter)",
+    "closeAria": "关闭查找",
+    "closeTitle": "关闭查找 (Esc)",
+    "replaceInputAria": "替换为",
+    "replacePlaceholder": "替换为（留空即删除）…",
+    "replaceCurrentAria": "替换当前项",
+    "replaceCurrentTitle": "替换当前项 (Enter)",
+    "replaceAllAria": "全部替换",
+    "replaceAllInSelectionTitle": "在选区内全部替换 (⌘/Ctrl+Enter)",
+    "replaceAllInFileTitle": "在当前文件全部替换 (⌘/Ctrl+Enter)",
+    "regexInvalidTooltip": "正则表达式无效",
+    "noMatchesToReplace": "暂无可替换的匹配项"
+  },
+  "fonts": {
+    "followUi": "跟随软件界面",
+    "followUiHint": "与软件界面字体保持一致",
+    "bundledJetBrains": "内置 JetBrains Mono",
+    "bundledJetBrainsHint": "随应用自带，开箱支持清晰代码与编程连字",
+    "systemDefault": "系统默认",
+    "systemDefaultHint": "优先适配当前系统的清朗界面字体",
+    "systemMonoSection": "本机等宽字体",
+    "systemFontsSection": "本机字体",
+    "monoBadge": "等宽",
+    "searchPlaceholder": "搜索推荐预设或本机字体…",
+    "searchAria": "搜索字体",
+    "clearSearchAria": "清空字体搜索",
+    "presetsSection": "推荐预设",
+    "loadingLocalShort": "读取中…",
+    "loadLocalBtn": "读取本机字体",
+    "loadingLocal": "正在读取本机已安装字体…",
+    "collapseOtherFonts": "收起其余本机字体",
+    "showOtherFonts": "显示其余本机字体（{{count}}）",
+    "noMatchQuery": "未找到名称包含「{{query}}」的字体",
+    "permissionDeniedHint": "未获得浏览器读取本机字体权限，可直接在下方输入已安装字体名称。",
+    "unsupportedHint": "当前浏览器暂不支持自动读取本机字体列表，可直接使用推荐预设或手动输入字体名称。",
+    "clickToLoadHint": "点击上方「读取本机字体」以列出已安装字体，或在下方直接输入字体名称。",
+    "manualEntryTitle": "输入本机字体名称",
+    "manualEntryPlaceholder": "如 PingFang SC、Fira Code",
+    "apply": "应用",
+    "manualInvalidChars": "字体名称包含不支持的字符",
+    "manualAvailable": "本机可用",
+    "manualFallbackHint": "未检测到该字体（应用后将自动使用备选字体）",
+    "selectedMissingHint": "当前设备未找到该字体，已自动使用备选字体",
+    "presets": {
+      "modern-sans": {
+        "label": "现代无衬线",
+        "hint": "干练清晰，适合长时间高频操作"
+      },
+      "humanist-sans": {
+        "label": "柔和人文",
+        "hint": "字形圆润自然，界面观感更轻盈"
+      },
+      "system-clean": {
+        "label": "系统原生",
+        "hint": "贴合当前电脑系统默认界面字形"
+      },
+      "clean-sans": {
+        "label": "清朗阅读",
+        "hint": "中英文均衡利落，适合长文与技术问答"
+      },
+      "editorial-serif": {
+        "label": "书卷衬线",
+        "hint": "温润书卷质感，适合深度长文精读"
+      },
+      "humanist-reading": {
+        "label": "人文舒展",
+        "hint": "笔画柔和舒展，减轻长对话阅读疲劳"
+      },
+      "system-mono": {
+        "label": "系统等宽",
+        "hint": "采用当前电脑系统自带的等宽字形"
+      },
+      "apple-mono": {
+        "label": "SF Mono / Menlo",
+        "hint": "字形紧致锐利，macOS 经典开发风格"
+      },
+      "windows-mono": {
+        "label": "Cascadia / Consolas",
+        "hint": "宽窄均衡易辨识，经典桌面开发字形"
+      },
+      "fira-code": {
+        "label": "Fira Code 优先",
+        "hint": "优先使用本机 Fira Code，未安装时自动使用内置编程字体"
+      }
+    }
+  },
+  "harnessIsolation": {
+    "sectionAria": "Harness 配置模式与隔离能力",
+    "title": "外部引擎配置模式与隔离能力",
+    "description": "默认使用 Verdor 托管接管以屏蔽外部杂乱全局 Skill / MCP 并保留原有登录认证；可按引擎随时切回透传模式。",
+    "saveFailed": "保存隔离模式失败：{{message}}",
+    "emptyTitle": "暂无可配置 Harness",
+    "emptyDescription": "连接到 VerdorDaemon 后，将自动展示各引擎的配置隔离模式与探测能力。",
+    "modeVerdorManagedLabel": "Verdor 托管接管（默认）",
+    "modeVerdorManagedShort": "Verdor 托管接管",
+    "modeVerdorManagedDesc": "屏蔽引擎自带全局 Skill/MCP，统一使用 Verdor 托管能力，保留原登录认证",
+    "modePassthroughLabel": "透传引擎原有配置",
+    "modePassthroughDesc": "保留引擎宿主机原有全局配置",
+    "bambooNativeName": "Bamboo (幽篁原生)",
+    "unknownHarness": "未知 Harness",
+    "unsupportedDaemonVersion": "当前 Daemon 版本不支持保存隔离模式配置",
+    "unsupportedReadonly": "当前设备服务版本暂不支持修改隔离配置，已切换为只读展示。",
+    "switchedToast": "已将 {{name}} 切换为「{{mode}}」",
+    "savedAllowExtensionsToast": "已保存本机扩展白名单",
+    "statusReady": "就绪",
+    "statusNotReady": "未就绪",
+    "saved": "已保存",
+    "skillIsolationSupported": "支持 Skill 隔离",
+    "skillIsolationUnsupported": "暂不支持完整 Skill 隔离",
+    "mcpOverrideSupported": "支持 MCP 聚合接管",
+    "mcpOverrideUnsupported": "暂不支持 MCP 聚合接管",
+    "nativeBadge": "幽篁原生 · 默认托管",
+    "configModeAria": "{{name}} 配置模式",
+    "configModePrefix": "配置模式：{{description}}",
+    "allowExtensionsToggle": "允许加载的本机扩展",
+    "allowExtensionsPlaceholder": "输入允许加载的本机扩展名称（逗号或换行分隔，留空表示全部屏蔽）",
+    "allowExtensionsHint": "受管模式下仅放行清单内扩展，留空则不加载本机扩展。",
+    "saving": "保存中…",
+    "saveAllowlist": "保存白名单"
+  },
+  "harnessCapabilities": {
+    "currentHarness": "当前 Harness",
+    "bambooNativeName": "Bamboo (幽篁原生)",
+    "unknownHarness": "未知 Harness",
+    "unavailableWithReason": "{{name}} 当前不可用：{{reason}}",
+    "unavailableDefault": "{{name}} 未在当前节点就绪，功能已置灰",
+    "features": {
+      "checkpointUndo": {
+        "label": "/undo 检查点",
+        "description": "支持会话级文件系统快照回滚与重做",
+        "degraded": "{{name}} 不支持会话级 /undo 检查点回滚，检查点面板已置灰"
+      },
+      "worktreeIsolation": {
+        "label": "独立工作目录",
+        "description": "允许在隔离工作目录中独立运行会话变更，不干扰主分支",
+        "degraded": "{{name}} 暂不支持独立工作目录会话恢复，将直接在当前工作目录运行"
+      },
+      "steer": {
+        "label": "Steer 实时插队",
+        "description": "在当前轮次执行中途向 Agent 注入纠偏指令",
+        "degraded": "{{name}} 不支持运行中 Steer 插队纠偏，请等待当前轮次完成或先中断"
+      },
+      "followUp": {
+        "label": "FollowUp 追问排队",
+        "description": "在当前轮次运行期间提前排队下一条追问消息",
+        "degraded": "{{name}} 不支持 FollowUp 追问排队，将在当前轮次结束后方可提交下一轮"
+      },
+      "toolApproval": {
+        "label": "工具权限审批",
+        "description": "敏感工具调用前挂起确认，任一设备处理后自动同步",
+        "degraded": "{{name}} 不支持细粒度跨端工具审批拦截，权限由其自身策略接管"
+      },
+      "approvalRewrite": {
+        "label": "审批参数改写",
+        "description": "批准工具执行时允许修改输入参数再放行",
+        "degraded": "{{name}} 不支持审批时改写工具入参，仅支持直接允许或拒绝"
+      },
+      "sessionResume": {
+        "label": "断线恢复会话",
+        "description": "支持重启或断连后恢复外部 Harness 会话上下文",
+        "degraded": "{{name}} 不支持跨重启恢复外部会话上下文，断连后需新建会话"
+      },
+      "streaming": {
+        "label": "增量流式输出",
+        "description": "支持逐块流式文本与思考过程推送",
+        "degraded": "{{name}} 不支持增量流式输出，将在整轮完成后一次性返回结果"
+      },
+      "coreModelCatalog": {
+        "label": "核心模型目录",
+        "description": "复用 VerdorDaemon 统一模型配置与脱敏目录",
+        "degraded": "{{name}} 使用自有模型配置，不受 VerdorDaemon 核心模型目录切换影响"
+      },
+      "slashCommands": {
+        "label": "Slash 斜杠命令",
+        "description": "支持 /slash 命令列表与会话内联执行",
+        "degraded": "{{name}} 未声明内置 Slash 命令协议，命令补全仅提供基础会话指令"
+      },
+      "multimodal": {
+        "label": "多模态附件",
+        "description": "支持图像等非纯文本上下文输入",
+        "degraded": "{{name}} 当前仅支持纯文本与代码引用，不支持多模态图像附件"
+      },
+      "sessionFork": {
+        "label": "对话分叉",
+        "description": "支持从任意历史发言位置分叉出平行新对话",
+        "degraded": "{{name}} 暂不支持从历史发言位置原生分叉对话"
+      }
+    }
+  }
+}

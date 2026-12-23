@@ -74,7 +74,7 @@ import {
   type UpsertTagDefinitionInput,
 } from '../../../shared/types';
 import { logMainWarn } from '../../app/logger';
-import { formatGrpcError, type GrpcClientPool } from '../client-pool';
+import { formatGrpcError, getMainRuntimeProfile, type GrpcClientPool } from '../client-pool';
 import type { RpcStreamHub } from '../stream-hub';
 
 function normalizeSessionRecap(
@@ -235,7 +235,9 @@ export class SessionRpcService {
         typeof grpcCode === 'number' ? String(grpc.status[grpcCode] ?? grpcCode) : undefined;
       finish({
         done: true,
-        error: serializeStructuredIpcError(wrapped).message,
+        error: serializeStructuredIpcError(wrapped, {
+          includeRedactedDetail: getMainRuntimeProfile() === 'isolated',
+        }).message,
         errorCode: codeName,
       });
     });
@@ -1401,7 +1403,9 @@ export class SessionRpcService {
         typeof grpcCode === 'number' ? String(grpc.status[grpcCode] ?? grpcCode) : undefined;
       finish({
         done: true,
-        error: serializeStructuredIpcError(wrapped).message,
+        error: serializeStructuredIpcError(wrapped, {
+          includeRedactedDetail: getMainRuntimeProfile() === 'isolated',
+        }).message,
         errorCode: codeName,
       });
     });

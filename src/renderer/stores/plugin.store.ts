@@ -288,19 +288,75 @@ export const usePluginStore = create<PluginStoreState>((set, get) => ({
 
     if (res.updatedDocument) {
       const nextState = parseStateJsonSafe(res.updatedDocument.stateJson);
-      const nextEntry: CachedPluginViewEntry = {
-        key,
-        pluginId,
-        viewId,
-        slot,
-        layoutHash: res.updatedDocument.layoutHash,
-        dataRev: res.updatedDocument.dataRev,
-        document: res.updatedDocument,
-        state: nextState,
-        updatedAt: Date.now(),
-      };
-      sharedPluginViewCache.set(nextEntry);
-      set((s) => ({ views: { ...s.views, [key]: nextEntry } }));
+      if (res.openSheet && slot === 'compact') {
+        const sheetViewId = res.focusItemId || res.updatedDocument.viewId || viewId;
+        const sheetKey = buildPluginViewCacheKey(pluginId, sheetViewId, 'sheet');
+        const sheetEntry: CachedPluginViewEntry = {
+          key: sheetKey,
+          pluginId,
+          viewId: sheetViewId,
+          slot: 'sheet',
+          layoutHash: res.updatedDocument.layoutHash,
+          dataRev: res.updatedDocument.dataRev,
+          document: res.updatedDocument,
+          state: nextState,
+          updatedAt: Date.now(),
+        };
+        sharedPluginViewCache.set(sheetEntry);
+        const updatedViews: Record<string, CachedPluginViewEntry> = { [sheetKey]: sheetEntry };
+        if (existing && res.focusItemId) {
+          const compactWithSelection: CachedPluginViewEntry = {
+            ...existing,
+            state: { ...existing.state, selectedItemId: res.focusItemId },
+            updatedAt: Date.now(),
+          };
+          sharedPluginViewCache.set(compactWithSelection);
+          updatedViews[key] = compactWithSelection;
+        }
+        set((s) => ({ views: { ...s.views, ...updatedViews } }));
+      } else {
+        const isScopeMutation =
+          actionId === 'select_repo' ||
+          actionId === 'set_filter_state' ||
+          actionId === 'bind_repo' ||
+          actionId === 'unbind_repo' ||
+          actionId === 'refresh';
+        const targetSlot = isScopeMutation ? 'compact' : slot;
+        const targetViewId = res.updatedDocument.viewId || viewId;
+        const targetKey = buildPluginViewCacheKey(pluginId, targetViewId, targetSlot);
+        const nextEntry: CachedPluginViewEntry = {
+          key: targetKey,
+          pluginId,
+          viewId: targetViewId,
+          slot: targetSlot,
+          layoutHash: res.updatedDocument.layoutHash,
+          dataRev: res.updatedDocument.dataRev,
+          document: res.updatedDocument,
+          state: nextState,
+          updatedAt: Date.now(),
+        };
+        sharedPluginViewCache.set(nextEntry);
+        set((s) => ({
+          views: { ...s.views, [targetKey]: nextEntry },
+          // 切仓、筛选或刷新时联动递增刷新计数，保证另一侧槽位（compact ↔ sheet）同步更新。
+          refreshNonceByPlugin: isScopeMutation
+            ? {
+                ...s.refreshNonceByPlugin,
+                [pluginId]: (s.refreshNonceByPlugin[pluginId] ?? 0) + 1,
+              }
+            : s.refreshNonceByPlugin,
+        }));
+        if (actionId === 'select_repo' || actionId === 'bind_repo' || actionId === 'unbind_repo') {
+          const tabId: PluginTabId = `plugin:${pluginId}`;
+          const uiState = useUiStore.getState();
+          ([0, 1] as const).forEach((paneIdx) => {
+            const p = uiState.panes[paneIdx];
+            if (p.activePluginTabId === tabId && p.selectedItemPath && p.selectedItemPath !== 'main') {
+              uiState.requestPluginSheetOpen(paneIdx, tabId, 'main');
+            }
+          });
+        }
+      }
     } else if (res.patches.length > 0 && existing) {
       const patched = applyPluginViewPatches(existing, res.patches);
       sharedPluginViewCache.set(patched);
@@ -553,5 +609,19 @@ export const usePluginStore = create<PluginStoreState>((set, get) => ({
       throw new Error('当前连接的设备服务暂不支持扩展凭据配置');
     }
     return client.setPluginSecrets(req);
+  },
+
+  invalidateViewsForLocaleChange: () => {
+    sharedPluginViewCache.clear();
+    set((state) => {
+      const nextNonces: Record<string, number> = { ...state.refreshNonceByPlugin };
+      for (const plugin of state.plugins) {
+        nextNonces[plugin.pluginId] = (nextNonces[plugin.pluginId] ?? 0) + 1;
+      }
+      return {
+        views: {},
+        refreshNonceByPlugin: nextNonces,
+      };
+    });
   },
 }));

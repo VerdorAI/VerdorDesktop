@@ -9,6 +9,7 @@
  * - **自动关闭**：审批已处理或浏览器标签页恢复前台可见时，自动关闭对应已展示通知。
  */
 
+import { getActiveRendererLocale, rendererI18n } from '@/i18n';
 import type { DesktopNotificationsBridge } from '@shared/contracts/apis/notifications';
 import {
   NotificationFloodGuard,
@@ -239,10 +240,23 @@ export class WebNotificationsBridge implements DesktopNotificationsBridge {
       this.readPreferences(),
       DEFAULT_NOTIFICATION_PREFERENCES,
     );
+    const activeLocale = getActiveRendererLocale();
+    const translatePolicy = (
+      key: string,
+      params?: Record<string, string | number>,
+    ) =>
+      String(
+        rendererI18n.t(`notifications:policy.${key}`, {
+          lng: activeLocale,
+          ...(params ?? {}),
+        }),
+      );
     const payload = buildNotificationFromNotice(frame, {
       nodeId,
       prefs,
       isLocked: false,
+      locale: activeLocale,
+      translate: translatePolicy,
       getBackgroundTaskStartedMs: (taskId) => this.backgroundTaskStartedMs.get(taskId),
       nowMs,
     });
@@ -252,7 +266,10 @@ export class WebNotificationsBridge implements DesktopNotificationsBridge {
       return;
     }
 
-    const decision = this.floodGuard.evaluate(payload, nowMs);
+    const decision = this.floodGuard.evaluate(payload, nowMs, {
+      locale: activeLocale,
+      translate: translatePolicy,
+    });
     this.showBrowserNotification(decision.payload, prefs);
   }
 

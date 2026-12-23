@@ -15,6 +15,7 @@ import type {
   RightSideModuleId,
 } from '../../shared/types';
 import { isAmbientBackgroundMode, resolveTimelinePreferences } from '../../shared/types/preferences';
+import { isUiLanguagePreference } from '../../shared/i18n/index';
 import {
   DEFAULT_NOTIFICATION_PREFERENCES,
   sanitizeNotificationPreferences,
@@ -282,6 +283,9 @@ export function sanitizePreferences(
   if (input.theme !== undefined && VALID_THEMES.has(input.theme)) {
     sanitized.theme = input.theme;
   }
+  sanitized.uiLanguage = isUiLanguagePreference(input.uiLanguage)
+    ? input.uiLanguage
+    : (defaults.uiLanguage ?? 'system');
   if (input.motionMode !== undefined && VALID_MOTION_MODES.has(input.motionMode)) {
     sanitized.motionMode = input.motionMode;
   }

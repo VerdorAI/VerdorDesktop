@@ -161,8 +161,12 @@ export interface InvokePluginActionResult {
   readonly ok: boolean;
   /** 插件返回的结构化结果 JSON 字符串。 */
   readonly resultJson: string;
-  /** 动作执行失败时的错误信息。 */
+  /** 动作执行失败时的错误信息（老版本兜底文本）。 */
   readonly errorMessage: string;
+  /** 动作执行失败时的结构化错误原因码（客户端按当前语种本地渲染权威）。 */
+  readonly errorReason?: string;
+  /** 伴随 `errorReason` 下发的白名单参数字典（供本地 i18n 插值）。 */
+  readonly errorMetadata?: Readonly<Record<string, string>>;
   /** 伴随动作返回的增量视图补丁数组。 */
   readonly patches: readonly PluginViewPatchDto[];
   /** 若动作触发整棵视图替换，返回更新后的完整文档；否则为 `null`。 */

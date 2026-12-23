@@ -509,6 +509,8 @@ export interface InvokePluginSlashCommandResult {
   readonly outputMarkdown: string;
   readonly composeQuote: string;
   readonly errorMessage: string;
+  readonly errorReason?: string;
+  readonly errorMetadata?: Readonly<Record<string, string>>;
 }
 
 /** 插件提供的协议级 `@` 上下文补全候选项。 */

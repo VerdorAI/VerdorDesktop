@@ -11,6 +11,7 @@
 // ==============================
 
 export type {
+  AiOutputLocalePreference,
   AmbientBackgroundMode,
   BoardPlacement,
   CanonicalRightSideFsViewMode,
@@ -44,7 +45,9 @@ export type {
   SettingsSectionInput,
   SidebarKindFilter,
   SidebarSessionIndicator,
+  SupportedLocale,
   ThemeMode,
+  UiLanguagePreference,
   UiStoreState,
   UiToast,
 } from './ui/types';

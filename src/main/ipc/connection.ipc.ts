@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
-import { BrowserWindow, dialog, ipcMain } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain } from 'electron';
 import { IPC_EVENTS, IPC_INVOKE } from '../../shared/contracts/channels';
+import { setMainLocale, tMain } from '../i18n';
 import type {
   CheckHarnessCatalogUpdatesInput,
   ConnectionConfig,
@@ -37,7 +38,10 @@ import type { ConnectionManager } from '../connection-manager';
  */
 export function registerConnectionIpc(
   manager: ConnectionManager,
-  options?: { readonly onPreferencesUpdated?: () => void },
+  options?: {
+    readonly onPreferencesUpdated?: () => void;
+    readonly onLocaleChanged?: (locale: string) => void;
+  },
 ): string[] {
   const store = manager.getStore();
   const activeInstallStreams = new Map<string, () => void>();
@@ -63,13 +67,29 @@ export function registerConnectionIpc(
     options?.onPreferencesUpdated?.();
     return updated;
   });
+  ipcMain.handle(IPC_INVOKE.appGetSystemLocale, () => {
+    if (typeof app?.getLocale === 'function') {
+      return app.getLocale();
+    }
+    return '';
+  });
+  ipcMain.handle(IPC_INVOKE.appSetLocale, (_evt, rawLocale: string) => {
+    const resolved = setMainLocale(typeof rawLocale === 'string' ? rawLocale : '');
+    manager.setClientLocale(resolved);
+    options?.onLocaleChanged?.(resolved);
+    return resolved;
+  });
   const openSinglePathDialog = async (
     properties: Array<'openDirectory' | 'createDirectory' | 'openFile'>,
   ): Promise<string | null> => {
     const focused = BrowserWindow.getFocusedWindow();
+    const title = properties.includes('openDirectory')
+      ? tMain('notifications:shell.selectDirectoryTitle')
+      : tMain('notifications:shell.selectFileTitle');
+    const dialogOpts: Electron.OpenDialogOptions = { title, properties };
     const res = focused
-      ? await dialog.showOpenDialog(focused, { properties })
-      : await dialog.showOpenDialog({ properties });
+      ? await dialog.showOpenDialog(focused, dialogOpts)
+      : await dialog.showOpenDialog(dialogOpts);
     if (res.canceled || res.filePaths.length === 0) {
       return null;
     }
@@ -227,6 +247,8 @@ export function registerConnectionIpc(
     IPC_INVOKE.profilesDelete,
     IPC_INVOKE.preferencesGet,
     IPC_INVOKE.preferencesUpdate,
+    IPC_INVOKE.appGetSystemLocale,
+    IPC_INVOKE.appSetLocale,
     IPC_INVOKE.dialogSelectDirectory,
     IPC_INVOKE.dialogSelectFile,
     IPC_INVOKE.windowGetFullscreen,

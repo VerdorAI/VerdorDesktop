@@ -9,11 +9,15 @@
 
 import type { Interceptor, Transport } from '@connectrpc/connect';
 import { createConnectTransport } from '@connectrpc/connect-web';
+import { VERDOR_LOCALE_HEADER } from '@shared/i18n/index';
 import {
-  parseConnectJsonErrorInfo,
+  parseConnectJsonErrorDetails,
+  redactErrorDetailSummary,
   type ConnectHttpsRemoteConfig,
   type ErrorWithStructuredInfo,
 } from '@shared/types/index';
+import { getActiveRendererLocale } from '@/i18n';
+import { getRuntimeProfile } from '../runtime';
 import { HUB_RELAY_VIRTUAL_HOST } from './hub-relay-fetch';
 
 // ==============================
@@ -22,6 +26,9 @@ import { HUB_RELAY_VIRTUAL_HOST } from './hub-relay-fetch';
 
 /** 标识调用方客户端实例的统一请求头键名（与 Daemon `internal/contracts/errors.go` 对齐）。 */
 export const VERDOR_CLIENT_ID_HEADER = 'x-verdor-client-id';
+
+/** 标识调用方当前生效语言的统一请求头键名（每次调用动态求值，绝不建连闭包静态捕获）。 */
+export { VERDOR_LOCALE_HEADER };
 
 let cachedWebSessionClientId: string | null = null;
 
@@ -86,6 +93,7 @@ export function buildConnectBaseHeaders(
   const headers: Record<string, string> = {
     'Connect-Protocol-Version': '1',
     [VERDOR_CLIENT_ID_HEADER]: resolveWebClientId(endpoint.clientId),
+    [VERDOR_LOCALE_HEADER]: getActiveRendererLocale(),
   };
   if (endpoint.bearerToken) {
     headers.Authorization = `Bearer ${endpoint.bearerToken}`;
@@ -185,6 +193,7 @@ export function createAuthTransport(
 
   const authInterceptor: Interceptor = (next) => async (req) => {
     req.header.set(VERDOR_CLIENT_ID_HEADER, resolvedClientId);
+    req.header.set(VERDOR_LOCALE_HEADER, getActiveRendererLocale());
     if (token) {
       req.header.set('Authorization', `Bearer ${token}`);
     }
@@ -273,11 +282,25 @@ export async function invokeConnectUnary<TReq extends object, TRes>(
       const err = new Error(
         `Connect RPC ${service}/${method} 失败 (HTTP ${response.status})${detail ? `: ${detail}` : ''}`,
       ) as ErrorWithStructuredInfo;
-      const parsedInfo = parseConnectJsonErrorInfo(detail);
+      const parsedInfo = parseConnectJsonErrorDetails(detail);
       if (parsedInfo) {
-        err.errorReason = parsedInfo.reason;
-        err.errorDomain = parsedInfo.domain;
+        if (parsedInfo.reason) err.errorReason = parsedInfo.reason;
+        if (parsedInfo.domain) err.errorDomain = parsedInfo.domain;
         if (parsedInfo.metadata) err.errorMetadata = parsedInfo.metadata;
+        if (parsedInfo.localizedMessage) err.localizedMessage = parsedInfo.localizedMessage;
+        if (parsedInfo.localizedLocale) err.localizedLocale = parsedInfo.localizedLocale;
+        if (parsedInfo.fieldViolations) err.fieldViolations = parsedInfo.fieldViolations;
+      }
+      if (getRuntimeProfile() === 'isolated' && detail) {
+        try {
+          const parsedBody = JSON.parse(detail) as { message?: unknown };
+          const rawMsg = typeof parsedBody?.message === 'string' ? parsedBody.message : detail;
+          const redacted = redactErrorDetailSummary(rawMsg);
+          if (redacted) err.redactedDetail = redacted;
+        } catch {
+          const redacted = redactErrorDetailSummary(detail);
+          if (redacted) err.redactedDetail = redacted;
+        }
       }
       throw err;
     }

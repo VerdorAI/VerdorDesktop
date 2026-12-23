@@ -1,0 +1,76 @@
+{
+  "export": {
+    "title": "诊断日志导出",
+    "summaryHeader": "Verdor 诊断日志摘要",
+    "saveDialogTitle": "导出诊断日志",
+    "zipFilterName": "ZIP 压缩包",
+    "summaryIntro": "本压缩包仅包含经自动脱敏处理后的运行日志与环境诊断信息，可用于排查连接、插件或桌面端问题。",
+    "fieldExportedAt": "导出时间",
+    "fieldRuntime": "运行环境",
+    "fieldLocale": "导出语言",
+    "fieldTimeRange": "时间范围",
+    "fieldDaemonLogSource": "服务日志来源",
+    "fieldPartial": "导出完整性",
+    "fieldRedactionCount": "脱敏处理次数",
+    "fieldMaskHomeDir": "隐藏用户主目录",
+    "fieldWarnings": "注意事项",
+    "fieldIncludedFiles": "包含文件列表",
+    "runtimeElectron": "桌面客户端（Electron）",
+    "runtimeWeb": "网页端（Web）",
+    "statusComplete": "完整导出",
+    "statusPartial": "部分导出（个别日志源暂不可用）",
+    "yes": "是",
+    "no": "否",
+    "none": "无",
+    "truncatedTag": "已截断尾部",
+    "redactionsInline": "脱敏 {{count}} 处",
+    "daemonSource": {
+      "rpc": "在线服务导出（RPC）",
+      "local_disk_fallback": "本机磁盘日志离线回退",
+      "skipped": "未勾选",
+      "unavailable": "暂不可用"
+    },
+    "errors": {
+      "logsDirInvalid": "日志目录路径状态异常",
+      "noRecentExport": "暂无可定位的导出记录",
+      "exportNotFound": "导出的日志文件已移动或被删除",
+      "exportInvalid": "导出文件类型无效",
+      "targetSymlink": "不允许覆盖符号链接目标文件",
+      "targetIsDir": "所选保存目标为目录，请指定文件名"
+    }
+  },
+  "details": {
+    "expand": "技术详情",
+    "collapse": "收起详情"
+  },
+  "modal": {
+    "title": "系统诊断与排障详情",
+    "description": "供排查连接或运行异常使用，可一键复制给支持人员"
+  },
+  "view": {
+    "title": "节点状态与诊断报告",
+    "description": "包含节点 Epoch、版本、数据路径与健康巡检，不含任何模型明文凭据。",
+    "exportLogs": "导出日志包",
+    "copyDiagnostics": "复制诊断信息",
+    "copiedDiagnostics": "已复制诊断信息",
+    "refreshing": "巡检中…",
+    "refresh": "刷新",
+    "fetchFailed": "获取诊断信息失败：{{message}}",
+    "healthChecksHeading": "健康检查项（",
+    "healthChecksClosing": "）",
+    "emptyTitle": "未获取到节点巡检结果",
+    "emptyDescription": "连接至 VerdorDaemon 后即可运行完整诊断巡检。",
+    "rows": {
+      "daemonVersionLabel": "内核版本 / 协议",
+      "notHandshaked": "未握手",
+      "runtimeEnvLabel": "前端运行态",
+      "daemonDirLabel": "Daemon 数据与日志目录",
+      "socketPathLabel": "监听 Socket 路径",
+      "dbPathLabel": "数据库路径",
+      "dbOk": "正常",
+      "dbError": "异常",
+      "certShaLabel": "Direct TLS 证书指纹",
+      "notEnabled": "未启用"
+    }
+  }
+}

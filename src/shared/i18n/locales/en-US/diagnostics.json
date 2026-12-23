@@ -1,0 +1,76 @@
+{
+  "export": {
+    "title": "Export Diagnostic Logs",
+    "summaryHeader": "Verdor Diagnostic Log Summary",
+    "saveDialogTitle": "Export Diagnostic Logs",
+    "zipFilterName": "ZIP Archive",
+    "summaryIntro": "This archive contains automatically redacted runtime logs and environment diagnostics for troubleshooting connection, plugin, or desktop issues.",
+    "fieldExportedAt": "Exported At",
+    "fieldRuntime": "Runtime",
+    "fieldLocale": "Export Locale",
+    "fieldTimeRange": "Time Range",
+    "fieldDaemonLogSource": "Service Log Source",
+    "fieldPartial": "Export Status",
+    "fieldRedactionCount": "Redactions Applied",
+    "fieldMaskHomeDir": "Mask Home Directory",
+    "fieldWarnings": "Warnings",
+    "fieldIncludedFiles": "Included Files",
+    "runtimeElectron": "Desktop App (Electron)",
+    "runtimeWeb": "Web Client (Web)",
+    "statusComplete": "Complete",
+    "statusPartial": "Partial (some log sources unavailable)",
+    "yes": "Yes",
+    "no": "No",
+    "none": "None",
+    "truncatedTag": "tail truncated",
+    "redactionsInline": "{{count}} redacted",
+    "daemonSource": {
+      "rpc": "Live service export (RPC)",
+      "local_disk_fallback": "Local disk log fallback",
+      "skipped": "Skipped",
+      "unavailable": "Unavailable"
+    },
+    "errors": {
+      "logsDirInvalid": "Diagnostic logs directory path is invalid",
+      "noRecentExport": "No recent diagnostic export record to reveal",
+      "exportNotFound": "Exported diagnostic archive was moved or deleted",
+      "exportInvalid": "Exported diagnostic file type is invalid",
+      "targetSymlink": "Refused to overwrite a symbolic link target",
+      "targetIsDir": "Selected save target is a directory; please specify a file name"
+    }
+  },
+  "details": {
+    "expand": "Technical details",
+    "collapse": "Hide details"
+  },
+  "modal": {
+    "title": "System Diagnostics & Troubleshooting",
+    "description": "Inspect connection or runtime issues and copy diagnostic info for support"
+  },
+  "view": {
+    "title": "Node Status & Diagnostic Report",
+    "description": "Includes node epoch, version, data paths, and health checks. No model credentials are included.",
+    "exportLogs": "Export Log Bundle",
+    "copyDiagnostics": "Copy Diagnostics",
+    "copiedDiagnostics": "Diagnostics Copied",
+    "refreshing": "Checking…",
+    "refresh": "Refresh",
+    "fetchFailed": "Failed to load diagnostics: {{message}}",
+    "healthChecksHeading": "Health Checks (",
+    "healthChecksClosing": ")",
+    "emptyTitle": "No Node Health Checks Available",
+    "emptyDescription": "Connect to VerdorDaemon to run a full diagnostic check.",
+    "rows": {
+      "daemonVersionLabel": "Core Version / Protocol",
+      "notHandshaked": "Not connected",
+      "runtimeEnvLabel": "Frontend Runtime",
+      "daemonDirLabel": "Daemon Data & Log Directory",
+      "socketPathLabel": "Listening Socket Path",
+      "dbPathLabel": "Database Path",
+      "dbOk": "OK",
+      "dbError": "Error",
+      "certShaLabel": "Direct TLS Certificate Fingerprint",
+      "notEnabled": "Not enabled"
+    }
+  }
+}

@@ -2,7 +2,6 @@ import crypto from 'node:crypto';
 import { ipcMain } from 'electron';
 import { IPC_EVENTS, IPC_INVOKE } from '../../shared/contracts/channels';
 import {
-  serializeStructuredIpcError,
   type CancelContinuationInput,
   CommitContinuationInput,
   ComposerDraftInput,
@@ -44,19 +43,13 @@ import type { ConnectionManager } from '../connection-manager';
  * @param manager - 主进程 {@link ConnectionManager} 实例
  * @returns 本模块注册的所有 `ipcMain.handle` 通道名称列表
  */
-function withStructuredIpcError<T>(promise: Promise<T>): Promise<T> {
-  return promise.catch((err) => {
-    throw serializeStructuredIpcError(err);
-  });
-}
-
 export function registerSessionIpc(manager: ConnectionManager): string[] {
   const bridge = manager.getBridge();
   const activeBootstrapStreams = new Map<string, () => void>();
   const activeContinuationSummaryStreams = new Map<string, () => void>();
 
   ipcMain.handle(IPC_INVOKE.sessionCreate, (_evt, req: CreateSessionInput) =>
-    withStructuredIpcError(bridge.createSession(req)),
+    bridge.createSession(req),
   );
   ipcMain.handle(
     IPC_INVOKE.sessionCreateStreamStart,
@@ -114,16 +107,16 @@ export function registerSessionIpc(manager: ConnectionManager): string[] {
   );
   ipcMain.handle(IPC_INVOKE.sessionListPage, (_evt, req: ListSessionsInput) => bridge.listSessionsPage(req));
   ipcMain.handle(IPC_INVOKE.sessionArchive, (_evt, req: ArchiveRequest['archive']) =>
-    withStructuredIpcError(bridge.archiveSession(req)),
+    bridge.archiveSession(req),
   );
   ipcMain.handle(IPC_INVOKE.sessionUnarchive, (_evt, req: ArchiveRequest['unarchive']) =>
-    withStructuredIpcError(bridge.unarchiveSession(req)),
+    bridge.unarchiveSession(req),
   );
   ipcMain.handle(IPC_INVOKE.sessionArchiveSnapshot, (_evt, req: ArchiveRequest['snapshot']) =>
-    withStructuredIpcError(bridge.getSessionArchiveSnapshot(req)),
+    bridge.getSessionArchiveSnapshot(req),
   );
   ipcMain.handle(IPC_INVOKE.sessionReclaimWorktree, (_evt, req: ArchiveRequest['reclaim']) =>
-    withStructuredIpcError(bridge.reclaimArchivedWorktree(req)),
+    bridge.reclaimArchivedWorktree(req),
   );
   ipcMain.handle(
     IPC_INVOKE.sessionList,
@@ -189,7 +182,7 @@ export function registerSessionIpc(manager: ConnectionManager): string[] {
     bridge.unwatchSession(sessionId);
   });
   ipcMain.handle(IPC_INVOKE.sessionSendCommand, (_evt, req: SendSessionCommandInput) =>
-    withStructuredIpcError(bridge.sendSessionCommand(req)),
+    bridge.sendSessionCommand(req),
   );
   ipcMain.handle(IPC_INVOKE.sessionGetCommandResult, (_evt, req: GetSessionCommandResultInput) =>
     bridge.getSessionCommandResult(req),
@@ -208,13 +201,13 @@ export function registerSessionIpc(manager: ConnectionManager): string[] {
     bridge.listSessionForkPoints(sessionId),
   );
   ipcMain.handle(IPC_INVOKE.sessionFork, (_evt, req: ForkSessionInput) =>
-    withStructuredIpcError(bridge.forkSession(req)),
+    bridge.forkSession(req),
   );
   ipcMain.handle(IPC_INVOKE.sessionRollback, (_evt, req: RollbackSessionInput) =>
-    withStructuredIpcError(bridge.rollbackSession(req)),
+    bridge.rollbackSession(req),
   );
   ipcMain.handle(IPC_INVOKE.sessionRedo, (_evt, req: RedoSessionInput) =>
-    withStructuredIpcError(bridge.redoSession(req)),
+    bridge.redoSession(req),
   );
   ipcMain.handle(IPC_INVOKE.sessionListTurnCheckpoints, (_evt, req: ListTurnCheckpointsInput) =>
     bridge.listTurnCheckpoints(req),
@@ -223,7 +216,7 @@ export function registerSessionIpc(manager: ConnectionManager): string[] {
     bridge.getTurnCheckpointDiff(req),
   );
   ipcMain.handle(IPC_INVOKE.sessionPrepareContinuation, (_evt, req: PrepareContinuationInput) =>
-    withStructuredIpcError(bridge.prepareContinuation(req)),
+    bridge.prepareContinuation(req),
   );
   ipcMain.handle(
     IPC_INVOKE.sessionReadContinuationPreview,
@@ -284,7 +277,7 @@ export function registerSessionIpc(manager: ConnectionManager): string[] {
     },
   );
   ipcMain.handle(IPC_INVOKE.sessionCommitContinuation, (_evt, req: CommitContinuationInput) =>
-    withStructuredIpcError(bridge.commitContinuation(req)),
+    bridge.commitContinuation(req),
   );
   ipcMain.handle(IPC_INVOKE.sessionGetContinuation, (_evt, req: GetContinuationInput) =>
     bridge.getContinuation(req),

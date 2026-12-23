@@ -485,10 +485,17 @@ export class PluginRpcService {
             reject(formatGrpcError(err));
             return;
           }
+          const errorReason = res?.errorReason?.trim() ?? '';
+          const errorMetadata =
+            res?.errorMetadata && Object.keys(res.errorMetadata).length > 0
+              ? { ...res.errorMetadata }
+              : undefined;
           resolve({
             ok: Boolean(res?.ok),
             resultJson: res?.resultJson ?? '',
             errorMessage: res?.errorMessage ?? '',
+            ...(errorReason ? { errorReason } : {}),
+            ...(errorMetadata ? { errorMetadata } : {}),
             patches: (res?.patches ?? []).map((p) => normalizePluginViewPatch(p)),
             updatedDocument: normalizePluginViewDocument(res?.updatedDocument),
             composeQuote: res?.composeQuote ?? '',
@@ -1125,11 +1132,18 @@ export class PluginRpcService {
             reject(formatGrpcError(err));
             return;
           }
+          const errorReason = res?.errorReason?.trim() ?? '';
+          const errorMetadata =
+            res?.errorMetadata && Object.keys(res.errorMetadata).length > 0
+              ? { ...res.errorMetadata }
+              : undefined;
           resolve({
             ok: Boolean(res?.ok),
             outputMarkdown: res?.outputMarkdown ?? '',
             composeQuote: res?.composeQuote ?? '',
             errorMessage: res?.errorMessage ?? '',
+            ...(errorReason ? { errorReason } : {}),
+            ...(errorMetadata ? { errorMetadata } : {}),
           });
         },
       );

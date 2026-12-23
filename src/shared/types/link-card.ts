@@ -185,8 +185,12 @@ export interface PreviewLinkResult {
   readonly pluginId?: string;
   /** 规范化后的卡片载荷；解析失败或未实现时为 `null`。 */
   readonly card: LinkCardData | null;
-  /** 失败或降级原因描述（归一化时截断至 300 字符）。 */
+  /** 失败或降级原因描述（归一化时截断至 300 字符，老版本兜底文本）。 */
   readonly failureReason?: string;
+  /** 结构化错误原因码（客户端按当前语种本地渲染权威）。 */
+  readonly errorReason?: string;
+  /** 伴随 `errorReason` 下发的白名单参数字典（供本地 i18n 插值）。 */
+  readonly errorMetadata?: Readonly<Record<string, string>>;
   /** 当远端守护进程未实现 `PluginService.PreviewLink`（gRPC `UNIMPLEMENTED`）时为 `true`。 */
   readonly unimplemented?: boolean;
 }
@@ -481,6 +485,22 @@ export function normalizePreviewLinkResponse(
   }
   const card = normalizeProtoLinkCard(raw.card);
   const ok = Boolean(raw.ok) && card !== null;
+  const rec = raw as Record<string, unknown>;
+  const rawErrorReason =
+    typeof rec.errorReason === 'string'
+      ? rec.errorReason.trim()
+      : typeof rec.error_reason === 'string'
+        ? rec.error_reason.trim()
+        : '';
+  const rawErrorMetadata = rec.errorMetadata ?? rec.error_metadata;
+  const errorMetadata =
+    rawErrorMetadata && typeof rawErrorMetadata === 'object' && !Array.isArray(rawErrorMetadata)
+      ? Object.fromEntries(
+          Object.entries(rawErrorMetadata as Record<string, unknown>).filter(
+            (entry): entry is [string, string] => typeof entry[1] === 'string',
+          ),
+        )
+      : undefined;
   return {
     ok,
     source: normalizePreviewLinkSource(raw.source),
@@ -489,6 +509,8 @@ export function normalizePreviewLinkResponse(
     ...(raw.failureReason
       ? { failureReason: truncateText(raw.failureReason, LINK_CARD_LIMITS.failureReasonMaxLen) }
       : {}),
+    ...(rawErrorReason ? { errorReason: rawErrorReason } : {}),
+    ...(errorMetadata && Object.keys(errorMetadata).length > 0 ? { errorMetadata } : {}),
   };
 }
 

@@ -3,6 +3,11 @@
  */
 
 import type { BoardCardId } from '@shared/board-preferences';
+import type {
+  AiOutputLocalePreference,
+  SupportedLocale,
+  UiLanguagePreference,
+} from '@shared/i18n/index';
 import type { TimelineDisplayMode } from '@shared/types/preferences';
 
 import type {
@@ -27,6 +32,7 @@ import type { FontDomain, ResolvedFontState } from '@/lib/fonts';
 // ==============================
 
 export type {
+  AiOutputLocalePreference,
   AmbientBackgroundMode,
   CodeFontScale,
   DesktopFontPreferences,
@@ -39,6 +45,8 @@ export type {
   RightSideFsViewMode,
   RunningSendModePreference,
   PersistedRightPaneState,
+  SupportedLocale,
+  UiLanguagePreference,
 };
 
 // ==============================
@@ -284,6 +292,12 @@ export interface UiStoreState {
   theme: ThemeMode;
   /** 经系统偏好解析后的当前有效主题。 */
   resolvedTheme: ResolvedTheme;
+  /** 当前配置的界面显示语言偏好（`'system' | 'zh-CN' | 'en-US'`）。 */
+  uiLanguage: UiLanguagePreference;
+  /** 解析系统偏好后当前实际生效的规范语言标识（`'zh-CN' | 'en-US'`）。 */
+  resolvedLocale: SupportedLocale;
+  /** 每次界面语言热切换成功后递增的单调序号，供插件 SDUI 视图重载联动。 */
+  localeChangeSeq: number;
   /** 当前配置的动效模式。 */
   motionMode: MotionMode;
   /** 结合窗口可见性与系统偏好解析后的有效动效等级。 */
@@ -440,6 +454,8 @@ export interface UiStoreState {
   hydrateFromPreferences: () => Promise<DesktopPreferences | null>;
   /** 切换主题模式，同步更新 `document.documentElement` 属性并异步持久化。 */
   setTheme: (theme: ThemeMode) => void;
+  /** 热切换界面显示语言：更新 i18next、DOM 语言与标题、主进程菜单/托盘与出站请求头、触发插件视图重载，且仅在本机受管节点写回 Daemon `locale`。 */
+  setUiLanguage: (next: UiLanguagePreference) => Promise<void>;
   /** 切换动效模式，同步更新 `document.documentElement` 属性并异步持久化。 */
   setMotionMode: (motionMode: MotionMode) => void;
   /** 切换渲染帧率与动效品质档位（原生高刷 / 均衡节能）并异步持久化。 */

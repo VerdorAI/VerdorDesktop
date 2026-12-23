@@ -13,6 +13,7 @@ import {
   isAmbientBackgroundMode,
   resolveTimelinePreferences,
 } from '@shared/types/preferences';
+import { isUiLanguagePreference } from '@shared/i18n/index';
 import { sanitizeFontPreferences } from '@shared/font-sanitize';
 import {
   DEFAULT_NOTIFICATION_PREFERENCES,
@@ -70,6 +71,7 @@ function createDefaultPreferences(): DesktopPreferences {
     terminalOpen: false,
     clientId: generateClientId(),
     theme: 'dark',
+    uiLanguage: 'system',
     motionMode: 'system',
     inspectorWidth: 340,
     inspectorOpen: false,
@@ -215,6 +217,9 @@ export function readPreferencesFromStorage(): DesktopPreferences {
       ambientBackgroundMode: isAmbientBackgroundMode(candidate.ambientBackgroundMode)
         ? candidate.ambientBackgroundMode
         : (fallback.ambientBackgroundMode ?? 'dynamic'),
+      uiLanguage: isUiLanguagePreference(candidate.uiLanguage)
+        ? candidate.uiLanguage
+        : (fallback.uiLanguage ?? 'system'),
       notifications: sanitizeNotificationPreferences(
         candidate.notifications,
         DEFAULT_NOTIFICATION_PREFERENCES,
@@ -417,6 +422,11 @@ export function patchPreferencesInStorage(
     merged.ambientBackgroundMode = isAmbientBackgroundMode(patch.ambientBackgroundMode)
       ? patch.ambientBackgroundMode
       : (current.ambientBackgroundMode ?? 'dynamic');
+  }
+  if ('uiLanguage' in patch) {
+    merged.uiLanguage = isUiLanguagePreference(patch.uiLanguage)
+      ? patch.uiLanguage
+      : (current.uiLanguage ?? 'system');
   }
   if ('runningSendMode' in patch) {
     if (patch.runningSendMode === 'steer' || patch.runningSendMode === 'follow_up') {

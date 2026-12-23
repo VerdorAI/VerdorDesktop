@@ -12,6 +12,7 @@
 
 import {
   deserializeStructuredIpcError,
+  extractStructuredErrorInfo,
   normalizeSessionSummary,
   type BootstrapAuthRequiredEvent__Output,
   type BootstrapStepEvent__Output,
@@ -71,6 +72,11 @@ export function upsertBootstrapStep(
   }
 
   const parsedDuration = Number(ev.durationMs || 0);
+  const errorReason = ev.errorReason?.trim() || undefined;
+  const errorMetadata =
+    ev.errorMetadata && Object.keys(ev.errorMetadata).length > 0
+      ? { ...ev.errorMetadata }
+      : undefined;
   const idx = prev.findIndex((item) => item.phase === phase);
   if (idx >= 0) {
     const existing = prev[idx];
@@ -87,6 +93,8 @@ export function upsertBootstrapStep(
       detail: ev.detail.trim(),
       durationMs: nextDuration,
       ...(ev.errorMessage.trim() ? { errorMessage: ev.errorMessage.trim() } : {}),
+      ...(errorReason ? { errorReason } : {}),
+      ...(errorMetadata ? { errorMetadata } : {}),
     };
     return prev.map((item, i) => (i === idx ? updated : item));
   }
@@ -100,6 +108,8 @@ export function upsertBootstrapStep(
     durationMs: Number.isFinite(parsedDuration) && parsedDuration > 0 ? parsedDuration : 0,
     startedAtMs: nowMs,
     ...(ev.errorMessage.trim() ? { errorMessage: ev.errorMessage.trim() } : {}),
+    ...(errorReason ? { errorReason } : {}),
+    ...(errorMetadata ? { errorMetadata } : {}),
   };
   return [...prev, created];
 }
@@ -188,12 +198,15 @@ export function runSessionBootstrapStream(
       if (cancelled || settled) return;
       settled = true;
       const errObj = err instanceof Error ? err : new Error(String(err));
+      const structuredInfo = extractStructuredErrorInfo(errObj);
       steps = [
         {
           ...steps[0],
           status: 'failed',
           durationMs: Math.max(0, Date.now() - startedAt),
           errorMessage: errObj.message,
+          ...(structuredInfo?.reason ? { errorReason: structuredInfo.reason } : {}),
+          ...(structuredInfo?.metadata ? { errorMetadata: structuredInfo.metadata } : {}),
         },
       ];
       handlers.onStepsChange(steps, true);

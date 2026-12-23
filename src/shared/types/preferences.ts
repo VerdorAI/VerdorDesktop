@@ -8,6 +8,7 @@
  */
 
 import type { BoardCardId } from '../board-preferences';
+import type { UiLanguagePreference } from '../i18n/index';
 import type { NotificationPreferences } from './notifications';
 import type { BambooCapabilitiesConfig__Output } from '../gen/verdor/core/v1/BambooCapabilitiesConfig';
 import type { CustomAcpProviderSummary, CustomAcpProviderSummary__Output } from '../gen/verdor/core/v1/CustomAcpProviderSummary';
@@ -477,6 +478,8 @@ export interface BambooCapabilitiesInput {
   readonly thinkingLevel?: string;
   /** 细粒度子能力开关映射（如 `auto_title` / `auto_tag` / `context_summary` / `commit_assist`）。 */
   readonly features?: Record<string, boolean>;
+  /** 平台高阶能力 AI 输出语言覆盖（`'follow_ui' | 'zh-CN' | 'en-US'`）。 */
+  readonly outputLocale?: string;
 }
 
 /** 测试平台高阶能力模型实时调用的请求载荷（`design/0067`）。 */
@@ -506,6 +509,8 @@ export interface UpdateSettingsInput {
   readonly defaultProvider?: string;
   readonly defaultModel?: string;
   readonly defaultThinkingLevel?: string;
+  /** 守护进程顶层默认界面/服务语言偏好（`'system' | 'zh-CN' | 'en-US'`）。 */
+  readonly locale?: string;
   readonly directListenAddr?: string;
   readonly directEnabled?: boolean;
   readonly hubEndpoint?: string;
@@ -651,12 +656,14 @@ export function normalizeBambooCapabilities(
       features[k] = Boolean(v);
     }
   }
+  const rawRecord = raw as Record<string, unknown>;
   return {
     enabled: Boolean(raw.enabled),
     providerId: raw.providerId ?? '',
     modelId: raw.modelId ?? '',
     thinkingLevel: raw.thinkingLevel ?? '',
     features,
+    outputLocale: String(raw.outputLocale ?? rawRecord.output_locale ?? ''),
   };
 }
 
@@ -752,6 +759,7 @@ export function normalizeConfigSummaryResponse(
     defaultProvider: raw?.defaultProvider ?? '',
     defaultModel: raw?.defaultModel ?? '',
     defaultThinkingLevel: raw?.defaultThinkingLevel ?? '',
+    locale: String(raw?.locale ?? rawRecord?.locale ?? ''),
     directListenAddr: raw?.directListenAddr ?? '',
     directEnabled: Boolean(raw?.directEnabled),
     directCertSha256: raw?.directCertSha256 ?? '',
@@ -1262,6 +1270,8 @@ export interface DesktopPreferences {
   clientId: string;
   /** 界面外观主题模式。 */
   theme?: 'dark' | 'light' | 'system';
+  /** 界面显示语言偏好（`'system'` 跟随系统 / `'zh-CN'` / `'en-US'`）。 */
+  uiLanguage?: UiLanguagePreference;
   /** 界面动效减弱与开关策略。 */
   motionMode?: 'system' | 'full' | 'reduced' | 'off';
   /**

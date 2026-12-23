@@ -23,7 +23,12 @@ import type {
   RendererLogLevel,
 } from './apis/diagnostics';
 import type { DesktopNotificationsBridge } from './apis/notifications';
-import type { ConnectionDesktopApi, HarnessLifecycleBridge, HostPlatform } from './apis/connection';
+import type {
+  ConnectionDesktopApi,
+  HarnessLifecycleBridge,
+  HostPlatform,
+  RuntimeProfile,
+} from './apis/connection';
 import type { DesktopDeepLinkBridge, VerdorDeepLinkEvent } from './apis/deep-link';
 import type {
   DesktopHubBridge,
@@ -128,6 +133,7 @@ export type {
   RendererLogEntry,
   RendererLogLevel,
   HostPlatform,
+  RuntimeProfile,
   HubApi,
   HubAuthMode,
   HubConnectNodeOptions,

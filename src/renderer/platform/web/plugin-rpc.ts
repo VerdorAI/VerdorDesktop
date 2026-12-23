@@ -357,6 +357,11 @@ export async function invokePluginActionViaConnect(
       ok?: boolean;
       resultJson?: string;
       errorMessage?: string;
+      error_message?: string;
+      errorReason?: string;
+      error_reason?: string;
+      errorMetadata?: Record<string, string>;
+      error_metadata?: Record<string, string>;
       patches?: unknown[];
       updatedDocument?: unknown;
       composeQuote?: string;
@@ -375,10 +380,18 @@ export async function invokePluginActionViaConnect(
     cursor: req.cursor ?? '',
     pageSize: req.pageSize ?? 30,
   });
+  const errorReason = (raw.errorReason ?? raw.error_reason ?? '').trim();
+  const rawMeta = raw.errorMetadata ?? raw.error_metadata;
+  const errorMetadata =
+    rawMeta && typeof rawMeta === 'object' && Object.keys(rawMeta).length > 0
+      ? { ...rawMeta }
+      : undefined;
   return {
     ok: Boolean(raw.ok),
     resultJson: raw.resultJson ?? '',
-    errorMessage: raw.errorMessage ?? '',
+    errorMessage: raw.errorMessage ?? raw.error_message ?? '',
+    ...(errorReason ? { errorReason } : {}),
+    ...(errorMetadata ? { errorMetadata } : {}),
     patches: (raw.patches ?? []).map((p) => normalizePluginViewPatch(p)),
     updatedDocument: normalizePluginViewDocument(raw.updatedDocument),
     composeQuote: raw.composeQuote ?? '',
@@ -815,6 +828,11 @@ export async function invokePluginSlashCommandViaConnect(
       outputMarkdown?: string;
       composeQuote?: string;
       errorMessage?: string;
+      error_message?: string;
+      errorReason?: string;
+      error_reason?: string;
+      errorMetadata?: Record<string, string>;
+      error_metadata?: Record<string, string>;
     }
   >(endpoint, 'verdor.core.v1.PluginService', 'InvokePluginSlashCommand', {
     pluginId: req.pluginId.trim(),
@@ -824,11 +842,19 @@ export async function invokePluginSlashCommandViaConnect(
     command: req.command.trim(),
     arguments: req.arguments ?? '',
   });
+  const errorReason = (raw.errorReason ?? raw.error_reason ?? '').trim();
+  const rawMeta = raw.errorMetadata ?? raw.error_metadata;
+  const errorMetadata =
+    rawMeta && typeof rawMeta === 'object' && Object.keys(rawMeta).length > 0
+      ? { ...rawMeta }
+      : undefined;
   return {
     ok: Boolean(raw.ok),
     outputMarkdown: raw.outputMarkdown ?? '',
     composeQuote: raw.composeQuote ?? '',
-    errorMessage: raw.errorMessage ?? '',
+    errorMessage: raw.errorMessage ?? raw.error_message ?? '',
+    ...(errorReason ? { errorReason } : {}),
+    ...(errorMetadata ? { errorMetadata } : {}),
   };
 }
 

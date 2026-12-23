@@ -7,7 +7,11 @@
  * 在纯浏览器与无 DOM 测试环境中绝不抛出 `window.verdor is undefined` 异常。
  */
 
-import type { VerdorClient, VerdorDesktopApi } from '@shared/contracts/desktop-api';
+import type {
+  RuntimeProfile,
+  VerdorClient,
+  VerdorDesktopApi,
+} from '@shared/contracts/desktop-api';
 import {
   createPlatformCapabilities,
   type PlatformCapabilities,
@@ -21,6 +25,7 @@ import { createWebAdapter, type WebConnectAdapter } from './web-adapter';
 // ==============================
 
 let simulatedRuntimeOverride: RuntimeKind | null = null;
+let runtimeProfileOverrideForTests: RuntimeProfile | null = null;
 let cachedClient: VerdorClient | null = null;
 let cachedClientRuntime: RuntimeKind | null = null;
 
@@ -87,6 +92,37 @@ export function getPlatformCapabilities(runtime?: RuntimeKind): PlatformCapabili
 }
 
 /**
+ * 同步读取当前桌面/Web 运行态档位（`'production'` 正式态 | `'isolated'` 开发隔离态）。
+ *
+ * @remarks
+ * - Electron 运行时读取 Preload 静态只读快照 `window.verdor.runtimeProfile`；
+ * - 纯 Web 运行时由构建环境决定（Vite 开发态为 `'isolated'`，生产构建与测试默认安全态为 `'production'`）。
+ */
+export function getRuntimeProfile(): RuntimeProfile {
+  if (runtimeProfileOverrideForTests !== null) {
+    return runtimeProfileOverrideForTests;
+  }
+  const bridge = getAmbientElectronBridge();
+  if (detectRuntime() === 'electron' && bridge?.runtimeProfile) {
+    return bridge.runtimeProfile === 'isolated' ? 'isolated' : 'production';
+  }
+  const metaEnv = (import.meta as { env?: { DEV?: boolean; MODE?: string } }).env;
+  if (metaEnv?.DEV === true && metaEnv?.MODE !== 'test') {
+    return 'isolated';
+  }
+  return 'production';
+}
+
+/**
+ * 在单元测试中显式覆盖 {@link getRuntimeProfile} 返回值（传 `null` 恢复真实探测）。
+ *
+ * @internal
+ */
+export function setRuntimeProfileForTests(profile: RuntimeProfile | null): void {
+  runtimeProfileOverrideForTests = profile;
+}
+
+/**
  * 获取当前运行时对应的单例 {@link VerdorClient} 实例。
  *
  * @remarks
@@ -149,4 +185,5 @@ export function resetVerdorClientForTests(): void {
   cachedClient = null;
   cachedClientRuntime = null;
   simulatedRuntimeOverride = null;
+  runtimeProfileOverrideForTests = null;
 }

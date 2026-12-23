@@ -93,6 +93,10 @@ export interface BootstrapStepItem {
   readonly startedAtMs: number;
   /** 失败时的结构化错误摘要。 */
   readonly errorMessage?: string;
+  /** 失败时的结构化错误原因码（客户端按当前语种本地渲染权威）。 */
+  readonly errorReason?: string;
+  /** 失败时的白名单错误参数字典。 */
+  readonly errorMetadata?: Readonly<Record<string, string>>;
 }
 
 /**
@@ -321,8 +325,12 @@ export interface SessionStoreState {
   }) => Promise<void>;
   /**
    * 向守护进程发送会话控制或提问指令；出错时复位 `sendingCommand` 并继续抛出异常。
+   * 当 `options.optimisticAsync` 为 `true` 时，表示前端已立即乐观落盘直发消息，后台异步发送期间不锁死输入栏与发送按钮。
    */
-  sendCommand: (req: SendSessionCommandInput) => Promise<SendSessionCommandResponse__Output>;
+  sendCommand: (
+    req: SendSessionCommandInput,
+    options?: { readonly optimisticAsync?: boolean },
+  ) => Promise<SendSessionCommandResponse__Output>;
   /**
    * 针对当前活跃会话中的指定审批单提交裁决；若当前无激活会话则返回 `null`。
    */
@@ -368,16 +376,22 @@ export interface SessionStoreState {
     clientCmdId: string,
   ) => Promise<GetSessionCommandResultResponse__Output | null>;
   /**
-   * 在直发消息已获服务端受理确认（`ACCEPTED`/`DUPLICATE`）但下行 `UserTurnCommittedEvent` 尚未到达的短窗内，
-   * 原位写入轻量乐观用户消息占位，收到真实帧或刷新快照时自动无痕收敛去重（BUG 0135）。
+   * 立即在前端时间线写入或原位绑定乐观用户消息占位（`turnId` 缺省时分配本地临时 ID `optimistic-turn-<clientCmdId>`）；
+   * 收到 Daemon ACK 后可再次调用传入真实 `turnId` 完成原位绑定，收到下行 `UserTurnCommittedEvent` 或快照刷新时自动无痕去重收敛。
    */
   recordOptimisticUserTurn: (params: {
     readonly sessionId: string;
-    readonly turnId: string;
+    readonly turnId?: string;
     readonly clientCmdId: string;
     readonly prompt: string;
     readonly mentions?: readonly string[];
+    readonly attachments?: readonly TurnAttachmentInput[];
   }) => void;
+  /**
+   * 当后台异步发送最终被 Daemon 拒绝、超时对账确认未落库，或被 Daemon 裁定转入队列（`QUEUED`/`STEERING`）时，
+   * 按 `clientCmdId` 精准撤回尚未由服务端接管的本地乐观用户消息占位并恢复会话空闲态。
+   */
+  rollbackOptimisticUserTurn: (sessionId: string, clientCmdId: string) => void;
   /** 显式清空全部待发消息并返回被移除的文本与后端返还的原始附件载荷。 */
   clearRemoteQueue: (
     sessionId?: string,

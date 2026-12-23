@@ -1,0 +1,416 @@
+{
+  "app": {
+    "name": "Verdor",
+    "windowTitle": "Verdor"
+  },
+  "actions": {
+    "save": "Save",
+    "cancel": "Cancel",
+    "delete": "Delete",
+    "retry": "Retry",
+    "refresh": "Refresh",
+    "close": "Close",
+    "confirm": "Confirm",
+    "reset": "Reset",
+    "copy": "Copy",
+    "copied": "Copied",
+    "clear": "Clear",
+    "add": "Add",
+    "expand": "Expand",
+    "collapse": "Collapse",
+    "expandAll": "Expand All",
+    "open": "Open",
+    "edit": "Edit",
+    "remove": "Remove",
+    "create": "New",
+    "search": "Search",
+    "searchPlaceholder": "Search…",
+    "clearSearch": "Clear search",
+    "clearFilter": "Clear filter",
+    "closeDialog": "Close dialog",
+    "closeDrawer": "Close drawer"
+  },
+  "states": {
+    "loading": "Loading…",
+    "empty": "Nothing here yet",
+    "noData": "No data yet",
+    "ready": "Ready",
+    "disabled": "Disabled"
+  },
+  "codeBlock": {
+    "lineCount": "{{count}} lines",
+    "generating": "Generating…",
+    "wrapLines": "Wrap",
+    "enableWrap": "Enable word wrap",
+    "disableWrap": "Disable word wrap",
+    "copyCode": "Copy code",
+    "collapseRestoreScroll": "Collapse code (restore scroll)",
+    "expandAllLines": "Expand all ({{count}} lines)",
+    "collapseLongBlock": "Collapse code block",
+    "expandRemainingLines": "Show {{hidden}} more lines ({{total}} total)",
+    "quoteLinesToChat": "Quote L{{start}}–L{{end}} in chat"
+  },
+  "diff": {
+    "defaultTitle": "Diff",
+    "preparingView": "Preparing diff view…",
+    "emptyDiff": "No diff changes to display",
+    "viewModeGroup": "Diff view mode",
+    "unifiedView": "Unified view",
+    "splitView": "Split view",
+    "conflictHeader": "Conflict #{{index}} · L{{start}}–L{{end}} ({{current}} ↔ {{incoming}})",
+    "acceptCurrent": "Accept Current",
+    "acceptIncoming": "Accept Incoming",
+    "acceptBoth": "Keep Both",
+    "annotateAction": "{{label}} · Annotate",
+    "flipStatAria": "{{added}} additions, {{removed}} deletions, click to view diff",
+    "pierre": {
+      "unmodifiedLines": "Expand {count} unmodified lines",
+      "unknownUnmodifiedLines": "More unmodified lines may follow",
+      "loadingUnchangedLines": "Loading unmodified lines…",
+      "failedToLoadUnchangedLines": "Failed to load unmodified lines",
+      "expandAll": "Expand all",
+      "expandLine": "Expand line",
+      "noNewlineAtEndOfFile": "No newline at end of file",
+      "acceptCurrentChange": "Accept Current Change",
+      "acceptIncomingChange": "Accept Incoming Change",
+      "acceptBoth": "Keep Both Changes"
+    }
+  },
+  "mermaid": {
+    "emptyError": "Mermaid diagram source is empty",
+    "invalidSvgError": "Renderer returned an invalid SVG fragment",
+    "drawing": "Drawing…",
+    "waitingSyntaxClose": "(waiting for syntax to close…)",
+    "diagramTab": "Diagram",
+    "sourceTab": "Source",
+    "fullscreenAria": "View diagram in fullscreen",
+    "fullscreenTitle": "Fullscreen",
+    "exportSvg": "Export SVG",
+    "copySourceAria": "Copy Mermaid source",
+    "copySourceTitle": "Copy source",
+    "parseFallback": "Unable to parse Mermaid diagram; showing source instead: {{message}}",
+    "drawingDiagram": "Drawing diagram…",
+    "renderingOffline": "Rendering diagram offline…",
+    "previewTitle": "Mermaid Diagram Preview",
+    "zoomOutAria": "Zoom out",
+    "zoomOut": "Zoom out",
+    "zoomInAria": "Zoom in",
+    "zoomIn": "Zoom in",
+    "resetViewAria": "Reset view",
+    "resetViewTitle": "Reset zoom and position",
+    "closeFullscreenAria": "Close fullscreen preview"
+  },
+  "deviceScope": {
+    "defaultPopoverTitle": "Device being configured",
+    "defaultSwitchToastPrefix": "Switched target device to",
+    "disconnected": "Not connected",
+    "localDevice": "This Device",
+    "remoteDevice": "Remote Device",
+    "roleLocal": "Local",
+    "roleRemote": "Remote",
+    "switchedLocalToast": "{{prefix}} This Device",
+    "switchedRemoteToast": "{{prefix}} \"{{name}}\"",
+    "connectLocalFailed": "Unable to connect to local service. Check status in Devices & Connections.",
+    "connectRemoteFailed": "Unable to connect to \"{{name}}\". Check configuration in Devices & Connections.",
+    "finishConnectInDevices": "Complete connection to \"{{name}}\" in Devices & Connections",
+    "triggerAria": "Active device: {{label}}{{roleSuffix}}, click to switch",
+    "triggerRoleSuffix": " ({{role}})",
+    "localServicePersistent": "Local service · Background",
+    "localServiceEphemeral": "Local service · With app",
+    "noOtherDevices": "No other devices available",
+    "manageOrAdd": "Manage or add devices…",
+    "transportSsh": "Remote · SSH Tunnel",
+    "transportHttps": "Remote · HTTPS Direct",
+    "transportRelay": "Remote · Encrypted Relay"
+  },
+  "keyValue": {
+    "copyFieldValue": "Copy value"
+  },
+  "quitGuard": {
+    "quittingTitle": "Quitting Verdor…",
+    "confirmTitle": "Press again or hold to quit Verdor",
+    "quittingSubtitle": "Closing safely…",
+    "confirmSubtitle": "Hold or press again to confirm · Esc to cancel"
+  },
+  "statusIndicator": {
+    "connected": "Connected",
+    "connecting": "Connecting",
+    "warning": "Needs attention",
+    "error": "Error",
+    "idle": "Idle"
+  },
+  "toast": {
+    "dismiss": "Dismiss notification",
+    "regionAria": "Notifications"
+  },
+  "ui": {
+    "chart": {
+      "total": "Total",
+      "turnCount": "{{count}} turns"
+    },
+    "command": {
+      "title": "Command Palette",
+      "description": "Search conversations, files, or commands"
+    },
+    "fileTree": {
+      "workspaceFilesAria": "Workspace files"
+    },
+    "reviewEditor": {
+      "ariaLabel": "Edit review comment",
+      "placeholder": "Enter review comment… (⌘/Ctrl + Enter to save)",
+      "emptyError": "Comment cannot be empty. Continue editing or remove it.",
+      "removeThis": "Remove comment"
+    },
+    "inlineTitle": {
+      "placeholder": "Enter conversation title",
+      "ariaLabel": "Edit conversation title"
+    },
+    "localFileMenu": {
+      "moreActions": "More local actions",
+      "openWithDefaultApp": "Open with system default app"
+    },
+    "reasoning": {
+      "thinking": "Thinking",
+      "thought": "Thought"
+    },
+    "tagChips": {
+      "placeholder": "+ Add tag and press Enter…",
+      "ariaLabel": "Add tag",
+      "removeTagAria": "Remove tag {{tag}}",
+      "confirmAddAria": "Confirm add tag",
+      "quickAddPrefix": "Quick add:"
+    },
+    "timelineRail": {
+      "toggleStepsAria": "{{action}} process steps"
+    }
+  },
+  "streamdown": {
+    "close": "Close",
+    "copied": "Copied",
+    "copyCode": "Copy code",
+    "copyLink": "Copy link",
+    "copyTable": "Copy table",
+    "copyTableAsCsv": "Copy as CSV",
+    "copyTableAsMarkdown": "Copy as Markdown",
+    "copyTableAsTsv": "Copy as TSV",
+    "downloadFile": "Download file",
+    "downloadImage": "Download image",
+    "downloadTable": "Export table",
+    "downloadTableAsCsv": "Export as CSV",
+    "downloadTableAsMarkdown": "Export as Markdown",
+    "exitFullscreen": "Exit fullscreen",
+    "externalLinkWarning": "Opening external link",
+    "imageNotAvailable": "Image unavailable",
+    "openExternalLink": "Open external link",
+    "openLink": "Open link",
+    "viewFullscreen": "View fullscreen",
+    "copyHeadingAnchor": "Copy section link"
+  },
+  "findBar": {
+    "regionAria": "Find and replace in current file",
+    "regexInvalid": "Invalid regex",
+    "noResults": "No results",
+    "collapseReplace": "Hide replace",
+    "expandReplace": "Show replace",
+    "findInputAria": "Find",
+    "findPlaceholder": "Find…",
+    "caseSensitive": "Match case",
+    "wholeWord": "Match whole word",
+    "regex": "Use regular expression",
+    "searchInSelection": "Find in selection",
+    "disableSelectionScope": "Disable selection scope",
+    "enableSelectionScope": "Find in current selection only",
+    "selectTextFirst": "Select text in the editor first",
+    "prevMatchAria": "Previous match",
+    "prevMatchTitle": "Previous match (Shift+Enter)",
+    "nextMatchAria": "Next match",
+    "nextMatchTitle": "Next match (Enter)",
+    "closeAria": "Close find",
+    "closeTitle": "Close find (Esc)",
+    "replaceInputAria": "Replace with",
+    "replacePlaceholder": "Replace with (leave empty to delete)…",
+    "replaceCurrentAria": "Replace current",
+    "replaceCurrentTitle": "Replace current (Enter)",
+    "replaceAllAria": "Replace all",
+    "replaceAllInSelectionTitle": "Replace all in selection (⌘/Ctrl+Enter)",
+    "replaceAllInFileTitle": "Replace all in file (⌘/Ctrl+Enter)",
+    "regexInvalidTooltip": "Invalid regular expression",
+    "noMatchesToReplace": "No matches to replace"
+  },
+  "fonts": {
+    "followUi": "Match UI Font",
+    "followUiHint": "Use the same font as the app interface",
+    "bundledJetBrains": "Built-in JetBrains Mono",
+    "bundledJetBrainsHint": "Bundled with the app for crisp code and programming ligatures",
+    "systemDefault": "System Default",
+    "systemDefaultHint": "Adapts to the clean default interface font of your OS",
+    "systemMonoSection": "Local Monospace Fonts",
+    "systemFontsSection": "Local Fonts",
+    "monoBadge": "Mono",
+    "searchPlaceholder": "Search presets or local fonts…",
+    "searchAria": "Search fonts",
+    "clearSearchAria": "Clear font search",
+    "presetsSection": "Recommended Presets",
+    "loadingLocalShort": "Loading…",
+    "loadLocalBtn": "Load Local Fonts",
+    "loadingLocal": "Loading installed local fonts…",
+    "collapseOtherFonts": "Hide other local fonts",
+    "showOtherFonts": "Show other local fonts ({{count}})",
+    "noMatchQuery": "No fonts matching \"{{query}}\"",
+    "permissionDeniedHint": "Browser permission to read local fonts was denied. You can type an installed font name below.",
+    "unsupportedHint": "This browser does not support automatic local font discovery. Use a preset or enter a font name manually.",
+    "clickToLoadHint": "Click \"Load Local Fonts\" above to list installed fonts, or enter a font name below.",
+    "manualEntryTitle": "Enter Local Font Name",
+    "manualEntryPlaceholder": "e.g. PingFang SC, Fira Code",
+    "apply": "Apply",
+    "manualInvalidChars": "Font name contains unsupported characters",
+    "manualAvailable": "Available on this device",
+    "manualFallbackHint": "Font not detected (a fallback font will be used)",
+    "selectedMissingHint": "Font not found on this device; using fallback font",
+    "presets": {
+      "modern-sans": {
+        "label": "Modern Sans",
+        "hint": "Crisp and balanced for long, focused sessions"
+      },
+      "humanist-sans": {
+        "label": "Soft Humanist",
+        "hint": "Rounded and approachable for a lighter interface feel"
+      },
+      "system-clean": {
+        "label": "System Native",
+        "hint": "Matches the native interface typeface of your OS"
+      },
+      "clean-sans": {
+        "label": "Clean Reading",
+        "hint": "Balanced CJK and Latin legibility for long-form prose and technical Q&A"
+      },
+      "editorial-serif": {
+        "label": "Editorial Serif",
+        "hint": "Warm book-like texture suited for deep reading"
+      },
+      "humanist-reading": {
+        "label": "Relaxed Humanist",
+        "hint": "Gentle strokes to ease eye strain during long conversations"
+      },
+      "system-mono": {
+        "label": "System Monospace",
+        "hint": "Uses the default monospace typeface provided by your OS"
+      },
+      "apple-mono": {
+        "label": "SF Mono / Menlo",
+        "hint": "Compact and sharp classic macOS developer style"
+      },
+      "windows-mono": {
+        "label": "Cascadia / Consolas",
+        "hint": "Even proportions and clear glyphs for desktop coding"
+      },
+      "fira-code": {
+        "label": "Fira Code First",
+        "hint": "Prefers local Fira Code and falls back to the built-in coding font"
+      }
+    }
+  },
+  "harnessIsolation": {
+    "sectionAria": "Engine configuration mode and isolation capabilities",
+    "title": "External Engine Configuration & Isolation",
+    "description": "Verdor Managed mode is enabled by default to isolate external global Skills/MCP while keeping existing login credentials. You can switch any engine back to passthrough anytime.",
+    "saveFailed": "Failed to save isolation mode: {{message}}",
+    "emptyTitle": "No Configurable Engines",
+    "emptyDescription": "Connect to VerdorDaemon to inspect each engine's isolation mode and detected capabilities.",
+    "modeVerdorManagedLabel": "Verdor Managed (Default)",
+    "modeVerdorManagedShort": "Verdor Managed",
+    "modeVerdorManagedDesc": "Isolate the engine's global Skills/MCP and use Verdor-managed capabilities while keeping existing sign-in",
+    "modePassthroughLabel": "Passthrough Engine Config",
+    "modePassthroughDesc": "Keep the engine's existing global configuration on the host",
+    "bambooNativeName": "Bamboo (Verdor Native)",
+    "unknownHarness": "Unknown Engine",
+    "unsupportedDaemonVersion": "Current service version does not support saving isolation mode settings",
+    "unsupportedReadonly": "Current device service version does not support editing isolation settings; switched to read-only.",
+    "switchedToast": "Switched {{name}} to \"{{mode}}\"",
+    "savedAllowExtensionsToast": "Saved local extension allowlist",
+    "statusReady": "Ready",
+    "statusNotReady": "Not ready",
+    "saved": "Saved",
+    "skillIsolationSupported": "Skill isolation supported",
+    "skillIsolationUnsupported": "Full skill isolation not supported",
+    "mcpOverrideSupported": "MCP aggregation supported",
+    "mcpOverrideUnsupported": "MCP aggregation not supported",
+    "nativeBadge": "Verdor Native · Managed",
+    "configModeAria": "{{name}} configuration mode",
+    "configModePrefix": "Mode: {{description}}",
+    "allowExtensionsToggle": "Allowed local extensions",
+    "allowExtensionsPlaceholder": "Enter allowed local extension names (comma or newline separated; leave blank to block all)",
+    "allowExtensionsHint": "Only listed extensions are loaded in managed mode; leave blank to disable local extensions.",
+    "saving": "Saving…",
+    "saveAllowlist": "Save Allowlist"
+  },
+  "harnessCapabilities": {
+    "currentHarness": "Current Engine",
+    "bambooNativeName": "Bamboo (Verdor Native)",
+    "unknownHarness": "Unknown Engine",
+    "unavailableWithReason": "{{name}} is currently unavailable: {{reason}}",
+    "unavailableDefault": "{{name}} is not ready on this device; feature disabled",
+    "features": {
+      "checkpointUndo": {
+        "label": "/undo Checkpoints",
+        "description": "Supports conversation-level file snapshot rollback and redo",
+        "degraded": "{{name}} does not support conversation-level /undo checkpoint rollback; checkpoints panel is disabled"
+      },
+      "worktreeIsolation": {
+        "label": "Isolated Working Directory",
+        "description": "Runs conversation changes in an isolated directory without disturbing the main branch",
+        "degraded": "{{name}} does not support resuming isolated working directory sessions and will run in the current directory"
+      },
+      "steer": {
+        "label": "Live Steer",
+        "description": "Inject guidance mid-turn while the assistant is running",
+        "degraded": "{{name}} does not support mid-turn Steer guidance; wait for the current turn to finish or stop it first"
+      },
+      "followUp": {
+        "label": "Follow-up Queue",
+        "description": "Queue the next follow-up message while the current turn is running",
+        "degraded": "{{name}} does not support FollowUp queueing; submit the next turn after the current one finishes"
+      },
+      "toolApproval": {
+        "label": "Tool Permission Approval",
+        "description": "Pause sensitive tool calls for approval and sync decisions across devices",
+        "degraded": "{{name}} does not support cross-device tool approval interception; permissions are handled by the engine"
+      },
+      "approvalRewrite": {
+        "label": "Approval Parameter Edit",
+        "description": "Allow editing tool input parameters before approving execution",
+        "degraded": "{{name}} does not support editing tool parameters during approval; only allow or deny is available"
+      },
+      "sessionResume": {
+        "label": "Resume After Disconnect",
+        "description": "Restore external engine conversation context after restarts or disconnects",
+        "degraded": "{{name}} does not support restoring external conversation context across restarts; start a new conversation after disconnecting"
+      },
+      "streaming": {
+        "label": "Incremental Streaming",
+        "description": "Stream response text and reasoning progress incrementally",
+        "degraded": "{{name}} does not support incremental streaming and will return the full result once the turn completes"
+      },
+      "coreModelCatalog": {
+        "label": "Core Model Catalog",
+        "description": "Reuse VerdorDaemon unified model configuration and catalog",
+        "degraded": "{{name}} uses its own model settings and is not affected by VerdorDaemon model catalog switches"
+      },
+      "slashCommands": {
+        "label": "Slash Commands",
+        "description": "Supports /slash command listing and inline execution",
+        "degraded": "{{name}} does not declare built-in slash command support; autocomplete only shows basic conversation commands"
+      },
+      "multimodal": {
+        "label": "Multimodal Attachments",
+        "description": "Supports non-text context inputs such as images",
+        "degraded": "{{name}} currently only supports text and code references; image attachments are not supported"
+      },
+      "sessionFork": {
+        "label": "Conversation Fork",
+        "description": "Fork a parallel conversation from any past message",
+        "degraded": "{{name}} does not natively support forking conversations from earlier messages"
+      }
+    }
+  }
+}

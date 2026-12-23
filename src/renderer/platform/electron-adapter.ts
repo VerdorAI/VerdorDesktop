@@ -319,7 +319,7 @@ export class ElectronIpcAdapter implements VerdorClient {
    * @param bridge - Preload 注入的白名单桌面 API 对象（通常来自 `window.verdor`）
    */
   constructor(bridge: VerdorDesktopApi) {
-    this.bridge = bridge;
+    this.bridge = wrapBridgeWithIpcErrorDeserialization(bridge);
   }
 
   /** Electron 主进程原生内嵌浏览器桥接（透传 `window.verdor.browser`，并对新增多会话方法提供旧版预加载空实现兜底）。 */
@@ -474,6 +474,27 @@ export class ElectronIpcAdapter implements VerdorClient {
   /** Electron 宿主操作系统平台标识（供渲染层精准渲染文件管理器文案）。 */
   get hostPlatform() {
     return this.bridge.hostPlatform;
+  }
+
+  /** Preload 静态只读运行态档位快照（`'production' | 'isolated'`）。 */
+  get runtimeProfile() {
+    return this.bridge.runtimeProfile;
+  }
+
+  /** 同步更新主进程语言（重建原生菜单/托盘并更新 `GrpcClientPool` 出站 `x-verdor-locale`）。 */
+  setAppLocale(locale: string): Promise<string> {
+    if (typeof this.bridge.setAppLocale === 'function') {
+      return this.bridge.setAppLocale(locale);
+    }
+    return Promise.resolve(locale);
+  }
+
+  /** 读取操作系统当前语言标识（Electron `app.getLocale()`）。 */
+  getSystemLocale(): Promise<string> {
+    if (typeof this.bridge.getSystemLocale === 'function') {
+      return this.bridge.getSystemLocale();
+    }
+    return Promise.resolve('');
   }
 
   /** 使用操作系统默认关联应用打开指定本机物理文件（BUG 0172）。 */
@@ -2113,6 +2134,96 @@ export class ElectronIpcAdapter implements VerdorClient {
  */
 export function createElectronAdapter(bridge: VerdorDesktopApi): VerdorClient {
   return new ElectronIpcAdapter(bridge);
+}
+
+// ==============================
+// 私有全量 IPC 统一错误信封反序列化代理
+// ==============================
+
+function isPlainSubBridge(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object') return false;
+  if (Array.isArray(value) || value instanceof Date || value instanceof RegExp) return false;
+  if (ArrayBuffer.isView(value) || value instanceof ArrayBuffer) return false;
+  return true;
+}
+
+/**
+ * 递归包装 Preload 桥接对象及其全部领域子桥接（覆盖 `project` 等全部 18 个 IPC 模块），
+ * 在渲染层统一对每个异步 IPC 拒绝错误执行 `deserializeStructuredIpcError`。
+ *
+ * @remarks
+ * Electron `contextBridge.exposeInMainWorld` 会深度冻结（`Object.freeze`）所有暴露对象。
+ * 必须以全新可扩展空对象 `{}` 作为 `Proxy` 的 shadow target 并将 `get`/`has`/`ownKeys`/
+ * `getOwnPropertyDescriptor` 转发至底层冻结对象 `obj`，避免返回包装后的函数或子代理时
+ * 触发 ECMAScript §10.5.8 `[[Get]]` 不变量 `TypeError`，同时保证 `{ ...raw }` 与 `Object.keys` 合法。
+ */
+function wrapBridgeWithIpcErrorDeserialization<T extends object>(target: T): T {
+  const proxyCache = new WeakMap<object, object>();
+  const fnCache = new WeakMap<object, Map<PropertyKey, unknown>>();
+
+  const wrapObject = <O extends object>(obj: O): O => {
+    const existing = proxyCache.get(obj);
+    if (existing) return existing as O;
+
+    const resolveWrappedProp = (prop: PropertyKey): unknown => {
+      const value = Reflect.get(obj, prop, obj);
+      if (typeof value === 'function') {
+        let cacheForObj = fnCache.get(obj);
+        if (!cacheForObj) {
+          cacheForObj = new Map<PropertyKey, unknown>();
+          fnCache.set(obj, cacheForObj);
+        }
+        if (cacheForObj.has(prop)) {
+          return cacheForObj.get(prop);
+        }
+        const wrappedFn = (...args: unknown[]) => {
+          const result = Reflect.apply(value, obj, args);
+          if (result && typeof (result as PromiseLike<unknown>).then === 'function') {
+            return (result as Promise<unknown>).then(undefined, (err: unknown) => {
+              throw deserializeStructuredIpcError(err);
+            });
+          }
+          return result;
+        };
+        cacheForObj.set(prop, wrappedFn);
+        return wrappedFn;
+      }
+      if (isPlainSubBridge(value)) {
+        return wrapObject(value);
+      }
+      return value;
+    };
+
+    const shadowTarget = {} as O;
+    const proxy = new Proxy(shadowTarget, {
+      get(_shadow, prop) {
+        return resolveWrappedProp(prop);
+      },
+      has(_shadow, prop) {
+        return Reflect.has(obj, prop);
+      },
+      ownKeys() {
+        return Reflect.ownKeys(obj);
+      },
+      getOwnPropertyDescriptor(_shadow, prop) {
+        const desc = Reflect.getOwnPropertyDescriptor(obj, prop);
+        if (!desc) return undefined;
+        return {
+          configurable: true,
+          enumerable: desc.enumerable,
+          writable: true,
+          value: resolveWrappedProp(prop),
+        };
+      },
+      getPrototypeOf() {
+        return Reflect.getPrototypeOf(obj);
+      },
+    });
+    proxyCache.set(obj, proxy);
+    return proxy;
+  };
+
+  return wrapObject(target);
 }
 
 // ==============================

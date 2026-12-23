@@ -12,7 +12,12 @@ import type {
   SessionSnapshotRefreshEvent,
 } from '../../shared/types';
 import { logMainWarn } from '../app/logger';
-import { formatGrpcError, type GrpcClientPool } from './client-pool';
+import {
+  formatGrpcError,
+  getMainRuntimeProfile,
+  type GrpcClientPool,
+} from './client-pool';
+import { serializeStructuredIpcError } from '../../shared/types/error-info';
 import {
   DEFAULT_COALESCE_MAX_BYTES,
   DEFAULT_COALESCE_WINDOW_MS,
@@ -260,7 +265,10 @@ export class RpcStreamHub extends EventEmitter {
       if (this.noticesStream === stream) {
         this.noticesStream = null;
       }
-      const message = formatGrpcError(err).message;
+      const formattedErr = serializeStructuredIpcError(formatGrpcError(err), {
+        includeRedactedDetail: getMainRuntimeProfile() === 'isolated',
+      });
+      const message = formattedErr.message;
       logMainWarn('stream-hub', 'Notice stream error, scheduling reconnect', {
         nodeId: conn.nodeId,
         code: err.code,
@@ -492,7 +500,10 @@ export class RpcStreamHub extends EventEmitter {
         return;
       }
       const isLifecycleLockAborted = err.code === grpc.status.ABORTED;
-      const message = formatGrpcError(err).message;
+      const formattedErr = serializeStructuredIpcError(formatGrpcError(err), {
+        includeRedactedDetail: getMainRuntimeProfile() === 'isolated',
+      });
+      const message = formattedErr.message;
       logMainWarn('stream-hub', 'Session watch stream error', {
         sessionId,
         nodeId: entry.nodeId,
@@ -593,7 +604,10 @@ export class RpcStreamHub extends EventEmitter {
       if (err.code === grpc.status.CANCELLED) {
         return;
       }
-      const message = formatGrpcError(err).message;
+      const formattedErr = serializeStructuredIpcError(formatGrpcError(err), {
+        includeRedactedDetail: getMainRuntimeProfile() === 'isolated',
+      });
+      const message = formattedErr.message;
       logMainWarn('stream-hub', 'Background watch stream error', {
         taskId,
         nodeId: conn.nodeId,

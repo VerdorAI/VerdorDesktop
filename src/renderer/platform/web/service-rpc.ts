@@ -2239,6 +2239,7 @@ export async function updateSettingsViaConnect(
     ...(req.defaultThinkingLevel !== undefined
       ? { defaultThinkingLevel: req.defaultThinkingLevel }
       : {}),
+    ...(req.locale !== undefined ? { locale: req.locale } : {}),
     ...(req.directListenAddr !== undefined ? { directListenAddr: req.directListenAddr } : {}),
     ...(req.directEnabled !== undefined ? { directEnabled: req.directEnabled } : {}),
     ...(req.hubEndpoint !== undefined ? { hubEndpoint: req.hubEndpoint } : {}),
@@ -2279,6 +2280,9 @@ export async function updateSettingsViaConnect(
             modelId: req.bambooCapabilities.modelId ?? '',
             thinkingLevel: req.bambooCapabilities.thinkingLevel ?? '',
             features: req.bambooCapabilities.features ? { ...req.bambooCapabilities.features } : {},
+            ...(req.bambooCapabilities.outputLocale !== undefined
+              ? { outputLocale: req.bambooCapabilities.outputLocale }
+              : {}),
           },
         }
       : {}),

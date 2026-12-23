@@ -14,6 +14,7 @@ import { IPC_EVENTS, IPC_INVOKE } from '../../shared/contracts/channels';
 import type {
   HostPlatform,
   QuitGuardState,
+  RuntimeProfile,
   VerdorDesktopApi,
   WindowFullscreenEvent,
   WindowMaximizedEvent,
@@ -85,6 +86,9 @@ export type ConnectionPreloadApi = Pick<
   | 'selectDirectory'
   | 'selectFile'
   | 'hostPlatform'
+  | 'runtimeProfile'
+  | 'setAppLocale'
+  | 'getSystemLocale'
   | 'openPath'
   | 'showItemInFolder'
   | 'listHarnesses'
@@ -121,6 +125,16 @@ function detectPreloadHostPlatform(): HostPlatform {
   return 'unknown';
 }
 
+function detectPreloadRuntimeProfile(): RuntimeProfile {
+  const argv = typeof process !== 'undefined' && Array.isArray(process.argv) ? process.argv : [];
+  for (const arg of argv) {
+    if (arg === '--verdor-runtime-profile=isolated') {
+      return 'isolated';
+    }
+  }
+  return 'production';
+}
+
 /**
  * `[Preload]` 挂载到 `window.verdor` 的连接管理、配置存储与全局通知桥接实现。
  *
@@ -145,6 +159,9 @@ export const connectionApi: ConnectionPreloadApi = {
   selectDirectory: () => ipcRenderer.invoke(IPC_INVOKE.dialogSelectDirectory),
   selectFile: () => ipcRenderer.invoke(IPC_INVOKE.dialogSelectFile),
   hostPlatform: detectPreloadHostPlatform(),
+  runtimeProfile: detectPreloadRuntimeProfile(),
+  setAppLocale: (locale: string) => ipcRenderer.invoke(IPC_INVOKE.appSetLocale, locale),
+  getSystemLocale: () => ipcRenderer.invoke(IPC_INVOKE.appGetSystemLocale),
   openPath: (targetPath: string) => ipcRenderer.invoke(IPC_INVOKE.shellOpenPath, targetPath),
   showItemInFolder: (targetPath: string) =>
     ipcRenderer.invoke(IPC_INVOKE.shellShowItemInFolder, targetPath),

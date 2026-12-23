@@ -34,6 +34,9 @@ import type {
 /** 桌面宿主操作系统平台标识（由 Preload 同步暴露，用于精准渲染本地文件管理器名称）。 */
 export type HostPlatform = 'darwin' | 'win32' | 'linux' | 'unknown';
 
+/** 桌面运行态档位快照：打包生产态（`'production'`）或开发/测试硬隔离态（`'isolated'`）。 */
+export type RuntimeProfile = 'production' | 'isolated';
+
 /**
  * 守护进程连接控制、桌面本地非敏感配置存储与 Harness 发现接口。
  */
@@ -148,6 +151,23 @@ export interface ConnectionDesktopApi {
 
   /** Electron 宿主操作系统平台标识（纯静态 Web 运行时缺省）。 */
   readonly hostPlatform?: HostPlatform;
+
+  /** Preload 静态只读运行态档位快照（`'production' | 'isolated'`，供同步错误展示边界读取）。 */
+  readonly runtimeProfile?: RuntimeProfile;
+
+  /**
+   * 同步更新主进程语言（重建原生菜单、托盘并刷新 `GrpcClientPool` 出站 `x-verdor-locale` 元数据）。
+   *
+   * @remarks 对应通道 {@link IPC_INVOKE.appSetLocale}。
+   */
+  setAppLocale?(locale: string): Promise<string>;
+
+  /**
+   * 读取操作系统当前语言标识（Electron `app.getLocale()` / 浏览器 `navigator.language`）。
+   *
+   * @remarks 对应通道 {@link IPC_INVOKE.appGetSystemLocale}。
+   */
+  getSystemLocale?(): Promise<string>;
 
   /**
    * 使用操作系统默认关联应用打开指定本机物理文件（BUG 0172）。

@@ -6,6 +6,8 @@
  * 本模块仅包含纯只读常量与查找函数，零外部网络字库链接，完全离线可用。
  */
 
+import { getActiveRendererLocale, rendererI18n } from '@/i18n';
+
 // ==============================
 // 导出领域类型与兜底字族栈常量
 // ==============================
@@ -84,96 +86,106 @@ export const DEFAULT_CODE_FAMILIES: readonly string[] = Object.freeze([
 // 导出三域精选跨平台预设目录
 // ==============================
 
+function makeFontPreset(spec: {
+  readonly id: string;
+  readonly domain: FontDomain;
+  readonly families: readonly string[];
+  readonly generic: 'sans-serif' | 'serif' | 'monospace';
+}): FontPresetDefinition {
+  return Object.freeze({
+    id: spec.id,
+    domain: spec.domain,
+    families: spec.families,
+    generic: spec.generic,
+    get label() {
+      return String(
+        rendererI18n.t(`fonts.presets.${spec.id}.label`, {
+          ns: 'common',
+          lng: getActiveRendererLocale(),
+        }),
+      );
+    },
+    get hint() {
+      return String(
+        rendererI18n.t(`fonts.presets.${spec.id}.hint`, {
+          ns: 'common',
+          lng: getActiveRendererLocale(),
+        }),
+      );
+    },
+  });
+}
+
 /** 软件界面字体精选预设列表。 */
 export const UI_FONT_PRESETS: readonly FontPresetDefinition[] = Object.freeze([
-  {
+  makeFontPreset({
     id: 'modern-sans',
     domain: 'ui',
-    label: '现代无衬线',
-    hint: '干练清晰，适合长时间高频操作',
     families: ['Inter', 'SF Pro Text', 'Segoe UI', 'PingFang SC'],
     generic: 'sans-serif',
-  },
-  {
+  }),
+  makeFontPreset({
     id: 'humanist-sans',
     domain: 'ui',
-    label: '柔和人文',
-    hint: '字形圆润自然，界面观感更轻盈',
     families: ['SF Pro Rounded', 'HarmonyOS Sans SC', 'PingFang SC', 'Microsoft YaHei UI'],
     generic: 'sans-serif',
-  },
-  {
+  }),
+  makeFontPreset({
     id: 'system-clean',
     domain: 'ui',
-    label: '系统原生',
-    hint: '贴合当前电脑系统默认界面字形',
     families: ['-apple-system', 'BlinkMacSystemFont', 'Segoe UI'],
     generic: 'sans-serif',
-  },
+  }),
 ]);
 
 /** 对话输出内容字体精选预设列表。 */
 export const PROSE_FONT_PRESETS: readonly FontPresetDefinition[] = Object.freeze([
-  {
+  makeFontPreset({
     id: 'clean-sans',
     domain: 'prose',
-    label: '清朗阅读',
-    hint: '中英文均衡利落，适合长文与技术问答',
     families: ['PingFang SC', 'Noto Sans SC', 'Inter', 'Microsoft YaHei UI'],
     generic: 'sans-serif',
-  },
-  {
+  }),
+  makeFontPreset({
     id: 'editorial-serif',
     domain: 'prose',
-    label: '书卷衬线',
-    hint: '温润书卷质感，适合深度长文精读',
     families: ['Source Han Serif SC', 'Noto Serif SC', 'Songti SC', 'Georgia'],
     generic: 'serif',
-  },
-  {
+  }),
+  makeFontPreset({
     id: 'humanist-reading',
     domain: 'prose',
-    label: '人文舒展',
-    hint: '笔画柔和舒展，减轻长对话阅读疲劳',
     families: ['Hiragino Sans GB', 'PingFang SC', 'Segoe UI', 'Microsoft YaHei UI'],
     generic: 'sans-serif',
-  },
+  }),
 ]);
 
 /** 代码字体精选预设列表。 */
 export const CODE_FONT_PRESETS: readonly FontPresetDefinition[] = Object.freeze([
-  {
+  makeFontPreset({
     id: 'system-mono',
     domain: 'code',
-    label: '系统等宽',
-    hint: '采用当前电脑系统自带的等宽字形',
     families: ['ui-monospace', 'SFMono-Regular', 'Menlo', 'Monaco', 'Consolas'],
     generic: 'monospace',
-  },
-  {
+  }),
+  makeFontPreset({
     id: 'apple-mono',
     domain: 'code',
-    label: 'SF Mono / Menlo',
-    hint: '字形紧致锐利，macOS 经典开发风格',
     families: ['SF Mono', 'Menlo', 'Monaco', BUNDLED_CODE_FONT_FAMILY],
     generic: 'monospace',
-  },
-  {
+  }),
+  makeFontPreset({
     id: 'windows-mono',
     domain: 'code',
-    label: 'Cascadia / Consolas',
-    hint: '宽窄均衡易辨识，经典桌面开发字形',
     families: ['Cascadia Code', 'Cascadia Mono', 'Consolas', BUNDLED_CODE_FONT_FAMILY],
     generic: 'monospace',
-  },
-  {
+  }),
+  makeFontPreset({
     id: 'fira-code',
     domain: 'code',
-    label: 'Fira Code 优先',
-    hint: '优先使用本机 Fira Code，未安装时自动使用内置编程字体',
     families: ['Fira Code', BUNDLED_CODE_FONT_FAMILY, 'JetBrains Mono'],
     generic: 'monospace',
-  },
+  }),
 ]);
 
 /**
