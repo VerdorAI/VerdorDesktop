@@ -225,11 +225,7 @@ function renderHighlightedLabel(label: string, query: string): React.ReactNode {
   );
 }
 
-function formatEffortDisplay(choice: SessionConfigChoice, allChoices: readonly SessionConfigChoice[]): string {
-  const hasDistinctMax = allChoices.some((c) => c.value === 'max');
-  if (choice.value === 'xhigh' && hasDistinctMax) {
-    return 'XHigh';
-  }
+function formatEffortDisplay(choice: SessionConfigChoice): string {
   return formatEffortTriggerLabel(choice.value, choice.label) || choice.label;
 }
 
@@ -942,7 +938,7 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
     const choices = effortOpt?.choices ?? [];
     return (
       choices.length > 5 ||
-      choices.some((choice) => formatEffortDisplay(choice, choices).length > 8)
+      choices.some((choice) => formatEffortDisplay(choice).length > 8)
     );
   }, [effortOpt?.choices]);
 
@@ -1888,7 +1884,7 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
                           activeTextClassName="font-medium text-primary-foreground"
                           options={effortOpt.choices.map((choice) => ({
                             value: choice.value,
-                            label: formatEffortDisplay(choice, effortOpt.choices!),
+                            label: formatEffortDisplay(choice),
                             dataSlot: 'effort-choice-btn',
                             dataAttributes: {
                               'data-selected':

@@ -72,6 +72,12 @@ export interface SessionConfigChoice {
   readonly matchSource?: string;
   /** 可选绑定的标准模型目录引用（如 `deepseek/deepseek-chat`）。 */
   readonly catalogRef?: string;
+  /** Harness 实测上报的该模型专属思考深度档位列表（原样保留真实值与展示名）。 */
+  readonly effortChoices?: readonly SessionConfigChoice[];
+  /** Harness 上报的该模型默认思考深度值。 */
+  readonly defaultEffort?: string;
+  /** 标识该模型是否已由 Harness 权威探测思考深度；`true` 且 `effortChoices` 为空代表显式不支持思考深度。 */
+  readonly effortProbed?: boolean;
 }
 
 /**
@@ -1154,8 +1160,10 @@ export function bindSessionModelToConfigOptions(
  * 将 Effort / 思考深度配置项映射为面向触发器与 Effort 分段轨的简明英文标签（无框包裹展示）。
  *
  * @remarks
- * 严格遵循 `design/0019` 审阅定稿：输入胶囊与 Effort 分段轨直接显示简洁英文
- * （`Low` / `Medium` / `High` / `Max`），当值为 `off` 或 `none` 时返回空串。
+ * 严格遵循 `design/0019` 审阅定稿，同时尊重各 Harness 自身的真实英文标签：
+ * - Antigravity 下发 `{ value: 'xhigh', label: 'Extra' }` 时原样显示 `Extra`，绝不强行篡改为 `Max`；
+ * - 严格区分 `max`（`Max`）与 `xhigh`（`Extra` 或 `XHigh`），避免多档位碰撞；
+ * - 当值为 `off` / `none` / `disabled` 时返回空串。
  */
 export function formatEffortTriggerLabel(value?: string | null, label?: string | null): string {
   const rawValue = (value ?? '').trim().toLowerCase();
@@ -1164,22 +1172,24 @@ export function formatEffortTriggerLabel(value?: string | null, label?: string |
   if (!key || rawValue === 'off' || rawValue === 'none' || rawValue === 'disabled') {
     return '';
   }
-  if (
-    rawValue === 'max' ||
-    rawValue === 'xhigh' ||
-    rawValue === 'extra_high' ||
-    rawValue === 'extra-high' ||
-    rawValue === 'maximum' ||
-    /极深|最高|max/.test(key)
-  ) {
+
+  // 1. 优先尊重 Harness 原生下发的简洁英文档位标签（如 Antigravity 的 `Extra`）。
+  if (/^extra$/i.test(rawLabel)) return 'Extra';
+  if (/^xhigh$/i.test(rawLabel) || /^extra[\s_-]?high$/i.test(rawLabel)) return 'XHigh';
+  if (/^max(?:imum)?$/i.test(rawLabel)) return 'Max';
+  if (/^high$/i.test(rawLabel)) return 'High';
+  if (/^medium$/i.test(rawLabel)) return 'Medium';
+  if (/^minimal$/i.test(rawLabel)) return 'Minimal';
+  if (/^low$/i.test(rawLabel)) return 'Low';
+
+  // 2. 按协议值映射（严格区分 `max` 与 `xhigh`）。
+  if (rawValue === 'max' || rawValue === 'maximum') {
     return 'Max';
   }
-  if (
-    rawValue === 'high' ||
-    rawValue === 'deep' ||
-    /深度|高思考/.test(key) ||
-    /^高$/.test(rawLabel)
-  ) {
+  if (rawValue === 'xhigh' || rawValue === 'extra_high' || rawValue === 'extra-high') {
+    return 'XHigh';
+  }
+  if (rawValue === 'high' || rawValue === 'deep') {
     return 'High';
   }
   if (
@@ -1188,24 +1198,25 @@ export function formatEffortTriggerLabel(value?: string | null, label?: string |
     rawValue === 'standard' ||
     rawValue === 'balanced' ||
     rawValue === 'normal' ||
-    rawValue === 'default' ||
-    /标准|均衡/.test(key) ||
-    /^中$/.test(rawLabel)
+    rawValue === 'default'
   ) {
     return 'Medium';
   }
-  if (rawValue === 'minimal' || /微思/.test(key)) {
+  if (rawValue === 'minimal') {
     return 'Minimal';
   }
-  if (
-    rawValue === 'low' ||
-    rawValue === 'fast' ||
-    rawValue === 'light' ||
-    /轻度|快速/.test(key) ||
-    /^低$/.test(rawLabel)
-  ) {
+  if (rawValue === 'low' || rawValue === 'fast' || rawValue === 'light') {
     return 'Low';
   }
+
+  // 3. 兜底匹配中文化或本地化展示文案。
+  if (/极深|最高|最大|\bmax\b/.test(key)) return 'Max';
+  if (/超高|极高|\bxhigh\b|extra[\s_-]?high/.test(key)) return 'XHigh';
+  if (/深度|高思考/.test(key) || /^高$/.test(rawLabel)) return 'High';
+  if (/标准|均衡/.test(key) || /^中$/.test(rawLabel)) return 'Medium';
+  if (/微思/.test(key)) return 'Minimal';
+  if (/轻度|快速/.test(key) || /^低$/.test(rawLabel)) return 'Low';
+
   if (/^[a-z0-9][a-z0-9._ -]*$/i.test(rawLabel)) {
     return rawLabel.charAt(0).toUpperCase() + rawLabel.slice(1);
   }
@@ -1232,7 +1243,7 @@ export function formatModelTriggerSummary(
   }
 
   const modelOpt = options.find((o) => o.category === 'model');
-  const effortOpt = options.find((o) => o.category === 'thought_level');
+  const effortOpt = resolveEffectiveEffortOption(options);
   const speedOpt = options.find((o) => o.category === 'speed');
 
   const modelChoice = modelOpt?.choices?.find((c) => c.value === modelOpt.currentValue);
@@ -1384,8 +1395,38 @@ export function stripDuplicateModelProviderPrefix(
 }
 
 const PROVIDER_CONFIG_CACHE_KEY = 'verdor.composer.providerConfigSnapshot.v1';
+const MODEL_EFFORT_CACHE_KEY = 'verdor.composer.modelEffortCache.v1';
+const MAX_CACHED_MODEL_EFFORT_ENTRIES = 256;
 const MODEL_PREFERENCE_KEY = 'verdor.composer.lastModel.v1.';
 const PROVIDER_PREFERENCE_KEY = 'verdor.composer.lastProvider.v1';
+
+/**
+ * 模型级思考深度缓存作用域（按节点、Provider 与账号三元组隔离，避免跨账号/跨模型串台）。
+ */
+export interface ModelEffortCacheScope {
+  /** 连接节点标识（省略时回退 `'default'`）。 */
+  readonly nodeKey?: string | null;
+  /** 具名 Provider ID（如 `'antigravity'` / `'pi'` / `'codex'` / `'claude-code'`）。 */
+  readonly providerId: string;
+  /** 账号标识（省略时回退 `'default'`）。 */
+  readonly accountId?: string | null;
+}
+
+/**
+ * 按单个模型粒度缓存的 Harness 真实思考深度规格与用户偏好。
+ */
+export interface CachedModelEffortSpec {
+  /** 是否已由 Harness 权威探测该模型的真实档位；`false` 表示仅记录了用户偏好、尚未完成档位探测。 */
+  readonly probed: boolean;
+  /** Harness 实测上报的思考深度档位列表（当 `probed === true` 且为空数组时表示该模型明确不支持思考深度）。 */
+  readonly choices: readonly SessionConfigChoice[];
+  /** Harness 上报的该模型默认档位值。 */
+  readonly defaultEffort?: string;
+  /** 用户最近为该模型显式选择的思考深度偏好值。 */
+  readonly preferredEffort?: string;
+  /** 最近一次写入时间戳（毫秒）。 */
+  readonly updatedAtMs: number;
+}
 
 function normalizePreferenceProviderId(providerId: string): string {
   return (providerId || '').trim().toLowerCase();
@@ -1581,11 +1622,25 @@ export function protoConfigOptionsToSessionConfigOptions(
             currentValue: opt.currentValue || undefined,
             choices: (opt.choices ?? []).map((c: ProtoSessionConfigChoice__Output) => {
               const split = category === 'model' ? splitCompositeModelValue(c.value) : {};
+              const rawEfforts = category === 'model' ? (c.effortChoices ?? []) : [];
+              const effortChoices: SessionConfigChoice[] = rawEfforts
+                .filter((e) => Boolean(e && String(e.value || '').trim()))
+                .map((e) => ({
+                  value: e.value,
+                  label: e.label || e.value,
+                  meta: e.description || e.group || undefined,
+                }));
+              const defaultEffort =
+                category === 'model' ? String(c.defaultEffort || '').trim() || undefined : undefined;
+              const effortProbed =
+                category === 'model' ? Boolean(c.effortProbed || effortChoices.length > 0) : false;
               return {
                 value: c.value,
                 label: c.label || c.value,
                 meta: c.description || c.group || undefined,
                 ...(split.modelProvider ? { providerId: split.modelProvider } : {}),
+                ...(effortProbed ? { effortProbed: true, effortChoices } : {}),
+                ...(defaultEffort ? { defaultEffort } : {}),
               };
             }),
           }),
@@ -1667,6 +1722,10 @@ export function loadCachedProviderConfigOptions(): Record<string, SessionConfigO
 
 /**
  * 持久化指定 Provider 最近一次从 Daemon 水合得到的动态配置快照，供下次新建会话预展示。
+ *
+ * @remarks
+ * 写入时会自动保留既有快照中各模型已探测出的 `effortChoices` / `defaultEffort` / `effortProbed`，
+ * 防止单会话快照（仅携带当前激活模型的 `thought_level`）冲掉其他模型已探测好的真实档位。
  */
 export function saveCachedProviderConfigOptions(
   providerId: string,
@@ -1677,11 +1736,448 @@ export function saveCachedProviderConfigOptions(
     const storage = globalThis.localStorage;
     if (!storage) return;
     const current = loadCachedProviderConfigOptions();
-    current[providerId] = [...options];
+    current[providerId] = preserveModelChoiceEffortMetadata(options, current[providerId]);
     storage.setItem(PROVIDER_CONFIG_CACHE_KEY, JSON.stringify(current));
   } catch {
     // 忽略无 DOM / 隐私模式存储受限环境
   }
+}
+
+const EFFORT_LEVEL_RANK: Readonly<Record<string, number>> = {
+  off: 0,
+  none: 0,
+  minimal: 1,
+  low: 2,
+  fast: 2,
+  light: 2,
+  medium: 3,
+  med: 3,
+  standard: 3,
+  balanced: 3,
+  normal: 3,
+  high: 4,
+  deep: 4,
+  xhigh: 5,
+  extra_high: 5,
+  'extra-high': 5,
+  extra: 5,
+  max: 6,
+  maximum: 6,
+};
+
+function normalizeModelEffortScopePrefix(scope: ModelEffortCacheScope): string {
+  const node = normalizePreferenceNodeKey(scope.nodeKey ?? undefined) || 'default';
+  const provider = normalizePreferenceProviderId(scope.providerId);
+  const account = (scope.accountId ?? '').trim().toLowerCase() || 'default';
+  if (!provider) return '';
+  return `${node}::${provider}::${account}::`;
+}
+
+function buildModelEffortCacheKey(scope: ModelEffortCacheScope, modelValue: string): string {
+  const prefix = normalizeModelEffortScopePrefix(scope);
+  const cleanModel = (modelValue || '').trim().toLowerCase();
+  if (!prefix || !cleanModel) return '';
+  return `${prefix}${cleanModel}`;
+}
+
+function sanitizeLeafEffortChoices(
+  choices: readonly SessionConfigChoice[] | undefined,
+): SessionConfigChoice[] {
+  if (!choices || choices.length === 0) return [];
+  const seen = new Set<string>();
+  const out: SessionConfigChoice[] = [];
+  for (const c of choices) {
+    const val = (c?.value || '').trim();
+    if (!val) continue;
+    const low = val.toLowerCase();
+    if (seen.has(low)) continue;
+    seen.add(low);
+    out.push({
+      value: val,
+      label: (c.label || val).trim(),
+      ...(c.meta ? { meta: c.meta } : {}),
+    });
+  }
+  return out;
+}
+
+function preserveModelChoiceEffortMetadata(
+  incomingOptions: readonly SessionConfigOption[],
+  existingOptions?: readonly SessionConfigOption[] | null,
+): SessionConfigOption[] {
+  if (!existingOptions || existingOptions.length === 0) {
+    return [...incomingOptions];
+  }
+  const existingModelOpt = existingOptions.find((opt) => opt.category === 'model');
+  if (!existingModelOpt?.choices?.length) {
+    return [...incomingOptions];
+  }
+  const probedByValue = new Map<string, SessionConfigChoice>();
+  for (const choice of existingModelOpt.choices) {
+    if (choice.effortProbed) {
+      probedByValue.set(choice.value.trim().toLowerCase(), choice);
+    }
+  }
+  if (probedByValue.size === 0) {
+    return [...incomingOptions];
+  }
+  return incomingOptions.map((opt) => {
+    if (opt.category !== 'model' || !opt.choices?.length) {
+      return opt;
+    }
+    let changed = false;
+    const mergedChoices = opt.choices.map((choice) => {
+      if (choice.effortProbed) return choice;
+      const prev = probedByValue.get(choice.value.trim().toLowerCase());
+      if (!prev) return choice;
+      changed = true;
+      return {
+        ...choice,
+        effortProbed: true,
+        effortChoices: prev.effortChoices ?? [],
+        ...(prev.defaultEffort && !choice.defaultEffort
+          ? { defaultEffort: prev.defaultEffort }
+          : {}),
+      };
+    });
+    return changed ? { ...opt, choices: mergedChoices } : opt;
+  });
+}
+
+function loadCachedModelEffortMap(): Record<string, CachedModelEffortSpec> {
+  try {
+    const storage = globalThis.localStorage;
+    if (!storage) return {};
+    const raw = storage.getItem(MODEL_EFFORT_CACHE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    const out: Record<string, CachedModelEffortSpec> = {};
+    for (const [key, val] of Object.entries(parsed as Record<string, unknown>)) {
+      if (!val || typeof val !== 'object' || Array.isArray(val)) continue;
+      const rec = val as Record<string, unknown>;
+      const probed = Boolean(rec.probed);
+      const rawChoices = Array.isArray(rec.choices)
+        ? sanitizeLeafEffortChoices(rec.choices as SessionConfigChoice[])
+        : [];
+      const defaultEffort =
+        typeof rec.defaultEffort === 'string' && rec.defaultEffort.trim()
+          ? rec.defaultEffort.trim()
+          : undefined;
+      const preferredEffort =
+        typeof rec.preferredEffort === 'string' && rec.preferredEffort.trim()
+          ? rec.preferredEffort.trim()
+          : undefined;
+      const updatedAtMs =
+        typeof rec.updatedAtMs === 'number' && Number.isFinite(rec.updatedAtMs)
+          ? rec.updatedAtMs
+          : 0;
+      out[key] = {
+        probed,
+        choices: rawChoices,
+        ...(defaultEffort ? { defaultEffort } : {}),
+        ...(preferredEffort ? { preferredEffort } : {}),
+        updatedAtMs,
+      };
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+function saveCachedModelEffortMap(map: Record<string, CachedModelEffortSpec>): void {
+  try {
+    const storage = globalThis.localStorage;
+    if (!storage) return;
+    const entries = Object.entries(map);
+    let toWrite = map;
+    if (entries.length > MAX_CACHED_MODEL_EFFORT_ENTRIES) {
+      entries.sort((a, b) => (b[1].updatedAtMs || 0) - (a[1].updatedAtMs || 0));
+      toWrite = Object.fromEntries(entries.slice(0, MAX_CACHED_MODEL_EFFORT_ENTRIES));
+    }
+    storage.setItem(MODEL_EFFORT_CACHE_KEY, JSON.stringify(toWrite));
+  } catch {
+    // 忽略无 DOM / 隐私模式存储受限环境
+  }
+}
+
+/**
+ * 按模型粒度查询已缓存的 Harness 真实思考深度规格与用户偏好。
+ */
+export function lookupCachedModelEffortSpec(
+  scope: ModelEffortCacheScope,
+  modelValue?: string | null,
+): CachedModelEffortSpec | null {
+  const cleanModel = (modelValue || '').trim();
+  if (!cleanModel) return null;
+  const prefix = normalizeModelEffortScopePrefix(scope);
+  if (!prefix) return null;
+  const map = loadCachedModelEffortMap();
+  const exactKey = `${prefix}${cleanModel.toLowerCase()}`;
+  if (map[exactKey]) {
+    return map[exactKey];
+  }
+
+  // 兼容带 `provider::model` 与裸 `model` 形态的无歧义回退匹配。
+  const targetBare = (splitCompositeModelValue(cleanModel).modelId || cleanModel)
+    .trim()
+    .toLowerCase();
+  if (!targetBare) return null;
+  let matched: CachedModelEffortSpec | null = null;
+  for (const [key, spec] of Object.entries(map)) {
+    if (!key.startsWith(prefix)) continue;
+    const storedModel = key.slice(prefix.length);
+    const storedBare = (splitCompositeModelValue(storedModel).modelId || storedModel)
+      .trim()
+      .toLowerCase();
+    if (storedBare !== targetBare) continue;
+    if (matched) {
+      // 同前缀下存在多个同名模型时不做模糊猜测，避免串台。
+      return null;
+    }
+    matched = spec;
+  }
+  return matched;
+}
+
+/**
+ * 将预热结果或实时会话配置项中的模型级思考深度写入按模型粒度隔离的本地缓存。
+ *
+ * @remarks
+ * - 对每个 `effortProbed === true` 的模型候选项独立落盘其真实档位（含空数组表示明确不支持）；
+ * - 若实时会话快照未在模型选项上附带 `effortProbed`，则仅更新当前激活模型这一条，绝不污染同 Provider 下的其他模型。
+ */
+export function recordModelEffortCacheFromOptions(
+  options: readonly SessionConfigOption[],
+  scope: ModelEffortCacheScope,
+): void {
+  const prefix = normalizeModelEffortScopePrefix(scope);
+  if (!prefix || options.length === 0) return;
+
+  const modelOpt = options.find((opt) => opt.category === 'model');
+  if (!modelOpt) return;
+  const effortOpt = options.find((opt) => opt.category === 'thought_level');
+
+  const map = loadCachedModelEffortMap();
+  const now = Date.now();
+  let mutated = false;
+  const recordedKeys = new Set<string>();
+
+  const upsertProbed = (
+    modelVal: string,
+    rawChoices: readonly SessionConfigChoice[] | undefined,
+    defaultEffort?: string,
+  ) => {
+    const key = buildModelEffortCacheKey(scope, modelVal);
+    if (!key) return;
+    const existing = map[key];
+    const choices = sanitizeLeafEffortChoices(rawChoices);
+    const cleanDefault = (defaultEffort || '').trim() || undefined;
+    let keptPreferred: string | undefined;
+    if (existing?.preferredEffort && choices.length > 0) {
+      const matched = choices.find(
+        (c) => c.value.toLowerCase() === existing.preferredEffort!.toLowerCase(),
+      );
+      if (matched) keptPreferred = matched.value;
+    }
+    map[key] = {
+      probed: true,
+      choices,
+      ...(cleanDefault ? { defaultEffort: cleanDefault } : {}),
+      ...(keptPreferred ? { preferredEffort: keptPreferred } : {}),
+      updatedAtMs: now,
+    };
+    recordedKeys.add(key);
+    mutated = true;
+  };
+
+  for (const choice of modelOpt.choices ?? []) {
+    if (!choice.effortProbed) continue;
+    upsertProbed(choice.value, choice.effortChoices, choice.defaultEffort);
+  }
+
+  const activeModelVal = (modelOpt.currentValue || '').trim();
+  if (activeModelVal) {
+    const activeKey = buildModelEffortCacheKey(scope, activeModelVal);
+    if (activeKey && !recordedKeys.has(activeKey) && effortOpt?.choices?.length) {
+      const existing = map[activeKey];
+      upsertProbed(
+        activeModelVal,
+        effortOpt.choices,
+        existing?.defaultEffort || effortOpt.currentValue,
+      );
+    }
+  }
+
+  if (mutated) {
+    saveCachedModelEffortMap(map);
+  }
+}
+
+/**
+ * 记住用户在指定模型上显式点选的思考深度偏好（独立按模型保存，切回该模型时自动恢复）。
+ */
+export function rememberModelEffortPreference(
+  scope: ModelEffortCacheScope,
+  modelValue: string,
+  effortValue: string,
+): void {
+  const key = buildModelEffortCacheKey(scope, modelValue);
+  const cleanEffort = (effortValue || '').trim();
+  if (!key || !cleanEffort) return;
+  const map = loadCachedModelEffortMap();
+  const existing = map[key];
+  map[key] = {
+    probed: existing?.probed ?? false,
+    choices: existing?.choices ?? [],
+    ...(existing?.defaultEffort ? { defaultEffort: existing.defaultEffort } : {}),
+    preferredEffort: cleanEffort,
+    updatedAtMs: Date.now(),
+  };
+  saveCachedModelEffortMap(map);
+}
+
+function pickEffortValueForModel(
+  choices: readonly SessionConfigChoice[],
+  hints: {
+    readonly preferred?: string;
+    readonly current?: string;
+    readonly defaultEffort?: string;
+  },
+): string {
+  if (choices.length === 0) return '';
+  const findExact = (candidate?: string): string | undefined => {
+    const clean = (candidate || '').trim().toLowerCase();
+    if (!clean) return undefined;
+    return choices.find((c) => c.value.trim().toLowerCase() === clean)?.value;
+  };
+
+  const byPreferred = findExact(hints.preferred);
+  if (byPreferred) return byPreferred;
+
+  const byCurrent = findExact(hints.current);
+  if (byCurrent) return byCurrent;
+
+  const byDefault = findExact(hints.defaultEffort);
+  if (byDefault) return byDefault;
+
+  // 若先前档位（如 Neon 的 `xhigh`）在新模型（如 Carbon 的 `low/medium/high`）中不存在，
+  // 向下夹取到最接近的合法档位（`high`），避免突兀跳回 `low`。
+  const currentKey = (hints.current || '').trim().toLowerCase();
+  const currentRank = EFFORT_LEVEL_RANK[currentKey];
+  if (currentRank !== undefined) {
+    let bestLower: { value: string; rank: number } | null = null;
+    let bestHigher: { value: string; rank: number } | null = null;
+    for (const c of choices) {
+      const rank = EFFORT_LEVEL_RANK[c.value.trim().toLowerCase()];
+      if (rank === undefined) continue;
+      if (rank <= currentRank && (!bestLower || rank > bestLower.rank)) {
+        bestLower = { value: c.value, rank };
+      } else if (rank > currentRank && (!bestHigher || rank < bestHigher.rank)) {
+        bestHigher = { value: c.value, rank };
+      }
+    }
+    if (bestLower) return bestLower.value;
+    if (bestHigher) return bestHigher.value;
+  }
+
+  return choices[0]!.value;
+}
+
+/**
+ * 判断目标模型在当前配置项或模型级缓存中是否已具备 Harness 权威探测过的思考深度规格。
+ */
+export function isModelEffortKnown(
+  options: readonly SessionConfigOption[],
+  modelValue: string,
+  scope?: ModelEffortCacheScope | null,
+): boolean {
+  const cleanModel = (modelValue || '').trim();
+  if (!cleanModel) return false;
+  const modelOpt = options.find((opt) => opt.category === 'model');
+  const matched = findMatchingModelChoice(modelOpt?.choices, cleanModel);
+  if (matched?.effortProbed) return true;
+  if (scope) {
+    const cached = lookupCachedModelEffortSpec(scope, matched?.value || cleanModel);
+    if (cached?.probed) return true;
+  }
+  return false;
+}
+
+/**
+ * 根据当前选中的模型，同步调整配置项中的 `thought_level`（思考深度）候选项与默认/记忆值。
+ *
+ * @remarks
+ * 优先级严格遵循 Harness 权威事实：
+ * 1. 模型 choice 自身携带的 `effortProbed === true`；
+ * 2. 模型级本地缓存（{@link lookupCachedModelEffortSpec}）；
+ * 3. 若均未探测则保持原配置项不变，绝不伪造固定档位。
+ * 当模型被权威确认无可用思考深度（空数组）时，移除 `thought_level` 以隐藏底栏。
+ */
+export function syncEffortOptionForActiveModel(
+  options: readonly SessionConfigOption[],
+  scope?: ModelEffortCacheScope | null,
+): SessionConfigOption[] {
+  if (options.length === 0) return [];
+  const modelOpt = options.find((opt) => opt.category === 'model');
+  if (!modelOpt) return [...options];
+
+  const activeModelValue =
+    (modelOpt.currentValue || '').trim() || modelOpt.choices?.[0]?.value || '';
+  if (!activeModelValue) return [...options];
+
+  const activeChoice = findMatchingModelChoice(modelOpt.choices, activeModelValue);
+  const lookupModelVal = activeChoice?.value || activeModelValue;
+  const cached = scope ? lookupCachedModelEffortSpec(scope, lookupModelVal) : null;
+
+  let resolvedChoices: readonly SessionConfigChoice[] | null = null;
+  let resolvedDefault: string | undefined;
+
+  if (activeChoice?.effortProbed) {
+    resolvedChoices = sanitizeLeafEffortChoices(activeChoice.effortChoices);
+    resolvedDefault = activeChoice.defaultEffort || cached?.defaultEffort;
+  } else if (cached?.probed) {
+    resolvedChoices = sanitizeLeafEffortChoices(cached.choices);
+    resolvedDefault = cached.defaultEffort;
+  }
+
+  if (resolvedChoices === null) {
+    return [...options];
+  }
+
+  const effortIdx = options.findIndex((opt) => opt.category === 'thought_level');
+  const existingEffort = effortIdx >= 0 ? options[effortIdx] : undefined;
+
+  if (resolvedChoices.length === 0) {
+    if (effortIdx < 0) return [...options];
+    return options.filter((_, idx) => idx !== effortIdx);
+  }
+
+  const nextCurrentValue = pickEffortValueForModel(resolvedChoices, {
+    preferred: cached?.preferredEffort,
+    current: existingEffort?.currentValue,
+    defaultEffort: resolvedDefault,
+  });
+
+  const nextEffortOpt: SessionConfigOption = {
+    id: existingEffort?.id || 'thought_level',
+    name: existingEffort?.name || defaultConfigOptionLabel('thought_level', 'thought_level'),
+    category: 'thought_level',
+    kind: 'select',
+    currentValue: nextCurrentValue,
+    choices: resolvedChoices,
+    ...(existingEffort?.sourceLabel ? { sourceLabel: existingEffort.sourceLabel } : {}),
+  };
+
+  if (effortIdx >= 0) {
+    return options.map((opt, idx) => (idx === effortIdx ? nextEffortOpt : opt));
+  }
+
+  const modelIdx = options.findIndex((opt) => opt.category === 'model');
+  const next = [...options];
+  next.splice(modelIdx + 1, 0, nextEffortOpt);
+  return next;
 }
 
 function normalizeConfigCategory(rawCategory: string | undefined, optionId: string): SessionConfigCategory {
@@ -2306,7 +2802,8 @@ export function mergeWarmedConfigOptions(
   if (!previousOptions || previousOptions.length === 0) {
     return [...freshOptions];
   }
-  return freshOptions.map((fresh) => {
+  const withPreservedEfforts = preserveModelChoiceEffortMetadata(freshOptions, previousOptions);
+  return withPreservedEfforts.map((fresh) => {
     const prev =
       previousOptions.find((item) => item.id === fresh.id) ??
       previousOptions.find((item) => item.category === fresh.category);
@@ -2405,6 +2902,31 @@ export function resolveEffectiveEffortOption(
   options: readonly SessionConfigOption[],
 ): SessionConfigOption | null {
   const effortOpt = options.find((o) => o.category === 'thought_level') ?? null;
+  const modelOpt = options.find((o) => o.category === 'model');
+  const activeModelChoice =
+    modelOpt?.choices?.find((c) => c.value === modelOpt.currentValue) ?? modelOpt?.choices?.[0];
+
+  // 若 Harness 已权威探测该模型，严格以 Harness 探测结果为准，严禁借用 models.dev 或旧模型档位覆盖。
+  if (activeModelChoice?.effortProbed) {
+    const probedChoices = sanitizeLeafEffortChoices(activeModelChoice.effortChoices);
+    if (probedChoices.length === 0) {
+      return null;
+    }
+    const nextCurrent = pickEffortValueForModel(probedChoices, {
+      current: effortOpt?.currentValue,
+      defaultEffort: activeModelChoice.defaultEffort,
+    });
+    return {
+      id: effortOpt?.id || 'thought_level',
+      name: effortOpt?.name || defaultConfigOptionLabel('thought_level', 'thought_level'),
+      category: 'thought_level',
+      kind: 'select',
+      currentValue: nextCurrent,
+      choices: probedChoices,
+      ...(effortOpt?.sourceLabel ? { sourceLabel: effortOpt.sourceLabel } : {}),
+    };
+  }
+
   if (!effortOpt) return null;
 
   const currentVal = (effortOpt.currentValue ?? '').trim();
@@ -2426,9 +2948,6 @@ export function resolveEffectiveEffortOption(
     };
   }
 
-  const modelOpt = options.find((o) => o.category === 'model');
-  const activeModelChoice =
-    modelOpt?.choices?.find((c) => c.value === modelOpt.currentValue) ?? modelOpt?.choices?.[0];
   const rawEfforts = (activeModelChoice?.reasoningEfforts ?? [])
     .map((item) => item.trim())
     .filter(Boolean);
@@ -2520,10 +3039,16 @@ export function enrichConfigOptionsWithResolvedMetadata(
         choice.contextWindow && mergedCtx === choice.contextWindow
           ? choice.meta
           : enriched.meta ?? choice.meta;
+      const probedReasoningEfforts = choice.effortProbed
+        ? (choice.effortChoices ?? []).map((e) => e.value)
+        : undefined;
+      const mergedReasoningEfforts = choice.effortProbed
+        ? probedReasoningEfforts
+        : choice.reasoningEfforts ?? enriched.reasoningEfforts;
       if (
         mergedCtx === choice.contextWindow &&
         mergedMeta === choice.meta &&
-        choice.reasoningEfforts?.length &&
+        (choice.effortProbed || Boolean(choice.reasoningEfforts?.length)) &&
         choice.matchSource === (choice.matchSource || resolvedMatchSource || undefined)
       ) {
         return choice;
@@ -2537,7 +3062,7 @@ export function enrichConfigOptionsWithResolvedMetadata(
         maxOutputTokens: choice.maxOutputTokens ?? enriched.maxOutputTokens,
         inputLimit: choice.inputLimit ?? enriched.inputLimit,
         reasoning: choice.reasoning ?? enriched.reasoning,
-        reasoningEfforts: choice.reasoningEfforts ?? enriched.reasoningEfforts,
+        reasoningEfforts: mergedReasoningEfforts,
         attachment: choice.attachment ?? enriched.attachment,
         toolCall: choice.toolCall ?? enriched.toolCall,
         structuredOutput: choice.structuredOutput ?? enriched.structuredOutput,

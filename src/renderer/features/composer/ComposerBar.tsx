@@ -101,16 +101,21 @@ import {
   extractDraftCreateOptions,
   loadCachedProviderConfigOptions,
   buildBambooConfigOptionsFromSummary,
+  isModelEffortKnown,
   mergeBambooChatConfigOptions,
   mergeWarmedConfigOptions,
   restorePiModelChoices,
   protoConfigOptionsToSessionConfigOptions,
+  recordModelEffortCacheFromOptions,
+  rememberModelEffortPreference,
   rememberModelSelection,
   restoreDraftModel,
   resolveActiveModelMetadata,
   saveCachedProviderConfigOptions,
   splitCompositeModelValue,
   stripDuplicateModelProviderPrefix,
+  syncEffortOptionForActiveModel,
+  type ModelEffortCacheScope,
   type NamedProviderEntry,
   type PartialSessionConfigPatch,
   type SessionConfigOption,
@@ -912,12 +917,22 @@ const DraftComposer = React.memo(function DraftComposer({
           }
           const freshOptions = protoConfigOptionsToSessionConfigOptions(res.configOptions ?? []);
           if (freshOptions.length > 0) {
+            const warmupEffortScope: ModelEffortCacheScope = {
+              nodeKey: warmupNodeKey,
+              providerId: target.providerId,
+              accountId: targetAccountId,
+            };
+            recordModelEffortCacheFromOptions(freshOptions, warmupEffortScope);
             setConfigOverridesByProvider((prev) => {
               const merged = mergeWarmedConfigOptions(freshOptions, prev[target.providerId]);
-              saveCachedProviderConfigOptions(target.providerId, merged);
+              const synced = syncEffortOptionForActiveModel(
+                restoreDraftModel(target.providerId, merged, currentConfigNodeKey),
+                warmupEffortScope,
+              );
+              saveCachedProviderConfigOptions(target.providerId, synced);
               return {
                 ...prev,
-                [target.providerId]: merged,
+                [target.providerId]: synced,
               };
             });
           }
@@ -932,7 +947,23 @@ const DraftComposer = React.memo(function DraftComposer({
           }
         });
     },
-    [connectionStatus, refreshConfigSummary, resolvedMode, selectedAccountByProvider, warmupNodeKey],
+    [
+      connectionStatus,
+      currentConfigNodeKey,
+      refreshConfigSummary,
+      resolvedMode,
+      selectedAccountByProvider,
+      warmupNodeKey,
+    ],
+  );
+
+  const activeEffortCacheScope = React.useMemo<ModelEffortCacheScope>(
+    () => ({
+      nodeKey: warmupNodeKey,
+      providerId: activeProvider.providerId,
+      accountId: activeAccountId,
+    }),
+    [activeAccountId, activeProvider.providerId, warmupNodeKey],
   );
 
   const handleSelectAccount = React.useCallback(
@@ -1037,15 +1068,26 @@ const DraftComposer = React.memo(function DraftComposer({
   React.useEffect(() => {
     setOptimisticChatConfig(null);
     if (resolvedMode === 'chat' && !piNeedsCatalog && sessionConfigOptions.length > 0) {
+      recordModelEffortCacheFromOptions(sessionConfigOptions, activeEffortCacheScope);
       saveCachedProviderConfigOptions(activeProvider.providerId, sessionConfigOptions);
     }
-  }, [activeProvider.providerId, effectiveSessionId, piNeedsCatalog, resolvedMode, sessionConfigOptions]);
+  }, [
+    activeEffortCacheScope,
+    activeProvider.providerId,
+    effectiveSessionId,
+    piNeedsCatalog,
+    resolvedMode,
+    sessionConfigOptions,
+  ]);
 
   // 当前 Provider 生效配置选项（H04：对话态严格优先已有会话绑定的 session.modelId，绝不用节点默认或草稿缓存覆盖）。
   const baseActiveConfigOptions = React.useMemo<readonly SessionConfigOption[]>(() => {
     if (hydratedConfigOptions && hydratedConfigOptions.length > 0) {
       return resolvedMode === 'welcome'
-        ? restoreDraftModel(activeProvider.providerId, hydratedConfigOptions, currentConfigNodeKey)
+        ? syncEffortOptionForActiveModel(
+            restoreDraftModel(activeProvider.providerId, hydratedConfigOptions, currentConfigNodeKey),
+            activeEffortCacheScope,
+          )
         : hydratedConfigOptions;
     }
     if (resolvedMode === 'chat') {
@@ -1107,8 +1149,12 @@ const DraftComposer = React.memo(function DraftComposer({
     const draftOptions = !activeProvider.usesCoreModelCatalog && localOverride?.length
       ? localOverride
       : activeProvider.configOptions;
-    return restoreDraftModel(activeProvider.providerId, draftOptions, currentConfigNodeKey);
+    return syncEffortOptionForActiveModel(
+      restoreDraftModel(activeProvider.providerId, draftOptions, currentConfigNodeKey),
+      activeEffortCacheScope,
+    );
   }, [
+    activeEffortCacheScope,
     activeProvider,
     configOverridesByProvider,
     currentConfigNodeKey,
@@ -1341,12 +1387,27 @@ const DraftComposer = React.memo(function DraftComposer({
             : sessionConfigOptions.length > 0
               ? sessionConfigOptions
               : activeConfigOptions;
-        let nextOptions = applyPartialConfigOptionChange(fallbackBase, patch.optionId, patch.value);
+        const applyChatPatch = (base: readonly SessionConfigOption[]) => {
+          const patched = applyPartialConfigOptionChange(base, patch.optionId, patch.value);
+          return patch.category === 'model'
+            ? syncEffortOptionForActiveModel(patched, activeEffortCacheScope)
+            : patched;
+        };
+        let nextOptions = applyChatPatch(fallbackBase);
         setOptimisticChatConfig((prev) => {
           const base = prev?.sessionId === targetSessionId ? prev.options : fallbackBase;
-          nextOptions = applyPartialConfigOptionChange(base, patch.optionId, patch.value);
+          nextOptions = applyChatPatch(base);
           return { sessionId: targetSessionId, options: nextOptions };
         });
+        const currentModelBeforePatch =
+          fallbackBase.find((o) => o.category === 'model')?.currentValue ?? '';
+        if (
+          patch.category === 'thought_level' &&
+          typeof patch.value === 'string' &&
+          currentModelBeforePatch
+        ) {
+          rememberModelEffortPreference(activeEffortCacheScope, currentModelBeforePatch, patch.value);
+        }
         try {
           const ack = await sendCommand({
             sessionId: targetSessionId,
@@ -1388,7 +1449,15 @@ const DraftComposer = React.memo(function DraftComposer({
           optimisticChatConfig?.sessionId === effectiveSessionId
             ? optimisticChatConfig.options
             : activeConfigOptions;
-        const nextOptions = applyPartialConfigOptionChange(base, patch.optionId, patch.value);
+        let nextOptions = applyPartialConfigOptionChange(base, patch.optionId, patch.value);
+        if (patch.category === 'model') {
+          nextOptions = syncEffortOptionForActiveModel(nextOptions, activeEffortCacheScope);
+        } else if (patch.category === 'thought_level' && typeof patch.value === 'string') {
+          const activeModelVal = base.find((o) => o.category === 'model')?.currentValue ?? '';
+          if (activeModelVal) {
+            rememberModelEffortPreference(activeEffortCacheScope, activeModelVal, patch.value);
+          }
+        }
         setOptimisticChatConfig({ sessionId: effectiveSessionId, options: nextOptions });
         rememberModelSelection(patch, currentConfigNodeKey);
         return;
@@ -1398,21 +1467,93 @@ const DraftComposer = React.memo(function DraftComposer({
         await onConfigOptionChange(patch);
       }
       rememberModelSelection(patch, currentConfigNodeKey);
+      const activeModelBeforePatch =
+        activeConfigOptions.find((o) => o.category === 'model')?.currentValue ?? '';
+      if (
+        patch.category === 'thought_level' &&
+        typeof patch.value === 'string' &&
+        activeModelBeforePatch
+      ) {
+        rememberModelEffortPreference(activeEffortCacheScope, activeModelBeforePatch, patch.value);
+      }
+      const nextModelForProbe =
+        resolvedMode === 'welcome' &&
+        patch.category === 'model' &&
+        typeof patch.value === 'string' &&
+        patch.value.trim() &&
+        !activeProvider.usesCoreModelCatalog &&
+        !isModelEffortKnown(baseActiveConfigOptions, patch.value, activeEffortCacheScope)
+          ? patch.value.trim()
+          : '';
       setConfigOverridesByProvider((prev) => {
         const base = activeProvider.usesCoreModelCatalog
           ? activeProvider.configOptions
           : prev[patch.providerId] ?? activeProvider.configOptions;
-        const nextOptions = applyPartialConfigOptionChange(base, patch.optionId, patch.value);
+        let nextOptions = applyPartialConfigOptionChange(base, patch.optionId, patch.value);
+        if (patch.category === 'model') {
+          nextOptions = syncEffortOptionForActiveModel(nextOptions, activeEffortCacheScope);
+        }
         saveCachedProviderConfigOptions(patch.providerId, nextOptions);
         return {
           ...prev,
           [patch.providerId]: nextOptions,
         };
       });
+      // 若欢迎态切到了尚未探测且缓存未命中的长尾模型，异步按需触发一次精准模型探测并回填缓存。
+      if (
+        nextModelForProbe &&
+        connectionStatus === 'connected' &&
+        activeProvider.available &&
+        activeProvider.authStatus !== 'auth_required' &&
+        typeof activeProvider.harnessKind === 'string' &&
+        activeProvider.harnessKind !== 'HARNESS_KIND_UNSPECIFIED'
+      ) {
+        const client = getVerdorClient();
+        if (typeof client.warmupHarness === 'function') {
+          const targetProviderId = activeProvider.providerId;
+          const targetScope = activeEffortCacheScope;
+          void client
+            .warmupHarness({
+              harnessKind: activeProvider.harnessKind,
+              providerId: targetProviderId,
+              ...(activeAccountId && activeAccountId !== 'default'
+                ? { accountId: activeAccountId }
+                : {}),
+              forceRefresh: true,
+              harnessOptions: { model: nextModelForProbe },
+            })
+            .then((res) => {
+              if (!mountedRef.current || !res.configOptions?.length) return;
+              const freshOptions = protoConfigOptionsToSessionConfigOptions(res.configOptions);
+              if (freshOptions.length === 0) return;
+              recordModelEffortCacheFromOptions(freshOptions, targetScope);
+              setConfigOverridesByProvider((prev) => {
+                const merged = mergeWarmedConfigOptions(freshOptions, prev[targetProviderId]);
+                const synced = syncEffortOptionForActiveModel(merged, targetScope);
+                saveCachedProviderConfigOptions(targetProviderId, synced);
+                return {
+                  ...prev,
+                  [targetProviderId]: synced,
+                };
+              });
+            })
+            .catch(() => {
+              // 按需模型探测失败静默降级，不打断欢迎页交互。
+            });
+        }
+      }
     },
     [
+      activeAccountId,
       activeConfigOptions,
+      activeEffortCacheScope,
+      activeProvider.authStatus,
+      activeProvider.available,
       activeProvider.configOptions,
+      activeProvider.harnessKind,
+      activeProvider.providerId,
+      connectionStatus,
+      currentConfigNodeKey,
       isBamboo,
       modelSwitch,
       activeProvider.usesCoreModelCatalog,

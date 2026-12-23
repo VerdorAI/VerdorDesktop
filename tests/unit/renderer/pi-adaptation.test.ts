@@ -199,7 +199,9 @@ describe('Pi 1.7.0 full adaptation (Wave 2A)', () => {
       expect(normalizeThinkingLevel(level)).toBe(level);
     }
     expect(normalizeThinkingLevel('MINIMAL')).toBe('minimal');
-    expect(formatEffortTriggerLabel('xhigh', '超高')).toBe('Max');
+    expect(formatEffortTriggerLabel('xhigh', '超高')).toBe('XHigh');
+    expect(formatEffortTriggerLabel('xhigh', 'Extra')).toBe('Extra');
+    expect(formatEffortTriggerLabel('max', '最高')).toBe('Max');
   });
 
   it('restores Pi model choices while keeping effort and hiding legacy runtime controls', () => {

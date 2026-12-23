@@ -1257,6 +1257,29 @@ export function normalizeSessionTagBindings(raw: unknown): SessionTagBinding__Ou
   return out;
 }
 
+function normalizeSessionConfigChoice(
+  rawChoice: unknown,
+  depth: number,
+): SessionConfigChoice__Output | null {
+  if (!rawChoice || typeof rawChoice !== 'object') return null;
+  const choice = rawChoice as Record<string, unknown>;
+  const rawEfforts = depth < 1 ? (choice.effortChoices ?? choice.effort_choices) : undefined;
+  const effortChoices: SessionConfigChoice__Output[] = Array.isArray(rawEfforts)
+    ? rawEfforts
+        .map((item) => normalizeSessionConfigChoice(item, depth + 1))
+        .filter((item): item is SessionConfigChoice__Output => item !== null)
+    : [];
+  return {
+    value: String(choice.value ?? ''),
+    label: String(choice.label ?? choice.value ?? ''),
+    description: String(choice.description ?? ''),
+    group: String(choice.group ?? ''),
+    effortChoices,
+    defaultEffort: String(choice.defaultEffort ?? choice.default_effort ?? ''),
+    effortProbed: Boolean(choice.effortProbed ?? choice.effort_probed),
+  };
+}
+
 /**
  * 归一化会话动态配置选项数组（兼容 Connect-Web 省略空 `repeated` 与 camelCase/snake_case 字段）。
  */
@@ -1273,13 +1296,8 @@ export function normalizeSessionConfigOptions(
     const rawChoices = item.choices;
     const choices: SessionConfigChoice__Output[] = Array.isArray(rawChoices)
       ? rawChoices
-          .filter((choice): choice is Record<string, unknown> => Boolean(choice && typeof choice === 'object'))
-          .map((choice) => ({
-            value: String(choice.value ?? ''),
-            label: String(choice.label ?? choice.value ?? ''),
-            description: String(choice.description ?? ''),
-            group: String(choice.group ?? ''),
-          }))
+          .map((choice) => normalizeSessionConfigChoice(choice, 0))
+          .filter((choice): choice is SessionConfigChoice__Output => choice !== null)
       : [];
     result.push({
       id: String(item.id ?? ''),

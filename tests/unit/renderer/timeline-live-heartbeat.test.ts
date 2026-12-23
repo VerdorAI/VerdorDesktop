@@ -372,7 +372,8 @@ describe('formatEffortTriggerLabel & formatModelTriggerSummary', () => {
     expect(formatEffortTriggerLabel('medium', '标准')).toBe('Medium');
     expect(formatEffortTriggerLabel('high', '深度')).toBe('High');
     expect(formatEffortTriggerLabel('max', '极深')).toBe('Max');
-    expect(formatEffortTriggerLabel('xhigh', '超高')).toBe('Max');
+    expect(formatEffortTriggerLabel('xhigh', '超高')).toBe('XHigh');
+    expect(formatEffortTriggerLabel('xhigh', 'Extra')).toBe('Extra');
     expect(formatEffortTriggerLabel('off', '关闭')).toBe('');
 
     const summary = formatModelTriggerSummary([

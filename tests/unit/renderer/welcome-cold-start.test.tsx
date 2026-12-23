@@ -79,7 +79,17 @@ function makeSessionSummary(id = 'sess-cold-1'): SessionSummary__Output {
         category: 'mode',
         kind: 'select',
         currentValue: 'default',
-        choices: [{ value: 'default', label: 'Default', description: '', group: '' }],
+        choices: [
+          {
+            value: 'default',
+            label: 'Default',
+            description: '',
+            group: '',
+            effortChoices: [],
+            defaultEffort: '',
+            effortProbed: false,
+          },
+        ],
         currentBool: false,
       },
     ],

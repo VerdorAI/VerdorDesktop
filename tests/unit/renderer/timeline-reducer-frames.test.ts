@@ -475,8 +475,8 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
         currentValue: 'gemini-2.5-pro',
         currentBool: false,
         choices: [
-          { value: 'gemini-2.5-pro', label: 'Gemini 2.5 Pro', description: '', group: '' },
-          { value: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash', description: '', group: '' },
+          { value: 'gemini-2.5-pro', label: 'Gemini 2.5 Pro', description: '', group: '', effortChoices: [], defaultEffort: '', effortProbed: false },
+          { value: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash', description: '', group: '', effortChoices: [], defaultEffort: '', effortProbed: false },
         ],
       },
       {
@@ -488,8 +488,8 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
         currentValue: 'high',
         currentBool: false,
         choices: [
-          { value: 'low', label: '低', description: '', group: '' },
-          { value: 'high', label: '高', description: '', group: '' },
+          { value: 'low', label: '低', description: '', group: '', effortChoices: [], defaultEffort: '', effortProbed: false },
+          { value: 'high', label: '高', description: '', group: '', effortChoices: [], defaultEffort: '', effortProbed: false },
         ],
       },
     ];
