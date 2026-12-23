@@ -1844,10 +1844,10 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
                 {hasBottomControls ? (
                   <div
                     data-slot="model-config-section-effort-speed"
-                    className="shrink-0 space-y-2.5 border-t border-border/50 px-4 py-3"
+                    className="shrink-0 space-y-2 border-t border-border/50 px-4 py-2.5"
                   >
                     {effortOpt && effortOpt.choices && effortOpt.choices.length > 0 ? (
-                      <div className="space-y-2">
+                      <div className="space-y-1.5">
                         <div className="flex items-center justify-between gap-2">
                           <span className="inline-flex items-center gap-2 text-[12.5px] text-foreground/85">
                             <Lightbulb
@@ -1869,7 +1869,7 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
                           role="radiogroup"
                           ariaLabel={t('modelConfig.effortLabel')}
                           tone="default"
-                          size="md"
+                          size={isDenseEffort ? 'sm' : 'md'}
                           dataSlot="effort-choices-panel"
                           value={effortOpt.currentValue}
                           disabled={busyOptionId === effortOpt.id}
@@ -1879,10 +1879,10 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
                             isDenseEffort ? 'flex-wrap gap-0.5' : 'flex-nowrap',
                           )}
                           itemClassName={cn(
-                            'rounded-md font-medium',
+                            'rounded-md py-0 font-medium',
                             isDenseEffort
-                              ? 'h-8 flex-auto px-2.5 text-[12px]'
-                              : 'h-9 flex-1 px-2 text-[12.5px]',
+                              ? 'h-[26px] flex-auto px-2.5 text-[12px]'
+                              : 'h-7 flex-1 px-2 text-[12px]',
                           )}
                           activeIndicatorClassName="rounded-md bg-primary dark:bg-primary shadow-2xs ring-0"
                           activeTextClassName="font-medium text-primary-foreground"

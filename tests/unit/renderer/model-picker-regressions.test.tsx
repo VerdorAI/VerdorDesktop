@@ -171,12 +171,12 @@ it('always expands full-width effort group and routes overflow models into a sub
       const layout = slots.get('model-config-layout')?.[0];
       expect(layout?.className).toContain('h-[min(420px,calc(100vh-120px))]');
 
-      // Effort 不可折叠，常驻全宽加高分段按钮组
+      // Effort 不可折叠，常驻全宽适中高度分段按钮组（h-7 / 28px）
       expect(slots.get('effort-cycle-trigger')).toBeUndefined();
       const effortPanel = slots.get('effort-choices-panel')?.[0];
       expect(effortPanel).toBeDefined();
       expect(effortPanel!.className).toContain('w-full');
-      expect(effortPanel!.itemClassName).toContain('h-9');
+      expect(effortPanel!.itemClassName).toContain('h-7');
       expect(effortPanel!.itemClassName).toContain('flex-1');
       expect(effortPanel!.options.map((o: { label: string }) => o.label)).toEqual([
         'Low',

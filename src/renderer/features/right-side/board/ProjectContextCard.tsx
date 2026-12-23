@@ -41,7 +41,6 @@ export function ProjectContextCard({
   paneIdx = 0,
   embedded = false,
   overlay = false,
-  floatingWidthPx,
   draggingWidth = false,
   onResetFloatingWidth,
   onFloatingWidthPointerDown,
@@ -93,31 +92,21 @@ export function ProjectContextCard({
       className={`@container relative min-w-0 text-card-foreground select-none ${surface}`}
     >
       {!embedded ? (
-        <>
-          <ResizeHandle
-            orientation="vertical"
-            active={draggingWidth}
-            data-slot="floating-board-width-handle-left"
-            aria-label={t('board.project.resizeWidthAria')}
-            title={t('board.project.resizeWidthTitle')}
-            onPointerDown={(event) => onFloatingWidthPointerDown?.('left', event)}
-            onPointerMove={onFloatingWidthPointerMove}
-            onPointerUp={onFloatingWidthPointerUp}
-            onPointerCancel={onFloatingWidthPointerCancel}
-            onLostPointerCapture={onFloatingWidthPointerCancel}
-            onDoubleClick={onResetFloatingWidth}
-            pillClassName="h-10"
-            className="absolute top-2 bottom-2 -left-1.5 z-[var(--z-local-float)] w-2.5"
-          />
-          {floatingWidthPx ? (
-            <span
-              data-slot="floating-board-width-chip"
-              className={`pointer-events-none absolute -top-2.5 left-2.5 z-[var(--z-local-float)] rounded-full border border-primary/30 bg-popover px-1.5 py-0.5 font-mono text-[10px] font-medium tabular-nums text-primary shadow-sm transition-opacity duration-150 ${draggingWidth ? 'opacity-100' : 'opacity-0'}`}
-            >
-              {floatingWidthPx}px
-            </span>
-          ) : null}
-        </>
+        <ResizeHandle
+          orientation="vertical"
+          active={draggingWidth}
+          data-slot="floating-board-width-handle-left"
+          aria-label={t('board.project.resizeWidthAria')}
+          title={t('board.project.resizeWidthTitle')}
+          onPointerDown={(event) => onFloatingWidthPointerDown?.('left', event)}
+          onPointerMove={onFloatingWidthPointerMove}
+          onPointerUp={onFloatingWidthPointerUp}
+          onPointerCancel={onFloatingWidthPointerCancel}
+          onLostPointerCapture={onFloatingWidthPointerCancel}
+          onDoubleClick={onResetFloatingWidth}
+          pillClassName="h-10"
+          className="absolute top-2 bottom-2 -left-1.5 z-[var(--z-local-float)] w-2.5"
+        />
       ) : null}
       <div className="relative overflow-hidden rounded-[inherit] px-[13px] pt-[17px] pb-3 @[327px]:px-4">
         <ProjectLandscape />

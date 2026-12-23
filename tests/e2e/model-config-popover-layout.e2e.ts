@@ -108,12 +108,13 @@ describe('ModelConfigPopover 双栏极简模型选择面板布局回归', () => 
     expect(dark.rowCount).toBe(4);
     expect(dark.hasMoreBtn).toBe(true);
     expect(dark.submenuOpen).toBe(false);
-    // Effort 不可折叠，默认直接展开且自动拉伸满宽、按钮高度 >= 34px
+    // Effort 不可折叠，默认直接展开且自动拉伸满宽、按钮高度适中（26px–30px，避免过矮或过胖）
     expect(dark.hasEffortTrigger).toBe(false);
     expect(dark.effortChoiceCount).toBe(4);
     expect(dark.effortPanelWidth).toBeGreaterThanOrEqual(dark.effortContainerContentWidth - 2);
     expect(dark.effortBtnTotalWidth).toBeGreaterThanOrEqual(dark.effortPanelWidth - 10);
-    expect(dark.effortBtnMinHeight).toBeGreaterThanOrEqual(34);
+    expect(dark.effortBtnMinHeight).toBeGreaterThanOrEqual(26);
+    expect(dark.effortBtnMinHeight).toBeLessThanOrEqual(30);
     expect(dark.hasFooterBar).toBe(true);
 
     const light = await browser!.page.evalJs<ModelPickerLayoutSnapshot>(

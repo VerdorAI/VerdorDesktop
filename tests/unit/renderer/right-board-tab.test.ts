@@ -299,6 +299,7 @@ describe('实况看板聚合与布局', () => {
     );
     expect(floatingProjectHtml).toContain('data-slot="floating-board-width-handle-left"');
     expect(floatingProjectHtml).not.toContain('data-slot="floating-board-width-handle-right"');
+    expect(floatingProjectHtml).not.toContain('data-slot="floating-board-width-chip"');
     expect(floatingProjectHtml).not.toContain('Harness');
 
     const gitHtml = renderToStaticMarkup(
