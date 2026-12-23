@@ -440,6 +440,8 @@
     "extraCountSuffix": " (+{{count}} pages total)",
     "statusAgentHandedOff": "Controlling built-in browser (handed off) · \"{{page}}\"{{extra}}",
     "statusAgent": "Controlling built-in browser · \"{{page}}\"{{extra}}",
+    "statusStandbyHandedOff": "Built-in browser on standby (locked) · \"{{page}}\"{{extra}}",
+    "statusStandby": "Built-in browser on standby (locked) · \"{{page}}\"{{extra}}",
     "statusHuman": "You took over the built-in browser · \"{{page}}\"{{extra}}",
     "statusDevtoolsOpen": "DevTools open, control paused · \"{{page}}\"{{extra}}",
     "statusDevtoolsClosed": "DevTools closed, ready to resume · \"{{page}}\"{{extra}}",
@@ -447,7 +449,7 @@
     "actionTakeover": "Take over",
     "actionContinue": "Continue",
     "actionResume": "Resume",
-    "actionReclaim": "Reclaim"
+    "actionReclaim": "Cancel control"
   },
   "computerRim": {
     "statusSettling": "Finishing previous step, cannot hand back yet · \"{{target}}\" · {{remaining}}/{{total}}s left",

@@ -16,6 +16,7 @@ import { cn } from '@/lib/utils';
 /** 通用状态胶囊的光学语义色调枚举（与 `.verdor-browser-dof-pill[data-pill-tone]` 对齐）。 */
 export type ControlStatusPillTone =
   | 'agent_controlled'
+  | 'agent_standby'
   | 'paused_by_human'
   | 'paused_by_devtools'
   | 'annotating';
@@ -67,6 +68,7 @@ export const ControlStatusPill: React.FC<ControlStatusPillProps> = ({
   className,
 }) => {
   const isAgent = tone === 'agent_controlled';
+  const isStandby = tone === 'agent_standby';
   const isHuman = tone === 'paused_by_human';
   const isDevTools = tone === 'paused_by_devtools';
   const isAnnotating = tone === 'annotating';
@@ -87,6 +89,7 @@ export const ControlStatusPill: React.FC<ControlStatusPillProps> = ({
         className={cn(
           'size-2 shrink-0 rounded-full',
           isAgent && (pulseDot ? 'bg-primary animate-pulse' : 'bg-primary'),
+          isStandby && 'bg-muted-foreground',
           isHuman && 'bg-amber',
           isDevTools && 'bg-destructive',
           isAnnotating && 'bg-primary',

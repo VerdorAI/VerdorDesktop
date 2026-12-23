@@ -18,6 +18,7 @@ import { cn } from '@/lib/utils';
 export type BrowserDepthVisualMode =
   | 'idle'
   | 'agent_controlled'
+  | 'agent_standby'
   | 'paused_by_human'
   | 'paused_by_devtools'
   | 'annotating';
@@ -39,6 +40,7 @@ export function resolveBrowserDepthMode(
   if (isAnnotating) return 'annotating';
   if (
     controlState === 'agent_controlled' ||
+    controlState === 'agent_standby' ||
     controlState === 'paused_by_human' ||
     controlState === 'paused_by_devtools'
   ) {

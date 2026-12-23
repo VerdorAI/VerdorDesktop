@@ -108,9 +108,25 @@ describe('Browser Use renderer collaboration state & quote serialization', () =>
     ).toBe('paused_by_human');
 
     expect(resolveBrowserDepthMode('agent_controlled', false)).toBe('agent_controlled');
+    expect(resolveBrowserDepthMode('agent_standby', false)).toBe('agent_standby');
     expect(resolveBrowserDepthMode('agent_controlled', true)).toBe('annotating');
     expect(resolveBrowserDepthMode('paused_by_devtools', false)).toBe('paused_by_devtools');
     expect(resolveBrowserDepthMode('idle', false)).toBe('idle');
+
+    // open(control: false) 仅打开普通预览页，不打标受控或 managedByAgent。
+    store.materializeControlledTab({
+      requestId: 'mat-preview',
+      sessionId: 'sess-1',
+      tabId: 'preview-tab-1',
+      surfaceKey: 'pane-0::preview-tab-1',
+      url: 'http://localhost:4173',
+      viewport: 'fill',
+      controlled: false,
+    });
+    const previewTab = useBrowserStore.getState().byPane['pane-0'].tabs.find((t) => t.id === 'preview-tab-1');
+    expect(previewTab?.controlState).toBe('idle');
+    expect(previewTab?.managedByAgent).toBe(false);
+    expect(previewTab?.initialNavHandledByMain).toBe(true);
 
     // P0-8：Connect-Web protojson 省略空 hosts 数组序列化为 {} 时必须保留显式空列表，绝不退回 null。
     const normalizedEmpty = normalizeConfigSummaryResponse({

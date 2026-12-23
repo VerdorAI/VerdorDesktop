@@ -325,24 +325,32 @@ export const SidebarSessionRow = React.memo(function SidebarSessionRow({
                 'inline-flex h-4 shrink-0 items-center gap-0.5 rounded-full px-1.5 text-[10px] font-medium leading-none',
                 bgBrowserControlState === 'paused_by_human'
                   ? 'bg-[var(--verdor-amber)]/12 text-[var(--verdor-amber)]'
-                  : 'bg-primary/10 text-primary',
+                  : bgBrowserControlState === 'agent_standby'
+                    ? 'bg-muted text-muted-foreground'
+                    : 'bg-primary/10 text-primary',
               )}
               title={
                 bgBrowserControlState === 'paused_by_human'
                   ? t('sidebar.sessionRow.browserPausedTitle')
-                  : t('sidebar.sessionRow.browserActiveTitle')
+                  : bgBrowserControlState === 'agent_standby'
+                    ? t('sidebar.sessionRow.browserStandbyTitle')
+                    : t('sidebar.sessionRow.browserActiveTitle')
               }
               aria-label={
                 bgBrowserControlState === 'paused_by_human'
                   ? t('sidebar.sessionRow.browserPausedAria')
-                  : t('sidebar.sessionRow.browserActiveAria')
+                  : bgBrowserControlState === 'agent_standby'
+                    ? t('sidebar.sessionRow.browserStandbyAria')
+                    : t('sidebar.sessionRow.browserActiveAria')
               }
             >
               <Globe className="size-2.5 shrink-0" strokeWidth={1.85} aria-hidden="true" />
               <span>
                 {bgBrowserControlState === 'paused_by_human'
                   ? t('sidebar.sessionRow.browserPausedBadge')
-                  : t('sidebar.sessionRow.browserActiveBadge')}
+                  : bgBrowserControlState === 'agent_standby'
+                    ? t('sidebar.sessionRow.browserStandbyBadge')
+                    : t('sidebar.sessionRow.browserActiveBadge')}
               </span>
             </span>
           ) : null}

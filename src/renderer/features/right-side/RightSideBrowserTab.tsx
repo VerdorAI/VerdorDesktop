@@ -111,6 +111,9 @@ export const RightSideBrowserTab: React.FC<{
   const activeSurfaceKey = activeTab?.surfaceKey ?? paneKey;
   const isAnnotatingCurrent = annotatingSurfaceKey === activeSurfaceKey;
   const depthMode = resolveBrowserDepthMode(activeTab?.controlState, isAnnotatingCurrent);
+  const isControlLocked =
+    activeTab?.controlState === 'agent_controlled' ||
+    activeTab?.controlState === 'agent_standby';
   const activePendingAnnotation =
     pendingAnnotation && parseBrowserSurfaceKey(pendingAnnotation.surfaceKey).paneKey === paneKey
       ? pendingAnnotation
@@ -388,6 +391,7 @@ export const RightSideBrowserTab: React.FC<{
           data-slot="right-browser-toolbar"
           onSubmit={(event) => {
             event.preventDefault();
+            if (isControlLocked) return;
             submitUrl(inputValue);
           }}
           className="flex h-10 shrink-0 items-center gap-1 border-b border-border/80 bg-card/70 px-2"
@@ -396,8 +400,8 @@ export const RightSideBrowserTab: React.FC<{
             type="button"
             aria-label={t('browser.back')}
             title={t('browser.back')}
-            disabled={!bridge || !navState?.canGoBack}
-            onClick={() => bridge && runNative(() => bridge.goBack(activeSurfaceKey))}
+            disabled={!bridge || !navState?.canGoBack || isControlLocked}
+            onClick={() => bridge && !isControlLocked && runNative(() => bridge.goBack(activeSurfaceKey))}
             className={toolbarIconButton}
           >
             <ArrowLeft className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
@@ -406,8 +410,8 @@ export const RightSideBrowserTab: React.FC<{
             type="button"
             aria-label={t('browser.forward')}
             title={t('browser.forward')}
-            disabled={!bridge || !navState?.canGoForward}
-            onClick={() => bridge && runNative(() => bridge.goForward(activeSurfaceKey))}
+            disabled={!bridge || !navState?.canGoForward || isControlLocked}
+            onClick={() => bridge && !isControlLocked && runNative(() => bridge.goForward(activeSurfaceKey))}
             className={toolbarIconButton}
           >
             <ArrowRight className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
@@ -416,8 +420,10 @@ export const RightSideBrowserTab: React.FC<{
             type="button"
             aria-label={t('browser.reload')}
             title={t('browser.reload')}
-            disabled={!url}
-            onClick={reloadCurrent}
+            disabled={!url || isControlLocked}
+            onClick={() => {
+              if (!isControlLocked) reloadCurrent();
+            }}
             className={toolbarIconButton}
           >
             <RotateCw
@@ -431,19 +437,22 @@ export const RightSideBrowserTab: React.FC<{
             ref={urlInputRef}
             type="text"
             value={inputValue}
+            disabled={isControlLocked}
             onChange={(event) => useBrowserStore.getState().setInputValue(paneKey, event.target.value)}
             placeholder={t('browser.urlPlaceholder')}
             aria-label={t('browser.urlAria')}
             data-slot="right-browser-url-input"
-            className="h-7 min-w-0 flex-1 rounded-md border border-border bg-background/80 px-2.5 font-mono text-[11.5px] text-foreground placeholder:text-muted-foreground/70 focus:border-ring focus:outline-none"
+            className="h-7 min-w-0 flex-1 rounded-md border border-border bg-background/80 px-2.5 font-mono text-[11.5px] text-foreground placeholder:text-muted-foreground/70 focus:border-ring focus:outline-none disabled:cursor-not-allowed disabled:opacity-60"
           />
 
           <button
             type="button"
             aria-label={preset === 'fill' ? t('browser.switchToMobile') : t('browser.switchToFill')}
             title={preset === 'fill' ? t('browser.switchToMobile') : t('browser.switchToFill')}
+            disabled={isControlLocked}
             data-slot="right-browser-preset-toggle"
             onClick={() =>
+              !isControlLocked &&
               useBrowserStore
                 .getState()
                 .setPreset(paneKey, preset === 'fill' ? 'mobile_390' : 'fill')
@@ -501,9 +510,11 @@ export const RightSideBrowserTab: React.FC<{
                 }
                 className={cn(
                   toolbarIconButton,
-                  activeTab?.controlState &&
-                    activeTab.controlState !== 'idle' &&
-                    'bg-primary/15 text-primary',
+                  activeTab?.controlState === 'agent_standby'
+                    ? 'bg-muted text-foreground'
+                    : activeTab?.controlState &&
+                        activeTab.controlState !== 'idle' &&
+                        'bg-primary/15 text-primary',
                 )}
               >
                 <Bot className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
@@ -935,6 +946,7 @@ export const RightSideBrowserTab: React.FC<{
                                   className={cn(
                                     'size-2 rounded-full',
                                     tab.controlState === 'agent_controlled' && 'bg-primary animate-pulse',
+                                    tab.controlState === 'agent_standby' && 'bg-muted-foreground',
                                     tab.controlState === 'paused_by_human' && 'bg-amber',
                                     tab.controlState === 'paused_by_devtools' && 'bg-destructive',
                                   )}

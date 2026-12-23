@@ -44,6 +44,7 @@ export const BrowserControlPill: React.FC<BrowserControlPillProps> = ({
   if (mode === 'idle') return null;
 
   const isAgent = mode === 'agent_controlled';
+  const isStandby = mode === 'agent_standby';
   const isHuman = mode === 'paused_by_human';
   const isDevTools = mode === 'paused_by_devtools';
   const isAnnotating = mode === 'annotating';
@@ -54,11 +55,15 @@ export const BrowserControlPill: React.FC<BrowserControlPillProps> = ({
       ? handedOffFromUser
         ? t('browser.pill.agentHandedOff')
         : t('browser.pill.agentControlled')
-      : isHuman
-        ? t('browser.pill.pausedByHuman')
-        : devtoolsOpened
-          ? t('browser.pill.pausedByDevtoolsOpen')
-          : t('browser.pill.pausedByDevtoolsClosed');
+      : isStandby
+        ? handedOffFromUser
+          ? t('browser.pill.agentStandbyHandedOff')
+          : t('browser.pill.agentStandby')
+        : isHuman
+          ? t('browser.pill.pausedByHuman')
+          : devtoolsOpened
+            ? t('browser.pill.pausedByDevtoolsOpen')
+            : t('browser.pill.pausedByDevtoolsClosed');
 
   const leadingIcon = isAnnotating ? (
     <MousePointerClick className="size-3.5 shrink-0 text-primary" strokeWidth={1.8} aria-hidden="true" />
@@ -74,7 +79,7 @@ export const BrowserControlPill: React.FC<BrowserControlPillProps> = ({
       dataSlot: 'browser-pill-exit-annotation',
       onClick: onCancelAnnotation,
     });
-  } else if (isAgent) {
+  } else if (isAgent || isStandby) {
     actions.push(
       {
         id: 'pause',

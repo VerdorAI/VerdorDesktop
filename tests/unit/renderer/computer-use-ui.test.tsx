@@ -93,9 +93,21 @@ describe('Track 2B Computer Use UI, Contracts & Approval Guards', () => {
     expect(agentHtml).toContain('data-control-mode="agent_controlled"');
     expect(agentHtml).toContain('data-slot="browser-control-pill"');
     expect(agentHtml).toContain('data-pill-tone="agent_controlled"');
-    expect(agentHtml).toContain('智能体正在浏览你移交的页面 · 双击页面即可接管');
+    expect(agentHtml).toContain('智能体正在浏览你移交的页面 · 页面已锁定防误触');
     expect(agentHtml).toContain('data-slot="browser-pill-pause"');
     expect(agentHtml).toContain('data-slot="browser-pill-reclaim"');
+    expect(agentHtml).toContain('取消控制');
+
+    const standbyHtml = renderToStaticMarkup(
+      React.createElement(BrowserControlPill, {
+        mode: 'agent_standby',
+        handedOffFromUser: false,
+        onAction: () => {},
+      }),
+    );
+    expect(standbyHtml).toContain('data-pill-tone="agent_standby"');
+    expect(standbyHtml).toContain('对话已结束 · 页面处于托管锁定中');
+    expect(standbyHtml).toContain('取消控制');
 
     const devtoolsHtml = renderToStaticMarkup(
       React.createElement(BrowserControlPill, { mode: 'paused_by_devtools', devtoolsOpened: true, onAction: () => {} }),

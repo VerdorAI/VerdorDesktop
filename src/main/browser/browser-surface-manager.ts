@@ -946,6 +946,7 @@ export class BrowserSurfaceManager {
     return this.host.installContextMenu({
       window: contents,
       showInspectElement: true,
+      shouldShowMenu: () => !this.hooks.isSurfaceControlled?.(paneKey),
       labels: {
         cut: tMain('notifications:shell.contextMenu.cut'),
         copy: tMain('notifications:shell.contextMenu.copy'),
@@ -1071,6 +1072,11 @@ export class BrowserSurfaceManager {
 
     contents.on('will-frame-navigate', guardNavigation);
     contents.on('will-redirect', guardNavigation);
+    contents.on('context-menu', (event) => {
+      if (this.hooks.isSurfaceControlled?.(paneKey)) {
+        event.preventDefault();
+      }
+    });
     contents.setWindowOpenHandler(({ url }) => {
       // 智能体受控标签页禁止弹窗静默唤起外部系统应用，防止钓鱼页面逃逸。
       if (this.hooks.isSurfaceControlled?.(paneKey)) {

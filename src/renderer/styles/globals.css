@@ -1524,6 +1524,10 @@ input[type="range"].verdor-slider::-moz-range-thumb {
   --dof-accent: var(--primary);
 }
 
+.verdor-browser-dof-stage[data-dof-mode='agent_standby'] {
+  --dof-accent: var(--muted-foreground);
+}
+
 .verdor-browser-dof-stage[data-dof-mode='paused_by_human'] {
   --dof-accent: var(--verdor-amber);
 }
@@ -1609,6 +1613,10 @@ input[type="range"].verdor-slider::-moz-range-thumb {
 
 .verdor-browser-dof-pill[data-pill-tone='agent_controlled'] {
   --pill-accent: var(--primary);
+}
+
+.verdor-browser-dof-pill[data-pill-tone='agent_standby'] {
+  --pill-accent: var(--muted-foreground);
 }
 
 .verdor-browser-dof-pill[data-pill-tone='paused_by_human'] {

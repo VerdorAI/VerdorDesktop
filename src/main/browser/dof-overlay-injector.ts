@@ -22,6 +22,7 @@ import type { BrowserSurfaceKey, BrowserViewportBounds } from '../../shared/type
 export type InwardDofOverlayMode =
   | 'idle'
   | 'agent_controlled'
+  | 'agent_standby'
   | 'paused_by_human'
   | 'paused_by_devtools'
   | 'annotating';
@@ -231,10 +232,16 @@ class BaseDofOverlayManager<K extends string, TContext> {
     this.runOverlayScript(slot, 'window.__verdorScanWave && window.__verdorScanWave();');
   }
 
-  /** 在受控窗口透明光幕上短暂浮现“再点一次接管控制”轻提示气泡（Browser Use 与 Computer Use 共用）。 */
+  /** 在受控窗口透明光幕上短暂浮现非侵入轻提示气泡（Browser Use 与 Computer Use 共用）。 */
   public showTakeoverHint(key: K, message: string, x?: number, y?: number): void {
     const slot = this.slots.get(key);
-    if (!slot || slot.occluded || slot.mode !== 'agent_controlled') return;
+    if (
+      !slot ||
+      slot.occluded ||
+      (slot.mode !== 'agent_controlled' && slot.mode !== 'agent_standby')
+    ) {
+      return;
+    }
     const { width, height } = this.adapter.resolveViewportSize(slot.context);
     const hasCoords =
       typeof x === 'number' &&
@@ -1063,6 +1070,24 @@ const PALETTES: Record<Exclude<InwardDofOverlayMode, 'idle'>, DofPalette> = {
     waveTail: 'rgba(28, 146, 104, 0.08)',
     pulse: true,
   },
+  agent_standby: {
+    rimStroke: 'rgba(148, 163, 184, 0.78)',
+    rimHalo: 'rgba(148, 163, 184, 0.24)',
+    glowNear: 'rgba(148, 163, 184, 0.34)',
+    glowMid: 'rgba(116, 130, 150, 0.22)',
+    glowFar: 'rgba(88, 100, 118, 0.14)',
+    recessShadow: 'rgba(30, 41, 59, 0.22)',
+    cornerMid: 'rgba(71, 85, 105, 0.10)',
+    cornerEdge: 'rgba(51, 65, 85, 0.26)',
+    specPeak: 'rgba(226, 232, 240, 0.90)',
+    specSoft: 'rgba(176, 190, 208, 0.48)',
+    cursorFill: '#7b8798',
+    cursorRing: 'rgba(148, 163, 184, 0.64)',
+    wavePeak: 'rgba(226, 232, 240, 0.88)',
+    waveBody: 'rgba(148, 163, 184, 0.24)',
+    waveTail: 'rgba(100, 116, 139, 0.06)',
+    pulse: false,
+  },
   paused_by_human: {
     rimStroke: 'rgba(232, 164, 52, 0.92)',
     rimHalo: 'rgba(232, 164, 52, 0.30)',
@@ -1387,6 +1412,15 @@ const OVERLAY_SCRIPT = `
       if (shape) {
         shape.setAttribute('fill', p.cursorFill);
         shape.setAttribute('fill-opacity', '0.72');
+      }
+      const hintBox = document.getElementById('takeover-hint');
+      if (hintBox && p.rimHalo) {
+        hintBox.style.borderColor = p.rimHalo;
+      }
+      const hintDot = document.getElementById('takeover-hint-dot');
+      if (hintDot && p.cursorFill) {
+        hintDot.style.background = p.cursorFill;
+        hintDot.style.boxShadow = '0 0 8px ' + (p.cursorRing || p.cursorFill);
       }
     }
 

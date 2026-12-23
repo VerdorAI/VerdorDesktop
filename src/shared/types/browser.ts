@@ -265,6 +265,7 @@ export interface DaemonBrowserImportCookiesResult {
 export type BrowserControlState =
   | 'idle'
   | 'agent_controlled'
+  | 'agent_standby'
   | 'paused_by_human'
   | 'paused_by_devtools';
 
@@ -295,6 +296,8 @@ export interface BrowserTabMaterializeEvent {
   readonly surfaceKey: BrowserSurfaceKey;
   readonly url: string;
   readonly viewport?: BrowserViewportPreset;
+  /** 为 `false` 时仅为用户打开普通未受控预览标签页（不挂载调试器、不启用受控锁定）；省略或 `true` 表示启动即受控。 */
+  readonly controlled?: boolean;
   /** 为 `true` 表示主进程已以离屏视口完成后台物化，渲染层仅写入后台会话桶且不得改动前台 UI 或回执。 */
   readonly background?: boolean;
 }

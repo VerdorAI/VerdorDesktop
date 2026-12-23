@@ -80,6 +80,8 @@ export interface BrowserTabRecord {
   readonly devtoolsOpened?: boolean;
   /** 是否由主进程自动化控制器直接创建并驱动导航（AI 专属隔离标签，绝不落盘）。 */
   readonly managedByAgent?: boolean;
+  /** 是否由主进程在 `open(control=false)` 物化时完成了首次导航（避免渲染层首帧重复 `loadURL`）。 */
+  readonly initialNavHandledByMain?: boolean;
 }
 
 /**
@@ -260,19 +262,22 @@ export function isBrowserUiSyncSuppressed(): boolean {
 }
 
 /**
- * 推导指定会话在侧边栏展示的后台浏览器受控微感知状态（优先 `'paused_by_human'` > `'agent_controlled'`）。
+ * 推导指定会话在侧边栏展示的后台浏览器受控微感知状态（优先 `'paused_by_human'` > `'agent_controlled'` > `'agent_standby'`）。
  */
 export function resolveSessionBackgroundBrowserControlState(
   state: Pick<BrowserStoreState, 'bySession' | 'remoteControlBySession'>,
   sessionId: string,
-): 'agent_controlled' | 'paused_by_human' | null {
+): 'agent_controlled' | 'agent_standby' | 'paused_by_human' | null {
   const sid = sessionId.trim();
   if (!sid) return null;
   let hasControlled = false;
+  let hasStandby = false;
   const inspect = (ctrl?: BrowserControlState) => {
     if (ctrl === 'paused_by_human') return 'paused_by_human' as const;
     if (ctrl === 'agent_controlled') {
       hasControlled = true;
+    } else if (ctrl === 'agent_standby') {
+      hasStandby = true;
     }
     return null;
   };
@@ -292,7 +297,9 @@ export function resolveSessionBackgroundBrowserControlState(
       if (hit) return hit;
     }
   }
-  return hasControlled ? 'agent_controlled' : null;
+  if (hasControlled) return 'agent_controlled';
+  if (hasStandby) return 'agent_standby';
+  return null;
 }
 
 function allocateTabId(): string {
@@ -1652,6 +1659,7 @@ export const useBrowserStore = create<BrowserStoreState>((set, get) => ({
       surfaceKey: effectiveSurfaceKey,
     };
 
+    const isControlled = event.controlled !== false;
     set((prev) => {
       const bucket = getSessionBucket(prev.bySession, targetSessionId);
       const pane = bucket.byPane[paneKey];
@@ -1664,10 +1672,11 @@ export const useBrowserStore = create<BrowserStoreState>((set, get) => ({
             surfaceKey: effectiveSurfaceKey,
             url: event.url,
             inputValue: event.url,
-            ownerSessionId: event.sessionId,
-            controlState: 'agent_controlled',
-            managedByAgent: true,
-            hydratedLazy: false,
+            ownerSessionId: isControlled ? event.sessionId : undefined,
+            controlState: isControlled ? 'agent_controlled' : 'idle',
+            managedByAgent: isControlled,
+            initialNavHandledByMain: !isControlled && !isBackground,
+            hydratedLazy: !isControlled && isBackground,
           }
         : {
             id: tabId,
@@ -1679,12 +1688,13 @@ export const useBrowserStore = create<BrowserStoreState>((set, get) => ({
             snapshotDataUrl: null,
             navState: null,
             reloadToken: 0,
-            hydratedLazy: false,
-            ownerSessionId: event.sessionId,
+            hydratedLazy: !isControlled && isBackground,
+            ownerSessionId: isControlled ? event.sessionId : undefined,
             handedOffFromUser: false,
-            controlState: 'agent_controlled',
-            controlEpoch: 1,
-            managedByAgent: true,
+            controlState: isControlled ? 'agent_controlled' : 'idle',
+            controlEpoch: isControlled ? 1 : 0,
+            managedByAgent: isControlled,
+            initialNavHandledByMain: !isControlled && !isBackground,
           };
       const nextTabs = existing
         ? pane.tabs.map((t) => (t.id === existing.id ? nextTab : t))

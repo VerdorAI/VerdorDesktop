@@ -132,7 +132,7 @@ describe('BrowserAutomationController', () => {
     return { controller, wcMap, stateEvents, materializeEvents, showTakeoverHint };
   }
 
-  it('materializes AI tab, supports Daemon schema actions/params, ignores synthetic echo, and pauses on double-click human input', async () => {
+  it('materializes AI tab, supports Daemon schema actions/params, ignores synthetic echo, and strictly blocks human clicks/scroll/keys until explicit pause', async () => {
     const { controller, wcMap, stateEvents, showTakeoverHint } = setup();
 
     const openRes = await controller.executeCommand({
@@ -236,18 +236,40 @@ describe('BrowserAutomationController', () => {
 
     expect(controller.isSurfaceControlled(surfaceKey)).toBe(true);
 
-    // 真实人工首次单击仅弹轻提醒不暂停，切窗快捷键不误暂停，1.5 秒内第二次点击（双击）才无缝接管并提升 controlEpoch。
-    wc.emit('before-input-event', {}, { type: 'keyDown', key: 'Meta', meta: true });
-    wc.emit('before-input-event', {}, { type: 'keyDown', key: 'Tab', meta: true });
+    // 切窗快捷键（Cmd+Tab）放行且不拦截，但所有落入网页的人工点击、释放、滚轮、移动与页面快捷键（如 Cmd+V）一律 100% preventDefault 屏蔽，绝不穿透或误触发接管。
+    const cmdTabEvent = { preventDefault: vi.fn() };
+    wc.emit('before-input-event', cmdTabEvent, { type: 'keyDown', key: 'Meta', meta: true });
+    wc.emit('before-input-event', cmdTabEvent, { type: 'keyDown', key: 'Tab', meta: true });
+    expect(cmdTabEvent.preventDefault).not.toHaveBeenCalled();
     expect(controller.isSurfaceControlled(surfaceKey)).toBe(true);
 
-    wc.emit('before-mouse-event', {}, { type: 'mouseDown', button: 'left', x: 120, y: 80 });
-    expect(controller.isSurfaceControlled(surfaceKey)).toBe(true);
+    const click1Event = { preventDefault: vi.fn() };
+    const mouseUpEvent = { preventDefault: vi.fn() };
+    const wheelEvent = { preventDefault: vi.fn() };
+    const click2Event = { preventDefault: vi.fn() };
+    const pasteKeyEvent = { preventDefault: vi.fn() };
+
+    wc.emit('before-mouse-event', click1Event, { type: 'mouseDown', button: 'left', x: 120, y: 80 });
+    wc.emit('before-mouse-event', mouseUpEvent, { type: 'mouseUp', button: 'left', x: 120, y: 80 });
+    wc.emit('before-mouse-event', wheelEvent, { type: 'mouseWheel', button: 'none', x: 120, y: 80 });
+    wc.emit('before-mouse-event', click2Event, { type: 'mouseDown', button: 'left', x: 120, y: 80, clickCount: 2 });
+    wc.emit('before-input-event', pasteKeyEvent, { type: 'keyDown', key: 'v', meta: true });
+
+    expect(click1Event.preventDefault).toHaveBeenCalledTimes(1);
+    expect(mouseUpEvent.preventDefault).toHaveBeenCalledTimes(1);
+    expect(wheelEvent.preventDefault).toHaveBeenCalledTimes(1);
+    expect(click2Event.preventDefault).toHaveBeenCalledTimes(1);
+    expect(pasteKeyEvent.preventDefault).toHaveBeenCalledTimes(1);
     expect(showTakeoverHint).toHaveBeenCalledTimes(1);
+    expect(controller.isSurfaceControlled(surfaceKey)).toBe(true);
 
-    wc.emit('before-mouse-event', {}, { type: 'mouseDown', button: 'left', x: 120, y: 80 });
+    // 用户显式点击底部胶囊「暂停接管」后，控制权才切换至 paused_by_human 并放行人工输入。
+    await controller.setTabControlState(surfaceKey, 'pause', 'sess-1');
     expect(controller.isSurfaceControlled(surfaceKey)).toBe(false);
     expect(stateEvents.at(-1)?.controlState).toBe('paused_by_human');
+    const afterPauseClick = { preventDefault: vi.fn() };
+    wc.emit('before-mouse-event', afterPauseClick, { type: 'mouseDown', button: 'left', x: 60, y: 60 });
+    expect(afterPauseClick.preventDefault).not.toHaveBeenCalled();
 
     // 暂停态下后续指令立即被 PAUSED_BY_HUMAN 拒绝。
     const blocked = await controller.executeCommand({
@@ -628,5 +650,129 @@ describe('BrowserAutomationController', () => {
     });
     expect(snapB.ok).toBe(true);
     expect(snapManualB.ok).toBe(true);
+  });
+
+  it('supports open(control=false) preview-only mode, gray agent_standby lock on turn end, and close_tab(keep_open=true) release without closing', async () => {
+    const wcMap = new Map<BrowserSurfaceKey, ReturnType<typeof createMockWebContents>>();
+    const stateEvents: BrowserControlStateEvent[] = [];
+    const materializeEvents: BrowserTabMaterializeEvent[] = [];
+    const setSurfaceDofMode = vi.fn();
+    const hideVirtualCursor = vi.fn();
+    const navigate = vi.fn(async (k: BrowserSurfaceKey, u: string) => {
+      const wc = createMockWebContents(u);
+      wcMap.set(k, wc);
+    });
+    const disposeView = vi.fn((k: BrowserSurfaceKey) => {
+      wcMap.delete(k);
+    });
+
+    const surfaces = {
+      setHooks: vi.fn(),
+      setSurfaceDofMode,
+      hideVirtualCursor,
+      navigate,
+      getWebContents: (k: BrowserSurfaceKey) => wcMap.get(k) ?? null,
+      getSurfaceBounds: () => ({ x: 0, y: 0, width: 800, height: 600 }),
+      ensureIsolatedSurface: (k: BrowserSurfaceKey) => {
+        const wc = createMockWebContents();
+        wcMap.set(k, wc);
+        return wc;
+      },
+      disposeView,
+      showTakeoverHint: vi.fn(),
+    } as unknown as BrowserSurfaceManager;
+
+    const controller = new BrowserAutomationController({
+      surfaces,
+      onControlStateChanged: (ev) => stateEvents.push(ev),
+      onTabMaterializeRequest: (ev) => {
+        materializeEvents.push(ev);
+        queueMicrotask(() => {
+          controller.ackTabMaterialized(ev.requestId, ev.surfaceKey, {
+            x: 0,
+            y: 0,
+            width: 800,
+            height: 600,
+            insetPx: 0,
+          });
+        });
+      },
+      onElementAnnotated: vi.fn(),
+    });
+
+    // 1. open(control: false) 仅打开普通预览标签页，不挂载 debugger、不启用受控锁定。
+    const previewRes = await controller.executeCommand({
+      requestId: 'open-preview',
+      sessionId: 'sess-p',
+      tabId: '',
+      action: 'open',
+      payloadJson: JSON.stringify({ url: 'http://localhost:5173/preview', control: false }),
+      timeoutMs: 5000,
+      expectedControlEpoch: 0,
+    });
+    expect(previewRes.ok).toBe(true);
+    const previewOpened = JSON.parse(previewRes.resultJson!);
+    expect(previewOpened.controlled).toBe(false);
+    expect(materializeEvents[0]?.controlled).toBe(false);
+    expect(navigate).toHaveBeenCalledTimes(1);
+    expect(controller.isSurfaceControlled(previewOpened.surface_key)).toBe(false);
+    expect(wcMap.get(previewOpened.surface_key)?.debugger.isAttached()).toBe(false);
+
+    // 2. 默认 open(control: true) 启动即受控；收到 Daemon standby 指令后切为灰色 agent_standby，且依旧硬屏蔽人工点击与键盘输入。
+    const ctrlRes = await controller.executeCommand({
+      requestId: 'open-ctrl',
+      sessionId: 'sess-p',
+      tabId: '',
+      action: 'open',
+      payloadJson: JSON.stringify({ url: 'http://localhost:5173/app' }),
+      timeoutMs: 5000,
+      expectedControlEpoch: 0,
+    });
+    expect(ctrlRes.ok).toBe(true);
+    const ctrlOpened = JSON.parse(ctrlRes.resultJson!);
+    const ctrlSurface = ctrlOpened.surface_key as BrowserSurfaceKey;
+    const ctrlWc = wcMap.get(ctrlSurface)!;
+
+    await controller.handleDaemonDirective('sess-p', ctrlOpened.tab_id, 'standby');
+    expect(stateEvents.at(-1)?.controlState).toBe('agent_standby');
+    expect(hideVirtualCursor).toHaveBeenCalledWith(ctrlSurface);
+    expect(setSurfaceDofMode).toHaveBeenLastCalledWith(ctrlSurface, 'agent_standby');
+    expect(controller.isSurfaceControlled(ctrlSurface)).toBe(true);
+
+    const standbyClick = { preventDefault: vi.fn() };
+    const standbyKey = { preventDefault: vi.fn() };
+    ctrlWc.emit('before-mouse-event', standbyClick, { type: 'mouseDown', button: 'left', x: 50, y: 50 });
+    ctrlWc.emit('before-input-event', standbyKey, { type: 'keyDown', key: 'a' });
+    expect(standbyClick.preventDefault).toHaveBeenCalledTimes(1);
+    expect(standbyKey.preventDefault).toHaveBeenCalledTimes(1);
+
+    // 3. 新回合再次执行 snapshot：自动从灰色 agent_standby 重新点亮回绿色 agent_controlled。
+    const wakeSnap = await controller.executeCommand({
+      requestId: 'wake-snap',
+      sessionId: 'sess-p',
+      tabId: '',
+      action: 'snapshot',
+      payloadJson: '{}',
+      timeoutMs: 5000,
+      expectedControlEpoch: ctrlOpened.control_epoch,
+    });
+    expect(wakeSnap.ok).toBe(true);
+    expect(stateEvents.at(-1)?.controlState).toBe('agent_controlled');
+    expect(setSurfaceDofMode).toHaveBeenLastCalledWith(ctrlSurface, 'agent_controlled');
+
+    // 4. close_tab(keep_open: true) 仅取消 AI 控制权，保留视图不销毁。
+    const releaseOnly = await controller.executeCommand({
+      requestId: 'release-keep',
+      sessionId: 'sess-p',
+      tabId: ctrlOpened.tab_id,
+      action: 'close_tab',
+      payloadJson: JSON.stringify({ keep_open: true }),
+      timeoutMs: 5000,
+      expectedControlEpoch: ctrlOpened.control_epoch,
+    });
+    expect(releaseOnly.ok).toBe(true);
+    expect(JSON.parse(releaseOnly.resultJson!)).toMatchObject({ closed: false, released: true });
+    expect(disposeView).not.toHaveBeenCalledWith(ctrlSurface);
+    expect(controller.isSurfaceControlled(ctrlSurface)).toBe(false);
   });
 });

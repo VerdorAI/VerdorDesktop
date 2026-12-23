@@ -52,7 +52,9 @@
       "openExternalFailed": "Unable to open external link: {{detail}}",
       "invalidPaneKey": "Invalid browser preview slot",
       "invalidBounds": "Browser view bounds must be integer pixels",
-      "invalidInsetPx": "Browser viewport inset must be between 0 and 32 pixels"
+      "invalidInsetPx": "Browser viewport inset must be between 0 and 32 pixels",
+      "lockedActiveHint": "Controlled by Verdor · Click Cancel Control or Take Over below",
+      "lockedStandbyHint": "Page locked on standby · Click Cancel Control below to interact"
     }
   },
   "computer": {

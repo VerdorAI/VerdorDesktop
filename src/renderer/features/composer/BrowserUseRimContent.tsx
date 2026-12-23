@@ -63,8 +63,9 @@ export interface BrowserUseRimContentProps {
 }
 
 const CONTROL_STATE_PRIORITY: Readonly<Record<Exclude<BrowserControlState, 'idle'>, number>> = {
-  agent_controlled: 3,
-  paused_by_devtools: 2,
+  agent_controlled: 4,
+  paused_by_devtools: 3,
+  agent_standby: 2,
   paused_by_human: 1,
 };
 
@@ -186,6 +187,7 @@ export const BrowserUseRimContent: React.FC<BrowserUseRimContentProps> = ({
 }) => {
   const { t } = useAppTranslation('composer');
   const isAgent = target.controlState === 'agent_controlled';
+  const isStandby = target.controlState === 'agent_standby';
   const isHuman = target.controlState === 'paused_by_human';
   const isDevTools = target.controlState === 'paused_by_devtools';
 
@@ -199,11 +201,15 @@ export const BrowserUseRimContent: React.FC<BrowserUseRimContentProps> = ({
     ? target.handedOffFromUser
       ? t('browserRim.statusAgentHandedOff', { page: pageLabel, extra: extraSuffix })
       : t('browserRim.statusAgent', { page: pageLabel, extra: extraSuffix })
-    : isHuman
-      ? t('browserRim.statusHuman', { page: pageLabel, extra: extraSuffix })
-      : target.devtoolsOpened
-        ? t('browserRim.statusDevtoolsOpen', { page: pageLabel, extra: extraSuffix })
-        : t('browserRim.statusDevtoolsClosed', { page: pageLabel, extra: extraSuffix });
+    : isStandby
+      ? target.handedOffFromUser
+        ? t('browserRim.statusStandbyHandedOff', { page: pageLabel, extra: extraSuffix })
+        : t('browserRim.statusStandby', { page: pageLabel, extra: extraSuffix })
+      : isHuman
+        ? t('browserRim.statusHuman', { page: pageLabel, extra: extraSuffix })
+        : target.devtoolsOpened
+          ? t('browserRim.statusDevtoolsOpen', { page: pageLabel, extra: extraSuffix })
+          : t('browserRim.statusDevtoolsClosed', { page: pageLabel, extra: extraSuffix });
 
   const canControl = Boolean(target.surfaceKey && onAction);
   const surfaceKey = target.surfaceKey;
@@ -220,7 +226,13 @@ export const BrowserUseRimContent: React.FC<BrowserUseRimContentProps> = ({
           aria-hidden="true"
           className={cn(
             'size-2 shrink-0 rounded-full',
-            isDevTools ? 'bg-destructive' : isHuman ? 'bg-amber' : 'bg-primary',
+            isDevTools
+              ? 'bg-destructive'
+              : isHuman
+                ? 'bg-amber'
+                : isStandby
+                  ? 'bg-muted-foreground'
+                  : 'bg-primary',
           )}
         />
         {isDevTools ? (
@@ -231,7 +243,10 @@ export const BrowserUseRimContent: React.FC<BrowserUseRimContentProps> = ({
           />
         ) : (
           <Globe
-            className={cn('size-3.5 shrink-0', isHuman ? 'text-amber' : 'text-primary')}
+            className={cn(
+              'size-3.5 shrink-0',
+              isHuman ? 'text-amber' : isStandby ? 'text-muted-foreground' : 'text-primary',
+            )}
             strokeWidth={1.8}
             aria-hidden="true"
           />
@@ -255,7 +270,7 @@ export const BrowserUseRimContent: React.FC<BrowserUseRimContentProps> = ({
           </Button>
         ) : null}
 
-        {canControl && surfaceKey && isAgent ? (
+        {canControl && surfaceKey && (isAgent || isStandby) ? (
           <Button
             type="button"
             variant="outline"

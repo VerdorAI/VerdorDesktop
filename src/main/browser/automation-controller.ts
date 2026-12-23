@@ -9,6 +9,7 @@
 
 import { nativeImage, type WebContents } from 'electron';
 import { randomUUID } from 'node:crypto';
+import { tMain } from '../i18n';
 import {
   formatSessionBrowserSurfaceKey,
   parseBrowserSurfaceKey,
@@ -148,8 +149,10 @@ interface ControlledSurfaceState {
   approvedHosts: Set<string>;
   syntheticMouseQueue: SyntheticMouseExpectation[];
   syntheticKeyQueue: SyntheticKeyExpectation[];
-  /** 受控网页内上一次非合成人工单击的时间戳（毫秒），用于“单击提醒、双击接管”判定。 */
-  lastHumanClickAt: number;
+  /** 当前表面正在执行的 CDP 合成输入派发嵌套深度（回显免拦截保护）。 */
+  syntheticDispatchDepth: number;
+  /** 受控/待命锁定态下最近一次弹出点击屏蔽提醒的时间戳（毫秒，防高频刷屏）。 */
+  lastBlockedHintAt: number;
   lastScreenshotMeta?: ScreenshotScaleMeta;
   consoleRing: SanitizedConsoleEntry[];
   networkRing: SanitizedNetworkEntry[];
@@ -173,9 +176,13 @@ const MAX_SCREENSHOT_PNG_BYTES = 2 * 1024 * 1024;
 const SCREENSHOT_DEFAULT_MAX_LONG_EDGE = 1280;
 const SCREENSHOT_TARGET_COMPRESSED_BYTES = 450 * 1024;
 const MATERIALIZE_TIMEOUT_MS = 8_000;
-const BROWSER_DOUBLE_CLICK_TAKEOVER_WINDOW_MS = 1_500;
+const BLOCKED_INPUT_HINT_COOLDOWN_MS = 320;
 const MODIFIER_ONLY_KEYS = new Set(['Meta', 'Control', 'Alt', 'Shift', 'CapsLock', 'Super']);
 const DEFAULT_ALLOWED_DOMAINS = ['localhost', '127.0.0.1', '::1'];
+
+function isAgentLockedControlState(state: BrowserControlState | undefined): boolean {
+  return state === 'agent_controlled' || state === 'agent_standby';
+}
 
 /**
  * `[Main]` 管理全部受控内嵌浏览器表面的 CDP 执行、单表面串行队列、外域导航守卫、实时接管、DevTools 互斥与可视化标注。
@@ -262,15 +269,15 @@ export class BrowserAutomationController {
     return this.annotatingSurfaces.has(surfaceKey);
   }
 
-  /** 判断指定表面当前是否归属智能体活跃受控态。 */
+  /** 判断指定表面当前是否处于智能体受控锁定态（含绿色活跃受控态与灰色对话结束待命态）。 */
   public isSurfaceControlled(surfaceKey: BrowserSurfaceKey): boolean {
-    return this.entriesBySurface.get(surfaceKey)?.controlState === 'agent_controlled';
+    return isAgentLockedControlState(this.entriesBySurface.get(surfaceKey)?.controlState);
   }
 
   /** 校验受控表面顶层导航或 302 重定向的目标主机是否已获授权（信任主机列表或本标签已审批外域）。 */
   public isControlledNavigationAllowed(surfaceKey: BrowserSurfaceKey, targetUrl: string): boolean {
     const entry = this.entriesBySurface.get(surfaceKey);
-    if (!entry || entry.controlState !== 'agent_controlled') return true;
+    if (!entry || !isAgentLockedControlState(entry.controlState)) return true;
     const host = normalizeHostname(targetUrl);
     if (!host) return false;
     return this.allowedDomains.has(host) || entry.approvedHosts.has(host);
@@ -411,10 +418,23 @@ export class BrowserAutomationController {
 
     if (normalized === 'pause') {
       this.pauseEntry(entry, 'paused_by_human', 'paused_by_daemon');
+    } else if (normalized === 'standby') {
+      this.standbyEntry(entry, 'turn_settled');
     } else if (normalized === 'resume') {
       await this.setTabControlState(surfaceKey, 'resume', entry.ownerSessionId).catch(() => {});
     } else if (normalized === 'reclaim') {
       this.reclaimEntry(entry, 'reclaimed_by_daemon', false);
+    }
+  }
+
+  /** 将指定会话名下所有处于绿色活跃控制态的标签页切换为灰色待命锁定态（对话回合结束时调用）。 */
+  public standbySession(sessionId: string, reason = 'turn_settled'): void {
+    const trimmed = typeof sessionId === 'string' ? sessionId.trim() : '';
+    if (!trimmed) return;
+    for (const entry of this.entriesBySurface.values()) {
+      if (entry.ownerSessionId === trimmed && entry.controlState === 'agent_controlled') {
+        this.standbyEntry(entry, reason);
+      }
     }
   }
 
@@ -445,9 +465,9 @@ export class BrowserAutomationController {
       return;
     }
 
-    // 若当前页面处于智能体受控态，先暂停智能体输入，避免标注过程与自动点击冲突。
+    // 若当前页面处于智能体受控或待命锁定态，先暂停智能体锁定，避免标注过程与页面屏蔽冲突。
     const entry = this.entriesBySurface.get(surfaceKey);
-    if (entry && entry.controlState === 'agent_controlled') {
+    if (entry && isAgentLockedControlState(entry.controlState)) {
       this.pauseEntry(entry, 'paused_by_human', 'annotation_picker');
     }
 
@@ -638,6 +658,20 @@ export class BrowserAutomationController {
     }
 
     const entry = this.requireControlledEntry(cmd.sessionId, cmd.tabId, cmd.expectedControlEpoch);
+    try {
+      return await this.dispatchControlledTabAction(cmd, args, entry);
+    } finally {
+      entry.syntheticMouseQueue.length = 0;
+      entry.syntheticKeyQueue.length = 0;
+    }
+  }
+
+  private async dispatchControlledTabAction(
+    cmd: IncomingBrowserCommand,
+    args: Record<string, unknown>,
+    entry: ControlledSurfaceState,
+  ): Promise<{ resultJson: string; imagePng?: Uint8Array }> {
+    const action = cmd.action.trim();
     const contents = this.deps.surfaces.getWebContents(entry.surfaceKey);
     if (!contents) {
       this.reclaimEntry(entry, 'surface_destroyed', true);
@@ -649,14 +683,27 @@ export class BrowserAutomationController {
 
     if (action === 'close_tab') {
       const tabId = entry.tabId;
-      // P0-2 红线：用户手工移交的标签页仅解除受控绑定，绝不关闭用户的页面会话；同时排除当前 close_tab 请求自身以免自中断。
-      if (entry.handedOffFromUser) {
-        this.reclaimEntry(entry, 'closed_by_agent', false, cmd.requestId);
+      const keepOpen = Boolean(args.keep_open) || Boolean(args.release_only);
+      // P0-2 红线：用户手工移交的标签页或显式传入 keep_open=true 时仅解除受控绑定，绝不关闭页面会话；同时排除当前 close_tab 请求自身以免自中断。
+      if (entry.handedOffFromUser || keepOpen) {
+        this.reclaimEntry(
+          entry,
+          keepOpen ? 'released_by_agent' : 'closed_by_agent',
+          false,
+          cmd.requestId,
+        );
         return { resultJson: JSON.stringify({ closed: false, released: true, tab_id: tabId }) };
       }
       this.reclaimEntry(entry, 'closed_by_agent', true, cmd.requestId);
       this.deps.surfaces.disposeView(entry.surfaceKey);
       return { resultJson: JSON.stringify({ closed: true, tab_id: tabId }) };
+    }
+
+    // 处于灰色待命锁定态（agent_standby）的标签页在收到新回合任意浏览器操作指令时自动重新点亮为绿色活跃受控态。
+    if (entry.controlState === 'agent_standby') {
+      entry.controlState = 'agent_controlled';
+      entry.pauseReason = '';
+      this.emitState(entry);
     }
 
     if (action === 'navigate') {
@@ -912,18 +959,21 @@ export class BrowserAutomationController {
           await this.waitCancellable(entry, cmd.expectedControlEpoch, 140);
         }
         this.assertStillActive(entry, cmd.expectedControlEpoch);
-        this.expectSyntheticKey(entry, 'Enter');
-        await contents.debugger.sendCommand('Input.dispatchKeyEvent', {
-          type: 'keyDown',
-          key: 'Enter',
-          code: 'Enter',
-          windowsVirtualKeyCode: 13,
-        });
-        await contents.debugger.sendCommand('Input.dispatchKeyEvent', {
-          type: 'keyUp',
-          key: 'Enter',
-          code: 'Enter',
-          windowsVirtualKeyCode: 13,
+        await this.withSyntheticDispatch(entry, async () => {
+          this.expectSyntheticKey(entry, 'Enter');
+          this.expectSyntheticKey(entry, 'Enter');
+          await contents.debugger.sendCommand('Input.dispatchKeyEvent', {
+            type: 'keyDown',
+            key: 'Enter',
+            code: 'Enter',
+            windowsVirtualKeyCode: 13,
+          });
+          await contents.debugger.sendCommand('Input.dispatchKeyEvent', {
+            type: 'keyUp',
+            key: 'Enter',
+            code: 'Enter',
+            windowsVirtualKeyCode: 13,
+          });
         });
       }
       return { resultJson: JSON.stringify({ filled: ref, length: value.length, submitted: submit }) };
@@ -939,16 +989,19 @@ export class BrowserAutomationController {
       }
       const modifiers = Array.isArray(args.modifiers) ? args.modifiers.map(String) : [];
       const mask = computeModifierMask(modifiers);
-      this.expectSyntheticKey(entry, key);
-      await contents.debugger.sendCommand('Input.dispatchKeyEvent', {
-        type: 'keyDown',
-        key,
-        modifiers: mask,
-      });
-      await contents.debugger.sendCommand('Input.dispatchKeyEvent', {
-        type: 'keyUp',
-        key,
-        modifiers: mask,
+      await this.withSyntheticDispatch(entry, async () => {
+        this.expectSyntheticKey(entry, key);
+        this.expectSyntheticKey(entry, key);
+        await contents.debugger.sendCommand('Input.dispatchKeyEvent', {
+          type: 'keyDown',
+          key,
+          modifiers: mask,
+        });
+        await contents.debugger.sendCommand('Input.dispatchKeyEvent', {
+          type: 'keyUp',
+          key,
+          modifiers: mask,
+        });
       });
       return { resultJson: JSON.stringify({ pressed: key }) };
     }
@@ -969,13 +1022,15 @@ export class BrowserAutomationController {
         y = Math.max(10, Math.round((bounds?.height ?? 600) / 2));
       }
       await this.glideCursorTo(entry, contents, x, y, cmd.expectedControlEpoch);
-      this.expectSyntheticMouse(entry, 'mouseWheel', 'none');
-      await contents.debugger.sendCommand('Input.dispatchMouseEvent', {
-        type: 'mouseWheel',
-        x,
-        y,
-        deltaX,
-        deltaY,
+      await this.withSyntheticDispatch(entry, async () => {
+        this.expectSyntheticMouse(entry, 'mouseWheel', 'none');
+        await contents.debugger.sendCommand('Input.dispatchMouseEvent', {
+          type: 'mouseWheel',
+          x,
+          y,
+          deltaX,
+          deltaY,
+        });
       });
       return { resultJson: JSON.stringify({ scrolled: true, delta_x: deltaX, delta_y: deltaY }) };
     }
@@ -1082,16 +1137,89 @@ export class BrowserAutomationController {
     cmd: IncomingBrowserCommand,
     args: Record<string, unknown>,
   ): Promise<{ resultJson: string }> {
-    this.assertSessionTabCapacity(cmd.sessionId);
+    const shouldControl = args.control !== false;
     const rawUrl = typeof args.url === 'string' && args.url.trim() ? args.url.trim() : 'http://localhost:3000';
     const safeUrl = validateAllowedBrowserUrl(rawUrl);
     const viewport: BrowserViewportPreset = args.viewport === 'mobile_390' ? 'mobile_390' : 'fill';
+    const isForeground = this.isForegroundSession(cmd.sessionId);
+
+    if (!shouldControl) {
+      const tabId = `preview-${randomUUID().slice(0, 8)}`;
+      const defaultSurfaceKey: BrowserSurfaceKey = cmd.sessionId.trim()
+        ? formatSessionBrowserSurfaceKey(cmd.sessionId, 'pane-0', tabId)
+        : `pane-0::${tabId}`;
+      const materializeRequestId = `mat_${randomUUID().slice(0, 10)}`;
+
+      if (!isForeground) {
+        this.deps.onTabMaterializeRequest({
+          requestId: materializeRequestId,
+          sessionId: cmd.sessionId,
+          tabId,
+          surfaceKey: defaultSurfaceKey,
+          url: safeUrl,
+          viewport,
+          controlled: false,
+          background: true,
+        });
+        return {
+          resultJson: JSON.stringify({
+            tab_id: tabId,
+            surface_key: defaultSurfaceKey,
+            url: safeUrl,
+            title: '',
+            controlled: false,
+            control_epoch: 0,
+          }),
+        };
+      }
+
+      const ack = await new Promise<{ surfaceKey: BrowserSurfaceKey; bounds: BrowserViewportBounds }>(
+        (resolve, reject) => {
+          const timer = setTimeout(() => {
+            this.pendingMaterializations.delete(materializeRequestId);
+            reject(new BrowserActionError('MATERIALIZE_TIMEOUT', '等待桌面端创建预览浏览器标签超时'));
+          }, MATERIALIZE_TIMEOUT_MS);
+          this.pendingMaterializations.set(materializeRequestId, {
+            sessionId: cmd.sessionId,
+            tabId,
+            resolve,
+            reject,
+            timer,
+          });
+          this.deps.onTabMaterializeRequest({
+            requestId: materializeRequestId,
+            sessionId: cmd.sessionId,
+            tabId,
+            surfaceKey: defaultSurfaceKey,
+            url: safeUrl,
+            viewport,
+            controlled: false,
+            background: false,
+          });
+        },
+      );
+      if (typeof this.deps.surfaces.navigate === 'function') {
+        await this.deps.surfaces.navigate(ack.surfaceKey, safeUrl, ack.bounds);
+      }
+      const previewContents = this.deps.surfaces.getWebContents(ack.surfaceKey);
+      return {
+        resultJson: JSON.stringify({
+          tab_id: tabId,
+          surface_key: ack.surfaceKey,
+          url: previewContents?.getURL() || safeUrl,
+          title: previewContents?.getTitle() || '',
+          controlled: false,
+          control_epoch: 0,
+        }),
+      };
+    }
+
+    this.assertSessionTabCapacity(cmd.sessionId);
     const tabId = `ai-${randomUUID().slice(0, 8)}`;
     const defaultSurfaceKey: BrowserSurfaceKey = cmd.sessionId.trim()
       ? formatSessionBrowserSurfaceKey(cmd.sessionId, 'pane-0', tabId)
       : `pane-0::${tabId}`;
     const materializeRequestId = `mat_${randomUUID().slice(0, 10)}`;
-    const isForeground = this.isForegroundSession(cmd.sessionId);
 
     let surfaceKey: BrowserSurfaceKey;
     let contents: WebContents;
@@ -1271,7 +1399,8 @@ export class BrowserAutomationController {
       approvedHosts: new Set(),
       syntheticMouseQueue: [],
       syntheticKeyQueue: [],
-      lastHumanClickAt: 0,
+      syntheticDispatchDepth: 0,
+      lastBlockedHintAt: 0,
       consoleRing: [],
       networkRing: [],
       networkById: new Map(),
@@ -1326,7 +1455,7 @@ export class BrowserAutomationController {
     if (entry.controlState === 'paused_by_devtools') {
       throw new BrowserActionError('DEVTOOLS_ATTACHED', '开发者工具已打开，智能体操作已暂停');
     }
-    if (entry.controlState !== 'agent_controlled') {
+    if (!isAgentLockedControlState(entry.controlState)) {
       throw new BrowserActionError('TAB_NOT_FOUND', '该浏览器标签页当前未处于受控状态');
     }
     if (expectedEpoch > 0 && entry.controlEpoch !== expectedEpoch) {
@@ -1337,54 +1466,63 @@ export class BrowserAutomationController {
   private bindWebContentsListeners(entry: ControlledSurfaceState, contents: WebContents): void {
     if (entry.cleanupListeners) return;
 
-    const onBeforeMouse = (_event: Electron.Event, mouse: Electron.MouseInputEvent) => {
-      if (entry.controlState !== 'agent_controlled') return;
+    const onBeforeMouse = (event: Electron.Event, mouse: Electron.MouseInputEvent) => {
+      if (!isAgentLockedControlState(entry.controlState)) return;
       const type = String(mouse.type ?? '');
-      if (type !== 'mouseDown' && type !== 'contextMenu') return;
       const button = String((mouse as { button?: string }).button ?? 'none');
-      if (this.consumeExpectedSyntheticMouse(entry, type, button)) return;
-
-      // 单击提醒、双击接管（与 Computer Use 保持一致）：
-      // 首次单击仅在共享光幕上浮现轻提醒，1.5 秒内再次点击或系统双击才真正接管暂停。
-      const now = Date.now();
-      const clickCount = Number((mouse as { clickCount?: number }).clickCount ?? 1);
-      const isDoubleTakeover =
-        clickCount >= 2 ||
-        (entry.lastHumanClickAt > 0 &&
-          now - entry.lastHumanClickAt <= BROWSER_DOUBLE_CLICK_TAKEOVER_WINDOW_MS);
-
-      if (isDoubleTakeover) {
-        entry.lastHumanClickAt = 0;
-        // 绝不 preventDefault()：人类输入零吞没，立即无缝接管。
-        this.pauseEntry(entry, 'paused_by_human', 'human_mouse_input');
+      if (
+        this.consumeExpectedSyntheticMouse(entry, type, button) ||
+        entry.syntheticDispatchDepth > 0
+      ) {
         return;
       }
 
-      entry.lastHumanClickAt = now;
-      const mx = Number((mouse as { x?: number }).x);
-      const my = Number((mouse as { y?: number }).y);
-      this.deps.surfaces.showTakeoverHint?.(
-        entry.surfaceKey,
-        '当前由幽篁浏览中 · 再点一次接管控制',
-        Number.isFinite(mx) ? mx : undefined,
-        Number.isFinite(my) ? my : undefined,
-      );
+      // 绿色活跃受控态与灰色待命锁定态下，一律硬屏蔽所有人类鼠标点击、释放、滚轮、移动与右键操作，杜绝任何点击穿透。
+      if (typeof event?.preventDefault === 'function') {
+        event.preventDefault();
+      }
+
+      if (type === 'mouseDown' || type === 'contextMenu') {
+        const now = Date.now();
+        if (now - entry.lastBlockedHintAt >= BLOCKED_INPUT_HINT_COOLDOWN_MS) {
+          entry.lastBlockedHintAt = now;
+          const mx = Number((mouse as { x?: number }).x);
+          const my = Number((mouse as { y?: number }).y);
+          const hintText =
+            entry.controlState === 'agent_standby'
+              ? tMain('notifications:shell.browserErrors.lockedStandbyHint')
+              : tMain('notifications:shell.browserErrors.lockedActiveHint');
+          this.deps.surfaces.showTakeoverHint?.(
+            entry.surfaceKey,
+            hintText,
+            Number.isFinite(mx) ? mx : undefined,
+            Number.isFinite(my) ? my : undefined,
+          );
+        }
+      }
     };
 
-    const onBeforeInput = (_event: Electron.Event, input: Electron.Input) => {
-      if (entry.controlState !== 'agent_controlled') return;
-      if (input.type !== 'keyDown') return;
+    const onBeforeInput = (event: Electron.Event, input: Electron.Input) => {
+      if (!isAgentLockedControlState(entry.controlState)) return;
       const key = String(input.key ?? '');
-      // 忽略纯修饰键与系统切换/复制快捷键（如 Cmd+Tab、Cmd+C），避免切换窗口时误暂停。
-      if (MODIFIER_ONLY_KEYS.has(key) || input.meta || input.control) return;
-      if (this.consumeExpectedSyntheticKey(entry, key)) return;
-      entry.lastHumanClickAt = 0;
-      this.pauseEntry(entry, 'paused_by_human', 'human_keyboard_input');
+      if (this.consumeExpectedSyntheticKey(entry, key) || entry.syntheticDispatchDepth > 0) {
+        return;
+      }
+      // 仅放行纯修饰键与系统切换窗口快捷键（Cmd+Tab），其余一切键盘输入及页面快捷键（如 Cmd+V/Cmd+A/Cmd+R）全部硬屏蔽。
+      if (MODIFIER_ONLY_KEYS.has(key) || (input.meta && key === 'Tab')) {
+        return;
+      }
+      if (typeof event?.preventDefault === 'function') {
+        event.preventDefault();
+      }
     };
 
     const onDevToolsOpened = () => {
       entry.devtoolsOpened = true;
-      if (entry.controlState === 'agent_controlled' || entry.controlState === 'paused_by_human') {
+      if (
+        isAgentLockedControlState(entry.controlState) ||
+        entry.controlState === 'paused_by_human'
+      ) {
         this.pauseEntry(entry, 'paused_by_devtools', 'devtools_attached');
       }
     };
@@ -1418,7 +1556,7 @@ export class BrowserAutomationController {
       if (reason === 'replaced_with_devtools' || contents.isDevToolsOpened()) {
         entry.devtoolsOpened = true;
         this.pauseEntry(entry, 'paused_by_devtools', 'devtools_attached');
-      } else if (entry.controlState === 'agent_controlled') {
+      } else if (isAgentLockedControlState(entry.controlState)) {
         this.pauseEntry(entry, 'paused_by_human', `debugger_detached:${reason}`);
       }
     };
@@ -1573,6 +1711,14 @@ export class BrowserAutomationController {
       // ignore
     }
     entry.debuggerAttached = false;
+  }
+
+  private standbyEntry(entry: ControlledSurfaceState, reason: string): void {
+    if (entry.controlState !== 'agent_controlled') return;
+    entry.controlState = 'agent_standby';
+    entry.pauseReason = reason;
+    this.deps.surfaces.hideVirtualCursor?.(entry.surfaceKey);
+    this.emitState(entry);
   }
 
   private pauseEntry(
@@ -1743,6 +1889,18 @@ export class BrowserAutomationController {
     return true;
   }
 
+  private async withSyntheticDispatch<T>(
+    entry: ControlledSurfaceState,
+    fn: () => Promise<T>,
+  ): Promise<T> {
+    entry.syntheticDispatchDepth += 1;
+    try {
+      return await fn();
+    } finally {
+      entry.syntheticDispatchDepth = Math.max(0, entry.syntheticDispatchDepth - 1);
+    }
+  }
+
   private async waitCancellable(
     entry: ControlledSurfaceState,
     expectedEpoch: number,
@@ -1770,11 +1928,14 @@ export class BrowserAutomationController {
       ? this.deps.surfaces.moveVirtualCursor?.(entry.surfaceKey, x, y)
       : undefined;
     if (!flight || flight.durationMs <= 0) {
-      await contents.debugger.sendCommand('Input.dispatchMouseEvent', {
-        type: 'mouseMoved',
-        x,
-        y,
-        button: 'none',
+      await this.withSyntheticDispatch(entry, async () => {
+        this.expectSyntheticMouse(entry, 'mouseMove', 'none');
+        await contents.debugger.sendCommand('Input.dispatchMouseEvent', {
+          type: 'mouseMoved',
+          x,
+          y,
+          button: 'none',
+        });
       });
       return;
     }
@@ -1788,14 +1949,17 @@ export class BrowserAutomationController {
       const t = raw < 0.5 ? 4 * raw * raw * raw : 1 - Math.pow(-2 * raw + 2, 3) / 2;
       const curX = flight.fromX + (x - flight.fromX) * t;
       const curY = flight.fromY + (y - flight.fromY) * t;
-      await contents.debugger
-        .sendCommand('Input.dispatchMouseEvent', {
-          type: 'mouseMoved',
-          x: curX,
-          y: curY,
-          button: 'none',
-        })
-        .catch(() => {});
+      await this.withSyntheticDispatch(entry, async () => {
+        this.expectSyntheticMouse(entry, 'mouseMove', 'none');
+        await contents.debugger
+          .sendCommand('Input.dispatchMouseEvent', {
+            type: 'mouseMoved',
+            x: curX,
+            y: curY,
+            button: 'none',
+          })
+          .catch(() => {});
+      });
     }
     this.assertStillActive(entry, expectedEpoch);
   }
@@ -1808,7 +1972,9 @@ export class BrowserAutomationController {
     visualPacing: boolean,
   ): Promise<void> {
     if (!visualPacing) {
-      await contents.debugger.sendCommand('Input.insertText', { text: value });
+      await this.withSyntheticDispatch(entry, async () => {
+        await contents.debugger.sendCommand('Input.insertText', { text: value });
+      });
       return;
     }
     const chars = Array.from(value);
@@ -1819,7 +1985,9 @@ export class BrowserAutomationController {
     for (let i = 0; i < chars.length; i += chunkSize) {
       this.assertStillActive(entry, expectedEpoch);
       const slice = chars.slice(i, i + chunkSize).join('');
-      await contents.debugger.sendCommand('Input.insertText', { text: slice });
+      await this.withSyntheticDispatch(entry, async () => {
+        await contents.debugger.sendCommand('Input.insertText', { text: slice });
+      });
       if (i + chunkSize < chars.length) {
         const lastChar = slice[slice.length - 1] ?? '';
         const cadenceJitter = ((i * 17) % 15) - 5;
@@ -1848,24 +2016,29 @@ export class BrowserAutomationController {
       if (visualPacing) {
         this.deps.surfaces.pulseVirtualCursorClick?.(entry.surfaceKey, x, y);
       }
-      this.expectSyntheticMouse(entry, 'mouseDown', button);
-      await contents.debugger.sendCommand('Input.dispatchMouseEvent', {
-        type: 'mousePressed',
-        x,
-        y,
-        button,
-        clickCount: i,
+      await this.withSyntheticDispatch(entry, async () => {
+        this.expectSyntheticMouse(entry, 'mouseDown', button);
+        await contents.debugger.sendCommand('Input.dispatchMouseEvent', {
+          type: 'mousePressed',
+          x,
+          y,
+          button,
+          clickCount: i,
+        });
       });
       if (visualPacing) {
         await this.waitCancellable(entry, expectedEpoch, 45);
       }
       this.assertStillActive(entry, expectedEpoch);
-      await contents.debugger.sendCommand('Input.dispatchMouseEvent', {
-        type: 'mouseReleased',
-        x,
-        y,
-        button,
-        clickCount: i,
+      await this.withSyntheticDispatch(entry, async () => {
+        this.expectSyntheticMouse(entry, 'mouseUp', button);
+        await contents.debugger.sendCommand('Input.dispatchMouseEvent', {
+          type: 'mouseReleased',
+          x,
+          y,
+          button,
+          clickCount: i,
+        });
       });
     }
   }
@@ -2049,6 +2222,7 @@ export class BrowserAutomationController {
       const state = entry?.controlState;
       if (
         state === 'agent_controlled' ||
+        state === 'agent_standby' ||
         state === 'paused_by_human' ||
         state === 'paused_by_devtools'
       ) {

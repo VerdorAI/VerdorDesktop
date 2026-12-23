@@ -348,8 +348,8 @@ export function connectBrowserSurface({
       }
 
       const reqToken = tab.navigationRequest?.token;
-      if (tab.managedByAgent && reqToken === undefined) {
-        // 由主进程 BrowserAutomationController 直接物化并驱动导航的受控标签页：
+      if ((tab.managedByAgent || tab.initialNavHandledByMain) && reqToken === undefined) {
+        // 由主进程 BrowserAutomationController 直接物化并驱动首次导航的标签页：
         // 渲染层仅同步几何边界与显隐，严禁重复发起 loadURL 抢占导航所有权。
         entry.hasSurface = true;
         preservedSurfaces.set(tab.surfaceKey, reqToken);

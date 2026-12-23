@@ -52,7 +52,9 @@
       "openExternalFailed": "无法打开外部链接：{{detail}}",
       "invalidPaneKey": "无效的浏览器预览槽位",
       "invalidBounds": "浏览器视图边界必须为像素整数",
-      "invalidInsetPx": "浏览器视口内缩像素必须在 0 到 32 之间"
+      "invalidInsetPx": "浏览器视口内缩像素必须在 0 到 32 之间",
+      "lockedActiveHint": "当前由幽篁控制中 · 请点击下方「取消控制」或「暂停接管」",
+      "lockedStandbyHint": "页面处于托管锁定中 · 请点击下方「取消控制」后操作"
     }
   },
   "computer": {

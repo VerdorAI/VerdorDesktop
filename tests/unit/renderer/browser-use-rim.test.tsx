@@ -40,6 +40,18 @@ describe('Browser Use composer rim', () => {
     expect(html).toContain('data-slot="browser-rim-focus"');
     expect(html).toContain('data-slot="browser-rim-pause"');
     expect(html).toContain('data-slot="browser-rim-reclaim"');
+    expect(html).toContain('取消控制');
+
+    const standbyHtml = renderToStaticMarkup(
+      <BrowserUseRimContent
+        target={{ ...target!, controlState: 'agent_standby', controlledCount: 1 }}
+        onFocusTab={() => {}}
+        onAction={() => {}}
+      />,
+    );
+    expect(standbyHtml).toContain('已托管内置浏览器（待命锁定）·「使用文档」');
+    expect(standbyHtml).toContain('bg-muted-foreground');
+    expect(standbyHtml).toContain('取消控制');
   });
 
   it('disables resume while developer tools remain open', () => {

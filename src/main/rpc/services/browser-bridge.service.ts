@@ -313,6 +313,8 @@ function toProtoControlState(state: BrowserControlState): ProtoBrowserControlSta
   switch (state) {
     case 'agent_controlled':
       return 'BROWSER_CONTROL_STATE_AGENT_CONTROLLED';
+    case 'agent_standby':
+      return 'BROWSER_CONTROL_STATE_AGENT_STANDBY';
     case 'paused_by_human':
       return 'BROWSER_CONTROL_STATE_PAUSED_BY_HUMAN';
     case 'paused_by_devtools':

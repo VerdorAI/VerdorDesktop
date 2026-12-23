@@ -440,6 +440,8 @@
     "extraCountSuffix": " 等 {{count}} 个网页",
     "statusAgentHandedOff": "正在占用内置浏览器（已移交）·「{{page}}」{{extra}}",
     "statusAgent": "正在占用内置浏览器 ·「{{page}}」{{extra}}",
+    "statusStandbyHandedOff": "已托管内置浏览器（待命锁定）·「{{page}}」{{extra}}",
+    "statusStandby": "已托管内置浏览器（待命锁定）·「{{page}}」{{extra}}",
     "statusHuman": "已接管内置浏览器 ·「{{page}}」{{extra}}",
     "statusDevtoolsOpen": "开发者工具已打开，已暂停占用 ·「{{page}}」{{extra}}",
     "statusDevtoolsClosed": "开发者工具已关闭，可恢复控制 ·「{{page}}」{{extra}}",
@@ -447,7 +449,7 @@
     "actionTakeover": "接管",
     "actionContinue": "继续",
     "actionResume": "恢复",
-    "actionReclaim": "收回"
+    "actionReclaim": "取消控制"
   },
   "computerRim": {
     "statusSettling": "正在收尾上一步操作，暂不可交还 ·「{{target}}」· 剩余 {{remaining}}/{{total}} 秒",

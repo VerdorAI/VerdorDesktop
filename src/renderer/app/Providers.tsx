@@ -515,11 +515,13 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
         const mappedState =
           browserNotice.controlState === 'BROWSER_CONTROL_STATE_AGENT_CONTROLLED'
             ? 'agent_controlled'
-            : browserNotice.controlState === 'BROWSER_CONTROL_STATE_PAUSED_BY_HUMAN'
-              ? 'paused_by_human'
-              : browserNotice.controlState === 'BROWSER_CONTROL_STATE_PAUSED_BY_DEVTOOLS'
-                ? 'paused_by_devtools'
-                : 'idle';
+            : browserNotice.controlState === 'BROWSER_CONTROL_STATE_AGENT_STANDBY'
+              ? 'agent_standby'
+              : browserNotice.controlState === 'BROWSER_CONTROL_STATE_PAUSED_BY_HUMAN'
+                ? 'paused_by_human'
+                : browserNotice.controlState === 'BROWSER_CONTROL_STATE_PAUSED_BY_DEVTOOLS'
+                  ? 'paused_by_devtools'
+                  : 'idle';
         if (browserNotice.sessionId) {
           useBrowserStore.getState().recordRemoteControlStateNotice({
             sessionId: browserNotice.sessionId,
