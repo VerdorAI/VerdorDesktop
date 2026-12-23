@@ -199,6 +199,7 @@
       "reasonDaemonRestarted": "服务曾重启",
       "reasonHarnessClosed": "连接已关闭",
       "reasonPaused": "已暂停",
+      "reasonStoppedByUser": "已手动终止",
       "localTerminal": "本地终端",
       "exitCode": "退出码 {{code}}",
       "stopAria": "停止 {{title}}"

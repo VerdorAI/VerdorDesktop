@@ -17,6 +17,7 @@ import { classifyActivityStep } from './classifier';
 import { completedSubSessionId } from './subsession-notice';
 import { applySessionFrame, compareSeq, flattenTurns, parseTimestamp } from './reducer';
 import { buildContextWindow, buildUsage, settleRunningItemsForTerminalTurn } from './reducer-helpers';
+import { applySessionTasksToTimeline } from './reducer-tools';
 import {
   isExternalSubagentFrame,
   linkSubagentToParentTool,
@@ -809,6 +810,12 @@ export function hydrateSessionSnapshot(
         sub.updatedUnixMs || Date.now(),
       );
     }
+  }
+
+  // 利用持久化 sessionTasks 将用户手动直停的后台任务状态原位水合至对应 Timeline 段落，
+  // 确保刷新或切回会话后仍呈现中性「已手动终止」而不退化为普通中断或失败。
+  if (snapshot.sessionTasks && snapshot.sessionTasks.length > 0) {
+    state = applySessionTasksToTimeline(state, snapshot.sessionTasks);
   }
 
   // 最新队列快照优先于 recentEvents 中较早的增量帧（包括显式空队列）；

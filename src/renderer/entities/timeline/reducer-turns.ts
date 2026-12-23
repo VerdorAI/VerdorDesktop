@@ -27,6 +27,8 @@ import { applyDeliveryQueue, commitDeliveries } from './session-delivery';
 import { readRequestedModel, sessionModelPatch } from './requested-model';
 import { storedMessagesToTurns } from './stored-messages';
 import {
+  applyBackgroundTaskUpdatedToTimeline,
+  applySessionTasksToTimeline,
   applyToolCallCompleted,
   applyToolCallDelta,
   applyToolCallStarted,
@@ -127,7 +129,7 @@ export function dispatchSessionFrameEvent(
         Boolean(prev.activeTurn && isOptimisticTurnId(prev.activeTurn.turnId)) &&
         !ev.activeTurnId &&
         ev.turnStatus !== 'TURN_STATUS_RUNNING';
-      return {
+      const nextState: SessionViewState = {
         ...prev,
         session: nextSession,
         latestSeq:
@@ -148,6 +150,9 @@ export function dispatchSessionFrameEvent(
         externalSubagents: nextExternalSubagents,
         ...(ev.runtimeState ? { runtimeState: ev.runtimeState } : {}),
       };
+      return ev.sessionTasks && ev.sessionTasks.length > 0
+        ? applySessionTasksToTimeline(nextState, ev.sessionTasks)
+        : nextState;
     }
 
     case 'heartbeat':
@@ -1005,6 +1010,9 @@ export function dispatchSessionFrameEvent(
 
     case 'subagentMessage':
       return applySubagentMessage(prev, frame, nextLatestSeq, ts);
+
+    case 'backgroundTaskUpdated':
+      return applyBackgroundTaskUpdatedToTimeline(prev, frame.backgroundTaskUpdated, ts);
 
     default:
       // 安全忽略未来扩展的未知 oneof 事件分支（遵守 design/0001 演进规范）

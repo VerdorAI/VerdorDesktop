@@ -41,6 +41,9 @@ export function resolveTaskStatusReasonLabel(
   if (normalized === 'paused' || normalized === 'schedule_paused') {
     return t('board.terminals.reasonPaused');
   }
+  if (normalized === 'stopped_by_user') {
+    return t('board.terminals.reasonStoppedByUser');
+  }
   return '';
 }
 
@@ -61,10 +64,18 @@ export function formatTaskStatusLabel(
       if (reason === 'paused' || reason === 'schedule_paused') {
         return t('board.terminals.reasonPaused');
       }
+      if (reason === 'stopped_by_user') {
+        return t('board.terminals.reasonStoppedByUser');
+      }
       return t('terminal.tab.cancelled');
     }
-    case 'TASK_STATUS_KILLED':
+    case 'TASK_STATUS_KILLED': {
+      const reason = (task.statusReason || '').trim().toLowerCase();
+      if (reason === 'stopped_by_user') {
+        return t('board.terminals.reasonStoppedByUser');
+      }
       return t('terminal.tab.killed');
+    }
     case 'TASK_STATUS_FAILED':
       return t('terminal.tab.failed');
     case 'TASK_STATUS_UNKNOWN': {
@@ -106,10 +117,18 @@ export function formatXtermNonRunningBanner(
       if (reason === 'paused' || reason === 'schedule_paused') {
         return t('board.terminals.reasonPaused');
       }
+      if (reason === 'stopped_by_user') {
+        return t('board.terminals.reasonStoppedByUser');
+      }
       return t('terminal.tab.cancelled');
     }
-    case 'TASK_STATUS_KILLED':
+    case 'TASK_STATUS_KILLED': {
+      const reason = (task.statusReason || '').trim().toLowerCase();
+      if (reason === 'stopped_by_user') {
+        return t('board.terminals.reasonStoppedByUser');
+      }
       return t('terminal.tab.killed');
+    }
     case 'TASK_STATUS_FAILED':
       return task.hasExitCode
         ? t('terminal.xterm.exitStatus', {
@@ -218,7 +237,7 @@ export function resolveTaskSourceLabel(
 ): string {
   const raw = (task.sourceEngine || '').trim();
   const lower = raw.toLowerCase();
-  if (lower === 'claude_code' || lower === 'claude') return 'Claude Code';
+  if (lower === 'claude-code' || lower === 'claude_code' || lower === 'claude') return 'Claude Code';
   if (lower === 'codex') return 'Codex';
   if (lower === 'pi') return 'Pi';
   if (lower === 'antigravity' || lower === 'agy') return 'Antigravity';

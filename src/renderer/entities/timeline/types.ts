@@ -528,8 +528,10 @@ export interface ToolCallTimelineItem {
   readonly output: string;
   /** 工具执行是否以错误结束。 */
   readonly isError: boolean;
-  /** 工具运行生命周期状态（`aborted` 表示轮次中断时由前端强制收敛的非运行终态，见 `design/0052`）。 */
+  /** 工具运行生命周期状态（`aborted` 表示轮次中断或手动终止后的非运行终态，见 `design/0052`、`design/0081`）。 */
   readonly status: 'running' | 'completed' | 'aborted';
+  /** 是否由用户在前端主动直停关联后台任务（非执行失败，呈现为中性「已手动终止」，见 `design/0081`）。 */
+  readonly userStopped?: boolean;
   /** 工具执行耗时（毫秒，仅在完成态且服务端返回时存在）。 */
   readonly durationMs?: number;
   /** 条目创建的 Unix 毫秒时间戳。 */

@@ -145,6 +145,7 @@ export {
   deriveLiveActivitySnapshot,
   formatCompactTurnTokens,
   formatElapsedClock,
+  LIVE_BACKGROUND_SETTLE_DELAY_MS,
   LIVE_STALL_THRESHOLD_MS,
   type DeriveLiveActivityInput,
   type LiveActivityPhase,

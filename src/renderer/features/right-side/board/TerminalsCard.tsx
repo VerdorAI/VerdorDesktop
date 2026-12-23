@@ -36,6 +36,7 @@ function resolveReasonLabel(statusReason: string | undefined, t: TranslateFn): s
   if (reason === 'daemon_restarted') return t('board.terminals.reasonDaemonRestarted');
   if (reason === 'harness_closed') return t('board.terminals.reasonHarnessClosed');
   if (reason === 'paused' || reason === 'schedule_paused') return t('board.terminals.reasonPaused');
+  if (reason === 'stopped_by_user') return t('board.terminals.reasonStoppedByUser');
   return '';
 }
 

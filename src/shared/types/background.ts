@@ -283,6 +283,14 @@ export function inferTaskLogFormat(
 }
 
 /**
+ * 判断后台任务来源引擎是否为支持协议原生单任务直停（`stop_task`）的 Claude Code。
+ */
+function isClaudeCodeEngine(sourceEngine: string | undefined | null): boolean {
+  const normalized = (sourceEngine || '').trim().toLowerCase();
+  return normalized === 'claude-code' || normalized === 'claude_code' || normalized === 'claude';
+}
+
+/**
  * 解析后台任务的有效交互能力矩阵，兼顾终态清零、会话可写门控与旧版守护进程兼容回退。
  */
 export function resolveTaskCapabilities(
@@ -307,11 +315,15 @@ export function resolveTaskCapabilities(
   }
   const category = inferTaskCategory(task);
   if (category === 'TASK_CATEGORY_EXTERNAL_ASYNC_COMMAND') {
+    const supportsNativeDirectStop =
+      task.status === 'TASK_STATUS_RUNNING' &&
+      isClaudeCodeEngine(task.sourceEngine) &&
+      Boolean(task.externalTaskId?.trim());
     return {
       canWriteInput: false,
       canResizeViewport: false,
-      canStopDirectly: false,
-      canRequestAgentStop: Boolean(sessionWritable),
+      canStopDirectly: supportsNativeDirectStop,
+      canRequestAgentStop: !supportsNativeDirectStop && Boolean(sessionWritable),
     };
   }
   if (category === 'TASK_CATEGORY_ACP_HOSTED_TERMINAL') {

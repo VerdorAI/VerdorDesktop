@@ -147,8 +147,12 @@ afterEach(() => {
 describe('Stage 4B：强只读硬门禁、无头三组选择器、结构化调度视口与引导停止', () => {
   it('1. EXTERNAL_ASYNC_COMMAND 与 ACP_HOSTED_TERMINAL 严格隐藏输入与接管按钮，且双停止按钮精确受能力门控', () => {
     setupConnectedContext();
-    const extTask = makeTask({
-      taskId: 'ext-1', title: '构建服务', command: 'pnpm build --watch',
+    const codexExtTask = makeTask({
+      taskId: 'ext-codex-1', title: '构建服务', command: 'pnpm build --watch',
+      category: 'TASK_CATEGORY_EXTERNAL_ASYNC_COMMAND', sourceEngine: 'codex', externalTaskId: 'proc-codex-99',
+    });
+    const claudeExtTask = makeTask({
+      taskId: 'ext-claude-1', title: '开发服务器', command: 'pnpm dev',
       category: 'TASK_CATEGORY_EXTERNAL_ASYNC_COMMAND', sourceEngine: 'claude_code', externalTaskId: 'bg-claude-99',
     });
     const acpTask = makeTask({
@@ -156,21 +160,33 @@ describe('Stage 4B：强只读硬门禁、无头三组选择器、结构化调�
       category: 'TASK_CATEGORY_ACP_HOSTED_TERMINAL', sourceEngine: 'acp',
     });
 
-    useTerminalStore.getState().hydrateSessionTasks('sess-1', [extTask, acpTask]);
-    useTerminalStore.getState().setActiveTask('ext-1');
-    useUiStore.getState().selectItemForSheet(0, 'ext-1');
+    useTerminalStore.getState().hydrateSessionTasks('sess-1', [codexExtTask, claudeExtTask, acpTask]);
+    useTerminalStore.getState().setActiveTask('ext-codex-1');
+    useUiStore.getState().selectItemForSheet(0, 'ext-codex-1');
 
-    const extHtml = renderToStaticMarkup(React.createElement(RightSideTerminalTab, { paneIdx: 0, visible: true }));
-    expect(extHtml).toContain('data-slot="terminal-readonly-banner"');
-    expect(extHtml).toContain('Claude Code');
+    // Codex 外部任务无协议原生单任务直停：隐藏直停按钮，展示「让智能体停止」
+    const codexHtml = renderToStaticMarkup(React.createElement(RightSideTerminalTab, { paneIdx: 0, visible: true }));
+    expect(codexHtml).toContain('data-slot="terminal-readonly-banner"');
+    expect(codexHtml).toContain('Codex');
     for (const forbidden of ['介入输入', '接管控制权', '恢复只读', 'Agent 输入已解锁', 'ACP']) {
-      expect(extHtml).not.toContain(forbidden);
+      expect(codexHtml).not.toContain(forbidden);
     }
-    expect(extHtml).not.toContain('data-slot="terminal-toolbar-stop"');
-    expect(extHtml).toContain('data-slot="terminal-ask-agent-stop"');
-    expect(extHtml).toContain('让智能体停止');
-    expect(extHtml).not.toContain('aria-label="停止 构建服务"');
-    expect(extHtml).toContain('aria-label="停止 托管测试"');
+    expect(codexHtml).not.toContain('data-slot="terminal-toolbar-stop"');
+    expect(codexHtml).toContain('data-slot="terminal-ask-agent-stop"');
+    expect(codexHtml).toContain('让智能体停止');
+    expect(codexHtml).not.toContain('aria-label="停止 构建服务"');
+    expect(codexHtml).toContain('aria-label="停止 开发服务器"');
+    expect(codexHtml).toContain('aria-label="停止 托管测试"');
+
+    // Claude Code 带 externalTaskId 的外部任务支持协议原生 stop_task 直停，但仍严格保持只读不可输入
+    useTerminalStore.getState().setActiveTask('ext-claude-1');
+    const claudeHtml = renderToStaticMarkup(React.createElement(RightSideTerminalTab, { paneIdx: 0, visible: true }));
+    expect(claudeHtml).toContain('Claude Code');
+    expect(claudeHtml).toContain('data-slot="terminal-readonly-banner"');
+    expect(claudeHtml).toContain('data-slot="terminal-toolbar-stop"');
+    expect(claudeHtml).not.toContain('data-slot="terminal-ask-agent-stop"');
+    expect(claudeHtml).not.toContain('介入输入');
+    expect(claudeHtml).not.toContain('接管控制权');
 
     useTerminalStore.getState().setActiveTask('acp-1');
     const acpHtml = renderToStaticMarkup(React.createElement(RightSideTerminalTab, { paneIdx: 0, visible: true }));
@@ -377,7 +393,7 @@ describe('Stage 4B：强只读硬门禁、无头三组选择器、结构化调�
 
     const extTask = makeTask({
       taskId: 'ext-stop-1', title: '长时数据同步', externalTaskId: 'ext-ref-77',
-      category: 'TASK_CATEGORY_EXTERNAL_ASYNC_COMMAND', sourceEngine: 'claude_code', status: 'TASK_STATUS_RUNNING',
+      category: 'TASK_CATEGORY_EXTERNAL_ASYNC_COMMAND', sourceEngine: 'codex', status: 'TASK_STATUS_RUNNING',
     });
     useTerminalStore.getState().hydrateSessionTasks('sess-1', [extTask]);
     useTerminalStore.getState().setActiveTask('ext-stop-1');

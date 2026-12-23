@@ -9,7 +9,12 @@
  * - 纯函数零副作用，由局部 1 秒时钟 Hook 驱动，不向全局 Store 写入高频心跳状态。
  */
 
-import type { HarnessRuntimeState, PendingApproval__Output } from '@shared/types/index';
+import {
+  inferTaskCategory,
+  type BackgroundTaskSummary__Output,
+  type HarnessRuntimeState,
+  type PendingApproval__Output,
+} from '@shared/types/index';
 import {
   resolveLocalizedVerbLabel,
   tChat,
@@ -27,6 +32,12 @@ import {
  * 连续未收到新事件帧触发「响应偏慢 / 停滞提醒」的阈值（30 秒）。
  */
 export const LIVE_STALL_THRESHOLD_MS = 30_000;
+
+/**
+ * 正文已输出且无运行中同步工具、仅剩活跃后台命令时，从「正在生成回复」平稳过渡为
+ * 「后台运行中」的保守静默延迟阈值（3 秒，design/0081）。
+ */
+export const LIVE_BACKGROUND_SETTLE_DELAY_MS = 3_000;
 
 /**
  * 活跃回合的核心实时工作阶段枚举（同时驱动 {@link LiveActivitySvg} 与 `SemanticTailOrb` 动画形态）。
@@ -60,6 +71,8 @@ export interface DeriveLiveActivityInput {
   readonly latestTurnUsage?: SessionUsageSummary | null;
   /** 可选当前会话引擎实时运行态（用于乐观发送后后台唤醒期间展示「正在连接智能体」）。 */
   readonly harnessState?: HarnessRuntimeState | null;
+  /** 可选当前会话合并后的后台任务列表（用于识别「正文已出且仅剩后台任务」保守态与直停入口，见 `design/0081`）。 */
+  readonly activeBackgroundTasks?: readonly BackgroundTaskSummary__Output[];
   /** 当前时钟时间戳（Unix 毫秒），默认取 `Date.now()`。 */
   readonly nowMs?: number;
 }
@@ -70,9 +83,9 @@ export interface DeriveLiveActivityInput {
 export interface LiveActivitySnapshot {
   /** 当前主工作阶段（驱动矢量状态动画与语义色调）。 */
   readonly phase: LiveActivityPhase;
-  /** 面向人类阅读的简洁阶段标签（如「正在思考」「正在读取」「正在编辑」「正在执行」「正在生成回复」「等待确认」「响应偏慢」「已就绪」）。 */
+  /** 面向人类阅读的简洁阶段标签（如「正在思考」「正在读取」「正在编辑」「正在执行」「正在生成回复」「后台运行中」「等待确认」「响应偏慢」「已就绪」）。 */
   readonly stageLabel: string;
-  /** 当前正在推进的动作摘要（如正在执行的工具目标、审批提示或停滞提醒）。 */
+  /** 当前正在推进的动作摘要（如正在执行的工具目标、审批提示、后台运行摘要或停滞提醒）。 */
   readonly detail: string;
   /** 本轮累计已用时间（非负整秒）。 */
   readonly elapsedSec: number;
@@ -88,6 +101,10 @@ export interface LiveActivitySnapshot {
   readonly isRunning: boolean;
   /** 是否已达到或超过 30 秒无新帧的停滞阈值。 */
   readonly isStalled: boolean;
+  /** 是否命中「正文已输出 + 同步工具已清空 + 仅剩活跃后台命令」保守运行态（`design/0081`）。 */
+  readonly isBackgroundRunning?: boolean;
+  /** 当前回合关联的活跃后台命令任务集合（供输入舱顶沿与尾部状态行提供直停与查看日志入口）。 */
+  readonly activeBackgroundTasks?: readonly BackgroundTaskSummary__Output[];
 }
 
 // ==============================
@@ -134,12 +151,42 @@ function resolveTurnTotalTokens(usage: SessionUsageSummary | null | undefined): 
   return withCache > 0 ? withCache : undefined;
 }
 
+function filterActiveBackgroundCommands(
+  tasks: readonly BackgroundTaskSummary__Output[] | undefined,
+): BackgroundTaskSummary__Output[] {
+  if (!tasks || tasks.length === 0) return [];
+  const out: BackgroundTaskSummary__Output[] = [];
+  for (const task of tasks) {
+    if (!task || task.status !== 'TASK_STATUS_RUNNING') continue;
+    const category = inferTaskCategory(task);
+    if (
+      category === 'TASK_CATEGORY_EXTERNAL_ASYNC_COMMAND' ||
+      category === 'TASK_CATEGORY_ACP_HOSTED_TERMINAL' ||
+      category === 'TASK_CATEGORY_AGENT_PTY'
+    ) {
+      out.push(task);
+    }
+  }
+  return out;
+}
+
+function formatBackgroundRunningDetail(
+  tasks: readonly BackgroundTaskSummary__Output[],
+): string {
+  const first = tasks[0];
+  const title = first?.title?.trim() || first?.command?.trim() || tChat('heartbeat.running');
+  if (tasks.length <= 1) {
+    return tChat('heartbeat.backgroundRunningSingle', { title });
+  }
+  return tChat('heartbeat.backgroundRunningMultiple', { title, count: tasks.length });
+}
+
 // ==============================
 // 导出纯推导函数与时钟格式化工具
 // ==============================
 
 /**
- * 根据活跃回合、待审批队列、本轮 Token 用量与最近帧接收时间戳推导统一的 {@link LiveActivitySnapshot}。
+ * 根据活跃回合、待审批队列、本轮 Token 用量、活跃后台任务与最近帧接收时间戳推导统一的 {@link LiveActivitySnapshot}。
  *
  * @param input - 活跃回合与心跳时间输入快照
  * @returns 面向 UI 直接消费的不可变实况工作态快照
@@ -148,9 +195,16 @@ export function deriveLiveActivitySnapshot(
   input: DeriveLiveActivityInput,
 ): LiveActivitySnapshot {
   const nowMs = input.nowMs ?? Date.now();
-  const { activeTurn, pendingApprovals, lastFrameReceivedUnixMs, latestTurnUsage, harnessState } =
-    input;
+  const {
+    activeTurn,
+    pendingApprovals,
+    lastFrameReceivedUnixMs,
+    latestTurnUsage,
+    harnessState,
+    activeBackgroundTasks,
+  } = input;
   const turnTotalTokens = resolveTurnTotalTokens(latestTurnUsage);
+  const runningBgCmds = filterActiveBackgroundCommands(activeBackgroundTasks);
 
   if (!activeTurn || activeTurn.status !== 'running') {
     if (pendingApprovals.length > 0) {
@@ -246,8 +300,37 @@ export function deriveLiveActivitySnapshot(
     };
   }
 
-  // 2. 超过 30 秒未收到任何事件或心跳帧 -> 诚实提醒响应偏慢
-  if (lastFrameAgeMs >= LIVE_STALL_THRESHOLD_MS) {
+  const latestItem = activeTurn.items[activeTurn.items.length - 1];
+  const isActivelyWriting =
+    hasAssistantText && (!latestItem || latestItem.kind === 'assistant');
+
+  // 1.5 保守安全态（design/0081）：正文已出 + 无同步运行中工具 + 末尾为正文 + 存在活跃后台命令且静默 >= 3s。
+  // 绝不伪造 TurnSettled，仅向用户诚实呈现「后台运行中」并提供直停/查看日志脱困入口，同时抑制 30s 红色停滞误报。
+  if (
+    isActivelyWriting &&
+    !runningTool &&
+    runningBgCmds.length > 0 &&
+    lastFrameAgeMs >= LIVE_BACKGROUND_SETTLE_DELAY_MS
+  ) {
+    return {
+      phase: 'running',
+      stageLabel: tChat('heartbeat.backgroundRunning'),
+      detail: formatBackgroundRunningDetail(runningBgCmds),
+      elapsedSec,
+      lastFrameAgeSec,
+      completedSteps,
+      totalSteps,
+      ...usageField,
+      isRunning: true,
+      isStalled: false,
+      isBackgroundRunning: true,
+      activeBackgroundTasks: runningBgCmds,
+    };
+  }
+
+  // 2. 超过 30 秒未收到任何事件或心跳帧 -> 诚实提醒响应偏慢（长耗时后台命令明确存活时不误报红警）
+  const hasRunningToolBackedByBg = Boolean(runningTool && runningBgCmds.length > 0);
+  if (lastFrameAgeMs >= LIVE_STALL_THRESHOLD_MS && !hasRunningToolBackedByBg) {
     return {
       phase: 'stalled',
       stageLabel: tChat('heartbeat.stalled'),
@@ -259,6 +342,7 @@ export function deriveLiveActivitySnapshot(
       ...usageField,
       isRunning: true,
       isStalled: true,
+      ...(runningBgCmds.length > 0 ? { activeBackgroundTasks: runningBgCmds } : {}),
     };
   }
 
@@ -271,6 +355,10 @@ export function deriveLiveActivitySnapshot(
     );
     const verb = localizedVerb.active || mapped.stageLabel;
     const target = runningTool.activity.target || runningTool.toolName;
+    const matchedBg = runningBgCmds.filter(
+      (task) => task.toolCallId && task.toolCallId === runningTool.toolCallId,
+    );
+    const linkedBg = matchedBg.length > 0 ? matchedBg : runningBgCmds;
     return {
       phase: mapped.phase,
       stageLabel: mapped.stageLabel,
@@ -282,14 +370,11 @@ export function deriveLiveActivitySnapshot(
       ...usageField,
       isRunning: true,
       isStalled: false,
+      ...(linkedBg.length > 0 ? { activeBackgroundTasks: linkedBg } : {}),
     };
   }
 
   // 4. 正在流式输出正文或推理思考
-  const latestItem = activeTurn.items[activeTurn.items.length - 1];
-  const isActivelyWriting =
-    hasAssistantText && (!latestItem || latestItem.kind === 'assistant');
-
   if (isActivelyWriting) {
     return {
       phase: 'writing',
@@ -302,6 +387,7 @@ export function deriveLiveActivitySnapshot(
       ...usageField,
       isRunning: true,
       isStalled: false,
+      ...(runningBgCmds.length > 0 ? { activeBackgroundTasks: runningBgCmds } : {}),
     };
   }
 

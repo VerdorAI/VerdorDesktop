@@ -52,7 +52,7 @@ import {
 import { cn } from '@/lib/utils';
 import { formatProjectPathDisplay, resolveSessionMounts, useProjectStore } from '@/stores/project.store';
 import { useSessionStore } from '@/stores/session.store';
-import { useTerminalStore } from '@/stores/terminal.store';
+import { selectMergedTasksForContext, useTerminalStore } from '@/stores/terminal.store';
 import { useUiStore } from '@/stores/ui.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 import {
@@ -774,6 +774,10 @@ export const TimelineStep = React.memo(function TimelineStep({
 
             {tool.isError ? (
               <span className="shrink-0 text-[12px] text-destructive">{t('activity.step.failed')}</span>
+            ) : tool.userStopped ? (
+              <span data-slot="step-user-stopped-tag" className="shrink-0 rounded bg-muted px-1.5 text-[11px] text-muted-foreground">
+                {t('activity.step.userStopped')}
+              </span>
             ) : isAborted ? (
               <span data-slot="step-aborted-tag" className="shrink-0 rounded bg-muted px-1.5 text-[11px] text-muted-foreground">
                 {t('activity.step.aborted')}
@@ -931,6 +935,13 @@ export const TimelineStep = React.memo(function TimelineStep({
                   className="shrink-0 whitespace-nowrap text-[12px] text-destructive"
                 >
                   {t('activity.step.failed')}
+                </span>
+              ) : tool.userStopped ? (
+                <span
+                  data-slot="step-user-stopped-tag"
+                  className="shrink-0 whitespace-nowrap rounded bg-muted px-1.5 text-[11px] text-muted-foreground"
+                >
+                  {t('activity.step.userStopped')}
                 </span>
               ) : isAborted ? (
                 <span
@@ -1114,6 +1125,10 @@ export const TimelineStep = React.memo(function TimelineStep({
             ) : null}
             {tool.isError ? (
               <span className="shrink-0 text-[12px] text-destructive">{t('activity.step.failed')}</span>
+            ) : tool.userStopped ? (
+              <span data-slot="step-user-stopped-tag" className="shrink-0 rounded bg-muted px-1.5 text-[11px] text-muted-foreground">
+                {t('activity.step.userStopped')}
+              </span>
             ) : isAborted ? (
               <span data-slot="step-aborted-tag" className="shrink-0 rounded bg-muted px-1.5 text-[11px] text-muted-foreground">
                 {t('activity.step.aborted')}
@@ -1333,16 +1348,17 @@ function OpenTerminalAction({ tool }: { tool: ToolCallTimelineItem }) {
     [tool.toolCallId, tool.inputJson, tool.output],
   );
   const taskId = useTerminalStore((state) => {
-    const tasks = state.tasks.filter((task) =>
-      task.scope === 'TASK_SCOPE_SESSION'
-        ? Boolean(sessionId && task.sessionId === sessionId)
-        : Boolean(canonicalRoot && task.workspaceRoot === canonicalRoot),
-    );
+    const tasks = selectMergedTasksForContext(state, sessionId, canonicalRoot);
+    const byToolCallId = tool.toolCallId
+      ? tasks.find((task) => task.toolCallId && task.toolCallId === tool.toolCallId)
+      : undefined;
+    if (byToolCallId) return byToolCallId.taskId;
+
     const referenced = tasks.find((task) => references.has(task.taskId));
     if (referenced || tool.activity.verb !== 'exec') return referenced?.taskId;
 
-    const matching = tasks.filter((task) =>
-      task.scope === 'TASK_SCOPE_SESSION' && task.command === tool.activity.target,
+    const matching = tasks.filter(
+      (task) => task.scope === 'TASK_SCOPE_SESSION' && task.command === tool.activity.target,
     );
     return matching.length === 1 ? matching[0].taskId : undefined;
   });
@@ -1358,7 +1374,7 @@ function OpenTerminalAction({ tool }: { tool: ToolCallTimelineItem }) {
         if (taskId) useTerminalStore.getState().setActiveTask(taskId);
         useUiStore.getState().openModuleInPane(0, 'terminal');
       }}
-      className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
+      className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
     >
       <Terminal className="size-3.5" strokeWidth={1.75} />
     </button>

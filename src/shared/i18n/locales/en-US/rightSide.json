@@ -199,6 +199,7 @@
       "reasonDaemonRestarted": "Service restarted",
       "reasonHarnessClosed": "Connection closed",
       "reasonPaused": "Paused",
+      "reasonStoppedByUser": "Stopped manually",
       "localTerminal": "Local Terminal",
       "exitCode": "Exit {{code}}",
       "stopAria": "Stop {{title}}"

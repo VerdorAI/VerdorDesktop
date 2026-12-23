@@ -7,9 +7,11 @@
  * 活动步骤重新分类与仓库上下文迁移。
  */
 
-import type {
-  SessionServerFrame__Output,
-  ToolEditProgressCallback__Output,
+import {
+  isTaskStatusActive,
+  type BackgroundTaskSummary__Output,
+  type SessionServerFrame__Output,
+  type ToolEditProgressCallback__Output,
 } from '@shared/types/index';
 import { classifyActivityStep } from './classifier';
 import { safeParseJson } from './diff-parser';
@@ -20,7 +22,7 @@ import {
   withUpdatedActiveTurn,
 } from './reducer-helpers';
 import { applySubagentToolCall, linkSubagentToParentTool } from './reducer-subagents';
-import type { SessionViewState, ToolCallTimelineItem } from './types';
+import type { SessionViewState, TimelineTurn, ToolCallTimelineItem } from './types';
 
 // ==============================
 // 内部工具调用生命周期归约辅助（@internal）
@@ -312,6 +314,12 @@ export function applyToolCallDelta(
 /**
  * 处理 `toolCallCompleted` 事件帧：收敛工具条目为完成态，写入最终输出、错误标记与执行耗时。
  *
+ * @remarks
+ * 原位匹配优先顺序（`design/0081`）：
+ * 1. 当前 `activeTurn` 内存在同 `toolCallId` 的工具条目 -> 原位更新；若已标记 `userStopped`，保持中性手动终止态（`status: 'aborted'`, `isError: false`）；
+ * 2. 若 `activeTurn` 未命中，则逆序扫描 `committedTurns` 查找原始 `toolCallId` 段落并原位更新，绝不跨轮新建重复或失败的命令卡片；
+ * 3. 均未命中时才在活跃回合追加兜底条目。
+ *
  * @internal
  */
 export function applyToolCallCompleted(
@@ -339,15 +347,9 @@ export function applyToolCallCompleted(
       ts,
     );
   }
-  const { committedTurns, activeTurn } = ensureActiveTurn(prev, turnId, ts);
-  const nextItems = [...activeTurn.items];
-  const existingIdx = nextItems.findIndex(
-    (item) => item.kind === 'tool_call' && item.toolCallId === ev.toolCallId,
-  );
+
   const durationMs = Number.parseInt(ev.durationMs || '0', 10) || undefined;
-  let updatedTool: ToolCallTimelineItem;
-  if (existingIdx >= 0) {
-    const cur = nextItems[existingIdx] as ToolCallTimelineItem;
+  const buildMergedTool = (cur: ToolCallTimelineItem): ToolCallTimelineItem => {
     const nextOutput = ev.output || cur.output;
     const linkedSubagentId = ev.linkedSubagentId || cur.linkedSubagentId || '';
     const activity = classifyActivityStep(
@@ -362,46 +364,122 @@ export function applyToolCallCompleted(
       },
     );
     const { liveEditProgress: _clearedLiveProgress, ...curWithoutLive } = cur;
-    updatedTool = {
+    const keepUserStopped = Boolean(cur.userStopped);
+    const resolvedDuration = durationMs ?? cur.durationMs;
+    return {
       ...curWithoutLive,
       output: nextOutput,
-      isError: ev.isError,
-      status: 'completed',
-      durationMs,
+      isError: keepUserStopped ? false : ev.isError,
+      status: keepUserStopped ? 'aborted' : 'completed',
+      ...(keepUserStopped ? { userStopped: true } : {}),
+      ...(resolvedDuration !== undefined ? { durationMs: resolvedDuration } : {}),
       activity,
       ...(activity.diffStats ? { diffStats: activity.diffStats } : {}),
       ...(activity.git ? { gitEvent: activity.git } : {}),
       ...(linkedSubagentId ? { linkedSubagentId } : {}),
     };
-    nextItems[existingIdx] = updatedTool;
-  } else {
-    const linkedSubagentId = ev.linkedSubagentId || '';
-    const activity = classifyActivityStep(
-      ev.toolName,
-      '',
-      ev.output,
-      prev.currentRepoContext,
-      linkedSubagentId ? { linkedSubagentId } : undefined,
+  };
+
+  // 1. 若已在 prev.activeTurn 中存在同 toolCallId，直接在原活跃回合原位收敛。
+  if (prev.activeTurn) {
+    const activeIdx = prev.activeTurn.items.findIndex(
+      (item) => item.kind === 'tool_call' && item.toolCallId === ev.toolCallId,
     );
-    updatedTool = {
-      id: `tool-${ev.toolCallId}`,
-      kind: 'tool_call',
-      turnId: activeTurn.turnId,
-      toolCallId: ev.toolCallId,
-      toolName: ev.toolName,
-      inputJson: '',
-      output: ev.output,
-      isError: ev.isError,
-      status: 'completed',
-      durationMs,
-      timestampUnixMs: ts,
-      activity,
-      ...(activity.diffStats ? { diffStats: activity.diffStats } : {}),
-      ...(activity.git ? { gitEvent: activity.git } : {}),
-      ...(linkedSubagentId ? { linkedSubagentId } : {}),
-    };
-    nextItems.push(updatedTool);
+    if (activeIdx >= 0) {
+      const updatedTool = buildMergedTool(prev.activeTurn.items[activeIdx] as ToolCallTimelineItem);
+      const nextItems = [...prev.activeTurn.items];
+      nextItems[activeIdx] = updatedTool;
+      const nextExternalSubagents =
+        updatedTool.linkedSubagentId &&
+        !updatedTool.linkedSubagentId.startsWith('meta:') &&
+        ev.toolCallId
+          ? linkSubagentToParentTool(
+              prev.externalSubagents,
+              updatedTool.linkedSubagentId,
+              ev.toolCallId,
+              ts,
+            )
+          : prev.externalSubagents;
+      return withUpdatedActiveTurn(
+        prev,
+        prev.committedTurns,
+        { ...prev.activeTurn, items: nextItems },
+        {
+          latestSeq: nextLatestSeq,
+          currentRepoContext: deriveNextRepoContext(prev.currentRepoContext, updatedTool),
+          ...(nextExternalSubagents !== prev.externalSubagents
+            ? { externalSubagents: nextExternalSubagents }
+            : {}),
+        },
+      );
+    }
   }
+
+  // 2. 若属于早前已提交回合中的异步/后台工具调用，逆序原位更新对应历史段落，绝不新建重复失败卡片。
+  if (ev.toolCallId) {
+    for (let tIdx = prev.committedTurns.length - 1; tIdx >= 0; tIdx -= 1) {
+      const turn = prev.committedTurns[tIdx];
+      if (!turn) continue;
+      const itemIdx = turn.items.findIndex(
+        (item) => item.kind === 'tool_call' && item.toolCallId === ev.toolCallId,
+      );
+      if (itemIdx < 0) continue;
+
+      const updatedTool = buildMergedTool(turn.items[itemIdx] as ToolCallTimelineItem);
+      const nextTurnItems = [...turn.items];
+      nextTurnItems[itemIdx] = updatedTool;
+      const nextCommitted = [...prev.committedTurns];
+      nextCommitted[tIdx] = { ...turn, items: nextTurnItems };
+      const nextExternalSubagents =
+        updatedTool.linkedSubagentId &&
+        !updatedTool.linkedSubagentId.startsWith('meta:') &&
+        ev.toolCallId
+          ? linkSubagentToParentTool(
+              prev.externalSubagents,
+              updatedTool.linkedSubagentId,
+              ev.toolCallId,
+              ts,
+            )
+          : prev.externalSubagents;
+      return withUpdatedActiveTurn(prev, nextCommitted, prev.activeTurn, {
+        latestSeq: nextLatestSeq,
+        currentRepoContext: deriveNextRepoContext(prev.currentRepoContext, updatedTool),
+        ...(nextExternalSubagents !== prev.externalSubagents
+          ? { externalSubagents: nextExternalSubagents }
+          : {}),
+      });
+    }
+  }
+
+  // 3. 均未命中既有工具段落时，按既有兜底逻辑挂入当前活跃回合。
+  const { committedTurns, activeTurn } = ensureActiveTurn(prev, turnId, ts);
+  const nextItems = [...activeTurn.items];
+  const linkedSubagentId = ev.linkedSubagentId || '';
+  const activity = classifyActivityStep(
+    ev.toolName,
+    '',
+    ev.output,
+    prev.currentRepoContext,
+    linkedSubagentId ? { linkedSubagentId } : undefined,
+  );
+  const updatedTool: ToolCallTimelineItem = {
+    id: `tool-${ev.toolCallId}`,
+    kind: 'tool_call',
+    turnId: activeTurn.turnId,
+    toolCallId: ev.toolCallId,
+    toolName: ev.toolName,
+    inputJson: '',
+    output: ev.output,
+    isError: ev.isError,
+    status: 'completed',
+    durationMs,
+    timestampUnixMs: ts,
+    activity,
+    ...(activity.diffStats ? { diffStats: activity.diffStats } : {}),
+    ...(activity.git ? { gitEvent: activity.git } : {}),
+    ...(linkedSubagentId ? { linkedSubagentId } : {}),
+  };
+  nextItems.push(updatedTool);
   const nextExternalSubagents =
     updatedTool.linkedSubagentId &&
     !updatedTool.linkedSubagentId.startsWith('meta:') &&
@@ -425,6 +503,109 @@ export function applyToolCallCompleted(
         : {}),
     },
   );
+}
+
+/**
+ * 将用户手动直停的后台任务摘要（`statusReason === 'stopped_by_user'`）按 `toolCallId`
+ * 原位收敛至既有 Timeline 对应工具段落（同时覆盖 `activeTurn` 与 `committedTurns`），绝不新建条目。
+ *
+ * @internal
+ */
+export function applyBackgroundTaskUpdatedToTimeline(
+  prev: SessionViewState,
+  task: BackgroundTaskSummary__Output | null | undefined,
+  ts?: number,
+): SessionViewState {
+  if (!task) return prev;
+  const cleanTcId = (task.toolCallId || '').trim();
+  if (!cleanTcId) return prev;
+  if (isTaskStatusActive(task.status)) return prev;
+  if ((task.statusReason || '').trim().toLowerCase() !== 'stopped_by_user') {
+    return prev;
+  }
+
+  const createdMs = Number(task.createdUnixMs) || 0;
+  const finishedMs = Number(task.finishedUnixMs) || Number(task.updatedUnixMs) || ts || 0;
+  const taskDurationMs =
+    createdMs > 0 && finishedMs > createdMs ? finishedMs - createdMs : undefined;
+
+  const patchTurn = (turn: TimelineTurn): { turn: TimelineTurn; changed: boolean } => {
+    let changed = false;
+    const nextItems = turn.items.map((item) => {
+      if (item.kind !== 'tool_call' || item.toolCallId !== cleanTcId) {
+        return item;
+      }
+      const fallbackDuration =
+        ts && item.timestampUnixMs > 0 && ts > item.timestampUnixMs
+          ? ts - item.timestampUnixMs
+          : undefined;
+      const nextDuration = item.durationMs ?? taskDurationMs ?? fallbackDuration;
+      if (
+        item.status === 'aborted' &&
+        !item.isError &&
+        item.userStopped === true &&
+        item.liveEditProgress === undefined &&
+        item.durationMs === nextDuration
+      ) {
+        return item;
+      }
+      changed = true;
+      const { liveEditProgress: _clearedLiveProgress, ...rest } = item;
+      return {
+        ...rest,
+        status: 'aborted' as const,
+        isError: false,
+        userStopped: true,
+        ...(nextDuration !== undefined ? { durationMs: nextDuration } : {}),
+      };
+    });
+    return changed ? { turn: { ...turn, items: nextItems }, changed: true } : { turn, changed: false };
+  };
+
+  let activeChanged = false;
+  let nextActive = prev.activeTurn;
+  if (prev.activeTurn) {
+    const res = patchTurn(prev.activeTurn);
+    if (res.changed) {
+      nextActive = res.turn;
+      activeChanged = true;
+    }
+  }
+
+  let nextCommitted: TimelineTurn[] | null = null;
+  for (let i = 0; i < prev.committedTurns.length; i += 1) {
+    const turn = prev.committedTurns[i];
+    if (!turn) continue;
+    const res = patchTurn(turn);
+    if (res.changed) {
+      if (!nextCommitted) {
+        nextCommitted = [...prev.committedTurns];
+      }
+      nextCommitted[i] = res.turn;
+    }
+  }
+
+  if (!activeChanged && !nextCommitted) {
+    return prev;
+  }
+  return withUpdatedActiveTurn(prev, nextCommitted ?? prev.committedTurns, nextActive, {});
+}
+
+/**
+ * 批量将快照或 `watchAttached` 携带的 `sessionTasks` 中的用户手动终止状态水合至对应 Timeline 段落。
+ *
+ * @internal
+ */
+export function applySessionTasksToTimeline(
+  prev: SessionViewState,
+  tasks: readonly BackgroundTaskSummary__Output[] | null | undefined,
+): SessionViewState {
+  if (!tasks || tasks.length === 0) return prev;
+  let state = prev;
+  for (const task of tasks) {
+    state = applyBackgroundTaskUpdatedToTimeline(state, task);
+  }
+  return state;
 }
 
 /**

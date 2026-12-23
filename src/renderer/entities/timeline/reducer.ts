@@ -199,6 +199,11 @@ export function applySessionFrame(
   if (allowReplay) {
     return next;
   }
+  // seq=0 的后台任务旁路快照更新不属于对话输出进展：不刷新 lastFrameReceivedUnixMs，
+  // 从而在无变化时直接返回原 prev 引用（零重渲染）且不干扰静默计时。
+  if (frame.event === 'backgroundTaskUpdated') {
+    return next;
+  }
   if (next.activeTurn?.status === 'running') {
     if (next.lastFrameReceivedUnixMs === receivedAtUnixMs) {
       return next;
