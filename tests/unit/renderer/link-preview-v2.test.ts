@@ -23,7 +23,10 @@ import {
   parseCustomCanvasSduiDocument,
   resolveLabelPresentation,
 } from '@/features/link-preview';
+import { InlineRefChipLink } from '@/components/markdown/streamdownConfig';
+import { VerdorMarkdown } from '@/components/markdown';
 import { useUiStore } from '@/stores/ui.store';
+import { useWorkspaceStore } from '@/stores/workspace.store';
 import { SAMPLE_PNG_DATA_URL, makeCard } from './helpers/link-preview-fixtures';
 
 const SAMPLE_PATCH = [
@@ -778,6 +781,150 @@ describe('LinkPreview v2 (design/0015 rfc)', () => {
         markdownText: 'UI 组件目录',
       });
       expect(aliasedPres.displayName).toBe('UI 组件目录');
+    });
+  });
+
+  describe('9. 文件行内 Label 补显选定代码行范围与防重复策略', () => {
+    it('当文件链接携带起止行号而显示文本仅含文件名或别名时，InlineLabel 补显 Lstart–Lend 范围且仍无外跳尾标', () => {
+      const rangeHref =
+        'file:///Users/dev/VerdorDesktop/src/renderer/features/composer/BrowserUseRimContent.tsx#L304-L315';
+      const rangeRoute = classifyLinkTarget(rangeHref);
+      expect(rangeRoute.kind).toBe('file');
+      if (rangeRoute.kind !== 'file') {
+        throw new Error('Unexpected non-file route');
+      }
+
+      // 1. 仅文件名文本：补显 L304–L315
+      const fileOnlyPres = resolveLabelPresentation({
+        route: rangeRoute,
+        markdownText: 'BrowserUseRimContent.tsx',
+      });
+      expect(fileOnlyPres.displayName).toBe('BrowserUseRimContent.tsx');
+      expect(fileOnlyPres.lineRange).toBe('L304–L315');
+      expect(fileOnlyPres.trailing).toBeNull();
+
+      const smartHtml = renderToStaticMarkup(
+        React.createElement(SmartThreadLink, { href: rangeHref }, 'BrowserUseRimContent.tsx'),
+      );
+      expect(smartHtml).toContain('data-slot="inline-label-name"');
+      expect(smartHtml).toContain('BrowserUseRimContent.tsx');
+      expect(smartHtml).toContain('data-slot="inline-label-line-range"');
+      expect(smartHtml).toContain('L304–L315');
+      expect(smartHtml).not.toContain('data-slot="inline-label-trailing"');
+
+      // 2. 嵌套行内代码子节点（如 [`BrowserUseRimContent.tsx`](...#L304-L315)）同样保留子节点并补显行号范围
+      const codeChildHtml = renderToStaticMarkup(
+        React.createElement(
+          SmartThreadLink,
+          { href: rangeHref },
+          React.createElement('code', null, 'BrowserUseRimContent.tsx'),
+        ),
+      );
+      expect(codeChildHtml).toContain('<code>BrowserUseRimContent.tsx</code>');
+      expect(codeChildHtml).toContain('data-slot="inline-label-line-range"');
+      expect(codeChildHtml).toContain('L304–L315');
+
+      // 3. 单行或起止同行仅显示 L304，不出现 L304–L304
+      const singleLineRoute = classifyLinkTarget('src/App.tsx#L304-L304');
+      if (singleLineRoute.kind !== 'file') throw new Error('Expected file route');
+      expect(
+        resolveLabelPresentation({ route: singleLineRoute, markdownText: 'App.tsx' }).lineRange,
+      ).toBe('L304');
+
+      // 4. 规避误判：文件名编号、时钟时间、无关层级编号均不阻断真实行号显示
+      const numberedFileRoute = classifyLinkTarget('docs/0015-design.md#L15-L20');
+      const cacheDocRoute = classifyLinkTarget('docs/cache.md#L50-L80');
+      const meetingRoute = classifyLinkTarget('docs/meeting.md#L15-L25');
+      if (
+        numberedFileRoute.kind !== 'file' ||
+        cacheDocRoute.kind !== 'file' ||
+        meetingRoute.kind !== 'file'
+      ) {
+        throw new Error('Expected file routes');
+      }
+      expect(
+        resolveLabelPresentation({ route: numberedFileRoute, markdownText: '0015-design.md' })
+          .lineRange,
+      ).toBe('L15–L20');
+      expect(
+        resolveLabelPresentation({ route: cacheDocRoute, markdownText: 'L1 缓存设计' }).lineRange,
+      ).toBe('L50–L80');
+      expect(
+        resolveLabelPresentation({ route: meetingRoute, markdownText: '10:20 会议纪要' }).lineRange,
+      ).toBe('L15–L25');
+
+      // 5. 图片路径即使带锚点也不渲染代码行号范围
+      const imgWithHashRoute = classifyLinkTarget('assets/preview.png#L10-L20');
+      if (imgWithHashRoute.kind !== 'file') throw new Error('Expected file route');
+      expect(
+        resolveLabelPresentation({ route: imgWithHashRoute, markdownText: 'preview.png' }).lineRange,
+      ).toBeUndefined();
+    });
+
+    it('当显示文本已显式包含行号范围或未提供别名时，不重复渲染行号微标', () => {
+      const rangeHref = 'src/renderer/features/composer/BrowserUseRimContent.tsx#L304-L315';
+      const rangeRoute = classifyLinkTarget(rangeHref);
+      if (rangeRoute.kind !== 'file') throw new Error('Expected file route');
+
+      const explicitVariants = [
+        'BrowserUseRimContent.tsx:304-315',
+        'BrowserUseRimContent.tsx:L304-L315',
+        'BrowserUseRimContent.tsx:L304–L315',
+        'BrowserUseRimContent.tsx#L304-L315',
+        'BrowserUseRimContent.tsx (L304–L315)',
+        'BrowserUseRimContent.tsx · L304–L315',
+        '第 304-315 行',
+        'lines 304-315',
+      ];
+
+      for (const text of explicitVariants) {
+        const pres = resolveLabelPresentation({ route: rangeRoute, markdownText: text });
+        expect(pres.lineRange, `文本「${text}」不应重复渲染 lineRange`).toBeUndefined();
+
+        const html = renderToStaticMarkup(
+          React.createElement(SmartThreadLink, { href: rangeHref }, text),
+        );
+        expect(html, `文本「${text}」不应输出 inline-label-line-range`).not.toContain(
+          'data-slot="inline-label-line-range"',
+        );
+      }
+
+      // 空别名回退 formatShortFileDisplayName 已含 :L304-315，不重复输出 lineRange
+      const fallbackPres = resolveLabelPresentation({ route: rangeRoute });
+      expect(fallbackPres.displayName).toBe('BrowserUseRimContent.tsx:L304-315');
+      expect(fallbackPres.lineRange).toBeUndefined();
+
+      // 已发送用户消息中的 {{ref:file:...:L304-315|文件名}} 芯片同样补显行号范围且无外跳尾标
+      const sentChipHtml = renderToStaticMarkup(
+        React.createElement(InlineRefChipLink, {
+          targetKey: 'file:src/renderer/features/composer/BrowserUseRimContent.tsx:L304-315',
+          displayName: 'BrowserUseRimContent.tsx',
+        }),
+      );
+      expect(sentChipHtml).toContain('BrowserUseRimContent.tsx');
+      expect(sentChipHtml).toContain('data-slot="inline-label-line-range"');
+      expect(sentChipHtml).toContain('L304–L315');
+      expect(sentChipHtml).not.toContain('data-slot="inline-label-trailing"');
+
+      // chat-thinking / file-hover（smart-no-prefetch）场景的文件链接同样补充行号范围徽标
+      const thinkingHtml = renderToStaticMarkup(
+        React.createElement(VerdorMarkdown, {
+          profile: 'chat-thinking',
+          content: '检查 [BrowserUseRimContent.tsx](src/renderer/features/composer/BrowserUseRimContent.tsx#L304-L315) 的收回按钮。',
+        }),
+      );
+      expect(thinkingHtml).toContain('BrowserUseRimContent.tsx');
+      expect(thinkingHtml).toContain('data-slot="inline-label-line-range"');
+      expect(thinkingHtml).toContain('L304–L315');
+
+      // openRightSideForFile 自动剥离路径行号后缀并下发源码行定位请求
+      useWorkspaceStore.getState().openRightSideForFile(
+        'src/renderer/features/composer/BrowserUseRimContent.tsx:L304-L315',
+        0,
+      );
+      const revealReq = useWorkspaceStore.getState().revealSourceLineRequest;
+      expect(revealReq?.filePath).toBe('src/renderer/features/composer/BrowserUseRimContent.tsx');
+      expect(revealReq?.line).toBe(304);
     });
   });
 });

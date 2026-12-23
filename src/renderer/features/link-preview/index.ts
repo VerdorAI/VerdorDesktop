@@ -152,6 +152,8 @@ export {
 export {
   createInlineLabelPresentation,
   enforceInlineLabelTrailingPolicy,
+  formatFileLineRangeLabel,
+  hasExplicitLineRangeInText,
   isBareUrlLabelText,
   resolveLabelPresentation,
   shouldRenderExternalLinkBaseline,

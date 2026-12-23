@@ -65,6 +65,26 @@ describe('HoverCard / LinkCard (design/0015) router, anchor & LRU cache', () => 
         filePath: 'README.md',
         startLine: 12,
       });
+      expect(parseLocalFileHref('src/a.ts:L10-25')).toEqual({
+        filePath: 'src/a.ts',
+        startLine: 10,
+        endLine: 25,
+      });
+      expect(parseLocalFileHref('src/a.ts:L10-L25')).toEqual({
+        filePath: 'src/a.ts',
+        startLine: 10,
+        endLine: 25,
+      });
+      expect(parseLocalFileHref('App.tsx:L7–L15')).toEqual({
+        filePath: 'App.tsx',
+        startLine: 7,
+        endLine: 15,
+      });
+      expect(parseLocalFileHref('file:///Users/dev/project/main.rs#L10–L25')).toEqual({
+        filePath: '/Users/dev/project/main.rs',
+        startLine: 10,
+        endLine: 25,
+      });
 
       const routed = classifyLinkTarget('src/renderer/app.tsx:18-36');
       expect(routed.kind).toBe('file');

@@ -57,12 +57,163 @@ export interface InlineLabelPresentation {
   readonly leadingIcon: string;
   /** 第 2 段：显示名称（Markdown 别名优先，缺失时回退短文件名或实体标题）。 */
   readonly displayName: string;
+  /** 可选文件行号范围补充标记（如 `L42`、`L304–L315`），仅在目标带行号且显示名称未含行号时展示。 */
+  readonly lineRange?: string;
   /** 第 3 段：可选尾部图标或状态徽标；本地文件与图片必须为 `null`。 */
   readonly trailing: InlineLabelTrailing;
   /** 芯片视觉配色变体。 */
   readonly tone: InlineLabelTone;
   /** 用于身份识别、去重及 HoverCard 路由的规范目标键。 */
   readonly targetKey: string;
+}
+
+/**
+ * 解析后的文件起止行号范围（1 基正整数）。
+ */
+export interface ParsedFileLineRange {
+  /** 起始行号（1 基正整数）。 */
+  readonly startLine: number;
+  /** 可选结束行号（仅当大于等于 `startLine` 时存在）。 */
+  readonly endLine?: number;
+}
+
+/**
+ * `[Shared]` 将文件起止行号格式化为紧凑行号范围标记（与 `FileHoverCard` 顶栏 `L304–L315` 口径统一）。
+ *
+ * @param startLine - 起始行号（1 基正整数）
+ * @param endLine - 可选结束行号（仅大于 `startLine` 时展示区间）
+ * @returns 规范行号范围文本（如 `L42`、`L304–L315`）；无有效起始行号时返回 `undefined`
+ */
+export function formatFileLineRangeLabel(
+  startLine: number | undefined,
+  endLine?: number,
+): string | undefined {
+  if (startLine === undefined || !Number.isFinite(startLine) || startLine < 1) {
+    return undefined;
+  }
+  const safeStart = Math.floor(startLine);
+  if (endLine !== undefined && Number.isFinite(endLine) && Math.floor(endLine) > safeStart) {
+    return `L${safeStart}–L${Math.floor(endLine)}`;
+  }
+  return `L${safeStart}`;
+}
+
+/**
+ * `[Shared]` 从文件路径或引用键（支持 `#L10-L20`、`:L10-20`、`:10-20`、`:10:4` 及短破折号 `–`）中提取起止行号。
+ *
+ * @param rawPath - 原始文件路径或带行号后缀的引用字符串
+ * @returns 解析成功的起止行号范围；未携带合法行号时返回 `null`
+ */
+export function extractFileLineRangeFromPath(rawPath: string): ParsedFileLineRange | null {
+  const trimmed = rawPath.trim();
+  if (!trimmed) return null;
+
+  let candidate = trimmed;
+  let startLine: number | undefined;
+  let endLine: number | undefined;
+
+  const parsePositive = (raw: string | undefined): number | undefined => {
+    if (!raw) return undefined;
+    const parsed = Number.parseInt(raw, 10);
+    return Number.isFinite(parsed) && parsed >= 1 ? parsed : undefined;
+  };
+
+  const hashIdx = candidate.indexOf('#');
+  if (hashIdx >= 0) {
+    const hashPart = candidate.slice(hashIdx + 1);
+    candidate = candidate.slice(0, hashIdx);
+    const hashMatch = hashPart.match(/^L(\d+)(?:C\d+)?(?:[-–]L?(\d+)(?:C\d+)?)?$/i);
+    if (hashMatch) {
+      startLine = parsePositive(hashMatch[1]);
+      endLine = parsePositive(hashMatch[2]);
+    }
+  }
+
+  const queryIdx = candidate.indexOf('?');
+  if (queryIdx >= 0) {
+    candidate = candidate.slice(0, queryIdx);
+  }
+
+  if (startLine === undefined) {
+    const colonMatch = candidate.match(/:L?(\d+)(?:[-–]L?(\d+)|:\d+)?$/i);
+    if (colonMatch) {
+      startLine = parsePositive(colonMatch[1]);
+      endLine = parsePositive(colonMatch[2]);
+    }
+  }
+
+  if (startLine === undefined) return null;
+  const normalizedEnd =
+    endLine !== undefined && endLine >= startLine ? endLine : undefined;
+  return {
+    startLine,
+    ...(normalizedEnd !== undefined ? { endLine: normalizedEnd } : {}),
+  };
+}
+
+/**
+ * `[Shared]` 判断行内标签的展示文本是否已显式包含行号/行号范围，避免再重复追加行号微标。
+ *
+ * @remarks
+ * 识别常见显式行号表达（`:304-315`、`:L304-L315`、`#L304-L315`、`L304–L315`、`第 304-315 行`、`lines 304-315`），
+ * 同时规避文件名编号（如 `0015-design.md`）、时钟时间（如 `10:20`）以及与目标行号无关的层级标识（如 `L1 缓存`）误判。
+ *
+ * @param text - 待检测的标签显示文本
+ * @param startLine - 可选目标起始行号，用于辅助区分独立 `L<n>` 与无关层级编号
+ * @returns 文本已包含显式行号表达时返回 `true`
+ */
+export function hasExplicitLineRangeInText(
+  text: string | undefined | null,
+  startLine?: number,
+): boolean {
+  const raw = (text ?? '').trim();
+  if (!raw) return false;
+
+  const expectedStart =
+    startLine !== undefined && Number.isFinite(startLine) && startLine >= 1
+      ? Math.floor(startLine)
+      : undefined;
+
+  const matchesExpected = (captured: string | undefined): boolean => {
+    if (!captured) return false;
+    const parsed = Number.parseInt(captured, 10);
+    if (!Number.isFinite(parsed) || parsed < 1) return false;
+    return expectedStart === undefined || parsed === expectedStart;
+  };
+
+  // 1. 显式文件后缀形式：foo.tsx:304-315 / foo.tsx:L304-L315 / foo.tsx:304:4（排除 10:20 时钟时间）
+  const colonRe =
+    /[A-Za-z_\u4e00-\u9fff.\])`"'\\/]\d*:(?:L)?([1-9]\d*)(?:\s*[-–—~]\s*(?:L)?([1-9]\d*)|:\d+)?(?=$|[\s)\]）】`'".,;，。])/gi;
+  for (const match of raw.matchAll(colonRe)) {
+    if (matchesExpected(match[1])) return true;
+  }
+
+  // 2. GitHub / IDE 锚点形式：foo.tsx#L304-L315 / #L304
+  const hashRe =
+    /#L([1-9]\d*)(?:C\d+)?(?:\s*[-–—~]\s*L?([1-9]\d*)(?:C\d+)?)?(?=$|[\s)\]）】`'".,;，。])/gi;
+  for (const match of raw.matchAll(hashRe)) {
+    if (matchesExpected(match[1])) return true;
+  }
+
+  // 3. 独立 L 行号记法：L304–L315 / (L304-315) / foo.tsx · L304
+  const standaloneLRe =
+    /(?:^|[\s([（【`'"·,，/])L([1-9]\d*)(?:\s*[-–—~]\s*L?([1-9]\d*))?(?=$|[\s)\]）】`'".,;，。])/g;
+  for (const match of raw.matchAll(standaloneLRe)) {
+    if (matchesExpected(match[1])) return true;
+  }
+
+  // 4. 中英文自然语言行号表达：第 304-315 行 / line 304 / lines 304-315
+  const zhLineRe = /第\s*([1-9]\d*)(?:\s*[-–—~至到]\s*([1-9]\d*))?\s*行/g;
+  for (const match of raw.matchAll(zhLineRe)) {
+    if (matchesExpected(match[1])) return true;
+  }
+
+  const enLineRe = /\blines?\s+([1-9]\d*)(?:\s*[-–—~]\s*([1-9]\d*))?\b/gi;
+  for (const match of raw.matchAll(enLineRe)) {
+    if (matchesExpected(match[1])) return true;
+  }
+
+  return false;
 }
 
 // ==============================

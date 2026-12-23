@@ -203,7 +203,9 @@ export function LinkContextMenu({
       return;
     }
     if (route.kind === 'file') {
-      useWorkspaceStore.getState().openRightSideForFile(route.file.filePath);
+      useWorkspaceStore.getState().openRightSideForFile(route.file.filePath, 0, {
+        startLine: route.file.startLine,
+      });
       return;
     }
     useUiStore.getState().openModuleInPane(0, 'browser');

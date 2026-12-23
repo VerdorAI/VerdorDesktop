@@ -514,12 +514,18 @@ export function FilePreviewSheet({
 
   const handleQuoteCodeLines = React.useCallback(
     (startLine: number, endLine: number, snippet: string) => {
+      const normalizedStart = Math.min(startLine, endLine);
+      const normalizedEnd = Math.max(startLine, endLine);
+      const rangeLabel =
+        normalizedEnd > normalizedStart
+          ? `L${normalizedStart}–L${normalizedEnd}`
+          : `L${normalizedStart}`;
       useWorkspaceStore.getState().enqueueComposerQuote({
         filePath: path,
-        startLine,
-        endLine,
+        startLine: normalizedStart,
+        endLine: normalizedEnd,
         snippet,
-        label: `${path}:L${startLine}–L${endLine}`,
+        label: `${path}:${rangeLabel}`,
         kind: 'code',
       });
       ui().pushToast(t('files.preview.quotedLinesToast'));

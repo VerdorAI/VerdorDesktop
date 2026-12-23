@@ -269,11 +269,11 @@ function parseLocalPathCandidate(href: string): ParsedLocalPathCandidate | null 
       if (KNOWN_NON_FILE_SCHEMES.has(scheme)) {
         return null;
       }
-      // 放行 Windows 盘符路径（如 `C:\...` / `C:/...`）或 `filename.ext:42` 形式
+      // 放行 Windows 盘符路径（如 `C:\...` / `C:/...`）或 `filename.ext:42` / `filename.ext:L42-L60` 形式
       const afterColon = candidate.slice(schemeMatch[0].length);
       const isWindowsDrive = scheme.length === 1 && /^[\\/]/.test(afterColon);
       const isFilenameWithLine =
-        /^(\d+)(?:-(\d+)|:\d+)?(?:#.*)?$/.test(afterColon) &&
+        /^L?(\d+)(?:[-–]L?(\d+)|:\d+)?(?:#.*)?$/i.test(afterColon) &&
         (scheme.includes('.') || KNOWN_EXTENSIONLESS_FILES.has(scheme));
       if (!isWindowsDrive && !isFilenameWithLine) {
         return null;
@@ -284,12 +284,12 @@ function parseLocalPathCandidate(href: string): ParsedLocalPathCandidate | null 
   let startLine: number | undefined;
   let endLine: number | undefined;
 
-  // 1. 解析 GitHub/IDE 风格的 `#L12`、`#L12-L20` 或 `#L12C4-L20C8` 锚点后缀
+  // 1. 解析 GitHub/IDE 风格的 `#L12`、`#L12-L20`、`#L12–L20` 或 `#L12C4-L20C8` 锚点后缀
   const hashIdx = candidate.indexOf('#');
   if (hashIdx >= 0) {
     const hashPart = candidate.slice(hashIdx + 1);
     candidate = candidate.slice(0, hashIdx);
-    const hashLineMatch = hashPart.match(/^L(\d+)(?:C\d+)?(?:-L?(\d+)(?:C\d+)?)?$/i);
+    const hashLineMatch = hashPart.match(/^L(\d+)(?:C\d+)?(?:[-–]L?(\d+)(?:C\d+)?)?$/i);
     if (hashLineMatch) {
       startLine = parsePositiveInt(hashLineMatch[1]);
       endLine = parsePositiveInt(hashLineMatch[2]);
@@ -302,9 +302,9 @@ function parseLocalPathCandidate(href: string): ParsedLocalPathCandidate | null 
     candidate = candidate.slice(0, queryIdx);
   }
 
-  // 2. 若无锚点行号，再解析冒号形式行号后缀 `:42`、`:42-60`、`:42:10`
+  // 2. 若无锚点行号，再解析冒号形式行号后缀 `:42`、`:42-60`、`:L42-L60`、`:L42-60`、`:42:10`
   if (startLine === undefined) {
-    const colonLineMatch = candidate.match(/:(\d+)(?:-(\d+)|:\d+)?$/);
+    const colonLineMatch = candidate.match(/:L?(\d+)(?:[-–]L?(\d+)|:\d+)?$/i);
     if (colonLineMatch) {
       startLine = parsePositiveInt(colonLineMatch[1]);
       endLine = parsePositiveInt(colonLineMatch[2]);

@@ -210,6 +210,32 @@ html[data-theme="dark"] .verdor-inline-label--plugin-indigo {
   line-height: 1.35;
 }
 
+.verdor-inline-label__line-range {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  border-radius: var(--verdor-radius-sm, 4px);
+  background-color: color-mix(in srgb, var(--label-fg) 12%, transparent);
+  padding: 0 4px;
+  font-family: var(--font-mono, 'JetBrains Mono', ui-monospace, monospace);
+  font-size: 10.5px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.45;
+  letter-spacing: -0.01em;
+  opacity: 0.92;
+}
+
+.dark .verdor-inline-label__line-range,
+html[data-theme="dark"] .verdor-inline-label__line-range {
+  background-color: color-mix(in srgb, var(--label-fg) 15%, transparent);
+}
+
+.verdor-inline-label--compact .verdor-inline-label__line-range {
+  padding: 0 3.5px;
+  font-size: 10px;
+}
+
 .verdor-inline-label__trailing {
   display: inline-flex;
   align-items: center;

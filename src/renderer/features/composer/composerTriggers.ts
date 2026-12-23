@@ -1,9 +1,12 @@
-import type {
-  HarnessKind,
-  InlineLabelKind,
-  InlineLabelPresentation,
-  InlineLabelTone,
-  InlineLabelTrailing,
+import {
+  extractFileLineRangeFromPath,
+  formatFileLineRangeLabel,
+  hasExplicitLineRangeInText,
+  type HarnessKind,
+  type InlineLabelKind,
+  type InlineLabelPresentation,
+  type InlineLabelTone,
+  type InlineLabelTrailing,
 } from '@shared/types/index';
 import type { HarnessIconKind } from '@/components/icons/index';
 import {
@@ -318,8 +321,11 @@ export function isLikelyFileMentionPath(rawPath: string): boolean {
     return body.length > 0 && /[A-Za-z0-9_\u4e00-\u9fff-]/.test(body);
   }
 
-  // 剥离可选行号后缀（如 `:42`、`:L10-L25`、`:12:4`）
-  const basePath = normalized.replace(/:(?:L?\d+(?:-(?:L?\d+))?|(?:\d+:\d+))$/i, '');
+  // 剥离可选行号后缀（支持 `:42`、`:L10-L25`、`:L10–L25`、`:12:4`、`#L10-L25`、`#L10–L25`）
+  const basePath = normalized.replace(
+    /(?:#L\d+(?:C\d+)?(?:[-–]L?\d+(?:C\d+)?)?|:(?:L?\d+(?:[-–]L?\d+|:\d+)?))$/i,
+    '',
+  );
   if (!basePath || basePath.endsWith('/')) return false;
 
   const lastSlash = basePath.lastIndexOf('/');
@@ -367,11 +373,16 @@ export function resolveAtMentionTarget(
     };
   }
 
-  const baseWithoutLine = candidate.replace(/:(?:L?\d+(?:-(?:L?\d+))?|(?:\d+:\d+))$/i, '');
+  const baseWithoutLine = candidate.replace(
+    /(?:#L\d+(?:C\d+)?(?:[-–]L?\d+(?:C\d+)?)?|:(?:L?\d+(?:[-–]L?\d+|:\d+)?))$/i,
+    '',
+  );
   const isImage = IMAGE_EXTENSION_REGEX.test(baseWithoutLine);
+  const hasLineRange = !isImage && Boolean(extractFileLineRangeFromPath(candidate));
   return {
     targetKey: isImage ? `img:${candidate}` : `file:${candidate}`,
-    displayName: extractShortFileName(candidate) || candidate,
+    displayName:
+      extractShortFileName(hasLineRange ? baseWithoutLine : candidate) || candidate,
   };
 }
 
@@ -470,12 +481,25 @@ export function resolveInlineChipPresentation(
 ): InlineLabelPresentation {
   const key = targetKey.trim();
 
+  const resolveFileChipLineRange = (rawPath: string, displayName: string): string | undefined => {
+    const parsed = extractFileLineRangeFromPath(rawPath);
+    if (!parsed) return undefined;
+    const formatted = formatFileLineRangeLabel(parsed.startLine, parsed.endLine);
+    if (!formatted || hasExplicitLineRangeInText(displayName, parsed.startLine)) {
+      return undefined;
+    }
+    return formatted;
+  };
+
   if (key.startsWith('diff:')) {
     const rawPath = key.slice(5);
+    const displayName = customLabel?.trim() || extractShortFileName(rawPath) || key;
+    const lineRange = resolveFileChipLineRange(rawPath, displayName);
     return {
       kind: 'diff',
       leadingIcon: 'diff',
-      displayName: customLabel?.trim() || extractShortFileName(rawPath) || key,
+      displayName,
+      ...(lineRange ? { lineRange } : {}),
       trailing: null,
       tone: 'file',
       targetKey: key,
@@ -520,11 +544,15 @@ export function resolveInlineChipPresentation(
         targetKey: key,
       };
     }
-    const isImage = IMAGE_EXTENSION_REGEX.test(rawPath);
+    const baseWithoutLine = rawPath.replace(/(?:#L\d+(?:C\d+)?(?:[-–]L?\d+(?:C\d+)?)?|:(?:L?\d+(?:[-–]L?\d+|:\d+)?))$/i, '');
+    const isImage = IMAGE_EXTENSION_REGEX.test(baseWithoutLine);
+    const displayName = customLabel?.trim() || extractShortFileName(rawPath) || key;
+    const lineRange = isImage ? undefined : resolveFileChipLineRange(rawPath, displayName);
     return {
       kind: isImage ? 'image' : 'file',
       leadingIcon: isImage ? 'image' : 'file',
-      displayName: customLabel?.trim() || extractShortFileName(rawPath) || key,
+      displayName,
+      ...(lineRange ? { lineRange } : {}),
       trailing: null,
       tone: isImage ? 'image' : 'file',
       targetKey: key,
@@ -584,12 +612,16 @@ export function resolveInlineChipPresentation(
       targetKey: key,
     };
   }
-  const isImage = IMAGE_EXTENSION_REGEX.test(key);
+  const baseWithoutLine = key.replace(/(?:#L\d+(?:C\d+)?(?:[-–]L?\d+(?:C\d+)?)?|:(?:L?\d+(?:[-–]L?\d+|:\d+)?))$/i, '');
+  const isImage = IMAGE_EXTENSION_REGEX.test(baseWithoutLine);
   const kind: InlineLabelKind = isImage ? 'image' : 'file';
+  const displayName = customLabel?.trim() || extractShortFileName(key) || key;
+  const lineRange = isImage ? undefined : resolveFileChipLineRange(key, displayName);
   return {
     kind,
     leadingIcon: isImage ? 'image' : 'file',
-    displayName: customLabel?.trim() || extractShortFileName(key) || key,
+    displayName,
+    ...(lineRange ? { lineRange } : {}),
     trailing: null,
     tone: isImage ? 'image' : 'file',
     targetKey: key,

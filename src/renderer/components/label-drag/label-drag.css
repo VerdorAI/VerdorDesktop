@@ -138,6 +138,27 @@ html[data-theme="dark"] .verdor-drag-label-card--image {
   line-height: 1.35;
 }
 
+.verdor-drag-label-card__line-range {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  border-radius: var(--verdor-radius-sm, 4px);
+  background-color: color-mix(in srgb, var(--drag-fg) 14%, transparent);
+  padding: 0 4px;
+  font-family: var(--font-mono, 'JetBrains Mono', ui-monospace, monospace);
+  font-size: 10.5px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.45;
+  letter-spacing: -0.01em;
+  opacity: 0.92;
+}
+
+.verdor-drag-label-card--compact .verdor-drag-label-card__line-range {
+  padding: 0 3.5px;
+  font-size: 10px;
+}
+
 /* 对话输入舱可投放高亮呼吸环（严格仅 border-color / box-shadow 轻过渡） */
 [data-slot="composer-floating-card"][data-label-drop-ready="true"] {
   border-color: color-mix(in srgb, var(--primary) 42%, var(--border));

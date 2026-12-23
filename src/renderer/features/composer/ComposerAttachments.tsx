@@ -11,6 +11,11 @@ import {
   Puzzle,
   X,
 } from 'lucide-react';
+import {
+  extractFileLineRangeFromPath,
+  formatFileLineRangeLabel,
+  hasExplicitLineRangeInText,
+} from '@shared/types/index';
 import { FileTypeColorIcon } from '@/components/icons';
 import {
   InlineReviewCommentEditor,
@@ -467,11 +472,48 @@ function QuoteTray({
         }
 
         const isBrowserAnnotation = quote.kind === 'browser_annotation';
+        let quoteDisplayName = quote.label;
+        let quoteLineRange: string | undefined;
+        let quoteTooltip = isBrowserAnnotation
+          ? `${quote.selector} (${quote.url})`
+          : quote.filePath;
+
+        if (!isBrowserAnnotation) {
+          const parsedFromLabel = extractFileLineRangeFromPath(quote.label);
+          const rawStart = 'startLine' in quote ? quote.startLine : undefined;
+          const rawEnd = 'endLine' in quote ? quote.endLine : undefined;
+          const effectiveStart = rawStart ?? parsedFromLabel?.startLine;
+          const effectiveEnd = rawEnd ?? parsedFromLabel?.endLine;
+          const formattedRange = formatFileLineRangeLabel(effectiveStart, effectiveEnd);
+          const cleanPath = (quote.filePath || '').trim().replace(/\\/g, '/');
+          const baseName = cleanPath.split('/').filter(Boolean).pop() || cleanPath;
+          const labelWithoutLine = quote.label
+            .trim()
+            .replace(/(?:#L\d+(?:C\d+)?(?:[-–]L?\d+(?:C\d+)?)?|:(?:L?\d+(?:[-–]L?\d+|:\d+)?))$/i, '')
+            .trim();
+          const labelMatchesPath =
+            !labelWithoutLine ||
+            labelWithoutLine.replace(/\\/g, '/') === cleanPath ||
+            labelWithoutLine.replace(/\\/g, '/') === baseName;
+
+          if (formattedRange) {
+            quoteDisplayName = labelMatchesPath
+              ? baseName || labelWithoutLine || quote.label
+              : hasExplicitLineRangeInText(quote.label, effectiveStart)
+                ? labelWithoutLine || baseName || quote.label
+                : quote.label;
+            quoteLineRange = formattedRange;
+            quoteTooltip = cleanPath ? `${cleanPath} (${formattedRange})` : quote.label;
+          } else if (baseName && quote.label.trim().replace(/\\/g, '/') === cleanPath) {
+            quoteDisplayName = baseName;
+          }
+        }
+
         return (
           <span
             key={quote.id}
             data-slot={isBrowserAnnotation ? 'composer-browser-annotation-chip' : 'composer-quote-chip'}
-            title={isBrowserAnnotation ? `${quote.selector} (${quote.url})` : quote.filePath}
+            title={quoteTooltip}
             className={cn(
               'inline-flex max-w-full items-center gap-1.5 rounded-lg border px-2 py-1 text-[11.5px] leading-none text-foreground',
               isBrowserAnnotation
@@ -484,12 +526,27 @@ function QuoteTray({
             ) : (
               <FileTypeColorIcon filePath={quote.filePath} size={13} className="block shrink-0" />
             )}
-            <span className="max-w-[240px] truncate leading-[1.35]">{quote.label}</span>
+            <span
+              data-slot={isBrowserAnnotation ? undefined : 'composer-quote-name'}
+              className="max-w-[180px] truncate leading-[1.35]"
+            >
+              {quoteDisplayName}
+            </span>
+            {quoteLineRange ? (
+              <span
+                data-slot="composer-quote-line-range"
+                className="shrink-0 rounded-sm bg-foreground/[0.08] px-1 text-[10px] font-medium tabular leading-[1.45] text-foreground/85"
+              >
+                {quoteLineRange}
+              </span>
+            ) : null}
             {onRemoveQuote ? (
               <button
                 type="button"
                 onClick={() => onRemoveQuote(quote.id)}
-                aria-label={t('attachments.removeQuoteAriaLabel', { label: quote.label })}
+                aria-label={t('attachments.removeQuoteAriaLabel', {
+                  label: quoteLineRange ? `${quoteDisplayName} ${quoteLineRange}` : quoteDisplayName,
+                })}
                 title={t('attachments.removeQuoteTitle')}
                 className="flex size-4 shrink-0 items-center justify-center rounded text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
               >

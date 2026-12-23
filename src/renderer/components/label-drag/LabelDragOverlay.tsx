@@ -278,6 +278,14 @@ const LabelDragGhost: React.FC<LabelDragGhostProps> = ({ session, effectiveMode 
         <span className="verdor-drag-label-card__name">
           {source.presentation.displayName}
         </span>
+        {source.presentation.lineRange?.trim() ? (
+          <span
+            data-slot="label-drag-line-range"
+            className="verdor-drag-label-card__line-range"
+          >
+            {source.presentation.lineRange.trim()}
+          </span>
+        ) : null}
       </m.div>
     </m.div>
   );

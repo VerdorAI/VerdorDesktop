@@ -200,6 +200,7 @@ export const InlineLabel = React.memo(function InlineLabel({
   const isDragEnabled = Boolean(draggablePayload);
   const isLifted = useIsLabelDragSource(isDragEnabled ? dragSourceId : null);
   const safeTrailing = enforceInlineLabelTrailingPolicy(presentation.kind, presentation.trailing);
+  const resolvedLineRange = presentation.lineRange?.trim() || undefined;
   const toneClass = TONE_CLASS_MAP[presentation.tone] ?? TONE_CLASS_MAP.link;
 
   const handleRemove = React.useCallback(
@@ -260,6 +261,12 @@ export const InlineLabel = React.memo(function InlineLabel({
         {children !== undefined && children !== null ? children : presentation.displayName}
       </span>
 
+      {resolvedLineRange ? (
+        <span data-slot="inline-label-line-range" className="verdor-inline-label__line-range">
+          {resolvedLineRange}
+        </span>
+      ) : null}
+
       {safeTrailing ? (
         <span
           data-slot="inline-label-trailing"
@@ -284,7 +291,7 @@ export const InlineLabel = React.memo(function InlineLabel({
         <button
           type="button"
           data-slot="inline-label-remove"
-          aria-label={`移除 ${presentation.displayName}`}
+          aria-label={`移除 ${resolvedLineRange ? `${presentation.displayName} ${resolvedLineRange}` : presentation.displayName}`}
           onClick={handleRemove}
           className="ml-0.5 inline-flex size-3.5 shrink-0 items-center justify-center rounded-sm opacity-65 transition-opacity hover:opacity-100 cursor-pointer"
         >

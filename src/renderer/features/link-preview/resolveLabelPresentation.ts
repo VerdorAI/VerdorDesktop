@@ -1,12 +1,16 @@
-import type {
-  InlineLabelKind,
-  InlineLabelPresentation,
-  InlineLabelTone,
-  InlineLabelTrailing,
-  LinkCardData,
+import {
+  formatFileLineRangeLabel,
+  hasExplicitLineRangeInText,
+  type InlineLabelKind,
+  type InlineLabelPresentation,
+  type InlineLabelTone,
+  type InlineLabelTrailing,
+  type LinkCardData,
 } from '@shared/types/index';
 import { isLocalImageFilePath } from './ImageHoverCard';
 import type { ClassifiedLinkTarget, FileLinkTarget } from './linkRouter';
+
+export { formatFileLineRangeLabel, hasExplicitLineRangeInText };
 
 // ==============================
 // 导出行内 Label 解析输入与尾标策略
@@ -266,11 +270,19 @@ export function resolveLabelPresentation(
       const tone: InlineLabelTone = isImage ? 'image' : 'file';
       const leadingIcon = isDiff ? 'file-diff' : isImage ? 'image' : 'file-code';
       const displayName = explicitMarkdownName || formatShortFileDisplayName(route.file);
+      const formattedLineRange = !isImage
+        ? formatFileLineRangeLabel(route.file.startLine, route.file.endLine)
+        : undefined;
+      const lineRange =
+        formattedLineRange && !hasExplicitLineRangeInText(displayName, route.file.startLine)
+          ? formattedLineRange
+          : undefined;
 
       base = {
         kind,
         leadingIcon,
         displayName,
+        ...(lineRange ? { lineRange } : {}),
         trailing: null,
         tone,
         targetKey: route.normalizedUrl,
@@ -375,11 +387,19 @@ export function resolveLabelPresentation(
     effectiveAlias || pluginOverride.displayName?.trim() || base.displayName;
   const candidateTrailing =
     pluginOverride.trailing !== undefined ? pluginOverride.trailing : base.trailing;
+  const targetStartLine = route.kind === 'file' ? route.file.startLine : undefined;
+  const finalLineRange =
+    pluginOverride.lineRange !== undefined
+      ? pluginOverride.lineRange?.trim() || undefined
+      : base.lineRange && !hasExplicitLineRangeInText(finalDisplayName, targetStartLine)
+        ? base.lineRange
+        : undefined;
 
   return {
     kind: finalKind,
     leadingIcon: finalLeading,
     displayName: finalDisplayName,
+    ...(finalLineRange ? { lineRange: finalLineRange } : {}),
     trailing: enforceInlineLabelTrailingPolicy(finalKind, candidateTrailing),
     tone: finalTone,
     targetKey: pluginOverride.targetKey?.trim() || base.targetKey,
@@ -396,6 +416,7 @@ export function createInlineLabelPresentation(
   params: {
     readonly kind: InlineLabelKind;
     readonly displayName: string;
+    readonly lineRange?: string;
     readonly targetKey: string;
     readonly leadingIcon?: string;
     readonly tone?: InlineLabelTone;
@@ -423,11 +444,17 @@ export function createInlineLabelPresentation(
 
   const rawTrailing =
     params.trailing !== undefined ? params.trailing : defaultTrailingMap[params.kind];
+  const trimmedLineRange = params.lineRange?.trim() || undefined;
+  const finalLineRange =
+    trimmedLineRange && !hasExplicitLineRangeInText(params.displayName)
+      ? trimmedLineRange
+      : undefined;
 
   return {
     kind: params.kind,
     leadingIcon: params.leadingIcon?.trim() || defaultLeadingMap[params.kind],
     displayName: params.displayName,
+    ...(finalLineRange ? { lineRange: finalLineRange } : {}),
     trailing: enforceInlineLabelTrailingPolicy(params.kind, rawTrailing),
     tone: params.tone ?? defaultToneForKind(params.kind),
     targetKey: params.targetKey,

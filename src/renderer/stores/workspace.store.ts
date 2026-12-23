@@ -8,6 +8,7 @@
 
 import { create } from 'zustand';
 import {
+  extractFileLineRangeFromPath,
   normalizeGetFileDiffResponse,
   normalizeGetGitCommitDetailResponse,
   normalizeListGitCommitsResponse,
@@ -110,6 +111,8 @@ export interface OpenRightSideFileOptions {
   readonly isDir?: boolean;
   /** 可选指定打开文件时的初始视图模式（如 `'render'` 或 `'source'`）。 */
   readonly mode?: RightSideFsViewMode;
+  /** 可选目标起始行号（1 基正整数）；传入时打开文件后自动滚动定位至该源码行。 */
+  readonly startLine?: number;
 }
 
 /**
@@ -2595,12 +2598,36 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
       set((prev) => ({ checkpointRevision: prev.checkpointRevision + 1 }));
     },
 
-    openRightSideForFile: (filePath, paneIdx = 0, options) => {
+    openRightSideForFile: (rawFilePath, paneIdx = 0, options) => {
       const ui = useUiStore.getState();
-      if (!filePath || !filePath.trim()) {
+      if (!rawFilePath || !rawFilePath.trim()) {
         ui.openModuleInPane(paneIdx, 'files');
         return;
       }
+
+      const parsedLine = options?.isDir === true ? null : extractFileLineRangeFromPath(rawFilePath);
+      const filePath = parsedLine
+        ? rawFilePath
+            .trim()
+            .replace(/(?:#L\d+(?:C\d+)?(?:[-–]L?\d+(?:C\d+)?)?|:(?:L?\d+(?:[-–]L?\d+|:\d+)?))$/i, '')
+            .trim() || rawFilePath
+        : rawFilePath;
+      const revealLine =
+        options?.startLine !== undefined &&
+        Number.isFinite(options.startLine) &&
+        options.startLine >= 1
+          ? Math.floor(options.startLine)
+          : parsedLine?.startLine;
+
+      const triggerRevealLine = (resolvedRoot: string, resolvedPath: string) => {
+        if (revealLine !== undefined && revealLine >= 1 && resolvedPath) {
+          get().requestRevealSourceLine({
+            workspaceRoot: resolvedRoot,
+            filePath: resolvedPath,
+            line: revealLine,
+          });
+        }
+      };
 
       if (options?.isDir === true || isLexicalDirTarget(filePath)) {
         get().openRightSideForFolder(filePath, paneIdx, options);
@@ -2622,6 +2649,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
             isExternal: true,
             ...(options?.mode ? { mode: options.mode } : {}),
           });
+          triggerRevealLine(EXTERNAL_WORKSPACE_ROOT, canonicalExternal);
           return;
         }
         // 兼容无会话/无工作区上下文下的离线相对路径调用（如独立 UI 测试），其余越界/未挂载路径一律前置拦截
@@ -2634,6 +2662,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
         ) {
           set({ selectedFilePath: trimmedRel });
           ui.openFileTabInPane(paneIdx, '', trimmedRel, options?.mode ? { mode: options.mode } : undefined);
+          triggerRevealLine('', trimmedRel);
           return;
         }
         ui.pushToast(formatOutsideWorkspaceMessage(resolution), 'error');
@@ -2658,6 +2687,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
           resolution.relativePath,
           options?.mode ? { mode: options.mode } : undefined,
         );
+        triggerRevealLine(resolution.workspaceRoot, resolution.relativePath);
         get().ensureWorkspaceWatch(resolution.workspaceRoot, { force: true });
       };
 

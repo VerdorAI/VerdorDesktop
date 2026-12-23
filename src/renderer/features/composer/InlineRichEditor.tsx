@@ -222,6 +222,15 @@ export function createInlineChipElement(
   nameSpan.textContent = presentation.displayName;
   chip.appendChild(nameSpan);
 
+  const resolvedLineRange = presentation.lineRange?.trim();
+  if (resolvedLineRange) {
+    const lineRangeSpan = doc.createElement('span');
+    lineRangeSpan.className = 'composer-chip-line-range';
+    lineRangeSpan.dataset.slot = 'composer-chip-line-range';
+    lineRangeSpan.textContent = resolvedLineRange;
+    chip.appendChild(lineRangeSpan);
+  }
+
   if (presentation.trailing) {
     const trailSpan = doc.createElement('span');
     trailSpan.className = 'inline-flex items-center shrink-0';

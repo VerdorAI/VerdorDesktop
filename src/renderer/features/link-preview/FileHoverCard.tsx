@@ -880,8 +880,9 @@ export function FileHoverCard({
     useWorkspaceStore.getState().openRightSideForFile(target.filePath, 0, {
       baseDir,
       workspaceRoot: resolvedRoot,
+      startLine: target.startLine,
     });
-  }, [onOpenInRightSide, hasEditDiff, target.filePath, baseDir, resolvedRoot]);
+  }, [onOpenInRightSide, hasEditDiff, target.filePath, target.startLine, baseDir, resolvedRoot]);
 
   const handleRetry = React.useCallback(() => {
     cache.delete(cacheKey);

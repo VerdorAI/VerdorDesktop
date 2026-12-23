@@ -29,12 +29,14 @@ import { createVerdorRouter } from '@/app/routes';
 import { WelcomeStage } from '@/app/layout/WelcomeStage';
 import { evaluateHarnessCapabilities } from '@/entities/harness/capabilities';
 import {
+  ComposerAttachments,
   ComposerBar,
   ModelConfigPopover,
   PermissionModePopover,
   SessionContextStrip,
   SlashCommandPopover,
   applyPartialConfigOptionChange,
+  bindPlainAtMentionsToMarkup,
   bindSessionModelToConfigOptions,
   buildBambooConfigOptionsFromSummary,
   buildMergedSlashCommands,
@@ -430,6 +432,79 @@ describe('Composer V2 (design/0019 · Wave 1C)', () => {
       const pluginDesc = walkFakeElements(pluginChip);
       expect(pluginDesc.some((el) => el.tagName === 'BUTTON')).toBe(false);
       expect(pluginDesc.some((el) => el.dataset.chipTrailing === 'badge')).toBe(true);
+
+      // 带代码行范围的文件芯片在仅显示文件名时补充渲染行号范围微标，且仍无尾标与删除按钮
+      const rangeFilePres = resolveInlineChipPresentation(
+        'file:src/renderer/features/composer/BrowserUseRimContent.tsx:L304-315',
+        'BrowserUseRimContent.tsx',
+      );
+      expect(rangeFilePres.displayName).toBe('BrowserUseRimContent.tsx');
+      expect(rangeFilePres.lineRange).toBe('L304–L315');
+      expect(rangeFilePres.trailing).toBeNull();
+
+      const rangeFileChip = createInlineChipElement(
+        doc as unknown as Document,
+        rangeFilePres,
+      ) as unknown as FakeElement;
+      const rangeDesc = walkFakeElements(rangeFileChip);
+      const lineRangeNode = rangeDesc.find((el) => el.dataset.slot === 'composer-chip-line-range');
+      expect(lineRangeNode?.textContent).toBe('L304–L315');
+      expect(rangeDesc.some((el) => Boolean(el.dataset.chipTrailing))).toBe(false);
+      expect(rangeDesc.some((el) => el.tagName === 'BUTTON')).toBe(false);
+
+      // 无自定义别名时文件名已含 :L304-315，不重复输出 lineRange
+      const rawRangePres = resolveInlineChipPresentation(
+        'file:src/renderer/features/composer/BrowserUseRimContent.tsx:L304-315',
+      );
+      expect(rawRangePres.displayName).toBe('BrowserUseRimContent.tsx:L304-315');
+      expect(rawRangePres.lineRange).toBeUndefined();
+
+      // @path#L304-L315 与 @path:L304–L315 自动绑定为拆分「文件名 + 行号范围微标」芯片
+      const boundHash = bindPlainAtMentionsToMarkup(
+        '看下 @src/renderer/features/composer/BrowserUseRimContent.tsx#L304-L315 这里',
+      );
+      expect(boundHash).toContain(
+        '{{ref:file:src/renderer/features/composer/BrowserUseRimContent.tsx#L304-L315|BrowserUseRimContent.tsx}}',
+      );
+      const boundChipPres = resolveInlineChipPresentation(
+        'file:src/renderer/features/composer/BrowserUseRimContent.tsx#L304-L315',
+        'BrowserUseRimContent.tsx',
+      );
+      expect(boundChipPres.displayName).toBe('BrowserUseRimContent.tsx');
+      expect(boundChipPres.lineRange).toBe('L304–L315');
+
+      // 编辑器选区引用芯片（ComposerAttachments）：深层长路径仅截断文件名，行号范围作为独立不截断微标展示
+      const quoteTrayHtml = renderToStaticMarkup(
+        React.createElement(ComposerAttachments, {
+          quotes: [
+            {
+              id: 'q-range',
+              kind: 'code',
+              filePath: 'src/renderer/features/composer/BrowserUseRimContent.tsx',
+              startLine: 304,
+              endLine: 315,
+              snippet: 'const x = 1;',
+              label: 'src/renderer/features/composer/BrowserUseRimContent.tsx:L304–L315',
+            },
+            {
+              id: 'q-single',
+              kind: 'code',
+              filePath: 'src/App.tsx',
+              startLine: 42,
+              endLine: 42,
+              snippet: 'return null;',
+              label: 'src/App.tsx:L42',
+            },
+          ],
+        }),
+      );
+      expect(quoteTrayHtml).toContain('data-slot="composer-quote-name"');
+      expect(quoteTrayHtml).toContain('>BrowserUseRimContent.tsx<');
+      expect(quoteTrayHtml).toContain('data-slot="composer-quote-line-range"');
+      expect(quoteTrayHtml).toContain('>L304–L315<');
+      expect(quoteTrayHtml).toContain('>App.tsx<');
+      expect(quoteTrayHtml).toContain('>L42<');
+      expect(quoteTrayHtml).not.toContain('L42–L42');
     });
 
     it('支持 render/serialize 往返，并在 Backspace 与 Delete 触及芯片时整块原子删除', () => {

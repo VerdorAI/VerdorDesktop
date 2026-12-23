@@ -27,6 +27,10 @@ import {
   type PluginConfig,
   type StreamdownTranslations,
 } from 'streamdown';
+import {
+  formatFileLineRangeLabel,
+  hasExplicitLineRangeInText,
+} from '@shared/types/index';
 import { resolveInlineChipPresentation } from '@/features/composer/composerTriggers';
 import { useBrowserStore } from '@/stores/browser.store';
 import {
@@ -344,6 +348,7 @@ export function InlineRefChipLink({
         .openRightSideForFile(resolved.rawTargetPath ?? resolved.route.file.filePath, 0, {
           baseDir,
           workspaceRoot: resolved.originWorkspaceRoot,
+          startLine: resolved.route.file.startLine,
         });
     }
   }, [baseDir, resolved]);
@@ -680,6 +685,15 @@ function createProfileLinkRenderer(
   };
 }
 
+function extractPlainLinkText(children: React.ReactNode): string {
+  if (typeof children === 'string' || typeof children === 'number') return String(children);
+  if (Array.isArray(children)) return children.map(extractPlainLinkText).join('');
+  if (React.isValidElement<{ children?: React.ReactNode }>(children)) {
+    return extractPlainLinkText(children.props.children);
+  }
+  return '';
+}
+
 function NoPrefetchSmartLink({
   href,
   children,
@@ -706,6 +720,18 @@ function NoPrefetchSmartLink({
     baseDir,
     workspaceRoot,
   });
+  const plainText = React.useMemo(() => extractPlainLinkText(children), [children]);
+  const lineRange = React.useMemo(() => {
+    if (resolvedLocal.route.kind !== 'file') return undefined;
+    const formatted = formatFileLineRangeLabel(
+      resolvedLocal.route.file.startLine,
+      resolvedLocal.route.file.endLine,
+    );
+    if (!formatted || hasExplicitLineRangeInText(plainText, resolvedLocal.route.file.startLine)) {
+      return undefined;
+    }
+    return formatted;
+  }, [plainText, resolvedLocal.route]);
   return (
     <a
       href={isExternal ? safeHref : undefined}
@@ -739,6 +765,7 @@ function NoPrefetchSmartLink({
               {
                 baseDir,
                 workspaceRoot: resolvedLocal.originWorkspaceRoot,
+                startLine: resolvedLocal.route.file.startLine,
               },
             );
           return;
@@ -764,6 +791,14 @@ function NoPrefetchSmartLink({
       {...rest}
     >
       {children}
+      {lineRange ? (
+        <span
+          data-slot="inline-label-line-range"
+          className="ml-1 inline-flex items-center rounded-sm bg-primary/12 px-1 font-mono text-[10.5px] font-medium tabular leading-[1.45] no-underline"
+        >
+          {lineRange}
+        </span>
+      ) : null}
     </a>
   );
 }

@@ -281,6 +281,7 @@ function ResolvedSmartThreadLink({
       useWorkspaceStore.getState().openRightSideForFile(rawFilePath ?? route.file.filePath, 0, {
         baseDir,
         workspaceRoot: originWorkspaceRoot ?? workspaceRoot,
+        startLine: route.file.startLine,
       });
       return;
     }
@@ -325,6 +326,7 @@ function ResolvedSmartThreadLink({
         useWorkspaceStore.getState().openRightSideForFile(rawFilePath ?? route.file.filePath, 0, {
           baseDir,
           workspaceRoot: originWorkspaceRoot ?? workspaceRoot,
+          startLine: route.file.startLine,
         });
       } else if (
         route.kind === 'builtin' &&
