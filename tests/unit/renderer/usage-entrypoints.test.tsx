@@ -163,7 +163,7 @@ describe('剩余额度与极简对话底栏（design/0066 · plan/0069）', () =
     expect(welcomeHtml).not.toContain('data-slot="session-skills-popover"');
     expect(welcomeHtml).not.toContain('添加项目');
 
-    // 对话态右端极简上下文仅保留百分比在圆圈左侧，删除行内 token/思考后缀并稳居最右
+    // 对话态右端合并触发器：剩余额度与上下文同处最右，且圆环在百分比左侧（匹配新设计）
     const chatHtml = renderToStaticMarkup(
       React.createElement(SessionContextStrip, {
         mode: 'chat',
@@ -178,11 +178,15 @@ describe('剩余额度与极简对话底栏（design/0066 · plan/0069）', () =
     );
     expect(chatHtml).toContain('data-slot="context-strip-right"');
     expect(chatHtml).toContain('ml-auto');
+    expect(chatHtml).toContain('data-slot="context-strip-unified-trigger"');
+    expect(chatHtml).toContain('data-slot="context-strip-quota-trigger"');
     expect(chatHtml).toContain('data-slot="context-strip-window-trigger"');
-    const percentIdx = chatHtml.indexOf('data-slot="context-strip-window-percent"');
+    const quotaIdx = chatHtml.indexOf('data-slot="context-strip-quota-trigger"');
     const ringIdx = chatHtml.indexOf('data-slot="context-strip-window-ring"');
-    expect(percentIdx).toBeGreaterThan(-1);
-    expect(ringIdx).toBeGreaterThan(percentIdx);
+    const percentIdx = chatHtml.indexOf('data-slot="context-strip-window-percent"');
+    expect(quotaIdx).toBeGreaterThan(-1);
+    expect(ringIdx).toBeGreaterThan(quotaIdx);
+    expect(percentIdx).toBeGreaterThan(ringIdx);
     expect(chatHtml).toContain('>12%<');
     // 行内不再显示“· 116k / 1M · 思考 7.0k”，完整摘要保留在悬停 title 中
     expect(chatHtml).not.toContain('>· 116k / 1M');

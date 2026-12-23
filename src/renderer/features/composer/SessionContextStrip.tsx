@@ -1,22 +1,16 @@
 /**
- * `[Renderer]` 对话输入舱底栏（`design/0066`、`design/0069`）：左侧常驻当前助手套餐剩余额度与无头浮卡，右侧独立展示上下文窗口占用、未识别上限引导绑定与一键压缩。
+ * `[Renderer]` 对话输入舱底栏（`design/0066`、`design/0069`）：右下角统一合并展示当前模型套餐剩余额度与上下文窗口占用，悬停预览 / 点击固定打开合并浮卡。
  *
  * @remarks
  * - 项目挂载与 Skill（技能）管理已统一收口至顶部 {@link TitleBar}，本底栏零项目/技能重复入口；
- * - 左侧套餐剩余额度完全独立于 `effectiveContextUsage`，用户在首条消息前即可核对当前助手最紧窗口余量与重置倒计时；
- * - 右侧彻底移除硬编码 `200k` 假分母，严格对齐五级上下文解析优先级：未识别上限时仅展示紧凑已用 Token，并在浮卡内提供原地标准模型匹配与直达引擎设置闭环；
- * - 额度与上下文浮卡基于 `@base-ui/react/popover` 与纯 CSS 进度条渲染，严禁引入 `recharts` 到对话首屏，并遵守 `spec/0007` 与 `spec/0008`。
+ * - 套餐剩余额度与上下文窗口合并为右下角单一入口，触发器左侧显示当前模型最紧窗口余量、右侧显示「圆环在左 + 百分比在右」上下文占比；
+ * - 浮卡内仅呈现当前模型对应的套餐限额池（自动过滤其他模型分组），并保留未识别上限原地匹配、`/compact` 压缩与多账号切号闭环；
+ * - 基于 `@base-ui/react/popover` 与纯 CSS 渲染，严禁引入 `recharts` 到对话首屏，并遵守 `spec/0007` 与 `spec/0008`。
  */
 
 import * as React from 'react';
 import { Popover } from '@base-ui/react/popover';
-import {
-  ArrowRight,
-  Minimize2,
-  RefreshCw,
-  Sparkles,
-  X,
-} from 'lucide-react';
+import { RefreshCw } from 'lucide-react';
 import {
   accountScopeKey,
   normalizeAccountId,
@@ -25,32 +19,21 @@ import {
   type ProviderQuotaSnapshotDto,
 } from '@shared/types/index';
 import type { ContextWindowSummary, SessionUsageSummary } from '@/entities/timeline';
-import { PopoverActionRow } from '@/components/ui/headless-popover';
-import { InlineContextWindowEditor } from '@/features/settings/components/InlineContextWindowEditor';
-import { ModelCatalogMatchPopover } from '@/features/settings/components/ModelCatalogMatchPopover';
 import { isConfigRpcUnimplemented } from '@/features/settings/components/modelProviderUtils';
 import {
   buildEngineModelRowId,
   invalidateModelRegistryOverview,
 } from '@/features/settings/hooks/useModelRegistryOverview';
 import {
-  buildRateLimitNotice,
-  computeRemainingPercent,
   formatCooldownRemaining,
-  formatFreshness,
-  formatQuotaWindowLabel,
-  formatRemainingPercent,
   formatResetDisplay,
-  getQuotaSeverityMeta,
-  getRemainingStatusText,
-  groupQuotaWindows,
   QUOTA_AUTO_POLL_INTERVAL_MS,
   QUOTA_OPEN_AUTO_REFRESH_AGE_MS,
   resolveManualRefreshCooldownMs,
+  selectApplicableQuotaWindowGroups,
   selectRepresentativeQuotaSummary,
 } from '@/features/usage/usageHelpers';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
-import { formatNumberIntl } from '@/lib/formatIntl';
 import { presentError } from '@/lib/presentError';
 import { cn } from '@/lib/utils';
 import { getVerdorClient } from '@/platform';
@@ -71,6 +54,7 @@ import {
   invalidateModelMetadataCatalog,
   useResolvedModelsMetadata,
 } from './useModelMetadataCatalog';
+import { SessionUsageContextCard } from './SessionUsageContextCard';
 
 // ==============================
 // 导出会话底栏属性契约
@@ -400,7 +384,7 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
   compactDisabled = false,
   className,
 }) => {
-  const { t, locale } = useAppTranslation('composer');
+  const { t } = useAppTranslation('composer');
   const activeNodeId = useConnectionStore((s) => s.activeNodeId);
   const connection = useConnectionStore((s) => s.connection);
   const sessionSummary = useSessionStore((s) => s.view.session);
@@ -416,8 +400,15 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
   const ensureProviderQuota = useUsageStore((s) => s.ensureProviderQuota);
   const refreshQuota = useUsageStore((s) => s.refreshQuota);
 
-  const [quotaOpen, setQuotaOpen] = React.useState(false);
-  const [ctxOpen, setCtxOpen] = React.useState(false);
+  const [pinnedOpen, setPinnedOpen] = React.useState(false);
+  const [hoverOpen, setHoverOpen] = React.useState(false);
+  const panelOpen = pinnedOpen || hoverOpen;
+  const pinnedOpenRef = React.useRef(pinnedOpen);
+  const hoverOpenRef = React.useRef(hoverOpen);
+  pinnedOpenRef.current = pinnedOpen;
+  hoverOpenRef.current = hoverOpen;
+  const hoverOpenTimerRef = React.useRef<number | null>(null);
+  const hoverCloseTimerRef = React.useRef<number | null>(null);
   const [manualFillOpen, setManualFillOpen] = React.useState(false);
   const [savingBinding, setSavingBinding] = React.useState(false);
   const [bindingError, setBindingError] = React.useState<string | null>(null);
@@ -425,6 +416,89 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
   const prevTurnStatusRef = React.useRef<string | undefined>(sessionSummary?.turnStatus);
   const mountedRef = React.useRef(true);
   const activeNodeKeyRef = React.useRef('');
+
+  const clearHoverTimers = React.useCallback(() => {
+    if (typeof window === 'undefined') return;
+    if (hoverOpenTimerRef.current !== null) {
+      window.clearTimeout(hoverOpenTimerRef.current);
+      hoverOpenTimerRef.current = null;
+    }
+    if (hoverCloseTimerRef.current !== null) {
+      window.clearTimeout(hoverCloseTimerRef.current);
+      hoverCloseTimerRef.current = null;
+    }
+  }, []);
+
+  React.useEffect(() => () => clearHoverTimers(), [clearHoverTimers]);
+
+  const closePanel = React.useCallback(() => {
+    clearHoverTimers();
+    setPinnedOpen(false);
+    setHoverOpen(false);
+  }, [clearHoverTimers]);
+
+  const handlePopoverOpenChange = React.useCallback(
+    (nextOpen: boolean, eventDetails?: { readonly reason?: string }) => {
+      clearHoverTimers();
+      if (nextOpen) {
+        setPinnedOpen(true);
+        setHoverOpen(false);
+        return;
+      }
+      if (
+        eventDetails?.reason === 'trigger-press' &&
+        hoverOpenRef.current &&
+        !pinnedOpenRef.current
+      ) {
+        // 悬停预览态下点击触发器：直接升格为点击锁定而不误关闭
+        setPinnedOpen(true);
+        setHoverOpen(false);
+        return;
+      }
+      setPinnedOpen(false);
+      setHoverOpen(false);
+    },
+    [clearHoverTimers],
+  );
+
+  const handleHoverEnterTrigger = React.useCallback(() => {
+    if (typeof window === 'undefined') return;
+    if (hoverCloseTimerRef.current !== null) {
+      window.clearTimeout(hoverCloseTimerRef.current);
+      hoverCloseTimerRef.current = null;
+    }
+    if (pinnedOpenRef.current || hoverOpenRef.current) return;
+    if (hoverOpenTimerRef.current !== null) return;
+    hoverOpenTimerRef.current = window.setTimeout(() => {
+      hoverOpenTimerRef.current = null;
+      if (!pinnedOpenRef.current) {
+        setHoverOpen(true);
+      }
+    }, 240);
+  }, []);
+
+  const handleHoverEnterPopup = React.useCallback(() => {
+    if (typeof window === 'undefined') return;
+    if (hoverCloseTimerRef.current !== null) {
+      window.clearTimeout(hoverCloseTimerRef.current);
+      hoverCloseTimerRef.current = null;
+    }
+  }, []);
+
+  const handleHoverLeave = React.useCallback(() => {
+    if (typeof window === 'undefined') return;
+    if (hoverOpenTimerRef.current !== null) {
+      window.clearTimeout(hoverOpenTimerRef.current);
+      hoverOpenTimerRef.current = null;
+    }
+    if (pinnedOpenRef.current || !hoverOpenRef.current) return;
+    hoverCloseTimerRef.current = window.setTimeout(() => {
+      hoverCloseTimerRef.current = null;
+      if (!pinnedOpenRef.current) {
+        setHoverOpen(false);
+      }
+    }, 180);
+  }, []);
 
   const isWelcome = mode === 'welcome';
   const popSide = isWelcome ? 'bottom' : 'top';
@@ -563,14 +637,13 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
   ]);
 
   // 广播浮层遮挡信号（避免 Electron 原生 WebContentsView 穿透弹层）
-  const anyLocalPopoverOpen = quotaOpen || ctxOpen;
   React.useEffect(() => {
-    if (!anyLocalPopoverOpen) return;
+    if (!panelOpen) return;
     useUiStore.getState().setPopoverOpen(true);
     return () => {
       useUiStore.getState().setPopoverOpen(false);
     };
-  }, [anyLocalPopoverOpen]);
+  }, [panelOpen]);
 
   // 选定助手或切节点时受控单账号检查（缺失或超过 5 分钟时自动同步）
   React.useEffect(() => {
@@ -685,9 +758,9 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
     return () => window.clearTimeout(timer);
   }, [effectiveAccountId, effectiveProviderId, ensureProviderQuota, providerSnapshot]);
 
-  // 点击打开「查看额度」浮卡时：若上次同步已超过 5 分钟（或尚未同步）立即自动刷新
+  // 打开合并浮卡时：若上次同步已超过 5 分钟（或尚未同步）立即自动刷新
   React.useEffect(() => {
-    if (!quotaOpen) return;
+    if (!panelOpen) return;
     setNowMs(Date.now());
     if (
       effectiveProviderId &&
@@ -707,7 +780,7 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
     effectiveProviderId,
     ensureProviderQuota,
     isLiveCandidate,
-    quotaOpen,
+    panelOpen,
     usageUnsupported,
   ]);
 
@@ -723,13 +796,13 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
     };
   }, [nodeKey]);
 
-  // 上下文浮卡关闭时收起内联手填表单与旧错误提示。
+  // 合并浮卡关闭时收起内联手填表单与旧错误提示。
   React.useEffect(() => {
-    if (!ctxOpen) {
+    if (!panelOpen) {
       setManualFillOpen(false);
       setBindingError(null);
     }
-  }, [ctxOpen]);
+  }, [panelOpen]);
 
   const localConfigOptions = React.useMemo(
     () =>
@@ -992,11 +1065,11 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
   );
 
   const handleOpenEngineSettings = React.useCallback(() => {
-    setCtxOpen(false);
+    closePanel();
     useUiStore
       .getState()
       .openSettingsModal(engineSettingsNavigation.section, engineSettingsNavigation.focusRowId);
-  }, [engineSettingsNavigation.focusRowId, engineSettingsNavigation.section]);
+  }, [closePanel, engineSettingsNavigation.focusRowId, engineSettingsNavigation.section]);
 
   const quotaSummary = React.useMemo(
     () =>
@@ -1008,9 +1081,13 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
     [effectiveModelId, nowMs, providerSnapshot],
   );
 
-  const windowGroups = React.useMemo(
-    () => (providerSnapshot ? groupQuotaWindows(providerSnapshot.windows) : []),
-    [providerSnapshot],
+  const applicableQuota = React.useMemo(
+    () =>
+      selectApplicableQuotaWindowGroups({
+        snapshot: providerSnapshot,
+        modelId: effectiveModelId,
+      }),
+    [effectiveModelId, providerSnapshot],
   );
 
   const cooldownRemainingMs = resolveManualRefreshCooldownMs(providerSnapshot, nowMs);
@@ -1021,492 +1098,40 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
 
   // 浮卡打开期间维护时钟：存在手动刷新 1 分钟冷却时按秒刷新倒计时，否则 30 秒低频刷新
   React.useEffect(() => {
-    if (!quotaOpen || typeof window === 'undefined') return;
+    if (!panelOpen || typeof window === 'undefined') return;
     const tickMs = isCoolingDown || hasAnyOtherCoolingDown ? 1_000 : 30_000;
     const timer = window.setInterval(() => setNowMs(Date.now()), tickMs);
     return () => window.clearInterval(timer);
-  }, [hasAnyOtherCoolingDown, isCoolingDown, quotaOpen]);
+  }, [hasAnyOtherCoolingDown, isCoolingDown, panelOpen]);
 
   const handleOpenUsageForProvider = React.useCallback(() => {
-    setQuotaOpen(false);
-    setCtxOpen(false);
+    closePanel();
     if (!activeNodeId || typeof window === 'undefined') return;
     const query = effectiveScopeKey
       ? `?provider=${encodeURIComponent(effectiveScopeKey)}`
       : '';
     window.location.hash = `#/nodes/${encodeURIComponent(activeNodeId)}/usage${query}`;
-  }, [activeNodeId, effectiveScopeKey]);
+  }, [activeNodeId, closePanel, effectiveScopeKey]);
 
   const handleManualRefreshQuota = React.useCallback(() => {
     if (!effectiveProviderId || isRefreshingProvider || isCoolingDown) return;
     void refreshQuota(effectiveProviderId, true, effectiveAccountId);
   }, [effectiveAccountId, effectiveProviderId, isCoolingDown, isRefreshingProvider, refreshQuota]);
 
-  const showLeftQuota =
+  const handleRefreshAccount = React.useCallback(
+    (accountId: string) => {
+      if (!effectiveProviderId) return;
+      void refreshQuota(effectiveProviderId, true, accountId);
+    },
+    [effectiveProviderId, refreshQuota],
+  );
+
+  const showQuota =
     !usageUnsupported &&
     Boolean(effectiveProviderId) &&
     (quotaSummary.kind !== 'none' || (isLiveCandidate && isRefreshingProvider));
-
-  const renderLeftQuotaTrigger = () => {
-    if (!showLeftQuota) return null;
-
-    if (quotaSummary.kind === 'none' && isRefreshingProvider) {
-      return (
-        <span
-          data-slot="context-strip-quota-loading"
-          className="inline-flex h-6 items-center gap-1.5 px-2 text-[11.5px] text-muted-foreground"
-        >
-          <RefreshCw className="size-3 spin-slow" strokeWidth={1.75} aria-hidden="true" />
-          <span>{t('contextStrip.loadingQuota')}</span>
-        </span>
-      );
-    }
-
-    const displayName = providerSnapshot?.displayName || effectiveProviderId;
-    let planPrefix = '';
-    let primaryText = '';
-    let hoverSummary = displayName;
-    let triggerSurfaceClass =
-      'bg-foreground/[0.045] text-muted-foreground hover:bg-accent/75 hover:text-foreground';
-    let barFillClass = 'bg-foreground/70';
-    let windowLabelClass = 'text-muted-foreground';
-    let percentTextClass = 'text-foreground';
-    let statusDotClass = 'bg-muted-foreground/55';
-    let barFillWidth = 0;
-
-    switch (quotaSummary.kind) {
-      case 'window': {
-        planPrefix = quotaSummary.planLabel;
-        primaryText = t('contextStrip.windowRemaining', {
-          window: quotaSummary.windowLabel,
-          remaining: quotaSummary.remainingText,
-        });
-        barFillWidth =
-          quotaSummary.remainingPercent <= 0
-            ? 0
-            : Math.max(8, Math.min(100, quotaSummary.remainingPercent));
-        const resetHint = formatResetDisplay(quotaSummary.window.resetsAtUnixMs, nowMs);
-        hoverSummary = [
-          displayName,
-          planPrefix,
-          primaryText,
-          quotaSummary.statusLabel,
-          resetHint,
-        ]
-          .filter(Boolean)
-          .join(' · ');
-        if (quotaSummary.severity.tier === 'critical') {
-          triggerSurfaceClass = 'bg-destructive/10 text-destructive hover:bg-destructive/16';
-          barFillClass = 'bg-destructive';
-          windowLabelClass = 'text-destructive/85';
-          percentTextClass = 'text-destructive';
-        } else if (quotaSummary.emphasized || quotaSummary.severity.tier === 'warning') {
-          triggerSurfaceClass =
-            'bg-[var(--verdor-amber)]/10 text-[var(--verdor-amber)] hover:bg-[var(--verdor-amber)]/16';
-          barFillClass = 'bg-[var(--verdor-amber)]';
-          windowLabelClass = 'text-[var(--verdor-amber)]/85';
-          percentTextClass = 'text-[var(--verdor-amber)]';
-        }
-        break;
-      }
-      case 'inspect_groups':
-      case 'stale': {
-        planPrefix = quotaSummary.planLabel;
-        primaryText = quotaSummary.label;
-        hoverSummary = [displayName, planPrefix, primaryText].filter(Boolean).join(' · ');
-        break;
-      }
-      case 'pay_as_you_go':
-      case 'local_only':
-      case 'auth_expired':
-      case 'unavailable': {
-        primaryText = quotaSummary.label;
-        hoverSummary = `${displayName} · ${primaryText}`;
-        if (quotaSummary.kind === 'auth_expired') {
-          triggerSurfaceClass = 'bg-destructive/10 text-destructive hover:bg-destructive/16';
-          statusDotClass = 'bg-destructive';
-        }
-        break;
-      }
-      default:
-        return null;
-    }
-
-    return (
-      <Popover.Root open={quotaOpen} onOpenChange={setQuotaOpen}>
-        <Popover.Trigger
-          type="button"
-          data-slot="context-strip-quota-trigger"
-          data-quota-kind={quotaSummary.kind}
-          aria-label={hoverSummary}
-          title={hoverSummary}
-          className={cn(
-            'inline-flex h-6 max-w-full items-center gap-1.5 rounded-full px-2 text-[11.5px] tabular tx-fast cursor-pointer',
-            triggerSurfaceClass,
-          )}
-        >
-          {quotaSummary.kind === 'window' ? (
-            <>
-              <span
-                data-slot="context-strip-quota-mini-bar"
-                aria-hidden="true"
-                className="relative h-[5px] w-6 shrink-0 overflow-hidden rounded-full bg-foreground/15 dark:bg-foreground/18"
-              >
-                <span
-                  className={cn('block h-full rounded-full', barFillClass)}
-                  style={{ width: `${barFillWidth}%` }}
-                />
-              </span>
-              <span
-                data-slot="context-strip-quota-window-label"
-                className={cn('shrink-0 truncate', windowLabelClass)}
-              >
-                {quotaSummary.windowLabel}
-              </span>
-              <span
-                data-slot="context-strip-quota-percent"
-                className={cn('shrink-0 font-mono font-medium', percentTextClass)}
-              >
-                {quotaSummary.remainingText}
-              </span>
-            </>
-          ) : (
-            <>
-              <span
-                data-slot="context-strip-quota-status-indicator"
-                aria-hidden="true"
-                className={cn(
-                  quotaSummary.kind === 'inspect_groups'
-                    ? 'inline-flex h-[5px] w-5 shrink-0 items-center gap-[2px]'
-                    : 'size-1.5 shrink-0 rounded-full',
-                  quotaSummary.kind === 'inspect_groups' ? '' : statusDotClass,
-                )}
-              >
-                {quotaSummary.kind === 'inspect_groups' ? (
-                  <>
-                    <span className="h-full flex-1 rounded-full bg-foreground/25" />
-                    <span className="h-full flex-1 rounded-full bg-foreground/15" />
-                  </>
-                ) : null}
-              </span>
-              <span className="truncate font-medium">{primaryText}</span>
-            </>
-          )}
-        </Popover.Trigger>
-
-        <Popover.Portal>
-          <Popover.Positioner
-            side={popSide}
-            align="start"
-            sideOffset={6}
-            collisionPadding={12}
-            className="z-[var(--z-popover)]"
-          >
-            <Popover.Popup
-              role="dialog"
-              aria-label={t('contextStrip.quotaDialogAriaLabel', { name: displayName })}
-              data-slot="context-strip-quota-popover"
-              className="composer-baseui-popup popover-glass w-[min(360px,calc(100vw-24px))] max-h-[min(420px,calc(100svh-120px))] overflow-y-auto rounded-xl border border-[var(--popover-border)] p-3 text-[12px] text-popover-foreground outline-none select-none"
-            >
-              {/* 顶行：助手名（多账号时含账号别名）+ 套餐铭牌 + 关闭按钮 */}
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex min-w-0 items-center gap-1.5">
-                  <span className="truncate text-[13px] font-medium text-foreground">
-                    {enabledEngineAccounts.length >= 2
-                      ? `${displayName} · ${effectiveAccountLabel}`
-                      : displayName}
-                  </span>
-                  {providerSnapshot?.planLabel ? (
-                    <span className="shrink-0 rounded-sm bg-secondary px-1.5 py-0.5 text-[10.5px] font-medium text-secondary-foreground">
-                      {providerSnapshot.planLabel}
-                    </span>
-                  ) : null}
-                </div>
-                <button
-                  type="button"
-                  data-slot="context-strip-quota-close"
-                  aria-label={t('contextStrip.closeQuotaAriaLabel')}
-                  onClick={() => setQuotaOpen(false)}
-                  className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
-                >
-                  <X className="size-3.5" strokeWidth={1.8} />
-                </button>
-              </div>
-
-              {/* 分组/过期/降级说明 */}
-              {quotaSummary.kind === 'inspect_groups' ? (
-                <p
-                  data-slot="context-strip-quota-group-note"
-                  className="mt-2 rounded-lg bg-muted/55 px-2.5 py-1.5 text-[11.5px] leading-snug text-muted-foreground"
-                >
-                  {providerSnapshot?.windowsComplete === null
-                    ? t('contextStrip.groupNoteLegacy')
-                    : t('contextStrip.groupNoteUnconfirmed')}
-                </p>
-              ) : null}
-
-              {providerSnapshot &&
-              (providerSnapshot.fetchStatus === 'stale' ||
-                providerSnapshot.fetchStatus === 'rate_limited' ||
-                providerSnapshot.windowsComplete === false) ? (
-                <p
-                  data-slot="context-strip-quota-stale-note"
-                  className="mt-2 rounded-lg bg-[var(--verdor-amber)]/10 px-2.5 py-1.5 text-[11.5px] leading-snug text-[var(--verdor-amber)]"
-                >
-                  {providerSnapshot.fetchStatus === 'rate_limited'
-                    ? buildRateLimitNotice(providerSnapshot.cooldownUntilUnixMs, nowMs)
-                    : providerSnapshot.windowsComplete === false &&
-                        providerSnapshot.fetchStatus === 'ok'
-                      ? t('contextStrip.partialWindowsNote')
-                      : t('contextStrip.staleNote')}
-                </p>
-              ) : null}
-
-              {/* 主体：纯 CSS 剩余进度条或无窗口说明 */}
-              {providerSnapshot && windowGroups.length > 0 ? (
-                <div className="mt-2.5 space-y-3">
-                  {windowGroups.map((group) => (
-                    <section
-                      key={group.groupId || group.groupName || 'account'}
-                      data-slot="context-strip-quota-group"
-                      className="space-y-2 border-t border-border/60 pt-2 first:border-t-0 first:pt-0"
-                    >
-                      {group.groupName ? (
-                        <div className="text-[11px] font-medium text-muted-foreground">
-                          {group.groupName}
-                        </div>
-                      ) : null}
-                      {group.windows.map((win) => {
-                        const remPct = computeRemainingPercent(win.usedPercent);
-                        const remText = formatRemainingPercent(win.usedPercent);
-                        const statusText = getRemainingStatusText(win.usedPercent);
-                        const sev = getQuotaSeverityMeta(win.usedPercent);
-                        const staleRow =
-                          providerSnapshot.fetchStatus === 'stale' ||
-                          providerSnapshot.fetchStatus === 'rate_limited';
-                        return (
-                          <div
-                            key={`${group.groupId}:${win.windowId}:${win.label}`}
-                            data-slot="context-strip-quota-window"
-                            className="space-y-1"
-                          >
-                            <div className="flex items-baseline justify-between gap-2 tabular">
-                              <span className="truncate text-[12px] text-foreground">
-                                {formatQuotaWindowLabel(win)}
-                              </span>
-                              <span
-                                className={cn(
-                                  'shrink-0 font-mono text-[11.5px] font-medium',
-                                  staleRow ? 'text-muted-foreground' : sev.textClass,
-                                )}
-                              >
-                                {statusText && !staleRow ? `${statusText} · ` : ''}
-                                {t('contextStrip.windowRemainingRow', { remaining: remText })}
-                              </span>
-                            </div>
-                            <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
-                              <div
-                                className={cn(
-                                  'h-full rounded-full',
-                                  staleRow ? 'bg-muted-foreground/45' : sev.barClass,
-                                )}
-                                style={{ width: `${remPct}%` }}
-                              />
-                            </div>
-                            <div className="text-[11px] text-muted-foreground tabular">
-                              {formatResetDisplay(win.resetsAtUnixMs, nowMs)}
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </section>
-                  ))}
-                </div>
-              ) : (
-                <p
-                  data-slot="context-strip-quota-empty-note"
-                  className="mt-2.5 rounded-lg bg-muted/50 px-2.5 py-2 text-[11.5px] text-muted-foreground"
-                >
-                  {providerSnapshot?.statusMessage ||
-                    (quotaSummary.kind === 'pay_as_you_go'
-                      ? t('contextStrip.emptyPayAsYouGo')
-                      : quotaSummary.kind === 'local_only'
-                        ? t('contextStrip.emptyLocalOnly')
-                        : quotaSummary.kind === 'auth_expired'
-                          ? t('contextStrip.emptyAuthExpired')
-                          : t('contextStrip.emptyUnavailable'))}
-                </p>
-              )}
-
-              {/* 多账号场景：只读缓存的其他账号余量列表（打开绝不自动群刷）+ 低余量一键换号继续 CTA */}
-              {otherCachedAccounts.length > 0 ? (() => {
-                const currentTightestRemaining =
-                  quotaSummary.kind === 'window' ? quotaSummary.remainingPercent : null;
-                const bestSwitchCandidate =
-                  onSwitchAccount &&
-                  currentTightestRemaining !== null &&
-                  currentTightestRemaining <= 15
-                    ? [...otherCachedAccounts]
-                        .filter(
-                          (item) =>
-                            item.authState === 'HARNESS_AUTH_STATE_AUTHENTICATED' &&
-                            item.remainingPercent !== null &&
-                            item.remainingPercent > currentTightestRemaining,
-                        )
-                        .sort((a, b) => (b.remainingPercent ?? 0) - (a.remainingPercent ?? 0))[0] ??
-                      null
-                    : null;
-
-                return (
-                  <div
-                    data-slot="context-strip-other-accounts"
-                    className="mt-3 space-y-2 border-t border-border/70 pt-2.5"
-                  >
-                    {bestSwitchCandidate ? (
-                      <button
-                        type="button"
-                        data-slot="context-strip-switch-account-cta"
-                        onClick={() => {
-                          setQuotaOpen(false);
-                          onSwitchAccount?.({
-                            accountId: bestSwitchCandidate.accountId,
-                            label: bestSwitchCandidate.label,
-                          });
-                        }}
-                        className="flex w-full items-center justify-between gap-2 rounded-lg border border-primary/35 bg-primary/10 px-2.5 py-2 text-left text-[11.5px] font-medium text-primary tx-fast hover:bg-primary/15 cursor-pointer"
-                      >
-                        <span className="truncate">
-                          {t('contextStrip.switchAccountCta', {
-                            label: bestSwitchCandidate.label,
-                            percent: bestSwitchCandidate.remainingPercent,
-                          })}
-                        </span>
-                        <ArrowRight className="size-3.5 shrink-0" strokeWidth={1.8} />
-                      </button>
-                    ) : null}
-
-                    <div className="text-[11px] font-medium text-muted-foreground">
-                      {t('contextStrip.otherAccountsHeader')}
-                    </div>
-                    <div className="space-y-1">
-                      {otherCachedAccounts.map((other) => (
-                        <div
-                          key={other.accountId}
-                          data-slot={`context-strip-other-account-${other.accountId}`}
-                          className="flex items-center justify-between gap-2 rounded-md bg-muted/40 px-2 py-1.5 text-[11.5px]"
-                        >
-                          <span className="min-w-0 flex-1 truncate text-foreground">
-                            {other.label}
-                          </span>
-                          <div className="flex shrink-0 items-center gap-1.5">
-                            <span
-                              className={cn(
-                                'font-mono text-[11px] tabular',
-                                other.remainingPercent === null
-                                  ? 'text-muted-foreground'
-                                  : other.remainingPercent <= 15
-                                    ? 'text-destructive'
-                                    : other.remainingPercent <= 30
-                                      ? 'text-[var(--verdor-amber)]'
-                                      : 'text-foreground',
-                              )}
-                            >
-                              {other.remainingPercent !== null
-                                ? t('contextStrip.otherRemaining', {
-                                    percent: other.remainingPercent,
-                                  })
-                                : t('contextStrip.otherUnsynced')}
-                            </span>
-                            <button
-                              type="button"
-                              title={
-                                other.cooldownRemainingMs > 0
-                                  ? t('contextStrip.cooldownTitle', {
-                                      remaining: formatCooldownRemaining(other.cooldownRemainingMs),
-                                    })
-                                  : t('contextStrip.refreshAccountTitle', { label: other.label })
-                              }
-                              disabled={other.refreshing || other.cooldownRemainingMs > 0}
-                              onClick={() =>
-                                void refreshQuota(effectiveProviderId, true, other.accountId)
-                              }
-                              className="inline-flex size-5 items-center justify-center rounded text-muted-foreground tx-fast hover:bg-accent hover:text-foreground cursor-pointer disabled:opacity-45"
-                            >
-                              <RefreshCw
-                                className={cn('size-3', other.refreshing && 'spin-slow')}
-                                strokeWidth={1.75}
-                              />
-                            </button>
-                            {onSwitchAccount ? (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setQuotaOpen(false);
-                                  onSwitchAccount({
-                                    accountId: other.accountId,
-                                    label: other.label,
-                                  });
-                                }}
-                                className="rounded px-1.5 py-0.5 text-[10.5px] font-medium text-primary tx-fast hover:bg-primary/10 cursor-pointer"
-                              >
-                                {t('contextStrip.switchAction')}
-                              </button>
-                            ) : null}
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                );
-              })() : null}
-
-              {/* 底栏：上次同步时间 + 受控刷新 + 查看全部用量 */}
-              <div className="mt-3 flex items-center justify-between gap-2 border-t border-border/70 pt-2 text-[11px]">
-                <span role="status" className="truncate text-muted-foreground tabular">
-                  {providerSnapshot?.fetchedAtUnixMs
-                    ? formatFreshness(providerSnapshot.fetchedAtUnixMs, nowMs)
-                    : t('contextStrip.notSyncedYet')}
-                </span>
-                <div className="flex shrink-0 items-center gap-1.5">
-                  {providerSnapshot?.supportKind !== 'pay_as_you_go' &&
-                  providerSnapshot?.supportKind !== 'local_only' ? (
-                    <button
-                      type="button"
-                      data-slot="context-strip-quota-refresh"
-                      disabled={isRefreshingProvider || isCoolingDown}
-                      onClick={handleManualRefreshQuota}
-                      title={
-                        isCoolingDown
-                          ? t('contextStrip.cooldownRefreshTitle', { remaining: fullCooldownText })
-                          : t('contextStrip.refreshCurrentTitle')
-                      }
-                      className="inline-flex h-6 items-center gap-1 rounded-md px-2 text-[11px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-45"
-                    >
-                      <RefreshCw
-                        className={cn('size-3', isRefreshingProvider && 'spin-slow')}
-                        strokeWidth={1.8}
-                      />
-                      <span>{isCoolingDown ? compactCooldownText : t('contextStrip.refreshAction')}</span>
-                    </button>
-                  ) : null}
-                  {activeNodeId ? (
-                    <button
-                      type="button"
-                      data-slot="context-strip-quota-all-link"
-                      onClick={handleOpenUsageForProvider}
-                      className="inline-flex h-6 items-center rounded-md px-1.5 text-[11px] font-medium text-primary tx-fast cursor-pointer hover:underline"
-                    >
-                      {t('contextStrip.viewAllUsage')}
-                    </button>
-                  ) : null}
-                </div>
-              </div>
-            </Popover.Popup>
-          </Popover.Positioner>
-        </Popover.Portal>
-      </Popover.Root>
-    );
-  };
+  const showContext = !isWelcome && Boolean(effectiveContextUsage);
+  const displayName = providerSnapshot?.displayName || effectiveProviderId;
 
   const ctxTitle = effectiveContextUsage
     ? isCtxUnmatched
@@ -1528,6 +1153,104 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
         })
     : '';
 
+  const quotaTriggerPresentation = React.useMemo(() => {
+    if (!showQuota) return null;
+    if (quotaSummary.kind === 'none' && isRefreshingProvider) {
+      return {
+        loading: true as const,
+        hoverSummary: t('contextStrip.loadingQuota'),
+        emphasizedTone: 'neutral' as const,
+      };
+    }
+
+    let planPrefix = '';
+    let primaryText = '';
+    let hoverSummary = displayName;
+    let emphasizedTone: 'neutral' | 'warning' | 'critical' = 'neutral';
+    let barFillClass = 'bg-foreground/70';
+    let windowLabelClass = 'text-muted-foreground';
+    let percentTextClass = 'text-foreground';
+    let statusDotClass = 'bg-muted-foreground/55';
+    let barFillWidth = 0;
+
+    switch (quotaSummary.kind) {
+      case 'window': {
+        planPrefix = quotaSummary.planLabel;
+        primaryText = t('contextStrip.windowRemaining', {
+          window: quotaSummary.windowLabel,
+          remaining: quotaSummary.remainingText,
+        });
+        barFillWidth =
+          quotaSummary.remainingPercent <= 0
+            ? 0
+            : Math.max(8, Math.min(100, quotaSummary.remainingPercent));
+        const resetHint = formatResetDisplay(quotaSummary.window.resetsAtUnixMs, nowMs);
+        hoverSummary = [displayName, planPrefix, primaryText, quotaSummary.statusLabel, resetHint]
+          .filter(Boolean)
+          .join(' · ');
+        if (quotaSummary.severity.tier === 'critical') {
+          emphasizedTone = 'critical';
+          barFillClass = 'bg-destructive';
+          windowLabelClass = 'text-destructive/85';
+          percentTextClass = 'text-destructive';
+        } else if (quotaSummary.emphasized || quotaSummary.severity.tier === 'warning') {
+          emphasizedTone = 'warning';
+          barFillClass = 'bg-[var(--verdor-amber)]';
+          windowLabelClass = 'text-[var(--verdor-amber)]/85';
+          percentTextClass = 'text-[var(--verdor-amber)]';
+        }
+        break;
+      }
+      case 'inspect_groups':
+      case 'stale': {
+        planPrefix = quotaSummary.planLabel;
+        primaryText = quotaSummary.label;
+        hoverSummary = [displayName, planPrefix, primaryText].filter(Boolean).join(' · ');
+        break;
+      }
+      case 'pay_as_you_go':
+      case 'local_only':
+      case 'auth_expired':
+      case 'unavailable': {
+        primaryText = quotaSummary.label;
+        hoverSummary = `${displayName} · ${primaryText}`;
+        if (quotaSummary.kind === 'auth_expired') {
+          emphasizedTone = 'critical';
+          statusDotClass = 'bg-destructive';
+        }
+        break;
+      }
+      default:
+        return null;
+    }
+
+    return {
+      loading: false as const,
+      kind: quotaSummary.kind,
+      primaryText,
+      hoverSummary,
+      emphasizedTone,
+      barFillClass,
+      windowLabelClass,
+      percentTextClass,
+      statusDotClass,
+      barFillWidth,
+      windowLabel: quotaSummary.kind === 'window' ? quotaSummary.windowLabel : '',
+      remainingText: quotaSummary.kind === 'window' ? quotaSummary.remainingText : '',
+    };
+  }, [displayName, isRefreshingProvider, nowMs, quotaSummary, showQuota, t]);
+
+  const unifiedTriggerAria =
+    [quotaTriggerPresentation?.hoverSummary, ctxTitle].filter(Boolean).join(' · ') ||
+    t('contextStrip.unifiedAriaLabel');
+
+  const unifiedSurfaceClass =
+    quotaTriggerPresentation?.emphasizedTone === 'critical'
+      ? 'bg-destructive/10 text-destructive hover:bg-destructive/16'
+      : quotaTriggerPresentation?.emphasizedTone === 'warning' || ctxNearLimit
+        ? 'bg-[var(--verdor-amber)]/10 text-[var(--verdor-amber)] hover:bg-[var(--verdor-amber)]/16'
+        : 'bg-foreground/[0.045] text-muted-foreground hover:bg-accent/75 hover:text-foreground';
+
   return (
     <div
       data-slot="session-context-strip"
@@ -1537,343 +1260,239 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
         className,
       )}
     >
-      {/* 底栏左侧：独立套餐剩余额度与浮卡（零项目/技能重复控件） */}
-      <div data-slot="context-strip-left" className="flex min-w-0 items-center gap-1">
-        {renderLeftQuotaTrigger()}
-      </div>
+      {/* 底栏左侧留白（保持简洁无冗余项目/技能/主机控件） */}
+      <div data-slot="context-strip-left" className="min-w-0 flex-1" />
 
-      {/* 底栏右侧：对话态最右端极简上下文占比与进度环（未识别上限时仅展示紧凑已用 Token，不伪造百分比与圆环） */}
-      {!isWelcome && effectiveContextUsage ? (
+      {/* 底栏右侧：剩余额度与上下文窗口统一合并触发器 + 悬停预览 / 点击锁定合并浮卡 */}
+      {showQuota || showContext ? (
         <div data-slot="context-strip-right" className="ml-auto flex shrink-0 items-center gap-1">
-          <Popover.Root open={ctxOpen} onOpenChange={setCtxOpen}>
-            <Popover.Trigger
-              type="button"
-              data-slot="context-strip-window-trigger"
-              data-unmatched={isCtxUnmatched ? 'true' : undefined}
-              aria-label={ctxTitle}
-              title={ctxTitle}
-              className={cn(
-                'inline-flex h-6 items-center gap-1.5 rounded-full px-2 font-mono text-[11.5px] font-medium tabular tx-fast cursor-pointer hover:bg-accent/75',
-                ctxNearLimit
-                  ? 'text-[var(--verdor-amber)]'
-                  : 'text-muted-foreground hover:text-foreground',
-              )}
+          {showQuota && !showContext && quotaTriggerPresentation?.loading ? (
+            <span
+              data-slot="context-strip-quota-loading"
+              className="inline-flex h-6 items-center gap-1.5 px-2 text-[11.5px] text-muted-foreground"
             >
-              {isCtxUnmatched ? (
-                effectiveContextUsage.usedTokens > 0 ? (
-                  <span data-slot="context-strip-window-used">
-                    {formatCompactTokenCount(effectiveContextUsage.usedTokens)}
-                  </span>
-                ) : (
-                  <span
-                    data-slot="context-strip-window-unmatched"
-                    className="font-sans text-[11px] text-[var(--verdor-amber)]"
-                  >
-                    {t('contextStrip.unmatchedBadge')}
-                  </span>
-                )
-              ) : (
-                <>
-                  <span data-slot="context-strip-window-percent">{ctxPct}%</span>
-                  <svg
-                    data-slot="context-strip-window-ring"
-                    className="size-3.5 shrink-0 -rotate-90"
-                    viewBox="0 0 20 20"
-                    aria-hidden="true"
-                  >
-                    <circle
-                      cx="10"
-                      cy="10"
-                      r="7"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeOpacity="0.22"
-                      strokeWidth="2.8"
-                    />
-                    <circle
-                      cx="10"
-                      cy="10"
-                      r="7"
-                      fill="none"
-                      stroke={ctxNearLimit ? 'var(--verdor-amber)' : 'var(--primary)'}
-                      strokeWidth="2.8"
-                      strokeDasharray={String(circleCircumference)}
-                      strokeDashoffset={strokeDashoffset}
-                      strokeLinecap="round"
-                    />
-                  </svg>
-                </>
-              )}
-            </Popover.Trigger>
-            <Popover.Portal>
-              <Popover.Positioner
-                side="top"
-                align="end"
-                sideOffset={6}
-                collisionPadding={12}
-                className="z-[var(--z-popover)]"
+              <RefreshCw className="size-3 spin-slow" strokeWidth={1.75} aria-hidden="true" />
+              <span>{t('contextStrip.loadingQuota')}</span>
+            </span>
+          ) : (
+            <Popover.Root open={panelOpen} onOpenChange={handlePopoverOpenChange}>
+              <Popover.Trigger
+                type="button"
+                data-slot="context-strip-unified-trigger"
+                aria-label={unifiedTriggerAria}
+                onMouseEnter={handleHoverEnterTrigger}
+                onMouseLeave={handleHoverLeave}
+                className={cn(
+                  'inline-flex h-6 max-w-full cursor-pointer items-center gap-2 rounded-full px-2.5 text-[11.5px] tabular tx-fast',
+                  unifiedSurfaceClass,
+                )}
               >
-                <Popover.Popup
-                  data-slot="context-strip-window-popover"
-                  className={cn(
-                    'composer-baseui-popup popover-glass overflow-hidden rounded-xl border border-[var(--popover-border)] p-3 text-[12px] text-popover-foreground outline-none select-none',
-                    manualFillOpen
-                      ? 'w-[min(348px,calc(100vw-24px))]'
-                      : 'w-[min(296px,calc(100vw-24px))]',
-                  )}
-                >
-                  <div className="flex items-baseline justify-between gap-2">
-                    <div className="flex min-w-0 items-center gap-1.5 text-[11.5px] text-muted-foreground">
-                      <span className="font-medium">{t('contextStrip.windowHeader')}</span>
-                      {effectiveContextUsage.compacted ? (
-                        <span
-                          data-slot="context-strip-compacted-badge"
-                          className="shrink-0 text-[11px] font-medium text-primary"
-                        >
-                          {t('contextStrip.compactedBadge')}
-                        </span>
-                      ) : null}
-                    </div>
-                    {isCtxUnmatched ? (
-                      <span
-                        data-slot="context-strip-unmatched-badge"
-                        className="shrink-0 rounded-md bg-[var(--verdor-amber)]/14 px-1.5 py-0.5 text-[11px] font-medium text-[var(--verdor-amber)]"
-                      >
-                        {t('contextStrip.unmatchedBadge')}
-                      </span>
-                    ) : (
-                      <span
-                        className={cn(
-                          'shrink-0 font-mono text-[13px] font-semibold tabular',
-                          ctxNearLimit ? 'text-amber' : 'text-primary',
-                        )}
-                      >
-                        {ctxPct}%
-                      </span>
-                    )}
-                  </div>
-
-                  {isCtxUnmatched ? (
-                    <div className="mt-2 space-y-1.5">
-                      <div className="flex items-center justify-between font-mono text-[11px] text-muted-foreground tabular">
-                        <span data-slot="context-strip-unmatched-used">
-                          {t('contextStrip.unmatchedUsed', {
-                            used: formatNumberIntl(effectiveContextUsage.usedTokens, { locale }),
-                          })}
-                        </span>
-                        {typeof effectiveContextUsage.costUsd === 'number' &&
-                        effectiveContextUsage.costUsd > 0 ? (
-                          <span className="text-foreground/85">
-                            ${effectiveContextUsage.costUsd.toFixed(4)}
-                          </span>
-                        ) : null}
-                      </div>
-                      <p
-                        data-slot="context-strip-unmatched-guide"
-                        className="rounded-lg bg-muted/45 px-2.5 py-1.5 text-[11.5px] leading-snug text-muted-foreground"
-                      >
-                        {t('contextStrip.unmatchedGuide')}
-                      </p>
-                    </div>
-                  ) : (
-                    <div className="mt-2 space-y-1.5">
-                      <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
-                        <div
-                          className={cn(
-                            'h-full rounded-full',
-                            ctxNearLimit ? 'bg-amber' : 'bg-primary',
-                          )}
-                          style={{ width: `${ctxPct}%` }}
-                        />
-                      </div>
-                      <div className="flex items-center justify-between font-mono text-[11px] text-muted-foreground tabular">
-                        <span>
-                          {formatNumberIntl(effectiveContextUsage.usedTokens, { locale })} /{' '}
-                          {formatNumberIntl(effectiveContextUsage.maxTokens, { locale })}
-                        </span>
-                        {typeof effectiveContextUsage.costUsd === 'number' &&
-                        effectiveContextUsage.costUsd > 0 ? (
-                          <span className="text-foreground/85">
-                            ${effectiveContextUsage.costUsd.toFixed(4)}
-                          </span>
-                        ) : null}
-                      </div>
-                    </div>
-                  )}
-
-                  {(() => {
-                    const metaParts: string[] = [];
-                    if (effectiveContextUsage.modelDisplayName) {
-                      metaParts.push(effectiveContextUsage.modelDisplayName);
-                    }
-                    if (resolvedModelMeta) {
-                      if (resolvedModelMeta.reasoning) metaParts.push(t('contextStrip.capReasoning'));
-                      if (
-                        resolvedModelMeta.inputModalities.some((m) => m.toLowerCase() === 'image')
-                      ) {
-                        metaParts.push(t('contextStrip.capVision'));
-                      }
-                      if (resolvedModelMeta.attachment) metaParts.push(t('contextStrip.capAttachment'));
-                      if (resolvedModelMeta.toolCall) metaParts.push(t('contextStrip.capTool'));
-                      if ((resolvedModelMeta.maxOutputTokens ?? 0) > 0) {
-                        metaParts.push(
-                          t('contextStrip.maxOutputSuffix', {
-                            limit: formatContextBadgeText(resolvedModelMeta.maxOutputTokens),
-                          }),
-                        );
-                      }
-                    }
-                    if (metaParts.length === 0) return null;
-                    return (
-                      <div
-                        data-slot="context-strip-model-capabilities"
-                        title={metaParts.join(' · ')}
-                        className="mt-2 truncate text-[11px] text-muted-foreground"
-                      >
-                        {metaParts.join(' · ')}
-                      </div>
-                    );
-                  })()}
-
-                  {effectiveContextUsage.inputTokens !== undefined ||
-                  effectiveContextUsage.outputTokens !== undefined ||
-                  effectiveContextUsage.thoughtTokens !== undefined ||
-                  effectiveContextUsage.cacheReadTokens !== undefined ? (
-                    <div
-                      data-slot="context-strip-token-breakdown"
-                      className="mt-2.5 grid grid-cols-2 gap-x-4 gap-y-2 rounded-lg bg-muted/45 px-3 py-2.5 tabular"
+                {/* 1. 套餐剩余额度段 */}
+                {showQuota && quotaTriggerPresentation ? (
+                  quotaTriggerPresentation.loading ? (
+                    <span
+                      data-slot="context-strip-quota-loading"
+                      className="inline-flex items-center gap-1 text-[11.5px] text-muted-foreground"
                     >
-                      <div>
-                        <div className="text-[10.5px] text-muted-foreground">
-                          {t('contextStrip.breakdownInput')}
-                        </div>
-                        <div className="mt-0.5 font-mono text-[12px] font-medium text-foreground">
-                          {formatNumberIntl(effectiveContextUsage.inputTokens ?? 0, { locale })}
-                        </div>
-                      </div>
-                      <div>
-                        <div className="text-[10.5px] text-muted-foreground">
-                          {t('contextStrip.breakdownOutput')}
-                        </div>
-                        <div className="mt-0.5 font-mono text-[12px] font-medium text-foreground">
-                          {formatNumberIntl(effectiveContextUsage.outputTokens ?? 0, { locale })}
-                        </div>
-                      </div>
-                      <div>
-                        <div className="text-[10.5px] text-muted-foreground">
-                          {t('contextStrip.breakdownThought')}
-                        </div>
-                        <div
-                          data-slot="context-strip-thought-tokens"
-                          className={cn(
-                            'mt-0.5 font-mono text-[12px] font-medium',
-                            (effectiveContextUsage.thoughtTokens ?? 0) > 0
-                              ? 'font-semibold text-primary'
-                              : 'text-foreground',
-                          )}
-                        >
-                          {formatNumberIntl(effectiveContextUsage.thoughtTokens ?? 0, { locale })}
-                        </div>
-                      </div>
-                      <div>
-                        <div className="text-[10.5px] text-muted-foreground">
-                          {t('contextStrip.breakdownCacheRead')}
-                        </div>
-                        <div className="mt-0.5 font-mono text-[12px] font-medium text-foreground">
-                          {formatNumberIntl(effectiveContextUsage.cacheReadTokens ?? 0, { locale })}
-                        </div>
-                      </div>
-                    </div>
-                  ) : null}
-
-                  {isCtxUnmatched ? (
-                    <div data-slot="context-strip-unmatched-actions" className="mt-2.5 space-y-1.5">
-                      {bindingError ? (
-                        <div
-                          role="alert"
-                          data-slot="context-strip-binding-error"
-                          className="rounded-lg border border-destructive/30 bg-destructive/8 px-2.5 py-1.5 text-[11px] text-destructive"
-                        >
-                          {bindingError}
-                        </div>
-                      ) : null}
-
-                      {manualFillOpen && bindingModelId ? (
-                        <InlineContextWindowEditor
-                          initialContextWindow={0}
-                          saveModeHint={t('contextStrip.manualSaveModeHint')}
-                          confirmLabel={t('contextStrip.manualConfirmLabel')}
-                          saving={savingBinding}
-                          onConfirm={handleSaveManualContextWindow}
-                          onCancel={() => setManualFillOpen(false)}
-                        />
-                      ) : null}
-
-                      {bindingModelId ? (
-                        <ModelCatalogMatchPopover
-                          modelId={bindingModelId}
-                          providerId={bindingScopeProviderId}
-                          currentCatalogRef={resolvedModelMeta?.catalogRef ?? ''}
-                          initialCandidates={resolvedModelMeta?.candidates}
-                          side="top"
-                          align="end"
-                          disabled={savingBinding}
-                          onSelectCandidate={handleBindCatalogCandidate}
-                          onRequestManualFill={() => setManualFillOpen(true)}
-                          trigger={
-                            <button
-                              type="button"
-                              data-slot="context-strip-match-model-btn"
-                              disabled={savingBinding}
-                              className="flex h-7.5 w-full items-center justify-between gap-2 rounded-lg bg-primary px-2.5 text-[11.5px] font-medium text-primary-foreground tx-fast cursor-pointer hover:bg-primary/90 disabled:opacity-50"
-                            >
-                              <span>
-                                {savingBinding
-                                  ? t('contextStrip.saving')
-                                  : t('contextStrip.selectMatchingModel')}
-                              </span>
-                              <Sparkles className="size-3.5 shrink-0" strokeWidth={1.8} />
-                            </button>
-                          }
-                        />
-                      ) : null}
-
-                      <button
-                        type="button"
-                        data-slot="context-strip-open-engine-settings-btn"
-                        onClick={handleOpenEngineSettings}
-                        className="flex h-7 w-full items-center justify-between gap-2 rounded-lg px-2 text-[11.5px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
-                      >
-                        <span className="truncate">{engineSettingsNavigation.label}</span>
-                        <ArrowRight className="size-3.5 shrink-0" strokeWidth={1.8} />
-                      </button>
-                    </div>
-                  ) : null}
-
-                  {onCompactContext ? (
-                    <div className="-mx-1.5 mt-2 -mb-1.5">
-                      <PopoverActionRow
-                        disabled={compactDisabled}
-                        data-slot="context-strip-compact-btn"
-                        onClick={() => {
-                          setCtxOpen(false);
-                          onCompactContext();
-                        }}
-                        icon={<Minimize2 className="size-3.5 text-primary" strokeWidth={1.8} />}
-                        trailing={
-                          <span className="font-mono text-[10.5px] text-muted-foreground">
-                            /compact
+                      <RefreshCw className="size-3 spin-slow" strokeWidth={1.75} aria-hidden="true" />
+                      <span>{t('contextStrip.loadingQuota')}</span>
+                    </span>
+                  ) : (
+                    <span
+                      data-slot="context-strip-quota-trigger"
+                      data-quota-kind={quotaTriggerPresentation.kind}
+                      title={quotaTriggerPresentation.hoverSummary}
+                      className="inline-flex min-w-0 items-center gap-1.5"
+                    >
+                      {quotaTriggerPresentation.kind === 'window' ? (
+                        <>
+                          <span
+                            data-slot="context-strip-quota-mini-bar"
+                            aria-hidden="true"
+                            className="relative h-[5px] w-6 shrink-0 overflow-hidden rounded-full bg-foreground/15 dark:bg-foreground/18"
+                          >
+                            <span
+                              className={cn(
+                                'block h-full rounded-full',
+                                quotaTriggerPresentation.barFillClass,
+                              )}
+                              style={{ width: `${quotaTriggerPresentation.barFillWidth}%` }}
+                            />
                           </span>
-                        }
-                      >
-                        {t('contextStrip.compactContext')}
-                      </PopoverActionRow>
-                    </div>
-                  ) : null}
-                </Popover.Popup>
-              </Popover.Positioner>
-            </Popover.Portal>
-          </Popover.Root>
+                          <span
+                            data-slot="context-strip-quota-window-label"
+                            className={cn('shrink-0 truncate', quotaTriggerPresentation.windowLabelClass)}
+                          >
+                            {quotaTriggerPresentation.windowLabel}
+                          </span>
+                          <span
+                            data-slot="context-strip-quota-percent"
+                            className={cn(
+                              'shrink-0 font-mono font-medium',
+                              quotaTriggerPresentation.percentTextClass,
+                            )}
+                          >
+                            {quotaTriggerPresentation.remainingText}
+                          </span>
+                        </>
+                      ) : (
+                        <>
+                          <span
+                            data-slot="context-strip-quota-status-indicator"
+                            aria-hidden="true"
+                            className={cn(
+                              quotaTriggerPresentation.kind === 'inspect_groups'
+                                ? 'inline-flex h-[5px] w-5 shrink-0 items-center gap-[2px]'
+                                : 'size-1.5 shrink-0 rounded-full',
+                              quotaTriggerPresentation.kind === 'inspect_groups'
+                                ? ''
+                                : quotaTriggerPresentation.statusDotClass,
+                            )}
+                          >
+                            {quotaTriggerPresentation.kind === 'inspect_groups' ? (
+                              <>
+                                <span className="h-full flex-1 rounded-full bg-foreground/25" />
+                                <span className="h-full flex-1 rounded-full bg-foreground/15" />
+                              </>
+                            ) : null}
+                          </span>
+                          <span className="truncate font-medium">
+                            {quotaTriggerPresentation.primaryText}
+                          </span>
+                        </>
+                      )}
+                    </span>
+                  )
+                ) : null}
+
+                {/* 极细分隔竖线 */}
+                {showQuota && quotaTriggerPresentation && showContext ? (
+                  <span aria-hidden="true" className="h-3 w-px shrink-0 bg-border/75" />
+                ) : null}
+
+                {/* 2. 上下文窗口段（圆环在左，百分比在右） */}
+                {showContext && effectiveContextUsage ? (
+                  <span
+                    data-slot="context-strip-window-trigger"
+                    data-unmatched={isCtxUnmatched ? 'true' : undefined}
+                    title={ctxTitle}
+                    className={cn(
+                      'inline-flex shrink-0 items-center gap-1.5 font-mono text-[11.5px] font-medium tabular',
+                      ctxNearLimit ? 'text-[var(--verdor-amber)]' : 'text-foreground/90',
+                    )}
+                  >
+                    {isCtxUnmatched ? (
+                      effectiveContextUsage.usedTokens > 0 ? (
+                        <span data-slot="context-strip-window-used">
+                          {formatCompactTokenCount(effectiveContextUsage.usedTokens)}
+                        </span>
+                      ) : (
+                        <span
+                          data-slot="context-strip-window-unmatched"
+                          className="font-sans text-[11px] text-[var(--verdor-amber)]"
+                        >
+                          {t('contextStrip.unmatchedBadge')}
+                        </span>
+                      )
+                    ) : (
+                      <>
+                        <svg
+                          data-slot="context-strip-window-ring"
+                          className="size-3.5 shrink-0 -rotate-90"
+                          viewBox="0 0 20 20"
+                          aria-hidden="true"
+                        >
+                          <circle
+                            cx="10"
+                            cy="10"
+                            r="7"
+                            fill="none"
+                            stroke="currentColor"
+                            strokeOpacity="0.22"
+                            strokeWidth="2.8"
+                          />
+                          <circle
+                            cx="10"
+                            cy="10"
+                            r="7"
+                            fill="none"
+                            stroke={ctxNearLimit ? 'var(--verdor-amber)' : 'var(--primary)'}
+                            strokeWidth="2.8"
+                            strokeDasharray={String(circleCircumference)}
+                            strokeDashoffset={strokeDashoffset}
+                            strokeLinecap="round"
+                          />
+                        </svg>
+                        <span data-slot="context-strip-window-percent">{ctxPct}%</span>
+                      </>
+                    )}
+                  </span>
+                ) : null}
+              </Popover.Trigger>
+
+              <Popover.Portal>
+                <Popover.Positioner
+                  side={popSide}
+                  align="end"
+                  sideOffset={8}
+                  collisionPadding={12}
+                  className="z-[var(--z-popover)]"
+                >
+                  <Popover.Popup
+                    role="dialog"
+                    aria-label={unifiedTriggerAria}
+                    data-slot="context-strip-unified-popover"
+                    onMouseEnter={handleHoverEnterPopup}
+                    onMouseLeave={handleHoverLeave}
+                    className="composer-baseui-popup popover-glass max-h-[min(520px,calc(100svh-120px))] w-[min(368px,calc(100vw-24px))] overflow-y-auto rounded-2xl border border-[var(--popover-border)] p-3.5 text-[12px] text-popover-foreground shadow-[var(--shadow-float-panel)] outline-none select-none"
+                  >
+                    <SessionUsageContextCard
+                      showContext={showContext}
+                      showQuota={showQuota}
+                      effectiveContextUsage={effectiveContextUsage}
+                      sessionUsage={sessionUsage}
+                      latestTurnUsage={latestTurnUsage}
+                      isCtxUnmatched={isCtxUnmatched}
+                      ctxPct={ctxPct}
+                      ctxNearLimit={ctxNearLimit}
+                      effectiveProviderId={effectiveProviderId}
+                      effectiveModelId={effectiveModelId}
+                      resolvedModelMeta={resolvedModelMeta}
+                      bindingModelId={bindingModelId}
+                      bindingScopeProviderId={bindingScopeProviderId}
+                      savingBinding={savingBinding}
+                      bindingError={bindingError}
+                      manualFillOpen={manualFillOpen}
+                      onSetManualFillOpen={setManualFillOpen}
+                      onBindCatalogCandidate={handleBindCatalogCandidate}
+                      onSaveManualContextWindow={handleSaveManualContextWindow}
+                      engineSettingsLabel={engineSettingsNavigation.label}
+                      onOpenEngineSettings={handleOpenEngineSettings}
+                      onCompactContext={onCompactContext}
+                      compactDisabled={compactDisabled}
+                      onClose={closePanel}
+                      providerSnapshot={providerSnapshot}
+                      displayName={displayName}
+                      effectiveAccountLabel={effectiveAccountLabel}
+                      enabledAccountCount={enabledEngineAccounts.length}
+                      quotaSummary={quotaSummary}
+                      applicableQuota={applicableQuota}
+                      otherCachedAccounts={otherCachedAccounts}
+                      onSwitchAccount={onSwitchAccount}
+                      onRefreshAccount={handleRefreshAccount}
+                      isRefreshingProvider={isRefreshingProvider}
+                      isCoolingDown={isCoolingDown}
+                      compactCooldownText={compactCooldownText}
+                      fullCooldownText={fullCooldownText}
+                      onManualRefreshQuota={handleManualRefreshQuota}
+                      onOpenUsageForProvider={activeNodeId ? handleOpenUsageForProvider : undefined}
+                      nowMs={nowMs}
+                    />
+                  </Popover.Popup>
+                </Popover.Positioner>
+              </Popover.Portal>
+            </Popover.Root>
+          )}
         </div>
       ) : null}
     </div>

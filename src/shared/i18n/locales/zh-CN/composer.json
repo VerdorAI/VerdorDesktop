@@ -347,7 +347,18 @@
     "manualConfirmLabel": "保存上限",
     "saving": "正在保存…",
     "selectMatchingModel": "选择匹配模型",
-    "compactContext": "压缩对话上下文"
+    "compactContext": "压缩对话上下文",
+    "unifiedAriaLabel": "套餐限额与上下文窗口",
+    "contextTitle": "上下文",
+    "detailsToggle": "详情",
+    "thisSession": "本会话",
+    "lastRequest": "上次请求",
+    "tokensUnit": "{{count}} tokens",
+    "cacheHitRate": "缓存命中 {{percent}}%",
+    "quotaSectionTitle": "套餐限额",
+    "quotaModeRemaining": "剩余",
+    "quotaModeUsed": "已用",
+    "currentModelPoolBadge": "当前"
   },
   "continuationDock": {
     "defaultEmptyDraftSuggestion": "请从上一轮停下的地方继续。",

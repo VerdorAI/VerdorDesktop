@@ -89,6 +89,10 @@ import {
   SessionContextStrip,
   deriveEffectiveContextWindowUsage,
 } from '@/features/composer/SessionContextStrip';
+import {
+  SessionUsageContextCard,
+  type SessionUsageContextCardProps,
+} from '@/features/composer/SessionUsageContextCard';
 import { resetModelMetadataCatalogCacheForTests } from '@/features/composer/useModelMetadataCatalog';
 import { InlineContextWindowEditor } from '@/features/settings/components/InlineContextWindowEditor';
 import { ModelCatalogMatchPopover } from '@/features/settings/components/ModelCatalogMatchPopover';
@@ -326,7 +330,20 @@ describe('SessionContextStrip 未识别上限态与原地选配闭环（design/0
       modelMetadata: makeModelMeta(),
     });
 
-    const matchPopover = findElement(harness.getTree(), (el) => el.type === ModelCatalogMatchPopover);
+    const getCardTree = () => {
+      const cardEl = findElement(harness.getTree(), (el) => el.type === SessionUsageContextCard);
+      expect(cardEl).not.toBeNull();
+      const cardHarness = mountHookHarness(
+        hookBridge,
+        SessionUsageContextCard,
+        cardEl!.props as unknown as SessionUsageContextCardProps,
+      );
+      const tree = cardHarness.getTree();
+      cardHarness.unmount();
+      return tree;
+    };
+
+    const matchPopover = findElement(getCardTree(), (el) => el.type === ModelCatalogMatchPopover);
     expect(matchPopover).not.toBeNull();
     expect(matchPopover!.props.modelId).toBe('grok-DeepSeekflash');
     expect(matchPopover!.props.providerId).toBe('codex');
@@ -349,7 +366,7 @@ describe('SessionContextStrip 未识别上限态与原地选配闭环（design/0
     // 2. 切换至行内手填上下文上限并提交
     (matchPopover!.props.onRequestManualFill as () => void)();
     harness.rerender();
-    const inlineEditor = findElement(harness.getTree(), (el) => el.type === InlineContextWindowEditor);
+    const inlineEditor = findElement(getCardTree(), (el) => el.type === InlineContextWindowEditor);
     expect(inlineEditor).not.toBeNull();
     await (inlineEditor!.props.onConfirm as (tokens: number) => Promise<void>)(262_144);
     expect(client.calls[1]).toEqual({
@@ -362,7 +379,7 @@ describe('SessionContextStrip 未识别上限态与原地选配闭环（design/0
 
     // 3. 点击「前往 Codex 设置」直达引擎详情页聚焦行
     const openEngineBtn = findElement(
-      harness.getTree(),
+      getCardTree(),
       (el) => el.props['data-slot'] === 'context-strip-open-engine-settings-btn',
     );
     expect(renderToStaticMarkup(openEngineBtn as React.ReactElement)).toContain('前往 Codex 设置');
@@ -379,7 +396,7 @@ describe('SessionContextStrip 未识别上限态与原地选配闭环（design/0
       modelMetadata: makeModelMeta({ providerId: 'my-relay' }),
     });
     const openBambooBtn = findElement(
-      harness.getTree(),
+      getCardTree(),
       (el) => el.props['data-slot'] === 'context-strip-open-engine-settings-btn',
     );
     expect(renderToStaticMarkup(openBambooBtn as React.ReactElement)).toContain('前往模型与服务商设置');

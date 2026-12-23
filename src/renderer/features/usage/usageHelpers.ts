@@ -70,6 +70,16 @@ export interface QuotaWindowGroup {
   readonly windows: readonly QuotaWindowDto[];
 }
 
+/** 面向当前模型的配额窗口精准筛选结果（剔除其他无关模型池）。 */
+export interface ApplicableQuotaWindowSelection {
+  /** 仅包含适用于当前模型的配额分组。 */
+  readonly groups: readonly QuotaWindowGroup[];
+  /** 是否明确命中了当前模型对应的分组或模型窗口。 */
+  readonly matchedCurrentModel: boolean;
+  /** 被过滤掉的其他模型分组数量。 */
+  readonly filteredOutGroupCount: number;
+}
+
 /** Token 四维构成色带的分段结构（缓存读 / 输入 / 输出 / 思考与缓存写）。 */
 export interface TokenCompositionSegment {
   readonly key: 'cacheRead' | 'input' | 'output' | 'thought';
@@ -407,6 +417,154 @@ export function groupQuotaWindows(windows: readonly QuotaWindowDto[]): readonly 
   return groups;
 }
 
+const MODEL_FAMILY_KEYWORDS = [
+  'sonnet',
+  'opus',
+  'haiku',
+  'gemini',
+  'claude',
+  'gpt',
+  'codex',
+  'spark',
+  'grok',
+  'deepseek',
+  'qwen',
+] as const;
+
+function extractBareModelCandidates(modelId?: string | null): {
+  readonly bareLower: string;
+  readonly candidates: ReadonlySet<string>;
+} {
+  const raw = (modelId ?? '').trim().toLowerCase();
+  if (!raw) return { bareLower: '', candidates: new Set() };
+  const afterColon = raw.includes('::') ? raw.slice(raw.indexOf('::') + 2).trim() : raw;
+  const afterSlash = afterColon.includes('/')
+    ? afterColon.slice(afterColon.lastIndexOf('/') + 1).trim()
+    : afterColon;
+  const set = new Set<string>();
+  if (raw) set.add(raw);
+  if (afterColon) set.add(afterColon);
+  if (afterSlash) set.add(afterSlash);
+  return { bareLower: afterSlash || afterColon || raw, candidates: set };
+}
+
+function detectModelFamilies(text: string): readonly string[] {
+  const lower = text.toLowerCase();
+  const hits: string[] = [];
+  for (const kw of MODEL_FAMILY_KEYWORDS) {
+    const pattern = new RegExp(`(?:^|[^a-z0-9])${kw}(?:$|[^a-z0-9])`, 'i');
+    if (pattern.test(lower) || lower.includes(kw)) {
+      hits.push(kw);
+    }
+  }
+  return hits;
+}
+
+function isWindowScopedToModelFamily(w: QuotaWindowDto): boolean {
+  if (w.groupId.trim() || w.scopeModel.trim() || w.applicableModelIds.length > 0) {
+    return true;
+  }
+  const idAndLabel = `${w.windowId} ${w.label}`.toLowerCase();
+  return /\b(sonnet|opus|haiku|gemini|claude|gpt|spark)\b|_sonnet|_opus|_haiku/i.test(idAndLabel);
+}
+
+/**
+ * 严格按当前选定模型筛选应展示的配额窗口分组：
+ * - Antigravity：使用 Gemini 模型时仅返回 Gemini 组（剔除 Claude/GPT 组），使用 Claude/GPT 时仅返回 Claude/GPT 组；
+ * - 其余多模型池引擎（如 Claude Code 的 `seven_day_sonnet` / `seven_day_opus`、或带 `applicableModelIds` 的分组）：
+ *   仅返回公共窗口与命中当前模型的专属分组，绝不混入其他无关模型的配额池。
+ */
+export function selectApplicableQuotaWindowGroups(params: {
+  readonly snapshot: ProviderQuotaSnapshotDto | null | undefined;
+  readonly modelId?: string | null;
+}): ApplicableQuotaWindowSelection {
+  const { snapshot, modelId } = params;
+  if (!snapshot || snapshot.windows.length === 0) {
+    return { groups: [], matchedCurrentModel: false, filteredOutGroupCount: 0 };
+  }
+
+  const allGroups = groupQuotaWindows(snapshot.windows);
+  const { bareLower, candidates } = extractBareModelCandidates(modelId);
+  const publicWindows: QuotaWindowDto[] = [];
+  const scopedWindows: QuotaWindowDto[] = [];
+  for (const w of snapshot.windows) {
+    if (isWindowScopedToModelFamily(w)) {
+      scopedWindows.push(w);
+    } else {
+      publicWindows.push(w);
+    }
+  }
+
+  if (scopedWindows.length === 0) {
+    return { groups: allGroups, matchedCurrentModel: false, filteredOutGroupCount: 0 };
+  }
+
+  // 1. 优先精确命中 applicableModelIds
+  let matchedScoped =
+    candidates.size > 0
+      ? scopedWindows.filter((w) =>
+          w.applicableModelIds.some((id) => candidates.has(id.trim().toLowerCase())),
+        )
+      : [];
+
+  // 2. Antigravity 专属分组归属（Claude / GPT 归 Claude/GPT 组，其余均归 Gemini 组）
+  const isAntigravity =
+    snapshot.providerId.trim().toLowerCase() === 'antigravity' ||
+    snapshot.harnessKind === 'HARNESS_KIND_ANTIGRAVITY';
+  if (isAntigravity && matchedScoped.length === 0) {
+    const isClaudeOrGptGroup = (w: QuotaWindowDto) =>
+      /claude|gpt/i.test(`${w.groupId} ${w.scopeModel} ${w.label}`);
+    const isGeminiGroup = (w: QuotaWindowDto) =>
+      /gemini/i.test(`${w.groupId} ${w.scopeModel} ${w.label}`);
+    const hasExplicitModelMap = scopedWindows.some((w) => w.applicableModelIds.length > 0);
+    if (bareLower) {
+      const isClaudeOrGptModel =
+        bareLower.includes('claude') ||
+        bareLower.includes('sonnet') ||
+        bareLower.includes('opus') ||
+        bareLower.includes('haiku') ||
+        bareLower.includes('gpt') ||
+        /\bo[134](?:-|$)/i.test(bareLower);
+      matchedScoped = isClaudeOrGptModel
+        ? scopedWindows.filter(isClaudeOrGptGroup)
+        : scopedWindows.filter(isGeminiGroup);
+    } else if (!hasExplicitModelMap) {
+      matchedScoped = scopedWindows.filter(isGeminiGroup);
+    }
+  }
+
+  // 3. 通用模型家族匹配（如 Claude Code 的 seven_day_sonnet / seven_day_opus、多模型池分组等）
+  if (matchedScoped.length === 0 && bareLower) {
+    const modelFamilies = detectModelFamilies(bareLower);
+    if (modelFamilies.length > 0) {
+      const familySet = new Set(modelFamilies);
+      matchedScoped = scopedWindows.filter((w) => {
+        const winFamilies = detectModelFamilies(
+          `${w.groupId} ${w.scopeModel} ${w.windowId} ${w.label}`,
+        );
+        if (winFamilies.length === 0) return false;
+        return winFamilies.some((fam) => familySet.has(fam));
+      });
+    }
+  }
+
+  // 4. 组装结果：有匹配分组或公共窗口时严格排除无关模型池；仅当完全无法判定且无公共窗口时回退全部
+  if (matchedScoped.length > 0) {
+    const kept = [...publicWindows, ...matchedScoped];
+    const groups = groupQuotaWindows(kept);
+    const filteredOutGroupCount = Math.max(0, allGroups.length - groups.length);
+    return { groups, matchedCurrentModel: true, filteredOutGroupCount };
+  }
+
+  if (publicWindows.length > 0) {
+    const groups = groupQuotaWindows(publicWindows);
+    const filteredOutGroupCount = Math.max(0, allGroups.length - groups.length);
+    return { groups, matchedCurrentModel: false, filteredOutGroupCount };
+  }
+
+  return { groups: allGroups, matchedCurrentModel: false, filteredOutGroupCount: 0 };
+}
+
 /**
  * 按 `design/0066 §工作方式.2` 严格筛选最能代表当前模型的订阅剩余额度摘要：
  * - 仅取确认适用于当前模型的「公共窗口 ∪ 精确命中 `applicableModelIds` 的分组窗口」；
@@ -452,7 +610,7 @@ export function selectRepresentativeQuotaSummary(params: {
     return { kind: 'inspect_groups', label: ut('usage.helpers.representative.inspectGroups'), planLabel };
   }
 
-  const normModel = (modelId ?? '').trim().toLowerCase();
+  const { bareLower: normModel, candidates: modelCandidates } = extractBareModelCandidates(modelId);
   const publicWindows: QuotaWindowDto[] = [];
   const groupedWindows: QuotaWindowDto[] = [];
   for (const w of snapshot.windows) {
@@ -464,26 +622,34 @@ export function selectRepresentativeQuotaSummary(params: {
     }
   }
 
-  let matchedGrouped = normModel
-    ? groupedWindows.filter((w) =>
-        w.applicableModelIds.some((id) => id.trim().toLowerCase() === normModel),
-      )
-    : [];
+  let matchedGrouped =
+    modelCandidates.size > 0
+      ? groupedWindows.filter((w) =>
+          w.applicableModelIds.some((id) => modelCandidates.has(id.trim().toLowerCase())),
+        )
+      : [];
 
   // Antigravity 分组匹配规则：若服务端未返回精确 applicableModelIds（或未精确命中），
-  // 只要当前模型匹配 Claude 就归入 Claude 额度组，否则一律归入 Gemini 额度组。
+  // 匹配 Claude/GPT 归入 Claude/GPT 额度组，其余一律归入 Gemini 额度组。
   const isAntigravity =
     snapshot.providerId.trim().toLowerCase() === 'antigravity' ||
     snapshot.harnessKind === 'HARNESS_KIND_ANTIGRAVITY';
   if (isAntigravity && groupedWindows.length > 0 && matchedGrouped.length === 0) {
-    const isClaudeGroup = (w: QuotaWindowDto) =>
-      `${w.groupId} ${w.scopeModel} ${w.label}`.toLowerCase().includes('claude');
+    const isClaudeOrGptGroup = (w: QuotaWindowDto) =>
+      /claude|gpt/i.test(`${w.groupId} ${w.scopeModel} ${w.label}`);
     const isGeminiGroup = (w: QuotaWindowDto) =>
-      `${w.groupId} ${w.scopeModel} ${w.label}`.toLowerCase().includes('gemini');
+      /gemini/i.test(`${w.groupId} ${w.scopeModel} ${w.label}`);
     const hasExplicitModelMap = groupedWindows.some((w) => w.applicableModelIds.length > 0);
     if (normModel) {
-      matchedGrouped = normModel.includes('claude')
-        ? groupedWindows.filter(isClaudeGroup)
+      const isClaudeOrGptModel =
+        normModel.includes('claude') ||
+        normModel.includes('sonnet') ||
+        normModel.includes('opus') ||
+        normModel.includes('haiku') ||
+        normModel.includes('gpt') ||
+        /\bo[134](?:-|$)/i.test(normModel);
+      matchedGrouped = isClaudeOrGptModel
+        ? groupedWindows.filter(isClaudeOrGptGroup)
         : groupedWindows.filter(isGeminiGroup);
     } else if (!hasExplicitModelMap) {
       matchedGrouped = groupedWindows.filter(isGeminiGroup);

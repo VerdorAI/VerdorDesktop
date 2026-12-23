@@ -347,7 +347,18 @@
     "manualConfirmLabel": "Save limit",
     "saving": "Saving…",
     "selectMatchingModel": "Match a model",
-    "compactContext": "Compact context"
+    "compactContext": "Compact context",
+    "unifiedAriaLabel": "Plan quota and context window",
+    "contextTitle": "Context",
+    "detailsToggle": "Details",
+    "thisSession": "This session",
+    "lastRequest": "Last request",
+    "tokensUnit": "{{count}} tokens",
+    "cacheHitRate": "Cache {{percent}}%",
+    "quotaSectionTitle": "Plan quota",
+    "quotaModeRemaining": "Left",
+    "quotaModeUsed": "Used",
+    "currentModelPoolBadge": "Active"
   },
   "continuationDock": {
     "defaultEmptyDraftSuggestion": "Please continue from where we left off.",
