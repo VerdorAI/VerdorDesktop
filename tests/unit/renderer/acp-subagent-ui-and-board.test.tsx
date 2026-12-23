@@ -1268,4 +1268,126 @@ describe('ACP SubAgent 分类、状态归约、时间线与实况看板协同', 
       '步骤 1/2：正在扫描 TypeScript 编译错误…',
     );
   });
+
+  it('外部 SubAgent 运行态实时展示且无论运行中或完成后均显示执行的 Harness 图标而非打勾', () => {
+    const parentSession = makeParentSession({
+      harnessKind: 'HARNESS_KIND_CLAUDE_CODE',
+      providerId: 'claude-code',
+      modelId: 'claude-sonnet-4-6',
+      turnStatus: 'TURN_STATUS_RUNNING',
+    });
+
+    // 1. 首次宣告无 state 字段或 state='in_progress' 时，活跃回合中必须视为 running 直接展现于看板（绝不折叠到已完成）
+    const liveView = {
+      ...createEmptySessionViewState(),
+      session: parentSession,
+      turnStatus: 'TURN_STATUS_RUNNING' as const,
+      externalSubagents: [
+        {
+          subagentId: 'claude-task:tu-1',
+          parentSubagentId: '',
+          parentToolCallId: 'tu-1',
+          recognitionTier: 'meta_transcript',
+          title: '代码库检索员',
+          description: '排查实时看板渲染链路',
+          state: '',
+          canCancel: false,
+          cwd: '/repo/main',
+          createdUnixMs: 1_765_000_000_000,
+          updatedUnixMs: 1_765_000_005_000,
+          activities: [],
+          items: [],
+          latestText: '',
+        },
+      ],
+    };
+    const liveSnap = selectLiveOverviewSnapshot({
+      view: liveView,
+      now: 1_765_000_010_000,
+    });
+    expect(liveSnap.agentsAndWatchers.subAgents).toHaveLength(1);
+    expect(liveSnap.agentsAndWatchers.subAgents[0]).toMatchObject({
+      status: 'running',
+      harnessKind: 'HARNESS_KIND_CLAUDE_CODE',
+      providerId: 'claude-code',
+    });
+    const liveHtml = renderToStaticMarkup(
+      React.createElement(AgentsCard, { agents: liveSnap.agentsAndWatchers }),
+    );
+    expect(liveHtml).toContain('代码库检索员');
+    expect(liveHtml).toContain('data-brand-id="claudecode"');
+    expect(liveHtml).not.toContain('data-slot="board-completed"');
+
+    // 2. 子代理完成后仍保留执行的 Harness 图标（claudecode），严禁降级成打勾图标（lucide-check）
+    const doneView = {
+      ...liveView,
+      turnStatus: 'TURN_STATUS_COMPLETED' as const,
+      externalSubagents: [
+        {
+          ...liveView.externalSubagents[0],
+          state: 'idle',
+        },
+      ],
+    };
+    const doneSnap = selectLiveOverviewSnapshot({
+      view: doneView,
+      now: 1_765_000_020_000,
+    });
+    expect(doneSnap.agentsAndWatchers.subAgents[0]).toMatchObject({
+      status: 'done',
+      harnessKind: 'HARNESS_KIND_CLAUDE_CODE',
+      providerId: 'claude-code',
+    });
+    // 直接渲染已完成的单行（展开态下不走 BoardCompleted 懒挂载以核验实际图标节点）
+    const doneRowAgents = {
+      ...doneSnap.agentsAndWatchers,
+      subAgents: [{ ...doneSnap.agentsAndWatchers.subAgents[0], status: 'running' as const }],
+    };
+    const runningBrandHtml = renderToStaticMarkup(
+      React.createElement(AgentsCard, { agents: doneRowAgents }),
+    );
+    expect(runningBrandHtml).toContain('data-brand-id="claudecode"');
+    expect(runningBrandHtml).not.toContain('lucide-check');
+
+    // 3. 纯 L3 tool_delegate 在 Claude/Antigravity 会话下同样继承父 Harness 图标，且无 Harness 信息时已完成也退回 Bot 而非打勾
+    const delegateTool: ToolCallTimelineItem = {
+      id: 'tool-tc-agy-1',
+      kind: 'tool_call',
+      turnId: 'turn-1',
+      toolCallId: 'tc-agy-1',
+      toolName: 'invoke_subagent',
+      inputJson: JSON.stringify({ Role: '调研员', TypeName: 'research', Prompt: '分析设计稿' }),
+      output: '',
+      isError: false,
+      status: 'running',
+      timestampUnixMs: 1_765_000_000_000,
+      activity: classifyActivityStep(
+        'invoke_subagent',
+        JSON.stringify({ Role: '调研员', TypeName: 'research', Prompt: '分析设计稿' }),
+      ),
+    };
+    const agySnap = selectLiveOverviewSnapshot({
+      view: {
+        ...createEmptySessionViewState(),
+        session: makeParentSession({
+          harnessKind: 'HARNESS_KIND_ANTIGRAVITY',
+          providerId: 'antigravity',
+        }),
+        turnStatus: 'TURN_STATUS_RUNNING',
+        items: [delegateTool],
+      },
+      now: 1_765_000_008_000,
+    });
+    expect(agySnap.agentsAndWatchers.subAgents[0]).toMatchObject({
+      kind: 'tool_delegate',
+      status: 'running',
+      harnessKind: 'HARNESS_KIND_ANTIGRAVITY',
+      providerId: 'antigravity',
+    });
+    const agyHtml = renderToStaticMarkup(
+      React.createElement(AgentsCard, { agents: agySnap.agentsAndWatchers }),
+    );
+    expect(agyHtml).toContain('data-brand-id="antigravity"');
+    expect(agyHtml).not.toContain('lucide-check');
+  });
 });

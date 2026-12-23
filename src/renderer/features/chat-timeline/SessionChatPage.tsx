@@ -382,7 +382,13 @@ export function SessionChatPage({
   const releaseSessionControl = useSessionStore((s) => s.releaseSessionControl);
   const sessions = useSessionStore((s) => s.sessions);
   const sessionItems = useSessionStore((s) => s.view.items);
-  const externalSubagents = useSessionStore((s) => s.view.externalSubagents);
+  // 仅订阅稳定的子代理 ID 指纹串，防止子代理流式输出期间 50fps 触发整页重渲染并饿死看板并发更新。
+  const externalSubagentIdsKey = useSessionStore((s) =>
+    s.view.externalSubagents
+      .map((ext) => ext.subagentId)
+      .filter(Boolean)
+      .join('\u0000'),
+  );
   const loadingSnapshot = useSessionStore((s) => s.loadingSnapshot);
   const committedTurns = useSessionStore((s) => s.committedTurns);
   // BUG 0100: 严禁在页面顶层订阅高频 50fps 变化的 s.activeTurn 对象，仅订阅低频标量切片。
@@ -453,8 +459,10 @@ export function SessionChatPage({
 
   React.useEffect(() => {
     const currentIds = new Set<string>();
-    for (const ext of externalSubagents) {
-      if (ext.subagentId) currentIds.add(`ext:${ext.subagentId}`);
+    if (externalSubagentIdsKey) {
+      for (const id of externalSubagentIdsKey.split('\u0000')) {
+        if (id) currentIds.add(`ext:${id}`);
+      }
     }
     for (const sub of subSessionsForCurrent ?? []) {
       if (sub.sessionId) currentIds.add(`sub:${sub.sessionId}`);
@@ -492,7 +500,7 @@ export function SessionChatPage({
     if (hasNewSubagent) {
       useUiStore.getState().revealBoardForSubagent();
     }
-  }, [externalSubagents, loadingSnapshot, sessionItems, sessionKey, subSessionsForCurrent]);
+  }, [externalSubagentIdsKey, loadingSnapshot, sessionItems, sessionKey, subSessionsForCurrent]);
   const sessionFocusRoot = React.useMemo(
     () => resolveSessionFocusWorkspaceRoot(sessionSummary, projectsById, activeMountIdBySession),
     [activeMountIdBySession, projectsById, sessionSummary],

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { AnimatePresence, m } from 'motion/react';
-import { Bot, Check, Radar, Square } from 'lucide-react';
+import { Bot, Radar, Square } from 'lucide-react';
 import { HarnessBrandIcon } from '@/components/icons/HarnessBrandIcons';
 import type { LiveOverviewSnapshot, LiveSubAgentItem } from '@/entities/live-overview';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
@@ -104,9 +104,14 @@ function AgentRow({ agent, activeSubagentId, onFocusSession, onInspectSubagent,
         status={agent.status}
         label={t(statusLabelKey[agent.status])}
         time={agent.elapsedLabel}
-        icon={agent.harnessKind && agent.harnessKind !== 'HARNESS_KIND_UNSPECIFIED'
-          ? <HarnessBrandIcon kind={agent.harnessKind} providerId={agent.providerId} size={15} />
-          : agent.status === 'done' ? <Check size={15} /> : <Bot size={15} />}
+        icon={
+          (agent.harnessKind && agent.harnessKind !== 'HARNESS_KIND_UNSPECIFIED') ||
+          Boolean(agent.providerId?.trim()) ? (
+            <HarnessBrandIcon kind={agent.harnessKind} providerId={agent.providerId} size={15} />
+          ) : (
+            <Bot size={15} />
+          )
+        }
         slot={sessionId ? 'subsession-focus-btn' : 'subagent-inspect-btn'}
         openLabel={sessionId ? t('board.agents.viewProcess') : t('board.agents.inspect')}
         onOpen={sessionId || inspectId ? activate : undefined}

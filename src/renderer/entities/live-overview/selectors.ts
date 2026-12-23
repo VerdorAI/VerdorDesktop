@@ -380,7 +380,23 @@ export function selectLiveOverviewSnapshot(input: LiveOverviewInput): LiveOvervi
   const branch = gitStatus?.branch || session?.worktreeBranch || view.currentRepoContext?.branch || '';
   const workspaceRoleLabel = session?.worktreePath ? '工作树' : '主工作区';
   const activeSessionId = session?.sessionId;
+  const parentHarnessKind =
+    session?.harnessKind && session.harnessKind !== 'HARNESS_KIND_UNSPECIFIED'
+      ? session.harnessKind
+      : undefined;
+  const parentProviderId = (session?.providerId || '').trim() || undefined;
+  const parentModelId = (session?.modelId || '').trim() || undefined;
   const approvals = new Set(view.pendingApprovals.map((approval) => approval.toolCallId));
+  const toolByCallId = new Map<string, ToolCallTimelineItem>();
+  for (const item of view.items) {
+    if (item.kind === 'tool_call' && item.toolCallId) {
+      toolByCallId.set(item.toolCallId, item);
+    }
+  }
+  const isParentTurnSettled =
+    view.turnStatus === 'TURN_STATUS_COMPLETED' ||
+    view.turnStatus === 'TURN_STATUS_ABORTED' ||
+    view.turnStatus === 'TURN_STATUS_FAILED';
   const approvalOriginSessionIds = new Set(
     view.pendingApprovals
       .map((approval) => (approval.originSessionId || '').trim())
@@ -463,6 +479,7 @@ export function selectLiveOverviewSnapshot(input: LiveOverviewInput): LiveOvervi
     if (ext.parentToolCallId) {
       externalByParentToolCallId.set(ext.parentToolCallId, subId);
     }
+    const parentTool = ext.parentToolCallId ? toolByCallId.get(ext.parentToolCallId) : undefined;
     const rawState = (ext.state || '').trim().toLowerCase();
     const hasExtApproval =
       approvalSubagentIds.has(subId) ||
@@ -471,11 +488,22 @@ export function selectLiveOverviewSnapshot(input: LiveOverviewInput): LiveOvervi
     let status: LiveSubAgentItem['status'];
     if (hasExtApproval) {
       status = 'approval';
-    } else if (rawState === 'running') {
+    } else if (
+      rawState === 'running' ||
+      rawState === 'in_progress' ||
+      rawState === 'pending' ||
+      rawState === 'active' ||
+      rawState === 'starting' ||
+      (rawState === '' && (parentTool?.status === 'running' || !isParentTurnSettled))
+    ) {
       status = 'running';
-    } else if (rawState === 'cancelled') {
+    } else if (rawState === 'cancelled' || rawState === 'canceled') {
       status = 'cancelled';
-    } else if (rawState === 'failed' || rawState === 'error') {
+    } else if (
+      rawState === 'failed' ||
+      rawState === 'error' ||
+      (rawState === 'idle' && parentTool?.isError)
+    ) {
       status = 'failed';
     } else {
       status = 'done';
@@ -496,6 +524,9 @@ export function selectLiveOverviewSnapshot(input: LiveOverviewInput): LiveOvervi
       hint: latestActivity || desc,
       ...(desc ? { spawnPurpose: desc } : {}),
       isSubSession: false,
+      ...(parentHarnessKind ? { harnessKind: parentHarnessKind } : {}),
+      ...(parentProviderId ? { providerId: parentProviderId } : {}),
+      ...(parentModelId ? { modelId: parentModelId } : {}),
       canCancel: Boolean(ext.canCancel),
       activityCount: ext.activities.length,
       ...(latestActivity ? { latestActivity } : {}),
@@ -505,26 +536,22 @@ export function selectLiveOverviewSnapshot(input: LiveOverviewInput): LiveOvervi
     });
   }
 
-  const isParentTurnSettled =
-    view.turnStatus === 'TURN_STATUS_COMPLETED' ||
-    view.turnStatus === 'TURN_STATUS_ABORTED' ||
-    view.turnStatus === 'TURN_STATUS_FAILED';
-
   for (const item of view.items) {
     if (item.kind !== 'tool_call') continue;
     const name = item.toolName.toLowerCase();
+    const firstWordName = name.split(/\s+/)[0]?.replace(/[:;,]+$/, '') ?? name;
     const hint = item.activity.target;
     const isSubSessionTool =
       item.activity.verb === 'subsession' ||
       /(?:^|\.|__|:)(?:spawn_subsession|create_subsession|create_sub_session|sub_session)$/.test(
-        name,
+        firstWordName,
       );
     const isSubagentTool =
       isSubSessionTool ||
       item.activity.verb === 'subagent' ||
       Boolean(item.linkedSubagentId) ||
       /(?:^|\.|__|:)(?:invoke_subagent|spawn_agent|codebase_investigator|subagent|sub_agent|agent|task)$/.test(
-        name,
+        firstWordName,
       );
     if (isSubagentTool) {
       const result = toolArgs(item.output);
@@ -590,13 +617,21 @@ export function selectLiveOverviewSnapshot(input: LiveOverviewInput): LiveOvervi
         const mergedRole =
           linked.role && linked.role !== '子代理' ? linked.role : cleanRole || linked.role;
         const mergedPurpose = linked.spawnPurpose || promptText;
+        const mergedStatus: LiveSubAgentItem['status'] = approvals.has(item.toolCallId)
+          ? 'approval'
+          : linked.status === 'done' && item.status === 'running' && !isParentTurnSettled
+            ? 'running'
+            : linked.status;
         subAgents.set(key, {
           ...linked,
           role: mergedRole,
           ...(agentType ? { agentType } : {}),
           ...(mergedPurpose ? { spawnPurpose: mergedPurpose } : {}),
+          ...(!linked.harnessKind && parentHarnessKind ? { harnessKind: parentHarnessKind } : {}),
+          ...(!linked.providerId && parentProviderId ? { providerId: parentProviderId } : {}),
+          ...(subMeta?.model && !linked.modelId ? { modelId: subMeta.model } : {}),
           hint: linked.latestActivity || mergedPurpose || linked.hint,
-          status: approvals.has(item.toolCallId) ? 'approval' : linked.status,
+          status: mergedStatus,
         });
       } else if (!linked || approvals.has(item.toolCallId)) {
         // 针对进行中尚未返回 subsession_id 的 spawn_subsession 工具，若子会话列表已通过实时通知入驻则避免双影条目。
@@ -612,7 +647,7 @@ export function selectLiveOverviewSnapshot(input: LiveOverviewInput): LiveOvervi
         if (!duplicateLiveSubSession) {
           const isAsyncSpawnTool =
             /(?:^|\.|__|:)(?:invoke_subagent|spawn_agent|spawn_subsession|create_subsession|create_sub_session)$/.test(
-              name,
+              firstWordName,
             );
           const derivedStatus: LiveSubAgentItem['status'] = approvals.has(item.toolCallId)
             ? 'approval'
@@ -623,6 +658,15 @@ export function selectLiveOverviewSnapshot(input: LiveOverviewInput): LiveOvervi
                 : childId && isAsyncSpawnTool && !isParentTurnSettled
                   ? 'running'
                   : 'done';
+          const delegateProviderId =
+            (typeof args.provider_id === 'string' && args.provider_id.trim()) ||
+            (typeof args.harness_kind === 'string' && args.harness_kind.trim()) ||
+            parentProviderId;
+          const delegateHarnessKind =
+            typeof args.harness_kind === 'string' && args.harness_kind.trim()
+              ? undefined
+              : parentHarnessKind;
+          const delegateModelId = subMeta?.model || parentModelId;
           subAgents.set(key, {
             id: key,
             sessionId: isSubSessionTool ? childId || linked?.sessionId : linked?.sessionId,
@@ -630,6 +674,15 @@ export function selectLiveOverviewSnapshot(input: LiveOverviewInput): LiveOvervi
             ...(isSubSessionTool ? { isSubSession: true } : {}),
             role: linked?.role || cleanRole || (isSubSessionTool ? '子会话' : '子代理'),
             ...(agentType ? { agentType } : {}),
+            ...(linked?.harnessKind || delegateHarnessKind
+              ? { harnessKind: linked?.harnessKind ?? delegateHarnessKind }
+              : {}),
+            ...(linked?.providerId || delegateProviderId
+              ? { providerId: linked?.providerId ?? delegateProviderId }
+              : {}),
+            ...(linked?.modelId || delegateModelId
+              ? { modelId: linked?.modelId ?? delegateModelId }
+              : {}),
             status: derivedStatus,
             hint: promptText || hint,
             ...(promptText ? { spawnPurpose: promptText } : {}),

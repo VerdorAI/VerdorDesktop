@@ -10,7 +10,7 @@ import {
 import { useNavigate } from '@tanstack/react-router';
 import { m } from 'motion/react';
 import { useShallow } from 'zustand/react/shallow';
-import type { SessionViewState } from '@/entities/timeline';
+import type { ExternalSubagentState, SessionViewState } from '@/entities/timeline';
 import { selectLiveOverviewSnapshot } from '@/entities/live-overview';
 import { buildProviderCatalog } from '@/features/composer/providerCatalog';
 import { useTerminalTasks } from '@/features/terminal/useTerminalTasks';
@@ -47,6 +47,59 @@ import { ProjectContextCard } from './ProjectContextCard';
 import { TerminalsCard } from './TerminalsCard';
 
 const EMPTY_SESSION_TASKS: readonly BackgroundTaskSummary__Output[] = [];
+
+/**
+ * 判断两份外部子代理列表在看板展示维度上是否实质等价：
+ * - 运行期若仅发生 50fps 字符流（`latestText` / `updatedUnixMs`）增量，而子代理集合、状态、
+ *   标题与最新活动步未变，则复用旧引用，避免打断看板渲染或触发 React `useDeferredValue` 饥饿；
+ * - 一旦新增子代理、状态切换、标题/职责更新、新工具步骤出现或进入终态后正文更新，立即返回 `false` 同步刷新。
+ */
+function areBoardSubagentsEquivalent(
+  prev: readonly ExternalSubagentState[],
+  next: readonly ExternalSubagentState[],
+): boolean {
+  if (prev === next) return true;
+  if (prev.length !== next.length) return false;
+  for (let i = 0; i < prev.length; i += 1) {
+    const a = prev[i];
+    const b = next[i];
+    if (a === b) continue;
+    if (
+      a.subagentId !== b.subagentId ||
+      a.parentSubagentId !== b.parentSubagentId ||
+      a.parentToolCallId !== b.parentToolCallId ||
+      a.title !== b.title ||
+      a.description !== b.description ||
+      a.state !== b.state ||
+      a.canCancel !== b.canCancel ||
+      a.activities.length !== b.activities.length
+    ) {
+      return false;
+    }
+    const lastA = a.activities.length > 0 ? a.activities[a.activities.length - 1] : undefined;
+    const lastB = b.activities.length > 0 ? b.activities[b.activities.length - 1] : undefined;
+    if (
+      lastA?.id !== lastB?.id ||
+      lastA?.label !== lastB?.label ||
+      lastA?.status !== lastB?.status ||
+      lastA?.isError !== lastB?.isError
+    ) {
+      return false;
+    }
+    const rawState = (b.state || '').trim().toLowerCase();
+    const isStreamingState =
+      rawState === '' ||
+      rawState === 'running' ||
+      rawState === 'in_progress' ||
+      rawState === 'pending' ||
+      rawState === 'active' ||
+      rawState === 'starting';
+    if (!isStreamingState && a.latestText !== b.latestText) {
+      return false;
+    }
+  }
+  return true;
+}
 
 const KNOWN_PROVIDER_LABELS: Readonly<Record<string, string>> = Object.freeze({
   bamboo: 'Bamboo',
@@ -160,19 +213,37 @@ export const BoardCardsStack = React.memo(function BoardCardsStack({
   const navigate = useNavigate();
   const { workspaceRoot, canonicalRoot, sessionId } = useTerminalTasks();
   // BUG 0100: 严禁直接订阅整块 state.view，仅通过 useShallow 订阅看板真实消费的低频切片，
-  // 彻底阻断流式输出期间 50fps 全量重渲染。
-  const overviewView = useSessionStore(
+  // 彻底阻断流式输出期间 50fps 全量重渲染；外部子代理在选择器内完成结构等值去抖，
+  // 仅当子代理增删、状态切换或最新步骤改变时返回新引用（纯 50fps 字符流 0 重渲染），
+  // 并直接同步喂入看板快照，避免并发延迟被流式更新饿死直到终态才显现。
+  const stableExternalSubagentsRef = useRef<readonly ExternalSubagentState[]>([]);
+  const boardExternalSubagents = useSessionStore((state) => {
+    const next = state.view.externalSubagents;
+    if (areBoardSubagentsEquivalent(stableExternalSubagentsRef.current, next)) {
+      return stableExternalSubagentsRef.current;
+    }
+    stableExternalSubagentsRef.current = next;
+    return next;
+  });
+
+  const overviewBase = useSessionStore(
     useShallow((state) => ({
       session: state.view.session,
       currentRepoContext: state.view.currentRepoContext,
       pendingApprovals: state.view.pendingApprovals,
-      externalSubagents: state.view.externalSubagents,
       turnStatus: state.view.turnStatus,
       sessionUsage: state.view.sessionUsage,
       contextWindow: state.view.contextWindow,
       items: state.view.items,
       activeContinuation: state.view.activeContinuation,
     })),
+  );
+  const overviewView = useMemo(
+    () => ({
+      ...overviewBase,
+      externalSubagents: boardExternalSubagents,
+    }),
+    [boardExternalSubagents, overviewBase],
   );
   const activeSubagentId = useSessionStore((state) => state.activeSubagentId);
   const sessions = useSessionStore((state) => state.sessions);
@@ -214,12 +285,11 @@ export const BoardCardsStack = React.memo(function BoardCardsStack({
     [activeSessionId, isTopLevelSession, subSessionsByParentId],
   );
 
-  // 将看板快照所依赖的高频/大集合输入降级为并发可中断值：切换会话或流式更新时保留卡片原地平滑刷新，
-  // 绝不卸载卡片回退骨架占位或重播悬浮入场动画，同时避免大集合重算阻塞主线程。
-  const deferredOverviewView = useSafeDeferredValue(overviewView);
+  // 将看板快照所依赖的非子代理大集合输入降级为并发可中断值，切换会话时保留卡片原地平滑刷新；
+  // 会话核心视图（含已去抖的 externalSubagents 与 items）及 activeSubSessions 保持同步直通，
+  // 确保运行中的 SubAgent / SubSession 在启动首帧即可即时呈现，不被并发流式刷新饥饿延后至终态。
   const deferredGitStatus = useSafeDeferredValue(gitStatus);
   const deferredSessions = useSafeDeferredValue(sessions);
-  const deferredSubSessions = useSafeDeferredValue(activeSubSessions);
   const deferredTasks = useSafeDeferredValue(tasks);
   const deferredSessionTasks = useSafeDeferredValue(activeSessionTasks);
   const deferredBoardStatusItems = useSafeDeferredValue(boardStatusItems);
@@ -319,12 +389,12 @@ export const BoardCardsStack = React.memo(function BoardCardsStack({
   );
 
   const sessionWritable = useMemo(() => {
-    const activeSession = deferredOverviewView.session;
+    const activeSession = overviewView.session;
     const isArchived = Number(activeSession?.archivedUnixMs ?? 0) > 0;
     const isAiManaged =
       resolveEffectiveSessionControlMode(activeSession) === 'SESSION_CONTROL_MODE_AI_MANAGED';
     const continuationPhase = (
-      deferredOverviewView.activeContinuation?.phase ||
+      overviewView.activeContinuation?.phase ||
       activeSession?.continuationState ||
       ''
     )
@@ -334,28 +404,28 @@ export const BoardCardsStack = React.memo(function BoardCardsStack({
       continuationPhase === 'continuation_phase_reconcile_required' ||
       continuationPhase === 'reconcile_required';
     return !isArchived && !isAiManaged && !isReconcileRequired;
-  }, [deferredOverviewView.activeContinuation?.phase, deferredOverviewView.session]);
+  }, [overviewView.activeContinuation?.phase, overviewView.session]);
 
   const sessionProviderLabel = useMemo(
-    () => resolveSessionProviderLabel(deferredOverviewView.session, connection.harnesses),
-    [connection.harnesses, deferredOverviewView.session],
+    () => resolveSessionProviderLabel(overviewView.session, connection.harnesses),
+    [connection.harnesses, overviewView.session],
   );
 
   const snapshot = useMemo(
     () =>
       selectLiveOverviewSnapshot({
-        view: deferredOverviewView as unknown as SessionViewState,
+        view: overviewView as unknown as SessionViewState,
         contextPercent:
-          deferredOverviewView.contextWindow && deferredOverviewView.contextWindow.maxTokens > 0
-            ? (deferredOverviewView.contextWindow.usedTokens /
-                deferredOverviewView.contextWindow.maxTokens) *
+          overviewView.contextWindow && overviewView.contextWindow.maxTokens > 0
+            ? (overviewView.contextWindow.usedTokens /
+                overviewView.contextWindow.maxTokens) *
               100
             : undefined,
         workspaceRoot,
         taskWorkspaceRoot: canonicalRoot,
         gitStatus: deferredGitStatus,
         sessions: deferredSessions,
-        subSessions: deferredSubSessions,
+        subSessions: activeSubSessions,
         tasks: deferredTasks,
         sessionTasks: deferredSessionTasks,
         sessionId: activeSessionId || undefined,
@@ -370,12 +440,12 @@ export const BoardCardsStack = React.memo(function BoardCardsStack({
           (connection.status === 'connected' ? connection.transportLabel || t('board.connectedNode') : undefined),
       }),
     [
-      deferredOverviewView,
+      overviewView,
       workspaceRoot,
       canonicalRoot,
       deferredGitStatus,
       deferredSessions,
-      deferredSubSessions,
+      activeSubSessions,
       deferredTasks,
       deferredSessionTasks,
       activeSessionId,

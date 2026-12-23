@@ -121,7 +121,7 @@ export function isSubagentToolCall(
   if (DIRECT_SUBAGENT_TOOL_NAMES.has(firstBase)) {
     return true;
   }
-  if ((baseName === 'agent' || firstBase === 'agent') && hasSubagentInputHint(input)) {
+  if ((baseName === 'agent' || firstBase === 'agent') && (hasSubagentInputHint(input) || (toolName || '').trim() === 'Agent')) {
     return true;
   }
   return false;
