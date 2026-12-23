@@ -60,7 +60,7 @@ import {
 } from '@/features/usage';
 import { useConnectionStore } from '@/stores/connection.store';
 import { useUiStore } from '@/stores/ui.store';
-import { useUsageStore } from '@/stores/usage.store';
+import { clearUsageLocalCache, useUsageStore } from '@/stores/usage.store';
 
 const FIXED_NOW_MS = Date.UTC(2026, 11, 13, 10, 0, 0);
 
@@ -822,5 +822,80 @@ describe('UsageCanvas 整体双栏画布与旧版节点降级', () => {
     expect(html).toContain('data-slot="usage-unsupported-card"');
     expect(html).toContain('当前节点版本暂不支持用量总览，升级节点后即可查看');
     expect(html).not.toContain('data-slot="usage-error-card"');
+  });
+
+  it('首帧冷启动加载且无本地缓存时渲染加载骨架而非误报「暂无消耗记录」；命中前端缓存时首帧直出缓存卡片并伴随后台同步指示', () => {
+    useConnectionStore.setState({ activeNodeId: 'local-cold' });
+    useUsageStore.setState({
+      overview: null,
+      activeRange: '7d',
+      unsupportedByOldDaemon: false,
+      loading: true,
+      error: null,
+    });
+
+    const uncachedHtml = renderToStaticMarkup(
+      React.createElement(
+        LazyMotion,
+        { features: domAnimation },
+        React.createElement(UsageCanvas),
+      ),
+    );
+    expect(uncachedHtml).toContain('data-slot="usage-quota-loading-skeleton"');
+    expect(uncachedHtml).toContain('data-slot="usage-local-loading-skeleton"');
+    expect(uncachedHtml).not.toContain('所选时间范围内暂无每日消耗记录');
+    expect(uncachedHtml).not.toContain('所选时间范围内暂无模型消耗记录');
+
+    // 注入本地缓存后，即便内存 store.overview 仍为 null 且正在 loading，首帧也直接渲染缓存卡片与图表
+    const storageMap = new Map<string, string>();
+    const prevStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+    Object.defineProperty(globalThis, 'localStorage', {
+      configurable: true,
+      writable: true,
+      value: {
+        get length() {
+          return storageMap.size;
+        },
+        clear: () => storageMap.clear(),
+        getItem: (k: string) => (storageMap.has(k) ? storageMap.get(k)! : null),
+        key: (i: number) => Array.from(storageMap.keys())[i] ?? null,
+        removeItem: (k: string) => storageMap.delete(k),
+        setItem: (k: string, v: string) => storageMap.set(k, String(v)),
+      },
+    });
+    try {
+      storageMap.set(
+        'verdor.usage.cache.v1',
+        JSON.stringify({
+          'local-cold': {
+            overviewsByRange: { '7d': makeOverview() },
+            snapshotsByProvider: {},
+            detailsByKey: {},
+            updatedAtUnixMs: FIXED_NOW_MS,
+          },
+        }),
+      );
+
+      const cachedHtml = renderToStaticMarkup(
+        React.createElement(
+          LazyMotion,
+          { features: domAnimation },
+          React.createElement(UsageCanvas),
+        ),
+      );
+      expect(cachedHtml).toContain('data-slot="usage-syncing-spinner"');
+      expect(cachedHtml).toContain('Claude Code');
+      expect(cachedHtml).toContain('48.6M');
+      expect(cachedHtml).toContain('VerdorDesktop');
+      expect(cachedHtml).not.toContain('data-slot="usage-quota-loading-skeleton"');
+      expect(cachedHtml).not.toContain('所选时间范围内暂无每日消耗记录');
+    } finally {
+      clearUsageLocalCache();
+      if (prevStorage) {
+        Object.defineProperty(globalThis, 'localStorage', prevStorage);
+      } else {
+        delete (globalThis as Record<string, unknown>).localStorage;
+      }
+    }
   });
 });

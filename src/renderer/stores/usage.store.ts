@@ -43,6 +43,19 @@ export const QUOTA_OPEN_AUTO_REFRESH_AGE_MS = 5 * 60 * 1000;
 /** 手动点击刷新额度的最小冷却间隔（1 分钟；遇上游 429 退避时以服务端更长冷却为准）。 */
 export const QUOTA_MANUAL_REFRESH_COOLDOWN_MS = 60 * 1000;
 
+const USAGE_LOCAL_CACHE_STORAGE_KEY = 'verdor.usage.cache.v1';
+const MAX_CACHED_USAGE_NODES = 6;
+const MAX_CACHED_DETAILS_PER_NODE = 12;
+
+interface CachedNodeUsageBundle {
+  readonly overviewsByRange: Partial<Record<UsageTimeRangeKey, UsageOverviewDto>>;
+  readonly snapshotsByProvider: Record<string, ProviderQuotaSnapshotDto>;
+  readonly detailsByKey: Record<string, ProviderUsageDetailDto>;
+  readonly updatedAtUnixMs: number;
+}
+
+type UsageLocalCacheMap = Record<string, CachedNodeUsageBundle>;
+
 /** 每日趋势图指标切换键。 */
 export type UsageChartMetric = 'tokens' | 'cost';
 
@@ -99,6 +112,8 @@ export interface UsageStoreState {
   setActiveRange: (range: UsageTimeRangeKey) => void;
   setChartMetric: (metric: UsageChartMetric) => void;
   setSelectedProviderId: (providerIdOrScopeKey: string | null) => void;
+  /** 从前端本地持久化缓存即时恢复指定节点与时间范围的用量快照（SWR 首帧防闪白）。 */
+  hydrateFromCache: (overrideRange?: UsageTimeRangeKey, overrideNodeKey?: string) => boolean;
   loadOverview: (overrideRange?: UsageTimeRangeKey) => Promise<UsageOverviewDto | null>;
   refreshQuota: (
     providerId?: string,
@@ -195,16 +210,214 @@ export function buildQuotaAlertsMap(
 }
 
 // ==============================
-// 私有代次计数器与异常工具
+// 私有代次计数器、本地 SWR 持久化缓存与异常工具
 // ==============================
 
 let overviewGen = 0;
 let detailGen = 0;
 let storeResetGen = 0;
+let loadedNodeKey = '';
 
 function resolveNodeKey(): string {
   const conn = useConnectionStore.getState();
   return conn.activeNodeId || conn.connection.endpointAddress || 'default';
+}
+
+function normalizeUsageNodeKey(nodeKey?: string | null): string {
+  const trimmed = (nodeKey ?? '').trim();
+  return trimmed || 'default';
+}
+
+function makeDetailCacheKey(range: UsageTimeRangeKey, scopeKey: string): string {
+  return `${range}::${scopeKey.trim().toLowerCase()}`;
+}
+
+function readUsageLocalCacheMap(): UsageLocalCacheMap {
+  try {
+    const storage = globalThis.localStorage;
+    if (!storage) return {};
+    const raw = storage.getItem(USAGE_LOCAL_CACHE_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    return parsed as UsageLocalCacheMap;
+  } catch {
+    return {};
+  }
+}
+
+function writeUsageLocalCacheMap(map: UsageLocalCacheMap): void {
+  try {
+    const storage = globalThis.localStorage;
+    if (!storage) return;
+    const entries = Object.entries(map);
+    let toSave: UsageLocalCacheMap = map;
+    if (entries.length > MAX_CACHED_USAGE_NODES) {
+      entries.sort((a, b) => (b[1]?.updatedAtUnixMs ?? 0) - (a[1]?.updatedAtUnixMs ?? 0));
+      toSave = Object.fromEntries(entries.slice(0, MAX_CACHED_USAGE_NODES));
+    }
+    if (Object.keys(toSave).length === 0) {
+      storage.removeItem?.(USAGE_LOCAL_CACHE_STORAGE_KEY);
+      return;
+    }
+    storage.setItem(USAGE_LOCAL_CACHE_STORAGE_KEY, JSON.stringify(toSave));
+  } catch {
+    // 忽略无 DOM / 隐私模式 / 配额超限等存储受限环境
+  }
+}
+
+function readNormalizedNodeBundle(nodeKey: string): CachedNodeUsageBundle | null {
+  const key = normalizeUsageNodeKey(nodeKey);
+  const map = readUsageLocalCacheMap();
+  const raw = map[key];
+  if (!raw || typeof raw !== 'object') return null;
+
+  const overviewsByRange: Partial<Record<UsageTimeRangeKey, UsageOverviewDto>> = {};
+  if (raw.overviewsByRange && typeof raw.overviewsByRange === 'object') {
+    for (const r of ['7d', '30d', 'all'] as const) {
+      const candidate = raw.overviewsByRange[r];
+      if (candidate && typeof candidate === 'object') {
+        overviewsByRange[r] = normalizeUsageOverview(candidate);
+      }
+    }
+  }
+
+  const snapshotsByProvider: Record<string, ProviderQuotaSnapshotDto> = {};
+  if (raw.snapshotsByProvider && typeof raw.snapshotsByProvider === 'object') {
+    for (const [scopeKey, snap] of Object.entries(raw.snapshotsByProvider)) {
+      if (!scopeKey || !snap || typeof snap !== 'object') continue;
+      // 复用 normalizeUsageOverview 内部同源归一化语义通过单元素数组安全恢复快照字段
+      const norm = normalizeUsageOverview({ providers: [snap] }).providers[0];
+      if (norm && norm.providerId) {
+        snapshotsByProvider[accountScopeKey(norm.providerId, norm.accountId)] = norm;
+      }
+    }
+  }
+  for (const ov of Object.values(overviewsByRange)) {
+    if (!ov) continue;
+    for (const snap of ov.providers) {
+      const sk = accountScopeKey(snap.providerId, snap.accountId);
+      if (sk && !snapshotsByProvider[sk]) {
+        snapshotsByProvider[sk] = snap;
+      }
+    }
+  }
+
+  const detailsByKey: Record<string, ProviderUsageDetailDto> = {};
+  if (raw.detailsByKey && typeof raw.detailsByKey === 'object') {
+    for (const [dKey, detail] of Object.entries(raw.detailsByKey)) {
+      if (!dKey || !detail || typeof detail !== 'object') continue;
+      detailsByKey[dKey] = normalizeProviderUsageDetail(detail);
+    }
+  }
+
+  return {
+    overviewsByRange,
+    snapshotsByProvider,
+    detailsByKey,
+    updatedAtUnixMs:
+      typeof raw.updatedAtUnixMs === 'number' && Number.isFinite(raw.updatedAtUnixMs)
+        ? raw.updatedAtUnixMs
+        : 0,
+  };
+}
+
+function updateNodeUsageCache(
+  nodeKey: string,
+  updater: (prev: CachedNodeUsageBundle) => CachedNodeUsageBundle | null,
+): void {
+  try {
+    if (!globalThis.localStorage) return;
+  } catch {
+    return;
+  }
+  const key = normalizeUsageNodeKey(nodeKey);
+  const map = readUsageLocalCacheMap();
+  const prev: CachedNodeUsageBundle = readNormalizedNodeBundle(key) ?? {
+    overviewsByRange: {},
+    snapshotsByProvider: {},
+    detailsByKey: {},
+    updatedAtUnixMs: 0,
+  };
+  const next = updater(prev);
+  if (!next) {
+    if (key in map) {
+      delete map[key];
+      writeUsageLocalCacheMap(map);
+    }
+    return;
+  }
+  const detailKeys = Object.keys(next.detailsByKey);
+  let trimmedDetails = next.detailsByKey;
+  if (detailKeys.length > MAX_CACHED_DETAILS_PER_NODE) {
+    const keepKeys = detailKeys.slice(detailKeys.length - MAX_CACHED_DETAILS_PER_NODE);
+    trimmedDetails = {};
+    for (const k of keepKeys) {
+      trimmedDetails[k] = next.detailsByKey[k]!;
+    }
+  }
+  map[key] = {
+    ...next,
+    detailsByKey: trimmedDetails,
+    updatedAtUnixMs: Date.now(),
+  };
+  writeUsageLocalCacheMap(map);
+}
+
+/**
+ * 读取指定节点与时间范围的前端本地缓存用量总览（无缓存或存储不可用时返回 `null`）。
+ */
+export function readCachedUsageOverview(
+  nodeKey: string,
+  range: UsageTimeRangeKey,
+): UsageOverviewDto | null {
+  const bundle = readNormalizedNodeBundle(nodeKey);
+  return bundle?.overviewsByRange[range] ?? null;
+}
+
+/**
+ * 读取指定节点的前端本地缓存单助手详情（无缓存或存储不可用时返回 `null`）。
+ */
+export function readCachedProviderUsageDetail(
+  nodeKey: string,
+  range: UsageTimeRangeKey,
+  providerIdOrScopeKey: string,
+): ProviderUsageDetailDto | null {
+  const trimmed = providerIdOrScopeKey.trim();
+  if (!trimmed) return null;
+  const bundle = readNormalizedNodeBundle(nodeKey);
+  if (!bundle) return null;
+  const parsed = parseUsageScopeKey(trimmed);
+  const scopeKey = trimmed.includes('@')
+    ? accountScopeKey(parsed.providerId, parsed.accountId)
+    : parsed.providerId;
+  return (
+    bundle.detailsByKey[makeDetailCacheKey(range, scopeKey)] ??
+    bundle.detailsByKey[makeDetailCacheKey(range, trimmed)] ??
+    null
+  );
+}
+
+/**
+ * 清除指定节点（省略时清除全部节点）的前端本地用量缓存。
+ */
+export function clearUsageLocalCache(nodeKey?: string): void {
+  try {
+    const storage = globalThis.localStorage;
+    if (!storage) return;
+    if (!nodeKey) {
+      storage.removeItem?.(USAGE_LOCAL_CACHE_STORAGE_KEY);
+      return;
+    }
+    const key = normalizeUsageNodeKey(nodeKey);
+    const map = readUsageLocalCacheMap();
+    if (key in map) {
+      delete map[key];
+      writeUsageLocalCacheMap(map);
+    }
+  } catch {
+    // 忽略存储异常
+  }
 }
 
 function isUnimplementedError(error: unknown): boolean {
@@ -306,6 +519,60 @@ export const useUsageStore = create<UsageStoreState>((set, get) => ({
     set({ selectedProviderId: trimmed, detailError: null });
   },
 
+  hydrateFromCache: (overrideRange, overrideNodeKey) => {
+    const range = overrideRange ?? get().activeRange;
+    const nodeKey = normalizeUsageNodeKey(overrideNodeKey ?? resolveNodeKey());
+    const bundle = readNormalizedNodeBundle(nodeKey);
+    if (!bundle) return false;
+
+    const cachedOverview = bundle.overviewsByRange[range] ?? null;
+    const hasSnapshots = Object.keys(bundle.snapshotsByProvider).length > 0;
+    if (!cachedOverview && !hasSnapshots) return false;
+
+    const sameNode = loadedNodeKey === nodeKey;
+    loadedNodeKey = nodeKey;
+    set((prev) => {
+      const nextSnapshots: Record<string, ProviderQuotaSnapshotDto> = {
+        ...bundle.snapshotsByProvider,
+        ...(sameNode ? prev.snapshotsByProvider : {}),
+      };
+      if (cachedOverview) {
+        for (const snap of cachedOverview.providers) {
+          const sk = accountScopeKey(snap.providerId, snap.accountId);
+          if (sk && !nextSnapshots[sk]) {
+            nextSnapshots[sk] = snap;
+          }
+        }
+      }
+      const nextDetails: Record<string, ProviderUsageDetailDto> = sameNode
+        ? { ...prev.detailByProvider }
+        : {};
+      const rangePrefix = `${range}::`;
+      for (const [dKey, detail] of Object.entries(bundle.detailsByKey)) {
+        if (!dKey.startsWith(rangePrefix)) continue;
+        const scopeKey = dKey.slice(rangePrefix.length);
+        if (scopeKey && !nextDetails[scopeKey]) {
+          nextDetails[scopeKey] = detail;
+        }
+      }
+      const alertSource = cachedOverview
+        ? cachedOverview.providers
+        : Object.values(nextSnapshots);
+      return {
+        activeRange: range,
+        overview: cachedOverview ?? (sameNode ? prev.overview : null),
+        snapshotsByProvider: nextSnapshots,
+        detailByProvider: nextDetails,
+        quotaAlertsByProvider:
+          alertSource.length > 0
+            ? buildQuotaAlertsMap(alertSource)
+            : prev.quotaAlertsByProvider,
+        unsupportedByOldDaemon: false,
+      };
+    });
+    return true;
+  },
+
   loadOverview: async (overrideRange) => {
     const range = overrideRange ?? get().activeRange;
     const client = getVerdorClient();
@@ -330,7 +597,44 @@ export const useUsageStore = create<UsageStoreState>((set, get) => ({
 
     const gen = ++overviewGen;
     const expectedNode = resolveNodeKey();
-    set({ activeRange: range, loading: true, error: null });
+    const cachedBundle = readNormalizedNodeBundle(expectedNode);
+    const cachedOverview = cachedBundle?.overviewsByRange[range] ?? null;
+    const isSameLoadedNode = loadedNodeKey === expectedNode;
+
+    set((prev) => {
+      const nextOverview = cachedOverview ?? (isSameLoadedNode ? prev.overview : null);
+      const nextSnapshots: Record<string, ProviderQuotaSnapshotDto> = {
+        ...(cachedBundle?.snapshotsByProvider ?? {}),
+        ...(isSameLoadedNode ? prev.snapshotsByProvider : {}),
+      };
+      if (nextOverview) {
+        for (const snap of nextOverview.providers) {
+          const sk = accountScopeKey(snap.providerId, snap.accountId);
+          if (sk && !nextSnapshots[sk]) {
+            nextSnapshots[sk] = snap;
+          }
+        }
+      }
+      const nextAlerts = cachedOverview
+        ? buildQuotaAlertsMap(cachedOverview.providers)
+        : !isSameLoadedNode && cachedBundle
+          ? buildQuotaAlertsMap(Object.values(nextSnapshots))
+          : isSameLoadedNode
+            ? prev.quotaAlertsByProvider
+            : {};
+      return {
+        activeRange: range,
+        overview: nextOverview,
+        snapshotsByProvider: nextSnapshots,
+        quotaAlertsByProvider: nextAlerts,
+        loading: true,
+        error: null,
+        ...(cachedOverview ? { unsupportedByOldDaemon: false } : {}),
+      };
+    });
+    if (cachedOverview || (cachedBundle && Object.keys(cachedBundle.snapshotsByProvider).length > 0)) {
+      loadedNodeKey = expectedNode;
+    }
 
     try {
       const raw = await invoke({
@@ -342,9 +646,10 @@ export const useUsageStore = create<UsageStoreState>((set, get) => ({
       }
       const overview = normalizeUsageOverview(raw);
       const quotaAlertsByProvider = buildQuotaAlertsMap(overview.providers);
+      loadedNodeKey = expectedNode;
       set((prev) => {
         const nextSnapshots: Record<string, ProviderQuotaSnapshotDto> = {
-          ...prev.snapshotsByProvider,
+          ...(isSameLoadedNode ? prev.snapshotsByProvider : {}),
         };
         for (const snap of overview.providers) {
           const key = accountScopeKey(snap.providerId, snap.accountId);
@@ -359,12 +664,30 @@ export const useUsageStore = create<UsageStoreState>((set, get) => ({
           quotaAlertsByProvider,
         };
       });
+      updateNodeUsageCache(expectedNode, (prevCache) => {
+        const mergedSnaps: Record<string, ProviderQuotaSnapshotDto> = {
+          ...prevCache.snapshotsByProvider,
+        };
+        for (const snap of overview.providers) {
+          const sk = accountScopeKey(snap.providerId, snap.accountId);
+          if (sk) mergedSnaps[sk] = snap;
+        }
+        return {
+          ...prevCache,
+          overviewsByRange: {
+            ...prevCache.overviewsByRange,
+            [range]: overview,
+          },
+          snapshotsByProvider: mergedSnaps,
+        };
+      });
       return overview;
     } catch (err) {
       if (gen !== overviewGen || resolveNodeKey() !== expectedNode) {
         return null;
       }
       if (isUnimplementedError(err)) {
+        clearUsageLocalCache(expectedNode);
         set({
           overview: null,
           loading: false,
@@ -490,6 +813,46 @@ export const useUsageStore = create<UsageStoreState>((set, get) => ({
             : { refreshingAll: false }),
         };
       });
+      if (result.providers.length > 0) {
+        loadedNodeKey = expectedNode;
+        updateNodeUsageCache(expectedNode, (prevCache) => {
+          const nextSnaps: Record<string, ProviderQuotaSnapshotDto> = {
+            ...prevCache.snapshotsByProvider,
+          };
+          for (const snap of result.providers) {
+            const sk = accountScopeKey(snap.providerId, snap.accountId);
+            if (sk) nextSnaps[sk] = snap;
+          }
+          const nextOverviews: Partial<Record<UsageTimeRangeKey, UsageOverviewDto>> = {};
+          for (const r of ['7d', '30d', 'all'] as const) {
+            const ov = prevCache.overviewsByRange[r];
+            if (ov) {
+              nextOverviews[r] = {
+                ...ov,
+                providers: mergeProviderSnapshots(ov.providers, result.providers),
+                generatedAtUnixMs: Date.now(),
+              };
+            }
+          }
+          const nextCachedDetails: Record<string, ProviderUsageDetailDto> = {
+            ...prevCache.detailsByKey,
+          };
+          for (const [dKey, detail] of Object.entries(prevCache.detailsByKey)) {
+            if (!detail.snapshot?.providerId) continue;
+            const snapScope = accountScopeKey(detail.snapshot.providerId, detail.snapshot.accountId);
+            const updatedSnap = nextSnaps[snapScope];
+            if (updatedSnap) {
+              nextCachedDetails[dKey] = { ...detail, snapshot: updatedSnap };
+            }
+          }
+          return {
+            ...prevCache,
+            overviewsByRange: nextOverviews,
+            snapshotsByProvider: nextSnaps,
+            detailsByKey: nextCachedDetails,
+          };
+        });
+      }
       return result;
     } catch (err) {
       if (myResetGen !== storeResetGen || resolveNodeKey() !== expectedNode) {
@@ -523,12 +886,36 @@ export const useUsageStore = create<UsageStoreState>((set, get) => ({
     const state = get();
     if (state.unsupportedByOldDaemon) return null;
 
-    const existing =
+    let existing =
       state.snapshotsByProvider[scopeKey] ??
       state.overview?.providers.find(
         (p) => accountScopeKey(p.providerId, p.accountId) === scopeKey,
       ) ??
       null;
+
+    if (!existing) {
+      const nodeKey = resolveNodeKey();
+      const cachedBundle = readNormalizedNodeBundle(nodeKey);
+      const cachedSnap = cachedBundle?.snapshotsByProvider[scopeKey] ?? null;
+      if (cachedSnap) {
+        existing = cachedSnap;
+        loadedNodeKey = nodeKey;
+        set((prev) => {
+          const alert = deriveProviderQuotaAlert(cachedSnap);
+          const nextAlerts = { ...prev.quotaAlertsByProvider };
+          if (alert) {
+            nextAlerts[scopeKey] = alert;
+          }
+          return {
+            snapshotsByProvider: {
+              ...prev.snapshotsByProvider,
+              [scopeKey]: cachedSnap,
+            },
+            quotaAlertsByProvider: nextAlerts,
+          };
+        });
+      }
+    }
 
     const force = Boolean(options?.force);
     const now = Date.now();
@@ -617,6 +1004,38 @@ export const useUsageStore = create<UsageStoreState>((set, get) => ({
         overview: nextOverview,
       };
     });
+
+    const nodeKey = resolveNodeKey();
+    updateNodeUsageCache(nodeKey, (prevCache) => {
+      const nextSnaps: Record<string, ProviderQuotaSnapshotDto> = {};
+      for (const [k, v] of Object.entries(prevCache.snapshotsByProvider)) {
+        if (!matchesTarget(k)) nextSnaps[k] = v;
+      }
+      const nextDetails: Record<string, ProviderUsageDetailDto> = {};
+      for (const [dKey, v] of Object.entries(prevCache.detailsByKey)) {
+        const sep = dKey.indexOf('::');
+        const scopePart = sep >= 0 ? dKey.slice(sep + 2) : dKey;
+        if (!matchesTarget(scopePart)) nextDetails[dKey] = v;
+      }
+      const nextOverviews: Partial<Record<UsageTimeRangeKey, UsageOverviewDto>> = {};
+      for (const r of ['7d', '30d', 'all'] as const) {
+        const ov = prevCache.overviewsByRange[r];
+        if (ov) {
+          nextOverviews[r] = {
+            ...ov,
+            providers: ov.providers.filter(
+              (p) => !matchesTarget(accountScopeKey(p.providerId, p.accountId)),
+            ),
+          };
+        }
+      }
+      return {
+        ...prevCache,
+        overviewsByRange: nextOverviews,
+        snapshotsByProvider: nextSnaps,
+        detailsByKey: nextDetails,
+      };
+    });
   },
 
   loadProviderDetail: async (providerIdOrScopeKey, overrideRange, explicitAccountId) => {
@@ -654,7 +1073,19 @@ export const useUsageStore = create<UsageStoreState>((set, get) => ({
 
     const gen = ++detailGen;
     const expectedNode = resolveNodeKey();
-    set({ detailLoadingProviderId: scopeKey, detailError: null });
+    const cachedDetail = readCachedProviderUsageDetail(expectedNode, range, scopeKey);
+    set((prev) => ({
+      detailLoadingProviderId: scopeKey,
+      detailError: null,
+      ...(cachedDetail
+        ? {
+            detailByProvider: {
+              ...prev.detailByProvider,
+              [scopeKey]: cachedDetail,
+            },
+          }
+        : {}),
+    }));
 
     try {
       const raw = await invoke({
@@ -667,6 +1098,7 @@ export const useUsageStore = create<UsageStoreState>((set, get) => ({
         return null;
       }
       const detail = normalizeProviderUsageDetail(raw);
+      loadedNodeKey = expectedNode;
       set((prev) => {
         const nextAlerts: Record<string, QuotaAlertEntry> = { ...prev.quotaAlertsByProvider };
         const nextSnapshots: Record<string, ProviderQuotaSnapshotDto> = {
@@ -702,6 +1134,32 @@ export const useUsageStore = create<UsageStoreState>((set, get) => ({
           detailLoadingProviderId: null,
           detailError: null,
           unsupportedByOldDaemon: false,
+        };
+      });
+      updateNodeUsageCache(expectedNode, (prevCache) => {
+        const nextSnaps = { ...prevCache.snapshotsByProvider };
+        const nextOverviews = { ...prevCache.overviewsByRange };
+        if (detail.snapshot?.providerId) {
+          const snapKey = accountScopeKey(detail.snapshot.providerId, detail.snapshot.accountId);
+          if (snapKey) nextSnaps[snapKey] = detail.snapshot;
+          for (const r of ['7d', '30d', 'all'] as const) {
+            const ov = nextOverviews[r];
+            if (ov) {
+              nextOverviews[r] = {
+                ...ov,
+                providers: mergeProviderSnapshots(ov.providers, [detail.snapshot]),
+              };
+            }
+          }
+        }
+        return {
+          ...prevCache,
+          overviewsByRange: nextOverviews,
+          snapshotsByProvider: nextSnaps,
+          detailsByKey: {
+            ...prevCache.detailsByKey,
+            [makeDetailCacheKey(range, scopeKey)]: detail,
+          },
         };
       });
       return detail;
@@ -793,6 +1251,7 @@ export const useUsageStore = create<UsageStoreState>((set, get) => ({
     overviewGen += 1;
     detailGen += 1;
     storeResetGen += 1;
+    loadedNodeKey = '';
     set({
       overview: null,
       activeRange: '7d',

@@ -24,7 +24,12 @@ import {
 import { normalizeNoticeFrame } from '@/platform/web/streams';
 import { INITIAL_CONNECTION_STATE, useConnectionStore } from '@/stores/connection.store';
 import { useSessionStore } from '@/stores/session.store';
-import { deriveQuotaAlertLevel, useUsageStore } from '@/stores/usage.store';
+import {
+  clearUsageLocalCache,
+  deriveQuotaAlertLevel,
+  readCachedUsageOverview,
+  useUsageStore,
+} from '@/stores/usage.store';
 
 function makeSnapshot(
   overrides: Partial<ProviderQuotaSnapshotDto> = {},
@@ -716,5 +721,144 @@ describe('useUsageStore 状态守卫、降级与实时预警', () => {
         expect.objectContaining({ providerId: 'claude-code', range: '30d' }),
       );
     });
+  });
+
+  it('前端本地 SWR 缓存：重置/重开后立即回显上次缓存数据，新回包到达后无缝同步更新且按节点与时间窗隔离', async () => {
+    const storageMap = new Map<string, string>();
+    const prevStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+    Object.defineProperty(globalThis, 'localStorage', {
+      configurable: true,
+      writable: true,
+      value: {
+        get length() {
+          return storageMap.size;
+        },
+        clear: () => storageMap.clear(),
+        getItem: (k: string) => (storageMap.has(k) ? storageMap.get(k)! : null),
+        key: (i: number) => Array.from(storageMap.keys())[i] ?? null,
+        removeItem: (k: string) => storageMap.delete(k),
+        setItem: (k: string, v: string) => storageMap.set(k, String(v)),
+      },
+    });
+
+    try {
+      setActiveNode('node-a');
+      const initial7d = makeOverview({
+        unsignedProviderCount: 2,
+        providers: [
+          makeSnapshot({
+            providerId: 'antigravity',
+            displayName: 'Google Antigravity',
+            windows: [
+              {
+                windowId: 'gemini:5h',
+                label: '5 小时',
+                scopeModel: 'Gemini',
+                usedPercent: 35,
+                windowDurationMins: 300,
+                resetsAtUnixMs: 1_750_000_000_000,
+                pacing: 'steady',
+                isPrimary: true,
+                usedValue: 35,
+                limitValue: 100,
+                unit: '%',
+                groupId: 'gemini',
+                applicableModelIds: [],
+                observedAtUnixMs: 1_749_990_000_000,
+              },
+            ],
+          }),
+        ],
+      });
+      const initial30d = makeOverview({ unsignedProviderCount: 5 });
+
+      setVerdorClientForTests({
+        getUsageOverview: vi.fn(async ({ range }: { range: string }) =>
+          range === '30d' ? initial30d : initial7d,
+        ),
+      } as unknown as VerdorClient);
+
+      await useUsageStore.getState().loadOverview('7d');
+      await useUsageStore.getState().loadOverview('30d');
+      expect(readCachedUsageOverview('node-a', '7d')?.unsignedProviderCount).toBe(2);
+      expect(readCachedUsageOverview('node-a', '30d')?.unsignedProviderCount).toBe(5);
+
+      // 模拟应用重开 / 重连导致内存态 reset，重新进入用量页发起异步刷新
+      useUsageStore.getState().reset();
+      expect(useUsageStore.getState().overview).toBeNull();
+
+      let resolveFresh!: (val: UsageOverviewDto) => void;
+      setVerdorClientForTests({
+        getUsageOverview: vi.fn(
+          () =>
+            new Promise<UsageOverviewDto>((resolve) => {
+              resolveFresh = resolve;
+            }),
+        ),
+      } as unknown as VerdorClient);
+
+      const inflight = useUsageStore.getState().loadOverview('7d');
+      // RPC 尚未返回时，已立即同步回显上次缓存的 overview 与 snapshotsByProvider，绝不闪空
+      expect(useUsageStore.getState().loading).toBe(true);
+      expect(useUsageStore.getState().overview?.unsignedProviderCount).toBe(2);
+      expect(useUsageStore.getState().snapshotsByProvider['antigravity']?.windows[0]?.usedPercent).toBe(35);
+
+      // 新回包到达后无缝替换为最新数据并更新本地缓存
+      const fresh7d = makeOverview({
+        unsignedProviderCount: 0,
+        providers: [
+          makeSnapshot({
+            providerId: 'antigravity',
+            displayName: 'Google Antigravity',
+            windows: [
+              {
+                windowId: 'gemini:5h',
+                label: '5 小时',
+                scopeModel: 'Gemini',
+                usedPercent: 48,
+                windowDurationMins: 300,
+                resetsAtUnixMs: 1_750_000_000_000,
+                pacing: 'steady',
+                isPrimary: true,
+                usedValue: 48,
+                limitValue: 100,
+                unit: '%',
+                groupId: 'gemini',
+                applicableModelIds: [],
+                observedAtUnixMs: 1_749_995_000_000,
+              },
+            ],
+          }),
+        ],
+      });
+      resolveFresh(fresh7d);
+      await inflight;
+
+      expect(useUsageStore.getState().loading).toBe(false);
+      expect(useUsageStore.getState().overview?.unsignedProviderCount).toBe(0);
+      expect(useUsageStore.getState().snapshotsByProvider['antigravity']?.windows[0]?.usedPercent).toBe(48);
+      expect(readCachedUsageOverview('node-a', '7d')?.providers[0]?.windows[0]?.usedPercent).toBe(48);
+
+      // 切换到尚未缓存的 node-b 时，绝不串用 node-a 的缓存数据
+      setActiveNode('node-b');
+      useUsageStore.getState().reset();
+      const pendingNodeB = useUsageStore.getState().loadOverview('7d');
+      expect(useUsageStore.getState().overview).toBeNull();
+      expect(useUsageStore.getState().snapshotsByProvider).toEqual({});
+      resolveFresh(makeOverview({ unsignedProviderCount: 9 }));
+      await pendingNodeB;
+
+      // 登出或账号切换 invalidateProvider 同步清除对应本地缓存，防止旧数字回显
+      setActiveNode('node-a');
+      useUsageStore.getState().invalidateProvider('antigravity');
+      expect(readCachedUsageOverview('node-a', '7d')?.providers).toEqual([]);
+    } finally {
+      clearUsageLocalCache();
+      if (prevStorage) {
+        Object.defineProperty(globalThis, 'localStorage', prevStorage);
+      } else {
+        delete (globalThis as Record<string, unknown>).localStorage;
+      }
+    }
   });
 });

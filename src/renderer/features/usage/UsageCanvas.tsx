@@ -43,7 +43,11 @@ import {
   RIGHT_BASE_CHAT_MIN_RESERVE,
   useUiStore,
 } from '@/stores/ui.store';
-import { useUsageStore } from '@/stores/usage.store';
+import {
+  readCachedProviderUsageDetail,
+  readCachedUsageOverview,
+  useUsageStore,
+} from '@/stores/usage.store';
 import { DailyTrendChart } from './DailyTrendChart';
 import { CompactLocalUsageCard, QuotaRingCard } from './QuotaRingCard';
 import { UsageRankings } from './UsageRankings';
@@ -384,7 +388,18 @@ export const UsageCanvas: React.FC = () => {
     SPRING_VELVET_DISMISS,
   );
 
-  const providers = overview?.providers ?? [];
+  const effectiveRange = routeRange ?? activeRange;
+  const cachedOverviewFallback = React.useMemo(
+    () =>
+      !overview && !unsupportedByOldDaemon
+        ? readCachedUsageOverview(nodeKey, effectiveRange)
+        : null,
+    [effectiveRange, nodeKey, overview, unsupportedByOldDaemon],
+  );
+  const displayOverview = overview ?? cachedOverviewFallback;
+  const isInitialUncachedLoading = loading && !displayOverview;
+
+  const providers = displayOverview?.providers ?? [];
   const { livePlan, localOrPayg } = React.useMemo(
     () => partitionProviderSnapshots(providers),
     [providers],
@@ -397,13 +412,13 @@ export const UsageCanvas: React.FC = () => {
         map[p.providerId] = p.displayName || p.providerId;
       }
     }
-    for (const row of overview?.topModels ?? []) {
+    for (const row of displayOverview?.topModels ?? []) {
       if (row.providerId && !map[row.providerId]) {
         map[row.providerId] = row.providerDisplayName || row.providerId;
       }
     }
     return map;
-  }, [overview?.topModels, providers]);
+  }, [displayOverview?.topModels, providers]);
 
   const latestFetchedAtMs = React.useMemo(() => {
     let latest = 0;
@@ -412,8 +427,8 @@ export const UsageCanvas: React.FC = () => {
         latest = p.fetchedAtUnixMs;
       }
     }
-    return latest || overview?.generatedAtUnixMs || 0;
-  }, [overview?.generatedAtUnixMs, providers]);
+    return latest || displayOverview?.generatedAtUnixMs || 0;
+  }, [displayOverview?.generatedAtUnixMs, providers]);
 
   const manualClickCooldownMs =
     lastManualRefreshMs > 0
@@ -475,7 +490,13 @@ export const UsageCanvas: React.FC = () => {
         : null,
     [providers, selectedProviderId],
   );
-  const selectedDetail = selectedProviderId ? detailByProvider[selectedProviderId] ?? null : null;
+  const selectedDetail = React.useMemo(() => {
+    if (!selectedProviderId) return null;
+    return (
+      detailByProvider[selectedProviderId] ??
+      readCachedProviderUsageDetail(nodeKey, effectiveRange, selectedProviderId)
+    );
+  }, [detailByProvider, effectiveRange, nodeKey, selectedProviderId]);
   const isSelectedRefreshing = Boolean(
     selectedProviderId && refreshingIds.includes(selectedProviderId),
   );
@@ -620,7 +641,7 @@ export const UsageCanvas: React.FC = () => {
                   </Button>
                 </div>
               </section>
-            ) : error && !overview ? (
+            ) : error && !displayOverview ? (
               <section
                 data-slot="usage-error-card"
                 className="flex flex-col items-center justify-center rounded-xl border border-border/75 bg-card px-6 py-10 text-center shadow-2xs"
@@ -655,8 +676,9 @@ export const UsageCanvas: React.FC = () => {
                       <h2 className="shrink-0 whitespace-nowrap text-[13.5px] font-medium text-foreground">
                         {t('usage.canvas.quotaSectionTitle')}
                       </h2>
-                      {loading && !overview ? (
+                      {loading ? (
                         <Loader2
+                          data-slot="usage-syncing-spinner"
                           className="size-3.5 animate-spin text-muted-foreground"
                           aria-hidden="true"
                         />
@@ -672,7 +694,24 @@ export const UsageCanvas: React.FC = () => {
                     ) : null}
                   </div>
 
-                  {providers.length === 0 && !loading ? (
+                  {isInitialUncachedLoading ? (
+                    <div
+                      data-slot="usage-quota-loading-skeleton"
+                      aria-busy="true"
+                      className="grid grid-cols-1 gap-3.5 @[580px]/usage:grid-cols-2 @[860px]/usage:grid-cols-3"
+                    >
+                      {[0, 1, 2].map((idx) => (
+                        <div
+                          key={idx}
+                          className="h-[146px] animate-pulse rounded-xl border border-border/60 bg-card/70 p-4"
+                        >
+                          <div className="h-4 w-28 rounded-sm bg-secondary/70" />
+                          <div className="mt-5 h-2.5 w-full rounded-full bg-secondary/55" />
+                          <div className="mt-3 h-2.5 w-3/4 rounded-full bg-secondary/45" />
+                        </div>
+                      ))}
+                    </div>
+                  ) : providers.length === 0 && !loading ? (
                     <div
                       data-slot="usage-empty-providers"
                       className="flex flex-col items-center justify-center rounded-xl border border-border/75 bg-card px-6 py-12 text-center shadow-2xs"
@@ -735,7 +774,7 @@ export const UsageCanvas: React.FC = () => {
                             <h3 className="text-[11.5px] font-medium text-muted-foreground">
                               {t('usage.canvas.localPaygTitle')}
                             </h3>
-                            {overview && overview.unsignedProviderCount > 0 ? (
+                            {displayOverview && displayOverview.unsignedProviderCount > 0 ? (
                               <button
                                 type="button"
                                 data-slot="usage-unsigned-providers-link"
@@ -743,7 +782,7 @@ export const UsageCanvas: React.FC = () => {
                                 className="inline-flex shrink-0 items-center whitespace-nowrap text-[11.5px] text-muted-foreground tx-fast hover:text-primary cursor-pointer"
                               >
                                 {t('usage.canvas.unsignedProvidersLink', {
-                                  count: overview.unsignedProviderCount,
+                                  count: displayOverview.unsignedProviderCount,
                                 })}
                               </button>
                             ) : null}
@@ -767,7 +806,7 @@ export const UsageCanvas: React.FC = () => {
                             })}
                           </div>
                         </div>
-                      ) : overview && overview.unsignedProviderCount > 0 ? (
+                      ) : displayOverview && displayOverview.unsignedProviderCount > 0 ? (
                         <div className="flex justify-end pt-0.5">
                           <button
                             type="button"
@@ -776,7 +815,7 @@ export const UsageCanvas: React.FC = () => {
                             className="inline-flex items-center whitespace-nowrap text-[11.5px] text-muted-foreground tx-fast hover:text-primary cursor-pointer"
                           >
                             {t('usage.canvas.unsignedProvidersLink', {
-                              count: overview.unsignedProviderCount,
+                              count: displayOverview.unsignedProviderCount,
                             })}
                           </button>
                         </div>
@@ -798,24 +837,56 @@ export const UsageCanvas: React.FC = () => {
                     </div>
                   </div>
 
-                  {/* 一体化 KPI + Token 构成带 + 每日双模丝绒趋势图 */}
-                  <DailyTrendChart
-                    summary={overview?.localSummary}
-                    buckets={overview?.dailyBuckets ?? []}
-                    metric={chartMetric}
-                    onChangeMetric={setChartMetric}
-                    providerNameMap={providerNameMap}
-                    selectedDayKey={selectedDayKey}
-                    onSelectDayKey={setSelectedDayKey}
-                  />
+                  {isInitialUncachedLoading ? (
+                    <div
+                      data-slot="usage-local-loading-skeleton"
+                      aria-busy="true"
+                      className="space-y-4"
+                    >
+                      <div className="h-[340px] animate-pulse rounded-xl border border-border/60 bg-card/70 p-5">
+                        <div className="grid grid-cols-2 gap-4 @[780px]/usage:grid-cols-4">
+                          {[0, 1, 2, 3].map((idx) => (
+                            <div key={idx} className="space-y-2">
+                              <div className="h-3 w-20 rounded-sm bg-secondary/65" />
+                              <div className="h-6 w-24 rounded-sm bg-secondary/50" />
+                            </div>
+                          ))}
+                        </div>
+                        <div className="mt-8 h-[210px] w-full rounded-lg bg-secondary/40" />
+                      </div>
+                      <div className="grid grid-cols-1 gap-4 @[720px]/usage:grid-cols-2">
+                        <div className="h-[196px] animate-pulse rounded-xl border border-border/60 bg-card/70 p-4.5">
+                          <div className="h-4 w-28 rounded-sm bg-secondary/65" />
+                          <div className="mt-4 h-[126px] rounded-lg bg-secondary/40" />
+                        </div>
+                        <div className="h-[196px] animate-pulse rounded-xl border border-border/60 bg-card/70 p-4.5">
+                          <div className="h-4 w-24 rounded-sm bg-secondary/65" />
+                          <div className="mt-4 h-[126px] rounded-lg bg-secondary/40" />
+                        </div>
+                      </div>
+                    </div>
+                  ) : (
+                    <>
+                      {/* 一体化 KPI + Token 构成带 + 每日双模丝绒趋势图 */}
+                      <DailyTrendChart
+                        summary={displayOverview?.localSummary}
+                        buckets={displayOverview?.dailyBuckets ?? []}
+                        metric={chartMetric}
+                        onChangeMetric={setChartMetric}
+                        providerNameMap={providerNameMap}
+                        selectedDayKey={selectedDayKey}
+                        onSelectDayKey={setSelectedDayKey}
+                      />
 
-                  {/* 双栏透视排行榜 */}
-                  <UsageRankings
-                    topModels={overview?.topModels ?? []}
-                    topProjects={overview?.topProjects ?? []}
-                    selectedProviderId={selectedProviderId}
-                    onSelectProvider={handleSelectProvider}
-                  />
+                      {/* 双栏透视排行榜 */}
+                      <UsageRankings
+                        topModels={displayOverview?.topModels ?? []}
+                        topProjects={displayOverview?.topProjects ?? []}
+                        selectedProviderId={selectedProviderId}
+                        onSelectProvider={handleSelectProvider}
+                      />
+                    </>
+                  )}
                 </section>
               </>
             )}
