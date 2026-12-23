@@ -394,6 +394,12 @@ export function sanitizePreferences(
   if (typeof input.webLinkPreviewEnabled === 'boolean') {
     sanitized.webLinkPreviewEnabled = input.webLinkPreviewEnabled;
   }
+  sanitized.artifactWebOfflineOnly =
+    typeof input.artifactWebOfflineOnly === 'boolean'
+      ? input.artifactWebOfflineOnly
+      : typeof defaults.artifactWebOfflineOnly === 'boolean'
+        ? defaults.artifactWebOfflineOnly
+        : false;
   if (input.boardCardOrder !== undefined) sanitized.boardCardOrder = normalizeBoardOrder(input.boardCardOrder);
   if (input.boardStatusLimit !== undefined) sanitized.boardStatusLimit = normalizeBoardLimit(input.boardStatusLimit);
   if (input.boardPlacement === 'embedded' || input.boardPlacement === 'floating') {
@@ -489,6 +495,7 @@ const VALID_MOTION_MODES = new Set<NonNullable<DesktopPreferences['motionMode']>
 const VALID_RIGHT_MODULES = new Set<RightSideModuleId>([
   'git',
   'files',
+  'artifacts',
   'board',
   'terminal',
   'browser',

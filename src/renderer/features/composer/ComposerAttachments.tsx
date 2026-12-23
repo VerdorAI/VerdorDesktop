@@ -32,6 +32,7 @@ import {
   type PendingReviewComment,
   type ReviewCommentsComposerQuote,
 } from '@/stores/workspace.store';
+import { isArtifactReviewComment } from '@/stores/workspace/helpers';
 import { formatAttachmentBytes } from './composerDraft';
 
 export { formatAttachmentBytes };
@@ -213,15 +214,22 @@ function AttachmentRow({ att, imageUnsupported, onRemoveExternalFile }: {
 }
 
 function formatQuoteReviewLocation(item: PendingReviewComment): string {
+  const artifactVerSuffix =
+    isArtifactReviewComment(item) && item.artifactVersion && item.artifactVersion > 0
+      ? ` · v${item.artifactVersion}`
+      : '';
   if (item.anchorKind === 'paragraph') {
     const startBlock = Math.max(1, item.startBlock ?? 1);
     const endBlock = Math.max(startBlock, item.endBlock ?? startBlock);
     const blockLabel = endBlock > startBlock ? `§${startBlock}–§${endBlock}` : `§${startBlock}`;
-    return `${item.filePath} · ${blockLabel}`;
+    return `${item.filePath}${artifactVerSuffix} · ${blockLabel}`;
+  }
+  if (isArtifactReviewComment(item) && !(item.startLine > 0)) {
+    return `${item.filePath}${artifactVerSuffix}`;
   }
   const lineLabel =
     item.endLine > item.startLine ? `L${item.startLine}–L${item.endLine}` : `L${item.startLine}`;
-  return `${item.filePath}:${lineLabel}`;
+  return `${item.filePath}${artifactVerSuffix}:${lineLabel}`;
 }
 
 function QuoteTray({
@@ -319,6 +327,8 @@ function QuoteTray({
                       <li
                         key={item.id}
                         data-slot="composer-review-quote-item"
+                        data-thread-id={item.threadId ?? undefined}
+                        data-target-kind={item.targetKind ?? undefined}
                         className="rounded-md border border-border/70 bg-card/90 px-2 py-1.5"
                       >
                         <div className="mb-0.5 flex items-center justify-between gap-2">

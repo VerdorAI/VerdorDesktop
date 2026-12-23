@@ -59,6 +59,10 @@ import {
   getProjectPathContextSnapshot,
   resolveWorkspacePathTarget,
 } from '@/stores/workspace/pathResolver';
+import {
+  ArtifactSessionCard,
+  extractArtifactSessionCardData,
+} from '@/features/right-side/artifacts/ArtifactSessionCard';
 import { useDetailToggle } from './timelineDisplay';
 import { DiffFlipCounter } from './DiffFlipCounter';
 
@@ -794,6 +798,50 @@ export const TimelineStep = React.memo(function TimelineStep({
               <span
                 data-slot="timeline-step-duration"
                 className="ml-auto shrink-0 text-[12px] text-muted-foreground/80 tabular"
+              >
+                {durationText}
+              </span>
+            ) : null}
+          </div>
+        </div>
+      </StepRoot>
+    );
+  }
+
+  // 分支 2.8：产物创建 / 更新 / 导入卡片（识别 verdor_artifact_{create,update,import}，提取失败回退原工具行）
+  const artifactCardData = extractArtifactSessionCardData(tool);
+  if (artifactCardData) {
+    const durationText = !isRunning ? formatDurationMs(tool.durationMs) : '';
+    return (
+      <StepRoot
+        {...motionProps}
+        role="listitem"
+        data-slot="timeline-step"
+        data-step-verb="artifact"
+        data-step-expandable="false"
+        className={cn('group flex', isSemanticRail ? 'flex-col' : 'gap-3', className)}
+      >
+        {!isSemanticRail ? (
+          <div className="flex w-5 shrink-0 flex-col items-center">
+            <div className="mt-[3px] flex size-5 items-center justify-center" aria-hidden="true">
+              {renderVerbIcon(verb, isRunning, tool.isError)}
+            </div>
+            {showConnector ? <div className="my-1 w-px flex-1 bg-border" /> : null}
+          </div>
+        ) : null}
+
+        <div className={cn('min-w-0 flex-1', !isSemanticRail && (showConnector ? 'pb-3.5' : 'pb-0.5'))}>
+          <div
+            data-step-running={isRunning ? 'true' : undefined}
+            className="flex min-w-0 flex-wrap items-center gap-2 py-0.5"
+          >
+            <ArtifactSessionCard data={artifactCardData} isRunning={isRunning} />
+            {waitingApprovalTag}
+            {approvalTag}
+            {durationText ? (
+              <span
+                data-slot="timeline-step-duration"
+                className="shrink-0 text-[11.5px] text-muted-foreground/80 tabular"
               >
                 {durationText}
               </span>

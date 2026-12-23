@@ -12,6 +12,7 @@ import { getActiveRendererLocale } from '@/i18n';
 import { resolveFontState, syncDocumentFonts } from '@/lib/fonts';
 import {
   INITIAL_AMBIENT_BACKGROUND_MODE,
+  INITIAL_ARTIFACT_WEB_OFFLINE_ONLY,
   INITIAL_TIMELINE_PREFERENCES,
   INITIAL_CODE_WRAP,
   INITIAL_FILES_TREE_COLLAPSED,
@@ -120,6 +121,7 @@ export const useUiStore = create<UiStoreState>((set, get, api) => ({
   markdownAutoSave: INITIAL_MARKDOWN_AUTO_SAVE,
   sourceAutoSave: INITIAL_SOURCE_AUTO_SAVE,
   filesTreeCollapsed: INITIAL_FILES_TREE_COLLAPSED,
+  artifactWebOfflineOnly: INITIAL_ARTIFACT_WEB_OFFLINE_ONLY,
   renderFrameRateMode: INITIAL_RENDER_FRAME_RATE_MODE,
   ambientBackgroundMode: INITIAL_AMBIENT_BACKGROUND_MODE,
   ...INITIAL_TIMELINE_PREFERENCES,
@@ -221,6 +223,7 @@ export const useUiStore = create<UiStoreState>((set, get, api) => ({
       markdownAutoSave: INITIAL_MARKDOWN_AUTO_SAVE,
       sourceAutoSave: INITIAL_SOURCE_AUTO_SAVE,
       filesTreeCollapsed: INITIAL_FILES_TREE_COLLAPSED,
+      artifactWebOfflineOnly: INITIAL_ARTIFACT_WEB_OFFLINE_ONLY,
       renderFrameRateMode: INITIAL_RENDER_FRAME_RATE_MODE,
       ambientBackgroundMode: INITIAL_AMBIENT_BACKGROUND_MODE,
       ...INITIAL_TIMELINE_PREFERENCES,

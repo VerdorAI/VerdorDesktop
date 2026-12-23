@@ -36,6 +36,7 @@ export interface ProtoGrpcType {
         ArchiveSessionRequest: MessageTypeDefinition
         ArchiveSessionResponse: MessageTypeDefinition
         ArchiveWorktreeState: EnumTypeDefinition
+        ArtifactChangedNotice: MessageTypeDefinition
         AttachProjectMountRequest: MessageTypeDefinition
         AttachProjectMountResponse: MessageTypeDefinition
         AttachmentContentBlock: MessageTypeDefinition

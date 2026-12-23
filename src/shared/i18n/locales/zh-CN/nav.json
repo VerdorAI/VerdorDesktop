@@ -473,7 +473,7 @@
     "ariaLabel": "全局命令面板",
     "title": "全局命令面板",
     "description": "搜索最近对话、右侧协作面板模块、工作台视图动作与节点连接",
-    "searchPlaceholder": "搜索对话、右侧模块（Git / 文件系统 / 看板 / 终端 / 浏览器）或工作台动作…",
+    "searchPlaceholder": "搜索对话、右侧模块（变更 / 文件 / 产物 / 看板 / 终端 / 浏览器）或工作台动作…",
     "empty": "未找到匹配的对话或命令",
     "newChat": "新建对话",
     "unnamedSession": "未命名对话",
@@ -492,8 +492,9 @@
       "close": "关闭"
     },
     "modules": {
-      "git": { "label": "Git" },
-      "files": { "label": "文件系统" },
+      "git": { "label": "变更" },
+      "files": { "label": "文件" },
+      "artifacts": { "label": "产物" },
       "board": { "label": "看板" },
       "terminal": { "label": "终端" },
       "browser": { "label": "浏览器" }
@@ -544,6 +545,7 @@
       "newChat": "新建对话 new chat session",
       "moduleGit": "打开右侧面板 Git 变更 diff changes git right side panel",
       "moduleFiles": "打开右侧面板 文件系统 文件树 files explorer tree right side panel",
+      "moduleArtifacts": "打开右侧面板 产物 文档 网页 预览 版本 批注 artifacts document web preview versions comments right side panel",
       "moduleBoard": "打开右侧面板 看板 实况看板 board kanban tasks right side panel",
       "moduleTerminal": "打开右侧面板 终端 terminal shell console right side panel",
       "moduleBrowser": "打开右侧面板 浏览器 预览 browser preview web right side panel",

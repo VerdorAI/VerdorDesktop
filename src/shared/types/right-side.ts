@@ -193,6 +193,7 @@ export interface UpsertSessionRightSideStateResult {
 const VALID_MODULE_IDS = new Set<RightSideModuleId>([
   'git',
   'files',
+  'artifacts',
   'board',
   'terminal',
   'browser',

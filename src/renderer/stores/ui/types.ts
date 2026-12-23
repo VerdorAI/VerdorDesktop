@@ -144,6 +144,7 @@ export interface RightSideModuleMeta {
   readonly lucideIcon:
     | 'git-branch'
     | 'folder-tree'
+    | 'layers'
     | 'activity'
     | 'kanban'
     | 'square-terminal'
@@ -409,6 +410,8 @@ export interface UiStoreState {
   sourceAutoSave: boolean;
   /** 文件预览打开时右侧文件树是否折叠收纳（`BUG 0178`，默认 `false`，关闭最后文件标签时自动显出不改偏好）。 */
   filesTreeCollapsed: boolean;
+  /** 网页类产物沙箱是否开启纯离线模式（`true` 时切断全部外部静态资源访问，默认 `false`）。 */
+  artifactWebOfflineOnly: boolean;
   /** 渲染帧率与动效品质档位（`'native'` 原生高刷 / `'balanced'` 均衡节能，见 BUG 0105）。 */
   renderFrameRateMode: import('@shared/types/index').RenderFrameRateMode;
   /** 工作台背景光影模式（`'dynamic'` 动态光影 / `'static'` 静态柔光 / `'off'` 完全关闭）。 */
@@ -480,6 +483,8 @@ export interface UiStoreState {
   setFilesTreeCollapsed: (collapsed: boolean) => void;
   /** 反转文件预览打开时右侧文件树的折叠收纳偏好并异步持久化。 */
   toggleFilesTreeCollapsed: () => void;
+  /** 切换网页类产物纯离线模式并异步持久化至宿主偏好（主进程网络守卫与沙箱策略即时生效）。 */
+  setArtifactWebOfflineOnly: (offlineOnly: boolean) => void;
   setTimelineDisplayMode: (mode: TimelineDisplayMode) => void;
   setTimelineRecentCount: (count: number) => void;
   /** 设置对话运行中提交新消息的默认方式（插入发送或排队发送）并异步持久化。 */

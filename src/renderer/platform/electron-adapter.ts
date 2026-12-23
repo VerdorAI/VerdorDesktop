@@ -9,6 +9,7 @@
 
 import type {
   AutomationAPI,
+  DesktopArtifactBridge,
   DesktopAutomationBridge,
   DesktopBrowserBridge,
   DesktopComputerBridge,
@@ -404,6 +405,11 @@ export class ElectronIpcAdapter implements VerdorClient {
   /** 常驻自动化计划与运行历史桥接（透传 `window.verdor.automation`）。 */
   get automation(): DesktopAutomationBridge | undefined {
     return this.bridge.automation;
+  }
+
+  /** 产物版本库、分块缓存、统一评论与安全沙箱桥接（透传 `window.verdor.artifact`）。 */
+  get artifact(): DesktopArtifactBridge | undefined {
+    return this.bridge.artifact;
   }
 
   /** 跨平台系统通知与 macOS 刘海灵动岛桥接（透传 `window.verdor.notifications`）。 */

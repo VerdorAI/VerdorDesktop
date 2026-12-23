@@ -71,6 +71,14 @@ export interface SanitizeSessionRightSideContext {
   readonly isArchived: boolean;
   /** 外部只读文件哨兵根路径标识；缺省为 {@link EXTERNAL_WORKSPACE_ROOT}。 */
   readonly externalRootSentinel?: string;
+  /**
+   * 当前已连接节点是否宣告支持 `artifacts.v1` 能力位。
+   *
+   * @remarks
+   * 仅当显式为 `false`（已确认连接旧版服务）时裁剪持久化的 `'artifacts'` 标签；
+   * 缺省或 `undefined`（尚未握手完成或离线单元测试）时不提前误删。
+   */
+  readonly artifactsSupported?: boolean;
 }
 
 /**
@@ -191,6 +199,7 @@ export function sanitizeSessionRightSide(
     registeredPluginSet,
     pluginsReady: ctx.pluginsReady,
     externalSentinel,
+    artifactsSupported: ctx.artifactsSupported,
   });
   prunedPluginTabIds.push(...pane0Result.prunedPluginTabIds);
   prunedFileTabCount += pane0Result.prunedFileTabCount;
@@ -201,6 +210,7 @@ export function sanitizeSessionRightSide(
     registeredPluginSet,
     pluginsReady: ctx.pluginsReady,
     externalSentinel,
+    artifactsSupported: ctx.artifactsSupported,
   });
   prunedPluginTabIds.push(...pane1Result.prunedPluginTabIds);
   prunedFileTabCount += pane1Result.prunedFileTabCount;
@@ -292,7 +302,14 @@ export function sanitizeSessionRightSide(
 // 私有净化与归一化辅助函数
 // ==============================
 
-const VALID_MODULES = new Set<RightSideModuleId>(['git', 'files', 'board', 'terminal', 'browser']);
+const VALID_MODULES = new Set<RightSideModuleId>([
+  'git',
+  'files',
+  'artifacts',
+  'board',
+  'terminal',
+  'browser',
+]);
 
 interface InternalPaneSanitizeContext {
   readonly validRootSet: ReadonlySet<string>;
@@ -300,6 +317,7 @@ interface InternalPaneSanitizeContext {
   readonly registeredPluginSet: ReadonlySet<string>;
   readonly pluginsReady: boolean;
   readonly externalSentinel: string;
+  readonly artifactsSupported?: boolean;
 }
 
 function createEmptyPersistedPane(
@@ -361,9 +379,12 @@ function sanitizePane(
 } {
   const source = rawPane ?? createEmptyPersistedPane();
 
-  // 归一化内置模块页签并去重
+  // 归一化内置模块页签并去重（旧版服务显式声明不支持 artifacts.v1 时静默过滤 'artifacts'）
   const openTabs: RightSideModuleId[] = [];
   for (const tab of source.open_tabs ?? []) {
+    if (tab === 'artifacts' && ctx.artifactsSupported === false) {
+      continue;
+    }
     if (VALID_MODULES.has(tab) && !openTabs.includes(tab)) {
       openTabs.push(tab);
     }
@@ -506,7 +527,7 @@ function sanitizePane(
       sheetOpen = false;
     }
   } else if (!ctx.hasWorkspaceOrMounts) {
-    // 非文件域（如 browser/board/terminal）且自由对话：清空残留的文件根，但不误伤浏览器 tabId
+    // 非文件域（如 browser/board/terminal/artifacts）且自由对话：清空残留的文件根，但不误伤浏览器 tabId 或产物 ID
     if (selectedItemRoot && selectedItemRoot !== ctx.externalSentinel) {
       selectedItemRoot = '';
     }

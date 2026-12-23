@@ -93,6 +93,7 @@ export class DesktopStore {
       renderFrameRateMode: 'native',
       ambientBackgroundMode: 'dynamic',
       uiLanguage: 'system',
+      artifactWebOfflineOnly: false,
       notifications: sanitizeNotificationPreferences(DEFAULT_NOTIFICATION_PREFERENCES),
       clientId: `desktop-${crypto.randomUUID()}`,
     };
@@ -194,6 +195,12 @@ export class DesktopStore {
       merged.uiLanguage = isUiLanguagePreference(patch.uiLanguage)
         ? patch.uiLanguage
         : (current.uiLanguage ?? 'system');
+    }
+    if ('artifactWebOfflineOnly' in patch) {
+      merged.artifactWebOfflineOnly =
+        typeof patch.artifactWebOfflineOnly === 'boolean'
+          ? patch.artifactWebOfflineOnly
+          : Boolean(current.artifactWebOfflineOnly);
     }
     if ('notifications' in patch) {
       merged.notifications = sanitizeNotificationPreferences(

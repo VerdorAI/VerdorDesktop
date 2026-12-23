@@ -9,6 +9,7 @@
  * - 旧版 Daemon 返回 `UNIMPLEMENTED` 时自动按节点标记降级，静默维持内存会话分桶而不抛错、不弹窗。
  */
 
+import { hasArtifactsV1Capability } from '@shared/types/artifact';
 import {
   MAX_PERSISTED_FILE_TABS_PER_PANE,
   MAX_PERSISTED_FS_FILTER_BYTES,
@@ -850,6 +851,9 @@ export function buildSessionRightSideSanitizeContext(
     .map((task) => task.taskId);
   const terminalTasksReady = terminalState.tasks.length > 0;
   const isArchived = Number(session?.archivedUnixMs ?? 0) > 0;
+  const conn = useConnectionStore.getState().connection;
+  const artifactsSupported =
+    conn.status === 'connected' ? hasArtifactsV1Capability(conn.handshake?.capabilities) : undefined;
 
   return {
     validRoots,
@@ -860,6 +864,7 @@ export function buildSessionRightSideSanitizeContext(
     validTerminalTaskIds,
     terminalTasksReady,
     isArchived,
+    artifactsSupported,
   };
 }
 
@@ -1174,6 +1179,9 @@ function buildFallbackSanitizeContext(): SanitizeSessionRightSideContext {
   const registeredPluginTabIds = Object.values(ui.rightSidePluginSlots)
     .filter((slot) => slot.register)
     .map((slot) => slot.tabId);
+  const conn = useConnectionStore.getState().connection;
+  const artifactsSupported =
+    conn.status === 'connected' ? hasArtifactsV1Capability(conn.handshake?.capabilities) : undefined;
   return {
     validRoots,
     hasWorkspaceOrMounts: validRoots.length > 0,
@@ -1183,6 +1191,7 @@ function buildFallbackSanitizeContext(): SanitizeSessionRightSideContext {
     validTerminalTaskIds: terminal.tasks.map((t) => t.taskId),
     terminalTasksReady: terminal.tasks.length > 0,
     isArchived: false,
+    artifactsSupported,
   };
 }
 

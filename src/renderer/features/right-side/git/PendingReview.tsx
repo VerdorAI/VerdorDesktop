@@ -8,7 +8,8 @@
  */
 
 import * as React from 'react';
-import { MessageSquareQuote, Pencil, Send, X } from 'lucide-react';
+import { Layers, MessageSquareQuote, Pencil, Send, X } from 'lucide-react';
+import { hasUnsentUserEntries, type CommentThreadDto } from '@shared/types/artifact';
 import {
   InlineReviewCommentEditor,
   shouldEnterInlineEditOnBodyClick,
@@ -16,6 +17,7 @@ import {
 import { StatusMicroBadge } from '@/components/ui/status-badge';
 import { getActiveRendererLocale, rendererI18n } from '@/i18n';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
+import { useArtifactStore } from '@/stores/artifact.store';
 import {
   resolveActiveMountForSession,
   resolveSessionMounts,
@@ -27,10 +29,12 @@ import { useUiStore, type RightSideFsViewMode } from '@/stores/ui.store';
 import {
   buildReviewQuoteUpdate,
   collectReviewCommentMentionPaths,
+  filterComposerQuotesForSession,
+  isReviewCommentsQuote,
   useWorkspaceStore,
   type PendingReviewComment,
 } from '@/stores/workspace.store';
-import { splitGitChanges } from '@/stores/workspace/helpers';
+import { isArtifactReviewComment, splitGitChanges } from '@/stores/workspace/helpers';
 
 // ==============================
 // 导出契约与跨面板跳转桥接
@@ -100,7 +104,10 @@ type ExtendedPendingReviewComment = PendingReviewComment & {
 type PendingReviewWorkspaceStore = ReturnType<typeof useWorkspaceStore.getState> & {
   pendingReviewSending?: boolean;
   setPendingReviewSending?: (sending: boolean) => void;
-  removePendingReviewComments?: (ids: readonly string[]) => void;
+  removePendingReviewComments?: (
+    ids: readonly string[],
+    options?: { readonly skipServerDelete?: boolean },
+  ) => void;
   requestRevealMarkdownBlock?: (req: {
     workspaceRoot: string;
     filePath: string;
@@ -110,6 +117,95 @@ type PendingReviewWorkspaceStore = ReturnType<typeof useWorkspaceStore.getState>
     quoteText?: string;
   }) => void;
 };
+
+/**
+ * 将包含未发用户评论或已发追问的产物统一评论线程（`targetKind === 'ARTIFACT'`）投影为 `<PendingReview />` 可混合展示的条目。
+ *
+ * @remarks
+ * - 严格校验 `expectedSessionId`：仅投影属于当前会话的待发草稿或当前会话追加的未发追问，杜绝跨会话串号；
+ * - 对已发线程内新增的用户追问回复，仅汇总尚未发送（`sentUnixMs <= 0`）的用户条目正文参与两段式发送。
+ */
+export function projectArtifactThreadToPendingReview(
+  thread: CommentThreadDto,
+  artifactTitle?: string,
+  expectedSessionId?: string | null,
+): PendingReviewComment | null {
+  if (thread.targetKind !== 'ARTIFACT') return null;
+  if (!hasUnsentUserEntries(thread)) {
+    return null;
+  }
+
+  const expectedSid = (expectedSessionId ?? '').trim();
+  const isAlreadySent = thread.sentUnixMs > 0 || thread.sentSessionId.trim().length > 0;
+  const unsentUserEntries = thread.entries.filter(
+    (entry) => entry.authorKind === 'USER' && entry.sentUnixMs <= 0,
+  );
+
+  if (expectedSid) {
+    if (isAlreadySent) {
+      const hasMatchingFollowUp = unsentUserEntries.some(
+        (entry) => (entry.authorSessionId || thread.creatorSessionId || '').trim() === expectedSid,
+      );
+      if (!hasMatchingFollowUp) return null;
+    } else if ((thread.creatorSessionId ?? '').trim() !== expectedSid) {
+      return null;
+    }
+  }
+
+  const scopedUnsentEntries =
+    expectedSid && isAlreadySent
+      ? unsentUserEntries.filter(
+          (entry) => (entry.authorSessionId || thread.creatorSessionId || '').trim() === expectedSid,
+        )
+      : unsentUserEntries;
+
+  const targetEntries =
+    scopedUnsentEntries.length > 0
+      ? scopedUnsentEntries
+      : !isAlreadySent
+        ? (() => {
+            const firstUser = thread.entries.find((e) => e.authorKind === 'USER') ?? thread.entries[0];
+            return firstUser ? [firstUser] : [];
+          })()
+        : [];
+  if (targetEntries.length === 0) return null;
+
+  const combinedBody = targetEntries
+    .map((entry) => entry.body.trim())
+    .filter(Boolean)
+    .join('\n');
+  if (!combinedBody) return null;
+
+  const anchor = thread.anchor;
+  const artifactId = (anchor.artifactId || thread.targetId).trim();
+  const startBlock = anchor.startBlock || anchor.blockIndex || 0;
+  const endBlock = anchor.endBlock || startBlock;
+  const hasBlock = startBlock > 0;
+  const displayPath = anchor.path?.trim() || artifactTitle?.trim() || artifactId;
+  const ownerSessionId =
+    (isAlreadySent ? targetEntries[0]?.authorSessionId : undefined)?.trim() ||
+    thread.creatorSessionId.trim();
+  const primaryUnsentCommentId = targetEntries[0]?.commentId;
+
+  return {
+    id: `thr-${thread.threadId}`,
+    sessionId: ownerSessionId,
+    filePath: displayPath,
+    startLine: anchor.startLine || 0,
+    endLine: anchor.endLine || anchor.startLine || 0,
+    comment: combinedBody,
+    anchorKind: hasBlock ? 'paragraph' : 'line',
+    ...(hasBlock ? { startBlock, endBlock } : {}),
+    ...(anchor.blockTextHash ? { blockTextHash: anchor.blockTextHash } : {}),
+    ...(anchor.quoteText ? { quoteText: anchor.quoteText } : {}),
+    threadId: thread.threadId,
+    ...(primaryUnsentCommentId ? { commentId: primaryUnsentCommentId } : {}),
+    targetKind: 'ARTIFACT',
+    targetId: artifactId,
+    artifactId,
+    artifactVersion: anchor.version > 0 ? anchor.version : 1,
+  };
+}
 
 /** 兼容并行 Wave 1B 扩展的带未保存草稿保护的文件标签打开契约。 */
 type GuardedRightPaneUiStore = ReturnType<typeof useUiStore.getState> & {
@@ -163,9 +259,10 @@ export function subscribePendingGitCommentJump(listener: () => void): () => void
 }
 
 /**
- * 统一的待发审阅批注跨面板双向跳转路由（供 `RightGitPane` 与 `FilePreviewSheet` 共用）。
+ * 统一的待发审阅批注跨面板三源跳转路由（Git Diff 行级 + 工作区 Markdown 段落 + Artifact 产物）。
  *
  * @remarks
+ * - `targetKind === 'ARTIFACT'`（或携带 `artifactId`）：自动切换至右侧栏 `'artifacts'` 模块并选中目标产物；
  * - `anchorKind === 'paragraph'`：固定分流至文件面板（`fsViewMode: 'render'`），同步工作区挂载并触发
  *   `requestRevealMarkdownBlock`，严禁将无 Git 变更的文档批注伪造为 `status: 'M'`；
  * - 其余行级批注：目标文件存在对应 Git 变更条目时定位至 Git Diff 视图并高亮对应行，否则在文件面板以
@@ -178,6 +275,30 @@ export function jumpToPendingReviewComment(
   const ext = item as ExtendedPendingReviewComment;
   const ui = useUiStore.getState();
   const ws = useWorkspaceStore.getState() as PendingReviewWorkspaceStore;
+  const preferredPaneIdx: 0 | 1 = options?.preferredPaneIdx ?? 0;
+
+  // 0. 产物批注：自动切到 Right Side `'artifacts'` 并选中对应产物与版本，绝不落入文件树或 Git Diff。
+  if (isArtifactReviewComment(ext)) {
+    const artifactId = (ext.artifactId || ext.targetId || ext.filePath || '').trim();
+    if (!artifactId) {
+      ui.pushToast(
+        rendererI18n.t('rightSide:git.pendingReview.locateFileFailed', {
+          lng: getActiveRendererLocale(),
+        }),
+        'error',
+      );
+      return;
+    }
+    const targetPaneIdx = resolveTargetPaneIdx(ui, 'artifacts', preferredPaneIdx);
+    const targetVersion =
+      typeof ext.artifactVersion === 'number' && ext.artifactVersion > 0
+        ? Math.floor(ext.artifactVersion)
+        : null;
+    useArtifactStore.getState().selectArtifact(artifactId, targetVersion);
+    ui.openModuleInPane(targetPaneIdx, 'artifacts');
+    ui.selectItemForSheet(targetPaneIdx, artifactId);
+    return;
+  }
 
   const filePath = (ext.filePath || '').trim();
   if (!filePath) {
@@ -190,7 +311,6 @@ export function jumpToPendingReviewComment(
     return;
   }
 
-  const preferredPaneIdx: 0 | 1 = options?.preferredPaneIdx ?? 0;
   const workspaceRoot =
     sanitizeWorkspaceRpcRoot(ext.workspaceRoot) ||
     sanitizeWorkspaceRpcRoot(options?.currentRoot) ||
@@ -329,6 +449,60 @@ export function PendingReview({
   const globalSending = useWorkspaceStore(
     (state) => (state as PendingReviewWorkspaceStore).pendingReviewSending ?? false,
   );
+  const composerQuotes = useWorkspaceStore((state) => state.composerQuotes);
+  const unsentArtifactThreads = useArtifactStore((state) => {
+    const sid = (sessionId ?? '').trim();
+    return sid ? state.unsentCommentsBySession[sid] : undefined;
+  });
+  const artifactsById = useArtifactStore((state) => state.artifactsById);
+
+  const mergedComments = React.useMemo<readonly PendingReviewComment[]>(() => {
+    const stagedThreadIds = new Set<string>();
+    for (const quote of filterComposerQuotesForSession(composerQuotes, sessionId)) {
+      if (!isReviewCommentsQuote(quote) || !quote.reviewItems?.length) continue;
+      for (const item of quote.reviewItems) {
+        if (item.threadId?.trim()) {
+          stagedThreadIds.add(item.threadId.trim());
+        }
+      }
+    }
+
+    const out: PendingReviewComment[] = [];
+    const seenIds = new Set<string>();
+    const seenThreadIds = new Set<string>();
+    for (const item of comments) {
+      if (item.threadId?.trim() && stagedThreadIds.has(item.threadId.trim())) {
+        continue;
+      }
+      out.push(item);
+      seenIds.add(item.id);
+      if (item.threadId?.trim()) {
+        seenThreadIds.add(item.threadId.trim());
+      }
+    }
+
+    if (unsentArtifactThreads?.length) {
+      for (const thread of unsentArtifactThreads) {
+        if (thread.targetKind !== 'ARTIFACT') continue;
+        const tid = thread.threadId.trim();
+        if (!tid || seenThreadIds.has(tid) || stagedThreadIds.has(tid)) continue;
+        const artSummary = artifactsById[thread.anchor.artifactId || thread.targetId];
+        const projected = projectArtifactThreadToPendingReview(
+          thread,
+          artSummary?.title,
+          sessionId,
+        );
+        if (projected && !seenIds.has(projected.id)) {
+          out.push(projected);
+          seenIds.add(projected.id);
+          seenThreadIds.add(tid);
+        }
+      }
+    }
+
+    return out;
+  }, [artifactsById, comments, composerQuotes, sessionId, unsentArtifactThreads]);
+
   const [localSending, setLocalSending] = React.useState(false);
   const [editingId, setEditingId] = React.useState<string | null>(null);
   const mountedRef = React.useRef(true);
@@ -345,15 +519,30 @@ export function PendingReview({
       setEditingId(null);
       return;
     }
-    if (editingId !== null && !comments.some((item) => item.id === editingId)) {
+    if (editingId !== null && !mergedComments.some((item) => item.id === editingId)) {
       setEditingId(null);
     }
-  }, [comments, editingId, open]);
+  }, [editingId, mergedComments, open]);
 
   const effectiveSending = Boolean(sending) || localSending || globalSending;
-  const hasActiveEdit = open && editingId !== null && comments.some((item) => item.id === editingId);
+  const hasActiveEdit =
+    open && editingId !== null && mergedComments.some((item) => item.id === editingId);
 
-  if (!comments.length) return null;
+  if (!mergedComments.length) return null;
+
+  const removeSingleItem = (item: PendingReviewComment) => {
+    const ws = useWorkspaceStore.getState();
+    const existsInWorkspace = ws.pendingReviewComments.some((entry) => entry.id === item.id);
+    if (existsInWorkspace) {
+      ws.removePendingReviewComment(item.id);
+      return;
+    }
+    if (item.commentId) {
+      void useArtifactStore.getState().deleteUnsentComment({ commentId: item.commentId });
+    } else if (item.threadId) {
+      void useArtifactStore.getState().deleteCommentThread({ threadId: item.threadId });
+    }
+  };
 
   const submit = async (direct: boolean) => {
     const ws = useWorkspaceStore.getState() as PendingReviewWorkspaceStore;
@@ -362,13 +551,20 @@ export function PendingReview({
     if (direct && !sessionId) return;
 
     // 在异步发送前固化本次批次及 ID，避免发送期间新增的批注被连带误删。
-    const batch = [...comments];
+    const batch = [...mergedComments];
     const batchIds = batch.map(({ id }) => id);
     if (batchIds.length === 0) return;
 
     const quotePayload = buildReviewQuoteUpdate(batch);
     const prompt = quotePayload.snippet ?? '';
     const mentionPaths = collectReviewCommentMentionPaths(batch);
+    const persistedThreadIds = Array.from(
+      new Set(
+        batch
+          .map((item) => item.threadId?.trim())
+          .filter((tid): tid is string => Boolean(tid)),
+      ),
+    );
 
     ws.setPendingReviewSending?.(true);
     setLocalSending(true);
@@ -391,7 +587,15 @@ export function PendingReview({
         if (response.status === 'COMMAND_ACK_STATUS_REJECTED') {
           throw new Error(response.message || t('git.pendingReview.rejected'));
         }
+        // 两段式发送时序：仅「直接发送」且服务端接受回合后立即批量标记本次持久化 threadIds 已发送。
+        if (persistedThreadIds.length > 0) {
+          await useArtifactStore
+            .getState()
+            .markCommentsSent({ threadIds: persistedThreadIds, sessionId })
+            .catch(() => {});
+        }
       } else {
+        // 严格两段式发送时序：「发给对话框」绝不提前调用 markCommentsSent，仅暂存进输入舱芯片区！
         ws.enqueueComposerQuote({
           ...quotePayload,
           kind: 'review_comments',
@@ -399,10 +603,13 @@ export function PendingReview({
         });
       }
       const latestWs = useWorkspaceStore.getState() as PendingReviewWorkspaceStore;
+      // 必须携带 skipServerDelete: true，避免把刚标记已发或暂存到输入舱的持久化线程从 SQLite 误删！
       if (typeof latestWs.removePendingReviewComments === 'function') {
-        latestWs.removePendingReviewComments(batchIds);
+        latestWs.removePendingReviewComments(batchIds, { skipServerDelete: true });
       } else {
-        batchIds.forEach((id) => latestWs.removePendingReviewComment(id));
+        batchIds.forEach((id) =>
+          latestWs.removePendingReviewComment(id, { skipServerDelete: true }),
+        );
       }
       if (mountedRef.current) setOpen(false);
       useUiStore
@@ -429,33 +636,51 @@ export function PendingReview({
     >
       {open && (
         <ul className="mb-2 max-h-48 space-y-1 overflow-auto border-b border-border/70 pb-2">
-          {comments.map((rawItem) => {
+          {mergedComments.map((rawItem) => {
             const item = rawItem as ExtendedPendingReviewComment;
+            const isArtifact = isArtifactReviewComment(item);
             const locationLabel = formatPendingReviewLocation(item);
             const quoteExcerpt =
-              item.anchorKind === 'paragraph'
+              item.anchorKind === 'paragraph' || isArtifact
                 ? (item.quoteText ?? '').replace(/\s+/g, ' ').trim()
                 : '';
             const isEditing = editingId === item.id;
+            const canInlineEdit = useWorkspaceStore
+              .getState()
+              .pendingReviewComments.some((entry) => entry.id === item.id);
             return (
               <li
                 key={item.id}
                 data-slot="pending-review-item"
+                data-target-kind={item.targetKind ?? (isArtifact ? 'ARTIFACT' : 'WORKSPACE_FILE')}
                 className="flex flex-col gap-1.5 rounded-md px-1.5 py-1 hover:bg-accent/65"
               >
                 <div className="flex items-start gap-1.5">
                   <div className="min-w-0 flex-1">
                     <button
                       type="button"
+                      data-slot="pending-review-jump-btn"
                       className="block max-w-full text-left cursor-pointer"
                       onClick={() => onJump(item)}
                     >
-                      <span
-                        className="block truncate font-mono text-[length:var(--code-font-size)] text-[var(--verdor-lapis)]"
-                        title={locationLabel}
-                      >
-                        {locationLabel}
-                      </span>
+                      <div className="flex items-center gap-1.5">
+                        {isArtifact ? (
+                          <StatusMicroBadge
+                            tone="primary"
+                            icon={<Layers className="size-2.5" strokeWidth={1.75} />}
+                          >
+                            {t('artifacts.comments.artifactSourceTag', {
+                              version: Math.max(1, Math.floor(item.artifactVersion ?? 1)),
+                            })}
+                          </StatusMicroBadge>
+                        ) : null}
+                        <span
+                          className="block truncate font-mono text-[length:var(--code-font-size)] text-[var(--verdor-lapis)]"
+                          title={locationLabel}
+                        >
+                          {locationLabel}
+                        </span>
+                      </div>
                       {quoteExcerpt ? (
                         <span
                           className="block truncate text-[11px] text-muted-foreground"
@@ -468,9 +693,9 @@ export function PendingReview({
                     {!isEditing ? (
                       <p
                         data-slot="pending-review-item-comment"
-                        title={t('files.reviewDraft.clickToEditTitle')}
+                        title={canInlineEdit ? t('files.reviewDraft.clickToEditTitle') : undefined}
                         onClick={() => {
-                          if (shouldEnterInlineEditOnBodyClick()) {
+                          if (canInlineEdit && shouldEnterInlineEditOnBodyClick()) {
                             setEditingId(item.id);
                           }
                         }}
@@ -482,22 +707,25 @@ export function PendingReview({
                   </div>
                   {!isEditing ? (
                     <div className="flex shrink-0 items-center gap-0.5">
+                      {canInlineEdit ? (
+                        <button
+                          type="button"
+                          data-slot="review-comment-edit-btn"
+                          className="rounded p-1 text-muted-foreground tx-fast hover:bg-accent hover:text-foreground cursor-pointer"
+                          aria-label={t('files.reviewDraft.editAria')}
+                          title={t('files.reviewDraft.editAria')}
+                          onClick={() => setEditingId(item.id)}
+                        >
+                          <Pencil className="size-3" strokeWidth={1.75} />
+                        </button>
+                      ) : null}
                       <button
                         type="button"
-                        data-slot="review-comment-edit-btn"
-                        className="rounded p-1 text-muted-foreground tx-fast hover:bg-accent hover:text-foreground cursor-pointer"
-                        aria-label={t('files.reviewDraft.editAria')}
-                        title={t('files.reviewDraft.editAria')}
-                        onClick={() => setEditingId(item.id)}
-                      >
-                        <Pencil className="size-3" strokeWidth={1.75} />
-                      </button>
-                      <button
-                        type="button"
+                        data-slot="pending-review-remove-btn"
                         className="rounded p-1 text-muted-foreground tx-fast hover:text-destructive cursor-pointer"
                         aria-label={t('files.reviewDraft.deleteAria')}
                         title={t('git.pendingReview.removeCommentTitle')}
-                        onClick={() => useWorkspaceStore.getState().removePendingReviewComment(item.id)}
+                        onClick={() => removeSingleItem(item)}
                       >
                         <X className="size-3.5" />
                       </button>
@@ -505,7 +733,7 @@ export function PendingReview({
                   ) : null}
                 </div>
 
-                {isEditing ? (
+                {isEditing && canInlineEdit ? (
                   <InlineReviewCommentEditor
                     initialValue={item.comment}
                     compact
@@ -515,7 +743,7 @@ export function PendingReview({
                     }}
                     onCancel={() => setEditingId(null)}
                     onRemove={() => {
-                      useWorkspaceStore.getState().removePendingReviewComment(item.id);
+                      removeSingleItem(item);
                       setEditingId(null);
                     }}
                   />
@@ -540,7 +768,7 @@ export function PendingReview({
           </span>
           <span className="font-medium">{t('git.pendingReview.dockTitle')}</span>
           <StatusMicroBadge tone="lapis" className="tabular">
-            {t('git.pendingReview.countBadge', { count: comments.length })}
+            {t('git.pendingReview.countBadge', { count: mergedComments.length })}
           </StatusMicroBadge>
         </button>
         <button
@@ -580,6 +808,9 @@ function formatPendingReviewLocation(item: ExtendedPendingReviewComment): string
     const blockLabel = endBlock > startBlock ? `§${startBlock}–§${endBlock}` : `§${startBlock}`;
     return `${item.filePath} · ${blockLabel}`;
   }
+  if (isArtifactReviewComment(item) && !(item.startLine > 0)) {
+    return item.filePath;
+  }
   const lineLabel =
     item.endLine > item.startLine ? `L${item.startLine}–L${item.endLine}` : `L${item.startLine}`;
   return `${item.filePath}:${lineLabel}`;
@@ -587,7 +818,7 @@ function formatPendingReviewLocation(item: ExtendedPendingReviewComment): string
 
 function resolveTargetPaneIdx(
   ui: ReturnType<typeof useUiStore.getState>,
-  targetModule: 'files' | 'git',
+  targetModule: 'files' | 'git' | 'artifacts',
   preferredPaneIdx: 0 | 1,
 ): 0 | 1 {
   if (!ui.rightSplit) return preferredPaneIdx;

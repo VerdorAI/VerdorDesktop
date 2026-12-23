@@ -49,6 +49,7 @@ import { isAuxiliaryComputerWindow } from '../computer/control-window';
 import { registerBrowserIpc } from './browser.ipc';
 import { registerComputerIpc } from './computer.ipc';
 import type { ConnectionManager } from '../connection-manager';
+import { registerArtifactIpc, type RegisterArtifactIpcDeps } from './artifact.ipc';
 import { registerAutomationIpc } from './automation.ipc';
 import { registerBackgroundIpc } from './background.ipc';
 import { registerConfigIpc } from './config.ipc';
@@ -115,7 +116,10 @@ export function registerVerdorIpc(
   browserAutomation?: BrowserAutomationController,
   computerController?: ComputerController,
   notifications?: NotificationOrchestrator,
-  options?: { readonly onLocaleChanged?: (locale: string) => void },
+  options?: {
+    readonly onLocaleChanged?: (locale: string) => void;
+    readonly artifactDeps?: RegisterArtifactIpcDeps;
+  },
 ): () => void {
   const onStateChanged = (state: unknown) => broadcastToWindows(IPC_EVENTS.connectionState, state);
   const onNotice = (frame: unknown) => broadcastToWindows(IPC_EVENTS.noticeFrame, frame);
@@ -125,6 +129,8 @@ export function registerVerdorIpc(
     broadcastToWindows(IPC_EVENTS.sessionSnapshotRefresh, payload);
   const onBackgroundFrame = (frame: unknown) =>
     broadcastToWindows(IPC_EVENTS.backgroundFrame, frame);
+  const onArtifactEvent = (frame: unknown) =>
+    broadcastToWindows(IPC_EVENTS.artifactEvent, frame);
   const onStreamError = (info: unknown) => broadcastToWindows(IPC_EVENTS.streamError, info);
   const onUpdaterStateChanged = (snapshot: unknown) =>
     broadcastToWindows(IPC_EVENTS.updaterStateChanged, snapshot);
@@ -135,6 +141,7 @@ export function registerVerdorIpc(
   manager.on('sessionFrame', onSessionFrame);
   manager.on('sessionSnapshotRefresh', onSessionSnapshotRefresh);
   manager.on('backgroundFrame', onBackgroundFrame);
+  manager.on('artifactEvent', onArtifactEvent);
   manager.on('streamError', onStreamError);
   updater?.on('stateChanged', onUpdaterStateChanged);
 
@@ -157,6 +164,7 @@ export function registerVerdorIpc(
     ...registerProjectIpc(manager),
     ...registerUsageIpc(manager),
     ...registerAutomationIpc(manager),
+    ...registerArtifactIpc(manager, options?.artifactDeps),
     ...registerDiagnosticsIpc(manager, updater),
     ...(updater ? registerUpdaterIpc(updater) : []),
     ...(deepLinks ? registerDeepLinkIpc(deepLinks) : []),
@@ -175,6 +183,7 @@ export function registerVerdorIpc(
     manager.off('sessionFrame', onSessionFrame);
     manager.off('sessionSnapshotRefresh', onSessionSnapshotRefresh);
     manager.off('backgroundFrame', onBackgroundFrame);
+    manager.off('artifactEvent', onArtifactEvent);
     manager.off('streamError', onStreamError);
     updater?.off('stateChanged', onUpdaterStateChanged);
     for (const channel of registeredChannels) {

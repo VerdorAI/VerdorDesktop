@@ -3,8 +3,9 @@ import { Check, Plus } from 'lucide-react';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
+import { useConnectionStore } from '@/stores/connection.store';
 import {
-  RIGHT_SIDE_MODULES,
+  selectVisibleRightSideModules,
   useUiStore,
   type PluginTabId,
   type RightPaneState,
@@ -84,6 +85,8 @@ export const RightModulePickerPopover: React.FC<RightModulePickerPopoverProps> =
   const openModuleInPane = useUiStore((s) => s.openModuleInPane);
   const openPluginInPane = useUiStore((s) => s.openPluginInPane);
   const adjustPopoverOpenCount = useUiStore((s) => s.adjustPopoverOpenCount);
+  const daemonCapabilities = useConnectionStore((s) => s.connection.handshake?.capabilities);
+  const visibleModules = selectVisibleRightSideModules(daemonCapabilities);
 
   const [pickerOpen, setPickerOpen] = React.useState(false);
   const popoverCountedRef = React.useRef(false);
@@ -162,7 +165,7 @@ export const RightModulePickerPopover: React.FC<RightModulePickerPopoverProps> =
           {t('shell.collabModules')}
         </div>
         <div className="space-y-0.5">
-          {RIGHT_SIDE_MODULES.map((mod) => {
+          {visibleModules.map((mod) => {
             const isOpen = pane.openTabs.includes(mod.id);
             const isActive = effectiveActiveTab === mod.id;
             return (
@@ -170,6 +173,7 @@ export const RightModulePickerPopover: React.FC<RightModulePickerPopoverProps> =
                 key={mod.id}
                 type="button"
                 role="menuitem"
+                data-module-id={mod.id}
                 onClick={() => handleOpenModuleFromMenu(mod.id)}
                 className={cn(
                   'flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-[12.5px] tx-fast cursor-pointer',

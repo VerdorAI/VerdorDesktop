@@ -9,6 +9,7 @@ import {
   Copy,
   Maximize2,
   MessageSquarePlus,
+  MessageSquareQuote,
   Minimize2,
   PanelRightOpen,
   RotateCcw,
@@ -21,6 +22,10 @@ import {
   PROSE_FONT_SIZE_MAX,
   PROSE_FONT_SIZE_MIN,
 } from '@shared/font-sanitize';
+import {
+  hasArtifactsV1Capability,
+  type CommentThreadDto,
+} from '@shared/types/artifact';
 import type { CodeEditorFindHandle } from '@/components/code-editor';
 import { DiffViewer } from '@/components/common/DiffViewer';
 import { SettingsNumberStepper } from '@/features/settings/components/SettingRow';
@@ -47,6 +52,14 @@ import {
 } from '@/lib/motion';
 import { useDeferredMount } from '@/lib/asyncRender';
 import { cn } from '@/lib/utils';
+import { getVerdorClient } from '@/platform/runtime';
+import { commentTargetKey, useArtifactStore } from '@/stores/artifact.store';
+import { useConnectionStore } from '@/stores/connection.store';
+import {
+  resolveSessionMounts,
+  sanitizeWorkspaceRpcRoot,
+  useProjectStore,
+} from '@/stores/project.store';
 import { useSessionStore } from '@/stores/session.store';
 import {
   useUiStore,
@@ -55,13 +68,22 @@ import {
 } from '@/stores/ui.store';
 import {
   fileDiffKey,
+  filterComposerQuotesForSession,
   filterPendingReviewsForSession,
+  isReviewCommentsQuote,
+  normalizeReviewPath,
   useWorkspaceStore,
   workspaceCacheKey,
 } from '@/stores/workspace.store';
 import { dirnameExternalPath } from '@/stores/workspace/pathResolver';
+import { UnifiedCommentThreadPopover } from '../artifacts/UnifiedCommentThreadPopover';
+import { buildWorkspaceFileTargetId } from '../artifacts/viewer-types';
 import { FileLoadError } from '../FileLoadError';
-import { jumpToPendingReviewComment, PendingReview } from '../git/PendingReview';
+import {
+  jumpToPendingReviewComment,
+  PendingReview,
+  projectArtifactThreadToPendingReview,
+} from '../git/PendingReview';
 import { SheetContentLoading } from '../SheetContentLoading';
 import { useSheetExpandPhaseContext } from '../sheetExpandPhase';
 import { FileConflictDiffDialog } from './FileConflictDiffDialog';
@@ -79,6 +101,7 @@ const LazyMarkdownWysiwygEditor = React.lazy(() => import('@/components/markdown
 const LazyUnifiedCodeEditor = React.lazy(() => import('@/components/code-editor'));
 
 const button = 'rounded px-1.5 py-1 hover:bg-accent disabled:opacity-40';
+const EMPTY_UNIFIED_THREADS: readonly CommentThreadDto[] = [];
 
 /** {@link FilePreviewSheet} 右侧文件精读浮层属性契约。 */
 interface FilePreviewSheetProps {
@@ -186,6 +209,7 @@ export function FilePreviewSheet({
   const copiedContentTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const [conflictDiffOpen, setConflictDiffOpen] = React.useState(false);
   const [openCommentSeq, setOpenCommentSeq] = React.useState(0);
+  const [unifiedCommentsOpen, setUnifiedCommentsOpen] = React.useState(false);
   const [reviewDockOpen, setReviewDockOpen] = React.useState(false);
   const [sendingReview, setSendingReview] = React.useState(false);
   const sheetRootRef = React.useRef<HTMLDivElement | null>(null);
@@ -196,7 +220,16 @@ export function FilePreviewSheet({
   );
 
   const activeSessionId = useSessionStore((state) => state.activeSessionId);
+  const activeSessionObj = useSessionStore((state) => state.view.session);
+  const connectionState = useConnectionStore((state) => state.connection);
+  const projectsById = useProjectStore((state) => state.projectsById);
+  const registeredRepos = useProjectStore((state) => state.registeredRepos);
   const allPendingReviews = useWorkspaceStore((state) => state.pendingReviewComments);
+  const composerQuotes = useWorkspaceStore((state) => state.composerQuotes);
+  const unsentSessionArtifactThreads = useArtifactStore((state) => {
+    const sid = (activeSessionId ?? '').trim();
+    return sid ? state.unsentCommentsBySession[sid] : undefined;
+  });
   const sessionPendingReviews = React.useMemo(
     () => filterPendingReviewsForSession(allPendingReviews, activeSessionId),
     [allPendingReviews, activeSessionId],
@@ -209,8 +242,87 @@ export function FilePreviewSheet({
     () => sessionPendingReviews.filter((c) => c.workspaceRoot === root),
     [sessionPendingReviews, root],
   );
+  const hasUnsentArtifactReviews = React.useMemo(() => {
+    const sid = (activeSessionId ?? '').trim();
+    if (!sid || !unsentSessionArtifactThreads?.length) return false;
+    const stagedThreadIds = new Set<string>();
+    for (const quote of filterComposerQuotesForSession(composerQuotes, sid)) {
+      if (!isReviewCommentsQuote(quote) || !quote.reviewItems?.length) continue;
+      for (const item of quote.reviewItems) {
+        if (item.threadId?.trim()) {
+          stagedThreadIds.add(item.threadId.trim());
+        }
+      }
+    }
+    return unsentSessionArtifactThreads.some(
+      (thread) =>
+        thread.targetKind === 'ARTIFACT' &&
+        !stagedThreadIds.has(thread.threadId.trim()) &&
+        projectArtifactThreadToPendingReview(thread, undefined, sid) !== null,
+    );
+  }, [activeSessionId, composerQuotes, unsentSessionArtifactThreads]);
 
   const isMarkdownFile = kind === 'markdown';
+  const unifiedCommentsSupported = Boolean(
+    !isExternal &&
+      isMarkdownFile &&
+      connectionState.status === 'connected' &&
+      hasArtifactsV1Capability(connectionState.handshake?.capabilities) &&
+      getVerdorClient().artifact,
+  );
+
+  const workspaceCommentTarget = React.useMemo(() => {
+    if (!unifiedCommentsSupported) {
+      return { targetId: '', mountId: '', repoId: '' };
+    }
+    const cleanRoot = sanitizeWorkspaceRpcRoot(root);
+    const normRoot = normalizeReviewPath(cleanRoot);
+    const mounts = resolveSessionMounts(activeSessionObj, projectsById);
+    const matchedMount = mounts.find(
+      (m) =>
+        normalizeReviewPath(sanitizeWorkspaceRpcRoot(m.activeTargetPath || m.originRootPath || '')) ===
+        normRoot,
+    );
+    let repoId = matchedMount?.repoId ?? '';
+    if (!repoId && normRoot) {
+      const matchedRepo = registeredRepos.find(
+        (repo) => normalizeReviewPath(repo.originRootPath || '') === normRoot,
+      );
+      repoId = matchedRepo?.repoId ?? '';
+    }
+    return {
+      targetId: buildWorkspaceFileTargetId({
+        repoId,
+        workspaceRoot: cleanRoot || root,
+        relativePath: path,
+      }),
+      mountId: matchedMount?.mountId ?? '',
+      repoId,
+    };
+  }, [activeSessionObj, path, projectsById, registeredRepos, root, unifiedCommentsSupported]);
+
+  const workspaceCommentKey = workspaceCommentTarget.targetId
+    ? commentTargetKey('WORKSPACE_FILE', workspaceCommentTarget.targetId)
+    : '';
+  const unifiedFileThreads = useArtifactStore((state) =>
+    workspaceCommentKey ? (state.commentsByTargetKey[workspaceCommentKey] ?? EMPTY_UNIFIED_THREADS) : EMPTY_UNIFIED_THREADS,
+  );
+
+  // `artifacts.v1` 节点打开工作区 Markdown 文件时自动加载持久化评论线程；旧版 Daemon 保持原内存流零倒退。
+  React.useEffect(() => {
+    if (!unifiedCommentsSupported || !workspaceCommentTarget.targetId) return;
+    void useArtifactStore.getState().loadCommentThreads({
+      targetKind: 'WORKSPACE_FILE',
+      targetId: workspaceCommentTarget.targetId,
+      includeResolved: true,
+    });
+  }, [unifiedCommentsSupported, workspaceCommentTarget.targetId]);
+
+  const syncWorkspaceUnsentAfterCommentMutation = React.useCallback(() => {
+    const sid = (activeSessionId ?? '').trim();
+    if (!sid || !unifiedCommentsSupported) return;
+    void useWorkspaceStore.getState().syncUnsentWorkspaceCommentsFromDaemon(sid);
+  }, [activeSessionId, unifiedCommentsSupported]);
   const isCompleteReadableFile = Boolean(
     preview && !preview.isBinary && !preview.truncated && preview.loadedFromStart !== false,
   );
@@ -245,6 +357,7 @@ export function FilePreviewSheet({
     setActualSize(false);
     setDimensions('');
     setOpenCommentSeq(0);
+    setUnifiedCommentsOpen(false);
     if (scrollContainerRef.current) {
       scrollContainerRef.current.scrollTop = 0;
     }
@@ -812,6 +925,35 @@ export function FilePreviewSheet({
             </ToolbarActionSlide>
           ) : null}
 
+          {unifiedCommentsSupported ? (
+            <ToolbarActionSlide
+              key="unified-file-comments-btn"
+              motionMode={effectiveMotionMode}
+              slot="file-toolbar-action-motion"
+            >
+              <button
+                type="button"
+                data-slot="file-unified-comments-btn"
+                aria-pressed={unifiedCommentsOpen}
+                title={t('artifacts.comments.title')}
+                aria-label={t('artifacts.comments.title')}
+                onClick={() => setUnifiedCommentsOpen((prev) => !prev)}
+                className={cn(
+                  button,
+                  'inline-flex items-center gap-1 cursor-pointer tx-fast',
+                  unifiedCommentsOpen && 'bg-accent text-[var(--verdor-lapis)]',
+                )}
+              >
+                <MessageSquareQuote className="size-3.5" strokeWidth={1.75} />
+                {unifiedFileThreads.length > 0 ? (
+                  <span className="text-[10.5px] font-medium text-[var(--verdor-lapis)] tabular">
+                    {unifiedFileThreads.length}
+                  </span>
+                ) : null}
+              </button>
+            </ToolbarActionSlide>
+          ) : null}
+
           {isMarkdownRender || isUnifiedSourceView ? (
             <ToolbarActionSlide
               key="reader-typography-popover"
@@ -991,6 +1133,32 @@ export function FilePreviewSheet({
       {/* 内容画布区 + 右上角统一悬浮查找替换条（绝不挤压正文流，BUG 0139） */}
       <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
         <FloatingFindBar {...findController.findBarProps} />
+        {unifiedCommentsSupported && unifiedCommentsOpen && workspaceCommentTarget.targetId ? (
+          <div className="pointer-events-auto absolute right-3 top-3 z-[var(--z-popover)] w-[min(392px,calc(100%-24px))]">
+            <UnifiedCommentThreadPopover
+              open={unifiedCommentsOpen}
+              onOpenChange={setUnifiedCommentsOpen}
+              targetKind="WORKSPACE_FILE"
+              targetId={workspaceCommentTarget.targetId}
+              targetTitle={path}
+              sessionId={activeSessionId}
+              anchor={{
+                mountId: workspaceCommentTarget.mountId,
+                relativePath: path,
+                path,
+                anchorKind: 'paragraph',
+                startBlock: 1,
+                endBlock: 1,
+                contentSha256: preview?.sha256 ?? '',
+              }}
+              threads={unifiedFileThreads}
+              readOnly={isExternal}
+              onThreadCreated={syncWorkspaceUnsentAfterCommentMutation}
+              onThreadUpdated={syncWorkspaceUnsentAfterCommentMutation}
+              onThreadDeleted={syncWorkspaceUnsentAfterCommentMutation}
+            />
+          </div>
+        ) : null}
         <div
           ref={scrollContainerRef}
           tabIndex={-1}
@@ -1226,7 +1394,7 @@ export function FilePreviewSheet({
         </div>
       ) : null}
 
-      {rootPendingReviews.length > 0 ? (
+      {rootPendingReviews.length > 0 || hasUnsentArtifactReviews ? (
         <div className="shrink-0 border-t border-border/70 bg-background/95 p-2">
           <PendingReview
             comments={rootPendingReviews}

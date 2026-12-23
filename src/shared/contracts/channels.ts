@@ -555,6 +555,46 @@ export const IPC_INVOKE = {
   diagnosticsOpenLogsDir: 'verdor:diagnostics:open-logs-dir',
   /** Diagnostics：在系统文件管理器中定位并高亮最近一次导出的诊断日志压缩包（仅 Electron）。 */
   diagnosticsRevealLastExport: 'verdor:diagnostics:reveal-last-export',
+
+  /** ArtifactService：列出、查询、版本历史与真实内容差异（design/0071）。 */
+  artifactList: 'verdor:artifact:list',
+  artifactGet: 'verdor:artifact:get',
+  artifactListVersions: 'verdor:artifact:list-versions',
+  artifactGetVersion: 'verdor:artifact:get-version',
+  artifactGetDiff: 'verdor:artifact:get-diff',
+  /** ArtifactService：幂等分片上传、完整上传、取消上传与缓存分块拉取。 */
+  artifactUploadBlobChunk: 'verdor:artifact:upload-blob-chunk',
+  artifactUploadBlob: 'verdor:artifact:upload-blob',
+  artifactAbortBlobUpload: 'verdor:artifact:abort-blob-upload',
+  artifactPullBlob: 'verdor:artifact:pull-blob',
+  /** ArtifactService：产物创建、乐观锁更新、版本恢复、重命名、回收站与 GC。 */
+  artifactCreate: 'verdor:artifact:create',
+  artifactUpdate: 'verdor:artifact:update',
+  artifactRestoreVersion: 'verdor:artifact:restore-version',
+  artifactRename: 'verdor:artifact:rename',
+  artifactDelete: 'verdor:artifact:delete',
+  artifactRestoreDeleted: 'verdor:artifact:restore-deleted',
+  artifactErase: 'verdor:artifact:erase',
+  artifactPurgeExpired: 'verdor:artifact:purge-expired',
+  /** ArtifactService：已读水位推进与实时事件流订阅。 */
+  artifactMarkSeen: 'verdor:artifact:mark-seen',
+  artifactWatch: 'verdor:artifact:watch',
+  artifactUnwatch: 'verdor:artifact:unwatch',
+  /** ArtifactService：统一评论线程与草稿两段式发送。 */
+  artifactListCommentThreads: 'verdor:artifact:list-comment-threads',
+  artifactCreateCommentThread: 'verdor:artifact:create-comment-thread',
+  artifactReplyCommentThread: 'verdor:artifact:reply-comment-thread',
+  artifactSetCommentThreadResolved: 'verdor:artifact:set-comment-thread-resolved',
+  artifactDeleteCommentThread: 'verdor:artifact:delete-comment-thread',
+  artifactDeleteUnsentComment: 'verdor:artifact:delete-unsent-comment',
+  artifactMarkCommentsSent: 'verdor:artifact:mark-comments-sent',
+  /** ArtifactService：内置与开放插件产物类型目录及按需写作规范。 */
+  artifactListTypes: 'verdor:artifact:list-types',
+  artifactGetTypeGuidance: 'verdor:artifact:get-type-guidance',
+  /** Artifact 主进程沙箱与本地磁盘缓存辅助。 */
+  artifactBuildPreviewUrl: 'verdor:artifact:build-preview-url',
+  artifactGetSecurityStats: 'verdor:artifact:get-security-stats',
+  artifactClearCache: 'verdor:artifact:clear-cache',
 } as const;
 
 // ==============================
@@ -621,6 +661,10 @@ export const IPC_EVENTS = {
   notificationsStatusChanged: 'verdor:event:notifications-status',
   /** 用户点击系统通知或灵动岛条目后主进程派发的会话/审批定位导航事件。 */
   notificationsNavigate: 'verdor:event:notifications-navigate',
+  /** 产物实时状态流事件帧（版本变更、流式落笔、回合占用锁与统一评论变更，design/0071）。 */
+  artifactEvent: 'verdor:event:artifact-event',
+  /** 主进程网络守卫拦截源自 `verdor-artifact:` 外联请求后的柔和提示与计数事件。 */
+  artifactNetworkBlocked: 'verdor:event:artifact-network-blocked',
 } as const;
 
 // ==============================

@@ -92,6 +92,7 @@ export type { ProjectServiceClient } from './gen/verdor/core/v1/ProjectService';
 export type { BrowserServiceClient } from './gen/verdor/core/v1/BrowserService';
 export type { ComputerServiceClient } from './gen/verdor/core/v1/ComputerService';
 export type { AutomationServiceClient } from './gen/verdor/core/v1/AutomationService';
+export type { ArtifactServiceClient } from './gen/verdor/core/v1/ArtifactService';
 
 // ==============================
 // 核心领域线缆协议类型重导出
@@ -169,6 +170,10 @@ export type {
   AutomationChangedNotice,
   AutomationChangedNotice__Output,
 } from './gen/verdor/core/v1/AutomationChangedNotice';
+export type {
+  ArtifactChangedNotice,
+  ArtifactChangedNotice__Output,
+} from './gen/verdor/core/v1/ArtifactChangedNotice';
 export type { SessionSummary, SessionSummary__Output } from './gen/verdor/core/v1/SessionSummary';
 export type { StoredMessage, StoredMessage__Output } from './gen/verdor/core/v1/StoredMessage';
 export type { ContentBlock, ContentBlock__Output } from './gen/verdor/core/v1/ContentBlock';

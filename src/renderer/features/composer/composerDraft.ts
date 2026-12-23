@@ -2,6 +2,7 @@ import * as React from 'react';
 import type { ComposerDraft__Output, TurnAttachmentInput } from '@shared/types/index';
 import { getVerdorClient } from '@/platform';
 import type { ComposerQuote, PendingReviewComment } from '@/stores/workspace.store';
+import { formatPendingReviewForComposer } from '@/stores/workspace/helpers';
 import type { ExternalAttachmentItem } from './ComposerAttachments';
 import { tComposer } from './composerI18n';
 
@@ -110,12 +111,24 @@ let globalHydrationCounter = 0;
 let activeDraftNodeKey: string | null = null;
 let lifecycleFlushBound = false;
 let draftPayloadHydrator: DraftPayloadHydrator | null = null;
+let unifiedCommentsModeProbe: (() => boolean) | null = null;
 
 /**
  * 注册 `payload_json` 水合回调（由 `workspace.store.ts` 初始化时注入，避免 Store 循环依赖）。
  */
 export function registerDraftPayloadHydrator(hydrator: DraftPayloadHydrator | null): void {
   draftPayloadHydrator = hydrator;
+}
+
+/**
+ * 注册当前节点是否启用 `artifacts.v1` 统一持久化评论模式的探针（由 `workspace.store.ts` 注入，避免循环依赖）。
+ *
+ * @remarks
+ * 在 `artifacts.v1` 模式下，已落库至 SQLite `comment_threads` 的评论正文不再冗余双写至 `session_drafts`，
+ * 仅保留轻量线程引用或未入库的 Git 行级批注。
+ */
+export function registerUnifiedCommentsModeProbe(probe: (() => boolean) | null): void {
+  unifiedCommentsModeProbe = probe;
 }
 
 /**
@@ -257,13 +270,16 @@ function sanitizePersistedReviewComment(
 ): PendingReviewComment | null {
   if (!item || typeof item !== 'object') return null;
   const candidate = item as Record<string, unknown>;
+  const hasPersistedThreadId =
+    typeof candidate.threadId === 'string' && candidate.threadId.trim().length > 0;
+  const hasCommentBody =
+    typeof candidate.comment === 'string' && candidate.comment.trim().length > 0;
   if (
     typeof candidate.id !== 'string' ||
     !candidate.id.trim() ||
     typeof candidate.filePath !== 'string' ||
     !candidate.filePath.trim() ||
-    typeof candidate.comment !== 'string' ||
-    !candidate.comment.trim()
+    (!hasCommentBody && !hasPersistedThreadId)
   ) {
     return null;
   }
@@ -277,19 +293,48 @@ function sanitizePersistedReviewComment(
       : startLine;
   return {
     ...(candidate as unknown as PendingReviewComment),
+    comment: typeof candidate.comment === 'string' ? candidate.comment : '',
     startLine,
     endLine,
     sessionId,
   };
 }
 
+function stripRedundantPersistedReviewBodiesFromQuote(quote: ComposerQuote): ComposerQuote {
+  if (
+    (quote.kind !== 'review_comments' && quote.kind !== 'code') ||
+    !quote.reviewItems?.length
+  ) {
+    return quote;
+  }
+  const hasPersistedItems = quote.reviewItems.some((item) => Boolean(item.threadId?.trim()));
+  if (!hasPersistedItems) {
+    return quote;
+  }
+  // 仅剥离合并后的大字符串 `quote.snippet`，严格保留每条 `reviewItem.comment` 与锚点字段，
+  // 确保反序列化与离线重连时可同步调用 `formatPendingReviewForComposer` 无损重建发送正文。
+  return {
+    ...quote,
+    snippet: '',
+  };
+}
+
 /**
  * 将当前会话的引用芯片与未发送审阅批注编码为版本化 `payload_json`（自动过滤瞬态解析中/失败插件项与超大截图）。
+ *
+ * @remarks
+ * 当连接支持 `artifacts.v1` 统一持久化评论的新版 Daemon（`unifiedCommentsMode === true`）时：
+ * - `reviewComments` 中已持久化到 SQLite `comment_threads` 的条目（携带 `threadId`）不再冗余写入 `session_drafts`，
+ *   仅保留未入库的 Git 行级批注；
+ * - 已暂存进输入舱芯片区的 `review_comments` 引用对携带 `threadId` 的条目仅保存轻量线程引用，剥离冗余正文与 `snippet`。
  */
 export function serializeDraftPayloadJson(
   quotes: readonly ComposerQuote[] | undefined,
   reviewComments: readonly PendingReviewComment[] | undefined,
+  options?: { readonly unifiedCommentsMode?: boolean },
 ): string {
+  const unifiedMode =
+    options?.unifiedCommentsMode ?? Boolean(unifiedCommentsModeProbe?.());
   const sanitizedQuotes: ComposerQuote[] = [];
   if (quotes && quotes.length > 0) {
     for (const q of quotes) {
@@ -305,11 +350,17 @@ export function serializeDraftPayloadJson(
         sanitizedQuotes.push(rest);
         continue;
       }
-      sanitizedQuotes.push(q);
+      sanitizedQuotes.push(
+        unifiedMode ? stripRedundantPersistedReviewBodiesFromQuote(q) : q,
+      );
     }
   }
 
-  const sanitizedReviews = reviewComments ? [...reviewComments] : [];
+  const sanitizedReviews = reviewComments
+    ? unifiedMode
+      ? reviewComments.filter((item) => !item.threadId?.trim())
+      : [...reviewComments]
+    : [];
   if (sanitizedQuotes.length === 0 && sanitizedReviews.length === 0) {
     return '';
   }
@@ -384,8 +435,16 @@ export function deserializeDraftPayloadJson(
             const sanitized = sanitizePersistedReviewComment(entry, sessionId);
             if (sanitized) normalizedReviewItems.push(sanitized);
           }
+          const rawSnippet = typeof candidate.snippet === 'string' ? candidate.snippet : '';
+          const rebuiltSnippet =
+            rawSnippet === '' && normalizedReviewItems.length > 0
+              ? formatPendingReviewForComposer(normalizedReviewItems)
+              : rawSnippet;
           quotes.push({
             ...(candidate as unknown as ComposerQuote),
+            ...(kind === 'review_comments' || (rawSnippet === '' && normalizedReviewItems.length > 0)
+              ? { snippet: rebuiltSnippet }
+              : {}),
             sourceSessionId: sessionId,
             ...(normalizedReviewItems.length > 0
               ? { reviewItems: normalizedReviewItems }

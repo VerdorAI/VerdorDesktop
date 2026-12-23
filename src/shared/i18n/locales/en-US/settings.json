@@ -280,6 +280,11 @@
         "description": "Show an unread badge on the desktop app icon when actions need approval",
         "keywords": "未读角标 应用图标未读标记 角标 红点 图标标记 dock badge unread"
       },
+      "artifacts-offline-mode": {
+        "title": "Offline-Only Mode for Web Artifacts",
+        "description": "Block external fonts and public frontend libraries in interactive page previews so only bundled files load",
+        "keywords": "产物 纯离线 离线模式 网页预览 沙箱 安全 artifacts offline web preview sandbox security"
+      },
       "models-default-chat": {
         "title": "Default Chat Model & Thinking Depth",
         "description": "Choose the default primary model and thinking intensity for new chats and built-in assistant",
@@ -573,6 +578,21 @@
         "domainsSaved": "Trusted hosts saved",
         "domainsSaveFailed": "Failed to save trusted hosts: {{error}}"
       }
+    },
+    "artifacts": {
+      "sectionTitle": "Artifact Preview & Safety",
+      "offlineOnlyTitle": "Offline-Only Mode for Interactive Pages",
+      "offlineOnlyDescription": "Read-only access to common fonts and public frontend libraries is allowed by default. Turning this on immediately blocks all external requests on reload.",
+      "offlineOnlyAriaLabel": "Offline-only mode for interactive page artifacts",
+      "offlineOnlyEnabledToast": "Offline-only mode enabled for interactive page artifacts",
+      "offlineOnlyDisabledToast": "Restored read-only public library access for interactive page artifacts",
+      "cacheTitle": "Local Preview Cache",
+      "cacheDescription": "Speeds up cross-device artifact previews. Clearing this cache never removes any saved artifacts.",
+      "cacheUsage": "{{used}} used ({{count}} items)",
+      "clearCache": "Clear Preview Cache",
+      "clearingCache": "Clearing…",
+      "cacheClearedToast": "Cleared {{count}} cached preview item(s)",
+      "clearCacheFailedToast": "Failed to clear preview cache: {{error}}"
     },
     "computer": {
       "ariaLabel": "Computer Control",

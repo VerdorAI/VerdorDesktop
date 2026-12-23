@@ -361,6 +361,7 @@ export class ConnectionManager extends EventEmitter {
       this.emit('sessionSnapshotRefresh', payload),
     );
     this.rpc.on('backgroundFrame', (frame) => this.emit('backgroundFrame', frame));
+    this.rpc.on('artifactEvent', (frame) => this.emit('artifactEvent', frame));
     this.rpc.on('streamError', (info) => this.emit('streamError', info));
   }
 

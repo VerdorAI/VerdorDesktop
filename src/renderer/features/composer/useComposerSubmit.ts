@@ -55,6 +55,7 @@ import { tComposer } from './composerI18n';
 import {
   buildPromptWithQuotes,
   extractMentionsFromMarkup,
+  markSubmittedReviewCommentsSent,
   markupToPlainPrompt,
   parseSlashCommandInput,
   type RunningSubmitMode,
@@ -800,6 +801,7 @@ export function useComposerSubmit({
               if (ack?.status === 'COMMAND_ACK_STATUS_REJECTED') {
                 throw new Error(ack.message || tComposer('submit.sendFailed'));
               }
+              void markSubmittedReviewCommentsSent(backupQuotesForCreated, created.sessionId);
               if (ack?.turnId) {
                 useSessionStore.getState().recordOptimisticUserTurn({
                   sessionId: created.sessionId,
@@ -961,6 +963,7 @@ export function useComposerSubmit({
                 clientCmdId: approvalCmdId,
                 optimisticAsync: true,
               });
+            void markSubmittedReviewCommentsSent(backupQuotes, effectiveSessionId);
             clearCachedAskQuestionState(`approval:${approvalId}`);
             onFinalizeSubmittedDraft?.(backupDraft.files);
           } catch (err) {
@@ -974,6 +977,7 @@ export function useComposerSubmit({
               reconciled.operationState !== 'COMMAND_OPERATION_STATE_REJECTED' &&
               reconciled.operationState !== 'COMMAND_OPERATION_STATE_FAILED'
             ) {
+              void markSubmittedReviewCommentsSent(backupQuotes, effectiveSessionId);
               clearCachedAskQuestionState(`approval:${approvalId}`);
               onFinalizeSubmittedDraft?.(backupDraft.files);
               return;
@@ -1203,6 +1207,7 @@ export function useComposerSubmit({
             }
             clearStableClientCmdId(submissionSignature);
             finalizeOptimisticDraft();
+            void markSubmittedReviewCommentsSent(backupQuotes, effectiveSessionId);
             if (isQueuedDisposition(ack?.disposition)) {
               // 后端权威裁定该消息进入了排队/插队：无痕撤回主时间线的临时乐观气泡，避免与远端队列双显。
               consumePendingGenieMessage(effectiveSessionId, finalPrompt);
@@ -1238,6 +1243,7 @@ export function useComposerSubmit({
             ) {
               clearStableClientCmdId(submissionSignature);
               finalizeOptimisticDraft();
+              void markSubmittedReviewCommentsSent(backupQuotes, effectiveSessionId);
               if (reconciled.operationState === 'COMMAND_OPERATION_STATE_FAILED') {
                 useSessionStore
                   .getState()
@@ -1311,6 +1317,7 @@ export function useComposerSubmit({
         clearSubmittedDraftAfterAck();
         removeSentQuotes();
         clearSentExternalFiles();
+        void markSubmittedReviewCommentsSent(sessionScopedQuotes, effectiveSessionId);
         return 'queued';
       } catch (err) {
         // ACK 丢失或网络超时时，先按同一个 clientCmdId 查询 Daemon 权威受理结果对账，防止重复提交。
@@ -1330,6 +1337,7 @@ export function useComposerSubmit({
           clearSubmittedDraftAfterAck();
           removeSentQuotes();
           clearSentExternalFiles();
+          void markSubmittedReviewCommentsSent(sessionScopedQuotes, effectiveSessionId);
           if (reconciled.operationState === 'COMMAND_OPERATION_STATE_FAILED') {
             const detail = reconciled.message
               ? presentError(reconciled.message).message

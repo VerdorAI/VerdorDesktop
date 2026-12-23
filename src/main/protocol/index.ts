@@ -12,10 +12,38 @@
 
 export {
   parseVerdorPluginUrl,
+  PLUGIN_PRIVILEGED_SCHEME,
   registerPluginProtocolHandler,
   registerPluginProtocolScheme,
   VERDOR_PLUGIN_SCHEME,
 } from './plugin-protocol';
+
+export {
+  ARTIFACT_PRIVILEGED_SCHEME,
+  buildArtifactCsp,
+  buildVerdorArtifactUrl,
+  createArtifactProtocolController,
+  parseVerdorArtifactUrl,
+  registerArtifactProtocolHandler,
+  VERDOR_ARTIFACT_SCHEME,
+  type ArtifactOriginBinding,
+  type ArtifactProtocolController,
+  type ArtifactProtocolDependencies,
+  type ParsedVerdorArtifactUrl,
+} from './artifact-protocol';
+
+export {
+  ArtifactDiskCache,
+  DEFAULT_ARTIFACT_CACHE_MAX_BYTES,
+  type ArtifactDiskCacheOptions,
+  type ArtifactDiskCacheStats,
+} from './artifact-cache';
+
+export {
+  registerVerdorPrivilegedSchemes,
+  resetPrivilegedSchemesRegistrationForTest,
+  VERDOR_PRIVILEGED_SCHEMES,
+} from './register-schemes';
 
 export {
   DeepLinkController,

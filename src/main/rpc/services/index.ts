@@ -27,6 +27,7 @@
  * @packageDocumentation
  */
 
+export { ArtifactRpcService } from './artifact.service';
 export { AutomationRpcService } from './automation.service';
 export { BackgroundRpcService } from './background.service';
 export { BrowserBridgeService } from './browser-bridge.service';

@@ -10,6 +10,7 @@
  * Connect-Web 适配器）共同实现 {@link VerdorClient}。
  */
 
+import type { ArtifactAPI, DesktopArtifactBridge } from './apis/artifact';
 import type { AutomationAPI, DesktopAutomationBridge } from './apis/automation';
 import type { DesktopBrowserBridge } from './apis/browser';
 import type { DesktopComputerBridge } from './apis/computer';
@@ -97,6 +98,7 @@ import type {
 // ==============================
 
 export type {
+  ArtifactAPI,
   AutomationAPI,
   BackgroundDesktopApi,
   BootstrapLocalDaemonRequest,
@@ -108,6 +110,7 @@ export type {
   DaemonBootstrapState,
   DaemonBootstrapStatus,
   DaemonInstallKind,
+  DesktopArtifactBridge,
   DesktopAutomationBridge,
   DesktopBrowserBridge,
   DesktopComputerBridge,
@@ -214,6 +217,8 @@ export interface VerdorDesktopApi
   readonly usage?: DesktopUsageBridge;
   /** 常驻后台自动化计划与运行记录管理双栖桥接（连接旧版守护进程或旧版 Preload 时可缺省）。 */
   readonly automation?: DesktopAutomationBridge;
+  /** 产物版本库、跨机分块同步、统一评论线程与安全沙箱双栖桥接（连接旧版守护进程时可缺省，`design/0071`）。 */
+  readonly artifact?: DesktopArtifactBridge;
   /** 跨平台系统通知与 macOS 刘海灵动岛双栖桥接（`design/0073`）。 */
   readonly notifications?: DesktopNotificationsBridge;
   /** 设置「关于与更新」诊断日志脱敏导出与本机日志目录定位双栖桥接（`design/0077`）。 */

@@ -315,6 +315,7 @@ function isUntrustedScheme(value: string): boolean {
   const lower = value.toLowerCase();
   return (
     lower.startsWith('verdor-plugin:') ||
+    lower.startsWith('verdor-artifact:') ||
     lower.startsWith('data:') ||
     lower.startsWith('blob:') ||
     lower.startsWith('javascript:') ||

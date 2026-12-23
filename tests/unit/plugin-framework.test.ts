@@ -116,7 +116,7 @@ describe('VerdorDesktop Plugin Framework (Wave 2A)', () => {
 
   it('enforces CSP frame-src for verdor-plugin: and resolves isolated iframe targets', () => {
     const html = readFileSync(resolve(process.cwd(), 'index.html'), 'utf8');
-    expect(html).toContain("frame-src 'self' verdor-plugin: blob:");
+    expect(html).toContain("frame-src 'self' verdor-plugin: verdor-artifact: blob:");
 
     const target = resolvePluginIframeTarget('demo-grpc', './ui/index.html', '/tmp/ws');
     expect(target.src).toContain('demo-grpc');

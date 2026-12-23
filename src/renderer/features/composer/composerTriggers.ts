@@ -9,11 +9,13 @@ import {
   type InlineLabelTrailing,
 } from '@shared/types/index';
 import type { HarnessIconKind } from '@/components/icons/index';
+import { useArtifactStore } from '@/stores/artifact.store';
 import {
   collectReviewCommentMentionPaths,
   isReviewCommentsQuote,
   type ComposerQuote,
 } from '@/stores/workspace.store';
+import { isArtifactReviewComment } from '@/stores/workspace/helpers';
 import { tComposer } from './composerI18n';
 
 export { tComposer };
@@ -875,17 +877,73 @@ export function buildPromptWithQuotes(
     for (const q of quotes) {
       if (q.kind === 'browser_annotation' || q.kind === 'plugin_mention') continue;
       if (isReviewCommentsQuote(q) && q.reviewItems && q.reviewItems.length > 0) {
-        for (const p of collectReviewCommentMentionPaths(q.reviewItems)) {
+        const workspaceOnlyItems = q.reviewItems.filter((item) => !isArtifactReviewComment(item));
+        for (const p of collectReviewCommentMentionPaths(workspaceOnlyItems)) {
           merged.add(p);
         }
         continue;
       }
-      if (q.filePath && !/^https?:\/\//i.test(q.filePath)) merged.add(q.filePath);
+      if (
+        q.filePath &&
+        !/^https?:\/\//i.test(q.filePath) &&
+        !/^(?:[A-Za-z0-9._-]+:)?art_[0-9A-HJKMNP-TV-Z]{6,}$/i.test(q.filePath.trim())
+      ) {
+        merged.add(q.filePath);
+      }
     }
     return Array.from(merged);
   };
 
   return { finalPrompt, mergeMentions };
+}
+
+/**
+ * 从当前待提交输入舱引用芯片列表中提取全部仍在发送队列中的持久化统一评论 `threadId`（去重保序）。
+ *
+ * @remarks
+ * 严格遵循 `design/0071` 两段式发送时序：若用户在输入舱中删除了某条审阅芯片，其 `threadId`
+ * 不会出现在本函数返回值中，从而保持 `sent_unix_ms === 0`（待发送态）。
+ */
+export function collectReviewThreadIdsFromQuotes(quotes: readonly ComposerQuote[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const quote of quotes) {
+    if (!isReviewCommentsQuote(quote) || !quote.reviewItems?.length) continue;
+    for (const item of quote.reviewItems) {
+      const tid = item.threadId?.trim();
+      if (tid && !seen.has(tid)) {
+        seen.add(tid);
+        out.push(tid);
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * 在输入舱正式提交回合成功并获服务端确认后，按本次实际发出的引用芯片批量标记统一评论线程已发送。
+ *
+ * @remarks
+ * 仅在回合提交成功分支调用，绝不在「发给对话框」阶段或提交失败/拒单时提前调用。
+ */
+export async function markSubmittedReviewCommentsSent(
+  quotes: readonly ComposerQuote[],
+  sessionId: string | null | undefined,
+): Promise<string[]> {
+  const cleanSessionId = (sessionId ?? '').trim();
+  const threadIds = collectReviewThreadIdsFromQuotes(quotes);
+  if (!cleanSessionId || threadIds.length === 0) {
+    return [];
+  }
+  try {
+    await useArtifactStore.getState().markCommentsSent({
+      threadIds,
+      sessionId: cleanSessionId,
+    });
+  } catch {
+    // 已接受的回合不因评论标记瞬态失败回滚，后续通知流与下一次刷新可自愈对齐
+  }
+  return threadIds;
 }
 
 // ==============================

@@ -280,6 +280,11 @@
         "description": "存在待确认操作时在桌面应用图标上显示未读角标",
         "keywords": "未读角标 应用图标未读标记 角标 红点 图标标记 dock badge unread"
       },
+      "artifacts-offline-mode": {
+        "title": "交互网页产物纯离线模式",
+        "description": "开启后切断交互网页预览的外部字体与公共静态资源库访问，仅加载产物自带文件",
+        "keywords": "产物 纯离线 离线模式 网页预览 沙箱 安全 artifacts offline web preview sandbox security"
+      },
       "models-default-chat": {
         "title": "默认对话模型与思考深度",
         "description": "配置新建对话与内生助手默认使用的主力模型和思考强度",
@@ -573,6 +578,21 @@
         "domainsSaved": "已保存受信任的主机",
         "domainsSaveFailed": "保存信任域名失败：{{error}}"
       }
+    },
+    "artifacts": {
+      "sectionTitle": "产物预览与安全",
+      "offlineOnlyTitle": "交互网页产物纯离线模式",
+      "offlineOnlyDescription": "默认仅允许以只读方式加载常用字体与公共前端库；开启后立即切断全部外部资源访问，刷新预览即可生效。",
+      "offlineOnlyAriaLabel": "交互网页产物纯离线模式",
+      "offlineOnlyEnabledToast": "已开启交互网页产物纯离线模式",
+      "offlineOnlyDisabledToast": "已恢复常用只读静态资源加载",
+      "cacheTitle": "本机预览缓存",
+      "cacheDescription": "用于加速跨设备预览已打开过的产物文件，清理缓存不会删除你的任何正式产物。",
+      "cacheUsage": "已使用 {{used}}（共 {{count}} 项）",
+      "clearCache": "清理预览缓存",
+      "clearingCache": "正在清理…",
+      "cacheClearedToast": "已清理 {{count}} 项本机预览缓存",
+      "clearCacheFailedToast": "清理预览缓存失败：{{error}}"
     },
     "computer": {
       "ariaLabel": "电脑操作",

@@ -7,13 +7,16 @@
  */
 
 import { create } from 'zustand';
+import { hasUnsentUserEntries } from '@shared/types/artifact';
 import {
   extractFileLineRangeFromPath,
+  hasArtifactsV1Capability,
   normalizeGetFileDiffResponse,
   normalizeGetGitCommitDetailResponse,
   normalizeListGitCommitsResponse,
   normalizeSkillList,
   type CallbackFrame__Output,
+  type CommentThreadDto,
   type CommitWorkspaceChangesResponse__Output,
   type CreateWorktreeInput,
   type DirectoryEntry__Output,
@@ -33,6 +36,7 @@ import {
 } from '@shared/types/index';
 import {
   registerDraftPayloadHydrator,
+  registerUnifiedCommentsModeProbe,
   sessionDraftKey,
   updateDraftSessionPayload,
   welcomeDraftKey,
@@ -43,6 +47,7 @@ import {
   type CommitGraphRowLayout,
   type GraphCursorState,
 } from '@/features/right-side/git/commitGraphLayout';
+import { buildWorkspaceFileTargetId } from '@/features/right-side/artifacts/viewer-types';
 import { getVerdorClient } from '@/platform/runtime';
 import { useConnectionStore } from './connection.store';
 import { isRightBaseInlineDetail, setFileTabLeaveGuard, useUiStore, type RightSideFsViewMode } from './ui.store';
@@ -63,7 +68,7 @@ import {
 } from './workspace/diffSync';
 import {
   createPreviewUrl, EXTERNAL_WORKSPACE_ROOT, externalFileCacheKey, FILE_PAGE_BYTES, FILE_PREVIEW_IDLE_TTL_MS,
-  FILE_PREVIEW_LIMIT, fileDiffKey, formatPendingReviewForComposer, joinWorkspacePathNormalized,
+  FILE_PREVIEW_LIMIT, fileDiffKey, formatPendingReviewForComposer, isArtifactReviewComment, joinWorkspacePathNormalized,
   isNotFoundError, isUnimplemented, mentionDirectoryEntries, normalizeReviewPath, parentDirectory, sanitizeWorkspaceRpcRoot, splitGitChanges,
   workspaceCacheKey, workspaceRelativePath,
 } from './workspace/helpers';
@@ -269,6 +274,17 @@ export interface PendingReviewComment {
   readonly blockTextHash?: string;
   /** 划选或段落摘录原文，格式化发送至对话输入框时附带上下文。 */
   readonly quoteText?: string;
+  /** 统一评论持久化线程 ID（仅当服务端宣告 `artifacts.v1` 时自动桥接填充）。 */
+  readonly threadId?: string;
+  /** 统一评论首条未发消息 ID（用于撤回未发草稿时调用 `DeleteUnsentComment`）。 */
+  readonly commentId?: string;
+  /** 统一评论目标类别（工作区文件为 `'WORKSPACE_FILE'`，产物为 `'ARTIFACT'`）。 */
+  readonly targetKind?: 'ARTIFACT' | 'WORKSPACE_FILE';
+  /** 统一评论规范目标 ID（如 `repo:<repoId>:<posix_rel>`、`ws:<hash>:<posix_rel>` 或产物 ID）。 */
+  readonly targetId?: string;
+  /** 归属产物本体时的产物 ID 与版本号（供统一发送格式附带 `[artifact_id: ... vN]`）。 */
+  readonly artifactId?: string;
+  readonly artifactVersion?: number;
 }
 
 /** 全文本内存草稿保存状态机枚举（`design/0055`、`design/0059`）。 */
@@ -541,6 +557,9 @@ export function filterPendingReviewsForSession(
 export function resolveReviewCommentPromptPath(item: PendingReviewComment): string {
   const normFile = normalizeReviewPath(item.filePath);
   if (!normFile) return '';
+  if (isArtifactReviewComment(item)) {
+    return normFile;
+  }
   const normRoot = normalizeReviewPath(item.workspaceRoot ?? '');
   const isAbsFile = normFile.startsWith('/') || /^[A-Za-z]:\//.test(normFile);
   const fullCandidate =
@@ -577,15 +596,20 @@ export function resolveReviewCommentPromptPath(item: PendingReviewComment): stri
 }
 
 /**
- * 收集审阅批次内全部涉审文件的去重规范路径，用于填充 `mentions` 字段（BUG 0176）。
+ * 收集审阅批次内全部涉审工作区文件的去重规范路径，用于填充 `mentions` 字段（BUG 0176 / `design/0071`）。
+ *
+ * @remarks
+ * 严格跳过产物评论条目（`targetKind === 'ARTIFACT'` / 携带 `artifactId` / `art_<ULID>` 标识），
+ * 防止将非工作区产物 ID 误注入 `mentions[]`。
  */
 export function collectReviewCommentMentionPaths(
   items: readonly PendingReviewComment[],
 ): string[] {
   const out = new Set<string>();
   for (const item of items) {
+    if (isArtifactReviewComment(item)) continue;
     const p = resolveReviewCommentPromptPath(item);
-    if (p && !/^https?:\/\//i.test(p)) {
+    if (p && !/^https?:\/\//i.test(p) && !/^(?:[A-Za-z0-9._-]+:)?art_[0-9A-HJKMNP-TV-Z]{6,}$/i.test(p)) {
       out.add(p);
     }
   }
@@ -619,19 +643,293 @@ function resolveWorkspaceDraftKeyForSession(sessionId: string): string {
   return normalized ? sessionDraftKey(nodeKey, normalized) : welcomeDraftKey(nodeKey);
 }
 
+/**
+ * 判断当前已连接节点是否启用 `ArtifactService` 统一评论双态桥接（`artifacts.v1`）。
+ *
+ * @remarks
+ * 连接旧版 Daemon 或离线时恒返回 `false`，平滑回退原有内存 `pendingReviewComments` 队列。
+ */
+export function isUnifiedCommentsModeEnabled(): boolean {
+  const conn = useConnectionStore.getState().connection;
+  if (conn.status !== 'connected') return false;
+  if (!hasArtifactsV1Capability(conn.handshake?.capabilities)) return false;
+  return Boolean(getVerdorClient().artifact);
+}
+
+function resolveWorkspaceCommentTargetMeta(item: {
+  readonly filePath: string;
+  readonly workspaceRoot?: string;
+}): {
+  readonly targetId: string;
+  readonly mountId: string;
+  readonly relativePath: string;
+} {
+  const normFile = normalizeReviewPath(item.filePath);
+  const normRoot = normalizeReviewPath(item.workspaceRoot ?? '');
+  const isAbsFile = normFile.startsWith('/') || /^[A-Za-z]:\//.test(normFile);
+  const fullCandidate =
+    normRoot && !isAbsFile ? joinWorkspacePathNormalized(normRoot, normFile) : normFile;
+
+  const session = useSessionStore.getState().view.session;
+  const ctx = getProjectPathContextSnapshot(session, normRoot);
+  let mountId = '';
+  let repoId = '';
+  let relativePath = normFile;
+  let effectiveRoot = normRoot || ctx.focusWorkspaceRoot || '';
+
+  if (ctx.mounts.length > 0 || ctx.focusWorkspaceRoot) {
+    const resolved = resolveWorkspacePathTarget({
+      rawPath: fullCandidate,
+      workspaceRoot: effectiveRoot,
+      mounts: ctx.mounts,
+      activeMount: ctx.activeMount,
+      projectionDirs: ctx.projectionDirs,
+      registeredRepos: ctx.registeredRepos,
+    });
+    if (resolved.kind === 'resolved' && resolved.relativePath) {
+      relativePath = resolved.relativePath;
+      effectiveRoot = resolved.workspaceRoot || effectiveRoot;
+      mountId = resolved.mountId ?? '';
+      if (mountId) {
+        const matchedMount = ctx.mounts.find((m) => m.mountId === mountId);
+        if (matchedMount?.repoId) {
+          repoId = matchedMount.repoId;
+        }
+      }
+      if (!repoId && effectiveRoot) {
+        const normEff = normalizeReviewPath(effectiveRoot);
+        const matchedRepo = ctx.registeredRepos.find(
+          (r) => normalizeReviewPath(r.originRootPath || '') === normEff,
+        );
+        if (matchedRepo?.repoId) {
+          repoId = matchedRepo.repoId;
+        }
+      }
+    }
+  }
+
+  return {
+    targetId: buildWorkspaceFileTargetId({
+      repoId,
+      workspaceRoot: effectiveRoot,
+      relativePath,
+    }),
+    mountId,
+    relativePath,
+  };
+}
+
+function projectThreadToPendingReviewComment(
+  thread: CommentThreadDto,
+  sessionId: string,
+): PendingReviewComment | null {
+  if (!hasUnsentUserEntries(thread)) return null;
+  const isAlreadySent = thread.sentUnixMs > 0 || thread.sentSessionId.trim().length > 0;
+  const unsentUserEntries = thread.entries.filter(
+    (e) => e.authorKind === 'USER' && e.sentUnixMs <= 0,
+  );
+  const scopedUnsent =
+    isAlreadySent && sessionId
+      ? unsentUserEntries.filter(
+          (e) => (e.authorSessionId || thread.creatorSessionId || '').trim() === sessionId,
+        )
+      : unsentUserEntries;
+  const targetEntries =
+    scopedUnsent.length > 0
+      ? scopedUnsent
+      : !isAlreadySent
+        ? (() => {
+            const first = thread.entries.find((e) => e.authorKind === 'USER') ?? thread.entries[0];
+            return first ? [first] : [];
+          })()
+        : [];
+  if (targetEntries.length === 0) return null;
+  const combinedBody = targetEntries
+    .map((e) => e.body.trim())
+    .filter(Boolean)
+    .join('\n');
+  if (!combinedBody) return null;
+  const firstUserEntry = targetEntries[0]!;
+  const anchor = thread.anchor;
+  const session = useSessionStore.getState().view.session;
+  const ctx = getProjectPathContextSnapshot(session);
+  let workspaceRoot = ctx.focusWorkspaceRoot || '';
+  if (anchor.mountId) {
+    const matched = ctx.mounts.find((m) => m.mountId === anchor.mountId);
+    if (matched?.activeTargetPath || matched?.originRootPath) {
+      workspaceRoot = matched.activeTargetPath || matched.originRootPath || workspaceRoot;
+    }
+  }
+  const filePath = anchor.relativePath || anchor.path || thread.targetId;
+  return {
+    id: `thr-${thread.threadId}`,
+    sessionId,
+    filePath,
+    startLine: anchor.startLine || 1,
+    endLine: anchor.endLine || anchor.startLine || 1,
+    comment: combinedBody,
+    workspaceRoot: workspaceRoot || undefined,
+    anchorKind: anchor.anchorKind === 'line' ? 'line' : 'paragraph',
+    startBlock: anchor.startBlock || anchor.blockIndex || undefined,
+    endBlock: anchor.endBlock || anchor.startBlock || anchor.blockIndex || undefined,
+    blockTextHash: anchor.blockTextHash || undefined,
+    quoteText: anchor.quoteText || undefined,
+    threadId: thread.threadId,
+    commentId: firstUserEntry.commentId,
+    targetKind: thread.targetKind,
+    targetId: thread.targetId,
+    ...(anchor.artifactId ? { artifactId: anchor.artifactId } : {}),
+    ...(anchor.version > 0 ? { artifactVersion: anchor.version } : {}),
+  };
+}
+
+/** 追踪正在执行「删旧重建」同步的持久化未发草稿 ID，防止同步回拉在在途窗口回退为旧正文。 */
+const inFlightPersistedReviewEdits = new Set<string>();
+
+async function syncEditedPersistedReviewComment(
+  id: string,
+  snapshot: PendingReviewComment,
+  sessionId: string,
+): Promise<void> {
+  if (!isUnifiedCommentsModeEnabled()) return;
+  const oldThreadId = snapshot.threadId?.trim() ?? '';
+  const oldCommentId = snapshot.commentId?.trim() ?? '';
+  if (!oldThreadId || !oldCommentId) return;
+  const artifactApi = getVerdorClient().artifact;
+  if (!artifactApi) return;
+
+  inFlightPersistedReviewEdits.add(id);
+  try {
+    const delRes = await artifactApi.deleteUnsentComment({ commentId: oldCommentId });
+    if (!delRes?.deleted) return;
+
+    const latest = useWorkspaceStore
+      .getState()
+      .pendingReviewComments.find((item) => item.id === id);
+    if (!latest) return;
+
+    if (delRes.threadDeleted === false) {
+      const replied = await artifactApi.replyCommentThread({
+        threadId: oldThreadId,
+        authorKind: 'USER',
+        authorSessionId: sessionId,
+        body: latest.comment,
+      });
+      if (replied?.thread) {
+        const newCommentId = replied.entry?.commentId;
+        useWorkspaceStore.setState((prev) => ({
+          pendingReviewComments: prev.pendingReviewComments.map((item) =>
+            item.id === id
+              ? {
+                  ...item,
+                  threadId: replied.thread!.threadId,
+                  ...(newCommentId ? { commentId: newCommentId } : {}),
+                }
+              : item,
+          ),
+        }));
+        syncWorkspaceDraftPayloadForSessions(useWorkspaceStore.getState(), [sessionId]);
+      }
+      return;
+    }
+
+    const targetKind: 'ARTIFACT' | 'WORKSPACE_FILE' =
+      latest.targetKind === 'ARTIFACT' ? 'ARTIFACT' : 'WORKSPACE_FILE';
+    let targetId = (latest.targetId ?? '').trim();
+    let anchor: Record<string, unknown>;
+    if (targetKind === 'ARTIFACT') {
+      const artifactId = (latest.artifactId || targetId).trim();
+      targetId = artifactId;
+      anchor = {
+        artifactId,
+        version:
+          latest.artifactVersion && latest.artifactVersion > 0 ? latest.artifactVersion : 1,
+        path: latest.filePath,
+        anchorKind: latest.anchorKind || 'paragraph',
+        startBlock: latest.startBlock ?? 0,
+        endBlock: latest.endBlock ?? latest.startBlock ?? 0,
+        blockIndex: latest.startBlock ?? 0,
+        startLine: latest.startLine,
+        endLine: latest.endLine,
+        blockTextHash: latest.blockTextHash ?? '',
+        quoteText: latest.quoteText ?? '',
+      };
+    } else {
+      const targetMeta = resolveWorkspaceCommentTargetMeta(latest);
+      targetId = targetId || targetMeta.targetId;
+      anchor = {
+        mountId: targetMeta.mountId,
+        relativePath: targetMeta.relativePath,
+        path: targetMeta.relativePath,
+        anchorKind: latest.anchorKind || 'paragraph',
+        startBlock: latest.startBlock ?? 0,
+        endBlock: latest.endBlock ?? latest.startBlock ?? 0,
+        startLine: latest.startLine,
+        endLine: latest.endLine,
+        blockIndex: latest.startBlock ?? 0,
+        blockTextHash: latest.blockTextHash ?? '',
+        quoteText: latest.quoteText ?? '',
+      };
+    }
+
+    const recreated = await artifactApi.createCommentThread({
+      targetKind,
+      targetId,
+      creatorSessionId: sessionId,
+      anchor,
+      body: latest.comment,
+    });
+    if (!recreated) return;
+
+    const stillPresent = useWorkspaceStore
+      .getState()
+      .pendingReviewComments.some((item) => item.id === id);
+    if (!stillPresent) {
+      void artifactApi.deleteCommentThread({ threadId: recreated.threadId }).catch(() => {});
+      return;
+    }
+
+    const newCommentId = recreated.entries[0]?.commentId;
+    useWorkspaceStore.setState((prev) => ({
+      pendingReviewComments: prev.pendingReviewComments.map((item) =>
+        item.id === id
+          ? {
+              ...item,
+              threadId: recreated.threadId,
+              commentId: newCommentId,
+              targetKind: recreated.targetKind,
+              targetId: recreated.targetId,
+            }
+          : item,
+      ),
+    }));
+    syncWorkspaceDraftPayloadForSessions(useWorkspaceStore.getState(), [sessionId]);
+  } catch {
+    // 远端暂不可达时保留本地已修订正文
+  } finally {
+    inFlightPersistedReviewEdits.delete(id);
+  }
+}
+
 function syncWorkspaceDraftPayloadForSessions(
   state: Pick<WorkspaceStoreState, 'composerQuotes' | 'pendingReviewComments'>,
   sessionIds: Iterable<string>,
 ): void {
+  const unifiedActive = isUnifiedCommentsModeEnabled();
   const seen = new Set<string>();
   for (const rawId of sessionIds) {
     const sid = (rawId ?? '').trim();
     if (seen.has(sid)) continue;
     seen.add(sid);
     const key = resolveWorkspaceDraftKeyForSession(sid);
+    const sessionReviews = filterPendingReviewsForSession(state.pendingReviewComments, sid);
+    // `artifacts.v1` 模式下已落库至 SQLite `comment_threads` 的评论不再重复写入 `session_drafts`
+    const draftOnlyReviews = unifiedActive
+      ? sessionReviews.filter((item) => !item.threadId)
+      : sessionReviews;
     updateDraftSessionPayload(key, {
       quotes: filterComposerQuotesForSession(state.composerQuotes, sid),
-      reviewComments: filterPendingReviewsForSession(state.pendingReviewComments, sid),
+      reviewComments: draftOnlyReviews,
     });
   }
 }
@@ -905,14 +1203,30 @@ export interface WorkspaceStoreState {
   addPendingReviewComment: (item: Omit<PendingReviewComment, 'id'>) => string;
   /** 原地更新指定 ID 的 Pending Review 批注正文并保留全部原始锚点字段；空串或未命中返回 `false`（BUG 0177）。 */
   updatePendingReviewComment: (id: string, comment: string) => boolean;
-  /** 移除指定 ID 的 Pending Review 批注。 */
-  removePendingReviewComment: (id: string) => void;
+  /** 移除指定 ID 的 Pending Review 批注；`skipServerDelete` 为 `true` 时仅清本地队列不删服务端已发线程。 */
+  removePendingReviewComment: (
+    id: string,
+    options?: { readonly skipServerDelete?: boolean },
+  ) => void;
   /** 精准移除本次已提交的批注 ID 集合，保留发送期间新追加的批注。 */
-  removePendingReviewComments: (ids: readonly string[]) => void;
+  removePendingReviewComments: (
+    ids: readonly string[],
+    options?: { readonly skipServerDelete?: boolean },
+  ) => void;
   /** 更新跨分栏 `<PendingReview />` 共享发送互斥锁状态。 */
   setPendingReviewSending: (sending: boolean) => void;
   /** 清空 Pending Review 批注；传入 `sessionId` 时仅清空目标会话，省略时清空全部。 */
-  clearPendingReviewComments: (sessionId?: string | null) => void;
+  clearPendingReviewComments: (
+    sessionId?: string | null,
+    options?: { readonly skipServerDelete?: boolean },
+  ) => void;
+  /** 在支持 `artifacts.v1` 的节点上，按 `sessionId` 拉取并投影服务端未发工作区评论草稿；旧节点静默跳过。 */
+  syncUnsentWorkspaceCommentsFromDaemon: (sessionId: string) => Promise<void>;
+  /** 将指定会话的未发统一评论线程投影同步至 `pendingReviewComments`（严格按 `sessionId` 隔离）。 */
+  syncUnsentWorkspaceCommentsFromThreads: (
+    sessionId: string,
+    threads: readonly CommentThreadDto[],
+  ) => void;
   /** 触发 Markdown 渲染视图滚动定位并高亮目标段落。 */
   requestRevealMarkdownBlock: (req: Omit<RevealMarkdownBlockRequest, 'nonce'>) => void;
   /** 清除已消费的 Markdown 段落定位请求（传入 `nonce` 时仅在序号匹配时清除）。 */
@@ -3291,13 +3605,87 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
       const resolvedSessionId = (
         item.sessionId !== undefined ? item.sessionId : resolveActiveWorkspaceSessionId()
       ).trim();
+      const entry: PendingReviewComment = { ...item, id, sessionId: resolvedSessionId };
       set((prev) => ({
-        pendingReviewComments: [
-          ...prev.pendingReviewComments,
-          { ...item, id, sessionId: resolvedSessionId },
-        ],
+        pendingReviewComments: [...prev.pendingReviewComments, entry],
       }));
       syncWorkspaceDraftPayloadForSessions(get(), [resolvedSessionId]);
+
+      // 新版 Daemon（artifacts.v1）下将工作区 Markdown 段落评论异步桥接落库至 ArtifactService 统一评论
+      if (
+        isUnifiedCommentsModeEnabled() &&
+        entry.anchorKind === 'paragraph' &&
+        !entry.threadId &&
+        entry.targetKind !== 'ARTIFACT'
+      ) {
+        const artifactApi = getVerdorClient().artifact;
+        if (artifactApi) {
+          const targetMeta = resolveWorkspaceCommentTargetMeta(entry);
+          void artifactApi
+            .createCommentThread({
+              targetKind: 'WORKSPACE_FILE',
+              targetId: targetMeta.targetId,
+              creatorSessionId: resolvedSessionId,
+              anchor: {
+                mountId: targetMeta.mountId,
+                relativePath: targetMeta.relativePath,
+                path: targetMeta.relativePath,
+                anchorKind: 'paragraph',
+                startBlock: entry.startBlock ?? 0,
+                endBlock: entry.endBlock ?? entry.startBlock ?? 0,
+                startLine: entry.startLine,
+                endLine: entry.endLine,
+                blockIndex: entry.startBlock ?? 0,
+                blockTextHash: entry.blockTextHash ?? '',
+                quoteText: entry.quoteText ?? '',
+              },
+              body: entry.comment,
+            })
+            .then((thread) => {
+              if (!thread) return;
+              const latestItem = get().pendingReviewComments.find((c) => c.id === id);
+              if (!latestItem) {
+                // 条目在异步落库完成前已被本地删除，顺手清理远端未发线程防残留
+                void artifactApi
+                  .deleteCommentThread({ threadId: thread.threadId })
+                  .catch(() => {});
+                return;
+              }
+              const commentId = thread.entries[0]?.commentId;
+              set((prev) => ({
+                pendingReviewComments: prev.pendingReviewComments.map((c) =>
+                  c.id === id
+                    ? {
+                        ...c,
+                        threadId: thread.threadId,
+                        commentId,
+                        targetKind: 'WORKSPACE_FILE',
+                        targetId: targetMeta.targetId,
+                      }
+                    : c,
+                ),
+              }));
+              syncWorkspaceDraftPayloadForSessions(get(), [resolvedSessionId]);
+              if (latestItem.comment !== entry.comment && commentId) {
+                void syncEditedPersistedReviewComment(
+                  id,
+                  {
+                    ...latestItem,
+                    threadId: thread.threadId,
+                    commentId,
+                    targetKind: 'WORKSPACE_FILE',
+                    targetId: targetMeta.targetId,
+                  },
+                  resolvedSessionId,
+                );
+              }
+            })
+            .catch(() => {
+              // 远端暂不可达时静默保留本地内存草稿，零倒退
+            });
+        }
+      }
+
       return id;
     },
 
@@ -3306,6 +3694,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
       if (!trimmed) return false;
       let affectedSessionId: string | null = null;
       let updated = false;
+      let persistedSnapshot: PendingReviewComment | null = null;
       set((prev) => {
         const index = prev.pendingReviewComments.findIndex((item) => item.id === id);
         if (index < 0) return prev;
@@ -3313,6 +3702,9 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
         if (target.comment === trimmed) return prev;
         updated = true;
         affectedSessionId = (target.sessionId ?? '').trim();
+        if (target.threadId?.trim() && target.commentId?.trim()) {
+          persistedSnapshot = target;
+        }
         const next = [...prev.pendingReviewComments];
         next[index] = {
           ...target,
@@ -3322,16 +3714,21 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
       });
       if (updated && affectedSessionId !== null) {
         syncWorkspaceDraftPayloadForSessions(get(), [affectedSessionId]);
+        if (persistedSnapshot) {
+          void syncEditedPersistedReviewComment(id, persistedSnapshot, affectedSessionId);
+        }
       }
       return updated;
     },
 
-    removePendingReviewComment: (id) => {
+    removePendingReviewComment: (id, options) => {
       let affectedSessionId: string | null = null;
+      let removedItem: PendingReviewComment | null = null;
       set((prev) => {
         const target = prev.pendingReviewComments.find((item) => item.id === id);
         if (!target) return prev;
         affectedSessionId = (target.sessionId ?? '').trim();
+        removedItem = target;
         return {
           pendingReviewComments: prev.pendingReviewComments.filter((item) => item.id !== id),
         };
@@ -3339,16 +3736,33 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
       if (affectedSessionId !== null) {
         syncWorkspaceDraftPayloadForSessions(get(), [affectedSessionId]);
       }
+      if (!options?.skipServerDelete && removedItem && isUnifiedCommentsModeEnabled()) {
+        const artifactApi = getVerdorClient().artifact;
+        const itemRef = removedItem as PendingReviewComment;
+        if (artifactApi) {
+          if (itemRef.commentId) {
+            void artifactApi
+              .deleteUnsentComment({ commentId: itemRef.commentId })
+              .catch(() => {});
+          } else if (itemRef.threadId) {
+            void artifactApi
+              .deleteCommentThread({ threadId: itemRef.threadId })
+              .catch(() => {});
+          }
+        }
+      }
     },
 
-    removePendingReviewComments: (ids) => {
+    removePendingReviewComments: (ids, options) => {
       if (!ids.length) return;
       const idSet = new Set(ids);
       const affected = new Set<string>();
+      const removedItems: PendingReviewComment[] = [];
       set((prev) => {
         const next = prev.pendingReviewComments.filter((item) => {
           if (idSet.has(item.id)) {
             affected.add((item.sessionId ?? '').trim());
+            removedItems.push(item);
             return false;
           }
           return true;
@@ -3359,32 +3773,137 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
       if (affected.size > 0) {
         syncWorkspaceDraftPayloadForSessions(get(), affected);
       }
+      if (!options?.skipServerDelete && removedItems.length > 0 && isUnifiedCommentsModeEnabled()) {
+        const artifactApi = getVerdorClient().artifact;
+        if (artifactApi) {
+          for (const item of removedItems) {
+            if (item.commentId) {
+              void artifactApi
+                .deleteUnsentComment({ commentId: item.commentId })
+                .catch(() => {});
+            } else if (item.threadId) {
+              void artifactApi
+                .deleteCommentThread({ threadId: item.threadId })
+                .catch(() => {});
+            }
+          }
+        }
+      }
     },
 
     setPendingReviewSending: (pendingReviewSending) => {
       set({ pendingReviewSending });
     },
 
-    clearPendingReviewComments: (sessionId) => {
+    clearPendingReviewComments: (sessionId, options) => {
+      const removedItems: PendingReviewComment[] = [];
       if (sessionId === undefined) {
-        const affected = get().pendingReviewComments.map((item) => (item.sessionId ?? '').trim());
+        const prevItems = get().pendingReviewComments;
+        removedItems.push(...prevItems);
+        const affected = prevItems.map((item) => (item.sessionId ?? '').trim());
         set({ pendingReviewComments: [] });
         if (affected.length > 0) {
           syncWorkspaceDraftPayloadForSessions(get(), affected);
         }
-        return;
+      } else {
+        const target = (sessionId ?? '').trim();
+        let changed = false;
+        set((prev) => {
+          const next = prev.pendingReviewComments.filter((item) => {
+            if ((item.sessionId ?? '').trim() === target) {
+              removedItems.push(item);
+              return false;
+            }
+            return true;
+          });
+          if (next.length === prev.pendingReviewComments.length) return prev;
+          changed = true;
+          return { pendingReviewComments: next };
+        });
+        if (changed) {
+          syncWorkspaceDraftPayloadForSessions(get(), [target]);
+        }
       }
-      const target = (sessionId ?? '').trim();
-      let changed = false;
+
+      if (!options?.skipServerDelete && removedItems.length > 0 && isUnifiedCommentsModeEnabled()) {
+        const artifactApi = getVerdorClient().artifact;
+        if (artifactApi) {
+          for (const item of removedItems) {
+            if (item.commentId) {
+              void artifactApi
+                .deleteUnsentComment({ commentId: item.commentId })
+                .catch(() => {});
+            } else if (item.threadId) {
+              void artifactApi
+                .deleteCommentThread({ threadId: item.threadId })
+                .catch(() => {});
+            }
+          }
+        }
+      }
+    },
+
+    syncUnsentWorkspaceCommentsFromDaemon: async (sessionId) => {
+      const sid = sessionId.trim();
+      if (!isUnifiedCommentsModeEnabled()) return;
+      const artifactApi = getVerdorClient().artifact;
+      if (!artifactApi) return;
+      try {
+        const res = await artifactApi.listCommentThreads({
+          targetKind: 'WORKSPACE_FILE',
+          creatorSessionId: sid,
+          onlyUnsent: true,
+          includeResolved: false,
+        });
+        get().syncUnsentWorkspaceCommentsFromThreads(sid, res.threads);
+      } catch {
+        // 连接旧版节点或短暂网络抖动时静默保持本地内存队列
+      }
+    },
+
+    syncUnsentWorkspaceCommentsFromThreads: (sessionId, threads) => {
+      const sid = sessionId.trim();
+      const scopedThreads = threads.filter(
+        (t) =>
+          t.targetKind === 'WORKSPACE_FILE' &&
+          hasUnsentUserEntries(t) &&
+          (t.creatorSessionId.trim() === sid ||
+            t.entries.some(
+              (e) =>
+                e.authorKind === 'USER' &&
+                e.sentUnixMs <= 0 &&
+                (e.authorSessionId || t.creatorSessionId || '').trim() === sid,
+            )),
+      );
+      const projected = scopedThreads
+        .map((t) => projectThreadToPendingReviewComment(t, sid))
+        .filter((item): item is PendingReviewComment => item !== null);
+      const serverThreadIds = new Set(projected.map((item) => item.threadId).filter(Boolean));
+
       set((prev) => {
-        const next = prev.pendingReviewComments.filter((item) => (item.sessionId ?? '').trim() !== target);
-        if (next.length === prev.pendingReviewComments.length) return prev;
-        changed = true;
-        return { pendingReviewComments: next };
+        // 保留其他会话条目、保留当前会话纯内存（无 threadId）条目及在途编辑同步条目，用服务端权威未发列表替换其余 WORKSPACE_FILE 投影
+        const kept = prev.pendingReviewComments.filter((item) => {
+          if (inFlightPersistedReviewEdits.has(item.id)) return true;
+          if ((item.sessionId ?? '').trim() !== sid) return true;
+          if (!item.threadId || item.targetKind !== 'WORKSPACE_FILE') return true;
+          return serverThreadIds.has(item.threadId);
+        });
+        const existingThreadIds = new Set(
+          kept.map((item) => item.threadId).filter((tid): tid is string => Boolean(tid)),
+        );
+        const merged = kept.map((item) => {
+          if (inFlightPersistedReviewEdits.has(item.id)) return item;
+          if (!item.threadId || (item.sessionId ?? '').trim() !== sid) return item;
+          const fresh = projected.find((p) => p.threadId === item.threadId);
+          return fresh ? { ...fresh, id: item.id } : item;
+        });
+        for (const incoming of projected) {
+          if (incoming.threadId && !existingThreadIds.has(incoming.threadId)) {
+            merged.push(incoming);
+          }
+        }
+        return { pendingReviewComments: merged };
       });
-      if (changed) {
-        syncWorkspaceDraftPayloadForSessions(get(), [target]);
-      }
     },
 
     requestRevealMarkdownBlock: (req) => {
@@ -5167,6 +5686,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
       filteredDirectories.clear();
       directoryLoads.clear();
       draftSaveInFlight.clear();
+      inFlightPersistedReviewEdits.clear();
       revealNonce = 0;
       revealMarkdownNonce = 0;
       revealSourceLineNonce = 0;
@@ -5280,6 +5800,9 @@ setFileTabLeaveGuard((root, path, reason = 'close') => {
   }
   return false;
 });
+
+// 注册统一评论能力位探针：`artifacts.v1` 模式下避免把已入库评论正文冗余写入 `session_drafts`。
+registerUnifiedCommentsModeProbe(isUnifiedCommentsModeEnabled);
 
 // 注册草稿 payload_json 水合器：从 Daemon SQLite 恢复会话级引用芯片与待发送审阅批注（BUG 0174）。
 registerDraftPayloadHydrator((sessionId, payload) => {

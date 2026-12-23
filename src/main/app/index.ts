@@ -54,6 +54,18 @@ export {
   type MainLogLevel,
 } from './logger';
 export {
+  findArtifactOriginInFrameAncestors,
+  installMainNetworkGuard,
+  MainNetworkGuard,
+  type ArtifactFrameOriginMatch,
+  type BeforeRequestDetailsLike,
+  type DownloadItemLike,
+  type MainNetworkGuardOptions,
+  type NamedNetworkGuardRule,
+  type NetworkGuardFrameLike,
+  type NetworkGuardSessionLike,
+} from './network-guard';
+export {
   installAppSessionPermissions,
   isTrustedAppOrigin,
   PREVIEW_BROWSER_PARTITION,

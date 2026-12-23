@@ -1,0 +1,20 @@
+// Original file: proto/verdor/core/v1/artifact.proto
+
+export const ArtifactDiffChangeKind = {
+  ARTIFACT_DIFF_CHANGE_KIND_UNSPECIFIED: 'ARTIFACT_DIFF_CHANGE_KIND_UNSPECIFIED',
+  ARTIFACT_DIFF_CHANGE_KIND_ADDED: 'ARTIFACT_DIFF_CHANGE_KIND_ADDED',
+  ARTIFACT_DIFF_CHANGE_KIND_REMOVED: 'ARTIFACT_DIFF_CHANGE_KIND_REMOVED',
+  ARTIFACT_DIFF_CHANGE_KIND_MODIFIED: 'ARTIFACT_DIFF_CHANGE_KIND_MODIFIED',
+} as const;
+
+export type ArtifactDiffChangeKind =
+  | 'ARTIFACT_DIFF_CHANGE_KIND_UNSPECIFIED'
+  | 0
+  | 'ARTIFACT_DIFF_CHANGE_KIND_ADDED'
+  | 1
+  | 'ARTIFACT_DIFF_CHANGE_KIND_REMOVED'
+  | 2
+  | 'ARTIFACT_DIFF_CHANGE_KIND_MODIFIED'
+  | 3
+
+export type ArtifactDiffChangeKind__Output = typeof ArtifactDiffChangeKind[keyof typeof ArtifactDiffChangeKind]

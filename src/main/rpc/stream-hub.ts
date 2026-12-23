@@ -6,11 +6,15 @@ import type {
   NoticeFrame__Output,
   SessionServerFrame__Output,
 } from '../../shared/proto-types';
+import type { WatchArtifactEventsResponse__Output } from '../../shared/gen/verdor/core/v1/WatchArtifactEventsResponse';
 import {
+  normalizeArtifactEventFrame,
   normalizeTaskTimelineEvent,
+  type ArtifactEventFrameDto,
   type GetSessionSnapshotResponse__Output,
   type SerializedBackgroundFrame,
   type SessionSnapshotRefreshEvent,
+  type WatchArtifactEventsInputDto,
 } from '../../shared/types';
 import { logMainWarn } from '../app/logger';
 import {
@@ -171,6 +175,10 @@ export class RpcStreamHub extends EventEmitter {
   private callbacksStream: grpc.ClientReadableStream<CallbackFrame__Output> | null = null;
   private callbacksRetryTimer: ReturnType<typeof setTimeout> | null = null;
   private callbacksGen = 0;
+  private artifactEventsStream: grpc.ClientReadableStream<WatchArtifactEventsResponse__Output> | null =
+    null;
+  private artifactEventsRetryTimer: ReturnType<typeof setTimeout> | null = null;
+  private artifactEventsGen = 0;
   private readonly sessionStreams = new Map<string, SessionStreamEntry>();
   private readonly backgroundStreams = new Map<
     string,
@@ -393,6 +401,95 @@ export class RpcStreamHub extends EventEmitter {
         current.cancel();
       } catch {
         // 忽略主动取消流时可能出现的竞态异常
+      }
+    }
+  }
+
+  /**
+   * 订阅产物实时事件流（`ArtifactService.WatchArtifactEvents`），经白名单序列化后广播 `'artifactEvent'`。
+   *
+   * @remarks
+   * 若远端为不支持 `ArtifactService` 的旧版守护进程（返回 `UNIMPLEMENTED`），将静默停止重连且不上报错误。
+   */
+  public startWatchArtifactEvents(
+    req: WatchArtifactEventsInputDto = {},
+    nodeId?: string,
+    attempt = 0,
+  ): void {
+    const conn = this.pool.require('ArtifactService', nodeId);
+    this.stopWatchArtifactEvents();
+    const gen = ++this.artifactEventsGen;
+
+    const stream = conn.artifact.watchArtifactEvents(
+      {
+        projectId: req.projectId?.trim() ?? '',
+        sessionId: req.sessionId?.trim() ?? '',
+        artifactId: req.artifactId?.trim() ?? '',
+      },
+      conn.buildMetadata(),
+    );
+    this.artifactEventsStream = stream;
+
+    const scheduleReconnect = () => {
+      if (this.artifactEventsGen !== gen || !this.pool.has(conn.nodeId)) return;
+      if (this.artifactEventsRetryTimer !== null) return;
+      const delayMs =
+        STREAM_GAP_RETRY_DELAYS_MS[Math.min(attempt, STREAM_GAP_RETRY_DELAYS_MS.length - 1)];
+      this.artifactEventsRetryTimer = setTimeout(() => {
+        this.artifactEventsRetryTimer = null;
+        if (this.artifactEventsGen !== gen || !this.pool.has(conn.nodeId)) return;
+        try {
+          this.startWatchArtifactEvents(req, conn.nodeId, attempt + 1);
+        } catch {
+          // 节点已断开时停止重连
+        }
+      }, delayMs);
+    };
+
+    stream.on('data', (frame: WatchArtifactEventsResponse__Output) => {
+      const serialized: ArtifactEventFrameDto = normalizeArtifactEventFrame(frame);
+      this.emit('artifactEvent', serialized);
+    });
+    stream.on('error', (err: grpc.ServiceError) => {
+      if (err.code === grpc.status.CANCELLED) {
+        return;
+      }
+      if (this.artifactEventsStream === stream) {
+        this.artifactEventsStream = null;
+      }
+      if (err.code === grpc.status.UNIMPLEMENTED) {
+        return;
+      }
+      logMainWarn('stream-hub', 'Artifact events stream error, scheduling reconnect', {
+        nodeId: conn.nodeId,
+        code: err.code,
+        attempt,
+        error: formatGrpcError(err).message,
+      });
+      scheduleReconnect();
+    });
+    stream.on('end', () => {
+      if (this.artifactEventsStream === stream) {
+        this.artifactEventsStream = null;
+        scheduleReconnect();
+      }
+    });
+  }
+
+  /** 幂等停止当前产物实时事件流订阅。 */
+  public stopWatchArtifactEvents(): void {
+    this.artifactEventsGen += 1;
+    if (this.artifactEventsRetryTimer !== null) {
+      clearTimeout(this.artifactEventsRetryTimer);
+      this.artifactEventsRetryTimer = null;
+    }
+    if (this.artifactEventsStream) {
+      const current = this.artifactEventsStream;
+      this.artifactEventsStream = null;
+      try {
+        current.cancel();
+      } catch {
+        // 忽略取消底层流时的竞态异常
       }
     }
   }
@@ -655,6 +752,7 @@ export class RpcStreamHub extends EventEmitter {
     this.coalescer.clear();
     this.stopWatchNotices();
     this.stopSubscribeCallbacks();
+    this.stopWatchArtifactEvents();
 
     for (const [, entry] of this.sessionStreams) {
       try {

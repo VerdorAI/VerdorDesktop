@@ -473,7 +473,7 @@
     "ariaLabel": "Command Palette",
     "title": "Command Palette",
     "description": "Search recent chats, right panel modules, workbench actions, and device connections",
-    "searchPlaceholder": "Search chats, right panels (Git / Files / Board / Terminal / Browser), or actions…",
+    "searchPlaceholder": "Search chats, right panels (Changes / Files / Artifacts / Board / Terminal / Browser), or actions…",
     "empty": "No matching chats or commands found",
     "newChat": "New Chat",
     "unnamedSession": "Untitled Chat",
@@ -492,8 +492,9 @@
       "close": "Close"
     },
     "modules": {
-      "git": { "label": "Git" },
+      "git": { "label": "Changes" },
       "files": { "label": "Files" },
+      "artifacts": { "label": "Artifacts" },
       "board": { "label": "Board" },
       "terminal": { "label": "Terminal" },
       "browser": { "label": "Browser" }
@@ -544,6 +545,7 @@
       "newChat": "新建对话 new chat session",
       "moduleGit": "打开右侧面板 Git 变更 diff changes git right side panel",
       "moduleFiles": "打开右侧面板 文件系统 文件树 files explorer tree right side panel",
+      "moduleArtifacts": "打开右侧面板 产物 文档 网页 预览 版本 批注 artifacts document web preview versions comments right side panel",
       "moduleBoard": "打开右侧面板 看板 实况看板 board kanban tasks right side panel",
       "moduleTerminal": "打开右侧面板 终端 terminal shell console right side panel",
       "moduleBrowser": "打开右侧面板 浏览器 预览 browser preview web right side panel",

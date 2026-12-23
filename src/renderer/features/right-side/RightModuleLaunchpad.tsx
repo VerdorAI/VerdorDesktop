@@ -3,12 +3,18 @@ import { ChevronRight } from 'lucide-react';
 import { StatusMicroBadge } from '@/components/ui/status-badge';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
-import { RIGHT_SIDE_MODULES, useUiStore, type RightSideModuleId } from '@/stores/ui.store';
+import { useConnectionStore } from '@/stores/connection.store';
+import {
+  selectVisibleRightSideModules,
+  useUiStore,
+  type RightSideModuleId,
+} from '@/stores/ui.store';
 import { RightModuleIcon, RightPluginIcon } from './RightModuleIcon';
 
 const MODULE_ICON_TONE: Readonly<Record<RightSideModuleId, string>> = {
   git: 'bg-primary/12 text-primary',
   files: 'bg-[var(--verdor-lapis)]/12 text-lapis',
+  artifacts: 'bg-primary/12 text-primary',
   board: 'bg-[var(--verdor-amber)]/12 text-[var(--verdor-amber)]',
   terminal: 'bg-muted text-muted-foreground',
   browser: 'bg-[var(--verdor-plum)]/12 text-[var(--verdor-plum)]',
@@ -52,6 +58,8 @@ export const RightModuleLaunchpad: React.FC<RightModuleLaunchpadProps> = ({
   const openModuleInPane = useUiStore((s) => s.openModuleInPane);
   const openPluginInPane = useUiStore((s) => s.openPluginInPane);
   const rightSidePluginSlots = useUiStore((s) => s.rightSidePluginSlots);
+  const daemonCapabilities = useConnectionStore((s) => s.connection.handshake?.capabilities);
+  const visibleModules = selectVisibleRightSideModules(daemonCapabilities);
 
   const registeredPlugins = React.useMemo(
     () => Object.values(rightSidePluginSlots).filter((slot) => slot.register),
@@ -75,7 +83,7 @@ export const RightModuleLaunchpad: React.FC<RightModuleLaunchpadProps> = ({
         </div>
 
         <div className="space-y-2">
-          {RIGHT_SIDE_MODULES.map((mod) => {
+          {visibleModules.map((mod) => {
             const badgeTone =
               mod.policy === 'sheet-on-select'
                 ? 'primary'

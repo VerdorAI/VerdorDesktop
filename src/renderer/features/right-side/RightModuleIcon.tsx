@@ -118,6 +118,8 @@ export const RightModuleIcon: React.FC<RightModuleIconProps> = ({
       return <GitBranch className={className} strokeWidth={1.75} aria-hidden="true" />;
     case 'files':
       return <FolderTree className={className} strokeWidth={1.75} aria-hidden="true" />;
+    case 'artifacts':
+      return <Layers className={className} strokeWidth={1.75} aria-hidden="true" />;
     case 'board':
       return <Activity className={className} strokeWidth={1.75} aria-hidden="true" />;
     case 'terminal':

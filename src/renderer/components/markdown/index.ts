@@ -94,9 +94,12 @@ export {
   type FrontmatterCardVariant,
 } from './blocks/FrontmatterCard';
 export {
+  ArtifactImageResolverContext,
   SafeMarkdownImage,
   resolveSafeMarkdownImageTarget,
   resolveSafeWorkspaceImagePath,
+  type ArtifactImageResolverContextValue,
+  type ResolvedArtifactImageAsset,
   type SafeMarkdownImageProps,
   type SafeMarkdownImageTarget,
 } from './blocks/SafeMarkdownImage';

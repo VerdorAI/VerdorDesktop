@@ -1,7 +1,7 @@
 // @vitest-environment node
 /**
  * `plan/0079` Stage 2B 专项回归测试（<= 400 行）：
- * 1. 85 Reason 权威集合与 zh-CN / en-US `errors.json` 键/占位符 100% 对齐；
+ * 1. 98 Reason 权威集合与 zh-CN / en-US `errors.json` 键/占位符 100% 对齐；
  * 2. `ProjectLibraryModals` 自环目录 `fieldErrors.origin_root_path` 标红、双语切换与 `PROJECT_REPO_IN_USE` 展示；
  * 3. `PluginPaneContent` 命中 `PLUGIN_SECRET_REQUIRED` 恢复按钮联动与 `WORKTREE_DIRTY` 精确识别；
  * 4. 流式/通知/插件响应客户端按当前 locale 本地渲染与老版本兜底。
@@ -102,10 +102,10 @@ afterEach(async () => {
   await changeRendererLanguage('zh-CN', 'zh-CN');
 });
 
-describe('Stage 2B · 89 Reason 对账、表单 fieldErrors 标红、恢复按钮与流/通知/插件本地渲染', () => {
-  it('ERROR_REASONS 与 zh-CN / en-US errors.json 严格保持 89 键与占位符 100% 对齐', async () => {
+describe('Stage 2B · 98 Reason 对账、表单 fieldErrors 标红、恢复按钮与流/通知/插件本地渲染', () => {
+  it('ERROR_REASONS 与 zh-CN / en-US errors.json 严格保持 98 键与占位符 100% 对齐', async () => {
     const reasonKeys = Object.keys(ERROR_REASONS).sort();
-    expect(reasonKeys).toHaveLength(89);
+    expect(reasonKeys).toHaveLength(98);
     expect(Object.keys(zhErrors.reasons).sort()).toEqual(reasonKeys);
     expect(Object.keys(enErrors.reasons).sort()).toEqual(reasonKeys);
 

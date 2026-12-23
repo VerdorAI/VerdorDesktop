@@ -4,9 +4,11 @@
 
 import React, { useEffect } from 'react';
 import { LazyMotion, MotionConfig, domMax } from 'motion/react';
+import { hasArtifactsV1Capability } from '@shared/types/artifact';
 import { getActiveRendererLocale, rendererI18n } from '@/i18n';
 import { resolveMotionConfigReduced } from '@/lib/motion';
 import { getPlatformCapabilities, getVerdorClient } from '@/platform/runtime';
+import { useArtifactStore } from '@/stores/artifact.store';
 import { useBrowserStore } from '@/stores/browser.store';
 import { useComputerStore } from '@/stores/computer.store';
 import { useConnectionStore } from '@/stores/connection.store';
@@ -372,6 +374,14 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
             void terminalStore.refreshSessionTasks(activeSid);
           }
           void usePluginStore.getState().refreshPlugins(activeWsRoot);
+          if (hasArtifactsV1Capability(state.handshake?.capabilities)) {
+            void useArtifactStore.getState().startWatch();
+            void useArtifactStore.getState().loadTypes(activeWsRoot);
+            if (activeSid) {
+              void useWorkspaceStore.getState().syncUnsentWorkspaceCommentsFromDaemon(activeSid);
+              void useArtifactStore.getState().loadUnsentCommentsForSession(activeSid);
+            }
+          }
           useWorkspaceStore.getState().rearmWorkspaceWatches();
           if (activeWsRoot) {
             useWorkspaceStore.getState().ensureWorkspaceWatch(activeWsRoot, { force: true });
@@ -439,6 +449,16 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
           void terminalStore.refreshSessionTasks(activeSid);
         }
         void usePluginStore.getState().refreshPlugins(activeWsRoot);
+        if (hasArtifactsV1Capability(state.handshake?.capabilities)) {
+          void useArtifactStore.getState().startWatch();
+          void useArtifactStore.getState().loadTypes(activeWsRoot);
+          if (activeSid) {
+            void useWorkspaceStore.getState().syncUnsentWorkspaceCommentsFromDaemon(activeSid);
+            void useArtifactStore.getState().loadUnsentCommentsForSession(activeSid);
+          }
+        } else {
+          useArtifactStore.getState().reset();
+        }
         useWorkspaceStore.getState().rearmWorkspaceWatches();
         if (activeWsRoot) {
           useWorkspaceStore.getState().ensureWorkspaceWatch(activeWsRoot, { force: true });
@@ -455,6 +475,7 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
         useBrowserStore.getState().reset();
         useComputerStore.getState().reset();
         useAutomationStore.getState().reset();
+        useArtifactStore.getState().reset();
       }
     });
 
@@ -498,6 +519,24 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
     const unsubCallbackFrame = client.onCallbackFrame?.((frame) => {
       useSessionStore.getState().handleCallbackFrame(frame);
       useWorkspaceStore.getState().handleCallbackFrame(frame);
+    });
+
+    const unsubArtifactEvent = client.artifact?.onArtifactEvent?.((frame) => {
+      useArtifactStore.getState().applyArtifactEvent(frame);
+      if (frame.event === 'commentChanged') {
+        const activeSid = useSessionStore.getState().activeSessionId;
+        if (activeSid) {
+          if (frame.commentChanged?.targetKind === 'WORKSPACE_FILE') {
+            void useWorkspaceStore.getState().syncUnsentWorkspaceCommentsFromDaemon(activeSid);
+          } else if (frame.commentChanged?.targetKind === 'ARTIFACT') {
+            void useArtifactStore.getState().loadUnsentCommentsForSession(activeSid);
+          }
+        }
+      }
+    });
+
+    const unsubArtifactNetworkBlocked = client.artifact?.onArtifactNetworkBlocked?.((report) => {
+      useArtifactStore.getState().recordNetworkBlocked(report);
     });
 
     const unsubNotice = client.onNotice((frame) => {
@@ -676,6 +715,15 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
         void useConnectionStore.getState().refreshHarnesses(false).catch(() => {});
       } else if (frame.payload === 'repoLibraryChanged') {
         void useProjectStore.getState().loadRegisteredRepos().catch(() => {});
+      } else if (frame.payload === 'artifactChanged' && frame.artifactChanged) {
+        useArtifactStore.getState().handleArtifactChangedNotice(frame.artifactChanged);
+        const activeSid = useSessionStore.getState().activeSessionId;
+        if (
+          activeSid &&
+          hasArtifactsV1Capability(useConnectionStore.getState().connection.handshake?.capabilities)
+        ) {
+          void useArtifactStore.getState().loadUnsentCommentsForSession(activeSid);
+        }
       }
     });
 
@@ -695,8 +743,17 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
       const nextSessionId = session?.sessionId ?? '';
       if (nextSessionId !== lastSyncedSessionId) {
         lastSyncedSessionId = nextSessionId;
-        if (nextSessionId && useConnectionStore.getState().connection.status === 'connected') {
+        const conn = useConnectionStore.getState().connection;
+        if (nextSessionId && conn.status === 'connected') {
           void useTerminalStore.getState().refreshSessionTasks(nextSessionId);
+          if (hasArtifactsV1Capability(conn.handshake?.capabilities)) {
+            void useWorkspaceStore
+              .getState()
+              .syncUnsentWorkspaceCommentsFromDaemon(nextSessionId);
+            void useArtifactStore
+              .getState()
+              .loadUnsentCommentsForSession(nextSessionId);
+          }
         }
       }
     });
@@ -868,6 +925,8 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
       unsubBackgroundFrame();
       unsubStreamError();
       unsubCallbackFrame?.();
+      unsubArtifactEvent?.();
+      unsubArtifactNetworkBlocked?.();
       unsubNotice();
       unsubRightSideAutoSync();
       unsubRightSideBeforeUnload();

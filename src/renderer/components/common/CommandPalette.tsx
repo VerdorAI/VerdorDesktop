@@ -110,6 +110,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ className }) => 
   const activeNodeId = useConnectionStore((s) => s.activeNodeId);
   const nodes = useConnectionStore((s) => s.nodes);
   const connected = useConnectionStore((s) => s.connection.status === 'connected');
+  const daemonCapabilities = useConnectionStore((s) => s.connection.handshake?.capabilities);
   const { workspaceRoot } = useTerminalTasks();
   const createWorkspaceShell = React.useCallback(() => {
     void useTerminalStore.getState().createUserTerminal({ workspaceRoot, cols: 80, rows: 24 })
@@ -256,6 +257,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ className }) => 
         effectiveNodeId,
         activeNodeId,
         nodes,
+        daemonCapabilities,
         resolvedTheme,
         sidebarOpen,
         rightOpen,
@@ -288,6 +290,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ className }) => 
       effectiveNodeId,
       activeNodeId,
       nodes,
+      daemonCapabilities,
       resolvedTheme,
       sidebarOpen,
       rightOpen,

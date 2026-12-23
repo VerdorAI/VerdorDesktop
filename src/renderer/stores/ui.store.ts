@@ -132,6 +132,7 @@ export {
   isSheetAllowedTab,
   normalizeFsViewMode,
   normalizePluginSlot,
+  selectVisibleRightSideModules,
   toPluginTabId,
 } from './ui/pane-helpers';
 

@@ -72,5 +72,23 @@
       "certShaLabel": "Direct TLS Certificate Fingerprint",
       "notEnabled": "Not enabled"
     }
+  },
+  "artifacts": {
+    "sectionTitle": "Artifact Subsystem & Sandbox Diagnostics",
+    "protocolSchemeLabel": "Electron Custom Sandbox Scheme",
+    "protocolSchemeValue": "verdor-artifact:// (per-artifact isolated Origin)",
+    "webSandboxOriginLabel": "Pure Web Sandbox Isolation",
+    "webSandboxOriginValue": "Opaque Origin + MessagePort In-Memory VFS",
+    "cspModeLabel": "Active CSP Policy",
+    "cspModeOnline": "7 fixed read-only HTTPS CDN hosts (GET / HEAD)",
+    "cspModeOffline": "Strict CSP (offline-only, all external CDNs blocked)",
+    "blockedRequestsLabel": "Network Guard Blocked Requests",
+    "casCacheLabel": "Local Disk CAS Cache (SHA-256 Verified)",
+    "casCacheSummary": "{{entries}} blobs · {{used}} / {{max}}",
+    "ownerDaemonIdLabel": "Owner Node daemon_id",
+    "formatVersionLabel": "Artifact format_version",
+    "blobSha256Label": "Blob SHA-256 Digest",
+    "relayTransportLabel": "Cross-Device Chunk Transfer",
+    "relayTransportValue": "VerdorHub Noise NK + yamux E2EE Tunnel"
   }
 }

@@ -1,5 +1,6 @@
 import { EventEmitter } from 'node:events';
 import type {
+  ArtifactEventFrameDto,
   AttachProjectMountInput,
   AttachProjectMountResult,
   AutomationRunDetailDto,
@@ -267,6 +268,7 @@ import {
   type GrpcClientPoolOptions,
 } from './client-pool';
 import {
+  ArtifactRpcService,
   AutomationRpcService,
   BackgroundRpcService,
   BrowserBridgeService,
@@ -379,6 +381,8 @@ export class VerdorRpcFacade extends EventEmitter {
   public readonly usageService: UsageRpcService;
   /** `AutomationService` 领域服务实例。 */
   public readonly automationService: AutomationRpcService;
+  /** `ArtifactService` 领域服务实例（产物版本库、分块同步与统一评论）。 */
+  public readonly artifactService: ArtifactRpcService;
   public readonly browserBridgeService: BrowserBridgeService;
   public readonly computerBridgeService: ComputerBridgeService;
 
@@ -404,6 +408,7 @@ export class VerdorRpcFacade extends EventEmitter {
     this.projectService = new ProjectRpcService(this.pool);
     this.usageService = new UsageRpcService(this.pool);
     this.automationService = new AutomationRpcService(this.pool);
+    this.artifactService = new ArtifactRpcService(this.pool);
     this.browserBridgeService = new BrowserBridgeService(this.pool);
     this.computerBridgeService = new ComputerBridgeService(this.pool);
 
@@ -430,6 +435,9 @@ export class VerdorRpcFacade extends EventEmitter {
     );
     this.streams.on('backgroundFrame', (frame: SerializedBackgroundFrame) =>
       this.emit('backgroundFrame', frame),
+    );
+    this.streams.on('artifactEvent', (frame: ArtifactEventFrameDto) =>
+      this.emit('artifactEvent', frame),
     );
     this.streams.on('streamError', (info: { stream: string; key?: string; error: string }) =>
       this.emit('streamError', info),

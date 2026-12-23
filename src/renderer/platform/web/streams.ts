@@ -32,6 +32,7 @@ import {
   normalizeTaskStatus,
   parseConnectJsonErrorDetails,
   serializeStructuredIpcError,
+  type ArtifactEventFrameDto,
   type CallbackFrame__Output,
   type ConnectionState,
   type ContinuationSummaryStreamEnvelope,
@@ -55,6 +56,7 @@ import {
   type RendererStreamBatcher,
 } from '@/entities/timeline/batcher';
 import { getRuntimeProfile } from '../runtime';
+import { consumeArtifactEventsStream } from './artifact-rpc';
 import { consumeBackgroundStream } from './background-stream';
 import {
   buildConnectBaseHeaders,
@@ -121,6 +123,11 @@ export class WebStreamHub {
   private callbackReconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private callbackReconnectGen = 0;
   private callbackUnsupportedForBaseUrl = '';
+  private readonly artifactEventListeners = new Set<(frame: ArtifactEventFrameDto) => void>();
+  private artifactEventStream: AbortController | null = null;
+  private artifactEventReconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private artifactEventReconnectGen = 0;
+  private artifactEventUnsupportedForBaseUrl = '';
   private internalNoticeObserver: ((frame: NoticeFrame__Output) => void) | null = null;
   private readonly frameBatcher: RendererStreamBatcher;
 
@@ -303,6 +310,74 @@ export class WebStreamHub {
     if (this.callbackStream) {
       this.callbackStream.abort();
       this.callbackStream = null;
+    }
+  }
+
+  /** 注册产物实时事件流监听器并返回幂等注销函数。 */
+  onArtifactEvent(cb: (frame: ArtifactEventFrameDto) => void): () => void {
+    this.artifactEventListeners.add(cb);
+    return () => {
+      this.artifactEventListeners.delete(cb);
+    };
+  }
+
+  /** 启动或重启 `ArtifactService/WatchArtifactEvents` 实时事件流订阅。 */
+  startWatchArtifactEvents(
+    req: { projectId?: string; sessionId?: string; artifactId?: string } | undefined,
+    endpoint: ConnectEndpointConfig,
+    attempt = 0,
+  ): { watching: boolean } {
+    this.stopWatchArtifactEvents();
+    if (!endpoint.baseUrl) return { watching: false };
+    if (this.artifactEventUnsupportedForBaseUrl === endpoint.baseUrl) {
+      return { watching: false };
+    }
+    const gen = ++this.artifactEventReconnectGen;
+    const controller = new AbortController();
+    this.artifactEventStream = controller;
+
+    void consumeArtifactEventsStream(req, endpoint, controller.signal, (frame) => {
+      if (controller.signal.aborted) return;
+      for (const listener of this.artifactEventListeners) {
+        listener(frame);
+      }
+    }).then((outcome) => {
+      if (this.artifactEventStream === controller) {
+        this.artifactEventStream = null;
+      }
+      if (outcome === 'unimplemented') {
+        this.artifactEventUnsupportedForBaseUrl = endpoint.baseUrl ?? '';
+        return;
+      }
+      if (
+        outcome === 'reconnect' &&
+        !controller.signal.aborted &&
+        this.artifactEventReconnectGen === gen &&
+        endpoint.baseUrl
+      ) {
+        const delays = [500, 1_000, 2_000, 4_000, 8_000];
+        const delayMs = delays[Math.min(attempt, delays.length - 1)]!;
+        this.artifactEventReconnectTimer = setTimeout(() => {
+          this.artifactEventReconnectTimer = null;
+          if (this.artifactEventReconnectGen !== gen) return;
+          this.startWatchArtifactEvents(req, endpoint, attempt + 1);
+        }, delayMs);
+      }
+    });
+
+    return { watching: true };
+  }
+
+  /** 幂等停止 `ArtifactService/WatchArtifactEvents` 实时事件流订阅。 */
+  stopWatchArtifactEvents(): void {
+    this.artifactEventReconnectGen += 1;
+    if (this.artifactEventReconnectTimer !== null) {
+      clearTimeout(this.artifactEventReconnectTimer);
+      this.artifactEventReconnectTimer = null;
+    }
+    if (this.artifactEventStream) {
+      this.artifactEventStream.abort();
+      this.artifactEventStream = null;
     }
   }
 
@@ -708,7 +783,9 @@ export class WebStreamHub {
   abortAllStreamsAndFlush(): void {
     this.stopWatchNotices();
     this.stopSubscribeCallbacks();
+    this.stopWatchArtifactEvents();
     this.callbackUnsupportedForBaseUrl = '';
+    this.artifactEventUnsupportedForBaseUrl = '';
     for (const sid of Array.from(this.sessionRecoveryBySession.keys())) {
       this.cancelSessionRecovery(sid);
     }
@@ -768,6 +845,7 @@ export class WebStreamHub {
   dispose(): void {
     this.stopWatchNotices();
     this.stopSubscribeCallbacks();
+    this.stopWatchArtifactEvents();
     this.frameBatcher.dispose();
     for (const ctrl of this.sessionStreams.values()) {
       ctrl.abort();
@@ -1908,6 +1986,7 @@ const NOTICE_PAYLOAD_MAPPINGS: ReadonlyArray<
   ['harnessCatalogChanged', 'harness_catalog_changed'],
   ['repoLibraryChanged', 'repo_library_changed'],
   ['automationChanged', 'automation_changed'],
+  ['artifactChanged', 'artifact_changed'],
 ];
 
 const SESSION_EVENT_MAPPINGS: ReadonlyArray<
@@ -2464,6 +2543,18 @@ export function normalizeNoticeFrame(
           action: String(ac.action ?? ''),
           revision: String(ac.revision ?? '0'),
           state: String(ac.state ?? ''),
+        };
+      } else if (camelKey === 'artifactChanged') {
+        const art = val as Record<string, unknown>;
+        normalized.artifactChanged = {
+          artifactId: String(art.artifactId ?? art.artifact_id ?? ''),
+          projectId: String(art.projectId ?? art.project_id ?? ''),
+          sessionId: String(art.sessionId ?? art.session_id ?? ''),
+          action: String(art.action ?? ''),
+          typeName: String(art.typeName ?? art.type_name ?? ''),
+          title: String(art.title ?? ''),
+          headVersion: String(art.headVersion ?? art.head_version ?? '0'),
+          seenVersion: String(art.seenVersion ?? art.seen_version ?? '0'),
         };
       } else {
         normalized[camelKey] = val;

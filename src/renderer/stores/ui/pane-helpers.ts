@@ -2,16 +2,18 @@
  * `[Renderer]` 右侧栏模块元数据查询、插件页签槽位归一化与分栏持久化转换辅助函数。
  */
 
-import type {
-  PersistedRightPaneState,
-  RightSideFsViewMode,
-  RightSideModuleId,
+import {
+  hasArtifactsV1Capability,
+  type PersistedRightPaneState,
+  type RightSideFsViewMode,
+  type RightSideModuleId,
 } from '@shared/types/index';
 import {
   MODULE_META_MAP,
   PLUGIN_SHEET_WIDTH_RATIO_DEFAULT,
   PLUGIN_SHEET_WIDTH_RATIO_MAX,
   PLUGIN_SHEET_WIDTH_RATIO_MIN,
+  RIGHT_SIDE_MODULES,
 } from './constants';
 import type {
   CanonicalRightSideFsViewMode,
@@ -47,6 +49,24 @@ export function toPluginTabId(pluginId: string): PluginTabId {
  */
 export function isPluginTabId(id: string | null | undefined): id is PluginTabId {
   return typeof id === 'string' && id.startsWith('plugin:') && id.length > 'plugin:'.length;
+}
+
+const RIGHT_SIDE_MODULES_WITHOUT_ARTIFACTS: readonly RightSideModuleMeta[] =
+  RIGHT_SIDE_MODULES.filter((mod) => mod.id !== 'artifacts');
+
+/**
+ * 依据当前已连接服务端握手宣告的能力位过滤可见的右侧内置模块列表。
+ *
+ * @remarks
+ * 仅当 `daemonCapabilities` 包含 `artifacts.v1` 时才展示「产物」模块，连接旧版服务或未连接时自动隐藏。
+ * 返回模块级稳定只读数组引用，可直接用于组件渲染而无多余重绘。
+ */
+export function selectVisibleRightSideModules(
+  daemonCapabilities?: readonly string[] | null,
+): readonly RightSideModuleMeta[] {
+  return hasArtifactsV1Capability(daemonCapabilities)
+    ? RIGHT_SIDE_MODULES
+    : RIGHT_SIDE_MODULES_WITHOUT_ARTIFACTS;
 }
 
 /**

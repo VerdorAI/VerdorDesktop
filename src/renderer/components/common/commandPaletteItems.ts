@@ -9,6 +9,7 @@ import {
   GitBranch,
   Globe,
   Kanban,
+  Layers,
   Moon,
   PanelLeftClose,
   PanelLeftOpen,
@@ -26,7 +27,7 @@ import { getActiveRendererLocale, rendererI18n } from '@/i18n';
 import { extractProjectName } from '@/lib/format';
 import type { NodeConnectionEntry } from '@/stores/connection.store';
 import {
-  RIGHT_SIDE_MODULES,
+  selectVisibleRightSideModules,
   useUiStore,
   type BoardPlacement,
   type MotionMode,
@@ -47,6 +48,7 @@ type CommandIconComponent = React.ComponentType<{ className?: string; strokeWidt
 const MODULE_ICONS: Record<RightSideModuleId, CommandIconComponent> = {
   git: GitBranch,           // Git 变更视图
   files: FolderTree,        // 文件树浏览器
+  artifacts: Layers,        // 产物工作台
   board: Kanban,            // 看板任务视图
   terminal: SquareTerminal, // 集成终端
   browser: Globe,           // 内置预览浏览器
@@ -56,6 +58,7 @@ const MODULE_ICONS: Record<RightSideModuleId, CommandIconComponent> = {
 const MODULE_KEYWORD_KEYS: Record<RightSideModuleId, string> = {
   git: 'commandPalette.keywords.moduleGit',
   files: 'commandPalette.keywords.moduleFiles',
+  artifacts: 'commandPalette.keywords.moduleArtifacts',
   board: 'commandPalette.keywords.moduleBoard',
   terminal: 'commandPalette.keywords.moduleTerminal',
   browser: 'commandPalette.keywords.moduleBrowser',
@@ -166,6 +169,9 @@ export interface CommandPaletteBuildInput {
 
   /** 已配置的节点连接列表。 */
   nodes: readonly NodeConnectionEntry[];
+
+  /** 当前已连接节点握手宣告的能力位列表（用于按 `artifacts.v1` 过滤右侧模块入口）。 */
+  daemonCapabilities?: readonly string[] | null;
 
   /** 当前生效主题明暗模式。 */
   resolvedTheme: ResolvedTheme;
@@ -365,8 +371,10 @@ export function buildCommandPaletteActionGroups(
     },
   ];
 
+  const visibleRightSideModules = selectVisibleRightSideModules(input.daemonCapabilities);
+
   const rightSideItems: CommandActionItem[] = [
-    ...RIGHT_SIDE_MODULES.map((mod) => {
+    ...visibleRightSideModules.map((mod) => {
       const moduleLabel = t(`commandPalette.modules.${mod.id}.label`, { defaultValue: mod.label });
       const moduleKeywords = t(MODULE_KEYWORD_KEYS[mod.id], {
         defaultValue: `${mod.label} ${mod.id} ${mod.description}`,
@@ -377,6 +385,7 @@ export function buildCommandPaletteActionGroups(
         label: t('commandPalette.actions.openModule', { label: moduleLabel }),
         icon: MODULE_ICONS[mod.id],
         trailingTag: mod.id,
+        dataSlot: `command-item-module-${mod.id}`,
         onSelect: () => input.runAndClose(() => input.openModuleInPane(0, mod.id)),
       };
     }),

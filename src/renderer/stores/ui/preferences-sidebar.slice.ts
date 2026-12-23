@@ -43,6 +43,7 @@ import {
   CHAT_CONTENT_WIDTH_MAX,
   CHAT_CONTENT_WIDTH_MIN,
   INITIAL_AMBIENT_BACKGROUND_MODE,
+  INITIAL_ARTIFACT_WEB_OFFLINE_ONLY,
   INITIAL_CODE_WRAP,
   INITIAL_FILES_TREE_COLLAPSED,
   INITIAL_FONT_PREFERENCES,
@@ -235,6 +236,7 @@ type PreferencesSidebarActions = Pick<
   | 'setSourceAutoSave'
   | 'setFilesTreeCollapsed'
   | 'toggleFilesTreeCollapsed'
+  | 'setArtifactWebOfflineOnly'
   | 'setRenderFrameRateMode'
   | 'setAmbientBackgroundMode'
   | 'setTimelineDisplayMode'
@@ -365,6 +367,10 @@ export const createPreferencesSidebarSlice: StateCreator<
         typeof prefs.filesTreeCollapsed === 'boolean'
           ? prefs.filesTreeCollapsed
           : INITIAL_FILES_TREE_COLLAPSED;
+      const artifactWebOfflineOnly =
+        typeof prefs.artifactWebOfflineOnly === 'boolean'
+          ? prefs.artifactWebOfflineOnly
+          : INITIAL_ARTIFACT_WEB_OFFLINE_ONLY;
       const renderFrameRateMode =
         prefs.renderFrameRateMode === 'native' || prefs.renderFrameRateMode === 'balanced'
           ? prefs.renderFrameRateMode
@@ -393,6 +399,7 @@ export const createPreferencesSidebarSlice: StateCreator<
         markdownAutoSave,
         sourceAutoSave,
         filesTreeCollapsed,
+        artifactWebOfflineOnly,
         renderFrameRateMode,
         ambientBackgroundMode,
         ...resolveTimelinePreferences(prefs),
@@ -619,6 +626,14 @@ export const createPreferencesSidebarSlice: StateCreator<
 
   toggleFilesTreeCollapsed: () => {
     get().setFilesTreeCollapsed(!get().filesTreeCollapsed);
+  },
+
+  setArtifactWebOfflineOnly: (offlineOnly) => {
+    if (typeof offlineOnly !== 'boolean') return;
+    set({ artifactWebOfflineOnly: offlineOnly });
+    void getVerdorClient()
+      .updatePreferences({ artifactWebOfflineOnly: offlineOnly })
+      .catch(() => {});
   },
 
   setRenderFrameRateMode: (renderFrameRateMode) => {

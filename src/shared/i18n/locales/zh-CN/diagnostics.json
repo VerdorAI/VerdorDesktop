@@ -72,5 +72,23 @@
       "certShaLabel": "Direct TLS 证书指纹",
       "notEnabled": "未启用"
     }
+  },
+  "artifacts": {
+    "sectionTitle": "产物子系统与安全沙箱诊断",
+    "protocolSchemeLabel": "Electron 自定义沙箱协议",
+    "protocolSchemeValue": "verdor-artifact://（每产物独立 Origin）",
+    "webSandboxOriginLabel": "纯 Web 沙箱隔离策略",
+    "webSandboxOriginValue": "Opaque Origin + MessagePort 内存 VFS",
+    "cspModeLabel": "当前 CSP 放行策略",
+    "cspModeOnline": "7 个固定只读 HTTPS CDN 白名单（GET / HEAD）",
+    "cspModeOffline": "Strict CSP（纯离线，已切断全部外部 CDN）",
+    "blockedRequestsLabel": "网络守卫累计拦截外联",
+    "casCacheLabel": "本地磁盘 CAS 缓存（SHA-256 校验）",
+    "casCacheSummary": "{{entries}} 块 · {{used}} / {{max}}",
+    "ownerDaemonIdLabel": "属主节点 daemon_id",
+    "formatVersionLabel": "产物格式版本 format_version",
+    "blobSha256Label": "内容块 SHA-256 摘要",
+    "relayTransportLabel": "跨机分块传输通道",
+    "relayTransportValue": "VerdorHub Noise NK + yamux 端到端加密隧道"
   }
 }

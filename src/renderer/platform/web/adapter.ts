@@ -11,6 +11,7 @@ import type { Transport } from '@connectrpc/connect';
 import { normalizeUpdateChannel } from '@shared/contracts/apis/updater';
 import type {
   AutomationAPI,
+  DesktopArtifactBridge,
   DesktopDiagnosticsBridge,
   DesktopNotificationsBridge,
   DesktopProjectBridge,
@@ -246,6 +247,13 @@ import {
   DEFAULT_NOTIFICATION_PREFERENCES,
   sanitizeNotificationPreferences,
 } from '@shared/types/notifications';
+import {
+  buildCanonicalArtifactRef,
+  computeArtifactOriginHash,
+  type ArtifactBlockedRequestReport,
+} from '@shared/types/artifact';
+import * as artifactRpc from './artifact-rpc';
+import { WebArtifactBlobCache } from './artifact-rpc';
 import { UnsupportedInWebRuntimeError } from '../capabilities';
 import { establishWebConnection } from './connection';
 import { WebHubClient } from './hub-client';
@@ -335,6 +343,9 @@ export class WebConnectAdapter implements VerdorClient {
   /** 常驻自动化计划与运行记录 Connect-Web 桥接。 */
   readonly automation: AutomationAPI;
 
+  /** 产物版本库、分块缓存、统一评论与安全统计 Connect-Web 桥接（`design/0071`）。 */
+  readonly artifact: DesktopArtifactBridge;
+
   /** 纯浏览器 VerdorHub 客户端配对、IndexedDB TOFU 与 E2EE 零知识中继客户端。 */
   readonly hub: HubApi;
 
@@ -362,6 +373,12 @@ export class WebConnectAdapter implements VerdorClient {
 
   private readonly updaterBridge: WebUpdaterBridge;
   private readonly notificationsBridge: WebNotificationsBridge;
+  private readonly artifactBlobCache = new WebArtifactBlobCache();
+  private readonly artifactBlockedListeners = new Set<
+    (report: ArtifactBlockedRequestReport) => void
+  >();
+  private readonly artifactBlockedByOrigin = new Map<string, number>();
+  private artifactTotalBlocked = 0;
   private lastConnectConfig: ConnectionConfig | null = null;
   private connectionState: ConnectionState;
   private connectTransport: Transport | null = null;
@@ -426,6 +443,89 @@ export class WebConnectAdapter implements VerdorClient {
         serviceRpc.getAutomationRunViaConnect(this.getEndpointConfig(), runId),
       rotateAutomationWebhookSecret: (req) =>
         serviceRpc.rotateAutomationWebhookSecretViaConnect(this.getEndpointConfig(), req),
+    };
+    this.artifact = {
+      listArtifacts: (req) => artifactRpc.listArtifactsViaConnect(this.getEndpointConfig(), req),
+      getArtifact: (req) => artifactRpc.getArtifactViaConnect(this.getEndpointConfig(), req),
+      listArtifactVersions: (req) =>
+        artifactRpc.listArtifactVersionsViaConnect(this.getEndpointConfig(), req),
+      getArtifactVersion: (req) =>
+        artifactRpc.getArtifactVersionViaConnect(this.getEndpointConfig(), req),
+      getArtifactDiff: (req) => artifactRpc.getArtifactDiffViaConnect(this.getEndpointConfig(), req),
+      uploadArtifactBlobChunk: (req) =>
+        artifactRpc.uploadArtifactBlobChunkViaConnect(this.getEndpointConfig(), req),
+      uploadArtifactBlob: (req) =>
+        artifactRpc.uploadArtifactBlobViaConnect(this.getEndpointConfig(), req),
+      abortArtifactBlobUpload: (req) =>
+        artifactRpc.abortArtifactBlobUploadViaConnect(this.getEndpointConfig(), req),
+      pullArtifactBlob: (req) =>
+        artifactRpc.pullArtifactBlobViaConnect(
+          this.getEndpointConfig(),
+          req,
+          this.artifactBlobCache,
+        ),
+      createArtifact: (req) => artifactRpc.createArtifactViaConnect(this.getEndpointConfig(), req),
+      updateArtifact: (req) => artifactRpc.updateArtifactViaConnect(this.getEndpointConfig(), req),
+      restoreArtifactVersion: (req) =>
+        artifactRpc.restoreArtifactVersionViaConnect(this.getEndpointConfig(), req),
+      renameArtifact: (req) => artifactRpc.renameArtifactViaConnect(this.getEndpointConfig(), req),
+      deleteArtifact: (req) => artifactRpc.deleteArtifactViaConnect(this.getEndpointConfig(), req),
+      restoreDeletedArtifact: (req) =>
+        artifactRpc.restoreDeletedArtifactViaConnect(this.getEndpointConfig(), req),
+      eraseArtifact: (req) => artifactRpc.eraseArtifactViaConnect(this.getEndpointConfig(), req),
+      purgeExpiredArtifacts: (req) =>
+        artifactRpc.purgeExpiredArtifactsViaConnect(this.getEndpointConfig(), req),
+      markArtifactSeen: (req) =>
+        artifactRpc.markArtifactSeenViaConnect(this.getEndpointConfig(), req),
+      watchArtifactEvents: async (req) =>
+        this.streamHub.startWatchArtifactEvents(req, this.getEndpointConfig()),
+      unwatchArtifactEvents: async () => {
+        this.streamHub.stopWatchArtifactEvents();
+      },
+      listCommentThreads: (req) =>
+        artifactRpc.listCommentThreadsViaConnect(this.getEndpointConfig(), req),
+      createCommentThread: (req) =>
+        artifactRpc.createCommentThreadViaConnect(this.getEndpointConfig(), req),
+      replyCommentThread: (req) =>
+        artifactRpc.replyCommentThreadViaConnect(this.getEndpointConfig(), req),
+      setCommentThreadResolved: (req) =>
+        artifactRpc.setCommentThreadResolvedViaConnect(this.getEndpointConfig(), req),
+      deleteCommentThread: (req) =>
+        artifactRpc.deleteCommentThreadViaConnect(this.getEndpointConfig(), req),
+      deleteUnsentComment: (req) =>
+        artifactRpc.deleteUnsentCommentViaConnect(this.getEndpointConfig(), req),
+      markCommentsSent: (req) =>
+        artifactRpc.markCommentsSentViaConnect(this.getEndpointConfig(), req),
+      listArtifactTypes: (req) =>
+        artifactRpc.listArtifactTypesViaConnect(this.getEndpointConfig(), req),
+      getArtifactTypeGuidance: (req) =>
+        artifactRpc.getArtifactTypeGuidanceViaConnect(this.getEndpointConfig(), req),
+      buildPreviewUrl: async (req) => {
+        const ref = buildCanonicalArtifactRef(req.artifactId, req.daemonId);
+        return {
+          url: '',
+          originHash: computeArtifactOriginHash(ref),
+        };
+      },
+      getSecurityStats: async () => {
+        const stats = this.artifactBlobCache.getStats();
+        return {
+          offlineOnly: readPreferencesFromStorage().artifactWebOfflineOnly === true,
+          totalBlockedCount: this.artifactTotalBlocked,
+          blockedByOrigin: Object.fromEntries(this.artifactBlockedByOrigin.entries()),
+          cacheEntryCount: stats.entryCount,
+          cacheTotalBytes: stats.totalBytes,
+          cacheMaxBytes: stats.maxBytes,
+        };
+      },
+      clearCache: async () => this.artifactBlobCache.clear(),
+      onArtifactEvent: (cb) => this.streamHub.onArtifactEvent(cb),
+      onArtifactNetworkBlocked: (cb) => {
+        this.artifactBlockedListeners.add(cb);
+        return () => {
+          this.artifactBlockedListeners.delete(cb);
+        };
+      },
     };
     this.project = {
       registerRepo: (req) => serviceRpc.registerRepoViaConnect(this.getEndpointConfig(), req),
@@ -1820,6 +1920,7 @@ export class WebConnectAdapter implements VerdorClient {
     this.notificationsBridge.dispose();
     this.hubClient.dispose();
     this.streamHub.dispose();
+    this.artifactBlockedListeners.clear();
   }
 
   private async reconnectLastConfig(): Promise<ConnectionState> {

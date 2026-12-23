@@ -41,6 +41,7 @@ export * from './project';
 export * from './usage';
 export * from './computer';
 export * from './automation';
+export * from './artifact';
 export * from './notifications';
 export * from './error-info';
 export * from './error-reasons';

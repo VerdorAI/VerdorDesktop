@@ -161,15 +161,46 @@ export function joinWorkspacePathNormalized(
     : `${normRoot}/${normFile}`;
 }
 
+const ARTIFACT_ID_REF_RE = /^(?:[A-Za-z0-9._-]+:)?art_[0-9A-HJKMNP-TV-Z]{6,}$/i;
+
+/**
+ * 判断单条审阅批注是否归属于产物（Artifact）对象，用于排除工作区 `mentions[]` 污染与路由跳转分流。
+ */
+export function isArtifactReviewComment(item: PendingReviewComment): boolean {
+  const kind = String(item.targetKind ?? '').trim().toLowerCase();
+  if (kind === 'artifact') return true;
+  if (typeof item.artifactId === 'string' && item.artifactId.trim().length > 0) return true;
+  const targetId = (item.targetId ?? '').trim();
+  if (targetId && ARTIFACT_ID_REF_RE.test(targetId)) return true;
+  const filePath = (item.filePath ?? '').trim();
+  if (filePath && ARTIFACT_ID_REF_RE.test(filePath)) return true;
+  return false;
+}
+
 export function formatPendingReviewForComposer(comments: readonly PendingReviewComment[]): string {
   if (!comments.length) return '';
-  const hasParagraph = comments.some((item) => item.anchorKind === 'paragraph');
-  const header = hasParagraph ? '请处理以下审阅意见：' : '请处理以下代码审阅意见：';
+  const hasNonLine = comments.some(
+    (item) => item.anchorKind === 'paragraph' || isArtifactReviewComment(item),
+  );
+  const header = hasNonLine ? '请处理以下审阅意见：' : '请处理以下代码审阅意见：';
   return [
     header,
     ...comments.map((item) => {
       const displayPath = normalizeReviewPath(item.filePath);
       const body = item.comment.trim().replace(/\n/g, '\n  ');
+      const isArtifact = isArtifactReviewComment(item);
+      const artifactId = (item.artifactId || (isArtifact ? item.targetId : '') || '').trim();
+      const threadId = (item.threadId ?? '').trim();
+      const metaTags: string[] = [];
+      if (artifactId) {
+        const version = Math.max(1, Math.floor(item.artifactVersion ?? 1));
+        metaTags.push(`[artifact_id: ${artifactId} v${version}]`);
+      }
+      if (threadId) {
+        metaTags.push(`[thread_id: ${threadId}]`);
+      }
+      const metaLine = metaTags.length > 0 ? `  ${metaTags.join(' ')}` : '';
+
       if (item.anchorKind === 'paragraph') {
         const startBlock = Math.max(1, Math.floor(item.startBlock ?? 1));
         const endBlock = Math.max(startBlock, Math.floor(item.endBlock ?? startBlock));
@@ -188,6 +219,21 @@ export function formatPendingReviewForComposer(comments: readonly PendingReviewC
         if (quote) {
           lines.push(`  原文：「${quote}」`);
         }
+        if (metaLine) {
+          lines.push(metaLine);
+        }
+        lines.push(`  ${body}`);
+        return lines.join('\n');
+      }
+      if (isArtifact && !(item.startLine > 0)) {
+        const quote = item.quoteText?.trim().replace(/\s+/g, ' ');
+        const lines = [`- ${displayPath || artifactId}`];
+        if (quote) {
+          lines.push(`  原文：「${quote}」`);
+        }
+        if (metaLine) {
+          lines.push(metaLine);
+        }
         lines.push(`  ${body}`);
         return lines.join('\n');
       }
@@ -196,7 +242,12 @@ export function formatPendingReviewForComposer(comments: readonly PendingReviewC
           ? `L${item.startLine}`
           : `L${item.startLine}–L${item.endLine}`;
       const side = item.side === 'deletions' ? '（旧版）' : '';
-      return `- ${displayPath}:${lineRange}${side}\n  ${body}`;
+      const lines = [`- ${displayPath}:${lineRange}${side}`];
+      if (metaLine) {
+        lines.push(metaLine);
+      }
+      lines.push(`  ${body}`);
+      return lines.join('\n');
     }),
   ].join('\n');
 }

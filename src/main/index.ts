@@ -33,11 +33,13 @@
  * @packageDocumentation
  */
 
+import path from 'node:path';
 import { app, nativeImage, nativeTheme, powerMonitor, safeStorage, shell } from 'electron';
 import {
   acquireSingleInstanceLock,
   initDesktopMainLogger,
   installAppSessionPermissions,
+  installMainNetworkGuard,
   installQuitGuardHandlers,
   isAppQuitting,
   logMainError,
@@ -80,10 +82,12 @@ import {
 import { setMainLocale } from './i18n';
 import { setMainRuntimeProfile } from './rpc/client-pool';
 import {
+  ArtifactDiskCache,
   DeepLinkController,
+  registerArtifactProtocolHandler,
   registerDeepLinkProtocolClient,
   registerPluginProtocolHandler,
-  registerPluginProtocolScheme,
+  registerVerdorPrivilegedSchemes,
 } from './protocol';
 import { cleanupStaleRelaySockets } from './transport';
 import { DesktopUpdaterService } from './updater';
@@ -115,11 +119,11 @@ if (runtimeCtx.electronUserDataOverride) {
   app.setPath('userData', runtimeCtx.electronUserDataOverride);
 }
 
-// 3. 在 app.whenReady() 之前注册进程内特权协议（verdor-plugin://）、Windows AUMID 与 Chromium 后台节流关闭开关
+// 3. 在 app.whenReady() 之前单次合并注册进程内特权协议（verdor-plugin:// + verdor-artifact://）、Windows AUMID 与 Chromium 后台节流关闭开关
 if (process.platform === 'win32' && typeof app.setAppUserModelId === 'function') {
   app.setAppUserModelId('dev.verdor.desktop');
 }
-registerPluginProtocolScheme();
+registerVerdorPrivilegedSchemes();
 
 // 禁止 Chromium 在窗口失焦、被遮挡或切到后台时节流定时器与 rAF/帧绘制，确保离开界面仍保持流畅持续更新
 app.commandLine.appendSwitch('disable-background-timer-throttling');
@@ -446,6 +450,25 @@ if (hasSingleInstanceLock) {
     const uninstallSessionPermissions = installAppSessionPermissions({
       getMainWebContents: () => windowManager?.getMainWindow()?.webContents ?? null,
     });
+    const artifactCache = new ArtifactDiskCache({
+      cacheDir: path.join(app.getPath('userData'), 'artifact-cache'),
+    });
+    const isArtifactOfflineOnly = () =>
+      Boolean(connectionManager.getStore().loadPreferences().artifactWebOfflineOnly);
+    const {
+      controller: artifactProtocolController,
+      unregister: unregisterArtifactProtocol,
+    } = registerArtifactProtocolHandler(connectionManager, artifactCache, {
+      isOfflineOnly: isArtifactOfflineOnly,
+    });
+    const { guard: networkGuard, dispose: disposeNetworkGuard } = installMainNetworkGuard({
+      isArtifactOfflineOnly,
+      resolveArtifactId: (originHash) =>
+        artifactProtocolController.resolveOriginBinding(originHash)?.artifactId,
+      onBlockedRequest: (report) => {
+        broadcastToWindows(IPC_EVENTS.artifactNetworkBlocked, report);
+      },
+    });
     const unregisterIpc = registerVerdorIpc(
       connectionManager,
       browserSurfaces,
@@ -462,6 +485,11 @@ if (hasSingleInstanceLock) {
           browserSurfaces.refreshLocale();
           computerController.refreshLocale();
           trayManager?.refreshLocale();
+        },
+        artifactDeps: {
+          cache: artifactCache,
+          protocolController: artifactProtocolController,
+          networkGuard,
         },
       },
     );
@@ -516,6 +544,8 @@ if (hasSingleInstanceLock) {
         uninstallSessionPermissions();
         unregisterPluginProtocol();
         unregisterIpc();
+        disposeNetworkGuard();
+        unregisterArtifactProtocol();
       },
     });
 

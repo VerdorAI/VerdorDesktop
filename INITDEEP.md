@@ -26,6 +26,7 @@ VerdorDesktop/
 │   ├── after-pack.cjs       # macOS 无证书 ad-hoc 深度重签名钩子
 │   └── prepare-daemon-sidecar.mjs # [已弃用] 边车改为首次启动按需下载至 ~/.verdor/bin/
 ├── resources/               # 桌面端打包图标静态资源
+├── public/                  # 静态资源（含纯 Web SPA 产物沙箱 Opaque 壳 artifact-sandbox.{html,js}）
 ├── src/
 │   ├── main/                # Electron 主进程（连接、首次下载引导、更新器、gRPC、IPC、协议、浏览器槽位、存储）
 │   ├── preload/             # contextBridge 受控预加载脚本，暴露白名单 window.verdor
@@ -56,6 +57,7 @@ VerdorDesktop/
 | `VerdorRpcFacade` | 类 | `src/main/rpc/facade.ts` | 主进程 gRPC 服务调用门面与事件流汇聚 |
 | `HubRpcService` | 类 | `src/main/rpc/services/hub.service.ts` | 多 VerdorHub 并行接入、OAuth2 PKCE、配对兑换与状态融合 |
 | `BrowserSurfaceManager` | 类 | `src/main/browser/browser-surface-manager.ts` | 托管主窗口原生 `WebContentsView` 多标签槽位与遮挡控制 |
+| `registerVerdorPrivilegedSchemes` / `network-guard` | 模块 | `src/main/protocol/` · `src/main/app/network-guard.ts` | 单次合并注册 `verdor-plugin://` 与 `verdor-artifact://` 特权协议、本地 CAS 缓存及祖先链 7 CDN / 纯离线守卫 |
 | `verdorApi` (`window.verdor`) | 对象 | `src/preload/index.ts` | `contextBridge` 白名单聚合导出 |
 | `VerdorDesktopApi` / `VerdorClient` | 接口 | `src/shared/contracts/desktop-api.ts` | 跨进程与双运行时同构客户端抽象契约 |
 | `NoiseNKInitiator` / `YamuxClient` | 类 | `src/shared/relay/index.ts` | 跨运行时零知识 E2EE 中继加密与多路复用底座 |

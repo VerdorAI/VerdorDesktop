@@ -158,6 +158,14 @@ export const RIGHT_SIDE_MODULES: readonly RightSideModuleMeta[] = [
     postDesign: false,
   },
   {
+    id: 'artifacts',
+    label: '产物',
+    description: '文档、交互网页与扩展产物的版本审阅与批注',
+    lucideIcon: 'layers',
+    policy: 'sheet-on-select',
+    postDesign: false,
+  },
+  {
     id: 'board',
     label: '看板',
     description: '项目上下文、活跃智能体与产物总览',
@@ -195,9 +203,10 @@ export const RIGHT_SIDE_MODULES: readonly RightSideModuleMeta[] = [
 export const MODULE_META_MAP: Record<RightSideModuleId, RightSideModuleMeta> = {
   git: RIGHT_SIDE_MODULES[0],
   files: RIGHT_SIDE_MODULES[1],
-  board: RIGHT_SIDE_MODULES[2],
-  terminal: RIGHT_SIDE_MODULES[3],
-  browser: RIGHT_SIDE_MODULES[4],
+  artifacts: RIGHT_SIDE_MODULES[2],
+  board: RIGHT_SIDE_MODULES[3],
+  terminal: RIGHT_SIDE_MODULES[4],
+  browser: RIGHT_SIDE_MODULES[5],
 };
 
 /**
@@ -269,6 +278,13 @@ export const INITIAL_SOURCE_AUTO_SAVE = false;
  * @internal
  */
 export const INITIAL_FILES_TREE_COLLAPSED = false;
+
+/**
+ * 网页类产物沙箱默认是否开启纯离线模式，默认关闭（`false`）。
+ *
+ * @internal
+ */
+export const INITIAL_ARTIFACT_WEB_OFFLINE_ONLY = false;
 
 /** 渲染帧率与动效品质默认档位（`'native'` 原生高刷，见 BUG 0105）。 */
 export const INITIAL_RENDER_FRAME_RATE_MODE: RenderFrameRateMode = 'native';

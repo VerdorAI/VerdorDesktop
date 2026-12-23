@@ -1080,7 +1080,7 @@ export const DEFAULT_PROVIDER_PRESETS: readonly ProviderPreset__Output[] = Objec
 /**
  * 工作台右侧多标签扩展面板（Right Side）支持的内置模块标识。
  */
-export type RightSideModuleId = 'git' | 'files' | 'board' | 'terminal' | 'browser';
+export type RightSideModuleId = 'git' | 'files' | 'artifacts' | 'board' | 'terminal' | 'browser';
 
 /**
  * 右侧文件预览面板支持的视图展示模式（富内容、源码、Git 差异、渲染预览）。
@@ -1349,6 +1349,8 @@ export interface DesktopPreferences {
   marketDetailWidthPx?: number;
   /** 跨平台系统通知与 macOS 刘海灵动岛非密偏好配置（`design/0073`）。 */
   notifications?: NotificationPreferences;
+  /** 网页产物是否启用纯离线模式（开启后立即切断默认 7 个外部只读静态资源域名，默认 `false`，`design/0071`）。 */
+  artifactWebOfflineOnly?: boolean;
 }
 
 // ==============================

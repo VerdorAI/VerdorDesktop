@@ -11,24 +11,27 @@ import type { ConnectionManager } from '../connection-manager';
 export const VERDOR_PLUGIN_SCHEME = 'verdor-plugin';
 
 /**
+ * `[Main]` `verdor-plugin://` 特权协议配置描述符，供 {@link ./register-schemes#registerVerdorPrivilegedSchemes | registerVerdorPrivilegedSchemes} 合并单次注册。
+ */
+export const PLUGIN_PRIVILEGED_SCHEME = {
+  scheme: VERDOR_PLUGIN_SCHEME,
+  privileges: {
+    standard: true,
+    secure: true,
+    supportFetchAPI: true,
+    corsEnabled: false,
+  },
+} as const;
+
+/**
  * `[Main]` 在 `app.whenReady()` 之前将 `verdor-plugin://` 注册为受信任的特权标准安全协议。
  *
  * @remarks
- * 必须于应用启动阶段、Electron `app` 就绪之前同步调用一次；启用 `standard`、`secure` 与
- * `supportFetchAPI`，同时保持 `corsEnabled: false` 以限制跨域直连。
+ * 主进程实际引导请优先调用合并入口 `registerVerdorPrivilegedSchemes()` 避免二次调用
+ * `protocol.registerSchemesAsPrivileged`；保留本函数兼容历史单元测试引用。
  */
 export function registerPluginProtocolScheme(): void {
-  protocol.registerSchemesAsPrivileged([
-    {
-      scheme: VERDOR_PLUGIN_SCHEME,
-      privileges: {
-        standard: true,
-        secure: true,
-        supportFetchAPI: true,
-        corsEnabled: false,
-      },
-    },
-  ]);
+  protocol.registerSchemesAsPrivileged([PLUGIN_PRIVILEGED_SCHEME]);
 }
 
 /**

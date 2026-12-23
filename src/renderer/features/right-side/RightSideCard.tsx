@@ -38,6 +38,7 @@ import {
   type ResolvedMotionMode,
   type RightSidePluginSlot,
 } from '@/stores/ui.store';
+import { RightArtifactsPane } from './artifacts/RightArtifactsPane';
 import { RightFilesPane } from './RightFilesPane';
 import { RightGitPane } from './RightGitPane';
 import { RightModuleLaunchpad } from './RightModuleLaunchpad';
@@ -340,10 +341,13 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
   // 严格保持对保活标签（board / terminal / browser）零销毁重建契约。
   const isCurrentNonKeepAliveTab =
     effectiveActiveTab !== null &&
-    (Boolean(activePluginSlot) || effectiveActiveTab === 'git' || effectiveActiveTab === 'files');
+    (Boolean(activePluginSlot) ||
+      effectiveActiveTab === 'git' ||
+      effectiveActiveTab === 'files' ||
+      effectiveActiveTab === 'artifacts');
   const frozenNonKeepAliveRef = React.useRef<{
     readonly key: string;
-    readonly tab: 'git' | 'files' | 'plugin';
+    readonly tab: 'git' | 'files' | 'artifacts' | 'plugin';
     readonly pluginSlot: RightSidePluginSlot | null;
   } | null>(null);
   const canExitPreviousNonKeepAlive = Boolean(
@@ -363,7 +367,13 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
   if (isPaneLiveVisible && isCurrentNonKeepAliveTab) {
     frozenNonKeepAliveRef.current = {
       key: paneTransitionKey,
-      tab: activePluginSlot ? 'plugin' : effectiveActiveTab === 'git' ? 'git' : 'files',
+      tab: activePluginSlot
+        ? 'plugin'
+        : effectiveActiveTab === 'git'
+          ? 'git'
+          : effectiveActiveTab === 'artifacts'
+            ? 'artifacts'
+            : 'files',
       pluginSlot: activePluginSlot,
     };
   }
@@ -616,7 +626,7 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
 
       const detailEl =
         bodyRef.current?.querySelector<HTMLElement>(
-          '[data-slot="right-git-sheet"], [data-slot="right-files-sheet"], [data-slot="right-terminal-sheet"], [data-slot="right-plugin-sheet"]',
+          '[data-slot="right-git-sheet"], [data-slot="right-files-sheet"], [data-slot="right-artifacts-sheet"], [data-slot="right-terminal-sheet"], [data-slot="right-plugin-sheet"]',
         ) ?? null;
 
       const startedBody = startImperativeBlurSlot(
@@ -728,7 +738,13 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
     : isPaneLiveVisible && isCurrentNonKeepAliveTab
       ? {
           key: paneTransition.renderedKey || paneTransitionKey,
-          tab: activePluginSlot ? ('plugin' as const) : effectiveActiveTab === 'git' ? ('git' as const) : ('files' as const),
+          tab: activePluginSlot
+            ? ('plugin' as const)
+            : effectiveActiveTab === 'git'
+              ? ('git' as const)
+              : effectiveActiveTab === 'artifacts'
+                ? ('artifacts' as const)
+                : ('files' as const),
           pluginSlot: activePluginSlot,
         }
       : null;
@@ -747,7 +763,7 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
       ? 'diff'
       : effectiveActiveTab === 'files' || effectiveActiveTab === 'terminal'
         ? 'code'
-        : effectiveActiveTab === 'board'
+        : effectiveActiveTab === 'board' || effectiveActiveTab === 'artifacts'
           ? 'document'
           : effectiveActiveTab === 'browser'
             ? 'browser'
@@ -757,13 +773,15 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
       ? t('shell.loadingChanges')
       : effectiveActiveTab === 'files'
         ? t('shell.loadingFileTree')
-        : effectiveActiveTab === 'board'
-          ? t('shell.loadingBoard')
-          : effectiveActiveTab === 'terminal'
-            ? t('shell.preparingTerminal')
-            : effectiveActiveTab === 'browser'
-              ? t('shell.preparingBrowser')
-              : t('shell.preparingContent');
+        : effectiveActiveTab === 'artifacts'
+          ? t('shell.loadingArtifacts')
+          : effectiveActiveTab === 'board'
+            ? t('shell.loadingBoard')
+            : effectiveActiveTab === 'terminal'
+              ? t('shell.preparingTerminal')
+              : effectiveActiveTab === 'browser'
+                ? t('shell.preparingBrowser')
+                : t('shell.preparingContent');
 
   return (
     <aside
@@ -837,7 +855,7 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
           className={cn(
             'relative flex min-h-0 flex-1 flex-col overflow-hidden',
             isMobileFullscreenSheet &&
-              '[&_[data-slot=right-git-list]]:hidden [&_[data-slot=right-files-list-shell]]:hidden [&_[data-slot=right-files-list]]:hidden [&_[data-slot=right-terminal-list]]:hidden [&_[data-slot=right-browser-list]]:hidden',
+              '[&_[data-slot=right-git-list]]:hidden [&_[data-slot=right-files-list-shell]]:hidden [&_[data-slot=right-files-list]]:hidden [&_[data-slot=right-artifacts-list]]:hidden [&_[data-slot=right-terminal-list]]:hidden [&_[data-slot=right-browser-list]]:hidden',
           )}
         >
           {shouldMountBoard ? (
@@ -891,6 +909,13 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
                 />
               ) : renderedNonKeepAlive.tab === 'git' ? (
                 <RightGitPane
+                  paneIdx={paneIdx}
+                  pane={pane}
+                  inlineDetail={isInlineDetail}
+                  isMobileViewport={isMobileViewport}
+                />
+              ) : renderedNonKeepAlive.tab === 'artifacts' ? (
+                <RightArtifactsPane
                   paneIdx={paneIdx}
                   pane={pane}
                   inlineDetail={isInlineDetail}

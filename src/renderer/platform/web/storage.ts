@@ -86,6 +86,7 @@ function createDefaultPreferences(): DesktopPreferences {
     markdownAutoSave: true,
     sourceAutoSave: false,
     filesTreeCollapsed: false,
+    artifactWebOfflineOnly: false,
     renderFrameRateMode: 'native',
     ambientBackgroundMode: 'dynamic',
     notifications: sanitizeNotificationPreferences(DEFAULT_NOTIFICATION_PREFERENCES),
@@ -210,6 +211,10 @@ export function readPreferencesFromStorage(): DesktopPreferences {
         typeof candidate.filesTreeCollapsed === 'boolean'
           ? candidate.filesTreeCollapsed
           : (fallback.filesTreeCollapsed ?? false),
+      artifactWebOfflineOnly:
+        typeof candidate.artifactWebOfflineOnly === 'boolean'
+          ? candidate.artifactWebOfflineOnly
+          : (fallback.artifactWebOfflineOnly ?? false),
       renderFrameRateMode:
         candidate.renderFrameRateMode === 'native' || candidate.renderFrameRateMode === 'balanced'
           ? candidate.renderFrameRateMode
@@ -410,6 +415,14 @@ export function patchPreferencesInStorage(
         ? patch.filesTreeCollapsed
         : typeof current.filesTreeCollapsed === 'boolean'
           ? current.filesTreeCollapsed
+          : false;
+  }
+  if ('artifactWebOfflineOnly' in patch) {
+    merged.artifactWebOfflineOnly =
+      typeof patch.artifactWebOfflineOnly === 'boolean'
+        ? patch.artifactWebOfflineOnly
+        : typeof current.artifactWebOfflineOnly === 'boolean'
+          ? current.artifactWebOfflineOnly
           : false;
   }
   if ('renderFrameRateMode' in patch) {

@@ -17,6 +17,17 @@ import {
 } from '@/stores/workspace/pathResolver';
 import { useSessionStore } from '@/stores/session.store';
 import type { MarkdownProfileConfig } from '../types';
+import {
+  ArtifactImageResolverContext,
+  type ArtifactImageResolverContextValue,
+  type ResolvedArtifactImageAsset,
+} from './artifactImageContext';
+
+export {
+  ArtifactImageResolverContext,
+  type ArtifactImageResolverContextValue,
+  type ResolvedArtifactImageAsset,
+};
 
 // ==============================
 // 导出 Props 类型与工作区路径安全校验纯函数
@@ -253,8 +264,13 @@ export const SafeMarkdownImage = React.memo(function SafeMarkdownImage({
   workspaceRoot,
 }: SafeMarkdownImageProps) {
   const webPreviewEnabled = useUiStore((s) => s.webPreviewEnabled);
+  const artifactImageResolver = React.useContext(ArtifactImageResolverContext);
   const [remoteAllowedByUser, setRemoteAllowedByUser] = React.useState(false);
   const [remoteError, setRemoteError] = React.useState(false);
+  const [artifactImageUrl, setArtifactImageUrl] = React.useState<string | null>(null);
+  const [artifactImageStatus, setArtifactImageStatus] = React.useState<
+    'idle' | 'loading' | 'loaded' | 'miss' | 'error'
+  >('idle');
   const [workspaceUrl, setWorkspaceUrl] = React.useState<string | null>(null);
   const [workspaceStatus, setWorkspaceStatus] = React.useState<
     'idle' | 'loading' | 'loaded' | 'error'
@@ -318,14 +334,26 @@ export const SafeMarkdownImage = React.memo(function SafeMarkdownImage({
     handleLightboxChange(false);
   }, [trimmedSrc, handleLightboxChange]);
 
+  const blockRemoteInArtifact = Boolean(artifactImageResolver?.blockRemoteImages);
+
   const canRenderRemoteLightbox =
     imagePolicy !== 'alt-only' &&
     Boolean(trimmedSrc) &&
     !isForbiddenProtocol &&
     isRemoteHttp &&
+    !blockRemoteInArtifact &&
     (webPreviewEnabled || remoteAllowedByUser) &&
     !remoteError;
+  const canRenderArtifactLightbox =
+    imagePolicy !== 'alt-only' &&
+    Boolean(artifactImageResolver) &&
+    Boolean(trimmedSrc) &&
+    !isForbiddenProtocol &&
+    !isRemoteHttp &&
+    artifactImageStatus === 'loaded' &&
+    Boolean(artifactImageUrl);
   const canRenderWorkspaceLightbox =
+    !artifactImageResolver &&
     imagePolicy === 'workspace-and-guarded-remote' &&
     Boolean(trimmedSrc) &&
     !isForbiddenProtocol &&
@@ -333,7 +361,8 @@ export const SafeMarkdownImage = React.memo(function SafeMarkdownImage({
     Boolean(safeImageTarget) &&
     workspaceStatus === 'loaded' &&
     Boolean(workspaceUrl);
-  const canRenderLightbox = canRenderRemoteLightbox || canRenderWorkspaceLightbox;
+  const canRenderLightbox =
+    canRenderRemoteLightbox || canRenderArtifactLightbox || canRenderWorkspaceLightbox;
 
   // 若灯箱在打开状态下因错误/权限/策略切换消失，立即归还模态遮挡计数防泄漏
   React.useEffect(() => {
@@ -342,9 +371,70 @@ export const SafeMarkdownImage = React.memo(function SafeMarkdownImage({
     }
   }, [canRenderLightbox, lightboxOpen, handleLightboxChange]);
 
+  // 优先解析内置文档产物随包相对路径图片（如 `images/a.png`），卸载或切换地址时必 revokeObjectURL
+  React.useEffect(() => {
+    if (
+      !artifactImageResolver ||
+      imagePolicy === 'alt-only' ||
+      !trimmedSrc ||
+      isRemoteHttp ||
+      isForbiddenProtocol
+    ) {
+      setArtifactImageUrl(null);
+      setArtifactImageStatus('idle');
+      return;
+    }
+
+    let cancelled = false;
+    let createdObjectUrl: string | null = null;
+    setArtifactImageStatus('loading');
+    setArtifactImageUrl(null);
+
+    void artifactImageResolver
+      .resolveArtifactImage(trimmedSrc)
+      .then((asset) => {
+        if (!asset || asset.bytes.byteLength === 0) {
+          if (!cancelled) {
+            setArtifactImageStatus('miss');
+          }
+          return;
+        }
+        if (typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') {
+          if (!cancelled) {
+            setArtifactImageStatus('error');
+          }
+          return;
+        }
+        const blob = new Blob([new Uint8Array(asset.bytes)], {
+          type: asset.mimeType || 'application/octet-stream',
+        });
+        const url = URL.createObjectURL(blob);
+        if (cancelled) {
+          URL.revokeObjectURL(url);
+          return;
+        }
+        createdObjectUrl = url;
+        setArtifactImageUrl(url);
+        setArtifactImageStatus('loaded');
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setArtifactImageStatus('error');
+        }
+      });
+
+    return () => {
+      cancelled = true;
+      if (createdObjectUrl) {
+        URL.revokeObjectURL(createdObjectUrl);
+      }
+    };
+  }, [artifactImageResolver, imagePolicy, isForbiddenProtocol, isRemoteHttp, trimmedSrc]);
+
   // 工作区相对路径或受控外部本地图片异步读取与 blob: URL 生命周期托管（卸载/切换必 revokeObjectURL）
   React.useEffect(() => {
     if (
+      artifactImageResolver ||
       imagePolicy !== 'workspace-and-guarded-remote' ||
       isRemoteHttp ||
       isForbiddenProtocol ||
@@ -413,7 +503,7 @@ export const SafeMarkdownImage = React.memo(function SafeMarkdownImage({
         URL.revokeObjectURL(createdObjectUrl);
       }
     };
-  }, [imagePolicy, isRemoteHttp, isForbiddenProtocol, safeImageTarget]);
+  }, [artifactImageResolver, imagePolicy, isRemoteHttp, isForbiddenProtocol, safeImageTarget]);
 
   const handleImageLoad = React.useCallback((event: React.SyntheticEvent<HTMLImageElement>) => {
     const img = event.currentTarget;
@@ -450,8 +540,19 @@ export const SafeMarkdownImage = React.memo(function SafeMarkdownImage({
     );
   }
 
-  // 3. 远程 HTTP/HTTPS 图片：受 webPreviewEnabled 隐私守卫保护
+  // 3. 远程 HTTP/HTTPS 图片：文档产物隔离模式下严格拦截外链直连，其余场景受 webPreviewEnabled 隐私守卫保护
   if (isRemoteHttp) {
+    if (blockRemoteInArtifact) {
+      return (
+        <span
+          data-slot="markdown-artifact-remote-image-blocked"
+          className="inline-flex items-center gap-1.5 rounded-lg border border-border/80 bg-muted/40 px-2.5 py-1 text-[12px] text-muted-foreground"
+        >
+          <ImageOff className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+          <span>外部图片已拦截{alt?.trim() ? `（${alt.trim()}）` : ''}</span>
+        </span>
+      );
+    }
     const canLoadRemote = webPreviewEnabled || remoteAllowedByUser;
     if (!canLoadRemote) {
       const host = extractHostname(trimmedSrc);
@@ -504,6 +605,51 @@ export const SafeMarkdownImage = React.memo(function SafeMarkdownImage({
           setRemoteError(true);
         }}
       />
+    );
+  }
+
+  // 3.5 内置文档产物随包相对路径图片优先通过 ArtifactImageResolverContext 解析渲染
+  if (artifactImageResolver) {
+    if (artifactImageStatus === 'loading' || artifactImageStatus === 'idle') {
+      return (
+        <span
+          data-slot="markdown-image-loading"
+          className="inline-flex items-center gap-1.5 rounded-lg border border-border/70 bg-muted/35 px-2.5 py-1 text-[12px] text-muted-foreground"
+        >
+          <ImageIcon className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+          <span>正在加载图片…</span>
+        </span>
+      );
+    }
+    if (artifactImageStatus === 'loaded' && artifactImageUrl) {
+      return (
+        <RenderImageWithLightbox
+          resolvedSrc={artifactImageUrl}
+          alt={alt}
+          title={title}
+          isRemote={false}
+          naturalSize={naturalSize}
+          lightboxOpen={lightboxOpen}
+          actualSizeMode={actualSizeMode}
+          onOpenLightbox={() => handleLightboxChange(true)}
+          onLightboxChange={handleLightboxChange}
+          onToggleActualSize={() => setActualSizeMode((prev) => !prev)}
+          onLoad={handleImageLoad}
+          onError={() => {
+            handleLightboxChange(false);
+            setArtifactImageStatus('error');
+          }}
+        />
+      );
+    }
+    return (
+      <span
+        data-slot="markdown-image-fallback"
+        className="inline-flex items-center gap-1.5 rounded-lg border border-border/80 bg-muted/40 px-2.5 py-1 text-[12px] text-muted-foreground"
+      >
+        <ImageOff className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+        <span>图片不可用{alt?.trim() ? `（${alt.trim()}）` : ''}</span>
+      </span>
     );
   }
 
